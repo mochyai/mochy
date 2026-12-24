@@ -111,6 +111,7 @@ func TestParkedDelegationMovedToBackground(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{calls: []schema.ToolCall{call("d", "delegate", `{"task":"x"}`)}, stop: "tool_calls"})
 				h.tool("delegate", delegator, deferring(tool.DeferDelegation))
 				h.mustDrive(app.Parked)
@@ -155,6 +156,7 @@ func TestResumeWritesTheSettledQuestion(t *testing.T) {
 			{"superseded", domain.SettleCancelled, "No answer: the user sent a new message instead of answering these questions.", "superseded"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{calls: []schema.ToolCall{call("q", "ask", `{"q":"color?"}`)}, stop: "tool_calls"})
 				h.tool("ask", asker, deferring(tool.DeferQuestion))
 				h.mustDrive(app.Parked)

@@ -41,6 +41,7 @@ func TestAttemptReadsHistoryOnce(t *testing.T) {
 			return c
 		}
 		t.Run("fresh attempt over several rounds", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{call("a", "read", "{}")}},
 				turn{calls: []schema.ToolCall{call("b", "read", "{}"), call("c", "read", "{}")}},
@@ -53,6 +54,7 @@ func TestAttemptReadsHistoryOnce(t *testing.T) {
 			}
 		})
 		t.Run("answer wake and takeover", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{calls: []schema.ToolCall{call("q", "ask", "{}")}}, turn{text: "answered"})
 			h.tool("ask", asker, deferring(tool.DeferQuestion))
 			reads := counted(h)

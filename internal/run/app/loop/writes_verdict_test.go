@@ -15,6 +15,7 @@ import (
 // result: RecordResults on the holder writes nothing and returns ErrStop;
 // the stop's own cancelled close is accepted (code:execution#40).
 func TestResultsAfterStopRecordedElsewhereAreNotCommitted(t *testing.T) {
+	t.Parallel()
 	twoProcs(t, func(t *testing.T, a, b fx) {
 		w, _ := claimed(t, a, "1")
 		rs := adopted(t, a, &w, 1)
@@ -45,6 +46,7 @@ func TestResultsAfterStopRecordedElsewhereAreNotCommitted(t *testing.T) {
 // Under a recorded stop CommitRound commits the round and returns its head
 // with ErrStop; without one it returns no error.
 func TestCommitRoundUnderStop(t *testing.T) {
+	t.Parallel()
 	for _, stopped := range []bool{false, true} {
 		twoProcs(t, func(t *testing.T, a, b fx) {
 			w, _ := claimed(t, a, "1")
@@ -67,6 +69,7 @@ func TestCommitRoundUnderStop(t *testing.T) {
 // A parent cascade is a recorded stop as well: the run's results are
 // refused all the same.
 func TestCascadeStopRefusesResults(t *testing.T) {
+	t.Parallel()
 	twoProcs(t, func(t *testing.T, a, b fx) {
 		w, _ := claimed(t, a, "1")
 		rs := adopted(t, a, &w, 1)
@@ -82,6 +85,7 @@ func TestCascadeStopRefusesResults(t *testing.T) {
 // the same execution row; running them together must never fail either
 // (on PG a lock-order mismatch shows up as 40P01).
 func TestStopReadAlongsideCommits(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w, _ := claimed(t, d, "1")
 		open(t, d, w)

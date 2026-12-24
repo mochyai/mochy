@@ -13,6 +13,7 @@ import (
 // delivered notice is a user-role node, but a regeneration with no anchor
 // forks at the last user turn before it, not at the notice.
 func TestRegenerateSkipsTrailingNotice(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := answered(t, d, "1")
 		notice := wire.Node{ID: "n1", Role: wire.RoleUser, Origin: wire.Origin{Run: w.Ref.Run},

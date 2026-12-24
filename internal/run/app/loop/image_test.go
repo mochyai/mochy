@@ -63,6 +63,7 @@ func TestToolResultImageStoredOnNode(t *testing.T) {
 				Image: &schema.ToolOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}, "blob-"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}}, turn{text: "a dot"})
 				h.tool("Read", idem, readResult(c.part))
 				h.mustDrive(app.Ended)

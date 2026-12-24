@@ -26,6 +26,7 @@ func TestGivenUpAttemptWritesNothing(t *testing.T) {
 			errors.New("store: lease lost")}
 		for _, cause := range causes {
 			t.Run("mid-stream "+cause.Error(), func(t *testing.T) {
+				t.Parallel()
 				ctx, cancel := context.WithCancelCause(context.Background())
 				h := newHarness(t, turn{text: "partial", block: true})
 				defer cancel(nil)
@@ -43,6 +44,7 @@ func TestGivenUpAttemptWritesNothing(t *testing.T) {
 				}
 			})
 			t.Run("mid-tool "+cause.Error(), func(t *testing.T) {
+				t.Parallel()
 				ctx, cancel := context.WithCancelCause(context.Background())
 				h := newHarness(t, turn{text: "working", calls: []schema.ToolCall{call("s", "sleep", "{}")}, stop: "tool_calls"})
 				h.tool("sleep", unsafe, func(ctx context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {

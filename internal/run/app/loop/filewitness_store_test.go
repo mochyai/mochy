@@ -55,6 +55,7 @@ func fileCall(id, name, args string) fakeoai.Reply {
 // notice on Edit, unread files still block Delete, and the updated Edit
 // baseline persists for a subsequent attempt's Delete.
 func TestReadWitnessRestoredFromHistory(t *testing.T) {
+	t.Parallel()
 	matrix.Fresh(t, migrations, func(t *testing.T, fresh func(t *testing.T) store.DB) {
 		testWitnessRestored(t, fresh(t))
 	})

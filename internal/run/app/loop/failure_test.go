@@ -68,6 +68,7 @@ func TestFailureReason(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{err: tt.err})
 				o := h.mustDrive(app.Ended).Outcome
 				if o.Kind != domain.OutcomeFailed || o.Failure != tt.kind || o.Reason != tt.want {
@@ -90,6 +91,7 @@ func TestBindFailureReason(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		for _, wrapped := range []bool{false, true} {
 			t.Run(fmt.Sprintf("wrapped=%t", wrapped), func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t)
 				h.ports = func(p *app.Ports) {
 					p.Models = bindFunc(func() error {

@@ -141,6 +141,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("skill description", func(t *testing.T) {
+			t.Parallel()
 			cat := &fakeLiveCatalog{
 				skills: []wire.SkillSummary{{Name: "deploy", Description: "deploy\x00to\x00prod"}},
 			}
@@ -181,6 +182,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 		})
 
 		t.Run("skill description exceeding truncation budget", func(t *testing.T) {
+			t.Parallel()
 			budgetBytes := domain.MaxSkillDescTokens * toolsdomain.BytesPerToken
 			// nearCap is <= budgetBytes raw but exceeds budgetBytes after NUL -> U+FFFD
 			// expansion, proving sanitization runs before truncation.
@@ -232,6 +234,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 		})
 
 		t.Run("preset name", func(t *testing.T) {
+			t.Parallel()
 			cat := &fakeLiveCatalog{
 				presets: []wire.PresetSummary{{ID: "p1", Name: "Code\x00Reviewer", Description: "checks\x00diffs"}},
 			}
@@ -267,6 +270,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 		})
 
 		t.Run("instructions", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 				turn{text: "run1 done", stop: "stop"},

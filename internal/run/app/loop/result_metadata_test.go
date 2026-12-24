@@ -84,6 +84,7 @@ func unflushed(t *testing.T, d fx, w loopapp.Write) int64 {
 // events, the result and its metadata, next to each other and in that
 // order, with the metadata as given; nothing is left for a later flush.
 func TestRecordResultCommitsItsMetadata(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := adopted(t, d, &w, 1)
@@ -122,6 +123,7 @@ func TestRecordResultCommitsItsMetadata(t *testing.T) {
 // A batch streams each result whole before the next: its status, its
 // result, its metadata, as a stop that closes two questions writes them.
 func TestRecordResultsKeepEachMetadataWithItsResult(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := adopted(t, d, &w, 2)
@@ -182,6 +184,7 @@ func recordCost(t *testing.T, d fx, m *storetest.Meter, n int, withMeta bool) st
 // Metadata rides the result's own cut: RecordResults runs as many Txs and
 // statements with it as without, for one result and for a batch.
 func TestRecordResultMetadataCostsNoStatement(t *testing.T) {
+	t.Parallel()
 	var m storetest.Meter
 	matrix.Fresh(t, migrations, func(t *testing.T, fresh func(*testing.T) store.DB) {
 		for _, n := range []int{1, 2} {

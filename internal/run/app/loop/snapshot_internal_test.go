@@ -13,6 +13,7 @@ import (
 // A provider that sends whole snapshots shows each addition once; a text
 // that does not extend what was shown adds nothing.
 func TestSnapshotShowsOnlyTheAddition(t *testing.T) {
+	t.Parallel()
 	a, events := streamed(t, wallclock.Clock{})
 	read := schema.ToolCall{ID: "c1", Function: schema.FunctionCall{Name: "read", Arguments: "{}"}}
 	steps := []*schema.Message{

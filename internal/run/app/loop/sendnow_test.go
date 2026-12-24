@@ -17,6 +17,7 @@ func closed(ch <-chan struct{}) bool {
 // a later batch and another run's batch are untouched (old
 // TestSendNowEndsOnlyItsBatch).
 func TestSendNowEndsOnlyItsBatch(t *testing.T) {
+	t.Parallel()
 	b := NewBatches()
 	b.sendNow("r1") // no batch yet: nothing to move, nothing remembered
 	first := b.begin("r1")

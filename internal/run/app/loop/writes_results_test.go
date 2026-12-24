@@ -26,6 +26,7 @@ import (
 // question reads the question of r's call; a missing one is ok=false.
 // endAsk is call 0 ending with a result and call 1 asking for approval.
 func TestRecordEndAndAsk(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := endAsk(t, d, &w)
@@ -54,6 +55,7 @@ func TestRecordEndAndAsk(t *testing.T) {
 }
 
 func TestRecordFailedResult(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := adopted(t, d, &w, 1)
@@ -68,6 +70,7 @@ func TestRecordFailedResult(t *testing.T) {
 }
 
 func TestRecordResultStagesToolCallResultWithCommit(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := adopted(t, d, &w, 1)
@@ -96,6 +99,7 @@ func TestRecordResultStagesToolCallResultWithCommit(t *testing.T) {
 }
 
 func TestRecordLostFenceWritesNothing(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := endAsk(t, d, &w)
@@ -116,6 +120,7 @@ func TestRecordLostFenceWritesNothing(t *testing.T) {
 }
 
 func TestRecordBackgroundThenReplay(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := adopted(t, d, &w, 1)
@@ -148,6 +153,7 @@ func TestRecordBackgroundThenReplay(t *testing.T) {
 }
 
 func TestRecordAskTwiceOneQuestion(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := adopted(t, d, &w, 1)
@@ -175,6 +181,7 @@ func TestRecordAskTwiceOneQuestion(t *testing.T) {
 }
 
 func TestRecordSettleCancelled(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := adopted(t, d, &w, 1)
@@ -208,6 +215,7 @@ func TestRecordSettleCancelled(t *testing.T) {
 // its own, the same conclusion), answered or not, and one asking for
 // another machine writes nothing.
 func TestRecordApprovalsOneAtATime(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		rs := adopted(t, d, &w, 4)
@@ -271,6 +279,7 @@ func TestRecordApprovalsOneAtATime(t *testing.T) {
 // branch, WithdrawNotice.Fallback replaces both the persisted node and the
 // streamed TOOL_CALL_RESULT event so the notice is never delivered twice.
 func TestRecordResultWithdrawsReadNotice(t *testing.T) {
+	t.Parallel()
 	const (
 		noticeText   = "Process exited with code 0\nOutput:\ndone\n"
 		fallbackText = `{"error":"Session ended"}`
@@ -345,6 +354,7 @@ func TestRecordResultWithdrawsReadNotice(t *testing.T) {
 	}
 
 	t.Run("mid-tx rollback after withdraw then atomic commit", func(t *testing.T) {
+		t.Parallel()
 		both(t, func(t *testing.T, d fx) {
 			w := write(t, d, "1")
 			rs := adopted(t, d, &w, 2)
@@ -405,6 +415,7 @@ func TestRecordResultWithdrawsReadNotice(t *testing.T) {
 	})
 
 	t.Run("already claimed notice substitutes fallback result", func(t *testing.T) {
+		t.Parallel()
 		both(t, func(t *testing.T, d fx) {
 			w := write(t, d, "2")
 			rs := adopted(t, d, &w, 2)
@@ -453,6 +464,7 @@ func TestRecordResultWithdrawsReadNotice(t *testing.T) {
 	})
 
 	t.Run("foreign branch notice is untouched and substitutes fallback", func(t *testing.T) {
+		t.Parallel()
 		both(t, func(t *testing.T, d fx) {
 			w := write(t, d, "3")
 			rs := adopted(t, d, &w, 1)

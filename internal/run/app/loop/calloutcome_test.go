@@ -53,6 +53,7 @@ func TestForegroundCallOutcomeStatus(t *testing.T) {
 			}, execdomain.Cancelled},
 		} {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				ctx, stop := context.WithCancelCause(context.Background())
 				defer stop(nil)
 				h := newHarness(t, turn{calls: []schema.ToolCall{call("c", "probe", "{}")}, stop: "tool_calls"},
@@ -87,6 +88,7 @@ func TestUncommittedBackgroundHandoverAbortsDetached(t *testing.T) {
 		yieldable := tool.Traits{Idempotent: tool.No, Yieldable: tool.Yes, ConcurrentSafe: tool.No}
 		for _, stopBeforeCommit := range []bool{false, true} {
 			t.Run(map[bool]string{false: "committed", true: "stopped_before_commit"}[stopBeforeCommit], func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{calls: []schema.ToolCall{call("c", "fetch", "{}")}, stop: "tool_calls"},
 					turn{text: "done", stop: "stop"})
 				var exec kernel.ExecID

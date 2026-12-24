@@ -15,6 +15,7 @@ import (
 )
 
 func TestEnvLockPathPolicyLiveFencing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	migs := []store.Migrations{environmentdata.Migrations()}
 	db, err := sqlite.Open(ctx, matrix.Storage(t, store.EngineSQLite, migs), migs)

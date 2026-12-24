@@ -80,6 +80,7 @@ func TestClaimOnlyAtRoundBoundaries(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t)
 				h.model.turns = tt.turns(h)
 				tt.setup(h)

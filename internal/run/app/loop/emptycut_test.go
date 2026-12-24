@@ -35,6 +35,7 @@ func TestEmptyCutResponseFailsTheRun(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run("finish "+tt.finish, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{stop: tt.finish}, turn{text: "never", stop: "stop"})
 				res := h.mustDrive(app.Ended)
 				if got, want := h.roles(), []string{"user:hello"}; !slices.Equal(got, want) {

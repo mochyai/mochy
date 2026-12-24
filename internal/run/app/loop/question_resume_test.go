@@ -33,6 +33,7 @@ func TestConcludedQuestionResumesOnce(t *testing.T) {
 			{"superseded", inboxdomain.Superseded(""), runevent.QuestionSuperseded},
 		} {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{calls: []schema.ToolCall{call("q", "ask", `{"q":"color?"}`)}, stop: "tool_calls"})
 				h.tool("ask", asker, deferring(tool.DeferQuestion))
 				h.ports = func(p *app.Ports) { p.Settlements = app.Settlements{Inbox: h.mem.d.Stores.Inbox, Exec: h.mem.d.Exec} }

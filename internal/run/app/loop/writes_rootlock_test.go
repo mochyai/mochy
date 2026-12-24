@@ -20,6 +20,7 @@ import (
 // commit. None ends in a CAS conflict on the root. PG only: SQLite's one
 // writer serializes the two Tx outright.
 func TestLoopWritesQueueBehindStop(t *testing.T) {
+	t.Parallel()
 	type racer func(context.Context) error
 	cases := []struct {
 		name string
@@ -47,6 +48,7 @@ func TestLoopWritesQueueBehindStop(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			var waits storetest.LockWaits
 			matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
 				a, b := newFx(t, db), newFx(t, db)

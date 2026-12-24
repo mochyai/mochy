@@ -13,6 +13,7 @@ import (
 // empty arguments field then sends a call with none (old
 // TestNormalizeEmptyToolCallArguments). Arguments given are kept.
 func TestTrimStoresNoArgumentCallAsEmptyObject(t *testing.T) {
+	t.Parallel()
 	m := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
 		{ID: "tc_empty", Function: schema.FunctionCall{Name: "Environment"}},
 		{ID: "tc_args", Function: schema.FunctionCall{Name: "Bash", Arguments: `{"command":"pwd"}`}},

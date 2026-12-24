@@ -57,6 +57,7 @@ func TestFinishReasonDecidesMarker(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run("finish "+tt.finish, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{text: "x", calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: tt.finish},
 					turn{text: "done", stop: "stop"})
 				h.tool("read", idem, reply("file"))
@@ -77,6 +78,7 @@ func TestFinishReasonDecidesMarker(t *testing.T) {
 			})
 			if tt.failure == runevent.FailureOutputTruncated {
 				t.Run("finish "+tt.finish+" with salvage split", func(t *testing.T) {
+					t.Parallel()
 					idx0 := 0
 					keepCall := call("c1", "read", "{}")
 					keepCall.Index = &idx0

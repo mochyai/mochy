@@ -145,6 +145,7 @@ func sendThrough(t *testing.T, ad protocolAdapter, msgs []*schema.Message) []byt
 // the conversation. Without a prompt the request has no system prompt at
 // all.
 func TestSnapshotLeadsTheConversationOnEveryProtocol(t *testing.T) {
+	t.Parallel()
 	ref := func(seq kernel.Seq) wire.NodeRef { return wire.NodeRef{Branch: "b1", Seq: seq} }
 	snapshot := domain.WrapSystemReminder("environment\n\nUser prefers short answers.\n\n" + ambientNote)
 	epoch := func(instructions, seg string) wire.ContextEpochEntry {
@@ -244,6 +245,7 @@ func responsesLayoutTurns(system *string, turns []wireTurn) []wireTurn {
 // on Responses and user elsewhere, while real user turns, untrusted task
 // notices, and compaction handoffs stay user across every protocol.
 func TestDeveloperProjectionAndTrustBoundaryAcrossProtocols(t *testing.T) {
+	t.Parallel()
 	ref := func(seq kernel.Seq) wire.NodeRef { return wire.NodeRef{Branch: "b1", Seq: seq} }
 	snapshot := domain.WrapSystemReminder("environment\n\nUser prefers short replies.\n\n" + ambientNote)
 	deltaText := "<system-reminder>\n[Context update] web month updated\n</system-reminder>"
@@ -349,6 +351,7 @@ func describe(l wireLayout) string {
 // A snapshot whose frozen prose is not in the renderer's shell goes out as
 // one user message of two text parts, the memory reminder second.
 func TestSnapshotInAnotherShellSendsTwoParts(t *testing.T) {
+	t.Parallel()
 	frozen := "<system-reminder>\nframed another way\n</system-reminder>"
 	a := &attempt{d: &Driver{registry: wire.NewRegistry()}, snapshots: map[string]wire.ToolSnapshot{},
 		calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}}
@@ -392,6 +395,7 @@ func (s *statCounter) Stat(_ context.Context, _ kernel.OwnerID, key string) (fil
 // image is sized and projected in the same pass as Body's, and the memory
 // follows the projected parts.
 func TestLegacyImageSnapshotIsProjectedWithBody(t *testing.T) {
+	t.Parallel()
 	stats := &statCounter{}
 	epoch := wire.Node{ID: "e1", Role: wire.RoleInjection,
 		Parts:        wire.Parts{wire.Text{Text: "env"}, wire.Image{Key: "k-snap", Mime: "image/png"}},

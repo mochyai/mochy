@@ -116,6 +116,7 @@ func TestCompactionReportsProgress(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("committed", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t)
 			seedPath(h, "u:"+strings.Repeat("u", 30000))
 			h.tool("bulk", tool.Traits{ConcurrentSafe: tool.Yes}, bulk(35000))
@@ -151,6 +152,7 @@ func TestCompactionReportsProgress(t *testing.T) {
 			}
 		})
 		t.Run("failed", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t)
 			seedPath(h, "u:"+strings.Repeat("u", 600), "a:ok", "u:"+strings.Repeat("v", 600))
 			m := &windowModel{window: 1000, summaries: []turn{{calls: []schema.ToolCall{call("s1", "bulk", `{}`)}}}}
@@ -239,6 +241,7 @@ func TestRetryAfterCompactionSendsCompactedInput(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		for _, switched := range []bool{false, true} {
 			t.Run(fmt.Sprintf("switched=%v", switched), func(t *testing.T) {
+				t.Parallel()
 				big := strings.Repeat("u", 1600)
 				h := newHarness(t)
 				seedPath(h, "u:"+big, "a:ok", "u:"+strings.Repeat("v", 1000))
@@ -285,6 +288,7 @@ func TestCompactionContextStartUID(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 				h := newHarness(t)
 				h.mem = newMemOf(h.t, h.mem.d.DB.Engine())

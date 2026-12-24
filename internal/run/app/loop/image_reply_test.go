@@ -45,6 +45,7 @@ func TestImageReplyTextOnce(t *testing.T) {
 			{"part only", func() *schema.Message { m := imageChunk("a red circle"); m.Content = ""; return m }()},
 		} {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{raw: []*schema.Message{c.chunk}})
 				h.mustDrive(app.Ended)
 				if got := texts(h); got != "a red circle" {

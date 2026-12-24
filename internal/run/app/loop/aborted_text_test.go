@@ -17,6 +17,7 @@ import (
 // history is set on the attempt directly: this is the request the model
 // would see were one ever there.
 func TestUnansweredCallIsShownTheAbortedText(t *testing.T) {
+	t.Parallel()
 	call := func(id string) schema.ToolCall {
 		return schema.ToolCall{ID: id, Function: schema.FunctionCall{Name: "read", Arguments: "{}"}}
 	}

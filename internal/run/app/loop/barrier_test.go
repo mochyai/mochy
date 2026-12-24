@@ -193,6 +193,7 @@ func TestBarrierSegmentsWitnessAndLaterLease(t *testing.T) {
 func TestBarrierChainedWritesAndQueryEnvironmentsSerial(t *testing.T) {
 	t.Parallel()
 	t.Run("chained writes", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
 				call("e0", "Edit", `{"file_path":"/x.go"}`),
@@ -235,6 +236,7 @@ func TestBarrierChainedWritesAndQueryEnvironmentsSerial(t *testing.T) {
 	})
 
 	t.Run("Environment serializes cross-session grant", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
 				call("q0", "Environment", `{"action":"list","scope":"all"}`),
@@ -318,6 +320,7 @@ func (r *staticResolver) Do(context.Context, kernel.BranchID) (execenv.World, er
 func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 	t.Parallel()
 	t.Run("same batch atomic pre-close and spill guard", func(t *testing.T) {
+		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
@@ -388,6 +391,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 	})
 
 	t.Run("crash after deny keeps WebFetch World nil on second takeover", func(t *testing.T) {
+		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
@@ -446,6 +450,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 	})
 
 	t.Run("single-Tx rollback commits neither inbox question nor pre-closed result", func(t *testing.T) {
+		t.Parallel()
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			h := withApprovals(newHarness(t,
 				turn{calls: []schema.ToolCall{
@@ -478,6 +483,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 	})
 
 	t.Run("approve recovery keeps pre-closed Write closed", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := withApprovals(newHarness(t,
 				turn{calls: []schema.ToolCall{
@@ -517,6 +523,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 	})
 
 	t.Run("subsequent OK Environment resets spill guard for WebFetch", func(t *testing.T) {
+		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
@@ -544,6 +551,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 	})
 
 	t.Run("real tools Catalog Read cloud and WebFetch shape spillover", func(t *testing.T) {
+		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
@@ -801,6 +809,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Parallel()
 
 	t.Run("all undeclared calls handled without panic", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{call("u0", "UnknownTool", `{}`)}, stop: "tool_calls"},
 			turn{text: "recovered", stop: "stop"})
@@ -812,6 +821,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	})
 
 	t.Run("undeclared tool between declared tools does not deadlock", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
 				call("e0", "Edit", `{}`),
@@ -830,6 +840,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	})
 
 	t.Run("upstream error blocks downstream via batchErr", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
 				call("e0", "Edit", `{}`),
@@ -852,6 +863,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	})
 
 	t.Run("release panic isolated and final guard respected", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
 				call("e0", "Edit", `{}`),
@@ -889,6 +901,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	})
 
 	t.Run("segment-0 pre-cancel blocks dispatch before starting tool", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t, turn{text: "done", stop: "stop"})
 		h.tool("Read", safeRead, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
 			t.Error("Read must not start when ctx is canceled before segment-0 waitGate")
@@ -915,6 +928,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	})
 
 	t.Run("cancel concurrent with barrier release prevents downstream start", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t,
 			turn{calls: []schema.ToolCall{
 				call("e0", "Edit", `{}`),
@@ -941,6 +955,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	})
 
 	t.Run("inactive panic does not deadlock mu and propagates batchErr", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t, turn{text: "done", stop: "stop"})
 		h.tool("Edit", serialWrite, reply("edited"))
 		// Seed an open assistant turn calling an inactive tool ("Ghost") followed

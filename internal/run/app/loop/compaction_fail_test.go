@@ -82,6 +82,7 @@ func sizes(reqs [][]*schema.Message) string {
 // before the latest reply as the run's request would, results in call
 // order; the latest reply stays raw.
 func TestCompactionSummarizesBeforeTheLatestReply(t *testing.T) {
+	t.Parallel()
 	var got []string
 	h, _ := refusing(t, func(_ int, in []*schema.Message) turn {
 		got = contents(in)
@@ -101,7 +102,9 @@ func TestCompactionSummarizesBeforeTheLatestReply(t *testing.T) {
 // segment of that prefix, and the next summary merges it with what came
 // after; the last segment ends before the kept reply.
 func TestCompactionBacksOffWhenSummaryOverflows(t *testing.T) {
+	t.Parallel()
 	t.Run("segmented", func(t *testing.T) {
+		t.Parallel()
 		var reqs [][]*schema.Message
 		h, _ := refusing(t, func(n int, in []*schema.Message) turn {
 			reqs = append(reqs, in)
@@ -122,6 +125,7 @@ func TestCompactionBacksOffWhenSummaryOverflows(t *testing.T) {
 		}
 	})
 	t.Run("merge overflows", func(t *testing.T) {
+		t.Parallel()
 		h, _ := refusing(t, func(n int, _ []*schema.Message) turn {
 			if n == 2 {
 				return turn{text: "Summary", stop: "stop"}
@@ -135,6 +139,7 @@ func TestCompactionBacksOffWhenSummaryOverflows(t *testing.T) {
 		}
 	})
 	t.Run("exhausted", func(t *testing.T) {
+		t.Parallel()
 		var reqs [][]*schema.Message
 		h, _ := refusing(t, func(_ int, in []*schema.Message) turn {
 			reqs = append(reqs, in)
@@ -154,8 +159,10 @@ func TestCompactionBacksOffWhenSummaryOverflows(t *testing.T) {
 // since the summary was planned, a database error) writes no segment and
 // keeps the request's context; the summary is asked for once.
 func TestCompactionLeavesNoTrace(t *testing.T) {
+	t.Parallel()
 	for _, c := range []string{"empty", "model-error", "canceled", "new-message", "new-compaction", "database-error"} {
 		t.Run(c, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			failTx := false
@@ -233,6 +240,7 @@ func TestCompactionLeavesNoTrace(t *testing.T) {
 // system's kind and text: an upstream error naming the compaction, or the
 // cut round's own text.
 func TestCompactionSummaryReply(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		reply  turn
@@ -245,6 +253,7 @@ func TestCompactionSummaryReply(t *testing.T) {
 		{"filtered", turn{text: "<summary>partial", stop: "content_filter"}, runevent.FailureContentFiltered, "输出被提前终止（content_filter）"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			h, _ := refusing(t, func(int, []*schema.Message) turn { return c.reply })
 			res := h.mustDrive(app.Ended)
 			if o := res.Outcome; o.Failure != c.kind || o.Reason != c.reason {
@@ -262,6 +271,7 @@ func TestCompactionSummaryReply(t *testing.T) {
 // one the crashed attempt would have sent, and judges a refusal of it as
 // the crashed one would: still too long after compaction.
 func TestCompactionSurvivesACrash(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancelCause(context.Background())
 	h, m := refusing(t, func(int, []*schema.Message) turn { return turn{text: "Summary", stop: "stop"} })
 	m.replies = append(m.replies, turn{hook: func() { cancel(errGiveUp) }, err: errInfra})

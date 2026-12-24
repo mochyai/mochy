@@ -112,6 +112,7 @@ func geminiEvents(chunks ...string) string {
 // sends the three calls back, the first with its signature and the others
 // with none, and their results in order, as one content.
 func TestGeminiParallelCallsAcrossChunks(t *testing.T) {
+	t.Parallel()
 	sig := base64.StdEncoding.EncodeToString([]byte("sa"))
 	call := func(p, sig string) string {
 		s := `{"functionCall":{"name":"Read","args":{"p":"` + p + `"}}`
@@ -237,6 +238,7 @@ func TestGeminiParallelCallsAcrossChunks(t *testing.T) {
 // A call's arguments reach the tool as the model wrote them, numbers in
 // their own spelling and precision, and go back so in the next request.
 func TestGeminiToolGetsItsArgumentsAsWritten(t *testing.T) {
+	t.Parallel()
 	const args = `{"n":9007199254740993,"f":1.0}`
 	up := &geminiUpstream{streams: []string{
 		geminiEvents(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"Count","args":` + args +
@@ -273,6 +275,7 @@ func TestGeminiToolGetsItsArgumentsAsWritten(t *testing.T) {
 // cut round: it answers again, and the next request holds only what came
 // before, never the cut call.
 func TestGeminiCutCallIsKeptNotReplayed(t *testing.T) {
+	t.Parallel()
 	sig := base64.StdEncoding.EncodeToString([]byte("sa"))
 	up := &geminiUpstream{streams: []string{
 		geminiEvents(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"Read","args":{"p":"a"}},` +

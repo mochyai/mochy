@@ -21,6 +21,7 @@ import (
 // the stream's gens, AdoptExecs, RecordResults' effects. Node and
 // execution ids are global, so every case gets a database of its own.
 func TestWritesContract(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		fn   func(*testing.T, *subject)

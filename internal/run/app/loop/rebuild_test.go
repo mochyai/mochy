@@ -160,6 +160,7 @@ func TestContinueRegeneratesTruncatedRound(t *testing.T) {
 			{"a reply keeps its text", "go on", []string{"user:hello", "assistant:half", "user:go on"}},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{text: "full", stop: "stop"})
 				h.mem.Seed(cut, end)
 				if tt.input != "" {

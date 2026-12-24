@@ -22,6 +22,7 @@ import (
 // "/" and ".agents/memories" allowed, keeps preset skills strictly read-only,
 // and denies all other personal cloud paths.
 func TestMergePathPoliciesPreservesMemoryDenyWriteAndReadOnlySkills(t *testing.T) {
+	t.Parallel()
 	commitCalled := false
 	memPolicy := &toolrt.PathPolicy{
 		DenyWrite: []toolrt.PathRule{
@@ -234,6 +235,7 @@ func TestDriverIsolatedResolvesNonDefaultSkillBasePath(t *testing.T) {
 // branch locks precede Step 3 files locks), and OnRead are chained from both
 // base and overlay without dropping either.
 func TestMergePathPoliciesChainsAllHooks(t *testing.T) {
+	t.Parallel()
 	var order []string
 	base := &toolrt.PathPolicy{
 		ValidateWrite: func(_ context.Context, _ toolrt.WriteValidation) (string, error) {

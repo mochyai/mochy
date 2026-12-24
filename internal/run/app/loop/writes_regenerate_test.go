@@ -21,6 +21,7 @@ import (
 // appends no user turn, and a resumed attempt (another process reading the
 // committed state) builds the same input; the original branch is unchanged.
 func TestRegenerateWithoutAnchorKeepsInput(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		src := answered(t, d, "1")
 		p := regen(t, "g", src, rundomain.Regenerate(src.Branch, "", 0))
@@ -48,6 +49,7 @@ func TestRegenerateWithoutAnchorKeepsInput(t *testing.T) {
 // cut short (an incomplete assistant with a call) is not part of the
 // regenerated input, which ends at the user node.
 func TestRegenerateDropsTruncatedRound(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		open(t, d, w)
@@ -74,6 +76,7 @@ func TestRegenerateDropsTruncatedRound(t *testing.T) {
 }
 
 func TestRegeneratePlanRefused(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		bare := plan(t, "1", rundomain.NewTree(), "t-1", "b-1")
 		bare.Message = nil // a tree with no user node
@@ -108,6 +111,7 @@ func TestRegeneratePlanRefused(t *testing.T) {
 // Forks by message number and from the root; a root edit is a sibling of
 // the first user node.
 func TestForkByNoAndFromRoot(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		src := answered(t, d, "1")
 		h, err := d.Conversation.BranchRows(ctx, owner, src.Branch)

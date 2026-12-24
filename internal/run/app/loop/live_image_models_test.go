@@ -76,6 +76,7 @@ func TestLiveImageModelsContextInjectionAndGating(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("inactive generate_image never queries catalog", func(t *testing.T) {
+			t.Parallel()
 			imgCat := &fakeImageModelCatalog{entries: testImageCatalogEntries()}
 			h := newHarness(t, turn{text: "hi", stop: "stop"})
 			h.ports = func(p *app.Ports) { p.ImageModels = imgCat }
@@ -92,6 +93,7 @@ func TestLiveImageModelsContextInjectionAndGating(t *testing.T) {
 		})
 
 		t.Run("active generate_image injects only available image models and preserves folded state on transient error", func(t *testing.T) {
+			t.Parallel()
 			imgCat := &fakeImageModelCatalog{entries: testImageCatalogEntries()}
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},

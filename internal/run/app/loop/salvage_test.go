@@ -120,6 +120,7 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 	t.Parallel()
 
 	t.Run("interrupted Retry commits [M2, M1] atomically with NextRoute, runs Keep, and continues", func(t *testing.T) {
+		t.Parallel()
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			repo := newMemRouteRepo()
 			sal := &modelapp.Salvage{
@@ -186,6 +187,7 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 	})
 
 	t.Run("interrupted Switch emits Switched notice after lock release without deadlock", func(t *testing.T) {
+		t.Parallel()
 		repo := newMemRouteRepo()
 		fb := &modelapp.Fallback{
 			From:    modeldomain.ChannelRef{ID: "ch-a", Name: "A"},
@@ -231,6 +233,7 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 	})
 
 	t.Run("deferred channel stop runs Keep tools first across inbox and crash takeover then stops with original error", func(t *testing.T) {
+		t.Parallel()
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			repo := newMemRouteRepo()
 			origErr := &modelapp.CallError{
@@ -308,6 +311,7 @@ func TestSalvageLengthClosingEventsAndValidation(t *testing.T) {
 	t.Parallel()
 
 	t.Run("length salvage with nil Remnant emits closing events and runs Keep", func(t *testing.T) {
+		t.Parallel()
 		sal := &modelapp.Salvage{
 			Split: &modelapp.StreamSplit{
 				Keep: &schema.Message{
@@ -358,6 +362,7 @@ func TestSalvageLengthClosingEventsAndValidation(t *testing.T) {
 	})
 
 	t.Run("NextRoute != nil with nil Stores.Models returns explicit error", func(t *testing.T) {
+		t.Parallel()
 		sal := &modelapp.Salvage{
 			Split: &modelapp.StreamSplit{
 				Keep: schema.AssistantMessage("p", []schema.ToolCall{
@@ -447,6 +452,7 @@ func TestSalvageCombinedWithPart1WriteBarrierAndTakeover(t *testing.T) {
 	t.Parallel()
 
 	t.Run("salvage [Read, Edit, exec_command] preserves write-serial order and crash takeover", func(t *testing.T) {
+		t.Parallel()
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			repo := newMemRouteRepo()
 			sal := &modelapp.Salvage{
@@ -526,6 +532,7 @@ func TestSalvageCombinedWithPart1WriteBarrierAndTakeover(t *testing.T) {
 	})
 
 	t.Run("salvage [Read, Agent] crash during Read dispatches Agent on takeover via ReadResult(ErrNotFound)", func(t *testing.T) {
+		t.Parallel()
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
@@ -573,6 +580,7 @@ func TestSalvageCombinedWithPart1WriteBarrierAndTakeover(t *testing.T) {
 	})
 
 	t.Run("salvage [Read, Edit, exec_command] crash during Edit interrupts Edit and exec_command", func(t *testing.T) {
+		t.Parallel()
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
@@ -727,6 +735,7 @@ func TestSalvageClosingHeldEventsImages(t *testing.T) {
 	}
 
 	t.Run("Keep with nil Remnant emits keyed image_content", func(t *testing.T) {
+		t.Parallel()
 		keep := imageChunk("drawn")
 		keep.ToolCalls = []schema.ToolCall{
 			{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
@@ -757,6 +766,7 @@ func TestSalvageClosingHeldEventsImages(t *testing.T) {
 	})
 
 	t.Run("concurrent user stop fallback reuses stored key and emits keyed image_content", func(t *testing.T) {
+		t.Parallel()
 		repo := newMemRouteRepo()
 		keep := imageChunk("drawn")
 		keep.ToolCalls = []schema.ToolCall{

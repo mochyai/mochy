@@ -101,6 +101,7 @@ func TestStreamDerivedCallIDs(t *testing.T) {
 		// With salvage split on length: Keep[0] preserves live derived ID d(0) on M1 and runs;
 		// Remnant[1,2] folds onto M2 (Incomplete) and neither runs.
 		t.Run("with salvage split", func(t *testing.T) {
+			t.Parallel()
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
 					Keep: schema.AssistantMessage("", []schema.ToolCall{

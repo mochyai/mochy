@@ -147,6 +147,7 @@ func geminiModelTurn(t *testing.T, body map[string]any) []map[string]any {
 // part signatures, bound to the parts the reply came with, stay home, so a
 // reply without calls does not send its image's signature on the caption.
 func TestFoldedGeminiReplyRequest(t *testing.T) {
+	t.Parallel()
 	ok := geminiEvents(`{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
 	extras := wire.Extras{Origin: "ch-1/gemini-3.8-flash", Values: map[string]json.RawMessage{
 		"gemini_part_signatures": rawJSON([][]byte{[]byte("st"), []byte("si")}),
@@ -211,6 +212,7 @@ var claudeOK = typedEvents(
 // it was, goes back without thinking, its caption with the notes and its
 // call.
 func TestFoldedClaudeReplyRequest(t *testing.T) {
+	t.Parallel()
 	const origin = "ch-1/claude-opus-5-5"
 	caption := "here it is\n" + foldNote
 	t.Run("plain", func(t *testing.T) {
@@ -244,6 +246,7 @@ func TestFoldedClaudeReplyRequest(t *testing.T) {
 // which hold the caption as it was, and the reasoning only they could
 // replay, stay home.
 func TestFoldedResponsesReplyRequest(t *testing.T) {
+	t.Parallel()
 	const origin = "ch-1/gpt-5.5"
 	ok := typedEvents(`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"ok"}`,
 		`{"type":"response.completed","response":{"id":"resp_x","status":"completed","output":[`+

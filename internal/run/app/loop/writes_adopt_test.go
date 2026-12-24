@@ -20,6 +20,7 @@ import (
 // takeBack moves the run's writer lease to the next gen as this process,
 // as a takeover attempt of the run does.
 func TestAdoptExecs(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		round(t, d, &w)
@@ -54,6 +55,7 @@ func TestAdoptExecs(t *testing.T) {
 }
 
 func TestAdoptExecsAllOrNothing(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		round(t, d, &w)
@@ -74,6 +76,7 @@ func TestAdoptExecsAllOrNothing(t *testing.T) {
 // exec key while its holder lives; once that process died it takes it over
 // at the next gen.
 func TestAdoptExecsNewGenAfterExpiry(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		round(t, d, &w)

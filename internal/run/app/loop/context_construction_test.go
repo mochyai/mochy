@@ -337,6 +337,7 @@ func TestSharedBoundaryReadSnapshotAndConditionalPresets(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("no Agent tool skips presets", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{text: "hi", stop: "stop"})
 			cat := &fakeLiveCatalog{presets: []wire.PresetSummary{{ID: "p1", Name: "Coder", Description: "codes"}}}
 			cs := &fakeCloudSpace{spaceID: "space-unused"}
@@ -354,6 +355,7 @@ func TestSharedBoundaryReadSnapshotAndConditionalPresets(t *testing.T) {
 			}
 		})
 		t.Run("Agent active shares one DB.Read snapshot and skips StepClaim", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{text: "hi", stop: "stop"})
 			h.tool("Agent", tool.Traits{ConcurrentSafe: tool.Yes, Defers: tool.DeferDelegation}, reply("ok"))
 			cat := &fakeLiveCatalog{presets: []wire.PresetSummary{{ID: "p1", Name: "Coder", Description: "codes"}}}
@@ -394,6 +396,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("clean turn 1 opens epoch in fenced boundary CommitBoundary", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{text: "ok", stop: "stop"})
 			h.system = "be concise"
 			h.tool("read", idem, reply("file"))
@@ -423,6 +426,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 		})
 
 		t.Run("open tool call on legacy branch settles before opening Epoch", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{text: "after settle", stop: "stop"})
 			h.tool("read", idem, reply("file"))
 			// Legacy branch with an open tool call and no ContextEpoch yet.
@@ -451,6 +455,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 		})
 
 		t.Run("fallback b: queued-only root waits for StepClaim before opening Epoch", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{text: "ok", stop: "stop"})
 			// Open a brand new empty branch b2 (no seeded user node) and queue an inbox item.
 			b2 := kernel.BranchID("b2")
@@ -488,6 +493,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 		})
 
 		t.Run("already-finished run writes no Epoch and skips EpochContributor", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t)
 			var epochCalls atomic.Int32
 			h.epochContrib = []inject.EpochContributor{epochMemories{&epochCalls}}
@@ -508,6 +514,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 		})
 
 		t.Run("OpenStream stream recovery commits partial before boundary opens Epoch", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{text: "recovered follow-up", stop: "stop"})
 			// Pre-seed durable partial output on an earlier attempt of r1 so
 			// OpenStream recovers it (n != nil) and must skip Epoch piggyback.
@@ -1203,6 +1210,7 @@ func TestSkillListingFailureKeepsFoldedCatalog(t *testing.T) {
 	listErr := errors.New("skill store unavailable")
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("mid run", func(t *testing.T) {
+			t.Parallel()
 			cat := &fakeLiveCatalog{skills: []wire.SkillSummary{{Name: "deploy", Description: "v1 deploy"}}}
 			logs := &lockedLog{}
 			h := newHarness(t,
@@ -1245,6 +1253,7 @@ func TestSkillListingFailureKeepsFoldedCatalog(t *testing.T) {
 			}
 		})
 		t.Run("narrowed selection", func(t *testing.T) {
+			t.Parallel()
 			cat := &fakeLiveCatalog{skills: []wire.SkillSummary{
 				{Name: "deploy", Description: "v1 deploy"}, {Name: "review", Description: "v1 review"},
 			}}
@@ -1267,6 +1276,7 @@ func TestSkillListingFailureKeepsFoldedCatalog(t *testing.T) {
 			}
 		})
 		t.Run("first boundary", func(t *testing.T) {
+			t.Parallel()
 			cat := &fakeLiveCatalog{skills: []wire.SkillSummary{{Name: "deploy", Description: "v1 deploy"}}, listErr: listErr}
 			h := newHarness(t, turn{text: "done", stop: "stop"})
 			h.catalog = cat
@@ -1304,6 +1314,7 @@ func TestRebakeWaitsForCompactedSkills(t *testing.T) {
 			{"older layout", wire.EpochReasonLayoutUpgrade},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				content := "<skill_content name=\"deploy\">\nDeploy safely.\n</skill_content>"
 				cat := &fakeLiveCatalog{skills: []wire.SkillSummary{{Name: "deploy", Description: "deploy"}}}
 				cat.setLoadedSkill("deploy", "/skills/deploy", content)

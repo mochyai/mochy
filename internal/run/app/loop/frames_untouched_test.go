@@ -51,6 +51,7 @@ func TestCommitLeavesTheFramesTheModelServedAlone(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("whole round", func(t *testing.T) {
+			t.Parallel()
 			fs := frames()
 			before := snapshot(t, fs)
 			h := newHarness(t, turn{raw: fs}, turn{text: "done", stop: "stop"})
@@ -73,6 +74,7 @@ func TestCommitLeavesTheFramesTheModelServedAlone(t *testing.T) {
 			}
 		})
 		t.Run("replaced attempt", func(t *testing.T) {
+			t.Parallel()
 			fs := frames()[:3]
 			before := snapshot(t, fs)
 			h := newHarness(t, turn{raw: fs, streamErr: errReset}, turn{text: "whole"})

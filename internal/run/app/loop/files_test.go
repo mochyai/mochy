@@ -136,6 +136,7 @@ func TestReadWitnessExpiresBehindSegment(t *testing.T) {
 			{"read compacted", "a1", true},
 		} {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{calls: []schema.ToolCall{call("c3", "Edit", `{}`)}}, turn{text: "done"})
 				s := readState
 				h.mem.Seed(

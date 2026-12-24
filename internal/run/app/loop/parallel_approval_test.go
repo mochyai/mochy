@@ -172,6 +172,7 @@ func TestParallelCallsAskOtherMachinesInTurn(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		for _, early := range []bool{false, true} {
 			t.Run(map[bool]string{false: "answered after both asked", true: "answered while the second asks"}[early], func(t *testing.T) {
+				t.Parallel()
 				h := withApprovals(newHarness(t, turn{calls: []schema.ToolCall{
 					call("a", "use", `{"machine":"m1"}`), call("b", "use", `{"machine":"m2"}`)}, stop: "tool_calls"}))
 				h.tool("use", switcher, switching(h))

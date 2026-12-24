@@ -10,6 +10,7 @@ import (
 )
 
 func TestExecEnvStateUsesRealWorldMetadata(t *testing.T) {
+	t.Parallel()
 	persistent := envapp.EnvironmentRef{ID: "w_pers", Kind: envdomain.LifecyclePersistentWorkspace, Name: "My Persistent WS"}
 	ephemeral := envapp.EnvironmentRef{ID: "w_ephem", Kind: envdomain.LifecycleEphemeralSandbox, Name: "Scratch Box", Image: "debian:12", WorkDir: "/project"}
 	got := execEnvStateOf(envapp.ExecutionContext{
@@ -39,6 +40,7 @@ func TestExecEnvStateUsesRealWorldMetadata(t *testing.T) {
 }
 
 func TestHasExecEnvSurface(t *testing.T) {
+	t.Parallel()
 	snaps := func(names ...string) []wire.ToolSnapshot {
 		out := make([]wire.ToolSnapshot, len(names))
 		for i, n := range names {

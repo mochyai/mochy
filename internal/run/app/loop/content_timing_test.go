@@ -12,6 +12,7 @@ import (
 )
 
 func TestContentTimingSurvivesRecovery(t *testing.T) {
+	t.Parallel()
 	clk := logicalclock.New(time.Unix(1000, 0))
 	a, events := streamed(t, clk)
 	a.chunk(&schema.Message{Role: schema.Assistant, ReasoningContent: "thinking"})
@@ -56,6 +57,7 @@ func TestContentTimingSurvivesRecovery(t *testing.T) {
 // recovery: it opens no message, adds no image and does not extend the
 // round's content timing.
 func TestRecoverySkipsKeylessImageWhole(t *testing.T) {
+	t.Parallel()
 	text := runevent.NewTextMessageContent("m1", "answer")
 	text.ContentAt = 10
 	legacy, err := runevent.NewCustom(runevent.ImageContentName, map[string]any{

@@ -27,6 +27,7 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 	t.Parallel()
 
 	t.Run("manual compaction emits compaction_started and summary in snapshot", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t)
 			h.spec = func(s *app.AttemptSpec) {
@@ -96,6 +97,7 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 	})
 
 	t.Run("proactive compaction on same-run committed reply carries its No", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t,
 			turn{
 				raw: []*schema.Message{{
@@ -160,6 +162,7 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 	})
 
 	t.Run("legacy unnamed kept reply emits message_id without message_uid", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t)
 		h.spec = func(s *app.AttemptSpec) {
 			s.Kind = "compact"
@@ -210,6 +213,7 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 	})
 
 	t.Run("backoff partial commit then final failure emits no activity snapshot", func(t *testing.T) {
+		t.Parallel()
 		h, _ := refusing(t, func(n int, _ []*schema.Message) turn {
 			switch n {
 			case 1:
@@ -247,6 +251,7 @@ func TestLiveSkillUpdateEmitsContextNotice(t *testing.T) {
 	t.Parallel()
 
 	t.Run("mid-run skill delta emits context_notice anchored to non-tool node", func(t *testing.T) {
+		t.Parallel()
 		cat := &fakeLiveCatalog{skills: []wire.SkillSummary{
 			{Name: "alpha", Description: "alpha v1"},
 			{Name: "beta", Description: "beta v1"},
@@ -315,6 +320,7 @@ func TestLiveSkillUpdateEmitsContextNotice(t *testing.T) {
 	})
 
 	t.Run("non-skill delta emits no context_notice", func(t *testing.T) {
+		t.Parallel()
 		cat := &fakeLiveCatalog{skills: []wire.SkillSummary{
 			{Name: "alpha", Description: "alpha v1"},
 		}}
@@ -351,6 +357,7 @@ func TestLiveSkillUpdateEmitsContextNotice(t *testing.T) {
 	})
 
 	t.Run("post-compaction epoch absorbing skill changes emits no context_notice", func(t *testing.T) {
+		t.Parallel()
 		cat := &fakeLiveCatalog{skills: []wire.SkillSummary{
 			{Name: "alpha", Description: "alpha v1"},
 		}}

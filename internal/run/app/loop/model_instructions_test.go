@@ -21,6 +21,7 @@ func TestModelInstructionsEmittedAsDeveloperAfterSystem(t *testing.T) {
 	t.Parallel()
 
 	t.Run("text_run", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t, turn{text: "done", stop: "stop"})
 			h.system = "AGENT_SYSTEM"
@@ -76,6 +77,7 @@ func TestModelInstructionsEmittedAsDeveloperAfterSystem(t *testing.T) {
 	})
 
 	t.Run("mid_conversation_change_appends_tail_delta_and_keeps_header_frozen", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			m := &windowModel{window: 1_000_000}
 			h := newHarness(t)
@@ -156,6 +158,7 @@ func TestModelInstructionsEmittedAsDeveloperAfterSystem(t *testing.T) {
 	})
 
 	t.Run("pure_image_run_omits_model_instructions", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t, turn{text: "image ok", stop: "stop"})
 			h.system = "AGENT_SYSTEM"

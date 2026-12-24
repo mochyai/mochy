@@ -20,6 +20,7 @@ func attachRef(node string, idx int) resourceuri.AttachmentRef {
 // node's attachments, a file before an image counting too, and never as an
 // attachment:/ string; an image kept only inline is not shown.
 func TestRoundMediaEventsStorePlaces(t *testing.T) {
+	t.Parallel()
 	n := wire.Node{ID: "a1", Role: wire.RoleAssistant, Parts: wire.Parts{
 		wire.Text{Text: "here"},
 		wire.File{Key: "k/doc", Name: "a.pdf", Mime: "application/pdf"},
@@ -59,6 +60,7 @@ func TestRoundMediaEventsStorePlaces(t *testing.T) {
 // A scaled copy's metadata names its original and, when the run's path
 // holds it, the original's blob key, so the client merges the two.
 func TestResultMetadataNamesTheOriginal(t *testing.T) {
+	t.Parallel()
 	n := wire.Node{ID: "t1", Role: wire.RoleTool, Parts: wire.Parts{
 		wire.ToolResult{CallID: "c1", Name: "Read", Status: wire.ToolOK, Content: "ok"},
 		wire.Image{Key: "k/copy", Mime: "image/jpeg", SourceRef: attachRef("a1", 1)},

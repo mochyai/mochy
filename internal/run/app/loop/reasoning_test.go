@@ -108,6 +108,7 @@ func TestReasoningDuration(t *testing.T) {
 		})
 
 		t.Run("a thought that resumes adds up", func(t *testing.T) {
+			t.Parallel()
 			clk, pace := paceBy(0, time.Second, 10*time.Second, 500*time.Millisecond)
 			h := newHarness(t, turn{raw: []*schema.Message{thinking("a"), schema.AssistantMessage("x", nil), thinking("b"),
 				calling("c1"), finish("tool_calls")}, pace: pace}, turn{text: "done", stop: "stop"})
@@ -189,6 +190,7 @@ func kinds(h *harness) []string {
 // once, after its REASONING_END and the frame's own events, with the value
 // history keeps; the same frames write the same events.
 func TestReasoningDurationAfterReasoningEnd(t *testing.T) {
+	t.Parallel()
 	run := func() *harness {
 		return thoughtRun(t, newMemHarness, []*schema.Message{thinking("thinking"), schema.AssistantMessage("answer", nil), finish("stop")},
 			0, 2300*time.Millisecond)
@@ -215,6 +217,7 @@ func TestReasoningDurationAfterReasoningEnd(t *testing.T) {
 // closed by round end reports its time after message_usage and the closed
 // streams.
 func TestReasoningDurationAtRoundEnd(t *testing.T) {
+	t.Parallel()
 	h := thoughtRun(t, newMemHarness, []*schema.Message{thinking("only thinking"), withUsage("stop", roundTokens)}, 0, 900*time.Millisecond)
 	ev := kinds(h)
 	want := []string{"CUSTOM " + runevent.MessageUsageName, string(runevent.ReasoningMessageEnd), string(runevent.ReasoningEnd),

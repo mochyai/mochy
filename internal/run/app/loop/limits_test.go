@@ -39,6 +39,7 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 			label = "hidden"
 		}
 		t.Run(label+" sustains over 205 rounds by default", func(t *testing.T) {
+			t.Parallel()
 			turns := make([]turn, 0, rounds+1)
 			for i := range rounds {
 				turns = append(turns, turn{
@@ -58,6 +59,7 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 	}
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("continues and claims pending input past 205 committed rounds", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"},
 				turn{text: "done", stop: "stop"},
@@ -77,6 +79,7 @@ func TestOptionalMaxRoundsCap(t *testing.T) {
 	t.Parallel()
 	const capRounds = 25
 	t.Run("stops at configured MaxRounds in one drive", func(t *testing.T) {
+		t.Parallel()
 		turns := make([]turn, 0, capRounds+5)
 		for i := range capRounds + 5 {
 			turns = append(turns, turn{
@@ -97,6 +100,7 @@ func TestOptionalMaxRoundsCap(t *testing.T) {
 	})
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("subtracts committed rounds across takeover", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{call("r1", "read", "{}")}, stop: "tool_calls"},
 				turn{calls: []schema.ToolCall{call("r2", "read", "{}")}, stop: "tool_calls"},
@@ -112,6 +116,7 @@ func TestOptionalMaxRoundsCap(t *testing.T) {
 			}
 		})
 		t.Run("exhausted cap stops at boundary without claiming pending input", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{text: "never", stop: "stop"})
 			h.spec = func(s *app.AttemptSpec) { s.MaxRounds = capRounds }
 			seedRounds(h, capRounds)

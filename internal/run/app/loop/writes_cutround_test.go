@@ -15,6 +15,7 @@ import (
 // a call whose arguments were cut, reads back as committed, and is the
 // subjectBranch tail run's continue predicate sees (code:chat#85, docs-3#2).
 func TestCutRoundCommitsIncomplete(t *testing.T) {
+	t.Parallel()
 	matrix.Fresh(t, migrations, func(t *testing.T, fresh func(t *testing.T) store.DB) {
 		ctx := t.Context()
 		s := newSubject(t, fresh(t))

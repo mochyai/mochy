@@ -696,6 +696,7 @@ func TestEpochEnabledErrorHidesMemoryAndSkipsUnverifiedContribute(t *testing.T) 
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("turn 1 error preserves scope until recovery", func(t *testing.T) {
+			t.Parallel()
 			gate := &gatedMemory{enabled: true, enabledErr: errors.New("transient settings error")}
 			m := &windowModel{window: 1_000_000}
 			h := newHarness(t)
@@ -733,6 +734,7 @@ func TestEpochEnabledErrorHidesMemoryAndSkipsUnverifiedContribute(t *testing.T) 
 		})
 
 		t.Run("steady-state gate error temporarily hides memory without rebake", func(t *testing.T) {
+			t.Parallel()
 			gate := &gatedMemory{enabled: true}
 			m := &windowModel{window: 1_000_000}
 			h := newHarness(t)
@@ -775,6 +777,7 @@ func TestEpochEnabledErrorHidesMemoryAndSkipsUnverifiedContribute(t *testing.T) 
 		})
 
 		t.Run("post-compaction gate error skips ContributeEpoch and recovers later", func(t *testing.T) {
+			t.Parallel()
 			gate := &gatedMemory{enabled: true}
 			m := &windowModel{window: 1_000_000}
 			h := newHarness(t)
@@ -846,6 +849,7 @@ func TestSummaryRequestsRespectDisabledMemoryAndTailModelInstructions(t *testing
 			{"manual_section_switch_live_instr", true, false, false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				gate := &gatedMemory{enabled: true}
 				m := &windowModel{window: 1_000_000}
 				modelInstr := "Initial model rule."

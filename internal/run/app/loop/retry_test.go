@@ -114,6 +114,7 @@ func TestStoppedCallKeepsTheLastPartialRound(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		for _, kind := range []domain.StopKind{domain.StopChannelFailed, domain.StopAllChannels} {
 			t.Run(string(kind), func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, turn{text: "x1", streamErr: errReset}, turn{text: "x2", streamErr: errReset},
 					turn{text: "x3", streamErr: stopped(kind)})
 				retrying(h)

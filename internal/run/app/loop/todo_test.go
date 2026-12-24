@@ -198,6 +198,7 @@ func TestTodoWriteTakeoverDoesNotDoubleApplyEarlierSameRoundAdvance(t *testing.T
 	t.Parallel()
 
 	t.Run("committed earlier advance is not double-applied on redispatch", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			initArgs := `{"todos":[{"content":"Step 1","status":"in_progress"},{"content":"Step 2","status":"pending"},{"content":"Step 3","status":"pending"}]}`
 			h := newHarness(t,
@@ -247,6 +248,7 @@ func TestTodoWriteTakeoverDoesNotDoubleApplyEarlierSameRoundAdvance(t *testing.T
 	})
 
 	t.Run("committed earlier failed update_plan is skipped on redispatch", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			initArgs := `{"todos":[{"content":"Step 1","status":"in_progress"},{"content":"Step 2","status":"pending"}]}`
 			h := newHarness(t,

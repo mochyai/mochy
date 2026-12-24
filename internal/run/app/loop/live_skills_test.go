@@ -26,6 +26,7 @@ func TestPartialSkillListingUpdatesReadableSkillsAndKeepsUnresolvedFolded(t *tes
 	listErr := errors.New("skill B unreadable")
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("first boundary keeps readable skill when another is unreadable", func(t *testing.T) {
+			t.Parallel()
 			cat := &fakeLiveCatalog{
 				skills:     []wire.SkillSummary{{Name: "alpha", Description: "readable alpha"}},
 				unresolved: []string{"beta"},
@@ -49,6 +50,7 @@ func TestPartialSkillListingUpdatesReadableSkillsAndKeepsUnresolvedFolded(t *tes
 		})
 
 		t.Run("later boundary applies edits and disable-model-invocation to readable skill", func(t *testing.T) {
+			t.Parallel()
 			cat := &fakeLiveCatalog{skills: []wire.SkillSummary{
 				{Name: "alpha", Description: "alpha v1"},
 				{Name: "beta", Description: "beta v1"},

@@ -21,6 +21,7 @@ var errBoom = errors.New("boom")
 
 // TestResolveWorld: a branch with no focus has no world; other errors pass.
 func TestResolveWorld(t *testing.T) {
+	t.Parallel()
 	var world execenv.World
 	for _, c := range []struct {
 		name    string

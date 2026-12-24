@@ -47,6 +47,7 @@ func (c *captureRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 // identical Layer-1 hashes and byte-identical wire requests across all four
 // protocol adapters.
 func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
+	t.Parallel()
 	readSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
 		Name: "Read",
 		Desc: "Read a file.",
@@ -299,6 +300,7 @@ func protocolAdapters() []protocolAdapter {
 // Extras, and single empty-string part behavior without being flattened to a
 // single text string; an epoch node holding media is the snapshot as stored.
 func TestLegacyMultiPartAndEmptyTextInjectionPreserved(t *testing.T) {
+	t.Parallel()
 	ref := func(seq kernel.Seq) wire.NodeRef { return wire.NodeRef{Branch: "b1", Seq: seq} }
 	ep := &wire.ContextEpoch{Instructions: "sys", InstructionsHash: wire.InstructionsHash("sys"), Reason: wire.EpochReasonInitial}
 	multi := wire.Node{
@@ -381,6 +383,7 @@ func TestLegacyMultiPartAndEmptyTextInjectionPreserved(t *testing.T) {
 }
 
 func TestPlanReplayPreservesCachedHistory(t *testing.T) {
+	t.Parallel()
 	call := schema.ToolCall{ID: "old", Function: schema.FunctionCall{Name: "TodoWrite", Arguments: `{"todos":[]}`}}
 	assistant := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{call, {ID: "keep", Function: schema.FunctionCall{Name: "Read"}}, call}}
 	result := &schema.Message{Role: schema.Tool, ToolCallID: "old", ToolName: "TodoWrite"}

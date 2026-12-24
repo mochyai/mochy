@@ -136,6 +136,7 @@ func TestStaleHolderWritesNothing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			t.Run("live holder", func(t *testing.T) {
+				t.Parallel()
 				both(t, func(t *testing.T, d fx) {
 					_, call := c.prep(t, d)
 					if err := call(); err != nil {
@@ -144,6 +145,7 @@ func TestStaleHolderWritesNothing(t *testing.T) {
 				})
 			})
 			t.Run("stale holder", func(t *testing.T) {
+				t.Parallel()
 				both(t, func(t *testing.T, d fx) {
 					w, call := c.prep(t, d)
 					steal(t, d, w.Ref.Lease.Key, "next")

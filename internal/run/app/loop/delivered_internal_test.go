@@ -16,6 +16,7 @@ import (
 
 // A TaskNotice's delivered node tells the client it is not user input.
 func TestNoticeNodeDisplay(t *testing.T) {
+	t.Parallel()
 	it, _, err := inboxdomain.NewItem("i", "b", "o", inboxdomain.TaskNotice, inboxdomain.Queued,
 		inboxdomain.Content{Text: "done", Notice: toolsapp.TaskNotice("x1", execdomain.Completed)}, "x1", time.Now())
 	if err != nil {
@@ -38,6 +39,7 @@ func TestNoticeNodeDisplay(t *testing.T) {
 }
 
 func TestDeliveredNodesWithMonitorSlimming(t *testing.T) {
+	t.Parallel()
 	const monA = "m0000000000000000000000000000000a"
 	const monB = "m0000000000000000000000000000000b"
 	mkFire := func(itemID, monID string, fire int, line string) inboxdomain.Item {

@@ -31,6 +31,7 @@ func timedAttempt(t *testing.T, clk *logicalclock.Clock) (*attempt, func() []str
 // A generated part ends a thought as text does (old closesReasoning): its
 // REASONING_END comes with that chunk and the thought's time right after.
 func TestImageEndsThinking(t *testing.T) {
+	t.Parallel()
 	clk := logicalclock.New(time.Unix(1000, 0))
 	a, lines := timedAttempt(t, clk)
 	data := "AAAA"
@@ -49,6 +50,7 @@ func TestImageEndsThinking(t *testing.T) {
 // A whole response (Generate) shows its thought and its answer at once:
 // the thought has no measurable time, so none is sent or kept.
 func TestSnapshotRecordsNoThinkingTime(t *testing.T) {
+	t.Parallel()
 	clk := logicalclock.New(time.Unix(1000, 0))
 	a, lines := timedAttempt(t, clk)
 	a.snapshot(&schema.Message{Role: schema.Assistant, ReasoningContent: "all", Content: "at once"})

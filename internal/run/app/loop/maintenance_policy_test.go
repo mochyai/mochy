@@ -53,6 +53,7 @@ func hiddenPolicyRequest() toolrt.PathPolicyReq {
 }
 
 func TestPathPolicyResolverContract(t *testing.T) {
+	t.Parallel()
 	r := &testPolicyResolver{prefix: ".agents/memories"}
 	pathpolicytest.Run(t, r, hiddenPolicyRequest(), toolrt.PathRule{Space: toolrt.PathSpaceCloud, Prefix: r.prefix}, nil)
 }

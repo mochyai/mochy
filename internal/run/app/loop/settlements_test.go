@@ -24,6 +24,7 @@ import (
 
 // TestLoopReaders runs the production SettlementReader on both engines.
 func TestLoopReaders(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {
 		t.Run("Answers", func(t *testing.T) { testAnswers(t, db) })
 	})
@@ -225,6 +226,7 @@ func ended(s execdomain.Status) *execdomain.ExecutionEnded {
 // inline result is the payload, an error unless it completed, and its card
 // shows how the sub-agent ended.
 func TestReadResult(t *testing.T) {
+	t.Parallel()
 	ex := execResults{
 		"running": {},
 		"done":    {Ended: ended(execdomain.Completed), Result: execdomain.ResultRef{Inline: []byte("ok")}},
@@ -256,6 +258,7 @@ func TestReadResult(t *testing.T) {
 }
 
 func TestReadMessageReceipt(t *testing.T) {
+	t.Parallel()
 	for _, status := range []execdomain.Status{execdomain.Completed, execdomain.Failed} {
 		result := `{"success":true}`
 		if status == execdomain.Failed {

@@ -24,6 +24,7 @@ import (
 // message again. old is each node as an eino message, written out the way
 // the loop wrote it.
 func TestBuiltNodesStoreAsTheirMessages(t *testing.T) {
+	t.Parallel()
 	const nul = "a\x00b"
 	img := func(key, mime string) schema.MessageInputPart {
 		p := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
@@ -118,6 +119,7 @@ func TestBuiltNodesStoreAsTheirMessages(t *testing.T) {
 // resultText and isError read a tool node as they read its message: the
 // result text, else the text parts after it, and any status but ok.
 func TestResultNodeReads(t *testing.T) {
+	t.Parallel()
 	n := ResultNode("t", "r", "c", "Read", "", true)
 	n.Parts = append(n.Parts, wire.Image{Key: "k", Mime: "image/png"}, wire.Text{Text: "cap"}, wire.Text{Text: "tion"})
 	if got := resultText(n); got != "caption" {
@@ -140,6 +142,7 @@ func TestResultNodeReads(t *testing.T) {
 // (DeliveredNodes), each image keeps its place and what it quotes, and an
 // upload quotes nothing.
 func TestQuotedTurnIsTheSameOwnOrDelivered(t *testing.T) {
+	t.Parallel()
 	q := resourceuri.AttachmentRef{Node: "n1", Index: 1}
 	c := inboxdomain.Content{Text: "look", Files: []string{"image/png;u/o/up", "image/jpeg;u/o/orig"},
 		Quoted: []*resourceuri.AttachmentRef{nil, &q}}

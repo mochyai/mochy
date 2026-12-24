@@ -32,6 +32,7 @@ import (
 // chunks reads the durable stream of w's root execution.
 // pending is the branch's claimable plan at at.
 func TestOpenStreamStaleGen(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		stale := w
@@ -55,6 +56,7 @@ func TestOpenStreamStaleGen(t *testing.T) {
 }
 
 func TestEmitNeedsOpenStream(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		c := writes(d)
@@ -88,6 +90,7 @@ func queued(t *testing.T, d fx, w loopapp.Write, key, text string) loopdomain.In
 }
 
 func TestClaimWithdrawn(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		open(t, d, w)
@@ -108,6 +111,7 @@ func TestClaimWithdrawn(t *testing.T) {
 // A run_end turn is not claimed at a round boundary: only a new run's
 // admission moves it; a next_call turn is, as its user node.
 func TestClaimQueuedTurnNotAtRoundBoundary(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		open(t, d, w)
@@ -152,6 +156,7 @@ func TestClaimQueuedTurnNotAtRoundBoundary(t *testing.T) {
 }
 
 func TestCommitRoundStaleExpected(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		open(t, d, w)
@@ -166,6 +171,7 @@ func TestCommitRoundStaleExpected(t *testing.T) {
 }
 
 func TestCommitRoundFlushesStream(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		open(t, d, w)
@@ -234,6 +240,7 @@ func (t faultStatementTx) Exec(sql string, args ...any) (query.Result, error) {
 // Retrying a round write before or after staging held stream events commits
 // exactly one inbox_delivered or ask_user_question frame.
 func TestRetryPreservesSingleHeldEvent(t *testing.T) {
+	t.Parallel()
 	openFaultDB := func(t *testing.T, match string, armed *atomic.Bool) fx {
 		t.Helper()
 		db, err := sqlite.OpenWrapped(nil, func(e storeapp.Engine) storeapp.Engine {
@@ -251,6 +258,7 @@ func TestRetryPreservesSingleHeldEvent(t *testing.T) {
 	}
 	for _, match := range []string{"inbox_items", "conv_log"} {
 		t.Run("delivered/"+match, func(t *testing.T) {
+			t.Parallel()
 			var armed atomic.Bool
 			d := openFaultDB(t, match, &armed)
 			w := write(t, d, "1")
@@ -277,6 +285,7 @@ func TestRetryPreservesSingleHeldEvent(t *testing.T) {
 	}
 	for _, match := range []string{"inbox_questions", "activity_entries"} {
 		t.Run("question/"+match, func(t *testing.T) {
+			t.Parallel()
 			var armed atomic.Bool
 			d := openFaultDB(t, match, &armed)
 			w := write(t, d, "1")

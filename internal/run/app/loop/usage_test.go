@@ -72,6 +72,7 @@ func TestRoundUsage(t *testing.T) {
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHarness(t, c.turns...)
 				if c.tools {
 					h.tool("read", idem, reply("file"))

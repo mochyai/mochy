@@ -19,6 +19,7 @@ func TestStopRefusesLateToolResult(t *testing.T) {
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 		for _, trigger := range []string{"mid-call", "record and cancel", "record elsewhere"} {
 			t.Run(trigger, func(t *testing.T) {
+				t.Parallel()
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
 				h := newHarness(t, turn{text: "working", calls: []schema.ToolCall{call("s", "sleep", "{}")}, stop: "tool_calls"}, turn{text: "never"})

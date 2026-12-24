@@ -36,6 +36,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 	// (before Edit is adopted). HasExec(Edit)==false, so all three redispatch in
 	// strict order Read -> Edit -> exec_command, with Edit running once.
 	t.Run("unadopted edit redispatches all in order", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{
@@ -91,6 +92,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 	// crashes while Edit runs. Both Edit and exec_command become ActInterrupted,
 	// exec_command runs 0 times and never creates an exec row.
 	t.Run("adopted edit crash interrupts subsequent exec without creating row", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{
@@ -136,6 +138,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 	// Environment writes ActDenied, Agent parks waiting on its live child
 	// execution with zero re-dispatch and zero extra HasExec queries.
 	t.Run("denied env switch preserves running agent without extra HasExec", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{
@@ -192,6 +195,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 	// admits child execution rows (execapp.ErrNotFound) maps to zero settlement
 	// and re-dispatches cleanly once.
 	t.Run("production Settlements ErrNotFound before park", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{
@@ -233,6 +237,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 	// closes its historical exec row with EffectEnd and TextToolDisabled, and
 	// exec_command runs normally.
 	t.Run("disabled historical Read does not block exec_command", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{
@@ -278,6 +283,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 	// Disabled Agent whose child already finished delivers its real result via
 	// ActSettled using catalog historical traits.
 	t.Run("disabled finished Agent delivers real result", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
 				turn{calls: []schema.ToolCall{call("ag", "Agent", `{"description":"sub","prompt":"work"}`)}, stop: "tool_calls"},
@@ -402,6 +408,7 @@ func TestBarrierCrossVersionTakeover(t *testing.T) {
 	t.Parallel()
 
 	t.Run("old pre-adopted batch taken over by new conservatively interrupts exec", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t, turn{text: "done", stop: "stop"})
 		h.tool("Read", safeRead, reply("v1"))
 		h.tool("Edit", serialWrite, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
@@ -444,6 +451,7 @@ func TestBarrierCrossVersionTakeover(t *testing.T) {
 	})
 
 	t.Run("lazy-adopted batch runs Read -> Edit -> exec_command in strict order on compatible takeover", func(t *testing.T) {
+		t.Parallel()
 		h := newMemHarness(t, turn{text: "done", stop: "stop"})
 		var mu sync.Mutex
 		var order []string
@@ -597,6 +605,7 @@ func TestBarrierUpgradeTakeoverClosedDeniedEnvSwitch(t *testing.T) {
 
 	for toolName, args := range map[string]string{"use_environment": `{"environment_id":"B"}`, toolsdomain.ToolEnvironment: `{"action":"switch","environment_id":"B"}`} {
 		t.Run("committed denied "+toolName+" interrupts open idempotent Write", func(t *testing.T) {
+			t.Parallel()
 			harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 				h := withApprovals(newHarness(t, turn{text: "done", stop: "stop"})).harness
 				h.tool(toolsdomain.ToolEnvironment, serialEnv, reply("never"))
@@ -628,6 +637,7 @@ func TestBarrierUpgradeTakeoverClosedDeniedEnvSwitch(t *testing.T) {
 	}
 
 	t.Run("committed synchronous offline Environment error does not block Write", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := withApprovals(newHarness(t, turn{text: "done", stop: "stop"})).harness
 			h.tool(toolsdomain.ToolEnvironment, serialEnv, reply("never"))
@@ -642,6 +652,7 @@ func TestBarrierUpgradeTakeoverClosedDeniedEnvSwitch(t *testing.T) {
 	})
 
 	t.Run("committed approved-then-failed Environment does not block Write", func(t *testing.T) {
+		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := withApprovals(newHarness(t, turn{text: "done", stop: "stop"})).harness
 			h.tool(toolsdomain.ToolEnvironment, serialEnv, reply("never"))

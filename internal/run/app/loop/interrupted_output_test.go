@@ -109,6 +109,7 @@ func TestStopWhileRetryingKeepsTheAttempt(t *testing.T) {
 // The writer fence makes the old tail stable; history and the replacement
 // GenStart commit together, and another takeover does not copy it again.
 func TestTakeoverPreservesDurableOutputOnce(t *testing.T) {
+	t.Parallel()
 	matrix.Fresh(t, migrations, func(t *testing.T, fresh func(*testing.T) store.DB) {
 		s := newSubject(t, fresh(t))
 		f := copen(t, s)
@@ -159,6 +160,7 @@ func TestTakeoverPreservesDurableOutputOnce(t *testing.T) {
 // legacy keyless image_content frame instead of rolling back
 // OpenStream and losing the round's text or tool calls.
 func TestTakeoverRecoversKeyedImageAndSkipsLegacyKeylessImage(t *testing.T) {
+	t.Parallel()
 	matrix.Fresh(t, migrations, func(t *testing.T, fresh func(*testing.T) store.DB) {
 		s := newSubject(t, fresh(t))
 		f := copen(t, s)
@@ -229,6 +231,7 @@ func TestTakeoverRecoversKeyedImageAndSkipsLegacyKeylessImage(t *testing.T) {
 // Takeover recovers a model image with its reference and the reply's
 // display metadata from the stream into the recovered node.
 func TestTakeoverPreservesImageAndMessageDisplay(t *testing.T) {
+	t.Parallel()
 	matrix.Fresh(t, migrations, func(t *testing.T, fresh func(*testing.T) store.DB) {
 		s := newSubject(t, fresh(t))
 		f := copen(t, s)

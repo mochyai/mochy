@@ -24,12 +24,14 @@ func TestParallelCallsCloseInArrivalOrder(t *testing.T) {
 		callChunk(1, "zeta", "read", `{}`), callChunk(0, "alpha", "read", `{}`), callChunk(2, "mid", "read", `{}`)}
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("round finished", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{raw: append(slices.Clone(frames), finish("length"))}, turn{text: "done", stop: "stop"})
 			h.tool("read", idem, reply("file"))
 			h.mustDrive(app.Ended)
 			checkCloseOrder(t, h, arrival)
 		})
 		t.Run("user stop mid-stream", func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, turn{raw: frames, streamErr: execdomain.ErrStopped})
 			h.tool("read", idem, reply("file"))
 			if res, err := h.drive(t.Context(), false); err != nil || res.Kind != app.Stopped {

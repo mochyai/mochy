@@ -71,6 +71,7 @@ func (s *subject) durableChunks() int {
 // write of that attempt is fenced and moves no history, stream, question
 // or delivery; a new gen finishes and the final reply appears once.
 func TestAbandonedAttemptWritesNothing(t *testing.T) {
+	t.Parallel()
 	matrix.Fresh(t, migrations, func(t *testing.T, fresh func(t *testing.T) store.DB) {
 		abandoned(t, newSubject(t, fresh(t)))
 	})
@@ -182,6 +183,7 @@ func abandoned(t *testing.T, s *subject) {
 // TestEventLogTakenOverMidDrainStopsStale: once B has taken the subjectBranch over,
 // whatever A still emits during its drain writes nothing to the stream.
 func TestEventLogTakenOverMidDrainStopsStale(t *testing.T) {
+	t.Parallel()
 	matrix.Fresh(t, migrations, func(t *testing.T, fresh func(t *testing.T) store.DB) {
 		s := newSubject(t, fresh(t))
 		ctx := t.Context()

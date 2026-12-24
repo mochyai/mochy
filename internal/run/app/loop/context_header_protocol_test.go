@@ -55,6 +55,7 @@ func checkHeaderGolden(t *testing.T, name string, got []byte) {
 //     locking mergeMemory, unwrapEpochShell, Handoff, and protocol encoders
 //     against silent cross-release drift.
 func TestLegacyLayout1OutboundHeaderInvariantAcrossProtocols(t *testing.T) {
+	t.Parallel()
 	oldSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
 		Name: "Monitor",
 		Desc: "old monitor description",
@@ -248,6 +249,7 @@ func TestLegacyLayout1OutboundHeaderInvariantAcrossProtocols(t *testing.T) {
 // signatures, healthy single-epoch signatures, and non-header-bound Responses
 // items remain intact.
 func TestHeaderBoundStripsStaleThinkingBeforeHeaderCut(t *testing.T) {
+	t.Parallel()
 	readSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{Name: "Read", Desc: "read"}, 1)
 	if err != nil {
 		t.Fatal(err)

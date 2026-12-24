@@ -10,6 +10,7 @@ import (
 // OpenRound marks the round on the run's stream; the round's chunks commit
 // numbered with it.
 func TestOpenRoundNumbersTheRound(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w := write(t, d, "1")
 		c := writes(d)
