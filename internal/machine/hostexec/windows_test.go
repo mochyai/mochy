@@ -3,6 +3,7 @@
 package hostexec_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -257,7 +258,7 @@ func TestWindowsExecTimeoutKillsTree(t *testing.T) {
 	ps := powerShell(t)
 	done := make(chan proto.End, 1)
 	go func() {
-		end, _ := h.exec(hostexec.ExecReq{World: w, Argv: []string{ps, "-Command",
+		end, _ := h.exec(hostexec.ExecReq{World: w, Argv: []string{ps, "-NoProfile", "-Command",
 			`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; Wait-Process -Id $p.Id`}}, 15*time.Second)
 		done <- end
 	}()
@@ -274,16 +275,38 @@ func TestWindowsExecBackgroundChildDoesNotHang(t *testing.T) {
 	h := newHost(t, t.TempDir(), "boot")
 	w, root := h.world()
 	pidFile := filepath.Join(root, "pid")
-	start := time.Now()
-	end, res := h.exec(hostexec.ExecReq{World: w, Argv: []string{powerShell(t), "-Command",
-		`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; "done"`}}, 30*time.Second)
-	if end.Outcome != proto.OutcomeCompleted || !strings.Contains(string(res.Output), "done") {
-		t.Fatalf("end %+v res %+v %q", end, res, res.Output)
+	type execOut struct {
+		end proto.End
+		res hostexec.ExecRes
 	}
-	if d := time.Since(start); d > 15*time.Second {
-		t.Fatalf("took %v", d)
+	done := make(chan execOut, 1)
+	go func() {
+		end, res := h.exec(hostexec.ExecReq{World: w, Argv: []string{powerShell(t), "-NoProfile", "-Command",
+			`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; "done"`}}, 30*time.Second)
+		done <- execOut{end: end, res: res}
+	}()
+	pid := pidIn(t, pidFile)
+	afterStart := time.Now()
+	// Open the background child handle while it may still be alive; if the job
+	// already terminated and reaped it before OpenProcess ran, ERROR_INVALID_PARAMETER
+	// confirms it is already gone.
+	child, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil && !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		t.Fatalf("open process %d: %v", pid, err)
 	}
-	gone(t, openPid(t, pidIn(t, pidFile)), "background child")
+	if err == nil {
+		t.Cleanup(func() { windows.CloseHandle(child) })
+	}
+	got := <-done
+	if got.end.Outcome != proto.OutcomeCompleted || !strings.Contains(string(got.res.Output), "done") {
+		t.Fatalf("end %+v res %+v %q", got.end, got.res, got.res.Output)
+	}
+	if d := time.Since(afterStart); d > 15*time.Second {
+		t.Fatalf("took %v after child start", d)
+	}
+	if child != 0 {
+		gone(t, child, "background child")
+	}
 }
 
 // A command outlives the Executor that started it: a new one on the same
