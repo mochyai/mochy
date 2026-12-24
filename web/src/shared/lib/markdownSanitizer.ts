@@ -61,11 +61,6 @@ const CONFIG: Config & { RETURN_DOM: true } = {
   FORBID_TAGS: ['form'],
   // Mermaid draws HTML labels inside <foreignObject>; the HTML in it is sanitized like any other.
   ADD_TAGS: ['foreignobject'],
-  // Mermaid sets text baselines with this presentation attribute, which DOMPurify's SVG list
-  // lacks; without it sequence, quadrant and xychart labels sit up to 9px high. DOMPurify keeps
-  // any value, but the browser computes anything other than a baseline keyword as `auto`, so a
-  // value cannot load a URL or reach another property.
-  ADD_ATTR: ['dominant-baseline'],
   HTML_INTEGRATION_POINTS: { 'annotation-xml': true, foreignobject: true },
   RETURN_DOM: true,
 }

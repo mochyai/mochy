@@ -64,11 +64,11 @@ TanStack Virtual、md-editor-v3、DOMPurify、markdown-it、Vue 3、Tailwind CSS
 
 ## DOMPurify
 
-### SVG 属性白名单里没有 `dominant-baseline`
-- 事实：DOMPurify 的 SVG 属性白名单有 `alignment-baseline`、`baseline-shift`、`text-anchor`，没有 `dominant-baseline`。mermaid 的时序、journey、timeline、quadrant、xychart、C4、packet、architecture、treemap 图都写了它。DOMPurify 放行一个属性时不检查它的值。
-- 后果：净化后这些图的文字偏离中线。在默认气泡宽度下，Chromium 里时序图参与者名上移约 4px、xychart 的 x 轴标签约 1.6～6px、quadrant 最多约 9px、architecture 约 3.5px、timeline 约 1.4px；WebKit 里 quadrant、xychart 相近，时序和 timeline 不动。
-- 我们的处理：`markdownSanitizer.ts` 的 `ADD_ATTR` 放行它。安全靠浏览器而不是净化器：`url(…)`、`central;fill:red`、`var(--x, url(…))` 这类值会原样留下，但浏览器把基线关键字以外的值都算成 `auto`，不发请求，也影响不到别的属性（Chromium、WebKit 实测）。放行后 23 种图表净化前后的首帧逐像素相同（Chromium、WebKit，明暗两种）。
-- 观察：DOMPurify 3.3.1，2026-11 实测。
+### SVG 属性白名单曾经缺少 `dominant-baseline`
+- 事实：DOMPurify 3.3.1 的 SVG 属性白名单有 `alignment-baseline`、`baseline-shift`、`text-anchor`，没有 `dominant-baseline`。mermaid 的时序、journey、timeline、quadrant、xychart、C4、packet、architecture、treemap 图都写了它。DOMPurify 3.5.2 已将 `dominant-baseline` 加入默认 SVG 属性白名单（`src/attrs.ts`）。DOMPurify 放行一个属性时不检查它的值。
+- 后果：在未放行的版本中，净化后这些图的文字偏离中线。在默认气泡宽度下，Chromium 里时序图参与者名上移约 4px、xychart 的 x 轴标签约 1.6～6px、quadrant 最多约 9px、architecture 约 3.5px、timeline 约 1.4px；WebKit 里 quadrant、xychart 相近，时序和 timeline 不动。
+- 我们的处理：升级到 DOMPurify 3.5.2 后不再需要在 `markdownSanitizer.ts` 里通过 `ADD_ATTR` 额外放行，`markdownSanitizer.test.ts` 的 “keeps the diagram's own stylesheet, its HTML labels and its text baselines” 持续守着该属性不被裁掉。安全靠浏览器而不是净化器：`url(…)`、`central;fill:red`、`var(--x, url(…))` 这类值会原样留下，但浏览器把基线关键字以外的值都算成 `auto`，不发请求，也影响不到别的属性（Chromium、WebKit 实测）。放行后 23 种图表净化前后的首帧逐像素相同（Chromium、WebKit，明暗两种）。
+- 观察：DOMPurify 3.3.1 于 2026-11 实测；升级至 DOMPurify 3.5.2 时核对 `src/attrs.ts` 已默认收录。
 
 ## markdown-it
 

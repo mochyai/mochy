@@ -59,6 +59,42 @@ describe('markdown sanitizer: untrusted HTML', () => {
     expect(root.querySelector('span')?.hasAttribute('onclick')).toBe(false)
   })
 
+  it('neutralizes rawtext closing tags smuggled inside attributes', () => {
+    const payloads = [
+      '<p title="</noscript><img src=x onerror=alert(1)>">a</p>',
+      '<noscript><p title="</noscript><img src=x onerror=alert(1)>">a</p></noscript>',
+      '<p title="</xmp><img src=x onerror=alert(1)>">a</p>',
+      '<xmp><p title="</xmp><img src=x onerror=alert(1)>">a</p></xmp>',
+    ]
+    for (const html of payloads) {
+      const cleaned = sanitizeMarkdownHtml(html)
+      const root = parse(cleaned)
+      expect(root.querySelector('script, noscript, xmp')).toBeNull()
+      expect(root.querySelector('[onerror]')).toBeNull()
+      for (const el of root.querySelectorAll('*')) {
+        for (const attr of el.attributes) {
+          expect(attr.name.toLowerCase()).not.toMatch(/^on/)
+          expect(attr.value.toLowerCase()).not.toMatch(/<\/(?:noscript|xmp)/)
+        }
+      }
+    }
+  })
+
+  it('drops nested form elements across reassembly and template boundaries', () => {
+    const payloads = [
+      '<form><div>{</form><form>{evil}</form>}',
+      '<form><div><form action="https://evil.test"><input name="q"></form></div></form>',
+      '<form><template><form action="https://evil.test"><img src="x" onerror="alert(1)"></form></template></form>',
+    ]
+    for (const html of payloads) {
+      const cleaned = sanitizeMarkdownHtml(html)
+      const root = parse(cleaned)
+      expect(cleaned.toLowerCase()).not.toContain('<form')
+      expect(root.querySelector('form')).toBeNull()
+      expect(root.querySelector('[onerror]')).toBeNull()
+    }
+  })
+
   it('returns empty output for empty input', () => {
     expect(sanitizeMarkdownHtml('')).toBe('')
   })
