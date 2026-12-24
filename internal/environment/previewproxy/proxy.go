@@ -95,8 +95,9 @@ type Handler struct {
 	mu         sync.Mutex
 	closed     bool
 	grants     map[string]*cachedGrant
+	inFlight   map[string]map[*bool]struct{}
 	sessions   map[string]time.Time // sessionID -> last confirmed alive time
-	grantGen   uint64
+	allGen     uint64
 	sessionGen uint64
 }
 
@@ -135,6 +136,7 @@ func NewHandler(cfg Config) *Handler {
 		clock:        clk,
 		log:          log,
 		grants:       make(map[string]*cachedGrant),
+		inFlight:     make(map[string]map[*bool]struct{}),
 		sessions:     make(map[string]time.Time),
 	}
 }
@@ -173,7 +175,9 @@ func (h *Handler) WatchHints(ctx context.Context) {
 // connections, and cancels active streams immediately.
 func (h *Handler) InvalidatePreview(previewID string) {
 	h.mu.Lock()
-	h.grantGen++
+	for stale := range h.inFlight[previewID] {
+		*stale = true
+	}
 	cg := h.grants[previewID]
 	delete(h.grants, previewID)
 	var cancels []context.CancelFunc
@@ -244,7 +248,7 @@ func (h *Handler) clearAll(markClosed bool) {
 	if markClosed {
 		h.closed = true
 	}
-	h.grantGen++
+	h.allGen++
 	h.sessionGen++
 	old := h.grants
 	h.grants = make(map[string]*cachedGrant)
@@ -455,27 +459,38 @@ func (h *Handler) lookupGrant(ctx context.Context, previewID string, now time.Ti
 			h.mu.Unlock()
 			return g, cg, nil
 		}
-		gen := h.grantGen
+		gen := h.allGen
+		stale := new(bool)
+		waiters := h.inFlight[previewID]
+		if waiters == nil {
+			waiters = make(map[*bool]struct{})
+			h.inFlight[previewID] = waiters
+		}
+		waiters[stale] = struct{}{}
 		h.mu.Unlock()
 
 		g, err := h.previews.Get(ctx, previewID)
 		if err != nil {
+			h.removeInFlight(previewID, stale)
 			return domain.PreviewGrant{}, nil, err
 		}
 		if !g.Active(now) {
+			h.removeInFlight(previewID, stale)
 			h.InvalidatePreview(previewID)
 			return g, nil, nil
 		}
 		h.mu.Lock()
+		h.removeInFlightLocked(previewID, stale)
 		if h.closed {
 			h.mu.Unlock()
 			return domain.PreviewGrant{}, nil, errHandlerClosed
 		}
-		if h.grantGen != gen {
+		if h.allGen != gen || *stale {
 			h.mu.Unlock()
 			if err := ctx.Err(); err != nil {
 				return domain.PreviewGrant{}, nil, err
 			}
+			now = h.clock.Now()
 			continue
 		}
 		evictCancels, evictTransports := h.evictExpiredGrantsLocked(now)
@@ -503,6 +518,23 @@ func (h *Handler) lookupGrant(ctx context.Context, previewID string, now time.Ti
 			tr.CloseIdleConnections()
 		}
 		return g, cg, nil
+	}
+}
+
+func (h *Handler) removeInFlight(previewID string, stale *bool) {
+	h.mu.Lock()
+	h.removeInFlightLocked(previewID, stale)
+	h.mu.Unlock()
+}
+
+func (h *Handler) removeInFlightLocked(previewID string, stale *bool) {
+	waiters := h.inFlight[previewID]
+	if waiters == nil {
+		return
+	}
+	delete(waiters, stale)
+	if len(waiters) == 0 {
+		delete(h.inFlight, previewID)
 	}
 }
 

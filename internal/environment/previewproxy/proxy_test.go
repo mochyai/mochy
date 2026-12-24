@@ -635,3 +635,147 @@ func (t *stopCountingTimer) Stop() bool {
 	t.stopped.Add(1)
 	return t.Timer.Stop()
 }
+
+type blockingPreviewStore struct {
+	app.PreviewsStore
+	blockID string
+	entered chan struct{}
+	release chan struct{}
+	gets    atomic.Int32
+}
+
+func (s *blockingPreviewStore) Get(ctx context.Context, id string) (domain.PreviewGrant, error) {
+	if id == s.blockID {
+		if s.gets.Add(1) == 1 {
+			close(s.entered)
+			select {
+			case <-s.release:
+			case <-ctx.Done():
+				return domain.PreviewGrant{}, ctx.Err()
+			}
+		}
+	}
+	return s.PreviewsStore.Get(ctx, id)
+}
+
+func TestPreviewProxyUnrelatedInvalidationDoesNotRetryInFlightLookup(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "ok-a")
+	}))
+	defer upstream.Close()
+	upstreamAddr := strings.TrimPrefix(upstream.URL, "http://")
+
+	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
+	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		LoopbackOnly: true,
+		ListenPort:   8080,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseRepo := environmentdata.NewPreviewsRepo(db)
+	ms := localMachineOnly{m: machinedomain.RestoreMachine(machinedomain.MachineSnapshot{
+		ID: "m-local", Owner: "alice", Origin: machinedomain.OriginLocal,
+	})}
+	previewsSetup := app.NewPreviews(app.PreviewsConfig{
+		DB:             db,
+		Store:          baseRepo,
+		Machines:       ms,
+		SelfListenPort: 8080,
+		OriginFor:      resolver.OriginFor,
+		Clock:          clk,
+	})
+	alice := kernel.Principal{Owner: "alice"}
+	grantA, err := previewsSetup.Create(ctx, alice, app.CreatePreviewReq{
+		TargetKind: domain.TargetLocalHost, MachineID: "m-local", Port: 5173, InitialPath: "/",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantB, err := previewsSetup.Create(ctx, alice, app.CreatePreviewReq{
+		TargetKind: domain.TargetLocalHost, MachineID: "m-local", Port: 5174, InitialPath: "/",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openA, err := previewsSetup.MintOpenTicket(ctx, alice, grantA.ID, "", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nonceA, _ := strings.Cut(openA.URL, "ticket=")
+
+	spyStore := &blockingPreviewStore{
+		PreviewsStore: baseRepo,
+		blockID:       grantA.ID,
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	previews := app.NewPreviews(app.PreviewsConfig{
+		DB:             db,
+		Store:          spyStore,
+		Machines:       ms,
+		SelfListenPort: 8080,
+		OriginFor:      resolver.OriginFor,
+		Clock:          clk,
+	})
+	handler := previewproxy.NewHandler(previewproxy.Config{
+		Resolver:    resolver,
+		Previews:    previews,
+		LocalDialer: stubDialer{addr: upstreamAddr},
+		SigningKey:  []byte("0123456789abcdef0123456789abcdef"),
+		Clock:       clk,
+	})
+	defer handler.Close()
+
+	hostA := grantA.ID + ".localhost:8080"
+	originA := "http://" + hostA
+	recAuth := httptest.NewRecorder()
+	reqAuth := httptest.NewRequest(http.MethodGet, originA+previewproxy.AuthPath+"?ticket="+nonceA, nil)
+	reqAuth.Host = hostA
+	handler.ServeHTTP(recAuth, reqAuth)
+	if recAuth.Code != http.StatusSeeOther {
+		t.Fatalf("auth exchange = %d", recAuth.Code)
+	}
+	cookieA := recAuth.Result().Cookies()[0]
+
+	recA := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reqA := httptest.NewRequest(http.MethodGet, originA+"/check", nil)
+		reqA.Host = hostA
+		reqA.AddCookie(cookieA)
+		handler.ServeHTTP(recA, reqA)
+	}()
+
+	select {
+	case <-spyStore.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for in-flight lookup of preview A")
+	}
+
+	// Invalidating unrelated preview B must not force preview A's in-flight lookup to retry.
+	handler.InvalidatePreview(grantB.ID)
+	close(spyStore.release)
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for preview A request to complete")
+	}
+	if recA.Code != http.StatusOK || recA.Body.String() != "ok-a" {
+		t.Fatalf("preview A response = %d %q, want 200 ok-a", recA.Code, recA.Body.String())
+	}
+	if got := spyStore.gets.Load(); got != 1 {
+		t.Fatalf("previews.Get(%q) calls = %d, want 1 (unrelated invalidation must not retry)", grantA.ID, got)
+	}
+}
