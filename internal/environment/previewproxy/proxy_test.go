@@ -52,6 +52,7 @@ func (l localMachineOnly) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]
 }
 
 func TestOriginResolverDomainSeparation(t *testing.T) {
+	t.Parallel()
 	// Distinct eTLD+1 passes.
 	r, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
 		PreviewDomain: "mochy-preview.net",
@@ -110,6 +111,7 @@ func TestOriginResolverDomainSeparation(t *testing.T) {
 }
 
 func TestPreviewProxyAuthHygieneSWBlockCSWSHAndBootID(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
 	if err != nil {
@@ -330,6 +332,7 @@ func TestPreviewProxyAuthHygieneSWBlockCSWSHAndBootID(t *testing.T) {
 }
 
 func TestPreviewProxySessionLogoutTrailingDotKeepAliveAndConcurrentClose(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
 	if err != nil {
@@ -483,4 +486,152 @@ func TestPreviewProxySessionLogoutTrailingDotKeepAliveAndConcurrentClose(t *test
 	}
 	handler.Close()
 	wg.Wait()
+}
+
+func TestPreviewProxyInvalidateAllCancelsActiveStreamsAndWaitsWatcher(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	streamStarted := make(chan struct{})
+	streamEnded := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			_, _ = io.WriteString(w, ": ready\n\n")
+			f.Flush()
+		}
+		close(streamStarted)
+		<-r.Context().Done()
+		close(streamEnded)
+	}))
+	defer upstream.Close()
+	upstreamAddr := strings.TrimPrefix(upstream.URL, "http://")
+
+	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
+	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		LoopbackOnly: true,
+		ListenPort:   8080,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevRepo := environmentdata.NewPreviewsRepo(db)
+	ms := localMachineOnly{m: machinedomain.RestoreMachine(machinedomain.MachineSnapshot{
+		ID: "m-local", Owner: "alice", Origin: machinedomain.OriginLocal,
+	})}
+	previews := app.NewPreviews(app.PreviewsConfig{
+		DB:             db,
+		Store:          prevRepo,
+		Machines:       ms,
+		SelfListenPort: 8080,
+		OriginFor:      resolver.OriginFor,
+		Clock:          clk,
+	})
+
+	alice := kernel.Principal{Owner: "alice"}
+	grant, err := previews.Create(ctx, alice, app.CreatePreviewReq{
+		TargetKind: domain.TargetLocalHost, MachineID: "m-local", Port: 5173, InitialPath: "/",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "sess-1", clk.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nonce, _ := strings.Cut(openRes.URL, "ticket=")
+
+	var timerStopped atomic.Int32
+	trackedClk := &stopCountingClock{Clock: clk, stopped: &timerStopped}
+	handler := previewproxy.NewHandler(previewproxy.Config{
+		Resolver:     resolver,
+		Previews:     previews,
+		LocalDialer:  stubDialer{addr: upstreamAddr},
+		SigningKey:   []byte("0123456789abcdef0123456789abcdef"),
+		SessionAlive: func(_ context.Context, _ string) (bool, error) { return true, nil },
+		Clock:        trackedClk,
+	})
+	defer handler.Close()
+
+	host := grant.ID + ".localhost:8080"
+	origin := "http://" + host
+
+	recAuth := httptest.NewRecorder()
+	reqAuth := httptest.NewRequest(http.MethodGet, origin+previewproxy.AuthPath+"?ticket="+nonce, nil)
+	reqAuth.Host = host
+	handler.ServeHTTP(recAuth, reqAuth)
+	if recAuth.Code != http.StatusSeeOther {
+		t.Fatalf("auth exchange = %d", recAuth.Code)
+	}
+	cookie := recAuth.Result().Cookies()[0]
+
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, origin+"/events", nil)
+		req.Host = host
+		req.Header.Set("Accept", "text/event-stream")
+		req.AddCookie(cookie)
+		handler.ServeHTTP(rec, req)
+	}()
+
+	select {
+	case <-streamStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for SSE stream to start")
+	}
+
+	// InvalidateAll (fired on hint resync) must cancel active streams immediately.
+	handler.InvalidateAll()
+
+	select {
+	case <-serveDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeHTTP did not return after InvalidateAll cancelled active stream")
+	}
+	if timerStopped.Load() == 0 {
+		t.Fatal("watchLongLived did not stop its timer before ServeHTTP returned")
+	}
+	select {
+	case <-streamEnded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("upstream SSE connection did not close after InvalidateAll")
+	}
+
+	// After Close, new requests fail cleanly without caching stale grants.
+	handler.Close()
+	recClosed := httptest.NewRecorder()
+	reqClosed := httptest.NewRequest(http.MethodGet, origin+"/after-close", nil)
+	reqClosed.Host = host
+	reqClosed.AddCookie(cookie)
+	handler.ServeHTTP(recClosed, reqClosed)
+	if recClosed.Code != http.StatusServiceUnavailable {
+		t.Fatalf("request after Close status = %d, want 503", recClosed.Code)
+	}
+}
+
+type stopCountingClock struct {
+	kernel.Clock
+	stopped *atomic.Int32
+}
+
+func (c *stopCountingClock) NewTimer(d time.Duration) kernel.Timer {
+	return &stopCountingTimer{Timer: c.Clock.NewTimer(d), stopped: c.stopped}
+}
+
+type stopCountingTimer struct {
+	kernel.Timer
+	stopped *atomic.Int32
+}
+
+func (t *stopCountingTimer) Stop() bool {
+	t.stopped.Add(1)
+	return t.Timer.Stop()
 }
