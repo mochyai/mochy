@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { Laptop, Lock, PanelRight } from '@/shared/icons'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
 import { useConversationMount } from './conversationMount'
@@ -7,26 +7,35 @@ import { useConversationMount } from './conversationMount'
 // The header's way into the session panel. Calm and neutral by default; shows
 // mounted computer status or running count, and a subtle accent lock state only
 // when environment lock is enabled.
-const props = defineProps<{
-  conversationId?: string | null
-  open: boolean
-  running: number
-  envLocked?: boolean
-  isolated?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    active?: boolean
+    conversationId?: string | null
+    open: boolean
+    running: number
+    envLocked?: boolean
+    isolated?: boolean
+  }>(),
+  { active: true }
+)
 
 const machines = useMachineStore()
-// Always in the header, so it is what reads the devices and this conversation's mount.
-onMounted(() => machines.showMount(props.conversationId))
-watch(() => props.conversationId, machines.showMount)
+// Mobile keeps the chat mounted behind other pages. Only the active header needs its mount.
+watch(
+  [() => props.active, () => props.conversationId],
+  ([active, id]) => {
+    if (active) machines.showMount(id)
+  },
+  { immediate: true }
+)
 const conversationMount = useConversationMount(
   () => props.conversationId,
   () => Boolean(props.envLocked ?? props.isolated)
 )
 const isLocked = conversationMount.envLocked
-// A mount is worth showing only where there was a choice of where to work.
+// Even a sole computer requires an explicit mount when the sandbox is unavailable to the owner.
 const mounted = computed(() =>
-  machines.choosesMount ? conversationMount.mounted.value : undefined
+  machines.choosesMount || machines.sandboxLocked ? conversationMount.mounted.value : undefined
 )
 const focusName = conversationMount.focusLabel
 const label = computed(() =>

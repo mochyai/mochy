@@ -90,6 +90,27 @@ func serve(h http.Handler, method, path string, bearer bool) *httptest.ResponseR
 	return rec
 }
 
+func TestNativeRoutesKeepTheirMiddlewareOnPublicOverlap(t *testing.T) {
+	rest, stream, public := http.NewServeMux(), http.NewServeMux(), http.NewServeMux()
+	rest.Handle("GET /items/{id}", text("rest"))
+	stream.Handle("GET /items/{id}/events", text("stream"))
+	for _, path := range []string{"/items/one", "/items/one/events", "/hooks/incoming"} {
+		public.Handle("GET "+path, text("public"))
+	}
+	h := New(Config{NativeRest: rest, NativeStream: stream, Rest: denyRest, Stream: denyRest, Public: public})
+	for path, want := range map[string]string{"/api/items/one": "rest", "/api/items/one/events": "stream"} {
+		if rec := serve(h, http.MethodGet, path, false); rec.Code != http.StatusUnauthorized {
+			t.Errorf("anonymous %s: %d", path, rec.Code)
+		}
+		if got := serve(h, http.MethodGet, path, true).Body.String(); got != want {
+			t.Errorf("%s: got %q, want %q", path, got, want)
+		}
+	}
+	if got := serve(h, http.MethodGet, "/api/hooks/incoming", false).Body.String(); got != "public" {
+		t.Fatalf("independent route: %q", got)
+	}
+}
+
 func TestAPIPrefixRoutesToStrippedPath(t *testing.T) {
 	var hits int
 	h := apiEnv{}.handler(&hits)

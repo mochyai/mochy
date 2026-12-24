@@ -34,6 +34,7 @@ import (
 // offline one is ErrMachineOffline and is not focused. Otherwise no focus
 // is ErrNoFocus.
 type ResolveWorld struct {
+	worlds    execenv.Registry
 	status    MachineStatus
 	branches  BranchEnvRepo
 	defaults  DefaultsRepo
@@ -59,7 +60,7 @@ func NewResolveWorld(r Repos, w Worlds, sb SandboxPlan, m Machines, s MachineSta
 	if !ok {
 		return nil, fmt.Errorf("environment: no %q provisioner in Worlds", MachineProvider)
 	}
-	u := &ResolveWorld{status: s, branches: r.Branches, defaults: r.Defaults, machine: p, plan: sb, machines: m, clock: c}
+	u := &ResolveWorld{worlds: execenv.Registry(w), status: s, branches: r.Branches, defaults: r.Defaults, machine: p, plan: sb, machines: m, clock: c}
 	if sb.Provider != "" {
 		if u.sandbox, ok = w[sb.Provider]; !ok {
 			return nil, fmt.Errorf("environment: no %q provisioner in Worlds", sb.Provider)
@@ -146,6 +147,9 @@ func (u *ResolveWorld) Do(ctx context.Context, b kernel.BranchID) (execenv.World
 	if err != nil {
 		return nil, err
 	}
+	if u.sandbox != nil && e.Focus().Machine == "" {
+		return &lazyWorld{o: &branchOpener{u: u, branch: b}}, nil
+	}
 	var unmounted *domain.ErrMachineUnmounted
 	if _, err := u.next(ctx, e); err != nil && !errors.As(err, &unmounted) {
 		return nil, err
@@ -228,17 +232,30 @@ func (u *ResolveWorld) next(ctx context.Context, e *domain.BranchEnv) (nextOp, e
 }
 
 func (u *ResolveWorld) nextAt(ctx context.Context, sn store.Snapshot, e *domain.BranchEnv) (nextOp, map[kernel.MachineID]*machinedomain.Machine, error) {
-	switch f := e.Focus(); {
-	case f.Machine != "":
+	if e.Focus().Machine != "" {
 		m, err := e.Target()
 		return nextOp{machine: m}, nil, err
-	case f.OnSandbox() || e.FocusWorldID() != "":
-		if u.sandbox != nil {
+	}
+	if u.sandbox != nil {
+		allowed, err := u.plan.allowsAt(ctx, sn, e.Owner())
+		if err != nil {
+			return nextOp{}, nil, err
+		}
+		if allowed {
 			return nextOp{sandbox: true}, nil, nil
 		}
-	case u.sandbox != nil:
-		return nextOp{sandbox: true}, nil, nil
+		if e.Focus().OnSandbox() || e.FocusWorldID() != "" {
+			return nextOp{}, nil, ErrSandboxLocked
+		}
 	}
+	n, byID, err := u.nextMachine(ctx, sn, e)
+	if u.sandbox != nil && (errors.Is(err, domain.ErrNoFocus) || errors.Is(err, domain.ErrIsolationRequiresSandbox)) {
+		err = ErrSandboxLocked
+	}
+	return n, byID, err
+}
+
+func (u *ResolveWorld) nextMachine(ctx context.Context, sn store.Snapshot, e *domain.BranchEnv) (nextOp, map[kernel.MachineID]*machinedomain.Machine, error) {
 	all, err := ownedMachinesAt(ctx, sn, u.machines, e.Owner())
 	if err != nil {
 		return nextOp{}, nil, err
@@ -268,7 +285,7 @@ func (u *ResolveWorld) nextAt(ctx context.Context, sn store.Snapshot, e *domain.
 	if sn != nil && u.readRepos != nil {
 		defaults = u.readRepos(sn).Defaults
 	}
-	def, ok, err := ownerDefault(ctx, defaults, e.Owner(), owned, false)
+	def, ok, err := u.plan.ownerDefault(ctx, defaults, e.Owner(), owned, new(false))
 	switch {
 	case err != nil:
 		return nextOp{}, byID, err

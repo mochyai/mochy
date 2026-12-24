@@ -150,6 +150,7 @@ var errorCodes = []struct {
 	{app.ErrUnknownEnvironment, http.StatusNotFound, "not_found"},
 	{domain.ErrIsolatedBoundaryRefused, http.StatusForbidden, "isolated_boundary_refused"},
 	{domain.ErrIsolationRequiresSandbox, http.StatusServiceUnavailable, "isolation_requires_sandbox"},
+	{app.ErrSandboxLocked, http.StatusForbidden, "sandbox_locked"},
 	{app.ErrNoSandbox, http.StatusServiceUnavailable, "sandbox_unavailable"},
 	{domain.ErrMountNotActive, http.StatusConflict, "mount_not_active"},
 	{domain.ErrMachineRevoked, http.StatusConflict, "machine_revoked"},

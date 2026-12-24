@@ -1,5 +1,6 @@
 import type {
   BranchEnvironmentResponse,
+  BranchFocusTarget,
   DefaultMachineResponse,
   HostMachineResponse,
   MachineListResponse,
@@ -178,28 +179,17 @@ export const unmountBranchWorld = async (threadId: string, worldId: string): Pro
   )
 
 // Switches the active focus among already-mounted environments on a branch.
-export const putBranchFocus = async (
-  threadId: string,
-  payload: { machine_id?: string; world_id?: string }
-): Promise<void> => {
-  const machineId = payload.machine_id?.trim()
-  const worldId = payload.world_id?.trim()
-  const body = machineId
-    ? { kind: 'machine', machine_id: machineId }
-    : worldId
-      ? { kind: 'sandbox', world_id: worldId }
-      : { kind: 'none' }
-  return requestWithPolicy(
+export const putBranchFocus = async (threadId: string, target: BranchFocusTarget): Promise<void> =>
+  requestWithPolicy(
     async (signal) => {
       await chatApiClient.put(
         `/api/branches/${encodeURIComponent(threadId)}/environment/focus`,
-        body,
+        target,
         { signal }
       )
     },
     { retryCount: 0, timeoutMs: 10000 }
   )
-}
 
 // Toggles live environment lock on a branch (iOS orientation-lock semantics).
 export const putBranchEnvLock = async (
@@ -255,11 +245,13 @@ export const fetchDefaultMachine = async (): Promise<{
   machineId: string
   hostId: string
   sandbox: boolean
+  sandboxLocked?: boolean
 }> => {
   const response = await chatApiClient.get<DefaultMachineResponse>('/api/environment/default')
   return {
     machineId: response.data?.machine_id ?? '',
     hostId: response.data?.host_id ?? '',
+    ...(response.data?.sandbox_locked === true ? { sandboxLocked: true } : {}),
     sandbox: !!response.data?.sandbox,
   }
 }

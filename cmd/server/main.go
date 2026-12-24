@@ -47,6 +47,9 @@ import (
 // -ldflags "-X main.version=<commit>".
 var version = "dev"
 
+// Collect linked entries so a second registration cannot silently replace the first.
+var deployments []configureExtension
+
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
@@ -66,7 +69,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if len(args) > 0 && args[0] == "import-v0" {
 		return importV0(ctx, args[1:], getenv, stdout, stderr)
 	}
-	cfg, err := parseConfig(args, getenv, stderr)
+	cfg, err := parseConfigWith(args, getenv, stderr, deployments...)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -132,7 +135,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			domain.SandboxE2B: e2bSandbox(cfg.E2B, logger),
 		}
 	}
-	opt := wire.Options{Version: version, Deploy: cfg.Deploy, SkillsDirs: cfg.SkillsDirs,
+	opt := wire.Options{Extension: cfg.Extension, Version: version, Deploy: cfg.Deploy, SkillsDirs: cfg.SkillsDirs,
 		SiteURL: cfg.SiteURL, BaseURL: cfg.BaseURL, ModelAttachmentKey: cfg.ModelAttachmentKey, ModelEdge: cfg.ModelEdge,
 		Web: webDefault, Memory: cfg.Memory, Titles: cfg.Titles, Machines: cfg.Machines,
 		ModelCatalogURL: catalogsync.ResolveURL(cfg.ModelCatalogURL), OTLP: cfg.OTLP}

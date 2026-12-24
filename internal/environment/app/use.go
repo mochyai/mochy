@@ -84,11 +84,11 @@ type ListMachines struct {
 	branches BranchEnvRepo
 	defaults DefaultsRepo
 	machines Machines
-	sandbox  bool
+	sandbox  SandboxPlan
 }
 
 func NewListMachines(s MachineStatus, r Repos, m Machines, sb SandboxPlan) *ListMachines {
-	return &ListMachines{status: s, branches: r.Branches, defaults: r.Defaults, machines: m, sandbox: sb.Runs()}
+	return &ListMachines{status: s, branches: r.Branches, defaults: r.Defaults, machines: m, sandbox: sb}
 }
 
 func (u *ListMachines) Do(ctx context.Context, p kernel.Principal, b kernel.BranchID) ([]MachineView, error) {
@@ -121,7 +121,7 @@ func (u *ListMachines) Do(ctx context.Context, p kernel.Principal, b kernel.Bran
 	}
 	var def kernel.MachineID
 	if !e.EnvLocked() {
-		d, _, err := ownerDefault(ctx, u.defaults, p.Owner, owned, u.sandbox)
+		d, _, err := u.sandbox.ownerDefault(ctx, u.defaults, p.Owner, owned, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -216,14 +216,14 @@ type UseMachine struct {
 	branches  BranchEnvRepo
 	defaults  DefaultsRepo
 	machines  Machines
-	sandbox   bool
+	sandbox   SandboxPlan
 	approvals CallApprovals
 	apply     *ApplyMountApproval
 	clock     kernel.Clock
 }
 
 func NewUseMachine(s MachineStatus, r Repos, m Machines, sb SandboxPlan, a CallApprovals, apply *ApplyMountApproval, c kernel.Clock) *UseMachine {
-	return &UseMachine{status: s, branches: r.Branches, defaults: r.Defaults, machines: m, sandbox: sb.Runs(),
+	return &UseMachine{status: s, branches: r.Branches, defaults: r.Defaults, machines: m, sandbox: sb,
 		approvals: a, apply: apply, clock: c}
 }
 

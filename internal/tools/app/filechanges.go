@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
@@ -26,18 +28,25 @@ const (
 // change not yet reported against that state. It never fails: a world or
 // file it cannot reach is skipped. Notices inform; they never authorise a
 // write, and no baseline changes.
-func (c *Catalog) CheckFileChanges(ctx context.Context, files *tool.FileContext) []tool.FileNotice {
+func (c *Catalog) CheckFileChanges(ctx context.Context, owner kernel.OwnerID, files *tool.FileContext) []tool.FileNotice {
 	if files == nil || c.worlds == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
+	open := c.worlds.Open
+	if c.resolve != nil {
+		ctx = c.resolve.ForListing(ctx, owner)
+		open = func(ctx context.Context, ref execenv.Ref) (execenv.World, error) {
+			return c.resolve.OpenForOwner(ctx, owner, ref)
+		}
+	}
 	var notices []tool.FileNotice
 	for _, s := range latestStates(files.States) {
 		if ctx.Err() != nil {
 			break
 		}
-		v, ok := c.currentVersion(ctx, s)
+		v, ok := currentVersion(ctx, s, open)
 		if !ok {
 			continue
 		}
@@ -90,7 +99,7 @@ func lastNotified(notices []tool.FileNotice, s tool.FileState) string {
 }
 
 // currentVersion stats the file of s in its world.
-func (c *Catalog) currentVersion(ctx context.Context, s tool.FileState) (string, bool) {
+func currentVersion(ctx context.Context, s tool.FileState, open func(context.Context, execenv.Ref) (execenv.World, error)) (string, bool) {
 	if isCloudWorld(s.World) {
 		return "", false
 	}
@@ -98,7 +107,7 @@ func (c *Catalog) currentVersion(ctx context.Context, s tool.FileState) (string,
 	if !ok {
 		return "", false
 	}
-	w, err := c.worlds.Open(ctx, ref)
+	w, err := open(ctx, ref)
 	if err != nil {
 		return "", false
 	}

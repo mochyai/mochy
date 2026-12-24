@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 )
 
@@ -35,7 +36,7 @@ type event struct {
 // serve pumps the terminal session until the request context is cancelled,
 // the shell exits, the peer disconnects, an error ends it, or it exceeds its
 // idle timeout or maximum lifetime.
-func (h *handler) serve(parent context.Context, conn *websocket.Conn, term execenv.Terminal) {
+func (h *handler) serve(parent context.Context, conn *websocket.Conn, term *app.TerminalSession) {
 	defer conn.Close()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -48,7 +49,7 @@ func (h *handler) serve(parent context.Context, conn *websocket.Conn, term exece
 	var last atomic.Int64
 	last.Store(h.clk.Now().UnixNano())
 	go h.readSocket(ctx, conn, term, events, &last)
-	go h.readOutput(ctx, term, output, events, &last)
+	go h.readOutput(ctx, term.Terminal, output, events, &last)
 
 	ready, err := json.Marshal(serverMessage{Type: "ready"})
 	if err != nil {
@@ -79,6 +80,14 @@ func (h *handler) serve(parent context.Context, conn *websocket.Conn, term exece
 			h.writeEvent(conn, e)
 			return
 		case <-ping.C:
+			if err := term.CheckAccess(ctx); err != nil {
+				if errors.Is(err, app.ErrSandboxLocked) {
+					h.writeEvent(conn, event{kind: "error", code: "sandbox_locked", message: err.Error()})
+				} else {
+					h.log.WarnContext(ctx, "wsterm: recheck access", "err", err)
+				}
+				return
+			}
 			if err := conn.WriteControl(websocket.PingMessage, nil, h.clk.Now().Add(pingWriteDeadline)); err != nil {
 				return
 			}

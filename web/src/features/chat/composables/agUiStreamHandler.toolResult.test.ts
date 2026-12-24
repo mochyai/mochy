@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAgUiStreamHandler } from '@/features/chat/composables/agUiStreamHandler'
+import { registerMachineMountHooks } from './machineMountHooks'
 import { questionRecovery } from '@/features/chat/questionRecoveryStorage'
 import type { Message, ToolCallState } from '@/features/chat/types'
 import type { AguiEvent, AguiEventOf } from '@/shared/types/agui'
@@ -51,8 +52,18 @@ const question: Case = {
   meta: { askUser: { status: 'answered', answers: [{ selected: ['MySQL'] }] } },
 }
 
+const denial: Case = {
+  name: 'a sandbox access denial',
+  tool: 'exec_command',
+  text: 'unavailable',
+  images: [],
+  display: { sandbox_locked: true },
+  meta: { sandboxLocked: true },
+}
+
 const cases: Case[] = [
   read,
+  denial,
   {
     name: 'a background task receipt',
     tool: 'exec_command',
@@ -183,6 +194,27 @@ describe('a tool result in either form', () => {
   beforeEach(() => {
     sessionStorage.clear()
   })
+
+  it.each(Object.entries(forms))(
+    'notifies once on a new denial despite repeated metadata: %s',
+    (_, form) => {
+      const sandboxDenied = vi.fn()
+      const unregister = registerMachineMountHooks({
+        pendingMount: vi.fn(),
+        markSynced: vi.fn(),
+        applyServerMount: vi.fn(),
+        sandboxDenied,
+      })
+      try {
+        follow(form(read))
+        expect(sandboxDenied).not.toHaveBeenCalled()
+        follow([...form(denial), ...split(denial).slice(1)], { tool: denial.tool })
+        expect(sandboxDenied).toHaveBeenCalledTimes(1)
+      } finally {
+        unregister()
+      }
+    }
+  )
 
   it.each(cases.map((c) => [c.name, c] as const))('leaves the same card: %s', (_, c) => {
     const one = follow(merged(c), { tool: c.tool })

@@ -193,6 +193,7 @@ func (a *attempt) failRound(ctx context.Context, f runevent.FailureKind, finish 
 	a.mu.Lock()
 	cerr := a.commitPartial(ctx, domain.StopFailed)
 	if cerr == nil && stop != nil {
+		stop.FailureKind = f
 		stop.Error = domain.FailureText(f, "", cause)
 		a.emitStop(*stop)
 	}

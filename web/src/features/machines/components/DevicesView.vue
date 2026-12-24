@@ -125,7 +125,7 @@
               </p>
               <!-- Without a sandbox the only computer is where commands run by default; said when this one will be it. -->
               <p
-                v-if="store.loaded && store.sandbox === false && !store.machines.length"
+                v-if="store.firstPairBecomesDefault"
                 class="text-xs text-ink"
                 data-testid="pair-no-sandbox"
               >
@@ -600,8 +600,8 @@ const confirmRevoke = async (id: string) => {
 
 onMounted(() => {
   void store.load()
-  void store.loadHost()
-  void store.loadDefault()
+  void store.ensureHostLoaded(true)
+  void store.ensureDefaultLoaded(true)
 })
 
 onBeforeUnmount(() => {

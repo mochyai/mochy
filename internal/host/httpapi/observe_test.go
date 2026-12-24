@@ -142,6 +142,12 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 	metrics := obs.NewMetrics(obs.Config{Now: clk.Now})
 	logger, _ := newTestLogger(slog.LevelInfo)
 
+	public := http.NewServeMux()
+	public.HandleFunc("POST /hooks/{name}", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	public.Handle("POST /runs/run-1111/stop", text("shadow"))
+	public.Handle("GET /branches/br-9999/events", text("shadow"))
 	nativeRest := http.NewServeMux()
 	nativeRest.HandleFunc("POST /runs/{id}/stop", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -173,6 +179,7 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 		Blob:         text("blob"),
 		Signed:       text("signed"),
 		Daemon:       text("machine"),
+		Public:       public,
 		NativeRest:   nativeRest,
 		NativeStream: nativeStream,
 		API:          compatMux,
@@ -192,6 +199,8 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 		{http.MethodGet, "/api/blob/some-uuid/file.png", false},
 		{http.MethodGet, "/api/signed/token-abc", false},
 		{http.MethodGet, "/api/auth/callback?code=xyz", false},
+		{http.MethodPost, "/api/hooks/opaque-example", false},
+		{http.MethodOptions, "/api/hooks/opaque-example", false},
 		{http.MethodPost, "/api/runs/run-1111/stop", false},
 		{http.MethodPost, "/api/runs/run-2222/stop", false},
 		{http.MethodGet, "/api/branches/br-9999/events", false},
@@ -224,6 +233,8 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 		`mochy_http_requests_total{method="GET",route="/api/blob",status="200"} 1`,
 		`mochy_http_requests_total{method="GET",route="/api/signed",status="200"} 1`,
 		`mochy_http_requests_total{method="GET",route="/api/auth",status="200"} 1`,
+		`mochy_http_requests_total{method="POST",route="/api/hooks/{name}",status="500"} 1`,
+		`mochy_http_requests_total{method="OPTIONS",route="/api/hooks/{name}",status="204"} 1`,
 		`mochy_http_requests_total{method="POST",route="/api/runs/{id}/stop",status="204"} 2`,
 		`mochy_http_requests_total{method="GET",route="/api/branches/{id}/events",status="200"} 1`,
 		`mochy_http_requests_total{method="GET",route="/api/v1/sessions/{id}",status="200"} 1`,
@@ -242,7 +253,7 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 	}
 
 	// None of the raw UUIDs or random 404 paths may appear anywhere in metrics.
-	for _, forbidden := range []string{"run-1111", "run-2222", "br-9999", "sess-8888", "7777", "aaaa", "bbbb", "cccc", "dddd", "token-abc"} {
+	for _, forbidden := range []string{"opaque-example", "run-1111", "run-2222", "br-9999", "sess-8888", "7777", "aaaa", "bbbb", "cccc", "dddd", "token-abc"} {
 		if strings.Contains(out, forbidden) {
 			t.Errorf("metrics leaked raw path segment %q:\n%s", forbidden, out)
 		}

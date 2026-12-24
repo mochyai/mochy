@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDeploymentUI } from '@/extensions/ui'
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useChatShell } from '@/features/chat'
@@ -42,6 +43,7 @@ const lazyPanes = {
   containerTerminalPane: () => import('@/components/container-terminal/ContainerTerminalPane.vue'),
   toolSourcePane: () => import('@/components/tool-source/ToolSourcePane.vue'),
 }
+const ui = useDeploymentUI()
 const SettingsView = defineAsyncComponent(lazyPanes.settingsView)
 const SettingsList = defineAsyncComponent(lazyPanes.settingsList)
 const EnvironmentsMasterList = defineAsyncComponent(lazyPanes.environmentsMasterList)
@@ -648,6 +650,11 @@ watch(
 </script>
 
 <template>
+  <component
+    :is="ui.layout"
+    v-if="ui?.layout"
+    :conversation-id="displayedConversationId ?? undefined"
+  />
   <ChatViewportNotice v-model:message="sessionActionError" />
   <div
     :ref="bindRoot"
@@ -762,6 +769,7 @@ watch(
             "
             class="flex-1 min-w-0 min-h-0"
             :active-id="environmentId"
+            :detail-visible="isEnvironments && isDesktop"
             :collapsed="sidebarCollapsed"
             embedded
             :full-bleed="fullBleed"

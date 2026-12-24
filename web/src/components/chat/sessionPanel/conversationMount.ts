@@ -1,5 +1,6 @@
 import { computed } from 'vue'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
+import type { BranchFocusTarget } from '@/features/machines/types'
 import { isEphemeralConversationId } from '@/shared/utils/conversationId'
 
 // The execution environment set (Mounts=0..N, Focus=1) and live lock state a session
@@ -106,10 +107,10 @@ export function useConversationMount(
     return machines.unmountWorld(id, worldId)
   }
 
-  const switchFocus = async (target: { machine_id?: string; world_id?: string }) => {
+  const switchFocus = async (target: BranchFocusTarget) => {
     const id = conversationId()
     if (isNew.value) {
-      await machines.chooseDefault(target.machine_id ?? '')
+      await machines.chooseDefault(target.kind === 'machine' ? target.machine_id : '')
       return true
     }
     if (!id) return false

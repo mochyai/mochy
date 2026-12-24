@@ -342,6 +342,14 @@ type OpenTicketResult struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// CheckAccess rechecks the current policy even for an existing preview grant.
+func (s *Previews) CheckAccess(ctx context.Context, g domain.PreviewGrant) error {
+	if g.TargetKind == domain.TargetSandbox && s.lifecycle != nil {
+		return s.lifecycle.plan.require(ctx, g.Owner)
+	}
+	return nil
+}
+
 // MintOpenTicket creates a short-lived single-use exchange ticket for grant id
 // and returns the isolated preview origin auth URL.
 func (s *Previews) MintOpenTicket(ctx context.Context, p kernel.Principal, id, sessionID string, sessionExpiresAt time.Time) (OpenTicketResult, error) {
@@ -350,6 +358,9 @@ func (s *Previews) MintOpenTicket(ctx context.Context, p kernel.Principal, id, s
 	}
 	g, err := s.GetOwned(ctx, p, id)
 	if err != nil {
+		return OpenTicketResult{}, err
+	}
+	if err := s.CheckAccess(ctx, g); err != nil {
 		return OpenTicketResult{}, err
 	}
 	now := s.clock.Now()

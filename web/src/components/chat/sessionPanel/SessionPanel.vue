@@ -116,7 +116,13 @@ async function handleToggleLock() {
 }
 
 const envTileNote = computed(() => {
-  if (!machines.loaded || machines.sandbox === null || machines.choosesMount) return undefined
+  if (
+    !machines.loaded ||
+    machines.sandbox === null ||
+    machines.choosesMount ||
+    machines.sandboxLocked
+  )
+    return undefined
   if (machines.hostId) return '仅本机'
   if (machines.machines.length) return '仅一台设备'
   // The server's workspace is the one place to work, not an absence of places.
@@ -266,7 +272,7 @@ watch(
       if (expanded.value === 'imageModel') expanded.value = 'tools'
     } else {
       void machines.load()
-      void machines.loadDefault()
+      void machines.ensureDefaultLoaded(true)
       void capabilities.load()
       if (props.conversationId) void machines.loadMount(props.conversationId)
     }

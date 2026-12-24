@@ -1,4 +1,5 @@
 import { usePreviewRevocations } from '@/shared/stores/previewRevocations'
+import { machineMountHooks } from './machineMountHooks'
 import { touchContent, separatesToolPrelude } from '../utils/contentTiming'
 import { ROUND_REMNANT_EVENT, reconcileRoundRemnant } from './roundRemnant'
 import { restoreBodyThinking } from '../utils/streamBody'
@@ -282,6 +283,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       forgetSettledQuestion(config.getConversationId(), toolCallId, meta.askUser.status)
     const found = findTC(toolCallId)
     if (!found) return
+    if (meta?.sandboxLocked && !found.tc.meta?.sandboxLocked) machineMountHooks()?.sandboxDenied?.()
     imageEvents.applyToolImages(found.tc, images)
     if (meta) found.tc.meta = { ...found.tc.meta, ...meta }
   }
@@ -889,6 +891,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
         showTrouble(
           {
             ...last,
+            ...(event.code ? { failureKind: event.code } : {}),
             attempts: [
               ...last.attempts,
               { at: Date.now(), channel: last.channel, error: errorMessage },

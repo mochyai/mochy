@@ -22,6 +22,7 @@ import (
 
 // Services are the use cases the handlers call.
 type Services struct {
+	Credit         app.ManualCredit
 	Channels       *app.Channels
 	Catalog        *app.Catalog
 	Router         *app.Router
@@ -78,6 +79,7 @@ func Register(mux *http.ServeMux, s Services) {
 	if log == nil {
 		log = slog.Default()
 	}
+	mux.HandleFunc("POST /admin/channels/{id}/credits", handle(adminScope, log, s.credit))
 	official := officialModelSet(s.OfficialModels)
 	for _, g := range []struct {
 		prefix string

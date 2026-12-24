@@ -33,6 +33,23 @@ describe('SessionCapsule: the header says what the session holds', () => {
     api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: true })
   })
 
+  it('reads only the current mount once a parked chat becomes active', async () => {
+    const w = mount(SessionCapsule, {
+      props: { conversationId: 'thread-1', active: false, open: false, running: 0 },
+    })
+    await w.setProps({ conversationId: 'thread-2' })
+    await flushPromises()
+    expect(api.fetchMachines).not.toHaveBeenCalled()
+    expect(api.fetchDefaultMachine).not.toHaveBeenCalled()
+    expect(api.fetchSessionMachine).not.toHaveBeenCalled()
+
+    await w.setProps({ active: true })
+    await flushPromises()
+    expect(api.fetchDefaultMachine).toHaveBeenCalledTimes(1)
+    expect(api.fetchSessionMachine).toHaveBeenCalledExactlyOnceWith('thread-2')
+    expect(capsule(w).attributes('aria-label')).toContain('已挂载 MacBook Pro')
+  })
+
   it('shows a mounted, online computer and how many things run', async () => {
     const w = await render()
     expect(capsule(w).find('.ms-lamp-ok').exists()).toBe(true)

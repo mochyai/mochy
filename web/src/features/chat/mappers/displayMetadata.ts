@@ -456,9 +456,20 @@ export function displayMeta(display: unknown): ToolCallState['meta'] {
   const subagent = displayRecord(value?.subagent) as SubagentMeta | undefined
   const imageGen = parseImageGenMeta(value?.image_gen)
   const todo = parseTodoMeta(value?.todo)
-  if (!webFetch && !toolOutput && !backgroundTask && !askUser && !subagent && !imageGen && !todo)
+  const sandboxLocked = value?.sandbox_locked === true
+  if (
+    !sandboxLocked &&
+    !webFetch &&
+    !toolOutput &&
+    !backgroundTask &&
+    !askUser &&
+    !subagent &&
+    !imageGen &&
+    !todo
+  )
     return undefined
   return {
+    ...(sandboxLocked ? { sandboxLocked } : {}),
     ...(webFetch ? { webFetch } : {}),
     ...(toolOutput ? { toolOutput } : {}),
     ...(backgroundTask ? { backgroundTask } : {}),

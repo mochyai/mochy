@@ -104,6 +104,9 @@ func TestCapabilitiesDocument(t *testing.T) {
 			if got["form"] != "desktop" || got["identity"] != "local" || rec.Header().Get("X-MW") != "" {
 				t.Fatalf("capabilities %v (mw %q)", got, rec.Header().Get("X-MW"))
 			}
+			if _, present := got["extensions"]; present {
+				t.Fatalf("unexpected extensions: %v", got)
+			}
 			if sb, _ := got["sandboxes"].([]any); len(sb) != 1 || sb[0] != "vm" {
 				t.Fatalf("sandboxes %v", got["sandboxes"])
 			}

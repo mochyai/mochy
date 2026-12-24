@@ -117,6 +117,14 @@ func apiMux(c Config) (http.Handler, *http.ServeMux) {
 					return
 				}
 			}
+			// An independently authenticated extension must never shadow a
+			// built-in route when the server adds a new endpoint.
+			if c.Public != nil {
+				if _, p := c.Public.Handler(stripped); p != "" {
+					c.Public.ServeHTTP(w, stripped)
+					return
+				}
+			}
 		}
 		if !unrouted(mux, r) {
 			gatedMux.ServeHTTP(w, r)

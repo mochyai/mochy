@@ -5,10 +5,6 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	egressapp "github.com/mochyai/mochy/internal/egress/app"
-	egressdata "github.com/mochyai/mochy/internal/egress/data"
-	"github.com/mochyai/mochy/internal/egress/direct"
-	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
-	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/catalogsync"
@@ -27,8 +23,25 @@ import (
 // may name.
 const CredEnvPrefix = "MOCHY_CHANNEL_KEY_"
 
+// ledger groups the balance use cases shared by API and deployment entry points.
+type ledger struct {
+	Balance *usageapp.Balance
+	Credit  *usageapp.Credit
+	Debit   *usageapp.Debit
+}
+
+func newLedger(db store.DB, clk kernel.Clock) ledger {
+	return ledger{
+		Balance: usageapp.NewBalance(db, usagedata.Bind),
+		Credit:  usageapp.NewCredit(usagedata.Bind, clk),
+		Debit:   usageapp.NewDebit(usagedata.Bind),
+	}
+}
+
 // modelStack is model and usage: the repos, the credentials and the Router.
 type modelStack struct {
+	Metered  modelapp.MeteredChannels
+	Ledger   ledger
 	Channels *modelsql.Channels
 	Catalog  *modelsql.Catalog
 	Routes   *modelsql.Routes
@@ -46,8 +59,6 @@ type modelStack struct {
 	Creds    *modelapp.Credentials
 	// Sealer seals the keys the channel routes accept.
 	Sealer *credsealed.Sealed
-	// Sender is the egress every upstream call goes through.
-	Sender egress.Sender
 	// Keyring is the startup check of the sealed refs.
 	Keyring *modelapp.KeyringCheck
 	Router  *modelapp.Router
@@ -61,7 +72,7 @@ type modelStack struct {
 // its defaults and serves its channels, machines checks machine channels
 // on create and update, fromMachine sends them, and record wraps the
 // sender the calls go through.
-func buildModel(db store.DB, keys Keys, plan hostdomain.DeploymentPlan, clk kernel.Clock, deploy *DeployConfig,
+func buildModel(db store.DB, keys Keys, server egress.Sender, clk kernel.Clock, deploy *DeployConfig,
 	siteURL, modelCatalogURL string, machines modelapp.Machines, fromMachine egress.Sender, images modelapp.Images, publicURLs bool,
 	retryBackoff func(int) time.Duration, record func(egress.Sender) egress.Sender, metrics *obs.Metrics, tracer *obs.Tracer) (*modelStack, error) {
 	sealed, err := credsealed.New(keys.KeyID, map[string][]byte{keys.KeyID: keys.ChannelCred})
@@ -82,8 +93,9 @@ func buildModel(db store.DB, keys Keys, plan hostdomain.DeploymentPlan, clk kern
 	if err != nil {
 		return nil, err
 	}
-	server := direct.New(egressdata.New(egressdata.WithClock(clk)), egressdomain.NetPolicy{BlockPrivateNetworks: plan.Egress.BlockPrivateNetworks})
-	m.Sender = record(egressapp.ByLocation(map[egress.Location]egress.Sender{
+	m.Metered = system.Metered
+	m.Ledger = newLedger(db, clk)
+	sender := record(egressapp.ByLocation(map[egress.Location]egress.Sender{
 		egress.LocationServer: server, egress.LocationMachine: fromMachine}))
 	opts := []modelapp.Option{modelapp.WithSystem(system)}
 	if deploy != nil {
@@ -115,8 +127,8 @@ func buildModel(db store.DB, keys Keys, plan hostdomain.DeploymentPlan, clk kern
 	if retryBackoff != nil {
 		ropts = append(ropts, modelapp.WithBackoff(retryBackoff))
 	}
-	m.Router = modelapp.NewRouter(m.Routes, m.Routes, m.Sender, protocol.Models{}, creds, images, usage,
+	m.Router = modelapp.NewRouter(m.Routes, m.Routes, sender, protocol.Models{}, creds, images, usage,
 		publicURLs, ropts...)
-	m.Probe = modelapp.NewProbe(m.Channels, creds, probe.NewReader(m.Sender, clk), machines, site)
+	m.Probe = modelapp.NewProbe(m.Channels, creds, probe.NewReader(sender, clk), machines, site)
 	return m, nil
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.vue'
 import PillToggle, { type PillOption } from '@/components/chat/PillToggle.vue'
 import { ChevronLeft, Loader2, Plus, Server } from '@/shared/icons'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
@@ -30,8 +31,8 @@ import {
   hasMultipleSpecTiers,
   isEnvMatch,
   nextWorkspacePlaceholder,
-  resolveDefaultEnvSelection,
 } from './envDisplay'
+import { useEnvironmentSelection } from './useEnvironmentSelection'
 
 const props = withDefaults(
   defineProps<{
@@ -79,6 +80,7 @@ const modalSubmitting = ref(false)
 let clockTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
+  if (sandboxesEnabled.value) void machineStore.ensureDefaultLoaded()
   clockTimer = setInterval(() => {
     nowMs.value = Date.now()
   }, 30000)
@@ -86,21 +88,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => clearInterval(clockTimer))
 
-const sandboxesEnabled = computed(() => capabilities.sandboxes.length > 0)
 const previewAvailable = computed(() => capabilities.previewMode === 'isolated_proxy')
-const workspaces = computed(() => containerStore.persistentWorkspaces)
-const ephemerals = computed(() => containerStore.ephemeralSandboxes)
-
-const resolvedId = computed(() => {
-  if (props.activeId) return props.activeId
-  return resolveDefaultEnvSelection({
-    host: machineStore.host,
-    machines: machineStore.machines,
-    workspaces: workspaces.value,
-    ephemerals: ephemerals.value,
-    sandboxesEnabled: sandboxesEnabled.value,
-  })
-})
+const { sandboxesEnabled, workspaces, ephemerals, defaultId } = useEnvironmentSelection()
+const resolvedId = computed(() => props.activeId || defaultId.value)
 
 type ResolvedTarget =
   | { kind: 'virtual-empty' }
@@ -111,13 +101,14 @@ type ResolvedTarget =
 
 const target = computed<ResolvedTarget>(() => {
   const id = resolvedId.value
-  if (!id) return null
+  if (!id) return machineStore.sandboxLocked ? { kind: 'virtual-empty' } : null
   if (id === VIRTUAL_EMPTY_ID) return { kind: 'virtual-empty' }
   if (machineStore.host && machineStore.host.id === id) {
     return { kind: 'computer', machine: machineStore.host, isHost: true }
   }
   const machine = machineStore.machines.find((m) => m.id === id)
   if (machine) return { kind: 'computer', machine, isHost: false }
+  if (machineStore.sandboxLocked) return { kind: 'virtual-empty' }
   const ws = workspaces.value.find((e) => isEnvMatch(e, id))
   if (ws) return { kind: 'workspace', env: ws }
   const tmp = ephemerals.value.find((e) => isEnvMatch(e, id))
@@ -186,20 +177,8 @@ const sourceBranchId = computed(
 )
 
 const selectNextAvailable = () => {
-  const nextId = resolveDefaultEnvSelection({
-    host: machineStore.host,
-    machines: machineStore.machines,
-    workspaces: workspaces.value,
-    ephemerals: ephemerals.value,
-    sandboxesEnabled: sandboxesEnabled.value,
-  })
-  if (nextId) emit('select', nextId)
+  if (defaultId.value) emit('select', defaultId.value)
   else if (props.mobile) emit('back')
-}
-
-const handleCreateFirstWorkspace = async () => {
-  const created = await containerStore.createWorkspace({ confirm_additional_persistent: false })
-  if (created) emit('select', environmentTargetId(created))
 }
 
 const handleToggleSleep = async (env: ContainerDetail) => {
@@ -239,10 +218,13 @@ const handleConfirmCreateWorkspace = async (
 ) => {
   modalSubmitting.value = true
   try {
-    const created = await containerStore.createWorkspace(req)
-    if (created) {
+    const result = await containerStore.createWorkspace(req)
+    if (result.ok) {
       createWorkspaceOpen.value = false
-      emit('select', environmentTargetId(created))
+      emit('select', environmentTargetId(result.created))
+    } else if (result.code === 'sandbox_locked') {
+      createWorkspaceOpen.value = false
+      machineStore.sandboxDenied()
     }
   } finally {
     modalSubmitting.value = false
@@ -329,27 +311,30 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
         <div class="grid h-12 w-12 place-items-center rounded-xl bg-accent-fill-1 text-accent-ink">
           <Server :size="22" aria-hidden="true" />
         </div>
-        <h2 class="text-lg font-medium text-ink">还没有工作区</h2>
-        <button
-          v-if="sandboxesEnabled"
-          type="button"
-          class="ms-btn ms-btn-primary ms-btn-lg"
-          data-testid="create-first-workspace-btn"
-          :disabled="containerStore.creating"
-          @click="handleCreateFirstWorkspace"
-        >
-          <Loader2
-            v-if="containerStore.creating"
-            :size="16"
-            class="animate-spin"
-            aria-hidden="true"
-          />
-          <Plus v-else :size="16" aria-hidden="true" />
-          <span>创建工作区</span>
-        </button>
-        <p v-if="containerStore.globalError" class="text-xs text-danger-ink" role="alert">
-          {{ containerStore.globalError }}
-        </p>
+        <SandboxAccessNotice v-if="machineStore.sandboxLocked" class="justify-center" />
+        <template v-else>
+          <h2 class="text-lg font-medium text-ink">还没有工作区</h2>
+          <button
+            v-if="sandboxesEnabled"
+            type="button"
+            class="ms-btn ms-btn-primary ms-btn-lg"
+            data-testid="create-first-workspace-btn"
+            :disabled="containerStore.creating"
+            @click="handleConfirmCreateWorkspace({ confirm_additional_persistent: false })"
+          >
+            <Loader2
+              v-if="containerStore.creating"
+              :size="16"
+              class="animate-spin"
+              aria-hidden="true"
+            />
+            <Plus v-else :size="16" aria-hidden="true" />
+            <span>创建工作区</span>
+          </button>
+          <p v-if="containerStore.globalError" class="text-xs text-danger-ink" role="alert">
+            {{ containerStore.globalError }}
+          </p>
+        </template>
       </div>
     </div>
 

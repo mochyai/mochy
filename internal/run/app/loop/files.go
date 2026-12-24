@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -14,7 +15,7 @@ import (
 // versions and returns the changes not reported yet. It never fails and
 // never changes a baseline. Satisfied by tools.
 type FileChanges interface {
-	CheckFileChanges(ctx context.Context, files *tool.FileContext) []tool.FileNotice
+	CheckFileChanges(ctx context.Context, owner kernel.OwnerID, files *tool.FileContext) []tool.FileNotice
 }
 
 // FileNoticeHeading opens the hidden input that carries change notices.
@@ -64,7 +65,7 @@ func (a *attempt) checkFileNotices(ctx context.Context) (wire.Node, bool) {
 	if len(files.States) == 0 {
 		return wire.Node{}, false
 	}
-	notices := a.d.p.Files.CheckFileChanges(ctx, files)
+	notices := a.d.p.Files.CheckFileChanges(ctx, a.spec.Owner, files)
 	if len(notices) == 0 {
 		return wire.Node{}, false
 	}

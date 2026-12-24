@@ -107,7 +107,7 @@ func (d *deps) terminal(w http.ResponseWriter, r *http.Request) {
 // serve pumps the session until the request context is cancelled, the shell
 // exits, the browser leaves, an error ends it, it sits idle, or it outlives
 // its lifetime.
-func (d *deps) serve(parent context.Context, conn *websocket.Conn, term execenv.Terminal) {
+func (d *deps) serve(parent context.Context, conn *websocket.Conn, term *envapp.TerminalSession) {
 	defer conn.Close()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -120,7 +120,7 @@ func (d *deps) serve(parent context.Context, conn *websocket.Conn, term execenv.
 	var last atomic.Int64
 	last.Store(time.Now().UnixNano())
 	go readSocket(ctx, conn, term, events, &last)
-	go readOutput(ctx, term, output, events, &last)
+	go readOutput(ctx, term.Terminal, output, events, &last)
 
 	ready, _ := json.Marshal(serverMessage{Type: "ready"}) // a fixed struct, always marshals
 	d.deadline(conn.SetWriteDeadline(time.Now().Add(writeTimeout)))
@@ -147,6 +147,14 @@ func (d *deps) serve(parent context.Context, conn *websocket.Conn, term execenv.
 			d.writeEvent(conn, e)
 			return
 		case <-ping.C:
+			if err := term.CheckAccess(ctx); err != nil {
+				if errors.Is(err, envapp.ErrSandboxLocked) {
+					d.writeEvent(conn, event{kind: "error", code: "sandbox_locked", message: err.Error()})
+				} else {
+					d.log.WarnContext(ctx, "compat: terminal recheck access", "err", err)
+				}
+				return
+			}
 			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(pingWriteDeadline)); err != nil {
 				return
 			}
@@ -341,6 +349,8 @@ func (d *deps) originAllowed(r *http.Request) bool {
 func (d *deps) terminalError(w http.ResponseWriter, err error) {
 	var denied *envapp.ErrSandboxDenied
 	switch {
+	case errors.Is(err, envapp.ErrSandboxLocked):
+		apiError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.Is(err, envapp.ErrUnknownEnvironment), errors.Is(err, execenv.ErrNotFound):
 		apiError(w, http.StatusNotFound, "container_not_found", "container not found")
 	case errors.As(err, &denied):

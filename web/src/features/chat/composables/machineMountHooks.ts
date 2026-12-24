@@ -6,6 +6,8 @@ export interface MachineMountHooks {
   // conversation's first send reads pendingMount(..., true). Returns undefined
   // when already settled so synchronous callers pay no microtask.
   ensureDefaultLoaded?: () => Promise<void> | undefined
+  // Refresh current access on a new denial, never on replaying a historical card.
+  sandboxDenied?: () => void
   // machineId for the next run; undefined = keep the server-side mount. isNew
   // is a conversation the server does not know yet, which starts on the
   // owner's default machine.

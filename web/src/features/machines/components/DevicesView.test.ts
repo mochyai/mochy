@@ -238,14 +238,20 @@ describe('DevicesView', () => {
 
   it('says before pairing the first computer of a server without a sandbox that commands run on it by default', async () => {
     api.fetchPairPreview.mockResolvedValue(preview)
-    for (const { sandbox, machines, shown } of [
+    for (const { sandbox, sandboxLocked = false, machines, shown } of [
       { sandbox: false, machines: [], shown: true },
+      { sandbox: false, sandboxLocked: true, machines: [], shown: false },
       { sandbox: true, machines: [], shown: false },
       { sandbox: false, machines: [machine()], shown: false },
     ]) {
       setActivePinia(createPinia())
       api.fetchMachines.mockResolvedValue(machines)
-      api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox })
+      api.fetchDefaultMachine.mockResolvedValue({
+        machineId: '',
+        hostId: '',
+        sandbox,
+        sandboxLocked,
+      })
       const wrapper = await mountView()
       await button(wrapper, '添加设备')?.trigger('click')
       await wrapper.find('#pair-code').setValue('abcdefgh')

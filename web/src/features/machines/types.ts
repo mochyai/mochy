@@ -53,6 +53,13 @@ export interface BranchWorldMount {
   lifecycle?: 'persistent_workspace' | 'ephemeral_sandbox'
 }
 
+// A default sandbox selection must be authorized even without a world id.
+// Clearing focus alone leaves the next target to normal branch resolution.
+export type BranchFocusTarget =
+  | { kind: 'machine'; machine_id: string }
+  | { kind: 'sandbox'; world_id?: string }
+  | { kind: 'none' }
+
 export interface BranchEnvironmentFocus {
   kind?: 'none' | 'machine' | 'sandbox'
   machine_id?: string
@@ -78,4 +85,5 @@ export interface DefaultMachineResponse {
   machine_id: string
   host_id: string
   sandbox?: boolean
+  sandbox_locked?: boolean
 }

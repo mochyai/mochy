@@ -131,14 +131,14 @@ func TestChangeNoticeDoesNotAuthorise(t *testing.T) {
 	s.call(t, app.ToolReadFile, args("file_path", "f", "limit", 1))
 	s.put(t, "f", "old\nexternal\n")
 	files := tool.Collect(s.results)
-	notices := s.e.cat.CheckFileChanges(testCtx(t), files)
+	notices := s.e.cat.CheckFileChanges(testCtx(t), "owner", files)
 	if len(notices) != 1 || !strings.Contains(notices[0].Text, "f: "+domain.FileChangedNote) ||
 		!strings.Contains(notices[0].Text, "The changes are not shown here") {
 		t.Fatalf("notices = %+v", notices)
 	}
 	baseline := files.States[0].Version
 	s.results = append(s.results, tool.FileResult{Notices: notices})
-	if again := s.e.cat.CheckFileChanges(testCtx(t), tool.Collect(s.results)); len(again) != 0 {
+	if again := s.e.cat.CheckFileChanges(testCtx(t), "owner", tool.Collect(s.results)); len(again) != 0 {
 		t.Fatalf("notice repeated: %+v", again)
 	}
 	o := s.call(t, app.ToolWriteFile, args("file_path", "f", "content", "replace"))

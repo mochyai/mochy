@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { useMachineStore } from '@/features/machines/stores/machineStore'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import type { ContainerDetail } from '@/features/container-inspector'
 import type { UserMachine } from '@/features/machines/types'
@@ -99,6 +100,28 @@ describe('EnvironmentsMasterList', () => {
     wrapper = undefined
   })
 
+  it('shows the access notice once across the list and the detail pane', async () => {
+    machineApi.fetchDefaultMachine.mockResolvedValueOnce({
+      machineId: '',
+      hostId: '',
+      sandbox: false,
+      sandboxLocked: true,
+    })
+    machineApi.fetchMachines.mockResolvedValueOnce([makeMachine()])
+    containerApi.fetchContainers.mockResolvedValueOnce([makeEnv()])
+    wrapper = mount(EnvironmentsMasterList, { props: { activeId: 'w-1', detailVisible: true } })
+    await flushPromises()
+    const notice = '当前账号暂不可用云端沙箱'
+    expect(wrapper.text()).not.toContain(notice)
+    expect(wrapper.find('[data-testid="sidebar-create-workspace-invite"]').exists()).toBe(false)
+    await wrapper.setProps({ activeId: 'm-1' })
+    expect(wrapper.text()).toContain(notice)
+    await wrapper.setProps({ activeId: 'w-1', detailVisible: false })
+    expect(wrapper.text()).toContain(notice)
+    await wrapper.setProps({ collapsed: true })
+    expect(wrapper.text()).not.toContain(notice)
+  })
+
   it('shows 0-VM workspace invite and hides empty computers section', async () => {
     wrapper = mount(EnvironmentsMasterList)
     await flushPromises()
@@ -179,6 +202,15 @@ describe('EnvironmentsMasterList', () => {
     expect(wrapper.get('[data-testid="toggle-ephemeral-btn"]').attributes('aria-expanded')).toBe(
       'true'
     )
+    const machines = useMachineStore()
+    machines.sandboxLocked = true
+    await flushPromises()
+    expect(wrapper.find('[data-testid="env-section-ephemeral"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="env-section-workspaces"]').exists()).toBe(false)
+    machines.sandboxLocked = false
+    await flushPromises()
+    expect(wrapper.find('[data-testid="env-section-ephemeral"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="env-section-workspaces"]').exists()).toBe(true)
   })
 
   it('lists personal computers ahead of virtual environments with 本机 and 默认 chips', async () => {

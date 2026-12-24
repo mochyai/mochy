@@ -202,7 +202,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
 
   const createWorkspace = async (
     req: Omit<CreateEnvironmentRequest, 'trust' | 'persistent'> = {}
-  ): Promise<ContainerDetail | null> => {
+  ) => {
     mutationEpoch++
     creating.value = true
     globalError.value = ''
@@ -215,10 +215,10 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
         confirm_additional_persistent: req.confirm_additional_persistent ?? hasExisting,
       })
       upsertContainer(created)
-      return created
+      return { ok: true, created } as const
     } catch (e) {
       globalError.value = formatEnvError(e, '创建工作区失败')
-      return null
+      return { ok: false, code: normalizeApiError(e).code } as const
     } finally {
       creating.value = false
     }

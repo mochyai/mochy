@@ -22,6 +22,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 const (
@@ -168,6 +169,11 @@ func (m fakeMachines) GetStatus(_ context.Context, o kernel.OwnerID, id kernel.M
 
 func newTestHandler(t *testing.T, auth bool) (*fakeProvider, http.Handler) {
 	t.Helper()
+	return handlerWithGate(t, auth, nil)
+}
+
+func handlerWithGate(t *testing.T, auth bool, gate app.SandboxGate) (*fakeProvider, http.Handler) {
+	t.Helper()
 	const prov = "docker"
 	fp := &fakeProvider{
 		worlds: map[string]execenv.Description{
@@ -181,7 +187,7 @@ func newTestHandler(t *testing.T, auth bool) (*fakeProvider, http.Handler) {
 	ms := fakeMachines{list: []machinedomain.StatusView{
 		{ID: "m1", Owner: me, Presence: machinedomain.PresenceOnline},
 	}}
-	sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true}, app.Worlds{prov: fp}, app.Repos{})
+	sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true, Gate: gate}, app.Worlds{prov: fp}, app.Repos{})
 	envs := app.NewUserEnvironments(sb, ms)
 	base := http.NewServeMux()
 	wsterm.Register(base, wsterm.Config{
@@ -196,6 +202,69 @@ func newTestHandler(t *testing.T, auth bool) (*fakeProvider, http.Handler) {
 	return fp, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		base.ServeHTTP(w, r.WithContext(identity.WithPrincipal(r.Context(), kernel.Principal{Owner: me})))
 	})
+}
+
+func (p *fakeProvider) Ensure(_ context.Context, key execenv.WorldKey, _ execenv.Spec) (execenv.Ref, error) {
+	return execenv.Ref{Provider: app.MachineProvider, Handle: string(key)}, nil
+}
+
+func TestTerminalAccessFollowsOpenedEnvironment(t *testing.T) {
+	allowed := true
+	checks := 0
+	plan := app.SandboxPlan{Provider: "cloud", Auth: true, Gate: func(_ context.Context, _ store.Snapshot, owner kernel.OwnerID) (bool, error) {
+		checks++
+		return owner == me && allowed, nil
+	}}
+	fp := &fakeProvider{worlds: map[string]execenv.Description{
+		"c1": {Ref: execenv.Ref{Provider: plan.Provider, Handle: "c1"}, Owner: me, State: "running"},
+	}}
+	sb := app.NewSandboxes(plan, app.Worlds{plan.Provider: fp}, app.Repos{})
+	ms := fakeMachines{list: []machinedomain.StatusView{{ID: "m1", Owner: me, Presence: machinedomain.PresenceOnline}}}
+	envs := app.NewUserEnvironments(sb, ms).WithMachines(fp)
+	open := func(id string) *app.TerminalSession {
+		t.Helper()
+		term, release, err := envs.OpenTerminal(t.Context(), kernel.Principal{Owner: me}, id, 24, 80)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			defer release()
+			if err := term.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return term
+	}
+	cloud := open("c1")
+	if err := cloud.CheckAccess(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	allowed = false
+	if err := cloud.CheckAccess(t.Context()); !errors.Is(err, app.ErrSandboxLocked) {
+		t.Fatal(err)
+	}
+	before := checks
+	if err := open("m1").CheckAccess(t.Context()); err != nil || checks != before {
+		t.Fatal(err, checks-before)
+	}
+}
+
+func TestTerminalLockedBeforeUpgrade(t *testing.T) {
+	_, h := handlerWithGate(t, true, func(context.Context, store.Snapshot, kernel.OwnerID) (bool, error) {
+		return false, nil
+	})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	d := websocket.Dialer{Subprotocols: []string{proto}}
+	_, res, err := d.DialContext(t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http")+"/environments/c1/terminal?cols=80&rows=24", http.Header{"Origin": {srv.URL}})
+	if err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("handshake: %v, %v", res, err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || !strings.Contains(string(body), `"error":"sandbox_locked"`) || !strings.Contains(string(body), `"message":"当前账号暂不可用云端沙箱"`) {
+		t.Fatal(string(body), err)
+	}
 }
 
 func TestTerminalPreUpgradeAndProtocolRoundTrip(t *testing.T) {

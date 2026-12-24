@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"time"
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
@@ -44,7 +45,9 @@ func New(cat app.ProviderCatalog, inst app.InstallIDSource, rks app.RootKeyStore
 	return &Assembler{cat: cat, inst: inst, rks: rks, opt: opt}
 }
 
-func (a *Assembler) Migrations() []store.Migrations { return Migrations() }
+func (a *Assembler) Migrations() []store.Migrations {
+	return append(Migrations(), a.opt.Extension.Migrations...)
+}
 
 // Assemble builds the stack on db; it claims no work. Only Runtime.Start
 // brings it up. ready is the process's readiness.
@@ -184,6 +187,11 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 		rt.activeRuns = localRuns(s, ids, *idp.Local)
 	}
 	rest, stream := s.nativeMuxes()
+	var public *http.ServeMux
+	if register := s.extension.RegisterRoutes; register != nil {
+		public = http.NewServeMux()
+		register(rest, public)
+	}
 	rt.handler = httpapi.New(httpapi.Config{
 		Ready:        ready,
 		Caps:         deriveCaps,
@@ -192,6 +200,7 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 		Stream:       httpmw.StreamMiddleware(idp.Provider, ids),
 		Account:      idp.Account,
 		TimeZone:     idp.TimeZone,
+		Public:       public,
 		NativeRest:   rest,
 		NativeStream: stream,
 		API:          s.compatAPI(drainingOf(ready)),
@@ -303,6 +312,7 @@ func (s *stack) capabilities(plan hostdomain.DeploymentPlan, opt Options) hostdo
 	return hostdomain.DeriveCapabilities(plan, hostdomain.Optional{
 		WebSearch:          opt.Web.Search != nil,
 		CloudSpace:         !opt.DisableCloudSpace,
+		Extensions:         s.extension.Extensions,
 		Memory:             s.Memory != nil,
 		Pairing:            s.Machine.Daemon != nil,
 		MachinesEnabled:    s.Machine.Daemon != nil || s.ownHost,

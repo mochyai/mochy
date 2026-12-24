@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronRight, Laptop, Loader2, Plus, Server } from '@/shared/icons'
@@ -15,17 +16,14 @@ import DeviceOsTag from '@/features/machines/components/DeviceOsTag.vue'
 import type { UserMachine } from '@/features/machines/types'
 import EnvironmentMasterRow from './EnvironmentMasterRow.vue'
 import PairDeviceModal from './PairDeviceModal.vue'
-import {
-  VIRTUAL_EMPTY_ID,
-  environmentStatus,
-  isEnvMatch,
-  resolveDefaultEnvSelection,
-} from './envDisplay'
+import { VIRTUAL_EMPTY_ID, environmentStatus, isEnvMatch } from './envDisplay'
+import { useEnvironmentSelection } from './useEnvironmentSelection'
 
 const props = withDefaults(
   defineProps<{
     activeId?: string
     collapsed?: boolean
+    detailVisible?: boolean
     embedded?: boolean
     fullBleed?: boolean
   }>(),
@@ -60,10 +58,10 @@ onMounted(() => {
   // so a server without them never sees the requests.
   void (capabilities.loaded ? Promise.resolve() : capabilities.load()).then(() => {
     void machineStore.load()
-    void machineStore.loadHost()
+    void machineStore.ensureHostLoaded(true)
   })
   void containerStore.loadContainers()
-  void machineStore.loadDefault()
+  void machineStore.ensureDefaultLoaded(true)
   refreshTimer = setInterval(() => void containerStore.loadContainers(), 15000)
   clockTimer = setInterval(() => {
     nowMs.value = Date.now()
@@ -103,7 +101,7 @@ watch(
 const canPair = computed(
   () => machineStore.pairing === true && capabilities.machinesEnabled !== false
 )
-const sandboxesEnabled = computed(() => capabilities.sandboxes.length > 0)
+const { sandboxesEnabled, workspaces, ephemerals, defaultId } = useEnvironmentSelection()
 
 const computers = computed(() => {
   const list: Array<{ machine: UserMachine; isHost: boolean }> = []
@@ -115,22 +113,20 @@ const computers = computed(() => {
   return list
 })
 
-const workspaces = computed(() => containerStore.persistentWorkspaces)
-const ephemerals = computed(() => containerStore.ephemeralSandboxes)
-const showVirtualSection = computed(() => sandboxesEnabled.value || workspaces.value.length > 0)
+const showVirtualSection = computed(
+  () => !machineStore.sandboxLocked && (sandboxesEnabled.value || workspaces.value.length > 0)
+)
 
-const effectiveActiveId = computed(() => {
-  if (props.activeId) return props.activeId
-  return (
-    resolveDefaultEnvSelection({
-      host: machineStore.host,
-      machines: machineStore.machines,
-      workspaces: workspaces.value,
-      ephemerals: ephemerals.value,
-      sandboxesEnabled: sandboxesEnabled.value,
-    }) ?? ''
-  )
-})
+const effectiveActiveId = computed(() => props.activeId || defaultId.value || '')
+
+// A wide layout already explains the restriction in the empty detail pane.
+const showAccessNotice = computed(
+  () =>
+    !props.collapsed &&
+    machineStore.sandboxLocked &&
+    (!props.detailVisible ||
+      computers.value.some(({ machine }) => machine.id === effectiveActiveId.value))
+)
 
 watch(
   [() => props.activeId, ephemerals],
@@ -188,6 +184,7 @@ const closePairModal = () => {
       </div>
 
       <template v-else>
+        <SandboxAccessNotice v-if="showAccessNotice" />
         <!-- Section 1: 我的电脑 (shown first; hidden when 0 personal machines) -->
         <section
           v-if="computers.length > 0"

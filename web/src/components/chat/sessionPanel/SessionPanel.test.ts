@@ -305,6 +305,26 @@ describe('SessionPanel drawer', () => {
     expect(envTile.attributes('disabled')).toBeUndefined()
   })
 
+  it('requests the default sandbox explicitly and keeps the computer on denial', async () => {
+    const { w } = await render()
+    await tile(w, '环境').trigger('click')
+    api.putBranchFocus.mockRejectedValueOnce(
+      createHttpStatusError(403, 'denied', { code: 'sandbox_locked' })
+    )
+    api.fetchDefaultMachine.mockResolvedValueOnce({
+      machineId: '',
+      hostId: '',
+      sandbox: false,
+      sandboxLocked: true,
+    })
+    await w.get('[data-mounted-env="base_sandbox"] button').trigger('click')
+    await flushPromises()
+    expect(api.putBranchFocus).toHaveBeenCalledWith('thread-1', { kind: 'sandbox' })
+    expect(w.get('[data-mounted-env="machine:m-1"]').attributes('data-focused')).toBe('true')
+    expect(w.text()).toContain('当前账号暂不可用云端沙箱')
+    expect(w.find('[data-mounted-env="base_sandbox"]').exists()).toBe(false)
+  })
+
   it('shows workspace row only where a sandbox runs', async () => {
     api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: false })
     const { w } = await render()
@@ -660,8 +680,26 @@ describe('SessionPanel environment lock', () => {
     const note = w.get('[data-testid="env-lock-note"]')
     expect(note.attributes('data-state')).toBe('locked')
     expect(note.text()).toContain('文件空间只读')
+    expect(note.text()).toContain('新建临时沙箱')
     // Even while locked, the mounted environment list remains visible for manual adjustments.
     expect(w.find('[data-mounted-env="machine:m-1"]').exists()).toBe(true)
+  })
+
+  it('retains manual mounts without suggesting sandbox creation on a restricted account', async () => {
+    api.fetchMachines.mockResolvedValue([machine()])
+    api.fetchDefaultMachine.mockResolvedValue({
+      machineId: '',
+      hostId: '',
+      sandbox: false,
+      sandboxLocked: true,
+    })
+    const { w } = await render({ envLocked: true })
+    expect(tile(w, '环境').attributes('disabled')).toBeUndefined()
+    await tile(w, '环境').trigger('click')
+    expect(w.text()).toContain('当前账号暂不可用云端沙箱')
+    expect(w.get('[data-testid="env-lock-note"]').text()).not.toContain('新建临时沙箱')
+    expect(w.find('[aria-label="移除 MacBook Pro"]').exists()).toBe(true)
+    expect(w.find('[data-mounted-env="base_sandbox"]').exists()).toBe(false)
   })
 
   it('shows calm sandbox notice when locked preset is selected without sandbox capability', async () => {

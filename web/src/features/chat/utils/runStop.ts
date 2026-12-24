@@ -12,6 +12,7 @@ export const parseRunStop = (value: unknown): RunStop | undefined => {
   const text = (field: string) => (typeof v[field] === 'string' ? (v[field] as string) : '')
   return {
     kind: v.kind as RunStop['kind'],
+    ...(text('failure_kind') ? { failure_kind: text('failure_kind') } : {}),
     channel: text('channel'),
     provider_id: text('provider_id'),
     error: text('error'),
@@ -24,6 +25,7 @@ export const troubleFromStop = (stop: RunStop, fallbackAt: number): RunTrouble =
   const at = Date.parse(stop.at)
   return {
     state: 'stopped',
+    ...(stop.failure_kind ? { failureKind: stop.failure_kind } : {}),
     stop: stop.kind,
     channel: stop.channel,
     ...(stop.provider_id ? { channelId: stop.provider_id } : {}),

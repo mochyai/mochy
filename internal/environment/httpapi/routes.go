@@ -103,9 +103,10 @@ type defaultMachineReq struct {
 // server's own host, "" for none, and whether a sandbox runs, the only
 // place a choice of no machine still works.
 type defaultMachineJSON struct {
-	Machine string `json:"machine_id"`
-	Host    string `json:"host_id"`
-	Sandbox bool   `json:"sandbox"`
+	Machine       string `json:"machine_id"`
+	Host          string `json:"host_id"`
+	SandboxLocked bool   `json:"sandbox_locked,omitzero"`
+	Sandbox       bool   `json:"sandbox"`
 }
 
 // target reads the authenticated caller and the {branch} path value.
@@ -256,7 +257,7 @@ func (h handler) getDefault(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, r, err, h.u.NotFound)
 		return
 	}
-	writeJSON(w, http.StatusOK, defaultMachineJSON{Machine: string(v.Machine), Host: string(v.Host), Sandbox: v.Sandbox})
+	writeJSON(w, http.StatusOK, defaultMachineJSON{Machine: string(v.Machine), Host: string(v.Host), Sandbox: v.Sandbox, SandboxLocked: v.SandboxLocked})
 }
 
 func (h handler) setDefault(w http.ResponseWriter, r *http.Request) {

@@ -30,6 +30,9 @@ type CreateWorldReq struct {
 // personal world (requiring ConfirmAdditionalPersistent when the owner already
 // has a live persistent personal world).
 func (l *Lifecycle) CreateUserWorld(ctx context.Context, p kernel.Principal, req CreateWorldReq) (UserWorldView, error) {
+	if err := l.plan.require(ctx, p.Owner); err != nil {
+		return UserWorldView{}, err
+	}
 	if l.provider == nil {
 		return UserWorldView{}, ErrNoSandbox
 	}
@@ -489,6 +492,11 @@ func (l *Lifecycle) listOwnedWorlds(ctx context.Context, owner kernel.OwnerID) (
 // ListUserWorlds returns p's live persisted worlds enriched with runtime state,
 // adopting any pre-existing labeled containers owned by p first.
 func (l *Lifecycle) ListUserWorlds(ctx context.Context, p kernel.Principal) ([]UserWorldView, error) {
+	if l.plan.Runs() {
+		if allowed, err := l.plan.Allows(ctx, p.Owner); err != nil || !allowed {
+			return []UserWorldView{}, err
+		}
+	}
 	rows, err := l.listOwnedWorlds(ctx, p.Owner)
 	if err != nil {
 		return nil, err
@@ -578,6 +586,9 @@ func (l *Lifecycle) viewForWorld(ctx context.Context, w domain.World) (UserWorld
 // resolveOwnedWorld looks up a world by exact world ID, handle, or short handle
 // prefix, enforcing owner authorization.
 func (l *Lifecycle) resolveOwnedWorld(ctx context.Context, p kernel.Principal, idOrHandle string) (domain.World, error) {
+	if err := l.plan.require(ctx, p.Owner); err != nil {
+		return domain.World{}, err
+	}
 	idOrHandle = normalizeID(idOrHandle)
 	if idOrHandle == "" || strings.ContainsAny(idOrHandle, "/\\") {
 		return domain.World{}, fmt.Errorf("%w: %s", ErrUnknownEnvironment, idOrHandle)

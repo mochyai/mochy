@@ -13,6 +13,9 @@
 
     <section v-if="official.balance !== null" class="ms-group">
       <BalanceCard title="渠道余额" :value="money(official.balance, 'CNY')" :low="exhausted">
+        <template v-if="ui?.balanceActions" #action>
+          <component :is="ui.balanceActions" :channel-id="official.id" />
+        </template>
         <p v-if="exhausted" class="ms-hint !text-warn-ink">
           余额已用尽，经此渠道的请求将被拒绝。可
           <button type="button" class="ms-link" @click="addOwn">添加自有渠道</button>。
@@ -241,6 +244,7 @@
 </template>
 
 <script setup lang="ts">
+import { useDeploymentUI } from '@/extensions/ui'
 import { computed, onMounted, onScopeDispose, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertCircle, Check, ChevronRight, Plus, RefreshCw, Trash2 } from '@/shared/icons'
@@ -294,6 +298,7 @@ const props = defineProps<{ id: string }>()
 const nav = useSettingsNav()
 const router = useRouter()
 const store = useProviderStore()
+const ui = useDeploymentUI()
 const officialStore = useOfficialChannelStore()
 const catalog = useModelCatalogStore()
 const machineStore = useMachineStore()

@@ -10,10 +10,14 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
+// SandboxGate reuses the caller's read snapshot when supplied.
+type SandboxGate func(context.Context, store.Snapshot, kernel.OwnerID) (bool, error)
+
 // SandboxPlan is the deployment's sandbox: the Worlds key of its provider,
 // empty for none, and whether the deployment authenticates its users (the
 // old auth.enabled), which the access rule reads.
 type SandboxPlan struct {
+	Gate     SandboxGate
 	Provider string
 	Auth     bool
 }

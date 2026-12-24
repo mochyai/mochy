@@ -180,6 +180,8 @@ func (h handler) previewError(w http.ResponseWriter, r *http.Request, err error)
 	switch {
 	case errors.Is(err, domain.ErrForeignOwner), errors.Is(err, app.ErrUnknownEnvironment):
 		writeError(w, http.StatusNotFound, "preview_not_found", "preview not found")
+	case errors.Is(err, app.ErrSandboxLocked):
+		writeError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.As(err, &denied), errors.Is(err, domain.ErrIsolatedBoundaryRefused):
 		writeError(w, http.StatusForbidden, "forbidden", "access denied")
 	case errors.Is(err, domain.ErrInvalidPreviewPath), errors.Is(err, domain.ErrInvalidPreviewPort),

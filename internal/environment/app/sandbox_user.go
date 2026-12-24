@@ -84,13 +84,19 @@ func (u *UserEnvironments) List(ctx context.Context, p kernel.Principal) ([]Envi
 			out = append(out, Environment{Sandbox: &v})
 		}
 	} else if u.sb != nil {
-		ds, err := u.sb.inv.Owned(ctx, p.Owner)
+		allowed, err := u.sb.plan.Allows(ctx, p.Owner)
 		if err != nil {
 			return nil, err
 		}
-		for _, d := range ds {
-			v := viewOf(d)
-			out = append(out, Environment{Sandbox: &v})
+		if allowed {
+			ds, err := u.sb.inv.Owned(ctx, p.Owner)
+			if err != nil {
+				return nil, err
+			}
+			for _, d := range ds {
+				v := viewOf(d)
+				out = append(out, Environment{Sandbox: &v})
+			}
 		}
 	}
 	ms, err := u.status.ListMachines(ctx, p)
@@ -123,6 +129,9 @@ func (u *UserEnvironments) Get(ctx context.Context, p kernel.Principal, id strin
 		return Environment{Sandbox: &v}, nil
 	}
 	if u.sb == nil {
+		return Environment{}, err
+	}
+	if err := u.sb.plan.require(ctx, p.Owner); err != nil {
 		return Environment{}, err
 	}
 	v, err := u.sb.describe(ctx, u.scope(p), id)
@@ -292,8 +301,20 @@ func (h *heldReadCloser) Close() error {
 	return err
 }
 
+// TerminalSession retains the access check for the environment actually
+// opened. A machine session has no sandbox plan.
+type TerminalSession struct {
+	execenv.Terminal
+	plan  SandboxPlan
+	owner kernel.OwnerID
+}
+
+func (s *TerminalSession) CheckAccess(ctx context.Context) error {
+	return s.plan.require(ctx, s.owner)
+}
+
 // OpenTerminal shares per-user and per-environment limits across providers.
-func (u *UserEnvironments) OpenTerminal(ctx context.Context, p kernel.Principal, id string, rows, cols uint16) (execenv.Terminal, func(), error) {
+func (u *UserEnvironments) OpenTerminal(ctx context.Context, p kernel.Principal, id string, rows, cols uint16) (*TerminalSession, func(), error) {
 	env, err := u.Get(ctx, p, id)
 	if err != nil {
 		return nil, nil, err
@@ -339,7 +360,11 @@ func (u *UserEnvironments) OpenTerminal(ctx context.Context, p kernel.Principal,
 			releaseHold()
 		})
 	}
-	return t, release, nil
+	session := &TerminalSession{Terminal: t, owner: p.Owner}
+	if env.Sandbox != nil {
+		session.plan = u.sb.plan
+	}
+	return session, release, nil
 }
 
 // uploadedFile is an upload's name when nothing is left of its own.

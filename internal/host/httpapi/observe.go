@@ -190,6 +190,7 @@ func (r *responseRecorder) Unwrap() http.ResponseWriter { return r.w }
 type routeClassifier struct {
 	outerMux       *http.ServeMux
 	apiMux         *http.ServeMux
+	public         *http.ServeMux
 	nativeStream   *http.ServeMux
 	nativeRest     *http.ServeMux
 	compatMux      *http.ServeMux
@@ -214,6 +215,7 @@ func newRouteClassifier(c Config, outerMux, apiRoutes *http.ServeMux) routeClass
 	return routeClassifier{
 		outerMux:       outerMux,
 		apiMux:         apiRoutes,
+		public:         c.Public,
 		nativeStream:   c.NativeStream,
 		nativeRest:     c.NativeRest,
 		compatMux:      compatMux,
@@ -264,6 +266,11 @@ func (rc routeClassifier) classifyAPI(r *http.Request, ws bool) (string, bool) {
 				return "/api" + normalizePattern(rp), ws
 			}
 		}
+		if rc.public != nil {
+			if _, pat := rc.public.Handler(stripped); pat != "" {
+				return "/api" + normalizePattern(pat), ws
+			}
+		}
 	}
 	// Recover the bounded route pattern on method mismatch (405) or CORS
 	// preflight (OPTIONS) without classifying it as an active stream.
@@ -282,6 +289,11 @@ func (rc routeClassifier) classifyAPI(r *http.Request, ws bool) (string, bool) {
 		if rc.nativeRest != nil {
 			if rp := probePattern(rc.nativeRest, stripped); rp != "" {
 				return "/api" + normalizePattern(rp), false
+			}
+		}
+		if rc.public != nil {
+			if pat := probePattern(rc.public, stripped); pat != "" {
+				return "/api" + normalizePattern(pat), false
 			}
 		}
 	}

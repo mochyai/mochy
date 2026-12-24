@@ -41,6 +41,7 @@ describe('capabilitiesApi', () => {
       blobPublicUrl: false,
       cloudSpace: false,
       machinesEnabled: true,
+      extensions: [],
       memory: false,
     })
   })
@@ -62,6 +63,8 @@ describe('capabilitiesApi', () => {
         cloud_space: true,
         machines_enabled: true,
         memory: true,
+        custom: true,
+        extensions: ['extra', false],
       },
     })
 
@@ -83,6 +86,7 @@ describe('capabilitiesApi', () => {
       blobPublicUrl: true,
       cloudSpace: true,
       machinesEnabled: true,
+      extensions: ['extra'],
       memory: true,
     })
   })

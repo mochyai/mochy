@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.vue'
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
@@ -217,7 +218,7 @@ const addableRows = computed<AddableEnvRow[]>(() => {
       online: m.online,
     })
   }
-  if (!isNew.value) {
+  if (!isNew.value && !machines.sandboxLocked) {
     for (const env of containerStore.persistentWorkspaces) {
       const worldId = environmentTargetId(env)
       if (!worldId || mountedWorldSet.has(worldId)) continue
@@ -239,9 +240,9 @@ async function handleFocusRow(row: MountedEnvRow) {
   if (row.kind === 'machine' && row.online === false) return
   busy.value = true
   try {
-    if (row.kind === 'machine') await switchFocus({ machine_id: row.id })
-    else if (row.kind === 'world') await switchFocus({ world_id: row.id })
-    else await switchFocus({})
+    if (row.kind === 'machine') await switchFocus({ kind: 'machine', machine_id: row.id })
+    else if (row.kind === 'world') await switchFocus({ kind: 'sandbox', world_id: row.id })
+    else await switchFocus({ kind: 'sandbox' })
   } finally {
     busy.value = false
   }
@@ -343,11 +344,13 @@ const toolIcon = (id: string) =>
     aria-label="环境与电脑"
     :aria-busy="busy || undefined"
   >
+    <SandboxAccessNotice v-if="machines.sandboxLocked" />
     <div v-if="envLocked" class="lock-note" data-testid="env-lock-note" data-state="locked">
       <Lock :size="14" class="lock-note-icon" aria-hidden="true" />
       <span
-        >已锁定环境：Agent
-        仅可在已挂载环境间切换或新建临时沙箱，不可申请外部环境，文件空间只读；你仍可在此手动挂载或移除。</span
+        >已锁定环境：Agent 仅可在已挂载环境间切换<template v-if="machines.sandbox"
+          >或新建临时沙箱</template
+        >，不可申请外部环境，文件空间只读；你仍可在此手动挂载或移除。</span
       >
     </div>
 
@@ -370,7 +373,7 @@ const toolIcon = (id: string) =>
         type="button"
         class="row-hit"
         :aria-current="row.focused ? 'true' : undefined"
-        :disabled="busy || (row.kind === 'machine' && row.online === false)"
+        :disabled="busy || (row.kind === 'machine' ? row.online === false : machines.sandboxLocked)"
         @click="handleFocusRow(row)"
       >
         <span

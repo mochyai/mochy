@@ -23,7 +23,6 @@ import (
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
-	usagedata "github.com/mochyai/mochy/internal/usage/data"
 )
 
 // drainingOf reads the stop signal from the process's readiness: a
@@ -75,7 +74,7 @@ func (s *stack) compatServices(draining func() bool) kit.Services {
 		Router:         s.Model.Router,
 		Probe:          s.Model.Probe,
 		OfficialModels: s.Model.OfficialModels,
-		Balance:        usageapp.NewBalance(s.DB, usagedata.Bind),
+		Balance:        s.Model.Ledger.Balance,
 		Agents:         s.compatAgents(),
 		Prefs:          s.compatPrefs(),
 		Memory:         s.Memory,

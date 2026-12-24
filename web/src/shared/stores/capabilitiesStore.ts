@@ -56,6 +56,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
   const isolationAvailable = ref(false)
   const strongIsolation = ref(false)
   // Read where it is asked for, after load(): no navigation hangs on it.
+  const extensions = ref<string[]>([])
   const memory = ref(false)
   const loaded = ref(false)
 
@@ -75,6 +76,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     previewMode.value = 'disabled'
     isolationAvailable.value = false
     strongIsolation.value = false
+    extensions.value = []
     memory.value = false
     loaded.value = false
   }
@@ -99,6 +101,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
         previewMode.value = caps.previewMode === 'isolated_proxy' ? 'isolated_proxy' : 'disabled'
         isolationAvailable.value = caps.isolationAvailable === true
         strongIsolation.value = caps.strongIsolation === true
+        extensions.value = caps.extensions ?? []
         memory.value = caps.memory
         loaded.value = true
         writeLastKnown(origin, {
@@ -128,6 +131,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     previewMode,
     isolationAvailable,
     strongIsolation,
+    extensions,
     memory,
     loaded,
     load,

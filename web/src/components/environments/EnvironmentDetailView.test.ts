@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import { createHttpStatusError } from '@/shared/api/errors'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { useContainerInspectorStore, type ContainerDetail } from '@/features/container-inspector'
 
@@ -211,6 +212,27 @@ describe('EnvironmentDetailView', () => {
       100,
       undefined
     )
+  })
+
+  it('refreshes access only when workspace creation reports a sandbox denial', async () => {
+    const machines = useMachineStore()
+    const refresh = vi.spyOn(machines, 'sandboxDenied').mockImplementation(() => {
+      machines.sandboxLocked = true
+    })
+    containerApi.createEnvironment
+      .mockRejectedValueOnce(createHttpStatusError(503, 'unavailable'))
+      .mockRejectedValueOnce(createHttpStatusError(403, 'denied', { code: 'sandbox_locked' }))
+    wrapper = mountView(VIRTUAL_EMPTY_ID)
+    await wrapper.get('[data-testid="create-first-workspace-btn"]').trigger('click')
+    await flushPromises()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alert"]').text()).toBeTruthy()
+    await wrapper.get('[data-testid="create-first-workspace-btn"]').trigger('click')
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="create-first-workspace-btn"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('当前账号暂不可用云端沙箱')
+    expect(wrapper.emitted('select')).toBeUndefined()
   })
 
   it('creates the first workspace from the 0-VM empty invite and emits select', async () => {

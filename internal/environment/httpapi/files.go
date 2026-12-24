@@ -232,6 +232,8 @@ func (h handler) fileError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, app.ErrUnknownEnvironment), errors.Is(err, execenv.ErrNotFound):
 		writeError(w, http.StatusNotFound, "container_not_found", "container not found")
+	case errors.Is(err, app.ErrSandboxLocked):
+		writeError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.As(err, &denied):
 		writeError(w, http.StatusForbidden, "forbidden", "access denied")
 	case errors.Is(err, execenv.ErrPathRefused):

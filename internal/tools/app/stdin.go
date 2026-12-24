@@ -148,6 +148,8 @@ func (x stdin) interact(ctx context.Context, sc toolrt.Scope, a stdinArgs) (tool
 			WorldKey: execenv.WorldKey(h.WorldKey),
 			WorldID:  h.WorldID,
 		})
+	} else if x.resolve != nil {
+		w, err = x.resolve.OpenForOwner(ctx, sc.Owner, ref)
 	} else {
 		w, err = x.worlds.Open(ctx, ref)
 	}

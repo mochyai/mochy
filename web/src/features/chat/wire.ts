@@ -108,6 +108,7 @@ export type RunStopKind = 'channel_failed' | 'all_channels_failed'
 /** The run_stopped event's value, and a failed run's stop in the activity feed. */
 export interface RunStop {
   kind: RunStopKind
+  failure_kind?: string
   /** The channel the run stopped on: its display name and provider id. */
   channel: string
   provider_id: string

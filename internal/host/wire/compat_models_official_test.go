@@ -162,7 +162,7 @@ func TestCompatManualCreditsFailureWaitsForASwitch(t *testing.T) {
 		fs := p.chatWith("run-manual-credits", nil)
 		stops := customsOf(fs, "run_stopped")
 		if len(stops) != 1 || stops[0]["kind"] != "channel_failed" || stops[0]["provider_id"] != "managed:up" ||
-			stops[0]["error"] != "该渠道余额已用完" {
+			stops[0]["failure_kind"] != "credits_exhausted" || stops[0]["error"] != "该渠道余额已用完" {
 			t.Fatalf("run_stopped %v (%v)", stops, types(fs))
 		}
 		if end := fs[len(fs)-1]; end.typ() != "RUN_ERROR" || end.ev["code"] != "credits_exhausted" || end.ev["message"] != stops[0]["error"] {

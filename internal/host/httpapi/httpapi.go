@@ -42,6 +42,8 @@ type Config struct {
 	// Signed is mounted unauthenticated at app.SignedPath, unstripped: its
 	// routes check the grant each request carries.
 	Signed http.Handler
+	// Public holds routes with their own authentication, relative to /api.
+	Public *http.ServeMux
 	// NativeRest holds the native context REST routes, served under /api/ with
 	// the prefix stripped and behind Rest.
 	NativeRest *http.ServeMux
@@ -145,6 +147,7 @@ type caps struct {
 	CloudSpace         bool     `json:"cloud_space"`
 	Memory             bool     `json:"memory"`
 	MachinesEnabled    bool     `json:"machines_enabled"`
+	Extensions         []string `json:"extensions,omitempty"`
 }
 
 // capabilities answers GET /capabilities and GET /api/capabilities.
@@ -181,6 +184,7 @@ func capsView(c domain.Capabilities) caps {
 		CloudSpace:         c.CloudSpace,
 		Memory:             c.Memory,
 		MachinesEnabled:    c.MachinesEnabled,
+		Extensions:         c.Extensions,
 	}
 }
 

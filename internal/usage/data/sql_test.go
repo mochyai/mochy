@@ -28,6 +28,8 @@ func TestRepository(t *testing.T) {
 			name string
 			fn   func(*testing.T, store.DB)
 		}{
+			{"Credit", testCredit},
+			{"Debit", testDebit},
 			{"RecordRoundTrip", testRecordRoundTrip},
 			{"InsertDuplicate", testInsertDuplicate},
 			{"SaveCAS", testSaveCAS},

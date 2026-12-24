@@ -406,6 +406,28 @@ func TestStreamEndsWhenItsWorldIsGone(t *testing.T) {
 	})
 }
 
+func TestStreamResumesAfterSandboxUnlock(t *testing.T) {
+	both(t, func(t *testing.T, f *fx) {
+		f.world.script("follow", run{})
+		m := f.create(f.in("c1", streamOf("follow")))
+		f.targets.fail(envapp.ErrSandboxLocked)
+		for range 21 {
+			next := f.clock.Now().Add(machinedomain.OfflineRetry)
+			wantOutcome(t, f.fire(), workdomain.OutcomeSucceeded, &next)
+			f.to(next)
+		}
+		key := domain.StreamKey(m.ID)
+		if !f.row(m.ID).Active() || f.world.started(key) != 0 {
+			t.Fatal("locked stream ran or ended")
+		}
+		f.targets.fail(nil)
+		f.fire()
+		if f.world.started(key) != 1 {
+			t.Fatal("stream did not resume")
+		}
+	})
+}
+
 // An offline machine is asked again later at no cost of a retry; a stop
 // meanwhile keeps the release for the machine's connection.
 func TestStreamWhileOffline(t *testing.T) {

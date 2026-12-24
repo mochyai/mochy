@@ -17,6 +17,10 @@ import (
 	agentsql "github.com/mochyai/mochy/internal/agent/data/sql"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	conversationdata "github.com/mochyai/mochy/internal/conversation/data"
+	"github.com/mochyai/mochy/internal/egress"
+	egressdata "github.com/mochyai/mochy/internal/egress/data"
+	"github.com/mochyai/mochy/internal/egress/direct"
+	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
@@ -52,8 +56,9 @@ import (
 
 // stack is every native store and use case of one process, built on one DB.
 type stack struct {
-	DB    store.DB
-	Clock kernel.Clock
+	extension ExtensionRuntime
+	DB        store.DB
+	Clock     kernel.Clock
 	// Registry is the one msg/wire Extras registry (D-int-63).
 	Registry *msgwire.Registry
 	// Kinds is the work kind table storesql reads; Assemble fills it with
@@ -225,9 +230,20 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	if s.Machine, err = buildMachine(db, keys, s.Clock, opt.Machines, opt.SiteURL); err != nil {
 		return nil, err
 	}
-	if s.Model, err = buildModel(db, keys, plan, s.Clock, opt.Deploy, opt.SiteURL, opt.ModelCatalogURL, s.Machine.Service, s.Machine.sender(s.Clock),
+	server := serverSender(plan, s.Clock)
+	if s.Model, err = buildModel(db, keys, server, s.Clock, opt.Deploy, opt.SiteURL, opt.ModelCatalogURL, s.Machine.Service, s.Machine.sender(s.Clock),
 		s.Files.Keys, s.Files.Keys.ModelURLReachable(), opt.RetryBackoff, s.Capture.Record, metrics, tracer); err != nil {
 		return nil, err
+	}
+	if build := opt.Extension.Build; build != nil {
+		s.extension, err = build(ctx, ExtensionDeps{
+			DB: db, Clock: s.Clock, Channels: s.Model.Metered,
+			Credit: s.Model.Ledger.Credit, Debit: s.Model.Ledger.Debit,
+			Sender: server, Queue: s.Queue, Kinds: s.Kinds,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	if s.Worlds, err = newExecRegistry(s.Machine.Provider, cat, plan); err != nil {
 		return nil, err
@@ -264,10 +280,18 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	return s, nil
 }
 
+func serverSender(plan hostdomain.DeploymentPlan, clock kernel.Clock) egress.Sender {
+	return direct.New(egressdata.New(egressdata.WithClock(clock)), egressdomain.NetPolicy{
+		BlockPrivateNetworks: plan.Egress.BlockPrivateNetworks,
+	})
+}
+
 // releaseBlob closes what a stack that will not run opened.
 func (s *stack) releaseBlob() {
 	for _, c := range s.closers() {
-		c.Close() // the build already failed; that error is the one returned
+		if err := c.Close(); err != nil {
+			slog.Warn("closing failed stack", "err", err)
+		}
 	}
 }
 
@@ -308,7 +332,7 @@ func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, op
 	for _, t := range plan.SandboxPolicy.AllowedTiers {
 		tiers = append(tiers, envdomain.CapabilityTier(t))
 	}
-	s.sandbox = envapp.SandboxPlan{Provider: string(plan.Sandbox), Auth: plan.Authenticates()}
+	s.sandbox = envapp.SandboxPlan{Gate: s.extension.SandboxGate, Provider: string(plan.Sandbox), Auth: plan.Authenticates()}
 	s.Lifecycle = envapp.NewLifecycle(envapp.LifecycleConfig{
 		Plan:                       s.sandbox,
 		DB:                         db,

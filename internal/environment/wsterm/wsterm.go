@@ -178,6 +178,8 @@ func (h *handler) terminalError(w http.ResponseWriter, r *http.Request, err erro
 	switch {
 	case errors.Is(err, app.ErrUnknownEnvironment), errors.Is(err, execenv.ErrNotFound):
 		apiError(w, http.StatusNotFound, "container_not_found", "container not found")
+	case errors.Is(err, app.ErrSandboxLocked):
+		apiError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.As(err, &denied):
 		apiError(w, http.StatusForbidden, "forbidden", "access denied")
 	case errors.Is(err, app.ErrSandboxNotRunning):

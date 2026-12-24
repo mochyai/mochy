@@ -69,6 +69,11 @@ func (u *ResolveWorld) OpenTarget(ctx context.Context, b kernel.BranchID, t Call
 	if t.Machine != "" {
 		return u.reopenMachine(ctx, e, t.Machine)
 	}
+	if !t.NoWake {
+		if err := u.plan.require(ctx, e.Owner()); err != nil {
+			return nil, err
+		}
+	}
 	return u.reopenSandbox(ctx, e, t)
 }
 

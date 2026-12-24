@@ -352,6 +352,7 @@ export interface ToolCallState {
   // Structured image items with durable s3Key, ref, and sourceRef metadata.
   imageItems?: MessageImageItem[]
   meta?: {
+    sandboxLocked?: boolean
     webFetch?: WebFetchMeta
     toolOutput?: ToolOutputMeta
     progress?: ToolProgressMeta
@@ -519,6 +520,7 @@ export interface RunTroubleAttempt {
  * channel, on to the next channel, recovered, stopped.
  */
 export interface RunTrouble {
+  failureKind?: string
   state: 'retrying' | 'switched' | 'recovered' | 'stopped'
   channel: string
   /** The channel's provider id when the run named it (names are not unique). */

@@ -48,9 +48,13 @@ type Repos interface {
 // micro-credits: the grant less the charges of the owner's records there,
 // kept inline with them. Lock order: after the rollup rows.
 type Balances interface {
+	Credit(context.Context, domain.CreditSpec, time.Time) (CreditResult, error)
 	// Admit returns the owner's balance on channel, granting grant on the
 	// first read, and locks the row for the rest of the Tx.
 	Admit(ctx context.Context, owner kernel.OwnerID, channel string, grant int64) (int64, error)
+	// Lock reads an existing balance under the transaction's writer lock.
+	// Returns store.ErrNotFound without creating a first-use grant.
+	Lock(ctx context.Context, owner kernel.OwnerID, channel string) (int64, error)
 	// Charge takes micro off the balance; without one there is nothing to
 	// take, and nothing happens.
 	Charge(ctx context.Context, owner kernel.OwnerID, channel string, micro int64) error

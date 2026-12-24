@@ -36,7 +36,7 @@ func fullEntry() domain.Entry {
 		PendingInputs:    []domain.InputID{"i1", "i2"},
 		Runs: []domain.RunRecord{{Run: "run-1", ClientRun: "c-1", Status: domain.RunFailed, StartedAt: at.Add(-time.Minute),
 			EndedNo: 1, FinalNo: 11,
-			Stop: &wire.RunStop{Kind: "upstream", Channel: "ch", ProviderID: "p1", Error: "boom", At: at}}},
+			Stop: &wire.RunStop{FailureKind: "unavailable", Kind: "upstream", Channel: "ch", ProviderID: "p1", Error: "boom", At: at}}},
 		LastEndedSeq: 1,
 		Marks:        []domain.ResponderMark{{No: 4, Responder: domain.Responder{Mode: domain.ModeAgent, Agent: "writer", Model: "m1", Upstream: "up1"}}},
 		Inherited:    []domain.ResponderMark{{No: 2, Responder: domain.Responder{Agent: "planner", Mode: "chat", Model: "m0", Upstream: "up0"}}},

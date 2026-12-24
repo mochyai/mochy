@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.vue'
 import {
   toolCallDisplayStatus,
   toolCallIndicatorStatus,
@@ -925,6 +926,7 @@ const openAgentChild = () => {
     <Transition name="tool-gate">
       <ToolCallGateView v-if="gatePrompt && showGate" :prompt="gatePrompt" :card="askUserCard" />
     </Transition>
+    <SandboxAccessNotice v-if="toolCall.meta?.sandboxLocked" />
   </div>
 </template>
 

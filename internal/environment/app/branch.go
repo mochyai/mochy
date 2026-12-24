@@ -145,6 +145,11 @@ func (u *SetFocus) Do(ctx context.Context, p kernel.Principal, b kernel.BranchID
 // use the default sandbox when worldID is empty).
 func (u *SetFocus) DoWorld(ctx context.Context, p kernel.Principal, b kernel.BranchID, worldID string) error {
 	if worldID == "" {
+		if u.lifecycle != nil {
+			if err := u.lifecycle.plan.require(ctx, p.Owner); err != nil {
+				return err
+			}
+		}
 		return u.Do(ctx, p, b, domain.Focus{})
 	}
 	if u.lifecycle == nil {

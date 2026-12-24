@@ -245,6 +245,9 @@ func (u *Sandboxes) checkedView(ctx context.Context, s domain.SandboxScope, w do
 // its WorldKey is derived deterministically from callExec so a crash replay
 // reuses the same sandbox instead of creating a duplicate.
 func (u *Sandboxes) Create(ctx context.Context, p kernel.Principal, b kernel.BranchID, callExec kernel.ExecID) (SandboxView, error) {
+	if err := u.plan.require(ctx, p.Owner); err != nil {
+		return SandboxView{}, err
+	}
 	e, _, err := ownBranch(ctx, u.branches, p, b)
 	if err != nil {
 		return SandboxView{}, err
@@ -330,6 +333,9 @@ func newSandboxKey(callExec kernel.ExecID) execenv.WorldKey {
 // Switch focuses p's branch b on the sandbox world id. The world is not
 // started here; the next operation ensures it.
 func (u *Sandboxes) Switch(ctx context.Context, p kernel.Principal, b kernel.BranchID, id string) (SandboxView, error) {
+	if err := u.plan.require(ctx, p.Owner); err != nil {
+		return SandboxView{}, err
+	}
 	e, _, err := ownBranch(ctx, u.branches, p, b)
 	if err != nil {
 		return SandboxView{}, err
@@ -370,6 +376,9 @@ func (u *Sandboxes) focusWorld(ctx context.Context, p kernel.Principal, b kernel
 
 // Get is the sandbox world id for the agent on p's branch b.
 func (u *Sandboxes) Get(ctx context.Context, p kernel.Principal, b kernel.BranchID, id string) (SandboxView, error) {
+	if err := u.plan.require(ctx, p.Owner); err != nil {
+		return SandboxView{}, err
+	}
 	e, _, err := ownBranch(ctx, u.branches, p, b)
 	if err != nil {
 		return SandboxView{}, err
@@ -386,6 +395,9 @@ func (u *Sandboxes) Get(ctx context.Context, p kernel.Principal, b kernel.Branch
 // the owner's other conversations from then on. Isolated branches never grant
 // cross-session access and only see worlds in their own boundary.
 func (u *Sandboxes) List(ctx context.Context, p kernel.Principal, b kernel.BranchID, all bool) ([]SandboxView, error) {
+	if allowed, err := u.plan.Allows(ctx, p.Owner); err != nil || !allowed {
+		return []SandboxView{}, err
+	}
 	e, _, err := ownBranch(ctx, u.branches, p, b)
 	if err != nil {
 		return nil, err

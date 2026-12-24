@@ -104,6 +104,17 @@ func (b fakeBalances) Admit(_ context.Context, owner kernel.OwnerID, channel str
 	return grant, nil
 }
 
+func (b fakeBalances) Lock(_ context.Context, owner kernel.OwnerID, channel string) (int64, error) {
+	if b.db.balanceErr != nil {
+		return 0, b.db.balanceErr
+	}
+	v, ok := b.db.balances[string(owner)+"/"+channel]
+	if !ok {
+		return 0, store.ErrNotFound
+	}
+	return v, nil
+}
+
 func (b fakeBalances) Charge(_ context.Context, owner kernel.OwnerID, channel string, micro int64) error {
 	k := string(owner) + "/" + channel
 	if _, ok := b.db.balances[k]; ok {
@@ -186,4 +197,8 @@ func (db *fakeDB) add(ds []domain.RollupDelta) {
 		r := db.rows[d.Key]
 		db.rows[d.Key] = rollupRow{r.c.Add(d.Counts), r.tok.Add(d.Tokens)}
 	}
+}
+
+func (fakeBalances) Credit(context.Context, domain.CreditSpec, time.Time) (CreditResult, error) {
+	panic("unexpected credit")
 }

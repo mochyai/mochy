@@ -195,6 +195,8 @@ func (h handler) worldError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, app.ErrUnknownEnvironment), errors.Is(err, execenv.ErrNotFound), errors.Is(err, domain.ErrWorldReclaimed):
 		writeError(w, http.StatusNotFound, "container_not_found", "environment not found")
+	case errors.Is(err, app.ErrSandboxLocked):
+		writeError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.As(err, &denied), errors.Is(err, domain.ErrIsolatedBoundaryRefused):
 		writeError(w, http.StatusForbidden, "forbidden", "access denied")
 	case errors.Is(err, app.ErrPolicyDenied):

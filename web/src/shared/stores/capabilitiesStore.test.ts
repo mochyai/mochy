@@ -69,7 +69,7 @@ describe('useCapabilitiesStore', () => {
   })
 
   it('populates capabilities from GET /capabilities and deduplicates subsequent loads', async () => {
-    fetchCapabilities.mockResolvedValue({ ...cloud })
+    fetchCapabilities.mockResolvedValue({ ...cloud, extensions: ['extra'] })
 
     const store = useCapabilitiesStore()
     await Promise.all([store.load(), store.load()])
@@ -85,6 +85,7 @@ describe('useCapabilitiesStore', () => {
     expect(store.isolationAvailable).toBe(true)
     expect(store.strongIsolation).toBe(true)
     expect(store.memory).toBe(true)
+    expect(store.extensions).toEqual(['extra'])
     expect(store.loaded).toBe(true)
 
     await store.load()
@@ -93,6 +94,7 @@ describe('useCapabilitiesStore', () => {
     fetchCapabilities.mockResolvedValue({ ...desktop })
     await store.load(true)
     expect(fetchCapabilities).toHaveBeenCalledTimes(2)
+    expect(store.extensions).toEqual([])
     expect(store.identity).toBe('local')
     expect(isAuthEnabled).toBe(false)
     expect(store.cloudSpace).toBe(false)

@@ -19,6 +19,7 @@ import (
 
 // Options are what a binary injects beyond the catalog (decision M25).
 type Options struct {
+	Extension Extension
 	// LocalMachine registers and connects desktop's local machine; cmd/desktop
 	// supplies it because inproc links only there.
 	LocalMachine func(ctx context.Context, svc *machineapp.Service, owner kernel.OwnerID, install string) (io.Closer, error)

@@ -52,8 +52,9 @@ const DefaultConf = "configs/config.yaml"
 
 // config is the parsed command line.
 type config struct {
-	Raw      domain.RawConfig
-	StateDir string
+	Extension wire.Extension
+	Raw       domain.RawConfig
+	StateDir  string
 	// FrontendDir holds the built frontend host serves; empty serves none.
 	FrontendDir string
 	// DeployConfig is the deployment config file; empty is the built-in
@@ -253,6 +254,15 @@ func intOrEmpty(n int) string {
 // fills the names the process left unset. The root key is not read here: statedir
 // reads MOCHY_ROOT_KEY itself before falling back to the stored key.
 func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (config, error) {
+	return parseConfigWith(args, getenv, stderr)
+}
+
+type configureExtension func(raw []byte, getenv func(string) string) (wire.Extension, error)
+
+func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer, linked ...configureExtension) (config, error) {
+	if len(linked) > 1 {
+		return config{}, errors.New("server: multiple deployment extensions linked")
+	}
 	set := flag.NewFlagSet("server", flag.ContinueOnError)
 	set.SetOutput(stderr)
 	def := domain.DefaultTimings()
@@ -356,6 +366,17 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (c
 		}
 		getenv = layered(getenv, file.Env)
 		c.Env = file.Env
+	}
+	if len(linked) == 1 {
+		var raw []byte
+		if file != nil {
+			raw = file.raw
+		}
+		ext, err := linked[0](raw, getenv)
+		if err != nil {
+			return config{}, err
+		}
+		c.Extension = ext
 	}
 	warnings, err := resolve(set, given, getenv, file)
 	if err != nil {

@@ -30,7 +30,7 @@ type environments interface {
 	List(ctx context.Context, p kernel.Principal) ([]envapp.Environment, error)
 	Get(ctx context.Context, p kernel.Principal, id string) (envapp.Environment, error)
 	Browser(ctx context.Context, p kernel.Principal, id string) (execenv.Browser, error)
-	OpenTerminal(ctx context.Context, p kernel.Principal, id string, rows, cols uint16) (execenv.Terminal, func(), error)
+	OpenTerminal(ctx context.Context, p kernel.Principal, id string, rows, cols uint16) (*envapp.TerminalSession, func(), error)
 	Upload(ctx context.Context, p kernel.Principal, id, name string, data io.Reader) (string, string, error)
 }
 
@@ -125,6 +125,8 @@ func (d *deps) inspect(w http.ResponseWriter, r *http.Request) {
 	e, err := d.envs.Get(r.Context(), p, r.PathValue("id"))
 	var denied *envapp.ErrSandboxDenied
 	switch {
+	case errors.Is(err, envapp.ErrSandboxLocked):
+		apiError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.Is(err, envapp.ErrUnknownEnvironment):
 		apiError(w, http.StatusNotFound, "container_not_found", "container not found")
 	case errors.As(err, &denied):
@@ -146,6 +148,8 @@ func apiError(w http.ResponseWriter, status int, code, message string) {
 func (d *deps) fileError(w http.ResponseWriter, err error) {
 	var denied *envapp.ErrSandboxDenied
 	switch {
+	case errors.Is(err, envapp.ErrSandboxLocked):
+		apiError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.Is(err, envapp.ErrUnknownEnvironment), errors.Is(err, execenv.ErrNotFound):
 		apiError(w, http.StatusNotFound, "container_not_found", "container not found")
 	case errors.As(err, &denied):

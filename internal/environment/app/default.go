@@ -8,31 +8,41 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
-// ownerDefault is o's default machine among owned, the owner's machines
-// that are not revoked, on a deployment with or without a sandbox
-// (domain.DefaultMachine).
-func ownerDefault(ctx context.Context, r DefaultsRepo, o kernel.OwnerID, owned []domain.MachineInfo, sandbox bool) (domain.MachineInfo, bool, error) {
-	if len(owned) == 0 || (!sandbox && len(owned) == 1) {
-		m, ok := domain.DefaultMachine("", false, owned, sandbox)
+// With a locked sandbox only an explicit choice can authorize a computer,
+// including the local host. Reuse a known access decision when available.
+// An explicit computer choice never needs a sandbox lookup.
+func (p SandboxPlan) ownerDefault(ctx context.Context, r DefaultsRepo, o kernel.OwnerID, owned []domain.MachineInfo, allowed *bool) (domain.MachineInfo, bool, error) {
+	if len(owned) == 0 || (!p.Runs() && len(owned) == 1) {
+		m, ok := domain.DefaultMachine("", false, owned, p.Runs())
 		return m, ok, nil
 	}
-	def, set, err := r.Default(ctx, o)
+	id, set, err := r.Default(ctx, o)
 	if err != nil {
 		return domain.MachineInfo{}, false, err
 	}
-	m, ok := domain.DefaultMachine(def, set, owned, sandbox)
+	m, ok := domain.DefaultMachine(id, set, owned, p.Runs())
+	if ok && !set && p.Runs() {
+		if allowed == nil {
+			ok, err = p.Allows(ctx, o)
+		} else {
+			ok = *allowed
+		}
+		if !ok || err != nil {
+			return domain.MachineInfo{}, false, err
+		}
+	}
 	return m, ok, nil
 }
 
 // pairedDefault is ownerDefault among o's paired machines: the machine
 // use_environment mounts without asking, which UseMachine does and
 // ListMachines tells.
-func pairedDefault(ctx context.Context, ms Machines, r DefaultsRepo, o kernel.OwnerID, sandbox bool) (domain.MachineInfo, bool, error) {
+func pairedDefault(ctx context.Context, ms Machines, r DefaultsRepo, o kernel.OwnerID, plan SandboxPlan) (domain.MachineInfo, bool, error) {
 	owned, err := paired(ctx, ms, o)
 	if err != nil {
 		return domain.MachineInfo{}, false, err
 	}
-	return ownerDefault(ctx, r, o, owned, sandbox)
+	return plan.ownerDefault(ctx, r, o, owned, nil)
 }
 
 // mountDefault mounts p's default machine m on branch b, in place of the
@@ -58,24 +68,25 @@ func mountDefault(ctx context.Context, s MachineStatus, r BranchEnvRepo, p kerne
 // DefaultView is an owner's effective default machine and this server's
 // own host among their machines; "" is none for either. A picker shows the
 // host as a choice of its own, so that working on the host and a choice of
-// none are told apart. Sandbox says the deployment runs a sandbox: only
-// then is a choice of none somewhere to run.
+// none are told apart. Sandbox is availability for this owner. SandboxLocked
+// distinguishes a denied owner from a deployment without a sandbox.
 type DefaultView struct {
-	Machine kernel.MachineID
-	Host    kernel.MachineID
-	Sandbox bool
+	Machine       kernel.MachineID
+	Host          kernel.MachineID
+	Sandbox       bool
+	SandboxLocked bool
 }
 
 // OwnerDefault reads and updates a caller's default machine.
 type OwnerDefault struct {
 	defaults DefaultsRepo
 	machines Machines
-	sandbox  bool
+	plan     SandboxPlan
 	clock    kernel.Clock
 }
 
 func NewOwnerDefault(r Repos, m Machines, sb SandboxPlan, c kernel.Clock) *OwnerDefault {
-	return &OwnerDefault{defaults: r.Defaults, machines: m, sandbox: sb.Runs(), clock: c}
+	return &OwnerDefault{defaults: r.Defaults, machines: m, plan: sb, clock: c}
 }
 
 // Get is the caller's effective default machine (domain.DefaultMachine) and
@@ -85,11 +96,15 @@ func (u *OwnerDefault) Get(ctx context.Context, p kernel.Principal) (DefaultView
 	if err != nil {
 		return DefaultView{}, err
 	}
-	m, _, err := ownerDefault(ctx, u.defaults, p.Owner, owned, u.sandbox)
+	allowed, err := u.plan.Allows(ctx, p.Owner)
 	if err != nil {
 		return DefaultView{}, err
 	}
-	v := DefaultView{Machine: m.Machine, Sandbox: u.sandbox}
+	m, _, err := u.plan.ownerDefault(ctx, u.defaults, p.Owner, owned, &allowed)
+	if err != nil {
+		return DefaultView{}, err
+	}
+	v := DefaultView{Machine: m.Machine, Sandbox: allowed, SandboxLocked: u.plan.Runs() && !allowed}
 	for _, o := range owned {
 		if o.Host {
 			v.Host = o.Machine

@@ -175,6 +175,11 @@ func (m *rigMachines) ListMachines(_ context.Context, p kernel.Principal) ([]mac
 
 func newLifecycleRig(t *testing.T, auth bool, requireFirewall bool) *lifecycleRig {
 	t.Helper()
+	return newLifecycleRigWithGate(t, auth, requireFirewall, nil)
+}
+
+func newLifecycleRigWithGate(t *testing.T, auth, requireFirewall bool, gate app.SandboxGate) *lifecycleRig {
+	t.Helper()
 	db, err := sqlite.Open(t.Context(), "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -207,7 +212,7 @@ func newLifecycleRig(t *testing.T, auth bool, requireFirewall bool) *lifecycleRi
 		"m-paired": machinedomain.RestoreMachine(machinedomain.MachineSnapshot{ID: "m-paired", Owner: "alice", Origin: machinedomain.OriginPaired}),
 	}}
 
-	plan := app.SandboxPlan{Provider: fake.ProviderID, Auth: auth}
+	plan := app.SandboxPlan{Provider: fake.ProviderID, Auth: auth, Gate: gate}
 	lc := app.NewLifecycle(app.LifecycleConfig{
 		Plan:                       plan,
 		DB:                         db,

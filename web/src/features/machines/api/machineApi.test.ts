@@ -28,6 +28,7 @@ import {
   fetchSessionMachine,
   isValidPairCode,
   normalizePairCode,
+  putBranchFocus,
   putDefaultMachine,
   putSessionMachine,
   renameMachine,
@@ -50,6 +51,22 @@ const machine = {
 describe('machineApi', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('keeps the default sandbox distinct from clearing a branch focus', async () => {
+    for (const target of [
+      { kind: 'sandbox' },
+      { kind: 'sandbox', world_id: 'world' },
+      { kind: 'machine', machine_id: 'device' },
+      { kind: 'none' },
+    ] as const) {
+      await putBranchFocus('thread', target)
+      expect(mockPut).toHaveBeenLastCalledWith(
+        '/api/branches/thread/environment/focus',
+        target,
+        expect.anything()
+      )
+    }
   })
 
   describe('normalizePairCode', () => {

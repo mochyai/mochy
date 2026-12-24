@@ -1,6 +1,7 @@
-import { mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
+import { useMachineStore } from '@/features/machines/stores/machineStore'
 import ToolCallBubble from './ToolCallBubble.vue'
 import { askUserKey, type AskUserTransport } from '@/features/chat/composables/askUserQuestion'
 import type { ToolCallState } from '@/features/chat/types'
@@ -13,16 +14,42 @@ const transport: AskUserTransport = {
   answer: vi.fn(async () => 'accepted' as const),
   presence: vi.fn(async () => {}),
 }
-const mountBubble = (toolCall: Omit<ToolCallState, 'id'>) =>
+const mountBubble = (toolCall: Omit<ToolCallState, 'id'>, pinia = createPinia()) =>
   mount(ToolCallBubble, {
     props: { toolCall: { id: 't1', ...toolCall }, expandDetails: true },
     global: {
-      plugins: [createPinia()],
+      plugins: [pinia],
       provide: { [askUserKey as symbol]: { bind: () => transport } },
     },
   })
 
 describe('ToolCallBubble with a server text result', () => {
+  it('reads current access when a historical failure remounts without refreshing it', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const machines = useMachineStore()
+    const refresh = vi.spyOn(machines, 'ensureDefaultLoaded')
+    const host = vi.spyOn(machines, 'loadHost')
+    for (const locked of [true, true, false]) {
+      machines.sandboxLocked = locked
+      const wrapper = mountBubble(
+        {
+          name: 'exec_command',
+          args: { cmd: 'pwd' },
+          status: 'done',
+          result: 'unavailable',
+          meta: { sandboxLocked: true },
+        },
+        pinia
+      )
+      await flushPromises()
+      expect(wrapper.text().includes('当前账号暂不可用云端沙箱')).toBe(locked)
+      wrapper.unmount()
+    }
+    expect(refresh).not.toHaveBeenCalled()
+    expect(host).not.toHaveBeenCalled()
+  })
+
   it('lists the files a Grep found, not its raw text', () => {
     const wrapper = mountBubble({
       name: 'Grep',

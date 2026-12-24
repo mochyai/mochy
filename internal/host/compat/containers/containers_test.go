@@ -50,6 +50,8 @@ func (f *fakeEnvs) List(context.Context, kernel.Principal) ([]envapp.Environment
 
 func (f *fakeEnvs) Get(_ context.Context, _ kernel.Principal, id string) (envapp.Environment, error) {
 	switch id {
+	case "locked":
+		return envapp.Environment{}, envapp.ErrSandboxLocked
 	case "c1":
 		return envapp.Environment{Sandbox: &envapp.SandboxView{ID: "c1", Owner: me, State: "running"}}, nil
 	case "c3":
@@ -71,7 +73,7 @@ func (f *fakeEnvs) Browser(_ context.Context, p kernel.Principal, id string) (ex
 	return fakeBrowser{f}, nil
 }
 
-func (f *fakeEnvs) OpenTerminal(_ context.Context, p kernel.Principal, id string, rows, cols uint16) (execenv.Terminal, func(), error) {
+func (f *fakeEnvs) OpenTerminal(_ context.Context, p kernel.Principal, id string, rows, cols uint16) (*envapp.TerminalSession, func(), error) {
 	if id == "c2" {
 		return nil, nil, envapp.ErrSandboxNotRunning
 	}
@@ -82,12 +84,15 @@ func (f *fakeEnvs) OpenTerminal(_ context.Context, p kernel.Principal, id string
 	released := make(chan struct{})
 	f.released = released
 	var once sync.Once
-	return f.term, func() { once.Do(func() { close(released) }) }, nil
+	return &envapp.TerminalSession{Terminal: f.term}, func() { once.Do(func() { close(released) }) }, nil
 }
 
 func (f *fakeEnvs) Upload(_ context.Context, _ kernel.Principal, id, name string, data io.Reader) (string, string, error) {
 	if id == "c2" {
 		return "", "", envapp.ErrSandboxNotRunning
+	}
+	if id == "locked" {
+		return "", "", envapp.ErrSandboxLocked
 	}
 	b, err := io.ReadAll(data)
 	if err != nil {
@@ -230,6 +235,7 @@ func TestListAndInspect(t *testing.T) {
 		t.Fatalf("machine = %v", got[1])
 	}
 	wantStatus(t, get(t, h, "/v1/containers/c1"), http.StatusOK, `"state":"running"`)
+	wantStatus(t, get(t, h, "/v1/containers/locked"), http.StatusForbidden, `"error":"sandbox_locked"`)
 	wantStatus(t, get(t, h, "/v1/containers/c3"), http.StatusForbidden, `"error":"access denied"`)
 	wantStatus(t, get(t, h, "/v1/containers/nope"), http.StatusNotFound, `"error":"container_not_found"`)
 }
@@ -259,6 +265,7 @@ func TestListFiles(t *testing.T) {
 	wantStatus(t, get(t, h, "/v1/containers/c1/files?path=/proc"), http.StatusBadRequest, `"error":"invalid_path"`)
 	wantStatus(t, get(t, h, "/v1/containers/c2/files"), http.StatusConflict, `"error":"container_not_running"`)
 	wantStatus(t, get(t, h, "/v1/containers/m1/files"), http.StatusNotImplemented, `"error":"file_browser_unavailable"`)
+	wantStatus(t, get(t, h, "/v1/containers/locked/files"), http.StatusForbidden, `"error":"sandbox_locked"`)
 	wantStatus(t, get(t, h, "/v1/containers/c3/files"), http.StatusForbidden, `"error":"forbidden"`)
 	wantStatus(t, get(t, h, "/v1/containers/nope/files"), http.StatusNotFound, `"error":"container_not_found"`)
 	if p := get(t, h, "/v1/containers/c1/files?path=/").Body.String(); !strings.Contains(p, `"parent_path":""`) {
@@ -329,6 +336,7 @@ func TestUpload(t *testing.T) {
 	wantStatus(t, upload(t, h, "c1", "big.txt", strings.Repeat("x", 4096)), http.StatusRequestEntityTooLarge, `"code":"file_too_large"`)
 	wantStatus(t, upload(t, h, "", "a.txt", "hi"), http.StatusBadRequest, `"code":"invalid_container"`)
 	wantStatus(t, upload(t, h, "nope", "a.txt", "hi"), http.StatusNotFound, `"code":"invalid_container"`)
+	wantStatus(t, upload(t, h, "locked", "a.txt", "hi"), http.StatusForbidden, `"code":"sandbox_locked"`)
 	wantStatus(t, upload(t, h, "c3", "a.txt", "hi"), http.StatusForbidden, `"code":"forbidden"`)
 }
 
@@ -355,6 +363,7 @@ func TestTerminal(t *testing.T) {
 		{"c1/terminal?cols=80&rows=24", srv.URL, nil, http.StatusBadRequest},
 		{"c1/terminal?cols=80&rows=24", "https://evil.example", []string{terminalProtocol}, http.StatusForbidden},
 		{"c1/terminal?cols=1&rows=24", srv.URL, []string{terminalProtocol}, http.StatusBadRequest},
+		{"locked/terminal?cols=80&rows=24", srv.URL, []string{terminalProtocol}, http.StatusForbidden},
 		{"c2/terminal?cols=80&rows=24", srv.URL, []string{terminalProtocol}, http.StatusConflict},
 		{"nope/terminal?cols=80&rows=24", srv.URL, []string{terminalProtocol}, http.StatusNotFound},
 	} {

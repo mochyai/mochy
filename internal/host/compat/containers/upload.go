@@ -88,6 +88,8 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 func (d *deps) uploadError(w http.ResponseWriter, err error) {
 	var denied *envapp.ErrSandboxDenied
 	switch {
+	case errors.Is(err, envapp.ErrSandboxLocked):
+		fail(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.Is(err, envapp.ErrUnknownEnvironment), errors.Is(err, execenv.ErrNotFound):
 		fail(w, http.StatusNotFound, "invalid_container", "container not found")
 	case errors.As(err, &denied):

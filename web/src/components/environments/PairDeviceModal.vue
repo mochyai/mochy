@@ -251,7 +251,7 @@ onBeforeUnmount(() => {
           仅在你刚刚于该电脑运行了 mochy 时确认。确认后，挂载该设备的会话可在此电脑执行命令。
         </p>
         <p
-          v-if="store.loaded && store.sandbox === false && !store.machines.length"
+          v-if="store.firstPairBecomesDefault"
           class="text-xs text-ink"
           data-testid="pair-no-sandbox"
         >

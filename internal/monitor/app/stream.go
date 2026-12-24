@@ -53,7 +53,7 @@ func (s *Service) Stream(ctx context.Context, in workapp.AttemptInput) workdomai
 		return workapp.Fail(context.Cause(ctx), nil)
 	case errors.Is(err, envapp.ErrTargetGone):
 		return s.endStream(ctx, in.Lease, m, domain.EndEnvironmentGone)
-	case errors.Is(err, execenv.ErrOffline):
+	case errors.Is(err, execenv.ErrOffline), errors.Is(err, envapp.ErrSandboxLocked):
 		return s.offline()
 	default:
 		return workapp.Fail(err, nil)

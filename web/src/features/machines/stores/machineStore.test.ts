@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { createHttpStatusError } from '@/shared/api/errors'
 import type { UserMachine } from '../types'
 
@@ -565,6 +566,55 @@ describe('useMachineStore', () => {
   })
 
   describe('createMachineMountHooks', () => {
+    it('discards a pre-denial response and merges only reads started after the rejection', async () => {
+      const store = useMachineStore()
+      const hooks = createMachineMountHooks()
+      let resolveStale!: (value: { machineId: string; hostId: string; sandbox: boolean }) => void
+      api.fetchDefaultMachine
+        .mockReturnValueOnce(new Promise((resolve) => (resolveStale = resolve)))
+        .mockResolvedValueOnce({ machineId: '', hostId: '', sandbox: false, sandboxLocked: true })
+      const original = store.loadDefault()
+      hooks.sandboxDenied()
+      hooks.sandboxDenied()
+      const current = store.ensureDefaultLoaded()
+      resolveStale({ machineId: 'old', hostId: '', sandbox: true })
+      await Promise.all([original, current])
+      expect(api.fetchDefaultMachine).toHaveBeenCalledTimes(2)
+      expect(store.sandboxLocked).toBe(true)
+      expect(store.sandbox).toBe(false)
+      expect(store.defaultMachineId).toBe('')
+    })
+
+    it('shares access and host reads across simultaneous denials and account restoration', async () => {
+      const capabilities = useCapabilitiesStore()
+      capabilities.machinesEnabled = true
+      capabilities.loaded = true
+      const store = useMachineStore()
+      const hooks = createMachineMountHooks()
+      api.fetchMachines.mockResolvedValueOnce([machine()])
+      api.fetchHostMachine.mockResolvedValueOnce({ pairing: true, host: null })
+      api.fetchDefaultMachine.mockResolvedValueOnce({
+        machineId: '',
+        hostId: '',
+        sandbox: false,
+        sandboxLocked: true,
+      })
+      hooks.sandboxDenied()
+      hooks.sandboxDenied()
+      await Promise.all([store.ensureDefaultLoaded(), store.ensureHostLoaded(), store.load()])
+      await store.ensureHostLoaded()
+      expect(store.sandboxLocked).toBe(true)
+      expect(store.pairing).toBe(true)
+      expect(store.choosesMount).toBe(false)
+      hooks.sandboxDenied()
+      expect(api.fetchDefaultMachine).toHaveBeenCalledTimes(1)
+      expect(api.fetchHostMachine).toHaveBeenCalledTimes(1)
+      notifyAccountReset()
+      await store.ensureDefaultLoaded()
+      expect(store.sandboxLocked).toBe(false)
+      expect(api.fetchDefaultMachine).toHaveBeenCalledTimes(2)
+    })
+
     it('delegates the chat run-loop callbacks to the store', () => {
       const hooks = createMachineMountHooks()
       const store = useMachineStore()
@@ -738,6 +788,29 @@ describe('useMachineStore', () => {
   })
 
   describe('a change of account', () => {
+    it('waits for the new account sandbox access before predicting the first pairing', async () => {
+      api.fetchDefaultMachine.mockResolvedValueOnce({
+        machineId: '',
+        hostId: '',
+        sandbox: false,
+        sandboxLocked: true,
+      })
+      const store = useMachineStore()
+      await store.loadDefault()
+      expect(store.sandboxLocked).toBe(true)
+
+      notifyAccountReset()
+      api.fetchMachines.mockResolvedValueOnce([])
+      await store.load()
+      expect(store.sandboxLocked).toBe(false)
+      expect(store.firstPairBecomesDefault).toBe(false)
+      expect(store.sandbox).toBeNull()
+
+      api.fetchDefaultMachine.mockResolvedValueOnce({ machineId: '', hostId: '', sandbox: false })
+      await store.loadDefault()
+      expect(store.firstPairBecomesDefault).toBe(true)
+    })
+
     it('ignores a list received after the account changed', async () => {
       api.fetchMachines.mockResolvedValueOnce([machine()])
       const store = useMachineStore()

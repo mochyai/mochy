@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { isApiClientError, normalizeApiError } from '@/shared/api/errors'
 import {
@@ -26,6 +26,7 @@ import {
 } from '../api/machineApi'
 import type {
   BranchEnvironmentResponse,
+  BranchFocusTarget,
   BranchWorldMount,
   PairPreview,
   UserMachine,
@@ -133,11 +134,11 @@ export const useMachineStore = defineStore('machines', () => {
   const defaultMachineId = computed(() => defaultMount.value.selected)
   const defaultError = ref('')
   const hostId = ref('')
-  // A sandbox runs on this server: the one place to work without a machine;
-  // null until read.
+  // Availability is account-specific and unknown until the default loads.
   const sandbox = ref<boolean | null>(null)
+  const sandboxLocked = ref(false)
   let defaultLoaded = false
-  let defaultLoadPromise: Promise<void> | null = null
+  let defaultLoad: { promise: Promise<void>; afterDenial: boolean } | null = null
   let defaultVersion = 0
   // Bumped by every change to a conversation's mount. A response that started
   // under an older version is stale and dropped.
@@ -154,10 +155,8 @@ export const useMachineStore = defineStore('machines', () => {
   // Once the deployment has answered that it has no devices, /api/machines* does
   // not exist there: skip the calls and show an empty list. Until it has answered,
   // ask as before.
-  const machinesOff = () => {
-    const capabilities = useCapabilitiesStore()
-    return capabilities.loaded && !capabilities.machinesEnabled
-  }
+  const capabilities = useCapabilitiesStore()
+  const machinesOff = () => capabilities.loaded && !capabilities.machinesEnabled
 
   let accountVersion = 0
   const load = async () => {
@@ -185,8 +184,8 @@ export const useMachineStore = defineStore('machines', () => {
   }
 
   let hostVersion = 0
-  const loadHost = async () => {
-    const version = ++hostVersion
+  let hostLoad: Promise<void> | undefined
+  const readHost = async (version: number) => {
     if (machinesOff()) {
       pairing.value = false
       host.value = null
@@ -204,6 +203,23 @@ export const useMachineStore = defineStore('machines', () => {
       hostError.value = actionErrorMessage(e, '本机信息加载失败')
     }
   }
+
+  const loadHost = () => {
+    const version = ++hostVersion
+    hostLoad = readHost(version).finally(() => {
+      if (version === hostVersion) hostLoad = undefined
+    })
+    return hostLoad
+  }
+  const ensureHostLoaded = (refresh = false) =>
+    hostLoad ?? (refresh || pairing.value === null ? loadHost() : undefined)
+
+  watch(
+    () => sandboxLocked.value && capabilities.machinesEnabled,
+    (needed) => {
+      if (needed) void ensureHostLoaded()
+    }
+  )
 
   const rename = async (id: string, name: string): Promise<boolean> => {
     const trimmed = name.trim()
@@ -453,7 +469,7 @@ export const useMachineStore = defineStore('machines', () => {
     try {
       await mountBranchEnvironment(conversationId, { machine_id: machineId })
       mountSucceeded = true
-      await putBranchFocus(conversationId, { machine_id: machineId })
+      await putBranchFocus(conversationId, { kind: 'machine', machine_id: machineId })
       if (isLatest(conversationId, version)) {
         mounts.value[conversationId] = { selected: machineId, synced: machineId }
       }
@@ -532,6 +548,7 @@ export const useMachineStore = defineStore('machines', () => {
     } catch (e) {
       if (isLatest(conversationId, version)) {
         branchEnvs.value[conversationId] = prev
+        if (normalizeApiError(e).code === 'sandbox_locked') sandboxDenied()
         setMountError(conversationId, actionErrorMessage(e, '挂载环境失败'))
       }
       return false
@@ -564,12 +581,12 @@ export const useMachineStore = defineStore('machines', () => {
 
   const switchFocus = async (
     conversationId: string,
-    target: { machine_id?: string; world_id?: string }
+    target: BranchFocusTarget
   ): Promise<boolean> => {
     const version = bump(conversationId)
     const prev = branchEnvs.value[conversationId] ?? emptyBranchEnv()
-    const nextMachine = target.machine_id ?? ''
-    const nextWorld = target.world_id ?? ''
+    const nextMachine = target.kind === 'machine' ? target.machine_id : ''
+    const nextWorld = target.kind === 'sandbox' ? (target.world_id ?? '') : ''
     branchEnvs.value[conversationId] = {
       ...prev,
       focusMachineId: nextMachine,
@@ -591,6 +608,7 @@ export const useMachineStore = defineStore('machines', () => {
         branchEnvs.value[conversationId] = prev
         const last = mounts.value[conversationId]?.synced ?? ''
         mounts.value[conversationId] = { selected: last, synced: last }
+        if (normalizeApiError(e).code === 'sandbox_locked') sandboxDenied()
         setMountError(conversationId, actionErrorMessage(e, '切换焦点环境失败'))
       }
       return false
@@ -683,31 +701,46 @@ export const useMachineStore = defineStore('machines', () => {
 
   // --- the owner's default machine ---
 
-  const loadDefault = async () => {
+  const readDefault = (afterDenial: boolean) => {
     const version = ++defaultVersion
     defaultLoaded = true
     const run = (async () => {
       try {
-        const { machineId, hostId: host, sandbox: hasSandbox } = await fetchDefaultMachine()
+        const {
+          machineId,
+          hostId: host,
+          sandbox: hasSandbox,
+          sandboxLocked: locked,
+        } = await fetchDefaultMachine()
         if (version !== defaultVersion) return
         defaultMount.value = { selected: machineId, synced: machineId }
         hostId.value = host
+        sandboxLocked.value = locked === true
         sandbox.value = hasSandbox
         defaultError.value = ''
       } catch (e) {
         if (version === defaultVersion)
           defaultError.value = actionErrorMessage(e, '默认电脑读取失败')
       } finally {
-        if (version === defaultVersion) defaultLoadPromise = null
+        if (version === defaultVersion) defaultLoad = null
       }
     })()
-    defaultLoadPromise = run
+    defaultLoad = { promise: run, afterDenial }
     return run
   }
 
-  const ensureDefaultLoaded = (): Promise<void> | undefined => {
-    if (defaultLoadPromise) return defaultLoadPromise
-    if (!defaultLoaded) return loadDefault()
+  const loadDefault = () => readDefault(false)
+
+  // An earlier read may still report access. Only a read started after
+  // the rejection can settle it, even when several tools fail together.
+  const sandboxDenied = () => {
+    if (defaultLoad ? defaultLoad.afterDenial : sandboxLocked.value) return
+    void readDefault(true)
+  }
+
+  const ensureDefaultLoaded = (refresh = false): Promise<void> | undefined => {
+    if (defaultLoad) return defaultLoad.promise
+    if (refresh || !defaultLoaded) return loadDefault()
     return undefined
   }
 
@@ -716,7 +749,7 @@ export const useMachineStore = defineStore('machines', () => {
   const chooseDefault = async (machineId: string): Promise<void> => {
     const version = ++defaultVersion
     defaultLoaded = true
-    defaultLoadPromise = null
+    defaultLoad = null
     defaultMount.value = { selected: machineId, synced: defaultMount.value.synced }
     defaultError.value = ''
     try {
@@ -729,6 +762,10 @@ export const useMachineStore = defineStore('machines', () => {
       defaultError.value = mountErrorMessage(e)
     }
   }
+
+  const firstPairBecomesDefault = computed(
+    () => loaded.value && sandbox.value === false && !sandboxLocked.value && !machines.value.length
+  )
 
   // Whether a conversation has a choice of where it works: two or more of
   // this server's own host, the paired devices and, where a sandbox runs, no
@@ -749,8 +786,7 @@ export const useMachineStore = defineStore('machines', () => {
     return m && { name: m.name || m.hostname, online: m.online }
   }
 
-  // Another account's computers, mounts and default never show to the next one; this
-  // server's own host and sandbox are the same for everyone and stay.
+  // Only the server's own host is shared between accounts.
   const reset = () => {
     accountVersion++
     machines.value = []
@@ -764,8 +800,10 @@ export const useMachineStore = defineStore('machines', () => {
     mountErrors.value = {}
     branchTrust.value = {}
     defaultVersion++
+    sandbox.value = null
+    sandboxLocked.value = false
     defaultLoaded = false
-    defaultLoadPromise = null
+    defaultLoad = null
     defaultMount.value = { selected: '', synced: '' }
     defaultError.value = ''
   }
@@ -781,6 +819,7 @@ export const useMachineStore = defineStore('machines', () => {
     host,
     hostError,
     loadHost,
+    ensureHostLoaded,
     pairPreview,
     pairViaLink,
     pairError,
@@ -792,7 +831,9 @@ export const useMachineStore = defineStore('machines', () => {
     defaultMachineId,
     defaultError,
     hostId,
+    sandboxLocked,
     sandbox,
+    firstPairBecomesDefault,
     choosesMount,
     load,
     rename,
@@ -823,6 +864,7 @@ export const useMachineStore = defineStore('machines', () => {
     applyServerMount,
     loadDefault,
     ensureDefaultLoaded,
+    sandboxDenied,
     chooseDefault,
     machineView,
   }
@@ -832,6 +874,7 @@ export const useMachineStore = defineStore('machines', () => {
 // application shell passes these to registerMachineMountHooks.
 export const createMachineMountHooks = () => ({
   ensureDefaultLoaded: () => useMachineStore().ensureDefaultLoaded(),
+  sandboxDenied: () => useMachineStore().sandboxDenied(),
   pendingMount: (id: string, isNew?: boolean) => useMachineStore().pendingMount(id, isNew),
   markSynced: (id: string, machineId: string) => useMachineStore().markMountSynced(id, machineId),
   applyServerMount: (id: string, machineId: string) =>

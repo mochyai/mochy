@@ -169,7 +169,7 @@ type fakeChanges struct {
 	calls []*tool.FileContext
 }
 
-func (f *fakeChanges) CheckFileChanges(_ context.Context, files *tool.FileContext) []tool.FileNotice {
+func (f *fakeChanges) CheckFileChanges(_ context.Context, _ kernel.OwnerID, files *tool.FileContext) []tool.FileNotice {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, files)
@@ -289,6 +289,6 @@ func TestChangeNoticeEscapesSystemReminderTags(t *testing.T) {
 
 type fakeChangesFunc func(*tool.FileContext) []tool.FileNotice
 
-func (f fakeChangesFunc) CheckFileChanges(_ context.Context, files *tool.FileContext) []tool.FileNotice {
+func (f fakeChangesFunc) CheckFileChanges(_ context.Context, _ kernel.OwnerID, files *tool.FileContext) []tool.FileNotice {
 	return f(files)
 }

@@ -169,6 +169,25 @@ func TestFireEndsACheckThatKeepsFailing(t *testing.T) {
 	})
 }
 
+func TestScheduledCheckPausesWhileSandboxLocked(t *testing.T) {
+	both(t, func(t *testing.T, f *fx) {
+		m := f.create(f.in("c1", once(start.Add(time.Minute), "check")))
+		f.targets.fail(envapp.ErrSandboxLocked)
+		for range 6 {
+			f.fireAt(m.ID)
+			if r := f.row(m.ID); !r.Active() || r.CheckErrors != 0 {
+				t.Fatalf("locked: %+v", r)
+			}
+		}
+		f.world.script("check", run{out: "news\n"})
+		f.targets.fail(nil)
+		f.fireAt(m.ID)
+		if r := f.row(m.ID); r.Active() || r.Fires != 1 {
+			t.Fatalf("unlocked: %+v", r)
+		}
+	})
+}
+
 func TestFireOnceWhileOfflineRetriesUntilItExpires(t *testing.T) {
 	both(t, func(t *testing.T, f *fx) {
 		f.targets.fail(errOffline)

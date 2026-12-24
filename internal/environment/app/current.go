@@ -55,7 +55,7 @@ func (u *ResolveWorld) Current(ctx context.Context, p kernel.Principal, b kernel
 	n, err := u.next(ctx, e)
 	var unmounted *domain.ErrMachineUnmounted
 	switch {
-	case errors.Is(err, domain.ErrNoFocus), errors.Is(err, domain.ErrIsolationRequiresSandbox), errors.As(err, &unmounted):
+	case errors.Is(err, ErrSandboxLocked), errors.Is(err, domain.ErrNoFocus), errors.Is(err, domain.ErrIsolationRequiresSandbox), errors.As(err, &unmounted):
 		return base, nil
 	case err != nil:
 		return Current{}, err

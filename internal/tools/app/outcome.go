@@ -9,6 +9,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -33,7 +34,11 @@ func errorOutcome(err error) toolrt.Outcome {
 			err = &agentError{msg: msg, err: err}
 		}
 	}
-	return toolrt.ErrorOutcome(err)
+	out := toolrt.ErrorOutcome(err)
+	if errors.Is(err, envapp.ErrSandboxLocked) {
+		out.Display = json.RawMessage(`{"sandbox_locked":true}`)
+	}
+	return out
 }
 
 // agentError is the model-facing text msg for err; the chain stays intact

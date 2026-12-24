@@ -45,7 +45,7 @@ func (c *Catalog) AwaitCall(ctx context.Context, sc toolrt.AwaitScope, d tool.De
 		// A stop that came before this attempt must still reach the process.
 		return c.stopUnopened(ctx, t, sc, d, emit, h, ref, key, h.Args)
 	}
-	w, err := c.openAwaitWorld(ctx, h, ref, false)
+	w, err := c.openAwaitWorld(ctx, sc.Owner, h, ref, false)
 	if err != nil && stopped(ctx) {
 		return c.stopUnopened(ctx, t, sc, d, emit, h, ref, key, h.Args) // a stop during the open
 	}
@@ -68,7 +68,7 @@ func (c *Catalog) AwaitCall(ctx context.Context, sc toolrt.AwaitScope, d tool.De
 	return settle(ctx, err)
 }
 
-func (c *Catalog) openAwaitWorld(ctx context.Context, h domain.AwaitHandle, ref execenv.Ref, noWake bool) (execenv.World, error) {
+func (c *Catalog) openAwaitWorld(ctx context.Context, owner kernel.OwnerID, h domain.AwaitHandle, ref execenv.Ref, noWake bool) (execenv.World, error) {
 	if c.resolve != nil && h.Branch != "" {
 		return c.resolve.OpenTarget(ctx, h.Branch, envapp.CallTarget{
 			Ref:      ref,
@@ -77,6 +77,12 @@ func (c *Catalog) openAwaitWorld(ctx context.Context, h domain.AwaitHandle, ref 
 			WorldID:  h.WorldID,
 			NoWake:   noWake,
 		})
+	}
+	if c.resolve != nil {
+		if noWake {
+			return c.resolve.OpenForStop(ctx, ref)
+		}
+		return c.resolve.OpenForOwner(ctx, owner, ref)
 	}
 	return c.worlds.Open(ctx, ref)
 }
@@ -90,7 +96,7 @@ func (c *Catalog) stopUnopened(ctx context.Context, t toolrt.Resumable, sc toolr
 	emit toolrt.Emitter, h domain.AwaitHandle, ref execenv.Ref, key execenv.StartKey, args string) (toolrt.Outcome, error) {
 	octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
 	defer cancel()
-	w, err := c.openAwaitWorld(octx, h, ref, true)
+	w, err := c.openAwaitWorld(octx, sc.Owner, h, ref, true)
 	// Unreachable within the bound (offline, sleeping, or reconnecting) is the same.
 	unreachable := errors.Is(err, execenv.ErrUnavailable) || errors.Is(err, envdomain.ErrWorldSleeping) || err != nil && octx.Err() != nil
 	if d, ok := c.worlds.(execenv.Deferrer); ok && unreachable {

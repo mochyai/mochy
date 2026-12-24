@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -39,11 +40,11 @@ func (u *ResolveWorld) ExecutionContext(ctx context.Context, e *domain.BranchEnv
 // ExecutionContextAt is ExecutionContext bound to caller snapshot sn when sn is
 // non-nil, so boundary reads avoid opening extra database transactions.
 func (u *ResolveWorld) ExecutionContextAt(ctx context.Context, sn store.Snapshot, e *domain.BranchEnv) (ExecutionContext, error) {
-	out := ExecutionContext{NoSandbox: u.sandbox == nil}
 	n, cachedMachines, err := u.nextAt(ctx, sn, e)
+	out := ExecutionContext{NoSandbox: !n.sandbox}
 	var unmounted *domain.ErrMachineUnmounted
 	switch {
-	case errors.Is(err, domain.ErrNoFocus), errors.Is(err, domain.ErrIsolationRequiresSandbox), errors.As(err, &unmounted):
+	case errors.Is(err, ErrSandboxLocked), errors.Is(err, domain.ErrNoFocus), errors.Is(err, domain.ErrIsolationRequiresSandbox), errors.As(err, &unmounted):
 	case err != nil:
 		return out, err
 	case n.sandbox:
@@ -72,8 +73,12 @@ func (u *ResolveWorld) ExecutionContextAt(ctx context.Context, sn store.Snapshot
 			out.Approved = append(out.Approved, ref)
 		}
 	}
-	if u.sandbox != nil && u.lifecycle != nil {
-		for _, id := range e.MountedWorlds() {
+	mounted := e.MountedWorlds()
+	if e.Focus().Machine != "" && u.sandbox != nil {
+		out.NoSandbox = !u.visibleAlongsideComputer(ctx, sn, e.Owner(), len(mounted) != 0)
+	}
+	if !out.NoSandbox && u.lifecycle != nil {
+		for _, id := range mounted {
 			if out.Target.Kind != "user_machine" && id == out.Target.ID {
 				out.Approved = append(out.Approved, out.Target)
 				continue
@@ -96,6 +101,23 @@ func (u *ResolveWorld) ExecutionContextAt(ctx context.Context, sn store.Snapshot
 		}
 	}
 	return out, nil
+}
+
+// A computer-only turn needs no policy lookup. Listing cloud alternatives
+// uses the same snapshot as the mounts, and never blocks the computer.
+func (u *ResolveWorld) visibleAlongsideComputer(ctx context.Context, sn store.Snapshot, owner kernel.OwnerID, mounted bool) bool {
+	if !mounted {
+		return true
+	}
+	if u.lifecycle == nil || u.lifecycle.worlds == nil {
+		return false
+	}
+	allowed, err := u.plan.allowsAt(ctx, sn, owner)
+	if err != nil {
+		slog.WarnContext(ctx, "environment: checking mounted workspaces", "err", err)
+		return false
+	}
+	return allowed
 }
 
 func ownedMachinesAt(ctx context.Context, sn store.Snapshot, ms Machines, o kernel.OwnerID) ([]*machinedomain.Machine, error) {

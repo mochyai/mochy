@@ -241,6 +241,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if err := h.previews.CheckAccess(r.Context(), grant); err != nil {
+		if errors.Is(err, app.ErrSandboxLocked) {
+			http.Error(w, app.ErrSandboxLocked.Error(), http.StatusForbidden)
+			return
+		}
+		h.log.WarnContext(r.Context(), "previewproxy: sandbox access check failed", "err", err)
+		http.Error(w, "暂时无法检查沙箱访问权限", http.StatusServiceUnavailable)
+		return
+	}
 	h.maybeTouchActive(r.Context(), cg, grant, now)
 	h.proxyRequest(w, r, grant, cg, claims, expectedOrigin)
 }
@@ -525,6 +534,13 @@ func (h *Handler) watchLongLived(ctx context.Context, cancel context.CancelFunc,
 			}
 			latest, err := h.previews.Get(ctx, g.ID)
 			if err != nil || !latest.Active(now) {
+				cancel()
+				return
+			}
+			if err := h.previews.CheckAccess(ctx, latest); err != nil {
+				if !errors.Is(err, app.ErrSandboxLocked) {
+					h.log.WarnContext(ctx, "previewproxy: recheck access", "err", err)
+				}
 				cancel()
 				return
 			}

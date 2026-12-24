@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDeploymentUI } from '@/extensions/ui'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ChevronRight } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
@@ -44,6 +45,7 @@ watch(
 )
 onBeforeUnmount(() => clearInterval(timer))
 
+const ui = useDeploymentUI()
 const count = computed(() => props.trouble.attempts.length)
 const live = computed(() => props.trouble.state === 'retrying')
 const active = computed(() => isActiveTrouble(props.trouble))
@@ -176,6 +178,12 @@ const soft = 'bg-fill-1 text-ink hover:bg-fill-2'
           >
             {{ label }}
           </button>
+          <component
+            :is="ui.runActions"
+            v-if="ui?.runActions"
+            :class="[pill, soft]"
+            :trouble="trouble"
+          />
           <ChannelPicker
             v-if="held.pick"
             ref="picker"

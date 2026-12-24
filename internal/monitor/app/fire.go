@@ -115,7 +115,7 @@ func (s *Service) conclude(ctx context.Context, m domain.Monitor, tick execenv.S
 		return domain.Outcome{}, nil, context.Cause(ctx)
 	case errors.Is(err, envapp.ErrTargetGone):
 		c.Gone = true
-	case errors.Is(err, execenv.ErrOffline):
+	case errors.Is(err, execenv.ErrOffline), errors.Is(err, envapp.ErrSandboxLocked):
 		c.Offline = true
 	default:
 		// Out of reach for now, a sandbox daemon say; the next tick opens

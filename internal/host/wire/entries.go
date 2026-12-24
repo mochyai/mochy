@@ -26,6 +26,7 @@ import (
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	memoryhttp "github.com/mochyai/mochy/internal/memory/httpapi"
+	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modelhttp "github.com/mochyai/mochy/internal/model/httpapi"
 	monitorhttp "github.com/mochyai/mochy/internal/monitor/httpapi"
 	runhttp "github.com/mochyai/mochy/internal/run/httpapi"
@@ -33,7 +34,6 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 	toolshttp "github.com/mochyai/mochy/internal/tools/httpapi"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
-	usagedata "github.com/mochyai/mochy/internal/usage/data"
 	usagehttp "github.com/mochyai/mochy/internal/usage/httpapi"
 )
 
@@ -242,13 +242,14 @@ func (s *stack) registerAgent(mux *http.ServeMux) {
 func (s *stack) registerModel(mux *http.ServeMux) {
 	m := s.Model
 	modelhttp.Register(mux, modelhttp.Services{
+		Credit:         modelapp.ManualCredit{DB: s.DB, Channels: m.Metered, Ledger: m.Ledger.Credit},
 		Channels:       m.ChannelOps,
 		Catalog:        m.Models,
 		Router:         m.Router,
 		Remote:         m.Probe,
 		Keyring:        m.Keyring,
 		Settings:       m.Settings,
-		Balance:        usageapp.NewBalance(s.DB, usagedata.Bind),
+		Balance:        m.Ledger.Balance,
 		OfficialModels: m.OfficialModels,
 		SiteStats:      usageapp.NewSiteStats(m.Usage),
 		Directory:      identityapp.NewDirectory(identitydata.NewAccounts(s.DB)),

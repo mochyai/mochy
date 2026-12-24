@@ -167,11 +167,12 @@ type Failure struct {
 
 // RunStop is the channel stop a failed run ended with.
 type RunStop struct {
-	Kind       string    `json:"kind"`
-	Channel    string    `json:"channel"`
-	ProviderID string    `json:"provider_id"`
-	Error      string    `json:"error"`
-	At         time.Time `json:"at"`
+	FailureKind runevent.FailureKind `json:"failure_kind,omitempty"`
+	Kind        string               `json:"kind"`
+	Channel     string               `json:"channel"`
+	ProviderID  string               `json:"provider_id"`
+	Error       string               `json:"error"`
+	At          time.Time            `json:"at"`
 }
 
 const (

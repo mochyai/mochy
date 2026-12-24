@@ -3,6 +3,7 @@
 package app_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -94,6 +95,61 @@ func TestExecutionContextSeparatesSelectedComputerFromApprovedWorlds(t *testing.
 	if err != nil || got.Target != desktop || got.Predicted || got.CreateKind != "" || len(got.Approved) != 2 || got.Approved[0] != desktop || got.Approved[1] != primary {
 		t.Fatalf("focus and approvals: %+v, %v", got, err)
 	}
+}
+
+func TestComputerFocusListsOnlyAccessibleWorkspaces(t *testing.T) {
+	ctx := t.Context()
+	var snapshot store.Snapshot
+	var lookupErr error
+	allowed, calls := true, 0
+	rig := newLifecycleRigWithGate(t, true, true, func(_ context.Context, sn store.Snapshot, owner kernel.OwnerID) (bool, error) {
+		if owner != "alice" || sn != snapshot {
+			t.Fatal("unexpected owner or snapshot")
+		}
+		calls++
+		return allowed, lookupErr
+	})
+	e := domain.NewBranchEnv("branch", "alice", "tree")
+	if err := e.ApplyApproval(domain.MachineInfo{Machine: "m-paired", Owner: "alice"}, rig.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := rig.resolve.ExecutionContext(ctx, e); err != nil || v.Target.ID != "m-paired" || v.NoSandbox || calls != 0 {
+		t.Fatal(v, err, calls)
+	}
+	w, err := rig.lc.AcquireAndOpen(ctx, app.AcquireReq{Owner: "alice", Primary: true, Persistent: true, Name: "Development"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Release()
+	e.MountWorld(w.Row.ID)
+	e.MountWorld("missing")
+	check := func(visible bool) {
+		t.Helper()
+		before := calls
+		if err := rig.db.Read(ctx, func(ctx context.Context, sn store.Snapshot) error {
+			snapshot = sn
+			v, err := rig.resolve.ExecutionContextAt(ctx, sn, e)
+			if err != nil {
+				return err
+			}
+			if v.Target.ID != "m-paired" || calls != before+1 || v.NoSandbox == visible || len(v.Approved) == 0 || v.Approved[0] != v.Target {
+				t.Errorf("computer focus: %+v, checks=%d", v, calls-before)
+			}
+			if visible && (len(v.Approved) != 2 || v.Approved[1].ID != w.Row.ID) || !visible && len(v.Approved) != 1 {
+				t.Errorf("workspace visible=%v, got %+v", visible, v.Approved)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
+	allowed = false
+	check(false)
+	lookupErr = errors.New("policy unavailable")
+	check(false)
+	allowed, lookupErr = true, nil
+	check(true)
 }
 
 func TestExecutionContextPredictsAndReusesIsolatedWorld(t *testing.T) {

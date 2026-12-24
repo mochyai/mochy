@@ -222,6 +222,17 @@ func (s *SystemChannels) entry(ch domain.ChannelID) *systemEntry {
 	return nil
 }
 
+// Metered yields channel IDs and initial micro-credit grants in configuration
+// order. Zero is a metered grant. An absent grant has no balance.
+func (s *SystemChannels) Metered(yield func(string, int64) bool) {
+	for i := range s.entries {
+		e := &s.entries[i]
+		if e.metered != nil && e.metered.Grant >= 0 && !yield(string(e.id), e.metered.Grant) {
+			return
+		}
+	}
+}
+
 // Keys are the deployment channels' client keys in configuration order.
 func (s *SystemChannels) Keys() []string {
 	out := make([]string, len(s.entries))

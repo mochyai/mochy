@@ -19,6 +19,7 @@ import (
 // ask_user blocks the settings table (config.go), and the blocks of parts
 // this server does not link are validated and reported off (oldconf.go).
 type deployFile struct {
+	raw []byte
 	// Env fills the variables the process left unset (old conf.go: the
 	// existing environment wins).
 	Env      map[string]string `yaml:"env"`
@@ -188,7 +189,7 @@ func layered(getenv func(string) string, section map[string]string) func(string)
 }
 
 // readDeploy decodes the deployment config at path into out.
-func readDeploy(path string, out any) error {
+func readDeploy(path string, out *deployFile) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("server: deploy config: %w", err)
@@ -196,6 +197,7 @@ func readDeploy(path string, out any) error {
 	if err := yaml.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("server: deploy config %s: %w", path, err)
 	}
+	out.raw = raw
 	return nil
 }
 

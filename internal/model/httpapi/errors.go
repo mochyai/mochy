@@ -11,6 +11,7 @@ import (
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
+	usage "github.com/mochyai/mochy/internal/usage/domain"
 )
 
 var (
@@ -26,6 +27,9 @@ var statusOf = []struct {
 	status int
 	code   string
 }{
+	{usage.ErrCreditConflict, http.StatusConflict, "credit_conflict"},
+	{usage.ErrBalanceOverflow, http.StatusUnprocessableEntity, "balance_overflow"},
+	{usage.ErrInvalidCredit, http.StatusBadRequest, "invalid_credit"},
 	{errUnauthenticated, http.StatusUnauthorized, "unauthenticated"},
 	{identity.ErrNotAdmin, http.StatusForbidden, "forbidden"},
 	{errBadRequest, http.StatusBadRequest, "bad_request"},

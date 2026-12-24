@@ -710,6 +710,7 @@ function manageFromPanel() {
             <span v-if="mapTarget">返回对话</span>
           </button>
           <SessionCapsule
+            :active="configurationActive"
             :conversation-id="conversationId"
             :running="resources.running.value.length"
             :env-locked="effectiveEnvLocked"

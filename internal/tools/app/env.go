@@ -223,6 +223,9 @@ func environmentTool(d EnvDeps) envTool {
 				if in.Action != "list" || in.EnvironmentID != "" {
 					return envOut{}, errors.New("scope is only valid for list without an environment_id")
 				}
+				if in.Scope != "session" && in.Scope != "all" {
+					return envOut{}, fmt.Errorf("invalid scope: %q (use 'session' or 'all')", in.Scope)
+				}
 			}
 			switch in.Action {
 			case "list":
@@ -296,17 +299,15 @@ func useResult(out envapp.UseOutcome) (envOut, error) {
 }
 
 func listEnvironments(ctx context.Context, p kernel.Principal, branch kernel.BranchID, d EnvDeps, in environmentArgs) (string, error) {
+	ctx = d.Current.ForListing(ctx, p.Owner)
 	var infos []environmentInfo
-	switch {
-	case in.EnvironmentID != "":
+	if in.EnvironmentID != "" {
 		info, err := queryOne(ctx, d.List, d.Sandboxes, p, branch, in.EnvironmentID)
 		if err != nil {
 			return "", err
 		}
 		infos = []environmentInfo{info}
-	case in.Scope != "" && in.Scope != "session" && in.Scope != "all":
-		return "", fmt.Errorf("invalid scope: %q (use 'session' or 'all')", in.Scope)
-	default:
+	} else {
 		if d.Sandboxes != nil {
 			vs, err := d.Sandboxes.List(ctx, p, branch, in.Scope == "all")
 			if err != nil {
@@ -419,6 +420,8 @@ func envErrorText(err error) string {
 	case errors.As(err, &unmounted):
 		return fmt.Sprintf("user machine %q was unmounted from this conversation by the user; switch to another environment with Environment",
 			unmounted.Machine)
+	case errors.Is(err, envapp.ErrSandboxLocked):
+		return "cloud container sandbox is not enabled for this account; ask the user to enable cloud sandbox access or mount one of their own computers"
 	case errors.Is(err, envapp.ErrIsolationUnavailable):
 		return "The server cannot provide an isolated environment. Only the server administrator can resolve this. Do not retry or run the task in another environment."
 	case errors.Is(err, envapp.ErrUnknownEnvironment):

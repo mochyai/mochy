@@ -6,6 +6,7 @@ import "slices"
 type Optional struct {
 	WebSearch          bool
 	CloudSpace         bool
+	Extensions         []string
 	Memory             bool
 	Pairing            bool
 	MachinesEnabled    bool
@@ -27,6 +28,7 @@ type Capabilities struct {
 	WebSearch          bool
 	BlobPublicURL      bool // blob signed URLs reachable from the public internet
 	CloudSpace         bool
+	Extensions         []string
 	Memory             bool // the memory service runs, so its sections and readiness are served
 	Pairing            bool // other computers may pair, regardless of which ones are online
 	MachinesEnabled    bool // local host or paired machines are enabled on this deployment
@@ -62,6 +64,7 @@ func DeriveCapabilities(plan DeploymentPlan, opt Optional) Capabilities {
 		WebSearch:          opt.WebSearch,
 		BlobPublicURL:      plan.Blob == BlobS3 && (plan.Cfg.PresignEndpoint != "" || plan.Cfg.PresignPublicOrigin != ""),
 		CloudSpace:         opt.CloudSpace,
+		Extensions:         slices.Clone(opt.Extensions),
 		Memory:             opt.Memory,
 		Pairing:            opt.Pairing,
 		MachinesEnabled:    opt.MachinesEnabled || opt.Pairing,

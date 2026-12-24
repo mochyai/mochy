@@ -186,6 +186,8 @@ func (h handler) inspectEnvironment(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, app.ErrUnknownEnvironment):
 		writeError(w, http.StatusNotFound, "container_not_found", "container not found")
+	case errors.Is(err, app.ErrSandboxLocked):
+		writeError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.As(err, &denied):
 		writeError(w, http.StatusForbidden, "forbidden", "access denied")
 	case err != nil:
@@ -322,6 +324,8 @@ func (h handler) uploadError(w http.ResponseWriter, r *http.Request, err error) 
 	switch {
 	case errors.Is(err, app.ErrUnknownEnvironment), errors.Is(err, execenv.ErrNotFound):
 		writeError(w, http.StatusNotFound, "invalid_container", "container not found")
+	case errors.Is(err, app.ErrSandboxLocked):
+		writeError(w, http.StatusForbidden, "sandbox_locked", err.Error())
 	case errors.As(err, &denied):
 		writeError(w, http.StatusForbidden, "forbidden", denied.Error())
 	case errors.Is(err, app.ErrSandboxNotRunning):
