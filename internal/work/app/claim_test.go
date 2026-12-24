@@ -473,9 +473,75 @@ func TestContendedFullBatchReReadsBehindPeers(t *testing.T) {
 	})
 }
 
+// TestOscillatingPersistentlyBlockedBatchParks: if Candidates returns
+// oscillating subsets of persistently blocked due items (for example {A, B}
+// then {B, C} then {A, B} when >limit items share a Due timestamp), the loop
+// must stop re-reading once no unseen IDs appear and park in wait instead of
+// busy-spinning.
+func TestOscillatingPersistentlyBlockedBatchParks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		spec := testKindSpec()
+		spec.FenceKey = func(_ domain.ItemID, payload []byte) string { return string(payload) }
+		e := &env{clock: logicalclock.New(testStart.Add(time.Millisecond)), kinds: NewRegistry(), hints: newFakeHints()}
+		if err := e.kinds.Register(KindReg{Name: "k", Spec: spec, Handler: noop, MaxConcurrent: 4}); err != nil {
+			t.Fatal(err)
+		}
+		e.items = newFakeItems(e.kinds.Spec, e.clock)
+		q := e.queue()
+		// A non-work lease (simulated via another item on the same fence key)
+		// keeps all three due items persistently unclaimable with ErrLeaseHeld.
+		holder, _, _ := q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("blocked"), Due: testStart})
+		e.claimAs(t, "peer", holder)
+		a, _, _ := q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("blocked"), Due: testStart})
+		b, _, _ := q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("blocked"), Due: testStart})
+		c, _, _ := q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("blocked"), Due: testStart})
+
+		viewOf := func(id domain.ItemID) domain.ClaimableView {
+			return domain.ClaimableView{ID: id, Kind: "k", Due: testStart, FenceKey: "blocked"}
+		}
+		var calls int
+		items := &hookItems{
+			Items: e.items,
+			onCandidates: func() (Round, error) {
+				calls++
+				if calls%2 == 1 {
+					return Round{Due: []domain.ClaimableView{viewOf(a), viewOf(b)}}, nil
+				}
+				return Round{Due: []domain.ClaimableView{viewOf(b), viewOf(c)}}, nil
+			},
+		}
+		opts := testOpts()
+		opts.ClaimBatch = 2
+		p := NewProcess(newFakeLive("h1"), opts)
+		l := e.loop(p)
+		l.Items = items
+		l.Attempt.Items = items
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); l.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+
+		// synctest.Wait returns only once ClaimLoop parks in u.wait.
+		synctest.Wait()
+		// Round 1 sees {a, b} (unseen), round 2 sees {b, c} (c unseen),
+		// round 3 sees {a, b} (all already seen) and parks.
+		if calls != 3 {
+			t.Fatalf("Candidates called %d times, want 3 before parking", calls)
+		}
+	})
+}
+
 type hookItems struct {
 	Items
-	onAcquire func(domain.ItemID)
+	onCandidates func() (Round, error)
+	onAcquire    func(domain.ItemID)
+}
+
+func (h *hookItems) Candidates(ctx context.Context, kinds []domain.KindName, now time.Time, limit int) (Round, error) {
+	if h.onCandidates != nil {
+		return h.onCandidates()
+	}
+	return h.Items.Candidates(ctx, kinds, now, limit)
 }
 
 func (h *hookItems) Acquire(ctx context.Context, id domain.ItemID, now time.Time, spec domain.KindSpec) (AttemptInput, error) {
