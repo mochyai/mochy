@@ -29,7 +29,7 @@ var (
 
 // dockerSDK is the Docker client the sandbox provider runs on; only
 // cmd/server links it.
-const dockerSDK = "github.com/docker/docker"
+const dockerSDK = "github.com/moby/moby"
 
 // redisBus is the Redis hint bus provider and goRedis its client. Only
 // cmd/server links them; it uses them only when configured.

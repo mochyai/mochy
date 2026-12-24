@@ -8,8 +8,8 @@ import (
 	"io"
 	"sync"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fsearch"
@@ -80,7 +80,7 @@ func isExecNotFound(err error) bool {
 func (p *Provider) execInDir(ctx context.Context, cid, workDir string, argv []string, in []byte, maxOut int) (helperResult, error) {
 	ctx, cancel := p.withTaskTimeout(ctx)
 	defer cancel()
-	ex, err := p.cli.ContainerExecCreate(ctx, cid, container.ExecOptions{
+	ex, err := p.cli.ExecCreate(ctx, cid, client.ExecCreateOptions{
 		Cmd:          argv,
 		WorkingDir:   workDir,
 		AttachStdin:  in != nil,
@@ -90,7 +90,7 @@ func (p *Provider) execInDir(ctx context.Context, cid, workDir string, argv []st
 	if err != nil {
 		return helperResult{}, classify(err)
 	}
-	att, err := p.cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+	att, err := p.cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return helperResult{}, classify(err)
 	}

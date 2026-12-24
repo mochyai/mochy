@@ -7,9 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/filters"
+	"github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/client"
 )
 
 // waitInspectGrace is how long exec inspections may keep failing before a
@@ -39,8 +38,8 @@ var errContainerGone = errors.New("container is gone")
 // yet also reads as not running, with no PID and a null exit code (decoded
 // as 0). One that ran has its PID; one that failed to start has a non-zero
 // exit code.
-func execEnded(inspect container.ExecInspect) bool {
-	return !inspect.Running && (inspect.Pid != 0 || inspect.ExitCode != 0)
+func execEnded(inspect client.ExecInspectResult) bool {
+	return !inspect.Running && (inspect.PID != 0 || inspect.ExitCode != 0)
 }
 
 // waitExec learns an exec's exit from dockerd's exec_die event. It
@@ -56,7 +55,7 @@ func waitExec(ctx context.Context, cli execWatcher, execID string, eof <-chan st
 	for {
 		w.subscribe(ctx)
 		inspectCtx, cancel := context.WithTimeout(ctx, waitInspectTimeout)
-		inspect, err := cli.ContainerExecInspect(inspectCtx, execID)
+		inspect, err := cli.ExecInspect(inspectCtx, execID, client.ExecInspectOptions{})
 		cancel()
 		switch {
 		case err == nil:
@@ -102,14 +101,14 @@ func (w *execDieWatch) subscribe(ctx context.Context) {
 	// Events returns once dockerd answers: a hung connection is cancelled
 	// as an inspection's is, and the stream's error retries.
 	hung := time.AfterFunc(waitInspectTimeout, w.cancel)
-	w.events, w.errs = w.cli.Events(ctx, events.ListOptions{
+	res := w.cli.Events(ctx, client.EventsListOptions{
 		Since: execDieReplaySince,
-		Filters: filters.NewArgs(
-			filters.Arg("type", string(events.ContainerEventType)),
-			filters.Arg("event", string(events.ActionExecDie)),
-			filters.Arg("label", "execID="+w.execID),
-		),
+		Filters: make(client.Filters).
+			Add("type", string(events.ContainerEventType)).
+			Add("event", string(events.ActionExecDie)).
+			Add("label", "execID="+w.execID),
 	})
+	w.events, w.errs = res.Messages, res.Err
 	hung.Stop()
 }
 

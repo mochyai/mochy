@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -23,14 +22,14 @@ func (p *Provider) Describe(ctx context.Context, ref execenv.Ref) (execenv.Descr
 		return execenv.Description{}, err
 	}
 	created, _ := time.Parse(time.RFC3339Nano, c.Created) // a zero time when the daemon sends none
-	status := c.State.Status
+	status := string(c.State.Status)
 	if c.State.StartedAt != "" && c.State.Running {
 		status = "Up since " + c.State.StartedAt
 	}
 	d := execenv.Description{
 		Ref: execenv.Ref{Provider: p.id, Handle: c.ID}, Owner: kernel.OwnerID(c.Config.Labels[p.ownerLabel()]),
 		Label: execenv.Label(c.Config.Labels[p.worldLabel()]), Key: execenv.WorldKey(c.Config.Labels[p.keyLabel()]),
-		Image: c.Config.Image, State: c.State.Status,
+		Image: c.Config.Image, State: string(c.State.Status),
 		Status: status, WorkDir: p.workDirOf(c.ID, c.Config.WorkingDir), Created: created,
 	}
 	if c.HostConfig != nil {
@@ -53,23 +52,25 @@ func (p *Provider) Owned(ctx context.Context, owner kernel.OwnerID) ([]execenv.D
 	if err := p.cli.ready(ctx); err != nil {
 		return nil, classify(err)
 	}
-	cs, err := p.cli.ContainerList(ctx, container.ListOptions{All: true,
-		Filters: filters.NewArgs(filters.Arg("label", p.ownerLabel()+"="+string(owner)))})
+	list, err := p.cli.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", p.ownerLabel()+"="+string(owner)),
+	})
 	if err != nil {
 		return nil, classify(err)
 	}
-	out := make([]execenv.Description, 0, len(cs))
-	for _, c := range cs {
+	out := make([]execenv.Description, 0, len(list.Items))
+	for _, c := range list.Items {
 		workDir := ""
 		if s := p.cachedWorkDir(c.ID); s != "" {
 			workDir = s
-		} else if ins, err := p.cli.ContainerInspect(ctx, c.ID); err == nil && ins.Config != nil {
-			workDir = ins.Config.WorkingDir
+		} else if ins, err := p.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{}); err == nil && ins.Container.Config != nil {
+			workDir = ins.Container.Config.WorkingDir
 		}
 		out = append(out, execenv.Description{
 			Ref: execenv.Ref{Provider: p.id, Handle: c.ID}, Owner: owner, Label: execenv.Label(c.Labels[p.worldLabel()]),
 			Key:   execenv.WorldKey(c.Labels[p.keyLabel()]),
-			Image: c.Image, State: c.State, Status: c.Status, WorkDir: workDir, Network: c.HostConfig.NetworkMode,
+			Image: c.Image, State: string(c.State), Status: c.Status, WorkDir: workDir, Network: c.HostConfig.NetworkMode,
 			Created: time.Unix(c.Created, 0),
 		})
 	}

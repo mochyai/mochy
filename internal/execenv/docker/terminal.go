@@ -8,8 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -77,15 +76,14 @@ func (p *Provider) attachTerminal(ctx context.Context, cid string, t execenv.Ter
 		argv = []string{shell, "-l"}
 	}
 	marker := recBase + "/term-" + kernel.RandomHex(16) + ".pid"
-	size := [2]uint{uint(t.Rows), uint(t.Cols)}
-	ex, err := p.cli.ContainerExecCreate(ctx, cid, container.ExecOptions{
+	ex, err := p.cli.ExecCreate(ctx, cid, client.ExecCreateOptions{
 		Cmd:          append([]string{"/bin/sh", "-c", `PATH=` + systemPath + ` mkdir -p "${1%/*}" 2>/dev/null; ` + terminalMarker, "mochy-terminal", marker}, argv...),
 		WorkingDir:   workDir,
 		AttachStdin:  true,
 		AttachStdout: true,
 		AttachStderr: true,
-		Tty:          true,
-		ConsoleSize:  &size,
+		TTY:          true,
+		ConsoleSize:  client.ConsoleSize{Height: uint(t.Rows), Width: uint(t.Cols)},
 		Env:          mergeEnv([]string{"TERM=xterm-256color", "COLORTERM=truecolor"}, t.Env),
 	})
 	if err != nil {
@@ -96,26 +94,26 @@ func (p *Provider) attachTerminal(ctx context.Context, cid string, t execenv.Ter
 		defer cancel()
 		return p.terminateTerminal(ctx, cid, marker)
 	}
-	att, err := attachTerminalExec(ctx, ex.ID, p.cli.ContainerExecAttach, cleanup)
+	att, err := attachTerminalExec(ctx, ex.ID, p.cli.ExecAttach, cleanup)
 	if err != nil {
 		return nil, fmt.Errorf("docker: terminal attach: %w", classify(err))
 	}
 	return &terminal{p: p, cid: cid, execID: ex.ID, marker: marker, att: att}, nil
 }
 
-type terminalExecAttachFunc func(context.Context, string, container.ExecAttachOptions) (types.HijackedResponse, error)
+type terminalExecAttachFunc func(context.Context, string, client.ExecAttachOptions) (client.ExecAttachResult, error)
 
 // attachTerminalExec attaches (and so starts) the exec; a failed attach
 // stops what it may have started, as the old runner's did.
-func attachTerminalExec(ctx context.Context, execID string, attach terminalExecAttachFunc, cleanup func() error) (types.HijackedResponse, error) {
-	resp, err := attach(ctx, execID, container.ExecAttachOptions{Tty: true})
+func attachTerminalExec(ctx context.Context, execID string, attach terminalExecAttachFunc, cleanup func() error) (client.HijackedResponse, error) {
+	resp, err := attach(ctx, execID, client.ExecAttachOptions{TTY: true})
 	if err == nil {
-		return resp, nil
+		return resp.HijackedResponse, nil
 	}
 	if cerr := cleanup(); cerr != nil {
-		return types.HijackedResponse{}, errors.Join(err, cerr)
+		return client.HijackedResponse{}, errors.Join(err, cerr)
 	}
-	return types.HijackedResponse{}, err
+	return client.HijackedResponse{}, err
 }
 
 func (p *Provider) terminateTerminal(ctx context.Context, cid, marker string) error {
@@ -131,7 +129,7 @@ type terminal struct {
 	cid    string
 	execID string
 	marker string
-	att    types.HijackedResponse
+	att    client.HijackedResponse
 
 	mu       sync.Mutex
 	closed   bool
@@ -160,7 +158,8 @@ func (t *terminal) Read(b []byte) (int, error) {
 func (t *terminal) Write(b []byte) (int, error) { return t.att.Conn.Write(b) }
 
 func (t *terminal) Resize(ctx context.Context, rows, cols uint16) error {
-	return classify(t.p.cli.ContainerExecResize(ctx, t.execID, container.ResizeOptions{Height: uint(rows), Width: uint(cols)}))
+	_, err := t.p.cli.ExecResize(ctx, t.execID, client.ExecResizeOptions{Height: uint(rows), Width: uint(cols)})
+	return classify(err)
 }
 
 // Wait is the shell's exit code once the session ended.
@@ -183,7 +182,7 @@ func (t *terminal) Close() error {
 }
 
 func (t *terminal) cleanup(ctx context.Context) error {
-	inspect, err := t.p.cli.ContainerExecInspect(ctx, t.execID)
+	inspect, err := t.p.cli.ExecInspect(ctx, t.execID, client.ExecInspectOptions{})
 	if err == nil && execEnded(inspect) {
 		_, err := t.p.helper(ctx, t.cid, []string{"rm", "-f", t.marker}, nil)
 		if gone(err) {

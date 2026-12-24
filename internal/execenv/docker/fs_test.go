@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
@@ -135,41 +135,45 @@ type streamFSAPI struct {
 
 func (s *streamFSAPI) ready(context.Context) error { return nil }
 
-func (s *streamFSAPI) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
+func (s *streamFSAPI) ContainerInspect(_ context.Context, id string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
 	if !s.alive || id != s.cid {
-		return container.InspectResponse{}, notFoundErr{}
+		return client.ContainerInspectResult{}, notFoundErr{}
 	}
-	return container.InspectResponse{
-		ContainerJSONBase: &container.ContainerJSONBase{ID: s.cid},
-		Config:            &container.Config{Labels: map[string]string{s.ownerLabel: "u1"}},
+	return client.ContainerInspectResult{
+		Container: container.InspectResponse{
+			ID:     s.cid,
+			Config: &container.Config{Labels: map[string]string{s.ownerLabel: "u1"}},
+		},
 	}, nil
 }
 
-func (s *streamFSAPI) ContainerStatPath(_ context.Context, _, p string) (container.PathStat, error) {
+func (s *streamFSAPI) ContainerStatPath(_ context.Context, _ string, o client.ContainerStatPathOptions) (client.ContainerStatPathResult, error) {
 	if !s.alive {
-		return container.PathStat{}, notFoundErr{}
+		return client.ContainerStatPathResult{}, notFoundErr{}
 	}
+	p := o.Path
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if target, ok := s.links[p]; ok {
-		return container.PathStat{Name: path.Base(p), Mode: fs.ModeSymlink, LinkTarget: target}, nil
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: path.Base(p), Mode: fs.ModeSymlink, LinkTarget: target}}, nil
 	}
 	if s.dirs[p] {
-		return container.PathStat{Name: path.Base(p), Mode: fs.ModeDir | 0o755}, nil
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: path.Base(p), Mode: fs.ModeDir | 0o755}}, nil
 	}
 	if sf, ok := s.streamers[p]; ok {
-		return container.PathStat{Name: path.Base(p), Mode: 0o644, Size: sf.size, Mtime: sf.mtime}, nil
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: path.Base(p), Mode: 0o644, Size: sf.size, Mtime: sf.mtime}}, nil
 	}
 	if data, ok := s.files[p]; ok {
-		return container.PathStat{Name: path.Base(p), Mode: 0o644, Size: int64(len(data)), Mtime: s.mtimes[p]}, nil
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: path.Base(p), Mode: 0o644, Size: int64(len(data)), Mtime: s.mtimes[p]}}, nil
 	}
 	if _, ok := s.rawTar[p]; ok {
-		return container.PathStat{Name: path.Base(p), Mode: fs.ModeNamedPipe | 0o644}, nil
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: path.Base(p), Mode: fs.ModeNamedPipe | 0o644}}, nil
 	}
-	return container.PathStat{}, notFoundErr{}
+	return client.ContainerStatPathResult{}, notFoundErr{}
 }
 
-func (s *streamFSAPI) CopyFromContainer(ctx context.Context, _, p string) (io.ReadCloser, container.PathStat, error) {
+func (s *streamFSAPI) CopyFromContainer(ctx context.Context, _ string, o client.CopyFromContainerOptions) (client.CopyFromContainerResult, error) {
+	p := o.SourcePath
 	s.copyCount.Add(1)
 	if s.onCopyFrom != nil {
 		s.onCopyFrom(p)
@@ -187,24 +191,24 @@ func (s *streamFSAPI) CopyFromContainer(ctx context.Context, _, p string) (io.Re
 	}
 	s.mu.Unlock()
 	if !alive {
-		return nil, container.PathStat{}, notFoundErr{}
+		return client.CopyFromContainerResult{}, notFoundErr{}
 	}
 	if hasStreamer {
 		pst := container.PathStat{Name: path.Base(p), Mode: 0o644, Size: sf.size, Mtime: sf.mtime}
 		if hasOverride {
 			pst = overrideStat
 		}
-		return s.track(sf.open(ctx)), pst, nil
+		return client.CopyFromContainerResult{Content: s.track(sf.open(ctx)), Stat: pst}, nil
 	}
 	if hasRaw {
 		pst := container.PathStat{Name: path.Base(p), Mode: fs.ModeNamedPipe | 0o644}
 		if hasOverride {
 			pst = overrideStat
 		}
-		return s.track(io.NopCloser(bytes.NewReader(raw))), pst, nil
+		return client.CopyFromContainerResult{Content: s.track(io.NopCloser(bytes.NewReader(raw))), Stat: pst}, nil
 	}
 	if !hasFile {
-		return nil, container.PathStat{}, notFoundErr{}
+		return client.CopyFromContainerResult{}, notFoundErr{}
 	}
 	pst := container.PathStat{Name: path.Base(p), Mode: 0o644, Size: int64(len(data)), Mtime: mtime}
 	if hasOverride {
@@ -235,15 +239,15 @@ func (s *streamFSAPI) CopyFromContainer(ctx context.Context, _, p string) (io.Re
 		}
 		_ = pw.Close()
 	}()
-	return s.track(pr), pst, nil
+	return client.CopyFromContainerResult{Content: s.track(pr), Stat: pst}, nil
 }
 
-func (s *streamFSAPI) ContainerExecCreate(_ context.Context, _ string, opts container.ExecOptions) (container.ExecCreateResponse, error) {
+func (s *streamFSAPI) ExecCreate(_ context.Context, _ string, opts client.ExecCreateOptions) (client.ExecCreateResult, error) {
 	if !s.alive {
-		return container.ExecCreateResponse{}, notFoundErr{}
+		return client.ExecCreateResult{}, notFoundErr{}
 	}
 	if len(opts.Cmd) < 5 || opts.Cmd[2] != writeScript {
-		return container.ExecCreateResponse{}, fmt.Errorf("unexpected exec cmd %v", opts.Cmd)
+		return client.ExecCreateResult{}, fmt.Errorf("unexpected exec cmd %v", opts.Cmd)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -253,10 +257,10 @@ func (s *streamFSAPI) ContainerExecCreate(_ context.Context, _ string, opts cont
 		s.execPaths = map[string]string{}
 	}
 	s.execPaths[id] = opts.Cmd[4]
-	return container.ExecCreateResponse{ID: id}, nil
+	return client.ExecCreateResult{ID: id}, nil
 }
 
-func (s *streamFSAPI) ContainerExecAttach(_ context.Context, execID string, _ container.ExecAttachOptions) (types.HijackedResponse, error) {
+func (s *streamFSAPI) ExecAttach(_ context.Context, execID string, _ client.ExecAttachOptions) (client.ExecAttachResult, error) {
 	s.mu.Lock()
 	dst := s.execPaths[execID]
 	s.mu.Unlock()
@@ -284,14 +288,16 @@ func (s *streamFSAPI) ContainerExecAttach(_ context.Context, execID string, _ co
 			close(done)
 		},
 	}
-	return types.HijackedResponse{
-		Conn:   conn,
-		Reader: bufio.NewReader(&waitEOFReader{done: done}),
+	return client.ExecAttachResult{
+		HijackedResponse: client.HijackedResponse{
+			Conn:   conn,
+			Reader: bufio.NewReader(&waitEOFReader{done: done}),
+		},
 	}, nil
 }
 
-func (s *streamFSAPI) ContainerExecInspect(_ context.Context, _ string) (container.ExecInspect, error) {
-	return container.ExecInspect{Running: false, Pid: 1, ExitCode: 0}, nil
+func (s *streamFSAPI) ExecInspect(_ context.Context, _ string, _ client.ExecInspectOptions) (client.ExecInspectResult, error) {
+	return client.ExecInspectResult{Running: false, PID: 1, ExitCode: 0}, nil
 }
 
 type stubWriteConn struct {

@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
@@ -108,7 +108,7 @@ func (p *Provider) ensureHelper(ctx context.Context, cid string) (bool, error) {
 	}
 	s.mu.Unlock()
 
-	if _, err := p.cli.ContainerStatPath(ctx, cid, helperBinPath); err == nil {
+	if _, err := p.cli.ContainerStatPath(ctx, cid, client.ContainerStatPathOptions{Path: helperBinPath}); err == nil {
 		s.mu.Lock()
 		s.helperChecked, s.hasHelper = true, true
 		s.mu.Unlock()
@@ -136,13 +136,13 @@ func (p *Provider) ensureHelper(ctx context.Context, cid string) (bool, error) {
 }
 
 func (p *Provider) containerArch(ctx context.Context, cid string) string {
-	if c, err := p.cli.ContainerInspect(ctx, cid); err == nil && c.Image != "" {
-		if img, ierr := p.cli.ImageInspect(ctx, c.Image); ierr == nil && img.Architecture != "" {
+	if ins, err := p.cli.ContainerInspect(ctx, cid, client.ContainerInspectOptions{}); err == nil && ins.Container.Image != "" {
+		if img, ierr := p.cli.ImageInspect(ctx, ins.Container.Image); ierr == nil && img.Architecture != "" {
 			return img.Architecture
 		}
 	}
-	if info, err := p.cli.Info(ctx); err == nil && info.Architecture != "" {
-		return info.Architecture
+	if res, err := p.cli.Info(ctx, client.InfoOptions{}); err == nil && res.Info.Architecture != "" {
+		return res.Info.Architecture
 	}
 	return runtime.GOARCH
 }
@@ -152,9 +152,12 @@ func (p *Provider) copyFiles(ctx context.Context, cid, dstDir string, files []ta
 	if err != nil {
 		return err
 	}
-	return p.cli.CopyToContainer(ctx, cid, dstDir, bytes.NewReader(raw), container.CopyToContainerOptions{
+	_, err = p.cli.CopyToContainer(ctx, cid, client.CopyToContainerOptions{
+		DestinationPath:           dstDir,
+		Content:                   bytes.NewReader(raw),
 		AllowOverwriteDirWithFile: true,
 	})
+	return err
 }
 
 // runStartupHook launches $HOME/.mochy/on-start.sh (if present and executable)

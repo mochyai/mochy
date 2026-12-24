@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,15 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/mount"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/system"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/api/types/system"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
@@ -45,7 +44,7 @@ type fakeDockerAPI struct {
 	createdHost     *container.HostConfig
 	createdNet      *network.NetworkingConfig
 	createdName     string
-	removedOpts     []container.RemoveOptions
+	removedOpts     []client.ContainerRemoveOptions
 	removedVolumes  []string
 	volumeRemoveErr error
 	stoppedIDs      []string
@@ -53,7 +52,7 @@ type fakeDockerAPI struct {
 	copiedPaths     []string
 	copiedFiles     map[string][]byte
 	copiedModes     map[string]int64
-	execHandler     func(cid string, opts container.ExecOptions, stdin []byte) (stdout, stderr []byte, code int)
+	execHandler     func(cid string, opts client.ExecCreateOptions, stdin []byte) (stdout, stderr []byte, code int)
 	nextExec        int
 	execs           map[string]fakeExec
 }
@@ -73,7 +72,7 @@ type fakeContainer struct {
 
 type fakeExec struct {
 	cid  string
-	opts container.ExecOptions
+	opts client.ExecCreateOptions
 	code int
 }
 
@@ -104,55 +103,58 @@ func newFakeDockerAPI() *fakeDockerAPI {
 
 func (f *fakeDockerAPI) ready(context.Context) error { return nil }
 
-func (f *fakeDockerAPI) Info(context.Context) (system.Info, error) {
+func (f *fakeDockerAPI) Info(context.Context, client.InfoOptions) (client.SystemInfoResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.infoCalls++
 	if f.infoErr != nil {
-		return system.Info{}, f.infoErr
+		return client.SystemInfoResult{}, f.infoErr
 	}
-	return f.info, nil
+	return client.SystemInfoResult{Info: f.info}, nil
 }
 
-func (f *fakeDockerAPI) ImageInspect(_ context.Context, img string, _ ...client.ImageInspectOption) (image.InspectResponse, error) {
+func (f *fakeDockerAPI) ImageInspect(_ context.Context, img string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if ins, ok := f.images[img]; ok {
-		return ins, nil
+		return client.ImageInspectResult{InspectResponse: ins}, nil
 	}
-	return image.InspectResponse{}, notFoundErr{}
+	return client.ImageInspectResult{}, notFoundErr{}
 }
 
-func (f *fakeDockerAPI) NetworkInspect(_ context.Context, id string, _ network.InspectOptions) (network.Inspect, error) {
+func (f *fakeDockerAPI) NetworkInspect(_ context.Context, id string, _ client.NetworkInspectOptions) (client.NetworkInspectResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if n, ok := f.networks[id]; ok {
-		return n, nil
+		return client.NetworkInspectResult{Network: n}, nil
 	}
-	return network.Inspect{}, notFoundErr{}
+	return client.NetworkInspectResult{}, notFoundErr{}
 }
 
-func (f *fakeDockerAPI) NetworkCreate(_ context.Context, name string, opts network.CreateOptions) (network.CreateResponse, error) {
+func (f *fakeDockerAPI) NetworkCreate(_ context.Context, name string, opts client.NetworkCreateOptions) (client.NetworkCreateResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	netID := "net-" + name
 	ins := network.Inspect{
-		ID:         netID,
-		Name:       name,
-		Driver:     opts.Driver,
-		EnableIPv6: opts.EnableIPv6 != nil && *opts.EnableIPv6,
-		Options:    opts.Options,
-		IPAM: network.IPAM{
-			Config: []network.IPAMConfig{{Subnet: "10.200.0.0/16", Gateway: "10.200.0.1"}},
+		Network: network.Network{
+			ID:         netID,
+			Name:       name,
+			Driver:     opts.Driver,
+			EnableIPv6: opts.EnableIPv6 != nil && *opts.EnableIPv6,
+			Options:    opts.Options,
+			IPAM: network.IPAM{
+				Config: []network.IPAMConfig{{Subnet: netip.MustParsePrefix("10.200.0.0/16"), Gateway: netip.MustParseAddr("10.200.0.1")}},
+			},
 		},
 	}
 	f.networks[name] = ins
-	return network.CreateResponse{ID: netID}, nil
+	return client.NetworkCreateResult{ID: netID}, nil
 }
 
-func (f *fakeDockerAPI) ContainerCreate(_ context.Context, cfg *container.Config, host *container.HostConfig, netCfg *network.NetworkingConfig, _ *ocispec.Platform, name string) (container.CreateResponse, error) {
+func (f *fakeDockerAPI) ContainerCreate(_ context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	cfg, host, netCfg, name := opts.Config, opts.HostConfig, opts.NetworkingConfig, opts.Name
 	f.createdCfg, f.createdHost, f.createdNet, f.createdName = cfg, host, netCfg, name
 	id := "cid-" + name + "-1234567890"
 	labels := map[string]string{}
@@ -182,78 +184,78 @@ func (f *fakeDockerAPI) ContainerCreate(_ context.Context, cfg *container.Config
 		mounts:      mounts,
 	}
 	f.containers[id] = f.containers[name]
-	return container.CreateResponse{ID: id}, nil
+	return client.ContainerCreateResult{ID: id}, nil
 }
 
-func (f *fakeDockerAPI) ContainerStart(_ context.Context, id string, _ container.StartOptions) error {
+func (f *fakeDockerAPI) ContainerStart(_ context.Context, id string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.containers[id]
 	if !ok {
-		return notFoundErr{}
+		return client.ContainerStartResult{}, notFoundErr{}
 	}
 	c.status = "running"
 	c.running = true
-	return nil
+	return client.ContainerStartResult{}, nil
 }
 
-func (f *fakeDockerAPI) ContainerStop(_ context.Context, id string, _ container.StopOptions) error {
+func (f *fakeDockerAPI) ContainerStop(_ context.Context, id string, _ client.ContainerStopOptions) (client.ContainerStopResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.containers[id]
 	if !ok {
-		return notFoundErr{}
+		return client.ContainerStopResult{}, notFoundErr{}
 	}
 	c.status = "exited"
 	c.running = false
 	f.stoppedIDs = append(f.stoppedIDs, id)
-	return nil
+	return client.ContainerStopResult{}, nil
 }
 
-func (f *fakeDockerAPI) ContainerUnpause(_ context.Context, id string) error {
+func (f *fakeDockerAPI) ContainerUnpause(_ context.Context, id string, _ client.ContainerUnpauseOptions) (client.ContainerUnpauseResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.containers[id]
 	if !ok {
-		return notFoundErr{}
+		return client.ContainerUnpauseResult{}, notFoundErr{}
 	}
 	c.status = "running"
 	c.running = true
 	f.unpausedIDs = append(f.unpausedIDs, id)
-	return nil
+	return client.ContainerUnpauseResult{}, nil
 }
 
-func (f *fakeDockerAPI) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
+func (f *fakeDockerAPI) ContainerInspect(_ context.Context, id string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.containers[id]
 	if !ok {
-		return container.InspectResponse{}, notFoundErr{}
+		return client.ContainerInspectResult{}, notFoundErr{}
 	}
 	labels := map[string]string{"devops.user_id": c.owner}
 	for k, v := range c.labels {
 		labels[k] = v
 	}
-	return container.InspectResponse{
-		ContainerJSONBase: &container.ContainerJSONBase{
+	return client.ContainerInspectResult{
+		Container: container.InspectResponse{
 			ID:         c.id,
 			Image:      c.image,
-			State:      &container.State{Status: c.status, Running: c.running},
+			State:      &container.State{Status: container.ContainerState(c.status), Running: c.running},
 			HostConfig: &container.HostConfig{Runtime: c.runtime, NetworkMode: container.NetworkMode(c.networkMode)},
-		},
-		Mounts: c.mounts,
-		Config: &container.Config{
-			Image:  c.image,
-			Labels: labels,
+			Mounts:     c.mounts,
+			Config: &container.Config{
+				Image:  c.image,
+				Labels: labels,
+			},
 		},
 	}, nil
 }
 
-func (f *fakeDockerAPI) ContainerList(_ context.Context, opts container.ListOptions) ([]container.Summary, error) {
+func (f *fakeDockerAPI) ContainerList(_ context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	seen := map[string]struct{}{}
-	wantLabels := opts.Filters.Get("label")
+	wantLabels := opts.Filters["label"]
 	var out []container.Summary
 	for _, c := range f.containers {
 		if _, dup := seen[c.id]; dup {
@@ -261,7 +263,10 @@ func (f *fakeDockerAPI) ContainerList(_ context.Context, opts container.ListOpti
 		}
 		seen[c.id] = struct{}{}
 		matched := true
-		for _, expr := range wantLabels {
+		for expr, on := range wantLabels {
+			if !on {
+				continue
+			}
 			if k, v, hasEq := strings.Cut(expr, "="); hasEq {
 				if c.labels[k] != v {
 					matched = false
@@ -279,14 +284,14 @@ func (f *fakeDockerAPI) ContainerList(_ context.Context, opts container.ListOpti
 			ID:     c.id,
 			Names:  []string{"/" + c.name},
 			Image:  c.image,
-			State:  c.status,
+			State:  container.ContainerState(c.status),
 			Labels: c.labels,
 		})
 	}
-	return out, nil
+	return client.ContainerListResult{Items: out}, nil
 }
 
-func (f *fakeDockerAPI) ContainerRemove(_ context.Context, id string, opts container.RemoveOptions) error {
+func (f *fakeDockerAPI) ContainerRemove(_ context.Context, id string, opts client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removedOpts = append(f.removedOpts, opts)
@@ -294,58 +299,58 @@ func (f *fakeDockerAPI) ContainerRemove(_ context.Context, id string, opts conta
 		delete(f.containers, c.id)
 		delete(f.containers, c.name)
 	}
-	return nil
+	return client.ContainerRemoveResult{}, nil
 }
 
-func (f *fakeDockerAPI) VolumeRemove(_ context.Context, volumeID string, _ bool) error {
+func (f *fakeDockerAPI) VolumeRemove(_ context.Context, volumeID string, _ client.VolumeRemoveOptions) (client.VolumeRemoveResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.volumeRemoveErr != nil {
-		return f.volumeRemoveErr
+		return client.VolumeRemoveResult{}, f.volumeRemoveErr
 	}
 	f.removedVolumes = append(f.removedVolumes, volumeID)
-	return nil
+	return client.VolumeRemoveResult{}, nil
 }
 
-func (f *fakeDockerAPI) CopyToContainer(_ context.Context, _, dstPath string, content io.Reader, _ container.CopyToContainerOptions) error {
+func (f *fakeDockerAPI) CopyToContainer(_ context.Context, _ string, opts client.CopyToContainerOptions) (client.CopyToContainerResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	tr := tar.NewReader(content)
+	tr := tar.NewReader(opts.Content)
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return client.CopyToContainerResult{}, nil
 		}
 		if err != nil {
-			return err
+			return client.CopyToContainerResult{}, err
 		}
 		b, err := io.ReadAll(tr)
 		if err != nil {
-			return err
+			return client.CopyToContainerResult{}, err
 		}
-		full := strings.TrimRight(dstPath, "/") + "/" + strings.TrimLeft(hdr.Name, "/")
+		full := strings.TrimRight(opts.DestinationPath, "/") + "/" + strings.TrimLeft(hdr.Name, "/")
 		f.copiedPaths = append(f.copiedPaths, full)
 		f.copiedFiles[full] = b
 		f.copiedModes[full] = hdr.Mode
 	}
 }
 
-func (f *fakeDockerAPI) ContainerStatPath(_ context.Context, _, p string) (container.PathStat, error) {
+func (f *fakeDockerAPI) ContainerStatPath(_ context.Context, _ string, opts client.ContainerStatPathOptions) (client.ContainerStatPathResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if b, ok := f.copiedFiles[p]; ok {
-		return container.PathStat{Name: p, Size: int64(len(b)), Mode: 0o755}, nil
+	if b, ok := f.copiedFiles[opts.Path]; ok {
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: opts.Path, Size: int64(len(b)), Mode: 0o755}}, nil
 	}
-	return container.PathStat{}, notFoundErr{}
+	return client.ContainerStatPathResult{}, notFoundErr{}
 }
 
-func (f *fakeDockerAPI) ContainerExecCreate(_ context.Context, cid string, opts container.ExecOptions) (container.ExecCreateResponse, error) {
+func (f *fakeDockerAPI) ExecCreate(_ context.Context, cid string, opts client.ExecCreateOptions) (client.ExecCreateResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextExec++
 	id := "ex-" + string(rune('a'+f.nextExec))
 	f.execs[id] = fakeExec{cid: cid, opts: opts}
-	return container.ExecCreateResponse{ID: id}, nil
+	return client.ExecCreateResult{ID: id}, nil
 }
 
 type halfClosePipeConn struct {
@@ -363,7 +368,7 @@ func (c *halfClosePipeConn) SetDeadline(time.Time) error      { return nil }
 func (c *halfClosePipeConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *halfClosePipeConn) SetWriteDeadline(time.Time) error { return nil }
 
-func (f *fakeDockerAPI) ContainerExecAttach(_ context.Context, execID string, _ container.ExecAttachOptions) (types.HijackedResponse, error) {
+func (f *fakeDockerAPI) ExecAttach(_ context.Context, execID string, _ client.ExecAttachOptions) (client.ExecAttachResult, error) {
 	f.mu.Lock()
 	ex := f.execs[execID]
 	handler := f.execHandler
@@ -389,20 +394,20 @@ func (f *fakeDockerAPI) ContainerExecAttach(_ context.Context, execID string, _ 
 		f.execs[execID] = ex
 		f.mu.Unlock()
 		if len(outB) > 0 {
-			_, _ = stdcopy.NewStdWriter(s2cW, stdcopy.Stdout).Write(outB) // test mux
+			_, _ = (stdWriter{w: s2cW, stream: stdcopy.Stdout}).Write(outB) // test mux
 		}
 		if len(errB) > 0 {
-			_, _ = stdcopy.NewStdWriter(s2cW, stdcopy.Stderr).Write(errB) // test mux
+			_, _ = (stdWriter{w: s2cW, stream: stdcopy.Stderr}).Write(errB) // test mux
 		}
 	}()
-	return types.HijackedResponse{Conn: clientConn, Reader: bufio.NewReader(clientConn)}, nil
+	return client.ExecAttachResult{HijackedResponse: client.HijackedResponse{Conn: clientConn, Reader: bufio.NewReader(clientConn)}}, nil
 }
 
-func (f *fakeDockerAPI) ContainerExecInspect(_ context.Context, execID string) (container.ExecInspect, error) {
+func (f *fakeDockerAPI) ExecInspect(_ context.Context, execID string, _ client.ExecInspectOptions) (client.ExecInspectResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ex := f.execs[execID]
-	return container.ExecInspect{ExecID: execID, Running: false, ExitCode: ex.code, Pid: 100}, nil
+	return client.ExecInspectResult{ID: execID, Running: false, ExitCode: ex.code, PID: 100}, nil
 }
 
 func stageFakeHelperDir(t *testing.T) string {
@@ -467,10 +472,10 @@ func TestWorldCreate_HardeningVolumeStagingAndPausedUnpause(t *testing.T) {
 	if len(api.createdHost.Mounts) != 1 || api.createdHost.Mounts[0].Source != "mochy-home-w1" || api.createdHost.Mounts[0].Target != "/home/dev" {
 		t.Fatalf("Mounts = %+v", api.createdHost.Mounts)
 	}
-	if api.createdNet == nil || api.createdNet.EndpointsConfig[DefaultBridgeName].MacAddress != spec.MacAddress {
+	if api.createdNet == nil || api.createdNet.EndpointsConfig[DefaultBridgeName].MacAddress.String() != spec.MacAddress {
 		t.Fatalf("NetworkingConfig = %+v", api.createdNet)
 	}
-	if !slices.Equal(api.createdHost.DNS, []string{"1.1.1.1", "8.8.8.8"}) {
+	if !slices.Equal(api.createdHost.DNS, []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}) {
 		t.Fatalf("DNS = %v", api.createdHost.DNS)
 	}
 	for _, wantPath := range []string{"/etc/machine-id", "/tmp/.mochy-execenv/mochy-helper", "/tmp/.mochy-execenv/.ready"} {
@@ -529,7 +534,7 @@ func TestWorldSearch_RgFastPathThenHelperFallbackThenError(t *testing.T) {
 	w := &world{p: p, id: cid, ref: execenv.Ref{Provider: "docker", Handle: cid}}
 
 	var rgCalls, helperCalls int
-	api.execHandler = func(_ string, opts container.ExecOptions, _ []byte) ([]byte, []byte, int) {
+	api.execHandler = func(_ string, opts client.ExecCreateOptions, _ []byte) ([]byte, []byte, int) {
 		if len(opts.Cmd) >= 2 && opts.Cmd[0] == "sh" && strings.Contains(opts.Cmd[2], "$HOME") {
 			return []byte("/work\n/bin/sh\nsh\n"), nil, 0
 		}
@@ -585,7 +590,7 @@ func TestVerifyIsolation_DropVsRSTRuntimeAllowlistAndTTL(t *testing.T) {
 	dnsOutcome := "ok"
 	probeCalls := 0
 
-	api.execHandler = func(_ string, opts container.ExecOptions, _ []byte) ([]byte, []byte, int) {
+	api.execHandler = func(_ string, opts client.ExecCreateOptions, _ []byte) ([]byte, []byte, int) {
 		if len(opts.Cmd) >= 2 && opts.Cmd[0] == sandboxhelper.HelperBinPath && opts.Cmd[1] == "probe-net" {
 			probeCalls++
 			var out []probeOutcome
@@ -748,7 +753,7 @@ func TestDaemonStatus_CacheNoneModeBlockedCIDRsAndStrictBridge(t *testing.T) {
 	// BlockedCIDRs are actively probed during VerifyIsolation triggered by DaemonStatus.
 	var probedTargets []string
 	blockedOutcome := "timeout"
-	api.execHandler = func(_ string, opts container.ExecOptions, _ []byte) ([]byte, []byte, int) {
+	api.execHandler = func(_ string, opts client.ExecCreateOptions, _ []byte) ([]byte, []byte, int) {
 		if len(opts.Cmd) >= 2 && opts.Cmd[0] == sandboxhelper.HelperBinPath && opts.Cmd[1] == "probe-net" {
 			var out []probeOutcome
 			for i := 2; i < len(opts.Cmd)-1; i++ {
@@ -795,21 +800,25 @@ func TestDaemonStatus_CacheNoneModeBlockedCIDRsAndStrictBridge(t *testing.T) {
 
 	// Strict bridge validation rejects missing enable_icc=false or wrong BridgeIface.
 	api.networks[DefaultBridgeName] = network.Inspect{
-		ID:      "net-bad",
-		Name:    DefaultBridgeName,
-		Driver:  "bridge",
-		Options: map[string]string{"com.docker.network.bridge.name": DefaultBridgeIface},
+		Network: network.Network{
+			ID:      "net-bad",
+			Name:    DefaultBridgeName,
+			Driver:  "bridge",
+			Options: map[string]string{"com.docker.network.bridge.name": DefaultBridgeIface},
+		},
 	}
 	if _, err := pNet.EnsureBridge(t.Context()); err == nil || !strings.Contains(err.Error(), "enable_icc=false") {
 		t.Fatalf("missing enable_icc err = %v", err)
 	}
 	api.networks[DefaultBridgeName] = network.Inspect{
-		ID:     "net-bad-iface",
-		Name:   DefaultBridgeName,
-		Driver: "bridge",
-		Options: map[string]string{
-			"com.docker.network.bridge.enable_icc": "false",
-			"com.docker.network.bridge.name":       "br-wrong",
+		Network: network.Network{
+			ID:     "net-bad-iface",
+			Name:   DefaultBridgeName,
+			Driver: "bridge",
+			Options: map[string]string{
+				"com.docker.network.bridge.enable_icc": "false",
+				"com.docker.network.bridge.name":       "br-wrong",
+			},
 		},
 	}
 	if _, err := pNet.EnsureBridge(t.Context()); err == nil || !strings.Contains(err.Error(), DefaultBridgeIface) {
@@ -825,7 +834,7 @@ func TestVerifyIsolationCallerCancelDoesNotPoisonCache(t *testing.T) {
 	probeStarted := make(chan struct{})
 	releaseProbe := make(chan struct{})
 	var startOnce sync.Once
-	api.execHandler = func(_ string, opts container.ExecOptions, _ []byte) ([]byte, []byte, int) {
+	api.execHandler = func(_ string, opts client.ExecCreateOptions, _ []byte) ([]byte, []byte, int) {
 		if len(opts.Cmd) >= 2 && opts.Cmd[1] == "probe-net" {
 			startOnce.Do(func() {
 				close(probeStarted)

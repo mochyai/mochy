@@ -17,7 +17,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -304,7 +304,7 @@ func New(cfg Config, log *slog.Logger) (*Provider, error) {
 		log.Info("docker: using the host of the CLI context", "host", host)
 		opts = append([]client.Opt{client.WithHost(host)}, opts...)
 	}
-	cli, err := client.NewClientWithOpts(opts...)
+	cli, err := client.New(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("docker: client: %w", err)
 	}

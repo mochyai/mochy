@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
@@ -128,16 +128,16 @@ func (pr procs) Start(ctx context.Context, key execenv.StartKey, c execenv.Cmd) 
 	default:
 		return fmt.Errorf("docker: claim %s: %s", key, bytes.TrimSpace(claim.stderr))
 	}
-	opts := container.ExecOptions{
+	opts := client.ExecCreateOptions{
 		Cmd:        append([]string{"/bin/sh", "-c", runnerScript, "mochy-runner", r, rootScript}, argv...),
 		WorkingDir: dir,
 		Env:        mergeEnv(processEnv, c.Env),
 	}
 	if c.TTY {
-		size := [2]uint{50, 200}
-		opts.Tty, opts.AttachStdin, opts.AttachStdout, opts.AttachStderr, opts.ConsoleSize = true, true, true, true, &size
+		opts.TTY, opts.AttachStdin, opts.AttachStdout, opts.AttachStderr = true, true, true, true
+		opts.ConsoleSize = client.ConsoleSize{Height: 50, Width: 200}
 	}
-	ex, err := p.cli.ContainerExecCreate(ctx, pr.w.id, opts)
+	ex, err := p.cli.ExecCreate(ctx, pr.w.id, opts)
 	if err != nil {
 		return p.failStart(ctx, pr.w.id, r, err)
 	}
@@ -147,7 +147,7 @@ func (pr procs) Start(ctx context.Context, key execenv.StartKey, c execenv.Cmd) 
 	if c.TTY {
 		return p.startTTY(ctx, pr.w.id, key, ex.ID)
 	}
-	if err := p.cli.ContainerExecStart(ctx, ex.ID, container.ExecStartOptions{Detach: true}); err != nil {
+	if _, err := p.cli.ExecStart(ctx, ex.ID, client.ExecStartOptions{Detach: true}); err != nil {
 		return p.failStart(ctx, pr.w.id, r, err)
 	}
 	return nil

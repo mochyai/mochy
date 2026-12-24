@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
@@ -97,13 +97,13 @@ func (p *Provider) shStream(ctx context.Context, cid, script string, timeout tim
 }
 
 func (p *Provider) execStream(callerCtx, runCtx context.Context, cid string, argv []string, in []byte, outW io.Writer, allowPartial bool) (stderr []byte, code int, truncated bool, err error) {
-	ex, err := p.cli.ContainerExecCreate(runCtx, cid, container.ExecOptions{
+	ex, err := p.cli.ExecCreate(runCtx, cid, client.ExecCreateOptions{
 		Cmd: argv, AttachStdin: in != nil, AttachStdout: true, AttachStderr: true,
 	})
 	if err != nil {
 		return nil, -1, false, classify(err)
 	}
-	att, err := p.cli.ContainerExecAttach(runCtx, ex.ID, container.ExecAttachOptions{})
+	att, err := p.cli.ExecAttach(runCtx, ex.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return nil, -1, false, classify(err)
 	}
@@ -163,7 +163,7 @@ func (p *Provider) execStream(callerCtx, runCtx context.Context, cid string, arg
 // that already finds it ended needs no subscription; otherwise the wait
 // subscribes before it inspects again.
 func (p *Provider) execExit(ctx context.Context, execID string) (int, error) {
-	inspect, err := p.cli.ContainerExecInspect(ctx, execID)
+	inspect, err := p.cli.ExecInspect(ctx, execID, client.ExecInspectOptions{})
 	if err != nil {
 		return -1, classify(err)
 	}

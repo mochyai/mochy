@@ -14,10 +14,10 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/system"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/api/types/system"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
@@ -99,17 +99,17 @@ func (p *Provider) EnsureBridge(ctx context.Context) (string, error) {
 	if name == "" {
 		name = DefaultBridgeName
 	}
-	if ins, err := p.cli.NetworkInspect(ctx, name, network.InspectOptions{}); err == nil {
-		if err := validateBridge(ins, p.cfg.BridgeIface); err != nil {
+	if ins, err := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{}); err == nil {
+		if err := validateBridge(ins.Network, p.cfg.BridgeIface); err != nil {
 			return "", err
 		}
-		return ins.ID, nil
+		return ins.Network.ID, nil
 	} else if !cerrdefs.IsNotFound(err) {
 		return "", classify(err)
 	}
 
 	disableIPv6 := false
-	opts := network.CreateOptions{
+	opts := client.NetworkCreateOptions{
 		Driver:     "bridge",
 		EnableIPv6: &disableIPv6,
 		Options: map[string]string{
@@ -121,9 +121,13 @@ func (p *Provider) EnsureBridge(ctx context.Context) (string, error) {
 		},
 	}
 	if p.cfg.BridgeSubnet != "" {
+		subnet, err := netip.ParsePrefix(p.cfg.BridgeSubnet)
+		if err != nil {
+			return "", fmt.Errorf("docker: invalid bridge subnet %q: %w", p.cfg.BridgeSubnet, err)
+		}
 		opts.IPAM = &network.IPAM{
 			Driver: "default",
-			Config: []network.IPAMConfig{{Subnet: p.cfg.BridgeSubnet}},
+			Config: []network.IPAMConfig{{Subnet: subnet}},
 		}
 	}
 	resp, err := p.cli.NetworkCreate(ctx, name, opts)
@@ -131,14 +135,14 @@ func (p *Provider) EnsureBridge(ctx context.Context) (string, error) {
 		return resp.ID, nil
 	}
 	if cerrdefs.IsConflict(err) || strings.Contains(strings.ToLower(err.Error()), "already exists") {
-		ins, ierr := p.cli.NetworkInspect(ctx, name, network.InspectOptions{})
+		ins, ierr := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
 		if ierr != nil {
 			return "", classify(ierr)
 		}
-		if verr := validateBridge(ins, p.cfg.BridgeIface); verr != nil {
+		if verr := validateBridge(ins.Network, p.cfg.BridgeIface); verr != nil {
 			return "", verr
 		}
-		return ins.ID, nil
+		return ins.Network.ID, nil
 	}
 	return "", classify(err)
 }
@@ -174,10 +178,11 @@ func (p *Provider) cachedDaemonInfo(ctx context.Context) (system.Info, error) {
 	if err := p.cli.ready(ctx); err != nil {
 		return system.Info{}, classify(err)
 	}
-	info, err := p.cli.Info(ctx)
+	res, err := p.cli.Info(ctx, client.InfoOptions{})
 	if err != nil {
 		return system.Info{}, classify(err)
 	}
+	info := res.Info
 	p.isoMu.Lock()
 	p.infoCache = &daemonInfoCache{info: info, checkedAt: p.clock.Now()}
 	p.isoMu.Unlock()
@@ -272,10 +277,11 @@ func (p *Provider) VerifyIsolation(ctx context.Context) (IsolationReport, error)
 	if err := p.cli.ready(ctx); err != nil {
 		return IsolationReport{}, classify(err)
 	}
-	info, err := p.cli.Info(ctx)
+	res, err := p.cli.Info(ctx, client.InfoOptions{})
 	if err != nil {
 		return IsolationReport{}, classify(err)
 	}
+	info := res.Info
 	now := p.clock.Now()
 	bootKey := daemonBootKey(info)
 
@@ -399,7 +405,7 @@ func (p *Provider) runIsolationProbe(ctx context.Context, info system.Info) (str
 	if err := p.pull(ctx, img); err != nil {
 		return "", fmt.Errorf("docker: isolation probe pull %s: %w", img, err)
 	}
-	var imgInfo image.InspectResponse
+	var imgInfo client.ImageInspectResult
 	if ins, err := p.cli.ImageInspect(ctx, img); err == nil {
 		imgInfo = ins
 	}
@@ -430,23 +436,29 @@ func (p *Provider) runIsolationProbe(ctx context.Context, info system.Info) (str
 		SecurityOpt: []string{"no-new-privileges:true"},
 		NetworkMode: container.NetworkMode(p.cfg.BridgeName),
 	}
-	if dns := parseCSV(p.cfg.DNS); len(dns) > 0 {
+	if dns, err := parseDNSAddrs(p.cfg.DNS); err != nil {
+		return "", err
+	} else if len(dns) > 0 {
 		hostCfg.DNS = dns
 	}
-	resp, err := p.cli.ContainerCreate(ctx, &container.Config{
-		Image: img,
-		Cmd:   []string{"sleep", "60"},
-		Labels: map[string]string{
-			p.label("probe"): "isolation",
+	resp, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{
+			Image: img,
+			Cmd:   []string{"sleep", "60"},
+			Labels: map[string]string{
+				p.label("probe"): "isolation",
+			},
 		},
-	}, hostCfg, nil, nil, probeName)
+		HostConfig: hostCfg,
+		Name:       probeName,
+	})
 	if err != nil {
 		return "", classify(err)
 	}
 	defer func() {
 		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if rerr := p.cli.ContainerRemove(cleanCtx, resp.ID, container.RemoveOptions{Force: true, RemoveVolumes: true}); rerr != nil && !cerrdefs.IsNotFound(rerr) {
+		if _, rerr := p.cli.ContainerRemove(cleanCtx, resp.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); rerr != nil && !cerrdefs.IsNotFound(rerr) {
 			p.log.WarnContext(cleanCtx, "docker: remove isolation probe container failed", "container", resp.ID, "err", rerr)
 		}
 	}()
@@ -457,19 +469,19 @@ func (p *Provider) runIsolationProbe(ctx context.Context, info system.Info) (str
 	}); err != nil {
 		return "", fmt.Errorf("docker: stage isolation probe helper: %w", classify(err))
 	}
-	if err := p.cli.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
+	if _, err := p.cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		return "", classify(err)
 	}
-	ins, err := p.cli.ContainerInspect(ctx, resp.ID)
+	ins, err := p.cli.ContainerInspect(ctx, resp.ID, client.ContainerInspectOptions{})
 	if err != nil {
 		return "", classify(err)
 	}
-	if err := p.verifyContainerRuntime(ins); err != nil {
+	if err := p.verifyContainerRuntime(ins.Container); err != nil {
 		return "", err
 	}
 	actualRuntime := ""
-	if ins.HostConfig != nil {
-		actualRuntime = strings.TrimSpace(ins.HostConfig.Runtime)
+	if ins.Container.HostConfig != nil {
+		actualRuntime = strings.TrimSpace(ins.Container.HostConfig.Runtime)
 	}
 	if actualRuntime == "" && p.cfg.Runtime == "" {
 		actualRuntime = strings.TrimSpace(info.DefaultRuntime)
@@ -518,13 +530,13 @@ func (p *Provider) resolveCanaryTarget(ctx context.Context) (string, error) {
 	if p.cfg.CanaryAddr != "" {
 		return p.cfg.CanaryAddr, nil
 	}
-	ins, err := p.cli.NetworkInspect(ctx, p.cfg.BridgeName, network.InspectOptions{})
+	ins, err := p.cli.NetworkInspect(ctx, p.cfg.BridgeName, client.NetworkInspectOptions{})
 	if err != nil {
 		return "", classify(err)
 	}
-	for _, cfg := range ins.IPAM.Config {
-		if cfg.Gateway != "" {
-			return net.JoinHostPort(cfg.Gateway, "80"), nil
+	for _, cfg := range ins.Network.IPAM.Config {
+		if cfg.Gateway.IsValid() {
+			return net.JoinHostPort(cfg.Gateway.String(), "80"), nil
 		}
 	}
 	return "", fmt.Errorf("docker: bridge %q has no gateway IP for isolation canary; set sandbox canary address", p.cfg.BridgeName)

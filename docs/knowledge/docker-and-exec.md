@@ -71,12 +71,12 @@
 - 我们的处理：`execenv/docker/wait.go`：结束是 `!Running && (Pid!=0 || ExitCode!=0)`；先订阅 exec_die（`Since: "1"` 让 dockerd 回放缓冲里的事件，exec ID 唯一，不会撞到旧事件），再 inspect；断流后重新订阅再 inspect；输出 EOF 时也 inspect（启动失败的 exec 没有 exec_die）。旧系统同样做法。
 - 适用：Docker 28。
 
-### Docker 客户端的版本协商和并发请求有数据竞争
+### Docker 客户端的版本协商与并发首调
 
-- 事实：`github.com/docker/docker/client` v28 开了 `WithAPIVersionNegotiation` 时，在第一个请求里懒协商 API 版本，加锁写 `cli.version`；别的请求（比如 `ContainerList` 拼过滤参数）不加锁读它。
-- 后果：没 Ping 过的客户端上并发发出的第一批请求在 `-race` 下报数据竞争；线上就是第一批并发工具调用。旧系统在 `New` 里先 Ping 才用，所以没遇到。
-- 我们的处理：`execenv/docker/api.go` 的 `negotiated`：不开自动协商，第一次调用前在锁里 Ping 一次再 `NegotiateAPIVersionPing`，之后都不再写；`Ensure`、`Open`、`List`、`Owned`、`Ping` 先过它。测试 `TestConcurrentFirstCallsNegotiateOnce`（去掉这一层时 `-race` 必报）。
-- 适用：docker/docker v28.5.2。
+- 事实：`github.com/moby/moby/client` v0.6.4 默认在首次请求时懒协商 API 版本；`Client.getAPIPath` 调 `checkVersion` 时会丢弃 `Ping` 失败的错误，继续无锁读取 `cli.version`，而另一条并发请求随后协商成功时会在锁内写入 `cli.version`。
+- 后果：首次 Ping 失败（例如 daemon 尚未就绪或短暂失败）后，并发发出的请求在 `-race` 下会与后续协商成功路径产生数据竞争，同时第一次调用也不会立即把 Ping 失败返回给上层。
+- 我们的处理：`execenv/docker/api.go` 的 `negotiated.ready` 在 `c.mu` 锁下先显式调用一次 `Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})`，成功后再放行后续调用，失败时立即返回给调用方、留待下次再协商；`Ensure`、`Open`、`List`、`Owned`、`Ping` 等入口均先过它。测试 `TestConcurrentFirstCallsNegotiateOnce` 覆盖并发首次调用。
+- 适用：github.com/moby/moby/client v0.6.4。
 
 ### 容器重启后 PID 从头分配，/tmp 还在
 

@@ -7,8 +7,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
@@ -23,7 +22,7 @@ type ttyKey struct{ cid, rec string }
 type ttyProc struct {
 	pr  procs
 	key execenv.StartKey
-	att types.HijackedResponse
+	att client.HijackedResponse
 	max int
 
 	mu      sync.Mutex
@@ -37,11 +36,11 @@ type ttyProc struct {
 // startTTY starts the runner's exec attached and keeps its terminal.
 func (p *Provider) startTTY(ctx context.Context, cid string, key execenv.StartKey, execID string) error {
 	r := rec(key)
-	att, err := p.cli.ContainerExecAttach(ctx, execID, container.ExecAttachOptions{Tty: true})
+	att, err := p.cli.ExecAttach(ctx, execID, client.ExecAttachOptions{TTY: true})
 	if err != nil {
 		return p.failStart(ctx, cid, r, err)
 	}
-	t := &ttyProc{pr: procs{&world{p: p, id: cid}}, key: key, att: att, max: p.cfg.MaxOutputBytes, changed: make(chan struct{})}
+	t := &ttyProc{pr: procs{&world{p: p, id: cid}}, key: key, att: att.HijackedResponse, max: p.cfg.MaxOutputBytes, changed: make(chan struct{})}
 	p.mu.Lock()
 	p.ttys[ttyKey{cid, r}] = t
 	p.mu.Unlock()

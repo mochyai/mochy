@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
@@ -13,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -46,12 +47,30 @@ type stdTimer struct{ t *time.Timer }
 func (s stdTimer) C() <-chan time.Time { return s.t.C }
 func (s stdTimer) Stop() bool          { return s.t.Stop() }
 
-// pipeHijack builds a types.HijackedResponse backed by an in-process net.Pipe
+type stdWriter struct {
+	w      io.Writer
+	stream stdcopy.StdType
+}
+
+func (s stdWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var hdr [8]byte
+	hdr[0] = byte(s.stream)
+	binary.BigEndian.PutUint32(hdr[4:], uint32(len(p)))
+	if _, err := s.w.Write(hdr[:]); err != nil {
+		return 0, err
+	}
+	return s.w.Write(p)
+}
+
+// pipeHijack builds a client.HijackedResponse backed by an in-process net.Pipe
 // where the peer side writes stdcopy-multiplexed stdout/stderr frames and reads
 // framed dial requests.
-func pipeHijack() (types.HijackedResponse, net.Conn) {
+func pipeHijack() (client.HijackedResponse, net.Conn) {
 	clientConn, serverConn := net.Pipe()
-	return types.HijackedResponse{
+	return client.HijackedResponse{
 		Conn:   clientConn,
 		Reader: bufio.NewReader(clientConn),
 	}, serverConn
@@ -65,7 +84,7 @@ func TestFramedDial_HandshakeAndBidirectionalHalfClose(t *testing.T) {
 	peerErr := make(chan error, 1)
 	go func() {
 		defer peer.Close()
-		outW := stdcopy.NewStdWriter(peer, stdcopy.Stdout)
+		outW := stdWriter{w: peer, stream: stdcopy.Stdout}
 		if err := sandboxhelper.WriteFrame(outW, nil, sandboxhelper.FrameOK, []byte("[::1]:5173")); err != nil {
 			peerErr <- err
 			return
@@ -129,7 +148,7 @@ func TestFramedDial_ErrorFrameAndCancelTeardown(t *testing.T) {
 		att, peer := pipeHijack()
 		go func() {
 			defer peer.Close()
-			outW := stdcopy.NewStdWriter(peer, stdcopy.Stdout)
+			outW := stdWriter{w: peer, stream: stdcopy.Stdout}
 			_ = sandboxhelper.WriteFrame(outW, nil, sandboxhelper.FrameErr, []byte("connection refused")) // test fixture
 		}()
 		if _, err := p.attachFramedDial(t.Context(), att, "1234567890abcdef", 9999); err == nil || !bytes.Contains([]byte(err.Error()), []byte("connection refused")) {
@@ -141,7 +160,7 @@ func TestFramedDial_ErrorFrameAndCancelTeardown(t *testing.T) {
 		att, peer := pipeHijack()
 		defer peer.Close()
 		go func() {
-			outW := stdcopy.NewStdWriter(peer, stdcopy.Stdout)
+			outW := stdWriter{w: peer, stream: stdcopy.Stdout}
 			_ = sandboxhelper.WriteFrame(outW, nil, sandboxhelper.FrameOK, []byte("127.0.0.1:8080")) // test fixture
 			// Stay silent until closed.
 			_, _ = io.Copy(io.Discard, peer)

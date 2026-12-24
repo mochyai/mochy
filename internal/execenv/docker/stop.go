@@ -9,7 +9,8 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
@@ -24,7 +25,7 @@ func (p *Provider) Stop(ctx context.Context, ref execenv.Ref, grace time.Duratio
 	if err != nil {
 		return err
 	}
-	if !c.State.Running && c.State.Status != "paused" {
+	if !c.State.Running && c.State.Status != container.StatePaused {
 		p.dropContainerTTYs(c.ID)
 		return nil
 	}
@@ -32,7 +33,7 @@ func (p *Provider) Stop(ctx context.Context, ref execenv.Ref, grace time.Duratio
 	if grace > 0 {
 		timeout = max(int(grace/time.Second), 1)
 	}
-	if err := p.cli.ContainerStop(ctx, c.ID, container.StopOptions{Timeout: &timeout}); err != nil {
+	if _, err := p.cli.ContainerStop(ctx, c.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil {
 		if cerrdefs.IsNotFound(err) {
 			return fmt.Errorf("%w: world %s", execenv.ErrNotFound, ref.Handle)
 		}

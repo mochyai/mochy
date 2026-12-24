@@ -9,9 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
@@ -38,7 +37,7 @@ func (p *Provider) DialLoopback(ctx context.Context, ref execenv.Ref, port uint1
 	if !hasHelper {
 		return nil, fmt.Errorf("%w: mochy-helper is not available for loopback dial", execenv.ErrUnsupported)
 	}
-	ex, err := p.cli.ContainerExecCreate(ctx, c.ID, container.ExecOptions{
+	ex, err := p.cli.ExecCreate(ctx, c.ID, client.ExecCreateOptions{
 		Cmd:          []string{helperBinPath, "dial", strconv.Itoa(int(port))},
 		AttachStdin:  true,
 		AttachStdout: true,
@@ -47,14 +46,14 @@ func (p *Provider) DialLoopback(ctx context.Context, ref execenv.Ref, port uint1
 	if err != nil {
 		return nil, classify(err)
 	}
-	att, err := p.cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+	att, err := p.cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return nil, classify(err)
 	}
-	return p.attachFramedDial(ctx, att, c.ID, port)
+	return p.attachFramedDial(ctx, att.HijackedResponse, c.ID, port)
 }
 
-func (p *Provider) attachFramedDial(ctx context.Context, att types.HijackedResponse, cid string, port uint16) (net.Conn, error) {
+func (p *Provider) attachFramedDial(ctx context.Context, att client.HijackedResponse, cid string, port uint16) (net.Conn, error) {
 	outR, outW := io.Pipe()
 	stderrBuf := &limitedWriter{max: sandboxhelper.DialStderrCap}
 	demuxDone := make(chan struct{})

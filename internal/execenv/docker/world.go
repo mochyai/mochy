@@ -7,17 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/mount"
-	"github.com/docker/docker/api/types/network"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
@@ -59,7 +61,8 @@ func (p *Provider) Ensure(ctx context.Context, key execenv.WorldKey, spec execen
 				return execenv.Ref{}, err
 			}
 		}
-		c, err := p.cli.ContainerInspect(ctx, name)
+		ins, err := p.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+		c := ins.Container
 		switch {
 		case cerrdefs.IsNotFound(err):
 			if err := p.create(ctx, name, key, spec); err != nil && !cerrdefs.IsConflict(err) {
@@ -79,19 +82,19 @@ func (p *Provider) Ensure(ctx context.Context, key execenv.WorldKey, spec execen
 		}
 		ref := execenv.Ref{Provider: p.id, Handle: c.ID}
 		switch c.State.Status {
-		case "running":
+		case container.StateRunning:
 			p.flushDeferred(ctx, c.ID)
 			return ref, nil
-		case "paused":
-			if startErr = p.cli.ContainerUnpause(ctx, c.ID); startErr == nil {
+		case container.StatePaused:
+			if _, startErr = p.cli.ContainerUnpause(ctx, c.ID, client.ContainerUnpauseOptions{}); startErr == nil {
 				p.flushDeferred(ctx, c.ID)
 				return ref, nil
 			}
 			if attempt < ensureAttempts/2 {
 				continue
 			}
-		case "created", "exited":
-			if startErr = p.cli.ContainerStart(ctx, c.ID, container.StartOptions{}); startErr == nil {
+		case container.StateCreated, container.StateExited:
+			if _, startErr = p.cli.ContainerStart(ctx, c.ID, client.ContainerStartOptions{}); startErr == nil {
 				p.flushDeferred(ctx, c.ID)
 				if err := p.runStartupHook(ctx, c.ID, spec.StartupCmd); err != nil {
 					return execenv.Ref{}, err
@@ -101,7 +104,7 @@ func (p *Provider) Ensure(ctx context.Context, key execenv.WorldKey, spec execen
 			if attempt < ensureAttempts/2 {
 				continue // perhaps another caller's start or removal; look again
 			}
-		case "dead":
+		case container.StateDead:
 		default: // restarting, removing: another hand is on it
 			continue
 		}
@@ -109,7 +112,7 @@ func (p *Provider) Ensure(ctx context.Context, key execenv.WorldKey, spec execen
 			return execenv.Ref{}, fmt.Errorf("%w: persistent world %s without volume cannot be replaced: %v", execenv.ErrUnavailable, key, startErr)
 		}
 		p.log.WarnContext(ctx, "docker: world does not start, replacing it", "container", c.ID, "state", c.State.Status, "err", startErr)
-		if err := p.cli.ContainerRemove(ctx, c.ID, container.RemoveOptions{Force: true, RemoveVolumes: false}); err != nil && !cerrdefs.IsNotFound(err) {
+		if _, err := p.cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: false}); err != nil && !cerrdefs.IsNotFound(err) {
 			return execenv.Ref{}, classify(err)
 		}
 		p.forget(c.ID)
@@ -192,7 +195,7 @@ func (p *Provider) create(ctx context.Context, name string, key execenv.WorldKey
 
 	var imgInfo image.InspectResponse
 	if ins, ierr := p.cli.ImageInspect(ctx, img); ierr == nil {
-		imgInfo = ins
+		imgInfo = ins.InspectResponse
 	}
 	homeDir := resolveHomeDir(imgInfo, spec.HomeDir, p.cfg.WorkDir)
 	workDir := p.cfg.WorkDir
@@ -227,7 +230,9 @@ func (p *Provider) create(ctx context.Context, name string, key execenv.WorldKey
 		NetworkMode: container.NetworkMode(netMode),
 	}
 	if netMode != "none" {
-		if dns := parseCSV(p.cfg.DNS); len(dns) > 0 {
+		if dns, err := parseDNSAddrs(p.cfg.DNS); err != nil {
+			return err
+		} else if len(dns) > 0 {
 			hostCfg.DNS = dns
 		}
 	}
@@ -241,13 +246,17 @@ func (p *Provider) create(ctx context.Context, name string, key execenv.WorldKey
 
 	var netCfg *network.NetworkingConfig
 	if spec.MacAddress != "" && netMode != "none" {
+		mac, err := net.ParseMAC(spec.MacAddress)
+		if err != nil {
+			return fmt.Errorf("docker: invalid mac address %q: %w", spec.MacAddress, err)
+		}
 		epKey := netMode
 		if epKey == "" {
 			epKey = "bridge"
 		}
 		netCfg = &network.NetworkingConfig{
 			EndpointsConfig: map[string]*network.EndpointSettings{
-				epKey: {MacAddress: spec.MacAddress},
+				epKey: {MacAddress: network.HardwareAddr(mac)},
 			},
 		}
 	}
@@ -264,24 +273,29 @@ func (p *Provider) create(ctx context.Context, name string, key execenv.WorldKey
 	if spec.VolumeName != "" {
 		labels[p.volumeLabel()] = spec.VolumeName
 	}
-	resp, err := p.cli.ContainerCreate(ctx, &container.Config{
-		Image:      img,
-		Hostname:   hostname,
-		Cmd:        []string{"sleep", "infinity"},
-		WorkingDir: workDir,
-		Labels:     labels,
-	}, hostCfg, netCfg, nil, name)
+	resp, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{
+			Image:      img,
+			Hostname:   hostname,
+			Cmd:        []string{"sleep", "infinity"},
+			WorkingDir: workDir,
+			Labels:     labels,
+		},
+		HostConfig:       hostCfg,
+		NetworkingConfig: netCfg,
+		Name:             name,
+	})
 	if err != nil {
 		return err
 	}
 	if err := p.stageBeforeStart(ctx, resp.ID, spec, imgInfo.Architecture); err != nil {
 		p.log.WarnContext(ctx, "docker: staging failed before start", "container", resp.ID, "err", err)
-		if rerr := p.cli.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true, RemoveVolumes: false}); rerr != nil && !cerrdefs.IsNotFound(rerr) {
+		if _, rerr := p.cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: false}); rerr != nil && !cerrdefs.IsNotFound(rerr) {
 			p.log.WarnContext(ctx, "docker: remove failed container after staging error", "container", resp.ID, "err", rerr)
 		}
 		return err
 	}
-	if err := p.cli.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
+	if _, err := p.cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		p.log.WarnContext(ctx, "docker: a new world did not start", "container", resp.ID, "err", err)
 		return nil
 	}
@@ -366,6 +380,22 @@ func parseCSV(raw string) []string {
 	return out
 }
 
+func parseDNSAddrs(raw string) ([]netip.Addr, error) {
+	parts := parseCSV(raw)
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	addrs := make([]netip.Addr, 0, len(parts))
+	for _, s := range parts {
+		addr, err := netip.ParseAddr(s)
+		if err != nil {
+			return nil, fmt.Errorf("docker: invalid DNS address %q: %w", s, err)
+		}
+		addrs = append(addrs, addr)
+	}
+	return addrs, nil
+}
+
 func (p *Provider) pull(ctx context.Context, img string) error {
 	switch p.cfg.PullPolicy {
 	case PullNever:
@@ -376,7 +406,7 @@ func (p *Provider) pull(ctx context.Context, img string) error {
 		}
 	}
 	p.log.InfoContext(ctx, "docker: pulling image", "image", img)
-	rc, err := p.cli.ImagePull(ctx, img, image.PullOptions{})
+	rc, err := p.cli.ImagePull(ctx, img, client.ImagePullOptions{})
 	if err != nil {
 		return err
 	}
@@ -396,7 +426,8 @@ func (p *Provider) container(ctx context.Context, ref execenv.Ref) (container.In
 	if err := p.cli.ready(ctx); err != nil {
 		return container.InspectResponse{}, classify(err)
 	}
-	c, err := p.cli.ContainerInspect(ctx, ref.Handle)
+	ins, err := p.cli.ContainerInspect(ctx, ref.Handle, client.ContainerInspectOptions{})
+	c := ins.Container
 	if cerrdefs.IsNotFound(err) {
 		return c, fmt.Errorf("%w: world %s", execenv.ErrNotFound, ref.Handle)
 	}
@@ -423,18 +454,18 @@ func (p *Provider) List(ctx context.Context, label execenv.Label) ([]execenv.Ref
 	if err := p.cli.ready(ctx); err != nil {
 		return nil, classify(err)
 	}
-	args := []filters.KeyValuePair{filters.Arg("label", p.keyLabel())}
+	f := make(client.Filters).Add("label", p.keyLabel())
 	if label == "" {
-		args = append(args, filters.Arg("label", p.ownerLabel()))
+		f.Add("label", p.ownerLabel())
 	} else {
-		args = append(args, filters.Arg("label", p.worldLabel()+"="+string(label)))
+		f.Add("label", p.worldLabel()+"="+string(label))
 	}
-	cs, err := p.cli.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(args...)})
+	list, err := p.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: f})
 	if err != nil {
 		return nil, classify(err)
 	}
-	refs := make([]execenv.Ref, 0, len(cs))
-	for _, c := range cs {
+	refs := make([]execenv.Ref, 0, len(list.Items))
+	for _, c := range list.Items {
 		refs = append(refs, execenv.Ref{Provider: p.id, Handle: c.ID})
 	}
 	slices.SortFunc(refs, func(a, b execenv.Ref) int { return strings.Compare(a.Handle, b.Handle) })
@@ -452,7 +483,7 @@ func (p *Provider) Destroy(ctx context.Context, ref execenv.Ref) error {
 	if err != nil {
 		return err
 	}
-	if err := p.cli.ContainerRemove(ctx, c.ID, container.RemoveOptions{Force: true, RemoveVolumes: false}); err != nil && !cerrdefs.IsNotFound(err) {
+	if _, err := p.cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: false}); err != nil && !cerrdefs.IsNotFound(err) {
 		return classify(err)
 	}
 	p.forget(c.ID)
@@ -468,7 +499,7 @@ func (p *Provider) DeleteVolume(ctx context.Context, name string) error {
 	if err := p.cli.ready(ctx); err != nil {
 		return classify(err)
 	}
-	if err := p.cli.VolumeRemove(ctx, name, true); err != nil && !cerrdefs.IsNotFound(err) {
+	if _, err := p.cli.VolumeRemove(ctx, name, client.VolumeRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("docker: remove volume %s: %w", name, classify(err))
 	}
 	return nil
@@ -555,12 +586,12 @@ func (p *Provider) probe(ctx context.Context, cid string) (workDir, shell string
 		s.workDir = home
 	}
 	if s.workDir == "" {
-		c, err := p.cli.ContainerInspect(ctx, cid)
+		ins, err := p.cli.ContainerInspect(ctx, cid, client.ContainerInspectOptions{})
 		if err != nil {
 			return "", "", classify(err)
 		}
-		if c.Config != nil && strings.HasPrefix(c.Config.WorkingDir, "/") {
-			s.workDir = c.Config.WorkingDir
+		if ins.Container.Config != nil && strings.HasPrefix(ins.Container.Config.WorkingDir, "/") {
+			s.workDir = ins.Container.Config.WorkingDir
 		}
 	}
 	if s.workDir == "" {

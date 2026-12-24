@@ -15,7 +15,8 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
@@ -59,16 +60,16 @@ func (f fsys) Resolve(ctx context.Context, p string) (execenv.Target, error) {
 // statPath stats p, links resolved: a missing file is fs.ErrNotExist, a
 // missing container ErrNotFound.
 func (f fsys) statPath(ctx context.Context, p string) (container.PathStat, string, error) {
-	st, err := f.w.p.cli.ContainerStatPath(ctx, f.w.id, p)
-	if err == nil && st.LinkTarget != "" {
-		target := st.LinkTarget
-		st, err = f.w.p.cli.ContainerStatPath(ctx, f.w.id, target)
+	res, err := f.w.p.cli.ContainerStatPath(ctx, f.w.id, client.ContainerStatPathOptions{Path: p})
+	if err == nil && res.Stat.LinkTarget != "" {
+		target := res.Stat.LinkTarget
+		res, err = f.w.p.cli.ContainerStatPath(ctx, f.w.id, client.ContainerStatPathOptions{Path: target})
 		p = target
 	}
 	if err != nil {
-		return st, "", f.notExist(ctx, p, err)
+		return res.Stat, "", f.notExist(ctx, p, err)
 	}
-	return st, p, nil
+	return res.Stat, p, nil
 }
 
 // notExist tells a missing file from a missing container: the daemon
@@ -102,10 +103,11 @@ func metaVersion(size int64, mtime time.Time) execenv.Version {
 // with tar-header size validation and stop early once the slice is read;
 // smaller files hash the full entry for an exact SHA-256 Version.
 func (f fsys) readArchive(ctx context.Context, p, real string, off, want int64) ([]byte, execenv.Version, error) {
-	rc, pst, err := f.w.p.cli.CopyFromContainer(ctx, f.w.id, real)
+	res, err := f.w.p.cli.CopyFromContainer(ctx, f.w.id, client.CopyFromContainerOptions{SourcePath: real})
 	if err != nil {
 		return nil, "", f.notExist(ctx, real, err)
 	}
+	rc, pst := res.Content, res.Stat
 	defer rc.Close()
 	if pst.Mode.IsRegular() && pst.Size > contentHashMax {
 		v := metaVersion(pst.Size, pst.Mtime)

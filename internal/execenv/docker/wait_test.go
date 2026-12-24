@@ -14,8 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/events"
+	"github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/client"
 )
 
 // fakeDocker answers exec inspections from a script, whose last entry repeats
@@ -39,31 +39,31 @@ type inspectStep struct {
 
 type fakeSub struct {
 	ctx  context.Context
-	opts events.ListOptions
+	opts client.EventsListOptions
 	msgs chan events.Message
 	errs chan error
 }
 
-func (f *fakeDocker) ContainerExecInspect(ctx context.Context, _ string) (container.ExecInspect, error) {
+func (f *fakeDocker) ExecInspect(ctx context.Context, _ string, _ client.ExecInspectOptions) (client.ExecInspectResult, error) {
 	if f.hung {
 		<-ctx.Done()
-		return container.ExecInspect{}, ctx.Err()
+		return client.ExecInspectResult{}, ctx.Err()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	step := f.steps[min(f.inspects, len(f.steps)-1)]
 	f.inspects++
 	f.log = append(f.log, "inspect")
-	return container.ExecInspect{Running: step.running, ExitCode: step.code, Pid: step.pid}, step.err
+	return client.ExecInspectResult{Running: step.running, ExitCode: step.code, PID: step.pid}, step.err
 }
 
-func (f *fakeDocker) Events(ctx context.Context, opts events.ListOptions) (<-chan events.Message, <-chan error) {
+func (f *fakeDocker) Events(ctx context.Context, opts client.EventsListOptions) client.EventsResult {
 	if f.hung {
 		// The client returns only once dockerd sends the response headers.
 		<-ctx.Done()
 		errs := make(chan error, 1)
 		errs <- ctx.Err()
-		return nil, errs
+		return client.EventsResult{Err: errs}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -73,7 +73,7 @@ func (f *fakeDocker) Events(ctx context.Context, opts events.ListOptions) (<-cha
 	}
 	f.subs = append(f.subs, sub)
 	f.log = append(f.log, "subscribe")
-	return sub.msgs, sub.errs
+	return client.EventsResult{Messages: sub.msgs, Err: sub.errs}
 }
 
 func (f *fakeDocker) sub(i int) *fakeSub {
@@ -160,7 +160,7 @@ func TestWaitExecSubscribesBeforeFirstInspection(t *testing.T) {
 			t.Errorf("Since = %q, want replay %q", opts.Since, execDieReplaySince)
 		}
 		for key, want := range map[string]string{"type": "container", "event": "exec_die", "label": "execID=exec"} {
-			if got := opts.Filters.Get(key); !slices.Equal(got, []string{want}) {
+			if got := opts.Filters[key]; len(got) != 1 || !got[want] {
 				t.Errorf("filter %s = %v, want [%s]", key, got, want)
 			}
 		}
@@ -246,15 +246,15 @@ func TestWaitExecWaitsForAnExecNotStartedYet(t *testing.T) {
 
 func TestExecEnded(t *testing.T) {
 	for name, tc := range map[string]struct {
-		inspect container.ExecInspect
+		inspect client.ExecInspectResult
 		ended   bool
 	}{
-		"not started yet":   {container.ExecInspect{}, false},
-		"running":           {container.ExecInspect{Running: true, Pid: 9}, false},
-		"exited 0":          {container.ExecInspect{Pid: 9}, true},
-		"exited non-zero":   {container.ExecInspect{ExitCode: 2, Pid: 9}, true},
-		"failed to start":   {container.ExecInspect{ExitCode: 126}, true},
-		"command not found": {container.ExecInspect{ExitCode: 127}, true},
+		"not started yet":   {client.ExecInspectResult{}, false},
+		"running":           {client.ExecInspectResult{Running: true, PID: 9}, false},
+		"exited 0":          {client.ExecInspectResult{PID: 9}, true},
+		"exited non-zero":   {client.ExecInspectResult{ExitCode: 2, PID: 9}, true},
+		"failed to start":   {client.ExecInspectResult{ExitCode: 126}, true},
+		"command not found": {client.ExecInspectResult{ExitCode: 127}, true},
 	} {
 		if got := execEnded(tc.inspect); got != tc.ended {
 			t.Errorf("%s: execEnded = %v, want %v", name, got, tc.ended)

@@ -17,8 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
@@ -135,8 +135,8 @@ func TestAttachTerminalExecCleansUpFailedStart(t *testing.T) {
 	cleanupErr := errors.New("cleanup failed")
 	cleanupCalled := false
 	_, err := attachTerminalExec(context.Background(), "exec-id",
-		func(context.Context, string, container.ExecAttachOptions) (types.HijackedResponse, error) {
-			return types.HijackedResponse{}, attachErr
+		func(context.Context, string, client.ExecAttachOptions) (client.ExecAttachResult, error) {
+			return client.ExecAttachResult{}, attachErr
 		},
 		func() error {
 			cleanupCalled = true
@@ -156,8 +156,8 @@ func TestAttachTerminalExecCleansUpFailedStart(t *testing.T) {
 func TestAttachTerminalExecDoesNotCleanUpSuccessfulAttach(t *testing.T) {
 	cleanupCalled := false
 	_, err := attachTerminalExec(context.Background(), "exec-id",
-		func(context.Context, string, container.ExecAttachOptions) (types.HijackedResponse, error) {
-			return types.HijackedResponse{}, nil
+		func(context.Context, string, client.ExecAttachOptions) (client.ExecAttachResult, error) {
+			return client.ExecAttachResult{}, nil
 		},
 		func() error {
 			cleanupCalled = true
@@ -180,35 +180,37 @@ type fileDocker struct {
 	copied []string
 }
 
-func (f *fileDocker) ContainerStatPath(_ context.Context, _, p string) (container.PathStat, error) {
+func (f *fileDocker) ContainerStatPath(_ context.Context, _ string, o client.ContainerStatPathOptions) (client.ContainerStatPathResult, error) {
+	p := o.Path
 	if target, ok := f.links[p]; ok {
-		return container.PathStat{Name: p, Mode: fs.ModeSymlink, LinkTarget: target}, nil
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: p, Mode: fs.ModeSymlink, LinkTarget: target}}, nil
 	}
 	if data, ok := f.files[p]; ok {
-		return container.PathStat{Name: p, Mode: 0o644, Size: int64(len(data))}, nil
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: p, Mode: 0o644, Size: int64(len(data))}}, nil
 	}
-	return container.PathStat{}, notFoundErr{}
+	return client.ContainerStatPathResult{}, notFoundErr{}
 }
 
-func (f *fileDocker) CopyFromContainer(_ context.Context, _, p string) (io.ReadCloser, container.PathStat, error) {
+func (f *fileDocker) CopyFromContainer(_ context.Context, _ string, o client.CopyFromContainerOptions) (client.CopyFromContainerResult, error) {
+	p := o.SourcePath
 	f.copied = append(f.copied, p)
 	data, ok := f.files[p]
 	if !ok {
-		return nil, container.PathStat{}, notFoundErr{}
+		return client.CopyFromContainerResult{}, notFoundErr{}
 	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	name := p[strings.LastIndex(p, "/")+1:]
 	if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(data))}); err != nil {
-		return nil, container.PathStat{}, err
+		return client.CopyFromContainerResult{}, err
 	}
 	if _, err := tw.Write([]byte(data)); err != nil {
-		return nil, container.PathStat{}, err
+		return client.CopyFromContainerResult{}, err
 	}
 	if err := tw.Close(); err != nil {
-		return nil, container.PathStat{}, err
+		return client.CopyFromContainerResult{}, err
 	}
-	return io.NopCloser(&buf), container.PathStat{}, nil
+	return client.CopyFromContainerResult{Content: io.NopCloser(&buf)}, nil
 }
 
 // Reading through a link copies the link's target out, whose name differs

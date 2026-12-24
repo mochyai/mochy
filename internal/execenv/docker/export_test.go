@@ -3,19 +3,11 @@ package docker
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"strings"
 	"sync/atomic"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/system"
-	"github.com/docker/docker/client"
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
@@ -36,9 +28,10 @@ func Peer(p *Provider, g *Gate) *Provider {
 // Restart restarts ref's container at once, its processes killed.
 func Restart(ctx context.Context, p *Provider, ref execenv.Ref) error {
 	timeout := 0
-	return p.cli.(interface {
-		ContainerRestart(ctx context.Context, id string, options container.StopOptions) error
-	}).ContainerRestart(ctx, ref.Handle, container.StopOptions{Timeout: &timeout})
+	_, err := p.cli.(interface {
+		ContainerRestart(ctx context.Context, id string, options client.ContainerRestartOptions) (client.ContainerRestartResult, error)
+	}).ContainerRestart(ctx, ref.Handle, client.ContainerRestartOptions{Timeout: &timeout})
+	return err
 }
 
 // Exec runs argv in ref's container to completion, for checks from outside
@@ -72,167 +65,167 @@ func (c gated) check() error {
 	return nil
 }
 
-func (c gated) ContainerExecInspect(ctx context.Context, id string) (container.ExecInspect, error) {
+func (c gated) ExecInspect(ctx context.Context, id string, o client.ExecInspectOptions) (client.ExecInspectResult, error) {
 	if err := c.check(); err != nil {
-		return container.ExecInspect{}, err
+		return client.ExecInspectResult{}, err
 	}
-	return c.api.ContainerExecInspect(ctx, id)
+	return c.api.ExecInspect(ctx, id, o)
 }
 
-func (c gated) Events(ctx context.Context, o events.ListOptions) (<-chan events.Message, <-chan error) {
+func (c gated) Events(ctx context.Context, o client.EventsListOptions) client.EventsResult {
 	if err := c.check(); err != nil {
 		errs := make(chan error, 1)
 		errs <- err
-		return nil, errs
+		return client.EventsResult{Err: errs}
 	}
 	return c.api.Events(ctx, o)
 }
 
-func (c gated) ContainerCreate(ctx context.Context, cfg *container.Config, h *container.HostConfig, n *network.NetworkingConfig, pl *ocispec.Platform, name string) (container.CreateResponse, error) {
+func (c gated) ContainerCreate(ctx context.Context, o client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 	if err := c.check(); err != nil {
-		return container.CreateResponse{}, err
+		return client.ContainerCreateResult{}, err
 	}
-	return c.api.ContainerCreate(ctx, cfg, h, n, pl, name)
+	return c.api.ContainerCreate(ctx, o)
 }
 
-func (c gated) Info(ctx context.Context) (system.Info, error) {
+func (c gated) Info(ctx context.Context, o client.InfoOptions) (client.SystemInfoResult, error) {
 	if err := c.check(); err != nil {
-		return system.Info{}, err
+		return client.SystemInfoResult{}, err
 	}
-	return c.api.Info(ctx)
+	return c.api.Info(ctx, o)
 }
 
-func (c gated) ContainerStart(ctx context.Context, id string, o container.StartOptions) error {
+func (c gated) ContainerStart(ctx context.Context, id string, o client.ContainerStartOptions) (client.ContainerStartResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.ContainerStartResult{}, err
 	}
 	return c.api.ContainerStart(ctx, id, o)
 }
 
-func (c gated) ContainerStop(ctx context.Context, id string, o container.StopOptions) error {
+func (c gated) ContainerStop(ctx context.Context, id string, o client.ContainerStopOptions) (client.ContainerStopResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.ContainerStopResult{}, err
 	}
 	return c.api.ContainerStop(ctx, id, o)
 }
 
-func (c gated) ContainerUnpause(ctx context.Context, id string) error {
+func (c gated) ContainerUnpause(ctx context.Context, id string, o client.ContainerUnpauseOptions) (client.ContainerUnpauseResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.ContainerUnpauseResult{}, err
 	}
-	return c.api.ContainerUnpause(ctx, id)
+	return c.api.ContainerUnpause(ctx, id, o)
 }
 
-func (c gated) ContainerInspect(ctx context.Context, id string) (container.InspectResponse, error) {
+func (c gated) ContainerInspect(ctx context.Context, id string, o client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
 	if err := c.check(); err != nil {
-		return container.InspectResponse{}, err
+		return client.ContainerInspectResult{}, err
 	}
-	return c.api.ContainerInspect(ctx, id)
+	return c.api.ContainerInspect(ctx, id, o)
 }
 
-func (c gated) ContainerRemove(ctx context.Context, id string, o container.RemoveOptions) error {
+func (c gated) ContainerRemove(ctx context.Context, id string, o client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.ContainerRemoveResult{}, err
 	}
 	return c.api.ContainerRemove(ctx, id, o)
 }
 
-func (c gated) ContainerList(ctx context.Context, o container.ListOptions) ([]container.Summary, error) {
+func (c gated) ContainerList(ctx context.Context, o client.ContainerListOptions) (client.ContainerListResult, error) {
 	if err := c.check(); err != nil {
-		return nil, err
+		return client.ContainerListResult{}, err
 	}
 	return c.api.ContainerList(ctx, o)
 }
 
-func (c gated) ContainerExecCreate(ctx context.Context, id string, o container.ExecOptions) (container.ExecCreateResponse, error) {
+func (c gated) ExecCreate(ctx context.Context, id string, o client.ExecCreateOptions) (client.ExecCreateResult, error) {
 	if err := c.check(); err != nil {
-		return container.ExecCreateResponse{}, err
+		return client.ExecCreateResult{}, err
 	}
-	return c.api.ContainerExecCreate(ctx, id, o)
+	return c.api.ExecCreate(ctx, id, o)
 }
 
-func (c gated) ContainerExecStart(ctx context.Context, id string, o container.ExecStartOptions) error {
+func (c gated) ExecStart(ctx context.Context, id string, o client.ExecStartOptions) (client.ExecStartResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.ExecStartResult{}, err
 	}
-	return c.api.ContainerExecStart(ctx, id, o)
+	return c.api.ExecStart(ctx, id, o)
 }
 
-func (c gated) ContainerExecAttach(ctx context.Context, id string, o container.ExecAttachOptions) (types.HijackedResponse, error) {
+func (c gated) ExecAttach(ctx context.Context, id string, o client.ExecAttachOptions) (client.ExecAttachResult, error) {
 	if err := c.check(); err != nil {
-		return types.HijackedResponse{}, err
+		return client.ExecAttachResult{}, err
 	}
-	return c.api.ContainerExecAttach(ctx, id, o)
+	return c.api.ExecAttach(ctx, id, o)
 }
 
-func (c gated) ContainerExecResize(ctx context.Context, id string, o container.ResizeOptions) error {
+func (c gated) ExecResize(ctx context.Context, id string, o client.ExecResizeOptions) (client.ExecResizeResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.ExecResizeResult{}, err
 	}
-	return c.api.ContainerExecResize(ctx, id, o)
+	return c.api.ExecResize(ctx, id, o)
 }
 
-func (c gated) ContainerStatPath(ctx context.Context, id, path string) (container.PathStat, error) {
+func (c gated) ContainerStatPath(ctx context.Context, id string, o client.ContainerStatPathOptions) (client.ContainerStatPathResult, error) {
 	if err := c.check(); err != nil {
-		return container.PathStat{}, err
+		return client.ContainerStatPathResult{}, err
 	}
-	return c.api.ContainerStatPath(ctx, id, path)
+	return c.api.ContainerStatPath(ctx, id, o)
 }
 
-func (c gated) CopyFromContainer(ctx context.Context, id, path string) (io.ReadCloser, container.PathStat, error) {
+func (c gated) CopyFromContainer(ctx context.Context, id string, o client.CopyFromContainerOptions) (client.CopyFromContainerResult, error) {
 	if err := c.check(); err != nil {
-		return nil, container.PathStat{}, err
+		return client.CopyFromContainerResult{}, err
 	}
-	return c.api.CopyFromContainer(ctx, id, path)
+	return c.api.CopyFromContainer(ctx, id, o)
 }
 
-func (c gated) CopyToContainer(ctx context.Context, id, path string, r io.Reader, o container.CopyToContainerOptions) error {
+func (c gated) CopyToContainer(ctx context.Context, id string, o client.CopyToContainerOptions) (client.CopyToContainerResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.CopyToContainerResult{}, err
 	}
-	return c.api.CopyToContainer(ctx, id, path, r, o)
+	return c.api.CopyToContainer(ctx, id, o)
 }
 
-func (c gated) ImageInspect(ctx context.Context, img string, o ...client.ImageInspectOption) (image.InspectResponse, error) {
+func (c gated) ImageInspect(ctx context.Context, img string, o ...client.ImageInspectOption) (client.ImageInspectResult, error) {
 	if err := c.check(); err != nil {
-		return image.InspectResponse{}, err
+		return client.ImageInspectResult{}, err
 	}
 	return c.api.ImageInspect(ctx, img, o...)
 }
 
-func (c gated) ImagePull(ctx context.Context, ref string, o image.PullOptions) (io.ReadCloser, error) {
+func (c gated) ImagePull(ctx context.Context, ref string, o client.ImagePullOptions) (client.ImagePullResponse, error) {
 	if err := c.check(); err != nil {
 		return nil, err
 	}
 	return c.api.ImagePull(ctx, ref, o)
 }
 
-func (c gated) NetworkCreate(ctx context.Context, name string, o network.CreateOptions) (network.CreateResponse, error) {
+func (c gated) NetworkCreate(ctx context.Context, name string, o client.NetworkCreateOptions) (client.NetworkCreateResult, error) {
 	if err := c.check(); err != nil {
-		return network.CreateResponse{}, err
+		return client.NetworkCreateResult{}, err
 	}
 	return c.api.NetworkCreate(ctx, name, o)
 }
 
-func (c gated) NetworkInspect(ctx context.Context, id string, o network.InspectOptions) (network.Inspect, error) {
+func (c gated) NetworkInspect(ctx context.Context, id string, o client.NetworkInspectOptions) (client.NetworkInspectResult, error) {
 	if err := c.check(); err != nil {
-		return network.Inspect{}, err
+		return client.NetworkInspectResult{}, err
 	}
 	return c.api.NetworkInspect(ctx, id, o)
 }
 
-func (c gated) NetworkRemove(ctx context.Context, id string) error {
+func (c gated) NetworkRemove(ctx context.Context, id string, o client.NetworkRemoveOptions) (client.NetworkRemoveResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.NetworkRemoveResult{}, err
 	}
-	return c.api.NetworkRemove(ctx, id)
+	return c.api.NetworkRemove(ctx, id, o)
 }
 
-func (c gated) VolumeRemove(ctx context.Context, volumeID string, force bool) error {
+func (c gated) VolumeRemove(ctx context.Context, volumeID string, o client.VolumeRemoveOptions) (client.VolumeRemoveResult, error) {
 	if err := c.check(); err != nil {
-		return err
+		return client.VolumeRemoveResult{}, err
 	}
-	return c.api.VolumeRemove(ctx, volumeID, force)
+	return c.api.VolumeRemove(ctx, volumeID, o)
 }
 
 func (c gated) ready(ctx context.Context) error {
@@ -256,7 +249,7 @@ func ExecEnded(ctx context.Context, p *Provider, ref execenv.Ref, key execenv.St
 	if r.code != 0 || id == "" {
 		return false, fmt.Errorf("no exec recorded for %s: %s", key, r.stderr)
 	}
-	ins, err := p.cli.ContainerExecInspect(ctx, id)
+	ins, err := p.cli.ExecInspect(ctx, id, client.ExecInspectOptions{})
 	if err != nil {
 		return false, err
 	}
@@ -266,7 +259,8 @@ func ExecEnded(ctx context.Context, p *Provider, ref execenv.Ref, key execenv.St
 // Stop stops ref's container at once.
 func Stop(ctx context.Context, p *Provider, ref execenv.Ref) error {
 	timeout := 0
-	return p.cli.(interface {
-		ContainerStop(ctx context.Context, id string, options container.StopOptions) error
-	}).ContainerStop(ctx, ref.Handle, container.StopOptions{Timeout: &timeout})
+	_, err := p.cli.(interface {
+		ContainerStop(ctx context.Context, id string, options client.ContainerStopOptions) (client.ContainerStopResult, error)
+	}).ContainerStop(ctx, ref.Handle, client.ContainerStopOptions{Timeout: &timeout})
+	return err
 }

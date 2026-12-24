@@ -14,7 +14,8 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
@@ -237,13 +238,14 @@ func (w *world) OpenFile(ctx context.Context, requested string) (execenv.BrowseF
 	if !st.Mode.IsRegular() {
 		return execenv.BrowseFile{}, fmt.Errorf("%w: %s is not a regular file", execenv.ErrNotRegular, clean)
 	}
-	rc, _, err := w.p.cli.CopyFromContainer(ctx, w.id, resolved)
+	res, err := w.p.cli.CopyFromContainer(ctx, w.id, client.CopyFromContainerOptions{SourcePath: resolved})
 	if err != nil {
 		if cerrdefs.IsNotFound(err) {
 			return execenv.BrowseFile{}, fmt.Errorf("docker: open %s: %w", clean, fs.ErrNotExist)
 		}
 		return execenv.BrowseFile{}, fmt.Errorf("docker: open file %s: %w", clean, classify(err))
 	}
+	rc := res.Content
 	tr := tar.NewReader(rc)
 	hdr, err := tr.Next()
 	if err != nil {
@@ -274,7 +276,8 @@ type tarEntry struct {
 
 func (w *world) resolveBrowserPath(ctx context.Context, requested string) (string, container.PathStat, error) {
 	return resolveBrowserPathWithStat(requested, func(value string) (container.PathStat, error) {
-		return w.p.cli.ContainerStatPath(ctx, w.id, value)
+		res, err := w.p.cli.ContainerStatPath(ctx, w.id, client.ContainerStatPathOptions{Path: value})
+		return res.Stat, err
 	})
 }
 

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
@@ -23,11 +23,11 @@ var _ execenv.Trees = fsys{}
 
 // Archive is the daemon's archive of t, rooted at t's base name.
 func (f fsys) Archive(ctx context.Context, t execenv.Target) (io.ReadCloser, error) {
-	rc, _, err := f.w.p.cli.CopyFromContainer(ctx, f.w.id, t.Path)
+	res, err := f.w.p.cli.CopyFromContainer(ctx, f.w.id, client.CopyFromContainerOptions{SourcePath: t.Path})
 	if err != nil {
 		return nil, f.notExist(ctx, t.Path, err)
 	}
-	return rc, nil
+	return res.Content, nil
 }
 
 // Extract makes t and hands the archive to the daemon, which unpacks it
@@ -40,7 +40,7 @@ func (f fsys) Extract(ctx context.Context, t execenv.Target, r io.Reader) error 
 	if res.code != 0 {
 		return fmt.Errorf("docker: create %s: %s", t.DisplayPath, bytes.TrimSpace(res.stderr))
 	}
-	if err := f.w.p.cli.CopyToContainer(ctx, f.w.id, t.Path, r, container.CopyToContainerOptions{}); err != nil {
+	if _, err := f.w.p.cli.CopyToContainer(ctx, f.w.id, client.CopyToContainerOptions{DestinationPath: t.Path, Content: r}); err != nil {
 		return fmt.Errorf("docker: copy into %s: %w", t.DisplayPath, classify(err))
 	}
 	return nil
