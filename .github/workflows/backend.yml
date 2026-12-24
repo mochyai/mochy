@@ -190,7 +190,7 @@ jobs:
             --pull pgsty/silo:RELEASE.2026-10-18T00-00-00Z
 
       - name: End-to-end
-        run: make verify-e2e E2E_PARALLEL=3
+        run: make verify-e2e
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}

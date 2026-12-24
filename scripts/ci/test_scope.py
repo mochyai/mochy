@@ -365,3 +365,77 @@ class ScopeTest(unittest.TestCase):
             self.assertFalse(defer(dict(event, pull_request={**pr, **change}), "42", paths))
         for sender in [None, other, {"type": "Bot", "id": 42}]:
             self.assertFalse(defer(dict(event, sender=sender), "42", paths))
+
+
+class CpuCoresAndAdaptiveMakeTest(unittest.TestCase):
+    CPU_CORES_SCRIPT = Path(__file__).resolve().with_name("cpu-cores.sh")
+
+    def run_cores(self, env_overrides):
+        env = {k: v for k, v in os.environ.items() if k not in {"GOMAXPROCS", "CGROUP_ROOT"}}
+        env.update(env_overrides)
+        proc = subprocess.run(
+            ["sh", str(self.CPU_CORES_SCRIPT)],
+            cwd=REPO_ROOT,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return int(proc.stdout.strip())
+
+    def test_gomaxprocs_override(self):
+        self.assertEqual(self.run_cores({"GOMAXPROCS": "6"}), 6)
+
+    def test_cgroup_v2_and_v1_quotas_clamp_host_cores(self):
+        host = self.run_cores({"CGROUP_ROOT": "/nonexistent-cgroup-dir"})
+        self.assertGreaterEqual(host, 1)
+
+        with tempfile.TemporaryDirectory() as cg:
+            # cgroup v2 quota smaller than host clamps down; ceiling rounds partial core up.
+            Path(cg, "cpu.max").write_text("150000 100000\n")
+            self.assertEqual(self.run_cores({"CGROUP_ROOT": cg}), min(host, 2))
+
+            Path(cg, "cpu.max").write_text("max 100000\n")
+            self.assertEqual(self.run_cores({"CGROUP_ROOT": cg}), host)
+
+        with tempfile.TemporaryDirectory() as cg:
+            # cgroup v1 quota/period.
+            v1 = Path(cg, "cpu")
+            v1.mkdir()
+            (v1 / "cpu.cfs_quota_us").write_text("100000\n")
+            (v1 / "cpu.cfs_period_us").write_text("100000\n")
+            self.assertEqual(self.run_cores({"CGROUP_ROOT": cg}), 1)
+
+            (v1 / "cpu.cfs_quota_us").write_text("-1\n")
+            self.assertEqual(self.run_cores({"CGROUP_ROOT": cg}), host)
+
+    def test_makefile_adaptive_concurrency_defaults_and_overrides(self):
+        cases = [
+            ("2", ["-p 2 -parallel 1", "-p 2 -parallel 2 -tags e2e"]),
+            ("4", ["-p 4 -parallel 1", "-p 4 -parallel 3 -tags e2e"]),
+            ("8", ["-p 4 -parallel 2", "-p 4 -parallel 5 -tags e2e"]),
+            ("10", ["-p 5 -parallel 2", "-p 5 -parallel 5 -tags e2e"]),
+            ("16", ["-p 4 -parallel 4", "-p 4 -parallel 5 -tags e2e"]),
+            ("32", ["-p 8 -parallel 4", "-p 8 -parallel 5 -tags e2e"]),
+        ]
+        for cores, expected_fragments in cases:
+            with self.subTest(cores=cores):
+                proc = subprocess.run(
+                    ["make", "-n", f"CORES={cores}", "verify-unit", "verify-e2e"],
+                    cwd=REPO_ROOT,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                for frag in expected_fragments:
+                    self.assertIn(frag, proc.stdout)
+
+        # Explicit P override must be respected alongside adaptive UNIT_PARALLEL.
+        override = subprocess.run(
+            ["make", "-n", "CORES=8", "P=1", "verify-unit"],
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertIn("-p 1 -parallel 2", override.stdout)

@@ -3,9 +3,10 @@
 #
 #   make verify                       static checks, guard and unit tests, e2e
 #   make verify TEST_DATABASE_DSN=... the same with the PG side (it must run, not skip)
-#   make verify P=1                   test packages in parallel (default 4)
-#   make verify UNIT_PARALLEL=2       parallel tests inside each unit package (default 1)
-#   make verify E2E_PARALLEL=2        parallel tests inside internal/e2e (default 2)
+#   make verify CORES=8               override detected CPU cores (auto, cgroup-aware)
+#   make verify P=1                   test packages in parallel (auto from CORES)
+#   make verify UNIT_PARALLEL=2       parallel tests inside each unit package (auto from CORES)
+#   make verify E2E_PARALLEL=2        parallel tests inside internal/e2e (auto from CORES)
 #   make verify MOCHY_REQUIRE_REDIS=1 the Redis hint bus's real-Redis case must run
 #   make verify MOCHY_REQUIRE_S3=1    blob/s3's MinIO cases must run
 #   make verify MOCHY_REQUIRE_DOCKER=1 the Docker sandbox's real-container cases must run
@@ -37,18 +38,24 @@ export GOFLAGS := -tags=purego
 # export data of go1.27 and fail on every package.
 STATICCHECK_PACKAGE := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 
-# Coarse concurrency defaults for typical ~4-core CI machines: -p 4 already
-# saturates 4 cores across 4 separate package processes (separate Go -race
-# heaps and separate PostgreSQL template databases), so UNIT_PARALLEL defaults
-# to 1 in full-module runs to avoid P*GOMAXPROCS oversubscription while direct
-# `go test ./pkg` runs and multi-core overrides still benefit from t.Parallel().
-P ?= 4
-UNIT_PARALLEL ?= 1
-
-# Parallel tests inside internal/e2e. Parallel-safe cases opt in via
-# t.Parallel(); capping concurrency keeps real server and container cases
-# within a 4c/8GB CI runner's memory and PostgreSQL connection budget.
-E2E_PARALLEL ?= 2
+# Adaptive concurrency defaults derived from detected logical cores (container
+# cgroup-quota aware via scripts/ci/cpu-cores.sh). P * UNIT_PARALLEL stays
+# within CORES so 4-core runners run 4 separate package processes (4x1, zero
+# intra-package PG template contention) while larger machines (8c/16c+) scale
+# both across-package P and intra-package UNIT_PARALLEL. Any variable can still
+# be overridden on the command line or via the environment.
+ifeq ($(origin CORES), undefined)
+CORES := $(shell sh scripts/ci/cpu-cores.sh)
+endif
+ifeq ($(origin UNIT_PARALLEL), undefined)
+UNIT_PARALLEL := $(shell awk -v c="$(CORES)" 'BEGIN { u = int(c / 4); if (u < 1) u = 1; if (u > 4) u = 4; print u }')
+endif
+ifeq ($(origin P), undefined)
+P := $(shell awk -v c="$(CORES)" -v u="$(UNIT_PARALLEL)" 'BEGIN { p = int(c / u); if (p < 1) p = 1; if (p > 8) p = 8; print p }')
+endif
+ifeq ($(origin E2E_PARALLEL), undefined)
+E2E_PARALLEL := $(shell awk -v c="$(CORES)" 'BEGIN { e = int((c + 2) / 2); if (e < 1) e = 1; if (e > 5) e = 5; print e }')
+endif
 
 # With a DSN the PG side has to run: a test that skips for a missing DSN fails
 # instead. Without one, MOCHY_REQUIRE_PG is left as the caller set it.

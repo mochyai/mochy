@@ -138,9 +138,9 @@ SKIP 名单已经按同样规则检查，e2e-frontend 的预期错误白名单�
 ### 2.1 单测
 
 - **查什么**：一个包里的规则。只用标准库，表驱动，替身手写；不用断言库和 mock 库，archtest 规则 3 会拦。
-- **命令**：`make verify-test`（依次跑 `verify-guard` 和 `verify-unit`，8.1 节）；`make verify-test P=1` 改并行包数（默认 4），`UNIT_PARALLEL` 改包内并行测试数（默认 1）。
+- **命令**：`make verify-test`（依次跑 `verify-guard` 和 `verify-unit`，8.1 节）；`CORES`、`P`、`UNIT_PARALLEL` 默认按可用核数自适应（可手动覆盖，如 `make verify-test P=1`）。
 - **怎样算过**：退出码 0（**已强制**）。
-- **为什么默认 `P=4`、`UNIT_PARALLEL=1` 并提前启动重型集成包**：纯 Go 的 SQLite 驱动与 PostgreSQL 模板克隆在 `-race` 下过度并发会拖慢执行并挤占 4 核机器的单用例预算。`-p 4` 在常见 4 核 CI 机器上已通过 4 个独立测试进程（彼此隔离的 `-race` 堆与 PostgreSQL 模板库）把 4 核跑满，全量 `verify-unit` 默认 `UNIT_PARALLEL=1` 避免 `P × GOMAXPROCS` 过度争用；单独跑 `go test ./pkg` 或在多核本机传入 `UNIT_PARALLEL=N` 时仍可利用各包内的 `t.Parallel()` 提速。同时把最重的集成/压力包（`./internal/run/app`、`./internal/host/wire`、`./internal/work/data`）写在 `./...` 前面（`go test` 自动去重），不放宽超时，也不减测试负载。各主要数据/集成包接入 `matrix.Main` / `s3server.Main` 复用预迁移模板与测试容器。
+- **为什么按可用核数自适应 `P` 与 `UNIT_PARALLEL` 并提前启动重型集成包**：`Makefile` 经 `scripts/ci/cpu-cores.sh` 检测可用逻辑核数（优先 `GOMAXPROCS`，在 Linux 容器内按 cgroup v2/v1 配额封顶），令 `P × UNIT_PARALLEL ≤ CORES`：4 核机器落到 `P=4, UNIT_PARALLEL=1`（4 个独立进程、4 份独立 `-race` 堆与 PostgreSQL 模板库，零过度争用），8/16+ 核机器自动按比例放大 `UNIT_PARALLEL`（上限 4）与 `P`（上限 8）吃满各包内的 `t.Parallel()`；单独跑 `go test ./pkg` 时同样直接享受包内并行。同时把最重的集成/压力包（`./internal/run/app`、`./internal/host/wire`、`./internal/work/data`）写在 `./...` 前面（`go test` 自动去重），不放宽超时，也不减测试负载。各主要数据/集成包接入 `matrix.Main` / `s3server.Main` 复用预迁移模板与测试容器。
 - **已知缺口**：
   - 任何格式的预设地址用例跳过，门禁都会失败（**已强制**）。
   - 带 `e2e` 构建标签的文件，`go vet ./...` 和 `staticcheck ./...` 都看不到。`make verify-static` 另跑一遍带 `-tags "e2e race"` 的 vet 和 staticcheck（**已强制**）。
@@ -628,7 +628,7 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 | `verify-guard` | 跑完整的 `./internal/archtest`（`-race` 并过 SKIP 名单，含 `TestArchitecture`、`TestGuard`、`TestGuardScripts`、类型级规则与所有元测试）；`singleimpl` 和 `skipcheck` 两个嵌套模块的单测（不依赖数据库或容器） |
 | `verify-unit` | 排除 `./internal/archtest` 后的全部包，提前启动 `./internal/run/app`、`./internal/host/wire`、`./internal/work/data`，`-race -count=1 -timeout 15m -p $(P) -parallel $(UNIT_PARALLEL)`，输出过 SKIP 名单 |
 | `verify-test` | 依次跑 `verify-guard` 和 `verify-unit`（顶层 `.NOTPARALLEL:` 防止 `make -j` 下 `TestGuard` 的 deadcode 与 `-race` 测试重叠） |
-| `verify-e2e` | 真二进制 `-race -count=1 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e`，输出过 SKIP 名单（`E2E_PARALLEL` 默认 2） |
+| `verify-e2e` | 真二进制 `-race -count=1 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e`，输出过 SKIP 名单（`E2E_PARALLEL` 按核数自适应，4 核为 3、上限 5） |
 | `verify-fuzz` | 每个 Fuzz 目标跑 `FUZZ_TIME`（默认 20s），任何一个失败就停 |
 | `verify-flake` | 先 `verify-fuzz`；再偶发历史包 `-race -count=20`（超时 60m）；再真二进制 e2e `-race -count=2 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e`；最后全部包 `-race -count=3 -shuffle=on`（超时 60m），并设 `MOCHY_MACHINE_SOAK=1` 和 `MOCHY_IDLE_WINDOW=60s`。后三步输出过 SKIP 名单 |
 
@@ -647,7 +647,7 @@ Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡�
 
 - `static` 跑 `make verify-static`、`make verify-guard`，再用 `scripts/guard/hygiene.sh --range "$BASE..$BRANCH_SHA"` 和 `scripts/guard/commitmsg.sh --range "$BASE..$BRANCH_SHA"` 查新增提交（`BASE` 为目标提交，`BRANCH_SHA` 为待推分支头，不含临时合并提交）。
 - `windows` 在 `windows-latest` 上跑 `go build -tags purego ./...`、桌面与客户端的 `go vet`，以及 `cmd/desktop`、`cmd/mochy`、`internal/host/data`、`internal/hostui`、`internal/machine` 的全量单测（过 SKIP 名单，`-env no-pg,no-machine-soak`）。
-- `verify` 和 `e2e` 分别跑 `make verify-unit`、`make verify-e2e E2E_PARALLEL=3`。用 PostgreSQL 17，配置 `TEST_DATABASE_DSN`，将 `MOCHY_REQUIRE_PG`、`MOCHY_REQUIRE_REDIS`、`MOCHY_REQUIRE_S3`、`MOCHY_REQUIRE_DOCKER` 都设为 1，保留 SQLite 与 PostgreSQL 矩阵、真实容器、race 和跳过名单检查。
+- `verify` 和 `e2e` 分别跑 `make verify-unit`、`make verify-e2e`（均按容器可用核数自适应并行度）。用 PostgreSQL 17，配置 `TEST_DATABASE_DSN`，将 `MOCHY_REQUIRE_PG`、`MOCHY_REQUIRE_REDIS`、`MOCHY_REQUIRE_S3`、`MOCHY_REQUIRE_DOCKER` 都设为 1，保留 SQLite 与 PostgreSQL 矩阵、真实容器、race 和跳过名单检查。
 - `harnesses-and-rollback` 要有完整历史，见 8.2、8.3 节。
 
 真浏览器联调见 `live.yml`。它编出带 `-race` 的真实 `cmd/server` 与生产构建的 `web/dist`，用 `web/playwright.live.config.ts`（`retries: 0`）在无头 Chromium 中跑 `web/e2e/live/`（只假模型上游、禁止 stub 任何后端 API，由前端 `live_e2e_no_stub` 棘轮机械守住），检查服务端日志零 `WARNING: DATA RACE`，并通过 `web/scripts/verify-live-report.mjs` 对 `playwright-report/live/results.json` 与 `summary.json` 核验脚本列出的全部主干场景、0 skip / 0 unexpected / 0 flaky、零重试及真实 `/api/*` 与假上游流量。
