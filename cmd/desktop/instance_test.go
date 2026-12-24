@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -93,6 +93,83 @@ func TestSecondLaunchNotResponding(t *testing.T) {
 	}
 	if _, err := sd.TryLock(); !errors.Is(err, app.ErrInstanceLocked) {
 		t.Errorf("TryLock after the second launch: %v, want the first holder to keep it", err)
+	}
+}
+
+type blockingBoot struct {
+	inner   *app.Boot
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingBoot) Run(ctx context.Context, in app.BootInput) (*app.Running, error) {
+	close(b.entered)
+	<-b.release
+	return b.inner.Run(ctx, in)
+}
+
+// While boot is still in progress, the control channel must already answer a
+// second launch and deliver its open-window request.
+func TestSecondLaunchDuringBoot(t *testing.T) {
+	dir := shortDir(t)
+	cfg := servingConfig(t, dir)
+	inst, err := claim(t.Context(), cfg, nil)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	d, err := newDesktop(cfg, procEnv, nil, nil)
+	if err != nil {
+		inst.Release()
+		t.Fatalf("newDesktop: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bt := &blockingBoot{inner: d.boot, entered: make(chan struct{}), release: make(chan struct{})}
+	opened := make(chan app.OpenWindow, 1)
+	listening := make(chan struct{})
+	sh := shell{
+		open:    func(w app.OpenWindow) error { opened <- w; return nil },
+		serving: func(string, func() string, func(context.Context) (int, error)) { close(listening) },
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := serveInstance(ctx, inst, sh, bt, d.drain, d.in, d.ticket)
+		inst.Release()
+		done <- err
+	}()
+
+	select {
+	case <-bt.entered:
+	case err := <-done:
+		t.Fatalf("serveInstance returned before boot: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("boot did not start")
+	}
+
+	if err := run(t.Context(), testConfig(dir), []string{"during-boot"}, ignoreOpen); !errors.Is(err, app.ErrHandedOff) {
+		close(bt.release)
+		t.Fatalf("second launch during boot = %v, want ErrHandedOff", err)
+	}
+	select {
+	case w := <-opened:
+		if !slices.Equal(w.Args, []string{"during-boot"}) {
+			t.Errorf("open window args = %q, want [during-boot]", w.Args)
+		}
+	default:
+		t.Fatal("second launch was not delivered during boot")
+	}
+
+	close(bt.release)
+	select {
+	case <-listening:
+	case err := <-done:
+		t.Fatalf("serveInstance returned before serving: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for desktop to listen")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("serveInstance: %v", err)
 	}
 }
 

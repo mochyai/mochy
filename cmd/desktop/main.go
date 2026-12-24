@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 // Command desktop is the desktop form: one process over a locked state
 // directory, with this host registered as the owner's local machine. It
@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 	// A cron monitor's zone resolves the same whether or not the host has
 	// a time zone database.
 	_ "time/tzdata"
@@ -112,7 +113,7 @@ func runWindowed(cfg config, args []string) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newWindows(ctx, cancel, logs)
+	w := newWindows(ctx, cancel, cfg.StateDir, logs)
 	var serveErr error
 	served := make(chan struct{})
 	go func() {
@@ -187,11 +188,13 @@ func claim(ctx context.Context, cfg config, args []string) (*app.Instance, error
 // request; serving, when set, is called once the server listens, with the
 // page's address, a source of single-use page tickets and a count of the
 // runs going on; draining, when set, runs synchronously as soon as a signal
-// or ctx cancellation begins a drain.
+// or ctx cancellation begins a drain; drainGrace, when set, returns any
+// OS-bounded grace cap to apply before draining starts.
 type shell struct {
-	open     func(app.OpenWindow) error
-	serving  func(base string, ticket func() string, runs func(context.Context) (int, error))
-	draining func()
+	open       func(app.OpenWindow) error
+	serving    func(base string, ticket func() string, runs func(context.Context) (int, error))
+	draining   func()
+	drainGrace func() time.Duration
 	// ui is the windows' host screen; nil when headless.
 	ui hostui.UI
 }
@@ -220,6 +223,17 @@ func serve(ctx context.Context, cfg config, inst *app.Instance, sh shell, env fu
 	d, err := newDesktop(cfg, env, sh.ui, onMetrics)
 	if err != nil {
 		return "", err
+	}
+	if sh.drainGrace != nil {
+		prev := sh.draining
+		sh.draining = func() {
+			if g := sh.drainGrace(); g > 0 {
+				d.drain.CapGrace(g)
+			}
+			if prev != nil {
+				prev()
+			}
+		}
 	}
 	return serveInstance(ctx, inst, sh, d.boot, d.drain, d.in, d.ticket)
 }

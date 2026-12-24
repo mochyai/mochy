@@ -175,10 +175,12 @@ var thirdParty = map[string][]string{
 		"github.com/lmittmann/tint", "golang.org/x/term"},
 	// The executor's job objects, pseudoconsoles and named pipes on Windows.
 	"machine/hostexec": {"golang.org/x/sys/windows"},
+	// State-directory instance locking and per-user named-pipe control channel on Windows.
+	"host/data": {"golang.org/x/sys/windows", "github.com/Microsoft/go-winio"},
 	// The desktop's windows, tray and quit run on Wails, and so does its host
 	// screen provider; keeping the system awake and remembering the window's
-	// frame are Objective-C calls without cgo.
-	"cmd/desktop":  {"github.com/wailsapp/wails/v3", "github.com/ebitengine/purego"},
+	// frame use Objective-C/GTK4 without cgo on macOS/Linux and Win32/registry APIs on Windows.
+	"cmd/desktop":  {"github.com/wailsapp/wails/v3", "github.com/ebitengine/purego", "golang.org/x/sys/windows"},
 	"hostui/wails": {"github.com/wailsapp/wails/v3"},
 }
 

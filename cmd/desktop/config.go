@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/domain"
@@ -126,7 +128,7 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (c
 		}
 		fs.DurationVar(f.v, f.name, *f.v, f.usage+" (env "+f.env+")")
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(filterPlatformArgs(args, runtime.GOOS)); err != nil {
 		return config{}, err
 	}
 	if fs.NArg() > 0 {
@@ -181,6 +183,23 @@ func defaultOr(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// filterPlatformArgs drops OS-injected launch switches that are not desktop
+// flags. On Windows, DCOM passes -Embedding or /Embedding when activating the
+// registered toast notification LocalServer32 while Mochy is closed.
+func filterPlatformArgs(args []string, goos string) []string {
+	if goos != "windows" {
+		return args
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if strings.EqualFold(a, "-Embedding") || strings.EqualFold(a, "/Embedding") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // defaultStateDir is UserConfigDir/mochy/desktop: the user's-machine client

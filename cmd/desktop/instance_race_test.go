@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -8,12 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/app"
-	"github.com/mochyai/mochy/internal/testkit"
 )
 
 func TestTwoConcurrentFirstLaunches(t *testing.T) {
@@ -83,79 +82,23 @@ func TestDesktopRestartsAfterCrashedHolder(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("killed holder exited successfully")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "control.sock")); err != nil {
-		t.Fatalf("stale socket: %v", err)
+	if runtime.GOOS != "windows" {
+		if _, err := os.Stat(filepath.Join(dir, "control.sock")); err != nil {
+			t.Fatalf("stale socket: %v", err)
+		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	restarted := make(chan error, 1)
 	go func() { restarted <- run(ctx, cfg, nil, ignoreOpen) }()
 	waitServing(t, cfg.Listen, restarted)
-	// The restarted holder took over the dead one's socket: a launch now is
-	// handed to it, not left asking a socket nobody serves.
+	// The restarted holder took over the dead one's control channel: a launch now is
+	// handed to it, not left asking a channel nobody serves.
 	if err := run(t.Context(), testConfig(dir), []string{"after-crash"}, ignoreOpen); !errors.Is(err, app.ErrHandedOff) {
 		t.Fatalf("launch after the restart = %v, want ErrHandedOff", err)
 	}
 	cancel()
 	if err := <-restarted; err != nil {
-		t.Fatal(err)
-	}
-}
-
-// Reading the existing root key can block during boot. The control socket
-// must already acknowledge another launch while that read is pending.
-func TestSecondLaunchDuringSlowBoot(t *testing.T) {
-	useStubShell(t)
-	dir := shortDir(t)
-	path := filepath.Join(dir, "root-key")
-	if err := syscall.Mkfifo(path, 0600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	cfg := servingConfig(t, dir)
-	done := make(chan error, 1)
-	opened := make(chan app.OpenWindow, 1)
-	go func() { done <- run(ctx, cfg, nil, func(w app.OpenWindow) error { opened <- w; return nil }) }()
-	// A non-blocking write open fails with ENXIO until a reader exists, so it
-	// succeeds only once boot is reading the key; closing the writer earlier
-	// would discard the key and leave boot blocked in open.
-	var key *os.File
-	testkit.Eventually(t, "boot reads the root key", 10*time.Second, func() bool {
-		f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
-		if errors.Is(err, syscall.ENXIO) {
-			return false
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		key = f
-		return true
-	})
-	defer key.Close()
-	if err := run(t.Context(), testConfig(dir), []string{"second"}, ignoreOpen); !errors.Is(err, app.ErrHandedOff) {
-		t.Fatalf("second launch during boot: %v", err)
-	}
-	select {
-	case <-opened:
-	default:
-		t.Fatal("second launch was not delivered")
-	}
-	// The writer is still open, so the handoff happened while boot was pending.
-	select {
-	case err := <-done:
-		t.Fatalf("boot returned before key read: %v", err)
-	default:
-	}
-	if _, err := key.WriteString("slow-boot-root-key"); err != nil {
-		t.Fatal(err)
-	}
-	if err := key.Close(); err != nil {
-		t.Fatal(err)
-	}
-	waitServing(t, cfg.Listen, done)
-	cancel()
-	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 }

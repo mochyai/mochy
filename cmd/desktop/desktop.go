@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -177,11 +177,21 @@ const hostEnvPrefix = "MOCHY_"
 func userEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, hostEnvPrefix) {
+		if !isHostEnv(kv) {
 			out = append(out, kv)
 		}
 	}
 	return out
+}
+
+// isHostEnv reports whether kv sets one of the desktop server's MOCHY_*
+// variables. Matching is case-insensitive on Windows, where environment
+// variable names are case-insensitive.
+func isHostEnv(kv string) bool {
+	if runtime.GOOS == "windows" {
+		return len(kv) >= len(hostEnvPrefix) && strings.EqualFold(kv[:len(hostEnvPrefix)], hostEnvPrefix)
+	}
+	return strings.HasPrefix(kv, hostEnvPrefix)
 }
 
 // localMachine registers this host as the owner's local machine and links

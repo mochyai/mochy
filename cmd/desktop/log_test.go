@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -65,5 +65,24 @@ func TestNewLogHandlerFormatsLevelsAndCorrelation(t *testing.T) {
 	}
 	if _, _, err := parseLogOptions("info", "yaml"); !errors.Is(err, domain.ErrInvalidConfig) {
 		t.Fatalf("bad format err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("invalid handle") }
+
+// logTee keeps writing to the log file even when stderr has no valid console
+// handle (as happens under the Windows GUI subsystem).
+func TestLogTeeWritesFileWhenConsoleFails(t *testing.T) {
+	var file bytes.Buffer
+	tee := logTee{file: &file, console: failingWriter{}}
+	msg := "desktop: listening on 127.0.0.1:20000\n"
+	n, err := tee.Write([]byte(msg))
+	if err != nil || n != len(msg) {
+		t.Fatalf("Write = (%d, %v), want (%d, nil)", n, err, len(msg))
+	}
+	if file.String() != msg {
+		t.Fatalf("file = %q, want %q", file.String(), msg)
 	}
 }

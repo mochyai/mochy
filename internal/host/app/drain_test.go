@@ -264,3 +264,29 @@ func TestReadinessFlipsBeforeTheProbeDelayEnds(t *testing.T) {
 		}
 	})
 }
+
+func TestDrainCapGrace(t *testing.T) {
+	h := newHarness()
+	in := desktopInput()
+	in.Cfg.Timings = domain.Timings{LivenessTTL: 2 * time.Second, DrainGrace: 20 * time.Second, DrainProbeDelay: 5 * time.Second}
+	run, err := h.boot().Run(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotDeadline time.Time
+	h.rt.drain = func(ctx context.Context) error {
+		gotDeadline, _ = ctx.Deadline()
+		return nil
+	}
+	d := NewDrain(run.Proc, h.clk)
+	d.CapGrace(3 * time.Second)
+	before := time.Now()
+	reason, err := d.Run(context.Background())
+	after := time.Now()
+	if reason != domain.StopDrained || err != nil {
+		t.Fatalf("Run = %q, %v; want drained, nil", reason, err)
+	}
+	if gotDeadline.Before(before.Add(3*time.Second)) || gotDeadline.After(after.Add(3*time.Second)) {
+		t.Fatalf("drain deadline = %v, want within [%v, %v]", gotDeadline, before.Add(3*time.Second), after.Add(3*time.Second))
+	}
+}

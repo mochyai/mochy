@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -221,5 +221,17 @@ func TestStopOutcomeDistinguishesDeadlineAndTeardownErrors(t *testing.T) {
 	}
 	if got := exitCode(retireErr); got != 1 || buf.Len() != 0 {
 		t.Fatalf("exitCode(retireErr) = %d output=%q, want 1 and no stderr output", got, buf.String())
+	}
+}
+
+func TestDrainGraceExposedThroughShell(t *testing.T) {
+	w := &windows{}
+	sh := w.shell()
+	if got := sh.drainGrace(); got != 0 {
+		t.Fatalf("initial drainGrace() = %v, want 0", got)
+	}
+	w.sessionGrace.Store(int64(3 * time.Second))
+	if got := sh.drainGrace(); got != 3*time.Second {
+		t.Fatalf("drainGrace() = %v, want 3s", got)
 	}
 }

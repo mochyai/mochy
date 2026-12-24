@@ -35,10 +35,16 @@ var (
 	_ app.RootKeyStore    = (*Dir)(nil)
 )
 
-// Open creates path (0700) when absent.
+// Open creates path (0700 on Unix, protected current-user ACL on Windows) when absent.
 func Open(path string) (*Dir, error) {
+	_, statErr := os.Stat(path)
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return nil, fmt.Errorf("statedir: %w", err)
+	}
+	if errors.Is(statErr, os.ErrNotExist) {
+		if err := secureDir(path); err != nil {
+			return nil, fmt.Errorf("statedir: %w", err)
+		}
 	}
 	return &Dir{path: path, getenv: os.Getenv}, nil
 }

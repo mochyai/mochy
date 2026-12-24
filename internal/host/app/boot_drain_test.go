@@ -54,7 +54,7 @@ func TestServingNeverFollowsDrain(t *testing.T) {
 	if err := p.boot(plan); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := p.beginDrain(time.Now()); err != nil {
+	if _, _, err := p.beginDrain(time.Now(), 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.markServing(h.rt, h.db); !errors.Is(err, domain.ErrInvalidTransition) {

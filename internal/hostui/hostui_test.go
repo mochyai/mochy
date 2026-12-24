@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -114,13 +115,17 @@ func TestScreenNotifiesWithAPageOfThisServer(t *testing.T) {
 func TestScreenNamesFilesByAbsolutePath(t *testing.T) {
 	ctx := context.Background()
 	s, sc := newScreen()
-	if err := s.Reveal(ctx, "/work/project/../notes.md"); err != nil {
+	base := t.TempDir()
+	sep := string(filepath.Separator)
+	notes := base + sep + "project" + sep + ".." + sep + "notes.md"
+	report := filepath.Join(base, "report.pdf")
+	if err := s.Reveal(ctx, notes); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.OpenPath(ctx, "/work/report.pdf"); err != nil {
+	if err := s.OpenPath(ctx, report); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"", "notes.md", "./a", "~/a", "/a\x00b"} {
+	for _, bad := range []string{"", "notes.md", "./a", "~/a", filepath.Join(base, "a\x00b")} {
 		if err := s.Reveal(ctx, bad); !errors.Is(err, hostui.ErrRequest) {
 			t.Fatalf("Reveal(%q) = %v; want ErrRequest", bad, err)
 		}
@@ -128,7 +133,8 @@ func TestScreenNamesFilesByAbsolutePath(t *testing.T) {
 			t.Fatalf("OpenPath(%q) = %v; want ErrRequest", bad, err)
 		}
 	}
-	if len(sc.revealed) != 1 || sc.revealed[0] != "/work/notes.md" || len(sc.launched) != 1 || sc.launched[0] != "/work/report.pdf" {
+	wantNotes := filepath.Join(base, "notes.md")
+	if len(sc.revealed) != 1 || sc.revealed[0] != wantNotes || len(sc.launched) != 1 || sc.launched[0] != report {
 		t.Fatalf("revealed %v, launched %v", sc.revealed, sc.launched)
 	}
 }

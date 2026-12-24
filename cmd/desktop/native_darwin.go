@@ -4,6 +4,7 @@ package main
 
 import (
 	"sync"
+	"time"
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -43,7 +44,7 @@ func (a *awake) hold(on bool) {
 // rememberFrame has the system keep win's size and position and restore
 // them the next time; it brings a frame saved on a screen that is gone
 // back onto one that is there. Only one window carries the name.
-func rememberFrame(win application.Window) {
+func rememberFrame(win application.Window) func() {
 	application.InvokeSync(func() {
 		ns := win.NativeWindow()
 		if ns == nil {
@@ -53,6 +54,7 @@ func rememberFrame(win application.Window) {
 		objc.ID(ns).Send(objc.RegisterName("setFrameUsingName:"), name)
 		objc.ID(ns).Send(objc.RegisterName("setFrameAutosaveName:"), name)
 	})
+	return nil
 }
 
 // Apple event codes (AppleEvents.h, AERegistry.h): the quit event, its
@@ -70,10 +72,11 @@ const (
 )
 
 // sessionEnding reports whether the quit being answered on this, the main,
-// thread is the system's for a logout, restart or shutdown. A quit from the
-// menu, the keyboard, the tray or the Dock is not.
-func sessionEnding() bool {
-	return endsSession(objc.ID(objc.GetClass("NSAppleEventManager")).
+// thread is the system's for a logout, restart or shutdown, along with any
+// OS-specific cap on drain grace (0 uses the configured grace). A quit from
+// the menu, the keyboard, the tray or the Dock is not.
+func sessionEnding() (time.Duration, bool) {
+	return 0, endsSession(objc.ID(objc.GetClass("NSAppleEventManager")).
 		Send(objc.RegisterName("sharedAppleEventManager")).Send(objc.RegisterName("currentAppleEvent")))
 }
 
@@ -94,6 +97,12 @@ func endsSession(ev objc.ID) bool {
 		}
 	}
 	return false
+}
+
+func configureAppOptions(opts *application.Options, stateDir string) {
+	if stateDir != "" {
+		opts.Mac = application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false}
+	}
 }
 
 func nsString(s string) objc.ID {

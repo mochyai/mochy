@@ -1,11 +1,14 @@
 name: release
 
 # A version tag (v*) publishes one release folder on that tag's release:
-# the macOS desktop app for Apple silicon and Intel, ad-hoc signed, with
-# install-desktop.sh, and the user-machine client with install.sh and
-# install.ps1. One SHA256SUMS covers both; each installer looks its own file
-# up in it. The latest release is the default download URL of
-# install-desktop.sh and of the server's machines.download_url.
+# the macOS desktop app for Apple silicon and Intel (ad-hoc signed, with
+# install-desktop.sh), the Linux desktop app for amd64 and arm64 (with
+# install-desktop.sh), the Windows desktop app for amd64 and arm64 (unsigned,
+# with install-desktop.ps1), and the user-machine client with install.sh and
+# install.ps1. One SHA256SUMS covers all of them; each installer looks its own
+# file up in it. The latest release is the default download URL of
+# install-desktop.sh, install-desktop.ps1, and the server's
+# machines.download_url.
 # A manual run builds the same and keeps it as the run's artifact without
 # publishing.
 on:
@@ -62,7 +65,7 @@ jobs:
           echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
 
       - name: Build the desktop app
-        run: scripts/desktop/build.sh "${{ steps.meta.outputs.version }}" dist/desktop darwin/arm64 darwin/amd64
+        run: scripts/desktop/build.sh "${{ steps.meta.outputs.version }}" dist/desktop darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
       - name: Build the user-machine client
         run: scripts/client/build.sh "${{ steps.meta.outputs.version }}" dist/client
@@ -70,7 +73,8 @@ jobs:
       - name: Gather the release folder
         run: |
           mkdir dist/release
-          cp dist/desktop/Mochy-darwin-*.tar.gz dist/desktop/install-desktop.sh \
+          cp dist/desktop/Mochy-darwin-*.tar.gz dist/desktop/Mochy-linux-*.tar.gz dist/desktop/Mochy-windows-*.zip \
+            dist/desktop/install-desktop.sh dist/desktop/install-desktop.ps1 \
             dist/client/mochy-* dist/client/install.sh dist/client/install.ps1 dist/release/
           cat dist/desktop/SHA256SUMS dist/client/SHA256SUMS > dist/release/SHA256SUMS
 

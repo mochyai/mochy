@@ -121,13 +121,21 @@ Mochy 从第一行代码起，就锚定现代 Agent 运行时的最佳实践设�
 
 ### 1. 桌面版（本机开箱即用）
 
-无需配置任何开发环境，内置本地 SQLite 存储与本机执行环境（需要用浏览器时，点击菜单栏 Mochy 图标选择 **Open in Browser** 即可）。在 macOS 终端执行下面一行命令，自动识别 Apple Silicon / Intel 芯片、校验 `SHA256SUMS` 并完成安装启动：
+无需配置任何开发环境，内置本地 SQLite 存储与本机执行环境（需要用浏览器时，在菜单栏、系统托盘或窗口 `File` 菜单选择 **Open in Browser** 即可）。
+
+- **macOS / Linux**（自动识别系统与芯片架构、校验 `SHA256SUMS` 并安装启动）：
 
 ```sh
 curl -fsSL https://github.com/mochyai/mochy/releases/latest/download/install-desktop.sh | sh
 ```
 
-也可以直接前往 [GitHub Releases](https://github.com/mochyai/mochy/releases/latest) 手动下载对应芯片架构的桌面安装包（卸载与本地数据备份恢复说明见 [快速开始 · 桌面版](docs/quickstart.md#桌面版)）。
+- **Windows**（PowerShell，自动识别 `amd64` / `arm64`、校验 `SHA256SUMS` 并创建开始菜单快捷方式）：
+
+```powershell
+irm https://github.com/mochyai/mochy/releases/latest/download/install-desktop.ps1 | iex
+```
+
+也可以直接前往 [GitHub Releases](https://github.com/mochyai/mochy/releases/latest) 手动下载对应系统与芯片架构的桌面安装包（Linux 运行时依赖、卸载与本地数据备份恢复说明见 [快速开始 · 桌面版](docs/quickstart.md#桌面版)）。
 
 ### 2. 单机版（个人服务器 / NAS 一键部署）
 

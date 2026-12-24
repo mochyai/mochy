@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -57,6 +57,23 @@ func newLogHandler(w io.Writer, lvl slog.Level, asJSON bool) slog.Handler {
 	return obs.NewLogHandler(slog.NewTextHandler(w, opts))
 }
 
+// logTee writes every record to the rotated log file first and mirrors it
+// best-effort to stderr. Under the Windows GUI subsystem (-H=windowsgui),
+// os.Stderr has no valid console handle when launched from Explorer or the
+// Start Menu, which would make io.MultiWriter abort before reaching the file.
+type logTee struct {
+	file    io.Writer
+	console io.Writer
+}
+
+func (t logTee) Write(p []byte) (int, error) {
+	n, err := t.file.Write(p)
+	if t.console != nil {
+		_, _ = t.console.Write(p) // best-effort: GUI subsystem may have no stderr handle
+	}
+	return n, err
+}
+
 // openLog adds the rotated file logs/desktop.log of the state directory to
 // stderr and makes it the default slog output, with the server's rotation
 // defaults. A second launch that hands off appends its report there too.
@@ -73,7 +90,7 @@ func openLog(stateDir, level, format string) (close func() error, err error) {
 	if err != nil {
 		return nil, err
 	}
-	stderr = io.MultiWriter(os.Stderr, f)
+	stderr = logTee{file: f, console: os.Stderr}
 	slog.SetDefault(slog.New(newLogHandler(stderr, lvl, asJSON)))
 	return f.Close, nil
 }

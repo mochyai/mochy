@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/domain"
@@ -14,12 +15,29 @@ import (
 // Drain handles SIGTERM, SIGINT and desktop exit. Its grace and probe
 // delay are the booted plan's Timings.
 type Drain struct {
-	proc *ProcessHolder
-	clk  kernel.Clock
+	proc     *ProcessHolder
+	clk      kernel.Clock
+	maxGrace atomic.Int64
 }
 
 func NewDrain(proc *ProcessHolder, clk kernel.Clock) *Drain {
 	return &Drain{proc: proc, clk: clk}
+}
+
+// CapGrace lowers the drain grace used by Run when positive.
+func (d *Drain) CapGrace(max time.Duration) {
+	if max <= 0 {
+		return
+	}
+	for {
+		cur := d.maxGrace.Load()
+		if cur > 0 && cur <= int64(max) {
+			return
+		}
+		if d.maxGrace.CompareAndSwap(cur, int64(max)) {
+			return
+		}
+	}
 }
 
 // Run drains once and returns the stop reason. A repeated call, or one
@@ -32,7 +50,7 @@ func NewDrain(proc *ProcessHolder, clk kernel.Clock) *Drain {
 // crash does, and the liveness row's expiry hands the unfinished work to
 // the next one.
 func (d *Drain) Run(ctx context.Context) (domain.StopReason, error) {
-	prev, tm, err := d.proc.beginDrain(d.clk.Now())
+	prev, tm, err := d.proc.beginDrain(d.clk.Now(), time.Duration(d.maxGrace.Load()))
 	if err != nil || prev != domain.StateServing {
 		return d.wait(ctx)
 	}

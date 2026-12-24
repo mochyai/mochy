@@ -303,14 +303,15 @@ jobs:
           path: ${{ steps.go.outputs.gocache-paths }}
           key: ${{ steps.go.outputs.gobuild-key }}
 
-  # The user-machine client on Windows: job objects, the pseudoconsole and
-  # drive paths, which no Unix runner exercises, and the execution-
-  # environment contract on them. Git for Windows' usr/bin
-  # puts the POSIX sh and coreutils the execenv contract runs on PATH. No
-  # -race: it needs cgo, which this runner has no compiler for.
+  # The desktop app and user-machine client on Windows: instance lock,
+  # named-pipe control channel, native window/power hooks, job objects,
+  # pseudoconsole and drive paths, which no Unix runner exercises, plus the
+  # execution-environment contract on them. Git for Windows' usr/bin puts the
+  # POSIX sh and coreutils the execenv contract runs on PATH. No -race: it
+  # needs cgo, which this runner has no compiler for.
   windows:
     if: ${{ !inputs.flake }}
-    name: Windows client
+    name: Windows desktop and client
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -329,8 +330,8 @@ jobs:
 
       - name: Build and vet
         run: |
-          go build ./...
-          go vet ./cmd/mochy/... ./internal/machine/...
+          go build -tags purego ./...
+          go vet -tags purego ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/hostui/...
 
       # The same pinned release as the Linux jobs; the chocolatey feed does
       # not carry 14.1.1.
@@ -349,7 +350,7 @@ jobs:
           GOTRACEBACK: all
         run: |
           export PATH="/c/Program Files/Git/usr/bin:$PATH"
-          go -C scripts/guard/skipcheck run . -root ../../.. -env no-pg,no-machine-soak go test -count=1 -timeout 15m ./cmd/mochy/... ./internal/machine/...
+          go -C scripts/guard/skipcheck run . -root ../../.. -env no-pg,no-machine-soak go test -tags purego -count=1 -timeout 15m ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/hostui/...
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}

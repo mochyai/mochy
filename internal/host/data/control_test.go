@@ -1,13 +1,9 @@
-//go:build unix
-
 package data
 
 import (
 	"context"
 	"errors"
-	"net"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -48,7 +44,7 @@ func TestTryLockExclusive(t *testing.T) {
 	again()
 }
 
-// listen serves d until the test ends and waits until the socket is bound.
+// listen serves d until the test ends and waits until the endpoint is bound.
 func listen(t *testing.T, d *Dir, serve func(app.OpenWindow) error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -60,24 +56,14 @@ func listen(t *testing.T, d *Dir, serve func(app.OpenWindow) error) {
 			t.Errorf("Listen: %v", err)
 		}
 	})
-	testkit.Eventually(t, "control socket accepts connections", 10*time.Second, func() bool {
-		c, err := net.Dial("unix", filepath.Join(d.path, controlFile))
-		if err != nil {
-			return false
-		}
-		if err := c.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return true
+	testkit.Eventually(t, "control endpoint accepts connections", 10*time.Second, func() bool {
+		return probeControl(t, d)
 	})
 }
 
 func TestAskAcknowledged(t *testing.T) {
 	d := shortDir(t)
-	// A socket file left by a crashed holder does not stop Listen.
-	if err := os.WriteFile(filepath.Join(d.path, controlFile), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	prepareControlBeforeListen(t, d)
 	got := make(chan app.OpenWindow, 1)
 	listen(t, d, func(w app.OpenWindow) error { got <- w; return nil })
 	ctx, cancel := context.WithTimeout(t.Context(), app.ControlTimeout)
@@ -89,10 +75,7 @@ func TestAskAcknowledged(t *testing.T) {
 	if w := <-got; !slices.Equal(w.Args, args) {
 		t.Errorf("served %q, want %q", w.Args, args)
 	}
-	// Listen accepts only after setting the socket permissions.
-	if m := mode(t, d, controlFile); m != 0o600 {
-		t.Errorf("control.sock mode = %v, want 0600", m)
-	}
+	checkControlPermissions(t, d)
 }
 
 func TestAskNotResponding(t *testing.T) {

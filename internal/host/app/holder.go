@@ -108,12 +108,19 @@ func (h *ProcessHolder) markServing(rt Runtime, db store.DB) error {
 }
 
 // beginDrain moves to Draining with the deadline now plus the process's
-// drain grace and cancels Boot's ctx. It returns the state before the call
-// and the timings used; a repeat call changes nothing.
-func (h *ProcessHolder) beginDrain(now time.Time) (domain.State, domain.Timings, error) {
+// drain grace (capped by maxGrace when positive) and cancels Boot's ctx. It
+// returns the state before the call and the timings used; a repeat call
+// changes nothing.
+func (h *ProcessHolder) beginDrain(now time.Time, maxGrace time.Duration) (domain.State, domain.Timings, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	prev, tm := h.proc.State(), h.proc.Timings()
+	if maxGrace > 0 && maxGrace < tm.DrainGrace {
+		tm.DrainGrace = maxGrace
+		if tm.DrainProbeDelay >= tm.DrainGrace {
+			tm.DrainProbeDelay = 0
+		}
+	}
 	if err := h.proc.BeginDrain(now.Add(tm.DrainGrace)); err != nil {
 		return prev, tm, err
 	}

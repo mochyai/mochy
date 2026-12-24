@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -201,6 +201,18 @@ func TestDefaultStateDirLeavesTheClientsDirectory(t *testing.T) {
 	}
 	if got := defaultStateDir(env); got != "/x/state" {
 		t.Fatalf("with %s set: %q", StateDirEnv, got)
+	}
+}
+
+func TestFilterPlatformArgsStripsWindowsEmbedding(t *testing.T) {
+	args := []string{"-Embedding", "--state-dir", "/s", "/embedding", "--headless"}
+	gotWin := filterPlatformArgs(args, "windows")
+	if len(gotWin) != 3 || gotWin[0] != "--state-dir" || gotWin[1] != "/s" || gotWin[2] != "--headless" {
+		t.Fatalf("windows filterPlatformArgs = %v, want [--state-dir /s --headless]", gotWin)
+	}
+	gotMac := filterPlatformArgs(args, "darwin")
+	if len(gotMac) != len(args) {
+		t.Fatalf("darwin filterPlatformArgs = %v, want unchanged %v", gotMac, args)
 	}
 }
 

@@ -3,7 +3,6 @@ package data
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -22,15 +21,6 @@ func open(t *testing.T, env map[string]string) *Dir {
 	return d
 }
 
-func mode(t *testing.T, d *Dir, name string) os.FileMode {
-	t.Helper()
-	fi, err := os.Stat(filepath.Join(d.path, name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fi.Mode().Perm()
-}
-
 func TestInstallIDStable(t *testing.T) {
 	d := open(t, nil)
 	a, err := d.InstallID()
@@ -45,9 +35,7 @@ func TestInstallIDStable(t *testing.T) {
 	if c, _ := again.InstallID(); c != a {
 		t.Fatalf("reopened InstallID = %q, want %q", c, a)
 	}
-	if m := mode(t, d, installFile); m != 0o600 {
-		t.Fatalf("mode = %v", m)
-	}
+	assertPrivateFile(t, d, installFile)
 }
 
 func TestRootKey(t *testing.T) {
@@ -90,9 +78,7 @@ func TestCreateKeepsExisting(t *testing.T) {
 	if k, _ := d.Load(); k.Reveal() != "first" {
 		t.Fatalf("Load = %q, want first", k.Reveal())
 	}
-	if m := mode(t, d, rootKeyFile); m != 0o600 {
-		t.Fatalf("mode = %v", m)
-	}
+	assertPrivateFile(t, d, rootKeyFile)
 	if left, _ := filepath.Glob(filepath.Join(d.path, ".*")); len(left) != 0 {
 		t.Fatalf("temp files left: %v", left)
 	}
@@ -135,9 +121,7 @@ func TestConcurrentCreateSingleWinner(t *testing.T) {
 		if err != nil || got.Reveal() != fmt.Sprintf("key-%d", winner) {
 			t.Fatalf("trial %d: Load = %q, %v; want key-%d", trial, got.Reveal(), err, winner)
 		}
-		if m := mode(t, d, rootKeyFile); m != 0o600 {
-			t.Fatalf("trial %d: mode = %v", trial, m)
-		}
+		assertPrivateFile(t, d, rootKeyFile)
 		if left, _ := filepath.Glob(filepath.Join(d.path, ".*")); len(left) != 0 {
 			t.Fatalf("trial %d: temp files left: %v", trial, left)
 		}

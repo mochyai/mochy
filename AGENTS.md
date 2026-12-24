@@ -67,7 +67,7 @@ make -C e2e-frontend old run multi                   # 旧前端跑新后端
 make -C difftest load                                # 压测与每轮往返数
 make -C difftest budget                              # 每轮语句数、事务数、往返数对 difftest/load/budget.json，超预算失败
 TEST_DATABASE_DSN=postgres://... scripts/rollback-check.sh <上一版提交>  # 上一版 server 在本版迁移后的库上读写
-scripts/desktop/build.sh [版本] [输出目录] [os/arch ...]  # 桌面应用：前端嵌进二进制，macOS 出 .app（只做 ad-hoc 签名），Linux 出 tar.gz
+scripts/desktop/build.sh [版本] [输出目录] [os/arch ...]  # 桌面应用：前端嵌进二进制，macOS 出 .app（只做 ad-hoc 签名）与 tar.gz，Linux 出 tar.gz，Windows 出 .zip
 ```
 
 `cmd/desktop` 链接 Wails，用它的免 cgo 后端（`purego` 标签）。`make` 经 `GOFLAGS=-tags=purego` 统一带上；不经 `make` 直接跑会编到 `cmd/desktop` 的 go 命令时也要带上，否则会编 cgo 后端，Linux 上要装 GTK 和 WebKitGTK 的开发包。

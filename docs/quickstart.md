@@ -4,7 +4,7 @@
 
 | 使用场景 | 启动方式 | 登录和存储 |
 | --- | --- | --- |
-| 在 Mac 上用独立桌面窗口，让 Agent 直接操作本机 | [Mac 桌面版](#桌面版) | 本机免登，SQLite |
+| 在 Mac、Windows 或 Linux 上用独立桌面窗口，让 Agent 直接操作本机 | [桌面版](#桌面版) | 本机免登，SQLite |
 | 在个人服务器、NAS 或本机用 Docker 一键体验 | [单机版（Docker Compose）](#单机版) | 单密码登录（`MOCHY_PASSWORD`），SQLite + 本地目录 |
 | 已有数据库、对象存储和统一身份服务 | [云端部署](#接入-oidc) | OIDC、PostgreSQL、S3 |
 
@@ -12,23 +12,44 @@
 
 ## 桌面版
 
-在 macOS 终端执行下面一行命令，自动识别 Apple Silicon / Intel 芯片、校验 `SHA256SUMS` 文件摘要、清理系统隔离标记（免 Gatekeeper 拦截弹窗），将 `Mochy.app` 装入 `/Applications`（无写权限时退回 `~/Applications`）并启动：
+- **macOS / Linux**：在终端执行下面一行命令，自动识别系统与芯片架构、校验 `SHA256SUMS` 并完成安装启动：
 
 ```sh
 curl -fsSL https://github.com/mochyai/mochy/releases/latest/download/install-desktop.sh | sh
 ```
 
-也可以前往 [GitHub Releases](https://github.com/mochyai/mochy/releases/latest) 手动下载对应芯片架构的 `Mochy-darwin-arm64.tar.gz` 或 `Mochy-darwin-amd64.tar.gz`。
+  - macOS 自动清理隔离标记（免 Gatekeeper 拦截弹窗），将 `Mochy.app` 装入 `/Applications`（无写权限时退回 `~/Applications`）。
+  - Linux 装入 `~/.local/share/mochy-desktop` 并写入 `~/.local/bin/mochy-desktop` 软链及桌面应用菜单项。运行时依赖 GTK4 与 WebKitGTK 6.0（Debian/Ubuntu：`sudo apt install libgtk-4-1 libwebkitgtk-6.0-4`；Fedora：`sudo dnf install gtk4 webkitgtk6.0`；Arch：`sudo pacman -S gtk4 webkitgtk-6.0`）。
 
-桌面应用已内嵌前端页面与本机服务，无需另起进程。需要在浏览器中打开时，点击菜单栏的 Mochy 图标并选择「Open in Browser」。
+- **Windows**（PowerShell，Windows 11 自带 WebView2 Runtime；Windows 10 如未安装需先装 Evergreen WebView2 Runtime）：
+
+```powershell
+irm https://github.com/mochyai/mochy/releases/latest/download/install-desktop.ps1 | iex
+```
+
+  自动识别 `amd64` / `arm64`、校验 `SHA256SUMS`，免 `Zone.Identifier` 拦截标记装入 `%LOCALAPPDATA%\Programs\Mochy\Mochy.exe`、创建开始菜单快捷方式并启动。
+
+也可以前往 [GitHub Releases](https://github.com/mochyai/mochy/releases/latest) 手动下载对应系统与芯片架构的安装包（`Mochy-darwin-*.tar.gz`、`Mochy-linux-*.tar.gz` 或 `Mochy-windows-*.zip`）。
+
+桌面应用已内嵌前端页面与本机服务，无需另起进程。需要在浏览器中打开时，点击菜单栏（macOS）、系统托盘或窗口 `File` 菜单（Windows / Linux）里的「Open in Browser」。
 
 ### 卸载与保留数据
 
-**关窗只会隐藏窗口。** 卸载、备份或恢复前，等任务完成，从菜单栏的 Mochy 图标选择「Quit Mochy」，等应用完全退出。
+**关窗只会隐藏窗口。** 卸载、备份或恢复前，等任务完成，从菜单栏（macOS）、系统托盘或窗口 `File` 菜单（Windows / Linux）选择「Quit Mochy」，等应用完全退出。
 
-卸载时，只把使用的 `Mochy.app` 移到废纸篓（安装脚本默认放在 `/Applications` 或 `~/Applications`，源码构建产物在 `dist/desktop/`）。本地对话和附件会保留，重装后沿用原数据目录即可。
+卸载时，只删除应用本身，本地对话和附件会保留，重装后沿用原数据目录即可：
 
-在访达按 `⇧⌘G`，输入 `~/Library/Application Support/mochy/desktop` 打开默认数据目录。用 `--state-dir` 或 `MOCHY_STATE_DIR` 改过位置的，以实际目录为准。**以下步骤只适用于桌面版独占的数据目录。请勿整体移动或替换共用目录。**
+- **macOS**：把使用的 `Mochy.app` 移到废纸篓（安装脚本默认放在 `/Applications` 或 `~/Applications`，源码构建产物在 `dist/desktop/`）。
+- **Linux**：删除 `~/.local/share/mochy-desktop`、`~/.local/bin/mochy-desktop`、`~/.local/share/applications/io.github.mochyai.mochy.desktop` 和 `~/.local/share/icons/hicolor/512x512/apps/io.github.mochyai.mochy.png`。
+- **Windows**：删除安装目录（安装脚本默认在 `%LOCALAPPDATA%\Programs\Mochy`）和开始菜单快捷方式 `Mochy.lnk`。
+
+默认数据目录（用 `--state-dir` 或 `MOCHY_STATE_DIR` 改过位置的，以实际目录为准）：
+
+- **macOS**：在访达按 `⇧⌘G`，输入 `~/Library/Application Support/mochy/desktop`。
+- **Linux**：`~/.config/mochy/desktop`（如设了 `XDG_CONFIG_HOME` 则为 `$XDG_CONFIG_HOME/mochy/desktop`）。
+- **Windows**：在资源管理器地址栏输入 `%APPDATA%\mochy\desktop`。
+
+**以下步骤只适用于桌面版独占的数据目录。请勿整体移动或替换共用目录。**
 
 - **备份**时把整个数据目录复制到另一处私密位置。默认根密钥和数据库都在里面，妥善保管副本。若另设了 `MOCHY_ROOT_KEY`，恢复时还需沿用原值。
 - **恢复**时先把现有数据目录移到别处保留，再把备份整份复制回原路径，避免合并或覆盖。启动 Mochy，核对对话和附件。
@@ -135,11 +156,23 @@ curl -fsS http://127.0.0.1:52538/api/capabilities
 
 ### 源码构建桌面版
 
-在 macOS 上构建并打开桌面应用（Intel Mac 将两处 `arm64` 换成 `amd64`）：
+- **macOS**（Intel Mac 将两处 `arm64` 换成 `amd64`）：
 
 ```sh
 scripts/desktop/build.sh dev dist/desktop darwin/arm64
 open dist/desktop/Mochy-arm64.app
+```
+
+- **Linux**（ARM64 将 `amd64` 换成 `arm64`；输出 `dist/desktop/Mochy-linux-amd64.tar.gz`，可用 `dist/desktop/install-desktop.sh --download-url dist/desktop` 安装到本地用户目录）：
+
+```sh
+scripts/desktop/build.sh dev dist/desktop linux/amd64
+```
+
+- **Windows**（可在 macOS / Linux 下交叉编译，ARM64 将 `amd64` 换成 `arm64`；输出 `dist/desktop/Mochy-windows-amd64.zip`，可直接解压运行 `Mochy.exe`，或用 `.\dist\desktop\install-desktop.ps1 -DownloadUrl dist\desktop` 安装本地构建产物）：
+
+```sh
+scripts/desktop/build.sh dev dist/desktop windows/amd64
 ```
 
 ### 源码启动单机服务

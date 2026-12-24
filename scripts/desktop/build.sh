@@ -4,14 +4,17 @@
 # purego backend), so any host builds every target. A darwin target
 # becomes Mochy-<arch>.app, ad-hoc signed (codesign is on macOS only), and
 # Mochy-darwin-<arch>.tar.gz holding it as Mochy.app for install.sh; a
-# linux target becomes mochy-desktop-linux-<arch>.tar.gz with a .desktop
-# entry and the icon. The out-dir also gets SHA256SUMS of the packages and
-# install-desktop.sh, a folder install-desktop.sh installs from; a release
-# publishes it merged with the client's (.github/workflows/release.yml).
-# Nothing is notarized.
+# windows target embeds its PE icon/manifest resources into a GUI-subsystem
+# Mochy.exe packaged as Mochy-windows-<arch>.zip for install.ps1; a linux
+# target becomes Mochy-linux-<arch>.tar.gz with a .desktop entry and icon.
+# The out-dir also gets SHA256SUMS of the packages and
+# install-desktop.sh / install-desktop.ps1; a release publishes them merged
+# with the client's (.github/workflows/release.yml). Nothing is notarized or
+# Authenticode-signed.
 # Usage: scripts/desktop/build.sh [version] [out-dir] [os/arch ...]
-# The default targets are darwin/arm64, darwin/amd64 and linux/amd64;
-# out-dir defaults to dist/desktop under the module root.
+# The default targets are darwin/arm64, darwin/amd64, linux/amd64,
+# linux/arm64, windows/amd64 and windows/arm64; out-dir defaults to
+# dist/desktop under the module root.
 set -euo pipefail
 
 VERSION="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
@@ -20,10 +23,17 @@ OUT="${2:-$ROOT/dist/desktop}"
 [[ "$OUT" = /* ]] || OUT="$PWD/$OUT"
 shift $(( $# < 2 ? $# : 2 ))
 TARGETS=("$@")
-[[ ${#TARGETS[@]} -gt 0 ]] || TARGETS=(darwin/arm64 darwin/amd64 linux/amd64)
+[[ ${#TARGETS[@]} -gt 0 ]] || TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64)
 BUNDLE_ID="${BUNDLE_ID:-io.github.mochyai.mochy}"
+LINUX_APP_ID=io.github.mochyai.mochy
+GO_WINRES="${GO_WINRES:-github.com/tc-hib/go-winres@v0.3.3}"
 cd "$ROOT"
 mkdir -p "$OUT"
+
+cleanup() {
+  rm -f "$ROOT"/cmd/desktop/rsrc_windows_*.syso
+}
+trap cleanup EXIT
 
 echo "building the frontend"
 # The desktop app serves the page itself: same origin, its launch cookie, no sign-in.
@@ -41,9 +51,16 @@ for target in "${TARGETS[@]}"; do
   os="${target%/*}"
   arch="${target#*/}"
   bin="$OUT/mochy-desktop-$os-$arch"
+  ldflags="-s -w -X main.version=$VERSION"
+  if [[ "$os" == "windows" ]]; then
+    GOWORK=off GOFLAGS= GOOS= GOARCH= \
+      go run "$GO_WINRES" make --in scripts/desktop/winres.json --arch "$arch" --out cmd/desktop/rsrc
+    bin="$bin.exe"
+    ldflags="-s -w -H=windowsgui -X main.version=$VERSION"
+  fi
   echo "building $bin ($VERSION)"
   GOWORK=off CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-    go build -tags purego -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$bin" ./cmd/desktop
+    go build -tags purego -trimpath -ldflags "$ldflags" -o "$bin" ./cmd/desktop
   case "$os" in
   darwin)
     app="$OUT/Mochy-$arch.app"
@@ -72,21 +89,38 @@ for target in "${TARGETS[@]}"; do
     COPYFILE_DISABLE=1 tar -C "$stage" -czf "$OUT/Mochy-darwin-$arch.tar.gz" Mochy.app
     rm -rf "$stage"
     ;;
+  windows)
+    stage="$(mktemp -d)"
+    mv "$bin" "$stage/Mochy.exe"
+    rm -f "$OUT/Mochy-windows-$arch.zip"
+    (cd "$stage" && zip -q "$OUT/Mochy-windows-$arch.zip" Mochy.exe)
+    rm -rf "$stage"
+    ;;
   linux)
     stage="$(mktemp -d)/mochy-desktop"
     mkdir -p "$stage"
     mv "$bin" "$stage/mochy-desktop"
-    cp scripts/desktop/mochy.desktop "$stage/"
-    cp "$ICON" "$stage/mochy.png"
-    tar -C "$(dirname "$stage")" -czf "$OUT/mochy-desktop-linux-$arch.tar.gz" mochy-desktop
+    cp scripts/desktop/mochy.desktop "$stage/$LINUX_APP_ID.desktop"
+    cp "$ICON" "$stage/$LINUX_APP_ID.png"
+    COPYFILE_DISABLE=1 tar --format=ustar -C "$(dirname "$stage")" -czf "$OUT/Mochy-linux-$arch.tar.gz" mochy-desktop
     rm -rf "$(dirname "$stage")"
     ;;
   *)
-    echo "$os: no desktop package yet (cmd/desktop builds for darwin and linux)" >&2
+    echo "$os: no desktop package yet (cmd/desktop builds for darwin, linux and windows)" >&2
     exit 1
     ;;
   esac
 done
 cp scripts/desktop/install.sh "$OUT/install-desktop.sh"
-(cd "$OUT" && shasum -a 256 ./*.tar.gz | sed 's#  \./#  #' > SHA256SUMS)
+cp scripts/desktop/install.ps1 "$OUT/install-desktop.ps1"
+(
+  cd "$OUT"
+  shopt -s nullglob
+  pkgs=(*.tar.gz *.zip)
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${pkgs[@]}" > SHA256SUMS
+  else
+    shasum -a 256 "${pkgs[@]}" > SHA256SUMS
+  fi
+)
 echo "done: $OUT"

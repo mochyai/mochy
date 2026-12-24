@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -255,10 +256,12 @@ func TestNotifications(t *testing.T) {
 // A file on the host is shown or opened by its absolute path.
 func TestFiles(t *testing.T) {
 	h, f := withScreen()
-	if code := call(t, h, http.MethodPost, "/host-ui/reveal", map[string]string{"path": "/work/notes.md"}, nil, true); code != http.StatusNoContent {
+	notes := filepath.Join(t.TempDir(), "notes.md")
+	report := filepath.Join(t.TempDir(), "report.pdf")
+	if code := call(t, h, http.MethodPost, "/host-ui/reveal", map[string]string{"path": notes}, nil, true); code != http.StatusNoContent {
 		t.Fatalf("reveal: %d", code)
 	}
-	if code := call(t, h, http.MethodPost, "/host-ui/open-path", map[string]string{"path": "/work/report.pdf"}, nil, true); code != http.StatusNoContent {
+	if code := call(t, h, http.MethodPost, "/host-ui/open-path", map[string]string{"path": report}, nil, true); code != http.StatusNoContent {
 		t.Fatalf("open path: %d", code)
 	}
 	for _, p := range []string{"/host-ui/reveal", "/host-ui/open-path"} {
@@ -266,7 +269,7 @@ func TestFiles(t *testing.T) {
 			t.Fatalf("%s relative: %d; want 400", p, code)
 		}
 	}
-	if len(f.revealed) != 1 || f.revealed[0] != "/work/notes.md" || len(f.launched) != 1 || f.launched[0] != "/work/report.pdf" {
+	if len(f.revealed) != 1 || f.revealed[0] != notes || len(f.launched) != 1 || f.launched[0] != report {
 		t.Fatalf("revealed %v, launched %v", f.revealed, f.launched)
 	}
 }

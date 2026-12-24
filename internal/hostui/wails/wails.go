@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 // Package wails is the hostui.UI of the desktop's own windows: the default
 // browser, the file manager and default applications through the Wails

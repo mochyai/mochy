@@ -646,6 +646,7 @@ Go 缓存经本地 composite action（`.github/actions/setup-go-cache`）拆成�
 Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡住后续独立检查。
 
 - `static` 跑 `make verify-static`、`make verify-guard`，再用 `scripts/guard/hygiene.sh --range "$BASE..$BRANCH_SHA"` 和 `scripts/guard/commitmsg.sh --range "$BASE..$BRANCH_SHA"` 查新增提交（`BASE` 为目标提交，`BRANCH_SHA` 为待推分支头，不含临时合并提交）。
+- `windows` 在 `windows-latest` 上跑 `go build -tags purego ./...`、桌面与客户端的 `go vet`，以及 `cmd/desktop`、`cmd/mochy`、`internal/host/data`、`internal/hostui`、`internal/machine` 的全量单测（过 SKIP 名单，`-env no-pg,no-machine-soak`）。
 - `verify` 和 `e2e` 分别跑 `make verify-unit`、`make verify-e2e E2E_PARALLEL=3`。用 PostgreSQL 17，配置 `TEST_DATABASE_DSN`，将 `MOCHY_REQUIRE_PG`、`MOCHY_REQUIRE_REDIS`、`MOCHY_REQUIRE_S3`、`MOCHY_REQUIRE_DOCKER` 都设为 1，保留 SQLite 与 PostgreSQL 矩阵、真实容器、race 和跳过名单检查。
 - `harnesses-and-rollback` 要有完整历史，见 8.2、8.3 节。
 
@@ -711,28 +712,28 @@ make -C difftest load-stream                            # 流式那一档；延�
 
 ### 8.4 桌面发布前的手动验收
 
-e2e 的 S10 用 `--headless` 跑；票据换 cookie 的 HTTP 跳转（`internal/host/httpapi/frontend_test.go`）、窗口状态与首窗调度（`cmd/desktop/windows_test.go`）以及排空期的控制套接字交接（`cmd/desktop/instance_test.go`）已有自动化覆盖，但真实的 WebView 渲染、系统外壳、Dock、托盘、窗口隐藏与再显示，以及外壳替页面做的几件事，仍只能在打包好的 app 里看。所以每次出桌面包（推 `v*` tag，`.github/workflows/release.yml`）都按下面走一遍，Apple 芯片和 Intel 各一台；没走完不发。
+e2e 的 S10 用 `--headless` 跑；票据换 cookie 的 HTTP 跳转（`internal/host/httpapi/frontend_test.go`）、窗口状态与首窗调度（`cmd/desktop/windows_test.go`）、Windows 与 Linux 原生钩子（`cmd/desktop/native_windows_test.go`、`cmd/desktop/native_linux_test.go`）以及排空期的控制通道交接（`cmd/desktop/instance_test.go`）已有自动化覆盖，但真实的 WebView 渲染、系统外壳、Dock、托盘、窗口隐藏与再显示，以及外壳替页面做的几件事，仍只能在打包好的 app 里看。所以每次出桌面包（推 `v*` tag，`.github/workflows/release.yml`）都按下面走一遍，macOS（Apple 芯片和 Intel 各一台）、Linux（已装 GTK4 与 WebKitGTK 6.0）和 Windows（Windows 11，含已安装 Evergreen WebView2 Runtime）各验一遍；没走完不发。
 
-准备：用发布出来的 `install-desktop.sh` 安装（`curl -fsSL <Release 地址>/install-desktop.sh | sh`），不要从源码目录运行。
+准备：macOS 与 Linux 用发布出来的 `install-desktop.sh` 安装（`curl -fsSL <Release 地址>/install-desktop.sh | sh`）；Windows 用发布出来的 `install-desktop.ps1` 安装（`irm <Release 地址>/install-desktop.ps1 | iex`），不要从源码目录运行。
 
-1. **安装**：首次打开不弹 Gatekeeper 的拦截；再装一次覆盖升级，“应用程序”里只有一个 Mochy。
-2. **登录和窗口**：窗口打开即进入，不要求登录。在没装过 Mochy 的 macOS 用户下全新安装（页面还没有 service worker），第一个窗口同样直接进入，不出现 forbidden；在从没打开过 Mochy 的浏览器里点 Open in Browser 也一样。Cmd+W 关掉最后一个窗口只是隐藏；点 Dock 图标或托盘的 Open Mochy 回来，页面停在原处。Cmd+N 开第二个窗口，Cmd+W 关掉它。
-3. **窗口位置**：移动、缩放窗口，退出后再打开，回到原位；接过外接显示器再拔掉，窗口出现在可见的屏幕上。
-4. **第二次启动**：Mochy 运行时再从“应用程序”打开，只是显示已有窗口，不起第二个进程。
-5. **托盘**：菜单栏图标是单色的，深色、浅色菜单栏都看得清。Open in Browser 用默认浏览器打开页面并已登录；在窗口里进到任意一段对话后点 Reload Mochy，窗口回到首页且仍已登录。托盘的 Show Log 和菜单 Help → Show Log 都在访达里选中 `logs/desktop.log`；跑过一次命令后，文件里有这条命令的执行记录。
+1. **安装**：macOS 首次打开不弹 Gatekeeper 拦截，再装一次覆盖升级，“应用程序”里只有一个 Mochy；Linux 安装后 `~/.local/bin/mochy-desktop` 符号链接、应用菜单项 `io.github.mochyai.mochy.desktop` 与图标到位，缺少 `libgtk-4.so.1` 或 `libwebkitgtk-6.0.so.4` 时明确提示安装命令，运行中重装会完成替换并提示退出后重开生效；Windows 安装后 `%LOCALAPPDATA%\Programs\Mochy\Mochy.exe` 不带 `Zone.Identifier` 标记、开始菜单出现 `Mochy` 快捷方式、不弹控制台黑窗，运行中再次执行安装脚本会完成替换并提示退出后重开生效。
+2. **登录和窗口**：窗口打开即进入，不要求登录。在没装过 Mochy 的用户下全新安装（页面还没有 service worker），第一个窗口同样直接进入，不出现 forbidden；在从没打开过 Mochy 的浏览器里点 Open in Browser 也一样。macOS 按 Cmd+W、Windows / Linux 点窗口关闭或 Ctrl+W 关掉最后一个窗口只是隐藏；macOS 点 Dock 图标或托盘 Open Mochy、Linux 点应用图标/托盘、Windows 左键点托盘图标或右键 Open Mochy 回来，页面停在原处。Cmd+N / Ctrl+N 开第二个窗口，关掉它。
+3. **窗口位置**：移动、缩放窗口，退出后再打开，回到原位（Linux Wayland 下恢复窗口尺寸与最大化状态）；接过外接显示器再拔掉，窗口出现在可见的屏幕上。
+4. **第二次启动**：Mochy 运行时再从“应用程序”（macOS）、应用启动器（Linux）或开始菜单（Windows）打开，只是显示已有窗口或再开一个窗口，不起第二个常驻进程。
+5. **托盘**：macOS 菜单栏图标是单色的，深色、浅色菜单栏都看得清；Windows 与支持 StatusNotifierItem 的 Linux 桌面托盘图标清晰且悬停显示 “Mochy”，左键点图标可将窗口带到前台。Open in Browser 用默认浏览器打开页面并已登录；在窗口里进到任意一段对话后点 Reload Mochy，窗口回到首页且仍已登录。托盘的 Show Log 和菜单 Help → Show Log 在访达（macOS）、默认文件管理器（Linux）或资源管理器（Windows）里选中 `logs/desktop.log`；跑过一次命令后，文件里有这条命令的执行记录。
 6. **链接**：消息里的外部链接、网页搜索和抓取结果、渠道文档，都用默认浏览器打开，窗口不跳走；设置里的“外部链接”开关留在原处、置灰，说明写着这个窗口里的链接都用电脑的默认浏览器打开。
-7. **下载**：导出对话图片，文件出现在“下载”文件夹，重名的加“ (1)”。
-8. **通知**：设置里打开系统通知，弹出系统的授权询问；Mochy 的开关先拨到开，开关下方出现一张转着圈的小卡片，请你在系统窗口里点允许。点了允许，卡片里打勾、显示“通知已开启”，一会儿自己关掉，开关保持开；系统拒绝，或者点别处、按 Esc 放弃，卡片收起，开关弹回关，之后系统再允许也不会自己打开；允许后一次运行结束时弹出通知，点它窗口回到前面并打开那段对话；在系统设置里关掉授权后，Mochy 的开关显示被拒。ad-hoc 签名拿不到授权时，记下来，通知这一项按 `docs/desktop-first-release-plan.md` 2.2 等签名。
+7. **下载**：导出对话图片，文件出现在“下载”文件夹（Windows 按系统配置的“下载”目录解析，Linux 按 `XDG_DOWNLOAD_DIR` 解析，未设时回落到 `~/Downloads`），重名的加“ (1)”。
+8. **通知**：macOS 设置里打开系统通知，弹出系统的授权询问；Mochy 的开关先拨到开，开关下方出现一张转着圈的小卡片，请你在系统窗口里点允许。点了允许，卡片里打勾、显示“通知已开启”，一会儿自己关掉，开关保持开；系统拒绝，或者点别处、按 Esc 放弃，卡片收起，开关弹回关，之后系统再允许也不会自己打开；允许后一次运行结束时弹出通知，点它窗口回到前面并打开那段对话；在系统设置里关掉授权后，Mochy 的开关显示被拒。ad-hoc 签名拿不到授权时，记下来，通知这一项按 `docs/desktop-first-release-plan.md` 2.2 等签名。Linux 上有会话 D-Bus 通知服务时运行结束弹出桌面通知、点击唤起窗口；Windows 上运行结束时弹出系统 Toast 通知，点击通知将窗口带到前台；即使 Mochy 已退出，点击旧通知触发 `-Embedding` 启动也能正常打开，不报未知参数错误。
 9. **会话面板**：电脑这一格还在原处，值模糊、上面写“仅本机”，点不开；顶栏不显示“已挂载本机”。
 10. **设备页**：只有“本机”一行，显示在线；没有“添加设备”和安装命令。
-11. **运行中**：一次运行进行时，`pmset -g assertions` 里有 Mochy 的 `PreventUserIdleSystemSleep`（原因 Mochy is running tasks）；运行结束约 5 秒后消失。窗口隐藏后运行照常推进。
-12. **退出**：有运行时，菜单 Quit、Dock 的退出、托盘 Quit Mochy 都先问“N task(s) running”，选 Cancel 继续运行；没有运行时直接退出，进程在排空后结束。确认退出后、进程结束前点 Dock 图标、托盘的 Open Mochy 或再从“应用程序”打开，窗口不再出现；进程结束后再打开，照常启动。先退出 Mochy，再用 `open -a Mochy --args --drain-grace=2s` 打开，发起一个持续超过 2 秒的流式输出或工具调用（例如可控慢上游或耗时超过 2 秒的长工具），在它尚未结束且剩余耗时仍超过 2 秒时确认退出：不弹 “Mochy stopped”，`logs/desktop.log` 里有 `desktop: stopped (deadline)`（若流或工具在 2 秒内正常收尾，日志记 `desktop: stopped (drained)` 属预期行为，不代表命中排空超时路径）。
-13. **注销和重启**：Mochy 运行时从苹果菜单注销、重启，有运行和没有运行各一次：系统不提示 Mochy 取消了注销或重启，不弹 “Quit Mochy?”，照常完成；再打开 Mochy，`logs/desktop.log` 里有这次退出的 `desktop: stopped` 一行。
-14. **启动失败**：先退出 Mochy，再用 `open -a Mochy --args --listen 10.255.255.1:0` 打开，弹出 “Mochy could not start” 和原因；Show Log 在访达里选中状态目录的 `logs/desktop.log`。
+11. **运行中**：一次运行进行时，macOS 的 `pmset -g assertions` 里有 Mochy 的 `PreventUserIdleSystemSleep`（原因 `Mochy is running tasks`），Windows 管理员终端的 `powercfg /requests` 里 `SYSTEM` 段有 `Mochy.exe`（原因 `Mochy is running tasks`），Linux 桌面会话里通过 `gtk_application_inhibit` 持有防休眠抑制；运行结束约 5 秒后释放。窗口隐藏后运行照常推进。
+12. **退出**：有运行时，菜单 Quit、Dock 退出或托盘 Quit Mochy 都先问“N task(s) running”，选 Cancel 继续运行；没有运行时直接退出，进程在排空后结束。确认退出后、进程结束前点 Dock 图标、托盘的 Open Mochy 或再次启动应用，窗口不再出现；进程结束后再打开，照常启动。先退出 Mochy，再用 `--drain-grace=2s` 打开（macOS：`open -a Mochy --args --drain-grace=2s`；Linux：`mochy-desktop --drain-grace=2s`；Windows：`Mochy.exe --drain-grace=2s`），发起一个持续超过 2 秒的流式输出或工具调用，在它尚未结束且剩余耗时仍超过 2 秒时确认退出：不弹 “Mochy stopped”，`logs/desktop.log` 里有 `desktop: stopped (deadline)`（若流或工具在 2 秒内正常收尾，日志记 `desktop: stopped (drained)` 属预期行为，不代表命中排空超时路径）。
+13. **注销和重启**：Mochy 运行时从系统菜单注销、重启，有运行和没有运行各一次：系统不提示 Mochy 取消了注销或重启，不弹 “Quit Mochy?”，照常完成；再打开 Mochy，`logs/desktop.log` 里有这次退出的 `desktop: stopped` 一行。
+14. **启动失败**：先退出 Mochy，再用 `--listen 10.255.255.1:0` 打开（macOS：`open -a Mochy --args --listen 10.255.255.1:0`；Linux：`mochy-desktop --listen 10.255.255.1:0`；Windows：`Mochy.exe --listen 10.255.255.1:0`），弹出 “Mochy could not start” 和原因（含 Show Log 与 Quit 按钮）；Show Log 在访达、默认文件管理器或资源管理器里选中状态目录的 `logs/desktop.log`。
 15. **能力显隐与本机技能**：侧栏不显示“云空间”和“容器”入口，Agent 工具组列表不含云端文件（`s3`）。向 `~/.agents/skills/<name>/SKILL.md` 新增或修改技能后无需重启，页面立即可发现并在选中后注入。
 16. **本机记忆**：未开启设置里的“Agent 记忆”时不创建 `~/.agents/memories`；开启后完成对话，记忆文件直接落盘到 `~/.agents/memories`（无需云空间），重置记忆可清空该目录。
 
-怎样算过：16 项都和描述一致。不一致的记下现象和机器（芯片、系统版本），修好后重新出包，从头再走。
+怎样算过：16 项在 macOS、Linux 和 Windows 上都和描述一致。不一致的记下现象和机器（芯片、系统版本），修好后重新出包，从头再走。
 
 ## 子代理跨轮回报
 

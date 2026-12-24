@@ -54,11 +54,11 @@
 
 ### 1.7 桌面外壳：Wails v3 和服务端同进程，页面在服务端自己的 loopback 源上
 
-- **选了什么**：`cmd/desktop` 本身就是 Wails v3 应用，窗口跑在主线程，服务端在旁边的 goroutine 里启动和排空。用 Wails 的免 cgo 后端（`purego` 标签：编二进制的地方，e2e 和 `scripts/desktop/build.sh`，各自带上；`Makefile` 为了让 vet、test、staticcheck 编得到 `cmd/desktop`，经 `GOFLAGS` 给它跑的每条 go 命令带上）。窗口直接打开 `http://127.0.0.1:<端口>/`，页面、API、流式响应和 WebSocket 都是同源的普通 HTTP，不经 Wails 的资源服务和绑定。端口按安装固定（`host/domain/port.go` 的 `DesktopListen`，install id 散列到 20000–31999，低于各系统的临时端口段）；被别的程序占着时这次改用任意空闲端口。前端构建产物 `go:embed` 进二进制（`scripts/desktop/build.sh`）。关最后一个窗口只隐藏，进程和运行照旧；从菜单、Dock 或托盘退出时先隐藏窗口、排空服务端，排空完再结束。`--headless` 不开窗口，测试和 e2e 用它。
+- **选了什么**：`cmd/desktop` 本身就是 Wails v3 应用，窗口跑在主线程，服务端在旁边的 goroutine 里启动和排空，覆盖 macOS、Windows 和 Linux。用 Wails 的免 cgo 后端（`purego` 标签：编二进制的地方，e2e 和 `scripts/desktop/build.sh`，各自带上；`Makefile` 为了让 vet、test、staticcheck 编得到 `cmd/desktop`，经 `GOFLAGS` 给它跑的每条 go 命令带上）。窗口直接打开 `http://127.0.0.1:<端口>/`，页面、API、流式响应和 WebSocket 都是同源的普通 HTTP，不经 Wails 的资源服务和绑定。端口按安装固定（`host/domain/port.go` 的 `DesktopListen`，install id 散列到 20000–31999，低于各系统的临时端口段）；被别的程序占着时这次改用任意空闲端口。前端构建产物 `go:embed` 进二进制（`scripts/desktop/build.sh`）。关最后一个窗口只隐藏，进程和运行照旧；从菜单、Dock 或托盘退出时先隐藏窗口、排空服务端，排空完再结束。Windows 上通过同用户排他文件锁和单用户 DACL 的命名管道做单实例交接，直接继承进程环境作为本机执行环境，按状态目录把 WebView2 缓存隔离在本地缓存目录下，用 `PowerCreateRequest` 保活、用 `HKCU\Software\Mochy` 记忆窗口位置，构建时用 `go-winres`（`scripts/desktop/winres.json`）嵌入图标与 `comctl32` v6 manifest，由 `install-desktop.ps1` 安装。Linux 上运行时经 `purego` 动态加载 GTK4 与 WebKitGTK 6.0，用 `gtk_application_inhibit` 保活、用 `~/.cache/mochy/window.json` 记忆窗口尺寸与 X11 位置、固定 `io.github.mochyai.mochy` 应用 ID 匹配 `.desktop` 启动项，并经 `install-desktop.sh` 安装到用户目录。`--headless` 不开窗口，测试和 e2e 用它。
 - **没选什么**：外壳和服务端分两个进程；Wails 的 cgo 后端；页面走 Wails 的自定义协议、API 经资源服务转发；每次启动随机端口。
 - **为什么**：同一个进程，开窗口、退出前排空、第二次启动交接都是函数调用，不用再造一条进程间协议。免 cgo 后端让一台机器就能编出所有目标，CI 和本地测试不需要 GUI 头文件，和其余二进制一样是纯 Go。自定义协议不承载 WebSocket（终端、浏览器执行器要用），跨源还要配 CORS，`SameSite=Strict` 的 cookie 也带不过去；同源 loopback 让页面和浏览器里打开时完全一样。浏览器存储按源隔离，端口一变页面存的东西就丢了，所以端口要稳定；按安装散列而不是写死一个，是为了不让所有安装争同一个端口。
 - **代价**：Wails 只认字面的 `purego` 标签，而标准库也认它：带着这个标签编，AES、GCM、SHA-256、SHA-512、SHA-3 都不用汇编，换成纯 Go 的通用实现。所以桌面二进制在 TLS 里照旧按 CPU 特性优先协商 AES-GCM，跑的却是查表的软件 AES，对同一台机器上能观测缓存时序的进程不是常数时间；这几种哈希也比汇编版慢。`make verify` 带着同一个标签 vet 和测试服务端的各个包，服务端镜像（`Dockerfile`）不带，用的是汇编实现：两种实现算出的结果相同，但门禁测的不是镜像里跑的那份代码。
-- **何时重新考虑**：免 cgo 后端在某个平台上出现 cgo 后端没有的问题时，去掉 `purego` 标签换回 cgo 后端（代码不用改）；要支持 Windows 时，`cmd/desktop` 现在只编 darwin 和 linux（本机执行器 `machine/hostexec` 已支持 Windows），要补的是桌面这一层：控制通道的 named pipe、登录 shell 环境在 Windows 上的读法、安装包。
+- **何时重新考虑**：免 cgo 后端在某个平台上出现 cgo 后端没有的问题时，去掉 `purego` 标签换回 cgo 后端（代码不用改）。
 
 ### 1.8 窗口里做不了的事交给服务端，经 hostui 接缝
 

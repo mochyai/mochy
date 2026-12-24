@@ -17,3 +17,5 @@ docker-compose.override.yml
 # The desktop build copies the built frontend here for go:embed.
 /cmd/desktop/frontend/*
 !/cmd/desktop/frontend/.gitkeep
+# Windows PE resources (.syso) generated during scripts/desktop/build.sh.
+/cmd/desktop/*.syso

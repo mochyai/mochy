@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -224,6 +224,7 @@ func ids(models []struct{ ID string }) []string {
 func TestDesktopNoCloudSpaceAndLiveLocalSkills(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv(SkillsDirsEnv, "")
 	t.Setenv(MemoriesDirEnv, "")
 	cfg := testConfig(t.TempDir())
@@ -345,6 +346,7 @@ func TestDesktopNoCloudSpaceAndLiveLocalSkills(t *testing.T) {
 func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv(SkillsDirsEnv, "")
 	t.Setenv(MemoriesDirEnv, "")
 	cfg := testConfig(t.TempDir())
