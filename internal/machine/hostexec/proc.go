@@ -81,24 +81,29 @@ func (e *Executor) supervise(rec string, l *live, shim *exec.Cmd) {
 	e.notify()
 }
 
-// peek returns the record of key and its sealed exit, if any.
-func (e *Executor) peek(ref World, key string) (rec string, x exitRec, sealed bool, err error) {
+// withRecord runs fn with key's record directory and sealed state while holding
+// e.wmu and e.pmu so a concurrent release cannot remove the record between
+// state/meta/output reads or race open handles on Windows.
+func (e *Executor) withRecord(ref World, key string, fn func(rec string, x exitRec, sealed bool) error) error {
 	e.wmu.RLock()
 	defer e.wmu.RUnlock()
 	w, err := e.lookup(ref)
 	if err != nil {
-		return "", x, false, err
+		return err
 	}
-	rec = e.recDir(w, key)
+	rec := e.recDir(w, key)
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
 	if _, err := os.Stat(rec); errors.Is(err, fs.ErrNotExist) {
-		return "", x, false, refuse(CodeNoKey, "key %q", key)
+		return refuse(CodeNoKey, "key %q", key)
 	} else if err != nil {
-		return "", x, false, err
+		return err
 	}
-	x, sealed, err = e.state(rec)
-	return rec, x, sealed, err
+	x, sealed, err := e.state(rec)
+	if err != nil {
+		return err
+	}
+	return fn(rec, x, sealed)
 }
 
 // poll calls try until it reports ready, wait passes or ctx ends; timedOut
@@ -140,64 +145,57 @@ func (e *Executor) read(ctx context.Context, r ProcReadReq) (ProcReadRes, error)
 	return res, err
 }
 
-// readOnce inspects and reads key's output under e.wmu and e.pmu so a
-// concurrent release cannot remove the record between state and output reads
-// or race open handles on Windows.
+// readOnce inspects and reads key's output under withRecord so a concurrent
+// release cannot remove the record between state and output reads.
 func (e *Executor) readOnce(r ProcReadReq) (ProcReadRes, bool, error) {
-	e.wmu.RLock()
-	defer e.wmu.RUnlock()
-	w, err := e.lookup(r.World)
-	if err != nil {
-		return ProcReadRes{}, false, err
-	}
-	rec := e.recDir(w, r.Key)
-	e.pmu.Lock()
-	defer e.pmu.Unlock()
-	if _, err := os.Stat(rec); errors.Is(err, fs.ErrNotExist) {
-		return ProcReadRes{}, false, refuse(CodeNoKey, "key %q", r.Key)
-	} else if err != nil {
-		return ProcReadRes{}, false, err
-	}
-	x, sealed, err := e.state(rec)
-	if err != nil {
-		return ProcReadRes{}, false, err
-	}
-	starts, size, err := outState(rec)
-	if err != nil {
-		return ProcReadRes{}, false, err
-	}
-	if sealed {
-		size = x.Size
-	}
-	if r.Off > size {
-		return ProcReadRes{}, false, refuse(CodeInvalid, "read off %d past %d", r.Off, size)
-	}
-	if r.Off == size && !sealed {
-		return ProcReadRes{}, false, nil
-	}
-	data, from, err := readOut(rec, starts, r.Off, int64(min(r.Max, maxRead)), size)
-	if err != nil {
-		return ProcReadRes{}, false, err
-	}
-	if len(data) == 0 && !sealed {
-		return ProcReadRes{}, false, nil
-	}
-	res := ProcReadRes{Data: data, Next: from + int64(len(data))}
-	if sealed && res.Next == size {
-		ex := x.Exit
-		res.Exit = &ex
-	}
-	return res, true, nil
+	var (
+		res   ProcReadRes
+		ready bool
+	)
+	err := e.withRecord(r.World, r.Key, func(rec string, x exitRec, sealed bool) error {
+		starts, size, err := outState(rec)
+		if err != nil {
+			return err
+		}
+		if sealed {
+			size = x.Size
+		}
+		if r.Off > size {
+			return refuse(CodeInvalid, "read off %d past %d", r.Off, size)
+		}
+		if r.Off == size && !sealed {
+			return nil
+		}
+		data, from, err := readOut(rec, starts, r.Off, int64(min(r.Max, maxRead)), size)
+		if err != nil {
+			return err
+		}
+		if len(data) == 0 && !sealed {
+			return nil
+		}
+		res = ProcReadRes{Data: data, Next: from + int64(len(data))}
+		if sealed && res.Next == size {
+			ex := x.Exit
+			res.Exit = &ex
+		}
+		ready = true
+		return nil
+	})
+	return res, ready, err
 }
 
 func (e *Executor) wait(ctx context.Context, r ProcWaitReq) (ProcWaitRes, error) {
 	var res ProcWaitRes
 	_, err := e.poll(ctx, time.Duration(r.WaitMS)*time.Millisecond, func() (bool, error) {
-		_, x, sealed, err := e.peek(r.World, r.Key)
-		if sealed {
-			ex := x.Exit
-			res.Exit = &ex
-		}
+		var sealed bool
+		err := e.withRecord(r.World, r.Key, func(_ string, x exitRec, s bool) error {
+			sealed = s
+			if s {
+				ex := x.Exit
+				res.Exit = &ex
+			}
+			return nil
+		})
 		return sealed, err
 	})
 	return res, err

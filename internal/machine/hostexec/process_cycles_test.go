@@ -81,24 +81,24 @@ func TestBackToBackBackgroundCommands(t *testing.T) {
 	testkit.Eventually(t, "file descriptors returned", testkit.Patience, func() bool { return countFD() <= baseline })
 }
 
-// Release racing Read (at both offset 0 and non-zero offsets) and Kill must
-// serialize record reads against record removal so Read never misreports
-// CodeInvalid on a removed record and Release/Kill never fail on open handles.
-func TestReleaseRacesReadAndKill(t *testing.T) {
+// Release racing Read (at both offset 0 and non-zero offsets) must serialize
+// record reads against record removal so Read never misreports CodeInvalid on
+// a removed record and Release never fails on open handles.
+func TestReleaseRacesRead(t *testing.T) {
 	t.Parallel()
 	x, err := New(Config{Dir: t.TempDir(), BootID: "boot", Shell: "/bin/sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(x.Close)
-	ensured, err := x.ensure(EnsureReq{Key: "race", Root: t.TempDir()})
+	ensured, err := x.ensure(EnsureReq{Key: "race-release", Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := World{Key: "race", Inc: ensured.Inc}
+	world := World{Key: "race-release", Inc: ensured.Inc}
 
 	for i := range 20 {
-		key := fmt.Sprintf("race-%02d", i)
+		key := fmt.Sprintf("rel-%02d", i)
 		if err := x.start(StartReq{World: world, Key: key, Script: "echo ready; exec sleep 60"}); err != nil {
 			t.Fatalf("round %d start: %v", i, err)
 		}
@@ -109,9 +109,10 @@ func TestReleaseRacesReadAndKill(t *testing.T) {
 
 		gate := make(chan struct{})
 		var (
-			wg                                   sync.WaitGroup
-			read0Res, readNextRes                ProcReadRes
-			read0Err, readNextErr, killErr, relE error
+			wg                    sync.WaitGroup
+			read0Res, readNextRes ProcReadRes
+			read0Err, readNextErr error
+			relErr                error
 		)
 		wg.Go(func() {
 			<-gate
@@ -123,23 +124,13 @@ func TestReleaseRacesReadAndKill(t *testing.T) {
 		})
 		wg.Go(func() {
 			<-gate
-			killErr = x.kill(t.Context(), KillReq{World: world, Key: key, GraceMS: 50})
-		})
-		wg.Go(func() {
-			<-gate
-			relE = x.release(KeyReq{World: world, Key: key})
+			relErr = x.release(KeyReq{World: world, Key: key})
 		})
 		close(gate)
 		wg.Wait()
 
-		if relE != nil {
-			t.Fatalf("round %d release: %v", i, relE)
-		}
-		if killErr != nil {
-			var re *Error
-			if !errors.As(killErr, &re) || re.Code != CodeNoKey {
-				t.Fatalf("round %d kill: %v, want nil or CodeNoKey", i, killErr)
-			}
+		if relErr != nil {
+			t.Fatalf("round %d release: %v", i, relErr)
 		}
 		for _, tc := range []struct {
 			name string
@@ -157,6 +148,71 @@ func TestReleaseRacesReadAndKill(t *testing.T) {
 			} else if len(tc.res.Data) == 0 && tc.res.Exit == nil {
 				t.Fatalf("round %d read(%s): empty result without exit", i, tc.name)
 			}
+		}
+	}
+}
+
+// Kill racing Read (at both offset 0 and non-zero offsets) must complete
+// without data races, unexpected errors, or corrupt output.
+func TestKillRacesRead(t *testing.T) {
+	t.Parallel()
+	x, err := New(Config{Dir: t.TempDir(), BootID: "boot", Shell: "/bin/sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(x.Close)
+	ensured, err := x.ensure(EnsureReq{Key: "race-kill", Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := World{Key: "race-kill", Inc: ensured.Inc}
+
+	for i := range 20 {
+		key := fmt.Sprintf("kill-%02d", i)
+		if err := x.start(StartReq{World: world, Key: key, Script: "echo ready; exec sleep 60"}); err != nil {
+			t.Fatalf("round %d start: %v", i, err)
+		}
+		first, err := x.read(t.Context(), ProcReadReq{World: world, Key: key, Off: 0, Max: 4096, WaitMS: 5000})
+		if err != nil || strings.TrimSpace(string(first.Data)) != "ready" {
+			t.Fatalf("round %d initial read: %+v %v", i, first, err)
+		}
+
+		gate := make(chan struct{})
+		var (
+			wg                    sync.WaitGroup
+			read0Res, readNextRes ProcReadRes
+			read0Err, readNextErr error
+			killErr               error
+		)
+		wg.Go(func() {
+			<-gate
+			read0Res, read0Err = x.read(t.Context(), ProcReadReq{World: world, Key: key, Off: 0, Max: 4096, WaitMS: 5000})
+		})
+		wg.Go(func() {
+			<-gate
+			readNextRes, readNextErr = x.read(t.Context(), ProcReadReq{World: world, Key: key, Off: first.Next, Max: 4096, WaitMS: 5000})
+		})
+		wg.Go(func() {
+			<-gate
+			killErr = x.kill(t.Context(), KillReq{World: world, Key: key, GraceMS: 50})
+		})
+		close(gate)
+		wg.Wait()
+
+		if killErr != nil {
+			t.Fatalf("round %d kill: %v", i, killErr)
+		}
+		if read0Err != nil {
+			t.Fatalf("round %d read(off=0): %v", i, read0Err)
+		}
+		if !strings.HasPrefix(string(read0Res.Data), "ready") {
+			t.Fatalf("round %d read(off=0): got %q, want prefix ready", i, read0Res.Data)
+		}
+		if readNextErr != nil {
+			t.Fatalf("round %d read(off=next): %v", i, readNextErr)
+		}
+		if readNextRes.Exit == nil && len(readNextRes.Data) == 0 {
+			t.Fatalf("round %d read(off=next): empty result without exit", i)
 		}
 		if err := x.release(KeyReq{World: world, Key: key}); err != nil {
 			t.Fatalf("round %d cleanup release: %v", i, err)

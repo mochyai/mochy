@@ -146,11 +146,14 @@ func (e *Executor) stopRecord(rec string, l *live) {
 // started returns the record of key and its meta; ok is false when the
 // process never started (it was fenced, or could not exec).
 func (e *Executor) started(ref World, key string) (rec string, m meta, ok bool, err error) {
-	rec, _, _, err = e.peek(ref, key)
+	err = e.withRecord(ref, key, func(r string, _ exitRec, _ bool) error {
+		rec = r
+		m, ok = readMeta(r)
+		return nil
+	})
 	if err != nil {
 		return "", meta{}, false, err
 	}
-	m, ok = readMeta(rec)
 	return rec, m, ok, nil
 }
 
