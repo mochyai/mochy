@@ -112,40 +112,23 @@ jobs:
           job-tag: verify
           mod-scope: root
 
-      # Started by hand rather than as a service: a service container cannot take
-      # server flags. Same setup as the local test server (docs/verification.md 2.2):
-      # data on tmpfs, fsync off, room for many test databases at once.
-      - name: Start PostgreSQL
-        run: |
-          docker run -d --name mochy-test-pg -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql/data \
-            -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=mochy \
-            postgres:17 -c fsync=off -c max_connections=300
-          for i in $(seq 60); do
-            docker exec mochy-test-pg pg_isready -U test -d mochy -h 127.0.0.1 && exit 0
-            sleep 1
-          done
-          docker logs mochy-test-pg
-          exit 1
-
-      # The Docker sandbox's contract cases run on its default image
-      # (execenv/docker DefaultConfig). Pulling it here keeps a slow registry out
-      # of the cases' 30s budget; the provider still pulls on first Ensure.
-      - name: Pull the sandbox image
-        run: |
-          for i in 1 2 3; do docker pull debian:bookworm-slim && exit 0; sleep 10; done
-          exit 1
-
-      # The native search's tests compare it with ripgrep and skip when rg is
-      # not on PATH; the skip ledger expects them to run here.
-      - name: Install ripgrep
+      # Overlap PostgreSQL startup (tmpfs, fsync=off, room for many test
+      # databases at once; docs/verification.md 2.2), pre-pulling the container
+      # images used by verify/flake (default sandbox image from
+      # execenv/docker Defaults, Redis contract image, and S3 contract image)
+      # so slow registry pulls stay out of Go's 30s test budgets, and
+      # installing pinned ripgrep for native search comparison tests.
+      - name: Start PostgreSQL, pull test images, and install ripgrep
         env:
-          VERSION: 14.1.1
-          SHA256: 4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e
+          RG_VERSION: 14.1.1
+          RG_SHA256: 4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e
         run: |
-          curl -sSLo /tmp/rg.tgz "https://github.com/BurntSushi/ripgrep/releases/download/${VERSION}/ripgrep-${VERSION}-x86_64-unknown-linux-musl.tar.gz"
-          echo "${SHA256}  /tmp/rg.tgz" | sha256sum -c -
-          tar -xzf /tmp/rg.tgz -C /tmp
-          sudo install "/tmp/ripgrep-${VERSION}-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
+          bash scripts/ci/prepare-runner.sh \
+            --pg \
+            --rg \
+            --pull debian:bookworm-slim \
+            --pull redis:8.10.2-alpine \
+            --pull pgsty/silo:RELEASE.2026-10-18T00-00-00Z
 
       # A SKIP that scripts/guard/skips.txt does not register for this run, or
       # a registered one that runs, fails here.
@@ -196,23 +179,15 @@ jobs:
           job-tag: e2e
           mod-scope: root
 
-      - name: Start PostgreSQL
+      # Overlap PostgreSQL startup with pre-pulling the default sandbox image
+      # (e2e S41) and the MinIO-compatible S3 image (cloud form and PG workers)
+      # so slow pulls stay out of e2e test budgets.
+      - name: Start PostgreSQL and pull test images
         run: |
-          docker run -d --name mochy-test-pg -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql/data \
-            -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=mochy \
-            postgres:17 -c fsync=off -c max_connections=300
-          for i in $(seq 60); do
-            docker exec mochy-test-pg pg_isready -U test -d mochy -h 127.0.0.1 && exit 0
-            sleep 1
-          done
-          docker logs mochy-test-pg
-          exit 1
-
-      # e2e S41 runs on the sandbox's default image; see the unit job.
-      - name: Pull the sandbox image
-        run: |
-          for i in 1 2 3; do docker pull debian:bookworm-slim && exit 0; sleep 10; done
-          exit 1
+          bash scripts/ci/prepare-runner.sh \
+            --pg \
+            --pull debian:bookworm-slim \
+            --pull pgsty/silo:RELEASE.2026-10-18T00-00-00Z
 
       - name: End-to-end
         run: make verify-e2e E2E_PARALLEL=3
@@ -256,16 +231,7 @@ jobs:
           mod-scope: harnesses
 
       - name: Start PostgreSQL
-        run: |
-          docker run -d --name mochy-test-pg -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql/data \
-            -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=mochy \
-            postgres:17 -c fsync=off -c max_connections=300
-          for i in $(seq 60); do
-            docker exec mochy-test-pg pg_isready -U test -d mochy -h 127.0.0.1 && exit 0
-            sleep 1
-          done
-          docker logs mochy-test-pg
-          exit 1
+        run: bash scripts/ci/prepare-runner.sh --pg
 
       - name: Static checks
         run: make -C difftest static && make -C e2e-frontend static
@@ -359,14 +325,15 @@ jobs:
           path: ${{ steps.go.outputs.gocache-paths }}
           key: ${{ steps.go.outputs.gobuild-key }}
 
-  # The image, once every other job passed on main (push or non-flake manual
-  # run): only the immutable tag until promotion.
+  # Builds alongside the checks (mirroring frontend.yml build-and-push). Runs
+  # outside main only verify the Dockerfile; main runs push the immutable
+  # commit tag, and ci.yml's publish job promotes :latest only once every
+  # backend, web, live and catalog job succeeds.
   image:
-    if: ${{ github.ref == 'refs/heads/main' && !inputs.flake }}
-    name: push image
+    if: ${{ !inputs.flake }}
+    name: build and push image
     outputs:
       digest: ${{ steps.push.outputs.digest }}
-    needs: [static, verify, e2e, harnesses-and-rollback, windows]
     # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-latest).
     # Pull requests from other repositories run untrusted code; they always get ubuntu-latest.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -395,6 +362,7 @@ jobs:
         if: steps.buildx.outputs.has_remote != 'true'
 
       - uses: docker/login-action@v3
+        if: ${{ github.ref == 'refs/heads/main' }}
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -404,14 +372,16 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE }}
-          tags: type=sha,prefix={{branch}}-
+          tags: ${{ github.ref == 'refs/heads/main' && 'type=sha,prefix=main-' || 'type=sha' }}
 
       - id: push
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          push: ${{ github.ref == 'refs/heads/main' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           platforms: linux/amd64
           build-args: VERSION=${{ github.sha }}
+          cache-from: ${{ steps.buildx.outputs.has_remote != 'true' && 'type=gha,scope=backend' || '' }}
+          cache-to: ${{ steps.buildx.outputs.has_remote != 'true' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=backend' || '' }}
