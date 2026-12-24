@@ -42,9 +42,10 @@ const (
 // CAS, so it has no SQLite leg.
 func TestSetDeliveryRacesCancelAndEnds(t *testing.T) {
 	t.Run("pg", func(t *testing.T) {
-		dsn := matrix.PGDatabase(t)
+		migs := []store.Migrations{executiondata.Migrations()}
+		dsn := matrix.Storage(t, store.EnginePG, migs)
 		open := func() *env {
-			db, err := matrix.OpenWith(store.EnginePG, nil)(t.Context(), dsn, []store.Migrations{executiondata.Migrations()})
+			db, err := matrix.OpenWith(store.EnginePG, nil)(t.Context(), dsn, migs)
 			if err != nil {
 				t.Fatalf("open: %v", err)
 			}

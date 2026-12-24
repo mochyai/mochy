@@ -176,8 +176,9 @@ func TestCutRefusedByOpenTxWaitsForIt(t *testing.T) {
 		},
 	}
 	t.Run("pg", func(t *testing.T) {
-		dsn := matrix.PGDatabase(t)
-		db, err := matrix.OpenWith(store.EnginePG, nil)(t.Context(), dsn, []store.Migrations{executiondata.Migrations()})
+		migs := []store.Migrations{executiondata.Migrations()}
+		dsn := matrix.Storage(t, store.EnginePG, migs)
+		db, err := matrix.OpenWith(store.EnginePG, nil)(t.Context(), dsn, migs)
 		if err != nil {
 			t.Fatalf("open: %v", err)
 		}

@@ -24,6 +24,7 @@ import (
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/sqlite"
 	"github.com/mochyai/mochy/internal/store/storetest"
+	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
 // acquire takes the branch's WriterKey lease, as run.attempt's claim does.
@@ -237,7 +238,7 @@ func TestRetryPreservesSingleHeldEvent(t *testing.T) {
 		t.Helper()
 		db, err := sqlite.OpenWrapped(nil, func(e storeapp.Engine) storeapp.Engine {
 			return faultStatementEngine{inner: e, match: match, armed: armed}
-		})(t.Context(), "sqlite:"+t.TempDir(), migrations)
+		})(t.Context(), matrix.Storage(t, store.EngineSQLite, migrations), migrations)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -10,12 +10,14 @@ import (
 	"github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
 
 func TestEnvLockPathPolicyLiveFencing(t *testing.T) {
 	ctx := t.Context()
-	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
+	migs := []store.Migrations{environmentdata.Migrations()}
+	db, err := sqlite.Open(ctx, matrix.Storage(t, store.EngineSQLite, migs), migs)
 	if err != nil {
 		t.Fatal(err)
 	}
