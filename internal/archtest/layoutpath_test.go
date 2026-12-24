@@ -22,6 +22,7 @@ func logical(rel string) string {
 }
 
 func TestOnlyBinariesOutsideInternal(t *testing.T) {
+	t.Parallel()
 	dirs, err := packageDirs(moduleRoot)
 	if err != nil {
 		t.Fatal(err)

@@ -111,6 +111,13 @@ func (f *guardFixture) write(path, body string, mode os.FileMode) {
 // run runs name in dir and returns its combined output and exit code.
 func (f *guardFixture) run(dir string, env []string, name string, args ...string) (string, int) {
 	f.t.Helper()
+	return f.runWith(f.t, dir, env, name, args...)
+}
+
+// runWith runs name in dir using t for failure reporting so parallel subtests
+// sharing a read-only fixture never call methods on the parent's *testing.T.
+func (f *guardFixture) runWith(t *testing.T, dir string, env []string, name string, args ...string) (string, int) {
+	t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(append([]string{}, f.env...), env...)
@@ -121,7 +128,7 @@ func (f *guardFixture) run(dir string, env []string, name string, args ...string
 		return out.String(), ee.ExitCode()
 	}
 	if err != nil {
-		f.t.Fatal(err)
+		t.Fatal(err)
 	}
 	return out.String(), 0
 }
@@ -160,6 +167,7 @@ func TestGuardScripts(t *testing.T) {
 	t.Parallel()
 	lines10 := strings.Repeat("// x\n", 9)
 	t.Run("shape highlights only files above the review threshold", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		f.write(filepath.Join(f.mod, "long.go"), "package m\n"+lines10+"// x\n", 0o644)
 		f.write(filepath.Join(f.mod, "at.go"), "package m\n"+lines10, 0o644)
@@ -173,6 +181,7 @@ func TestGuardScripts(t *testing.T) {
 		}
 	})
 	t.Run("shape reports a directory above its file count reference", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		for _, n := range []string{"a", "b", "c", "d"} {
 			f.write(filepath.Join(f.mod, "d", n+".go"), "package d\n", 0o644)
@@ -184,6 +193,7 @@ func TestGuardScripts(t *testing.T) {
 		}
 	})
 	t.Run("ratchet reports a new hit, a grown count and a stale entry", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		f.write(filepath.Join(f.mod, "new.go"), "package m // MARK\n", 0o644)
 		f.write(filepath.Join(f.mod, "grown.go"), "package m // MARK\n// MARK\n", 0o644)
@@ -202,6 +212,7 @@ func TestGuardScripts(t *testing.T) {
 		}
 	})
 	t.Run("ratchet fails a rule whose command fails, and checks only the rules named", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		if out, code := f.guard([]string{"BREAK=1"}, "ratchet.sh"); code != 1 || !strings.Contains(out, "1 rule(s) failed") {
 			t.Fatalf("broken rule: exit %d, want 1:\n%s", code, out)
@@ -214,6 +225,7 @@ func TestGuardScripts(t *testing.T) {
 		}
 	})
 	t.Run("hygiene reports a staged home path once, not a marked line", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		f.write(filepath.Join(f.mod, "leak.txt"), "see "+home+"x\n", 0o644)
 		f.write(filepath.Join(f.mod, "marked.txt"), "see "+home+"x # hygiene:allow\n", 0o644)
@@ -225,6 +237,7 @@ func TestGuardScripts(t *testing.T) {
 		}
 	})
 	t.Run("hygiene checks the commits of a range", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		f.write(filepath.Join(f.mod, "leak.txt"), "see "+home+"x\n", 0o644)
 		f.git("add", "-A")
@@ -238,6 +251,7 @@ func TestGuardScripts(t *testing.T) {
 		}
 	})
 	t.Run("commitmsg reports a bad subject in the module, not a merge or a commit outside it", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		base := strings.TrimSpace(f.git("rev-parse", "HEAD"))
 		f.git("checkout", "-q", "-b", "side")
@@ -257,6 +271,7 @@ func TestGuardScripts(t *testing.T) {
 		}
 	})
 	t.Run("frontend-report refuses a missing report, one of another commit and a dirty tree before the table runs, and passes on a failing table", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		fe := filepath.Join(f.root, "e2e-frontend")
 		commit := func(makefile string) {
@@ -319,6 +334,7 @@ func TestGuardScripts(t *testing.T) {
 		}
 	})
 	t.Run("hooks in a linked worktree keep the allow list and refuse a leak and a bad subject", func(t *testing.T) {
+		t.Parallel()
 		f := newGuardFixture(t)
 		f.git("config", "core.hooksPath", ".githooks")
 		wt := filepath.Join(filepath.Dir(f.root), "wt")
@@ -402,7 +418,8 @@ func TestCommitMsgHookSubjects(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(strings.TrimSpace(c.msg), func(t *testing.T) {
-			out, code := f.guard(nil, "commitmsg.sh", "--hook", msgFile(t, c.msg))
+			t.Parallel()
+			out, code := f.runWith(t, f.mod, nil, "bash", filepath.Join("scripts", "guard", "commitmsg.sh"), "--hook", msgFile(t, c.msg))
 			if c.ok && code != 0 {
 				t.Errorf("refused (exit %d):\n%s", code, out)
 			}

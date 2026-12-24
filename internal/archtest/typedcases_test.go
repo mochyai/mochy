@@ -121,6 +121,7 @@ func (Fake) Rank(string) (string, error) { return "", nil }
 }
 
 func TestTypedRules(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for name, body := range typedFixture {
 		p := filepath.Join(dir, name)

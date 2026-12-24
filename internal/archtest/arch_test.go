@@ -16,6 +16,7 @@ import (
 const moduleRoot = "../.."
 
 func TestArchitecture(t *testing.T) {
+	t.Parallel()
 	m, err := load(moduleRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestArchitecture(t *testing.T) {
 var asyncTimerChan = regexp.MustCompile(`(?m)^\s*godebug\b.*asynctimerchan`)
 
 func TestGoModKeepsSyncTimers(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile(filepath.Join(moduleRoot, "go.mod"))
 	if err != nil {
 		t.Fatal(err)

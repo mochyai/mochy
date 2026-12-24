@@ -29,7 +29,8 @@ import (
 //     preset data, not special-cased (red line 12). A format name is not a
 //     channel name.
 func TestModelRules(t *testing.T) {
-	files, err := prodFiles(moduleRoot)
+	t.Parallel()
+	files, err := moduleProdFiles()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +165,7 @@ func channelNames(root string) (map[string]bool, error) {
 // channel it was written against. The tests that sit beside the preset table
 // and its model-list readers are the exception, as their code is.
 func TestTestNamesNameNoChannel(t *testing.T) {
+	t.Parallel()
 	names, err := channelNames(moduleRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +246,7 @@ func isTestFunc(n string) bool {
 // named for one, a format name, a rule name and a helper that only carries a
 // channel's name, and checks exactly the first two report.
 func TestChannelTestNameCases(t *testing.T) {
+	t.Parallel()
 	names, err := channelNames(moduleRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -275,6 +278,7 @@ type suite struct{}`
 // (a clone of DefaultTransport, a format name, a channel named in the
 // preset table's own file), and checks exactly the banned ones report.
 func TestModelRuleCases(t *testing.T) {
+	t.Parallel()
 	src := `package x
 import (
 	nh "net/http"

@@ -133,6 +133,7 @@ func fileClockRefs(fset *token.FileSet, f *ast.File) []clockRef {
 }
 
 func TestClockLayering(t *testing.T) {
+	t.Parallel()
 	refs, err := clockRefs(moduleRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +157,7 @@ func TestClockLayering(t *testing.T) {
 }
 
 func TestClockRules(t *testing.T) {
+	t.Parallel()
 	src := `package x
 import (
 	"context"

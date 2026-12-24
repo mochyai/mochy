@@ -84,6 +84,7 @@ func stoppingWritesOutside(root, owner string) ([]string, error) {
 }
 
 func TestOnlyExecutionWritesStopping(t *testing.T) {
+	t.Parallel()
 	writes, err := stoppingWritesOutside(moduleRoot, "execution")
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +95,7 @@ func TestOnlyExecutionWritesStopping(t *testing.T) {
 }
 
 func TestStoppingWriteRule(t *testing.T) {
+	t.Parallel()
 	src := "package x\n" +
 		"func f(e *E, s *S) {\n" +
 		"	_ = e.State() == domain.StateStopping\n" +

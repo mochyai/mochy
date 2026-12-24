@@ -12,11 +12,12 @@ var registrationPoints = map[string]string{
 }
 
 func TestUpwardOnlyAtRegistrationPoints(t *testing.T) {
-	ty, err := moduleTyped()
+	t.Parallel()
+	is, err := moduleImpls()
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, seen := upward(impls(ty), registrationPoints)
+	found, seen := upward(is, registrationPoints)
 	for _, k := range sortedKeys(registrationPoints) {
 		if !seen[k] {
 			t.Errorf("registrationPoints: %s has no implementation above it any more; remove the entry", k)
@@ -26,6 +27,7 @@ func TestUpwardOnlyAtRegistrationPoints(t *testing.T) {
 }
 
 func TestNoDataOnlyPorts(t *testing.T) {
+	t.Parallel()
 	banTyped(t, dataOnly)
 }
 
@@ -33,11 +35,11 @@ func TestNoDataOnlyPorts(t *testing.T) {
 // there is no list of exceptions (AGENTS.md section 6).
 func banTyped(t *testing.T, rule func([]impl) []string) {
 	t.Helper()
-	ty, err := moduleTyped()
+	is, err := moduleImpls()
 	if err != nil {
 		t.Fatal(err)
 	}
-	banFound(t, rule(impls(ty)))
+	banFound(t, rule(is))
 }
 
 func banFound(t *testing.T, found []string) {

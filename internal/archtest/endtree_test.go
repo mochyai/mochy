@@ -65,6 +65,7 @@ func executionEndsOutside(root string) ([]string, error) {
 }
 
 func TestOnlyEndTreeEndsExecutions(t *testing.T) {
+	t.Parallel()
 	calls, err := executionEndsOutside(moduleRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +76,7 @@ func TestOnlyEndTreeEndsExecutions(t *testing.T) {
 }
 
 func TestExecutionEndRule(t *testing.T) {
+	t.Parallel()
 	src := "package x\n" +
 		"func f(e *E, it *I) {\n" +
 		"	e.End(h, l, o, r, at)\n" +

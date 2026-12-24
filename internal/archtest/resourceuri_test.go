@@ -26,6 +26,7 @@ var (
 const uriHome = "resourceuri"
 
 func TestResourceURIConstants(t *testing.T) {
+	t.Parallel()
 	ty, err := moduleTyped()
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +94,7 @@ var hints = map[string]string{"files://": "space:/"} // fine: the grammar's home
 }
 
 func TestResourceURIRuleCases(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for name, body := range uriFixture {
 		p := filepath.Join(dir, name)

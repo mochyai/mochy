@@ -16,7 +16,8 @@ import (
 // site). Literal "memory_maintenance" strings outside those files are also
 // rejected so string conversions cannot bypass the guard.
 func TestMemoryMaintenanceKindConfined(t *testing.T) {
-	files, err := prodFiles(moduleRoot)
+	t.Parallel()
+	files, err := moduleProdFiles()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +50,7 @@ func TestMemoryMaintenanceKindConfined(t *testing.T) {
 // coupling symbols and MaintenancePresetID never appear in lower-layer or
 // compat production files outside memory and run/domain.
 func TestNoMemoryStringsOutsideAllowedLayers(t *testing.T) {
+	t.Parallel()
 	guardedUnits := []string{
 		"run", "conversation", "activity", "tools", "toolrt",
 		"files", "agent", "inbox", "msg", "execution", "environment",
@@ -63,7 +65,7 @@ func TestNoMemoryStringsOutsideAllowedLayers(t *testing.T) {
 		"builtin:memory_maintenance",
 		`"memory_maintenance"`,
 	}
-	files, err := prodFiles(moduleRoot)
+	files, err := moduleProdFiles()
 	if err != nil {
 		t.Fatal(err)
 	}

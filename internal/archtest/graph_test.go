@@ -27,6 +27,7 @@ func graph(edges ...string) *module {
 }
 
 func TestLoadSeesTestsAndTaggedFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{
 		"go.mod":            "module example.com/m\n\ngo 1.25\n",

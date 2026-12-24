@@ -50,7 +50,16 @@ type listed struct {
 	Error      *struct{ Err string }
 }
 
-var moduleTyped = sync.OnceValues(func() (*typed, error) { return loadTyped(moduleRoot) })
+var (
+	moduleTyped = sync.OnceValues(func() (*typed, error) { return loadTyped(moduleRoot) })
+	moduleImpls = sync.OnceValues(func() ([]impl, error) {
+		ty, err := moduleTyped()
+		if err != nil {
+			return nil, err
+		}
+		return impls(ty), nil
+	})
+)
 
 // loadTyped type-checks every production package of the module at root for
 // the build context of the go command (GOOS, GOARCH, default tags).

@@ -14,6 +14,7 @@ const (
 // Each case is a module of production edges and the violation prefixes the
 // rules report on it.
 func TestRules(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		m     *module
@@ -117,6 +118,7 @@ func TestRules(t *testing.T) {
 // Test files may use eino and their package's drivers, never an assertion
 // or mocking library.
 func TestTestImports(t *testing.T) {
+	t.Parallel()
 	m := graph()
 	m.pkg("conversation/domain").test[ext(eino+"/schema")] = true
 	m.pkg("store/pg").test[ext(pgx)] = true
@@ -137,6 +139,7 @@ func TestTestImports(t *testing.T) {
 // */data): listed files pass, unlisted files fail, test-only packages pass,
 // and stale entries fail once their imports are removed.
 func TestE2EQueryRule(t *testing.T) {
+	t.Parallel()
 	allow := map[string]string{
 		"allowed_test.go": "named exception",
 		"stale_test.go":   "cleaned up",

@@ -16,6 +16,7 @@ import (
 // The ledger records which surviving test owns each old behavioral guarantee.
 // A renamed or removed replacement must update its entry in the same change.
 func TestLegacyTestsHaveOwners(t *testing.T) {
+	t.Parallel()
 	f, err := os.Open(filepath.Join(moduleRoot, "docs", "legacy-tests.tsv"))
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +85,7 @@ func migratedTestExists(root, ref string) error {
 }
 
 func TestMigrationLedger(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for path, body := range map[string]string{
 		"new_test.go":  "package p\nimport \"testing\"\nfunc TestNew(t *testing.T) {}\n",

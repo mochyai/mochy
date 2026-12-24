@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -17,6 +18,8 @@ type prodFile struct {
 	fset *token.FileSet
 	f    *ast.File
 }
+
+var moduleProdFiles = sync.OnceValues(func() ([]prodFile, error) { return prodFiles(moduleRoot) })
 
 // prodFiles parses every production .go file of the layered packages under
 // root, files behind build tags included.
@@ -97,7 +100,8 @@ var backgroundRoots = map[string]string{
 // in from cmd), domain logs nothing (it returns what happened), and app
 // starts no context of its own outside backgroundRoots.
 func TestHardBans(t *testing.T) {
-	files, err := prodFiles(moduleRoot)
+	t.Parallel()
+	files, err := moduleProdFiles()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +158,7 @@ func bans(pf prodFile, r string, used map[string]bool) []string {
 // TestBanRules plants each banned use once in a package of each role and
 // checks only the role it is banned in reports it.
 func TestBanRules(t *testing.T) {
+	t.Parallel()
 	src := `package x
 import (
 	"context"

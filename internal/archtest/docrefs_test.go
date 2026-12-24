@@ -17,6 +17,7 @@ import (
 // Test function name (including pkg.TestXxx, excluding wildcards and shell
 // commands) in docs/verification.md exists in the repository's test sources.
 func TestVerificationDocTestsExist(t *testing.T) {
+	t.Parallel()
 	docPath := filepath.Join(moduleRoot, "docs", "verification.md")
 	body, err := os.ReadFile(docPath)
 	if err != nil {
@@ -141,6 +142,7 @@ func checkVerificationDocTests(root, doc string) ([]string, error) {
 // missing and misqualified test references while ignoring wildcards, commands,
 // fenced blocks and struck-through text.
 func TestVerificationDocCheck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{
 		"internal/alpha/alpha_test.go": `package alpha
