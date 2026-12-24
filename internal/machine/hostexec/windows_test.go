@@ -3,7 +3,6 @@
 package hostexec_test
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -258,12 +257,17 @@ func TestWindowsExecTimeoutKillsTree(t *testing.T) {
 	ps := powerShell(t)
 	done := make(chan proto.End, 1)
 	go func() {
+		defer close(done)
 		end, _ := h.exec(hostexec.ExecReq{World: w, Argv: []string{ps, "-NoProfile", "-Command",
 			`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; Wait-Process -Id $p.Id`}}, 15*time.Second)
 		done <- end
 	}()
 	grand := openPid(t, pidIn(t, pidFile))
-	if end := <-done; end.Outcome != proto.OutcomeTimedOut {
+	end, ok := <-done
+	if !ok {
+		t.FailNow()
+	}
+	if end.Outcome != proto.OutcomeTimedOut {
 		t.Fatalf("end %+v, want timed out", end)
 	}
 	gone(t, grand, "grandchild")
@@ -275,24 +279,34 @@ func TestWindowsExecBackgroundChildDoesNotHang(t *testing.T) {
 	h := newHost(t, t.TempDir(), "boot")
 	w, root := h.world()
 	pidFile := filepath.Join(root, "pid")
+	goFile := filepath.Join(root, "go")
+	ps := powerShell(t)
+	type execOut struct {
+		end proto.End
+		res hostexec.ExecRes
+	}
+	done := make(chan execOut, 1)
 	start := time.Now()
-	end, res := h.exec(hostexec.ExecReq{World: w, Argv: []string{powerShell(t), "-NoProfile", "-Command",
-		`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; "done"`}}, 30*time.Second)
-	if end.Outcome != proto.OutcomeCompleted || !strings.Contains(string(res.Output), "done") {
-		t.Fatalf("end %+v res %+v %q", end, res, res.Output)
+	go func() {
+		defer close(done)
+		end, res := h.exec(hostexec.ExecReq{World: w, Argv: []string{ps, "-NoProfile", "-Command",
+			`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; while (-not (Test-Path '` + goFile + `')) { Start-Sleep -Milliseconds 20 }; "done"`}}, 30*time.Second)
+		done <- execOut{end: end, res: res}
+	}()
+	child := openPid(t, pidIn(t, pidFile))
+	if err := os.WriteFile(goFile, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := <-done
+	if !ok {
+		t.FailNow()
+	}
+	if got.end.Outcome != proto.OutcomeCompleted || !strings.Contains(string(got.res.Output), "done") {
+		t.Fatalf("end %+v res %+v %q", got.end, got.res, got.res.Output)
 	}
 	if d := time.Since(start); d > 15*time.Second {
 		t.Fatalf("took %v", d)
 	}
-	pid := pidIn(t, pidFile)
-	child, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
-	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-		return
-	}
-	if err != nil {
-		t.Fatalf("open process %d: %v", pid, err)
-	}
-	t.Cleanup(func() { windows.CloseHandle(child) })
 	gone(t, child, "background child")
 }
 
