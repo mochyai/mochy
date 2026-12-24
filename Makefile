@@ -3,7 +3,8 @@
 #
 #   make verify                       static checks, guard and unit tests, e2e
 #   make verify TEST_DATABASE_DSN=... the same with the PG side (it must run, not skip)
-#   make verify P=1                   test packages in parallel (default 4)
+#   make verify P=1                   test packages in parallel (default 2)
+#   make verify UNIT_PARALLEL=2       parallel tests inside each unit package (default 2)
 #   make verify E2E_PARALLEL=2        parallel tests inside internal/e2e (default 2)
 #   make verify MOCHY_REQUIRE_REDIS=1 the Redis hint bus's real-Redis case must run
 #   make verify MOCHY_REQUIRE_S3=1    blob/s3's MinIO cases must run
@@ -36,10 +37,11 @@ export GOFLAGS := -tags=purego
 # export data of go1.27 and fail on every package.
 STATICCHECK_PACKAGE := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 
-# Parallel test packages. The pure-Go SQLite driver is slow under -race with
-# many packages at once; the limit keeps execution-environment contract cases
-# inside their per-case budget.
-P ?= 4
+# Parallel test packages and per-package parallel tests. Total active test
+# trees default to P * UNIT_PARALLEL = 2 * 2 = 4 so 4-core runners stay
+# saturated without 16-way CPU, GC, or PostgreSQL template-lock oversubscription.
+P ?= 2
+UNIT_PARALLEL ?= 2
 
 # Parallel tests inside internal/e2e. Parallel-safe cases opt in via
 # t.Parallel(); capping concurrency keeps real server and container cases
@@ -143,8 +145,8 @@ verify-guard:
 
 verify-unit: export GOTRACEBACK := all
 verify-unit:
-	@pkgs=$$(go list -f '{{if ne .ImportPath "github.com/mochyai/mochy/internal/archtest"}}{{.ImportPath}}{{end}}' ./...) || exit $$?; \
-	$(SKIPCHECK) go test -race -count=1 -timeout 15m -p $(P) $(UNIT_EARLY_PKGS) $$pkgs
+	@pkgs=$$(bash scripts/ci/unit-packages.sh "$(UNIT_SHARD)") || exit $$?; \
+	$(SKIPCHECK) go test -race -count=1 -timeout 15m -p $(P) -parallel $(UNIT_PARALLEL) $$pkgs
 
 verify-test: verify-guard verify-unit
 
@@ -189,6 +191,6 @@ verify-fuzz:
 IDLE_WINDOW ?= 60s
 verify-flake: export GOTRACEBACK := all
 verify-flake: verify-fuzz
-	$(SKIPCHECK) go test -race -count=20 -timeout 60m -p $(P) $(FLAKE_PKGS)
+	$(SKIPCHECK) go test -race -count=20 -timeout 60m -p $(P) -parallel $(UNIT_PARALLEL) $(FLAKE_PKGS)
 	$(SKIPCHECK) go test -race -count=2 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e ./internal/e2e/...
-	MOCHY_MACHINE_SOAK=1 MOCHY_ACTIVITY_SOAK=1 MOCHY_IDLE_WINDOW=$(IDLE_WINDOW) $(SKIPCHECKMOD) run . -root ../../.. -env $(SOAK_SKIP_ENV) go test -race -count=3 -shuffle=on -timeout 60m -p $(P) -skip '^(TestGuard|TestArchitecture)$$' $(UNIT_EARLY_PKGS) ./...
+	MOCHY_MACHINE_SOAK=1 MOCHY_ACTIVITY_SOAK=1 MOCHY_IDLE_WINDOW=$(IDLE_WINDOW) $(SKIPCHECKMOD) run . -root ../../.. -env $(SOAK_SKIP_ENV) go test -race -count=3 -shuffle=on -timeout 60m -p $(P) -parallel $(UNIT_PARALLEL) -skip '^(TestGuard|TestArchitecture)$$' $(UNIT_EARLY_PKGS) ./...

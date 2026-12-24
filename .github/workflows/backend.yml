@@ -82,7 +82,11 @@ jobs:
           key: ${{ steps.go.outputs.gobuild-key }}
 
   verify:
-    name: unit and contract tests
+    name: ${{ inputs.flake && 'flake checks' || format('unit and contract tests ({0}/3)', matrix.shard) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ inputs.flake && fromJSON('[0]') || fromJSON('[1, 2, 3]') }}
     # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-latest).
     # Pull requests from other repositories run untrusted code; they always get ubuntu-latest.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -109,7 +113,7 @@ jobs:
       - id: go
         uses: ./.github/actions/setup-go-cache
         with:
-          job-tag: verify
+          job-tag: ${{ inputs.flake && 'verify' || format('verify-{0}', matrix.shard) }}
           mod-scope: root
 
       # Overlap PostgreSQL startup (tmpfs, fsync=off, room for many test
@@ -131,10 +135,11 @@ jobs:
             --pull pgsty/silo:RELEASE.2026-10-18T00-00-00Z
 
       # A SKIP that scripts/guard/skips.txt does not register for this run, or
-      # a registered one that runs, fails here.
+      # a registered one that runs, fails here. Shards 1..3 partition every
+      # non-archtest package (enforced by TestUnitShardsPartitionAllPackages).
       - name: Unit, contract and storage-matrix tests
         if: ${{ !inputs.flake }}
-        run: make verify-unit
+        run: make verify-unit UNIT_SHARD=${{ matrix.shard }}
 
       # The flake gate, run by hand (docs/verification.md 8.1): every Fuzz
       # target for a short FUZZ_TIME, the history packages repeated, the e2e
