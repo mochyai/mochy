@@ -10,8 +10,16 @@ import (
 )
 
 // emitScript defines emit FROM TO, which prints lines FROM to TO-1 of
-// offsetLines.
-const emitScript = `emit() { i=$1; while [ $i -lt $2 ]; do printf '%07d\n' $((i * 8)); i=$((i + 1)); done; }
+// offsetLines. It prefers awk (buffered writes, single process) over a
+// POSIX sh loop so rotation tests exercise output streaming rather than
+// shell loop overhead or 8-byte write syscalls.
+const emitScript = `emit() {
+  if command -v awk >/dev/null 2>&1; then
+    awk -v a="$1" -v b="$2" 'BEGIN { for (i = a + 0; i < b + 0; i++) printf "%07d\n", i * 8 }'
+  else
+    i=$1; while [ $i -lt $2 ]; do printf '%07d\n' $((i * 8)); i=$((i + 1)); done
+  fi
+}
 `
 
 // offsetLines is bytes from to to of emit's output: 8-byte lines, each
