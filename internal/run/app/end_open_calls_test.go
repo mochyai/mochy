@@ -26,6 +26,7 @@ func TestEndedRunLeavesAHistoryTheNextRunFolds(t *testing.T) {
 	}
 	for name, outcome := range outcomes {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				w, in := claimed(t, r.fx, "1", time.Minute)
 				rs := adopted(t, r.fx, &w, 2)

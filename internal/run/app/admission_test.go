@@ -142,6 +142,7 @@ func TestAdmitDuplicateKey(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			one(t, func(t *testing.T, d fx) {
 				p := dup(t, admitNew(t, d, "1"))
 				if !c.message {

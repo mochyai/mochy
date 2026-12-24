@@ -42,6 +42,7 @@ func TestWakeOnFacts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				b := r.idle(t, "1").Branch
 				if tt.active {

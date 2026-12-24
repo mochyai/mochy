@@ -48,6 +48,7 @@ func TestContinueSelection(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				out := r.failedTurn(t, "1")
 				r.config = domain.ConfigSnapshot{Body: snapshot("fresh"), Mode: agentdomain.ModeAgent, FgWindow: time.Minute}
@@ -155,6 +156,7 @@ func TestRegenerateRefused(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				src := r.idle(t, "1")
 				gone := r.idle(t, "2").Branch

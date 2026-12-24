@@ -23,6 +23,7 @@ import (
 // ended parent: each is either never admitted or ended cancelled by the
 // parent's cascade.
 func TestParkAdmitRacesParentStop(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	procs := pgProcesses(t, 2, &redos)
 	r, peer := procs[0], procs[1]
@@ -79,6 +80,7 @@ func TestParentEndCancelsItsChildrenInEveryOrder(t *testing.T) {
 	t.Parallel()
 	for _, order := range []string{"park then stop", "stop then park"} {
 		t.Run(order, func(t *testing.T) {
+			t.Parallel()
 			matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
 				// The work hooks end the children a stopped parent voids.
 				r := newRig(t, newDepsWired(t, db))

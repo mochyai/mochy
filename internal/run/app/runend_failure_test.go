@@ -45,6 +45,7 @@ func TestRunEndPersistsFailure(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			both(t, func(t *testing.T, d fx) {
 				w, in := claimed(t, d, "1", time.Minute)
 				round(t, d, &w)

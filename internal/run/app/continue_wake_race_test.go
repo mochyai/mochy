@@ -22,6 +22,7 @@ import (
 // busy or finds it taken. The notice is claimed once or still waits, never
 // both, and the stopped call keeps its one stand-in result.
 func TestContinueRacesWake(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	procs := pgProcesses(t, 2, &redos)
 	r, peer := procs[0], procs[1]

@@ -22,6 +22,7 @@ func TestChildEndSurvivesCommitRedo(t *testing.T) {
 			name = "background"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := &storetest.CommitFault{}
 			matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
 				r := newRig(t, newDepsAs(t, db, nil))

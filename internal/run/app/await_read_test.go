@@ -28,6 +28,7 @@ import (
 // commits with the call's result, in its Tx; a result that does not
 // commit leaves it as it was.
 func TestReadCommitsWithItsResult(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w, _ := claimed(t, d, "1", 0)
 		rs := adopted(t, d, &w, 2)
@@ -67,6 +68,7 @@ func TestReadCommitsWithItsResult(t *testing.T) {
 // read returned ends without a notice; one whose exit no read saw ends
 // with one.
 func TestExitReadIsNotNotified(t *testing.T) {
+	t.Parallel()
 	for _, seen := range []bool{true, false} {
 		both(t, func(t *testing.T, d fx) {
 			w, exec, in := awaiting(t, d)
@@ -104,6 +106,7 @@ func TestExitReadIsNotNotified(t *testing.T) {
 // command ended, a hint writes nothing; a hint whose lease is lost writes
 // nothing and leaves the command running.
 func TestAwaitingInputNotices(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		w, exec, in := awaiting(t, d)
 		hinted := func(ctx context.Context, sc toolrt.AwaitScope, dd tool.Deferred, em toolrt.Emitter) (toolrt.Outcome, error) {
@@ -156,6 +159,7 @@ func TestAwaitingInputNotices(t *testing.T) {
 // completion notice and withdraws it atomically in RecordResults; once the run
 // ends, waking the branch triggers no duplicate follow-up run.
 func TestWriteStdinEndedSessionWithdrawsCompletionNoticeAndPreventsDuplicateWake(t *testing.T) {
+	t.Parallel()
 	oneRig(t, func(t *testing.T, r *rig) {
 		b := r.idle(t, "1").Branch
 		admitted := r.send(t, b, "run-1")

@@ -12,6 +12,7 @@ func TestSendNowRedoesOnVersionConflict(t *testing.T) {
 	t.Parallel()
 	for _, conflicts := range []int{1, 2} {
 		t.Run(string(rune('0'+conflicts)), func(t *testing.T) {
+			t.Parallel()
 			rigs(t, func(t *testing.T, r *rig) {
 				out, _ := r.admitOn(t, "busy")
 				f := &failAfterBody{Transactor: r.Stores.Tx, err: store.ErrVersionConflict, left: conflicts}

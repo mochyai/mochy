@@ -13,6 +13,7 @@ import (
 )
 
 func TestSubagentPriorToolCompletionRacesWakeEnd(t *testing.T) {
+	t.Parallel()
 	rigs(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "parent")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child", Background: true})
@@ -43,6 +44,7 @@ func TestSubagentPriorToolCompletionRacesWakeEnd(t *testing.T) {
 }
 
 func TestSubagentTaskStopLeavesEarlierBackgroundTool(t *testing.T) {
+	t.Parallel()
 	rigs(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "parent")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child"})

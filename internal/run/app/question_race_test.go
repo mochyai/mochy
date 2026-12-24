@@ -20,6 +20,7 @@ import (
 // winner's outcome, its execution ends once, the run is woken once, and an
 // answer that lost is refused.
 func TestQuestionOutcomesRaceSettleOnce(t *testing.T) {
+	t.Parallel()
 	// The fixture's round uses fixed node ids, so each round has its own
 	// database.
 	for i := range 10 {

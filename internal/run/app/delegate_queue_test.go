@@ -42,9 +42,11 @@ func wantQueuedFollow(t *testing.T, r *rig, p loopapp.DriveResult) {
 // Reproduce a child that stopped, woke for background work, and then
 // received another Agent prompt while that independent wake was running.
 func TestSubagentFollowUpDuringWake(t *testing.T) {
+	t.Parallel()
 	for _, background := range []bool{false, true} {
 		for _, consume := range []bool{false, true} {
 			t.Run(fmt.Sprintf("background=%t/nextBoundary=%t", background, consume), func(t *testing.T) {
+				t.Parallel()
 				rigs(t, func(t *testing.T, r *rig) {
 					parent := answered(t, r.fx, "parent")
 					child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child"})
@@ -101,6 +103,7 @@ func TestSubagentFollowUpDuringWake(t *testing.T) {
 }
 
 func TestSubagentFollowUpRacesWake(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	procs := pgProcesses(t, 2, &redos)
 	r, peer := procs[0], procs[1]
@@ -151,6 +154,7 @@ func TestSubagentFollowUpRacesWake(t *testing.T) {
 }
 
 func TestSubagentFollowUpRacesEnd(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	procs := pgProcesses(t, 2, &redos)
 	r, peer := procs[0], procs[1]

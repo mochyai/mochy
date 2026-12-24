@@ -64,6 +64,7 @@ func peerPark(t *testing.T, r *rig, w loop.Write, targets ...kernel.BranchID) {
 }
 
 func TestPeerSendAndSessionReads(t *testing.T) {
+	t.Parallel()
 	rigs(t, func(t *testing.T, r *rig) {
 		a, b := answered(t, r.fx, "send-a"), answered(t, r.fx, "send-b")
 		peerPark(t, r, a, b.Branch)
@@ -124,6 +125,7 @@ func (s lastHidden) Last(ctx context.Context, b kernel.BranchID) (*domain.Record
 // A message sent to a session with no run to take its config from is
 // admitted under the built-in Chat preset, so it runs as a chat.
 func TestPeerSendToASessionWithoutARunIsAChat(t *testing.T) {
+	t.Parallel()
 	rigs(t, func(t *testing.T, r *rig) {
 		a, b := answered(t, r.fx, "chat-src"), answered(t, r.fx, "chat-target")
 		r.runs = func(s runapp.RunStore) runapp.RunStore { return lastHidden{RunStore: s, branch: b.Branch} }
@@ -141,6 +143,7 @@ func TestPeerSendToASessionWithoutARunIsAChat(t *testing.T) {
 }
 
 func TestCrossingSessionMessagesPG(t *testing.T) {
+	t.Parallel()
 	var redo storetest.Redos
 	rs := pgProcesses(t, 2, &redo)
 	a, b := answered(t, rs[0].fx, "a"), answered(t, rs[1].fx, "b")
@@ -166,6 +169,7 @@ func TestCrossingSessionMessagesPG(t *testing.T) {
 }
 
 func TestPeerWakesAndRepliesToSource(t *testing.T) {
+	t.Parallel()
 	rigs(t, func(t *testing.T, r *rig) {
 		a := answered(t, r.fx, "peer-source")
 		target, lease := r.admitOn(t, "peer-target")
@@ -212,6 +216,7 @@ func TestPeerWakesAndRepliesToSource(t *testing.T) {
 }
 
 func TestReadSessionPagesForkHistory(t *testing.T) {
+	t.Parallel()
 	rigs(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "at-fork")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "forked work", Title: "Fork", Fork: true, Background: true})
@@ -381,6 +386,7 @@ func (m oneTurnModel) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChatMo
 // enforces exact rendered char-budget pagination, owner authorization, and
 // hidden-branch exclusion on both SQLite and PostgreSQL.
 func TestReadSessionSeqRangeChronologicalRedactionAndPagination(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		imp := convapp.NewImport(convapp.Deps{Tx: d.DB, Bind: d.Conversation.Bind, Clock: d.Clock, Activity: d.Activity}, d.DB.Process(), 0)
 		apiKey := "sk-" + "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z"

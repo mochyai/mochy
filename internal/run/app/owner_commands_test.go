@@ -57,6 +57,7 @@ func TestOwnerBoundaryAtCommands(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				asked, _, q := askedQuestion(t, r.fx)
 				w := liveWorld{branch: asked.Branch, run: asked.Ref.Run, question: q}

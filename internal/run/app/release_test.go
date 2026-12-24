@@ -64,6 +64,7 @@ func TestReleaseResumesParkedRun(t *testing.T) {
 	t.Parallel()
 	for _, withMessage := range []bool{true, false} {
 		t.Run(fmt.Sprintf("message=%t", withMessage), func(t *testing.T) {
+			t.Parallel()
 			one(t, func(t *testing.T, d fx) {
 				w, in, call := parked(t, d)
 				before := itemOf(t, d, in).WaitGen

@@ -14,6 +14,7 @@ import (
 )
 
 func TestSubagentWakeReportsTerminalOutcomeOnce(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, status string
 		outcome      execdomain.Outcome
@@ -23,6 +24,7 @@ func TestSubagentWakeReportsTerminalOutcomeOnce(t *testing.T) {
 		{"cancelled", "cancelled", execdomain.Outcome{Status: execdomain.Cancelled}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rigs(t, func(t *testing.T, r *rig) {
 				parent := answered(t, r.fx, "parent")
 				child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child"})

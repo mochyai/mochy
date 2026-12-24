@@ -56,6 +56,7 @@ func TestAdmitKeyOfAReceiptReplays(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			one(t, func(t *testing.T, d fx) {
 				first := admitNew(t, d, "1")
 				p := queueOnly(first.Branch, first.Tree, "k-q", "h", "later")

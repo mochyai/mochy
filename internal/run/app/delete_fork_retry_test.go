@@ -14,6 +14,7 @@ func TestDeleteRetriesForkConflict(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int{1, 3} {
 		t.Run(string(rune('0'+n)), func(t *testing.T) {
+			t.Parallel()
 			rigs(t, func(t *testing.T, r *rig) {
 				w := r.idle(t, "base")
 				deps := r.DeleteDeps()

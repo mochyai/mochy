@@ -93,6 +93,7 @@ func sleepShell(t *testing.T, root kernel.ExecID, pidFile string) (*toolsapp.Cat
 // ctx ends with the deleted stop, the sleep process is gone and its call
 // returns as stopped; a later append on the branch is refused as deleted.
 func TestDeleteBranchKillsSleepOnPeer(t *testing.T) {
+	t.Parallel()
 	peers(t, func(t *testing.T, a, b fx) {
 		w, _ := claimed(t, a, "1", time.Minute)
 		open(t, a, w)

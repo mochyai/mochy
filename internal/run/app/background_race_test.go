@@ -19,6 +19,7 @@ import (
 // and the child's result reaches the parent's branch as one notice, or the
 // end wins, nothing moves and no notice is written; no Tx deadlocks.
 func TestSendNowBackgroundRacesChildEnd(t *testing.T) {
+	t.Parallel()
 	withRedos(t, func(t *testing.T, d fx, redos *storetest.Redos) {
 		rounds := 20
 		if d.DB.Engine() == store.EnginePG {

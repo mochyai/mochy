@@ -18,6 +18,7 @@ import (
 )
 
 func TestReadSessionResetAndOutputLimit(t *testing.T) {
+	t.Parallel()
 	node := wire.Node{ID: "committed", Role: wire.RoleAssistant, Parts: wire.Parts{wire.Text{Text: "original"}}}
 	cs := []execdomain.Chunk{}
 	for _, e := range []runevent.Event{
@@ -52,6 +53,7 @@ func TestReadSessionResetAndOutputLimit(t *testing.T) {
 }
 
 func TestReadSessionReusedWireCallID(t *testing.T) {
+	t.Parallel()
 	previous := wire.Node{ID: "first", Role: wire.RoleAssistant, Parts: wire.Parts{wire.ToolCall{CallID: "one", Name: "Read", Args: "old"}}}
 	result := wire.Node{ID: "old-result", Role: wire.RoleTool, Parts: wire.Parts{wire.ToolResult{CallID: "one", Name: "Read", Content: "old result"}}}
 	items := append(nodeItems(previous, true, 50), nodeItems(result, true, 50)...)
@@ -73,6 +75,7 @@ func TestReadSessionReusedWireCallID(t *testing.T) {
 }
 
 func TestActiveToolStaysWithOriginalCall(t *testing.T) {
+	t.Parallel()
 	call := func(id kernel.NodeID) wire.Node {
 		return wire.Node{ID: id, Origin: wire.Origin{Run: "run"}, Role: wire.RoleAssistant, Parts: wire.Parts{wire.ToolCall{CallID: "one", Name: "exec_command"}}}
 	}
@@ -86,6 +89,7 @@ func TestActiveToolStaysWithOriginalCall(t *testing.T) {
 }
 
 func TestReadSessionTaskNoticeOutput(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ name, display, raw, want, taskID, status string }{
 		{"completion", `{"system_reminder":{"type":"background_task","task_id":"x","status":"completed","output":"你好世界"}}`, "wrapped stdout", "你好", "x", "completed"},
 		{"awaiting input", `{"system_reminder":{"type":"background_task_input","task_id":"x","tail":"password?"}}`, "prompt with output", "pa", "x", "running"},
@@ -113,6 +117,7 @@ func TestReadSessionTaskNoticeOutput(t *testing.T) {
 }
 
 func TestReadSessionNoticeClassificationBoundaries(t *testing.T) {
+	t.Parallel()
 	t.Run("non-user reminder stays normal item", func(t *testing.T) {
 		assistant := wire.Node{
 			ID:      "a1",
@@ -166,6 +171,7 @@ func TestReadSessionNoticeClassificationBoundaries(t *testing.T) {
 // reported; the model text it was delivered as never stands in for an
 // output it did not have.
 func TestReadSessionMonitorNotice(t *testing.T) {
+	t.Parallel()
 	const id = "m0123456789abcdef0123456789abcdef"
 	one := 1
 	tests := []struct {
@@ -250,6 +256,7 @@ func TestCapItemToFitBoundaryNoPanic(t *testing.T) {
 // ReadSession never shows the model's reasoning: neither from a settled node
 // nor from the live progress of a running turn.
 func TestReadSessionOmitsReasoning(t *testing.T) {
+	t.Parallel()
 	const private = "hidden content"
 	const signature = "hidden signature"
 	node := wire.Node{ID: "settled", Role: wire.RoleAssistant, Parts: wire.Parts{wire.Reasoning{Text: private, Signature: signature}, wire.Text{Text: "final answer"}}}

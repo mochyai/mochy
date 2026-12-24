@@ -102,6 +102,7 @@ func TestRequestHashGoldenSparseOverrides(t *testing.T) {
 // so a retransmission after a release must hash to the same bytes; every
 // field the hash covers is set here and the value is fixed.
 func TestRequestHashGolden(t *testing.T) {
+	t.Parallel()
 	level := kernel.ThinkingXhigh
 	in := admission{owner: "o1", kind: domain.KindRegenerate, key: "k",
 		target:   domain.AdmitTarget{Kind: domain.TargetFork, Branch: "b1", Tree: "t1", FromNode: "n1", AtNo: 4, FromRoot: true},

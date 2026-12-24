@@ -56,6 +56,7 @@ func TestSendNow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				c := tt.setup(t, r)
 				if c.run != "" {

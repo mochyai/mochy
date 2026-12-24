@@ -166,6 +166,7 @@ func TestUserStopAtParkTxEndsRunStopped(t *testing.T) {
 		{"unrecorded at the admit commit", stopAtCommit, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
 				r := newRig(t, newDepsWired(t, db))
 				for i := range rounds {

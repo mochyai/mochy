@@ -32,6 +32,7 @@ func TestContinueKeyRaceAfterBusySlot(t *testing.T) {
 	t.Parallel()
 	for _, change := range []bool{false, true} {
 		t.Run(fmt.Sprintf("switchChannel=%t", change), func(t *testing.T) {
+			t.Parallel()
 			rigs(t, func(t *testing.T, r *rig) {
 				b := r.idle(t, "initial").Branch
 				active := r.send(t, b, "active")
@@ -152,6 +153,7 @@ func TestSend(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				b := r.idle(t, "1").Branch
 				if tt.deleted {

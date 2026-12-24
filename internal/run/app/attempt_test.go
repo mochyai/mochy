@@ -114,6 +114,7 @@ func TestRunAttemptCancel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			rigs(t, func(t *testing.T, r *rig) {
 				out, lease := r.admitOn(t, "k1")
 				cancel := func() {

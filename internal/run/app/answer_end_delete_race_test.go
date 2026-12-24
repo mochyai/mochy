@@ -60,6 +60,7 @@ func TestAnswerRunEndDeleteInEveryOrder(t *testing.T) {
 
 // The same three commit at once on three pools, 200 rounds over.
 func TestAnswerRunEndDeleteRace(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	procs := pgProcesses(t, 3, &redos)
 	r := procs[0]

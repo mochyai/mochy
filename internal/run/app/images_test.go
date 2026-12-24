@@ -130,6 +130,7 @@ func TestAdmitImageLimits(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				withModel(t, r)
 				b := r.idle(t, "1").Branch

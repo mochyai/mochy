@@ -224,6 +224,7 @@ func TestAdmitImageModelCapabilitiesGuards(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				r.config.Body = frozen(t, cat, tc.cfg)
 				r.config.Mode = tc.cfg.Mode

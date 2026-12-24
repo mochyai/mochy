@@ -12,6 +12,7 @@ import (
 )
 
 func TestSessionReadCostIsBoundedByPage(t *testing.T) {
+	t.Parallel()
 	var m storetest.Meter
 	matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
 		d := newDepsTTL(t, db, time.Minute)

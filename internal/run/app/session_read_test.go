@@ -134,6 +134,7 @@ func forkRawEntries(t *testing.T, d fx, own kernel.OwnerID, parent kernel.Branch
 // messages losslessly across UTF-8 rune-aligned ByteOffset pages, keeps every
 // marshaled page <= ResultLimit, and rejects tampered/unbound cursors.
 func TestReadSessionSeqPaginationFrozenHeadTruncateAndTamperRejection(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner
@@ -269,6 +270,7 @@ func TestReadSessionSeqPaginationFrozenHeadTruncateAndTamperRejection(t *testing
 // context_change items, strips MemoryFragments, redacts secrets, and caps
 // oversized ancestor instructions cleanly within ResultLimit.
 func TestReadSessionIncludeContextFoldMemoryStripAndFork(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner
@@ -410,6 +412,7 @@ func TestReadSessionIncludeContextFoldMemoryStripAndFork(t *testing.T) {
 // Verifies turn.Error redaction on BOTH imported wire.Failure turns (Run == "")
 // and real failed executions (Outcome.Reason via Exec.SessionTurnAt).
 func TestReadSessionRedactsTurnError(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner
@@ -458,6 +461,7 @@ func TestReadSessionRedactsTurnError(t *testing.T) {
 // spills into a 2 KB preview, keeping nextCursor intact across oversized CJK
 // items and oversized folded context.
 func TestReadSessionRealCatalogExecuteNoWorldNeverSpills(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner
@@ -540,6 +544,7 @@ func TestReadSessionRealCatalogExecuteNoWorldNeverSpills(t *testing.T) {
 // prefixes across root auto-titles (15 runes + "..."), forked branch line
 // titles (15 runes + "..."), and 200-rune previews.
 func TestReadSessionAndListRedactTruncatedPreviewAndTitle(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner
@@ -617,6 +622,7 @@ func TestReadSessionAndListRedactTruncatedPreviewAndTitle(t *testing.T) {
 // strictly <= ResultLimit (30,000 B) via real Catalog.Execute (World == nil)
 // with zero panics across fitStringField boundaries.
 func TestReadSessionAskQuestionPairingAndDenseHTMLSessionMessage(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner
@@ -742,6 +748,7 @@ func TestReadSessionAskQuestionPairingAndDenseHTMLSessionMessage(t *testing.T) {
 // with valid nextCursor and single oversized turn truncation) and structured
 // redaction of JSON-quoted tool args, session_message keys, and notice.Error.
 func TestReadSessionTurnMode30KBCapAndStructuredRedaction(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner
@@ -844,6 +851,7 @@ func TestReadSessionTurnMode30KBCapAndStructuredRedaction(t *testing.T) {
 //   - Tampered frozen_head > head, wrong char_target for phase, out-of-range
 //     item_index, and out-of-range byte_offset are all rejected with ErrBadCursor.
 func TestReadSessionRangeCursorHardening(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner
@@ -931,6 +939,7 @@ func TestReadSessionRangeCursorHardening(t *testing.T) {
 //   - Tool args JSON with spaces/commas/escaped quotes and non-string sensitive
 //     values (numbers, arrays) are redacted cleanly.
 func TestReadSessionOmittedFallbackContextResumeAndStructuredArgsRedaction(t *testing.T) {
+	t.Parallel()
 	both(t, func(t *testing.T, d fx) {
 		ctx := t.Context()
 		own := p1.Owner

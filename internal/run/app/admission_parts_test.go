@@ -52,6 +52,7 @@ func TestAdmitNonTextPartRejected(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			one(t, func(t *testing.T, d fx) {
 				p := plan(t, "1", rundomain.NewTree(), "t-1", "b-1")
 				p.Message = c.m

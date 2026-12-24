@@ -32,6 +32,7 @@ func TestForegroundWindowIsCountedFromTheChildsStart(t *testing.T) {
 		{"an hour after", time.Hour, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				w := answered(t, r.fx, "1")
 				parent, lease := w.Ref.Run, w.Ref.Lease

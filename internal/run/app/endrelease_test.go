@@ -21,6 +21,7 @@ import (
 // old system's single commit of a run's Task end and its run end did. The
 // late work End finds its attempt superseded and changes nothing.
 func TestSendAfterRunEndAdmits(t *testing.T) {
+	t.Parallel()
 	rigs(t, func(t *testing.T, r *rig) {
 		w, in := claimed(t, r.fx, "1", time.Minute)
 		open(t, r.fx, w)

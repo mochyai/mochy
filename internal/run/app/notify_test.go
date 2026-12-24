@@ -207,6 +207,7 @@ func TestRunsRoot(t *testing.T) {
 		return rb, rt
 	}
 	t.Run("plain branch", func(t *testing.T) {
+		t.Parallel()
 		oneRig(t, func(t *testing.T, r *rig) {
 			w := answered(t, r.fx, "1")
 			if b, tree := root(t, r, w.Branch, w.Tree); b != w.Branch || tree != w.Tree {
@@ -217,6 +218,7 @@ func TestRunsRoot(t *testing.T) {
 	for _, fork := range []bool{false, true} {
 		name := map[bool]string{false: "sub-agent in its own tree", true: "forked sub-agent"}[fork]
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				w := answered(t, r.fx, "1")
 				child := spawn(t, r, w, runapp.DelegationIntent{Task: "work", Title: "Child", Fork: fork, Call: "call_1"})
@@ -235,6 +237,7 @@ func TestRunsRoot(t *testing.T) {
 		})
 	}
 	t.Run("nested sub-agent", func(t *testing.T) {
+		t.Parallel()
 		oneRig(t, func(t *testing.T, r *rig) {
 			w := answered(t, r.fx, "1")
 			child := spawn(t, r, w, runapp.DelegationIntent{Task: "work", Title: "Child"})

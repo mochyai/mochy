@@ -43,6 +43,7 @@ func (d downDB) Read(ctx context.Context, fn func(context.Context, store.Snapsho
 // TestRunAdmissionStopByIDStopsTheRunHereWhenItsRecordFails, on both
 // engines).
 func TestStopByKeyStopsTheRunHereWhenItsRecordFails(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
 		var down atomic.Bool
 		r := newRig(t, newDepsAs(t, downDB{DB: db, down: &down}, nil))

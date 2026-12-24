@@ -79,6 +79,7 @@ func TestEndRunInCutSettlesWithCallerTx(t *testing.T) {
 		redo bool // the COMMIT fails retryable and InTx redoes fn
 	}{{"outer error, then a new Tx", false}, {"redone by InTx", true}} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f := &storetest.CommitFault{}
 			matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
 				d := newDepsWiredBatch(t, db, quiet, nil)

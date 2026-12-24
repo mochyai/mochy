@@ -275,6 +275,7 @@ func TestImageOnReusedConfigCheckedAgainstCatalogNow(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				cat := testCatalog()
 				a := r.resolving(cat)

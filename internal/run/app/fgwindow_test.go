@@ -79,6 +79,7 @@ func TestForegroundDeadlineMovesChildToBackground(t *testing.T) {
 // result is delivered once: as one notice when the move won, to the parent
 // with no notice when the end won.
 func TestForegroundDeadlineRacesChildEnd(t *testing.T) {
+	t.Parallel()
 	for i := range 10 {
 		rigs(t, func(t *testing.T, r *rig) {
 			clk := logicalclock.New(time.Now())

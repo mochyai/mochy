@@ -47,8 +47,10 @@ func wakeSubagent(t *testing.T, r *rig, branch kernel.BranchID, key string) rund
 }
 
 func TestSubagentReportsEveryRunToOriginalParent(t *testing.T) {
+	t.Parallel()
 	for _, background := range []bool{false, true} {
 		t.Run(fmt.Sprintf("background=%t", background), func(t *testing.T) {
+			t.Parallel()
 			oneRig(t, func(t *testing.T, r *rig) {
 				parent := answered(t, r.fx, "parent")
 				child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child", Background: background})
@@ -113,6 +115,7 @@ func TestSubagentReportsEveryRunToOriginalParent(t *testing.T) {
 }
 
 func TestSubagentWakeKeepsForkAndDepth(t *testing.T) {
+	t.Parallel()
 	oneRig(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "parent")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Fork", Fork: true, Background: true})
@@ -130,6 +133,7 @@ func TestSubagentWakeKeepsForkAndDepth(t *testing.T) {
 }
 
 func TestSubagentDirectMessageKeepsOriginalParent(t *testing.T) {
+	t.Parallel()
 	oneRig(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "parent")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child"})
@@ -155,6 +159,7 @@ func TestSubagentDirectMessageKeepsOriginalParent(t *testing.T) {
 }
 
 func TestSubagentDeletedParentReceivesNoFurtherReport(t *testing.T) {
+	t.Parallel()
 	oneRig(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "parent")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child", Background: true})
@@ -169,6 +174,7 @@ func TestSubagentDeletedParentReceivesNoFurtherReport(t *testing.T) {
 }
 
 func TestSubagentOtherParentBranchStillReportsToOriginal(t *testing.T) {
+	t.Parallel()
 	oneRig(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "parent")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child"})
@@ -205,6 +211,7 @@ func TestSubagentOtherParentBranchStillReportsToOriginal(t *testing.T) {
 }
 
 func TestSubagentContinueReportsToOriginalParent(t *testing.T) {
+	t.Parallel()
 	oneRig(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "parent")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child"})
@@ -223,6 +230,7 @@ func TestSubagentContinueReportsToOriginalParent(t *testing.T) {
 }
 
 func TestSubagentNestedWakeReportsThroughDirectParent(t *testing.T) {
+	t.Parallel()
 	oneRig(t, func(t *testing.T, r *rig) {
 		parent := answered(t, r.fx, "parent")
 		child := spawn(t, r, parent, runapp.DelegationIntent{Task: "work", Title: "Child"})

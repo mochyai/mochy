@@ -93,6 +93,7 @@ func TestAdmitRollsBackWhole(t *testing.T) {
 	t.Parallel()
 	for name, prepare := range admissionCalls() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := &storetest.CommitFault{}
 			matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
 				call := prepare(t, newRig(t, newDepsAs(t, db, nil)))

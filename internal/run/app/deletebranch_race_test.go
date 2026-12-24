@@ -20,6 +20,7 @@ import (
 // the deleted tree is live, the child ended once, and no notice is queued
 // on the deleted branch.
 func TestDeleteBranchRacesChildEnd(t *testing.T) {
+	t.Parallel()
 	withRedos(t, func(t *testing.T, d fx, redos *storetest.Redos) {
 		rounds := 10
 		var before int64

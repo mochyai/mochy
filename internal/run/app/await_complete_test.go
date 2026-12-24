@@ -69,6 +69,7 @@ func TestAwaitComplete(t *testing.T) {
 		{"error result", true, execdomain.Failed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			both(t, func(t *testing.T, d fx) {
 				w, exec, in := awaiting(t, d)
 				clearWake(t, d, branchWake(w))

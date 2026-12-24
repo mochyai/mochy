@@ -115,6 +115,7 @@ func (s staticConfigErr) ResolveWithLast(context.Context, kernel.OwnerID, kernel
 func TestRefusedSubagentSettlesAsToolError(t *testing.T) {
 	t.Parallel()
 	t.Run("missing preset settles as tool error and wakes parent", func(t *testing.T) {
+		t.Parallel()
 		oneRig(t, func(t *testing.T, r *rig) {
 			w := answered(t, r.fx, "1")
 			in := runapp.DelegationIntent{Task: "work", Title: "Work", Agent: &runapp.AgentSelection{PresetID: "missing"}}
@@ -162,6 +163,7 @@ func TestRefusedSubagentSettlesAsToolError(t *testing.T) {
 	})
 
 	t.Run("busy follow-up queues alongside a new child", func(t *testing.T) {
+		t.Parallel()
 		oneRig(t, func(t *testing.T, r *rig) {
 			w, _, sub := delegated(t, r.fx)
 			parent, lease := w.Ref.Run, w.Ref.Lease
@@ -194,6 +196,7 @@ func TestRefusedSubagentSettlesAsToolError(t *testing.T) {
 	})
 
 	t.Run("storage error, lost lease and parent stop are never settled as tool results", func(t *testing.T) {
+		t.Parallel()
 		oneRig(t, func(t *testing.T, r *rig) {
 			w := answered(t, r.fx, "1")
 			in := runapp.DelegationIntent{Task: "work", Title: "Work", Agent: &runapp.AgentSelection{PresetID: "any"}}
