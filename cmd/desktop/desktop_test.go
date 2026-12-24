@@ -87,6 +87,7 @@ func machines(t *testing.T, db store.DB) []string {
 }
 
 func TestDesktopLifecycle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	d, r, err := boot(t, dir)
 	if err != nil {
@@ -120,7 +121,7 @@ func TestDesktopLifecycle(t *testing.T) {
 
 func TestRunServesUntilCancelled(t *testing.T) {
 	useStubShell(t)
-	dir := t.TempDir()
+	dir := migratedTempDir(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -180,7 +181,8 @@ func waitServing(t *testing.T, addr string, done <-chan error) {
 // A new desktop's owner starts with the built-in model catalog, as on a
 // server without a deployment config.
 func TestDesktopOwnerStartsWithBuiltInModels(t *testing.T) {
-	cfg := testConfig(t.TempDir())
+	t.Parallel()
+	cfg := testConfig(migratedTempDir(t))
 	cfg.LaunchToken = strings.Repeat("t", local.MinTokenLen)
 	d, err := newDesktop(cfg, procEnv, nil, nil)
 	if err != nil {
@@ -227,7 +229,7 @@ func TestDesktopNoCloudSpaceAndLiveLocalSkills(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv(SkillsDirsEnv, "")
 	t.Setenv(MemoriesDirEnv, "")
-	cfg := testConfig(t.TempDir())
+	cfg := testConfig(migratedTempDir(t))
 	cfg.LaunchToken = strings.Repeat("t", local.MinTokenLen)
 	d, err := newDesktop(cfg, procEnv, nil, nil)
 	if err != nil {
@@ -349,7 +351,7 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv(SkillsDirsEnv, "")
 	t.Setenv(MemoriesDirEnv, "")
-	cfg := testConfig(t.TempDir())
+	cfg := testConfig(migratedTempDir(t))
 	cfg.MemoriesDir = "" // exercise default ~/.agents/memories
 	cfg.LaunchToken = strings.Repeat("t", local.MinTokenLen)
 	d, err := newDesktop(cfg, procEnv, nil, nil)
@@ -424,7 +426,8 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 // Desktop's launch URL goes through /api/launch so a service worker's SPA
 // fallback never hides Grant on restart; readiness checks do not mint tickets.
 func TestDesktopLaunchRouteAndWindowsReady(t *testing.T) {
-	d, r, err := boot(t, t.TempDir())
+	t.Parallel()
+	d, r, err := boot(t, migratedTempDir(t))
 	if err != nil {
 		t.Fatalf("Boot: %v", err)
 	}

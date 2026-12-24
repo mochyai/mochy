@@ -33,6 +33,7 @@ func blobServer(t *testing.T) (blob.Store, *httptest.Server) {
 }
 
 func TestBlobSignedGetIsServed(t *testing.T) {
+	t.Parallel()
 	s, srv := blobServer(t)
 	body := []byte("png bytes")
 	if _, err := s.Put(t.Context(), "u/a.png", bytes.NewReader(body), blob.PutOpts{
@@ -55,6 +56,7 @@ func TestBlobSignedGetIsServed(t *testing.T) {
 }
 
 func TestBlobSignedPutIsServed(t *testing.T) {
+	t.Parallel()
 	s, srv := blobServer(t)
 	body := []byte("upload")
 	sum := sha256.Sum256(body)

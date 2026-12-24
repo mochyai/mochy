@@ -19,7 +19,7 @@ import (
 // must already acknowledge another launch while that read is pending.
 func TestSecondLaunchDuringSlowBoot(t *testing.T) {
 	useStubShell(t)
-	dir := shortDir(t)
+	dir := migratedShortDir(t)
 	path := filepath.Join(dir, "root-key")
 	if err := syscall.Mkfifo(path, 0600); err != nil {
 		t.Fatal(err)

@@ -57,6 +57,7 @@ func (c *counting) Read(ctx context.Context, fn func(context.Context, store.Snap
 // row. On PG it also logs the database's commits per second over the
 // window, the renewal included.
 func TestIdleQueries(t *testing.T) {
+	t.Parallel()
 	window := 3 * time.Second
 	if v := os.Getenv(idleEnv); v != "" {
 		var err error
@@ -64,8 +65,14 @@ func TestIdleQueries(t *testing.T) {
 			t.Fatalf("%s: %v", idleEnv, err)
 		}
 	}
-	t.Run("sqlite", func(t *testing.T) { idle(t, "sqlite:"+filepath.Join(t.TempDir(), "db"), window) })
-	t.Run("pg", func(t *testing.T) { idle(t, matrix.PGDatabase(t), window) })
+	t.Run("sqlite", func(t *testing.T) {
+		t.Parallel()
+		idle(t, "sqlite:"+filepath.Join(t.TempDir(), "db"), window)
+	})
+	t.Run("pg", func(t *testing.T) {
+		t.Parallel()
+		idle(t, matrix.PGDatabase(t), window)
+	})
 }
 
 func idle(t *testing.T, dsn string, window time.Duration) {

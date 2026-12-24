@@ -56,7 +56,7 @@ func TestRunHeadlessCapturesLoginEnv(t *testing.T) {
 
 	// 1. run (--headless) probes loginEnv after claim succeeds; a second
 	// launch hands off immediately without probing again.
-	dir := shortDir(t)
+	dir := migratedShortDir(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)

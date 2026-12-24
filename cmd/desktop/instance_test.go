@@ -31,7 +31,7 @@ func shortDir(t *testing.T) string {
 // ErrHandedOff; the running instance gets the open-window request.
 func TestSecondLaunchOpensWindowInFirst(t *testing.T) {
 	useStubShell(t)
-	dir := shortDir(t)
+	dir := migratedShortDir(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	opened := make(chan app.OpenWindow, 1)
@@ -63,6 +63,7 @@ func TestSecondLaunchOpensWindowInFirst(t *testing.T) {
 // When the lock holder does not answer, a second launch reports it within
 // the control timeout, loads nothing and never takes the lock.
 func TestSecondLaunchNotResponding(t *testing.T) {
+	t.Parallel()
 	dir := shortDir(t)
 	sd, err := hostdata.Open(dir)
 	if err != nil {
@@ -189,7 +190,8 @@ func (b *blockingDrain) Run(ctx context.Context) (domain.StopReason, error) {
 // and acknowledges a second launch without opening a window, so the second
 // launch exits via ErrHandedOff instead of timing out with ErrNotResponding.
 func TestSecondLaunchDuringDrainHandsOffSilently(t *testing.T) {
-	dir := shortDir(t)
+	t.Parallel()
+	dir := migratedShortDir(t)
 	cfg := servingConfig(t, dir)
 	inst, err := claim(t.Context(), cfg, nil)
 	if err != nil {

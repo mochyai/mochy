@@ -16,6 +16,7 @@ import (
 // freeOr keeps a free address and falls back when another program holds
 // it.
 func TestFreeOr(t *testing.T) {
+	t.Parallel()
 	held, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +41,7 @@ func TestFreeOr(t *testing.T) {
 // Without --listen the desktop listens on its install's own port, so the
 // page's origin is the same every launch; a taken port moves it.
 func TestDefaultListenIsInstallPort(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := testConfig(dir)
 	cfg.Listen = ""
@@ -64,7 +66,8 @@ func TestDefaultListenIsInstallPort(t *testing.T) {
 // serve tells the window layer the page's origin once it is served, with a
 // source of distinct tickets and a count of the runs going on, none yet.
 func TestServeReportsPage(t *testing.T) {
-	dir := t.TempDir()
+	t.Parallel()
+	dir := migratedTempDir(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	inst, err := claim(ctx, testConfig(dir), nil)
