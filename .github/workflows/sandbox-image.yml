@@ -7,7 +7,6 @@ on:
       - 'deploy/sandbox/**'
       - '.github/workflows/sandbox-image.yml'
   pull_request:
-    branches: [main]
     paths:
       - 'deploy/sandbox/**'
       - '.github/workflows/sandbox-image.yml'

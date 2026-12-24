@@ -625,7 +625,7 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 | 目标 | 跑什么 |
 |---|---|
 | `verify-static` | gofmt；本模块、singleimpl、skipcheck 的 tidy/vet；Linux、macOS、Windows 的 vet 和 staticcheck；`e2e race` 标签的 vet/staticcheck |
-| `verify-guard` | 跑完整的 `./internal/archtest`（含 `TestArchitecture`、`TestGuard`、`TestGuardScripts`、类型级规则与所有元测试）；`singleimpl` 和 `skipcheck` 两个嵌套模块的单测（不依赖数据库或容器） |
+| `verify-guard` | 跑完整的 `./internal/archtest`（`-race` 并过 SKIP 名单，含 `TestArchitecture`、`TestGuard`、`TestGuardScripts`、类型级规则与所有元测试）；`singleimpl` 和 `skipcheck` 两个嵌套模块的单测（不依赖数据库或容器） |
 | `verify-unit` | 排除 `./internal/archtest` 后的全部包，按 `UNIT_EARLY_PKGS` 交错提前启动重型包，`-race -count=1 -timeout 15m -p $(P)`，输出过 SKIP 名单 |
 | `verify-test` | 依次跑 `verify-guard` 和 `verify-unit`（顶层 `.NOTPARALLEL:` 防止 `make -j` 下 `TestGuard` 的 deadcode 与 `-race` 测试重叠） |
 | `verify-e2e` | 真二进制 `-race -count=1 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e`，输出过 SKIP 名单（`E2E_PARALLEL` 默认 2） |
@@ -641,7 +641,7 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 
 只改说明文档时，PR 和 main 都检查提交格式、敏感信息、文件大小和编译产物，跳过后端、前端、浏览器和镜像发布。混合提交按其余路径选择检查，同时保留文档的提交检查。发布前判断是否已有更新版本时也忽略说明文档，避免挡住先前的镜像。
 
-Go 缓存经本地 composite action（`.github/actions/setup-go-cache`）拆成两层（关闭 `actions/setup-go` 内置缓存，避免不同模块集或构建参数的任务共用主键导致残缺快照冻结或互相覆盖）：`GOMODCACHE` 按实际消费的模块范围分键（`verify`/`e2e`/`windows` 仅按根 `go.sum`，存在时条件计入 `scripts/guard/skipcheck/go.sum`；`static` 另含 `singleimpl/go.sum` 和钉死工具版本；`harnesses-and-rollback` 另含 `difftest/go.sum` 及存在时的 `e2e-frontend/go.sum`）；各任务独立的 `GOCACHE`（`static` 另含 `~/.cache/staticcheck`）在每次运行恢复、仅 `push` 到 `main` 时回写。后端 `image` 任务与验证任务并行执行（PR 仅验证 `Dockerfile` 构建，仅 `main` 推送不可变标签，`:latest` 推广仍由 `ci.yml` 的 `publish` 严格门控）；托管 runner 在未预配置远端 Buildx builder 时启用按 `backend`/`web` 分域的 GHA 层缓存（仅 `main` 回写），保留预配置的远端 builder；前端 `frontend.yml` 与 `live.yml` 缓存 Bun 包缓存与 Playwright 浏览器，并并行化静态检查与前后端构建。
+Go 缓存经本地 composite action（`.github/actions/setup-go-cache`）拆成两层（关闭 `actions/setup-go` 内置缓存，避免不同模块集或构建参数的任务共用主键导致残缺快照冻结或互相覆盖）：`GOMODCACHE` 按实际消费的模块范围分键（`verify`/`e2e`/`windows` 仅按根 `go.sum`，`static` 另含 `singleimpl/go.sum` 和钉死工具版本，`harnesses-and-rollback` 另含 `difftest/go.sum`）；各任务独立的 `GOCACHE`（`static` 另含 `~/.cache/staticcheck`）在每次运行恢复、仅 `push` 到 `main` 时回写。后端 `image` 任务与验证任务并行执行（PR 仅验证 `Dockerfile` 构建，仅 `main` 推送不可变标签，`:latest` 推广仍由 `ci.yml` 的 `publish` 严格门控）；托管 runner 在未预配置远端 Buildx builder 时启用按 `backend`/`web` 分域的 GHA 层缓存（仅 `main` 回写），保留预配置的远端 builder；前端 `frontend.yml` 与 `live.yml` 缓存 Bun 包缓存与 Playwright 浏览器，并并行化静态检查与前后端构建。
 
 Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡住后续独立检查。
 

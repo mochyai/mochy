@@ -136,7 +136,7 @@ UNIT_EARLY_PKGS := ./internal/run/app ./internal/host/wire \
 	./internal/store/storetest/matrix
 
 verify-guard:
-	go test -v -count=1 -timeout 15m ./internal/archtest
+	$(SKIPCHECKMOD) run . -root ../../.. -env "" go test -race -count=1 -timeout 15m ./internal/archtest
 	$(SINGLEIMPL) test -count=1 ./...
 	$(SKIPCHECKMOD) test -count=1 ./...
 
@@ -190,5 +190,4 @@ verify-flake: export GOTRACEBACK := all
 verify-flake: verify-fuzz
 	$(SKIPCHECK) go test -race -count=20 -timeout 60m -p $(P) $(FLAKE_PKGS)
 	$(SKIPCHECK) go test -race -count=2 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e ./internal/e2e/...
-	@pkgs=$$(go list -f '{{if ne .ImportPath "github.com/mochyai/mochy/internal/archtest"}}{{.ImportPath}}{{end}}' ./...) || exit $$?; \
-	MOCHY_MACHINE_SOAK=1 MOCHY_ACTIVITY_SOAK=1 MOCHY_IDLE_WINDOW=$(IDLE_WINDOW) $(SKIPCHECKMOD) run . -root ../../.. -env $(SOAK_SKIP_ENV) go test -race -count=3 -shuffle=on -timeout 60m -p $(P) $(UNIT_EARLY_PKGS) $$pkgs
+	MOCHY_MACHINE_SOAK=1 MOCHY_ACTIVITY_SOAK=1 MOCHY_IDLE_WINDOW=$(IDLE_WINDOW) $(SKIPCHECKMOD) run . -root ../../.. -env $(SOAK_SKIP_ENV) go test -race -count=3 -shuffle=on -timeout 60m -p $(P) -skip '^(TestGuard|TestArchitecture)$$' $(UNIT_EARLY_PKGS) ./...

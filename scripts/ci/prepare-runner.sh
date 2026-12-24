@@ -71,9 +71,8 @@ start_pg() {
 }
 
 install_rg() {
-  local tmp
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  local tmp="$logdir/rg"
+  mkdir -p "$tmp"
   curl -fsSLo "$tmp/rg.tgz" \
     "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz"
   echo "${RG_SHA256}  $tmp/rg.tgz" | sha256sum -c -
