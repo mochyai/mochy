@@ -59,6 +59,8 @@ func TestRules(t *testing.T) {
 			[]string{"rule 3: model/data/protocol imports " + eino + "-ext/components/model/gemini"}},
 		{"unnamed third party", graph("run/app -> github.com/x/y"), []string{"rule 3: run/app imports github.com/x/y"}},
 		{"provider picked outside cmd", graph("host/wire -> store/pg"), []string{"rule 4: host/wire imports store/pg"}},
+		{"localfs provider picked outside cmd", graph("host/wire -> blob/localfs"), []string{"rule 4: host/wire imports blob/localfs"}},
+		{"server and desktop may link localfs", graph("cmd/server -> blob/localfs", "cmd/desktop -> blob/localfs"), nil},
 		{"desktop links pg",
 			graph("cmd/desktop -> store/pg", "store/pg -> "+pgx),
 			[]string{"rule 4: cmd/desktop links " + pgx, "rule 4: cmd/desktop links store/pg"}},

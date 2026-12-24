@@ -15,7 +15,7 @@ import (
 // formProviders are the providers chosen per deployment form: only cmd
 // picks them (rule 4).
 var formProviders = []string{
-	"store/pg", "store/sqlite", redisBus, "blob/s3",
+	"store/pg", "store/sqlite", redisBus, "blob/localfs", "blob/s3",
 	"identity/local", "identity/builtin", "identity/oidc", "execenv/docker", "execenv/e2b",
 	"hostui/wails",
 }
