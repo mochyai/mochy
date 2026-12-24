@@ -51,9 +51,11 @@ func (r *recorder) all() []*recBus {
 // of its own that reopening the same storage repeats; Hints committed on
 // an instance go through its bus; and the DB that owns a bus closes it.
 func TestHintBusPerInstance(t *testing.T) {
+	t.Parallel()
 	migs := []store.Migrations{storetest.Migrations()}
 	for _, e := range []store.Engine{store.EngineSQLite, store.EnginePG} {
 		t.Run(string(e), func(t *testing.T) {
+			t.Parallel()
 			dsn := Storage(t, e, migs)
 			r := &recorder{}
 			open := OpenWith(e, r.new)

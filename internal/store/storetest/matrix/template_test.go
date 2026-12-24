@@ -23,12 +23,14 @@ func TestMain(m *testing.M) { os.Exit(Main(m)) }
 // isolated instance, no liveness row but the opener's own, and no data of
 // another copy. The template is built once per set, and remove deletes it.
 func TestTemplateCopy(t *testing.T) {
+	t.Parallel()
 	migs := []store.Migrations{storetest.Migrations()}
 	for _, e := range []struct {
 		engine store.Engine
 		open   openFunc
 	}{{store.EngineSQLite, sqlite.Open}, {store.EnginePG, pg.Open}} {
 		t.Run(string(e.engine), func(t *testing.T) {
+			t.Parallel()
 			var admin string
 			fresh := "sqlite:" + t.TempDir()
 			if e.engine == store.EnginePG {

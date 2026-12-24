@@ -13,6 +13,7 @@ import (
 // topic reaches the channel, whichever topics it was asked for; the
 // channel closes when its ctx ends.
 func TestSubscribe(t *testing.T) {
+	t.Parallel()
 	Run(t, suite, func(t *testing.T, db store.DB) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

@@ -11,6 +11,7 @@ import (
 )
 
 func TestPoolStatsOfAndAttachMetrics(t *testing.T) {
+	t.Parallel()
 	if got := store.PoolStatsOf(nil); got != nil {
 		t.Fatalf("PoolStatsOf(nil) = %v, want nil", got)
 	}

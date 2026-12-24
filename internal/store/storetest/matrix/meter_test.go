@@ -16,6 +16,7 @@ import (
 // Read counts like a write Tx. Statement counts are compared between Txs,
 // so what the engine runs around the caller's own statements cancels.
 func TestMeter(t *testing.T) {
+	t.Parallel()
 	var m, other storetest.Meter
 	Run(t, suite, func(t *testing.T, db store.DB) {
 		for _, k := range []string{"m1", "m2", "m3"} {

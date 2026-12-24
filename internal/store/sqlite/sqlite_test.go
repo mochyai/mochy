@@ -53,6 +53,7 @@ func TestContract(t *testing.T) {
 }
 
 func TestSecondOpenLocked(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := openT(t, testDSN(dir))
 	if _, err := Open(t.Context(), testDSN(dir), nil); !errors.Is(err, store.ErrLocked) {
@@ -104,8 +105,12 @@ func TestLockChild(t *testing.T) {
 // TestBusyRetryable: a write lock held by another connection past
 // busy_timeout surfaces as ErrRetryable.
 func TestBusyRetryable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	db := openT(t, "sqlite:"+dir+"?busy_timeout=100ms")
+	// Use storetest.LivenessTTL (6s -> 1.5s MaxTxDuration, 4s redo budget) so
+	// multiple 100ms busy_timeout retries exhaust the redo budget with plenty
+	// of margin above MaxTxDuration without waiting 26.7s on the 40s default.
+	db := openT(t, testDSN(dir)+"&busy_timeout=100ms")
 	raw, err := stdsql.Open("sqlite", filepath.Join(dir, "store.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +135,7 @@ func TestBusyRetryable(t *testing.T) {
 }
 
 func TestIsolateCleanupRemovesFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := openT(t, testDSN(dir))
 	iso, cleanup, err := db.Isolate(t.Context(), "replay-1")
@@ -151,6 +157,7 @@ func TestIsolateCleanupRemovesFiles(t *testing.T) {
 }
 
 func TestParseDSN(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		dsn, dir string
 		maxTx    time.Duration

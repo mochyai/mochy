@@ -21,14 +21,16 @@ import (
 // it in its own package. Each case gets a database of its own, reopened by
 // later calls of the same case.
 func TestPGContract(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	dsns := map[*testing.T]string{}
+	migs := []store.Migrations{storetest.Migrations()}
 	storetest.Run(t, func(t *testing.T, ttl time.Duration) store.DB {
 		mu.Lock()
 		dsn, ok := dsns[t]
 		mu.Unlock()
 		if !ok {
-			dsn = PGDatabase(t)
+			dsn = Storage(t, store.EnginePG, migs)
 			mu.Lock()
 			dsns[t] = dsn
 			mu.Unlock()
@@ -36,7 +38,7 @@ func TestPGContract(t *testing.T) {
 		if ttl != 0 {
 			dsn += "&liveness_ttl=" + ttl.String()
 		}
-		db, err := pg.Open(t.Context(), dsn, []store.Migrations{storetest.Migrations()})
+		db, err := pg.Open(t.Context(), dsn, migs)
 		if err != nil {
 			t.Fatalf("pg.Open: %v", err)
 		}
@@ -48,6 +50,7 @@ func TestPGContract(t *testing.T) {
 // TestRun: each engine gets a migrated isolated instance, and a second
 // Isolate of it is refused.
 func TestRun(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	ran := map[store.Engine]bool{}
 	Run(t, []store.Migrations{storetest.Migrations()}, func(t *testing.T, db store.DB) {

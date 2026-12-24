@@ -55,6 +55,7 @@ var errBusy = fmt.Errorf("%w: injected", store.ErrRetryable)
 // Tx is redone and lands once, and the scope is spent afterwards. Fresh
 // carries the option as Run does.
 func TestCommitFaultOnce(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	Fresh(t, suite, func(t *testing.T, fresh func(t *testing.T) store.DB) {
 		db := fresh(t)
@@ -75,6 +76,7 @@ func TestCommitFaultOnce(t *testing.T) {
 // Once with apply commits the writes and then reports the error: under an
 // unfenced Tx InTx returns ErrCommitUnknown and the row is there.
 func TestCommitFaultOnceApplied(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	unknown := fmt.Errorf("%w: injected", store.ErrCommitUnknown)
 	Run(t, suite, func(t *testing.T, db store.DB) {
@@ -93,6 +95,7 @@ func TestCommitFaultOnceApplied(t *testing.T) {
 // pass, so each of several Txs in a row runs twice and lands once, while
 // a Tx outside the scope in between commits at once.
 func TestCommitFaultEvery(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	Run(t, suite, func(t *testing.T, db store.DB) {
 		before := f.Failed()
@@ -112,6 +115,7 @@ func TestCommitFaultEvery(t *testing.T) {
 // still waits for the next scoped Tx. An hour's liveness TTL keeps the
 // renewal loop, whose COMMIT could take the Arm, quiet meanwhile.
 func TestCommitFaultArmFirst(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	Reopen(t, suite, "liveness_ttl=1h", func(t *testing.T, open func(t *testing.T) store.DB) {
 		db := open(t)
@@ -133,6 +137,7 @@ func TestCommitFaultArmFirst(t *testing.T) {
 // COMMITs before k land, the k-th is rolled back, redone or lost after
 // landing as err says, and the scope is spent afterwards.
 func TestCommitFaultAt(t *testing.T) {
+	t.Parallel()
 	refused := errors.New("refused")
 	unknown := fmt.Errorf("%w: injected", store.ErrCommitUnknown)
 	for _, tt := range []struct {
@@ -148,6 +153,7 @@ func TestCommitFaultAt(t *testing.T) {
 		{"lost after landing", unknown, true, store.ErrCommitUnknown, 1, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f := &storetest.CommitFault{}
 			Run(t, suite, func(t *testing.T, db store.DB) {
 				before := f.Failed()
@@ -174,6 +180,7 @@ func TestCommitFaultAt(t *testing.T) {
 // A COMMIT an Arm takes is not one of the scope's: the Tx that meets the
 // Arm is redone, and its redo is the scope's first.
 func TestCommitFaultAtSkipsArmed(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	Reopen(t, suite, "liveness_ttl=1h", func(t *testing.T, open func(t *testing.T) store.DB) {
 		db := open(t)
@@ -194,6 +201,7 @@ func TestCommitFaultAtSkipsArmed(t *testing.T) {
 // run says so through its reached func, and the use case stops at its
 // error, so the Txs after the faulted one never run. It reports three.
 func TestCommitFaultEachCommit(t *testing.T) {
+	t.Parallel()
 	refused := errors.New("refused")
 	unknown := fmt.Errorf("%w: injected", store.ErrCommitUnknown)
 	for _, tt := range []struct {
@@ -206,6 +214,7 @@ func TestCommitFaultEachCommit(t *testing.T) {
 		{"lost after landing", unknown, true, store.ErrCommitUnknown},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f := &storetest.CommitFault{}
 			Run(t, suite, func(t *testing.T, db store.DB) {
 				runs := 0
@@ -248,6 +257,7 @@ func TestCommitFaultEachCommit(t *testing.T) {
 // A use case that commits nothing is one run, past its COMMITs, and zero:
 // the caller sees that it never reached the COMMIT it meant to fail.
 func TestCommitFaultEachCommitNone(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	Run(t, suite, func(t *testing.T, db store.DB) {
 		runs := 0

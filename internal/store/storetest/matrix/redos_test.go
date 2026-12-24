@@ -17,7 +17,9 @@ import (
 // order deadlock and the victim is redone; on SQLite a second process's
 // write Tx finds the file's write lock held past busy_timeout.
 func TestRedosCountsRealConflicts(t *testing.T) {
+	t.Parallel()
 	t.Run("pg deadlock", func(t *testing.T) {
+		t.Parallel()
 		var r storetest.Redos
 		open := optionsOf([]Option{Wrap(r.Wrap)}).open(store.EnginePG)
 		db := openFresh(t, Storage(t, store.EnginePG, suite), open, suite)
@@ -56,6 +58,7 @@ func TestRedosCountsRealConflicts(t *testing.T) {
 		wantVersion(t, db, "b", 3)
 	})
 	t.Run("sqlite busy", func(t *testing.T) {
+		t.Parallel()
 		var r storetest.Redos
 		open := optionsOf([]Option{Wrap(r.Wrap)}).open(store.EngineSQLite)
 		parent := openFresh(t, Storage(t, store.EngineSQLite, suite)+"?busy_timeout=20ms", open, suite)

@@ -37,6 +37,7 @@ func RunRedo(t *testing.T, open OpenFaulty) {
 		{name: "CommitUnknownUnfenced", err: unknown, apply: true, wantErr: store.ErrCommitUnknown, runs: 1, rows: 1, resync: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			f := &CommitFault{}
 			db := open(t, f)
 			stream := uniq("redo")
@@ -100,6 +101,7 @@ func RunRedo(t *testing.T, open OpenFaulty) {
 		})
 	}
 	t.Run("CommitUnknownCanceled", func(t *testing.T) {
+		t.Parallel()
 		f := &CommitFault{}
 		db := open(t, f)
 		resyncs := subscribe(t, db, "none")

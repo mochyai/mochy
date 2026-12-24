@@ -15,6 +15,7 @@ import (
 // count for this one; once the holder commits both waiters go through and
 // nothing is waiting.
 func TestLockWaits(t *testing.T) {
+	t.Parallel()
 	var lw, others storetest.LockWaits
 	Run(t, suite, func(t *testing.T, db store.DB) {
 		mustPut(t, t.Context(), db, "k", 1)
