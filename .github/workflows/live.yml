@@ -11,8 +11,7 @@ permissions:
 jobs:
   live-browser:
     name: Live Frontend + Backend Browser Smoke
-    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-24.04,
-    # since Playwright 1.60 does not yet support ubuntu-latest's Ubuntu 26.04).
+    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-24.04).
     # Pull requests from other repositories run untrusted code; they always get ubuntu-24.04.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20

@@ -20,9 +20,9 @@ jobs:
   # lint and type-check so a 6-second guard does not claim its own runner slot.
   lint:
     name: Guard, Lint & Type Check
-    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-latest).
-    # Pull requests from other repositories run untrusted code; they always get ubuntu-latest.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-24.04).
+    # Pull requests from other repositories run untrusted code; they always get ubuntu-24.04.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -80,9 +80,9 @@ jobs:
 
   test:
     name: Unit Tests
-    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-latest).
-    # Pull requests from other repositories run untrusted code; they always get ubuntu-latest.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-24.04).
+    # Pull requests from other repositories run untrusted code; they always get ubuntu-24.04.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -115,9 +115,9 @@ jobs:
     name: Build and Push Docker Image
     outputs:
       digest: ${{ steps.push.outputs.digest }}
-    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-latest).
-    # Pull requests from other repositories run untrusted code; they always get ubuntu-latest.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-24.04).
+    # Pull requests from other repositories run untrusted code; they always get ubuntu-24.04.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -181,9 +181,9 @@ jobs:
     name: Security Scan
     outputs:
       digest: ${{ needs.build-and-push.outputs.digest }}
-    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-latest).
-    # Pull requests from other repositories run untrusted code; they always get ubuntu-latest.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-24.04).
+    # Pull requests from other repositories run untrusted code; they always get ubuntu-24.04.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
     permissions:
