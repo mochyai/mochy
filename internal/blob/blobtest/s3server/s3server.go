@@ -59,9 +59,10 @@ func Main(m *testing.M) int {
 var shared = &sharedServer{}
 
 type sharedServer struct {
-	on  bool
-	mu  sync.Mutex
-	srv *Server
+	on   bool
+	mu   sync.Mutex
+	name string
+	srv  *Server
 }
 
 func (sh *sharedServer) get(t *testing.T) *Server {
@@ -72,22 +73,27 @@ func (sh *sharedServer) get(t *testing.T) *Server {
 		return sh.srv
 	}
 	RequireDocker(t)
-	s := startContainer(t, true)
-	docker(t, time.Minute, "exec", s.name, "mc", "alias", "set", "local", "http://127.0.0.1:9000", AccessKey, SecretKey)
+	s := startContainer(t, true, func(name string) {
+		sh.name = name
+	})
 	sh.srv = s
 	return s
 }
 
 func (sh *sharedServer) remove() error {
 	sh.mu.Lock()
-	s := sh.srv
+	name := sh.name
+	if name == "" && sh.srv != nil {
+		name = sh.srv.name
+	}
+	sh.name = ""
 	sh.srv = nil
 	sh.mu.Unlock()
-	if s == nil {
+	if name == "" {
 		return nil
 	}
-	if out, err := exec.Command("docker", "rm", "-f", s.name).CombinedOutput(); err != nil {
-		return fmt.Errorf("docker rm %s: %w %s", s.name, err, out)
+	if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil {
+		return fmt.Errorf("docker rm %s: %w %s", name, err, out)
 	}
 	return nil
 }
@@ -134,18 +140,21 @@ func Start(t *testing.T) *Server {
 		return s
 	}
 	RequireDocker(t)
-	s := startContainer(t, false)
+	s := startContainer(t, false, nil)
 	Isolate(t)
 	return s
 }
 
-func startContainer(t *testing.T, isShared bool) *Server {
+func startContainer(t *testing.T, isShared bool, onStarted func(name string)) *Server {
 	t.Helper()
 	name := "mochy-s3-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	// Docker picks the host port: a port chosen here and freed before the
 	// run can be taken by a parallel test in between.
 	docker(t, 3*time.Minute, "run", "-d", "--name", name, "-p", "127.0.0.1::9000", "--tmpfs", "/data",
 		"-e", "MINIO_ROOT_USER="+AccessKey, "-e", "MINIO_ROOT_PASSWORD="+SecretKey, Image, "server", "/data")
+	if onStarted != nil {
+		onStarted(name)
+	}
 	if !isShared {
 		t.Cleanup(func() {
 			if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil {
@@ -155,6 +164,7 @@ func startContainer(t *testing.T, isShared bool) *Server {
 	}
 	s := &Server{Endpoint: "http://" + hostPort(t, name, "9000/tcp"), name: name, shared: isShared}
 	s.waitReady(t)
+	docker(t, time.Minute, "exec", s.name, "mc", "alias", "set", "local", "http://127.0.0.1:9000", AccessKey, SecretKey)
 	return s
 }
 
@@ -162,8 +172,8 @@ func startContainer(t *testing.T, isShared bool) *Server {
 // the bucket is removed on t.Cleanup so repeated runs (-count=N) stay isolated.
 func (s *Server) Bucket(t *testing.T, name string) {
 	t.Helper()
+	docker(t, time.Minute, "exec", s.name, "mc", "mb", "local/"+name)
 	if s.shared {
-		docker(t, time.Minute, "exec", s.name, "mc", "mb", "local/"+name)
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -171,10 +181,7 @@ func (s *Server) Bucket(t *testing.T, name string) {
 				t.Errorf("docker rm bucket %s: %v %s", name, err, out)
 			}
 		})
-		return
 	}
-	docker(t, time.Minute, "exec", s.name, "sh", "-c",
-		"mc alias set local http://127.0.0.1:9000 "+AccessKey+" "+SecretKey+" >/dev/null && mc mb local/"+name)
 }
 
 // URL is the blob URL of bucket on s, under prefix when it is not empty.

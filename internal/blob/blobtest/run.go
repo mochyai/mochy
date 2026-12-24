@@ -9,7 +9,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"sync"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/blob"
@@ -107,64 +106,14 @@ func cases() []testCase {
 	}
 }
 
-type payloadKey struct {
-	n    int
-	seed byte
-}
-
-type cachedPayload struct {
-	data []byte
-	sum  blob.SHA256
-}
-
-var payloadCache = struct {
-	mu   sync.RWMutex
-	byK  map[payloadKey]cachedPayload
-	byPt map[*byte]cachedPayload
-}{
-	byK:  map[payloadKey]cachedPayload{},
-	byPt: map[*byte]cachedPayload{},
-}
-
-// payload returns n deterministic pseudo-random read-only bytes derived from
-// seed. Results and their SHA-256 digests are cached so repeated contract
-// subtests avoid regenerating and re-hashing 21 MiB buffers.
+// payload returns n deterministic pseudo-random bytes derived from seed.
 func payload(n int, seed byte) []byte {
-	k := payloadKey{n: n, seed: seed}
-	payloadCache.mu.RLock()
-	if c, ok := payloadCache.byK[k]; ok {
-		payloadCache.mu.RUnlock()
-		return c.data
-	}
-	payloadCache.mu.RUnlock()
-
 	b := make([]byte, n)
 	_, _ = rand.NewChaCha8([32]byte{seed}).Read(b)
-	sum := sha256.Sum256(b)
-
-	payloadCache.mu.Lock()
-	if c, ok := payloadCache.byK[k]; ok {
-		payloadCache.mu.Unlock()
-		return c.data
-	}
-	entry := cachedPayload{data: b, sum: sum}
-	payloadCache.byK[k] = entry
-	if len(b) > 0 {
-		payloadCache.byPt[&b[0]] = entry
-	}
-	payloadCache.mu.Unlock()
 	return b
 }
 
 func digest(b []byte) blob.SHA256 {
-	if len(b) > 0 {
-		payloadCache.mu.RLock()
-		c, ok := payloadCache.byPt[&b[0]]
-		payloadCache.mu.RUnlock()
-		if ok && len(c.data) == len(b) {
-			return c.sum
-		}
-	}
 	return sha256.Sum256(b)
 }
 

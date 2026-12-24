@@ -39,11 +39,12 @@ func testRoundTrip(t *testing.T, s Subject) {
 func testIntegrity(t *testing.T, s Subject) {
 	for _, sz := range sizes {
 		b := payload(sz.n, 2)
-		wrongHash := declare(b, "text/plain")
+		base := declare(b, "text/plain")
+		wrongHash := base
 		wrongHash.SHA256[0] ^= 1
-		tooBig := declare(b, "text/plain")
+		tooBig := base
 		tooBig.Size++
-		tooSmall := declare(b, "text/plain")
+		tooSmall := base
 		tooSmall.Size--
 		for _, tc := range []struct {
 			name string
@@ -122,13 +123,14 @@ func testCreateOnly(t *testing.T, s Subject) {
 func concurrentSamePut(t *testing.T, st blob.Store, key string, n int) {
 	const writers = 6
 	body := payload(n, 7)
+	opts := declare(body, "text/plain")
 	errs := make([]error, writers)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := range writers {
 		wg.Go(func() {
 			<-start
-			_, errs[i] = st.Put(context.Background(), key, bytes.NewReader(body), declare(body, "text/plain"))
+			_, errs[i] = st.Put(context.Background(), key, bytes.NewReader(body), opts)
 		})
 	}
 	close(start)
@@ -189,7 +191,8 @@ func testAckLost(t *testing.T, s Subject) {
 		t.Fatal("Subject.AckLost is required")
 	}
 	b := payload(4<<10, 5)
-	_, err := s.AckLost.Put(context.Background(), "ack/lost", bytes.NewReader(b), declare(b, "text/plain"))
+	opts := declare(b, "text/plain")
+	_, err := s.AckLost.Put(context.Background(), "ack/lost", bytes.NewReader(b), opts)
 	if err == nil {
 		t.Fatal("AckLost Put returned nil; it must report a lost acknowledgement")
 	}
@@ -198,7 +201,7 @@ func testAckLost(t *testing.T, s Subject) {
 			t.Fatalf("lost acknowledgement reported as definite %v", err)
 		}
 	}
-	_, err = s.Store.Put(context.Background(), "ack/lost", bytes.NewReader(b), declare(b, "text/plain"))
+	_, err = s.Store.Put(context.Background(), "ack/lost", bytes.NewReader(b), opts)
 	if s.NotApplicable.Has(t, "CreateOnly", s.CreateOnly) {
 		wantErr(t, "retried Put", err, blob.ErrExists)
 	} else if err != nil && !errors.Is(err, blob.ErrExists) {
