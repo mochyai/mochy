@@ -59,7 +59,7 @@
   "devDependencies": {
     "@eslint/js": "^9.39.2",
     "@fontsource-variable/plus-jakarta-sans": "^5.2.8",
-    "@playwright/test": "^1.58.2",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.1.17",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^24.10.1",

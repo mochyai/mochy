@@ -10,7 +10,7 @@ const systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 // (such as macOS local mock tests), it falls back to POSIX ps/stat.
 const prelude = `
 birth_of() {
-  if [ -r "/proc/$1/stat" ]; then
+  if [ -d /proc/1 ]; then
     { read -r s < "/proc/$1/stat"; } 2>/dev/null || return 1
     set -- ${s##*) }; shift 19; echo "$1"
     return 0
@@ -20,7 +20,7 @@ birth_of() {
   [ -n "$b" ] && printf '%s\n' "$b"
 }
 alive() {
-  if [ -r "/proc/$1/stat" ]; then
+  if [ -d /proc/1 ]; then
     { read -r stat < "/proc/$1/stat"; } 2>/dev/null || return 1
     set -- ${stat##*) }; [ "$1" != Z ] && [ "$1" != X ]
     return $?
@@ -108,19 +108,36 @@ run_root() {
   fi
 }
 rotate() {
-  at=0 low=0 n=0 f=$rec/out
+  at=0 low=0 f=$rec/out
+  bs=$((seg / 8)); [ "$bs" -gt 65536 ] && bs=65536
   while :; do
-    was=$n; rem=$((seg - n)); [ "$rem" -gt 65536 ] && rem=65536
-    [ "$rem" -lt 1 ] && rem=1
-    dd bs="$rem" count=1 >> "$f" 2>/dev/null
-    n=$(size_of "$f") && [ "$n" -gt "$was" ] || return 0
-    [ "$n" -lt "$seg" ] && continue
-    at=$((at + n)); n=0; f=$rec/out.$at
-    while :; do
+    # On Linux, GNU and uutils dd write each short read at once and share the
+    # open file position via /proc/self/fdinfo/4, avoiding a dd+stat fork per
+    # read while the pipe drains before the seal. Apple's BSD dd aggregates
+    # short reads across count>1, so non-/proc hosts keep count=1.
+    n=0
+    while [ "$n" -lt "$seg" ]; do
+      was=$n
+      if [ -d /proc/1 ]; then
+        c=$(( (seg - n) / bs )); [ "$c" -lt 1 ] && c=1
+        dd bs="$bs" count="$c" >&4 2>/dev/null
+        read -r key n < /proc/self/fdinfo/4 && [ "$key" = pos: ] || n=$(size_of "$f") || return 0
+      else
+        rem=$((seg - n)); [ "$rem" -gt 65536 ] && rem=65536
+        dd bs="$rem" count=1 >&4 2>/dev/null
+        n=$(size_of "$f") || return 0
+      fi
+      [ "$n" -gt "$was" ] || return 0
+    done 4>> "$f" || return 0
+    at=$((at + n)); f=$rec/out.$at
+    # Queue completed segments' end offsets so short reads with unequal segment
+    # lengths still delete whole files without forking stat again.
+    set -- "$@" "$at"
+    while [ "$#" -gt 0 ] && [ "$1" -le $((at - keep)) ]; do
       g=$rec/out.$low; [ "$low" = 0 ] && g=$rec/out
-      s=$(size_of "$g") && [ $((low + s)) -le $((at - keep)) ] || break
       rm -f "$g" || break
-      low=$((low + s))
+      low=$1
+      shift
     done
   done
 }
@@ -167,6 +184,12 @@ seal "$rec" "x $rc $(out_size "$rec")"
 const pollScript = prelude + `rec=$1 off=$2 max=$3 wait=$4 limit=$5
 shim_alive() {
   read -r sp sb < "$rec/shim" 2>/dev/null || return 1
+  if [ -d /proc/1 ]; then
+    { read -r s < "/proc/$sp/stat"; } 2>/dev/null || return 1
+    set -- ${s##*) }; [ "$1" != Z ] && [ "$1" != X ] || return 1
+    shift 19; [ "$1" = "$sb" ]
+    return $?
+  fi
   alive "$sp" || return 1
   [ "$(birth_of "$sp")" = "$sb" ]
 }
@@ -218,13 +241,14 @@ while :; do
 done
 `
 
-const treePrelude = prelude + `rec=$1
+const treePrelude = prelude + `rec=$1 mode=$4
+sealed() { [ "$mode" != release ] && [ -e "$rec/exit" ]; }
 i=0
-while [ ! -s "$rec/root" ] && [ ! -e "$rec/exit" ] && [ "$i" -lt "$2" ]; do nap 0.1; i=$((i+1)); done
-[ -e "$rec/exit" ] && { echo done; exit 0; }
+while [ ! -s "$rec/root" ] && ! sealed && [ "$i" -lt "$2" ]; do nap 0.1; i=$((i+1)); done
+sealed && { echo done; exit 0; }
 read -r root birth < "$rec/root" 2>/dev/null || { echo none; exit 0; }
 case "$root" in (*[!0-9]*|''|0) echo none; exit 0;; esac
-[ -n "$birth" ] || { echo none; exit 0; }
+[ -n "$birth" ] && [ "$birth" != 0 ] || { echo none; exit 0; }
 [ "$(birth_of "$root")" = "$birth" ] || { echo none; exit 0; }
 freeze() {
   kill -STOP "$1" 2>/dev/null || return 0
@@ -271,7 +295,7 @@ echo sent
 const releaseScript = prelude + `[ -d "$1" ] || { echo gone; exit 0; }
 if ! mkdir "$1/go" 2>/dev/null && [ ! -e "$1/exit" ]; then
   read -r sp sb < "$1/shim" 2>/dev/null && [ "$(birth_of "$sp")" = "$sb" ] && kill -KILL "$sp" 2>/dev/null
-  (set -- "$1" 10
+  (set -- "$1" 10 0 release
 ` + treePrelude + `
   for pid in $(freeze "$root"); do kill -KILL "$pid" 2>/dev/null; done)
 fi
