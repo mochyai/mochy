@@ -155,15 +155,9 @@ func (f treeFS) sendPut(ctx context.Context, root string, segs []fsPutSeg, raw, 
 	if err != nil {
 		return buf, err
 	}
-	need := len(head) + 1 + len(raw)
-	if cap(buf) < need {
-		buf = make([]byte, need)
-	} else {
-		buf = buf[:need]
-	}
-	copy(buf, head)
-	buf[len(head)] = '\n'
-	copy(buf[len(head)+1:], raw)
+	buf = append(buf[:0], head...)
+	buf = append(buf, '\n')
+	buf = append(buf, raw...)
 	return buf, f.w.p.callJSON(ctx, f.w.h, opFSPut, buf, nil, putWait)
 }
 
