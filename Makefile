@@ -3,8 +3,8 @@
 #
 #   make verify                       static checks, guard and unit tests, e2e
 #   make verify TEST_DATABASE_DSN=... the same with the PG side (it must run, not skip)
-#   make verify P=1                   test packages in parallel (default 3)
-#   make verify UNIT_PARALLEL=2       parallel tests inside each unit package (default 2)
+#   make verify P=1                   test packages in parallel (default 4)
+#   make verify UNIT_PARALLEL=2       parallel tests inside each unit package (default 1)
 #   make verify E2E_PARALLEL=2        parallel tests inside internal/e2e (default 2)
 #   make verify MOCHY_REQUIRE_REDIS=1 the Redis hint bus's real-Redis case must run
 #   make verify MOCHY_REQUIRE_S3=1    blob/s3's MinIO cases must run
@@ -37,11 +37,13 @@ export GOFLAGS := -tags=purego
 # export data of go1.27 and fail on every package.
 STATICCHECK_PACKAGE := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 
-# Coarse concurrency defaults for typical ~4-core CI machines: running 3
-# packages at a time with up to 2 parallel tests inside each keeps 4 cores
-# busy across build/link/TestMain/test phases without 16-way oversubscription.
-P ?= 3
-UNIT_PARALLEL ?= 2
+# Coarse concurrency defaults for typical ~4-core CI machines: -p 4 already
+# saturates 4 cores across 4 separate package processes (separate Go -race
+# heaps and separate PostgreSQL template databases), so UNIT_PARALLEL defaults
+# to 1 in full-module runs to avoid P*GOMAXPROCS oversubscription while direct
+# `go test ./pkg` runs and multi-core overrides still benefit from t.Parallel().
+P ?= 4
+UNIT_PARALLEL ?= 1
 
 # Parallel tests inside internal/e2e. Parallel-safe cases opt in via
 # t.Parallel(); capping concurrency keeps real server and container cases

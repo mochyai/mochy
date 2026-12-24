@@ -138,9 +138,9 @@ SKIP 名单已经按同样规则检查，e2e-frontend 的预期错误白名单�
 ### 2.1 单测
 
 - **查什么**：一个包里的规则。只用标准库，表驱动，替身手写；不用断言库和 mock 库，archtest 规则 3 会拦。
-- **命令**：`make verify-test`（依次跑 `verify-guard` 和 `verify-unit`，8.1 节）；`make verify-test P=1` 改并行包数（默认 3），`UNIT_PARALLEL` 改包内并行测试数（默认 2）。
+- **命令**：`make verify-test`（依次跑 `verify-guard` 和 `verify-unit`，8.1 节）；`make verify-test P=1` 改并行包数（默认 4），`UNIT_PARALLEL` 改包内并行测试数（默认 1）。
 - **怎样算过**：退出码 0（**已强制**）。
-- **为什么默认 `P=3`、`UNIT_PARALLEL=2` 并提前启动重型集成包**：纯 Go 的 SQLite 驱动与 PostgreSQL 模板克隆在 `-race` 下过度并发会拖慢执行并挤占 4 核机器的单用例预算。各主要数据/集成包内启用 `t.Parallel()` 后，`Makefile` 以 `P=3`、`UNIT_PARALLEL=2` 按常见 4 核 CI 规格大致控并发（避免 `-p 4` 叠加默认 `-parallel 4` 造成 16 路争用，同时在编译、链接与测试阶段保持 4 核跑满），并把最重的集成/压力包（`./internal/run/app`、`./internal/host/wire`、`./internal/work/data`）写在 `./...` 前面（`go test` 自动去重），不放宽超时，也不减测试负载。各主要数据/集成包接入 `matrix.Main` / `s3server.Main` 复用预迁移模板与测试容器。
+- **为什么默认 `P=4`、`UNIT_PARALLEL=1` 并提前启动重型集成包**：纯 Go 的 SQLite 驱动与 PostgreSQL 模板克隆在 `-race` 下过度并发会拖慢执行并挤占 4 核机器的单用例预算。`-p 4` 在常见 4 核 CI 机器上已通过 4 个独立测试进程（彼此隔离的 `-race` 堆与 PostgreSQL 模板库）把 4 核跑满，全量 `verify-unit` 默认 `UNIT_PARALLEL=1` 避免 `P × GOMAXPROCS` 过度争用；单独跑 `go test ./pkg` 或在多核本机传入 `UNIT_PARALLEL=N` 时仍可利用各包内的 `t.Parallel()` 提速。同时把最重的集成/压力包（`./internal/run/app`、`./internal/host/wire`、`./internal/work/data`）写在 `./...` 前面（`go test` 自动去重），不放宽超时，也不减测试负载。各主要数据/集成包接入 `matrix.Main` / `s3server.Main` 复用预迁移模板与测试容器。
 - **已知缺口**：
   - 任何格式的预设地址用例跳过，门禁都会失败（**已强制**）。
   - 带 `e2e` 构建标签的文件，`go vet ./...` 和 `staticcheck ./...` 都看不到。`make verify-static` 另跑一遍带 `-tags "e2e race"` 的 vet 和 staticcheck（**已强制**）。
