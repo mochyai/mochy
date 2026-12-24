@@ -790,6 +790,7 @@ function manageFromPanel() {
               </fieldset>
             </div>
             <button
+              type="button"
               class="p-1.5 rounded-md text-ink-2 hover:text-ink disabled:opacity-40"
               :aria-label="composerImage.allowAnyFile.value ? '上传文件或图片' : '上传图片'"
               :title="
@@ -799,7 +800,13 @@ function manageFromPanel() {
                     ? '上传文件或图片'
                     : '上传图片'
               "
-              :disabled="isRunning || isStreaming || composerImage.maxImages.value === 0"
+              :disabled="
+                !ready ||
+                responderState === 'loading' ||
+                isRunning ||
+                isStreaming ||
+                composerImage.maxImages.value === 0
+              "
               @click="upload"
             >
               <ImagePlus :size="16" />

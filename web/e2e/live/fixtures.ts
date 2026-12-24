@@ -186,7 +186,8 @@ export const test = base.extend<
               testThrew ||
               testInfo.status !== testInfo.expectedStatus ||
               hasDataRace ||
-              serverHealthError !== null
+              serverHealthError !== null ||
+              pageErrors.length > 0
 
             if (failed) {
               const logArtifact = testInfo.outputPath('server.log')
@@ -245,6 +246,9 @@ export const test = base.extend<
     }
     if (serverHealthError) {
       throw new Error(`${serverHealthError}; inspect attached server.log`)
+    }
+    if (pageErrors.length > 0) {
+      throw new Error(`Uncaught browser page error(s): ${pageErrors.join('\n')}`)
     }
   },
 })

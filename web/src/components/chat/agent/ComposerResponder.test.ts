@@ -619,6 +619,14 @@ describe('ComposerResponder width: every change of what the pill shows eases its
     expect((pill(w).element as HTMLElement).style.width).toBe('')
   })
 
+  it('does not animate width changes while covered by the loading veil', async () => {
+    const w = mountResponder({ model: '', models: [], state: 'loading' })
+    await w.setProps({ model: 'gpt-4o', models })
+    await settle()
+    expect(springTo).not.toHaveBeenCalled()
+    expect((pill(w).element as HTMLElement).style.width).toBe('')
+  })
+
   it('reduced motion changes the width at once, with no inline width left', async () => {
     const reduce = vi.spyOn(window, 'matchMedia').mockImplementation(
       (media: string) =>

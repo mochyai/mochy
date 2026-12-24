@@ -11,10 +11,16 @@ const tail = 'and finishes'
 const answer = `${head} ${tail}`
 
 async function uploadImage(page: Page) {
-  const [chooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    page.getByRole('button', { name: /^上传(文件或)?图片$/ }).click(),
-  ])
+  const responder = page.getByTestId('responder')
+  await expect(responder).toBeEnabled()
+  await expect(responder).toContainText(LIVE_MODEL_NAME)
+  // Wait for the responder pill's width spring to rest so it cannot shift the
+  // adjacent upload button out from under the pointer between mousedown and mouseup.
+  await expect.poll(() => responder.evaluate((el) => (el as HTMLElement).style.width)).toBe('')
+  const uploadButton = page.getByRole('button', { name: /^上传(文件或)?图片$/ })
+  await expect(uploadButton).toBeVisible()
+  await expect(uploadButton).toBeEnabled()
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), uploadButton.click()])
   const presign = page.waitForResponse(
     (res) =>
       res.request().method() === 'POST' &&

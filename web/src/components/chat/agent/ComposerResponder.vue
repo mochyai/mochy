@@ -13,7 +13,12 @@ import {
 } from '@/features/agent/composables/useAgentSession'
 import type { WorkMode } from '@/features/agent/sessionTypes'
 import { responderAvatars } from '@/features/chat/utils/responders'
-import { layoutSize, sharedSpring, type SpringOwner } from '@/shared/motion/sharedSpring'
+import {
+  layoutSize,
+  sharedSpring,
+  type SharedSpring,
+  type SpringOwner,
+} from '@/shared/motion/sharedSpring'
 const model = defineModel<string>('model', { required: true })
 const props = defineProps<{
   activeId: string
@@ -115,13 +120,15 @@ const widthOwner: SpringOwner = {
 let paintedWidth: number | undefined
 let sizes: ResizeObserver | undefined
 let contents: MutationObserver | undefined
+let widthSpring: SharedSpring | undefined
 function followWidth(button: HTMLElement) {
-  if (paintedWidth === undefined || reduceMotion.matches) return
+  if (paintedWidth === undefined || reduceMotion.matches || props.state === 'loading') return
   const moving = button.style.width
   button.style.width = ''
   const to = layoutSize(button).width
   button.style.width = moving || `${paintedWidth}px`
-  sharedSpring(button, 'width').to({ width: to }, widthOwner, { width: paintedWidth })
+  widthSpring = sharedSpring(button, 'width')
+  widthSpring.to({ width: to }, widthOwner, { width: paintedWidth })
 }
 onMounted(() => {
   const button = thumb.value
@@ -223,6 +230,7 @@ document.addEventListener('pointerdown', pressed, true)
 document.addEventListener('click', outside)
 document.addEventListener('keydown', escape)
 onBeforeUnmount(() => {
+  widthSpring?.release?.(widthOwner)
   sizes?.disconnect()
   contents?.disconnect()
   clearTimeout(effectTimer)

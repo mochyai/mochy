@@ -69,6 +69,8 @@ async function setup(connected: boolean) {
 }
 const sendDisabled = (w: Awaited<ReturnType<typeof setup>>) =>
   w.get('[data-send]').attributes('disabled') !== undefined
+const uploadDisabled = (w: Awaited<ReturnType<typeof setup>>) =>
+  w.get('[aria-label="上传文件或图片"]').attributes('disabled') !== undefined
 const responderState = (w: Awaited<ReturnType<typeof setup>>) =>
   w.get('[data-responder]').attributes('data-state')
 
@@ -82,6 +84,7 @@ describe('AgentChatCard configuration after a server outage', () => {
     backendDown()
     const w = await setup(false)
     expect(sendDisabled(w)).toBe(true)
+    expect(uploadDisabled(w)).toBe(true)
     expect(responderState(w)).toBe('failed')
 
     backendUp()
@@ -91,6 +94,7 @@ describe('AgentChatCard configuration after a server outage', () => {
     expect(fetchAgents).toHaveBeenCalledTimes(2)
     expect(fetchRegistryTools).toHaveBeenCalledTimes(2)
     expect(sendDisabled(w)).toBe(false)
+    expect(uploadDisabled(w)).toBe(false)
     expect(responderState(w)).toBe('')
     w.unmount()
   })

@@ -97,12 +97,22 @@ test('streams a reply end-to-end and persists history to server', async ({
   try {
     const fresh = await openCacheFreeContext(browser, page, liveStack, { server: proxy.server })
     try {
+      const branch = new URL(conversationUrl).pathname.split('/').at(-1)
       const historyPromise = fresh.page.waitForResponse((response) =>
         isHistoryResponse(response, liveStack.server.baseUrl)
       )
+      const selectionPromise = fresh.page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname === `/api/branches/${branch}/agent-selection`
+      )
       await fresh.page.goto(conversationUrl)
-      const historyResponse = await historyPromise
+      const [historyResponse, selectionResponse] = await Promise.all([
+        historyPromise,
+        selectionPromise,
+      ])
       expect(historyResponse.status()).toBe(200)
+      expect(selectionResponse.status()).toBe(200)
       const historyBody = await historyResponse.text()
       expect(historyBody).toContain(prompt)
       expect(historyBody).toContain(fullReply)
