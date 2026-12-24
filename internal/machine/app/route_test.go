@@ -46,11 +46,13 @@ func holdRelayCaller(w *world) {
 // Held in this process: the call row is stored, the body is not, whatever
 // the op: its reader waits here, so nothing else reads the log.
 func TestLocalHolderKeepsBodyInMemory(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		op     domain.OpKind
 		caller kernel.LeaseRef
 	}{{"httprelay.request", relayCaller}, {"exec.run", kernel.LeaseRef{}}, {"fs.read", kernel.LeaseRef{}}} {
 		t.Run(string(tt.op), func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t)
 			a := w.process("pa")
 			id := w.local(a)
@@ -196,8 +198,10 @@ func TestDispatchClearsStoredPayloadUnlessDurable(t *testing.T) {
 			t.Fatalf("defer: %v", err)
 		}
 		// Defer dispatches asynchronously through the holder; wait for the
-		// daemon to receive it before checking post-dispatch storage and calls.
+		// daemon to receive and finish all three calls before checking storage
+		// and tearing down the store.
 		waitSent(t, c, 3)
+		waitAcks(t, c, 6)
 		if got := w.call("c-defer-payload"); string(got.Op().Payload) != string(deferPayload) {
 			t.Fatalf("deferred stored payload = %q, want %q", got.Op().Payload, deferPayload)
 		}
