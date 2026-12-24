@@ -292,6 +292,9 @@ func relayHead(ctx context.Context, chunks <-chan relayChunk, wrote chan<- bool)
 		case len(c.ch.Data) > 0:
 			return parseHead(c.ch.Data)
 		case c.ch.End != nil:
+			if c.ch.End.Kind == domain.OutcomeCancelled && c.ch.End.Cancel == domain.CancelRequested && ctx.Err() != nil {
+				return domain.RelayHead{}, context.Cause(ctx)
+			}
 			return domain.RelayHead{}, domain.RelayFailure(*c.ch.End, false)
 		default:
 			if wrote != nil {
@@ -351,6 +354,10 @@ func (s *Service) relayBody(ctx, rctx context.Context, stop context.CancelFunc, 
 				return
 			}
 			if c.ch.End != nil {
+				if c.ch.End.Kind == domain.OutcomeCancelled && c.ch.End.Cancel == domain.CancelRequested && rctx.Err() != nil {
+					yield(nil, s.attributeRelayTimeout(ctx, callID, true, timeoutCause, context.Cause(rctx)))
+					return
+				}
 				if err := domain.RelayFailure(*c.ch.End, true); err != nil {
 					yield(nil, err)
 				}
