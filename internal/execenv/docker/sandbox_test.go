@@ -20,6 +20,7 @@ import (
 // A world is described with its owner, tree label, key, image and the old
 // limits, listed for its owner only, and found by a unique ID prefix.
 func TestInventory(t *testing.T) {
+	t.Parallel()
 	ctx := ctxT(t, time.Minute)
 	p := dockertest.New(t)
 	owner := kernel.OwnerID("o-" + randHex(6))
@@ -56,6 +57,7 @@ func TestInventory(t *testing.T) {
 // A stopped world is started again by Ensure, and a removed one made anew
 // under a new Ref: the focus heals.
 func TestEnsureHeals(t *testing.T) {
+	t.Parallel()
 	ctx := ctxT(t, 2*time.Minute)
 	b := newBox(t)
 	key, spec := execenv.WorldKey("heal/"+randHex(6)), execenv.Spec{Owner: "o-heal", Label: "t"}
@@ -86,6 +88,7 @@ func TestEnsureHeals(t *testing.T) {
 // The browser lists directories and regular files, links resolved, and
 // refuses /proc, /sys, /dev and a link into them; a file opens for reading.
 func TestBrowser(t *testing.T) {
+	t.Parallel()
 	ctx := ctxT(t, time.Minute)
 	b := newBox(t)
 	b.sh(t, `mkdir -p /tmp/br/sub && printf hello > /tmp/br/a.txt && ln -s /tmp/br/a.txt /tmp/br/link.txt &&
@@ -128,6 +131,7 @@ ln -s /proc /tmp/br/proc-link && ln -s /tmp/br/sub /tmp/br/dirlink && mkfifo /tm
 
 // A terminal's shell exit code is reported once its output ended.
 func TestTerminalWait(t *testing.T) {
+	t.Parallel()
 	ctx := ctxT(t, time.Minute)
 	b := newBox(t)
 	term, err := b.p.AttachTerminal(ctx, b.ref, execenv.TermSpec{Rows: 24, Cols: 80})
@@ -151,6 +155,7 @@ func TestTerminalWait(t *testing.T) {
 // API version once; run with -race, this reproduces the client's lazy
 // negotiation racing its readers when the guard is missing.
 func TestConcurrentFirstCallsNegotiateOnce(t *testing.T) {
+	t.Parallel()
 	dockertest.New(t) // skips without a daemon
 	p, err := docker.New(dockertest.Config(), slog.New(slog.DiscardHandler))
 	if err != nil {

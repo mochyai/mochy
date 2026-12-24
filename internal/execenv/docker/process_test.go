@@ -127,6 +127,7 @@ const killGrace = 2 * time.Second
 // A Kill right after Start may run before the command recorded itself; it
 // waits for the record instead of missing the tree.
 func TestProcessKillRightAfterStartEndsTree(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	const tag = "mochy-early-kill-probe"
 	key := b.start(t, `sh -c 'while :; do sleep 0.1; done' `+tag+` & wait`)
@@ -142,6 +143,7 @@ func TestProcessKillRightAfterStartEndsTree(t *testing.T) {
 // Give a racing reader the earliest possible chance to seal the record
 // lost when Release kills the runner. The command must still be killed.
 func TestReleaseRacedByLostSeal(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	const tag = "mochy-release-probe"
 	key := b.start(t, `exec sh -c 'echo ready; sleep 60; wait' `+tag)
@@ -168,6 +170,7 @@ kill() {
 // it: an ended output stream is not an ended command. The command is the
 // backlog's `sleep 1000 & wait`.
 func TestProcessKillConfirmsExecEnded(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key := b.start(t, `sleep 1000 & echo ready; wait`)
 	b.waitFor(t, key, "ready")
@@ -189,6 +192,7 @@ func TestProcessKillConfirmsExecEnded(t *testing.T) {
 }
 
 func TestProcessInterruptReachesWholeTree(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key := b.start(t, `trap 'echo parent-int; exit 5' INT
 sh -c 'trap "echo child-int; exit 0" INT; echo ready; while :; do sleep 0.1; done'`)
@@ -203,6 +207,7 @@ sh -c 'trap "echo child-int; exit 0" INT; echo ready; while :; do sleep 0.1; don
 }
 
 func TestProcessPipeSetsNonInteractiveEnv(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key := b.start(t, `echo "$TERM $NO_COLOR $PAGER $GIT_PAGER $GH_PAGER $LANG"`)
 	if out, _ := b.output(t, key); strings.TrimSpace(out) != "dumb 1 cat cat cat C.UTF-8" {
@@ -214,6 +219,7 @@ func TestProcessPipeSetsNonInteractiveEnv(t *testing.T) {
 // fresh Provider by its key alone, and only its tree: another command in
 // the same container keeps running.
 func TestRecoveryCleansOnlyLostProcessTree(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	lost := b.start(t, `sleep 120 & echo $! > /tmp/lost-child; echo ready; wait`)
 	b.waitFor(t, lost, "ready")
@@ -245,6 +251,7 @@ func TestRecoveryCleansOnlyLostProcessTree(t *testing.T) {
 // the rotate writer it leaves keeps writing and deleting segments past that
 // size. A read from the start still ends at the seal, with Exit Lost.
 func TestProcessLostSealOutlivedByRotation(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key := execenv.StartKey("k-" + randHex(6))
 	c := execenv.Cmd{Script: `while :; do echo 0123456789abcdef; done`, Keep: 16 << 10}
@@ -271,6 +278,7 @@ for f in $r/out.*; do s=${f##*/out.}; case $s in ''|*[!0-9]*) continue;; esac
 // A record whose root PID now names another process (its start time
 // differs), or whose root is empty or zero, signals nothing.
 func TestRecoveryIgnoresReusedPID(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	other := b.start(t, `echo ready; exec sleep 120`)
 	b.waitFor(t, other, "ready")
@@ -303,6 +311,7 @@ func TestRecoveryIgnoresReusedPID(t *testing.T) {
 // planted at shim makes an in-place write block for good, so the command
 // never starts; a rename replaces it.
 func TestRunnerPublishesShimByRename(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	r := docker.RecordOf(execenv.StartKey("shim-" + randHex(6)))
 	b.sh(t, `mkdir -p `+r+` && : > `+r+`/out && mkfifo `+r+`/shim`)
@@ -318,6 +327,7 @@ func TestRunnerPublishesShimByRename(t *testing.T) {
 // Port of TestProcessTerminalCtrlCInterrupts: Ctrl-C typed on a terminal
 // process ends the command by SIGINT (the old exit code 130).
 func TestProcessTerminalCtrlCInterrupts(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key := execenv.StartKey("k-" + randHex(6))
 	if err := b.w.Process().Start(ctxT(t, 30*time.Second), key, execenv.Cmd{Script: "echo ready; sleep 30", TTY: true}); err != nil {

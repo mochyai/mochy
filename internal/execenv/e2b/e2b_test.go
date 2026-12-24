@@ -123,6 +123,7 @@ func (p crashProc) Start(ctx context.Context, key execenv.StartKey, c execenv.Cm
 }
 
 func TestContract(t *testing.T) {
+	t.Parallel()
 	execenvtest.Run(t, func(t *testing.T) execenvtest.Subject {
 		srv := newMockE2BServer(t)
 		return newSubject(t, srv)
@@ -130,6 +131,7 @@ func TestContract(t *testing.T) {
 }
 
 func TestOptionalCapabilities_SuspenderAndDialer(t *testing.T) {
+	t.Parallel()
 	execenvtest.TestSuspender(t, func(t *testing.T) execenvtest.Subject {
 		return newSubject(t, newMockE2BServer(t))
 	})
@@ -139,6 +141,7 @@ func TestOptionalCapabilities_SuspenderAndDialer(t *testing.T) {
 }
 
 func TestE2B_ProtocolPaginationColdResume502AndIsolation(t *testing.T) {
+	t.Parallel()
 	clk := &testClock{now: time.Unix(1_700_000_000, 0)}
 	srv := newMockE2BServer(t)
 	srv.nowFn = clk.Now
@@ -319,6 +322,7 @@ func TestE2B_ProtocolPaginationColdResume502AndIsolation(t *testing.T) {
 }
 
 func TestE2B_ReviewFixes_RetentionAllowOutTokenKeepAliveTTYAndDial(t *testing.T) {
+	t.Parallel()
 	clk := &testClock{now: time.Unix(1_700_000_000, 0)}
 	srv := newMockE2BServer(t)
 	srv.nowFn = clk.Now
@@ -472,6 +476,7 @@ func TestE2B_ReviewFixes_RetentionAllowOutTokenKeepAliveTTYAndDial(t *testing.T)
 }
 
 func TestRenamer(t *testing.T) {
+	t.Parallel()
 	srv := newMockE2BServer(t)
 	execenvtest.TestRenamer(t, func(t *testing.T) execenvtest.Subject { return newSubject(t, srv) })
 }
