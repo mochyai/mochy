@@ -48,7 +48,15 @@ runs:
         gomodcache=$(go env GOMODCACHE | tr -d '\r')
         gocache=$(go env GOCACHE | tr -d '\r')
         goversion=$(go env GOVERSION | tr -d '\r')
-        root_sum=$(tr -d '\r' < go.sum | sha256sum | awk '{print $1}')
+        root_sum=$(
+          {
+            tr -d '\r' < go.sum
+            if [ -f scripts/guard/skipcheck/go.sum ]; then
+              printf '\n--- scripts/guard/skipcheck/go.sum ---\n'
+              tr -d '\r' < scripts/guard/skipcheck/go.sum
+            fi
+          } | sha256sum | awk '{print $1}'
+        )
 
         case "$MOD_SCOPE" in
           root)
@@ -70,7 +78,15 @@ runs:
               "gomod-${RUNNER_OS}-${RUNNER_ARCH}-")
             ;;
           harnesses)
-            extra_hash=$(tr -d '\r' < difftest/go.sum | sha256sum | awk '{print $1}')
+            extra_hash=$(
+              {
+                tr -d '\r' < difftest/go.sum
+                if [ -f e2e-frontend/go.sum ]; then
+                  printf '\n--- e2e-frontend/go.sum ---\n'
+                  tr -d '\r' < e2e-frontend/go.sum
+                fi
+              } | sha256sum | awk '{print $1}'
+            )
             gomod_key="gomod-${RUNNER_OS}-${RUNNER_ARCH}-harnesses-${root_sum}-${extra_hash}"
             gomod_restore_keys=$(printf '%s\n%s\n%s' \
               "gomod-${RUNNER_OS}-${RUNNER_ARCH}-harnesses-" \

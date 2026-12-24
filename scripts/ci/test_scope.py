@@ -1,12 +1,41 @@
 import csv
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scope import automatic, changes, defer, manual, scope
+from scope import WEB_FIXTURES, automatic, changes, defer, manual, scope
+
+SCOPE_SCRIPT = Path(__file__).resolve().with_name("scope.py")
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def parse_outputs(text):
+    out = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        k, v = line.split("=", 1)
+        out[k] = v
+    return out
+
+
+def init_repo(repo):
+    def git(*args):
+        return subprocess.run(
+            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.org", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    git("init", "-q")
+    return git
 
 
 class ScopeTest(unittest.TestCase):
@@ -14,11 +43,25 @@ class ScopeTest(unittest.TestCase):
         catalog = "internal/model/domain/preset/models.json"
         cases = [
             (["web/src/a.ts"], {"web", "live"}),
+            (["web/Dockerfile"], {"web", "live"}),
+            (["web/scripts/guard/ratchet.sh"], {"web", "live"}),
             ([".github/workflows/web.yml"], {"web", "live"}),
             ([".github/workflows/frontend.yml"], {"web", "live"}),
             (["go.mod"], {"backend", "live"}),
             (["Dockerfile"], {"backend", "live"}),
+            (["Dockerfile", "web/Dockerfile"], {"backend", "web", "live"}),
             ([".dockerignore"], {"backend", "live"}),
+            ([".github/actions/setup-go-cache/action.yml"], {"backend", "live"}),
+            ([".github/workflows/backend.yml"], {"backend", "live"}),
+            ([".github/workflows/live.yml"], {"backend", "live"}),
+            ([".github/workflows/publish.yml"], {"backend", "live"}),
+            ([".github/workflows/sandbox-image.yml"], {"backend", "live"}),
+            (["deploy/sandbox/Dockerfile"], {"backend", "live"}),
+            (["scripts/guard/shape.sh"], {"backend", "live"}),
+            (["scripts/guard/ratchet.conf"], {"backend", "live"}),
+            (["scripts/guard/skips.txt"], {"backend", "live"}),
+            (["scripts/guard/skipcheck/main.go"], {"backend", "live"}),
+            (["scripts/guard/singleimpl/main.go"], {"backend", "live"}),
             (["internal/model/httpapi/testdata/web-provider.json"], {"backend", "web", "live"}),
             ([catalog], {"catalog"}),
             ([".github/workflows/model-catalog.yml"], {"catalog"}),
@@ -38,9 +81,24 @@ class ScopeTest(unittest.TestCase):
                         backend=False, web=False, live=False, catalog=False,
                         defer=deferred, root_commits=True, web_commits=False))
 
+    def test_all_shared_web_fixtures_exist_and_trigger_both_suites(self):
+        self.assertGreaterEqual(len(WEB_FIXTURES), 6)
+        for fixture in sorted(WEB_FIXTURES):
+            with self.subTest(fixture=fixture):
+                self.assertTrue((REPO_ROOT / fixture).is_file(), f"missing shared fixture: {fixture}")
+                self.assertEqual({k for k, v in scope([fixture]).items() if v}, {"backend", "web", "live"})
+                auto = automatic({fixture})
+                self.assertTrue(auto["backend"])
+                self.assertTrue(auto["web"])
+                self.assertTrue(auto["live"])
+                self.assertFalse(auto["catalog"])
+                self.assertFalse(auto["root_commits"])
+
     def test_mixed_changes_keep_the_affected_suites_and_check_commits_once(self):
         cases = [
             ("web/a", {"web", "live", "root_commits"}),
+            ("web/Dockerfile", {"web", "live", "root_commits"}),
+            ("web/scripts/guard/hygiene.sh", {"web", "live", "root_commits"}),
             ("web/docs/design-system.md", {"web", "live", "root_commits"}),
             ("internal/model/domain/preset/models.json", {"catalog", "root_commits"}),
             ("internal/resourceuri/testdata/cases.json", {"backend", "web", "live"}),
@@ -48,7 +106,9 @@ class ScopeTest(unittest.TestCase):
         for path in ["docs/verification.md", "docs/legacy-tests.tsv", "docs/compose.yaml",
                      "docs/architecture/plan.json", "docs/testdata/case.md", "internal/resourceuri/attachment.go",
                      "internal/run/domain/loop/compaction_prompt.md", "internal/agui/testdata/spec/UPSTREAM.md",
-                     "scripts/guard/hygiene-allow.txt", "scripts/ci/scope.py", ".github/workflows/ci.yml"]:
+                     "Dockerfile", ".github/actions/setup-go-cache/action.yml",
+                     "scripts/guard/hygiene-allow.txt", "scripts/guard/shape.sh", "scripts/guard/skips.txt",
+                     "scripts/ci/scope.py", "scripts/ci/prepare-runner.sh", ".github/workflows/ci.yml"]:
             cases.append((path, {"backend", "live"}))
         for path, expected in cases:
             with self.subTest(path=path):
@@ -88,6 +148,48 @@ class ScopeTest(unittest.TestCase):
                 self.assertFalse(deleted["live"])
                 self.assertTrue(deleted["root_commits"])
 
+    def test_renames_across_boundaries_cover_both_sides(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git = init_repo(repo)
+            Path(repo, "web", "src").mkdir(parents=True)
+            Path(repo, "internal", "model", "domain", "preset").mkdir(parents=True)
+            Path(repo, "docs").mkdir()
+
+            Path(repo, "web", "src", "app.ts").write_text("export const x = 1\n")
+            Path(repo, "internal", "svc.go").write_text("package internal\n")
+            Path(repo, "internal", "model", "domain", "preset", "models.json").write_text("{}\n")
+            git("add", ".")
+            git("commit", "-qm", "base")
+
+            # web -> prose still selects web + live.
+            git("mv", "web/src/app.ts", "README.md")
+            git("commit", "-qm", "rename web to docs")
+            # backend -> web selects both backend and web via --no-renames.
+            git("mv", "internal/svc.go", "web/src/svc.ts")
+            git("commit", "-qm", "rename backend to web")
+            # catalog -> prose still selects catalog.
+            git("mv", "internal/model/domain/preset/models.json", "docs/models.md")
+            git("commit", "-qm", "rename catalog to docs")
+
+            with patch.dict(os.environ, GIT_DIR=str(Path(repo, ".git"))):
+                web_to_docs = automatic(changes("HEAD~3...HEAD~2"))
+                self.assertFalse(web_to_docs["backend"])
+                self.assertTrue(web_to_docs["web"])
+                self.assertTrue(web_to_docs["live"])
+                self.assertTrue(web_to_docs["root_commits"])
+
+                cross = automatic(changes("HEAD~2...HEAD^"))
+                self.assertTrue(cross["backend"])
+                self.assertTrue(cross["web"])
+                self.assertTrue(cross["live"])
+
+                cat_to_docs = automatic(changes("HEAD^...HEAD"))
+                self.assertFalse(cat_to_docs["backend"])
+                self.assertFalse(cat_to_docs["web"])
+                self.assertFalse(cat_to_docs["live"])
+                self.assertTrue(cat_to_docs["catalog"])
+                self.assertTrue(cat_to_docs["root_commits"])
+
     def test_revert_still_supersedes_the_previous_image(self):
         with tempfile.TemporaryDirectory() as repo:
             def git(*args):
@@ -113,6 +215,137 @@ class ScopeTest(unittest.TestCase):
             self.assertFalse(manual("web", True)["backend"])
         with patch("scope.changes", return_value={"go.mod"}):
             self.assertEqual(manual("web", True), dict(backend=True, web=True, live=True, catalog=False))
+
+    def test_cli_manual_dispatch_modes(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git = init_repo(repo)
+            Path(repo, "web").mkdir()
+            Path(repo, "Dockerfile").write_text("FROM scratch\n")
+            Path(repo, "web", "Dockerfile").write_text("FROM scratch\n")
+            git("add", ".")
+            git("commit", "-qm", "initial")
+
+            Path(repo, "web", "Dockerfile").write_text("FROM nginx:1.27-alpine\n")
+            git("add", "web/Dockerfile")
+            git("commit", "-qm", "touch web dockerfile")
+
+            event_path = Path(repo, "event.json")
+            event_path.write_text(json.dumps({}))
+
+            def run_cli(ref, target, flake):
+                env = {
+                    **os.environ,
+                    "GITHUB_EVENT_PATH": str(event_path),
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                    "GITHUB_REF": ref,
+                    "TARGET": target,
+                    "FLAKE": flake,
+                }
+                proc = subprocess.run(
+                    [sys.executable, "-I", str(SCOPE_SCRIPT)],
+                    cwd=repo,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return parse_outputs(proc.stdout)
+
+            # Main release for backend still rechecks HEAD^..HEAD's web change + live.
+            self.assertEqual(
+                run_cli("refs/heads/main", "backend", "false"),
+                {"backend": "true", "web": "true", "live": "true", "catalog": "false"},
+            )
+            # Main release for web does not pull in backend when HEAD^..HEAD only touched web.
+            self.assertEqual(
+                run_cli("refs/heads/main", "web", "false"),
+                {"backend": "false", "web": "true", "live": "true", "catalog": "false"},
+            )
+            # Flake dispatch on main runs only backend (no web, no live, no publish).
+            self.assertEqual(
+                run_cli("refs/heads/main", "backend", "true"),
+                {"backend": "true", "web": "false", "live": "false", "catalog": "false"},
+            )
+            # Non-main branch dispatch runs only the requested target without live.
+            self.assertEqual(
+                run_cli("refs/heads/feature-x", "backend", "false"),
+                {"backend": "true", "web": "false", "live": "false", "catalog": "false"},
+            )
+
+    def test_cli_newer_supersedes_per_image_and_fails_closed_on_divergence(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git = init_repo(repo)
+            Path(repo, "web").mkdir()
+            Path(repo, ".github", "actions", "setup-go-cache").mkdir(parents=True)
+            Path(repo, "Dockerfile").write_text("FROM scratch\n")
+            Path(repo, "web", "Dockerfile").write_text("FROM scratch\n")
+            Path(repo, "README.md").write_text("v0\n")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").stdout.strip()
+
+            def run_newer(fetch_ref, *, expect_ok=True):
+                git("fetch", "-q", ".", fetch_ref)
+                proc = subprocess.run(
+                    [sys.executable, "-I", str(SCOPE_SCRIPT), "--newer"],
+                    cwd=repo,
+                    capture_output=True,
+                    text=True,
+                )
+                if expect_ok:
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    return parse_outputs(proc.stdout)
+                self.assertNotEqual(proc.returncode, 0)
+                return proc
+
+            # Identical revision: nothing supersedes either image.
+            same = run_newer(base)
+            self.assertEqual(same["backend"], "false")
+            self.assertEqual(same["web"], "false")
+            self.assertEqual(same["live"], "false")
+
+            # Prose-only newer commit must not block promoting an earlier image.
+            Path(repo, "README.md").write_text("v1\n")
+            git("add", "README.md")
+            git("commit", "-qm", "docs update")
+            docs_tip = git("rev-parse", "HEAD").stdout.strip()
+
+            git("checkout", "-q", base)
+            docs_newer = run_newer(docs_tip)
+            self.assertEqual(docs_newer["backend"], "false")
+            self.assertEqual(docs_newer["web"], "false")
+            self.assertEqual(docs_newer["root_commits"], "true")
+
+            # Web-only newer commit supersedes web but leaves backend eligible to promote.
+            git("checkout", "-q", docs_tip)
+            Path(repo, "web", "Dockerfile").write_text("FROM nginx:1.27-alpine\n")
+            git("add", "web/Dockerfile")
+            git("commit", "-qm", "web dockerfile")
+            web_tip = git("rev-parse", "HEAD").stdout.strip()
+
+            git("checkout", "-q", base)
+            web_newer = run_newer(web_tip)
+            self.assertEqual(web_newer["backend"], "false")
+            self.assertEqual(web_newer["web"], "true")
+
+            # Backend-only newer commit (and revert back to base content) supersedes backend
+            # even when net tree diff is empty, without superseding web.
+            git("checkout", "-q", docs_tip)
+            Path(repo, ".github", "actions", "setup-go-cache", "action.yml").write_text("name: test\n")
+            git("add", ".github/actions/setup-go-cache/action.yml")
+            git("commit", "-qm", "add action")
+            git("rm", "-q", ".github/actions/setup-go-cache/action.yml")
+            git("commit", "-qm", "revert action")
+            reverted_backend_tip = git("rev-parse", "HEAD").stdout.strip()
+
+            git("checkout", "-q", base)
+            backend_newer = run_newer(reverted_backend_tip)
+            self.assertEqual(backend_newer["backend"], "true")
+            self.assertEqual(backend_newer["web"], "false")
+
+            # Diverged history (HEAD is not an ancestor of FETCH_HEAD) fails closed.
+            git("checkout", "-q", web_tip)
+            run_newer(reverted_backend_tip, expect_ok=False)
 
     def test_only_configured_same_repo_author_and_sender(self):
         user = {"type": "User", "id": 42}
