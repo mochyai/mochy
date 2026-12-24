@@ -105,6 +105,38 @@ jobs:
     if: "!cancelled() && needs.scope.outputs.catalog == 'true'"
     uses: ./.github/workflows/model-catalog.yml
 
+  gate:
+    needs: [scope, backend, web, live, catalog]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    env:
+      SCOPE_RESULT: ${{ needs.scope.result }}
+      BACKEND_EXPECTED: ${{ needs.scope.outputs.backend == 'true' && needs.scope.outputs.defer != 'true' && 'success' || 'skipped' }}
+      BACKEND_RESULT: ${{ needs.backend.result }}
+      WEB_EXPECTED: ${{ needs.scope.outputs.web == 'true' && needs.scope.outputs.defer != 'true' && 'success' || 'skipped' }}
+      WEB_RESULT: ${{ needs.web.result }}
+      LIVE_EXPECTED: ${{ needs.scope.outputs.live == 'true' && needs.scope.outputs.defer != 'true' && 'success' || 'skipped' }}
+      LIVE_RESULT: ${{ needs.live.result }}
+      CATALOG_EXPECTED: ${{ needs.scope.outputs.catalog == 'true' && 'success' || 'skipped' }}
+      CATALOG_RESULT: ${{ needs.catalog.result }}
+    steps:
+      - name: Check required suites
+        run: |
+          failed=0
+          check() {
+            if [ "$2" != "$3" ]; then
+              echo "::error::$1: expected $2, got $3"
+              failed=1
+            fi
+          }
+          check scope success "$SCOPE_RESULT"
+          check backend "$BACKEND_EXPECTED" "$BACKEND_RESULT"
+          check web "$WEB_EXPECTED" "$WEB_RESULT"
+          check live "$LIVE_EXPECTED" "$LIVE_RESULT"
+          check catalog "$CATALOG_EXPECTED" "$CATALOG_RESULT"
+          exit "$failed"
+
   publish:
     needs: [scope, backend, web, live, catalog]
     if: >-
