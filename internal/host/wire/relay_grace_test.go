@@ -124,6 +124,7 @@ func runBoundGenerate(ctx context.Context, b modelapp.Bound) (*schema.Message, e
 //     CallEndedState before failover so immediate reconnect + DispatchQueued
 //     never double-dispatches the canceled request.
 func TestRealGraceTimingAndQueuedCancel(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
 		setup := func(t *testing.T, grace time.Duration, upAURL, upBURL string, imageOut bool) (
 			*logicalclock.Clock, *machineStack, *modelStack, kernel.OwnerID, kernel.MachineID, modeldomain.ModelID,
@@ -353,6 +354,10 @@ func TestRealGraceTimingAndQueuedCancel(t *testing.T) {
 				}
 
 				// t=60s: Attempt 1 hits 60s FirstFrameTimeout -> ExecutorLost -> Attempt 2 queues in StateGrace.
+				testkit.Eventually(t, "60s attempt 1 timer armed", testkit.Patience, func() bool {
+					dl, ok := clk.NextDeadline()
+					return ok && dl.Equal(base.Add(60*time.Second))
+				})
 				clk.AdvanceTo(base.Add(60 * time.Second))
 				q2 := waitQueued(t, ms, mid, "")
 
@@ -367,6 +372,12 @@ func TestRealGraceTimingAndQueuedCancel(t *testing.T) {
 				if c2, _, err := ms.Store.GetCall(t.Context(), q2); err != nil || c2.State() != machinedomain.CallEndedState || c2.WasDispatched() {
 					t.Fatalf("attempt 2 call = %+v err=%v, want CallEndedState && !dispatched", c2, err)
 				}
+				// Wait for Attempt 2's detached cancel to finish and Attempt 3's
+				// 180s send timer to be armed before advancing the clock again.
+				testkit.Eventually(t, "180s attempt 3 timer armed", testkit.Patience, func() bool {
+					dl, ok := clk.NextDeadline()
+					return ok && dl.Equal(base.Add(180*time.Second))
+				})
 
 				if reconnects {
 					// t=150s (< 170s GraceUntil): reconnect dispatches Attempt 3 and recovers on machine.
@@ -458,6 +469,12 @@ func TestRealGraceTimingAndQueuedCancel(t *testing.T) {
 			if c1, _, err := ms.Store.GetCall(t.Context(), q1); err != nil || c1.State() != machinedomain.CallEndedState || c1.WasDispatched() {
 				t.Fatalf("queued image call = %+v err=%v, want CallEndedState && !dispatched", c1, err)
 			}
+			// Wait for Attempt 1's detached cancel timer (185s) to finish cleanly
+			// before reconnecting and closing the test DB.
+			testkit.Eventually(t, "attempt 1 detached cancel finished", testkit.Patience, func() bool {
+				_, ok := clk.NextDeadline()
+				return !ok
+			})
 			// Immediately reconnect machine: DispatchQueued must NOT dispatch q1.
 			_ = dial(t, ms.Service, clk, mid)
 			if upAHits.Load() != 0 || upBHits.Load() != 1 {

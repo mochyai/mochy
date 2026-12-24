@@ -196,6 +196,7 @@ func TestAssembledCompatSSEAndTerminalCloseOnRevocation(t *testing.T) {
 		}
 		p.rt = rt.(*Runtime)
 		p.srv = httptest.NewServer(p.rt.Handler())
+		t.Cleanup(func() { stop(t, p.rt) })
 		t.Cleanup(p.srv.Close)
 		p.start()
 

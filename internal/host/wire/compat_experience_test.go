@@ -40,6 +40,7 @@ func experienceProc(t *testing.T, db store.DB) (*compatProc, string) {
 	}
 	p.rt = rt.(*Runtime)
 	p.srv = httptest.NewServer(p.rt.Handler())
+	t.Cleanup(func() { stop(t, p.rt) })
 	t.Cleanup(p.srv.Close)
 	return p, dir
 }

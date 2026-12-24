@@ -52,6 +52,9 @@ func newCompatProcPlan(t *testing.T, db store.DB, opt Options, plan hostdomain.D
 	}
 	p.rt = rt.(*Runtime)
 	p.srv = httptest.NewServer(p.rt.Handler())
+	// Register runtime stop before srv.Close so LIFO cleanup closes HTTP
+	// handlers first, then drains/flushes workers and Batcher before DB close.
+	t.Cleanup(func() { stop(t, p.rt) })
 	t.Cleanup(p.srv.Close)
 	return p
 }
@@ -63,7 +66,6 @@ func (p *compatProc) start() {
 		p.t.Fatalf("Start: %v", err)
 	}
 	p.proc.ready.Store(true)
-	p.t.Cleanup(func() { stop(p.t, p.rt) })
 }
 
 func (p *compatProc) request(method, path string, body any) *http.Request {
