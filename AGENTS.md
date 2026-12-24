@@ -53,7 +53,7 @@ make verify                                          # 后端主模块的 verify
 make verify TEST_DATABASE_DSN=postgres://...         # 同上，PG 一侧必须真跑（缺 DSN 的 PG 测试判失败）
 make verify-static                                   # gofmt、go mod tidy -diff、vet、staticcheck（含 e2e 标签）
 make verify-guard                                    # 全量 ./internal/archtest（-race 过 SKIP 名单）以及 singleimpl/skipcheck 单测（无需数据库）
-make verify-unit P=1                                 # -race 跑除 internal/archtest 外的全部包，按 LPT 提前启动重型包；默认 P=2、UNIT_PARALLEL=2（总并行度 4）
+make verify-unit P=1                                 # -race 跑除 internal/archtest 外的全部包，默认 P=3、UNIT_PARALLEL=2（适配常见 4 核 CI）
 make verify-test P=1                                 # 依次跑 verify-guard 和 verify-unit
 make verify-e2e E2E_PARALLEL=2                       # 真二进制 e2e，带 race 跑一遍；E2E_PARALLEL 是包内并行上限，默认 2
 make verify-fuzz                                     # 每个 Fuzz 目标跑 FUZZ_TIME（默认 20s）

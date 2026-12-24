@@ -3,7 +3,7 @@
 #
 #   make verify                       static checks, guard and unit tests, e2e
 #   make verify TEST_DATABASE_DSN=... the same with the PG side (it must run, not skip)
-#   make verify P=1                   test packages in parallel (default 2)
+#   make verify P=1                   test packages in parallel (default 3)
 #   make verify UNIT_PARALLEL=2       parallel tests inside each unit package (default 2)
 #   make verify E2E_PARALLEL=2        parallel tests inside internal/e2e (default 2)
 #   make verify MOCHY_REQUIRE_REDIS=1 the Redis hint bus's real-Redis case must run
@@ -37,10 +37,10 @@ export GOFLAGS := -tags=purego
 # export data of go1.27 and fail on every package.
 STATICCHECK_PACKAGE := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 
-# Parallel test packages and per-package parallel tests. Total active test
-# trees default to P * UNIT_PARALLEL = 2 * 2 = 4 so 4-core runners stay
-# saturated without 16-way CPU, GC, or PostgreSQL template-lock oversubscription.
-P ?= 2
+# Coarse concurrency defaults for typical ~4-core CI machines: running 3
+# packages at a time with up to 2 parallel tests inside each keeps 4 cores
+# busy across build/link/TestMain/test phases without 16-way oversubscription.
+P ?= 3
 UNIT_PARALLEL ?= 2
 
 # Parallel tests inside internal/e2e. Parallel-safe cases opt in via
@@ -122,21 +122,10 @@ SKIPCHECK := $(SKIPCHECKMOD) run . -root ../../.. -env $(SKIP_RUN_ENV)
 # deadcode pass runs alone before the race run and static meta-tests like
 # TestGuardScripts and TestTypedRules do not drag down verify-unit under -race).
 # Plain `go test ./...` still runs all of ./internal/archtest.
-# Longest-running packages start first in staggered LPT order (interleaving
-# PG-heavy suites with CPU/SQLite/Docker/WS suites so all P slots stay
-# saturated without PG connection spikes). go test deduplicates the list.
-# A hung test fails after 15 minutes, inside CI's 30-minute job, and
-# GOTRACEBACK=all prints every goroutine's stack, not only the test's.
-UNIT_EARLY_PKGS := ./internal/run/app ./internal/host/wire \
-	./internal/run/app/loop ./internal/machine/ws \
-	./internal/host/wiretest ./internal/tools/app \
-	./cmd/server ./internal/execenv/docker \
-	./internal/work/data ./internal/blob/s3 \
-	./internal/memory/data ./internal/model/app \
-	./internal/execution/data ./cmd/desktop \
-	./internal/files/app ./internal/store/sqlite \
-	./internal/store/storetest/matrix
-
+# Start the largest integration and stress suites early so other packages can
+# run while they finish. go test deduplicates the package list. A hung test
+# fails after 15 minutes, inside CI's 30-minute job, and GOTRACEBACK=all prints
+# every goroutine's stack, not only the test's.
 verify-guard:
 	go test -v -count=1 -timeout 15m -run '^TestGuard$$' ./internal/archtest
 	$(SKIPCHECKMOD) run . -root ../../.. -env "" go test -race -count=1 -timeout 15m -skip '^TestGuard$$' ./internal/archtest
@@ -145,8 +134,8 @@ verify-guard:
 
 verify-unit: export GOTRACEBACK := all
 verify-unit:
-	@pkgs=$$(bash scripts/ci/unit-packages.sh "$(UNIT_SHARD)") || exit $$?; \
-	$(SKIPCHECK) go test -race -count=1 -timeout 15m -p $(P) -parallel $(UNIT_PARALLEL) $$pkgs
+	@pkgs=$$(go list -f '{{if ne .ImportPath "github.com/mochyai/mochy/internal/archtest"}}{{.ImportPath}}{{end}}' ./...) || exit $$?; \
+	$(SKIPCHECK) go test -race -count=1 -timeout 15m -p $(P) -parallel $(UNIT_PARALLEL) ./internal/run/app ./internal/host/wire ./internal/work/data $$pkgs
 
 verify-test: verify-guard verify-unit
 
@@ -193,4 +182,4 @@ verify-flake: export GOTRACEBACK := all
 verify-flake: verify-fuzz
 	$(SKIPCHECK) go test -race -count=20 -timeout 60m -p $(P) -parallel $(UNIT_PARALLEL) $(FLAKE_PKGS)
 	$(SKIPCHECK) go test -race -count=2 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e ./internal/e2e/...
-	MOCHY_MACHINE_SOAK=1 MOCHY_ACTIVITY_SOAK=1 MOCHY_IDLE_WINDOW=$(IDLE_WINDOW) $(SKIPCHECKMOD) run . -root ../../.. -env $(SOAK_SKIP_ENV) go test -race -count=3 -shuffle=on -timeout 60m -p $(P) -parallel $(UNIT_PARALLEL) -skip '^(TestGuard|TestArchitecture)$$' $(UNIT_EARLY_PKGS) ./...
+	MOCHY_MACHINE_SOAK=1 MOCHY_ACTIVITY_SOAK=1 MOCHY_IDLE_WINDOW=$(IDLE_WINDOW) $(SKIPCHECKMOD) run . -root ../../.. -env $(SOAK_SKIP_ENV) go test -race -count=3 -shuffle=on -timeout 60m -p $(P) -parallel $(UNIT_PARALLEL) -skip '^(TestGuard|TestArchitecture)$$' ./internal/run/app ./internal/host/wire ./internal/work/data ./...

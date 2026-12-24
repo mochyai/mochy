@@ -87,13 +87,6 @@ runs:
         gobuild_restore_keys=$(printf '%s\n%s' \
           "gobuild-${RUNNER_OS}-${RUNNER_ARCH}-${goversion}-${JOB_TAG}-${root_sum}-" \
           "gobuild-${RUNNER_OS}-${RUNNER_ARCH}-${goversion}-${JOB_TAG}-")
-        case "$JOB_TAG" in
-          verify-*)
-            gobuild_restore_keys=$(printf '%s\n%s' \
-              "$gobuild_restore_keys" \
-              "gobuild-${RUNNER_OS}-${RUNNER_ARCH}-${goversion}-verify-")
-            ;;
-        esac
 
         printf 'gomodcache=%s\n' "$gomodcache" >> "$GITHUB_OUTPUT"
         printf 'gomod-key=%s\n' "$gomod_key" >> "$GITHUB_OUTPUT"
