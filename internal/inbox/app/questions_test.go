@@ -48,6 +48,7 @@ func (w *timeoutItems) RescheduleTx(_ context.Context, _ store.Tx, ref workapp.I
 // item that already ended has nothing to move, and any other failure fails
 // the Tx that moves it.
 func TestRescheduleMovesTheTimeoutItem(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	boom := errors.New("boom")
 	for _, c := range []struct {
@@ -72,6 +73,7 @@ func TestRescheduleMovesTheTimeoutItem(t *testing.T) {
 // QuestionAsked fact, so answering the shared card clears PendingQuestions and
 // restores the branch's activity status from awaiting_input to running.
 func TestSharedApprovalAnswerClearsActivityAwaitingInput(t *testing.T) {
+	t.Parallel()
 	migs := []store.Migrations{workdata.Migrations(), executiondata.Migrations(), activitydata.Migrations()}
 	matrix.Run(t, migs, func(t *testing.T, db store.DB) {
 		clk := logicalclock.New(t0)

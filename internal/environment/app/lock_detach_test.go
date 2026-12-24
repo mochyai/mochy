@@ -14,6 +14,7 @@ import (
 )
 
 func TestPinWorldFailsClosedAfterDetachOrLockBeforeFirstOp(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("deferred auto-default pin then lock", func(t *testing.T) {
@@ -68,6 +69,7 @@ func TestPinWorldFailsClosedAfterDetachOrLockBeforeFirstOp(t *testing.T) {
 }
 
 func TestLazyWorldZeroSQLWhenUnchangedAndFailsImmediatelyAfterDetach(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	h.resolve.hintsActive.Store(true)
@@ -127,6 +129,7 @@ func TestLazyWorldZeroSQLWhenUnchangedAndFailsImmediatelyAfterDetach(t *testing.
 }
 
 func TestDetachedDefaultMachineNotSilentlyRemounted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := newUseRig(t)
 	delete(r.machines, "m2")
@@ -167,6 +170,7 @@ func TestDetachedDefaultMachineNotSilentlyRemounted(t *testing.T) {
 }
 
 func TestDetachFocusFallbackMatrix(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("falls back to remaining mounted machine", func(t *testing.T) {
@@ -256,6 +260,7 @@ func TestDetachFocusFallbackMatrix(t *testing.T) {
 }
 
 func TestLiveLockFiltersUnmountedMachinesAndPreservesMounted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := newUseRig(t)
 	mount := NewMountMachine(r.repos(), allowAllAccess(), r.machines, r.clock)

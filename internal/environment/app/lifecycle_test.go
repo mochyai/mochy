@@ -265,6 +265,7 @@ func newLifecycleRig(t *testing.T, auth bool, requireFirewall bool) *lifecycleRi
 }
 
 func TestSwitchByHandlePrefixKeepsWorldID(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, true)
 	if _, err := rig.repos.Branches.Save(ctx, domain.NewBranchEnv("b", "alice", "tree"), 0); err != nil {
@@ -289,6 +290,7 @@ func TestSwitchByHandlePrefixKeepsWorldID(t *testing.T) {
 }
 
 func TestLifecyclePrimaryIsolatedAndNoSandboxFailClosed(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, true)
 	alice := kernel.Principal{Owner: "alice"}
@@ -416,6 +418,7 @@ func TestLifecyclePrimaryIsolatedAndNoSandboxFailClosed(t *testing.T) {
 }
 
 func TestLifecycleHoldsNoWakeUpgradeSweepAndAdopt(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, false, false) // Auth=false proves boundary checks still hold!
 	alice := kernel.Principal{Owner: "alice"}
@@ -601,6 +604,7 @@ func TestLifecycleHoldsNoWakeUpgradeSweepAndAdopt(t *testing.T) {
 }
 
 func TestPreviewsServiceRules(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, false)
 	alice := kernel.Principal{Owner: "alice"}
@@ -654,6 +658,7 @@ func TestPreviewsServiceRules(t *testing.T) {
 }
 
 func TestLifecycleDeadStoppingVolumeVsNonVolumeRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, false)
 
@@ -718,6 +723,7 @@ func TestLifecycleDeadStoppingVolumeVsNonVolumeRecovery(t *testing.T) {
 }
 
 func TestLifecycleWakeFenceCleanupUpgradeAdoptAndIsolatedFallback(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, false)
 	alice := kernel.Principal{Owner: "alice"}
@@ -908,6 +914,7 @@ func TestLifecycleWakeFenceCleanupUpgradeAdoptAndIsolatedFallback(t *testing.T) 
 // is not left behind as a stopped workspace; a row that is left behind
 // anyway holds no data, so deleting it needs no confirmation.
 func TestLifecycleFailedFirstProvisioningLeavesNoWorld(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, false)
 	alice := kernel.Principal{Owner: "alice"}

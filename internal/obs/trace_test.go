@@ -13,6 +13,7 @@ import (
 )
 
 func TestParseAndFormatTraceParent(t *testing.T) {
+	t.Parallel()
 	const (
 		validTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
 		validSpan  = "00f067aa0ba902b7"
@@ -108,6 +109,7 @@ func formatHexByte(b uint8) string {
 }
 
 func TestTracerAndSpanLifecycle(t *testing.T) {
+	t.Parallel()
 	// Nil tracer and nil span are safe no-ops.
 	var nilTracer *obs.Tracer
 	ctx, sp := nilTracer.Start(context.Background(), "noop", obs.SpanKindInternal)
@@ -213,6 +215,7 @@ func TestTracerAndSpanLifecycle(t *testing.T) {
 }
 
 func TestSpanConcurrentRace(t *testing.T) {
+	t.Parallel()
 	tracer := obs.NewTracer(obs.TracerConfig{
 		Now:    func() time.Time { return time.Unix(1000, 0) },
 		Export: func(obs.SpanData) {},
@@ -335,6 +338,7 @@ func TestParseTraceParentZeroAllocs(t *testing.T) {
 }
 
 func TestSpanErrorMessageTruncatedUTF8(t *testing.T) {
+	t.Parallel()
 	var exported []obs.SpanData
 	tracer := obs.NewTracer(obs.TracerConfig{
 		Now:    func() time.Time { return time.Unix(1000, 0) },

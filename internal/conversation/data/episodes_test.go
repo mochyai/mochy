@@ -16,6 +16,7 @@ import (
 )
 
 func TestBranchEpisodesAndPhysicalRange(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		t.Run("DeleteCascadeDropsLegacyEpisodes", func(t *testing.T) {
 			testEpisodeDeleteCascade(t, newFixture(db, "ep-del"))

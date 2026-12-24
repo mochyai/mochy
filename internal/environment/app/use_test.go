@@ -81,6 +81,7 @@ func (r *useRig) do(m kernel.MachineID) (UseOutcome, error) {
 // and TestMachine_UnknownMachineAndNoMachineBackend: a machine the caller does
 // not own reads as unknown, whoever asks, and nothing is mounted or asked.
 func TestUseMachineChecksOwnershipFirst(t *testing.T) {
+	t.Parallel()
 	r := newUseRig(t)
 	r.status["m3"] = machinedomain.StatusView{ID: "m3", Owner: "o2", Presence: machinedomain.PresenceOnline}
 	r.status["m4"] = view("m4", "gone", "", machinedomain.PresenceRevoked)
@@ -102,6 +103,7 @@ func TestUseMachineChecksOwnershipFirst(t *testing.T) {
 // half: an offline machine fails at once, with no approval asked, mounted
 // or not.
 func TestUseMachineOfflineFailsWithoutAsking(t *testing.T) {
+	t.Parallel()
 	r := newUseRig(t)
 	r.status[laptop] = view(laptop, "Alice Mac", "", machinedomain.PresenceOffline)
 	out, err := r.do(laptop)
@@ -119,6 +121,7 @@ func TestUseMachineOfflineFailsWithoutAsking(t *testing.T) {
 // is asked for with the server's card, and nothing changes until the user
 // allows it.
 func TestUseMachineAsksForAnUnmountedMachine(t *testing.T) {
+	t.Parallel()
 	r := newUseRig(t)
 	out, err := r.do(laptop)
 	if err != nil || out.Ask == nil {
@@ -146,6 +149,7 @@ func TestUseMachineAsksForAnUnmountedMachine(t *testing.T) {
 // the machine in place of the mounted one and focuses it; the machine is
 // checked again, so one gone offline meanwhile is not mounted.
 func TestUseMachineAllowedMountsAndFocuses(t *testing.T) {
+	t.Parallel()
 	r := newUseRig(t)
 	if err := r.apply.Do(context.Background(), r.settle(root, "m2")); err != nil {
 		t.Fatal(err)
@@ -176,6 +180,7 @@ func TestUseMachineAllowedMountsAndFocuses(t *testing.T) {
 // A machine the user unmounted after allowing it is not mounted again by
 // the same approval: the call reports it unmounted.
 func TestUseMachineAllowedThenUnmounted(t *testing.T) {
+	t.Parallel()
 	r := newUseRig(t)
 	r.calls.ref, r.calls.state = inboxdomain.ApprovalRef{Run: "r1", ToolCallID: "n1#0"}, inboxdomain.ApprovalApproved
 	if _, err := r.do(laptop); err != nil {
@@ -193,6 +198,7 @@ func TestUseMachineAllowedThenUnmounted(t *testing.T) {
 // Only an explicit allow mounts: a refused or unanswered approval reaching
 // the tool again is refused, with nothing mounted.
 func TestUseMachineRefusedDoesNotMount(t *testing.T) {
+	t.Parallel()
 	for _, st := range []inboxdomain.ApprovalStatus{inboxdomain.ApprovalDenied, inboxdomain.ApprovalTimedOut, inboxdomain.ApprovalVoid} {
 		r := newUseRig(t)
 		r.calls.state = st
@@ -207,6 +213,7 @@ func TestUseMachineRefusedDoesNotMount(t *testing.T) {
 
 // Port of TestMountPrompt_IsFixedByTheServer.
 func TestMountPromptIsFixedByTheServer(t *testing.T) {
+	t.Parallel()
 	m := view(laptop, "Alice Mac", "alice-mbp", machinedomain.PresenceOnline)
 	p := mountPrompt(m, nil)
 	if p.Default != MountDeny || p.Header != "使用电脑" || p.Question != "是否允许本会话使用你的电脑「Alice Mac（alice-mbp）」？" {
@@ -242,6 +249,7 @@ func TestMountPromptIsFixedByTheServer(t *testing.T) {
 // another machine replaces the mounted one, refusing keeps it, and the card
 // says which; a mounted machine that cannot be loaded shows by its ID.
 func TestMountPromptReplaceSaysWhichMachineGoesAway(t *testing.T) {
+	t.Parallel()
 	current := view("m-0", "Work PC", "", machinedomain.PresenceOnline)
 	p := mountPrompt(view(laptop, "Alice Mac", "alice-mbp", 0), &current)
 	want := "允许后，Agent 可以在这台电脑上以你的身份运行命令、读写文件，直到你在面板里卸载它；已挂载的「Work PC」也会保留。拒绝后，本会话仍使用「Work PC」。"
@@ -270,6 +278,7 @@ func TestMountPromptReplaceSaysWhichMachineGoesAway(t *testing.T) {
 // listed, revoked ones left out, marked mounted or not; reading changes
 // nothing.
 func TestListMachines(t *testing.T) {
+	t.Parallel()
 	r := newUseRig(t)
 	r.status["m4"] = view("m4", "gone", "", machinedomain.PresenceRevoked)
 	r.status["m5"] = machinedomain.StatusView{ID: "m5", Owner: "o2"}
@@ -308,6 +317,7 @@ func TestListMachines(t *testing.T) {
 // deployment picks it. Listed or got, a machine marked Unasked is switched
 // to without an approval, and one not marked is asked for.
 func TestListMachinesMarksTheSwitchesThatDoNotAsk(t *testing.T) {
+	t.Parallel()
 	none, m2 := kernel.MachineID(""), kernel.MachineID("m2")
 	for _, tc := range []struct {
 		name    string
@@ -379,6 +389,7 @@ func (failOwnedMachines) OwnedMachines(context.Context, kernel.OwnerID) ([]*mach
 // snapshot it already fetched, without a second OwnedMachines read that could
 // see a different snapshot (for instance, a machine revoked in between).
 func TestListMachinesUsesSingleStatusSnapshotForDefault(t *testing.T) {
+	t.Parallel()
 	r := newUseRig(t)
 	l := NewListMachines(r.status, r.repos(), failOwnedMachines{r.machines}, SandboxPlan{})
 	listed, err := l.Do(context.Background(), me, root)

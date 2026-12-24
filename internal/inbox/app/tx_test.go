@@ -12,6 +12,7 @@ import (
 // Tx; a second loss is returned as is (D-r3-3, the rule of inbox's former
 // Atomic). Any other error is never rerun.
 func TestStandaloneRetriesOnceOnVersionConflict(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		conflicts int

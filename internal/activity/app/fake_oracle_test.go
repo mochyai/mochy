@@ -335,6 +335,7 @@ func activityScript(seed uint64, n int) ([]activityOp, []kernel.TreeID) {
 // direct entry and receipt reads say the same thing, item for item and in
 // the same order.
 func TestFakeActivityStoresAnswerAsTheSQLStoreDo(t *testing.T) {
+	t.Parallel()
 	const n = 120
 	matrix.Run(t, []store.Migrations{activitydata.Migrations()}, func(t *testing.T, db store.DB) {
 		st := activitydata.New(db)

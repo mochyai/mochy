@@ -31,6 +31,7 @@ import (
 // while enqueues race, and shows the cap holds there. PG only: SQLite's one
 // writer already orders these writers.
 func TestConcurrentEnqueueAtBoundAndClaimEachItemOncePG(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {
 		if db.Engine() != store.EnginePG {

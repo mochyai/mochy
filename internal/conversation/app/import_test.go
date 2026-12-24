@@ -52,6 +52,7 @@ func importOne(t *testing.T, imp *Import, p kernel.Principal, it ImportItem) Imp
 // repeat returns the same outcome and writes nothing; the same key with
 // other content conflicts; another source or owner is another import.
 func TestImportNewTree(t *testing.T) {
+	t.Parallel()
 	f, hs := newFake(), newHolds()
 	imp := importer(f, hs)
 	p := kernel.Principal{Owner: "o"}
@@ -95,6 +96,7 @@ func TestImportNewTree(t *testing.T) {
 // result in its item's place (old
 // TestConversationImportUsecaseContinuesAfterPerConversationFailure).
 func TestImportItemFailsAlone(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	imp := importer(f, newHolds())
 	open, _ := wire.Encode(wire.Node{ID: "c", Role: wire.RoleAssistant, Parts: wire.Parts{wire.ToolCall{CallID: "x"}}})
@@ -125,6 +127,7 @@ func TestImportItemFailsAlone(t *testing.T) {
 // tail; another owner's branch is forbidden, and a branch being written
 // is busy and left as it was.
 func TestImportAppend(t *testing.T) {
+	t.Parallel()
 	f, hs := newFake(), newHolds()
 	imp := importer(f, hs)
 	p := kernel.Principal{Owner: "o"}
@@ -163,6 +166,7 @@ func TestImportAppend(t *testing.T) {
 // TestConversationImportServiceRateLimitsPerUser and the old limiter's
 // TestLimiterIsPerUserAndResetsAfterWindow).
 func TestImportRateLimit(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	clk := logicalclock.New(t0)
 	imp := NewImport(f.deps(clk), newHolds(), 2)

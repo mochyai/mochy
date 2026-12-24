@@ -17,6 +17,7 @@ import (
 )
 
 func TestCorrelationContextAndLogHandler(t *testing.T) {
+	t.Parallel()
 	if obs.NewLogHandler(nil) != nil {
 		t.Fatal("NewLogHandler(nil) != nil")
 	}
@@ -135,6 +136,7 @@ func TestCorrelationContextAndLogHandler(t *testing.T) {
 }
 
 func TestMetricsNilSafe(t *testing.T) {
+	t.Parallel()
 	var m *obs.Metrics
 	m.HTTPInflightInc("rpc")
 	m.HTTPInflightDec("rpc")
@@ -182,6 +184,7 @@ func TestMetricsNilSafe(t *testing.T) {
 }
 
 func TestMetricsExpositionAndHistograms(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	m := obs.NewMetrics(obs.Config{
 		Version: "1.2.3",
@@ -389,6 +392,7 @@ func stripRuntime(s string) string {
 }
 
 func TestMetricsConcurrentRace(t *testing.T) {
+	t.Parallel()
 	m := obs.NewMetrics(obs.Config{Version: "dev", Form: "desktop", Engine: "sqlite"})
 	const workers, iters = 8, 50
 	var wg sync.WaitGroup

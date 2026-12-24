@@ -19,6 +19,7 @@ import (
 // version row and the rows in two statements), and any read that mixes two
 // commits shows a state no version has.
 func TestListSnapshotsStayWithOneCommit(t *testing.T) {
+	t.Parallel()
 	const steps, readers, minReads = 150, 4, 25
 	engines(t, func(t *testing.T, h *harness) {
 		h.branchTree()

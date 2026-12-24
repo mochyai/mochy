@@ -17,6 +17,7 @@ import (
 // table, a full batch signals that more may remain, and repeated calls
 // drain the expired rows.
 func TestPurgeBatches(t *testing.T) {
+	t.Parallel()
 	ended := t0.Add(-time.Hour)
 	for _, c := range []struct {
 		name  string

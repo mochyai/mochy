@@ -41,6 +41,7 @@ func withPrincipal(ctx context.Context, owner kernel.OwnerID) context.Context {
 }
 
 func TestImportValidInvalidColumnsAndSystemSkip(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		rec := f.do("o1", http.MethodPost, "/conversation-imports", `{
@@ -97,6 +98,7 @@ func TestImportValidInvalidColumnsAndSystemSkip(t *testing.T) {
 }
 
 func TestImportIdempotencyAndRateLimit(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 2)
 		body1 := `{"source":"src","conversations":[{"idempotency_key":"k1","messages":[{"role":"user","content":"hello"}]}]}`
@@ -141,6 +143,7 @@ func TestImportIdempotencyAndRateLimit(t *testing.T) {
 }
 
 func TestImportTargetSessionAppendAndErrors(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t1", "b1")
@@ -186,6 +189,7 @@ func TestImportTargetSessionAppendAndErrors(t *testing.T) {
 }
 
 func TestImportImagesAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		stdB64 := base64.StdEncoding.EncodeToString([]byte("png-data-1"))
@@ -291,6 +295,7 @@ func TestImportImagesAndRoundTrip(t *testing.T) {
 }
 
 func TestImportAuthAndNilGate(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		rec := f.do("", http.MethodPost, "/conversation-imports", `{"source":"s","conversations":[{"idempotency_key":"k","messages":[{"role":"user","content":"x"}]}]}`)

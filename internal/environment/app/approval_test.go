@@ -13,6 +13,7 @@ import (
 )
 
 func TestApplyMountApproval(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		setup     func(h *harness, s *MountSettle)
@@ -58,6 +59,7 @@ func TestApplyMountApproval(t *testing.T) {
 // An approval for another machine appends it (0..N mounts) and moves the
 // focus to it.
 func TestApplyReplacesMountAndFocus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	h.machines["m2"] = domain.MachineInfo{Machine: "m2", Owner: owner}
@@ -76,6 +78,7 @@ func TestApplyReplacesMountAndFocus(t *testing.T) {
 // mount is applied: a machine that went offline while the user decided is
 // not mounted.
 func TestApplyMountApprovalOfflineMachine(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.status.offline[laptop] = true
 	var offline *ErrMachineOffline

@@ -9,6 +9,7 @@ import (
 )
 
 func TestImportRejectsInvalidEnvelope(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		cases := map[string]string{
@@ -34,6 +35,7 @@ func TestImportRejectsInvalidEnvelope(t *testing.T) {
 }
 
 func TestImportBatchBoundsAndBodyCap(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		conv := func(key string, n int) string {
@@ -82,6 +84,7 @@ func TestImportBatchBoundsAndBodyCap(t *testing.T) {
 }
 
 func TestImportReservedExtrasAndToolPairing(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		for _, key := range []string{"hidden", "_display", "todo_reminder", "_reasoning_ms", "server_state", "_server_state", " Hidden ", "SERVER_x"} {

@@ -23,6 +23,7 @@ import (
 // version the commit gave it, with the pref-changed "*" a Resync brings. PG
 // only: the SQLite bus is in-process.
 func TestFeedHearsCommitsMadeWhileItsListenerWasDown(t *testing.T) {
+	t.Parallel()
 	matrix.Reopen(t, []store.Migrations{activitydata.Migrations()}, "hint_flush=1h", func(t *testing.T, open func(t *testing.T) store.DB) {
 		writerDB := open(t)
 		if writerDB.Engine() != store.EnginePG {

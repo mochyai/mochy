@@ -368,6 +368,7 @@ func convScript(seed uint64, n int) []convOp {
 // both in its own Tx. Every step's answer and the facts it published are
 // the same; write times are the store's own and are not compared.
 func TestFakeStoresAnswerAsTheSQLStoreDo(t *testing.T) {
+	t.Parallel()
 	const n = 90
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		st := conversationdata.New(db, wire.NewRegistry())

@@ -17,6 +17,7 @@ import (
 // Restoring usage preserves the imported balance; historical records are
 // counted in views but must not charge that balance a second time.
 func TestRestoreKeepsBalancesAndIsNotRegranted(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		ref := acquire(t, db, "restore/lease")
@@ -73,6 +74,7 @@ func TestRestoreKeepsBalancesAndIsNotRegranted(t *testing.T) {
 // race at one release so the two orders both happen on PG, where the
 // transactions truly overlap.
 func TestRestoreRacesFirstBalanceRead(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		const owners, grant, restored = 32, 1_000, 7
 		ctx := t.Context()
@@ -134,6 +136,7 @@ func TestRestoreRacesFirstBalanceRead(t *testing.T) {
 // this today.
 // 钉待定行为：RESTORE-EXISTING-BALANCE（先到先得；是否应改为拒绝或覆盖，待负责人定）。
 func TestRestoreKeepsABalanceAlreadyGranted(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		ref := acquire(t, db, "restore-late/lease")

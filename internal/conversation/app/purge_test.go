@@ -77,6 +77,7 @@ func (p purgeRepoFake) Schedule(_ context.Context, ts []domain.PurgeTime) error 
 // finishes and its row goes, the second's is cut short and keeps its
 // schedule, untouched but for the cut, until the next round ends it.
 func TestPurgeDeletedInSharesItsBudget(t *testing.T) {
+	t.Parallel()
 	f := &purgeFake{heads: map[kernel.TreeID]kernel.Seq{"a": 800, "b": 400}}
 	p, err := PurgeDeletedIn(context.Background(), f, time.Unix(3, 0))
 	if err != nil {

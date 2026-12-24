@@ -41,6 +41,7 @@ func (noopSink) Publish(context.Context, ...wire.Fact) error { return nil }
 //  3. While backfill is incomplete, DeleteImpact reports BackfillIncomplete=true
 //     so un-backfilled entries are never treated as zero references.
 func TestBackfillRefsAndUploadBinding(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{convdata.Migrations(), filesdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		lfs, err := localfs.New(localfs.Config{Root: t.TempDir(), BaseURL: "/api/blob"})

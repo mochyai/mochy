@@ -18,6 +18,7 @@ import (
 // no listed entry empty, and drops a deleted tree; Stamps lists every
 // tree's version (rows 14, 29).
 func TestTreeVersionsAndReads(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		ctx := t.Context()
 		h.branchTree()
@@ -65,6 +66,7 @@ func TestTreeVersionsAndReads(t *testing.T) {
 
 // A writer Tx that fails after Apply leaves neither rows nor a version.
 func TestApplyRollsBackWithTheWriter(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		boom := errors.New("writer failed")
 		err := h.db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
@@ -84,6 +86,7 @@ func TestApplyRollsBackWithTheWriter(t *testing.T) {
 }
 
 func TestSearch(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		ctx := t.Context()
 		h.fork("a", "", 0, 0)
@@ -106,6 +109,7 @@ func TestSearch(t *testing.T) {
 // non-ASCII case-folding matches on PostgreSQL (ILIKE) and does not match
 // on SQLite (LIKE folds ASCII only).
 func TestSearchNonASCIICaseFolding(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		ctx := t.Context()
 		seed := []struct {

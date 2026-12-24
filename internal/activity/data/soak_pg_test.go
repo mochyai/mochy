@@ -54,6 +54,7 @@ func soakWindow(t *testing.T) time.Duration {
 // PG only: the point is concurrent writers and commit-order notifications;
 // SQLite's one writer and in-process bus cannot show either.
 func TestEveryLiveFollowerReachesTheFinalSnapshot(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(soakEnv) != "1" {
 		t.Skipf("%s=1 runs the activity feed soak", soakEnv)
 	}

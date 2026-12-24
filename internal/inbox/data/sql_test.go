@@ -14,12 +14,14 @@ import (
 )
 
 func TestMigrationParity(t *testing.T) {
+	t.Parallel()
 	storetest.CheckMigrationParity(t, []store.Migrations{inboxdata.Migrations()})
 }
 
 // TestRepository runs each case on fresh instances of both engines, since
 // the cases reuse IDs.
 func TestRepository(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		fn   func(*testing.T, *harness)

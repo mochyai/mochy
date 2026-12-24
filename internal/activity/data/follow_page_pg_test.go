@@ -69,6 +69,7 @@ func pagedSay(ctx context.Context, db store.DB, st *activitydata.Store, tr *page
 // exactly once, even for trees outside its initial page. A round fits
 // in the stream buffer even when no changes are coalesced.
 func TestPagedFollowersOnEveryInstanceConverge(t *testing.T) {
+	t.Parallel()
 	matrix.Reopen(t, []store.Migrations{activitydata.Migrations()}, "", func(t *testing.T, open func(t *testing.T) store.DB) {
 		dbA := open(t)
 		if dbA.Engine() != store.EnginePG {
@@ -250,6 +251,7 @@ func treesFrame(t *testing.T, ch <-chan app.Frame) []domain.TreeView {
 // earlier client, paged or whole, must then get that tree once, at the
 // version written, and nothing else. PG only: the SQLite bus is in-process.
 func TestPagedJoinBringsEarlierFollowersUpToDate(t *testing.T) {
+	t.Parallel()
 	matrix.Reopen(t, []store.Migrations{activitydata.Migrations()}, "hint_flush=1h", func(t *testing.T, open func(t *testing.T) store.DB) {
 		dbA := open(t)
 		if dbA.Engine() != store.EnginePG {

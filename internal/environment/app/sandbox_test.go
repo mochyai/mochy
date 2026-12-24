@@ -143,6 +143,7 @@ func (h *sandboxHarness) call(t *testing.T, b kernel.BranchID) (execenv.World, *
 // A branch with no focus gets its default world on its first operation;
 // that call notes it, later calls do not; a forked branch shares it.
 func TestSandboxAutoCreatedOnFirstOperation(t *testing.T) {
+	t.Parallel()
 	h := newSandboxHarness(t, true)
 	w, c := h.call(t, root)
 	if c == nil || c.ID != ShortID(w.Ref().Handle) || c.WorkDir == "" || c.Image != "img" {
@@ -165,6 +166,7 @@ func TestSandboxAutoCreatedOnFirstOperation(t *testing.T) {
 
 // Concurrent first operations make one world and one note.
 func TestSandboxConcurrentFirstOperations(t *testing.T) {
+	t.Parallel()
 	h := newSandboxHarness(t, true)
 	var mu sync.Mutex
 	var notes int
@@ -190,6 +192,7 @@ func TestSandboxConcurrentFirstOperations(t *testing.T) {
 // A focused world that broke (gone) is replaced by the next call, which
 // notes the new one.
 func TestSandboxFocusHeals(t *testing.T) {
+	t.Parallel()
 	h := newSandboxHarness(t, true)
 	w, _ := h.call(t, root)
 	if err := h.inv.Destroy(context.Background(), w.Ref()); err != nil {
@@ -216,6 +219,7 @@ func TestSandboxFocusHeals(t *testing.T) {
 // use_environment with no ID makes a world and focuses it; the call after
 // works there and notes nothing.
 func TestSandboxCreateFocuses(t *testing.T) {
+	t.Parallel()
 	h := newSandboxHarness(t, true)
 	v, err := h.sb.Create(context.Background(), me, root, "exec-1")
 	if err != nil || v.WorkDir == "" || v.Image != "img" {
@@ -241,6 +245,7 @@ func TestSandboxCreateFocuses(t *testing.T) {
 // refused until the agent listed all of them, and with auth off any world
 // may be used.
 func TestSandboxAccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	mine, other, theirs, ownerless := h.inv.add(t, owner, tree), h.inv.add(t, owner, "t-other"), h.inv.add(t, "o2", tree), h.inv.add(t, "", tree)
@@ -280,6 +285,7 @@ func TestSandboxAccess(t *testing.T) {
 // The user's paths: machines and worlds listed, another owner's world
 // refused, browsing and the terminal only on a running world.
 func TestUserEnvironments(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	u := NewUserEnvironments(h.sb, h.status)
@@ -320,6 +326,7 @@ func TestUserEnvironments(t *testing.T) {
 // Port of the old terminal limits: three per owner, two per world, a hundred
 // in all; a release frees one place, a second release nothing.
 func TestTerminalLimits(t *testing.T) {
+	t.Parallel()
 	l := NewTerminalLimits()
 	r1, err := l.acquire("a", "w1")
 	if err != nil {
@@ -360,6 +367,7 @@ func TestTerminalLimits(t *testing.T) {
 // query_environments lists it: a sandbox world's short id, a machine's id;
 // nothing before that operation.
 func TestCallWorldEnvironmentID(t *testing.T) {
+	t.Parallel()
 	h := newSandboxHarness(t, true)
 	w, _ := h.call(t, root)
 	if got := w.(*lazyWorld).EnvironmentID(); got != ShortID(w.Ref().Handle) || got == "" {

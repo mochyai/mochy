@@ -43,6 +43,7 @@ func focusedOn(t *testing.T, h *harness, b kernel.BranchID, m kernel.MachineID) 
 // On the desktop, a branch with no focus works on this host, mounted and
 // focused without asking, while the owner never chose a default.
 func TestNoFocusWorksOnTheHost(t *testing.T) {
+	t.Parallel()
 	h := withHost(newHarness(t))
 	if err := operate(t, h, root); err != nil {
 		t.Fatal(err)
@@ -56,6 +57,7 @@ func TestNoFocusWorksOnTheHost(t *testing.T) {
 // focused without a card: with nowhere else to run, even an earlier choice
 // of none or a revoked machine leaves the one machine in use.
 func TestNoFocusWorksOnTheOnlyMachine(t *testing.T) {
+	t.Parallel()
 	for name, set := range map[string]func(*harness){
 		"never chosen": func(*harness) {},
 		"chosen none":  func(h *harness) { h.defaults[owner] = "" },
@@ -76,6 +78,7 @@ func TestNoFocusWorksOnTheOnlyMachine(t *testing.T) {
 
 // A default the owner chose wins over the host.
 func TestNoFocusWorksOnTheChosenDefault(t *testing.T) {
+	t.Parallel()
 	h := withHost(newHarness(t))
 	h.defaults[owner] = laptop
 	if err := operate(t, h, root); err != nil {
@@ -89,6 +92,7 @@ func TestNoFocusWorksOnTheChosenDefault(t *testing.T) {
 // With two or more machines and no usable default (none chosen, or one no
 // longer the owner's), a branch with no focus has no focus.
 func TestNoUsableDefaultAmongSeveralMachinesHasNoFocus(t *testing.T) {
+	t.Parallel()
 	for name, def := range map[string]kernel.MachineID{"none chosen": "", "gone": "m-gone"} {
 		t.Run(name, func(t *testing.T) {
 			h := withHost(newHarness(t))
@@ -106,6 +110,7 @@ func TestNoUsableDefaultAmongSeveralMachinesHasNoFocus(t *testing.T) {
 // An offline default is reported, not mounted, so it is picked up once it
 // is back.
 func TestOfflineDefaultIsNotMounted(t *testing.T) {
+	t.Parallel()
 	h := withHost(newHarness(t))
 	h.status.offline[host] = true
 	var offline *ErrMachineOffline
@@ -124,6 +129,7 @@ func TestOfflineDefaultIsNotMounted(t *testing.T) {
 // A branch focused on a machine stays there: the default only fills in
 // for no focus.
 func TestFocusedBranchIgnoresTheDefault(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := withHost(newHarness(t))
 	if err := h.apply.Do(ctx, h.settle(root, laptop)); err != nil {
@@ -138,6 +144,7 @@ func TestFocusedBranchIgnoresTheDefault(t *testing.T) {
 // conversation moved from a deployment with one, has no usable focus and
 // works on the default.
 func TestForeignSandboxFocusWorksOnTheDefault(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := withHost(newHarness(t))
 	e, v, err := h.branches.Get(ctx, root)
@@ -191,6 +198,7 @@ func withOther(t *testing.T, path func(*testing.T, *harness, kernel.BranchID, ke
 // session's own choice, whether or not the owner has another default:
 // the next operation is reported there and runs there, focusing it.
 func TestNoFocusWorksOnTheMountedMachine(t *testing.T) {
+	t.Parallel()
 	for name, path := range mountPaths {
 		for _, def := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, default %v", name, def), func(t *testing.T) {
@@ -214,6 +222,7 @@ func TestNoFocusWorksOnTheMountedMachine(t *testing.T) {
 // and focuses nothing; the first operation that does touch it picks the
 // machine.
 func TestResolvingAloneChangesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, setup := range map[string]func(t *testing.T) (*harness, kernel.MachineID){
 		"default": func(t *testing.T) (*harness, kernel.MachineID) { return withHost(newHarness(t)), host },
@@ -241,6 +250,7 @@ func TestResolvingAloneChangesNothing(t *testing.T) {
 // An offline mounted machine is reported offline; the branch does not
 // move to the default in its place.
 func TestOfflineMountIsNotReplacedByTheDefault(t *testing.T) {
+	t.Parallel()
 	for name, path := range mountPaths {
 		t.Run(name, func(t *testing.T) {
 			h := withOther(t, path, true)
@@ -259,6 +269,7 @@ func TestOfflineMountIsNotReplacedByTheDefault(t *testing.T) {
 // A mounted machine the owner no longer holds is not used: the branch
 // works on the default instead.
 func TestRevokedMountFallsBackToTheDefault(t *testing.T) {
+	t.Parallel()
 	for name, path := range mountPaths {
 		t.Run(name, func(t *testing.T) {
 			h := withOther(t, path, true)
@@ -276,6 +287,7 @@ func TestRevokedMountFallsBackToTheDefault(t *testing.T) {
 // On a sandbox deployment a branch with no focus works in the sandbox,
 // even with a default machine chosen: the default does not take its place.
 func TestSandboxDeploymentKeepsTheSandbox(t *testing.T) {
+	t.Parallel()
 	h := newSandboxHarness(t, true)
 	h.defaults[owner] = laptop
 	if err := operate(t, h.harness, root); err != nil {
@@ -289,6 +301,7 @@ func TestSandboxDeploymentKeepsTheSandbox(t *testing.T) {
 // use_environment switches to the owner's default without asking, and
 // still asks for any other machine.
 func TestUseDefaultNeedsNoApproval(t *testing.T) {
+	t.Parallel()
 	r := newUseRig(t)
 	r.defaults[owner] = "m2"
 	out, err := r.do(laptop)
@@ -310,6 +323,7 @@ func TestUseDefaultNeedsNoApproval(t *testing.T) {
 // machines are refused. Get names the host whatever the default, so a
 // picker can offer it, and says whether a sandbox runs instead.
 func TestOwnerDefault(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	h.machines["mx"] = domain.MachineInfo{Machine: "mx", Owner: "o2"}

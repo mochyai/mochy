@@ -11,6 +11,7 @@ import (
 // CloseRunAt writes from the WriteView its caller read in the same Tx and
 // reads the row no second time.
 func TestCloseRunAtReadsNoView(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	l := acquire(t, f, "a")

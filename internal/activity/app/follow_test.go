@@ -77,6 +77,7 @@ func greeted(t *testing.T, ch <-chan Frame) *domain.Snapshot {
 // subscription, one snapshot read and one read of the tree the wake names;
 // each gets that one tree.
 func TestFollowFeedSharesOneReader(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		for i := range 50 {
@@ -117,6 +118,7 @@ func TestFollowFeedSharesOneReader(t *testing.T) {
 // TestFollowFeedCoalescesBursts (row 41): a burst of 100 wakes is one
 // read of the tree at its last version.
 func TestFollowFeedCoalescesBursts(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		mustProject(t, s, listed("o", "t", "b")...)
@@ -142,6 +144,7 @@ func TestFollowFeedCoalescesBursts(t *testing.T) {
 // its channel; b still gets the next change. The last client leaving ends
 // the feed, and the next one subscribes again.
 func TestFollowFeedCancelClosesOneClient(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		mustProject(t, s, listed("o", "t", "x")...)
@@ -171,6 +174,7 @@ func TestFollowFeedCancelClosesOneClient(t *testing.T) {
 // Prefs pass through as they come; a Resync asks clients to re-read every
 // preference, then re-reads the trees whose version moved.
 func TestFollowFeedPrefAndResync(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		mustProject(t, s, listed("o", "t", "x")...)
@@ -196,6 +200,7 @@ func TestFollowFeedPrefAndResync(t *testing.T) {
 
 // A failed read ends the feed and closes every client, which reconnect.
 func TestFollowFeedReadErrorClosesClients(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		mustProject(t, s, listed("o", "t", "x")...)
@@ -215,6 +220,7 @@ func TestFollowFeedReadErrorClosesClients(t *testing.T) {
 // A client that stops reading is dropped once its buffer fills; the others
 // keep their stream.
 func TestFollowFeedDropsAStalledClient(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		mustProject(t, s, listed("o", "t", "x")...)

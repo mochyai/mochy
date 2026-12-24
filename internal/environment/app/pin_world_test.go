@@ -16,6 +16,7 @@ import (
 type stubWorld struct{ execenv.World }
 
 func TestPinWorldPassThroughNonLazy(t *testing.T) {
+	t.Parallel()
 	if err := PinWorld(context.Background(), stubWorld{}); err != nil {
 		t.Fatalf("PinWorld(stubWorld) = %v, want nil", err)
 	}
@@ -25,6 +26,7 @@ func TestPinWorldPassThroughNonLazy(t *testing.T) {
 }
 
 func TestPinWorldFixesTargetAndPreservesBranchCache(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	m2 := kernel.MachineID("m2")
@@ -121,6 +123,7 @@ func TestPinWorldFixesTargetAndPreservesBranchCache(t *testing.T) {
 // op fails explicitly with execenv.ErrNotFound instead of falling back to the
 // branch's default sandbox or mutating branch focus.
 func TestPinWorldDestroyedSandboxReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	other := h.inv.add(t, owner, tree)
@@ -155,6 +158,7 @@ func TestPinWorldDestroyedSandboxReturnsNotFound(t *testing.T) {
 // or mutate branch focus; focus is persisted only when the pinned world is
 // actually opened (and still without clobbering a later explicit focus).
 func TestPinWorldReadOnlyOnUnfocusedBranchWithDefaultMachine(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	h.defaults[owner] = laptop

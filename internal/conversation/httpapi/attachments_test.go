@@ -154,6 +154,7 @@ func resolvedByNode(rows []testResolvedRow) map[string]map[string]testResolved {
 // does, nor a file or an inline-only image. A user node's references are
 // not resolved.
 func TestMessagesResolveAncestorAttachments(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		a := newAncestry(t, db, true)
 
@@ -196,6 +197,7 @@ func TestMessagesResolveAncestorAttachments(t *testing.T) {
 // response's budget, which the parts shown before it share, and signed once
 // the budget is spent.
 func TestMessagesResolvedAttachmentsShareTheInlineBudget(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		a := newAncestry(t, db, false)
 		get := func(budget int64) map[string]testResolved {
@@ -235,6 +237,7 @@ func TestMessagesResolvedAttachmentsShareTheInlineBudget(t *testing.T) {
 }
 
 func TestAttachmentContent(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		picture := func(side int) []byte {
@@ -349,6 +352,7 @@ func refsBody(refs ...string) string {
 // a body it cannot read is 400, a branch that is missing, deleted or
 // malformed 404, and another owner's 403.
 func TestResolveAttachmentsStatus(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		a := newAncestry(t, db, true)
 		a.openTree("o1", "t-del", "b-del")
@@ -394,6 +398,7 @@ func TestResolveAttachmentsStatus(t *testing.T) {
 // branch's whole path counts, so its node after ay resolves here; a
 // sibling's node resolves on its own branch only.
 func TestResolveAttachmentsLeavesOutWhatDoesNotResolve(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		a := newAncestry(t, db, true)
 		raw := []string{"ATTACHMENT:/u1/0", "not a reference", "space:/a.png", "attachment:/a1/1", ""}
@@ -429,6 +434,7 @@ func TestResolveAttachmentsLeavesOutWhatDoesNotResolve(t *testing.T) {
 // expires_in is what the URL handed out still has: a URL reused from the
 // cache counts down, and a fresh one is signed once 80% of its life is gone.
 func TestResolveAttachmentsExpiresIn(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		a := newAncestry(t, db, true)
 		resolve := func() testResolved {
@@ -457,6 +463,7 @@ func TestResolveAttachmentsExpiresIn(t *testing.T) {
 }
 
 func TestAttachmentContentRangeAndInlinePDF(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, false, 0)
 		pdfBody := []byte("%PDF-1.4\n0123456789abcdef")

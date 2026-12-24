@@ -31,6 +31,7 @@ func seedTimedTrees(t *testing.T, s *fakeStore, n int) {
 // Subscribe + Stamps at start (no cold All for paginated clients) and
 // broadcasts updates and deletions for trees outside a client's head window.
 func TestFollowFeedAnchoredWindowMultiClient(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		seedTimedTrees(t, s, 5) // t04 newest .. t00 oldest
@@ -120,6 +121,7 @@ func (h *hookListView) Trees(ctx context.Context, o kernel.OwnerID, ts []kernel.
 // to existing and joining clients with strictly monotonic versions and no
 // duplicate delta when its queued wake arrives afterward.
 func TestFollowFeedSubscribeBeforePageOrdering(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		base := newFakeStore()
 		seedTimedTrees(t, base, 3)
@@ -171,6 +173,7 @@ func TestFollowFeedSubscribeBeforePageOrdering(t *testing.T) {
 // and calls Trees only with changed tree IDs (skipping Trees entirely when
 // only deletions happened).
 func TestFollowFeedResyncReadsOnlyChangedTrees(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		base := newFakeStore()
 		seedTimedTrees(t, base, 4)

@@ -164,6 +164,7 @@ func oracleScript(seed uint64, n int) []oracleOp {
 // time past all of them, since the SQL store stamps the end of an item with
 // its own clock.
 func TestFakeItemsAnswerAsTheSQLStoreDoes(t *testing.T) {
+	t.Parallel()
 	const n = 120
 	matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {
 		st := inboxdata.New(db)

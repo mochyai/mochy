@@ -118,6 +118,7 @@ func ref(node kernel.NodeID, idx int) resourceuri.AttachmentRef {
 // A reference counts images and files together, and resolves on the
 // branch's own path and its ancestors' up to the fork, to the stored image.
 func TestResolveAttachment(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, svc := attachmentFixture(t)
 	for _, tc := range []struct {
@@ -146,6 +147,7 @@ func TestResolveAttachment(t *testing.T) {
 // What a branch cannot reach is not found, whatever the reason; a branch
 // that is not the caller's, or is deleted, fails as such.
 func TestResolveAttachmentRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, svc := attachmentFixture(t)
 	for _, tc := range []struct {
@@ -204,6 +206,7 @@ func quotes(svc *Service, owner kernel.OwnerID, b kernel.BranchID, at kernel.Nod
 // does not exist yet sees its parent's path cut at the fork node: the node
 // itself and what is before it, never what follows.
 func TestResolveQuotes(t *testing.T) {
+	t.Parallel()
 	f, svc := attachmentFixture(t)
 	a0 := wire.Image{Key: "u/o/img-a0", Mime: "image/jpeg"}
 	for _, tc := range []struct {
@@ -250,6 +253,7 @@ func TestResolveQuotes(t *testing.T) {
 // A batch resolves what it can, in order, leaves out what it cannot, and
 // names each image's origin: a copy merges with its original.
 func TestResolveAttachments(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, svc := attachmentFixture(t)
 	refs := []resourceuri.AttachmentRef{ref("tr1", 0), ref("missing", 0), ref("u1", 2), ref("u1", 1),
@@ -297,6 +301,7 @@ func assistantText(id kernel.NodeID, text string) wire.Node {
 // copy's origin is looked up on the same path; a file and an inline-only
 // image resolve to nothing. The order the rows come in does not matter.
 func TestRowAttachments(t *testing.T) {
+	t.Parallel()
 	img := func(key string) wire.Image { return wire.Image{Key: key, Mime: "image/png"} }
 	u1 := wire.Node{ID: "u1", Role: wire.RoleUser, Parts: wire.Parts{wire.Text{Text: "attachment:/u1/0"},
 		img("k-u1"), wire.File{Key: "k-doc", Name: "a.pdf", Mime: "application/pdf"}, wire.Image{Mime: "image/png", Data: "aGk="}}}
@@ -329,6 +334,7 @@ func TestRowAttachments(t *testing.T) {
 // A long conversation whose every reply names its first image resolves
 // each reply to it, from rows of a branch's path or of a tree alike.
 func TestRowAttachmentsLongPath(t *testing.T) {
+	t.Parallel()
 	const n = 20000
 	first := wire.Image{Key: "k-first", Mime: "image/png"}
 	rows := []domain.Row{row(1, 0, wire.Node{ID: "u0", Role: wire.RoleUser, Parts: wire.Parts{first}})}
@@ -344,6 +350,7 @@ func TestRowAttachmentsLongPath(t *testing.T) {
 }
 
 func TestResolveStoredAttachment(t *testing.T) {
+	t.Parallel()
 	_, svc := attachmentFixture(t)
 	ctx := context.Background()
 

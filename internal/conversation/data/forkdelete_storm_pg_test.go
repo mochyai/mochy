@@ -84,6 +84,7 @@ func (m *stormModel) snapshot() (order []kernel.BranchID, dead map[kernel.Branch
 // tombstones, so the fence that turns that into ErrForkRace is
 // TestForkDeleteInterleavePG's, which orders the two. PG only.
 func TestForkDeleteAppendStormPG(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		if db.Engine() != store.EnginePG {

@@ -48,6 +48,7 @@ func (*fakeSnapshot) CallQuestions(context.Context, kernel.RunID, []string) ([]d
 // TestServiceClaimReads: Claimable and ClaimableAt take what a claim at the
 // boundary would, in Seq order; Pending returns all pending items in Seq order.
 func TestServiceClaimReads(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	snap := &fakeSnapshot{db: db}
 	s := NewService(nil, snap)

@@ -37,6 +37,7 @@ func serve(f *fake, as kernel.OwnerID, method, target, body string) *httptest.Re
 }
 
 func TestStatus(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name         string
 		as           kernel.OwnerID
@@ -77,6 +78,7 @@ func TestStatus(t *testing.T) {
 }
 
 func TestTreeMapBody(t *testing.T) {
+	t.Parallel()
 	rec := serve(newFake(), "o", "GET", "/trees/t/map", "")
 	var got treeMapJSON
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -97,6 +99,7 @@ func TestTreeMapBody(t *testing.T) {
 }
 
 func TestHistoryBodyAtGenesis(t *testing.T) {
+	t.Parallel()
 	rec := serve(newFake(), "o", "GET", "/branches/c/history", "")
 	if body := strings.TrimSpace(rec.Body.String()); body != `{"entries":[]}` {
 		t.Fatalf("body = %s", body)
@@ -104,6 +107,7 @@ func TestHistoryBodyAtGenesis(t *testing.T) {
 }
 
 func TestHistoryIncludesInstructionsHash(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	encode := func(e wire.Entry) wire.RawEntry {
 		t.Helper()
@@ -208,6 +212,7 @@ func TestHistoryIncludesInstructionsHash(t *testing.T) {
 // long the path. The hash is the one the Epoch and the Deltas after it give;
 // a path with no Epoch has none.
 func TestHistoryInstructionsHashReadsBackToTheEpoch(t *testing.T) {
+	t.Parallel()
 	encode := func(es ...wire.Entry) []wire.RawEntry {
 		t.Helper()
 		out := make([]wire.RawEntry, len(es))
@@ -287,6 +292,7 @@ func TestHistoryInstructionsHashReadsBackToTheEpoch(t *testing.T) {
 // mixed paths (ignoring superseded legacy deltas and hashing empty
 // instructions as sha256("")).
 func TestHistoryNativeContextEntriesJSON(t *testing.T) {
+	t.Parallel()
 	encode := func(e wire.Entry) wire.RawEntry {
 		t.Helper()
 		raw, err := wire.Encode(e)
@@ -418,6 +424,7 @@ func (fakeReadDB) Read(ctx context.Context, fn func(context.Context, store.Snaps
 // read endpoints refuse hidden branches/trees (absent from activity_entries)
 // with 404 while keeping visible branches readable.
 func TestHiddenBranchReadEndpointsReturn404(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	genR, _ := domain.NewRootLog("o", "t", "r")
 	genC, _ := domain.NewRootLog("o", "t", "c")

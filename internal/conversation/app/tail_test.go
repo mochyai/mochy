@@ -29,6 +29,7 @@ func hidden(id string) wire.Node {
 // The tails behind CanContinue (chat rows 32, 37): injections and failures
 // are skipped; an empty branch has none.
 func TestTailOf(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		entries []wire.Entry
@@ -64,6 +65,7 @@ func TestTailOf(t *testing.T) {
 
 // A tail behind more than one page and behind a fork point is found.
 func TestTailOfReadsBackAcrossPagesAndForks(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t1", "a")
 	l := acquire(t, f, "a")
@@ -86,6 +88,7 @@ func TestTailOfReadsBackAcrossPagesAndForks(t *testing.T) {
 }
 
 func TestRecentSegmentNodes(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t1", "a")
 	l := acquire(t, f, "a")
@@ -160,6 +163,7 @@ func (c *countingBranchRepo) ReadRange(ctx context.Context, b kernel.BranchID, f
 }
 
 func TestRecentSegmentNodesSingleQueryAndMultiStepFallback(t *testing.T) {
+	t.Parallel()
 	t.Run("single query for 48 nodes over more than 50 entries", func(t *testing.T) {
 		f := newFake()
 		openRoot(t, f, "t1", "a")

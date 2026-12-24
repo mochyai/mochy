@@ -44,6 +44,7 @@ func makePNGBytes(t *testing.T) []byte {
 //     (no URL/data) while B stays live; GET /branches/{id}/attachments/content
 //     returns 410 Gone {"error":"attachment_deleted"} for A and 200 OK for B.
 func TestBranchFilesReferencesSaveAttachmentAndRevocation(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		lfs, err := localfs.New(localfs.Config{Root: t.TempDir(), BaseURL: "/api/blob"})

@@ -15,6 +15,7 @@ import (
 // (TaskChanged) moves the version without changing a row, and then by one
 // with a tree Hint, so a client rereads the task list.
 func TestChangesThatChangeNothingMoveNothing(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		h.branchTree()
 		h.project(domain.RunStarted{Branch: "main", Run: "r1", At: t0})

@@ -13,6 +13,7 @@ import (
 // the order they added it, at Flush (D-r3-14); a Tx that added nothing
 // binds no activity repository, and a second Flush folds nothing again.
 func TestListingFlushesOnce(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	binds := 0
 	bind := Binder(func(tx store.Tx) Repos { binds++; return s.Bind(tx) })

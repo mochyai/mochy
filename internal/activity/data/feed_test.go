@@ -59,6 +59,7 @@ func feedHints(t *testing.T, db store.DB, ch <-chan store.Hint) []map[string]any
 // naming its tree; a rolled-back one, which touches a tree of its own, is
 // not heard and leaves no trace.
 func TestActivityPublishesOnlyCommittedMutations(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		hints := storetest.Subscribe(t, t.Context(), h.db, activitydata.TreeTopic, sentinelTopic)
 		h.fork("s", "", 0, 0)
@@ -103,6 +104,7 @@ func frame(t *testing.T, ch <-chan app.Frame) app.Frame {
 // touched, whole; a pref Hint of the owner passes through and
 // another owner's does not.
 func TestConversationMutationsInvalidateSharedActivityFeed(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		h.fork("s", "", 0, 0)
 		h.say("s", "user", "hi", nil)

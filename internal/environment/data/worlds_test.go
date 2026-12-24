@@ -14,6 +14,7 @@ import (
 )
 
 func TestWorldsAndPreviewsRepos(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		for _, c := range []struct {
 			name string
@@ -559,6 +560,7 @@ func testPreviewsAndTickets(t *testing.T, db store.DB) {
 // Simultaneous requests must return the same active grant, even when the
 // first lookup has no row to lock.
 func TestConcurrentPreviewOpen(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		repo := environmentdata.NewPreviewsRepo(db)
 		ctx := t.Context()

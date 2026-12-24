@@ -14,6 +14,7 @@ import (
 )
 
 func TestExecutionContextReusesExistingPrimaryWithoutFocus(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, true)
 	e := domain.NewBranchEnv("branch", "alice", "tree")
@@ -65,6 +66,7 @@ func TestExecutionContextReusesExistingPrimaryWithoutFocus(t *testing.T) {
 }
 
 func TestExecutionContextSeparatesSelectedComputerFromApprovedWorlds(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, true)
 	rig.machines.items["m-paired"] = machinedomain.RestoreMachine(machinedomain.MachineSnapshot{
@@ -95,6 +97,7 @@ func TestExecutionContextSeparatesSelectedComputerFromApprovedWorlds(t *testing.
 }
 
 func TestExecutionContextPredictsAndReusesIsolatedWorld(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, true)
 	e, err := domain.NewBranchEnvWithBoundary("branch", "alice", "tree", domain.IsolatedBoundary("isolated"))
@@ -124,6 +127,7 @@ func TestExecutionContextPredictsAndReusesIsolatedWorld(t *testing.T) {
 }
 
 func TestExecutionContextDoesNotPredictCreationForLegacyKey(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rig := newLifecycleRig(t, true, true)
 	e := domain.NewBranchEnv("branch", "alice", "tree")
@@ -135,6 +139,7 @@ func TestExecutionContextDoesNotPredictCreationForLegacyKey(t *testing.T) {
 }
 
 func TestExecutionContextDoesNotPromiseFallbackForMissingFocus(t *testing.T) {
+	t.Parallel()
 	rig := newLifecycleRig(t, true, true)
 	e := domain.NewBranchEnv("branch", "alice", "tree")
 	e.FocusWorld("missing", domain.SandboxFocus{})
@@ -145,6 +150,7 @@ func TestExecutionContextDoesNotPromiseFallbackForMissingFocus(t *testing.T) {
 }
 
 func TestExecutionContextReportsNoSandboxWhenUnconfigured(t *testing.T) {
+	t.Parallel()
 	rig := newLifecycleRig(t, true, true)
 	noSB, err := app.NewResolveWorld(rig.repos, app.Worlds{app.MachineProvider: nil}, app.SandboxPlan{}, rig.machines, rig.machines, nil)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 // missing tree is ErrTreeNotFound and another owner's ErrForbidden (old
 // ResolveThread).
 func TestLastActiveBranchIn(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	la := acquire(t, f, "a")

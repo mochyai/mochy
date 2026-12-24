@@ -70,6 +70,7 @@ func (f *fixture) chain(t *testing.T, tree kernel.TreeID, name string, depth, pe
 // path of 5000 nodes over 20 forks takes as many statements as one of 20
 // nodes over 20 forks, 23, and each fork level adds exactly one.
 func TestBranchRowsStatementsFollowDepthNotNodes(t *testing.T) {
+	t.Parallel()
 	const depth, perLevel = 20, 250
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		f := newFixture(db, "deep")

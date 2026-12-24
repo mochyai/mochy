@@ -48,6 +48,7 @@ func mustProject(t *testing.T, s *fakeStore, facts ...domain.Fact) {
 // One writer Tx bumps each tree it changed once, however many changes it
 // made, and registers one Hint per tree.
 func TestApplyBumpsEachTreeOnce(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s,
 		fork("o", "t", "b", domain.OriginUser),
@@ -72,6 +73,7 @@ func TestApplyBumpsEachTreeOnce(t *testing.T) {
 // Changes on a branch with no row write nothing (D-act-12). A delegated
 // branch is projected like any other, so the list can mark it.
 func TestApplyLateChangesAndDelegation(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s, domain.RunEnded{Branch: "gone", Run: "r9"}, say("gone", 1, "user", "x", t0))
 	if len(s.entries) != 0 || len(s.trees) != 0 || len(s.hints) != 0 {
@@ -87,6 +89,7 @@ func TestApplyLateChangesAndDelegation(t *testing.T) {
 
 // One change can relist other rows of its tree; the tree takes one Bump.
 func TestApplyRelistsTheTree(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s, listed("o", "t", "main")...)
 	mustProject(t, s, forkAt("o", "t", "grown", "main", 1), say("grown", 1, "user", "u2", t0))
@@ -103,6 +106,7 @@ func TestApplyRelistsTheTree(t *testing.T) {
 // trees are untouched, and a change after it in the same Tx folds into
 // nothing.
 func TestApplyTreeDeleted(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s, facts(listed("o", "t", "a"), listed("o", "t", "b"), listed("o", "t2", "c"))...)
 	if err := NewMarkUnread(s, s.Bind).Do(t.Context(), kernel.Principal{Owner: "o"}, "a"); err != nil {
@@ -122,6 +126,7 @@ func TestApplyTreeDeleted(t *testing.T) {
 }
 
 func TestApplyPerTree(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s, fork("o1", "t1", "a", domain.OriginUser), fork("o2", "t2", "b", domain.OriginUser),
 		domain.TitleSet{Branch: "a", Title: "A"})
@@ -134,6 +139,7 @@ func TestApplyPerTree(t *testing.T) {
 }
 
 func TestApplyQuestionRoutesToRootBranch(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s, fork("o", "t", "root", domain.OriginUser), fork("o", "t", "sub", domain.OriginDelegation),
 		domain.RunStarted{Branch: "root", Run: "r1"},
@@ -145,6 +151,7 @@ func TestApplyQuestionRoutesToRootBranch(t *testing.T) {
 
 // An error from the list fails the whole write: nothing of it stays.
 func TestApplyErrorRollsBack(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	s.failBump = errors.New("boom")
 	if err := s.apply(fork("o", "t", "b", domain.OriginUser)); err == nil {
@@ -163,6 +170,7 @@ func TestApplyErrorRollsBack(t *testing.T) {
 // A memory maintenance branch is never projected into activity_entries or
 // activity_trees and publishes no tree hints across its entire lifecycle.
 func TestApplySkipsMemoryMaintenanceBranch(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s,
 		fork("o", "tm", "m1", domain.OriginHidden),
@@ -198,6 +206,7 @@ func TestApplySkipsMemoryMaintenanceBranch(t *testing.T) {
 // RunStarted / RunEnded facts targeting an unregistered (hidden) branch are
 // always no-ops and never materialize rows or tree versions.
 func TestUnregisteredBranchRunFactsAreNoop(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s,
 		domain.RunStarted{Branch: "unregistered-hidden", Run: "r1", At: t0},

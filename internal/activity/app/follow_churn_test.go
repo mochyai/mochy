@@ -81,6 +81,7 @@ func (c *churnClient) drain(t *testing.T) {
 // a client that joins after that gets a fresh feed, and the clients
 // still there end at the version of every tree the store holds.
 func TestFollowFeedSurvivesClientChurn(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= 3; seed++ {
 		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) { churn(t, seed) })
 	}

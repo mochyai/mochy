@@ -73,6 +73,7 @@ func deleteIn(ctx context.Context, r app.Repos, b kernel.BranchID, onRead func()
 // delete that commits first, makes the fork fail with ErrBranchDeleted and
 // leaves no trace of the child. Both need two connections, so PG only.
 func TestForkDeleteInterleavePG(t *testing.T) {
+	t.Parallel()
 	var lw storetest.LockWaits
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		if db.Engine() != store.EnginePG {

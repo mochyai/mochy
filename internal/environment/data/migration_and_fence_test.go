@@ -48,6 +48,7 @@ func migrationsUpTo0004(t *testing.T, full store.Migrations) store.Migrations {
 }
 
 func TestMigration0005PopulatedSQLite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dsn := "sqlite:" + t.TempDir()
 	pre := migrationsUpTo0004(t, environmentdata.Migrations())
@@ -135,6 +136,7 @@ func TestMigration0005PopulatedSQLite(t *testing.T) {
 }
 
 func TestWave1ColumnsAndLockShared(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := context.Background()
 		repos := environmentdata.New(db)
@@ -201,6 +203,7 @@ func TestWave1ColumnsAndLockShared(t *testing.T) {
 }
 
 func TestLiveLockFenceVsSpaceWriteRacePG(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := context.Background()
 		repos := environmentdata.New(db)
@@ -299,6 +302,7 @@ func TestLiveLockFenceVsSpaceWriteRacePG(t *testing.T) {
 }
 
 func TestLiveLockFenceVsSessionSendRacePG(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := context.Background()
 		repos := environmentdata.New(db)

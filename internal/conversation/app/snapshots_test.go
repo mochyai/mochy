@@ -24,6 +24,7 @@ func (v fakeViewer) View(ctx context.Context, fn func(context.Context, Reads) er
 func (v fakeViewer) ReadBind(store.Snapshot) Reads { return v.f.read() }
 
 func TestPutSnapshotsValidation(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	ctx := t.Context()
 	if err := f.Do(ctx, func(r Repos) error {
@@ -44,6 +45,7 @@ func TestPutSnapshotsValidation(t *testing.T) {
 }
 
 func TestReadMessagesCollectsAllEpochAndDeltaSnapshots(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	ctx := t.Context()
 	svc := NewService(f.deps(logicalclock.New(t0)).Bind, fakeViewer{f})
@@ -130,6 +132,7 @@ func TestReadMessagesCollectsAllEpochAndDeltaSnapshots(t *testing.T) {
 }
 
 func TestImportWritesToolSnapshotsAtomically(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	ctx := t.Context()
 	clk := logicalclock.New(time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC))

@@ -12,6 +12,7 @@ import (
 )
 
 func TestDecodeFactRoundTrip(t *testing.T) {
+	t.Parallel()
 	facts := []Fact{
 		ItemQueuedV1{Item: "it1", Owner: "o", Branch: "b", Kind: domain.Turn, Mode: domain.SendNow, Seq: 3},
 		ItemWithdrawnV1{Item: "it1", Owner: "o", Branch: "b"},
@@ -32,6 +33,7 @@ func TestDecodeFactRoundTrip(t *testing.T) {
 }
 
 func TestDecodeFactUpcastsMissingKind(t *testing.T) {
+	t.Parallel()
 	asked, err := DecodeFact(TypeQuestionAsked, 1, []byte(`{"question":"q","deadline":"2026-10-30T12:00:00Z"}`))
 	if a, ok := asked.(QuestionAskedV1); err != nil || !ok || a.Kind != domain.KindQuestion {
 		t.Fatalf("asked %+v, %v", asked, err)
@@ -51,6 +53,7 @@ func TestDecodeFactUpcastsMissingKind(t *testing.T) {
 }
 
 func TestPurgeAndForget(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	claimed, _ := enqueue(t, db, "b1", domain.Turn, domain.Queued, "k1")
 	db.Do(ctx, func(r Repos) error { _, err := ClaimIn(ctx, r, "b1", "r1", domain.Admission); return err })

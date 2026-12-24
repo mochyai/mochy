@@ -51,6 +51,7 @@ func deleteIn(f *fake, run running, owner kernel.OwnerID, b kernel.BranchID) (De
 // delegate d and keeps every row, log and meta (commits-2#50); the holder's
 // next append is ErrBranchDeleted. Errors are the old ones.
 func TestDeleteBranchIn(t *testing.T) {
+	t.Parallel()
 	f, lb := deleteFixture(t)
 	before := len(f.st.branches["b"].log)
 	if _, err := deleteIn(f, nil, "x", "b"); !errors.Is(err, domain.ErrForbidden) {
@@ -99,6 +100,7 @@ func TestDeleteBranchIn(t *testing.T) {
 
 // A deleted branch rejects appends, forks and meta changes.
 func TestDeletedRejectsWrites(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	la := acquire(t, f, "a")
@@ -140,6 +142,7 @@ func TestDeletedRejectsWrites(t *testing.T) {
 // Deleting the last user branch while a delegate child still runs lists the
 // delegate in TreeDeleted.
 func TestDeleteTreeListsDelegates(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	la := acquire(t, f, "a")

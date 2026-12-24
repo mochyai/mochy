@@ -114,6 +114,7 @@ type testTreeMessages struct {
 }
 
 func TestMessagesStatusDistinction(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t1", "b1")
@@ -169,6 +170,7 @@ func TestMessagesStatusDistinction(t *testing.T) {
 }
 
 func TestBranchMessagesShapeSiblingsAndContextStart(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t1", "b1")
@@ -272,6 +274,7 @@ func TestBranchMessagesShapeSiblingsAndContextStart(t *testing.T) {
 }
 
 func TestMessagesImageSigningAndInlineFallback(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		t.Run("public signs blob URLs", func(t *testing.T) {
 			f := newConvFixture(t, db, true, 100)
@@ -469,6 +472,7 @@ func TestMessagesImageSigningAndInlineFallback(t *testing.T) {
 }
 
 func TestTreeMessagesByTreeOrBranchID(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t-empty", "b-empty")
@@ -515,6 +519,7 @@ func TestTreeMessagesByTreeOrBranchID(t *testing.T) {
 // Every row's node carries the view on both message reads, empty when it
 // says nothing: uid, notice and inbox_seq are written only when set.
 func TestMessageRowsCarryTheView(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t1", "b1")
@@ -564,6 +569,7 @@ func TestMessageRowsCarryTheView(t *testing.T) {
 }
 
 func TestBranchMessagesSkillNoticesAndSummaryOmitEmpty(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t1", "b1")

@@ -13,6 +13,7 @@ import (
 // seen, sends the moved and the new trees whole, the gone ones deleted,
 // and leaves the rest alone.
 func TestFollowFeedResyncCatchesALostWake(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		mustProject(t, s, facts(listed("o", "a", "x"), listed("o", "b", "y"), listed("o", "c", "z"))...)
@@ -48,6 +49,7 @@ func TestFollowFeedResyncCatchesALostWake(t *testing.T) {
 // last listed entry left goes empty, and comes back whole when an entry
 // lists again.
 func TestFollowFeedDeletedAndEmptiedTrees(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		mustProject(t, s, facts(listed("o", "gone", "g"), listed("o", "t", "x"))...)
@@ -80,6 +82,7 @@ func TestFollowFeedDeletedAndEmptiedTrees(t *testing.T) {
 // so a version taken before an earlier one committed is never skipped:
 // the reread after each wake sees the tree as committed.
 func TestFollowFeedWakeAtSeenVersionSendsNothing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newFakeStore()
 		mustProject(t, s, listed("o", "t", "x")...)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestStreamEntryCarriesFiles(t *testing.T) {
+	t.Parallel()
 	it, err := domain.RestoreItem(domain.ItemSnapshot{
 		ID:       "it_7",
 		Owner:    "o1",
@@ -43,6 +44,7 @@ func TestStreamEntryCarriesFiles(t *testing.T) {
 // turn's view names each quoted image by its attachment:/ reference and an
 // upload by none.
 func TestQueuedTurnShowsItsQuotes(t *testing.T) {
+	t.Parallel()
 	q := resourceuri.AttachmentRef{Node: "n1", Index: 1}
 	it, err := domain.RestoreItem(domain.ItemSnapshot{
 		ID: "it_8", Owner: "o1", Branch: "b1", Kind: domain.Turn, Mode: domain.NextCall,
@@ -69,6 +71,7 @@ func TestQueuedTurnShowsItsQuotes(t *testing.T) {
 }
 
 func TestTaskNoticeDisplayResolvesPendingAttachment(t *testing.T) {
+	t.Parallel()
 	pending := wire.PendingAttachmentRef(0)
 	it, err := domain.RestoreItem(domain.ItemSnapshot{
 		ID: "it_9", Owner: "o1", Branch: "b1", Kind: domain.TaskNotice, Mode: domain.Queued,

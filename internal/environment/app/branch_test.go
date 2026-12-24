@@ -15,6 +15,7 @@ import (
 )
 
 func TestInheritFocus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	if err := h.apply.Do(ctx, h.settle(root, laptop)); err != nil {
@@ -54,6 +55,7 @@ func TestInheritFocus(t *testing.T) {
 }
 
 func TestMountMachineByOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	mount := NewMountMachine(h.repos(), allowAllAccess(), h.machines, h.clock)
@@ -76,6 +78,7 @@ func TestMountMachineByOwner(t *testing.T) {
 }
 
 func TestBranchCommandsRejectOthers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stranger := kernel.Principal{Owner: "o2"}
 	h := newHarness(t)
@@ -113,6 +116,7 @@ func TestBranchCommandsRejectOthers(t *testing.T) {
 // Unmounting keeps the focus, so the next call reports the machine
 // unmounted rather than running anywhere else.
 func TestDetachFocusedMount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	if err := h.apply.Do(ctx, h.settle(root, laptop)); err != nil {
@@ -132,6 +136,7 @@ func TestDetachFocusedMount(t *testing.T) {
 }
 
 func TestSetFocusUnchangedDoesNotWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	saves := h.branches.saves
@@ -151,6 +156,7 @@ func TestSetFocusUnchangedDoesNotWrite(t *testing.T) {
 // focus; "" unmounts and keeps it; a machine the caller cannot use is
 // ErrForeignOwner and changes nothing; a revoked mount reads as none.
 func TestSessionMachine(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	h.machines["m2"] = domain.MachineInfo{Machine: "m2", Owner: owner}
@@ -203,6 +209,7 @@ func TestSessionMachine(t *testing.T) {
 }
 
 func TestGetBranchEnvFiltersRevokedReassignedAndMissingMounts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	if err := h.apply.Do(ctx, h.settle(root, laptop)); err != nil {
@@ -237,6 +244,7 @@ func TestGetBranchEnvFiltersRevokedReassignedAndMissingMounts(t *testing.T) {
 }
 
 func TestDetachMountClearIsIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	if err := h.apply.Do(ctx, h.settle(root, laptop)); err != nil {
@@ -279,6 +287,7 @@ func (fakeEnvReadDB) Read(ctx context.Context, fn func(context.Context, store.Sn
 // environment_branches row exists for it, while visible branches remain
 // accessible.
 func TestBranchEnvHidesNonVisibleBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	hidden := kernel.BranchID("b-legacy-hidden")

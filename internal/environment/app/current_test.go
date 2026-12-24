@@ -24,6 +24,7 @@ func current(t *testing.T, h *harness, p kernel.Principal) Current {
 // reading that changes nothing: the owner's default machine, or nowhere
 // when there are several machines and none is chosen.
 func TestCurrentWithoutFocus(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if c := current(t, h, me); c.Kind != CurrentMachine || c.ID != string(laptop) {
 		t.Fatalf("Current = %+v; want the only machine", c)
@@ -45,6 +46,7 @@ func TestCurrentWithoutFocus(t *testing.T) {
 // unmounted; a sandbox focus counts only where a sandbox runs, else the
 // default takes its place, as Do does.
 func TestCurrentFollowsTheFocus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	if err := h.apply.Do(ctx, h.settle(root, laptop)); err != nil {
@@ -72,6 +74,7 @@ func TestCurrentFollowsTheFocus(t *testing.T) {
 // On a sandbox deployment the next operation runs in the sandbox: the
 // branch's default world, made on first use, then the world it made.
 func TestCurrentInTheSandbox(t *testing.T) {
+	t.Parallel()
 	h := newSandboxHarness(t, false)
 	if c := current(t, h.harness, me); c.Kind != CurrentSandbox || c.ID != "" {
 		t.Fatalf("Current = %+v; want a sandbox world not made yet", c)
@@ -87,6 +90,7 @@ func TestCurrentInTheSandbox(t *testing.T) {
 
 // Another owner's branch is not theirs to read.
 func TestCurrentIsTheOwners(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if _, err := h.resolve.Current(context.Background(), kernel.Principal{Owner: "o2"}, root); !errors.Is(err, domain.ErrForeignOwner) {
 		t.Fatalf("Current for another owner = %v; want ErrForeignOwner", err)

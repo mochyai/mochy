@@ -47,6 +47,7 @@ var commitFaults = []commitFault{
 // standalone command tells its caller the outcome is unknown, and the retry
 // finds what landed.
 func TestWritesSurviveCommitUnknown(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	matrix.Run(t, withActivity(), func(t *testing.T, db store.DB) {
 		for i, cf := range commitFaults {

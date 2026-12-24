@@ -12,6 +12,7 @@ import (
 // last message recorded for it; the branch is read through its runs up to
 // the first unread one, and stays unread as marked.
 func TestRestoreRuns(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	mustProject(t, s, fork("o", "t", "a", domain.OriginUser), fork("o", "t", "b", domain.OriginUser))
 	runs := []RestoredRun{

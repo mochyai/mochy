@@ -37,6 +37,7 @@ func reached(t *testing.T, what string, ch <-chan struct{}) {
 // changes survive, on the same branch and on its sibling, and the tree
 // version counts both.
 func TestConcurrentWritersOfOneTree(t *testing.T) {
+	t.Parallel()
 	var lw storetest.LockWaits
 	engines(t, func(t *testing.T, h *harness) {
 		h.branchTree()
@@ -138,6 +139,7 @@ func assertNoReceipt(t *testing.T, h *harness, o kernel.OwnerID, b kernel.Branch
 // or branch deletion neither recreates a dropped tree version row nor leaves
 // an orphan receipt row behind.
 func TestConcurrentReceiptMarksAndDeletion(t *testing.T) {
+	t.Parallel()
 	var lw storetest.LockWaits
 	engines(t, func(t *testing.T, h *harness) {
 		if h.db.Engine() != store.EnginePG {

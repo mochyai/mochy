@@ -48,6 +48,7 @@ func (r measuredSessionRows) Scan(dest ...any) error {
 }
 
 func TestSessionSummaryBytesIndependentOfHistory(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		entry := domain.Entry{
 			Owner: "alice", Branch: "branch", Tree: "tree", Title: "tree title", LineTitle: "line title", Listed: true, Pinned: true,

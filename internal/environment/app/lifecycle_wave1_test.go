@@ -13,6 +13,7 @@ import (
 )
 
 func TestNeutralNamingRenameCountdownsAndUniqueDelegateWorldKeys(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rig := newLifecycleRig(t, true, false)
 	alice := kernel.Principal{Owner: "alice"}

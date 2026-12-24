@@ -24,6 +24,7 @@ func endedBranch(t *testing.T) *fakeStore {
 }
 
 func TestMarkReadIdempotent(t *testing.T) {
+	t.Parallel()
 	s := endedBranch(t)
 	ctx := context.Background()
 	mr := NewMarkRead(s, s.Bind)
@@ -47,6 +48,7 @@ func TestMarkReadIdempotent(t *testing.T) {
 }
 
 func TestMarkNotFound(t *testing.T) {
+	t.Parallel()
 	s := endedBranch(t)
 	mustProject(t, s, fork("o", "t", "gone", domain.OriginUser), domain.BranchDeleted{Branch: "gone"})
 	before := s.version("o", "t")
@@ -75,6 +77,7 @@ func TestMarkNotFound(t *testing.T) {
 }
 
 func TestMarkRetriesConflict(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		conflicts int
@@ -117,6 +120,7 @@ func (h *hookEntries) Get(ctx context.Context, b kernel.BranchID) (domain.Entry,
 // A deletion committing between the initial entry lookup and the tree lock
 // aborts with ErrEntryNotFound before touching receipts or bumping the tree.
 func TestMarkAbortsWhenDeletedBeforeTreeLock(t *testing.T) {
+	t.Parallel()
 	t.Run("tree deleted during mark", func(t *testing.T) {
 		s := endedBranch(t)
 		s.failBump = errors.New("unexpected bump")

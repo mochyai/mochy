@@ -24,6 +24,7 @@ import (
 // hallucinated future updated_at never gains decay immunity or outranks a
 // genuinely fresh card.
 func TestSelectActiveCardsClampsFutureTimestamps(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-30 * 24 * time.Hour)
 	recent := now.Add(-1 * time.Hour)

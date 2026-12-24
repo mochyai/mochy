@@ -43,6 +43,7 @@ var commitFaults = []commitFault{
 // shows once, however many times its Tx ran. After an unknown outcome the
 // caller asks again, and the second ask finds what landed or writes it.
 func TestWritesSurviveCommitUnknown(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	engines(t, func(t *testing.T, h *harness) {
 		for i, cf := range commitFaults {

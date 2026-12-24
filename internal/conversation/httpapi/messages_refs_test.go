@@ -16,6 +16,7 @@ import (
 // merges a copy with its original. The stored source and quoted objects
 // never show, and an image kept only inline has no ref at all.
 func TestMessagesImageRefs(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t-ref", "b-ref")

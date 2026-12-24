@@ -22,6 +22,7 @@ import (
 // entries of their own kind on both engines; cases share one instance, so
 // each uses IDs of its own.
 func TestNativeContextEntries(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		for _, c := range []struct {
 			name string

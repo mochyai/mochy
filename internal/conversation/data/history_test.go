@@ -423,6 +423,7 @@ func testTreeReadsOnlyLiveCover(t *testing.T, f *fixture) {
 // TestNodeRoleBackfill: the migration gives every node written before it
 // the role of its log entry, a hidden injection included.
 func TestNodeRoleBackfill(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		f := newFixture(db, "bf")
 		root := f.branch("r")

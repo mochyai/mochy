@@ -9,6 +9,7 @@ import (
 )
 
 func TestSnapshotCacheBoundedEvictionAndClone(t *testing.T) {
+	t.Parallel()
 	c := newSnapshotCache(2)
 	s1 := wire.ToolSnapshot{Hash: "h1", Name: "T1", ParamsJSON: json.RawMessage(`{"a":1}`), CompatVersion: 1}
 	s2 := wire.ToolSnapshot{Hash: "h2", Name: "T2", ParamsJSON: json.RawMessage(`{"b":2}`), CompatVersion: 1}

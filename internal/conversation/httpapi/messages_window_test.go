@@ -63,6 +63,7 @@ func walkPages(t *testing.T, f *convFixture, b string, limit int) []testWindowPa
 // every notice arrives once, in the page it belongs to, and none sits above
 // rows it does not follow.
 func TestBranchMessagesWindowsContextNotices(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t-n", "b-n")
@@ -123,6 +124,7 @@ func TestBranchMessagesWindowsContextNotices(t *testing.T) {
 // A fork inherits only the path through the fork point. Gaps in row
 // numbers do not represent missing rounds.
 func TestBranchMessagesUsageBeforeTail(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "tree", "parent")

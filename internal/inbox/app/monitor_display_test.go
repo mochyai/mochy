@@ -17,6 +17,7 @@ import (
 // exited stream without one was lost. It is a notice to every
 // reader, and streams as a task notification carrying its plain text.
 func TestMonitorNoticeDisplay(t *testing.T) {
+	t.Parallel()
 	zero, one := 0, 1
 	const id = "m0123456789abcdef0123456789abcdef"
 	tests := []struct {

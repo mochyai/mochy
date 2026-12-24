@@ -13,6 +13,7 @@ import (
 // CanAutoReclaim and IdleSleepAfter depend strictly on !w.Persistent rather
 // than requiring w.Trust == TrustIsolated.
 func TestEphemeralSleepAndAutoReclaimDrivenByPersistent(t *testing.T) {
+	t.Parallel()
 	lc := app.NewLifecycle(app.LifecycleConfig{
 		IdleSleepAfter:         30 * time.Minute,
 		IsolatedIdleSleepAfter: 15 * time.Minute,

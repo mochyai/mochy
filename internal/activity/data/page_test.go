@@ -42,6 +42,7 @@ func (h *harness) seedTree(owner kernel.OwnerID, tree kernel.TreeID, branch kern
 // tree's domain.TreeKey falls strictly in list order and the next cursor is
 // the last tree's key.
 func TestPageKeysetPagination(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		ctx := t.Context()
 		// Pinned trees (sorted ahead of unpinned even when older):
@@ -153,6 +154,7 @@ func TestPageKeysetPagination(t *testing.T) {
 // byte order (the official image's en_US default); the column's collation
 // stands in for such a database here.
 func TestPageOrdersTiedTreesByIDBytes(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		ctx := t.Context()
 		if h.db.Engine() == store.EnginePG {
@@ -195,6 +197,7 @@ func TestPageOrdersTiedTreesByIDBytes(t *testing.T) {
 // before LIMIT and matches line_title stored inside body JSON alongside title
 // and preview.
 func TestSearchListOrderAndLineTitle(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		ctx := t.Context()
 		// Older branch with alphabetically smallest ID: must NOT win when limit=2.

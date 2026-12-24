@@ -27,6 +27,7 @@ func mountApproval(t *testing.T, label string) domain.Question {
 // the old system gave it (a superseded prompt settled to its default,
 // "decline"). Only a run that ended leaves the question withdrawn.
 func TestTextSupersededApprovalReadsAsDeclined(t *testing.T) {
+	t.Parallel()
 	declined := func(name string) string {
 		return `the user declined to let this conversation use their computer "` + name +
 			`"; stay on a container or ask the user why access was refused`

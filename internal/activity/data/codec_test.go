@@ -13,6 +13,7 @@ import (
 // staying compatible in both directions with rows whose inherited objects had
 // no message number field.
 func TestInheritedResponderCodecCompatibility(t *testing.T) {
+	t.Parallel()
 	e := domain.Entry{
 		Owner:  "alice",
 		Tree:   "t",

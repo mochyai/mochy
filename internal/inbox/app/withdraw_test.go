@@ -14,6 +14,7 @@ import (
 // A deleted branch's pending turns and notices are all withdrawn, one
 // ItemWithdrawnV1 each; another branch's stay (TestInboxDeleteSessionDropsPending).
 func TestWithdrawBranchIn(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	turn, _ := enqueue(t, db, "b1", domain.Turn, domain.Queued, "k1")
 	notice, _ := enqueue(t, db, "b1", domain.TaskNotice, domain.Queued, "e1")
@@ -66,6 +67,7 @@ func (conflictSaveRepo) Save(context.Context, domain.Item, int64) error {
 // ItemWithdrawnV1; missing, foreign, non-notice, already-withdrawn, claimed,
 // or CAS-conflicted items return (false, nil) with no fact published.
 func TestWithdrawNoticeIn(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	notice, _ := enqueue(t, db, "b1", domain.TaskNotice, domain.NextCall, "exec-1")
 	claimed, _ := enqueue(t, db, "b1", domain.TaskNotice, domain.NextCall, "exec-2")
@@ -174,6 +176,7 @@ func (r fakeGetReader) ItemByID(_ context.Context, o kernel.OwnerID, id domain.I
 // PendingNotice performs a single-row lookup by deterministic ItemIDFor(owner, key)
 // and matches only a Pending TaskNotice owned by the caller on the target branch.
 func TestPendingNotice(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	pending, _ := enqueue(t, db, "b1", domain.TaskNotice, domain.Queued, "exec-pending")
 	claimed, _ := enqueue(t, db, "b1", domain.TaskNotice, domain.Queued, "exec-claimed")

@@ -131,6 +131,7 @@ func (g *listedRig) state(owner kernel.OwnerID, tree kernel.TreeID, b kernel.Bra
 // caller the outcome is unknown, and the retry, which carries the same
 // idempotency key, finds what landed.
 func TestWritesSurviveCommitUnknown(t *testing.T) {
+	t.Parallel()
 	f := &storetest.CommitFault{}
 	migs := []store.Migrations{inboxdata.Migrations(), activitydata.Migrations()}
 	matrix.Run(t, migs, func(t *testing.T, db store.DB) {

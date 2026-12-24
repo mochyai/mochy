@@ -45,6 +45,7 @@ func run(t *testing.T, s *fakeStore, b kernel.BranchID, r kernel.RunID) {
 // automatic receipt keeps a manual unread mark; reading while a run is open
 // does not acknowledge its later result.
 func TestActivityManualReadState(t *testing.T) {
+	t.Parallel()
 	s := readTree(t)
 	ctx := context.Background()
 	if err := NewMarkUnread(s, s.Bind).Do(ctx, kernel.Principal{Owner: "bob"}, "main"); !errors.Is(err, domain.ErrEntryNotFound) {
@@ -107,6 +108,7 @@ func TestActivityManualReadState(t *testing.T) {
 // AckRuns acknowledges only the named ended runs, never an open one; it
 // answers ErrEntryNotFound for another owner's or an unknown tree.
 func TestAckRuns(t *testing.T) {
+	t.Parallel()
 	s := readTree(t)
 	ctx := context.Background()
 	run(t, s, "edit", "e1")
@@ -137,6 +139,7 @@ func TestAckRuns(t *testing.T) {
 // mark; whether an earlier run the client never showed should count as read
 // is undecided, so only today's behavior is pinned.
 func TestAckRunsAcknowledgesEarlierRunsToo(t *testing.T) {
+	t.Parallel()
 	s := readTree(t)
 	run(t, s, "edit", "first")
 	run(t, s, "edit", "second")

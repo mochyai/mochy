@@ -59,6 +59,7 @@ func fork(f *fake, in ForkInput) (wire.BranchForked, bool, error) {
 }
 
 func TestAppendEntries(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	l := acquire(t, f, "a")
@@ -98,6 +99,7 @@ func TestAppendEntries(t *testing.T) {
 
 // S6: two branches of one tree append concurrently without contention.
 func TestTwoBranchesAppendIndependently(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	la := acquire(t, f, "a")
@@ -130,6 +132,7 @@ func TestTwoBranchesAppendIndependently(t *testing.T) {
 }
 
 func TestForkBranch(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	l := acquire(t, f, "a")

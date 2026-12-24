@@ -16,6 +16,7 @@ import (
 )
 
 func TestEmptySectionSummaryReclaimedOnRefresh(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, libAllMigs, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		f.enable(true)
@@ -67,6 +68,7 @@ func TestEmptySectionSummaryReclaimedOnRefresh(t *testing.T) {
 }
 
 func TestContributeEpochAppendsRecentUncoveredSessions(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, libAllMigs, func(t *testing.T, db store.DB) {
 		lf := newLibFx(t, db)
 		lf.enable(true)

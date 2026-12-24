@@ -25,6 +25,7 @@ func (h *harness) treeVersion(tree kernel.TreeID) kernel.Seq {
 // TestActivityLifecycleCrossClientAndReceipts and
 // TestActivityManualReadState (rows 9, 10, 39) on both engines.
 func TestActivityReadState(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		ctx := t.Context()
 		h.fork("s", "", 0, 0)

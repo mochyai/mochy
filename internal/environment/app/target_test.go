@@ -137,6 +137,7 @@ func runs(t *testing.T, w execenv.World, key execenv.StartKey) {
 // default machine as that operation would, and the call's later operations
 // stay in the world it resolved without ensuring it again.
 func TestResolveCallTargetMachine(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	cw, tg := resolveCall(t, h, root)
@@ -162,6 +163,7 @@ func TestResolveCallTargetMachine(t *testing.T) {
 // On a deployment with a sandbox, resolving makes the branch's default
 // world, notes it, and keeps its key; a world the agent made keeps its own.
 func TestResolveCallTargetSandbox(t *testing.T) {
+	t.Parallel()
 	h := newSandboxHarness(t, true)
 	cw, tg := resolveCall(t, h.harness, root)
 	f := h.branches.snap(t, root).Focus.Sandbox
@@ -185,6 +187,7 @@ func TestResolveCallTargetSandbox(t *testing.T) {
 // default world; the target carries the key actually opened, not the
 // focus read before.
 func TestResolveCallTargetKeyAfterFallback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	other := h.inv.add(t, owner, tree)
@@ -202,6 +205,7 @@ func TestResolveCallTargetKeyAfterFallback(t *testing.T) {
 
 // Resolving fails as the first operation would, and writes nothing then.
 func TestResolveCallTargetErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	h.status.offline[laptop] = true
@@ -246,6 +250,7 @@ func mustEnsure(t *testing.T, p Provisioner, key execenv.WorldKey) execenv.Ref {
 // a machine target its machine after the focus moved to a sandbox while
 // the machine stayed mounted.
 func TestOpenTargetIgnoresLaterFocus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	_, tg := resolveCall(t, h.harness, root)
@@ -302,6 +307,7 @@ func TestOpenTargetIgnoresLaterFocus(t *testing.T) {
 // whether the user unmounted it or another was mounted in its place, and
 // once the machine is revoked; OpenTarget never writes the branch.
 func TestOpenTargetMachineGone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	h := newHarness(t)
@@ -355,6 +361,7 @@ func TestOpenTargetMachineGone(t *testing.T) {
 // An offline machine is offline, not gone: the error matches
 // execenv.ErrOffline, so the caller can wait for it to come back.
 func TestOpenTargetMachineOffline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	_, tg := resolveCall(t, h, root)
@@ -377,6 +384,7 @@ func TestOpenTargetMachineOffline(t *testing.T) {
 // A stopped sandbox world is started by ensuring its key, as the call's
 // own opening would, and the check runs in it.
 func TestOpenTargetStartsStoppedSandbox(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	_, tg := resolveCall(t, h.harness, root)
@@ -404,6 +412,7 @@ func TestOpenTargetStartsStoppedSandbox(t *testing.T) {
 // the next call already made a new world under the same key; a key that
 // now names another world means the stored one was replaced.
 func TestOpenTargetSandboxGone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	_, tg := resolveCall(t, h.harness, root)
@@ -443,6 +452,7 @@ func TestOpenTargetSandboxGone(t *testing.T) {
 // A sandbox world not made by key is only opened, never ensured; a removed
 // one is gone.
 func TestOpenTargetKeylessSandbox(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	other := h.inv.add(t, owner, tree)
@@ -471,6 +481,7 @@ func TestOpenTargetKeylessSandbox(t *testing.T) {
 // provider out of reach, a deployment that no longer runs sandboxes
 // (gone), and a branch that cannot be read.
 func TestOpenTargetOtherErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newSandboxHarness(t, true)
 	_, tg := resolveCall(t, h.harness, root)

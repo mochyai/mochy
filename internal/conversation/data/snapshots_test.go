@@ -209,6 +209,7 @@ func testToolSnapshotsAndReadMessages(t *testing.T, f *fixture) {
 //   - After Put commits, Get and duplicate Put on the same Store issue 0 extra SQL statements.
 //   - A fresh Store reads from DB on its first Get and issues 0 SQL statements on its second Get.
 func TestSnapshotCacheZeroSQL(t *testing.T) {
+	t.Parallel()
 	var meter storetest.Meter
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
@@ -355,6 +356,7 @@ func TestSnapshotCacheZeroSQL(t *testing.T) {
 // ON CONFLICT (hash) DO NOTHING idempotency and sorted lock ordering against
 // deadlocks on PostgreSQL, as well as SQLite serialization).
 func TestPutSnapshotsRacePG(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		const workers = 16

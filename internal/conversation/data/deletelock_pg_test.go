@@ -64,6 +64,7 @@ func (f *fixture) deletedOf(t *testing.T, bs ...kernel.BranchID) map[kernel.Bran
 // finds its tombstones, refused as a missing branch. Needs two connections,
 // so PG only.
 func TestCrossingDeletesOfOneTreeDoNotDeadlockPG(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	var lw storetest.LockWaits
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {
@@ -152,6 +153,7 @@ func (v viewOfHook) WriteView(ctx context.Context, b kernel.BranchID) (domain.Wr
 // both commit, the delete tombstones main as the rename left it, and
 // nothing is redone. PG only.
 func TestRenameDuringDeleteDoesNotDeadlockPG(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	var lw storetest.LockWaits
 	matrix.Run(t, []store.Migrations{conversationdata.Migrations()}, func(t *testing.T, db store.DB) {

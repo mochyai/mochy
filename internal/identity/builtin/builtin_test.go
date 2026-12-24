@@ -19,6 +19,7 @@ import (
 )
 
 func TestConfigValidation(t *testing.T) {
+	t.Parallel()
 	clk := logicalclock.New(start)
 	sess := &fakeSessions{clock: clk, rows: map[string]sessionRow{}}
 	for _, pw := range []string{"", "   ", "\t\n"} {
@@ -33,6 +34,7 @@ func TestConfigValidation(t *testing.T) {
 }
 
 func TestLoginPasswordCheckAndRateLimit(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	if g.p.ID() != "builtin" {
 		t.Fatalf("ID = %q, want builtin", g.p.ID())
@@ -61,6 +63,7 @@ func TestLoginPasswordCheckAndRateLimit(t *testing.T) {
 }
 
 func TestLoginRejectsCrossOriginAndBadJSON(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 
 	cross := loginReq(testPassword)
@@ -81,6 +84,7 @@ func TestLoginRejectsCrossOriginAndBadJSON(t *testing.T) {
 }
 
 func TestHTTPSReverseProxyWithoutSiteURL(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 
 	// Plain HTTP behind a TLS-terminating proxy: browser sends Origin: https://chat.example
@@ -126,6 +130,7 @@ func TestHTTPSReverseProxyWithoutSiteURL(t *testing.T) {
 }
 
 func TestLoginRedirectSanitizesReturnTo(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	cases := []struct {
 		raw  string
@@ -153,6 +158,7 @@ func TestLoginRedirectSanitizesReturnTo(t *testing.T) {
 }
 
 func TestConcurrentWrongPasswordsNeverExceedBurst(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	const workers = 40
 	var (
@@ -187,6 +193,7 @@ func TestConcurrentWrongPasswordsNeverExceedBurst(t *testing.T) {
 }
 
 func TestRejectsForeignProviderSession(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	tok, _, err := g.sessions.Start(context.Background(), identity.External{
 		Issuer:  "https://idp.example",

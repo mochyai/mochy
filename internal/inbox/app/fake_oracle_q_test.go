@@ -227,6 +227,7 @@ func questionScript(seed uint64, n int) []oracleOp {
 // and their versions, the order of every listing, and which sentinel an
 // error is — is the same.
 func TestFakeQuestionsAndPresenceAnswerAsTheSQLStoreDo(t *testing.T) {
+	t.Parallel()
 	const n = 120
 	matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {
 		st := inboxdata.New(db)

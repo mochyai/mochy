@@ -184,6 +184,7 @@ func (g *rig) signIn() string {
 }
 
 func TestContract(t *testing.T) {
+	t.Parallel()
 	identitytest.Run(t, func(t *testing.T) identitytest.Env {
 		g := newRig(t)
 		other := newRig(t)

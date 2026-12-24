@@ -27,6 +27,7 @@ func delegateOf(parent, child kernel.BranchID) ForkInput {
 // by the domain, and the fact's message lookup reads nothing for it: a
 // fresh root, and a fork from the root that has no node yet.
 func TestDelegateForkWithoutClosedPointReadsNothing(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	if _, _, err := fork(f, delegateOf("a", "d1")); !errors.Is(err, domain.ErrNoClosedForkPoint) {
@@ -58,6 +59,7 @@ func TestDelegateForkWithoutClosedPointReadsNothing(t *testing.T) {
 // A delegate fork at a closed node gives the fact it always gave: the node
 // and its number, found with one index read.
 func TestDelegateForkAtNodeFact(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	l := acquire(t, f, "a")
@@ -87,6 +89,7 @@ func TestDelegateForkAtNodeFact(t *testing.T) {
 // node of its own before it, forks the log at the entry while the fact
 // names the ancestor's node the parent grew from.
 func TestDelegateForkAtContextEntryFact(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	la := acquire(t, f, "a")
@@ -135,6 +138,7 @@ func TestDelegateForkAtContextEntryFact(t *testing.T) {
 // A context entry writes no node, so the index and the leaf stay as the
 // last message left them and no message fact is published.
 func TestContextEntryWritesNoNode(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	l := acquire(t, f, "a")

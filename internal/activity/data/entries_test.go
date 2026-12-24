@@ -85,6 +85,7 @@ func unset(v reflect.Value, path string) []string {
 // TestBranchEntriesAroundTails, TestBranchEntriesReportPathEnd,
 // TestBranchRespondersFollowThePath and TestRunFinalSkipsToolResults.
 func TestEntryRoundTripsEveryField(t *testing.T) {
+	t.Parallel()
 	want := fullEntry()
 	if missing := unset(reflect.ValueOf(want), "Entry"); len(missing) != 0 {
 		t.Fatalf("fullEntry leaves %v at their zero value; set them so the round trip covers them", missing)
@@ -131,6 +132,7 @@ func TestEntryRoundTripsEveryField(t *testing.T) {
 // TestActivitySnapshotCarriesBranchOrigin: a delegated branch lists with
 // its origin and is titled after its task; the user's branch has none.
 func TestActivitySnapshotCarriesBranchOrigin(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		h.fork("parent", "", 0, 0)
 		ask := h.say("parent", "user", "plan it", nil)
@@ -154,6 +156,7 @@ func TestActivitySnapshotCarriesBranchOrigin(t *testing.T) {
 // leave zero rows in activity_entries so both new and rolled-back session
 // listings (SessionEntries) never expose them.
 func TestMemoryMaintenanceWritesZeroActivityRows(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		ctx := t.Context()
 		h.project(

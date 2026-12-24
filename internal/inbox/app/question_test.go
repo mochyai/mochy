@@ -36,6 +36,7 @@ func ask(t *testing.T, db *fakeDB, s domain.AskSpec) domain.Question {
 }
 
 func TestAskRowIdempotent(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	var first askedRow
 	db.Do(ctx, func(r Repos) (err error) { first, err = askRow(ctx, r, t0, spec("r1", "c1")); return err })
@@ -59,6 +60,7 @@ func TestAskRowIdempotent(t *testing.T) {
 // A Deferred that is not a question's, or whose intent does not decode, is
 // refused before anything is read or written.
 func TestAskInRefusesABadIntent(t *testing.T) {
+	t.Parallel()
 	question, err := QuestionDeferred("x1", tool.Pos{}, spec("r1", "c1").Intent)
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +79,7 @@ func TestAskInRefusesABadIntent(t *testing.T) {
 // A presence report is the caller's own question's; it moves the lease,
 // marks engaged, and an older report changes nothing.
 func TestReportIn(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	q := ask(t, db, spec("r1", "c1"))
 	report := func(seq int64, watching, engaged bool, at time.Time) (domain.Presence, bool) {

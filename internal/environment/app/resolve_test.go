@@ -16,6 +16,7 @@ import (
 )
 
 func TestResolveMountsAndOpensMachineLazily(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	saves := h.branches.saves
@@ -60,6 +61,7 @@ func TestResolveMountsAndOpensMachineLazily(t *testing.T) {
 }
 
 func TestResolveProcessRunsInMachineWorld(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	w, err := h.resolve.Do(ctx, root)
@@ -83,6 +85,7 @@ func TestResolveProcessRunsInMachineWorld(t *testing.T) {
 }
 
 func TestResolveNoFocus(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		machines fakeMachines
@@ -106,6 +109,7 @@ func TestResolveNoFocus(t *testing.T) {
 }
 
 func TestResolveMissingBranch(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if _, err := h.resolve.Do(context.Background(), "nope"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("Resolve = %v, want ErrNotFound", err)
@@ -113,6 +117,7 @@ func TestResolveMissingBranch(t *testing.T) {
 }
 
 func TestResolveRevokedMachineDropsMount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	w, err := h.resolve.Do(ctx, root)
@@ -132,6 +137,7 @@ func TestResolveRevokedMachineDropsMount(t *testing.T) {
 // change mid-call cannot send its later writes to another world, and the
 // next call sees the change. The round's world itself follows the focus.
 func TestCallWorldKeepsItsEnvironment(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	h.machines["m2"] = domain.MachineInfo{Machine: "m2", Owner: owner}
@@ -180,6 +186,7 @@ func TestCallWorldKeepsItsEnvironment(t *testing.T) {
 // world, and its every operation — including subsequent ops on an already-
 // opened CallWorld — immediately fails with *ErrMachineUnmounted.
 func TestUnmountedFocusFailsEachOperation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	round, err := h.resolve.Do(ctx, root)
@@ -231,6 +238,7 @@ func (s *hookStatus) GetStatus(ctx context.Context, o kernel.OwnerID, id kernel.
 // uses the version it read while unfocused, retries on ErrVersionConflict,
 // and preserves the user's chosen machine.
 func TestResolveDefaultMountDoesNotOverwriteConcurrentFocus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	other := kernel.MachineID("m2")
@@ -280,6 +288,7 @@ func (h *testHints) Subscribe(ctx context.Context, _ ...string) <-chan store.Hin
 }
 
 func TestResolveWorldHintInvalidationRejectsDetachedMachine(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	h := newHarness(t)

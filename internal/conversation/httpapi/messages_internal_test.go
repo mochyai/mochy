@@ -10,6 +10,7 @@ import (
 
 // The view says, by the server's rules, how each kind of node is shown.
 func TestViewOfEachNodeKind(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		node wire.Node

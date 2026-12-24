@@ -15,6 +15,7 @@ import (
 // (run/app's admission test covers that); a branch delete fans out to
 // every purgeable branch.
 func TestListFacts(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name string

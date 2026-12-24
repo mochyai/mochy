@@ -58,6 +58,7 @@ func snapshotOf(t *testing.T, s *fakeStore) domain.Snapshot {
 // tree's line keeps its key; one more turn keeps the new key. The tree
 // goes whole, so its other entries carry their lines as read.
 func TestThirdTurnRegroupsTheTree(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	lineTree(t, s)
 	before := snapshotOf(t, s)
@@ -85,6 +86,7 @@ func TestThirdTurnRegroupsTheTree(t *testing.T) {
 // Row 59: an entry folded into a line stays listed while it runs and once
 // its result is unread.
 func TestFoldedEntryStaysVisible(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	lineTree(t, s)
 	mustProject(t, s, domain.RunStarted{Branch: "work", Run: "r1", At: t0})
@@ -102,6 +104,7 @@ func TestFoldedEntryStaysVisible(t *testing.T) {
 // Row 38: a delegated entry carries neither group nor primary, and
 // primary=false is left out.
 func TestItemViewOmitsGroupAndPrimary(t *testing.T) {
+	t.Parallel()
 	s := newFakeStore()
 	lineTree(t, s)
 	sub := domain.BranchForked{Branch: "sub", Owner: "o", Tree: "t", Origin: domain.OriginDelegation,

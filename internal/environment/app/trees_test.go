@@ -39,6 +39,7 @@ func (treesFS) Extract(context.Context, execenv.Target, io.Reader) error { retur
 // underlying world's execenv.Trees capability honestly: present when the
 // opened world streams trees, absent when it moves files one at a time.
 func TestCallWorldTrees(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, moves := range []bool{true, false} {
 		h := newSandboxHarness(t, true)

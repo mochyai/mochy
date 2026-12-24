@@ -11,6 +11,7 @@ import (
 // The stored entry keeps its branch's creation time and the title a user
 // fork shares with its tree (s10, s11).
 func TestEntryStoresCreationTimeAndForkTitle(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		h.fork("main", "", 0, 0)
 		h.say("main", "user", "Draft the release notes", nil)
@@ -38,6 +39,7 @@ func TestEntryStoresCreationTimeAndForkTitle(t *testing.T) {
 // admission and the claim, which commit apart: the new conversation first
 // lists with its message, auto title and run (s10).
 func TestAdmittedRunHeldUntilClaim(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		h.fork("main", "", 0, 0)
 		h.project(domain.InboxPending{Branch: "main", Item: "i1"}, domain.RunStarted{Branch: "main", Run: "r1", ClientRun: "c1", At: t0})

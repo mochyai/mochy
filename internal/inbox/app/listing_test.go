@@ -12,6 +12,7 @@ import (
 // branch listed, a claim settles them, and a settled question routes to
 // its root run's branch.
 func TestInboxListFacts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		fact Fact
@@ -35,6 +36,7 @@ func TestInboxListFacts(t *testing.T) {
 // A delivered task notice is a task notification in the stream, with the
 // client id inbox_<seq> and the notice's display; a turn has no display.
 func TestStreamEntry(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	notice, _ := enqueue(t, db, "b1", domain.TaskNotice, domain.Queued, "k1")
 	turn, _ := enqueue(t, db, "b1", domain.Turn, domain.Queued, "k2")

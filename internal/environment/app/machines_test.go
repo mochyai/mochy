@@ -43,6 +43,7 @@ func (f machinesFake) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*mac
 // TestMachines: paired leaves revoked machines out; a revoked machine's
 // info says so, and an unknown one is store.ErrNotFound.
 func TestMachines(t *testing.T) {
+	t.Parallel()
 	m := func(id kernel.MachineID, revoked bool) *machinedomain.Machine {
 		s := machinedomain.MachineSnapshot{ID: id, Owner: "o1"}
 		if revoked {

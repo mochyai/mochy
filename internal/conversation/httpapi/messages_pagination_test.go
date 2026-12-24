@@ -15,6 +15,7 @@ import (
 )
 
 func TestBranchMessagesPaginationParamsValidation(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t1", "b1")
@@ -45,6 +46,7 @@ func TestBranchMessagesPaginationParamsValidation(t *testing.T) {
 }
 
 func TestBranchMessagesPaginationBoundariesAndWalk(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t-empty", "b-empty")
@@ -163,6 +165,7 @@ func TestBranchMessagesPaginationBoundariesAndWalk(t *testing.T) {
 }
 
 func TestBranchMessagesPaginationDefaultLimitAndCap(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t-big", "b-big")
@@ -220,6 +223,7 @@ func TestBranchMessagesPaginationDefaultLimitAndCap(t *testing.T) {
 }
 
 func TestBranchMessagesPaginationResolvesAttachmentsAcrossPageBoundary(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		t.Run("resolved_attachments and origin_key resolve across window boundary", func(t *testing.T) {
 			a := newAncestry(t, db, true)
@@ -290,6 +294,7 @@ func TestBranchMessagesPaginationResolvesAttachmentsAcrossPageBoundary(t *testin
 }
 
 func TestBranchMessagesPaginationContextStartAndInstructionsHashConsistent(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		f.openTree("o1", "t-meta", "b-meta")

@@ -16,6 +16,7 @@ import (
 // Import an encoded branch with real source IDs, then read it as history.
 // The validation pass and the write pass mint different IDs.
 func TestImportImageRefs(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		orig := f.putImage("o1", "image/png", []byte("original"))
@@ -85,6 +86,7 @@ func TestImportImageRefs(t *testing.T) {
 }
 
 func TestImportUserImageRefs(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newConvFixture(t, db, true, 100)
 		orig := f.putImage("o1", "image/png", []byte("original"))

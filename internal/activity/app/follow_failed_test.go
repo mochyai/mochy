@@ -20,6 +20,7 @@ func (s *fakeStore) failReads(err error) {
 // feed's reads: the first snapshot, the trees a wake names, and the stamps a
 // Resync compares.
 func TestFollowFeedFailedReadEndsFeedAndReconnectIsGreeted(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		// fail runs with the feed up and the store failing; it must leave the

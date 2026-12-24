@@ -18,6 +18,7 @@ import (
 // Admission permits requests already in flight to finish over budget.
 // Replayed Begin/Finish and takeover's Interrupt must not multiply charges.
 func TestBalanceChargeStorm(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		const owners, requests, grant = 4, 64, 15
 		ctx := t.Context()

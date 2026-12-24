@@ -70,6 +70,7 @@ func (h *harness) item(id domain.ItemID) domain.Item {
 // MaxPending a branch holds is the branch row's lock in run's queueInput:
 // run/app TestConcurrentQueueKeepsInboxBound.) PG only.
 func TestSameKeyEnqueueRacePG(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {
 		if db.Engine() != store.EnginePG {
@@ -192,6 +193,7 @@ func (rr *raceRound) add(run kernel.RunID, items []domain.Item) {
 // and nothing is both. The three writers take their row locks in Seq order,
 // so no Tx is ever redone. PG only.
 func TestClaimWithdrawDeleteRacePG(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {
 		if db.Engine() != store.EnginePG {
@@ -346,6 +348,7 @@ func (h *harness) raceRound(t *testing.T, rr *raceRound, b kernel.BranchID, ids 
 // reporting true) or withdrawn (with 1 ItemWithdrawn fact and exactly 1
 // WithdrawNoticeIn returning true), with zero errors and zero Tx redos. PG only.
 func TestNoticeClaimWithdrawRacePG(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {
 		if db.Engine() != store.EnginePG {

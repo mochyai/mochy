@@ -11,6 +11,7 @@ import (
 )
 
 func TestSetTitleAndPin(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	ctx := context.Background()

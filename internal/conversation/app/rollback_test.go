@@ -15,6 +15,7 @@ import (
 // 钉待定行为：code:conversation#62 — one unreadable entry fails the whole read
 // today; the checklist marks that as undecided.
 func TestReadRefusesNextVersion(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "b")
 	l := acquire(t, f, "b")

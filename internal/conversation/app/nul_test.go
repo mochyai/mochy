@@ -27,6 +27,7 @@ func foldedTexts(t *testing.T, f *fake, b kernel.BranchID) []string {
 
 // An imported node holding NUL is accepted and stored with U+FFFD.
 func TestImportReplacesNUL(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	raw, err := wire.Encode(user("s0", "a\x00b"))
 	if err != nil {

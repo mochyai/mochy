@@ -18,6 +18,7 @@ import (
 // first operation with ErrMachineOffline and is not mounted; once the
 // machine is back the same branch mounts and focuses it.
 func TestResolveOfflineOnlyMachineMountsWhenOnline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newHarness(t)
 	h.status.offline[laptop] = true
@@ -57,6 +58,7 @@ func (f failingBranches) Get(context.Context, kernel.BranchID) (*domain.BranchEn
 // neither "no focus" (which would tell the model to pick a machine) nor a
 // world.
 func TestResolveStoreErrorPassesThrough(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	down := errors.New("db down")
 	h.resolve.branches = failingBranches{h.branches, down}
@@ -103,6 +105,7 @@ func (s localHarnessStatus) GetStatus(ctx context.Context, o kernel.OwnerID, id 
 // came back online concurrently or the error is only transient ErrUnavailable,
 // the original error passes through.
 func TestOpenMachineTranslatesOffline(t *testing.T) {
+	t.Parallel()
 	offlineErr := fmt.Errorf("%w: %w: machine offline", execenv.ErrOffline, execenv.ErrUnavailable)
 	for _, tc := range []struct {
 		name      string

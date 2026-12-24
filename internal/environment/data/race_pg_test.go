@@ -21,6 +21,7 @@ import (
 // calls for the same owner: exactly one inserts, all 16 converge on the same
 // world ID, and only one live primary exists in storage.
 func TestPrimaryWorldUniquenessRacePG(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		repo := environmentdata.NewWorldsRepo(db)
@@ -79,6 +80,7 @@ func TestPrimaryWorldUniquenessRacePG(t *testing.T) {
 // bindings: all workers claiming the winner's daemon ID succeed, while workers
 // with a conflicting daemon ID receive ErrProviderDaemonMismatch.
 func TestProviderDaemonColdBindRacePG(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		repo := environmentdata.NewProviderStateRepo(db)
@@ -119,6 +121,7 @@ func TestProviderDaemonColdBindRacePG(t *testing.T) {
 // ReleaseHold calls on the same primary world to prove the canonical
 // environment_worlds-first exclusive lock order produces zero deadlocks.
 func TestConcurrentAcquireHoldNoDeadlockPG(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		repo := environmentdata.NewWorldsRepo(db)
@@ -173,6 +176,7 @@ func TestConcurrentAcquireHoldNoDeadlockPG(t *testing.T) {
 // AcquireHoldIn transaction on PostgreSQL and sees the newly committed hold
 // rather than setting stopping_by on a busy world.
 func TestSweepVsRunningHoldRacePG(t *testing.T) {
+	t.Parallel()
 	var lw storetest.LockWaits
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
@@ -253,6 +257,7 @@ func TestSweepVsRunningHoldRacePG(t *testing.T) {
 // TestTicketSingleUseRacePG races 16 concurrent ConsumeTicket calls against one
 // ticket nonce: exactly one succeeds and the remaining 15 fail with ErrTicketInvalid.
 func TestTicketSingleUseRacePG(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{environmentdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		repo := environmentdata.NewPreviewsRepo(db)

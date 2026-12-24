@@ -36,6 +36,7 @@ func rowsByID(rows []domain.Row) map[kernel.NodeID]domain.Row {
 // A root edit (FromRoot) forks before the first node: both first users get
 // <1/2>, and BranchForked carries AtNo 0.
 func TestForkFromRoot(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	mustAppendAs(t, f, "a", 1, user("u1", "first"), answer("a1", "ok", false))
@@ -64,6 +65,7 @@ func TestForkFromRoot(t *testing.T) {
 
 // Forking at a node with an open call keeps the call open on the child.
 func TestForkAtOpenNode(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	mustAppendAs(t, f, "a", 1, user("u1", "q"), answer("a1", "", false, "c1"), toolResult("t1", "c1"))
@@ -96,6 +98,7 @@ func titleOf(t *testing.T, f *fake, b kernel.BranchID) *domain.Title {
 // fact; a hidden first message does not; an explicit title stays. How the
 // title is cut is domain's TestAutoTitle.
 func TestAppendNamesAnUntitledTreeOnce(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "a")
 	head := mustAppendAs(t, f, "a", 1, hidden("h1"))
@@ -136,6 +139,7 @@ func TestAppendNamesAnUntitledTreeOnce(t *testing.T) {
 // Conversation row 46: leaf(main) is the newest entry below main's tail;
 // a tree id is ErrBranchNotFound.
 func TestResolveLeafUseCase(t *testing.T) {
+	t.Parallel()
 	f := newFake()
 	openRoot(t, f, "t", "main")
 	mustAppendAs(t, f, "main", 1, user("q", "q"), answer("a", "a", false))
@@ -168,6 +172,7 @@ func TestResolveLeafUseCase(t *testing.T) {
 // of it reads the whole tree's rows, as ReadTreeRows does; another owner's
 // branch is ErrTreeNotFound, a deleted or unknown one ErrBranchDeleted.
 func TestReadBranchTreeRows(t *testing.T) {
+	t.Parallel()
 	f, _ := deleteFixture(t)
 	want, err := NewReadTreeRows(f.read().Trees(), f.read().Branches()).Do(context.Background(), "o", "t")
 	if err != nil {

@@ -75,6 +75,7 @@ func sentinelTreeHints(t *testing.T, db store.DB, ch <-chan store.Hint, sentinel
 // state's. Both engines: the takeover is made in the Tx itself, since
 // SQLite's one writer cannot have another Tx take it over meanwhile.
 func TestAppendLeaseLostMidTxLeavesNothing(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, withActivity(), func(t *testing.T, db store.DB) {
 		g := newListedRig(db, "lost")
 		tree, b := g.tree("t"), g.branch("b")

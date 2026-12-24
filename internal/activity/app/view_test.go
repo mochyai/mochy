@@ -13,6 +13,7 @@ import (
 )
 
 func TestItemViewFields(t *testing.T) {
+	t.Parallel()
 	created := time.Date(2026, 10, 29, 8, 30, 0, 0, time.UTC)
 	updated := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	stopAt := time.Date(2026, 10, 30, 11, 59, 0, 0, time.UTC)
@@ -96,6 +97,7 @@ func TestItemViewFields(t *testing.T) {
 }
 
 func TestItemViewDelegationOriginWithoutSpawn(t *testing.T) {
+	t.Parallel()
 	bare := domain.ListItem{
 		Entry: domain.Entry{
 			Tree:   "t1",
@@ -142,6 +144,7 @@ func TestItemViewDelegationOriginWithoutSpawn(t *testing.T) {
 }
 
 func TestCursorRoundTripAndMalformed(t *testing.T) {
+	t.Parallel()
 	if got, err := EncodeCursor(nil); got != "" || err != nil {
 		t.Fatalf("EncodeCursor(nil) = %q, %v; want empty", got, err)
 	}
@@ -185,6 +188,7 @@ func TestCursorRoundTripAndMalformed(t *testing.T) {
 // {"p":true,"a":"2026-10-30T12:00:00.123456789Z","t":"t-pin"}: during a
 // rolling deploy servers of both versions read each other's tokens.
 func TestCursorKeepsTheTokenEarlierServersMinted(t *testing.T) {
+	t.Parallel()
 	const golden = "eyJwIjp0cnVlLCJhIjoiMjAyNi0xMC0zMFQxMjowMDowMC4xMjM0NTY3ODlaIiwidCI6InQtcGluIn0"
 	at := time.Date(2026, 10, 30, 20, 0, 0, 123456789, time.FixedZone("UTC+8", 8*3600))
 	want := domain.TreeCursor{Pinned: true, LastActivityAt: at, Tree: "t-pin"}
@@ -198,6 +202,7 @@ func TestCursorKeepsTheTokenEarlierServersMinted(t *testing.T) {
 }
 
 func TestSnapshotViewUnchangedAndEmptyBranches(t *testing.T) {
+	t.Parallel()
 	cur := domain.TreeCursor{Pinned: false, LastActivityAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC), Tree: "t2"}
 	snap := domain.Snapshot{
 		Trees: []domain.TreeView{
@@ -263,6 +268,7 @@ func TestSnapshotViewUnchangedAndEmptyBranches(t *testing.T) {
 	}
 }
 func TestSnapshotViewFailsOnACursorItCannotWrite(t *testing.T) {
+	t.Parallel()
 	cur := domain.TreeCursor{LastActivityAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), Tree: "t1"}
 	if _, err := SnapshotView(domain.Snapshot{NextCursor: &cur}); err == nil {
 		t.Fatal("SnapshotView with an unencodable cursor succeeded; a page must not end silently")

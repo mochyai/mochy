@@ -38,6 +38,7 @@ func pathFixture(t *testing.T) *fake {
 }
 
 func TestReadHistory(t *testing.T) {
+	t.Parallel()
 	f := pathFixture(t)
 	h := NewReadHistory(f.read().Branches())
 	ctx := context.Background()
@@ -84,6 +85,7 @@ func page2refs(p []wire.PathEntry) []wire.NodeRef {
 }
 
 func TestHistoryCursorResolvesPathOnce(t *testing.T) {
+	t.Parallel()
 	f := pathFixture(t)
 	cursor, err := NewReadHistory(f.read().Branches()).From(t.Context(), "o", "c", wire.NodeRef{Branch: "b", Seq: 2})
 	if err != nil {

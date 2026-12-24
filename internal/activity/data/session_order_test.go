@@ -12,6 +12,7 @@ import (
 )
 
 func TestPinnedSessionOrderUsesLineActivity(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		rows := []domain.Entry{
 			{Branch: "first", Group: "line", Primary: true, Pinned: true, LastActivityAt: t0},
@@ -60,6 +61,7 @@ func TestPinnedSessionOrderUsesLineActivity(t *testing.T) {
 // across mixed-case and non-ASCII branch IDs visits every row exactly once,
 // matching the engine's own full-read order with no omissions or duplicates.
 func TestSessionCursorPaginationWithNonASCIITitles(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		rows := []domain.Entry{
 			{Owner: "alice", Tree: "t1", Branch: "b-a", Title: "Ébauche", Listed: true, LastActivityAt: t0.Add(3 * time.Second)},

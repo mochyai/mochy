@@ -21,6 +21,7 @@ import (
 // next opens the next, and a zone offset moves nothing.
 // A range query takes whole hours: the hour at its end is out.
 func TestHourBucketsHoldTheEdges(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		ref := acquire(t, db, "hour-edges/lease")
@@ -83,6 +84,7 @@ func TestHourBucketsHoldTheEdges(t *testing.T) {
 // carries SQL in its id each give the caller only their own rows, an empty
 // page at the end, and never another owner's request.
 func TestRequestCursorsNeverCrossOwners(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		u := wire(db)
@@ -132,6 +134,7 @@ func TestRequestCursorsNeverCrossOwners(t *testing.T) {
 }
 
 func TestRequestPagesGroupAttemptsAcrossLateSettlement(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		u := wire(db)

@@ -28,6 +28,7 @@ func (h *harness) listOrder(tree kernel.TreeID) []kernel.BranchID {
 // A pinned branch sorts before the unpinned ones, and pinning what is pinned
 // is no change (code:conversation#51), on both engines.
 func TestPinMovesOnlyTheFlagAndOrdersFirst(t *testing.T) {
+	t.Parallel()
 	engines(t, func(t *testing.T, h *harness) {
 		h.branchTree()
 		order := h.listOrder("t")

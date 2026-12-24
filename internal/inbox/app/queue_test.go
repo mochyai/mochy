@@ -33,6 +33,7 @@ func enqueue(t *testing.T, db *fakeDB, b kernel.BranchID, k domain.ItemKind, m d
 // SendNow Turn supersedes is run's. A retry of the key is not a
 // new turn.
 func TestEnqueueInTurn(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	notice, _ := enqueue(t, db, "b1", domain.TaskNotice, domain.Queued, "e1")
 	plain, _ := enqueue(t, db, "b1", domain.Turn, domain.NextCall, "k0")
@@ -64,6 +65,7 @@ func TestEnqueueInTurn(t *testing.T) {
 
 // EnqueueIn stores a TaskNotice's Notice and refuses one without it.
 func TestEnqueueInTaskNotice(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	notice, _ := enqueue(t, db, "b1", domain.TaskNotice, domain.Queued, "e1")
 	want := domain.Notice{Source: "background_task:e1", Status: "completed"}
@@ -84,6 +86,7 @@ func TestEnqueueInTaskNotice(t *testing.T) {
 }
 
 func TestClaimIn(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	queued, _ := enqueue(t, db, "b1", domain.Turn, domain.Queued, "k1")
 	now, _ := enqueue(t, db, "b1", domain.Turn, domain.Queued, "k2")
@@ -128,6 +131,7 @@ func TestClaimIn(t *testing.T) {
 }
 
 func TestWithdrawItem(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	it, _ := enqueue(t, db, "b1", domain.Turn, domain.Queued, "k1")
 	cmd := NewWithdrawItem(db.deps())
