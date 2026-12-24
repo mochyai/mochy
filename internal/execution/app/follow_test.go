@@ -189,7 +189,6 @@ func moreSteps(t *testing.T, h *harness) func() FollowItem {
 // Chunks written together reach a live reader in one LiveHub batch: each
 // but the last says More, and the next one comes without another write.
 func TestFollowMoreWithinALiveBatch(t *testing.T) {
-	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()

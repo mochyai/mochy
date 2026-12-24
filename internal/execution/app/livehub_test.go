@@ -60,7 +60,6 @@ func TestLiveHubKeepsUnflushed(t *testing.T) {
 // stream waits for its cut) do not each hold a goroutine; the attempt
 // still learns they are durable once they are.
 func TestEmitWatchersBounded(t *testing.T) {
-	t.Parallel()
 	h := newHarness(t)
 	h.hub = NewLiveHub(4)
 	a := h.startRoot(t, "root")
