@@ -160,6 +160,7 @@ func execStreamCloud(t *testing.T, e *env, results *[]tool.FileResult, withWorld
 }
 
 func TestCloudRead50MBCSVStreamBoundedIOAndWitnessDecoupling(t *testing.T) {
+	t.Parallel()
 	const fiftyMB = 50 << 20
 	sp := newStreamCloudSpace()
 	bigEntry := sp.seedStream("data/big.csv", fiftyMB, func() io.Reader {
@@ -229,6 +230,7 @@ func TestCloudRead50MBCSVStreamBoundedIOAndWitnessDecoupling(t *testing.T) {
 }
 
 func TestCloudRead50MBSingleLineScanCapAndLineCap(t *testing.T) {
+	t.Parallel()
 	const fiftyMB = 50 << 20
 	sp := newStreamCloudSpace()
 	entry := sp.seedStream("logs/oneline.log", fiftyMB, func() io.Reader {
@@ -270,6 +272,7 @@ func TestCloudRead50MBSingleLineScanCapAndLineCap(t *testing.T) {
 }
 
 func TestCloudReadUnknownSizeAndBinaryPrecedence(t *testing.T) {
+	t.Parallel()
 	const fiftyMB = 50 << 20
 	sp := newStreamCloudSpace()
 	unknownSizeEntry := sp.seedStream("unknown.txt", 0, func() io.Reader {
@@ -302,6 +305,7 @@ func TestCloudReadUnknownSizeAndBinaryPrecedence(t *testing.T) {
 }
 
 func TestCloudReadExact16MiBAndUnifiedTruncationBanner(t *testing.T) {
+	t.Parallel()
 	sp := newStreamCloudSpace()
 	const lineLen = 16
 	const totalLines = domain.MaxFileBytes / lineLen
@@ -331,6 +335,7 @@ func TestCloudReadExact16MiBAndUnifiedTruncationBanner(t *testing.T) {
 }
 
 func TestCloudReadImageEnforcesMaxFileBytes(t *testing.T) {
+	t.Parallel()
 	sp := newStreamCloudSpace()
 	bigPNG := encodePNG(t, noise(400, 300))
 	if len(bigPNG) <= 256<<10 {
@@ -411,6 +416,7 @@ func (r *simultaneousNewlineErrReader) Read(p []byte) (int, error) {
 }
 
 func TestCloudReadUnexpectedEOFFailsWithoutFileState(t *testing.T) {
+	t.Parallel()
 	sp := newStreamCloudSpace()
 	payload100 := strings.Repeat("line12345\n", 10) // 100 bytes
 	sp.seedStream("abort/small.txt", 200, func() io.Reader {
@@ -464,6 +470,7 @@ func TestCloudReadUnexpectedEOFFailsWithoutFileState(t *testing.T) {
 }
 
 func TestCloudRangedReadSmallFilePopulatesSawForEditDiff(t *testing.T) {
+	t.Parallel()
 	sp := newStreamCloudSpace()
 	sp.seed("notes/small.txt", "first\nsecond\nthird\n")
 	e, results := newStreamCloudSession(t, sp)
@@ -504,6 +511,7 @@ func TestCloudRangedReadSmallFilePopulatesSawForEditDiff(t *testing.T) {
 }
 
 func TestCloudReadBinarySniff512Boundary(t *testing.T) {
+	t.Parallel()
 	sp := newStreamCloudSpace()
 	// NUL at byte 511 -> binary error even for ranged read.
 	b511 := strings.Repeat("a", 511) + "\x00tail\n"

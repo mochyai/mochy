@@ -13,6 +13,7 @@ import (
 )
 
 func TestTreeWorld(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "README.md", "hello world\n")
 	s.put(t, "src/main.go", "package main\n")
@@ -58,6 +59,7 @@ func TestTreeWorld(t *testing.T) {
 }
 
 func TestTreeWorldTruncatesAtCap(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	for i := range domain.TreeMaxEntries + 15 {
 		s.put(t, fmt.Sprintf("f-%03d.txt", i), "x")
@@ -73,6 +75,7 @@ func TestTreeWorldTruncatesAtCap(t *testing.T) {
 }
 
 func TestTreeCloudSpaceWithoutWorld(t *testing.T) {
+	t.Parallel()
 	sp := newMemSpace()
 	sp.seed("notes/a.md", "alpha")
 	sp.seed("notes/sub/b.md", "bravo!")
@@ -112,6 +115,7 @@ func TestTreeCloudSpaceWithoutWorld(t *testing.T) {
 }
 
 func TestTreeDesktopHidesCloudSpace(t *testing.T) {
+	t.Parallel()
 	s := newCloudSession(t, nil)
 	snap, ok := s.e.cat.Snapshot(app.ToolTree)
 	if !ok {

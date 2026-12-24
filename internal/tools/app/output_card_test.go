@@ -61,6 +61,7 @@ func card(t *testing.T, o toolrt.Outcome) (domain.Output, map[string]json.RawMes
 // and previews it without the model's lead line; a result that could not be
 // saved says why, with no path.
 func TestLongResultCard(t *testing.T) {
+	t.Parallel()
 	const n = 40_000
 	blobs := newFakeImageBlobs()
 	e := newEnvWith(t, app.Deps{Clock: wallClock{}, Images: blobs}, append(generalTools(app.GeneralDeps{}), long{n}))
@@ -111,6 +112,7 @@ func TestLongResultCard(t *testing.T) {
 
 // A long page keeps its web card next to the saved-result card.
 func TestLongFetchKeepsItsWebCard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, allTools(fakeSearcher{}))
 	o := e.exec(t, e.inv(app.ToolWebFetch, `{"url":"https://e.x/big"}`))
 	c, d := card(t, o)

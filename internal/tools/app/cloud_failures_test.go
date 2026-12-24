@@ -90,6 +90,7 @@ func TestStreamPushLinkReadPanicFailsTheCall(t *testing.T) {
 }
 
 func TestStreamPushRejectsShortLinkTarget(t *testing.T) {
+	t.Parallel()
 	space := newStreamCloudSpace()
 	space.seedStream("proj/a.txt", 6, func() io.Reader { return strings.NewReader("sha") })
 	o := runCloud(t, cloudCatalog(t, space, 0), domain.ToolCopy, `{"source":"/root/proj","dest":"space:/proj"}`, hardLinkWorld(t), nil)
@@ -103,6 +104,7 @@ func TestStreamPushRejectsShortLinkTarget(t *testing.T) {
 
 // Walk lists the old versions. Only Read knows the size of the version it opens.
 func TestPullChecksBufferedReadsAgainstOpenedVersion(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newStreamCloudSpace()

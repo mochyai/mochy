@@ -26,6 +26,7 @@ func awaitPayloadAt(run kernel.RunID, pos kernel.Pos) app.AwaitPayload {
 }
 
 func TestAwaitFenceKeyMatchesDerivedExec(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		run  kernel.RunID
@@ -51,6 +52,7 @@ func TestAwaitFenceKeyMatchesDerivedExec(t *testing.T) {
 }
 
 func TestAwaitFenceKeyBadPayload(t *testing.T) {
+	t.Parallel()
 	for _, b := range []string{"", "{", `{"v":2,"exec":"x1","deferred":{}}`, `{"v":1,"deferred":{}}`} {
 		if got := app.AwaitFenceKey([]byte(b)); got != "" {
 			t.Errorf("AwaitFenceKey(%q) = %q, want empty", b, got)
@@ -59,6 +61,7 @@ func TestAwaitFenceKeyBadPayload(t *testing.T) {
 }
 
 func TestEncodeAwaitNeedsExec(t *testing.T) {
+	t.Parallel()
 	p := awaitPayloadAt("r1", kernel.Pos{Path: "n1"})
 	p.Scope.Exec = ""
 	if _, err := app.EncodeAwait(p); !errors.Is(err, app.ErrBadPayload) {
@@ -67,6 +70,7 @@ func TestEncodeAwaitNeedsExec(t *testing.T) {
 }
 
 func TestAwaitPayloadTraceParentRoundTrip(t *testing.T) {
+	t.Parallel()
 	const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 	p := awaitPayloadAt("r1", kernel.Pos{Path: "n1", Index: 1})
@@ -100,6 +104,7 @@ func TestAwaitPayloadTraceParentRoundTrip(t *testing.T) {
 }
 
 func TestAwaitTraceParentBadPayload(t *testing.T) {
+	t.Parallel()
 	for _, b := range []string{"", "{", `{"v":2,"exec":"x1","deferred":{}}`, `{"v":1,"deferred":{}}`} {
 		if got := app.AwaitTraceParent([]byte(b)); got != "" {
 			t.Errorf("AwaitTraceParent(%q) = %q, want empty", b, got)

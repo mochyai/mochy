@@ -14,6 +14,7 @@ import (
 // refused before decoding, and a file with an image extension that holds
 // something else says what it holds. Nothing is stored.
 func TestReadImageRejectsBadFiles(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, data, want string }{
 		{"login.png", "<!DOCTYPE html><html>Sign in</html>", "file has an image extension but its content is not a valid PNG/JPEG/GIF/WebP. Detected: HTML"},
 		{"data.jpg", `{"error":"not found"}`, "file has an image extension but its content is not a valid PNG/JPEG/GIF/WebP. Detected: JSON"},
@@ -41,6 +42,7 @@ func TestReadImageRejectsBadFiles(t *testing.T) {
 // Without the cloud space an image cannot be stored, so it is not shown:
 // the read fails rather than stream bytes nothing holds.
 func TestReadImageWithoutFiles(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "a.png", encodePNG(t, solid(8, 8)))
 	o := s.call(t, app.ToolReadFile, args("file_path", "a.png"))
@@ -53,6 +55,7 @@ func TestReadImageWithoutFiles(t *testing.T) {
 // an unread image is refused before Read, external modifications after Read
 // block Write, and a fresh image Read authorizes overwriting it.
 func TestReadImageWitnessesWrite(t *testing.T) {
+	t.Parallel()
 	s, files := newImageSession(t)
 	s.put(t, "a.png", encodePNG(t, solid(8, 8)))
 	if o := s.call(t, app.ToolWriteFile, args("file_path", "a.png", "content", "x")); !o.IsError || !strings.Contains(text(o), notRead) {

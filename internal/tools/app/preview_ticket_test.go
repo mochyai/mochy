@@ -42,6 +42,7 @@ func (previewTestMachines) OwnedMachines(context.Context, kernel.OwnerID) ([]*ma
 }
 
 func TestCreatePreviewStripsOpenTicketPathFromModelText(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
 	if err != nil {

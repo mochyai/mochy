@@ -17,6 +17,7 @@ import (
 // calls give the same order and snapshot hashes. The background tools are in
 // every non-chat set, whatever the groups; chat mode selects no tools.
 func TestSelect(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, allTools(fakeSearcher{}))
 	want := []string{"exec_command", "Read", "Edit", "Write", "Delete", "Glob", "Tree", "Grep",
 		"update_plan", "Copy", "Move", "WebSearch", "WebFetch", "TaskStop", "write_stdin"}
@@ -110,6 +111,7 @@ func TestSelect(t *testing.T) {
 }
 
 func TestKnownGroups(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, allTools(fakeSearcher{}))
 	for _, tc := range []struct {
 		name    string

@@ -17,6 +17,7 @@ import (
 )
 
 func TestGenerateImageWorkspaceReferenceRequiresFSGroup(t *testing.T) {
+	t.Parallel()
 	blobs := newFakeImageBlobs()
 	refPNG := makePNGBytes(t, 32, 32)
 	outB64 := base64.StdEncoding.EncodeToString(refPNG)

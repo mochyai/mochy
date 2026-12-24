@@ -27,6 +27,7 @@ var newEnvCreated = &envapp.Created{ID: "new-env", WorkDir: "/workspace"}
 // the call that made the world notes it after its result, the work dir as
 // its info.
 func TestGlob_AutoCreatesEnvironment(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "file.go", "x")
 	s.world = createdWorld{World: s.e.world, c: newEnvCreated}
@@ -44,6 +45,7 @@ func TestGlob_AutoCreatesEnvironment(t *testing.T) {
 // The other file tools note the world after their result too, its image
 // with the work dir; an error result notes nothing.
 func TestFileToolsNoteAutoCreatedEnvironment(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.world = createdWorld{World: s.e.world, c: &envapp.Created{ID: "c1", WorkDir: "/root", Image: "img:1"}}
 	const note = "\nEnvironment auto-created: c1 (workdir: /root, image: img:1)"
@@ -81,6 +83,7 @@ func TestFileToolsNoteAutoCreatedEnvironment(t *testing.T) {
 // TestExecCommandNotesAutoCreatedEnvironment: the note is the first line,
 // above the wall time.
 func TestExecCommandNotesAutoCreatedEnvironment(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs("ls"))
 	inv.World = createdWorld{World: inv.World, c: newEnvCreated}

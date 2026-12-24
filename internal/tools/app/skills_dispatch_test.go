@@ -35,6 +35,7 @@ func skillEnv(t *testing.T) *env {
 }
 
 func TestCatalogGroupsAliasesAndSkills(t *testing.T) {
+	t.Parallel()
 	e := skillEnv(t)
 	if got := e.cat.Groups(); !slices.Equal(got, []string{app.GroupFS, app.GroupShell, app.GroupTodo}) {
 		t.Fatalf("Groups = %v", got)

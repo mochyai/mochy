@@ -100,6 +100,7 @@ func (e stopEnv) stop(t *testing.T, taskID string) toolrt.Outcome {
 // the trimmed id; its text is the result as is, and execution never sees
 // the id.
 func TestTaskStopMonitorIDGoesToStopper(t *testing.T) {
+	t.Parallel()
 	want := `{"id":"` + monitorID + `","tool":"Monitor","status":"cancelled"}`
 	f := &fakeStopper{text: want}
 	e := newStopEnv(t, f)
@@ -115,6 +116,7 @@ func TestTaskStopMonitorIDGoesToStopper(t *testing.T) {
 // Whatever the stopper does not find reads as today's missing task, so a
 // foreign or unknown Monitor is indistinguishable from a missing one.
 func TestTaskStopMonitorNotFound(t *testing.T) {
+	t.Parallel()
 	for _, err := range []error{toolrt.ErrTaskNotFound, fmt.Errorf("monitor %s: %w", monitorID, toolrt.ErrTaskNotFound)} {
 		f := &fakeStopper{err: err}
 		e := newStopEnv(t, f)
@@ -128,6 +130,7 @@ func TestTaskStopMonitorNotFound(t *testing.T) {
 // With no stopper wired, a Monitor-form id answers as it did before
 // Monitors existed.
 func TestTaskStopMonitorIDWithoutStopper(t *testing.T) {
+	t.Parallel()
 	e := newStopEnv(t, nil)
 	wantExact(t, e.stop(t, monitorID), true, errText("background task not found"))
 }
@@ -135,6 +138,7 @@ func TestTaskStopMonitorIDWithoutStopper(t *testing.T) {
 // Any other stopper failure is settled as a tool failure is: an error
 // result, an unreachable world in the words the model can act on.
 func TestTaskStopMonitorFailure(t *testing.T) {
+	t.Parallel()
 	f := &fakeStopper{err: errors.New("database down")}
 	wantExact(t, newStopEnv(t, f).stop(t, monitorID), true, errText("database down"))
 
@@ -149,6 +153,7 @@ func TestTaskStopMonitorFailure(t *testing.T) {
 // before: the same result with or without a stopper wired, the stopper
 // never called. Near misses of the form and a machine id are among them.
 func TestTaskStopOtherIDsUnchanged(t *testing.T) {
+	t.Parallel()
 	hex32 := strings.TrimPrefix(monitorID, "m")
 	machine := kernel.ExecID("m" + hex32[:24])
 	other := kernel.ExecID("x" + hex32)

@@ -54,6 +54,7 @@ func (p releaseBlockingProcess) Release(ctx context.Context, key execenv.StartKe
 // stopped run's too, does not wait to release the search it ran; the
 // release still follows.
 func TestGrepEndDoesNotWaitForRelease(t *testing.T) {
+	t.Parallel()
 	s := grepSession(t)
 	w := &releaseBlockingWorld{World: s.world, releasing: make(chan struct{}), unblock: make(chan struct{})}
 	defer close(w.unblock)

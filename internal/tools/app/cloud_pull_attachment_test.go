@@ -33,7 +33,23 @@ type pullAttachmentBlobs struct {
 	fakeImageBlobs
 	names      map[string]string
 	zeroHash   map[string]bool
+	hashes     map[string]filesdomain.ContentHash
 	streamBody map[string][]byte // optional override for Open body (to test short/over-long streams)
+}
+
+func (f *pullAttachmentBlobs) hashOfLocked(key string, b []byte) filesdomain.ContentHash {
+	if f.zeroHash[key] {
+		return filesdomain.ContentHash{}
+	}
+	if h, ok := f.hashes[key]; ok {
+		return h
+	}
+	h := filesdomain.HashOf(b)
+	if f.hashes == nil {
+		f.hashes = map[string]filesdomain.ContentHash{}
+	}
+	f.hashes[key] = h
+	return h
 }
 
 func (f *pullAttachmentBlobs) Stat(_ context.Context, _ kernel.OwnerID, key string) (filesapp.ObjectMeta, error) {
@@ -47,10 +63,7 @@ func (f *pullAttachmentBlobs) Stat(_ context.Context, _ kernel.OwnerID, key stri
 		}
 		return filesapp.ObjectMeta{}, errors.New("blob not found")
 	}
-	var hash filesdomain.ContentHash
-	if !f.zeroHash[key] {
-		hash = filesdomain.HashOf(b)
-	}
+	hash := f.hashOfLocked(key, b)
 	return filesapp.ObjectMeta{Key: key, Name: f.names[key], MediaType: f.mimes[key], Size: int64(len(b)), Hash: hash}, nil
 }
 
@@ -60,15 +73,14 @@ func (f *pullAttachmentBlobs) Open(_ context.Context, _ kernel.OwnerID, key stri
 	b, ok := f.stored[key]
 	mime := f.mimes[key]
 	name := f.names[key]
-	noHash := f.zeroHash[key]
+	var hash filesdomain.ContentHash
+	if ok {
+		hash = f.hashOfLocked(key, b)
+	}
 	override, hasOverride := f.streamBody[key]
 	f.mu.Unlock()
 	if !ok {
 		return filesapp.ObjectMeta{}, nil, errors.New("blob not found")
-	}
-	var hash filesdomain.ContentHash
-	if !noHash {
-		hash = filesdomain.HashOf(b)
 	}
 	body := b
 	if hasOverride {
@@ -95,8 +107,13 @@ func (c *pullAttachmentConv) ResolveStoredAttachment(_ context.Context, owner ke
 }
 
 func TestCloudPullAttachmentStreamingDedupeAndIsolation(t *testing.T) {
+	t.Parallel()
+	// 33 MiB payload (> 32 MiB decode limit, <= 100 MiB MaxFileSize) for streaming test.
+	bigBytes := bytes.Repeat([]byte("0123456789abcdef"), (33<<20)/16)
+	bigHash := filesdomain.HashOf(bigBytes)
 	for mode, trees := range paths {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			blobs := &pullAttachmentBlobs{
 				fakeImageBlobs: fakeImageBlobs{
 					stored: map[string][]byte{}, mimes: map[string]string{}, sizes: map[string]int64{},
@@ -104,9 +121,8 @@ func TestCloudPullAttachmentStreamingDedupeAndIsolation(t *testing.T) {
 				},
 				names:    map[string]string{},
 				zeroHash: map[string]bool{},
+				hashes:   map[string]filesdomain.ContentHash{"k/big": bigHash},
 			}
-			// 33 MiB payload (> 32 MiB decode limit, <= 100 MiB MaxFileSize) for streaming test.
-			bigBytes := bytes.Repeat([]byte("0123456789abcdef"), (33<<20)/16)
 			blobs.seed("k/big", "image/png", bigBytes)
 			blobs.names["k/big"] = "policy.png"
 
@@ -318,6 +334,7 @@ func (w panicMemWorld) Process() execenv.Process           { return nil }
 func (w panicMemWorld) Ref() execenv.Ref                   { return execenv.Ref{} }
 
 func TestReadAttachmentSuggestsCloudPullOnlyWhenAvailable(t *testing.T) {
+	t.Parallel()
 	blobs := &fakeImageBlobs{
 		stored: map[string][]byte{}, mimes: map[string]string{}, sizes: map[string]int64{},
 		openCount: map[string]int{}, statCount: map[string]int{},

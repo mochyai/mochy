@@ -22,6 +22,7 @@ func bigText() string {
 // The old client read a whole file in one call (910e189 cmd/mochy/ops.go:
 // 286-306); the World's Read returns at most one chunk, so the tools loop.
 func TestBigFileReadsAndEditsWhole(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	content := bigText()
 	lines := strings.Count(content, "\n")

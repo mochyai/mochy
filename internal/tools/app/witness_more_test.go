@@ -18,6 +18,7 @@ import (
 // unread tail) while allowing exact-match Edit; an explicit ranged Read
 // authorizes Write.
 func TestTruncatedReadRefused(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	big := "header\n" + strings.Repeat("foo\n", 40_000)
 	s.put(t, "f", big)
@@ -54,6 +55,7 @@ func TestTruncatedReadRefused(t *testing.T) {
 // A default Read cut at the size limit marks Truncated=true: Write is refused,
 // while Edit with replace_all succeeds.
 func TestReadCutAtSizeLimit(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "wide", strings.Repeat(strings.Repeat("x", 99)+"\n", 2000))
 	o := s.call(t, app.ToolReadFile, args("file_path", "wide"))
@@ -68,6 +70,7 @@ func TestReadCutAtSizeLimit(t *testing.T) {
 
 // Port of TestReadFile_RepeatedReadPointsBack.
 func TestRepeatedReadPointsBack(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "dup.txt", "hello\n")
 	wantText(t, s.call(t, app.ToolReadFile, args("file_path", "dup.txt")), false, "1\thello")
@@ -82,6 +85,7 @@ func TestRepeatedReadPointsBack(t *testing.T) {
 // new content, never the repeat answer; an empty file read twice points
 // back.
 func TestReadAfterOwnWriteGivesNewContent(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f.txt", "alpha\nbeta\n")
 	wantText(t, s.call(t, app.ToolReadFile, args("file_path", "f.txt")), false, "1\talpha")
@@ -97,6 +101,7 @@ func TestReadAfterOwnWriteGivesNewContent(t *testing.T) {
 // Port of TestFileSemanticsFailedWriteAndSuccessfulWriteWithoutStat: an
 // unconfirmed write voids the baseline, even if the old content returns.
 func TestUnconfirmedWriteVoidsBaseline(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f", "old")
 	w := &countingWorld{World: s.world, failAfter: true}
@@ -118,6 +123,7 @@ func TestUnconfirmedWriteVoidsBaseline(t *testing.T) {
 // Port of TestFileSemanticsNotificationsReachModelWithoutAuthorizingWrite
 // and TestFileSemanticsNoticeDoesNotChangeBaseline at the tools seam.
 func TestChangeNoticeDoesNotAuthorise(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f", "old\nother\n")
 	w := &countingWorld{World: s.world}
@@ -147,6 +153,7 @@ func TestChangeNoticeDoesNotAuthorise(t *testing.T) {
 // Both were handed the same witness, so the second sees the first's write
 // as a change on disk.
 func TestConcurrentEditsSerialise(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "c.txt", "first\nsecond\n")
 	s.call(t, app.ToolReadFile, args("file_path", "c.txt"))
@@ -194,6 +201,7 @@ func TestConcurrentEditsSerialise(t *testing.T) {
 // file changed and how; the edit is the new baseline, so a later Write
 // succeeds.
 func TestEditAfterExternalChangeApplies(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f", "target\nother\n")
 	s.call(t, app.ToolReadFile, args("file_path", "f", "limit", 1))
@@ -222,6 +230,7 @@ func TestEditAfterExternalChangeApplies(t *testing.T) {
 // The changes are from the text the model last read or wrote: after its
 // own Edit, a later external change shows against the edited text.
 func TestEditChangesFromOwnWrite(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f", "a\nb\n")
 	s.call(t, app.ToolReadFile, args("file_path", "f"))
@@ -235,6 +244,7 @@ func TestEditChangesFromOwnWrite(t *testing.T) {
 // another conversation read a newer version of the file in this process
 // or after a restart, the notice says the changes are not shown.
 func TestEditChangesOfUnknownBaseline(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f", "target\nold\n")
 	s.call(t, app.ToolReadFile, args("file_path", "f"))
@@ -253,6 +263,7 @@ func TestEditChangesOfUnknownBaseline(t *testing.T) {
 // omits baseline caching so changes are not shown; one whose bytes changed
 // only in line endings gets no notice, its text being the same.
 func TestEditChangesLargeAndLineEndings(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	med := "target\n" + strings.Repeat("x\n", domain.DiffInputLimit/4+1) // ~32KiB: cached, but seen+content > 64KiB
 	s.put(t, "med", med)
@@ -281,6 +292,7 @@ func TestEditChangesLargeAndLineEndings(t *testing.T) {
 // An Edit over an external change whose old_string no longer matches is
 // not executed and still says the file changed.
 func TestEditAfterExternalChangeNoMatch(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f", "target\n")
 	s.call(t, app.ToolReadFile, args("file_path", "f"))

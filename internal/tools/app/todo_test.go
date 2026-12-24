@@ -26,6 +26,7 @@ func decodeTodoDisplay(t *testing.T, raw json.RawMessage) domain.TodoDisplay {
 }
 
 func TestTodoWrite(t *testing.T) {
+	t.Parallel()
 	e := generalEnv(t)
 	existing := []tool.TodoItem{
 		{Content: "Inspect auth handler", Status: tool.TodoInProgress},
@@ -244,6 +245,7 @@ func TestTodoWrite(t *testing.T) {
 // The model sees the concise prompt and optional {todos, advance, done, start}
 // with todos items requiring only {content, status} (no activeForm).
 func TestTodoWriteInfo(t *testing.T) {
+	t.Parallel()
 	e := generalEnv(t)
 	snaps, _ := e.cat.Select(owner, allGroups)
 	for _, snap := range snaps {

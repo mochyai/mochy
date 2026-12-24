@@ -9,6 +9,7 @@ import (
 // code and emphasis keep their structure; scripts, styles and markup are
 // dropped; entities are decoded; links are absolute.
 func TestReadHTMLMarkdown(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, html, want string }{
 		{"blocks", `<h1>Go</h1><p>A  language
 			for <b>fast</b>, <i>simple</i> code.</p><h2>Install</h2><p>Run it.</p>`,
@@ -38,6 +39,7 @@ func TestReadHTMLMarkdown(t *testing.T) {
 // The title is the <title>'s text on one line, never in the markdown; the
 // favicon is the first rel=icon link, made absolute.
 func TestReadHTMLMeta(t *testing.T) {
+	t.Parallel()
 	p := readHTML(`<html><head><title>
 		Go  &amp; you </title><link rel="apple-touch-icon" href="/apple.png"><link rel="Shortcut Icon" href="img/f.ico">
 		<link rel="icon" href="/second.ico"></head><body><p>body</p></body></html>`, "https://go.dev/x/page")

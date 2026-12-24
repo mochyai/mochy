@@ -67,6 +67,7 @@ func grouped(t *testing.T, tl toolrt.Tool) toolrt.Tool {
 }
 
 func TestContract(t *testing.T) {
+	t.Parallel()
 	toolrttest.Run(t, func(t *testing.T, f *toolrttest.Fixture) toolrttest.Subject {
 		var tools []toolrt.Tool
 		for _, tl := range f.Tools {
@@ -85,6 +86,7 @@ func TestContract(t *testing.T) {
 
 // Every plain general tool refuses to run without a Scope.
 func TestGeneralToolsNeedScope(t *testing.T) {
+	t.Parallel()
 	for _, tl := range generalTools(app.GeneralDeps{}) {
 		inv, ok := tl.(einotool.InvokableTool)
 		if !ok {

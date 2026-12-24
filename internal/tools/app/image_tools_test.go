@@ -251,11 +251,14 @@ func (r *fakeImageRunner) count() int {
 func makePNGBytes(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for i := range img.Pix {
-		img.Pix[i] = 0x7f
+	if len(img.Pix) > 0 {
+		img.Pix[0] = 0x7f
+		for n := 1; n < len(img.Pix); n *= 2 {
+			copy(img.Pix[n:], img.Pix[:n])
+		}
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, img); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -308,6 +311,7 @@ func testImageModels() []modelapp.ModelEntry {
 }
 
 func TestGenerateImageSchemaTraitsAndHappyPath(t *testing.T) {
+	t.Parallel()
 	blobs := newFakeImageBlobs()
 	outPNG := makePNGBytes(t, 64, 64)
 	outB64 := base64.StdEncoding.EncodeToString(outPNG)
@@ -437,6 +441,7 @@ func TestGenerateImageSchemaTraitsAndHappyPath(t *testing.T) {
 }
 
 func TestGenerateImageValidationAuthStatAndCallCap(t *testing.T) {
+	t.Parallel()
 	blobs := newFakeImageBlobs()
 	cloud := fakeFiles{files: map[string]string{"alice/ref.png": ""}}
 	refPNG := makePNGBytes(t, 32, 32)
@@ -601,6 +606,7 @@ func TestGenerateImageValidationAuthStatAndCallCap(t *testing.T) {
 }
 
 func TestGenerateImageStoresModelImageAndRetriesPut(t *testing.T) {
+	t.Parallel()
 	sel := tool.Selection{Mode: "agent", Groups: []string{app.GroupImage}, ImageModel: "img-gen-pro"}
 	makeCat := func(t *testing.T, blobs *fakeImageBlobs, clk kernel.Clock, b64, declaredMime string) *app.Catalog {
 		t.Helper()
@@ -704,6 +710,7 @@ func TestGenerateImageStoresModelImageAndRetriesPut(t *testing.T) {
 // result's display, for the client to offer the choice; the model-facing text
 // is not the signal. Any other failure says nothing of it.
 func TestGenerateImageFailureSaysWhenAnotherModelFixesIt(t *testing.T) {
+	t.Parallel()
 	var runErr error
 	runner := &fakeImageRunner{fn: func(context.Context, []*schema.Message, modelapp.InternalRun) ([]*schema.Message, error) {
 		return nil, runErr
@@ -759,6 +766,7 @@ func TestGenerateImageFailureSaysWhenAnotherModelFixesIt(t *testing.T) {
 // A reference image reaches the model as inline bytes, so it is bounded by
 // what the model boundary inlines even when the model itself takes more.
 func TestGenerateImageReferenceBoundedByFitSourceLimit(t *testing.T) {
+	t.Parallel()
 	blobs := newFakeImageBlobs()
 	refPNG := makePNGBytes(t, 16, 16)
 	blobs.seedMetaOnly("u/alice/images/fittable", "image/png", 15<<20)
@@ -833,6 +841,7 @@ func (f *fakeImageModelSettings) DefaultImageModel(_ context.Context, _ kernel.O
 }
 
 func TestGenerateImageModelSelectionAndFallback(t *testing.T) {
+	t.Parallel()
 	entries := testImageModels()
 	entries[0].Available = true // img-gen-pro
 	entries[1].Available = true // img-t2i-only
@@ -949,6 +958,7 @@ func (f countingFiles) Read(ctx context.Context, o kernel.OwnerID, p filesdomain
 // A space reference image is read only where the run's path policy lets
 // it read, as every other file tool does; outside it nothing is read.
 func TestGenerateImageSpaceReferenceFollowsPathPolicy(t *testing.T) {
+	t.Parallel()
 	pic := makePNGBytes(t, 32, 32)
 	reads := 0
 	cloud := countingFiles{fakeFiles{files: map[string]string{"alice/jail/ok.png": string(pic), "alice/outside.png": string(pic)}}, &reads}

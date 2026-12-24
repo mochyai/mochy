@@ -42,6 +42,7 @@ func (w waitTool) InvokableRun(ctx context.Context, _ string, _ ...einotool.Opti
 // cancel included, stays an error result; a result returned after the stop
 // is kept.
 func TestStoppedPlainTool(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		run     func(ctx context.Context) (string, error)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestDeleteCloudFile(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	p, err := filesdomain.ParsePath(".agents/memories/global/cards/old.md")
 	if err != nil {
@@ -68,6 +69,7 @@ func TestDeleteCloudFile(t *testing.T) {
 }
 
 func TestDeletePathPolicyEnforced(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	sumPath, _ := filesdomain.ParsePath(".agents/memories/global/summary.md")
 	_, _ = space.Put(t.Context(), owner, sumPath, []byte("## Active Cards\n"), "text/markdown", nil)

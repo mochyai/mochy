@@ -15,6 +15,7 @@ import (
 // context is cancelled or timed_out, any other error failed, a declared
 // failure failed (old TestCallOutcomeStatus; code:execution#12).
 func TestCallOutcomeStatus(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		o    func(ctx context.Context) (toolrt.Outcome, error)

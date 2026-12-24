@@ -26,6 +26,7 @@ import (
 // outcome reads as what the model can do about it, and any other error
 // passes unchanged.
 func TestEnvErrorText(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -85,6 +86,7 @@ func TestEnvErrorText(t *testing.T) {
 // it: mounted without asking when the environment says Environment
 // needs no approval for it, else asked for.
 func TestMachineInfo(t *testing.T) {
+	t.Parallel()
 	on := machinedomain.StatusView{ID: "m-on", Name: "Mac", Presence: machinedomain.PresenceOnline,
 		Meta: machinedomain.Metadata{Hostname: "mbp"}, Capabilities: machinedomain.Capabilities{OS: "darwin", Arch: "arm64"}}
 	for _, unasked := range []bool{false, true} {
@@ -134,6 +136,7 @@ func TestMachineInfo(t *testing.T) {
 // the work dir and shell its client reported, without the listing's
 // status and mount fields; Environment lists both.
 func TestMachineDetail(t *testing.T) {
+	t.Parallel()
 	meta := machinedomain.Metadata{Hostname: "mbp", WorkDir: "/Users/me", Shell: "/bin/zsh"}
 	caps := machinedomain.Capabilities{OS: "darwin", Arch: "arm64"}
 	on := envapp.MachineView{Status: machinedomain.StatusView{ID: "m-on", Name: "Mac", Presence: machinedomain.PresenceOnline,
@@ -158,6 +161,7 @@ func TestMachineDetail(t *testing.T) {
 // An explicit create asks for a new container, which this server
 // does not run; Environment rejects an unknown scope.
 func TestEnvToolArguments(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	if _, err := environmentTool(EnvDeps{}).run(ctx, toolrt.Scope{}, `{"action":"create"}`); !errors.Is(err, envapp.ErrNoSandbox) {
 		t.Fatalf("no id = %v", err)
@@ -209,6 +213,7 @@ func TestEnvToolArguments(t *testing.T) {
 // eino's tool node takes only invokable tools: an environment tool that is
 // not one fails the agent's assembly before any model call.
 func TestEnvToolsAreInvokable(t *testing.T) {
+	t.Parallel()
 	for _, tl := range EnvTools(EnvDeps{}) {
 		if _, ok := tl.(einotool.InvokableTool); !ok {
 			info, _ := tl.Info(context.Background())
@@ -223,6 +228,7 @@ func TestEnvToolsAreInvokable(t *testing.T) {
 // Port of the stream half of TestMountApproverRun_AllowAndPersist: only a
 // switch this call's approval mounted carries machine_mount {machine_id}.
 func TestUseResultMachineMount(t *testing.T) {
+	t.Parallel()
 	v := envapp.MachineView{Status: machinedomain.StatusView{ID: "m-1"}, Mounted: true}
 	out, err := useResult(envapp.UseOutcome{Focused: v, Mounted: true})
 	if err != nil || len(out.events) != 1 || out.events[0].Name != "machine_mount" ||
@@ -236,6 +242,7 @@ func TestUseResultMachineMount(t *testing.T) {
 
 // Only list is safe to replay after an interruption.
 func TestEnvToolsIdempotencyTraits(t *testing.T) {
+	t.Parallel()
 	if tr := environmentTool(EnvDeps{}).Traits(); tr.Idempotent != tool.No || tr.Yieldable != tool.No || tr.Defers != tool.DeferQuestion {
 		t.Fatalf("Environment traits = %+v", tr)
 	}
@@ -247,6 +254,7 @@ func TestEnvToolsIdempotencyTraits(t *testing.T) {
 // current names where the next operation runs in the listing's terms, and
 // is null for nowhere.
 func TestCurrentOf(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		in   envapp.Current
 		want *currentEnv
@@ -272,6 +280,7 @@ func TestCurrentOf(t *testing.T) {
 // one with its client; switching to a container is offered only where the
 // deployment runs one.
 func TestOfflineText(t *testing.T) {
+	t.Parallel()
 	local := envErrorText(&envapp.ErrMachineOffline{Machine: "m-h", Name: "Mac", Local: true})
 	if !strings.Contains(local, "restart the desktop app") || strings.Contains(local, "mochy run") || strings.Contains(local, "container") {
 		t.Fatalf("local offline = %q", local)
@@ -332,6 +341,7 @@ func (ownerMachines) OwnedMachines(context.Context, kernel.OwnerID) ([]*machined
 // asks the user first for any other machine not mounted; with no default,
 // every one asks.
 func TestQueryEnvironmentsNamesTheMachineMountedWithoutAsking(t *testing.T) {
+	t.Parallel()
 	const (
 		asks    = "not mounted: Environment asks the user first"
 		unasked = "not mounted: Environment mounts it without asking"

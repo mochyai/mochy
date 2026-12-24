@@ -332,6 +332,7 @@ func (m *mockAttachmentStore) ResolveStoredAttachment(_ context.Context, _ kerne
 // s3+fs, and Desktop (CloudSpace == nil), ensuring s3-only denies every native
 // World path BEFORE touching World.FS().
 func TestUnifiedFSPermissionsMatrix(t *testing.T) {
+	t.Parallel()
 	sp := newExtendedSpace()
 	sp.seed("docs/a.txt", "hello\n")
 	atts := newMockAttachmentStore()
@@ -426,6 +427,7 @@ func TestUnifiedFSPermissionsMatrix(t *testing.T) {
 // TestCopyAllFiveRoutes exercises all 5 Copy routes including SHA-256 skip and
 // O(1) space-side CopyEntry/CopyAttachment with zero World boot.
 func TestCopyAllFiveRoutes(t *testing.T) {
+	t.Parallel()
 	sp := newExtendedSpace()
 	sp.seed("src/a.txt", "alpha")
 	sp.seed("src/sub/b.txt", "beta")
@@ -523,6 +525,7 @@ type CopyOut struct {
 // TestMoveUnifiedFS verifies World->World Renamer + fallback cleanup,
 // space:/->space:/ MoveEntry/MoveTree + /.agents/ guard, and cross-env refusal.
 func TestMoveUnifiedFS(t *testing.T) {
+	t.Parallel()
 	sp := newExtendedSpace()
 	sp.seed("docs/a.txt", "hello")
 	sp.seed("docs/sub/b.txt", "world")
@@ -614,6 +617,7 @@ func TestMoveUnifiedFS(t *testing.T) {
 // TestDeleteSpaceRefGuardAndRecursive verifies Delete calls DeleteEntryWithImpact
 // / DeleteTreeWithImpact with force=false and refuses referenced files cleanly.
 func TestDeleteSpaceRefGuardAndRecursive(t *testing.T) {
+	t.Parallel()
 	sp := newExtendedSpace()
 	sp.seed("docs/ref.txt", "referenced\n")
 	sp.seed("dir/a.txt", "a\n")
@@ -651,6 +655,7 @@ func TestDeleteSpaceRefGuardAndRecursive(t *testing.T) {
 // TestFileInfoAndDownloadLink verifies FileInfo and FileDownloadLink returning
 // a short-lived presigned download URL with expires_in.
 func TestFileInfoAndDownloadLink(t *testing.T) {
+	t.Parallel()
 	sp := newExtendedSpace()
 	sp.seed("docs/spec.md", "# spec\n")
 	e := newEnv(t, generalTools(app.GeneralDeps{CloudSpace: sp, Clock: fixedClock{}}))
@@ -670,6 +675,7 @@ func TestFileInfoAndDownloadLink(t *testing.T) {
 // TestReadAttachmentTextBinaryAndRevocation verifies Read on text, binary, and
 // revoked attachments (with s3-only vs fs hints and zero blob reads on revoked).
 func TestReadAttachmentTextBinaryAndRevocation(t *testing.T) {
+	t.Parallel()
 	atts := newMockAttachmentStore()
 	atts.add("n1", 0, "att/txt", "notes.md", "text/markdown", []byte("one\ntwo\nthree\n"))
 	atts.add("n1", 1, "att/bin", "archive.pdf", "application/pdf", []byte("%PDF-1.7\x00\x01\x02"))

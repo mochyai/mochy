@@ -18,6 +18,7 @@ import (
 // Edit or Delete without re-reading), while never fabricating a witness when
 // the source was unread.
 func TestMoveAndCopyPropagateWitness(t *testing.T) {
+	t.Parallel()
 	sp := newExtendedSpace()
 	sp.seed("docs/read.txt", "hello world\n")
 	sp.seed("docs/unread.txt", "secret\n")

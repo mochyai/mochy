@@ -18,6 +18,7 @@ import (
 // Ports of TestReadFile_BOMStripping and TestReadFile_CRLFNormalization:
 // BOM, CRLF and CR are gone before numbering, rows are "{n}\t{line}".
 func TestReadNormalizesText(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, content, want string }{
 		{"bom", "\xEF\xBB\xBFhello\nworld\n", "1\thello\n2\tworld"},
 		{"crlf", "one\r\ntwo\r\n", "1\tone\n2\ttwo"},
@@ -35,6 +36,7 @@ func TestReadNormalizesText(t *testing.T) {
 
 // A CRLF file read as LF can be edited across lines and stays CRLF.
 func TestReadCRLFThenEditAcrossLines(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f.txt", "aaa\r\nbbb\r\nccc\r\n")
 	s.call(t, app.ToolReadFile, args("file_path", "f.txt"))
@@ -48,6 +50,7 @@ func TestReadCRLFThenEditAcrossLines(t *testing.T) {
 // binary and UTF-16 files point to a shell, with the extension when there
 // is one.
 func TestReadBinaryWording(t *testing.T) {
+	t.Parallel()
 	const tail = " file. Use a skill for this file type if one is available, or a shell command or script that can read the format."
 	for _, tc := range []struct{ name, file, content, want string }{
 		{"nul", "a.dat", "x\x00y", errText("This tool cannot read binary files. The file appears to be a binary .dat" + tail)},
@@ -69,6 +72,7 @@ func TestReadBinaryWording(t *testing.T) {
 // on whole lines with the unified continuation banner, marks Truncated=true,
 // and blocks Write; a range that fits returns uncut.
 func TestReadSizeLimits(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	row := strings.Repeat("y", 199)
 	s.put(t, "f", strings.Repeat(row+"\n", 2000)) // 400KB; rendered "{n}\t{line}\n" fits 602 lines from 1
@@ -100,6 +104,7 @@ func TestReadSizeLimits(t *testing.T) {
 // A Read cut at 120KB appends the unified continuation banner, does not back
 // Write, and following offset=N+1 pages through to the end.
 func TestReadPagesFollowHints(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	row := strings.Repeat("y", 199)
 	s.put(t, "g", strings.Repeat("s\n", 200)+strings.Repeat(row+"\n", 1000)) // about 200KB
@@ -118,6 +123,7 @@ func TestReadPagesFollowHints(t *testing.T) {
 
 // A single line over 120KB cannot be read by any range.
 func TestReadLineOverCap(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "h", strings.Repeat("w", 130_000)+"\n")
 	for _, a := range []map[string]any{args("file_path", "h"), args("file_path", "h", "limit", 1)} {
@@ -128,6 +134,7 @@ func TestReadLineOverCap(t *testing.T) {
 // Wording for an empty file, an offset past the end, a missing file (with a
 // similar name), a directory, a line over 120KB, and scanning past 16MB.
 func TestReadOldWording(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "empty.txt", "")
 	s.put(t, "four.txt", "a\nb\nc\nd\n")
@@ -191,6 +198,7 @@ func (f statOverrideFS) Read(context.Context, execenv.Target, int64, int64) ([]b
 // A World image whose Stat reports >16 MiB fails immediately at Stat with
 // FileTooLargeError without invoking fs.Read.
 func TestReadWorldImageOver16MiBRefusesAtStatWithoutRead(t *testing.T) {
+	t.Parallel()
 	const size513MiB int64 = 513 << 20
 	s := newSession(t)
 	var reads atomic.Int32
@@ -257,6 +265,7 @@ func (f *syntheticWorldFS) Read(_ context.Context, _ execenv.Target, off, want i
 // returns state=nil above MaxFileBytes so Edit/Write are not authorized, and
 // enforces the unified 16 MiB scan cap on deep offsets.
 func TestReadWorld50MBStreamAndWitnessDecoupling(t *testing.T) {
+	t.Parallel()
 	const fiftyMB int64 = 50 << 20
 	const rowLen int64 = 46 // len("id_0000001,val_a,val_b,val_c,val_d,0123456789\n")
 	s := newSession(t)
@@ -316,6 +325,7 @@ func (f *versionSkewWorldFS) Stat(context.Context, execenv.Target) (execenv.Info
 // readWorldFile must not trust info.Size from Stat and readOpened must
 // conservatively withhold FileState (no write witness issued).
 func TestReadWorldVersionMismatchWithholdsWitness(t *testing.T) {
+	t.Parallel()
 	const rowLen int64 = 46
 	s := newSession(t)
 	base := &syntheticWorldFS{FS: s.world.FS(), size: 20 << 20, version: "v2", rowLen: rowLen}
@@ -337,6 +347,7 @@ func TestReadWorldVersionMismatchWithholdsWitness(t *testing.T) {
 // Repeat Read on a <= 16 MiB World file returns RepeatReadText from Stat
 // without invoking fs.Read at all.
 func TestReadWorldRepeatReadSkipsBodyRead(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "small.txt", "alpha\nbeta\n")
 	var reads atomic.Int32

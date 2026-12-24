@@ -23,6 +23,7 @@ import (
 
 // Keep the command tools’ public descriptions, schemas and saved-output notice in sync with the baseline.
 func TestCopyMatchesBaseline(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("testdata/exec_copy_golden.json")
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +70,7 @@ func TestCopyMatchesBaseline(t *testing.T) {
 // terminal and returns only what followed the last read; the exit is
 // returned once.
 func TestExecSessionInteract(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, o := e.backgroundAt(t, "name? ", `printf 'name? '; read -r name; echo "hello $name"; read -r again; echo "bye $again"`, "tty", true)
 	if !strings.Contains(text(o), "Process running with session ID "+string(inv.Exec)+"\nOutput:\nname? ") {
@@ -96,6 +98,7 @@ func TestExecSessionInteract(t *testing.T) {
 // TestExecSessionAfterStopIsNoLongerRunning and the S09 answers of
 // TestWriteStdinLookupErrors, word for word.
 func TestWriteStdinLookupErrors(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	live, _ := e.background(t, "npm run dev -- --port 3000; sleep 30", "yield_time_ms", 250)
 	defer stopNow(t, e.env, live, toolrt.Outcome{Deferred: deferredOf(t, e, live)})
@@ -139,6 +142,7 @@ func deferredOf(t *testing.T, e shellEnv, inv toolrt.Invocation) *tool.Deferred 
 // Port of 910e189 TestWriteStdinReportsStorageFailure: a lookup that
 // fails for storage says so, never "Unknown session ID".
 func TestWriteStdinReportsStorageFailure(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	e.s.fail = errDown
 	got := text(e.stdin(t, "s1", ""))
@@ -152,6 +156,7 @@ func TestWriteStdinReportsStorageFailure(t *testing.T) {
 // TestWriteStdinCtrlCWithoutTerminal: a session without a terminal takes
 // no input but Ctrl-C, which interrupts its group (exit 130).
 func TestWriteStdinWithoutTerminal(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, _ := e.background(t, "echo ready; while :; do :; done", "yield_time_ms", 300)
 	wantExact(t, e.stdin(t, inv.Exec, "y\n"), true,
@@ -165,6 +170,7 @@ func TestWriteStdinWithoutTerminal(t *testing.T) {
 // Port of 910e189 TestTerminalCtrlCIsInput: on a terminal Ctrl-C is a
 // byte the terminal turns into SIGINT itself.
 func TestTerminalCtrlCIsInput(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, _ := e.backgroundAt(t, "armed", `trap 'echo caught; exit 4' INT; echo armed; while :; do sleep 0.05; done`, "tty", true)
 	if o := e.stdin(t, inv.Exec, "\x03", "yield_time_ms", 3000); !strings.Contains(text(o), "caught") || !strings.Contains(text(o), "exited with code 4") {
@@ -176,6 +182,7 @@ func TestTerminalCtrlCIsInput(t *testing.T) {
 // TestWriteStdinInterruptEndsWait: a send-now ends a poll's wait early,
 // the session keeps running and the result says so.
 func TestSendNowEndsWriteStdinWait(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, o := e.background(t, "echo a; sleep 30", "yield_time_ms", 250)
 	defer stopNow(t, e.env, inv, o)
@@ -193,6 +200,7 @@ func TestSendNowEndsWriteStdinWait(t *testing.T) {
 // A drain ends a poll's wait as a send-now does: the session keeps running,
 // the result says so, and what the poll read is not read again.
 func TestDrainEndsWriteStdinWait(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, o := e.background(t, "echo mark-1; sleep 0.4; echo mark-2; sleep 30", "yield_time_ms", 250)
 	defer stopNow(t, e.env, inv, o)
@@ -215,6 +223,7 @@ func TestDrainEndsWriteStdinWait(t *testing.T) {
 // Port of 910e189 TestSuspendDuringStdinPollKeepsCommandRunning: a poll
 // whose run drains detaches; the command runs on and a later read sees it.
 func TestSuspendDuringStdinPollKeepsCommandRunning(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, _ := e.background(t, "sleep 0.6; echo late", "yield_time_ms", 250)
 	call := e.inv(app.ToolWriteStdin, `{"session_id":"`+string(inv.Exec)+`","yield_time_ms":20000}`)
@@ -231,6 +240,7 @@ func TestSuspendDuringStdinPollKeepsCommandRunning(t *testing.T) {
 // Port of 910e189 TestInteractReturnsEarlyOnExit: a poll returns once the
 // command exits, not at the end of its wait.
 func TestWriteStdinReturnsOnExit(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, _ := e.background(t, "sleep 0.5; echo fin", "yield_time_ms", 250)
 	start := time.Now()
@@ -243,6 +253,7 @@ func TestWriteStdinReturnsOnExit(t *testing.T) {
 // Port of 910e189 TestInteractWaitsForYield: a poll of a quiet command
 // waits its (bounded) yield and answers it running.
 func TestWriteStdinWaitsForYield(t *testing.T) {
+	t.Parallel()
 	e := newShellEnv(t, app.Deps{Clock: newFastClock(20)})
 	inv, o := e.background(t, "sleep 30", "yield_time_ms", 250)
 	defer stopNow(t, e.env, inv, o)
@@ -256,6 +267,7 @@ func TestWriteStdinWaitsForYield(t *testing.T) {
 // Port of 910e189 TestInteractInterruptEndsWaitEarly via a prompt: a poll
 // of a terminal session that goes quiet on a prompt returns early.
 func TestWriteStdinReturnsAtPrompt(t *testing.T) {
+	t.Parallel()
 	e := newShellEnv(t, app.Deps{Clock: newFastClock(50)})
 	inv, o := e.background(t, `sleep 0.2; printf 'Proceed? [y/N] '; sleep 30`, "tty", true, "yield_time_ms", 250)
 	defer stopNow(t, e.env, inv, o)
@@ -270,6 +282,7 @@ func TestWriteStdinReturnsAtPrompt(t *testing.T) {
 // TaskStop of a running session kills it and answers the exit layout with
 // the output nobody read; another task answers its task view.
 func TestExecSessionStop(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, receipt := e.backgroundAt(t, "seen\n", "echo seen; "+gated("go")+"; echo unread; sleep 30")
 	e.s.stop = func(ctx context.Context, id kernel.ExecID) (string, error) {
@@ -303,6 +316,7 @@ func TestExecSessionStop(t *testing.T) {
 // Port of 910e189 TestExecSessionStopUnconfirmed: a session the stop could
 // not see end says so.
 func TestExecSessionStopUnconfirmed(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, o := e.background(t, "sleep 30", "yield_time_ms", 250)
 	defer stopNow(t, e.env, inv, o)
@@ -317,6 +331,7 @@ func TestExecSessionStopUnconfirmed(t *testing.T) {
 // Non-empty writes (including Ctrl-C), cross-branch polls, and sessions whose
 // notice is absent still report the session no longer running.
 func TestWriteStdinEndedSessionPendingNotice(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T, noticeText string) (shellEnv, toolrt.Invocation, inboxdomain.Item) {
 		t.Helper()
 		e := newShellEnv(t, app.Deps{})

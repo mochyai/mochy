@@ -62,6 +62,7 @@ func bigTree(n int) map[string]string {
 }
 
 func TestPushDirectoryIncremental(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newMemSpace()
@@ -83,6 +84,7 @@ func TestPushDirectoryIncremental(t *testing.T) {
 }
 
 func TestStreamPush_SkipsSymlinks(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newMemSpace()
@@ -97,6 +99,7 @@ func TestStreamPush_SkipsSymlinks(t *testing.T) {
 }
 
 func TestStreamPush_RejectsTraversalEntries(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	writeEntry(tw, "proj/ok.txt", []byte("ok"))
@@ -116,6 +119,7 @@ func TestStreamPush_RejectsTraversalEntries(t *testing.T) {
 }
 
 func TestStreamPush_FileTooLarge(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			f := newMemFS(trees, map[string]string{"/root/proj/big.bin": strings.Repeat("x", 2048)})
@@ -128,6 +132,7 @@ func TestStreamPush_FileTooLarge(t *testing.T) {
 }
 
 func TestStreamPush_SingleFileAndDirectoryDest(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newMemSpace()
@@ -147,6 +152,7 @@ func TestStreamPush_SingleFileAndDirectoryDest(t *testing.T) {
 }
 
 func TestCloudUnsafePath(t *testing.T) {
+	t.Parallel()
 	cat := cloudCatalog(t, newMemSpace(), 1<<20)
 	f := newMemFS(true, nil)
 	for _, args := range []string{
@@ -160,6 +166,7 @@ func TestCloudUnsafePath(t *testing.T) {
 }
 
 func TestStreamPush_UploadErrorIsReported(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newMemSpace()
@@ -174,6 +181,7 @@ func TestStreamPush_UploadErrorIsReported(t *testing.T) {
 }
 
 func TestStreamPush_HardLinksUploadedAsCopies(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	_ = tw.WriteHeader(&tar.Header{Name: "proj/", Typeflag: tar.TypeDir})
@@ -199,6 +207,7 @@ func TestStreamPush_HardLinksUploadedAsCopies(t *testing.T) {
 }
 
 func TestPullPlacesAndSkips(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newMemSpace()
@@ -256,6 +265,7 @@ func TestStreamPull_FetchErrorCountedNotFatal(t *testing.T) {
 }
 
 func TestStreamPull_OversizedObjectCountedAsError(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newMemSpace()
@@ -270,6 +280,7 @@ func TestStreamPull_OversizedObjectCountedAsError(t *testing.T) {
 }
 
 func TestPullWriteFailureFails(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newMemSpace()
@@ -285,6 +296,7 @@ func TestPullWriteFailureFails(t *testing.T) {
 }
 
 func TestPullNothingSkipsWorld(t *testing.T) {
+	t.Parallel()
 	f := newMemFS(true, nil)
 	out := copyOut(t, cloudCatalog(t, newMemSpace(), 1<<20), f, `{"source":"space:/","dest":"/cloud"}`)
 	if out.Dest != "/cloud" || f.walks.Load()+f.extracts.Load() != 0 {
@@ -363,6 +375,7 @@ func TestCloudPullBackgroundOutcome(t *testing.T) {
 }
 
 func TestCloudTransfersStartInBackground(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	space.seed("a.txt", "a")
 	cat := cloudCatalog(t, space, 1<<20)
@@ -388,6 +401,7 @@ func TestCloudTransfersStartInBackground(t *testing.T) {
 }
 
 func TestSplitBatches(t *testing.T) {
+	t.Parallel()
 	size := func(n int64) int64 { return n }
 	for _, tc := range []struct {
 		in   []int64
@@ -407,6 +421,7 @@ func TestSplitBatches(t *testing.T) {
 }
 
 func TestBatchPush_ReadsEachFileOnce(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{"/root/proj/same.txt": "same"}
 	for i := range 50 {
 		files[fmt.Sprintf("/root/proj/d%d/f%d.txt", i%5, i)] = fmt.Sprintf("content-%d", i)
@@ -428,6 +443,7 @@ func TestBatchPush_ReadsEachFileOnce(t *testing.T) {
 }
 
 func TestBatchListingOverBudgetFails(t *testing.T) {
+	t.Parallel()
 	files := make(map[string]string, 70000)
 	for i := range 70000 {
 		files[fmt.Sprintf("/root/many/d%d/file-with-a-long-name-%06d.txt", i%100, i)] = "x"
@@ -441,6 +457,7 @@ func TestBatchListingOverBudgetFails(t *testing.T) {
 }
 
 func TestBatchPush_SplitsLargeTransfers(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{}
 	for i := range 6 {
 		files[fmt.Sprintf("/root/big/f%d.bin", i)] = strings.Repeat(fmt.Sprint(i), 3<<20)
@@ -453,6 +470,7 @@ func TestBatchPush_SplitsLargeTransfers(t *testing.T) {
 }
 
 func TestBatchPush_SingleFile(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	out := copyOut(t, cloudCatalog(t, space, 1<<20), newMemFS(false, map[string]string{"/root/one.txt": "hello"}), `{"source":"/root/one.txt","dest":"space:/docs/one.txt"}`)
 	if out.New != 1 || out.Dest != "space:/docs/one.txt" || string(space.data["docs/one.txt"]) != "hello" {
@@ -461,6 +479,7 @@ func TestBatchPush_SingleFile(t *testing.T) {
 }
 
 func TestBatchPull_WritesEveryFile(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	for i := range 30 {
 		space.seed(fmt.Sprintf("d/f%d.txt", i), strings.Repeat("x", i))
@@ -475,6 +494,7 @@ func TestBatchPull_WritesEveryFile(t *testing.T) {
 }
 
 func TestProgressReachesTotal(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			f := newMemFS(trees, map[string]string{"/root/proj/a.txt": "aaa", "/root/proj/src/b.txt": "bbbbb"})
@@ -509,6 +529,7 @@ func TestProgressReachesTotal(t *testing.T) {
 }
 
 func TestProgressEdges(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	cat := cloudCatalog(t, space, 1<<20)
 	f := newMemFS(true, bigTree(40))
@@ -548,6 +569,7 @@ func TestProgressEdges(t *testing.T) {
 }
 
 func TestProgress_ThrottlesLargeTransfers(t *testing.T) {
+	t.Parallel()
 	log := &progressLog{}
 	decodeOut[app.CopyOutput](t, runCloud(t, cloudCatalog(t, newMemSpace(), 1<<20), domain.ToolCopy,
 		`{"source":"/root/proj","dest":"space:/proj"}`, memWorld{newMemFS(true, bigTree(2000))}, log))
@@ -560,6 +582,7 @@ func TestProgress_ThrottlesLargeTransfers(t *testing.T) {
 }
 
 func TestFileInfoAndDownloadLinkTools(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	space.seed("test.txt", "content")
 	cat, err := app.RegisterTools(t.Context(), app.Deps{Clock: wallClock{}},
@@ -594,6 +617,7 @@ func (w rootFSWorld) Process() execenv.Process           { return nil }
 func (w rootFSWorld) Ref() execenv.Ref                   { return execenv.Ref{Provider: "root", Handle: "w"} }
 
 func TestCloudPushFailsOnUnreadableSubdir(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		return
 	}
@@ -631,6 +655,7 @@ func TestCloudPushFailsOnUnreadableSubdir(t *testing.T) {
 }
 
 func TestBatchPush_IncrementalSkipsUnchangedReads(t *testing.T) {
+	t.Parallel()
 	const maxFile = 1 << 20
 	space := newMemSpace()
 	cat := cloudCatalog(t, space, maxFile)
@@ -662,6 +687,7 @@ func TestBatchPush_IncrementalSkipsUnchangedReads(t *testing.T) {
 }
 
 func TestBatchPush_AllUnchangedZeroReadsAndProgress(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	cat := cloudCatalog(t, space, 1<<20)
 	f := newMemFS(false, bigTree(200))
@@ -689,6 +715,7 @@ func TestBatchPush_AllUnchangedZeroReadsAndProgress(t *testing.T) {
 }
 
 func TestBatchPush_EmptyRemoteSkipsWalkHash(t *testing.T) {
+	t.Parallel()
 	space := newMemSpace()
 	cat := cloudCatalog(t, space, 1<<20)
 	f := newMemFS(false, bigTree(50))
@@ -702,6 +729,7 @@ func TestBatchPush_EmptyRemoteSkipsWalkHash(t *testing.T) {
 }
 
 func TestBatchPush_UnhashedFallbackAndValidation(t *testing.T) {
+	t.Parallel()
 	t.Run("unhashed_walk_entries", func(t *testing.T) {
 		space := newMemSpace()
 		space.seed("proj/same.txt", "same")
@@ -790,6 +818,7 @@ func TestBatchPush_UnhashedFallbackAndValidation(t *testing.T) {
 }
 
 func TestBatchPush_ConcurrentReadAndCancel(t *testing.T) {
+	t.Parallel()
 	t.Run("concurrent_reads_in_batch", func(t *testing.T) {
 		const n = 4
 		files := make(map[string]string, n)
@@ -872,6 +901,7 @@ func TestBatchPush_ConcurrentReadAndCancel(t *testing.T) {
 }
 
 func TestBatchPush_BatchReader(t *testing.T) {
+	t.Parallel()
 	t.Run("mixed_small_batched_large_concurrent", func(t *testing.T) {
 		files := map[string]string{
 			"/root/proj/s1.txt": "small-1",
@@ -969,6 +999,7 @@ func TestBatchPush_BatchReader(t *testing.T) {
 }
 
 func TestCloudToolsReadSpaceReferences(t *testing.T) {
+	t.Parallel()
 	for name, trees := range paths {
 		t.Run(name, func(t *testing.T) {
 			space := newMemSpace()

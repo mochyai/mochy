@@ -31,6 +31,7 @@ func (optional) InvokableRun(_ context.Context, args string, _ ...einotool.Optio
 
 // Row 15: ” and whitespace arguments of an all-optional tool are {}.
 func TestBlankArgumentsAreEmptyObject(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, append(generalTools(app.GeneralDeps{}), optional{}))
 	for _, a := range []string{"", "  \n", "{}"} {
 		wantExact(t, e.exec(t, e.inv("Optional", a)), false, "args {}")

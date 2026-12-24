@@ -18,6 +18,7 @@ func jsonArgs(v map[string]any) string {
 }
 
 func TestFileTools(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{"notes.txt": "cloud line\n", "docs/c#100%.md": "escaped line\n", "big.png": strings.Repeat("x", 17<<20)}
 	sp := newMemSpace()
 	for p, body := range files {
@@ -85,6 +86,7 @@ func TestFileTools(t *testing.T) {
 // CloudSpace left nil refuses space references while Images still lets
 // Read decode and store local images from the active environment.
 func TestReadFileWithoutCloud(t *testing.T) {
+	t.Parallel()
 	s, images := newImageSession(t)
 	wantText(t, s.call(t, app.ToolReadFile, args("file_path", "space:/x")), true, "File Space is unavailable")
 	wantText(t, s.call(t, app.ToolWriteFile, args("file_path", "space:/x", "content", "y")), true, "File Space is unavailable")

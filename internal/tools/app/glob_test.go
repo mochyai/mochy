@@ -36,6 +36,7 @@ func globLines(t *testing.T, s *session, a map[string]any) []string {
 // Port of TestGlob_BraceExpansion* and the rg flags: braces expanded, no
 // ignore files, hidden files included, oldest first, names at any depth.
 func TestGlobMatchesOldestFirst(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	for i, f := range []string{"z/new.ts", ".hidden.js", "ignored.js", "a.go", ".gitignore"} {
 		s.put(t, f, "x")
@@ -61,6 +62,7 @@ func TestGlobMatchesOldestFirst(t *testing.T) {
 
 // Port of TestGlob_Truncation: 150 files give the 100 oldest and the note.
 func TestGlobTruncation(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	for i := range 150 {
 		f := fmt.Sprintf("f%03d.txt", i)
@@ -76,6 +78,7 @@ func TestGlobTruncation(t *testing.T) {
 
 // Port of fsearch TestGlob_SymlinksNotFollowed.
 func TestGlobSymlinksNotFollowed(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "real/a.go", "")
 	if err := os.Symlink(s.path(t, "real"), s.path(t, "link")); err != nil {
@@ -91,6 +94,7 @@ func TestGlobSymlinksNotFollowed(t *testing.T) {
 
 // No match is empty, a missing directory and an empty pattern are errors.
 func TestGlobEdges(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "a.go", "")
 	wantExact(t, s.call(t, app.ToolGlob, args("pattern", "*.rs")), false, "No files found")
@@ -105,6 +109,7 @@ func TestGlobEdges(t *testing.T) {
 // An absolute pattern names its own search root, and an explicit path
 // beside it is still checked.
 func TestGlobAbsolutePatternChecksPath(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "z/a.ts", "")
 	s.put(t, "a.go", "")
@@ -120,6 +125,7 @@ func TestGlobAbsolutePatternChecksPath(t *testing.T) {
 // Patterns that compile to zero regexes (e.g. "/" or "{,}") must never fall
 // through to an unfiltered Walk; they return "No files found".
 func TestGlobZeroRegexPatternsReturnNoFiles(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "a.go", "x")
 	s.put(t, "sub/b.go", "y")
@@ -168,6 +174,7 @@ func (f walkCountingFS) Walk(ctx context.Context, t execenv.Target, spec execenv
 // Glob traverses a nested directory tree in a single FS.Walk call (zero ReadDir
 // calls) and surfaces Walk's Truncated flag even when zero entries were returned.
 func TestGlobUsesSingleWalkAndSurfacesTruncation(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	for i := range 20 {
 		s.put(t, fmt.Sprintf("d%02d/sub/f%02d.go", i, i), "x")

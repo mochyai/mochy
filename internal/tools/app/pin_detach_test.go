@@ -26,6 +26,7 @@ import (
 )
 
 func TestCatalogTraitsIgnoresAllowTool(t *testing.T) {
+	t.Parallel()
 	cat, err := app.RegisterTools(t.Context(), app.Deps{
 		Clock: wallClock{},
 		AllowTool: func(_ kernel.OwnerID, name tool.ToolName) bool {
@@ -246,6 +247,7 @@ func registerGatingCloud(t *testing.T, space app.CloudSpace) *app.Catalog {
 // and via YieldNow / send-now), so a subsequent switch to B neither redirects
 // the background transfer to B nor clobbers the shared branchOpener cache.
 func TestCloudPullPinWorldAndSwitch(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"run_in_background", "yield_now"} {
 		t.Run(mode, func(t *testing.T) {
 			branches, rw, fsA, fsB := newPinEnv(t)
@@ -326,6 +328,7 @@ func TestCloudPullPinWorldAndSwitch(t *testing.T) {
 // (both ctx cancellation and domain environment errors) aborts in foreground
 // without spawning a background goroutine, returning a receipt, or touching B.
 func TestCloudPullPinWorldFailureAbortsForeground(t *testing.T) {
+	t.Parallel()
 	t.Run("domain error unmounted", func(t *testing.T) {
 		branches, rw, _, fsB := newPinEnv(t)
 		base := newMemSpace()

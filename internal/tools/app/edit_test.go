@@ -24,6 +24,7 @@ func readThenEdit(t *testing.T, name, content, old, new string) (*session, strin
 
 // Ports of TestEditFile_CRLFPreservation and TestEditFile_CRLFNewStringInMarkdown.
 func TestEditKeepsCRLF(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, file, content, old, new, want string }{
 		{"crlf", "crlf.txt", "aaa\r\nbbb\r\nccc\r\n", "bbb", "BBB", "aaa\r\nBBB\r\nccc\r\n"},
 		{"markdown crlf new", "notes.md", "aaa\r\nbbb\r\n", "bbb", "BBB\r\nccc", "aaa\r\nBBB\r\nccc\r\n"},
@@ -40,6 +41,7 @@ func TestEditKeepsCRLF(t *testing.T) {
 
 // Ports of TestEditFile_UnicodeEscapeMatching and TestEditFile_UnicodeEscapeNotMatched.
 func TestEditUnicodeEscapes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, content, old, new, want string }{
 		{"literal old, escaped file", `name = "café"`, "café", "cafés", `name = "cafés"`},
 		{"keeps upper-case hex", `x = "é"`, "é", "éè", `x = "éè"`},
@@ -67,6 +69,7 @@ func TestEditUnicodeEscapes(t *testing.T) {
 // Ports of TestEditFile_StringNotFound, TestEditFile_BinaryFile and
 // TestEditFile_ClaudeCodeWording, compared whole.
 func TestEditOldWording(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f", "a a")
 	s.put(t, "bin.dat", "hello\x00world")
@@ -111,6 +114,7 @@ func TestEditOldWording(t *testing.T) {
 // An empty old_string creates a missing file, or fills an empty one; the
 // success texts are the old ones.
 func TestEditCreateAndSuccessText(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	wantExact(t, s.call(t, app.ToolEditFile, args("file_path", "d/new.txt", "old_string", "", "new_string", "x x\n")), false,
 		"The file d/new.txt has been updated successfully."+domain.FileStateCurrent)
@@ -132,6 +136,7 @@ func TestEditCreateAndSuccessText(t *testing.T) {
 // Ports of write_file_test.go: the three result texts, LF for a new file,
 // CRLF kept for an existing CRLF file, unchanged ignoring line endings.
 func TestWriteResults(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	wantExact(t, s.call(t, app.ToolWriteFile, args("file_path", "sub/new.txt", "content", "a\r\nb\n")), false,
 		"File created successfully at: sub/new.txt"+domain.FileStateCurrent)
@@ -162,6 +167,7 @@ func wantExact(t *testing.T, o toolrt.Outcome, isError bool, want string) {
 // the replacement a second time, so Edit declares Idempotent == No to forbid
 // takeover replay.
 func TestEditDeclaresNonIdempotentForReplay(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	_, traits := s.e.cat.Select(owner, allGroups)
 	if got := traits[app.ToolEditFile]; got.Idempotent != tool.No {

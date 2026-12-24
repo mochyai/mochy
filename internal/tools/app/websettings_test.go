@@ -126,6 +126,7 @@ const unavailableTail = ". The user can choose a search method in Settings â†’ W
 // conversation model; a choice that cannot serve says why and never falls
 // back to another backend.
 func TestSearchResolution(t *testing.T) {
+	t.Parallel()
 	deploy := app.Deployment{SearchName: "firecrawl", Search: namedSearcher("deployment")}
 	auto, byModel := domain.DefaultWeb, domain.WebSettings{Method: domain.SearchByModel}
 	for _, tc := range []struct {
@@ -180,6 +181,7 @@ func TestSearchResolution(t *testing.T) {
 // A model search runs on the caller's route under the call's lease,
 // attributed to its run and tree.
 func TestSearchModelCall(t *testing.T) {
+	t.Parallel()
 	_, calls := webCase{repo: choiceRepo{set: domain.DefaultWeb}, runModel: "id-a"}.run(t, app.ToolWebSearch, `{"query":"go"}`)
 	if len(calls) != 1 {
 		t.Fatalf("calls %+v", calls)
@@ -205,6 +207,7 @@ const fetchUnavailableTail = ". The user can choose a fetch method in Settings â
 // user chose with their key, never another when it has none; on auto the
 // deployment's fetch provider, else the direct fetcher.
 func TestFetchResolution(t *testing.T) {
+	t.Parallel()
 	deploy := app.Deployment{SearchName: "brave", Search: namedSearcher("deployment"), FetchName: "jina", Fetch: namedFetcher("deployment")}
 	fetchBy := func(p string, keys map[string]app.StoredKey) choiceRepo {
 		return choiceRepo{set: domain.WebSettings{Method: domain.SearchAuto, Fetch: domain.FetchByProvider, FetchProvider: p}, keys: keys}
@@ -251,6 +254,7 @@ func (c staticClock) NewTimer(d time.Duration) kernel.Timer { return wallTimer{t
 // process startup time, so a request prefix never drifts across restarts or
 // month boundaries.
 func TestWebSearchDefinitionFixed(t *testing.T) {
+	t.Parallel()
 	var snaps []wire.ToolSnapshot
 	cases := []struct {
 		deps app.WebDeps
@@ -285,6 +289,7 @@ func TestWebSearchDefinitionFixed(t *testing.T) {
 // NewWeb refuses hosted search or fetch maps that do not match the
 // providers a user may choose.
 func TestNewWebChecksHosted(t *testing.T) {
+	t.Parallel()
 	h := hostedAs()
 	delete(h.Search, "tavily")
 	if _, err := app.NewWeb(app.WebDeps{Hosted: h}); err == nil {
@@ -310,6 +315,7 @@ func TestNewWebChecksHosted(t *testing.T) {
 // provider method without one) and keys of unknown providers are refused
 // before the repository is asked; a key of any provider is stored.
 func TestWebUpdateChecks(t *testing.T) {
+	t.Parallel()
 	repo := &countingRepo{}
 	s, err := app.NewWeb(app.WebDeps{Repo: repo, Hosted: hostedAs()})
 	if err != nil {

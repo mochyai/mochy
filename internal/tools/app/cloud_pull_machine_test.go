@@ -17,6 +17,7 @@ import (
 
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	"github.com/mochyai/mochy/internal/execenv"
+	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
@@ -102,10 +103,12 @@ func openMachineWorldForTools(t *testing.T, maxMsg int64) (execenv.World, string
 // a real 1.2 machine world streams through treeFS.Extract -> fs.put, and
 // cloud_push falls back cleanly when treeFS.Archive returns ErrUnsupported.
 func TestCloudPullLargeAttachmentAndFilesOnMachineWorld(t *testing.T) {
+	t.Parallel()
 	// 25 MiB exceeds the 18 MiB single-RPC fs.write base64 limit and requires
 	// multi-segment fs.put via execenv.Trees.Extract.
 	const attSize = 25 << 20
 	bigBytes := bytes.Repeat([]byte("0123456789abcdef"), attSize/16)
+	bigHash := filesdomain.HashOf(bigBytes)
 
 	for _, tc := range []struct {
 		name   string
@@ -115,6 +118,7 @@ func TestCloudPullLargeAttachmentAndFilesOnMachineWorld(t *testing.T) {
 		{"1m", 1 << 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, root := openMachineWorldForTools(t, tc.maxMsg)
 			if _, ok := w.FS().(execenv.Trees); !ok {
 				t.Fatal("1.2 machine world FS does not implement execenv.Trees")
@@ -127,6 +131,7 @@ func TestCloudPullLargeAttachmentAndFilesOnMachineWorld(t *testing.T) {
 				},
 				names:    map[string]string{"k/big": "recording.bin"},
 				zeroHash: map[string]bool{},
+				hashes:   map[string]filesdomain.ContentHash{"k/big": bigHash},
 			}
 			blobs.seed("k/big", "application/octet-stream", bigBytes)
 
@@ -295,6 +300,7 @@ func openCountingMachineWorld(t *testing.T, maxMsg int64, protoOverride *machine
 // files on concurrent fs.read, preserves Unix '\' filenames, fails on growth
 // past 1 MiB with ErrVersionConflict, and falls back to fs.read on a 1.2 daemon.
 func TestCloudPushBatchReaderOnMachineWorld(t *testing.T) {
+	t.Parallel()
 	t.Run("500_small_files_and_backslash_on_1_3", func(t *testing.T) {
 		w, root, gets, reads := openCountingMachineWorld(t, 32<<20, nil, nil)
 		srcDir := filepath.Join(root, "proj")

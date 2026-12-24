@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"image"
-	"image/color"
 	"image/png"
 	"io"
 	"math"
@@ -80,7 +79,7 @@ func newImageSession(t *testing.T) (*session, *imageFiles) {
 func encodePNG(t *testing.T, img image.Image) string {
 	t.Helper()
 	var b bytes.Buffer
-	if err := png.Encode(&b, img); err != nil {
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&b, img); err != nil {
 		t.Fatal(err)
 	}
 	return b.String()
@@ -88,8 +87,11 @@ func encodePNG(t *testing.T, img image.Image) string {
 
 func solid(w, h int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for i := range img.Pix {
-		img.Pix[i] = 0x80
+	if len(img.Pix) > 0 {
+		img.Pix[0] = 0x80
+		for n := 1; n < len(img.Pix); n *= 2 {
+			copy(img.Pix[n:], img.Pix[:n])
+		}
 	}
 	return img
 }
@@ -97,10 +99,13 @@ func solid(w, h int) image.Image {
 func noise(w, h int) image.Image {
 	r := rand.New(rand.NewPCG(1, 2))
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := range h {
-		for x := range w {
-			img.Set(x, y, color.RGBA{uint8(r.IntN(256)), uint8(r.IntN(256)), uint8(r.IntN(256)), 255})
-		}
+	pix := img.Pix
+	for i := 0; i < len(pix); i += 4 {
+		v := r.Uint32()
+		pix[i] = byte(v)
+		pix[i+1] = byte(v >> 8)
+		pix[i+2] = byte(v >> 16)
+		pix[i+3] = 255
 	}
 	return img
 }

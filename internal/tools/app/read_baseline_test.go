@@ -11,6 +11,7 @@ import (
 )
 
 func TestGrepDefaultHeadLimit(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	for i := range 300 {
 		s.put(t, fmt.Sprintf("file-%03d.txt", i), "needle\n")
@@ -43,6 +44,7 @@ func TestGrepDefaultHeadLimit(t *testing.T) {
 }
 
 func TestReadBaselineRules(t *testing.T) {
+	t.Parallel()
 	t.Run("past-end", func(t *testing.T) {
 		s := newSession(t)
 		s.put(t, "file.txt", "old\n")

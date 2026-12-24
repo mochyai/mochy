@@ -44,6 +44,7 @@ func tinyPNGBytes(t *testing.T) []byte {
 // CloudSpace or Space and verifies each enforces PathPolicy.Check (denying
 // personal paths outside AllowOnly and denying writes inside read-only skills).
 func TestAllCloudSpaceToolsEnforcePathPolicy(t *testing.T) {
+	t.Parallel()
 	pngBytes := tinyPNGBytes(t)
 	sp := newMemSpace()
 	sp.seed("secrets/api.key", "super-secret")
@@ -216,6 +217,7 @@ func (f fakeInvProvider) DeferRelease(context.Context, execenv.Ref, execenv.Star
 }
 
 func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	clk := logicalclock.New(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
 	db, err := sqlite.Open(ctx, "sqlite://"+t.TempDir()+"/tools.db", []store.Migrations{envdata.Migrations()})

@@ -31,6 +31,7 @@ func backgrounded(t *testing.T, e shellEnv, cmd string) (toolrt.Invocation, tool
 func generalEnv(t *testing.T) shellEnv { return frozenEnv(t) }
 
 func TestAwaitCallErrors(t *testing.T) {
+	t.Parallel()
 	e := generalEnv(t)
 	inv, d := backgrounded(t, e, "sleep 30")
 	sc := awaitScope(inv.Scope)
@@ -79,6 +80,7 @@ func (f failingWorlds) Open(context.Context, execenv.Ref) (execenv.World, error)
 // transient ErrUnavailable and confirmed ErrOffline) so tools.await reschedules
 // instead of failing the background task.
 func TestAwaitCallKeepsWorldOfflineForReschedule(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -118,6 +120,7 @@ func (s liveStops) Stopping(context.Context, kernel.ExecID) (error, error) { ret
 // continuation as its ctx's cause, and the call it stopped ends
 // cancelled.
 func TestAwaitBackground(t *testing.T) {
+	t.Parallel()
 	errStream, errAwait := errors.New("stream"), errors.New("await")
 	ok := toolrt.Outcome{Result: textResultOf("done")}
 	stop := execdomain.Stopped(execdomain.StopUser)
@@ -190,6 +193,7 @@ func (f *fakeStreams) OpenAttempt(context.Context, kernel.ExecID, kernel.LeaseRe
 // from the background call without a result and without killing the world
 // process, so the next process awaits the same handle and gets the result.
 func TestAwaitYieldDetaches(t *testing.T) {
+	t.Parallel()
 	e := generalEnv(t)
 	inv, d := backgrounded(t, e, gated("a")+"; echo mid; "+gated("go")+"; echo still")
 	// The attempt yields once it has read "mid", while the command waits for
@@ -234,6 +238,7 @@ func (s watchedStop) Stopping(ctx context.Context, _ kernel.ExecID) (error, erro
 // the process it started is killed: the attempt's own reads do not run on
 // the ctx the stop cancelled.
 func TestAwaitStopBeforeTheAttemptReachesTheCall(t *testing.T) {
+	t.Parallel()
 	stop := execdomain.Stopped(execdomain.StopUser)
 	ran := false
 	base := func(ctx context.Context, _ toolrt.AwaitScope, _ tool.Deferred, _ toolrt.Emitter) (toolrt.Outcome, error) {

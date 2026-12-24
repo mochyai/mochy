@@ -67,7 +67,7 @@ func newEnvWith(t *testing.T, d app.Deps, tools []toolrt.Tool) *env {
 	t.Helper()
 	b := fake.NewBackend(t.TempDir())
 	p := b.New()
-	ref, err := p.Ensure(testCtx(t), "w", execenv.Spec{Owner: owner, Label: "t"})
+	ref, err := p.Ensure(testCtx(t), execenv.WorldKey("w-"+rand.Text()), execenv.Spec{Owner: owner, Label: "t"})
 	if err != nil {
 		t.Fatal(err)
 	}

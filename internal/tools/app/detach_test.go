@@ -110,6 +110,7 @@ func awaitMoved(ctx context.Context, cat *app.Catalog, inv toolrt.Invocation, o 
 // the background at exactly 2 minutes with the automatic receipt, keeps
 // running there and gives its result to its await; it runs once.
 func TestWebCallsMoveAfterTwoMinutes(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{app.ToolWebFetch, app.ToolWebSearch} {
 		for _, extra := range []string{``, `,"run_in_background":true`, `,"run_in_background":false`} {
 			for _, d := range []time.Duration{time.Second, domain.AutoBackgroundAfter + time.Second} {
@@ -157,6 +158,7 @@ func TestWebCallsMoveAfterTwoMinutes(t *testing.T) {
 // cannot go to another process, so it keeps its foreground and returns its
 // own result.
 func TestDrainKeepsTheWebCallInTheForeground(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := &slowWeb{}
 		cat := webCatalog(t, w)
@@ -175,6 +177,7 @@ func TestDrainKeepsTheWebCallInTheForeground(t *testing.T) {
 // each call's own start; only the call that runs past them moves, the
 // faster ones and one started later return their own results.
 func TestOnlyTheSlowCallMoves(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := &slowWeb{}
 		cat := webCatalog(t, w)
@@ -223,6 +226,7 @@ func TestOnlyTheSlowCallMoves(t *testing.T) {
 // send-now moves every running call of the batch, each under its own
 // task id, and a moved call goes on after the round's ctx ended.
 func TestSendNowMovesCallsThatOutliveTheRound(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := &slowWeb{release: make(chan struct{})}
 		cat := webCatalog(t, w)
@@ -265,6 +269,7 @@ func TestSendNowMovesCallsThatOutliveTheRound(t *testing.T) {
 // racing the call's end never loses the result nor runs the call twice;
 // it is either the call's own result or a receipt whose await has it.
 func TestSendNowRacingTheEndLosesNothing(t *testing.T) {
+	t.Parallel()
 	for range 100 {
 		w := &slowWeb{release: make(chan struct{})}
 		cat := webCatalog(t, w)
@@ -302,6 +307,7 @@ func TestSendNowRacingTheEndLosesNothing(t *testing.T) {
 // process stopping) ends the call and keeps no result: it went with the
 // process.
 func TestStoppingAMovedCall(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		cause error
@@ -342,6 +348,7 @@ func TestStoppingAMovedCall(t *testing.T) {
 // A stop before the call moved ends it in the foreground: the round sees
 // the tool's error as for any call, and nothing is left to await.
 func TestStopBeforeTheMove(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := &slowWeb{}
 		cat := webCatalog(t, w)
@@ -363,6 +370,7 @@ func TestStopBeforeTheMove(t *testing.T) {
 // yieldable, or a yieldable one in a round that cannot move it (no exec
 // held), never moves, however long it runs.
 func TestCallsThatCannotMoveStayInTheForeground(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := &slowWeb{}
 		cat := webCatalog(t, w)
@@ -402,6 +410,7 @@ func (sleeper) InvokableRun(context.Context, string, ...einotool.Option) (string
 // Port of TestToolDetachRecoversPanic: a panic in a call that may move is
 // that call's error result; the process goes on.
 func TestPanicInAMovableCallIsItsResult(t *testing.T) {
+	t.Parallel()
 	w := &slowWeb{panics: true}
 	cat := webCatalog(t, w)
 	o, err := cat.Execute(t.Context(), webCall(app.ToolWebFetch, fetchArgs(time.Second), make(chan struct{})))
@@ -413,6 +422,7 @@ func TestPanicInAMovableCallIsItsResult(t *testing.T) {
 // Port of TestBackgroundToolMalformedArgsAreToolErrors: arguments that are
 // not a JSON object are the call's tool error; it never runs.
 func TestMovableCallMalformedArgs(t *testing.T) {
+	t.Parallel()
 	w := &slowWeb{}
 	cat := webCatalog(t, w)
 	for _, args := range []string{`[]`, `{bad`} {
@@ -444,6 +454,7 @@ func (s blockedSpace) Read(ctx context.Context, owner kernel.OwnerID, p filesdom
 // reports go to the background attempt's Emitter passed to AwaitCall rather
 // than to the retired foreground Emitter, and a nil Emitter is ignored.
 func TestDetachedTransferForwardsProgressToCurrentEmitter(t *testing.T) {
+	t.Parallel()
 	t.Run("started_in_background", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			space := newMemSpace()
@@ -588,6 +599,7 @@ func (c chunkTool) InvokableRun(_ context.Context, _ string, opts ...einotool.Op
 // Output emitted by a detachable tool switches from the foreground Emitter to
 // the background attempt's Emitter once moved.
 func TestDetachedCallForwardsOutputToCurrentEmitter(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		gate := make(chan struct{})
 		cat, err := app.RegisterTools(t.Context(), app.Deps{Clock: wallClock{}}, []toolrt.Tool{chunkTool{gate: gate}})
@@ -662,6 +674,7 @@ func (l leaseTool) InvokableRun(ctx context.Context, _ string, opts ...einotool.
 // pauses reads during the handoff, returns the background attempt's new
 // lease generation once AwaitCall delivers it, and unblocks on AbortDetached.
 func TestDetachedCallAdvancesLeaseSourceOnBackgroundHandoff(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		gate := make(chan struct{})
 		tl := leaseTool{fgSeen: make(chan kernel.LeaseRef, 1), gate: gate, bgSeen: make(chan kernel.LeaseRef, 1)}
@@ -755,6 +768,7 @@ func (f blockingFetcher) Fetch(ctx context.Context, r web.FetchRequest) (web.Fet
 // item is cancelled before running is cancelled and waited for by
 // AbortDetached and by ReleaseCancelled, leaving nothing to await.
 func TestAbortDetachedCancelsBackgroundCall(t *testing.T) {
+	t.Parallel()
 	t.Run("abort_uncommitted_handoff", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := blockingFetcher{started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{})}

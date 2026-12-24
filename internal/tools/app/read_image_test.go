@@ -19,6 +19,7 @@ import (
 // Old TestReadImagePassesFittingPNGAndJPEGThrough: an image within the
 // limits is stored as it is, with a one-line summary.
 func TestReadImagePassesFittingThrough(t *testing.T) {
+	t.Parallel()
 	var jpg bytes.Buffer
 	if err := jpeg.Encode(&jpg, solid(40, 30), nil); err != nil {
 		t.Fatal(err)
@@ -82,6 +83,7 @@ func TestReadImageRecompressesOverBudget(t *testing.T) {
 // Old TestReadImageConvertsGIFAndWebPToPNG (GIF half): a GIF becomes PNG,
 // an animated one its first frame, without a coordinate note.
 func TestReadImageConvertsGIFToPNG(t *testing.T) {
+	t.Parallel()
 	pal := []color.Color{color.Black, color.White}
 	anim := &gif.GIF{Image: []*image.Paletted{image.NewPaletted(image.Rect(0, 0, 5, 4), pal),
 		image.NewPaletted(image.Rect(0, 0, 5, 4), pal)}, Delay: []int{0, 0}}
@@ -103,6 +105,7 @@ const webp3x2 = "524946461c000000574542505650384c0f0000002f024000100710fd8f02062
 // Old TestReadImageConvertsGIFAndWebPToPNG (WebP half): a WebP becomes PNG
 // without a coordinate note.
 func TestReadImageConvertsWebPToPNG(t *testing.T) {
+	t.Parallel()
 	webp, _ := hex.DecodeString(webp3x2)
 	s, files := newImageSession(t)
 	s.put(t, "a.webp", string(webp))

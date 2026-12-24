@@ -35,6 +35,7 @@ func wall(s string) string { return wallTime.ReplaceAllString(s, "Wall time: 0.0
 // Port of 910e189 TestExecCommandToolContract: the parameters, the one
 // required one, no run_in_background, and the description's promises.
 func TestExecCommandToolContract(t *testing.T) {
+	t.Parallel()
 	info, err := toolInfo(t, frozenEnv(t), app.ToolExecCommand).ParamsOneOf.ToJSONSchema()
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +64,7 @@ func TestExecCommandToolContract(t *testing.T) {
 // Port of 910e189 TestExecCommandReturnsExitWithinYield: a command that
 // exits within the yield answers the exit layout and stays in the call.
 func TestExecCommandReturnsExitWithinYield(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs("echo hello"))
 	inv.YieldNow = make(chan struct{})
@@ -80,6 +82,7 @@ func TestExecCommandReturnsExitWithinYield(t *testing.T) {
 // directory before anything runs; tty runs on a terminal; shell picks the
 // shell.
 func TestExecCommandPassesSpec(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	writeWorldFile(t, e.env, "sub/f.txt", "x")
 	for _, tc := range []struct {
@@ -108,6 +111,7 @@ func TestExecCommandPassesSpec(t *testing.T) {
 // same world works (the old commits-3#42 case, restated for exec_command now
 // that run_in_background is gone).
 func TestExecCommandMalformedTypedArgsStartNothing(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	for _, tc := range []struct{ name, args, param string }{
 		{"tty is text", `{"cmd":"echo ran > marker","tty":"yes"}`, "tty"},
@@ -133,6 +137,7 @@ func TestExecCommandMalformedTypedArgsStartNothing(t *testing.T) {
 // output so far, which the model has then read; its exit later is the
 // task's result, with only what the model did not read.
 func TestExecCommandKeepsRunningCommandAsSession(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, o := e.backgroundAt(t, "building\n", "echo building; "+gated("go")+"; echo done")
 	writeWorldFile(t, e.env, "go", "go")
@@ -161,6 +166,7 @@ func TestExecCommandKeepsRunningCommandAsSession(t *testing.T) {
 // Port of 910e189 TestExecCommandSendNowWhileStartingSkipsYield (B07): a
 // send-now before the wait moves the command to the background at once.
 func TestExecCommandSendNowWhileStartingSkipsYield(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs("sleep 5", "yield_time_ms", 30000))
 	now := make(chan struct{})
@@ -179,6 +185,7 @@ func TestExecCommandSendNowWhileStartingSkipsYield(t *testing.T) {
 // has none): the command keeps running in the background, and its
 // continuation reads the same process on.
 func TestExecCommandDrainMovesTheWait(t *testing.T) {
+	t.Parallel()
 	for _, batch := range []bool{true, false} {
 		t.Run(fmt.Sprintf("batch=%v", batch), func(t *testing.T) {
 			e := frozenEnv(t)
@@ -225,6 +232,7 @@ func stopNow(t *testing.T, e *env, inv toolrt.Invocation, o toolrt.Outcome) tool
 // ends as it exited: 0 completed, non-zero failed, a stop cancelled with
 // the code a shell reports (143 for TERM), in the exit layout.
 func TestExecCommandSessionExitStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, cmd string
 		stop      bool
@@ -265,6 +273,7 @@ func TestExecCommandSessionExitStatus(t *testing.T) {
 // touched. The ten minutes pass on a logical clock once the command has
 // printed.
 func TestExecCommandForegroundLimit(t *testing.T) {
+	t.Parallel()
 	clock := logicalclock.New(time.Now())
 	e := newShellEnv(t, app.Deps{Clock: clock})
 	start := time.Now()
@@ -285,6 +294,7 @@ func TestExecCommandForegroundLimit(t *testing.T) {
 // end of ctx only detaches, and the redispatch reattaches (old
 // TestExecCommandCancelKills; crash-only).
 func TestExecCommandStop(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs("echo begun; sleep 30"))
 	ctx, cancel := context.WithCancelCause(testCtx(t))
@@ -313,6 +323,7 @@ func TestExecCommandStop(t *testing.T) {
 // again to find it. A start refused before anything was sent has no
 // command to kill, and its stop is the call's error as for any tool.
 func TestExecCommandStopDuringStart(t *testing.T) {
+	t.Parallel()
 	t.Run("start sent", func(t *testing.T) {
 		e := frozenEnv(t)
 		inv := e.inv(app.ToolExecCommand, execArgs("sleep 30"))
@@ -401,6 +412,7 @@ func (p startFailProcess) Start(context.Context, execenv.StartKey, execenv.Cmd) 
 // Execute, an unreachable or offline environment becomes an error result for
 // the model rather than failing the run; a gone world is an error result too.
 func TestExecCommandStartFailure(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs("echo hi"))
 	inv.World = startFailWorld{e.world, execenv.ErrUnavailable}
@@ -465,6 +477,7 @@ func (p scriptedStartProcess) Kill(ctx context.Context, key execenv.StartKey, gr
 //   - a transient first failure followed by ErrOffline on retry still stops
 //     an opened world because the first start may have reached the host.
 func TestExecCommandStartRetryAndAbandon(t *testing.T) {
+	t.Parallel()
 	offlineErr := fmt.Errorf("%w: %w", execenv.ErrOffline, execenv.ErrUnavailable)
 
 	t.Run("lost start reply retries once and runs command once", func(t *testing.T) {
@@ -706,6 +719,7 @@ func (f failFS) Walk(context.Context, execenv.Target, execenv.WalkSpec) (execenv
 // results when the environment is offline or temporarily unreachable, and
 // Edit leaves the underlying file unchanged.
 func TestForegroundToolsReturnErrorResultWhenWorldUnreachable(t *testing.T) {
+	t.Parallel()
 	offlineErr := fmt.Errorf("%w: %w", execenv.ErrOffline, execenv.ErrUnavailable)
 	for _, tc := range []struct {
 		name       string
@@ -763,6 +777,7 @@ func readWorldFile(t *testing.T, e *env, path string) string {
 // what the model has not read; in the foreground the call's own result
 // shows the prompt.
 func TestExecCommandHintsOnlyInBackground(t *testing.T) {
+	t.Parallel()
 	// The shell tools' clock runs 50 times faster: the silence is 0.1s.
 	// The catalog's is the wall clock, so the yield waits for the output.
 	e := newShellEnvTimed(t, app.Deps{Clock: wallClock{}}, newFastClock(50))
@@ -814,6 +829,7 @@ func TestExecCommandHintsOnlyInBackground(t *testing.T) {
 // output over the budget keeps head and tail, says how long it was and
 // where the full output went, which Read then reads.
 func TestExecCommandSavesTruncatedOutput(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs(`echo HEAD; i=0; while [ $i -lt 3000 ]; do echo padding-padding; i=$((i+1)); done; echo TAIL; exit 3`))
 	o := e.exec(t, inv)
@@ -850,6 +866,7 @@ func (readOnlyFS) Write(context.Context, execenv.Target, []byte, execenv.Guard) 
 // Port of 910e189 TestExecCommandReportsUnsavedOutput: a full output that
 // cannot be saved says why instead of naming a file.
 func TestExecCommandReportsUnsavedOutput(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs(`i=0; while [ $i -lt 3000 ]; do echo padding-padding; i=$((i+1)); done`))
 	inv.World = readOnlyWorld{e.world}
@@ -883,6 +900,7 @@ func (p failingProcess) Read(ctx context.Context, key execenv.StartKey, off int6
 // alone, as the old exec_command returned it: the output read before it
 // is not in the result.
 func TestExecCommandReadErrorIsTheError(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs("echo first; sleep 2; echo second"))
 	inv.World = failingWorld{e.world}
@@ -917,6 +935,7 @@ func (p blipProcess) Read(ctx context.Context, key execenv.StartKey, off int64, 
 // the same wait, not the call's end: the offset is fixed, so the command's
 // output arrives once the world is back.
 func TestExecCommandWaitsOutAnUnreachableWorld(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	left := 1
 	inv := e.inv(app.ToolExecCommand, execArgs(`echo first; echo second`))
@@ -930,6 +949,7 @@ func TestExecCommandWaitsOutAnUnreachableWorld(t *testing.T) {
 // without an exit status (its world restarted under it) ends as an error
 // that says so, with the exit layout of what it printed.
 func TestExecCommandLostIsError(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv, o := e.background(t, "echo before; sleep 30", "yield_time_ms", 300)
 	if err := e.back.RestartWorld(testCtx(t), e.ref); err != nil {
@@ -944,6 +964,7 @@ func TestExecCommandLostIsError(t *testing.T) {
 // A world that cannot be reopened cannot carry a command to the
 // background: it is stopped instead.
 func TestBackgroundNeedsAddressableWorld(t *testing.T) {
+	t.Parallel()
 	e := frozenEnv(t)
 	inv := e.inv(app.ToolExecCommand, execArgs("sleep 30", "yield_time_ms", 250))
 	inv.YieldNow = make(chan struct{})

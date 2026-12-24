@@ -56,6 +56,7 @@ func readCall(owner kernel.OwnerID, branch kernel.BranchID, sel tool.Selection, 
 // images, or that generates them, gets it without the file tools; a
 // text-only agent with neither does not; inspect_image is gone.
 func TestReadIsTheAttachmentReader(t *testing.T) {
+	t.Parallel()
 	cat := readCatalog(t, newFakeImageBlobs(), &fakeConvImages{})
 	for _, tc := range []struct {
 		name string
@@ -125,6 +126,7 @@ func TestReadAttachment(t *testing.T) {
 // Read reads a stored image up to 32 MiB (files/domain.MaxFitSourceBytes):
 // it asks the store for that bound, and the store enforces it.
 func TestReadAttachmentReadsUpTo32MiB(t *testing.T) {
+	t.Parallel()
 	blobs := newFakeImageBlobs()
 	blobs.seed("u/alice/images/big", "image/png", makePNGBytes(t, 64, 64))
 	blobs.sizes["u/alice/images/big"] = 25 << 20
@@ -143,6 +145,7 @@ func TestReadAttachmentReadsUpTo32MiB(t *testing.T) {
 // are tool errors that say why, an oversized image is refused before its bytes
 // are read, and a binary file attachment returns metadata rather than raw bytes.
 func TestReadAttachmentRefusals(t *testing.T) {
+	t.Parallel()
 	blobs := newFakeImageBlobs()
 	blobs.seed("u/alice/images/orig", "image/png", makePNGBytes(t, 8, 8))
 	blobs.seed("u/o1/report.pdf", "application/pdf", []byte("%PDF-1.7\x00\x01"))
@@ -194,6 +197,7 @@ func TestReadAttachmentRefusals(t *testing.T) {
 // the model sees was saved to, and nothing else: not another call's saved
 // result, though it sits in the same place, nor one a non-web tool saved.
 func TestReadNeedsFileToolsForPaths(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, append(generalTools(app.GeneralDeps{CloudSpace: newMemSpace()}), apptest.WebTools(fakeSearcher{}, fakeFetcher{})...))
 	dir := t.TempDir()
 	saved := func(name string) string {

@@ -617,7 +617,9 @@ func TestCloudPathValidationAndProtectedPrefix(t *testing.T) {
 // Overwriting a cloud file larger than MaxFileBytes with empty content must
 // still write (never misclassified as a no-op because readRaw skipped the body).
 func TestCloudWriteOverwriteOversizedWithEmpty(t *testing.T) {
+	t.Parallel()
 	sp := newMemSpace()
+	sp.setSpaceID("space-oversized")
 	s := newCloudSession(t, sp)
 	p := resourceuri.FormatSpace("huge.txt")
 

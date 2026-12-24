@@ -36,6 +36,7 @@ func grepSession(t *testing.T) *session {
 // Grep goes through the world's processes. These cases hold with rg and
 // with the grep fallback a world without rg uses.
 func TestGrepThroughWorld(t *testing.T) {
+	t.Parallel()
 	s := grepSession(t)
 	for _, tc := range []struct {
 		name string
@@ -64,6 +65,7 @@ func TestGrepThroughWorld(t *testing.T) {
 // matches each name, and content can go without line numbers. They hold
 // with rg too; without it they run the fallback.
 func TestGrepFallbackCases(t *testing.T) {
+	t.Parallel()
 	s := grepSession(t)
 	s.put(t, ".hidden/h.txt", "Hello hidden\n")
 	s.put(t, "bin.dat", "Hello\x00binary\n")
@@ -108,6 +110,7 @@ func (w plainFSWorld) FS() execenv.FS { return plainFS{w.World.FS()} }
 
 // rg alone via Process (without Searcher): type filters and multiline.
 func TestGrepRgOnly(t *testing.T) {
+	t.Parallel()
 	if !worldHasRg() {
 		t.Skip("rg is not on PATH")
 	}
@@ -156,6 +159,7 @@ func (s *session) callIn(t *testing.T, w execenv.World, a map[string]any) toolrt
 // the query and runs no process: its output is rendered as rg's, and its
 // failure is an error, never "no matches".
 func TestGrepUsesWorldSearch(t *testing.T) {
+	t.Parallel()
 	s := grepSession(t)
 	fs := &searchingFS{FS: s.world.FS(), res: execenv.GrepResult{Output: "./b/b.txt:2:Hello again\n"}}
 	w := searchingWorld{World: s.world, fs: fs}
@@ -208,6 +212,7 @@ func (w missingRgWorld) Process() execenv.Process { return missingRgProcess{w.Wo
 // TestGrepErrorsWithoutSearcherOrRG verifies Grep fails cleanly instead of
 // silently degrading to POSIX grep when neither Searcher nor rg is available.
 func TestGrepErrorsWithoutSearcherOrRG(t *testing.T) {
+	t.Parallel()
 	s := grepSession(t)
 	var cmds []execenv.Cmd
 	o := s.callIn(t, missingRgWorld{World: s.world, cmds: &cmds}, args("pattern", "Hello", "type", "go"))
@@ -241,6 +246,7 @@ func (p shellProcess) Start(ctx context.Context, key execenv.StartKey, c execenv
 // The search command runs without a shell, and output on a "no matches"
 // exit is that failure, not an empty result.
 func TestGrepFailureIsNotNoMatches(t *testing.T) {
+	t.Parallel()
 	s := grepSession(t)
 	var cmds []execenv.Cmd
 	o := s.callIn(t, shellWorld{World: s.world, cmds: &cmds}, args("pattern", "Hello"))
@@ -254,6 +260,7 @@ func TestGrepFailureIsNotNoMatches(t *testing.T) {
 // any World, rejects image/binary/missing attachments cleanly, and refuses
 // space:/ paths with guidance without requiring a World.
 func TestGrepAttachmentWithoutWorld(t *testing.T) {
+	t.Parallel()
 	blobs := newFakeImageBlobs()
 	blobs.seed("u/alice/spill", "text/plain; charset=utf-8", []byte("alpha line\nTarget KEY=BLAZE-91483\nomega line\ntarget again\n"))
 	blobs.seed("u/alice/log", "text/plain; charset=utf-8", []byte(strings.Repeat("2026-12-20 INFO heartbeat ok\n", 600_000)+"2026-12-20 ERROR code=LOG-7788\n2026-12-20 INFO recovered\n"))

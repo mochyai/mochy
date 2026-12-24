@@ -60,6 +60,7 @@ func branch(args string, sinceWrite, sinceReminder int) fakeHistory {
 }
 
 func TestTodoReminder(t *testing.T) {
+	t.Parallel()
 	n := domain.TodoReminderTurnTrigger
 	first := inject.Req{Owner: owner, Branch: "b", Run: "r1", FirstOfRun: true, Tools: []string{"Bash", domain.ToolUpdatePlan}}
 	later := first
@@ -145,6 +146,7 @@ func checkShortReminder(t *testing.T, n wire.Node) {
 // First reminder lists open items; 10 turns unchanged emits single-line;
 // compaction or a new update_plan lists open items again.
 func TestTodoReminderSingleLineWhenUnchangedAndResetsOnWriteOrCompaction(t *testing.T) {
+	t.Parallel()
 	n := domain.TodoReminderTurnTrigger
 	rem := app.NewTodoReminder()
 	req := inject.Req{Owner: owner, Branch: "b", Run: "r", FirstOfRun: true, Tools: []string{domain.ToolUpdatePlan}}
@@ -193,6 +195,7 @@ func TestTodoReminderSingleLineWhenUnchangedAndResetsOnWriteOrCompaction(t *test
 // A reminder resets only its own counter: ten turns after it, with the
 // write further back, the next one is due again.
 func TestTodoReminderRepeats(t *testing.T) {
+	t.Parallel()
 	n := domain.TodoReminderTurnTrigger
 	req := inject.Req{Owner: owner, Branch: "b", Run: "r", FirstOfRun: true, Tools: []string{domain.ToolUpdatePlan}}
 	h := branch(runTestsArgs, n, n)
@@ -220,6 +223,7 @@ func TestTodoReminderRepeats(t *testing.T) {
 // commits (FirstOfRun still true) emits no duplicate reminder. ContextEpoch
 // and ContextDelta RoleInjection nodes never falsely reset the counter.
 func TestTodoReminderTakeoverIdempotency(t *testing.T) {
+	t.Parallel()
 	n := domain.TodoReminderTurnTrigger
 	rem := app.NewTodoReminder()
 	req := inject.Req{Owner: owner, Branch: "b", Run: "r1", FirstOfRun: true, Tools: []string{domain.ToolUpdatePlan}}

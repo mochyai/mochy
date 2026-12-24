@@ -15,6 +15,7 @@ import (
 // symlinks (910e189 cmd/mochy/ops.go:454-465): Read, Write and Edit reach
 // files outside the working directory.
 func TestFileToolsOutsideRoot(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	dir := t.TempDir()
 	abs := filepath.Join(dir, "notes", "a.txt")
@@ -45,6 +46,7 @@ func TestFileToolsOutsideRoot(t *testing.T) {
 // The old Read only looked for NUL in the first 512 bytes (910e189
 // internal/tools/read_file.go:132-138): a UTF-16LE file without NUL reads.
 func TestReadUTF16WithoutNUL(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "zh.txt", "\xFF\xFE\x2D\x4E\x87\x65")
 	if o := s.call(t, app.ToolReadFile, args("file_path", "zh.txt")); o.IsError {

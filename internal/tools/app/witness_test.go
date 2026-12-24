@@ -28,6 +28,7 @@ func args(kv ...any) map[string]any {
 // omit external-change notices, and return a fresh FileState baseline so later
 // external edits are detected.
 func TestUnreadEditAndWriteEstablishGuardedBaseline(t *testing.T) {
+	t.Parallel()
 	t.Run("edit", func(t *testing.T) {
 		s := newSession(t)
 		s.put(t, "f.txt", "old\r\nkeep\r\n")
@@ -149,6 +150,7 @@ func TestUnreadEditAndWriteEstablishGuardedBaseline(t *testing.T) {
 
 // A missing file is created with no witness; the create is a baseline.
 func TestCreateNeedsNoRead(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	wantText(t, s.call(t, app.ToolWriteFile, args("file_path", "d/new.txt", "content", "a\n")), false,
 		"File created successfully at: d/new.txt"+domain.FileStateCurrent)
@@ -161,6 +163,7 @@ func TestCreateNeedsNoRead(t *testing.T) {
 // Port of TestFileReadWitnessSupportsReadEditReadEdit and the chained-edit
 // rule: a successful write is a baseline, so edits chain without a reread.
 func TestEditsChain(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f.txt", "first\nsecond\n")
 	s.call(t, app.ToolReadFile, args("file_path", "f.txt", "limit", 1))
@@ -176,6 +179,7 @@ func TestEditsChain(t *testing.T) {
 // Port of TestEditFile_PartialReadAllowsAllTargets: ranges do not decide
 // eligibility (M39), so a partial Read authorises any target.
 func TestPartialReadAllowsAllTargets(t *testing.T) {
+	t.Parallel()
 	for _, all := range []bool{false, true} {
 		s := newSession(t)
 		s.put(t, "p.txt", "seen\nunseen\nseen\n")
@@ -197,6 +201,7 @@ func TestPartialReadAllowsAllTargets(t *testing.T) {
 // fresh Read, whereas Edit and Write proceed against the current version and
 // establish a new baseline without bogus external-change notes.
 func TestCompactedContextAllowsEditAndWriteWhileGuardingDelete(t *testing.T) {
+	t.Parallel()
 	s := newSession(t)
 	s.put(t, "f.txt", "first\nsecond\n")
 	s.call(t, app.ToolReadFile, args("file_path", "f.txt"))

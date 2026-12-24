@@ -376,12 +376,18 @@ func writeEntry(tw *tar.Writer, name string, data []byte) {
 // memSpace is an owner's cloud space in memory: Path → bytes. getErr fails
 // reads of a path, bodyErr cuts them short after their content, putErr
 // fails every write.
+type cachedSpaceHash struct {
+	raw  []byte
+	hash filesdomain.ContentHash
+}
+
 type memSpace struct {
 	mu                sync.Mutex
 	spaceID           string
 	spaceIDErr        error
 	seq               int64
 	data              map[string][]byte
+	hashes            map[string]cachedSpaceHash
 	tokens            map[string]filesdomain.EntryToken
 	mtimes            map[string]time.Time
 	getErr            map[string]error
@@ -463,8 +469,18 @@ func (s *memSpace) view(p string) filesdomain.EntryView {
 	if mod.IsZero() {
 		mod = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
+	var hash filesdomain.ContentHash
+	if cached, ok := s.hashes[p]; ok && len(cached.raw) == len(b) && (len(b) == 0 || &cached.raw[0] == &b[0]) {
+		hash = cached.hash
+	} else {
+		hash = filesdomain.HashOf(b)
+		if s.hashes == nil {
+			s.hashes = map[string]cachedSpaceHash{}
+		}
+		s.hashes[p] = cachedSpaceHash{raw: b, hash: hash}
+	}
 	return filesdomain.EntryView{Owner: owner, Path: fp, Token: tok, Size: int64(len(b)),
-		Hash: filesdomain.HashOf(b), MediaType: "text/plain", Modified: mod}
+		Hash: hash, MediaType: "text/plain", Modified: mod}
 }
 
 func (s *memSpace) Walk(_ context.Context, o kernel.OwnerID, p filesdomain.Path, fn func(filesdomain.EntryView) error) error {

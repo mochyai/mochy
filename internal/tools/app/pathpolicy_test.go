@@ -23,6 +23,7 @@ import (
 )
 
 func TestPathPolicyEnforcedAcrossFileAndCloudTools(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sp := newMemSpace()
 	sp.seed(".agents/memories/global/summary.md", "hello memory\n")
@@ -385,6 +386,7 @@ func TestPathPolicyEnforcedAcrossFileAndCloudTools(t *testing.T) {
 }
 
 func TestPathPolicyValidateWriteCloudAndWorld(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sp := newMemSpace()
 	worldDir := t.TempDir()

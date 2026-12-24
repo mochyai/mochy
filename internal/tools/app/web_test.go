@@ -22,6 +22,7 @@ import (
 )
 
 func TestWebTools(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, allTools(fakeSearcher{}))
 	for _, tc := range []struct {
 		name, tool, args string
@@ -87,6 +88,7 @@ func recordingEnv(t *testing.T) (*env, *recording) {
 // bad input sends nothing; no hits reads "No links found."; the result
 // is external content.
 func TestWebSearch(t *testing.T) {
+	t.Parallel()
 	e, r := recordingEnv(t)
 	for _, args := range []string{`{"query":""}`, `{"query":"x","allowed_domains":["a.com"],"blocked_domains":["b.com"]}`} {
 		if o := e.exec(t, e.inv(app.ToolWebSearch, args)); !o.IsError || o.Sources != nil {
@@ -130,6 +132,7 @@ func TestWebSearch(t *testing.T) {
 // anything is fetched; the page comes back as markdown, and its title,
 // final URL, host and favicon go to the display only, never the model.
 func TestWebFetch(t *testing.T) {
+	t.Parallel()
 	e, r := recordingEnv(t)
 	for _, tc := range []struct{ url, want string }{
 		{"https://e.x/" + strings.Repeat("a", domain.MaxFetchURL), errText("URL exceeds maximum length of 2000 characters")},
@@ -181,6 +184,7 @@ func TestWebFetch(t *testing.T) {
 // page, whole and unprocessed, and the backend is asked for the URL alone:
 // nothing summarizes it (the old tool's prompt argument, commits-2#37).
 func TestWebFetchIgnoresPrompt(t *testing.T) {
+	t.Parallel()
 	e, r := recordingEnv(t)
 	plain := e.exec(t, e.inv(app.ToolWebFetch, `{"url":"https://e.x/page"}`))
 	withPrompt := e.exec(t, e.inv(app.ToolWebFetch, `{"url":"https://e.x/page","prompt":"summarize this in one line"}`))
@@ -213,6 +217,7 @@ func webInfo(t *testing.T, e *env, name string) *schema.ToolInfo {
 // conversation model; one whose channels cannot search answers with what
 // the user and the model can do, and the tool stays in the set.
 func TestSearchWithoutBackend(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, allTools(nil))
 	wantExact(t, e.exec(t, e.inv(app.ToolWebSearch, `{"query":"go"}`)), true,
 		errText(`Web search is unavailable: the channels of model "test-model" have no built-in search. `+
@@ -222,6 +227,7 @@ func TestSearchWithoutBackend(t *testing.T) {
 // The old WebFetch read up to 10MiB (910e189 internal/tools/firecrawl.go:
 // 30-33): a 3MB page comes back whole.
 func TestFetchReadsTenMiB(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, allTools(fakeSearcher{}))
 	o := e.exec(t, e.inv(app.ToolWebFetch, `{"url":"https://e.x/big"}`))
 	if o.IsError || o.Spill == nil || o.Spill.Bytes != 3<<20 {
