@@ -275,38 +275,25 @@ func TestWindowsExecBackgroundChildDoesNotHang(t *testing.T) {
 	h := newHost(t, t.TempDir(), "boot")
 	w, root := h.world()
 	pidFile := filepath.Join(root, "pid")
-	type execOut struct {
-		end proto.End
-		res hostexec.ExecRes
+	start := time.Now()
+	end, res := h.exec(hostexec.ExecReq{World: w, Argv: []string{powerShell(t), "-NoProfile", "-Command",
+		`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; "done"`}}, 30*time.Second)
+	if end.Outcome != proto.OutcomeCompleted || !strings.Contains(string(res.Output), "done") {
+		t.Fatalf("end %+v res %+v %q", end, res, res.Output)
 	}
-	done := make(chan execOut, 1)
-	go func() {
-		end, res := h.exec(hostexec.ExecReq{World: w, Argv: []string{powerShell(t), "-NoProfile", "-Command",
-			`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; "done"`}}, 30*time.Second)
-		done <- execOut{end: end, res: res}
-	}()
+	if d := time.Since(start); d > 15*time.Second {
+		t.Fatalf("took %v", d)
+	}
 	pid := pidIn(t, pidFile)
-	afterStart := time.Now()
-	// Open the background child handle while it may still be alive; if the job
-	// already terminated and reaped it before OpenProcess ran, ERROR_INVALID_PARAMETER
-	// confirms it is already gone.
 	child, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil && !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return
+	}
+	if err != nil {
 		t.Fatalf("open process %d: %v", pid, err)
 	}
-	if err == nil {
-		t.Cleanup(func() { windows.CloseHandle(child) })
-	}
-	got := <-done
-	if got.end.Outcome != proto.OutcomeCompleted || !strings.Contains(string(got.res.Output), "done") {
-		t.Fatalf("end %+v res %+v %q", got.end, got.res, got.res.Output)
-	}
-	if d := time.Since(afterStart); d > 15*time.Second {
-		t.Fatalf("took %v after child start", d)
-	}
-	if child != 0 {
-		gone(t, child, "background child")
-	}
+	t.Cleanup(func() { windows.CloseHandle(child) })
+	gone(t, child, "background child")
 }
 
 // A command outlives the Executor that started it: a new one on the same

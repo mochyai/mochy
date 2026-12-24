@@ -2,7 +2,6 @@ package data_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -153,18 +152,12 @@ func newStormProc(t *testing.T, s *storm, dsn, name string, holds bool) *stormPr
 }
 
 // stormSucceeded is how many items are Succeeded, read through db.
-// A transient MaxTxDuration timeout while workers saturate the 8-conn pool
-// returns -1 so stormProgress retries on the next poll tick instead of
-// aborting prematurely; sustained timeouts still fail at testkit.Patience.
 func stormSucceeded(t *testing.T, db store.DB) int {
 	t.Helper()
 	var n int
 	err := db.Read(t.Context(), func(_ context.Context, q store.Snapshot) error {
 		return query.Of(q).QueryRow(`SELECT count(*) FROM work_items WHERE state = ?`, int(domain.Succeeded)).Scan(&n)
 	})
-	if errors.Is(err, context.DeadlineExceeded) {
-		return -1
-	}
 	if err != nil {
 		t.Fatalf("count succeeded: %v", err)
 	}
@@ -176,11 +169,8 @@ func stormSucceeded(t *testing.T, db store.DB) int {
 // where it is for testkit.Patience, which is a stall, not slowness.
 func stormProgress(t *testing.T, what string, target int, count func() int) {
 	t.Helper()
-	before := 0
 	for {
-		if cur := count(); cur > before {
-			before = cur
-		}
+		before := count()
 		if before >= target {
 			return
 		}
@@ -189,27 +179,14 @@ func stormProgress(t *testing.T, what string, target int, count func() int) {
 	}
 }
 
-// enqueueStorm seeds the full backlog through a dedicated handle on baseDSN
-// (with default MaxTxDuration, uncontended by the 4 storm processes' pools),
-// then retires and removes its setup liveness row before the storm starts.
-func enqueueStorm(t *testing.T, baseDSN string, n int) {
+// Enqueue one item of each kind per transaction to stay within the
+// short transaction deadline derived from stormTTL.
+func enqueueStorm(t *testing.T, db store.DB, st *workdata.Store, n int) {
 	t.Helper()
-	db, err := matrix.OpenWith(store.EnginePG, nil)(t.Context(), baseDSN, []store.Migrations{workdata.Migrations()})
-	if err != nil {
-		t.Fatalf("open enqueue handle: %v", err)
-	}
-	defer func() { _ = db.Close() }()
-	specs := stormSpecs()
-	st := workdata.New(db, workdata.Options{Kinds: func(k domain.KindName) (domain.KindSpec, error) {
-		if sp, ok := specs[k]; ok {
-			return sp, nil
-		}
-		return domain.KindSpec{}, domain.ErrUnknownKind
-	}})
 	q := app.NewQueue(st, wallclock.Clock{})
-	for from := 0; from < n; from += 100 {
+	for from := 0; from < n; from += stormKinds {
 		err := db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
-			for i := from; i < min(from+100, n); i++ {
+			for i := from; i < min(from+stormKinds, n); i++ {
 				kind, payload := stormItem(i)
 				if _, _, err := q.EnqueueTx(ctx, tx, app.EnqueueReq{Kind: kind, Payload: []byte(payload)}); err != nil {
 					return err
@@ -220,19 +197,6 @@ func enqueueStorm(t *testing.T, baseDSN string, n int) {
 		if err != nil {
 			t.Fatalf("enqueue from %d: %v", from, err)
 		}
-	}
-	holder := db.Process().Holder()
-	if err := db.Process().Retire(t.Context()); err != nil {
-		t.Fatalf("retire enqueue handle: %v", err)
-	}
-	if err := db.InTx(t.Context(), func(_ context.Context, tx store.Tx) error {
-		_, err := query.Of(tx).Exec(`DELETE FROM store_processes WHERE holder = ?`, holder)
-		return err
-	}); err != nil {
-		t.Fatalf("delete enqueue liveness row: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close enqueue handle: %v", err)
 	}
 }
 
@@ -247,13 +211,12 @@ func enqueueStorm(t *testing.T, baseDSN string, n int) {
 func TestClaimStormFourProcesses(t *testing.T) {
 	t.Run("pg", func(t *testing.T) {
 		const n = stormItems
-		baseDSN := matrix.PGDatabase(t)
-		enqueueStorm(t, baseDSN, n)
-		dsn := baseDSN + "&liveness_ttl=" + stormTTL.String() + "&max_conns=8"
+		dsn := matrix.PGDatabase(t) + "&liveness_ttl=" + stormTTL.String() + "&max_conns=8"
 		s := &storm{live: map[string]int{}}
 		killed, drained := newStormProc(t, s, dsn, "killed", true), newStormProc(t, s, dsn, "drained", true)
 		a, b := newStormProc(t, s, dsn, "a", false), newStormProc(t, s, dsn, "b", false)
 		t.Cleanup(func() { dumpStorm(t, b.db, killed, drained, a, b) })
+		enqueueStorm(t, a.db, a.st, n)
 		done := func() int { return stormSucceeded(t, b.db) }
 
 		var killedItem, drainedItem domain.ItemID

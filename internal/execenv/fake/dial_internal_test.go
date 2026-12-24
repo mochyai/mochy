@@ -3,42 +3,13 @@
 package fake
 
 import (
-	"fmt"
 	"io"
 	"net"
 	"strconv"
-	"syscall"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
-
-func TestIsConnRefusedForOS(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name string
-		err  error
-		goos string
-		want bool
-	}{
-		{"nil", nil, "windows", false},
-		{"econnrefused darwin", syscall.ECONNREFUSED, "darwin", true},
-		{"econnrefused linux", fmt.Errorf("dial: %w", syscall.ECONNREFUSED), "linux", true},
-		{"econnrefused windows", syscall.ECONNREFUSED, "windows", true},
-		{"wsaeconnrefused windows", fmt.Errorf("connectex: %w", wsaeconnrefused), "windows", true},
-		{"wsaeconnrefused linux", wsaeconnrefused, "linux", false},
-		{"wsaeconnrefused darwin", wsaeconnrefused, "darwin", false},
-		{"other errno windows", syscall.ETIMEDOUT, "windows", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := isConnRefusedForOS(tc.err, tc.goos); got != tc.want {
-				t.Fatalf("isConnRefusedForOS(%v, %q) = %v, want %v", tc.err, tc.goos, got, tc.want)
-			}
-		})
-	}
-}
 
 func TestDialLoopbackIPv6Fallback(t *testing.T) {
 	t.Parallel()

@@ -177,8 +177,8 @@ func testReadBlocksUntilData(t *testing.T, s Subject) {
 func testBackgroundDescendant(t *testing.T, s Subject) {
 	ctx := testCtx(t)
 	w := ensure(t, s).w
-	key := start(t, w, "sleep 60 & echo x")
 	t0 := time.Now()
+	key := start(t, w, "sleep 60 & echo x")
 	e := waitExit(t, w, key)
 	if d := time.Since(t0); d > execenv.SealGrace+3*time.Second || e.Code != 0 {
 		t.Fatalf("Exit %+v after %v, want code 0 within SealGrace", e, d)
@@ -192,9 +192,8 @@ func testBackgroundDescendant(t *testing.T, s Subject) {
 
 func testDescendantOutputWithinSealGrace(t *testing.T, s Subject) {
 	w := ensure(t, s).w
-	fastKey := start(t, w, "echo fast")
 	t0 := time.Now()
-	if out, e := readAll(t, w, fastKey, 0); string(out) != "fast\n" || e.Code != 0 || time.Since(t0) >= execenv.SealGrace {
+	if out, e := run(t, w, "echo fast"); out != "fast\n" || e.Code != 0 || time.Since(t0) >= execenv.SealGrace {
 		t.Fatalf("fast command: output %q exit %+v in %v, want fast within SealGrace", out, e, time.Since(t0))
 	}
 	key := start(t, w, "(sleep 0.2; echo late) & echo early")

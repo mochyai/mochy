@@ -33,22 +33,21 @@ func TestMain(m *testing.M) {
 func TestSmokeSQLite(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	smoke(t, "sqlite:"+filepath.Join(dir, "db"), dir, smokeRun{checkDefaultProbeWindow: true})
+	smoke(t, "sqlite:"+filepath.Join(dir, "db"), dir, smokeRun{})
 }
 
 func TestSmokePostgres(t *testing.T) {
 	t.Parallel()
-	smoke(t, matrix.PGDatabase(t), t.TempDir(), smokeRun{checkDefaultProbeWindow: true})
+	smoke(t, matrix.PGDatabase(t), t.TempDir(), smokeRun{})
 }
 
 // smokeRun is what a smoke case adds to the plain boot: arguments and
 // environment, the startup summary's expected lines and a step run while
 // the server serves, given its address and launch token.
 type smokeRun struct {
-	args, env, logged       []string
-	wantWebSearch           bool
-	checkDefaultProbeWindow bool
-	step                    func(t *testing.T, base, token string)
+	args, env, logged []string
+	wantWebSearch     bool
+	step              func(t *testing.T, base, token string)
 }
 
 // TestSmokeBuiltinPassword drives a real server process configured with
@@ -306,14 +305,8 @@ func smoke(t *testing.T, dsn, dir string, sr smokeRun) {
 	logPath := filepath.Join(dir, "server.log")
 	cmd := exec.Command(os.Args[0], append([]string{"--dsn", dsn, "--state-dir", filepath.Join(dir, "state"), "--listen", "127.0.0.1:0",
 		"--frontend-dir", web, "--log-file", logPath}, sr.args...)...)
-	// Core SQLite/PG smoke cases verify the default 5s probe window; feature-
-	// wiring smoke cases zero the idle probe delay while keeping full SIGTERM
-	// drain verification (just like TestSmokeBuiltinPassword).
-	probeEnv := "MOCHY_DRAIN_PROBE_DELAY=0s"
-	if sr.checkDefaultProbeWindow {
-		probeEnv = "MOCHY_DRAIN_PROBE_DELAY="
-	}
-	cmd.Env = append(os.Environ(), childEnv+"=1", "MOCHY_DRAIN_GRACE=", "SERVER_SHUTDOWN_BUDGET=", probeEnv)
+	// Exercise the default probe window regardless of local drain settings.
+	cmd.Env = append(os.Environ(), childEnv+"=1", "MOCHY_DRAIN_GRACE=", "SERVER_SHUTDOWN_BUDGET=", "MOCHY_DRAIN_PROBE_DELAY=")
 	cmd.Env = append(cmd.Env, sr.env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -383,10 +376,8 @@ func smoke(t *testing.T, dsn, dir string, sr smokeRun) {
 		stop()
 		t.Fatalf("no exit after SIGTERM\n%s", stderr.String())
 	}
-	if sr.checkDefaultProbeWindow {
-		if elapsed := time.Since(sent); elapsed < 5*time.Second {
-			t.Errorf("server exited %s after SIGTERM, before the default 5s probe window ended", elapsed)
-		}
+	if elapsed := time.Since(sent); elapsed < 5*time.Second {
+		t.Errorf("server exited %s after SIGTERM, before the default 5s probe window ended", elapsed)
 	}
 	if !strings.Contains(stderr.String(), "server: stopped: drained") {
 		t.Errorf("stderr lacks the drained stop:\n%s", stderr.String())

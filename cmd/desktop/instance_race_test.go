@@ -17,7 +17,7 @@ import (
 
 func TestTwoConcurrentFirstLaunches(t *testing.T) {
 	useStubShell(t)
-	dir := migratedShortDir(t)
+	dir := shortDir(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	start := make(chan struct{})

@@ -48,12 +48,7 @@ func (s *sink) of(id string) []proto.Chunk {
 // ended waits for the End of id and returns all its chunks.
 func (s *sink) ended(t *testing.T, id string) []proto.Chunk {
 	t.Helper()
-	return s.endedWithin(t, id, 20*time.Second)
-}
-
-func (s *sink) endedWithin(t *testing.T, id string, wait time.Duration) []proto.Chunk {
-	t.Helper()
-	deadline := time.After(wait)
+	deadline := time.After(20 * time.Second)
 	for {
 		cs := s.of(id)
 		if n := len(cs); n > 0 && cs[n-1].End != nil {
@@ -110,17 +105,12 @@ func (h *host) call(id, kind string, req any, timeout time.Duration) (proto.End,
 		h.t.Fatal(err)
 	}
 	h.x.Call(proto.Call{ID: id, Kind: kind, Payload: b, Epoch: 1, TimeoutMS: timeout.Milliseconds()})
-	return h.resultWithin(id, max(20*time.Second, timeout+10*time.Second))
+	return h.result(id)
 }
 
 func (h *host) result(id string) (proto.End, hostexec.Reply) {
 	h.t.Helper()
-	return h.resultWithin(id, 20*time.Second)
-}
-
-func (h *host) resultWithin(id string, wait time.Duration) (proto.End, hostexec.Reply) {
-	h.t.Helper()
-	cs := h.sink.endedWithin(h.t, id, wait)
+	cs := h.sink.ended(h.t, id)
 	var body []byte
 	for i, c := range cs {
 		if c.Seq != int64(i+1) {

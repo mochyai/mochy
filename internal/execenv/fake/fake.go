@@ -14,7 +14,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -244,23 +243,10 @@ func (p *Provisioner) DialLoopback(ctx context.Context, ref execenv.Ref, port ui
 	if err == nil {
 		return conn, nil
 	}
-	if !isConnRefused(err) {
+	if !errors.Is(err, syscall.ECONNREFUSED) {
 		return nil, err
 	}
 	return d.DialContext(ctx, "tcp6", net.JoinHostPort("::1", pstr))
-}
-
-// wsaeconnrefused is Winsock WSAECONNREFUSED (10061), returned by connectex
-// on Windows instead of syscall.ECONNREFUSED.
-const wsaeconnrefused = syscall.Errno(10061)
-
-func isConnRefused(err error) bool {
-	return isConnRefusedForOS(err, runtime.GOOS)
-}
-
-func isConnRefusedForOS(err error, goos string) bool {
-	return errors.Is(err, syscall.ECONNREFUSED) ||
-		(goos == "windows" && errors.Is(err, wsaeconnrefused))
 }
 
 // DaemonStatus reports the fake backend's configured daemon status.
