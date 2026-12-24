@@ -375,6 +375,7 @@ func streamWSLargeTar(size int64) (io.Reader, <-chan [32]byte) {
 }
 
 func TestWSExtractSmallFilesAndHeaderBudget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		maxMsg int64
@@ -383,6 +384,7 @@ func TestWSExtractSmallFilesAndHeaderBudget(t *testing.T) {
 		{"1m", 1 << 20},
 	} {
 		t.Run("500_small/"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			env := startWSTreeEnv(t, tc.maxMsg, proto.Current)
 			trees, ok := env.world.FS().(execenv.Trees)
 			if !ok {
@@ -422,6 +424,7 @@ func TestWSExtractSmallFilesAndHeaderBudget(t *testing.T) {
 	// on the wire), so omitting putHeadBudget blows past the 1 MiB WS frame
 	// limit and under-counting JSON escaping flushes too few batches.
 	t.Run("2500_escaped_names/1m", func(t *testing.T) {
+		t.Parallel()
 		env := startWSTreeEnv(t, 1<<20, proto.Current)
 		trees := env.world.FS().(execenv.Trees)
 		dir, err := env.world.FS().Resolve(t.Context(), "esc")
@@ -472,6 +475,7 @@ func TestWSExtractSmallFilesAndHeaderBudget(t *testing.T) {
 }
 
 func TestWSExtractLargeFiles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		size   int64
@@ -483,6 +487,7 @@ func TestWSExtractLargeFiles(t *testing.T) {
 		{"105m/1m", 105 << 20, 1 << 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			env := startWSTreeEnv(t, tc.maxMsg, proto.Current)
 			trees := env.world.FS().(execenv.Trees)
 			dir, err := env.world.FS().Resolve(t.Context(), "large")
@@ -514,6 +519,7 @@ func TestWSExtractLargeFiles(t *testing.T) {
 }
 
 func TestWSProtocol11FallbackAndUnixBackslashParity(t *testing.T) {
+	t.Parallel()
 	// A daemon negotiating 1.1 over real WS must not expose execenv.Trees.
 	env11 := startWSTreeEnv(t, 32<<20, proto.Version{Major: 1, Minor: 1})
 	if _, ok := env11.world.FS().(execenv.Trees); ok {
@@ -574,6 +580,7 @@ func TestWSProtocol11FallbackAndUnixBackslashParity(t *testing.T) {
 }
 
 func TestWSBulkFSReadFilesAndProtocolGating(t *testing.T) {
+	t.Parallel()
 	// A 1.2 WS daemon exposes Trees but NOT BatchReader.
 	env12 := startWSTreeEnv(t, 32<<20, proto.Version{Major: 1, Minor: 2})
 	if _, ok := env12.world.FS().(execenv.Trees); !ok {
@@ -586,6 +593,7 @@ func TestWSBulkFSReadFilesAndProtocolGating(t *testing.T) {
 	// Both 1 MiB and 32 MiB MaxMessageBytes pass 500 x 2 KiB small files in <= 2 fs.get RPCs.
 	for _, maxMsg := range []int64{1 << 20, 32 << 20} {
 		t.Run(fmt.Sprintf("maxMsg=%dMiB", maxMsg>>20), func(t *testing.T) {
+			t.Parallel()
 			env := startWSTreeEnv(t, maxMsg, proto.Current)
 			br, ok := env.world.FS().(execenv.BatchReader)
 			if !ok {

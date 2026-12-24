@@ -16,6 +16,7 @@ import (
 // else; whatever it answers, the one reply is a close with reason "protocol",
 // after which it stops, keeps its key and tells its user to upgrade.
 func TestLegacyClientSeesFixedFrames(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		kind  int
@@ -27,6 +28,7 @@ func TestLegacyClientSeesFixedFrames(t *testing.T) {
 		{"empty", websocket.TextMessage, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s := newServer(t)
 			c := s.dial("/machine/v1/connect", nil)
 			_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))

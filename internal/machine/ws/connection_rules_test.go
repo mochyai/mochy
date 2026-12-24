@@ -11,6 +11,7 @@ import (
 )
 
 func TestHelloSignatureNotReplayable(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	first := s.dial(proto.PathConnect, nil)
@@ -40,6 +41,7 @@ func TestHelloSignatureNotReplayable(t *testing.T) {
 }
 
 func TestReconnectDBErrorKeepsLiveConnection(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	old := s.dial(proto.PathConnect, nil)
@@ -60,6 +62,7 @@ func TestReconnectDBErrorKeepsLiveConnection(t *testing.T) {
 }
 
 func TestBadFrameAfterWelcomeClosesProtocol(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		kind int
@@ -75,6 +78,7 @@ func TestBadFrameAfterWelcomeClosesProtocol(t *testing.T) {
 		{"call from the daemon", websocket.TextMessage, `{"v":{"major":1},"t":"call","call":{"id":"c","kind":"exec.run","epoch":1,"timeout_ms":1000}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s := newServer(t)
 			id, key := s.pair()
 			c := s.dial(proto.PathConnect, nil)

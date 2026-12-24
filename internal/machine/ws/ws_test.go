@@ -200,6 +200,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 // Identity and owner come from the stored row matching the verified key;
 // the welcome carries the epoch and the full message limit.
 func TestConnectValidKeyIsWelcomed(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	m := hello(t, s.dial(proto.PathConnect, nil), id, key, proto.Current)
@@ -212,6 +213,7 @@ func TestConnectValidKeyIsWelcomed(t *testing.T) {
 // A bad signature, a key for another machine, or a machine that does not
 // exist is revoked; nothing comes online.
 func TestConnectRejectsBadSignatureAndUnknownMachine(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	other, otherKey := s.pair()
@@ -231,6 +233,7 @@ func TestConnectRejectsBadSignatureAndUnknownMachine(t *testing.T) {
 // revoked: the daemon keeps its key and reconnects; once the database is
 // back the same key is welcomed, and nothing was revoked.
 func TestConnectDBErrorIsUnavailableNotRevoked(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	s.down.Store(true)
@@ -247,6 +250,7 @@ func TestConnectDBErrorIsUnavailableNotRevoked(t *testing.T) {
 // A version the server does not speak is a protocol close, not revoked, so
 // the daemon keeps its key and tells its user to upgrade; garbage too.
 func TestConnectProtocolMismatchIsProtocol(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	wantClose(t, hello(t, s.dial(proto.PathConnect, nil), id, key, proto.Version{Major: 1, Minor: proto.Current.Minor + 1}), proto.CloseProtocol)
@@ -267,6 +271,7 @@ func TestConnectProtocolMismatchIsProtocol(t *testing.T) {
 // Before the key is verified a message may be 64 KiB: a larger one drops
 // the connection. After, the configured limit applies.
 func TestConnectHandshakeLimitThenFullLimit(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	c := s.dial(proto.PathConnect, nil)
@@ -299,6 +304,7 @@ func TestConnectHandshakeLimitThenFullLimit(t *testing.T) {
 
 // A browser's request is refused before the upgrade.
 func TestConnectRejectsBrowserOrigin(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	_, resp, err := websocket.DefaultDialer.Dial(s.url+proto.PathConnect, http.Header{"Origin": {"https://evil.example"}})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
@@ -309,6 +315,7 @@ func TestConnectRejectsBrowserOrigin(t *testing.T) {
 // A newer connection of the machine takes over; the old one is closed
 // replaced, so its daemon stops instead of taking it back.
 func TestConnectNewConnectionReplacesOld(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	old := s.dial(proto.PathConnect, nil)
@@ -324,6 +331,7 @@ func TestConnectNewConnectionReplacesOld(t *testing.T) {
 
 // Revoking closes the live connection revoked; the key is refused after.
 func TestRevokeClosesRevoked(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	id, key := s.pair()
 	c := s.dial(proto.PathConnect, nil)
@@ -342,6 +350,7 @@ func TestRevokeClosesRevoked(t *testing.T) {
 // upgrade: its challenge, then close with reason "protocol", whatever it
 // answered. The old client then stops and keeps its key.
 func TestLegacyClientIsToldToUpgrade(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	c := s.dial("/machine/v1/connect", nil)
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -427,6 +436,7 @@ func sendSignedHello(t *testing.T, c *websocket.Conn, id kernel.MachineID, key e
 // disconnects that epoch, releasing its holding and leaving the machine free
 // to reconnect.
 func TestWelcomeFailureReleasesHolding(t *testing.T) {
+	t.Parallel()
 	s := startServer(t, func(c net.Conn) net.Conn { return &welcomeFailConn{Conn: c} })
 	id, key := s.pair()
 
@@ -455,6 +465,7 @@ func TestWelcomeFailureReleasesHolding(t *testing.T) {
 // When a newer connection supersedes an epoch stalled in Welcome, the stalled
 // handler's deferred Disconnect leaves the newer epoch intact.
 func TestWelcomeFailureDoesNotDropNewerEpoch(t *testing.T) {
+	t.Parallel()
 	atWelcome := make(chan struct{})
 	s := startServer(t, func(c net.Conn) net.Conn {
 		return &welcomeFailConn{Conn: c, block: true, at: atWelcome, cut: make(chan struct{})}

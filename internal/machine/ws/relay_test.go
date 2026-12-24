@@ -276,6 +276,7 @@ func startWSRelayEnv(t *testing.T, serverMax, daemonVer proto.Version) *wsRelayE
 }
 
 func TestWSRelayProto14NegotiationEmitsWroteProgressBeforeHead(t *testing.T) {
+	t.Parallel()
 	bodyRead := make(chan struct{})
 	releaseHead := make(chan struct{})
 	var releaseOnce sync.Once
@@ -361,6 +362,7 @@ func TestWSRelayProto14NegotiationEmitsWroteProgressBeforeHead(t *testing.T) {
 }
 
 func TestWSRelayProto13NegotiationOmitsProgressChunk(t *testing.T) {
+	t.Parallel()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
 		_, _ = io.WriteString(w, "v13-stream")
@@ -404,6 +406,7 @@ func TestWSRelayProto13NegotiationOmitsProgressChunk(t *testing.T) {
 }
 
 func TestWSRelayProto14Early413HasNoLateProgressChunk(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
