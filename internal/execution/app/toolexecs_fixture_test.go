@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,7 +46,17 @@ func onStores(t *testing.T, fn func(t *testing.T, s streams)) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		go es.Batcher().Run(t.Context())
+		ctx, cancel := context.WithCancel(t.Context())
+		var batch sync.WaitGroup
+		batchErr := make(chan error, 1)
+		batch.Go(func() { batchErr <- es.Batcher().Run(ctx) })
+		t.Cleanup(func() {
+			cancel()
+			batch.Wait()
+			if err := <-batchErr; err != nil {
+				t.Errorf("batcher: %v", err)
+			}
+		})
 		fn(t, streams{db: db, exec: svc, store: es})
 	})
 }

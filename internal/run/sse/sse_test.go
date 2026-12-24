@@ -148,8 +148,16 @@ func newFixtureReading(t *testing.T, batch int) *fixture {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go es.Batcher().Run(ctx)
+	var batchWG sync.WaitGroup
+	batchErr := make(chan error, 1)
+	batchWG.Go(func() { batchErr <- es.Batcher().Run(ctx) })
+	t.Cleanup(func() {
+		cancel()
+		batchWG.Wait()
+		if err := <-batchErr; err != nil {
+			t.Errorf("batcher: %v", err)
+		}
+	})
 
 	blobs, err := localfs.New(localfs.Config{Root: t.TempDir(), BaseURL: "/api/blob"})
 	if err != nil {

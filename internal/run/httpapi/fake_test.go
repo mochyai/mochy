@@ -84,8 +84,16 @@ func newWorld(t *testing.T, db store.DB) *world {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go es.Batcher().Run(ctx)
+	var batch sync.WaitGroup
+	batchErr := make(chan error, 1)
+	batch.Go(func() { batchErr <- es.Batcher().Run(ctx) })
+	t.Cleanup(func() {
+		cancel()
+		batch.Wait()
+		if err := <-batchErr; err != nil {
+			t.Errorf("batcher: %v", err)
+		}
+	})
 	reg := msgwire.NewRegistry()
 	conv, inbox := conversationdata.New(db, reg), inboxdata.New(db)
 	runs := app.NewRuns(exec)

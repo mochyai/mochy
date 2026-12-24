@@ -38,16 +38,25 @@ type followed struct {
 func follows(t *testing.T, e *env, id kernel.ExecID) *followed {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(bg, 3*testkit.Patience)
-	t.Cleanup(cancel)
 	f := &followed{items: make(chan app.FollowItem, 64), err: make(chan error, 1)}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 	go func() {
+		defer close(done)
 		defer close(f.items)
 		for it, err := range e.svc.Follow(ctx, owner, id, kernel.Cursor{}) {
 			if err != nil {
 				f.err <- err
 				return
 			}
-			f.items <- it
+			select {
+			case f.items <- it:
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 	return f
