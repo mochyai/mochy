@@ -10,7 +10,8 @@ import (
 )
 
 func TestRunMemStore(t *testing.T) {
-	Run(t, func(t *testing.T) Subject {
+	t.Parallel()
+	RunParallel(t, func(t *testing.T) Subject {
 		m := NewMem(t)
 		return Subject{Store: m, AckLost: ackLost{m}, Client: m.Client(), OwnHandler: true, CreateOnly: true}
 	})

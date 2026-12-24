@@ -4,12 +4,14 @@ package s3server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -36,6 +38,58 @@ type Server struct {
 	// Endpoint is its S3 endpoint on loopback, e.g. http://127.0.0.1:41234.
 	Endpoint string
 	name     string
+	shared   bool
+}
+
+// Main runs a test binary's tests with Start sharing one tmpfs object store
+// container (started lazily on first Start call) instead of launching a new
+// container per test, and removes it when the tests end:
+//
+//	func TestMain(m *testing.M) { os.Exit(s3server.Main(m)) }
+func Main(m *testing.M) int {
+	shared.on = true
+	code := m.Run()
+	if err := shared.remove(); err != nil {
+		fmt.Fprintf(os.Stderr, "s3server: remove shared container: %v\n", err)
+		code = max(code, 1)
+	}
+	return code
+}
+
+var shared = &sharedServer{}
+
+type sharedServer struct {
+	on  bool
+	mu  sync.Mutex
+	srv *Server
+}
+
+func (sh *sharedServer) get(t *testing.T) *Server {
+	t.Helper()
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if sh.srv != nil {
+		return sh.srv
+	}
+	RequireDocker(t)
+	s := startContainer(t, true)
+	docker(t, time.Minute, "exec", s.name, "mc", "alias", "set", "local", "http://127.0.0.1:9000", AccessKey, SecretKey)
+	sh.srv = s
+	return s
+}
+
+func (sh *sharedServer) remove() error {
+	sh.mu.Lock()
+	s := sh.srv
+	sh.srv = nil
+	sh.mu.Unlock()
+	if s == nil {
+		return nil
+	}
+	if out, err := exec.Command("docker", "rm", "-f", s.name).CombinedOutput(); err != nil {
+		return fmt.Errorf("docker rm %s: %w %s", s.name, err, out)
+	}
+	return nil
 }
 
 // RequireDocker skips t when docker cannot run a container, or fails it
@@ -70,28 +124,55 @@ func Isolate(t *testing.T) {
 }
 
 // Start runs a fresh store on tmpfs, removed when t ends, and Isolates t.
+// Under Main, Start reuses one shared container per test binary and cleans up
+// each test's buckets on t.Cleanup instead of restarting the container.
 func Start(t *testing.T) *Server {
 	t.Helper()
+	if shared.on {
+		s := shared.get(t)
+		Isolate(t)
+		return s
+	}
 	RequireDocker(t)
+	s := startContainer(t, false)
+	Isolate(t)
+	return s
+}
+
+func startContainer(t *testing.T, isShared bool) *Server {
+	t.Helper()
 	name := "mochy-s3-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	// Docker picks the host port: a port chosen here and freed before the
 	// run can be taken by a parallel test in between.
 	docker(t, 3*time.Minute, "run", "-d", "--name", name, "-p", "127.0.0.1::9000", "--tmpfs", "/data",
 		"-e", "MINIO_ROOT_USER="+AccessKey, "-e", "MINIO_ROOT_PASSWORD="+SecretKey, Image, "server", "/data")
-	t.Cleanup(func() {
-		if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil {
-			t.Errorf("docker rm %s: %v %s", name, err, out)
-		}
-	})
-	s := &Server{Endpoint: "http://" + hostPort(t, name, "9000/tcp"), name: name}
+	if !isShared {
+		t.Cleanup(func() {
+			if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil {
+				t.Errorf("docker rm %s: %v %s", name, err, out)
+			}
+		})
+	}
+	s := &Server{Endpoint: "http://" + hostPort(t, name, "9000/tcp"), name: name, shared: isShared}
 	s.waitReady(t)
-	Isolate(t)
 	return s
 }
 
-// Bucket creates the bucket name, which must be new on this server.
+// Bucket creates the bucket name, which must be new on this server. Under Main
+// the bucket is removed on t.Cleanup so repeated runs (-count=N) stay isolated.
 func (s *Server) Bucket(t *testing.T, name string) {
 	t.Helper()
+	if s.shared {
+		docker(t, time.Minute, "exec", s.name, "mc", "mb", "local/"+name)
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if out, err := exec.CommandContext(ctx, "docker", "exec", s.name, "mc", "rb", "--force", "local/"+name).CombinedOutput(); err != nil {
+				t.Errorf("docker rm bucket %s: %v %s", name, err, out)
+			}
+		})
+		return
+	}
 	docker(t, time.Minute, "exec", s.name, "sh", "-c",
 		"mc alias set local http://127.0.0.1:9000 "+AccessKey+" "+SecretKey+" >/dev/null && mc mb local/"+name)
 }

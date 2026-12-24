@@ -48,6 +48,8 @@ func (d dropAcks) Do(r *http.Request) (*http.Response, error) {
 
 var plainClient = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
+func TestMain(m *testing.M) { os.Exit(s3server.Main(m)) }
+
 // TestContract runs the blob contract on a real object store. Every subject
 // is a fresh prefix of one bucket, so the whole suite also runs through
 // the prefix.
