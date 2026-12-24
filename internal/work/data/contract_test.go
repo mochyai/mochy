@@ -14,6 +14,7 @@ import (
 
 // TestItemsContract runs the Items contract on both engines.
 func TestItemsContract(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{workdata.Migrations()}, func(t *testing.T, db store.DB) {
 		worktest.Run(t, func(_ *testing.T, env worktest.Env) worktest.Subject { return newSubject(db, env) })
 	})
@@ -51,6 +52,7 @@ func (subject) Wakes(context.Context) <-chan store.Hint { return nil }
 // degraded Candidates: every invariant an inexact index keeps still holds,
 // and what it gets wrong is made up by a wake.
 func TestItemsContractDegraded(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{workdata.Migrations()}, func(t *testing.T, db store.DB) {
 		worktest.Run(t, func(t *testing.T, env worktest.Env) worktest.Subject {
 			return worktest.DegradeSubject(t, newSubject(db, env), db.Hints())

@@ -28,6 +28,7 @@ func TestCrashThenReopenDegradedBus(t *testing.T) {
 // a Resync, ClaimLoops still run each due item exactly once: one loop on
 // SQLite, two processes on PG.
 func TestClaimLoopDegradedBus(t *testing.T) {
+	t.Parallel()
 	matrix.Reopen(t, []store.Migrations{workdata.Migrations()}, "", func(t *testing.T, open func(*testing.T) store.DB) {
 		dbs := []store.DB{open(t)}
 		if dbs[0].Engine() == store.EnginePG {
@@ -111,6 +112,7 @@ func waitSucceeded(t *testing.T, st *workdata.Store, id domain.ItemID) {
 // make-up wake can claim one it dropped; later ones need a NextDue the
 // index may report late; a batch sharing a FenceKey waits for the key.
 func TestClaimLoopDegradedCandidates(t *testing.T) {
+	t.Parallel()
 	matrix.Reopen(t, []store.Migrations{workdata.Migrations()}, "", func(t *testing.T, open func(*testing.T) store.DB) {
 		dbs := []store.DB{open(t)}
 		if dbs[0].Engine() == store.EnginePG {

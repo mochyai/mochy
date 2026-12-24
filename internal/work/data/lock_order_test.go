@@ -57,6 +57,7 @@ func (d *gateDB) InTx(ctx context.Context, fn func(context.Context, store.Tx) er
 // TestClaimAndVoidLockOrder verifies Acquire and VoidTx lock store_leases
 // before work_items, avoiding a PostgreSQL deadlock redo when they race.
 func TestClaimAndVoidLockOrder(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{workdata.Migrations()}, func(t *testing.T, base store.DB) {
 		if base.Engine() != store.EnginePG {
 			t.Skip("concurrent row locks require PostgreSQL")

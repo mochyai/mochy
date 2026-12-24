@@ -17,6 +17,7 @@ import (
 // panics fails only its own attempt, with no retry, class panic; the
 // process keeps claiming and runs the next item.
 func TestPanickingHandlerDoesNotStopTheProcess(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{workdata.Migrations()}, func(t *testing.T, db store.DB) {
 		f := newFx(db)
 		boom := f.enqueue(t, "job", "boom")

@@ -21,6 +21,7 @@ import (
 )
 
 func TestMigrationParity(t *testing.T) {
+	t.Parallel()
 	storetest.CheckMigrationParity(t, []store.Migrations{workdata.Migrations()})
 }
 
@@ -300,6 +301,7 @@ func (f *fx) state(t *testing.T, id domain.ItemID) domain.ItemState {
 }
 
 func TestStore(t *testing.T) {
+	t.Parallel()
 	ran := map[store.Engine]bool{}
 	var mu sync.Mutex
 	matrix.Run(t, []store.Migrations{workdata.Migrations()}, func(t *testing.T, db store.DB) {

@@ -419,3 +419,68 @@ func TestFullBatchClaimsAgainAtOnce(t *testing.T) {
 		}
 	})
 }
+
+// TestContendedFullBatchReReadsBehindPeers: if a full candidate batch claims
+// zero items because a peer took those items/fence keys between Candidates and
+// Acquire, the loop re-reads once to claim free due items behind the batch
+// instead of parking until a later Hint.
+func TestContendedFullBatchReReadsBehindPeers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		spec := testKindSpec()
+		spec.FenceKey = func(_ domain.ItemID, payload []byte) string { return string(payload) }
+		e := &env{clock: logicalclock.New(testStart.Add(time.Millisecond)), kinds: NewRegistry(), hints: newFakeHints()}
+		if err := e.kinds.Register(KindReg{Name: "k", Spec: spec, Handler: noop, MaxConcurrent: 4}); err != nil {
+			t.Fatal(err)
+		}
+		e.items = newFakeItems(e.kinds.Spec, e.clock)
+		q := e.queue()
+		first, _, _ := q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("shared"), Due: testStart})
+		second, _, _ := q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("shared"), Due: testStart.Add(time.Microsecond)})
+		behind, _, _ := q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("free"), Due: testStart.Add(2 * time.Microsecond)})
+
+		// Simulate a peer claiming the first item on "shared" right after our
+		// Candidates read returned [first, second] (full batch of 2) and before
+		// our first Acquire runs.
+		raced := false
+		items := &hookItems{
+			Items: e.items,
+			onAcquire: func(id domain.ItemID) {
+				if raced {
+					return
+				}
+				raced = true
+				e.claimAs(t, "peer", first)
+			},
+		}
+		opts := testOpts()
+		opts.ClaimBatch = 2
+		p := NewProcess(newFakeLive("h1"), opts)
+		l := e.loop(p)
+		l.Items = items
+		l.Attempt.Items = items
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); l.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+		synctest.Wait()
+
+		if s := e.items.item(behind).State; s != domain.Succeeded {
+			t.Fatalf("item %s behind contended batch is %v, want Succeeded", behind, s)
+		}
+		if s := e.items.item(second).State; s != domain.Scheduled {
+			t.Fatalf("item %s on peer's key is %v, want Scheduled", second, s)
+		}
+	})
+}
+
+type hookItems struct {
+	Items
+	onAcquire func(domain.ItemID)
+}
+
+func (h *hookItems) Acquire(ctx context.Context, id domain.ItemID, now time.Time, spec domain.KindSpec) (AttemptInput, error) {
+	if h.onAcquire != nil {
+		h.onAcquire(id)
+	}
+	return h.Items.Acquire(ctx, id, now, spec)
+}

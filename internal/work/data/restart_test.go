@@ -23,7 +23,9 @@ func (f handlerFunc) Handle(ctx context.Context, in app.AttemptInput) domain.Out
 // without Retire). A new process on the same storage takes the Running item
 // over and runs it: on SQLite within a second of reopening (D-r2-10), on
 // PG once the crashed liveness row expires.
-func TestCrashThenReopenTakesOver(t *testing.T) { crashThenReopen(t) }
+func TestCrashThenReopenTakesOver(t *testing.T) {
+	crashThenReopen(t)
+}
 
 func crashThenReopen(t *testing.T, opts ...matrix.Option) {
 	const ttl = 3 * time.Second

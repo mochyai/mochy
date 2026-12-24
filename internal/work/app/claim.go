@@ -55,8 +55,11 @@ func (u ClaimLoop) Run(ctx context.Context) {
 	defer u.Process.close()
 	// orphans stays set from a Resync until a round has read this
 	// identity's orphans and found a slot for each of them; failures
-	// counts the rounds in a row that failed.
+	// counts the rounds in a row that failed; zeroClaimIDs tracks a full
+	// batch that claimed nothing due to peer contention so we re-read once
+	// the batch changes without spinning on persistently blocked keys.
 	orphans, failures := false, 0
+	var zeroClaimIDs map[domain.ItemID]struct{}
 	for ctx.Err() == nil && !u.Process.Draining() {
 		r := u.round(ctx, orphans)
 		orphans = r.orphans
@@ -66,8 +69,14 @@ func (u ClaimLoop) Run(ctx context.Context) {
 			failures = 0
 		}
 		if r.more {
+			zeroClaimIDs = nil
 			continue
 		}
+		if len(r.contended) > 0 && !sameIDSet(r.contended, zeroClaimIDs) {
+			zeroClaimIDs = r.contended
+			continue
+		}
+		zeroClaimIDs = nil
 		next := r.next
 		if r.failed {
 			retry := u.Clock.Now().Add(kernel.ReadRetryDelay(failures))
@@ -85,10 +94,13 @@ func (u ClaimLoop) Run(ctx context.Context) {
 // so another round should start at once; orphans, that this identity's
 // orphans are still to be taken over; next, the first future Due of the
 // kinds with a free slot (zero for none); failed, that a read or an
-// Acquire failed, so the round has to be tried again.
+// Acquire failed, so the round has to be tried again; contended holds the
+// candidate IDs of a full batch that claimed zero items solely because of
+// concurrent peer claims/leases.
 type roundResult struct {
 	more, orphans, failed bool
 	next                  time.Time
+	contended             map[domain.ItemID]struct{}
 }
 
 // round claims one batch, with this identity's orphans first when orphans
@@ -123,7 +135,7 @@ func (u ClaimLoop) round(ctx context.Context, orphans bool) roundResult {
 		res.orphans = res.failed
 		views = append(own, views...)
 	}
-	claimed := 0
+	claimed, contended := 0, 0
 	for i, v := range views {
 		reg, err := u.Kinds.Lookup(v.Kind)
 		if err != nil {
@@ -148,15 +160,39 @@ func (u ClaimLoop) round(ctx context.Context, orphans bool) roundResult {
 		case !skippable(err):
 			res.failed = true
 			res.orphans = res.orphans || i < len(own)
+		case !errors.Is(err, store.ErrProcessStopped):
+			if i >= len(own) {
+				contended++
+			}
 		}
 	}
-	res.more = claimed > 0 && len(views)-len(own) == limit
+	fullBatch := len(views)-len(own) == limit
+	res.more = claimed > 0 && fullBatch
+	if claimed == 0 && !res.failed && fullBatch && contended > 0 {
+		ids := make(map[domain.ItemID]struct{}, len(views)-len(own))
+		for _, v := range views[len(own):] {
+			ids[v.ID] = struct{}{}
+		}
+		res.contended = ids
+	}
 	if res.failed {
 		m.ObserveWorkSchedulerRound("error", u.Clock.Now())
 	} else {
 		m.ObserveWorkSchedulerRound("ok", u.Clock.Now())
 	}
 	return res
+}
+
+func sameIDSet(a, b map[domain.ItemID]struct{}) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for id := range a {
+		if _, ok := b[id]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // claim Holds fenceKey on the run ctx, Acquires id and runs its attempt
