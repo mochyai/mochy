@@ -16,6 +16,7 @@ import (
 )
 
 func TestAttemptRequestCarriesKeyOnlyInAuth(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	b, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {
@@ -47,6 +48,7 @@ func TestAttemptRequestCarriesKeyOnlyInAuth(t *testing.T) {
 }
 
 func TestAttemptCredentialFailureSwitches(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.creds.fail["a"] = ErrCredentialUndecryptable
 	b, err := e.router.Bind(context.Background(), e.spec)
@@ -69,6 +71,7 @@ func TestAttemptCredentialFailureSwitches(t *testing.T) {
 // given up at once and the next channel serves, as the old system's
 // model_create_failed did (old TestSeriesErrorClasses "client not built").
 func TestAttemptClientBuildFailureSwitches(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.chats.newFail = map[domain.ChannelID]error{"a": errors.New("bad config")}
 	b, err := e.router.Bind(context.Background(), e.spec)
@@ -85,6 +88,7 @@ func TestAttemptClientBuildFailureSwitches(t *testing.T) {
 }
 
 func TestAttemptToolsReachFailover(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.sender.script = map[string][]reply{"a": {{status: 503}}}
 	b, _ := e.router.Bind(context.Background(), e.spec)
@@ -128,6 +132,7 @@ func blobMessages() []*schema.Message {
 }
 
 func TestMediaInlineOrSigned(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		public    bool
@@ -194,6 +199,7 @@ func TestMediaInlineOrSigned(t *testing.T) {
 // level off the family's ladder to the nearest one there (main #13) and
 // keeps an unset level unset.
 func TestAttemptConfigCarriesCatalogFamily(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		key  string
 		want kernel.ThinkingLevel
@@ -232,6 +238,7 @@ func TestAttemptConfigCarriesCatalogFamily(t *testing.T) {
 // Ports TestChatCarriesUserLadder: a model the user gave a ladder sends the
 // chosen word as a custom level; one without follows its family.
 func TestAttemptConfigCarriesUserLadder(t *testing.T) {
+	t.Parallel()
 	ladder := []kernel.ThinkingLevel{kernel.ThinkingOff, "fast", "deep"}
 	for _, c := range []struct {
 		name   string
@@ -277,6 +284,7 @@ func TestAttemptConfigCarriesUserLadder(t *testing.T) {
 // keeps it as provider_config base_url. A channel cannot hold userinfo or
 // a query in it (ParseBaseURL), so here it arrives as stored.
 func TestRecordedProviderConfigRedactsBaseURL(t *testing.T) {
+	t.Parallel()
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatAnthropic,
 		domain.FormatGoogle, domain.FormatNewAPI} {
 		t.Run(string(f), func(t *testing.T) {

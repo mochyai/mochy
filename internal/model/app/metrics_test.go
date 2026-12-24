@@ -56,6 +56,7 @@ func newMetricsEnv(t *testing.T, clock *logicalclock.Clock, m *obs.Metrics, chan
 }
 
 func TestMetricsStreamSuccess(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	m := obs.NewMetrics(obs.Config{Now: clock.Now})
@@ -121,6 +122,7 @@ func TestMetricsStreamSuccess(t *testing.T) {
 }
 
 func TestMetricsGenerateSuccess(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	m := obs.NewMetrics(obs.Config{Now: clock.Now})
@@ -165,6 +167,7 @@ func TestMetricsGenerateSuccess(t *testing.T) {
 }
 
 func TestMetricsFailoverUpstreamError(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	m := obs.NewMetrics(obs.Config{Now: clock.Now})
@@ -193,6 +196,7 @@ func TestMetricsFailoverUpstreamError(t *testing.T) {
 }
 
 func TestMetricsFailoverSlowTTFT(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 		clock := logicalclock.New(t0)
@@ -245,6 +249,7 @@ func TestMetricsFailoverSlowTTFT(t *testing.T) {
 }
 
 func TestMetricsFitOutputInflightBalanced(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		mode := "generate"
 		if stream {
@@ -332,6 +337,7 @@ func TestMetricsFitOutputInflightBalanced(t *testing.T) {
 }
 
 func TestMetricsConsumerCloseRecordsCanceled(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	m := obs.NewMetrics(obs.Config{Now: clock.Now})
@@ -473,6 +479,7 @@ func agentRunContext(t *testing.T, ctx context.Context, b Bound, stream bool, sw
 }
 
 func TestTraceStreamSuccess(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	col := newSpanCollector()
@@ -571,6 +578,7 @@ func TestTraceStreamSuccess(t *testing.T) {
 }
 
 func TestTraceFailoverAcrossChannels(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	col := newSpanCollector()
@@ -644,6 +652,7 @@ func TestTraceFailoverAcrossChannels(t *testing.T) {
 }
 
 func TestTraceStreamConsumerClose(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	col := newSpanCollector()
@@ -697,6 +706,7 @@ func TestTraceStreamConsumerClose(t *testing.T) {
 }
 
 func TestMetricsAndTraceEmptyStreamEOFSkipsTTFT(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	m := obs.NewMetrics(obs.Config{Now: clock.Now})
@@ -742,6 +752,7 @@ func TestMetricsAndTraceEmptyStreamEOFSkipsTTFT(t *testing.T) {
 }
 
 func TestTraceAggregateSourceAttr(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	col := newSpanCollector()

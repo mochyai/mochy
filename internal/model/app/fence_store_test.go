@@ -25,6 +25,7 @@ import (
 // and the health rows as they were, and the new holder's call goes through
 // and takes the route.
 func TestStaleGenerationAttemptFencedEndToEnd(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{modelsql.Migrations(), usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx, owner := t.Context(), newOwner()
 		e := newCompatEnv(t, db, noDefaults())

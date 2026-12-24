@@ -30,6 +30,7 @@ func (*retrySignal) Switched(app.Fallback) {}
 // to each channel, the goroutines are gone when the test binary ends (TestMain
 // fails a leak), and the subscription still delivers a hint after the burst.
 func TestSwitchNowStormNoLeak(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

@@ -32,6 +32,7 @@ func turn(t *testing.T, b Bound) (string, error) {
 // looks for a channel from the top again, and a channel spent within the
 // window gets one retry, not ten.
 func TestChainRetriesTheTopAfterAServedCall(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b", "c")
 	e.sender.script["a"] = failing(13, 503, overloaded)
 	e.sender.script["b"] = append([]reply{{status: 200, body: []string{"ok"}}}, failing(11, 503, overloaded)...)
@@ -66,6 +67,7 @@ func TestChainRetriesTheTopAfterAServedCall(t *testing.T) {
 // healthy alternative fast-forward (3 calls) to the last resort (11 calls),
 // while an all-suspect chain gives every channel its full 11 calls.
 func TestChainDoesNotGoBack(t *testing.T) {
+	t.Parallel()
 	for _, suspect := range []bool{false, true} {
 		e := newBindEnv(t, "a", "b", "c")
 		if suspect {
@@ -97,6 +99,7 @@ func TestChainDoesNotGoBack(t *testing.T) {
 // tried briefly only while a channel neither spent nor suspect is left to
 // go to; otherwise it gets its full retries.
 func TestSuspectShortenedOnlyWithSomewhereBetter(t *testing.T) {
+	t.Parallel()
 	recent := time.Now().Add(-time.Minute)
 	for _, c := range []struct {
 		name    string
@@ -145,6 +148,7 @@ func TestSuspectShortenedOnlyWithSomewhereBetter(t *testing.T) {
 // full retries whatever its mark says, and the mark stays until an outcome
 // changes it; starting on it unchosen, it is suspect again.
 func TestChosenChannelGetsFullRetries(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		state  domain.RouteState
@@ -178,6 +182,7 @@ func TestChosenChannelGetsFullRetries(t *testing.T) {
 // channel and never calls the one it left; a new message stays on the
 // channel the conversation last used.
 func TestManualSwitchContinuesOnAnotherChannel(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.manual()
 	e.sender.script["a"] = failing(30, 503, overloaded)
@@ -203,6 +208,7 @@ func TestManualSwitchContinuesOnAnotherChannel(t *testing.T) {
 // channel in full and does not switch; continuing on a named channel runs
 // there.
 func TestManualContinueStaysOrGoesWhereAsked(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b", "c")
 	e.manual()
 	e.sender.script["a"] = failing(30, 503, overloaded)
@@ -228,6 +234,7 @@ func TestManualContinueStaysOrGoesWhereAsked(t *testing.T) {
 // no channel left records its channel among the spent ones; continuing
 // starts over from the top with none left out.
 func TestContinueAfterEveryChannelFailedStartsOver(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.sender.script["a"] = failing(11, 503, overloaded)
 	e.sender.script["b"] = failing(11, 503, overloaded)
@@ -255,6 +262,7 @@ func TestContinueAfterEveryChannelFailedStartsOver(t *testing.T) {
 // Continue records where a continue starts only when it changes anything,
 // and once per admit key.
 func TestContinueRecordsTheSwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := newBindEnv(t, "a", "b")
 	if err := e.router.ContinueIn(ctx, nil, owner, "b1", "k1", false, ""); err != nil || e.states.saves != 0 {
@@ -288,6 +296,7 @@ func TestContinueRecordsTheSwitch(t *testing.T) {
 // candidates, whichever channel the branch's last run ended on; the chain
 // it records then serves its takeover and a continue by hand.
 func TestAutomaticNewRunStartsFromTheTop(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("b"), Failed: []string{hk("a")}}
 	if _, err := e.run(t, nil, true); err != nil {
@@ -306,6 +315,7 @@ func TestAutomaticNewRunStartsFromTheTop(t *testing.T) {
 // longer serve is announced as left (channel_unavailable) and the call
 // goes on from the top, the gone channel making no usage row.
 func TestRunChannelTriedFirstOrGone(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-1", Channel: ref("b")}
 	if _, err := e.run(t, nil, true); err != nil || !slices.Equal(e.sender.channels(), []string{"b"}) {
@@ -332,6 +342,7 @@ func TestRunChannelTriedFirstOrGone(t *testing.T) {
 // Old TestChatRunChannelGoneWithoutCandidates: with nothing else to call,
 // the gone channel is its own failure, not the no-channel one.
 func TestRunChannelGoneWithoutCandidates(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.routes.setState("a", domain.StateDisabled)
 	e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-1", Channel: ref("a")}
@@ -346,6 +357,7 @@ func TestRunChannelGoneWithoutCandidates(t *testing.T) {
 // A round after the first resolves again, so a channel disabled meanwhile
 // is left at once, from the top; the chain stays put otherwise.
 func TestBindReresolves(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b", "c")
 	e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-1", Channel: ref("b")}
 	b, err := e.router.Bind(context.Background(), e.spec)
@@ -373,6 +385,7 @@ func TestBindReresolves(t *testing.T) {
 
 // A call outside a run's branch keeps its chain in memory only.
 func TestBindOutsideARunRecordsNothing(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.spec.Run, e.spec.Branch = "", ""
 	e.sender.script["a"] = failing(11, 503, overloaded)
@@ -388,6 +401,7 @@ func TestBindOutsideARunRecordsNothing(t *testing.T) {
 }
 
 func TestBindBeginFailure(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.usage.beginErr = errors.New("lease lost")
 	if _, err := e.run(t, nil, true); err == nil || err.Error() == "" || len(e.sender.sent) != 0 {
@@ -396,6 +410,7 @@ func TestBindBeginFailure(t *testing.T) {
 }
 
 func TestBindErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := newBindEnv(t, "a")
 	spec := e.spec
@@ -428,6 +443,7 @@ func wantNoChannel(t *testing.T, err error) {
 }
 
 func TestStickyFallbackWithinTTLSlidingAndExpiry(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
@@ -483,6 +499,7 @@ func TestStickyFallbackWithinTTLSlidingAndExpiry(t *testing.T) {
 }
 
 func TestStickyPrimaryZeroExtraWritesAndRespectsReorder(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
@@ -542,6 +559,7 @@ func TestStickyPrimaryZeroExtraWritesAndRespectsReorder(t *testing.T) {
 }
 
 func TestStickyOfflineMachineSkipRefreshesEveryRound(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "pc", "srv")
@@ -596,6 +614,7 @@ func TestStickyOfflineMachineSkipRefreshesEveryRound(t *testing.T) {
 }
 
 func TestStickyFallbackMultiRoundRefreshesShortTTL(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
@@ -640,6 +659,7 @@ func TestStickyFallbackMultiRoundRefreshesShortTTL(t *testing.T) {
 }
 
 func TestStickyUnboundMachineDoesNotMakeNextNonPrimary(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "pc", "srv")
@@ -670,6 +690,7 @@ func TestStickyUnboundMachineDoesNotMakeNextNonPrimary(t *testing.T) {
 // channel serving below it is primary: no ServedAt is kept, and later rounds
 // write no route.
 func TestStickyClientChannelDoesNotMakeNextNonPrimary(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "tc", "srv")
@@ -695,6 +716,7 @@ func TestStickyClientChannelDoesNotMakeNextNonPrimary(t *testing.T) {
 }
 
 func TestStickyFailureStopClearsStickiness(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
@@ -737,6 +759,7 @@ func TestStickyFailureStopClearsStickiness(t *testing.T) {
 }
 
 func TestStickyUnavailableSilentlyFallsBackAndFailureReturnsToTop(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 
 	t.Run("disabled sticky channel falls back silently without channel_unavailable", func(t *testing.T) {
@@ -769,6 +792,7 @@ func TestStickyUnavailableSilentlyFallsBackAndFailureReturnsToTop(t *testing.T) 
 }
 
 func TestStickyAggregatePreClaimAndReloadPreserveServedAt(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	newGroupEnv := func(t *testing.T, clock *logicalclock.Clock) (*bindEnv, []string) {
 		t.Helper()
@@ -870,6 +894,7 @@ func TestStickyAggregatePreClaimAndReloadPreserveServedAt(t *testing.T) {
 }
 
 func TestSilentSuspectProbeSuppressesRetryNotices(t *testing.T) {
+	t.Parallel()
 	t.Run("manual skip after a failure marks suspect and next run probes silently before switching", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.sender.hung = make(chan string, 1)

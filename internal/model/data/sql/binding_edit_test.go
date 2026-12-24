@@ -11,6 +11,7 @@ import (
 )
 
 func TestBindingEdit(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{{"RenameAndRelink", renameAndRelink}, {"Race", bindingEditRace}})
 }
 

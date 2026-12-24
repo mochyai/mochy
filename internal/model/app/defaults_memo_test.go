@@ -24,6 +24,7 @@ func (c *countingDefaults) Materialized(ctx context.Context, o kernel.OwnerID) (
 // The marker is never removed, so once an owner's defaults are seen
 // materialised, Ensure does not read the marker again.
 func TestEnsureReadsMarkerOnce(t *testing.T) {
+	t.Parallel()
 	runCompat(t, defaultsCfg(), func(t *testing.T, e *compatEnv) {
 		repo := &countingDefaults{DefaultsRepo: modelsql.NewSettings(e.db)}
 		d := app.NewDefaults(defaultsCfg().defaults, repo)

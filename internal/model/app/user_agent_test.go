@@ -12,6 +12,7 @@ import (
 // in every format, over each row's own SDK or client: the chat calls and
 // the reads of the channel (its models, its key) alike.
 func TestEveryChannelRequestNamesMochy(t *testing.T) {
+	t.Parallel()
 	for _, format := range canaryFormats {
 		t.Run(string(format), func(t *testing.T) {
 			runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {

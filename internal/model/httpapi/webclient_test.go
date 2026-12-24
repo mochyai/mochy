@@ -31,6 +31,7 @@ var webProviderFile = filepath.Join("testdata", "web-provider.json")
 // override, a routing override and an upstream no model uses, and a channel
 // the browser calls with inline images.
 func TestModelResponsesForTheWebClient(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	f.services.OfficialModels = []string{"official-model"}
 	h := f.handler()

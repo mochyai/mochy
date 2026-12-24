@@ -17,6 +17,7 @@ import (
 // synthetic time, after exactly the waits it announced. Production backoff
 // and timers; synctest's clock makes the minutes free.
 func TestHostileRetryAfterDoesNotStretchTheWait(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a")
 		e.router.opts.backoff = domain.DefaultRetryPolicy().Delay

@@ -68,6 +68,7 @@ func channelList(t *testing.T, db store.DB) {
 
 // TestSealedKeys runs on its own instance: it counts every sealed row.
 func TestSealedKeys(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{{"AcrossBatches", func(t *testing.T, db store.DB) {
 		r := NewChannels(db)
 		want := map[domain.ChannelID]domain.Binding{}

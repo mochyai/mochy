@@ -47,6 +47,7 @@ func (f fakeDirectoryNames) Names(_ context.Context, owners []kernel.OwnerID) (m
 }
 
 func TestAdminUsageSummary(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	f.catalog.seed(domain.CatalogModelSnapshot{
 		ID: "mdl_claude", ClientKey: "claude-opus-5-5", Scope: domain.OwnerScope("own_alice"), Name: "Claude",

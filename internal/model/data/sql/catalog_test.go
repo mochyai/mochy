@@ -11,6 +11,7 @@ import (
 )
 
 func TestCatalog(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{
 		{"BindingsInOrder", catalogBindings},
 		{"ScopeIsolation", catalogScopes},

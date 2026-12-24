@@ -13,6 +13,7 @@ import (
 
 // GET /request-formats answers the old /v1/request-formats list.
 func TestRequestFormats(t *testing.T) {
+	t.Parallel()
 	w := do(t, newFakes().handler(), alice, "GET", "/request-formats", "")
 	var got formatsJSON
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
@@ -26,6 +27,7 @@ func TestRequestFormats(t *testing.T) {
 
 // The compat validation errors answer 400 (code:model#74).
 func TestCompatErrors(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		err  error
 		code string

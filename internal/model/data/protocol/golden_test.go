@@ -91,6 +91,7 @@ func requestBody(t *testing.T, cfg app.ModelConfig, stream bool, tools []*schema
 var luna, _ = domain.FamilyOf("gpt-6-luna")
 
 func TestGoldenRequests(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		cfg    app.ModelConfig

@@ -10,6 +10,7 @@ import (
 )
 
 func TestRouterResolveWiresRoutingPolicy(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "own")
 	userPolicy := domain.RoutingPolicy{
 		StickyTTL:         10 * time.Minute,
@@ -65,6 +66,7 @@ func TestRouterResolveWiresRoutingPolicy(t *testing.T) {
 }
 
 func TestSettingsRoutingPolicyValidation(t *testing.T) {
+	t.Parallel()
 	s := NewSettings(nil)
 	if _, err := s.UpdateRoutingPolicy(t.Context(), owner, domain.RoutingOverrides{}); !errors.Is(err, domain.ErrInvalidRoutingPolicy) {
 		t.Fatalf("empty patch: err = %v, want ErrInvalidRoutingPolicy", err)

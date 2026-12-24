@@ -38,6 +38,7 @@ func withRead(t *testing.T, a *attempt) *attempt {
 // Ports TestToolImageSupportByProtocol: every Chat Completions format moves
 // tool result images to a user message, also after WithTools.
 func TestChatFormatsMoveToolImages(t *testing.T) {
+	t.Parallel()
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatDeepSeek, domain.FormatOllama, domain.FormatNewAPI, domain.FormatOpenRouter} {
 		t.Run(string(f), func(t *testing.T) {
 			srv := fakeoai.New(t, fakeoai.Text("ok"))
@@ -56,6 +57,7 @@ func TestChatFormatsMoveToolImages(t *testing.T) {
 // Ports TestClaudeSendsToolImageInsideToolResult: Anthropic keeps the image
 // inside the tool_result as a base64 image block; no message is added.
 func TestClaudeSendsToolImageInsideToolResult(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, claudeText("ok"))
 	a := withRead(t, n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false)))
 	if _, err := call(t, a, false, imageRead()); err != nil {
@@ -82,6 +84,7 @@ func TestClaudeSendsToolImageInsideToolResult(t *testing.T) {
 // in functionResponse.parts as inlineData and keeps the text; no content is
 // added.
 func TestGeminiSendsToolImageInsideFunctionResponse(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, geminiJSON(geminiOK))
 	a := withRead(t, n.attempt(domain.FormatGoogle, geminiCfg("gemini-3.8-flash", "", false)))
 	if _, err := call(t, a, false, imageRead()); err != nil {

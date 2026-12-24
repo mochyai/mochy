@@ -128,6 +128,7 @@ func checkProjectedBytes(t *testing.T, keys *filesapp.Keys, raw string, want []b
 }
 
 func TestMixedAttachmentProjectionOnWire(t *testing.T) {
+	t.Parallel()
 	var images [2]bytes.Buffer
 	for i := range images {
 		if err := png.Encode(&images[i], image.NewRGBA(image.Rect(0, 0, 2+i, 2))); err != nil {

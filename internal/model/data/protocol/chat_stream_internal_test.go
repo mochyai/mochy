@@ -56,6 +56,7 @@ const chatUsageChunk = `{"id":"r1","choices":[],"usage":{"prompt_tokens":5,"comp
 // Every chunk is read to the end of the stream: content after the finish
 // reason is the reply's too, and the last finish reason given wins.
 func TestChatStreamReadsToTheEnd(t *testing.T) {
+	t.Parallel()
 	out, err := chatRun(t, false, delta(`{"role":"assistant","content":"a"}`), finished("stop"),
 		delta(`{"content":"b"}`), finished("length"), chatUsageChunk, "[DONE]")
 	if err != nil {
@@ -72,6 +73,7 @@ func TestChatStreamReadsToTheEnd(t *testing.T) {
 // The reply is whole at [DONE], or at a clean end after its finish
 // reason; with neither the stream was cut off.
 func TestChatStreamWholeness(t *testing.T) {
+	t.Parallel()
 	if out, err := chatRun(t, false, delta(`{"content":"ok"}`), "[DONE]"); err != nil || out.Content != "ok" {
 		t.Fatalf("[DONE] alone: %v, %v", out, err)
 	}
@@ -93,6 +95,7 @@ func TestChatStreamWholeness(t *testing.T) {
 // of error, fails the call with its data; a null error is none. A chunk's
 // usage is sent before its error, so what it billed is settled.
 func TestChatStreamErrors(t *testing.T) {
+	t.Parallel()
 	if out, err := chatRun(t, false, `{"error":null,"choices":[{"index":0,"delta":{"content":"ok"}}]}`, "[DONE]"); err != nil || out.Content != "ok" {
 		t.Fatalf("null error: %v, %v", out, err)
 	}
@@ -116,6 +119,7 @@ func TestChatStreamErrors(t *testing.T) {
 // the concatenation joins a call by its index, and a call without one
 // stays apart, as before.
 func TestChatStreamToolCalls(t *testing.T) {
+	t.Parallel()
 	out, err := chatRun(t, false,
 		delta(`{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"p\":"}}]}`),
 		delta(`{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}`),
@@ -142,6 +146,7 @@ func TestChatStreamToolCalls(t *testing.T) {
 // Content is read by its shape: missing, null, a string or a list of text
 // parts; any other shape fails the reply. A refusal is text, after it.
 func TestChatStreamContentShapes(t *testing.T) {
+	t.Parallel()
 	out, err := chatRun(t, false, delta(`{"role":"assistant"}`), delta(`{"content":null}`),
 		delta(`{"content":[{"type":"text","text":"a"},{"type":"image_url"},{"type":"text","text":"b"}]}`),
 		delta(`{"content":"c","refusal":"no"}`), "[DONE]")
@@ -158,6 +163,7 @@ func TestChatStreamContentShapes(t *testing.T) {
 // Reasoning text is reasoning_content, else reasoning, whichever is a
 // non-empty string.
 func TestChatStreamReasoning(t *testing.T) {
+	t.Parallel()
 	out, err := chatRun(t, false, delta(`{"reasoning_content":"","reasoning":"think"}`), delta(`{"reasoning_content":" more"}`), "[DONE]")
 	if err != nil || out.ReasoningContent != "think more" {
 		t.Fatalf("reasoning %q, %v", out.ReasoningContent, err)
@@ -168,6 +174,7 @@ func TestChatStreamReasoning(t *testing.T) {
 // DeepSeek's prompt_cache_hit_tokens, so a zero standard field written
 // beside DeepSeek's count does not hide the hits.
 func TestChatUsageCache(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]int{
 		`{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":4},"prompt_cache_hit_tokens":7}`:  4,
 		`{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":7}`:  7,
@@ -200,6 +207,7 @@ func TestChatUsageCache(t *testing.T) {
 // merges them: a later report that names DeepSeek's hits revises a first
 // estimate of none, and a later report of the output alone keeps them.
 func TestChatUsageCacheMerged(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name        string
 		first, last string
@@ -229,6 +237,7 @@ func TestChatUsageCacheMerged(t *testing.T) {
 
 // A count that cannot be billed fails the reply with the chunk it came in.
 func TestChatUsageErrorQuotesChunk(t *testing.T) {
+	t.Parallel()
 	chunk := `{"choices":[],"usage":{"prompt_tokens":1.5}}`
 	if _, err := chatRun(t, false, chunk); !errors.Is(err, errUsageRange) || !strings.Contains(err.Error(), chunk) {
 		t.Fatalf("bad count: %v", err)
@@ -241,6 +250,7 @@ func TestChatUsageErrorQuotesChunk(t *testing.T) {
 // details or in text history stores, in any chunk; an escaped backslash
 // before u0000 is no NUL.
 func TestOpenRouterStreamDetails(t *testing.T) {
+	t.Parallel()
 	out, err := chatRun(t, true,
 		delta(`{"content":"","reasoning":null,"reasoning_details":[{"type":"reasoning.encrypted","data":"ENC","id":"r-1","index":0,"format":"x"}]}`),
 		delta(`{"reasoning":"a","reasoning_details":[{"type":"reasoning.summary","summary":"part one","id":"s","future":9007199254740993}]}`),
@@ -279,6 +289,7 @@ func TestOpenRouterStreamDetails(t *testing.T) {
 // OpenRouter's images are output parts of the image type history stores,
 // sent in the chunk they come in, even one without text.
 func TestOpenRouterStreamImages(t *testing.T) {
+	t.Parallel()
 	out, err := chatRun(t, true, delta(`{"content":"here"}`),
 		delta(`{"content":"","images":[{"type":"image_url","image_url":{"url":"data:image/png;base64,QUJD"}}]}`),
 		delta(`{"images":[{"type":"image_url","image_url":{"url":"https://img.example/a.png"}}]}`), "[DONE]")
@@ -298,6 +309,7 @@ func TestOpenRouterStreamImages(t *testing.T) {
 // A content part of a kind unknown here, whatever its fields hold, leaves
 // the text parts beside it.
 func TestChatContentUnknownPart(t *testing.T) {
+	t.Parallel()
 	out, err := chatRun(t, false, delta(`{"content":[{"type":"text","text":"A"},{"type":"future","text":{"x":1}},{"type":"text","text":"B"}]}`), "[DONE]")
 	if err != nil || out.Content != "AB" {
 		t.Fatalf("content %q, %v", out.Content, err)
@@ -307,6 +319,7 @@ func TestChatContentUnknownPart(t *testing.T) {
 // A data URL is base64 data of its type, parameters aside; one without a
 // type or data is kept as a URL.
 func TestParseDataURL(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		url, mime, data string
 		ok              bool

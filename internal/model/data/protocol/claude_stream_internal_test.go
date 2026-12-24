@@ -72,6 +72,7 @@ const (
 )
 
 func TestClaudeStreamTextThinkingAndSignature(t *testing.T) {
+	t.Parallel()
 	out, err, whole := claudeRun(t, false, cStart, cBlock("0", cThinkingBlock), cThink("0", "let me "), cThink("0", "think"),
 		cSig("0", "AAA"), cSig("0", "BBB"), cBlock("1", cTextBlock), cText("1", "o"), cText("1", "k"), cEnd, cStop)
 	if err != nil || !whole {
@@ -91,6 +92,7 @@ func TestClaudeStreamTextThinkingAndSignature(t *testing.T) {
 // The first frame may hold the whole reply: its text, its tool input and
 // a thinking signature, and its stop reason.
 func TestClaudeStreamStartHoldsValues(t *testing.T) {
+	t.Parallel()
 	start := `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"c",` +
 		`"content":[{"type":"text","text":"prefill"},{"type":"tool_use","id":"t1","name":"get_weather","input":{"x":9007199254740993}}],` +
 		`"stop_reason":"tool_use","usage":{"input_tokens":4,"output_tokens":9}}}`
@@ -113,6 +115,7 @@ func TestClaudeStreamStartHoldsValues(t *testing.T) {
 // A call without parameters may repeat {} as its whole arguments; that is
 // dropped, while {} inside real arguments is kept.
 func TestClaudeStreamEmptyObjectArguments(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		events []string
@@ -137,6 +140,7 @@ func TestClaudeStreamEmptyObjectArguments(t *testing.T) {
 // however the deltas interleave; a repeated id is left to the run, which
 // gives the second call its own.
 func TestClaudeStreamCallsByBlock(t *testing.T) {
+	t.Parallel()
 	out, err, _ := claudeRun(t, false, cStart, cTool("4000000", "dup", "{}"), cTool("7", "dup", "{}"),
 		cArgs("7", `{"b":`), cArgs("4000000", `{"a":1}`), cArgs("7", "2}"), cToolsEnd)
 	if err != nil || len(out.ToolCalls) != 2 {
@@ -154,6 +158,7 @@ func TestClaudeStreamCallsByBlock(t *testing.T) {
 // Deltas before their block's start open the block they imply; arguments
 // for no known call and deltas of another kind are skipped, nothing leaks.
 func TestClaudeStreamOrphanAndMismatchedDeltas(t *testing.T) {
+	t.Parallel()
 	out, err, whole := claudeRun(t, false, cStart, cText("0", "hi"), cThink("1", "hm"), cArgs("2", `{"x":1}`),
 		cBlock("3", cTextBlock), cArgs("3", `{"y":1}`), cThink("3", "no"), cEnd)
 	if err != nil || !whole || out.Content != "hi" || out.ReasoningContent != "hm" || len(out.ToolCalls) != 0 {
@@ -164,6 +169,7 @@ func TestClaudeStreamOrphanAndMismatchedDeltas(t *testing.T) {
 // A block nobody asked for is skipped with all its deltas; its reply's
 // thinking can no longer go back unchanged.
 func TestClaudeStreamIgnoredBlocks(t *testing.T) {
+	t.Parallel()
 	out, err, _ := claudeRun(t, false, cStart, cBlock("0", cThinkingBlock), cThink("0", "a"), cSig("0", "s"),
 		cBlock("1", `{"type":"server_tool_use","id":"s","name":"web_search","input":{}}`), cArgs("1", `{"q":"x"}`),
 		cBlock("2", `{"type":"mystery","text":"leak"}`), cText("2", "leak"),
@@ -184,6 +190,7 @@ func TestClaudeStreamIgnoredBlocks(t *testing.T) {
 // signed blocks around calls, redacted thinking, a signed block with no
 // text; text between them stays, empty text does not.
 func TestClaudeStreamKeepsBlockOrder(t *testing.T) {
+	t.Parallel()
 	out, err, _ := claudeRun(t, false, cStart,
 		cBlock("0", cThinkingBlock), cThink("0", "one"), cSig("0", "s1"),
 		cTool("1", "t1", "{}"),
@@ -218,6 +225,7 @@ func TestClaudeStreamKeepsBlockOrder(t *testing.T) {
 // thinking: no signature, redacted thinking without data, citations,
 // bytes replaced, NUL, a block started twice.
 func TestClaudeStreamLostThinking(t *testing.T) {
+	t.Parallel()
 	signed := []string{cBlock("0", cThinkingBlock), cThink("0", "a"), cSig("0", "s")}
 	for _, tt := range []struct {
 		name   string
@@ -270,6 +278,7 @@ func TestClaudeStreamLostThinking(t *testing.T) {
 // The reply is whole at its first stop reason; reading goes on for later
 // usage and errors, and a clean end after it is no interruption.
 func TestClaudeStreamEnd(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		events  []string
@@ -335,6 +344,7 @@ func TestClaudeStreamEnd(t *testing.T) {
 // classes read it as they read the SDK's error: every documented type,
 // and the shapes relays send.
 func TestClaudeStreamErrorClasses(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		data string
 		want domain.FailureClass
@@ -363,6 +373,7 @@ func TestClaudeStreamErrorClasses(t *testing.T) {
 // The stream's error keeps the request's id, and an error key that is no
 // object is no error.
 func TestClaudeStreamErrorShape(t *testing.T) {
+	t.Parallel()
 	s := newClaudeStream(func(*schema.Message) {}, false, "req_7")
 	if _, err := s.handle([]byte(`{"type":"error","error":{"type":"api_error","message":"x"}}`)); err == nil ||
 		!strings.Contains(err.Error(), "req_7") {
@@ -376,6 +387,7 @@ func TestClaudeStreamErrorShape(t *testing.T) {
 }
 
 func TestClaudeStreamHostileEvents(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("a", 20<<20)
 	for _, tt := range []struct {
 		name  string
@@ -442,6 +454,7 @@ func TestClaudeStreamHostileEvents(t *testing.T) {
 // Search blocks count only when the request searched: then each result
 // block's pages or error code is kept, in order, once at the end.
 func TestClaudeStreamSearchBlocks(t *testing.T) {
+	t.Parallel()
 	events := []string{cStart,
 		cBlock("0", `{"type":"server_tool_use","id":"s","name":"web_search","input":{}}`), cArgs("0", `{"query":"x"}`),
 		cBlock("1", `{"type":"web_search_tool_result","tool_use_id":"s","content":[{"type":"web_search_result","title":"A","url":"https://a"}]}`),
@@ -465,6 +478,7 @@ func TestClaudeStreamSearchBlocks(t *testing.T) {
 // its data whether the error is an object or a string; a null error is no
 // error.
 func TestClaudeStreamTypelessError(t *testing.T) {
+	t.Parallel()
 	for _, event := range []string{`{"error":{"type":"overloaded_error","message":"busy"}}`, `{"error":"busy"}`} {
 		if _, err, _ := claudeRun(t, false, cStart, event, cEnd); err == nil || !strings.Contains(err.Error(), "busy") {
 			t.Fatalf("%s: err = %v", event, err)

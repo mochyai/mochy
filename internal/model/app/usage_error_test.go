@@ -11,6 +11,7 @@ import (
 // A non-streamed reply cancelled after it billed settles what it billed,
 // once, as cancelled.
 func TestGenerateCancelledAfterBillingSettlesItsUsage(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -38,6 +39,7 @@ func TestGenerateCancelledAfterBillingSettlesItsUsage(t *testing.T) {
 // A non-streamed reply that failed after billing settles what it billed,
 // once, with the failure.
 func TestGenerateFailureSettlesItsBilledUsage(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.chats.generateErr = &UsageError{Usage: schema.TokenUsage{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13},
 		Err: errors.New("protocol: response failed: invalid_prompt: refused")}
@@ -62,6 +64,7 @@ func TestGenerateFailureSettlesItsBilledUsage(t *testing.T) {
 // A whole reply that billed and was then cancelled, before the call
 // returned, settles what it billed, once, as cancelled.
 func TestGenerateReplyCancelledBeforeReturnSettlesItsUsage(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -88,6 +91,7 @@ func TestGenerateReplyCancelledBeforeReturnSettlesItsUsage(t *testing.T) {
 // A stream that fails before it opens, after its row billed (one that
 // streams by generating first), settles what it billed, once.
 func TestStreamBilledBeforeOpenSettlesItsUsage(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.chats.streamOpenErr = &UsageError{Usage: schema.TokenUsage{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13},
 		Err: errors.New("protocol: reply blocked: SAFETY")}
@@ -118,6 +122,7 @@ func (e detailedError) Error() string { return "upstream refused: " + e.details[
 // A client's error of a type that cannot be compared fails the call like
 // any other.
 func TestGenerateFailsWithAnIncomparableError(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.chats.generateErr = detailedError{details: []string{"bad request"}}
 	b, err := e.router.Bind(context.Background(), e.spec)

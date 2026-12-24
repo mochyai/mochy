@@ -119,6 +119,7 @@ func credits(c float64) *float64 { return &c }
 // balance; when its retries are spent the official channel serves and is
 // charged at its price, the record carrying the price it was admitted at.
 func TestUserChannelFirstThenOfficialCharged(t *testing.T) {
+	t.Parallel()
 	e, l := billingEnv(t, credits(0.001))
 	if _, err := e.run(t, nil, false); err != nil {
 		t.Fatal(err)
@@ -152,6 +153,7 @@ func TestUserChannelFirstThenOfficialCharged(t *testing.T) {
 // the run ends credits exhausted and nothing is sent (old
 // TestRoutingReportsExhaustedOfficial).
 func TestExhaustedOfficialMovesOnWithoutRetrying(t *testing.T) {
+	t.Parallel()
 	e, l := billingEnv(t, credits(0), "managed:ds", "a")
 	var log noticeLog
 	if _, err := e.run(t, &log, false); err != nil {
@@ -185,6 +187,7 @@ func TestExhaustedOfficialMovesOnWithoutRetrying(t *testing.T) {
 // balance is spent the next is refused before the upstream sees it. A
 // request admitted on a positive balance is charged in full.
 func TestOfficialChargedUntilExhausted(t *testing.T) {
+	t.Parallel()
 	e, l := billingEnv(t, credits(0.00003), "managed:ds")
 	e.routes.model.Bindings = nil
 	if _, err := e.run(t, nil, false); err != nil {
@@ -211,6 +214,7 @@ func TestOfficialChargedUntilExhausted(t *testing.T) {
 // channel, which is not given up or marked failed, so the next try
 // serves. Storage that stays down ends the call with its error.
 func TestBalanceReadFailureIsRetriedNotBlamed(t *testing.T) {
+	t.Parallel()
 	down := errors.New("db down")
 	e, l := billingEnv(t, credits(10), "managed:ds", "a")
 	l.readErrs, l.readErr = 1, down
@@ -238,6 +242,7 @@ func TestBalanceReadFailureIsRetriedNotBlamed(t *testing.T) {
 // without balances admits every request, reading none, and its records
 // still carry the price.
 func TestUnmeteredOfficialIsNotRefused(t *testing.T) {
+	t.Parallel()
 	e, l := billingEnv(t, nil, "managed:ds")
 	l.readErrs, l.readErr = 1<<10, errors.New("db down")
 	if _, err := e.run(t, nil, false); err != nil {
@@ -253,6 +258,7 @@ func TestUnmeteredOfficialIsNotRefused(t *testing.T) {
 // by hand, an official channel out of credits stops the run on its first
 // call with the channel failed and another left, without sending it.
 func TestManualCreditsFailureStopsOnTheChannel(t *testing.T) {
+	t.Parallel()
 	e, _ := billingEnv(t, credits(0), "managed:ds", "a")
 	e.manual()
 	_, err := e.run(t, nil, false)
@@ -270,6 +276,7 @@ func TestManualCreditsFailureStopsOnTheChannel(t *testing.T) {
 // catalog model twice serves it as each upstream id at that listing's own
 // price, and each request is charged that price.
 func TestOfficialPricesEachListing(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t)
 	cheap := Price{Input: 1}
 	s, err := NewSystemChannels([]SystemChannel{{ID: "ds", Format: domain.FormatOpenAI, BaseURL: "https://ds.test",
@@ -299,6 +306,7 @@ func TestOfficialPricesEachListing(t *testing.T) {
 }
 
 func TestListingPriceIncludesCatalogModel(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t)
 	listings := []SystemListing{
 		{Model: "listed-a", Upstream: "shared", Price: Price{Input: 1}},
@@ -341,6 +349,7 @@ func TestListingPriceIncludesCatalogModel(t *testing.T) {
 // stream its reader stops is still finished, so charged for what it
 // reported, and tools bound later leave the call metered.
 func TestOfficialChargesCancelledStreamsAndBoundTools(t *testing.T) {
+	t.Parallel()
 	e, l := billingEnv(t, credits(1), "managed:ds")
 	l.settled = make(chan struct{})
 	e.routes.model.Bindings = nil

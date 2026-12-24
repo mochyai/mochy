@@ -45,6 +45,7 @@ func concat(sr *schema.StreamReader[*schema.Message]) (*schema.Message, error) {
 }
 
 func TestStreamToolCallsAndUsage(t *testing.T) {
+	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Reply{
 		Reasoning: []string{"look ", "up"},
 		Content:   []string{"Checking"},
@@ -85,6 +86,7 @@ func TestStreamToolCallsAndUsage(t *testing.T) {
 }
 
 func TestGenerateUsageAndOrigin(t *testing.T) {
+	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Reply{Content: []string{"fo", "ur"},
 		Usage: &fakeoai.Usage{PromptTokens: 5, CompletionTokens: 1, TotalTokens: 6}})
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{Origin: "ch-1/gpt-test"})
@@ -100,6 +102,7 @@ func TestGenerateUsageAndOrigin(t *testing.T) {
 // The SDK client only ever holds the placeholder; the real key appears only on
 // the upstream request, in the slot's header, and never in the body.
 func TestKeyOnlyAtEgress(t *testing.T) {
+	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	up := newUpstream(srv)
 	a := newAttempt(t, srv, up, app.ModelConfig{})

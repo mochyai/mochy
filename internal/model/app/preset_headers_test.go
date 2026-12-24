@@ -22,6 +22,7 @@ func presetEnv(t *testing.T, base, site string) *bindEnv {
 // value is empty, and a channel that has none, add nothing. Every channel's
 // requests name Mochy as their only User-Agent, over the row's own.
 func TestChatSendsPresetHeaders(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, base, site string
 		want             map[string]string

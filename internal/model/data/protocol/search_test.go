@@ -70,6 +70,7 @@ func canonicalJSON(t *testing.T, body map[string]any) []byte {
 // Each format with a built-in search attaches it to a search request: the
 // request body is pinned, the same streamed or not.
 func TestGoldenSearchRequests(t *testing.T) {
+	t.Parallel()
 	paths := map[domain.Format]string{domain.FormatAnthropic: "/v1/messages",
 		domain.FormatGoogle:     "/v1beta/models/gemini-3.8-flash:generateContent",
 		domain.FormatOpenRouter: "/chat/completions", domain.FormatOpenAIResponses: "/responses"}
@@ -93,6 +94,7 @@ func TestGoldenSearchRequests(t *testing.T) {
 // both), without forcing tool_choice, and keeps the model family's lowest
 // legal thinking level (adaptive low on Opus/Sonnet, disabled on Haiku).
 func TestClaudeSearchRequest(t *testing.T) {
+	t.Parallel()
 	body := searchRequest(t, domain.FormatAnthropic, bothDomains, false).Body
 	check(t, body, []field{{[]string{"tool_choice"}, nil},
 		{[]string{"thinking"}, map[string]any{"type": "adaptive", "display": "summarized"}},
@@ -117,6 +119,7 @@ func TestClaudeSearchRequest(t *testing.T) {
 
 // Google gets the google_search tool, OpenRouter the web plugin.
 func TestSearchRequestTools(t *testing.T) {
+	t.Parallel()
 	g := searchRequest(t, domain.FormatGoogle, bothDomains, false).Body
 	if tools := g["tools"]; !reflect.DeepEqual(tools, []any{map[string]any{"googleSearch": map[string]any{}}}) {
 		t.Fatalf("google tools %v", tools)
@@ -130,6 +133,7 @@ func TestSearchRequestTools(t *testing.T) {
 // A search client is built exactly for the formats with a built-in search
 // (domain.FormatTraits.Search); any other refuses a search request.
 func TestSearchClientOnlyForSearchFormats(t *testing.T) {
+	t.Parallel()
 	for _, f := range domain.SupportedFormats() {
 		cfg := app.ModelConfig{Upstream: "m", BaseURL: "http://upstream.invalid", Search: &app.SearchRequest{}}
 		_, err := protocol.Models{}.New(context.Background(), f, cfg, nil)
@@ -204,6 +208,7 @@ var einoHits = []domain.SearchHit{{Title: "Eino", URL: "https://www.cloudwego.io
 // result block is a zero-hit search while no result block at all reports
 // that no search ran. The search's server tool use is no tool call.
 func TestClaudeSearchFound(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		blocks []string
@@ -240,6 +245,7 @@ func TestClaudeSearchFound(t *testing.T) {
 // nothing. The pages are kept under the row's own key, which the reply
 // leaves without, so history drops nothing.
 func TestGeminiSearchFound(t *testing.T) {
+	t.Parallel()
 	grounded := `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP",` +
 		`"groundingMetadata":{"webSearchQueries":["eino releases"],"groundingChunks":[` +
 		`{"web":{"uri":"https://vertexaisearch.cloud.google.com/grounding-api-redirect/a","title":"cloudwego.io","domain":"cloudwego.io"}},` +
@@ -280,6 +286,7 @@ const openRouterCited = `{"role":"assistant","content":"OK","annotations":[` +
 // annotations cite, the cited text as snippet, a page cited twice once,
 // though the text is only OK; without annotations it found nothing.
 func TestOpenRouterSearchFound(t *testing.T) {
+	t.Parallel()
 	want := []domain.SearchHit{{Title: "Eino", URL: "https://www.cloudwego.io/docs/eino/", Snippet: "Eino is a framework"},
 		{Title: "Eino releases", URL: "https://github.com/cloudwego/eino/releases"}}
 	for _, stream := range []bool{false, true} {
@@ -295,6 +302,7 @@ func TestOpenRouterSearchFound(t *testing.T) {
 // A reply to a request that is no search carries neither a search result
 // nor the citations, which history does not keep.
 func TestChatReplyCarriesNoSearch(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, openRouterReply(openRouterCited))
 	msg, err := call(t, n.attempt(domain.FormatOpenRouter, app.ModelConfig{Upstream: "openai/gpt-6-luna"}), false, hi())
 	if err != nil {
@@ -310,6 +318,7 @@ func TestChatReplyCarriesNoSearch(t *testing.T) {
 
 // Annotations of another shape find nothing, and the reply stays.
 func TestOpenRouterMalformedAnnotations(t *testing.T) {
+	t.Parallel()
 	for _, ann := range []string{`{"type":"url_citation"}`, `"cited"`, `[{"type":"url_citation","url_citation":"x"}]`} {
 		msg, found := searchReply(t, domain.FormatOpenRouter, false, openRouterReply(`{"role":"assistant","content":"OK","annotations":`+ann+`}`))
 		if msg.Content != "OK" || !sameFound(found, app.SearchFound{}) {

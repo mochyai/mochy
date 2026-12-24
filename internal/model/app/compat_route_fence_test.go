@@ -18,6 +18,7 @@ import (
 // took the writer key over still fails its call to the end, but its chain
 // is refused: the row keeps the newer attempt's chain.
 func TestStaleAttemptRouteWriteRefused(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		ch := createChannel(t, e, o, "cloud", server)

@@ -36,6 +36,7 @@ func sentImage(t *testing.T, in []*schema.Message) *schema.MessageInputImage {
 // #1 quietly); no channel switch. The channel keeps sending inline for the
 // rest of the call.
 func TestLinkRefusedRetriesInline(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		e := newBindEnv(t, "a", "b")
 		e.sender.script["a"] = []reply{{status: 400, body: []string{refused}}}
@@ -77,6 +78,7 @@ func TestLinkRefusedRetriesInline(t *testing.T) {
 // Rejection of the remaining image link ends the alternatives. No third
 // upstream request may repeat a combination or lose an attachment.
 func TestMixedRefusalDoesNotCycleBackToImageLinks(t *testing.T) {
+	t.Parallel()
 	e := newBindEnvAt(t, "", domain.FormatOpenAIResponses, "a")
 	e.router.images = &fittingImages{blobs: map[string][]byte{
 		"a.png": make([]byte, filesdomain.MaxFitSourceBytes+1), "small.pdf": []byte("%PDF-1.7 small"),
@@ -117,6 +119,7 @@ func TestMixedRefusalDoesNotCycleBackToImageLinks(t *testing.T) {
 // A failure that is no link refusal, or a refusal of a request that sent
 // no link, is retried as any other: the images keep how they were sent.
 func TestOnlyALinkRefusalInlines(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		inline bool

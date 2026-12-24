@@ -27,6 +27,7 @@ func (staticSealer) Seal(context.Context, domain.Binding, kernel.Secret) (domain
 // TestUnregisteredFormat runs the real use case: the domain's closed format
 // set decides, and the API answers 400.
 func TestUnregisteredFormat(t *testing.T) {
+	t.Parallel()
 	s := Services{Channels: app.NewChannels(unreachedRepo{}, staticSealer{}, nil)}
 	tests := []struct{ format, code string }{
 		{"bogus", "invalid_format"},
@@ -43,6 +44,7 @@ func TestUnregisteredFormat(t *testing.T) {
 }
 
 func TestPreviewQuery(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	scope := domain.OwnerScope("own_alice")
 	f.seedChannel(t, scope, "ch_1", 1, domain.StateDisabled)
@@ -66,6 +68,7 @@ func TestPreviewQuery(t *testing.T) {
 }
 
 func TestPreviewBranchQuerySticky(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	scope := domain.OwnerScope("own_alice")
 	f.seedChannel(t, scope, "ch_1", 1, domain.StateEnabled)
@@ -111,6 +114,7 @@ func TestPreviewBranchQuerySticky(t *testing.T) {
 }
 
 func TestAdminKeyringCheckRoute(t *testing.T) {
+	t.Parallel()
 	scope := domain.OwnerScope("own_alice")
 	tests := []struct {
 		name   string
@@ -180,6 +184,7 @@ func TestAdminKeyringCheckRoute(t *testing.T) {
 // The native remote-models list is the channel probe's list (main #161): each
 // model keeps id and name and gains what the upstream says of it.
 func TestRemoteModelsShape(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	scope := domain.OwnerScope("own_alice")
 	f.seedChannel(t, scope, "ch_1", 1, domain.StateEnabled)

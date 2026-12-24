@@ -23,6 +23,7 @@ import (
 )
 
 func TestCatalogBuiltinImageModelsAndOverlay(t *testing.T) {
+	t.Parallel()
 	presets := DefaultCatalog(nil)
 	wantImageKeys := []string{
 		"gemini-nano-banana-3",
@@ -94,6 +95,7 @@ func TestCatalogBuiltinImageModelsAndOverlay(t *testing.T) {
 }
 
 func TestRouterBindValidatesImageParamsAndForwardsConfig(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
 	e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
@@ -123,6 +125,7 @@ func TestRouterBindValidatesImageParamsAndForwardsConfig(t *testing.T) {
 }
 
 func TestRouterNonIdempotentZeroAutoRetryAfterSentOrFiltered(t *testing.T) {
+	t.Parallel()
 	t.Run("post-sent 502 ends immediately with 1 upstream request", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
@@ -180,6 +183,7 @@ func TestRouterNonIdempotentZeroAutoRetryAfterSentOrFiltered(t *testing.T) {
 }
 
 func TestRouterImageResponseTimeoutFloor180s(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
@@ -234,6 +238,7 @@ func TestRouterImageResponseTimeoutFloor180s(t *testing.T) {
 // first-frame limit and the per-request one end together, the channel's
 // names the failure.
 func TestRouterImageLimitsCoverStalledReply(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		image  bool
@@ -295,6 +300,7 @@ func TestRouterImageLimitsCoverStalledReply(t *testing.T) {
 // that never answers and one that stalls the body after 2xx headers both
 // end at the floor. A non-streamed text call keeps no limit.
 func TestRouterGenerateUnderDefaultPolicies(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		image    bool
@@ -399,6 +405,7 @@ func imageUpstream(e *bindEnv, reply, download time.Duration) *customSender {
 }
 
 func TestRouterRunInternalEmptyBranchPreservesMainLiveAndRoutes(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	mainBound, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {
@@ -426,6 +433,7 @@ func TestRouterRunInternalEmptyBranchPreservesMainLiveAndRoutes(t *testing.T) {
 }
 
 func TestMediaResolvesAssistantGenMultiContentAndPureImageInlines(t *testing.T) {
+	t.Parallel()
 	img := &fakeImages{}
 	gen := schema.MessageOutputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{
 		MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"},
@@ -487,6 +495,7 @@ func TestMediaResolvesAssistantGenMultiContentAndPureImageInlines(t *testing.T) 
 }
 
 func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *testing.T) {
+	t.Parallel()
 	t.Run("post-sent 502 with rate_limit_error body still ends immediately", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
@@ -580,6 +589,7 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 // the download's own timeout and a stop, not by the first-frame limit,
 // response limit it outlasts, streamed or not.
 func TestRouterImageDownloadAfterReplyOutlastsLimits(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -650,6 +660,7 @@ func (c imageClient) Stream(ctx context.Context, in []*schema.Message, opts ...e
 }
 
 func TestRouterMachineLocationDisablesServerFetchImageAndNoToolsOnMultimodal(t *testing.T) {
+	t.Parallel()
 	e := newBindEnvAt(t, "", domain.FormatOpenAI, "mch")
 	e.routes.model.ClientKey = "gemini-nano-banana-2.1"
 	e.routes.model.Caps = domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{

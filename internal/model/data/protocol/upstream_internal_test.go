@@ -18,6 +18,7 @@ import (
 // that is not whole (-1.5) or not finite (-1e999999) is a bad count, the
 // latter read as fast as any other.
 func TestUsageCountsReadRawJSON(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		raw  string
 		want int
@@ -58,6 +59,7 @@ func TestUsageCountsReadRawJSON(t *testing.T) {
 // An error in place of an event is a top-level error object or a
 // non-empty string; a null or empty error is none.
 func TestErrorShape(t *testing.T) {
+	t.Parallel()
 	for data, want := range map[string]bool{
 		`{"error":{"message":"x"}}`:     true,
 		`{"error":{}}`:                  true,
@@ -84,6 +86,7 @@ func failedResponse(code int, status, body string) *http.Response {
 // error object has one, the body itself otherwise; any other failure is
 // the SDK's error as it is, and the SDK's error stays the cause.
 func TestOpenAIFailureText(t *testing.T) {
+	t.Parallel()
 	sdkErr := &openai.Error{StatusCode: 400}
 	typeErr := &json.UnmarshalTypeError{Value: "string"}
 	for _, tt := range []struct {
@@ -127,6 +130,7 @@ func TestOpenAIFailureText(t *testing.T) {
 // A non-streamed reply is read by its content, not its content type, and
 // only its first JSON value counts; invalid UTF-8 is replaced, and said so.
 func TestJSONReply(t *testing.T) {
+	t.Parallel()
 	read := func(typ, body string) (map[string]any, bool, error) {
 		raw := failedResponse(200, "200 OK", body)
 		raw.Header = http.Header{"Content-Type": {typ}}
@@ -164,6 +168,7 @@ func (b *brokenAfter) Close() error { return nil }
 // A reply is its first JSON value: a broken connection or invalid bytes
 // after it change nothing.
 func TestJSONReplyFirstValueOnly(t *testing.T) {
+	t.Parallel()
 	raw := &http.Response{StatusCode: 200, Header: http.Header{}, Body: &brokenAfter{strings.NewReader(`{"a":1}` + "\n")}}
 	var v map[string]any
 	if _, _, err := jsonReply("test", raw, &v); err != nil || v["a"] != 1.0 {
@@ -182,6 +187,7 @@ func TestJSONReplyFirstValueOnly(t *testing.T) {
 // Keys are matched by their exact name, and a message list must be all
 // strings.
 func TestErrorKeysExact(t *testing.T) {
+	t.Parallel()
 	if errorShape([]byte(`{"Error":"extension","choices":[]}`)) {
 		t.Fatal("an Error key in another case is an error")
 	}

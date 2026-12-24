@@ -11,6 +11,7 @@ import (
 )
 
 func TestOwnerSettingsUpdateAndHint(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{{"UpdateAndHint", func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		owner := kernel.OwnerID("owner-img-settings")

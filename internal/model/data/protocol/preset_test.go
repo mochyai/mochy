@@ -59,6 +59,7 @@ func (s *urlSender) Send(_ context.Context, _ egress.Target, r egress.Request) (
 // channel reaches its documented address through the SDK, endpoints
 // applied as a call applies them.
 func TestPresetRequestURLs(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, p := range domain.Presets() {
 		fs, err := p.ChannelFormats()

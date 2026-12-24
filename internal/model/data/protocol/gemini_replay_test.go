@@ -74,6 +74,7 @@ func results(reply *schema.Message, texts ...string) []*schema.Message {
 // them, unless it has calls. Only the message's own keys are read, since
 // history keeps no part's or call's Extra.
 func TestGeminiPartSignaturesReplayed(t *testing.T) {
+	t.Parallel()
 	const origin = "ch-1/gemini-3.8-flash"
 	cfg := geminiCfg("gemini-3.8-flash", "", false)
 	cfg.Origin = origin
@@ -145,6 +146,7 @@ func TestGeminiPartSignaturesReplayed(t *testing.T) {
 // B and A again, each call carries its own origin's signature or the
 // placeholder.
 func TestGeminiSignaturesFollowTheirOrigin(t *testing.T) {
+	t.Parallel()
 	cfgA, cfgB := geminiCfg("gemini-3.8-flash", "", false), geminiCfg("gemini-3.8-flash", "", false)
 	cfgA.Origin, cfgB.Origin = "ch-a/gemini-3.8-flash", "ch-b/gemini-3.8-flash"
 	n := newNative(t, geminiSSE(geminiReply(geminiCall("Read", `{"p":"a"}`, "sa"))),
@@ -196,6 +198,7 @@ func TestGeminiSignaturesFollowTheirOrigin(t *testing.T) {
 // A call arrives with its signature on its own frame, so a stream broken
 // after it still keeps the signature for the turn to go on with.
 func TestGeminiSignedCallSurvivesABrokenStream(t *testing.T) {
+	t.Parallel()
 	var second []byte
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -251,6 +254,7 @@ func TestGeminiSignedCallSurvivesABrokenStream(t *testing.T) {
 // its caption, goes back with the last signature on the text; given back
 // as its parts, which history does not keep, each part carries its own.
 func TestGeminiImageReplySignaturesBothWays(t *testing.T) {
+	t.Parallel()
 	reply := geminiReply(`{"text":"T","thoughtSignature":"`+b64("st")+`"}`,
 		`{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUg=="},"thoughtSignature":"`+b64("si")+`"}`)
 	n := newNative(t, geminiJSON(reply), geminiJSON(geminiOK))
@@ -287,6 +291,7 @@ func TestGeminiImageReplySignaturesBothWays(t *testing.T) {
 // whatever signature they have (or omit thoughtSignature), and a first call
 // with its own signature keeps it.
 func TestGeminiPlaceholderSignature(t *testing.T) {
+	t.Parallel()
 	const origin = "ch-1/gemini-3.8-flash"
 	mine := func(m *schema.Message) *schema.Message {
 		if m.Extra == nil {
@@ -346,6 +351,7 @@ func TestGeminiPlaceholderSignature(t *testing.T) {
 // same origin and endpoint carries the exact same raw bytes in every later
 // request, a turn later too, regardless of model name.
 func TestGeminiPlaceholderOnEveryStepAndTurn(t *testing.T) {
+	t.Parallel()
 	rawModelTurns := func(t *testing.T, body []byte) []json.RawMessage {
 		t.Helper()
 		var req struct {
@@ -405,6 +411,7 @@ func TestGeminiPlaceholderOnEveryStepAndTurn(t *testing.T) {
 // signature, and the body reads back into genai's own types with the
 // placeholder's bytes and the real signature's as they were.
 func TestGeminiPlaceholderLeavesTheReplyAlone(t *testing.T) {
+	t.Parallel()
 	const origin = "ch-1/gemini-3.8-flash"
 	reply := &schema.Message{Role: schema.Assistant, Content: "text",
 		Extra:     map[string]any{"mochy.origin": origin, "gemini_call_signatures": map[string][]byte{"c2": []byte("s")}},
@@ -435,6 +442,7 @@ func TestGeminiPlaceholderLeavesTheReplyAlone(t *testing.T) {
 // Multi-part AssistantGenMultiContent plaintext reasoning (from another channel
 // without part signatures) is preserved as a leading thought part.
 func TestGeminiMultiPartPlaintextReasoningPreserved(t *testing.T) {
+	t.Parallel()
 	reply := &schema.Message{
 		Role: schema.Assistant,
 		AssistantGenMultiContent: []schema.MessageOutputPart{
@@ -460,6 +468,7 @@ func TestGeminiMultiPartPlaintextReasoningPreserved(t *testing.T) {
 // thinking/encrypted state and signing only the first functionCall with the
 // placeholder signature.
 func TestGeminiPreservesInterleavedOrderFromResponsesAndClaude(t *testing.T) {
+	t.Parallel()
 	r1 := `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"think"}],"encrypted_content":"ENC"}`
 	m1 := `{"type":"message","id":"msg_1","status":"completed","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking","annotations":[]}]}`
 	fc1 := `{"type":"function_call","id":"fc_1","call_id":"call_r1","name":"Read","arguments":"{\"p\":\"a\"}","status":"completed"}`

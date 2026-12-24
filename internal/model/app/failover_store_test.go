@@ -27,6 +27,7 @@ import (
 // starts at the top, with shorter retries for recently failed channels while
 // a healthy alternative remains. Usage records every HTTP attempt once.
 func TestSixRoundsFailoverOverRealStore(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{modelsql.Migrations(), usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		e := newCompatEnv(t, db, noDefaults())

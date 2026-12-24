@@ -22,6 +22,7 @@ import (
 // Model row 71: a key set, cleared and omitted gives has_api_key true,
 // false and unchanged; no view carries the key.
 func TestKeyTriState(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -62,6 +63,7 @@ func TestKeyTriState(t *testing.T) {
 // order come back. Model row 59 at the store: the routed custom model
 // stays after the defaults.
 func TestResetDeletesOwnChannelsAndUnboundModels(t *testing.T) {
+	t.Parallel()
 	runCompat(t, defaultsCfg(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -116,6 +118,7 @@ func TestResetDeletesOwnChannelsAndUnboundModels(t *testing.T) {
 // by that same channel: the computer's attempts, which send nothing,
 // record no usage.
 func TestPreviewMatchesResolution(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -196,6 +199,7 @@ func TestPreviewMatchesResolution(t *testing.T) {
 // manual_channel_switch is held per owner and publishes a pref hint only
 // when it changes.
 func TestManualSwitch(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		sub, cancel := context.WithCancel(ctx)
@@ -228,6 +232,7 @@ func TestManualSwitch(t *testing.T) {
 }
 
 func TestRoutingPolicySettingsAndChannels(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)

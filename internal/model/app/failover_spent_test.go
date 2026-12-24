@@ -53,6 +53,7 @@ func (f *failingSecond) Stream(ctx context.Context, in []*schema.Message, opts .
 // of the model carries no decision and ends the call instead of ordering
 // another retry.
 func TestFailoverDecisionIsTakenOnce(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
 			e := newBindEnv(t, "a")

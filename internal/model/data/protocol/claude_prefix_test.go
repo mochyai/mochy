@@ -16,6 +16,7 @@ import (
 // system, tools, binding params, or earlier messages drops stale thinking via
 // thinkingFrom without creating a mid-history gap, including across a revert.
 func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
+	t.Parallel()
 	toolA := &schema.ToolInfo{Name: "alpha", Desc: "first tool"}
 	toolB := &schema.ToolInfo{Name: "beta", Desc: "second tool"}
 
@@ -203,6 +204,7 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 // Rewriting a tool call ID on an interleaved thinking/tool_use reply marks its
 // stored block skeleton invalid so stale thinking is not replayed.
 func TestClaudeInterleavedCallIDRewriteDropsThinking(t *testing.T) {
+	t.Parallel()
 	interleaved := claudeEvents(claudeStart,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"p","signature":"s1"}}`,
 		`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"orig_1","name":"get_weather","input":{"city":"Paris"}}}`,
@@ -237,6 +239,7 @@ func TestClaudeInterleavedCallIDRewriteDropsThinking(t *testing.T) {
 // when returning to channel A (never emitting an empty text block), preserving
 // tool_result pairing and keeping the subsequent user message separate.
 func TestClaudeCrossChannelReasoningOnlyReplySkippedWithoutEmptyText(t *testing.T) {
+	t.Parallel()
 	reasoningOnly := claudeEvents(claudeStart,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"...","signature":"sig-b-only"}}`,
 		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}`)
@@ -309,6 +312,7 @@ func TestClaudeCrossChannelReasoningOnlyReplySkippedWithoutEmptyText(t *testing.
 // Zero-length text parts in multipart user/assistant/tool messages and empty
 // leading system messages are dropped instead of producing empty text blocks.
 func TestClaudeFiltersZeroLengthTextParts(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, claudeText("ok"))
 	imgURL := "https://example.invalid/pic.png"
 	msgs := []*schema.Message{
@@ -339,6 +343,7 @@ func TestClaudeFiltersZeroLengthTextParts(t *testing.T) {
 // A Gemini request skips an assistant message whose AssistantGenMultiContent
 // contains only reasoning parts (which produce zero Gemini parts).
 func TestGeminiSkipsMultipartReasoningOnlyAssistant(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, geminiJSON(geminiReply(`{"text":"ok"}`)))
 	cfg := app.ModelConfig{Upstream: "gemini-4-neon", Origin: "ch-g/gemini-4-neon"}
 	msgs := []*schema.Message{

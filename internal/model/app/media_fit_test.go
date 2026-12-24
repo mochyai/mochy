@@ -115,6 +115,7 @@ func makeModelTestPNG(t *testing.T, w, h int, noisy bool, alpha uint8) []byte {
 // A wide (> 8192px) image on an inline-only direct channel fits in-place and
 // succeeds on the primary channel with zero failover switches and real MIME.
 func TestInlineOnlyWideImageFitsInPlaceWithZeroSwitches(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	widePNG := makeModelTestPNG(t, 8200, 300, false, 255)
 	fi := &fittingImages{blobs: map[string][]byte{"wide.png": widePNG}}
@@ -158,6 +159,7 @@ func TestInlineOnlyWideImageFitsInPlaceWithZeroSwitches(t *testing.T) {
 // the real image/jpeg MIME (replacing the stored image/png), and succeeds on
 // the primary channel with zero failover switches.
 func TestInlineOnlyOverBudgetNoisyPNGFitsToJPEGWithZeroSwitches(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	noisyPNG := makeModelTestPNG(t, 1250, 1250, true, 255)
 	if int64(len(noisyPNG)) <= filesdomain.MaxInlineFitBytes {
@@ -206,6 +208,7 @@ func TestInlineOnlyOverBudgetNoisyPNGFitsToJPEGWithZeroSwitches(t *testing.T) {
 // retry or switch channels, do not blame the channel, and return a typed
 // CallError of kind FailureImageUndeliverable without leaking blob keys.
 func TestMixedGoodAndBadImagesSendZeroRequestsAndEndLocally(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	goodPNG := makeModelTestPNG(t, 16, 16, false, 255)
 	fi := &fittingImages{blobs: map[string][]byte{
@@ -246,6 +249,7 @@ func TestMixedGoodAndBadImagesSendZeroRequestsAndEndLocally(t *testing.T) {
 // perform zero source switches or upstream requests; valid oversized images fit
 // in-place on the primary source with zero switches.
 func TestAggregateChannelImageFitAndUndeliverable(t *testing.T) {
+	t.Parallel()
 	setupGroup := func(t *testing.T, blobs map[string][]byte) (*bindEnv, *fittingImages) {
 		t.Helper()
 		e := newBindEnv(t, "own")
@@ -313,6 +317,7 @@ func TestAggregateChannelImageFitAndUndeliverable(t *testing.T) {
 // When ReadForInline re-encodes PNG to JPEG, both user messages and toolShape
 // carry the actual output MIME ("image/jpeg") rather than the stored PNG MIME.
 func TestActualFittedMIMEUsedOverStoredMIME(t *testing.T) {
+	t.Parallel()
 	img := &fakeImages{inlineMIME: map[string]string{"photo.png": "image/jpeg"}}
 	cl := &call{r: &Router{images: img, publicURL: false}, spec: CallSpec{Owner: owner}}
 
@@ -341,6 +346,7 @@ func TestActualFittedMIMEUsedOverStoredMIME(t *testing.T) {
 // Non-image p.File attachments use Images.Read (never ReadForInline / image
 // decoding), preserving their existing contract.
 func TestNonImageFileAttachmentUsesReadNotReadForInline(t *testing.T) {
+	t.Parallel()
 	fi := &fittingImages{blobs: map[string][]byte{"doc.pdf": []byte("%PDF-1.7 hello")}}
 	cl := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner}}
 	p := schema.MessageInputPart{
@@ -364,6 +370,7 @@ func TestNonImageFileAttachmentUsesReadNotReadForInline(t *testing.T) {
 // Bare base64 images (no blob key) do not bypass validation or fitting: corrupt
 // data fails with *ImageUndeliverable, while a valid wide image is fitted.
 func TestBareBase64ImagesValidatedAndFitted(t *testing.T) {
+	t.Parallel()
 	cl := &call{r: &Router{images: &fakeImages{}, publicURL: false}, spec: CallSpec{Owner: owner}}
 
 	bad := base64.StdEncoding.EncodeToString([]byte("not an image"))
@@ -397,6 +404,7 @@ func TestBareBase64ImagesValidatedAndFitted(t *testing.T) {
 // Pure-image models pass Caps.Image.MaxInputImageBytes (or 10 MiB default) to
 // ReadForInline instead of 3.5 MiB.
 func TestPureImageReferenceUsesModelCapOrDefault10MiB(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		capSize int
@@ -425,6 +433,7 @@ func TestPureImageReferenceUsesModelCapOrDefault10MiB(t *testing.T) {
 }
 
 func TestWrapImageUndeliverableMaxDimAndIncompressibleLimit(t *testing.T) {
+	t.Parallel()
 	dimErr := wrapImageUndeliverable(context.Background(), 1, filesdomain.MaxInlineFitBytes,
 		&filesdomain.ImagePixelsError{Width: 9000, Height: 100, MaxDim: 8000})
 	var imgErr *ImageUndeliverable
@@ -445,6 +454,7 @@ func TestWrapImageUndeliverableMaxDimAndIncompressibleLimit(t *testing.T) {
 }
 
 func TestBareBase64CanonicalizesURLSafeAndRejectsOversizedBeforeDecode(t *testing.T) {
+	t.Parallel()
 	pngBytes := makeModelTestPNG(t, 16, 16, false, 255)
 	urlSafe := base64.RawURLEncoding.EncodeToString(pngBytes)
 	cl := &call{r: &Router{images: &fakeImages{}}, spec: CallSpec{Owner: owner}}
@@ -487,6 +497,7 @@ func TestBareBase64CanonicalizesURLSafeAndRejectsOversizedBeforeDecode(t *testin
 }
 
 func TestPureImageReferencePassesThroughWideBannerWithinByteCap(t *testing.T) {
+	t.Parallel()
 	wide := makeModelTestPNG(t, 9000, 100, false, 255)
 	fi := &fittingImages{blobs: map[string][]byte{"ref": wide}}
 	caps := domain.Capabilities{
@@ -516,6 +527,7 @@ func TestPureImageReferencePassesThroughWideBannerWithinByteCap(t *testing.T) {
 // semaphore) must not consume an aggregate channel's outer SlowTTFT /
 // FirstFrameTimeout budget and cause channel failover.
 func TestAggregatePrepareTimeExcludedFromFirstFrameBudget(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "own")
@@ -560,6 +572,7 @@ func TestAggregatePrepareTimeExcludedFromFirstFrameBudget(t *testing.T) {
 }
 
 func TestHistoricalImageByteLimitAfterLinkRefusal(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.images.readErr = &filesdomain.ImageTooLargeError{Size: filesdomain.MaxFitSourceBytes + 1, Limit: filesdomain.MaxFitSourceBytes}
 	e.sender.script["a"] = []reply{{status: 400, body: []string{refused}}}
@@ -595,6 +608,7 @@ func TestHistoricalImageByteLimitAfterLinkRefusal(t *testing.T) {
 }
 
 func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
+	t.Parallel()
 	wide := makeModelTestPNG(t, 8200, 200, false, 255) // >8000px -> forced downscale
 	small := makeModelTestPNG(t, 32, 32, false, 255)   // passthrough -> never resized
 	oversized := make([]byte, filesdomain.MaxFitSourceBytes+1)

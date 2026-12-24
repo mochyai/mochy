@@ -17,6 +17,7 @@ import (
 )
 
 func TestCallbacksFireOncePerModelCall(t *testing.T) {
+	t.Parallel()
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatAnthropic, domain.FormatGoogle, domain.FormatOpenAIResponses, domain.FormatOpenRouter} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%v", f, stream), func(t *testing.T) {
@@ -88,6 +89,7 @@ func TestCallbacksFireOncePerModelCall(t *testing.T) {
 // The Chat rows report the request's tools on OnStart: the bound ones, or
 // the call's own in their place.
 func TestChatCallbackTools(t *testing.T) {
+	t.Parallel()
 	bound := []*schema.ToolInfo{{Name: "read", Desc: "r"}}
 	own := []*schema.ToolInfo{{Name: "write", Desc: "w"}}
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatOpenRouter} {

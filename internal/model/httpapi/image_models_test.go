@@ -10,6 +10,7 @@ import (
 )
 
 func TestModelPresetsAndListExposeImageCapabilitiesAndSuppressPureImageThinking(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	h := f.handler()
 

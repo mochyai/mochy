@@ -19,6 +19,7 @@ import (
 // Owner-wide settings writes racing each other on PG (SQLite's one writer
 // orders them anyway): each succeeds and the result is one of them whole.
 func TestSettingsRaces(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{
 		{"ConcurrentChannelOrder", concurrentChannelOrder},
 		{"ConcurrentResetChannels", concurrentResetChannels},

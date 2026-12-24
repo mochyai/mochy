@@ -14,6 +14,7 @@ import (
 
 // Several bindings at one location share one readiness check.
 func TestPreviewChecksEachLocationOnce(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b", "c", "d")
 	e.onMachine("machine", "c", "d")
 	e.sender.notOK = map[egress.Location]bool{egress.LocationMachine: true}
@@ -26,6 +27,7 @@ func TestPreviewChecksEachLocationOnce(t *testing.T) {
 }
 
 func TestPreviewBranchStickiness(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 
 	t.Run("sticky fallback promoted with branch and unchanged without branch", func(t *testing.T) {
@@ -129,6 +131,7 @@ func TestPreviewBranchStickiness(t *testing.T) {
 }
 
 func TestCredentialsDispatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sealed, env := keyring{"k": true}, keyring{"": true}
 	c := NewCredentials(sealed, env, nil, nil)

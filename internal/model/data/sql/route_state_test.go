@@ -15,6 +15,7 @@ import (
 )
 
 func TestRouteState(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{
 		{"ChannelHealth", channelHealth},
 		{"ChannelHealthLateWrites", channelHealthLateWrites},
@@ -131,6 +132,7 @@ func saveRoute(t *testing.T, db store.DB) {
 }
 
 func TestEncodeRouteServedAtCompatibility(t *testing.T) {
+	t.Parallel()
 	raw, err := encodeRoute(domain.RouteState{Model: "m", Run: "r1"})
 	if err != nil {
 		t.Fatal(err)

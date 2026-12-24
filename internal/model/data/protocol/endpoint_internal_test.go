@@ -18,6 +18,7 @@ func (r *recordRT) RoundTrip(req *http.Request) (*http.Response, error) {
 // TestEndpointAddressPerProtocol: {method} is what follows the SDK path's
 // last ':', the SDK's query is kept, and a template's own value wins.
 func TestEndpointRewrite(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, endpoint, model, sdk, want string
 	}{

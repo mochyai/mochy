@@ -16,6 +16,7 @@ import (
 )
 
 func TestColdPrimaryFastFailsSilentlyThenWarmGetsFullVisibleRetries(t *testing.T) {
+	t.Parallel()
 	t.Run("cold primary 503 does 3 silent attempts then falls back", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.sender.script["a"] = failing(11, 503, overloaded)
@@ -139,6 +140,7 @@ func TestColdPrimaryFastFailsSilentlyThenWarmGetsFullVisibleRetries(t *testing.T
 }
 
 func TestRefusalClassCapAndMixedSequence(t *testing.T) {
+	t.Parallel()
 	t.Run("single channel 401 caps at 3 silent attempts then terminal error", func(t *testing.T) {
 		e := newBindEnv(t, "a")
 		e.sender.script["a"] = failing(11, 401, "invalid_api_key")
@@ -229,6 +231,7 @@ func TestRefusalClassCapAndMixedSequence(t *testing.T) {
 }
 
 func TestPrimaryWarmRefreshAheadOnlyPastHalfTTL(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
@@ -292,6 +295,7 @@ func TestPrimaryWarmRefreshAheadOnlyPastHalfTTL(t *testing.T) {
 }
 
 func TestSalvageTakeoverPreservesWarmth(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
@@ -410,6 +414,7 @@ func TestSalvageTakeoverPreservesWarmth(t *testing.T) {
 }
 
 func TestNonSwitchableFailuresBypassFastFailAndSilence(t *testing.T) {
+	t.Parallel()
 	t.Run("cold and probing channels hitting Infra get 10 visible retries with MaxRetries=10", func(t *testing.T) {
 		for _, suspect := range []bool{false, true} {
 			e := newBindEnv(t, "a", "b")

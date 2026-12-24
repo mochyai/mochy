@@ -14,6 +14,7 @@ import (
 // connection the upstream dropped) fails the call, before any chunk or
 // after one, and is not an empty reply.
 func TestWrappedEOFIsAFailure(t *testing.T) {
+	t.Parallel()
 	dropped := fmt.Errorf("send request: egress: unreachable: %w", io.EOF)
 	for _, tt := range []struct {
 		name string

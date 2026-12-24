@@ -17,6 +17,7 @@ import (
 
 // The old history kept the response id the openai client returns.
 func TestRegisterExtrasKeepsRequestID(t *testing.T) {
+	t.Parallel()
 	r := wire.NewRegistry()
 	if err := protocol.RegisterExtras(r); err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestRegisterExtrasKeepsRequestID(t *testing.T) {
 }
 
 func TestRegisterExtrasRejectsNonString(t *testing.T) {
+	t.Parallel()
 	r := wire.NewRegistry()
 	if err := protocol.RegisterExtras(r); err != nil {
 		t.Fatal(err)
@@ -60,6 +62,7 @@ func TestRegisterExtrasRejectsNonString(t *testing.T) {
 // order. Details the old history stored, objects of the old client's
 // fields, go out as they were stored.
 func TestOpenRouterExtrasThroughHistory(t *testing.T) {
+	t.Parallel()
 	r := wire.NewRegistry()
 	if err := protocol.RegisterExtras(r); err != nil {
 		t.Fatal(err)

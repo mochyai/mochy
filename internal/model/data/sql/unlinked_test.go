@@ -14,6 +14,7 @@ import (
 )
 
 func TestUnlinked(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{
 		{"ModelDeleteKeepsBindingsUnlinked", modelDeleteKeepsBindingsUnlinked},
 		{"RoundTripAndDelete", unlinkedRoundTrip},

@@ -34,6 +34,7 @@ func order(t *testing.T, e *compatEnv, o kernel.OwnerID) []string {
 
 // Each id takes its index in the list.
 func TestReorderPlacesChannels(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		o := positionsEnv(t, e)
 		for _, ids := range [][]string{{"b", "a", "c"}, {"c", "b", "a"}, {"a", "b", "c"}} {
@@ -53,6 +54,7 @@ func TestReorderPlacesChannels(t *testing.T) {
 // An unknown id and a list missing one of the owner's channels are refused
 // and change nothing; the check and the write are one transaction.
 func TestReorderRejectsUnknownAndIncompleteLists(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		o := positionsEnv(t, e)
 		if err := e.settings.ReorderChannels(t.Context(), o, []string{"c", "a", "b"}); err != nil {
@@ -71,6 +73,7 @@ func TestReorderRejectsUnknownAndIncompleteLists(t *testing.T) {
 
 // A channel added after the user placed the others goes after them.
 func TestCreatedChannelGoesAfterPlaced(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		o := positionsEnv(t, e)
 		if err := e.settings.ReorderChannels(t.Context(), o, []string{"c", "b", "a"}); err != nil {
@@ -86,6 +89,7 @@ func TestCreatedChannelGoesAfterPlaced(t *testing.T) {
 // Resetting the channels forgets the owner's positions, the deployment
 // channel's included (old ResetRow); other owners keep theirs.
 func TestResetForgetsChannelPositions(t *testing.T) {
+	t.Parallel()
 	runCompat(t, defaultsCfg(), func(t *testing.T, e *compatEnv) {
 		ctx := t.Context()
 		alice, bob := positionsEnv(t, e), positionsEnv(t, e)
@@ -109,6 +113,7 @@ func TestResetForgetsChannelPositions(t *testing.T) {
 // The global order decides resolution for a model without its own
 // priority.
 func TestGlobalOrderResolves(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), positionsEnv(t, e)
 		m, _ := e.catalog.CreateModel(ctx, app.CreateModelInput{Scope: domain.OwnerScope(o), Key: "m", Name: "m"})

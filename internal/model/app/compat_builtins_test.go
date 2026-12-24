@@ -45,6 +45,7 @@ func providerRows(t *testing.T, e *compatEnv, o kernel.OwnerID, keys []string) [
 // starts with no channels of their own, the deployment's being no copy of
 // theirs, and a reset leaves none; a created one is the owner's first.
 func TestBuiltinProviders(t *testing.T) {
+	t.Parallel()
 	if got := app.DefaultProviders(nil); len(got) != 0 {
 		t.Fatalf("unconfigured defaults = %+v, want none", got)
 	}
@@ -70,6 +71,7 @@ func TestBuiltinProviders(t *testing.T) {
 // an ordinary provider, the channel's id being managed:deploy (old
 // provider ids).
 func TestConfiguredProviders(t *testing.T) {
+	t.Parallel()
 	conf := []app.DefaultProvider{
 		{ID: "zeta", Name: "Zeta", BaseURL: "https://zeta.example/v1", Formats: []domain.Format{domain.FormatAnthropic}},
 		{ID: "deploy", Name: "Clash", BaseURL: "https://clash.example/v1", Formats: []domain.Format{domain.FormatOpenAI}},
@@ -94,6 +96,7 @@ func TestConfiguredProviders(t *testing.T) {
 // Without configured models the built-in catalog, with its descriptions,
 // is the default; configured models replace it and keep theirs.
 func TestDefaultCatalogDescriptions(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		conf       []app.DefaultModel
@@ -135,6 +138,7 @@ func equalRows(a, b []providerRow) bool {
 // Presets are the deployment's catalog in order, else the built-in one;
 // an owner's own model is not among them (old TestModelHandlerPresets).
 func TestPresets(t *testing.T) {
+	t.Parallel()
 	builtin := app.DefaultCatalog(nil)
 	own := []app.DefaultModel{{ID: "z-model", Name: "Z"}, {ID: "gpt-6-luna", Name: "Luna"}}
 	cases := []struct {
@@ -168,6 +172,7 @@ func TestPresets(t *testing.T) {
 }
 
 func TestBuiltinModelPresets(t *testing.T) {
+	t.Parallel()
 	presets := app.NewCatalog(nil, nil, nil).Presets()
 	for id, window := range map[string]int{
 		"gpt-6.3-astra":        1_050_000,
@@ -251,6 +256,7 @@ func TestDynamicBuiltinRefreshOnReset(t *testing.T) {
 // once however many listings name it, while a model the catalog has stays
 // the user's.
 func TestNewDeployment(t *testing.T) {
+	t.Parallel()
 	ch := app.SystemChannel{ID: "c", Models: []app.SystemListing{{Model: "deepseek-v4-pro"}, {Model: "only-here"},
 		{Model: "only-here", Upstream: "up-2"}}}
 	d := app.NewDeployment("deepseek-v4-pro", nil, nil, []app.SystemChannel{ch})
@@ -275,6 +281,7 @@ func TestNewDeployment(t *testing.T) {
 // responses format; every other name is the stored one, and an unknown
 // one is refused.
 func TestParseConfigFormat(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]domain.Format{"openai-response": domain.FormatOpenAIResponses,
 		"openairesponses": domain.FormatOpenAIResponses, "openrouter": domain.FormatOpenRouter} {
 		if got, err := app.ParseConfigFormat(in); err != nil || got != want {

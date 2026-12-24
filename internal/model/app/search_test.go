@@ -55,6 +55,7 @@ func searchCall(e *bindEnv) SearchCall {
 // query's domain filters, and is charged under its own purpose; every hit
 // comes back in the provider's order, for the caller to filter.
 func TestSearchUsesSearchableChannels(t *testing.T) {
+	t.Parallel()
 	e, purposes := searchEnv(t, map[domain.ChannelID]domain.Format{"a": domain.FormatOpenAI}, "a", "b")
 	e.chats.found = &SearchFound{Hits: []domain.SearchHit{
 		{Title: "1", URL: "https://go.dev/a"}, {Title: "2", URL: "https://other.example/b"},
@@ -94,6 +95,7 @@ func TestSearchUsesSearchableChannels(t *testing.T) {
 // With no channel that can search — or no ready channel at all — the
 // search sends nothing and returns a NoSearchError naming the model.
 func TestSearchWithoutSearchableChannel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		formats map[domain.ChannelID]domain.Format
@@ -119,6 +121,7 @@ func TestSearchWithoutSearchableChannel(t *testing.T) {
 // A search the provider reports failed, or a reply without a search
 // result, is ErrSearchFailed; a search that found nothing is no hits.
 func TestSearchOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		found *SearchFound
@@ -142,6 +145,7 @@ func TestSearchOutcomes(t *testing.T) {
 // A delegated subagent run (Run != Root) forwards its ParentRun into
 // usage attribution so usage.Begin accepts the search call.
 func TestSearchForwardsParentRunLineage(t *testing.T) {
+	t.Parallel()
 	e, _ := searchEnv(t, nil, "a")
 	e.chats.found = &SearchFound{Hits: []domain.SearchHit{{Title: "1", URL: "https://go.dev"}}}
 	var got usagedomain.Lineage
@@ -174,6 +178,7 @@ func TestSearchForwardsParentRunLineage(t *testing.T) {
 // format's endpoint, unless the binding restricts it away; aggregate
 // groups pick searchable formats on their sources the same way.
 func TestSearchMultiProtocolChannelAndGroup(t *testing.T) {
+	t.Parallel()
 	t.Run("direct multi-protocol picks searchable format and endpoint", func(t *testing.T) {
 		e, _ := searchEnv(t, nil, "relay")
 		c, err := domain.NewChannel("relay", domain.OwnerScope(owner), "relay", "https://relay.example/v1", domain.FormatOpenAI,
@@ -263,6 +268,7 @@ func TestSearchMultiProtocolChannelAndGroup(t *testing.T) {
 // too_many_requests) fails the attempt while preserving billed token usage,
 // retries, and fails over to the next searchable channel.
 func TestSearchTransientErrorFailsOverAndKeepsUsage(t *testing.T) {
+	t.Parallel()
 	e, _ := searchEnv(t, nil, "a", "b")
 	p := domain.DefaultRetryPolicy()
 	p.MaxRetries = 1
@@ -313,6 +319,7 @@ func TestSearchTransientErrorFailsOverAndKeepsUsage(t *testing.T) {
 // machine or disabled), Search preserves ErrNoReadyCandidate instead of
 // misreporting NoSearchError.
 func TestSearchPreservesUnavailableSearchableChannel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(*domain.Channel)
@@ -362,6 +369,7 @@ func (l *advancingLease) CurrentLease(context.Context) (kernel.LeaseRef, error) 
 // generation on retries/switches and recovers if Begin encounters
 // ErrLeaseLost right as the lease advances across a background handoff.
 func TestSearchFollowsLeaseSourceAcrossHandoff(t *testing.T) {
+	t.Parallel()
 	e, _ := searchEnv(t, nil, "a", "b")
 	p := domain.DefaultRetryPolicy()
 	p.MaxRetries = 0

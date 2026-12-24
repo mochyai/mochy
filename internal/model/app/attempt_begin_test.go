@@ -20,6 +20,7 @@ import (
 // the call and only logged a failure: Begin is fenced and precedes the
 // send (see beginUsage).
 func TestAttemptBeginRetriesTransientStorageErrors(t *testing.T) {
+	t.Parallel()
 	transient := fmt.Errorf("rollup: %w", store.ErrRetryable)
 	tests := []struct {
 		name     string

@@ -37,6 +37,7 @@ func createInput(scope domain.Scope, key Key) CreateChannelInput {
 }
 
 func TestChannelLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newFakeChannels()
 	mem := &bindingSealer{}
@@ -88,6 +89,7 @@ func TestChannelLifecycle(t *testing.T) {
 }
 
 func TestChannelCreateRejects(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	uc := NewChannels(newFakeChannels(), &bindingSealer{}, ownedMachines{})
 	cases := []struct {
@@ -118,6 +120,7 @@ func TestChannelCreateRejects(t *testing.T) {
 // changes under one version increment, and any failing step leaves nothing
 // half-applied.
 func TestChannelAtomicUpdate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newFakeChannels()
 	mem := &bindingSealer{}

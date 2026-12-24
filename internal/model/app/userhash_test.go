@@ -13,6 +13,7 @@ import (
 // body is byte for byte what it was, and a body that is not an object is
 // left alone.
 func TestWithLeadingField(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ in, want string }{
 		{`{"model":"m","messages":[]}`, `{"user_id":"h","model":"m","messages":[]}`},
 		{`{}`, `{"user_id":"h"}`},
@@ -77,6 +78,7 @@ func bodies(t *testing.T, o kernel.OwnerID) map[string]string {
 // owners get different hashes; a channel without the field, and the
 // owner's own channel, are sent unchanged.
 func TestSystemChannelSendsUserHash(t *testing.T) {
+	t.Parallel()
 	a1, a2, b := bodies(t, "alice"), bodies(t, "alice"), bodies(t, "bob")
 	tagged := a1["managed:tagged"]
 	if !strings.HasPrefix(tagged, `{"user_id":"`) || tagged != a2["managed:tagged"] || tagged == b["managed:tagged"] ||
@@ -89,6 +91,7 @@ func TestSystemChannelSendsUserHash(t *testing.T) {
 }
 
 func TestAttemptPassesUserID(t *testing.T) {
+	t.Parallel()
 	key := []byte("0123456789abcdef0123456789abcdef")
 	s := &SystemChannels{hashKey: key}
 	if got := s.userID(""); got != "" {

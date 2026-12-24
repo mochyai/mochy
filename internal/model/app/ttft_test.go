@@ -230,6 +230,7 @@ func runFailover(t *testing.T, e *bindEnv, notices Notices, stream bool) (string
 // cancelling the attempt; when the first output token arrives later, the same
 // channel completes cleanly with no fallback and no health mark.
 func TestSlowTTFTManualNoticeAndFirstTokenRecovery(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.setPolicy(domain.RoutingPolicy{
@@ -272,6 +273,7 @@ func TestSlowTTFTManualNoticeAndFirstTokenRecovery(t *testing.T) {
 // Clicking switch-now after a manual slow-TTFT notice cancels the slow attempt,
 // moves to the next channel with ReasonSkipped, and leaves health unchanged.
 func TestSlowTTFTManualNoticeUserSwitchPreservesHealth(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.setPolicy(domain.RoutingPolicy{
@@ -309,6 +311,7 @@ func TestSlowTTFTManualNoticeUserSwitchPreservesHealth(t *testing.T) {
 // next channel with ReasonSlowTTFT without retrying or blaming the slow channel,
 // and works even for calls outside a branch.
 func TestSlowTTFTAutoSwitchNoBlameAndWithoutBranch(t *testing.T) {
+	t.Parallel()
 	for _, branch := range []kernel.BranchID{"b1", ""} {
 		name := "with branch"
 		if branch == "" {
@@ -353,6 +356,7 @@ func TestSlowTTFTAutoSwitchNoBlameAndWithoutBranch(t *testing.T) {
 // Auto slow-TTFT degrades to a non-cancelling RetrySlowTTFT notice when global
 // manual switching is enabled or no alternative candidate remains.
 func TestSlowTTFTAutoDegradesToNoticeWhenManualOrLastChannel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		chans          []domain.ChannelID
@@ -401,6 +405,7 @@ func TestSlowTTFTAutoDegradesToNoticeWhenManualOrLastChannel(t *testing.T) {
 // replay before the first real output chunk, and leading usage is preserved
 // both on success and when begin fails on timeout.
 func TestLeadingHeartbeatsDoNotResetTTFTAndPreserveUsageAndMeta(t *testing.T) {
+	t.Parallel()
 	t.Run("heartbeats and leading meta replay before first output", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
@@ -562,6 +567,7 @@ func TestLeadingHeartbeatsDoNotResetTTFTAndPreserveUsageAndMeta(t *testing.T) {
 // both automatic mode (switching to the next channel) and manual mode (stopping
 // with StopChannelFailed), or stops with StopAllChannels when no channel is left.
 func TestFirstFrameTimeoutRedlineBlamesChannel(t *testing.T) {
+	t.Parallel()
 	t.Run("automatic switches and blames", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
@@ -648,6 +654,7 @@ func TestFirstFrameTimeoutRedlineBlamesChannel(t *testing.T) {
 // same computer. By contrast, a dispatched upstream hang through that computer
 // blames the channel and tries the sibling next.
 func TestReconnectGraceHardTimeoutVsDispatchedUpstreamHang(t *testing.T) {
+	t.Parallel()
 	t.Run("queued reconnect grace timeout is path failure unblamed with SentFrom", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e := newBindEnv(t, "a", "a2", "b")
@@ -718,6 +725,7 @@ func TestReconnectGraceHardTimeoutVsDispatchedUpstreamHang(t *testing.T) {
 // A real user stop (parent ctx cancel) is never masked as slow_ttft,
 // first_frame_timeout, or a machine path failure.
 func TestUserCancelNotMaskedByTTFTOrRedline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.onMachine("m1", "a")
@@ -781,6 +789,7 @@ func TestUserCancelNotMaskedByTTFTOrRedline(t *testing.T) {
 // A non-streamed text call waits for its full response and does not attach
 // slow-TTFT notices or the user first-frame timeout redline.
 func TestTextGenerateDoesNotAttachSlowTTFTOrUserRedline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.setPolicy(domain.RoutingPolicy{
@@ -808,6 +817,7 @@ func TestTextGenerateDoesNotAttachSlowTTFTOrUserRedline(t *testing.T) {
 // c.innerStarted (fresh per pass), fire slow-TTFT at most once across inner
 // sources, and exit c.inner when the outer policy fires.
 func TestAggregateChannelTTFTAnchoredToInnerStarted(t *testing.T) {
+	t.Parallel()
 	newGroupEnv := func(t *testing.T, innerPolicy domain.RetryPolicy, order []domain.ChannelID, chans ...domain.ChannelID) (*bindEnv, []string) {
 		t.Helper()
 		e := newBindEnv(t, chans...)
@@ -1055,6 +1065,7 @@ func TestAggregateChannelTTFTAnchoredToInnerStarted(t *testing.T) {
 // reads before the first substantial output token remain protected by
 // IdleTimeout even when FirstFrameTimeout is disabled or longer.
 func TestBeginLeadingMetadataStallTriggersIdleTimeout(t *testing.T) {
+	t.Parallel()
 	t.Run("FirstFrameTimeout disabled still enforces IdleTimeout after leading metadata", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
@@ -1139,6 +1150,7 @@ func TestBeginLeadingMetadataStallTriggersIdleTimeout(t *testing.T) {
 // bounded only by the idle limit per receive and the routing policy's
 // redline, which counts to the first output token.
 func TestDeployFirstFrameLimitEndsAtFirstFrame(t *testing.T) {
+	t.Parallel()
 	deploy := domain.RetryPolicy{
 		AttemptLimits: domain.AttemptLimits{FirstFrameTimeout: 8 * time.Second, IdleTimeout: 20 * time.Second},
 	}
@@ -1221,6 +1233,7 @@ func TestDeployFirstFrameLimitEndsAtFirstFrame(t *testing.T) {
 // decision wins deterministically without retrying the hung channel or emitting
 // duplicate manual slow-TTFT notices.
 func TestFirstFrameTimeoutArbitration(t *testing.T) {
+	t.Parallel()
 	t.Run("direct equal limits win over retries", func(t *testing.T) {
 		for _, tc := range []struct {
 			name       string
@@ -1389,6 +1402,7 @@ func TestFirstFrameTimeoutArbitration(t *testing.T) {
 // backoff once reconnect grace expires, and end immediately for non-idempotent
 // image generation or caller-lease loss.
 func TestMidFlightMachineDisconnectOnFirstFrameTimeout(t *testing.T) {
+	t.Parallel()
 	lostErr := &egress.Error{Kind: egress.KindInterrupted, MaybeSent: true, Reason: egress.ReasonExecutorLost}
 	offlineErr := &egress.Error{Kind: egress.KindNotReady, MaybeSent: false, Reason: egress.ReasonMachineOffline}
 	policy := domain.RoutingPolicy{SlowTTFT: 20 * time.Second, FirstFrameTimeout: 60 * time.Second, StickyTTL: time.Hour}

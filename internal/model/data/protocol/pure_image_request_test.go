@@ -10,6 +10,7 @@ import (
 )
 
 func TestReferencePreflightUsesDecodedSize(t *testing.T) {
+	t.Parallel()
 	for n := 4; n <= 6; n++ {
 		b64 := base64.StdEncoding.EncodeToString(make([]byte, n))
 		for _, mode := range []pureImageMode{pureModeOpenAI, pureModeOpenRouter} {

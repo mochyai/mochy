@@ -21,6 +21,7 @@ func (b *countingBody) Close() error               { b.closed = true; return nil
 // Once the reader has left, the pump sends nothing more and reads no
 // further.
 func TestPumpStopsWhenTheReaderLeaves(t *testing.T) {
+	t.Parallel()
 	body := &countingBody{r: strings.NewReader(strings.Repeat("data: x\n\n", 100))}
 	sr, sw := schema.Pipe[*einomodel.CallbackOutput](8)
 	sr.Close()

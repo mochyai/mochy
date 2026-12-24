@@ -12,6 +12,7 @@ import (
 )
 
 func TestRoutes(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{
 		{"Load", routesLoad},
 		{"LoadRoutingPolicy", routesLoadRoutingPolicy},

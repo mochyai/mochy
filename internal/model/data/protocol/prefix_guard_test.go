@@ -122,6 +122,7 @@ func sendWithTools(t *testing.T, n *native, f domain.Format, cfg app.ModelConfig
 // snapshot, tool call + result, disabled-tool delta, tail tool addition,
 // mid-conversation instructions edit, and compaction re-bake.
 func TestWirePrefixStableAcrossAllFormats(t *testing.T) {
+	t.Parallel()
 	readTool, bashTool, grepTool := standardFrozenTools(t)
 
 	for _, ff := range formatFixtures() {
@@ -231,6 +232,7 @@ func TestWirePrefixStableAcrossAllFormats(t *testing.T) {
 // protocols and Chat Completions / OpenRouter where hoistModel lifts tool
 // images into a synthetic user message.
 func TestWirePrefixToolImagesAndHoistDeterministic(t *testing.T) {
+	t.Parallel()
 	readTool, _, _ := standardFrozenTools(t)
 	tinyPNG := base64.StdEncoding.EncodeToString([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
 	dataURL := "data:image/png;base64," + tinyPNG
@@ -313,6 +315,7 @@ func TestWirePrefixToolImagesAndHoistDeterministic(t *testing.T) {
 // switching Origin (where originModel strips foreign Extras) starts a separate
 // guard group without false drift while remaining stable on the new Origin.
 func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
+	t.Parallel()
 	t.Run("google_thought_signature_and_origin_switch", func(t *testing.T) {
 		const signed = `{"candidates":[{"content":{"role":"model","parts":[{"text":"thinking","thought":true},{"text":"answer","thoughtSignature":"dHh0"}]},"finishReason":"STOP"}]}`
 		n := newNative(t, geminiJSON(signed), geminiJSON(geminiOK))
@@ -477,6 +480,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 // images to inline base64 images starts a new InlineImages=true group cleanly
 // and enforces prefix stability across subsequent inline turns.
 func TestWirePrefixInlineImagesModeGrouping(t *testing.T) {
+	t.Parallel()
 	const chatOK = `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
 	n := newNative(t, wireReply{Type: "application/json", Body: chatOK})
 	guard := prefixtest.NewGuard()
@@ -523,6 +527,7 @@ func TestWirePrefixInlineImagesModeGrouping(t *testing.T) {
 // silent mutations of historical messages, tool schemas, tool shrinkage, and
 // unannounced system changes.
 func TestWirePrefixGuardDetectsIllegalDrift(t *testing.T) {
+	t.Parallel()
 	key := prefixtest.Key{Format: domain.FormatAnthropic, Origin: "ch/m"}
 	base := []byte(`{
 		"system": [{"type":"text","text":"sys1","cache_control":{"type":"ephemeral"}}],

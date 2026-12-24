@@ -46,6 +46,7 @@ func decoded(t *testing.T, s string) any {
 // properties and required, so the nested objects stay closed and the top
 // level's flag is not sent, as in the old system.
 func TestClosedToolSchemaOnTheWire(t *testing.T) {
+	t.Parallel()
 	whole := decoded(t, closedSchema)
 	props := decoded(t, closedSchema).(map[string]any)["properties"]
 	for _, tt := range []struct {

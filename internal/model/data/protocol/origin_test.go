@@ -32,6 +32,7 @@ func (e *echo) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatMod
 }
 
 func TestStripForeignExtras(t *testing.T) {
+	t.Parallel()
 	own := &schema.Message{Role: schema.Assistant, Content: "a", Extra: map[string]any{originKey: "ch-1/m", "sig": "s1"}}
 	foreign := &schema.Message{Role: schema.Assistant, Content: "b", Extra: map[string]any{originKey: "ch-2/m", "sig": "s2"}}
 	unmarked := &schema.Message{Role: schema.User, Content: "c", Extra: map[string]any{"sig": "s3"}}
@@ -60,6 +61,7 @@ func TestStripForeignExtras(t *testing.T) {
 }
 
 func TestOriginOnFirstChunk(t *testing.T) {
+	t.Parallel()
 	e := &echo{chunks: []*schema.Message{{Role: schema.Assistant, Content: "a"},
 		{Role: schema.Assistant, Content: "b", Extra: map[string]any{"k": "v"}}}}
 	m, err := (&originModel{inner: e, origin: "ch-1/m"}).WithTools([]*schema.ToolInfo{{Name: "t"}})
@@ -91,6 +93,7 @@ func TestOriginOnFirstChunk(t *testing.T) {
 // an input of this origin that records another print loses its Extras,
 // and one written before prints existed is judged by origin alone.
 func TestEndpointPrintGuardsReplay(t *testing.T) {
+	t.Parallel()
 	e := &echo{chunks: []*schema.Message{{Role: schema.Assistant, Content: "a"}, {Role: schema.Assistant, Content: "b"}}}
 	m := &originModel{inner: e, origin: "ch-1/m", endpoint: "p1"}
 	out, err := m.Generate(context.Background(), nil)
@@ -130,6 +133,7 @@ func TestEndpointPrintGuardsReplay(t *testing.T) {
 }
 
 func TestEndpointPrintFollowsConfiguration(t *testing.T) {
+	t.Parallel()
 	base := endpointPrint("openairesponses", "https://a.example/v1", "")
 	cases := map[string]string{
 		"other base":     endpointPrint("openairesponses", "https://b.example/v1", ""),
@@ -154,6 +158,7 @@ func TestEndpointPrintFollowsConfiguration(t *testing.T) {
 }
 
 func TestStripForeignPreservesPublicSkeletons(t *testing.T) {
+	t.Parallel()
 	callIdx := 0
 	foreignResp := &schema.Message{
 		Role:    schema.Assistant,

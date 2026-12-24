@@ -37,6 +37,7 @@ func (d redoDB) InTx(ctx context.Context, fn func(context.Context, store.Tx) err
 }
 
 func TestSettingsRedo(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{
 		{"ChannelOrderRedo", channelOrderRedo},
 		{"MaterializeRedo", materializeRedo},

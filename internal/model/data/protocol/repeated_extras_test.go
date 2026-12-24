@@ -13,6 +13,7 @@ import (
 // count beside the Messages API row's CacheWriteTokens. The reasoning and the
 // count are there, and the other Extras stay.
 func TestRepeatedExtrasDropped(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{true, false} {
 		srv := fakeoai.New(t, fakeoai.Reply{Reasoning: []string{"think"}, Content: []string{"ok"}})
 		m, err := call(t, newAttempt(t, srv, newUpstream(srv), app.ModelConfig{}), stream, hi())

@@ -27,6 +27,7 @@ func toolChunk(index, id string) string {
 // stream takes, the call ends with a message or a classified failure, never
 // a panic or a hang, and the message carries no negative count.
 func TestHostileUpstreamStreams(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("a", 20<<20)
 	tests := []struct {
 		name  string

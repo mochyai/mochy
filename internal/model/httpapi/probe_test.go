@@ -10,6 +10,7 @@ import (
 )
 
 func TestRemoteNilGatesProbeAndBalanceRoutes(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	s := f.services
 	s.Remote = nil
@@ -36,6 +37,7 @@ func TestRemoteNilGatesProbeAndBalanceRoutes(t *testing.T) {
 }
 
 func TestUnplacedChannelPositionStartsAfterOrder(t *testing.T) {
+	t.Parallel()
 	scope := domain.OwnerScope("own_alice")
 	vs := []app.ChannelView{
 		{ID: "ch_1", Scope: scope, Key: "k1", Name: "One", BaseURL: "https://one.example", Format: domain.FormatOpenAI},
@@ -53,6 +55,7 @@ func TestUnplacedChannelPositionStartsAfterOrder(t *testing.T) {
 }
 
 func TestNativeStrictInputsRejectLegacyAliasesAndDeadFields(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	scope := domain.OwnerScope("own_alice")
 	f.seedChannel(t, scope, "ch_1", 1, domain.StateEnabled)
@@ -100,6 +103,7 @@ func TestNativeStrictInputsRejectLegacyAliasesAndDeadFields(t *testing.T) {
 }
 
 func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	used := 12.5
 	lim := 50.0

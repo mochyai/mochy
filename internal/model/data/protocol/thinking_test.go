@@ -53,6 +53,7 @@ func chatBody(t *testing.T, f domain.Format, id string, level kernel.ThinkingLev
 // commits-1#10, main-910e189#10, #11): each family's official encoding on
 // Chat Completions, by the catalog model's family, whatever upstream id.
 func TestChatThinkingPerFamily(t *testing.T) {
+	t.Parallel()
 	effort := []string{"reasoning_effort"}
 	thinkingType := []string{"thinking", "type"}
 	enable := []string{"enable_thinking"}
@@ -96,6 +97,7 @@ func TestChatThinkingPerFamily(t *testing.T) {
 // ladder every word but off goes as reasoning_effort beside the family's
 // switch on; off is the family's switch off, else effort none.
 func TestChatThinkingUserLadder(t *testing.T) {
+	t.Parallel()
 	effort := []string{"reasoning_effort"}
 	for _, c := range []struct {
 		name, id string
@@ -119,6 +121,7 @@ func TestChatThinkingUserLadder(t *testing.T) {
 // main-910e189#19: ollama, newapi and deepseek channels speak Chat
 // Completions and encode thinking by family as openai does.
 func TestChatFormatsEncodeByFamily(t *testing.T) {
+	t.Parallel()
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatNewAPI, domain.FormatOllama, domain.FormatDeepSeek} {
 		check(t, chatBody(t, f, "deepseek-v4-pro", "off", false, nil), []field{{[]string{"thinking", "type"}, "disabled"}})
 		check(t, chatBody(t, f, "qwen3.8-max", "high", false, nil), []field{{[]string{"enable_thinking"}, true}})
@@ -129,6 +132,7 @@ func TestChatFormatsEncodeByFamily(t *testing.T) {
 // its requests are encoded on: each level of it goes out as itself, and max
 // goes as the ladder's top.
 func TestChatLaddersMatchRequests(t *testing.T) {
+	t.Parallel()
 	effort := []string{"reasoning_effort"}
 	fam, _ := domain.FamilyOf("gpt-6-luna")
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatNewAPI, domain.FormatOllama, domain.FormatDeepSeek} {
@@ -148,6 +152,7 @@ func TestChatLaddersMatchRequests(t *testing.T) {
 // A channel's own dialect params are the operator's: they win over the
 // family's fields.
 func TestChannelParamsOverFamilyFields(t *testing.T) {
+	t.Parallel()
 	body := chatBody(t, domain.FormatOpenAI, "qwen3.8-max", "off", false, domain.DialectParams{"enable_thinking": "on", "service_tier": "flex"})
 	check(t, body, []field{{[]string{"enable_thinking"}, "on"}, {[]string{"service_tier"}, "flex"}})
 }
@@ -155,6 +160,7 @@ func TestChannelParamsOverFamilyFields(t *testing.T) {
 // Auto is a choice distinct from unset and from every custom ladder word.
 // Only a family with an explicit automatic mode sends a switch for it.
 func TestAutoThinkingFields(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		format domain.Format
 		model  string

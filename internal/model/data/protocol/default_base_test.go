@@ -25,6 +25,7 @@ func (u *urlSeen) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // An empty base URL sends chat to the official API.
 func TestNewEmptyBaseUsesSDKDefault(t *testing.T) {
+	t.Parallel()
 	rt := &urlSeen{}
 	c, err := protocol.Models{}.New(context.Background(), domain.FormatOpenAI,
 		app.ModelConfig{Upstream: "gpt-test"}, rt)

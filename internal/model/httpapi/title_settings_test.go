@@ -7,6 +7,7 @@ import (
 )
 
 func TestModelSettingsTitleSummary(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	h := f.handler()
 

@@ -13,6 +13,7 @@ import (
 
 // TestScopes: user routes act on Owner(principal), admin routes on System.
 func TestScopes(t *testing.T) {
+	t.Parallel()
 	userScope := domain.OwnerScope("own_alice")
 	sysScope := domain.SystemScope()
 
@@ -119,6 +120,7 @@ func TestScopes(t *testing.T) {
 }
 
 func TestRequestParsing(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, method, path, body string
 		status                   int
@@ -152,6 +154,7 @@ func TestRequestParsing(t *testing.T) {
 }
 
 func TestKeyNeverEchoed(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	scope := domain.OwnerScope("own_alice")
 	f.seedChannel(t, scope, "ch_1", 1, domain.StateEnabled)

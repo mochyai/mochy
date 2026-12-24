@@ -9,6 +9,7 @@ import (
 // Every family of domain's table has its Chat Completions encoding, and
 // nothing else does.
 func TestChatFamiliesCoverDomainTable(t *testing.T) {
+	t.Parallel()
 	fams := domain.Families()
 	names := make(map[string]struct{})
 	for _, f := range fams {

@@ -12,6 +12,7 @@ import (
 )
 
 func TestCallErrorFailureKind(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		class domain.FailureClass
 		want  runevent.FailureKind
@@ -39,6 +40,7 @@ func TestCallErrorFailureKind(t *testing.T) {
 
 // The agent sees the error ADK hands back after failover gave up.
 func TestCallErrorFromAgent(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		script map[string][]reply
@@ -85,6 +87,7 @@ func TestCallErrorFromAgent(t *testing.T) {
 }
 
 func TestCanceledCallIsNotCallError(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	b, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {

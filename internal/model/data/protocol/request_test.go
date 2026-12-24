@@ -54,6 +54,7 @@ func messagesEnd(t *testing.T, body []byte) int {
 // Appending history changes only the bytes after the old messages: the
 // prefix a prompt cache keys on stays identical.
 func TestAppendOnlyChangesTail(t *testing.T) {
+	t.Parallel()
 	base := history()
 	longer := append(append(history(), &schema.Message{Role: schema.Assistant, Content: "Sunny."}),
 		schema.UserMessage("And Rome?"))
@@ -73,6 +74,7 @@ func TestAppendOnlyChangesTail(t *testing.T) {
 // On a user's ladder of a model of no family every level goes as
 // reasoning_effort, off as none (code:model#48), beside the channel params.
 func TestThinkingAndParams(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		level kernel.ThinkingLevel
 		want  string // reasoning_effort, "" for absent
@@ -107,6 +109,7 @@ func TestThinkingAndParams(t *testing.T) {
 }
 
 func TestNewRejects(t *testing.T) {
+	t.Parallel()
 	m := protocol.Models{}
 	srv := fakeoai.New(t)
 	if _, err := m.New(context.Background(), "x", app.ModelConfig{BaseURL: srv.URL()}, srv.Client().Transport); !errors.Is(err, domain.ErrUnsupportedFormat) {

@@ -15,6 +15,7 @@ import (
 // switches is switched on; a model of no family is sent no reasoning. The
 // "vendor/" prefix of its ids is not the name.
 func TestOpenRouterReasoningPerLevel(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		model                    string
 		level                    kernel.ThinkingLevel
@@ -45,6 +46,7 @@ func TestOpenRouterReasoningPerLevel(t *testing.T) {
 // Old TestUserLadderEncodingPerProtocol, OpenRouter rows: on a user's
 // ladder every word but off is the effort; off is enabled false.
 func TestOpenRouterUserLadder(t *testing.T) {
+	t.Parallel()
 	check(t, chatBody(t, domain.FormatOpenRouter, "acme/my-model", kernel.ThinkingLow, true, nil),
 		[]field{{[]string{"reasoning", "effort"}, "low"}, {[]string{"reasoning", "enabled"}, nil}})
 	check(t, chatBody(t, domain.FormatOpenRouter, "acme/my-model", kernel.ThinkingOff, true, nil),
@@ -54,6 +56,7 @@ func TestOpenRouterUserLadder(t *testing.T) {
 // An OpenRouter channel sends Chat Completions to its base URL with the
 // key as a bearer token. Its model list is read by model/data/probe.
 func TestOpenRouterRequestShape(t *testing.T) {
+	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	a := newFormatAttempt(t, srv, newUpstream(srv), domain.FormatOpenRouter, app.ModelConfig{Upstream: "openai/gpt-6-luna"})
 	msg, err := a.client.Generate(t.Context(), history())

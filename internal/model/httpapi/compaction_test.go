@@ -7,6 +7,7 @@ import (
 )
 
 func TestCatalogCompactionThresholdAutoAndCustom(t *testing.T) {
+	t.Parallel()
 	env := newFakes()
 	h := env.handler()
 
@@ -67,6 +68,7 @@ func TestCatalogCompactionThresholdAutoAndCustom(t *testing.T) {
 }
 
 func TestCatalogCompactionModesReferenceAndPresetsHTTP(t *testing.T) {
+	t.Parallel()
 	env := newFakes()
 	h := env.handler()
 

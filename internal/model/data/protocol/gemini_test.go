@@ -45,6 +45,7 @@ func geminiCfg(id string, level kernel.ThinkingLevel, custom bool) app.ModelConf
 // low too; above high is high; unset sends no thinking config. On a
 // user's ladder off is a zero budget.
 func TestGeminiThinkingPerLevel(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		id       string
 		level    kernel.ThinkingLevel
@@ -90,6 +91,7 @@ func TestGeminiThinkingPerLevel(t *testing.T) {
 // commits-2#3: no request declares response modalities, for a text model
 // or an image model, generated or streamed.
 func TestGeminiSendsNoResponseModalities(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"gemini-3.8-flash", "gemini-nano-banana-2.1"} {
 		for _, stream := range []bool{false, true} {
 			rep := geminiJSON(geminiOK) // an image model is generated even when streamed
@@ -112,6 +114,7 @@ func TestGeminiSendsNoResponseModalities(t *testing.T) {
 // billed as output, counted in it once; two parallel calls of one tool get
 // distinct IDs.
 func TestGeminiReplyUsageAndToolCallIDs(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, geminiJSON(`{"candidates":[{"content":{"role":"model","parts":[
 		{"functionCall":{"name":"Read","args":{"path":"a"}}},
 		{"functionCall":{"name":"Read","args":{"path":"b"}}}]},"finishReason":"STOP"}],
@@ -156,6 +159,7 @@ func storedAgain(t *testing.T, m *schema.Message) *schema.Message {
 // and after history stored the round; the first of two parallel calls is
 // the signed one.
 func TestGeminiToolSignatureRoundTrips(t *testing.T) {
+	t.Parallel()
 	round1 := `{"candidates":[{"content":{"role":"model","parts":[` +
 		`{"functionCall":{"name":"Read","args":{"path":"a"}},"thoughtSignature":"c2lnLWE="},` +
 		`{"functionCall":{"name":"Read","args":{"path":"b"}}}]},"finishReason":"STOP"}]}`
@@ -201,6 +205,7 @@ func TestGeminiToolSignatureRoundTrips(t *testing.T) {
 // commits-1#2: a text reply's signature, on its last part, is kept in
 // history and sent back on the text.
 func TestGeminiTextSignatureKept(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, geminiSSE(
 		`{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]}`,
 		`{"candidates":[{"content":{"role":"model","parts":[{"text":"","thoughtSignature":"dHh0"}]},"finishReason":"STOP"}]}`),
@@ -228,6 +233,7 @@ func TestGeminiTextSignatureKept(t *testing.T) {
 // untimed and billed from its first frame, the caption and image in one
 // frame, the finish reason on the last.
 func TestGeminiImageModelSimulatedStream(t *testing.T) {
+	t.Parallel()
 	const reply = `{"candidates":[{"content":{"role":"model","parts":[
 	{"text":"**Sketching**","thought":true},
 	{"inlineData":{"mimeType":"image/png","data":"ZHJhZnQ="},"thought":true},
@@ -292,6 +298,7 @@ func TestGeminiImageModelSimulatedStream(t *testing.T) {
 // Gemini 2.x image models take no function calling: their tools are not
 // bound.
 func TestGeminiImageModelSkipsTools(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		id    string
 		tools bool
@@ -316,6 +323,7 @@ func TestGeminiImageModelSkipsTools(t *testing.T) {
 // through egress. The User-Agent is not the row's: model's shared channel
 // header sets it for every row.
 func TestGeminiEndpointAddress(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		base, endpoint string
 		stream         bool
@@ -351,6 +359,7 @@ func TestGeminiEndpointAddress(t *testing.T) {
 
 // A whole reply is its first JSON value: what follows it does not matter.
 func TestGeminiReplyIsItsFirstJSONValue(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, geminiJSON(geminiOK+"\n{not json"))
 	got, err := call(t, n.attempt(domain.FormatGoogle, geminiCfg("gemini-3.8-flash", "", false)), false, hi())
 	if err != nil || got.Content != "ok" {

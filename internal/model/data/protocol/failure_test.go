@@ -19,6 +19,7 @@ import (
 // What a client leaves in the Observation is enough for ClassifyHTTP,
 // which is how model/app classifies a failed attempt.
 func TestFailureClassification(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		reply      fakeoai.Reply
@@ -71,6 +72,7 @@ func TestFailureClassification(t *testing.T) {
 // overflow bodies are what the vendors send; an overflow is the existing
 // context-overflow failure.
 func TestNativeFailureClassification(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		format domain.Format
@@ -127,6 +129,7 @@ func TestNativeFailureClassification(t *testing.T) {
 // A connection the upstream drops is one round trip, Interrupted: the SDK
 // does not retry it either.
 func TestNativeDroppedConnectionNotRetried(t *testing.T) {
+	t.Parallel()
 	for _, f := range nativeFormats {
 		var hits atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +203,7 @@ var allProtocolRows = []protocolRowSpec{
 // upstream failures consistently on both Generate and Stream, preserves
 // Retry-After on 429, and never retries inside its SDK.
 func TestAllFormatsHTTPFailures(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		status     int
@@ -256,6 +260,7 @@ func TestAllFormatsHTTPFailures(t *testing.T) {
 // terminal marker) and mid-stream TCP aborts as interrupted failures without
 // retrying.
 func TestAllFormatsMidStreamDisconnect(t *testing.T) {
+	t.Parallel()
 	modes := []struct {
 		name  string
 		abort bool
@@ -325,6 +330,7 @@ func TestAllFormatsMidStreamDisconnect(t *testing.T) {
 // frames, non-SSE 200 stream bodies, and malformed JSON non-stream replies
 // cleanly as interrupted failures without panicking or retrying.
 func TestAllFormatsMalformedPayloads(t *testing.T) {
+	t.Parallel()
 	for _, row := range allProtocolRows {
 		cases := []struct {
 			name     string

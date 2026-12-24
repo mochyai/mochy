@@ -26,6 +26,7 @@ func officialCfg() deployCfg {
 // micro-credits) and the owner's position for it; none is an empty list.
 // The balance itself is usage's (host/compat/models TestOfficialBalances).
 func TestOfficialChannelsList(t *testing.T) {
+	t.Parallel()
 	runCompat(t, officialCfg(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), positionsEnv(t, e)
 		if err := e.settings.ReorderChannels(ctx, o, []string{"a", "managed:plain", "b", "c"}); err != nil {

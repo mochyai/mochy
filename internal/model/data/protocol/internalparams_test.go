@@ -19,6 +19,7 @@ var schemaJSON = json.RawMessage(`{"type":"object","properties":{"a":{"type":"st
 // thinking level, and its output schema as the format's strict reply
 // schema (old RequestParams: ReasoningEffort and OutputSchema).
 func TestInternalEffortAndOutputSchema(t *testing.T) {
+	t.Parallel()
 	out := &app.OutputSchema{Name: "codex_output_schema", Schema: schemaJSON}
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{Upstream: "gpt-test", Thinking: "high", CustomThinking: true, Effort: "low", Output: out})
@@ -74,6 +75,7 @@ func TestInternalEffortAndOutputSchema(t *testing.T) {
 // cover that), so this guards the adapters for any caller that sends
 // several.
 func TestSystemMessagesStaySystem(t *testing.T) {
+	t.Parallel()
 	msgs := []*schema.Message{schema.SystemMessage("be brief"), schema.SystemMessage("memory one"), schema.SystemMessage("memory two"), schema.UserMessage("hi")}
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{Upstream: "gpt-test"})

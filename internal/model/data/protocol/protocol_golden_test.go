@@ -53,6 +53,7 @@ func protocolPath(f domain.Format, stream bool) string {
 }
 
 func TestGoldenProtocolRequests(t *testing.T) {
+	t.Parallel()
 	for _, f := range []domain.Format{domain.FormatAnthropic, domain.FormatGoogle, domain.FormatDeepSeek, domain.FormatOllama,
 		domain.FormatOpenAIResponses} {
 		for _, stream := range []bool{false, true} {
@@ -75,6 +76,7 @@ func TestGoldenProtocolRequests(t *testing.T) {
 // Appending a turn preserves every earlier message. Cache breakpoints move
 // to the new tail; they are transport metadata, outside the prompt content.
 func TestRequestHistoryKeepsPrefix(t *testing.T) {
+	t.Parallel()
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatAnthropic, domain.FormatGoogle, domain.FormatDeepSeek, domain.FormatOllama,
 		domain.FormatOpenAIResponses} {
 		t.Run(string(f), func(t *testing.T) {

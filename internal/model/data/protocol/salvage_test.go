@@ -71,6 +71,7 @@ func collectRawStream(t *testing.T, sr *schema.StreamReader[*schema.Message]) (c
 }
 
 func TestChatStreamSalvageAndSafety(t *testing.T) {
+	t.Parallel()
 	t.Run("no-finish premature EOF with complete c0 and name-only c1 splits and errors", func(t *testing.T) {
 		sse := strings.Join([]string{
 			`data: {"id":"req1","choices":[{"index":0,"delta":{"role":"assistant","content":"checking","tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"Read","arguments":"{\"path\":\"a\"}"}}]}}]}`,
@@ -267,6 +268,7 @@ func TestChatStreamSalvageAndSafety(t *testing.T) {
 }
 
 func TestClaudeStreamSalvageAndSafety(t *testing.T) {
+	t.Parallel()
 	t.Run("inline message_start bad UTF-8 taints inline tool_use", func(t *testing.T) {
 		var emitted []*schema.Message
 		s := newClaudeStream(func(m *schema.Message) { emitted = append(emitted, m) }, false, "req-1")
@@ -429,6 +431,7 @@ func TestClaudeStreamSalvageAndSafety(t *testing.T) {
 }
 
 func TestResponsesStreamSalvageAndSafety(t *testing.T) {
+	t.Parallel()
 	t.Run("output_item.done(incomplete) vetoes prior arguments.done", func(t *testing.T) {
 		var split *app.StreamSplit
 		s := newResponsesStream(func(m *schema.Message) {
@@ -529,6 +532,7 @@ func TestResponsesStreamSalvageAndSafety(t *testing.T) {
 }
 
 func TestGeminiSalvageSignaturesAndTailImage(t *testing.T) {
+	t.Parallel()
 	t.Run("duplicate raw IDs dual-write legacy gemini_call_signatures by rewritten public ID", func(t *testing.T) {
 		r := wire.NewRegistry()
 		if err := RegisterExtras(r); err != nil {
@@ -640,6 +644,7 @@ func TestGeminiSalvageSignaturesAndTailImage(t *testing.T) {
 }
 
 func TestProtocolSalvageReviewRegressions(t *testing.T) {
+	t.Parallel()
 	t.Run("chat ACL content_filter followed by empty stop still delivers content_filter", func(t *testing.T) {
 		sse := strings.Join([]string{
 			`data: {"id":"req-cf","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"Write","arguments":"{}"}}]}}]}`,

@@ -9,6 +9,7 @@ import (
 )
 
 func TestCatalogContextLimitsAndCompactionMatrix(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{{
 		name: "auto_and_custom_compaction_with_unified_limits",
 		fn: func(t *testing.T, db store.DB) {

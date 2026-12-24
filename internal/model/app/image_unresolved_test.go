@@ -22,6 +22,7 @@ import (
 // fast without signing a broken URL. Once a channel has refused links
 // (refusedBy), a failed inline read never re-signs a URL.
 func TestUnresolvedImageErrorsOrFallsBackToLink(t *testing.T) {
+	t.Parallel()
 	tooLarge := &filesdomain.ImageTooLargeError{Size: 40 << 20, Limit: filesdomain.MaxFitSourceBytes}
 	for _, c := range []struct {
 		name       string
@@ -101,6 +102,7 @@ func TestUnresolvedImageErrorsOrFallsBackToLink(t *testing.T) {
 }
 
 func TestHistoryImageReadRecoversAfterLinkFallback(t *testing.T) {
+	t.Parallel()
 	img := &fakeImages{readErr: errFake}
 	cl := &call{r: &Router{images: img, publicURL: true}, spec: CallSpec{Owner: owner}}
 	cand := domain.Candidate{Format: domain.FormatOpenAI, InlineImages: true}

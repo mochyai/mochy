@@ -35,6 +35,7 @@ func jsonOf[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 // route tests do not filter by scope, so only this run can show the SQL
 // does. The cross-owner switch-now half is model/app's.
 func TestAdminOnUserRoutesIsAnotherOwner(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{modelsql.Migrations()}, func(t *testing.T, db store.DB) {
 		chans, cat, routes := modelsql.NewChannels(db), modelsql.NewCatalog(db), modelsql.NewRoutes(db)
 		sealed := credtest.NewMemory()

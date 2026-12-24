@@ -58,6 +58,7 @@ func sentModelTurn(t *testing.T, n *native, i int) []map[string]any {
 // it: the client keeps that signature on the part, which history does not
 // store.
 func TestGeminiPartSignatureKeptThroughHistory(t *testing.T) {
+	t.Parallel()
 	const signed = `{"candidates":[{"content":{"role":"model","parts":[{"text":"hello","thoughtSignature":"dHh0"}]},"finishReason":"STOP"}]}`
 	for _, stream := range []bool{true, false} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
@@ -86,6 +87,7 @@ func TestGeminiPartSignatureKeptThroughHistory(t *testing.T) {
 // A whole image reply signs its text and its image, each its own: both go
 // back on their parts after history.
 func TestGeminiImageReplyPartSignatures(t *testing.T) {
+	t.Parallel()
 	const reply = `{"candidates":[{"content":{"role":"model","parts":[
 	{"text":"Here it is.","thoughtSignature":"YQ=="},
 	{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUg=="},"thoughtSignature":"Yg=="}]},"finishReason":"STOP"}]}`
@@ -123,6 +125,7 @@ func TestGeminiImageReplyPartSignatures(t *testing.T) {
 // one the old system sent back, since the client sends a part's own
 // signature and ignores the message's when the reply has parts.
 func TestGeminiStreamTwoSignaturesJoin(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, geminiSSE(
 		`{"candidates":[{"content":{"role":"model","parts":[{"text":"hello","thoughtSignature":"Zmlyc3Q="}]}}]}`,
 		`{"candidates":[{"content":{"role":"model","parts":[{"text":"","thoughtSignature":"bGFzdA=="}]},"finishReason":"STOP"}]}`))
@@ -138,6 +141,7 @@ func TestGeminiStreamTwoSignaturesJoin(t *testing.T) {
 // OpenRouter's reasoning details survive history and are sent back on
 // the reply they came with.
 func TestOpenRouterReasoningDetailsKept(t *testing.T) {
+	t.Parallel()
 	const reply = `{"id":"gen-1","object":"chat.completion","model":"anthropic/claude-opus-5-5","choices":[{"index":0,` +
 		`"message":{"role":"assistant","content":"ok","reasoning":"hm","reasoning_details":` +
 		`[{"type":"reasoning.text","text":"hm","signature":"c2ln","format":"anthropic-claude-v1","index":0}]},` +

@@ -17,6 +17,7 @@ const fitRejection = `{"type":"error","error":{"type":"invalid_request_error","m
 // budget it named, silently: no retry announced, no switch, both requests
 // in usage.
 func TestOutputTooLongRetriesWithItsBudget(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		e := newBindEnv(t, "a", "b")
 		e.chats.fit = 10760
@@ -51,6 +52,7 @@ func TestOutputTooLongRetriesWithItsBudget(t *testing.T) {
 // fails as the context overflow it classifies as, which ends the call for
 // the run to compact: no retry, no switch.
 func TestOutputTooLongTwiceIsOverflow(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		e := newBindEnv(t, "a", "b")
 		e.chats.fit = 10760

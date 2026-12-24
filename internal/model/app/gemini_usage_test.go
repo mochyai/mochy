@@ -23,6 +23,7 @@ import (
 // settles on the final snapshot rather than the earlier peak; a stream cut
 // before that final chunk still settles on the last reported snapshot.
 func TestGeminiStreamFallingUsage(t *testing.T) {
+	t.Parallel()
 	ev := func(body string) string { return "data: " + body + "\n\n" }
 	preFinal := strings.Join([]string{
 		ev(`{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"plan"}]}}],"usageMetadata":{"promptTokenCount":8,"totalTokenCount":8}}`),
@@ -146,6 +147,7 @@ func (u *geminiUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // generates, a search's stream) settles each request once, whether the
 // reply passed, failed after it billed, or was cancelled after it arrived.
 func TestGeminiUsageSettlesOnceAsBilled(t *testing.T) {
+	t.Parallel()
 	whole := `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],` + geminiBilled + `}`
 	broken := `{"candidates":[null],` + geminiBilled + `}`
 	first := `{"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":3,"toolUsePromptTokenCount":7,"totalTokenCount":17},` +

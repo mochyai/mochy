@@ -3,6 +3,7 @@ package protocol
 import "testing"
 
 func TestClaudeDefaultMaxOutput(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		maxOutput int

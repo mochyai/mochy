@@ -14,6 +14,7 @@ import (
 // 只比较回环服务收到的消息数组原文，排除请求标识等外层字段。
 // 这能定位历史从哪里开始变化，无法测量上游的缓存命中。
 func TestWirePrefixMediaProjection(t *testing.T) {
+	t.Parallel()
 	fixtures := formatFixtures()
 	for _, ff := range fixtures {
 		if ff.format == domain.FormatOpenAI {

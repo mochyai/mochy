@@ -48,6 +48,7 @@ func (q countingQ) QueryRow(s string, args ...any) query.Row {
 }
 
 func TestRouteReads(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{
 		{"LoadStatements", routesLoadStatements},
 		{"ModelsStatements", routesModelsStatements},

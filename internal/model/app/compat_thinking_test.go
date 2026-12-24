@@ -15,6 +15,7 @@ import (
 // and offers its family's, by its catalog id, with no default (unset sends
 // nothing); one of no family offers none (#11).
 func TestUndeclaredThinkingFollowsFamily(t *testing.T) {
+	t.Parallel()
 	runCompat(t, deployWith(nil, nil), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -50,6 +51,7 @@ func TestUndeclaredThinkingFollowsFamily(t *testing.T) {
 // main-910e189#20: a reset puts a default model's levels back to its
 // family's and keeps a routed model of the user's as it was.
 func TestResetRestoresFamilyThinking(t *testing.T) {
+	t.Parallel()
 	runCompat(t, deployWith(nil, nil), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -91,6 +93,7 @@ func TestResetRestoresFamilyThinking(t *testing.T) {
 // key reads as from the registry are shown, never written back, so later
 // registry corrections still reach the model.
 func TestLadderUpdateKeepsStoredCapabilities(t *testing.T) {
+	t.Parallel()
 	runCompat(t, deployWith(nil, nil), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)

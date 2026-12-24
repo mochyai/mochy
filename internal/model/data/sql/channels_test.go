@@ -13,6 +13,7 @@ import (
 )
 
 func TestChannels(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, []repoCase{
 		{"RoundTrip", channelRoundTrip},
 		{"ScopeIsolation", channelScopes},

@@ -88,6 +88,7 @@ var deliveries = []struct {
 }{{"inline", false}, {"url", true}}
 
 func TestPureImageReplyAcceptsOnlyServerImageFormats(t *testing.T) {
+	t.Parallel()
 	for _, f := range deliveredFormats {
 		for _, d := range deliveries {
 			t.Run(f.name+"/"+d.via, func(t *testing.T) {
@@ -109,6 +110,7 @@ func TestPureImageReplyAcceptsOnlyServerImageFormats(t *testing.T) {
 }
 
 func TestOpenRouterReplyAcceptsOnlyServerImageFormats(t *testing.T) {
+	t.Parallel()
 	for _, f := range deliveredFormats {
 		for _, d := range deliveries {
 			t.Run(f.name+"/"+d.via, func(t *testing.T) {
@@ -135,6 +137,7 @@ func TestOpenRouterReplyAcceptsOnlyServerImageFormats(t *testing.T) {
 // A Gemini reply carries its images inline, whether an image model's whole
 // reply or a chat model's stream.
 func TestGeminiReplyAcceptsOnlyServerImageFormats(t *testing.T) {
+	t.Parallel()
 	for _, f := range deliveredFormats {
 		for _, d := range []struct {
 			method, model string
@@ -159,6 +162,7 @@ func TestGeminiReplyAcceptsOnlyServerImageFormats(t *testing.T) {
 }
 
 func TestPureImageReferenceAcceptsOnlyServerImageFormats(t *testing.T) {
+	t.Parallel()
 	for _, f := range deliveredFormats {
 		t.Run(f.name, func(t *testing.T) {
 			n := newNative(t, wireReply{Type: "application/json",

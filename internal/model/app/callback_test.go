@@ -18,6 +18,7 @@ import (
 )
 
 func TestRoutedCallbacksMatchAttempts(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, owner := t.Context(), newOwner()
 		up := fakeoai.New(t, fakeoai.Fail(503, "busy"), fakeoai.Text("ok"))

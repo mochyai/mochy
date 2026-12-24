@@ -81,6 +81,7 @@ func hi() []*schema.Message { return []*schema.Message{schema.UserMessage("hi")}
 // unset is adaptive with no effort. Nothing ever asks for a budget, which
 // Haiku 5.5 rejects.
 func TestClaudeThinkingPerLevel(t *testing.T) {
+	t.Parallel()
 	type row struct {
 		id         string
 		level      kernel.ThinkingLevel
@@ -147,6 +148,7 @@ func TestClaudeThinkingPerLevel(t *testing.T) {
 // Old TestClaudeStreamCarriesEffort (code:model#52): the stream path sends
 // the effort too, as Generate does.
 func TestClaudeStreamCarriesEffort(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		n := newNative(t, claudeText("ok"))
 		if _, err := call(t, n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", kernel.ThinkingMedium, false)),
@@ -162,6 +164,7 @@ func TestClaudeStreamCarriesEffort(t *testing.T) {
 // Old TestClaudeEffortKeepsTools: a client bound to tools keeps its effort,
 // and a request at an effort keeps the tools.
 func TestClaudeEffortKeepsTools(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		level kernel.ThinkingLevel
 		want  any
@@ -187,6 +190,7 @@ func TestClaudeEffortKeepsTools(t *testing.T) {
 // Old TestClaudeWireRequestMergesParallelToolResults (commits-2#13, #14):
 // the results of one round go in one user message, in call order.
 func TestClaudeWireRequestMergesParallelToolResults(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, claudeText("ok"))
 	assistant := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
 		{ID: "exec", Function: schema.FunctionCall{Name: "exec_command", Arguments: `{}`}},
@@ -219,6 +223,7 @@ func TestClaudeWireRequestMergesParallelToolResults(t *testing.T) {
 // request marks the system prompt and its last message, at most four
 // breakpoints, and the reply's cache reads and writes count in its input.
 func TestClaudeWireRequestMarksCacheBreakpoints(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, claudeEvents(
 		`{"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","model":"claude-test",`+
 			`"content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":0,"cache_read_input_tokens":300,`+
@@ -262,6 +267,7 @@ func TestClaudeWireRequestMarksCacheBreakpoints(t *testing.T) {
 // text. The system prompt and the last client tool keep theirs, and a
 // request never marks more than four.
 func TestClaudeMarksTheFirstMessage(t *testing.T) {
+	t.Parallel()
 	png := "aGk="
 	image := &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
 		{Type: schema.ChatMessagePartTypeText, Text: "see"},
@@ -315,6 +321,7 @@ func TestClaudeMarksTheFirstMessage(t *testing.T) {
 // names what fits, which the call's next attempt asks for, at the same
 // thinking, on both paths.
 func TestClaudeShrinksOutputToWindow(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		for _, level := range []kernel.ThinkingLevel{"", kernel.ThinkingOff, kernel.ThinkingHigh} {
 			n := newNative(t, claudeLimit(188240), claudeText("ok"))
@@ -345,6 +352,7 @@ func TestClaudeShrinksOutputToWindow(t *testing.T) {
 // Old TestClaudeOutputFloorIsOverflow: too little room left is the
 // context overflow compaction handles, after one request.
 func TestClaudeOutputFloorIsOverflow(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		n := newNative(t, claudeLimit(196500))
 		a := n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-4-6", "", false))
@@ -364,6 +372,7 @@ func TestClaudeOutputFloorIsOverflow(t *testing.T) {
 
 // Old TestClaudeOtherRejectionUnchanged.
 func TestClaudeOtherRejectionUnchanged(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, wireReply{Status: 400, Type: "application/json",
 		Body: `{"type":"error","error":{"type":"invalid_request_error","message":"messages: roles must alternate"}}`})
 	a := n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-4-6", "", false))
@@ -380,6 +389,7 @@ func TestClaudeOtherRejectionUnchanged(t *testing.T) {
 // memory-1#55: a signature streamed in pieces is stored whole, and the next
 // request sends the thinking back with it.
 func TestClaudeThinkingSignatureSurvivesHistory(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, claudeEvents(claudeStart,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
 		`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"let me think"}}`,
@@ -425,6 +435,7 @@ func TestClaudeThinkingSignatureSurvivesHistory(t *testing.T) {
 
 // The key travels in Anthropic's header only; the SDK never sees it.
 func TestClaudeKeyInItsHeader(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, claudeText("ok"))
 	a := n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false))
 	if _, err := call(t, a, true, hi()); err != nil {
@@ -442,6 +453,7 @@ func TestClaudeKeyInItsHeader(t *testing.T) {
 // The anthropic rows of old TestEndpointAddressPerProtocol: base URL plus
 // the SDK's path, or the full endpoint as written.
 func TestClaudeEndpointAddress(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ base, endpoint, want string }{
 		{"/claude", "", "/claude/v1/messages"},
 		{"/unused", "{srv}/api/claude/messages", "/api/claude/messages"},
@@ -463,6 +475,7 @@ func TestClaudeEndpointAddress(t *testing.T) {
 // revises the prompt side with the final input and cache split, Generate and
 // Stream report the same revised usage rather than taking per-field maxima.
 func TestClaudeGenerateUsesFinalPromptUsage(t *testing.T) {
+	t.Parallel()
 	reply := claudeEvents(
 		`{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"claude-test","content":[],"usage":{"input_tokens":7219,"output_tokens":0}}}`,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
@@ -497,6 +510,7 @@ func TestClaudeGenerateUsesFinalPromptUsage(t *testing.T) {
 var claudeUserIDPattern = regexp.MustCompile(`^user_[0-9a-f]{32}_session_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 func TestClaudeMetadataUserID(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, claudeText("ok"), claudeText("ok"), claudeText("ok"), claudeText("ok"))
 
 	a1 := claudeCfg("claude-sonnet-5-5", "", false)

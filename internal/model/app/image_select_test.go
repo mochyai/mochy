@@ -29,6 +29,7 @@ func imageSelectFixture() []ModelEntry {
 }
 
 func TestResolveImageModelPrecedenceAndErrors(t *testing.T) {
+	t.Parallel()
 	entries := imageSelectFixture()
 
 	t.Run("call overrides run, global and auto", func(t *testing.T) {
@@ -112,6 +113,7 @@ func TestResolveImageModelPrecedenceAndErrors(t *testing.T) {
 }
 
 func TestValidateDefaultImageModel(t *testing.T) {
+	t.Parallel()
 	entries := imageSelectFixture()
 	got, err := validateDefaultImageModel(entries, "  ")
 	if err != nil || got != "" {

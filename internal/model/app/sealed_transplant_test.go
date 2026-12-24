@@ -137,6 +137,7 @@ func requireBearer(t *testing.T, up *fakeoai.Server, secret string) {
 // before anything is sent, the next one serves, and the key that was moved
 // reaches neither the channel it was moved to nor its address.
 func TestSealedKeyTransplantIsRefused(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{modelsql.Migrations()}, func(t *testing.T, db store.DB) {
 		t.Run("same owner", func(t *testing.T) {
 			w, o := newSealedWorld(t, db), newOwner()

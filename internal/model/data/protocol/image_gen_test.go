@@ -31,6 +31,7 @@ var (
 )
 
 func TestGoogleImageConfigSentOnlyWhenOutputsImageAndParamsSet(t *testing.T) {
+	t.Parallel()
 	t.Run("multimodal image with params", func(t *testing.T) {
 		n := newNative(t, geminiJSON(geminiOK))
 		cfg := geminiCfg("gemini-nano-banana-2.1", "", false)
@@ -84,6 +85,7 @@ func TestGoogleImageConfigSentOnlyWhenOutputsImageAndParamsSet(t *testing.T) {
 }
 
 func TestGoogleHTTP200ImageSafetyAndRecitationFiltered(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -119,6 +121,7 @@ func TestGoogleHTTP200ImageSafetyAndRecitationFiltered(t *testing.T) {
 }
 
 func TestGoogleThoughtImageFilterEnforces24MiBLimit(t *testing.T) {
+	t.Parallel()
 	t.Run("200 application/json over 24 MiB", func(t *testing.T) {
 		oversized := `{"candidates":[{"content":{"role":"model","parts":[{"text":"` + strings.Repeat("a", (24<<20)+1024) + `"}]}}]}`
 		n := newNative(t, geminiJSON(oversized))
@@ -152,6 +155,7 @@ func TestGoogleThoughtImageFilterEnforces24MiBLimit(t *testing.T) {
 }
 
 func TestOpenRouterMultimodalModalitiesAndExtractImagesFix(t *testing.T) {
+	t.Parallel()
 	b64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
 	reply := `{"id":"gen-1","object":"chat.completion","model":"google/gemini-nano-banana-2.1",` +
 		`"choices":[{"index":0,"message":{"role":"assistant","content":"Painted it.",` +
@@ -187,6 +191,7 @@ func TestOpenRouterMultimodalModalitiesAndExtractImagesFix(t *testing.T) {
 }
 
 func TestOpenRouterStreamOutputsImageNonStreamingAndDownloadsURL(t *testing.T) {
+	t.Parallel()
 	reply := `{"id":"1","object":"chat.completion","model":"google/gemini-nano-banana-2.1",` +
 		`"choices":[{"index":0,"message":{"role":"assistant","content":"Here is the cat.",` +
 		`"images":[{"type":"image_url","image_url":{"url":"https://cdn.example.com/cat.webp"}}]},` +
@@ -224,6 +229,7 @@ func TestOpenRouterStreamOutputsImageNonStreamingAndDownloadsURL(t *testing.T) {
 }
 
 func TestOpenRouterPureImageEndpointContract(t *testing.T) {
+	t.Parallel()
 	var gotPath string
 	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -289,6 +295,7 @@ func TestOpenRouterPureImageEndpointContract(t *testing.T) {
 }
 
 func TestPureImageGenerationsJSONContract(t *testing.T) {
+	t.Parallel()
 	webpB64 := base64.StdEncoding.EncodeToString(sampleWEBPBytes)
 	for _, tc := range []struct {
 		name             string
@@ -379,6 +386,7 @@ func TestPureImageGenerationsJSONContract(t *testing.T) {
 }
 
 func TestPureImageEditsMultipartContract(t *testing.T) {
+	t.Parallel()
 	pngB64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
 	webpB64 := base64.StdEncoding.EncodeToString(sampleWEBPBytes)
 
@@ -457,6 +465,7 @@ func TestPureImageEditsMultipartContract(t *testing.T) {
 }
 
 func TestPureImageRejectsEndpointFullAndTextOnlyRefs(t *testing.T) {
+	t.Parallel()
 	eff := domain.EffectiveCapabilities("glm-image", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
@@ -498,6 +507,7 @@ func TestPureImageRejectsEndpointFullAndTextOnlyRefs(t *testing.T) {
 }
 
 func TestPureImageHTTP200BaseRespAndEmptyDataClassified(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		body      string
@@ -531,6 +541,7 @@ func TestPureImageHTTP200BaseRespAndEmptyDataClassified(t *testing.T) {
 }
 
 func TestPureImageTemporaryURLDownloadRetryAndStreamSimulation(t *testing.T) {
+	t.Parallel()
 	upstreamCalls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		upstreamCalls++
@@ -598,6 +609,7 @@ func TestPureImageTemporaryURLDownloadRetryAndStreamSimulation(t *testing.T) {
 }
 
 func TestAssistantImagesCrossOriginAndOtherFormatHoisting(t *testing.T) {
+	t.Parallel()
 	b64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
 	assistantWithImg := func(origin string, sigs [][]byte, calls []schema.ToolCall) *schema.Message {
 		extra := map[string]any{}
@@ -740,6 +752,7 @@ func TestAssistantImagesCrossOriginAndOtherFormatHoisting(t *testing.T) {
 }
 
 func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
+	t.Parallel()
 	t.Run("rejects JSON envelope over 24 MiB", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -1051,6 +1064,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 }
 
 func TestProtocolContractFixtures(t *testing.T) {
+	t.Parallel()
 	loadFixture := func(name string) map[string]json.RawMessage {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join("testdata", "image_gen", name))

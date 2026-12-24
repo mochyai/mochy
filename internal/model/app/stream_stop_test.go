@@ -12,6 +12,7 @@ import (
 // A stream stopped while its upstream still delivers chunks shows none of
 // them: the stop ends it as cancelled (difftest s5-stop, cancel by run).
 func TestStreamStoppedDropsLateChunks(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.sender.script["a"] = []reply{{status: 200, body: []string{"never ", "sent"}}}
 	ctx, cancel := context.WithCancel(context.Background())

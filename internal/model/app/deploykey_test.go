@@ -16,6 +16,7 @@ import (
 // running configuration holds is the one sent, and a channel whose
 // configuration has no key is unavailable and switched away from.
 func TestDeployKeyReadAtCallTime(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		key  string
@@ -65,6 +66,7 @@ func system(t *testing.T, key string) *SystemChannels {
 }
 
 func TestDeployKeyResolve(t *testing.T) {
+	t.Parallel()
 	d := system(t, "sk-1")
 	tests := []struct {
 		name string
@@ -88,6 +90,7 @@ func TestDeployKeyResolve(t *testing.T) {
 // Probing a deployment channel (listing its models) resolves its key
 // through the same Credentials as a call does.
 func TestRemoteModelsDeployKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newFakeChannels()
 	alice := domain.OwnerScope("alice")

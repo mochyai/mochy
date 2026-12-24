@@ -20,6 +20,7 @@ var (
 // them. Validation and format pruning belong to the same update: a refusal
 // changes no field, and a prune is one saved version.
 func TestEndpointUpdateIsAtomic(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, scope := t.Context(), domain.OwnerScope(newOwner())
 		v, err := e.channels.Create(ctx, app.CreateChannelInput{Scope: scope, Name: "relay", BaseURL: "https://relay.test/v1",

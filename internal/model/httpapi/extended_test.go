@@ -39,6 +39,7 @@ func (r *customReader) Balance(_ context.Context, c app.ProbeChannel) (*domain.C
 }
 
 func TestExtendedErrorMappings(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	f.channels.err = domain.ErrInvalidEndpoints
 	w := do(t, f.handler(), alice, "GET", "/channels", "")
@@ -67,6 +68,7 @@ func TestExtendedErrorMappings(t *testing.T) {
 }
 
 func TestModelSettingsAndLargeBody(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{modelsql.Migrations()}, func(t *testing.T, db store.DB) {
 		chans, cat, routes := modelsql.NewChannels(db), modelsql.NewCatalog(db), modelsql.NewRoutes(db)
 		settingsRepo := modelsql.NewSettings(db)
@@ -163,6 +165,7 @@ func TestModelSettingsAndLargeBody(t *testing.T) {
 }
 
 func TestCatalogChannelsBindingsAndOfficialFlow(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{modelsql.Migrations(), usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		chans, cat, routes := modelsql.NewChannels(db), modelsql.NewCatalog(db), modelsql.NewRoutes(db)
 		settingsRepo := modelsql.NewSettings(db)
@@ -459,6 +462,7 @@ func TestCatalogChannelsBindingsAndOfficialFlow(t *testing.T) {
 }
 
 func TestAdminCatalogPartialPriorityPatchPreservesUnsetFields(t *testing.T) {
+	t.Parallel()
 	e := newFakes()
 	h := e.handler()
 	e.seedChannel(t, domain.SystemScope(), "sys-ch-1", 1, domain.StateEnabled)

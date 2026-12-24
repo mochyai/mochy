@@ -27,6 +27,7 @@ func (f fixed) Send(context.Context, egress.Target, egress.Request) (*egress.Res
 // A redirect fails without following its target. In particular, streaming
 // SDKs must not mistake its empty body for a successfully completed stream.
 func TestRedirectNotFollowed(t *testing.T) {
+	t.Parallel()
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatDeepSeek, domain.FormatOllama,
 		domain.FormatNewAPI, domain.FormatOpenRouter, domain.FormatAnthropic, domain.FormatGoogle, domain.FormatOpenAIResponses} {
 		t.Run(string(f), func(t *testing.T) {

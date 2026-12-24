@@ -56,6 +56,7 @@ func items(t *testing.T, m *schema.Message) []responsesItem {
 const msgDone = `{"type":"message","id":"msg_1","status":"completed","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"hello","annotations":[]}]}`
 
 func TestResponsesTextAndUsage(t *testing.T) {
+	t.Parallel()
 	out, chunks, err := feed(t, evCreated,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","status":"in_progress","content":[],"phase":"final_answer"}}`,
 		`{"type":"response.output_text.delta","output_index":0,"item_id":"msg_1","content_index":0,"delta":"hel"}`,
@@ -93,6 +94,7 @@ func TestResponsesTextAndUsage(t *testing.T) {
 // Encrypted reasoning comes from the done item, never from the added one;
 // summary parts are separated by a blank line.
 func TestResponsesReasoningFromDone(t *testing.T) {
+	t.Parallel()
 	done := `{"type":"reasoning","id":"rs_1","status":"completed","summary":[{"type":"summary_text","text":"one"},{"type":"summary_text","text":"two"}],"encrypted_content":"ENC-FULL"}`
 	out, _, err := feed(t,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"ENC-PART"}}`,
@@ -114,6 +116,7 @@ func TestResponsesReasoningFromDone(t *testing.T) {
 
 // A stream that gives only the final response still yields the whole reply.
 func TestResponsesCompletedOnly(t *testing.T) {
+	t.Parallel()
 	r := `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"why"}],"encrypted_content":"E"},` + msgDone
 	out, _, err := feed(t, completed(r))
 	if err != nil || out.Content != "hello" || out.ReasoningContent != "why" || len(items(t, out)) != 2 || items(t, out)[0].Encrypted != "E" {
@@ -124,6 +127,7 @@ func TestResponsesCompletedOnly(t *testing.T) {
 // Two message items join with a blank line, in output order even when
 // their deltas interleave.
 func TestResponsesMessageItemsInOrder(t *testing.T) {
+	t.Parallel()
 	add := func(i, id string) string {
 		return `{"type":"response.output_item.added","output_index":` + i + `,"item":{"type":"message","id":"` + id + `","role":"assistant","content":[]}}`
 	}
@@ -155,6 +159,7 @@ func TestResponsesMessageItemsInOrder(t *testing.T) {
 // Parallel calls get their order as index, id and name on their first
 // chunk, and arguments sent only in done arrive once.
 func TestResponsesParallelCalls(t *testing.T) {
+	t.Parallel()
 	call0 := `{"type":"function_call","id":"fc_0","call_id":"call_a","name":"read","arguments":"{\"p\":1}","status":"completed"}`
 	call1 := `{"type":"function_call","id":"fc_1","call_id":"call_b","name":"grep","arguments":"{\"q\":2}","status":"completed"}`
 	out, chunks, err := feed(t,
@@ -192,6 +197,7 @@ func TestResponsesParallelCalls(t *testing.T) {
 }
 
 func TestResponsesTerminalStates(t *testing.T) {
+	t.Parallel()
 	text := `{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"part"}`
 	incomplete := func(reason string) string {
 		return `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"` + reason + `"},"output":[],` + usageJSON + `}}`
@@ -238,6 +244,7 @@ func TestResponsesTerminalStates(t *testing.T) {
 }
 
 func TestResponsesRefusalOnly(t *testing.T) {
+	t.Parallel()
 	m := `{"type":"message","id":"m","status":"completed","role":"assistant","content":[{"type":"refusal","refusal":"no"}]}`
 	out, _, err := feed(t, `{"type":"response.refusal.delta","output_index":0,"content_index":0,"delta":"no"}`, completed(m))
 	if err != nil || out.Content != "no" || out.ResponseMeta.FinishReason != "refusal" || items(t, out)[0].Content[0].Type != contentRefusal {
@@ -246,6 +253,7 @@ func TestResponsesRefusalOnly(t *testing.T) {
 }
 
 func TestResponsesIgnoresWhatItDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	odd := `{"type":"image_generation_call","id":"ig","status":"completed"}`
 	out, _, err := feed(t, `{"type":"response.something_new","x":1}`,
 		`{"type":"response.output_item.added","output_index":0,"item":`+odd+`}`,
@@ -263,6 +271,7 @@ func TestResponsesIgnoresWhatItDoesNotKnow(t *testing.T) {
 }
 
 func TestResponsesUsageNeverNegative(t *testing.T) {
+	t.Parallel()
 	out, _, err := feed(t, `{"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":-5,"output_tokens":-1,"total_tokens":-6}}}`)
 	u := out.ResponseMeta.Usage
 	if err != nil || u.PromptTokens != 0 || u.CompletionTokens != 0 || u.TotalTokens != 0 {
@@ -271,6 +280,7 @@ func TestResponsesUsageNeverNegative(t *testing.T) {
 }
 
 func TestResponsesReplacesInvalidUTF8(t *testing.T) {
+	t.Parallel()
 	out, _, err := feed(t, "{\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"a\xffb\"}", completed(""))
 	if err != nil || out.Content != "a�b" {
 		t.Fatalf("content %q err %v", out.Content, err)
@@ -281,6 +291,7 @@ func TestResponsesReplacesInvalidUTF8(t *testing.T) {
 // output) is shown but keeps no skeleton, so the next turn sends back what
 // was shown rather than a hollow item.
 func TestResponsesUnsettledItemKeepsNoSkeleton(t *testing.T) {
+	t.Parallel()
 	out, _, err := feed(t,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[]}}`,
 		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"hello"}`,
@@ -303,6 +314,7 @@ func TestResponsesUnsettledItemKeepsNoSkeleton(t *testing.T) {
 // earlier one may still write, and an early end delivers what was held in
 // output order.
 func TestResponsesTextKeepsOutputOrder(t *testing.T) {
+	t.Parallel()
 	add := func(i, id string) string {
 		return `{"type":"response.output_item.added","output_index":` + i + `,"item":{"type":"message","id":"` + id + `","role":"assistant","content":[]}}`
 	}
@@ -319,6 +331,7 @@ func TestResponsesTextKeepsOutputOrder(t *testing.T) {
 // Without a done event, the encrypted state comes from the final output,
 // never from the added item.
 func TestResponsesEncryptedFromFinalOutput(t *testing.T) {
+	t.Parallel()
 	out, _, err := feed(t,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"ENC-PART"}}`,
 		`{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"why"}`,
@@ -331,6 +344,7 @@ func TestResponsesEncryptedFromFinalOutput(t *testing.T) {
 // Errors keep the upstream's code, nested in an error object or in a 200
 // body without a status, and an overflow classifies as one.
 func TestResponsesErrorCodesSurvive(t *testing.T) {
+	t.Parallel()
 	_, _, err := feed(t, `{"type":"error","error":{"code":"rate_limit_exceeded","message":"slow"}}`)
 	if err == nil || !strings.Contains(err.Error(), "rate_limit_exceeded") {
 		t.Fatalf("nested error event: %v", err)
@@ -350,6 +364,7 @@ func TestResponsesErrorCodesSurvive(t *testing.T) {
 
 // A reply that reports no usage carries none, rather than zero counts.
 func TestResponsesNoUsageIsNotZeroUsage(t *testing.T) {
+	t.Parallel()
 	out, _, err := feed(t, `{"type":"response.completed","response":{"status":"completed","output":[`+msgDone+`]}}`)
 	if err != nil || out.ResponseMeta.Usage != nil {
 		t.Fatalf("usage %+v err %v", out.ResponseMeta.Usage, err)
@@ -359,6 +374,7 @@ func TestResponsesNoUsageIsNotZeroUsage(t *testing.T) {
 // A web search the request did not ask for is ignored, as any unrequested
 // item; events that name only their item reach it.
 func TestResponsesUnrequestedSearchAndItemIDs(t *testing.T) {
+	t.Parallel()
 	ws := `{"type":"web_search_call","id":"ws","status":"completed","action":{"type":"search","sources":[{"type":"url","url":"https://x"}]}}`
 	out, _, err := feed(t,
 		`{"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"m1","role":"assistant","content":[]}}`,
@@ -373,6 +389,7 @@ func TestResponsesUnrequestedSearchAndItemIDs(t *testing.T) {
 }
 
 func TestResponsesRequestOmitsEmptyLists(t *testing.T) {
+	t.Parallel()
 	m := &responsesModel{cfg: app.ModelConfig{Upstream: "m", Search: &app.SearchRequest{AllowedDomains: []string{}}}}
 	p, _, err := m.responsesRequest([]*schema.Message{schema.UserMessage("hi")}, nil)
 	if err != nil {
@@ -392,6 +409,7 @@ func TestResponsesRequestOmitsEmptyLists(t *testing.T) {
 // Full arguments that contradict the streamed ones fail the reply, so the
 // wrong call never runs.
 func TestResponsesArgumentsThatChangeFail(t *testing.T) {
+	t.Parallel()
 	_, _, err := feed(t,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc","call_id":"c","name":"read","arguments":""}}`,
 		`{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"file\":\"B\"}"}`,
@@ -404,6 +422,7 @@ func TestResponsesArgumentsThatChangeFail(t *testing.T) {
 // Usage an in-progress response reports is delivered before a later
 // failure; text waiting on another item is delivered before an error.
 func TestResponsesFailureKeepsWhatArrived(t *testing.T) {
+	t.Parallel()
 	out, _, err := feed(t,
 		`{"type":"response.in_progress","response":{"id":"r","status":"in_progress","output":[],"usage":{"input_tokens":10,"output_tokens":7,"total_tokens":17}}}`,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"a","role":"assistant","content":[]}}`,
@@ -418,6 +437,7 @@ func TestResponsesFailureKeepsWhatArrived(t *testing.T) {
 // A name a call is first seen without arrives with its done event; a phase
 // the done event leaves out keeps the one already known.
 func TestResponsesLateFieldsMerge(t *testing.T) {
+	t.Parallel()
 	m := `{"type":"message","id":"m","status":"completed","role":"assistant","content":[{"type":"output_text","text":"x"}]}`
 	out, _, err := feed(t,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc","call_id":"c","arguments":""}}`,
@@ -436,6 +456,7 @@ func TestResponsesLateFieldsMerge(t *testing.T) {
 // A refusal beside an empty text part still ends as a refusal; raw
 // reasoning text is neither shown nor stored.
 func TestResponsesRefusalAndRawReasoning(t *testing.T) {
+	t.Parallel()
 	m := `{"type":"message","id":"m","status":"completed","role":"assistant","content":[{"type":"output_text","text":""},{"type":"refusal","refusal":"no"}]}`
 	out, _, err := feed(t, completed(m))
 	if err != nil || out.ResponseMeta.FinishReason != "refusal" {

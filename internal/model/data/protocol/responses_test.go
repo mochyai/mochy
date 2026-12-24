@@ -67,6 +67,7 @@ func inputOf(t *testing.T, req wireReq) []map[string]any {
 // Every request is stateless: nothing stored, nothing chained, the whole
 // history sent, with system messages emitted in place as developer messages.
 func TestResponsesRequestIsStateless(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, respText("ok"))
 	a := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{})
 	tool := schema.ToolCall{ID: "call_1", Type: "function", Function: schema.FunctionCall{Name: "read", Arguments: `{"p":1}`}}
@@ -120,6 +121,7 @@ func TestResponsesRequestIsStateless(t *testing.T) {
 // history and comes back as the same items, in order, with each call
 // paired to its result; at another endpoint only what was shown returns.
 func TestResponsesReplaysItsItemsThroughHistory(t *testing.T) {
+	t.Parallel()
 	r1 := `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"first"}],"encrypted_content":"E1"}`
 	r2 := `{"type":"reasoning","id":"rs_2","summary":[],"encrypted_content":"E2"}`
 	m := `{"type":"message","id":"msg_1","status":"completed","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking","annotations":[]}]}`
@@ -185,6 +187,7 @@ func TestResponsesReplaysItsItemsThroughHistory(t *testing.T) {
 // and unset leave the effort to the upstream, and summaries and the
 // encrypted state are asked for whenever the model reasons.
 func TestResponsesReasoningFields(t *testing.T) {
+	t.Parallel()
 	luna, _ := domain.FamilyOf("gpt-6-luna")
 	astra, _ := domain.FamilyOf("gpt-6-astra")
 	cases := []struct {
@@ -225,6 +228,7 @@ func TestResponsesReasoningFields(t *testing.T) {
 // A channel param that sets a field the row manages fails the client, so
 // the attempt moves on; any other param reaches the request.
 func TestResponsesChannelParams(t *testing.T) {
+	t.Parallel()
 	for _, k := range []string{"store", "previous_response_id", "background", "tools.0.name", "include", "instructions"} {
 		_, err := protocol.Models{}.New(context.Background(), domain.FormatOpenAIResponses,
 			app.ModelConfig{Upstream: "m", Params: domain.DialectParams{k: "x"}}, nil)
@@ -240,6 +244,7 @@ func TestResponsesChannelParams(t *testing.T) {
 }
 
 func TestResponsesToolsAndOptions(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, respText("ok"))
 	a := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{MaxOutput: 900,
 		Output: &app.OutputSchema{Name: "reply", Schema: json.RawMessage(`{"type":"object"}`)}})
@@ -284,6 +289,7 @@ func TestResponsesToolsAndOptions(t *testing.T) {
 // the attempt to settle; a failure without a 2xx and a body that is not a
 // stream fail with the upstream's text.
 func TestResponsesFailures(t *testing.T) {
+	t.Parallel()
 	failed := `{"id":"r","status":"failed","error":{"code":"server_error","message":"boom"},"output":[],` + respUsage + `}`
 	up := newNative(t, wireReply{Type: "application/json", Body: failed})
 	_, err := call(t, up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{}), false, hi())
@@ -311,6 +317,7 @@ func TestResponsesFailures(t *testing.T) {
 
 // An empty base URL sends to the official API.
 func TestResponsesEmptyBaseUsesOfficialAPI(t *testing.T) {
+	t.Parallel()
 	rt := &urlSeen{}
 	c, err := protocol.Models{}.New(context.Background(), domain.FormatOpenAIResponses, app.ModelConfig{Upstream: "gpt-test"}, rt)
 	if err != nil {
@@ -328,6 +335,7 @@ func TestResponsesEmptyBaseUsesOfficialAPI(t *testing.T) {
 // one search at most and its sources; what it found is the cited pages,
 // then the other sources, once each.
 func TestResponsesSearch(t *testing.T) {
+	t.Parallel()
 	luna, _ := domain.FamilyOf("gpt-6-luna")
 	cfg := app.ModelConfig{Upstream: "gpt-6-luna", Family: luna, Thinking: kernel.ThinkingOff,
 		Search: &app.SearchRequest{AllowedDomains: []string{"cloudwego.io"}, BlockedDomains: []string{"spam.example"}}}
@@ -387,6 +395,7 @@ func TestResponsesSearch(t *testing.T) {
 // its replay state and endpoint print stay behind, and the request is a
 // valid one of that format.
 func TestResponsesReplyReplaysOnOtherFormats(t *testing.T) {
+	t.Parallel()
 	r := `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"think"}],"encrypted_content":"ENC-SECRET"}`
 	m := `{"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"checking","annotations":[]}]}`
 	fc := `{"type":"function_call","id":"fc_1","call_id":"call_9","name":"read","arguments":"{}","status":"completed"}`
@@ -434,6 +443,7 @@ func TestResponsesReplyReplaysOnOtherFormats(t *testing.T) {
 // reasoning part) with no skeleton goes back as one assistant message with
 // its texts, and no reasoning item.
 func TestResponsesReplaysPartsWithoutSkeleton(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, respText("ok"))
 	parts := &schema.Message{Role: schema.Assistant, AssistantGenMultiContent: []schema.MessageOutputPart{
 		{Type: schema.ChatMessagePartTypeText, Text: "a"},
@@ -458,6 +468,7 @@ func TestResponsesReplaysPartsWithoutSkeleton(t *testing.T) {
 // beyond the integer range, a repeated call id or a sparse output index
 // still end in a message or a classified failure, never a panic.
 func TestResponsesHostileStreams(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("a", 20<<20)
 	t.Run("20 MiB event", func(t *testing.T) {
 		up := newNative(t, respEvents(`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"`+big+`"}`,
@@ -496,6 +507,7 @@ func TestResponsesHostileStreams(t *testing.T) {
 // User images and files go as parts of one message; a tool result with an
 // image goes as a list in its function output, not hoisted.
 func TestResponsesMediaOnTheWire(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, respText("ok"))
 	png, pdf := "aW1n", "cGRm"
 	url := "https://img.example/a.png"
@@ -532,6 +544,7 @@ func TestResponsesMediaOnTheWire(t *testing.T) {
 }
 
 func TestResponsesAllowedToolsAndKeys(t *testing.T) {
+	t.Parallel()
 	tools := []*schema.ToolInfo{{Name: "read"}, {Name: "write"}, {Name: "grep"}}
 	cases := []struct {
 		name   string
@@ -575,6 +588,7 @@ func TestResponsesAllowedToolsAndKeys(t *testing.T) {
 // A system message with an image stays in place as a developer message
 // with its parts; a tool result of text parts only goes as one string.
 func TestResponsesSystemAndToolContentShapes(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, respText("ok"))
 	png := "aW1n"
 	diagram := &schema.Message{Role: schema.System, UserInputMultiContent: []schema.MessageInputPart{
@@ -603,6 +617,7 @@ func TestResponsesSystemAndToolContentShapes(t *testing.T) {
 // Every call reports one start and one end or error, also one whose
 // request cannot be built.
 func TestResponsesCallbacksOnBuildFailure(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		var starts, errs int
 		h := callbacks.NewHandlerBuilder().
@@ -628,6 +643,7 @@ func TestResponsesCallbacksOnBuildFailure(t *testing.T) {
 // An HTTP failure shows the upstream's own message on both entries, as
 // the failure the user sees; the SDK's text names only the status.
 func TestResponsesHTTPFailureShowsUpstreamMessage(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		up := newNative(t, wireReply{Status: 400, Type: "application/json",
 			Body: `{"error":{"code":"context_length_exceeded","message":"prompt too long"}}`})
@@ -648,6 +664,7 @@ func TestResponsesHTTPFailureShowsUpstreamMessage(t *testing.T) {
 // A non-streamed reply is read by its content: a JSON reply under another
 // content type, or with bytes after it, is the reply.
 func TestResponsesGenerateReadsJSONByContent(t *testing.T) {
+	t.Parallel()
 	body := respReply(false, "ok").Body
 	for _, rep := range []wireReply{{Type: "text/plain", Body: body}, {Type: "application/json", Body: body + "\n<eof>"}} {
 		up := newNative(t, rep)
@@ -661,6 +678,7 @@ func TestResponsesGenerateReadsJSONByContent(t *testing.T) {
 // A streamed call asks for an event stream, and white space a relay sends
 // between events is no event.
 func TestResponsesStreamAcceptAndHeartbeat(t *testing.T) {
+	t.Parallel()
 	reply := respText("ok")
 	reply.Body = "data:   \n\n" + reply.Body
 	up := newNative(t, reply)
@@ -676,6 +694,7 @@ func TestResponsesStreamAcceptAndHeartbeat(t *testing.T) {
 var responsesCacheKeyPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 func TestResponsesPromptCacheKey(t *testing.T) {
+	t.Parallel()
 	n := newNative(t, respText("ok"), respText("ok"), respText("ok"), respText("ok"), respText("ok"))
 
 	a := app.ModelConfig{UserID: "0123456789abcdef0123456789abcdef"}
@@ -730,6 +749,7 @@ func TestResponsesPromptCacheKey(t *testing.T) {
 // upstream IDs/status while preserving interleaved message phase labels and
 // tool-call order, and harness injection messages project to developer role.
 func TestResponsesFailoverPreservesPhaseAndInjectionDeveloper(t *testing.T) {
+	t.Parallel()
 	r1 := `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"think"}],"encrypted_content":"ENC1"}`
 	m1 := `{"type":"message","id":"msg_1","status":"completed","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"running check","annotations":[]}]}`
 	fc := `{"type":"function_call","id":"fc_1","call_id":"call_1","name":"bash","arguments":"{}","status":"completed"}`
@@ -807,6 +827,7 @@ func TestResponsesFailoverPreservesPhaseAndInjectionDeveloper(t *testing.T) {
 // Responses strips Claude's thinking and signatures while keeping the
 // interleaved assistant text and function_call order without fabricating phase.
 func TestResponsesPreservesClaudeInterleavedOrder(t *testing.T) {
+	t.Parallel()
 	interleaved := claudeEvents(claudeStart,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"secret plan","signature":"claude-sig-1"}}`,
 		`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"step 1"}}`,

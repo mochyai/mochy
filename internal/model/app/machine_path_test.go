@@ -27,6 +27,7 @@ func (e *bindEnv) onMachine(m kernel.MachineID, chans ...domain.ChannelID) {
 // route preview: the next channel serves at once, nothing is retried or
 // blamed, and no fallback is emitted.
 func TestMachineUnavailableFallsToNextCandidate(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.onMachine("m1", "a")
 	e.sender.notOK = map[egress.Location]bool{egress.LocationMachine: true}
@@ -61,6 +62,7 @@ func TestMachineUnavailableFallsToNextCandidate(t *testing.T) {
 // retried, each attempt asking it again and sending nothing; then the call
 // moves to the next channel with reason machine_unavailable, unblamed.
 func TestMachineUnavailableMidRunFallsToNextCandidate(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.onMachine("m1", "a")
 	var log noticeLog
@@ -96,6 +98,7 @@ func TestMachineUnavailableMidRunFallsToNextCandidate(t *testing.T) {
 // With only offline bound computer channels, Bind refuses immediately with
 // machine_unavailable without retrying or sending from the server.
 func TestAllMachineChannelsFailTheRun(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.onMachine("m1", "a", "b")
 	e.sender.notOK = map[egress.Location]bool{egress.LocationMachine: true}
@@ -115,6 +118,7 @@ func TestAllMachineChannelsFailTheRun(t *testing.T) {
 // on the first channel, gives up every channel on that computer together, and
 // stops the run with StopAllChannels and machine_unavailable.
 func TestAllMachineChannelsFailMidRunStopsRun(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.onMachine("m1", "a", "b")
 	var log noticeLog
@@ -140,6 +144,7 @@ func TestAllMachineChannelsFailMidRunStopsRun(t *testing.T) {
 // An offline bound computer combined with non-ready/disabled channels reports
 // machine_unavailable, while a disabled bound computer reports no_model_channel.
 func TestNoReadyBoundMachineVsDisabledMachine(t *testing.T) {
+	t.Parallel()
 	t.Run("offline bound machine with disabled server", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.onMachine("m1", "a")
@@ -170,6 +175,7 @@ func TestNoReadyBoundMachineVsDisabledMachine(t *testing.T) {
 // client channel is: the next channel serves at once, nothing is retried,
 // asked or blamed, and no fallback is shown.
 func TestUnboundMachineChannelIsSkipped(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.onMachine("", "a")
 	var log noticeLog
@@ -189,6 +195,7 @@ func TestUnboundMachineChannelIsSkipped(t *testing.T) {
 // With only unbound machine channels nothing can be called: the run fails
 // no_model_channel, as with only client channels, and nothing is sent.
 func TestOnlyUnboundMachineChannels(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.onMachine("", "a", "b")
 	_, err := e.run(t, nil, false)
@@ -202,6 +209,7 @@ func TestOnlyUnboundMachineChannels(t *testing.T) {
 // upstream's) is retried, then given up with every channel it sends,
 // unblamed; the server channel serves.
 func TestLostComputerGivesUpItsPath(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b", "c")
 	e.onMachine("m1", "a", "b")
 	lost := egress.Error{Kind: egress.KindInterrupted, MaybeSent: true, Reason: egress.ReasonExecutorLost}
@@ -229,6 +237,7 @@ func TestLostComputerGivesUpItsPath(t *testing.T) {
 // An upstream failure sent through the computer is the channel's, as any:
 // blamed once its retries are spent.
 func TestUpstreamFailureThroughTheComputerIsTheChannels(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.onMachine("m1", "a")
 	e.sender.script["a"] = failing(domain.MaxRetries+1, 503, overloaded)
@@ -244,6 +253,7 @@ func TestUpstreamFailureThroughTheComputerIsTheChannels(t *testing.T) {
 // failure: during Bind it returns the cancel error instead of classifying the
 // computer offline, and mid-run nothing is retried or given up.
 func TestStopDuringTheComputerCheckIsTheStop(t *testing.T) {
+	t.Parallel()
 	t.Run("during bind", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.onMachine("m1", "a")
@@ -284,6 +294,7 @@ func TestStopDuringTheComputerCheckIsTheStop(t *testing.T) {
 // failover cannot bounce back to that computer. Naming an explicit target
 // still honors the user's choice.
 func TestUntargetedSwitchDuringPathFailureSkipsMachineSiblings(t *testing.T) {
+	t.Parallel()
 	t.Run("during backoff after machine unavailable", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b", "c", "d")
@@ -511,6 +522,7 @@ func TestUntargetedSwitchDuringPathFailureSkipsMachineSiblings(t *testing.T) {
 // failure memory clears so an un-targeted switch-now can move to a sibling
 // channel on that same computer.
 func TestRecoveredMachineUpstreamFailureClearsPathMemory(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b", "c")
 		e.warm("a")

@@ -12,6 +12,7 @@ import (
 // An unlinked id serves neither its deleted model nor another model whose
 // id matches the upstream. Linked bindings still route normally.
 func TestUnlinkedBindingsDoNotRoute(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -56,6 +57,7 @@ func TestUnlinkedBindingsDoNotRoute(t *testing.T) {
 // Binding formats must be a subset of the channel's supported formats across
 // linked and unlinked writes, including after the channel narrows its formats.
 func TestBindingFormatSubsetEnforced(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)

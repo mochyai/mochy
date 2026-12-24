@@ -32,6 +32,7 @@ func readWhole(t *testing.T, body string) (geminiChunk, error) {
 // final image with its signature, the caption, the finish reason and the
 // usage all stay.
 func TestGeminiDraftImageDropped(t *testing.T) {
+	t.Parallel()
 	c, err := readWhole(t, thoughtImageReply)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +53,7 @@ func TestGeminiDraftImageDropped(t *testing.T) {
 // Old TestDropThoughtImagesLeavesOtherRepliesAlone: a reply without a
 // draft keeps every part.
 func TestGeminiRepliesWithoutDraftsKeepEveryPart(t *testing.T) {
+	t.Parallel()
 	c, err := readWhole(t, `{"candidates":[{"content":{"parts":[{"text":"hm","thought":true},{"text":"hi"}]}}]}`)
 	if err != nil || c.reasoning != "hm" || c.content != "hi" || len(c.parts) != 1 {
 		t.Fatalf("thought text: %+v %v", c, err)
@@ -70,6 +72,7 @@ func TestGeminiRepliesWithoutDraftsKeepEveryPart(t *testing.T) {
 // TestUnknownModelDoesNotRequireNonStreamingMode (code:model#58's
 // non-streaming half): matched exactly or as a lowercase substring.
 func TestGenerateOnlyModels(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"gemini-3-pro-image", "gemini-nano-banana-2.1", "gemini-3.1-flash-image",
 		"gemini-3-pro-image-preview", "gemini-2.5-flash-image", "google/Gemini-3-Pro-Image"} {
 		if !generateOnly(id) {
@@ -85,6 +88,7 @@ func TestGenerateOnlyModels(t *testing.T) {
 
 // Old TestSplitResponseToChunks_PreservesExtra.
 func TestSplitResponseToChunks_PreservesExtra(t *testing.T) {
+	t.Parallel()
 	chunks := splitResponseToChunks(&schema.Message{Role: schema.Assistant, Content: "hello",
 		Extra: map[string]any{"gemini_thought_signature": []byte("sig123")}})
 	if _, ok := chunks[len(chunks)-1].Extra["gemini_thought_signature"]; !ok {
@@ -95,6 +99,7 @@ func TestSplitResponseToChunks_PreservesExtra(t *testing.T) {
 // Old TestSplitResponseToChunks_PreservesToolCalls (commits-1#2): the
 // calls are a frame of their own, the last, which carries the Extra.
 func TestSplitResponseToChunks_PreservesToolCalls(t *testing.T) {
+	t.Parallel()
 	idx := 0
 	chunks := splitResponseToChunks(&schema.Message{Role: schema.Assistant, Content: "thinking...",
 		ToolCalls: []schema.ToolCall{{ID: "call_1", Index: &idx, Function: schema.FunctionCall{Name: "get_weather", Arguments: `{"city":"SF"}`}}},
@@ -110,6 +115,7 @@ func TestSplitResponseToChunks_PreservesToolCalls(t *testing.T) {
 
 // Old TestSplitResponseToChunks_EmptyResponse.
 func TestSplitResponseToChunks_EmptyResponse(t *testing.T) {
+	t.Parallel()
 	chunks := splitResponseToChunks(&schema.Message{Role: schema.Assistant, Extra: map[string]any{"sig": "val"}})
 	if len(chunks) != 1 || chunks[0].Extra["sig"] != "val" {
 		t.Fatalf("chunks = %+v, want one frame with the Extra", chunks)
@@ -118,6 +124,7 @@ func TestSplitResponseToChunks_EmptyResponse(t *testing.T) {
 
 // Old TestSplitResponseToChunks_NoExtra.
 func TestSplitResponseToChunks_NoExtra(t *testing.T) {
+	t.Parallel()
 	for _, c := range splitResponseToChunks(&schema.Message{Role: schema.Assistant, Content: "hello"}) {
 		if c.Extra != nil {
 			t.Fatal("expected no Extra when response has none")
@@ -128,6 +135,7 @@ func TestSplitResponseToChunks_NoExtra(t *testing.T) {
 // Old TestSplitResponseToChunks_ReasoningContentSplit: paragraphs, then
 // the content; the Extra on the last frame only.
 func TestSplitResponseToChunks_ReasoningContentSplit(t *testing.T) {
+	t.Parallel()
 	chunks := splitResponseToChunks(&schema.Message{Role: schema.Assistant, ReasoningContent: "step one\n\nstep two",
 		Content: "result", Extra: map[string]any{"sig": "val"}})
 	if len(chunks) != 3 || chunks[0].ReasoningContent != "step one\n" || chunks[1].ReasoningContent != "step two\n" {
@@ -146,6 +154,7 @@ func TestSplitResponseToChunks_ReasoningContentSplit(t *testing.T) {
 // image reply carries its text twice (Content and a text part); split
 // apart, the second frame had no Content and the text was sent again.
 func TestSplitResponseToChunks_TextAndImageInOneFrame(t *testing.T) {
+	t.Parallel()
 	url := "https://x/i.png"
 	parts := []schema.MessageOutputPart{
 		{Type: schema.ChatMessagePartTypeText, Text: "a red circle"},
@@ -167,6 +176,7 @@ func TestSplitResponseToChunks_TextAndImageInOneFrame(t *testing.T) {
 // was billed, and its finish reason the last; the reply's own meta is not
 // changed.
 func TestSimulatedStreamMarksUntimed(t *testing.T) {
+	t.Parallel()
 	meta := &schema.ResponseMeta{FinishReason: "STOP", Usage: &schema.TokenUsage{CompletionTokens: 7}}
 	resp := &schema.Message{Role: schema.Assistant, ReasoningContent: "a\n\nb", Content: "answer",
 		Extra: map[string]any{"gemini_thought_signature": []byte("sig")}, ResponseMeta: meta}

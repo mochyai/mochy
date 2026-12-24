@@ -12,6 +12,7 @@ import (
 )
 
 func TestErrorMapping(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		err    error
 		status int
@@ -61,6 +62,7 @@ func TestErrorMapping(t *testing.T) {
 }
 
 func TestAuthGuards(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		p      bool

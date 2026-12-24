@@ -19,6 +19,7 @@ import (
 // retry notice is switchable only when another channel exists (v1-gaps
 // memory-1#47 asks for this test; main-0fe2cfe#8/9 for the switchable flag).
 func TestComputerLostTwiceThenServes(t *testing.T) {
+	t.Parallel()
 	for _, channels := range [][]domain.ChannelID{{"a"}, {"a", "b"}} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("channels=%d/stream=%v", len(channels), stream), func(t *testing.T) {
@@ -55,6 +56,7 @@ func TestComputerLostTwiceThenServes(t *testing.T) {
 // A stop during a long backoff ends the call at once as a stop, not as a
 // model failure: no further send, no health mark, and no new usage row.
 func TestStopDuringBackoffEndsAsStop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.warm("a")
@@ -110,6 +112,7 @@ func TestStopDuringBackoffEndsAsStop(t *testing.T) {
 // it short, and one past the window restores the full retries. A jump never
 // shortens the window past its bound or leaves the channel suspect forever.
 func TestSuspectWindowUnderClockJumps(t *testing.T) {
+	t.Parallel()
 	failed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, tc := range []struct {
 		name  string

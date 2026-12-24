@@ -62,6 +62,7 @@ func (h *healthWrites) counts() (failed, served int, errs []error) {
 // would only log one); a later call that is served through the channel clears
 // the row.
 func TestConcurrentCallsShareHealth(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, owner := t.Context(), newOwner()
 		scope := domain.OwnerScope(owner)

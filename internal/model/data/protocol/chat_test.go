@@ -32,6 +32,7 @@ var chatFormats = []domain.Format{domain.FormatOpenAI, domain.FormatOpenRouter}
 // An HTTP failure shows the upstream's message, or its body, on both
 // entries of both rows, with no prefix of the client's.
 func TestChatHTTPFailureText(t *testing.T) {
+	t.Parallel()
 	for _, f := range chatFormats {
 		for _, stream := range []bool{false, true} {
 			up := newNative(t, wireReply{Status: 429, Type: "application/json", Body: `{"error":{"message":"slow down","type":"rate_limit"}}`})
@@ -51,6 +52,7 @@ func TestChatHTTPFailureText(t *testing.T) {
 // A non-streamed reply that fails after its usage was read reports the
 // usage with the error; a reply without usage still has a usage, of zero.
 func TestChatGenerateFailures(t *testing.T) {
+	t.Parallel()
 	usage := `"usage":{"prompt_tokens":9,"completion_tokens":4,"total_tokens":13}`
 	for _, body := range []string{
 		`{"error":{"code":"server_error","message":"boom"},` + usage + `}`,
@@ -80,6 +82,7 @@ func TestChatGenerateFailures(t *testing.T) {
 // A non-streamed reply's calls keep their order, and the index an
 // upstream gave them.
 func TestChatGenerateCalls(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, chatJSON(`{"id":"r","choices":[{"index":0,"message":{"tool_calls":[`+
 		`{"id":"b","type":"function","index":7,"function":{"name":"B","arguments":"{}"}},`+
 		`{"id":"a","type":"function","function":{"name":"A","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`))
@@ -95,6 +98,7 @@ func TestChatGenerateCalls(t *testing.T) {
 // A streamed request asks for the stream and its usage, as the SDK sends
 // stream; a non-streamed one keeps the channel's own stream param.
 func TestChatStreamFlag(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, chatSSE(`{"id":"r","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`, "[DONE]"))
 	cfg := app.ModelConfig{Upstream: "m", Params: domain.DialectParams{"stream": "false"}}
 	if _, err := call(t, up.attempt(domain.FormatOpenAI, cfg), true, hi()); err != nil {
@@ -117,6 +121,7 @@ func TestChatStreamFlag(t *testing.T) {
 // The history's calls go without the index the stream gave them and
 // without their empty fields; a tool result of text parts is a list.
 func TestChatHistoryShapes(t *testing.T) {
+	t.Parallel()
 	idx := 4
 	msgs := []*schema.Message{
 		{Role: schema.System},
@@ -154,6 +159,7 @@ func TestChatHistoryShapes(t *testing.T) {
 // param of that name, and a search's web plugin over one too; on Chat
 // Completions the channel's reasoning_effort wins.
 func TestChatParamsPrecedence(t *testing.T) {
+	t.Parallel()
 	cfg := claudeCfg("anthropic/claude-opus-5-5", "high", false)
 	cfg.Params = domain.DialectParams{"reasoning": "P", "plugins": "none"}
 	cfg.Search = &app.SearchRequest{}
@@ -182,6 +188,7 @@ func TestChatParamsPrecedence(t *testing.T) {
 // An OpenRouter reply's reasoning details go back on the next request as
 // they were kept, whole.
 func TestOpenRouterDetailsReplayed(t *testing.T) {
+	t.Parallel()
 	details := json.RawMessage(`[{"type":"reasoning.text","text":"t","signature":"s","id":"x","index":0}]`)
 	up := newNative(t, chatJSON(chatOK))
 	a := up.attempt(domain.FormatOpenRouter, app.ModelConfig{Upstream: "m", Origin: "c/o"})
@@ -205,6 +212,7 @@ func TestOpenRouterDetailsReplayed(t *testing.T) {
 // keeps no reasoning details, as the upstream signed the reply as sent; an
 // escaped backslash before u0000 is no NUL.
 func TestOpenRouterNULKeepsNoDetails(t *testing.T) {
+	t.Parallel()
 	details := `"reasoning_details":[{"type":"reasoning.text","text":"t","signature":"s"}]`
 	for _, c := range []struct {
 		content string
@@ -226,6 +234,7 @@ func TestOpenRouterNULKeepsNoDetails(t *testing.T) {
 // A count that cannot be billed fails a non-streamed reply with the
 // reply's data.
 func TestChatGenerateUsageErrorQuotesReply(t *testing.T) {
+	t.Parallel()
 	body := `{"id":"r","choices":[{"index":0,"message":{"content":"x"}}],"usage":{"prompt_tokens":1.5}}`
 	_, err := call(t, newNative(t, chatJSON(body)).attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"}), false, hi())
 	if err == nil || !strings.Contains(err.Error(), `"usage":{"prompt_tokens":1.5}`) {
@@ -235,6 +244,7 @@ func TestChatGenerateUsageErrorQuotesReply(t *testing.T) {
 
 // Binding a nil tool fails when it is bound.
 func TestChatWithNilTool(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, chatJSON(chatOK))
 	if _, err := up.attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"}).client.WithTools([]*schema.ToolInfo{nil}); err == nil {
 		t.Fatal("a nil tool was bound")
@@ -244,6 +254,7 @@ func TestChatWithNilTool(t *testing.T) {
 // Output parts go only on an assistant message; a forbidden tool choice
 // names no tools to check.
 func TestChatRequestRules(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, chatJSON(chatOK))
 	a := up.attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"})
 	bad := &schema.Message{Role: schema.User, AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeText, Text: "x"}}}
@@ -259,6 +270,7 @@ func TestChatRequestRules(t *testing.T) {
 
 // A non-streamed call's null index is no index.
 func TestChatGenerateNullCallIndex(t *testing.T) {
+	t.Parallel()
 	up := newNative(t, chatJSON(`{"id":"r","choices":[{"index":0,"message":{"tool_calls":[`+
 		`{"id":"a","type":"function","index":null,"function":{"name":"A","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`))
 	out, err := call(t, up.attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"}), false, hi())
@@ -272,6 +284,7 @@ func TestChatGenerateNullCallIndex(t *testing.T) {
 // one there is, the named tools with required, or required. No choice, or
 // no tools, sends none; a name outside the request's tools fails the call.
 func TestChatToolChoice(t *testing.T) {
+	t.Parallel()
 	two := []*schema.ToolInfo{{Name: "read", Desc: "r"}, {Name: "write", Desc: "w"}}
 	named := func(n string) string { return `{"type":"function","function":{"name":"` + n + `"}}` }
 	listed := func(mode string, names ...string) string {
@@ -343,6 +356,7 @@ func sameJSON(t *testing.T, got json.RawMessage, want string) bool {
 }
 
 func TestChatPreservesMultiPartReasoning(t *testing.T) {
+	t.Parallel()
 	multi := &schema.Message{
 		Role: schema.Assistant,
 		AssistantGenMultiContent: []schema.MessageOutputPart{

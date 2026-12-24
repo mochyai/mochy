@@ -52,6 +52,7 @@ func statusOf(err error) int {
 // A failed call on a warm channel is retried on its channel, each retry
 // announced with its attempt; a call that then succeeds never leaves the channel.
 func TestModelCallRetriedOnItsChannel(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.warm("a")
 	e.sender.script["a"] = failing(3, 503, overloaded)
@@ -77,6 +78,7 @@ func TestModelCallRetriedOnItsChannel(t *testing.T) {
 
 // With no channel to switch to, a retry is announced without a switch.
 func TestRetryOnTheOnlyChannelIsNotSwitchable(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.sender.script["a"] = failing(1, 503, overloaded)
 	var log noticeLog
@@ -92,6 +94,7 @@ func TestRetryOnTheOnlyChannelIsNotSwitchable(t *testing.T) {
 // the next channel silently, records it with the spent one left out until a
 // call is served, and the reply is the serving channel's.
 func TestModelCallSwitchesChannelAfterRetries(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.sender.script["a"] = failing(11, 503, overloaded)
 	var log noticeLog
@@ -126,6 +129,7 @@ func TestModelCallSwitchesChannelAfterRetries(t *testing.T) {
 // own error once retries are spent, and the run stops with its channel
 // failed: continuing stays on it.
 func TestManualSwitchStaysOnChannel(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.manual()
 	e.sender.script["a"] = failing(11, 503, overloaded)
@@ -149,6 +153,7 @@ func TestManualSwitchStaysOnChannel(t *testing.T) {
 // transient failures get full retries while upstream refusals are capped at
 // FastRetries silent attempts (old TestSeriesErrorClasses).
 func TestCallErrorClasses(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name        string
 		setup       func(e *bindEnv)
@@ -198,6 +203,7 @@ func TestCallErrorClasses(t *testing.T) {
 // the rejection: no retry, no switch, no suspect mark, the rejected
 // request in usage as failed.
 func TestContextOverflowEndsTheCall(t *testing.T) {
+	t.Parallel()
 	const rejection = `{"type":"invalid_request_error","code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}`
 	for _, c := range []struct {
 		name  string
@@ -232,6 +238,7 @@ func TestContextOverflowEndsTheCall(t *testing.T) {
 // memory-2#45: glm on packyapi fails a request with tools at random with
 // 400 "tools[0].name is invalid"; the retry goes through.
 func TestRandomBadRequestIsRetried(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.sender.script["a"] = failing(1, 400, `{"error":{"message":"tools[0].function.name is invalid"}}`)
 	if reply, err := e.run(t, nil, true); err != nil || reply != "ok" || e.sender.count("a") != 2 {
@@ -243,6 +250,7 @@ func TestRandomBadRequestIsRetried(t *testing.T) {
 // it hands the round to the next channel (the half rounds are withdrawn by
 // the loop).
 func TestMidStreamFailureIsRetried(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.sender.script["a"] = midStream(1)
 	if reply, err := e.run(t, nil, true); err != nil || reply != "ok" || e.sender.count("a") != 2 {
@@ -268,6 +276,7 @@ var failoverPaths = []struct {
 // A switch the user asks for while a call hangs ends that call, moves
 // the call on at once, and leaves an existing failure unchanged.
 func TestSwitchEndsAHungCall(t *testing.T) {
+	t.Parallel()
 	for _, path := range failoverPaths {
 		t.Run(path.name, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
@@ -300,6 +309,7 @@ func TestSwitchEndsAHungCall(t *testing.T) {
 // A channel the user chooses is reached even when the call already spent
 // it: back on it, it gets its retries in full and serves.
 func TestUserChosenSpentChannelIsReached(t *testing.T) {
+	t.Parallel()
 	for _, path := range failoverPaths {
 		t.Run(path.name, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
@@ -321,6 +331,7 @@ func TestUserChosenSpentChannelIsReached(t *testing.T) {
 // Back on a spent channel by the user's choice, a call whose retries are
 // spent again still goes on to the channel it never tried.
 func TestChainGoesOnPastAChosenSpentChannel(t *testing.T) {
+	t.Parallel()
 	for _, path := range failoverPaths {
 		t.Run(path.name, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b", "c")
@@ -344,6 +355,7 @@ func TestChainGoesOnPastAChosenSpentChannel(t *testing.T) {
 // A chain whose every channel fails ends with the last channel's own
 // error, as a run with no channel left, and records every one spent.
 func TestFailingChainSurfacesItsLastError(t *testing.T) {
+	t.Parallel()
 	for _, path := range failoverPaths {
 		t.Run(path.name, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
@@ -370,6 +382,7 @@ func TestFailingChainSurfacesItsLastError(t *testing.T) {
 // channel the call moved to goes on serving, and the user, now seeing it,
 // switches back.
 func TestRepeatedSwitchDoesNotCancelTheNewChannel(t *testing.T) {
+	t.Parallel()
 	for _, path := range failoverPaths {
 		t.Run(path.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -400,6 +413,7 @@ func TestRepeatedSwitchDoesNotCancelTheNewChannel(t *testing.T) {
 // the move carries no error, the one before it having gone out with its
 // retry, and the skipped channel is marked suspect.
 func TestSwitchChannelDuringRetries(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.warm("a")
 	e.router.opts.backoff = func(int) time.Duration { return time.Hour }
@@ -426,6 +440,7 @@ func TestSwitchChannelDuringRetries(t *testing.T) {
 // the call to that provider's channel, past the next one; a provider with
 // no channel for the call's model is refused and the call goes on.
 func TestSwitchChannelToAProvider(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b", "c")
 	e.warm("a")
 	e.router.opts.backoff = func(int) time.Duration { return time.Hour }
@@ -449,6 +464,7 @@ func TestSwitchChannelToAProvider(t *testing.T) {
 // channel the call already left neither cuts the new channel's wait nor
 // gives it up.
 func TestStaleSwitchRequestIsDropped(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.warm("a")
 	e.router.opts.backoff = func(int) time.Duration { return 30 * time.Millisecond }
@@ -472,6 +488,7 @@ func TestStaleSwitchRequestIsDropped(t *testing.T) {
 // call's channel, its error and the wait before it; a switch names the
 // error that made the call leave.
 func TestRetryAndSwitchCarryTheFailure(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.warm("a")
 	e.router.opts.backoff = func(attempt int) time.Duration { return time.Duration(attempt) * time.Millisecond }
@@ -508,6 +525,7 @@ func (e *bindEnv) peer(t *testing.T) *Router {
 // provider the model has no channel on is refused there and publishes
 // nothing; a branch with no call anywhere reaches none.
 func TestSwitchNowFromAnotherProcess(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, from, to string
 		want           map[domain.ChannelID]int
@@ -562,6 +580,7 @@ func TestSwitchNowFromAnotherProcess(t *testing.T) {
 
 // A switch with nowhere to start is the run's failure of its own kind.
 func TestBindStartErrors(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.states.routes["b1"] = *(&domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("a")}).Switched("k2", "")
 	e.spec.Admit = "k2"
@@ -579,6 +598,7 @@ func TestBindStartErrors(t *testing.T) {
 // Skipping during a retry backoff caused by this deployment's own usage-store
 // failure moves the call on without blaming the healthy channel.
 func TestSwitchNowDuringInfraBackoffDoesNotBlameChannel(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.router.opts.backoff = func(int) time.Duration { return time.Hour }
@@ -613,6 +633,7 @@ func TestSwitchNowDuringInfraBackoffDoesNotBlameChannel(t *testing.T) {
 // A is serving, either as primary or sticky after B failed. Naming B must
 // never loop back to A, even though A remains healthy for the next call.
 func TestManualSwitchExhaustionAndContinue(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		order     []domain.ChannelID
@@ -662,6 +683,7 @@ func TestManualSwitchExhaustionAndContinue(t *testing.T) {
 }
 
 func TestSwitchWhileReadingResponseBody(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		status int

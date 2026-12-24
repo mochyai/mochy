@@ -12,6 +12,7 @@ import (
 // Capabilities reports a model's thinking ladder with its default, and
 // its context window.
 func TestCapabilitiesThinkingDefault(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	uc := NewCatalog(newFakeCatalog(), newFakeChannels(), nil)
 	levels := []kernel.ThinkingLevel{kernel.ThinkingLow, kernel.ThinkingHigh}

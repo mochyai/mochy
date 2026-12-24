@@ -23,6 +23,7 @@ func readAll(t *testing.T, s *sseReader) ([]string, error) {
 }
 
 func TestSSEReaderFramesEvents(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		in   string
@@ -61,6 +62,7 @@ func TestSSEReaderFramesEvents(t *testing.T) {
 }
 
 func TestSSEReaderBoundsEventSize(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("x", 100)
 	for _, in := range []string{"data: " + big + "\n\n", "data: " + big[:60] + "\ndata: " + big[:60] + "\n\n"} {
 		s := newSSEReader(strings.NewReader(in))
@@ -79,6 +81,7 @@ func TestSSEReaderBoundsEventSize(t *testing.T) {
 }
 
 func TestSSEReaderLongLinesAcrossBuffer(t *testing.T) {
+	t.Parallel()
 	data := strings.Repeat("y", 200<<10)
 	got, err := readAll(t, newSSEReader(strings.NewReader("data: "+data+"\n\n")))
 	if !errors.Is(err, io.EOF) || len(got) != 1 || got[0] != data {
@@ -87,6 +90,7 @@ func TestSSEReaderLongLinesAcrossBuffer(t *testing.T) {
 }
 
 func TestSSEReaderReportsReadErrors(t *testing.T) {
+	t.Parallel()
 	boom := errors.New("boom")
 	r := io.MultiReader(strings.NewReader("data: a\n\n"), iotest.ErrReader(boom))
 	got, err := readAll(t, newSSEReader(r))
@@ -102,6 +106,7 @@ func TestSSEReaderReportsReadErrors(t *testing.T) {
 }
 
 func TestEventStreamChecksTheMediaType(t *testing.T) {
+	t.Parallel()
 	reply := func(ct, body string) *http.Response {
 		return &http.Response{Header: http.Header{"Content-Type": {ct}}, Body: io.NopCloser(strings.NewReader(body))}
 	}
@@ -137,6 +142,7 @@ func (r *errReader) Read(p []byte) (int, error) {
 // is a broken connection, reported as such, and the event it cut off is
 // not delivered as if it were whole.
 func TestSSEReaderWrappedEOFIsAReadError(t *testing.T) {
+	t.Parallel()
 	broken := fmt.Errorf("connection failed: %w", io.EOF)
 	got, err := readAll(t, newSSEReader(&errReader{body: "data: a\n\ndata: b", err: broken}))
 	if err != broken {

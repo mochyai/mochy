@@ -39,6 +39,7 @@ func bind(t *testing.T, e *compatEnv, o kernel.OwnerID, m app.ModelView, ch doma
 // code:model#74 and model row 69: key and name required, a duplicate key
 // conflicts, context_window absent keeps, 0 clears, -1 is invalid.
 func TestCatalogCreateAndUpdate(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -84,6 +85,7 @@ func TestCatalogCreateAndUpdate(t *testing.T) {
 // Reorder must list exactly the owner's models; a missing or extra id is
 // ErrInvalid and changes nothing.
 func TestCatalogReorder(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		for _, k := range []string{"a", "b", "c"} {
@@ -117,6 +119,7 @@ func TestCatalogReorder(t *testing.T) {
 // Model row 64 over the store: two upstream ids of one channel are both
 // kept; deleting A keeps B. Deleting the channel removes its bindings.
 func TestTwoUpstreamsStored(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -151,6 +154,7 @@ func TestTwoUpstreamsStored(t *testing.T) {
 // Model row 72: with the model's priority enabled, the second binding of
 // one channel listed first is the first candidate.
 func TestPriorityOverride(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)
@@ -184,6 +188,7 @@ func TestPriorityOverride(t *testing.T) {
 // [text] rejects it. The run reads the rule off the input modalities
 // Capabilities reports, so a stored model must report them as declared.
 func TestImageModality(t *testing.T) {
+	t.Parallel()
 	runCompat(t, noDefaults(), func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
 		scope := domain.OwnerScope(o)

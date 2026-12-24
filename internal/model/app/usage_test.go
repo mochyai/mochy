@@ -114,6 +114,7 @@ var usageCases = []struct {
 }
 
 func TestMergeUsage(t *testing.T) {
+	t.Parallel()
 	for _, c := range usageCases {
 		t.Run(c.name, func(t *testing.T) {
 			var got schema.TokenUsage
@@ -130,6 +131,7 @@ func TestMergeUsage(t *testing.T) {
 // The usage a streamed call records, and the usage the concatenated
 // response carries, are the merged value.
 func TestStreamReportsMergedUsage(t *testing.T) {
+	t.Parallel()
 	for _, c := range usageCases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newBindEnv(t, "a")
@@ -153,6 +155,7 @@ func TestStreamReportsMergedUsage(t *testing.T) {
 
 // A stream that reports no usage records none and carries none.
 func TestStreamWithoutUsage(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	got, err := streamAll(t, e)
 	if err != nil {
@@ -221,6 +224,7 @@ var billableCases = []struct {
 }
 
 func TestBillable(t *testing.T) {
+	t.Parallel()
 	for _, c := range billableCases {
 		if got := billable(c.reported); got != c.want {
 			t.Errorf("%s: billable(%+v) = %+v, want %+v", c.name, c.reported, got, c.want)
@@ -238,6 +242,7 @@ func recorded(u schema.TokenUsage) usagedomain.TokenUsage {
 // A call records the billable usage and hands it on, streamed (merged
 // first, from frames that report reasoning before the output) or not.
 func TestCallsRecordBillableUsage(t *testing.T) {
+	t.Parallel()
 	for _, c := range billableCases {
 		t.Run(c.name, func(t *testing.T) {
 			for _, stream := range []bool{true, false} {
@@ -305,6 +310,7 @@ func (c *blockingStreamClient) Stream(ctx context.Context, _ []*schema.Message, 
 }
 
 func TestStreamFailureAndCancelSettleReportedUsage(t *testing.T) {
+	t.Parallel()
 	t.Run("upstream disconnect keeps reported usage", func(t *testing.T) {
 		e := newBindEnv(t, "a")
 		u := &usageInputs{}
@@ -450,6 +456,7 @@ func TestStreamFailureAndCancelSettleReportedUsage(t *testing.T) {
 // prompt plus output, while downward revisions and reasoning-only frames
 // replace the output side whole.
 func TestMergeUsageAndBillableFalling(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		frames []*schema.TokenUsage

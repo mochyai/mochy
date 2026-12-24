@@ -47,6 +47,7 @@ func tinyPNG(t *testing.T) []byte {
 //     "[attachment deleted by user: image]" WITHOUT hitting the warm cache!
 //   - Sibling B continues to deliver image bytes cleanly!
 func TestMediaRevocationDeletedALiveSiblingBAcrossWarmCache(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{filesdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		lfs, err := localfs.New(localfs.Config{Root: t.TempDir(), BaseURL: "/api/blob"})

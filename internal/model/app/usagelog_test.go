@@ -33,6 +33,7 @@ func (u *usageInputs) log() UsageLog {
 // The row records the thinking level the attempt sends: the candidate's,
 // which the route placed on the model's ladder, not the one asked for.
 func TestUsageBeginAttribution(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	m := domain.RestoreCatalogModel(e.routes.model)
 	caps := m.Capabilities()
@@ -67,6 +68,7 @@ func TestUsageBeginAttribution(t *testing.T) {
 }
 
 func TestFinishUsage(t *testing.T) {
+	t.Parallel()
 	tokens := usagedomain.TokenUsage{Known: true, Input: 10, Output: 5, CachedInput: 3, CacheWrite: 2, Reasoning: 1}
 	for _, tc := range []struct {
 		name                             string
@@ -157,6 +159,7 @@ func (r staticDefaultModel) ModelByKey(context.Context, domain.Scope, string) (*
 // A call whose spec leaves Model empty resolves the deployment default model
 // in Bind and attributes both usage and egress to that resolved catalog id.
 func TestDefaultModelAttribution(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"generate", "stream", "internal_direct", "internal_agent"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newBindEnv(t, "a")

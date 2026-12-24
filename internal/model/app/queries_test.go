@@ -38,6 +38,7 @@ func (k keyring) Resolve(ctx context.Context, _ domain.Binding, ref domain.Crede
 }
 
 func TestKeyringCheck(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newFakeChannels()
 	alice := domain.OwnerScope("alice")
@@ -61,6 +62,7 @@ func TestKeyringCheck(t *testing.T) {
 }
 
 func TestCatalogUseCases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	chans := newFakeChannels()
 	alice, sys := domain.OwnerScope("alice"), domain.SystemScope()
@@ -125,6 +127,7 @@ func (runModelListing) Models(_ context.Context, owner kernel.OwnerID) ([]ModelE
 }
 
 func TestRunModelKeyLegacyReferences(t *testing.T) {
+	t.Parallel()
 	models := newFakeCatalog()
 	c := NewCatalog(models, nil, runModelListing{})
 	m, err := c.Create(t.Context(), domain.OwnerScope("bob"), "private", domain.Capabilities{Modalities: domain.Modalities{In: []domain.Modality{domain.ModalityText}}})

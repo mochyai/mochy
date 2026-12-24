@@ -108,6 +108,7 @@ func sampleSplit() *StreamSplit {
 }
 
 func TestSalvageIdleTimeoutDrainsSplitAndAttachesUsage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		sendExtraFrame *schema.Message
@@ -234,6 +235,7 @@ func TestSalvageIdleTimeoutDrainsSplitAndAttachesUsage(t *testing.T) {
 }
 
 func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
+	t.Parallel()
 	t.Run("Stream length EOF with pending manual skip switches channel and does not salvage", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
@@ -385,6 +387,7 @@ func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
 }
 
 func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
+	t.Parallel()
 	t.Run("AllowSalvage=false never salvages", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		sc := &scriptedChats{
@@ -507,6 +510,7 @@ func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
 }
 
 func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
+	t.Parallel()
 	t.Run("Calls restores only for same Run, cleared via TakeRouteClear or length Keep, 0 extra writes on normal success", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		p := domain.DefaultRetryPolicy()

@@ -46,6 +46,7 @@ func listKeys(t *testing.T, e *compatEnv, o kernel.OwnerID) []string {
 // among them: no owner has a row of it, and the default models it serves
 // carry no binding to it.
 func TestLazyDefaultsOnce(t *testing.T) {
+	t.Parallel()
 	runCompat(t, defaultsCfg(), func(t *testing.T, e *compatEnv) {
 		o := newOwner()
 		var wg sync.WaitGroup
@@ -91,6 +92,7 @@ func TestLazyDefaultsOnce(t *testing.T) {
 // An empty model resolves to the deployment default model, which the
 // deployment channel serves under its upstream id.
 func TestDeploymentDefaultModel(t *testing.T) {
+	t.Parallel()
 	runCompat(t, defaultsCfg(), func(t *testing.T, e *compatEnv) {
 		o := newOwner()
 		p, err := e.router.Preview(t.Context(), o, "", "", "")
@@ -114,6 +116,7 @@ func TestDeploymentDefaultModel(t *testing.T) {
 
 // Model row 73: user A's reset and edits do not change user B's defaults.
 func TestDefaultsArePerOwner(t *testing.T) {
+	t.Parallel()
 	cfg := defaultsCfg()
 	cfg.defaults.Providers = []app.DefaultProvider{{ID: "aihubmix", Name: "AiHubMix", BaseURL: "https://aihubmix.example/v1",
 		Formats: []domain.Format{domain.FormatOpenAI}}}

@@ -8,6 +8,7 @@ import (
 )
 
 func TestRoutingPolicyRoutes(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	h := f.handler()
 
@@ -67,6 +68,7 @@ func TestRoutingPolicyRoutes(t *testing.T) {
 }
 
 func TestChannelRoutingPolicyOverrides(t *testing.T) {
+	t.Parallel()
 	f := newFakes()
 	h := f.handler()
 

@@ -19,6 +19,7 @@ import (
 // modes: a channel whose retries all fail hands over to the next. Every
 // request has its own usage row under the run's purpose.
 func TestInternalRunKeepsProviderFallback(t *testing.T) {
+	t.Parallel()
 	for _, direct := range []bool{true, false} {
 		e := newBindEnv(t, "a", "b")
 		e.sender.script["a"] = failing(11, 503, overloaded)
@@ -50,6 +51,7 @@ func (r recordTool) InvokableRun(context.Context, string, ...einotool.Option) (s
 // and sends its instruction as the only system message; an agent run binds
 // exactly its own tools. The request parameters reach the client.
 func TestInternalRunUsesOnlyItsOwnConfiguration(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	spec := e.spec
 	spec.Effort, spec.Output = "low", &OutputSchema{Name: "codex_output_schema", Schema: json.RawMessage(`{"type":"object"}`)}
@@ -78,6 +80,7 @@ func TestInternalRunUsesOnlyItsOwnConfiguration(t *testing.T) {
 
 // A direct call is one model call: it takes no tools.
 func TestInternalRunRejectsDirectWithTools(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	_, err := e.router.RunInternal(context.Background(), nil, InternalRun{Spec: e.spec, Direct: true, Tools: []einotool.BaseTool{recordTool{"x"}}})
 	if !errors.Is(err, ErrDirectWithTools) || len(e.sender.channels()) != 0 {
@@ -88,6 +91,7 @@ func TestInternalRunRejectsDirectWithTools(t *testing.T) {
 // A completed request is charged although a later one is cancelled: its
 // usage row is finished before the run returns.
 func TestInternalRunUsageSurvivesLaterCancellation(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	if _, err := e.router.RunInternal(context.Background(), []*schema.Message{schema.UserMessage("x")}, InternalRun{Spec: e.spec, Direct: true}); err != nil {
 		t.Fatal(err)
@@ -134,6 +138,7 @@ func (m *loopStubModel) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChat
 // ADKMaxIterations maps non-positive limits to math.MaxInt so eino ADK never
 // falls back to its 20-round default, while InternalMaxIterations remains 200.
 func TestADKMaxIterationsAndInternalBound(t *testing.T) {
+	t.Parallel()
 	if got := ADKMaxIterations(0); got != math.MaxInt {
 		t.Fatalf("ADKMaxIterations(0) = %d, want math.MaxInt", got)
 	}

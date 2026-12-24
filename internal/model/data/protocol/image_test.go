@@ -59,6 +59,7 @@ func b64Image(data string) schema.MessageInputPart {
 // An openai-format channel, a DeepSeek model included, sends an inline
 // image as image_url with its data URL, as the old system did.
 func TestOpenAISendsImageAsDataURL(t *testing.T) {
+	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Text("red"))
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{Upstream: "deepseek-v4.1-flash"})
 	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
@@ -76,6 +77,7 @@ func TestOpenAISendsImageAsDataURL(t *testing.T) {
 // code:model#44: a deepseek-format channel goes through the Chat
 // Completions client, so the image is sent, not refused.
 func TestDeepSeekFormatSendsImage(t *testing.T) {
+	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Text("red"))
 	a := newFormatAttempt(t, srv, newUpstream(srv), domain.FormatDeepSeek, app.ModelConfig{Upstream: "deepseek-v4.1-flash"})
 	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
@@ -94,6 +96,7 @@ func TestDeepSeekFormatSendsImage(t *testing.T) {
 // one user message after it, labelled with their call; the results keep
 // their text and still follow their calls directly.
 func TestOpenAIMovesToolImagesToUserMessage(t *testing.T) {
+	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{})
 	call := func(id string) schema.ToolCall {

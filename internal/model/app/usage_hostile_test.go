@@ -28,6 +28,7 @@ import (
 // 钉待定行为：MODEL-OVERFLOW-BOUND（上限由接手者裁定，待负责人确认；
 // 拒绝后记录留作 open，由 attempt 结束时标 interrupted，不记 Known=false 的 completed）。
 func TestHostileTokenCountNeverMovesTheBalance(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{modelsql.Migrations(), usagedata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		hostile := &fakeoai.Usage{PromptTokens: 1 << 62, CompletionTokens: 1, TotalTokens: 1<<62 + 1}

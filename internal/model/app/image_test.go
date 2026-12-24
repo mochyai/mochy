@@ -23,6 +23,7 @@ func (c *call) prepare(ctx context.Context, cand domain.Candidate, input []*sche
 }
 
 func TestFileProjectionRequiresUsableRepresentation(t *testing.T) {
+	t.Parallel()
 	const key = "private-file.pdf"
 	file := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{}}
 	msg.SetInputBlobKey(&file, key)
@@ -77,6 +78,7 @@ func TestFileProjectionRequiresUsableRepresentation(t *testing.T) {
 }
 
 func TestFileProjectionSwitchesOnlyForCandidateLimit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		first              domain.Format
@@ -139,6 +141,7 @@ func TestFileProjectionSwitchesOnlyForCandidateLimit(t *testing.T) {
 }
 
 func TestHistoricalFileProjectionPreservesOrExplains(t *testing.T) {
+	t.Parallel()
 	file := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{Name: "private.pdf"}}
 	msg.SetInputBlobKey(&file, "private-doc-key")
 	original := &schema.Message{Role: schema.User, Content: "beforeafter", UserInputMultiContent: []schema.MessageInputPart{textPart("before"), file, textPart("after")}}
@@ -214,6 +217,7 @@ func b64(key string) string { return base64.StdEncoding.EncodeToString([]byte("i
 // protocol adapters decide same-origin preservation vs hoisting; a tool result
 // keeps its parts. Stored messages are never mutated.
 func TestShapeForModel(t *testing.T) {
+	t.Parallel()
 	mixed := &schema.Message{Role: schema.User, Content: "look", UserInputMultiContent: []schema.MessageInputPart{
 		textPart("look"), blobImage("k")}}
 	texts := &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
@@ -245,6 +249,7 @@ func TestShapeForModel(t *testing.T) {
 // round of one call sends base64 without the link, and each image is read
 // once however many rounds resend it; the history is not changed.
 func TestInlineImagesReadOncePerCall(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	setInline(e, "a")
 	b, err := e.router.Bind(context.Background(), e.spec)
@@ -281,6 +286,7 @@ func TestInlineImagesReadOncePerCall(t *testing.T) {
 // the request rebuilt from history is the same every round; an image that
 // cannot be read is said instead of sent.
 func TestToolImagesAlwaysInline(t *testing.T) {
+	t.Parallel()
 	e := newBindEnv(t, "a")
 	b, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {
@@ -318,6 +324,7 @@ func TestToolImagesAlwaysInline(t *testing.T) {
 // a link cannot be signed the image goes inline instead, and no link was
 // sent.
 func TestSignFailureInlines(t *testing.T) {
+	t.Parallel()
 	buf := captureLog(t)
 	img := &fakeImages{signErr: errFake}
 	cl := &call{r: &Router{images: img, publicURL: true}, spec: CallSpec{Owner: owner}}
@@ -338,6 +345,7 @@ func TestSignFailureInlines(t *testing.T) {
 // by rewrite; in all cases (signed, inlined, or unresolved) the internal
 // blob key is stripped from the copy without mutating the input.
 func TestRewriteAssistantOutputClearsBlobKey(t *testing.T) {
+	t.Parallel()
 	makeMsg := func(key string) *schema.Message {
 		part := schema.MessageOutputPart{
 			Type:  schema.ChatMessagePartTypeImageURL,
@@ -412,6 +420,7 @@ func TestRewriteAssistantOutputClearsBlobKey(t *testing.T) {
 // channel's format fetches image URLs. Otherwise an image too large to
 // inline cannot reach the model, whichever channel the call fails over to.
 func TestBoundLinksImagesOnlyWhenEveryChannelCan(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		public bool

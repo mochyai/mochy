@@ -11,6 +11,7 @@ import (
 )
 
 func TestCatalogSingleSourceContextWindowAndCompaction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	owner := kernel.OwnerID("own_limits")
 	scope := domain.OwnerScope(owner)
@@ -99,6 +100,7 @@ func TestCatalogSingleSourceContextWindowAndCompaction(t *testing.T) {
 }
 
 func TestCatalogCompactionModesReferenceAndInstructions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	owner := kernel.OwnerID("own_modes")
 	scope := domain.OwnerScope(owner)

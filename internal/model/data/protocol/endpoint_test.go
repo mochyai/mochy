@@ -17,6 +17,7 @@ import (
 // endpoint as written with {model} filled, and the sender (egress) sees
 // the rewritten URL.
 func TestEndpointAddressPerFormat(t *testing.T) {
+	t.Parallel()
 	const unused = "https://channel.invalid/v1" // replaced by a full endpoint
 	for _, tt := range []struct {
 		name           string
