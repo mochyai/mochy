@@ -141,18 +141,21 @@ func Start(t *testing.T) *Server {
 func startContainer(t *testing.T, isShared bool) *Server {
 	t.Helper()
 	name := "mochy-s3-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	// Docker picks the host port: a port chosen here and freed before the
-	// run can be taken by a parallel test in between.
-	docker(t, 3*time.Minute, "run", "-d", "--name", name, "-p", "127.0.0.1::9000", "--tmpfs", "/data",
-		"-e", "MINIO_ROOT_USER="+AccessKey, "-e", "MINIO_ROOT_PASSWORD="+SecretKey, Image, "server", "/data")
 	ready := false
 	if isShared {
 		defer func() {
 			if !ready {
-				_ = exec.Command("docker", "rm", "-f", name).Run() // best-effort cleanup on partial shared startup
+				if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil && !strings.Contains(string(out), "No such container") {
+					t.Logf("docker rm %s: %v %s", name, err, out)
+				}
 			}
 		}()
-	} else {
+	}
+	// Docker picks the host port: a port chosen here and freed before the
+	// run can be taken by a parallel test in between.
+	docker(t, 3*time.Minute, "run", "-d", "--name", name, "-p", "127.0.0.1::9000", "--tmpfs", "/data",
+		"-e", "MINIO_ROOT_USER="+AccessKey, "-e", "MINIO_ROOT_PASSWORD="+SecretKey, Image, "server", "/data")
+	if !isShared {
 		t.Cleanup(func() {
 			if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil {
 				t.Errorf("docker rm %s: %v %s", name, err, out)
