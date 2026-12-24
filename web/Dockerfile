@@ -47,16 +47,16 @@ RUN apk add --no-cache curl
 # 复制自定义 Nginx 配置
 COPY nginx.conf /etc/nginx/nginx.conf
 
-# 从构建阶段复制构建产物到 Nginx 目录
-COPY --from=builder /app/dist /usr/share/nginx/html
-
-# 创建非 root 用户运行 Nginx
-RUN chown -R nginx:nginx /usr/share/nginx/html && \
-    chown -R nginx:nginx /var/cache/nginx && \
-    chown -R nginx:nginx /var/log/nginx && \
-    chown -R nginx:nginx /etc/nginx/conf.d && \
+# 配置非 root 运行目录权限（放在 COPY dist 之前以复用构建缓存，避免重复拷贝 dist 层）
+RUN chown -R nginx:nginx /usr/share/nginx/html \
+        /var/cache/nginx \
+        /var/log/nginx \
+        /etc/nginx/conf.d && \
     touch /var/run/nginx.pid && \
-    chown -R nginx:nginx /var/run/nginx.pid
+    chown nginx:nginx /var/run/nginx.pid
+
+# 从构建阶段复制构建产物到 Nginx 目录
+COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html
 
 # 切换到非 root 用户
 USER nginx

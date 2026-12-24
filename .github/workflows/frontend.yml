@@ -66,17 +66,43 @@ jobs:
         with:
           bun-version: 1.3.14
 
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Run ESLint
-        run: bun run lint
+      - name: Lint, type check, and format check
+        run: |
+          set -euo pipefail
+          logdir=$(mktemp -d)
+          trap 'rm -rf "$logdir"' EXIT
 
-      - name: Type check
-        run: bun run type-check
+          checks=(lint type-check format:check)
+          pids=()
+          for i in "${!checks[@]}"; do
+            bun run "${checks[$i]}" >"$logdir/$i.log" 2>&1 &
+            pids+=("$!")
+          done
 
-      - name: Format check
-        run: bun run format:check
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::bun run ${checks[$i]} (exit ${status})"
+            cat "$logdir/$i.log"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::bun run ${checks[$i]} failed with exit code ${status}"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   test:
     name: Unit Tests
@@ -101,6 +127,14 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -176,6 +210,8 @@ jobs:
           # Keep the Dockerfile default off while cmd/server lacks the browser executor WebSocket.
           build-args: |
             VITE_COMMIT_HASH=${{ github.sha }}
+          cache-from: ${{ steps.buildx.outputs.has_remote != 'true' && 'type=gha,scope=web' || '' }}
+          cache-to: ${{ steps.buildx.outputs.has_remote != 'true' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=web' || '' }}
 
   security-scan:
     name: Security Scan

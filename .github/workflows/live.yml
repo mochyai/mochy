@@ -28,9 +28,6 @@ jobs:
           job-tag: live
           mod-scope: root
 
-      - name: Build cmd/server with race detector
-        run: go build -race -o "$RUNNER_TEMP/mochy-server" ./cmd/server
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -41,13 +38,54 @@ jobs:
         with:
           bun-version: 1.3.14
 
-      - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build web production bundle
-        working-directory: web
-        run: bun run build
+      - name: Build cmd/server (-race) and web production bundle
+        run: |
+          set -euo pipefail
+          logdir=$(mktemp -d)
+          trap 'rm -rf "$logdir"' EXIT
+
+          (
+            go build -race -o "$RUNNER_TEMP/mochy-server" ./cmd/server
+          ) >"$logdir/server.log" 2>&1 &
+          pid_server=$!
+
+          (
+            cd web
+            bun install --frozen-lockfile
+            bun run build
+          ) >"$logdir/web.log" 2>&1 &
+          pid_web=$!
+
+          failed=0
+          status_server=0
+          wait "$pid_server" || status_server=$?
+          echo "::group::go build -race ./cmd/server (exit ${status_server})"
+          cat "$logdir/server.log"
+          echo "::endgroup::"
+          if [ "$status_server" -ne 0 ]; then
+            echo "::error::go build -race ./cmd/server failed with exit code ${status_server}"
+            failed=1
+          fi
+
+          status_web=0
+          wait "$pid_web" || status_web=$?
+          echo "::group::web bun install && bun run build (exit ${status_web})"
+          cat "$logdir/web.log"
+          echo "::endgroup::"
+          if [ "$status_web" -ne 0 ]; then
+            echo "::error::web bun install && bun run build failed with exit code ${status_web}"
+            failed=1
+          fi
+
+          exit "$failed"
 
       - name: Resolve Playwright version
         id: playwright
@@ -57,6 +95,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright Chromium
+        id: playwright-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
@@ -64,8 +103,12 @@ jobs:
 
       - name: Install Playwright Chromium
         working-directory: web
+        env:
+          PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
         run: |
-          bunx playwright install chromium
+          if [ "$PLAYWRIGHT_CACHE_HIT" != "true" ]; then
+            bunx playwright install chromium
+          fi
           bunx playwright install-deps chromium
 
       - name: Run live browser smoke tests
