@@ -73,7 +73,7 @@ start_pg() {
 install_rg() {
   local tmp
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' RETURN
+  trap 'rm -rf "$tmp"' EXIT
   curl -fsSLo "$tmp/rg.tgz" \
     "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz"
   echo "${RG_SHA256}  $tmp/rg.tgz" | sha256sum -c -
@@ -95,9 +95,11 @@ run_bg() {
 if [ "$start_pg_flag" -eq 1 ]; then
   run_bg "start postgres:17" start_pg
 fi
-for img in "${pull_images[@]}"; do
-  run_bg "pull ${img}" pull_image "$img"
-done
+if [ "${#pull_images[@]}" -gt 0 ]; then
+  for img in "${pull_images[@]}"; do
+    run_bg "pull ${img}" pull_image "$img"
+  done
+fi
 if [ "$install_rg_flag" -eq 1 ]; then
   run_bg "install ripgrep ${RG_VERSION}" install_rg
 fi
