@@ -3,6 +3,7 @@
 package hostexec_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -249,24 +250,39 @@ func TestWindowsExecRun(t *testing.T) {
 	}
 }
 
+func startExec(h *host, r hostexec.ExecReq, timeout time.Duration) string {
+	h.t.Helper()
+	b, err := json.Marshal(r)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	id := callID()
+	h.x.Call(proto.Call{ID: id, Kind: hostexec.OpExecRun, Payload: b, Epoch: 1, TimeoutMS: timeout.Milliseconds()})
+	return id
+}
+
+func finishExec(h *host, id string) (proto.End, hostexec.ExecRes) {
+	h.t.Helper()
+	end, rep := h.result(id)
+	var res hostexec.ExecRes
+	if end.Outcome == proto.OutcomeCompleted && rep.Err == nil {
+		if err := json.Unmarshal(rep.Result, &res); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	return end, res
+}
+
 // The call's timeout ends the job, grandchildren included.
 func TestWindowsExecTimeoutKillsTree(t *testing.T) {
 	h := newHost(t, t.TempDir(), "boot")
 	w, root := h.world()
 	pidFile := filepath.Join(root, "pid")
 	ps := powerShell(t)
-	done := make(chan proto.End, 1)
-	go func() {
-		defer close(done)
-		end, _ := h.exec(hostexec.ExecReq{World: w, Argv: []string{ps, "-NoProfile", "-Command",
-			`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; Wait-Process -Id $p.Id`}}, 15*time.Second)
-		done <- end
-	}()
+	id := startExec(h, hostexec.ExecReq{World: w, Argv: []string{ps, "-NoProfile", "-Command",
+		`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; Wait-Process -Id $p.Id`}}, 15*time.Second)
 	grand := openPid(t, pidIn(t, pidFile))
-	end, ok := <-done
-	if !ok {
-		t.FailNow()
-	}
+	end, _ := finishExec(h, id)
 	if end.Outcome != proto.OutcomeTimedOut {
 		t.Fatalf("end %+v, want timed out", end)
 	}
@@ -281,28 +297,16 @@ func TestWindowsExecBackgroundChildDoesNotHang(t *testing.T) {
 	pidFile := filepath.Join(root, "pid")
 	goFile := filepath.Join(root, "go")
 	ps := powerShell(t)
-	type execOut struct {
-		end proto.End
-		res hostexec.ExecRes
-	}
-	done := make(chan execOut, 1)
 	start := time.Now()
-	go func() {
-		defer close(done)
-		end, res := h.exec(hostexec.ExecReq{World: w, Argv: []string{ps, "-NoProfile", "-Command",
-			`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; while (-not (Test-Path '` + goFile + `')) { Start-Sleep -Milliseconds 20 }; "done"`}}, 30*time.Second)
-		done <- execOut{end: end, res: res}
-	}()
+	id := startExec(h, hostexec.ExecReq{World: w, Argv: []string{ps, "-NoProfile", "-Command",
+		`$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','100','127.0.0.1'; Set-Content -Path '` + pidFile + `' -Value $p.Id; while (-not (Test-Path '` + goFile + `')) { Start-Sleep -Milliseconds 20 }; "done"`}}, 30*time.Second)
 	child := openPid(t, pidIn(t, pidFile))
 	if err := os.WriteFile(goFile, []byte("go"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := <-done
-	if !ok {
-		t.FailNow()
-	}
-	if got.end.Outcome != proto.OutcomeCompleted || !strings.Contains(string(got.res.Output), "done") {
-		t.Fatalf("end %+v res %+v %q", got.end, got.res, got.res.Output)
+	end, res := finishExec(h, id)
+	if end.Outcome != proto.OutcomeCompleted || !strings.Contains(string(res.Output), "done") {
+		t.Fatalf("end %+v res %+v %q", end, res, res.Output)
 	}
 	if d := time.Since(start); d > 15*time.Second {
 		t.Fatalf("took %v", d)
