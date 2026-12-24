@@ -45,6 +45,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // reader already took from the LiveHub costs that reader no durable read,
 // and it still takes the next live chunks and ends at the Seal.
 func TestFollowOwnFlushReadsNoHead(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()
@@ -92,6 +93,7 @@ func TestFollowOwnFlushReadsNoHead(t *testing.T) {
 // while the LiveHub holds the reader's cursor, so a takeover elsewhere is
 // seen without waiting for this writer to drop the stream.
 func TestFollowForeignWakeReadsHead(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()
@@ -110,6 +112,7 @@ func TestFollowForeignWakeReadsHead(t *testing.T) {
 // past, woken by an own flush, reads the rest from the durable log and
 // misses nothing.
 func TestFollowLagsPastLiveWindow(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.hub = NewLiveHub(4)
 	a := h.startRoot(t, "root")
@@ -149,6 +152,7 @@ func TestFollowLagsPastLiveWindow(t *testing.T) {
 // only written at its cut) still reads on from the LiveHub, one chunk at a
 // time, without a durable head read per chunk; the cut then ends it.
 func TestFollowLagsUnflushedReadsNoHead(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.hub = NewLiveHub(4)
 	a := h.startRoot(t, "root")

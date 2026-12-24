@@ -7,6 +7,7 @@ import (
 )
 
 func TestAbandonOutcome(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		end  AttemptEnd
@@ -33,6 +34,7 @@ func TestAbandonOutcome(t *testing.T) {
 // may End the attempt this process still holds open under the same lease:
 // that End finds the execution ended and writes nothing.
 func TestEndAfterAbandonInOneTx(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startCommand(t, "root")
 	h.Emit(root, 1, payloads("queued"))

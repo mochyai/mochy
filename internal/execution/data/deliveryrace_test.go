@@ -41,6 +41,7 @@ const (
 // processes with their own liveness rows; this needs PG's row locks and
 // CAS, so it has no SQLite leg.
 func TestSetDeliveryRacesCancelAndEnds(t *testing.T) {
+	t.Parallel()
 	t.Run("pg", func(t *testing.T) {
 		migs := []store.Migrations{executiondata.Migrations()}
 		dsn := matrix.Storage(t, store.EnginePG, migs)

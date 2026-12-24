@@ -40,6 +40,7 @@ func wantInterrupted(t *testing.T, h *harness, id kernel.ExecID, reason string) 
 }
 
 func TestCloseInLiveAttemptFlushesUncutChunks(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.Emit(a, 1, payloads("queued"))
@@ -55,6 +56,7 @@ func TestCloseInLiveAttemptFlushesUncutChunks(t *testing.T) {
 }
 
 func TestCloseInWithoutAttemptWritesGenStartAndSeal(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	_, l, err := h.Start(ctx, toolCmd("t1", root.Exec()))
@@ -84,6 +86,7 @@ func TestCloseInWithoutAttemptWritesGenStartAndSeal(t *testing.T) {
 }
 
 func TestCloseInTwiceOnLiveAttempt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	if err := h.closeIn("root", a.Lease()); err != nil {
@@ -96,6 +99,7 @@ func TestCloseInTwiceOnLiveAttempt(t *testing.T) {
 }
 
 func TestCloseInRollbackKeepsAttempt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.Emit(a, 1, payloads("a"))
@@ -119,6 +123,7 @@ func (h *harness) endRoot(root *Attempt) error {
 // A child attempt this process holds ends under its own lease in the
 // root's end Tx, its uncut chunks flushed.
 func TestEndTreeLiveChildAttempt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	tool := h.startTool(t, "t1", root)
@@ -139,6 +144,7 @@ func TestEndTreeLiveChildAttempt(t *testing.T) {
 // voided), a background child is left alone, a grandchild under an ended
 // tool ends with it.
 func TestEndTreeStopsAtWorkAndBackground(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	tool := h.startTool(t, "t1", root)
@@ -182,6 +188,7 @@ func (h *harness) closeFound(a *Attempt) error {
 // A replay of an end that committed is a no-op even when it finds the
 // attempt before that end's OnCommit stops it.
 func TestEndTreeReplayFindsAttemptStoppedByItsEnd(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	if err := h.closeIn("root", a.Lease()); err != nil {
@@ -197,6 +204,7 @@ func TestEndTreeReplayFindsAttemptStoppedByItsEnd(t *testing.T) {
 // An attempt that stopped for another reason still fails the end of its
 // execution, which stays open and unwritten.
 func TestEndTreeFindsAttemptStoppedOpen(t *testing.T) {
+	t.Parallel()
 	t.Run("handed over", func(t *testing.T) {
 		h := newHarness(t)
 		root := h.startRoot(t, "root")

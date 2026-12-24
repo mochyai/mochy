@@ -42,6 +42,7 @@ func envWith(t *testing.T, db store.DB, o executiondata.BatchOptions) *env {
 // flushed every period and only at its cuts, and on PG a reader in another
 // process. The matrix cases that read through Follow run on it too.
 func TestFollowDegradedBus(t *testing.T) {
+	t.Parallel()
 	matrix.Reopen(t, []store.Migrations{executiondata.Migrations()}, "", func(t *testing.T, open func(*testing.T) store.DB) {
 		db := open(t)
 		for _, c := range []struct {

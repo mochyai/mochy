@@ -400,6 +400,7 @@ func (f *fixture) getProfile(t *testing.T, path, owner, lastID string) *httptest
 }
 
 func TestFreshCompletedAndCancelledStreams(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "admit-1", agentdomain.ModeAgent, "agent_1", "Planner")
 	f.emit(t, se, runevent.NewTextMessageStart("m1"))
@@ -477,6 +478,7 @@ func TestFreshCompletedAndCancelledStreams(t *testing.T) {
 }
 
 func TestResumeFromRoundAndReplayEnd(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k-round", agentdomain.ModeAgent, "", "")
 	// Round 1: tool call + commit + tool result.
@@ -522,6 +524,7 @@ func TestResumeFromRoundAndReplayEnd(t *testing.T) {
 }
 
 func TestGenRestartRoundDiscardAndQuestionID(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se1 := f.startRun(t, "o1", "t1", "b1", "r1", "k-gen", agentdomain.ModeAgent, "", "")
 	f.emit(t, se1, runevent.NewTextMessageStart("m1"))
@@ -650,6 +653,7 @@ func TestGenRestartRoundDiscardAndQuestionID(t *testing.T) {
 }
 
 func TestBlobSigningNativeUsageAndInbox(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	key, err := f.files.PutImage(context.Background(), "o1", "image/png", bytes.NewReader([]byte("\x89PNG\r\n\x1a\nimg")))
 	if err != nil {
@@ -770,6 +774,7 @@ func TestBlobSigningNativeUsageAndInbox(t *testing.T) {
 }
 
 func TestForegroundSubagentAndTransferProgress(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	parent := f.startRun(t, "o1", "t1", "b1", "r-parent", "k-par", agentdomain.ModeAgent, "", "")
 
@@ -865,6 +870,7 @@ func TestForegroundSubagentAndTransferProgress(t *testing.T) {
 }
 
 func TestDrainAbortsHandler(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r-drain", "k-drain", agentdomain.ModeAgent, "", "")
 	f.emit(t, se, runevent.NewTextMessageStart("m1"))
@@ -894,6 +900,7 @@ func TestDrainAbortsHandler(t *testing.T) {
 // keepalive ends the handler without waiting for the run's next chunk, and
 // with no abort, since the client is already gone.
 func TestStalledClientEndsIdleStream(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r-stall", "k-stall", agentdomain.ModeAgent, "", "")
 	f.emit(t, se, runevent.NewTextMessageStart("m1"))
@@ -940,6 +947,7 @@ func (w *stallWriter) Write(p []byte) (int, error) {
 }
 
 func TestLostCursorAndMidStreamResume(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	key, err := f.files.PutImage(context.Background(), "o1", "image/png", bytes.NewReader([]byte("\x89PNG\r\n\x1a\nw")))
 	if err != nil {
@@ -1032,6 +1040,7 @@ func TestLostCursorAndMidStreamResume(t *testing.T) {
 }
 
 func TestHeadBeforeWriteAndZeroCursorResume(t *testing.T) {
+	t.Parallel()
 	t.Run("purged stream returns 404 before 200 with or without run param", func(t *testing.T) {
 		f := newFixture(t)
 		se := f.startRun(t, "o1", "t1", "b1", "r-purged", "k-purged", agentdomain.ModeAgent, "", "")
@@ -1156,6 +1165,7 @@ func TestHeadBeforeWriteAndZeroCursorResume(t *testing.T) {
 }
 
 func TestSyntheticToolCallEndDoesNotAdvanceCursor(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r-tool", "k-tool", agentdomain.ModeAgent, "", "")
 	f.emit(t, se, runevent.NewToolCallStart("m1", "tc1", "search"))

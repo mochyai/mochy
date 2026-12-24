@@ -55,6 +55,7 @@ func follow(t *testing.T, h *harness, p kernel.Principal, cur kernel.Cursor) ([]
 }
 
 func TestFollowReplays(t *testing.T) {
+	t.Parallel()
 	h := takenOver(t)
 	tests := []struct {
 		name string
@@ -91,6 +92,7 @@ func TestFollowReplays(t *testing.T) {
 }
 
 func TestFollowReadsLiveChunksBeforeFlush(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()
@@ -132,6 +134,7 @@ func TestFollowReadsLiveChunksBeforeFlush(t *testing.T) {
 // data count, so a reader's plan does not depend on the batch period; a
 // stranger sees nothing.
 func TestHeadIncludesUnflushedChunks(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()
@@ -186,6 +189,7 @@ func moreSteps(t *testing.T, h *harness) func() FollowItem {
 // Chunks written together reach a live reader in one LiveHub batch: each
 // but the last says More, and the next one comes without another write.
 func TestFollowMoreWithinALiveBatch(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()
@@ -217,6 +221,7 @@ func TestFollowMoreWithinALiveBatch(t *testing.T) {
 // four, and finding that out costs no read: one head and one range per
 // batch, as before.
 func TestFollowMoreAcrossDurableBatches(t *testing.T) {
+	t.Parallel()
 	h := newHarnessReading(t, 2)
 	a := h.startRoot(t, "root")
 	if err := h.Emit(a, 1, payloads("a", "b", "c", "d")); err != nil {

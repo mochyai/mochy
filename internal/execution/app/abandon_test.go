@@ -22,6 +22,7 @@ func (h *harness) abandon(t *testing.T, end AttemptEnd) {
 // exec key is still held, which fails that Tx, so work retries; once the
 // lease expires the retry ends both.
 func TestCrashRecoveryEndsTree(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startCommand(t, "root")
 	tool := h.startTool(t, "t1", root)
@@ -55,6 +56,7 @@ func TestCrashRecoveryEndsTree(t *testing.T) {
 // The subtree ends in the end Tx or not at all: a rolled-back end leaves
 // the child live.
 func TestEndTreeRollsBackWithTheEnd(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startCommand(t, "root")
 	h.startTool(t, "t1", root)
@@ -73,6 +75,7 @@ func TestEndTreeRollsBackWithTheEnd(t *testing.T) {
 var errTestRollback = errors.New("test rollback")
 
 func TestAbandonUnopenedAttempt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.Start(ctx, cmdCmd("root"))
 	lease := h.claim(t, kernel.ExecFenceKey("root"))
@@ -84,6 +87,7 @@ func TestAbandonUnopenedAttempt(t *testing.T) {
 }
 
 func TestQueries(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	tool := h.startTool(t, "t1", root)
@@ -122,6 +126,7 @@ func TestQueries(t *testing.T) {
 }
 
 func TestLiveHub(t *testing.T) {
+	t.Parallel()
 	hub := NewLiveHub(3)
 	c := func(seq, gen int64) domain.Chunk { return domain.Chunk{Seq: seq, Gen: gen} }
 	hub.Publish("x", []domain.Chunk{c(1, 1), c(2, 1), c(3, 1)})
@@ -171,6 +176,7 @@ func (h *harness) startCommand(t *testing.T, id kernel.ExecID) *Attempt {
 // A run's root is the run's to end (its give-up): Abandon leaves
 // it live.
 func TestAbandonLeavesRunRoot(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	h.abandon(t, AttemptEnd{Item: "w-root", Lease: root.Lease(), Final: true, TimedOut: true})

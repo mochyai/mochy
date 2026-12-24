@@ -9,6 +9,7 @@ import (
 )
 
 func TestParseAndFormatCursor(t *testing.T) {
+	t.Parallel()
 	c, err := ParseCursor("")
 	if err != nil || c != (kernel.Cursor{}) {
 		t.Fatalf("empty = (%+v, %v)", c, err)
@@ -25,6 +26,7 @@ func TestParseAndFormatCursor(t *testing.T) {
 }
 
 func TestResumeCursor(t *testing.T) {
+	t.Parallel()
 	h := execdomain.Fold([]execdomain.Chunk{
 		{Seq: 1, Gen: 1, Round: 1, Kind: execdomain.ChunkGenStart},
 		{Seq: 4, Gen: 1, Round: 2, Kind: execdomain.ChunkRound, After: "m1"},
@@ -85,6 +87,7 @@ func TestResumeCursor(t *testing.T) {
 }
 
 func TestResumeRound(t *testing.T) {
+	t.Parallel()
 	h := execdomain.Fold([]execdomain.Chunk{
 		{Seq: 1, Gen: 1, Round: 1, Kind: execdomain.ChunkGenStart},
 		{Seq: 5, Gen: 1, Round: 2, Kind: execdomain.ChunkRound, After: "m1"},
@@ -105,6 +108,7 @@ func TestResumeRound(t *testing.T) {
 }
 
 func TestTerminalEvents(t *testing.T) {
+	t.Parallel()
 	comp := Terminal(execdomain.Outcome{Status: execdomain.Completed}, "t1", "r1")
 	if comp.Type != runevent.RunFinished || comp.ThreadID != "t1" || comp.RunID != "r1" {
 		t.Fatalf("completed = %+v", comp)

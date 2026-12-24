@@ -15,6 +15,7 @@ import (
 // read; a durable wake (here the flush and the Seal's commit) reads it
 // again, so the reader still ends at the durable Seal.
 func TestFollowLiveSkipsDurableReads(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()
@@ -74,6 +75,7 @@ func TestFollowLiveSkipsDurableReads(t *testing.T) {
 // then, and the next chunk, which only the LiveHub has until the cut,
 // still reaches it.
 func TestFollowWakesWhenHeldAfterGenStartHint(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if _, _, err := h.Start(ctx, rootCmd("root")); err != nil {
 		t.Fatal(err)

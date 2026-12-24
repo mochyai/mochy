@@ -33,6 +33,7 @@ type profileStream struct {
 // withdraws, and in "tool results" it writes a result and the metadata
 // stored right after it as one TOOL_CALL_RESULT.
 func TestProfileStreamsForTheWebClient(t *testing.T) {
+	t.Parallel()
 	var streams []profileStream
 	read := func(f *fixture, name, path, lastID string) {
 		t.Helper()

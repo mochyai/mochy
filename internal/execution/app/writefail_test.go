@@ -16,6 +16,7 @@ import (
 // chunks, which the next committed Tx writes once, so the reader ends at
 // the durable seal having seen every chunk once.
 func TestWriteFailureStreamsLiveAndKeepsTheCut(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()

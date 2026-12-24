@@ -12,6 +12,7 @@ import (
 
 // Progress written through the Emitter is durable once the attempt ends.
 func TestEmitterProgress(t *testing.T) {
+	t.Parallel()
 	onStores(t, func(t *testing.T, s streams) {
 		lease := s.start(t, "x1", domain.KindTool, "root")
 		a, err := s.exec.OpenToolStream(t.Context(), "x1", lease)
@@ -34,6 +35,7 @@ func TestEmitterProgress(t *testing.T) {
 // OpenAttempt opens a new gen under a taken-over lease and reuses a gen
 // this process already holds open.
 func TestOpenAttempt(t *testing.T) {
+	t.Parallel()
 	onStores(t, func(t *testing.T, s streams) {
 		lease := s.start(t, "x1", domain.KindTool, "root")
 		if _, err := s.exec.OpenToolStream(t.Context(), "x1", lease); err != nil {

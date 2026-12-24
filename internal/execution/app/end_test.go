@@ -9,6 +9,7 @@ import (
 )
 
 func TestEndSealsAndRoutes(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	tool := h.startTool(t, "t1", root)
@@ -53,6 +54,7 @@ func TestEndSealsAndRoutes(t *testing.T) {
 }
 
 func TestEndInterruptsLiveChildren(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	h.startTool(t, "t1", root)
@@ -72,6 +74,7 @@ func TestEndInterruptsLiveChildren(t *testing.T) {
 }
 
 func TestEndRollbackResumesCut(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.Emit(a, 1, payloads("a"))
@@ -92,6 +95,7 @@ func TestEndRollbackResumesCut(t *testing.T) {
 }
 
 func TestSetDeliveryHandsOverTheExecKey(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	tool := h.startTool(t, "t1", root)
@@ -125,6 +129,7 @@ func TestSetDeliveryHandsOverTheExecKey(t *testing.T) {
 }
 
 func TestEndInChildThenParentInOneUnit(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	tool := h.startTool(t, "t1", root)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestEmitEventFollowsTheCommit(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if _, _, err := h.Start(ctx, rootCmd("root")); err != nil {
 		t.Fatal(err)
@@ -71,6 +72,7 @@ func TestEmitEventFollowsTheCommit(t *testing.T) {
 // left unreleased is let go at the next renewal (D-r2-1). A Start no
 // attempt keeps ends its Hold at commit.
 func TestExecKeyHeldWhileItsAttemptRuns(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.startRoot(t, "root")
 	var tool *Attempt
@@ -107,6 +109,7 @@ func TestExecKeyHeldWhileItsAttemptRuns(t *testing.T) {
 // even though its attempt is still open, so the store can register a new
 // identity once the stopped one's attempts and tools are gone.
 func TestExecKeyHoldEndsWithTheIdentity(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.startRoot(t, "root")
 	err := h.db.Do(ctx, func(u Unit) error {
@@ -129,6 +132,7 @@ func TestExecKeyHoldEndsWithTheIdentity(t *testing.T) {
 }
 
 func TestLiveDropsStoppedAttempts(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	_, l, err := h.Start(ctx, toolCmd("t1", "root"))
@@ -160,6 +164,7 @@ func TestLiveDropsStoppedAttempts(t *testing.T) {
 // Tx does not commit: rolled back, outcome unknown (the key then falls to
 // the store's reconciliation), or the Acquire itself refused.
 func TestExecKeyHoldEndsWithoutCommit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		fault func(h *harness)

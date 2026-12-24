@@ -14,6 +14,7 @@ import (
 )
 
 func TestStreamDeadlineEmitsReset(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		target   string
@@ -57,6 +58,7 @@ func TestStreamDeadlineEmitsReset(t *testing.T) {
 }
 
 func TestClientCancelDoesNotEmitReset(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r-cancel", "k-cancel", agentdomain.ModeAgent, "", "")
 	f.emit(t, se, runevent.NewTextMessageStart("m1"))

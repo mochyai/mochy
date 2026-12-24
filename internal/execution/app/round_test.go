@@ -12,6 +12,7 @@ import (
 )
 
 func TestOpenRoundNumbersEmitEvent(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	if _, err := h.EmitEvent(a.Lease(), []byte("r1")); err != nil {
@@ -48,6 +49,7 @@ func TestOpenRoundNumbersEmitEvent(t *testing.T) {
 // Data passed to CloseIn or EndIn commits right before the Seal, in the
 // ending Tx, on both the live-attempt and the sealUnder path.
 func TestCloseInWritesDataBeforeSeal(t *testing.T) {
+	t.Parallel()
 	t.Run("live attempt", func(t *testing.T) {
 		h := newHarness(t)
 		a := h.startRoot(t, "root")
@@ -94,6 +96,7 @@ func wantTail(t *testing.T, h *harness, want ...string) {
 }
 
 func TestFollowMarksLiveChunks(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.batch.flush()

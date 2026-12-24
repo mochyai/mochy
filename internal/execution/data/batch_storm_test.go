@@ -80,6 +80,7 @@ func (c *chaosDB) InTx(ctx context.Context, fn func(context.Context, store.Tx) e
 // holds its writes in the order they were queued, each once, with no gap in
 // its seqs.
 func TestBatchStorm(t *testing.T) {
+	t.Parallel()
 	const streams, writes = 16, 30
 	matrix.Run(t, []store.Migrations{executiondata.Migrations()}, func(t *testing.T, db store.DB) {
 		e := newEnv(t, db)

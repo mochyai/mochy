@@ -47,6 +47,7 @@ func (h *harness) markStopping(t *testing.T, id kernel.ExecID, r domain.CancelRe
 // TestStopWatchResyncAfterLostHint: a stop committed elsewhere whose Hint
 // is lost reaches the holder on the next Resync, with the stop's reason.
 func TestStopWatchResyncAfterLostHint(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		h.startRoot(t, "root")
@@ -69,6 +70,7 @@ func TestStopWatchResyncAfterLostHint(t *testing.T) {
 // execution. A Hint for another execution, a released watch and an ended
 // execution stop nothing.
 func TestStopWatchPaths(t *testing.T) {
+	t.Parallel()
 	t.Run("local stop needs no hint", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarness(t)
@@ -122,6 +124,7 @@ func TestStopWatchPaths(t *testing.T) {
 // Resync: the watcher reads again after kernel.ReadRetryDelay, as often as
 // it takes. Once nothing is watched any more it stops reading.
 func TestStopWatchRecoversFromFailedReread(t *testing.T) {
+	t.Parallel()
 	for _, failed := range []int{1, 4} {
 		t.Run(fmt.Sprintf("%d failed rereads", failed), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

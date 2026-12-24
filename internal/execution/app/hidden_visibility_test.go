@@ -43,6 +43,7 @@ func (u unitWithRuns) Runs() RunRepo { return u.runs }
 //   - Public Cancel does NOT notify local StopWatch when a storage error occurs
 //     before visibility authorization succeeds.
 func TestHiddenRunVisibilityLegacyAndStorageError(t *testing.T) {
+	t.Parallel()
 	db := newFakeDB()
 	b := newFakeBatcher(db)
 	holds := &fakeHolds{}

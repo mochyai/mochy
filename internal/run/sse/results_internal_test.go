@@ -92,6 +92,7 @@ func run3(t *testing.T, plan Plan, follow func(context.Context, kernel.Cursor) i
 // sent before its metadata, the result goes out under its own id, then
 // replay_end, then the metadata on its own.
 func TestHeldResultAtTheLiveCursorGoesOutBeforeReplayEnd(t *testing.T) {
+	t.Parallel()
 	m, err := runevent.NewCustom(runevent.ToolResultMetadataName, runevent.ToolResultMetadata{ToolCallID: "c1",
 		WebFetch: json.RawMessage(`{"host":"e.x"}`)})
 	if err != nil {
@@ -115,6 +116,7 @@ func TestHeldResultAtTheLiveCursorGoesOutBeforeReplayEnd(t *testing.T) {
 // restarts before it: the client reconnects from the cursor before it and
 // reads the result again with its metadata.
 func TestHeldResultIsDroppedWhenTheFollowEnds(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		end  error

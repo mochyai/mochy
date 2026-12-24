@@ -32,6 +32,7 @@ func (h *harness) cut(a *Attempt) error {
 // nor live until the cut that writes them commits; a rolled-back cut keeps
 // them for the next one, which writes them once.
 func TestEmitHeldShowsOnCommit(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name      string
 		rollbacks int
@@ -88,6 +89,7 @@ func TestEmitHeldShowsOnCommit(t *testing.T) {
 
 // EndIn writes held chunks before the Seal in the ending Tx.
 func TestEndInWritesHeld(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	if _, err := h.EmitHeld(a.Lease(), []byte("ask")); err != nil {
@@ -110,6 +112,7 @@ func TestEndInWritesHeld(t *testing.T) {
 
 // Two cuts in one Tx write the held chunks once.
 func TestHeldWrittenOncePerTx(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	if _, err := h.EmitHeld(a.Lease(), []byte("ask")); err != nil {
@@ -137,6 +140,7 @@ func TestHeldWrittenOncePerTx(t *testing.T) {
 // once; a commit whose ack was lost shows what it wrote. Either way the
 // next cut writes nothing twice.
 func TestUnholdSettlesFailedCommit(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		lost bool
@@ -193,6 +197,7 @@ func TestUnholdSettlesFailedCommit(t *testing.T) {
 
 // EndIn after a rolled-back commit and Unhold seals without the frame.
 func TestEndInAfterUnholdOmitsFrame(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	if _, err := h.EmitHeld(a.Lease(), []byte("ask")); err != nil {
@@ -222,6 +227,7 @@ func TestEndInAfterUnholdOmitsFrame(t *testing.T) {
 // fresh Tx cuts without staging any), while plain events queued meanwhile
 // keep their order without gaps.
 func TestEmitHeldInReplacesRolledBackTx(t *testing.T) {
+	t.Parallel()
 	t.Run("rerun stages fresh holds", func(t *testing.T) {
 		for _, cutFirst := range []bool{false, true} {
 			h := newHarness(t)

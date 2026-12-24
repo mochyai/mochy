@@ -17,6 +17,7 @@ import (
 // testServiceCancelIdempotent has the other half: the stop, the released
 // exec key and its refused writes.
 func TestCancelEndedIsIdempotent(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	o := domain.Outcome{Status: domain.Completed}
@@ -37,6 +38,7 @@ func TestCancelEndedIsIdempotent(t *testing.T) {
 }
 
 func TestCancelPaths(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	h.startTool(t, "fg", root)
@@ -84,6 +86,7 @@ func TestCancelPaths(t *testing.T) {
 // is written; a started work item is woken, not voided.
 // A failed record and an unknown reason stop nothing.
 func TestCancelPathsPerReason(t *testing.T) {
+	t.Parallel()
 	for _, r := range []domain.CancelReason{domain.UserStop, domain.ParentCascade, domain.Deleted, domain.Superseded} {
 		t.Run(string(r), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -127,6 +130,7 @@ func TestCancelPathsPerReason(t *testing.T) {
 }
 
 func TestCancelBeforeStart(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	res, err := h.Cancel(ctx, CancelCmd{Owner: "o1", ID: "late", Reason: domain.UserStop})
 	if err != nil || !res.Early {
@@ -165,6 +169,7 @@ func TestCancelBeforeStart(t *testing.T) {
 }
 
 func TestStartUnderCancellingParent(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	h.Cancel(ctx, CancelCmd{Owner: "o1", ID: "root", Reason: domain.UserStop})

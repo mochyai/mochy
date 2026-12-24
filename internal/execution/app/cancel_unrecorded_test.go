@@ -17,6 +17,7 @@ import (
 // does a failed record of another owner's stop, which the store never
 // authorised (the old fallback stopped only the caller's own executions).
 func TestCancelUnrecordedStillStopsHere(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		owner   kernel.OwnerID // the caller; the attempt runs for o1

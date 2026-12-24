@@ -63,6 +63,7 @@ func seedSalvagedRound(t *testing.T, f *fixture, withTakeover bool) {
 }
 
 func TestProfile3RemnantNativeBalancedSignedAndReset(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	seedSalvagedRound(t, f, true)
 
@@ -140,6 +141,7 @@ func TestProfile3RemnantNativeBalancedSignedAndReset(t *testing.T) {
 }
 
 func TestLegacyRemnantTranslationAndTakeoverSafety(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		query       string
@@ -216,6 +218,7 @@ func TestLegacyRemnantTranslationAndTakeoverSafety(t *testing.T) {
 }
 
 func TestProfile3RemnantFromRoundReconnect(t *testing.T) {
+	t.Parallel()
 	t.Run("from=round while kept tool executes replays round_remnant and delivers kept result cleanly", func(t *testing.T) {
 		f := newFixture(t)
 		se := f.startRun(t, "o1", "t1", "b1", "r1", "admit-1", agentdomain.ModeAgent, "agent_1", "Agent")

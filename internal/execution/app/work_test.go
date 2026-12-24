@@ -13,6 +13,7 @@ import (
 // now; an execution without an item, or whose item ended, wakes nothing,
 // and any other failure fails the Tx that wakes it.
 func TestWakeIn(t *testing.T) {
+	t.Parallel()
 	boom := errors.New("boom")
 	for _, c := range []struct {
 		name    string

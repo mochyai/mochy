@@ -85,6 +85,7 @@ func (e *env) holdKey(t *testing.T, key string) {
 }
 
 func TestMatrix(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		fn   func(*testing.T, *env)

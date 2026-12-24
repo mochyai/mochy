@@ -33,6 +33,7 @@ func types(events []agui.Event) []agui.EventType {
 }
 
 func TestProfile3WritesAGUI10(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "admit-1", agentdomain.ModeAgent, "agent_1", "Planner")
 	start := runevent.NewTextMessageStart("m1")
@@ -77,6 +78,7 @@ func TestProfile3WritesAGUI10(t *testing.T) {
 }
 
 func TestProfile3StopIsTheCancelledOutcome(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "admit-1", agentdomain.ModeChat, "builtin:chat", "Chat")
 	f.emit(t, se, runevent.NewTextMessageStart("m1"))
@@ -96,6 +98,7 @@ func TestProfile3StopIsTheCancelledOutcome(t *testing.T) {
 // A resumed stream opens what it continues: the message the cursor left
 // open starts again before its remaining content.
 func TestProfile3ResumeRestatesWhatIsOpen(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	f.emit(t, se, runevent.NewTextMessageStart("m1"))
@@ -125,6 +128,7 @@ func TestProfile3ResumeRestatesWhatIsOpen(t *testing.T) {
 // The reply commits before its END is emitted. A takeover starting the
 // next round must close the message without withdrawing the committed text.
 func TestProfile3TakeoverAfterRoundCommit(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	if _, err := f.exec.OpenRound(se.lease, 1, ""); err != nil {
@@ -168,6 +172,7 @@ func TestProfile3TakeoverAfterRoundCommit(t *testing.T) {
 
 // Withdrawing a round closes what it opened first.
 func TestProfile3ClosesARoundBeforeWithdrawingIt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	f.emit(t, se, runevent.NewTextMessageStart("m1"))
@@ -192,6 +197,7 @@ func TestProfile3ClosesARoundBeforeWithdrawingIt(t *testing.T) {
 }
 
 func TestUnknownProfileIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	if rec := f.getProfile(t, "/branches/b1/events?profile=4", "o1", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("profile=4 = %d, want 400", rec.Code)

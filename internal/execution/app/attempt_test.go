@@ -11,6 +11,7 @@ import (
 )
 
 func TestEmitWithoutCommittedGenStart(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	if _, _, err := h.Start(ctx, rootCmd("root")); err != nil {
 		t.Fatal(err)
@@ -38,6 +39,7 @@ func TestEmitWithoutCommittedGenStart(t *testing.T) {
 }
 
 func TestEmitFlushesInOrder(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	if err := h.Emit(a, 1, payloads("a", "b")); err != nil {
@@ -56,6 +58,7 @@ func TestEmitFlushesInOrder(t *testing.T) {
 }
 
 func TestLeaseLossStopsAttemptAndChildren(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	tool := h.startTool(t, "t1", root)
@@ -78,6 +81,7 @@ func TestLeaseLossStopsAttemptAndChildren(t *testing.T) {
 }
 
 func TestTakeoverVoidsUncommittedRound(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	a := h.startRoot(t, "root")
 	h.Emit(a, 1, payloads("r1"))

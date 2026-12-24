@@ -48,6 +48,7 @@ func (f *fixture) startCompactRun(t *testing.T, owner kernel.OwnerID, tree kerne
 }
 
 func TestRunStartedCarriesRunKindEvenWithoutConfig(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startCompactRun(t, "o1", "t1", "b1", "r1", "compact-1")
 	f.emit(t, se, runevent.NewStepStarted("context_compaction"))
@@ -74,6 +75,7 @@ func TestRunStartedCarriesRunKindEvenWithoutConfig(t *testing.T) {
 }
 
 func TestProfile3MidCompactionFromRoundReplay(t *testing.T) {
+	t.Parallel()
 	mustCustom := func(t *testing.T, name string, v any) runevent.Event {
 		t.Helper()
 		ev, err := runevent.NewCustom(name, v)
@@ -156,6 +158,7 @@ func TestProfile3MidCompactionFromRoundReplay(t *testing.T) {
 }
 
 func TestContextNoticeStreamProfiles(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "admit-1", agentdomain.ModeAgent, "agent_1", "Planner")
 	noticeEv, err := runevent.NewCustom(runevent.ContextNoticeName, runevent.ContextNotice{

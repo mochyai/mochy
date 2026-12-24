@@ -13,6 +13,7 @@ import (
 // the delete leaves it to that end. An ended child, another owner's root
 // and an absent root are left as they are (code:execution#81).
 func TestCancelDeletedIn(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	root := h.startRoot(t, "root")
 	h.startTool(t, "fg", root)

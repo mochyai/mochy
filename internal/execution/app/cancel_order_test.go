@@ -15,6 +15,7 @@ import (
 // TestStopHaltsGenerationWhileItsRecordIsWritten, 0d5092b; code:chat#73).
 // A record that then fails leaves the attempt stopped.
 func TestCancelStopsHereBeforeItsRecord(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		fail    bool

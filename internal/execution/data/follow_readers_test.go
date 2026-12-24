@@ -82,6 +82,7 @@ func (d *readTxDB) InTx(ctx context.Context, fn func(context.Context, store.Tx) 
 // follower, each reads the chunks it missed, and the reads grow with the
 // readers and the chunks, not with the square of the readers.
 func TestFollowReadersParkedReadNothing(t *testing.T) {
+	t.Parallel()
 	bus := newSharedBus()
 	matrix.Reopen(t, []store.Migrations{executiondata.Migrations()}, "", func(t *testing.T, open func(*testing.T) store.DB) {
 		dbA := open(t)

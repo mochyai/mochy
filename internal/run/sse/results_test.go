@@ -209,6 +209,7 @@ func parts(t *testing.T, r agui.ToolCallResult) (text []string, urls []string) {
 // call's id or the images, and no CUSTOM follows. Profile 2 still writes
 // both, the images signed in the CUSTOM.
 func TestProfile3MergesAResultWithItsMetadata(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	f.call(t, se, "c1")
@@ -256,6 +257,7 @@ func TestProfile3MergesAResultWithItsMetadata(t *testing.T) {
 // metadata with only the call's id is a plain result frame, still under
 // the metadata's id.
 func TestProfile3MergedResultShapes(t *testing.T) {
+	t.Parallel()
 	bg := map[string]any{"background_task": map[string]string{"task_id": "ex_7", "status": "running"}}
 	for _, c := range []struct {
 		name    string
@@ -320,6 +322,7 @@ func TestProfile3MergedResultShapes(t *testing.T) {
 // An image the owner may not sign is left out of the parts and logged;
 // the display stays. When no image signs, the content is the text.
 func TestProfile3LeavesOutImagesThatDoNotSign(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		owned bool
@@ -371,6 +374,7 @@ func TestProfile3LeavesOutImagesThatDoNotSign(t *testing.T) {
 // not hold it back for metadata that may never come. The request names
 // its run, so no replay_end comes after the result to let it out.
 func TestProfile3DoesNotWaitAfterAResult(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	f.call(t, se, "c1")
@@ -392,6 +396,7 @@ func TestProfile3DoesNotWaitAfterAResult(t *testing.T) {
 // A result that ends one read batch merges with the metadata that opens
 // the next.
 func TestProfile3MergesAcrossReadBatches(t *testing.T) {
+	t.Parallel()
 	f := newFixtureReading(t, 2)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	f.emit(t, se, runevent.NewToolCallStart("c1", "Read", "m1"))
@@ -412,6 +417,7 @@ func TestProfile3MergesAcrossReadBatches(t *testing.T) {
 // its metadata next to it: each goes out under its own id, and the
 // metadata as CUSTOM frames after them.
 func TestProfile3KeepsAnOlderLogsOrder(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	f.call(t, se, "c1")
@@ -446,6 +452,7 @@ func TestProfile3KeepsAnOlderLogsOrder(t *testing.T) {
 // metadata; from before the result, the merged frame; from the round in
 // progress, the merged frame.
 func TestProfile3ResumesAroundAMergedResult(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	f.call(t, se, "c1")
@@ -496,6 +503,7 @@ func TestProfile3ResumesAroundAMergedResult(t *testing.T) {
 // first, under its own id: before a stop's seal, before a chunk that does
 // not decode (then the error), before a new gen's restart.
 func TestProfile3LetsAWaitingResultOut(t *testing.T) {
+	t.Parallel()
 	t.Run("before a stop", func(t *testing.T) {
 		f := newFixture(t)
 		se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
@@ -558,6 +566,7 @@ func TestProfile3LetsAWaitingResultOut(t *testing.T) {
 }
 
 func TestProfile3ForwardsTodoDisplay(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	se := f.startRun(t, "o1", "t1", "b1", "r1", "k", agentdomain.ModeAgent, "", "")
 	f.call(t, se, "c1")

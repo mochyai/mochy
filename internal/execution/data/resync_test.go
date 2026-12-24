@@ -22,6 +22,7 @@ import (
 // killed misses the Hints of what the writer commits meanwhile; the Resync
 // after the reconnect wakes it and it reads to the seal.
 func TestFollowResyncAfterLostHint(t *testing.T) {
+	t.Parallel()
 	matrix.Reopen(t, []store.Migrations{executiondata.Migrations()}, "", func(t *testing.T, open func(t *testing.T) store.DB) {
 		db := open(t)
 		if db.Engine() != store.EnginePG {
