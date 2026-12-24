@@ -1,6 +1,6 @@
 import { nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ToolCallWebFetchView from './ToolCallWebFetchView.vue'
 import { webFetchIconCacheBustKey } from './webFetchIconCache'
 import type { FriendlyWebFetchView } from './toolCallFriendly'
@@ -62,6 +62,8 @@ function imageBySrc(srcPart: string): MockImage {
 }
 
 describe('ToolCallWebFetchView favicon loading', () => {
+  const pixelRatioDescriptor = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')
+
   beforeEach(() => {
     mockImages = []
     vi.stubGlobal('Image', MockImage)
@@ -69,6 +71,15 @@ describe('ToolCallWebFetchView favicon loading', () => {
       configurable: true,
       value: 2,
     })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    if (pixelRatioDescriptor) {
+      Object.defineProperty(window, 'devicePixelRatio', pixelRatioDescriptor)
+    } else {
+      Reflect.deleteProperty(window, 'devicePixelRatio')
+    }
   })
 
   it('shows the frontend-fetched favicon when it loads before backend metadata arrives', async () => {

@@ -398,7 +398,12 @@ export function useReasoningHeightMotion(
           from: { height: parseFloat(el.style.height) || 0 },
         }
       )
+      let catchUp: number | undefined
       restore = () => {
+        if (catchUp !== undefined) {
+          cancelAnimationFrame(catchUp)
+          catchUp = undefined
+        }
         driver.stop()
         Object.assign(el.style, saved)
       }
@@ -427,7 +432,6 @@ export function useReasoningHeightMotion(
       // most CARET_STEP_PX in a frame on top of where the frame began (the page moves
       // with it), however many times the shell is written in that frame.
       let frameStart: { at: number; height: number } | undefined
-      let catchUp: number | undefined
       caretMoved = () => {
         if (media.matches) return
         const floor = caretFloor()

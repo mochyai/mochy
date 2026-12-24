@@ -106,6 +106,7 @@ export function followLayout(
     offset: i / count,
     transform: `translate3d(0, ${i === count ? 0 : state.top + span * springProgress(spring, (duration * i) / count, v0) - layout}px, 0)`,
   }))
+  if (typeof element.animate !== 'function') return
   const animation = element.animate(keyframes, { duration, easing: 'linear', fill: 'both' })
   const f: Follower = { animation, layout, from: state.top, spring, v0, duration }
   followers.set(element, f)

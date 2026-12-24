@@ -28,14 +28,14 @@ export function useManualFrames() {
     rafCallbacks = new Map()
     nextRafId = 0
     clock = 0
-    globalThis.requestAnimationFrame = ((cb: (ts: number) => void) => {
+    vi.stubGlobal('requestAnimationFrame', ((cb: (ts: number) => void) => {
       const id = ++nextRafId
       rafCallbacks.set(id, cb)
       return id
-    }) as typeof requestAnimationFrame
-    globalThis.cancelAnimationFrame = (id) => {
+    }) as typeof requestAnimationFrame)
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
       rafCallbacks.delete(id)
-    }
+    })
   })
 
   afterEach(() => {

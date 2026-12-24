@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { domToCanvas, loadMedia } from 'modern-screenshot'
 import {
   copyConversationImage,
@@ -90,6 +90,10 @@ describe('exportConversationImage', () => {
       value: undefined,
     })
     mockedDomToCanvas.mockResolvedValue(makeSourceCanvas())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it('renders a DOM node to a jpeg blob with stable export options', async () => {

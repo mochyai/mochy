@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { notifyAccountReset } from '@/shared/lib/accountReset'
 import { createPinia, setActivePinia } from 'pinia'
@@ -116,15 +117,21 @@ describe('useModelCatalogStore', () => {
     })
 
     it('writes mutations back to the cache (debounced deep watch)', async () => {
-      const store = useModelCatalogStore()
-      await store.addModel('persisted', { name: 'Persisted', description: '' })
+      vi.useFakeTimers()
+      try {
+        const store = useModelCatalogStore()
+        await store.addModel('persisted', { name: 'Persisted', description: '' })
+        await nextTick()
 
-      // Wait out the 300ms debounce, then read through the cache helper so the
-      // {v,data} envelope is unwrapped for us.
-      await new Promise((r) => setTimeout(r, 350))
-      const cached = readJsonCache<{ id: string }[]>('modelCatalog', V)
-      expect(cached).not.toBeNull()
-      expect(cached!.map((m) => m.id)).toContain('persisted')
+        // Advance past the 300ms debounce, then read through the cache helper so the
+        // {v,data} envelope is unwrapped for us.
+        vi.advanceTimersByTime(350)
+        const cached = readJsonCache<{ id: string }[]>('modelCatalog', V)
+        expect(cached).not.toBeNull()
+        expect(cached!.map((m) => m.id)).toContain('persisted')
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 

@@ -1007,7 +1007,21 @@ const viewportTop = (instance: ChatVirtualizer) => {
 // Not in the first frame: nobody scrolls before it shows, and the rows it would add
 // are placed by estimated heights, most of them unmounted again once measured.
 const overscanViewports = ref(0)
-onMounted(() => requestAnimationFrame(() => setTimeout(() => (overscanViewports.value = 1.5))))
+let overscanFrame: number | undefined
+let overscanTimer: ReturnType<typeof setTimeout> | undefined
+onMounted(() => {
+  overscanFrame = requestAnimationFrame(() => {
+    overscanFrame = undefined
+    overscanTimer = setTimeout(() => {
+      overscanTimer = undefined
+      overscanViewports.value = 1.5
+    })
+  })
+})
+onUnmounted(() => {
+  if (overscanFrame !== undefined) cancelAnimationFrame(overscanFrame)
+  if (overscanTimer !== undefined) clearTimeout(overscanTimer)
+})
 // Where the rows begin inside the scroller. The virtualizer judges "above the
 // viewport" from it, so it follows what sits before the rows: the empty-history
 // placeholder, and the padding of share mode and of the header clearance.

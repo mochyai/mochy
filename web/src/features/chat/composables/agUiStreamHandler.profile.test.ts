@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWireStreamHandler } from '@/features/chat/composables/wireStreamHandler'
 import type { Message } from '@/features/chat/types'
 import type { WireEvent } from '@/shared/types'
@@ -26,6 +26,10 @@ describe('the stream handler under either profile', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it.each(streams.map((s) => [s.name, s] as const))(

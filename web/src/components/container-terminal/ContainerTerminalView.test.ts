@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useContainerTerminalStore } from '@/features/container-terminal'
 
@@ -94,6 +94,10 @@ describe('ContainerTerminalView', () => {
     xtermState.disposed = false
     xtermState.focused = false
     vi.stubGlobal('WebSocket', MockWebSocket)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it('connects with terminal.v1, transports UTF-8 bytes, resizes, and disposes', async () => {

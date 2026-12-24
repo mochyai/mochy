@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWireStreamHandler } from '@/features/chat/composables/wireStreamHandler'
 import type { StreamHandlerConfig } from '@/features/chat/composables/streamHandlerContract'
 import type { Message } from '@/features/chat/types'
@@ -26,6 +26,10 @@ describe('round_remnant live reconciliation', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('inserts folded M2 ahead of M1, reconciles M1 order/args/images/usage, and accepts kept tool result', () => {

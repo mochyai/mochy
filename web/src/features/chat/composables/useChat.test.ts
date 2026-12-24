@@ -1894,20 +1894,30 @@ describe('useChat', () => {
     })
 
     it('会话列表变化后写回缓存（真实后端会话，跳过演示）', async () => {
-      useChat()
-      useChatStore().applySnapshot({
-        tree_real: treeActivity(1, { session: 'sess-real', tree: 'tree_real', title: '真实会话' }),
-      })
-      // 等待 debounce(300) 写回
-      await new Promise((r) => setTimeout(r, 350))
+      vi.useFakeTimers()
+      try {
+        useChat()
+        useChatStore().applySnapshot({
+          tree_real: treeActivity(1, {
+            session: 'sess-real',
+            tree: 'tree_real',
+            title: '真实会话',
+          }),
+        })
+        await nextTick()
+        // 推进超过 debounce(300) 写回窗口
+        vi.advanceTimersByTime(350)
 
-      const raw = localStorage.getItem(CACHE_KEY)
-      expect(raw).not.toBeNull()
-      const parsed = JSON.parse(raw as string)
-      const ids = parsed.data.conversations.map((c: { id: string }) => c.id)
-      expect(ids).toContain('sess-real')
-      expect(ids).not.toContain('capability-demo')
-      expect(parsed.data.trees.tree_real?.version).toBe(1)
+        const raw = localStorage.getItem(CACHE_KEY)
+        expect(raw).not.toBeNull()
+        const parsed = JSON.parse(raw as string)
+        const ids = parsed.data.conversations.map((c: { id: string }) => c.id)
+        expect(ids).toContain('sess-real')
+        expect(ids).not.toContain('capability-demo')
+        expect(parsed.data.trees.tree_real?.version).toBe(1)
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('版本不匹配的缓存被忽略（不 seed 过时结构）', () => {
@@ -1925,28 +1935,33 @@ describe('useChat', () => {
     })
 
     it('scope 销毁后，挂起的 debounce 写回被取消（logout 清缓存不会被重新种回）', async () => {
-      const scope = effectScope()
-      let api!: ReturnType<typeof useChat>
-      scope.run(() => {
-        api = useChat()
-      })
+      vi.useFakeTimers()
+      try {
+        const scope = effectScope()
+        let api!: ReturnType<typeof useChat>
+        scope.run(() => {
+          api = useChat()
+        })
 
-      // 制造一次会话变更，排入 debounce 写回队列（300ms 内尚未 flush）
-      api.conversations.value.push({
-        id: 'sess-pending',
-        title: '待写回',
-        updatedAt: 2000,
-        unreadCount: 0,
-      })
-      await nextTick()
+        // 制造一次会话变更，排入 debounce 写回队列（300ms 内尚未 flush）
+        api.conversations.value.push({
+          id: 'sess-pending',
+          title: '待写回',
+          updatedAt: 2000,
+          unreadCount: 0,
+        })
+        await nextTick()
 
-      // 模拟 logout：先清掉缓存，再销毁 scope（onScopeDispose 取消挂起写回）
-      localStorage.removeItem(CACHE_KEY)
-      scope.stop()
+        // 模拟 logout：先清掉缓存，再销毁 scope（onScopeDispose 取消挂起写回）
+        localStorage.removeItem(CACHE_KEY)
+        scope.stop()
 
-      // 即使等过 debounce 窗口，缓存也不应被重新写回
-      await new Promise((r) => setTimeout(r, 350))
-      expect(localStorage.getItem(CACHE_KEY)).toBeNull()
+        // 即使推进超过 debounce 窗口，缓存也不应被重新写回
+        vi.advanceTimersByTime(350)
+        expect(localStorage.getItem(CACHE_KEY)).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 

@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import ChatCard from './ChatCard.vue'
 import { setChatLayout } from '@/test/setup'
 import { chooseFromMessageMenu } from '@/test/messageMenu'
@@ -52,20 +52,35 @@ const BubbleStub = defineComponent({
   },
 })
 
+const mountedWrappers: Array<ReturnType<typeof mount>> = []
+const trackMount = <T extends ReturnType<typeof mount>>(wrapper: T): T => {
+  mountedWrappers.push(wrapper)
+  return wrapper
+}
+
 const mountList = (messages: Message[], bubble: unknown = BubbleStub, realInput = false) =>
-  mount(ChatCard, {
-    props: { messages, isStreaming: false, conversationId: 'c' },
-    attachTo: document.body,
-    global: {
-      plugins: [createPinia()],
-      stubs: {
-        ChatInput: !realInput,
-        ModelAvatar: true,
-        MdPreview: true,
-        ...(bubble ? { MessageBubble: bubble } : {}),
+  trackMount(
+    mount(ChatCard, {
+      props: { messages, isStreaming: false, conversationId: 'c' },
+      attachTo: document.body,
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          ChatInput: !realInput,
+          ModelAvatar: true,
+          MdPreview: true,
+          ...(bubble ? { MessageBubble: bubble } : {}),
+        },
       },
-    },
-  })
+    })
+  )
+
+afterEach(() => {
+  while (mountedWrappers.length > 0) {
+    mountedWrappers.pop()?.unmount()
+  }
+  vi.useRealTimers()
+})
 
 const mountedIds = (wrapper: ReturnType<typeof mountList>) =>
   wrapper.findAll('[data-message-id]').map((row) => row.attributes('data-message-id'))
@@ -264,14 +279,16 @@ describe('virtualized message list', () => {
 
   it('mounts the rows above a viewport-filling last message when history hydrates after mount', async () => {
     setChatLayout({ viewport: 800, row: 900 })
-    const wrapper = mount(ChatCard, {
-      props: { messages: [], historyLoading: true, isStreaming: false, conversationId: 'c' },
-      attachTo: document.body,
-      global: {
-        plugins: [createPinia()],
-        stubs: { ChatInput: true, ModelAvatar: true, MdPreview: true, MessageBubble: BubbleStub },
-      },
-    })
+    const wrapper = trackMount(
+      mount(ChatCard, {
+        props: { messages: [], historyLoading: true, isStreaming: false, conversationId: 'c' },
+        attachTo: document.body,
+        global: {
+          plugins: [createPinia()],
+          stubs: { ChatInput: true, ModelAvatar: true, MdPreview: true, MessageBubble: BubbleStub },
+        },
+      })
+    )
     const scroller = wrapper.get('[data-keyboard-scroll]').element as HTMLElement
     bindVirtualScroller(scroller, { viewport: 800 })
     // Empty mount on a laid-out scroller zeroes scrollOffset (as native overflow clamp does).
@@ -341,20 +358,22 @@ describe('virtualized message list', () => {
 
   it('ignores active follow transforms on the content wrapper when measuring contentOffset', async () => {
     setChatLayout({ viewport: 800, row: 200 })
-    const wrapper = mount(ChatCard, {
-      props: {
-        messages: history(30),
-        fullBleed: false,
-        historyLoading: false,
-        isStreaming: false,
-        conversationId: 'c',
-      },
-      attachTo: document.body,
-      global: {
-        plugins: [createPinia()],
-        stubs: { ChatInput: true, ModelAvatar: true, MdPreview: true, MessageBubble: BubbleStub },
-      },
-    })
+    const wrapper = trackMount(
+      mount(ChatCard, {
+        props: {
+          messages: history(30),
+          fullBleed: false,
+          historyLoading: false,
+          isStreaming: false,
+          conversationId: 'c',
+        },
+        attachTo: document.body,
+        global: {
+          plugins: [createPinia()],
+          stubs: { ChatInput: true, ModelAvatar: true, MdPreview: true, MessageBubble: BubbleStub },
+        },
+      })
+    )
     const scroller = wrapper.get('[data-keyboard-scroll]').element as HTMLElement
     const content = wrapper.get('[data-keyboard-content]').element as HTMLElement
     const { scrollHeight } = bindVirtualScroller(scroller, { viewport: 800, paddingTop: 72 })

@@ -201,4 +201,10 @@ describe('followLayout', () => {
     expect(painted(el)).toBe(0)
     expect(followedElements()).not.toContain(el)
   })
+
+  it('is a no-op when Web Animations are unavailable', () => {
+    delete (HTMLElement.prototype as Partial<HTMLElement>).animate
+    expect(() => followLayout(el, -80)).not.toThrow()
+    expect(followedElements()).not.toContain(el)
+  })
 })

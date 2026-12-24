@@ -69,9 +69,16 @@ beforeEach(() => {
   mocks.getTimeZone.mockReset().mockResolvedValue(browserZone)
   mocks.setTimeZone.mockReset().mockResolvedValue(undefined)
 })
+const hiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden')
+
 afterEach(() => {
   stop?.()
   stop = undefined
+  if (hiddenDescriptor) {
+    Object.defineProperty(document, 'hidden', hiddenDescriptor)
+  } else {
+    Reflect.deleteProperty(document, 'hidden')
+  }
   vi.useRealTimers()
 })
 

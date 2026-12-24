@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWireStreamHandler } from '@/features/chat/composables/wireStreamHandler'
 import { ROUND_DISCARD_EVENT } from './agUiStreamHandler'
 import type { Message } from '../types'
@@ -25,6 +25,10 @@ function findAssistant(messagesMap: { value: Record<string, Message[]> }, convId
 beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe(`CUSTOM ${ROUND_DISCARD_EVENT}`, () => {
