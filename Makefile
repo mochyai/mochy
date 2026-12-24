@@ -136,7 +136,8 @@ UNIT_EARLY_PKGS := ./internal/run/app ./internal/host/wire \
 	./internal/store/storetest/matrix
 
 verify-guard:
-	$(SKIPCHECKMOD) run . -root ../../.. -env "" go test -race -count=1 -timeout 15m ./internal/archtest
+	go test -v -count=1 -timeout 15m -run '^TestGuard$$' ./internal/archtest
+	$(SKIPCHECKMOD) run . -root ../../.. -env "" go test -race -count=1 -timeout 15m -skip '^TestGuard$$' ./internal/archtest
 	$(SINGLEIMPL) test -count=1 ./...
 	$(SKIPCHECKMOD) test -count=1 ./...
 
