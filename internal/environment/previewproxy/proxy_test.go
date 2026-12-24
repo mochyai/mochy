@@ -779,3 +779,150 @@ func TestPreviewProxyUnrelatedInvalidationDoesNotRetryInFlightLookup(t *testing.
 		t.Fatalf("previews.Get(%q) calls = %d, want 1 (unrelated invalidation must not retry)", grantA.ID, got)
 	}
 }
+
+func TestPreviewProxyLookupRetryExpiryReturns401WithoutDeadlock(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "ok-valid")
+	}))
+	defer upstream.Close()
+	upstreamAddr := strings.TrimPrefix(upstream.URL, "http://")
+
+	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
+	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		LoopbackOnly: true,
+		ListenPort:   8080,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseRepo := environmentdata.NewPreviewsRepo(db)
+	ms := localMachineOnly{m: machinedomain.RestoreMachine(machinedomain.MachineSnapshot{
+		ID: "m-local", Owner: "alice", Origin: machinedomain.OriginLocal,
+	})}
+	previewsSetup := app.NewPreviews(app.PreviewsConfig{
+		DB:             db,
+		Store:          baseRepo,
+		Machines:       ms,
+		SelfListenPort: 8080,
+		OriginFor:      resolver.OriginFor,
+		Clock:          clk,
+	})
+	alice := kernel.Principal{Owner: "alice"}
+	grantA, err := previewsSetup.Create(ctx, alice, app.CreatePreviewReq{
+		TargetKind: domain.TargetLocalHost, MachineID: "m-local", Port: 5173, InitialPath: "/",
+		TTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantB, err := previewsSetup.Create(ctx, alice, app.CreatePreviewReq{
+		TargetKind: domain.TargetLocalHost, MachineID: "m-local", Port: 5174, InitialPath: "/",
+		TTL: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openA, err := previewsSetup.MintOpenTicket(ctx, alice, grantA.ID, "", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nonceA, _ := strings.Cut(openA.URL, "ticket=")
+	openB, err := previewsSetup.MintOpenTicket(ctx, alice, grantB.ID, "", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nonceB, _ := strings.Cut(openB.URL, "ticket=")
+
+	spyStore := &blockingPreviewStore{
+		PreviewsStore: baseRepo,
+		blockID:       grantA.ID,
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	previews := app.NewPreviews(app.PreviewsConfig{
+		DB:             db,
+		Store:          spyStore,
+		Machines:       ms,
+		SelfListenPort: 8080,
+		OriginFor:      resolver.OriginFor,
+		Clock:          clk,
+	})
+	handler := previewproxy.NewHandler(previewproxy.Config{
+		Resolver:    resolver,
+		Previews:    previews,
+		LocalDialer: stubDialer{addr: upstreamAddr},
+		SigningKey:  []byte("0123456789abcdef0123456789abcdef"),
+		Clock:       clk,
+	})
+	defer handler.Close()
+
+	exchange := func(grantID, nonce string) (*http.Cookie, string, string) {
+		host := grantID + ".localhost:8080"
+		origin := "http://" + host
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, origin+previewproxy.AuthPath+"?ticket="+nonce, nil)
+		req.Host = host
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("auth exchange %s = %d", grantID, rec.Code)
+		}
+		return rec.Result().Cookies()[0], host, origin
+	}
+	cookieA, hostA, originA := exchange(grantA.ID, nonceA)
+	cookieB, hostB, originB := exchange(grantB.ID, nonceB)
+
+	recA := httptest.NewRecorder()
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		reqA := httptest.NewRequest(http.MethodGet, originA+"/check", nil)
+		reqA.Host = hostA
+		reqA.AddCookie(cookieA)
+		handler.ServeHTTP(recA, reqA)
+	}()
+
+	select {
+	case <-spyStore.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for in-flight lookup of preview A")
+	}
+
+	// Invalidate preview A while its lookup is in-flight and advance the clock
+	// past grantA.ExpiresAt so lookupGrant retries with a refreshed now and
+	// returns (g, nil, refreshedNow, nil).
+	handler.InvalidatePreview(grantA.ID)
+	clk.AdvanceTo(grantA.ExpiresAt.Add(time.Second))
+	close(spyStore.release)
+
+	select {
+	case <-doneA:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for expired preview A retry to return")
+	}
+	if recA.Code != http.StatusUnauthorized {
+		t.Fatalf("expired retry status = %d, want 401", recA.Code)
+	}
+	if got := spyStore.gets.Load(); got != 2 {
+		t.Fatalf("previews.Get(%q) calls = %d, want 2", grantA.ID, got)
+	}
+
+	// Follow-up request to still-valid preview B must succeed immediately,
+	// proving h.mu was not left locked by a nil-cg panic.
+	recB := httptest.NewRecorder()
+	reqB := httptest.NewRequest(http.MethodGet, originB+"/valid", nil)
+	reqB.Host = hostB
+	reqB.AddCookie(cookieB)
+	handler.ServeHTTP(recB, reqB)
+	if recB.Code != http.StatusOK || recB.Body.String() != "ok-valid" {
+		t.Fatalf("follow-up valid preview status = %d %q, want 200 ok-valid", recB.Code, recB.Body.String())
+	}
+}
