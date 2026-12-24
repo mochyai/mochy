@@ -44,6 +44,7 @@ func (h *heldAwaits) Run(ctx context.Context, _ toolsapp.AwaitPayload, _ kernel.
 // background commands running at once, every one is followed and the 70th
 // result commits as soon as its command ends.
 func TestManyBackgroundCommandsAllFollowed(t *testing.T) {
+	t.Parallel()
 	const n = 70
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		h := &heldAwaits{started: make(chan struct{}, n), release: make(chan struct{})}

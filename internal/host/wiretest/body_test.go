@@ -15,6 +15,7 @@ import (
 )
 
 func TestChatBodyBoundariesThroughHost(t *testing.T) {
+	t.Parallel()
 	up := fakeoai.New(t, fakeoai.Text("accepted"))
 	c := newClient(t, sqliteDB(t), up)
 	body := c.chat("body-limit", "hello")

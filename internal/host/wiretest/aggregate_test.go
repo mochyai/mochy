@@ -165,6 +165,7 @@ func TestAggregateRoutesThroughUserAndSourceOrder(t *testing.T) {
 		{"personal fails into public", []string{pers, "managed:public"}, false, false, []string{pers, pers, a}, []string{"fallback:personal>public:retries_exhausted"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			matrix.One(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 				replies := fakeoai.Times(len(tc.want), fakeoai.Fail(http.StatusServiceUnavailable, "private-error"))
 				for i, model := range tc.want {
@@ -216,6 +217,7 @@ func TestAggregateSourceResponseTimeout(t *testing.T) {
 		{"idle after content", modeldomain.RetryPolicy{MaxRetries: 0, AttemptLimits: modeldomain.AttemptLimits{IdleTimeout: time.Second}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			matrix.One(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 				gate := fakeoai.NewGate()
 				defer gate.Release()
@@ -242,6 +244,7 @@ func TestStopActiveAggregateSource(t *testing.T) {
 	retryOnce := modeldomain.RetryPolicy{MaxRetries: 1, InitialDelay: 0, MaxDelay: 0, SuspectWindow: 0}
 	for _, phase := range []string{"stream", "retry backoff"} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
 			matrix.One(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 				gate := fakeoai.NewGate()
 				defer gate.Release()

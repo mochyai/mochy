@@ -57,6 +57,7 @@ func TestCompatProviderKeyTriState(t *testing.T) {
 // rules: enabled defaults to true, an unrelated update keeps inline_images,
 // a duplicate id is 409, a link-local base URL is 400, unknown is 404.
 func TestCompatProviderFields(t *testing.T) {
+	t.Parallel()
 	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
 		g := newModelsRig(t, db, nil)
 		const o = "alice"

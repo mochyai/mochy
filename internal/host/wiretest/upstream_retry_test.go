@@ -533,6 +533,7 @@ func TestBadUpstreamStreamsRetryAndDiscard(t *testing.T) {
 	}
 	for _, tc := range retried {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			matrix.One(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 				up := fakeoai.New(t, tc.bad, fakeoai.Text("good"))
 				s := startNativeClient(t, db, up, wire.Options{RetryBackoff: func(int) time.Duration { return 0 }})
@@ -588,6 +589,7 @@ func TestBadUpstreamStreamsRetryAndDiscard(t *testing.T) {
 	}
 
 	t.Run("multi-byte text over several chunks", func(t *testing.T) {
+		t.Parallel()
 		matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 			up := fakeoai.New(t, fakeoai.Reply{Content: strings.SplitAfter(mixed, " ")})
 			s := startNativeClient(t, db, up, wire.Options{})

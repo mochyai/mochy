@@ -44,6 +44,7 @@ func (h *heldAttempts) RunAttempt(ctx context.Context, a runapp.Attempt) (runapp
 // attempts held in one process, the parent's attempt due at its
 // foreground window is still claimed and runs.
 func TestWaitDeadlineRunsWhileSubagentsHoldTheWorker(t *testing.T) {
+	t.Parallel()
 	const n = 70
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		h := &heldAttempts{parent: "r-parent", started: make(chan struct{}, n), release: make(chan struct{})}

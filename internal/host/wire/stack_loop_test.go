@@ -31,6 +31,7 @@ import (
 // its todo reminder asks the run's tools before reading history: a run the
 // store does not hold fails the reminder instead of being reminded.
 func TestStackToolsAndReminderGate(t *testing.T) {
+	t.Parallel()
 	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		s, err := buildStack(ctx, db, testKeys(t), testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, ""), catalogWith(nil), Options{}, "", nil, nil)
@@ -72,6 +73,7 @@ func (stubBackend) Fetch(_ context.Context, r web.FetchRequest) (web.FetchRespon
 // it is not. WebSearch is registered either way (checkTools). A hosted
 // fetcher serves WebFetch; without one the direct fetcher does.
 func TestWebBackendWired(t *testing.T) {
+	t.Parallel()
 	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
 		plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
 		for _, b := range []*stubBackend{nil, {}} {

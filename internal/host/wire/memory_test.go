@@ -142,6 +142,7 @@ func readMemoryProgress(db store.DB, branch string) (memoryProgress, error) {
 // summary routes to the card, and the librarian's tree is listed nowhere and
 // deleted after the run.
 func TestMemoryLibrarianExtractsOnWorker(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
 		cardPath := "space:/" + memorydomain.CloudRoot + "/" + memorydomain.GlobalCardsPrefix + "indent.md"
 		up := fakeoai.New(t, fakeoai.Text("noted"))
@@ -217,6 +218,7 @@ func TestMemoryLibrarianExtractsOnWorker(t *testing.T) {
 // not the model the conversation ran on; a model the catalog lacks is
 // refused.
 func TestMemoryModelChosenByNameRunsTheLibrarian(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
 		cardPath := "space:/" + memorydomain.CloudRoot + "/" + memorydomain.GlobalCardsPrefix + "tabs.md"
 		up := fakeoai.New(t, fakeoai.Text("noted"))
@@ -283,6 +285,7 @@ func TestMemoryModelChosenByNameRunsTheLibrarian(t *testing.T) {
 // host world (no files_entries rows), DELETE /api/memory empties it, and an
 // authenticated (multi-user) deployment refuses a flat host directory.
 func TestMemoryLocalDirWiringAndAuthGuard(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
 		memDir := filepath.Join(t.TempDir(), "memories")
 		if err := os.MkdirAll(filepath.Join(memDir, memorydomain.GlobalDir), 0o700); err != nil {

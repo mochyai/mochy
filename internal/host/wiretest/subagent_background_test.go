@@ -54,6 +54,7 @@ func TestSubagentGoesToTheBackground(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 				hold := fakeoai.NewGate()
 				parent := fakeoai.New(t, agentCall("call_1", map[string]any{"description": "Slow", "prompt": "slow work"}),

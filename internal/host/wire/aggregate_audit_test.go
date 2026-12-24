@@ -166,6 +166,7 @@ func TestAggregatePublicBillMatchesSourceAudit(t *testing.T) {
 			{"first response timeout after usage exhausts balance", 11, false, "first_frame_timeout"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				// Use a fresh database per subcase so grant balances do not carry over.
 				subDB := fresh(t)
 				first := fakeoai.Reply{

@@ -182,6 +182,7 @@ func (j *stopJobs) jobs() wire.Jobs {
 // (the StopWatch's cause), so the process is killed and its partial output
 // is an error result; a drain or a lost lease only detaches.
 func TestUserStopKillsTool(t *testing.T) {
+	t.Parallel()
 	const cmd = "echo partial; sleep 30"
 	for _, c := range []struct {
 		name    string
@@ -200,6 +201,7 @@ func TestUserStopKillsTool(t *testing.T) {
 		{"await timeout detaches", toolsapp.KindAwait, workapp.ErrTimedOut, 300 * time.Millisecond, 0, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			rig := newShellRig(t)
 			j := &stopJobs{rig: rig, inv: rig.shell(cmd, false)}
 			payload, err := runapp.EncodeAttempt(runapp.AttemptPayload{Run: "r1", Exec: "x1", Branch: "b1"})
@@ -263,6 +265,7 @@ func TestUserStopKillsTool(t *testing.T) {
 // detaches from the background call without Complete or Kill; work records
 // Yielded and the next process awaits the same handle again.
 func TestAwaitYieldDetaches(t *testing.T) {
+	t.Parallel()
 	rig := newShellRig(t)
 	j := &stopJobs{rig: rig}
 	bg := rig.shell("echo partial; sleep 30", true)

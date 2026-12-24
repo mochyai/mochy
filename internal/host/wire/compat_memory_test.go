@@ -57,6 +57,7 @@ func TestCompatMemoryReadinessAndReset(t *testing.T) {
 // summary on disk, its request carries no memory at all, while an agent
 // conversation beside it reads the summary.
 func TestCompatDefaultChatReadsNoMemory(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
 		memDir := filepath.Join(t.TempDir(), "memories")
 		if err := os.MkdirAll(filepath.Join(memDir, memorydomain.GlobalDir), 0o700); err != nil {
