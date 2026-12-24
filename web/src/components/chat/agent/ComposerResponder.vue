@@ -130,6 +130,27 @@ function followWidth(button: HTMLElement) {
   widthSpring = sharedSpring(button, 'width')
   widthSpring.to({ width: to }, widthOwner, { width: paintedWidth })
 }
+// Lifting the loading veil may hydrate the label in the same render tick; snap directly to
+// the natural width without launching a spring so adjacent controls never shift under clicks.
+watch(
+  () => props.state,
+  (next, prev) => {
+    if (prev === 'loading' && next !== 'loading') {
+      contents?.takeRecords()
+      widthSpring?.release?.(widthOwner)
+      const button = thumb.value
+      if (button) {
+        button.style.width = ''
+        paintedWidth = layoutSize(button).width
+      }
+    } else if (next === 'loading') {
+      contents?.takeRecords()
+      widthSpring?.release?.(widthOwner)
+      if (thumb.value) thumb.value.style.width = ''
+    }
+  },
+  { flush: 'post' }
+)
 onMounted(() => {
   const button = thumb.value
   if (!button) return

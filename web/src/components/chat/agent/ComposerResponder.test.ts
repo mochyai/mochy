@@ -627,6 +627,22 @@ describe('ComposerResponder width: every change of what the pill shows eases its
     expect((pill(w).element as HTMLElement).style.width).toBe('')
   })
 
+  it('snaps to natural width when loading clears alongside model hydration, then animates later changes', async () => {
+    const w = mountResponder({ model: '', models: [], state: 'loading' })
+    await w.setProps({ state: undefined, model: 'gpt-4o', models })
+    await settle()
+    expect(springTo).not.toHaveBeenCalled()
+    expect((pill(w).element as HTMLElement).style.width).toBe('')
+
+    const afterHydrate = natural(w)
+    await w.setProps({ model: 'claude-3-5-sonnet' })
+    await settle()
+    expect(springTo).toHaveBeenCalledTimes(1)
+    const [target, , start] = lastMove()
+    expect(start.width).toBe(afterHydrate)
+    expect(target.width).toBe(natural(w))
+  })
+
   it('reduced motion changes the width at once, with no inline width left', async () => {
     const reduce = vi.spyOn(window, 'matchMedia').mockImplementation(
       (media: string) =>

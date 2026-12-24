@@ -87,6 +87,7 @@ export function followLayout(
    */
   options: { afterPaint?: boolean; spring?: (distance: number) => Spring } = {}
 ) {
+  if (typeof element.animate !== 'function') return
   const previous = followers.get(element)
   if (!previous && Math.abs(moved) < 0.5) return
   const state = painted ?? { top: 0, speed: 0 }
@@ -106,7 +107,6 @@ export function followLayout(
     offset: i / count,
     transform: `translate3d(0, ${i === count ? 0 : state.top + span * springProgress(spring, (duration * i) / count, v0) - layout}px, 0)`,
   }))
-  if (typeof element.animate !== 'function') return
   const animation = element.animate(keyframes, { duration, easing: 'linear', fill: 'both' })
   const f: Follower = { animation, layout, from: state.top, spring, v0, duration }
   followers.set(element, f)
