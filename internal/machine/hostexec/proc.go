@@ -130,38 +130,64 @@ func (e *Executor) read(ctx context.Context, r ProcReadReq) (ProcReadRes, error)
 	}
 	res := ProcReadRes{Next: r.Off}
 	_, err := e.poll(ctx, time.Duration(r.WaitMS)*time.Millisecond, func() (bool, error) {
-		rec, x, sealed, err := e.peek(r.World, r.Key)
-		if err != nil {
+		got, ready, err := e.readOnce(r)
+		if err != nil || !ready {
 			return false, err
 		}
-		starts, size, err := outState(rec)
-		if err != nil {
-			return false, err
-		}
-		if sealed {
-			size = x.Size
-		}
-		if r.Off > size {
-			return false, refuse(CodeInvalid, "read off %d past %d", r.Off, size)
-		}
-		if r.Off == size && !sealed {
-			return false, nil
-		}
-		data, from, err := readOut(rec, starts, r.Off, int64(min(r.Max, maxRead)), size)
-		if err != nil {
-			return false, err
-		}
-		if len(data) == 0 && !sealed {
-			return false, nil
-		}
-		res = ProcReadRes{Data: data, Next: from + int64(len(data))}
-		if sealed && res.Next == size {
-			ex := x.Exit
-			res.Exit = &ex
-		}
+		res = got
 		return true, nil
 	})
 	return res, err
+}
+
+// readOnce inspects and reads key's output under e.wmu and e.pmu so a
+// concurrent release cannot remove the record between state and output reads
+// or race open handles on Windows.
+func (e *Executor) readOnce(r ProcReadReq) (ProcReadRes, bool, error) {
+	e.wmu.RLock()
+	defer e.wmu.RUnlock()
+	w, err := e.lookup(r.World)
+	if err != nil {
+		return ProcReadRes{}, false, err
+	}
+	rec := e.recDir(w, r.Key)
+	e.pmu.Lock()
+	defer e.pmu.Unlock()
+	if _, err := os.Stat(rec); errors.Is(err, fs.ErrNotExist) {
+		return ProcReadRes{}, false, refuse(CodeNoKey, "key %q", r.Key)
+	} else if err != nil {
+		return ProcReadRes{}, false, err
+	}
+	x, sealed, err := e.state(rec)
+	if err != nil {
+		return ProcReadRes{}, false, err
+	}
+	starts, size, err := outState(rec)
+	if err != nil {
+		return ProcReadRes{}, false, err
+	}
+	if sealed {
+		size = x.Size
+	}
+	if r.Off > size {
+		return ProcReadRes{}, false, refuse(CodeInvalid, "read off %d past %d", r.Off, size)
+	}
+	if r.Off == size && !sealed {
+		return ProcReadRes{}, false, nil
+	}
+	data, from, err := readOut(rec, starts, r.Off, int64(min(r.Max, maxRead)), size)
+	if err != nil {
+		return ProcReadRes{}, false, err
+	}
+	if len(data) == 0 && !sealed {
+		return ProcReadRes{}, false, nil
+	}
+	res := ProcReadRes{Data: data, Next: from + int64(len(data))}
+	if sealed && res.Next == size {
+		ex := x.Exit
+		res.Exit = &ex
+	}
+	return res, true, nil
 }
 
 func (e *Executor) wait(ctx context.Context, r ProcWaitReq) (ProcWaitRes, error) {

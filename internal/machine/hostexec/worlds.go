@@ -139,7 +139,9 @@ func (e *Executor) destroy(ref World) error {
 	for rec, l := range lives {
 		e.stopRecord(rec, l)
 	}
-	err := os.RemoveAll(dir)
+	e.pmu.Lock()
+	err := removeRec(dir)
+	e.pmu.Unlock()
 	e.notify()
 	return err
 }

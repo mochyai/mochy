@@ -99,3 +99,6 @@ func nativeArgv(shell, script string) []string {
 
 // openShared opens a record's file for reading.
 func openShared(path string) (*os.File, error) { return os.Open(path) }
+
+// removeRec removes a process or world record directory.
+func removeRec(path string) error { return os.RemoveAll(path) }

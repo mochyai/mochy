@@ -164,6 +164,23 @@ func openShared(path string) (*os.File, error) {
 	}
 }
 
+// removeRec removes a process or world record directory, retrying transient
+// Windows handle-teardown errors while a just-killed shim finishes closing
+// its handles.
+func removeRec(path string) error {
+	for deadline := time.Now().Add(sharingGrace); ; time.Sleep(pollEvery) {
+		err := os.RemoveAll(path)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if (!errors.Is(err, windows.ERROR_DIR_NOT_EMPTY) &&
+			!errors.Is(err, windows.ERROR_ACCESS_DENIED) &&
+			!errors.Is(err, windows.ERROR_SHARING_VIOLATION)) || time.Now().After(deadline) {
+			return err
+		}
+	}
+}
+
 // metaVersion identifies a large regular file from its stat metadata without
 // reading its bytes.
 func metaVersion(fi fs.FileInfo) string {

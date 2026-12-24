@@ -3,11 +3,13 @@
 package hostexec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/testkit"
@@ -77,4 +79,87 @@ func TestBackToBackBackgroundCommands(t *testing.T) {
 		}
 	}
 	testkit.Eventually(t, "file descriptors returned", testkit.Patience, func() bool { return countFD() <= baseline })
+}
+
+// Release racing Read (at both offset 0 and non-zero offsets) and Kill must
+// serialize record reads against record removal so Read never misreports
+// CodeInvalid on a removed record and Release/Kill never fail on open handles.
+func TestReleaseRacesReadAndKill(t *testing.T) {
+	t.Parallel()
+	x, err := New(Config{Dir: t.TempDir(), BootID: "boot", Shell: "/bin/sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(x.Close)
+	ensured, err := x.ensure(EnsureReq{Key: "race", Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := World{Key: "race", Inc: ensured.Inc}
+
+	for i := range 20 {
+		key := fmt.Sprintf("race-%02d", i)
+		if err := x.start(StartReq{World: world, Key: key, Script: "echo ready; exec sleep 60"}); err != nil {
+			t.Fatalf("round %d start: %v", i, err)
+		}
+		first, err := x.read(t.Context(), ProcReadReq{World: world, Key: key, Off: 0, Max: 4096, WaitMS: 5000})
+		if err != nil || strings.TrimSpace(string(first.Data)) != "ready" {
+			t.Fatalf("round %d initial read: %+v %v", i, first, err)
+		}
+
+		gate := make(chan struct{})
+		var (
+			wg                                   sync.WaitGroup
+			read0Res, readNextRes                ProcReadRes
+			read0Err, readNextErr, killErr, relE error
+		)
+		wg.Go(func() {
+			<-gate
+			read0Res, read0Err = x.read(t.Context(), ProcReadReq{World: world, Key: key, Off: 0, Max: 4096, WaitMS: 5000})
+		})
+		wg.Go(func() {
+			<-gate
+			readNextRes, readNextErr = x.read(t.Context(), ProcReadReq{World: world, Key: key, Off: first.Next, Max: 4096, WaitMS: 5000})
+		})
+		wg.Go(func() {
+			<-gate
+			killErr = x.kill(t.Context(), KillReq{World: world, Key: key, GraceMS: 50})
+		})
+		wg.Go(func() {
+			<-gate
+			relE = x.release(KeyReq{World: world, Key: key})
+		})
+		close(gate)
+		wg.Wait()
+
+		if relE != nil {
+			t.Fatalf("round %d release: %v", i, relE)
+		}
+		if killErr != nil {
+			var re *Error
+			if !errors.As(killErr, &re) || re.Code != CodeNoKey {
+				t.Fatalf("round %d kill: %v, want nil or CodeNoKey", i, killErr)
+			}
+		}
+		for _, tc := range []struct {
+			name string
+			res  ProcReadRes
+			err  error
+		}{
+			{"off=0", read0Res, read0Err},
+			{"off=next", readNextRes, readNextErr},
+		} {
+			if tc.err != nil {
+				var re *Error
+				if !errors.As(tc.err, &re) || re.Code != CodeNoKey {
+					t.Fatalf("round %d read(%s): %v, want CodeNoKey", i, tc.name, tc.err)
+				}
+			} else if len(tc.res.Data) == 0 && tc.res.Exit == nil {
+				t.Fatalf("round %d read(%s): empty result without exit", i, tc.name)
+			}
+		}
+		if err := x.release(KeyReq{World: world, Key: key}); err != nil {
+			t.Fatalf("round %d cleanup release: %v", i, err)
+		}
+	}
 }

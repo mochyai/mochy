@@ -57,12 +57,17 @@ func (e *Executor) kill(ctx context.Context, r KillReq) error {
 }
 
 // ended reports whether the command's end is sealed, or its shim is gone
-// without sealing it.
+// without sealing it. File reads run under e.pmu so a concurrent release
+// cannot race open record handles on Windows.
 func (e *Executor) ended(rec string, l *live) bool {
-	if _, ok, _ := readExit(rec); ok {
+	e.pmu.Lock()
+	_, ok, _ := readExit(rec)
+	if ok {
+		e.pmu.Unlock()
 		return true
 	}
 	if l != nil {
+		e.pmu.Unlock()
 		select {
 		case <-l.done:
 			return true
@@ -71,6 +76,7 @@ func (e *Executor) ended(rec string, l *live) bool {
 		}
 	}
 	m, ok := readMeta(rec)
+	e.pmu.Unlock()
 	return !ok || !m.shimAlive()
 }
 
@@ -93,15 +99,16 @@ func (e *Executor) release(r KeyReq) error {
 	e.pmu.Lock()
 	l := e.live[rec]
 	delete(e.live, rec)
+	m, hasMeta := readMeta(rec)
 	e.pmu.Unlock()
-	if m, ok := readMeta(rec); ok && m.Boot == e.boot && m.owns() && !e.ended(rec, l) {
+	if hasMeta && m.Boot == e.boot && m.owns() && !e.ended(rec, l) {
 		// A release of a running command: the server stopped waiting for it
 		// (a stop while this host was offline).
 		e.log.Warn("stopped a command the server gave up on", "process", r.Key)
 	}
 	e.stopRecord(rec, l)
 	e.pmu.Lock()
-	err = os.RemoveAll(rec)
+	err = removeRec(rec)
 	e.pmu.Unlock()
 	e.notify()
 	return err
@@ -114,7 +121,9 @@ const shimGone = 5 * time.Second
 // nothing more, and waits for the shim to be gone: reaped when this
 // Executor started it (l), else no longer running.
 func (e *Executor) stopRecord(rec string, l *live) {
+	e.pmu.Lock()
 	m, ok := readMeta(rec)
+	e.pmu.Unlock()
 	if !ok || m.Boot != e.boot {
 		return
 	}

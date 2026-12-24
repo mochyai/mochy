@@ -97,7 +97,10 @@ func (e *Executor) execRun(ctx context.Context, r ExecReq) (ExecRes, error) {
 	out := cappedBuffer{max: maxOutput}
 	cmd := exec.Command(path, argv[1:]...)
 	cmd.Args, cmd.Dir, cmd.Env = argv, dir, env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.Stdin), &out, &out
+	if len(r.Stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(r.Stdin)
+	}
+	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := runBound(ctx, cmd); err != nil {
 		return ExecRes{}, err
 	}
