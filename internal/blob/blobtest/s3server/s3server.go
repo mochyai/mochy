@@ -59,10 +59,9 @@ func Main(m *testing.M) int {
 var shared = &sharedServer{}
 
 type sharedServer struct {
-	on   bool
-	mu   sync.Mutex
-	name string
-	srv  *Server
+	on  bool
+	mu  sync.Mutex
+	srv *Server
 }
 
 func (sh *sharedServer) get(t *testing.T) *Server {
@@ -73,27 +72,21 @@ func (sh *sharedServer) get(t *testing.T) *Server {
 		return sh.srv
 	}
 	RequireDocker(t)
-	s := startContainer(t, true, func(name string) {
-		sh.name = name
-	})
+	s := startContainer(t, true)
 	sh.srv = s
 	return s
 }
 
 func (sh *sharedServer) remove() error {
 	sh.mu.Lock()
-	name := sh.name
-	if name == "" && sh.srv != nil {
-		name = sh.srv.name
-	}
-	sh.name = ""
+	s := sh.srv
 	sh.srv = nil
 	sh.mu.Unlock()
-	if name == "" {
+	if s == nil {
 		return nil
 	}
-	if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil {
-		return fmt.Errorf("docker rm %s: %w %s", name, err, out)
+	if out, err := exec.Command("docker", "rm", "-f", s.name).CombinedOutput(); err != nil {
+		return fmt.Errorf("docker rm %s: %w %s", s.name, err, out)
 	}
 	return nil
 }
@@ -140,22 +133,26 @@ func Start(t *testing.T) *Server {
 		return s
 	}
 	RequireDocker(t)
-	s := startContainer(t, false, nil)
+	s := startContainer(t, false)
 	Isolate(t)
 	return s
 }
 
-func startContainer(t *testing.T, isShared bool, onStarted func(name string)) *Server {
+func startContainer(t *testing.T, isShared bool) *Server {
 	t.Helper()
 	name := "mochy-s3-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	// Docker picks the host port: a port chosen here and freed before the
 	// run can be taken by a parallel test in between.
 	docker(t, 3*time.Minute, "run", "-d", "--name", name, "-p", "127.0.0.1::9000", "--tmpfs", "/data",
 		"-e", "MINIO_ROOT_USER="+AccessKey, "-e", "MINIO_ROOT_PASSWORD="+SecretKey, Image, "server", "/data")
-	if onStarted != nil {
-		onStarted(name)
-	}
-	if !isShared {
+	ready := false
+	if isShared {
+		defer func() {
+			if !ready {
+				_ = exec.Command("docker", "rm", "-f", name).Run() // best-effort cleanup on partial shared startup
+			}
+		}()
+	} else {
 		t.Cleanup(func() {
 			if out, err := exec.Command("docker", "rm", "-f", name).CombinedOutput(); err != nil {
 				t.Errorf("docker rm %s: %v %s", name, err, out)
@@ -165,6 +162,7 @@ func startContainer(t *testing.T, isShared bool, onStarted func(name string)) *S
 	s := &Server{Endpoint: "http://" + hostPort(t, name, "9000/tcp"), name: name, shared: isShared}
 	s.waitReady(t)
 	docker(t, time.Minute, "exec", s.name, "mc", "alias", "set", "local", "http://127.0.0.1:9000", AccessKey, SecretKey)
+	ready = true
 	return s
 }
 
