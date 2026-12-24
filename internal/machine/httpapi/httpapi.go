@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -26,7 +25,7 @@ type Config struct {
 	// SiteURL is the web app's origin: pairings are approved on its devices
 	// page. Empty sends the daemon no links, and its user types the code.
 	SiteURL string
-	Peers   Peers
+	Peers   httpkit.TrustedProxies
 	Log     *slog.Logger
 }
 
@@ -148,38 +147,4 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	httpkit.WriteJSON(w, status, v)
-}
-
-// Peers are the reverse proxies whose CF-Connecting-IP header is believed
-// for per-address limits; none trusts no header.
-type Peers []*net.IPNet
-
-// ClientIP keys per-address limits: the direct peer, or the address in
-// CF-Connecting-IP when that peer is a trusted proxy. Anyone else could
-// forge the header for a fresh budget per request.
-func (p Peers) ClientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if !p.trusted(host) {
-		return host
-	}
-	if fwd := net.ParseIP(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); fwd != nil {
-		return fwd.String()
-	}
-	return host
-}
-
-func (p Peers) trusted(host string) bool {
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	for _, n := range p {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
 }

@@ -137,7 +137,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	opt := wire.Options{Extension: cfg.Extension, Version: version, Deploy: cfg.Deploy, SkillsDirs: cfg.SkillsDirs,
 		SiteURL: cfg.SiteURL, BaseURL: cfg.BaseURL, ModelAttachmentKey: cfg.ModelAttachmentKey, ModelEdge: cfg.ModelEdge,
-		Web: webDefault, Memory: cfg.Memory, Titles: cfg.Titles, Machines: cfg.Machines,
+		Web: webDefault, Memory: cfg.Memory, Titles: cfg.Titles, Machines: cfg.Machines, TrustedProxies: cfg.TrustedProxies,
 		ModelCatalogURL: catalogsync.ResolveURL(cfg.ModelCatalogURL), OTLP: cfg.OTLP}
 	if cfg.FrontendDir != "" {
 		opt.Frontend = os.DirFS(cfg.FrontendDir)

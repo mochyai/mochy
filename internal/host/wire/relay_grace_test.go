@@ -135,7 +135,7 @@ func TestRealGraceTimingAndQueuedCancel(t *testing.T) {
 			keys := testKeys(t)
 			plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
 			plan.Egress.BlockPrivateNetworks = false
-			ms, err := buildMachine(db, keys, clk, &Machines{Grace: &grace}, "")
+			ms, err := buildMachine(db, keys, clk, &Machines{Grace: &grace}, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

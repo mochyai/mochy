@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/machine/app"
@@ -142,17 +143,13 @@ func TestPairingMalformedNamesNotFound(t *testing.T) {
 	}
 }
 
-func mustCIDR(s string) *net.IPNet {
-	_, n, err := net.ParseCIDR(s)
-	if err != nil {
-		panic(err)
-	}
-	return n
+func mustCIDR(s string) netip.Prefix {
+	return netip.MustParsePrefix(s)
 }
 
-// CF-Connecting-IP is believed only from a trusted proxy.
+// Forwarded headers are believed only from a trusted proxy.
 func TestClientIPTrustsProxyHeaderOnlyFromTrustedPeers(t *testing.T) {
-	peers := httpapi.Peers{mustCIDR("10.0.0.0/8"), mustCIDR("2001:db8::/32")}
+	peers := httpkit.TrustedProxies{mustCIDR("10.0.0.0/8"), mustCIDR("2001:db8::/32")}
 	for _, tc := range []struct{ remote, header, want string }{
 		{"10.1.2.3:443", "203.0.113.9", "203.0.113.9"},
 		{"[2001:db8::1]:443", "203.0.113.9", "203.0.113.9"},
@@ -169,6 +166,28 @@ func TestClientIPTrustsProxyHeaderOnlyFromTrustedPeers(t *testing.T) {
 		if got := peers.ClientIP(r); got != tc.want {
 			t.Errorf("ClientIP(%s, %q) = %q, want %q", tc.remote, tc.header, got, tc.want)
 		}
+	}
+}
+
+// X-Forwarded-For (peeled right-to-left across trusted hops) and X-Real-IP
+// separate per-IP pairing budgets behind a trusted proxy.
+func TestPairStartTrustedProxyForwardedHeadersSeparateBuckets(t *testing.T) {
+	peers := httpkit.TrustedProxies{mustCIDR("10.0.0.0/8")}
+	h := httpapi.Handler(httpapi.Config{Service: newService(t, app.PairingConfig{StartsPerIP: 1}), Peers: peers, Log: slog.Default()})
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	req := proto.PairStartRequest{PublicKey: pub}
+
+	if code := post(t, h, proto.PathPairStart, "10.0.0.2:443", http.Header{"X-Forwarded-For": {"203.0.113.1, 10.0.0.1"}}, req, nil); code != http.StatusOK {
+		t.Fatalf("first XFF client = %d, want 200", code)
+	}
+	if code := post(t, h, proto.PathPairStart, "10.0.0.2:443", http.Header{"X-Forwarded-For": {"203.0.113.2, 10.0.0.1"}}, req, nil); code != http.StatusOK {
+		t.Fatalf("second XFF client = %d, want 200", code)
+	}
+	if code := post(t, h, proto.PathPairStart, "10.0.0.2:443", http.Header{"X-Forwarded-For": {"198.51.100.9, 203.0.113.1, 10.0.0.1"}}, req, nil); code != http.StatusTooManyRequests {
+		t.Fatalf("repeated first XFF client with forged left hop = %d, want 429", code)
+	}
+	if code := post(t, h, proto.PathPairStart, "10.0.0.2:443", http.Header{"X-Real-Ip": {"203.0.113.3"}}, req, nil); code != http.StatusOK {
+		t.Fatalf("X-Real-IP client = %d, want 200", code)
 	}
 }
 

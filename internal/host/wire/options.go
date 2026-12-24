@@ -9,6 +9,7 @@ import (
 
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
@@ -74,6 +75,9 @@ type Options struct {
 	RetryBackoff func(attempt int) time.Duration
 	// Machines turns user machines on; nil leaves them off.
 	Machines *Machines
+	// TrustedProxies are the reverse-proxy CIDRs whose forwarded client-IP
+	// headers (X-Forwarded-For, X-Real-IP, CF-Connecting-IP) are trusted.
+	TrustedProxies httpkit.TrustedProxies
 	// DisableCloudSpace turns off cloud space tools, routes, user skills, and
 	// space:/ reads while keeping chat attachments and local image reads
 	// working. Zero value (false) leaves cloud space enabled.

@@ -21,6 +21,7 @@ import (
 	"github.com/mochyai/mochy/internal/host/data/logfile"
 	"github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/host/wire"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity/builtin"
 	identitydomain "github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/identity/oidc"
@@ -121,6 +122,9 @@ type config struct {
 	// Machines is the old machines section when it is on; nil serves no
 	// user machines.
 	Machines *wire.Machines
+	// TrustedProxies is the deduplicated union of server.trusted_proxies and
+	// machines.trusted_proxies.
+	TrustedProxies httpkit.TrustedProxies
 	// Disabled lists the configured parts this server does not link; run warns of
 	// each and starts without it.
 	Disabled []string
@@ -441,6 +445,9 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 				return config{}, err
 			}
 		}
+	}
+	if c.TrustedProxies, err = trustedProxiesOf(file, getenv); err != nil {
+		return config{}, err
 	}
 	skills := ""
 	if c.Deploy, skills, err = deployOf(file, c.DeployConfig, getenv); err != nil {

@@ -5,11 +5,13 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 )
 
 // The old file's blocks that the settings table does not read whole. Each
@@ -26,6 +28,7 @@ type serverSection struct {
 	// read it. Unset is http://localhost:52538.
 	BaseURL        string        `yaml:"base_url"`
 	PreviewDomain  string        `yaml:"preview_domain"`
+	TrustedProxies []string      `yaml:"trusted_proxies"`
 	LogLevel       string        `yaml:"log_level"`
 	LogFormat      string        `yaml:"log_format"`
 	Log            logSection    `yaml:"log"`
@@ -239,6 +242,36 @@ func importsPerMinute(f *deployFile) int {
 	return f.ConversationImport.RequestsPerMinute
 }
 
+// trustedProxiesOf combines server.trusted_proxies (overridden by
+// MOCHY_TRUSTED_PROXIES) with machines.trusted_proxies when user machines are
+// enabled.
+func trustedProxiesOf(f *deployFile, getenv func(string) string) (httpkit.TrustedProxies, error) {
+	var serverRaw []string
+	if f != nil {
+		serverRaw = f.Server.TrustedProxies
+	}
+	if v := getenv("MOCHY_TRUSTED_PROXIES"); v != "" {
+		serverRaw = strings.Split(v, ",")
+	}
+	out, err := httpkit.ParseTrustedProxies(serverRaw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: server.trusted_proxies: %w", domain.ErrInvalidConfig, err)
+	}
+	if f == nil || !f.Machines.Enabled {
+		return out, nil
+	}
+	machineProxies, err := httpkit.ParseTrustedProxies(f.Machines.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("%w: machines.trusted_proxies: %w", domain.ErrInvalidConfig, err)
+	}
+	for _, prefix := range machineProxies {
+		if !slices.Contains(out, prefix) {
+			out = append(out, prefix)
+		}
+	}
+	return out, nil
+}
+
 // oldDefaults are the old loader's defaults of the validated limits.
 func oldDefaults(f *deployFile) {
 	ce, m := &f.ClientExecutor, &f.Machines
@@ -291,10 +324,8 @@ func validateMachinesConfig(cfg *deployFile, authEnabled bool) error {
 	if m.PairingStartsPerIPMinute < 0 || m.PairingStartsPerMinute < 0 || m.PairingLookupsPerUserMinute < 0 {
 		return fmt.Errorf("machines pairing rate limits cannot be negative")
 	}
-	for _, raw := range m.TrustedProxies {
-		if _, _, err := net.ParseCIDR(strings.TrimSpace(raw)); err != nil {
-			return fmt.Errorf("invalid machines.trusted_proxies entry %q: want a CIDR such as 10.0.0.0/8 or 203.0.113.7/32", raw)
-		}
+	if _, err := httpkit.ParseTrustedProxies(m.TrustedProxies); err != nil {
+		return fmt.Errorf("machines.trusted_proxies: %w", err)
 	}
 	// Pings must arrive well within the read deadline both sides keep.
 	maxPing := int(machineReadTimeout / time.Second * 2 / 3)

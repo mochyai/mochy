@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net"
 	"strings"
 	"time"
 
@@ -33,11 +32,6 @@ func machinesOf(f *deployFile) *wire.Machines {
 	if g := m.PendingGraceSeconds; g != nil {
 		grace := time.Duration(*g) * time.Second
 		out.Grace = &grace
-	}
-	for _, raw := range m.TrustedProxies {
-		if _, n, err := net.ParseCIDR(strings.TrimSpace(raw)); err == nil {
-			out.TrustedProxies = append(out.TrustedProxies, n)
-		}
 	}
 	return out
 }

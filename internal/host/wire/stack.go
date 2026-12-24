@@ -227,7 +227,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		userSkills = s.Files.userSkills()
 	}
 	s.AgentCfg = agentStack{Global: openSkills(opt.SkillsDirs), User: userSkills, deploy: opt.Deploy}
-	if s.Machine, err = buildMachine(db, keys, s.Clock, opt.Machines, opt.SiteURL); err != nil {
+	if s.Machine, err = buildMachine(db, keys, s.Clock, opt.Machines, opt.SiteURL, opt.TrustedProxies); err != nil {
 		return nil, err
 	}
 	server := serverSender(plan, s.Clock)
@@ -240,6 +240,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 			DB: db, Clock: s.Clock, Channels: s.Model.Metered,
 			Credit: s.Model.Ledger.Credit, Debit: s.Model.Ledger.Debit,
 			Sender: server, Queue: s.Queue, Kinds: s.Kinds,
+			TrustedProxies: opt.TrustedProxies,
 		})
 		if err != nil {
 			return nil, err

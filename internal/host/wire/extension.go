@@ -6,6 +6,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	envapp "github.com/mochyai/mochy/internal/environment/app"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/store"
@@ -19,14 +20,15 @@ type Extension struct {
 	Build      func(context.Context, ExtensionDeps) (ExtensionRuntime, error)
 }
 type ExtensionDeps struct {
-	DB       store.DB
-	Clock    kernel.Clock
-	Credit   *usageapp.Credit
-	Debit    *usageapp.Debit
-	Channels modelapp.MeteredChannels
-	Sender   egress.Sender
-	Queue    *workapp.Queue
-	Kinds    *workapp.Registry
+	DB             store.DB
+	Clock          kernel.Clock
+	Credit         *usageapp.Credit
+	Debit          *usageapp.Debit
+	Channels       modelapp.MeteredChannels
+	Sender         egress.Sender
+	Queue          *workapp.Queue
+	Kinds          *workapp.Registry
+	TrustedProxies httpkit.TrustedProxies
 }
 type ExtensionRuntime struct {
 	Extensions  []string

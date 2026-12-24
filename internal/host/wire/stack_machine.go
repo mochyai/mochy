@@ -3,12 +3,12 @@ package wire
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
 
 	egressapp "github.com/mochyai/mochy/internal/egress/app"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/data/sealbox"
@@ -37,8 +37,6 @@ type Machines struct {
 	// Grace is how long calls wait for a dropped daemon; nil is the
 	// default, zero fails them at once.
 	Grace *time.Duration
-	// TrustedProxies are the peers whose CF-Connecting-IP is believed.
-	TrustedProxies []*net.IPNet
 	// Pairing limits, per minute.
 	PairingStartsPerIP    int64
 	PairingStarts         int64
@@ -57,7 +55,7 @@ type machineStack struct {
 	cfg      *Machines
 }
 
-func buildMachine(db store.DB, keys Keys, clk kernel.Clock, cfg *Machines, siteURL string) (*machineStack, error) {
+func buildMachine(db store.DB, keys Keys, clk kernel.Clock, cfg *Machines, siteURL string, trusted httpkit.TrustedProxies) (*machineStack, error) {
 	box, err := sealbox.New(keys.MachineRelay)
 	if err != nil {
 		return nil, err
@@ -85,11 +83,10 @@ func buildMachine(db store.DB, keys Keys, clk kernel.Clock, cfg *Machines, siteU
 	}
 	if cfg != nil {
 		log := slog.Default()
-		peers := machinehttp.Peers(cfg.TrustedProxies)
 		mux := http.NewServeMux()
-		mux.Handle("/machine/v1/pair/", machinehttp.Handler(machinehttp.Config{Service: svc, SiteURL: siteURL, Peers: peers, Log: log}))
+		mux.Handle("/machine/v1/pair/", machinehttp.Handler(machinehttp.Config{Service: svc, SiteURL: siteURL, Peers: trusted, Log: log}))
 		ws := machinews.Handler(machinews.Config{Service: svc, Clock: clk, MaxMessageBytes: cfg.MaxMessageBytes,
-			PingInterval: cfg.PingInterval, Peers: peers, Log: log})
+			PingInterval: cfg.PingInterval, Peers: trusted, Log: log})
 		mux.Handle("/machine/", ws)
 		m.Daemon = mux
 	}

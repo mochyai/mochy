@@ -16,11 +16,11 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/ratelimit"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
-	"github.com/mochyai/mochy/internal/machine/httpapi"
 	"github.com/mochyai/mochy/internal/machine/proto"
 )
 
@@ -35,7 +35,7 @@ type Config struct {
 	PingInterval time.Duration
 	// ConnectsPerMinute bounds new connections per address.
 	ConnectsPerMinute int64
-	Peers             httpapi.Peers
+	Peers             httpkit.TrustedProxies
 	Log               *slog.Logger
 }
 

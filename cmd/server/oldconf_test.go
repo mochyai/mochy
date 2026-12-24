@@ -456,3 +456,69 @@ server:
 		t.Errorf("warnings %q", c.Warnings)
 	}
 }
+
+func TestServerTrustedProxies(t *testing.T) {
+	file := writeFile(t, authOnFile+`server:
+  trusted_proxies: ["10.0.0.0/8", "172.16.0.0/16"]
+machines:
+  enabled: true
+  trusted_proxies: ["172.16.0.0/16", "192.168.1.1/32"]
+`)
+	c, err := parseConfig([]string{"--state-dir", "/s", "-conf", file}, func(string) string { return "" }, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(c.TrustedProxies))
+	for i, p := range c.TrustedProxies {
+		got[i] = p.String()
+	}
+	want := []string{"10.0.0.0/8", "172.16.0.0/16", "192.168.1.1/32"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("trusted proxies = %v, want %v", got, want)
+	}
+
+	c, err = parseConfig([]string{"--state-dir", "/s", "-conf", file}, func(k string) string {
+		return map[string]string{"MOCHY_TRUSTED_PROXIES": "2001:db8::/32"}[k]
+	}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = make([]string, len(c.TrustedProxies))
+	for i, p := range c.TrustedProxies {
+		got[i] = p.String()
+	}
+	want = []string{"2001:db8::/32", "172.16.0.0/16", "192.168.1.1/32"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("env override trusted proxies = %v, want %v", got, want)
+	}
+
+	c, err = parseConfig([]string{"--state-dir", "/s"}, func(k string) string {
+		return map[string]string{"MOCHY_TRUSTED_PROXIES": "10.0.0.0/8"}[k]
+	}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.TrustedProxies) != 1 || c.TrustedProxies[0].String() != "10.0.0.0/8" {
+		t.Fatalf("no-file env trusted proxies = %v", c.TrustedProxies)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body string
+		env  map[string]string
+	}{
+		{"bad server.trusted_proxies in file", "server: {trusted_proxies: ['10.0.0.1']}\n", nil},
+		{"bad MOCHY_TRUSTED_PROXIES without file", "", map[string]string{"MOCHY_TRUSTED_PROXIES": "not-a-cidr"}},
+		{"bad MOCHY_TRUSTED_PROXIES with file", "server: {}\n", map[string]string{"MOCHY_TRUSTED_PROXIES": "10.0.0.1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"--state-dir", "/s"}
+			if tc.body != "" {
+				args = append(args, "-conf", writeFile(t, tc.body))
+			}
+			if _, err := parseConfig(args, func(k string) string { return tc.env[k] }, io.Discard); !errors.Is(err, domain.ErrInvalidConfig) {
+				t.Fatalf("err = %v, want ErrInvalidConfig", err)
+			}
+		})
+	}
+}
