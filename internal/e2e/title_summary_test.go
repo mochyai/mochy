@@ -100,7 +100,7 @@ func TestTitleSummaryDefaultEnabledAndLifecycle(t *testing.T) {
 				return b.Running && b.Title == "缓存穿透排查"
 			})
 			gate.Release()
-			stream.toEnd(t)
+			stream.requireSuccess(t)
 			if got := len(sumUp.ChatRequests()); got != 1 {
 				t.Fatalf("dedicated summary upstream requests = %d, want 1", got)
 			}
@@ -108,7 +108,7 @@ func TestTitleSummaryDefaultEnabledAndLifecycle(t *testing.T) {
 
 			// Turn 2: no background title summary on turn 2.
 			chatUp.Enqueue(fakeoai.Text("可以再配合布隆过滤器拦截不存在的键"))
-			s.follow(s.send(adm.Branch, preset, "那布隆过滤器需要怎么设计"), "").toEnd(t)
+			s.follow(s.send(adm.Branch, preset, "那布隆过滤器需要怎么设计"), "").requireSuccess(t)
 			if got := len(chatUp.ChatRequests()); got != 2 {
 				t.Fatalf("requests after turn 2 = %d, want 2 (no summary on turn 2)", got)
 			}
@@ -116,7 +116,7 @@ func TestTitleSummaryDefaultEnabledAndLifecycle(t *testing.T) {
 			// Turn 3: topic shifts -> progressive re-evaluation receives <current_title>
 			// and records the replaced title in previous_titles for search.
 			chatUp.Enqueue(fakeoai.Text("先用 EXPLAIN 分析慢查询并建联合索引"), fakeoai.Text("数据库索引优化"))
-			s.follow(s.send(adm.Branch, preset, "顺便问下数据库慢查询怎么建联合索引"), "").toEnd(t)
+			s.follow(s.send(adm.Branch, preset, "顺便问下数据库慢查询怎么建联合索引"), "").requireSuccess(t)
 			eventually(t, "turn 3 title updated", func() bool {
 				b := s.activity()[adm.Branch]
 				return b.Title == "数据库索引优化" && slices.Contains(b.PreviousTitles, "缓存穿透排查")
@@ -147,7 +147,7 @@ func TestTitleSummaryDefaultEnabledAndLifecycle(t *testing.T) {
 			}
 			chatUp.Enqueue(fakeoai.Text("已收到关闭后的消息"))
 			adm3 := s.newTree(preset, "关闭自动总结后的第一条消息内容很长用来验证占位标题")
-			s.follow(adm3, "").toEnd(t)
+			s.follow(adm3, "").requireSuccess(t)
 			if got := len(sumUp.ChatRequests()); got != 1 {
 				t.Fatalf("summary upstream called while disabled: %d requests", got)
 			}
@@ -167,7 +167,7 @@ func TestTitleSummaryDefaultEnabledAndLifecycle(t *testing.T) {
 		up := fakeoai.New(t, fakeoai.Text("桌面端日志排查"), fakeoai.Text("桌面端日志排查"))
 		preset, _ := d.configureModelAndPreset(up, "desk")
 		adm := d.newTree(preset, "帮我看一下桌面应用启动时的日志报错信息")
-		d.follow(adm, "").toEnd(t)
+		d.checkCompleted(adm, d.follow(adm, "").toEnd(t), "桌面端日志排查")
 		eventually(t, "desktop title summarized", func() bool {
 			return d.activity()[adm.Branch].Title == "桌面端日志排查"
 		})
@@ -205,7 +205,7 @@ func TestSetSessionTitleToolPrecedenceAndSubagentExclusion(t *testing.T) {
 				return s.activity()[adm.Branch].Title == "自动生成标题"
 			})
 			gate.Release()
-			stream.toEnd(t)
+			s.checkCompleted(adm, stream.toEnd(t), "已经帮你改名")
 			if got := s.activity()[adm.Branch].Title; got != "工具改定标题" {
 				t.Fatalf("title after SetSessionTitle = %q, want 工具改定标题", got)
 			}
@@ -226,7 +226,7 @@ func TestSetSessionTitleToolPrecedenceAndSubagentExclusion(t *testing.T) {
 				}}},
 				fakeoai.Text("尊重手动标题"),
 			)
-			s.follow(s.send(adm.Branch, parentPreset, "再试试改标题"), "").toEnd(t)
+			s.follow(s.send(adm.Branch, parentPreset, "再试试改标题"), "").requireSuccess(t)
 			if got := s.activity()[adm.Branch].Title; got != "手动改定标题" {
 				t.Fatalf("user title overwritten: %q", got)
 			}
@@ -245,7 +245,7 @@ func TestSetSessionTitleToolPrecedenceAndSubagentExclusion(t *testing.T) {
 				}}},
 				fakeoai.Text("delegation done"),
 			)
-			s.follow(s.send(adm.Branch, parentPreset, "派一个子代理检查一下"), "").toEnd(t)
+			s.follow(s.send(adm.Branch, parentPreset, "派一个子代理检查一下"), "").requireSuccess(t)
 			eventually(t, "subagent called", func() bool { return len(childUp.ChatRequests()) == 1 })
 
 			toolNames := func(raw []byte) []string {
@@ -294,7 +294,7 @@ func TestForkedIndependentLineTitleSummary(t *testing.T) {
 			chatUp.Enqueue(fakeoai.Text("主线回复一"))
 			sumUp.Enqueue(fakeoai.Text("主线性能分析"))
 			mainAdm := s.newTree(preset, "先分析一下主线的服务端内存占用问题")
-			s.follow(mainAdm, "").toEnd(t)
+			s.follow(mainAdm, "").requireSuccess(t)
 			eventually(t, "primary turn 1 title", func() bool {
 				return s.activity()[mainAdm.Branch].Title == "主线性能分析"
 			})
@@ -302,13 +302,13 @@ func TestForkedIndependentLineTitleSummary(t *testing.T) {
 			forkAnchor := hist[len(hist)-1].Body.ID
 
 			chatUp.Enqueue(fakeoai.Text("主线回复二"))
-			s.follow(s.send(mainAdm.Branch, preset, "继续看堆快照分配热点"), "").toEnd(t)
+			s.follow(s.send(mainAdm.Branch, preset, "继续看堆快照分配热点"), "").requireSuccess(t)
 			chatUp.Enqueue(fakeoai.Text("主线回复三"))
 			sumUp.Enqueue(fakeoai.Text("主线性能分析"))
-			s.follow(s.send(mainAdm.Branch, preset, "确认对象池复用效果"), "").toEnd(t)
+			s.follow(s.send(mainAdm.Branch, preset, "确认对象池复用效果"), "").requireSuccess(t)
 			eventually(t, "primary turn 3 summary ran", func() bool { return len(sumUp.ChatRequests()) == 2 })
 			chatUp.Enqueue(fakeoai.Text("主线回复四"))
-			s.follow(s.send(mainAdm.Branch, preset, "再检查一下长连接缓冲区的复用率"), "").toEnd(t)
+			s.follow(s.send(mainAdm.Branch, preset, "再检查一下长连接缓冲区的复用率"), "").requireSuccess(t)
 
 			// Fork after turn 1 and drive 3 turns on the fork to form an independent line.
 			var forkAdm admission
@@ -318,19 +318,19 @@ func TestForkedIndependentLineTitleSummary(t *testing.T) {
 				"message": map[string]any{"content": "分叉话题：讨论移动端离线缓存同步方案"},
 				"agent":   map[string]any{"preset_id": preset},
 			}, http.StatusAccepted, &forkAdm)
-			s.follow(forkAdm, "").toEnd(t)
+			s.follow(forkAdm, "").requireSuccess(t)
 
 			// Fork Turn 2 is still a short non-primary fork under line "0":
 			// must NOT trigger an automatic summary request.
 			chatUp.Enqueue(fakeoai.Text("分叉回复二"))
-			s.follow(s.send(forkAdm.Branch, preset, "冲突合并用版本号还是时间戳"), "").toEnd(t)
+			s.follow(s.send(forkAdm.Branch, preset, "冲突合并用版本号还是时间戳"), "").requireSuccess(t)
 			if got := len(sumUp.ChatRequests()); got != 2 {
 				t.Fatalf("short fork turn 2 unexpectedly triggered summary: %d requests, want 2", got)
 			}
 
 			chatUp.Enqueue(fakeoai.Text("分叉回复三"))
 			sumUp.Enqueue(fakeoai.Text("离线缓存同步方案"))
-			s.follow(s.send(forkAdm.Branch, preset, "离线队列断网重连怎么退避"), "").toEnd(t)
+			s.follow(s.send(forkAdm.Branch, preset, "离线队列断网重连怎么退避"), "").requireSuccess(t)
 
 			eventually(t, "forked independent line title summarized", func() bool {
 				return s.activity()[forkAdm.Branch].Title == "离线缓存同步方案"

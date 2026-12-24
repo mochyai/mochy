@@ -189,7 +189,9 @@ func (c *computer) logs() string {
 func (c *computer) start() {
 	c.t.Helper()
 	c.cmd = exec.Command(bins.mochy, "run", "--workdir", c.workDir)
-	c.cmd.Env = append(os.Environ(), "MOCHY_HOME="+c.home)
+	// Isolate HOME/ZDOTDIR on the child process so login-env and interactive
+	// terminal shells never source personal shell dotfiles.
+	c.cmd.Env = append(withoutEnv(os.Environ(), "HOME", "ZDOTDIR"), "HOME="+c.home, "MOCHY_HOME="+c.home)
 	c.cmd.Stdout, c.cmd.Stderr = c, c
 	if err := c.cmd.Start(); err != nil {
 		c.t.Fatal(err)

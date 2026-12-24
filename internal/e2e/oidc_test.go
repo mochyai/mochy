@@ -345,6 +345,7 @@ func uploadAvatar(t *testing.T, c *client, session *http.Cookie, data []byte) {
 // A restart preserves both an existing session and a login in progress.
 // Each must resolve to the same profile, history, files and paired computer.
 func TestOIDCLoginAcrossRestart(t *testing.T) {
+	t.Parallel()
 	idp := oidctest.New(t, time.Now)
 	idp.SetUser("member", oidctest.User{Name: "Original", Email: "same@example.org"})
 	dsn, dir := sqliteEngine.dsn(t), t.TempDir()
@@ -359,7 +360,7 @@ func TestOIDCLoginAcrossRestart(t *testing.T) {
 	member := signedIn(t, idp, before.addr(), "member")
 	up := fakeoai.New(t, fakeoai.Reply{Content: []string{"preserved"}})
 	adm := member.newTree(member.configure(up), "hello")
-	member.follow(adm, "").toEnd(t)
+	member.follow(adm, "").requireSuccess(t)
 	file := upload(t, member, "sample.txt", "fixture")
 	device := pairComputer(t, &proc{client: member}).id
 

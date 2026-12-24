@@ -55,7 +55,12 @@ func TestPairedComputerFilesAndTerminal(t *testing.T) {
 }
 
 func TestDesktopMachineFilesAndTerminal(t *testing.T) {
-	d := startDesktop(t, filepath.Join(t.TempDir(), "state"))
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := startDesktopInHome(t, filepath.Join(t.TempDir(), "state"), home)
 	var device struct {
 		HostID string `json:"host_id"`
 	}
@@ -65,8 +70,8 @@ func TestDesktopMachineFilesAndTerminal(t *testing.T) {
 		WorkDir string `json:"work_dir"`
 	}
 	d.call(http.MethodGet, root, nil, http.StatusOK, &detail)
-	if detail.WorkDir == "" {
-		t.Fatal("local computer missing its working directory")
+	if detail.WorkDir != filepath.ToSlash(home) {
+		t.Fatalf("local computer work_dir = %q, want %q", detail.WorkDir, filepath.ToSlash(home))
 	}
 	checkMachineTerminal(t, d, root, "pwd", detail.WorkDir)
 }

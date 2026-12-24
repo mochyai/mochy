@@ -101,6 +101,7 @@ func TestPartitionOneInstanceFromPG(t *testing.T) {
 // back it learns of the stop anyway and ends the run stopped, which both
 // servers' followers see.
 func TestStopMissedDuringPartitionReachesHolder(t *testing.T) {
+	t.Parallel()
 	dsn, dir := pgEngine.dsn(t), t.TempDir()
 	link := linkPG(t, dsn)
 	gate := fakeoai.NewGate()
@@ -149,6 +150,7 @@ func TestStopMissedDuringPartitionReachesHolder(t *testing.T) {
 // run ends once. The listener reconnects, so a stop made on the other
 // server reaches this one's next run.
 func TestPGOutageMidRun(t *testing.T) {
+	t.Parallel()
 	dsn, dir := pgEngine.dsn(t), t.TempDir()
 	link := linkPG(t, dsn)
 	gate := fakeoai.NewGate()

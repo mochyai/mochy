@@ -32,6 +32,7 @@ func branchByToolCall(u activityUpdate, parent, call string) string {
 // Stopping the parent then ends the foreground child only; the background
 // child finishes and its report still reaches the branch.
 func TestS17DelegateAcrossInstances(t *testing.T) {
+	t.Parallel()
 	dsn, dir := pgEngine.dsn(t), t.TempDir()
 	flags := []string{"--lease-ttl", "2s"}
 	parentUp, childUp := fakeoai.New(t), fakeoai.New(t)

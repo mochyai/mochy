@@ -109,6 +109,14 @@ func startDesktop(t *testing.T, stateDir string) *proc {
 	return startDesktopWithEnv(t, stateDir, true)
 }
 
+// startDesktopInHome runs the desktop binary with an isolated HOME (and no
+// ZDOTDIR) in the child environment so parallel tests never mutate process env
+// or source personal shell profiles.
+func startDesktopInHome(t *testing.T, stateDir, home string) *proc {
+	t.Helper()
+	return startDesktopWithEnv(t, stateDir, true, "HOME="+home)
+}
+
 // startDesktopWithTitles runs the desktop binary with its real default title
 // summarization configuration (MOCHY_TITLE_SUMMARY unset -> enabled).
 func startDesktopWithTitles(t *testing.T, stateDir string) *proc {
@@ -116,10 +124,20 @@ func startDesktopWithTitles(t *testing.T, stateDir string) *proc {
 	return startDesktopWithEnv(t, stateDir, false)
 }
 
-func startDesktopWithEnv(t *testing.T, stateDir string, disableTitles bool) *proc {
+func startDesktopWithEnv(t *testing.T, stateDir string, disableTitles bool, extraEnv ...string) *proc {
 	t.Helper()
 	p := spawn(t, "desktop", bins.desktop, "--state-dir", stateDir, "--listen", "127.0.0.1:0", "--headless")
-	env := append(withoutEnv(os.Environ(), "MOCHY_MEMORIES_DIR", "SKILLS_DIRS", "MOCHY_TITLE_SUMMARY"), "MOCHY_LAUNCH_TOKEN="+desktopToken)
+	drop := []string{"MOCHY_MEMORIES_DIR", "SKILLS_DIRS", "MOCHY_TITLE_SUMMARY"}
+	for _, kv := range extraEnv {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			drop = append(drop, k)
+			if k == "HOME" {
+				drop = append(drop, "ZDOTDIR")
+			}
+		}
+	}
+	env := append(withoutEnv(os.Environ(), drop...), "MOCHY_LAUNCH_TOKEN="+desktopToken)
+	env = append(env, extraEnv...)
 	if disableTitles {
 		env = append(env, "MOCHY_TITLE_SUMMARY=off")
 	}

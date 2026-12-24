@@ -16,6 +16,7 @@ import (
 )
 
 func TestPairedPortPreview(t *testing.T) {
+	t.Parallel()
 	s := startServer(t, "server", sqliteEngine.dsn(t), filepath.Join(t.TempDir(), "state"), append([]string{"--sandbox=none"}, machinesConfig(t, 120)...)...)
 	pc := pairComputer(t, s)
 	pc.start()

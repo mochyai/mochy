@@ -463,12 +463,12 @@ func TestE2BSandboxAndIsolatedBoundaryE2E(t *testing.T) {
 	isoTreeBody := message("isolated-e2b", "hello isolated")
 	isoTreeBody["env_policy"] = "isolated"
 	srv.call(http.MethodPost, "/api/trees", isoTreeBody, http.StatusAccepted, &isoAdm)
-	srv.follow(isoAdm, "").toEnd(t)
+	srv.checkCompleted(isoAdm, srv.follow(isoAdm, "").toEnd(t), "isolated reply")
 	mountByHandOnLockedBranch(t, srv, isoAdm.Branch)
 
 	// Personal tree refuses follow-up message using isolated preset (400).
 	persAdm := srv.newTree(personalPreset, "hello personal")
-	srv.follow(persAdm, "").toEnd(t)
+	srv.checkCompleted(persAdm, srv.follow(persAdm, "").toEnd(t), "personal reply")
 	code, body := srv.do(http.MethodPost, "/api/branches/"+persAdm.Branch+"/messages", message("isolated-e2b", "try mismatch"))
 	if code != http.StatusBadRequest {
 		t.Fatalf("isolated preset on personal branch status = %d, want 400: %s", code, body)
