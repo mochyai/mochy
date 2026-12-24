@@ -140,7 +140,7 @@ SKIP 名单已经按同样规则检查，e2e-frontend 的预期错误白名单�
 - **查什么**：一个包里的规则。只用标准库，表驱动，替身手写；不用断言库和 mock 库，archtest 规则 3 会拦。
 - **命令**：`make verify-test`（依次跑 `verify-guard` 和 `verify-unit`，8.1 节）；`make verify-test P=1` 改并行包数，默认 4。
 - **怎样算过**：退出码 0（**已强制**）。
-- **为什么 `-p 4` 及提前 `internal/run/app`、`internal/work/data`**：纯 Go 的 SQLite 驱动在 `-race` 加多包并行时很慢，执行环境的契约用例会逼近单用例 30 秒的预算。我们限制并行包数为 4，不放宽超时，也不减测试负载。`verify-unit` 把耗时长的 `./internal/run/app` 和原本排在末尾的压力测试包 `./internal/work/data` 写在 `./...` 前面（`go test` 自动去重），让它们尽早与其他包并行；去掉 `-p 4` 能不能稳定通过，没有核实过（待核实）。各主要数据/集成包内已对完全隔离的顶层用例启用 `t.Parallel()`，并接入 `matrix.Main` 复用预迁移模板。
+- **为什么 `-p 4` 及按 `UNIT_EARLY_PKGS` 交错提前启动重型包**：纯 Go 的 SQLite 驱动在 `-race` 加多包并行时很慢，执行环境的契约用例会逼近单用例 30 秒的预算。我们限制并行包数为 4，不放宽超时，也不减测试负载。`verify-unit` 通过 `UNIT_EARLY_PKGS` 按长任务优先（LPT）把耗时长且易拖尾的包写在其余包前面（`go test` 自动去重），并把 PG 压力包与 CPU/SQLite/Docker/WS 包交错排布，让 4 个并行槽持续跑满而不制造 PG 连接尖峰；去掉 `-p 4` 能不能稳定通过，没有核实过（待核实）。各主要数据/集成包内已对完全隔离的顶层用例与独立子测试启用 `t.Parallel()`，并接入 `matrix.Main` / `s3server.Main` 复用预迁移模板与测试容器。
 - **已知缺口**：
   - 任何格式的预设地址用例跳过，门禁都会失败（**已强制**）。
   - 带 `e2e` 构建标签的文件，`go vet ./...` 和 `staticcheck ./...` 都看不到。`make verify-static` 另跑一遍带 `-tags "e2e race"` 的 vet 和 staticcheck（**已强制**）。
@@ -260,7 +260,7 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 2. **上下文之间不成环**（`closure_test.go` 的 `unitCycles`）。Go 本身只禁止包之间成环，这一条把范围扩大到上下文。
 3. **domain 纯净**（`rule2`）：`domain` 包，以及 `kernel`、`runevent`、`rec`、`tool`、`msg/wire` 这几个纯 Go 包，不管直接还是间接，都不能碰到 eino 或任何第三方包。
 4. **第三方白名单**（`rule3`）：eino 只能出现在 `einoPkgs` 列出的包里（模块根、`msg`、`toolrt`、`model/app`、`model/data/protocol`、`run/app/loop`、`tools/app`、`inbox/tool`、`agent/skilltool`、`memory/tool`、`memory/data/llm`、`run/delegatetool`）。pgx 只在 `store/pg` 和 `store/storetest/matrix`，modernc sqlite 只在 `store/sqlite`，yaml 只在 `cmd/server` 和 `agent/app`（Skill front matter），webp 只在 `tools/app`，go-redis 只在 `store/hintbus/redisbus`，miniredis 只在它、`cmd/server` 和 e2e 的测试里。测试里不许用断言库和 mock 库。
-5. **形态提供方只能由 `cmd` 挑**（`rule4`）：`store/pg`、`store/sqlite`、`store/hintbus/redisbus`、`blob/s3`、`identity/local`、`identity/builtin`、`identity/oidc`、`execenv/docker`。`cmd/desktop` 不许链接 `store/pg`、`store/hintbus/redisbus`、`blob/s3`、`identity/oidc`、`execenv/docker`，也不许链接 pgx、go-redis 和 AWS SDK（`aws-sdk-go-v2`，只有 S3 提供方用它）。`cmd/server` 链接 Redis bus 和 go-redis，只在配了 `--hint-bus-url` 时用（D-redis-1）。
+5. **形态提供方只能由 `cmd` 挑**（`rule4`）：`store/pg`、`store/sqlite`、`store/hintbus/redisbus`、`blob/localfs`、`blob/s3`、`identity/local`、`identity/builtin`、`identity/oidc`、`execenv/docker`。`cmd/desktop` 不许链接 `store/pg`、`store/hintbus/redisbus`、`blob/s3`、`identity/oidc`、`execenv/docker`，也不许链接 pgx、go-redis 和 AWS SDK（`aws-sdk-go-v2`，只有 S3 提供方用它）。`cmd/server` 链接 Redis bus 和 go-redis，只在配了 `--hint-bus-url` 时用（D-redis-1）。
 6. **测试专用包只给测试用**（`rule5`）：契约套件、替身、`testkit/`、`e2e`、`archtest`。
 7. **时钟分层**（`clock_test.go` 的 `TestClockLayering`）：`domain` 和 `app` 层不能直接读墙钟，也不能等真实时长（`time.Now`、`time.Sleep`、`time.NewTimer`、`context.WithDeadline` 等），只能经 `kernel.Clock`。data 层可以用计时器和 `Sleep`。例外只能登记在 `mechanismTempo` 里，按棘轮管：多出一处没登记的调用失败，登记了却匹配不到调用也失败。
 8. **`go.mod` 不许打开 `asynctimerchan`**（`TestGoModKeepsSyncTimers`）：时钟契约依赖同步的计时器通道。
@@ -287,7 +287,7 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 - **测试专用包按名字猜**：路径里任何一段以 `test` 结尾、而且比 4 个字符长，就算测试专用。叫 `latest` 的生产包会整包逃出分层和时钟规则（**规划中**：按 `_test` 包名和 `testkit` 路径精确判定）。
 - **函数类型注入和回调不算边**：14 条只看接口。低层声明一个函数类型或带函数字段的结构，由高层填进去，今天没有检查（`work` 的结束钩子、`inbox/app.Listed` 的回调都是这种）。
 - **类型级规则只看当前平台**：`go list` 按本机的 GOOS、GOARCH 和默认构建标签挑文件，只在别的平台上编译的文件不查。
-- **`blob/localfs` 不在形态提供方名单里**：设计文档把它算作形态提供方，代码里的规则更松。层号 0 内部也不比较层号，层号 0 的子包对所有上下文开放。
+- **层号 0 内部不比较层号**：层号 0 的子包对所有上下文开放，彼此之间不做细粒度方向约束。
 
 ### 2.5 e2e
 
@@ -625,8 +625,8 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 | 目标 | 跑什么 |
 |---|---|
 | `verify-static` | gofmt；本模块、singleimpl、skipcheck 的 tidy/vet；Linux、macOS、Windows 的 vet 和 staticcheck；`e2e race` 标签的 vet/staticcheck |
-| `verify-guard` | 单跑 `TestArchitecture` 和 `TestGuard`（`-run` 两个名字都加了锚，不会带上 `TestGuardScripts`）；`singleimpl` 和 `skipcheck` 两个嵌套模块的单测（不依赖数据库或容器） |
-| `verify-unit` | `./internal/run/app ./internal/work/data ./...` 全部包 `-race -count=1 -timeout 15m -p $(P)`，跳过上面两个检查（`TestGuardScripts` 仍在此处跑），输出过 SKIP 名单 |
+| `verify-guard` | 跑完整的 `./internal/archtest`（含 `TestArchitecture`、`TestGuard`、`TestGuardScripts`、类型级规则与所有元测试）；`singleimpl` 和 `skipcheck` 两个嵌套模块的单测（不依赖数据库或容器） |
+| `verify-unit` | 排除 `./internal/archtest` 后的全部包，按 `UNIT_EARLY_PKGS` 交错提前启动重型包，`-race -count=1 -timeout 15m -p $(P)`，输出过 SKIP 名单 |
 | `verify-test` | 依次跑 `verify-guard` 和 `verify-unit`（顶层 `.NOTPARALLEL:` 防止 `make -j` 下 `TestGuard` 的 deadcode 与 `-race` 测试重叠） |
 | `verify-e2e` | 真二进制 `-race -count=1 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e`，输出过 SKIP 名单（`E2E_PARALLEL` 默认 2） |
 | `verify-fuzz` | 每个 Fuzz 目标跑 `FUZZ_TIME`（默认 20s），任何一个失败就停 |
@@ -641,7 +641,7 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 
 只改说明文档时，PR 和 main 都检查提交格式、敏感信息、文件大小和编译产物，跳过后端、前端、浏览器和镜像发布。混合提交按其余路径选择检查，同时保留文档的提交检查。发布前判断是否已有更新版本时也忽略说明文档，避免挡住先前的镜像。
 
-Go 缓存经本地 composite action（`.github/actions/setup-go-cache`）拆成两层（关闭 `actions/setup-go` 内置缓存，避免不同模块集或构建参数的任务共用主键导致残缺快照冻结或互相覆盖）：`GOMODCACHE` 按实际消费的模块范围分键（`verify`/`e2e`/`windows` 仅按根 `go.sum`，`static` 另含 `singleimpl/go.sum` 和钉死工具版本，`harnesses-and-rollback` 另含 `difftest/go.sum`）；各任务独立的 `GOCACHE`（`static` 另含 `~/.cache/staticcheck`）在每次运行恢复、仅 `push` 到 `main` 时回写。
+Go 缓存经本地 composite action（`.github/actions/setup-go-cache`）拆成两层（关闭 `actions/setup-go` 内置缓存，避免不同模块集或构建参数的任务共用主键导致残缺快照冻结或互相覆盖）：`GOMODCACHE` 按实际消费的模块范围分键（`verify`/`e2e`/`windows` 仅按根 `go.sum`，存在时条件计入 `scripts/guard/skipcheck/go.sum`；`static` 另含 `singleimpl/go.sum` 和钉死工具版本；`harnesses-and-rollback` 另含 `difftest/go.sum` 及存在时的 `e2e-frontend/go.sum`）；各任务独立的 `GOCACHE`（`static` 另含 `~/.cache/staticcheck`）在每次运行恢复、仅 `push` 到 `main` 时回写。后端 `image` 任务与验证任务并行执行（PR 仅验证 `Dockerfile` 构建，仅 `main` 推送不可变标签，`:latest` 推广仍由 `ci.yml` 的 `publish` 严格门控）；托管 runner 在未预配置远端 Buildx builder 时启用按 `backend`/`web` 分域的 GHA 层缓存（仅 `main` 回写），保留预配置的远端 builder；前端 `frontend.yml` 与 `live.yml` 缓存 Bun 包缓存与 Playwright 浏览器，并并行化静态检查与前后端构建。
 
 Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡住后续独立检查。
 
