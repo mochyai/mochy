@@ -116,24 +116,34 @@ SKIPCHECK := $(SKIPCHECKMOD) run . -root ../../.. -env $(SKIP_RUN_ENV)
 # verify-test is split into verify-guard and verify-unit so CI can run the
 # database-free guard checks alongside the database-backed race suite while
 # local `make verify` / `make verify-test` still runs both sequentially.
-# TestGuard runs alone, before the race run: its deadcode pass holds about
-# 2.5 GB, which next to P race binaries and the test containers ran an 8 GB
-# CI runner out of memory. Plain go test ./... still runs it. TestArchitecture
-# runs with it and is skipped in the race run, which would only repeat it. Both
-# patterns are anchored on the same two names: an unanchored -run would also
-# take TestGuardScripts, which the race run runs, and it would run twice.
-# Start the long run/app suite and the otherwise late work/data stress tests
-# early so other packages can run while they finish. go test deduplicates the
-# package list. A hung test fails after 15 minutes, inside CI's 30-minute
-# job, and GOTRACEBACK=all prints every goroutine's stack, not only the test's.
+# Full ./internal/archtest runs in verify-guard (where TestGuard's ~2.5 GB
+# deadcode pass runs alone before the race run and static meta-tests like
+# TestGuardScripts and TestTypedRules do not drag down verify-unit under -race).
+# Plain `go test ./...` still runs all of ./internal/archtest.
+# Longest-running packages start first in staggered LPT order (interleaving
+# PG-heavy suites with CPU/SQLite/Docker/WS suites so all P slots stay
+# saturated without PG connection spikes). go test deduplicates the list.
+# A hung test fails after 15 minutes, inside CI's 30-minute job, and
+# GOTRACEBACK=all prints every goroutine's stack, not only the test's.
+UNIT_EARLY_PKGS := ./internal/run/app ./internal/host/wire \
+	./internal/run/app/loop ./internal/machine/ws \
+	./internal/host/wiretest ./internal/tools/app \
+	./cmd/server ./internal/execenv/docker \
+	./internal/work/data ./internal/blob/s3 \
+	./internal/memory/data ./internal/model/app \
+	./internal/execution/data ./cmd/desktop \
+	./internal/files/app ./internal/store/sqlite \
+	./internal/store/storetest/matrix
+
 verify-guard:
-	go test -v -count=1 -timeout 15m -run '^(TestArchitecture|TestGuard)$$' ./internal/archtest
+	go test -v -count=1 -timeout 15m ./internal/archtest
 	$(SINGLEIMPL) test -count=1 ./...
 	$(SKIPCHECKMOD) test -count=1 ./...
 
 verify-unit: export GOTRACEBACK := all
 verify-unit:
-	$(SKIPCHECK) go test -race -count=1 -timeout 15m -p $(P) -skip '^(TestGuard|TestArchitecture)$$' ./internal/run/app ./internal/work/data ./...
+	@pkgs=$$(go list -f '{{if ne .ImportPath "github.com/mochyai/mochy/internal/archtest"}}{{.ImportPath}}{{end}}' ./...) || exit $$?; \
+	$(SKIPCHECK) go test -race -count=1 -timeout 15m -p $(P) $(UNIT_EARLY_PKGS) $$pkgs
 
 verify-test: verify-guard verify-unit
 
@@ -180,4 +190,5 @@ verify-flake: export GOTRACEBACK := all
 verify-flake: verify-fuzz
 	$(SKIPCHECK) go test -race -count=20 -timeout 60m -p $(P) $(FLAKE_PKGS)
 	$(SKIPCHECK) go test -race -count=2 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e ./internal/e2e/...
-	MOCHY_MACHINE_SOAK=1 MOCHY_ACTIVITY_SOAK=1 MOCHY_IDLE_WINDOW=$(IDLE_WINDOW) $(SKIPCHECKMOD) run . -root ../../.. -env $(SOAK_SKIP_ENV) go test -race -count=3 -shuffle=on -timeout 60m -p $(P) -skip '^(TestGuard|TestArchitecture)$$' ./...
+	@pkgs=$$(go list -f '{{if ne .ImportPath "github.com/mochyai/mochy/internal/archtest"}}{{.ImportPath}}{{end}}' ./...) || exit $$?; \
+	MOCHY_MACHINE_SOAK=1 MOCHY_ACTIVITY_SOAK=1 MOCHY_IDLE_WINDOW=$(IDLE_WINDOW) $(SKIPCHECKMOD) run . -root ../../.. -env $(SOAK_SKIP_ENV) go test -race -count=3 -shuffle=on -timeout 60m -p $(P) $(UNIT_EARLY_PKGS) $$pkgs
