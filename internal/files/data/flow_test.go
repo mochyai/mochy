@@ -21,6 +21,7 @@ var (
 // client PUTs to the staging key; the committed attachment and the space
 // entry both carry the measured size and hash.
 func TestUnmeasuredPresignAndRead(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		ctx := t.Context()

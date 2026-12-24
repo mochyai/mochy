@@ -17,6 +17,7 @@ import (
 // files store has no record of (one the old system stored) is allowed,
 // read and signed by its key; whether it exists is the read's question.
 func TestKeyAccessUnrecorded(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		const old = "u/u1/images/legacy-upload.png"
 		if _, err := f.blobs.Put(context.Background(), old, strings.NewReader("png"),

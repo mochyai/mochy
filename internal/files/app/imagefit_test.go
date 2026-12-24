@@ -20,9 +20,11 @@ import (
 
 func makeSolidRGBA(w, h int, c color.RGBA) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := range h {
-		for x := range w {
-			img.SetRGBA(x, y, c)
+	pix := img.Pix
+	if len(pix) >= 4 {
+		pix[0], pix[1], pix[2], pix[3] = c.R, c.G, c.B, c.A
+		for n := 4; n < len(pix); n *= 2 {
+			copy(pix[n:], pix[:n])
 		}
 	}
 	return img
@@ -31,15 +33,13 @@ func makeSolidRGBA(w, h int, c color.RGBA) *image.RGBA {
 func makeNoisyRGBA(w, h int, alpha uint8) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	rng := rand.New(rand.NewPCG(1, 2))
-	for y := range h {
-		for x := range w {
-			img.SetRGBA(x, y, color.RGBA{
-				R: uint8(rng.Uint32()),
-				G: uint8(rng.Uint32()),
-				B: uint8(rng.Uint32()),
-				A: alpha,
-			})
-		}
+	pix := img.Pix
+	for i := 0; i < len(pix); i += 4 {
+		v := rng.Uint32()
+		pix[i] = byte(v)
+		pix[i+1] = byte(v >> 8)
+		pix[i+2] = byte(v >> 16)
+		pix[i+3] = alpha
 	}
 	return img
 }
@@ -47,7 +47,7 @@ func makeNoisyRGBA(w, h int, alpha uint8) *image.RGBA {
 func encodeTestPNG(t *testing.T, img image.Image) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, img); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -106,6 +106,7 @@ func injectLargeAPP2(jpg []byte, totalBytes int) []byte {
 }
 
 func TestFitImageEXIFOrientation(t *testing.T) {
+	t.Parallel()
 	// 40x20 image with top-left red and rest blue.
 	src := makeSolidRGBA(40, 20, color.RGBA{R: 0, G: 0, B: 255, A: 255})
 	for y := range 10 {
@@ -151,6 +152,7 @@ func TestFitImageEXIFOrientation(t *testing.T) {
 }
 
 func TestFitImageTransparentPNGStaysPNG(t *testing.T) {
+	t.Parallel()
 	// Noisy image with semi-transparent pixels; force budget tight enough that
 	// initial full-size PNG does not fit, so it must downscale PNG rather than
 	// flattening onto white JPEG.
@@ -178,6 +180,7 @@ func TestFitImageTransparentPNGStaysPNG(t *testing.T) {
 }
 
 func TestFitImageOpaquePNGOverBudgetBecomesJPEG(t *testing.T) {
+	t.Parallel()
 	raw := encodeTestPNG(t, makeNoisyRGBA(600, 400, 255))
 	limits := InlineFitLimits(80_000)
 	fitted, err := FitImage(context.Background(), raw, limits)
@@ -193,6 +196,7 @@ func TestFitImageOpaquePNGOverBudgetBecomesJPEG(t *testing.T) {
 }
 
 func TestFitImageWideOver8192FitsWithinSideAndArea(t *testing.T) {
+	t.Parallel()
 	// 8200x400 solid PNG (> 2000px MaxInlineSide, <= 64M MaxDecodePixels).
 	raw := encodeTestPNG(t, image.NewGray(image.Rect(0, 0, 8200, 400)))
 	fitted, err := FitImage(context.Background(), raw, InlineFitLimits(domain.MaxInlineFitBytes))
@@ -224,6 +228,7 @@ func TestFitImageWideOver8192FitsWithinSideAndArea(t *testing.T) {
 }
 
 func TestFitImageGIFPassthroughAndFirstFrame(t *testing.T) {
+	t.Parallel()
 	pal := []color.Color{color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}}
 	f1 := image.NewPaletted(image.Rect(0, 0, 10, 10), pal)
 	f2 := image.NewPaletted(image.Rect(0, 0, 10, 10), pal)
@@ -269,6 +274,7 @@ func makePNGHeaderBomb(t *testing.T, w, h uint32) []byte {
 }
 
 func TestFitImageRejectsTruncatedSmallImageAndPixelBomb(t *testing.T) {
+	t.Parallel()
 	// Truncated small image (valid PNG magic, <= 3.5 MiB) must fail DecodeConfig.
 	if _, err := FitImage(context.Background(), []byte("\x89PNG\r\n\x1a\n"), InlineFitLimits(domain.MaxInlineFitBytes)); !errors.Is(err, domain.ErrImageDecode) {
 		t.Fatalf("truncated PNG err = %v, want ErrImageDecode", err)
@@ -291,6 +297,7 @@ func TestFitImageRejectsTruncatedSmallImageAndPixelBomb(t *testing.T) {
 }
 
 func TestProbeImageStreamHandlesLargeEXIFOver64KB(t *testing.T) {
+	t.Parallel()
 	jpg := encodeTestJPEG(t, makeSolidRGBA(32, 24, color.RGBA{R: 10, G: 20, B: 30, A: 255}), 80)
 	bigHeader := injectLargeAPP2(jpg, 150<<10) // 150 KB before SOF (> 64 KB)
 	probe, err := ProbeImageStream(bytes.NewReader(bigHeader))
@@ -326,6 +333,7 @@ func TestFitImageSemaphoreCtxCancelAndPassthroughBypass(t *testing.T) {
 }
 
 func TestFitImageRejectsTruncatedPassthroughAndClonesOutputBuffer(t *testing.T) {
+	t.Parallel()
 	// Valid PNG header (IHDR complete) but truncated before IEND must fail on passthrough.
 	fullPNG := encodeTestPNG(t, makeNoisyRGBA(32, 32, 255))
 	truncatedPNG := fullPNG[:45] // keeps 8-byte sig + 25-byte IHDR + partial IDAT

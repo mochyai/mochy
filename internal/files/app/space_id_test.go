@@ -30,6 +30,7 @@ func (c *countedTx) InTx(ctx context.Context, fn func(context.Context, store.Tx)
 }
 
 func TestSpaceID(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		tx := &countedTx{inner: f.db}
 		sp := app.NewSpace(tx, f.bind, f.blobs, f.clock, f.cfg, []byte("k"), time.Minute)
@@ -79,6 +80,7 @@ func TestSpaceID(t *testing.T) {
 // A failed or uncertain commit must not populate the Space cache because
 // caching is deferred strictly to tx.OnCommit.
 func TestSpaceIDNoCacheOnCommitFault(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		tx := &countedTx{inner: f.db}
 		sp := app.NewSpace(tx, f.bind, f.blobs, f.clock, f.cfg, []byte("k"), time.Minute)
@@ -131,6 +133,7 @@ func TestSpaceIDNoCacheOnCommitFault(t *testing.T) {
 // zero conflict errors, both across distinct Space instances (multi-instance)
 // and on a single shared Space instance.
 func TestSpaceIDConcurrentPG(t *testing.T) {
+	t.Parallel()
 	var redos storetest.Redos
 	matrix.Run(t, []store.Migrations{filesdata.Migrations(), testMigrations}, func(t *testing.T, db store.DB) {
 		f := newFx(t, db, nil)

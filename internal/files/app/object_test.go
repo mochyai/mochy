@@ -9,6 +9,7 @@ import (
 )
 
 func TestReadEntryRefusesAsNotFound(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.mustWrite(user, "skills/s/SKILL.md", "s", "")
 		read := app.NewReadEntry(f.db, f.bind, f.blobs, f.cfg)

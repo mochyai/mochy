@@ -34,6 +34,7 @@ import (
 //     only the entry's object row and blob are left: no orphan row, no
 //     orphan blob.
 func TestSamePathConcurrentWrites(t *testing.T) {
+	t.Parallel()
 	const workers, perWorker = 32, 4
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)

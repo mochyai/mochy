@@ -16,6 +16,7 @@ import (
 // Old file_handler.go:283: the key is u/<owner>/<path>/<filename>, built
 // by UserScopedS3KeyWithPath (s15 golden: "u/pixel.png" without auth).
 func TestUploadKeyFromPathAndName(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ dir, name, want string }{
 		{"", "pixel.png", "u/u1/pixel.png"},
 		{"docs/reports", "q 1.pdf", "u/u1/docs/reports/q_1.pdf"},
@@ -49,6 +50,7 @@ func TestUploadKeyFromPathAndName(t *testing.T) {
 // bytes are the same attachment, and other bytes under a taken name keep
 // the file name under their own ID; the earlier attachment stays intact.
 func TestUploadSameName(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		a, err := f.uploadIn(user, "", "a.txt", []byte("one"))
 		if err != nil {
@@ -81,6 +83,7 @@ func TestUploadSameName(t *testing.T) {
 // as recorded, an own key without a record as it is (the old prefix rule),
 // and another owner's is refused.
 func TestKeyAccessNamed(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		mine, err := f.uploadIn(user, "d", "a.txt", []byte("a"))
 		if err != nil {
@@ -116,6 +119,7 @@ func TestKeyAccessNamed(t *testing.T) {
 // D-files-19: the Pending row lands before the blob, so a crash between
 // them leaves a row that a retry completes or the pending reclaim removes.
 func TestUploadNamedAfterCrash(t *testing.T) {
+	t.Parallel()
 	// crash commits the pending row and its reclaim the way UploadAttachment
 	// does, then stops before the blob write.
 	crash := func(f *fx, data string) domain.Object {
@@ -177,6 +181,7 @@ func TestUploadNamedAfterCrash(t *testing.T) {
 }
 
 func TestUploadLongFilenameOnLocalFS(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		b, err := localfs.New(localfs.Config{Root: t.TempDir(), BaseURL: "/blob"})
 		if err != nil {

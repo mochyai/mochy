@@ -48,6 +48,7 @@ func modelRequest(h http.Handler, method, target, span string) *httptest.Respons
 }
 
 func TestModelAttachmentReplay(t *testing.T) {
+	t.Parallel()
 	matrix.One(t, []store.Migrations{data.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		f := newFixture(t, db, 1<<20, 1<<20)
@@ -143,6 +144,7 @@ func TestModelAttachmentReplay(t *testing.T) {
 }
 
 func TestModelAttachmentScope(t *testing.T) {
+	t.Parallel()
 	matrix.One(t, []store.Migrations{data.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		f := newFixture(t, db, 1024, 1024)
@@ -245,6 +247,7 @@ func TestModelAttachmentPrivateObjectStore(t *testing.T) {
 }
 
 func TestModelImageURLServesFittedWithin2000px(t *testing.T) {
+	t.Parallel()
 	matrix.One(t, []store.Migrations{data.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		f := newFixture(t, db, 10<<20, 10<<20)
@@ -331,6 +334,7 @@ func TestModelImageURLServesFittedWithin2000px(t *testing.T) {
 }
 
 func TestSignedHandlerMountsAppProxyOnlyWhenConfigured(t *testing.T) {
+	t.Parallel()
 	matrix.One(t, []store.Migrations{data.Migrations()}, func(t *testing.T, db store.DB) {
 		f := newFixture(t, db, 1024, 1024)
 		edgeCfg, err := f.cfg.WithModelEdge(app.ModelEdgeConfig{

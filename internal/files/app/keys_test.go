@@ -19,6 +19,7 @@ import (
 // A presigned attachment commits the first time its key is used; until
 // its bytes are uploaded it is refused, and another owner never may use it.
 func TestKeysCommitOnFirstUse(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		k := f.keys(false)
 		d := declOf("png")
@@ -48,6 +49,7 @@ func TestKeysCommitOnFirstUse(t *testing.T) {
 // of one owner are one key; HistoryBytes inlines only when upstreams
 // cannot fetch signed URLs.
 func TestKeysRefuseAndDedupe(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		k := f.keys(false)
 		k1, err := k.PutImage(f.ctx, user.Owner, "image/png", strings.NewReader("img"))
@@ -87,6 +89,7 @@ func TestKeysRefuseAndDedupe(t *testing.T) {
 
 // An attachment larger than the attachment limit is refused unread.
 func TestKeysPutBound(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		limit := f.lim.MaxSize(domain.UseAttachment)
 		_, err := f.keys(false).PutImage(f.ctx, user.Owner, "image/png", strings.NewReader(strings.Repeat("x", int(limit)+1)))
@@ -98,6 +101,7 @@ func TestKeysPutBound(t *testing.T) {
 
 // An upload under a name reads back by its key, as its owner only.
 func TestKeysReadNamedKeys(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		dir, name string
 	}{
@@ -142,6 +146,7 @@ func (b *noGetBlobs) Get(ctx context.Context, key string, o blob.GetOpts) (io.Re
 }
 
 func TestKeysStatAndHistoryBytesBounded(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		cb := &noGetBlobs{Blobs: f.blobs}
 		k := app.NewKeys(f.db, f.bind, cb, false, f.clock, f.cfg)
@@ -198,6 +203,7 @@ func TestKeysStatAndHistoryBytesBounded(t *testing.T) {
 // by Read and by a smaller stated bound, and read whole under a larger one.
 // Stat names an untyped legacy blob by its first bytes.
 func TestKeysReadBoundedIsTheCallersLimit(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		const key = "u/u1/legacy/big.png"
 		data := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, app.MaxInlineBytes)...)
@@ -227,6 +233,7 @@ func TestKeysReadBoundedIsTheCallersLimit(t *testing.T) {
 }
 
 func TestKeysPutImageConcurrentSameOwner(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		k := f.keys(false)
 		const workers = 8

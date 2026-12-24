@@ -100,6 +100,7 @@ func newDirectFixture(t *testing.T, db storepkg.DB, httpLimit, storageLimit int6
 }
 
 func TestCloudSpaceDownloadURLModesAndAttachment(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		// Localfs (non-public) returns mode=proxy and forces attachment even on text/plain.
 		f := newFixture(t, db, 1<<20, 1<<20)
@@ -181,6 +182,7 @@ func TestCloudSpaceDownloadURLModesAndAttachment(t *testing.T) {
 }
 
 func TestCloudSpaceDirectUploadPlanAndCommitHTTP(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		df, _ := newDirectFixture(t, db, 1<<20, 1<<20, true)
 

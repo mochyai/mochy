@@ -11,6 +11,7 @@ import (
 var pngBytes = []byte("\x89PNG\r\n\x1a\nfake")
 
 func TestUploadChatImage(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		m, err := f.upload(user, app.UploadImage, "hello world.png", "image/png", pngBytes)
 		if err != nil {
@@ -30,6 +31,7 @@ func TestUploadChatImage(t *testing.T) {
 }
 
 func TestUploadRules(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		kind      app.UploadKind
@@ -74,6 +76,7 @@ func TestUploadRules(t *testing.T) {
 // caller's prefix, trailing slash included, and every refusal reads alike;
 // an own key the store has no record of is TestKeyAccessUnrecorded's.
 func TestKeyAccess(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		mine, err := f.upload(user, app.UploadImage, "a.png", "image/png", pngBytes)
 		if err != nil {
@@ -105,6 +108,7 @@ func TestKeyAccess(t *testing.T) {
 }
 
 func TestKeyAccessPendingUpload(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		up, err := f.begin(user, domain.UseAttachment, declOf("late"), "")
 		if err != nil {
@@ -117,6 +121,7 @@ func TestKeyAccessPendingUpload(t *testing.T) {
 }
 
 func TestReadBytes(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		m, err := f.upload(user, app.UploadImage, "a.png", "image/png", pngBytes)
 		if err != nil {

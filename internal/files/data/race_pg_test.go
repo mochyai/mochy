@@ -30,6 +30,7 @@ func putSpaceEntry(t *testing.T, sp *app.Space, owner kernel.OwnerID, rawPath st
 // force-delete on the same file. Serialization under LockOwnerNamespace guarantees
 // no active reference is left pointing to a released/missing object.
 func TestAddRefsVsForceDeleteRacePG(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		ctx := t.Context()
@@ -93,6 +94,7 @@ func TestAddRefsVsForceDeleteRacePG(t *testing.T) {
 // TestMoveTreeVsChildPutRacePG races MoveTree(/dir -> /dir2) against Put(/dir/new.txt)
 // to verify LockOwnerNamespace prevents split-brain partial moves.
 func TestMoveTreeVsChildPutRacePG(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		ctx := t.Context()
@@ -141,6 +143,7 @@ func TestMoveTreeVsChildPutRacePG(t *testing.T) {
 // TestDeleteTreeVsChildInsertRacePG races DeleteTree(/dir) against Put(/dir/new.txt)
 // to verify serialized execution with zero partial deletion.
 func TestDeleteTreeVsChildInsertRacePG(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		ctx := t.Context()
@@ -182,6 +185,7 @@ func TestDeleteTreeVsChildInsertRacePG(t *testing.T) {
 // against force-deleting the file. After delete commits, any minted token must
 // fail OpenModelAttachment with ErrObjectDeleted or ErrNotFound.
 func TestModelReadURLVsForceDeleteRacePG(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		ctx := t.Context()
@@ -235,6 +239,7 @@ func TestModelReadURLVsForceDeleteRacePG(t *testing.T) {
 // DeleteImpact computation and forced deletion rejects with DeleteConflictError
 // carrying a fresh impact snapshot.
 func TestDeleteImpactDrift409PG(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		ctx := t.Context()
@@ -283,6 +288,7 @@ func TestDeleteImpactDrift409PG(t *testing.T) {
 // while concurrently referencing sibling file B (sharing the same object_id)
 // revokes A's refs/grants while keeping B and the backing object live.
 func TestSharedObjectReRefAfterDeleteRacePG(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		ctx := t.Context()

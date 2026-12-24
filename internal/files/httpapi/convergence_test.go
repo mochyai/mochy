@@ -45,6 +45,7 @@ func testPNG(t *testing.T, w, h int) []byte {
 //  4. Unified delete protection: DELETE without force -> 409 + impact;
 //     stale impact_token -> 409 + fresh impact; fresh impact_token -> 200.
 func TestDraftUploadMoveAndUnifiedDeleteProtection(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 10<<20, 10<<20)
 		ctx := t.Context()
@@ -264,6 +265,7 @@ func TestDraftUploadMoveAndUnifiedDeleteProtection(t *testing.T) {
 //     (including downgrade-minted unscoped tokens) are rejected BEFORE any
 //     fitCache hit once A's reference on that object is revoked!
 func TestDeletedALiveSiblingBAcrossWarmCachesAndLegacyTokens(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 10<<20, 10<<20)
 		ctx := t.Context()

@@ -61,6 +61,7 @@ func (b *overwritingBlobs) Get(ctx context.Context, key string, o blob.GetOpts) 
 // a staged upload cannot race distinct bytes onto the final key even on a blob
 // store that permits overwrites.
 func TestStagedCommitPinsDigestBeforeFinalPut(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		blobs := &overwritingBlobs{Blobs: f.blobs}
 		sp := app.NewSpace(f.db, f.bind, blobs, f.clock, f.cfg, []byte("k"), 10*time.Minute)
@@ -177,6 +178,7 @@ func TestStagedCommitPinsDigestBeforeFinalPut(t *testing.T) {
 // digest in the database before the final blob was written, and after the
 // final blob was written before the final commit transaction ran.
 func TestStagedCommitCrashRecovery(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		blobs := &overwritingBlobs{Blobs: f.blobs}
 		keys := app.NewKeys(f.db, f.bind, blobs, false, f.clock, f.cfg)

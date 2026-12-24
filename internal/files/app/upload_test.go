@@ -11,6 +11,7 @@ import (
 )
 
 func TestBeginUploadSignsAndSchedules(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		d := declOf("hello")
 		up, err := f.begin(user, domain.UseEntry, d, "docs/a.txt")
@@ -37,6 +38,7 @@ func TestBeginUploadSignsAndSchedules(t *testing.T) {
 }
 
 func TestBeginUploadRejects(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		tests := []struct {
 			name   string
@@ -63,6 +65,7 @@ func TestBeginUploadRejects(t *testing.T) {
 }
 
 func TestSignedPutNeverOutlivesPending(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		lim, _ := domain.NewLimits(map[domain.Use]int64{domain.UseAttachment: 64, domain.UseEntry: 32}, 10*time.Minute)
 		p := testPolicy
@@ -84,6 +87,7 @@ func TestSignedPutNeverOutlivesPending(t *testing.T) {
 }
 
 func TestCommitAttachmentUpload(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		d := declOf("image")
 		up, err := f.begin(user, domain.UseAttachment, d, "")
@@ -114,6 +118,7 @@ func TestCommitAttachmentUpload(t *testing.T) {
 }
 
 func TestCommitAfterExpiry(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		d := declOf("late")
 		up, err := f.begin(user, domain.UseAttachment, d, "")

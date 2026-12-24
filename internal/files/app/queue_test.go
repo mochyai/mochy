@@ -12,6 +12,7 @@ type ctxKey struct{}
 
 // A reclaim is queued with the use case's ctx, in its tx.
 func TestReclaimQueuedWithCallersCtx(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.ctx = context.WithValue(f.ctx, ctxKey{}, "caller")
 		up, err := f.begin(user, domain.UseEntry, declOf("hello"), "docs/a.txt")

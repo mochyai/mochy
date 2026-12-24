@@ -13,6 +13,7 @@ import (
 )
 
 func TestCreateAttachmentIdempotent(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		id, err := f.attach(user, "w:1:0", "png")
 		if err != nil {
@@ -44,6 +45,7 @@ func TestCreateAttachmentIdempotent(t *testing.T) {
 // A run that died after the blob write resumes from the pending row: Put
 // returns ErrExists, Stat checks the content, and the commit lands.
 func TestCreateAttachmentResumesPending(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		base := f.ctx
 		f.ctx = f.fault.At(base, 2, errors.New("commit lost"), false, nil)
@@ -63,6 +65,7 @@ func TestCreateAttachmentResumesPending(t *testing.T) {
 }
 
 func TestAttachEntryCopies(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		v := f.mustWrite(user, "docs/pic", "pixels", "")
 		id, err := app.NewAttachEntry(f.db, f.bind, f.blobs, f.clock, f.cfg).Do(f.ctx, user, path(t, "docs/pic"))
@@ -89,6 +92,7 @@ func TestAttachEntryCopies(t *testing.T) {
 }
 
 func TestCheckAttachments(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		a1, _ := f.attach(user, "a1", "one")
 		a2, _ := f.attach(user, "a2", "two")
@@ -139,6 +143,7 @@ func (s conflictPendingStore) Apply(ch app.Changes) error {
 }
 
 func TestAttachmentRetriesRepeatedVersionConflicts(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		var conflicts atomic.Int32
 		conflicts.Store(6)

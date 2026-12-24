@@ -81,6 +81,7 @@ func runUpgrade0005(t *testing.T, fn func(t *testing.T, open func(migs []store.M
 //     object still backed by active references or sibling entries, while allowing
 //     unshared objects to release normally.
 func TestMigration0005BackfillRollbackAndSharedReleaseGuard(t *testing.T) {
+	t.Parallel()
 	pre := pre0005Migrations(t)
 	full := filesdata.Migrations()
 
@@ -269,6 +270,7 @@ func TestMigration0005BackfillRollbackAndSharedReleaseGuard(t *testing.T) {
 }
 
 func TestSaveBackfillStateMonotonicAndPreservesCompletedAt(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []store.Migrations{filesdata.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := context.Background()
 		completed := time.Unix(2000, 0).UTC()

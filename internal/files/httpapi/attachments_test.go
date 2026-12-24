@@ -26,6 +26,7 @@ func sha256Hex(b []byte) string {
 }
 
 func TestPresignUnmeasuredAndMeasuredBranches(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1024, 1024)
 
@@ -127,6 +128,7 @@ func TestPresignUnmeasuredAndMeasuredBranches(t *testing.T) {
 }
 
 func TestAttachmentUploadDualWritesCloudSpaceAndEnforcesLimits(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		const limit int64 = 1000
 		f := newFixture(t, db, limit, limit)
@@ -211,6 +213,7 @@ func TestAttachmentUploadDualWritesCloudSpaceAndEnforcesLimits(t *testing.T) {
 }
 
 func TestAttachmentDownloadURLAuthzAndValidation(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1<<20, 1<<20)
 

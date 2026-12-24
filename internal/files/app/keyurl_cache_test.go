@@ -6,6 +6,7 @@ import (
 )
 
 func TestKeyURLCacheBounded(t *testing.T) {
+	t.Parallel()
 	c := newURLCache(KeyURLTTL, 4)
 	for i, k := range []string{"a", "b", "c", "d", "e"} {
 		c.put(k, Signed{URL: k}, t0.Add(time.Duration(i)*time.Second))
@@ -19,6 +20,7 @@ func TestKeyURLCacheBounded(t *testing.T) {
 }
 
 func TestKeyURLCacheShorterCredentialExpiry(t *testing.T) {
+	t.Parallel()
 	c := newURLCache(KeyURLTTL, 4)
 	c.put("k", Signed{URL: "signed", ExpiresAt: t0.Add(time.Minute)}, t0)
 	if _, ok := c.get("k", t0.Add(48*time.Second)); !ok {

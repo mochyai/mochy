@@ -60,6 +60,7 @@ func insertCommittedAttachment(t *testing.T, f *fx, owner kernel.OwnerID, id dom
 }
 
 func TestModelEdgeHMACGoldenVector(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		const (
 			origin = "https://oss.example.com"
@@ -141,6 +142,7 @@ func TestModelEdgeHMACGoldenVector(t *testing.T) {
 }
 
 func TestModelEdgeRSASigningAndTimeBucketStability(t *testing.T) {
+	t.Parallel()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -242,6 +244,7 @@ func TestModelEdgeRSASigningAndTimeBucketStability(t *testing.T) {
 }
 
 func TestModelEdgeRoutingFallbacksAndCaching(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		lim, err := domain.NewLimits(map[domain.Use]int64{domain.UseAttachment: 40 << 20, domain.UseEntry: 1 << 20}, pendingTTL)
 		if err != nil {
@@ -497,6 +500,7 @@ func (b *countingBlobOps) Stat(ctx context.Context, key string) (blob.Info, erro
 }
 
 func TestModelEdgeCrossInstanceColdWarmCounts(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		const (
 			origin = "https://oss.example.com"

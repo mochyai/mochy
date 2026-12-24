@@ -173,6 +173,7 @@ func encodeKeyID(key string) string {
 }
 
 func TestUnauthenticatedRequestsRejected(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1<<20, 1<<20)
 		id := encodeKeyID("u/u1/a.txt")
@@ -199,6 +200,7 @@ func TestUnauthenticatedRequestsRejected(t *testing.T) {
 }
 
 func TestSelectiveMountingWhenServicesNil(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1<<20, 1<<20)
 
@@ -221,6 +223,7 @@ func TestSelectiveMountingWhenServicesNil(t *testing.T) {
 }
 
 func TestInternalErrorsDoNotLeakDetails(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1<<20, 1<<20)
 		// Close the store so subsequent operations fail with an internal DB error.

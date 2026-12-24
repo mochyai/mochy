@@ -30,6 +30,7 @@ type errReader struct{ err error }
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
 func TestCloudSpaceFoldersCreateAndDelete(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1<<20, 1<<20)
 
@@ -80,6 +81,7 @@ func TestCloudSpaceFoldersCreateAndDelete(t *testing.T) {
 }
 
 func TestCloudSpaceUploadPlanAndSignedPut(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		const limit int64 = 16
 		f := newFixture(t, db, limit, limit)

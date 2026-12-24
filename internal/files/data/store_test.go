@@ -16,10 +16,12 @@ import (
 )
 
 func TestMigrationParity(t *testing.T) {
+	t.Parallel()
 	storetest.CheckMigrationParity(t, []store.Migrations{filesdata.Migrations()})
 }
 
 func TestStore(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		for _, c := range []struct {
 			name string

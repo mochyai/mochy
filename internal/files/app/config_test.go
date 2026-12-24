@@ -17,6 +17,7 @@ import (
 )
 
 func TestModelURLConfig(t *testing.T) {
+	t.Parallel()
 	var cfg Config
 	key := kernel.NewSecret("synthetic model attachment key for tests")
 	for _, base := range []string{"", "/relative", "http://chat.example", "https://localhost:8080", "https://a.localhost.",
@@ -35,6 +36,7 @@ func TestModelURLConfig(t *testing.T) {
 }
 
 func TestModelEdgeConfigValidation(t *testing.T) {
+	t.Parallel()
 	var cfg Config
 	hmacKey := kernel.NewSecret(strings.Repeat("k", 32))
 
@@ -173,6 +175,7 @@ func TestModelEdgeConfigValidation(t *testing.T) {
 }
 
 func TestModelSafeHeaders(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ raw, want string }{
 		{"image/png", "image/png"},
 		{"IMAGE/JPEG; charset=utf-8", "image/jpeg"},
@@ -208,6 +211,7 @@ func TestModelSafeHeaders(t *testing.T) {
 }
 
 func TestNewConfigPolicy(t *testing.T) {
+	t.Parallel()
 	lim, err := domain.NewLimits(map[domain.Use]int64{domain.UseAttachment: 1, domain.UseEntry: 1}, 10*time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -246,6 +250,7 @@ func TestNewConfigPolicy(t *testing.T) {
 }
 
 func TestSignTTLWithinBlobMax(t *testing.T) {
+	t.Parallel()
 	lim, err := domain.NewLimits(map[domain.Use]int64{domain.UseAttachment: 1, domain.UseEntry: 1}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +268,7 @@ func TestSignTTLWithinBlobMax(t *testing.T) {
 // storage.max_file_size bounds both uses (old file handler and cloud
 // space).
 func TestDeploymentConfig(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		size           int64

@@ -18,6 +18,7 @@ import (
 // check, replacement, and source move in one transaction so any source version
 // conflict leaves dst intact.
 func TestAtomicOverwriteMovePreservesDestOnSourceConflict(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1<<20, 1<<20)
 		ctx := t.Context()
@@ -79,6 +80,7 @@ func TestAtomicOverwriteMovePreservesDestOnSourceConflict(t *testing.T) {
 // once file A is deleted or moved away and file B occupies A's old path, HTTP
 // DELETE/move addressed by A's FileID never touches file B.
 func TestFileIDIdentityCASOnHTTPDeleteAndMove(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1<<20, 1<<20)
 		ctx := t.Context()

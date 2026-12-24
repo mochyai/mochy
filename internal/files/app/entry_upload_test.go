@@ -9,6 +9,7 @@ import (
 )
 
 func TestCommitEntryUploadReplaces(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		first := f.uploadEntry("docs/a.txt", "v1")
 		c1, err := f.commit(user, first, "")
@@ -46,6 +47,7 @@ func TestCommitEntryUploadReplaces(t *testing.T) {
 }
 
 func TestCommitEntryContentMismatchIsCaughtByProvider(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		d := declOf("good")
 		up, err := f.begin(user, domain.UseEntry, d, "a")
@@ -62,6 +64,7 @@ func TestCommitEntryContentMismatchIsCaughtByProvider(t *testing.T) {
 }
 
 func TestPlanUploadDedupesByContentHash(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		cur := f.mustWrite(user, "docs/same.txt", "same", "")
 		f.mustWrite(user, "docs/old.txt", "old", "")
@@ -102,6 +105,7 @@ func TestPlanUploadDedupesByContentHash(t *testing.T) {
 }
 
 func TestPlanUploadAllUnchangedWritesNothing(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.mustWrite(user, "a", "same", "")
 		applies := f.applies

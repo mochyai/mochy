@@ -47,6 +47,7 @@ func pathsOf(l cloudListJSON) []string {
 }
 
 func TestCloudSpaceBrowseSearchUploadDeleteAndDownloadURL(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 1<<20, 1<<20)
 
@@ -163,6 +164,7 @@ func TestCloudSpaceBrowseSearchUploadDeleteAndDownloadURL(t *testing.T) {
 }
 
 func TestCloudSpaceFileContentRangesSniffingAndTokenChange(t *testing.T) {
+	t.Parallel()
 	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
 		f := newFixture(t, db, 4<<20, 4<<20)
 

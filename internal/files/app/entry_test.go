@@ -12,6 +12,7 @@ import (
 )
 
 func TestWriteEntry(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		v1 := f.mustWrite(mem, ".memory/notes.md", "one", "")
 		if v1.Size != 3 || v1.Hash != domain.HashOf([]byte("one")) {
@@ -34,6 +35,7 @@ func TestWriteEntry(t *testing.T) {
 }
 
 func TestWriteEntryRejects(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		tests := []struct {
 			name    string
@@ -59,6 +61,7 @@ func TestWriteEntryRejects(t *testing.T) {
 // A failed bind leaves a pending row, its blob and its pending reclaim;
 // a retried write starts a new object and succeeds.
 func TestWriteEntryRetryAfterFailedBind(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		base := f.ctx
 		f.ctx = f.fault.At(base, 2, errors.New("commit lost"), false, nil)
@@ -83,6 +86,7 @@ func TestWriteEntryRetryAfterFailedBind(t *testing.T) {
 }
 
 func TestDeleteEntry(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		v := f.mustWrite(user, "a", "x", "")
 		del := app.NewDeleteEntry(f.db, f.bind, f.clock, f.cfg)
@@ -117,6 +121,7 @@ func TestDeleteEntry(t *testing.T) {
 }
 
 func TestReadEntryAndURL(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.mustWrite(user, "docs/report.txt", "0123456789", "")
 		read := app.NewReadEntry(f.db, f.bind, f.blobs, f.cfg)
@@ -145,6 +150,7 @@ func TestReadEntryAndURL(t *testing.T) {
 }
 
 func TestListSpaceFiltersByAccess(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.mustWrite(user, "docs/a", "a", "")
 		f.mustWrite(user, "top", "t", "")

@@ -18,6 +18,7 @@ import (
 // searches every file below the directory by name, letter case ignored
 // (old internal/api/cloud_space_handler.go listFiles).
 func TestBrowseSpace(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.mustWrite(user, "old.txt", "a", "")
 		f.clock.advance(time.Minute)
@@ -51,6 +52,7 @@ func TestBrowseSpace(t *testing.T) {
 // Another owner's files never show, and a consumer's prefix is hidden
 // from another consumer.
 func TestBrowseSpaceIsolation(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.mustWrite(user, "mine.txt", "a", "")
 		f.mustWrite(mem, ".memory/m.md", "m", "")
@@ -70,6 +72,7 @@ func TestBrowseSpaceIsolation(t *testing.T) {
 // there, releasing each object; a file named like the folder, and the
 // folder's siblings, stay.
 func TestDeleteTree(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		a := f.mustWrite(user, "proj/a.txt", "a", "")
 		f.mustWrite(user, "proj/sub/b.txt", "b", "")
@@ -98,6 +101,7 @@ func TestDeleteTree(t *testing.T) {
 // PutEntry overwrites whatever the path holds, as the old cloud space's
 // Put did, and keeps the MD5 the old upload plan compares.
 func TestPutEntryOverwrites(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		put := app.NewPutEntry(f.db, f.bind, f.blobs, f.clock, f.cfg)
 		for _, s := range []string{"one", "two"} {
@@ -121,6 +125,7 @@ func TestPutEntryOverwrites(t *testing.T) {
 // upload gets a grant that writes exactly its path (old
 // internal/api/cloud_space_upload_plan.go).
 func TestPlanServerUpload(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.mustWrite(user, "dir/same.txt", "same", "")
 		g := f.grants()
@@ -162,6 +167,7 @@ func TestPlanServerUpload(t *testing.T) {
 // tampered, expired or mistyped one writes nothing, nor does a body over
 // the entry limit.
 func TestPutGrant(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		g := f.grants()
 		tok, err := g.Mint(user.Owner, path(t, "a.txt"), "text/plain")
@@ -195,6 +201,7 @@ func TestPutGrant(t *testing.T) {
 // An upload through the server is the attachment its key names and the
 // same bytes at that key's path of the space, over what was there.
 func TestSpaceUpload(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		f.mustWrite(user, "images/uploaded/a.png", "old", "")
 		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("k"), time.Minute)
@@ -213,6 +220,7 @@ func TestSpaceUpload(t *testing.T) {
 }
 
 func TestSpacePresignWithoutSizeOrHash(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("k"), 10*time.Minute)
 		k := f.keys(false)
@@ -294,6 +302,7 @@ func TestSpacePresignWithoutSizeOrHash(t *testing.T) {
 // empty expected creates only if absent, a matching token advances the entry,
 // and any mismatch fails with ErrVersionConflict leaving the current bytes intact.
 func TestSpacePutExpected(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("secret"), time.Minute)
 		p := path(t, "notes/a.md")

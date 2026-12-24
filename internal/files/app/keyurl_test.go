@@ -16,6 +16,7 @@ import (
 // Platform row 20, second half: within 80% of the 5 minute TTL one key
 // keeps its URL; past it the URL is signed again.
 func TestKeyURLCache(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		m, err := f.upload(user, app.UploadImage, "hello world.png", "image/png", pngBytes)
 		if err != nil {
@@ -69,6 +70,7 @@ func (s *shortCredBlobs) SignedURL(ctx context.Context, key string, o blob.SignO
 // A 1-minute credential cap triggers a fresh signature at 2 minutes
 // instead of serving a dead cached link.
 func TestKeyURLResignsBeforeCredentialExpiry(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		m, err := f.upload(user, app.UploadImage, "pic.png", "image/png", pngBytes)
 		if err != nil {

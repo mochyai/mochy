@@ -70,6 +70,7 @@ func wantReleased(t *testing.T, f *fx, owner kernel.OwnerID, tokens map[string]d
 // namespace lock, leaving files named like the folder, sibling folders, and
 // other owners' entries untouched.
 func TestDeleteTreeSurvivesEntriesRemovedMeanwhile(t *testing.T) {
+	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		var files []string
@@ -109,6 +110,7 @@ func TestDeleteTreeSurvivesEntriesRemovedMeanwhile(t *testing.T) {
 // ends Released with its reclaim queued. The deleters' errors are the same
 // two outcomes of losing the race.
 func TestDeleteTreeRacesDeleteEntry(t *testing.T) {
+	t.Parallel()
 	const rounds, perRound = 60, 6
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)

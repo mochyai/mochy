@@ -9,6 +9,7 @@ import (
 )
 
 func TestReclaimPendingUpload(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		d := declOf("abandoned")
 		up, err := f.begin(user, domain.UseAttachment, d, "")
@@ -42,6 +43,7 @@ func TestReclaimPendingUpload(t *testing.T) {
 // A crash after the Expired CAS or after the blob delete is finished by
 // the next run.
 func TestReclaimIsReentrant(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		up, err := f.begin(user, domain.UseAttachment, declOf("x"), "")
 		if err != nil {
@@ -70,6 +72,7 @@ func TestReclaimIsReentrant(t *testing.T) {
 }
 
 func TestReclaimKeepsLiveAndWaitsForReleased(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		att, err := f.attach(user, "k", "keep")
 		if err != nil {
@@ -104,6 +107,7 @@ func TestReclaimKeepsLiveAndWaitsForReleased(t *testing.T) {
 }
 
 func TestReclaimOtherOwnerIsNoop(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		v := f.mustWrite(user, "a", "x", "")
 		if at, err := f.reclaimRun("u2", v.ObjectID, app.StageReleased); err != nil || !at.IsZero() {

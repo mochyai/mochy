@@ -36,6 +36,7 @@ func (d *directTestBlobs) SignedURL(ctx context.Context, key string, o blob.Sign
 }
 
 func TestDirectPlanAndCommitEntryUploads(t *testing.T) {
+	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {
 		dbBlobs := &directTestBlobs{testBlobs: f.blobs}
 		sp := app.NewSpace(f.db, f.bind, dbBlobs, f.clock, f.cfg, []byte("k"), time.Minute)
