@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   build:
+    if: github.repository == 'mochyai/mochy' || github.event_name == 'workflow_dispatch'
     name: build the release
     # iconutil and codesign run on macOS only.
     runs-on: macos-latest
@@ -88,7 +89,7 @@ jobs:
   publish:
     name: publish on the tag's release
     needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'mochyai/mochy' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -18,6 +18,7 @@ permissions:
 
 jobs:
   build:
+    if: github.repository == 'mochyai/mochy'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
