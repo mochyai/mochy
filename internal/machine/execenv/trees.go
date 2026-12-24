@@ -56,14 +56,17 @@ func (f treeFS) Extract(ctx context.Context, t execenv.Target, r io.Reader) erro
 
 	tr := tar.NewReader(r)
 	var (
-		segs      []fsPutSeg
-		raw       []byte
-		headBytes = baseBytes
-		largeBuf  []byte
-		sent      bool
+		segs       []fsPutSeg
+		raw        []byte
+		headBytes  = baseBytes
+		largeBuf   []byte
+		payloadBuf []byte
+		sent       bool
 	)
 	flush := func() error {
-		if err := f.sendPut(ctx, t.Path, segs, raw); err != nil {
+		var err error
+		payloadBuf, err = f.sendPut(ctx, t.Path, segs, raw, payloadBuf)
+		if err != nil {
 			return err
 		}
 		segs = segs[:0]
@@ -110,7 +113,7 @@ func (f treeFS) Extract(ctx context.Context, t execenv.Target, r io.Reader) erro
 				if _, err := io.ReadFull(tr, largeBuf[:want]); err != nil {
 					return err
 				}
-				if err := f.sendPut(ctx, t.Path, []fsPutSeg{{Path: segPath, Off: off, Len: want}}, largeBuf[:want]); err != nil {
+				if payloadBuf, err = f.sendPut(ctx, t.Path, []fsPutSeg{{Path: segPath, Off: off, Len: want}}, largeBuf[:want], payloadBuf); err != nil {
 					return err
 				}
 				sent = true
@@ -147,16 +150,21 @@ func (f treeFS) Extract(ctx context.Context, t execenv.Target, r io.Reader) erro
 	return nil
 }
 
-func (f treeFS) sendPut(ctx context.Context, root string, segs []fsPutSeg, raw []byte) error {
+func (f treeFS) sendPut(ctx context.Context, root string, segs []fsPutSeg, raw, buf []byte) ([]byte, error) {
 	head, err := json.Marshal(fsPutHead{World: f.w.h.world(), Root: root, Segs: segs})
 	if err != nil {
-		return err
+		return buf, err
 	}
-	payload := make([]byte, len(head)+1+len(raw))
-	copy(payload, head)
-	payload[len(head)] = '\n'
-	copy(payload[len(head)+1:], raw)
-	return f.w.p.callJSON(ctx, f.w.h, opFSPut, payload, nil, putWait)
+	need := len(head) + 1 + len(raw)
+	if cap(buf) < need {
+		buf = make([]byte, need)
+	} else {
+		buf = buf[:need]
+	}
+	copy(buf, head)
+	buf[len(head)] = '\n'
+	copy(buf[len(head)+1:], raw)
+	return buf, f.w.p.callJSON(ctx, f.w.h, opFSPut, buf, nil, putWait)
 }
 
 func joinChildPath(root, rel string) string {
