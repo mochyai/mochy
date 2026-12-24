@@ -59,6 +59,15 @@ function findAssistant(
 // Tests
 // ---------------------------------------------------------------------------
 
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 describe('createAgUiStreamHandler', () => {
   it('invalidates a closed preview even when the chat card is off screen', () => {
     setActivePinia(createPinia())
@@ -74,15 +83,6 @@ describe('createAgUiStreamHandler', () => {
       })
       expect(Boolean(state.revokedPreviewIds['pv-live'])).toBe(tool === 'Preview')
     }
-  })
-
-  beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
   })
 
   it('shows recovery after completed tools and clears it without adding another reply', () => {
