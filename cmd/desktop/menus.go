@@ -20,13 +20,13 @@ var trayTemplate []byte
 // menuSnapshot is the pure view-model applied identically to both the
 // application menu bar and the system tray menu.
 type menuSnapshot struct {
-	Mode               shellMode
-	WebURL             string
-	ExecutorEnabled    bool
-	Paired             bool
-	ExecState          remoteExecState
-	CanOpenBrowser     bool
-	OnSetupOrErrorCard bool
+	Mode            shellMode
+	WebURL          string
+	ExecutorEnabled bool
+	Paired          bool
+	ExecState       remoteExecState
+	CanOpenBrowser  bool
+	OnCard          bool
 }
 
 type menuHandles struct {
@@ -48,9 +48,6 @@ func (s menuSnapshot) webModeLabel() string {
 }
 
 func (s menuSnapshot) execToggleLabel() string {
-	if !s.Paired {
-		return "启用本机执行器"
-	}
 	if !s.ExecutorEnabled {
 		return "本机执行器（已暂停）"
 	}
@@ -78,7 +75,7 @@ func (s menuSnapshot) showExecToggle() bool {
 }
 
 func (s menuSnapshot) execActionEnabled() bool {
-	return s.Mode == modeWeb && s.WebURL != "" && !s.OnSetupOrErrorCard
+	return s.Mode == modeWeb && s.WebURL != "" && !s.OnCard
 }
 
 func (h *menuHandles) apply(s menuSnapshot) {

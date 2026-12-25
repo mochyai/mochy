@@ -212,6 +212,11 @@ func TestDesktopOIDCBrowserHandoffRoundTrip(t *testing.T) {
 	if cbResp.StatusCode != http.StatusFound {
 		t.Fatalf("callback = %d to %q, want 302", cbResp.StatusCode, cbResp.Header.Get("Location"))
 	}
+	for _, c := range cbResp.Cookies() {
+		if c.Name == "mochy_session" {
+			t.Fatalf("desktop OIDC callback must not mint a browser mochy_session cookie: %+v", c)
+		}
+	}
 	cbLoc, err := url.Parse(cbResp.Header.Get("Location"))
 	if err != nil {
 		t.Fatal(err)

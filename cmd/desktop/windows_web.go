@@ -12,18 +12,6 @@ import (
 	"github.com/mochyai/mochy/internal/hostui"
 )
 
-func (w *windows) setAllowInWindowAuth(allow bool) {
-	w.mu.Lock()
-	w.allowInWindowAuth = allow
-	w.mu.Unlock()
-}
-
-func (w *windows) inWindowAuthAllowed() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.allowInWindowAuth
-}
-
 func (w *windows) setLocalReadyBackground(base string, ticket func() string, runs func(context.Context) (int, error)) {
 	w.mu.Lock()
 	w.base, w.ticket, w.runs = base, ticket, runs
@@ -76,11 +64,15 @@ func (w *windows) setWebMode(serverURL, oneShotURL, title string, runs func(cont
 			if !ensureWindow {
 				return
 			}
+			var win application.Window
 			if oneShotURL != "" {
-				w.createWindow(title, oneShotURL, "")
-				return
+				win = w.createWindow(title, oneShotURL, "")
+			} else {
+				win = w.newWindow()
 			}
-			w.newWindow()
+			if win != nil {
+				win.Focus()
+			}
 			return
 		}
 		for i, win := range all {
@@ -100,9 +92,48 @@ func (w *windows) setWebMode(serverURL, oneShotURL, title string, runs func(cont
 	})
 }
 
-// openOneShotURL navigates only the front window (or opens one window) to u
-// without mutating w.webURL, used for one-time pairing verification links.
+// openAuthResultURL clears any active card and navigates ONLY the front/single
+// window (or creates one focused window) to targetURL without mutating w.webURL
+// or racing secondary unauthenticated windows against serverURL.
+func (w *windows) openAuthResultURL(targetURL, title string, runs func(context.Context) (int, error)) {
+	w.mu.Lock()
+	w.card = cardRenderState{}
+	w.windowTitle = title
+	if runs != nil {
+		w.runs = runs
+	}
+	w.mu.Unlock()
+	w.startKeepAwake()
+	if targetURL == "" || w.app == nil {
+		return
+	}
+	w.post(func() {
+		if !w.ready() {
+			return
+		}
+		w.tray()
+		all := w.app.Window.GetAll()
+		if len(all) == 0 {
+			if win := w.createWindow(title, targetURL, ""); win != nil {
+				win.Focus()
+			}
+			return
+		}
+		all[0].SetTitle(title)
+		all[0].SetURL(targetURL)
+		all[0].Show()
+		all[0].Focus()
+	})
+}
+
+// openOneShotURL clears any active card and navigates only the front window
+// (or opens one focused window) to u without mutating w.webURL, used for
+// one-time pairing verification links.
 func (w *windows) openOneShotURL(u, title string) {
+	w.mu.Lock()
+	w.card = cardRenderState{}
+	w.windowTitle = title
+	w.mu.Unlock()
 	if u == "" || w.app == nil {
 		return
 	}
@@ -113,7 +144,9 @@ func (w *windows) openOneShotURL(u, title string) {
 		w.tray()
 		all := w.app.Window.GetAll()
 		if len(all) == 0 {
-			w.createWindow(title, u, "")
+			if win := w.createWindow(title, u, ""); win != nil {
+				win.Focus()
+			}
 			return
 		}
 		all[0].SetTitle(title)
@@ -125,12 +158,12 @@ func (w *windows) openOneShotURL(u, title string) {
 
 // setWebCard enters ModeWeb displaying a setup or error connection card for
 // the validated serverURL (which may be "" on setup).
-func (w *windows) setWebCard(serverURL string, cm cardMode, html, nonce, title string, runs func(context.Context) (int, error)) {
+func (w *windows) setWebCard(serverURL string, cm cardMode, html, script, nonce, title string, runs func(context.Context) (int, error)) {
 	w.mu.Lock()
 	w.mode = modeWeb
 	w.webReady = true
 	w.webURL = serverURL
-	w.card = cardRenderState{active: true, mode: cm, html: html, nonce: nonce}
+	w.card = cardRenderState{active: true, mode: cm, html: html, script: script, nonce: nonce}
 	w.pendingHardReload = false
 	w.windowTitle = title
 	if runs != nil {
@@ -138,20 +171,20 @@ func (w *windows) setWebCard(serverURL string, cm cardMode, html, nonce, title s
 	}
 	w.mu.Unlock()
 	w.startKeepAwake()
-	w.renderCardOnMain(html, title)
+	w.renderCardOnMain(html, script, title)
 }
 
 // showCardOverlay displays or updates a connection card without modifying
 // w.mode or w.webURL (so unvalidated draft URLs never overwrite w.webURL).
-func (w *windows) showCardOverlay(cm cardMode, html, nonce, title string) {
+func (w *windows) showCardOverlay(cm cardMode, html, script, nonce, title string) {
 	w.mu.Lock()
-	w.card = cardRenderState{active: true, mode: cm, html: html, nonce: nonce}
+	w.card = cardRenderState{active: true, mode: cm, html: html, script: script, nonce: nonce}
 	w.windowTitle = title
 	w.mu.Unlock()
-	w.renderCardOnMain(html, title)
+	w.renderCardOnMain(html, script, title)
 }
 
-func (w *windows) renderCardOnMain(html, title string) {
+func (w *windows) renderCardOnMain(html, script, title string) {
 	if w.app == nil {
 		return
 	}
@@ -162,12 +195,19 @@ func (w *windows) renderCardOnMain(html, title string) {
 		w.tray()
 		all := w.app.Window.GetAll()
 		if len(all) == 0 {
-			w.newWindow()
+			if win := w.newWindow(); win != nil {
+				win.Focus()
+			}
 			return
 		}
 		for _, win := range all {
 			win.SetTitle(title)
 			win.SetHTML(html)
+			if script != "" {
+				// Windows Wails v3.1.0 SetHTML uses innerHTML, which skips
+				// inline <script> tags; ExecJS runs the idempotent init script.
+				win.ExecJS(script)
+			}
 		}
 		all[0].Show()
 		all[0].Focus()
@@ -216,7 +256,6 @@ func (w *windows) navigationScripts() []string {
 	inWeb := w.mode == modeWeb
 	onCard := w.card.active
 	webURL := w.webURL
-	skipAuth := w.allowInWindowAuth
 	hardReload := w.pendingHardReload
 	if inWeb && !onCard && webURL != "" {
 		w.pendingHardReload = false
@@ -235,7 +274,7 @@ func (w *windows) navigationScripts() []string {
 			acc = a
 		}
 	}
-	script, err := webBridgeScript(origin, acc, skipAuth)
+	script, err := webBridgeScript(origin, acc)
 	if err != nil {
 		return nil
 	}
@@ -263,16 +302,11 @@ func (w *windows) handleRawMessage(win application.Window, message string, origi
 		}
 		return
 	}
-	var authCB bridgeAuthCallbacks
+	var onAuthLogin func(returnTo, loginURL string, ack func())
 	if w.ctrl != nil {
-		authCB = bridgeAuthCallbacks{
-			onAuthLogin: func(returnTo, loginURL string) {
-				go w.ctrl.beginBrowserAuth(returnTo, loginURL, false)
-			},
-			onExternalAuth: func() {
-				go w.ctrl.beginBrowserAuth("", "", true)
-			},
+		onAuthLogin = func(returnTo, loginURL string, ack func()) {
+			go w.ctrl.beginBrowserAuth(returnTo, loginURL, ack)
 		}
 	}
-	handleWebBridgeMessage(w.ctx, mode, card.active, webURL, w.ui, win, message, originInfo, authCB)
+	handleWebBridgeMessage(w.ctx, mode, card.active, webURL, w.ui, win, message, originInfo, onAuthLogin)
 }

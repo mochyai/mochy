@@ -19,8 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
-
 	"github.com/mochyai/mochy/internal/machine/proto"
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
@@ -33,7 +31,6 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 		gotChallenge   string
 		gotReturnTo    string
 		openedBrowser  string
-		waitingShown   bool
 		completedURLCh = make(chan string, 1)
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -66,30 +63,28 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 			mu.Unlock()
 			return nil
 		},
-		func(string) {
-			mu.Lock()
-			waitingShown = true
-			mu.Unlock()
-		},
 		func(_, completeURL string) {
 			completedURLCh <- completeURL
 		},
-		func(string, string) { t.Error("unexpected fallback to in-window") },
 	)
 	defer mgr.cancel()
 
 	returnTo := srv.URL + "/chat/42#login-ok"
-	if err := mgr.start(t.Context(), srv.URL, returnTo, "", false); err != nil {
+	if err := mgr.start(t.Context(), srv.URL, returnTo, "/api/auth/login?return_to=%2Fchat"); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	port, challenge, rt, opened, waiting := gotPort, gotChallenge, gotReturnTo, openedBrowser, waitingShown
+	port, challenge, rt, opened := gotPort, gotChallenge, gotReturnTo, openedBrowser
 	mu.Unlock()
-	if port <= 0 || len(challenge) < 43 || rt != returnTo || !waiting {
-		t.Fatalf("start captured port=%d challengeLen=%d returnTo=%q waiting=%v", port, len(challenge), rt, waiting)
+	if port <= 0 || len(challenge) < 43 || rt != returnTo {
+		t.Fatalf("start captured port=%d challengeLen=%d returnTo=%q", port, len(challenge), rt)
 	}
 	if !strings.Contains(opened, "desktop_attempt=att-1") {
 		t.Fatalf("openedBrowser = %q", opened)
+	}
+	_, _, savedFB := mgr.lastParams()
+	if savedFB != srv.URL+"/api/auth/login?return_to=%2Fchat" {
+		t.Fatalf("saved relative fallback = %q, want absolute origin URL", savedFB)
 	}
 
 	// Non-callback / missing handoff requests return 204 and keep listening.
@@ -144,66 +139,27 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 	}
 }
 
-func TestAuthHandoffOldServerFallback(t *testing.T) {
+func TestAuthHandoffOldServerReturnsErrorAndClosesListener(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
 
-	t.Run("mochy:auth-login falls back to in-window login", func(t *testing.T) {
-		var gotFallback string
-		mgr := newAuthHandoffManager(
-			func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
-			func(string) { t.Error("must not show waiting card on 404") },
-			func(string, string) { t.Error("must not complete on 404") },
-			func(_, fb string) { gotFallback = fb },
-		)
-		fb := srv.URL + "/api/auth/login?return_to=%2Fchat"
-		if err := mgr.start(t.Context(), srv.URL, srv.URL+"/chat", fb, false); err != nil {
-			t.Fatal(err)
-		}
-		if gotFallback != fb {
-			t.Fatalf("fallback = %q, want %q", gotFallback, fb)
-		}
-	})
-
-	t.Run("mochy:auth-login resolves relative fallback URL to absolute origin", func(t *testing.T) {
-		var gotFallback string
-		mgr := newAuthHandoffManager(
-			func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
-			func(string) { t.Error("must not show waiting card on 404") },
-			func(string, string) { t.Error("must not complete on 404") },
-			func(_, fb string) { gotFallback = fb },
-		)
-		if err := mgr.start(t.Context(), srv.URL, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", false); err != nil {
-			t.Fatal(err)
-		}
-		want := srv.URL + "/api/auth/login?return_to=%2Fchat"
-		if gotFallback != want {
-			t.Fatalf("relative fallback resolved to %q, want %q", gotFallback, want)
-		}
-	})
-
-	t.Run("mochy:external-auth leaves IdP page untouched on 404", func(t *testing.T) {
-		mgr := newAuthHandoffManager(
-			func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
-			func(string) { t.Error("must not show waiting card on 404") },
-			func(string, string) { t.Error("must not complete on 404") },
-			func(string, string) { t.Error("must not navigate away on external-auth 404") },
-		)
-		if err := mgr.start(t.Context(), srv.URL, srv.URL, "", true); err != nil {
-			t.Fatal(err)
-		}
-	})
+	mgr := newAuthHandoffManager(
+		func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
+		func(string, string) { t.Error("must not complete on 404") },
+	)
+	if err := mgr.start(t.Context(), srv.URL, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat"); err == nil {
+		t.Fatal("expected error on 404 from /api/auth/desktop/start")
+	}
 }
 
-func TestControllerAuthReopenInWindowCancelAndExternalPairReturnTo(t *testing.T) {
+func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testing.T) {
 	t.Parallel()
 	var (
 		mu         sync.Mutex
 		starts     int
 		challenges []string
 		returnTos  []string
-		ports      []int
 		opened     []string
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +179,6 @@ func TestControllerAuthReopenInWindowCancelAndExternalPairReturnTo(t *testing.T)
 			n := starts
 			challenges = append(challenges, req.CodeChallenge)
 			returnTos = append(returnTos, req.ReturnTo)
-			ports = append(ports, req.LoopbackPort)
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]string{
 				"authorize_url": fmt.Sprintf("http://%s/api/auth/login?desktop_attempt=att-%d", r.Host, n),
@@ -242,10 +197,21 @@ func TestControllerAuthReopenInWindowCancelAndExternalPairReturnTo(t *testing.T)
 		mu.Unlock()
 		return nil
 	}
+
+	// Before entering ModeWeb, beginBrowserAuth must NOT invoke ack().
+	acked := false
+	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	if acked {
+		t.Fatal("beginBrowserAuth invoked ack when not in ModeWeb")
+	}
+
 	c.enterMode(modeWeb, srv.URL, true)
 
-	// 1. Start browser auth shows cardModeAuth; reopen-auth mints a brand-new attempt.
-	c.beginBrowserAuth(srv.URL+"/chat", srv.URL+"/api/auth/login?return_to=%2Fchat", false)
+	// 1. Start browser auth invokes ack, shows cardModeAuth; reopen-auth mints fresh attempt.
+	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	if !acked {
+		t.Fatal("beginBrowserAuth did not invoke ack on valid ModeWeb takeover")
+	}
 	w.mu.Lock()
 	if !w.card.active || w.card.mode != cardModeAuth {
 		w.mu.Unlock()
@@ -270,25 +236,39 @@ func TestControllerAuthReopenInWindowCancelAndExternalPairReturnTo(t *testing.T)
 	}
 	w.mu.Unlock()
 
-	// 3. Switching to in-window auth sets allowInWindowAuth and suppresses subsequent external-auth.
-	c.beginBrowserAuth(srv.URL+"/chat", "", false)
+	// 3. Switching to in-window auth sets controller.allowInWindowAuth; next beginBrowserAuth
+	// consumes it without calling /api/auth/desktop/start.
+	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
 	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
-	if !w.inWindowAuthAllowed() {
-		t.Fatal("in-window-auth must set allowInWindowAuth")
+	c.mu.Lock()
+	allowInWin := c.allowInWindowAuth
+	c.mu.Unlock()
+	if !allowInWin {
+		t.Fatal("in-window-auth must set controller.allowInWindowAuth")
 	}
-	c.beginBrowserAuth("", "", true)
+	ackInWin := false
+	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { ackInWin = true })
+	if !ackInWin {
+		t.Fatal("beginBrowserAuth must ack when handling in-window fallback")
+	}
+	c.mu.Lock()
+	allowAfter := c.allowInWindowAuth
+	c.mu.Unlock()
+	if allowAfter {
+		t.Fatal("allowInWindowAuth must be cleared after single use")
+	}
 	mu.Lock()
-	afterSuppressed := starts
+	afterBypass := starts
 	mu.Unlock()
-	if afterSuppressed != 3 {
-		t.Fatalf("external-auth while allowInWindowAuth=true should be suppressed; starts=%d, want 3", afterSuppressed)
+	if afterBypass != 3 {
+		t.Fatalf("allowInWindowAuth bypass should skip /api/auth/desktop/start; starts=%d, want 3", afterBypass)
 	}
 
-	// 4. External-auth uses active pairing VerifyURL as return_to when pairing is in progress.
-	w.setAllowInWindowAuth(false)
+	// 4. Active pairing VerifyURL overrides return_to so completing login in a fresh
+	// WebView still lands directly on the pairing confirmation route.
 	pairGate := make(chan struct{})
 	defer close(pairGate)
-	verifyURL := srv.URL + "/devices/pair?secret=1"
+	verifyURL := srv.URL + "/chat/environments?pair=secret-tok"
 	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
 		return &wsclient.StartedPair{Server: srv.URL, Resp: proto.PairStartResponse{PairID: "p", VerifyURL: verifyURL}, TTL: time.Minute}, nil
 	}
@@ -303,43 +283,15 @@ func TestControllerAuthReopenInWindowCancelAndExternalPairReturnTo(t *testing.T)
 	if _, err := c.remote.beginPairing(t.Context(), srv.URL, nil); err != nil {
 		t.Fatal(err)
 	}
-	c.beginBrowserAuth("", "", true)
+	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
 	mu.Lock()
 	lastRT := returnTos[len(returnTos)-1]
 	mu.Unlock()
 	if lastRT != verifyURL {
-		t.Fatalf("external-auth return_to = %q, want active pairing VerifyURL %q", lastRT, verifyURL)
+		t.Fatalf("beginBrowserAuth return_to = %q, want active pairing VerifyURL %q", lastRT, verifyURL)
 	}
 
 	c.shutdown()
-}
-
-func TestExternalMainFrameMatchesPerOS(t *testing.T) {
-	t.Parallel()
-	const webURL = "https://mochy.example.com"
-	tests := []struct {
-		name string
-		goos string
-		info *application.OriginInfo
-		want bool
-	}{
-		{"nil rejected", "darwin", nil, false},
-		{"same origin rejected", "darwin", &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: true}, false},
-		{"non-http origin rejected", "linux", &application.OriginInfo{Origin: "null"}, false},
-		{"darwin external main frame ok", "darwin", &application.OriginInfo{Origin: "https://accounts.google.com", IsMainFrame: true}, true},
-		{"darwin external subframe rejected", "darwin", &application.OriginInfo{Origin: "https://accounts.google.com", IsMainFrame: false}, false},
-		{"windows external main frame ok", "windows", &application.OriginInfo{Origin: "https://accounts.google.com", TopOrigin: "https://accounts.google.com", IsMainFrame: false}, true},
-		{"windows external empty TopOrigin ok", "windows", &application.OriginInfo{Origin: "https://accounts.google.com", TopOrigin: "", IsMainFrame: false}, true},
-		{"windows external mismatched TopOrigin rejected", "windows", &application.OriginInfo{Origin: "https://accounts.google.com", TopOrigin: "https://evil.example", IsMainFrame: false}, false},
-		{"linux external ok despite IsMainFrame false", "linux", &application.OriginInfo{Origin: "https://accounts.google.com", IsMainFrame: false}, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := externalMainFrameMatches(tt.goos, tt.info, webURL); got != tt.want {
-				t.Fatalf("externalMainFrameMatches(%q, %+v) = %v, want %v", tt.goos, tt.info, got, tt.want)
-			}
-		})
-	}
 }
 
 func TestResolveFallbackLoginURL(t *testing.T) {
@@ -377,9 +329,16 @@ func TestControllerBeginBrowserAuthStartErrorFallsBackInWindow(t *testing.T) {
 	c.enterMode(modeWeb, srvURL, true)
 
 	c.auth.listen = func() (net.Listener, error) { return nil, errors.New("listen failed") }
-	c.beginBrowserAuth(srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
-	if !w.inWindowAuthAllowed() {
-		t.Fatal("start error after mochy:auth-login must fall back to in-window auth")
+	acked := false
+	c.beginBrowserAuth(srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	if !acked {
+		t.Fatal("expected ack before fallback")
+	}
+	w.mu.Lock()
+	cardActive := w.card.active
+	w.mu.Unlock()
+	if cardActive {
+		t.Fatal("card must not remain active after start error fallback")
 	}
 	c.shutdown()
 }

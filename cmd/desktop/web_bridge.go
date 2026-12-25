@@ -21,24 +21,17 @@ const (
 	bridgeMsgNotify        = "mochy:host-notify"
 	bridgeMsgHardReload    = "mochy:hard-reload"
 	bridgeMsgAuthLogin     = "mochy:auth-login"
-	bridgeMsgExternalAuth  = "mochy:external-auth"
 )
 
 type bridgeMessage struct {
 	Type     string `json:"type"`
 	ID       string `json:"id,omitempty"`
 	URL      string `json:"url,omitempty"`
-	LoginURL string `json:"loginUrl,omitempty"`
 	ReturnTo string `json:"returnTo,omitempty"`
 	Title    string `json:"title,omitempty"`
 	Body     string `json:"body,omitempty"`
 	Tag      string `json:"tag,omitempty"`
 	Path     string `json:"path,omitempty"`
-}
-
-type bridgeAuthCallbacks struct {
-	onAuthLogin    func(returnTo, loginURL string)
-	onExternalAuth func()
 }
 
 // sameOrigin reports whether originA and originB resolve to the same
@@ -88,10 +81,10 @@ func hostOf(serverURL string) string {
 }
 
 // webBridgeScript builds the idempotent JS shim injected after navigation
-// finishes in ModeWeb. On external http(s) origins it posts a single
-// mochy:external-auth signal (unless skipDesktopAuth is set); on expectedOrigin
-// it bridges window.open, external links, and window.Notification.
-func webBridgeScript(expectedOrigin string, notifAccess hostui.Access, skipDesktopAuth bool) (string, error) {
+// finishes in ModeWeb. The shim activates ONLY when window.location.origin
+// equals expectedOrigin, bridging window.open, external links, and
+// window.Notification through Wails' raw message channel.
+func webBridgeScript(expectedOrigin string, notifAccess hostui.Access) (string, error) {
 	originJSON, err := json.Marshal(expectedOrigin)
 	if err != nil {
 		return "", err
@@ -100,7 +93,12 @@ func webBridgeScript(expectedOrigin string, notifAccess hostui.Access, skipDeskt
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`(function(expectedOrigin, initialPerm, skipDesktopAuth) {
+	return fmt.Sprintf(`(function(expectedOrigin, initialPerm) {
+  if (window.location.origin !== expectedOrigin) return;
+  window.__mochyNotifPerm = initialPerm;
+  if (window.__mochyDesktopBridge === expectedOrigin) return;
+  window.__mochyDesktopBridge = expectedOrigin;
+
   function post(payload) {
     var msg = JSON.stringify(payload);
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
@@ -109,19 +107,6 @@ func webBridgeScript(expectedOrigin string, notifAccess hostui.Access, skipDeskt
       window.chrome.webview.postMessage(msg);
     }
   }
-  if (window.location.origin !== expectedOrigin) {
-    if ((window.location.protocol === 'http:' || window.location.protocol === 'https:') && !skipDesktopAuth && !window.__mochyExtAuthSent) {
-      window.__mochyExtAuthSent = true;
-      post({ type: 'mochy:external-auth', url: window.location.href });
-    }
-    return;
-  }
-  if (skipDesktopAuth) {
-    window.__mochySkipDesktopAuthHandoff = true;
-  }
-  window.__mochyNotifPerm = initialPerm;
-  if (window.__mochyDesktopBridge === expectedOrigin) return;
-  window.__mochyDesktopBridge = expectedOrigin;
 
   var pendingPerm = {};
   var nextPermId = 1;
@@ -224,7 +209,7 @@ func webBridgeScript(expectedOrigin string, notifAccess hostui.Access, skipDeskt
   } catch (_) {
     window.Notification = MochyNotification;
   }
-})(%s, %s, %t);`, originJSON, permJSON, skipDesktopAuth), nil
+})(%s, %s);`, originJSON, permJSON), nil
 }
 
 // mainFrameMatchesOrigin validates that a raw WebView message originated from
@@ -303,45 +288,37 @@ func resolveNotifPermScript(reqID string, acc hostui.Access) (string, error) {
 }
 
 // handleWebBridgeMessage validates origin and frame requirements for ModeWeb
-// host bridge messages and delegates through hostui.NewScreen(ui) or auth callbacks.
+// host bridge messages and delegates through hostui.NewScreen(ui) or onAuthLogin.
 func handleWebBridgeMessage(ctx context.Context, mode shellMode, onCard bool, webURL string,
-	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo, auth bridgeAuthCallbacks) bool {
-	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, onCard, webURL, ui, win, message, originInfo, auth)
+	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
+	onAuthLogin func(returnTo, loginURL string, ack func())) bool {
+	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, onCard, webURL, ui, win, message, originInfo, onAuthLogin)
 }
 
 func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMode, onCard bool, webURL string,
-	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo, auth bridgeAuthCallbacks) bool {
+	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
+	onAuthLogin func(returnTo, loginURL string, ack func())) bool {
 	if mode != modeWeb || onCard || webURL == "" {
+		return false
+	}
+	if !mainFrameMatchesOrigin(goos, originInfo, webURL) {
 		return false
 	}
 	var msg bridgeMessage
 	if err := json.Unmarshal([]byte(message), &msg); err != nil {
 		return false
 	}
-	if msg.Type == bridgeMsgExternalAuth {
-		if !externalMainFrameMatches(goos, originInfo, webURL) {
-			return false
-		}
-		if auth.onExternalAuth != nil {
-			auth.onExternalAuth()
-		}
-		return true
-	}
-	if !mainFrameMatchesOrigin(goos, originInfo, webURL) {
-		return false
-	}
 	switch msg.Type {
 	case bridgeMsgAuthLogin:
-		if win != nil {
-			win.ExecJS("window.__mochyDesktopAuthAck && window.__mochyDesktopAuthAck();")
+		if onAuthLogin == nil {
+			return false
 		}
-		loginURL := msg.LoginURL
-		if loginURL == "" {
-			loginURL = msg.URL
+		ack := func() {
+			if win != nil {
+				win.ExecJS("window.__mochyDesktopAuthAck && window.__mochyDesktopAuthAck();")
+			}
 		}
-		if auth.onAuthLogin != nil {
-			auth.onAuthLogin(msg.ReturnTo, loginURL)
-		}
+		onAuthLogin(msg.ReturnTo, msg.URL, ack)
 		return true
 	case bridgeMsgHardReload:
 		if win != nil {

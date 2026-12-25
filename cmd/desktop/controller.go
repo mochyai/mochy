@@ -52,15 +52,16 @@ type controller struct {
 
 	opMu sync.Mutex // serializes mode/server transitions and shutdown
 
-	mu           sync.Mutex
-	state        *shellState
-	activeMode   shellMode
-	activeWebURL string
-	curCard      cardSnapshot
-	preEditCard  *cardSnapshot
-	localCancel  context.CancelFunc
-	localResult  chan localStopOutcome
-	fatalStop    chan localStopOutcome
+	mu                sync.Mutex
+	state             *shellState
+	activeMode        shellMode
+	activeWebURL      string
+	curCard           cardSnapshot
+	preEditCard       *cardSnapshot
+	allowInWindowAuth bool
+	localCancel       context.CancelFunc
+	localResult       chan localStopOutcome
+	fatalStop         chan localStopOutcome
 }
 
 func newController(ctx context.Context, cfg config, stateDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
@@ -239,12 +240,12 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 	}
 	c.auth.cancel()
 	c.remote.stop()
-	c.w.setAllowInWindowAuth(false)
 
 	c.mu.Lock()
 	c.activeMode = modeWeb
 	c.activeWebURL = webURL
 	c.preEditCard = nil
+	c.allowInWindowAuth = false
 	c.mu.Unlock()
 
 	if webURL == "" {
@@ -269,14 +270,7 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 
 	oneShotURL := ""
 	if enabled && paired {
-		key, kerr := loadServerKey(c.stateDir, pairing)
-		if kerr != nil {
-			slog.Warn("desktop: invalid saved pairing key; clearing", "server", webURL, "err", kerr)
-			c.clearPairing(webURL, pairing.MachineID)
-			paired = false
-		} else if serr := c.remote.start(c.ctx, webURL, pairing, key); serr != nil {
-			slog.Warn("desktop: start remote executor", "server", webURL, "err", serr)
-		}
+		paired = c.startPairedExecutorLocked(webURL, pairing)
 	}
 	if enabled && !paired && !prompted {
 		c.markAutoPairPrompted(webURL)
@@ -292,9 +286,25 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 	c.syncMenus()
 }
 
+// startPairedExecutorLocked loads the saved key for pairing and starts the
+// remote executor. If the key file is missing or corrupt it clears the broken
+// pairing and returns false.
+func (c *controller) startPairedExecutorLocked(webURL string, pairing serverPairing) bool {
+	key, err := loadServerKey(c.stateDir, pairing)
+	if err != nil {
+		slog.Warn("desktop: invalid saved pairing key; clearing", "server", webURL, "err", err)
+		c.clearPairing(webURL, pairing.MachineID)
+		return false
+	}
+	if err := c.remote.start(c.ctx, webURL, pairing, key); err != nil {
+		slog.Warn("desktop: start remote executor", "server", webURL, "err", err)
+	}
+	return true
+}
+
 func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg string, runs func(context.Context) (int, error)) {
 	nonce := newCardNonce()
-	html, err := renderConnectCard(connectCardData{
+	html, script, err := renderConnectCard(connectCardData{
 		Mode:         cm,
 		CurrentURL:   serverURL,
 		DefaultURL:   c.defaultWebURL,
@@ -309,13 +319,13 @@ func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg str
 	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg}
 	c.mu.Unlock()
 	title := windowTitleFor(modeWeb, serverURL, c.defaultWebURL, true, cm)
-	c.w.setWebCard(serverURL, cm, html, nonce, title, runs)
+	c.w.setWebCard(serverURL, cm, html, script, nonce, title, runs)
 	c.syncMenus()
 }
 
 func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL, errMsg string) {
 	nonce := newCardNonce()
-	html, err := renderConnectCard(connectCardData{
+	html, script, err := renderConnectCard(connectCardData{
 		Mode:         cm,
 		CurrentURL:   draftURL,
 		DefaultURL:   c.defaultWebURL,
@@ -331,7 +341,7 @@ func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL
 	activeURL := c.activeWebURL
 	c.mu.Unlock()
 	title := windowTitleFor(mode, activeURL, c.defaultWebURL, true, cm)
-	c.w.showCardOverlay(cm, html, nonce, title)
+	c.w.showCardOverlay(cm, html, script, nonce, title)
 	c.syncMenus()
 }
 
@@ -344,7 +354,7 @@ func (c *controller) menuState() menuSnapshot {
 	}
 	enabled := c.state.ExecutorEnabled
 	_, paired := c.state.Pairings[webURL]
-	onSetupOrErr := c.curCard.active && (c.curCard.mode == cardModeSetup || c.curCard.mode == cardModeError || c.curCard.mode == cardModeAuth)
+	onCard := c.curCard.active
 	c.mu.Unlock()
 	canOpen := false
 	if mode == modeWeb {
@@ -353,13 +363,13 @@ func (c *controller) menuState() menuSnapshot {
 		canOpen = c.w.ready()
 	}
 	return menuSnapshot{
-		Mode:               mode,
-		WebURL:             webURL,
-		ExecutorEnabled:    enabled,
-		Paired:             paired,
-		ExecState:          c.remote.status(),
-		CanOpenBrowser:     canOpen,
-		OnSetupOrErrorCard: onSetupOrErr,
+		Mode:            mode,
+		WebURL:          webURL,
+		ExecutorEnabled: enabled,
+		Paired:          paired,
+		ExecState:       c.remote.status(),
+		CanOpenBrowser:  canOpen,
+		OnCard:          onCard,
 	}
 }
 

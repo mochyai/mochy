@@ -14,7 +14,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	t.Parallel()
 
 	t.Run("setup", func(t *testing.T) {
-		html, err := renderConnectCard(connectCardData{
+		html, script, err := renderConnectCard(connectCardData{
 			Mode:  cardModeSetup,
 			Nonce: "0123456789abcdef0123456789abcdef",
 		})
@@ -26,13 +26,18 @@ func TestRenderConnectCardModes(t *testing.T) {
 				t.Errorf("setup card missing %q", want)
 			}
 		}
+		for _, want := range []string{"if (window.__mochyCardInit === NONCE) return;", "window.__mochyCardInit = NONCE;", "0123456789abcdef0123456789abcdef"} {
+			if !strings.Contains(script, want) {
+				t.Errorf("card init script missing %q", want)
+			}
+		}
 		if strings.Contains(html, `id="btn-cancel"`) || strings.Contains(html, `id="btn-restore"`) {
 			t.Errorf("setup card should not render cancel or restore button")
 		}
 	})
 
 	t.Run("edit with restore default", func(t *testing.T) {
-		html, err := renderConnectCard(connectCardData{
+		html, _, err := renderConnectCard(connectCardData{
 			Mode:       cardModeEdit,
 			CurrentURL: "https://custom.example.com",
 			DefaultURL: "https://default.example.com",
@@ -52,7 +57,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	})
 
 	t.Run("edit hides restore when already default", func(t *testing.T) {
-		html, err := renderConnectCard(connectCardData{
+		html, _, err := renderConnectCard(connectCardData{
 			Mode:       cardModeEdit,
 			CurrentURL: "https://default.example.com",
 			DefaultURL: "https://default.example.com",
@@ -67,7 +72,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	})
 
 	t.Run("auth waiting card", func(t *testing.T) {
-		html, err := renderConnectCard(connectCardData{
+		html, script, err := renderConnectCard(connectCardData{
 			Mode:       cardModeAuth,
 			CurrentURL: "https://mochy.example.com",
 			Nonce:      "nonce-auth",
@@ -87,13 +92,18 @@ func TestRenderConnectCardModes(t *testing.T) {
 				t.Errorf("auth card missing %q", want)
 			}
 		}
+		for _, want := range []string{"reopen-auth", "in-window-auth", "edit-server", "switch_local"} {
+			if !strings.Contains(script, want) {
+				t.Errorf("auth card script missing %q", want)
+			}
+		}
 		if strings.Contains(html, `id="connect-form"`) {
 			t.Error("auth card should not render URL input form")
 		}
 	})
 
 	t.Run("error escapes html", func(t *testing.T) {
-		html, err := renderConnectCard(connectCardData{
+		html, _, err := renderConnectCard(connectCardData{
 			Mode:         cardModeError,
 			CurrentURL:   "https://down.example.com",
 			ErrorMessage: "<script>alert(1)</script> connection refused",

@@ -25,6 +25,7 @@ type cardRenderState struct {
 	active bool
 	mode   cardMode
 	html   string
+	script string
 	nonce  string
 }
 
@@ -61,7 +62,6 @@ type windows struct {
 	card              cardRenderState
 	windowTitle       string
 	pendingHardReload bool
-	allowInWindowAuth bool
 	framed            bool
 	saveFrame         func()
 	appMenu           *menuHandles
@@ -161,7 +161,9 @@ func (w *windows) firstWindow() {
 	w.tray()
 	all := w.app.Window.GetAll()
 	if len(all) == 0 {
-		w.newWindow()
+		if win := w.newWindow(); win != nil {
+			win.Focus()
+		}
 		return
 	}
 	u := w.pageURL()
@@ -200,7 +202,9 @@ func (w *windows) openOnMain() {
 			return
 		}
 	}
-	w.newWindow()
+	if win := w.newWindow(); win != nil {
+		win.Focus()
+	}
 }
 
 func (w *windows) front() application.Window {
@@ -218,7 +222,11 @@ func (w *windows) frontOnMain() application.Window {
 	}
 	all := w.app.Window.GetAll()
 	if len(all) == 0 {
-		return w.newWindow()
+		win := w.newWindow()
+		if win != nil {
+			win.Focus()
+		}
+		return win
 	}
 	for _, win := range all {
 		win.Show()

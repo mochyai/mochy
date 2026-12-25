@@ -270,26 +270,9 @@ func (c *controller) requestToggleExecutor() {
 	onCard := c.curCard.active
 	webURL := c.activeWebURL
 	pairing, paired := c.state.Pairings[webURL]
-	prompted := c.state.AutoPairPrompted[webURL]
 	c.mu.Unlock()
-	if mode == modeWeb && !onCard && webURL != "" {
-		if paired {
-			key, err := loadServerKey(c.stateDir, pairing)
-			if err != nil {
-				slog.Warn("desktop: invalid saved pairing key; clearing", "server", webURL, "err", err)
-				c.clearPairing(webURL, pairing.MachineID)
-				paired = false
-			} else if serr := c.remote.start(c.ctx, webURL, pairing, key); serr != nil {
-				slog.Warn("desktop: start remote executor", "server", webURL, "err", serr)
-			}
-		}
-		if !paired && !prompted {
-			c.markAutoPairPrompted(webURL)
-			if vURL, err := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); err == nil && vURL != "" {
-				title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-				c.w.openOneShotURL(vURL, title)
-			}
-		}
+	if mode == modeWeb && !onCard && webURL != "" && paired {
+		c.startPairedExecutorLocked(webURL, pairing)
 	}
 	c.syncMenus()
 }

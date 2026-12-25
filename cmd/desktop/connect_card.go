@@ -35,7 +35,7 @@ type cardAction struct {
 	URL    string `json:"url,omitempty"`
 }
 
-// connectCardData drives rendering of the built-in 3-in-1 connection card.
+// connectCardData drives rendering of the built-in connection card.
 type connectCardData struct {
 	Mode         cardMode
 	CurrentURL   string
@@ -126,18 +126,8 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     color: var(--muted);
     margin-bottom: 6px;
   }
-  h1 {
-    font-size: 19px;
-    font-weight: 600;
-    margin: 0 0 8px;
-    line-height: 1.35;
-  }
-  .desc {
-    font-size: 13px;
-    color: var(--muted);
-    margin: 0 0 18px;
-    line-height: 1.5;
-  }
+  h1 { font-size: 19px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .desc { font-size: 13px; color: var(--muted); margin: 0 0 18px; line-height: 1.5; }
   .error-box {
     background: var(--err-bg);
     color: var(--err-fg);
@@ -149,12 +139,7 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     margin-bottom: 16px;
     word-break: break-word;
   }
-  label {
-    display: block;
-    font-size: 12.5px;
-    font-weight: 500;
-    margin-bottom: 6px;
-  }
+  label { display: block; font-size: 12.5px; font-weight: 500; margin-bottom: 6px; }
   input[type="url"], input[type="text"] {
     width: 100%;
     padding: 9px 11px;
@@ -165,20 +150,9 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     color: var(--fg);
     outline: none;
   }
-  input:focus {
-    border-color: var(--primary);
-  }
-  .hint {
-    font-size: 12px;
-    color: var(--err-fg);
-    min-height: 16px;
-    margin: 6px 0 12px;
-  }
-  .actions {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
+  input:focus { border-color: var(--primary); }
+  .hint { font-size: 12px; color: var(--err-fg); min-height: 16px; margin: 6px 0 12px; }
+  .actions { display: flex; flex-direction: column; gap: 8px; }
   button {
     width: 100%;
     padding: 9px 14px;
@@ -189,21 +163,11 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     cursor: pointer;
     transition: background 0.12s ease;
   }
-  button.primary {
-    background: var(--primary);
-    color: var(--primary-fg);
-  }
+  button.primary { background: var(--primary); color: var(--primary-fg); }
   button.primary:hover { background: var(--primary-hover); }
-  button.secondary {
-    background: var(--secondary-bg);
-    color: var(--secondary-fg);
-    border-color: var(--border);
-  }
+  button.secondary { background: var(--secondary-bg); color: var(--secondary-fg); border-color: var(--border); }
   button.secondary:hover { background: var(--secondary-hover); }
-  button.ghost {
-    background: transparent;
-    color: var(--muted);
-  }
+  button.ghost { background: transparent; color: var(--muted); }
   button.ghost:hover { color: var(--fg); background: var(--secondary-bg); }
 </style>
 </head>
@@ -235,47 +199,7 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     </form>
     {{end}}
   </main>
-  <script>
-  (function() {
-    var NONCE = {{.NonceJS}};
-    function post(payload) {
-      var msg = JSON.stringify(payload);
-      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
-        window.webkit.messageHandlers.external.postMessage(msg);
-      } else if (window.chrome && window.chrome.webview) {
-        window.chrome.webview.postMessage(msg);
-      }
-    }
-    var form = document.getElementById('connect-form');
-    if (form) {
-      var input = document.getElementById('server-url');
-      var hint = document.getElementById('hint');
-      form.addEventListener('submit', function(e) {
-        e.preventDefault();
-        var raw = (input.value || '').trim();
-        if (!raw) {
-          hint.textContent = '请输入服务端地址';
-          input.focus();
-          return;
-        }
-        hint.textContent = '';
-        post({ type: 'mochy:card-action', nonce: NONCE, action: 'connect', url: raw });
-      });
-    }
-    function bind(id, action) {
-      var el = document.getElementById(id);
-      if (el) el.addEventListener('click', function() {
-        post({ type: 'mochy:card-action', nonce: NONCE, action: action });
-      });
-    }
-    bind('btn-restore', 'restore_default');
-    bind('btn-cancel', 'cancel');
-    bind('btn-local', 'switch_local');
-    bind('btn-reopen-auth', 'reopen-auth');
-    bind('btn-in-window-auth', 'in-window-auth');
-    bind('btn-edit-server', 'edit-server');
-  })();
-  </script>
+  <script>{{.InitScript}}</script>
 </body>
 </html>`))
 
@@ -290,21 +214,73 @@ type connectCardView struct {
 	ShowRestore     bool
 	ShowCancel      bool
 	ShowLocal       bool
-	NonceJS         template.JS
+	InitScript      template.JS
 }
 
-// renderConnectCard renders the self-contained HTML for the connection card.
-func renderConnectCard(d connectCardData) (string, error) {
-	nonceJSON, err := json.Marshal(d.Nonce)
+// connectCardScript builds the idempotent initialization script for the
+// connection card. Calling it via ExecJS after SetHTML is required on Windows
+// (where Wails v3.1.0 SetHTML uses innerHTML and skips <script> tags), while
+// the per-nonce guard prevents double-binding when inline <script> also runs.
+func connectCardScript(nonce string) (string, error) {
+	nonceJSON, err := json.Marshal(nonce)
 	if err != nil {
 		return "", err
+	}
+	return fmt.Sprintf(`(function(NONCE) {
+  if (window.__mochyCardInit === NONCE) return;
+  window.__mochyCardInit = NONCE;
+  function post(payload) {
+    var msg = JSON.stringify(payload);
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
+      window.webkit.messageHandlers.external.postMessage(msg);
+    } else if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage(msg);
+    }
+  }
+  var form = document.getElementById('connect-form');
+  if (form) {
+    var input = document.getElementById('server-url');
+    var hint = document.getElementById('hint');
+    form.addEventListener('submit', function(e) {
+      e.preventDefault();
+      var raw = (input.value || '').trim();
+      if (!raw) {
+        hint.textContent = '请输入服务端地址';
+        input.focus();
+        return;
+      }
+      hint.textContent = '';
+      post({ type: 'mochy:card-action', nonce: NONCE, action: 'connect', url: raw });
+    });
+  }
+  function bind(id, action) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('click', function() {
+      post({ type: 'mochy:card-action', nonce: NONCE, action: action });
+    });
+  }
+  bind('btn-restore', 'restore_default');
+  bind('btn-cancel', 'cancel');
+  bind('btn-local', 'switch_local');
+  bind('btn-reopen-auth', 'reopen-auth');
+  bind('btn-in-window-auth', 'in-window-auth');
+  bind('btn-edit-server', 'edit-server');
+})(%s);`, nonceJSON), nil
+}
+
+// renderConnectCard renders the self-contained HTML and matching idempotent
+// init script for the built-in connection card.
+func renderConnectCard(d connectCardData) (string, string, error) {
+	script, err := connectCardScript(d.Nonce)
+	if err != nil {
+		return "", "", err
 	}
 	v := connectCardView{
 		Title:        "Mochy",
 		CurrentURL:   d.CurrentURL,
 		ErrorMessage: d.ErrorMessage,
 		ShowRestore:  d.DefaultURL != "" && d.DefaultURL != d.CurrentURL,
-		NonceJS:      template.JS(nonceJSON),
+		InitScript:   template.JS(script),
 	}
 	switch d.Mode {
 	case cardModeEdit:
@@ -330,9 +306,9 @@ func renderConnectCard(d connectCardData) (string, error) {
 	}
 	var b strings.Builder
 	if err := connectCardTmpl.Execute(&b, v); err != nil {
-		return "", fmt.Errorf("render connect card: %w", err)
+		return "", "", fmt.Errorf("render connect card: %w", err)
 	}
-	return b.String(), nil
+	return b.String(), script, nil
 }
 
 // parseCardAction parses and validates a connection-card message against the

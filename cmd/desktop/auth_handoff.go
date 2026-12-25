@@ -20,8 +20,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
-
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
@@ -55,10 +53,7 @@ type authHandoffManager struct {
 	listen          func() (net.Listener, error)
 	openBrowser     func(context.Context, string) error
 	callbackTimeout time.Duration
-
-	onWaiting          func(webURL string)
-	onComplete         func(webURL, completeURL string)
-	onFallbackInWindow func(webURL, fallbackURL string)
+	onComplete      func(webURL, completeURL string)
 
 	mu              sync.Mutex
 	cancelFn        context.CancelFunc
@@ -70,18 +65,14 @@ type authHandoffManager struct {
 
 func newAuthHandoffManager(
 	openBrowser func(context.Context, string) error,
-	onWaiting func(webURL string),
 	onComplete func(webURL, completeURL string),
-	onFallbackInWindow func(webURL, fallbackURL string),
 ) *authHandoffManager {
 	return &authHandoffManager{
-		http:               &http.Client{Timeout: authStartTimeout},
-		listen:             func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") },
-		openBrowser:        openBrowser,
-		callbackTimeout:    authCallbackTimeout,
-		onWaiting:          onWaiting,
-		onComplete:         onComplete,
-		onFallbackInWindow: onFallbackInWindow,
+		http:            &http.Client{Timeout: authStartTimeout},
+		listen:          func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") },
+		openBrowser:     openBrowser,
+		callbackTimeout: authCallbackTimeout,
+		onComplete:      onComplete,
 	}
 }
 
@@ -146,7 +137,10 @@ func resolveFallbackLoginURL(webURL, returnTo, rawFallback string) string {
 }
 
 // start initiates a fresh system-browser OIDC login handoff against webURL.
-func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fallbackLoginURL string, fromExternalOrigin bool) error {
+// Any failure (including a non-200 /api/auth/desktop/start reply from an older
+// server) closes the ephemeral listener and returns an error so the caller can
+// fall back to in-window login.
+func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fallbackLoginURL string) error {
 	m.cancel()
 	if webURL == "" {
 		return errors.New("empty server url")
@@ -173,11 +167,7 @@ func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fal
 	authorizeURL, err := m.requestAuthorizeURL(parent, webURL, tcpAddr.Port, challenge, returnTo)
 	if err != nil {
 		ln.Close()
-		slog.Info("desktop: browser auth handoff unavailable; falling back", "server", webURL, "external", fromExternalOrigin, "err", err)
-		if !fromExternalOrigin && m.onFallbackInWindow != nil {
-			m.onFallbackInWindow(webURL, fallbackLoginURL)
-		}
-		return nil
+		return err
 	}
 
 	attemptCtx, attemptCancel := context.WithTimeout(parent, m.callbackTimeout)
@@ -189,10 +179,6 @@ func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fal
 	m.lastReturnTo = returnTo
 	m.lastFallbackURL = fallbackLoginURL
 	m.mu.Unlock()
-
-	if m.onWaiting != nil {
-		m.onWaiting(webURL)
-	}
 
 	handoffCh := make(chan string, 1)
 	var once sync.Once
@@ -310,28 +296,4 @@ func (m *authHandoffManager) requestAuthorizeURL(parent context.Context, webURL 
 		return "", fmt.Errorf("invalid authorize_url %q", out.AuthorizeURL)
 	}
 	return u.String(), nil
-}
-
-// externalMainFrameMatches validates a mochy:external-auth message from an
-// external (e.g. OIDC IdP) main frame without trusting any payload from it.
-func externalMainFrameMatches(goos string, info *application.OriginInfo, webURL string) bool {
-	if info == nil {
-		return false
-	}
-	if _, ok := canonicalOrigin(info.Origin); !ok {
-		return false
-	}
-	if sameOrigin(info.Origin, webURL) {
-		return false
-	}
-	switch goos {
-	case "darwin":
-		return info.IsMainFrame
-	case "windows":
-		return info.TopOrigin == "" || sameOrigin(info.TopOrigin, info.Origin)
-	case "linux":
-		return true
-	default:
-		return info.IsMainFrame
-	}
 }

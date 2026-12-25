@@ -16,10 +16,10 @@ func (c *controller) initAuthHandoff() {
 		}
 		return hostui.NewScreen(c.w.ui).OpenURL(ctx, rawURL)
 	}
-	c.auth = newAuthHandoffManager(openBrowser, c.handleAuthWaiting, c.handleAuthComplete, c.handleAuthFallbackInWindow)
+	c.auth = newAuthHandoffManager(openBrowser, c.handleAuthComplete)
 }
 
-func (c *controller) beginBrowserAuth(returnTo, fallbackLoginURL string, fromExternalOrigin bool) {
+func (c *controller) beginBrowserAuth(returnTo, fallbackLoginURL string, ack func()) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	if c.ctx.Err() != nil {
@@ -28,31 +28,32 @@ func (c *controller) beginBrowserAuth(returnTo, fallbackLoginURL string, fromExt
 	c.mu.Lock()
 	mode := c.activeMode
 	webURL := c.activeWebURL
+	allowInWin := c.allowInWindowAuth
+	if allowInWin {
+		c.allowInWindowAuth = false
+	}
 	c.mu.Unlock()
 	if mode != modeWeb || webURL == "" {
 		return
 	}
-	if fromExternalOrigin {
-		if c.w.inWindowAuthAllowed() {
-			return
-		}
-		if vURL := c.remote.pendingVerifyURL(); vURL != "" {
-			returnTo = vURL
-		} else {
-			returnTo = webURL
-		}
-		fallbackLoginURL = ""
+	if ack != nil {
+		ack()
 	}
-	c.w.setAllowInWindowAuth(false)
-	if err := c.auth.start(c.ctx, webURL, returnTo, fallbackLoginURL, fromExternalOrigin); err != nil {
-		slog.Warn("desktop: start browser auth", "server", webURL, "err", err)
-		if !fromExternalOrigin {
-			c.handleAuthFallbackInWindow(webURL, resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL))
-		}
+	// Preserve active pairing VerifyURL so completing login in a fresh WebView
+	// (e.g. if the window was closed during browser login) still lands directly
+	// on the pairing confirmation route.
+	if pv := c.remote.pendingVerifyURL(); pv != "" {
+		returnTo = pv
 	}
-}
-
-func (c *controller) handleAuthWaiting(webURL string) {
+	if allowInWin {
+		c.handleAuthFallbackInWindowLocked(webURL, resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL))
+		return
+	}
+	if err := c.auth.start(c.ctx, webURL, returnTo, fallbackLoginURL); err != nil {
+		slog.Info("desktop: browser auth handoff unavailable; falling back in-window", "server", webURL, "err", err)
+		c.handleAuthFallbackInWindowLocked(webURL, resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL))
+		return
+	}
 	c.showCardOverlayLocked(modeWeb, cardModeAuth, webURL, "")
 }
 
@@ -67,18 +68,18 @@ func (c *controller) handleAuthComplete(webURL, completeURL string) {
 	if stillTarget {
 		c.curCard = cardSnapshot{}
 		c.preEditCard = nil
+		c.allowInWindowAuth = false
 	}
 	c.mu.Unlock()
 	if !stillTarget {
 		return
 	}
-	c.w.setAllowInWindowAuth(false)
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-	c.w.setWebMode(webURL, completeURL, title, c.remoteRuns(), true)
+	c.w.openAuthResultURL(completeURL, title, c.remoteRuns())
 	c.syncMenus()
 }
 
-func (c *controller) handleAuthFallbackInWindow(webURL, fallbackURL string) {
+func (c *controller) handleAuthFallbackInWindowLocked(webURL, fallbackURL string) {
 	c.mu.Lock()
 	stillTarget := c.activeMode == modeWeb && c.activeWebURL == webURL
 	if stillTarget {
@@ -89,23 +90,23 @@ func (c *controller) handleAuthFallbackInWindow(webURL, fallbackURL string) {
 	if !stillTarget {
 		return
 	}
-	c.w.setAllowInWindowAuth(true)
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-	c.w.setWebMode(webURL, fallbackURL, title, c.remoteRuns(), true)
+	c.w.openAuthResultURL(fallbackURL, title, c.remoteRuns())
 	c.syncMenus()
 }
 
 func (c *controller) reopenBrowserAuth() {
 	webURL, returnTo, fallbackURL := c.auth.lastParams()
+	c.mu.Lock()
+	c.allowInWindowAuth = false
 	if webURL == "" {
-		c.mu.Lock()
 		webURL = c.activeWebURL
-		c.mu.Unlock()
 	}
+	c.mu.Unlock()
 	if webURL == "" {
 		return
 	}
-	c.beginBrowserAuth(returnTo, fallbackURL, false)
+	c.beginBrowserAuth(returnTo, fallbackURL, nil)
 }
 
 func (c *controller) switchToInWindowAuth() {
@@ -117,6 +118,7 @@ func (c *controller) switchToInWindowAuth() {
 	if webURL == "" {
 		webURL = c.activeWebURL
 	}
+	c.allowInWindowAuth = true
 	c.mu.Unlock()
 	if webURL == "" {
 		return
@@ -125,7 +127,7 @@ func (c *controller) switchToInWindowAuth() {
 		returnTo = webURL
 	}
 	fallbackURL = resolveFallbackLoginURL(webURL, returnTo, fallbackURL)
-	c.handleAuthFallbackInWindow(webURL, fallbackURL)
+	c.handleAuthFallbackInWindowLocked(webURL, fallbackURL)
 }
 
 func (c *controller) cancelAuthAndReload() {
@@ -137,11 +139,11 @@ func (c *controller) cancelAuthAndReload() {
 	webURL := c.activeWebURL
 	c.curCard = cardSnapshot{}
 	c.preEditCard = nil
+	c.allowInWindowAuth = false
 	c.mu.Unlock()
 	if mode != modeWeb || webURL == "" {
 		return
 	}
-	c.w.setAllowInWindowAuth(false)
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
 	c.w.setWebMode(webURL, "", title, c.remoteRuns(), true)
 	c.syncMenus()

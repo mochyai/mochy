@@ -86,9 +86,9 @@ func TestMenuSnapshotLabels(t *testing.T) {
 	if !s.execActionEnabled() {
 		t.Fatal("unpaired web mode with valid URL should enable execAction")
 	}
-	s.OnSetupOrErrorCard = true
+	s.OnCard = true
 	if s.execActionEnabled() {
-		t.Fatal("execAction must be disabled while on setup or error card")
+		t.Fatal("execAction must be disabled while on any card")
 	}
 	if got := s.execActionLabel(); got != "连接本机执行器…" {
 		t.Fatalf("execActionLabel unpaired = %q", got)
