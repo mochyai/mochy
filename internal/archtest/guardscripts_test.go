@@ -250,6 +250,47 @@ func TestGuardScripts(t *testing.T) {
 			t.Fatalf("empty range: exit %d:\n%s", code, out)
 		}
 	})
+	t.Run("hygiene catches violations in a renamed file for both backend and web scripts", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name   string
+			source string
+		}{
+			{name: "root", source: filepath.Join("scripts", "guard", "hygiene.sh")},
+			{name: "web", source: filepath.Join("web", "scripts", "guard", "hygiene.sh")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				f := newGuardFixture(t)
+				b, err := os.ReadFile(filepath.Join(moduleRoot, tc.source))
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.write(filepath.Join(f.mod, "scripts", "guard", "hygiene.sh"), string(b), 0o755)
+				// Twenty unchanged lines keep similarity above git's rename threshold
+				// when a single violating line is added during a rename.
+				baseBody := strings.Repeat("clean line\n", 20)
+				f.write(filepath.Join(f.mod, "clean.txt"), baseBody, 0o644)
+				f.git("add", "-A")
+				f.git("commit", "-q", "-m", "chore(fixture): add clean file")
+
+				f.git("mv", "mochy/clean.txt", "mochy/renamed.txt")
+				f.write(filepath.Join(f.mod, "renamed.txt"), baseBody+"see "+home+"secret\n", 0o644)
+				f.git("add", "-A")
+
+				out, code := f.guard(nil, "hygiene.sh", "--staged")
+				if code != 1 || lines(out, "FAIL ") != 1 || !strings.Contains(out, "FAIL mochy/renamed.txt:21 [home-path]") {
+					t.Fatalf("staged rename: exit %d, want 1 and FAIL on mochy/renamed.txt:21:\n%s", code, out)
+				}
+
+				f.git("commit", "-q", "-m", "chore(fixture): rename with leak")
+				out, code = f.guard(nil, "hygiene.sh", "--range", "HEAD~1..HEAD")
+				if code != 1 || lines(out, "FAIL ") != 1 || !strings.Contains(out, "FAIL mochy/renamed.txt:21 [home-path]") {
+					t.Fatalf("range rename: exit %d, want 1 and FAIL on mochy/renamed.txt:21:\n%s", code, out)
+				}
+			})
+		}
+	})
 	t.Run("commitmsg reports a bad subject in the module, not a merge or a commit outside it", func(t *testing.T) {
 		t.Parallel()
 		f := newGuardFixture(t)
