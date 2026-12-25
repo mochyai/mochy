@@ -494,8 +494,12 @@ func TestDesktopLaunchRouteAndWindowsReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	indexResp.Body.Close()
-	if indexResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET / with launch cookie = %d, want 200", indexResp.StatusCode)
+	wantRoot := http.StatusNotFound
+	if frontend() != nil {
+		wantRoot = http.StatusOK
+	}
+	if indexResp.StatusCode != wantRoot {
+		t.Fatalf("GET / with launch cookie = %d, want %d", indexResp.StatusCode, wantRoot)
 	}
 
 	// Reusing the spent ticket without the cookie is rejected.

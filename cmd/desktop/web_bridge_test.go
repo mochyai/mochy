@@ -122,8 +122,11 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 	if handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, openMsg, nil, nil, nil) {
 		t.Fatal("must reject nil originInfo")
 	}
-	if handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, nil, nil) {
-		t.Fatal("must reject subframe")
+	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, false, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, nil, nil) {
+		t.Fatal("must reject subframe on darwin")
+	}
+	if handleWebBridgeMessageForOS(t.Context(), "windows", modeWeb, false, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "https://outer.example.com"}, nil, nil) {
+		t.Fatal("must reject cross-origin top frame on windows")
 	}
 	if handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://evil.example.com", IsMainFrame: true}, nil, nil) {
 		t.Fatal("must reject cross-origin")
