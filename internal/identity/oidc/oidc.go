@@ -73,15 +73,14 @@ type Deps struct {
 
 // Provider is safe for concurrent use.
 type Provider struct {
-	cfg         Config
-	site        string
-	sessions    identity.Sessions
-	states      identity.LoginStates
-	clock       kernel.Clock
-	http        *http.Client
-	pictureHTTP *http.Client
-	log         *slog.Logger
-	issuer      *issuer
+	cfg      Config
+	site     string
+	sessions identity.Sessions
+	states   identity.LoginStates
+	clock    kernel.Clock
+	http     *http.Client
+	log      *slog.Logger
+	issuer   *issuer
 }
 
 var _ identity.Provider = (*Provider)(nil)
@@ -114,17 +113,15 @@ func New(cfg Config, d Deps) (*Provider, error) {
 		cfg.Scopes = DefaultScopes
 	}
 	hc := d.HTTP
-	picHC := d.HTTP
 	if hc == nil {
 		hc = &http.Client{}
-		picHC = newPictureHTTPClient(cfg.Issuer)
 	}
 	log := d.Log
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Provider{cfg: cfg, site: identity.SiteOrigin(cfg.FrontendURL), sessions: d.Sessions, states: d.States,
-		clock: d.Clock, http: hc, pictureHTTP: picHC, log: log, issuer: &issuer{url: cfg.Issuer, http: hc, log: log}}, nil
+		clock: d.Clock, http: hc, log: log, issuer: &issuer{url: cfg.Issuer, http: hc, log: log}}, nil
 }
 
 // ID returns "oidc".

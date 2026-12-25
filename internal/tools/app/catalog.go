@@ -166,7 +166,7 @@ func (c *Catalog) ListTools() []ToolEntry {
 func (c *Catalog) Groups() []string { return c.reg.Groups() }
 
 // KnownGroups reports the first of groups that no registered tool belongs
-// to. An old group name (domain.GroupAliases) is known when any group it
+// to. An old group name (tool.GroupAliases) is known when any group it
 // stands for is registered, or when it was retired and stands for none.
 func (c *Catalog) KnownGroups(groups []string) error {
 	known := map[string]bool{}
@@ -174,7 +174,7 @@ func (c *Catalog) KnownGroups(groups []string) error {
 		known[e.Traits.Group] = true
 	}
 	for _, g := range groups {
-		if xs, alias := domain.GroupAliases[g]; alias && len(xs) == 0 {
+		if xs, alias := tool.GroupAliases[g]; alias && len(xs) == 0 {
 			continue
 		}
 		// Legacy "s3" selects the space-capable subset of GroupFS when cloud
@@ -184,7 +184,7 @@ func (c *Catalog) KnownGroups(groups []string) error {
 				continue
 			}
 		}
-		if !slices.ContainsFunc(domain.ExpandGroups([]string{g}), func(x string) bool { return known[x] }) {
+		if !slices.ContainsFunc(tool.ExpandGroups([]string{g}), func(x string) bool { return known[x] }) {
 			return fmt.Errorf("%w: %s", domain.ErrUnknownToolGroup, g)
 		}
 	}

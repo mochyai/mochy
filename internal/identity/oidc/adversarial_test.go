@@ -113,9 +113,7 @@ func TestLoginPictureFetchCarriesNoCredentials(t *testing.T) {
 	g.idp.SetAvatar("u1", pngBytes)
 	g.idp.SetUser("u1", oidctest.User{Name: "Ann", Picture: g.idp.AvatarURL("u1")})
 	var rec requests
-	hc := &http.Client{Transport: rec.wrap(http.DefaultTransport)}
-	g.p.http = hc
-	g.p.pictureHTTP = hc
+	g.p.http = &http.Client{Transport: rec.wrap(http.DefaultTransport)}
 	g.signIn("u1")
 	pics := rec.to("/assets/v1/users/u1/avatar")
 	if len(pics) != 1 {
@@ -131,9 +129,7 @@ func TestLoginPictureFetchCarriesNoCredentials(t *testing.T) {
 }
 
 func pictureOf(t *testing.T, p *Provider, rt roundTripper, raw string) (int, error) {
-	hc := &http.Client{Transport: rt}
-	p.http = hc
-	p.pictureHTTP = hc
+	p.http = &http.Client{Transport: rt}
 	pic, err := p.fetchPicture(t.Context(), raw)
 	if pic == nil {
 		return -1, err
@@ -191,12 +187,10 @@ func TestLoginPictureLimits(t *testing.T) {
 // window; the login does not wait longer.
 func TestLoginPictureStallsForTheFetchWindowOnly(t *testing.T) {
 	g := newRig(t)
-	hc := &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+	g.p.http = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	})}
-	g.p.http = hc
-	g.p.pictureHTTP = hc
 	synctest.Test(t, func(t *testing.T) {
 		t0 := time.Now()
 		pic, err := g.p.fetchPicture(t.Context(), "https://img.example/a")

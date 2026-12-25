@@ -22,7 +22,7 @@ func testRegistry(t *testing.T) *Registry[string] {
 	add("Search", tool.Traits{Group: "web"})
 	add("Fetch", tool.Traits{Group: "web"})
 	add("Todo", tool.Traits{Group: "todo", Modes: []string{"agent"}})
-	add("Skill", tool.Traits{Group: GroupSkills})
+	add("Skill", tool.Traits{Group: tool.GroupSkills})
 	add("Cloud", tool.Traits{Group: "fs"})
 	r.Freeze()
 	return r
@@ -49,7 +49,7 @@ func TestSelect(t *testing.T) {
 		{"web tools bring Read viaWeb", tool.Selection{Groups: []string{"web"}}, []string{"Read", "Fetch", "Search"}},
 		{"mode filters", tool.Selection{Mode: "chat", Groups: []string{"todo"}}, nil},
 		{"skills by explicit allowlist", tool.Selection{Skills: []string{"s"}}, []string{"Skill"}},
-		{"skills group name alone", tool.Selection{Groups: []string{GroupSkills}}, nil},
+		{"skills group name alone", tool.Selection{Groups: []string{tool.GroupSkills}}, nil},
 		{"empty selection", tool.Selection{}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,7 +69,7 @@ func TestModelOrder(t *testing.T) {
 	groups := map[string]string{
 		"exec_command": "shell", "Environment": "shell",
 		"Read": "fs", "Edit": "fs", "Write": "fs", "Glob": "fs", "Tree": "fs", "Grep": "fs", "update_plan": "todo",
-		"WebSearch": "web", "WebFetch": "web", "activate_skill": GroupSkills,
+		"WebSearch": "web", "WebFetch": "web", "activate_skill": tool.GroupSkills,
 		"TaskStop": "shell", "write_stdin": "shell", "AskUserQuestion": "interaction",
 		"Zeta": "fs", "Alpha": "web",
 	}

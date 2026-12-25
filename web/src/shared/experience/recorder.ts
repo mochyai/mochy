@@ -660,14 +660,14 @@ function recordFetch(inner: typeof fetch): typeof fetch {
 // Native branch history reads (messages or history). Read when the turn opens,
 // it is where the turn starts; read after the stream ends, it is where the turn lands.
 const HISTORY_PATH = /^\/api\/branches\/([^/]+)\/(?:messages|history)$/
-// Each session's last history read (20 sessions), kept only while recording
-// consent is enabled for the current account. The raw reply is kept by
+// Each session's last history read (20 sessions), kept until consent is
+// explicitly declined or the account resets. The raw reply is kept by
 // reference (strings are immutable), so masking and encoding are paid only
 // when a turn opens.
 type History = { owner: string; key: string; status: number; raw: string; at: number }
 const histories = new Map<string, History>()
 function remember(session: string, history: Omit<History, 'owner'>) {
-  if (disabled || !consentOn()) return
+  if (disabled || (confirmed?.owner === owner() && !confirmed.enabled)) return
   histories.delete(session)
   histories.set(session, { ...history, owner: ownerKey() })
   for (const oldest of histories.keys()) {

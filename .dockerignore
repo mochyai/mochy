@@ -5,7 +5,6 @@
 .github
 web/
 difftest/
-e2e-frontend/
 .githooks
 .deploy/
 .env

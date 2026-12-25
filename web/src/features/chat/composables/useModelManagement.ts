@@ -2,8 +2,6 @@ import { computed } from 'vue'
 import { useModelCatalogStore } from '@/features/provider/stores/modelCatalogStore'
 import type { Model } from '@/shared/types'
 
-export type { Model } from '@/shared/types'
-
 export function useModelManagement() {
   const catalogStore = useModelCatalogStore()
 

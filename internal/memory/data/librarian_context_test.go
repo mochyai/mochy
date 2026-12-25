@@ -34,9 +34,9 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	toolsapp "github.com/mochyai/mochy/internal/tools/app"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
@@ -751,7 +751,7 @@ func TestLibrarianMaintainDispatchPayloadAndSettle(t *testing.T) {
 		if rc.Instructions != domain.LibrarianSystemPrompt("") {
 			t.Fatalf("librarian system prompt mismatch:\ngot:  %s", rc.Instructions)
 		}
-		if !slices.Contains(rc.ToolGroups, toolsapp.GroupFS) || !slices.Contains(rc.ToolGroups, toolsdomain.GroupSessions) || slices.Contains(rc.ToolGroups, toolsdomain.GroupDelegation) {
+		if !slices.Contains(rc.ToolGroups, toolsapp.GroupFS) || !slices.Contains(rc.ToolGroups, tool.GroupSessions) || slices.Contains(rc.ToolGroups, tool.GroupDelegation) {
 			t.Fatalf("librarian tool groups = %v, want fs and sessions without delegation", rc.ToolGroups)
 		}
 		userPrompt := l.readLibrarianPrompt(rec.Branch)

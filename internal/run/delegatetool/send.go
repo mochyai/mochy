@@ -23,7 +23,7 @@ func (SendMessage) Info(context.Context) (*schema.ToolInfo, error) {
 }
 
 func (SendMessage) Traits() tool.Traits {
-	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: group, Defers: tool.DeferSessionMessage}
+	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: tool.GroupDelegation, Defers: tool.DeferSessionMessage}
 }
 
 func (SendMessage) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {

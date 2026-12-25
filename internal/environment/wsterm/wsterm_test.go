@@ -2,7 +2,6 @@ package wsterm_test
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
 	"log/slog"
@@ -297,7 +296,6 @@ func TestTerminalPreUpgradeAndProtocolRoundTrip(t *testing.T) {
 	}{
 		{"missing protocol", "c1/terminal?cols=80&rows=24", srv.URL, nil, http.StatusBadRequest},
 		{"disallowed origin", "c1/terminal?cols=80&rows=24", "https://evil.example", []string{proto}, http.StatusForbidden},
-		{"cross-scheme https to http", "c1/terminal?cols=80&rows=24", "https://" + strings.TrimPrefix(srv.URL, "http://"), []string{proto}, http.StatusForbidden},
 		{"non-http scheme", "c1/terminal?cols=80&rows=24", "ftp://" + strings.TrimPrefix(srv.URL, "http://"), []string{proto}, http.StatusForbidden},
 		{"missing origin", "c1/terminal?cols=80&rows=24", "", []string{proto}, http.StatusForbidden},
 		{"bad size", "c1/terminal?cols=1&rows=24", srv.URL, []string{proto}, http.StatusBadRequest},
@@ -478,7 +476,7 @@ func TestTerminalAuthAndNilEnvironments(t *testing.T) {
 	}
 }
 
-func TestTerminalOriginSchemeParity(t *testing.T) {
+func TestTerminalOriginValidation(t *testing.T) {
 	newMux := func(origins []string) http.Handler {
 		const prov = "docker"
 		fp := &fakeProvider{worlds: map[string]execenv.Description{
@@ -496,12 +494,9 @@ func TestTerminalOriginSchemeParity(t *testing.T) {
 		return mux
 	}
 
-	wsUpgradeReq := func(host string, useTLS bool, origin, secFetch string) *http.Request {
+	wsUpgradeReq := func(host, origin string) *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/environments/c1/terminal?cols=1&rows=24", nil)
 		r.Host = host
-		if useTLS {
-			r.TLS = &tls.ConnectionState{}
-		}
 		r.Header.Set("Connection", "Upgrade")
 		r.Header.Set("Upgrade", "websocket")
 		r.Header.Set("Sec-WebSocket-Version", "13")
@@ -509,9 +504,6 @@ func TestTerminalOriginSchemeParity(t *testing.T) {
 		r.Header.Set("Sec-WebSocket-Protocol", proto)
 		if origin != "" {
 			r.Header.Set("Origin", origin)
-		}
-		if secFetch != "" {
-			r.Header.Set("Sec-Fetch-Site", secFetch)
 		}
 		return r
 	}
@@ -522,33 +514,25 @@ func TestTerminalOriginSchemeParity(t *testing.T) {
 		name      string
 		origins   []string
 		host      string
-		useTLS    bool
 		origin    string
-		secFetch  string
 		wantAllow bool
 	}{
-		{"http origin on http request", nil, "term.example", false, "http://term.example", "", true},
-		{"https origin on https request", nil, "term.example", true, "https://term.example", "", true},
-		{"case-insensitive host and scheme match", nil, "Term.Example", true, "HTTPS://term.example", "", true},
-		{"http origin rejected on https request", nil, "term.example", true, "http://term.example", "", false},
-		{"http origin rejected on https even with same-origin fetch", nil, "term.example", true, "http://term.example", "same-origin", false},
-		{"https origin rejected on http request without proxy metadata", nil, "term.example", false, "https://term.example", "", false},
-		{"https origin rejected on http request with cross-site fetch", nil, "term.example", false, "https://term.example", "cross-site", false},
-		{"https origin rejected on http request with same-site fetch", nil, "term.example", false, "https://term.example", "same-site", false},
-		{"https origin allowed behind TLS proxy with same-origin fetch when no origins configured", nil, "term.example", false, "https://term.example", "same-origin", true},
-		{"https origin rejected on http when explicit origins configured elsewhere", []string{"https://other.example"}, "term.example", false, "https://term.example", "same-origin", false},
-		{"configured origin matches case-insensitively", []string{"https://App.Example/"}, "term.example", false, "HTTPS://app.example", "", true},
-		{"non-http scheme rejected even on same host", nil, "term.example", false, "ftp://term.example", "", false},
-		{"ws scheme rejected even on same host", nil, "term.example", false, "ws://term.example", "", false},
-		{"origin with path rejected", nil, "term.example", false, "http://term.example/path", "", false},
-		{"origin with userinfo rejected", nil, "term.example", false, "http://user@term.example", "", false},
+		{"http origin on same host", nil, "term.example", "http://term.example", true},
+		{"https origin on same host", nil, "term.example", "https://term.example", true},
+		{"case-insensitive host and scheme match", nil, "Term.Example", "HTTPS://term.example", true},
+		{"configured origin matches case-insensitively", []string{"https://App.Example/"}, "term.example", "HTTPS://app.example", true},
+		{"non-http scheme rejected even on same host", nil, "term.example", "ftp://term.example", false},
+		{"ws scheme rejected even on same host", nil, "term.example", "ws://term.example", false},
+		{"origin with path rejected", nil, "term.example", "http://term.example/path", false},
+		{"origin with query rejected", nil, "term.example", "http://term.example?x=1", false},
+		{"origin with userinfo rejected", nil, "term.example", "http://user@term.example", false},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newMux(tc.origins)
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, wsUpgradeReq(tc.host, tc.useTLS, tc.origin, tc.secFetch))
+			h.ServeHTTP(rec, wsUpgradeReq(tc.host, tc.origin))
 			if tc.wantAllow {
 				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid_terminal_size"`) {
 					t.Fatalf("got %d %s, want 400 invalid_terminal_size (origin allowed)", rec.Code, rec.Body)

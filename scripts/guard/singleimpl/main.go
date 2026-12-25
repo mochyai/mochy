@@ -1,7 +1,7 @@
 // Command singleimpl lists the interfaces of a Go module that only one
 // named type implements. An interface with one implementation is usually
 // indirection without a second side; a fake in a test counts as a second
-// side for outbound ports, while httpapi and host/compat entry packages are counted by
+// side for outbound ports, while httpapi entry packages are counted by
 // production implementations alone. It is the single_impl rule of
 // scripts/guard/ratchet.sh.
 //
@@ -123,8 +123,7 @@ func modulePath(pkgs []*packages.Package) string {
 }
 
 func isHTTPEntry(where string) bool {
-	return strings.HasPrefix(where, "httpapi/") || strings.Contains(where, "/httpapi/") ||
-		strings.HasPrefix(where, "host/compat/") || strings.Contains(where, "/host/compat/")
+	return strings.HasPrefix(where, "httpapi/") || strings.Contains(where, "/httpapi/")
 }
 
 func report(ifaces, impls map[string]decl, module string) []string {

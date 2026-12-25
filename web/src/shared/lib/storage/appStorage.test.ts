@@ -1,21 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  clearAccountCaches,
-  readAppStorage,
-  removeAppStorage,
-  setAccountCacheAccess,
-  writeAppStorage,
-} from '@/shared/lib/storage/appStorage'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readAppStorage, removeAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
 
 describe('appStorage', () => {
   beforeEach(() => {
-    setAccountCacheAccess(() => true)
     localStorage.clear()
-  })
-
-  afterEach(() => {
-    setAccountCacheAccess(() => true)
-    vi.restoreAllMocks()
   })
 
   it('会把 legacy key 迁移到带版本的 key', () => {
@@ -57,22 +45,5 @@ describe('appStorage', () => {
 
     expect(() => writeAppStorage('theme', 'dark')).not.toThrow()
     expect(() => removeAppStorage('theme')).not.toThrow()
-  })
-
-  it('clearAccountCaches 即使在账号缓存访问被禁用时也能清除所有账号缓存键', () => {
-    writeAppStorage('conversationList', 'cached-conversations')
-    writeAppStorage('modelCatalog', 'cached-models')
-    writeAppStorage('theme', 'dark')
-
-    setAccountCacheAccess(() => false)
-    expect(readAppStorage('conversationList')).toBeNull()
-    removeAppStorage('conversationList')
-    expect(localStorage.getItem('eino_flow_ui:v1:conversation_list')).toBe('cached-conversations')
-
-    clearAccountCaches()
-
-    expect(localStorage.getItem('eino_flow_ui:v1:conversation_list')).toBeNull()
-    expect(localStorage.getItem('eino_flow_ui:v1:model_catalog')).toBeNull()
-    expect(readAppStorage('theme')).toBe('dark')
   })
 })

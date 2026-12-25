@@ -72,7 +72,7 @@ func (p *Provider) fetchUserInfo(ctx context.Context, md *metadata, access strin
 // the avatar; nil with no error when there is nothing to keep.
 func (p *Provider) fetchPicture(ctx context.Context, raw string) (*identity.Picture, error) {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, fmt.Errorf("picture %q is not an http(s) URL", raw)
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -81,11 +81,7 @@ func (p *Provider) fetchPicture(ctx context.Context, raw string) (*identity.Pict
 	if err != nil {
 		return nil, err
 	}
-	hc := p.pictureHTTP
-	if hc == nil {
-		hc = p.http
-	}
-	resp, err := hc.Do(req)
+	resp, err := p.http.Do(req)
 	if err != nil {
 		return nil, err
 	}

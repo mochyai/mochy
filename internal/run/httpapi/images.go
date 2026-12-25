@@ -14,7 +14,7 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/run/app"
 	"github.com/mochyai/mochy/internal/run/domain"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
+	"github.com/mochyai/mochy/internal/tool"
 )
 
 // inputMessage is m as admission takes it. sent is the user message as the
@@ -192,8 +192,8 @@ func (h *handler) prepareAgent(ctx context.Context, owner kernel.OwnerID, sel *a
 func filterRunGroups(offered, tools []string) []string {
 	out := make([]string, 0, len(tools))
 	for _, t := range tools {
-		if _, alias := toolsdomain.GroupAliases[t]; alias {
-			hasAny := slices.ContainsFunc(toolsdomain.ExpandGroups([]string{t}), func(g string) bool {
+		if _, alias := tool.GroupAliases[t]; alias {
+			hasAny := slices.ContainsFunc(tool.ExpandGroups([]string{t}), func(g string) bool {
 				return slices.Contains(offered, g)
 			})
 			if !hasAny {

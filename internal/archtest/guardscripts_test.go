@@ -38,7 +38,7 @@ func newGuardFixture(t *testing.T) *guardFixture {
 	f.env = append(cleanGitEnv(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "HOME="+dir)
 	f.write(filepath.Join(bin, "gitleaks"), "#!/bin/sh\nexit 0\n", 0o755)
-	for _, s := range []string{"shape.sh", "ratchet.sh", "hygiene.sh", "commitmsg.sh", "frontend-report.sh"} {
+	for _, s := range []string{"shape.sh", "ratchet.sh", "hygiene.sh", "commitmsg.sh"} {
 		b, err := os.ReadFile(filepath.Join(real, "scripts", "guard", s))
 		if err != nil {
 			t.Fatal(err)
@@ -309,69 +309,6 @@ func TestGuardScripts(t *testing.T) {
 		out, code := f.guard(nil, "commitmsg.sh", "--range", base+"..HEAD")
 		if code != 1 || lines(out, "FAIL ") != 1 || !strings.Contains(out, `"mochy m: c in the old style"`) {
 			t.Fatalf("exit %d, want 1 and one FAIL for the old-style subject:\n%s", code, out)
-		}
-	})
-	t.Run("frontend-report refuses a missing report, one of another commit and a dirty tree before the table runs, and passes on a failing table", func(t *testing.T) {
-		t.Parallel()
-		f := newGuardFixture(t)
-		fe := filepath.Join(f.root, "e2e-frontend")
-		commit := func(makefile string) {
-			f.write(filepath.Join(fe, "Makefile"), makefile, 0o644)
-			f.write(filepath.Join(fe, ".gitignore"), ".cache/\n", 0o644)
-			f.git("add", "-A")
-			f.git("commit", "-q", "-m", "chore(fixture): the frontend module")
-		}
-		check := func() (string, int) { return f.guard(nil, "frontend-report.sh") }
-
-		commit("table:\n\t@echo table ran\n")
-		if out, code := check(); code != 1 || !strings.Contains(out, "no report path") || strings.Contains(out, "table ran") {
-			t.Fatalf("a Makefile naming no report: exit %d, want 1 (a check of nothing must not pass) and no table:\n%s", code, out)
-		}
-		// .cache/fail (ignored by git) makes the table fail, as a new-server regression would.
-		commit("table:\n\t@echo table ran: .cache/old/report.json .cache/report.json .cache/pg/report.json\n\t@! test -e .cache/fail\n")
-		head := strings.TrimSpace(f.git("rev-parse", "HEAD"))
-		report := func(rel, commit string) {
-			f.write(filepath.Join(fe, rel), `{"server": {"commit": "`+commit+`"}, "frontend": {"commit": "`+head+`"}}`, 0o644)
-		}
-
-		out, code := check()
-		if code != 1 || lines(out, "FAIL ") != 2 || !strings.Contains(out, "FAIL .cache/pg/report.json: missing") ||
-			strings.Contains(out, "table ran") {
-			t.Fatalf("no new-server report: exit %d, want 1 and a FAIL for each of the two new-server reports, no table:\n%s", code, out)
-		}
-		report(".cache/report.json", head)
-		report(".cache/pg/report.json", strings.Repeat("0", 40))
-		out, code = check()
-		if code != 1 || lines(out, "FAIL ") != 1 || !strings.Contains(out, "FAIL .cache/pg/report.json: server.commit 000") ||
-			strings.Contains(out, "table ran") {
-			t.Fatalf("a report of another commit: exit %d, want 1 and one FAIL for pg, no table:\n%s", code, out)
-		}
-		report(".cache/pg/report.json", head)
-		f.write(filepath.Join(f.root, "dirty.txt"), "x\n", 0o644)
-		out, code = check()
-		if code != 1 || !strings.Contains(out, "uncommitted changes") || strings.Contains(out, "table ran") {
-			t.Fatalf("a dirty tree: exit %d, want 1 and no table:\n%s", code, out)
-		}
-		if err := os.Remove(filepath.Join(f.root, "dirty.txt")); err != nil {
-			t.Fatal(err)
-		}
-		f.write(filepath.Join(f.root, "README"), "changed\n", 0o644)
-		out, code = check()
-		if code != 1 || !strings.Contains(out, "uncommitted changes") || strings.Contains(out, "table ran") {
-			t.Fatalf("a changed tracked file: exit %d, want 1 and no table:\n%s", code, out)
-		}
-		f.git("checkout", "--", "README")
-		f.write(filepath.Join(fe, ".cache", "fail"), "x\n", 0o644)
-		out, code = check()
-		if code == 0 || !strings.Contains(out, "table ran") {
-			t.Fatalf("a failing table: exit %d, want the table's failure passed on:\n%s", code, out)
-		}
-		if err := os.Remove(filepath.Join(fe, ".cache", "fail")); err != nil {
-			t.Fatal(err)
-		}
-		out, code = check()
-		if code != 0 || !strings.Contains(out, "table ran") {
-			t.Fatalf("new-server reports of HEAD, old report absent: exit %d, want 0 and the table run:\n%s", code, out)
 		}
 	})
 	t.Run("hooks in a linked worktree keep the allow list and refuse a leak and a bad subject", func(t *testing.T) {

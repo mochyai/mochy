@@ -1,6 +1,5 @@
 # <file> <count> for the single_impl rule in ratchet.conf: interfaces only one type implements.
-# A count may only go down; remove a file once it reaches zero. Recorded 2026-11-08 at e0d2ff4 (36 in 22 files);
-# the host/compat entries were recorded 2026-11-11, when that scope joined the rule.
+# A count may only go down; remove a file once it reaches zero. Recorded 2026-11-08 at e0d2ff4 (36 in 22 files).
 internal/run/app/config.go 1
 internal/store/leases.go 1
 internal/tools/app/resume.go 1

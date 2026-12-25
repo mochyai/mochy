@@ -22,9 +22,9 @@ import (
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	toolsapp "github.com/mochyai/mochy/internal/tools/app"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -314,7 +314,7 @@ func TestGardenerPriorityAndAntiStarvation(t *testing.T) {
 		if !ok {
 			t.Fatal("expected incremental Librarian run to be dispatched after Gardener")
 		}
-		if !slices.Contains(incReq.cfg.ToolGroups, toolsdomain.GroupSessions) {
+		if !slices.Contains(incReq.cfg.ToolGroups, tool.GroupSessions) {
 			t.Fatalf("incremental Librarian ToolGroups = %v, want sessions included", incReq.cfg.ToolGroups)
 		}
 		if st := l.state(); st.Active.Branch != br {

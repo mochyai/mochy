@@ -18,7 +18,6 @@ func TestFixture(t *testing.T) {
 		"a/a.go:35: a.Embeds: one implementation, b.Both",
 		"a/a.go:42: a.hidden: one implementation, a.H",
 		"a/a.go:7: a.One: one implementation, a.impl",
-		"host/compat/service.go:4: host/compat.Service: one implementation, a.Real",
 		"httpapi/h.go:4: httpapi.Service: one implementation, a.Real",
 	}
 	if !reflect.DeepEqual(got, want) {

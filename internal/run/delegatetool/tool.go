@@ -21,10 +21,6 @@ import (
 // Name is the tool's model-facing name.
 const Name = runapp.AgentTool
 
-// group is tools/domain.GroupDelegation, spelled here because run's entry
-// does not import tools.
-const group = "delegation"
-
 // titleRunes bounds a sub-agent's title.
 const titleRunes = 80
 
@@ -65,7 +61,7 @@ var _ toolrt.Intent = Tool{}
 func New(d *runapp.Delegations) Tool { return Tool{check: d} }
 
 func (Tool) Traits() tool.Traits {
-	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: group, Defers: tool.DeferDelegation}
+	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: tool.GroupDelegation, Defers: tool.DeferDelegation}
 }
 
 func (Tool) Info(context.Context) (*schema.ToolInfo, error) {

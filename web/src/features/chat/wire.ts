@@ -249,8 +249,6 @@ export interface SessionMessageBranchInfo {
   options: SessionMessageBranchOption[]
 }
 
-export type { WirePresetOverrideKey } from '@/shared/types'
-
 export interface NativeMessagePart {
   t: 'text' | 'reasoning' | 'image' | 'file' | 'tool_call' | 'tool_result' | (string & {})
   text?: string

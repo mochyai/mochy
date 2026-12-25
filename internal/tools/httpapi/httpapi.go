@@ -15,6 +15,7 @@ import (
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/tools/app"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
@@ -26,7 +27,7 @@ const maxBody = 64 << 10
 // Principal identity's middleware put there. clientGroups names groups
 // every run receives automatically, omitted from the switchable groups list.
 func Register(mux *http.ServeMux, c *app.Catalog, w *app.Web, clientGroups ...string) {
-	groups := domain.SwitchableGroups(c.Groups(), clientGroups)
+	groups := tool.SwitchableGroups(c.Groups(), clientGroups)
 	mux.HandleFunc("GET /tools", func(rw http.ResponseWriter, r *http.Request) {
 		if _, ok := principal(rw, r); ok {
 			writeJSON(rw, http.StatusOK, toolsJSON{Tools: c.ListTools(), Groups: groups})
