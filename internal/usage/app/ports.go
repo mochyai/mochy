@@ -143,17 +143,20 @@ type RunTotals struct {
 type RequestRow = domain.Snapshot
 
 // Filter narrows ListRequests to StartedAt in [From, To) and the optional
-// fields that are set.
+// fields that are set. Desc orders newest first instead of oldest first.
 type Filter struct {
-	From, To time.Time
-	Purpose  string
-	TreeID   kernel.TreeID
-	RunID    kernel.RunID
+	From, To  time.Time
+	Purpose   string
+	TreeID    kernel.TreeID
+	RunID     kernel.RunID
+	ChannelID string
+	Desc      bool
 }
 
 // Cursor continues a listing after the last row returned, in
-// (StartedAt, RequestID) order; the zero Cursor starts at the beginning
-// and a zero NextCursor means no more rows.
+// (StartedAt, RequestID) order (descending when Filter.Desc is set); the
+// zero Cursor starts at the beginning and a zero NextCursor means no more
+// rows.
 type Cursor struct {
 	StartedAt time.Time
 	RequestID domain.RequestID

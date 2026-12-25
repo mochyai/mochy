@@ -172,3 +172,147 @@ func TestRequestPagesGroupAttemptsAcrossLateSettlement(t *testing.T) {
 		}
 	})
 }
+
+// Listed CostMicro equals the exact micro-credits charged to usage_balances for
+// both single requests and multi-attempt logical requests, regardless of
+// ascending or descending listing order.
+func TestRequestsCostMicroAndMultiAttemptFolding(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
+		ctx := t.Context()
+		u := wire(db)
+		ref := acquire(t, db, "cost/lease")
+		const grant int64 = 10_000
+		if got := balance(t, db, "o-cost", "managed:a", grant); got != grant {
+			t.Fatalf("initial balance = %d, want %d", got, grant)
+		}
+
+		// 1. Single priced request: 10 input * 10 + 5 output * 20 = 200 micro-credits.
+		u.clock.AdvanceTo(t0)
+		a1 := attr("o-cost", ref)
+		a1.ChannelID = "managed:a"
+		a1.Price = domain.Price{Input: 10 * domain.MicroCredits, Output: 20 * domain.MicroCredits}
+		must(t, "begin single-priced", u.begin.Do(ctx, app.BeginInput{RequestID: "single-priced", Lease: ref, Attribution: a1}))
+		must(t, "finish single-priced", u.finish.Do(ctx, app.FinishInput{RequestID: "single-priced", Usage: known(10, 5)}))
+
+		// 2. Single unpriced request: CostMicro = 0.
+		u.clock.AdvanceTo(t0.Add(time.Minute))
+		a2 := attr("o-cost", ref)
+		a2.ChannelID = "managed:a"
+		must(t, "begin single-free", u.begin.Do(ctx, app.BeginInput{RequestID: "single-free", Lease: ref, Attribution: a2}))
+		must(t, "finish single-free", u.finish.Do(ctx, app.FinishInput{RequestID: "single-free", Usage: known(50, 50)}))
+
+		// 3. Single priced request with unknown usage: CostMicro = 0.
+		u.clock.AdvanceTo(t0.Add(2 * time.Minute))
+		a3 := attr("o-cost", ref)
+		a3.ChannelID = "managed:a"
+		a3.Price = a1.Price
+		must(t, "begin single-unknown", u.begin.Do(ctx, app.BeginInput{RequestID: "single-unknown", Lease: ref, Attribution: a3}))
+		must(t, "finish single-unknown", u.finish.Do(ctx, app.FinishInput{RequestID: "single-unknown", Failure: &app.Failure{}}))
+
+		// 4. Multi-attempt logical request: attempt 1 charges 1 micro-credit (rounded up
+		// from fractional), attempt 2 charges 7 micro-credits; folded total must be 8,
+		// matching usage_balances exactly (not attempt1.Price.Cost(summed) == 1).
+		u.clock.AdvanceTo(t0.Add(3 * time.Minute))
+		f1 := attr("o-cost", ref)
+		f1.ChannelID = "managed:a"
+		f1.LogicalID, f1.SourceAttempt, f1.SourceID = "lg-cost", 1, "src-1"
+		f1.Price = domain.Price{Input: 1}
+		must(t, "begin fold-1", u.begin.Do(ctx, app.BeginInput{RequestID: "fold-1", Lease: ref, Attribution: f1}))
+		u.clock.AdvanceTo(t0.Add(3*time.Minute + 10*time.Second))
+		must(t, "finish fold-1", u.finish.Do(ctx, app.FinishInput{RequestID: "fold-1", Usage: known(1, 0), Failure: &app.Failure{}}))
+
+		u.clock.AdvanceTo(t0.Add(4 * time.Minute))
+		f2 := attr("o-cost", ref)
+		f2.ChannelID = "managed:a"
+		f2.LogicalID, f2.SourceAttempt, f2.SourceID = "lg-cost", 2, "src-2"
+		f2.Price = domain.Price{Input: 1, Output: 3 * domain.MicroCredits}
+		must(t, "begin fold-2", u.begin.Do(ctx, app.BeginInput{RequestID: "fold-2", Lease: ref, Attribution: f2}))
+		end2 := t0.Add(4*time.Minute + 15*time.Second)
+		u.clock.AdvanceTo(end2)
+		must(t, "finish fold-2", u.finish.Do(ctx, app.FinishInput{RequestID: "fold-2", Usage: known(1, 2)}))
+
+		// Total balance deduction must equal sum of listed CostMicro (200 + 0 + 0 + 8 = 208).
+		charged := grant - balance(t, db, "o-cost", "managed:a", 0)
+		if charged != 208 {
+			t.Fatalf("balance charged = %d, want 208", charged)
+		}
+
+		for _, desc := range []bool{false, true} {
+			f := app.Filter{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), ChannelID: "managed:a", Desc: desc}
+			rows, next, err := u.st.Requests(ctx, "o-cost", f, app.Cursor{}, 10)
+			must(t, fmt.Sprintf("list desc=%v", desc), err)
+			if next != (app.Cursor{}) || len(rows) != 4 {
+				t.Fatalf("desc=%v: got %d rows next=%+v, want 4", desc, len(rows), next)
+			}
+			var listedSum int64
+			byID := map[domain.RequestID]app.RequestRow{}
+			for _, r := range rows {
+				listedSum += r.CostMicro
+				byID[r.ID] = r
+			}
+			if listedSum != charged {
+				t.Fatalf("desc=%v: sum(CostMicro)=%d, want balance charged=%d", desc, listedSum, charged)
+			}
+			if byID["single-priced"].CostMicro != 200 || byID["single-free"].CostMicro != 0 || byID["single-unknown"].CostMicro != 0 {
+				t.Fatalf("desc=%v: single costs = %d, %d, %d", desc,
+					byID["single-priced"].CostMicro, byID["single-free"].CostMicro, byID["single-unknown"].CostMicro)
+			}
+			folded := byID["fold-1"]
+			if folded.Status != domain.StatusCompleted || !folded.EndedAt.Equal(end2) || folded.Usage != known(2, 2) || folded.CostMicro != 8 {
+				t.Fatalf("desc=%v: folded = %+v, want completed at %v usage (2,2) cost 8", desc, folded, end2)
+			}
+			wantFirst := domain.RequestID("single-priced")
+			if desc {
+				wantFirst = "fold-1"
+			}
+			if rows[0].ID != wantFirst {
+				t.Fatalf("desc=%v: first row = %s, want %s", desc, rows[0].ID, wantFirst)
+			}
+		}
+	})
+}
+
+func TestRequestDescCursorsNeverCrossOwners(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
+		ctx := t.Context()
+		u := wire(db)
+		ref := acquire(t, db, "desc-cursor/lease")
+		for _, o := range []string{"o-dc-a", "o-dc-b"} {
+			for j := range 3 {
+				u.clock.AdvanceTo(t0.Add(time.Duration(j) * time.Minute))
+				a := attr(o, ref)
+				a.ChannelID = "managed:a"
+				id := domain.RequestID(fmt.Sprintf("dc-%s-%d", o, j))
+				must(t, "begin", u.begin.Do(ctx, app.BeginInput{RequestID: id, Lease: ref, Attribution: a}))
+			}
+		}
+		f := app.Filter{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), ChannelID: "managed:a", Desc: true}
+		list := app.NewListRequests(u.st)
+		ids := func(c app.Cursor) []domain.RequestID {
+			t.Helper()
+			rows, _, err := list.Do(ctx, "o-dc-a", f, c, 10)
+			must(t, "list desc", err)
+			var out []domain.RequestID
+			for _, r := range rows {
+				if r.Attribution.Owner != "o-dc-a" {
+					t.Fatalf("desc cursor %+v leaked %s's row %s", c, r.Attribution.Owner, r.ID)
+				}
+				out = append(out, r.ID)
+			}
+			return out
+		}
+		// Another owner's cursor at minute 1: owner a sees only its rows before that point.
+		bMid := app.Cursor{StartedAt: t0.Add(time.Minute), RequestID: "dc-o-dc-b-1"}
+		if got := fmt.Sprint(ids(bMid)); got != "[dc-o-dc-a-1 dc-o-dc-a-0]" {
+			t.Fatalf("a with b's cursor desc = %s, want [dc-o-dc-a-1 dc-o-dc-a-0]", got)
+		}
+		if got := fmt.Sprint(ids(app.Cursor{StartedAt: t0.Add(-time.Minute), RequestID: "aaa"})); got != "[]" {
+			t.Fatalf("past oldest row desc = %s, want []", got)
+		}
+		if got := fmt.Sprint(ids(app.Cursor{StartedAt: t0.Add(time.Hour), RequestID: "zzz"})); got != "[dc-o-dc-a-2 dc-o-dc-a-1 dc-o-dc-a-0]" {
+			t.Fatalf("before newest row desc = %s", got)
+		}
+	})
+}

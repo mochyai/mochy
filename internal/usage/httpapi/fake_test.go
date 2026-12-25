@@ -75,9 +75,21 @@ func (v *views) SiteHourly(_ context.Context, from, to time.Time) ([]app.SiteRow
 
 func (v *views) Requests(_ context.Context, o kernel.OwnerID, f app.Filter, c app.Cursor, limit int) ([]app.RequestRow, app.Cursor, error) {
 	v.lastFilter = f
-	rows := v.data[o].requests
+	var rows []app.RequestRow
+	for _, r := range v.data[o].requests {
+		if f.ChannelID != "" && r.Attribution.ChannelID != f.ChannelID {
+			continue
+		}
+		rows = append(rows, r)
+	}
+	if f.Desc {
+		slices.Reverse(rows)
+	}
 	if c != (app.Cursor{}) {
 		i := slices.IndexFunc(rows, func(r app.RequestRow) bool {
+			if f.Desc {
+				return r.StartedAt.Before(c.StartedAt) || r.StartedAt.Equal(c.StartedAt) && r.ID < c.RequestID
+			}
 			return r.StartedAt.After(c.StartedAt) || r.StartedAt.Equal(c.StartedAt) && r.ID > c.RequestID
 		})
 		if i < 0 {

@@ -147,6 +147,7 @@ import {
   RotateCw,
   Globe,
 } from '@/shared/icons'
+import { useDeploymentUI } from '@/extensions/ui'
 import { fetchBackendVersion } from '@/shared/api/systemApi'
 import { officialChannelExhausted, useOfficialChannelStore } from '@/features/provider'
 import AgentSymbol from './AgentSymbol.vue'
@@ -208,20 +209,31 @@ interface SectionItem {
 }
 
 // An official channel out of balance skips requests: said on 渠道 before it is opened.
+const ui = useDeploymentUI()
 const officialChannels = useOfficialChannelStore()
 const channelsNote = computed(() =>
   officialChannels.channels.some(officialChannelExhausted) ? '余额用尽' : ''
 )
 
 const sectionItems = computed<SectionItem[]>(() => {
-  const items: SectionItem[] = [
+  const items: SectionItem[] = []
+  const ext = ui.value?.settingsSection
+  if (ext) {
+    items.push({
+      section: ext.section,
+      label: ext.label,
+      icon: ext.icon,
+      note: ext.note?.() || undefined,
+    })
+  }
+  items.push(
     { section: 'features', label: '功能', icon: SlidersHorizontal },
     { section: 'display', label: '显示', icon: Palette },
     { section: 'channels', label: '渠道', icon: Server, note: channelsNote.value },
     { section: 'models', label: '模型', icon: Boxes },
     { section: 'agents', label: 'Agent', icon: AgentSymbol },
-    { section: 'search', label: '网页搜索', icon: Globe },
-  ]
+    { section: 'search', label: '网页搜索', icon: Globe }
+  )
   // Usage statistics is admin-only (backend enforces 403; this just hides the entry).
   if (isAdmin.value) {
     items.push({ section: 'usage', label: '用量统计', icon: BarChart3 })

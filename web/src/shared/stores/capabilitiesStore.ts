@@ -16,6 +16,7 @@ interface LastKnown {
   cloudSpace: boolean
   sandboxes: string[]
   machinesEnabled?: boolean
+  extensions?: string[]
 }
 const lastKnownKey = (origin: string) => `${LAST_KNOWN_PREFIX}${origin}`
 
@@ -26,7 +27,10 @@ const readLastKnown = (origin: string): LastKnown | null => {
       typeof value?.cloudSpace === 'boolean' &&
       Array.isArray(value.sandboxes) &&
       value.sandboxes.every((s: unknown) => typeof s === 'string') &&
-      (value.machinesEnabled === undefined || typeof value.machinesEnabled === 'boolean')
+      (value.machinesEnabled === undefined || typeof value.machinesEnabled === 'boolean') &&
+      (value.extensions === undefined ||
+        (Array.isArray(value.extensions) &&
+          value.extensions.every((s: unknown) => typeof s === 'string')))
       ? value
       : null
   } catch {
@@ -55,8 +59,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
   const previewMode = ref<PreviewMode>('disabled')
   const isolationAvailable = ref(false)
   const strongIsolation = ref(false)
-  // Read where it is asked for, after load(): no navigation hangs on it.
-  const extensions = ref<string[]>([])
+  const extensions = ref<string[]>(lastKnown?.extensions ?? [])
   const memory = ref(false)
   const loaded = ref(false)
 
@@ -76,7 +79,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     previewMode.value = 'disabled'
     isolationAvailable.value = false
     strongIsolation.value = false
-    extensions.value = []
+    extensions.value = cached?.extensions ?? []
     memory.value = false
     loaded.value = false
   }
@@ -109,6 +112,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
           cloudSpace: caps.cloudSpace,
           sandboxes: caps.sandboxes,
           machinesEnabled: caps.machinesEnabled === true,
+          extensions: caps.extensions ?? [],
         })
       } catch {
         // Keep what is shown so transient boot failures never throw or flash

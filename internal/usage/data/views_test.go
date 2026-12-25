@@ -99,10 +99,14 @@ func testRequestsPaging(t *testing.T, db store.DB) {
 		if i%3 == 0 {
 			a.Purpose = "compaction"
 		}
+		if i%2 == 1 {
+			a.ChannelID = "ch-2"
+		}
 		must(t, "begin", u.begin.Do(ctx, app.BeginInput{RequestID: id, Lease: ref, Attribution: a}))
 	}
 	// Order is (started_at, request_id): page-4 before page-5 at minute 0.
 	want := []domain.RequestID{"page-4", "page-5", "page-2", "page-3", "page-0", "page-1"}
+	wantDesc := []domain.RequestID{"page-1", "page-0", "page-3", "page-2", "page-5", "page-4"}
 	f := app.Filter{From: t0, To: t0.Add(time.Hour)}
 	list := app.NewListRequests(u.st)
 	var got []domain.RequestID
@@ -124,6 +128,27 @@ func testRequestsPaging(t *testing.T, db store.DB) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("paged ids = %v, want %v", got, want)
 	}
+	// Descending pagination reverses both started_at and request_id tie-breaks.
+	var gotDesc []domain.RequestID
+	c = app.Cursor{}
+	descFilter := app.Filter{From: t0, To: t0.Add(time.Hour), Desc: true}
+	for pages := 0; ; pages++ {
+		rows, next, err := list.Do(ctx, "o-page", descFilter, c, 2)
+		must(t, "list desc", err)
+		for _, r := range rows {
+			gotDesc = append(gotDesc, r.ID)
+		}
+		if next == (app.Cursor{}) {
+			if pages != 2 {
+				t.Fatalf("desc pages = %d, want 3", pages+1)
+			}
+			break
+		}
+		c = next
+	}
+	if fmt.Sprint(gotDesc) != fmt.Sprint(wantDesc) {
+		t.Fatalf("desc paged ids = %v, want %v", gotDesc, wantDesc)
+	}
 	for _, tc := range []struct {
 		name string
 		f    app.Filter
@@ -133,6 +158,10 @@ func testRequestsPaging(t *testing.T, db store.DB) {
 		{"range", app.Filter{From: t0.Add(time.Minute), To: t0.Add(2 * time.Minute)}, []domain.RequestID{"page-2", "page-3"}},
 		{"tree", app.Filter{From: t0, To: t0.Add(time.Hour), TreeID: "tree-none"}, nil},
 		{"run", app.Filter{From: t0, To: t0.Add(time.Hour), RunID: kernel.RunID("run-1")}, want},
+		{"channel ch-2", app.Filter{From: t0, To: t0.Add(time.Hour), ChannelID: "ch-2"}, []domain.RequestID{"page-4", "page-2", "page-0"}},
+		{"channel ch-2 desc", app.Filter{From: t0, To: t0.Add(time.Hour), ChannelID: "ch-2", Desc: true}, []domain.RequestID{"page-0", "page-2", "page-4"}},
+		{"channel ch-1", app.Filter{From: t0, To: t0.Add(time.Hour), ChannelID: "ch-1"}, []domain.RequestID{"page-5", "page-3", "page-1"}},
+		{"channel none", app.Filter{From: t0, To: t0.Add(time.Hour), ChannelID: "ch-none"}, nil},
 	} {
 		rows, next, err := list.Do(ctx, "o-page", tc.f, app.Cursor{}, 200)
 		must(t, tc.name, err)

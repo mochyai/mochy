@@ -8,13 +8,35 @@ import (
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
+type officialModelPriceJSON struct {
+	Input      float64 `json:"input"`
+	Cached     float64 `json:"cached"`
+	CacheWrite float64 `json:"cache_write,omitempty"`
+	Output     float64 `json:"output"`
+}
+
+type officialModelHealthJSON struct {
+	Status       string `json:"status"`
+	Total        int64  `json:"total"`
+	Succeeded    int64  `json:"succeeded"`
+	Failed       int64  `json:"failed"`
+	MedianTTFTMs *int64 `json:"median_ttft_ms,omitempty"`
+}
+
+type officialModelJSON struct {
+	ID     string                  `json:"id"`
+	Price  officialModelPriceJSON  `json:"price"`
+	Health officialModelHealthJSON `json:"health"`
+}
+
 type officialChannelJSON struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Label    string   `json:"label"`
-	Models   []string `json:"models"`
-	Balance  *float64 `json:"balance"`
-	Position *int     `json:"position"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Label        string              `json:"label"`
+	Models       []string            `json:"models"`
+	ModelDetails []officialModelJSON `json:"model_details"`
+	Balance      *float64            `json:"balance"`
+	Position     *int                `json:"position"`
 }
 
 func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
@@ -28,7 +50,33 @@ func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
 		if models == nil {
 			models = []string{}
 		}
-		out[i] = officialChannelJSON{ID: ch.Key, Name: ch.Name, Label: ch.Label, Models: models, Position: ch.Position}
+		details := make([]officialModelJSON, len(ch.ModelDetails))
+		for j, m := range ch.ModelDetails {
+			details[j] = officialModelJSON{
+				ID: m.ID,
+				Price: officialModelPriceJSON{
+					Input:      m.Price.Input,
+					Cached:     m.Price.Cached,
+					CacheWrite: m.Price.CacheWrite,
+					Output:     m.Price.Output,
+				},
+				Health: officialModelHealthJSON{
+					Status:       m.Health.Status,
+					Total:        m.Health.Total,
+					Succeeded:    m.Health.Succeeded,
+					Failed:       m.Health.Failed,
+					MedianTTFTMs: m.Health.MedianTTFTMs,
+				},
+			}
+		}
+		out[i] = officialChannelJSON{
+			ID:           ch.Key,
+			Name:         ch.Name,
+			Label:        ch.Label,
+			Models:       models,
+			ModelDetails: details,
+			Position:     ch.Position,
+		}
 		if ch.Grant != nil {
 			if h.balance == nil {
 				return 0, nil, fmt.Errorf("model: balance service not configured for %s", ch.Key)

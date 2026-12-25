@@ -35,7 +35,9 @@ func TestRestoreKeepsBalancesAndIsNotRegranted(t *testing.T) {
 		if rec == nil {
 			t.Fatal("restored record missing")
 		}
-		sameSnap(t, "restored record", rec.Snapshot(), snap)
+		wantSnap := snap
+		wantSnap.CostMicro = a.Price.Cost(snap.Usage)
+		sameSnap(t, "restored record", rec.Snapshot(), wantSnap)
 		st := usagedata.New(db)
 		before := hourly(t, st, "restored")
 		want := app.HourRow{Hour: domain.HourBucket(t0), CatalogModelID: a.CatalogModelID,
@@ -54,7 +56,7 @@ func TestRestoreKeepsBalancesAndIsNotRegranted(t *testing.T) {
 			t.Fatal("failed restore left the earlier record")
 		}
 		rec, afterVersion := get(t, db, string(snap.ID))
-		sameSnap(t, "record after duplicate restore", rec.Snapshot(), snap)
+		sameSnap(t, "record after duplicate restore", rec.Snapshot(), wantSnap)
 		if afterVersion != version {
 			t.Fatalf("duplicate restore changed version: %d -> %d", version, afterVersion)
 		}

@@ -173,22 +173,33 @@ func (v views) Subtree(ctx context.Context, o kernel.OwnerID, r kernel.RunID) (a
 	return t, err
 }
 
-// Requests pages in (started_at, request_id) order on the
-// (owner, started_at, request_id) index; it reads one row past limit to
-// learn whether another page follows.
+// Requests pages in (started_at, request_id) order (descending when f.Desc
+// is set) on the (owner, started_at, request_id) index; it reads one row
+// past limit to learn whether another page follows.
 func (v views) Requests(ctx context.Context, o kernel.OwnerID, f app.Filter, c app.Cursor, limit int) ([]app.RequestRow, app.Cursor, error) {
 	where := `owner = ? AND started_at >= ? AND started_at < ?`
 	args := []any{string(o), f.From, f.To}
 	for _, opt := range []struct{ col, v string }{
-		{"purpose", f.Purpose}, {"tree_id", string(f.TreeID)}, {"run_id", string(f.RunID)},
+		{"purpose", f.Purpose}, {"tree_id", string(f.TreeID)}, {"run_id", string(f.RunID)}, {"channel_id", f.ChannelID},
 	} {
 		if opt.v != "" {
 			where += ` AND ` + opt.col + ` = ?`
 			args = append(args, opt.v)
 		}
 	}
+	pageOrder := `started_at,request_id`
+	outerOrder := `head_time,head_id,source_attempt`
+	if f.Desc {
+		pageOrder = `started_at DESC, request_id DESC`
+		// Keep source_attempt ascending so folding applies physical attempts 1..N in chronological order.
+		outerOrder = `head_time DESC, head_id DESC, source_attempt ASC`
+	}
 	if c != (app.Cursor{}) {
-		where += ` AND (started_at > ? OR (started_at = ? AND request_id > ?))`
+		if f.Desc {
+			where += ` AND (started_at < ? OR (started_at = ? AND request_id < ?))`
+		} else {
+			where += ` AND (started_at > ? OR (started_at = ? AND request_id > ?))`
+		}
 		args = append(args, c.StartedAt, c.StartedAt, string(c.RequestID))
 	}
 	args = append(args, int64(limit+1))
@@ -198,10 +209,10 @@ func (v views) Requests(ctx context.Context, o kernel.OwnerID, f app.Filter, c a
  SELECT request_id AS head_id, logical_id AS group_id, started_at AS head_time, owner AS head_owner FROM usage_records h
  WHERE `+where+` AND (logical_id='' OR NOT EXISTS (SELECT 1 FROM usage_records prior
  WHERE prior.logical_id<>'' AND prior.owner=h.owner AND prior.logical_id=h.logical_id AND prior.source_attempt<h.source_attempt))
- ORDER BY started_at,request_id LIMIT ?)
+ ORDER BY `+pageOrder+` LIMIT ?)
  SELECT `+recordCols+`, head_id FROM page JOIN usage_records r ON
  (r.request_id=head_id OR (r.logical_id<>'' AND group_id<>'' AND r.owner=head_owner AND r.logical_id=group_id))
- ORDER BY head_time,head_id,source_attempt`, args...)
+ ORDER BY `+outerOrder, args...)
 		if err != nil {
 			return err
 		}
@@ -225,6 +236,7 @@ func (v views) Requests(ctx context.Context, o kernel.OwnerID, f app.Filter, c a
 				prev.Usage.CacheWrite += row.Usage.CacheWrite
 				prev.Usage.Output += row.Usage.Output
 				prev.Usage.Reasoning += row.Usage.Reasoning
+				prev.CostMicro += row.CostMicro
 			} else {
 				out = append(out, row)
 			}

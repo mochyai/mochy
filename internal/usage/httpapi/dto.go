@@ -78,6 +78,7 @@ type requestJSON struct {
 	StartedAt      time.Time   `json:"started_at"`
 	EndedAt        *time.Time  `json:"ended_at,omitempty"`
 	Usage          *tokensJSON `json:"usage"`
+	CostMicro      int64       `json:"cost_micro,omitempty"`
 }
 
 func requestOut(s app.RequestRow) requestJSON {
@@ -88,6 +89,7 @@ func requestOut(s app.RequestRow) requestJSON {
 		Purpose: a.Purpose, CatalogModelID: a.CatalogModelID, ChannelID: a.ChannelID,
 		UpstreamModel: a.UpstreamModel, ThinkingLevel: string(a.ThinkingLevel),
 		Status: string(s.Status), Late: s.Late, StartedAt: s.StartedAt,
+		CostMicro: s.CostMicro,
 	}
 	if !s.EndedAt.IsZero() {
 		out.EndedAt = &s.EndedAt

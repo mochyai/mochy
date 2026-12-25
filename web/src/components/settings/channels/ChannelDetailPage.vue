@@ -11,6 +11,10 @@
       </div>
     </div>
 
+    <nav v-if="ui?.channelLinks" class="ms-links" aria-label="渠道链接">
+      <component :is="ui.channelLinks" :channel-id="official.id" />
+    </nav>
+
     <section v-if="official.balance !== null" class="ms-group">
       <BalanceCard title="渠道余额" :value="money(official.balance, 'CNY')" :low="exhausted">
         <template v-if="ui?.balanceActions" #action>
@@ -518,5 +522,8 @@ const inlineHintId = useId()
   margin: 12px 8px 0;
   font-size: var(--text-xs);
   color: var(--ink-2);
+}
+.ms-links:empty {
+  display: none;
 }
 </style>

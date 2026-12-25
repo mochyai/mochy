@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,6 +195,11 @@ func TestErrors(t *testing.T) {
 			base64.RawURLEncoding.EncodeToString([]byte(`{"t":"2026-10-30T09:00:00Z","id":"q1-o-a"}{}`)), http.StatusBadRequest, "bad_request"},
 		{"limit over max", fixture(), "o-a", "/usage/requests?" + dayRange + "&limit=201", http.StatusBadRequest, "invalid_query"},
 		{"limit not a number", fixture(), "o-a", "/usage/requests?" + dayRange + "&limit=x", http.StatusBadRequest, "bad_request"},
+		{"bad order", fixture(), "o-a", "/usage/requests?" + dayRange + "&order=newest", http.StatusBadRequest, "invalid_query"},
+		{"bad order uppercase", fixture(), "o-a", "/usage/requests?" + dayRange + "&order=DESC", http.StatusBadRequest, "invalid_query"},
+		{"channel too long", fixture(), "o-a", "/usage/requests?" + dayRange + "&channel=" + strings.Repeat("a", 129), http.StatusBadRequest, "bad_request"},
+		{"channel control char", fixture(), "o-a", "/usage/requests?" + dayRange + "&channel=ch%0a1", http.StatusBadRequest, "bad_request"},
+		{"channel del char", fixture(), "o-a", "/usage/requests?" + dayRange + "&channel=ch%7f1", http.StatusBadRequest, "bad_request"},
 		{"storage failure", failing, "o-a", "/usage/trees/t1", http.StatusInternalServerError, "internal"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -218,5 +224,87 @@ func TestUnknownUsageIsNull(t *testing.T) {
 	}
 	if rows[1].(map[string]any)["usage"] == nil {
 		t.Fatal("known usage listed as null")
+	}
+}
+
+func TestRequestsChannelAndOrder(t *testing.T) {
+	v := fixture()
+	d := v.data["o-a"]
+	d.requests[0].Attribution.ChannelID = "managed:a"
+	d.requests[1].Attribution.ChannelID = "managed:b"
+	d.requests[2].Attribution.ChannelID = "managed:a"
+	v.data["o-a"] = d
+	h := handler(v)
+
+	// Explicit order=asc matches default ascending order and forwards ChannelID.
+	code, body := serve(t, h, "o-a", "/usage/requests?"+dayRange+"&channel=managed:a&order=asc")
+	if code != http.StatusOK {
+		t.Fatalf("status %d %v", code, body)
+	}
+	if v.lastFilter.ChannelID != "managed:a" || v.lastFilter.Desc {
+		t.Fatalf("filter = %+v, want channel=managed:a desc=false", v.lastFilter)
+	}
+	rows := body["requests"].([]any)
+	if len(rows) != 2 || rows[0].(map[string]any)["request_id"] != "q1-o-a" || rows[1].(map[string]any)["request_id"] != "q3-o-a" {
+		t.Fatalf("asc channel rows = %v", rows)
+	}
+
+	// order=desc paginates newest first across multiple pages.
+	var descIDs []string
+	target := "/usage/requests?" + dayRange + "&limit=2&order=desc"
+	for range 3 {
+		code, body := serve(t, h, "o-a", target)
+		if code != http.StatusOK {
+			t.Fatalf("desc status %d %v", code, body)
+		}
+		if !v.lastFilter.Desc {
+			t.Fatalf("expected Desc=true on %s", target)
+		}
+		for _, r := range body["requests"].([]any) {
+			descIDs = append(descIDs, r.(map[string]any)["request_id"].(string))
+		}
+		next, _ := body["next_cursor"].(string)
+		if next == "" {
+			break
+		}
+		target = "/usage/requests?" + dayRange + "&limit=2&order=desc&cursor=" + next
+	}
+	if want := []string{"q3-o-a", "q2-o-a", "q1-o-a"}; len(descIDs) != 3 || descIDs[0] != want[0] || descIDs[1] != want[1] || descIDs[2] != want[2] {
+		t.Fatalf("desc paged ids = %v, want %v", descIDs, want)
+	}
+
+	// 128-byte printable channel ID is accepted at the upper length boundary.
+	maxCh := strings.Repeat("c", 128)
+	code, body = serve(t, h, "o-a", "/usage/requests?"+dayRange+"&channel="+maxCh)
+	if code != http.StatusOK || v.lastFilter.ChannelID != maxCh {
+		t.Fatalf("128-byte channel: status %d filter %+v body %v", code, v.lastFilter, body)
+	}
+}
+
+func TestRequestsCostMicro(t *testing.T) {
+	v := fixture()
+	d := v.data["o-a"]
+	// Non-zero CostMicro from the domain/view snapshot is serialized directly.
+	d.requests[0].CostMicro = 42
+	// Zero CostMicro is omitted.
+	d.requests[1].CostMicro = 0
+	// Unknown usage with zero CostMicro omits cost_micro.
+	d.requests[2].Usage = domain.TokenUsage{}
+	d.requests[2].CostMicro = 0
+	v.data["o-a"] = d
+
+	code, body := serve(t, handler(v), "o-a", "/usage/requests?"+dayRange)
+	if code != http.StatusOK {
+		t.Fatalf("status %d %v", code, body)
+	}
+	rows := body["requests"].([]any)
+	if got := rows[0].(map[string]any)["cost_micro"]; got != float64(42) {
+		t.Fatalf("cost_micro = %v, want 42", got)
+	}
+	if _, present := rows[1].(map[string]any)["cost_micro"]; present {
+		t.Fatalf("zero cost_micro should be omitted, got %v", rows[1])
+	}
+	if _, present := rows[2].(map[string]any)["cost_micro"]; present {
+		t.Fatalf("unknown usage should omit cost_micro, got %v", rows[2])
 	}
 }

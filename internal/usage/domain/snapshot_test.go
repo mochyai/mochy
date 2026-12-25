@@ -43,3 +43,59 @@ func TestRestoreRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotCostMicro(t *testing.T) {
+	priced := validAttr()
+	priced.Price = Price{Input: 2 * MicroCredits, Cached: MicroCredits / 2, CacheWrite: 3 * MicroCredits, Output: 5 * MicroCredits}
+
+	r, _, err := Begin("cost-open", priced, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Snapshot().CostMicro; got != 0 {
+		t.Fatalf("open record CostMicro = %d, want 0", got)
+	}
+
+	// Unknown usage on a priced record charges nothing.
+	rUnknown, _, err := Begin("cost-unknown", priced, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := rUnknown.Finish(Finish{OutcomeFailed, TokenUsage{}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got := rUnknown.Snapshot().CostMicro; got != 0 {
+		t.Fatalf("unknown usage CostMicro = %d, want 0", got)
+	}
+
+	// Known usage on a priced record populates CostMicro via Price.Cost.
+	usage := TokenUsage{Known: true, Input: 100, CachedInput: 20, CacheWrite: 10, Output: 7}
+	if _, _, err := r.Finish(Finish{OutcomeCompleted, usage}, t0); err != nil {
+		t.Fatal(err)
+	}
+	want := priced.Price.Cost(usage)
+	if got := r.Snapshot().CostMicro; got != want || want == 0 {
+		t.Fatalf("finished CostMicro = %d, want %d", got, want)
+	}
+
+	// Restore computes CostMicro from Attribution.Price and Usage even when
+	// the input Snapshot leaves CostMicro zero.
+	raw := r.Snapshot()
+	raw.CostMicro = 0
+	restored, err := Restore(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.Snapshot().CostMicro; got != want {
+		t.Fatalf("restored CostMicro = %d, want %d", got, want)
+	}
+
+	// Zero price yields zero CostMicro even with known usage.
+	rFree := begun(t)
+	if _, _, err := rFree.Finish(Finish{OutcomeCompleted, usage}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got := rFree.Snapshot().CostMicro; got != 0 {
+		t.Fatalf("unpriced CostMicro = %d, want 0", got)
+	}
+}
