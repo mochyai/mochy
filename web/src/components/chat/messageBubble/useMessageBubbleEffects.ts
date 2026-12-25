@@ -15,9 +15,11 @@ import { captureBottomAnchorKey } from './useStickToBottom'
 import { shellSpring } from '../useToolBubbleWidthMotion'
 import type { SpringOwner } from '@/shared/motion/sharedSpring'
 import { MOTION } from '@/shared/motion/tokens'
+import { onAccountReset } from '@/shared/lib/accountReset'
 
 // Module-level cache: used to decide whether to play entrance animation for a message.
 const renderedMessageIds = new Set<string>()
+onAccountReset(() => renderedMessageIds.clear())
 
 // Bodies and reasonings a bubble has shown, by source object: a stream renames its
 // message in place. One message is often both, so each has its own record.

@@ -21,6 +21,7 @@ import {
   accountStorageKey,
   bindAccountStorage,
   readAccountOwner,
+  unbindAccountStorage,
 } from '@/shared/lib/storage/accountOwner'
 import {
   clearAccountCaches,
@@ -185,6 +186,7 @@ export function useAuth() {
   const runInitAuth = async (returnTo?: string): Promise<void> => {
     // 如果认证被禁用，立即设置为已认证状态
     if (!authEnabled()) {
+      unbindAccountStorage()
       authStore.setAuthResult({
         isAuthenticated: true,
         user: null,

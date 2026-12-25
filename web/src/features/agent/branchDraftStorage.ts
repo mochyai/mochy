@@ -1,5 +1,9 @@
 import { getRuntimeApiOrigin } from '@/shared/api/base'
-import { accountStorageKey } from '@/shared/lib/storage/accountOwner'
+import {
+  BRANCH_AGENT_DRAFT_PREFIX,
+  accountStorageKey,
+  clearAccountLocalDrafts,
+} from '@/shared/lib/storage/accountOwner'
 import type { WireAgentSelection } from '@/shared/types'
 
 /**
@@ -18,9 +22,11 @@ function isWireSelection(v: unknown): v is WireAgentSelection {
   return !!v && typeof v === 'object' && !Array.isArray(v)
 }
 
+export const clearBranchAgentDrafts = clearAccountLocalDrafts
+
 export function branchAgentDraft(branchId: string) {
   const key =
-    'eino_flow_ui:v1:branch_agent_draft:' +
+    BRANCH_AGENT_DRAFT_PREFIX +
     JSON.stringify([getRuntimeApiOrigin(), accountStorageKey(), branchId])
 
   function read(): StoredBranchAgentDraft | undefined {

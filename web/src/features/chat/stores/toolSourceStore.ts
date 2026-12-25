@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { shallowRef } from 'vue'
+import { onScopeDispose, shallowRef } from 'vue'
+import { onAccountReset } from '@/shared/lib/accountReset'
 
 /** One tool call targeted by a message menu, optionally scoped to its originating message. */
 export interface ToolSourceTarget {
@@ -29,5 +30,6 @@ export const useToolSourceStore = defineStore('toolSource', () => {
   const close = () => {
     request.value = null
   }
+  onScopeDispose(onAccountReset(close), true)
   return { request, open, close }
 })

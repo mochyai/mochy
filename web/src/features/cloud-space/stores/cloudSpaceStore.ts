@@ -1,5 +1,6 @@
-import { ref, computed } from 'vue'
+import { ref, computed, onScopeDispose } from 'vue'
 import { defineStore } from 'pinia'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import type { CloudFile, FileReference } from '../types'
 
 export const useCloudSpaceStore = defineStore('cloudSpace', () => {
@@ -80,6 +81,22 @@ export const useCloudSpaceStore = defineStore('cloudSpace', () => {
     navigateTo(parts.join('/'))
   }
 
+  const reset = () => {
+    nextFilesGeneration()
+    nextReferencesGeneration()
+    files.value = []
+    isLoading.value = false
+    loadError.value = ''
+    searchQuery.value = ''
+    total.value = 0
+    page.value = 1
+    currentPath.value = ''
+    activeReferences.value = []
+    activeReferenceFileId.value = null
+    referencesLoading.value = false
+  }
+  onScopeDispose(onAccountReset(reset), true)
+
   return {
     files,
     isLoading,
@@ -107,5 +124,6 @@ export const useCloudSpaceStore = defineStore('cloudSpace', () => {
     clearReferences,
     navigateTo,
     navigateUp,
+    reset,
   }
 })

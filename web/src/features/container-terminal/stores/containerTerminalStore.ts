@@ -1,6 +1,7 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { ContainerDetail } from '@/features/container-inspector'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import type { ContainerTerminalTab, TerminalScope, TerminalStatus } from '../types'
 import { preflightTerminal } from '../api/terminalApi'
 
@@ -11,6 +12,7 @@ export const useContainerTerminalStore = defineStore('containerTerminal', () => 
   const openingContainerId = ref<string | null>(null)
   const openError = ref('')
   const pendingOpens = new Map<string, Promise<void>>()
+  let accountEpoch = 0
 
   const chatTabs = computed(() => tabs.value.filter((tab) => tab.scope !== 'env'))
   const activeTab = computed(
@@ -49,8 +51,10 @@ export const useContainerTerminalStore = defineStore('containerTerminal', () => 
       throw new Error(openError.value)
     }
     openingContainerId.value = container.id
+    const epoch = accountEpoch
     const pendingOpen = (async () => {
       await preflightTerminal(container.id)
+      if (epoch !== accountEpoch) return
       tabs.value.push({
         containerId: container.id,
         label: container.id.slice(0, 8),
@@ -69,11 +73,14 @@ export const useContainerTerminalStore = defineStore('containerTerminal', () => 
     try {
       await pendingOpen
     } catch (error) {
-      openError.value = error instanceof Error ? error.message : 'Could not open the terminal.'
+      if (epoch === accountEpoch) {
+        openError.value = error instanceof Error ? error.message : 'Could not open the terminal.'
+      }
       throw error
     } finally {
-      pendingOpens.delete(container.id)
-      if (openingContainerId.value === container.id) openingContainerId.value = null
+      if (pendingOpens.get(container.id) === pendingOpen) pendingOpens.delete(container.id)
+      if (epoch === accountEpoch && openingContainerId.value === container.id)
+        openingContainerId.value = null
     }
   }
 
@@ -121,6 +128,16 @@ export const useContainerTerminalStore = defineStore('containerTerminal', () => 
     activeContainerId.value = null
   }
 
+  const reset = () => {
+    accountEpoch++
+    pendingOpens.clear()
+    tabs.value = []
+    activeContainerId.value = null
+    openingContainerId.value = null
+    openError.value = ''
+  }
+  onScopeDispose(onAccountReset(reset), true)
+
   return {
     tabs,
     chatTabs,
@@ -136,5 +153,6 @@ export const useContainerTerminalStore = defineStore('containerTerminal', () => 
     close,
     retry,
     closeAll,
+    reset,
   }
 })

@@ -9,6 +9,7 @@ import {
   createLocalDemoMessages,
 } from '@/features/chat/demoConversation'
 import type { useChatStore } from '@/features/chat/stores/chatStore'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import { debounce } from '@/shared/lib/debounce'
 
 /**
@@ -25,6 +26,8 @@ export function useConversationListCache(chatStore: ReturnType<typeof useChatSto
     cachedList ? { trees: cachedList.trees, windowTail: cachedList.windowTail } : undefined
   )
 
+  let accountVersion = 0
+  let skipResetPersist = false
   const writeNow = () => {
     writeConversationListCache(
       chatStore.conversations,
@@ -32,7 +35,10 @@ export function useConversationListCache(chatStore: ReturnType<typeof useChatSto
       chatStore.activityWindowTail
     )
   }
-  const persistDebounced = debounce(writeNow, 300)
+  const persistDebounced = debounce((version: number) => {
+    if (version !== accountVersion) return
+    writeNow()
+  }, 300)
 
   watch(
     () =>
@@ -42,14 +48,29 @@ export function useConversationListCache(chatStore: ReturnType<typeof useChatSto
         chatStore.activityWindowTail,
         chatStore.activityPageCount
       ),
-    persistDebounced
+    () => {
+      if (skipResetPersist) {
+        skipResetPersist = false
+        if (chatStore.conversations.length === 0) return
+      }
+      persistDebounced(accountVersion)
+    }
   )
 
-  // Cancel any queued write on teardown so a logout (which clears the cache) can't be
-  // undone by a pending debounce firing afterwards and re-seeding the next user's list.
+  // Cancel any queued write on account reset or teardown so a logout / account switch
+  // can't be undone by a pending debounce firing afterwards and contaminating the next user.
+  const stopAccountReset = onAccountReset(() => {
+    accountVersion++
+    persistDebounced.cancel()
+    if (chatStore.conversations.length > 0) skipResetPersist = true
+  })
+
   // failSilently: useChat runs inside component setup in production, but several
   // unit tests call it bare (no active scope) — don't warn there.
-  onScopeDispose(() => persistDebounced.cancel(), true)
+  onScopeDispose(() => {
+    stopAccountReset()
+    persistDebounced.cancel()
+  }, true)
 
   const flushConversationCache = () => {
     persistDebounced.cancel()

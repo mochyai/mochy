@@ -1,7 +1,8 @@
-import { watch } from 'vue'
+import { onScopeDispose, watch } from 'vue'
 import type { ActivityRun } from '@/features/chat/wire'
 import type { AguiEvent } from '@/shared/types/agui'
 import { mochyName } from '@/shared/api/sse/mochyProfile'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import { showSystemNotification } from '@/shared/services/systemNotification'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import type { ToolCallState } from './types'
@@ -71,6 +72,7 @@ const firstQuestion = (args: ToolCallState['args']) => {
 
 // A question notifies once, however often its pending state is re-sent.
 const announcedQuestions = new Set<string>()
+onAccountReset(() => announcedQuestions.clear())
 
 /**
  * Called after a followed stream applied `event`: a question counts only once its
@@ -114,6 +116,10 @@ const handsBack = (run: ActivityRun): Attention | undefined =>
 export function watchRunEnds(loadedAt: number) {
   const chat = useChatStore()
   const seen = new Map<string, ActivityRun | undefined>()
+  onScopeDispose(
+    onAccountReset(() => seen.clear()),
+    true
+  )
   watch(
     () => Object.entries(chat.activities).map(([id, a]) => [id, a.latest_run] as const),
     (entries) => {

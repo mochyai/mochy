@@ -77,11 +77,24 @@ export const useProviderStore = defineStore('provider', () => {
   )
   const syncing = ref(false)
 
+  let accountVersion = 0
+  let skipResetPersist = false
+  const persistProviders = debounce((next: Provider[], version: number) => {
+    if (version !== accountVersion) return
+    writeJsonCache('providerData', next, CACHE_VERSION)
+  }, 300)
+
   // Mirror changes back to cache in one place (deep + debounced) rather than
   // scattering writes across every mutation, including nested binding edits.
   watch(
     providers,
-    debounce((next: Provider[]) => writeJsonCache('providerData', next, CACHE_VERSION), 300),
+    (next) => {
+      if (skipResetPersist) {
+        skipResetPersist = false
+        if (next.length === 0) return
+      }
+      persistProviders(next, accountVersion)
+    },
     { deep: true }
   )
 
@@ -206,7 +219,6 @@ export const useProviderStore = defineStore('provider', () => {
     return updated
   }
 
-  let accountVersion = 0
   const loadFromApi = async () => {
     const version = accountVersion
     syncing.value = true
@@ -337,7 +349,8 @@ export const useProviderStore = defineStore('provider', () => {
     )
   }
 
-  const debouncedReorder = debounce((ids: string[]) => {
+  const debouncedReorder = debounce((ids: string[], version: number) => {
+    if (version !== accountVersion) return
     reorderProviders(ids).catch((err) => console.warn('Failed to reorder providers:', err))
   }, 300)
 
@@ -347,7 +360,7 @@ export const useProviderStore = defineStore('provider', () => {
   const saveOrder = (ids: string[]) => {
     for (const p of providers.value) p.position = ids.indexOf(p.id)
     providers.value.sort((a, b) => a.position - b.position)
-    debouncedReorder(ids)
+    debouncedReorder(ids, accountVersion)
   }
 
   const bindingContext = (provider: Provider, modelId: string) => {
@@ -514,6 +527,9 @@ export const useProviderStore = defineStore('provider', () => {
   // known channels are the server's, the same for everyone, and stay.
   const reset = () => {
     accountVersion++
+    persistProviders.cancel()
+    debouncedReorder.cancel()
+    if (providers.value.length > 0) skipResetPersist = true
     syncing.value = false
     providers.value = []
     requestFormats.value = []
@@ -524,7 +540,12 @@ export const useProviderStore = defineStore('provider', () => {
     routingPolicy.value = { ...DEFAULT_ROUTING_POLICY }
     routingPolicyLoaded.value = false
   }
-  onScopeDispose(onAccountReset(reset), true)
+  const stopAccountReset = onAccountReset(reset)
+  onScopeDispose(() => {
+    stopAccountReset()
+    persistProviders.cancel()
+    debouncedReorder.cancel()
+  }, true)
 
   return {
     providers,

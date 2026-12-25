@@ -86,17 +86,17 @@ const accountCaches = new Set<AppStorageKey>([
   'chatModels',
 ])
 
-let canUseAccountCache: (() => boolean) | undefined
-export const setAccountCacheAccess = (allowed: () => boolean) => {
+export type AccountCacheOperation = 'read' | 'write' | 'remove' | 'clear'
+
+let canUseAccountCache: ((op: AccountCacheOperation) => boolean) | undefined
+export const setAccountCacheAccess = (
+  allowed: ((op: AccountCacheOperation) => boolean) | undefined
+) => {
   canUseAccountCache = allowed
 }
 
-export const clearAccountCaches = () => {
-  for (const key of accountCaches) removeAppStorage(key)
-}
-
-const getStorage = (key: AppStorageKey): Storage | null => {
-  if (accountCaches.has(key) && canUseAccountCache && !canUseAccountCache()) return null
+const getStorage = (key: AppStorageKey, op: AccountCacheOperation): Storage | null => {
+  if (accountCaches.has(key) && canUseAccountCache && !canUseAccountCache(op)) return null
   if (typeof window === 'undefined') {
     return null
   }
@@ -104,6 +104,15 @@ const getStorage = (key: AppStorageKey): Storage | null => {
     return window.localStorage
   } catch {
     return null
+  }
+}
+
+export const clearAccountCaches = () => {
+  for (const key of accountCaches) {
+    const storage = getStorage(key, 'clear')
+    if (!storage) continue
+    ensureMigration(storage)
+    safeRemoveItem(storage, toScopedKey(key))
   }
 }
 
@@ -171,7 +180,7 @@ const ensureMigration = (storage: Storage): void => {
 }
 
 export const readAppStorage = (key: AppStorageKey): string | null => {
-  const storage = getStorage(key)
+  const storage = getStorage(key, 'read')
   if (!storage) {
     return null
   }
@@ -180,7 +189,7 @@ export const readAppStorage = (key: AppStorageKey): string | null => {
 }
 
 export const writeAppStorage = (key: AppStorageKey, value: string): void => {
-  const storage = getStorage(key)
+  const storage = getStorage(key, 'write')
   if (!storage) {
     return
   }
@@ -189,7 +198,7 @@ export const writeAppStorage = (key: AppStorageKey, value: string): void => {
 }
 
 export const removeAppStorage = (key: AppStorageKey): void => {
-  const storage = getStorage(key)
+  const storage = getStorage(key, 'remove')
   if (!storage) {
     return
   }

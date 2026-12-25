@@ -1,3 +1,5 @@
+import { onAccountReset } from '@/shared/lib/accountReset'
+
 /**
  * A picture that arrives while its reply is being made takes its place once its bytes are
  * fetched and decoded, at its own size. Laid out before then, it sits in a 48px frame and
@@ -15,6 +17,7 @@ export interface ImageSize {
 const MAX_KEPT = 64
 const kept = new Map<string, ImageSize>()
 const decoding = new Map<string, Promise<ImageSize | null>>()
+let accountEpoch = 0
 
 const keeps = (src: string) => !/^(data|blob):/i.test(src)
 
@@ -37,6 +40,7 @@ export function decodeLiveImage(src: string): ImageSize | null | Promise<ImageSi
   if (typeof HTMLImageElement === 'undefined' || !HTMLImageElement.prototype.decode) return null
   const pending = decoding.get(src)
   if (pending) return pending
+  const epoch = accountEpoch
   const img = new Image()
   img.decoding = 'async'
   img.src = src
@@ -45,18 +49,23 @@ export function decodeLiveImage(src: string): ImageSize | null | Promise<ImageSi
     .then(
       () => {
         const size = { width: img.naturalWidth, height: img.naturalHeight }
-        keep(src, size)
+        if (epoch === accountEpoch) keep(src, size)
         return size
       },
       () => null
     )
-    .finally(() => decoding.delete(src))
+    .finally(() => {
+      if (decoding.get(src) === done) decoding.delete(src)
+    })
   decoding.set(src, done)
   return done
 }
 
-/** Forgets every picture: for tests. */
+/** Forgets every picture: on account reset and in tests. */
 export function resetLiveImages() {
+  accountEpoch++
   kept.clear()
   decoding.clear()
 }
+
+onAccountReset(resetLiveImages)
