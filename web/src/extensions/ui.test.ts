@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEPLOYMENT_PAGE_ROUTE_NAME,
   deploymentPageLocation,
-  deploymentRoutes,
+  deploymentRoutesFor,
   normalizeStandalonePath,
   resolveStandalonePage,
 } from './ui'
@@ -61,7 +61,32 @@ describe('extensions/ui standalone page seam', () => {
     })
   })
 
-  it('registers no deployment routes in an open-source build', () => {
-    expect(deploymentRoutes()).toEqual([])
+  it('builds standalone and redirect routes only for valid deployment descriptors', () => {
+    const stubComponent = { template: '<div />' }
+    expect(deploymentRoutesFor(undefined)).toEqual([])
+    expect(
+      deploymentRoutesFor({
+        id: 'ext',
+        standalonePage: {
+          path: 'settings',
+          label: 'Bad',
+          icon: stubComponent,
+          component: stubComponent,
+        },
+      })
+    ).toEqual([])
+    const routes = deploymentRoutesFor({
+      id: 'ext',
+      standalonePage: {
+        path: 'console',
+        label: 'Console',
+        icon: stubComponent,
+        component: stubComponent,
+      },
+    })
+    expect(routes.map((r) => r.path)).toEqual([
+      '/chat/console/:sub*',
+      '/chat/settings/console/:sub*',
+    ])
   })
 })

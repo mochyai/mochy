@@ -120,14 +120,14 @@ export function initDeploymentUI(router?: Router): void {
 }
 
 /**
- * Builds optional standalone routes nested under `/chat/` (preserving iOS PWA launch-path scope).
- * Returns [] in open-source builds with no deployment entry.
+ * Builds optional standalone routes nested under `/chat/` (preserving iOS PWA launch-path scope)
+ * for a deployment UI descriptor. Returns [] when no valid standalone page is configured.
  */
-export function deploymentRoutes(): RouteRecordRaw[] {
-  const resolved = resolveStandalonePage(entry)
-  if (!entry || !resolved) return []
+export function deploymentRoutesFor(ui?: DeploymentUI | null): RouteRecordRaw[] {
+  const resolved = resolveStandalonePage(ui)
+  if (!ui || !resolved) return []
   const { page, slug } = resolved
-  const id = entry.id
+  const id = ui.id
   return [
     {
       path: `/chat/${slug}/:sub*`,
@@ -159,6 +159,14 @@ export function deploymentRoutes(): RouteRecordRaw[] {
       }),
     },
   ]
+}
+
+/**
+ * Builds optional standalone routes for the build-time deployment entry.
+ * Returns [] in open-source builds with no deployment entry.
+ */
+export function deploymentRoutes(): RouteRecordRaw[] {
+  return deploymentRoutesFor(entry)
 }
 
 export function useDeploymentUI() {
