@@ -1,11 +1,17 @@
-# gitleaks configuration for scripts/guard/hygiene.sh: the default rules, minus test fixtures
-# that carry made-up keys on purpose.
+# gitleaks configuration for web/scripts/guard/hygiene.sh: the default rules, with known
+# false positives and made-up keys that tests carry on purpose allowed by rule and by value.
+# No file or directory is passed over whole, so a real key next to a made-up one is still
+# reported. A new made-up key either reuses one of these values or adds its own line here.
 [extend]
 useDefault = true
 
-[allowlist]
-description = "test fixtures"
-paths = [
-  '''(\.test|\.spec)\.ts$''',
-  '''(^|/)e2e/''',
+[[allowlists]]
+description = "known property-access false positives and made-up keys in tests"
+targetRules = ["generic-api-key"]
+regexes = [
+  # property access in upload tests (`s3Key: presign.s3_key`) trips generic-api-key entropy
+  '''^presign\.s3_key$''',
+  # counting hex keys: 0123456789abcdef and 00112233...eeff repeated
+  '''^(0123456789abcdef)+$''',
+  '''^(00112233445566778899aabbccddeeff)+$''',
 ]

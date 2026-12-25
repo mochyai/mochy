@@ -79,9 +79,40 @@ export default tseslint.config(
     },
   },
 
+  // shared 层依赖方向约束：shared 不得反向依赖 features 或应用壳层
+  {
+    files: ['src/shared/**/*.{ts,tsx,vue}'],
+    ignores: ['**/*.test.ts', '**/*.spec.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '@/features',
+                '@/features/**',
+                '@/components',
+                '@/components/**',
+                '@/layout',
+                '@/layout/**',
+                '@/router',
+                '@/router/**',
+                '@/App.vue',
+                '@/main',
+              ],
+              message: 'shared 层是底层基础设施，不能反向依赖 features 或应用壳层。',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
   // feature 层依赖方向约束：feature -> shared（禁止反向依赖应用壳层）
   {
     files: ['src/features/**/*.{ts,tsx,vue}'],
+    ignores: ['**/*.test.ts', '**/*.spec.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -90,11 +121,11 @@ export default tseslint.config(
             {
               group: [
                 '@/components',
-                '@/components/*',
+                '@/components/**',
                 '@/layout',
-                '@/layout/*',
+                '@/layout/**',
                 '@/router',
-                '@/router/*',
+                '@/router/**',
                 '@/App.vue',
                 '@/main',
               ],
