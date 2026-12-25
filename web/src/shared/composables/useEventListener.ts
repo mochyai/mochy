@@ -20,20 +20,26 @@ export function useEventListener<E extends Event = Event, T extends EventTarget 
 ): { stop: () => void } {
   let cleanup: (() => void) | undefined
   let stopWatch: (() => void) | undefined
+  let stopped = false
 
-  const stop = () => {
-    if (stopWatch) {
-      stopWatch()
-      stopWatch = undefined
-    }
+  const unbind = () => {
     if (cleanup) {
       cleanup()
       cleanup = undefined
     }
   }
 
+  const stop = () => {
+    stopped = true
+    if (stopWatch) {
+      stopWatch()
+      stopWatch = undefined
+    }
+    unbind()
+  }
+
   const bind = (resolvedTarget: T | null | undefined) => {
-    stop()
+    unbind()
     if (!resolvedTarget) return
 
     resolvedTarget.addEventListener(type, handler as EventListener, options)
@@ -43,6 +49,7 @@ export function useEventListener<E extends Event = Event, T extends EventTarget 
   }
 
   onMounted(() => {
+    if (stopped) return
     if (typeof target === 'function') {
       bind(target())
       return
