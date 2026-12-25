@@ -10,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg/wire"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // Repos are repositories bound to one store Tx; they commit or roll back
@@ -22,6 +23,7 @@ type Repos interface {
 	Imports() ImportRepo
 	Purges() PurgeRepo
 	Snapshots() SnapshotRepo
+	Snapshot() store.Snapshot
 	Facts() FactSink
 }
 
@@ -30,6 +32,7 @@ type Reads interface {
 	Trees() TreeRepo
 	Branches() BranchRepo
 	Snapshots() SnapshotRepo
+	Snapshot() store.Snapshot
 }
 
 // SnapshotRepo stores immutable content-addressed tool declarations keyed by

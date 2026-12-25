@@ -9,7 +9,6 @@ import (
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
-	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/run/domain"
@@ -108,40 +107,21 @@ func (u *SendNow) once(ctx context.Context, p kernel.Principal, in SendInput) (A
 	rp := ReleasePlan{Run: *active, Branch: in.Branch, Message: joined, Key: in.Key, RequestHash: hash, SentHash: sentHash}
 	s := u.admission.stores
 	err = s.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
-		if _, err := s.stoppedEarly(ctx, tx, stopRef); err != nil {
-			return err
-		}
-		v, err := s.conv(l).Branches().WriteView(ctx, in.Branch)
+		fresh, err := s.stoppedEarly(ctx, tx, stopRef)
 		if err != nil {
 			return err
 		}
-		if v.Deleted {
-			return convdomain.ErrBranchDeleted
-		}
-		visible, err := l.BranchVisible(ctx, p.Owner, in.Branch)
-		if err != nil {
-			return err
-		}
-		if !visible {
-			return convdomain.ErrBranchNotFound
-		}
-		if s.Env != nil && (requireIsolated || (mount != nil && !mount.Detach)) {
-			bEnv, _, err := s.Env(tx).Branches.Get(ctx, in.Branch)
-			switch {
-			case errors.Is(err, store.ErrNotFound):
-				if requireIsolated {
-					return ErrEnvPolicyMismatch
-				}
-			case err != nil:
+		if !fresh {
+			r, err := s.BindRuns(tx).ByAdmitKey(ctx, p.Owner, in.Key)
+			if err != nil {
 				return err
-			default:
-				if requireIsolated && !bEnv.IsIsolated() {
-					return ErrEnvPolicyMismatch
-				}
-				if mount != nil && !mount.Detach && bEnv.IsIsolated() {
-					return envdomain.ErrIsolatedBoundaryRefused
-				}
 			}
+			if r != nil {
+				return fmt.Errorf("%w: %s", ErrAdmitKeyTaken, in.Key)
+			}
+		}
+		if err := s.checkExistingBranch(ctx, l, s.conv(l), p.Owner, in.Branch, false, requireIsolated, mount); err != nil {
+			return err
 		}
 		return s.releaseIn(ctx, l, rp)
 	})

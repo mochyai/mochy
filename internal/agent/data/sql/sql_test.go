@@ -22,7 +22,7 @@ import (
 )
 
 func TestMigrationParity(t *testing.T) {
-	storetest.CheckMigrationParity(t, []store.Migrations{agentsql.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{agentsql.Migrations()})
 }
 
 func TestContract(t *testing.T) {

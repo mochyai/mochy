@@ -86,6 +86,14 @@ func (f *fittingImages) ModelImageURL(ctx context.Context, o kernel.OwnerID, key
 	return f.ModelURL(ctx, o, key)
 }
 
+func (f *fittingImages) ModelReadURL(ctx context.Context, o kernel.OwnerID, key string, _ filesdomain.FileID, _ bool) (string, error) {
+	return f.ModelURL(ctx, o, key)
+}
+
+func (f *fittingImages) CheckAttachmentLive(context.Context, kernel.OwnerID, filesdomain.FileID, string) error {
+	return nil
+}
+
 func makeModelTestPNG(t *testing.T, w, h int, noisy bool, alpha uint8) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))

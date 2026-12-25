@@ -56,6 +56,7 @@ func (r repos) Leases() app.WriterLeases    { return nil }
 func (r repos) Imports() app.ImportRepo     { return nil }
 func (r repos) Purges() app.PurgeRepo       { return nil }
 func (r repos) Snapshots() app.SnapshotRepo { return nil }
+func (r repos) Snapshot() store.Snapshot    { return nil }
 func (r repos) Facts() app.FactSink         { return nil }
 
 type trees struct {

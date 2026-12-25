@@ -6,14 +6,13 @@ import (
 	"github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"testing"
 	"time"
 )
 
 func TestMigrationParity(t *testing.T) {
-	storetest.CheckMigrationParity(t, []store.Migrations{identitydata.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{identitydata.Migrations()})
 }
 
 func TestRepository(t *testing.T) {

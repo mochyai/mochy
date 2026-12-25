@@ -711,6 +711,8 @@ func (c *countingAttachments) Stat(ctx context.Context, owner kernel.OwnerID, ke
 	return c.base.Stat(ctx, owner, key)
 }
 
+func (c *countingAttachments) Refs() *filesapp.RefService { return c.base.Refs() }
+
 // closingHeldEvents emits image_content with a structured blob key (and no URL)
 // on both salvage paths: Keep with nil Remnant, and concurrent-stop fallback
 // (where reuseStoredMedia avoids uploading the same image a second time).

@@ -232,3 +232,30 @@ func TestPerAccountRateLimitIsolation(t *testing.T) {
 		t.Fatalf("bob login while alice throttled: got %d, want 200", w.Code)
 	}
 }
+
+func TestRandomUsernameSprayBoundedByGlobalRateLimit(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	accountReq := func(account, pw string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "http://api.example/auth/login",
+			bytes.NewBufferString(`{"account":"`+account+`","password":"`+pw+`"}`))
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+	// Rotating arbitrary usernames cannot bypass the global single-password burst (30).
+	for i := range 30 {
+		w := serveRoute(g.p, accountReq("spray-"+string(rune('a'+i/26))+string(rune('a'+i%26)), "wrong-password"))
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("spray attempt %d: got %d, want 401", i+1, w.Code)
+		}
+	}
+	w := serveRoute(g.p, accountReq("spray-overflow", "wrong-password"))
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("31st distinct username: got %d (Retry-After=%q), want 429", w.Code, w.Header().Get("Retry-After"))
+	}
+	// Advancing the clock replenishes one global token.
+	g.advance(6 * time.Second)
+	if w := serveRoute(g.p, accountReq("fresh-user", testPassword)); w.Code != http.StatusOK {
+		t.Fatalf("after global refill: got %d, want 200", w.Code)
+	}
+}

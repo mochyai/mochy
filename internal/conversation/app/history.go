@@ -89,13 +89,6 @@ type readsWithFiles struct {
 
 func (r readsWithFiles) fileRefs() *filesapp.RefService { return r.refs }
 
-func (r readsWithFiles) snapshot() store.Snapshot {
-	if s, ok := r.Reads.(interface{ Snapshot() store.Snapshot }); ok {
-		return s.Snapshot()
-	}
-	return nil
-}
-
 // ReadBind binds conversation reads to an already-open read snapshot so a
 // caller can read conversation tables atomically alongside its own tables
 // under DB.Read without opening a write transaction.

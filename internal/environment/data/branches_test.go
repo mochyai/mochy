@@ -12,13 +12,12 @@ import (
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
 func TestMigrationParity(t *testing.T) {
 	t.Parallel()
-	storetest.CheckMigrationParity(t, []store.Migrations{environmentdata.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{environmentdata.Migrations()})
 }
 
 func TestRepository(t *testing.T) {

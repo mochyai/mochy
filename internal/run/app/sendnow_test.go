@@ -217,4 +217,22 @@ func TestSendNowBusyBranchParity(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("reusing an existing run admit key on busy branch returns ErrAdmitKeyTaken", func(t *testing.T) {
+		t.Parallel()
+		oneRig(t, func(t *testing.T, r *rig) {
+			out, _ := r.admitOn(t, "k-run-existing")
+			_, err := r.sendNow().Do(ctx, p1, runapp.SendInput{
+				Branch:  out.Branch,
+				Key:     "k-run-existing",
+				Message: text("reused key"),
+			})
+			if !errors.Is(err, runapp.ErrAdmitKeyTaken) {
+				t.Fatalf("SendNow with existing run key = %v, want ErrAdmitKeyTaken", err)
+			}
+			if r.pendingTurns(t, out.Branch) != 0 {
+				t.Fatalf("rejected reused-key turn leaked onto inbox")
+			}
+		})
+	})
 }

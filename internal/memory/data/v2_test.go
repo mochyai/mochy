@@ -19,7 +19,7 @@ import (
 
 func TestV2MigrationParityAndLegacyPreserved(t *testing.T) {
 	t.Parallel()
-	storetest.CheckMigrationParity(t, []store.Migrations{memorydata.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{memorydata.Migrations()})
 
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		// Verify all 5 legacy pipeline tables still exist untouched alongside the v2 tables.

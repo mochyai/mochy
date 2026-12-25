@@ -248,41 +248,40 @@ func (d *deps) readMultipartFile(w http.ResponseWriter, r *http.Request) (multip
 		writeError(w, http.StatusBadRequest, codeNoFile, "file field is required: "+err.Error())
 		return multipartFile{}, false
 	}
-	// Verify size without buffering the entire payload in memory, and capture
-	// the leading sniffBytes for Content-Type and preview detection.
-	sniffBuf := make([]byte, sniffBytes)
-	sniffN, rerr := io.ReadFull(io.LimitReader(file, maxBytes+1), sniffBuf)
-	if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+	// Measure size in O(1) via Seek(0, io.SeekEnd) without scanning the entire
+	// file a third time, then read only the leading sniffBytes for Content-Type
+	// and preview detection before rewinding to offset 0.
+	size, serr := file.Seek(0, io.SeekEnd)
+	if serr != nil {
 		_ = file.Close()
 		cleanupForm()
-		if mbe := (*http.MaxBytesError)(nil); errors.As(rerr, &mbe) {
-			writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", maxBytes))
-			return multipartFile{}, false
-		}
-		d.log.ErrorContext(r.Context(), "files/httpapi: read upload", "err", rerr)
+		d.log.ErrorContext(r.Context(), "files/httpapi: size upload", "err", serr)
 		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to read file")
 		return multipartFile{}, false
 	}
-	sniff := sniffBuf[:sniffN]
-	rest, cerr := io.Copy(io.Discard, io.LimitReader(file, maxBytes+1-int64(sniffN)))
-	if cerr != nil {
-		_ = file.Close()
-		cleanupForm()
-		if mbe := (*http.MaxBytesError)(nil); errors.As(cerr, &mbe) {
-			writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", maxBytes))
-			return multipartFile{}, false
-		}
-		d.log.ErrorContext(r.Context(), "files/httpapi: read upload", "err", cerr)
-		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to read file")
-		return multipartFile{}, false
-	}
-	size := int64(sniffN) + rest
 	if size > maxBytes {
 		_ = file.Close()
 		cleanupForm()
 		writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", maxBytes))
 		return multipartFile{}, false
 	}
+	if _, serr := file.Seek(0, io.SeekStart); serr != nil {
+		_ = file.Close()
+		cleanupForm()
+		d.log.ErrorContext(r.Context(), "files/httpapi: rewind upload", "err", serr)
+		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to read file")
+		return multipartFile{}, false
+	}
+	sniffBuf := make([]byte, sniffBytes)
+	sniffN, rerr := io.ReadFull(io.LimitReader(file, sniffBytes), sniffBuf)
+	if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+		_ = file.Close()
+		cleanupForm()
+		d.log.ErrorContext(r.Context(), "files/httpapi: sniff upload", "err", rerr)
+		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to read file")
+		return multipartFile{}, false
+	}
+	sniff := sniffBuf[:sniffN]
 	if _, serr := file.Seek(0, io.SeekStart); serr != nil {
 		_ = file.Close()
 		cleanupForm()

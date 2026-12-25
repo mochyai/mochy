@@ -44,6 +44,7 @@ const (
 // at most maxLimiterAccounts tracked in memory.
 const (
 	failureBurst       = 10
+	globalFailureBurst = 30
 	failureRefill      = 6 * time.Second
 	maxLimiterAccounts = 1024
 )
@@ -119,7 +120,7 @@ func New(cfg Config, d Deps) (*Provider, error) {
 		sessions:     d.Sessions,
 		clock:        d.Clock,
 		log:          log,
-		limiter:      newFailureLimiter(),
+		limiter:      newFailureLimiter(d.Clock.Now()),
 	}, nil
 }
 
@@ -176,16 +177,21 @@ type accountBucket struct {
 	lastSeen time.Time
 }
 
-// failureLimiter bounds failed password attempts per account in a bounded map
-// so one locked account cannot DoS another and arbitrary usernames cannot grow
-// memory without bound.
+// failureLimiter enforces a two-tier token bucket: a bounded per-account bucket
+// prevents one mistyping client from immediately starving another, while a
+// global bucket bounds total failed guesses against the single builtin password
+// even when an attacker rotates arbitrary usernames.
 type failureLimiter struct {
 	mu      sync.Mutex
+	global  accountBucket
 	buckets map[string]*accountBucket
 }
 
-func newFailureLimiter() failureLimiter {
-	return failureLimiter{buckets: map[string]*accountBucket{}}
+func newFailureLimiter(now time.Time) failureLimiter {
+	return failureLimiter{
+		global:  accountBucket{tokens: globalFailureBurst, last: now, lastSeen: now},
+		buckets: map[string]*accountBucket{},
+	}
 }
 
 func normalizeAccountKey(account string) string {
@@ -196,16 +202,16 @@ func normalizeAccountKey(account string) string {
 	return k
 }
 
-func (b *accountBucket) refill(now time.Time) {
+func (b *accountBucket) refill(now time.Time, burst float64) {
 	if now.After(b.last) {
 		elapsed := now.Sub(b.last)
-		b.tokens = min(failureBurst, b.tokens+float64(elapsed)/float64(failureRefill))
+		b.tokens = min(burst, b.tokens+float64(elapsed)/float64(failureRefill))
 		b.last = now
 	}
 }
 
-func (b *accountBucket) wait(now time.Time) time.Duration {
-	b.refill(now)
+func (b *accountBucket) wait(now time.Time, burst float64) time.Duration {
+	b.refill(now, burst)
 	if b.tokens >= 1 {
 		return 0
 	}
@@ -227,7 +233,7 @@ func (l *failureLimiter) bucketLocked(account string, now time.Time) *accountBuc
 		// Evict any fully replenished idle buckets first; if still at capacity,
 		// evict the least-recently-seen entry.
 		for k, b := range l.buckets {
-			b.refill(now)
+			b.refill(now, failureBurst)
 			if b.tokens >= failureBurst {
 				delete(l.buckets, k)
 			}
@@ -249,31 +255,32 @@ func (l *failureLimiter) bucketLocked(account string, now time.Time) *accountBuc
 }
 
 // retryAfter returns 0 when an attempt for account may proceed, or the positive
-// wait duration until one attempt token replenishes.
+// wait duration until both the global and per-account budgets allow an attempt.
 func (l *failureLimiter) retryAfter(account string, now time.Time) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b, ok := l.buckets[normalizeAccountKey(account)]
-	if !ok {
-		return 0
+	wait := l.global.wait(now, globalFailureBurst)
+	if b, ok := l.buckets[normalizeAccountKey(account)]; ok {
+		b.lastSeen = now
+		wait = max(wait, b.wait(now, failureBurst))
 	}
-	b.lastSeen = now
-	return b.wait(now)
+	return wait
 }
 
-// verifyPassword checks account's rate-limit budget, compares candidate in
-// constant time, and deducts one token on mismatch under a single lock so
-// concurrent requests cannot exceed failureBurst.
+// verifyPassword checks both global and per-account rate-limit budgets,
+// compares candidate in constant time, and deducts one token from each on
+// mismatch under a single lock so concurrent requests cannot exceed burst.
 func (p *Provider) verifyPassword(account string, now time.Time, candidate string) (bool, time.Duration) {
 	p.limiter.mu.Lock()
 	defer p.limiter.mu.Unlock()
 	b := p.limiter.bucketLocked(account, now)
-	if wait := b.wait(now); wait > 0 {
+	if wait := max(p.limiter.global.wait(now, globalFailureBurst), b.wait(now, failureBurst)); wait > 0 {
 		return false, wait
 	}
 	if p.matchesPassword(candidate) {
 		return true, 0
 	}
 	b.tokens = max(0, b.tokens-1)
+	p.limiter.global.tokens = max(0, p.limiter.global.tokens-1)
 	return false, 0
 }

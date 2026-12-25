@@ -14,6 +14,7 @@ import (
 
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
+	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -246,4 +247,18 @@ func (f *fakeImages) ModelURL(_ context.Context, o kernel.OwnerID, key string) (
 
 func (f *fakeImages) ModelImageURL(ctx context.Context, o kernel.OwnerID, key string) (string, error) {
 	return f.ModelURL(ctx, o, key)
+}
+
+func (f *fakeImages) ModelReadURL(ctx context.Context, o kernel.OwnerID, key string, fileID filesdomain.FileID, _ bool) (string, error) {
+	if fileID != "" {
+		return "", errScopedURLUnavailable
+	}
+	return f.ModelURL(ctx, o, key)
+}
+
+func (f *fakeImages) CheckAttachmentLive(_ context.Context, _ kernel.OwnerID, fileID filesdomain.FileID, _ string) error {
+	if fileID != "" {
+		return errRefCheckUnavailable
+	}
+	return nil
 }

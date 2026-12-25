@@ -12,10 +12,6 @@ import (
 	"github.com/mochyai/mochy/internal/store/storetest"
 )
 
-func init() {
-	storetest.RegisterSchemaParity(CheckMigrationParity)
-}
-
 var (
 	baseTablesOnce sync.Once
 	baseTables     map[string]bool
@@ -53,11 +49,16 @@ func baselineStoreTables(t *testing.T) map[string]bool {
 	return baseTables
 }
 
-// CheckMigrationParity applies migs to a fresh SQLite database and (when
-// TEST_DATABASE_DSN is set) a fresh PostgreSQL database, then compares their
-// applied tables, columns, primary keys, indexes, and foreign keys.
+// CheckMigrationParity checks static PG/SQLite migration version parity and
+// applies migs to a fresh SQLite database and (when TEST_DATABASE_DSN is set)
+// a fresh PostgreSQL database, then compares their applied tables, columns,
+// primary keys, indexes, and foreign keys.
 func CheckMigrationParity(t *testing.T, migs []store.Migrations) {
 	t.Helper()
+	storetest.CheckMigrationParity(t, migs)
+	if t.Failed() || len(migs) == 0 {
+		return
+	}
 	ctx := t.Context()
 	skip := baselineStoreTables(t)
 

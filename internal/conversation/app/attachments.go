@@ -237,7 +237,7 @@ func ResolveQuotes(ctx context.Context, r Reads, owner kernel.OwnerID, b kernel.
 		sn       store.Snapshot
 	)
 	if rf, ok := r.(readsWithFiles); ok {
-		fileRefs, sn = rf.fileRefs(), rf.snapshot()
+		fileRefs, sn = rf.fileRefs(), rf.Snapshot()
 	}
 	out := make([]Quote, 0, len(refs))
 	for _, ref := range refs {
@@ -245,7 +245,10 @@ func ResolveQuotes(ctx context.Context, r Reads, owner kernel.OwnerID, b kernel.
 		if err != nil {
 			return nil, err
 		}
-		if fileRefs != nil && sn != nil {
+		if fileRefs != nil {
+			if sn == nil {
+				return nil, errors.New("conversation: snapshot unavailable for attachment liveness check")
+			}
 			if err := fileRefs.CheckRefLiveInSnapshot(sn, owner, refID, filesdomain.FileID(q.Image.FileID), q.Image.Key); err != nil {
 				return nil, err
 			}

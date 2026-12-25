@@ -240,6 +240,11 @@ func (r purges) Schedule(_ context.Context, ts []domain.PurgeTime) error {
 // PurgeUnusedSnapshots deletes candidate conv_tool_snapshots rows older than
 // olderThan that are no longer referenced by any remaining conv_log entry, and
 // evicts deleted hashes from the local snapshotCache on commit.
+//
+// It first filters and row-locks only rows in conv_tool_snapshots that satisfy
+// created_at <= olderThan (so recently used or missing hashes incur zero
+// conv_log scans, while concurrent Put row locks still serialize on PG), then
+// checks eligible hashes in single-pass chunks over conv_log.
 func (r purges) PurgeUnusedSnapshots(_ context.Context, hashes []string, olderThan time.Time) (int, error) {
 	if len(hashes) == 0 {
 		return 0, nil
@@ -251,33 +256,77 @@ func (r purges) PurgeUnusedSnapshots(_ context.Context, hashes []string, olderTh
 	sorted := slices.Clone(hashes)
 	slices.Sort(sorted)
 	sorted = slices.Compact(sorted)
+	q := query.Of(tx)
+	lockSuffix := query.Pick(r.db.Engine(), " FOR NO KEY UPDATE", "")
+	eligible := make([]string, 0, len(sorted))
+	for _, h := range sorted {
+		if h == "" {
+			continue
+		}
+		var found string
+		err := q.QueryRow(
+			`SELECT hash FROM conv_tool_snapshots WHERE hash = ? AND created_at <= ?`+lockSuffix,
+			h, olderThan,
+		).Scan(&found)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		eligible = append(eligible, found)
+	}
+	if len(eligible) == 0 {
+		return 0, nil
+	}
+
 	matchExpr := query.Pick(
 		r.db.Engine(),
 		`position(convert_to(?, 'UTF8') in data) > 0`,
 		`instr(CAST(data AS TEXT), ?) > 0`,
 	)
-	stmt := `DELETE FROM conv_tool_snapshots
-		WHERE hash = ? AND created_at <= ?
-		  AND NOT EXISTS (
-		    SELECT 1 FROM ` + logTable + `
-		    WHERE type IN (?, ?, ?) AND ` + matchExpr + `
-		  )`
-	q := query.Of(tx)
+	const chunkSize = 16
 	var deleted []string
-	for _, h := range sorted {
-		if h == "" {
-			continue
+	for start := 0; start < len(eligible); start += chunkSize {
+		chunk := eligible[start:min(start+chunkSize, len(eligible))]
+		selectCols := make([]string, len(chunk))
+		whereOr := make([]string, len(chunk))
+		args := make([]any, 0, 2*len(chunk)+3)
+		for i, h := range chunk {
+			selectCols[i] = `COALESCE(MAX(CASE WHEN ` + matchExpr + ` THEN 1 ELSE 0 END), 0)`
+			args = append(args, h)
 		}
-		res, err := q.Exec(stmt, h, olderThan, wire.KindContextEpoch, wire.KindContextDelta, wire.KindNode, h)
-		if err != nil {
+		args = append(args, wire.KindContextEpoch, wire.KindContextDelta, wire.KindNode)
+		for i, h := range chunk {
+			whereOr[i] = matchExpr
+			args = append(args, h)
+		}
+		checkSQL := `SELECT ` + strings.Join(selectCols, ", ") +
+			` FROM ` + logTable +
+			` WHERE type IN (?, ?, ?) AND (` + strings.Join(whereOr, " OR ") + `)`
+		refs := make([]int64, len(chunk))
+		dests := make([]any, len(chunk))
+		for i := range refs {
+			dests[i] = &refs[i]
+		}
+		if err := q.QueryRow(checkSQL, args...).Scan(dests...); err != nil {
 			return 0, err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return 0, err
-		}
-		if n > 0 {
-			deleted = append(deleted, h)
+		for i, h := range chunk {
+			if refs[i] != 0 {
+				continue
+			}
+			res, err := q.Exec(`DELETE FROM conv_tool_snapshots WHERE hash = ? AND created_at <= ?`, h, olderThan)
+			if err != nil {
+				return 0, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return 0, err
+			}
+			if n > 0 {
+				deleted = append(deleted, h)
+			}
 		}
 	}
 	if len(deleted) > 0 {

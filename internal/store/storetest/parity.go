@@ -6,8 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
-	"testing"
 
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -47,33 +45,6 @@ type FKSchema struct {
 	RefTable   string
 	RefColumns []string
 	OnDelete   string
-}
-
-// SchemaParityRunner runs real-engine applied schema parity checks for migs.
-// store/storetest/matrix registers its SQLite+PostgreSQL runner in init().
-type SchemaParityRunner func(t *testing.T, migs []store.Migrations)
-
-var (
-	parityMu     sync.RWMutex
-	parityRunner SchemaParityRunner
-)
-
-// RegisterSchemaParity installs the live-engine schema parity runner used by
-// CheckMigrationParity. Called by store/storetest/matrix.
-func RegisterSchemaParity(fn SchemaParityRunner) {
-	parityMu.Lock()
-	parityRunner = fn
-	parityMu.Unlock()
-}
-
-func runSchemaParity(t *testing.T, migs []store.Migrations) {
-	t.Helper()
-	parityMu.RLock()
-	fn := parityRunner
-	parityMu.RUnlock()
-	if fn != nil {
-		fn(t, migs)
-	}
 }
 
 // IntrospectSchema reads the applied tables, columns, primary keys, indexes,

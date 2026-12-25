@@ -90,20 +90,11 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	if err := u.cfg.grants.CanWrite(r.Actor, r.Actor.Owner, r.Path); err != nil {
 		return nil, err
 	}
-	var (
-		d      domain.Declared
-		stream *measuredStream
-		err    error
-	)
-	if r.Body != nil {
-		stream, err = measureReadSeeker(r.Body, u.cfg.limits.MaxSize(domain.UseEntry))
-		if err != nil {
-			return nil, err
-		}
-		d = domain.Declared{Size: stream.Size, Hash: stream.Hash, MD5: stream.MD5, MediaType: r.MediaType}
-	} else {
-		d = domain.Declared{Size: int64(len(r.Data)), Hash: domain.HashOf(r.Data), MD5: domain.MD5Of(r.Data), MediaType: r.MediaType}
+	stream, err := measureUpload(r.Body, r.Data, u.cfg.limits.MaxSize(domain.UseEntry))
+	if err != nil {
+		return nil, err
 	}
+	d := domain.Declared{Size: stream.Size, Hash: stream.Hash, MD5: stream.MD5, MediaType: r.MediaType}
 	o, err := domain.NewPending(r.Actor.Owner, domain.UseEntry, d, r.Path, u.clock.Now(), u.cfg.limits)
 	if err != nil {
 		return nil, err
@@ -119,16 +110,7 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	if err != nil {
 		return nil, err
 	}
-	var obs *domain.Observed
-	if stream != nil {
-		rd, rerr := stream.Reader()
-		if rerr != nil {
-			return nil, rerr
-		}
-		obs, err = put(ctx, u.blobs, o, io.LimitReader(rd, stream.Size))
-	} else {
-		obs, err = putBytes(ctx, u.blobs, o, r.Data)
-	}
+	obs, err := putMeasured(ctx, u.blobs, o, stream)
 	if err != nil {
 		return nil, err
 	}

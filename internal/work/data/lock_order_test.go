@@ -39,6 +39,15 @@ func (l *gateLeases) Acquire(tx store.Tx, key string, opts ...store.AcquireOptio
 	return ref, err
 }
 
+func (l *gateLeases) WithTransient(tx store.Tx, key string, fn func(kernel.LeaseRef) error) error {
+	return l.Leases.WithTransient(tx, key, func(ref kernel.LeaseRef) error {
+		if l.calls.Add(1) == 2 {
+			close(l.voidAcquired)
+		}
+		return fn(ref)
+	})
+}
+
 type gateDB struct {
 	store.DB
 	leases  store.Leases

@@ -61,7 +61,7 @@ CREATE UNIQUE INDEX parity_children_parent_seq_uidx ON parity_children (parent_i
 CREATE TABLE parity_counter_seq (id INTEGER PRIMARY KEY, last INTEGER NOT NULL);
 `
 	// Matching dual-engine schema must pass CheckMigrationParity with zero errors.
-	storetest.CheckMigrationParity(t, migPair(goodPG, goodSQ))
+	matrix.CheckMigrationParity(t, migPair(goodPG, goodSQ))
 
 	cases := []struct {
 		name  string

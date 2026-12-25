@@ -10,7 +10,6 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
-	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/tools/app"
 	toolsdata "github.com/mochyai/mochy/internal/tools/data"
@@ -18,7 +17,7 @@ import (
 )
 
 func TestMigrationParity(t *testing.T) {
-	storetest.CheckMigrationParity(t, []store.Migrations{toolsdata.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{toolsdata.Migrations()})
 }
 
 func TestWeb(t *testing.T) {

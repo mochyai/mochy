@@ -55,6 +55,43 @@ func (f *fakeLeases) Acquire(_ query.Q, key, me string, steal bool) (kernel.Leas
 	return ref, nil
 }
 
+func (f *fakeLeases) LockFree(_ query.Q, key, me string) (int64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.procs.alive(me) {
+		return 0, false, store.ErrProcessStopped
+	}
+	s, ok := f.rows[key]
+	if !ok {
+		f.rows[key] = domain.LeaseState{Key: key, Gen: 0, Holder: ""}
+		return 0, true, nil
+	}
+	if s.Holder != "" && f.procs.alive(s.Holder) {
+		return 0, false, store.ErrLeaseHeld
+	}
+	return s.Gen, false, nil
+}
+
+func (f *fakeLeases) CommitTransient(_ query.Q, key string, prevGen, nextGen int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.rows[key]
+	if !ok || s.Gen != prevGen {
+		return false, nil
+	}
+	f.rows[key] = domain.LeaseState{Key: key, Gen: nextGen, Holder: ""}
+	return true, nil
+}
+
+func (f *fakeLeases) DiscardTransient(_ query.Q, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s, ok := f.rows[key]; ok && s.Gen == 0 && s.Holder == "" {
+		delete(f.rows, key)
+	}
+	return nil
+}
+
 // set writes a row directly, as another process would.
 func (f *fakeLeases) set(s domain.LeaseState) {
 	f.mu.Lock()

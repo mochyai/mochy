@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -28,6 +29,48 @@ func (l leases) Acquire(t store.Tx, key string, opts ...store.AcquireOption) (ke
 		x.join(domain.LeaseState{Key: key, Holder: me, Gen: ref.Gen}, true)
 	}
 	return ref, err
+}
+
+func (l leases) WithTransient(t store.Tx, key string, fn func(kernel.LeaseRef) error) error {
+	me, err := l.proc.acquirer(key)
+	if err != nil {
+		return err
+	}
+	x := txOf(t)
+	prevRow, hadPrev := x.fences[key]
+	prevGen, inserted, err := l.repo.LockFree(x, key, me)
+	if err != nil {
+		return err
+	}
+	ref := kernel.LeaseRef{Key: key, Gen: prevGen + 1}
+	x.join(domain.LeaseState{Key: key, Holder: me, Gen: ref.Gen}, true)
+	ferr := fn(ref)
+	if ferr != nil {
+		if hadPrev {
+			x.fences[key] = prevRow
+		} else {
+			delete(x.fences, key)
+		}
+		if inserted && x.aborted == nil {
+			if derr := l.repo.DiscardTransient(x, key); derr != nil && !errors.Is(derr, store.ErrTxAborted) {
+				return errors.Join(ferr, derr)
+			}
+		}
+		return ferr
+	}
+	ok, err := l.repo.CommitTransient(x, key, prevGen, ref.Gen)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return store.ErrLeaseLost
+	}
+	if x.released == nil {
+		x.released = make(map[string]bool, 1)
+	}
+	x.released[key] = true
+	x.fences[key] = fenceRow{s: domain.LeaseState{Key: key, Gen: ref.Gen}, own: true}
+	return nil
 }
 
 func (l leases) Release(t store.Tx, ref kernel.LeaseRef) error {

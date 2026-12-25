@@ -93,6 +93,16 @@ func (k *Keys) canEdgeGrant(owner kernel.OwnerID, m ObjectMeta) bool {
 	return k.EdgeModelURLsEnabled() && m.ID != "" && m.Use == domain.UseAttachment && domain.IsImmutableObjectKey(owner, m.ID, m.Key)
 }
 
+// CheckAttachmentLive verifies that an attachment reference/file is not
+// revoked and its backing object is live.
+func (k *Keys) CheckAttachmentLive(ctx context.Context, owner kernel.OwnerID, fileID domain.FileID, key string) error {
+	refs := k.Refs()
+	if refs == nil {
+		return errors.New("files: attachment revocation check unavailable")
+	}
+	return refs.CheckRefLive(ctx, owner, "", fileID, key)
+}
+
 // ModelURL signs only committed attachments for permanent reads. Old keys
 // without an immutable object ID keep using a public presign or inline data.
 func (k *Keys) ModelURL(ctx context.Context, owner kernel.OwnerID, key string) (string, error) {

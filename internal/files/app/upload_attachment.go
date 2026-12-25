@@ -52,25 +52,13 @@ func NewUploadAttachment(t Transactor, bind Binder, b Blobs, c Clock, cfg Config
 }
 
 func (u *UploadAttachment) Do(ctx context.Context, r UploadRequest) (ObjectMeta, error) {
-	var (
-		stream *measuredStream
-		sniff  []byte
-		size   int64
-		hash   domain.ContentHash
-		err    error
-	)
-	if r.Body != nil {
-		stream, err = measureReadSeeker(r.Body, u.cfg.limits.MaxSize(domain.UseAttachment))
-		if err != nil {
-			return ObjectMeta{}, err
-		}
-		sniff, size, hash = stream.Sniff, stream.Size, stream.Hash
-	} else {
-		sniff, size, hash = r.Data, int64(len(r.Data)), domain.HashOf(r.Data)
+	stream, err := measureUpload(r.Body, r.Data, u.cfg.limits.MaxSize(domain.UseAttachment))
+	if err != nil {
+		return ObjectMeta{}, err
 	}
 	mt := r.MediaType
 	if mt == "" && r.Kind == UploadFile {
-		mt = http.DetectContentType(sniff)
+		mt = http.DetectContentType(stream.Sniff)
 	}
 	if r.Kind == UploadImage {
 		var ok bool
@@ -78,7 +66,7 @@ func (u *UploadAttachment) Do(ctx context.Context, r UploadRequest) (ObjectMeta,
 			return ObjectMeta{}, fmt.Errorf("%w: %q", domain.ErrMediaUnsupported, r.MediaType)
 		}
 	}
-	d := domain.Declared{Size: size, Hash: hash, MediaType: mt}
+	d := domain.Declared{Size: stream.Size, Hash: stream.Hash, MediaType: mt}
 	o, err := domain.NewNamedAttachment(r.Actor.Owner, r.Dir, r.Filename, d, u.clock.Now(), u.cfg.limits)
 	if err != nil {
 		return ObjectMeta{}, err
@@ -87,16 +75,7 @@ func (u *UploadAttachment) Do(ctx context.Context, r UploadRequest) (ObjectMeta,
 	if err != nil || o.State() != domain.Pending {
 		return metaOf(o), err
 	}
-	var obs *domain.Observed
-	if stream != nil {
-		rd, rerr := stream.Reader()
-		if rerr != nil {
-			return ObjectMeta{}, rerr
-		}
-		obs, err = put(ctx, u.blobs, o, io.LimitReader(rd, stream.Size))
-	} else {
-		obs, err = putBytes(ctx, u.blobs, o, r.Data)
-	}
+	obs, err := putMeasured(ctx, u.blobs, o, stream)
 	if err != nil {
 		return ObjectMeta{}, err
 	}
@@ -116,31 +95,18 @@ func (u *UploadAttachment) Do(ctx context.Context, r UploadRequest) (ObjectMeta,
 // creating any space entry yet. Retrying with the same idemKey and content
 // returns the existing committed attachment.
 func (u *UploadAttachment) DoDraft(ctx context.Context, r UploadRequest, idemKey string) (ObjectMeta, error) {
-	var (
-		stream *measuredStream
-		sniff  []byte
-		size   int64
-		hash   domain.ContentHash
-		md5Sum domain.MD5Sum
-		err    error
-	)
-	if r.Body != nil {
-		stream, err = measureReadSeeker(r.Body, u.cfg.limits.MaxSize(domain.UseAttachment))
-		if err != nil {
-			return ObjectMeta{}, err
-		}
-		sniff, size, hash, md5Sum = stream.Sniff, stream.Size, stream.Hash, stream.MD5
-	} else {
-		sniff, size, hash, md5Sum = r.Data, int64(len(r.Data)), domain.HashOf(r.Data), domain.MD5Of(r.Data)
+	stream, err := measureUpload(r.Body, r.Data, u.cfg.limits.MaxSize(domain.UseAttachment))
+	if err != nil {
+		return ObjectMeta{}, err
 	}
 	mt := r.MediaType
 	if mt == "" {
-		mt = http.DetectContentType(sniff)
+		mt = http.DetectContentType(stream.Sniff)
 	}
 	d := domain.Declared{
-		Size:      size,
-		Hash:      hash,
-		MD5:       md5Sum,
+		Size:      stream.Size,
+		Hash:      stream.Hash,
+		MD5:       stream.MD5,
 		MediaType: mt,
 		Name:      domain.SanitizeFilename(r.Filename),
 	}
@@ -148,16 +114,7 @@ func (u *UploadAttachment) DoDraft(ctx context.Context, r UploadRequest, idemKey
 	if err != nil || o.State() == domain.Committed {
 		return metaOf(o), err
 	}
-	var obs *domain.Observed
-	if stream != nil {
-		rd, rerr := stream.Reader()
-		if rerr != nil {
-			return ObjectMeta{}, rerr
-		}
-		obs, err = put(ctx, u.blobs, o, io.LimitReader(rd, stream.Size))
-	} else {
-		obs, err = putBytes(ctx, u.blobs, o, r.Data)
-	}
+	obs, err := putMeasured(ctx, u.blobs, o, stream)
 	if err != nil {
 		return ObjectMeta{}, err
 	}

@@ -180,6 +180,13 @@ func (l *hookLeases) Acquire(tx store.Tx, key string, opts ...store.AcquireOptio
 	return l.Leases.Acquire(tx, key, opts...)
 }
 
+func (l *hookLeases) WithTransient(tx store.Tx, key string, fn func(kernel.LeaseRef) error) error {
+	if l.beforeAcquire != nil {
+		l.beforeAcquire(key)
+	}
+	return l.Leases.WithTransient(tx, key, fn)
+}
+
 type hookDB struct {
 	store.DB
 	leases *hookLeases

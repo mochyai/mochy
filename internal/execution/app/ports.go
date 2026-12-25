@@ -162,6 +162,8 @@ type Tail interface {
 	// Store's batcher flushes waking own; every other commit and a Resync
 	// wake wake.
 	SubscribeStream(ctx context.Context, id kernel.ExecID) (wake, own <-chan struct{}, cancel func())
+	// ByIDsAt reads those of ids that exist inside a caller's read-only snapshot.
+	ByIDsAt(ctx context.Context, sn store.Snapshot, ids []kernel.ExecID) ([]*domain.Execution, error)
 }
 
 // Work is the work.Queue commands execution calls, narrowed for this

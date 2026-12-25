@@ -311,3 +311,58 @@ func TestGrepAttachmentWithoutWorld(t *testing.T) {
 	wantText(t, call("b2", args("pattern", "x", "path", "attachment:/n1/0")), true, "not a stored attachment on this conversation branch")
 	wantText(t, call("b1", args("pattern", "x", "path", "space:/docs")), true, "not File Space (space:/)")
 }
+
+type stubGrepFS struct {
+	execenv.FS
+	out string
+}
+
+func (f stubGrepFS) Grep(context.Context, execenv.GrepQuery) (execenv.GrepResult, error) {
+	return execenv.GrepResult{Output: f.out}, nil
+}
+
+type stubGrepWorld struct {
+	execenv.World
+	fs execenv.FS
+}
+
+func (w stubGrepWorld) FS() execenv.FS { return w.fs }
+
+func TestGrepFiltersDisallowedFilesByPathPolicy(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.put(t, "allowed/ok.txt", "SECRET_TOKEN visible\n")
+	s.put(t, "private/secret.txt", "SECRET_TOKEN hidden\n")
+	allowedTarget, err := s.world.FS().Resolve(context.Background(), "allowed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := &toolrt.PathPolicy{
+		AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceWorld, Prefix: allowedTarget.Path}},
+	}
+	runWithOutput := func(rawOut string, a map[string]any) toolrt.Outcome {
+		t.Helper()
+		w := stubGrepWorld{World: s.world, fs: stubGrepFS{FS: s.world.FS(), out: rawOut}}
+		o, err := s.e.cat.Execute(context.Background(), toolrt.Invocation{
+			Scope: toolrt.Scope{
+				World:      w,
+				PathPolicy: policy,
+				Selection:  tool.Selection{Mode: "agent", Groups: []string{app.GroupFS}},
+			},
+			Name: app.ToolGrep,
+			Args: jsonArgs(a),
+		})
+		if err != nil {
+			t.Fatalf("Execute(Grep): %v", err)
+		}
+		return o
+	}
+	wantExact(t, runWithOutput("allowed/ok.txt\nprivate/secret.txt\n", args("pattern", "SECRET_TOKEN", "path", "allowed")),
+		false, "Found 1 file\nallowed/ok.txt")
+	wantExact(t, runWithOutput("allowed/ok.txt:1:SECRET_TOKEN visible\n--\nprivate/secret.txt:1:SECRET_TOKEN hidden\n",
+		args("pattern", "SECRET_TOKEN", "path", "allowed", "output_mode", "content")),
+		false, "allowed/ok.txt:1:SECRET_TOKEN visible")
+	wantExact(t, runWithOutput("allowed/ok.txt:1\nprivate/secret.txt:1\n",
+		args("pattern", "SECRET_TOKEN", "path", "allowed", "output_mode", "count")),
+		false, "allowed/ok.txt:1\n\nFound 1 total occurrence across 1 file.")
+}

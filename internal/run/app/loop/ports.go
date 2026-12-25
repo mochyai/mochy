@@ -139,6 +139,7 @@ type ModelBinder interface {
 type Attachments interface {
 	Put(ctx context.Context, owner kernel.OwnerID, idemKey, mime string, r io.Reader) (string, error)
 	Stat(ctx context.Context, owner kernel.OwnerID, key string) (filesapp.ObjectMeta, error)
+	Refs() *filesapp.RefService
 }
 
 // RunRequests counts by status the upstream requests a run sent for one

@@ -225,24 +225,15 @@ func (s *Service) Unit(tx store.Tx) Unit { return s.d.Bind(tx) }
 // CanReadSnapshot reports whether s can read executions directly from a
 // store.Snapshot via ByIDsAt without opening a write transaction.
 func (s *Service) CanReadSnapshot() bool {
-	if s == nil {
-		return false
-	}
-	_, ok := s.d.Tail.(interface {
-		ByIDsAt(context.Context, store.Snapshot, []kernel.ExecID) ([]*domain.Execution, error)
-	})
-	return ok
+	return s != nil && s.d.Tail != nil
 }
 
 // ByIDsAt reads those of ids that exist inside a caller's read-only snapshot.
 func (s *Service) ByIDsAt(ctx context.Context, sn store.Snapshot, ids []kernel.ExecID) ([]*domain.Execution, error) {
-	r, ok := s.d.Tail.(interface {
-		ByIDsAt(context.Context, store.Snapshot, []kernel.ExecID) ([]*domain.Execution, error)
-	})
-	if !ok {
+	if s == nil || s.d.Tail == nil {
 		return nil, ErrInvalidDeps
 	}
-	return r.ByIDsAt(ctx, sn, ids)
+	return s.d.Tail.ByIDsAt(ctx, sn, ids)
 }
 
 // Settled returns once every stream flush in flight at the call has

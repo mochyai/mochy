@@ -122,39 +122,12 @@ func (s *Store) VoidTx(ctx context.Context, tx store.Tx, ref app.ItemRef, now ti
 	// The key is released in this Tx or never taken, so a rollback leaves
 	// nothing for the Hold to protect.
 	defer done()
-	lease, err := s.db.Leases().Acquire(tx, r.it.FenceKey())
+	err = s.db.Leases().WithTransient(tx, r.it.FenceKey(), func(lease kernel.LeaseRef) error {
+		return s.void(ctx, effects{tx: tx, now: now, lease: lease}, target)
+	})
 	if errors.Is(err, store.ErrLeaseHeld) || errors.Is(err, store.ErrProcessStopped) {
 		return fmt.Errorf("%w: %w", domain.ErrNotVoidable, err)
 	}
-	if err != nil {
-		return err
-	}
-	verr := s.void(ctx, effects{tx: tx, now: now, lease: lease}, target)
-	if verr != nil {
-		if errors.Is(verr, domain.ErrNotVoidable) || errors.Is(verr, domain.ErrTerminal) {
-			// Undo the uncommitted Acquire in place on soft refusal (before any
-			// Terminal hook ran) so committing the caller's Tx leaves no stale
-			// gen advance in store_leases, with zero statements on the happy path.
-			if uerr := s.undoVoidAcquire(tx, lease); uerr != nil && !errors.Is(uerr, store.ErrTxAborted) {
-				return errors.Join(verr, uerr)
-			}
-		}
-		return verr
-	}
-	return s.db.Leases().Release(tx, lease)
-}
-
-func (s *Store) undoVoidAcquire(tx store.Tx, lease kernel.LeaseRef) error {
-	if err := s.db.Leases().Release(tx, lease); err != nil {
-		return err
-	}
-	if lease.Gen == 1 {
-		return s.db.Leases().Forget(tx, lease.Key)
-	}
-	_, err := query.Of(tx).Exec(
-		`UPDATE store_leases SET gen = gen - 1 WHERE key = ? AND gen = ? AND holder = ''`,
-		lease.Key, lease.Gen,
-	)
 	return err
 }
 

@@ -68,6 +68,13 @@ func (f *failingAttachments) Stat(ctx context.Context, owner kernel.OwnerID, key
 	return f.base.Stat(ctx, owner, key)
 }
 
+func (f *failingAttachments) Refs() *filesapp.RefService {
+	if f.base == nil {
+		return nil
+	}
+	return f.base.Refs()
+}
+
 func pureImageCaps(acceptsImage bool) modeldomain.Capabilities {
 	st := false
 	in := []modeldomain.Modality{modeldomain.ModalityText}

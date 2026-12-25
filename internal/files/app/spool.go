@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"crypto/sha256"
 	"fmt"
@@ -82,6 +83,35 @@ func measureReadSeeker(r io.ReadSeeker, limit int64) (*measuredStream, error) {
 		Sniff: sniff.Bytes(),
 		body:  r,
 	}, nil
+}
+
+// measureUpload unifies streaming (body != nil) and in-memory (data) upload
+// payloads into a single measuredStream with size, SHA-256, MD5, sniff prefix,
+// and a rewindable reader.
+func measureUpload(body io.ReadSeeker, data []byte, limit int64) (*measuredStream, error) {
+	if body != nil {
+		return measureReadSeeker(body, limit)
+	}
+	sniff := data
+	if len(sniff) > uploadSniffBytes {
+		sniff = sniff[:uploadSniffBytes]
+	}
+	return &measuredStream{
+		Size:  int64(len(data)),
+		Hash:  domain.HashOf(data),
+		MD5:   domain.MD5Of(data),
+		Sniff: sniff,
+		body:  bytes.NewReader(data),
+	}, nil
+}
+
+// putMeasured streams m's rewindable payload into blobs for o.
+func putMeasured(ctx context.Context, blobs Blobs, o domain.Object, m *measuredStream) (*domain.Observed, error) {
+	rd, err := m.Reader()
+	if err != nil {
+		return nil, err
+	}
+	return put(ctx, blobs, o, io.LimitReader(rd, m.Size))
 }
 
 // spoolBounded reads r up to limit bytes in one pass while computing SHA-256,
