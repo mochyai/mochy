@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -83,7 +84,10 @@ func (m *remoteExecManager) reloadSharedPairing(done chan struct{}, sharedCLIDir
 }
 
 func persistIsolatedPairing(pairingDir, server string, p wsclient.StoredPairing, key ed25519.PrivateKey) {
-	if existing, _, err := wsclient.LoadPairing(pairingDir); err == nil && existing != nil && sameNormalizedServer(existing.Server, server) {
+	if existing, existingKey, err := wsclient.LoadPairing(pairingDir); err == nil && existing != nil &&
+		sameNormalizedServer(existing.Server, server) &&
+		existing.MachineID == p.MachineID &&
+		bytes.Equal(existingKey, key) {
 		return
 	}
 	if err := wsclient.CommitPairing(pairingDir, &wsclient.StoredPairing{

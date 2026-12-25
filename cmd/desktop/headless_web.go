@@ -39,18 +39,9 @@ func runHeadlessWeb(ctx context.Context, cfg config, args []string, open func(ap
 	}
 	defer stopPprof()
 
-	defURL := resolvedDefaultWebURL()
-	initialURL := cfg.WebURL
-	if initialURL == "" {
-		initialURL = defURL
-	}
-	st, err := loadOrInitShellState(stateDir, initialURL)
+	st, cliDir, _, err := bootstrapShell(stateDir, cfg, os.Getenv)
 	if err != nil {
 		return err
-	}
-	cliDir := resolveSharedCLIDir(stateDir, os.Getenv)
-	if cliDir != "" {
-		syncInitialCLIDir(stateDir, cliDir, cfg.WebURL, defURL, st)
 	}
 	webURL := cfg.WebURL
 	if webURL == "" {

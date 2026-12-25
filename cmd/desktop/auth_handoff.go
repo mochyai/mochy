@@ -29,7 +29,7 @@ const (
 	authCallbackTimeout = 10 * time.Minute
 )
 
-const authCallbackDoneHTML = `<!doctype html>
+const authStatusCardHead = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mochy</title>
@@ -40,7 +40,9 @@ const authCallbackDoneHTML = `<!doctype html>
   .card{max-width:360px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px;text-align:center}
   h1{margin:0 0 8px;font-size:18px}p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
 </style>
-</head>
+</head>`
+
+const authCallbackDoneHTML = authStatusCardHead + `
 <body>
   <main class="card"><h1>已登录 Mochy</h1><p>已登录 Mochy，正在返回桌面客户端，可关闭此标签页。</p></main>
   <script>try{window.close();}catch(_){}</script>
@@ -296,18 +298,7 @@ func (m *authHandoffManager) requestAuthorizeURL(parent context.Context, webURL 
 	return u.String(), nil
 }
 
-var authCompleteFormTmpl = template.Must(template.New("auth-complete-form").Parse(`<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mochy</title>
-<style>
-  :root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb}
-  @media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--fg:#f3f4f6;--muted:#9ca3af;--border:#2a2f3a}}
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:24px}
-  .card{max-width:360px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px;text-align:center}
-  h1{margin:0 0 8px;font-size:18px}p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
-</style>
-</head>
+var authCompleteFormTmpl = template.Must(template.New("auth-complete-form").Parse(authStatusCardHead + `
 <body>
   <main class="card">
     <h1>正在完成登录…</h1>

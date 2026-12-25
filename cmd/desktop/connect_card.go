@@ -27,6 +27,26 @@ const (
 
 const cardActionMessageType = "mochy:card-action"
 
+type cardRenderState struct {
+	active bool
+	mode   cardMode
+	html   string
+	script string
+	nonce  string
+	single bool
+	target application.Window
+}
+
+func (c cardRenderState) matchesWindow(win application.Window) bool {
+	if !c.active {
+		return false
+	}
+	if !c.single {
+		return true
+	}
+	return c.target == nil || c.target == win
+}
+
 // cardAction is a validated action posted from the built-in connection card.
 type cardAction struct {
 	Type   string `json:"type"`
@@ -229,14 +249,7 @@ func connectCardScript(nonce string) (string, error) {
 	return fmt.Sprintf(`(function(NONCE) {
   if (window.__mochyCardInit === NONCE) return;
   window.__mochyCardInit = NONCE;
-  function post(payload) {
-    var msg = JSON.stringify(payload);
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
-      window.webkit.messageHandlers.external.postMessage(msg);
-    } else if (window.chrome && window.chrome.webview) {
-      window.chrome.webview.postMessage(msg);
-    }
-  }
+  `+desktopPostHelperJS+`
   var form = document.getElementById('connect-form');
   if (form) {
     var input = document.getElementById('server-url');

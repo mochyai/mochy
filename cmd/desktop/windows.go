@@ -21,14 +21,6 @@ import (
 	"github.com/mochyai/mochy/internal/identity/local"
 )
 
-type cardRenderState struct {
-	active bool
-	mode   cardMode
-	html   string
-	script string
-	nonce  string
-}
-
 // windows is the window layer of a windowed launch: it renders either the
 // local loopback server (ModeLocal) or a remote server / built-in connection
 // card (ModeWeb), keeps the app menu bar and system tray synchronized, and
@@ -155,31 +147,14 @@ func (w *windows) serving(base string, ticket func() string, runs func(context.C
 }
 
 func (w *windows) firstWindow() {
-	if !w.ready() {
-		return
-	}
-	w.tray()
-	all := w.app.Window.GetAll()
-	if len(all) == 0 {
-		if win := w.newWindow(); win != nil {
-			win.Focus()
-		}
-		return
-	}
 	w.mu.Lock()
 	title := w.windowTitle
 	w.mu.Unlock()
-	if title == "" {
-		title = "Mochy"
-	}
-	for _, win := range all {
-		win.SetTitle(title)
-		if u := w.pageURL(); u != "" {
-			win.SetURL(u)
-		}
-	}
-	all[0].Show()
-	all[0].Focus()
+	w.applyOnMain(windowContentSpec{
+		title:        title,
+		pageURL:      w.pageURL,
+		ensureWindow: true,
+	})
 }
 
 func (w *windows) open(app.OpenWindow) error {
@@ -287,7 +262,16 @@ func (w *windows) ready() bool {
 	if w.mode == modeWeb {
 		return w.webReady
 	}
-	return w.base != ""
+	return w.base != "" || w.card.active
+}
+
+func (w *windows) localServing() bool {
+	if w.quitting() {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.mode != modeWeb && w.base != ""
 }
 
 func (w *windows) pageURL() string {
@@ -297,7 +281,7 @@ func (w *windows) pageURL() string {
 		return ""
 	}
 	if w.mode == modeWeb {
-		if w.card.active {
+		if w.card.active && !w.card.single {
 			return ""
 		}
 		return w.webURL
@@ -313,8 +297,19 @@ func (w *windows) newWindow() application.Window {
 	card := w.card
 	title := w.windowTitle
 	w.mu.Unlock()
-	if card.active {
-		return w.createWindow(title, "", card.html)
+	if card.active && (!card.single || card.target == nil) {
+		win := w.createWindow(title, "", card.html)
+		if card.script != "" {
+			win.ExecJS(card.script)
+		}
+		if card.single {
+			w.mu.Lock()
+			if w.card.active && w.card.single && w.card.target == nil {
+				w.card.target = win
+			}
+			w.mu.Unlock()
+		}
+		return win
 	}
 	u := w.pageURL()
 	if u == "" {
@@ -348,16 +343,28 @@ func (w *windows) createWindow(title, u, html string) application.Window {
 	}
 	w.registerNavigationHook(win)
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		w.handleWindowClosing(first, len(w.app.Window.GetAll()), e.Cancel, func() { win.Hide() })
+		w.handleWindowClosing(win, first, len(w.app.Window.GetAll()), e.Cancel, func() { win.Hide() })
 	})
 	return win
 }
 
-func (w *windows) handleWindowClosing(first bool, openCount int, cancelClose func(), hideWin func()) {
+func (w *windows) handleWindowClosing(win application.Window, first bool, openCount int, cancelClose func(), hideWin func()) {
+	var cancelAuthNonce string
 	w.mu.Lock()
 	inWeb := w.mode == modeWeb
 	save := w.saveFrame
+	if inWeb && w.card.active && w.card.single && win != nil && w.card.target == win {
+		if openCount > 1 {
+			cancelAuthNonce = w.card.nonce
+			w.card = cardRenderState{}
+		} else {
+			w.card.target = nil
+		}
+	}
 	w.mu.Unlock()
+	if cancelAuthNonce != "" && w.ctrl != nil {
+		go w.ctrl.cancelAuthOnWindowClose(cancelAuthNonce)
+	}
 	if inWeb {
 		if first && save != nil {
 			save()

@@ -86,21 +86,32 @@ func syncInitialCLIDir(stateDir, cliDir, cfgWebURL, defWebURL string, st *shellS
 }
 
 // pairingDirForServer returns the single authoritative wsclient pairing
-// directory for webURL. When cliDir is configured and either empty/unpaired or
-// bound to webURL, cliDir is the single source of truth; otherwise Desktop
-// uses its own per-server directory under <stateDir>/remote-exec/<hash>.
+// directory for webURL without mutating disk. When cliDir is actively paired
+// to webURL it is shared; when cliDir is paired to a different server Desktop
+// stays isolated in remoteServerDir. When cliDir is unpaired, any existing
+// valid isolated pairing for webURL stays authoritative until cleared so
+// mochy unpair on another server never hides Desktop's isolated pairing.
 func pairingDirForServer(stateDir, cliDir, webURL string) (dir string, sharedCLI bool) {
+	isoDir := remoteServerDir(stateDir, webURL)
 	if cliDir != "" {
 		cliCfg, _, lerr := wsclient.LoadPairing(cliDir)
-		if (lerr == nil || errors.Is(lerr, wsclient.ErrNotPaired)) &&
-			(cliCfg == nil || cliCfg.Server == "" || sameNormalizedServer(cliCfg.Server, webURL)) {
+		switch {
+		case lerr == nil && cliCfg != nil && cliCfg.Server != "":
+			if sameNormalizedServer(cliCfg.Server, webURL) {
+				return cliDir, true
+			}
+			return isoDir, false
+		case lerr == nil || errors.Is(lerr, wsclient.ErrNotPaired):
+			if isoCfg, _, ierr := wsclient.LoadPairing(isoDir); ierr == nil && isoCfg != nil &&
+				isoCfg.MachineID != "" && sameNormalizedServer(isoCfg.Server, webURL) {
+				return isoDir, false
+			}
 			return cliDir, true
-		}
-		if lerr != nil && !errors.Is(lerr, wsclient.ErrNotPaired) {
+		default:
 			slog.Warn("desktop: cli dir unavailable; using isolated pairing dir", "dir", cliDir, "err", lerr)
 		}
 	}
-	return remoteServerDir(stateDir, webURL), false
+	return isoDir, false
 }
 
 // hasServerPairing reports whether the authoritative wsclient directory for

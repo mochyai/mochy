@@ -5,7 +5,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/mochyai/mochy/internal/hostui"
 )
 
 const defaultAutoConfirmTTL = 10 * time.Minute
@@ -47,14 +53,7 @@ func autoConfirmPairScript(expectedOrigin, pairID, token, code string, ttlMs int
   window.__mochyAutoPairID = pairID;
   var deadline = Date.now() + ttlMs;
 
-  function post(obj) {
-    var msg = JSON.stringify(obj);
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
-      window.webkit.messageHandlers.external.postMessage(msg);
-    } else if (window.chrome && window.chrome.webview) {
-      window.chrome.webview.postMessage(msg);
-    }
-  }
+  `+desktopPostHelperJS+`
 
   function clear() {
     if (window.__mochyAutoPairID === pairID) {
@@ -135,4 +134,86 @@ func machinesChangedScript(expectedOrigin string) (string, error) {
   if (window.location.origin !== expectedOrigin) return;
   window.dispatchEvent(new CustomEvent('mochy:machines-changed'));
 })(%s);`, originJSON), nil
+}
+
+func (w *windows) registerNavigationHook(win application.Window) {
+	onNav := func(*application.WindowEvent) { w.onNavigationFinished(win) }
+	switch runtime.GOOS {
+	case "darwin":
+		win.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, onNav)
+	case "windows":
+		win.OnWindowEvent(events.Windows.WebViewNavigationCompleted, onNav)
+	case "linux":
+		win.OnWindowEvent(events.Linux.WindowLoadFinished, onNav)
+	}
+}
+
+func (w *windows) navigationScripts(win application.Window) []string {
+	w.mu.Lock()
+	inWeb := w.mode == modeWeb
+	onCard := w.card.matchesWindow(win)
+	webURL := w.webURL
+	hardReload := w.pendingHardReload
+	if inWeb && !onCard && webURL != "" {
+		w.pendingHardReload = false
+	}
+	w.mu.Unlock()
+	if !inWeb || onCard || webURL == "" {
+		return nil
+	}
+	origin := webOriginOf(webURL)
+	if origin == "" {
+		return nil
+	}
+	acc := hostui.AccessDefault
+	if w.ui != nil {
+		if a, err := w.ui.NotificationAccess(w.ctx); err == nil {
+			acc = a
+		}
+	}
+	script, err := webBridgeScript(origin, acc)
+	if err != nil {
+		return nil
+	}
+	scripts := []string{script}
+	if w.ctrl != nil {
+		if pairScript := w.ctrl.pendingPairScript(webURL); pairScript != "" {
+			scripts = append(scripts, pairScript)
+		}
+	}
+	if hardReload {
+		scripts = append(scripts, hardReloadScript)
+	}
+	return scripts
+}
+
+func (w *windows) onNavigationFinished(win application.Window) {
+	for _, script := range w.navigationScripts(win) {
+		win.ExecJS(script)
+	}
+}
+
+func (w *windows) handleRawMessage(win application.Window, message string, originInfo *application.OriginInfo) {
+	w.mu.Lock()
+	mode := w.mode
+	card := w.card
+	webURL := w.webURL
+	w.mu.Unlock()
+	if card.matchesWindow(win) {
+		if act, ok := parseCardAction(message, card.nonce, originInfo); ok && w.ctrl != nil {
+			go w.ctrl.handleCardAction(act)
+		}
+		return
+	}
+	var onAuthLogin func(win application.Window, returnTo, loginURL string, ack func())
+	var onPairConfirmed func(pairID string)
+	if w.ctrl != nil {
+		onAuthLogin = func(src application.Window, returnTo, loginURL string, ack func()) {
+			go w.ctrl.beginBrowserAuth(src, returnTo, loginURL, ack)
+		}
+		onPairConfirmed = func(pairID string) {
+			w.ctrl.handlePairConfirmed(pairID)
+		}
+	}
+	handleWebBridgeMessage(w.ctx, mode, false, webURL, w.ui, win, message, originInfo, onAuthLogin, onPairConfirmed)
 }

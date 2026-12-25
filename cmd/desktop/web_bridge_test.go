@@ -171,10 +171,10 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 		t.Fatal("expected hard-reload message to be handled")
 	}
 
-	// mochy:auth-login validates main frame and passes returnTo + url + deferred ack.
+	// mochy:auth-login validates main frame and passes window + returnTo + url + deferred ack.
 	var gotRT, gotLogin string
 	var gotAck func()
-	onAuth := func(rt, login string, ack func()) { gotRT, gotLogin, gotAck = rt, login, ack }
+	onAuth := func(_ application.Window, rt, login string, ack func()) { gotRT, gotLogin, gotAck = rt, login, ack }
 	authMsg := marshal(bridgeMessage{
 		Type:     bridgeMsgAuthLogin,
 		URL:      "/api/auth/login?return_to=%2Fchat",

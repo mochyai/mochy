@@ -24,6 +24,21 @@ const (
 	bridgeMsgPairConfirmed = "mochy:pair-confirmed"
 )
 
+// desktopPostHelperJS posts a JSON message across Wails' WebKit/WebView2 raw
+// message bridge and reports whether a native handler was present.
+const desktopPostHelperJS = `function post(payload) {
+  var msg = JSON.stringify(payload);
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
+    window.webkit.messageHandlers.external.postMessage(msg);
+    return true;
+  }
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(msg);
+    return true;
+  }
+  return false;
+}`
+
 type bridgeMessage struct {
 	Type     string `json:"type"`
 	ID       string `json:"id,omitempty"`
@@ -100,14 +115,7 @@ func webBridgeScript(expectedOrigin string, notifAccess hostui.Access) (string, 
   if (window.__mochyDesktopBridge === expectedOrigin) return;
   window.__mochyDesktopBridge = expectedOrigin;
 
-  function post(payload) {
-    var msg = JSON.stringify(payload);
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
-      window.webkit.messageHandlers.external.postMessage(msg);
-    } else if (window.chrome && window.chrome.webview) {
-      window.chrome.webview.postMessage(msg);
-    }
-  }
+  `+desktopPostHelperJS+`
 
   var pendingPerm = {};
   var nextPermId = 1;
@@ -237,17 +245,10 @@ func mainFrameMatchesOrigin(goos string, info *application.OriginInfo, expectedO
 // requests a cache-bypassing ForceReload via the host bridge when on the
 // bridged origin (falling back to window.location.reload elsewhere).
 const hardReloadScript = `(function() {
+  ` + desktopPostHelperJS + `
   var done = function() {
-    if (window.__mochyDesktopBridge) {
-      var msg = JSON.stringify({ type: 'mochy:hard-reload' });
-      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
-        window.webkit.messageHandlers.external.postMessage(msg);
-        return;
-      }
-      if (window.chrome && window.chrome.webview) {
-        window.chrome.webview.postMessage(msg);
-        return;
-      }
+    if (window.__mochyDesktopBridge && post({ type: 'mochy:hard-reload' })) {
+      return;
     }
     try { window.location.reload(); } catch (_) {}
   };
@@ -293,14 +294,14 @@ func resolveNotifPermScript(reqID string, acc hostui.Access) (string, error) {
 // or onPairConfirmed.
 func handleWebBridgeMessage(ctx context.Context, mode shellMode, onCard bool, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
-	onAuthLogin func(returnTo, loginURL string, ack func()),
+	onAuthLogin func(win application.Window, returnTo, loginURL string, ack func()),
 	onPairConfirmed func(pairID string)) bool {
 	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, onCard, webURL, ui, win, message, originInfo, onAuthLogin, onPairConfirmed)
 }
 
 func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMode, onCard bool, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
-	onAuthLogin func(returnTo, loginURL string, ack func()),
+	onAuthLogin func(win application.Window, returnTo, loginURL string, ack func()),
 	onPairConfirmed func(pairID string)) bool {
 	if mode != modeWeb || onCard || webURL == "" {
 		return false
@@ -322,7 +323,7 @@ func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMod
 				win.ExecJS("window.__mochyDesktopAuthAck && window.__mochyDesktopAuthAck();")
 			}
 		}
-		onAuthLogin(msg.ReturnTo, msg.URL, ack)
+		onAuthLogin(win, msg.ReturnTo, msg.URL, ack)
 		return true
 	case bridgeMsgPairConfirmed:
 		if onPairConfirmed == nil {

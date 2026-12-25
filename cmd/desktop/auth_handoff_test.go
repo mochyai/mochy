@@ -235,7 +235,7 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 
 	// Before entering ModeWeb, beginBrowserAuth must NOT invoke ack().
 	acked := false
-	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
 	if acked {
 		t.Fatal("beginBrowserAuth invoked ack when not in ModeWeb")
 	}
@@ -243,7 +243,7 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 	c.enterMode(modeWeb, srv.URL, true)
 
 	// 1. Start browser auth invokes ack, shows cardModeAuth; reopen-auth mints fresh attempt.
-	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
 	if !acked {
 		t.Fatal("beginBrowserAuth did not invoke ack on valid ModeWeb takeover")
 	}
@@ -273,7 +273,7 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 
 	// 3. Switching to in-window auth sets controller.allowInWindowAuth; next beginBrowserAuth
 	// consumes it without calling /api/auth/desktop/start.
-	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
 	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
 	c.mu.Lock()
 	allowInWin := c.allowInWindowAuth
@@ -282,7 +282,7 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 		t.Fatal("in-window-auth must set controller.allowInWindowAuth")
 	}
 	ackInWin := false
-	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { ackInWin = true })
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { ackInWin = true })
 	if !ackInWin {
 		t.Fatal("beginBrowserAuth must ack when handling in-window fallback")
 	}
@@ -316,7 +316,7 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 		}
 	}
 	c.remote.beginPairing(t.Context(), srv.URL, nil, nil)
-	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
 	mu.Lock()
 	lastRT := returnTos[len(returnTos)-1]
 	mu.Unlock()
@@ -363,7 +363,7 @@ func TestControllerBeginBrowserAuthStartErrorFallsBackInWindow(t *testing.T) {
 
 	c.auth.listen = func() (net.Listener, error) { return nil, errors.New("listen failed") }
 	acked := false
-	c.beginBrowserAuth(srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	c.beginBrowserAuth(nil, srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
 	if !acked {
 		t.Fatal("expected ack before fallback")
 	}

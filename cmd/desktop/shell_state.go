@@ -122,6 +122,26 @@ func saveShellState(stateDir string, st *shellState) error {
 	return writeFileAtomic(shellStatePath(stateDir), data, 0o600)
 }
 
+// bootstrapShell resolves the built-in default URL, loads or initializes
+// shell.json, resolves any shared CLI directory, and adopts an initial CLI
+// server URL when no URL is configured yet.
+func bootstrapShell(stateDir string, cfg config, getenv func(string) string) (*shellState, string, string, error) {
+	defURL := resolvedDefaultWebURL()
+	initialURL := cfg.WebURL
+	if initialURL == "" {
+		initialURL = defURL
+	}
+	st, err := loadOrInitShellState(stateDir, initialURL)
+	if err != nil {
+		return nil, "", "", err
+	}
+	cliDir := resolveSharedCLIDir(stateDir, getenv)
+	if cliDir != "" {
+		syncInitialCLIDir(stateDir, cliDir, cfg.WebURL, defURL, st)
+	}
+	return st, cliDir, defURL, nil
+}
+
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {

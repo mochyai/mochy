@@ -108,6 +108,7 @@ func (c *controller) openEditServerCard() {
 	wasAuth := c.curCard.active && c.curCard.mode == cardModeAuth
 	if wasAuth {
 		c.preEditCard = nil
+		c.authWin = nil
 	} else if !c.curCard.active || c.curCard.mode != cardModeEdit {
 		prev := c.curCard
 		c.preEditCard = &prev
@@ -116,7 +117,7 @@ func (c *controller) openEditServerCard() {
 	if wasAuth {
 		c.auth.cancel()
 	}
-	c.showCardOverlayLocked(mode, cardModeEdit, curURL, "")
+	c.showCardOverlayLocked(mode, cardModeEdit, curURL, "", false, nil)
 }
 
 func (c *controller) retryCurrentWebURL() {
@@ -149,7 +150,7 @@ func (c *controller) handleCardAction(act cardAction) {
 			c.mu.Lock()
 			mode, cm := c.activeMode, c.curCard.mode
 			c.mu.Unlock()
-			c.showCardOverlayLocked(mode, cm, act.URL, err.Error())
+			c.showCardOverlayLocked(mode, cm, act.URL, err.Error(), false, nil)
 			c.opMu.Unlock()
 			return
 		}
@@ -166,6 +167,7 @@ func (c *controller) cancelCard() {
 	prev := c.preEditCard
 	c.preEditCard = nil
 	c.curCard = cardSnapshot{}
+	c.authWin = nil
 	c.mu.Unlock()
 	if mode == modeLocal {
 		c.w.restoreLocalView(windowTitleFor(modeLocal, "", "", false, ""))

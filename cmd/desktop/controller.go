@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
 	"github.com/mochyai/mochy/internal/host/app"
 	"github.com/mochyai/mochy/internal/host/domain"
 )
@@ -23,6 +25,7 @@ type cardSnapshot struct {
 	active bool
 	mode   cardMode
 	errMsg string
+	nonce  string
 }
 
 type localStopOutcome struct {
@@ -59,18 +62,15 @@ type controller struct {
 	activeWebURL      string
 	curCard           cardSnapshot
 	preEditCard       *cardSnapshot
+	authWin           application.Window
 	allowInWindowAuth bool
 	localCancel       context.CancelFunc
 	localResult       chan localStopOutcome
 	fatalStop         chan localStopOutcome
 }
 
-func newController(parent context.Context, cfg config, stateDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
+func newController(parent context.Context, cfg config, stateDir, cliDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
 	ctx, cancel := context.WithCancel(parent)
-	cliDir := resolveSharedCLIDir(stateDir, os.Getenv)
-	if cliDir != "" {
-		syncInitialCLIDir(stateDir, cliDir, cfg.WebURL, defWebURL, st)
-	}
 	c := &controller{
 		ctx:           ctx,
 		cancel:        cancel,
@@ -170,7 +170,9 @@ func (c *controller) enterLocalLocked() {
 	c.activeMode = modeLocal
 	c.curCard = cardSnapshot{}
 	c.preEditCard = nil
+	c.authWin = nil
 	c.mu.Unlock()
+	c.w.enterLocalPending(windowTitleFor(modeLocal, "", "", false, ""))
 	c.syncMenus()
 
 	localCtx, cancel := context.WithCancel(c.ctx)
@@ -257,6 +259,7 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 	c.activeMode = modeWeb
 	c.activeWebURL = webURL
 	c.preEditCard = nil
+	c.authWin = nil
 	c.allowInWindowAuth = false
 	c.mu.Unlock()
 
@@ -306,14 +309,14 @@ func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg str
 		return
 	}
 	c.mu.Lock()
-	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg}
+	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg, nonce: nonce}
 	c.mu.Unlock()
 	title := windowTitleFor(modeWeb, serverURL, c.defaultWebURL, true, cm)
 	c.w.setWebCard(serverURL, cm, html, script, nonce, title, runs)
 	c.syncMenus()
 }
 
-func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL, errMsg string) {
+func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL, errMsg string, single bool, target application.Window) {
 	nonce := newCardNonce()
 	html, script, err := renderConnectCard(connectCardData{
 		Mode:         cm,
@@ -327,11 +330,11 @@ func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL
 		return
 	}
 	c.mu.Lock()
-	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg}
+	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg, nonce: nonce}
 	activeURL := c.activeWebURL
 	c.mu.Unlock()
 	title := windowTitleFor(mode, activeURL, c.defaultWebURL, true, cm)
-	c.w.showCardOverlay(cm, html, script, nonce, title)
+	c.w.showCardOverlay(cm, html, script, nonce, title, single, target)
 	c.syncMenus()
 }
 
@@ -351,7 +354,7 @@ func (c *controller) menuState() menuSnapshot {
 	if mode == modeWeb {
 		canOpen = webURL != ""
 	} else {
-		canOpen = c.w.ready()
+		canOpen = c.w.localServing()
 	}
 	return menuSnapshot{
 		Mode:            mode,

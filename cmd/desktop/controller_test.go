@@ -166,7 +166,7 @@ func newTestController(t *testing.T, st *shellState, defURL string) (*controller
 		stopped:  make(chan struct{}),
 		postMain: func(func()) {},
 	}
-	c := newController(ctx, testConfig(dir), dir, defURL, st, procEnv, w, nil)
+	c := newController(ctx, testConfig(dir), dir, "", defURL, st, procEnv, w, nil)
 	c.probeFn = func(context.Context, string) error { return nil }
 	c.confirmFn = func(_, _, _, _, _ string, onConfirm func()) { onConfirm() }
 	return c, w
@@ -251,7 +251,7 @@ func TestControllerRuntimeModeSwitchingAndAutoPair(t *testing.T) {
 		t.Fatal("AutoPairPrompted must not be marked before pairing completes")
 	}
 	testkit.Eventually(t, "auto-confirm script available in navigationScripts", testkit.Patience, func() bool {
-		scripts := w.navigationScripts()
+		scripts := w.navigationScripts(nil)
 		return len(scripts) == 2 && strings.Contains(scripts[1], "/api/machines/pair/confirm")
 	})
 
@@ -1092,7 +1092,7 @@ func TestControllerZeroClickAutoConfirmNudgeWakesPollImmediately(t *testing.T) {
 		t.Fatalf("pageURL() = %q, want %q", got, srv.URL)
 	}
 	testkit.Eventually(t, "auto-confirm script with token ready", testkit.Patience, func() bool {
-		scripts := w.navigationScripts()
+		scripts := w.navigationScripts(nil)
 		return len(scripts) == 2 && strings.Contains(scripts[1], `"token":"tok-fast"`)
 	})
 

@@ -5,14 +5,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/mochyai/mochy/internal/host/app"
 	"github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/host/signal"
+	"github.com/mochyai/mochy/internal/hostui"
 )
 
 // quitting is the windows of a served page once a quit has started: the
@@ -251,7 +256,7 @@ func TestWindowClosingDestroysInWebModeAndHidesInLocalMode(t *testing.T) {
 			framed:    true,
 			saveFrame: func() { saved++ },
 		}
-		w.handleWindowClosing(true, 1, func() { cancelled = true }, func() { hidden = true })
+		w.handleWindowClosing(nil, true, 1, func() { cancelled = true }, func() { hidden = true })
 		if cancelled || hidden {
 			t.Fatalf("ModeWeb must not cancel close or hide window (cancelled=%v hidden=%v)", cancelled, hidden)
 		}
@@ -274,7 +279,7 @@ func TestWindowClosingDestroysInWebModeAndHidesInLocalMode(t *testing.T) {
 			framed:    true,
 			saveFrame: func() { saved++ },
 		}
-		w.handleWindowClosing(true, 1, func() { cancelled = true }, func() { hidden = true })
+		w.handleWindowClosing(nil, true, 1, func() { cancelled = true }, func() { hidden = true })
 		if !cancelled || !hidden {
 			t.Fatalf("ModeLocal last window must cancel close and hide (cancelled=%v hidden=%v)", cancelled, hidden)
 		}
@@ -295,13 +300,13 @@ func TestWindowClosingDestroysInWebModeAndHidesInLocalMode(t *testing.T) {
 			saveFrame: func() {},
 		}
 		// Win1 (first=true) closes while Win2 is still open in ModeLocal.
-		w.handleWindowClosing(true, 2, func() { t.Error("unexpected cancel") }, func() { t.Error("unexpected hide") })
+		w.handleWindowClosing(nil, true, 2, func() { t.Error("unexpected cancel") }, func() { t.Error("unexpected hide") })
 		if !w.framed || w.saveFrame != nil {
 			t.Fatalf("after closing first of two local windows: framed=%v saveFrame!=nil=%v", w.framed, w.saveFrame != nil)
 		}
 		// Switch to ModeWeb and close Win2 (first=false, openCount=1): framed must reset.
 		w.mode = modeWeb
-		w.handleWindowClosing(false, 1, func() { t.Error("unexpected cancel") }, func() { t.Error("unexpected hide") })
+		w.handleWindowClosing(nil, false, 1, func() { t.Error("unexpected cancel") }, func() { t.Error("unexpected hide") })
 		if w.framed || w.saveFrame != nil {
 			t.Fatalf("after closing last web window: framed=%v saveFrame!=nil=%v, want false/nil", w.framed, w.saveFrame != nil)
 		}
@@ -355,14 +360,14 @@ func TestPendingHardReloadFromZeroWindows(t *testing.T) {
 		webURL:            "https://mochy.example.com",
 		pendingHardReload: true,
 	}
-	first := w.navigationScripts()
+	first := w.navigationScripts(nil)
 	if len(first) != 2 || first[1] != hardReloadScript {
 		t.Fatalf("first navigationScripts len=%d, want [bridge, hardReloadScript]", len(first))
 	}
 	if w.pendingHardReload {
 		t.Fatal("pendingHardReload must be consumed after first navigation finish")
 	}
-	second := w.navigationScripts()
+	second := w.navigationScripts(nil)
 	if len(second) != 1 {
 		t.Fatalf("second navigationScripts len=%d, want [bridge] only", len(second))
 	}
@@ -390,5 +395,151 @@ func TestPageURLMintsDistinctTicketsPerCall(t *testing.T) {
 	}
 	if n != 3 {
 		t.Fatalf("minted %d tickets, want 3", n)
+	}
+}
+
+type fakeAppWindow struct {
+	application.Window
+	title   string
+	url     string
+	html    string
+	scripts []string
+	shown   int
+	focused int
+}
+
+func (f *fakeAppWindow) SetTitle(title string) application.Window { f.title = title; return f }
+func (f *fakeAppWindow) SetURL(u string) application.Window       { f.url = u; return f }
+func (f *fakeAppWindow) SetHTML(html string) application.Window   { f.html = html; return f }
+func (f *fakeAppWindow) ExecJS(js string)                         { f.scripts = append(f.scripts, js) }
+func (f *fakeAppWindow) Show() application.Window                 { f.shown++; return f }
+func (f *fakeAppWindow) Focus()                                   { f.focused++ }
+
+func TestEnterLocalPendingResetsWebAndAllowsEditCardDuringBoot(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:      t.Context(),
+		mode:     modeWeb,
+		webReady: true,
+		webURL:   "https://mochy.example.com",
+		postMain: func(func()) {},
+	}
+
+	w.enterLocalPending("Mochy · 本地独立")
+	if w.mode != modeLocal || w.webURL != "" || w.browserURL() != "" || w.localServing() || w.ready() {
+		t.Fatalf("enterLocalPending state = (mode=%q webURL=%q browserURL=%q localServing=%v ready=%v)",
+			w.mode, w.webURL, w.browserURL(), w.localServing(), w.ready())
+	}
+
+	// Opening edit card before local server finishes booting makes ready()==true
+	// and renders the edit card onto a window instead of dropping it.
+	w.showCardOverlay(cardModeEdit, "<form>edit</form>", "init();", "nonce-1", "Mochy · 本地独立", false, nil)
+	if !w.ready() || w.localServing() {
+		t.Fatalf("during local boot edit card: ready=%v localServing=%v, want true/false", w.ready(), w.localServing())
+	}
+	var created *fakeAppWindow
+	w.applyWindowSpecTo(nil, func(title, u, html string) application.Window {
+		created = &fakeAppWindow{title: title, url: u, html: html}
+		return created
+	}, windowContentSpec{
+		title:        "Mochy · 本地独立",
+		html:         "<form>edit</form>",
+		script:       "init();",
+		ensureWindow: true,
+	})
+	if created == nil || created.html != "<form>edit</form>" || len(created.scripts) != 1 || created.focused != 1 {
+		t.Fatalf("edit card during local boot not rendered: %+v", created)
+	}
+}
+
+func TestMultiWindowSingleTargetAuthCardScoping(t *testing.T) {
+	t.Parallel()
+	const webURL = "https://mochy.example.com"
+	ui := &fakeHostUI{access: hostui.AccessGranted}
+	w := &windows{
+		ctx:      t.Context(),
+		mode:     modeWeb,
+		webReady: true,
+		webURL:   webURL,
+		ui:       ui,
+		postMain: func(func()) {},
+	}
+	win0 := &fakeAppWindow{}
+	win1 := &fakeAppWindow{}
+	all := []application.Window{win0, win1}
+
+	// Showing a single-target auth card on win1 renders ONLY on win1.
+	w.showCardOverlay(cardModeAuth, "<main>auth</main>", "authInit();", "nonce-auth", "Mochy", true, win1)
+	w.applyWindowSpecTo(all, nil, windowContentSpec{
+		title:        "Mochy",
+		html:         "<main>auth</main>",
+		script:       "authInit();",
+		singleTarget: true,
+		target:       win1,
+		ensureWindow: true,
+		bindCardWin:  true,
+	})
+	if win0.html != "" || win0.shown != 0 || win0.focused != 0 {
+		t.Fatalf("win0 must remain untouched by single-target auth card: %+v", win0)
+	}
+	if win1.html != "<main>auth</main>" || len(win1.scripts) != 1 || win1.shown != 1 || win1.focused != 1 {
+		t.Fatalf("win1 did not render auth card: %+v", win1)
+	}
+	if got := w.pageURL(); got != webURL {
+		t.Fatalf("pageURL() during single-target auth card = %q, want %q", got, webURL)
+	}
+
+	// navigationScripts(win0) still injects [bridge], while navigationScripts(win1) is nil.
+	if scripts := w.navigationScripts(win0); len(scripts) != 1 || !strings.Contains(scripts[0], "mochy:host-open") {
+		t.Fatalf("navigationScripts(win0) = %v, want [bridge]", scripts)
+	}
+	if scripts := w.navigationScripts(win1); len(scripts) != 0 {
+		t.Fatalf("navigationScripts(win1) = %v, want nil while showing auth card", scripts)
+	}
+
+	// win0 raw bridge messages remain unblocked while win1 shows auth card.
+	openMsg, err := json.Marshal(bridgeMessage{Type: bridgeMsgOpen, URL: "https://docs.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.handleRawMessage(win0, string(openMsg), &application.OriginInfo{Origin: webURL, IsMainFrame: true})
+	ui.mu.Lock()
+	opened := append([]string(nil), ui.opened...)
+	ui.mu.Unlock()
+	if len(opened) != 1 || opened[0] != "https://docs.example.com" {
+		t.Fatalf("win0 raw bridge message blocked during win1 auth card: opened=%v", opened)
+	}
+
+	// Completing auth (POST form and fallback URL) targets ONLY win1.
+	w.applyWindowSpecTo(all, nil, windowContentSpec{
+		title:        "Mochy",
+		html:         "<form id='auth-complete-form'></form>",
+		script:       "submit();",
+		singleTarget: true,
+		target:       win1,
+		ensureWindow: true,
+	})
+	if win0.html != "" || win1.html != "<form id='auth-complete-form'></form>" {
+		t.Fatalf("openAuthCompletePost disturbed win0 or missed win1: win0=%q win1=%q", win0.html, win1.html)
+	}
+	w.applyWindowSpecTo(all, nil, windowContentSpec{
+		title:        "Mochy",
+		pageURL:      func() string { return webURL + "/api/auth/login" },
+		singleTarget: true,
+		target:       win1,
+		ensureWindow: true,
+	})
+	if win0.url != "" || win1.url != webURL+"/api/auth/login" {
+		t.Fatalf("openAuthResultURL disturbed win0 or missed win1: win0=%q win1=%q", win0.url, win1.url)
+	}
+
+	// Closing win1 while win0 is still open (openCount==2) clears w.card.
+	w.showCardOverlay(cardModeAuth, "<main>auth</main>", "", "nonce-close", "Mochy", true, win1)
+	w.handleWindowClosing(win1, false, 2, func() {}, func() {})
+	w.mu.Lock()
+	cardAfterClose := w.card
+	w.mu.Unlock()
+	if cardAfterClose.active {
+		t.Fatalf("closing auth target window with openCount==2 left w.card active: %+v", cardAfterClose)
 	}
 }

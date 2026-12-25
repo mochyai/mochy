@@ -155,12 +155,7 @@ func runWindowed(cfg config, args []string) error {
 		}
 		return err
 	}
-	defURL := resolvedDefaultWebURL()
-	initialURL := cfg.WebURL
-	if initialURL == "" {
-		initialURL = defURL
-	}
-	st, err := loadOrInitShellState(stateDir, initialURL)
+	st, cliDir, defURL, err := bootstrapShell(stateDir, cfg, os.Getenv)
 	if err != nil {
 		inst.Release()
 		msg := reason(cfg, err)
@@ -180,7 +175,7 @@ func runWindowed(cfg config, args []string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w := newWindows(ctx, cancel, stateDir, logs)
-	ctrl := newController(ctx, cfg, stateDir, defURL, st, loginEnv(ctx), w, onMetrics)
+	ctrl := newController(ctx, cfg, stateDir, cliDir, defURL, st, loginEnv(ctx), w, onMetrics)
 	var serveErr error
 	served := make(chan struct{})
 	go func() {

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"os"
@@ -177,4 +178,143 @@ func TestMigrateLegacyCLIDirRunsBeforeOpenLog(t *testing.T) {
 	if _, err := os.Stat(logFile(stateDir)); err != nil {
 		t.Fatalf("desktop log missing after openLog: %v", err)
 	}
+}
+
+func TestPersistIsolatedPairingOverwritesStaleMachineID(t *testing.T) {
+	t.Parallel()
+	const srv = "https://a.example.com"
+	dir := filepath.Join(t.TempDir(), "isolated")
+	_, oldKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, newKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wsclient.CommitPairing(dir, &wsclient.StoredPairing{
+		Server:    srv,
+		MachineID: "mach-stale",
+		Name:      "Old Mac",
+	}, oldKey); err != nil {
+		t.Fatal(err)
+	}
+
+	persistIsolatedPairing(dir, srv, wsclient.StoredPairing{
+		Server:    srv,
+		MachineID: "mach-live",
+		Name:      "Live Mac",
+	}, newKey)
+
+	got, gotKey, err := wsclient.LoadPairing(dir)
+	if err != nil {
+		t.Fatalf("LoadPairing after persistIsolatedPairing: %v", err)
+	}
+	if got.MachineID != "mach-live" || got.Name != "Live Mac" || !bytes.Equal(gotKey, newKey) {
+		t.Fatalf("isolated pairing = (%+v, keyMatch=%v), want mach-live with newKey", got, bytes.Equal(gotKey, newKey))
+	}
+}
+
+func TestPairingDirForServerPreservesIsolatedPairingAfterCLIClear(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	cliDir := filepath.Join(t.TempDir(), "cli")
+	const srvA = "https://a.example.com"
+	const srvB = "https://b.example.com"
+	isoDirA := remoteServerDir(stateDir, srvA)
+
+	_, keyA, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keyB, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// CLI paired to srvB; Desktop holds isolated pairing for srvA.
+	if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+		Server:    srvB,
+		MachineID: "mach-b",
+		Name:      "Mac B",
+	}, keyB); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsclient.CommitPairing(isoDirA, &wsclient.StoredPairing{
+		Server:    srvA,
+		MachineID: "mach-a",
+		Name:      "Mac A",
+	}, keyA); err != nil {
+		t.Fatal(err)
+	}
+
+	// Clearing CLI's srvB pairing must NOT hide Desktop's valid isolated srvA pairing.
+	if err := wsclient.ClearPairing(cliDir, "mach-b"); err != nil {
+		t.Fatal(err)
+	}
+	if dir, shared := pairingDirForServer(stateDir, cliDir, srvA); shared || dir != isoDirA {
+		t.Fatalf("after cli ClearPairing: got (%q, %v), want (%q, false)", dir, shared, isoDirA)
+	}
+	if !hasServerPairing(stateDir, cliDir, srvA) {
+		t.Fatal("hasServerPairing(srvA) = false after cli ClearPairing, want true")
+	}
+
+	// Once isoDirA is cleared too, pairingDirForServer switches back to shared cliDir.
+	if err := wsclient.ClearPairing(isoDirA, "mach-a"); err != nil {
+		t.Fatal(err)
+	}
+	if dir, shared := pairingDirForServer(stateDir, cliDir, srvA); !shared || dir != cliDir {
+		t.Fatalf("after isoDir ClearPairing: got (%q, %v), want (%q, true)", dir, shared, cliDir)
+	}
+	if hasServerPairing(stateDir, cliDir, srvA) {
+		t.Fatal("hasServerPairing(srvA) = true after clearing both dirs")
+	}
+}
+
+func TestBootstrapShellEmptyVsPrePairedCLIDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty cliDir keeps WebURL empty", func(t *testing.T) {
+		stateDir := t.TempDir()
+		cliDir := filepath.Join(t.TempDir(), "cli-empty")
+		st, gotCLI, defURL, err := bootstrapShell(stateDir, testConfig(stateDir), func(k string) string {
+			if k == "MOCHY_HOME" {
+				return cliDir
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotCLI != absOrClean(cliDir) || defURL != "" || st.WebURL != "" {
+			t.Fatalf("bootstrap empty = (cli=%q def=%q url=%q)", gotCLI, defURL, st.WebURL)
+		}
+	})
+
+	t.Run("pre-paired cliDir adopts server URL on fresh state", func(t *testing.T) {
+		stateDir := t.TempDir()
+		cliDir := filepath.Join(t.TempDir(), "cli-paired")
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+			Server:    "https://adopted.example.com",
+			MachineID: "mach-1",
+			Name:      "Adopted Mac",
+		}, key); err != nil {
+			t.Fatal(err)
+		}
+		st, gotCLI, _, err := bootstrapShell(stateDir, testConfig(stateDir), func(k string) string {
+			if k == "MOCHY_HOME" {
+				return cliDir
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotCLI != absOrClean(cliDir) || st.WebURL != "https://adopted.example.com" {
+			t.Fatalf("bootstrap pre-paired = (cli=%q url=%q)", gotCLI, st.WebURL)
+		}
+	})
 }

@@ -33,11 +33,6 @@ type desktopStartResponse struct {
 	AuthorizeURL string `json:"authorize_url"`
 }
 
-type desktopStartMeta struct {
-	LoopbackPort int    `json:"loopback_port"`
-	ReturnTo     string `json:"return_to"`
-}
-
 type desktopCallbackMeta struct {
 	LoopbackPort  int    `json:"loopback_port"`
 	CodeChallenge string `json:"code_challenge"`
@@ -62,22 +57,6 @@ func validPKCEChallenge(s string) bool {
 		}
 	}
 	return true
-}
-
-func encodeDesktopStart(port int, returnTo string) (string, error) {
-	b, err := json.Marshal(desktopStartMeta{LoopbackPort: port, ReturnTo: returnTo})
-	return string(b), err
-}
-
-func decodeDesktopStart(raw string) (desktopStartMeta, error) {
-	var m desktopStartMeta
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
-		return desktopStartMeta{}, err
-	}
-	if !validLoopbackPort(m.LoopbackPort) {
-		return desktopStartMeta{}, errors.New("invalid loopback port")
-	}
-	return m, nil
 }
 
 func encodeDesktopCallback(port int, challenge, returnTo string) (string, error) {
@@ -131,7 +110,7 @@ func (p *Provider) desktopStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	safeReturnTo := p.returnTo(req.ReturnTo)
-	meta, err := encodeDesktopStart(req.LoopbackPort, safeReturnTo)
+	meta, err := encodeDesktopCallback(req.LoopbackPort, req.CodeChallenge, safeReturnTo)
 	if err != nil {
 		p.log.WarnContext(r.Context(), "oidc: encode desktop start state", "err", err)
 		unavailable(w)
@@ -163,18 +142,12 @@ func (p *Provider) consumeDesktopStart(w http.ResponseWriter, r *http.Request, a
 		unavailable(w)
 		return "", false
 	}
-	meta, err := decodeDesktopStart(st.ReturnTo)
-	if err != nil || !validPKCEChallenge(st.Verifier) {
+	cb, ok, err := decodeDesktopCallback(st.ReturnTo)
+	if err != nil || !ok || !validPKCEChallenge(st.Verifier) || cb.CodeChallenge != st.Verifier {
 		http.Error(w, "invalid desktop login state", http.StatusBadRequest)
 		return "", false
 	}
-	encoded, err := encodeDesktopCallback(meta.LoopbackPort, st.Verifier, meta.ReturnTo)
-	if err != nil {
-		p.log.WarnContext(r.Context(), "oidc: encode desktop callback state", "err", err)
-		unavailable(w)
-		return "", false
-	}
-	return encoded, true
+	return st.ReturnTo, true
 }
 
 // finishDesktopCallback stores a short-lived one-time handoff containing the
