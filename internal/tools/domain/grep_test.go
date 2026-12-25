@@ -18,25 +18,53 @@ func TestRgArgv(t *testing.T) {
 		args GrepArgs
 		want []string
 	}{
-		{"basic files mode", GrepArgs{Pattern: "hello"}, with("-l", "hello", "dir")},
-		{"multiline", GrepArgs{Pattern: "a", Multiline: ptr(true)}, with("-U", "--multiline-dotall", "-l", "a", "dir")},
-		{"case insensitive", GrepArgs{Pattern: "a", CaseInsensitive: ptr(true)}, with("-i", "-l", "a", "dir")},
-		{"count", GrepArgs{Pattern: "a", OutputMode: "count"}, with("-c", "--with-filename", "a", "dir")},
-		{"content numbers by default", GrepArgs{Pattern: "a", OutputMode: "content"}, with("-n", "a", "dir")},
-		{"content without numbers", GrepArgs{Pattern: "a", OutputMode: "content", LineNumbers: ptr(false)}, with("a", "dir")},
+		{"basic files mode", GrepArgs{Pattern: "hello"}, with("-l", "hello", "--", "dir")},
+		{"multiline", GrepArgs{Pattern: "a", Multiline: ptr(true)}, with("-U", "--multiline-dotall", "-l", "a", "--", "dir")},
+		{"case insensitive", GrepArgs{Pattern: "a", CaseInsensitive: ptr(true)}, with("-i", "-l", "a", "--", "dir")},
+		{"count", GrepArgs{Pattern: "a", OutputMode: "count"}, with("-c", "--with-filename", "a", "--", "dir")},
+		{"content numbers by default", GrepArgs{Pattern: "a", OutputMode: "content"}, with("-n", "a", "--", "dir")},
+		{"content without numbers", GrepArgs{Pattern: "a", OutputMode: "content", LineNumbers: ptr(false)}, with("a", "--", "dir")},
 		{"context wins", GrepArgs{Pattern: "a", OutputMode: "content", Context: ptr(5), ContextC: ptr(3), Before: ptr(2), After: ptr(1)},
-			with("-n", "-C", "5", "a", "dir")},
-		{"-C over -B/-A", GrepArgs{Pattern: "a", OutputMode: "content", ContextC: ptr(3), Before: ptr(2)}, with("-n", "-C", "3", "a", "dir")},
-		{"-B and -A", GrepArgs{Pattern: "a", OutputMode: "content", Before: ptr(2), After: ptr(4)}, with("-n", "-B", "2", "-A", "4", "a", "dir")},
-		{"context ignored outside content", GrepArgs{Pattern: "a", Context: ptr(5)}, with("-l", "a", "dir")},
-		{"dash pattern", GrepArgs{Pattern: "-x", OutputMode: "content"}, with("-n", "-e", "-x", "dir")},
-		{"type", GrepArgs{Pattern: "a", Type: "go"}, with("-l", "a", "--type", "go", "dir")},
-		{"brace glob kept", GrepArgs{Pattern: "a", Glob: "*.{ts,tsx}"}, append(append(slices.Clone(base[:6]), vcs...), "--glob", "*.{ts,tsx}", "-l", "a", "dir")},
-		{"comma globs split", GrepArgs{Pattern: "a", Glob: "*.go,*.py"}, append(append(slices.Clone(base[:6]), vcs...), "--glob", "*.go", "--glob", "*.py", "-l", "a", "dir")},
+			with("-n", "-C", "5", "a", "--", "dir")},
+		{"-C over -B/-A", GrepArgs{Pattern: "a", OutputMode: "content", ContextC: ptr(3), Before: ptr(2)}, with("-n", "-C", "3", "a", "--", "dir")},
+		{"-B and -A", GrepArgs{Pattern: "a", OutputMode: "content", Before: ptr(2), After: ptr(4)}, with("-n", "-B", "2", "-A", "4", "a", "--", "dir")},
+		{"context ignored outside content", GrepArgs{Pattern: "a", Context: ptr(5)}, with("-l", "a", "--", "dir")},
+		{"dash pattern", GrepArgs{Pattern: "-x", OutputMode: "content"}, with("-n", "-e", "-x", "--", "dir")},
+		{"type", GrepArgs{Pattern: "a", Type: "go"}, with("-l", "a", "--type", "go", "--", "dir")},
+		{"brace glob kept", GrepArgs{Pattern: "a", Glob: "*.{ts,tsx}"}, append(append(slices.Clone(base[:6]), vcs...), "--glob", "*.{ts,tsx}", "-l", "a", "--", "dir")},
+		{"comma globs split", GrepArgs{Pattern: "a", Glob: "*.go,*.py"}, append(append(slices.Clone(base[:6]), vcs...), "--glob", "*.go", "--glob", "*.py", "-l", "a", "--", "dir")},
 	} {
 		if got := RgArgv(tc.args, "dir"); !slices.Equal(got, tc.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestRgArgvOptionInjection verifies leading-dash paths and patterns (such as
+// --pre=...) are always isolated from ripgrep flag parsing via -e and --.
+func TestRgArgvOptionInjection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args GrepArgs
+		dir  string
+	}{
+		{"dash path --pre", GrepArgs{Pattern: "hello"}, "--pre=sh"},
+		{"single-dash path", GrepArgs{Pattern: "hello", Type: "go"}, "-f"},
+		{"dash pattern and dash path", GrepArgs{Pattern: "--pre=sh", Type: "go"}, "--pre=evil"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RgArgv(tc.args, tc.dir)
+			sep := slices.Index(got, "--")
+			if sep < 0 || sep != len(got)-2 || got[sep+1] != tc.dir {
+				t.Fatalf("RgArgv(%+v, %q) = %q; want trailing [\"--\", %q]", tc.args, tc.dir, got, tc.dir)
+			}
+			if strings.HasPrefix(tc.args.Pattern, "-") {
+				idx := slices.Index(got[:sep], "-e")
+				if idx < 0 || idx+1 >= sep || got[idx+1] != tc.args.Pattern {
+					t.Fatalf("RgArgv(%+v, %q) = %q; want -e %q before --", tc.args, tc.dir, got, tc.args.Pattern)
+				}
+			}
+		})
 	}
 }
 

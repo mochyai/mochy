@@ -362,6 +362,46 @@ func TestGrep_DashPattern(t *testing.T) {
 	if i := slices.Index(args, "-e"); i < 0 || args[i+1] != "-flag" {
 		t.Fatalf("rg args %q lack -e -flag", args)
 	}
+	sep := slices.Index(args, "--")
+	if sep < 0 || sep != len(args)-2 || args[sep+1] != "p" {
+		t.Fatalf("rg args %q lack trailing [\"--\", \"p\"]", args)
+	}
+}
+
+func TestRgArgs_OptionInjectionAndDotDisplay(t *testing.T) {
+	// Leading-dash paths and patterns (e.g., --pre=...) cannot be parsed as flags.
+	for _, tc := range []struct {
+		name string
+		q    Query
+	}{
+		{"dash path --pre", Query{Pattern: "hello", Display: "--pre=sh", Mode: ModeFiles}},
+		{"dash path with type", Query{Pattern: "hello", Display: "-x", Type: "go", Mode: ModeContent}},
+		{"dash pattern and dash path", Query{Pattern: "--pre=sh", Display: "--pre=evil", Type: "go", Mode: ModeFiles}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := RgArgs(tc.q)
+			sep := slices.Index(args, "--")
+			if sep < 0 || sep != len(args)-2 || args[sep+1] != tc.q.Display {
+				t.Fatalf("RgArgs(%+v) = %q; want trailing [\"--\", %q]", tc.q, args, tc.q.Display)
+			}
+			if strings.HasPrefix(tc.q.Pattern, "-") {
+				idx := slices.Index(args[:sep], "-e")
+				if idx < 0 || idx+1 >= sep || args[idx+1] != tc.q.Pattern {
+					t.Fatalf("RgArgs(%+v) = %q; want -e %q before --", tc.q, args, tc.q.Pattern)
+				}
+			}
+		})
+	}
+
+	// Display "." omits the path argument (and emits no trailing "--") so rg
+	// prints bare paths instead of "./..." prefixes.
+	dotArgs := RgArgs(Query{Pattern: "--pre=sh", Display: ".", Mode: ModeFiles})
+	if slices.Contains(dotArgs, ".") || slices.Contains(dotArgs, "--") {
+		t.Fatalf("Display \".\" should omit path and -- terminator, got %q", dotArgs)
+	}
+	if idx := slices.Index(dotArgs, "-e"); idx < 0 || idx+1 >= len(dotArgs) || dotArgs[idx+1] != "--pre=sh" {
+		t.Fatalf("Display \".\" with dash pattern = %q; want -e --pre=sh", dotArgs)
+	}
 }
 
 // TestGrep_MatchesRg runs the same queries through rg and the fallback.

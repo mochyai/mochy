@@ -101,7 +101,7 @@ func RgArgs(q Query) []string {
 		// Stdin is the null device.
 		return args
 	}
-	return append(args, q.Display)
+	return append(args, "--", q.Display)
 }
 
 // display is the printed path of a file found under the root: Display
