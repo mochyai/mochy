@@ -63,7 +63,7 @@ func (s Stores) admitIn(ctx context.Context, l *actapp.Listing, p AdmissionPlan)
 			return out, err
 		}
 	}
-	if p.Target.Kind == domain.TargetExisting && (p.Run == nil || p.WakeHead == "" || !RecordProps(ctx, nil, *p.Run).Hidden) {
+	if p.Target.Kind == domain.TargetExisting {
 		v, err := conv.Branches().WriteView(ctx, p.Branch)
 		if err != nil {
 			return AdmitCommitted{}, err
@@ -71,12 +71,15 @@ func (s Stores) admitIn(ctx context.Context, l *actapp.Listing, p AdmissionPlan)
 		if v.Deleted {
 			return AdmitCommitted{}, convdomain.ErrBranchDeleted
 		}
-		visible, err := l.BranchVisible(ctx, p.Owner, p.Branch)
-		if err != nil {
-			return AdmitCommitted{}, err
-		}
-		if !visible {
-			return AdmitCommitted{}, convdomain.ErrBranchNotFound
+		hidden := p.Run != nil && RecordProps(ctx, nil, *p.Run).Hidden
+		if !hidden {
+			visible, err := l.BranchVisible(ctx, p.Owner, p.Branch)
+			if err != nil {
+				return AdmitCommitted{}, err
+			}
+			if !visible {
+				return AdmitCommitted{}, convdomain.ErrBranchNotFound
+			}
 		}
 	}
 	// Enforce boundary & mount policy BEFORE branching into queue or
