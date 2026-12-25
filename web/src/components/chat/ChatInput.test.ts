@@ -492,14 +492,12 @@ describe('composer copy', () => {
     expect(w.get('textarea').attributes('placeholder')).toBe('输入消息')
     w.unmount()
   })
-  it('labels the keys as keycaps and switches Enter to queueing while running', async () => {
+  it('omits inline keycap hints and switches the send button title to queueing while running', async () => {
     const w = mount(ChatInput, { props: { integrated: true } })
-    const keys = () => w.findAll('.chat-input-shortcut kbd').map((k) => k.text())
-    expect(keys()).toEqual(['Enter', 'Shift + Enter'])
-    expect(w.get('.chat-input-shortcut').text()).toContain('发送')
+    expect(w.find('.chat-input-shortcut').exists()).toBe(false)
+    expect(w.get('[aria-label="发送消息"]').attributes('title')).toBe('发送消息')
     await w.setProps({ isStreaming: true })
-    expect(w.get('.chat-input-shortcut').text()).toContain('排队')
-    expect(w.get('.chat-input-shortcut').text()).toContain('换行')
+    expect(w.get('[aria-label="发送消息"]').attributes('title')).toBe('排队发送，下一步送达')
     w.unmount()
   })
   it('keeps send disabled until there is something to send', async () => {

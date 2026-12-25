@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { formatImageParamsSummary } from '@/shared/models/imageCapabilities'
+import ToolCallKvRow from '../toolCall/toolShell/ToolCallKvRow.vue'
+import ToolCallPanel from '../toolCall/toolShell/ToolCallPanel.vue'
 import type { FriendlyImageGenView } from './imageToolView'
 import ToolStreamText from '../toolStream/ToolStreamText.vue'
 
@@ -13,37 +15,33 @@ const paramSummary = computed(() => formatImageParamsSummary(props.view.params))
 </script>
 
 <template>
-  <div class="tool-image-gen-details space-y-2 pt-2 text-xs text-ink-soft">
-    <div v-if="view.prompt">
-      <div class="text-meta text-ink-3">提示词</div>
-      <p class="mt-0.5 whitespace-pre-wrap break-words leading-relaxed text-ink">
+  <ToolCallPanel class="tool-image-gen-details space-y-1.5 text-ink-soft">
+    <ToolCallKvRow v-if="view.prompt" label="提示词">
+      <p class="whitespace-pre-wrap break-words text-ink">
         <ToolStreamText :text="view.prompt" :streaming="argsStreaming" />
       </p>
-    </div>
+    </ToolCallKvRow>
 
-    <div v-if="paramSummary">
-      <div class="text-meta text-ink-3">参数</div>
-      <p class="mt-0.5 font-mono text-meta text-ink-soft">{{ paramSummary }}</p>
-    </div>
+    <ToolCallKvRow v-if="paramSummary" label="参数">
+      <p class="font-mono text-meta leading-5 text-ink-soft">{{ paramSummary }}</p>
+    </ToolCallKvRow>
 
-    <div v-if="view.referenceImages.length">
-      <div class="text-meta text-ink-3">参考图</div>
-      <ul class="mt-0.5 space-y-0.5">
+    <ToolCallKvRow v-if="view.referenceImages.length" label="参考图">
+      <ul class="space-y-0.5">
         <li
           v-for="(refItem, idx) in view.referenceImages"
           :key="idx"
-          class="truncate font-mono text-meta text-ink-2"
+          class="truncate font-mono text-meta leading-5 text-ink-2"
         >
           {{ refItem }}
         </li>
       </ul>
-    </div>
+    </ToolCallKvRow>
 
-    <div v-if="view.revisedPrompt">
-      <div class="text-meta text-ink-3">模型改写提示词</div>
-      <p class="mt-0.5 whitespace-pre-wrap break-words leading-relaxed text-ink-2">
+    <ToolCallKvRow v-if="view.revisedPrompt" label="改写">
+      <p class="whitespace-pre-wrap break-words text-ink-2">
         {{ view.revisedPrompt }}
       </p>
-    </div>
-  </div>
+    </ToolCallKvRow>
+  </ToolCallPanel>
 </template>

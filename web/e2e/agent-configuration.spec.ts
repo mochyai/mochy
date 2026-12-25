@@ -39,6 +39,11 @@ async function chooseModel(p: Page, id: string) {
 }
 // Retry and edit are in a message's menu: a right click on its bubble.
 async function fromMessageMenu(p: Page, surface: 'user' | 'assistant', action: '重试' | '编辑') {
+  const capsule = p.locator('[data-session-capsule]')
+  if ((await capsule.getAttribute('aria-expanded')) === 'true') {
+    await capsule.click()
+    await expect(panel(p)).toHaveCount(0)
+  }
   const bubbles = p.locator(`[data-message-surface="${surface}"]`)
   await (surface === 'user' ? bubbles.first() : bubbles.last()).click({ button: 'right' })
   await p.getByRole('menuitem', { name: action, exact: true }).click()
@@ -56,34 +61,41 @@ async function expectThinking(p: Page, label: string) {
   await expect(p.getByTestId('thinking-title')).toHaveText(label)
   await p.keyboard.press('Escape')
 }
-// The session panel holds the tool and Skill switches. These tests drive its drawer
-// layout (the default is tiles), set before the app reads its preferences.
-test.beforeEach(({ page }) =>
-  page.addInitScript(() => localStorage.setItem('eino_flow_ui:v1:session_panel_layout', 'drawer'))
-)
-const drawer = (p: Page) => p.locator('aside.session-drawer')
-const tile = (p: Page, label: '电脑' | '能力' | 'Skills') =>
-  drawer(p)
+// The session panel holds the tool and Skill switches as a top-right tile popover.
+const panel = (p: Page) => p.getByRole('dialog', { name: '会话', exact: true })
+const tile = (p: Page, label: '环境' | '能力' | '技能') =>
+  panel(p)
     .locator('.session-tile')
     .filter({
       has: p.locator('.tile-label', { hasText: new RegExp(`^${label}$`) }),
     })
 async function openPanel(p: Page) {
-  if (!(await drawer(p).getAttribute('class'))?.includes('is-open'))
-    await p.locator('[data-session-capsule]').click()
-  await expect(drawer(p)).toHaveClass(/is-open/)
+  const capsule = p.locator('[data-session-capsule]')
+  if ((await capsule.getAttribute('aria-expanded')) !== 'true') {
+    await expect(panel(p)).toHaveCount(0)
+    await capsule.click()
+  }
+  await expect(capsule).toHaveAttribute('aria-expanded', 'true')
+  await expect(panel(p)).toBeVisible()
+  const grid = panel(p).getByTestId('session-tile-grid')
+  const back = panel(p).getByRole('button', { name: '返回', exact: true })
+  if ((await grid.count()) > 0 && (await back.count()) > 0) await expect(back).toHaveCount(0)
+  if ((await back.count()) > 0) await back.click()
+  await expect(grid).toBeVisible()
+  await expect(back).toHaveCount(0)
 }
-async function unfold(p: Page, label: '能力' | 'Skills') {
+async function unfold(p: Page, label: '能力' | '技能') {
   await openPanel(p)
-  if ((await tile(p, label).getAttribute('aria-expanded')) !== 'true') await tile(p, label).click()
-  await expect(tile(p, label)).toHaveAttribute('aria-expanded', 'true')
-  return drawer(p).locator('.quick-detail')
+  await tile(p, label).click()
+  await expect(panel(p).getByRole('heading', { name: label, exact: true })).toBeVisible()
+  await expect(panel(p).getByTestId('session-tile-grid')).toHaveCount(0)
+  return panel(p)
 }
 async function toggleCap(p: Page, id: string) {
   await (await unfold(p, '能力')).locator(`[data-cap="${id}"]`).click()
 }
 async function toggleSkill(p: Page, name: string) {
-  await (await unfold(p, 'Skills')).getByRole('switch', { name }).click()
+  await (await unfold(p, '技能')).getByRole('switch', { name }).click()
 }
 async function capsTile(p: Page) {
   await openPanel(p)
@@ -91,12 +103,11 @@ async function capsTile(p: Page) {
 }
 async function skillsTile(p: Page) {
   await openPanel(p)
-  return tile(p, 'Skills').locator('.tile-value')
+  return tile(p, '技能').locator('.tile-value')
 }
 async function expectQuickIdle(p: Page) {
   await openPanel(p)
-  for (const label of ['电脑', '能力', 'Skills'] as const)
-    await expect(tile(p, label)).toBeDisabled()
+  for (const label of ['环境', '能力', '技能'] as const) await expect(tile(p, label)).toBeDisabled()
 }
 async function send(p: Page, text = 'hello') {
   await composer(p).fill(text)
@@ -125,16 +136,17 @@ async function newConversation(p: Page) {
   await p.getByRole('button', { name: '新建对话', exact: true }).click()
   await ready(p)
 }
+const saveDialog = (p: Page) => p.locator('dialog')
 async function openSave(p: Page) {
   await responder(p).click()
   await p.getByTestId('save-agent-menu').click()
-  await expect(p.getByRole('dialog')).toBeVisible()
+  await expect(saveDialog(p)).toBeVisible()
 }
 async function saveAs(p: Page, name: string) {
   await openSave(p)
   await p.getByLabel('名称', { exact: true }).fill(name)
   await p.getByTestId('confirm-save').click()
-  await expect(p.getByRole('dialog')).toBeHidden()
+  await expect(saveDialog(p)).toBeHidden()
 }
 
 for (const dependency of ['agents', 'registry'] as const) {
@@ -238,10 +250,9 @@ test('A → B → temporary → A restores independent unsaved edits', async ({ 
   await toggleCap(page, 'runner')
   await choosePreset(page, 'temporary')
   await expect(await capsTile(page)).toHaveText('1 项已开')
-  await expect(page.locator('[data-cap="web"]').getByRole('switch')).toHaveAttribute(
-    'aria-checked',
-    'false'
-  )
+  await expect(
+    (await unfold(page, '能力')).locator('[data-cap="web"]').getByRole('switch')
+  ).toHaveAttribute('aria-checked', 'false')
   await choosePreset(page, 'preset-a')
   await expect(await capsTile(page)).toHaveText('2 项已开')
   await send(page)
@@ -262,8 +273,8 @@ for (const scope of ['temporary', 'preset-a']) {
     if (scope === 'temporary') await toggleCap(page, 'runner')
     await switchTo(page, 'Chat')
     await expectQuickIdle(page)
-    await expect(drawer(page).locator('.quick-detail')).toHaveCount(0)
-    await expect(drawer(page).getByRole('button', { name: '存为 Agent' })).toHaveCount(0)
+    await expect(panel(page).getByRole('button', { name: '返回', exact: true })).toHaveCount(0)
+    await expect(panel(page).getByRole('button', { name: '存为 Agent' })).toHaveCount(0)
     await responder(page).click()
     await expect(page.locator('[data-model="model-a"]')).toBeVisible()
     await expect(page.locator('[data-instance]')).toHaveCount(0)
@@ -334,11 +345,11 @@ test('failed save preserves instance and edits; retry succeeds', async ({ page }
   await openSave(page)
   await page.getByLabel('名称', { exact: true }).fill('Retry save')
   await page.getByTestId('confirm-save').click()
-  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(saveDialog(page).getByRole('alert')).toBeVisible()
+  await expect(saveDialog(page)).toBeVisible()
   api.saveFail = false
   await page.getByTestId('confirm-save').click()
-  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(saveDialog(page)).toBeHidden()
   await expect(await skillsTile(page)).toHaveText('1 个已开')
   expect(api.saves).toHaveLength(2)
   expect(api.saves[1].spec.skills).toEqual(['writing'])
@@ -353,7 +364,7 @@ test('update saved preset includes explicit empty tools and its new thinking lev
   await toggleCap(page, 'web')
   await openSave(page)
   await page.getByTestId('confirm-save').click()
-  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(saveDialog(page)).toBeHidden()
   expect(api.saves[0]).toEqual({
     version: 1,
     thinking: 'low',
@@ -505,21 +516,21 @@ for (const workspace of ['file', 'terminal'] as const) {
     await openList(page)
     await page
       .getByRole('button', {
-        name: workspace === 'file' ? '云空间' : '容器',
+        name: workspace === 'file' ? '文件空间' : '环境',
         exact: true,
       })
       .click()
     if (workspace === 'file') {
-      await page.getByRole('button', { name: /preview\.txt/ }).click()
-      await expect(page.getByRole('complementary', { name: 'File preview' })).toBeVisible()
-      await page.getByRole('button', { name: 'Close file preview' }).click()
+      await page.getByText('preview.txt', { exact: true }).first().click()
+      await expect(page.getByRole('complementary', { name: '文件预览' })).toBeVisible()
+      await page.getByRole('button', { name: '关闭预览', exact: true }).click()
     } else {
-      await page.getByRole('button', { name: 'Open terminal for terminal' }).click()
-      await expect(page.getByRole('complementary', { name: 'Container terminal' })).toBeVisible()
-      await page.getByRole('button', { name: 'Close terminal', exact: true }).click()
+      if (isMobile) await page.getByText('terminal', { exact: true }).first().click()
+      await page.getByText('终端', { exact: true }).first().click()
+      await expect(page.getByText('ready')).toBeVisible()
     }
+    await page.getByRole('button', { name: '消息', exact: true }).click()
     if (isMobile) {
-      await page.getByRole('button', { name: '消息', exact: true }).click()
       await page.getByText('Conversation A', { exact: true }).first().click()
     }
     await expectMode(page, 'Chat')
@@ -815,7 +826,7 @@ for (const [label, defaultPrompt, expectedSent] of [
     await switchTo(page, 'Chat')
     await expect(cacheWarning).toHaveCount(0)
     await openPanel(page)
-    await expect(drawer(page).getByRole('button', { name: '存为 Agent' })).toHaveCount(0)
+    await expect(panel(page).getByRole('button', { name: '存为 Agent' })).toHaveCount(0)
 
     await send(page, 'decoupled chat turn')
     expect(api.requests[0]!.body.agent).toEqual(expectedSent)
@@ -1118,6 +1129,15 @@ test('the thinking card stands centred over its button, unless the screen edge i
     await page.setViewportSize({ width, height: 800 })
     // The responder releases its inline width once the toolbar spring settles.
     await expect.poll(() => responder(page).evaluate((el) => el.style.width)).toBe('')
+    // Wait for sidebar auto-collapse transitions at 768px to finish moving the toolbar.
+    await expect
+      .poll(async () => {
+        const x1 = (await thinkingButton(page).boundingBox())?.x ?? 0
+        await page.waitForTimeout(60)
+        const x2 = (await thinkingButton(page).boundingBox())?.x ?? 0
+        return Math.abs(x2 - x1)
+      })
+      .toBeLessThan(0.5)
     await thinkingButton(page).click()
     const card = page.getByTestId('thinking-section')
     await expect(card).toBeVisible()

@@ -8,6 +8,7 @@ import { resolveImageItems } from '@/features/chat/mappers/displayMetadata'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
 import { injectImageLightbox } from '../image/imageLightboxContext'
 import { scaledUp } from '../image/imageShape'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 
 const props = defineProps<{
   images: string[]
@@ -45,12 +46,9 @@ function openPreview(index: number) {
 </script>
 
 <template>
-  <div
-    :class="
-      items.length
-        ? 'flex flex-wrap items-center gap-2 px-0.5 pb-1 pt-2'
-        : 'flex flex-wrap items-center px-0.5 pt-1.5 pb-0.5'
-    "
+  <ToolCallPanel
+    :padding="items.length ? 'default' : 'bar'"
+    class="flex flex-wrap items-center gap-2"
   >
     <button
       v-for="(item, index) in items"
@@ -89,7 +87,7 @@ function openPreview(index: number) {
       <Image :size="13" class="shrink-0 opacity-75" aria-hidden="true" />
       <span>图片已在上方显示</span>
     </span>
-  </div>
+  </ToolCallPanel>
 </template>
 
 <style scoped src="../messageBubble/styles/image-frame.css"></style>

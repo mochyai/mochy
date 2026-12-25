@@ -2,9 +2,9 @@ import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures/cdp'
 import { installAgentApi } from './fixtures/agent-api'
 
-// The composer toolbar is one row at every width: only the model pill truncates, and the
-// keyboard hints go first when the chat window narrows. It holds the model pill, the
-// thinking button and the image button; capabilities and the computer live in the session panel.
+// The composer toolbar is one row at every width: only the model pill truncates, and no
+// inline keyboard hints take up horizontal room. It holds the model pill, the thinking
+// button and the image button; capabilities and the computer live in the session panel.
 
 async function open(page: Page) {
   await installAgentApi(page)
@@ -78,20 +78,19 @@ test('one row without overlap at every width', async ({ page }) => {
   }
 })
 
-test('the hints step out as the chat window narrows; the model pill keeps its chevron', async ({
+test('keeps all toolbar controls visible without inline keycap hints as the chat window narrows', async ({
   page,
 }) => {
   await open(page)
   const hints = page.locator('.chat-input-shortcut')
   const chevron = page.getByTestId('responder').locator('.chevron')
 
-  // Wide desktop: the full row.
-  await page.setViewportSize({ width: 1440, height: 800 })
-  await expect(hints).toBeVisible()
-
-  // Small desktop window: the hints go first.
-  await page.setViewportSize({ width: 1024, height: 800 })
-  await expect(hints).toBeHidden()
+  // Wide and medium desktop: no inline keycap hints, model pill keeps its chevron.
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(hints).toHaveCount(0)
+    await expect(chevron).toBeVisible()
+  }
 
   // Phone down to the narrowest: the controls stay, the model pill keeps its chevron.
   for (const width of [390, 320]) {

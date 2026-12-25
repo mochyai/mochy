@@ -4,37 +4,30 @@ import {
   Activity,
   ArrowLeft,
   BarChart3,
-  Bookmark,
   Eye,
   Folder,
   Laptop,
   Layers,
   Lock,
-  Settings,
   Share2,
   SlidersHorizontal,
-  X,
 } from '@/shared/icons'
 import { useEventListener } from '@/shared/composables/useEventListener'
-import Collapse from '@/shared/ui/Collapse.vue'
 import { useFollowHeight } from '@/shared/ui/useFollowHeight'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { useConversationMount } from './conversationMount'
 import type { DraftConfig, ToolOption, WorkMode } from '@/features/agent/sessionTypes'
 import { formatPercent, formatTokens, type ConversationUsage } from '@/features/chat/usage'
-import type { SessionPanelLayout } from '@/shared/stores/preferenceStore'
 import SessionTile from './SessionTile.vue'
 import SessionPanelSections, { type PanelSection } from './SessionPanelSections.vue'
 import type { SessionResource } from './sessionResources'
 import type { MonitorRow } from './sessionMonitors'
 import type { SessionFileRow } from './sessionFiles'
 
-// The session's own corner: quick switches, what it holds, what it has used.
-// drawer = a side column (a page on phones); tiles = a control-center popover.
+// The session's own corner: a control-center tile popover under the header capsule.
 const props = defineProps<{
   draft: DraftConfig
-  layout: SessionPanelLayout
   open: boolean
   /** Absent until the conversation has a reply that reported usage. */
   usage?: ConversationUsage
@@ -161,7 +154,7 @@ const tiles = computed(() => ({
   },
   skills: {
     icon: Layers,
-    label: 'Skills',
+    label: '技能',
     value: props.draft.skills.length ? `${props.draft.skills.length} 个已开` : '未开启',
     on: props.draft.skills.length > 0,
   },
@@ -176,7 +169,7 @@ const tiles = computed(() => ({
   },
   monitor: {
     icon: Eye,
-    label: 'Monitor',
+    label: '监控',
     value: props.monitors.active.length ? `${props.monitors.active.length} 个运行中` : '无',
     on: props.monitors.active.length > 0,
     lamp: props.monitors.active.length ? ('run' as const) : undefined,
@@ -215,21 +208,20 @@ const sectionProps = computed(() => ({
   filesError: props.filesError || '',
   envLocked: envLocked.value,
 }))
-const quickIdleNote = 'Chat 模式只对话，环境、能力和 Skills 不生效。'
+const quickIdleNote = 'Chat 模式只对话，环境、能力和技能不生效。'
 
 const sectionTitle: Record<PanelSection, string> = {
   machine: '环境与电脑',
   tools: '能力',
   imageModel: '默认画图模型',
-  skills: 'Skills',
+  skills: '技能',
   running: '运行中',
   files: '文件',
-  monitor: 'Monitor',
+  monitor: '监控',
   usage: '用量',
 }
 
-// Drawer: which quick tile is unfolded. Tiles: which page is drilled into.
-const expanded = ref<'machine' | 'tools' | 'imageModel' | 'skills' | null>(null)
+// Which sub-page is drilled into inside the tile popover.
 const page = ref<PanelSection | null>(null)
 const pageDepth = (p: PanelSection | null) => (p === 'imageModel' ? 2 : p ? 1 : 0)
 const backPage = () => {
@@ -243,7 +235,7 @@ const markSwap = () => {
   swapping = true
   requestAnimationFrame(() => requestAnimationFrame(() => (swapping = false)))
 }
-watch([page, expanded], markSwap, { flush: 'sync' })
+watch(page, markSwap, { flush: 'sync' })
 const tilesBox = ref<HTMLElement>()
 const tilesStage = ref<HTMLElement>()
 useFollowHeight(
@@ -251,17 +243,18 @@ useFollowHeight(
   () => tilesStage.value,
   () => swapping
 )
-const detailBox = ref<HTMLElement>()
-const detailStage = ref<HTMLElement>()
-useFollowHeight(
-  detailBox,
-  () => detailStage.value,
-  () => swapping
-)
 
 const quickIdle = computed(() => props.mode === 'chat')
 watch(quickIdle, (idle) => {
-  if (idle) expanded.value = null
+  if (
+    idle &&
+    (page.value === 'machine' ||
+      page.value === 'tools' ||
+      page.value === 'imageModel' ||
+      page.value === 'skills')
+  ) {
+    page.value = null
+  }
 })
 
 watch(
@@ -269,7 +262,6 @@ watch(
   (open) => {
     if (!open) {
       page.value = null
-      if (expanded.value === 'imageModel') expanded.value = 'tools'
     } else {
       void machines.load()
       void machines.ensureDefaultLoaded(true)
@@ -285,7 +277,6 @@ useEventListener(
     if (event.key !== 'Escape' || !props.open) return
     event.preventDefault()
     if (page.value) backPage()
-    else if (expanded.value === 'imageModel') expanded.value = 'tools'
     else emit('close')
   }
 )
@@ -299,152 +290,13 @@ useEventListener(
   () => document,
   'click',
   (event: MouseEvent) => {
-    if (props.layout === 'tiles' && props.open && !inside(event)) emit('close')
+    if (props.open && !inside(event)) emit('close')
   }
 )
 </script>
 
 <template>
-  <!-- Drawer -->
-  <aside
-    v-if="layout === 'drawer'"
-    class="session-panel session-drawer workspace-popover"
-    :class="{ 'is-open': open }"
-    :inert="!open"
-    :aria-hidden="!open"
-    aria-label="会话"
-  >
-    <div class="drawer-inner">
-      <header class="panel-head">
-        <h2>会话</h2>
-        <button type="button" class="icon-btn" aria-label="关闭" @click="emit('close')">
-          <X :size="18" />
-        </button>
-      </header>
-      <div class="panel-body">
-        <p
-          v-if="lockUnavailableNotice"
-          role="status"
-          class="lock-unavailable-note"
-          data-testid="lock-unavailable-notice"
-        >
-          默认锁定环境需要沙箱部署
-        </p>
-        <div class="quick-row">
-          <SessionTile
-            v-bind="tiles.machine"
-            :disabled="quickIdle"
-            :selected="expanded === 'machine'"
-            @click="expanded = expanded === 'machine' ? null : 'machine'"
-          />
-          <SessionTile
-            v-bind="tiles.lock"
-            :class="{ 'is-toggle-on': envLocked }"
-            :disabled="quickIdle || !canToggleLock || lockBusy"
-            :aria-pressed="envLocked"
-            data-testid="session-lock-tile"
-            @click="handleToggleLock"
-          />
-          <SessionTile
-            v-bind="tiles.tools"
-            :disabled="quickIdle"
-            :selected="expanded === 'tools' || expanded === 'imageModel'"
-            @click="expanded = expanded === 'tools' || expanded === 'imageModel' ? null : 'tools'"
-          />
-          <SessionTile
-            v-bind="tiles.skills"
-            :disabled="quickIdle"
-            :selected="expanded === 'skills'"
-            @click="expanded = expanded === 'skills' ? null : 'skills'"
-          />
-        </div>
-        <p v-if="quickIdle" class="quick-note">{{ quickIdleNote }}</p>
-        <Collapse :open="!!expanded" :hold="expanded" lazy>
-          <template #default="{ held }">
-            <div ref="detailBox" class="quick-detail-box">
-              <div ref="detailStage" class="quick-detail">
-                <div v-if="held === 'imageModel'" class="sub-head">
-                  <button
-                    type="button"
-                    class="icon-btn !h-7 !w-7"
-                    aria-label="返回能力"
-                    @click="expanded = 'tools'"
-                  >
-                    <ArrowLeft :size="14" />
-                  </button>
-                  <span>{{ sectionTitle.imageModel }}</span>
-                </div>
-                <Transition name="detail-swap">
-                  <SessionPanelSections
-                    v-if="held"
-                    :key="held"
-                    :section="held"
-                    v-bind="sectionProps"
-                    @update-tools="emit('update-tools', $event)"
-                    @update-skills="emit('update-skills', $event)"
-                    @open-image-model="expanded = 'imageModel'"
-                  />
-                </Transition>
-              </div>
-            </div>
-          </template>
-        </Collapse>
-        <section>
-          <h3 class="section-head">
-            {{ sectionTitle.running }}
-            <span v-if="props.running.length" class="count">{{ props.running.length }}</span>
-          </h3>
-          <SessionPanelSections
-            section="running"
-            v-bind="sectionProps"
-            @stop="emit('stop', $event)"
-            @open="emit('open', $event)"
-          />
-        </section>
-        <section data-testid="session-files-section">
-          <h3 class="section-head">
-            {{ sectionTitle.files }}
-            <span v-if="activeFileCount" class="count">{{ activeFileCount }}</span>
-          </h3>
-          <SessionPanelSections
-            section="files"
-            v-bind="sectionProps"
-            @open-file="emit('open-file', $event)"
-            @retry-files="emit('retry-files')"
-          />
-        </section>
-        <section>
-          <h3 class="section-head">
-            {{ sectionTitle.monitor }}
-            <span v-if="monitors.active.length" class="count">{{ monitors.active.length }}</span>
-          </h3>
-          <SessionPanelSections
-            section="monitor"
-            v-bind="sectionProps"
-            @cancel-monitor="emit('cancel-monitor', $event)"
-          />
-        </section>
-        <section>
-          <h3 class="section-head">{{ sectionTitle.usage }}</h3>
-          <SessionPanelSections section="usage" v-bind="sectionProps" @compact="emit('compact')" />
-        </section>
-      </div>
-      <footer class="panel-foot">
-        <button type="button" class="foot-btn" :disabled="!canShare" @click="emit('share')">
-          <Share2 :size="14" />截图分享
-        </button>
-        <button v-if="mode === 'agent'" type="button" class="foot-btn" @click="emit('save')">
-          <Bookmark :size="14" />存为 Agent
-        </button>
-        <button type="button" class="foot-btn" @click="emit('manage')">
-          <Settings :size="14" />{{ manageLabel }}
-        </button>
-      </footer>
-    </div>
-  </aside>
-
-  <!-- Tiles -->
-  <Transition v-else name="session-pop">
+  <Transition name="session-pop">
     <div
       v-if="open"
       class="session-panel session-tiles workspace-popover"
@@ -463,7 +315,7 @@ useEventListener(
               >
                 默认锁定环境需要沙箱部署
               </p>
-              <div class="tile-grid">
+              <div class="tile-grid" data-testid="session-tile-grid">
                 <SessionTile
                   v-bind="tiles.machine"
                   :disabled="quickIdle"

@@ -228,6 +228,6 @@ it('clears the floating header buttons in both mobile immersive and card/desktop
   )
 
   await w.setProps({ fullBleed: false })
-  expect(host().style.getPropertyValue('--header-clear')).toBe('3.5rem')
+  expect(host().style.getPropertyValue('--header-clear')).toBe('3.75rem')
   w.unmount()
 })

@@ -25,7 +25,7 @@ export interface TrimmedEditHunk {
 
 export const EDIT_FOLD_LINE_THRESHOLD = 4
 export const EDIT_FOLD_CHAR_THRESHOLD = 400
-// Matches each diff row's py-0.5 + leading-4 (20px) and .tool-code-well py-1 (4px top).
+// Matches each diff row's leading-5 (20px) and .tool-code-well py-1 (4px top).
 export const EDIT_LINE_HEIGHT_REM = 1.25
 export const EDIT_WELL_PAD_TOP_REM = 0.25
 

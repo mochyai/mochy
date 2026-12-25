@@ -121,12 +121,12 @@
 - 代码：`ChatLayout.vue` 的 `mobileNavVisible`、`mobileNavRevealed`
 - 测试：`src/components/chat/SidebarNavBar.test.ts`「keeps the mobile glass base, its neutral current tab and the desktop selection backgrounds」只测外观；显隐规则无测试
 
-### 紧凑列表里，多 Agent 头像格只画模型图标
+### 多成员 2×2 头像格只画模型图标
 
-紧凑列表的头像格太小，Agent 格只画模型图标（没有模型时画小号 AgentSymbol），不画角标，否则会被裁成残片；标准列表保留完整头像加角标。
+2×2 多成员头像格（每格 15–20px，受外框 `overflow-hidden` 裁剪）里，Agent 格只画模型图标（没有模型时画小号 `AgentSymbol`），不画角落角标以免被裁成残片；单头像（列表 32/24px、对话头 28px、消息发言人与输入框回答者 20px）均保留完整头像加 Agent 角标，角标底盘用 `--plate-solid` 与全不透明 `--accent-ink` 保持小尺寸清晰度。
 
-- 代码：`src/components/chat/ModelAvatar.vue` 的 `cellKind`
-- 测试：`src/components/chat/ModelAvatar.test.ts`「fits compact grid Agent cells into their 15px cell」
+- 代码：`src/components/chat/ModelAvatar.vue` 的 `cellKind`；`src/components/chat/agent/AgentAvatar.vue`
+- 测试：`src/components/chat/ModelAvatar.test.ts`、`src/components/chat/agent/AgentAvatar.test.ts`
 
 ### 云空间文件交给浏览器下载
 
@@ -147,15 +147,14 @@
 
 ### 在跑的东西从当前分支的工具调用推导；停止按各自的途径
 
-后台任务按 `task_id`、子 Agent 按它跑的分支（`subagentBranchId`）各列一次，最新在前；状态以任务列表或子分支的运行为准，列表到达前调用本身算在跑。已加载消息里的子 Agent 不按 `parent_session_id` 过滤（分叉后共享前缀里的仍可见），找分支只在当前树内匹配 `origin.spawned_by_tool_call_id`（工具调用 id 只在一次回复里唯一）。任务列表由面板和工具卡共用，仅面板打开时随列表返回子 Agent 的来源分支、父运行和当前执行 ID，侧栏外的子 Agent 也能定位。分页未加载完整时从列表补齐当前分支启动的任务与子 Agent，标题头像也用分支应答者补齐。地图选点只看选中路径上的调用。后台执行按当前任务 ID 停止，前台续跑按子分支停止，提供执行 ID 时只停匹配的那次运行。停止中不接受第二次点击，失败显示"停止失败，请重试"。面板默认磁贴（`sessionPanelLayout`），存过抽屉的保留。
+后台任务按 `task_id`、子 Agent 按它跑的分支（`subagentBranchId`）各列一次，最新在前；状态以任务列表或子分支的运行为准，列表到达前调用本身算在跑。已加载消息里的子 Agent 不按 `parent_session_id` 过滤（分叉后共享前缀里的仍可见），找分支只在当前树内匹配 `origin.spawned_by_tool_call_id`（工具调用 id 只在一次回复里唯一）。任务列表由面板和工具卡共用，仅面板打开时随列表返回子 Agent 的来源分支、父运行和当前执行 ID，侧栏外的子 Agent 也能定位。分页未加载完整时从列表补齐当前分支启动的任务与子 Agent，标题头像也用分支应答者补齐。地图选点只看选中路径上的调用。后台执行按当前任务 ID 停止，前台续跑按子分支停止，提供执行 ID 时只停匹配的那次运行。停止中不接受第二次点击，失败显示"停止失败，请重试"。会话面板统一以右上角磁贴浮层打开。
 
 - 代码：`src/components/chat/sessionPanel/sessionResources.ts` 的 `sessionResources`；`useSessionResources.ts`
 - 测试：`src/components/chat/sessionPanel/sessionResources.test.ts` 全部用例；`useSessionResources.test.ts`「stops a sub-agent by cancelling its branch's run」
-- 暂缓：文件一块是"开发中"占位（`SessionComingSoon.vue`），后端还没有数据源。
 
 ### Monitor 按对话树列出，面板开着才读；下一拍按节拍往后推
 
-Monitor 一块列这个对话根树下的全部 Monitor（子 Agent 建的也算，`GET /api/trees/{tree}/monitors`），在原占位的位置，磁贴和抽屉两种布局都有。磁贴只有半宽，只写个数（"2 个运行中"），不写说明，免得长说明把个数挤掉。只在面板打开时读：打开时、树的活动版本前进时、窗口重新聚焦或联网时各读一次，失败 3 秒后重试，关上就停。每行写说明、节拍和下一拍（"每 10 分钟 · 下次 14:32"、"定时 12月5日 09:00"）、带不带检查命令、已触发次数、最后一次错误，和取消按钮；已结束的收在"已结束 N"下，写结束原因（已完成、已过期、已取消、检查连续失败、环境已不可用、对话已删除、失败）。安静的一拍服务端不推送，所以存下的下一拍可能已经过去：间隔型按 `next_at + k × interval_ms` 推到第一个晚于现在的值，不晚于过期时间（服务端最后一拍就在过期时间），过期时间也已过去就写"检查中"；定时型写"检查中"；面板开着时每 30 秒按当前时间重算。取消走 `POST /api/trees/{tree}/monitors/{id}/cancel`，取消中不接受第二次点击，失败用错误色显示"取消失败，请重试"，下一次读到列表时撤掉（列表说明它现在的状态）。说明为空的行用 Monitor 的 id 当标题。
+Monitor 一块列这个对话根树下的全部 Monitor（子 Agent 建的也算，`GET /api/trees/{tree}/monitors`），以半宽磁贴展示并可钻取详情。磁贴只写个数（"2 个运行中"），不写说明，免得长说明把个数挤掉。只在面板打开时读：打开时、树的活动版本前进时、窗口重新聚焦或联网时各读一次，失败 3 秒后重试，关上就停。每行写说明、节拍和下一拍（"每 10 分钟 · 下次 14:32"、"定时 12月5日 09:00"）、带不带检查命令、已触发次数、最后一次错误，和取消按钮；已结束的收在"已结束 N"下，写结束原因（已完成、已过期、已取消、检查连续失败、环境已不可用、对话已删除、失败）。安静的一拍服务端不推送，所以存下的下一拍可能已经过去：间隔型按 `next_at + k × interval_ms` 推到第一个晚于现在的值，不晚于过期时间（服务端最后一拍就在过期时间），过期时间也已过去就写"检查中"；定时型写"检查中"；面板开着时每 30 秒按当前时间重算。取消走 `POST /api/trees/{tree}/monitors/{id}/cancel`，取消中不接受第二次点击，失败用错误色显示"取消失败，请重试"，下一次读到列表时撤掉（列表说明它现在的状态）。说明为空的行用 Monitor 的 id 当标题。
 
 - 代码：`src/features/chat/composables/monitors.ts` 的 `useMonitors`；`src/features/chat/utils/monitorSchedule.ts`；`src/components/chat/sessionPanel/sessionMonitors.ts`、`useSessionResources.ts` 的 `cancelMonitor`
 - 测试：`src/features/chat/utils/monitorSchedule.test.ts` 全部用例；`src/features/chat/composables/monitors.test.ts` 全部用例；`sessionMonitors.test.ts`；`useSessionResources.test.ts` describe「monitors」；`SessionPanel.test.ts`「lists each active monitor with its cadence, command, fires and last error」「folds the ended monitors under 已结束, with why each ended」「opens the Monitor page from its tile and cancels there」

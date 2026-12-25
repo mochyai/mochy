@@ -702,9 +702,9 @@ function manageFromPanel() {
             :title="mapError || '会话地图'"
             @click="toggleMap"
           >
-            <Loader2 v-if="mapLoading" class="h-4 w-4 animate-spin" /><MapPinned
+            <Loader2 v-if="mapLoading" :size="18" class="animate-spin" /><MapPinned
               v-else
-              class="h-4 w-4"
+              :size="18"
             />
             <!-- Icon only, like the buttons beside it; words only for the way back. -->
             <span v-if="mapTarget">返回对话</span>
@@ -792,7 +792,7 @@ function manageFromPanel() {
             </div>
             <button
               type="button"
-              class="p-1.5 rounded-md text-ink-2 hover:text-ink disabled:opacity-40"
+              class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-fill-1 hover:text-ink disabled:pointer-events-none disabled:opacity-40"
               :aria-label="composerImage.allowAnyFile.value ? '上传文件或图片' : '上传图片'"
               :title="
                 composerImage.maxImages.value === 0
@@ -818,7 +818,6 @@ function manageFromPanel() {
     </div>
     <SessionPanel
       :draft="draft"
-      :layout="preferences.sessionPanelLayout"
       :usage="usage"
       :can-compact="canCompact"
       :compacting="compacting"

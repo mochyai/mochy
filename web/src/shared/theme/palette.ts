@@ -222,14 +222,11 @@ function windowColors(preset: AccentPreset, scheme: Scheme, lightStyle: LightSty
   const law = surfaceChroma(preset, scheme)
   if (scheme === 'dark') {
     const canvas = { L, C: law(L), H, a: 1 }
-    const ambient = preset.neutral
-      ? 'oklch(0.220 0.0000 0 / 0.12)'
-      : ok({ L: 0.25, C: Math.min(0.045, maxChroma(0.25, H) * 0.8), H, a: 0.3 })
-    return { canvas, ambient, gain: 1, materialChroma: law, law }
+    return { canvas, gain: 1, materialChroma: law, law }
   }
 
-  // Warm tints read as coloured sooner than cool ones. Scale the canvas, glass and
-  // light together, but project only the light onto the warm/cool axis.
+  // Warm tints read as coloured sooner than cool ones. Scale the canvas and glass
+  // chroma together in 'clear' mode, keeping full tint in 'classic'.
   const warm = 80
   const warmth = Math.cos(((H - warm) * Math.PI) / 180)
   const strength = lightStyle === 'classic' ? 1 : 0.4 + 0.6 * ((1 - warmth) / 2) ** 2
@@ -237,11 +234,7 @@ function windowColors(preset: AccentPreset, scheme: Scheme, lightStyle: LightSty
   // Scale the base swatch at the same precision as its CSS token.
   const materialChroma = (level: number) => Number(law(level).toFixed(4)) * gain
   const canvas = { L, C: materialChroma(L), H, a: 1 }
-  const tint = 0.012 * gain * warmth
-  const ambient = preset.neutral
-    ? 'oklch(0.930 0.0000 0 / 0.20)'
-    : ok({ L: 0.9, C: Math.abs(tint), H: tint >= 0 ? warm : warm + 180, a: 0.5 })
-  return { canvas, ambient, gain, materialChroma, law }
+  return { canvas, gain, materialChroma, law }
 }
 
 export function derivePalette(
@@ -252,7 +245,7 @@ export function derivePalette(
   const H = preset.h
   const dark = scheme === 'dark'
   const k = preset.neutral ? 0 : 1
-  const { canvas, ambient, gain, materialChroma, law } = windowColors(preset, scheme, lightStyle)
+  const { canvas, gain, materialChroma, law } = windowColors(preset, scheme, lightStyle)
   const m = (L: number, a = 1, scale = 1): Lch => ({ L, C: law(L, scale), H, a })
   const ink = (L: number, cScale = 1): Lch => ({ L, C: k * 0.0045 * cScale, H, a: 1 })
   const accC = (L: number) =>
@@ -278,10 +271,10 @@ export function derivePalette(
   const accentFill1 = accentFill(ACCENT_FILL[scheme][kind][0])
   const accentFill2 = accentFill(ACCENT_FILL[scheme][kind][1])
 
-  // Light: canvas 0.948 under a pane of 0.99 at 60%, so 40% of the window light shows through,
-  // close enough to the canvas to read as glass. Dark: canvas 0.158 under a pane of 0.215
-  // at 72%; each dark tier (pane, card, raised) stays 0.04 lighter than the one below it even
-  // after compositing, since dark has no outlines and separates by lightness alone.
+  // Light: canvas 0.948 under a uniform pane of 0.99 at 72%, preserving crisp canvas-to-card
+  // separation across the whole window. Dark: canvas 0.158 under a pane of 0.215 at 72%; each
+  // dark tier (pane, card, raised) stays 0.04 lighter than the one below it even after
+  // compositing, since dark has no outlines and separates by lightness alone.
   const s = dark
     ? {
         pane: { L: 0.215, C: k ? Math.min(0.004, maxChroma(0.215, H) * 0.8) : 0, H, a: 0.72 },
@@ -289,8 +282,9 @@ export function derivePalette(
         traySolid: m(0.181, 1, 0.9),
         surface: m(0.246, 1, 0.9),
         surfaceSubtle: m(0.222, 1, 0.9),
-        // a recessed well for code and terminal output inside a reply
-        surfaceCode: { L: 0, C: 0, H: 0, a: 0.26 },
+        // a recessed well for code and terminal output inside a reply or tool card: darker
+        // than its container, yet never darker than the chat pane floor
+        surfaceCode: { L: 0, C: 0, H: 0, a: 0.18 },
         inspectorSheet: m(0.258, 0.84, 0.9),
         raised: m(0.294, 0.94, 0.9),
         raisedSolid: m(0.294, 1, 0.9),
@@ -307,7 +301,7 @@ export function derivePalette(
         bubbleAssistant: m(0.92, 0.042, 0.35),
       }
     : {
-        pane: { L: 0.99, C: Math.min(0.002 * gain, maxChroma(0.99, H) * 0.8), H, a: 0.6 },
+        pane: { L: 0.99, C: Math.min(0.002 * gain, maxChroma(0.99, H) * 0.8), H, a: 0.72 },
         tray: m(0.946, 0.62, 0.9),
         traySolid: m(0.958, 1, 0.85),
         surface: { L: 1, C: 0, H, a: 1 },
@@ -339,14 +333,6 @@ export function derivePalette(
   const cardRgb = toRgb(s.surface)
   const raisedRgb = toRgb(s.raisedSolid)
 
-  // Keep the three lights' positions, lightness and opacity independent of the tint.
-  const lightKey: Lch = dark
-    ? { L: 0.44, C: k ? Math.min(0.022, maxChroma(0.44, H) * 0.45) : 0, H: k ? H : 0, a: 0.12 }
-    : { L: 1, C: 0, H: 0, a: 0.88 }
-  const lightShade: Lch = dark ? { L: 0, C: 0, H: 0, a: 0.22 } : { L: 0.62, C: 0, H: 0, a: 0.15 }
-  // the pane's worst corner for dark text (light: under the shade) or light text (dark: under the key)
-  const worstPaneRgb = over(s.pane, over(dark ? lightKey : lightShade, canvasRgb))
-
   // Increase the share of paler accents so the tint grows with the square root
   // of accent chroma, preserving the hue and target lightness.
   const bubble = USER_BUBBLE[scheme]
@@ -360,14 +346,14 @@ export function derivePalette(
 
   // The accent ink clears 4.65:1 on every surface it is read on: the plain base (dark: the
   // raised popover), the accent tint over it, over the pane and over the card, a selected row,
-  // and the pane's worst corner.
+  // and the bare pane.
   const inkBacks = [
     dark ? raisedRgb : canvasRgb,
     over(accentFill1, dark ? raisedRgb : canvasRgb),
     over(accentFill1, paneRgb),
     over(accentFill1, cardRgb),
     over(s.fill2, dark ? paneRgb : canvasRgb),
-    worstPaneRgb,
+    paneRgb,
   ].map(rgbLuminance)
   const fit = (target: number, backs: number[]) => {
     let l = accL
@@ -469,9 +455,6 @@ export function derivePalette(
     '--watermark': ok({ ...s.ink, a: 0.06 }),
     '--tag-bg': ok(ink(dark ? 0.92 : 0.22, 0.5)),
     '--tag-fg': ok(m(dark ? 0.18 : 0.99, 1, 0.5)),
-    '--light-key': ok(lightKey),
-    '--light-ambient': ambient,
-    '--light-shade': ok(lightShade),
     // Replies are translucent, so they read the same over the pane, the canvas and every corner
     // of the light field; neither carries an outline.
     '--bubble-assistant': ok(s.bubbleAssistant),

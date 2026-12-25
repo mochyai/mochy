@@ -134,10 +134,13 @@
 }
 
 /* --- Floating chat header controls (.workspace-island + .header-island-btn) - *
- * Unlayered like .ms-btn / .ms-link. Sets only --island-bg / --island-solid-bg;
- * .workspace-island owns the paint and all reduced-transparency / no-backdrop /
- * forced-colors fallbacks.                                                      */
+ * Unlayered like .ms-btn / .ms-link. Sets only --island-bg / --island-solid-bg
+ * and --island-shadow; .workspace-island owns the paint and all fallbacks.
+ * Mobile keeps native 44x44px touch capsules; desktop steps to 40x40px circular
+ * / pill Liquid Glass modules with a subtle contact lift and softened 135° rim. */
 .header-island-btn {
+  --island-shadow: var(--elev-contact);
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -155,9 +158,25 @@
     color 160ms ease,
     background-color 160ms ease;
 }
+.header-island-btn::after {
+  opacity: 0.68;
+  transition: opacity 160ms ease;
+}
 .header-island-btn-icon {
   width: 44px;
   padding: 0;
+}
+@media (min-width: 768px) {
+  .header-island-btn {
+    min-width: 40px;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 9999px;
+  }
+  .header-island-btn-icon {
+    width: 40px;
+    padding: 0;
+  }
 }
 /* Dim only the foreground inside the island: opacity < 1 on a backdrop-filter host
  * turns it into a transparency group and lets sharp unblurred text bleed through. */
@@ -176,11 +195,17 @@
     color: var(--ink);
     --island-bg: var(--island-hover);
   }
+  .header-island-btn:not(:disabled):hover::after {
+    opacity: 1;
+  }
 }
 .header-island-btn:is([aria-expanded='true'], .is-active) {
   color: var(--accent-ink);
   --island-bg: var(--island-active);
   --island-solid-bg: var(--island-active-solid);
+}
+.header-island-btn:is([aria-expanded='true'], .is-active)::after {
+  opacity: 1;
 }
 @media (max-width: 600px) {
   .header-island-btn-collapse {

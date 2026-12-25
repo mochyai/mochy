@@ -80,13 +80,13 @@ const isTabActive = (view: string) =>
   <!-- Desktop: vertical icon rail. The current section sits on the same neutral fill-2 as the
        phone's current tab and the selected rows beside the rail; the theme colour stays in
        its icon (accent ink, filled). -->
-  <nav v-else class="flex flex-col items-center py-1 gap-1 h-full relative">
+  <nav v-else class="flex flex-col items-center pt-3.5 pb-1 gap-1 h-full relative">
     <!-- Sliding highlight background -->
     <div
       data-testid="nav-slide"
       class="absolute left-0 w-10 h-10 rounded-xl bg-(--selected-surface) nav-slide"
       :class="{ 'is-away': settingsActive }"
-      :style="{ top: '4px', transform: `translateY(${activeIndex * itemOffset}px)` }"
+      :style="{ top: '14px', transform: `translateY(${activeIndex * itemOffset}px)` }"
     />
 
     <button

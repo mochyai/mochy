@@ -147,16 +147,14 @@ function tokens(preset: AccentPreset, scheme: Scheme, style?: LightStyle) {
     return value
   }
 }
-// The surfaces a theme paints on: the canvas, the glass pane over it at its centre and at both
-// corners of the window light, the card, the popover and the field.
+// The surfaces a theme paints on: the canvas, the uniform glass pane over it, the card,
+// the popover and the field.
 function surfaces(tk: (key: string) => string) {
   const canvas = oklchRgb(tk('--canvas')).rgb
   const pane = layOver(tk('--plate'), canvas)
   return {
     canvas,
     pane,
-    paneLit: layOver(tk('--plate'), layOver(tk('--light-key'), canvas)),
-    paneShaded: layOver(tk('--plate'), layOver(tk('--light-shade'), canvas)),
     card: oklchRgb(tk('--surface')).rgb,
     inspectorSheet: layOver(tk('--inspector-sheet'), pane),
     popover: oklchRgb(tk('--raised-solid')).rgb,
@@ -213,8 +211,6 @@ const LEGACY_TOKENS = [
   '--ink-3',
   '--tag-bg',
   '--tag-fg',
-  '--light-key',
-  '--light-shade',
   '--elev-1',
   '--elev-2',
   '--elev-0',
@@ -238,7 +234,7 @@ const LEGACY_TOKENS = [
 describe('palette', () => {
   it('keeps every token of the previous palette that something still reads', () => {
     const keys = Object.keys(derivePalette(presetById(DEFAULT_ACCENT), 'light'))
-    expect(LEGACY_TOKENS).toHaveLength(66)
+    expect(LEGACY_TOKENS).toHaveLength(64)
     for (const key of LEGACY_TOKENS) expect(keys, key).toContain(key)
   })
 
@@ -379,8 +375,8 @@ describe('palette', () => {
 
   it('keeps every status ink readable (4.5:1) on every surface and on its own soft fill', () => {
     // a soft fill marks a pill or a row on the glass, a card or a popover
-    const softBacks = ['pane', 'paneLit', 'paneShaded', 'card', 'popover'] as const
-    const noticeBacks = ['canvas', 'pane', 'paneLit', 'paneShaded'] as const
+    const softBacks = ['pane', 'card', 'popover'] as const
+    const noticeBacks = ['canvas', 'pane'] as const
     for (const scheme of SCHEMES) {
       const status = statusTokens(scheme)
       for (const preset of ACCENT_PRESETS) {
@@ -473,9 +469,9 @@ describe('palette', () => {
       const tk = tokens(presetById(id), scheme)
       return hex(layOver(tk('--bubble-user'), surfaces(tk).pane))
     }
-    expect(onPane('violet', 'light')).toBe('#e7e4f8')
+    expect(onPane('violet', 'light')).toBe('#e7e4f9')
     expect(onPane('violet', 'dark')).toBe('#26253a')
-    expect(onPane('champagne', 'light')).toBe('#f1e4d8')
+    expect(onPane('champagne', 'light')).toBe('#f1e5d8')
     expect(onPane('champagne', 'dark')).toBe('#312519')
     expect(onPane('graphite', 'light')).toBe('#e7e7e7')
     expect(onPane('graphite', 'dark')).toBe('#282828')
@@ -556,8 +552,6 @@ describe('palette', () => {
       '--ink',
       '--watermark',
       '--bubble-user',
-      '--light-ambient',
-      '--light-shade',
     ]) {
       expect(t[key], key).toMatch(/^oklch\([\d.]+ 0\.0000 /)
     }
@@ -649,8 +643,6 @@ describe('palette', () => {
 describe('palette on the lit glass', () => {
   // OKLCH chroma of a gamma sRGB color
   const chroma = (rgb: Rgb) => Math.hypot(oklab(rgb)[1], oklab(rgb)[2])
-  // luma of a gamma sRGB color in 8-bit code values, the steps a screen draws across the glass
-  const luma8 = ([r, g, b]: Rgb) => (0.2126 * r + 0.7152 * g + 0.0722 * b) * 255
 
   it('keeps the user bubble inside the sRGB gamut', () => {
     for (const scheme of SCHEMES)
@@ -719,34 +711,32 @@ describe('palette on the lit glass', () => {
     expect(chroma(layOver(gold('--bubble-user'), surfaces(gold).pane))).toBeCloseTo(0.0212, 4)
   })
 
-  it('lights tinted glass with warm or cool white and a neutral shade', () => {
+  it('scales tinted canvas and glass chroma in clear mode without spotlight tokens', () => {
+    for (const scheme of SCHEMES)
+      for (const preset of ACCENT_PRESETS) {
+        const derived = derivePalette(preset, scheme)
+        expect(derived['--light-key']).toBeUndefined()
+        expect(derived['--light-ambient']).toBeUndefined()
+        expect(derived['--light-shade']).toBeUndefined()
+      }
     for (const preset of ACCENT_PRESETS) {
-      const tk = tokens(preset, 'light')
-      expect(tk('--light-key')).toBe('oklch(1.000 0.0000 0 / 0.88)')
-      expect(tk('--light-shade')).toBe('oklch(0.620 0.0000 0 / 0.15)')
       if (preset.neutral) continue
+      const tk = tokens(preset, 'light')
       const cool = (1 + Math.cos(((preset.h - 260) * Math.PI) / 180)) / 2
       const gain = 0.4 + 0.6 * cool ** 2
-      expect(tk('--plate')).toBe(`oklch(0.990 ${(0.002 * gain).toFixed(4)} ${preset.h} / 0.6)`)
+      expect(tk('--plate')).toBe(`oklch(0.990 ${(0.002 * gain).toFixed(4)} ${preset.h} / 0.72)`)
       expect(tk('--canvas')).toBe(`oklch(0.948 ${(0.0049 * gain).toFixed(4)} ${preset.h})`)
-      const ambient = tk('--light-ambient')
-      expect(ambient).toMatch(/^oklch\(0\.900 [\d.]+ (80|260) \/ 0\.5\)$/)
-      expect(chroma(oklchRgb(ambient).rgb)).toBeLessThanOrEqual(0.0121)
     }
-    expect(tokens(presetById('champagne'), 'light')('--light-ambient')).toContain('0.0047 80 ')
-    expect(tokens(presetById('pine'), 'light')('--light-ambient')).toContain('0.0002 80 ')
-    expect(tokens(presetById('violet'), 'light')('--light-ambient')).toContain('0.0101 260 ')
   })
 
-  it('keeps full tint in classic with the same light, switch and composited bubble targets', () => {
+  it('keeps full tint in classic with the same switch and composited bubble targets', () => {
     const gold = tokens(presetById('champagne'), 'light', 'classic')
     expect(gold('--canvas')).toBe('oklch(0.948 0.0049 66)')
-    expect(gold('--plate')).toBe('oklch(0.990 0.0020 66 / 0.6)')
-    expect(gold('--light-ambient')).toBe('oklch(0.900 0.0116 80 / 0.5)')
+    expect(gold('--plate')).toBe('oklch(0.990 0.0020 66 / 0.72)')
     for (const preset of ACCENT_PRESETS) {
       const clear = tokens(preset, 'light')
       const classic = tokens(preset, 'light', 'classic')
-      for (const key of ['--accent-color', '--switch-thumb-on', '--light-key', '--light-shade'])
+      for (const key of ['--accent-color', '--switch-thumb-on'])
         expect(classic(key), preset.id).toBe(clear(key))
       const target = layOver(clear('--bubble-user'), surfaces(clear).pane)
       layOver(classic('--bubble-user'), surfaces(classic).pane).forEach((channel, i) =>
@@ -756,24 +746,12 @@ describe('palette on the lit glass', () => {
     }
   })
 
-  it('shades the glass from its lit corner to its shaded one by 8-13 code values in light, 2-4 in dark', () => {
-    const range: Record<Scheme, [number, number]> = { light: [8, 13], dark: [2, 4] }
-    for (const scheme of SCHEMES)
-      for (const preset of ACCENT_PRESETS) {
-        const { paneLit, paneShaded } = surfaces(tokens(preset, scheme))
-        const steps = luma8(paneLit) - luma8(paneShaded)
-        const tag = `${preset.id} ${scheme}`
-        expect(steps, tag).toBeGreaterThanOrEqual(range[scheme][0])
-        expect(steps, tag).toBeLessThanOrEqual(range[scheme][1])
-      }
-  })
-
-  it('lifts the dark user bubble off the glass, both its corners and the canvas, and sinks the light one', () => {
+  it('lifts the dark user bubble off the glass and canvas, and sinks the light one', () => {
     // how far the bubble stands from what it sits on: light bubbles darken it, dark ones lighten it
-    const backs = ['pane', 'paneLit', 'paneShaded', 'canvas'] as const
+    const backs = ['pane', 'canvas'] as const
     const margin: Record<Scheme, Record<(typeof backs)[number], number>> = {
-      light: { pane: 0.04, paneLit: 0.04, paneShaded: 0.035, canvas: 0.035 },
-      dark: { pane: 0.06, paneLit: 0.055, paneShaded: 0.06, canvas: 0.06 },
+      light: { pane: 0.04, canvas: 0.035 },
+      dark: { pane: 0.06, canvas: 0.06 },
     }
     for (const scheme of SCHEMES)
       for (const preset of ACCENT_PRESETS) {

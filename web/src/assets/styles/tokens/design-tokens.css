@@ -241,6 +241,27 @@
   --dialog-backdrop: 232 6% 30%;
   --dialog-backdrop-op: 0.22;
 
+  /* Single-sided fold shadow: clean cutoff at the fold horizon, diffusing strictly inward. */
+  --fold-shadow-bottom: linear-gradient(
+    to bottom,
+    oklch(0.2 0 0 / 0) 0%,
+    oklch(0.2 0 0 / 0.009) 25%,
+    oklch(0.2 0 0 / 0.027) 50%,
+    oklch(0.2 0 0 / 0.049) 75%,
+    oklch(0.2 0 0 / 0.06) 90%,
+    oklch(0.2 0 0 / 0.064) 100%
+  );
+  --fold-shadow-top: linear-gradient(
+    to top,
+    oklch(0.2 0 0 / 0) 0%,
+    oklch(0.2 0 0 / 0.009) 25%,
+    oklch(0.2 0 0 / 0.027) 50%,
+    oklch(0.2 0 0 / 0.049) 75%,
+    oklch(0.2 0 0 / 0.06) 90%,
+    oklch(0.2 0 0 / 0.064) 100%
+  );
+  --fold-pill-bg: oklch(0.985 0 0 / 0.88);
+
   --mermaid-node-fill: var(--secondary);
   --mermaid-node-stroke: var(--muted-foreground);
   --mermaid-text: var(--foreground);
@@ -311,6 +332,26 @@
 
   --dialog-backdrop: 0 0% 0%;
   --dialog-backdrop-op: 0.45;
+
+  --fold-shadow-bottom: linear-gradient(
+    to bottom,
+    oklch(0 0 0 / 0) 0%,
+    oklch(0 0 0 / 0.048) 25%,
+    oklch(0 0 0 / 0.145) 50%,
+    oklch(0 0 0 / 0.26) 75%,
+    oklch(0 0 0 / 0.315) 90%,
+    oklch(0 0 0 / 0.34) 100%
+  );
+  --fold-shadow-top: linear-gradient(
+    to top,
+    oklch(0 0 0 / 0) 0%,
+    oklch(0 0 0 / 0.048) 25%,
+    oklch(0 0 0 / 0.145) 50%,
+    oklch(0 0 0 / 0.26) 75%,
+    oklch(0 0 0 / 0.315) 90%,
+    oklch(0 0 0 / 0.34) 100%
+  );
+  --fold-pill-bg: oklch(0.275 0 0 / 0.9);
 
   --mermaid-node-fill: 220 13% 26%;
   --mermaid-node-stroke: 220 9% 46%;

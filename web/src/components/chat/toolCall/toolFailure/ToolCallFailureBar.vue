@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { AlertCircle } from '@/shared/icons'
+import ToolCallPanel from '../toolShell/ToolCallPanel.vue'
 
 withDefaults(
   defineProps<{
@@ -12,15 +13,17 @@ withDefaults(
 </script>
 
 <template>
-  <div
+  <component
+    :is="framed ? 'div' : ToolCallPanel"
+    v-bind="framed ? {} : { padding: 'bar', tone: 'danger' }"
     role="alert"
-    class="flex bg-danger-soft text-danger-ink"
+    class="flex"
     :class="
       framed
-        ? 'items-start gap-2 rounded-lg px-3 py-2 text-xs leading-relaxed'
+        ? 'items-start gap-2 rounded-lg bg-danger-soft px-3 py-2 text-xs leading-relaxed text-danger-ink'
         : expanded
-          ? 'items-start gap-2 rounded-md px-2.5 py-1.5 text-xs leading-relaxed'
-          : 'items-center gap-1.5 rounded-md px-2.5 py-1 text-meta leading-4'
+          ? 'items-start gap-2 leading-relaxed'
+          : 'items-center gap-1.5 text-meta leading-4'
     "
   >
     <AlertCircle
@@ -32,5 +35,5 @@ withDefaults(
       :class="framed || expanded ? 'whitespace-pre-wrap break-words' : 'truncate'"
       >{{ text }}</span
     >
-  </div>
+  </component>
 </template>

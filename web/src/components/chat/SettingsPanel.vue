@@ -329,7 +329,6 @@ const {
   toolCallCompact,
   mergeToolCalls,
   autoExpandStreamingTools,
-  sessionPanelLayout,
   fileInspectorStyle,
   accentPreset,
   isDark,
@@ -374,7 +373,6 @@ interface ToggleItem {
 }
 
 const classicLight = computed(() => preferenceStore.lightStyle === 'classic')
-const sessionPanelTiles = computed(() => sessionPanelLayout.value === 'tiles')
 const fileInspectorInset = computed(() => fileInspectorStyle.value === 'inset')
 const showTimestamp = computed(() => !hideTimestamp.value)
 
@@ -473,17 +471,6 @@ const displayItems = computed<ToggleItem[]>(() => [
     setter: preferenceStore.setConversationPeek,
   },
   {
-    key: 'sessionPanelLayout',
-    label: '会话面板样式',
-    description: '右上角会话面板以侧栏或磁贴浮层打开',
-    value: sessionPanelTiles,
-    options: [
-      { value: false, label: '侧栏' },
-      { value: true, label: '磁贴' },
-    ],
-    setter: (tiles: boolean) => preferenceStore.setSessionPanelLayout(tiles ? 'tiles' : 'drawer'),
-  },
-  {
     key: 'fileInspectorStyle',
     label: '文件预览样式',
     value: fileInspectorInset,
@@ -532,7 +519,6 @@ const displayGroups = computed(() =>
         'hideSubagentConversations',
         'conversationRunningHalo',
         'conversationPeek',
-        'sessionPanelLayout',
         'fileInspectorStyle',
       ],
     },

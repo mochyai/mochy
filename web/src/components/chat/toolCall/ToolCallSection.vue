@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import CollapsibleContent from './CollapsibleContent.vue'
+import ToolCallDivider from './toolShell/ToolCallDivider.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import { cachedFormatValue, isMultiline, isPlainObject, isCollapsible } from './toolCallFormat'
 import ToolStreamText from '../toolStream/ToolStreamText.vue'
 
@@ -35,18 +37,25 @@ const isNestedContainer = (val: unknown): boolean =>
 
 <template>
   <!-- Nested containers omit the outer card chrome and recurse to leaf fields. -->
-  <div :class="nested ? undefined : 'border border-transparent overflow-hidden'">
-    <div v-if="!nested && label" class="px-3 pt-0.75 pb-0.5">
+  <div :class="nested ? undefined : 'min-w-0'">
+    <div v-if="!nested && label" class="px-1 pt-0.5 pb-1">
       <span class="text-meta font-medium uppercase tracking-wider text-ink-3">{{ label }}</span>
     </div>
-    <div :class="nested ? 'border-l border-edge pl-2.5' : 'tool-code-well mx-3 mb-2.5 px-3 py-2'">
+    <component
+      :is="nested ? 'div' : ToolCallPanel"
+      :class="nested ? 'border-l border-line pl-2.5' : 'mb-1 last:mb-0'"
+    >
       <template v-if="entries">
         <template v-for="([key, val], idx) in entries" :key="key">
           <div
-            :class="['text-xs', idx > 0 ? 'pt-1.5' : '', idx < entries.length - 1 ? 'pb-1.5' : '']"
+            :class="[
+              'text-xs leading-5',
+              idx > 0 ? 'pt-1.5' : '',
+              idx < entries.length - 1 ? 'pb-1.5' : '',
+            ]"
           >
             <template v-if="isNestedContainer(val)">
-              <div class="font-mono text-meta text-ink-3 mb-0.5">{{ key }}</div>
+              <div class="mb-0.5 font-mono text-meta text-ink-3">{{ key }}</div>
               <ToolCallSection
                 nested
                 :retain-prefix="`${scopePrefix}:${key}`"
@@ -56,19 +65,19 @@ const isNestedContainer = (val: unknown): boolean =>
               />
             </template>
             <template v-else-if="isMultiline(val)">
-              <div class="font-mono text-meta text-ink-3 mb-0.5">{{ key }}</div>
+              <div class="mb-0.5 font-mono text-meta text-ink-3">{{ key }}</div>
               <CollapsibleContent
                 :retain-name="`${scopePrefix}:${key}`"
                 :text="cachedFormatValue(val)"
                 :collapsible="isCollapsible(val)"
                 :streaming="streaming"
-                :content-class="`text-ink-soft whitespace-pre-wrap [overflow-wrap:anywhere]${typeof val !== 'string' ? ' font-mono' : ''}`"
+                :content-class="`leading-5 text-ink-soft whitespace-pre-wrap [overflow-wrap:anywhere]${typeof val !== 'string' ? ' font-mono' : ''}`"
               />
             </template>
             <template v-else>
               <div v-if="isCollapsible(val)" class="min-w-0">
-                <div class="flex gap-3 min-w-0">
-                  <span class="font-mono text-meta text-ink-3 shrink-0">{{ key }}</span>
+                <div class="flex min-w-0 gap-3">
+                  <span class="shrink-0 font-mono text-meta text-ink-3">{{ key }}</span>
                 </div>
                 <CollapsibleContent
                   class="mt-0.5"
@@ -76,18 +85,18 @@ const isNestedContainer = (val: unknown): boolean =>
                   :text="cachedFormatValue(val)"
                   :collapsible="true"
                   :streaming="streaming"
-                  content-class="text-xs text-ink-soft [overflow-wrap:anywhere]"
+                  content-class="text-xs leading-5 text-ink-soft [overflow-wrap:anywhere]"
                 />
               </div>
-              <div v-else class="flex gap-3 min-w-0">
-                <span class="font-mono text-meta text-ink-3 shrink-0">{{ key }}</span>
-                <span class="text-ink-soft [overflow-wrap:anywhere] min-w-0"
+              <div v-else class="flex min-w-0 items-baseline gap-3">
+                <span class="shrink-0 font-mono text-meta text-ink-3">{{ key }}</span>
+                <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]"
                   ><ToolStreamText :text="cachedFormatValue(val)" :streaming="streaming"
                 /></span>
               </div>
             </template>
           </div>
-          <div v-if="idx < entries.length - 1" class="border-b border-edge mx-1.5" />
+          <ToolCallDivider v-if="idx < entries.length - 1" tight />
         </template>
       </template>
       <template v-else>
@@ -96,9 +105,9 @@ const isNestedContainer = (val: unknown): boolean =>
           :text="cachedFormatValue(data)"
           :collapsible="isCollapsible(data)"
           :streaming="streaming"
-          content-class="text-xs text-ink-soft whitespace-pre-wrap [overflow-wrap:anywhere]"
+          content-class="text-xs leading-5 text-ink-soft whitespace-pre-wrap [overflow-wrap:anywhere]"
         />
       </template>
-    </div>
+    </component>
   </div>
 </template>

@@ -210,8 +210,8 @@ for (const merge of [false, true])
           await settle()
 
           const folds = [
-            { open: '展开完整命令', close: '收起命令', height: 'max-h-[3.4rem]' },
-            { open: '展开完整输出', close: '收起命令输出', height: 'max-h-[2.9rem]' },
+            { open: '展开完整命令', close: '收起命令', height: 'max-h-(--fold-height)' },
+            { open: '展开完整输出', close: '收起命令输出', height: 'max-h-(--fold-height)' },
           ]
           for (const fold of folds) {
             const button = wrapper.get(`[aria-label="${fold.open}"]`)

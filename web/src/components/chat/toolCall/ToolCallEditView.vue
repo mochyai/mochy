@@ -123,7 +123,7 @@ onScopeDispose(disconnectObserver)
     :role="edit.edits.length ? 'button' : undefined"
     :tabindex="edit.edits.length ? 0 : undefined"
     :aria-label="edit.edits.length ? `${displayPath} diff 预览` : undefined"
-    class="relative inline-flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-ink-2 outline-none"
+    class="relative inline-flex min-w-0 shrink-0 items-center gap-2 text-xs text-ink-2 outline-none"
     :class="
       edit.edits.length ? 'cursor-default rounded-sm transition-colors hover:text-ink-soft' : ''
     "
@@ -141,7 +141,7 @@ onScopeDispose(disconnectObserver)
     </span>
     <span
       v-if="edit.edits.length"
-      class="flex shrink-0 items-center gap-1 font-mono text-xs leading-tight"
+      class="flex shrink-0 items-center gap-1.5 font-mono text-xs leading-tight"
     >
       <ToolCallFlipCount sign="+" tone="added" :value="addedLineCount" :animate="isRunning" />
       <ToolCallFlipCount sign="-" tone="removed" :value="removedLineCount" :animate="isRunning" />
@@ -158,7 +158,7 @@ onScopeDispose(disconnectObserver)
         v-if="edit.edits.length"
         :key="displayPath"
         :ref="setPreviewTriggerRef"
-        class="relative mt-1 flex min-w-0 items-center gap-3 rounded-sm px-0.5 py-0 text-xs transition-colors hover:bg-fill-1"
+        class="relative flex min-w-0 items-center gap-3 rounded-sm px-0.5 py-0 text-xs transition-colors hover:bg-fill-1"
         role="button"
         tabindex="0"
         :aria-label="`${displayPath} diff 预览`"
@@ -200,12 +200,12 @@ onScopeDispose(disconnectObserver)
         @mouseenter="showPreview"
         @mouseleave="hidePreview"
       >
-        <div class="truncate px-2.5 pb-1 pt-1.5 font-mono text-xs text-ink-2">
+        <div class="truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
           {{ displayPath }}
         </div>
         <div
           :ref="setPreviewBodyRef"
-          class="overflow-auto p-1.5 pt-0.5"
+          class="overflow-auto p-1.5 pt-0"
           :style="{ maxHeight: `${previewBodyMaxHeight}px` }"
           @scroll="onPreviewScroll"
         >

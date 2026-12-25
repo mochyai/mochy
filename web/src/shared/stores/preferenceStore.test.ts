@@ -60,19 +60,6 @@ describe('usePreferenceStore', () => {
     expect(readAppStorage('autoExpandStreamingTools')).toBe('true')
   })
 
-  it('opens the session panel as tiles by default and restores a saved drawer choice', () => {
-    const store = usePreferenceStore()
-    store.initTheme()
-    expect(store.sessionPanelLayout).toBe('tiles')
-    store.setSessionPanelLayout('drawer')
-    setActivePinia(createPinia())
-    const reloaded = usePreferenceStore()
-    reloaded.initTheme()
-    expect(reloaded.sessionPanelLayout).toBe('drawer')
-    reloaded.setSessionPanelLayout('tiles')
-    expect(readAppStorage('sessionPanelLayout')).toBe('tiles')
-  })
-
   it('keeps system notifications off by default and restores this device’s choice', () => {
     const store = usePreferenceStore()
     store.initTheme()
@@ -97,13 +84,6 @@ describe('usePreferenceStore', () => {
     expect(reloaded.openLinksInNewTab).toBe(false)
     reloaded.setOpenLinksInNewTab(true)
     expect(readAppStorage('openLinksInNewTab')).toBe('true')
-  })
-
-  it('reads an unknown stored session panel layout as tiles', () => {
-    writeAppStorage('sessionPanelLayout', 'grid')
-    const store = usePreferenceStore()
-    store.initTheme()
-    expect(store.sessionPanelLayout).toBe('tiles')
   })
 
   it('defaults to avatar halos and restores the saved spinner choice', () => {

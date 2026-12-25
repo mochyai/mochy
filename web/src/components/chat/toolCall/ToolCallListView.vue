@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { FileText, FolderOpen } from '@/shared/icons'
+import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
+import ToolInnerFold from './toolFold/ToolInnerFold.vue'
+import ToolCallDivider from './toolShell/ToolCallDivider.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import type { FriendlyListView } from './toolCallFriendly'
 import ToolCallFileListTransition from './ToolCallFileListTransition.vue'
 import { useToolCallFileListAnimation } from './useToolCallFileListAnimation'
@@ -13,15 +17,23 @@ const props = defineProps<{
   animateInitialFileList?: boolean
 }>()
 
-const MAX_VISIBLE_ENTRIES = 10
-
-const visibleEntries = computed(() => props.list.entries.slice(0, MAX_VISIBLE_ENTRIES))
+const FOLDED_ROWS = 4
+const FOLDED_HEIGHT = 'calc(4 * 1.25rem + 0.25rem + 0.75rem)'
+const open = useInnerFold('ls')
+const forceOpen = useToolInnerFoldForceOpen()
+const foldable = computed(() => props.list.entries.length > FOLDED_ROWS)
+const shownEntries = (restingFolded: boolean) =>
+  restingFolded ? props.list.entries.slice(0, FOLDED_ROWS + 1) : props.list.entries
 const totalEntryCount = computed(() => Math.max(props.list.entryCount, props.list.entries.length))
 const hiddenEntryCount = computed(() =>
-  Math.max(0, totalEntryCount.value - visibleEntries.value.length)
+  Math.max(
+    0,
+    totalEntryCount.value -
+      (foldable.value && !open.value && !forceOpen.value ? FOLDED_ROWS : props.list.entries.length)
+  )
 )
 const fileListAnimation = useToolCallFileListAnimation({
-  itemCount: computed(() => visibleEntries.value.length),
+  itemCount: computed(() => props.list.entries.length),
   isRunning: computed(() => props.isRunning),
   appear: computed(() => props.animateInitialFileList),
 })
@@ -43,7 +55,7 @@ function entryIndent(depth: number): string {
 </script>
 
 <template>
-  <div class="mt-2 space-y-0.5 text-xs">
+  <ToolCallPanel class="space-y-1">
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
       <span class="font-mono text-ink-soft [overflow-wrap:anywhere]">
         <ToolStreamText v-if="list.path" :text="list.path" :streaming="argsStreaming" />
@@ -69,43 +81,50 @@ function entryIndent(depth: number): string {
       <span>{{ resultSummary }}</span>
     </div>
 
-    <div v-if="list.noEntries" class="py-1 text-meta text-ink-3">这个目录没有可显示的条目。</div>
+    <ToolCallDivider v-if="list.noEntries || list.entries.length > 0" tight />
 
-    <ToolCallFileListTransition
+    <div v-if="list.noEntries" class="text-meta text-ink-3">这个目录没有可显示的条目。</div>
+
+    <ToolInnerFold
       v-else
-      class="space-y-0"
-      :is-running="isRunning"
-      :animate="fileListAnimation.shouldAnimate.value"
-      :appear="fileListAnimation.shouldAppear.value"
-      @settled="fileListAnimation.settled"
+      v-slot="{ restingFolded }"
+      v-model:open="open"
+      :collapsible="foldable"
+      :folded-height="FOLDED_HEIGHT"
+      toggle="below"
     >
-      <div
-        v-for="entry in visibleEntries"
-        :key="entry.id"
-        class="mt-1 flex min-w-0 items-center gap-1.5 rounded-sm py-0 pr-0.5 font-mono text-xs leading-4 text-ink-soft transition-colors hover:bg-fill-1"
-        :style="{ paddingLeft: entryIndent(entry.depth) }"
+      <ToolCallFileListTransition
+        class="space-y-1"
+        :is-running="isRunning"
+        :animate="fileListAnimation.shouldAnimate.value"
+        :appear="fileListAnimation.shouldAppear.value"
+        @settled="fileListAnimation.settled"
       >
-        <FolderOpen
-          v-if="entry.isDirectory"
-          class="h-3 w-3 shrink-0 text-ink-3"
-          aria-hidden="true"
-        />
-        <FileText v-else class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
-        <span class="truncate">{{ entry.path }}</span>
-        <span
-          v-if="entry.size"
-          class="ml-auto shrink-0 pl-2 font-sans text-meta tabular-nums text-ink-2"
+        <div
+          v-for="entry in shownEntries(restingFolded)"
+          :key="entry.id"
+          class="-mx-1 flex min-w-0 items-center gap-1.5 rounded-sm py-0 pr-1 font-mono text-xs leading-4 text-ink-soft transition-colors hover:bg-fill-1"
+          :style="{ paddingLeft: entryIndent(entry.depth) }"
         >
-          {{ entry.size }}
-        </span>
-      </div>
-    </ToolCallFileListTransition>
+          <FolderOpen
+            v-if="entry.isDirectory"
+            class="h-3 w-3 shrink-0 text-ink-3"
+            aria-hidden="true"
+          />
+          <FileText v-else class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
+          <span class="truncate">{{ entry.path }}</span>
+          <span
+            v-if="entry.size"
+            class="ml-auto shrink-0 pl-2 font-sans text-meta tabular-nums text-ink-2"
+          >
+            {{ entry.size }}
+          </span>
+        </div>
+      </ToolCallFileListTransition>
+    </ToolInnerFold>
 
-    <div
-      v-if="!list.noEntries && visibleEntries.length > 0"
-      class="mt-0.5 px-0.5 text-meta text-ink-3"
-    >
+    <div v-if="!list.noEntries && list.entries.length > 0" class="text-meta text-ink-3">
       {{ listFooterSummary }}
     </div>
-  </div>
+  </ToolCallPanel>
 </template>

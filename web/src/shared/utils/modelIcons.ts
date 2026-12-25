@@ -76,8 +76,8 @@ const iconKeywords = {
   },
   zhipu: {
     label: 'GLM',
-    keywords: ['zhipu', 'glm', 'chatglm', '智谱', 'cogview', 'codegeex'],
-    icon: { svg: logoZhipu, ink: 'var(--brand-zhipu-fg)' },
+    keywords: ['zhipu', 'zai', 'glm', 'chatglm', '智谱', 'cogview', 'codegeex'],
+    icon: { svg: logoZhipu, ground: 'var(--brand-zhipu-ground)', ink: 'var(--brand-zhipu-fg)' },
   },
 } satisfies Record<string, { keywords: string[]; icon: ModelIcon; label: string }>
 

@@ -1,6 +1,6 @@
 # <file> <count> for the test_class_selectors rule in ratchet.conf. A count may only go down; remove a
 # file once it reaches zero. Recorded 2026-11-07 from origin/main 8c9a1d88.
-e2e/agent-configuration.spec.ts 20
+e2e/agent-configuration.spec.ts 18
 e2e/background-tasks.cdp.mjs 1
 e2e/code-highlight-theme.spec.ts 1
 e2e/composer-popover-glass.spec.ts 2
@@ -30,7 +30,7 @@ src/components/chat/ChatSidebar.test.ts 27
 src/components/chat/ConversationMap.live.test.ts 6
 src/components/chat/DraftRouteHint.test.ts 1
 src/components/chat/MessageBubble.error.test.ts 1
-src/components/chat/MessageBubble.layout.test.ts 38
+src/components/chat/MessageBubble.layout.test.ts 37
 src/components/chat/MessageBubble.retained.test.ts 1
 src/components/chat/messageBubble/firstTextReveal.test.ts 1
 src/components/chat/messageBubble/useSmoothStreamPresentation.test.ts 15
@@ -41,7 +41,7 @@ src/components/chat/RunActivity.test.ts 2
 src/components/chat/RunActivityVerb.test.ts 2
 src/components/chat/RunTrouble.test.ts 1
 src/components/chat/sessionPanel/SessionCapsule.test.ts 4
-src/components/chat/sessionPanel/SessionPanel.test.ts 18
+src/components/chat/sessionPanel/SessionPanel.test.ts 2
 src/components/chat/SettingsList.test.ts 2
 src/components/chat/SettingsPanel.test.ts 1
 src/components/chat/SidebarNavBar.test.ts 1
@@ -51,9 +51,9 @@ src/components/chat/toolCall/ToolCallBubble.background.test.ts 11
 src/components/chat/toolCall/ToolCallBubble.cloudTree.test.ts 2
 src/components/chat/toolCall/ToolCallBubble.disclosure.test.ts 3
 src/components/chat/toolCall/ToolCallBubble.gate.test.ts 3
-src/components/chat/toolCall/ToolCallBubble.retained.test.ts 6
+src/components/chat/toolCall/ToolCallBubble.retained.test.ts 3
 src/components/chat/toolCall/ToolCallCloudObjectView.test.ts 1
-src/components/chat/toolCall/ToolCallCloudSyncView.test.ts 2
+src/components/chat/toolCall/ToolCallCloudSyncView.test.ts 1
 src/components/chat/toolCall/ToolCallEnvironmentListView.test.ts 1
 src/components/chat/toolCall/ToolCallEnvironmentView.test.ts 3
 src/components/chat/toolCall/ToolCallFilePreviewGate.test.ts 1

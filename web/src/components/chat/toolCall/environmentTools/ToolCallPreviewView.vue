@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowUpRight, Globe, Loader2, Trash2 } from '@/shared/icons'
 import { useContainerInspectorStore } from '@/features/container-inspector/stores/containerInspectorStore'
+import ToolCallPanel from '../toolShell/ToolCallPanel.vue'
 import type { FriendlyPreviewView } from './previewToolView'
 
 const props = defineProps<{
@@ -84,16 +85,18 @@ const handleRevoke = async () => {
 </script>
 
 <template>
-  <ToolCallPreviewView v-for="item in preview.previews" :key="item.previewId" :preview="item" />
-  <div
+  <div v-if="preview.previews?.length" class="space-y-1">
+    <ToolCallPreviewView v-for="item in preview.previews" :key="item.previewId" :preview="item" />
+  </div>
+  <ToolCallPanel
     v-if="preview.previewId"
-    class="mt-2 space-y-1"
+    padding="bar"
     data-testid="tool-preview-card"
     :data-state="cardState"
     :data-preview-id="preview.previewId"
   >
-    <div class="flex flex-wrap items-center gap-2 rounded-lg bg-fill-1 px-3 py-2 text-xs">
-      <Globe class="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+    <div class="flex flex-wrap items-center gap-2">
+      <Globe class="h-3.5 w-3.5 shrink-0 text-ink-3" aria-hidden="true" />
       <span class="min-w-0 flex-1 truncate font-medium text-ink">{{ titleText }}</span>
       <span v-if="portLabel" class="shrink-0 font-mono text-meta text-ink-2">{{ portLabel }}</span>
       <span
@@ -138,8 +141,8 @@ const handleRevoke = async () => {
         </button>
       </div>
     </div>
-    <p v-if="actionError" role="alert" class="px-1 text-xs text-danger-ink">
+    <p v-if="actionError" role="alert" class="mt-1 text-xs text-danger-ink">
       {{ actionError }}
     </p>
-  </div>
+  </ToolCallPanel>
 </template>

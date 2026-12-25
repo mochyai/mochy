@@ -79,7 +79,7 @@ const label = computed(() =>
     <span v-if="running" class="running" aria-hidden="true"
       ><span class="ms-lamp ms-lamp-run" />{{ running }}</span
     >
-    <PanelRight v-if="!isLocked && !mounted && !running" :size="20" aria-hidden="true" />
+    <PanelRight v-if="!isLocked && !mounted && !running" :size="18" aria-hidden="true" />
   </button>
 </template>
 

@@ -4,6 +4,8 @@ import { computed, ref } from 'vue'
 import { FileText } from '@/shared/icons'
 import { useInnerFold } from './useToolAutoDisclosure'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
+import ToolCallDivider from './toolShell/ToolCallDivider.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import type { FriendlyGrepContentMatch, FriendlyGrepView } from './grepTool/grepToolView'
 import ToolCallFileListTransition from './ToolCallFileListTransition.vue'
 import { useToolCallFloatingPreview } from './useToolCallFloatingPreview'
@@ -121,7 +123,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
 </script>
 
 <template>
-  <div class="mt-2 space-y-0.5 text-xs">
+  <ToolCallPanel class="space-y-1">
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
       <span class="font-mono text-ink-soft [overflow-wrap:anywhere]">
         <ToolStreamText v-if="grep.pattern" :text="grep.pattern" :streaming="argsStreaming" />
@@ -151,7 +153,9 @@ function lineLabel(match: FriendlyGrepContentMatch) {
       </template>
     </div>
 
-    <div v-if="grep.noMatches" class="py-1 text-meta text-ink-3">没有匹配的文件或内容。</div>
+    <ToolCallDivider v-if="grep.noMatches || fileListItemCount > 0" tight />
+
+    <div v-if="grep.noMatches" class="text-meta text-ink-3">没有匹配的文件或内容。</div>
 
     <ToolInnerFold
       v-else
@@ -163,7 +167,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
     >
       <ToolCallFileListTransition
         v-if="grep.mode === 'content'"
-        class="space-y-0"
+        class="space-y-1"
         :is-running="isRunning"
         :animate="fileListAnimation.shouldAnimate.value"
         :appear="fileListAnimation.shouldAppear.value"
@@ -172,7 +176,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
         <div
           v-for="group in shownRows(contentGroups, restingFolded)"
           :key="group.file"
-          class="relative mt-1 flex min-w-0 items-center gap-3 rounded-sm px-0.5 py-0 transition-colors hover:bg-fill-1"
+          class="relative -mx-1 flex min-w-0 items-center gap-3 rounded-sm px-1 py-0 transition-colors hover:bg-fill-1"
         >
           <FileText class="h-3 w-3 shrink-0 text-ink-3" />
           <span class="min-w-0 flex-1 truncate font-mono text-xs leading-4 text-ink-soft">
@@ -184,7 +188,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
               :key="match.id"
               role="button"
               tabindex="0"
-              class="relative inline-flex h-4 cursor-default items-center rounded-sm bg-fill-1 px-1.5 font-mono text-meta leading-none text-ink-soft outline-none transition-colors hover:bg-accent-fill-1 hover:text-primary"
+              class="relative inline-flex h-4 cursor-default items-center rounded-sm bg-fill-1 px-1.5 font-mono text-meta leading-none text-ink-soft outline-none transition-colors hover:bg-accent-fill-1 hover:text-accent-ink"
               :aria-label="`${group.file || '匹配内容'} ${lineLabel(match)} 预览`"
               @mouseenter="showPreview(match.id, $event)"
               @mouseleave="hidePreview(match.id)"
@@ -199,24 +203,26 @@ function lineLabel(match: FriendlyGrepContentMatch) {
               <ToolCallPreviewTransition>
                 <span
                   v-if="previewOpen && activePreviewId === match.id"
-                  class="pointer-events-none fixed z-50 block rounded-md border border-edge bg-popover p-2 text-left text-ink shadow-2"
+                  class="pointer-events-none fixed z-50 block overflow-hidden rounded-md border border-edge bg-popover text-left text-ink shadow-2"
                   :style="previewStyle"
                 >
-                  <span class="mb-1 block truncate font-mono text-meta text-ink-2">
+                  <span class="block truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
                     {{ match.file || group.file || '匹配内容' }}
                   </span>
                   <span
                     :ref="setPreviewBodyRef"
-                    class="block overflow-auto tool-code-well py-1"
+                    class="mx-1.5 mb-1.5 block overflow-auto tool-code-well py-1"
                     :style="{ maxHeight: `${previewBodyMaxHeight}px` }"
                   >
                     <span
                       v-for="line in match.previewLines"
                       :key="line.id"
-                      class="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 px-2 py-0.5 font-mono text-xs leading-relaxed"
+                      class="grid grid-cols-[minmax(1.75rem,auto)_minmax(0,1fr)] gap-1.5 px-2.5 py-0 font-mono text-xs leading-5"
                       :class="line.isMatch ? 'bg-accent-fill-1 text-ink' : 'text-ink-2'"
                     >
-                      <span class="text-right text-ink-3">
+                      <span
+                        class="select-none text-right text-meta leading-5 tabular-nums text-ink-3"
+                      >
                         {{ line.lineNumber || '-' }}
                       </span>
                       <span class="whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -233,7 +239,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
 
       <ToolCallFileListTransition
         v-else-if="grep.mode === 'count'"
-        class="space-y-0"
+        class="space-y-1"
         :is-running="isRunning"
         :animate="fileListAnimation.shouldAnimate.value"
         :appear="fileListAnimation.shouldAppear.value"
@@ -242,7 +248,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
         <div
           v-for="entry in shownRows(grep.countEntries, restingFolded)"
           :key="entry.id"
-          class="mt-1 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-sm px-0.5 py-0 font-mono text-xs leading-4 transition-colors hover:bg-fill-1"
+          class="-mx-1 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-sm px-1 py-0 font-mono text-xs leading-4 transition-colors hover:bg-fill-1"
         >
           <span class="truncate text-ink-soft">{{ entry.file }}</span>
           <span class="text-ink-2">{{ entry.count }}</span>
@@ -251,7 +257,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
 
       <ToolCallFileListTransition
         v-else
-        class="space-y-0"
+        class="space-y-1"
         :is-running="isRunning"
         :animate="fileListAnimation.shouldAnimate.value"
         :appear="fileListAnimation.shouldAppear.value"
@@ -260,12 +266,12 @@ function lineLabel(match: FriendlyGrepContentMatch) {
         <div
           v-for="file in shownRows(grep.filenames, restingFolded)"
           :key="file"
-          class="mt-1 flex min-w-0 items-center gap-1.5 rounded-sm px-0.5 py-0 font-mono text-xs leading-4 text-ink-soft transition-colors hover:bg-fill-1"
+          class="-mx-1 flex min-w-0 items-center gap-1.5 rounded-sm px-1 py-0 font-mono text-xs leading-4 text-ink-soft transition-colors hover:bg-fill-1"
         >
           <FileText class="h-3 w-3 shrink-0 text-ink-3" />
           <span class="truncate">{{ file }}</span>
         </div>
       </ToolCallFileListTransition>
     </ToolInnerFold>
-  </div>
+  </ToolCallPanel>
 </template>

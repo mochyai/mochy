@@ -729,36 +729,20 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
 }
 .line-toggle:hover :deep(.line-toggle-chip) {
   color: var(--ink);
-  border-color: var(--line-strong);
-  background: var(--fill-1);
+  background: var(--fill-2);
 }
 .line-toggle[aria-expanded='true'] :deep(.line-toggle-chip) {
-  color: var(--ink-2);
-  background: var(--fill-1);
+  color: var(--ink);
+  background: var(--fill-2);
 }
 .line-toggle:focus-visible {
   outline: 2px solid var(--mark);
   outline-offset: 1px;
 }
-/* Hairline with a tick at its end: the line stops 4px short and the tick closes it. */
 .sidebar-day-rule-line {
-  position: relative;
   flex: 1;
-  height: 7px;
-}
-.sidebar-day-rule-line::before,
-.sidebar-day-rule-line::after {
-  content: '';
-  position: absolute;
-  background: var(--line-strong);
-}
-.sidebar-day-rule-line::before {
-  inset: 3px 4px auto 0;
   height: 1px;
-}
-.sidebar-day-rule-line::after {
-  inset: 0 0 0 auto;
-  width: 1px;
+  background: var(--line);
 }
 .sidebar-day-rule-label {
   transition: opacity var(--motion-fade-duration) var(--motion-fade);
@@ -805,7 +789,7 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0;
@@ -921,11 +905,11 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
 }
 @media (min-width: 768px) {
   .chat-sidebar:not(.sidebar-is-collapsed) .sidebar-header {
-    padding: 0 0 8px;
+    padding: 10px 0 8px;
   }
   .chat-sidebar:not(.sidebar-is-collapsed) .sidebar-header-actions {
     height: 48px;
-    margin-bottom: 8px;
+    margin-bottom: 4px;
   }
   .chat-sidebar:not(.sidebar-is-collapsed) .sidebar-search {
     height: 32px;

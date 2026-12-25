@@ -79,8 +79,8 @@ const thresholdHint = computed(() => {
 
 <style scoped>
 .usage-details {
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
   color: var(--ink-soft);
 }
 .usage-context {
@@ -131,9 +131,7 @@ const thresholdHint = computed(() => {
   color: var(--ink-2);
 }
 .usage-actions {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+  margin-top: 8px;
 }
 .compact-btn {
   display: inline-flex;
@@ -141,22 +139,22 @@ const thresholdHint = computed(() => {
   justify-content: center;
   gap: 6px;
   width: 100%;
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--line);
+  border: 0;
   background: var(--fill-1);
-  color: var(--ink);
+  color: var(--ink-soft);
   font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
   transition:
     background-color 150ms ease,
-    border-color 150ms ease;
+    color 150ms ease;
 }
 .compact-btn:hover:not(:disabled) {
   background: var(--fill-2);
-  border-color: var(--line-strong);
+  color: var(--ink);
 }
 .compact-btn:disabled {
   opacity: 0.45;
@@ -164,13 +162,24 @@ const thresholdHint = computed(() => {
 }
 .usage-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin: 12px 0 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--fill-1);
+}
+.usage-stats > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
 }
 .usage-stats dt {
-  font-size: 11px;
-  color: var(--ink-2);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta--line-height);
+  color: var(--ink-3);
 }
 .usage-stats dd {
   margin: 0;

@@ -102,7 +102,6 @@ async function render(props: Record<string, unknown> = {}, { loaded = true } = {
   wrapper = mount(SessionPanel, {
     attachTo: document.body,
     props: {
-      layout: 'drawer',
       open: true,
       conversationId: 'thread-1',
       mode: 'agent',
@@ -156,41 +155,13 @@ beforeEach(() => {
   api.putDefaultMachine.mockImplementation(async (machineId: string) => machineId)
 })
 
-describe('SessionPanel drawer', () => {
-  it('stays in the page while closed, out of reach, and opens in place', async () => {
-    const { w } = await render({ open: false })
-    const aside = w.get('aside.session-drawer')
-    expect(aside.attributes('aria-hidden')).toBe('true')
-    expect(aside.attributes('inert')).toBeDefined()
-    await w.setProps({ open: true })
-    expect(aside.classes()).toContain('is-open')
-  })
-
+describe('SessionPanel tiles behavior', () => {
   it('tops the panel with environment, lock, capabilities and skills, each saying its state', async () => {
     const { w } = await render()
     expect(tile(w, '环境').text()).toContain('MacBook Pro')
     expect(tile(w, '锁定环境').text()).toContain('未锁定')
     expect(tile(w, '能力').text()).toContain('1 项已开')
-    expect(tile(w, 'Skills').text()).toContain('未开启')
-  })
-
-  it('unfolds a quick tile in place and folds it again', async () => {
-    const { w } = await render()
-    await tile(w, '能力').trigger('click')
-    expect(w.find('.quick-detail').text()).toContain('联网搜索')
-    await tile(w, '能力').trigger('click')
-    expect(w.find('.quick-detail').exists()).toBe(false)
-  })
-
-  it("swaps one quick tile's list for another's while unfolded", async () => {
-    const { w } = await render()
-    await tile(w, '能力').trigger('click')
-    await tile(w, 'Skills').trigger('click')
-    const detail = w.get('.quick-detail')
-    expect(detail.text()).toContain('deploy-check')
-    expect(detail.text()).not.toContain('联网搜索')
-    expect(tile(w, '能力').attributes('aria-expanded')).toBe('false')
-    expect(tile(w, 'Skills').attributes('aria-expanded')).toBe('true')
+    expect(tile(w, '技能').text()).toContain('未开启')
   })
 
   it('switches capabilities and skills on the draft', async () => {
@@ -200,7 +171,8 @@ describe('SessionPanel drawer', () => {
     expect(draft().tools).toEqual(['web', 'runner'])
     await w.get('[role="switch"][aria-label="联网搜索"]').trigger('click')
     expect(draft().tools).toEqual(['runner'])
-    await tile(w, 'Skills').trigger('click')
+    await w.get('[aria-label="返回"]').trigger('click')
+    await tile(w, '技能').trigger('click')
     await button(w, 'deploy-check').trigger('click')
     expect(draft().skills).toEqual(['deploy-check'])
   })
@@ -213,6 +185,7 @@ describe('SessionPanel drawer', () => {
     await w.get('[aria-label="移除 MacBook Pro"]').trigger('click')
     await flushPromises()
     expect(api.unmountBranchMachine).toHaveBeenCalledWith('thread-1', 'm-1')
+    await w.get('[aria-label="返回"]').trigger('click')
     expect(tile(w, '环境').text()).toContain('工作区')
   })
 
@@ -267,7 +240,7 @@ describe('SessionPanel drawer', () => {
     expect(w.get('[data-mounted-env="machine:m-host"]').attributes('data-focused')).toBe('true')
   })
 
-  it('keeps the environment tile in place, veiled, where this server’s own host is the only place to work', async () => {
+  it('keeps the environment tile in place, without blur, where this server’s own host is the only place to work', async () => {
     api.fetchMachines.mockResolvedValue([])
     api.fetchDefaultMachine.mockResolvedValue({
       machineId: 'm-host',
@@ -278,8 +251,9 @@ describe('SessionPanel drawer', () => {
     const envTile = tile(w, '环境')
     expect(envTile.text()).toContain('仅本机')
     expect(envTile.attributes('disabled')).toBeDefined()
+    expect(w.find('[class*="veil"]').exists()).toBe(false)
     expect(tile(w, '能力')).toBeDefined()
-    expect(tile(w, 'Skills')).toBeDefined()
+    expect(tile(w, '技能')).toBeDefined()
   })
 
   it('names the workspace, not a lack of devices, where a sandbox is the only place to work', async () => {
@@ -354,11 +328,13 @@ describe('SessionPanel drawer', () => {
     await w.get('[aria-label="移除 MacBook Pro"]').trigger('click')
     await flushPromises()
     expect(w.find('[role="alert"]').exists()).toBe(true)
+    await w.get('[aria-label="返回"]').trigger('click')
     expect(tile(w, '环境').text()).toContain('MacBook Pro')
   })
 
   it('lists what runs and asks the host to stop or open one', async () => {
     const { w } = await render()
+    await tile(w, '运行中').trigger('click')
     expect(w.findAll('[data-resource]').map((r) => r.attributes('data-resource'))).toEqual([
       'task:t1',
       'agent:s1',
@@ -373,6 +349,7 @@ describe('SessionPanel drawer', () => {
 
   it('offers no Stop for a sub-agent with nothing yet to stop it through', async () => {
     const { w } = await render(resources([item('call:a1', '整理清单', { kind: 'agent' })], []))
+    await tile(w, '运行中').trigger('click')
     expect(w.find('[aria-label="停止 整理清单"]').exists()).toBe(false)
   })
 
@@ -380,48 +357,22 @@ describe('SessionPanel drawer', () => {
     const { w } = await render(
       resources([item('task:t1', 'build', { taskId: 't1', stopping: true })], [])
     )
+    await tile(w, '运行中').trigger('click')
     expect(w.get('[data-resource="task:t1"]').text()).toContain('正在停止')
     expect(w.get('[aria-label="停止 build"]').attributes('disabled')).toBeDefined()
   })
 
   it('folds the ended away until asked', async () => {
     const { w } = await render()
+    await tile(w, '运行中').trigger('click')
     expect(w.find('[data-resource="task:t0"]').exists()).toBe(false)
     await button(w, '已结束 1').trigger('click')
     expect(w.get('[data-resource="task:t0"]').classes()).toContain('is-ended')
   })
 
-  it('shows live files and Monitor sections between running and usage', async () => {
-    const files = [
-      {
-        key: 'f_1',
-        id: 'f_1',
-        fileId: 'f_1',
-        name: 'report.md',
-        path: 'Documents/report.md',
-        mime: 'text/markdown',
-        size: 4300,
-        source: 'delivered' as const,
-        sourceLabel: '交付',
-        detail: '交付 · 文件空间 · 4.2 KB',
-        deleted: false,
-        previewKind: 'markdown' as const,
-        previewable: true,
-      },
-    ]
-    const { w } = await render({ ...monitors(), files })
-    const heads = w.findAll('.section-head').map((h) => h.text().replace(/\s*\d+$/, ''))
-    expect(heads).toEqual(['运行中', '文件', 'Monitor', '用量'])
-    const filesSection = w.get('[data-testid="session-files-section"]')
-    expect(filesSection.text()).toContain('report.md')
-    expect(filesSection.text()).toContain('交付 · 文件空间 · 4.2 KB')
-    await w.get('[data-session-file="f_1"]').trigger('click')
-    expect(w.emitted('open-file')).toEqual([[files[0]]])
-    expect(w.find('section[data-coming-soon="monitor"]').exists()).toBe(false)
-  })
-
   it('lists each active monitor with its cadence, command, fires and last error', async () => {
     const { w } = await render(monitors())
+    await tile(w, '监控').trigger('click')
     const row = w.get('[data-monitor="m1"]')
     for (const text of ['CI 状态', '每 10 分钟 · 下次 14:32', '带检查命令 · 已触发 3 次'])
       expect(row.text()).toContain(text)
@@ -430,6 +381,7 @@ describe('SessionPanel drawer', () => {
 
   it('cancels a monitor from its row, once, while the cancel is under way', async () => {
     const { w } = await render(monitors())
+    await tile(w, '监控').trigger('click')
     await w.get('[aria-label="取消 CI 状态"]').trigger('click')
     expect(w.emitted('cancel-monitor')).toEqual([[expect.objectContaining({ id: 'm1' })]])
     await w.setProps(
@@ -441,6 +393,7 @@ describe('SessionPanel drawer', () => {
 
   it('folds the ended monitors under 已结束, with why each ended', async () => {
     const { w } = await render({ ...resources([], []), ...monitors() })
+    await tile(w, '监控').trigger('click')
     expect(w.find('[data-monitor="m0"]').exists()).toBe(false)
     await button(w, '已结束 1').trigger('click')
     const row = w.get('[data-monitor="m0"]')
@@ -448,22 +401,17 @@ describe('SessionPanel drawer', () => {
     expect(row.find('[aria-label="取消 部署"]').exists()).toBe(false)
   })
 
-  it('says when no monitor is active', async () => {
+  it('says when no monitor is active on its tiles page', async () => {
     const { w } = await render(monitors([], []))
-    expect(w.text()).toContain('没有运行中的 Monitor')
-  })
-
-  it('says so when nothing runs', async () => {
-    const { w } = await render(resources([], []))
-    expect(w.text()).toContain('没有运行中的后台任务或子 Agent')
-    expect(w.find('.section-head .count').exists()).toBe(false)
+    await tile(w, '监控').trigger('click')
+    expect(w.text()).toContain('没有运行中的监控')
   })
 
   it('shows the conversation’s real usage, or says there is none yet', async () => {
     const { w } = await render()
-    expect(w.find('.usage-details').text()).toContain('128k')
+    await tile(w, '上下文').trigger('click')
+    expect(w.text()).toContain('128k')
     await w.setProps({ usage: undefined })
-    expect(w.find('.usage-details').exists()).toBe(false)
     expect(w.text()).toContain('还没有用量数据')
   })
 
@@ -472,38 +420,35 @@ describe('SessionPanel drawer', () => {
     expect(button(w, '存为 Agent')).toBeDefined()
     await tile(w, '能力').trigger('click')
     await w.setProps({ mode: 'chat' })
-    for (const label of ['环境', '锁定环境', '能力', 'Skills'])
+    expect(w.find('[data-testid="session-tile-grid"]').exists()).toBe(true)
+    for (const label of ['环境', '锁定环境', '能力', '技能'])
       expect(tile(w, label).attributes('disabled')).toBeDefined()
-    expect(w.find('.quick-detail').exists()).toBe(false)
-    expect(w.find('.quick-note').exists()).toBe(true)
+    expect(w.text()).toContain('Chat 模式只对话')
     expect(button(w, '存为 Agent')).toBeUndefined()
-    expect(button(w, '截图分享')).toBeDefined()
+    expect(tile(w, '截图')).toBeDefined()
     expect(button(w, '管理 Agent')).toBeDefined()
   })
 
-  it('shares, saves and manages from the foot; sharing needs a message', async () => {
+  it('shares, saves and manages from tiles and foot; sharing needs a message', async () => {
     const { w } = await render({ canShare: false })
-    expect(button(w, '截图分享').attributes('disabled')).toBeDefined()
+    expect(tile(w, '截图').attributes('disabled')).toBeDefined()
     await w.setProps({ canShare: true })
-    await button(w, '截图分享').trigger('click')
+    await tile(w, '截图').trigger('click')
     await button(w, '存为 Agent').trigger('click')
     await button(w, '管理 Agent').trigger('click')
     expect(Object.keys(w.emitted())).toEqual(expect.arrayContaining(['share', 'save', 'manage']))
   })
 
-  it('shows the 管理 text it is given, in both layouts', async () => {
+  it('shows the 管理 text it is given', async () => {
     const { w } = await render({ manageLabel: '管理模型' })
     await button(w, '管理模型').trigger('click')
     expect(w.emitted('manage')).toHaveLength(1)
-    await w.setProps({ layout: 'tiles' })
-    expect(w.find('.tiles-foot').text()).toContain('管理模型')
   })
 
-  it('closes on its button and on Escape', async () => {
+  it('closes on Escape from the top tile grid', async () => {
     const { w } = await render()
-    await w.get('[aria-label="关闭"]').trigger('click')
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    expect(w.emitted('close')).toHaveLength(2)
+    expect(w.emitted('close')).toHaveLength(1)
   })
 
   it('refreshes the devices and the default each time it opens', async () => {
@@ -518,22 +463,22 @@ describe('SessionPanel drawer', () => {
 
 describe('SessionPanel tiles', () => {
   it('renders only while open', async () => {
-    const { w } = await render({ layout: 'tiles', open: false })
-    expect(w.find('.session-tiles').exists()).toBe(false)
+    const { w } = await render({ open: false })
+    expect(w.find('[role="dialog"]').exists()).toBe(false)
     await w.setProps({ open: true })
-    expect(w.find('.session-tiles').exists()).toBe(true)
+    expect(w.find('[role="dialog"]').exists()).toBe(true)
   })
 
   it('shows every area as a tile, the first running item named', async () => {
-    const { w } = await render({ layout: 'tiles' })
+    const { w } = await render()
     const labels = w.findAll('.tile-label').map((l) => l.text())
     expect(labels).toEqual([
       '环境',
       '锁定环境',
       '能力',
-      'Skills',
+      '技能',
       '截图',
-      'Monitor',
+      '监控',
       '运行中',
       '上下文',
       '文件',
@@ -543,20 +488,20 @@ describe('SessionPanel tiles', () => {
   })
 
   it('drills into a tile and comes back with the back button or Escape', async () => {
-    const { w } = await render({ layout: 'tiles' })
+    const { w } = await render()
     await tile(w, '上下文').trigger('click')
-    expect(w.find('.page-head').text()).toContain('用量')
+    expect(w.get('h2').text()).toContain('用量')
     await w.get('[aria-label="返回"]').trigger('click')
-    expect(w.find('.tile-grid').exists()).toBe(true)
+    expect(w.find('[data-testid="session-tile-grid"]').exists()).toBe(true)
     await tile(w, '运行中').trigger('click')
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
-    expect(w.find('.tile-grid').exists()).toBe(true)
+    expect(w.find('[data-testid="session-tile-grid"]').exists()).toBe(true)
     expect(w.emitted('close')).toBeUndefined()
   })
 
   it('slides a page in from the right, and back to the grid from the left', async () => {
-    const { w } = await render({ layout: 'tiles' })
+    const { w } = await render()
     // The view coming in carries the direction's transition classes.
     const entering = () => w.get('.tiles-view[class*="-enter-active"]').classes()
     await tile(w, '运行中').trigger('click')
@@ -566,7 +511,7 @@ describe('SessionPanel tiles', () => {
   })
 
   it('closes on a click outside, not on the capsule that toggles it', async () => {
-    const { w } = await render({ layout: 'tiles' })
+    const { w } = await render()
     const capsule = document.createElement('button')
     capsule.dataset.sessionCapsule = ''
     document.body.append(capsule)
@@ -578,19 +523,19 @@ describe('SessionPanel tiles', () => {
   })
 
   it('stays open when a tile drills in, though the tile leaves the page', async () => {
-    const { w } = await render({ layout: 'tiles' })
+    const { w } = await render()
     tile(w, '运行中').element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await flushPromises()
-    expect(w.find('.page-head').text()).toContain('运行中')
+    expect(w.get('h2').text()).toContain('运行中')
     expect(w.emitted('close')).toBeUndefined()
   })
 
   it('starts again from the grid when reopened', async () => {
-    const { w } = await render({ layout: 'tiles' })
+    const { w } = await render()
     await tile(w, '上下文').trigger('click')
     await w.setProps({ open: false })
     await w.setProps({ open: true })
-    expect(w.find('.tile-grid').exists()).toBe(true)
+    expect(w.find('[aria-label="返回"]').exists()).toBe(false)
   })
 
   it('opens the live files page from its tile and emits open-file on selection', async () => {
@@ -611,7 +556,7 @@ describe('SessionPanel tiles', () => {
         previewable: false,
       },
     ]
-    const { w } = await render({ layout: 'tiles', files })
+    const { w } = await render({ files })
     const filesTile = tile(w, '文件')
     expect(filesTile.text()).toContain('1 个')
     expect(filesTile.attributes('disabled')).toBeUndefined()
@@ -622,30 +567,30 @@ describe('SessionPanel tiles', () => {
   })
 
   it('counts the active monitors on its tile, or says none', async () => {
-    const { w } = await render({ layout: 'tiles', ...monitors() })
-    expect(tile(w, 'Monitor').text()).toContain('1 个运行中')
-    expect(tile(w, 'Monitor').attributes('disabled')).toBeUndefined()
+    const { w } = await render({ ...monitors() })
+    expect(tile(w, '监控').text()).toContain('1 个运行中')
+    expect(tile(w, '监控').attributes('disabled')).toBeUndefined()
     await w.setProps(monitors([monitorRow('m1', 'CI 状态'), monitorRow('m2', '部署')], []))
-    expect(tile(w, 'Monitor').text()).toContain('2 个运行中')
+    expect(tile(w, '监控').text()).toContain('2 个运行中')
     await w.setProps(monitors([], []))
-    expect(tile(w, 'Monitor').text()).toContain('无')
+    expect(tile(w, '监控').text()).toContain('无')
   })
 
   it('opens the Monitor page from its tile and cancels there', async () => {
-    const { w } = await render({ layout: 'tiles', ...monitors() })
-    await tile(w, 'Monitor').trigger('click')
+    const { w } = await render({ ...monitors() })
+    await tile(w, '监控').trigger('click')
     expect(w.get('[data-monitor="m1"]').text()).toContain('每 10 分钟 · 下次 14:32')
     await w.get('[aria-label="取消 CI 状态"]').trigger('click')
     expect(w.emitted('cancel-monitor')).toHaveLength(1)
   })
 
   it('dims the share tile with no message to share', async () => {
-    const { w } = await render({ layout: 'tiles', canShare: false })
+    const { w } = await render({ canShare: false })
     expect(tile(w, '截图').attributes('disabled')).toBeDefined()
   })
 
-  it('hides save-as-Agent in tiles layout when in Chat mode while keeping manage visible', async () => {
-    const { w } = await render({ layout: 'tiles', mode: 'agent', manageLabel: '管理 Agent' })
+  it('hides save-as-Agent when in Chat mode while keeping manage visible', async () => {
+    const { w } = await render({ mode: 'agent', manageLabel: '管理 Agent' })
     expect(button(w, '存为 Agent')).toBeDefined()
     await w.setProps({ mode: 'chat', manageLabel: '管理模型' })
     expect(button(w, '存为 Agent')).toBeUndefined()

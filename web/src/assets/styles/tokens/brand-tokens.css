@@ -4,9 +4,9 @@
  * Every mark sits on one paper: white in light, a #303030 charcoal in dark, so a
  * row of logos reads as one set. Marks are told apart from their surroundings by
  * lightness alone; only a light channel tile keeps a 0.5px line, where white paper
- * meets a white pane. Five brands ship on their own ground; in dark, three of them
- * (Mochy, Kimi, OpenRouter, all black) move onto the charcoal paper instead, and
- * only Xiaomi's orange and AIHubMix's blue keep theirs.
+ * meets a white pane. Six brands ship on their own ground; in dark, four of them
+ * (Mochy, Kimi, Zhipu, OpenRouter, all black or charcoal) move onto the charcoal paper
+ * instead, and only Xiaomi's orange and AIHubMix's blue keep theirs.
  *
  * In dark the gradient logos lift their stops (--icon-*) toward the light, hue
  * kept, so they hold contrast on the charcoal; in light the SVG's own stops apply.
@@ -25,6 +25,8 @@
   --brand-mochy-fg: oklch(1 0 0);
   --brand-kimi-ground: oklch(0 0 0);
   --brand-kimi-fg: oklch(1 0 0);
+  --brand-zhipu-ground: oklch(0.2931 0 0);
+  --brand-zhipu-fg: oklch(1 0 0);
   --brand-xiaomi-ground: oklch(0.6996 0.202 44.44);
   --brand-xiaomi-fg: oklch(1 0 0);
   --brand-openrouter-ground: oklch(0.128 0.0125 218.21);
@@ -34,7 +36,6 @@
   --brand-claude-fg: oklch(0.6724 0.1308 38.76);
   --brand-deepseek-fg: oklch(0.5915 0.2202 269.6);
   --brand-qwen-fg: oklch(0.4794 0.2946 264.64);
-  --brand-zhipu-fg: oklch(0.5518 0.2465 267.93);
   --brand-siliconflow-fg: oklch(0.5194 0.2684 288.18);
   /* unset, so a light export inside a dark page falls back to the SVG's own stops */
   --icon-meta-0: initial;
@@ -58,11 +59,11 @@
   --brand-mono-fg: oklch(0.968 0.0027 286.4);
   --brand-mochy-ground: var(--brand-paper);
   --brand-kimi-ground: var(--brand-paper);
+  --brand-zhipu-ground: var(--brand-paper);
   --brand-openrouter-ground: var(--brand-paper);
   --brand-claude-fg: oklch(0.73 0.126 38.76);
   --brand-deepseek-fg: oklch(0.72 0.143 269.6);
   --brand-qwen-fg: oklch(0.72 0.142 264.64);
-  --brand-zhipu-fg: oklch(0.72 0.143 267.93);
   --brand-siliconflow-fg: oklch(0.72 0.153 288.18);
   --icon-meta-0: #469dff;
   --icon-meta-1: #62b1ff;

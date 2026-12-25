@@ -37,25 +37,35 @@ const emitBranch = (direction: -1 | 1) => {
     <button
       type="button"
       aria-label="上一个分支"
-      class="grid h-6 w-6 place-items-center rounded-full hover:bg-fill-1 hover:text-ink transition-colors"
+      class="branch-step-btn relative grid h-6 w-6 place-items-center rounded-full transition-colors hover:bg-fill-1 hover:text-ink"
       :disabled="disabled || branchInfo?.current === 1"
-      :class="disabled || branchInfo?.current === 1 ? 'opacity-35 cursor-not-allowed' : ''"
+      :class="disabled || branchInfo?.current === 1 ? 'cursor-not-allowed opacity-35' : ''"
       @click="emitBranch(-1)"
     >
-      <ChevronLeft class="w-3 h-3" />
+      <ChevronLeft class="h-3 w-3" />
     </button>
     <span class="select-none tabular-nums">{{ branchLabel }}</span>
     <button
       type="button"
       aria-label="下一个分支"
-      class="grid h-6 w-6 place-items-center rounded-full hover:bg-fill-1 hover:text-ink transition-colors"
+      class="branch-step-btn relative grid h-6 w-6 place-items-center rounded-full transition-colors hover:bg-fill-1 hover:text-ink"
       :disabled="disabled || branchInfo?.current === branchInfo?.total"
       :class="
-        disabled || branchInfo?.current === branchInfo?.total ? 'opacity-35 cursor-not-allowed' : ''
+        disabled || branchInfo?.current === branchInfo?.total ? 'cursor-not-allowed opacity-35' : ''
       "
       @click="emitBranch(1)"
     >
-      <ChevronRight class="w-3 h-3" />
+      <ChevronRight class="h-3 w-3" />
     </button>
   </div>
 </template>
+
+<style scoped>
+@media (pointer: coarse) {
+  .branch-step-btn::before {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+}
+</style>

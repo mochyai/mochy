@@ -47,7 +47,7 @@ afterEach(() => {
 })
 
 const openToolsSection = async (w: VueWrapper) => {
-  const tile = w.findAll('button[aria-expanded]').find((b) => b.text().includes('能力'))
+  const tile = w.findAll('button').find((b) => b.text().includes('能力'))
   expect(tile).toBeDefined()
   await tile!.trigger('click')
   await flushPromises()
@@ -63,7 +63,6 @@ describe('SessionPanel capabilities and global default image model drill-in', ()
     wrapper = mount(SessionPanel, {
       attachTo: document.body,
       props: {
-        layout: 'tiles',
         open: true,
         conversationId: 'thread-img',
         mode: 'agent',
@@ -124,7 +123,6 @@ describe('SessionPanel capabilities and global default image model drill-in', ()
     wrapper = mount(SessionPanel, {
       attachTo: document.body,
       props: {
-        layout: 'drawer',
         open: true,
         conversationId: 'thread-no-img',
         mode: 'agent',
@@ -149,12 +147,11 @@ describe('SessionPanel capabilities and global default image model drill-in', ()
     expect(wrapper.find('[data-testid="session-image-model-trigger"]').exists()).toBe(false)
   })
 
-  it('steps back from level-3 image model to tools on Escape and close in drawer layout', async () => {
+  it('steps back from level-3 image model to tools on Escape and resets to tile grid on close', async () => {
     const model: DraftConfig = makeDraft({ tools: ['web', 'image'] })
     wrapper = mount(SessionPanel, {
       attachTo: document.body,
       props: {
-        layout: 'drawer',
         open: true,
         conversationId: 'thread-drawer',
         mode: 'agent',
@@ -179,18 +176,18 @@ describe('SessionPanel capabilities and global default image model drill-in', ()
     await flushPromises()
     expect(wrapper.find('[role="menu"][aria-label="默认画图模型"]').exists()).toBe(true)
 
-    // Escape steps back to tools without closing the drawer.
+    // Escape steps back to tools without closing the popover.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
     expect(wrapper.emitted('close')).toBeUndefined()
     expect(wrapper.find('[data-testid="session-image-model-trigger"]').exists()).toBe(true)
 
-    // Closing while on level-3 resets expanded back to tools for next open.
+    // Closing while on level-3 resets page back to the tile grid for next open.
     await wrapper.get('[data-testid="session-image-model-trigger"]').trigger('click')
     await flushPromises()
     await wrapper.setProps({ open: false })
     await wrapper.setProps({ open: true })
     await flushPromises()
-    expect(wrapper.find('[data-testid="session-image-model-trigger"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="session-tile-grid"]').exists()).toBe(true)
   })
 })

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { AlertCircle, ChevronRight, FileText } from '@/shared/icons'
 import type { ToolOutputMeta } from '@/features/chat/types'
 import { useFilePreviewStore } from '@/features/file-preview'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -44,14 +45,12 @@ function openSavedOutput() {
 </script>
 
 <template>
-  <button
+  <component
+    :is="framed ? 'button' : ToolCallPanel"
     v-if="canOpen"
-    type="button"
-    :class="
-      framed
-        ? 'group mt-2 flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-line bg-fill-1 px-3 py-2 text-left transition-colors duration-(--motion-fade-duration) ease-fade hover:bg-fill-2 active:bg-fill-2 motion-reduce:transition-none'
-        : 'group -mx-1.5 mt-1.5 flex w-[calc(100%+0.75rem)] min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors duration-(--motion-fade-duration) ease-fade hover:bg-fill-1 active:bg-fill-2 motion-reduce:transition-none'
-    "
+    v-bind="framed ? { type: 'button' } : { as: 'button', padding: 'bar' }"
+    class="group flex w-full min-w-0 cursor-pointer items-center text-left transition-colors duration-(--motion-fade-duration) ease-fade hover:bg-fill-2 active:bg-fill-2 motion-reduce:transition-none"
+    :class="framed ? 'mt-2 gap-3 rounded-lg border border-line bg-fill-1 px-3 py-2' : 'mt-1 gap-2'"
     :aria-label="`${output.complete ? '完整结果已保存' : '仅保存部分结果'}，查看保存内容：${fileName}（${formattedSize}）`"
     @click="openSavedOutput"
   >
@@ -92,20 +91,21 @@ function openSavedOutput() {
         class="h-3.5 w-3.5 text-ink-3 transition-transform duration-(--motion-fade-duration) ease-fade group-hover:translate-x-0.5 group-hover:text-ink motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
       />
     </span>
-  </button>
+  </component>
 
-  <div
+  <component
+    :is="framed ? 'div' : ToolCallPanel"
     v-else
+    v-bind="framed ? {} : { padding: 'bar', tone: 'warn' }"
     role="status"
+    class="tool-output-failed flex items-start gap-2"
     :class="
-      framed
-        ? 'tool-output-failed mt-2 flex items-start gap-2 rounded-lg bg-warn-soft px-3 py-2 text-xs leading-5 text-warn-ink'
-        : 'tool-output-failed mt-1.5 flex items-start gap-2 rounded-md bg-warn-soft px-2.5 py-1.5 text-xs leading-relaxed text-warn-ink'
+      framed ? 'mt-2 rounded-lg bg-warn-soft px-3 py-2 text-xs leading-5 text-warn-ink' : 'mt-1'
     "
   >
     <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
     <span class="min-w-0 flex-1">结果过长，保存未成功，当前仅显示预览</span>
-  </div>
+  </component>
 </template>
 
 <style scoped>

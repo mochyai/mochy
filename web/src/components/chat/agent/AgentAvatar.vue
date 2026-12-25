@@ -24,7 +24,8 @@ const initial = computed(() => {
   return (/[\p{L}\p{N}]/u.exec(segment)?.[0] ?? '').toUpperCase()
 })
 // The 32px list avatar gets a larger mark so the symbol's motion stays legible; a fill avatar
-// takes the smallest.
+// takes the smallest. Standalone 20px sender/composer avatars keep the corner mark so Agents
+// remain distinguishable from bare models.
 const markSize = computed(() => ({ xs: 7, sm: 8, md: 10, title: 11, lg: 12, fill: 7 })[props.size])
 // The bare symbol matches the ink footprint of the empty-chat bubble fallback: 17px on the
 // 32px list avatar and on the 28px title avatar.
@@ -44,7 +45,7 @@ const symbolSize = computed(
       v-else-if="isAgentSymbol"
       :size="symbolSize"
       :state="state"
-      class="text-primary/75"
+      class="text-accent-ink"
     />
     <span v-else class="agent-initial" aria-hidden="true"
       ><span>{{ initial }}</span></span
@@ -99,7 +100,7 @@ const symbolSize = computed(
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: hsl(var(--muted));
+  background: var(--fill-2);
   color: var(--ink-2);
   font-weight: 600;
   line-height: 1;
@@ -117,8 +118,8 @@ const symbolSize = computed(
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: hsl(var(--background));
-  color: hsl(var(--primary) / 0.8);
+  background: var(--plate-solid);
+  color: var(--accent-ink);
 }
 .agent-avatar-sm .agent-mark {
   width: 11px;

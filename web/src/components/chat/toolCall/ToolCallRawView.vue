@@ -4,6 +4,8 @@ import type { ToolCallState } from '@/features/chat/types'
 import type { ToolCallIndicatorStatus } from '@/features/chat/utils/toolCallDisplayStatus'
 import CollapsibleContent from './CollapsibleContent.vue'
 import ToolCallSection from './ToolCallSection.vue'
+import ToolCallDivider from './toolShell/ToolCallDivider.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import { cachedFormatValue, isCollapsible, isPlainObject } from './toolCallFormat'
 import { provideRetainedScope } from '../retainedState'
 import { useDisplaySequence } from '../messageBubble/useDisplaySequence'
@@ -12,6 +14,7 @@ import { useRawToolStream } from '../toolStream/useRawToolStream'
 const props = defineProps<{
   toolCall: ToolCallState
   framed?: boolean
+  hideHeader?: boolean
   toolCallCompact: boolean
   status: ToolCallIndicatorStatus
   parsedArgs?: unknown
@@ -86,31 +89,48 @@ const statusDotClass = computed(() => {
   <!-- Compact mode (E1 terminal block): brand left-rail + mono, args demoted
        to a faint subtitle line under the tool name, output below a divider. -->
   <template v-if="toolCallCompact">
-    <div class="font-mono" :class="{ 'tool-term': framed }">
+    <component
+      :is="framed ? 'div' : ToolCallPanel"
+      :mono="!framed || undefined"
+      :class="framed ? 'font-mono tool-term' : undefined"
+    >
       <!-- Title row (inline flow so the args continue on the same line after
            the name and wrap full-width if long): status dot + prompt + tool
-           name + faint inline scalar args. Complex values still fall through
-           to collapsible blocks below. -->
-      <div class="text-xs leading-relaxed [overflow-wrap:anywhere]">
-        <span
-          :class="['inline-block w-1.5 h-1.5 rounded-full align-middle mr-1.5', statusDotClass]"
-        />
-        <span class="text-primary">›</span>
-        <span class="text-ink-2 ml-1">{{ toolCall.name }}</span>
+           name + faint inline scalar args. When hosted under ToolCallHeader
+           (hideHeader), omit the duplicate dot and tool name. -->
+      <div
+        v-if="!hideHeader || resolvedDisplayInlineArgs"
+        class="text-xs leading-5 [overflow-wrap:anywhere]"
+      >
+        <template v-if="!hideHeader">
+          <span
+            :class="['inline-block w-1.5 h-1.5 rounded-full align-middle mr-1.5', statusDotClass]"
+          />
+          <span class="text-ink-3">›</span>
+          <span class="text-ink-2 ml-1">{{ toolCall.name }}</span>
+        </template>
         <!-- Args subtitle, typewriter-smoothed. inlineArgsText uses real spaces
              and " · " separators (no margin-only gaps) so the line can break
              BETWEEN args instead of gluing the whole run into one unbreakable
              block. -->
         <span
           v-if="resolvedDisplayInlineArgs"
-          class="ml-3.5 text-meta text-ink-3 whitespace-pre-wrap"
+          class="text-meta text-ink-3 whitespace-pre-wrap"
+          :class="hideHeader ? '' : 'ml-3.5'"
           >{{ resolvedDisplayInlineArgs
           }}<span v-if="!resolvedArgsComplete" class="tool-args-cursor" aria-hidden="true"
         /></span>
       </div>
 
       <!-- Complex args: each as a labelled collapsible block under the subtitle -->
-      <div v-if="resolvedBlockArgs?.length" class="mt-1 ml-[14px] space-y-1">
+      <div
+        v-if="resolvedBlockArgs?.length"
+        class="space-y-1"
+        :class="[
+          hideHeader ? '' : 'ml-[14px]',
+          !hideHeader || resolvedDisplayInlineArgs ? 'mt-1' : '',
+        ]"
+      >
         <div v-for="[key, val] in resolvedBlockArgs" :key="'blk-' + key" class="text-xs">
           <div class="text-meta text-ink-3 mb-0.5">{{ key }}</div>
           <ToolCallSection
@@ -134,25 +154,31 @@ const statusDotClass = computed(() => {
       <!-- Output: plain text below a hairline divider. Rule 4: stays hidden
            until the input typewriter is view-complete (argsComplete); then it
            appears and types in via the budget-mode channel (displayOutput). -->
+      <ToolCallDivider
+        v-if="
+          resolvedHasResult &&
+          resolvedArgsComplete &&
+          (!hideHeader || resolvedDisplayInlineArgs || resolvedBlockArgs?.length)
+        "
+      />
       <CollapsibleContent
         v-if="resolvedHasResult && resolvedArgsComplete"
         retain-name="result"
-        class="mt-1.5 pt-1.5 tool-term-divider"
         :text="resolvedDisplayOutput"
         :collapsible="isCollapsible(resolvedParsedResult)"
         :streaming="false"
-        content-class="text-xs text-ink-soft whitespace-pre-wrap [overflow-wrap:anywhere]"
+        content-class="text-xs leading-5 text-ink-soft whitespace-pre-wrap [overflow-wrap:anywhere]"
       />
-    </div>
+    </component>
   </template>
 
   <!-- Classic mode: tool name header + card sections -->
   <template v-else>
-    <div class="flex items-center gap-1.5 mb-1.5 ml-0.5">
+    <div v-if="!hideHeader" class="flex items-center gap-1.5 mb-1.5 ml-0.5">
       <span :class="['inline-block w-1.5 h-1.5 rounded-full shrink-0', statusDotClass]" />
       <span class="font-mono text-xs text-ink-2">{{ toolCall.name }}</span>
     </div>
-    <div v-if="resolvedHasArgs || resolvedHasResult" class="space-y-2">
+    <div v-if="resolvedHasArgs || resolvedHasResult" class="space-y-1">
       <ToolCallSection
         v-if="resolvedHasArgs"
         label="Input"

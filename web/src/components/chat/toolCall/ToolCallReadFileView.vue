@@ -82,7 +82,7 @@ function showPreview() {
 </script>
 
 <template>
-  <div v-if="variant === 'row'" class="relative mt-1 text-xs">
+  <div v-if="variant === 'row'" class="relative text-xs">
     <div
       :ref="setPreviewTriggerRef"
       :role="previewable ? 'button' : undefined"
@@ -117,21 +117,21 @@ function showPreview() {
       <ToolCallPreviewTransition>
         <span
           v-if="previewOpen && previewable"
-          class="pointer-events-none fixed z-50 block rounded-md border border-edge bg-popover p-2 text-left text-ink shadow-2"
+          class="pointer-events-none fixed z-50 block overflow-hidden rounded-md border border-edge bg-popover text-left text-ink shadow-2"
           :style="previewStyle"
         >
-          <span class="mb-1 block truncate font-mono text-meta text-ink-2">
+          <span class="block truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
             {{ read.filePath || '读取内容' }}
           </span>
           <span
             :ref="setPreviewBodyRef"
-            class="block overflow-auto tool-code-well py-1"
+            class="mx-1.5 mb-1.5 block overflow-auto tool-code-well py-1"
             :style="{ maxHeight: `${previewBodyMaxHeight}px` }"
           >
             <ToolCallFileLines :lines="read.lines" />
             <span
               v-if="read.lines.length === 0"
-              class="block whitespace-pre-wrap px-2 py-1 font-mono text-xs leading-4 text-ink-soft [overflow-wrap:anywhere]"
+              class="block whitespace-pre-wrap px-2.5 py-1 font-mono text-xs leading-5 text-ink-soft [overflow-wrap:anywhere]"
             >
               {{ read.content }}
             </span>
@@ -147,7 +147,7 @@ function showPreview() {
     :role="previewable ? 'button' : undefined"
     :tabindex="previewable ? 0 : undefined"
     :aria-label="previewable ? previewLabel : undefined"
-    class="relative inline-flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-ink-2 outline-none"
+    class="relative inline-flex min-w-0 shrink-0 items-center gap-2 text-xs text-ink-2 outline-none"
     :class="previewable ? 'cursor-default rounded-sm transition-colors hover:text-ink-soft' : ''"
     @mouseenter="showPreview"
     @mouseleave="hidePreview"
@@ -161,7 +161,10 @@ function showPreview() {
       <ToolStreamText v-if="hasPath" :text="displayFileName" :streaming="isPathStreaming" />
       <template v-else>{{ displayFileName }}</template>
     </span>
-    <span v-if="filters.length" class="inline-flex shrink-0 items-center gap-1">
+    <span
+      v-if="filters.length"
+      class="tool-header-meta-optional inline-flex shrink-0 items-center gap-1.5"
+    >
       <span
         v-for="filter in filters"
         :key="filter"
@@ -175,21 +178,21 @@ function showPreview() {
       <ToolCallPreviewTransition>
         <span
           v-if="previewOpen && previewable"
-          class="pointer-events-none fixed z-50 block rounded-md border border-edge bg-popover p-2 text-left text-ink shadow-2"
+          class="pointer-events-none fixed z-50 block overflow-hidden rounded-md border border-edge bg-popover text-left text-ink shadow-2"
           :style="previewStyle"
         >
-          <span class="mb-1 block truncate font-mono text-meta text-ink-2">
+          <span class="block truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
             {{ read.filePath || '读取内容' }}
           </span>
           <span
             :ref="setPreviewBodyRef"
-            class="block overflow-auto tool-code-well py-1"
+            class="mx-1.5 mb-1.5 block overflow-auto tool-code-well py-1"
             :style="{ maxHeight: `${previewBodyMaxHeight}px` }"
           >
             <ToolCallFileLines :lines="read.lines" />
             <span
               v-if="read.lines.length === 0"
-              class="block whitespace-pre-wrap px-2 py-1 font-mono text-xs leading-4 text-ink-soft [overflow-wrap:anywhere]"
+              class="block whitespace-pre-wrap px-2.5 py-1 font-mono text-xs leading-5 text-ink-soft [overflow-wrap:anywhere]"
             >
               {{ read.content }}
             </span>

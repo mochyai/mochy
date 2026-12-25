@@ -11,6 +11,7 @@ import { computed, ref } from 'vue'
 import { ChevronDown, ChevronUp } from '@/shared/icons'
 import { useHeightFold } from '../useHeightFold'
 import { useToolInnerFoldForceOpen } from '../useToolAutoDisclosure'
+import { foldMaskStyle, foldPocketStyle } from './foldVisual'
 
 const props = withDefaults(
   defineProps<{
@@ -19,8 +20,21 @@ const props = withDefaults(
     foldedHeight: string
     toggle?: 'corner' | 'below'
     pin?: 'top' | 'bottom'
+    expandLabel?: string
+    collapseLabel?: string
+    expandText?: string
+    collapseText?: string
+    toggleClass?: string
   }>(),
-  { toggle: 'corner', pin: 'top' }
+  {
+    toggle: 'corner',
+    pin: 'top',
+    expandLabel: '展开全部内容',
+    collapseLabel: '收起内容',
+    expandText: '展开',
+    collapseText: '收起',
+    toggleClass: '',
+  }
 )
 
 const open = defineModel<boolean>('open', { required: true })
@@ -31,21 +45,21 @@ const effectiveCollapsible = computed(() => props.collapsible && !forceOpen.valu
 const folded = computed(() => effectiveCollapsible.value && !open.value)
 const clipped = computed(() => folded.value || fold.moving.value)
 const corner = computed(() => effectiveCollapsible.value && props.toggle === 'corner')
-const mask = computed(() => {
-  if (!effectiveCollapsible.value) return {}
+const edge = computed(() => {
+  if (!effectiveCollapsible.value) return 1
   const openness = fold.openness.value
-  const edge = openness === undefined ? (folded.value ? 0 : 1) : openness
-  if (edge >= 1) return {}
-  const direction = props.pin === 'bottom' ? 'to top' : 'to bottom'
-  // Only the line cut through fades: the whole lines on the pinned side stay legible.
-  const gradient = `linear-gradient(${direction}, black calc(100% - 0.5rem), rgb(0 0 0 / ${+edge.toFixed(3)}) 100%)`
-  return { maskImage: gradient, WebkitMaskImage: gradient }
+  return openness === undefined ? (folded.value ? 0 : 1) : openness
 })
+const showPocket = computed(() => effectiveCollapsible.value && edge.value < 1)
+const pocketStyle = computed(() => foldPocketStyle(edge.value))
+const mask = computed(() =>
+  effectiveCollapsible.value ? foldMaskStyle(edge.value, { pin: props.pin }) : {}
+)
 const toggleFold = () => fold.toggle(() => (open.value = !open.value))
 </script>
 
 <template>
-  <div :class="corner ? 'relative' : ''">
+  <div class="relative">
     <!-- The folded height is a class: the fold's motion writes and clears inline heights. -->
     <div
       ref="content"
@@ -55,30 +69,50 @@ const toggleFold = () => fold.toggle(() => (open.value = !open.value))
         clipped ? 'overflow-hidden' : '',
         clipped && pin === 'bottom' ? 'flex flex-col justify-end [&>*]:shrink-0' : '',
       ]"
-      :style="[
-        { '--fold-height': foldedHeight },
-        corner ? { '--fold-reserve': '3.5rem' } : {},
-        mask,
-      ]"
+      :style="[{ '--fold-height': foldedHeight }, corner ? { '--fold-reserve': '4rem' } : {}, mask]"
     >
       <!-- Folded and at rest, a list need only mount what shows. -->
       <slot :resting-folded="folded && !fold.moving.value" />
     </div>
+    <span
+      v-if="showPocket"
+      aria-hidden="true"
+      :class="[
+        'pointer-events-none z-10 block h-0',
+        pin === 'bottom' ? 'absolute inset-x-0 top-0' : 'relative',
+      ]"
+    >
+      <span
+        :class="[
+          'tool-fold-pocket',
+          pin === 'bottom' ? 'tool-fold-pocket--top' : 'tool-fold-pocket--bottom',
+        ]"
+        :style="pocketStyle"
+      />
+    </span>
     <button
       v-if="effectiveCollapsible"
       type="button"
       data-share-ui="true"
-      class="flex cursor-pointer items-center gap-0.5 text-xs text-ink-3 hover:text-ink-soft"
+      class="flex cursor-pointer items-center gap-1 text-xs transition-colors"
       :class="
         corner
           ? [
-              'absolute right-0 z-10 h-[1.2rem] rounded-sm bg-fill-1 pl-1 pr-0.5 leading-none',
-              pin === 'bottom' ? 'top-0' : 'bottom-0',
+              'absolute right-0 z-20 h-5 px-1.5 leading-none',
+              open
+                ? 'rounded-sm bg-fill-1 text-ink-3 hover:bg-fill-2 hover:text-ink-soft'
+                : 'tool-fold-pill rounded-md text-ink-2 hover:text-ink',
+              pin === 'bottom' ? (open ? 'top-0' : 'top-0.5') : open ? 'bottom-0' : 'bottom-0.5',
             ]
-          : 'mt-1'
+          : [
+              'mt-1 rounded-sm py-0.5 text-left hover:bg-fill-1',
+              toggleClass ? ['w-full', toggleClass] : '-mx-1.5 w-[calc(100%+0.75rem)] px-1.5',
+              open ? 'text-ink-3 hover:text-ink-soft' : 'text-ink-2 hover:text-ink',
+            ]
       "
       :aria-expanded="open"
-      :aria-label="open ? '收起内容' : '展开全部内容'"
+      :aria-label="open ? collapseLabel : expandLabel"
+      :title="open ? collapseLabel : expandLabel"
       @click="toggleFold"
     >
       <template v-if="corner && pin === 'bottom'">
@@ -89,7 +123,7 @@ const toggleFold = () => fold.toggle(() => (open.value = !open.value))
         <ChevronDown v-if="!open" class="h-3.5 w-3.5" />
         <ChevronUp v-else class="h-3.5 w-3.5" />
       </template>
-      {{ open ? '收起' : '展开' }}
+      {{ open ? collapseText : expandText }}
     </button>
   </div>
 </template>

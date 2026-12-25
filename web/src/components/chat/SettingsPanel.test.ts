@@ -32,7 +32,7 @@ it('refreshes grouped display toggles on entry and re-entry without runtime erro
   try {
     await flushPromises()
     // Theme plus the two-mode choices stay segmented; yes/no items are switches.
-    expect(wrapper.findAll('.settings-toggle')).toHaveLength(11)
+    expect(wrapper.findAll('.settings-toggle')).toHaveLength(10)
     expect(wrapper.findAll('[role="switch"]')).toHaveLength(5)
     expect(errorHandler).not.toHaveBeenCalled()
     await wrapper.setProps({ section: 'features' })

@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { FileText } from '@/shared/icons'
+import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
+import ToolInnerFold from './toolFold/ToolInnerFold.vue'
+import ToolCallDivider from './toolShell/ToolCallDivider.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import type { FriendlyGlobView } from './toolCallFriendly'
 import ToolCallFileListTransition from './ToolCallFileListTransition.vue'
 import { useToolCallFileListAnimation } from './useToolCallFileListAnimation'
@@ -13,14 +17,25 @@ const props = defineProps<{
   animateInitialFileList?: boolean
 }>()
 
-const MAX_VISIBLE_FILES = 8
+// Fold past four rows with an optical half-line peek on the fifth, matching Grep & WebSearch.
+const FOLDED_ROWS = 4
+const FOLDED_HEIGHT = 'calc(4 * 1.25rem + 0.25rem + 0.75rem)'
+const open = useInnerFold('glob')
+const forceOpen = useToolInnerFoldForceOpen()
+const foldable = computed(() => props.glob.files.length > FOLDED_ROWS)
+const shownFiles = (restingFolded: boolean) =>
+  restingFolded ? props.glob.files.slice(0, FOLDED_ROWS + 1) : props.glob.files
 
-const visibleFiles = computed(() => props.glob.files.slice(0, MAX_VISIBLE_FILES))
 const hiddenFileCount = computed(() =>
-  Math.max(0, props.glob.fileCount - visibleFiles.value.length)
+  Math.max(
+    0,
+    props.glob.fileCount -
+      (foldable.value && !open.value && !forceOpen.value ? FOLDED_ROWS : props.glob.files.length)
+  )
 )
+
 const fileListAnimation = useToolCallFileListAnimation({
-  itemCount: computed(() => visibleFiles.value.length),
+  itemCount: computed(() => props.glob.files.length),
   isRunning: computed(() => props.isRunning),
   appear: computed(() => props.animateInitialFileList),
 })
@@ -34,7 +49,7 @@ const resultSummary = computed(() => {
 </script>
 
 <template>
-  <div class="mt-2 space-y-0.5 text-xs">
+  <ToolCallPanel class="space-y-1">
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
       <span class="font-mono text-ink-soft [overflow-wrap:anywhere]">
         <ToolStreamText v-if="glob.pattern" :text="glob.pattern" :streaming="argsStreaming" />
@@ -49,31 +64,37 @@ const resultSummary = computed(() => {
 
     <div class="flex min-w-0 items-center gap-1 text-meta text-ink-3">
       <span>{{ resultSummary }}</span>
+      <span v-if="hiddenFileCount > 0" class="text-ink-3"> · +{{ hiddenFileCount }} </span>
     </div>
 
-    <div v-if="glob.noMatches" class="py-1 text-meta text-ink-3">没有匹配的文件。</div>
+    <ToolCallDivider v-if="glob.noMatches || glob.files.length > 0" tight />
 
-    <div v-else>
+    <div v-if="glob.noMatches" class="text-meta text-ink-3">没有匹配的文件。</div>
+
+    <ToolInnerFold
+      v-else
+      v-slot="{ restingFolded }"
+      v-model:open="open"
+      :collapsible="foldable"
+      :folded-height="FOLDED_HEIGHT"
+      toggle="below"
+    >
       <ToolCallFileListTransition
-        class="space-y-0"
+        class="space-y-1"
         :is-running="isRunning"
         :animate="fileListAnimation.shouldAnimate.value"
         :appear="fileListAnimation.shouldAppear.value"
         @settled="fileListAnimation.settled"
       >
         <div
-          v-for="file in visibleFiles"
+          v-for="file in shownFiles(restingFolded)"
           :key="file.id"
-          class="mt-1 flex min-w-0 items-center gap-1.5 rounded-sm px-0.5 py-0 font-mono text-xs leading-4 text-ink-soft transition-colors hover:bg-fill-1"
+          class="-mx-1 flex min-w-0 items-center gap-1.5 rounded-sm px-1 py-0 font-mono text-xs leading-4 text-ink-soft transition-colors hover:bg-fill-1"
         >
           <FileText class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
           <span class="truncate">{{ file.path }}</span>
         </div>
       </ToolCallFileListTransition>
-
-      <div v-if="hiddenFileCount > 0" class="mt-1 px-0.5 text-meta text-ink-3">
-        另有 {{ hiddenFileCount }} 个文件
-      </div>
-    </div>
-  </div>
+    </ToolInnerFold>
+  </ToolCallPanel>
 </template>

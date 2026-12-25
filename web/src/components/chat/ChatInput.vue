@@ -616,7 +616,7 @@ defineExpose({
         :disabled="!canUploadImages()"
         :class="
           cn(
-            'p-2 rounded-md transition-all duration-200 flex items-center justify-center shrink-0',
+            'p-2 rounded-full transition-all duration-200 flex items-center justify-center shrink-0',
             !canUploadImages()
               ? 'bg-transparent text-ink-2 cursor-not-allowed opacity-50'
               : 'bg-fill-1 text-ink-2 hover:bg-fill-2'
@@ -654,10 +654,6 @@ defineExpose({
         <slot name="toolbar" />
       </div>
       <div class="chat-input-actions flex items-end gap-2 shrink-0">
-        <span v-if="integrated && !editing" class="chat-input-shortcut">
-          <span><kbd>Enter</kbd>{{ isStreaming ? '排队' : '发送' }}</span>
-          <span><kbd>Shift + Enter</kbd>换行</span>
-        </span>
         <button
           v-if="editing"
           type="button"
@@ -676,7 +672,7 @@ defineExpose({
           title="停止生成（双击 Esc）"
           @click="handleStop"
         >
-          <Square class="w-4 h-4" />
+          <Square class="chat-input-stop-icon w-4 h-4" />
         </button>
         <button
           v-else-if="canContinue && !hasContent"
@@ -687,7 +683,7 @@ defineExpose({
           title="从中断处接着运行"
           @click="emit('continue')"
         >
-          <Play class="w-4 h-4" />
+          <Play class="chat-input-play-icon w-4 h-4" />
         </button>
         <!-- mousedown.prevent:点按钮不让输入框失焦,iOS 键盘留着,和键盘上的"发送"一致;
              收键盘会让视口变化、整页重排,正是发送那一下卡顿的来源。iOS 的失焦发生在
@@ -702,7 +698,7 @@ defineExpose({
               'chat-input-send chat-input-button',
               canSend
                 ? 'bg-accent-color text-on-accent hover:bg-accent-hover'
-                : 'bg-fill-2 text-ink-3 cursor-not-allowed'
+                : 'bg-fill-1 text-ink-3 cursor-not-allowed'
             )
           "
           :title="
@@ -716,7 +712,7 @@ defineExpose({
           @click="handleSend"
         >
           <Check v-if="editing" class="w-4 h-4" />
-          <Send v-else class="w-4 h-4" />
+          <Send v-else class="chat-input-send-icon w-4 h-4" />
         </button>
       </div>
     </div>
@@ -729,7 +725,7 @@ defineExpose({
     >
       <div v-if="isDragOver && props.enableDropZone !== false" class="flow-root">
         <div
-          class="mt-2 rounded-md border border-dashed border-primary/40 bg-accent-fill-1 px-2 py-1 text-center text-xs text-primary/80"
+          class="mt-2 rounded-md border border-dashed border-accent-color/40 bg-accent-fill-1 px-2 py-1 text-center text-xs text-accent-ink"
         >
           {{ allowAnyFile ? '松开即可上传文件' : '松开即可上传图片' }}
         </div>
@@ -748,7 +744,7 @@ defineExpose({
 .chat-input-integrated {
   position: relative;
   margin: 4px 16px max(8px, env(safe-area-inset-bottom));
-  padding: 12px 12px 8px 16px;
+  padding: 10px 12px;
   border-radius: 16px;
   transition: box-shadow 180ms ease;
 }
@@ -765,7 +761,7 @@ defineExpose({
   grid-row: 1;
   width: 100%;
   min-height: 30px;
-  padding: 2px 0;
+  padding: 2px 2px;
   border-radius: 6px;
   background: transparent;
   outline: none;
@@ -785,23 +781,7 @@ defineExpose({
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 8px;
-}
-.chat-input-shortcut {
-  display: grid;
-  justify-items: end;
-  gap: 2px;
-  flex-shrink: 0;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--ink-3);
-}
-.chat-input-shortcut kbd {
-  margin-right: 4px;
-  padding: 0 4px;
-  border-radius: 4px;
-  font: 500 11px/16px var(--font-mono);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  gap: 6px;
 }
 .chat-input-button {
   display: flex;
@@ -810,7 +790,7 @@ defineExpose({
   flex-shrink: 0;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: 9999px;
   transition:
     background-color 120ms ease,
     color 120ms ease,
@@ -823,6 +803,26 @@ defineExpose({
   grid-column: 2;
   grid-row: 2;
   align-self: center;
+  margin: -2px -2px -2px 0;
+}
+.chat-input-integrated .chat-input-button {
+  width: 38px;
+  height: 38px;
+}
+/* Paper-plane circumcenter and centroid sit top-right of its square viewBox; nudging
+   down-left puts all three tips equidistant from the circular button rim. */
+.chat-input-integrated .chat-input-send-icon {
+  width: 19px;
+  height: 19px;
+  transform: translate(-0.75px, 0.75px);
+}
+.chat-input-integrated .chat-input-stop-icon,
+.chat-input-integrated .chat-input-play-icon {
+  width: 17px;
+  height: 17px;
+}
+.chat-input-integrated .chat-input-play-icon {
+  transform: translateX(0.75px);
 }
 .chat-input-integrated .chat-input-content > button {
   grid-column: 1;
@@ -833,12 +833,6 @@ defineExpose({
   .chat-input-integrated {
     margin-inline: 12px;
     padding-inline: 12px;
-  }
-}
-/* The hints go first when the chat window (the container) can't fit the full toolbar. */
-@container chat-window (max-width: 737px) {
-  .chat-input-shortcut {
-    display: none;
   }
 }
 

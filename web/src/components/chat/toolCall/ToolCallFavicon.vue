@@ -11,10 +11,10 @@ const props = withDefaults(
     iconClass?: string
   }>(),
   {
-    fallbackClass: 'h-3 w-3 shrink-0 text-ink-3',
+    fallbackClass: 'h-3.5 w-3.5 shrink-0 text-ink-3',
     favicon: '',
     host: '',
-    iconClass: 'h-3.5 w-3.5 shrink-0 rounded-[3px] object-contain',
+    iconClass: 'h-3.5 w-3.5 shrink-0 rounded-sm object-contain',
   }
 )
 

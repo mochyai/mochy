@@ -93,8 +93,8 @@ describe('a tool showing a picture its turn already showed', () => {
   it('folds the later Read to one grey line and still opens details to the full image', async () => {
     const read = readOf('r1', [readCopy])
     const w = mountIn(turn([generate([generated])], [read]), ToolCallBubble, { toolCall: read })
-    const inline = w.get('.tool-friendly > .flex.flex-wrap')
-    expect(thumbnails(inline.element)).toEqual([])
+    const inline = w.get('[data-testid="tool-image-repeated"]').element.parentElement!
+    expect(thumbnails(inline)).toEqual([])
     expect(w.get('[data-testid="tool-image-repeated"]').text()).toBe('图片已在上方显示')
 
     const full = w.get('[data-testid="tool-images-full"]')

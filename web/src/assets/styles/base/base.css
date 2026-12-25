@@ -34,41 +34,16 @@
   html {
     overscroll-behavior-y: none;
   }
-  /* The one window light of the scene: a broad key from the top-left, a faint ambient
-   * toward the top-right, the material deepening toward the
-   * bottom-right. Every glass pane shows it through. Explicit ellipse sizes keep the
-   * light broad on tall mobile windows, too. */
+  /* Uniform canvas ground under infinite-distance achromatic daylight: flat surfaces hold
+   * constant material lightness; light appears only on 135° bevel rims, recessed grooves
+   * and hueless cast shadows. */
   body {
     background-color: var(--canvas);
-    /* Each light fades to a zero-alpha copy of itself, not to transparent: WebKit interpolates an
-     * oklch colour towards transparent black, which greys the whole window. */
-    background-image:
-      radial-gradient(
-        ellipse 90% 105% at 22% 12%,
-        var(--light-key) 0%,
-        oklch(from var(--light-key) l c h / 0) 72%
-      ),
-      radial-gradient(
-        ellipse 76% 82% at 72% 18%,
-        var(--light-ambient) 0%,
-        oklch(from var(--light-ambient) l c h / 0) 72%
-      ),
-      radial-gradient(
-        ellipse 85% 110% at 108% 108%,
-        var(--light-shade) 0%,
-        oklch(from var(--light-shade) l c h / 0) 74%
-      );
-    background-repeat: no-repeat;
   }
   /* One focus ring everywhere: the mark color clears 3:1 on every surface. */
   :focus-visible {
     outline: 2px solid var(--mark);
     outline-offset: 2px;
-  }
-  @media (prefers-reduced-transparency: reduce) {
-    body {
-      background-image: none;
-    }
   }
   @media (forced-colors: active) {
     body {
