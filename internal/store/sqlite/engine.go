@@ -28,7 +28,7 @@ var dialect = storedata.Dialect{Engine: store.EngineSQLite, Classify: classify, 
 func openEngine(path string, busy time.Duration) (*engine, error) {
 	ms := busy.Milliseconds()
 	w, err := stdsql.Open("sqlite", fileDSN(path, ms, "_txlock=immediate",
-		"journal_mode(WAL)", "synchronous(NORMAL)"))
+		"journal_mode(WAL)", "synchronous(NORMAL)", "foreign_keys(ON)"))
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func openEngine(path string, busy time.Duration) (*engine, error) {
 		_ = w.Close()
 		return nil, classify(err)
 	}
-	r, err := stdsql.Open("sqlite", fileDSN(path, ms, "", "query_only(true)"))
+	r, err := stdsql.Open("sqlite", fileDSN(path, ms, "", "query_only(true)", "foreign_keys(ON)"))
 	if err != nil {
 		_ = w.Close()
 		return nil, err
