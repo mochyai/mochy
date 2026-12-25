@@ -189,7 +189,10 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 				}
 			}
 		}
-		return s.DropFolders(a.Owner, dir)
+		if err := s.DropFolders(a.Owner, dir); err != nil {
+			return err
+		}
+		return s.DropSessionFolders(a.Owner, dir)
 	})
 }
 

@@ -59,6 +59,9 @@ type Stores struct {
 	HasSandbox bool
 	// WorldHolds binds sandbox world hold operations to a run/await Tx.
 	WorldHolds func(store.Tx) envapp.TxHolds
+	// EnvLifecycle reclaims unheld ephemeral sandbox worlds after tree/branch
+	// deletion or purge commits.
+	EnvLifecycle *envapp.Lifecycle
 	// Activity is the list every writer Tx folds its changes into last.
 	Activity actapp.Binder
 	// FileRefs cleans up conversation file references atomically during PurgeDeleted.
@@ -67,6 +70,8 @@ type Stores struct {
 	RunEnded []OnRunEnded
 	// RunStarted are the reactions host registers on run's "run started" point.
 	RunStarted []OnRunStarted
+	// BranchesPurged are the reactions host registers on run's "branches purged" point.
+	BranchesPurged []OnBranchesPurged
 	// Metrics records run lifecycle counters and histograms; nil disables recording.
 	Metrics *obs.Metrics
 }

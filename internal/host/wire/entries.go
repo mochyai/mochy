@@ -230,7 +230,7 @@ func (s *stack) registerAgent(mux *http.ServeMux) {
 		UpdatePreset:         agentapp.NewUpdatePreset(a, models, groups, s.AgentCfg.Global, s.AgentCfg.User),
 		PatchPresetOverrides: agentapp.NewPatchPresetOverrides(a, groups, s.AgentCfg.Global, s.AgentCfg.User),
 		DeletePreset:         agentapp.NewDeletePreset(a),
-		GetDraft:             agentapp.NewGetDraft(s.DB, a.Bind),
+		GetDraft:             agentapp.NewGetDraft(s.DB, a.Bind, a.BindRead),
 		EditDraft:            agentapp.NewEditDraft(a, s.Conv, s.DB, a.Bind, groups, s.AgentCfg.Global, s.AgentCfg.User, opts...),
 		DiscardDraft:         agentapp.NewDiscardDraft(s.DB, a.Bind),
 		PromoteDraft:         agentapp.NewPromoteDraft(s.DB, a.Bind, a, a),

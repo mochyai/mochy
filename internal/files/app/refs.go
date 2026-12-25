@@ -443,6 +443,34 @@ func (r *RefService) RemoveBranchRefsInTx(ctx context.Context, tx store.Tx, byOw
 	return nil
 }
 
+// RemoveTreeSessionFoldersInTx deletes files_session_folders bindings for
+// permanently purged conversation trees inside the purge transaction in sorted
+// ascending owner order.
+func (r *RefService) RemoveTreeSessionFoldersInTx(ctx context.Context, tx store.Tx, byOwner map[kernel.OwnerID][]kernel.TreeID) error {
+	if r == nil || len(byOwner) == 0 {
+		return nil
+	}
+	owners := make([]kernel.OwnerID, 0, len(byOwner))
+	for o := range byOwner {
+		owners = append(owners, o)
+	}
+	slices.Sort(owners)
+	s := r.tx.b.Bind(ctx, tx)
+	engine := engineOf(r.tx.t)
+	for _, owner := range owners {
+		if len(byOwner[owner]) == 0 {
+			continue
+		}
+		if err := s.LockOwnerNamespace(engine, owner); err != nil {
+			return err
+		}
+		if err := s.DeleteSessionFoldersByTrees(owner, byOwner[owner]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // BranchAttachmentQuery identifies one attachment part collected from a branch
 // for batched revocation and Cloud Space metadata resolution.
 type BranchAttachmentQuery struct {

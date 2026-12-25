@@ -133,6 +133,8 @@ type Store interface {
 	UploadTrees(owner kernel.OwnerID, dirs []domain.Path) (map[domain.Path]kernel.TreeID, error)
 	UpsertSessionFolder(f domain.SessionFolder) error
 	MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) error
+	DropSessionFolders(owner kernel.OwnerID, dir domain.Path) error
+	DeleteSessionFoldersByTrees(owner kernel.OwnerID, trees []kernel.TreeID) error
 
 	BackfillState(name string) (cursor string, completed bool, err error)
 	SaveBackfillState(name, cursor string, completedAt *time.Time) error

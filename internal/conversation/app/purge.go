@@ -19,21 +19,24 @@ const (
 )
 
 // Purged is what one PurgeDeletedIn did. Dropped are the branches whose
-// rows went; Nodes are the exact conversation nodes deleted by Cut so callers
-// can clean up file references accurately even on partial trims and budget cuts.
+// rows went; DroppedTrees are the trees dropped with their owner; Nodes are
+// the exact conversation nodes deleted by Cut so callers can clean up file
+// references accurately even on partial trims and budget cuts.
 type Purged struct {
 	Dropped       []kernel.BranchID
 	DroppedOwners map[kernel.BranchID]kernel.OwnerID
+	DroppedTrees  map[kernel.TreeID]kernel.OwnerID
 	Nodes         []PurgedNode
 	Entries       int
 	Trees         int
 	Times         int
+	Snapshots     int
 }
 
 // Progress reports whether the round changed anything; a round that did
 // not finds nothing due.
 func (p Purged) Progress() bool {
-	return len(p.Dropped) > 0 || p.Entries > 0 || p.Trees > 0 || p.Times > 0
+	return len(p.Dropped) > 0 || p.Entries > 0 || p.Trees > 0 || p.Times > 0 || p.Snapshots > 0
 }
 
 // PurgeDeletedIn is one round of the deleted-branch purge in r's Tx: for
@@ -50,6 +53,7 @@ func PurgeDeletedIn(ctx context.Context, r Repos, now time.Time) (Purged, error)
 	}
 	slices.SortFunc(due, func(a, b DueTree) int { return cmp.Compare(a.Tree, b.Tree) })
 	budget := PurgeEntries
+	snapSet := map[string]struct{}{}
 	for _, d := range due {
 		if budget <= 0 {
 			break
@@ -69,14 +73,21 @@ func PurgeDeletedIn(ctx context.Context, r Repos, now time.Time) (Purged, error)
 			return out, err
 		}
 		plan := domain.PlanPurge(m, deleted, now)
-		done, err := purgeTree(ctx, r, d.Owner, plan, &budget, &out)
-		if err != nil || !done {
+		done, err := purgeTree(ctx, r, d.Owner, plan, &budget, &out, snapSet)
+		if err != nil {
 			return out, err
+		}
+		if !done {
+			break
 		}
 		if plan.DropTree {
 			if err := r.Purges().DropTree(ctx, plan.Tree); err != nil {
 				return out, err
 			}
+			if out.DroppedTrees == nil {
+				out.DroppedTrees = map[kernel.TreeID]kernel.OwnerID{}
+			}
+			out.DroppedTrees[plan.Tree] = d.Owner
 			out.Trees++
 		}
 		if err := r.Purges().Schedule(ctx, plan.Times); err != nil {
@@ -84,16 +95,23 @@ func PurgeDeletedIn(ctx context.Context, r Repos, now time.Time) (Purged, error)
 		}
 		out.Times += len(plan.Times)
 	}
+	if len(snapSet) > 0 {
+		n, err := r.Purges().PurgeUnusedSnapshots(ctx, sortedHashSet(snapSet), now.Add(-domain.Retention))
+		if err != nil {
+			return out, err
+		}
+		out.Snapshots = n
+	}
 	return out, nil
 }
 
 // purgeTree runs plan's steps within budget, dropping each branch whose
 // log it emptied; done is false when the budget ran out first.
-func purgeTree(ctx context.Context, r Repos, owner kernel.OwnerID, plan domain.PurgePlan, budget *int, out *Purged) (bool, error) {
+func purgeTree(ctx context.Context, r Repos, owner kernel.OwnerID, plan domain.PurgePlan, budget *int, out *Purged, snapSet map[string]struct{}) (bool, error) {
 	var drop []kernel.BranchID
 	done := true
 	for _, s := range plan.Steps {
-		cut, head, nodes, err := r.Purges().Cut(ctx, s.Branch, s.Keep, *budget)
+		cut, head, nodes, snaps, err := r.Purges().Cut(ctx, s.Branch, s.Keep, *budget)
 		if err != nil {
 			return false, err
 		}
@@ -101,6 +119,9 @@ func purgeTree(ctx context.Context, r Repos, owner kernel.OwnerID, plan domain.P
 		out.Entries += cut
 		if len(nodes) > 0 {
 			out.Nodes = append(out.Nodes, nodes...)
+		}
+		for _, h := range snaps {
+			snapSet[h] = struct{}{}
 		}
 		if head > s.Keep {
 			done = false

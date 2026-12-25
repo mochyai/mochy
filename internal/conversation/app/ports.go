@@ -125,10 +125,11 @@ type PurgedNode struct {
 type PurgeRepo interface {
 	Due(ctx context.Context, now time.Time, limit int) ([]DueTree, error)
 	LockTree(ctx context.Context, t kernel.TreeID) (exists bool, deleted bool, err error)
-	Cut(ctx context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []PurgedNode, error)
+	Cut(ctx context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []PurgedNode, []string, error)
 	Drop(ctx context.Context, t kernel.TreeID, bs []kernel.BranchID) error
 	DropTree(ctx context.Context, t kernel.TreeID) error
 	Schedule(ctx context.Context, ts []domain.PurgeTime) error
+	PurgeUnusedSnapshots(ctx context.Context, hashes []string, olderThan time.Time) (int, error)
 }
 
 // DueTree is a tree with a deleted branch due for its purge.

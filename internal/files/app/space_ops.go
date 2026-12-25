@@ -754,6 +754,9 @@ func (s *Space) DeleteTreeWithImpact(ctx context.Context, owner kernel.OwnerID, 
 		if err := st.DropFolders(owner, dir); err != nil {
 			return err
 		}
+		if err := st.DropSessionFolders(owner, dir); err != nil {
+			return err
+		}
 		tx.OnCommit(func() {
 			deletedCount = count
 		})

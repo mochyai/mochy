@@ -62,14 +62,14 @@ func (l *loop) BeforeModelRewriteState(ctx context.Context, st *adk.ChatModelAge
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.isPureImage() {
-		a.checkPrefix(ctx, plan)
-	}
-	a.openRound()
-	msgs, oversized, err := a.materialize(plan, l.linksImages)
+	msgs, oversized, projected, err := a.materializeProjected(plan, l.linksImages, false)
 	if err != nil {
 		return ctx, st, err
 	}
+	if !a.isPureImage() {
+		a.checkPrefix(ctx, plan, projected)
+	}
+	a.openRound()
 	a.oversized = oversized
 	st.Messages = msgs
 	return ctx, st, nil

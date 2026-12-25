@@ -51,13 +51,13 @@ func (p purgeRepoFake) LockTree(_ context.Context, t kernel.TreeID) (bool, bool,
 	return ok, true, nil
 }
 
-func (p purgeRepoFake) Cut(_ context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []PurgedNode, error) {
+func (p purgeRepoFake) Cut(_ context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []PurgedNode, []string, error) {
 	t := kernel.TreeID(b)
 	head := p.f.heads[t]
 	floor := max(keep, head-kernel.Seq(n))
 	p.f.heads[t] = floor
 	p.f.calls = append(p.f.calls, fmt.Sprintf("cut %s %d", b, head-floor))
-	return int(head - floor), floor, nil, nil
+	return int(head - floor), floor, nil, nil, nil
 }
 
 func (p purgeRepoFake) Drop(_ context.Context, t kernel.TreeID, bs []kernel.BranchID) error {
@@ -76,6 +76,10 @@ func (p purgeRepoFake) DropTree(_ context.Context, t kernel.TreeID) error {
 func (p purgeRepoFake) Schedule(_ context.Context, ts []domain.PurgeTime) error {
 	p.f.calls = append(p.f.calls, fmt.Sprintf("schedule %d", len(ts)))
 	return nil
+}
+
+func (p purgeRepoFake) PurgeUnusedSnapshots(_ context.Context, _ []string, _ time.Time) (int, error) {
+	return 0, nil
 }
 
 // One round spends one budget across its trees: the first tree's plan

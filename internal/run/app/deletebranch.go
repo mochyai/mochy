@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
@@ -32,17 +34,19 @@ type Transactor interface {
 
 // DeleteDeps are what DeleteBranch opens its Tx with and writes through.
 type DeleteDeps struct {
-	Tx           Transactor
-	Runs         RunStore
-	Bind         Binder
-	Conversation *convapp.Service
-	Inbox        inboxapp.Binder
-	Exec         *execapp.Service
-	Agent        agentapp.Binder
-	Activity     actapp.Binder
-	Models       *modelapp.Router
-	FileRefs     *filesapp.RefService
-	Clock        kernel.Clock
+	Tx             Transactor
+	Runs           RunStore
+	Bind           Binder
+	Conversation   *convapp.Service
+	Inbox          inboxapp.Binder
+	Exec           *execapp.Service
+	Agent          agentapp.Binder
+	Activity       actapp.Binder
+	Models         *modelapp.Router
+	FileRefs       *filesapp.RefService
+	EnvLifecycle   *envapp.Lifecycle
+	BranchesPurged []OnBranchesPurged
+	Clock          kernel.Clock
 }
 
 // DeleteBranch is the delete of a branch with its executions, in one Tx
@@ -109,6 +113,19 @@ func (u DeleteBranch) do(ctx context.Context, owner kernel.OwnerID, b kernel.Bra
 	if err != nil {
 		return Deleted{}, err
 	}
+	if u.d.EnvLifecycle != nil {
+		if out.TreeDeleted {
+			if rerr := u.d.EnvLifecycle.ReclaimEphemeralForTree(ctx, owner, out.Tree); rerr != nil {
+				slog.WarnContext(ctx, "run: reclaim ephemeral worlds after tree delete",
+					"owner", owner, "tree", out.Tree, "err", rerr)
+			}
+		} else if len(out.Branches) > 0 {
+			if rerr := u.d.EnvLifecycle.ReclaimEphemeralForBranches(ctx, owner, out.Branches); rerr != nil {
+				slog.WarnContext(ctx, "run: reclaim ephemeral worlds after branch delete",
+					"owner", owner, "branches", len(out.Branches), "err", rerr)
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -167,8 +184,14 @@ func (u DeleteBranch) deleteIn(ctx context.Context, l *actapp.Listing, owner ker
 		}
 	}
 	if u.d.Agent != nil {
-		if err := agentapp.PurgeBranchSelections(u.d.Agent(tx), owner, gone); err != nil {
+		agentRepos := u.d.Agent(tx)
+		if err := agentapp.PurgeBranchSelections(agentRepos, owner, gone); err != nil {
 			return Deleted{}, err
+		}
+		if del.TreeDeleted {
+			if err := agentapp.PurgeTreeDrafts(agentRepos, del.Tree); err != nil {
+				return Deleted{}, err
+			}
 		}
 	}
 	roots, err := u.d.Exec.LiveBranchRunsIn(ctx, es, owner, gone)
@@ -281,6 +304,19 @@ func (u PurgeDeleted) round(ctx context.Context) (bool, error) {
 				return err
 			}
 		}
+		if u.d.Agent != nil && len(p.DroppedTrees) > 0 {
+			agentRepos := u.d.Agent(tx)
+			trees := make([]kernel.TreeID, 0, len(p.DroppedTrees))
+			for tree := range p.DroppedTrees {
+				trees = append(trees, tree)
+			}
+			slices.Sort(trees)
+			for _, tree := range trees {
+				if err := agentapp.PurgeTreeDrafts(agentRepos, tree); err != nil {
+					return err
+				}
+			}
+		}
 		if len(p.Dropped) > 0 {
 			if err := inboxapp.ForgetBranches(ctx, u.d.Inbox(tx, inboxapp.Listed{List: l}), p.Dropped); err != nil {
 				return err
@@ -291,10 +327,70 @@ func (u PurgeDeleted) round(ctx context.Context) (bool, error) {
 			if err := u.d.Models.ForgetBranchesIn(ctx, tx, p.Dropped); err != nil {
 				return err
 			}
+			if len(u.d.BranchesPurged) > 0 {
+				byOwner := droppedBranchesByOwner(p)
+				if len(byOwner) > 0 {
+					for _, fn := range u.d.BranchesPurged {
+						if err := fn(ctx, tx, byOwner); err != nil {
+							return err
+						}
+					}
+				}
+			}
 		}
 		return l.Flush(ctx)
 	})
-	return p.Progress(), err
+	if err != nil {
+		return false, err
+	}
+	if u.d.EnvLifecycle != nil {
+		u.reclaimPurgedEnvironments(ctx, p)
+	}
+	return p.Progress(), nil
+}
+
+func droppedBranchesByOwner(p convapp.Purged) map[kernel.OwnerID][]kernel.BranchID {
+	byOwner := map[kernel.OwnerID][]kernel.BranchID{}
+	for _, b := range p.Dropped {
+		if owner := p.DroppedOwners[b]; owner != "" {
+			byOwner[owner] = append(byOwner[owner], b)
+		}
+	}
+	return byOwner
+}
+
+func (u PurgeDeleted) reclaimPurgedEnvironments(ctx context.Context, p convapp.Purged) {
+	if len(p.DroppedTrees) > 0 {
+		trees := make([]kernel.TreeID, 0, len(p.DroppedTrees))
+		for tree := range p.DroppedTrees {
+			trees = append(trees, tree)
+		}
+		slices.Sort(trees)
+		for _, tree := range trees {
+			owner := p.DroppedTrees[tree]
+			if owner == "" {
+				continue
+			}
+			if err := u.d.EnvLifecycle.ReclaimEphemeralForTree(ctx, owner, tree); err != nil {
+				slog.WarnContext(ctx, "run: reclaim ephemeral worlds after tree purge",
+					"owner", owner, "tree", tree, "err", err)
+			}
+		}
+	}
+	byOwner := droppedBranchesByOwner(p)
+	if len(byOwner) > 0 {
+		owners := make([]kernel.OwnerID, 0, len(byOwner))
+		for o := range byOwner {
+			owners = append(owners, o)
+		}
+		slices.Sort(owners)
+		for _, owner := range owners {
+			if err := u.d.EnvLifecycle.ReclaimEphemeralForBranches(ctx, owner, byOwner[owner]); err != nil {
+				slog.WarnContext(ctx, "run: reclaim ephemeral worlds after branch purge",
+					"owner", owner, "branches", len(byOwner[owner]), "err", err)
+			}
+		}
+	}
 }
 
 func (u PurgeDeleted) purgeFileRefs(ctx context.Context, tx store.Tx, p convapp.Purged) error {
@@ -315,13 +411,22 @@ func (u PurgeDeleted) purgeFileRefs(ctx context.Context, tx store.Tx, p convapp.
 		}
 	}
 	if len(p.Dropped) > 0 {
-		byOwner := map[kernel.OwnerID][]kernel.BranchID{}
-		for _, b := range p.Dropped {
-			if owner := p.DroppedOwners[b]; owner != "" {
-				byOwner[owner] = append(byOwner[owner], b)
+		byOwner := droppedBranchesByOwner(p)
+		if err := u.d.FileRefs.RemoveBranchRefsInTx(ctx, tx, byOwner); err != nil {
+			return err
+		}
+	}
+	if len(p.DroppedTrees) > 0 {
+		treesByOwner := map[kernel.OwnerID][]kernel.TreeID{}
+		for tree, owner := range p.DroppedTrees {
+			if owner != "" && tree != "" {
+				treesByOwner[owner] = append(treesByOwner[owner], tree)
 			}
 		}
-		if err := u.d.FileRefs.RemoveBranchRefsInTx(ctx, tx, byOwner); err != nil {
+		for owner := range treesByOwner {
+			slices.Sort(treesByOwner[owner])
+		}
+		if err := u.d.FileRefs.RemoveTreeSessionFoldersInTx(ctx, tx, treesByOwner); err != nil {
 			return err
 		}
 	}

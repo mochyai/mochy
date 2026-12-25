@@ -356,6 +356,11 @@ func (a *attempt) materialize(p *domain.CompiledPlan, links bool) ([]*schema.Mes
 }
 
 func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint bool) ([]*schema.Message, int, error) {
+	msgs, oversized, _, err := a.materializeProjected(p, links, disableReadHint)
+	return msgs, oversized, err
+}
+
+func (a *attempt) materializeProjected(p *domain.CompiledPlan, links, disableReadHint bool) ([]*schema.Message, int, []domain.ProjectedEntry, error) {
 	mode := a.projectionMode()
 	proj := domain.ProjectContextImages(domain.ImageProjectionInput{
 		Mode:                  mode,
@@ -372,10 +377,10 @@ func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint
 		DeletedAttachments:    a.deletedAttachments,
 	})
 	if proj.Err != nil {
-		return nil, 0, proj.Err
+		return nil, 0, nil, proj.Err
 	}
 	if mode == domain.ProjectPureImage {
-		return a.renderProjected(proj.Entries, -1), 0, nil
+		return a.renderProjected(proj.Entries, -1), 0, proj.Entries, nil
 	}
 	var out []*schema.Message
 	if p.Instructions != "" {
@@ -392,7 +397,7 @@ func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint
 		}
 		m, err := a.snapshotMessage(s, own)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		out = append(out, m)
 	}
@@ -406,7 +411,7 @@ func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint
 			break
 		}
 	}
-	return out, proj.OversizedCount, nil
+	return out, proj.OversizedCount, proj.Entries, nil
 }
 
 // snapshotMessage is the user message of s; own is the projection of the
@@ -430,9 +435,10 @@ func (a *attempt) snapshotMessage(s *domain.Snapshot, own *domain.ProjectedEntry
 }
 
 // checkPrefix verifies Layer-1 rolling prefix invariance against the previous
-// compiled request in this attempt and updates prevPrefix. Caller holds mu.
-func (a *attempt) checkPrefix(ctx context.Context, p *domain.CompiledPlan) {
-	curr := p.PrefixState()
+// compiled request in this attempt (after Stage-1 image projection/eviction)
+// and updates prevPrefix. Caller holds mu.
+func (a *attempt) checkPrefix(ctx context.Context, p *domain.CompiledPlan, projected []domain.ProjectedEntry) {
+	curr := p.ProjectedPrefixState(a.timeline(), projected)
 	if a.prevPrefix != nil {
 		chk := domain.CheckPrefixDrift(*a.prevPrefix, curr)
 		if !chk.Allowed {

@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/store"
 	workapp "github.com/mochyai/mochy/internal/work/app"
@@ -184,4 +186,37 @@ func (s *Service) DrainLegacy(ctx context.Context, in workapp.AttemptInput) work
 		return s.failed(ctx, err)
 	}
 	return succeededOutcome
+}
+
+// PurgeBranches returns a run/app.OnBranchesPurged callback that deletes
+// orphaned memory_cursors and legacy memory_threads rows for permanently
+// purged branches inside the purge transaction. Safe whether memory is
+// currently enabled or disabled.
+func PurgeBranches(bind Binder) func(ctx context.Context, tx store.Tx, byOwner map[kernel.OwnerID][]kernel.BranchID) error {
+	return func(_ context.Context, tx store.Tx, byOwner map[kernel.OwnerID][]kernel.BranchID) error {
+		if bind == nil || len(byOwner) == 0 {
+			return nil
+		}
+		owners := make([]kernel.OwnerID, 0, len(byOwner))
+		for o := range byOwner {
+			owners = append(owners, o)
+		}
+		slices.Sort(owners)
+		r := bind(tx)
+		for _, o := range owners {
+			bs := slices.Clone(byOwner[o])
+			if len(bs) == 0 {
+				continue
+			}
+			slices.Sort(bs)
+			bs = slices.Compact(bs)
+			if err := r.V2.DeleteBranchCursors(o, bs); err != nil {
+				return err
+			}
+			if err := r.State.DeleteBranchThreads(o, bs); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }

@@ -14,6 +14,8 @@ import (
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/hostui"
 	inboxworker "github.com/mochyai/mochy/internal/inbox/worker"
+	memoryapp "github.com/mochyai/mochy/internal/memory/app"
+	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	runworker "github.com/mochyai/mochy/internal/run/worker"
 	"github.com/mochyai/mochy/internal/store"
@@ -78,6 +80,7 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 	if s.Memory != nil {
 		tx.RunEnded = append(tx.RunEnded, s.Memory.OnRunEnded)
 	}
+	tx.BranchesPurged = append(tx.BranchesPurged, memoryapp.PurgeBranches(memorydata.Binder(s.DB)))
 	if opt.Titles.Enabled {
 		tx.RunEnded = append(tx.RunEnded, s.Titles.OnRunEnded)
 	}

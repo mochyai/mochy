@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -17,3 +18,9 @@ type OnRunEnded func(ctx context.Context, tx store.Tx, e domain.RunEnded) error
 // OnRunStarted is the "run started" registration point. Reactions run in
 // admission's Tx after the input is written.
 type OnRunStarted func(ctx context.Context, tx store.Tx, e domain.RunStarted) error
+
+// OnBranchesPurged is the "branches purged" registration point. Contexts above
+// run (such as memory) register callbacks that delete their orphaned per-branch
+// rows inside PurgeDeleted's transaction. Callbacks must write only their own
+// tables through tx, open no Tx, and perform no I/O.
+type OnBranchesPurged func(ctx context.Context, tx store.Tx, byOwner map[kernel.OwnerID][]kernel.BranchID) error

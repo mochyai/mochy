@@ -36,11 +36,29 @@ import (
 // run ended is admitted, never queued behind a key still held. The attempt
 // then returns Recorded so RunAttempt skips a second work End.
 func (s Stores) EndRun(ctx context.Context, p RunEndPlan) error {
-	return s.Loop().CutTx(ctx, p.Lease, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+	err := s.Loop().CutTx(ctx, p.Lease, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
 		if err := s.endIn(ctx, l, p); err != nil {
 			return err
 		}
 		return s.Work.EndTx(ctx, tx, p.Lease, workdomain.Outcome{Kind: workdomain.OutcomeSucceeded})
+	})
+	if !errors.Is(err, store.ErrLeaseReleased) {
+		return err
+	}
+	// A replayed EndRun after commit finds p.Lease already released at the
+	// same Gen. Confirm the run ended and run EndTree so any live local
+	// attempt whose OnCommit was missed still stops cleanly without repeating
+	// side effects.
+	return s.inTx(ctx, func(ctx context.Context, tx store.Tx, _ *actapp.Listing) error {
+		es := s.Exec.Unit(tx)
+		root, err := s.lockRun(ctx, es, p.Run)
+		if err != nil {
+			return err
+		}
+		if !root.IsEnded() {
+			return store.ErrLeaseReleased
+		}
+		return s.Exec.EndTree(ctx, es, p.Run.Exec(), p.Lease, withText(p.Outcome, p.FinishReason), execdomain.ResultRef{})
 	})
 }
 

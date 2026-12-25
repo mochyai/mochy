@@ -21,5 +21,6 @@ func (s Stores) InboxDeps() inboxapp.Deps {
 // stores.
 func (s Stores) DeleteDeps() DeleteDeps {
 	return DeleteDeps{Tx: s.Tx, Runs: s.Runs, Bind: s.BindRuns, Conversation: s.Conversation, Inbox: s.Inbox.Bind,
-		Exec: s.Exec, Agent: s.Agent, Activity: s.Activity, Models: s.Models, FileRefs: s.FileRefs, Clock: s.Clock}
+		Exec: s.Exec, Agent: s.Agent, Activity: s.Activity, Models: s.Models, FileRefs: s.FileRefs,
+		EnvLifecycle: s.EnvLifecycle, BranchesPurged: s.BranchesPurged, Clock: s.Clock}
 }

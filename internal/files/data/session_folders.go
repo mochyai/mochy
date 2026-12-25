@@ -2,6 +2,7 @@ package data
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -119,4 +120,33 @@ func (s txStore) MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.
 		}
 	}
 	return nil
+}
+
+// DropSessionFolders removes any session folder binding at dir or below it so
+// deleting a cloud-space directory does not leave stale path rows that break
+// subsequent MoveTree operations into the freed path.
+func (s txStore) DropSessionFolders(owner kernel.OwnerID, dir domain.Path) error {
+	if dir.IsRoot() {
+		return fmt.Errorf("%w: the root is no folder", domain.ErrInvalidPath)
+	}
+	_, err := query.Of(s.q).Exec(`DELETE FROM files_session_folders
+		WHERE owner = ? AND (folder_path = ? OR (folder_path >= ? AND folder_path < ?))`,
+		string(owner), dir.String(), dir.String()+"/", dir.String()+"0")
+	return err
+}
+
+// DeleteSessionFoldersByTrees removes session folder bindings owned by purged
+// conversation trees.
+func (s txStore) DeleteSessionFoldersByTrees(owner kernel.OwnerID, trees []kernel.TreeID) error {
+	if len(trees) == 0 {
+		return nil
+	}
+	args := make([]any, 0, 1+len(trees))
+	args = append(args, string(owner))
+	for _, t := range trees {
+		args = append(args, string(t))
+	}
+	in := strings.TrimSuffix(strings.Repeat("?, ", len(trees)), ", ")
+	_, err := query.Of(s.q).Exec(`DELETE FROM files_session_folders WHERE owner = ? AND tree_id IN (`+in+`)`, args...)
+	return err
 }

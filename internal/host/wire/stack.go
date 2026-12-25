@@ -280,7 +280,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		Away: askPolicy(plan.Timings()), Conversation: s.Conv, FileRefs: s.Files.Keys.Refs(),
 		Runs: s.Runs, BindRuns: s.Runs.Bind, Exec: s.Exec, Inbox: s.InboxSvc, Work: s.Queue, Models: s.Model.Router,
 		Claim: s.localClaim(), Env: environmentdata.Binder(db), Agent: s.Agents.Bind,
-		EnvBranches: s.Env.Branches, HasSandbox: s.sandbox.Runs(), WorldHolds: s.Lifecycle.Bind, Activity: s.Activity.Bind,
+		EnvBranches: s.Env.Branches, HasSandbox: s.sandbox.Runs(), WorldHolds: s.Lifecycle.Bind, EnvLifecycle: s.Lifecycle, Activity: s.Activity.Bind,
 		Metrics: metrics}
 	s.deleteBranch = runapp.NewDeleteBranch(tx.DeleteDeps())
 	s.memoryDir = plan.Cfg.MemoryDir

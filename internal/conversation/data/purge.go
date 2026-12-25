@@ -1,14 +1,18 @@
 package data
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/conversation/app"
 	"github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 )
@@ -53,56 +57,119 @@ func (r purges) LockTree(_ context.Context, t kernel.TreeID) (bool, bool, error)
 }
 
 // Cut deletes from the top, so what stays is always a prefix of the log
-// with the heads at its end. It returns the exact purged nodes in the same Tx.
-func (r purges) Cut(_ context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []app.PurgedNode, error) {
+// with the heads at its end. It returns the exact purged nodes and any tool
+// snapshot hashes referenced by the cut entries in the same Tx.
+func (r purges) Cut(_ context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []app.PurgedNode, []string, error) {
 	tx, err := r.writeTx()
 	if err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
 	}
 	q := query.Of(tx)
 	var head kernel.Seq
 	var owner kernel.OwnerID
 	if err := q.QueryRow(`SELECT b.head, t.owner FROM conv_branches b JOIN conv_trees t ON t.id = b.tree WHERE b.id = ?`, b).Scan(&head, &owner); err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
 	}
 	floor := max(keep, head-kernel.Seq(n))
 	if floor >= head {
-		return 0, head, nil, nil
+		return 0, head, nil, nil, nil
 	}
 	var purgedNodes []app.PurgedNode
 	rows, err := q.Query(`SELECT id FROM conv_nodes WHERE branch = ? AND seq > ?`, b, floor)
 	if err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
 	}
 	for rows.Next() {
 		var nid kernel.NodeID
 		if err := rows.Scan(&nid); err != nil {
 			rows.Close()
-			return 0, 0, nil, err
+			return 0, 0, nil, nil, err
 		}
 		purgedNodes = append(purgedNodes, app.PurgedNode{Owner: owner, BranchID: b, NodeID: nid})
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
+	}
+	snapHashes, err := r.cutSnapshotHashes(q, b, floor)
+	if err != nil {
+		return 0, 0, nil, nil, err
 	}
 	res, err := q.Exec("DELETE FROM "+logTable+" WHERE key = ? AND seq > ?", b, floor)
 	if err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
 	}
 	cut, err := res.RowsAffected()
 	if err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
 	}
 	if _, err := q.Exec("DELETE FROM conv_nodes WHERE branch = ? AND seq > ?", b, floor); err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
 	}
 	if _, err := q.Exec("UPDATE conv_branches SET head = ? WHERE id = ?", floor, b); err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
 	}
 	if _, err := q.Exec("UPDATE "+logTable+"_heads SET head = ? WHERE key = ?", floor, b); err != nil {
-		return 0, 0, nil, err
+		return 0, 0, nil, nil, err
 	}
-	return int(cut), floor, purgedNodes, nil
+	return int(cut), floor, purgedNodes, snapHashes, nil
+}
+
+func (r purges) cutSnapshotHashes(q query.Q, b kernel.BranchID, floor kernel.Seq) ([]string, error) {
+	rows, err := q.Query(
+		`SELECT type, ver, data FROM `+logTable+` WHERE key = ? AND seq > ? AND type IN (?, ?, ?)`,
+		b, floor, wire.KindContextEpoch, wire.KindContextDelta, wire.KindNode,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]struct{}{}
+	for rows.Next() {
+		var (
+			kind string
+			ver  int
+			data []byte
+		)
+		if err := rows.Scan(&kind, &ver, &data); err != nil {
+			return nil, err
+		}
+		if kind == wire.KindNode && !bytes.Contains(data, []byte(`"context_epoch"`)) && !bytes.Contains(data, []byte(`"context_delta"`)) {
+			continue
+		}
+		e, err := wire.Upcast(wire.RawEntry{
+			Type: wire.EntryType{Kind: kind, Version: ver},
+			Body: json.RawMessage(data),
+		})
+		if err != nil {
+			continue
+		}
+		if ep, ok := wire.ContextEpochOf(e); ok {
+			for _, ref := range ep.Tools {
+				if ref.Hash != "" {
+					seen[ref.Hash] = struct{}{}
+				}
+			}
+		}
+		if d, ok := wire.ContextDeltaOf(e); ok {
+			for _, ref := range d.AddTools {
+				if ref.Hash != "" {
+					seen[ref.Hash] = struct{}{}
+				}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(seen) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(seen))
+	for h := range seen {
+		out = append(out, h)
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 func (r purges) Drop(ctx context.Context, t kernel.TreeID, bs []kernel.BranchID) error {
@@ -168,4 +235,56 @@ func (r purges) Schedule(_ context.Context, ts []domain.PurgeTime) error {
 		}
 	}
 	return nil
+}
+
+// PurgeUnusedSnapshots deletes candidate conv_tool_snapshots rows older than
+// olderThan that are no longer referenced by any remaining conv_log entry, and
+// evicts deleted hashes from the local snapshotCache on commit.
+func (r purges) PurgeUnusedSnapshots(_ context.Context, hashes []string, olderThan time.Time) (int, error) {
+	if len(hashes) == 0 {
+		return 0, nil
+	}
+	tx, err := r.writeTx()
+	if err != nil {
+		return 0, err
+	}
+	sorted := slices.Clone(hashes)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	matchExpr := query.Pick(
+		r.db.Engine(),
+		`position(convert_to(?, 'UTF8') in data) > 0`,
+		`instr(CAST(data AS TEXT), ?) > 0`,
+	)
+	stmt := `DELETE FROM conv_tool_snapshots
+		WHERE hash = ? AND created_at <= ?
+		  AND NOT EXISTS (
+		    SELECT 1 FROM ` + logTable + `
+		    WHERE type IN (?, ?, ?) AND ` + matchExpr + `
+		  )`
+	q := query.Of(tx)
+	var deleted []string
+	for _, h := range sorted {
+		if h == "" {
+			continue
+		}
+		res, err := q.Exec(stmt, h, olderThan, wire.KindContextEpoch, wire.KindContextDelta, wire.KindNode, h)
+		if err != nil {
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		if n > 0 {
+			deleted = append(deleted, h)
+		}
+	}
+	if len(deleted) > 0 {
+		cache := r.snaps
+		tx.OnCommit(func() {
+			cache.evict(deleted)
+		})
+	}
+	return len(deleted), nil
 }

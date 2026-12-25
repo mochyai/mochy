@@ -82,6 +82,7 @@ type StateRepo interface {
 	Thread(o kernel.OwnerID, b kernel.BranchID) (Thread, bool, error)
 	ListLegacyOutputs(o kernel.OwnerID) ([]domain.Stage1Output, error)
 	ListLegacyThreads(o kernel.OwnerID) ([]Thread, error)
+	DeleteBranchThreads(o kernel.OwnerID, branches []kernel.BranchID) error
 }
 
 // V2ReadRepo is the read-only subset of V2Repo safe to bind to a store.Snapshot.
@@ -113,6 +114,7 @@ type V2Repo interface {
 	MinDueAt(o kernel.OwnerID, scopeID string) (*time.Time, error)
 	ListDueCursors(o kernel.OwnerID, scopeID string, asOf time.Time, oldestFirst bool, limit int) ([]domain.Cursor, error)
 	ListOpenCursors(o kernel.OwnerID, scopeID string) ([]kernel.BranchID, error)
+	DeleteBranchCursors(o kernel.OwnerID, branches []kernel.BranchID) error
 	TouchCardUsed(o kernel.OwnerID, scopeID, relPath string, usedAt, createdAt time.Time) error
 	DeleteCardStatsForPaths(o kernel.OwnerID, scopeID string, paths []string, olderThan time.Time) error
 	ListCardStats(o kernel.OwnerID, scopeID string) ([]domain.CardStats, error)

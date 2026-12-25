@@ -14,7 +14,7 @@ func (s *stack) buildTitles(cfg titlesdomain.Config) {
 		Work:          s.Queue,
 		Conv:          s.Conv,
 		SetTitle:      convapp.NewSetTitle(s.convTx),
-		Lines:         actapp.NewLineTitles(s.DB, s.Activity.Bind),
+		Lines:         actapp.NewLineTitles(s.DB, s.Activity.Bind, s.Activity.BindRead),
 		Models:        s.Model.Models,
 		ModelSettings: s.Model.Settings,
 		Router:        s.Model.Router,
