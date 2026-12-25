@@ -170,7 +170,7 @@ var thirdParty = map[string][]string{
 	// cmd/mochy checks elevation through x/sys on Windows and logs through
 	// tint after asking x/term.
 	"machine/ws":                 {"github.com/gorilla/websocket"},
-	"machine/transport/wsclient": {"github.com/gorilla/websocket", "golang.org/x/sys/windows"},
+	"machine/transport/wsclient": {"github.com/gorilla/websocket", "golang.org/x/sys/windows", "github.com/Microsoft/go-winio"},
 	"cmd/mochy":                  {"golang.org/x/sys/windows", "github.com/lmittmann/tint", "golang.org/x/term"},
 	// The executor's job objects, pseudoconsoles and named pipes on Windows.
 	"machine/hostexec": {"golang.org/x/sys/windows"},

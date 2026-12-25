@@ -357,10 +357,9 @@ func TestDesktopZeroClickPairAndSharedCLILockHandoff(t *testing.T) {
 	// 2. Store the finalized pairing in a shared MOCHY_HOME, start real cmd/mochy,
 	// then start real cmd/desktop --headless --mode=web with the same MOCHY_HOME.
 	sharedHome := filepath.Join(dir, "mochy-home")
-	cliWork := filepath.Join(dir, "cli-work")
 	deskState := filepath.Join(dir, "desktop-state")
 	deskHome := filepath.Join(dir, "desktop-home")
-	for _, d := range []string{sharedHome, cliWork, deskState, deskHome} {
+	for _, d := range []string{sharedHome, deskState, deskHome} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -373,11 +372,15 @@ func TestDesktopZeroClickPairAndSharedCLILockHandoff(t *testing.T) {
 		t.Fatalf("CommitPairing: %v", err)
 	}
 
-	cli := spawn(t, "mochy-cli", bins.mochy, "run", "--workdir", cliWork)
+	connCount := func() int {
+		return strings.Count(srv.logs(), `msg="machine: connected" machine_id=`+fin.MachineID+" ")
+	}
+
+	cli := spawn(t, "mochy-cli", bins.mochy, "run")
 	cli.cmd.Env = append(withoutEnv(os.Environ(), "HOME", "ZDOTDIR", "MOCHY_HOME"), "HOME="+deskHome, "MOCHY_HOME="+sharedHome)
 	cli.begin()
 	eventually(t, "cmd/mochy online", func() bool {
-		return srv.online(fin.MachineID) && srv.holds(fin.MachineID)
+		return srv.online(fin.MachineID) && connCount() >= 1
 	})
 
 	// Launch Desktop with empty stateDir + shared MOCHY_HOME: it must adopt
@@ -411,7 +414,7 @@ func TestDesktopZeroClickPairAndSharedCLILockHandoff(t *testing.T) {
 	}
 
 	eventually(t, "desktop took over machine after CLI exit", func() bool {
-		return srv.online(fin.MachineID) && srv.holds(fin.MachineID)
+		return srv.online(fin.MachineID) && connCount() >= 2
 	})
 	if n := countMachines(); n != 1 {
 		t.Fatalf("machines count after Desktop takeover = %d, want 1", n)
@@ -421,6 +424,9 @@ func TestDesktopZeroClickPairAndSharedCLILockHandoff(t *testing.T) {
 		fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "call_sw", Name: "Environment", Arguments: useOnce(fin.MachineID)}}},
 		fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "call_exec", Name: "exec_command", Arguments: `{"cmd":"echo handoff-$((6*7))"}`}}},
 		fakeoai.Text("handoff ok"),
+		fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "call_sw2", Name: "Environment", Arguments: useOnce(fin.MachineID)}}},
+		fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "call_exec2", Name: "exec_command", Arguments: `{"cmd":"echo reverse-yield-$((7*6))"}`}}},
+		fakeoai.Text("reverse yield ok"),
 	)
 	preset := srv.configure(up, "shell")
 	adm := srv.newTree(preset, "run after CLI to Desktop handoff")
@@ -430,6 +436,42 @@ func TestDesktopZeroClickPairAndSharedCLILockHandoff(t *testing.T) {
 	}
 	if reqs := up.Requests(); len(reqs) != 3 || !strings.Contains(string(reqs[2].Body), "handoff-42") {
 		t.Fatalf("unexpected tool output after handoff: %d reqs", len(reqs))
+	}
+
+	// 3. Reverse yield: while Desktop holds the lock and is idle, starting a
+	// fresh cmd/mochy with the same MOCHY_HOME must yield Desktop cleanly, take
+	// over the same MachineID, and Desktop must auto-return once cmd/mochy exits.
+	cli2 := spawn(t, "mochy-cli-2", bins.mochy, "run")
+	cli2.cmd.Env = append(withoutEnv(os.Environ(), "HOME", "ZDOTDIR", "MOCHY_HOME"), "HOME="+deskHome, "MOCHY_HOME="+sharedHome)
+	cli2.begin()
+	eventually(t, "second cmd/mochy yielded idle desktop and connected", func() bool {
+		return srv.online(fin.MachineID) && connCount() >= 3
+	})
+	if n := countMachines(); n != 1 {
+		t.Fatalf("machines count after CLI yield takeover = %d, want 1", n)
+	}
+
+	adm2 := srv.newTree(preset, "run on CLI after yielding Desktop")
+	es2 := srv.follow(adm2, "").toEnd(t)
+	if end := es2[len(es2)-1]; end.Type != "RUN_FINISHED" {
+		t.Fatalf("reverse-yield run ended with %s after %s", end.Raw, types(es2))
+	}
+	if reqs := up.Requests(); len(reqs) != 6 || !strings.Contains(string(reqs[5].Body), "reverse-yield-42") {
+		t.Fatalf("unexpected tool output after reverse yield: %d reqs", len(reqs))
+	}
+
+	cli2.terminate()
+	select {
+	case <-cli2.exited:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("second cmd/mochy did not exit\n%s", cli2.logs())
+	}
+
+	eventually(t, "desktop automatically reconnected after second CLI exited", func() bool {
+		return srv.online(fin.MachineID) && connCount() >= 4
+	})
+	if n := countMachines(); n != 1 {
+		t.Fatalf("machines count after Desktop auto-return = %d, want 1", n)
 	}
 
 	desk.terminate()

@@ -1098,3 +1098,209 @@ func TestControllerPreLoginQuitDoesNotMarkPromptedAndRevokePreventsAutoRePair(t 
 	c2.enterMode(modeWeb, srvURL, true)
 	c2.shutdown()
 }
+
+func TestControllerBidirectionalYieldIdleBusyTakeoverAndAutoReturn(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+
+	t.Run("idle Desktop yields to CLI and automatically reconnects when CLI exits", func(t *testing.T) {
+		t.Parallel()
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliDir := filepath.Join(t.TempDir(), "mochy-yield-idle")
+		if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+			Server:    srvURL,
+			MachineID: "mach-yield-idle",
+			Name:      "Idle Mac",
+		}, key); err != nil {
+			t.Fatal(err)
+		}
+
+		st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+		c, _ := newTestController(t, st, srvURL)
+		c.cliDir = cliDir
+		c.remote.lockRetryInterval = 20 * time.Millisecond
+
+		connected := make(chan int, 4)
+		var sessionNum atomic.Int32
+		c.remote.runClient = func(ctx context.Context, cfg wsclient.Config) error {
+			n := int(sessionNum.Add(1))
+			if cfg.OnState != nil {
+				cfg.OnState(wsclient.StateConnected, nil)
+			}
+			connected <- n
+			<-ctx.Done()
+			return nil
+		}
+
+		c.enterMode(modeWeb, srvURL, true)
+		select {
+		case n := <-connected:
+			if n != 1 {
+				t.Fatalf("first session = %d, want 1", n)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Desktop did not connect initially")
+		}
+
+		// CLI requests lock via AcquireDirLock: idle Desktop must yield.
+		var cliLock *os.File
+		testkit.Eventually(t, "CLI AcquireDirLock yields idle Desktop", testkit.Patience, func() bool {
+			f, aerr := wsclient.AcquireDirLock(t.Context(), cliDir, false)
+			if aerr == nil {
+				cliLock = f
+				return true
+			}
+			return false
+		})
+		defer cliLock.Close()
+
+		testkit.Eventually(t, "Desktop enters execStateCLIActive after yielding", testkit.Patience, func() bool {
+			snap := c.menuState()
+			return snap.ExecState == execStateCLIActive && snap.execToggleLabel() == "本机执行器（终端运行中）"
+		})
+
+		// CLI exits and releases lock: Desktop must automatically retake lock and reconnect.
+		if err := cliLock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case n := <-connected:
+			if n != 2 {
+				t.Fatalf("second session = %d, want 2", n)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Desktop did not automatically reconnect after CLI released lock")
+		}
+		testkit.Eventually(t, "Desktop returns to execStateConnected", testkit.Patience, func() bool {
+			return c.remote.status() == execStateConnected
+		})
+		c.shutdown()
+	})
+
+	t.Run("busy Desktop refuses without takeover and yields with takeover then auto-returns", func(t *testing.T) {
+		t.Parallel()
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliDir := filepath.Join(t.TempDir(), "mochy-yield-busy")
+		if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+			Server:    srvURL,
+			MachineID: "mach-yield-busy",
+			Name:      "Busy Mac",
+		}, key); err != nil {
+			t.Fatal(err)
+		}
+
+		st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+		c, w := newTestController(t, st, srvURL)
+		c.cliDir = cliDir
+		c.remote.lockRetryInterval = 20 * time.Millisecond
+
+		execReady := make(chan *hostexec.Executor, 4)
+		worldDone := make(chan []byte, 1)
+		var sessionNum atomic.Int32
+		c.remote.runClient = func(ctx context.Context, cfg wsclient.Config) error {
+			n := sessionNum.Add(1)
+			if n == 1 {
+				var worldBuf []byte
+				cfg.Exec.Attach(1, proto.Current, func(ch proto.Chunk) {
+					if ch.ID == "call-world-yield" {
+						worldBuf = append(worldBuf, ch.Data...)
+						if ch.End != nil {
+							worldDone <- worldBuf
+						}
+					}
+					go cfg.Exec.Ack(1, proto.Ack{ID: ch.ID, Seq: ch.Seq})
+				})
+			}
+			if cfg.OnState != nil {
+				cfg.OnState(wsclient.StateConnected, nil)
+			}
+			execReady <- cfg.Exec
+			<-ctx.Done()
+			return nil
+		}
+
+		c.enterMode(modeWeb, srvURL, true)
+		var x *hostexec.Executor
+		select {
+		case x = <-execReady:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Desktop did not connect initially")
+		}
+
+		// Start a blocking remote command so Desktop is busy (active() == 1).
+		worldRoot := t.TempDir()
+		worldReq, err := json.Marshal(hostexec.EnsureReq{Key: "w-yield", Root: worldRoot})
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.Call(proto.Call{ID: "call-world-yield", Kind: hostexec.OpWorldEnsure, Payload: worldReq, Epoch: 1, TimeoutMS: 10000})
+		var worldReply struct {
+			Result hostexec.EnsureRes `json:"result"`
+		}
+		select {
+		case raw := <-worldDone:
+			if err := json.Unmarshal(raw, &worldReply); err != nil {
+				t.Fatalf("decode world reply: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("world.ensure did not finish")
+		}
+		script := `while [ ! -f release ]; do sleep 0.05; done`
+		if runtime.GOOS == "windows" {
+			script = `powershell -NoProfile -Command "while (!(Test-Path release)) { Start-Sleep -Milliseconds 50 }"`
+		}
+		execPayload, err := json.Marshal(hostexec.ExecReq{
+			World:  hostexec.World{Key: "w-yield", Inc: worldReply.Result.Inc},
+			Script: script,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.Call(proto.Call{ID: "call-run-yield", Kind: hostexec.OpExecRun, Payload: execPayload, Epoch: 1, TimeoutMS: 20000})
+
+		testkit.Eventually(t, "Desktop remote executor active > 0", testkit.Patience, func() bool {
+			n, rerr := w.running()
+			return rerr == nil && n > 0
+		})
+
+		// CLI without --takeover must get *wsclient.DesktopBusyError and Desktop stays connected.
+		var busyErr *wsclient.DesktopBusyError
+		testkit.Eventually(t, "busy Desktop refuses CLI without takeover", testkit.Patience, func() bool {
+			_, aerr := wsclient.AcquireDirLock(t.Context(), cliDir, false)
+			return errors.As(aerr, &busyErr)
+		})
+		if busyErr.Active != 1 {
+			t.Fatalf("busyErr.Active = %d, want 1", busyErr.Active)
+		}
+		if c.remote.status() != execStateConnected {
+			t.Fatalf("Desktop status after busy refusal = %q, want connected", c.remote.status())
+		}
+
+		// CLI with --takeover interrupts Desktop and acquires the lock.
+		cliLock, err := wsclient.AcquireDirLock(t.Context(), cliDir, true)
+		if err != nil {
+			t.Fatalf("AcquireDirLock(takeover=true): %v", err)
+		}
+		defer cliLock.Close()
+		testkit.Eventually(t, "Desktop yields to CLI on takeover", testkit.Patience, func() bool {
+			return c.remote.status() == execStateCLIActive
+		})
+
+		// Releasing CLI lock lets Desktop automatically reconnect.
+		if err := cliLock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-execReady:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Desktop did not auto-return after takeover CLI exited")
+		}
+		c.shutdown()
+	})
+}

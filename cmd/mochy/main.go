@@ -24,11 +24,11 @@ var version = "dev"
 const usage = `mochy connects this computer to Mochy as an agent environment.
 
 Usage:
-  mochy [--server URL] [run and pair flags]
+  mochy [--server URL] [--takeover] [run and pair flags]
       Connects. The first time, or after the machine was revoked, it pairs
       first: it opens the confirmation page in your browser.
   mochy pair --server https://your-server [--account ACCOUNT [--yes]]
-  mochy run [--workdir DIR] [--allow-root] [-v|--verbose]
+  mochy run [--workdir DIR] [--allow-root] [--takeover] [-v|--verbose]
   mochy status
   mochy unpair
   mochy version
@@ -44,6 +44,7 @@ type runOptions struct {
 	workDir   string
 	allowRoot bool
 	verbose   bool
+	takeover  bool
 }
 
 func main() {
@@ -84,6 +85,12 @@ func runCLI(ctx context.Context, args []string) int {
 			err = errors.New("--server is required")
 			break
 		}
+		var lock *os.File
+		lock, err = lockConfigWithYield(ctx, false)
+		if err != nil {
+			break
+		}
+		defer lock.Close()
 		if _, _, err = pair(ctx, *server, *popts); err == nil {
 			u := newUI(os.Stdout)
 			u.printf("Connect it with: %s\n", u.bold("mochy"))
@@ -96,7 +103,7 @@ func runCLI(ctx context.Context, args []string) int {
 	case "status":
 		err = status()
 	case "unpair":
-		err = removeState()
+		err = removeState(ctx)
 		if err == nil {
 			u := newUI(os.Stdout)
 			u.printf("%sLocal pairing removed. %s\n", u.okMark(), u.yellow("Also revoke the device in Settings → Devices."))
@@ -139,6 +146,7 @@ func runFlags(fs *flag.FlagSet) *runOptions {
 	o := &runOptions{}
 	fs.StringVar(&o.workDir, "workdir", "", "default working directory (default: home directory)")
 	fs.BoolVar(&o.allowRoot, "allow-root", false, "allow running as root")
+	fs.BoolVar(&o.takeover, "takeover", false, "interrupt active commands in Mochy desktop to take over this machine")
 	fs.BoolVar(&o.verbose, "v", false, "log protocol-level operations (resolve, stat, readdir, ...)")
 	fs.BoolVar(&o.verbose, "verbose", false, "alias for -v")
 	return o
@@ -178,7 +186,7 @@ func start(ctx context.Context, server string, popts pairOptions, ropts runOptio
 	if err := popts.check(); err != nil {
 		return err
 	}
-	workDir, lock, err := prepareRun(ropts)
+	workDir, lock, err := prepareRun(ctx, ropts)
 	if err != nil {
 		return err
 	}
@@ -210,7 +218,7 @@ func start(ctx context.Context, server string, popts pairOptions, ropts runOptio
 }
 
 func runCmd(ctx context.Context, opts runOptions) error {
-	workDir, lock, err := prepareRun(opts)
+	workDir, lock, err := prepareRun(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -227,9 +235,10 @@ func runCmd(ctx context.Context, opts runOptions) error {
 	return serveFunc(ctx, cfg, key, workDir, opts.verbose)
 }
 
-// prepareRun refuses root, takes the single-instance lock and resolves the
-// working directory.
-func prepareRun(opts runOptions) (string, *os.File, error) {
+// prepareRun refuses root, takes the single-instance lock (asking Mochy
+// desktop to yield when it holds the shared dir) and resolves the working
+// directory.
+func prepareRun(ctx context.Context, opts runOptions) (string, *os.File, error) {
 	if isPrivileged() && !opts.allowRoot {
 		return "", nil, errors.New("refusing to run as root or administrator: agents would get full control of this computer (use --allow-root to override)")
 	}
@@ -246,7 +255,7 @@ func prepareRun(opts runOptions) (string, *os.File, error) {
 	if info, err := os.Stat(workDir); err != nil || !info.IsDir() {
 		return "", nil, fmt.Errorf("workdir %s is not a directory", workDir)
 	}
-	lock, err := lockConfig()
+	lock, err := lockConfigWithYield(ctx, opts.takeover)
 	if err != nil {
 		return "", nil, err
 	}

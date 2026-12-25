@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
@@ -127,8 +128,9 @@ func (m *remoteExecManager) notifyStateChange(server string, st remoteExecState)
 
 // start launches the remote hostexec executor + wsclient loop for server.
 // When sharedCLIDir is non-empty it coordinates with cmd/mochy via an exclusive
-// OS lock on sharedCLIDir and shares wsclient.ExecDir(sharedCLIDir). Any
-// previously running executor is stopped cleanly first.
+// OS lock, serves the local yield channel for CLI handoff, and shares
+// wsclient.ExecDir(sharedCLIDir). Any previously running executor is stopped
+// cleanly first.
 func (m *remoteExecManager) start(parent context.Context, server string, p serverPairing, key ed25519.PrivateKey, sharedCLIDir string) error {
 	m.stopRun()
 
@@ -153,123 +155,175 @@ func (m *remoteExecManager) start(parent context.Context, server string, p serve
 }
 
 func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, server string, p serverPairing, key ed25519.PrivateKey, sharedCLIDir, home string) {
-	var lock *os.File
+	var (
+		lockMu sync.Mutex
+		lock   *os.File
+	)
+	setLock := func(f *os.File) {
+		lockMu.Lock()
+		lock = f
+		lockMu.Unlock()
+	}
 	closeLock := func() {
-		if lock != nil {
-			if cerr := lock.Close(); cerr != nil {
+		lockMu.Lock()
+		f := lock
+		lock = nil
+		lockMu.Unlock()
+		if f != nil {
+			if cerr := f.Close(); cerr != nil {
 				slog.Warn("desktop: close cli dir lock", "dir", sharedCLIDir, "err", cerr)
 			}
-			lock = nil
 		}
 	}
 	defer close(done)
 	defer closeLock()
 
-	execDir := remoteExecDir(m.stateDir, server)
-	if sharedCLIDir != "" {
-		f, waited, ok := m.acquireCLILock(runCtx, done, sharedCLIDir)
-		if !ok {
+	reloadAfterYield := false
+	for runCtx.Err() == nil {
+		execDir := remoteExecDir(m.stateDir, server)
+		if sharedCLIDir != "" {
+			f, waited, ok := m.acquireCLILock(runCtx, done, sharedCLIDir)
+			if !ok {
+				m.finishRun(done, server)
+				return
+			}
+			setLock(f)
+			execDir = wsclient.ExecDir(sharedCLIDir)
+			if waited || reloadAfterYield {
+				reloadAfterYield = false
+				nextP, nextKey, action := m.reloadSharedPairing(done, sharedCLIDir, server, p, key)
+				switch action {
+				case reloadRevoked:
+					m.finishRun(done, server)
+					closeLock()
+					if m.onRevoked != nil {
+						m.onRevoked(server, p.MachineID)
+					}
+					return
+				case reloadSwitchedServer:
+					closeLock()
+					sharedCLIDir = ""
+					execDir = remoteExecDir(m.stateDir, server)
+				case reloadUpdated:
+					p = nextP
+					key = nextKey
+				}
+				m.setStateIfCurrent(done, execStateConnecting)
+			}
+		}
+
+		le := m.env()
+		x, err := hostexec.New(hostexec.Config{
+			Dir:   execDir,
+			Root:  home,
+			Shell: le.shell,
+			Env:   userEnv(le.env),
+		})
+		if err != nil {
+			slog.Warn("desktop: create remote hostexec", "server", server, "err", err)
 			m.finishRun(done, server)
 			return
 		}
-		lock = f
-		execDir = wsclient.ExecDir(sharedCLIDir)
-		if waited {
-			cliCfg, cliKey, lerr := wsclient.LoadPairing(sharedCLIDir)
-			switch {
-			case errors.Is(lerr, wsclient.ErrNotPaired):
-				m.finishRun(done, server)
-				closeLock()
-				if m.onRevoked != nil {
-					m.onRevoked(server, p.MachineID)
+		m.mu.Lock()
+		if m.runDone == done {
+			m.exec = x
+		}
+		m.mu.Unlock()
+
+		var (
+			yieldedToCLI atomic.Bool
+			wasConnected atomic.Bool
+			sessionErr   error
+		)
+		sessionCtx, sessionCancel := context.WithCancel(runCtx)
+		sessionDone := make(chan struct{})
+
+		host, _ := os.Hostname() // display only; empty when unreadable
+		cfg := wsclient.Config{
+			Server:        server,
+			MachineID:     p.MachineID,
+			Key:           key,
+			Exec:          x,
+			WorkDir:       filepath.ToSlash(home),
+			Hostname:      host,
+			ClientVersion: version,
+			Logger:        slog.Default(),
+			Clock:         wallclock.Clock{},
+			OnState: func(st wsclient.State, _ error) {
+				if yieldedToCLI.Load() {
+					return
 				}
-				return
-			case lerr == nil && cliCfg != nil && sameNormalizedServer(cliCfg.Server, server):
-				p.MachineID = cliCfg.MachineID
-				p.Name = cliCfg.Name
-				key = cliKey
+				next := mapWSState(st)
+				if next == execStateConnected {
+					wasConnected.Store(true)
+				}
+				changed := false
 				m.mu.Lock()
-				if m.runDone == done {
-					m.machineID = p.MachineID
+				if m.runDone == done && !yieldedToCLI.Load() && m.state != next {
+					m.state = next
+					changed = true
 				}
 				m.mu.Unlock()
-			case lerr == nil && cliCfg != nil && cliCfg.Server != "" && !sameNormalizedServer(cliCfg.Server, server):
-				// CLI switched to a different server while we waited; release
-				// the shared lock and run isolated in Desktop's own exec dir.
-				closeLock()
-				execDir = remoteExecDir(m.stateDir, server)
-			}
+				m.notifyStatus()
+				if changed && (next == execStateConnected || next == execStateStopped) {
+					m.notifyStateChange(server, next)
+				}
+			},
+		}
+
+		go func() {
+			defer close(sessionDone)
+			sessionErr = m.runClient(sessionCtx, cfg)
+			x.Close()
 			m.mu.Lock()
-			if m.runDone == done {
-				m.state = execStateConnecting
+			if m.runDone == done && m.exec == x {
+				m.exec = nil
 			}
 			m.mu.Unlock()
-			m.notifyStatus()
-		}
-	}
+		}()
 
-	le := m.env()
-	x, err := hostexec.New(hostexec.Config{
-		Dir:   execDir,
-		Root:  home,
-		Shell: le.shell,
-		Env:   userEnv(le.env),
-	})
-	if err != nil {
-		slog.Warn("desktop: create remote hostexec", "server", server, "err", err)
-		m.finishRun(done, server)
+		yieldCancel, yieldDone := m.startYieldListener(runCtx, done, sharedCLIDir, &yieldedToCLI, sessionCancel, sessionDone, closeLock)
+
+		<-sessionDone
+		sessionCancel()
+		if yieldedToCLI.Load() {
+			<-yieldDone
+			yieldCancel()
+			if wasConnected.Load() {
+				m.notifyStateChange(server, execStateStopped)
+			}
+			reloadAfterYield = true
+			continue
+		}
+
+		yieldCancel()
+		<-yieldDone
+		wasActive := m.finishRun(done, server)
+		// Release the OS lock before invoking onRevoked so ClearPairing can acquire it.
+		closeLock()
+		if errors.Is(sessionErr, wsclient.ErrRevoked) {
+			slog.Warn("desktop: remote machine revoked", "server", server, "machine_id", p.MachineID)
+			if m.onRevoked != nil {
+				m.onRevoked(server, p.MachineID)
+			}
+		} else if sessionErr != nil && runCtx.Err() == nil {
+			slog.Warn("desktop: remote executor stopped", "server", server, "err", sessionErr)
+		}
+		if wasActive || wasConnected.Load() {
+			m.notifyStateChange(server, execStateStopped)
+		}
 		return
 	}
+	m.finishRun(done, server)
+}
 
+func (m *remoteExecManager) setStateIfCurrent(done chan struct{}, next remoteExecState) {
 	m.mu.Lock()
 	if m.runDone == done {
-		m.exec = x
+		m.state = next
 	}
 	m.mu.Unlock()
-
-	host, _ := os.Hostname() // display only; empty when unreadable
-	cfg := wsclient.Config{
-		Server:        server,
-		MachineID:     p.MachineID,
-		Key:           key,
-		Exec:          x,
-		WorkDir:       filepath.ToSlash(home),
-		Hostname:      host,
-		ClientVersion: version,
-		Logger:        slog.Default(),
-		Clock:         wallclock.Clock{},
-		OnState: func(st wsclient.State, _ error) {
-			next := mapWSState(st)
-			changed := false
-			m.mu.Lock()
-			if m.runDone == done && m.state != next {
-				m.state = next
-				changed = true
-			}
-			m.mu.Unlock()
-			m.notifyStatus()
-			if changed && (next == execStateConnected || next == execStateStopped) {
-				m.notifyStateChange(server, next)
-			}
-		},
-	}
-
-	err = m.runClient(runCtx, cfg)
-	x.Close()
-	wasActive := m.finishRun(done, server)
-	// Release the OS lock before invoking onRevoked so ClearPairing can acquire it.
-	closeLock()
-	if errors.Is(err, wsclient.ErrRevoked) {
-		slog.Warn("desktop: remote machine revoked", "server", server, "machine_id", p.MachineID)
-		if m.onRevoked != nil {
-			m.onRevoked(server, p.MachineID)
-		}
-	} else if err != nil && runCtx.Err() == nil {
-		slog.Warn("desktop: remote executor stopped", "server", server, "err", err)
-	}
-	if wasActive {
-		m.notifyStateChange(server, execStateStopped)
-	}
+	m.notifyStatus()
 }
 
 func (m *remoteExecManager) finishRun(done chan struct{}, _ string) bool {
@@ -285,49 +339,6 @@ func (m *remoteExecManager) finishRun(done chan struct{}, _ string) bool {
 	m.mu.Unlock()
 	m.notifyStatus()
 	return wasConnected
-}
-
-func (m *remoteExecManager) acquireCLILock(ctx context.Context, done chan struct{}, dir string) (*os.File, bool, bool) {
-	lockFn := m.lockDir
-	if lockFn == nil {
-		lockFn = wsclient.LockDir
-	}
-	f, err := lockFn(dir)
-	if err == nil {
-		return f, false, true
-	}
-	if !errors.Is(err, wsclient.ErrDirLocked) {
-		slog.Warn("desktop: acquire cli dir lock", "dir", dir, "err", err)
-		return nil, false, false
-	}
-	m.mu.Lock()
-	if m.runDone == done {
-		m.state = execStateCLIActive
-	}
-	m.mu.Unlock()
-	m.notifyStatus()
-
-	interval := m.lockRetryInterval
-	if interval <= 0 {
-		interval = defaultLockRetryInterval
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, true, false
-		case <-ticker.C:
-			f, err := lockFn(dir)
-			if err == nil {
-				return f, true, true
-			}
-			if !errors.Is(err, wsclient.ErrDirLocked) {
-				slog.Warn("desktop: acquire cli dir lock", "dir", dir, "err", err)
-				return nil, true, false
-			}
-		}
-	}
 }
 
 // stopRun stops any running remote executor and waits for its goroutine.

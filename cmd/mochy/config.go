@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -45,14 +46,16 @@ func loadConfig() (*config, ed25519.PrivateKey, error) {
 	return cfg, key, err
 }
 
-// lockConfig takes the single-instance lock for the config dir. The lock is
-// held until the returned file is closed or the process exits.
-func lockConfig() (*os.File, error) {
+// lockConfigWithYield takes the single-instance lock for the config dir,
+// asking Mochy desktop to yield cleanly when it currently holds the shared
+// directory. The lock is held until the returned file is closed or the process
+// exits.
+func lockConfigWithYield(ctx context.Context, takeover bool) (*os.File, error) {
 	dir, err := configDir()
 	if err != nil {
 		return nil, err
 	}
-	f, err := wsclient.LockDir(dir)
+	f, err := wsclient.AcquireDirLock(ctx, dir, takeover)
 	if errors.Is(err, wsclient.ErrDirLocked) {
 		return nil, errLocked
 	}
@@ -86,7 +89,7 @@ func clearPairing(machineID string) error {
 	return wsclient.ClearPairing(dir, machineID)
 }
 
-func removeState() error {
+func removeState(ctx context.Context) error {
 	dir, err := configDir()
 	if err != nil {
 		return err
@@ -94,16 +97,12 @@ func removeState() error {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	ok, err := wsclient.TrySavePairingIfUnlocked(dir, func() error {
-		return wsclient.RemovePairing(dir)
-	})
+	lock, err := lockConfigWithYield(ctx, false)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return errLocked
-	}
-	return nil
+	defer lock.Close()
+	return wsclient.RemovePairing(dir)
 }
 
 // normalizeServer validates the origin. Plain http is only allowed for
