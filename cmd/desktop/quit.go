@@ -59,34 +59,65 @@ func (w *windows) requestQuit() {
 	if w.quitting() {
 		return // already draining
 	}
+	w.confirmIfBusy(
+		"Quit Mochy?",
+		"Quit",
+		"1 task is running. Quitting interrupts it.",
+		"%d tasks are running. Quitting interrupts them.",
+		"Tasks may still be running. Quitting interrupts them.",
+		w.drain,
+	)
+}
+
+// confirmIfBusy runs onConfirm immediately when no task is active. Otherwise
+// it prompts with a Question dialog (Cancel default); cancelling reverts any
+// toggled menu items via syncMenus.
+func (w *windows) confirmIfBusy(title, actionLabel, msgOne, msgMany, msgUnknown string, onConfirm func()) {
 	n, err := w.running()
 	if err != nil {
 		fmt.Fprintf(stderr, "desktop: count running tasks: %v\n", err)
 	}
 	if err == nil && n == 0 {
-		w.drain()
+		onConfirm()
 		return
 	}
 	if !w.asking.CompareAndSwap(false, true) {
+		w.resyncMenus()
 		return
 	}
-	what := "Tasks may still be running. Quitting interrupts them."
+	what := msgUnknown
 	switch {
 	case err != nil:
 	case n == 1:
-		what = "1 task is running. Quitting interrupts it."
+		what = msgOne
 	default:
-		what = fmt.Sprintf("%d tasks are running. Quitting interrupts them.", n)
+		what = fmt.Sprintf(msgMany, n)
 	}
-	d := w.app.Dialog.Question().SetTitle("Quit Mochy?").SetMessage(what)
-	d.AddButton("Quit").OnClick(func() {
-		w.asking.Store(false)
-		w.drain()
-	})
-	stay := d.AddButton("Cancel").OnClick(func() { w.asking.Store(false) })
-	d.SetDefaultButton(stay)
-	d.SetCancelButton(stay)
-	d.Show()
+	show := func() {
+		d := w.app.Dialog.Question().SetTitle(title).SetMessage(what)
+		d.AddButton(actionLabel).OnClick(func() {
+			w.asking.Store(false)
+			go onConfirm()
+		})
+		stay := d.AddButton("Cancel").OnClick(func() {
+			w.asking.Store(false)
+			w.resyncMenus()
+		})
+		d.SetDefaultButton(stay)
+		d.SetCancelButton(stay)
+		d.Show()
+	}
+	w.post(show)
+}
+
+func (w *windows) resyncMenus() {
+	w.mu.Lock()
+	snap := w.lastMenu
+	has := w.hasMenu
+	w.mu.Unlock()
+	if has {
+		w.syncMenus(snap)
+	}
 }
 
 // drain marks the process draining and schedules hiding all open windows on
@@ -139,7 +170,7 @@ func (w *windows) keepAwake() {
 }
 
 // running is how many of the person's runs have not ended; zero before the
-// server listens.
+// server listens or when the remote executor has no active commands.
 func (w *windows) running() (int, error) {
 	w.mu.Lock()
 	runs := w.runs

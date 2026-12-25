@@ -21,56 +21,64 @@ import (
 	"github.com/mochyai/mochy/internal/identity/local"
 )
 
-// windows is the window layer of a windowed launch: the page in webview
-// windows on the server's own loopback origin, the menus, and quitting
-// through a drain. Closing the last window hides it; the process and its
-// runs go on until the user quits, and while runs go on the system is kept
-// from napping and sleeping.
+// windows is the window layer of a windowed launch: it renders either the
+// local loopback server (ModeLocal) or a remote server / built-in connection
+// card (ModeWeb), keeps the app menu bar and system tray synchronized, and
+// coordinates graceful drain on quit.
 type windows struct {
-	app *application.App
-	// ctx ends when the server drains; stop starts that drain, and quit
-	// ends the windows once it is done.
-	ctx     context.Context
-	stop    context.CancelFunc
-	drained atomic.Bool
-	// asking is set while the person is asked whether to quit.
-	asking atomic.Bool
-	// sessionGrace holds any OS-bounded drain grace recorded on session end.
+	app          *application.App
+	ctx          context.Context
+	stop         context.CancelFunc
+	drained      atomic.Bool
+	asking       atomic.Bool
 	sessionGrace atomic.Int64
-	// ui is what the server does on this screen for the page: links,
-	// downloads, notifications and files the web view cannot handle
-	// itself.
-	ui hostui.UI
-	// logFile is where a failed launch points the person.
-	logFile string
-	awake   awake
-	// started closes once the application runs, when dialogs can show;
-	// ended closes once it stopped; stopped closes once the server did.
-	started, ended, stopped chan struct{}
-	// postMain runs work on the main thread; when nil it defaults to
-	// application.InvokeAsync.
-	postMain func(func())
-	hideOnce sync.Once
+	ui           hostui.UI
+	logFile      string
+	awake        awake
+	started      chan struct{}
+	ended        chan struct{}
+	stopped      chan struct{}
+	postMain     func(func())
+	hideOnce     sync.Once
+	trayOnce     sync.Once
+	awakeOnce    sync.Once
+	ctrl         *controller
 
-	mu     sync.Mutex
-	base   string        // the page's origin, empty until the server listens
-	ticket func() string // a fresh single-use page ticket
-	// runs counts the person's runs that have not ended.
-	runs func(context.Context) (int, error)
-	// framed is set once a window carries the remembered frame; saveFrame
-	// flushes its geometry before drain hides all windows.
-	framed    bool
-	saveFrame func()
+	mu           sync.Mutex
+	mode         shellMode // "" behaves as modeLocal for backward compatibility
+	base         string    // ModeLocal loopback origin
+	ticket       func() string
+	runs         func(context.Context) (int, error)
+	webReady     bool
+	webURL       string // ModeWeb active server URL (empty on setup card)
+	navURL       string // ModeWeb current page URL (may be verifyURL during pairing)
+	cardHTML     string // non-empty when showing connection card
+	cardNonce    string
+	windowTitle  string
+	originLoaded bool
+	framed       bool
+	saveFrame    func()
+	appMenu      *menuHandles
+	trayMenu     *menuHandles
+	lastMenu     menuSnapshot
+	hasMenu      bool
 }
 
 func newWindows(ctx context.Context, stop context.CancelFunc, stateDir, logFile string) *windows {
-	w := &windows{ctx: ctx, stop: stop, logFile: logFile,
-		started: make(chan struct{}), ended: make(chan struct{}), stopped: make(chan struct{})}
+	w := &windows{
+		ctx:     ctx,
+		stop:    stop,
+		logFile: logFile,
+		started: make(chan struct{}),
+		ended:   make(chan struct{}),
+		stopped: make(chan struct{}),
+	}
 	opts := application.Options{
 		Name: "Mochy",
-		// The server drains on its own signal handler first.
+		// The controller drains on its own signal handler first.
 		DisableDefaultSignalHandler: true,
 		ShouldQuit:                  w.shouldQuit,
+		RawMessageHandler:           w.handleRawMessage,
 	}
 	configureAppOptions(&opts, stateDir)
 	w.app = application.New(opts)
@@ -95,9 +103,10 @@ func (w *windows) post(fn func()) {
 	application.InvokeAsync(fn)
 }
 
-// downloadsDir is the user's Downloads folder resolved via Wails (honouring
-// Windows FOLDERID_Downloads and Linux XDG_DOWNLOAD_DIR / user-dirs.dirs),
-// falling back to ~/Downloads when the configured directory is absent.
+func (w *windows) startKeepAwake() {
+	w.awakeOnce.Do(func() { go w.keepAwake() })
+}
+
 func downloadsDir() string {
 	if dir := application.Path(application.PathDownload); dir != "" {
 		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
@@ -112,14 +121,11 @@ func downloadsDir() string {
 	return filepath.Join(home, "Downloads")
 }
 
-// run runs the windows on the calling goroutine, which must be the main
-// one, until quit.
 func (w *windows) run() error {
 	defer close(w.ended)
 	return w.app.Run()
 }
 
-// over is whether the windows stopped.
 func (w *windows) over() bool {
 	select {
 	case <-w.ended:
@@ -129,33 +135,45 @@ func (w *windows) over() bool {
 	}
 }
 
-// serving has the main thread add the tray and open the first window once
-// the page is served, and starts keeping the system awake while runs go
-// on. It does not wait for the main thread: a quit for the end of the
-// session holds it until the server stopped, which is after serving
-// returned.
+// serving sets ModeLocal's loopback endpoint and opens the first window.
 func (w *windows) serving(base string, ticket func() string, runs func(context.Context) (int, error)) {
 	w.mu.Lock()
+	w.mode = modeLocal
 	w.base, w.ticket, w.runs = base, ticket, runs
+	w.cardHTML, w.cardNonce = "", ""
+	w.windowTitle = windowTitleFor(modeLocal, "", "", false, "")
 	w.mu.Unlock()
 	w.post(w.firstWindow)
-	go w.keepAwake()
+	w.startKeepAwake()
 }
 
-// firstWindow adds the tray and opens the first window, unless a quit
-// started while it waited for the main thread.
 func (w *windows) firstWindow() {
 	if !w.ready() {
 		return
 	}
 	w.tray()
-	w.newWindow()
+	all := w.app.Window.GetAll()
+	if len(all) == 0 {
+		w.newWindow()
+		return
+	}
+	u := w.pageURL()
+	w.mu.Lock()
+	title := w.windowTitle
+	w.mu.Unlock()
+	if title == "" {
+		title = "Mochy"
+	}
+	for _, win := range all {
+		win.SetTitle(title)
+		if u != "" {
+			win.SetURL(u)
+		}
+	}
+	all[0].Show()
+	all[0].Focus()
 }
 
-// open serves a second launch: it asks the main thread to show a hidden
-// window or open another, serialized with drain so a hide-vs-open race
-// cannot bring a window back after quitting started. Before the server
-// listens, or once a quit has started, it acknowledges without opening.
 func (w *windows) open(app.OpenWindow) error {
 	if !w.ready() {
 		return nil
@@ -178,9 +196,6 @@ func (w *windows) openOnMain() {
 	w.newWindow()
 }
 
-// front shows the windows and focuses the first, opening one when there
-// is none, and returns it; nil before the server listens or once a quit
-// has started.
 func (w *windows) front() application.Window {
 	if !w.ready() {
 		return nil
@@ -205,8 +220,6 @@ func (w *windows) frontOnMain() application.Window {
 	return all[0]
 }
 
-// reload brings a window back to the page with a fresh ticket: the way
-// back when a navigation the page did not catch took it elsewhere.
 func (w *windows) reload() {
 	if !w.ready() {
 		return
@@ -218,74 +231,134 @@ func (w *windows) reloadOnMain() {
 	if !w.ready() {
 		return
 	}
-	had := len(w.app.Window.GetAll()) > 0
-	if win := w.frontOnMain(); win != nil && had {
-		if u := w.pageURL(); u != "" {
-			win.SetURL(u)
+	w.mu.Lock()
+	inWeb := w.mode == modeWeb
+	onCard := w.cardHTML != ""
+	loaded := w.originLoaded
+	w.mu.Unlock()
+	if inWeb && onCard {
+		if w.ctrl != nil {
+			go w.ctrl.retryCurrentWebURL()
 		}
+		return
+	}
+	had := len(w.app.Window.GetAll()) > 0
+	win := w.frontOnMain()
+	if win == nil || !had {
+		return
+	}
+	if inWeb {
+		if loaded {
+			win.ExecJS(hardReloadScript)
+		} else {
+			win.ForceReload()
+		}
+		return
+	}
+	if u := w.pageURL(); u != "" {
+		win.SetURL(u)
 	}
 }
 
-// ready reports, without minting a ticket, whether a window may show the
-// page: the server listens and no quit has started, so a draining process
-// does not bring its windows back.
 func (w *windows) ready() bool {
 	if w.quitting() {
 		return false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.mode == modeWeb {
+		return w.webReady
+	}
 	return w.base != ""
 }
 
-// pageURL is the launch route with a fresh ticket, empty before the server
-// listens or once a quit has started. Routing through /api/launch bypasses
-// any installed service worker's SPA fallback so Grant always refreshes the
-// launch cookie across restarts.
 func (w *windows) pageURL() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.base == "" || w.quitting() {
+	if w.quitting() {
+		return ""
+	}
+	if w.mode == modeWeb {
+		if w.cardHTML != "" {
+			return ""
+		}
+		if w.navURL != "" {
+			return w.navURL
+		}
+		return w.webURL
+	}
+	if w.base == "" {
 		return ""
 	}
 	return w.base + "/api/launch?" + url.Values{local.TicketParam: {w.ticket()}}.Encode()
 }
 
-// newWindow opens a window on the page. Closing it hides it while it is the
-// last one, so the page keeps its state for the next show. The first one
-// comes back where it was last left.
 func (w *windows) newWindow() application.Window {
-	u := w.pageURL()
-	if u == "" {
-		return nil
+	w.mu.Lock()
+	cardHTML := w.cardHTML
+	title := w.windowTitle
+	w.mu.Unlock()
+	if title == "" {
+		title = "Mochy"
 	}
-	win := w.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "Mochy", Width: 1200, Height: 800, URL: u,
+	opts := application.WebviewWindowOptions{
+		Title:              title,
+		Width:              1200,
+		Height:             800,
 		UseApplicationMenu: true,
-	})
+	}
+	if cardHTML != "" {
+		opts.HTML = cardHTML
+	} else {
+		u := w.pageURL()
+		if u == "" {
+			return nil
+		}
+		opts.URL = u
+	}
+	win := w.app.Window.NewWithOptions(opts)
 	w.mu.Lock()
 	first := !w.framed
 	w.framed = true
 	w.mu.Unlock()
 	if first {
-		// Register frame saving before the hide-on-last-close hook, which
-		// cancels WindowClosing and stops subsequent hooks from running.
 		save := rememberFrame(win)
 		w.mu.Lock()
 		w.saveFrame = save
 		w.mu.Unlock()
 	}
+	w.registerNavigationHook(win)
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		if len(w.app.Window.GetAll()) == 1 {
-			e.Cancel()
-			win.Hide()
-			return
-		}
+		w.handleWindowClosing(first, len(w.app.Window.GetAll()), e.Cancel, func() { win.Hide() })
+	})
+	return win
+}
+
+func (w *windows) handleWindowClosing(first bool, openCount int, cancelClose func(), hideWin func()) {
+	w.mu.Lock()
+	inWeb := w.mode == modeWeb
+	save := w.saveFrame
+	w.mu.Unlock()
+	if inWeb {
 		if first {
+			if save != nil {
+				save()
+			}
 			w.mu.Lock()
+			w.framed = false
 			w.saveFrame = nil
 			w.mu.Unlock()
 		}
-	})
-	return win
+		return
+	}
+	if openCount == 1 {
+		cancelClose()
+		hideWin()
+		return
+	}
+	if first {
+		w.mu.Lock()
+		w.saveFrame = nil
+		w.mu.Unlock()
+	}
 }

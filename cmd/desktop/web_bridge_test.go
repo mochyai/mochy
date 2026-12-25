@@ -1,0 +1,167 @@
+//go:build darwin || linux || windows
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/mochyai/mochy/internal/hostui"
+)
+
+type fakeHostUI struct {
+	mu      sync.Mutex
+	opened  []string
+	notices []hostui.Notice
+	reqCh   chan struct{}
+	access  hostui.Access
+}
+
+func (f *fakeHostUI) OpenURL(_ context.Context, u string) error {
+	f.mu.Lock()
+	f.opened = append(f.opened, u)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeHostUI) SaveDownload(context.Context, string, io.Reader) error { return nil }
+
+func (f *fakeHostUI) Notify(_ context.Context, n hostui.Notice) error {
+	f.mu.Lock()
+	f.notices = append(f.notices, n)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeHostUI) NotificationAccess(context.Context) (hostui.Access, error) {
+	return f.access, nil
+}
+
+func (f *fakeHostUI) RequestNotificationAccess(context.Context) (hostui.Access, error) {
+	if f.reqCh != nil {
+		close(f.reqCh)
+	}
+	return f.access, nil
+}
+
+func (f *fakeHostUI) Reveal(context.Context, string) error   { return nil }
+func (f *fakeHostUI) OpenPath(context.Context, string) error { return nil }
+
+func TestSameOrigin(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{"https://mochy.example.com", "https://mochy.example.com/chat", true},
+		{"https://mochy.example.com:443", "https://MOCHY.EXAMPLE.COM", true},
+		{"http://127.0.0.1:8080", "http://127.0.0.1:8080/api", true},
+		{"http://localhost:80", "http://localhost", true},
+		{"https://mochy.example.com", "http://mochy.example.com", false},
+		{"https://mochy.example.com", "https://evil.example.com", false},
+		{"https://mochy.example.com:8443", "https://mochy.example.com", false},
+		{"null", "https://mochy.example.com", false},
+		{"file:///tmp/x", "https://mochy.example.com", false},
+	}
+	for _, tt := range tests {
+		if got := sameOrigin(tt.a, tt.b); got != tt.want {
+			t.Errorf("sameOrigin(%q, %q) = %v, want %v", tt.a, tt.b, got, tt.want)
+		}
+	}
+}
+
+func TestWebBridgeScriptOriginGuarded(t *testing.T) {
+	t.Parallel()
+	script, err := webBridgeScript("https://mochy.example.com", hostui.AccessGranted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`if (window.location.origin !== expectedOrigin) return;`,
+		`window.__mochyDesktopBridge === expectedOrigin`,
+		`"https://mochy.example.com"`,
+		`"granted"`,
+		`mochy:host-open`,
+		`mochy:host-notify-request`,
+		`mochy:host-notify`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("bridge script missing %q", want)
+		}
+	}
+}
+
+func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
+	t.Parallel()
+	ui := &fakeHostUI{access: hostui.AccessGranted, reqCh: make(chan struct{})}
+	webURL := "https://mochy.example.com/app"
+	goodOrigin := &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: true}
+
+	marshal := func(m bridgeMessage) string {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	openMsg := marshal(bridgeMessage{Type: bridgeMsgOpen, URL: "https://docs.example.com/guide"})
+	// Rejected in local mode, on card, with nil origin, subframe, or wrong origin.
+	if handleWebBridgeMessage(t.Context(), modeLocal, false, webURL, ui, nil, openMsg, goodOrigin) {
+		t.Fatal("must reject in local mode")
+	}
+	if handleWebBridgeMessage(t.Context(), modeWeb, true, webURL, ui, nil, openMsg, goodOrigin) {
+		t.Fatal("must reject while on connection card")
+	}
+	if handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, openMsg, nil) {
+		t.Fatal("must reject nil originInfo")
+	}
+	if handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}) {
+		t.Fatal("must reject subframe")
+	}
+	if handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://evil.example.com", IsMainFrame: true}) {
+		t.Fatal("must reject cross-origin")
+	}
+
+	// Accepted for matching main-frame origin.
+	if !handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, openMsg, goodOrigin) {
+		t.Fatal("expected valid open message to be handled")
+	}
+	// Non-http(s) URL is blocked by hostui.Screen even though message is handled.
+	badScheme := marshal(bridgeMessage{Type: bridgeMsgOpen, URL: "file:///etc/passwd"})
+	if !handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, badScheme, goodOrigin) {
+		t.Fatal("expected open message dispatch")
+	}
+	ui.mu.Lock()
+	if len(ui.opened) != 1 || ui.opened[0] != "https://docs.example.com/guide" {
+		t.Fatalf("opened = %v, want only https://docs.example.com/guide", ui.opened)
+	}
+	ui.mu.Unlock()
+
+	// Notification dispatch delegates through hostui.Screen.
+	notifyMsg := marshal(bridgeMessage{Type: bridgeMsgNotify, Title: "Done", Body: "Finished", Tag: "t1", Path: "/chat/1"})
+	if !handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, notifyMsg, goodOrigin) {
+		t.Fatal("expected notify message to be handled")
+	}
+	// Path traversal / cross-site notification path is blocked by hostui.Screen.
+	badNotify := marshal(bridgeMessage{Type: bridgeMsgNotify, Title: "Bad", Path: "//evil.example/phish"})
+	handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, badNotify, goodOrigin)
+	ui.mu.Lock()
+	if len(ui.notices) != 1 || ui.notices[0].Path != "/chat/1" || ui.notices[0].Title != "Done" {
+		t.Fatalf("notices = %+v, want 1 valid notice", ui.notices)
+	}
+	ui.mu.Unlock()
+
+	// Notification permission request runs asynchronously and invokes ui.
+	reqMsg := marshal(bridgeMessage{Type: bridgeMsgNotifyRequest, ID: "1"})
+	if !handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, reqMsg, goodOrigin) {
+		t.Fatal("expected notify request to be handled")
+	}
+	<-ui.reqCh
+}

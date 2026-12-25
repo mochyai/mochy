@@ -235,3 +235,81 @@ func TestDrainGraceExposedThroughShell(t *testing.T) {
 		t.Fatalf("drainGrace() = %v, want 3s", got)
 	}
 }
+
+func TestWindowClosingDestroysInWebModeAndHidesInLocalMode(t *testing.T) {
+	t.Parallel()
+
+	t.Run("web mode closes last window, saves frame, and resets framed state", func(t *testing.T) {
+		saved := 0
+		cancelled := false
+		hidden := false
+		w := &windows{
+			ctx:       t.Context(),
+			mode:      modeWeb,
+			webReady:  true,
+			webURL:    "https://mochy.example.com",
+			framed:    true,
+			saveFrame: func() { saved++ },
+		}
+		w.handleWindowClosing(true, 1, func() { cancelled = true }, func() { hidden = true })
+		if cancelled || hidden {
+			t.Fatalf("ModeWeb must not cancel close or hide window (cancelled=%v hidden=%v)", cancelled, hidden)
+		}
+		if saved != 1 {
+			t.Fatalf("saveFrame called %d times, want 1", saved)
+		}
+		if w.framed || w.saveFrame != nil {
+			t.Fatalf("expected framed=false and saveFrame=nil after ModeWeb close, got framed=%v saveFrame!=nil=%v", w.framed, w.saveFrame != nil)
+		}
+	})
+
+	t.Run("local mode hides last window and preserves framed state", func(t *testing.T) {
+		saved := 0
+		cancelled := false
+		hidden := false
+		w := &windows{
+			ctx:       t.Context(),
+			mode:      modeLocal,
+			base:      "http://127.0.0.1:1",
+			framed:    true,
+			saveFrame: func() { saved++ },
+		}
+		w.handleWindowClosing(true, 1, func() { cancelled = true }, func() { hidden = true })
+		if !cancelled || !hidden {
+			t.Fatalf("ModeLocal last window must cancel close and hide (cancelled=%v hidden=%v)", cancelled, hidden)
+		}
+		if saved != 0 {
+			t.Fatalf("saveFrame called %d times, want 0", saved)
+		}
+		if !w.framed || w.saveFrame == nil {
+			t.Fatal("ModeLocal hide-on-last-close must keep framed and saveFrame intact")
+		}
+	})
+}
+
+func TestWebModeReadyAndBrowserURL(t *testing.T) {
+	t.Parallel()
+	ctx, stop := context.WithCancel(t.Context())
+	w := &windows{
+		ctx:      ctx,
+		stop:     stop,
+		mode:     modeWeb,
+		webReady: true,
+		webURL:   "https://mochy.example.com",
+		navURL:   "https://mochy.example.com/pair/verify",
+		postMain: func(func()) {},
+	}
+	if !w.ready() {
+		t.Fatal("ready() = false in ModeWeb")
+	}
+	if got := w.pageURL(); got != "https://mochy.example.com/pair/verify" {
+		t.Fatalf("pageURL() = %q, want verify URL", got)
+	}
+	if got := w.browserURL(); got != "https://mochy.example.com" {
+		t.Fatalf("browserURL() = %q, want server URL", got)
+	}
+	stop()
+	if w.ready() || w.pageURL() != "" || w.browserURL() != "" {
+		t.Fatal("after stop(), ModeWeb ready/pageURL/browserURL must all be inactive")
+	}
+}

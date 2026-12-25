@@ -58,6 +58,9 @@ for target in "${TARGETS[@]}"; do
     bin="$bin.exe"
     ldflags="-s -w -H=windowsgui -X main.version=$VERSION"
   fi
+  if [[ -n "${MOCHY_DEFAULT_WEB_URL:-}" ]]; then
+    ldflags="$ldflags -X main.defaultWebURL=${MOCHY_DEFAULT_WEB_URL}"
+  fi
   echo "building $bin ($VERSION)"
   GOWORK=off CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
     go build -tags purego -trimpath -ldflags "$ldflags" -o "$bin" ./cmd/desktop
