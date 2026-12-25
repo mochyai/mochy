@@ -166,8 +166,8 @@ func TestRuntimeDrainPreservesHTTPShutdownBudget(t *testing.T) {
 	<-timer.C
 	close(release)
 
-	if err := <-drainDone; err != nil {
-		t.Fatalf("Runtime.Drain = %v, want nil (HTTP shutdown should have remaining budget)", err)
+	if err := <-drainDone; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Runtime.Drain = %v, want context.DeadlineExceeded for forced work attempts", err)
 	}
 	if err := <-reqDone; err != nil {
 		t.Fatalf("in-flight HTTP request failed during graceful shutdown: %v", err)

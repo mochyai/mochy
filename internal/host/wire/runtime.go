@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -147,11 +148,14 @@ func (r *Runtime) Drain(ctx context.Context) error {
 			}
 		}
 	}
-	r.work.Drain(workCtx, grace)
+	forced := r.work.Drain(workCtx, grace)
 	r.mu.Lock()
 	srv, msrv := r.srv, r.metricsSrv
 	r.mu.Unlock()
 	var err error
+	if forced > 0 {
+		err = errors.Join(err, fmt.Errorf("wire: %d work attempts past drain deadline: %w", forced, context.DeadlineExceeded))
+	}
 	if srv != nil {
 		if serr := srv.Shutdown(ctx); serr != nil {
 			err = errors.Join(err, serr, srv.Close())
