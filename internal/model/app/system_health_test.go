@@ -635,3 +635,68 @@ func TestOfficialChannelsModelDetailsDeduplicationAndHealth(t *testing.T) {
 		t.Fatalf("second detail = %+v", d1)
 	}
 }
+
+func TestSystemHealthHourlyBuckets(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 2, 12, 30, 0, 0, time.UTC)
+	sys, err := NewSystemChannels([]SystemChannel{{
+		ID: "official", Format: domain.FormatOpenAI, BaseURL: "https://official.test",
+		Key: kernel.NewSecret("k"), Models: []SystemListing{{Model: "m1"}},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty model omits buckets.
+	if got := sys.health.Snapshot("managed:official", "m1", now); got.Buckets != nil {
+		t.Fatalf("empty model buckets = %+v, want nil", got.Buckets)
+	}
+
+	// Stale sample older than 24h must not surface.
+	sys.RecordSuccess("managed:official", "m1", now.Add(-25*time.Hour), nil)
+	if got := sys.health.Snapshot("managed:official", "m1", now); got.Buckets != nil {
+		t.Fatalf("25h old sample should not surface in 24h buckets: %+v", got.Buckets)
+	}
+
+	// Populate distinct hourly buckets inside [now-23h .. now]:
+	// -23h (index 0): 19 successes + 1 failure (95%) -> healthy (aligned with rolling 95% threshold)
+	for i := range 19 {
+		sys.RecordSuccess("managed:official", "m1", now.Add(-23*time.Hour+time.Duration(i)*time.Second), nil)
+	}
+	sys.RecordFailure("managed:official", "m1", now.Add(-23*time.Hour+20*time.Second))
+	// -5h (index 18): 2 successes + 1 failure (66.7%) -> degraded
+	sys.RecordSuccess("managed:official", "m1", now.Add(-5*time.Hour), nil)
+	sys.RecordSuccess("managed:official", "m1", now.Add(-5*time.Hour+time.Minute), nil)
+	sys.RecordFailure("managed:official", "m1", now.Add(-5*time.Hour+2*time.Minute))
+	// -2h (index 21): 2 failures -> unavailable
+	sys.RecordFailure("managed:official", "m1", now.Add(-2*time.Hour))
+	sys.RecordFailure("managed:official", "m1", now.Add(-2*time.Hour+time.Minute))
+	// current hour (index 23): 1 success -> healthy
+	ms := int64(240)
+	sys.RecordSuccess("managed:official", "m1", now.Add(-5*time.Minute), &ms)
+
+	got := sys.health.Snapshot("managed:official", "m1", now)
+	if len(got.Buckets) != systemHealthBucketCount {
+		t.Fatalf("len(Buckets) = %d, want %d", len(got.Buckets), systemHealthBucketCount)
+	}
+	if b := got.Buckets[0]; b.Status != "healthy" || b.Total != 20 || b.Succeeded != 19 || b.Failed != 1 {
+		t.Fatalf("bucket[0] = %+v, want healthy 19/20", b)
+	}
+	if b := got.Buckets[1]; b.Status != "idle" || b.Total != 0 {
+		t.Fatalf("bucket[1] = %+v, want idle", b)
+	}
+	if b := got.Buckets[18]; b.Status != "degraded" || b.Total != 3 || b.Succeeded != 2 || b.Failed != 1 {
+		t.Fatalf("bucket[18] = %+v, want degraded 2/3", b)
+	}
+	if b := got.Buckets[21]; b.Status != "unavailable" || b.Total != 2 || b.Succeeded != 0 || b.Failed != 2 {
+		t.Fatalf("bucket[21] = %+v, want unavailable 0/2", b)
+	}
+	if b := got.Buckets[23]; b.Status != "healthy" || b.Total != 1 || b.Succeeded != 1 || b.Failed != 0 {
+		t.Fatalf("bucket[23] = %+v, want healthy 1/1", b)
+	}
+
+	// Advancing 24 hours evicts all previous slots.
+	if later := sys.health.Snapshot("managed:official", "m1", now.Add(24*time.Hour)); later.Buckets != nil {
+		t.Fatalf("after 24h idle buckets = %+v, want nil", later.Buckets)
+	}
+}

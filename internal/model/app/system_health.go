@@ -9,18 +9,30 @@ import (
 )
 
 const (
-	systemHealthCapacity = 64
-	systemHealthWindow   = time.Hour
+	systemHealthCapacity    = 64
+	systemHealthWindow      = time.Hour
+	systemHealthBucketCount = 24
+	systemHealthBucketSecs  = 3600
 )
 
+// OfficialModelHealthBucket summarizes deployment-channel call outcomes within
+// one hourly bucket inside the past-24h history strip.
+type OfficialModelHealthBucket struct {
+	Status    string
+	Total     int64
+	Succeeded int64
+	Failed    int64
+}
+
 // OfficialModelHealth summarizes recent deployment-channel call outcomes for
-// one catalog model within the rolling health window.
+// one catalog model within the rolling health window and past-24h buckets.
 type OfficialModelHealth struct {
 	Status       string
 	Total        int64
 	Succeeded    int64
 	Failed       int64
 	MedianTTFTMs *int64
+	Buckets      []OfficialModelHealthBucket
 }
 
 type healthKey struct {
@@ -35,10 +47,45 @@ type healthSample struct {
 	hasTTFT   bool
 }
 
+type healthSlot struct {
+	epoch     int64
+	total     int64
+	succeeded int64
+	failed    int64
+}
+
 type healthRing struct {
 	buf   [systemHealthCapacity]healthSample
 	next  int
 	count int
+	slots [systemHealthBucketCount]healthSlot
+}
+
+func healthHourEpoch(t time.Time) int64 {
+	sec := t.UTC().Unix()
+	q := sec / systemHealthBucketSecs
+	if sec < 0 && sec%systemHealthBucketSecs != 0 {
+		q--
+	}
+	return q
+}
+
+func healthSlotIndex(epoch int64) int {
+	return int(((epoch % systemHealthBucketCount) + systemHealthBucketCount) % systemHealthBucketCount)
+}
+
+func classifyBucketStatus(total, succeeded, failed int64) string {
+	if total == 0 {
+		return "idle"
+	}
+	rate := float64(succeeded) / float64(total)
+	if (total >= 2 && succeeded == 0) || (total >= 4 && rate < 0.5) {
+		return "unavailable"
+	}
+	if failed > 0 && rate < 0.95 {
+		return "degraded"
+	}
+	return "healthy"
 }
 
 func (r *healthRing) push(s healthSample) {
@@ -46,6 +93,24 @@ func (r *healthRing) push(s healthSample) {
 	r.next = (r.next + 1) % systemHealthCapacity
 	if r.count < systemHealthCapacity {
 		r.count++
+	}
+	if s.at.IsZero() {
+		return
+	}
+	ep := healthHourEpoch(s.at)
+	idx := healthSlotIndex(ep)
+	slot := &r.slots[idx]
+	if slot.total == 0 || ep > slot.epoch {
+		*slot = healthSlot{epoch: ep}
+	}
+	if slot.epoch != ep {
+		return
+	}
+	slot.total++
+	if s.succeeded {
+		slot.succeeded++
+	} else {
+		slot.failed++
 	}
 }
 
@@ -98,6 +163,7 @@ func (h *systemHealth) Snapshot(channelKey, modelKey string, now time.Time) Offi
 		total    int64
 		okCount  int64
 		failCnt  int64
+		slots    [systemHealthBucketCount]healthSlot
 	)
 	start := (ring.next - ring.count + systemHealthCapacity) % systemHealthCapacity
 	for i := 0; i < ring.count; i++ {
@@ -118,10 +184,40 @@ func (h *systemHealth) Snapshot(channelKey, modelKey string, now time.Time) Offi
 			nTTFT++
 		}
 	}
+	slots = ring.slots
 	h.mu.RUnlock()
 
+	nowEp := healthHourEpoch(now)
+	var buckets []OfficialModelHealthBucket
+	hasAnyBucket := false
+	for i := 0; i < systemHealthBucketCount; i++ {
+		ep := nowEp - int64(systemHealthBucketCount-1-i)
+		sl := slots[healthSlotIndex(ep)]
+		if sl.epoch == ep && sl.total > 0 {
+			hasAnyBucket = true
+			break
+		}
+	}
+	if hasAnyBucket {
+		buckets = make([]OfficialModelHealthBucket, systemHealthBucketCount)
+		for i := 0; i < systemHealthBucketCount; i++ {
+			ep := nowEp - int64(systemHealthBucketCount-1-i)
+			sl := slots[healthSlotIndex(ep)]
+			if sl.epoch != ep || sl.total == 0 {
+				buckets[i] = OfficialModelHealthBucket{Status: "idle"}
+				continue
+			}
+			buckets[i] = OfficialModelHealthBucket{
+				Status:    classifyBucketStatus(sl.total, sl.succeeded, sl.failed),
+				Total:     sl.total,
+				Succeeded: sl.succeeded,
+				Failed:    sl.failed,
+			}
+		}
+	}
+
 	if total == 0 {
-		return OfficialModelHealth{Status: "idle"}
+		return OfficialModelHealth{Status: "idle", Buckets: buckets}
 	}
 
 	lastSucceeded := outcomes[nOut-1]
@@ -162,6 +258,7 @@ func (h *systemHealth) Snapshot(channelKey, modelKey string, now time.Time) Offi
 		Succeeded:    okCount,
 		Failed:       failCnt,
 		MedianTTFTMs: median,
+		Buckets:      buckets,
 	}
 }
 

@@ -10,6 +10,7 @@ import {
   spaLoginLocation,
 } from '@/shared/lib/loginReturn'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
+import { deploymentRoutes } from '@/extensions/ui'
 import { chatRoutes } from './chatRoutes'
 
 const includeDevRoutes = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEV_ROUTES === 'true'
@@ -55,6 +56,7 @@ const router = createRouter({
       name: 'home',
       redirect: '/chat',
     },
+    ...deploymentRoutes(),
     ...chatRoutes,
     ...(includeDevRoutes
       ? [

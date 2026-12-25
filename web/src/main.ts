@@ -48,7 +48,7 @@ prefStore.initTheme()
 const { mermaid } = configureMarkdown(prefStore.isDark)
 
 app.use(pinia)
-initDeploymentUI()
+initDeploymentUI(router)
 // Runs carry and learn the conversation's machine mount through these hooks.
 registerMachineMountHooks(createMachineMountHooks())
 installStaleBuildRecovery(router)
