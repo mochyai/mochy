@@ -47,7 +47,7 @@ func TestDesktopWebShellHeadlessRemoteExecutor(t *testing.T) {
 		Code   string `json:"code"`
 	}
 	srv.call(http.MethodPost, "/api/machine/v1/pair/start", map[string]any{"public_key": []byte(pub), "hostname": "desktop-e2e"}, http.StatusOK, &start)
-	srv.call(http.MethodPost, "/api/v1/machines/pair/confirm", map[string]any{"code": start.Code, "name": "desktop-e2e"}, http.StatusOK, nil)
+	srv.call(http.MethodPost, "/api/machines/pair/confirm", map[string]any{"code": start.Code, "name": "desktop-e2e"}, http.StatusOK, nil)
 	var fin struct {
 		MachineID string `json:"machine_id"`
 	}
@@ -346,7 +346,7 @@ func TestDesktopZeroClickPairAndSharedCLILockHandoff(t *testing.T) {
 				ID string `json:"id"`
 			} `json:"machines"`
 		}
-		srv.call(http.MethodGet, "/api/v1/machines", nil, http.StatusOK, &out)
+		srv.call(http.MethodGet, "/api/machines", nil, http.StatusOK, &out)
 		return len(out.Machines)
 	}
 	if n := countMachines(); n != 1 {

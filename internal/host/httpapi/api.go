@@ -17,6 +17,7 @@ import (
 // the SameSite=Strict launch cookie so WebKit/WKWebView sends that cookie on
 // the subsequent navigation to / even when transitioning from a cross-site page.
 const launchRedirectHTML = "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=/\"><script>window.location.replace(\"/\");</script>\n"
+
 // apiMux is everything under /api/: the public health and capabilities probes,
 // signed blob URLs and signed routes, the identity provider's login routes
 // (public), identity's account routes (behind Rest), machine daemon routes,
