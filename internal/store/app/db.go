@@ -235,14 +235,18 @@ func (d *DB) openFences(t *tx, refs []kernel.LeaseRef, prev *tx) error {
 	if err != nil {
 		return err
 	}
+	var released bool
 	for _, r := range refs {
 		s, ok := rows[r.Key]
 		if !ok || s.Gen != r.Gen {
 			return store.ErrLeaseLost
 		}
 		if s.Holder == "" && (prev == nil || !prev.released[r.Key]) {
-			return store.ErrLeaseLost
+			released = true
 		}
+	}
+	if released {
+		return store.ErrLeaseReleased
 	}
 	for _, s := range rows {
 		t.join(s, true)

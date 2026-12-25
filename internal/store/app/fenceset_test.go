@@ -108,8 +108,8 @@ func TestFencedOpenReleased(t *testing.T) {
 		ran = true
 		return nil
 	}, store.Fenced(ref))
-	if !errors.Is(err, store.ErrLeaseLost) || ran {
-		t.Fatalf("InTx on released lease = %v, ran %v; want ErrLeaseLost before fn", err, ran)
+	if !errors.Is(err, store.ErrLeaseReleased) || !errors.Is(err, store.ErrLeaseLost) || ran {
+		t.Fatalf("InTx on released lease = %v, ran %v; want ErrLeaseReleased (wrapping ErrLeaseLost) before fn", err, ran)
 	}
 	if len(f.leases.shared) != 1 || len(f.leases.shared[0]) != 1 {
 		t.Fatalf("lease reads %v, want one Share read", f.leases.shared)

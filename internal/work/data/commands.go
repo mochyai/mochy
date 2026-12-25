@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/work/app"
@@ -121,14 +122,8 @@ func (s *Store) VoidTx(ctx context.Context, tx store.Tx, ref app.ItemRef, now ti
 	// The key is released in this Tx or never taken, so a rollback leaves
 	// nothing for the Hold to protect.
 	defer done()
-	if _, err := q.Exec(`SAVEPOINT work_void`); err != nil {
-		return err
-	}
 	lease, err := s.db.Leases().Acquire(tx, r.it.FenceKey())
 	if errors.Is(err, store.ErrLeaseHeld) || errors.Is(err, store.ErrProcessStopped) {
-		if _, serr := q.Exec(`RELEASE SAVEPOINT work_void`); serr != nil {
-			return serr
-		}
 		return fmt.Errorf("%w: %w", domain.ErrNotVoidable, err)
 	}
 	if err != nil {
@@ -136,25 +131,31 @@ func (s *Store) VoidTx(ctx context.Context, tx store.Tx, ref app.ItemRef, now ti
 	}
 	verr := s.void(ctx, effects{tx: tx, now: now, lease: lease}, target)
 	if verr != nil {
-		// Undo Acquire on soft refusals (ErrNotVoidable/ErrTerminal) so the
-		// caller's Tx commits no stale gen advance in store_leases. Never mask
-		// verr with ErrTxAborted if tx was already aborted by verr.
-		if rerr := s.db.Leases().Release(tx, lease); rerr == nil {
-			if _, serr := q.Exec(`ROLLBACK TO SAVEPOINT work_void`); serr == nil {
-				if _, serr := q.Exec(`RELEASE SAVEPOINT work_void`); serr != nil && !errors.Is(serr, store.ErrTxAborted) {
-					return errors.Join(verr, serr)
-				}
+		if errors.Is(verr, domain.ErrNotVoidable) || errors.Is(verr, domain.ErrTerminal) {
+			// Undo the uncommitted Acquire in place on soft refusal (before any
+			// Terminal hook ran) so committing the caller's Tx leaves no stale
+			// gen advance in store_leases, with zero statements on the happy path.
+			if uerr := s.undoVoidAcquire(tx, lease); uerr != nil && !errors.Is(uerr, store.ErrTxAborted) {
+				return errors.Join(verr, uerr)
 			}
 		}
 		return verr
 	}
+	return s.db.Leases().Release(tx, lease)
+}
+
+func (s *Store) undoVoidAcquire(tx store.Tx, lease kernel.LeaseRef) error {
 	if err := s.db.Leases().Release(tx, lease); err != nil {
 		return err
 	}
-	if _, err := q.Exec(`RELEASE SAVEPOINT work_void`); err != nil {
-		return err
+	if lease.Gen == 1 {
+		return s.db.Leases().Forget(tx, lease.Key)
 	}
-	return nil
+	_, err := query.Of(tx).Exec(
+		`UPDATE store_leases SET gen = gen - 1 WHERE key = ? AND gen = ? AND holder = ''`,
+		lease.Key, lease.Gen,
+	)
+	return err
 }
 
 // voidable is Void's own check on an unlocked read, so a started item

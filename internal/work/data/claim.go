@@ -122,41 +122,6 @@ func (s *Store) running(tx store.Tx, lease kernel.LeaseRef) (row, error) {
 		WHERE fence_key = ? AND lease_gen = ? AND state = 2`+s.forUpdate(), lease.Key, lease.Gen))
 }
 
-// lockLease takes an exclusive row lock on the lease row on PostgreSQL before
-// work_items is locked FOR UPDATE, preserving the store_leases -> work_items
-// lock order so Release never upgrades a FOR SHARE lock while holding a
-// work_items lock.
-func (s *Store) lockLease(tx store.Tx, lease kernel.LeaseRef) error {
-	if s.db.Engine() != store.EnginePG {
-		return nil
-	}
-	var one int64
-	err := query.Of(tx).QueryRow(
-		`SELECT 1 FROM store_leases WHERE key = ? AND gen = ? AND holder <> '' FOR UPDATE`,
-		lease.Key, lease.Gen,
-	).Scan(&one)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-	return err
-}
-
-// releasedAtGen reports whether lease's row is still at lease.Gen with an
-// empty holder (already released by an earlier End or EndTx rather than
-// taken over by another holder).
-func (s *Store) releasedAtGen(ctx context.Context, lease kernel.LeaseRef) (bool, error) {
-	var released bool
-	err := s.read(ctx, func(h store.Snapshot) error {
-		infos, err := s.db.Leases().Get(h, lease.Key)
-		if err != nil {
-			return err
-		}
-		released = len(infos) == 1 && infos[0].Ref.Gen == lease.Gen && infos[0].Holder == ""
-		return nil
-	})
-	return released, err
-}
-
 // End closes attempt no under lease: domain End, the attempt log, the
 // kind's own end or the AttemptEnd hooks, the Terminal hook on Dead or
 // Cancelled, then Release, all in one Tx Fenced by lease, which InTx redoes
@@ -170,9 +135,6 @@ func (s *Store) End(ctx context.Context, no domain.AttemptNo, lease kernel.Lease
 	runs := 0
 	err := s.db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		runs++
-		if err := s.lockLease(tx, lease); err != nil {
-			return err
-		}
 		r, err := s.running(tx, lease)
 		if errors.Is(err, store.ErrNotFound) && runs > 1 {
 			var ended bool
@@ -193,10 +155,8 @@ func (s *Store) End(ctx context.Context, no domain.AttemptNo, lease kernel.Lease
 		state, err = s.endRow(ctx, tx, r, lease, out, now)
 		return err
 	}, store.Fenced(lease))
-	if errors.Is(err, store.ErrLeaseLost) {
-		if released, rerr := s.releasedAtGen(ctx, lease); rerr == nil && released {
-			return 0, fmt.Errorf("%w: no item runs under %s/%d", domain.ErrStaleAttempt, lease.Key, lease.Gen)
-		}
+	if errors.Is(err, store.ErrLeaseReleased) {
+		return 0, fmt.Errorf("%w: no item runs under %s/%d", domain.ErrStaleAttempt, lease.Key, lease.Gen)
 	}
 	return state, err
 }
@@ -207,9 +167,6 @@ func (s *Store) End(ctx context.Context, no domain.AttemptNo, lease kernel.Lease
 // business end while the key is still held; the attempt's own End later
 // is superseded. No item Running under lease is a no-op.
 func (s *Store) EndTx(ctx context.Context, tx store.Tx, lease kernel.LeaseRef, out domain.Outcome, now time.Time) error {
-	if err := s.lockLease(tx, lease); err != nil {
-		return err
-	}
 	checkErr := s.db.Leases().Check(tx, lease)
 	if checkErr != nil && !errors.Is(checkErr, store.ErrLeaseLost) {
 		return checkErr
