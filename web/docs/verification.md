@@ -50,7 +50,7 @@
 
 - 命令：`bun run test`（`vitest run`）。CI 的 test job 跑全量。
 - 配置 `vitest.config.ts`：jsdom，`pool: 'vmThreads'`（每个 worker 复用一个 jsdom），每 worker 内存上限 1.5GB（默认份额加起来会超过 8GB 的 CI 机器），`isolate: true`，mock 自动重置，超时 10s，只收 `src/**/*.test.ts`。这几项不要改，也不要加 `--no-isolate`。
-- 现有约 276 个测试文件。
+- 测试文件按 `src/**/*.test.ts` 自动发现（可用 `find src -name '*.test.ts' | wc -l` 查看当前数量）。
 
 `src/test/setup.ts` 带来的几条约束：
 

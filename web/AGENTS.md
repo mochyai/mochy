@@ -58,7 +58,7 @@ bun run test:coverage                                        # 全量测试及�
 | 改某个功能的行为（流式、滚动、输入框、导航、会话树、工具卡、运行与停止、会话列表、设置） | `docs/behavior/README.md` 里对应的一篇：已定的行为、为什么、代码在哪、哪些测试守着 |
 | 任何视觉改动、新组件 | `docs/design-system.md` |
 | 动效、过渡、流式呈现 | `docs/motion.md` |
-| 放在哪个目录、能依赖什么 | `docs/conventions/COMPONENT_CONVENTIONS.md`、`src/test/architecture.test.ts` |
+| 放在哪个目录、能依赖什么 | `docs/conventions/COMPONENT_CONVENTIONS.md`、`src/test/architecture.test.ts`（共享原语在 `src/shared/ui/`，演示与实验页在 `src/dev/`） |
 | 测试、门禁、性能、差分 | `docs/verification.md` |
 | iOS、WebKit、Chrome、跨引擎 CSS/DOM、测试工具与第三方库的怪癖 | `docs/knowledge/README.md` |
 | 后端接口与流式协议 | 根目录的 `AGENTS.md`、`docs/` 和各上下文的 `internal/*/httpapi`、`internal/*/sse`；不要从前端代码反推 |
@@ -68,12 +68,12 @@ bun run test:coverage                                        # 全量测试及�
 
 ## 6. 组件方案
 
-token 和视觉完全由我们定义。交互原语（焦点管理、键盘导航、浮层定位、点外部关闭、读屏语义）按需取自 shadcn-vue：组件源码复制进仓库归我们所有，底下是 Reka UI 的无样式原语。
+token、视觉与交互原语均由本仓直接自维护，不依赖外部无样式组件库。
 
-- 新原语一律从 shadcn-vue 起步，再按我们的 token 和材质重写样式。
-- 已有手写组件（对话框、各种 Sheet、消息菜单、开关、roving 焦点）只在被改到、并且 Reka 能补上缺失能力时迁移，不整体重写。
-- 为 iOS 专门调过的交互（长按菜单）保持现状。
-- 进出场用 `forceMount` 交给我们的 spring 动效，不用 Reka 的 `data-state` CSS 动画。
+- 跨功能复用的基础交互与展示原语（如 `BaseDialog`、`Collapse`、`MotionList`、`PillToggle`、`PathBreadcrumbs`、`AgentAvatar`、`AgentSymbol`、`BrandMark`）放在 `src/shared/ui/`，统一使用设计 token 与 `cn()`（`src/shared/lib/utils.ts`）。
+- 视觉验收、流式调试与动效演示页放在 `src/dev/`；产品代码禁止 import `src/dev/`（由 `src/features/experience/replay.test.ts` 守住）。
+- 已有手写组件（对话框、各种 Sheet、消息菜单、开关、roving 焦点）保持自维护，不为迁移而重写；为 iOS 专门调过的交互（长按菜单）保持现状。
+- 进出场动效统一由我们的 spring 动效系统驱动（见 `docs/motion.md`）。
 
 ## 7. 例外和债务
 

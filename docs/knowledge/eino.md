@@ -15,7 +15,7 @@ eino 框架（`github.com/cloudwego/eino`，主要用 adk）和模型适配库 e
 
 - 事实：adk 给模型套包装的顺序是 failover 在最外，然后 retry，然后用户注册的 handler，最里面是模型。`BeforeModelRewriteState` 在 retry 之外执行，重试时不会再执行一遍。
 - 后果：在 `BeforeModelRewriteState` 里做的事（比如从收件箱取新消息）每次模型调用只做一次，重试复用同一份状态；在 handler 里做的事则每次重试都会重做。
-- 我们的处理：当前代码不用 adk 的 retry，只用 failover：`model/app/router.go` 的 `Bind` 返回 `ModelFailoverConfig`，要不要换候选由 `model/app/call.go` 的 `shouldFailover` 判断。停靠、让出、领取新输入这类每次模型调用前只做一次的边界动作，放在 `run/app/loop/loop.go` 的 `BeforeModelRewriteState`。
+- 我们的处理：当前代码不用 adk 的 retry，只用 failover：`model/app/call.go` 的 `Bind` 返回 `ModelFailoverConfig`，要不要换候选由同文件的 `shouldFailover` 判断。停靠、让出、领取新输入这类每次模型调用前只做一次的边界动作，放在 `run/app/loop/loop.go` 的 `BeforeModelRewriteState`。
 - 适用：eino v0.9.21 读源码，v0.9.22 结构相同。
 
 ### retry 的 ShouldRetry 会读完整条流再判断
@@ -29,7 +29,7 @@ eino 框架（`github.com/cloudwego/eino`，主要用 adk）和模型适配库 e
 
 - 事实：自己注册 EventSender 包装时，handler 拿到的 ModelContext 只带 retry 配置，不带 failover 配置。所以 failover 换模型时那次失败的流，不会被标成“将要重试”。另外，流中途失败时，已经发出去的块会留在事件流里，后面再补一个“将重试”错误。
 - 后果：消费方会把失败那次的半截输出当成正式内容，和重试后的输出拼在一起。
-- 我们的处理：当前代码规定已经输出过内容就不切换（`model/domain/failure.go` 的 `Switchable`）；兼容层流里有 `round_discard` 事件，告诉客户端撤回这一轮（`host/compat/stream/custom.go`）。旧系统做法：自己给换渠道的错误打标记（`channelSwitchError`），流中途失败时让消费方撤回这一轮，而不是确认它。
+- 我们的处理：错误分类在 `model/domain/failure.go`（`ClassifyHTTP`/`ClassifyHTTPFor`），重试、切换或停止由 `model/domain/decide.go` 的 `Decide` 统一判决；流中途失败时 `model/app/attempt.go` 标记 `CallError.MidStream`，由 `model/app/call.go` 在满足条件时保留已完整收到的工具前缀，其余被替换的非空旧输出保存并折叠归档，原生流 `run/sse/sse.go` 通知客户端撤回/替换该轮（详见 [被替换的输出](../interrupted-output.md)）。
 - 适用：eino v0.9.21 读源码。
 
 ### RetryExhaustedError 的 Unwrap 拿不到真实错误

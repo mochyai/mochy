@@ -77,7 +77,7 @@ PG 测试没设 `TEST_DATABASE_DSN` 时跳过；设了 `MOCHY_REQUIRE_PG=1` 时�
 | 要做的事 | 先读 |
 |---|---|
 | 任何设计决策 | `docs/principles.md`、`docs/decisions.md` |
-| 加包、改依赖、跨上下文调用 | `docs/architecture/05-layout.md`、`archtest/` |
+| 加包、改依赖、跨上下文调用 | `internal/testkit/layers/layers.go`、`docs/principles.md`、`internal/archtest/` |
 | 某个上下文的功能 | `docs/architecture/03-context-*.md`（重构期的设计，和代码、`docs/decisions.md` 不一致时以后者为准）；记忆读 `docs/architecture/memory-v2.md`，Monitor 读 `docs/monitor.md`、`docs/monitor-sources.md`；以及旧系统对应功能的行为约定 |
 | 存储、事务、迁移 | `docs/knowledge/postgres.md`、`docs/knowledge/sqlite.md`、`store/storetest/` |
 | 模型、渠道、协议、思考参数 | `docs/knowledge/model-protocols.md`、`docs/knowledge/eino.md` |

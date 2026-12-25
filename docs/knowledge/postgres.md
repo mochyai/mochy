@@ -6,7 +6,7 @@ PG 本身和 Go 驱动（pgx）的行为事实。路径相对仓库根目录。
 
 - 事实：PG 的 text 和 jsonb 都不收 U+0000。`select '{"m":"a\u0000b"}'::jsonb` 报 `unsupported Unicode escape sequence`。Go 的 `json.Marshal` 会把字符串里的 NUL 输出成 `\u0000`。
 - 后果：模型输出、工具输出里混进一个 NUL，这次写入就一定失败，重试多少次都一样。如果批量写入遇错就停，这一条会卡住后面整条队列（毒丸）。
-- 我们的处理：所有写入参数在进驱动前把 NUL 换成 U+FFFD，JSON 文本里的 `\u0000` 转义也换，两种引擎一样处理：`store/data/values.go` 的 `sanitizeText`。消息和记忆在各自层面也做了同样的替换（`msg/sanitize.go`、`memory/app/sanitize.go`）。
+- 我们的处理：所有写入参数在进驱动前把 NUL 换成 U+FFFD，JSON 文本里的 `\u0000` 转义也换，两种引擎一样处理：`store/data/values.go` 的 `sanitizeText` 调用共享的 `kernel/sanitize.go` 的 `SanitizeText`；消息载荷在 `msg/wire/sanitize.go` 也做同样的替换。
 - 适用：postgres 17 实测（2026-10）。这是 PG 的长期行为。
 
 ## 事务内的 now() 不走

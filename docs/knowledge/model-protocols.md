@@ -22,7 +22,7 @@
 
 - 事实：部分上游会偶发中途断开（`response broke off: unexpected EOF`）或者返回空响应，重测多次又全部通过。
 - 后果：单次失败就下结论，会把网关抖动当成协议或代码问题去修。
-- 我们的处理：失败先按类别分类（`model/domain/failure.go`），可切换的类别换下一个候选。已经输出过内容的流中途失败时不切换，否则用户会看到重复或拼接的输出（同文件 `Switchable`）。排查时单次失败一律重测。
+- 我们的处理：失败先按类别分类（`model/domain/failure.go`），由 `model/domain/decide.go` 的 `Decide` 统一决定重试、换下一个候选或停止。流中途断流时按 `model/app/call.go` 的流中断保留/重来规则处理：已完整收到的工具调用前缀保留，被替换的非空旧输出折叠归档而不与新尝试拼接（见 [被替换的输出](../interrupted-output.md)）。排查时单次失败一律重测。
 - 适用：2026-10 观察，多家网关都有。
 
 ### 大的工具参数输出会被部分上游断开
@@ -167,14 +167,14 @@
 
 - 事实：当前 Claude 模型不发 thinking 字段时仍会思考。Opus、Sonnet 收到 `thinking: {type: "disabled"}` 返回 400，只有 Haiku 收。另外，不发 thinking 时，部分上游会把模型的思考当成 `text_delta` 混进正文流（Anthropic 协议流式，官方链路没有这个问题）。
 - 后果：以为“不发就是关”，结果模型照样思考；遇到会漏思考的上游，思考内容直接出现在回复正文里。
-- 我们的处理：旧系统做法：关思考且是 Haiku 时显式发 disabled；其他情况（包括未设置）一律发 adaptive。Opus/Sonnet 的档位表里没有 off，选“关”会落到 low。即使这样，部分上游在关档时仍会漏，只能等上游修。
+- 我们的处理：`model/data/protocol/claude.go` 的 `claudeThinking` 统一处理：解析为 `off` 时显式发 `thinking: {type: "disabled"}`，其他情况（含未设置和 `auto`）一律发 `adaptive`（Opus/Sonnet 档位表里没有 `off`，选“关”会落到 `low`），有 effort 的家族写入 `output_config.effort`。即使这样，部分上游在关档时仍会漏，只能等上游修。
 - 适用：Claude 5.x，2026-11。早先的观察记录写过“关思考就是不发 thinking 字段”，和官方文档、旧系统代码都对不上，以代码为准。
 
 ### adaptive 的 display 默认不给思考文本
 
 - 事实：Claude 5 系列 adaptive 模式的 `display` 默认是 omitted：回复里有签名，但思考文本是空的。
 - 后果：思考过程存不下来。曾经线上一天 79 条回复都有签名，没有一条有思考文本。
-- 我们的处理：旧系统做法：adaptive 时显式发 `display: "summarized"`。
+- 我们的处理：`model/data/protocol/claude.go` 的 `claudeThinking` 发 `adaptive` 时显式设 `Display: "summarized"`。
 - 适用：Claude 5.x，2026-10。
 
 ### 思考签名：只验签名，伪造会毒死会话
@@ -321,7 +321,7 @@ Neon 的输入与输出共用 1,048,576 tokens，支持 low、medium、high、xh
 
 - 事实：Google 从 2026-06-16 起收紧入参校验：纯文本模型的请求里 `responseModalities` 含 IMAGE 或 AUDIO 直接 400；出图模型不填也默认出图。
 - 后果：图省事“全开”所有模态，纯文本模型全部报错。
-- 我们的处理：旧系统做法：Gemini 请求一律不发 `responseModalities`，跟随默认。
+- 我们的处理：`model/data/protocol/gemini.go` 的 Gemini 请求一律不设 `responseModalities`，跟随模型默认。
 - 适用：2026-06 之后。
 
 ### 关思考要发 low
@@ -358,7 +358,7 @@ Neon 的输入与输出共用 1,048,576 tokens，支持 low、medium、high、xh
 - 后果：错误事件和截断到不了我们的判断，分类也拿不到错误码。
 - 我们的处理：Gemini 行只用 genai 的类型（请求的 Content、Part、配置，回复的 grounding 网页和枚举，错误值 `APIError`），HTTP 和流自己做：
   - 请求照旧经 map 编码。生产路径上消息映射和思考参数与旧客户端相同，其余差异逐项见 PR 描述，其中包括缺签名的首个调用另带的占位签名（见上文）；请求体里的数字（包括工具声明和输出的 schema）保留原写法和精度；经 WithTools 绑定时不再隐含 toolConfig AUTO（生产没有调用方）。行自己只设 Content-Type 和 key 两个头，不再发 genai 的 UA 和 `x-goog-api-client`；`User-Agent: Mochy` 和其他各行一样由 model 的渠道公共头（`channelHeader`）统一设上；base 为空时显式用官方地址，不读环境变量。
-  - 流用共用的分帧器（单个事件上限 64 MiB，计整个事件；2026-11-29 唯一一次流式出图里图的 base64 和它的签名在同一个事件里，事件是原图的约 4.2 倍，比例不变的话装得下约 15 MiB 的单张图，没测过这么大的图；只走 generateContent 的出图模型不受此限；流首的一个 UTF-8 BOM 去掉，否则第一帧会被当成未知字段跳过），读到流尾；见过有效的终因才算完整，之前流断判中断，不发 finishReason 的中转因此每次都失败。200 但不是 `text/event-stream` 的回复报错，缺 MIME 也报错：一个不规范却能用的中转会因此失败。这两条都是新的拒绝。
+  - 流用共用的分帧器（`model/data/protocol/sse.go` 的 `maxSSEEvent` 单个事件上限 64 MiB，计整个事件、不套整条流 24 MiB 上限；2026-11-29 唯一一次流式出图里图的 base64 和它的签名在同一个事件里，事件是原图的约 4.2 倍，比例不变的话装得下约 15 MiB 的单张图，没测过这么大的图；流首的一个 UTF-8 BOM 去掉，否则第一帧会被当成未知字段跳过），读到流尾；只走 `generateContent` 的非流式出图回复按 `maxImageResponseBytes`（24 MiB，`model/data/protocol/image_limits.go`）封顶，普通非流式 JSON 回复按 `maxJSONReplyBytes`（64 MiB，`model/data/protocol/upstream.go`）封顶（见 `model/data/protocol/gemini.go`）；见过有效的终因才算完整，之前流断判中断，不发 finishReason 的中转因此每次都失败。200 但不是 `text/event-stream` 的回复报错，缺 MIME 也报错：一个不规范却能用的中转会因此失败。这两条都是新的拒绝。
   - 每块先单独交出用量，再判错误（带原始 data），再判被拦截的 prompt（明确的 blockReason 归为内容过滤），最后读第一个候选。HTTP 错误按 genai 的规则构造 `APIError`，各入口都不加前缀；分类读的是 egress 观测到的正文前 64 KiB，不是错误文本，200 里的错误才按错误文本分类。
 - 适用：genai v1.70.0。
 

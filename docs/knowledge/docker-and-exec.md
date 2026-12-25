@@ -22,7 +22,7 @@
 
 - 事实：macOS 上 `kill(-pgid, sig)` 对成员全是僵尸的进程组返回 EPERM；Linux 返回 0。进程组成员收到 TERM 退出、还没被回收时就是这种状态。
 - 后果：随后补发 KILL 会“失败”，把正常退出误判成杀不掉；用 `kill(-pgid, 0)` 判断组是否还活着也会误判。
-- 我们的处理：`machine/hostexec/spawn.go` 的 `signalGroup` 忽略 ESRCH 和 EPERM；`groupAlive` 把只剩僵尸（EPERM）的组当作已经结束。
+- 我们的处理：`machine/hostexec/group_unix.go` 的 `signalGroup` 忽略 ESRCH 和 EPERM；`groupAlive` 把只剩僵尸（EPERM）的组当作已经结束。
 - 适用：macOS。
 
 ### bash 在 fork 和 exec 之间收到的 SIGINT 会丢
@@ -43,7 +43,7 @@
 
 - 事实：`os/exec` 挂不上 pseudoconsole，要自己用 `CreateProcess` 加 `STARTUPINFOEX` 和 `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` 启动。ConPTY 不会在命令退出时自己挂断，要等进程退出后调 `ClosePseudoConsole`，代价是这个 tty 命令起的后台子进程随之结束。输入里的 LF、CRLF 要转成 CR。
 - 后果：直接用 os/exec 拿不到终端；不关 pseudoconsole，读输出的一端永远等不到结束。
-- 我们的处理：旧系统做法：用户电脑客户端在 Windows 上按上面的方式手动建进程，进程退出后关 pseudoconsole。当前代码的 `machine/hostexec` 只有 darwin 和 linux 实现。
+- 我们的处理：`machine/hostexec` 已提供完整的 Windows 实现（`machine/hostexec/conpty_windows.go`、`machine/hostexec/job_windows.go`、`machine/hostexec/shim_windows.go`、`machine/hostexec/sys_windows.go`）：`startOnConsole` 用 `CreateProcess` 加 pseudoconsole 与 Job Object 启动交互进程，输入经 `enterAsCR` 把 LF/CRLF 转成 CR，进程退出后由 `hangup` 调用 `ClosePseudoConsole` 结束输出流。
 - 适用：Windows 10 1809 及以上。
 
 ## 调用外部命令

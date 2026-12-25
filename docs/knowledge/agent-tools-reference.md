@@ -35,7 +35,7 @@
 
 - 事实：每次请求都发 max_tokens：按内置模型表取默认值和上限（未知模型 32k/128k）；可以被远程配置、网关 `/v1/models` 返回的 max_tokens（≥ 4096）、环境变量 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`（不超过上限）覆盖。`stop_reason=max_tokens` 时不提高上限，而是注入 “Output token limit hit. Resume directly…” 让模型接着写，最多 3 次。遇到 “input length and max_tokens exceed context limit” 的 400 时，把 max_tokens 设成 `上限 − 输入 − 1000` 重试，小于 3000 就报错。自动压缩预留 `min(最大输出, 20000)`。
 - 后果：适配 Anthropic 协议时，max_tokens 的取值和超窗口处理可以直接参照这一套。
-- 我们的处理：当前代码还没接 Anthropic 格式。旧系统做法见 [model-protocols.md](model-protocols.md) 的“max_tokens 必填”。
+- 我们的处理：Anthropic 格式已基于官方 `anthropic-sdk-go` 落地在 `model/data/protocol/claude.go`：`claudeDefaultMaxOutput` 默认请求 128k（若目录记录了更小的 `max_output` 则向下钳位），`claudeFit` 解析超窗口 400 并返回 `app.OutputTooLong`，`model/app/fitoutput.go` 按 `window - input - 1000`（下限 `claudeMinOutput = 3000`）缩小预算重试一次，不足则按上下文超长处理；细节见 [model-protocols.md](model-protocols.md) 的“max_tokens 必填”。
 - 适用：Claude Code 2.1.283。
 
 ### 重试参数
@@ -62,7 +62,7 @@
 
 - 事实：Monitor 跑一个常驻脚本，stdout 每一行是一个事件，`timeout_ms` 必填、最长 30 分钟，到期通知后要重挂；用 `TaskStop` 停。`CronCreate` 带 `prompt`、`recurring`，`CronList` 列出。Monitor 本身没有 `prompt`，因为它的意图还在当前上下文里。
 - 后果：照搬 `timeout_ms` 会让模型按习惯传 300000，Monitor 5 分钟就结束，还会诱导它反复重挂。
-- 我们的处理：定时、检查命令统一成一个 `Monitor`（`internal/monitor/`，方案见 [Monitor](../monitor.md)）：服务端按 `interval_ms` 或 `at` 每拍跑一次命令，命令必须自己退出，这一拍的全部输出就是事件，空输出就是没事；照搬 `description`、`command`、`TaskStop`，从 `CronCreate` 取 `prompt`、`recurring`；生命周期用可选的 `expires_in_ms`（默认 7 天，最长 30 天，到期不通知）代替 `timeout_ms`；`MonitorList` 对应 `CronList`。只带 `command`、不带时间时是进程流，对应 Claude Code 的常驻脚本：每个非空行是事件，按模型的消化速度合批投递（一条没认领时攒着），令牌桶只截断不停止、保留最新的行，stdout 和 stderr 合并；不过期，除非给了 `expires_in_ms`；被跳过的行和长行全文用 `MonitorOutput` 按字节偏移读，不给输出文件路径（[Monitor](../monitor.md) 4.10）。不做 `cron` 表达式（要用时区）和 `ws`。
+- 我们的处理：定时、检查命令统一成一个 `Monitor`（`internal/monitor/`，方案见 [Monitor](../monitor.md) 与 [Monitor 事件源](../monitor-sources.md)）：服务端按 `interval_ms`、`at` 或按用户 IANA 时区读墙钟的 `cron` 表达式（`monitor/domain/cron.go`、`monitor/domain/wallclock.go`）每拍跑一次命令，命令必须自己退出，这一拍的全部输出就是事件，空输出就是没事；照搬 `description`、`command`、`TaskStop`，从 `CronCreate` 取 `prompt`、`recurring`；生命周期用可选的 `expires_in_ms`（默认 7 天，最长 30 天，到期不通知）代替 `timeout_ms`；`MonitorList` 对应 `CronList`。只带 `command`、不带时间时是进程流（`monitor/domain/stream.go`、`monitor/app/stream.go`），对应 Claude Code 的常驻脚本：每个非空行是事件，按模型的消化速度合批投递（一条没认领时攒着），令牌桶只截断不停止、保留最新的行，stdout 和 stderr 合并；不过期，除非给了 `expires_in_ms`；被跳过的行和长行全文用 `MonitorOutput` 按字节偏移读，不给输出文件路径（[Monitor](../monitor.md) 4.10）。目前暂未接入 webhook/`ws` 事件源。
 - 适用：Claude Code 2026-12 版。
 
 ## Codex
@@ -104,6 +104,12 @@
 ## 会话工具
 
 `SendMessage(to, message, summary?)` 参考 Claude Code 的点对点发送。`to` 为真实 session_id。参考 Codex 的 `ListSessions(mode?, limit?, cursor?)` 默认给出全部置顶和最近 10 个其他会话，history 模式按活动时间向前翻页。`ReadSession(session_id, cursor?, turnLimit?, includeOutputs?, maxOutputCharsPerItem?)` 默认最近 1 轮，工具输出默认关闭，每项输出或参数预览默认最多 2000 字符。
+
+## 工具组与别名（`tool.Group*`）
+
+- 规则定义在 `tool/groups.go`：`GroupSkills`（`"skills"`）由选中至少一个技能自动启用，不作为界面开关组；`GroupDelegation`（`"delegation"`）展开时隐含 `GroupSessions`（`"sessions"`），而单独选 `"sessions"` 只给只读会话查询（`ListSessions`、`ReadSession`）而不开委派。
+- `GroupAliases` 把旧别名展开为原生组：`runner` → `fs`、`shell`、`todo`，`agent` → `delegation`、`sessions`，`memories` → 空（原专用记忆工具已由统一文件工具取代）。`ExpandGroups` 做去重展开；`SwitchableGroups` 按最宽别名收敛出界面可选组，并排除 `GroupSkills` 与客户端强制组。
+- `tools/domain/cloud.go` 的 `GroupS3`（`"s3"`）作为兼容别名保留，仅在部署启用云空间时选入统一 `fs` 工具集里可访问 `space:/` 的子集（`tools/app/catalog.go`）。
 
 ## 同轮并发与写串行屏障
 

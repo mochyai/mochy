@@ -1,5 +1,13 @@
 # 目录、依赖规则与部署矩阵
 
+> **归档说明（历史快照）**：本文是重构期留下的历史设计文档，已冻结、不再随代码同步更新（例如目录树、部分包名、`host/compat` 与部署形态现状均已演进）。
+>
+> 当前的唯一权威出处（Single Source of Truth）：
+> - 分层编号表：[`internal/testkit/layers/layers.go`](../../internal/testkit/layers/layers.go)
+> - 依赖与架构规则：[`internal/archtest/`](../../internal/archtest/)（规则摘要见 [`docs/verification.md`](../verification.md) 第 2.4 节）
+> - 设计原则与产品取舍：[`docs/principles.md`](../principles.md)、[`docs/decisions.md`](../decisions.md)
+> - 形态与提供方组合表：[`internal/host/domain/plan.go`](../../internal/host/domain/plan.go)
+
 这一篇讲三件事：
 
 - 前面划好的各块业务，在一个 Go module 里怎么摆目录。

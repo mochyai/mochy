@@ -31,14 +31,14 @@ net/http、transport、panic、测试环境相关的事实。路径相对仓库�
 
 - 事实：handler 里 `panic(http.ErrAbortHandler)` 是中止响应的标准做法，`net/http` 的 Server 会静默接住它。但测试里直接调 `router.ServeHTTP` 时，外面没有 Server，这个 panic 会一路冒到测试进程。
 - 后果：测试偶发整个进程 panic：`net/http: abort Handler`。
-- 我们的处理：SSE 流用它中止连接（`run/sse/sse.go`、`host/compat/stream/serve.go`）；直接调 ServeHTTP 的测试自己 recover 并检查是不是 `http.ErrAbortHandler`（如 `host/compat/stream/resume_test.go`）。
+- 我们的处理：SSE 流用它中止连接（`run/sse/sse.go`）；直接调 handler 的测试自己 recover 并检查是不是 `http.ErrAbortHandler`（如 `run/sse/sse_test.go`）。
 - 适用：Go 所有版本。
 
 ### 部分客户端网络会扣住 SSE 的最后一帧
 
 - 事实：部分客户端的网络路径（观察到的是部分 iPhone 网络）会把 SSE 响应的上一帧扣住，直到下一次写入才放行，最坏扣 30 秒。Mac 上的 Chrome 没有这个现象。
 - 后果：流的最后几个字、结束事件迟迟不到，看起来像后端卡住。
-- 我们的处理：从第一帧起，不管有没有内容，每 2 秒写一个注释帧 `: keepalive`（`run/sse/sse.go` 的 `Keepalive`）。偏好设置流用 15 秒（`host/compat/prefs/stream.go`）。
+- 我们的处理：从第一帧起，不管有没有内容，每 2 秒写一个注释帧 `: keepalive`（`httpkit/sse.go` 的 `Keepalive`，由 `run/sse/sse.go` 与 `activity/sse/sse.go` 共用）。
 - 适用：2026-10 线上录制统计。
 
 ## 第三方库
