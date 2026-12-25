@@ -168,7 +168,7 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 			s.Kind = "compact"
 			s.CompactOnly = true
 		}
-		unnamedID := wire.UnnamedReply(99)
+		const unnamedID = wire.UnnamedReplyPrefix + "99"
 		h.mem.Seed(
 			msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("first")},
 			msg.Node{ID: "a1", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: schema.AssistantMessage("reply 1", nil)},

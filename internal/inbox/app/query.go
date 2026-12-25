@@ -8,16 +8,6 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
-// ListQueue lists the caller's Pending Items on a branch in Seq order; a
-// branch of someone else reads as empty.
-type ListQueue struct{ reader Reader }
-
-func NewListQueue(r Reader) *ListQueue { return &ListQueue{reader: r} }
-
-func (q *ListQueue) Do(ctx context.Context, p kernel.Principal, b kernel.BranchID) ([]domain.Item, error) {
-	return q.reader.Queue(ctx, p.Owner, b)
-}
-
 // PendingNotice looks up the caller's Pending TaskNotice on branch under key
 // by its deterministic primary key; returns ok=false when absent, on another
 // branch, not a TaskNotice, or no longer pending.
@@ -48,14 +38,4 @@ func NewListTurns(r Reader) *ListTurns { return &ListTurns{reader: r} }
 
 func (q *ListTurns) Do(ctx context.Context, p kernel.Principal, b kernel.BranchID, key domain.IdempotencyKey) ([]domain.Item, error) {
 	return q.reader.Turns(ctx, p.Owner, b, key)
-}
-
-// ItemAt is the caller's item seq on a branch; ErrNotFound when there is
-// none or it is someone else's.
-type ItemAt struct{ reader Reader }
-
-func NewItemAt(r Reader) *ItemAt { return &ItemAt{reader: r} }
-
-func (q *ItemAt) Do(ctx context.Context, p kernel.Principal, b kernel.BranchID, seq domain.Seq) (domain.Item, error) {
-	return q.reader.Item(ctx, p.Owner, b, seq)
 }

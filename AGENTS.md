@@ -23,8 +23,8 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用：在网页或手机上
 3. **正确性不依赖 SQLite 单写者。** 先读后写一律用 CAS、`ON CONFLICT` 或行锁。存储矩阵是顺序执行的，两个引擎都绿不代表 PG 上没有竞态。（评审；PG 一侧的并发用例：inbox/data 的 `TestSameKeyEnqueueRacePG`、conversation/data 的 `TestForkDeleteInterleavePG` 等）
 4. **依赖方向等于调用方向。** 层号表覆盖每个顶层目录；回调、函数类型注入、登记点同样算依赖边，只能出现在登记点名单里。不许为了绕开 import 环而声明接口。L0 定义包（如 `inject`、`store`、`execenv`）里的接口是接缝：契约写在定义包、由契约测试守，谁实现都不算向上的边，不进登记点名单。（archtest 规则 1 管 import 方向；`ruleLayers`：不在层号表、也不在 `unlayered` 名单里的顶层目录判失败；`TestUpwardOnlyAtRegistrationPoints`：实现了低层上下文声明的接口，只许出现在 `registrationPoints` 名单里；函数类型注入和回调靠评审）
 5. **跨上下文只经对方导出的 app 用例或 domain 类型。** 不许用结构类型去接别的上下文的 `data` 实现。（archtest 规则 1 管 import；`TestNoDataOnlyPorts`：一个接口在本上下文以外只由别人的 `data` 类型实现，判失败）
-6. **组合根只组装。** `host/`、`cmd/` 里不写业务规则、错误映射、默认值规则。（archtest 的 `TestWireHoldsNoAdapters`：`host/`、`cmd/` 里的类型，导出的和未导出的都算，实现了某个上下文声明的接口，或者实现 `host/compat` 声明的接口、字段却持有别的上下文 data 包里的类型，就判失败；业务规则、错误映射、默认值靠评审）
-7. **每条业务规则只有一个主人。** 兼容层 `host/compat/` 只做协议翻译，不重抄规则；HTTP 的长期接口是各上下文的 `httpapi`，兼容层已进入退役轨道。（评审；退役规则见 `docs/verification.md` 0.1 节）
+6. **组合根只组装。** `host/`、`cmd/` 里不写业务规则、错误映射、默认值规则。（archtest 的 `TestWireHoldsNoAdapters`：`host/`、`cmd/` 里的类型，导出的和未导出的都算，实现了某个上下文声明的接口就判失败；业务规则、错误映射、默认值靠评审）
+7. **每条业务规则只有一个主人。** HTTP 接口统一由各上下文的 `httpapi` 导出（兼容层 `host/compat/` 已退役）。（评审）
 8. **错误不静默。** 不许 `_ =` 丢弃错误，不许把所有错误当成写冲突吞掉，不许 `x, _ := Parse*`。最佳努力的写入也要记日志。（`bare_discard` 棘轮；错误处理语义靠评审）
 9. **不可信代码不拖垮进程。** 自己开的 goroutine 里执行工具、handler 等外部代码，必须 recover 并转成失败结果。（评审；`toolrttest` 的 `ToolPanicIsResult` 守工具这一处）
 10. **事务内状态跟着事务走。** 句柄、计数、缓存挂在 `Tx.OnCommit/Done` 上；InTx 闭包会被重做，不许捕获并修改外层变量。（`intx_capture` 棘轮；闭包外写入由 AST 检查）
@@ -62,8 +62,6 @@ GOWORK=off go test -count=1 ./internal/archtest               # 依赖规则加�
 scripts/guard/shape.sh                               # 文件行数、目录文件数（archtest 的 TestGuard 也跑它）
 scripts/guard/ratchet.sh                             # 只降不升的存量计数（注释里的过程编号；同上）
 scripts/guard/hygiene.sh --staged                    # 提交前（要装 gitleaks）；--range BASE..HEAD 查一段提交
-make -C difftest diff                                # 新旧逐帧对照
-make -C e2e-frontend old run multi                   # 旧前端跑新后端
 make -C difftest load                                # 压测与每轮往返数
 make -C difftest budget                              # 每轮语句数、事务数、往返数对 difftest/load/budget.json，超预算失败
 TEST_DATABASE_DSN=postgres://... scripts/rollback-check.sh <上一版提交>  # 上一版 server 在本版迁移后的库上读写
@@ -113,4 +111,4 @@ PG 测试没设 `TEST_DATABASE_DSN` 时跳过；设了 `MOCHY_REQUIRE_PG=1` 时�
 - 文档用中文，说人话，先写意思再写出处。提交信息用英文，格式 `type(scope): summary`（type 取 feat、fix、perf、refactor、test、docs、chore；scope 是上下文名），写这次改动带来的行为，不写过程编号。
 - 注释写不变量和非显然的理由，给下一个读代码的人。不写内部过程编号（会话、轮次、编号），理由直接写出来。（`scripts/guard/ratchet.sh`，存量只降不升）
 - 测试名和注释只描述规则，不写渠道名或某次事故。
-- 指本模块不写“v1”，免得和版本号混淆。和旧系统对照时，中文写“新系统”。英文注释一般写 the server，和旧接口、旧名字对照时（主要在兼容层 `host/compat`）写 native；`difftest`、`e2e-frontend` 里，和 old 相对写 new。协议、存储格式、接口路径里的 v1 是真版本号，照旧；重构手册里的差距跟踪表目录 `v1-gaps` 是已有文档名，引用时照旧。
+- 指本模块不写“v1”，免得和版本号混淆。和旧系统对照时，中文写“新系统”。英文注释一般写 the server，和旧接口、旧名字对照时写 native；`difftest` 里，和 old 相对写 new。协议、存储格式、接口路径里的 v1 是真版本号，照旧；重构手册里的差距跟踪表目录 `v1-gaps` 是已有文档名，引用时照旧。

@@ -91,7 +91,7 @@ func (f *fx) advance(d time.Duration) { f.clock.AdvanceTo(f.clock.Now().Add(d)) 
 // enable turns the owner's memory switch on or off.
 func (f *fx) enable(on bool) {
 	f.t.Helper()
-	_, err := app.NewSettingsService(f.db, memorydata.Binder(f.db)).SetEnabled(f.ctx(), kernel.Principal{Owner: f.owner}, on)
+	_, err := app.NewSettingsService(f.db, memorydata.Binder(f.db)).Set(f.ctx(), kernel.Principal{Owner: f.owner}, &on, nil)
 	must(f.t, "enable", err)
 }
 

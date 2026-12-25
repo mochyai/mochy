@@ -99,19 +99,13 @@ func InboxSeq(clientID string) (int64, bool) {
 	return int64(seq), true
 }
 
-// unnamedReply starts the node id of an imported reply the old system
+// UnnamedReplyPrefix starts the node id of an imported reply the old system
 // kept without a uid; nothing else mints ids of this form.
-const unnamedReply = "v0r"
+const UnnamedReplyPrefix = "v0r"
 
-// UnnamedReply is the node id of old message no, a reply with no uid of
-// its own: the old history showed it without one, and so does the new.
-func UnnamedReply(no int64) kernel.NodeID {
-	return kernel.NodeID(unnamedReply + strconv.FormatInt(no, 10))
-}
-
-// IsUnnamedReply reports whether id was made by UnnamedReply.
+// IsUnnamedReply reports whether id is an imported unnamed reply node id.
 func IsUnnamedReply(id kernel.NodeID) bool {
-	rest, ok := strings.CutPrefix(string(id), unnamedReply)
+	rest, ok := strings.CutPrefix(string(id), UnnamedReplyPrefix)
 	_, err := strconv.ParseUint(rest, 10, 63)
 	return ok && err == nil
 }

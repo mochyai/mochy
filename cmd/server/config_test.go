@@ -18,6 +18,10 @@ import (
 	titlesdomain "github.com/mochyai/mochy/internal/titles/domain"
 )
 
+func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (config, error) {
+	return parseConfigWith(args, getenv, stderr)
+}
+
 func TestParseConfig(t *testing.T) {
 	dir := t.TempDir()
 	envFile, flagFile := filepath.Join(dir, "e.yaml"), filepath.Join(dir, "f.json")

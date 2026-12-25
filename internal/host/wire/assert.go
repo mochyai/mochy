@@ -10,6 +10,7 @@ import (
 	executiondata "github.com/mochyai/mochy/internal/execution/data"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
+	inboxworker "github.com/mochyai/mochy/internal/inbox/worker"
 	"github.com/mochyai/mochy/internal/inject"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
@@ -91,5 +92,6 @@ var (
 
 // Job use cases: every field of Jobs takes its owner's use case.
 var _ = Jobs{Attempts: (*runapp.Attempts)(nil), Wakes: (*runapp.Wakes)(nil),
-	Await: (*runapp.Awaits)(nil), Questions: (*inboxapp.Questions)(nil), Purge: runapp.PurgeDeleted{},
+	Await: (*runapp.Awaits)(nil), Questions: (*inboxapp.Questions)(nil),
+	InboxPurge: (*inboxworker.Jobs)(nil), Purge: runapp.PurgeDeleted{},
 	Monitor: (*monitorapp.Service)(nil)}

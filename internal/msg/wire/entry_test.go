@@ -42,7 +42,7 @@ func TestNodeUID(t *testing.T) {
 		want string
 	}{
 		{"named reply", Node{ID: "a1", Role: RoleAssistant, ClientID: "c1"}, "a1"},
-		{"unnamed reply", Node{ID: UnnamedReply(3), Role: RoleAssistant}, ""},
+		{"unnamed reply", Node{ID: UnnamedReplyPrefix + "3", Role: RoleAssistant}, ""},
 		{"user message", Node{ID: "u1", Role: RoleUser, ClientID: "client-u1"}, "client-u1"},
 		{"user message without a client id", Node{ID: "u2", Role: RoleUser}, ""},
 		{"imported tool result", Node{ID: "t1", Role: RoleTool, ClientID: "old-t1"}, "old-t1"},

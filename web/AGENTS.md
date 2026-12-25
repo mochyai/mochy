@@ -6,7 +6,7 @@
 
 Mochy 是一个自己部署的 AI 聊天加 agent 应用。本目录（`web/`）是它的前端：Vue 3 + Vite + Tailwind v4 + Pinia，Bun 是唯一的包管理器，Vitest 和 Playwright 测试。它同时是 PWA，iPhone 主屏 standalone 是一等公民。后端在同一个仓库的根目录。
 
-后端是仓库根目录的 Go 模块 `github.com/mochyai/mochy`，2026-11-14 起线上跑的就是它；旧后端已停用，代码在已归档的旧仓库里。前端当前已切到各上下文导出的原生 `/api/*` 接口（兼容层 `internal/host/compat` 的 `/api/v1/` 路由在过渡期保留，供尚未切换的外部工具与差分测试使用）。
+后端是仓库根目录的 Go 模块 `github.com/mochyai/mochy`，2026-11-14 起线上跑的就是它；旧后端已停用，代码在已归档的旧仓库里。前端只调用各上下文导出的原生 `/api/*` 接口（兼容层 `internal/host/compat` 已退役）。
 
 ## 2. 红线
 
@@ -61,7 +61,7 @@ bun run test:coverage                                        # 全量测试及�
 | 放在哪个目录、能依赖什么 | `docs/conventions/COMPONENT_CONVENTIONS.md`、`src/test/architecture.test.ts` |
 | 测试、门禁、性能、差分 | `docs/verification.md` |
 | iOS、WebKit、Chrome、跨引擎 CSS/DOM、测试工具与第三方库的怪癖 | `docs/knowledge/README.md` |
-| 后端接口与流式协议 | 根目录的 `AGENTS.md`、`docs/` 和兼容层 `internal/host/compat`；不要从前端代码反推 |
+| 后端接口与流式协议 | 根目录的 `AGENTS.md`、`docs/` 和各上下文的 `internal/*/httpapi`、`internal/*/sse`；不要从前端代码反推 |
 | CI | 根目录的 `.github/workflows/` 和 [验证指南第 8 节](../docs/verification.md)；私有环境和部署资料不入库 |
 
 `docs/` 下其他文件（`refactor/`、`validation/`、`testing/PHASE*`、根目录的 `*_DESIGN.md`、`*_TRACKER.md` 等）是过程记录，不代表现状；和代码冲突时以代码为准。

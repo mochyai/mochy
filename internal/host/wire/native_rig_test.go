@@ -4,9 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"image"
-	"image/color"
-	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -240,75 +237,4 @@ func newModelStack(t *testing.T, db store.DB, deploy *DeployConfig) *stack {
 	}
 	t.Cleanup(s.releaseBlob)
 	return s
-}
-
-// testPNG encodes an n-by-n PNG image.
-func testPNG(t *testing.T, n int) []byte {
-	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, n, n))
-	for y := range n {
-		for x := range n {
-			img.SetRGBA(x, y, color.RGBA{R: byte(x), G: byte(y), B: 0x80, A: 0xff})
-		}
-	}
-	var b bytes.Buffer
-	if err := png.Encode(&b, img); err != nil {
-		t.Fatal(err)
-	}
-	return b.Bytes()
-}
-
-// dataURLs extracts image_url.url values from fakeoai chat completion requests.
-func dataURLs(t *testing.T, up *fakeoai.Server) []string {
-	t.Helper()
-	var out []string
-	for _, r := range up.ChatRequests() {
-		var body struct {
-			Messages []struct {
-				Content any `json:"content"`
-			} `json:"messages"`
-		}
-		if err := json.Unmarshal(r.Body, &body); err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range body.Messages {
-			parts, _ := m.Content.([]any)
-			for _, p := range parts {
-				pm, _ := p.(map[string]any)
-				if pm["type"] != "image_url" {
-					continue
-				}
-				iu, _ := pm["image_url"].(map[string]any)
-				if u, ok := iu["url"].(string); ok {
-					out = append(out, u)
-				}
-			}
-		}
-	}
-	return out
-}
-
-// fallback reports whether method path returned the host's JSON 404 fallback.
-func fallback(t *testing.T, p *wireProc, method, path, body string) (int, bool) {
-	t.Helper()
-	var r io.Reader
-	if body != "" {
-		r = strings.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), method, p.srv.URL+path, r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+testToken)
-	resp, err := testClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	var out struct {
-		Code string `json:"code"`
-	}
-	_ = json.Unmarshal(b, &out)
-	return resp.StatusCode, resp.StatusCode == http.StatusNotFound && out.Code == "NOT_FOUND"
 }

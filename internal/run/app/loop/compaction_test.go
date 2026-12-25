@@ -283,7 +283,7 @@ func TestCompactionContextStartUID(t *testing.T) {
 		replyID kernel.NodeID
 		wantUID string
 	}{
-		{"unnamed reply", wire.UnnamedReply(9), ""},
+		{"unnamed reply", wire.UnnamedReplyPrefix + "9", ""},
 		{"named reply", "reply-1", "reply-1"},
 	}
 	for _, tc := range cases {

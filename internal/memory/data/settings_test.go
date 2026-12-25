@@ -118,7 +118,8 @@ func testConcurrentSetsConverge(t *testing.T, db store.DB) {
 			o = bob
 		}
 		wg.Go(func() {
-			if _, err := svc.SetEnabled(context.Background(), kernel.Principal{Owner: o}, o == alice); err != nil {
+			on := o == alice
+			if _, err := svc.Set(context.Background(), kernel.Principal{Owner: o}, &on, nil); err != nil {
 				t.Errorf("concurrent set %s: %v", o, err)
 			}
 		})
@@ -161,7 +162,8 @@ func testModelRoundTripAndCAS(t *testing.T, db store.DB) {
 func testModelIsPerOwnerAndKeepsSwitch(t *testing.T, db store.DB) {
 	svc := app.NewSettingsService(db, memorydata.Binder(db))
 	alice, bob := kernel.Principal{Owner: newOwner()}, kernel.Principal{Owner: newOwner()}
-	_, err := svc.SetEnabled(context.Background(), alice, true)
+	on := true
+	_, err := svc.Set(context.Background(), alice, &on, nil)
 	must(t, "enable alice", err)
 	st, err := svc.Set(context.Background(), alice, nil, new(string("mem-a")))
 	must(t, "model alice", err)

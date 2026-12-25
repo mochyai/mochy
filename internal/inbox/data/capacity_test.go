@@ -87,12 +87,12 @@ func testListTurns(t *testing.T, h *harness) {
 	if other, err := list.Do(ctx, principal("o2"), "b1", ""); err != nil || len(other) != 0 {
 		t.Fatalf("someone else's listing = %d, %v", len(other), err)
 	}
-	at, err := app.NewItemAt(h.st).Do(ctx, principal("o1"), "b1", pending.Seq())
+	at, err := h.st.Item(ctx, "o1", "b1", pending.Seq())
 	if err != nil || at.ID() != pending.ID() {
-		t.Fatalf("ItemAt = %s, %v", at.ID(), err)
+		t.Fatalf("Item = %s, %v", at.ID(), err)
 	}
-	_, err = app.NewItemAt(h.st).Do(ctx, principal("o2"), "b1", pending.Seq())
-	wantErr(t, "ItemAt foreign", err, app.ErrNotFound)
+	_, err = h.st.Item(ctx, "o2", "b1", pending.Seq())
+	wantErr(t, "Item foreign", err, app.ErrNotFound)
 }
 
 // Port of TestSetQueuedDeliveryRoute (store half) and

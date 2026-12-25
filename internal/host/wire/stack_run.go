@@ -13,6 +13,7 @@ import (
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/hostui"
+	inboxworker "github.com/mochyai/mochy/internal/inbox/worker"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	runworker "github.com/mochyai/mochy/internal/run/worker"
 	"github.com/mochyai/mochy/internal/store"
@@ -86,6 +87,7 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		Wakes:       runapp.NewWakes(s.Admission, s.InboxSvc),
 		Await:       awaits,
 		Questions:   s.Questions,
+		InboxPurge:  inboxworker.NewJobs(s.inboxTx, s.Clock),
 		Purger:      s.Exec,
 		Items:       s.Work,
 		Reclaim:     s.Files.reclaim,

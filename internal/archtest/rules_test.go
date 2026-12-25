@@ -165,8 +165,6 @@ var thirdParty = map[string][]string{
 	"environment/wsterm": {"github.com/gorilla/websocket"},
 	// Preview proxy verifies distinct eTLD+1 domain separation via publicsuffix.
 	"environment/previewproxy": {"golang.org/x/net/publicsuffix"},
-	// The old terminal WebSocket is served with gorilla's.
-	"host/compat/containers": {"github.com/gorilla/websocket"},
 	// The daemon WebSocket and the user-machine client that dials it; the
 	// client locks its config dir and checks elevation through x/sys on
 	// Windows, and on a terminal logs through tint after asking x/term.
