@@ -40,6 +40,8 @@ func TestCookieDirectLocal(t *testing.T) {
 	}{
 		{"loopback no origin", "127.0.0.1:5000", "127.0.0.1:52538", nil, true},
 		{"ipv6 loopback", "[::1]:5000", "localhost:52538", nil, true},
+		{"ipv6 loopback host", "[::1]:5000", "[::1]:52538",
+			map[string]string{"Origin": "http://[::1]:52538", "Sec-Fetch-Site": "same-origin"}, true},
 		{"own origin", "127.0.0.1:5000", "localhost:52538",
 			map[string]string{"Origin": "http://localhost:52538", "Sec-Fetch-Site": "same-origin"}, true},
 		{"remote peer", "10.0.0.2:5000", "127.0.0.1:52538", nil, false},
