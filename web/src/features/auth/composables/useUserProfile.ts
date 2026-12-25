@@ -1,6 +1,14 @@
 import { computed, ref } from 'vue'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { getUserAvatarUrl } from '@/shared/api/auth'
+import { onAccountReset } from '@/shared/lib/accountReset'
+
+// Shared across callers (settings account card, account detail pane, etc.) so
+// bumping after an avatar upload refreshes every consumer together.
+const avatarVersion = ref(0)
+onAccountReset(() => {
+  avatarVersion.value = 0
+})
 
 // Derived presentation of the logged-in user (display name, initials, avatar URL).
 // Shared by the settings list account card and the account detail pane so the two
@@ -9,9 +17,6 @@ import { getUserAvatarUrl } from '@/shared/api/auth'
 // consumer reflects the new image.
 export function useUserProfile() {
   const { user } = useAuth()
-
-  // Bumped after an avatar upload to force the <img> to re-fetch (cache bust).
-  const avatarVersion = ref(0)
 
   const userDisplayName = computed(() => {
     if (!user.value) return 'User'

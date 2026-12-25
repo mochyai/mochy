@@ -3,10 +3,12 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/features/auth/stores/authStore'
 import { useUserProfile } from '@/features/auth/composables/useUserProfile'
 import { getUserAvatarUrl } from '@/shared/api/auth'
+import { notifyAccountReset } from '@/shared/lib/accountReset'
 
 describe('useUserProfile', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    notifyAccountReset()
   })
 
   afterEach(() => {
@@ -82,5 +84,30 @@ describe('useUserProfile', () => {
     profile.bumpAvatarVersion()
     expect(profile.avatarVersion.value).toBe(1700000000000)
     expect(profile.avatarUrl.value).toBe(`${expectedBase}?v=1700000000000`)
+  })
+
+  it('shares avatarVersion across callers and resets it on account reset', () => {
+    const authStore = useAuthStore()
+    const card = useUserProfile()
+    const detail = useUserProfile()
+
+    authStore.setAuthResult({
+      isAuthenticated: true,
+      user: { sub: 'u1', name: 'Ada' },
+    })
+    const expectedBase = getUserAvatarUrl('u1')
+    expect(card.avatarUrl.value).toBe(expectedBase)
+    expect(detail.avatarUrl.value).toBe(expectedBase)
+
+    vi.spyOn(Date, 'now').mockReturnValue(1700000000123)
+    detail.bumpAvatarVersion()
+    expect(card.avatarVersion.value).toBe(1700000000123)
+    expect(card.avatarUrl.value).toBe(`${expectedBase}?v=1700000000123`)
+    expect(detail.avatarUrl.value).toBe(`${expectedBase}?v=1700000000123`)
+
+    notifyAccountReset()
+    expect(card.avatarVersion.value).toBe(0)
+    expect(detail.avatarVersion.value).toBe(0)
+    expect(card.avatarUrl.value).toBe(expectedBase)
   })
 })
