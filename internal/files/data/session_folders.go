@@ -37,7 +37,7 @@ func scanSessionFolder(sc scanner) (domain.SessionFolder, error) {
 }
 
 func (s txStore) SessionFolder(owner kernel.OwnerID, treeID kernel.TreeID) (domain.SessionFolder, bool, error) {
-	sf, err := scanSessionFolder(query.Of(s.tx).QueryRow(`SELECT `+sessionFolderCols+` FROM files_session_folders WHERE owner = ? AND tree_id = ?`,
+	sf, err := scanSessionFolder(query.Of(s.q).QueryRow(`SELECT `+sessionFolderCols+` FROM files_session_folders WHERE owner = ? AND tree_id = ?`,
 		string(owner), string(treeID)))
 	if errors.Is(err, domain.ErrNotFound) || errors.Is(err, store.ErrNotFound) {
 		return domain.SessionFolder{}, false, nil
@@ -55,7 +55,7 @@ func (s txStore) UploadTrees(owner kernel.OwnerID, dirs []domain.Path) (map[doma
 		args = append(args, dir.String())
 	}
 	in := strings.TrimSuffix(strings.Repeat("?, ", len(dirs)), ", ")
-	rows, err := query.Of(s.tx).Query(`SELECT folder_path, tree_id FROM files_session_folders
+	rows, err := query.Of(s.q).Query(`SELECT folder_path, tree_id FROM files_session_folders
 		WHERE owner = ? AND NOT user_moved AND folder_path IN (`+in+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func (s txStore) UploadTrees(owner kernel.OwnerID, dirs []domain.Path) (map[doma
 }
 
 func (s txStore) UpsertSessionFolder(f domain.SessionFolder) error {
-	_, err := query.Of(s.tx).Exec(`INSERT INTO files_session_folders (`+sessionFolderCols+`)
+	_, err := query.Of(s.q).Exec(`INSERT INTO files_session_folders (`+sessionFolderCols+`)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (owner, tree_id) DO UPDATE SET folder_path = excluded.folder_path, user_moved = excluded.user_moved`,
 		string(f.Owner), string(f.TreeID), f.FolderPath.String(), f.UserMoved, millis(f.CreatedAt))
@@ -88,7 +88,7 @@ func (s txStore) UpsertSessionFolder(f domain.SessionFolder) error {
 // MoveSessionFolders updates any session folder matching srcDir or below it
 // and marks user_moved = true so future uploads follow the user's new location.
 func (s txStore) MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) error {
-	rows, err := query.Of(s.tx).Query(`SELECT `+sessionFolderCols+` FROM files_session_folders
+	rows, err := query.Of(s.q).Query(`SELECT `+sessionFolderCols+` FROM files_session_folders
 		WHERE owner = ? AND (folder_path = ? OR (folder_path >= ? AND folder_path < ?)) ORDER BY folder_path`,
 		string(owner), srcDir.String(), srcDir.String()+"/", srcDir.String()+"0")
 	if err != nil {
@@ -113,7 +113,7 @@ func (s txStore) MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.
 		if err != nil {
 			return err
 		}
-		if _, err := query.Of(s.tx).Exec(`UPDATE files_session_folders SET folder_path = ?, user_moved = ? WHERE owner = ? AND tree_id = ?`,
+		if _, err := query.Of(s.q).Exec(`UPDATE files_session_folders SET folder_path = ?, user_moved = ? WHERE owner = ? AND tree_id = ?`,
 			p.String(), true, string(owner), string(sf.TreeID)); err != nil {
 			return err
 		}

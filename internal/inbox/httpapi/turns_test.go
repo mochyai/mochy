@@ -127,7 +127,7 @@ func TestInboxTurnsSigningFilterAndBranchAccess(t *testing.T) {
 		},
 	}
 
-	keys := filesapp.NewKeys(f, filesapp.Binder{Rows: func(store.Tx) filesapp.Store { return fakeFilesStore{} }},
+	keys := filesapp.NewKeys(f, filesapp.Binder{Rows: func(store.Snapshot) filesapp.Store { return fakeFilesStore{} }},
 		fakeBlobs{failKey: brokenKey}, true, logicalclock.New(t0), filesapp.Config{})
 	sessions := actapp.NewGetSessions(func(_ store.Snapshot, p actapp.SessionPage) ([]actapp.SessionEntry, error) {
 		if f.branches[p.Branch] == p.Owner {

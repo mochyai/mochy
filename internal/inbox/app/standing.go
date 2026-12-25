@@ -34,10 +34,18 @@ type Watched struct {
 	Presence domain.Presence
 }
 
+type execByIDs func(ctx context.Context, ids []kernel.ExecID) ([]*execdomain.Execution, error)
+
 // askedOf reads how each of vs concluded, in one query of their question
 // executions in tx; a sharing question concludes with the one it shares. A
 // question whose execution is gone reads as abandoned by its run's end.
 func askedOf(ctx context.Context, exec *execapp.Service, tx store.Tx, vs []VersionedQuestion) ([]Asked, error) {
+	return askedWith(ctx, func(ctx context.Context, ids []kernel.ExecID) ([]*execdomain.Execution, error) {
+		return exec.ByIDsIn(ctx, exec.Unit(tx), ids)
+	}, vs)
+}
+
+func askedWith(ctx context.Context, byIDs execByIDs, vs []VersionedQuestion) ([]Asked, error) {
 	if len(vs) == 0 {
 		return nil, nil
 	}
@@ -45,7 +53,7 @@ func askedOf(ctx context.Context, exec *execapp.Service, tx store.Tx, vs []Versi
 	for i, v := range vs {
 		ids[i] = QuestionExec(v.Question.Concluder())
 	}
-	es, err := exec.ByIDsIn(ctx, exec.Unit(tx), ids)
+	es, err := byIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +81,13 @@ func askedOf(ctx context.Context, exec *execapp.Service, tx store.Tx, vs []Versi
 // themselves: a sharing question has no card or execution to conclude of
 // its own.
 func pendingIn(ctx context.Context, exec *execapp.Service, tx store.Tx, vs []VersionedQuestion) ([]Asked, error) {
-	all, err := askedOf(ctx, exec, tx, vs)
+	return pendingWith(ctx, func(ctx context.Context, ids []kernel.ExecID) ([]*execdomain.Execution, error) {
+		return exec.ByIDsIn(ctx, exec.Unit(tx), ids)
+	}, vs)
+}
+
+func pendingWith(ctx context.Context, byIDs execByIDs, vs []VersionedQuestion) ([]Asked, error) {
+	all, err := askedWith(ctx, byIDs, vs)
 	var out []Asked
 	for _, a := range all {
 		if a.Pending() && a.Question.Shares() == "" {

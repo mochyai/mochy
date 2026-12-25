@@ -41,7 +41,7 @@ func (s txStore) Level(owner kernel.OwnerID, dir domain.Path) ([]domain.EntryVie
 	cond, args := below(dir)
 	pre := prefixOf(dir)
 	deeper := likePrefix(pre) + `%/%`
-	rows, err := query.Of(s.tx).Query(`SELECT `+entryCols+` FROM files_entries WHERE owner = ?`+cond+
+	rows, err := query.Of(s.q).Query(`SELECT `+entryCols+` FROM files_entries WHERE owner = ?`+cond+
 		` AND path NOT LIKE ? ESCAPE '\' ORDER BY path`, append(append([]any{string(owner)}, args...), deeper)...)
 	if err != nil {
 		return nil, nil, err
@@ -81,7 +81,7 @@ func (s txStore) Level(owner kernel.OwnerID, dir domain.Path) ([]domain.EntryVie
 			a = append(a, dir.String()+"0")
 		}
 		var p string
-		err := query.Of(s.tx).QueryRow(q+` AND path LIKE ? ESCAPE '\' ORDER BY path LIMIT 1`, append(a, deeper)...).Scan(&p)
+		err := query.Of(s.q).QueryRow(q+` AND path LIKE ? ESCAPE '\' ORDER BY path LIMIT 1`, append(a, deeper)...).Scan(&p)
 		if errors.Is(err, store.ErrNotFound) {
 			break
 		}
@@ -110,7 +110,7 @@ func (s txStore) Level(owner kernel.OwnerID, dir domain.Path) ([]domain.EntryVie
 // Folders reads the folders made below dir, in path order.
 func (s txStore) Folders(owner kernel.OwnerID, dir domain.Path) ([]domain.Path, error) {
 	cond, args := below(dir)
-	rows, err := query.Of(s.tx).Query(`SELECT path FROM files_folders WHERE owner = ?`+cond+` ORDER BY path`,
+	rows, err := query.Of(s.q).Query(`SELECT path FROM files_folders WHERE owner = ?`+cond+` ORDER BY path`,
 		append([]any{string(owner)}, args...)...)
 	if err != nil {
 		return nil, err
@@ -133,7 +133,7 @@ func (s txStore) Folders(owner kernel.OwnerID, dir domain.Path) ([]domain.Path, 
 
 // PutFolder records a folder; one already recorded is kept.
 func (s txStore) PutFolder(owner kernel.OwnerID, p domain.Path) error {
-	_, err := query.Of(s.tx).Exec(`INSERT INTO files_folders (owner, path) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+	_, err := query.Of(s.q).Exec(`INSERT INTO files_folders (owner, path) VALUES (?, ?) ON CONFLICT DO NOTHING`,
 		string(owner), p.String())
 	return err
 }
@@ -143,7 +143,7 @@ func (s txStore) DropFolders(owner kernel.OwnerID, dir domain.Path) error {
 	if dir.IsRoot() {
 		return fmt.Errorf("%w: the root is no folder", domain.ErrInvalidPath)
 	}
-	_, err := query.Of(s.tx).Exec(`DELETE FROM files_folders WHERE owner = ? AND (path = ? OR (path >= ? AND path < ?))`,
+	_, err := query.Of(s.q).Exec(`DELETE FROM files_folders WHERE owner = ? AND (path = ? OR (path >= ? AND path < ?))`,
 		string(owner), dir.String(), dir.String()+"/", dir.String()+"0")
 	return err
 }
@@ -153,7 +153,7 @@ func (s txStore) MoveFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) e
 	if srcDir.IsRoot() || dstDir.IsRoot() {
 		return fmt.Errorf("%w: the root is no folder", domain.ErrInvalidPath)
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT path FROM files_folders WHERE owner = ? AND (path = ? OR (path >= ? AND path < ?)) ORDER BY path`,
+	rows, err := query.Of(s.q).Query(`SELECT path FROM files_folders WHERE owner = ? AND (path = ? OR (path >= ? AND path < ?)) ORDER BY path`,
 		string(owner), srcDir.String(), srcDir.String()+"/", srcDir.String()+"0")
 	if err != nil {
 		return err

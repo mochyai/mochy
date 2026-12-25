@@ -296,4 +296,24 @@ func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
 	})
 }
 
+func TestMediaRefsFailClosedWithoutKeysService(t *testing.T) {
+	t.Parallel()
+	c := &call{
+		r:    &Router{images: &fakeImages{}, publicURL: true},
+		spec: CallSpec{Owner: owner},
+	}
+	// Scoped attachment (fileID != "") must fail closed when r.images is not *filesapp.Keys.
+	if err := c.checkAttachmentLive(t.Context(), "f_scoped1234", "u/o1/o/obj1"); err == nil {
+		t.Fatal("checkAttachmentLive silently passed for scoped fileID without *filesapp.Keys")
+	}
+	u := &userMedia{c: c}
+	if _, handled, err := u.linkScoped(t.Context(), "u/o1/o/obj1", "f_scoped1234", true); !handled || err == nil {
+		t.Fatalf("linkScoped = handled=%v err=%v; want handled=true and non-nil error", handled, err)
+	}
+	// Legacy unscoped test double (fileID == "") still works for existing unit tests.
+	if err := c.checkAttachmentLive(t.Context(), "", "u/o1/legacy.png"); err != nil {
+		t.Fatalf("checkAttachmentLive(unscoped) = %v, want nil", err)
+	}
+}
+
 var _ = kernel.OwnerID("")

@@ -28,8 +28,8 @@ func (s *Space) StatByFileID(ctx context.Context, owner kernel.OwnerID, id domai
 	}
 	a := userOf(owner)
 	var out domain.EntryView
-	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		st := s.tx.b.Bind(ctx, tx)
+	err := s.tx.read(ctx, func(st Store) error {
+		out = domain.EntryView{}
 		got, err := st.EntryByFileID(owner, id)
 		if err != nil {
 			return err
@@ -37,10 +37,7 @@ func (s *Space) StatByFileID(ctx context.Context, owner kernel.OwnerID, id domai
 		if err := got.Readable(a, s.cfg.grants); err != nil {
 			return err
 		}
-		view := got.View()
-		tx.OnCommit(func() {
-			out = view
-		})
+		out = got.View()
 		return nil
 	})
 	if err != nil {
@@ -153,6 +150,7 @@ func (s *Space) MoveEntryWithOptions(ctx context.Context, owner kernel.OwnerID, 
 				if err := st.RevokeReferencesByFiles(owner, []domain.FileID{dv.FileID}, now); err != nil {
 					return err
 				}
+				tx.OnCommit(func() { s.cfg.invalidateOwnerURLs(owner) })
 			}
 			replacedObj = dv.ObjectID
 		} else if !errors.Is(derr, domain.ErrNotFound) {
@@ -175,7 +173,7 @@ func (s *Space) MoveEntryWithOptions(ctx context.Context, owner kernel.OwnerID, 
 			}
 		}
 		if replacedObj != "" {
-			if err := s.cfg.releaseCandidates(st, owner, []domain.ObjectID{replacedObj}, now); err != nil {
+			if err := s.cfg.releaseCandidates(tx, st, owner, []domain.ObjectID{replacedObj}, now); err != nil {
 				return err
 			}
 		}
@@ -381,7 +379,7 @@ func (s *Space) CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst do
 		if err := st.Apply(Changes{Entries: []EntryWrite{{Owner: owner, Path: dst, Entry: ev, Expected: expected}}}); err != nil {
 			return err
 		}
-		if err := s.cfg.releaseCandidates(st, owner, candidates, now); err != nil {
+		if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
 			return err
 		}
 		tx.OnCommit(func() {
@@ -410,15 +408,13 @@ func (s *Space) CopyAttachment(ctx context.Context, owner kernel.OwnerID, key st
 	}
 	var obj domain.Object
 	var found bool
-	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		st := s.tx.b.Bind(ctx, tx)
+	err := s.tx.read(ctx, func(st Store) error {
+		obj, found = domain.Object{}, false
 		o, ok, err := lookupObjectByKey(st, owner, key)
 		if err != nil {
 			return err
 		}
-		tx.OnCommit(func() {
-			obj, found = o, ok
-		})
+		obj, found = o, ok
 		return nil
 	})
 	if err != nil {
@@ -514,7 +510,7 @@ func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj 
 		if err := st.Apply(Changes{Entries: []EntryWrite{{Owner: owner, Path: dst, Entry: ev, Expected: expected}}}); err != nil {
 			return err
 		}
-		if err := s.cfg.releaseCandidates(st, owner, candidates, now); err != nil {
+		if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
 			return err
 		}
 		tx.OnCommit(func() {
@@ -677,8 +673,9 @@ func (s *Space) deleteEntryWithImpact(ctx context.Context, owner kernel.OwnerID,
 			if err := st.RevokeReferencesByFiles(owner, []domain.FileID{v.FileID}, now); err != nil {
 				return err
 			}
+			tx.OnCommit(func() { s.cfg.invalidateOwnerURLs(owner) })
 		}
-		return s.cfg.releaseCandidates(st, owner, []domain.ObjectID{v.ObjectID}, now)
+		return s.cfg.releaseCandidates(tx, st, owner, []domain.ObjectID{v.ObjectID}, now)
 	})
 }
 
@@ -746,7 +743,10 @@ func (s *Space) DeleteTreeWithImpact(ctx context.Context, owner kernel.OwnerID, 
 			if err := st.RevokeReferencesByFiles(owner, fids, now); err != nil {
 				return err
 			}
-			if err := s.cfg.releaseCandidates(st, owner, candidates, now); err != nil {
+			if len(fids) > 0 {
+				tx.OnCommit(func() { s.cfg.invalidateOwnerURLs(owner) })
+			}
+			if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
 				return err
 			}
 			count = len(entries)

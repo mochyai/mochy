@@ -29,10 +29,10 @@ type Work interface {
 	EnqueueTx(ctx context.Context, tx store.Tx, req workapp.EnqueueReq) (workdomain.ItemID, bool, error)
 }
 
-// Binder binds a use case's tx: Rows is files' rows in it, files/data's
-// Data.Bind; Work queues the Changes' Reclaim items in the same tx.
+// Binder binds a use case's tx or read snapshot: Rows is files' rows in it,
+// files/data's Bind; Work queues the Changes' Reclaim items in a write tx.
 type Binder struct {
-	Rows func(tx store.Tx) Store
+	Rows func(s store.Snapshot) Store
 	Work Work
 }
 

@@ -225,7 +225,7 @@ func (k *Keys) parseModelGrant(ctx context.Context, grant string) (ObjectMeta, b
 	var deleted bool
 	var notFound bool
 	tr := txRepos{k.tx, k.bind}
-	err = tr.do(ctx, func(s Store) error {
+	err = tr.read(ctx, func(s Store) error {
 		obj, deleted, notFound = domain.Object{}, false, false
 		got, _, err := s.Object(owner, id)
 		if errors.Is(err, domain.ErrNotFound) {

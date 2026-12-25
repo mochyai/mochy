@@ -57,9 +57,18 @@ func (s *Store) Bind(tx store.Tx, facts app.FactSink) app.Repos {
 	e := s.db.Engine()
 	return app.Repos{
 		Items:     items{e: e, tx: tx},
-		Questions: questions{e: e, tx: tx},
-		Presence:  presence{tx: tx},
+		Questions: questions{e: e, q: tx},
+		Presence:  presence{q: tx},
 		Facts:     facts,
+	}
+}
+
+// ReadBind returns read-only Repos bound to sn for snapshot queries.
+func (s *Store) ReadBind(sn store.Snapshot) app.Repos {
+	e := s.db.Engine()
+	return app.Repos{
+		Questions: questions{e: e, q: sn},
+		Presence:  presence{q: sn},
 	}
 }
 

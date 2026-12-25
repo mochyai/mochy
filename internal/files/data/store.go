@@ -31,10 +31,11 @@ func sub(dir string) fs.FS {
 	return f
 }
 
-// Bind returns files' rows bound to tx; it is app.Binder's Rows.
-func Bind(tx store.Tx) app.Store { return txStore{tx: tx} }
+// Bind returns files' rows bound to s (a store.Tx or read-only store.Snapshot);
+// it is app.Binder's Rows.
+func Bind(s store.Snapshot) app.Store { return txStore{q: s} }
 
-type txStore struct{ tx store.Tx }
+type txStore struct{ q store.Snapshot }
 
 var _ app.Store = txStore{}
 
@@ -65,7 +66,7 @@ func (s txStore) LockOwnerNamespace(engine store.Engine, owner kernel.OwnerID) e
 	if engine != store.EnginePG {
 		return nil
 	}
-	_, err := query.Of(s.tx).Exec(`SELECT pg_advisory_xact_lock(hashtext('files:' || ?)::bigint)`, string(owner))
+	_, err := query.Of(s.q).Exec(`SELECT pg_advisory_xact_lock(hashtext('files:' || ?)::bigint)`, string(owner))
 	return err
 }
 

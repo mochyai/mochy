@@ -128,7 +128,8 @@ func (u *PlanUpload) Do(ctx context.Context, a domain.Actor, items []domain.Mani
 		}
 	}
 	var current map[domain.Path]domain.EntryView
-	err := u.tx.do(ctx, func(s Store) (err error) {
+	err := u.tx.read(ctx, func(s Store) (err error) {
+		current = nil
 		current, err = s.Entries(a.Owner, paths)
 		return err
 	})

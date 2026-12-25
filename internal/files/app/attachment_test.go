@@ -148,8 +148,8 @@ func TestAttachmentRetriesRepeatedVersionConflicts(t *testing.T) {
 		var conflicts atomic.Int32
 		conflicts.Store(6)
 		bind := app.Binder{
-			Rows: func(tx store.Tx) app.Store {
-				return conflictPendingStore{Store: f.bind.Rows(tx), remaining: &conflicts}
+			Rows: func(s store.Snapshot) app.Store {
+				return conflictPendingStore{Store: f.bind.Rows(s), remaining: &conflicts}
 			},
 			Work: f.work,
 		}

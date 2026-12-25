@@ -21,7 +21,8 @@ func NewCheckAttachments(t Transactor, bind Binder) *CheckAttachments {
 // Do returns the metadata in the order of ids.
 func (u *CheckAttachments) Do(ctx context.Context, owner kernel.OwnerID, ids []domain.ObjectID) ([]ObjectMeta, error) {
 	var objs []domain.Object
-	err := u.tx.do(ctx, func(s Store) (err error) {
+	err := u.tx.read(ctx, func(s Store) (err error) {
+		objs = nil
 		objs, err = s.Objects(owner, ids)
 		return err
 	})

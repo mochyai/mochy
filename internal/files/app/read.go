@@ -71,7 +71,8 @@ func (u *EntryURL) Do(ctx context.Context, a domain.Actor, p domain.Path) (Signe
 
 func readableEntry(ctx context.Context, at txRepos, cfg Config, a domain.Actor, p domain.Path) (domain.SpaceEntry, error) {
 	var e domain.SpaceEntry
-	err := at.do(ctx, func(s Store) (err error) {
+	err := at.read(ctx, func(s Store) (err error) {
+		e = domain.SpaceEntry{}
 		e, err = s.Entry(a.Owner, p)
 		return err
 	})
@@ -112,7 +113,8 @@ func (u *ListSpace) Do(ctx context.Context, a domain.Actor, dir domain.Path, cur
 	var es []domain.EntryView
 	var dirs []domain.Path
 	var l Listing
-	err := u.tx.do(ctx, func(s Store) (err error) {
+	err := u.tx.read(ctx, func(s Store) (err error) {
+		es, dirs, l.Next = nil, nil, ""
 		es, dirs, l.Next, err = s.ListEntries(a.Owner, dir, cursor, limit)
 		return err
 	})

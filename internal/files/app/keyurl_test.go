@@ -94,3 +94,44 @@ func TestKeyURLResignsBeforeCredentialExpiry(t *testing.T) {
 		}
 	})
 }
+
+// Deleting a bound entry that releases its backing attachment immediately
+// invalidates cached signed URLs without waiting for TTL expiry.
+func TestKeyURLInvalidatedOnDeleteAndRevoke(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		k := f.keys(true)
+		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("secret-key-32-bytes-0123456789ab"), 10*time.Minute)
+
+		draft, err := k.UploadDraft(f.ctx, app.UploadRequest{
+			Actor: user, Kind: app.UploadImage, Filename: "cached.png", MediaType: "image/png", Data: pngBytes,
+		}, "keyurl-invalidate-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := path(t, "Uploads/s1/cached.png")
+		if _, err := sp.CopyAttachment(f.ctx, user.Owner, draft.Key, p, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		// Warm the signed URL cache.
+		first, err := k.Sign(f.ctx, user.Owner, draft.Key)
+		if err != nil || first.URL == "" {
+			t.Fatalf("initial Sign = %+v, %v", first, err)
+		}
+		signsBefore := f.blobs.signCount()
+		if hit, err := k.Sign(f.ctx, user.Owner, draft.Key); err != nil || hit.URL != first.URL || f.blobs.signCount() != signsBefore {
+			t.Fatalf("cached Sign = %+v, %v, signs=%d->%d", hit, err, signsBefore, f.blobs.signCount())
+		}
+
+		// Delete the space entry (releasing the object on commit) without advancing the clock.
+		if err := sp.DeleteEntryWithImpact(f.ctx, user.Owner, p, "", false, "", nil); err != nil {
+			t.Fatalf("DeleteEntryWithImpact: %v", err)
+		}
+
+		// Cache must be invalidated immediately so Sign fails closed instead of returning the stale URL.
+		if got, err := k.Sign(f.ctx, user.Owner, draft.Key); !errors.Is(err, domain.ErrForbiddenKey) {
+			t.Fatalf("Sign after delete = %+v, %v; want ErrForbiddenKey", got, err)
+		}
+	})
+}

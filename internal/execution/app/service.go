@@ -222,6 +222,29 @@ func parentOf(ctx context.Context, u Unit, e *domain.Execution) (*domain.Executi
 // context composes into its own Tx through the In use cases.
 func (s *Service) Unit(tx store.Tx) Unit { return s.d.Bind(tx) }
 
+// CanReadSnapshot reports whether s can read executions directly from a
+// store.Snapshot via ByIDsAt without opening a write transaction.
+func (s *Service) CanReadSnapshot() bool {
+	if s == nil {
+		return false
+	}
+	_, ok := s.d.Tail.(interface {
+		ByIDsAt(context.Context, store.Snapshot, []kernel.ExecID) ([]*domain.Execution, error)
+	})
+	return ok
+}
+
+// ByIDsAt reads those of ids that exist inside a caller's read-only snapshot.
+func (s *Service) ByIDsAt(ctx context.Context, sn store.Snapshot, ids []kernel.ExecID) ([]*domain.Execution, error) {
+	r, ok := s.d.Tail.(interface {
+		ByIDsAt(context.Context, store.Snapshot, []kernel.ExecID) ([]*domain.Execution, error)
+	})
+	if !ok {
+		return nil, ErrInvalidDeps
+	}
+	return r.ByIDsAt(ctx, sn, ids)
+}
+
 // Settled returns once every stream flush in flight at the call has
 // settled, or with ctx's error.
 func (s *Service) Settled(ctx context.Context) error { return s.d.Batcher.Settled(ctx) }

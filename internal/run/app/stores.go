@@ -97,8 +97,12 @@ type Binder func(tx store.Tx) RunRepos
 // presence, the timeout and the queries, and the in-Tx conclusions a new
 // message makes.
 func (s Stores) Questions() *inboxapp.Questions {
+	var readBind func(store.Snapshot) inboxapp.Repos
+	if s.Inbox != nil {
+		readBind = s.Inbox.SnapshotBinder()
+	}
 	return inboxapp.NewQuestions(inboxapp.QuestionDeps{Tx: s.Tx, Process: s.Process, Clock: s.Clock, Bind: s.Inbox.Bind,
-		Activity: s.Activity, Exec: s.Exec, Work: s.Work})
+		ReadBind: readBind, Activity: s.Activity, Exec: s.Exec, Work: s.Work})
 }
 
 // Loop are s's stores as the attempt's writes take them: run's own Txs

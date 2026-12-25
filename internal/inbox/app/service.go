@@ -37,6 +37,15 @@ func NewService(bind Binder, snap Snapshot) *Service { return &Service{bind: bin
 // Bind returns inbox's Repos in tx, publishing to facts.
 func (s *Service) Bind(tx store.Tx, facts FactSink) Repos { return s.bind(tx, facts) }
 
+// SnapshotBinder returns a ReadBind function when the backing snapshot store
+// supports read-only snapshot binding, or nil otherwise.
+func (s *Service) SnapshotBinder() func(store.Snapshot) Repos {
+	if rb, ok := s.snap.(interface{ ReadBind(store.Snapshot) Repos }); ok {
+		return rb.ReadBind
+	}
+	return nil
+}
+
 // Claimable returns the pending items a claim at would take, in Seq order.
 func (s *Service) Claimable(ctx context.Context, b kernel.BranchID, at domain.Boundary) ([]domain.Item, error) {
 	items, err := s.snap.Pending(ctx, b)

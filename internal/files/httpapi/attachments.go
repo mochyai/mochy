@@ -5,12 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
 )
+
+// multipartMemoryCap caps in-memory buffering of multipart uploads; larger
+// parts spill to temporary files managed by ParseMultipartForm.
+const multipartMemoryCap = 4 << 20
 
 const (
 	codeNoFile       = "no_file"
@@ -199,16 +204,30 @@ type multipartFile struct {
 	dir       string
 	idemKey   string
 	mediaType string
-	data      []byte
+	size      int64
+	sniff     []byte
+	body      multipart.File
+	cleanup   func()
+}
+
+func (f multipartFile) Close() {
+	if f.body != nil {
+		_ = f.body.Close()
+	}
+	if f.cleanup != nil {
+		f.cleanup()
+	}
 }
 
 // readMultipartFile enforces the configured size cap, parses the multipart
-// "file" field, cleans the filename, and sniffs the media type when omitted.
-// On failure it writes the HTTP error response and returns ok == false.
+// "file" field with bounded in-memory buffering, cleans the filename, and
+// sniffs the media type from its leading bytes without reading the whole file
+// into RAM. On failure it writes the HTTP error response and returns ok == false.
+// Callers must invoke f.Close() when ok is true.
 func (d *deps) readMultipartFile(w http.ResponseWriter, r *http.Request) (multipartFile, bool) {
 	maxBytes := d.maxSize
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+multipartHeadroom)
-	if err := r.ParseMultipartForm(maxBytes); err != nil {
+	if err := r.ParseMultipartForm(min(maxBytes, multipartMemoryCap)); err != nil {
 		if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
 			writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", maxBytes))
 			return multipartFile{}, false
@@ -216,36 +235,64 @@ func (d *deps) readMultipartFile(w http.ResponseWriter, r *http.Request) (multip
 		writeError(w, http.StatusBadRequest, codeNoFile, "failed to parse multipart form: "+err.Error())
 		return multipartFile{}, false
 	}
-	defer func() {
+	cleanupForm := func() {
 		if r.MultipartForm != nil {
 			if err := r.MultipartForm.RemoveAll(); err != nil {
 				d.log.WarnContext(r.Context(), "files/httpapi: cleanup multipart form", "err", err)
 			}
 		}
-	}()
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
+		cleanupForm()
 		writeError(w, http.StatusBadRequest, codeNoFile, "file field is required: "+err.Error())
 		return multipartFile{}, false
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
-	if err != nil {
-		if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
+	// Verify size without buffering the entire payload in memory, and capture
+	// the leading sniffBytes for Content-Type and preview detection.
+	sniffBuf := make([]byte, sniffBytes)
+	sniffN, rerr := io.ReadFull(io.LimitReader(file, maxBytes+1), sniffBuf)
+	if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+		_ = file.Close()
+		cleanupForm()
+		if mbe := (*http.MaxBytesError)(nil); errors.As(rerr, &mbe) {
 			writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", maxBytes))
 			return multipartFile{}, false
 		}
-		d.log.ErrorContext(r.Context(), "files/httpapi: read upload", "err", err)
+		d.log.ErrorContext(r.Context(), "files/httpapi: read upload", "err", rerr)
 		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to read file")
 		return multipartFile{}, false
 	}
-	if int64(len(data)) > maxBytes {
+	sniff := sniffBuf[:sniffN]
+	rest, cerr := io.Copy(io.Discard, io.LimitReader(file, maxBytes+1-int64(sniffN)))
+	if cerr != nil {
+		_ = file.Close()
+		cleanupForm()
+		if mbe := (*http.MaxBytesError)(nil); errors.As(cerr, &mbe) {
+			writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", maxBytes))
+			return multipartFile{}, false
+		}
+		d.log.ErrorContext(r.Context(), "files/httpapi: read upload", "err", cerr)
+		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to read file")
+		return multipartFile{}, false
+	}
+	size := int64(sniffN) + rest
+	if size > maxBytes {
+		_ = file.Close()
+		cleanupForm()
 		writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", maxBytes))
+		return multipartFile{}, false
+	}
+	if _, serr := file.Seek(0, io.SeekStart); serr != nil {
+		_ = file.Close()
+		cleanupForm()
+		d.log.ErrorContext(r.Context(), "files/httpapi: rewind upload", "err", serr)
+		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to read file")
 		return multipartFile{}, false
 	}
 	ct := header.Header.Get("Content-Type")
 	if ct == "" {
-		ct = http.DetectContentType(data)
+		ct = http.DetectContentType(sniff)
 	}
 	name := domain.CleanName(header.Filename)
 	if name == "" {
@@ -256,7 +303,10 @@ func (d *deps) readMultipartFile(w http.ResponseWriter, r *http.Request) (multip
 		dir:       r.FormValue("path"),
 		idemKey:   strings.TrimSpace(r.FormValue("idem_key")),
 		mediaType: ct,
-		data:      data,
+		size:      size,
+		sniff:     sniff,
+		body:      file,
+		cleanup:   cleanupForm,
 	}, true
 }
 
@@ -274,6 +324,7 @@ func (d *deps) upload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	defer f.Close()
 	kind := app.UploadFile
 	if _, image := domain.ImageMediaType(f.mediaType); image {
 		kind = app.UploadImage
@@ -284,7 +335,7 @@ func (d *deps) upload(w http.ResponseWriter, r *http.Request) {
 		Dir:       f.dir,
 		Filename:  f.name,
 		MediaType: f.mediaType,
-		Data:      f.data,
+		Body:      f.body,
 	}
 	var (
 		m   app.ObjectMeta
