@@ -32,21 +32,29 @@ var blocks = map[atom.Atom]bool{atom.P: true, atom.Div: true, atom.Section: true
 
 var blankLines = regexp.MustCompile(`\n{3,}`)
 
+const (
+	maxListIndent = 16
+	maxListDepth  = 64
+	maxLinkDepth  = 64
+)
+
 // mdWriter turns the tokens of one document into markdown. It is a
 // streaming reader, not a renderer: enough structure (headings, lists,
 // links, code, emphasis) for a model to read the page.
 type mdWriter struct {
-	out     bytes.Buffer
-	base    *url.URL
-	skip    int      // depth inside skipped elements
-	pre     int      // depth inside <pre>
-	lists   []bool   // open lists, true when ordered
-	counts  []int    // items so far in each open list
-	links   []string // hrefs of the open <a>s, "" when not a link
-	space   bool     // a space is owed before the next word
-	inTitle bool     // inside a <title>, whose text never reaches the markdown
-	titled  bool     // the document's title has been read
-	p       page
+	out       bytes.Buffer
+	base      *url.URL
+	skip      int      // depth inside skipped elements
+	pre       int      // depth inside <pre>
+	lists     []bool   // open lists, true when ordered (bounded by maxListDepth)
+	counts    []int    // items so far in each open list
+	listExtra int      // open lists beyond maxListDepth
+	links     []string // hrefs of the open <a>s, "" when not a link (bounded by maxLinkDepth)
+	linkExtra int      // open links beyond maxLinkDepth
+	space     bool     // a space is owed before the next word
+	inTitle   bool     // inside a <title>, whose text never reaches the markdown
+	titled    bool     // the document's title has been read
+	p         page
 }
 
 // readHTML reads doc, fetched from base, into its markdown, title and
@@ -154,7 +162,11 @@ func (w *mdWriter) start(t html.Token) {
 		w.lines(2)
 	case atom.Ul, atom.Ol:
 		w.listLines()
-		w.lists, w.counts = append(w.lists, a == atom.Ol), append(w.counts, 0)
+		if len(w.lists) < maxListDepth {
+			w.lists, w.counts = append(w.lists, a == atom.Ol), append(w.counts, 0)
+		} else {
+			w.listExtra++
+		}
 	case atom.Li:
 		w.item()
 	case atom.Pre:
@@ -173,12 +185,16 @@ func (w *mdWriter) start(t html.Token) {
 		w.writeSpaceIfOwed()
 		w.out.WriteString("*")
 	case atom.A:
-		href := w.href(attr(t, "href"))
-		if href != "" {
-			w.writeSpaceIfOwed()
-			w.out.WriteByte('[')
+		if len(w.links) < maxLinkDepth {
+			href := w.href(attr(t, "href"))
+			if href != "" {
+				w.writeSpaceIfOwed()
+				w.out.WriteByte('[')
+			}
+			w.links = append(w.links, href)
+		} else {
+			w.linkExtra++
 		}
-		w.links = append(w.links, href)
 	case atom.Img:
 		if src, alt := w.href(attr(t, "src")), attr(t, "alt"); src != "" {
 			w.writeSpaceIfOwed()
@@ -204,7 +220,7 @@ func (w *mdWriter) writeSpaceIfOwed() {
 	}
 }
 
-// item starts a list item at its list's depth.
+// item starts a list item at its list's depth (indentation capped at maxListIndent).
 func (w *mdWriter) item() {
 	w.lines(1)
 	if len(w.lists) == 0 {
@@ -212,7 +228,7 @@ func (w *mdWriter) item() {
 		return
 	}
 	d := len(w.lists) - 1
-	w.out.WriteString(strings.Repeat("  ", d))
+	w.out.WriteString(strings.Repeat("  ", min(d, maxListIndent)))
 	if w.lists[d] {
 		w.counts[d]++
 		w.out.WriteString(strconv.Itoa(w.counts[d]) + ". ")
@@ -248,7 +264,9 @@ func (w *mdWriter) end(a atom.Atom) {
 	}
 	switch a {
 	case atom.Ul, atom.Ol:
-		if n := len(w.lists); n > 0 {
+		if w.listExtra > 0 {
+			w.listExtra--
+		} else if n := len(w.lists); n > 0 {
 			w.lists, w.counts = w.lists[:n-1], w.counts[:n-1]
 		}
 		w.listLines()
@@ -266,7 +284,9 @@ func (w *mdWriter) end(a atom.Atom) {
 	case atom.Em, atom.I:
 		w.out.WriteString("*")
 	case atom.A:
-		if n := len(w.links); n > 0 {
+		if w.linkExtra > 0 {
+			w.linkExtra--
+		} else if n := len(w.links); n > 0 {
 			if href := w.links[n-1]; href != "" {
 				w.out.WriteString("](" + href + ")")
 			}

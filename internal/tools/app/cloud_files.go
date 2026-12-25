@@ -106,11 +106,11 @@ func (f cloudFile) witness(sc toolrt.Scope) (tool.FileState, error) {
 }
 
 func (f cloudFile) saw(tok filesdomain.EntryToken, text string) {
-	recordSeen(f.world, f.path.String(), string(tok), text)
+	recordSeen(f.owner, f.world, f.path.String(), string(tok), text)
 }
 
 func (f cloudFile) seenAt(v string) *domain.SeenText {
-	return lookupSeen(f.world, f.path.String(), v)
+	return lookupSeen(f.owner, f.world, f.path.String(), v)
 }
 
 func (f cloudFile) notExist() error {

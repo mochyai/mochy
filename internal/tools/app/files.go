@@ -56,6 +56,7 @@ func worldFS(sc toolrt.Scope) (execenv.FS, error) {
 
 // worldFile is a resolved path of the call's World and the world's key.
 type worldFile struct {
+	owner  kernel.OwnerID
 	fs     execenv.FS
 	t      execenv.Target
 	world  string
@@ -84,7 +85,7 @@ func openWorldFile(ctx context.Context, sc toolrt.Scope, path string, opKind too
 	}
 	world := worldKey(sc.World)
 	ev := toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: world, Target: t.Path}
-	f := worldFile{fs: fsys, t: t, world: world, policy: sc.PathPolicy,
+	f := worldFile{owner: sc.Owner, fs: fsys, t: t, world: world, policy: sc.PathPolicy,
 		commit: func(ctx context.Context, publish func() error) error {
 			return sc.PathPolicy.CommitAround(ctx, ev, publish)
 		}}
@@ -162,7 +163,7 @@ const attachmentWorldKey = "attachment"
 // version, enabling immediate Edit or Delete on dst without a redundant
 // re-read. Unread or externally modified sources return nil without invoking
 // resolveDst.
-func carryWitness(files *tool.FileContext, srcWorld, srcPath, srcVersion, dstPath string, resolveDst func() (world, version string)) *tool.FileState {
+func carryWitness(owner kernel.OwnerID, files *tool.FileContext, srcWorld, srcPath, srcVersion, dstPath string, resolveDst func() (world, version string)) *tool.FileState {
 	if files == nil || srcWorld == "" || srcVersion == "" || resolveDst == nil {
 		return nil
 	}
@@ -176,8 +177,8 @@ func carryWitness(files *tool.FileContext, srcWorld, srcPath, srcVersion, dstPat
 	}
 	cleanSrc := domain.CleanPath(srcPath)
 	cleanDst := domain.CleanPath(dstPath)
-	if seen := lookupSeen(srcWorld, cleanSrc, prev.Version); seen != nil {
-		recordSeen(dstWorld, cleanDst, dstVersion, seen.Text)
+	if seen := lookupSeen(owner, srcWorld, cleanSrc, prev.Version); seen != nil {
+		recordSeen(owner, dstWorld, cleanDst, dstVersion, seen.Text)
 	}
 	return &tool.FileState{
 		World:      dstWorld,

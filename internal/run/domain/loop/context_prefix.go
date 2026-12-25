@@ -29,11 +29,22 @@ type PrefixState struct {
 
 // PrefixState returns the Layer-1 prefix guard state for p.
 func (p CompiledPlan) PrefixState() PrefixState {
+	return p.prefixStateWith(HashSnapshot(p.Snapshot), p.PrefixHashes)
+}
+
+// ProjectedPrefixState returns the Layer-1 prefix guard state computed AFTER
+// Stage-1 image projection/eviction so watermark evictions and degraded
+// attachments are accurately captured by CheckPrefixDrift.
+func (p CompiledPlan) ProjectedPrefixState(entries []wire.PathEntry, projected []ProjectedEntry) PrefixState {
+	snapHash, rolling := CanonicalProjectedPrefixHash(p, entries, projected)
+	return p.prefixStateWith(snapHash, rolling)
+}
+
+func (p CompiledPlan) prefixStateWith(snapHash [32]byte, prefixHashes [][32]byte) PrefixState {
 	toolHashes := make([][32]byte, len(p.Tools))
 	for i, t := range p.Tools {
 		toolHashes[i] = hashCanonicalTool(t)
 	}
-	snapHash := HashSnapshot(p.Snapshot)
 	baseSnapHash := p.BaseSnapshotHash
 	if baseSnapHash == ([32]byte{}) {
 		baseSnapHash = snapHash
@@ -46,7 +57,7 @@ func (p CompiledPlan) PrefixState() PrefixState {
 		SnapshotHash:          snapHash,
 		BaseSnapshotHash:      baseSnapHash,
 		MemoryHidden:          p.MemoryHidden,
-		PrefixHashes:          slices.Clone(p.PrefixHashes),
+		PrefixHashes:          slices.Clone(prefixHashes),
 	}
 }
 
@@ -133,6 +144,66 @@ func CanonicalPrefixHash(plan CompiledPlan, entries []wire.PathEntry) (header [3
 		step(canonicalShownMessage(entries, s))
 	}
 	return header, rolling
+}
+
+// CanonicalProjectedPrefixHash computes the post-Stage-1 snapshot hash and
+// rolling message prefix hashes over projected entries (matching
+// plan.ProjectionBody() order: Snapshot.Own first when present, then Body).
+// Entries rewritten by image eviction/degradation hash their projected parts
+// rather than raw timeline entries so CheckPrefixDrift catches eviction drift.
+func CanonicalProjectedPrefixHash(plan CompiledPlan, entries []wire.PathEntry, projected []ProjectedEntry) (snapHash [32]byte, rolling [][32]byte) {
+	body := projected
+	snap := plan.Snapshot
+	if snap != nil && snap.Own && len(body) > 0 {
+		own := body[0]
+		body = body[1:]
+		if own.Modified {
+			cp := *snap
+			cp.Node = own.Node
+			snap = &cp
+		}
+	}
+	snapHash = HashSnapshot(snap)
+
+	msgCount := len(body)
+	if plan.Segment != nil {
+		msgCount++
+	}
+	if msgCount == 0 {
+		return snapHash, nil
+	}
+	rolling = make([][32]byte, 0, msgCount)
+	prev := msgPrefixSeed
+	step := func(msg canonicalMessage) {
+		sh := sha256.New()
+		_, _ = sh.Write(prev[:])                   // hash.Hash.Write never fails
+		_, _ = sh.Write(mustMarshalCanonical(msg)) // hash.Hash.Write never fails
+		prev = [32]byte(sh.Sum(nil))
+		rolling = append(rolling, prev)
+	}
+	if plan.Segment != nil {
+		step(canonicalMessage{Role: string(wire.RoleUser), Handoff: Handoff(plan.Segment.Summary)})
+	}
+	for _, pe := range body {
+		if pe.Modified {
+			step(canonicalNodeMessage(pe.Node))
+		} else {
+			step(canonicalShownMessage(entries, pe.Shown))
+		}
+	}
+	return snapHash, rolling
+}
+
+func canonicalNodeMessage(n wire.Node) canonicalMessage {
+	role := string(n.Role)
+	if n.Role == wire.RoleInjection {
+		role = string(wire.RoleUser)
+	}
+	return canonicalMessage{
+		Role:   role,
+		Parts:  canonicalParts(n.Parts),
+		Extras: canonicalExtrasOf(n.Extras),
+	}
 }
 
 // CheckPrefixDrift compares two consecutive rounds' Layer-1 PrefixStates.

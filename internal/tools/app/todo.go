@@ -35,7 +35,7 @@ func updatePlan() toolrt.Tool {
 		traits: tool.Traits{
 			Idempotent:     tool.Yes,
 			Yieldable:      tool.No,
-			ConcurrentSafe: tool.Yes,
+			ConcurrentSafe: tool.No,
 			Group:          GroupTodo,
 			NoSpill:        true,
 		},

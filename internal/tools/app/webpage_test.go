@@ -57,3 +57,17 @@ func TestReadHTMLMeta(t *testing.T) {
 		t.Fatal("the title is in the markdown")
 	}
 }
+
+func TestReadHTMLDeeplyNestedListsBounded(t *testing.T) {
+	t.Parallel()
+	// 5000 unclosed <ul> followed by 500 <li> would blow up quadratically (~5 MiB
+	// of spaces) if indentation and stack depth were unbounded.
+	doc := strings.Repeat("<ul>", 5000) + strings.Repeat("<li>x</li>", 500) + strings.Repeat("</ul>", 5000)
+	p := readHTML(doc, "https://example.com/")
+	if len(p.markdown) > 50_000 {
+		t.Fatalf("markdown grew to %d bytes, want bounded linear output", len(p.markdown))
+	}
+	if !strings.Contains(p.markdown, "- x") {
+		t.Fatalf("missing list items in output: %q", p.markdown[:min(len(p.markdown), 100)])
+	}
+}

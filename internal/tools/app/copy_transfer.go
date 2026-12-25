@@ -83,7 +83,7 @@ func (x *transfer) copySpaceToWorld(rawSrc string, srcRef resourceuri.Parsed, de
 			wKey := worldKey(x.sc.World)
 			carry := func(dstVer execenv.Version) {
 				sw := spaceWorldKey(x.ctx, x.d.CloudSpace, x.sc.Owner)
-				x.file = carryWitness(x.sc.Files, sw, it.entry.Path.String(), string(it.entry.Token), root.Path, func() (string, string) {
+				x.file = carryWitness(x.sc.Owner, x.sc.Files, sw, it.entry.Path.String(), string(it.entry.Token), root.Path, func() (string, string) {
 					return wKey, string(dstVer)
 				})
 			}
@@ -171,7 +171,7 @@ func (x *transfer) carrySinglePullWitness(singleExactFile bool, remotes []pullIt
 	}
 	sw := spaceWorldKey(x.ctx, x.d.CloudSpace, x.sc.Owner)
 	dst := child(root, remotes[0].rel)
-	x.file = carryWitness(x.sc.Files, sw, remotes[0].entry.Path.String(), string(remotes[0].entry.Token), dst.Path, func() (string, string) {
+	x.file = carryWitness(x.sc.Owner, x.sc.Files, sw, remotes[0].entry.Path.String(), string(remotes[0].entry.Token), dst.Path, func() (string, string) {
 		if st, err := x.fs.Stat(x.ctx, dst); err == nil {
 			return worldKey(x.sc.World), string(st.Version)
 		}
@@ -470,7 +470,7 @@ func (x *transfer) copyWorldToSpace(rawSrc, rawDest string, dstRef resourceuri.P
 	}
 	if !st.IsDir && x.stats.errors == 0 {
 		wKey := worldKey(x.sc.World)
-		x.file = carryWitness(x.sc.Files, wKey, t.Path, string(st.Version), destDir.String(), func() (string, string) {
+		x.file = carryWitness(x.sc.Owner, x.sc.Files, wKey, t.Path, string(st.Version), destDir.String(), func() (string, string) {
 			if ev, serr := x.d.CloudSpace.Stat(x.ctx, x.sc.Owner, destDir); serr == nil {
 				return spaceWorldKey(x.ctx, x.d.CloudSpace, x.sc.Owner), string(ev.Token)
 			}
@@ -556,6 +556,11 @@ func (x *transfer) streamPush(tr execenv.Trees, t execenv.Target, st execenv.Inf
 			if !ok {
 				continue
 			}
+			if st.IsDir {
+				if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, child(t, rel).Path); err != nil {
+					return err
+				}
+			}
 			p, err := cloudPath(dest, rel)
 			if err != nil {
 				return fmt.Errorf("upload %s: %w", domain.JoinCloud(dest, rel), err)
@@ -570,15 +575,22 @@ func (x *transfer) streamPush(tr execenv.Trees, t execenv.Target, st execenv.Inf
 				}{p, hdr.Linkname})
 				continue
 			}
-			if x.tooLarge(hdr.Size) {
-				return domain.FileTooLargeTransfer(hdr.Name, hdr.Size, x.d.MaxFileSize)
+			if hdr.Size < 0 {
+				return fmt.Errorf("read %s: negative archive entry size %d", hdr.Name, hdr.Size)
+			}
+			entryLimit := x.d.MaxFileSize
+			if entryLimit <= 0 {
+				entryLimit = domain.BulkMemory
+			}
+			if hdr.Size > entryLimit {
+				return domain.FileTooLargeTransfer(hdr.Name, hdr.Size, entryLimit)
 			}
 			w := domain.MemWeight(hdr.Size)
 			if sem.Acquire(gctx, w) != nil {
 				return nil
 			}
-			data := make([]byte, hdr.Size)
-			if _, err := io.ReadFull(r, data); err != nil {
+			data, err := readTarEntry(r, hdr.Size)
+			if err != nil {
 				sem.Release(w)
 				return fmt.Errorf("read %s: %w", hdr.Name, err)
 			}
@@ -659,6 +671,9 @@ func (x *transfer) batchPush(t execenv.Target, st execenv.Info, dest string, rem
 	var total, same int64
 	for _, rel := range sortedRels(locals) {
 		l := locals[rel]
+		if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, l.t.Path); err != nil {
+			return err
+		}
 		if x.tooLarge(l.size) {
 			return domain.FileTooLargeTransfer(l.t.DisplayPath, l.size, x.d.MaxFileSize)
 		}
@@ -778,4 +793,25 @@ func sortedRels[V any](m map[string]V) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// readTarEntry reads exactly expected bytes from r without pre-allocating
+// based on an untrusted tar header size.
+func readTarEntry(r io.Reader, expected int64) ([]byte, error) {
+	if expected == 0 {
+		return nil, nil
+	}
+	var buf bytes.Buffer
+	buf.Grow(int(min(expected, 64<<10)))
+	n, err := io.CopyN(&buf, r, expected)
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	if n != expected {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return buf.Bytes(), nil
 }
