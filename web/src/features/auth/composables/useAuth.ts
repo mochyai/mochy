@@ -57,6 +57,44 @@ export const setBuiltinLoginNavigator = (navigator: BuiltinLoginNavigator | null
   builtinLoginNavigator = navigator
 }
 
+interface DesktopAuthWindow extends Window {
+  webkit?: {
+    messageHandlers?: {
+      external?: {
+        postMessage?: (message: string) => void
+      }
+    }
+  }
+  chrome?: {
+    webview?: {
+      postMessage?: (message: string) => void
+    }
+  }
+  __mochySkipDesktopAuthHandoff?: boolean
+  __mochyDesktopAuthAck?: () => void
+}
+
+const DESKTOP_AUTH_ACK_TIMEOUT_MS = 200
+
+function getDesktopPostMessage(win: DesktopAuthWindow): ((message: string) => void) | null {
+  const webkitHandler = win.webkit?.messageHandlers?.external
+  if (typeof webkitHandler?.postMessage === 'function') {
+    return (message: string) => webkitHandler.postMessage?.(message)
+  }
+  const webview = win.chrome?.webview
+  if (typeof webview?.postMessage === 'function') {
+    return (message: string) => webview.postMessage?.(message)
+  }
+  return null
+}
+
+function extractLoginReturnTo(loginPath: string, fallback: string): string {
+  const queryIdx = loginPath.indexOf('?')
+  if (queryIdx === -1) return fallback
+  const returnTo = new URLSearchParams(loginPath.slice(queryIdx + 1)).get('return_to')
+  return returnTo || fallback
+}
+
 // The route guard and a late 401 can both request login in the same turn.
 let isRedirecting = false
 export const redirectToLogin = (target?: string): void => {
@@ -87,7 +125,40 @@ export const redirectToLogin = (target?: string): void => {
     return
   }
   isRedirecting = true
-  getNavigation().replace(getRuntimeApiUrl(browserLoginPath(href)))
+  const loginPath = browserLoginPath(href)
+  const loginUrl = getRuntimeApiUrl(loginPath)
+  const desktopWin = window as DesktopAuthWindow
+  const postDesktopMessage =
+    desktopWin.__mochySkipDesktopAuthHandoff === true ? null : getDesktopPostMessage(desktopWin)
+  if (postDesktopMessage) {
+    const returnTo = extractLoginReturnTo(loginPath, href)
+    let settled = false
+    const fallbackTimer = window.setTimeout(() => {
+      if (settled) return
+      settled = true
+      delete desktopWin.__mochyDesktopAuthAck
+      getNavigation().replace(loginUrl)
+    }, DESKTOP_AUTH_ACK_TIMEOUT_MS)
+    desktopWin.__mochyDesktopAuthAck = () => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(fallbackTimer)
+      delete desktopWin.__mochyDesktopAuthAck
+    }
+    try {
+      postDesktopMessage(
+        JSON.stringify({ type: 'mochy:auth-login', url: loginUrl, loginUrl, returnTo })
+      )
+      return
+    } catch {
+      if (!settled) {
+        settled = true
+        window.clearTimeout(fallbackTimer)
+        delete desktopWin.__mochyDesktopAuthAck
+      }
+    }
+  }
+  getNavigation().replace(loginUrl)
 }
 
 setUnauthorizedHandler(() => {

@@ -28,6 +28,8 @@ func (p *Provider) Routes() http.Handler {
 	mux.HandleFunc("GET /auth/login", p.login)
 	mux.HandleFunc("GET /auth/callback", p.callback)
 	mux.HandleFunc("POST /auth/logout", p.logout)
+	mux.HandleFunc("POST /auth/desktop/start", p.desktopStart)
+	mux.HandleFunc("GET /auth/desktop/complete", p.desktopComplete)
 	return mux
 }
 
@@ -57,7 +59,15 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 	}
 	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
 	now := p.clock.Now()
-	st := identity.LoginState{Verifier: verifier, ReturnTo: p.returnTo(r.URL.Query().Get("return_to")), ExpiresAt: now.Add(StateTTL)}
+	returnTo := p.returnTo(r.URL.Query().Get("return_to"))
+	if attempt := r.URL.Query().Get("desktop_attempt"); attempt != "" {
+		cbReturnTo, ok := p.consumeDesktopStart(w, r, attempt, now)
+		if !ok {
+			return
+		}
+		returnTo = cbReturnTo
+	}
+	st := identity.LoginState{Verifier: verifier, ReturnTo: returnTo, ExpiresAt: now.Add(StateTTL)}
 	if err := p.states.Put(r.Context(), state, st, now); err != nil {
 		p.log.WarnContext(r.Context(), "oidc: store login state", "err", err)
 		unavailable(w)
@@ -154,15 +164,26 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to verify ID token", http.StatusUnauthorized)
 		return
 	}
-	token, expires, err := p.sessions.Start(r.Context(), p.external(r.Context(), md, cl, tok.AccessToken))
+	ext := p.external(r.Context(), md, cl, tok.AccessToken)
+	token, expires, err := p.sessions.Start(r.Context(), ext)
 	if err != nil {
 		p.log.WarnContext(r.Context(), "oidc: start session", "err", err)
 		unavailable(w)
 		return
 	}
 	p.clearLegacy(w)
-	maxAge := int(expires.Sub(p.clock.Now()) / time.Second)
+	now := p.clock.Now()
+	maxAge := int(expires.Sub(now) / time.Second)
 	http.SetCookie(w, identity.SessionCookie(SessionCookie, token, maxAge, p.cfg.CookieSecure))
+	if cb, ok, err := decodeDesktopCallback(st.ReturnTo); ok {
+		if err != nil {
+			p.log.WarnContext(r.Context(), "oidc: decode desktop callback state", "err", err)
+			http.Error(w, "invalid state parameter", http.StatusBadRequest)
+			return
+		}
+		p.finishDesktopCallback(w, r, cb, ext, now)
+		return
+	}
 	http.Redirect(w, r, st.ReturnTo, http.StatusFound)
 }
 
