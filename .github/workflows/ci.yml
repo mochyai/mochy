@@ -66,13 +66,21 @@ jobs:
           ROOT: ${{ steps.paths.outputs.root_commits }}
           WEB: ${{ steps.paths.outputs.web_commits }}
         run: |
-          bash scripts/ci/install-gitleaks.sh
+          guard_root=.
+          if [ "$EXTERNAL_PR" = true ]; then
+            # A fork must not weaken the guard scripts or allowlists that check its commits.
+            guard_root="$RUNNER_TEMP/guard-base"
+            rm -rf "$guard_root"
+            trap 'git worktree remove --force "$guard_root" 2>/dev/null || true' EXIT
+            git worktree add --detach "$guard_root" "$BASE"
+          fi
+          bash "$guard_root/scripts/ci/install-gitleaks.sh"
           if [ "$ROOT" = true ]; then
-            bash scripts/guard/hygiene.sh --range "$BASE..$HEAD_SHA"
-            bash scripts/guard/commitmsg.sh --range "$BASE..$HEAD_SHA"
+            bash "$guard_root/scripts/guard/hygiene.sh" --range "$BASE..$HEAD_SHA"
+            bash "$guard_root/scripts/guard/commitmsg.sh" --range "$BASE..$HEAD_SHA"
           fi
           if [ "$WEB" = true ]; then
-            bash web/scripts/guard/hygiene.sh --range "$BASE..HEAD"
+            bash "$guard_root/web/scripts/guard/hygiene.sh" --range "$BASE..$HEAD_SHA"
           fi
 
   backend:

@@ -16,6 +16,8 @@ func (DB) InTx(ctx context.Context, fn func(ctx context.Context, tx Tx) error) e
 
 func inTx(fn func() error) error { return fn() }
 
+func inTxWrapper(fn func() error) error { return fn() }
+
 var calls int
 
 type svc struct {
@@ -43,6 +45,9 @@ func (s *svc) cases(ctx context.Context) {
 		s.cache["k"] = 2                   // reported
 		calls = 3                          // reported
 		*p = 4                             // reported
+		delete(seen, "a")                  // reported
+		copy(got, buf)                     // reported
+		clear(seen)                        // reported, not a leading reset
 		local := 0
 		local++ // declared inside: not reported
 		var later []int
@@ -56,6 +61,10 @@ func (s *svc) cases(ctx context.Context) {
 	})
 	_ = inTx(func() error {
 		n += 1 // reported, the lower-case wrapper
+		return nil
+	})
+	_ = inTxWrapper(func() error {
+		n += 2 // reported, prefixed wrapper
 		return nil
 	})
 	other(func() error {
