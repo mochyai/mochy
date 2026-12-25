@@ -137,11 +137,6 @@ const afterLeave = (el: Element) => {
   leaving.delete(htmlEl)
   clearLeaveStyles(htmlEl)
 }
-const leaveCancelled = (el: Element) => {
-  const htmlEl = el as HTMLElement
-  leaving.delete(htmlEl)
-  clearLeaveStyles(htmlEl)
-}
 
 const settleUpdate = () => {
   stagger()
@@ -171,7 +166,7 @@ onBeforeUnmount(() => {
       @enter-cancelled="afterEnter"
       @before-leave="beforeLeave"
       @after-leave="afterLeave"
-      @leave-cancelled="leaveCancelled"
+      @leave-cancelled="afterLeave"
     >
       <slot />
     </TransitionGroup>

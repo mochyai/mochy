@@ -24,6 +24,7 @@ import { installSystemNotifications } from '@/shared/services/systemNotification
 import { loadHostUi } from '@/shared/services/hostUi'
 import { installExternalLinks } from '@/shared/services/externalLinks'
 import { useChatStore } from '@/features/chat/stores/chatStore'
+import '@/features/agent/branchDraftStorage'
 import { watchRunEnds } from '@/features/chat/attentionNotification'
 import { registerChatActionsObserver } from '@/features/chat/composables/chatActions'
 import { registerMachineMountHooks } from '@/features/chat/composables/machineMountHooks'

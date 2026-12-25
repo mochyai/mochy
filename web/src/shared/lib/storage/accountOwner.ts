@@ -12,8 +12,6 @@ const SESSION_ACCOUNT_PREFIXES = [
   'eino_flow_ui:v1:followed_entries:',
 ] as const
 
-export const BRANCH_AGENT_DRAFT_PREFIX = 'eino_flow_ui:v1:branch_agent_draft:'
-
 export const clearAccountSessionStorage = (): void => {
   try {
     if (typeof sessionStorage === 'undefined') return
@@ -53,34 +51,19 @@ export const isAccountTakenOver = (): boolean => {
   return false
 }
 
-export const clearAccountLocalDrafts = (): void => {
-  try {
-    if (typeof localStorage === 'undefined') return
-    const takenOver = isAccountTakenOver()
-    // When another tab took over, only scrub drafts owned by this tab's departing
-    // account so the new owner's drafts in shared localStorage remain untouched.
-    const onlyAccount = takenOver ? (typeof tabAccount === 'string' ? tabAccount : null) : undefined
-    if (takenOver && onlyAccount === null) return
-    for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(BRANCH_AGENT_DRAFT_PREFIX)) continue
-      if (onlyAccount !== undefined) {
-        try {
-          const parsed: unknown = JSON.parse(key.slice(BRANCH_AGENT_DRAFT_PREFIX.length))
-          if (!Array.isArray(parsed) || parsed[1] !== onlyAccount) continue
-        } catch {
-          continue
-        }
-      }
-      localStorage.removeItem(key)
-    }
-  } catch {
-    return
-  }
+/**
+ * Scope for clearing shared localStorage entries during an account reset:
+ * - `undefined`: this tab owns shared storage (or no active takeover); clear all entries.
+ * - `string`: another tab took over; only clear entries belonging to this departing account.
+ * - `null`: this logged-out tab was taken over by another active tab; skip clearing.
+ */
+export const departingAccountForReset = (): string | null | undefined => {
+  if (!isAccountTakenOver()) return undefined
+  return typeof tabAccount === 'string' ? tabAccount : null
 }
 
 onAccountReset(() => {
   clearAccountSessionStorage()
-  clearAccountLocalDrafts()
 })
 
 export const bindAccountStorage = (sub: string | null) => {

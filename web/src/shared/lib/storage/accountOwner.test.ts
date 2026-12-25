@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { notifyAccountReset } from '@/shared/lib/accountReset'
 import {
-  BRANCH_AGENT_DRAFT_PREFIX,
   accountStorageKey,
   bindAccountStorage,
+  departingAccountForReset,
   isAccountTakenOver,
   unbindAccountStorage,
 } from '@/shared/lib/storage/accountOwner'
@@ -63,26 +62,19 @@ describe('accountOwner multi-tab isolation vs explicit logout', () => {
     expect(readAppStorage('conversationList')).toBe('local-data')
   })
 
-  it('clears branch agent drafts on account reset without touching another tab owner', () => {
-    const keyA = BRANCH_AGENT_DRAFT_PREFIX + JSON.stringify(['http://origin', 'owner-a', 'b1'])
-    const keyB = BRANCH_AGENT_DRAFT_PREFIX + JSON.stringify(['http://origin', 'owner-b', 'b2'])
-    localStorage.setItem(keyA, JSON.stringify({ baseRunId: 'r1' }))
-    localStorage.setItem(keyB, JSON.stringify({ baseRunId: 'r2' }))
-
-    // Tab A taken over by Tab B: reset only removes A's drafts, preserving B's.
+  it('reports departingAccountForReset scope for taken-over vs owned tabs', () => {
     bindAccountStorage('owner-a')
     writeAppStorage('accountOwner', 'owner-b')
     writeJsonCache('authUser', { sub: 'owner-b' })
     expect(isAccountTakenOver()).toBe(true)
+    expect(departingAccountForReset()).toBe('owner-a')
 
-    notifyAccountReset()
-    expect(localStorage.getItem(keyA)).toBeNull()
-    expect(localStorage.getItem(keyB)).not.toBeNull()
+    bindAccountStorage(null)
+    expect(isAccountTakenOver()).toBe(true)
+    expect(departingAccountForReset()).toBeNull()
 
-    // Normal logout when Tab B owns storage clears remaining drafts.
     bindAccountStorage('owner-b')
     expect(isAccountTakenOver()).toBe(false)
-    notifyAccountReset()
-    expect(localStorage.getItem(keyB)).toBeNull()
+    expect(departingAccountForReset()).toBeUndefined()
   })
 })
