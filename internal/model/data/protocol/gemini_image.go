@@ -17,7 +17,8 @@ func checkGeminiImageBlocked(body []byte) error {
 		PromptFeedback struct {
 			BlockReason string `json:"blockReason"`
 		} `json:"promptFeedback"`
-		Candidates []struct {
+		UsageMetadata json.RawMessage `json:"usageMetadata"`
+		Candidates    []struct {
 			FinishReason string `json:"finishReason"`
 			Content      struct {
 				Parts []json.RawMessage `json:"parts"`
@@ -27,11 +28,12 @@ func checkGeminiImageBlocked(body []byte) error {
 	if json.Unmarshal(body, &env) != nil {
 		return nil
 	}
+	usage, _ := geminiUsage(env.UsageMetadata) // best-effort usage extraction on blocked reply
 	if env.PromptFeedback.BlockReason != "" && len(env.Candidates) == 0 {
-		return &app.ProtocolError{
+		return withUsageError(usage, &app.ProtocolError{
 			Class:   domain.FailContentFiltered,
 			Message: fmt.Sprintf("image generation blocked by content filter (%s)", env.PromptFeedback.BlockReason),
-		}
+		})
 	}
 	if len(env.Candidates) == 0 {
 		return nil
@@ -39,16 +41,16 @@ func checkGeminiImageBlocked(body []byte) error {
 	for _, c := range env.Candidates {
 		switch c.FinishReason {
 		case "IMAGE_SAFETY", "IMAGE_RECITATION", "IMAGE_PROHIBITED_CONTENT":
-			return &app.ProtocolError{
+			return withUsageError(usage, &app.ProtocolError{
 				Class:   domain.FailContentFiltered,
 				Message: fmt.Sprintf("image generation blocked by content filter (%s)", c.FinishReason),
-			}
+			})
 		case "SAFETY", "PROHIBITED_CONTENT", "RECITATION":
 			if len(c.Content.Parts) == 0 {
-				return &app.ProtocolError{
+				return withUsageError(usage, &app.ProtocolError{
 					Class:   domain.FailContentFiltered,
 					Message: fmt.Sprintf("image generation blocked by content filter (%s)", c.FinishReason),
-				}
+				})
 			}
 		}
 	}

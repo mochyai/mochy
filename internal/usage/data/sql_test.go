@@ -43,6 +43,7 @@ func TestRepository(t *testing.T) {
 			{"SiteHourly", testSiteHourly},
 			{"RequestsPaging", testRequestsPaging},
 			{"RunRequests", testRunRequests},
+			{"ViewsResetOnReadRetry", testViewsResetOnReadRetry},
 			{"ConcurrentRollups", testConcurrentRollups},
 			{"BalanceChargesThroughRecords", testBalanceChargesThroughRecords},
 			{"BalanceConcurrency", testBalanceConcurrency},

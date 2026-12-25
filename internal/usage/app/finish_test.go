@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/usage/domain"
 )
 
@@ -120,4 +121,36 @@ func TestFinishRacesInterrupt(t *testing.T) {
 	if self.Counts != (domain.Counts{Completed: 1}) {
 		t.Errorf("self counts = %+v", self.Counts)
 	}
+}
+
+func TestFinishRetriesTransientConflicts(t *testing.T) {
+	t.Run("retries transient ErrRetryable and succeeds", func(t *testing.T) {
+		e := newEnv()
+		e.mustBegin(t, beginIn("q1"))
+		e.db.runs = 0
+		e.db.txErrs = []error{store.ErrRetryable, store.ErrVersionConflict}
+		if err := e.finish.Do(context.Background(), finishIn("q1", reported, nil)); err != nil {
+			t.Fatalf("Finish.Do = %v, want success after retries", err)
+		}
+		if e.db.runs != 3 {
+			t.Fatalf("runs = %d, want 3", e.db.runs)
+		}
+		if s := e.snap(t, "q1"); s.Status != domain.StatusCompleted {
+			t.Fatalf("record status = %s, want completed", s.Status)
+		}
+	})
+
+	t.Run("stops after retry budget exhausted", func(t *testing.T) {
+		e := newEnv()
+		e.mustBegin(t, beginIn("q1"))
+		e.db.runs = 0
+		e.db.txErrs = []error{store.ErrRetryable, store.ErrRetryable, store.ErrRetryable}
+		err := e.finish.Do(context.Background(), finishIn("q1", reported, nil))
+		if !errors.Is(err, store.ErrRetryable) {
+			t.Fatalf("Finish.Do = %v, want ErrRetryable", err)
+		}
+		if e.db.runs != finishRetries {
+			t.Fatalf("runs = %d, want %d", e.db.runs, finishRetries)
+		}
+	})
 }

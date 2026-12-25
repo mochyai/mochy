@@ -30,34 +30,46 @@ func NewFinish(t Transactor, b Binder, c kernel.Clock) *Finish {
 	return &Finish{tx: t, bind: b, clock: c}
 }
 
+// finishRetries bounds transient conflict retries on Finish (matching model's
+// beginUsage retry budget).
+const finishRetries = 3
+
 // Do errors: domain.ErrNotBegun, domain.ErrFinishConflict,
 // domain.ErrInvalidUsage, or a storage error. Replaying the same Finish is
-// a no-op.
+// a no-op. Transient conflicts (store.ErrRetryable, store.ErrVersionConflict)
+// are retried up to finishRetries times.
 func (f *Finish) Do(ctx context.Context, in FinishInput) error {
 	fin := domain.Finish{Outcome: outcomeOf(in.Failure), Usage: in.Usage}
 	at := f.clock.Now()
-	return inTx(ctx, f.tx, f.bind, func(ctx context.Context, r Repos) error {
-		rec, ver, err := r.Records().Get(ctx, in.RequestID)
-		if err != nil {
-			return err
-		}
-		if rec == nil {
-			return domain.ErrNotBegun
-		}
-		t, err := update(ctx, r.Records(), rec, ver, func(rec *domain.UsageRecord) (domain.Change, bool, error) {
-			return rec.Finish(fin, at)
+	var err error
+	for try := 1; try <= finishRetries; try++ {
+		err = inTx(ctx, f.tx, f.bind, func(ctx context.Context, r Repos) error {
+			rec, ver, err := r.Records().Get(ctx, in.RequestID)
+			if err != nil {
+				return err
+			}
+			if rec == nil {
+				return domain.ErrNotBegun
+			}
+			t, err := update(ctx, r.Records(), rec, ver, func(rec *domain.UsageRecord) (domain.Change, bool, error) {
+				return rec.Finish(fin, at)
+			})
+			if err != nil || t == nil {
+				return err
+			}
+			if err := r.Rollups().Apply(ctx, domain.RollupDeltas(*t)); err != nil {
+				return err
+			}
+			if c := t.Charge(); c != 0 {
+				return r.Balances().Charge(ctx, t.Attribution.Owner, t.Attribution.ChannelID, c)
+			}
+			return nil
 		})
-		if err != nil || t == nil {
+		if err == nil || ctx.Err() != nil || (!errors.Is(err, store.ErrRetryable) && !errors.Is(err, store.ErrVersionConflict)) {
 			return err
 		}
-		if err := r.Rollups().Apply(ctx, domain.RollupDeltas(*t)); err != nil {
-			return err
-		}
-		if c := t.Charge(); c != 0 {
-			return r.Balances().Charge(ctx, t.Attribution.Owner, t.Attribution.ChannelID, c)
-		}
-		return nil
-	})
+	}
+	return err
 }
 
 func outcomeOf(f *Failure) domain.Outcome {

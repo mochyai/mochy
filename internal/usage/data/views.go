@@ -50,6 +50,7 @@ const publicRuns = `(SELECT owner,run_id,scope,` + counterCols + ` FROM usage_ru
 func (v views) OwnerHourly(ctx context.Context, o kernel.OwnerID, from, to time.Time) ([]app.HourRow, error) {
 	var out []app.HourRow
 	err := v.read(ctx, "hourly stats", func(q query.Q) error {
+		out = nil
 		rows, err := q.Query(`SELECT hour, catalog_model_id, channel_id, `+sumCols+`
 			FROM `+publicHours+` WHERE owner = ? AND hour >= ? AND hour < ?
 			GROUP BY hour,catalog_model_id,channel_id ORDER BY hour, catalog_model_id, channel_id`, string(o), from, to)
@@ -73,6 +74,7 @@ func (v views) OwnerHourly(ctx context.Context, o kernel.OwnerID, from, to time.
 func (v views) Tree(ctx context.Context, o kernel.OwnerID, t kernel.TreeID) ([]app.TreeRow, error) {
 	var out []app.TreeRow
 	err := v.read(ctx, "tree usage", func(q query.Q) error {
+		out = nil
 		rows, err := q.Query(`SELECT catalog_model_id, `+sumCols+`
 			FROM `+publicTrees+` WHERE owner = ? AND tree_id = ? GROUP BY catalog_model_id ORDER BY catalog_model_id`, string(o), string(t))
 		if err != nil {
@@ -94,6 +96,7 @@ func (v views) Tree(ctx context.Context, o kernel.OwnerID, t kernel.TreeID) ([]a
 func (v views) Run(ctx context.Context, o kernel.OwnerID, r kernel.RunID, s domain.Scope) (app.RunTotals, error) {
 	var t app.RunTotals
 	err := v.read(ctx, "run usage", func(q query.Q) error {
+		t = app.RunTotals{}
 		err := q.QueryRow(`SELECT `+sumCols+` FROM `+publicRuns+` WHERE owner = ? AND run_id = ? AND scope = ?`,
 			string(o), string(r), string(s)).Scan(counterDest(&t.Counts, &t.Tokens)...)
 		if errors.Is(err, store.ErrNotFound) {
@@ -107,6 +110,7 @@ func (v views) Run(ctx context.Context, o kernel.OwnerID, r kernel.RunID, s doma
 func (v views) HasRun(ctx context.Context, o kernel.OwnerID, r kernel.RunID) (bool, error) {
 	var n int64
 	err := v.read(ctx, "run known", func(q query.Q) error {
+		n = 0
 		return q.QueryRow(`SELECT COUNT(*) FROM usage_run WHERE owner = ? AND run_id = ? AND scope = 'self'`,
 			string(o), string(r)).Scan(&n)
 	})
@@ -116,6 +120,7 @@ func (v views) HasRun(ctx context.Context, o kernel.OwnerID, r kernel.RunID) (bo
 func (v views) RunRequests(ctx context.Context, o kernel.OwnerID, r kernel.RunID, purpose string) (domain.Counts, error) {
 	var c domain.Counts
 	err := v.read(ctx, "run requests", func(q query.Q) error {
+		c = domain.Counts{}
 		return q.QueryRow(`SELECT
  COALESCE(SUM(CASE WHEN status='open' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='interrupted' THEN 1 ELSE 0 END),0),
  COALESCE(SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END),0),
@@ -130,6 +135,7 @@ func (v views) RunRequests(ctx context.Context, o kernel.OwnerID, r kernel.RunID
 func (v views) SiteHourly(ctx context.Context, from, to time.Time) ([]app.SiteRow, error) {
 	var out []app.SiteRow
 	err := v.read(ctx, "site stats", func(q query.Q) error {
+		out = nil
 		rows, err := q.Query(`SELECT owner, catalog_model_id, `+sumCols+`
 			FROM usage_owner_hourly r WHERE hour >= ? AND hour < ?
 			GROUP BY owner, catalog_model_id ORDER BY owner, catalog_model_id`, from, to)
@@ -168,6 +174,7 @@ const sumCols = `CAST(COALESCE(SUM(r.n_open), 0) AS BIGINT), CAST(COALESCE(SUM(r
 func (v views) Subtree(ctx context.Context, o kernel.OwnerID, r kernel.RunID) (app.RunTotals, error) {
 	var t app.RunTotals
 	err := v.read(ctx, "subtree usage", func(q query.Q) error {
+		t = app.RunTotals{}
 		return q.QueryRow(subtreeSQL, string(r), string(o), string(o)).Scan(counterDest(&t.Counts, &t.Tokens)...)
 	})
 	return t, err
@@ -205,6 +212,7 @@ func (v views) Requests(ctx context.Context, o kernel.OwnerID, f app.Filter, c a
 	args = append(args, int64(limit+1))
 	var out []app.RequestRow
 	err := v.read(ctx, "requests", func(q query.Q) error {
+		out = nil
 		rows, err := q.Query(`WITH page AS (
  SELECT request_id AS head_id, logical_id AS group_id, started_at AS head_time, owner AS head_owner FROM usage_records h
  WHERE `+where+` AND (logical_id='' OR NOT EXISTS (SELECT 1 FROM usage_records prior

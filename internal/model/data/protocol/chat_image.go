@@ -72,6 +72,10 @@ func verifyReplyImages(ctx context.Context, m *schema.Message, fetch func(contex
 	if m == nil || len(m.AssistantGenMultiContent) == 0 {
 		return m, nil
 	}
+	var usage *schema.TokenUsage
+	if m.ResponseMeta != nil {
+		usage = m.ResponseMeta.Usage
+	}
 	count := 0
 	for _, p := range m.AssistantGenMultiContent {
 		if p.Image != nil {
@@ -79,10 +83,10 @@ func verifyReplyImages(ctx context.Context, m *schema.Message, fetch func(contex
 		}
 	}
 	if maxImages > 0 && count > maxImages {
-		return nil, &app.ProtocolError{
+		return nil, withUsageError(usage, &app.ProtocolError{
 			Class:   domain.FailUnavailable,
 			Message: fmt.Sprintf("upstream returned %d images, exceeding limit %d", count, maxImages),
-		}
+		})
 	}
 	var total int64
 	out := make([]schema.MessageOutputPart, 0, len(m.AssistantGenMultiContent))
@@ -91,11 +95,11 @@ func verifyReplyImages(ctx context.Context, m *schema.Message, fetch func(contex
 			img := *p.Image
 			raw, mime, b64, err := replyImageBytes(ctx, img.MessagePartCommon, fetch)
 			if err != nil {
-				return nil, err
+				return nil, withUsageError(usage, err)
 			}
 			if raw != nil {
 				if total += int64(len(raw)); total > maxBatchImageBytes {
-					return nil, &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream images exceed 32 MiB batch limit"}
+					return nil, withUsageError(usage, &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream images exceed 32 MiB batch limit"})
 				}
 				img.URL, img.Base64Data, img.MIMEType = nil, &b64, mime
 			}
