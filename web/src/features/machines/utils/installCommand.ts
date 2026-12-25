@@ -21,7 +21,8 @@ export function normalizePairingUrl(raw: string): string | null {
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
   if (!parsed.hostname || parsed.username || parsed.password) return null
-  if (parsed.search || parsed.hash) return null
+  if (parsed.search || parsed.hash || parsed.href.includes('?') || parsed.href.includes('#'))
+    return null
   // URL.href guarantees ASCII percent-encoding, neutralizing Unicode quote
   // characters that PowerShell treats as single-quote delimiters.
   return parsed.href.replace(/\/+$/, '')

@@ -269,21 +269,18 @@ const cancel = () => {
 // The key looks like another known channel's: its page, the key along, in this one's place.
 let handingOff = false
 const switchPreset = (p: ChannelPreset) => {
+  if (handingOff) return
   handedKey = draft.value.apiKey
   handingOff = true
   done.value = true
-  void router.replace(settingsLocation('channels', 'new', p.id)).then(
-    (failure) => {
-      if (failure) {
-        handingOff = false
-        handedKey = ''
-      }
-    },
-    () => {
-      handingOff = false
-      handedKey = ''
-    }
-  )
+  const abortHandoff = () => {
+    handingOff = false
+    handedKey = ''
+    done.value = false
+  }
+  void router.replace(settingsLocation('channels', 'new', p.id)).then((failure) => {
+    if (failure) abortHandoff()
+  }, abortHandoff)
 }
 onUnmounted(() => {
   if (!handingOff) handedKey = ''

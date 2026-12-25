@@ -27,7 +27,9 @@ describe('installCommand', () => {
       'https://dl.example.com/path\tid',
       'https://user:pass@dl.example.com/mochy',
       'https://dl.example.com/mochy?x=1',
+      'https://dl.example.com/mochy?',
       'https://dl.example.com/mochy#frag',
+      'https://dl.example.com/mochy#',
       'not-a-url',
     ]) {
       expect(normalizePairingUrl(bad), bad).toBeNull()

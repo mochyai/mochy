@@ -226,10 +226,10 @@ export function setRecordingConsent(enabled: boolean) {
   if (disabled) return
   const who = owner()
   const was = confirmed?.owner === who ? confirmed.enabled : undefined
-  if (confirmed && confirmed.owner !== who) histories.clear()
+  if (confirmed && confirmed.owner !== who) clearHistories()
   confirmed = { owner: who, enabled }
   if (!enabled) {
-    histories.clear()
+    clearHistories()
     if (was)
       for (const turn of open)
         if (turn.owner === ownerKey() && recording(turn)) {
@@ -242,13 +242,13 @@ export function setRecordingConsent(enabled: boolean) {
 export function disableRecordingForReplay() {
   disabled = true
   confirmed = undefined
-  histories.clear()
+  clearHistories()
   for (const turn of open) turn.paused = true
   open.clear()
 }
 onAccountReset(() => {
   confirmed = undefined
-  histories.clear()
+  clearHistories()
   for (const turn of open) turn.paused = true
   open.clear()
   clearTimeout(retryTimer)
@@ -666,10 +666,26 @@ const HISTORY_PATH = /^\/api\/branches\/([^/]+)\/(?:messages|history)$/
 // when a turn opens.
 type History = { owner: string; key: string; status: number; raw: string; at: number }
 const histories = new Map<string, History>()
-function remember(session: string, history: Omit<History, 'owner'>) {
-  if (disabled || (confirmed?.owner === owner() && !confirmed.enabled)) return
+let historyGeneration = 0
+function clearHistories() {
+  historyGeneration++
+  histories.clear()
+}
+function remember(
+  session: string,
+  history: Omit<History, 'owner'>,
+  startedGeneration: number,
+  startedOwner: string
+) {
+  if (
+    disabled ||
+    startedGeneration !== historyGeneration ||
+    startedOwner !== ownerKey() ||
+    (confirmed?.owner === owner() && !confirmed.enabled)
+  )
+    return
   histories.delete(session)
-  histories.set(session, { ...history, owner: ownerKey() })
+  histories.set(session, { ...history, owner: startedOwner })
   for (const oldest of histories.keys()) {
     if (histories.size <= RECORDING_LIMITS.stateSessions) break
     histories.delete(oldest)
@@ -720,11 +736,18 @@ function recordAdapter(inner: Transport['adapter']): Transport['adapter'] {
         )
         for (const turn of turns) append(turn, event)
       }
+      const startedGeneration = historyGeneration
+      const startedOwner = ownerKey()
       try {
         const response = await inner(config)
         // Only an immutable raw reply is kept; a parsed object may be changed in place.
         if (typeof response.data === 'string')
-          remember(session, { key, status: response.status, raw: response.data, at: wallNow() })
+          remember(
+            session,
+            { key, status: response.status, raw: response.data, at: wallNow() },
+            startedGeneration,
+            startedOwner
+          )
         respond(response.status, response.data)
         return response
       } catch (error) {

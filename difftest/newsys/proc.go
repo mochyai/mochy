@@ -153,11 +153,17 @@ func Goroutines(addr string) (int, error) {
 		return 0, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("goroutine profile status %d", resp.StatusCode)
+	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return 0, err
 	}
 	fields := strings.Fields(strings.SplitN(string(raw), "\n", 2)[0])
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("empty goroutine profile response")
+	}
 	n, err := strconv.Atoi(fields[len(fields)-1])
 	if err != nil {
 		return 0, fmt.Errorf("goroutine profile line %q: %w", fields, err)
