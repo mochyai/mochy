@@ -64,8 +64,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { Check } from '@/shared/icons'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import type { ModelPreset } from '@/features/provider'
 import { presetSummary } from '@/features/settings/models/modelRules'
 import { rovingKey } from '../ui/roving'

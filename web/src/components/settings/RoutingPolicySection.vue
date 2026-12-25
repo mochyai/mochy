@@ -105,7 +105,7 @@ import {
   type DurationDraftValue,
   type RoutingPolicyOverride,
 } from '@/features/provider'
-import PillToggle, { type PillOption } from '@/components/chat/PillToggle.vue'
+import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import RoutingDurationField from './RoutingDurationField.vue'
 
 type DurationKey = 'stickyTtlSec' | 'slowTtftSec' | 'firstFrameTimeoutSec'

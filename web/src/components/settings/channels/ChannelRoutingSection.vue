@@ -168,7 +168,7 @@ import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { AlertCircle } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
-import PillToggle, { type PillOption } from '@/components/chat/PillToggle.vue'
+import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import {
   channelRoutingWarnings,

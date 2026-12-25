@@ -107,8 +107,8 @@ export interface ChannelList {
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { AlertCircle, Check, RefreshCw, Search } from '@/shared/icons'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useModelCatalogStore, type Provider } from '@/features/provider'
 import { hostName, unreadReason } from '@/features/settings/channels/channelRules'
 import type { Named } from '@/features/settings/channels/modelMatch'

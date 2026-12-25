@@ -25,7 +25,7 @@ import { useChatStore } from '@/features/chat/stores/chatStore'
 import { useCardAgentLifecycle } from './agent/useCardAgentLifecycle'
 import { resolveCacheRebuildNotice } from './agent/cacheRebuildNotice'
 
-import AgentSymbol from './AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import type { HeaderNotice } from './notice/ChatHeaderNotice.vue'
 import ComposerResponder from './agent/ComposerResponder.vue'
 import ThinkingControl from './agent/ThinkingControl.vue'

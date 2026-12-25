@@ -253,7 +253,7 @@ import { computed, onMounted, onScopeDispose, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertCircle, Check, ChevronRight, Plus, RefreshCw, Trash2 } from '@/shared/icons'
 import MotionList from '@/shared/ui/MotionList.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import {
   bindingKey,
   officialChannelExhausted,

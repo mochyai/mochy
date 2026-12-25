@@ -124,7 +124,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertCircle, PencilLine } from '@/shared/icons'
 import { springDriver, type SpringDriver } from '@/shared/motion/springAnimate'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 
 const props = defineProps<{
   creating: boolean

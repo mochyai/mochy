@@ -261,8 +261,8 @@ import type {
   BuiltInSettingsSection,
   SettingsSection,
 } from '@/shared/composables/useDestinationNav'
-import PillToggle from './PillToggle.vue'
-import type { PillOption } from './PillToggle.vue'
+import PillToggle from '@/shared/ui/PillToggle.vue'
+import type { PillOption } from '@/shared/ui/PillToggle.vue'
 import SettingsPages from '@/components/settings/SettingsPages.vue'
 import StoreSyncOverlay from './StoreSyncOverlay.vue'
 import UsageStatsView from './UsageStatsView.vue'

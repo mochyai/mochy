@@ -338,7 +338,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { AlertCircle, Check, ChevronRight, Trash2 } from '@/shared/icons'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import ThinkingControl from '@/components/chat/agent/ThinkingControl.vue'
 import {
   agentConflictMessage,

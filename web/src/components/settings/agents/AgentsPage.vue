@@ -77,7 +77,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ChevronRight, GripVertical, Plus, Search } from '@/shared/icons'
 import MotionList from '@/shared/ui/MotionList.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useAgentManagement, useAgentStore, type Agent } from '@/features/agent'
 import { agentSummary, agentWarning, modelNameOf } from '@/features/settings/agents/agentRules'
 import { useReorder } from '../ui/useReorder'

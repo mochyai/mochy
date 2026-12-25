@@ -79,8 +79,8 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { AlertCircle, Check, Search } from '@/shared/icons'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import type { CatalogModel } from '@/features/provider'
 import { sendProblem, type ModelWorld } from '@/features/settings/models/modelRules'
 import { rovingKey } from '../ui/roving'

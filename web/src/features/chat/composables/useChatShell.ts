@@ -1,5 +1,4 @@
-import { recordChatActions } from '@/features/experience/actions'
-import { provideChatActions } from './chatActions'
+import { provideChatActions, wrapChatActions } from './chatActions'
 import { useConversationSync } from './useConversationSync'
 import { useConversationActivity } from './useConversationActivity'
 import { createSessionImageRefresh, provideSessionImageRefresh } from './imageRefreshContext'
@@ -17,7 +16,7 @@ export function useChatShell() {
   const chat = useChat()
   // The UI and the replayer share this one recorded instance; the shell's
   // descendants (queue controls, question cards) inject it.
-  const actions = recordChatActions(chat)
+  const actions = wrapChatActions(chat)
   provideChatActions(actions)
   const {
     sendMessage,

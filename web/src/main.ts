@@ -1,6 +1,7 @@
 import { reloadWhenIdle } from '@/shared/services/serviceWorkerUpdate'
 import { activeExecutorRequests } from '@/shared/services/clientExecutor'
 import { configureRecording, installRecording } from '@/shared/experience/recorder'
+import { recordChatActions } from '@/features/experience/actions'
 import { startPreferencesSync } from '@/features/experience/preferencesSync'
 import { recordedPath } from '@/features/experience/recordedDraft'
 import { useAuth } from '@/features/auth/composables/useAuth'
@@ -24,6 +25,7 @@ import { loadHostUi } from '@/shared/services/hostUi'
 import { installExternalLinks } from '@/shared/services/externalLinks'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { watchRunEnds } from '@/features/chat/attentionNotification'
+import { registerChatActionsObserver } from '@/features/chat/composables/chatActions'
 import { registerMachineMountHooks } from '@/features/chat/composables/machineMountHooks'
 import { createMachineMountHooks } from '@/features/machines/stores/machineStore'
 import { whenIdle } from '@/shared/lib/mermaidLoader'
@@ -51,6 +53,8 @@ app.use(pinia)
 initDeploymentUI(router)
 // Runs carry and learn the conversation's machine mount through these hooks.
 registerMachineMountHooks(createMachineMountHooks())
+// Chat user actions are recorded through this observer without chat importing experience.
+registerChatActionsObserver(recordChatActions)
 installStaleBuildRecovery(router)
 // What the server's own host can do for this page; links to other sites never replace it.
 void loadHostUi()

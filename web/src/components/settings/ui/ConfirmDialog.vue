@@ -29,7 +29,7 @@
 
 <script setup lang="ts">
 import { useId } from 'vue'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import { answer, request } from './confirm'
 
 const titleId = useId()
