@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
@@ -38,7 +39,7 @@ func (s *Store) LiveAt(_ context.Context, sn store.Snapshot, kind domain.KindNam
 func (s *Store) liveItems(q query.Q, kind domain.KindName, prefix string) ([]app.LiveItem, error) {
 	rows, err := q.Query(`SELECT id, dedupe_key, payload, state, seq FROM work_items
 		WHERE kind = ? AND state IN (?, ?, ?) AND substr(dedupe_key, 1, ?) = ? ORDER BY due, id`,
-		string(kind), int64(domain.Scheduled), int64(domain.Running), int64(domain.Parked), int64(len(prefix)), prefix)
+		string(kind), int64(domain.Scheduled), int64(domain.Running), int64(domain.Parked), int64(utf8.RuneCountInString(prefix)), prefix)
 	if err != nil {
 		return nil, fmt.Errorf("work: live %s: %w", kind, err)
 	}
@@ -107,28 +108,53 @@ func (s *Store) VoidTx(ctx context.Context, tx store.Tx, ref app.ItemRef, now ti
 	if err != nil {
 		return err
 	}
-	if err := voidable(r.it); err != nil || s.opts.Terminal[r.it.Kind()] == nil {
-		if err != nil {
-			return err
-		}
-		return s.void(ctx, effects{tx: tx, r: r, now: now}, ref)
+	if err := voidable(r.it); err != nil {
+		return err
+	}
+	// Bind to the specific item ID loaded above so a concurrent replacement
+	// under RefKey cannot void a newly superseded item under the wrong lease.
+	target := app.RefID(r.it.ID())
+	if s.opts.Terminal[r.it.Kind()] == nil {
+		return s.void(ctx, effects{tx: tx, r: r, now: now}, target)
 	}
 	_, done := s.db.Process().Hold(ctx, r.it.FenceKey())
 	// The key is released in this Tx or never taken, so a rollback leaves
 	// nothing for the Hold to protect.
 	defer done()
+	if _, err := q.Exec(`SAVEPOINT work_void`); err != nil {
+		return err
+	}
 	lease, err := s.db.Leases().Acquire(tx, r.it.FenceKey())
 	if errors.Is(err, store.ErrLeaseHeld) || errors.Is(err, store.ErrProcessStopped) {
+		if _, serr := q.Exec(`RELEASE SAVEPOINT work_void`); serr != nil {
+			return serr
+		}
 		return fmt.Errorf("%w: %w", domain.ErrNotVoidable, err)
 	}
 	if err != nil {
 		return err
 	}
-	verr := s.void(ctx, effects{tx: tx, now: now, lease: lease}, ref)
+	verr := s.void(ctx, effects{tx: tx, now: now, lease: lease}, target)
+	if verr != nil {
+		// Undo Acquire on soft refusals (ErrNotVoidable/ErrTerminal) so the
+		// caller's Tx commits no stale gen advance in store_leases. Never mask
+		// verr with ErrTxAborted if tx was already aborted by verr.
+		if rerr := s.db.Leases().Release(tx, lease); rerr == nil {
+			if _, serr := q.Exec(`ROLLBACK TO SAVEPOINT work_void`); serr == nil {
+				if _, serr := q.Exec(`RELEASE SAVEPOINT work_void`); serr != nil && !errors.Is(serr, store.ErrTxAborted) {
+					return errors.Join(verr, serr)
+				}
+			}
+		}
+		return verr
+	}
 	if err := s.db.Leases().Release(tx, lease); err != nil {
 		return err
 	}
-	return verr
+	if _, err := q.Exec(`RELEASE SAVEPOINT work_void`); err != nil {
+		return err
+	}
+	return nil
 }
 
 // voidable is Void's own check on an unlocked read, so a started item

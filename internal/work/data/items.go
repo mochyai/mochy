@@ -57,7 +57,9 @@ func (s *Store) Candidates(ctx context.Context, kinds []domain.KindName, now tim
 	return r, nil
 }
 
-// Orphans are the Running items of kinds this identity holds.
+// Orphans are the Running items of kinds this identity holds, oldest first.
+// Reading without a fixed page cap ensures healthy in-process items cannot
+// crowd out real orphans behind them.
 func (s *Store) Orphans(ctx context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error) {
 	if len(kinds) == 0 {
 		return nil, nil
@@ -65,22 +67,23 @@ func (s *Store) Orphans(ctx context.Context, kinds []domain.KindName) ([]domain.
 	var out []domain.ClaimableView
 	err := s.read(ctx, func(h store.Snapshot) (err error) {
 		q := query.Of(h)
-		out, err = s.views(q, `state = 2 AND holder = ? AND kind IN `+s.inJSON(), maxOrphans,
+		out, err = s.views(q, `state = 2 AND holder = ? AND kind IN `+s.inJSON()+` ORDER BY started_at, id`, -1,
 			s.db.Process().Holder(), kindsJSON(kinds))
 		return err
 	})
 	return out, err
 }
 
-// maxOrphans bounds one Resync's orphan read; more wait for the next.
-const maxOrphans = 256
-
 func (s *Store) views(q query.Q, where string, limit int, args ...any) ([]domain.ClaimableView, error) {
-	if limit <= 0 {
+	if limit == 0 {
 		return nil, nil
 	}
-	rs, err := q.Query(`SELECT id, kind, state, due, fence_key FROM work_items WHERE `+where+` LIMIT ?`,
-		append(args, int64(limit))...)
+	stmt := `SELECT id, kind, state, due, fence_key FROM work_items WHERE ` + where
+	if limit > 0 {
+		stmt += ` LIMIT ?`
+		args = append(args, int64(limit))
+	}
+	rs, err := q.Query(stmt, args...)
 	if err != nil {
 		return nil, err
 	}

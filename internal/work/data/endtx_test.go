@@ -46,7 +46,14 @@ func testEndTx(t *testing.T, f *fx) {
 	if _, err := f.st.End(t.Context(), a.No, a.Lease, succeeded(), f.clock.Now(), specs["owned"]); !errors.Is(err, domain.ErrStaleAttempt) {
 		t.Fatalf("End after EndTx = %v, want ErrStaleAttempt", err)
 	}
-	if err := endTx(); err != nil {
+	// A fresh Fenced Tx on the already-released lease is rejected before fn runs.
+	if err := endTx(); !errors.Is(err, store.ErrLeaseLost) {
+		t.Fatalf("fenced EndTx again = %v, want ErrLeaseLost", err)
+	}
+	// EndTx itself on a lease with no running item is a no-op.
+	if err := f.db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
+		return f.st.EndTx(ctx, tx, a.Lease, succeeded(), f.clock.Now())
+	}); err != nil {
 		t.Fatalf("EndTx again = %v, want a no-op", err)
 	}
 	if got := f.ownFor(id); len(got) != 1 {

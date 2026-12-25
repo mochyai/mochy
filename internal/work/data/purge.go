@@ -1,8 +1,10 @@
 package data
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/mochyai/mochy/internal/store"
@@ -55,7 +57,7 @@ func (s *Store) Purge(ctx context.Context, now time.Time, specs map[domain.KindN
 
 func (s *Store) purgeKind(tx store.Tx, kind domain.KindName, now time.Time, limit int) (int, error) {
 	rs, err := query.Of(tx).Query(`SELECT `+itemCols+` FROM work_items WHERE kind = ? AND purge_at <= ?
-		ORDER BY purge_at LIMIT ?`+s.forUpdate(), string(kind), now, int64(limit))
+		ORDER BY purge_at, id LIMIT ?`, string(kind), now, int64(limit))
 	if err != nil {
 		return 0, err
 	}
@@ -66,19 +68,39 @@ func (s *Store) purgeKind(tx store.Tx, kind domain.KindName, now time.Time, limi
 			rs.Close()
 			return 0, err
 		}
-		rows = append(rows, r)
+		if r.it.Purgeable(now) {
+			rows = append(rows, r)
+		}
 	}
 	if err := errors.Join(rs.Err(), rs.Close()); err != nil {
 		return 0, err
 	}
-	n := 0
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	// Forget default leases in sorted key order before locking any work_items
+	// rows, preserving the store_leases -> work_items lock order.
+	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.it.ID(), b.it.ID()) })
+	ready := make([]domain.ItemID, 0, len(rows))
 	for _, r := range rows {
-		if !r.it.Purgeable(now) {
+		ok, err := s.forget(tx, r.it)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			ready = append(ready, r.it.ID())
+		}
+	}
+	n := 0
+	for _, id := range ready {
+		r, err := s.load(query.Of(tx), app.RefID(id), true)
+		if errors.Is(err, app.ErrNotFound) {
 			continue
 		}
-		if ok, err := s.forget(tx, r.it); err != nil {
+		if err != nil {
 			return n, err
-		} else if !ok {
+		}
+		if !r.it.Purgeable(now) {
 			continue
 		}
 		for _, q := range []string{
@@ -86,7 +108,7 @@ func (s *Store) purgeKind(tx store.Tx, kind domain.KindName, now time.Time, limi
 			`DELETE FROM work_attempts_heads WHERE key = ?`,
 			`DELETE FROM work_items WHERE id = ?`,
 		} {
-			if _, err := query.Of(tx).Exec(q, string(r.it.ID())); err != nil {
+			if _, err := query.Of(tx).Exec(q, string(id)); err != nil {
 				return n, err
 			}
 		}
