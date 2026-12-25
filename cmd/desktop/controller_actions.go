@@ -59,36 +59,17 @@ func (c *controller) confirm(title, action, msgOne, msgMany, msgUnknown string, 
 func (c *controller) requestSwitchMode(target shellMode) {
 	c.mu.Lock()
 	cur := c.activeMode
-	onCard := c.onCard
+	card := c.curCard
 	c.mu.Unlock()
-	if cur == target && !onCard {
-		c.syncMenus()
-		return
-	}
-	doSwitch := func() {
-		c.opMu.Lock()
-		defer c.opMu.Unlock()
-		if c.ctx.Err() != nil {
-			return
-		}
-		c.mu.Lock()
-		c.state.Mode = target
-		targetURL := c.activeWebURL
-		if targetURL == "" {
-			targetURL = c.state.WebURL
-		}
-		if err := saveShellState(c.stateDir, c.state); err != nil {
-			slog.Warn("desktop: save mode", "err", err)
-		}
-		c.mu.Unlock()
-		if target == modeLocal {
-			c.enterLocalLocked()
-			return
-		}
-		c.enterWebLocked(targetURL, true)
-	}
 	if cur == target {
-		doSwitch()
+		switch {
+		case card.active && card.mode == cardModeEdit:
+			c.cancelCard()
+		case card.active && card.mode == cardModeError:
+			c.retryCurrentWebURL()
+		default:
+			c.syncMenus()
+		}
 		return
 	}
 	c.confirm(
@@ -97,7 +78,28 @@ func (c *controller) requestSwitchMode(target shellMode) {
 		"1 task is running. Switching mode interrupts it.",
 		"%d tasks are running. Switching mode interrupts them.",
 		"Tasks may still be running. Switching mode interrupts them.",
-		doSwitch,
+		func() {
+			c.opMu.Lock()
+			defer c.opMu.Unlock()
+			if c.ctx.Err() != nil {
+				return
+			}
+			c.mu.Lock()
+			c.state.Mode = target
+			targetURL := c.activeWebURL
+			if targetURL == "" {
+				targetURL = c.state.WebURL
+			}
+			if err := saveShellState(c.stateDir, c.state); err != nil {
+				slog.Warn("desktop: save mode", "err", err)
+			}
+			c.mu.Unlock()
+			if target == modeLocal {
+				c.enterLocalLocked()
+				return
+			}
+			c.enterWebLocked(targetURL, true)
+		},
 	)
 }
 
@@ -110,8 +112,12 @@ func (c *controller) openEditServerCard() {
 	if curURL == "" {
 		curURL = c.state.WebURL
 	}
+	if !c.curCard.active || c.curCard.mode != cardModeEdit {
+		prev := c.curCard
+		c.preEditCard = &prev
+	}
 	c.mu.Unlock()
-	c.showCardLocked(mode, cardModeEdit, curURL, "", nil)
+	c.showCardOverlayLocked(mode, cardModeEdit, curURL, "")
 }
 
 func (c *controller) retryCurrentWebURL() {
@@ -136,9 +142,9 @@ func (c *controller) handleCardAction(act cardAction) {
 		if err != nil {
 			c.opMu.Lock()
 			c.mu.Lock()
-			mode, cm := c.activeMode, c.curCardMode
+			mode, cm := c.activeMode, c.curCard.mode
 			c.mu.Unlock()
-			c.showCardLocked(mode, cm, act.URL, err.Error(), nil)
+			c.showCardOverlayLocked(mode, cm, act.URL, err.Error())
 			c.opMu.Unlock()
 			return
 		}
@@ -152,29 +158,25 @@ func (c *controller) cancelCard() {
 	c.mu.Lock()
 	mode := c.activeMode
 	webURL := c.activeWebURL
-	c.onCard = false
-	c.curCardMode = ""
+	prev := c.preEditCard
+	c.preEditCard = nil
+	c.curCard = cardSnapshot{}
 	c.mu.Unlock()
 	if mode == modeLocal {
-		if c.w != nil {
-			c.w.mu.Lock()
-			c.w.cardHTML = ""
-			c.w.cardNonce = ""
-			c.w.windowTitle = windowTitleFor(modeLocal, "", "", false, "")
-			c.w.mu.Unlock()
-			c.w.post(c.w.firstWindow)
-		}
+		c.w.restoreLocalView(windowTitleFor(modeLocal, "", "", false, ""))
 		c.syncMenus()
 		return
 	}
+	if prev != nil && prev.active && (prev.mode == cardModeError || prev.mode == cardModeSetup) {
+		c.showWebCardLocked(webURL, prev.mode, prev.errMsg, c.remoteRuns())
+		return
+	}
 	if webURL == "" {
-		c.showCardLocked(modeWeb, cardModeSetup, "", "", nil)
+		c.showWebCardLocked("", cardModeSetup, "", c.remoteRuns())
 		return
 	}
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-	if c.w != nil {
-		c.w.setWebURLTarget(webURL, webURL, title, func(context.Context) (int, error) { return c.remote.active(), nil }, true)
-	}
+	c.w.setWebMode(webURL, "", title, c.remoteRuns(), true)
 	c.syncMenus()
 }
 
@@ -237,7 +239,7 @@ func (c *controller) requestToggleExecutor() {
 		slog.Warn("desktop: save executor state", "err", err)
 	}
 	mode := c.activeMode
-	onCard := c.onCard
+	onCard := c.curCard.active
 	webURL := c.activeWebURL
 	pairing, paired := c.state.Pairings[webURL]
 	prompted := c.state.AutoPairPrompted[webURL]
@@ -255,9 +257,9 @@ func (c *controller) requestToggleExecutor() {
 		}
 		if !paired && !prompted {
 			c.markAutoPairPrompted(webURL)
-			if vURL, err := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); err == nil && vURL != "" && c.w != nil {
+			if vURL, err := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); err == nil && vURL != "" {
 				title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-				c.w.setWebURLTarget(webURL, vURL, title, func(context.Context) (int, error) { return c.remote.active(), nil }, true)
+				c.w.openOneShotURL(vURL, title)
 			}
 		}
 	}
@@ -280,7 +282,6 @@ func (c *controller) requestPairExecutor() {
 		func() {
 			c.opMu.Lock()
 			defer c.opMu.Unlock()
-			c.remote.stop()
 			c.mu.Lock()
 			c.state.ExecutorEnabled = true
 			c.state.ensureMaps()
@@ -289,16 +290,16 @@ func (c *controller) requestPairExecutor() {
 				slog.Warn("desktop: save shell state", "err", err)
 			}
 			c.mu.Unlock()
+			// Keep any currently running executor alive until the user confirms
+			// pairing; handlePaired replaces it cleanly once finalized.
 			vURL, err := c.remote.beginPairing(c.ctx, webURL, c.handlePaired)
 			if err != nil {
 				slog.Warn("desktop: pair start failed", "server", webURL, "err", err)
 				c.syncMenus()
 				return
 			}
-			if c.w != nil {
-				title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-				c.w.setWebURLTarget(webURL, vURL, title, func(context.Context) (int, error) { return c.remote.active(), nil }, true)
-			}
+			title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
+			c.w.openOneShotURL(vURL, title)
 			c.syncMenus()
 		},
 	)

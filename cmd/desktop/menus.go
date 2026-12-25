@@ -20,12 +20,13 @@ var trayTemplate []byte
 // menuSnapshot is the pure view-model applied identically to both the
 // application menu bar and the system tray menu.
 type menuSnapshot struct {
-	Mode            shellMode
-	WebURL          string
-	ExecutorEnabled bool
-	Paired          bool
-	ExecState       remoteExecState
-	CanOpenBrowser  bool
+	Mode               shellMode
+	WebURL             string
+	ExecutorEnabled    bool
+	Paired             bool
+	ExecState          remoteExecState
+	CanOpenBrowser     bool
+	OnSetupOrErrorCard bool
 }
 
 type menuHandles struct {
@@ -61,7 +62,7 @@ func (s menuSnapshot) execToggleLabel() string {
 	case execStateConnecting:
 		return "本机执行器（连接中…）"
 	default:
-		return "本机执行器（连接中…）"
+		return "本机执行器（已断开）"
 	}
 }
 
@@ -70,6 +71,14 @@ func (s menuSnapshot) execActionLabel() string {
 		return "重新配对本机…"
 	}
 	return "连接本机执行器…"
+}
+
+func (s menuSnapshot) showExecToggle() bool {
+	return s.Mode == modeWeb && s.Paired
+}
+
+func (s menuSnapshot) execActionEnabled() bool {
+	return s.Mode == modeWeb && s.WebURL != "" && !s.OnSetupOrErrorCard
 }
 
 func (h *menuHandles) apply(s menuSnapshot) {
@@ -83,13 +92,15 @@ func (h *menuHandles) apply(s menuSnapshot) {
 
 	inWeb := s.Mode == modeWeb
 	h.execSep.SetHidden(!inWeb)
-	h.execToggle.SetHidden(!inWeb)
+	h.execToggle.SetHidden(!s.showExecToggle())
 	h.execAction.SetHidden(!inWeb)
 	if inWeb {
-		h.execToggle.SetLabel(s.execToggleLabel())
-		h.execToggle.SetChecked(s.ExecutorEnabled)
+		if s.Paired {
+			h.execToggle.SetLabel(s.execToggleLabel())
+			h.execToggle.SetChecked(s.ExecutorEnabled)
+		}
 		h.execAction.SetLabel(s.execActionLabel())
-		h.execAction.SetEnabled(s.WebURL != "")
+		h.execAction.SetEnabled(s.execActionEnabled())
 	}
 	h.menu.Update()
 }

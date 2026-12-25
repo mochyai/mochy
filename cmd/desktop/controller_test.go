@@ -68,13 +68,27 @@ func TestMenuSnapshotLabels(t *testing.T) {
 	if got := s.execToggleLabel(); got != "本机执行器（重连中…）" {
 		t.Fatalf("execToggleLabel reconnecting = %q", got)
 	}
+	s.ExecState = execStateStopped
+	if got := s.execToggleLabel(); got != "本机执行器（已断开）" {
+		t.Fatalf("execToggleLabel stopped = %q, want 本机执行器（已断开）", got)
+	}
+	if !s.showExecToggle() {
+		t.Fatal("paired web mode must show execToggle")
+	}
 	s.ExecutorEnabled = false
 	if got := s.execToggleLabel(); got != "本机执行器（已暂停）" {
 		t.Fatalf("execToggleLabel paused = %q", got)
 	}
 	s.Paired = false
-	if got := s.execToggleLabel(); got != "启用本机执行器" {
-		t.Fatalf("execToggleLabel unpaired = %q", got)
+	if s.showExecToggle() {
+		t.Fatal("unpaired web mode must hide execToggle")
+	}
+	if !s.execActionEnabled() {
+		t.Fatal("unpaired web mode with valid URL should enable execAction")
+	}
+	s.OnSetupOrErrorCard = true
+	if s.execActionEnabled() {
+		t.Fatal("execAction must be disabled while on setup or error card")
 	}
 	if got := s.execActionLabel(); got != "连接本机执行器…" {
 		t.Fatalf("execActionLabel unpaired = %q", got)
@@ -198,10 +212,11 @@ func TestControllerRuntimeModeSwitchingAndAutoPair(t *testing.T) {
 		return nil
 	}
 
-	// 1. Entering ModeWeb unpaired for first time triggers auto-pair and opens VerifyURL.
+	// 1. Entering ModeWeb unpaired for first time triggers auto-pair while
+	// keeping pageURL() pinned to the validated server origin (not the one-shot verify URL).
 	c.enterMode(modeWeb, srvURL, true)
-	if got := w.pageURL(); got != srvURL+"/pair?t=abc" {
-		t.Fatalf("auto-pair navURL = %q, want verify URL", got)
+	if got := w.pageURL(); got != srvURL {
+		t.Fatalf("pageURL() = %q, want %q", got, srvURL)
 	}
 	if !st.AutoPairPrompted[srvURL] {
 		t.Fatal("AutoPairPrompted not marked true")
@@ -334,9 +349,9 @@ func TestControllerProbeErrorAndSetupCard(t *testing.T) {
 	// Empty WebURL shows Setup card.
 	c.enterMode(modeWeb, "", true)
 	w.mu.Lock()
-	if w.cardHTML == "" || c.curCardMode != cardModeSetup {
+	if !w.card.active || c.curCard.mode != cardModeSetup {
 		w.mu.Unlock()
-		t.Fatalf("expected setup card, got mode=%q htmlLen=%d", c.curCardMode, len(w.cardHTML))
+		t.Fatalf("expected setup card, got mode=%q active=%v", c.curCard.mode, w.card.active)
 	}
 	w.mu.Unlock()
 
@@ -344,9 +359,27 @@ func TestControllerProbeErrorAndSetupCard(t *testing.T) {
 	c.probeFn = func(context.Context, string) error { return errors.New("dial tcp: connection refused") }
 	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "connect", URL: "https://down.example.com"})
 	w.mu.Lock()
-	if w.cardHTML == "" || c.curCardMode != cardModeError {
+	if !w.card.active || c.curCard.mode != cardModeError || w.webURL != "https://down.example.com" {
 		w.mu.Unlock()
-		t.Fatalf("expected error card, got mode=%q", c.curCardMode)
+		t.Fatalf("expected error card for down.example.com, got mode=%q webURL=%q", c.curCard.mode, w.webURL)
+	}
+	w.mu.Unlock()
+
+	// Opening Edit card from Error card, typing an invalid draft URL must NOT
+	// overwrite w.webURL, and cancelling Edit card restores Error card.
+	c.openEditServerCard()
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "connect", URL: "not-a-valid-url"})
+	w.mu.Lock()
+	if w.webURL != "https://down.example.com" || w.card.mode != cardModeEdit {
+		w.mu.Unlock()
+		t.Fatalf("invalid draft corrupted webURL=%q or card.mode=%q", w.webURL, w.card.mode)
+	}
+	w.mu.Unlock()
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "cancel"})
+	w.mu.Lock()
+	if !w.card.active || w.card.mode != cardModeError || w.webURL != "https://down.example.com" {
+		w.mu.Unlock()
+		t.Fatalf("cancelling edit card did not restore error card: card=%+v webURL=%q", w.card, w.webURL)
 	}
 	w.mu.Unlock()
 
@@ -439,23 +472,123 @@ func TestControllerLocalOnReadyPreservesEditCard(t *testing.T) {
 	<-readyDone
 
 	w.mu.Lock()
-	cardHTML := w.cardHTML
+	cardActive := w.card.active
 	base := w.base
 	w.mu.Unlock()
-	if cardHTML == "" {
+	if !cardActive {
 		t.Fatal("bootLocal onReady clobbered active edit card")
 	}
 	if base != "http://127.0.0.1:23456" {
 		t.Fatalf("local base = %q, want http://127.0.0.1:23456", base)
 	}
 
-	// Cancelling the edit card returns cleanly to the local target.
-	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "cancel"})
+	// Clicking current mode (ModeLocal) while on edit card cancels the edit
+	// card without interrupting/restarting the running local server.
+	c.requestSwitchMode(modeLocal)
 	w.mu.Lock()
-	cardAfter := w.cardHTML
+	cardAfter := w.card.active
 	w.mu.Unlock()
-	if cardAfter != "" {
-		t.Fatal("cardHTML still set after cancelling edit card")
+	if cardAfter {
+		t.Fatal("card still active after clicking current mode on edit card")
+	}
+	// Starting in ModeLocal still shows the saved WebURL host in menus.
+	snap := c.menuState()
+	if got := snap.webModeLabel(); got != "在线模式 (mochy.example.com)" {
+		t.Fatalf("local mode menu webModeLabel = %q, want host from state.WebURL", got)
+	}
+	c.shutdown()
+}
+
+func TestControllerShutdownPropagatesLocalDrainError(t *testing.T) {
+	t.Parallel()
+	st := &shellState{Mode: modeLocal, ExecutorEnabled: true}
+	c, _ := newTestController(t, st, "")
+
+	wantErr := errors.New("retire failed")
+	booted := make(chan struct{})
+	c.bootLocal = func(ctx context.Context, onReady func(string, func() string, func(context.Context) (int, error))) (domain.StopReason, error) {
+		onReady("http://127.0.0.1:23457", func() string { return "tok" }, func(context.Context) (int, error) { return 0, nil })
+		close(booted)
+		<-ctx.Done()
+		return domain.StopDeadline, wantErr
+	}
+
+	c.enterMode(modeLocal, "", true)
+	<-booted
+
+	reason, err := c.shutdown()
+	if reason != domain.StopDeadline || !errors.Is(err, wantErr) {
+		t.Fatalf("shutdown() = (%q, %v), want (%q, %v)", reason, err, domain.StopDeadline, wantErr)
+	}
+}
+
+func TestControllerRePairKeepsExistingExecutorUntilConfirmed(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+	_, oldKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, newKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srvURL: true}}
+	c, _ := newTestController(t, st, srvURL)
+	if err := commitServerPairing(c.stateDir, st, srvURL, "mach-old", "Old Mac", oldKey); err != nil {
+		t.Fatal(err)
+	}
+
+	oldStarted := make(chan struct{}, 1)
+	oldStopped := make(chan struct{}, 1)
+	newStarted := make(chan struct{}, 1)
+	confirmGate := make(chan struct{})
+	c.remote.runClient = func(ctx context.Context, cfg wsclient.Config) error {
+		if cfg.OnState != nil {
+			cfg.OnState(wsclient.StateConnected, nil)
+		}
+		if cfg.MachineID == "mach-old" {
+			oldStarted <- struct{}{}
+			<-ctx.Done()
+			oldStopped <- struct{}{}
+			return nil
+		}
+		newStarted <- struct{}{}
+		<-ctx.Done()
+		return nil
+	}
+	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
+		return &wsclient.StartedPair{Server: srvURL, Key: newKey, Resp: proto.PairStartResponse{PairID: "p2", VerifyURL: srvURL + "/pair"}, TTL: time.Minute}, nil
+	}
+	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair) (proto.PairPollResponse, error) {
+		select {
+		case <-confirmGate:
+			return proto.PairPollResponse{Status: proto.PairConfirmed, MachineName: "New Mac"}, nil
+		case <-ctx.Done():
+			return proto.PairPollResponse{}, ctx.Err()
+		}
+	}
+	c.remote.finalizePair = func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairFinalizeResponse, error) {
+		return proto.PairFinalizeResponse{MachineID: "mach-new"}, nil
+	}
+
+	c.enterMode(modeWeb, srvURL, true)
+	<-oldStarted
+
+	// Triggering re-pair must NOT stop the running old executor before confirmation.
+	c.requestPairExecutor()
+	select {
+	case <-oldStopped:
+		t.Fatal("old executor was stopped before re-pair was confirmed")
+	default:
+	}
+
+	// Confirming replaces the old executor with the new one cleanly.
+	close(confirmGate)
+	select {
+	case <-newStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("new executor did not start after re-pair confirmed")
 	}
 	c.shutdown()
 }

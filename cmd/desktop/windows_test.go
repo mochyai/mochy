@@ -317,20 +317,56 @@ func TestWebModeReadyAndBrowserURL(t *testing.T) {
 		mode:     modeWeb,
 		webReady: true,
 		webURL:   "https://mochy.example.com",
-		navURL:   "https://mochy.example.com/pair/verify",
 		postMain: func(func()) {},
 	}
 	if !w.ready() {
 		t.Fatal("ready() = false in ModeWeb")
 	}
-	if got := w.pageURL(); got != "https://mochy.example.com/pair/verify" {
-		t.Fatalf("pageURL() = %q, want verify URL", got)
+	if got := w.pageURL(); got != "https://mochy.example.com" {
+		t.Fatalf("pageURL() = %q, want server URL", got)
 	}
 	if got := w.browserURL(); got != "https://mochy.example.com" {
 		t.Fatalf("browserURL() = %q, want server URL", got)
 	}
+	// Opening a one-shot pairing URL must leave w.webURL / pageURL() unchanged.
+	w.openOneShotURL("https://mochy.example.com/pair?token=secret", "Mochy")
+	if got := w.pageURL(); got != "https://mochy.example.com" {
+		t.Fatalf("pageURL() mutated by openOneShotURL: got %q", got)
+	}
+	// Reload on edit or setup card is a no-op (never panics or clobbers card).
+	w.card = cardRenderState{active: true, mode: cardModeEdit, html: "<form>"}
+	w.reloadOnMain()
+	w.card = cardRenderState{active: true, mode: cardModeSetup, html: "<form>"}
+	w.reloadOnMain()
+
 	stop()
 	if w.ready() || w.pageURL() != "" || w.browserURL() != "" {
 		t.Fatal("after stop(), ModeWeb ready/pageURL/browserURL must all be inactive")
+	}
+}
+
+func TestPendingHardReloadFromZeroWindows(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:      t.Context(),
+		mode:     modeWeb,
+		webReady: true,
+		webURL:   "https://mochy.example.com",
+	}
+	opened := false
+	w.triggerWebReload(false, func() { opened = true }, func() { t.Error("unexpected immediate execReload") })
+	if !opened || !w.pendingHardReload {
+		t.Fatalf("expected opened=true pendingHardReload=true, got opened=%v pending=%v", opened, w.pendingHardReload)
+	}
+	first := w.navigationScripts()
+	if len(first) != 2 || first[1] != hardReloadScript {
+		t.Fatalf("first navigationScripts len=%d, want [bridge, hardReloadScript]", len(first))
+	}
+	if w.pendingHardReload {
+		t.Fatal("pendingHardReload must be consumed after first navigation finish")
+	}
+	second := w.navigationScripts()
+	if len(second) != 1 {
+		t.Fatalf("second navigationScripts len=%d, want [bridge] only", len(second))
 	}
 }

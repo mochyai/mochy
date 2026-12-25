@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"runtime"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -18,6 +19,7 @@ const (
 	bridgeMsgOpen          = "mochy:host-open"
 	bridgeMsgNotifyRequest = "mochy:host-notify-request"
 	bridgeMsgNotify        = "mochy:host-notify"
+	bridgeMsgHardReload    = "mochy:hard-reload"
 )
 
 type bridgeMessage struct {
@@ -211,10 +213,44 @@ func webBridgeScript(expectedOrigin string, notifAccess hostui.Access) (string, 
 })(%s, %s);`, originJSON, permJSON), nil
 }
 
-// hardReloadScript unregisters Service Workers and clears Cache Storage before
-// reloading the current page.
+// mainFrameMatchesOrigin validates that a raw WebView message originated from
+// the expected server's main frame, accounting for Wails v3.1.0 per-OS
+// OriginInfo fields (only macOS sets IsMainFrame; Windows sets Origin and
+// TopOrigin; Linux sets Origin with its child-frame guard).
+func mainFrameMatchesOrigin(goos string, info *application.OriginInfo, expectedOrigin string) bool {
+	if info == nil || !sameOrigin(info.Origin, expectedOrigin) {
+		return false
+	}
+	switch goos {
+	case "darwin":
+		return info.IsMainFrame
+	case "windows":
+		return info.TopOrigin == "" || sameOrigin(info.TopOrigin, expectedOrigin)
+	case "linux":
+		return true
+	default:
+		return info.IsMainFrame
+	}
+}
+
+// hardReloadScript unregisters Service Workers and clears Cache Storage, then
+// requests a cache-bypassing ForceReload via the host bridge when on the
+// bridged origin (falling back to window.location.reload elsewhere).
 const hardReloadScript = `(function() {
-  var done = function() { try { window.location.reload(); } catch (_) {} };
+  var done = function() {
+    if (window.__mochyDesktopBridge) {
+      var msg = JSON.stringify({ type: 'mochy:hard-reload' });
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
+        window.webkit.messageHandlers.external.postMessage(msg);
+        return;
+      }
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage(msg);
+        return;
+      }
+    }
+    try { window.location.reload(); } catch (_) {}
+  };
   var tasks = [];
   if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
     tasks.push(navigator.serviceWorker.getRegistrations().then(function(rs) {
@@ -256,14 +292,28 @@ func resolveNotifPermScript(reqID string, acc hostui.Access) (string, error) {
 // host bridge messages and delegates through hostui.NewScreen(ui).
 func handleWebBridgeMessage(ctx context.Context, mode shellMode, onCard bool, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo) bool {
-	if mode != modeWeb || onCard || webURL == "" || ui == nil {
+	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, onCard, webURL, ui, win, message, originInfo)
+}
+
+func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMode, onCard bool, webURL string,
+	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo) bool {
+	if mode != modeWeb || onCard || webURL == "" {
 		return false
 	}
-	if originInfo == nil || !originInfo.IsMainFrame || !sameOrigin(originInfo.Origin, webURL) {
+	if !mainFrameMatchesOrigin(goos, originInfo, webURL) {
 		return false
 	}
 	var msg bridgeMessage
 	if err := json.Unmarshal([]byte(message), &msg); err != nil {
+		return false
+	}
+	if msg.Type == bridgeMsgHardReload {
+		if win != nil {
+			win.ForceReload()
+		}
+		return true
+	}
+	if ui == nil {
 		return false
 	}
 	screen := hostui.NewScreen(ui)

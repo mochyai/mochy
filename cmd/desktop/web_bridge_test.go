@@ -129,13 +129,13 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 		t.Fatal("must reject cross-origin")
 	}
 
-	// Accepted for matching main-frame origin.
-	if !handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, openMsg, goodOrigin) {
-		t.Fatal("expected valid open message to be handled")
+	// Accepted for matching main-frame origin on darwin.
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, false, webURL, ui, nil, openMsg, goodOrigin) {
+		t.Fatal("expected valid open message to be handled on darwin")
 	}
 	// Non-http(s) URL is blocked by hostui.Screen even though message is handled.
 	badScheme := marshal(bridgeMessage{Type: bridgeMsgOpen, URL: "file:///etc/passwd"})
-	if !handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, badScheme, goodOrigin) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, false, webURL, ui, nil, badScheme, goodOrigin) {
 		t.Fatal("expected open message dispatch")
 	}
 	ui.mu.Lock()
@@ -146,12 +146,12 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 
 	// Notification dispatch delegates through hostui.Screen.
 	notifyMsg := marshal(bridgeMessage{Type: bridgeMsgNotify, Title: "Done", Body: "Finished", Tag: "t1", Path: "/chat/1"})
-	if !handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, notifyMsg, goodOrigin) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, false, webURL, ui, nil, notifyMsg, goodOrigin) {
 		t.Fatal("expected notify message to be handled")
 	}
 	// Path traversal / cross-site notification path is blocked by hostui.Screen.
 	badNotify := marshal(bridgeMessage{Type: bridgeMsgNotify, Title: "Bad", Path: "//evil.example/phish"})
-	handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, badNotify, goodOrigin)
+	handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, false, webURL, ui, nil, badNotify, goodOrigin)
 	ui.mu.Lock()
 	if len(ui.notices) != 1 || ui.notices[0].Path != "/chat/1" || ui.notices[0].Title != "Done" {
 		t.Fatalf("notices = %+v, want 1 valid notice", ui.notices)
@@ -160,8 +160,42 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 
 	// Notification permission request runs asynchronously and invokes ui.
 	reqMsg := marshal(bridgeMessage{Type: bridgeMsgNotifyRequest, ID: "1"})
-	if !handleWebBridgeMessage(t.Context(), modeWeb, false, webURL, ui, nil, reqMsg, goodOrigin) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, false, webURL, ui, nil, reqMsg, goodOrigin) {
 		t.Fatal("expected notify request to be handled")
 	}
 	<-ui.reqCh
+
+	// Hard-reload bridge message is accepted on matching origin.
+	reloadMsg := marshal(bridgeMessage{Type: bridgeMsgHardReload})
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, false, webURL, nil, nil, reloadMsg, goodOrigin) {
+		t.Fatal("expected hard-reload message to be handled")
+	}
+}
+
+func TestMainFrameMatchesOriginPerOS(t *testing.T) {
+	t.Parallel()
+	const expected = "https://mochy.example.com/app"
+	tests := []struct {
+		name string
+		goos string
+		info *application.OriginInfo
+		want bool
+	}{
+		{"nil info rejected", "darwin", nil, false},
+		{"darwin main frame ok", "darwin", &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: true}, true},
+		{"darwin subframe rejected", "darwin", &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, false},
+		{"darwin wrong origin rejected", "darwin", &application.OriginInfo{Origin: "https://evil.example", IsMainFrame: true}, false},
+		{"windows matching TopOrigin ok despite IsMainFrame false", "windows", &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "https://mochy.example.com", IsMainFrame: false}, true},
+		{"windows empty TopOrigin ok", "windows", &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "", IsMainFrame: false}, true},
+		{"windows mismatched TopOrigin rejected", "windows", &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "https://evil.example", IsMainFrame: false}, false},
+		{"linux matching origin ok despite IsMainFrame false", "linux", &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, true},
+		{"linux mismatched origin rejected", "linux", &application.OriginInfo{Origin: "https://evil.example", IsMainFrame: false}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mainFrameMatchesOrigin(tt.goos, tt.info, expected); got != tt.want {
+				t.Fatalf("mainFrameMatchesOrigin(%q, %+v) = %v, want %v", tt.goos, tt.info, got, tt.want)
+			}
+		})
+	}
 }

@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/mochyai/mochy/internal/host/app"
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
-	obspprof "github.com/mochyai/mochy/internal/obs/pprof"
 )
 
 // runHeadlessWeb runs --headless --mode=web: claims the instance lock, serves
@@ -33,27 +31,13 @@ func runHeadlessWeb(ctx context.Context, cfg config, args []string, open func(ap
 	sigCtx, stopSig := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stopSig()
 
-	ctrlCtx, stopCtrl := context.WithCancel(context.Background())
-	ctrlDone := make(chan struct{})
-	go func() {
-		defer close(ctrlDone)
-		if err := inst.ServeControl(ctrlCtx, open); err != nil {
-			fmt.Fprintf(stderr, "desktop: control channel: %v\n", err)
-		}
-	}()
-	defer func() {
-		stopCtrl()
-		<-ctrlDone
-	}()
+	defer startControlChannel(inst, open)()
 
-	if cfg.PprofAddr != "" {
-		pprofSrv, err := obspprof.Start(cfg.PprofAddr)
-		if err != nil {
-			return fmt.Errorf("desktop: pprof: %w", err)
-		}
-		defer pprofSrv.Close()
-		slog.Info("desktop: pprof", "addr", pprofSrv.Addr())
+	_, stopPprof, err := startPprof(cfg.PprofAddr)
+	if err != nil {
+		return err
 	}
+	defer stopPprof()
 
 	defURL := resolvedDefaultWebURL()
 	initialURL := cfg.WebURL

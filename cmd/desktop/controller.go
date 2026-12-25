@@ -20,6 +20,17 @@ import (
 
 const serverProbeTimeout = 4 * time.Second
 
+type cardSnapshot struct {
+	active bool
+	mode   cardMode
+	errMsg string
+}
+
+type localStopOutcome struct {
+	reason domain.StopReason
+	err    error
+}
+
 // controller coordinates runtime mode switching (ModeWeb <-> ModeLocal),
 // persisted shell state, the built-in connection card, and the embedded remote
 // executor over a single process lifetime.
@@ -44,16 +55,11 @@ type controller struct {
 	state        *shellState
 	activeMode   shellMode
 	activeWebURL string
-	onCard       bool
-	curCardMode  cardMode
+	curCard      cardSnapshot
+	preEditCard  *cardSnapshot
 	localCancel  context.CancelFunc
-	localDone    chan struct{}
+	localResult  chan localStopOutcome
 	fatalStop    chan localStopOutcome
-}
-
-type localStopOutcome struct {
-	reason domain.StopReason
-	err    error
 }
 
 func windowTitleFor(mode shellMode, webURL, defURL string, onCard bool, cm cardMode) string {
@@ -85,10 +91,8 @@ func newController(ctx context.Context, cfg config, stateDir, defWebURL string, 
 		probeFn:       probeServer,
 		fatalStop:     make(chan localStopOutcome, 1),
 	}
-	if w != nil {
-		w.ctrl = c
-		c.confirmFn = w.confirmIfBusy
-	}
+	w.ctrl = c
+	c.confirmFn = w.confirmIfBusy
 	c.remote = newRemoteExecManager(stateDir, env, c.syncMenus, c.handleRevoked)
 	c.bootLocal = c.runLocalServer
 	return c
@@ -101,38 +105,18 @@ func (c *controller) run(inst *app.Instance) (domain.StopReason, error) {
 	sigCtx, stopSig := signal.NotifyContext(c.ctx, os.Interrupt, syscall.SIGTERM)
 	defer stopSig()
 
-	openFn := app.LogOpenWindow(slog.Default())
-	var drainingFn func()
-	if c.w != nil {
-		sh := c.w.shell()
-		openFn = sh.open
-		drainingFn = sh.draining
-	}
-	ctrlCtx, stopCtrl := context.WithCancel(context.Background())
-	ctrlDone := make(chan struct{})
-	go func() {
-		defer close(ctrlDone)
-		if err := inst.ServeControl(ctrlCtx, openFn); err != nil {
-			fmt.Fprintf(stderr, "desktop: control channel: %v\n", err)
-		}
-	}()
-	defer func() {
-		stopCtrl()
-		<-ctrlDone
-	}()
+	sh := c.w.shell()
+	defer startControlChannel(inst, sh.open)()
 
 	initMode, initURL := c.initialTarget()
 	c.enterMode(initMode, initURL, true)
 
 	select {
 	case <-sigCtx.Done():
-		if drainingFn != nil {
-			drainingFn()
-		}
-		c.shutdown()
-		return domain.StopDrained, nil
+		sh.draining()
+		return c.shutdown()
 	case out := <-c.fatalStop:
-		c.shutdown()
+		_, _ = c.shutdown() // fatalStop already holds the primary stop outcome
 		return out.reason, out.err
 	}
 }
@@ -151,11 +135,15 @@ func (c *controller) initialTarget() (shellMode, string) {
 	return mode, webURL
 }
 
-func (c *controller) shutdown() {
+func (c *controller) shutdown() (domain.StopReason, error) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	c.remote.stop()
-	c.stopLocalLocked()
+	reason, err, hadLocal := c.stopLocalLocked()
+	if hadLocal {
+		return reason, err
+	}
+	return domain.StopDrained, nil
 }
 
 func (c *controller) enterMode(mode shellMode, webURL string, ensureWindow bool) {
@@ -173,62 +161,61 @@ func (c *controller) enterMode(mode shellMode, webURL string, ensureWindow bool)
 
 func (c *controller) enterLocalLocked() {
 	c.remote.stop()
-	c.stopLocalLocked()
+	if reason, err, had := c.stopLocalLocked(); had && err != nil {
+		slog.Warn("desktop: local server drain", "reason", reason, "err", err)
+	}
 
 	c.mu.Lock()
 	c.activeMode = modeLocal
-	c.onCard = false
-	c.curCardMode = ""
+	c.curCard = cardSnapshot{}
+	c.preEditCard = nil
 	c.mu.Unlock()
 	c.syncMenus()
 
 	localCtx, cancel := context.WithCancel(c.ctx)
-	done := make(chan struct{})
+	resCh := make(chan localStopOutcome, 1)
 	c.mu.Lock()
 	c.localCancel = cancel
-	c.localDone = done
+	c.localResult = resCh
 	c.mu.Unlock()
 
 	go func() {
-		defer close(done)
 		reason, err := c.bootLocal(localCtx, func(base string, ticket func() string, runs func(context.Context) (int, error)) {
 			c.mu.Lock()
-			onCard := c.onCard
+			onCard := c.curCard.active
 			c.mu.Unlock()
-			if c.w != nil {
-				if onCard {
-					c.w.setLocalReadyBackground(base, ticket, runs)
-				} else {
-					c.w.serving(base, ticket, runs)
-				}
+			if onCard {
+				c.w.setLocalReadyBackground(base, ticket, runs)
+			} else {
+				c.w.serving(base, ticket, runs)
 			}
 			c.syncMenus()
 		})
-		if c.w != nil {
-			c.w.clearLocalTarget()
-		}
+		c.w.clearLocalTarget()
+		out := localStopOutcome{reason: reason, err: err}
+		resCh <- out
 		if localCtx.Err() == nil && c.ctx.Err() == nil {
 			select {
-			case c.fatalStop <- localStopOutcome{reason: reason, err: err}:
+			case c.fatalStop <- out:
 			default:
 			}
 		}
 	}()
 }
 
-func (c *controller) stopLocalLocked() {
+func (c *controller) stopLocalLocked() (domain.StopReason, error, bool) {
 	c.mu.Lock()
 	cancel := c.localCancel
-	done := c.localDone
+	resCh := c.localResult
 	c.localCancel = nil
-	c.localDone = nil
+	c.localResult = nil
 	c.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if cancel == nil || resCh == nil {
+		return "", nil, false
 	}
-	if done != nil {
-		<-done
-	}
+	cancel()
+	out := <-resCh
+	return out.reason, out.err, true
 }
 
 func (c *controller) runLocalServer(ctx context.Context, onReady func(string, func() string, func(context.Context) (int, error))) (domain.StopReason, error) {
@@ -254,19 +241,24 @@ func (c *controller) runLocalServer(ctx context.Context, onReady func(string, fu
 	return reason, derr
 }
 
+func (c *controller) remoteRuns() func(context.Context) (int, error) {
+	return func(context.Context) (int, error) { return c.remote.active(), nil }
+}
+
 func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
-	c.stopLocalLocked()
+	if reason, err, had := c.stopLocalLocked(); had && err != nil {
+		slog.Warn("desktop: local server drain on mode switch", "reason", reason, "err", err)
+	}
 	c.remote.stop()
 
 	c.mu.Lock()
 	c.activeMode = modeWeb
 	c.activeWebURL = webURL
+	c.preEditCard = nil
 	c.mu.Unlock()
 
-	remoteRuns := func(context.Context) (int, error) { return c.remote.active(), nil }
-
 	if webURL == "" {
-		c.showCardLocked(modeWeb, cardModeSetup, "", "", remoteRuns)
+		c.showWebCardLocked("", cardModeSetup, "", c.remoteRuns())
 		return
 	}
 
@@ -274,19 +266,18 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 	err := c.probeFn(probeCtx, webURL)
 	cancel()
 	if err != nil {
-		c.showCardLocked(modeWeb, cardModeError, webURL, err.Error(), remoteRuns)
+		c.showWebCardLocked(webURL, cardModeError, err.Error(), c.remoteRuns())
 		return
 	}
 
 	c.mu.Lock()
-	c.onCard = false
-	c.curCardMode = ""
+	c.curCard = cardSnapshot{}
 	enabled := c.state.ExecutorEnabled
 	pairing, paired := c.state.Pairings[webURL]
 	prompted := c.state.AutoPairPrompted[webURL]
 	c.mu.Unlock()
 
-	navURL := webURL
+	oneShotURL := ""
 	if enabled && paired {
 		key, kerr := loadServerKey(c.stateDir, pairing)
 		if kerr != nil {
@@ -299,25 +290,23 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 	}
 	if enabled && !paired && !prompted {
 		c.markAutoPairPrompted(webURL)
-		if vURL, perr := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); perr == nil && vURL != "" {
-			navURL = vURL
+		if vURL, perr := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); perr == nil && vURL != "" && vURL != webURL {
+			oneShotURL = vURL
 		} else if perr != nil {
 			slog.Warn("desktop: auto pair start failed", "server", webURL, "err", perr)
 		}
 	}
 
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-	if c.w != nil {
-		c.w.setWebURLTarget(webURL, navURL, title, remoteRuns, ensureWindow)
-	}
+	c.w.setWebMode(webURL, oneShotURL, title, c.remoteRuns(), ensureWindow)
 	c.syncMenus()
 }
 
-func (c *controller) showCardLocked(mode shellMode, cm cardMode, currentURL, errMsg string, runs func(context.Context) (int, error)) {
+func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg string, runs func(context.Context) (int, error)) {
 	nonce := newCardNonce()
 	html, err := renderConnectCard(connectCardData{
 		Mode:         cm,
-		CurrentURL:   currentURL,
+		CurrentURL:   serverURL,
 		DefaultURL:   c.defaultWebURL,
 		ErrorMessage: errMsg,
 		Nonce:        nonce,
@@ -327,13 +316,32 @@ func (c *controller) showCardLocked(mode shellMode, cm cardMode, currentURL, err
 		return
 	}
 	c.mu.Lock()
-	c.onCard = true
-	c.curCardMode = cm
+	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg}
 	c.mu.Unlock()
-	title := windowTitleFor(mode, currentURL, c.defaultWebURL, true, cm)
-	if c.w != nil {
-		c.w.setCardTarget(mode, currentURL, html, nonce, title, runs)
+	title := windowTitleFor(modeWeb, serverURL, c.defaultWebURL, true, cm)
+	c.w.setWebCard(serverURL, cm, html, nonce, title, runs)
+	c.syncMenus()
+}
+
+func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL, errMsg string) {
+	nonce := newCardNonce()
+	html, err := renderConnectCard(connectCardData{
+		Mode:         cm,
+		CurrentURL:   draftURL,
+		DefaultURL:   c.defaultWebURL,
+		ErrorMessage: errMsg,
+		Nonce:        nonce,
+	})
+	if err != nil {
+		slog.Error("desktop: render connect card", "err", err)
+		return
 	}
+	c.mu.Lock()
+	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg}
+	activeURL := c.activeWebURL
+	c.mu.Unlock()
+	title := windowTitleFor(mode, activeURL, c.defaultWebURL, true, cm)
+	c.w.showCardOverlay(cm, html, nonce, title)
 	c.syncMenus()
 }
 
@@ -341,29 +349,32 @@ func (c *controller) menuState() menuSnapshot {
 	c.mu.Lock()
 	mode := c.activeMode
 	webURL := c.activeWebURL
+	if webURL == "" {
+		webURL = c.state.WebURL
+	}
 	enabled := c.state.ExecutorEnabled
 	_, paired := c.state.Pairings[webURL]
+	onSetupOrErr := c.curCard.active && (c.curCard.mode == cardModeSetup || c.curCard.mode == cardModeError)
 	c.mu.Unlock()
 	canOpen := false
 	if mode == modeWeb {
 		canOpen = webURL != ""
-	} else if c.w != nil {
+	} else {
 		canOpen = c.w.ready()
 	}
 	return menuSnapshot{
-		Mode:            mode,
-		WebURL:          webURL,
-		ExecutorEnabled: enabled,
-		Paired:          paired,
-		ExecState:       c.remote.status(),
-		CanOpenBrowser:  canOpen,
+		Mode:               mode,
+		WebURL:             webURL,
+		ExecutorEnabled:    enabled,
+		Paired:             paired,
+		ExecState:          c.remote.status(),
+		CanOpenBrowser:     canOpen,
+		OnSetupOrErrorCard: onSetupOrErr,
 	}
 }
 
 func (c *controller) syncMenus() {
-	if c.w != nil {
-		c.w.syncMenus(c.menuState())
-	}
+	c.w.syncMenus(c.menuState())
 }
 
 func (c *controller) handlePaired(server, machineID, name string, key ed25519.PrivateKey) {

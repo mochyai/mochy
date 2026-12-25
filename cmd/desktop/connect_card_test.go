@@ -100,16 +100,25 @@ func TestParseCardActionValidation(t *testing.T) {
 	}
 
 	valid := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: "connect", URL: "https://example.com"})
-	if act, ok := parseCardAction(valid, nonce, nil); !ok || act.Action != "connect" || act.URL != "https://example.com" {
-		t.Fatalf("nil originInfo should be accepted for main-frame SetHTML card: got (%+v, %v)", act, ok)
+	if act, ok := parseCardActionForOS("darwin", valid, nonce, nil); !ok || act.Action != "connect" || act.URL != "https://example.com" {
+		t.Fatalf("darwin nil originInfo should be accepted: got (%+v, %v)", act, ok)
 	}
-	if act, ok := parseCardAction(valid, nonce, &application.OriginInfo{IsMainFrame: true, Origin: "null"}); !ok || act.Action != "connect" {
-		t.Fatalf("main-frame originInfo should be accepted: got (%+v, %v)", act, ok)
+	if act, ok := parseCardActionForOS("darwin", valid, nonce, &application.OriginInfo{IsMainFrame: true, Origin: "null"}); !ok || act.Action != "connect" {
+		t.Fatalf("darwin main-frame originInfo should be accepted: got (%+v, %v)", act, ok)
 	}
-	if _, ok := parseCardAction(valid, nonce, &application.OriginInfo{IsMainFrame: false, Origin: "https://evil.example"}); ok {
-		t.Fatal("subframe originInfo must be rejected")
+	if _, ok := parseCardActionForOS("darwin", valid, nonce, &application.OriginInfo{IsMainFrame: false, Origin: "https://evil.example"}); ok {
+		t.Fatal("darwin subframe originInfo must be rejected")
 	}
-	if _, ok := parseCardAction(valid, "wrong-nonce", &application.OriginInfo{IsMainFrame: true}); ok {
+	// On Windows and Linux Wails v3.1.0 leaves IsMainFrame false; valid 16-byte nonce is authoritative.
+	for _, goos := range []string{"windows", "linux"} {
+		if act, ok := parseCardActionForOS(goos, valid, nonce, &application.OriginInfo{IsMainFrame: false, Origin: "null"}); !ok || act.Action != "connect" {
+			t.Fatalf("%s valid nonce with IsMainFrame=false should be accepted: got (%+v, %v)", goos, act, ok)
+		}
+		if _, ok := parseCardActionForOS(goos, valid, "wrong-nonce", &application.OriginInfo{IsMainFrame: false, Origin: "null"}); ok {
+			t.Fatalf("%s wrong nonce must be rejected", goos)
+		}
+	}
+	if _, ok := parseCardActionForOS("darwin", valid, "wrong-nonce", &application.OriginInfo{IsMainFrame: true}); ok {
 		t.Fatal("wrong nonce must be rejected")
 	}
 	if _, ok := parseCardAction(valid, "", &application.OriginInfo{IsMainFrame: true}); ok {

@@ -21,6 +21,13 @@ import (
 	"github.com/mochyai/mochy/internal/identity/local"
 )
 
+type cardRenderState struct {
+	active bool
+	mode   cardMode
+	html   string
+	nonce  string
+}
+
 // windows is the window layer of a windowed launch: it renders either the
 // local loopback server (ModeLocal) or a remote server / built-in connection
 // card (ModeWeb), keeps the app menu bar and system tray synchronized, and
@@ -44,24 +51,22 @@ type windows struct {
 	awakeOnce    sync.Once
 	ctrl         *controller
 
-	mu           sync.Mutex
-	mode         shellMode // "" behaves as modeLocal for backward compatibility
-	base         string    // ModeLocal loopback origin
-	ticket       func() string
-	runs         func(context.Context) (int, error)
-	webReady     bool
-	webURL       string // ModeWeb active server URL (empty on setup card)
-	navURL       string // ModeWeb current page URL (may be verifyURL during pairing)
-	cardHTML     string // non-empty when showing connection card
-	cardNonce    string
-	windowTitle  string
-	originLoaded bool
-	framed       bool
-	saveFrame    func()
-	appMenu      *menuHandles
-	trayMenu     *menuHandles
-	lastMenu     menuSnapshot
-	hasMenu      bool
+	mu                sync.Mutex
+	mode              shellMode // "" behaves as modeLocal for backward compatibility
+	base              string    // ModeLocal loopback origin
+	ticket            func() string
+	runs              func(context.Context) (int, error)
+	webReady          bool
+	webURL            string // ModeWeb validated normalized server origin (or "")
+	card              cardRenderState
+	windowTitle       string
+	pendingHardReload bool
+	framed            bool
+	saveFrame         func()
+	appMenu           *menuHandles
+	trayMenu          *menuHandles
+	lastMenu          menuSnapshot
+	hasMenu           bool
 }
 
 func newWindows(ctx context.Context, stop context.CancelFunc, stateDir, logFile string) *windows {
@@ -140,7 +145,8 @@ func (w *windows) serving(base string, ticket func() string, runs func(context.C
 	w.mu.Lock()
 	w.mode = modeLocal
 	w.base, w.ticket, w.runs = base, ticket, runs
-	w.cardHTML, w.cardNonce = "", ""
+	w.card = cardRenderState{}
+	w.pendingHardReload = false
 	w.windowTitle = windowTitleFor(modeLocal, "", "", false, "")
 	w.mu.Unlock()
 	w.post(w.firstWindow)
@@ -233,30 +239,27 @@ func (w *windows) reloadOnMain() {
 	}
 	w.mu.Lock()
 	inWeb := w.mode == modeWeb
-	onCard := w.cardHTML != ""
-	loaded := w.originLoaded
+	card := w.card
 	w.mu.Unlock()
-	if inWeb && onCard {
-		if w.ctrl != nil {
+	if card.active {
+		if card.mode == cardModeError && w.ctrl != nil {
 			go w.ctrl.retryCurrentWebURL()
 		}
 		return
 	}
 	had := len(w.app.Window.GetAll()) > 0
-	win := w.frontOnMain()
-	if win == nil || !had {
-		return
-	}
 	if inWeb {
-		if loaded {
-			win.ExecJS(hardReloadScript)
-		} else {
-			win.ForceReload()
-		}
+		w.triggerWebReload(had, func() { w.newWindow() }, func() {
+			if win := w.frontOnMain(); win != nil {
+				win.ExecJS(hardReloadScript)
+			}
+		})
 		return
 	}
-	if u := w.pageURL(); u != "" {
-		win.SetURL(u)
+	if win := w.frontOnMain(); win != nil && had {
+		if u := w.pageURL(); u != "" {
+			win.SetURL(u)
+		}
 	}
 }
 
@@ -279,11 +282,8 @@ func (w *windows) pageURL() string {
 		return ""
 	}
 	if w.mode == modeWeb {
-		if w.cardHTML != "" {
+		if w.card.active {
 			return ""
-		}
-		if w.navURL != "" {
-			return w.navURL
 		}
 		return w.webURL
 	}
@@ -295,9 +295,20 @@ func (w *windows) pageURL() string {
 
 func (w *windows) newWindow() application.Window {
 	w.mu.Lock()
-	cardHTML := w.cardHTML
+	card := w.card
 	title := w.windowTitle
 	w.mu.Unlock()
+	if card.active {
+		return w.createWindow(title, "", card.html)
+	}
+	u := w.pageURL()
+	if u == "" {
+		return nil
+	}
+	return w.createWindow(title, u, "")
+}
+
+func (w *windows) createWindow(title, u, html string) application.Window {
 	if title == "" {
 		title = "Mochy"
 	}
@@ -306,15 +317,8 @@ func (w *windows) newWindow() application.Window {
 		Width:              1200,
 		Height:             800,
 		UseApplicationMenu: true,
-	}
-	if cardHTML != "" {
-		opts.HTML = cardHTML
-	} else {
-		u := w.pageURL()
-		if u == "" {
-			return nil
-		}
-		opts.URL = u
+		URL:                u,
+		HTML:               html,
 	}
 	win := w.app.Window.NewWithOptions(opts)
 	w.mu.Lock()

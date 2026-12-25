@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"runtime"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -323,12 +324,18 @@ func renderConnectCard(d connectCardData) (string, error) {
 }
 
 // parseCardAction parses and validates a connection-card message against the
-// active per-render nonce and main-frame origin check.
+// active per-render nonce. In Wails v3.1.0 only macOS populates
+// OriginInfo.IsMainFrame, so Windows and Linux rely on the constant-time
+// 16-byte cryptographic nonce while macOS also checks IsMainFrame.
 func parseCardAction(message, expectedNonce string, originInfo *application.OriginInfo) (cardAction, bool) {
+	return parseCardActionForOS(runtime.GOOS, message, expectedNonce, originInfo)
+}
+
+func parseCardActionForOS(goos, message, expectedNonce string, originInfo *application.OriginInfo) (cardAction, bool) {
 	if expectedNonce == "" {
 		return cardAction{}, false
 	}
-	if originInfo != nil && !originInfo.IsMainFrame {
+	if goos == "darwin" && originInfo != nil && !originInfo.IsMainFrame {
 		return cardAction{}, false
 	}
 	var act cardAction

@@ -100,6 +100,40 @@ func reason(cfg config, err error) string {
 	}
 }
 
+// startControlChannel serves the single-instance control channel until the
+// returned stop function is called and waits for it to exit cleanly.
+func startControlChannel(inst *app.Instance, open func(app.OpenWindow) error) func() {
+	ctrlCtx, stopCtrl := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := inst.ServeControl(ctrlCtx, open); err != nil {
+			fmt.Fprintf(stderr, "desktop: control channel: %v\n", err)
+		}
+	}()
+	return func() {
+		stopCtrl()
+		<-done
+	}
+}
+
+// startPprof starts the optional loopback pprof listener when addr is non-empty.
+func startPprof(addr string) (func(http.Handler), func(), error) {
+	if addr == "" {
+		return nil, func() {}, nil
+	}
+	pprofSrv, err := obspprof.Start(addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("desktop: pprof: %w", err)
+	}
+	slog.Info("desktop: pprof", "addr", pprofSrv.Addr())
+	return pprofSrv.SetMetrics, func() {
+		if err := pprofSrv.Close(); err != nil {
+			slog.Warn("desktop: close pprof", "err", err)
+		}
+	}, nil
+}
+
 // runWindowed claims the instance before any window exists, loads shell.json,
 // runs the Wails application on the main thread, and coordinates runtime mode
 // switching and shutdown on a background controller goroutine.
@@ -131,20 +165,15 @@ func runWindowed(cfg config, args []string) error {
 		failAlone(msg, logs, 1)
 		return err
 	}
-	var onMetrics func(http.Handler)
-	if cfg.PprofAddr != "" {
-		pprofSrv, err := obspprof.Start(cfg.PprofAddr)
-		if err != nil {
-			inst.Release()
-			msg := fmt.Sprintf("desktop: pprof: %v", err)
-			fmt.Fprintln(stderr, msg)
-			failAlone(msg, logs, 1)
-			return err
-		}
-		defer pprofSrv.Close()
-		slog.Info("desktop: pprof", "addr", pprofSrv.Addr())
-		onMetrics = pprofSrv.SetMetrics
+	onMetrics, stopPprof, err := startPprof(cfg.PprofAddr)
+	if err != nil {
+		inst.Release()
+		fmt.Fprintln(stderr, err)
+		failAlone(err.Error(), logs, 1)
+		return err
 	}
+	defer stopPprof()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w := newWindows(ctx, cancel, stateDir, logs)
@@ -225,16 +254,12 @@ func activeRuns(r *app.Running) func(context.Context) (int, error) {
 }
 
 func serve(ctx context.Context, cfg config, inst *app.Instance, sh shell, env func() localExecEnv) (domain.StopReason, error) {
-	var onMetrics func(http.Handler)
-	if cfg.PprofAddr != "" {
-		pprofSrv, err := obspprof.Start(cfg.PprofAddr)
-		if err != nil {
-			return "", fmt.Errorf("desktop: pprof: %w", err)
-		}
-		defer pprofSrv.Close()
-		slog.Info("desktop: pprof", "addr", pprofSrv.Addr())
-		onMetrics = pprofSrv.SetMetrics
+	onMetrics, stopPprof, err := startPprof(cfg.PprofAddr)
+	if err != nil {
+		return "", err
 	}
+	defer stopPprof()
+
 	d, err := newDesktop(cfg, env, sh.ui, onMetrics)
 	if err != nil {
 		return "", err
@@ -255,15 +280,7 @@ func serve(ctx context.Context, cfg config, inst *app.Instance, sh shell, env fu
 
 func serveInstance(ctx context.Context, inst *app.Instance, sh shell,
 	boot signal.Booter, drain signal.Drainer, in app.BootInput, ticket func() string) (domain.StopReason, error) {
-	ctrlCtx, stopCtrl := context.WithCancel(context.WithoutCancel(ctx))
-	served := make(chan struct{})
-	go func() {
-		defer close(served)
-		if err := inst.ServeControl(ctrlCtx, sh.open); err != nil {
-			fmt.Fprintf(stderr, "desktop: control channel: %v\n", err)
-		}
-	}()
-	defer func() { stopCtrl(); <-served }()
+	defer startControlChannel(inst, sh.open)()
 	r, err := signal.Serve(ctx, boot, drain, in, func(r *app.Running) {
 		fmt.Fprintf(stderr, "desktop: listening on %s\n", r.RT.Addr())
 		if rt, ok := r.RT.(*wire.Runtime); ok && rt.MetricsAddr() != "" {

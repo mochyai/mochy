@@ -29,16 +29,25 @@ func (w *windows) clearLocalTarget() {
 	w.mu.Unlock()
 }
 
-func (w *windows) setWebURLTarget(serverURL, navURL, title string, runs func(context.Context) (int, error), ensureWindow bool) {
+func (w *windows) restoreLocalView(title string) {
+	w.mu.Lock()
+	w.card = cardRenderState{}
+	w.windowTitle = title
+	w.mu.Unlock()
+	w.post(w.firstWindow)
+}
+
+// setWebMode configures ModeWeb to serve a validated normalized serverURL.
+// If oneShotURL is non-empty, only the front/single window navigates to it
+// without mutating w.webURL, so subsequent new windows always open serverURL.
+func (w *windows) setWebMode(serverURL, oneShotURL, title string, runs func(context.Context) (int, error), ensureWindow bool) {
 	w.mu.Lock()
 	w.mode = modeWeb
 	w.webReady = true
 	w.webURL = serverURL
-	w.navURL = navURL
-	w.cardHTML = ""
-	w.cardNonce = ""
+	w.card = cardRenderState{}
+	w.pendingHardReload = false
 	w.windowTitle = title
-	w.originLoaded = false
 	w.runs = runs
 	w.mu.Unlock()
 	w.startKeepAwake()
@@ -52,15 +61,24 @@ func (w *windows) setWebURLTarget(serverURL, navURL, title string, runs func(con
 		w.tray()
 		all := w.app.Window.GetAll()
 		if len(all) == 0 {
-			if ensureWindow {
-				w.newWindow()
+			if !ensureWindow {
+				return
 			}
+			if oneShotURL != "" {
+				w.createWindow(title, oneShotURL, "")
+				return
+			}
+			w.newWindow()
 			return
 		}
-		for _, win := range all {
+		for i, win := range all {
 			win.SetTitle(title)
-			if navURL != "" {
-				win.SetURL(navURL)
+			target := serverURL
+			if i == 0 && oneShotURL != "" {
+				target = oneShotURL
+			}
+			if target != "" {
+				win.SetURL(target)
 			}
 		}
 		if ensureWindow {
@@ -70,23 +88,58 @@ func (w *windows) setWebURLTarget(serverURL, navURL, title string, runs func(con
 	})
 }
 
-func (w *windows) setCardTarget(mode shellMode, serverURL, html, nonce, title string, runs func(context.Context) (int, error)) {
-	w.mu.Lock()
-	w.mode = mode
-	if mode == modeWeb {
-		w.webReady = true
-		w.webURL = serverURL
-		w.navURL = ""
+// openOneShotURL navigates only the front window (or opens one window) to u
+// without mutating w.webURL, used for one-time pairing verification links.
+func (w *windows) openOneShotURL(u, title string) {
+	if u == "" || w.app == nil {
+		return
 	}
-	w.cardHTML = html
-	w.cardNonce = nonce
+	w.post(func() {
+		if !w.ready() {
+			return
+		}
+		w.tray()
+		all := w.app.Window.GetAll()
+		if len(all) == 0 {
+			w.createWindow(title, u, "")
+			return
+		}
+		all[0].SetTitle(title)
+		all[0].SetURL(u)
+		all[0].Show()
+		all[0].Focus()
+	})
+}
+
+// setWebCard enters ModeWeb displaying a setup or error connection card for
+// the validated serverURL (which may be "" on setup).
+func (w *windows) setWebCard(serverURL string, cm cardMode, html, nonce, title string, runs func(context.Context) (int, error)) {
+	w.mu.Lock()
+	w.mode = modeWeb
+	w.webReady = true
+	w.webURL = serverURL
+	w.card = cardRenderState{active: true, mode: cm, html: html, nonce: nonce}
+	w.pendingHardReload = false
 	w.windowTitle = title
-	w.originLoaded = false
 	if runs != nil {
 		w.runs = runs
 	}
 	w.mu.Unlock()
 	w.startKeepAwake()
+	w.renderCardOnMain(html, title)
+}
+
+// showCardOverlay displays or updates a connection card without modifying
+// w.mode or w.webURL (so unvalidated draft URLs never overwrite w.webURL).
+func (w *windows) showCardOverlay(cm cardMode, html, nonce, title string) {
+	w.mu.Lock()
+	w.card = cardRenderState{active: true, mode: cm, html: html, nonce: nonce}
+	w.windowTitle = title
+	w.mu.Unlock()
+	w.renderCardOnMain(html, title)
+}
+
+func (w *windows) renderCardOnMain(html, title string) {
 	if w.app == nil {
 		return
 	}
@@ -135,18 +188,33 @@ func (w *windows) registerNavigationHook(win application.Window) {
 	}
 }
 
-func (w *windows) onNavigationFinished(win application.Window) {
+func (w *windows) triggerWebReload(had bool, openNew, execReload func()) {
+	if !had {
+		w.mu.Lock()
+		w.pendingHardReload = true
+		w.mu.Unlock()
+		openNew()
+		return
+	}
+	execReload()
+}
+
+func (w *windows) navigationScripts() []string {
 	w.mu.Lock()
 	inWeb := w.mode == modeWeb
-	onCard := w.cardHTML != ""
+	onCard := w.card.active
 	webURL := w.webURL
+	hardReload := w.pendingHardReload
+	if inWeb && !onCard && webURL != "" {
+		w.pendingHardReload = false
+	}
 	w.mu.Unlock()
 	if !inWeb || onCard || webURL == "" {
-		return
+		return nil
 	}
 	origin := webOriginOf(webURL)
 	if origin == "" {
-		return
+		return nil
 	}
 	acc := hostui.AccessDefault
 	if w.ui != nil {
@@ -156,26 +224,31 @@ func (w *windows) onNavigationFinished(win application.Window) {
 	}
 	script, err := webBridgeScript(origin, acc)
 	if err != nil {
-		return
+		return nil
 	}
-	w.mu.Lock()
-	w.originLoaded = true
-	w.mu.Unlock()
-	win.ExecJS(script)
+	if hardReload {
+		return []string{script, hardReloadScript}
+	}
+	return []string{script}
+}
+
+func (w *windows) onNavigationFinished(win application.Window) {
+	for _, script := range w.navigationScripts() {
+		win.ExecJS(script)
+	}
 }
 
 func (w *windows) handleRawMessage(win application.Window, message string, originInfo *application.OriginInfo) {
 	w.mu.Lock()
 	mode := w.mode
-	onCard := w.cardHTML != ""
-	nonce := w.cardNonce
+	card := w.card
 	webURL := w.webURL
 	w.mu.Unlock()
-	if onCard {
-		if act, ok := parseCardAction(message, nonce, originInfo); ok && w.ctrl != nil {
+	if card.active {
+		if act, ok := parseCardAction(message, card.nonce, originInfo); ok && w.ctrl != nil {
 			go w.ctrl.handleCardAction(act)
 		}
 		return
 	}
-	handleWebBridgeMessage(w.ctx, mode, onCard, webURL, w.ui, win, message, originInfo)
+	handleWebBridgeMessage(w.ctx, mode, card.active, webURL, w.ui, win, message, originInfo)
 }
