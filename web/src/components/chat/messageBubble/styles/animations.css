@@ -186,10 +186,7 @@
   box-shadow: 0 0 6px hsl(var(--primary) / 0.7);
   animation: cursor-stall-breathe 1.4s ease-in-out infinite;
 }
-/* 暗色：品牌紫蓝明度偏低，单层辉光发闷。提亮光标条，叠近白内晕 + 品牌色外晕。 */
-.dark .stream-cursor.is-stalled {
-  --cursor-color: hsl(245 95% 72%);
-}
+/* 暗色：沿用当前主题色光标条，叠近白内晕 + 主题色外晕保持清晰可读。 */
 .dark .stream-cursor.is-stalled .stream-cursor-ink {
   box-shadow:
     0 0 4px hsl(0 0% 100% / 0.78),
