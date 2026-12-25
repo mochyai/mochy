@@ -113,7 +113,7 @@ func TestStaticInfoAndLiveActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tl.Traits().Group != group || tl.Traits().Idempotent != tool.Yes {
+	if tl.Traits().Group != tool.GroupSkills || tl.Traits().Idempotent != tool.Yes {
 		t.Fatalf("traits = %+v", tl.Traits())
 	}
 

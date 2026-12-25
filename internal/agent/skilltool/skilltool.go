@@ -20,10 +20,6 @@ import (
 // Name is the tool's model-facing name.
 const Name = "activate_skill"
 
-// group is tools/domain.GroupSkills, spelled here because skilltool may not
-// import tools: a run gets the tool by selecting at least one skill.
-const group = "skills"
-
 var errNoScope = errors.New("skilltool: called without a scope")
 
 // Tool is activate_skill. Its ToolInfo is completely static so the tools[]
@@ -38,7 +34,7 @@ var _ einotool.InvokableTool = Tool{}
 func New(a *app.ActivateSkill) Tool { return Tool{activate: a} }
 
 func (Tool) Traits() tool.Traits {
-	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: group}
+	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: tool.GroupSkills}
 }
 
 func (Tool) Info(context.Context) (*schema.ToolInfo, error) {

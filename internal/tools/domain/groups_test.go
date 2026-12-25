@@ -78,4 +78,7 @@ func TestSwitchableGroups(t *testing.T) {
 	if got := SwitchableGroups(nil, nil); got == nil || len(got) != 0 {
 		t.Fatalf("empty SwitchableGroups = %#v, want non-nil empty slice", got)
 	}
+	if GroupSkills != tool.GroupSkills || GroupDelegation != tool.GroupDelegation || GroupSessions != tool.GroupSessions {
+		t.Fatalf("group constants diverged from internal/tool")
+	}
 }
