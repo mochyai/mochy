@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,11 +119,33 @@ func defaultFallbackLoginURL(webURL, returnTo string) string {
 	return wsclient.APIURL(webURL, "/auth/login") + "?return_to=" + url.QueryEscape(returnTo)
 }
 
+// resolveFallbackLoginURL resolves a relative or absolute fallback login URL
+// against webURL, rejecting off-origin, credential-bearing, or non-http(s) URLs.
+func resolveFallbackLoginURL(webURL, returnTo, rawFallback string) string {
+	if returnTo == "" {
+		returnTo = webURL
+	}
+	def := defaultFallbackLoginURL(webURL, returnTo)
+	raw := strings.TrimSpace(rawFallback)
+	if raw == "" {
+		return def
+	}
+	base, err := url.Parse(webURL)
+	if err != nil || base.Host == "" {
+		return def
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return def
+	}
+	u := base.ResolveReference(ref)
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || !sameOrigin(u.String(), webURL) {
+		return def
+	}
+	return u.String()
+}
+
 // start initiates a fresh system-browser OIDC login handoff against webURL.
-// If the server does not support /api/auth/desktop/start (e.g. older server
-// returning 404/405), it closes the loopback listener immediately and falls
-// back to in-window login when triggered from mochy:auth-login (or leaves the
-// IdP page untouched when triggered from mochy:external-auth).
 func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fallbackLoginURL string, fromExternalOrigin bool) error {
 	m.cancel()
 	if webURL == "" {
@@ -131,9 +154,7 @@ func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fal
 	if returnTo == "" {
 		returnTo = webURL
 	}
-	if fallbackLoginURL == "" {
-		fallbackLoginURL = defaultFallbackLoginURL(webURL, returnTo)
-	}
+	fallbackLoginURL = resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL)
 
 	verifier, challenge, err := generatePKCE()
 	if err != nil {

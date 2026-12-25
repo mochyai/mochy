@@ -46,6 +46,9 @@ func (c *controller) beginBrowserAuth(returnTo, fallbackLoginURL string, fromExt
 	c.w.setAllowInWindowAuth(false)
 	if err := c.auth.start(c.ctx, webURL, returnTo, fallbackLoginURL, fromExternalOrigin); err != nil {
 		slog.Warn("desktop: start browser auth", "server", webURL, "err", err)
+		if !fromExternalOrigin {
+			c.handleAuthFallbackInWindow(webURL, resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL))
+		}
 	}
 }
 
@@ -121,9 +124,7 @@ func (c *controller) switchToInWindowAuth() {
 	if returnTo == "" {
 		returnTo = webURL
 	}
-	if fallbackURL == "" {
-		fallbackURL = defaultFallbackLoginURL(webURL, returnTo)
-	}
+	fallbackURL = resolveFallbackLoginURL(webURL, returnTo, fallbackURL)
 	c.handleAuthFallbackInWindow(webURL, fallbackURL)
 }
 

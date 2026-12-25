@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -161,6 +163,23 @@ func TestAuthHandoffOldServerFallback(t *testing.T) {
 		}
 		if gotFallback != fb {
 			t.Fatalf("fallback = %q, want %q", gotFallback, fb)
+		}
+	})
+
+	t.Run("mochy:auth-login resolves relative fallback URL to absolute origin", func(t *testing.T) {
+		var gotFallback string
+		mgr := newAuthHandoffManager(
+			func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
+			func(string) { t.Error("must not show waiting card on 404") },
+			func(string, string) { t.Error("must not complete on 404") },
+			func(_, fb string) { gotFallback = fb },
+		)
+		if err := mgr.start(t.Context(), srv.URL, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", false); err != nil {
+			t.Fatal(err)
+		}
+		want := srv.URL + "/api/auth/login?return_to=%2Fchat"
+		if gotFallback != want {
+			t.Fatalf("relative fallback resolved to %q, want %q", gotFallback, want)
 		}
 	})
 
@@ -321,4 +340,46 @@ func TestExternalMainFrameMatchesPerOS(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResolveFallbackLoginURL(t *testing.T) {
+	t.Parallel()
+	const webURL = "https://mochy.example.com"
+	const ret = "https://mochy.example.com/chat"
+	def := defaultFallbackLoginURL(webURL, ret)
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"relative path resolved", "/api/auth/login?return_to=%2Fchat", "https://mochy.example.com/api/auth/login?return_to=%2Fchat"},
+		{"same-origin absolute kept", "https://mochy.example.com/api/auth/login?x=1", "https://mochy.example.com/api/auth/login?x=1"},
+		{"empty uses default", "", def},
+		{"off-origin absolute rejected", "https://evil.example/login", def},
+		{"protocol-relative off-origin rejected", "//evil.example/login", def},
+		{"non-http scheme rejected", "javascript:alert(1)", def},
+		{"userinfo rejected", "https://user:pass@mochy.example.com/api/auth/login", def},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveFallbackLoginURL(webURL, ret, tt.raw); got != tt.want {
+				t.Fatalf("resolveFallbackLoginURL(%q) = %q, want %q", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestControllerBeginBrowserAuthStartErrorFallsBackInWindow(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+	st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srvURL: true}}
+	c, w := newTestController(t, st, srvURL)
+	c.enterMode(modeWeb, srvURL, true)
+
+	c.auth.listen = func() (net.Listener, error) { return nil, errors.New("listen failed") }
+	c.beginBrowserAuth(srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
+	if !w.inWindowAuthAllowed() {
+		t.Fatal("start error after mochy:auth-login must fall back to in-window auth")
+	}
+	c.shutdown()
 }
