@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 
+	actapp "github.com/mochyai/mochy/internal/activity/app"
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
+	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/run/domain"
@@ -30,6 +33,9 @@ func (u *SendNow) Do(ctx context.Context, p kernel.Principal, in SendInput) (Adm
 }
 
 func (u *SendNow) once(ctx context.Context, p kernel.Principal, in SendInput) (AdmitOutput, error) {
+	if in.EnvPolicy != agentdomain.EnvPolicyDefault && in.EnvPolicy != agentdomain.EnvPolicyIsolated {
+		return AdmitOutput{}, fmt.Errorf("%w: invalid env_policy %q", domain.ErrInvalidRun, in.EnvPolicy)
+	}
 	active, err := u.active(ctx, p, in.Branch)
 	if err != nil {
 		return AdmitOutput{}, err
@@ -49,8 +55,9 @@ func (u *SendNow) once(ctx context.Context, p kernel.Principal, in SendInput) (A
 		queued.Queue = true
 		return u.admission.Send(ctx, p, queued)
 	}
-	// The message joins the active run, reusing its config: its model is
-	// the one to check. It is hashed as sent and stored as resolved.
+	// The message joins the active run, reusing its config: its model, mode,
+	// file-attachment support, isolation boundary, and early-stop claim are
+	// validated with the same rules as admit_tx.go.
 	joined, err := u.admission.resolveQuotes(ctx, p.Owner, domain.ExistingBranch(in.Branch), in.Message)
 	if err != nil {
 		return AdmitOutput{}, err
@@ -59,21 +66,86 @@ func (u *SendNow) once(ctx context.Context, p kernel.Principal, in SendInput) (A
 	if err != nil {
 		return AdmitOutput{}, err
 	}
-	if ic.count > 0 {
+	if ic.count > 0 || ic.fileCount > 0 {
 		run, err := u.admission.validateRun(ctx, p.Owner, active.Config, ic.count, true)
 		if err != nil {
 			return AdmitOutput{}, err
 		}
-		if ic.oversizedPixels != nil && !u.admission.canPullAttachments(run.cfg) {
-			return AdmitOutput{}, ic.oversizedPixels
+		if ic.fileCount > 0 && len(active.Config.Body) > 0 && (run.pure || run.cfg.Mode != agentdomain.ModeAgent) {
+			return AdmitOutput{}, fmt.Errorf("%w: file attachments require agent mode", ErrUnsupportedContent)
+		}
+		if ic.oversizedPixels != nil {
+			if !u.admission.canPullAttachments(run.cfg) {
+				return AdmitOutput{}, ic.oversizedPixels
+			}
+			// >64M-pixel turns relying on cloud_pull run isolated under their
+			// own config, matching admit.go.
+			queued := in
+			queued.Queue = true
+			return u.admission.Send(ctx, p, queued)
 		}
 	}
-	hash, sentHash, err := requestHashes(sendAdmission(p, in))
+	admIn := sendAdmission(p, in)
+	mount, err := u.admission.prepareMount(ctx, admIn)
 	if err != nil {
 		return AdmitOutput{}, err
 	}
+	var presetEnvPolicy string
+	if len(active.Config.Body) > 0 {
+		if cfg, decErr := agentapp.DecodeRunConfig(active.Config.Body); decErr == nil {
+			presetEnvPolicy = cfg.EnvPolicy
+		}
+	}
+	requireIsolated := in.EnvPolicy == agentdomain.EnvPolicyIsolated || presetEnvPolicy == agentdomain.EnvPolicyIsolated
+	hash, sentHash, err := requestHashes(admIn)
+	if err != nil {
+		return AdmitOutput{}, err
+	}
+	var stopRef StopRef
+	if in.Key != "" {
+		stopRef = StopRef{Owner: p.Owner, Exec: domain.UserRootExec(p.Owner, in.Key)}
+	}
 	rp := ReleasePlan{Run: *active, Branch: in.Branch, Message: joined, Key: in.Key, RequestHash: hash, SentHash: sentHash}
-	if err := u.admission.stores.release(ctx, rp); err != nil {
+	s := u.admission.stores
+	err = s.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+		if _, err := s.stoppedEarly(ctx, tx, stopRef); err != nil {
+			return err
+		}
+		v, err := s.conv(l).Branches().WriteView(ctx, in.Branch)
+		if err != nil {
+			return err
+		}
+		if v.Deleted {
+			return convdomain.ErrBranchDeleted
+		}
+		visible, err := l.BranchVisible(ctx, p.Owner, in.Branch)
+		if err != nil {
+			return err
+		}
+		if !visible {
+			return convdomain.ErrBranchNotFound
+		}
+		if s.Env != nil && (requireIsolated || (mount != nil && !mount.Detach)) {
+			bEnv, _, err := s.Env(tx).Branches.Get(ctx, in.Branch)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				if requireIsolated {
+					return ErrEnvPolicyMismatch
+				}
+			case err != nil:
+				return err
+			default:
+				if requireIsolated && !bEnv.IsIsolated() {
+					return ErrEnvPolicyMismatch
+				}
+				if mount != nil && !mount.Detach && bEnv.IsIsolated() {
+					return envdomain.ErrIsolatedBoundaryRefused
+				}
+			}
+		}
+		return s.releaseIn(ctx, l, rp)
+	})
+	if err != nil {
 		return AdmitOutput{}, err
 	}
 	return AdmitOutput{Run: active.ID, Exec: active.Exec(), Tree: active.Tree, Branch: in.Branch, Queued: true}, nil

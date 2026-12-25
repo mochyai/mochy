@@ -46,6 +46,11 @@ func (p purgeRepoFake) Due(context.Context, time.Time, int) ([]DueTree, error) {
 	return out, nil
 }
 
+func (p purgeRepoFake) LockTree(_ context.Context, t kernel.TreeID) (bool, bool, error) {
+	_, ok := p.f.heads[t]
+	return ok, true, nil
+}
+
 func (p purgeRepoFake) Cut(_ context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []PurgedNode, error) {
 	t := kernel.TreeID(b)
 	head := p.f.heads[t]

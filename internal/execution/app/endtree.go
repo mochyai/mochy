@@ -56,23 +56,19 @@ func (s *Service) EndIn(ctx context.Context, u Unit, a *Attempt, o domain.Outcom
 // did, whose OnCommit may have stopped a after the caller found it.
 // Otherwise a stopped attempt fails with why it stopped.
 func (s *Service) endAttempt(ctx context.Context, u Unit, a *Attempt, o domain.Outcome, result domain.ResultRef, data [][]byte, tree bool) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if e, _, err := u.Executions().Get(ctx, a.exec); err != nil || e.IsEnded() {
 		if err == nil {
 			u.OnCommit(func() { a.stop(ErrAttemptClosed) })
 		}
 		return err
 	}
-	if a.err != nil {
-		return a.err
-	}
-	if err := s.cutIn(ctx, u, a); err != nil {
+	head, err := s.cutAttempt(ctx, u, a)
+	if err != nil {
 		return err
 	}
 	e, v, err := u.Executions().Get(ctx, a.exec)
 	if err == nil {
-		err = s.closeIn(ctx, u, e, v, a.head, a.lease, o, result, data, tree)
+		err = s.closeIn(ctx, u, e, v, head, a.lease, o, result, data, tree)
 	}
 	if err != nil {
 		return err

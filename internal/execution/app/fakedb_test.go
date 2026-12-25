@@ -78,6 +78,8 @@ type fakeDB struct {
 	lost  int // Do calls left that commit but report ErrCommitUnknown
 	// onSave, when set, runs in the Tx before each execution row is saved.
 	onSave func(kernel.ExecID)
+	// onAppend, when set, runs in Stream.Append before writing chunks.
+	onAppend func(kernel.ExecID)
 	// hinted, when set, runs once after the next writing commit's Hints
 	// went out and before its OnCommit callbacks.
 	hinted func()
@@ -131,7 +133,7 @@ func (db *fakeDB) onceAs(fn func(u Unit) error, flush bool) error {
 		db.mu.Unlock()
 		return errInjected
 	}
-	u := &fakeUnit{st: db.st.clone(), heads: &db.heads, ranges: &db.ranges, done: make(chan struct{}), onSave: db.onSave}
+	u := &fakeUnit{st: db.st.clone(), heads: &db.heads, ranges: &db.ranges, done: make(chan struct{}), onSave: db.onSave, onAppend: db.onAppend}
 	defer close(u.done)
 	err := fn(u)
 	if err == nil && db.fails > 0 {
@@ -193,12 +195,13 @@ func (t fakeTx) OnCommit(fn func())    { t.u.OnCommit(fn) }
 func (t fakeTx) Done() <-chan struct{} { return t.u.done }
 
 type fakeUnit struct {
-	st     *fakeState
-	commit []func()
-	heads  *atomic.Int64
-	ranges *atomic.Int64
-	done   chan struct{} // closed when once returns, as a Tx's Done
-	onSave func(kernel.ExecID)
+	st       *fakeState
+	commit   []func()
+	heads    *atomic.Int64
+	ranges   *atomic.Int64
+	done     chan struct{} // closed when once returns, as a Tx's Done
+	onSave   func(kernel.ExecID)
+	onAppend func(kernel.ExecID)
 }
 
 func (u *fakeUnit) Executions() ExecutionRepo { return fakeExecs{u} }

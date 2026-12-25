@@ -47,6 +47,7 @@ func TestRepository(t *testing.T) {
 		{"CapacityAndBoundedClaim", testCapacityAndBoundedClaim},
 		{"ListTurns", testListTurns},
 		{"SetDelivery", testSetDelivery},
+		{"NoticeStatesHandlesEmptyRunsOrBranches", testNoticeStatesHandlesEmptyRunsOrBranches},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {

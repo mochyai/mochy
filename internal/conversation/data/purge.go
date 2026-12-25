@@ -23,7 +23,7 @@ func (r *repos) Purges() app.PurgeRepo { return purges{r} }
 func (r purges) Due(_ context.Context, now time.Time, limit int) ([]app.DueTree, error) {
 	rs, err := r.q.Query(`SELECT b.tree, t.owner, t.deleted_at IS NOT NULL FROM conv_branches b
 		JOIN conv_trees t ON t.id = b.tree
-		WHERE b.purge_at IS NOT NULL AND b.purge_at <= ? GROUP BY b.tree, t.owner, t.deleted_at LIMIT ?`, now, limit)
+		WHERE b.purge_at IS NOT NULL AND b.purge_at <= ? GROUP BY b.tree, t.owner, t.deleted_at ORDER BY b.tree LIMIT ?`, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -37,6 +37,19 @@ func (r purges) Due(_ context.Context, now time.Time, limit int) ([]app.DueTree,
 		out = append(out, d)
 	}
 	return out, rs.Err()
+}
+
+// LockTree acquires the same conv_trees row lock as Trees().LockOf so
+// PurgeDeletedIn and DeleteBranchIn serialize on the tree and observe fresh
+// tree deletion state.
+func (r purges) LockTree(_ context.Context, t kernel.TreeID) (bool, bool, error) {
+	lock := query.Pick(r.db.Engine(), " FOR UPDATE", "")
+	var deleted bool
+	err := r.q.QueryRow("SELECT deleted_at IS NOT NULL FROM conv_trees WHERE id = ?"+lock, t).Scan(&deleted)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, false, nil
+	}
+	return err == nil, deleted, err
 }
 
 // Cut deletes from the top, so what stays is always a prefix of the log

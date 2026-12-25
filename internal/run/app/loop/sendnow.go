@@ -13,7 +13,14 @@ import (
 // moves the tool batch in progress to the background.
 const SendNowTopic = "run.send_now"
 
-// Batches are this process's tool batches in progress, by run execution.
+// batchKey identifies one attempt generation's open tool batch so an earlier
+// generation's deferred endBatch never removes a newer generation's channel.
+type batchKey struct {
+	exec kernel.ExecID
+	gen  int64
+}
+
+// Batches are this process's tool batches in progress, by (run execution, gen).
 // A batch opens once a round's calls are committed and closes when the
 // next model call begins; a send-now in between closes its channel, so
 // every call of the batch, one still starting included, goes to the
@@ -23,7 +30,7 @@ const SendNowTopic = "run.send_now"
 // still reaches the model at the next boundary.
 type Batches struct {
 	mu   sync.Mutex
-	open map[kernel.ExecID]chan struct{}
+	open map[batchKey]chan struct{}
 }
 
 // Subscriber is the part of store.Hints send-now listens with.
@@ -34,7 +41,7 @@ type Subscriber interface {
 var _ Subscriber = store.Hints(nil)
 
 // NewBatches returns an empty registry.
-func NewBatches() *Batches { return &Batches{open: map[kernel.ExecID]chan struct{}{}} }
+func NewBatches() *Batches { return &Batches{open: map[batchKey]chan struct{}{}} }
 
 // Start subscribes to SendNowTopic before it returns, then serves it until
 // ctx ends.
@@ -49,30 +56,33 @@ func (b *Batches) Start(ctx context.Context, hints Subscriber) {
 	}()
 }
 
-// begin opens run's batch and returns the channel its calls go to the
+// begin opens (run, gen)'s batch and returns the channel its calls go to the
 // background on.
-func (b *Batches) begin(run kernel.ExecID) <-chan struct{} {
+func (b *Batches) begin(run kernel.ExecID, gen int64) <-chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ch := make(chan struct{})
-	b.open[run] = ch
+	b.open[batchKey{exec: run, gen: gen}] = ch
 	return ch
 }
 
-// end closes run's batch: a later send-now moves none of its calls.
-func (b *Batches) end(run kernel.ExecID) {
+// end closes (run, gen)'s batch: a later send-now moves none of its calls,
+// and an older generation's deferred end never removes a newer generation's.
+func (b *Batches) end(run kernel.ExecID, gen int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.open, run)
+	delete(b.open, batchKey{exec: run, gen: gen})
 }
 
-// sendNow moves run's batch in progress, once.
+// sendNow moves run's open batch(es) in progress, once.
 func (b *Batches) sendNow(run kernel.ExecID) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if ch, ok := b.open[run]; ok {
-		close(ch)
-		delete(b.open, run)
+	for k, ch := range b.open {
+		if k.exec == run {
+			close(ch)
+			delete(b.open, k)
+		}
 	}
 }
 
@@ -83,6 +93,6 @@ func (a *attempt) endBatch() {
 	a.sendNow = nil
 	a.mu.Unlock()
 	if open {
-		a.d.batches.end(a.spec.Exec)
+		a.d.batches.end(a.spec.Exec, a.spec.Lease.Gen)
 	}
 }

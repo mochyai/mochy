@@ -1,7 +1,9 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/mochyai/mochy/internal/conversation/domain"
@@ -46,16 +48,27 @@ func PurgeDeletedIn(ctx context.Context, r Repos, now time.Time) (Purged, error)
 	if err != nil {
 		return out, err
 	}
+	slices.SortFunc(due, func(a, b DueTree) int { return cmp.Compare(a.Tree, b.Tree) })
 	budget := PurgeEntries
 	for _, d := range due {
 		if budget <= 0 {
 			break
 		}
+		// Acquire the tree row lock (the same lock LockDeleteIn takes) before
+		// reading the tree map so concurrent DeleteBranchIn and PurgeDeletedIn
+		// serialize cleanly and see each other's committed changes.
+		exists, deleted, err := r.Purges().LockTree(ctx, d.Tree)
+		if err != nil {
+			return out, err
+		}
+		if !exists {
+			continue
+		}
 		m, _, err := r.Branches().Map(ctx, d.Tree)
 		if err != nil {
 			return out, err
 		}
-		plan := domain.PlanPurge(m, d.Deleted, now)
+		plan := domain.PlanPurge(m, deleted, now)
 		done, err := purgeTree(ctx, r, d.Owner, plan, &budget, &out)
 		if err != nil || !done {
 			return out, err

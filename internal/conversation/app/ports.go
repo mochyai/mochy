@@ -124,6 +124,7 @@ type PurgedNode struct {
 //   - Schedule writes each branch's deleted_at and purge_at, zero as NULL.
 type PurgeRepo interface {
 	Due(ctx context.Context, now time.Time, limit int) ([]DueTree, error)
+	LockTree(ctx context.Context, t kernel.TreeID) (exists bool, deleted bool, err error)
 	Cut(ctx context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []PurgedNode, error)
 	Drop(ctx context.Context, t kernel.TreeID, bs []kernel.BranchID) error
 	DropTree(ctx context.Context, t kernel.TreeID) error

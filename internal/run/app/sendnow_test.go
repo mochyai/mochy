@@ -1,13 +1,20 @@
 package app_test
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/cloudwego/eino/schema"
+
+	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
+	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/msg"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	loop "github.com/mochyai/mochy/internal/run/app/loop"
+	"github.com/mochyai/mochy/internal/run/domain"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
@@ -117,5 +124,97 @@ func TestSendNowTakeOver(t *testing.T) {
 		if err := u.TakeOver(ctx, kernel.Principal{Owner: "o2"}, w.Branch); err == nil {
 			t.Fatal("someone else took over the run")
 		}
+	})
+}
+
+// Busy-branch SendNow enforces the same early-stop, non-agent file attachment,
+// and EnvPolicy isolation guards as admit_tx.go.
+func TestSendNowBusyBranchParity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("early stop cancels busy SendNow", func(t *testing.T) {
+		t.Parallel()
+		oneRig(t, func(t *testing.T, r *rig) {
+			out, _ := r.admitOn(t, "k-busy")
+			stopKey := domain.AdmitKey("k-stopped-before-sendnow")
+			execID := domain.UserRootExec(p1.Owner, stopKey)
+			if res, err := r.Exec.Cancel(ctx, execapp.CancelCmd{Owner: p1.Owner, ID: execID, Reason: execdomain.UserStop}); err != nil || !res.Early {
+				t.Fatalf("Cancel early = %+v, %v", res, err)
+			}
+			_, err := r.sendNow().Do(ctx, p1, runapp.SendInput{
+				Branch:  out.Branch,
+				Key:     stopKey,
+				Message: text("should be rejected by early stop"),
+			})
+			if !errors.Is(err, domain.ErrRunCancelled) {
+				t.Fatalf("SendNow with early stop = %v, want ErrRunCancelled", err)
+			}
+			if r.pendingTurns(t, out.Branch) != 0 {
+				t.Fatalf("rejected early-stop turn leaked onto inbox")
+			}
+		})
+	})
+
+	t.Run("file attachment rejected on non-agent busy run", func(t *testing.T) {
+		t.Parallel()
+		cat := testCatalog()
+		oneRig(t, func(t *testing.T, r *rig) {
+			r.config.Body = frozen(t, cat, agentdomain.RunConfig{Model: "m-text", Mode: agentdomain.ModeChat})
+			r.config.Mode = agentdomain.ModeChat
+			a := r.imageAdmission(ownKeys{}, cat)
+			out, err := a.AdmitRun(ctx, p1, runapp.AdmitRunInput{
+				Target:  domain.NewTree(),
+				Key:     "k-chat-busy",
+				Message: text("hello"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fileKey := "u/" + string(p1.Owner) + "/o/doc.pdf"
+			filePart := schema.MessageInputPart{
+				Type: schema.ChatMessagePartTypeFileURL,
+				File: &schema.MessageInputFile{
+					MessagePartCommon: schema.MessagePartCommon{MIMEType: "application/pdf"},
+				},
+			}
+			msg.SetInputBlobKey(&filePart, fileKey)
+			fileMsg := &msg.Message{
+				Role: schema.User,
+				UserInputMultiContent: []schema.MessageInputPart{
+					{Type: schema.ChatMessagePartTypeText, Text: "read this"},
+					filePart,
+				},
+			}
+			_, err = runapp.NewSendNow(a).Do(ctx, p1, runapp.SendInput{
+				Branch:  out.Branch,
+				Key:     "k-chat-file",
+				Message: fileMsg,
+			})
+			if !errors.Is(err, runapp.ErrUnsupportedContent) {
+				t.Fatalf("SendNow file on chat busy run = %v, want ErrUnsupportedContent", err)
+			}
+			if r.pendingTurns(t, out.Branch) != 0 {
+				t.Fatalf("rejected file turn leaked onto inbox")
+			}
+		})
+	})
+
+	t.Run("EnvPolicy isolated mismatch rejected on personal busy branch", func(t *testing.T) {
+		t.Parallel()
+		oneRig(t, func(t *testing.T, r *rig) {
+			out, _ := r.admitOn(t, "k-pers-busy")
+			_, err := r.sendNow().Do(ctx, p1, runapp.SendInput{
+				Branch:    out.Branch,
+				Key:       "k-iso-mismatch",
+				Message:   text("try isolated on personal"),
+				EnvPolicy: agentdomain.EnvPolicyIsolated,
+			})
+			if !errors.Is(err, runapp.ErrEnvPolicyMismatch) {
+				t.Fatalf("SendNow EnvPolicy=isolated on personal busy branch = %v, want ErrEnvPolicyMismatch", err)
+			}
+			if r.pendingTurns(t, out.Branch) != 0 {
+				t.Fatalf("rejected EnvPolicy turn leaked onto inbox")
+			}
+		})
 	})
 }
