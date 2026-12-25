@@ -299,6 +299,8 @@ export async function streamActivity(
       signal,
       retryCount: 0,
       timeoutMs: 0,
+      // Activity feed runs its own visibility-aware silence timer (useConversationActivity).
+      idleTimeoutMs: 0,
       onUnauthorized: notifyUnauthorized,
       onChunk: alive,
       onMessage: (message) => {

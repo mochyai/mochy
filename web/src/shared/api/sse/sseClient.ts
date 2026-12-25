@@ -1,8 +1,14 @@
+import { ApiClientError } from '@/shared/api/errors'
 import { fetchWithPolicy, type FetchPolicy } from '@/shared/api/request'
 import { SseParser } from '@/shared/api/sse/parser'
 import type { SseMessage } from '@/shared/api/sse/types'
 
+// Server emits `: keepalive` comment frames every 2s; 45s aborts half-open TCP
+// connections cleanly without false disconnects on normal runs.
+export const DEFAULT_SSE_IDLE_TIMEOUT_MS = 45_000
+
 export interface StreamSseOptions extends FetchPolicy {
+  idleTimeoutMs?: number
   onChunk?: (chunk: string) => void
   onMessage?: (message: SseMessage) => void
   onComplete?: () => void
@@ -32,8 +38,17 @@ export const streamSse = async (
   // after fetchWithPolicy resolves (its internal listener is already cleaned up).
   const signal = options?.signal
   let aborted = false
+  let idleTimedOut = false
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  const clearIdleTimer = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer)
+      idleTimer = undefined
+    }
+  }
   const onAbort = () => {
     aborted = true
+    clearIdleTimer()
     void reader.cancel().catch(() => {})
   }
   signal?.addEventListener('abort', onAbort, { once: true })
@@ -45,13 +60,42 @@ export const streamSse = async (
     throw new DOMException('The operation was aborted.', 'AbortError')
   }
 
+  const idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_SSE_IDLE_TIMEOUT_MS
+  const readNext = () => {
+    if (idleTimeoutMs <= 0) return reader.read()
+    return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+      idleTimer = setTimeout(() => {
+        idleTimer = undefined
+        idleTimedOut = true
+        void reader.cancel().catch(() => {})
+        reject(
+          new ApiClientError({
+            kind: 'timeout',
+            message: 'SSE stream idle timeout',
+            retryable: true,
+          })
+        )
+      }, idleTimeoutMs)
+      reader.read().then(
+        (result) => {
+          clearIdleTimer()
+          resolve(result)
+        },
+        (err) => {
+          clearIdleTimer()
+          reject(err)
+        }
+      )
+    })
+  }
+
   const parser = new SseParser()
   const decoder = new TextDecoder()
 
   try {
     options?.onOpen?.()
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await readNext()
       if (done) break
       const chunk = decoder.decode(value, { stream: true })
       options?.onChunk?.(chunk)
@@ -82,9 +126,10 @@ export const streamSse = async (
   } catch (error) {
     // A failed callback leaves the underlying HTTP connection reading indefinitely.
     // A broken stream may reject cancellation too; preserve the original failure.
-    if (!aborted) void reader.cancel().catch(() => {})
+    if (!aborted && !idleTimedOut) void reader.cancel().catch(() => {})
     throw error
   } finally {
+    clearIdleTimer()
     signal?.removeEventListener('abort', onAbort)
   }
 }

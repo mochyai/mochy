@@ -101,6 +101,20 @@ describe('streamSessionEvents', () => {
       expect.anything()
     )
   })
+
+  it('appends ?run={runId} when pinning reconnects to a server run id', async () => {
+    mockStreamSse.mockClear()
+    await streamSessionEvents('branch-abc', {}, undefined, '1.42', 'run_srv_1')
+
+    expect(mockStreamSse).toHaveBeenCalledWith(
+      'http://test-api/api/branches/branch-abc/events?profile=3&remnant=1&run=run_srv_1',
+      expect.objectContaining({
+        method: 'GET',
+        headers: { 'Last-Event-ID': '1.42' },
+      }),
+      expect.anything()
+    )
+  })
 })
 
 describe('streamChatMessage', () => {

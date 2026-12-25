@@ -1057,8 +1057,9 @@ export function useChat() {
         {
           onAccepted: (accepted) => {
             adopt(accepted)
-            if (!accepted.queued && accepted.branch && accepted.run) {
-              agentStore.recordAcceptedRun(accepted.branch, accepted.run)
+            if (!accepted.queued && accepted.run) {
+              follower.bindServerRunId(accepted.run)
+              if (accepted.branch) agentStore.recordAcceptedRun(accepted.branch, accepted.run)
             }
             // The hook's contract: the server took a run carrying this machine or isolated boundary.
             if (

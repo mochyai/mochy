@@ -31,10 +31,43 @@ import {
   streamSse,
 } from '@/shared/api/sse'
 import { PROFILE } from '@/shared/api/sse/mochyProfile'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import { encodeAgentSelection } from '@/shared/lib/agentSelection'
 import { normalizeRunStartedImageParams, type ImageParams } from '@/shared/models/imageCapabilities'
 import { randomUUID } from '@/shared/utils/randomUUID'
 import { parseAttachmentUri, type AttachmentRef } from '@/shared/uri/resourceUri'
+
+// Aborted on logout / account switch so unbounded retry loops never outlive the session.
+let accountRetryAbort = new AbortController()
+onAccountReset(() => {
+  accountRetryAbort.abort(new DOMException('Account reset', 'AbortError'))
+  accountRetryAbort = new AbortController()
+})
+
+const linkAccountSignal = (
+  external?: AbortSignal
+): { signal: AbortSignal; cleanup: () => void } => {
+  const accountSignal = accountRetryAbort.signal
+  if (!external) return { signal: accountSignal, cleanup: () => {} }
+  const linked = new AbortController()
+  const onAccountAbort = () => linked.abort(accountSignal.reason)
+  const onExternalAbort = () => linked.abort(external.reason)
+  if (accountSignal.aborted) {
+    linked.abort(accountSignal.reason)
+  } else if (external.aborted) {
+    linked.abort(external.reason)
+  } else {
+    accountSignal.addEventListener('abort', onAccountAbort, { once: true })
+    external.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  return {
+    signal: linked.signal,
+    cleanup: () => {
+      accountSignal.removeEventListener('abort', onAccountAbort)
+      external.removeEventListener('abort', onExternalAbort)
+    },
+  }
+}
 
 // The service is restarting or out of reach; a request it never took can be sent again.
 const isServiceRecovering = (error: ApiClientError): boolean =>
@@ -376,6 +409,7 @@ export const streamChatMessage = async (
   const admit = buildAdmitRequest(request)
   const frozenBody = JSON.parse(JSON.stringify(admit.body)) as Record<string, unknown>
   const retryAdmission = !!request.runId
+  const { signal: streamSignal, cleanup: cleanupSignal } = linkAccountSignal(abortSignal)
 
   try {
     let accepted: NativeAdmitResponse
@@ -395,7 +429,7 @@ export const streamChatMessage = async (
           shouldRetry: isServiceRecovering,
           onRetry: callbacks.onRetry,
         },
-        abortSignal
+        streamSignal
       )
     } catch (error) {
       const apiError = normalizeApiError(error, CHAT_STREAM_INTERRUPTED_MESSAGE)
@@ -480,13 +514,15 @@ export const streamChatMessage = async (
         },
         onRetry: callbacks.onRetry,
       },
-      abortSignal
+      streamSignal
     )
   } catch (error) {
     const apiError = normalizeApiError(error, CHAT_STREAM_INTERRUPTED_MESSAGE)
     console.error('Error streaming chat message:', apiError)
     callbacks.onError?.(apiError.message)
     throw apiError
+  } finally {
+    cleanupSignal()
   }
 }
 
@@ -498,12 +534,15 @@ export const streamSessionEvents = async (
   // string: opaque server cursor ("gen.offset") via Last-Event-ID (exclusive);
   // 'round': from the start of the in-progress round (?from=round);
   // undefined / '': start from the beginning of the active run.
-  cursor?: string | 'round'
+  cursor?: string | 'round',
+  // Server kernel.RunID (from 202 accepted.run; not AdmitKey) to pin reconnects to one run.
+  runId?: string
 ): Promise<void> => {
   const isRound = cursor === 'round'
   const lastEventId = !isRound && cursor ? cursor : undefined
   const query = new URLSearchParams({ profile: PROFILE, remnant: '1' })
   if (isRound) query.set('from', 'round')
+  if (runId) query.set('run', runId)
   const path = `/api/branches/${encodeURIComponent(branchId)}/events?${query}`
   const headers: Record<string, string> = {}
   if (lastEventId) headers['Last-Event-ID'] = lastEventId
@@ -658,19 +697,25 @@ export const fetchConversationTree = async (
 // A cancellation receipt also fences a still-in-flight admission for this exact run.
 // onRetry: the receipt is held up by an outage and is being retried.
 export const cancelRunAdmission = async (runId: string, onRetry?: () => void): Promise<void> => {
-  await requestWithPolicy(
-    async (signal) => {
-      await chatApiClient.post('/api/runs/stop', { key: runId }, { signal })
-    },
-    {
-      retryCount: Infinity,
-      retryDelayMs: 1000,
-      retryMaxDelayMs: 5000,
-      timeoutMs: 10000,
-      shouldRetry: isServiceRecovering,
-      onRetry,
-    }
-  )
+  const { signal: accountSignal, cleanup } = linkAccountSignal()
+  try {
+    await requestWithPolicy(
+      async (signal) => {
+        await chatApiClient.post('/api/runs/stop', { key: runId }, { signal })
+      },
+      {
+        retryCount: Infinity,
+        retryDelayMs: 1000,
+        retryMaxDelayMs: 5000,
+        timeoutMs: 10000,
+        shouldRetry: isServiceRecovering,
+        onRetry,
+      },
+      accountSignal
+    )
+  } finally {
+    cleanup()
+  }
 }
 
 // Branch API - 取消运行（204 No Content）
@@ -768,6 +813,7 @@ export const answerQuestion = async (
   options?: AskUserAnswerOptions
 ): Promise<AskUserAnswerResult> => {
   const body = buildQuestionAnswerBody(answers, options)
+  const { signal: accountSignal, cleanup } = linkAccountSignal()
   try {
     await requestWithPolicy(
       async (signal) => {
@@ -777,13 +823,16 @@ export const answerQuestion = async (
       },
       // The answer is idempotent. Keep the submitted payload until accepted or
       // explicitly settled, including a server replacement or a lost response.
-      { retryCount: Infinity, retryDelayMs: 1000, retryMaxDelayMs: 5000, timeoutMs: 10000 }
+      { retryCount: Infinity, retryDelayMs: 1000, retryMaxDelayMs: 5000, timeoutMs: 10000 },
+      accountSignal
     )
     return 'accepted'
   } catch (error) {
     const status = normalizeApiError(error).status
     if (status === 404 || status === 409) return 'settled'
     throw error
+  } finally {
+    cleanup()
   }
 }
 

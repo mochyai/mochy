@@ -3,7 +3,8 @@ import { upcast } from '@/shared/api/sse/mochyProfile'
 import type { TurnInput } from '@/features/chat/wire'
 import { chatApiClient } from '@/shared/api/base'
 import { ApiClientError } from '@/shared/api/errors'
-import { cancelRunAdmission, streamChatMessage } from '@/features/chat/api/chatApi'
+import { notifyAccountReset } from '@/shared/lib/accountReset'
+import { answerQuestion, cancelRunAdmission, streamChatMessage } from '@/features/chat/api/chatApi'
 
 vi.mock('@/shared/api/base', () => ({
   chatApiClient: { post: vi.fn() },
@@ -324,5 +325,26 @@ describe('run admission retries', () => {
       { kind: 'network' }
     )
     expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts unbounded retryCount: Infinity loops immediately on account reset', async () => {
+    const post = vi.mocked(chatApiClient.post).mockRejectedValue(httpStatus(503))
+
+    const cancelTask = cancelRunAdmission('run-logout-1')
+    const answerTask = answerQuestion('q-logout-1', [{ selected: ['Yes'] }])
+    const streamTask = streamChatMessage(operation(), {})
+
+    const cancelRej = expect(cancelTask).rejects.toMatchObject({ kind: 'abort' })
+    const answerRej = expect(answerTask).rejects.toMatchObject({ kind: 'abort' })
+    const streamRej = expect(streamTask).rejects.toMatchObject({ kind: 'abort' })
+
+    await vi.advanceTimersByTimeAsync(0)
+    const callsBeforeReset = post.mock.calls.length
+    notifyAccountReset()
+
+    await Promise.all([cancelRej, answerRej, streamRej])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(post.mock.calls.length).toBe(callsBeforeReset)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
