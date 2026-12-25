@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -195,6 +196,21 @@ func pairedAt(t *testing.T, server, machineID string) ed25519.PrivateKey {
 		t.Fatal(err)
 	}
 	return key
+}
+
+func saveConfig(cfg *config) error {
+	dir, err := configDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "config.json"), data, 0o600)
 }
 
 func TestStart_NeverPairedNoServer(t *testing.T) {

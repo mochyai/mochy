@@ -253,7 +253,7 @@ func TestCommitPairing_CrashSafeOrdering(t *testing.T) {
 
 	// Crash after the new key file was written, before config.json.
 	newK, _ := wsclient.NewKey()
-	if err := writeFileAtomic(filepath.Join(dir, "key-m-new"), newK.Seed(), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "key-m-new"), newK.Seed(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, key, err := loadConfig()
@@ -279,7 +279,7 @@ func TestLoadConfig_LegacyKeyAndBadKeyFile(t *testing.T) {
 	t.Setenv("MOCHY_HOME", dir)
 	k, _ := wsclient.NewKey()
 	// Layout written by earlier releases: no key_file, key in "key".
-	_ = writeFileAtomic(filepath.Join(dir, "key"), k.Seed(), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "key"), k.Seed(), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"server":"https://x.com","machine_id":"m-1"}`), 0o600)
 	if _, key, err := loadConfig(); err != nil || !key.Equal(k) {
 		t.Fatalf("legacy layout = %v", err)

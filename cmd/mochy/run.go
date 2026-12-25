@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"path/filepath"
 
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/machine/hostexec"
@@ -36,7 +35,7 @@ func newClient(ctx context.Context, cfg *config, key ed25519.PrivateKey, workDir
 	if err != nil {
 		logger.Warn("login shell environment unavailable; commands get this process's environment", "err", err)
 	}
-	x, err := hostexec.New(hostexec.Config{Dir: filepath.Join(dir, stateDir), Root: workDir, Shell: sh, Env: env, Log: logger, LogCalls: true, Clock: wallclock.Clock{}})
+	x, err := hostexec.New(hostexec.Config{Dir: wsclient.ExecDir(dir), Root: workDir, Shell: sh, Env: env, Log: logger, LogCalls: true, Clock: wallclock.Clock{}})
 	if err != nil {
 		return nil, err
 	}
@@ -45,9 +44,6 @@ func newClient(ctx context.Context, cfg *config, key ed25519.PrivateKey, workDir
 		cfg: cfg, key: key, exec: x, logger: logger, hostname: hostname, shell: x.Shell(), workDir: workDir,
 	}, nil
 }
-
-// stateDir holds the commands' records and output under the config dir.
-const stateDir = "exec"
 
 // run keeps a connection open, reconnecting with jittered exponential
 // backoff, until ctx ends or the server closes for a reason reconnecting

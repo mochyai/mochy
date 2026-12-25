@@ -165,11 +165,12 @@ var thirdParty = map[string][]string{
 	"environment/wsterm": {"github.com/gorilla/websocket"},
 	// Preview proxy verifies distinct eTLD+1 domain separation via publicsuffix.
 	"environment/previewproxy": {"golang.org/x/net/publicsuffix"},
-	// The daemon WebSocket and the outbound client transport that dials it; the
-	// CLI locks its config dir and checks elevation through x/sys on Windows,
-	// and on a terminal logs through tint after asking x/term.
+	// The daemon WebSocket and the outbound client transport that dials it;
+	// wsclient locks its shared pairing dir on Windows through x/sys, and
+	// cmd/mochy checks elevation through x/sys on Windows and logs through
+	// tint after asking x/term.
 	"machine/ws":                 {"github.com/gorilla/websocket"},
-	"machine/transport/wsclient": {"github.com/gorilla/websocket"},
+	"machine/transport/wsclient": {"github.com/gorilla/websocket", "golang.org/x/sys/windows"},
 	"cmd/mochy":                  {"golang.org/x/sys/windows", "github.com/lmittmann/tint", "golang.org/x/term"},
 	// The executor's job objects, pseudoconsoles and named pipes on Windows.
 	"machine/hostexec": {"golang.org/x/sys/windows"},
