@@ -1,6 +1,6 @@
 //go:build darwin || linux || windows
 
-package app_test
+package egress_test
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/mochyai/mochy/internal/egress"
-	"github.com/mochyai/mochy/internal/egress/app"
 	"github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/egress/egresstest"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -19,6 +18,7 @@ import (
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
+	machineegress "github.com/mochyai/mochy/internal/machine/egress"
 	"github.com/mochyai/mochy/internal/machine/hostexec"
 	machineproto "github.com/mochyai/mochy/internal/machine/proto"
 	"github.com/mochyai/mochy/internal/machine/transport/inproc"
@@ -27,7 +27,7 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/contract"
 )
 
-var _ egress.Sender = (*app.MachineSender)(nil)
+var _ egress.Sender = (*machineegress.MachineSender)(nil)
 
 // TestMachineSenderContract runs the egress contract against the machine
 // sender over the real machine service and store, a host connected
@@ -43,7 +43,7 @@ func TestMachineSenderContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := app.NewMachineSender(svc, domain.Guard{AnyHTTP: true, MaxRequestBytes: 1 << 20, MaxHeaderBytes: 64 << 10}, wallclock.Clock{})
+		s := machineegress.NewMachineSender(svc, domain.Guard{AnyHTTP: true, MaxRequestBytes: 1 << 20, MaxHeaderBytes: 64 << 10}, wallclock.Clock{})
 		target := func(m kernel.MachineID) egress.Target {
 			return egress.Target{Location: egress.LocationMachine, Owner: owner, Machine: m}
 		}

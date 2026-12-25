@@ -1,4 +1,4 @@
-package app_test
+package egress_test
 
 import (
 	"os"

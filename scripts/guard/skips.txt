@@ -108,7 +108,7 @@ skip internal/execenv/fsearch TestGrep_MatchesRg no-rg rg is not on PATH; the na
 
 # Contract suites: absences each provider declares in contract.NotApplicable.
 contract internal/agent/app TestFakeStoreContract/.* the in-memory store's declared absence of a hint bus
-contract internal/egress/app TestMachineSenderContract/.* the machine sender's declared absences
+contract internal/machine/egress TestMachineSenderContract/.* the machine sender's declared absences
 contract internal/egress/direct TestContract/.* the direct sender's declared absences
 contract internal/egress/egresstest TestSuiteAgainstReferenceSender/.* the reference sender's declared absences
 contract internal/execenv/fake TestContract/.* the fake's declared absences
