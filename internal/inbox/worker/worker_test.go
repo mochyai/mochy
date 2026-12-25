@@ -22,6 +22,7 @@ func (c *clock) Now() time.Time { return c.now }
 // the handlers reach, and the embedded nil interface panics on the rest.
 type store struct {
 	log []string
+	err error
 }
 
 // tx is the store.Tx InTx hands out.
@@ -63,7 +64,7 @@ func (r items) ForgetBranches(_ context.Context, bs []kernel.BranchID) error {
 
 func (r items) PurgeTerminal(_ context.Context, before time.Time) (int, error) {
 	r.s.log = append(r.s.log, "items.purge "+before.Format(time.RFC3339))
-	return 0, nil
+	return 0, r.s.err
 }
 
 type presence struct {
