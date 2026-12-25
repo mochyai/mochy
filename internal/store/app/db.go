@@ -144,7 +144,7 @@ func (d *DB) attempt(ctx context.Context, fn func(context.Context, store.Tx) err
 		}
 	}()
 	if err := runTx(tctx, t, func(c context.Context, st store.Tx) error {
-		if err := d.openFences(t, fences); err != nil {
+		if err := d.openFences(t, fences, *prev); err != nil {
 			return err
 		}
 		ok, err := d.alreadyCommitted(t, *prev)
@@ -187,10 +187,22 @@ func (d *DB) attempt(ctx context.Context, fn func(context.Context, store.Tx) err
 }
 
 // alreadyCommitted checks, after openFences verified every declared Gen
-// unchanged, whether prev's fenced append landed. Within one Gen a fenced
-// stream has one writer, so an advanced head is prev's commit.
+// unchanged, whether prev committed: either prev released a declared
+// fenced key whose row is now unheld at the same Gen, or prev's fenced
+// append advanced its stream head.
 func (d *DB) alreadyCommitted(t *tx, prev *tx) (bool, error) {
-	if prev == nil || prev.fencedWrite == nil {
+	if prev == nil {
+		return false, nil
+	}
+	for k := range prev.released {
+		if !t.declared[k] {
+			continue
+		}
+		if r, ok := t.fences[k]; ok && r.s.Holder == "" {
+			return true, nil
+		}
+	}
+	if prev.fencedWrite == nil {
 		return false, nil
 	}
 	w := prev.fencedWrite
@@ -202,10 +214,11 @@ func (d *DB) alreadyCommitted(t *tx, prev *tx) (bool, error) {
 }
 
 // openFences reads the declared keys' rows FOR SHARE in one statement and
-// puts them into the fence set; a moved Gen is ErrLeaseLost before fn
-// runs. A released key of the same Gen passes here: fn's Check or append
-// judges it, so a redo of a Tx that released the key finds its own result.
-func (d *DB) openFences(t *tx, refs []kernel.LeaseRef) error {
+// puts them into the fence set; a moved Gen or an already-released key is
+// ErrLeaseLost before fn runs, unless prev is an ErrCommitUnknown attempt
+// that itself released that key so alreadyCommitted can recognize its own
+// commit.
+func (d *DB) openFences(t *tx, refs []kernel.LeaseRef, prev *tx) error {
 	if len(refs) == 0 {
 		return nil
 	}
@@ -223,7 +236,11 @@ func (d *DB) openFences(t *tx, refs []kernel.LeaseRef) error {
 		return err
 	}
 	for _, r := range refs {
-		if s, ok := rows[r.Key]; !ok || s.Gen != r.Gen {
+		s, ok := rows[r.Key]
+		if !ok || s.Gen != r.Gen {
+			return store.ErrLeaseLost
+		}
+		if s.Holder == "" && (prev == nil || !prev.released[r.Key]) {
 			return store.ErrLeaseLost
 		}
 	}

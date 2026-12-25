@@ -39,6 +39,10 @@ func (l leases) Release(t store.Tx, ref kernel.LeaseRef) error {
 	if !ok {
 		return store.ErrLeaseLost
 	}
+	if x.released == nil {
+		x.released = make(map[string]bool, 1)
+	}
+	x.released[ref.Key] = true
 	x.join(domain.LeaseState{Key: ref.Key, Gen: ref.Gen}, true)
 	return nil
 }

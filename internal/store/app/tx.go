@@ -32,11 +32,13 @@ type tx struct {
 	// them. A row read FOR SHARE cannot move under the Tx, so the set is
 	// current until commit.
 	fences map[string]fenceRow
-	// declared are the keys of the Fenced refs; fencedWrite records the
-	// first stream head this Tx advanced under a declared fence, so a retry
-	// after ErrCommitUnknown can check whether this Tx landed before closing
-	// Done or running fn again.
+	// declared are the keys of the Fenced refs; released records keys this
+	// Tx released via Leases.Release; fencedWrite records the first stream
+	// head this Tx advanced under a declared fence, so a retry after
+	// ErrCommitUnknown can check whether this Tx landed before closing Done
+	// or running fn again.
 	declared    map[string]bool
+	released    map[string]bool
 	fencedWrite *fencedHead
 }
 

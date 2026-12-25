@@ -32,6 +32,7 @@ func TestParseDSN(t *testing.T) {
 		{"bad int", "postgres://u@h/db?max_conns=many", 0, 0, 0, true},
 		{"one connection", "postgres://u@h/db?max_conns=1", app.DefaultLivenessTTL / 4, defaults.hintFlush, 1, false},
 		{"zero is the default", "postgres://u@h/db?max_conns=0", app.DefaultLivenessTTL / 4, defaults.hintFlush, 25, false},
+		{"sub-ms max_tx clamps to 1ms", "postgres://u@h/db?max_tx=500us&liveness_ttl=6s", 500 * time.Microsecond, defaults.hintFlush, defaults.pool.maxOpen, false},
 	}
 	for _, tt := range tests {
 		pc, c, err := parseDSN(tt.dsn)
@@ -52,7 +53,11 @@ func TestParseDSN(t *testing.T) {
 				t.Errorf("%s: %s reached pgx as a runtime parameter", tt.name, k)
 			}
 		}
-		if got, want := pc.RuntimeParams["idle_in_transaction_session_timeout"], fmt.Sprint(tt.maxTx.Milliseconds()); got != want {
+		wantMS := tt.maxTx.Milliseconds()
+		if tt.maxTx > 0 && wantMS == 0 {
+			wantMS = 1
+		}
+		if got, want := pc.RuntimeParams["idle_in_transaction_session_timeout"], fmt.Sprint(wantMS); got != want {
 			t.Errorf("%s: idle_in_transaction_session_timeout = %q, want %q", tt.name, got, want)
 		}
 	}

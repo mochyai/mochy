@@ -114,6 +114,17 @@ func (f *fakeLeases) Forget(_ query.Q, key string) error {
 	return nil
 }
 
+func (f *fakeLeases) snapshot() func() {
+	f.mu.Lock()
+	snap := maps.Clone(f.rows)
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		f.rows = snap
+		f.mu.Unlock()
+	}
+}
+
 // owned lists the rows holder holds; let releases one of them.
 func (f *fakeLeases) owned(holder string) []kernel.LeaseRef {
 	f.mu.Lock()

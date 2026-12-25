@@ -92,6 +92,30 @@ func TestFencedOpenLost(t *testing.T) {
 	}
 }
 
+// An initial store.Fenced on an already-released lease (empty holder, same Gen)
+// fails with ErrLeaseLost before fn runs.
+func TestFencedOpenReleased(t *testing.T) {
+	f := newFixture(t, store.EngineSQLite)
+	ref := *fencedT(f)
+	if err := f.db.InTx(context.Background(), func(_ context.Context, tx store.Tx) error {
+		return f.db.Leases().Release(tx, ref)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.leases.shared = nil
+	ran := false
+	err := f.db.InTx(context.Background(), func(context.Context, store.Tx) error {
+		ran = true
+		return nil
+	}, store.Fenced(ref))
+	if !errors.Is(err, store.ErrLeaseLost) || ran {
+		t.Fatalf("InTx on released lease = %v, ran %v; want ErrLeaseLost before fn", err, ran)
+	}
+	if len(f.leases.shared) != 1 || len(f.leases.shared[0]) != 1 {
+		t.Fatalf("lease reads %v, want one Share read", f.leases.shared)
+	}
+}
+
 // Each Tx reads the row itself: a second Tx sees a takeover the first did
 // not.
 func TestFenceSetNotKeptAcrossTx(t *testing.T) {

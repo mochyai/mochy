@@ -185,3 +185,51 @@ func TestConfirmCommitStopsBeforeRetry(t *testing.T) {
 		}
 	})
 }
+
+// TestRedoReleasingFencedTx verifies that an ErrCommitUnknown redo of a fenced
+// Tx that released its declared lease recognizes its own commit without
+// re-running fn when the commit landed, and re-runs fn cleanly when rolled back.
+func TestRedoReleasingFencedTx(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		apply       bool
+		wantRuns    int
+		wantCommits int
+	}{
+		{name: "unknown, committed", apply: true, wantRuns: 1, wantCommits: 1},
+		{name: "unknown, rolled back", apply: false, wantRuns: 2, wantCommits: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, store.EngineSQLite)
+			ref := *fencedT(f)
+			f.engine.faults = []commitFault{{err: errUnknown, apply: tt.apply}}
+			var runs, commits int
+			err := f.db.InTx(context.Background(), func(_ context.Context, tx store.Tx) error {
+				runs++
+				tx.OnCommit(func() { commits++ })
+				if err := put(tx, "released", "yes"); err != nil {
+					return err
+				}
+				return f.db.Leases().Release(tx, ref)
+			}, store.Fenced(ref))
+			if err != nil {
+				t.Fatalf("InTx = %v, want nil", err)
+			}
+			if runs != tt.wantRuns || commits != tt.wantCommits {
+				t.Fatalf("runs %d, commits %d; want %d, %d", runs, commits, tt.wantRuns, tt.wantCommits)
+			}
+			if v, ok := f.engine.get("released"); !ok || v != "yes" {
+				t.Fatalf("kv released = %q (%v), want committed", v, ok)
+			}
+			f.leases.mu.Lock()
+			row := f.leases.rows[ref.Key]
+			f.leases.mu.Unlock()
+			if row.Holder != "" || row.Gen != ref.Gen {
+				t.Fatalf("lease row = %+v, want released at gen %d", row, ref.Gen)
+			}
+			if got := f.bus.sentResyncs(); got != 1 {
+				t.Fatalf("Resyncs = %d, want 1", got)
+			}
+		})
+	}
+}
