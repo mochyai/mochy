@@ -135,8 +135,13 @@ function control(input: Control) {
       paused.value = true
       return post({ type: 'experience:control', paused: true, speed: speed.value, step: FRAME_MS })
     case 'step': {
-      const marks = [...stages.value, ...timeline.value.rows].map((item) => item.at)
-      const at = Math.min(...marks.filter((value) => value > elapsed.value))
+      let at = Infinity
+      for (const item of stages.value) {
+        if (item.at > elapsed.value && item.at < at) at = item.at
+      }
+      for (const item of timeline.value.rows) {
+        if (item.at > elapsed.value && item.at < at) at = item.at
+      }
       paused.value = true
       const step = Number.isFinite(at) ? at - elapsed.value + 0.01 : FRAME_MS
       return post({ type: 'experience:control', paused: true, speed: speed.value, step })

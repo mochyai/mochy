@@ -72,6 +72,9 @@ const clearRetry = (message: Message) => {
   message.retryHint = undefined
 }
 
+let nextStreamMsgSeq = 0
+const nextStreamMsgId = () => `stream-${Date.now()}-${++nextStreamMsgSeq}`
+
 export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHandler {
   const state: StreamHandlerState = {
     runClosed: false,
@@ -87,6 +90,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
   let activeMsg: Message | null = null
   let activeKind: SegmentKind = 'idle'
   let reasoningOwnerId: string | undefined
+  let reasoningMessageId: string | undefined
 
   // Bind to pre-existing streaming message at init time
   if (config.initialAssistantMsgId) {
@@ -182,6 +186,8 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     if (activeMsg) sealMsg(activeMsg)
     activeMsg = null
     activeKind = 'idle'
+    reasoningOwnerId = undefined
+    reasoningMessageId = undefined
   }
 
   /**
@@ -223,8 +229,8 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
 
     const msg =
       kind === 'tool_call'
-        ? makeAssistantMsg(`stream-${Date.now()}`)
-        : makeAssistantMsg(`stream-${Date.now()}`, { reasoning_content: '', images: [] })
+        ? makeAssistantMsg(nextStreamMsgId())
+        : makeAssistantMsg(nextStreamMsgId(), { reasoning_content: '', images: [] })
 
     // Push into reactive list, then re-read from the array to capture the Vue Proxy
     // reference (plain objects pushed into a reactive array are only proxied on read-back).
@@ -330,6 +336,8 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     }
     activeMsg = null
     activeKind = 'idle'
+    reasoningOwnerId = undefined
+    reasoningMessageId = undefined
   }
 
   // A stop is the user's own act, not a failure: streaming closes as on
@@ -491,7 +499,10 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
   const settleTrouble = (finished: boolean) => {
     if (!trouble || !isActiveTrouble(trouble)) return
     const row = lineRow()
-    if (row && toRaw(row.trouble) !== toRaw(trouble)) {
+    if (
+      row &&
+      (row.superseded || (row.trouble !== undefined && toRaw(row.trouble) !== toRaw(trouble)))
+    ) {
       trouble = undefined
       troubleRow = undefined
       return
@@ -519,8 +530,9 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       else list.splice(i, 1)
     }
     reasoningOwnerId = undefined
+    reasoningMessageId = undefined
     if (!activeMsg || activeMsg.status !== 'streaming' || !list.includes(activeMsg)) {
-      list.push(makeAssistantMsg(`stream-${Date.now()}`, { reasoning_content: '', images: [] }))
+      list.push(makeAssistantMsg(nextStreamMsgId(), { reasoning_content: '', images: [] }))
       activeMsg = list[list.length - 1]!
     } else imageEvents.clearMessageImageFields(activeMsg)
     if (retryHint) activeMsg.retryHint = retryHint
@@ -541,6 +553,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       activeMsg = null
       activeKind = 'idle'
       reasoningOwnerId = undefined
+      reasoningMessageId = undefined
       syncAssistantMsgId()
     }
   }
@@ -574,7 +587,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
             activeMsg = existing
           } else {
             const l = ensureList()
-            l.push(makeAssistantMsg(`stream-${Date.now()}`, { reasoning_content: '', images: [] }))
+            l.push(makeAssistantMsg(nextStreamMsgId(), { reasoning_content: '', images: [] }))
             activeMsg = l[l.length - 1]! // re-read Proxy from reactive array
           }
           activeKind = 'idle'
@@ -604,6 +617,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
 
       case 'REASONING_START': {
         reasoningOwnerId = event.messageId
+        reasoningMessageId = undefined
         if (isPersisted(reasoningOwnerId)) break
         const msg = ensureBody(reasoningOwnerId, 'reasoning')
         if (msg) msg.reasoningStatus = 'thinking'
@@ -611,6 +625,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       }
       case 'REASONING_MESSAGE_START': {
         if (isPersisted(reasoningOwnerId)) break
+        reasoningMessageId = event.messageId
         const msg = ensureBody(reasoningOwnerId, 'reasoning')
         if (msg) msg.reasoningStatus = 'thinking'
         break
@@ -626,11 +641,34 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
         }
         break
       }
-      case 'REASONING_MESSAGE_END':
-      case 'REASONING_END': {
-        if (activeMsg && activeMsg.reasoningStatus === 'thinking') {
-          activeMsg.reasoningStatus = 'done'
+      case 'REASONING_MESSAGE_END': {
+        if (reasoningMessageId && event.messageId && event.messageId !== reasoningMessageId) break
+        const target =
+          (reasoningOwnerId ? getList()?.find((m) => m.id === reasoningOwnerId) : undefined) ??
+          activeMsg
+        if (target && target.reasoningStatus === 'thinking') {
+          target.reasoningStatus = 'done'
         }
+        reasoningMessageId = undefined
+        break
+      }
+      case 'REASONING_END': {
+        const endId = event.messageId
+        if (reasoningOwnerId && endId && endId !== reasoningOwnerId) {
+          // Stale or foreign REASONING_END: close only its own message if present,
+          // never the currently active reasoning owner.
+          const own = getList()?.find((m) => m.id === endId)
+          if (own && own.reasoningStatus === 'thinking') own.reasoningStatus = 'done'
+          break
+        }
+        const target =
+          (endId ? getList()?.find((m) => m.id === endId) : undefined) ??
+          (activeMsg && (!endId || activeMsg.id === endId) ? activeMsg : undefined)
+        if (target && target.reasoningStatus === 'thinking') {
+          target.reasoningStatus = 'done'
+        }
+        reasoningOwnerId = undefined
+        reasoningMessageId = undefined
         break
       }
 
@@ -869,7 +907,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       case 'RUN_ERROR': {
         // Ensure we have a message to attach the error to
         if (!activeMsg || activeMsg.status !== 'streaming') {
-          const placeholder = makeAssistantMsg(`stream-${Date.now()}`, {
+          const placeholder = makeAssistantMsg(nextStreamMsgId(), {
             reasoning_content: '',
             images: [],
           })
@@ -912,6 +950,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
   // The same run streamed again after a resync: its replay rebuilds the record.
   const resetForNewStream = (assistantMsgId: string) => {
     reasoningOwnerId = undefined
+    reasoningMessageId = undefined
     trouble = undefined
     troubleRow = undefined
     runStop = undefined

@@ -98,6 +98,21 @@ describe('springDriver: lengths on a spring, frame by frame', () => {
     expect(pending).toHaveLength(0)
   })
 
+  it('honors prefers-reduced-motion by snapping immediately to target without queueing frames', () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true,
+      media: '(prefers-reduced-motion: reduce)',
+    } as MediaQueryList)
+    const { writes, write } = record()
+    const onRest = vi.fn()
+    const driver = springDriver(write, { motion: 'layout', from: { height: 0 }, onRest })
+    driver.to({ height: 200 })
+    expect(writes).toEqual([{ height: 200 }])
+    expect(onRest).toHaveBeenCalledOnce()
+    expect(driver.running).toBe(false)
+    expect(pending).toHaveLength(0)
+  })
+
   it('stop holds where it is and writes nothing more', () => {
     const { writes, write } = record()
     const driver = springDriver(write, { motion: 'layout', from: { height: 0 } })

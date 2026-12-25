@@ -39,9 +39,10 @@ const authEnabled = () => isAuthEnabledRef.value
 // 安全性不变——数据全部来自受保护的 API，401 仍会跳登录。
 const AUTH_USER_CACHE_VERSION = 1
 
-// 首次检查只跑一次；并发调用共享同一个 Promise
+// 首次检查只跑一次；并发调用共享同一个 Promise，失败或登出时清空以便重试/重登
 let initPromise: Promise<void> | null = null
 let signedOut = false
+let authEpoch = 0
 
 // The identity expires with the session. Preserve ownership of the drafts and caches
 // so that signing back in with the same account does not discard them.
@@ -177,13 +178,20 @@ export function useAuth() {
   // returnTo is where a late 401 sends the user back to: the destination being
   // navigated to, which can differ from the address bar (redirected legacy URLs).
   const initAuth = (returnTo?: string): Promise<void> => {
-    if (!initPromise) initPromise = runInitAuth(returnTo)
+    if (!initPromise) {
+      const current = runInitAuth(returnTo, () => current)
+      initPromise = current
+    }
     return initPromise
   }
 
   // 注意：第一个 await 之前的部分同步执行——调用方在 initAuth() 返回后立刻就能
   // 看到乐观态（isLoading=false, isAuthenticated=true），据此决定是否等待。
-  const runInitAuth = async (returnTo?: string): Promise<void> => {
+  const runInitAuth = async (
+    returnTo: string | undefined,
+    getSelf: () => Promise<void>
+  ): Promise<void> => {
+    const epoch = authEpoch
     // 如果认证被禁用，立即设置为已认证状态
     if (!authEnabled()) {
       unbindAccountStorage()
@@ -212,10 +220,11 @@ export function useAuth() {
 
     try {
       const userInfo = await fetchUserInfo()
-      if (signedOut || isRedirecting) return
+      if (epoch !== authEpoch || isRedirecting) return
       // A late response for this tab must not replace another tab's newer session.
       const owner = readAccountOwner()
       if (owner !== ownerAtStart && owner !== userInfo.sub) return
+      signedOut = false
       const switching = owner !== userInfo.sub
       if (switching || (cachedUser && cachedUser.sub !== userInfo.sub)) notifyAccountReset()
       bindAccountStorage(userInfo.sub)
@@ -228,7 +237,8 @@ export function useAuth() {
       })
       writeJsonCache('authUser', userInfo, AUTH_USER_CACHE_VERSION)
     } catch (err) {
-      if (signedOut || isRedirecting) return
+      if (initPromise === getSelf()) initPromise = null
+      if (epoch !== authEpoch || isRedirecting) return
       const isUnauthorized = isApiClientError(err) && err.kind === 'unauthorized'
 
       if (isUnauthorized) {
@@ -271,6 +281,8 @@ export function useAuth() {
   const logout = async (): Promise<void> => {
     if (!authEnabled()) return
     signedOut = true
+    authEpoch++
+    initPromise = null
     notifyAccountReset()
     clearAccountCaches()
     bindAccountStorage(null)

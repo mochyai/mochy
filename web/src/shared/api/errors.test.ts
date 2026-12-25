@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createHttpStatusError } from './errors'
+import { createHttpStatusError, normalizeApiError } from './errors'
 
 const bytes = (value: unknown): ArrayBuffer =>
   new TextEncoder().encode(JSON.stringify(value)).buffer as ArrayBuffer
@@ -70,5 +70,46 @@ describe('createHttpStatusError', () => {
     expect(createHttpStatusError(500, 'Internal', 'plain text').message).toBe('Internal')
     expect(createHttpStatusError(500, '', { error: '', message: '' }).message).toBe('HTTP 500')
     expect(createHttpStatusError(401, '', undefined).message).toBe('Unauthorized')
+  })
+})
+
+describe('normalizeApiError', () => {
+  it.each([
+    'Failed to fetch',
+    'Load failed',
+    'NetworkError when attempting to fetch resource.',
+    'fetch failed',
+    'connection reset',
+    'offline',
+  ])('classifies fetch network TypeError (%s) as retryable network', (message) => {
+    expect(normalizeApiError(new TypeError(message))).toMatchObject({
+      kind: 'network',
+      retryable: true,
+    })
+  })
+
+  it.each([
+    "Cannot read properties of undefined (reading 'foo')",
+    "Cannot read properties of undefined (reading 'connection')",
+    'handler is not a function',
+    'Invalid URL',
+    '',
+  ])('does not treat arbitrary JS bug TypeError (%s) as a retryable network error', (message) => {
+    expect(normalizeApiError(new TypeError(message))).toMatchObject({
+      kind: 'unknown',
+      retryable: false,
+    })
+  })
+
+  it('classifies AbortError DOMException and Error as non-retryable abort', () => {
+    expect(
+      normalizeApiError(new DOMException('The operation was aborted.', 'AbortError'))
+    ).toMatchObject({
+      kind: 'abort',
+      retryable: false,
+    })
+    const err = new Error('aborted')
+    err.name = 'AbortError'
+    expect(normalizeApiError(err)).toMatchObject({ kind: 'abort', retryable: false })
   })
 })

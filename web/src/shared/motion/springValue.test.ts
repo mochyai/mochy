@@ -101,4 +101,19 @@ describe('springValue', () => {
     expect(values.at(-1)).toBe(300)
     expect(onRest).toHaveBeenCalledOnce()
   })
+
+  it('honors prefers-reduced-motion by jumping directly to target and firing onRest', () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true,
+      media: '(prefers-reduced-motion: reduce)',
+    } as MediaQueryList)
+    const onRest = vi.fn()
+    const { values, write } = track()
+    const s = springValue(write, { motion: 'layout', from: 0, onRest })
+    s.to(300)
+    expect(values).toEqual([300])
+    expect(onRest).toHaveBeenCalledOnce()
+    expect(s.running).toBe(false)
+    expect(queue).toHaveLength(0)
+  })
 })

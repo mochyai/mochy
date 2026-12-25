@@ -435,9 +435,11 @@ const KEY_SCOPED_ADAPTERS = new Set([
   'billing_compat',
 ])
 
+const currencySymbol = (currency: string) => SYMBOLS[currency] ?? `${currency} `
+
 /** An amount in its currency: ¥79.37, $7.60; one the channel gave as text is kept as it is. */
 export const money = (amount: number | string, currency: string, whole = false) => {
-  const symbol = SYMBOLS[currency] ?? `${currency} `
+  const symbol = currencySymbol(currency)
   if (typeof amount === 'string') return `${symbol}${amount}`
   return `${symbol}${whole && Number.isInteger(amount) ? amount : amount.toFixed(2)}`
 }
@@ -519,15 +521,17 @@ export const balanceNote = (b: ChannelBalance, channel: string, agoMs: number) =
   return '这把 Key 没设额度上限'
 }
 
-const price = (n: number) => `$${+n.toPrecision(3)}`
+const price = (n: number, currency = 'USD') => `${currencySymbol(currency)}${+n.toPrecision(3)}`
 
 /** What a listed model says of itself, in one line: its window and its price; '' for nothing. */
 export const modelMeta = (m: ChannelModel) => {
   const parts: string[] = []
   if (m.contextWindow) parts.push(`${tokensLabel(m.contextWindow)} 上下文`)
   if (m.free || (m.priceIn === 0 && m.priceOut === 0)) parts.push('免费')
-  else if (m.priceIn !== undefined && m.priceOut !== undefined)
-    parts.push(`${price(m.priceIn)} / ${price(m.priceOut)} 每百万 tokens`)
+  else if (m.priceIn !== undefined && m.priceOut !== undefined) {
+    const currency = m.priceCurrency || 'USD'
+    parts.push(`${price(m.priceIn, currency)} / ${price(m.priceOut, currency)} 每百万 tokens`)
+  }
   return parts.join(' · ')
 }
 
