@@ -165,16 +165,7 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ext := p.external(r.Context(), md, cl, tok.AccessToken)
-	token, expires, err := p.sessions.Start(r.Context(), ext)
-	if err != nil {
-		p.log.WarnContext(r.Context(), "oidc: start session", "err", err)
-		unavailable(w)
-		return
-	}
-	p.clearLegacy(w)
 	now := p.clock.Now()
-	maxAge := int(expires.Sub(now) / time.Second)
-	http.SetCookie(w, identity.SessionCookie(SessionCookie, token, maxAge, p.cfg.CookieSecure))
 	if cb, ok, err := decodeDesktopCallback(st.ReturnTo); ok {
 		if err != nil {
 			p.log.WarnContext(r.Context(), "oidc: decode desktop callback state", "err", err)
@@ -184,6 +175,15 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		p.finishDesktopCallback(w, r, cb, ext, now)
 		return
 	}
+	token, expires, err := p.sessions.Start(r.Context(), ext)
+	if err != nil {
+		p.log.WarnContext(r.Context(), "oidc: start session", "err", err)
+		unavailable(w)
+		return
+	}
+	p.clearLegacy(w)
+	maxAge := int(expires.Sub(now) / time.Second)
+	http.SetCookie(w, identity.SessionCookie(SessionCookie, token, maxAge, p.cfg.CookieSecure))
 	http.Redirect(w, r, st.ReturnTo, http.StatusFound)
 }
 

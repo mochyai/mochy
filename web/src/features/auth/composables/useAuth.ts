@@ -70,7 +70,6 @@ interface DesktopAuthWindow extends Window {
       postMessage?: (message: string) => void
     }
   }
-  __mochySkipDesktopAuthHandoff?: boolean
   __mochyDesktopAuthAck?: () => void
 }
 
@@ -128,8 +127,7 @@ export const redirectToLogin = (target?: string): void => {
   const loginPath = browserLoginPath(href)
   const loginUrl = getRuntimeApiUrl(loginPath)
   const desktopWin = window as DesktopAuthWindow
-  const postDesktopMessage =
-    desktopWin.__mochySkipDesktopAuthHandoff === true ? null : getDesktopPostMessage(desktopWin)
+  const postDesktopMessage = getDesktopPostMessage(desktopWin)
   if (postDesktopMessage) {
     const returnTo = extractLoginReturnTo(loginPath, href)
     let settled = false
@@ -146,9 +144,7 @@ export const redirectToLogin = (target?: string): void => {
       delete desktopWin.__mochyDesktopAuthAck
     }
     try {
-      postDesktopMessage(
-        JSON.stringify({ type: 'mochy:auth-login', url: loginUrl, loginUrl, returnTo })
-      )
+      postDesktopMessage(JSON.stringify({ type: 'mochy:auth-login', url: loginUrl, returnTo }))
       return
     } catch {
       if (!settled) {

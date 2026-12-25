@@ -105,9 +105,8 @@ func TestDesktopHandoffFullRoundTripCrossInstance(t *testing.T) {
 	if cbRes.Header().Get("Cache-Control") != "no-store" || cbRes.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("callback headers Cache-Control=%q Referrer-Policy=%q", cbRes.Header().Get("Cache-Control"), cbRes.Header().Get("Referrer-Policy"))
 	}
-	browserCookie := cookieOf(cbRes.Result(), SessionCookie)
-	if browserCookie == nil || browserCookie.Value == "" {
-		t.Fatal("callback did not set browser session cookie")
+	if cookieOf(cbRes.Result(), SessionCookie) != nil || len(g.sessions.rows) != 0 {
+		t.Fatalf("desktop callback must not set mochy_session or mint a browser session: cookies=%v sessions=%d", cbRes.Result().Cookies(), len(g.sessions.rows))
 	}
 	loc, err := url.Parse(cbRes.Header().Get("Location"))
 	if err != nil {
@@ -121,13 +120,9 @@ func TestDesktopHandoffFullRoundTripCrossInstance(t *testing.T) {
 		t.Fatal("callback Location missing handoff")
 	}
 
-	// Stored handoff state must never contain the browser session token.
-	stored, ok := g.states.rows[desktopCompleteKeyPrefix+handoff]
-	if !ok {
+	// Stored handoff state must hold only PKCE challenge + External claims (no session rows exist yet).
+	if _, ok := g.states.rows[desktopCompleteKeyPrefix+handoff]; !ok {
 		t.Fatal("handoff state not stored")
-	}
-	if strings.Contains(stored.Verifier, browserCookie.Value) {
-		t.Fatal("handoff state must never store a raw session token")
 	}
 
 	completeReq := httptest.NewRequest(http.MethodGet,
@@ -146,8 +141,8 @@ func TestDesktopHandoffFullRoundTripCrossInstance(t *testing.T) {
 	if desktopCookie == nil || desktopCookie.Value == "" || !desktopCookie.HttpOnly || desktopCookie.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("desktop session cookie = %+v", desktopCookie)
 	}
-	if desktopCookie.Value == browserCookie.Value {
-		t.Fatal("desktop session must be freshly minted, distinct from browser session")
+	if len(g.sessions.rows) != 1 {
+		t.Fatalf("sessions count = %d, want 1 (minted only at desktop/complete)", len(g.sessions.rows))
 	}
 	for _, name := range slices.Clone(legacyCookies) {
 		if c := cookieOf(compRes.Result(), name); c == nil || c.MaxAge != -1 {
