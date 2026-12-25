@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"sync"
 
 	"github.com/mochyai/mochy/internal/activity/app"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -43,10 +44,16 @@ type treeHint struct {
 
 // Store implements app.ListView and app.FeedSubscriber on one DB; its Bind
 // is the app.Binder.
-type Store struct{ db store.DB }
+type Store struct {
+	db store.DB
+
+	subMu sync.Mutex
+	hub   *subHub
+}
 
 var (
 	_ app.Binder         = (*Store)(nil).Bind
+	_ app.ReadBinder     = (*Store)(nil).BindRead
 	_ app.ListView       = (*Store)(nil)
 	_ app.FeedSubscriber = (*Store)(nil)
 )
@@ -58,6 +65,11 @@ func New(db store.DB) *Store { return &Store{db: db} }
 func (s *Store) Bind(tx store.Tx) app.Repos {
 	return app.Repos{Entries: entries{query.Of(tx)}, Receipts: receipts{query.Of(tx)}, Trees: trees{q: query.Of(tx), e: s.db.Engine()},
 		Publisher: publisher{tx: tx, hints: s.db.Hints()}}
+}
+
+// BindRead returns read-only Repos bound to snapshot sn.
+func (s *Store) BindRead(sn store.Snapshot) app.Repos {
+	return app.Repos{Entries: entries{query.Of(sn)}, Receipts: receipts{query.Of(sn)}, Trees: trees{q: query.Of(sn), e: s.db.Engine()}}
 }
 
 type publisher struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mochyai/mochy/internal/activity/app"
 	"github.com/mochyai/mochy/internal/activity/domain"
@@ -24,7 +25,7 @@ type entries struct{ q query.Q }
 
 func (r entries) Get(_ context.Context, b kernel.BranchID) (domain.Entry, bool, error) {
 	var c entryCols
-	err := r.q.QueryRow(entrySelect+` WHERE e.branch = ?`, string(b)).Scan(c.dest()...)
+	err := r.q.QueryRow(entryOnlySelect+` WHERE branch = ?`, string(b)).Scan(c.entryDest()...)
 	if errors.Is(err, store.ErrNotFound) {
 		return domain.Entry{}, false, nil
 	}
@@ -36,15 +37,24 @@ func (r entries) Get(_ context.Context, b kernel.BranchID) (domain.Entry, bool, 
 }
 
 func (r entries) ListByTree(_ context.Context, t kernel.TreeID) ([]domain.Entry, error) {
-	rows, err := queryEntries(r.q, entrySelect+` WHERE e.tree = ? ORDER BY e.branch`, string(t))
+	rows, err := r.q.Query(entryOnlySelect+` WHERE tree = ? ORDER BY branch`, string(t))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("activity: entries: %w", err)
 	}
-	out := make([]domain.Entry, len(rows))
-	for i, row := range rows {
-		out[i] = row.entry
+	defer rows.Close()
+	var out []domain.Entry
+	for rows.Next() {
+		var c entryCols
+		if err := rows.Scan(c.entryDest()...); err != nil {
+			return nil, err
+		}
+		e, err := c.entry()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func (r entries) Put(_ context.Context, e domain.Entry) error {
@@ -60,12 +70,69 @@ func (r entries) Put(_ context.Context, e domain.Entry) error {
 	return err
 }
 
+// entryBatchSize keeps multi-row VALUES / IN lists well below SQLite's bind
+// parameter limit (7 params per PutMany row -> max 700 params per statement).
+const entryBatchSize = 100
+
+func (r entries) PutMany(ctx context.Context, es []domain.Entry) error {
+	if len(es) == 1 {
+		return r.Put(ctx, es[0])
+	}
+	for start := 0; start < len(es); start += entryBatchSize {
+		chunk := es[start:min(start+entryBatchSize, len(es))]
+		var b strings.Builder
+		b.WriteString(`INSERT INTO activity_entries (branch, owner, tree, listed, title, preview, body) VALUES `)
+		args := make([]any, 0, len(chunk)*7)
+		for i, e := range chunk {
+			body, err := encodeEntry(e)
+			if err != nil {
+				return err
+			}
+			if i > 0 {
+				b.WriteString(`, `)
+			}
+			b.WriteString(`(?, ?, ?, ?, ?, ?, ?)`)
+			args = append(args, string(e.Branch), string(e.Owner), string(e.Tree), e.Listed, e.Title, e.Preview.Text, body)
+		}
+		b.WriteString(` ON CONFLICT (branch) DO UPDATE SET listed = excluded.listed,
+			title = excluded.title, preview = excluded.preview, body = excluded.body`)
+		if _, err := r.q.Exec(b.String(), args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r entries) Remove(_ context.Context, o kernel.OwnerID, b kernel.BranchID) error {
 	if _, err := r.q.Exec(`DELETE FROM activity_entries WHERE branch = ?`, string(b)); err != nil {
 		return err
 	}
 	_, err := r.q.Exec(`DELETE FROM activity_receipts WHERE owner = ? AND branch = ?`, string(o), string(b))
 	return err
+}
+
+func (r entries) RemoveMany(ctx context.Context, o kernel.OwnerID, bs []kernel.BranchID) error {
+	if len(bs) == 1 {
+		return r.Remove(ctx, o, bs[0])
+	}
+	for start := 0; start < len(bs); start += entryBatchSize {
+		chunk := bs[start:min(start+entryBatchSize, len(bs))]
+		m := marks(len(chunk))
+		bArgs := make([]any, len(chunk))
+		for i, br := range chunk {
+			bArgs[i] = string(br)
+		}
+		if _, err := r.q.Exec(`DELETE FROM activity_entries WHERE branch IN (`+m+`)`, bArgs...); err != nil {
+			return err
+		}
+		rArgs := make([]any, 0, len(chunk)+1)
+		rArgs = append(rArgs, string(o))
+		rArgs = append(rArgs, bArgs...)
+		if _, err := r.q.Exec(`DELETE FROM activity_receipts WHERE owner = ? AND branch IN (`+m+`)`, rArgs...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type receipts struct{ q query.Q }

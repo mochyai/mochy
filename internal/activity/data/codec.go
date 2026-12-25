@@ -152,8 +152,16 @@ const entrySelect = `SELECT e.owner, e.tree, e.branch, e.title, e.body, e.listed
 	FROM activity_entries e LEFT JOIN activity_receipts r ON r.owner = e.owner AND r.branch = e.branch
 	LEFT JOIN activity_trees t ON t.owner = e.owner AND t.tree = e.tree`
 
+// entryOnlySelect reads only activity_entries columns without joining receipts
+// or tree versions, for fold and line-title lookups that do not read them.
+const entryOnlySelect = `SELECT owner, tree, branch, title, body, listed FROM activity_entries`
+
 func (c *entryCols) dest() []any {
 	return []any{&c.owner, &c.tree, &c.branch, &c.title, &c.body, &c.listed, &c.version, &c.readSeq, &c.manual}
+}
+
+func (c *entryCols) entryDest() []any {
+	return []any{&c.owner, &c.tree, &c.branch, &c.title, &c.body, &c.listed}
 }
 
 // viewRow is a read Entry with its receipt, the zero ReadReceipt when

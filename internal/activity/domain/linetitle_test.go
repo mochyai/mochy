@@ -139,3 +139,64 @@ func TestFoldPreviousTitlesAndForkedLineTitlePriority(t *testing.T) {
 		t.Fatalf("tool overwrote user LineTitle: %q", rows["fork_sub"].LineTitle)
 	}
 }
+
+// TestFoldAllRelistsBeforeTitleSetOnFork verifies that when a forked branch
+// becomes listed (crossing LineTurns) and receives TitleSet in the same
+// FoldAll batch, relist runs before applyLineTitle so the forked line's
+// TurnMark and LineTitle are updated rather than falling back to Entry.Title.
+func TestFoldAllRelistsBeforeTitleSetOnFork(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	msg := func(b kernel.BranchID, seq int64, no int64, text string) Fact {
+		return MessageCommitted{
+			Branch: b,
+			Head:   kernel.Seq(seq),
+			At:     t0.Add(time.Duration(no) * time.Minute),
+			Nodes: []wire.CommittedNode{{
+				Node:    kernel.NodeID("n-" + string(b)),
+				No:      no,
+				Role:    wire.RoleUser,
+				Visible: true,
+				Preview: text,
+				Turn:    true,
+			}},
+		}
+	}
+	base := FoldAll(nil, []Fact{
+		BranchForked{Branch: "main", Owner: "o", Tree: "t", Origin: OriginUser, At: t0},
+		msg("main", 1, 1, "Main turn 1"),
+		msg("main", 2, 2, "Main turn 2"),
+		msg("main", 3, 3, "Main turn 3"),
+		msg("main", 4, 4, "Main turn 4"),
+		TitleSet{Branch: "main", Title: "Main Tree Title", Source: wire.TitleUser},
+	})
+	rows := make([]Entry, 0, len(base))
+	for _, c := range base {
+		rows = append(rows, c.Entry)
+	}
+
+	// Single FoldAll batch: fork + 3 turns (creating an independent line) + TitleSet.
+	changes := FoldAll(rows, []Fact{
+		BranchForked{Branch: "fork", Owner: "o", Tree: "t", Parent: "main", ForkAt: wire.NodeRef{Branch: "main", Seq: 1}, AtNo: 1, Origin: OriginUser, At: t0.Add(5 * time.Minute)},
+		msg("fork", 2, 5, "Fork turn 1"),
+		msg("fork", 3, 6, "Fork turn 2"),
+		msg("fork", 4, 7, "Fork turn 3"),
+		TitleSet{Branch: "fork", Title: "Forked Line Title", Source: wire.TitleUser},
+	})
+	byBranch := map[kernel.BranchID]Entry{}
+	for _, e := range rows {
+		byBranch[e.Branch] = e
+	}
+	for _, c := range changes {
+		byBranch[c.Entry.Branch] = c.Entry
+	}
+	fork := byBranch["fork"]
+	if !fork.Listed {
+		t.Fatalf("fork not listed: %+v", fork)
+	}
+	if fork.LineTitle != "Forked Line Title" {
+		t.Fatalf("fork LineTitle = %q, want %q (Title=%q)", fork.LineTitle, "Forked Line Title", fork.Title)
+	}
+	if fork.Title != "Main Tree Title" {
+		t.Fatalf("fork Entry.Title overwritten to %q, want %q", fork.Title, "Main Tree Title")
+	}
+}

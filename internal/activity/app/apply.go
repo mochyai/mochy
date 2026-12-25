@@ -75,15 +75,8 @@ func foldTree(ctx context.Context, r Repos, o kernel.OwnerID, t kernel.TreeID, f
 	if len(cs) == 0 && !gone && !tasksChanged(facts) {
 		return nil
 	}
-	for _, c := range cs {
-		if c.Removed {
-			err = r.Entries.Remove(ctx, o, c.Entry.Branch)
-		} else {
-			err = r.Entries.Put(ctx, c.Entry)
-		}
-		if err != nil {
-			return err
-		}
+	if err := applyChanges(ctx, r.Entries, o, cs); err != nil {
+		return err
 	}
 	if gone {
 		err = r.Trees.Drop(ctx, o, t)
@@ -94,6 +87,48 @@ func foldTree(ctx context.Context, r Repos, o kernel.OwnerID, t kernel.TreeID, f
 		return err
 	}
 	return r.Publisher.Changed(ctx, o, t)
+}
+
+func applyChanges(ctx context.Context, repo EntryRepo, o kernel.OwnerID, cs []domain.Change) error {
+	if batch, ok := repo.(interface {
+		PutMany(ctx context.Context, es []domain.Entry) error
+		RemoveMany(ctx context.Context, o kernel.OwnerID, bs []kernel.BranchID) error
+	}); ok && len(cs) > 1 {
+		var (
+			removes []kernel.BranchID
+			puts    []domain.Entry
+		)
+		for _, c := range cs {
+			if c.Removed {
+				removes = append(removes, c.Entry.Branch)
+			} else {
+				puts = append(puts, c.Entry)
+			}
+		}
+		if len(removes) > 0 {
+			if err := batch.RemoveMany(ctx, o, removes); err != nil {
+				return err
+			}
+		}
+		if len(puts) > 0 {
+			if err := batch.PutMany(ctx, puts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, c := range cs {
+		var err error
+		if c.Removed {
+			err = repo.Remove(ctx, o, c.Entry.Branch)
+		} else {
+			err = repo.Put(ctx, c.Entry)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // treeGone reports a TreeDeleted among facts, so a tree whose rows are all

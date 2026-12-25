@@ -12,8 +12,12 @@ import (
 // existing transaction.
 type LineTitles struct{ tx txRepos }
 
-func NewLineTitles(t Transactor, b Binder) *LineTitles {
-	return &LineTitles{tx: txRepos{t, b}}
+func NewLineTitles(t Transactor, b Binder, rb ...ReadBinder) *LineTitles {
+	var readBind ReadBinder
+	if len(rb) > 0 {
+		readBind = rb[0]
+	}
+	return &LineTitles{tx: txRepos{t: t, b: b, rb: readBind}}
 }
 
 // InspectIn reads the tree of branch b inside tx and returns its line-title
@@ -22,14 +26,15 @@ func (u *LineTitles) InspectIn(ctx context.Context, tx store.Tx, owner kernel.Ow
 	return inspectLine(ctx, u.tx.b(tx), owner, b)
 }
 
-// Inspect reads the tree of branch b in a read-only transaction and returns
-// its line-title target if b is a listed non-delegated branch owned by owner.
+// Inspect reads the tree of branch b in a read-only snapshot (when a
+// ReadBinder is configured) and returns its line-title target if b is a listed
+// non-delegated branch owned by owner.
 func (u *LineTitles) Inspect(ctx context.Context, owner kernel.OwnerID, b kernel.BranchID) (domain.LineTitleTarget, bool, error) {
 	var (
 		target domain.LineTitleTarget
 		ok     bool
 	)
-	err := u.tx.do(ctx, func(r Repos) error {
+	err := u.tx.read(ctx, func(r Repos) error {
 		target, ok = domain.LineTitleTarget{}, false
 		var err error
 		target, ok, err = inspectLine(ctx, r, owner, b)
