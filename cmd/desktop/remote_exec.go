@@ -27,7 +27,21 @@ const (
 	execStateConnecting   remoteExecState = "connecting"
 	execStateConnected    remoteExecState = "connected"
 	execStateReconnecting remoteExecState = "reconnecting"
+	execStateCLIActive    remoteExecState = "cli_active"
 )
+
+const (
+	defaultLockRetryInterval = 2 * time.Second
+	defaultPairPollInterval  = 2 * time.Second
+)
+
+type pendingPairInfo struct {
+	server string
+	pairID string
+	token  string
+	code   string
+	nudge  chan struct{}
+}
 
 // remoteExecManager owns the embedded remote hostexec executor, its wsclient
 // connection loop, and any background pairing flow for ModeWeb.
@@ -36,14 +50,18 @@ type remoteExecManager struct {
 	env      func() localExecEnv
 	http     *http.Client
 
-	onStatus  func()
-	onRevoked func(server, machineID string)
+	onStatus      func()
+	onRevoked     func(server, machineID string)
+	onStateChange func(server string, state remoteExecState)
 
 	// Injectable hooks for deterministic unit testing.
-	runClient    func(context.Context, wsclient.Config) error
-	startPair    func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error)
-	waitPair     func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairPollResponse, error)
-	finalizePair func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairFinalizeResponse, error)
+	lockRetryInterval time.Duration
+	pairPollInterval  time.Duration
+	lockDir           func(string) (*os.File, error)
+	runClient         func(context.Context, wsclient.Config) error
+	startPair         func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error)
+	waitPair          func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairPollResponse, error)
+	finalizePair      func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairFinalizeResponse, error)
 
 	mu        sync.Mutex
 	state     remoteExecState
@@ -53,33 +71,29 @@ type remoteExecManager struct {
 	runCancel context.CancelFunc
 	runDone   chan struct{}
 
-	pairCancel    context.CancelFunc
-	pairDone      chan struct{}
-	pairVerifyURL string
+	pairCancel  context.CancelFunc
+	pairDone    chan struct{}
+	pendingPair *pendingPairInfo
 }
 
 func newRemoteExecManager(stateDir string, env func() localExecEnv, onStatus func(), onRevoked func(server, machineID string)) *remoteExecManager {
 	m := &remoteExecManager{
-		stateDir:  stateDir,
-		env:       env,
-		http:      &http.Client{Timeout: 30 * time.Second},
-		onStatus:  onStatus,
-		onRevoked: onRevoked,
-		state:     execStateStopped,
-		runClient: wsclient.Run,
-		startPair: wsclient.StartPair,
+		stateDir:          stateDir,
+		env:               env,
+		http:              &http.Client{Timeout: 30 * time.Second},
+		onStatus:          onStatus,
+		onRevoked:         onRevoked,
+		state:             execStateStopped,
+		lockRetryInterval: defaultLockRetryInterval,
+		pairPollInterval:  defaultPairPollInterval,
+		lockDir:           wsclient.LockDir,
+		runClient:         wsclient.Run,
+		startPair:         wsclient.StartPair,
 		finalizePair: func(ctx context.Context, hc *http.Client, started *wsclient.StartedPair) (proto.PairFinalizeResponse, error) {
 			return wsclient.FinalizePair(ctx, hc, started)
 		},
 	}
-	m.waitPair = func(ctx context.Context, hc *http.Client, started *wsclient.StartedPair) (proto.PairPollResponse, error) {
-		clk := wallclock.Clock{}
-		return wsclient.WaitConfirmed(ctx, hc, clk, started, 2*time.Second, clk.Now().Add(started.TTL), func(err error) {
-			if err != nil {
-				slog.Warn("desktop: pair poll transient error", "err", err)
-			}
-		})
-	}
+	m.waitPair = m.defaultWaitPair
 	return m
 }
 
@@ -99,42 +113,33 @@ func (m *remoteExecManager) status() remoteExecState {
 	return m.state
 }
 
-func (m *remoteExecManager) pendingVerifyURL() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.pairVerifyURL
-}
-
 func (m *remoteExecManager) notifyStatus() {
 	if m.onStatus != nil {
 		m.onStatus()
 	}
 }
 
+func (m *remoteExecManager) notifyStateChange(server string, st remoteExecState) {
+	if m.onStateChange != nil {
+		m.onStateChange(server, st)
+	}
+}
+
 // start launches the remote hostexec executor + wsclient loop for server.
-// Any previously running executor is stopped cleanly first.
-func (m *remoteExecManager) start(parent context.Context, server string, p serverPairing, key ed25519.PrivateKey) error {
+// When sharedCLIDir is non-empty it coordinates with cmd/mochy via an exclusive
+// OS lock on sharedCLIDir and shares wsclient.ExecDir(sharedCLIDir). Any
+// previously running executor is stopped cleanly first.
+func (m *remoteExecManager) start(parent context.Context, server string, p serverPairing, key ed25519.PrivateKey, sharedCLIDir string) error {
 	m.stopRun()
 
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("remote exec home dir: %w", err)
 	}
-	le := m.env()
-	x, err := hostexec.New(hostexec.Config{
-		Dir:   remoteExecDir(m.stateDir, server),
-		Root:  home,
-		Shell: le.shell,
-		Env:   userEnv(le.env),
-	})
-	if err != nil {
-		return fmt.Errorf("remote hostexec: %w", err)
-	}
 
 	runCtx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	m.mu.Lock()
-	m.exec = x
 	m.server = server
 	m.machineID = p.MachineID
 	m.state = execStateConnecting
@@ -142,6 +147,85 @@ func (m *remoteExecManager) start(parent context.Context, server string, p serve
 	m.runDone = done
 	m.mu.Unlock()
 	m.notifyStatus()
+
+	go m.runLoop(runCtx, done, server, p, key, sharedCLIDir, home)
+	return nil
+}
+
+func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, server string, p serverPairing, key ed25519.PrivateKey, sharedCLIDir, home string) {
+	var lock *os.File
+	closeLock := func() {
+		if lock != nil {
+			if cerr := lock.Close(); cerr != nil {
+				slog.Warn("desktop: close cli dir lock", "dir", sharedCLIDir, "err", cerr)
+			}
+			lock = nil
+		}
+	}
+	defer close(done)
+	defer closeLock()
+
+	execDir := remoteExecDir(m.stateDir, server)
+	if sharedCLIDir != "" {
+		f, waited, ok := m.acquireCLILock(runCtx, done, sharedCLIDir)
+		if !ok {
+			m.finishRun(done, server)
+			return
+		}
+		lock = f
+		execDir = wsclient.ExecDir(sharedCLIDir)
+		if waited {
+			cliCfg, cliKey, lerr := wsclient.LoadPairing(sharedCLIDir)
+			switch {
+			case errors.Is(lerr, wsclient.ErrNotPaired):
+				m.finishRun(done, server)
+				closeLock()
+				if m.onRevoked != nil {
+					m.onRevoked(server, p.MachineID)
+				}
+				return
+			case lerr == nil && cliCfg != nil && sameNormalizedServer(cliCfg.Server, server):
+				p.MachineID = cliCfg.MachineID
+				p.Name = cliCfg.Name
+				key = cliKey
+				m.mu.Lock()
+				if m.runDone == done {
+					m.machineID = p.MachineID
+				}
+				m.mu.Unlock()
+			case lerr == nil && cliCfg != nil && cliCfg.Server != "" && !sameNormalizedServer(cliCfg.Server, server):
+				// CLI switched to a different server while we waited; release
+				// the shared lock and run isolated in Desktop's own exec dir.
+				closeLock()
+				execDir = remoteExecDir(m.stateDir, server)
+			}
+			m.mu.Lock()
+			if m.runDone == done {
+				m.state = execStateConnecting
+			}
+			m.mu.Unlock()
+			m.notifyStatus()
+		}
+	}
+
+	le := m.env()
+	x, err := hostexec.New(hostexec.Config{
+		Dir:   execDir,
+		Root:  home,
+		Shell: le.shell,
+		Env:   userEnv(le.env),
+	})
+	if err != nil {
+		slog.Warn("desktop: create remote hostexec", "server", server, "err", err)
+		m.finishRun(done, server)
+		return
+	}
+
+	m.mu.Lock()
+	if m.runDone == done {
+		m.exec = x
+	}
+	m.mu.Unlock()
 
 	host, _ := os.Hostname() // display only; empty when unreadable
 	cfg := wsclient.Config{
@@ -155,38 +239,95 @@ func (m *remoteExecManager) start(parent context.Context, server string, p serve
 		Logger:        slog.Default(),
 		Clock:         wallclock.Clock{},
 		OnState: func(st wsclient.State, _ error) {
+			next := mapWSState(st)
+			changed := false
 			m.mu.Lock()
-			if m.runDone == done {
-				m.state = mapWSState(st)
+			if m.runDone == done && m.state != next {
+				m.state = next
+				changed = true
 			}
 			m.mu.Unlock()
 			m.notifyStatus()
+			if changed && (next == execStateConnected || next == execStateStopped) {
+				m.notifyStateChange(server, next)
+			}
 		},
 	}
 
-	go func() {
-		defer close(done)
-		err := m.runClient(runCtx, cfg)
-		x.Close()
-		m.mu.Lock()
-		if m.runDone == done {
-			m.exec = nil
-			m.state = execStateStopped
-			m.runCancel = nil
-			m.runDone = nil
+	err = m.runClient(runCtx, cfg)
+	x.Close()
+	wasActive := m.finishRun(done, server)
+	// Release the OS lock before invoking onRevoked so ClearPairing can acquire it.
+	closeLock()
+	if errors.Is(err, wsclient.ErrRevoked) {
+		slog.Warn("desktop: remote machine revoked", "server", server, "machine_id", p.MachineID)
+		if m.onRevoked != nil {
+			m.onRevoked(server, p.MachineID)
 		}
-		m.mu.Unlock()
-		if errors.Is(err, wsclient.ErrRevoked) {
-			slog.Warn("desktop: remote machine revoked", "server", server, "machine_id", p.MachineID)
-			if m.onRevoked != nil {
-				m.onRevoked(server, p.MachineID)
+	} else if err != nil && runCtx.Err() == nil {
+		slog.Warn("desktop: remote executor stopped", "server", server, "err", err)
+	}
+	if wasActive {
+		m.notifyStateChange(server, execStateStopped)
+	}
+}
+
+func (m *remoteExecManager) finishRun(done chan struct{}, _ string) bool {
+	var wasConnected bool
+	m.mu.Lock()
+	if m.runDone == done {
+		wasConnected = m.state == execStateConnected
+		m.exec = nil
+		m.state = execStateStopped
+		m.runCancel = nil
+		m.runDone = nil
+	}
+	m.mu.Unlock()
+	m.notifyStatus()
+	return wasConnected
+}
+
+func (m *remoteExecManager) acquireCLILock(ctx context.Context, done chan struct{}, dir string) (*os.File, bool, bool) {
+	lockFn := m.lockDir
+	if lockFn == nil {
+		lockFn = wsclient.LockDir
+	}
+	f, err := lockFn(dir)
+	if err == nil {
+		return f, false, true
+	}
+	if !errors.Is(err, wsclient.ErrDirLocked) {
+		slog.Warn("desktop: acquire cli dir lock", "dir", dir, "err", err)
+		return nil, false, false
+	}
+	m.mu.Lock()
+	if m.runDone == done {
+		m.state = execStateCLIActive
+	}
+	m.mu.Unlock()
+	m.notifyStatus()
+
+	interval := m.lockRetryInterval
+	if interval <= 0 {
+		interval = defaultLockRetryInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, true, false
+		case <-ticker.C:
+			f, err := lockFn(dir)
+			if err == nil {
+				return f, true, true
 			}
-		} else if err != nil && runCtx.Err() == nil {
-			slog.Warn("desktop: remote executor stopped", "server", server, "err", err)
+			if !errors.Is(err, wsclient.ErrDirLocked) {
+				slog.Warn("desktop: acquire cli dir lock", "dir", dir, "err", err)
+				return nil, true, false
+			}
 		}
-		m.notifyStatus()
-	}()
-	return nil
+	}
 }
 
 // stopRun stops any running remote executor and waits for its goroutine.
@@ -221,86 +362,6 @@ func (m *remoteExecManager) cancelPairing() {
 func (m *remoteExecManager) stop() {
 	m.cancelPairing()
 	m.stopRun()
-}
-
-// beginPairing starts pairing synchronously through StartPair so the caller
-// receives the verification URL immediately, then polls WaitConfirmed and
-// FinalizePair in the background until confirmed, failed, or cancelled.
-func (m *remoteExecManager) beginPairing(
-	parent context.Context,
-	server string,
-	onPaired func(server, machineID, name string, key ed25519.PrivateKey),
-) (string, error) {
-	m.cancelPairing()
-
-	pairCtx, cancel := context.WithCancel(parent)
-	started, err := m.startPair(pairCtx, m.http, server, version)
-	if err != nil {
-		cancel()
-		return "", err
-	}
-
-	verifyURL := started.Resp.VerifyURL
-	if verifyURL == "" {
-		verifyURL = started.Resp.DevicesURL
-	}
-	if verifyURL == "" {
-		verifyURL = server
-	}
-
-	done := make(chan struct{})
-	m.mu.Lock()
-	m.pairCancel = cancel
-	m.pairDone = done
-	m.pairVerifyURL = verifyURL
-	m.mu.Unlock()
-
-	go func() {
-		var (
-			paired      bool
-			machineID   string
-			machineName string
-		)
-		func() {
-			defer func() {
-				m.mu.Lock()
-				if m.pairDone == done {
-					m.pairCancel = nil
-					m.pairDone = nil
-					m.pairVerifyURL = ""
-				}
-				m.mu.Unlock()
-				cancel()
-				close(done)
-			}()
-			poll, err := m.waitPair(pairCtx, m.http, started)
-			if err != nil {
-				if pairCtx.Err() == nil {
-					slog.Warn("desktop: pairing confirmation ended", "server", server, "err", err)
-				}
-				return
-			}
-			fin, err := m.finalizePair(pairCtx, m.http, started)
-			if err != nil {
-				if pairCtx.Err() == nil {
-					slog.Warn("desktop: pairing finalize failed", "server", server, "err", err)
-				}
-				return
-			}
-			if pairCtx.Err() != nil {
-				return
-			}
-			paired = true
-			machineID = fin.MachineID
-			machineName = poll.MachineName
-		}()
-		// Invoke onPaired after closing m.pairDone so cancelPairing under
-		// controller.opMu can never AB-BA deadlock with handlePaired.
-		if paired && onPaired != nil {
-			onPaired(server, machineID, machineName, started.Key)
-		}
-	}()
-	return verifyURL, nil
 }
 
 func mapWSState(st wsclient.State) remoteExecState {

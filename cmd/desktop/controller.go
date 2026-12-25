@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -38,6 +37,7 @@ type controller struct {
 	ctx           context.Context
 	cfg           config
 	stateDir      string
+	cliDir        string
 	defaultWebURL string
 	env           func() localExecEnv
 	w             *windows
@@ -65,10 +65,15 @@ type controller struct {
 }
 
 func newController(ctx context.Context, cfg config, stateDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
+	cliDir := resolveSharedCLIDir(stateDir, os.Getenv)
+	if cliDir != "" {
+		syncInitialCLIDir(stateDir, cliDir, cfg.WebURL, defWebURL, st)
+	}
 	c := &controller{
 		ctx:           ctx,
 		cfg:           cfg,
 		stateDir:      stateDir,
+		cliDir:        cliDir,
 		defaultWebURL: defWebURL,
 		env:           env,
 		w:             w,
@@ -80,6 +85,9 @@ func newController(ctx context.Context, cfg config, stateDir, defWebURL string, 
 	w.ctrl = c
 	c.confirmFn = w.confirmIfBusy
 	c.remote = newRemoteExecManager(stateDir, env, c.syncMenus, c.handleRevoked)
+	c.remote.onStateChange = func(server string, _ remoteExecState) {
+		c.notifyMachinesChanged(server)
+	}
 	c.initAuthHandoff()
 	c.bootLocal = c.runLocalServer
 	return c
@@ -264,42 +272,23 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 	c.mu.Lock()
 	c.curCard = cardSnapshot{}
 	enabled := c.state.ExecutorEnabled
-	pairing, paired := c.state.Pairings[webURL]
 	prompted := c.state.AutoPairPrompted[webURL]
 	c.mu.Unlock()
 
-	oneShotURL := ""
-	if enabled && paired {
-		paired = c.startPairedExecutorLocked(webURL, pairing)
+	paired := false
+	if enabled {
+		paired = c.startPairedExecutorLocked(webURL)
 	}
 	if enabled && !paired && !prompted {
-		c.markAutoPairPrompted(webURL)
-		if vURL, perr := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); perr == nil && vURL != "" && vURL != webURL {
-			oneShotURL = vURL
-		} else if perr != nil {
+		if perr := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); perr != nil {
 			slog.Warn("desktop: auto pair start failed", "server", webURL, "err", perr)
 		}
 	}
 
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-	c.w.setWebMode(webURL, oneShotURL, title, c.remoteRuns(), ensureWindow)
+	c.w.setWebMode(webURL, title, c.remoteRuns(), ensureWindow)
+	c.pushPendingPairScript(webURL)
 	c.syncMenus()
-}
-
-// startPairedExecutorLocked loads the saved key for pairing and starts the
-// remote executor. If the key file is missing or corrupt it clears the broken
-// pairing and returns false.
-func (c *controller) startPairedExecutorLocked(webURL string, pairing serverPairing) bool {
-	key, err := loadServerKey(c.stateDir, pairing)
-	if err != nil {
-		slog.Warn("desktop: invalid saved pairing key; clearing", "server", webURL, "err", err)
-		c.clearPairing(webURL, pairing.MachineID)
-		return false
-	}
-	if err := c.remote.start(c.ctx, webURL, pairing, key); err != nil {
-		slog.Warn("desktop: start remote executor", "server", webURL, "err", err)
-	}
-	return true
 }
 
 func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg string, runs func(context.Context) (int, error)) {
@@ -375,24 +364,4 @@ func (c *controller) menuState() menuSnapshot {
 
 func (c *controller) syncMenus() {
 	c.w.syncMenus(c.menuState())
-}
-
-func (c *controller) handlePaired(server, machineID, name string, key ed25519.PrivateKey) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	c.mu.Lock()
-	err := commitServerPairing(c.stateDir, c.state, server, machineID, name, key)
-	stillTarget := c.activeMode == modeWeb && c.activeWebURL == server && c.state.ExecutorEnabled
-	p := c.state.Pairings[server]
-	c.mu.Unlock()
-	if err != nil {
-		slog.Error("desktop: commit pairing", "server", server, "err", err)
-		return
-	}
-	if stillTarget && c.ctx.Err() == nil {
-		if serr := c.remote.start(c.ctx, server, p, key); serr != nil {
-			slog.Warn("desktop: start remote executor after pair", "server", server, "err", serr)
-		}
-	}
-	c.syncMenus()
 }

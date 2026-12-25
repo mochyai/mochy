@@ -809,6 +809,17 @@ export const useMachineStore = defineStore('machines', () => {
   }
   onScopeDispose(onAccountReset(reset), true)
 
+  if (typeof window !== 'undefined') {
+    const onMachinesChanged = () => {
+      void load()
+      void loadDefault()
+    }
+    window.addEventListener('mochy:machines-changed', onMachinesChanged)
+    onScopeDispose(() => {
+      window.removeEventListener('mochy:machines-changed', onMachinesChanged)
+    }, true)
+  }
+
   return {
     machines,
     onlineMachines,

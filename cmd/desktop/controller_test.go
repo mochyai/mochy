@@ -13,9 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/machine/hostexec"
@@ -69,6 +73,10 @@ func TestMenuSnapshotLabels(t *testing.T) {
 	}
 	if got := s.execActionLabel(); got != "重新配对本机…" {
 		t.Fatalf("execActionLabel = %q", got)
+	}
+	s.ExecState = execStateCLIActive
+	if got := s.execToggleLabel(); got != "本机执行器（终端运行中）" {
+		t.Fatalf("execToggleLabel cli_active = %q, want 本机执行器（终端运行中）", got)
 	}
 	s.ExecState = execStateReconnecting
 	if got := s.execToggleLabel(); got != "本机执行器（重连中…）" {
@@ -218,22 +226,34 @@ func TestControllerRuntimeModeSwitchingAndAutoPair(t *testing.T) {
 		return nil
 	}
 
-	// 1. Entering ModeWeb unpaired for first time triggers auto-pair while
-	// keeping pageURL() pinned to the validated server origin (not the one-shot verify URL).
+	// 1. Entering ModeWeb unpaired for first time triggers silent auto-pair while
+	// keeping pageURL() pinned to the validated server origin, and does NOT
+	// mark AutoPairPrompted before confirmation completes.
 	c.enterMode(modeWeb, srvURL, true)
 	if got := w.pageURL(); got != srvURL {
 		t.Fatalf("pageURL() = %q, want %q", got, srvURL)
 	}
-	if !st.AutoPairPrompted[srvURL] {
-		t.Fatal("AutoPairPrompted not marked true")
+	if st.AutoPairPrompted[srvURL] {
+		t.Fatal("AutoPairPrompted must not be marked before pairing completes")
+	}
+	scripts := w.navigationScripts()
+	if len(scripts) != 2 || !strings.Contains(scripts[1], "/api/machines/pair/confirm") {
+		t.Fatalf("expected auto-confirm script in navigationScripts, got len=%d", len(scripts))
 	}
 
-	// 2. Completing pairing commits shell.json + key and starts wsclient immediately.
+	// 2. Completing pairing commits shell.json + key, marks AutoPairPrompted,
+	// and starts wsclient immediately.
 	close(pairGate)
 	select {
 	case <-wsConnected:
 	case <-time.After(5 * time.Second):
 		t.Fatal("remote executor did not start after pairing finalized")
+	}
+	c.mu.Lock()
+	prompted := st.AutoPairPrompted[srvURL]
+	c.mu.Unlock()
+	if !prompted {
+		t.Fatal("AutoPairPrompted not marked true after pairing finalized")
 	}
 	snap := c.menuState()
 	if !snap.Paired || snap.ExecState != execStateConnected || snap.Mode != modeWeb {
@@ -705,4 +725,376 @@ func TestControllerOnlineQuitConfirmationWhenRemoteExecActive(t *testing.T) {
 		t.Fatal("requestQuit did not drain immediately once remote executor became idle")
 	}
 	c.shutdown()
+}
+
+func TestResolveSharedCLIDir(t *testing.T) {
+	t.Parallel()
+	customState := filepath.Join(t.TempDir(), "custom-state")
+	mochyHome := filepath.Join(t.TempDir(), "shared-mochy")
+
+	// Custom state dir without MOCHY_HOME stays isolated.
+	if got := resolveSharedCLIDir(customState, func(string) string { return "" }); got != "" {
+		t.Fatalf("resolveSharedCLIDir(custom, empty) = %q, want empty", got)
+	}
+	// Explicit MOCHY_HOME always wins.
+	got := resolveSharedCLIDir(customState, func(k string) string {
+		if k == "MOCHY_HOME" {
+			return mochyHome
+		}
+		return ""
+	})
+	if got != absOrClean(mochyHome) {
+		t.Fatalf("resolveSharedCLIDir(MOCHY_HOME) = %q, want %q", got, absOrClean(mochyHome))
+	}
+}
+
+func TestControllerCLIAdoptionAndSync(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+
+	t.Run("CLI to Desktop adoption reuses MachineID without starting new pairing", func(t *testing.T) {
+		t.Parallel()
+		_, cliKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliDir := filepath.Join(t.TempDir(), "mochy-cli")
+		if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+			Server:    srvURL,
+			MachineID: "mach-cli-adopt",
+			Name:      "CLI Mac",
+		}, cliKey); err != nil {
+			t.Fatal(err)
+		}
+
+		st := &shellState{Mode: modeWeb, ExecutorEnabled: true}
+		c, _ := newTestController(t, st, "")
+		c.cliDir = cliDir
+		syncInitialCLIDir(c.stateDir, cliDir, "", "", st)
+		if st.WebURL != srvURL {
+			t.Fatalf("adopted WebURL = %q, want %q", st.WebURL, srvURL)
+		}
+		if st.Pairings[srvURL].MachineID != "mach-cli-adopt" {
+			t.Fatalf("adopted MachineID = %q, want mach-cli-adopt", st.Pairings[srvURL].MachineID)
+		}
+
+		c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
+			t.Error("startPair must not be called when CLI pairing was adopted")
+			return nil, errors.New("unexpected")
+		}
+		gotMachine := make(chan string, 1)
+		c.remote.runClient = func(ctx context.Context, cfg wsclient.Config) error {
+			gotMachine <- cfg.MachineID
+			<-ctx.Done()
+			return nil
+		}
+
+		c.enterMode(modeWeb, srvURL, true)
+		select {
+		case id := <-gotMachine:
+			if id != "mach-cli-adopt" {
+				t.Fatalf("runClient MachineID = %q, want mach-cli-adopt", id)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("remote executor did not start with adopted CLI pairing")
+		}
+		c.shutdown()
+	})
+
+	t.Run("Desktop to CLI sync writes pairing to cliDir and leaves other-server CLI untouched", func(t *testing.T) {
+		t.Parallel()
+		_, deskKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliDir := filepath.Join(t.TempDir(), "mochy-cli-sync")
+		st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+		c, _ := newTestController(t, st, srvURL)
+		c.cliDir = cliDir
+		c.remote.runClient = func(ctx context.Context, _ wsclient.Config) error {
+			<-ctx.Done()
+			return nil
+		}
+
+		c.handlePaired(srvURL, "mach-desk-1", "Desk Mac", deskKey)
+		loaded, loadedKey, err := wsclient.LoadPairing(cliDir)
+		if err != nil {
+			t.Fatalf("LoadPairing(cliDir): %v", err)
+		}
+		if loaded.Server != srvURL || loaded.MachineID != "mach-desk-1" || !loadedKey.Equal(deskKey) {
+			t.Fatalf("cliDir pairing mismatch: %+v", loaded)
+		}
+
+		// Pairing to a different server leaves cliDir untouched.
+		_, otherKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.handlePaired("https://other.example.com", "mach-other", "Other", otherKey)
+		still, _, err := wsclient.LoadPairing(cliDir)
+		if err != nil {
+			t.Fatalf("LoadPairing(cliDir) after other server: %v", err)
+		}
+		if still.Server != srvURL || still.MachineID != "mach-desk-1" {
+			t.Fatalf("other server overwrote cliDir: %+v", still)
+		}
+		c.shutdown()
+	})
+}
+
+func TestControllerCLILockHandoffAndRevocation(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+
+	t.Run("yields with cli_active while CLI holds lock and auto-connects when released", func(t *testing.T) {
+		t.Parallel()
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliDir := filepath.Join(t.TempDir(), "mochy-cli-lock")
+		if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+			Server:    srvURL,
+			MachineID: "mach-lock-1",
+			Name:      "Shared Mac",
+		}, key); err != nil {
+			t.Fatal(err)
+		}
+
+		st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+		c, _ := newTestController(t, st, srvURL)
+		c.cliDir = cliDir
+		c.remote.lockRetryInterval = 20 * time.Millisecond
+
+		var locked atomic.Bool
+		locked.Store(true)
+		c.remote.lockDir = func(dir string) (*os.File, error) {
+			if locked.Load() {
+				return nil, wsclient.ErrDirLocked
+			}
+			return wsclient.LockDir(dir)
+		}
+		connected := make(chan string, 1)
+		c.remote.runClient = func(ctx context.Context, cfg wsclient.Config) error {
+			if cfg.OnState != nil {
+				cfg.OnState(wsclient.StateConnected, nil)
+			}
+			connected <- cfg.MachineID
+			<-ctx.Done()
+			return nil
+		}
+
+		c.enterMode(modeWeb, srvURL, true)
+		testkit.Eventually(t, "execStateCLIActive while lock held", testkit.Patience, func() bool {
+			snap := c.menuState()
+			return snap.ExecState == execStateCLIActive && snap.execToggleLabel() == "本机执行器（终端运行中）"
+		})
+
+		// Release CLI lock; Desktop should acquire and connect automatically.
+		locked.Store(false)
+		select {
+		case id := <-connected:
+			if id != "mach-lock-1" {
+				t.Fatalf("connected machine = %q, want mach-lock-1", id)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Desktop did not take over after CLI lock released")
+		}
+		c.shutdown()
+	})
+
+	t.Run("lock release after CLI revocation clears Desktop pairing without connecting", func(t *testing.T) {
+		t.Parallel()
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliDir := filepath.Join(t.TempDir(), "mochy-cli-rev")
+		if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+			Server:    srvURL,
+			MachineID: "mach-lock-rev",
+			Name:      "Revoked Mac",
+		}, key); err != nil {
+			t.Fatal(err)
+		}
+
+		st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+		c, _ := newTestController(t, st, srvURL)
+		c.cliDir = cliDir
+		c.remote.lockRetryInterval = 20 * time.Millisecond
+
+		var locked atomic.Bool
+		locked.Store(true)
+		c.remote.lockDir = func(dir string) (*os.File, error) {
+			if locked.Load() {
+				return nil, wsclient.ErrDirLocked
+			}
+			return wsclient.LockDir(dir)
+		}
+		c.remote.runClient = func(context.Context, wsclient.Config) error {
+			t.Error("runClient must not be called after CLI cleared revoked pairing")
+			return nil
+		}
+
+		c.enterMode(modeWeb, srvURL, true)
+		testkit.Eventually(t, "execStateCLIActive before CLI revocation", testkit.Patience, func() bool {
+			return c.remote.status() == execStateCLIActive
+		})
+
+		if err := wsclient.ClearPairing(cliDir, "mach-lock-rev"); err != nil {
+			t.Fatal(err)
+		}
+		locked.Store(false)
+
+		testkit.Eventually(t, "Desktop pairing cleared after CLI revocation", testkit.Patience, func() bool {
+			c.mu.Lock()
+			_, paired := c.state.Pairings[srvURL]
+			prompted := c.state.AutoPairPrompted[srvURL]
+			c.mu.Unlock()
+			return !paired && prompted && c.remote.status() == execStateStopped
+		})
+		c.shutdown()
+	})
+}
+
+func TestControllerZeroClickAutoConfirmNudgeWakesPollImmediately(t *testing.T) {
+	t.Parallel()
+	_, privKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var confirmed atomic.Bool
+	firstPoll := make(chan struct{})
+	var firstPollOnce sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/machine/v1/pair/poll":
+			firstPollOnce.Do(func() { close(firstPoll) })
+			if confirmed.Load() {
+				_ = json.NewEncoder(w).Encode(proto.PairPollResponse{Status: proto.PairConfirmed, MachineName: "Silent Mac"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(proto.PairPollResponse{Status: proto.PairPending})
+		case "/api/machine/v1/pair/finalize":
+			_ = json.NewEncoder(w).Encode(proto.PairFinalizeResponse{MachineID: "mach-silent-1"})
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	st := &shellState{Mode: modeWeb, WebURL: srv.URL, ExecutorEnabled: true}
+	c, w := newTestController(t, st, srv.URL)
+	c.remote.pairPollInterval = 30 * time.Second // proves nudge wakes poll immediately without waiting 30s
+	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
+		return &wsclient.StartedPair{
+			Server: srv.URL,
+			Key:    privKey,
+			Resp: proto.PairStartResponse{
+				PairID:    "pair-fast",
+				Code:      "ABCD-EFGH",
+				VerifyURL: srv.URL + "/chat/settings/devices?pair=tok-fast",
+			},
+			TTL: time.Minute,
+		}, nil
+	}
+	connected := make(chan string, 1)
+	c.remote.runClient = func(ctx context.Context, cfg wsclient.Config) error {
+		connected <- cfg.MachineID
+		<-ctx.Done()
+		return nil
+	}
+
+	c.enterMode(modeWeb, srv.URL, true)
+	if got := w.pageURL(); got != srv.URL {
+		t.Fatalf("pageURL() = %q, want %q", got, srv.URL)
+	}
+	scripts := w.navigationScripts()
+	if len(scripts) != 2 || !strings.Contains(scripts[1], `"token":"tok-fast"`) {
+		t.Fatalf("expected auto-confirm script with token, got %v", scripts)
+	}
+
+	// Wait for the initial pending poll, then flip to confirmed and send the
+	// mochy:pair-confirmed bridge message to wake polling immediately.
+	<-firstPoll
+	confirmed.Store(true)
+	msg, err := json.Marshal(bridgeMessage{Type: bridgeMsgPairConfirmed, ID: "pair-fast"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := handleWebBridgeMessageForOS(
+		t.Context(), "darwin", modeWeb, false, srv.URL, nil, nil, string(msg),
+		&application.OriginInfo{Origin: srv.URL, IsMainFrame: true},
+		nil, c.handlePairConfirmed,
+	)
+	if !ok {
+		t.Fatal("mochy:pair-confirmed bridge message was not accepted")
+	}
+
+	select {
+	case id := <-connected:
+		if id != "mach-silent-1" {
+			t.Fatalf("connected machine = %q, want mach-silent-1", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nudge did not wake pairing poll immediately")
+	}
+	c.shutdown()
+}
+
+func TestControllerPreLoginQuitDoesNotMarkPromptedAndRevokePreventsAutoRePair(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+	_, privKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Pre-login quit leaves AutoPairPrompted false in shell.json.
+	st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+	c, _ := newTestController(t, st, srvURL)
+	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
+		return &wsclient.StartedPair{Server: srvURL, Key: privKey, Resp: proto.PairStartResponse{PairID: "p-pre", Code: "AAAA-BBBB"}, TTL: time.Minute}, nil
+	}
+	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair) (proto.PairPollResponse, error) {
+		<-ctx.Done()
+		return proto.PairPollResponse{}, ctx.Err()
+	}
+
+	c.enterMode(modeWeb, srvURL, true)
+	c.shutdown()
+
+	reloaded, err := loadOrInitShellState(c.stateDir, srvURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.AutoPairPrompted[srvURL] {
+		t.Fatal("quitting before login/confirmation must not mark AutoPairPrompted")
+	}
+
+	// 2. Revoking a paired machine sets AutoPairPrompted=true and prevents auto-re-pair.
+	st2 := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+	c2, _ := newTestController(t, st2, srvURL)
+	if err := commitServerPairing(c2.stateDir, st2, srvURL, "mach-rev2", "Rev2", privKey); err != nil {
+		t.Fatal(err)
+	}
+	c2.remote.runClient = func(context.Context, wsclient.Config) error {
+		return wsclient.ErrRevoked
+	}
+	c2.enterMode(modeWeb, srvURL, true)
+	testkit.Eventually(t, "revoked pairing cleared and AutoPairPrompted set", testkit.Patience, func() bool {
+		c2.mu.Lock()
+		_, paired := c2.state.Pairings[srvURL]
+		prompted := c2.state.AutoPairPrompted[srvURL]
+		c2.mu.Unlock()
+		return !paired && prompted
+	})
+
+	c2.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
+		t.Error("auto-pair must not restart after explicit revocation")
+		return nil, errors.New("unexpected")
+	}
+	c2.enterMode(modeWeb, srvURL, true)
+	c2.shutdown()
 }

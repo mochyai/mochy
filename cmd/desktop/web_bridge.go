@@ -21,6 +21,7 @@ const (
 	bridgeMsgNotify        = "mochy:host-notify"
 	bridgeMsgHardReload    = "mochy:hard-reload"
 	bridgeMsgAuthLogin     = "mochy:auth-login"
+	bridgeMsgPairConfirmed = "mochy:pair-confirmed"
 )
 
 type bridgeMessage struct {
@@ -288,16 +289,19 @@ func resolveNotifPermScript(reqID string, acc hostui.Access) (string, error) {
 }
 
 // handleWebBridgeMessage validates origin and frame requirements for ModeWeb
-// host bridge messages and delegates through hostui.NewScreen(ui) or onAuthLogin.
+// host bridge messages and delegates through hostui.NewScreen(ui), onAuthLogin,
+// or onPairConfirmed.
 func handleWebBridgeMessage(ctx context.Context, mode shellMode, onCard bool, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
-	onAuthLogin func(returnTo, loginURL string, ack func())) bool {
-	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, onCard, webURL, ui, win, message, originInfo, onAuthLogin)
+	onAuthLogin func(returnTo, loginURL string, ack func()),
+	onPairConfirmed func(pairID string)) bool {
+	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, onCard, webURL, ui, win, message, originInfo, onAuthLogin, onPairConfirmed)
 }
 
 func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMode, onCard bool, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
-	onAuthLogin func(returnTo, loginURL string, ack func())) bool {
+	onAuthLogin func(returnTo, loginURL string, ack func()),
+	onPairConfirmed func(pairID string)) bool {
 	if mode != modeWeb || onCard || webURL == "" {
 		return false
 	}
@@ -319,6 +323,12 @@ func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMod
 			}
 		}
 		onAuthLogin(msg.ReturnTo, msg.URL, ack)
+		return true
+	case bridgeMsgPairConfirmed:
+		if onPairConfirmed == nil {
+			return false
+		}
+		onPairConfirmed(msg.ID)
 		return true
 	case bridgeMsgHardReload:
 		if win != nil {

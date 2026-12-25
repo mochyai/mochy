@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/mochyai/mochy/internal/host/app"
@@ -48,16 +49,29 @@ func runHeadlessWeb(ctx context.Context, cfg config, args []string, open func(ap
 	if err != nil {
 		return err
 	}
+	cliDir := resolveSharedCLIDir(stateDir, os.Getenv)
+	if cliDir != "" {
+		syncInitialCLIDir(stateDir, cliDir, cfg.WebURL, defURL, st)
+	}
 	webURL := cfg.WebURL
 	if webURL == "" {
 		webURL = st.WebURL
 	}
 
+	var stateMu sync.Mutex
 	revokedCh := make(chan error, 1)
 	rm := newRemoteExecManager(stateDir, loginEnv(sigCtx), nil, func(server, machineID string) {
+		stateMu.Lock()
+		st.ensureMaps()
+		st.AutoPairPrompted[server] = true
 		if err := clearServerPairing(stateDir, st, server, machineID); err != nil {
 			slog.Warn("desktop: clear revoked pairing", "err", err)
 		}
+		if err := saveShellState(stateDir, st); err != nil {
+			slog.Warn("desktop: save revoked shell state", "err", err)
+		}
+		stateMu.Unlock()
+		clearCLIDirPairing(cliDir, machineID)
 		select {
 		case revokedCh <- wsclient.ErrRevoked:
 		default:
@@ -66,12 +80,11 @@ func runHeadlessWeb(ctx context.Context, cfg config, args []string, open func(ap
 	defer rm.stop()
 
 	if st.ExecutorEnabled && webURL != "" {
-		if p, ok := st.Pairings[webURL]; ok {
-			key, err := loadServerKey(stateDir, p)
-			if err != nil {
-				return err
-			}
-			if err := rm.start(sigCtx, webURL, p, key); err != nil {
+		stateMu.Lock()
+		p, key, sharedCLIDir, ok := resolveServerPairing(stateDir, cliDir, st, webURL)
+		stateMu.Unlock()
+		if ok {
+			if err := rm.start(sigCtx, webURL, p, key, sharedCLIDir); err != nil {
 				return err
 			}
 		}

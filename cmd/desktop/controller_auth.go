@@ -40,12 +40,6 @@ func (c *controller) beginBrowserAuth(returnTo, fallbackLoginURL string, ack fun
 	if ack != nil {
 		ack()
 	}
-	// Preserve active pairing VerifyURL so completing login in a fresh WebView
-	// (e.g. if the window was closed during browser login) still lands directly
-	// on the pairing confirmation route.
-	if pv := c.remote.pendingVerifyURL(); pv != "" {
-		returnTo = pv
-	}
 	if allowInWin {
 		c.handleAuthFallbackInWindowLocked(webURL, resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL))
 		return
@@ -151,6 +145,6 @@ func (c *controller) cancelAuthAndReload() {
 		return
 	}
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-	c.w.setWebMode(webURL, "", title, c.remoteRuns(), true)
+	c.w.setWebMode(webURL, title, c.remoteRuns(), true)
 	c.syncMenus()
 }

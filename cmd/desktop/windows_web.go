@@ -38,9 +38,7 @@ func (w *windows) restoreLocalView(title string) {
 }
 
 // setWebMode configures ModeWeb to serve a validated normalized serverURL.
-// If oneShotURL is non-empty, only the front/single window navigates to it
-// without mutating w.webURL, so subsequent new windows always open serverURL.
-func (w *windows) setWebMode(serverURL, oneShotURL, title string, runs func(context.Context) (int, error), ensureWindow bool) {
+func (w *windows) setWebMode(serverURL, title string, runs func(context.Context) (int, error), ensureWindow bool) {
 	w.mu.Lock()
 	w.mode = modeWeb
 	w.webReady = true
@@ -64,25 +62,15 @@ func (w *windows) setWebMode(serverURL, oneShotURL, title string, runs func(cont
 			if !ensureWindow {
 				return
 			}
-			var win application.Window
-			if oneShotURL != "" {
-				win = w.createWindow(title, oneShotURL, "")
-			} else {
-				win = w.newWindow()
-			}
-			if win != nil {
+			if win := w.newWindow(); win != nil {
 				win.Focus()
 			}
 			return
 		}
-		for i, win := range all {
+		for _, win := range all {
 			win.SetTitle(title)
-			target := serverURL
-			if i == 0 && oneShotURL != "" {
-				target = oneShotURL
-			}
-			if target != "" {
-				win.SetURL(target)
+			if serverURL != "" {
+				win.SetURL(serverURL)
 			}
 		}
 		if ensureWindow {
@@ -160,15 +148,13 @@ func (w *windows) openAuthCompletePost(html, script, title string, runs func(con
 	})
 }
 
-// openOneShotURL clears any active card and navigates only the front window
-// (or opens one focused window) to u without mutating w.webURL, used for
-// one-time pairing verification links.
-func (w *windows) openOneShotURL(u, title string) {
+// ensureWebWindow opens a focused web window only when none is open, leaving
+// existing windows on their current route.
+func (w *windows) ensureWebWindow(title string) {
 	w.mu.Lock()
-	w.card = cardRenderState{}
 	w.windowTitle = title
 	w.mu.Unlock()
-	if u == "" || w.app == nil {
+	if w.app == nil {
 		return
 	}
 	w.post(func() {
@@ -176,15 +162,33 @@ func (w *windows) openOneShotURL(u, title string) {
 			return
 		}
 		w.tray()
-		all := w.app.Window.GetAll()
-		if len(all) == 0 {
-			w.createWindow(title, u, "").Focus()
+		if len(w.app.Window.GetAll()) == 0 {
+			if win := w.newWindow(); win != nil {
+				win.Focus()
+			}
+		}
+	})
+}
+
+// execOnWebWindows runs script on every open window while in ModeWeb without
+// an active connection card.
+func (w *windows) execOnWebWindows(script string) {
+	if script == "" || w.app == nil {
+		return
+	}
+	w.post(func() {
+		if !w.ready() {
 			return
 		}
-		all[0].SetTitle(title)
-		all[0].SetURL(u)
-		all[0].Show()
-		all[0].Focus()
+		w.mu.Lock()
+		ok := w.mode == modeWeb && !w.card.active
+		w.mu.Unlock()
+		if !ok {
+			return
+		}
+		for _, win := range w.app.Window.GetAll() {
+			win.ExecJS(script)
+		}
 	})
 }
 
@@ -310,10 +314,16 @@ func (w *windows) navigationScripts() []string {
 	if err != nil {
 		return nil
 	}
-	if hardReload {
-		return []string{script, hardReloadScript}
+	scripts := []string{script}
+	if w.ctrl != nil {
+		if pairScript := w.ctrl.pendingPairScript(webURL); pairScript != "" {
+			scripts = append(scripts, pairScript)
+		}
 	}
-	return []string{script}
+	if hardReload {
+		scripts = append(scripts, hardReloadScript)
+	}
+	return scripts
 }
 
 func (w *windows) onNavigationFinished(win application.Window) {
@@ -335,10 +345,14 @@ func (w *windows) handleRawMessage(win application.Window, message string, origi
 		return
 	}
 	var onAuthLogin func(returnTo, loginURL string, ack func())
+	var onPairConfirmed func(pairID string)
 	if w.ctrl != nil {
 		onAuthLogin = func(returnTo, loginURL string, ack func()) {
 			go w.ctrl.beginBrowserAuth(returnTo, loginURL, ack)
 		}
+		onPairConfirmed = func(pairID string) {
+			w.ctrl.handlePairConfirmed(pairID)
+		}
 	}
-	handleWebBridgeMessage(w.ctx, mode, card.active, webURL, w.ui, win, message, originInfo, onAuthLogin)
+	handleWebBridgeMessage(w.ctx, mode, card.active, webURL, w.ui, win, message, originInfo, onAuthLogin, onPairConfirmed)
 }

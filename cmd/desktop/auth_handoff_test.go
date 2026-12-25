@@ -299,8 +299,8 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 		t.Fatalf("allowInWindowAuth bypass should skip /api/auth/desktop/start; starts=%d, want 3", afterBypass)
 	}
 
-	// 4. Active pairing VerifyURL overrides return_to so completing login in a fresh
-	// WebView still lands directly on the pairing confirmation route.
+	// 4. Active pending pairing keeps return_to on the normal chat route
+	// (silent auto-confirm completes inside the same-origin window after login).
 	pairGate := make(chan struct{})
 	defer close(pairGate)
 	verifyURL := srv.URL + "/chat/environments?pair=secret-tok"
@@ -315,15 +315,15 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 			return proto.PairPollResponse{}, ctx.Err()
 		}
 	}
-	if _, err := c.remote.beginPairing(t.Context(), srv.URL, nil); err != nil {
+	if err := c.remote.beginPairing(t.Context(), srv.URL, nil); err != nil {
 		t.Fatal(err)
 	}
 	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
 	mu.Lock()
 	lastRT := returnTos[len(returnTos)-1]
 	mu.Unlock()
-	if lastRT != verifyURL {
-		t.Fatalf("beginBrowserAuth return_to = %q, want active pairing VerifyURL %q", lastRT, verifyURL)
+	if lastRT != srv.URL+"/chat" {
+		t.Fatalf("beginBrowserAuth return_to = %q, want %q", lastRT, srv.URL+"/chat")
 	}
 
 	c.shutdown()

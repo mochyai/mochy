@@ -102,6 +102,22 @@ func StartPair(ctx context.Context, hc *http.Client, server, clientVersion strin
 	}, nil
 }
 
+// PollPair performs a single signed poll request for a started pairing.
+func PollPair(ctx context.Context, hc *http.Client, started *StartedPair) (proto.PairPollResponse, error) {
+	if started == nil || len(started.Key) != ed25519.PrivateKeySize || started.Resp.PairID == "" {
+		return proto.PairPollResponse{}, errors.New("poll pairing: invalid pairing state")
+	}
+	req := proto.PairSignedRequest{
+		PairID: started.Resp.PairID,
+		Sig:    ed25519.Sign(started.Key, domain.PairSigningBytes(domain.PairingID(started.Resp.PairID), domain.PairActionPoll)),
+	}
+	var poll proto.PairPollResponse
+	if err := postJSON(ctx, httpClientOrDefault(hc), APIURL(started.Server, proto.PathPairPoll), req, &poll); err != nil {
+		return proto.PairPollResponse{}, err
+	}
+	return poll, nil
+}
+
 // WaitConfirmed polls until the web user confirms the pairing code. Transient
 // failures (network, 5xx, 429) are retried until deadline; any other error
 // means the pairing is gone and is returned immediately.
@@ -122,10 +138,6 @@ func WaitConfirmed(ctx context.Context, hc *http.Client, clk kernel.Clock, start
 	if report == nil {
 		report = func(error) {}
 	}
-	req := proto.PairSignedRequest{
-		PairID: started.Resp.PairID,
-		Sig:    ed25519.Sign(started.Key, domain.PairSigningBytes(domain.PairingID(started.Resp.PairID), domain.PairActionPoll)),
-	}
 	var lastErr error
 	for {
 		if clk.Now().After(deadline) {
@@ -134,8 +146,7 @@ func WaitConfirmed(ctx context.Context, hc *http.Client, clk kernel.Clock, start
 			}
 			return proto.PairPollResponse{}, errors.New("the one-time code expired before it was confirmed; run the command again for a new code")
 		}
-		var poll proto.PairPollResponse
-		err := postJSON(ctx, hc, APIURL(started.Server, proto.PathPairPoll), req, &poll)
+		poll, err := PollPair(ctx, hc, started)
 		switch {
 		case err == nil && poll.Status == proto.PairConfirmed:
 			return poll, nil

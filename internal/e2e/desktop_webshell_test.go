@@ -19,6 +19,8 @@ import (
 
 	"github.com/mochyai/mochy/internal/identity/oidc/oidctest"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	"github.com/mochyai/mochy/internal/machine/proto"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
@@ -299,5 +301,144 @@ func TestDesktopOIDCBrowserHandoffRoundTrip(t *testing.T) {
 	apiResp.Body.Close()
 	if apiResp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/models with desktop handoff cookie = %d, want 200", apiResp.StatusCode)
+	}
+}
+
+// Full-stack zero-click auto-pair (POST /api/machines/pair/confirm ->
+// FinalizePair -> 1 machine created) and shared CLI + Desktop identity via
+// MOCHY_HOME (same MachineID, still 1 machine on server, OS lock handoff
+// yields while CLI runs and takes over cleanly when CLI stops).
+func TestDesktopZeroClickPairAndSharedCLILockHandoff(t *testing.T) {
+	t.Parallel()
+	if !supported() {
+		t.Skip("desktop is built for darwin and linux only")
+	}
+
+	dir := t.TempDir()
+	srv := startServer(t, "server", "sqlite:"+filepath.Join(dir, "srv-state"), filepath.Join(dir, "srv-state"), machinesConfig(t, 5)...)
+	serverURL := "http://" + srv.addr()
+
+	// 1. Zero-click auto-confirm protocol: StartPair -> POST /api/machines/pair/confirm
+	// with token (or code fallback) -> PollPair -> FinalizePair.
+	started, err := wsclient.StartPair(t.Context(), nil, serverURL, "e2e")
+	if err != nil {
+		t.Fatalf("StartPair: %v", err)
+	}
+	confirmPayload := map[string]any{"code": started.Resp.Code, "name": ""}
+	if u, perr := url.Parse(started.Resp.VerifyURL); perr == nil {
+		if tok := u.Query().Get("pair"); tok != "" {
+			confirmPayload = map[string]any{"token": tok, "name": ""}
+		}
+	}
+	srv.call(http.MethodPost, "/api/machines/pair/confirm", confirmPayload, http.StatusOK, nil)
+
+	poll, err := wsclient.PollPair(t.Context(), nil, started)
+	if err != nil || poll.Status != proto.PairConfirmed {
+		t.Fatalf("PollPair = (%+v, %v), want confirmed", poll, err)
+	}
+	fin, err := wsclient.FinalizePair(t.Context(), nil, started)
+	if err != nil || fin.MachineID == "" {
+		t.Fatalf("FinalizePair = (%+v, %v)", fin, err)
+	}
+
+	countMachines := func() int {
+		var out struct {
+			Machines []struct {
+				ID string `json:"id"`
+			} `json:"machines"`
+		}
+		srv.call(http.MethodGet, "/api/v1/machines", nil, http.StatusOK, &out)
+		return len(out.Machines)
+	}
+	if n := countMachines(); n != 1 {
+		t.Fatalf("machines count after zero-click pair = %d, want 1", n)
+	}
+
+	// 2. Store the finalized pairing in a shared MOCHY_HOME, start real cmd/mochy,
+	// then start real cmd/desktop --headless --mode=web with the same MOCHY_HOME.
+	sharedHome := filepath.Join(dir, "mochy-home")
+	cliWork := filepath.Join(dir, "cli-work")
+	deskState := filepath.Join(dir, "desktop-state")
+	deskHome := filepath.Join(dir, "desktop-home")
+	for _, d := range []string{sharedHome, cliWork, deskState, deskHome} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wsclient.CommitPairing(sharedHome, &wsclient.StoredPairing{
+		Server:    serverURL,
+		MachineID: fin.MachineID,
+		Name:      poll.MachineName,
+	}, started.Key); err != nil {
+		t.Fatalf("CommitPairing: %v", err)
+	}
+
+	cli := spawn(t, "mochy-cli", bins.mochy, "run", "--workdir", cliWork)
+	cli.cmd.Env = append(withoutEnv(os.Environ(), "HOME", "ZDOTDIR", "MOCHY_HOME"), "HOME="+deskHome, "MOCHY_HOME="+sharedHome)
+	cli.begin()
+	eventually(t, "cmd/mochy online", func() bool {
+		return srv.online(fin.MachineID) && srv.holds(fin.MachineID)
+	})
+
+	// Launch Desktop with empty stateDir + shared MOCHY_HOME: it must adopt
+	// fin.MachineID into shell.json and yield while cmd/mochy holds the lock.
+	desk := spawn(t, "desktop-shared", bins.desktop,
+		"--state-dir", deskState,
+		"--headless",
+		"--mode", "web",
+		"--web-url", serverURL,
+	)
+	desk.cmd.Env = append(withoutEnv(os.Environ(), "HOME", "ZDOTDIR", "MOCHY_HOME"), "HOME="+deskHome, "MOCHY_HOME="+sharedHome)
+	desk.begin()
+
+	eventually(t, "desktop adopted CLI pairing into shell.json", func() bool {
+		raw, err := os.ReadFile(filepath.Join(deskState, "shell.json"))
+		if err != nil {
+			return false
+		}
+		return strings.Contains(string(raw), fin.MachineID)
+	})
+	if n := countMachines(); n != 1 {
+		t.Fatalf("machines count while CLI+Desktop share MOCHY_HOME = %d, want 1", n)
+	}
+
+	// Stop CLI: Desktop must acquire the OS lock and take over the same MachineID.
+	cli.terminate()
+	select {
+	case <-cli.exited:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("cmd/mochy did not exit\n%s", cli.logs())
+	}
+
+	eventually(t, "desktop took over machine after CLI exit", func() bool {
+		return srv.online(fin.MachineID) && srv.holds(fin.MachineID)
+	})
+	if n := countMachines(); n != 1 {
+		t.Fatalf("machines count after Desktop takeover = %d, want 1", n)
+	}
+
+	up := fakeoai.New(t,
+		fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "call_sw", Name: "Environment", Arguments: useOnce(fin.MachineID)}}},
+		fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "call_exec", Name: "exec_command", Arguments: `{"cmd":"echo handoff-$((6*7))"}`}}},
+		fakeoai.Text("handoff ok"),
+	)
+	preset := srv.configure(up, "shell")
+	adm := srv.newTree(preset, "run after CLI to Desktop handoff")
+	es := srv.follow(adm, "").toEnd(t)
+	if end := es[len(es)-1]; end.Type != "RUN_FINISHED" {
+		t.Fatalf("run ended with %s after %s", end.Raw, types(es))
+	}
+	if reqs := up.Requests(); len(reqs) != 3 || !strings.Contains(string(reqs[2].Body), "handoff-42") {
+		t.Fatalf("unexpected tool output after handoff: %d reqs", len(reqs))
+	}
+
+	desk.terminate()
+	select {
+	case <-desk.exited:
+		if desk.err != nil {
+			t.Fatalf("desktop-shared exit error = %v\n%s", desk.err, desk.logs())
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatalf("desktop-shared did not exit cleanly\n%s", desk.logs())
 	}
 }

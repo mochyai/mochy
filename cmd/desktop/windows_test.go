@@ -328,10 +328,11 @@ func TestWebModeReadyAndBrowserURL(t *testing.T) {
 	if got := w.browserURL(); got != "https://mochy.example.com" {
 		t.Fatalf("browserURL() = %q, want server URL", got)
 	}
-	// Opening a one-shot pairing URL must leave w.webURL / pageURL() unchanged.
-	w.openOneShotURL("https://mochy.example.com/pair?token=secret", "Mochy")
+	// ensureWebWindow and execOnWebWindows leave w.webURL / pageURL() unchanged.
+	w.ensureWebWindow("Mochy")
+	w.execOnWebWindows("void 0;")
 	if got := w.pageURL(); got != "https://mochy.example.com" {
-		t.Fatalf("pageURL() mutated by openOneShotURL: got %q", got)
+		t.Fatalf("pageURL() mutated: got %q", got)
 	}
 	// Reload on edit or setup card is a no-op (never panics or clobbers card).
 	w.card = cardRenderState{active: true, mode: cardModeEdit, html: "<form>"}

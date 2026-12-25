@@ -41,29 +41,6 @@ func resolvedDefaultWebURL() string {
 	return norm
 }
 
-func (c *controller) markAutoPairPrompted(server string) {
-	c.mu.Lock()
-	c.state.ensureMaps()
-	c.state.AutoPairPrompted[server] = true
-	if err := saveShellState(c.stateDir, c.state); err != nil {
-		slog.Warn("desktop: save shell state", "err", err)
-	}
-	c.mu.Unlock()
-}
-
-func (c *controller) clearPairing(server, machineID string) {
-	c.mu.Lock()
-	if err := clearServerPairing(c.stateDir, c.state, server, machineID); err != nil {
-		slog.Warn("desktop: clear pairing", "server", server, "err", err)
-	}
-	c.mu.Unlock()
-}
-
-func (c *controller) handleRevoked(server, machineID string) {
-	c.clearPairing(server, machineID)
-	c.syncMenus()
-}
-
 func (c *controller) confirm(title, action, msgOne, msgMany, msgUnknown string, fn func()) {
 	if c.confirmFn != nil {
 		c.confirmFn(title, action, msgOne, msgMany, msgUnknown, fn)
@@ -204,7 +181,7 @@ func (c *controller) cancelCard() {
 		return
 	}
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-	c.w.setWebMode(webURL, "", title, c.remoteRuns(), true)
+	c.w.setWebMode(webURL, title, c.remoteRuns(), true)
 	c.syncMenus()
 }
 
@@ -269,10 +246,9 @@ func (c *controller) requestToggleExecutor() {
 	mode := c.activeMode
 	onCard := c.curCard.active
 	webURL := c.activeWebURL
-	pairing, paired := c.state.Pairings[webURL]
 	c.mu.Unlock()
-	if mode == modeWeb && !onCard && webURL != "" && paired {
-		c.startPairedExecutorLocked(webURL, pairing)
+	if mode == modeWeb && !onCard && webURL != "" {
+		c.startPairedExecutorLocked(webURL)
 	}
 	c.syncMenus()
 }
@@ -295,22 +271,20 @@ func (c *controller) requestPairExecutor() {
 			defer c.opMu.Unlock()
 			c.mu.Lock()
 			c.state.ExecutorEnabled = true
-			c.state.ensureMaps()
-			c.state.AutoPairPrompted[webURL] = true
 			if err := saveShellState(c.stateDir, c.state); err != nil {
 				slog.Warn("desktop: save shell state", "err", err)
 			}
 			c.mu.Unlock()
 			// Keep any currently running executor alive until the user confirms
 			// pairing; handlePaired replaces it cleanly once finalized.
-			vURL, err := c.remote.beginPairing(c.ctx, webURL, c.handlePaired)
-			if err != nil {
+			if err := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); err != nil {
 				slog.Warn("desktop: pair start failed", "server", webURL, "err", err)
 				c.syncMenus()
 				return
 			}
 			title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-			c.w.openOneShotURL(vURL, title)
+			c.w.ensureWebWindow(title)
+			c.pushPendingPairScript(webURL)
 			c.syncMenus()
 		},
 	)

@@ -54,6 +54,8 @@ func (s menuSnapshot) execToggleLabel() string {
 	switch s.ExecState {
 	case execStateConnected:
 		return "本机执行器（已连接）"
+	case execStateCLIActive:
+		return "本机执行器（终端运行中）"
 	case execStateReconnecting:
 		return "本机执行器（重连中…）"
 	case execStateConnecting:
