@@ -10,23 +10,36 @@ import (
 
 // loops is the Runtime's Worker: work's loops plus the process loops
 // beside them (execution's batcher, identity's revocation watch, capture's
-// consent cache) and the local-machine link desktop's start step opens.
+// consent cache, capabilities refresh, hint watchers) and the local-machine
+// link desktop's start step opens.
 type loops struct {
-	work   Worker
-	stack  *stack
-	watch  func(ctx context.Context)
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	bg     sync.WaitGroup
-	link   io.Closer
+	work        Worker
+	stack       *stack
+	watch       func(ctx context.Context)
+	capsRefresh func(ctx context.Context)
+	mu          sync.Mutex
+	started     bool
+	drained     bool
+	cancel      context.CancelFunc
+	bg          sync.WaitGroup
+	link        io.Closer
 }
 
 func (l *loops) Start(ctx context.Context) {
 	bctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	l.mu.Lock()
+	if l.started || l.drained {
+		l.mu.Unlock()
+		cancel()
+		return
+	}
+	l.started = true
 	l.cancel = cancel
 	l.mu.Unlock()
 	bgRuns := []func(context.Context){l.stack.RunBatcher, l.watch, l.stack.Capture.Cache.Run}
+	if l.capsRefresh != nil {
+		bgRuns = append(bgRuns, l.capsRefresh)
+	}
 	if l.stack.Model.CatalogSync != nil {
 		bgRuns = append(bgRuns, l.stack.Model.CatalogSync.Run)
 	}
@@ -38,13 +51,14 @@ func (l *loops) Start(ctx context.Context) {
 	}
 	for _, run := range bgRuns {
 		l.bg.Add(1)
-		go func() {
+		go func(fn func(context.Context)) {
 			defer l.bg.Done()
-			run(bctx)
-		}()
+			fn(bctx)
+		}(run)
 	}
 	// A stop, a send-now and a switch-now made on another process must
-	// reach the attempts work starts from the first one on.
+	// reach the attempts work starts from the first one on. All three
+	// subscribe synchronously and stop when bctx is cancelled on Drain.
 	l.stack.Exec.StopWatch().Start(bctx)
 	l.stack.Batches.Start(bctx, l.stack.DB.Hints())
 	l.stack.Model.Router.WatchSwitches(bctx)
@@ -59,7 +73,9 @@ func (l *loops) Drain(ctx context.Context, grace time.Duration) int {
 	l.stack.StartDrain()
 	forced := l.work.Drain(ctx, grace)
 	l.mu.Lock()
+	l.drained = true
 	cancel, link := l.cancel, l.link
+	l.cancel = nil
 	l.link = nil
 	l.mu.Unlock()
 	if link != nil {

@@ -67,9 +67,10 @@ type File struct {
 	maxBytes int64
 	now      func() time.Time
 
-	mu   sync.Mutex
-	f    *os.File
-	size int64
+	mu     sync.Mutex
+	f      *os.File
+	size   int64
+	closed bool
 }
 
 // Open opens c.Path for appending, creating it and its directory private
@@ -108,12 +109,18 @@ func (l *File) openFile() error {
 }
 
 // Write rotates first when p would take a non-empty file past the size
-// limit; p itself is never split.
+// limit; p itself is never split. If a prior rotation failed and left l.f nil,
+// Write reopens the log file automatically instead of failing permanently.
 func (l *File) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.f == nil {
+	if l.closed {
 		return 0, os.ErrClosed
+	}
+	if l.f == nil {
+		if err := l.openFile(); err != nil {
+			return 0, err
+		}
 	}
 	if l.size > 0 && l.size+int64(len(p)) > l.maxBytes {
 		if err := l.rotate(); err != nil {
@@ -129,6 +136,7 @@ func (l *File) Write(p []byte) (int, error) {
 func (l *File) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.closed = true
 	if l.f == nil {
 		return nil
 	}
@@ -138,13 +146,16 @@ func (l *File) Close() error {
 }
 
 func (l *File) rotate() error {
-	if err := l.f.Close(); err != nil {
-		return fmt.Errorf("logfile: %w", err)
-	}
+	closeErr := l.f.Close()
 	l.f = nil
+	if closeErr != nil {
+		_ = l.openFile() // best-effort recovery; Write retries if reopen also fails
+		return fmt.Errorf("logfile: %w", closeErr)
+	}
 	dir, prefix, ext := l.parts()
 	backup := filepath.Join(dir, prefix+l.now().UTC().Format(stamp)+ext)
 	if err := os.Rename(l.cfg.Path, backup); err != nil {
+		_ = l.openFile() // best-effort recovery so logging resumes if the original file is still writable
 		return fmt.Errorf("logfile: %w", err)
 	}
 	if err := l.openFile(); err != nil {

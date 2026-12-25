@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
@@ -20,6 +21,7 @@ import (
 	identityapp "github.com/mochyai/mochy/internal/identity/app"
 	identitydata "github.com/mochyai/mochy/internal/identity/data"
 	"github.com/mochyai/mochy/internal/identity/httpmw"
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/obs"
 	"github.com/mochyai/mochy/internal/obs/otlp"
@@ -151,11 +153,19 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 		Admins:   idp.Admins,
 	})
 	s.PreviewHandler = buildPreviewHandler(s, plan, keys, idp, ids, db)
-	l := &loops{work: s.worker(db), stack: s, watch: ids.WatchRevocations}
-	deriveCaps := func() hostdomain.Capabilities {
-		return s.capabilities(plan, a.opt)
+	caps := newCapsCache(s.Clock, capsRefreshInterval, func(cctx context.Context) hostdomain.Capabilities {
+		return s.capabilities(cctx, plan, a.opt)
+	})
+	// Prime the cached capabilities snapshot synchronously before Boot.Run
+	// listens so GET /capabilities serves lock-free without inline Docker RPCs.
+	caps.Refresh(ctx)
+	var capsRun func(context.Context)
+	if plan.Sandbox != "" {
+		if _, ok := s.Worlds[string(plan.Sandbox)].(execenv.DaemonInfo); ok {
+			capsRun = caps.Run
+		}
 	}
-	caps := deriveCaps()
+	l := &loops{work: s.worker(db), stack: s, watch: ids.WatchRevocations, capsRefresh: capsRun}
 	// A starting process restarts the pending questions' away clocks
 	// before it serves when no other process was serving: that gap is not
 	// the user's time. Historical attachment reference backfill runs
@@ -173,11 +183,11 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 	rt := NewRuntime(plan.Cfg.Listen, nil, l, steps...)
 	rt.metricsListen = plan.Cfg.MetricsAddr
 	rt.metricsHandler = metricsHandler
-	rt.caps = caps
+	rt.capsFn = caps.Load
 	rt.onListen = func(port uint16) {
 		s.PreviewOrigin.SetListenPort(port)
 		s.Previews.SetSelfListenPort(port)
-		rt.caps = deriveCaps()
+		caps.Refresh(ctx)
 	}
 	rt.release = append(rt.release, s.closers()...)
 	if exp != nil {
@@ -194,7 +204,7 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 	}
 	rt.handler = httpapi.New(httpapi.Config{
 		Ready:        ready,
-		Caps:         deriveCaps,
+		Caps:         caps.Load,
 		Identity:     idp.Provider,
 		Rest:         httpmw.Middleware(idp.Provider, ids),
 		Stream:       httpmw.StreamMiddleware(idp.Provider, ids),
@@ -293,12 +303,57 @@ func (s *stack) reconcileSandbox(ctx context.Context) error {
 	return nil
 }
 
-func (s *stack) capabilities(plan hostdomain.DeploymentPlan, opt Options) hostdomain.Capabilities {
+const capsRefreshInterval = 30 * time.Second
+
+// capsCache serves GET /capabilities from an atomic snapshot primed before
+// listening and refreshed asynchronously in the background when a sandbox
+// daemon probe is active.
+type capsCache struct {
+	clk     kernel.Clock
+	every   time.Duration
+	refresh func(context.Context) hostdomain.Capabilities
+	snap    atomic.Pointer[hostdomain.Capabilities]
+}
+
+func newCapsCache(clk kernel.Clock, every time.Duration, refresh func(context.Context) hostdomain.Capabilities) *capsCache {
+	return &capsCache{clk: clk, every: every, refresh: refresh}
+}
+
+func (c *capsCache) Refresh(ctx context.Context) hostdomain.Capabilities {
+	got := c.refresh(ctx)
+	c.snap.Store(&got)
+	return got
+}
+
+func (c *capsCache) Load() hostdomain.Capabilities {
+	if p := c.snap.Load(); p != nil {
+		return *p
+	}
+	return hostdomain.Capabilities{}
+}
+
+func (c *capsCache) Run(ctx context.Context) {
+	if c.every <= 0 {
+		return
+	}
+	for {
+		t := c.clk.NewTimer(c.every)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C():
+			c.Refresh(ctx)
+		}
+	}
+}
+
+func (s *stack) capabilities(ctx context.Context, plan hostdomain.DeploymentPlan, opt Options) hostdomain.Capabilities {
 	var isoAvail, strongIso bool
 	if plan.Sandbox != "" {
 		if di, ok := s.Worlds[string(plan.Sandbox)].(execenv.DaemonInfo); ok {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			ds, err := di.DaemonStatus(ctx)
+			pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			ds, err := di.DaemonStatus(pctx)
 			cancel()
 			if err == nil {
 				isoAvail = !plan.SandboxPolicy.RequireFirewall || ds.IsolationVerified

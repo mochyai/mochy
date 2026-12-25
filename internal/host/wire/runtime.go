@@ -48,6 +48,7 @@ type Runtime struct {
 	// starting workers (updates dynamic :0 loopback preview ports).
 	onListen func(port uint16)
 	caps     hostdomain.Capabilities
+	capsFn   func() hostdomain.Capabilities
 }
 
 var _ app.Runtime = (*Runtime)(nil)
@@ -121,15 +122,32 @@ func (r *Runtime) Start(ctx context.Context) error {
 	return nil
 }
 
-// Drain lets attempts yield until ctx's deadline, then shuts the listener
-// down, forcing open streams closed at the deadline.
+// httpShutdownReserve is the maximum portion of Drain's deadline reserved for
+// graceful HTTP listener shutdown so an exhausting work.Drain never hands an
+// already-expired context to srv.Shutdown.
+const httpShutdownReserve = 2 * time.Second
+
+// Drain lets attempts yield until ctx's deadline (minus a bounded HTTP
+// shutdown reserve), then shuts the listener down, forcing open streams closed
+// at the deadline.
 func (r *Runtime) Drain(ctx context.Context) error {
 	r.drainOnce.Do(func() { close(r.drain) })
 	grace := 20 * time.Second
+	workCtx := ctx
 	if dl, ok := ctx.Deadline(); ok {
-		grace = time.Until(dl)
+		remaining := time.Until(dl)
+		grace = remaining
+		if remaining > 0 {
+			reserve := min(httpShutdownReserve, remaining/4)
+			if workGrace := remaining - reserve; workGrace > 0 {
+				grace = workGrace
+				var cancelWork context.CancelFunc
+				workCtx, cancelWork = context.WithTimeout(ctx, workGrace)
+				defer cancelWork()
+			}
+		}
 	}
-	r.work.Drain(ctx, grace)
+	r.work.Drain(workCtx, grace)
 	r.mu.Lock()
 	srv, msrv := r.srv, r.metricsSrv
 	r.mu.Unlock()
@@ -177,7 +195,12 @@ func (r *Runtime) Close() error {
 
 func (r *Runtime) Handler() http.Handler { return r.handler }
 
-func (r *Runtime) Capabilities() hostdomain.Capabilities { return r.caps }
+func (r *Runtime) Capabilities() hostdomain.Capabilities {
+	if r.capsFn != nil {
+		return r.capsFn()
+	}
+	return r.caps
+}
 
 // Addr is the bound address, valid after Start.
 func (r *Runtime) Addr() string {

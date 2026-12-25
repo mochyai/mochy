@@ -53,15 +53,30 @@ func recordBrowser(t *testing.T) *[]string {
 func TestPair_LinkConfirmationSkipsPrompt(t *testing.T) {
 	dir := setupPair(t, "") // nothing to read: a prompt would refuse
 	out := captureStdout(t)
-	opened := recordBrowser(t)
+	var opened []string
+	var redirectLocation string
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	openBrowser = func(u string) error {
+		opened = append(opened, u)
+		resp, err := noRedirect.Get(u)
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		redirectLocation = resp.Header.Get("Location")
+		return nil
+	}
 	s := &fakePairServer{expiresIn: 600, verifyURL: testVerifyURL, devicesURL: testDevicesURL, pollReplies: []pollReply{confirmedAliceViaLink}}
 	url := s.start(t)
 	if _, _, err := pair(context.Background(), url, pairOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	assertPairedAs(t, dir, url)
-	if len(*opened) != 1 || (*opened)[0] != testVerifyURL {
-		t.Fatalf("browser opened %v, want the verify url", *opened)
+	if len(opened) != 1 || !strings.HasPrefix(opened[0], "http://127.0.0.1:") || strings.Contains(opened[0], "s3cr3t-token") {
+		t.Fatalf("browser opened %v, want single-use loopback redirector without secret token", opened)
+	}
+	if redirectLocation != testVerifyURL {
+		t.Fatalf("redirect Location = %q, want %q", redirectLocation, testVerifyURL)
 	}
 	printed := out()
 	if strings.Contains(printed, "s3cr3t-token") {

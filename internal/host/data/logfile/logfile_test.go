@@ -193,3 +193,37 @@ func TestConfigValidate(t *testing.T) {
 		t.Errorf("negative %+v, want 100MB and no backup or age limit", got)
 	}
 }
+
+// A rotation failure (such as Rename failing) must not leave the logger
+// permanently broken with os.ErrClosed: once the condition clears, subsequent
+// writes recover cleanly.
+func TestRecoversAfterRotationFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	c := &clock{time.Date(2026, 11, 7, 10, 0, 0, 0, time.UTC)}
+	f := openTest(t, path, 8, 3, 28, c)
+	write(t, f, "123456\n")
+
+	// Pre-create a non-empty directory at the backup path so os.Rename fails.
+	blocker := filepath.Join(dir, "app-2026-11-07T10-00-00.000.log")
+	if err := os.MkdirAll(filepath.Join(blocker, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("trigger\n")); err == nil {
+		t.Fatal("expected rotation failure while backup target is a non-empty directory")
+	}
+
+	// Clear the blocker and advance the clock; the next Write must recover
+	// cleanly instead of returning os.ErrClosed.
+	if err := os.RemoveAll(blocker); err != nil {
+		t.Fatal(err)
+	}
+	c.t = c.t.Add(time.Second)
+	write(t, f, "recovered\n")
+	if got := read(t, path); got != "recovered\n" {
+		t.Fatalf("after recovery current log = %q, want %q", got, "recovered\n")
+	}
+	if bs := backups(t, dir); len(bs) != 1 || read(t, filepath.Join(dir, bs[0])) != "123456\n" {
+		t.Fatalf("backups after recovery = %v", bs)
+	}
+}
