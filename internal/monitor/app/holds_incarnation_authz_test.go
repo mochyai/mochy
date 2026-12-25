@@ -379,3 +379,146 @@ func workEnqueue(m domain.Monitor) (req workapp.EnqueueReq) {
 		Due:     m.NextAt,
 	}
 }
+
+// TestTerminatedDeadReleasesHoldInTx verifies that Terminated(dead=true)
+// releases the monitor's durable sandbox hold atomically inside the same DB
+// transaction (not deferred to tx.OnCommit), and rolls back cleanly if the
+// transaction aborts.
+func TestTerminatedDeadReleasesHoldInTx(t *testing.T) {
+	withEnvHolds(t, func(t *testing.T, f *fx, worlds *envdata.WorldsRepo, _ envapp.BranchEnvRepo, _ *envapp.Lifecycle) {
+		ctx := f.ctx()
+		w := seedWorld(t, worlds, start, "w-dead-tx", "primary/o1")
+		f.world.ref = execenv.Ref{Provider: execfake.ProviderID, Handle: "inc-dead"}
+		f.targets.worlds[f.world.ref] = f.world
+
+		m, err := domain.Admit(streamOf("follow"), domain.Origin{
+			Owner: owner, Branch: branch, Tree: tree, RootBranch: branch, RootTree: tree, Exec: "ex-dead-tx",
+		}, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.World = f.world.ref
+		m.WorldKey = execenv.WorldKey(w.WorldKey)
+		if err := f.db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			if err := monitordata.Bind(tx).Insert(m); err != nil {
+				return err
+			}
+			_, _, err := f.queue.EnqueueTx(ctx, tx, workEnqueue(m))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.svc.BackfillWorldIDs(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Inside the transaction, hold is already released before OnCommit;
+		// rolling back restores it.
+		rollback := errors.New("rollback dead tx")
+		var holdsInTx int
+		err = f.db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			if err := f.svc.Terminated(ctx, tx, m.ID, true); err != nil {
+				return err
+			}
+			hs, err := worlds.ListHoldsIn(tx, w.ID)
+			if err != nil {
+				return err
+			}
+			holdsInTx = len(hs)
+			return rollback
+		})
+		if !errors.Is(err, rollback) {
+			t.Fatalf("rollback tx err = %v, want %v", err, rollback)
+		}
+		if holdsInTx != 0 {
+			t.Fatalf("holds inside Terminated(dead=true) tx = %d, want 0 (released in-tx, not deferred)", holdsInTx)
+		}
+		if hs, err := worlds.ListHolds(ctx, w.ID); err != nil || len(hs) != 1 {
+			t.Fatalf("holds after rolled-back dead tx = %+v (err=%v), want 1", hs, err)
+		}
+
+		// 2. Committing releases the hold atomically.
+		if err := f.db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			return f.svc.Terminated(ctx, tx, m.ID, true)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if hs, err := worlds.ListHolds(ctx, w.ID); err != nil || len(hs) != 0 {
+			t.Fatalf("holds after committed dead tx = %+v (err=%v), want 0", hs, err)
+		}
+	})
+}
+
+// TestStreamLazyStartPersistsWorldIncarnation proves that a stream monitor
+// created with an empty ContainerHandle persists world_incarnation when the
+// world starts lazily, so a subsequent container recreation is detected before
+// Start.
+func TestStreamLazyStartPersistsWorldIncarnation(t *testing.T) {
+	withEnvHolds(t, func(t *testing.T, f *fx, worlds *envdata.WorldsRepo, _ envapp.BranchEnvRepo, _ *envapp.Lifecycle) {
+		ctx := f.ctx()
+		w := seedWorld(t, worlds, start, "w-lazy-1", "primary/o1")
+
+		m, err := domain.Admit(streamOf("follow-lazy"), domain.Origin{
+			Owner: owner, Branch: branch, Tree: tree, RootBranch: branch, RootTree: tree, Exec: "ex-lazy",
+		}, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.World = execenv.Ref{Provider: execfake.ProviderID, Handle: ""}
+		m.WorldKey = execenv.WorldKey(w.WorldKey)
+		m.WorldID = w.ID
+		m.ContainerHandle = ""
+		if err := f.db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			if err := monitordata.Bind(tx).Insert(m); err != nil {
+				return err
+			}
+			_, _, err := f.queue.EnqueueTx(ctx, tx, workEnqueue(m))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		firstWorld := newWorld("lazy-inc-1")
+		firstWorld.ref = execenv.Ref{Provider: execfake.ProviderID, Handle: "lazy-inc-1"}
+		firstWorld.script("follow-lazy", run{out: "line1\n", hang: true})
+		f.targets.worlds[m.World] = firstWorld
+
+		attempt1, ok := f.claim()
+		if !ok {
+			t.Fatal("expected stream item to be claimable")
+		}
+		yield := make(chan struct{})
+		attempt1.Yield = yield
+		done := make(chan workdomain.Outcome, 1)
+		go func() { done <- f.svc.Stream(ctx, attempt1) }()
+		firstWorld.waitRead(t, domain.StreamKey(m.ID))
+		close(yield)
+		out1 := <-done
+		f.end(attempt1, out1)
+
+		if row := f.row(m.ID); row.ContainerHandle != "lazy-inc-1" {
+			t.Fatalf("world_incarnation after lazy start = %q, want lazy-inc-1", row.ContainerHandle)
+		}
+
+		// Now recreate the container with a new handle: the resumed stream must
+		// detect the incarnation mismatch BEFORE calling Start.
+		recreated := newWorld("lazy-inc-2")
+		recreated.ref = execenv.Ref{Provider: execfake.ProviderID, Handle: "lazy-inc-2"}
+		f.targets.worlds[m.World] = recreated
+
+		attempt2, ok := f.claim()
+		if !ok {
+			t.Fatal("expected stream item to be claimable after yield")
+		}
+		out2 := f.svc.Stream(ctx, attempt2)
+		if out2.Kind != workdomain.OutcomeSucceeded {
+			t.Fatalf("Stream after container recreation = %+v, want Succeeded", out2)
+		}
+		if row := f.row(m.ID); row.EndReason != domain.EndExited {
+			t.Fatalf("end_reason = %q, want exited", row.EndReason)
+		}
+		if n := recreated.started(domain.StreamKey(m.ID)); n != 0 {
+			t.Fatalf("Start invoked %d times on recreated container, want 0", n)
+		}
+	})
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 )
 
 const (
@@ -65,6 +66,9 @@ func Register(mux *http.ServeMux, s Services) {
 	clock := s.Clock
 	if clock == nil && s.Upload != nil {
 		clock = s.Upload.Clock
+	}
+	if clock == nil {
+		clock = wallclock.Clock{}
 	}
 	h := &handler{
 		consent:    s.Consent,

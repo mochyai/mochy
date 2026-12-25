@@ -508,3 +508,23 @@ func TestAnnotateRecordingAndClock(t *testing.T) {
 		t.Fatalf("over 64KiB = %d; want 400", w.Code)
 	}
 }
+
+func TestAnnotateWithNilClockUsesWallClock(t *testing.T) {
+	rs := &fakeRecordingStore{annotate: map[string]string{"r1": ""}}
+	mux := http.NewServeMux()
+	httpapi.Register(mux, httpapi.Services{
+		Consent:    captureapp.NewConsent(newFakeConsentStore(), nil),
+		Upload:     &captureapp.UploadTurn{Store: rs, Consent: newFakeConsentStore(), Trees: &fakeTrees{owned: true}, Retention: time.Hour},
+		Recordings: captureapp.Recordings{Store: rs},
+	})
+	w := serve(mux, http.MethodPatch, "/experience/recordings/r1", `{"name":"n","notes":"ok","regression":false}`, "admin", true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("annotate with nil clock = %d %s", w.Code, w.Body)
+	}
+	var resp struct {
+		UpdatedAt time.Time `json:"updated_at"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.UpdatedAt.IsZero() {
+		t.Fatalf("updated_at = %v (err %v), want non-zero timestamp", resp.UpdatedAt, err)
+	}
+}

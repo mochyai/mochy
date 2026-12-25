@@ -11,7 +11,20 @@ import (
 	"github.com/mochyai/mochy/internal/capture/domain"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 )
+
+// maxClientClockSkew bounds how far a client-supplied SentAt timestamp may
+// shift event times relative to the server clock so forged or broken device
+// clocks cannot bypass consent periods or retention boundaries.
+const maxClientClockSkew = 24 * time.Hour
+
+func clockOrWall(clk kernel.Clock) kernel.Clock {
+	if clk != nil {
+		return clk
+	}
+	return wallclock.Clock{}
+}
 
 // Turn is one sealed client turn. SentAt is the client's clock when it sent
 // the turn; it estimates the device clock offset so capture times can be
@@ -64,7 +77,7 @@ type UploadTurn struct {
 // the owner and the turn id (domain.ParseTurnID's form), so a retried turn
 // replaces itself.
 func (u UploadTurn) Do(ctx context.Context, p kernel.Principal, turnID string, t Turn) (UploadResult, error) {
-	received := u.Clock.Now().UTC()
+	received := clockOrWall(u.Clock).Now().UTC()
 	if t.SchemaVersion != domain.SchemaVersion || len(t.Events) == 0 {
 		return UploadResult{}, ErrInvalidTurn
 	}
@@ -75,6 +88,11 @@ func (u UploadTurn) Do(ctx context.Context, p kernel.Principal, turnID string, t
 	var skew time.Duration
 	if !t.SentAt.IsZero() {
 		skew = received.Sub(t.SentAt)
+		if skew > maxClientClockSkew {
+			skew = maxClientClockSkew
+		} else if skew < -maxClientClockSkew {
+			skew = -maxClientClockSkew
+		}
 	}
 	result := UploadResult{Rejected: map[string]int{}}
 	accepted := make([]domain.Event, 0, len(t.Events))
@@ -114,8 +132,9 @@ func (u UploadTurn) Do(ctx context.Context, p kernel.Principal, turnID string, t
 			c.MarkIncomplete(domain.IncompleteRejected)
 		}
 	}
-	c.Title, c.Preview, c.Model = t.Summary.Title, t.Summary.Preview, t.Summary.Model
-	if err := u.Store.Put(ctx, c, accepted); err != nil {
+	c.Title, c.Preview, c.Model = domain.RedactPreview(t.Summary.Title), domain.RedactPreview(t.Summary.Preview), t.Summary.Model
+	redacted := domain.RedactEvents(accepted)
+	if err := u.Store.Put(ctx, c, redacted); err != nil {
 		return UploadResult{}, fmt.Errorf("%w: %w", ErrStoreUnavailable, err)
 	}
 	result.Accepted = len(accepted)

@@ -332,10 +332,11 @@ func (s *Service) letGo(ctx context.Context, m domain.Monitor, noWake bool, keys
 // Terminated is the Terminal hook of the monitor id's work item, in the
 // Tx that ends the item without a close: Dead, after its retry budget, or
 // Cancelled, by a stop's void of an item that never started. Dead ends
-// an active monitor as failed. Even if a stop already ended it, a command
-// may still be running and no further claim will release it (releasing its
-// hold after stopDead finishes). Either way the row is closed and any
-// non-command or voided hold is released in tx.
+// an active monitor as failed and releases its durable sandbox hold inside
+// the same Tx (so a crash before stopDead completes never leaks the hold).
+// Even if a stop already ended it, a command may still be running and no
+// further claim will release it, so stopDead best-effort releases its
+// processes after commit. Either way the row is closed in tx.
 func (s *Service) Terminated(ctx context.Context, tx store.Tx, id domain.ID, dead bool) error {
 	repo := s.d.Bind(tx)
 	if dead {
@@ -350,12 +351,11 @@ func (s *Service) Terminated(ctx context.Context, tx store.Tx, id domain.ID, dea
 				return err
 			}
 		}
+		if err := s.releaseHoldIn(tx, m); err != nil {
+			return err
+		}
 		if m.HasCommand() {
 			tx.OnCommit(func() { s.stopDead(m) })
-		} else {
-			if err := s.releaseHoldIn(tx, m); err != nil {
-				return err
-			}
 		}
 	} else if s.d.WorldHolds != nil {
 		if m, err := repo.Get(id); err == nil {
@@ -369,7 +369,8 @@ func (s *Service) Terminated(ctx context.Context, tx store.Tx, id domain.ID, dea
 
 // stopDead runs after commit. Opening the world needs its own transaction,
 // which the hook's transaction context would refuse. Release and Kill keep
-// their own timeouts.
+// their own timeouts. The sandbox hold was already released inside Terminated's
+// transaction.
 func (s *Service) stopDead(m domain.Monitor) {
 	ctx, cancel := kernel.ClockTimeout(context.Background(), s.d.Clock, toolsdomain.ReleaseTimeout)
 	defer cancel()
@@ -382,7 +383,6 @@ func (s *Service) stopDead(m domain.Monitor) {
 	if err != nil {
 		s.d.Log.WarnContext(ctx, "monitor: release a dead monitor's processes", "monitor", m.ID, "err", err)
 	}
-	s.releaseHold(ctx, m)
 }
 
 // target is where m's command was pinned at its creation.

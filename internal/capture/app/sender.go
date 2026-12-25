@@ -64,7 +64,7 @@ func (s Sender) Send(ctx context.Context, t egress.Target, r egress.Request) (*e
 // errorMeta is the llm_error of a failed call. A cancellation is the
 // caller's choice, not an error of the call.
 func errorMeta(err error) map[string]any {
-	return map[string]any{"error": err.Error(), "canceled": errors.Is(err, context.Canceled)}
+	return map[string]any{"error": domain.RedactText(err.Error()), "canceled": errors.Is(err, context.Canceled)}
 }
 
 // body records the response as the caller reads it; its end seals the

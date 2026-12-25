@@ -255,9 +255,17 @@ func (s *Recordings) Annotate(ctx context.Context, id, name, notes string, regre
 	})
 }
 
-// Sweep deletes the expired rows, then the bundles of every whole UTC day
-// before cutoff's, which also collects a bundle whose row was never written
-// or was replaced.
+// sweepMaxScan and sweepMaxDeletes bound one retention Sweep pass so a large
+// bucket cannot cause unbounded memory growth or indefinite scans; any
+// remaining expired objects are collected on subsequent scheduled sweeps.
+var (
+	sweepMaxScan    = 10000
+	sweepMaxDeletes = 1000
+)
+
+// Sweep deletes the expired rows, then a bounded batch of bundles from whole
+// UTC days before cutoff's, which also collects a bundle whose row was never
+// written or was replaced.
 func (s *Recordings) Sweep(ctx context.Context, cutoff time.Time) error {
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		_, err := query.Of(tx).Exec(`DELETE FROM capture_recordings WHERE started_at < ?`, cutoff)
@@ -270,16 +278,32 @@ func (s *Recordings) Sweep(ctx context.Context, cutoff time.Time) error {
 		return nil
 	}
 	keep := cutoff.UTC().Format(blobDay)
-	var expired []string
+	var (
+		expired []string
+		scanned int
+	)
 	for e, err := range s.blob.List(ctx, blobPrefix) {
 		if err != nil {
 			return fmt.Errorf("capture: list bundles: %w", err)
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		scanned++
 		if day, _, ok := strings.Cut(strings.TrimPrefix(e.Key, blobPrefix), "/"); ok && day < keep {
 			expired = append(expired, e.Key)
+			if sweepMaxDeletes > 0 && len(expired) >= sweepMaxDeletes {
+				break
+			}
+		}
+		if sweepMaxScan > 0 && scanned >= sweepMaxScan {
+			break
 		}
 	}
 	for _, key := range expired {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := s.blob.Delete(ctx, key); err != nil {
 			return fmt.Errorf("capture: delete expired bundle %s: %w", key, err)
 		}
