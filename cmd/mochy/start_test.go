@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/mochyai/mochy/internal/machine/proto"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
 const (
@@ -189,11 +191,26 @@ func linkServer(t *testing.T) (*fakePairServer, string) {
 
 func pairedAt(t *testing.T, server, machineID string) ed25519.PrivateKey {
 	t.Helper()
-	key, _ := newKey()
+	key, _ := wsclient.NewKey()
 	if err := commitPairing(&config{Server: server, MachineID: machineID}, key); err != nil {
 		t.Fatal(err)
 	}
 	return key
+}
+
+func saveConfig(cfg *config) error {
+	dir, err := configDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "config.json"), data, 0o600)
 }
 
 func TestStart_NeverPairedNoServer(t *testing.T) {
@@ -391,7 +408,7 @@ func TestStatus_NeverRunShowsOnlyKnownRows(t *testing.T) {
 func TestStatus_Paired(t *testing.T) {
 	t.Setenv("MOCHY_HOME", t.TempDir())
 	out := captureStdout(t)
-	key, err := newKey()
+	key, err := wsclient.NewKey()
 	if err != nil {
 		t.Fatal(err)
 	}

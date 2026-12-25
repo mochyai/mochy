@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/domain"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 	"github.com/mochyai/mochy/internal/obs/otlp"
 	obspprof "github.com/mochyai/mochy/internal/obs/pprof"
 	titlesdomain "github.com/mochyai/mochy/internal/titles/domain"
@@ -20,6 +21,12 @@ import (
 
 // StateDirEnv overrides the default state directory.
 const StateDirEnv = "MOCHY_STATE_DIR"
+
+// ModeEnv overrides the desktop launch mode ("web" or "local").
+const ModeEnv = "MOCHY_DESKTOP_MODE"
+
+// WebURLEnv overrides the remote server URL used in online mode.
+const WebURLEnv = "MOCHY_WEB_URL"
 
 // ModelCatalogURLEnv overrides the remote built-in models.json URL.
 const ModelCatalogURLEnv = "MOCHY_MODEL_CATALOG_URL"
@@ -87,6 +94,10 @@ type config struct {
 	// OTLP is the validated OTLP/HTTP trace exporter configuration; nil
 	// disables outbound trace export.
 	OTLP *otlp.Config
+	// Mode overrides the launch mode ("web" or "local"); empty uses shell.json.
+	Mode string
+	// WebURL overrides the normalized remote server URL for online mode.
+	WebURL string
 	// Headless serves without windows, as tests and scripted runs do.
 	Headless bool
 }
@@ -109,6 +120,8 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (c
 	otlpEndpoint := fs.String("otlp-endpoint", "", "OTLP/HTTP trace exporter endpoint (env "+OTLPEndpointEnv+", OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, OTEL_EXPORTER_OTLP_ENDPOINT); empty disables trace export")
 	otlpHeaders := fs.String("otlp-headers", "", "comma-separated key=value headers for OTLP trace export (env "+OTLPHeadersEnv+", OTEL_EXPORTER_OTLP_TRACES_HEADERS, OTEL_EXPORTER_OTLP_HEADERS)")
 	otlpServiceName := fs.String("otlp-service-name", "", "OTLP resource service.name (env "+OTLPServiceNameEnv+", OTEL_SERVICE_NAME; default: mochy-desktop)")
+	mode := fs.String("mode", getenv(ModeEnv), "launch mode: web or local (env "+ModeEnv+")")
+	webURL := fs.String("web-url", getenv(WebURLEnv), "remote server URL for online mode (env "+WebURLEnv+")")
 	headless := fs.Bool("headless", false, "serve without windows")
 	t := domain.DesktopTimings()
 	for _, f := range []struct {
@@ -160,6 +173,20 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (c
 	if err != nil {
 		return config{}, fmt.Errorf("%w: %w", domain.ErrInvalidConfig, err)
 	}
+	parsedMode := strings.TrimSpace(*mode)
+	switch parsedMode {
+	case "", string(modeWeb), string(modeLocal):
+	default:
+		return config{}, fmt.Errorf("%w: desktop: --mode must be web or local, got %q", domain.ErrInvalidConfig, parsedMode)
+	}
+	parsedWebURL := strings.TrimSpace(*webURL)
+	if parsedWebURL != "" {
+		norm, err := wsclient.NormalizeServer(parsedWebURL)
+		if err != nil {
+			return config{}, fmt.Errorf("%w: desktop: --web-url: %w", domain.ErrInvalidConfig, err)
+		}
+		parsedWebURL = norm
+	}
 	return config{
 		StateDir:        *stateDir,
 		Listen:          *listen,
@@ -174,6 +201,8 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (c
 		LogLevel:        *logLevel,
 		LogFormat:       *logFormat,
 		OTLP:            otlpCfg,
+		Mode:            parsedMode,
+		WebURL:          parsedWebURL,
 		Headless:        *headless,
 	}, nil
 }

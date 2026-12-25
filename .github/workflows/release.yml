@@ -66,6 +66,8 @@ jobs:
           echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
 
       - name: Build the desktop app
+        env:
+          MOCHY_DEFAULT_WEB_URL: ${{ vars.MOCHY_DEFAULT_WEB_URL }}
         run: scripts/desktop/build.sh "${{ steps.meta.outputs.version }}" dist/desktop darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
       - name: Build the user-machine client

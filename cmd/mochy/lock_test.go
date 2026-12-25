@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"testing"
 )
+
+func lockConfig() (*os.File, error) {
+	return lockConfigWithYield(context.Background(), false)
+}
 
 func TestLockConfig_SingleInstance(t *testing.T) {
 	t.Setenv("MOCHY_HOME", t.TempDir()+"/nested") // created on demand

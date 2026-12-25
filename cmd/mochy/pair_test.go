@@ -16,6 +16,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/proto"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
 // fakePairServer answers the pairing endpoints. pollReplies is consumed in
@@ -245,14 +246,14 @@ func TestPair_ContextCancelStopsPolling(t *testing.T) {
 func TestCommitPairing_CrashSafeOrdering(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MOCHY_HOME", dir)
-	oldKey, _ := newKey()
+	oldKey, _ := wsclient.NewKey()
 	if err := commitPairing(&config{Server: "https://x.com", MachineID: "m-old"}, oldKey); err != nil {
 		t.Fatal(err)
 	}
 
 	// Crash after the new key file was written, before config.json.
-	newK, _ := newKey()
-	if err := writeFileAtomic(filepath.Join(dir, "key-m-new"), newK.Seed(), 0o600); err != nil {
+	newK, _ := wsclient.NewKey()
+	if err := os.WriteFile(filepath.Join(dir, "key-m-new"), newK.Seed(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, key, err := loadConfig()
@@ -276,9 +277,9 @@ func TestCommitPairing_CrashSafeOrdering(t *testing.T) {
 func TestLoadConfig_LegacyKeyAndBadKeyFile(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MOCHY_HOME", dir)
-	k, _ := newKey()
+	k, _ := wsclient.NewKey()
 	// Layout written by earlier releases: no key_file, key in "key".
-	_ = writeFileAtomic(filepath.Join(dir, "key"), k.Seed(), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "key"), k.Seed(), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"server":"https://x.com","machine_id":"m-1"}`), 0o600)
 	if _, key, err := loadConfig(); err != nil || !key.Equal(k) {
 		t.Fatalf("legacy layout = %v", err)
@@ -309,10 +310,10 @@ func TestPostJSONErrorBodies(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			err := postJSON(t.Context(), srv.URL, map[string]string{}, &struct{}{})
-			var se *httpStatusError
-			if !errors.As(err, &se) || se.status != tc.status || err.Error() != tc.want {
-				t.Fatalf("postJSON = %v, want %q with status %d", err, tc.want, tc.status)
+			_, err := wsclient.StartPair(t.Context(), httpClient, srv.URL, version)
+			var se *wsclient.HTTPStatusError
+			if !errors.As(err, &se) || se.Status != tc.status || se.Error() != tc.want {
+				t.Fatalf("StartPair = %v, want %q with status %d", err, tc.want, tc.status)
 			}
 		})
 	}
@@ -320,18 +321,18 @@ func TestPostJSONErrorBodies(t *testing.T) {
 
 func TestTransient(t *testing.T) {
 	for err, want := range map[error]bool{
-		&httpStatusError{status: 500}:              true,
-		&httpStatusError{status: 503}:              true,
-		&httpStatusError{status: 429}:              true,
-		&httpStatusError{status: 404}:              false,
-		&httpStatusError{status: 401}:              false,
-		&httpStatusError{status: 400}:              false,
-		errors.New("connection refused"):           true,
-		&json.SyntaxError{}:                        false,
-		&httpStatusError{status: 409, msg: "conf"}: false,
+		&wsclient.HTTPStatusError{Status: 500}:              true,
+		&wsclient.HTTPStatusError{Status: 503}:              true,
+		&wsclient.HTTPStatusError{Status: 429}:              true,
+		&wsclient.HTTPStatusError{Status: 404}:              false,
+		&wsclient.HTTPStatusError{Status: 401}:              false,
+		&wsclient.HTTPStatusError{Status: 400}:              false,
+		errors.New("connection refused"):                    true,
+		&json.SyntaxError{}:                                 false,
+		&wsclient.HTTPStatusError{Status: 409, Msg: "conf"}: false,
 	} {
-		if got := transient(err); got != want {
-			t.Errorf("transient(%v) = %v, want %v", err, got, want)
+		if got := wsclient.Transient(err); got != want {
+			t.Errorf("Transient(%v) = %v, want %v", err, got, want)
 		}
 	}
 }

@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -10,6 +12,11 @@ import (
 	identityhttp "github.com/mochyai/mochy/internal/identity/httpapi"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 )
+
+// launchRedirectHTML commits a same-origin document after GET /api/launch sets
+// the SameSite=Strict launch cookie so WebKit/WKWebView sends that cookie on
+// the subsequent navigation to / even when transitioning from a cross-site page.
+const launchRedirectHTML = "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=/\"><script>window.location.replace(\"/\");</script>\n"
 
 // apiMux is everything under /api/: the public health and capabilities probes,
 // signed blob URLs and signed routes, the identity provider's login routes
@@ -48,8 +55,15 @@ func apiMux(c Config) (http.Handler, *http.ServeMux) {
 					}
 					return
 				}
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("Cache-Control", "no-store")
-				http.Redirect(w, r, "/", http.StatusSeeOther)
+				w.Header().Set("Referrer-Policy", "no-referrer")
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					if _, err := io.WriteString(w, launchRedirectHTML); err != nil {
+						slog.WarnContext(r.Context(), "httpapi: write launch redirect", "err", err)
+					}
+				}
 			})
 		}
 	}

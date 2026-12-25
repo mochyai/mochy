@@ -1,0 +1,377 @@
+//go:build darwin || linux || windows
+
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mochyai/mochy/internal/machine/proto"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
+)
+
+func TestAuthHandoffFullRoundTrip(t *testing.T) {
+	t.Parallel()
+	type completedPayload struct {
+		webURL, handoff, verifier string
+	}
+	var (
+		mu            sync.Mutex
+		gotPort       int
+		gotChallenge  string
+		gotReturnTo   string
+		openedBrowser string
+		completedCh   = make(chan completedPayload, 1)
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/auth/desktop/start" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			LoopbackPort  int    `json:"loopback_port"`
+			CodeChallenge string `json:"code_challenge"`
+			ReturnTo      string `json:"return_to"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		gotPort, gotChallenge, gotReturnTo = req.LoopbackPort, req.CodeChallenge, req.ReturnTo
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"authorize_url": fmt.Sprintf("http://%s/api/auth/login?desktop_attempt=att-1", r.Host),
+		})
+	}))
+	defer srv.Close()
+
+	mgr := newAuthHandoffManager(
+		func(_ context.Context, rawURL string) error {
+			mu.Lock()
+			openedBrowser = rawURL
+			mu.Unlock()
+			return nil
+		},
+		func(webURL, handoff, verifier string) {
+			completedCh <- completedPayload{webURL: webURL, handoff: handoff, verifier: verifier}
+		},
+	)
+	defer mgr.cancel()
+
+	returnTo := srv.URL + "/chat/42#login-ok"
+	if err := mgr.start(t.Context(), srv.URL, returnTo, "/api/auth/login?return_to=%2Fchat"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	port, challenge, rt, opened := gotPort, gotChallenge, gotReturnTo, openedBrowser
+	mu.Unlock()
+	if port <= 0 || len(challenge) < 43 || rt != returnTo {
+		t.Fatalf("start captured port=%d challengeLen=%d returnTo=%q", port, len(challenge), rt)
+	}
+	if !strings.Contains(opened, "desktop_attempt=att-1") {
+		t.Fatalf("openedBrowser = %q", opened)
+	}
+	_, _, savedFB := mgr.lastParams()
+	if savedFB != srv.URL+"/api/auth/login?return_to=%2Fchat" {
+		t.Fatalf("saved relative fallback = %q, want absolute origin URL", savedFB)
+	}
+
+	// Non-callback / missing handoff requests return 204 and keep listening.
+	favResp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/favicon.ico", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	favResp.Body.Close()
+	if favResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("favicon status = %d, want 204", favResp.StatusCode)
+	}
+	emptyResp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/callback", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyResp.Body.Close()
+	if emptyResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("empty callback status = %d, want 204", emptyResp.StatusCode)
+	}
+
+	// Valid callback returns 200 no-store HTML and delivers (webURL, handoff, verifier)
+	// directly without placing credentials in any URL.
+	cbResp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/callback?handoff=hf-xyz", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cbBody, _ := io.ReadAll(cbResp.Body)
+	cbResp.Body.Close()
+	if cbResp.StatusCode != http.StatusOK || cbResp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("callback status=%d cc=%q", cbResp.StatusCode, cbResp.Header.Get("Cache-Control"))
+	}
+	if !strings.Contains(string(cbBody), "已登录 Mochy") {
+		t.Fatalf("callback body missing confirmation message: %s", cbBody)
+	}
+
+	var completed completedPayload
+	select {
+	case completed = <-completedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for onComplete")
+	}
+	if completed.webURL != srv.URL || completed.handoff != "hf-xyz" {
+		t.Fatalf("completed = %+v, want webURL=%q handoff=hf-xyz", completed, srv.URL)
+	}
+	sum := sha256.Sum256([]byte(completed.verifier))
+	if got := base64.RawURLEncoding.EncodeToString(sum[:]); got != challenge {
+		t.Fatalf("PKCE challenge mismatch: got %q, want %q", got, challenge)
+	}
+}
+
+func TestRenderAuthCompleteForm(t *testing.T) {
+	t.Parallel()
+	const action = "https://mochy.example.com/api/auth/desktop/complete"
+	html, script, err := renderAuthCompleteForm(action, `hf"<&1`, `ver"<&2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`method="POST"`,
+		`action="` + action + `"`,
+		`id="auth-complete-form"`,
+		`data-submit-id="`,
+		`name="handoff" value="hf&#34;&lt;&amp;1"`,
+		`name="verifier" value="ver&#34;&lt;&amp;2"`,
+		`<noscript><button type="submit">`,
+		`正在完成登录…`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("auth complete form HTML missing %q", want)
+		}
+	}
+	if strings.Contains(html, action+"?") {
+		t.Fatal("action URL must not carry query parameters")
+	}
+	for _, want := range []string{
+		`if (window.__mochyAuthSubmit === ID) return;`,
+		`var f = document.getElementById('auth-complete-form');`,
+		`if (!f || f.getAttribute('data-submit-id') !== ID) return;`,
+		`window.__mochyAuthSubmit = ID;`,
+		`f.submit();`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("auth complete submit script missing %q", want)
+		}
+	}
+}
+
+func TestAuthHandoffOldServerReturnsErrorAndClosesListener(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+
+	mgr := newAuthHandoffManager(
+		func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
+		func(string, string, string) { t.Error("must not complete on 404") },
+	)
+	if err := mgr.start(t.Context(), srv.URL, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat"); err == nil {
+		t.Fatal("expected error on 404 from /api/auth/desktop/start")
+	}
+}
+
+func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testing.T) {
+	t.Parallel()
+	var (
+		mu         sync.Mutex
+		starts     int
+		challenges []string
+		returnTos  []string
+		opened     []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/capabilities" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.URL.Path == "/api/auth/desktop/start" {
+			var req struct {
+				LoopbackPort  int    `json:"loopback_port"`
+				CodeChallenge string `json:"code_challenge"`
+				ReturnTo      string `json:"return_to"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			starts++
+			n := starts
+			challenges = append(challenges, req.CodeChallenge)
+			returnTos = append(returnTos, req.ReturnTo)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"authorize_url": fmt.Sprintf("http://%s/api/auth/login?desktop_attempt=att-%d", r.Host, n),
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	st := &shellState{Mode: modeWeb, WebURL: srv.URL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srv.URL: true}}
+	c, w := newTestController(t, st, srv.URL)
+	c.auth.openBrowser = func(_ context.Context, raw string) error {
+		mu.Lock()
+		opened = append(opened, raw)
+		mu.Unlock()
+		return nil
+	}
+
+	// Before entering ModeWeb, beginBrowserAuth must NOT invoke ack().
+	acked := false
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	if acked {
+		t.Fatal("beginBrowserAuth invoked ack when not in ModeWeb")
+	}
+
+	c.enterMode(modeWeb, srv.URL, true)
+
+	// 1. Start browser auth invokes ack, shows cardModeAuth; reopen-auth mints fresh attempt.
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	if !acked {
+		t.Fatal("beginBrowserAuth did not invoke ack on valid ModeWeb takeover")
+	}
+	w.mu.Lock()
+	if !w.card.active || w.card.mode != cardModeAuth {
+		w.mu.Unlock()
+		t.Fatalf("expected cardModeAuth, got %+v", w.card)
+	}
+	w.mu.Unlock()
+
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "reopen-auth"})
+	mu.Lock()
+	if starts != 2 || challenges[0] == challenges[1] || opened[0] == opened[1] {
+		mu.Unlock()
+		t.Fatalf("reopen-auth must mint fresh attempt: starts=%d challenges=%v opened=%v", starts, challenges, opened)
+	}
+	mu.Unlock()
+
+	// 2. Reload on cardModeAuth cancels listener and clears waiting card cleanly.
+	c.cancelAuthAndReload()
+	w.mu.Lock()
+	if w.card.active {
+		w.mu.Unlock()
+		t.Fatal("cancelAuthAndReload left card active")
+	}
+	w.mu.Unlock()
+
+	// 3. Switching to in-window auth sets controller.allowInWindowAuth; next beginBrowserAuth
+	// consumes it without calling /api/auth/desktop/start.
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
+	c.mu.Lock()
+	allowInWin := c.allowInWindowAuth
+	c.mu.Unlock()
+	if !allowInWin {
+		t.Fatal("in-window-auth must set controller.allowInWindowAuth")
+	}
+	ackInWin := false
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { ackInWin = true })
+	if !ackInWin {
+		t.Fatal("beginBrowserAuth must ack when handling in-window fallback")
+	}
+	c.mu.Lock()
+	allowAfter := c.allowInWindowAuth
+	c.mu.Unlock()
+	if allowAfter {
+		t.Fatal("allowInWindowAuth must be cleared after single use")
+	}
+	mu.Lock()
+	afterBypass := starts
+	mu.Unlock()
+	if afterBypass != 3 {
+		t.Fatalf("allowInWindowAuth bypass should skip /api/auth/desktop/start; starts=%d, want 3", afterBypass)
+	}
+
+	// 4. Active pending pairing keeps return_to on the normal chat route
+	// (silent auto-confirm completes inside the same-origin window after login).
+	pairGate := make(chan struct{})
+	defer close(pairGate)
+	verifyURL := srv.URL + "/chat/environments?pair=secret-tok"
+	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
+		return &wsclient.StartedPair{Server: srv.URL, Resp: proto.PairStartResponse{PairID: "p", VerifyURL: verifyURL}, TTL: time.Minute}, nil
+	}
+	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair, _ <-chan struct{}) (proto.PairPollResponse, error) {
+		select {
+		case <-pairGate:
+			return proto.PairPollResponse{}, context.Canceled
+		case <-ctx.Done():
+			return proto.PairPollResponse{}, ctx.Err()
+		}
+	}
+	c.remote.beginPairing(t.Context(), srv.URL, nil, nil)
+	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
+	mu.Lock()
+	lastRT := returnTos[len(returnTos)-1]
+	mu.Unlock()
+	if lastRT != srv.URL+"/chat" {
+		t.Fatalf("beginBrowserAuth return_to = %q, want %q", lastRT, srv.URL+"/chat")
+	}
+
+	c.shutdown()
+}
+
+func TestResolveFallbackLoginURL(t *testing.T) {
+	t.Parallel()
+	const webURL = "https://mochy.example.com"
+	const ret = "https://mochy.example.com/chat"
+	def := defaultFallbackLoginURL(webURL, ret)
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"relative path resolved", "/api/auth/login?return_to=%2Fchat", "https://mochy.example.com/api/auth/login?return_to=%2Fchat"},
+		{"same-origin absolute kept", "https://mochy.example.com/api/auth/login?x=1", "https://mochy.example.com/api/auth/login?x=1"},
+		{"empty uses default", "", def},
+		{"off-origin absolute rejected", "https://evil.example/login", def},
+		{"protocol-relative off-origin rejected", "//evil.example/login", def},
+		{"non-http scheme rejected", "javascript:alert(1)", def},
+		{"userinfo rejected", "https://user:pass@mochy.example.com/api/auth/login", def},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveFallbackLoginURL(webURL, ret, tt.raw); got != tt.want {
+				t.Fatalf("resolveFallbackLoginURL(%q) = %q, want %q", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestControllerBeginBrowserAuthStartErrorFallsBackInWindow(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+	st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srvURL: true}}
+	c, w := newTestController(t, st, srvURL)
+	c.enterMode(modeWeb, srvURL, true)
+
+	c.auth.listen = func() (net.Listener, error) { return nil, errors.New("listen failed") }
+	acked := false
+	c.beginBrowserAuth(nil, srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
+	if !acked {
+		t.Fatal("expected ack before fallback")
+	}
+	w.mu.Lock()
+	cardActive := w.card.active
+	w.mu.Unlock()
+	if cardActive {
+		t.Fatal("card must not remain active after start error fallback")
+	}
+	c.shutdown()
+}

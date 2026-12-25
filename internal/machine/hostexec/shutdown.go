@@ -9,6 +9,51 @@ import (
 	"time"
 )
 
+// Active reports how many commands or calls this Executor is currently
+// running: the greater of its live supervised processes and its unfinished
+// calls.
+func (e *Executor) Active() int {
+	e.pmu.Lock()
+	procs := len(e.live)
+	e.pmu.Unlock()
+
+	e.mu.Lock()
+	calls := 0
+	for _, cl := range e.calls {
+		if cl.doneAt.IsZero() {
+			calls++
+		}
+	}
+	e.mu.Unlock()
+	return max(procs, calls)
+}
+
+// TryCloseIdle atomically verifies that no calls or supervised processes are
+// active and closes the Executor under the same lock so no concurrent Call can
+// slip in. When active > 0 it leaves the Executor open and returns (active, false).
+func (e *Executor) TryCloseIdle() (int, bool) {
+	e.mu.Lock()
+	e.pmu.Lock()
+	procs := len(e.live)
+	calls := 0
+	for _, cl := range e.calls {
+		if cl.doneAt.IsZero() {
+			calls++
+		}
+	}
+	if active := max(procs, calls); active > 0 {
+		e.pmu.Unlock()
+		e.mu.Unlock()
+		return active, false
+	}
+	e.closed, e.send = true, nil
+	e.stop()
+	e.pmu.Unlock()
+	e.mu.Unlock()
+	e.previews.closeAll(true)
+	return 0, true
+}
+
 // Open lists the calls this Executor still has, for a reconnect's hello:
 // running, or ended with chunks the server has not acked.
 func (e *Executor) Open() []string {
