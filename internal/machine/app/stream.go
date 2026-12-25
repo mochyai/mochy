@@ -8,7 +8,12 @@ import (
 	"github.com/mochyai/mochy/internal/machine/domain"
 )
 
-const bodyPage = 128
+const (
+	bodyPage = 128
+	// streamResync bounds how long a lost CallTopic hint can delay waking a
+	// stream waiting on a long-lived call.
+	streamResync = 5 * time.Second
+)
 
 // stream yields one call's body to an Invoke consumer, from the memory
 // waiter and then from the log, always in daemon seqs.
@@ -25,6 +30,7 @@ type stream struct {
 	timer        kernel.Timer
 	wrote        chan<- bool
 	checkedProto bool
+	ephemeral    bool
 }
 
 // emit yields ch; done is true when the consumer stopped or ch was the End,
@@ -47,11 +53,24 @@ func (st *stream) fromMemory(ctx context.Context, w *waiter) bool {
 			}
 		}
 		if closed {
+			if st.ephemeral {
+				o := domain.Lost()
+				_, ended := st.emit(domain.BodyChunk{Seq: st.last + 1, End: &o})
+				return ended
+			}
 			return st.follow(ctx)
 		}
 		changed, ok := st.wait(ctx, w.notify)
 		if !ok {
 			return false
+		}
+		if st.ephemeral {
+			if changed {
+				o := domain.TimedOut()
+				_, ended := st.emit(domain.BodyChunk{Seq: st.last + 1, End: &o})
+				return ended
+			}
+			continue
 		}
 		if changed {
 			c, _, err := st.s.read.GetCall(ctx, st.id)
@@ -129,24 +148,45 @@ func (st *stream) read(ctx context.Context, after kernel.Seq) ([]domain.BodyChun
 	return chunks, c, err
 }
 
-// wait blocks for the call topic, extra, the deadline or ctx. changed is
-// true when the call row may have changed; ok is false when the stream must
-// stop (the error was yielded).
+// wait blocks for the call topic, extra, the periodic resync timer, the
+// deadline or ctx. changed is true when the call row may have changed (or an
+// ephemeral call timed out); ok is false when the stream must stop (the error
+// was yielded).
 func (st *stream) wait(ctx context.Context, extra <-chan struct{}) (changed, ok bool) {
+	now := st.s.clock.Now()
+	left := st.until.Sub(now)
 	if st.timer == nil {
-		st.timer = st.s.clock.NewTimer(st.until.Sub(st.s.clock.Now()))
+		st.timer = st.s.clock.NewTimer(left)
 		st.deadline = st.timer.C()
+	}
+	var (
+		resyncTimer kernel.Timer
+		resyncCh    <-chan time.Time
+	)
+	if !st.ephemeral && st.deadline != nil && left > streamResync {
+		resyncTimer = st.s.clock.NewTimer(streamResync)
+		resyncCh = resyncTimer.C()
+		defer resyncTimer.Stop()
+	}
+	var wake <-chan struct{}
+	if !st.ephemeral {
+		wake = st.wake
 	}
 	select {
 	case <-ctx.Done():
 		st.yield(domain.BodyChunk{}, ctx.Err())
 		return false, false
-	case <-st.wake:
+	case <-wake:
 		return true, true
 	case <-extra:
 		return false, true
+	case <-resyncCh:
+		return true, true
 	case <-st.deadline:
 		st.deadline = nil
+		if st.ephemeral {
+			return true, true
+		}
 		if err := st.s.doJudging(ctx, st.settle(ctx)); err != nil {
 			st.yield(domain.BodyChunk{}, err)
 			return false, false
