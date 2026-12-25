@@ -9,6 +9,7 @@ import {
   type Ref,
 } from 'vue'
 import { defineStore } from 'pinia'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import type {
   Conversation,
   ComposerImageAttachment,
@@ -891,6 +892,7 @@ export const useChatStore = defineStore('chat', () => {
     clearQuestionRecovery()
     clearFollowedEntries()
   }
+  onScopeDispose(onAccountReset(reset), true)
 
   return {
     activities,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { encodeAgentSelection } from '@/features/chat/api/chatApi'
+import { encodeAgentSelection } from '@/shared/lib/agentSelection'
 import { findModelByRef } from '@/shared/lib/modelRef'
 import type { NativeAgentSelection, WireAgentSelection } from '@/shared/types'
 import { sessionFromSelection, type SessionDecodeContext } from './selectionCodec'

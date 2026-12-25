@@ -1,5 +1,5 @@
 import { chatApiClient } from '@/shared/api/base'
-import { encodeAgentSelection } from '@/features/chat/api/chatApi'
+import { encodeAgentSelection } from '@/shared/lib/agentSelection'
 import type { NativeAgentSelection, WireAgentSelection } from '@/shared/types'
 
 export type BranchSelectionSource = 'branch' | 'run' | 'legacy'

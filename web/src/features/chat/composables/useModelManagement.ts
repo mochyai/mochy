@@ -1,20 +1,8 @@
 import { computed } from 'vue'
 import { useModelCatalogStore } from '@/features/provider/stores/modelCatalogStore'
-import type { ImageCapabilities, ModelModalities } from '@/shared/models/imageCapabilities'
+import type { Model } from '@/shared/types'
 
-export interface Model {
-  id: string
-  catalogId?: string
-  name: string
-  description: string
-  /** Context window in tokens, unset when unknown. */
-  contextWindow?: number
-  /** Effective proactive compaction threshold in tokens (0 = off / passive only). */
-  effectiveCompactionThreshold?: number
-  modalities?: ModelModalities | null
-  supportsTools?: boolean
-  officialImageCapabilities?: ImageCapabilities | null
-}
+export type { Model } from '@/shared/types'
 
 export function useModelManagement() {
   const catalogStore = useModelCatalogStore()

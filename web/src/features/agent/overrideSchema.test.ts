@@ -17,7 +17,7 @@ import {
   type OverrideValueMap,
   type SessionOverrideKey,
 } from './overrideSchema'
-import { encodeAgentSelection } from '@/features/chat/api/chatApi'
+import { encodeAgentSelection } from '@/shared/lib/agentSelection'
 import type { Agent, CreateAgentRequest } from './types'
 
 const savedAgent: Agent = {

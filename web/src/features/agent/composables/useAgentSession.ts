@@ -28,7 +28,7 @@ import {
   writeRememberedSelection,
   type RememberedSelection,
 } from '../rememberedSelection'
-import type { Model } from '@/features/chat/composables/useModelManagement'
+import type { Model, NativeAgentSelection, WireAgentSelection } from '@/shared/types'
 import { findModelByRef } from '@/shared/lib/modelRef'
 import {
   getImageCapabilities,
@@ -39,8 +39,7 @@ import {
   type ImageParams,
   type ModelCapabilityLike,
 } from '@/shared/models/imageCapabilities'
-import type { NativeAgentSelection, WireAgentSelection } from '@/shared/types'
-import { encodeAgentSelection } from '@/features/chat/api/chatApi'
+import { encodeAgentSelection } from '@/shared/lib/agentSelection'
 import {
   BUILTIN_AGENT_PRESET_ID,
   BUILTIN_CHAT_PRESET_ID,

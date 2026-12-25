@@ -1,12 +1,7 @@
 // Wire shapes the chat feature reads and sends: turn input, run and activity state, the
 // message tree and the inbox. Shapes other features share stay in @/shared/types.
 import type { ImageParams } from '@/shared/models/imageCapabilities'
-import type {
-  ChatMessageRole,
-  JsonValue,
-  NativeAgentSelection,
-  WirePresetOverrides,
-} from '@/shared/types'
+import type { ChatMessageRole, JsonValue, NativeAgentSelection } from '@/shared/types'
 
 export interface TurnInputContentPart {
   // image_quote: an image already in the conversation, named by its attachment:/
@@ -254,7 +249,7 @@ export interface SessionMessageBranchInfo {
   options: SessionMessageBranchOption[]
 }
 
-export type WirePresetOverrideKey = keyof WirePresetOverrides
+export type { WirePresetOverrideKey } from '@/shared/types'
 
 export interface NativeMessagePart {
   t: 'text' | 'reasoning' | 'image' | 'file' | 'tool_call' | 'tool_result' | (string & {})

@@ -29,8 +29,6 @@ import {
 } from '@/shared/lib/storage/appStorage'
 import { readJsonCache, writeJsonCache } from '@/shared/lib/storage/jsonCache'
 import { revokeClientExecutor } from '@/shared/services/clientExecutor'
-import { useChatStore } from '@/features/chat/stores/chatStore'
-import { useDraftStore } from '@/features/chat/stores/draftStore'
 
 // 认证模式由后端 /api/capabilities 的 identity 动态驱动（仅 'local' 关闭登录态）。
 const authEnabled = () => isAuthEnabledRef.value
@@ -39,13 +37,6 @@ const authEnabled = () => isAuthEnabledRef.value
 // 首帧不再卡在网络上（后台久置回来时连接常是死的，最坏要等满超时+重试）。
 // 安全性不变——数据全部来自受保护的 API，401 仍会跳登录。
 const AUTH_USER_CACHE_VERSION = 1
-
-// One account's conversations and drafts never carry into another's.
-const resetChat = () => {
-  useDraftStore().reset()
-  useChatStore().reset()
-  notifyAccountReset()
-}
 
 // 首次检查只跑一次；并发调用共享同一个 Promise
 let initPromise: Promise<void> | null = null
@@ -157,7 +148,7 @@ export function useAuth() {
       const owner = readAccountOwner()
       if (owner !== ownerAtStart && owner !== userInfo.sub) return
       const switching = owner !== userInfo.sub
-      if (switching || (cachedUser && cachedUser.sub !== userInfo.sub)) resetChat()
+      if (switching || (cachedUser && cachedUser.sub !== userInfo.sub)) notifyAccountReset()
       bindAccountStorage(userInfo.sub)
       writeAppStorage('accountOwner', userInfo.sub)
       if (switching) clearAccountCaches()
@@ -211,7 +202,7 @@ export function useAuth() {
   const logout = async (): Promise<void> => {
     if (!authEnabled()) return
     signedOut = true
-    resetChat()
+    notifyAccountReset()
     clearAccountCaches()
     bindAccountStorage(null)
     removeAppStorage('accountOwner')

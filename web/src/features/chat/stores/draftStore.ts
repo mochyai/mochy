@@ -1,5 +1,6 @@
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import { randomUUID } from '@/shared/utils/randomUUID'
 import type { Conversation, HeldSend } from '../types'
 import { lastTextPreview, previewMessage } from '../utils/conversationPreview'
@@ -137,6 +138,7 @@ export const useDraftStore = defineStore('drafts', () => {
     openKey.value = null
     clearStoredDrafts()
   }
+  onScopeDispose(onAccountReset(reset), true)
 
   return {
     drafts,

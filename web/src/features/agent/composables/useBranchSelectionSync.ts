@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { encodeAgentSelection } from '@/features/chat/api/chatApi'
+import { encodeAgentSelection } from '@/shared/lib/agentSelection'
 import type { NativeAgentSelection, WireAgentSelection } from '@/shared/types'
 import { getBranchAgentSelection, type BranchSelectionResponse } from '../api/branchSelectionApi'
 import { branchAgentDraft } from '../branchDraftStorage'
