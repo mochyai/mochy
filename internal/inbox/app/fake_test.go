@@ -183,10 +183,3 @@ func (f fakeItems) PurgeTerminal(_ context.Context, before time.Time) (int, erro
 	})
 	return n - len(f.db.items), nil
 }
-
-func (f fakeItems) ReserveSeq(_ context.Context, seq domain.Seq) error {
-	if seq > f.db.seq {
-		f.db.seq = seq
-	}
-	return nil
-}

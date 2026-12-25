@@ -74,13 +74,12 @@ const (
 )
 
 // StateRepo holds the Release 1 legacy compatibility queries (kept so rollback
-// to the previous binary and idempotent upgrade/restore work cleanly).
+// to the previous binary and idempotent upgrade work cleanly).
 type StateRepo interface {
 	LockUser(o kernel.OwnerID) error
 	MaxThreadCount(o kernel.OwnerID) (int, error)
 	Clear(o kernel.OwnerID) error
 	Thread(o kernel.OwnerID, b kernel.BranchID) (Thread, bool, error)
-	Restore(s RestoredState) error
 	ListLegacyOutputs(o kernel.OwnerID) ([]domain.Stage1Output, error)
 	ListLegacyThreads(o kernel.OwnerID) ([]Thread, error)
 }

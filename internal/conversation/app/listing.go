@@ -11,13 +11,11 @@ import (
 )
 
 // Listed is the FactSink that turns conversation's facts into the list
-// changes of the writer Tx (D-r3-14, D-act-11). The facts carry no commit
-// time, so At is the clock's reading when the fact is published, or Stamp
-// when set: a restore lists what it writes at the time it was written.
+// changes of the writer Tx. The facts carry no commit time, so At is the
+// clock's reading when the fact is published.
 type Listed struct {
 	List  *actapp.Listing
 	Clock kernel.Clock
-	Stamp time.Time
 	// Spawn is where a delegated fork came from; only run knows, so only
 	// the run admission that forks a delegate branch sets it.
 	Spawn func(ctx context.Context) (*actdomain.Spawn, error)
@@ -25,11 +23,7 @@ type Listed struct {
 
 func (s Listed) Publish(ctx context.Context, fs ...wire.Fact) error {
 	for _, f := range fs {
-		at := s.Stamp
-		if at.IsZero() {
-			at = s.Clock.Now()
-		}
-		out := ListFacts(f, at)
+		out := ListFacts(f, s.Clock.Now())
 		if v, ok := f.(wire.BranchForked); ok && s.Spawn != nil && v.Origin == wire.ForkDelegation {
 			sp, err := s.Spawn(ctx)
 			if err != nil {

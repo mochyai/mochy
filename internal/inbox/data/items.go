@@ -104,39 +104,6 @@ func (r items) PurgeTerminal(_ context.Context, before time.Time) (int, error) {
 		(SELECT seq FROM inbox_items WHERE ended_at < ? LIMIT ?)`, before, purgeBatch))
 }
 
-// ReserveSeq moves the item sequence allocator past seq: on PG it locks
-// inbox_items in SHARE ROW EXCLUSIVE mode so concurrent inserts or
-// reservations cannot interleave between reading and advancing the sequence
-// (setval is non-transactional, so a failed restore leaves only a gap), and
-// on SQLite it updates sqlite_sequence. Non-positive values are a no-op.
-func (r items) ReserveSeq(_ context.Context, seq domain.Seq) error {
-	if seq <= 0 {
-		return nil
-	}
-	q := query.Of(r.tx)
-	if r.e == store.EngineSQLite {
-		res, err := q.Exec(`UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'inbox_items'`, int64(seq))
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return nil
-		}
-		_, err = q.Exec(`INSERT INTO sqlite_sequence (name, seq) VALUES ('inbox_items', ?)`, int64(seq))
-		return err
-	}
-	if _, err := q.Exec(`LOCK TABLE inbox_items IN SHARE ROW EXCLUSIVE MODE`); err != nil {
-		return err
-	}
-	_, err := q.Exec(`SELECT setval(s, ?) FROM (SELECT CAST(pg_get_serial_sequence('inbox_items', 'seq') AS regclass) AS s) q `+
-		`WHERE COALESCE(pg_sequence_last_value(s), 0) < ?`, int64(seq), int64(seq))
-	return err
-}
-
 func scanItem(sc scanner) (app.VersionedItem, error) {
 	var (
 		seq, version                                                int64

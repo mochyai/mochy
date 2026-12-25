@@ -140,11 +140,6 @@ func (r branches) MarkDeleted(_ context.Context, b kernel.BranchID, ifEpoch int6
 // fakeAt is the write time the fake gives every entry at seq.
 func fakeAt(seq kernel.Seq) time.Time { return time.Unix(1000+int64(seq), 0).UTC() }
 
-func (r branches) ReserveNos(_ context.Context, no int64) error {
-	r.st.lastNo = max(r.st.lastNo, no)
-	return nil
-}
-
 func (r branches) NextNos(_ context.Context, n int) ([]int64, error) {
 	out := make([]int64, n)
 	for i := range out {

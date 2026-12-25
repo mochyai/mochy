@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -323,10 +321,10 @@ func TestDisabledPhysicalParentForkPrivacy(t *testing.T) {
 		}))
 
 		// Mark B legacy-disabled in memory_threads and seed an already-open cursor for C.
-		must(t, "restore disabled B", app.NewRestore(db, memorydata.Binder(db), f.clouds).Do(ctx, app.RestoredState{
+		seedLegacyMemory(f, legacyMemorySeed{
 			Owner:   f.owner,
 			Threads: []app.Thread{{Owner: f.owner, Branch: bB, Source: "src-b", Mode: app.ModeDisabled}},
-		}))
+		})
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
 			_, err := r.V2.ScheduleBranchDue(f.owner, domain.DefaultScopeID, bC, f.clock.Now())
 			return err
@@ -552,14 +550,9 @@ func TestRunPendingBackfillAndResetMigrationIsolation(t *testing.T) {
 				Origin: actdomain.OriginUser, LastActivityAt: now.Add(-time.Hour),
 			})
 		}))
-		fPrior.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-			if err := r.State.LockUser(fPrior.owner); err != nil {
-				return err
-			}
-			return r.State.Restore(app.RestoredState{
-				Owner:          fPrior.owner,
-				MaxThreadCount: 3,
-			})
+		seedLegacyMemory(fPrior, legacyMemorySeed{
+			Owner:          fPrior.owner,
+			MaxThreadCount: 3,
 		})
 		must(t, "first enable on fPrior", db.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
 			return fPrior.svc.OnRunEnded(txCtx, tx, rundomain.RunEnded{
@@ -582,16 +575,13 @@ func TestRunPendingBackfillAndResetMigrationIsolation(t *testing.T) {
 		})
 
 		// Reset bumps epoch to 1. Simulate a stale v1 stage-1 output row left
-		// over (e.g. from a rollback window) WITHOUT Restore setting restore_pending:
-		// Maintain/Refresh at epoch 1 MUST NOT resurrect it.
+		// over (e.g. from a rollback window): Maintain/Refresh at epoch 1 MUST NOT resurrect it.
 		must(t, "reset", f.svc.Reset(ctx, f.owner))
-		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-			return r.State.Restore(app.RestoredState{
-				Owner: f.owner,
-				Outputs: []app.RestoredOutput{{
-					ThreadID: "stale-v1", Summary: "should not resurrect", GeneratedAt: now.Unix(),
-				}},
-			})
+		seedLegacyMemory(f, legacyMemorySeed{
+			Owner: f.owner,
+			Outputs: []legacyOutputSeed{{
+				ThreadID: "stale-v1", Summary: "should not resurrect", GeneratedAt: now.Unix(),
+			}},
 		})
 		p1, err := json.Marshal(app.Task{Owner: f.owner, ScopeID: domain.DefaultScopeID, Epoch: 1})
 		must(t, "encode refresh epoch 1", err)
@@ -602,27 +592,8 @@ func TestRunPendingBackfillAndResetMigrationIsolation(t *testing.T) {
 		must(t, "list after epoch-1 refresh", err)
 		for p := range listed {
 			if strings.Contains(p, "legacy-s1-stale-v1") {
-				t.Fatalf("post-Reset Refresh resurrected legacy stage-1 output %s without Restore", p)
+				t.Fatalf("post-Reset Refresh resurrected legacy stage-1 output %s", p)
 			}
-		}
-
-		// Now an explicit Restore sets restorePendingKey; Refresh at epoch 1 MUST migrate it.
-		must(t, "explicit Restore after Reset", app.NewRestore(db, memorydata.Binder(db), f.clouds).Do(ctx, app.RestoredState{
-			Owner: f.owner,
-			Outputs: []app.RestoredOutput{{
-				ThreadID: "imported-after-reset", Summary: "restored memory fact", GeneratedAt: now.Unix(),
-			}},
-		}))
-		if out := f.svc.Refresh(ctx, workapp.AttemptInput{Payload: p1}); out.Kind != workdomain.OutcomeSucceeded {
-			t.Fatalf("Refresh after Restore = %+v, want succeeded", out)
-		}
-		listed2, err := f.clouds.List(ctx, f.owner)
-		must(t, "list after restore refresh", err)
-		foundImported := slices.ContainsFunc(slices.Sorted(maps.Keys(listed2)), func(p string) bool {
-			return strings.Contains(p, "legacy-s1-imported-after-reset")
-		})
-		if !foundImported {
-			t.Fatalf("explicit Restore output was not migrated after Reset: listed=%v", listed2)
 		}
 	})
 }

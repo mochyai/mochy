@@ -179,13 +179,8 @@ func forkCheck(t *testing.T, p *toolrt.PathPolicy, space toolrt.PathSpace, op to
 
 func forkLegacyThread(f *fx, b kernel.BranchID, mode string) {
 	f.t.Helper()
-	f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-		if err := r.State.LockUser(f.owner); err != nil {
-			return err
-		}
-		th := app.Thread{Owner: f.owner, Branch: b, Source: "src-" + uniq(), Mode: mode}
-		return r.State.Restore(app.RestoredState{Owner: f.owner, Threads: []app.Thread{th}})
-	})
+	th := app.Thread{Owner: f.owner, Branch: b, Source: "src-" + uniq(), Mode: mode}
+	seedLegacyMemory(f, legacyMemorySeed{Owner: f.owner, Threads: []app.Thread{th}})
 }
 
 func TestPathPolicyCloudRoot(t *testing.T) {

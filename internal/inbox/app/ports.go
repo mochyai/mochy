@@ -55,9 +55,6 @@ type ItemRepo interface {
 	PendingTurns(ctx context.Context, b kernel.BranchID) ([]VersionedItem, error)
 	ForgetBranches(ctx context.Context, bs []kernel.BranchID) error
 	PurgeTerminal(ctx context.Context, before time.Time) (int, error)
-	// ReserveSeq moves the item sequence allocator past seq so newly queued
-	// items never collide with restored delivery IDs.
-	ReserveSeq(ctx context.Context, seq domain.Seq) error
 }
 
 // QuestionRepo is unique on (run_id, tool_call_id); a row is what was

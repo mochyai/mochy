@@ -244,9 +244,6 @@ func convScript(seed uint64, n int) []convOp {
 				if err != nil {
 					return "nextnos", err
 				}
-				if err := r.Branches().ReserveNos(ctx, nos[1]+10); err != nil {
-					return "reserve", err
-				}
 				more, err := r.Branches().NextNos(ctx, 1)
 				return fmt.Sprintf("nos %v then %v", nos, more), err
 			})
@@ -254,14 +251,10 @@ func convScript(seed uint64, n int) []convOp {
 			tr := trees[branches[rng.IntN(len(branches))]]
 			ops = append(ops, func(ctx context.Context, r app.Repos) (string, error) {
 				t, err := r.Trees().Get(ctx, tr)
-				count, cerr := r.Trees().Count(ctx)
 				if err != nil {
 					return "treeget", err
 				}
-				if cerr != nil {
-					return "", cerr
-				}
-				return fmt.Sprintf("tree %s count=%d", treeShow(t), count), nil
+				return fmt.Sprintf("tree %s", treeShow(t)), nil
 			})
 		case 11:
 			b := branches[rng.IntN(len(branches))]
@@ -307,14 +300,10 @@ func convScript(seed uint64, n int) []convOp {
 				}
 				inserted, err := r.Imports().Insert(ctx, domain.ImportReceipt{Key: domain.RestoreImportKey("src", key, "hash"+key),
 					Owner: "alice", Tree: tr, Branch: "b1", Nos: []int64{1}})
-				count, cerr := r.Imports().Count(ctx)
 				if err != nil {
 					return "insert", err
 				}
-				if cerr != nil {
-					return "", cerr
-				}
-				return fmt.Sprintf("import found=%v %s inserted=%v count=%d", found, receiptShow(rc), inserted, count), nil
+				return fmt.Sprintf("import found=%v %s inserted=%v", found, receiptShow(rc), inserted), nil
 			})
 		case 13:
 			ok := rng.IntN(2) == 0

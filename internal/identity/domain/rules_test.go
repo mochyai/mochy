@@ -1,9 +1,7 @@
 package domain
 
 import (
-	"errors"
 	"testing"
-	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
 )
@@ -42,58 +40,5 @@ func TestResolvePrincipal(t *testing.T) {
 	want := kernel.Principal{Owner: "o1", Subject: "u-1", DisplayName: "Ann", Admin: true}
 	if got != want {
 		t.Fatalf("principal = %+v", got)
-	}
-}
-
-func TestBuiltinCredential(t *testing.T) {
-	var c BuiltinCredential
-	if _, err := c.ChangePassword(true, "h2"); !errors.Is(err, ErrNotInitialized) {
-		t.Fatalf("change uninitialized: %v", err)
-	}
-	if _, err := c.Issue(time.Unix(0, 0)); !errors.Is(err, ErrNotInitialized) {
-		t.Fatalf("issue uninitialized: %v", err)
-	}
-	if _, err := c.Initialize("admin", "h1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.Initialize("admin", "h1"); !errors.Is(err, ErrAlreadyInitialized) {
-		t.Fatalf("re-initialize: %v", err)
-	}
-	if _, err := c.ChangePassword(false, "h2"); !errors.Is(err, ErrWrongPassword) || c.Hash() != "h1" {
-		t.Fatalf("wrong old: %v hash %q", err, c.Hash())
-	}
-	if ev, err := c.ChangePassword(true, "h2"); err != nil || ev.Subject != "admin" || c.Hash() != "h2" {
-		t.Fatalf("change: %v %+v", err, ev)
-	}
-}
-
-func TestValidateSession(t *testing.T) {
-	now := time.Unix(1000, 0)
-	var cred BuiltinCredential
-	cred.Initialize("admin", "h")
-	s, err := cred.Issue(now)
-	if err != nil || s.Ref != (SubjectRef{Issuer: SingleIssuer, Subject: "admin"}) {
-		t.Fatalf("issue = %+v, %v", s, err)
-	}
-	other := s
-	other.Ref.Subject = "other"
-	cases := []struct {
-		name string
-		s    Session
-		cred BuiltinCredential
-		now  time.Time
-		err  error
-	}{
-		{"valid", s, cred, now.Add(SessionIdle - time.Second), nil},
-		{"idle", s, cred, now.Add(SessionIdle), ErrSessionExpired},
-		{"subject mismatch", other, cred, now, ErrSessionExpired},
-		{"not initialized", s, BuiltinCredential{}, now, ErrNotInitialized},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if err := ValidateSession(c.s, c.cred, c.now); !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
-				t.Fatalf("err = %v, want %v", err, c.err)
-			}
-		})
 	}
 }

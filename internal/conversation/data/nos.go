@@ -46,21 +46,6 @@ func (r branches) NextNos(_ context.Context, n int) ([]int64, error) {
 	return out, rs.Err()
 }
 
-// ReserveNos moves the allocator past no: setval on PG, which no Tx rolls
-// back, so a restore that fails later leaves only a gap; the row on SQLite.
-func (r branches) ReserveNos(_ context.Context, no int64) error {
-	tx, err := r.writeTx()
-	if err != nil {
-		return err
-	}
-	if r.db.Engine() == store.EngineSQLite {
-		_, err := query.Of(tx).Exec("UPDATE conv_node_seq SET last = MAX(last, ?) WHERE id = 1", no)
-		return err
-	}
-	var at int64
-	return query.Of(tx).QueryRow("SELECT setval('conv_node_seq', GREATEST(?, (SELECT last_value FROM conv_node_seq)))", no).Scan(&at)
-}
-
 const pointCols = "SELECT id, branch, seq, num, closed FROM conv_nodes WHERE "
 
 func (r branches) Point(_ context.Context, n kernel.NodeID) (app.NodePoint, error) {

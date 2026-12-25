@@ -52,11 +52,6 @@ func (r imports) Insert(_ context.Context, rc domain.ImportReceipt) (bool, error
 	return n == 1, err
 }
 
-func (r imports) Count(_ context.Context) (n int64, err error) {
-	err = r.q.QueryRow("SELECT COUNT(*) FROM conv_imports").Scan(&n)
-	return n, err
-}
-
 // Take is one upsert: the first request inserts the row; a later one
 // restarts the window once it is over, else counts while under limit. The
 // WHERE that refuses it updates no row, so the request is refused with

@@ -71,15 +71,11 @@ func TestRepository(t *testing.T) {
 			{"TreeReadsOnlyLiveCover", testTreeReadsOnlyLiveCover},
 			{"ToolSnapshotsAndReadMessages", testToolSnapshotsAndReadMessages},
 			{"ResolveAttachments", testResolveAttachments},
-			// The purges sweep every earlier case's deletes; the restores
-			// write message numbers ahead of the allocator, so they follow.
+			// The purges sweep every earlier case's deletes.
 			{"PurgeAfterRetention", testPurgeAfterRetention},
 			{"PurgeKeepsSharedPrefix", testPurgeKeepsSharedPrefix},
 			{"PurgeBatches", testPurgeBatches},
 			{"PurgeStampsUndated", testPurgeStampsUndated},
-			{"RestoreTree", testRestoreTree},
-			{"RestoreOpenFork", testRestoreOpenFork},
-			{"RestoreHeld", testRestoreHeld},
 		} {
 			t.Run(c.name, func(t *testing.T) { c.fn(t, newFixture(db, c.name)) })
 		}

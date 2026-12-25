@@ -1,16 +1,12 @@
 // Package domain holds the identity context's rules: accounts and their
-// profile snapshot, the admin rule, the deployment's sessions and builtin
-// credentials. It imports only stdlib and kernel.
+// profile snapshot, the admin rule, and the deployment's sessions. It imports
+// only stdlib and kernel.
 package domain
 
 import "errors"
 
 var (
 	ErrInvalidSubjectRef  = errors.New("identity/domain: invalid subject ref")
-	ErrAlreadyInitialized = errors.New("identity/domain: credential already initialized")
-	ErrNotInitialized     = errors.New("identity/domain: credential not initialized")
-	ErrWeakPassword       = errors.New("identity/domain: weak password")
-	ErrWrongPassword      = errors.New("identity/domain: wrong password")
 	ErrSessionExpired     = errors.New("identity/domain: session expired")
 	ErrInvalidDisplayName = errors.New("identity/domain: invalid display name")
 	ErrAvatarNotOwned     = errors.New("identity/domain: avatar key outside owner profile prefix")

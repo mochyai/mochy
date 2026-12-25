@@ -46,7 +46,6 @@ func (fakeStateRepo) Clear(kernel.OwnerID) error                 { return nil }
 func (fakeStateRepo) Thread(kernel.OwnerID, kernel.BranchID) (Thread, bool, error) {
 	return Thread{}, false, nil
 }
-func (fakeStateRepo) Restore(RestoredState) error { return nil }
 func (fakeStateRepo) ListLegacyOutputs(kernel.OwnerID) ([]domain.Stage1Output, error) {
 	return nil, nil
 }

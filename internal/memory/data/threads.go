@@ -54,14 +54,6 @@ func (r state) ListLegacyThreads(o kernel.OwnerID) ([]app.Thread, error) {
 	return out, wrap("list legacy threads", rows.Err())
 }
 
-func contextJSON(c []string) (any, error) {
-	if c == nil {
-		return nil, nil
-	}
-	b, err := json.Marshal(c)
-	return string(b), err
-}
-
 // LegacyDisabledBranches reports which of branches carry a legacy
 // memory_threads row with mode = 'disabled'. Kept in threads.go alongside the
 // other memory_threads queries while bound via V2Store's read snapshot.

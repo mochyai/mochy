@@ -138,18 +138,3 @@ func (c *SetDelivery) Do(ctx context.Context, p kernel.Principal, id domain.Item
 	})
 	return out, err
 }
-
-// ReserveSeq moves the item sequence allocator past seq so newly queued items
-// never collide with restored delivery IDs (inbox_<seq>).
-type ReserveSeq struct{ deps Deps }
-
-func NewReserveSeq(d Deps) *ReserveSeq { return &ReserveSeq{deps: d} }
-
-func (c *ReserveSeq) Do(ctx context.Context, seq domain.Seq) error {
-	if seq <= 0 {
-		return nil
-	}
-	return c.deps.inTx(ctx, func(r Repos) error {
-		return r.Items.ReserveSeq(ctx, seq)
-	})
-}
