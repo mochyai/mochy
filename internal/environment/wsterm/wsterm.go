@@ -70,7 +70,7 @@ func Register(mux *http.ServeMux, c Config) {
 	origins := make(map[string]bool, len(c.TerminalOrigins))
 	for _, o := range c.TerminalOrigins {
 		if trimmed := strings.TrimRight(strings.TrimSpace(o), "/"); trimmed != "" {
-			origins[trimmed] = true
+			origins[strings.ToLower(trimmed)] = true
 		}
 	}
 	h := &handler{envs: c.Environments, origins: origins, clk: clk, log: log}
@@ -159,18 +159,35 @@ func hasProtocol(header, protocol string) bool {
 	return false
 }
 
-// originAllowed requires an Origin header whose host matches r.Host
-// case-insensitively or matches one of the configured deployment origins.
+// originAllowed requires an http(s) Origin header matching the request's own
+// scheme and Host (respecting TLS termination behind a proxy when no explicit
+// deployment origins are configured and Sec-Fetch-Site confirms same-origin) or
+// matching one of the configured deployment origins.
 func (h *handler) originAllowed(r *http.Request) bool {
 	origin := strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/")
 	if origin == "" {
 		return false
 	}
 	u, err := url.Parse(origin)
-	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host) || h.origins[origin]
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		if u.Scheme == scheme {
+			return true
+		}
+		if len(h.origins) == 0 && r.TLS == nil && u.Scheme == "https" {
+			if s := r.Header["Sec-Fetch-Site"]; len(s) == 1 && s[0] == "same-origin" {
+				return true
+			}
+		}
+	}
+	return h.origins[strings.ToLower(u.Scheme+"://"+u.Host)]
 }
 
 func (h *handler) terminalError(w http.ResponseWriter, r *http.Request, err error) {
