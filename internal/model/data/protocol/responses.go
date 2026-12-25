@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/cloudwego/eino/callbacks"
@@ -81,11 +83,30 @@ func (m *responsesModel) Generate(ctx context.Context, in []*schema.Message, opt
 	if _, err = m.svc.New(ctx, req, call...); err != nil {
 		return nil, openAIFailure(raw, err)
 	}
-	var resp responses.Response
-	if _, _, err = jsonReply("responses", raw, &resp); err != nil {
+	body, replaced, err := jsonReply("responses", raw, nil)
+	if err != nil {
 		return nil, err
 	}
-	if out, err = responseMessage(&resp, m.cfg.Search != nil); err != nil {
+	var resp responses.Response
+	if err := json.Unmarshal(body, &resp); err != nil {
+		if errorShape(body) {
+			code, message := responsesErrorShape(body)
+			return nil, upstreamError("response failed", code, message)
+		}
+		return nil, fmt.Errorf("protocol: responses reply (%q) does not decode: %w: %s",
+			raw.Header.Get("Content-Type"), err, replyExcerpt(body))
+	}
+	if resp.Status == "" && errorShape(body) {
+		code, message := responsesErrorShape(body)
+		uerr := upstreamError("response failed", code, message)
+		if resp.JSON.Usage.Valid() {
+			if u, perr := responsesUsage(resp.Usage); perr == nil && u != nil {
+				return nil, &app.UsageError{Usage: *u, Err: uerr}
+			}
+		}
+		return nil, uerr
+	}
+	if out, err = responseMessage(&resp, m.cfg.Search != nil, replaced); err != nil {
 		return nil, err
 	}
 	callbacks.OnEnd(ctx, callbackOutput(out, cbIn.Config))

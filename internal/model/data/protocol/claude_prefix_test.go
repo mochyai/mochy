@@ -7,6 +7,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/data/protocol"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -73,14 +74,13 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 			t.Fatalf("changed earlier message replayed stale thinking: %s", n.requests()[3].Raw)
 		}
 
-		// 4. Channel Params overriding a binding field must drop stale thinking.
-		paramCfg := cfg
-		paramCfg.Params = domain.DialectParams{"system": "override"}
-		if _, err := call(t, withTools(paramCfg, []*schema.ToolInfo{toolA, toolB}), true, nextHist); err != nil {
-			t.Fatal(err)
-		}
-		if got := sentBlocks(t, n, 4, 1)[0]["type"]; got == "thinking" {
-			t.Fatalf("binding param override replayed stale thinking: %s", n.requests()[4].Raw)
+		// 4. Channel Params attempting to override a protocol-managed field are rejected at client construction.
+		for _, k := range []string{"model", "messages", "system", "system.0", "stream", "tools", "tool_choice", "max_tokens"} {
+			paramCfg := cfg
+			paramCfg.Params = domain.DialectParams{k: "override"}
+			if _, err := (protocol.Models{}).New(t.Context(), domain.FormatAnthropic, paramCfg, nil); err == nil {
+				t.Fatalf("claude managed param %q was not rejected", k)
+			}
 		}
 	})
 

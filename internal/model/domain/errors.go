@@ -38,8 +38,8 @@ var (
 	ErrInvalidBalanceAdapter      = errors.New("model: invalid balance adapter")
 	// ErrUnknownChannel: a switch names a provider with no channel for the
 	// call's model; ErrNoOtherChannel: no channel is left to switch to.
-	ErrUnknownChannel = errors.New("该渠道不能提供当前模型")
-	ErrNoOtherChannel = errors.New("没有其他可切换的渠道")
+	ErrUnknownChannel = errors.New("model: channel does not serve this model")
+	ErrNoOtherChannel = errors.New("model: no other channel available")
 	// ErrDeployAddress: a deployment channel's key goes only to the address
 	// and location the deployment configured.
 	ErrDeployAddress = errors.New("model: deployment channel address and location are fixed")

@@ -84,11 +84,15 @@ type geminiModel struct {
 // cfg's level, or its effort; the channel's params are top-level fields of
 // the body. No request declares response modalities: Google's default per
 // model holds, and image models still answer with images. A model whose
-// output includes images is asked with generateContent, and every reply
-// body is bounded to maxImageResponseBytes.
+// output includes images is asked with generateContent, and non-streaming
+// image replies are bounded to maxImageResponseBytes while SSE streams keep
+// their per-event maxSSEEvent cap without a whole-stream 24 MiB ceiling.
 func newGemini(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomodel.ToolCallingChatModel, error) {
 	resource, err := geminiResource(cfg.Upstream)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkGeminiParams(cfg.Params); err != nil {
 		return nil, err
 	}
 	raw := cfg.BaseURL
@@ -99,11 +103,17 @@ func newGemini(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomod
 	if err != nil {
 		return nil, fmt.Errorf("protocol: gemini base URL: %w", err)
 	}
-	m := &geminiModel{hc: boundedClient(hc, maxImageResponseBytes), cfg: cfg, base: base, resource: resource, thinking: geminiThinking(cfg),
+	m := &geminiModel{hc: hc, cfg: cfg, base: base, resource: resource, thinking: geminiThinking(cfg),
 		generateOnly: cfg.Caps.OutputsImage() || generateOnly(cfg.Upstream),
 		noTools:      gemini2xImage(cfg.Upstream) || !cfg.Caps.ToolsSupported()}
 	if cfg.Effort != "" {
-		m.thinking = &genai.ThinkingConfig{ThinkingLevel: genai.ThinkingLevel(strings.ToUpper(cfg.Effort))}
+		switch strings.ToLower(cfg.Effort) {
+		case string(kernel.ThinkingOff), effortNone:
+			var zero int32
+			m.thinking = &genai.ThinkingConfig{ThinkingBudget: &zero}
+		default:
+			m.thinking = &genai.ThinkingConfig{ThinkingLevel: genai.ThinkingLevel(strings.ToUpper(cfg.Effort))}
+		}
 	}
 	if cfg.Output != nil {
 		if m.schema, err = geminiObject(string(cfg.Output.Schema)); err != nil {
@@ -263,6 +273,13 @@ func (m *geminiModel) send(ctx context.Context, body []byte, stream bool) (*http
 	if err != nil {
 		return nil, fmt.Errorf("protocol: send gemini request: %w", err)
 	}
+	if !stream || resp.StatusCode < 200 || resp.StatusCode > 299 {
+		limit := int64(maxJSONReplyBytes)
+		if m.generateOnly || m.cfg.Caps.OutputsImage() {
+			limit = maxImageResponseBytes
+		}
+		resp.Body = &boundedReadCloser{rc: resp.Body, limit: limit, remain: limit}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		defer resp.Body.Close()
 		return nil, geminiHTTPError(resp)
@@ -277,6 +294,10 @@ func (m *geminiModel) send(ctx context.Context, body []byte, stream bool) (*http
 func geminiHTTPError(resp *http.Response) error {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		var pe *app.ProtocolError
+		if errors.As(err, &pe) {
+			return pe
+		}
 		return fmt.Errorf("protocol: read gemini error reply: %w: %s", err, body)
 	}
 	if len(body) == 0 {

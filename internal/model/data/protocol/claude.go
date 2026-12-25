@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -42,6 +43,27 @@ const claudeSignature = "_eino_claude_thinking_signature"
 // claudeDefaultBase is the official API, for a channel that names none.
 const claudeDefaultBase = "https://api.anthropic.com/"
 
+// claudeManaged are the top-level request fields the Messages API row owns.
+var claudeManaged = map[string]bool{
+	"model": true, "messages": true, "system": true, "stream": true,
+	"tools": true, "tool_choice": true, "max_tokens": true,
+}
+
+func claudeParams(cfg app.ModelConfig) ([]option.RequestOption, error) {
+	var opts []option.RequestOption
+	for _, k := range slices.Sorted(maps.Keys(cfg.Params)) {
+		if !plainPath(k) {
+			return nil, fmt.Errorf("protocol: channel param %q is not a plain dotted path", k)
+		}
+		top, _, _ := strings.Cut(k, ".")
+		if claudeManaged[top] {
+			return nil, fmt.Errorf("protocol: channel param %q sets a field the Messages API row manages", k)
+		}
+		opts = append(opts, option.WithJSONSet(k, cfg.Params[k]))
+	}
+	return opts, nil
+}
+
 // claudeModel is one attempt's Messages API client.
 type claudeModel struct {
 	svc    anthropic.MessageService
@@ -72,9 +94,10 @@ func newClaude(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomod
 	}
 	// In key order: each param is set on the body as given, the operator's
 	// value over the request's own, and the same channel must send the same
-	// bytes.
-	for _, k := range slices.Sorted(maps.Keys(cfg.Params)) {
-		m.params = append(m.params, option.WithJSONSet(k, cfg.Params[k]))
+	// bytes. Protocol-managed fields are refused at client construction.
+	var err error
+	if m.params, err = claudeParams(cfg); err != nil {
+		return nil, err
 	}
 	base := cfg.BaseURL
 	if base == "" {

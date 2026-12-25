@@ -225,12 +225,12 @@ func TestGeminiMediaData(t *testing.T) {
 	}
 }
 
-// A call's options: temperature, top-p (zero too) and max tokens go in the
-// generation config; stop words are not sent.
+// A call's options: temperature, top-p (zero too), max tokens, and stop
+// sequences go in the generation config.
 func TestGeminiCallOptions(t *testing.T) {
 	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), einomodel.WithTemperature(0.7),
 		einomodel.WithTopP(0), einomodel.WithMaxTokens(100), einomodel.WithStop([]string{"x"}))
-	if err != nil || raw(t, req.Body["generationConfig"]) != `{"maxOutputTokens":100,"temperature":0.7,"topP":0}` {
+	if err != nil || raw(t, req.Body["generationConfig"]) != `{"maxOutputTokens":100,"stopSequences":["x"],"temperature":0.7,"topP":0}` {
 		t.Fatalf("%v %s", err, req.Raw)
 	}
 }
@@ -392,25 +392,25 @@ func TestGeminiAddress(t *testing.T) {
 	}
 }
 
-// Each channel param is a top-level field set to its string, over the
-// request's own; replacing a field of another type is logged.
+// Safe channel params are added as top-level fields, while protocol-managed
+// fields (contents, systemInstruction, tools, toolConfig, generationConfig)
+// are rejected at client construction.
 func TestGeminiChannelParams(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	for _, k := range []string{"contents", "systemInstruction", "tools", "toolConfig", "generationConfig"} {
+		cfg := nativeCfg(domain.FormatGoogle)
+		cfg.Params = domain.DialectParams{k: "{}"}
+		if _, err := (protocol.Models{}).New(t.Context(), domain.FormatGoogle, cfg, nil); err == nil {
+			t.Fatalf("gemini managed param %q was not refused", k)
+		}
+	}
 	cfg := nativeCfg(domain.FormatGoogle)
-	cfg.Params = domain.DialectParams{"cachedContent": "cachedContents/1", "generationConfig": "{}"}
+	cfg.Params = domain.DialectParams{"cachedContent": "cachedContents/1"}
 	req, err := geminiRequest(t, cfg, hi())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(req.Raw), `{"cachedContent":"cachedContents/1","contents":[`) ||
-		!strings.HasSuffix(string(req.Raw), `"generationConfig":"{}"}`+"\n") {
+	if !strings.HasPrefix(string(req.Raw), `{"cachedContent":"cachedContents/1","contents":[`) {
 		t.Fatalf("body %s", req.Raw)
-	}
-	if !strings.Contains(logs.String(), "field=generationConfig") || strings.Contains(logs.String(), "field=cachedContent") {
-		t.Fatalf("logs %s", logs.String())
 	}
 }
 
