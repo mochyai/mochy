@@ -87,7 +87,7 @@ watch(
       </span>
       <div class="tool-header-summary"><slot /></div>
     </div>
-    <div class="tool-header-actions">
+    <div v-if="showAborted || canToggleDetails" class="tool-header-actions">
       <span v-if="showAborted" class="tool-header-time">{{ statusLabel }}</span>
       <button
         v-if="canToggleDetails"

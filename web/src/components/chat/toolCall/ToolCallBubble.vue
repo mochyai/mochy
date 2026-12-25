@@ -449,6 +449,64 @@ const headerInlineQuery = computed(
     imageGenView.value?.prompt ||
     ''
 )
+const headerInlineMono = computed(() => {
+  if (listingView.value?.context) return false
+  if (commandView.value) return !commandView.value.description
+  if (
+    stdinView.value?.shortId ||
+    grepView.value?.pattern ||
+    globView.value?.pattern ||
+    listView.value?.path ||
+    webFetchView.value?.url ||
+    cloudSyncView.value ||
+    fileMoveView.value ||
+    fileDeleteView.value?.displayPath ||
+    cloudObjectView.value?.path ||
+    skillView.value?.name
+  )
+    return true
+  if (environmentView.value)
+    return !environmentView.value.info?.name && !environmentView.value.isMachine
+  if (environmentListView.value) return !!environmentListView.value.environmentId
+  if (previewView.value) return !previewView.value.title && !!previewView.value.port
+  if (taskStopView.value) return !taskStopView.value.status
+  return false
+})
+const headerIcon = computed(() => {
+  const view = friendlyView.value
+  if (!view) return Terminal
+  if (view.kind === 'todo-write') return ListChecks
+  if (view.kind === 'command') return Terminal
+  if (stdinView.value?.action === 'stop') return Square
+  if (view.kind === 'stdin') return Keyboard
+  if (view.kind === 'read') return FileText
+  if (view.kind === 'write') return FilePlus2
+  if (view.kind === 'edit') return PencilLine
+  if (view.kind === 'glob') return FolderSearch
+  if (view.kind === 'list') return FolderTree
+  if (view.kind === 'web-fetch') return Globe
+  if (cloudSyncView.value?.direction === 'copy') return Copy
+  if (cloudSyncView.value?.direction === 'pull') return CloudDownload
+  if (cloudSyncView.value) return CloudUpload
+  if (fileMoveView.value) return ArrowRight
+  if (fileDeleteView.value) return Trash2
+  if (environmentView.value?.isMachine) return Laptop
+  if (environmentView.value) return Server
+  if (environmentListView.value) return Layers
+  if (previewView.value) return Globe
+  if (skillView.value) return Zap
+  if (cloudObjectView.value?.action === 'link') return Link
+  if (cloudObjectView.value?.action === 'delete') return Trash2
+  if (cloudObjectView.value) return Cloud
+  if (taskStopView.value) return Square
+  if (askUserView.value) return MessageQuestion
+  if (sessionView.value?.tool === 'ListSessions') return LayoutList
+  if (sessionView.value?.tool === 'ReadSession') return BookOpenText
+  if (sessionView.value?.tool === 'SendMessage') return MessageSquare
+  if (monitorView.value) return Eye
+  if (imageGenView.value) return Image
+  return Search
+})
 const headerScopeBadge = computed(
   () =>
     cloudSyncView.value?.scopeBadge ||
@@ -517,7 +575,10 @@ const openAgentChild = () => {
     <template v-if="friendlyView">
       <div
         class="tool-friendly"
-        :class="{ 'tool-term': viewFramed, 'tool-friendly--single-line': isSingleLine }"
+        :class="{
+          'tool-term': viewFramed,
+          'tool-friendly--single-line': isSingleLine,
+        }"
       >
         <ToolCallHeader
           :status="headerStatus"
@@ -529,100 +590,25 @@ const openAgentChild = () => {
           :details-id="detailsId"
           @toggle-details="toggleDetails"
         >
-          <ListChecks
-            v-if="friendlyView.kind === 'todo-write'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <Terminal
-            v-else-if="friendlyView.kind === 'command'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <Square v-else-if="stdinView?.action === 'stop'" class="h-3 w-3 shrink-0 text-primary" />
-          <Keyboard
-            v-else-if="friendlyView.kind === 'stdin'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <FileText
-            v-else-if="friendlyView.kind === 'read'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <FilePlus2
-            v-else-if="friendlyView.kind === 'write'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <PencilLine
-            v-else-if="friendlyView.kind === 'edit'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <FolderSearch
-            v-else-if="friendlyView.kind === 'glob'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <FolderTree
-            v-else-if="friendlyView.kind === 'list'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <Globe
-            v-else-if="friendlyView.kind === 'web-fetch'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <Copy
-            v-else-if="cloudSyncView?.direction === 'copy'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <CloudDownload
-            v-else-if="cloudSyncView?.direction === 'pull'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <CloudUpload v-else-if="cloudSyncView" class="h-3 w-3 shrink-0 text-primary" />
-          <ArrowRight v-else-if="fileMoveView" class="h-3 w-3 shrink-0 text-primary" />
-          <Trash2 v-else-if="fileDeleteView" class="h-3 w-3 shrink-0 text-primary" />
-          <Laptop v-else-if="environmentView?.isMachine" class="h-3 w-3 shrink-0 text-primary" />
-          <Server v-else-if="environmentView" class="h-3 w-3 shrink-0 text-primary" />
-          <Layers v-else-if="environmentListView" class="h-3 w-3 shrink-0 text-primary" />
-          <Globe v-else-if="previewView" class="h-3 w-3 shrink-0 text-primary" />
-          <Zap v-else-if="skillView" class="h-3 w-3 shrink-0 text-primary" />
-          <Link
-            v-else-if="cloudObjectView?.action === 'link'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <Trash2
-            v-else-if="cloudObjectView?.action === 'delete'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <Cloud v-else-if="cloudObjectView" class="h-3 w-3 shrink-0 text-primary" />
-          <Square v-else-if="taskStopView" class="h-3 w-3 shrink-0 text-primary" />
-          <MessageQuestion v-else-if="askUserView" class="h-3 w-3 shrink-0 text-primary" />
-          <AgentSymbol v-else-if="agentView" :size="12" class="shrink-0 text-primary" />
-          <LayoutList
-            v-else-if="sessionView?.tool === 'ListSessions'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <BookOpenText
-            v-else-if="sessionView?.tool === 'ReadSession'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <MessageSquare
-            v-else-if="sessionView?.tool === 'SendMessage'"
-            class="h-3 w-3 shrink-0 text-primary"
-          />
-          <Eye v-else-if="monitorView" class="h-3 w-3 shrink-0 text-primary" />
-          <Image v-else-if="imageGenView" class="h-3 w-3 shrink-0 text-primary" />
-          <Search v-else class="h-3 w-3 shrink-0 text-primary" />
-          <span class="shrink-0 text-xs font-medium leading-tight text-ink">
-            {{ friendlyView.displayName }}
+          <span class="tool-header-identity">
+            <AgentSymbol v-if="agentView" :size="12" class="shrink-0 text-ink-2" />
+            <component :is="headerIcon" v-else class="tool-header-icon" />
+            <span class="tool-header-title">
+              {{ friendlyView.displayName }}
+            </span>
           </span>
           <span
             v-if="headerInlineQuery"
             :title="listingView?.context"
             class="min-w-0 flex-1 truncate text-xs leading-tight text-ink-2"
+            :class="{ 'font-mono': headerInlineMono }"
           >
             <ToolStreamText :text="headerInlineQuery" :streaming="argsStreaming" />
           </span>
           <span
             v-if="headerScopeBadge"
             data-testid="tool-scope-badge"
-            class="shrink-0 rounded-sm bg-fill-1 px-1.5 py-0.5 text-meta font-medium leading-none text-ink-3"
+            class="tool-header-meta-optional shrink-0 rounded-sm bg-fill-1 px-1.5 py-0.5 text-meta font-medium leading-none text-ink-3"
           >
             {{ headerScopeBadge }}
           </span>
@@ -693,28 +679,31 @@ const openAgentChild = () => {
           />
           <span
             v-if="toolOutputBadge && !detailsVisible"
-            class="shrink-0 rounded-sm px-1.5 py-0.5 text-meta font-medium leading-none"
+            class="tool-header-meta-optional shrink-0 rounded-sm px-1.5 py-0.5 text-meta font-medium leading-none"
             :class="toolOutputBadge.warn ? 'bg-warn-soft text-warn-ink' : 'bg-fill-1 text-ink-3'"
           >
             {{ toolOutputBadge.label }}
           </span>
         </ToolCallHeader>
-        <ToolCallPreviewView v-if="previewView?.hasResult" :preview="previewView" />
-        <ToolCallImages
-          v-if="readView && toolImageItems.length"
-          :images="shownToolImageItems.map((item) => item.src)"
-          :image-items="shownToolImageItems"
-          :repeated="repeatedImageCount"
-          :label="readView.filePath"
-          :conversation-id="activeConversationId"
-        />
-        <ToolCallFailureBar
-          v-if="failureText"
-          :id="hasBodyDetails ? undefined : detailsId"
-          :text="failureText"
-          :expanded="detailsVisible"
-          :class="detailsVisible ? 'mt-2' : 'mt-1.5'"
-        />
+        <div v-if="previewView?.hasResult" class="tool-body-slot">
+          <ToolCallPreviewView :preview="previewView" />
+        </div>
+        <div v-if="readView && toolImageItems.length" class="tool-body-slot">
+          <ToolCallImages
+            :images="shownToolImageItems.map((item) => item.src)"
+            :image-items="shownToolImageItems"
+            :repeated="repeatedImageCount"
+            :label="readView.filePath"
+            :conversation-id="activeConversationId"
+          />
+        </div>
+        <div v-if="failureText" class="tool-body-slot">
+          <ToolCallFailureBar
+            :id="hasBodyDetails ? undefined : detailsId"
+            :text="failureText"
+            :expanded="detailsVisible"
+          />
+        </div>
         <ToolCallDetailsTransition
           v-if="hasBodyDetails"
           :flow="detailsInFlow"
@@ -755,14 +744,12 @@ const openAgentChild = () => {
               :command="commandView"
               :is-running="displayStatus === 'running'"
               :args-streaming="argsStreaming"
-              :flush-mode="framed ? 'term' : 'bubble'"
             />
             <ToolCallStdinView
               v-else-if="stdinView"
               :stdin="stdinView"
               :is-running="displayStatus === 'running'"
               :args-streaming="argsStreaming"
-              :flush-mode="framed ? 'term' : 'bubble'"
             />
             <ToolCallGrepView
               v-else-if="grepView"
@@ -845,7 +832,7 @@ const openAgentChild = () => {
         </ToolCallDetailsTransition>
         <div
           v-if="imageGenView && (toolImageItems.length > 0 || displayStatus === 'running')"
-          class="tool-image-gen-images pt-2"
+          class="tool-body-slot tool-image-gen-images"
           data-testid="tool-image-gen-images"
         >
           <ChatImages
@@ -875,22 +862,23 @@ const openAgentChild = () => {
         :details-id="detailsId"
         @toggle-details="toggleAutoDetails"
       >
-        <Terminal class="h-3 w-3 shrink-0 text-primary" />
-        <span class="min-w-0 flex-1 truncate text-xs font-medium">{{ toolCall.name }}</span>
+        <span class="tool-header-identity min-w-0 flex-1">
+          <Terminal class="tool-header-icon" />
+          <span class="tool-header-title min-w-0 flex-1 truncate font-mono">{{
+            toolCall.name
+          }}</span>
+        </span>
         <span
           v-if="toolOutputBadge && !detailsVisible"
-          class="shrink-0 rounded-sm px-1.5 py-0.5 text-meta font-medium leading-none"
+          class="tool-header-meta-optional shrink-0 rounded-sm px-1.5 py-0.5 text-meta font-medium leading-none"
           :class="toolOutputBadge.warn ? 'bg-warn-soft text-warn-ink' : 'bg-fill-1 text-ink-3'"
         >
           {{ toolOutputBadge.label }}
         </span>
       </ToolCallHeader>
-      <ToolCallFailureBar
-        v-if="autoDetails !== undefined && failureText"
-        :text="failureText"
-        :expanded="detailsVisible"
-        :class="detailsVisible ? 'mt-2' : 'mt-1.5'"
-      />
+      <div v-if="autoDetails !== undefined && failureText" class="tool-body-slot">
+        <ToolCallFailureBar :text="failureText" :expanded="detailsVisible" />
+      </div>
       <ToolCallDetailsTransition :flow="autoDetailsManaged" @after-leave="afterDetailsLeave">
         <div
           v-show="autoDetails === undefined || detailsVisible"
@@ -901,6 +889,7 @@ const openAgentChild = () => {
           <ToolCallRawView
             :tool-call="toolCall"
             :framed="viewFramed"
+            :hide-header="autoDetails !== undefined"
             :tool-call-compact="toolCallCompact"
             :status="headerStatus"
             :parsed-args="parsedArgs"
@@ -917,7 +906,7 @@ const openAgentChild = () => {
             v-if="autoDetails === undefined && failureText"
             :text="failureText"
             expanded
-            class="mt-2"
+            class="mt-1"
           />
           <ToolOutputNotice v-if="toolCall.meta?.toolOutput" :output="toolCall.meta.toolOutput" />
         </div>
@@ -926,7 +915,9 @@ const openAgentChild = () => {
     <Transition name="tool-gate">
       <ToolCallGateView v-if="gatePrompt && showGate" :prompt="gatePrompt" :card="askUserCard" />
     </Transition>
-    <SandboxAccessNotice v-if="toolCall.meta?.sandboxLocked" />
+    <div v-if="toolCall.meta?.sandboxLocked" class="px-[13px] pb-1.5 pt-0.5">
+      <SandboxAccessNotice />
+    </div>
   </div>
 </template>
 
@@ -958,10 +949,6 @@ const openAgentChild = () => {
   .tool-gate-enter-active {
     transition: none;
   }
-}
-/* divider between the tool's args/result, inside the shared AI bubble */
-.tool-term-divider {
-  border-top: 1px solid var(--line);
 }
 
 /* Blinking caret trailing the args typewriter, shown only while the input is

@@ -27,16 +27,18 @@ describe('ModelAvatar run state', () => {
     }
   )
 
-  it('keeps Agent cells in a group at rest whatever the run state', () => {
+  it('omits micro corner marks inside 2x2 grid cells regardless of run state', () => {
     const wrapper = mount(ModelAvatar, {
       props: { avatars: [agent('a'), model('m'), agent('b')], state: 'done' },
     })
-    expect(states(wrapper)).toEqual(['rest', 'rest'])
+    expect(wrapper.findAllComponents(AgentIcon)).toHaveLength(0)
+    expect(wrapper.findAllComponents(BrandMark)).toHaveLength(2)
   })
 
-  it('keeps Agent avatars still when the conversation is idle', () => {
+  it('renders two-agent grid cells cleanly as model marks without corner badges', () => {
     const wrapper = mount(ModelAvatar, { props: { avatars: [agent('a'), agent('b')] } })
-    expect(states(wrapper)).toEqual(['rest', 'rest'])
+    expect(wrapper.findAllComponents(AgentIcon)).toHaveLength(0)
+    expect(wrapper.findAllComponents(BrandMark)).toHaveLength(2)
   })
 
   it('fits compact grid Agent cells into their 15px cell', () => {
@@ -99,13 +101,11 @@ describe('ModelAvatar run state', () => {
     }
   })
 
-  it('keeps the full Agent avatar with corner mark in the standard grid, at the cell size', () => {
+  it('shows clean model marks without corner badges in the 20px standard grid cells', () => {
     const wrapper = mount(ModelAvatar, { props: { avatars: [agent('a'), model('m')], size: 'sm' } })
-    const icons = wrapper.findAllComponents(AgentIcon)
-    expect(icons).toHaveLength(1)
-    expect(icons[0]!.find('.agent-mark').exists()).toBe(true)
-    // the Agent cell is no larger than the 20px model cell beside it: the 20px Agent avatar
-    expect(icons[0]!.props('size')).toBe('sm')
+    expect(wrapper.findAllComponents(AgentIcon)).toHaveLength(0)
+    expect(wrapper.find('.agent-mark').exists()).toBe(false)
+    expect(wrapper.findAllComponents(BrandMark)).toHaveLength(1)
     wrapper.findAll('.grid > div').forEach((c) => expect(width(c)).toBe('20px'))
   })
 

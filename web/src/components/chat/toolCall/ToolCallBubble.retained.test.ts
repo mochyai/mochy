@@ -148,7 +148,7 @@ describe('file groups across a remount', () => {
 
 const longText = Array.from({ length: 8 }, (_, i) => `line ${i + 1}`).join('\n')
 const folded = (el: VueWrapper | ReturnType<VueWrapper['get']>) =>
-  el.find('.max-h-\\[2\\.9rem\\]').exists()
+  el.get('button').attributes('aria-expanded') === 'false'
 
 describe('CollapsibleContent across a remount', () => {
   const content = (retainName?: string) =>
@@ -162,7 +162,7 @@ describe('CollapsibleContent across a remount', () => {
     await row.remount()
     expect(folded(row.wrapper)).toBe(false)
     expect(row.wrapper.get('button').text()).toBe('收起')
-    const el = row.wrapper.get('.relative > div').element as HTMLElement
+    const el = row.wrapper.get('[data-fold-pin]').element as HTMLElement
     expect([el.style.maxHeight, el.style.transition]).toEqual(['', ''])
     await row.remount(() => (key.value = 'r2'))
     expect(folded(row.wrapper)).toBe(true)
@@ -218,14 +218,24 @@ describe('raw view folds across a remount', () => {
         })
       )
       mounted = wrapper
-      const blocks = () => wrapper.findAll('.relative').map((block) => folded(block))
-      expect(blocks()).toEqual([true, true, true, true])
-      await wrapper.findAll('.relative')[1]!.get('button').trigger('click') // a's result
+      const toggles = () => wrapper.findAll('button[aria-expanded]')
+      expect(toggles().map((b) => b.attributes('aria-expanded') === 'false')).toEqual([
+        true,
+        true,
+        true,
+        true,
+      ])
+      await toggles()[1]!.trigger('click') // a's result
       shown.value = false
       await nextTick()
       shown.value = true
       await nextTick()
-      expect(blocks()).toEqual([true, false, true, true])
+      expect(toggles().map((b) => b.attributes('aria-expanded') === 'false')).toEqual([
+        true,
+        false,
+        true,
+        true,
+      ])
     }
   )
 })

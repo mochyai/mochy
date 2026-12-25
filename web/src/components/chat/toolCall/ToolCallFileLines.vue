@@ -65,9 +65,12 @@ const lineRows = computed(() => {
     v-for="(row, index) in lineRows"
     :key="index"
     data-file-line
-    class="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2 px-2 py-0.5 font-mono text-xs leading-4 text-ink-soft"
+    class="grid grid-cols-[minmax(1.75rem,auto)_minmax(0,1fr)] gap-1.5 px-2 py-0 font-mono text-xs leading-5 text-ink-soft"
   >
-    <span class="text-right text-ink-3" :style="row.gutterStyle">
+    <span
+      class="select-none text-right text-meta leading-5 tabular-nums text-ink-3"
+      :style="row.gutterStyle"
+    >
       {{ row.line.lineNumber || '-' }}
     </span>
     <span class="whitespace-pre-wrap pr-[var(--fold-reserve,0px)] [overflow-wrap:anywhere]"

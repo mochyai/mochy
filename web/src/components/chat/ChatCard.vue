@@ -1,6 +1,6 @@
 <script lang="ts">
 export function chatHeaderClear(fullBleed?: boolean): string {
-  return fullBleed ? 'calc(env(safe-area-inset-top) + 3.25rem)' : '3.5rem'
+  return fullBleed ? 'calc(env(safe-area-inset-top) + 3.25rem)' : '3.75rem'
 }
 </script>
 
@@ -1546,14 +1546,13 @@ const chooseMenuAction = (action: MessageMenuAction) => {
         class="chat-header-shell absolute top-0 inset-x-0 z-30 pointer-events-none"
         :style="fullBleed ? { paddingTop: 'env(safe-area-inset-top)' } : undefined"
       >
-        <!-- Title bar -->
+        <!-- Title bar: mobile keeps 44px touch capsules; desktop uses 14px top inset + 40px Liquid Glass capsules (y = 34px midline). -->
         <div
-          class="chat-header-bar relative flex items-center justify-between gap-2 px-3 [&>*]:pointer-events-auto"
-          :class="fullBleed ? 'pt-2' : 'pt-3'"
+          class="chat-header-bar relative flex items-center justify-between gap-2 px-3 pt-2 md:px-4 md:pt-3.5 [&>*]:pointer-events-auto"
         >
           <div
             v-if="!draftKey"
-            class="chat-header-title-shell workspace-island workspace-island-mobile flex items-center min-w-0 h-11 rounded-full"
+            class="chat-header-title-shell workspace-island workspace-island-mobile flex items-center min-w-0 h-11 md:h-10 rounded-full"
           >
             <button
               type="button"
@@ -1563,8 +1562,15 @@ const chooseMenuAction = (action: MessageMenuAction) => {
             >
               <ChevronLeft class="w-5 h-5" />
             </button>
-            <div data-header-title class="flex items-center gap-2 min-w-0 h-full pl-0 md:pl-2 pr-4">
-              <ModelAvatar :avatars="titleAvatars" size="title" class="shrink-0" />
+            <div
+              data-header-title
+              class="flex items-center gap-2 min-w-0 h-full pl-0 md:pl-1 pr-4 md:pr-3"
+            >
+              <ModelAvatar
+                :avatars="titleAvatars"
+                size="title"
+                class="chat-title-avatar shrink-0"
+              />
               <h3
                 data-testid="conversation-title"
                 class="chat-title-text font-medium text-sm truncate text-ink"
@@ -1594,7 +1600,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
               title="退出截图分享"
               @click.stop="toggleSharePreview"
             >
-              <Share2 class="w-5 h-5" />
+              <Share2 :size="18" />
             </button>
           </div>
           <ChatHeaderNotice :notice="headerBannerNotice" />
@@ -2224,50 +2230,49 @@ const chooseMenuAction = (action: MessageMenuAction) => {
   .chat-list-toggle {
     display: none;
   }
-  /* Desktop static title (44px tall): sits frameless on the pane at rest, with a 32px
-     solid frosted capsule core + 13px cosine feather band (58px total via inset: -7px)
-     whenever messages scroll underneath. */
+  /* Desktop static title (40px tall at pt-3.5 -> y = 34px midline): sits frameless on the pane
+     at rest, with a 54px feathered frosted envelope (inset: -7px) whenever messages scroll under. */
   .chat-header-title-shell {
     isolation: isolate;
   }
   .chat-header-title-shell::before {
     --cap-left: radial-gradient(
-      29px 29px at 29px 50%,
-      #000 16px,
-      rgb(0 0 0 / 0.9) 18.6px,
-      rgb(0 0 0 / 0.65) 21.2px,
-      rgb(0 0 0 / 0.35) 23.8px,
-      rgb(0 0 0 / 0.1) 26.4px,
-      transparent 29px
+      27px 27px at 27px 50%,
+      #000 15px,
+      rgb(0 0 0 / 0.9) 17.4px,
+      rgb(0 0 0 / 0.65) 19.8px,
+      rgb(0 0 0 / 0.35) 22.2px,
+      rgb(0 0 0 / 0.1) 24.6px,
+      transparent 27px
     );
     --cap-mid: linear-gradient(
       to bottom,
       transparent 0px,
-      rgb(0 0 0 / 0.1) 2.6px,
-      rgb(0 0 0 / 0.35) 5.2px,
-      rgb(0 0 0 / 0.65) 7.8px,
-      rgb(0 0 0 / 0.9) 10.4px,
-      #000 13px,
-      #000 calc(100% - 13px),
-      rgb(0 0 0 / 0.9) calc(100% - 10.4px),
-      rgb(0 0 0 / 0.65) calc(100% - 7.8px),
-      rgb(0 0 0 / 0.35) calc(100% - 5.2px),
-      rgb(0 0 0 / 0.1) calc(100% - 2.6px),
+      rgb(0 0 0 / 0.1) 2.4px,
+      rgb(0 0 0 / 0.35) 4.8px,
+      rgb(0 0 0 / 0.65) 7.2px,
+      rgb(0 0 0 / 0.9) 9.6px,
+      #000 12px,
+      #000 calc(100% - 12px),
+      rgb(0 0 0 / 0.9) calc(100% - 9.6px),
+      rgb(0 0 0 / 0.65) calc(100% - 7.2px),
+      rgb(0 0 0 / 0.35) calc(100% - 4.8px),
+      rgb(0 0 0 / 0.1) calc(100% - 2.4px),
       transparent 100%
     );
     --cap-right: radial-gradient(
-      29px 29px at 0px 50%,
-      #000 16px,
-      rgb(0 0 0 / 0.9) 18.6px,
-      rgb(0 0 0 / 0.65) 21.2px,
-      rgb(0 0 0 / 0.35) 23.8px,
-      rgb(0 0 0 / 0.1) 26.4px,
-      transparent 29px
+      27px 27px at 0px 50%,
+      #000 15px,
+      rgb(0 0 0 / 0.9) 17.4px,
+      rgb(0 0 0 / 0.65) 19.8px,
+      rgb(0 0 0 / 0.35) 22.2px,
+      rgb(0 0 0 / 0.1) 24.6px,
+      transparent 27px
     );
     --capsule-mask:
-      var(--cap-left) left top / 29px 100% no-repeat,
-      var(--cap-mid) 29px top / calc(100% - 58px) 100% no-repeat,
-      var(--cap-right) right top / 29px 100% no-repeat;
+      var(--cap-left) left top / 27px 100% no-repeat,
+      var(--cap-mid) 27px top / calc(100% - 54px) 100% no-repeat,
+      var(--cap-right) right top / 27px 100% no-repeat;
     content: '';
     position: absolute;
     inset: -7px;
@@ -2302,8 +2307,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
   }
 }
 
-/* Concentric 36px hover/active disc inside the 44px mobile title capsule: keeps the
-   full 44x44 touch target with no straight inner edge and 4px clearance to the avatar. */
+/* Concentric 36px hover/active disc inside the 44px mobile title capsule. */
 .chat-island-back {
   position: relative;
   isolation: isolate;
@@ -2340,6 +2344,18 @@ const chooseMenuAction = (action: MessageMenuAction) => {
 .chat-title-text {
   position: relative;
   top: -1px;
+}
+
+/* Desktop optical alignment: match .chat-title-text's -1px lift, plus an extra -1px when
+   the protruding bottom-right Agent corner mark shifts the avatar's optical center downward. */
+@media (min-width: 768px) {
+  .chat-title-avatar {
+    position: relative;
+    top: -1px;
+  }
+  .chat-title-avatar:has(.agent-mark) {
+    top: -2px;
+  }
 }
 
 /* The material owns the edge. Radius and shadow morph between the desktop panel

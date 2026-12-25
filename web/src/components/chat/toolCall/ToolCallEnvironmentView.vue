@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Folder, Laptop, Server } from '@/shared/icons'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import type { FriendlyEnvironmentInfo } from './environmentTools/environmentToolView'
 
 defineProps<{
@@ -8,7 +9,7 @@ defineProps<{
 </script>
 
 <template>
-  <div class="mt-2 space-y-1.5 text-xs">
+  <ToolCallPanel class="space-y-1">
     <div class="flex min-w-0 items-center gap-1.5 text-ink-3">
       <component
         :is="info.isMachine ? Laptop : Server"
@@ -28,5 +29,5 @@ defineProps<{
         {{ info.workDir }}
       </span>
     </div>
-  </div>
+  </ToolCallPanel>
 </template>

@@ -536,6 +536,7 @@ export async function installAgentApi(page: Page, models?: { id: string }[]) {
       return route.fulfill({ json: { questions: [] } })
     if (/^\/branches\/[^/]+\/environment$/.test(path))
       return route.fulfill({ json: { mounts: [] } })
+    if (/^\/branches\/[^/]+\/files$/.test(path)) return route.fulfill({ json: { files: [] } })
 
     const leafMatch = path.match(/^\/branches\/([^/]+)\/leaf$/)
     if (leafMatch) return route.fulfill({ json: { branch_id: decodeURIComponent(leafMatch[1]!) } })
@@ -589,10 +590,17 @@ export async function installAgentApi(page: Page, models?: { id: string }[]) {
         headers: { 'content-type': 'text/plain', 'content-range': 'bytes 0-5/6' },
         body: 'hello\n',
       })
+    if (path === '/cloud-space/files/preview/download-url')
+      return route.fulfill({
+        json: { url: '/api/cloud-space/files/preview/content', expires_in_seconds: 600 },
+      })
+    if (path === '/cloud-space/entries/preview/references')
+      return route.fulfill({ json: { references: [] } })
     if (path === '/environments/terminal-container')
       return route.fulfill({
         json: {
           id: 'terminal-container',
+          name: 'terminal',
           image: 'sandbox',
           state: 'running',
           status: 'Up',
@@ -601,11 +609,16 @@ export async function installAgentApi(page: Page, models?: { id: string }[]) {
           network_mode: 'none',
         },
       })
+    if (path === '/environments/terminal-container/files')
+      return route.fulfill({ json: { entries: [], current_path: '/' } })
+    if (path === '/environments/terminal-container/previews')
+      return route.fulfill({ json: { previews: [] } })
     if (path === '/environments')
       return route.fulfill({
         json: [
           {
             id: 'terminal-container',
+            name: 'terminal',
             image: 'sandbox',
             state: 'running',
             status: 'Up',

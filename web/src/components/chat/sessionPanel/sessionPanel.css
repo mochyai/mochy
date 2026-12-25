@@ -1,52 +1,21 @@
-/* --- Drawer: a second card beside the chat; the chat narrows to make room. --- */
-.session-drawer {
-  flex-shrink: 0;
-  width: 0;
-  margin-left: 0;
+/* Control-center tile popover under the header capsule. */
+.session-tiles {
+  position: absolute;
+  top: calc(var(--header-clear) + 8px);
+  right: 12px;
+  z-index: 60;
+  width: 340px;
+  padding: 10px;
   border-radius: 16px;
-  overflow: hidden;
-  opacity: 0;
-  transition:
-    width var(--motion-layout-duration) var(--motion-layout),
-    margin-left var(--motion-layout-duration) var(--motion-layout),
-    opacity 180ms ease;
+  transform-origin: top right;
 }
-.session-drawer.is-open {
-  width: 340px;
-  margin-left: 12px;
-  opacity: 1;
-}
-.drawer-inner {
-  display: flex;
-  flex-direction: column;
-  width: 340px;
-  height: 100%;
-}
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 48px;
-  padding: 0 8px 0 16px;
-  flex-shrink: 0;
-}
-.panel-head h2,
-.page-head h2 {
-  font-size: var(--text-base);
-  line-height: var(--text-base--line-height);
-  font-weight: 500;
-}
-.panel-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 8px 12px;
-}
-.quick-row {
+.tile-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  padding: 0 4px;
+}
+.tile-grid :deep(.tile-wide) {
+  grid-column: span 2;
 }
 .quick-note {
   padding: 8px 8px 0;
@@ -70,76 +39,25 @@
   background: var(--accent-fill-2);
 }
 :deep(.session-tile.is-toggle-on .tile-icon) {
-  color: var(--on-accent);
-  background: var(--accent-color);
+  color: var(--accent-ink);
+  background: none;
 }
 :deep(.session-tile.is-toggle-on .tile-value) {
   color: var(--accent-ink);
 }
-.foot-btn:disabled {
-  opacity: 0.4;
-  pointer-events: none;
-}
-.quick-detail-box {
-  margin: 8px 4px 0;
-  border-radius: 12px;
-  background: var(--fill-1);
-}
-.quick-detail {
-  position: relative;
-  padding: 4px;
-}
-/* Another tile's list takes the place of the last: they cross, the box moves between. */
-.detail-swap-enter-active,
-.detail-swap-leave-active {
-  transition: opacity var(--motion-fade-duration) var(--motion-fade);
-}
-.detail-swap-leave-active {
-  position: absolute;
-  inset: 4px 4px auto;
-}
-.detail-swap-enter-from,
-.detail-swap-leave-to {
-  opacity: 0;
-}
-.section-head {
+.tiles-foot {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 20px 10px 6px;
-  font-size: var(--text-meta);
-  font-weight: 500;
+  justify-content: flex-end;
+  gap: 16px;
+  padding: 10px 4px 2px;
+}
+.link-btn {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
   color: var(--ink-2);
-  line-height: var(--text-meta--line-height);
 }
-.count {
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-}
-.panel-foot {
-  display: flex;
-  gap: 4px;
-  padding: 8px;
-  flex-shrink: 0;
-  border-top: 1px solid var(--edge);
-}
-.foot-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex: 1;
-  height: 36px;
-  border-radius: 10px;
-  font-size: 12px;
-  color: var(--ink-2);
-  transition:
-    color 160ms ease,
-    background-color 160ms ease;
-}
-.foot-btn:hover {
+.link-btn:hover {
   color: var(--ink);
-  background: var(--fill-1);
 }
 .icon-btn {
   display: grid;
@@ -153,53 +71,16 @@
   color: var(--ink);
   background: var(--fill-1);
 }
-
-/* --- Tiles: a control-center popover under the capsule. --- */
-.session-tiles {
-  position: absolute;
-  top: calc(var(--header-clear) + 8px);
-  right: 12px;
-  z-index: 60;
-  width: 340px;
-  padding: 10px;
-  border-radius: 16px;
-  transform-origin: top right;
-}
-.tile-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.tile-grid :deep(.tile-wide) {
-  grid-column: span 2;
-}
-.tiles-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 16px;
-  padding: 10px 4px 2px;
-}
-.link-btn {
-  font-size: 12px;
-  color: var(--ink-2);
-}
-.link-btn:hover {
-  color: var(--ink);
-}
 .page-head {
   display: flex;
   align-items: center;
   gap: 4px;
   height: 40px;
 }
-.sub-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 4px 6px;
-  font-size: var(--text-xs);
+.page-head h2 {
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
   font-weight: 500;
-  color: var(--ink);
 }
 .page-body {
   max-height: min(60vh, 480px);
@@ -254,30 +135,7 @@
   transform: scale(0.96) translateY(-4px);
 }
 
-/* --- Phones: the drawer is a page pushed over the chat. --- */
 @media (max-width: 767px) {
-  .session-drawer {
-    position: absolute;
-    inset: 0;
-    z-index: 60;
-    width: 100%;
-    margin-left: 0;
-    border-radius: 0;
-    opacity: 1;
-    background-color: hsl(var(--background));
-    transform: translate3d(100%, 0, 0);
-    transition: transform var(--motion-layout-duration) var(--motion-layout);
-  }
-  .session-drawer.is-open {
-    width: 100%;
-    margin-left: 0;
-    transform: none;
-  }
-  .drawer-inner {
-    width: 100%;
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
   .session-tiles {
     left: 8px;
     right: 8px;
@@ -285,15 +143,12 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .session-drawer,
   .session-pop-enter-active,
   .session-pop-leave-active,
   .drill-in-enter-active,
   .drill-in-leave-active,
   .drill-out-enter-active,
-  .drill-out-leave-active,
-  .detail-swap-enter-active,
-  .detail-swap-leave-active {
+  .drill-out-leave-active {
     transition: none;
   }
 }

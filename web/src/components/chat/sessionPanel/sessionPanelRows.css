@@ -13,7 +13,8 @@
   padding: 8px 10px;
   border-radius: 10px;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
   transition: background-color 160ms ease;
 }
 button.row:hover:not(:disabled) {
@@ -189,7 +190,8 @@ button.row[role='menuitemradio'][aria-checked='true']:hover:not(:disabled),
   height: 28px;
   padding: 0 8px;
   border-radius: 14px;
-  font-size: 12px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
   color: var(--ink-2);
   background: var(--fill-1);
   transition:
@@ -266,7 +268,8 @@ button.row[role='menuitemradio'][aria-checked='true']:hover:not(:disabled),
   gap: 4px;
   align-self: flex-start;
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
   color: var(--ink-2);
 }
 .expander svg {

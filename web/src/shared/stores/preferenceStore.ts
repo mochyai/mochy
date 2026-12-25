@@ -25,7 +25,6 @@ import {
  * - 持久化统一走 appStorage：这样 key、版本迁移、兼容老数据，都集中在一个地方处理。
  * - 这里会直接操作 DOM（给 html 加/去掉 dark class），把副作用集中到 store 里，避免各个组件重复做。
  */
-export type SessionPanelLayout = 'drawer' | 'tiles'
 export type FileInspectorStyle = 'inset' | 'tapered'
 
 const isThemeMode = (value: string): value is ThemeMode =>
@@ -53,8 +52,6 @@ export const usePreferenceStore = defineStore('preference', () => {
   // calls + the first following text reply collapse into one bubble.
   const mergeToolCalls = ref(false)
   const autoExpandStreamingTools = ref(true)
-  // The session panel behind the header capsule: a side drawer, or a tile popover.
-  const sessionPanelLayout = ref<SessionPanelLayout>('tiles')
   // File preview sheet presentation inside the workspace glass plate: concentric inset card or same-plane tapered seam.
   const fileInspectorStyle = ref<FileInspectorStyle>('inset')
   // This device's own choice: notification permission is granted per browser.
@@ -194,8 +191,6 @@ export const usePreferenceStore = defineStore('preference', () => {
 
     autoExpandStreamingTools.value = readAppStorage('autoExpandStreamingTools') !== 'false'
 
-    sessionPanelLayout.value =
-      readAppStorage('sessionPanelLayout') === 'drawer' ? 'drawer' : 'tiles'
     fileInspectorStyle.value =
       readAppStorage('fileInspectorStyle') === 'tapered' ? 'tapered' : 'inset'
     systemNotifications.value = readAppStorage('systemNotifications') === 'true'
@@ -288,11 +283,6 @@ export const usePreferenceStore = defineStore('preference', () => {
   const setAutoExpandStreamingTools = (value: boolean): void => {
     autoExpandStreamingTools.value = value
     writeAppStorage('autoExpandStreamingTools', String(value))
-  }
-
-  const setSessionPanelLayout = (value: SessionPanelLayout): void => {
-    sessionPanelLayout.value = value
-    writeAppStorage('sessionPanelLayout', value)
   }
 
   const setFileInspectorStyle = (value: FileInspectorStyle): void => {
@@ -510,7 +500,6 @@ export const usePreferenceStore = defineStore('preference', () => {
     toolCallCompact,
     mergeToolCalls,
     autoExpandStreamingTools,
-    sessionPanelLayout,
     fileInspectorStyle,
     systemNotifications,
     openLinksInNewTab,
@@ -541,7 +530,6 @@ export const usePreferenceStore = defineStore('preference', () => {
     setToolCallCompact,
     setMergeToolCalls,
     setAutoExpandStreamingTools,
-    setSessionPanelLayout,
     setFileInspectorStyle,
     setSystemNotifications,
     setOpenLinksInNewTab,

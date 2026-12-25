@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowRight, FileText } from '@/shared/icons'
+import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
+import ToolInnerFold from './toolFold/ToolInnerFold.vue'
+import ToolCallDivider from './toolShell/ToolCallDivider.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import { cloudSyncPercent, type FriendlyCloudSyncView } from './toolCallFriendly'
 import { formatBytes } from './toolCallFormat'
 import ToolStreamText from '../toolStream/ToolStreamText.vue'
@@ -11,7 +15,13 @@ const props = defineProps<{
   argsStreaming?: boolean
 }>()
 
-const MAX_VISIBLE_FILES = 8
+const FOLDED_ROWS = 4
+const FOLDED_HEIGHT = 'calc(4 * 1.125rem + 0.5rem)'
+const open = useInnerFold('cloud-sync')
+const forceOpen = useToolInnerFoldForceOpen()
+const foldable = computed(() => props.sync.files.length > FOLDED_ROWS)
+const shownFiles = (restingFolded: boolean) =>
+  restingFolded ? props.sync.files.slice(0, FOLDED_ROWS + 1) : props.sync.files
 
 const progress = computed(() => (props.isRunning ? props.sync.progress : undefined))
 const percent = computed(() => cloudSyncPercent(progress.value))
@@ -94,21 +104,24 @@ const summary = computed(() => {
   return parts.join(' · ')
 })
 
-const visibleFiles = computed(() => props.sync.files.slice(0, MAX_VISIBLE_FILES))
-const hiddenFileCount = computed(() =>
-  Math.max(0, transferredCount.value - visibleFiles.value.length)
+const shownCount = computed(() =>
+  foldable.value && !open.value && !forceOpen.value ? FOLDED_ROWS : props.sync.files.length
+)
+const hiddenFileCount = computed(() => Math.max(0, transferredCount.value - shownCount.value))
+const serverOmittedCount = computed(() =>
+  Math.max(0, transferredCount.value - props.sync.files.length)
 )
 </script>
 
 <template>
-  <div class="mt-2 space-y-1.5 text-xs">
-    <div class="flex min-w-0 items-center gap-1.5 font-mono text-ink-3">
-      <span class="min-w-0 truncate text-ink-soft" :title="sync.source">
+  <ToolCallPanel class="space-y-1.5">
+    <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-ink-3">
+      <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]" :title="sync.source">
         <ToolStreamText v-if="sync.source" :text="sync.source" :streaming="argsStreaming" />
         <template v-else>正在读取路径...</template>
       </span>
       <ArrowRight class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
-      <span class="min-w-0 truncate text-ink-soft" :title="sync.target">
+      <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]" :title="sync.target">
         <ToolStreamText v-if="sync.target" :text="sync.target" :streaming="argsStreaming" />
       </span>
     </div>
@@ -135,26 +148,47 @@ const hiddenFileCount = computed(() =>
     <div
       v-if="summary"
       class="text-meta"
-      :class="!isRunning && sync.errorCount > 0 ? 'text-destructive/85' : 'text-ink-3'"
+      :data-state="!isRunning && sync.errorCount > 0 ? 'error' : 'ok'"
+      :class="!isRunning && sync.errorCount > 0 ? 'text-danger-ink' : 'text-ink-3'"
     >
       {{ summary }}
       <span v-if="sync.createdEnvironment" class="text-ink-3">· 已自动创建环境</span>
+      <span
+        v-if="!isRunning && foldable && !open && !forceOpen && hiddenFileCount > 0"
+        class="text-ink-3"
+      >
+        · +{{ hiddenFileCount }}
+      </span>
     </div>
 
-    <ul v-if="!isRunning && visibleFiles.length" class="space-y-0.5">
-      <li
-        v-for="file in visibleFiles"
-        :key="file"
-        class="flex min-w-0 items-center gap-1.5 px-0.5 text-ink-soft"
-      >
-        <FileText class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
-        <span class="min-w-0 truncate font-mono leading-4" :title="file">{{ file }}</span>
-      </li>
-      <li v-if="hiddenFileCount" class="px-0.5 text-meta text-ink-3">
-        还有 {{ hiddenFileCount }} 个文件
-      </li>
-    </ul>
-  </div>
+    <ToolCallDivider v-if="!isRunning && sync.files.length" tight />
+
+    <ToolInnerFold
+      v-if="!isRunning && sync.files.length"
+      v-slot="{ restingFolded }"
+      v-model:open="open"
+      :collapsible="foldable"
+      :folded-height="FOLDED_HEIGHT"
+      toggle="below"
+    >
+      <ul class="space-y-0.5">
+        <li
+          v-for="file in shownFiles(restingFolded)"
+          :key="file"
+          class="flex min-w-0 items-center gap-1.5 text-ink-soft"
+        >
+          <FileText class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
+          <span class="min-w-0 truncate font-mono leading-4" :title="file">{{ file }}</span>
+        </li>
+        <li
+          v-if="serverOmittedCount > 0 && (!foldable || open || forceOpen)"
+          class="text-meta text-ink-3"
+        >
+          还有 {{ serverOmittedCount }} 个文件
+        </li>
+      </ul>
+    </ToolInnerFold>
+  </ToolCallPanel>
 </template>
 
 <style scoped>

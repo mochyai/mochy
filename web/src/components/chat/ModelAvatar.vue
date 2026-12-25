@@ -42,12 +42,11 @@ const cellPx = computed(() => (dim.value.px * 5) / 8)
 const boxSize = computed(() => ({ width: `${dim.value.px}px`, height: `${dim.value.px}px` }))
 const boxStyle = computed(() => ({ ...boxSize.value, borderRadius: `${cellPx.value / 2}px` }))
 
-// The list's 20px cells hold the Agent avatar at the same 20px as a model cell. A compact cell
-// would make the corner mark illegible, so there an Agent shows just its model or symbol.
-type CellKind = 'agent' | 'image' | 'symbol'
+// Grid cells are at most 20px (on the 32px list avatar), where a 7-8px corner mark becomes
+// illegible noise; each cell shows the model logo (or fallback initial / bare Agent symbol) cleanly.
+type CellKind = 'image' | 'symbol'
 function cellKind(item: AvatarItem): CellKind {
   if (item.type !== 'agent') return 'image'
-  if (props.size === 'sm') return 'agent'
   return item.modelId ? 'image' : 'symbol'
 }
 const cellModelId = (item: AvatarItem) => (item.type === 'agent' ? item.modelId : item.id)
@@ -72,7 +71,7 @@ function cellStyle(idx: number): Record<string, string> {
   <!-- Fallback: no items -->
   <div
     v-if="validItems.length === 0"
-    class="rounded-full bg-accent-fill-1 flex items-center justify-center text-primary"
+    class="flex items-center justify-center rounded-full bg-accent-fill-1 text-accent-ink"
     :style="boxSize"
   >
     <MessageSquare :class="dim.bubble" />
@@ -92,7 +91,7 @@ function cellStyle(idx: number): Record<string, string> {
     v-else
     :class="[
       cells.length === 2 ? 'grid-rows-1' : 'grid-rows-2',
-      'bg-fill-1 grid grid-cols-2 items-center justify-items-center overflow-hidden',
+      'grid grid-cols-2 items-center justify-items-center overflow-hidden bg-fill-1',
     ]"
     :style="boxStyle"
   >
@@ -100,23 +99,18 @@ function cellStyle(idx: number): Record<string, string> {
       v-for="(item, idx) in cells"
       :key="idx"
       :class="[
-        'relative rounded-full flex items-center justify-center',
-        cellKind(item) === 'agent'
-          ? 'overflow-visible'
-          : cellKind(item) === 'symbol'
-            ? 'bg-fill-1 text-primary/75'
-            : 'overflow-hidden bg-fill-1',
+        'relative flex items-center justify-center rounded-full',
+        cellKind(item) === 'symbol' ? 'bg-fill-1 text-accent-ink' : 'overflow-hidden bg-fill-1',
       ]"
       :style="cellStyle(idx)"
     >
-      <AgentIcon v-if="cellKind(item) === 'agent'" :model-id="item.modelId" size="sm" />
-      <AgentSymbol v-else-if="cellKind(item) === 'symbol'" :size="10" />
+      <AgentSymbol v-if="cellKind(item) === 'symbol'" :size="10" />
       <AgentAvatar
         v-else
         :model-id="cellModelId(item)"
         size="fill"
         :mark="false"
-        class="w-full h-full"
+        class="h-full w-full"
       />
     </div>
   </div>

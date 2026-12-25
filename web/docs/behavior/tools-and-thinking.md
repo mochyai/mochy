@@ -62,7 +62,7 @@ Edit 先按行裁剪首尾相同的上下文行、各保留一行中性上下文
 
 ### 内层折叠：外层只会折起内层，永远不会展开它
 
-工具卡详情里的长内容（Read/Write/Edit 文件面板、Grep 结果、WebSearch 结果、write_stdin 输入、无摘要 SendMessage 正文，以及已有的命令、命令输出、未知工具正文、Agent 任务说明/结果、有摘要 SendMessage 正文）默认按“次要长内容”偏好折叠（Agent 任务说明/结果与有摘要 SendMessage 始终默认折叠）。外层随流自动展开或读者重开外层时，不会展开内层；外层下一次重新打开之前，把内层复位回折叠（偏好为“始终展开”时，读者手动折上的块也不会被外层重开再次展开）。行在虚拟列表卸载重挂期间不算重新打开，读者的选择保留（含 Agent 两处折叠）；文件组内每个文件各自保留独立状态。分享导出时，本次新增的内层折叠全部展开并隐藏开关，命令卡等已有折叠保持现状。
+工具卡详情里的长内容（Read/Write/Edit 文件面板、Glob/Grep 结果、WebSearch 结果、exec_command 命令与输出、write_stdin 输入与输出、无摘要 SendMessage 正文，以及未知工具正文、Agent 任务说明/结果、有摘要 SendMessage 正文）默认按“次要长内容”偏好折叠（Agent 任务说明/结果与有摘要 SendMessage 始终默认折叠）。外层随流自动展开或读者重开外层时，不会展开内层；外层下一次重新打开之前，把内层复位回折叠（偏好为“始终展开”时，读者手动折上的块也不会被外层重开再次展开）。行在虚拟列表卸载重挂期间不算重新打开，读者的选择保留（含 Agent 两处折叠）；文件组内每个文件各自保留独立状态。分享导出时，通过 `ToolInnerFold` 管理的内层折叠全部展开并隐藏开关。
 
 - 为什么：外层随流自动展开时若把几十行文件/搜索内容全摊开会瞬间冲走视野；外层收起再重开时复位避免陈旧展开状态残留。
 - 代码：`src/components/chat/toolCall/useToolAutoDisclosure.ts` 的 `useInnerFold`、`provideToolInnerFoldExpand`、`useToolInnerFoldForceOpen`；`src/components/chat/toolCall/toolFold/ToolInnerFold.vue`；`src/components/chat/toolCall/ToolCallFileDetails.vue`

@@ -149,7 +149,7 @@ function showPreview() {
 </script>
 
 <template>
-  <div v-if="variant === 'row'" class="relative mt-1 text-xs">
+  <div v-if="variant === 'row'" class="relative text-xs">
     <div
       :ref="setPreviewTriggerRef"
       :role="write.hasContent ? 'button' : undefined"
@@ -190,12 +190,12 @@ function showPreview() {
           @mouseenter="showPreview"
           @mouseleave="hidePreview"
         >
-          <div class="truncate px-2.5 pb-1 pt-1.5 font-mono text-xs text-ink-2">
+          <div class="truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
             {{ displayPath }}
           </div>
           <div
             :ref="setPreviewBodyRef"
-            class="overflow-auto tool-code-well py-1"
+            class="mx-1.5 mb-1.5 overflow-auto tool-code-well py-1"
             :style="{ maxHeight: `${previewBodyMaxHeight}px` }"
             @scroll="onPreviewScroll"
           >
@@ -222,7 +222,7 @@ function showPreview() {
     :role="write.hasContent ? 'button' : undefined"
     :tabindex="write.hasContent ? 0 : undefined"
     :aria-label="write.hasContent ? previewLabel : undefined"
-    class="relative inline-flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-ink-2 outline-none"
+    class="relative inline-flex min-w-0 shrink-0 items-center gap-2 text-xs text-ink-2 outline-none"
     :class="
       write.hasContent ? 'cursor-default rounded-sm transition-colors hover:text-ink-soft' : ''
     "
@@ -263,7 +263,7 @@ function showPreview() {
           </span>
           <span
             :ref="setPreviewBodyRef"
-            class="block overflow-auto tool-code-well py-1"
+            class="mx-1.5 mb-1.5 block overflow-auto tool-code-well py-1"
             :style="{ maxHeight: `${previewBodyMaxHeight}px` }"
             @scroll="onPreviewScroll"
           >

@@ -55,10 +55,7 @@
   }
 
   .mobile-conversation-stack > .conversation-sheet :deep(.chat-frame) {
-    /* This sheet already has an opaque backing. Re-blurring that backing and
-       sampling a window-fixed light field during its slide wastes full-screen
-       paints in WebKit. Keep the same material attached to the moving card. */
-    background-attachment: scroll, scroll;
+    /* This sheet already has an opaque backing; drop outer shadow during slide. */
     box-shadow: none;
   }
   /* Only the frame's own glass goes: --glass-filter: none here would be inherited

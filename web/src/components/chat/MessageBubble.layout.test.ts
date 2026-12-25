@@ -159,10 +159,16 @@ describe('MessageBubble layout classes', () => {
   it('rounds bubbles 12 with a 4 tail: user bottom-right, assistant top-left with or without tools', () => {
     const user = mountBubble(makeMessage({ role: 'user', content: 'hi' }))
     expect(classList(user.find('.user-content').element.parentElement)).toEqual(
-      expect.arrayContaining(['rounded-lg', 'rounded-br-sm'])
+      expect.arrayContaining(['rounded-lg', 'rounded-br-sm', 'shadow-bubble'])
     )
 
     const text = mountBubble(makeMessage({ role: 'assistant', content: 'Done.' }))
+    const proseBubble = classList(text.get('.ai-bubble').element)
+    expect(proseBubble).toEqual(
+      expect.arrayContaining(['rounded-lg', 'rounded-tl-sm', 'shadow-bubble'])
+    )
+    expect(proseBubble.some((name) => /^rounded-(2xl|\[|bl-)/.test(name))).toBe(false)
+
     const withTool = mountBubble(
       makeMessage({
         role: 'assistant',
@@ -170,11 +176,10 @@ describe('MessageBubble layout classes', () => {
         tool_calls: [{ id: 'tc-r', name: 'Read', status: 'done', args: '{}', result: 'ok' }],
       })
     )
-    for (const wrapper of [text, withTool]) {
-      const bubble = classList(wrapper.get('.ai-bubble').element)
-      expect(bubble).toEqual(expect.arrayContaining(['rounded-lg', 'rounded-tl-sm']))
-      expect(bubble.some((name) => /^rounded-(2xl|\[|bl-)/.test(name))).toBe(false)
-    }
+    const toolBubble = classList(withTool.get('.ai-bubble').element)
+    expect(toolBubble).toEqual(
+      expect.arrayContaining(['rounded-lg', 'rounded-tl-sm', 'shadow-bubble', 'tool-bubble'])
+    )
   })
 
   it('keeps clock times out of user and assistant bubbles', () => {
@@ -435,7 +440,7 @@ describe('MessageBubble layout classes', () => {
       },
     })
     const bubbleLine = wrapper.get('.message-bubble-surface').element.parentElement!
-    const actions = wrapper.get('[aria-label="上一个分支"]').element.parentElement!
+    const actions = wrapper.get('[aria-label="上一个分支"]').element.parentElement!.parentElement!
     expect(bubbleLine.classList).toContain('message-surface-enter')
     expect(actions.classList).toContain('message-surface-enter')
     expect(actions.classList).toContain('message-surface-enter--below-tail')
@@ -824,32 +829,26 @@ describe('MessageBubble layout classes', () => {
     const commandBlock = wrapper
       .findAll('.tool-friendly div')
       .find((node) => node.classes().includes('tool-code-well'))
-    expect(commandBlock?.classes()).toEqual(expect.arrayContaining(['-mx-4', 'px-4']))
-    const expandOutputButton = wrapper.get('button[title="展开完整输出"]')
+    expect(commandBlock).toBeDefined()
+    expect(classList(commandBlock?.element ?? null)).not.toContain('-mx-4')
+    const expandOutputButton = wrapper.get('button[aria-label="展开完整输出"]')
     expect(expandOutputButton.attributes('aria-expanded')).toBe('false')
-    expect(expandOutputButton.find('svg').classes()).toContain('app-icon-chevron-up')
-    expect(expandOutputButton.classes()).toEqual(
-      expect.arrayContaining(['absolute', 'right-0', 'top-0'])
-    )
-    const outputFrame = expandOutputButton.element.parentElement
-    expect(classList(outputFrame)).toContain('relative')
-    const collapsedOutput = outputFrame?.firstElementChild
+    expect(expandOutputButton.find('svg').classes()).toContain('app-icon-chevron-down')
+    const collapsedOutput = expandOutputButton.element.parentElement?.firstElementChild ?? null
     expect(classList(collapsedOutput)).toEqual(
-      expect.arrayContaining(['max-h-[2.9rem]', 'justify-end', 'overflow-hidden'])
+      expect.arrayContaining(['max-h-(--fold-height)', 'justify-end', 'overflow-hidden'])
     )
     expect((collapsedOutput as HTMLElement).style.maskImage).toContain('to top')
-    const inputOutputDivider = wrapper.find('.bg-gradient-to-r.via-edge')
-    expect(inputOutputDivider.exists()).toBe(true)
+    const inputOutputDivider = wrapper.get('[data-testid="tool-well-divider"]')
     expect(inputOutputDivider.attributes('aria-hidden')).toBe('true')
-    expect(inputOutputDivider.classes()).toEqual(expect.arrayContaining(['mx-4', 'h-px']))
 
     await expandOutputButton.trigger('click')
 
-    const collapseOutputButton = wrapper.get('button[title="收起命令输出"]')
+    const collapseOutputButton = wrapper.get('button[aria-label="收起命令输出"]')
     expect(collapseOutputButton.attributes('aria-expanded')).toBe('true')
-    expect(collapseOutputButton.find('svg').classes()).toContain('app-icon-chevron-down')
-    const expandedOutput = collapseOutputButton.element.parentElement?.firstElementChild
-    expect(classList(expandedOutput)).not.toContain('max-h-[2.9rem]')
+    expect(collapseOutputButton.find('svg').classes()).toContain('app-icon-chevron-up')
+    const expandedOutput = collapseOutputButton.element.parentElement?.firstElementChild ?? null
+    expect(classList(expandedOutput)).not.toContain('max-h-(--fold-height)')
     // The height moves on the layout spring (no layout here: it is at rest at once).
     // At rest open, the output is no longer pinned to its bottom or clipped, and no
     // fade or CSS max-height transition is left on it.
@@ -953,28 +952,25 @@ describe('MessageBubble layout classes', () => {
     )
 
     expect(wrapper.text()).toContain('# /workspace')
-    const expandCommandButton = wrapper.get('button[title="展开完整命令"]')
+    const expandCommandButton = wrapper.get('button[aria-label="展开完整命令"]')
     expect(expandCommandButton.attributes('aria-expanded')).toBe('false')
     expect(expandCommandButton.find('svg').classes()).toContain('app-icon-chevron-down')
-    expect(expandCommandButton.classes()).toEqual(
-      expect.arrayContaining(['absolute', 'bottom-0', 'right-0'])
-    )
     const commandFrame = expandCommandButton.element.parentElement
     expect(classList(commandFrame)).toContain('relative')
     const collapsedCommand = commandFrame?.firstElementChild
     expect(classList(collapsedCommand)).toEqual(
-      expect.arrayContaining(['max-h-[3.4rem]', 'overflow-hidden'])
+      expect.arrayContaining(['max-h-(--fold-height)', 'overflow-hidden'])
     )
     expect(classList(collapsedCommand)).not.toContain('justify-end')
     expect((collapsedCommand as HTMLElement).style.maskImage).toContain('to bottom')
 
     await expandCommandButton.trigger('click')
 
-    const collapseCommandButton = wrapper.get('button[title="收起命令"]')
+    const collapseCommandButton = wrapper.get('button[aria-label="收起命令"]')
     expect(collapseCommandButton.attributes('aria-expanded')).toBe('true')
     expect(collapseCommandButton.find('svg').classes()).toContain('app-icon-chevron-up')
     const expandedCommand = collapseCommandButton.element.parentElement?.firstElementChild
-    expect(classList(expandedCommand)).not.toContain('max-h-[3.4rem]')
+    expect(classList(expandedCommand)).not.toContain('max-h-(--fold-height)')
     // The height moves on the layout spring (no layout here: it is at rest at once),
     // with no CSS max-height transition and no fade left on the open block.
     expect((expandedCommand as HTMLElement).style.transition).toBe('')
@@ -1970,7 +1966,7 @@ describe('MessageBubble layout classes', () => {
     expect(wrapper.text()).toContain('找到 12 个文件')
     expect(wrapper.text()).toContain('ToolCallBubble.vue')
     expect(wrapper.text()).toContain('ToolCallGlobView.vue')
-    expect(wrapper.text()).toContain('另有 10 个文件')
+    expect(wrapper.text()).toContain('· +10')
     expect(wrapper.text()).not.toContain('files')
     expect(wrapper.find('button[title="查看原始数据"]').exists()).toBe(false)
   })

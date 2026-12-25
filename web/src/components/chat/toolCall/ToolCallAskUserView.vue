@@ -8,6 +8,7 @@ import {
 import type { FriendlyAskUserView } from './toolCallFriendly'
 import AskUserCountdown from './AskUserCountdown.vue'
 import ToolCallDetailsTransition from './ToolCallDetailsTransition.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import ToolStreamText from '../toolStream/ToolStreamText.vue'
 
 // Renders the model's AskUserQuestion card; the protocol lives in useAskUserCard.
@@ -165,7 +166,7 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
 </script>
 
 <template>
-  <div
+  <ToolCallPanel
     class="ask-user"
     :class="{ 'ask-user--readonly': !interactive, 'ask-user--closed': closed }"
     :data-status="status"
@@ -294,7 +295,7 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
       </button>
     </div>
     <p v-if="failed" role="alert" class="ask-user-error">提交失败，请重试</p>
-  </div>
+  </ToolCallPanel>
 </template>
 
 <style scoped>
@@ -302,7 +303,6 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding-top: 8px;
 }
 /* The countdown/status lines sit in one flex item, so the parent's 12px gap
    applies once and a folded line takes no space. Each line's own 12px below is
@@ -361,7 +361,7 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   font-weight: 400;
   line-height: 1;
   background: var(--accent-fill-1);
-  color: hsl(var(--primary));
+  color: var(--accent-ink);
 }
 .ask-user-text {
   font-weight: 500;
@@ -383,16 +383,16 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   gap: 8px;
   border-radius: var(--radius-md);
   padding: 8px;
-  background: var(--fill-1);
+  background: var(--tool-option-bg);
   cursor: pointer;
   transition: background-color var(--motion-fade-duration) var(--motion-fade);
 }
 .ask-user-option:hover {
-  background: var(--fill-2);
+  background: var(--tool-option-hover);
 }
 .ask-user-option.is-selected {
   background: var(--accent-fill-1);
-  box-shadow: inset 0 0 0 1px hsl(var(--primary) / 0.45);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent-color) 45%, transparent);
 }
 .ask-user:not(.ask-user--readonly) .ask-user-option.is-selected:hover {
   background: var(--accent-fill-2);
@@ -408,7 +408,7 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   opacity: 0.6;
 }
 .ask-user--readonly .ask-user-option:hover:not(.is-selected) {
-  background: var(--fill-1);
+  background: var(--tool-option-bg);
 }
 .ask-user--closed {
   opacity: 0.7;
@@ -418,25 +418,26 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   width: 12px;
   height: 12px;
   margin-top: 2px;
-  border: 1.5px solid hsl(var(--muted-foreground) / 0.5);
+  border: 1.5px solid var(--line-strong);
   background: transparent;
 }
 .ask-user-mark.is-dot {
   border-radius: 999px;
 }
 .ask-user-mark.is-box {
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
 }
 .is-selected .ask-user-mark {
-  border-color: hsl(var(--primary));
-  background: hsl(var(--primary));
-  box-shadow: inset 0 0 0 2px hsl(var(--background));
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+  box-shadow: inset 0 0 0 2px var(--surface);
 }
 .ask-user-label {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
   font-weight: 500;
   color: var(--ink);
 }
@@ -459,10 +460,11 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   flex: 1;
   min-width: 0;
   border-radius: var(--radius-md);
-  border: 1px solid hsl(var(--border));
-  background: hsl(var(--background));
+  border: 1px solid var(--line);
+  background: var(--surface);
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
   color: var(--ink);
 }
 .ask-user-input:focus-visible {
@@ -475,7 +477,7 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   overflow: auto;
   border-radius: var(--radius-md);
   background: var(--fill-1);
-  padding: 8px;
+  padding: 8px 10px;
   font-size: var(--text-xs);
   line-height: 1.25rem;
   white-space: pre;
@@ -485,23 +487,32 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   justify-content: flex-end;
 }
 .ask-user-submit {
+  min-width: 72px;
+  height: 32px;
   border-radius: var(--radius-md);
-  padding: 4px 12px;
-  font-size: 12px;
+  padding: 0 16px;
+  font-size: var(--text-xs);
   font-weight: 500;
-  background: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
+  background: var(--accent-color);
+  color: var(--on-accent);
+  transition:
+    background-color var(--motion-fade-duration) var(--motion-fade),
+    opacity var(--motion-fade-duration) var(--motion-fade);
+}
+.ask-user-submit:hover:not(:disabled) {
+  background: var(--accent-hover);
 }
 .ask-user-submit:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 .ask-user-error {
-  font-size: 12px;
-  color: hsl(var(--destructive));
+  font-size: var(--text-xs);
+  color: var(--danger-ink);
 }
 @media (prefers-reduced-motion: reduce) {
-  .ask-user-option {
+  .ask-user-option,
+  .ask-user-submit {
     transition: none;
   }
 }

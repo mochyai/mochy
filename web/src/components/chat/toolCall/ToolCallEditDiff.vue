@@ -10,6 +10,7 @@ import {
   type ShallowRef,
 } from 'vue'
 import { ChevronDown, ChevronUp } from '@/shared/icons'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import { toEditLines, type FriendlyEditItem } from './toolCallFriendly'
 import {
   planEditFold,
@@ -20,6 +21,7 @@ import {
   type TrimmedEditHunk,
 } from './editDiff/editDiff'
 import { useHeightFold } from './useHeightFold'
+import { foldMaskStyle, foldPocketStyle } from './toolFold/foldVisual'
 import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
 import { useDisplaySequence } from '../messageBubble/useDisplaySequence'
 import {
@@ -260,15 +262,19 @@ const getFoldTargets = (): HTMLElement[] => {
 const fold = useHeightFold(getFoldTargets)
 const folded = computed(() => collapsible.value && !open.value)
 const clipped = computed(() => folded.value || fold.moving.value)
-
-const fadeMaskStyle = computed(() => {
+const foldEdge = computed(() => {
+  if (!collapsible.value) return 1
   const openness = fold.openness.value
-  const edge = openness === undefined ? (folded.value ? 0 : 1) : openness
-  if (edge >= 1) return {}
-  // Fade the lower half of the cut row (0.55rem): full lines above and the peeking glyphs stay crisp.
-  const gradient = `linear-gradient(to bottom, black calc(100% - 0.55rem), rgb(0 0 0 / ${+edge.toFixed(3)}) 100%)`
-  return { maskImage: gradient, WebkitMaskImage: gradient }
+  return openness === undefined ? (folded.value ? 0 : 1) : openness
 })
+const showPocket = computed(() => collapsible.value && foldEdge.value < 1)
+const pocketStyle = computed(() => foldPocketStyle(foldEdge.value))
+const fadeMaskStyle = computed(() => foldMaskStyle(foldEdge.value, { depth: '1.25rem' }))
+
+const isBandFolded = (hunkIdx: number, key: BandKey) =>
+  hunkIdx === 0 &&
+  foldPlan.value.mode === 'paired' &&
+  (key === 'old' || (key === 'new' && !!foldPlan.value.addedMaxHeight))
 
 const singleFoldStyle = computed(() => {
   if (foldPlan.value.mode !== 'single') return {}
@@ -321,7 +327,7 @@ const bandsOf = (hunk: TrimmedEditHunk): DiffBand[] => {
       lines: hunk.beforeContext,
       sourceText: '',
       lineOffsets: [],
-      bandClass: '',
+      bandClass: hunk.removed.length || hunk.added.length ? 'pb-0.5' : '',
       signClass: 'text-ink-3',
       textClass: 'text-ink-3',
       inlineClass: '',
@@ -336,7 +342,7 @@ const bandsOf = (hunk: TrimmedEditHunk): DiffBand[] => {
       lines: hunk.removed,
       sourceText: meta?.oldText ?? '',
       lineOffsets: meta ? meta.oldOffsets.slice(meta.prefix) : [],
-      bandClass: 'bg-danger-soft',
+      bandClass: 'overflow-hidden rounded-sm bg-danger-soft',
       signClass: 'text-danger-ink',
       textClass: 'text-ink-soft',
       inlineClass: 'rounded-sm bg-danger-soft text-ink',
@@ -351,7 +357,9 @@ const bandsOf = (hunk: TrimmedEditHunk): DiffBand[] => {
       lines: hunk.added,
       sourceText: meta?.newText ?? '',
       lineOffsets: meta ? meta.newOffsets.slice(meta.prefix) : [],
-      bandClass: 'bg-ok-soft',
+      bandClass: hunk.removed.length
+        ? 'mt-1 overflow-hidden rounded-sm bg-ok-soft'
+        : 'overflow-hidden rounded-sm bg-ok-soft',
       signClass: 'text-ok-ink',
       textClass: 'text-ink-soft',
       inlineClass: 'rounded-sm bg-ok-soft text-ink',
@@ -366,7 +374,7 @@ const bandsOf = (hunk: TrimmedEditHunk): DiffBand[] => {
       lines: hunk.afterContext,
       sourceText: '',
       lineOffsets: [],
-      bandClass: '',
+      bandClass: hunk.removed.length || hunk.added.length ? 'pt-0.5' : '',
       signClass: 'text-ink-3',
       textClass: 'text-ink-3',
       inlineClass: '',
@@ -385,8 +393,8 @@ const lineKey = (hunkIndex: number, band: BandKey, index: number) => `${hunkInde
 
 const rowGridClass = (hasLineNumbers: boolean) =>
   hasLineNumbers
-    ? 'grid min-h-5 grid-cols-[2.25rem_1rem_minmax(0,1fr)] gap-1 px-2 py-0.5'
-    : 'grid min-h-5 grid-cols-[1rem_minmax(0,1fr)] gap-1 pl-1 pr-2 py-0.5'
+    ? 'grid min-h-5 grid-cols-[minmax(1.75rem,auto)_1rem_minmax(0,1fr)] gap-1.5 px-2 py-0'
+    : 'grid min-h-5 grid-cols-[1rem_minmax(0,1fr)] gap-1.5 px-2 py-0'
 
 const hasSegments = (line: EditDiffLine) => !!line.segments && line.segments.length > 0
 
@@ -435,110 +443,139 @@ function segmentSlices(band: DiffBand, lineIdx: number, segments: InlineSegment[
 
 <template>
   <div class="min-w-0" :data-diff-fold="foldPlan.mode" :data-folded="folded ? 'true' : 'false'">
-    <div v-if="hunks.length === 1 && hunks[0]?.replaceAll" class="mb-1 flex items-center">
-      <span
-        data-diff-replace-all
-        class="inline-flex items-center rounded-sm bg-fill-1 px-1 text-meta leading-4 text-ink-3"
-      >
-        全部替换
-      </span>
-    </div>
-
-    <div
-      ref="outerWellEl"
-      class="tool-code-well overflow-hidden py-1"
-      :class="foldPlan.mode === 'single' && folded ? 'max-h-(--edit-fold-h)' : ''"
-      :style="singleFoldStyle"
-    >
-      <div
-        v-for="(hunk, hunkIdx) in hunks"
-        :key="hunk.index"
-        :class="hunkIdx > 0 ? 'mt-1 border-t border-line pt-1' : ''"
-        :data-edit-hunk="hunk.index"
-      >
-        <div v-if="hunks.length > 1 && hunk.replaceAll" class="mb-1 flex items-center px-2">
-          <span
-            data-diff-replace-all
-            class="inline-flex items-center rounded-sm bg-fill-1 px-1 text-meta leading-4 text-ink-3"
-          >
-            全部替换
-          </span>
-        </div>
-
-        <div
-          v-for="band in bandsOf(hunk)"
-          :key="band.key"
-          :ref="hunkIdx === 0 ? pairedSetters[band.key] : undefined"
-          :class="[band.bandClass, bandFoldClass(hunkIdx, band.key)]"
-          :style="bandFoldStyle(hunkIdx, band.key)"
-          :data-diff="band.diff"
+    <ToolCallPanel padding="diff" class="overflow-hidden" :class="collapsible ? 'pb-1.5' : 'pb-1'">
+      <div v-if="hunks.length === 1 && hunks[0]?.replaceAll" class="flex items-center px-2 pt-1">
+        <span
+          data-diff-replace-all
+          class="inline-flex items-center rounded-sm bg-fill-1 px-1 text-meta leading-4 text-ink-3"
         >
-          <div
-            v-for="(line, idx) in band.lines"
-            :key="lineKey(hunk.index, band.key, idx)"
-            :class="rowGridClass(hunk.hasLineNumbers)"
-          >
+          全部替换
+        </span>
+      </div>
+
+      <div
+        ref="outerWellEl"
+        class="pt-1"
+        :class="[
+          foldPlan.mode === 'single' && folded ? 'max-h-(--edit-fold-h)' : '',
+          foldPlan.mode === 'single' && clipped ? 'overflow-hidden' : '',
+        ]"
+        :style="singleFoldStyle"
+      >
+        <div
+          v-for="(hunk, hunkIdx) in hunks"
+          :key="hunk.index"
+          :class="hunkIdx > 0 ? 'mt-1.5 border-t border-line pt-1.5' : ''"
+          :data-edit-hunk="hunk.index"
+        >
+          <div v-if="hunks.length > 1 && hunk.replaceAll" class="mb-1 flex items-center px-2">
             <span
-              v-if="hunk.hasLineNumbers"
-              class="select-none text-right font-mono text-meta leading-4 tabular-nums text-ink-3"
-              :style="gutterStyle(band, idx)"
-              >{{ line.lineNumber || ' ' }}</span
+              data-diff-replace-all
+              class="inline-flex items-center rounded-sm bg-fill-1 px-1 text-meta leading-4 text-ink-3"
             >
-            <span
-              class="select-none text-center font-mono text-xs leading-4"
-              :class="band.signClass"
-              :style="gutterStyle(band, idx)"
-              >{{ band.sign }}</span
+              全部替换
+            </span>
+          </div>
+
+          <template v-for="band in bandsOf(hunk)" :key="band.key">
+            <div
+              :ref="hunkIdx === 0 ? pairedSetters[band.key] : undefined"
+              :class="[band.bandClass, bandFoldClass(hunkIdx, band.key)]"
+              :style="bandFoldStyle(hunkIdx, band.key)"
+              :data-diff="band.diff"
             >
-            <span
-              class="block min-w-0 whitespace-pre-wrap font-mono text-xs leading-4 [overflow-wrap:anywhere] [tab-size:4]"
-              :class="band.textClass"
-              ><template v-if="hasSegments(line)"
-                ><span
-                  v-for="(item, segIdx) in segmentSlices(band, idx, line.segments!)"
-                  :key="segIdx"
-                  :data-diff-inline="item.seg.changed ? '' : undefined"
-                  :class="item.seg.changed ? band.inlineClass : undefined"
-                  ><template v-if="item.slices === null">{{ item.seg.text }}</template
+              <div
+                v-for="(line, idx) in band.lines"
+                :key="lineKey(hunk.index, band.key, idx)"
+                :class="rowGridClass(hunk.hasLineNumbers)"
+              >
+                <span
+                  v-if="hunk.hasLineNumbers"
+                  class="select-none text-right font-mono text-meta leading-5 tabular-nums text-ink-3"
+                  :style="gutterStyle(band, idx)"
+                  >{{ line.lineNumber || ' ' }}</span
+                >
+                <span
+                  class="select-none text-center font-mono text-xs leading-5"
+                  :class="band.signClass"
+                  :style="gutterStyle(band, idx)"
+                  >{{ band.sign }}</span
+                >
+                <span
+                  class="block min-w-0 whitespace-pre-wrap font-mono text-xs leading-5 [overflow-wrap:anywhere] [tab-size:4]"
+                  :class="band.textClass"
+                  ><template v-if="hasSegments(line)"
+                    ><span
+                      v-for="(item, segIdx) in segmentSlices(band, idx, line.segments!)"
+                      :key="segIdx"
+                      :data-diff-inline="item.seg.changed ? '' : undefined"
+                      :class="item.seg.changed ? band.inlineClass : undefined"
+                      ><template v-if="item.slices === null">{{ item.seg.text }}</template
+                      ><template v-else
+                        ><template v-for="slice in item.slices" :key="slice.start"
+                          ><template v-if="slice.opacity >= 1">{{ slice.text }}</template
+                          ><span
+                            v-else
+                            data-stream-fade
+                            :style="{ opacity: String(slice.opacity) }"
+                            >{{ slice.text }}</span
+                          ></template
+                        ></template
+                      ></span
+                    ></template
+                  ><template v-else-if="!line.text">{{ ' ' }}</template
+                  ><template v-else-if="lineTextSlices(band, idx, line.text) === null">{{
+                    line.text
+                  }}</template
                   ><template v-else
-                    ><template v-for="slice in item.slices" :key="slice.start"
+                    ><template
+                      v-for="slice in lineTextSlices(band, idx, line.text)"
+                      :key="slice.start"
                       ><template v-if="slice.opacity >= 1">{{ slice.text }}</template
                       ><span v-else data-stream-fade :style="{ opacity: String(slice.opacity) }">{{
                         slice.text
                       }}</span></template
                     ></template
                   ></span
-                ></template
-              ><template v-else-if="!line.text">{{ ' ' }}</template
-              ><template v-else-if="lineTextSlices(band, idx, line.text) === null">{{
-                line.text
-              }}</template
-              ><template v-else
-                ><template v-for="slice in lineTextSlices(band, idx, line.text)" :key="slice.start"
-                  ><template v-if="slice.opacity >= 1">{{ slice.text }}</template
-                  ><span v-else data-stream-fade :style="{ opacity: String(slice.opacity) }">{{
-                    slice.text
-                  }}</span></template
-                ></template
-              ></span
+                >
+              </div>
+            </div>
+            <span
+              v-if="showPocket && isBandFolded(hunkIdx, band.key)"
+              aria-hidden="true"
+              class="pointer-events-none relative z-10 block h-0 [--fold-bleed-x:0px] [--fold-edge-gap:6px]"
             >
-          </div>
+              <span
+                class="tool-fold-pocket tool-fold-pocket--bottom rounded-b-sm"
+                :style="pocketStyle"
+              />
+            </span>
+          </template>
         </div>
       </div>
-    </div>
 
-    <button
-      v-if="collapsible"
-      type="button"
-      data-share-ui="true"
-      class="my-1 flex cursor-pointer items-center gap-1 text-xs text-ink-3 hover:text-ink-soft"
-      :aria-expanded="open"
-      :aria-label="open ? '收起更改' : `展开全部更改（共 ${foldPlan.totalLines} 行）`"
-      @click="toggleFold"
-    >
-      <ChevronDown v-if="!open" class="h-3.5 w-3.5" aria-hidden="true" />
-      <ChevronUp v-else class="h-3.5 w-3.5" aria-hidden="true" />
-      {{ open ? '收起' : `展开（共 ${foldPlan.totalLines} 行）` }}
-    </button>
+      <span
+        v-if="showPocket && foldPlan.mode === 'single'"
+        aria-hidden="true"
+        class="pointer-events-none relative z-10 block h-0"
+      >
+        <span class="tool-fold-pocket tool-fold-pocket--bottom" :style="pocketStyle" />
+      </span>
+
+      <button
+        v-if="collapsible"
+        type="button"
+        data-share-ui="true"
+        class="mt-1 flex w-full cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-left text-xs transition-colors hover:bg-fill-1"
+        :class="open ? 'text-ink-3 hover:text-ink-soft' : 'text-ink-2 hover:text-ink'"
+        :aria-expanded="open"
+        :aria-label="open ? '收起更改' : `展开全部更改（共 ${foldPlan.totalLines} 行）`"
+        @click="toggleFold"
+      >
+        <ChevronDown v-if="!open" class="h-3.5 w-3.5" aria-hidden="true" />
+        <ChevronUp v-else class="h-3.5 w-3.5" aria-hidden="true" />
+        {{ open ? '收起' : `展开（共 ${foldPlan.totalLines} 行）` }}
+      </button>
+    </ToolCallPanel>
   </div>
 </template>

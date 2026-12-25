@@ -6,24 +6,46 @@
   --tool-status-done: var(--ok);
   --tool-status-running: var(--lamp-run);
 }
-/* Keep the header anchored while tool details expand or collapse. */
+:root,
+.chat-share-theme-light {
+  --tool-option-bg: var(--field);
+  --tool-option-hover: var(--raised);
+}
+.dark,
+.chat-share-theme-dark,
+.media-theme-dark {
+  --tool-option-bg: var(--fill-1);
+  --tool-option-hover: var(--fill-2);
+}
+/* Standalone tool bubbles own a uniform 4px outer rim (1px border + 3px inline padding)
+ * and a 28px collapsed capsule (1px border + 1px top pad + 24px header + 1px bottom pad + 1px border).
+ * The header adds 13px inline padding inside .tool-bubble so its lamp (x=11px), icon (x=23px),
+ * and right action stay anchored at their exact resting coordinates, while every expanded
+ * body panel (.tool-panel) fills 100% width with zero negative margins and lands on an
+ * exact 4px left / 4px right / 4px bottom concentric rim under a 28px brow. */
 .tool-bubble {
-  padding-block: 1px;
+  padding: 1px 3px;
+}
+.tool-bubble .tool-header {
+  padding-inline: 13px;
 }
 /* Prevent child margins from escaping when animation starts clipping content. An open tool
  * lies straight on its reply (--surface-tool, transparent), so the two never darken twice. */
-.tool-details {
+.tool-details,
+.tool-body-slot {
   display: flow-root;
   background-color: var(--surface-tool);
 }
-/* The bubble's 1px block padding leaves the header's 24px row as the top inset;
- * open details end on a text line, so give them a matching inset below. */
-.tool-bubble .tool-details:not(:empty) {
-  padding-bottom: 4px;
+/* Every visible body slot adds 2px top and 2px bottom:
+ * - First slot under the 24px header: 1 + 1 + 24 + 2 = 28px exact brow.
+ * - Between two stacked slots: 2 + 2 = 4px inter-panel gap.
+ * - Last slot above bubble bottom: 2 + 1 + 1 = 4px exact bottom rim. */
+.tool-details:not(:empty),
+.tool-body-slot:not(:empty) {
+  padding-block: 2px;
 }
-/* An open gate ends on its buttons: give them the 8px any other bubble has below. */
-.tool-bubble .gate-body-pane {
-  padding-bottom: 7px;
+.tool-bubble .gate {
+  margin-block: 2px;
 }
 .tool-header {
   position: relative;
@@ -32,6 +54,9 @@
   align-items: center;
   gap: 10px;
   min-height: 24px;
+}
+.tool-header:not(:has(> .tool-header-actions)) {
+  grid-template-columns: minmax(0, 1fr);
 }
 .tool-header-main {
   display: flex;
@@ -160,10 +185,33 @@
 .tool-header-summary {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 9px;
   min-width: 0;
-  padding-left: 4px;
+  padding-left: 2px;
   overflow: hidden;
+}
+/* Tightly bond the tool category icon and action title into one stamped wordmark (3.5px),
+ * while keeping airy separation from the left status lamp (10px) and payload (9px). */
+.tool-header-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  flex-shrink: 0;
+}
+.tool-header-identity > svg {
+  transform: translateY(0.5px);
+}
+.tool-header-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--ink-2);
+}
+.tool-header-title {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink-soft);
 }
 .tool-header-summary > .relative.inline-flex {
   flex: 1 1 auto;
@@ -180,12 +228,16 @@
 .tool-header-actions {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   white-space: nowrap;
+}
+.tool-bubble .tool-header > .tool-header-action:last-child,
+.tool-bubble .tool-header-actions > .tool-header-action:last-child {
+  margin-right: -6px;
 }
 .tool-header-time {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-meta);
   line-height: 1;
   letter-spacing: 0.02em;
   color: var(--ink-3);
@@ -193,29 +245,127 @@
   margin-right: 4px;
 }
 .tool-header-action {
+  position: relative;
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
   flex: none;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-2);
   cursor: pointer;
   padding: 0;
 }
+@media (pointer: coarse) {
+  .tool-header-action::before {
+    content: '';
+    position: absolute;
+    inset: -10px -6px;
+  }
+}
 .tool-header-action:hover {
   background: var(--fill-2);
   color: var(--ink);
 }
-/* Code and terminal output inside an open tool (a command and its output, stdin, file lines,
- * a diff, the raw input and output) sinks into this one well, --surface-code: a shade below
- * the reply in both schemes. The rest of the tool lies on the reply. Each view keeps its own
- * padding and bleed. */
+/* Standalone code wells (e.g. hover Teleport previews) keep a 6px radius over --surface-code.
+ * Expanded tool bubble panels (.tool-panel) take the concentric 8px radius (--radius-md = 12 - 4). */
 .tool-code-well {
-  border-radius: var(--radius-md);
+  border-radius: 6px;
   background-color: var(--surface-code);
+}
+.tool-panel {
+  border-radius: var(--radius-md);
+  --fold-edge-gap: 10px;
+}
+.tool-panel--default {
+  background-color: var(--surface-code);
+}
+.tool-panel--danger {
+  background-color: var(--danger-soft);
+  color: var(--danger-ink);
+}
+.tool-panel--warn {
+  background-color: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.tool-panel--pad-default {
+  padding: 0.5rem 0.875rem;
+  --fold-bleed-x: 0.875rem;
+}
+.tool-panel--pad-bar {
+  padding: 0.375rem 0.75rem;
+  --fold-bleed-x: 0.75rem;
+}
+.tool-panel--pad-lines {
+  padding-block: 0.375rem;
+  --fold-bleed-x: 0px;
+}
+.tool-panel--pad-diff {
+  padding-inline: 0.25rem;
+  --fold-bleed-x: 0.25rem;
+}
+.tool-well-divider {
+  height: 1px;
+  background-color: var(--line);
+}
+/* Single-sided soft fold shadow: clean cutoff at the fold horizon diffusing strictly inward,
+ * leaving 10px untouched air from the container rim before a smooth cosine horizontal taper. */
+.tool-fold-pocket {
+  --fold-edge-fade: clamp(24px, 11%, 46px);
+  --fold-x0: var(--fold-edge-gap, 8px);
+  --fold-x1: calc(var(--fold-x0) + 0.22 * var(--fold-edge-fade));
+  --fold-x2: calc(var(--fold-x0) + 0.5 * var(--fold-edge-fade));
+  --fold-x3: calc(var(--fold-x0) + 0.78 * var(--fold-edge-fade));
+  --fold-x4: calc(var(--fold-x0) + var(--fold-edge-fade));
+  position: absolute;
+  left: calc(-1 * var(--fold-bleed-x, 0px));
+  right: calc(-1 * var(--fold-bleed-x, 0px));
+  height: 1.375rem;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    transparent var(--fold-x0),
+    rgb(0 0 0 / 0.15) var(--fold-x1),
+    rgb(0 0 0 / 0.5) var(--fold-x2),
+    rgb(0 0 0 / 0.85) var(--fold-x3),
+    black var(--fold-x4),
+    black calc(100% - var(--fold-x4)),
+    rgb(0 0 0 / 0.85) calc(100% - var(--fold-x3)),
+    rgb(0 0 0 / 0.5) calc(100% - var(--fold-x2)),
+    rgb(0 0 0 / 0.15) calc(100% - var(--fold-x1)),
+    transparent calc(100% - var(--fold-x0)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    transparent var(--fold-x0),
+    rgb(0 0 0 / 0.15) var(--fold-x1),
+    rgb(0 0 0 / 0.5) var(--fold-x2),
+    rgb(0 0 0 / 0.85) var(--fold-x3),
+    black var(--fold-x4),
+    black calc(100% - var(--fold-x4)),
+    rgb(0 0 0 / 0.85) calc(100% - var(--fold-x3)),
+    rgb(0 0 0 / 0.5) calc(100% - var(--fold-x2)),
+    rgb(0 0 0 / 0.15) calc(100% - var(--fold-x1)),
+    transparent calc(100% - var(--fold-x0)),
+    transparent 100%
+  );
+}
+.tool-fold-pocket--bottom {
+  bottom: 0;
+  background: var(--fold-shadow-bottom);
+}
+.tool-fold-pocket--top {
+  top: 0;
+  background: var(--fold-shadow-top);
+}
+.tool-fold-pill {
+  background: var(--fold-pill-bg);
+  box-shadow: var(--elev-contact);
 }
 /* The chat viewport has a definite flex width. Do not contain the shrink-to-fit
  * bubble itself, which would erase its intrinsic width. Full args stay in code. Named,
@@ -223,8 +373,10 @@
 .chat-window-core {
   container: chat-window / inline-size;
 }
+/* Explicit priority truncation: secondary filter pills step out on narrow viewports,
+ * while primary filenames truncate cleanly and diff counts (+N -M) stay visible. */
 @container chat-window (max-width: 420px) {
-  .tool-header-summary > .relative.inline-flex > span.inline-flex {
+  .tool-header-meta-optional {
     display: none;
   }
 }
@@ -265,6 +417,7 @@
 /* The last tool fading out of a bubble with no text: the shell closes to nothing,
  * padding and border included. The resize spring moves it there (its inline frame
  * wins over these), and the outgoing card is clipped by it. */
+.tool-bubble.tool-bubble-leaving,
 .tool-bubble-leaving {
   padding: 0;
   border-width: 0;

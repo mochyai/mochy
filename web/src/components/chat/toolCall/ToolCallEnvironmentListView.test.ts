@@ -65,18 +65,22 @@ describe('ToolCallEnvironmentListView', () => {
       props: { list: view({ currentId: 'm-9', environments }) },
     })
     const rows = wrapper.findAll('li')
-    expect(rows).toHaveLength(8)
+    // Resting folded mounts 5 rows (4 whole + half-peek 5th), with currentId hoisted first.
+    expect(rows).toHaveLength(5)
     expect(
       rows.some((row) => row.text().includes('Computer 9') && row.text().includes('当前'))
     ).toBe(true)
-    expect(wrapper.text()).toContain('共 10 个')
+    expect(wrapper.text()).toContain('共 10 个 · +6')
   })
 
-  it('caps the rows and counts the rest', () => {
+  it('folds rows past 4 and expands all on click', async () => {
     const environments = Array.from({ length: 10 }, (_, i) => env({ id: `m-${i}`, name: `pc${i}` }))
     const wrapper = mountView(view({ environments }))
-    expect(wrapper.findAll('li')).toHaveLength(8)
-    expect(wrapper.text()).toContain('...+2，共 10 个')
+    expect(wrapper.findAll('li')).toHaveLength(5)
+    expect(wrapper.text()).toContain('共 10 个 · +6')
+    await wrapper.get('[aria-label="展开全部内容"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(10)
+    expect(wrapper.text()).not.toContain('+6')
   })
 
   it('says when the session or the account has no environment', () => {

@@ -129,6 +129,39 @@ export const BarChart3 = createHugeIcon('bar-chart3', ChartHistogramIcon)
 export const BookOpenText = createHugeIcon('book-open-text', BookOpenTextIcon)
 export const Bookmark = createHugeIcon('bookmark', Bookmark02Icon)
 export const Boxes = createHugeIcon('boxes', PackageIcon)
+// 基于 WorkflowCircle06Icon 去掉顶环并向上延伸主干：24px 全画布跨度（x=6..18）配合 R=6 圆角弯头与水平直臂，两枚 r=2.5 端环舒展分离。
+export const BranchFork = createHugeIcon('branch-fork', [
+  [
+    'circle',
+    { cx: '6', cy: '18.75', r: '2.5', stroke: 'currentColor', strokeWidth: '1.5', key: '0' },
+  ],
+  [
+    'circle',
+    { cx: '18', cy: '13', r: '2.5', stroke: 'currentColor', strokeWidth: '1.5', key: '1' },
+  ],
+  [
+    'path',
+    {
+      d: 'M6 2.75V16.25',
+      stroke: 'currentColor',
+      strokeWidth: '1.5',
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      key: '2',
+    },
+  ],
+  [
+    'path',
+    {
+      d: 'M6 7C6 10.3137 8.68629 13 12 13H15.5',
+      stroke: 'currentColor',
+      strokeWidth: '1.5',
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      key: '3',
+    },
+  ],
+])
 export const Camera = createHugeIcon('camera', Camera01Icon)
 export const Check = createHugeIcon('check', Tick02Icon)
 export const ChevronDown = createHugeIcon('chevron-down', ArrowDown01Icon)

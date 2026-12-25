@@ -86,6 +86,7 @@ describe('getModelIcon', () => {
     ['claude-sonnet-4-5@20250929', logoClaude],
     ['accounts/fireworks/models/llama-v3p1-405b-instruct', logoMeta],
     ['x-ai/grok-5', logoGrok],
+    ['zai/glm-5', logoZhipu],
     ['meta-ai-proxy', logoMeta],
     // vendor-specific family names
     ['moonshot-v1-8k', logoKimi],

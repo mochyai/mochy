@@ -111,7 +111,7 @@ describe('ToolCallCloudSyncView', () => {
     )
     expect(wrapper.text()).toContain('新增 1 · 失败 2')
     expect(wrapper.text()).toContain('已自动创建环境')
-    expect(wrapper.find('.text-destructive\\/85').exists()).toBe(true)
+    expect(wrapper.find('[data-state="error"]').exists()).toBe(true)
   })
 })
 

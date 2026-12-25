@@ -30,11 +30,14 @@ describe('ToolCallSkillView', () => {
     ])
   })
 
-  it('caps the files and counts the rest', () => {
+  it('folds files past 4, counts the rest, and expands all on click', async () => {
     const resources = Array.from({ length: 11 }, (_, i) => `f${i}.md`)
     const wrapper = mountView(view({ resources }))
-    expect(wrapper.findAll('li')).toHaveLength(9)
-    expect(wrapper.text()).toContain('还有 3 个文件')
+    expect(wrapper.findAll('li')).toHaveLength(5)
+    expect(wrapper.text()).toContain('+7')
+    await wrapper.get('[aria-label="展开全部内容"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(11)
+    expect(wrapper.text()).not.toContain('+7')
   })
 })
 

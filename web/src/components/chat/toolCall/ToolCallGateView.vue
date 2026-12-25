@@ -9,6 +9,7 @@ import {
 } from '@/features/chat/composables/useAskUserCard'
 import AskUserCountdown from './AskUserCountdown.vue'
 import ToolCallDetailsTransition from './ToolCallDetailsTransition.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 
 // A server-written prompt gating a tool call (e.g. mount approval), under the
 // call's own view. Open, it is a decision: the question, one detail line on
@@ -112,15 +113,14 @@ const statusText = computed(() => {
 </script>
 
 <template>
-  <section
+  <ToolCallPanel
+    as="section"
+    :padding="pending ? 'default' : 'bar'"
     class="gate"
     :aria-label="`系统确认：${header}`"
     :data-status="status"
     data-testid="ask-user"
   >
-    <ToolCallDetailsTransition flow>
-      <div v-if="pending" class="gate-rule" />
-    </ToolCallDetailsTransition>
     <div class="gate-head">
       <component :is="markIcon[mark]" class="gate-icon" :data-mark="mark" aria-hidden="true" />
       <template v-if="pending">
@@ -138,9 +138,10 @@ const statusText = computed(() => {
         {{ statusText }}
       </p>
     </div>
-    <!-- The decision folds away on the same spring as the rule above it. -->
+    <!-- The divider and decision fold away together on the layout spring. -->
     <ToolCallDetailsTransition flow>
       <div v-if="pending" class="gate-body-pane">
+        <div class="gate-rule tool-well-divider" />
         <fieldset
           class="gate-body"
           :disabled="!interactive"
@@ -202,43 +203,40 @@ const statusText = computed(() => {
       </div>
     </ToolCallDetailsTransition>
     <p class="sr-only" aria-live="polite">{{ announcement }}</p>
-  </section>
+  </ToolCallPanel>
 </template>
 
 <style scoped>
-/* Under the call's own view: the call's surface (framed or not) carries both.
- * Open, a rule sets the decision apart; settled, the outcome is just the next
- * line. Type steps on the project scale: title 14, the rest 12, badge 10;
- * hierarchy by weight and tone. */
+/* Under the call's own view: the concentric inset panel frames the decision.
+ * Open, a hairline rule divides the header from the decision; settled, the
+ * outcome sits cleanly on one compact bar. Type steps on the project scale:
+ * title 14, the rest 12, badge 10; hierarchy by weight and tone. */
 .gate {
   display: flow-root;
   min-width: 0;
-  margin-top: 4px;
 }
 .gate-rule {
-  height: 1px;
-  margin: 8px 0 12px;
-  background: var(--line);
+  margin: 6px 0 8px;
 }
 .gate-head {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
 }
 .gate-icon {
   width: 14px;
   height: 14px;
   flex: none;
-  color: hsl(var(--primary));
+  color: var(--accent-ink);
 }
 .gate-icon[data-mark='allow'] {
-  color: var(--color-emerald-500);
+  color: var(--ok-ink);
 }
 .gate-icon[data-mark='deny'] {
-  color: hsl(var(--destructive));
+  color: var(--danger-ink);
 }
 .gate-header {
   flex: none;
@@ -253,7 +251,7 @@ const statusText = computed(() => {
   font-weight: 400;
   line-height: 12px;
   background: var(--accent-fill-1);
-  color: hsl(var(--primary));
+  color: var(--accent-ink);
 }
 /* Settled: the outcome is the one remaining line. */
 .gate-outcome {
@@ -275,7 +273,7 @@ const statusText = computed(() => {
 .gate-title {
   float: left;
   width: 100%;
-  margin-top: 12px;
+  margin-top: 0;
   padding: 0;
   font-size: var(--text-sm);
   font-weight: 500;
@@ -286,8 +284,8 @@ const statusText = computed(() => {
 .gate-detail {
   clear: left;
   padding-top: 4px;
-  font-size: 12px;
-  line-height: 20px;
+  font-size: var(--text-xs);
+  line-height: 1.25rem;
   color: var(--ink-3);
   overflow-wrap: anywhere;
 }
@@ -298,7 +296,7 @@ const statusText = computed(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  padding-top: 16px;
+  padding-top: 12px;
 }
 /* Countdown and status share one cell so swapping them does not shift the row. */
 .gate-note {
@@ -325,11 +323,11 @@ const statusText = computed(() => {
   min-width: 72px;
   height: 32px;
   border-radius: var(--radius-md);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid transparent;
   padding: 0 16px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
-  background: hsl(var(--background));
+  background: var(--tool-option-bg);
   color: var(--ink);
   transition:
     background-color var(--motion-fade-duration) var(--motion-fade),
@@ -337,15 +335,15 @@ const statusText = computed(() => {
     opacity var(--motion-fade-duration) var(--motion-fade);
 }
 .gate-button:hover:not(:disabled) {
-  background: var(--fill-1);
+  background: var(--tool-option-hover);
 }
 .gate-button.is-primary {
   border-color: transparent;
-  background: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
+  background: var(--accent-color);
+  color: var(--on-accent);
 }
 .gate-button.is-primary:hover:not(:disabled) {
-  background: hsl(var(--primary) / 0.88);
+  background: var(--accent-hover);
 }
 .gate-button:disabled {
   cursor: default;
@@ -356,8 +354,8 @@ const statusText = computed(() => {
 }
 .gate-error {
   padding-top: 8px;
-  font-size: 12px;
-  color: hsl(var(--destructive));
+  font-size: var(--text-xs);
+  color: var(--danger-ink);
 }
 .gate-swap-enter-active,
 .gate-swap-leave-active {

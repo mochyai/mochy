@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { ArrowRight } from '@/shared/icons'
 import type { FriendlyFileMoveView } from './fileTransferToolView'
+import ToolCallPanel from '../toolShell/ToolCallPanel.vue'
 import ToolStreamText from '../../toolStream/ToolStreamText.vue'
 
 const props = defineProps<{
@@ -21,19 +22,19 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <div class="mt-2 space-y-1.5 text-xs">
-    <div class="flex min-w-0 items-center gap-1.5 font-mono text-ink-3">
-      <span class="min-w-0 truncate text-ink-soft" :title="move.source">
+  <ToolCallPanel class="space-y-1">
+    <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-ink-3">
+      <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]" :title="move.source">
         <ToolStreamText v-if="move.source" :text="move.source" :streaming="argsStreaming" />
         <template v-else>正在读取路径…</template>
       </span>
       <ArrowRight class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
-      <span class="min-w-0 truncate text-ink-soft" :title="move.target">
+      <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]" :title="move.target">
         <ToolStreamText v-if="move.target" :text="move.target" :streaming="argsStreaming" />
       </span>
     </div>
     <div v-if="summary" class="text-meta text-ink-3">
       {{ summary }}
     </div>
-  </div>
+  </ToolCallPanel>
 </template>

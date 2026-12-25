@@ -61,7 +61,7 @@ const C = 2 * Math.PI * R
         {{ formatTokens(usage.context) }}
       </span>
       <span v-if="usage.cacheRate !== undefined" class="footnote-item" aria-hidden="true">
-        <Database :size="12" :stroke-width="1.75" />{{ formatPercent(usage.cacheRate) }}
+        <Database :size="11" :stroke-width="1.5" />{{ formatPercent(usage.cacheRate) }}
       </span>
     </p>
   </div>
@@ -75,11 +75,11 @@ const C = 2 * Math.PI * R
 .footnote-line {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   margin: 0;
-  padding: 0 8px;
-  font-size: 11px;
-  line-height: 16px;
+  padding: 0 6px;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta--line-height);
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
   pointer-events: auto;
@@ -87,23 +87,23 @@ const C = 2 * Math.PI * R
 .footnote-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3.5px;
 }
 .is-warn .footnote-context {
   color: var(--warn-ink);
 }
 .footnote-ring {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   transform: rotate(-90deg);
 }
 .ring-track,
 .ring-arc {
   fill: none;
-  stroke-width: 1.75;
+  stroke-width: 1.5;
 }
 .ring-track {
-  stroke: var(--line-strong);
+  stroke: var(--line);
 }
 .footnote-ring.is-unknown .ring-track {
   stroke: currentColor;

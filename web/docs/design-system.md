@@ -10,7 +10,7 @@
 
 **规则：不手调颜色。** 所有颜色 token 都由 `src/shared/theme/palette.ts` 的 `derivePalette(preset, scheme, lightStyle)` 根据一个色相算出来。
 
-- 为什么：整个页面应该像同一种干净的材质被左上方的光照亮，浅色下玻璃微带主题色，窗光只随主题调冷暖（见第 5 节「材质与玻璃」）。中性色、线、填充是带一丝预设色相的灰：彩度有固定上限（`surfaceChroma`：浅色 ≤ 0.006，深色 ≤ 0.005，graphite 为 0）。主题色彩度取该色相在这个亮度下 sRGB 上限的 80%（`ACCENT_SHARE`），再加一个绝对上限（`ACCENT_CHROMA_CAP`：浅 0.142，深 0.100），所以 9 个预设一样响，没有哪个更扎眼。阴影完全不带色相。文字（ink）的彩度不超过 0.0045，接近中性。
+- 为什么：整个页面采用极远平行无色自然光模型——外部光完全无色，不在平面上制造明暗光斑，只体现在 135° 切面亮边、凹槽亮唇和无色投影上；一切色彩都来自材质自身的微染色与自发光状态灯（见第 5 节「材质与玻璃」）。中性色、线、填充是带一丝预设色相的灰：彩度有固定上限（`surfaceChroma`：浅色 ≤ 0.006，深色 ≤ 0.005，graphite 为 0）。主题色彩度取该色相在这个亮度下 sRGB 上限的 80%（`ACCENT_SHARE`），再加一个绝对上限（`ACCENT_CHROMA_CAP`：浅 0.142，深 0.100），所以 9 个预设一样响，没有哪个更扎眼。阴影完全不带色相。文字（ink）的彩度不超过 0.0045，接近中性。
 - 预设：`ACCENT_PRESETS` 一共 9 个，默认是 `violet`（h=286），`iris` 是 h=318。`champagne` 固定 L 0.76、C 0.07，因为黄色只在高亮度下存在；`graphite` 完全无色相。
 - 默认预设的清透风格会写成静态文件 `src/assets/styles/tokens/palette-default.css`，保证首帧就有颜色。其他组合由 `src/shared/stores/preferenceStore.ts` 在运行时用 `paletteCss(preset, true, lightStyle)` 注入。
 - 改了 `palette.ts` 以后要跑 `bun scripts/gen-palette.ts` 重新生成，不要手改生成的文件。`palette.test.ts` 会逐字节比对静态文件，同时检查对比度、ink 之间的间距、graphite 无色相等规则。
@@ -49,7 +49,7 @@ shadcn 角色名是兼容层：它们由材质合成成不透明色，再输出�
 
 **状态色分两族**，定义在 `design-tokens.css`，和色相无关，所有预设都一样：
 - 灯 `--lamp-ok/run/warn/err`：发光体，满饱和，明暗两种模式同值，`@media (color-gamut: p3)` 下推到 P3。静止的灯不带光晕；只有运行灯有光 `--lamp-run-glow`（运行灯颜色，浅 0.35 / 深 0.6 透明度，跟着灯进 P3），这是全站唯一的发光，工具卡的运行光和侧栏运行中会话头像外圈的转圈（`drop-shadow`）也用它。运行灯点和工具卡运行刻度的光画在同尺寸的 `::after` 上（`0 0 6px`），灯核不动，只有光的透明度在 0.25–1 之间按 1.8s 呼吸；减少动效时光固定在 0.6（`tool-call.css`）。灯色只涂灯点（`.ms-lamp`，第 8 节），不涂文字和图标，文字和图标用对应的 `-ink`。唯一的例外是运行指示：侧栏头像外圈的转圈、运行刻度（`.tool-status-running`）、后台运行的工具图标留在 `--lamp-run`，让"在运行"全站是同一种蓝。侧栏的运行小转圈弧深色下也是 `--lamp-run`，浅色下换成更深的运行涂色 `--run-ink`：灯色在浅色行上不到 3:1，而小转圈只在关掉运行光圈时出现（侧栏展开、收起都一样），这时行上靠它表示在运行。后台工具已中止或等待你回应时，图标换成前台刻度的颜色（中止是 `ink-3` 加 60% 透明度，等待是主题色），不带运行光。强制色下，前台刻度一律画成 CanvasText 实心条（中止仍带 60% 透明度），后台图标不论什么状态都继承状态位的系统色（`tool-call.css`）。
-- 涂色 `--ok/--run/--warn/--danger`：会随底色调，各自配 `-ink`（文字用）、`-soft`（淡底）和 `on-*`（实底上的字）。`--danger` 既表示错误，也表示删除：diff 的删除侧（删除行底、「−」号、工具头的「−N」计数）用 `--danger-soft` / `--danger-ink`，和新增侧的 `--ok-soft` / `--ok-ink` 成对。每个 `-ink` 在所有底上（玻璃两角、raised 都算）、以及叠在窗格/card/浮层上的自己的 `-soft` 上都 ≥ 4.5:1，`palette.test.ts` 的 "keeps every status ink readable…" 逐预设检查。运行涂色和运行灯是同一种蓝。
+- 涂色 `--ok/--run/--warn/--danger`：会随底色调，各自配 `-ink`（文字用）、`-soft`（淡底）和 `on-*`（实底上的字）。`--danger` 既表示错误，也表示删除：diff 的删除侧（删除行底、「−」号、工具头的「−N」计数）用 `--danger-soft` / `--danger-ink`，和新增侧的 `--ok-soft` / `--ok-ink` 成对。每个 `-ink` 在所有底上（画布、玻璃窗格、raised 都算）、以及叠在窗格/card/浮层上的自己的 `-soft` 上都 ≥ 4.5:1，`palette.test.ts` 的 "keeps every status ink readable…" 逐预设检查。运行涂色和运行灯是同一种蓝。
 
 为什么分两族：LED 天生就是满饱和的；涂料则要看它涂在什么底上。另外，颜色不能是唯一的编码，状态必须同时有图标或文字。
 
@@ -57,7 +57,7 @@ shadcn 角色名是兼容层：它们由材质合成成不透明色，再输出�
 
 **例外：思考档位滑块。** `--thinking*` 是唯一不跟随预设色相的颜色（天蓝，最高档是深蓝到紫的渐变），写死在 `palette.ts` 的 `THINKING` 里，所以每个预设下的滑块都一样。容器终端的屏幕 `--terminal`（`design-tokens.css`）也不随预设和明暗变化，固定深色，因为终端自己画浅色字。
 
-**深色模式不用描边，层级只靠明度**：canvas 0.158、plate 0.215（72% 玻璃）、card 0.246（`--surface`）、raised 0.294，合成后每层都比下一层亮至少 0.04。浅色的 canvas 是 0.948，玻璃 plate 是 0.99 的 60%，背后的光透过来四成。窗格的亮边在 135° 方向受光，右下角是透过玻璃回来的光（`--rim-far`：浅色白 0.55，深色白 0.075）。主题模式有 `system / light / dark` 三种，默认 `system`（`preferenceStore.ts`）。
+**深色模式不用描边，层级只靠明度**：canvas 0.158、plate 0.215（72% 玻璃）、card 0.246（`--surface`）、raised 0.294，合成后每层都比下一层亮至少 0.04。浅色的 canvas 是 0.948，玻璃 plate 是 0.99 的 72%，透出近三成底色并保持全窗均匀的层次对比。窗格的亮边在 135° 方向受光，右下角是透过玻璃回来的光（`--rim-far`：浅色白 0.55，深色白 0.075）。主题模式有 `system / light / dark` 三种，默认 `system`（`preferenceStore.ts`）。
 
 ## 2. 文字：四档 ink 与字号档
 
@@ -71,7 +71,7 @@ shadcn 角色名是兼容层：它们由材质合成成不透明色，再输出�
 | `text-ink-3` | 扫一眼的文字：模型 ID、时间、计数、行号、提示、占位 | 0.53 / 0.70 |
 
 - 中性 ink 不加 alpha，也不用 opacity 调淡。opacity 只留给禁用态和未选中态。状态变化（悬停、展开）升一档 ink。语义色（danger、warn、ok、primary、thinking）有自己的 ink，不在这四档里。
-- 为什么：以前有几十种灰色写法，收成 4 个 token 后，取值集中在 `palette.ts`，由测试兜底。四档 ink 在画布、玻璃窗格中心和最亮/最暗两角、card、popover、field 上都过 AA（`ink-3` ≥ 4.5:1）。`ink-3` 仍只给"扫一眼"的文字；需要读的文字至少用 `ink-2`。落在悬停/选中行、气泡和代码井上的扫视文字，那些底上 `ink-2` 仍 ≥ 5.5:1。气泡（连同回复上的工具卡和代码井）、导航列表（聊天侧栏、设置列表）的选中行和指针悬停行、聊天侧栏置顶底板上的行、用量表的小计行和指针悬停行里，`--ink-3` 直接改指 `--ink-2`（`message-bubble-surface.css`；`nav-selected.css` 的 `.nav-selected` 和 `.nav-row`；置顶行和用量表行在调用处用 `[--ink-3:var(--ink-2)]`；悬停只在能悬停的设备上生效，和悬停底色一致），里面的 `text-ink-3` 不用另写类就升一档。
+- 为什么：以前有几十种灰色写法，收成 4 个 token 后，取值集中在 `palette.ts`，由测试兜底。四档 ink 在画布、玻璃窗格、card、popover、field 上都过 AA（`ink-3` ≥ 4.5:1）。`ink-3` 仍只给"扫一眼"的文字；需要读的文字至少用 `ink-2`。落在悬停/选中行、气泡和代码井上的扫视文字，那些底上 `ink-2` 仍 ≥ 5.5:1。气泡（连同回复上的工具卡和代码井）、导航列表（聊天侧栏、设置列表）的选中行和指针悬停行、聊天侧栏置顶底板上的行、用量表的小计行和指针悬停行里，`--ink-3` 直接改指 `--ink-2`（`message-bubble-surface.css`；`nav-selected.css` 的 `.nav-selected` 和 `.nav-row`；置顶行和用量表行在调用处用 `[--ink-3:var(--ink-2)]`；悬停只在能悬停的设备上生效，和悬停底色一致），里面的 `text-ink-3` 不用另写类就升一档。
 - 检查：`palette.test.ts` 的 "keeps the text inks apart" 断言 ink、ink-2、ink-3 之间 ΔL ≥ 0.08，ink-soft 和两侧 ΔL ≥ 0.05；"keeps every ink readable…" 断言各个底上的对比度，"gives quiet text ink-2…" 断言行和气泡上的 `ink-2`。`grep -rnE "text-ink(-soft|-2|-3)?/[0-9]" src` 应该为空。
 - 改任何一档 ink 的取值，影响面是它的**全部**现有用法。先 `grep -rn "ink-3" src` 列出来逐个看，汇报"变淡/变深"时把这些一起算上。
 
@@ -144,7 +144,7 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 - `--shell-edge` 是窗格到窗口边的距离：移动端 12px，≥768px 时 8px。`--shell-seam` 是两个窗格之间的缝：12px。桌面端的 px 常量在 `src/shared/theme/shell.ts`（`SHELL_EDGE`、`SHELL_SEAM`、`RAIL_WIDTH = 40`），**两处要同步改**。
 - 移动端底栏的留白：滚动区底部留 `--mobile-nav-clearance`（5.5rem），贴底页脚留 `--mobile-nav-footer-clearance`（4.5rem）。两者跟着 56px 高的底栏走，底栏高度变了就一起改。
 - 移动端底栏的标签：48px 高，图标 20、间距 4、文字 `text-meta` 但行高收到 12px（和字形差不多高），三者在标签里居中。
-- 触控目标 44px（`w-11 h-11`）。聊天页顶栏由 44px 高的独立悬浮玻璃模块（`.workspace-island`）组成：全屏沉浸模式（`fullBleed`）顶距 8px（总占位 52px），面板/卡片模式顶距 12px（总占位 56px），左右距 12px。为什么：44px 是指尖的物理尺寸，再加高只是冗余。
+- 触控目标 44px（`w-11 h-11`）。聊天页顶栏由独立的悬浮玻璃模块（`.workspace-island`）组成：移动端胶囊保持 44px 触控高度（顶距 8px，对应 `chatHeaderClear` 52px），桌面端采用顶距 14px + 40px 正圆/药丸形 Liquid Glass 胶囊（中线 `y = 34px`，对应 `chatHeaderClear` 60px），左主导航轨、左栏「消息」（展开与收起同为 `y = 34px`）与中栏标题及胶囊统一落在这条 `y = 34px` 水平中线上。
 
 ## 5. 材质与玻璃
 
@@ -155,15 +155,15 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 | **1. 无框羽化档** | `.text-glass`、`ChatCard` 桌面左标题 | 压在滚动消息上的裸字（桌面左标题、计时行、上下文脚注） | **0%**（无底无框） | `--island-glass-filter`：`blur(10px) saturate(1.7 / 1.55)` |
 | **2. 灵动胶囊档** | `.workspace-island`、`ChatNotice`（含 `ChatHeaderNotice` / `ChatViewportNotice`）、地图 `.map-back` | 小面积悬浮控件与状态条（聊天顶栏胶囊/圆钮、地图返回钮、顶部与全局状态提示胶囊；媒体暗底角标与灯箱共用同滤镜） | 中性胶囊 `--island`：**0.42 / 0.48**（悬停/激活 **0.62 / 0.66**）；有色语义提示胶囊 `--notice-glass`（`--plate-solid` 的 **0.22 / 0.20**）叠 `--*-soft` 语义柔色（合算总透度约 **0.30 / 0.32**，避免双层叠厚发闷），配左上定向高光 `--notice-rim`（顶右与底左前收至全透明，不裹整圈白边）与胶囊投影 `--elev-notice` | `--island-glass-filter`：`blur(10px) saturate(1.7 / 1.55)` |
 | **3. 浮层面板档** | `.workspace-popover`（含 `MessageMenu` 箭头、`BaseDialog` 移动端悬浮底部抽屉） | 多行可读浮层（弹出菜单、手机底部悬浮导航栏、移动端底部半屏抽屉、会话面板、浮动保存条、地图控制条与小地图） | `--popover-glass`：**0.74 / 0.80**（独立于输入框；桌面端居中大弹窗 `BaseDialog` 与 `SaveAgentDialog` 经 `--popover-bg: var(--raised)` 保持 **0.94** 无模糊高遮蔽防串字） | `--popover-glass-filter`：`blur(20px) saturate(1.25 / 1.15)` |
-| **4. 工作区底板档** | `.workspace-material` | plate，整块工作区窗格（聊天框、设置面板） | `--plate`：**0.60 / 0.72** | `--glass-filter`：`blur(20px) saturate(1.08 / 1.04)` |
+| **4. 工作区底板档** | `.workspace-material` | plate，整块工作区窗格（聊天框、设置面板） | `--plate`：**0.72 / 0.72** | `--glass-filter`：`blur(20px) saturate(1.08 / 1.04)` |
 | *特例：无模糊抬起层* | `.workspace-raised` | 输入框所在的层（不加模糊以免成为上方菜单的 backdrop root） | `--raised`：**0.94 / 0.94** | **无** |
 
 - 玻璃是磨砂，不做透明亚克力，模糊半径是固定像素，玻璃上不叠 dither 纹理（已彻底移除旧的 `material-dither.svg`）。全站不得在业务组件里散写野生 `blur(...)` 或任意不透明度，新玻璃表面一律归入上表四档之一。
 - 边缘是一条在 135° 方向受光的连续 1px 亮边，画在 `::after` 上，不用原生 `border`：左上最亮（`--spec-start`，浅色白 0.86，深色白 0.14），到 45% 处降到 `--spec-mid`（0.32 / 0.05），一整圈不断开，右下角是透过玻璃回来的光 `--rim-far`。为什么画在 `::after` 上：原生 border 会把亮边往里推，圆角窗格上会露出第二条轮廓。为什么不断开：连续的一圈亮边读成玻璃板的切面；中段断开时，读成左上和右下两笔高光，更像一块被打了光的板子。
 - 沉在凹槽（`--track` + `--elev-well`）里的可拖动磨砂玻璃滑块走 `.glass-thumb`（同在 `workspace-material.css`）：纯材质类，不抢占调用方的定位（`relative` / `absolute`）与过渡；底色取 `--thumb`（输入层 `--raised-solid` 45% 透底，悬停 `--thumb-hover` 72%），让更暗的无彩凹槽透出来，从而在明暗上落在「凹槽 < 滑块 < 输入栏」之间、呈现齐平的磨砂玻璃感；不加模糊滤镜，共用同一套 `::after` 1px 切边遮罩，渐变取 `--thumb-rim`（左上同为 `--spec-start`，向右下方渐暗隐去，不显凸），配 `--elev-thumb` 贴面影。`prefers-reduced-transparency` 下退回不透明的 `--raised-solid`，强制色下画 1px `CanvasText` 内轮廓。
-- 三束窗光只画在 body 上（`base.css`），各窗格透出同一片光。左上主光、右上环境光、右下暗部共同塑造明暗渐变。换色保留渐变的位置、范围和强度。
-- 浅色下，同样的彩度更容易让暖色底面显得有色。画布和玻璃保留主题色相，右上环境光只取暖白（80°）到冷白（260°）轴上的分量。三者的彩度共用一个系数（`windowColors`）。默认「清透」从最暖处的 40% 连续过渡到最冷处的 100%，「经典」统一保留 100%。两种风格共用相同的气泡目标色和光影渐变。左上是白光，右下是无彩色的暗部。手机聊天页的不透明底色和系统状态栏也跟随画布。深色的主光和环境光沿用主题色相，暗部无色。石墨的玻璃和光都无色。
-- `prefers-reduced-transparency` 下关掉模糊和 body 的光：窗格退回 `--plate-solid`（和玻璃中心等亮），输入层、浮层与灵动胶囊退回 `--raised-solid`（胶囊激活态退回 `--island-active-solid`）；浏览器不支持 `backdrop-filter` 时按同样的规则退回。`html.no-shadow` 只去掉外投影，焦点环不受影响（见下文「阴影」），亮边和底色不变。
+- `body` 只铺纯色 `var(--canvas)`（`base.css`），不画径向窗光光斑：深浅色统一采用极远平行无色自然光模型，平面明度全屏恒定；外部光完全无色，只体现在 135° `1px` 切面高光、下沉凹槽亮唇（`--elev-well`）和无色投影（`--elev-*`）上。
+- 浅色下，同样的彩度更容易让暖色底面显得有色。画布和玻璃保留主题色相，两者的彩度共用同一个系数（`windowColors`）：默认「清透」从最暖处（80°）的 40% 连续过渡到最冷处（260°）的 100%，「经典」统一保留 100%；两种风格合成后的用户气泡目标色保持一致。手机聊天页的不透明底色和系统状态栏也跟随画布。石墨预设下画布与玻璃均无色相。
+- `prefers-reduced-transparency` 下关掉模糊：窗格退回 `--plate-solid`（和合成后的玻璃等亮），输入层、浮层与灵动胶囊退回 `--raised-solid`（胶囊激活态退回 `--island-active-solid`）；浏览器不支持 `backdrop-filter` 时按同样的规则退回。`html.no-shadow` 只去掉外投影，焦点环不受影响（见下文「阴影」），亮边和底色不变。
 
 **带滤镜的祖先会变成 backdrop root**：祖先上有 `backdrop-filter`、`filter`、`opacity < 1`、`mask` 或 `clip-path` 时，它内部的玻璃只能模糊这个祖先自己画出来的内容。由此推出下面几条：
 
@@ -179,7 +179,7 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 - `-webkit-backdrop-filter` 必须写在 `backdrop-filter` 前面。为什么：生产压缩只保留一对属性里的后一条，顺序反了，Chrome 就读不到。检查：`src/test/architecture.test.ts` 的 "backdrop-filter pairs" 会扫全部 css 和 vue。
 - 不要把 `backdrop-filter` 写进 Tailwind 的 `@utility`，要写在普通规则里（成对写）。为什么：前缀会在构建时丢掉，dev 下看不出来（待核实：以当前 Tailwind 版本的构建产物为准，可以用 `grep -roE "[^-]backdrop-filter:" dist/assets/*.css` 检查）。
 - 叠在画布上的透明度要分主题，不要硬编码。弹窗遮罩是 `--dialog-backdrop` / `--dialog-backdrop-op`（浅 0.22，深 0.45）；所有玻璃层的不透明度与滤镜统一由 `palette.ts` 派生（上表四档），亮色下发灰时先调遮罩深浅再动玻璃。
-- 聊天页顶栏不再画通栏底带，而是拆成独立的 `.workspace-island` 悬浮玻璃模块；桌面端（≥768px）静态左标题不带返回键，通过 `.workspace-island-mobile` 剥离硬边胶囊壳与阴影，由 `ChatCard.vue` 自己提供贴合 44px 高度的 13px 余弦羽化胶囊磨砂托底（归入第 1 档无框羽化，降透明度/无 `backdrop-filter`/强制色退回 `--plate-solid` / `Canvas`）。设置、预览、工具原文等平铺窗格顶栏的控件（`header-chip`）仍不自带底。
+- 聊天页顶栏不再画通栏底带，而是拆成独立的 `.workspace-island` 悬浮玻璃模块；桌面端（≥768px）静态左标题不带返回键，通过 `.workspace-island-mobile` 剥离硬边胶囊壳与阴影，由 `ChatCard.vue` 自己提供贴合 `y = 34px` 顶栏（40px 胶囊外扩 7px、总高 54px）的余弦羽化胶囊磨砂托底（归入第 1 档无框羽化，降透明度/无 `backdrop-filter`/强制色退回 `--plate-solid` / `Canvas`）。设置、预览、工具原文等平铺窗格顶栏的控件（`header-chip`）仍不自带底。
 - `prefers-reduced-transparency` 下，`.text-glass` 退回它下面聊天框的实色 `--plate-solid`，和聊天框同色；强制色下退回 `Canvas`。
 
 **阴影**（`--elev-*` 由 `palette.ts` 生成，不带色相，也不画发丝环）：`shadow-0` 是轻微的抬起，`shadow-1` 是面板，`shadow-2` 是浮层，`shadow-bubble` 是气泡，介于接触阴影和抬起层之间，`--elev-notice` 是 32px 悬浮提示胶囊（避免大面板的负扩散半径把矮胶囊压没）。另外还有 `--elev-contact`（贴在表面上、不离开表面的东西）、`--elev-well`（下沉的滑槽）、`--elev-peek`（移动端 sheet 压在列表上时向左投的影）。`html.no-shadow` 把 `--elev-0/card/1/2/bubble/notice/peek` 清成空阴影（`custom-utilities.css`），根上和分享、深色媒体这几个重新声明阴影的调色板作用域（`chat-share-theme-*`、`media-theme-dark`）里都清，直接读这些 token 的地方也跟着没有投影，分享预览的卡片也一样。它只清 token，不在类上写 `box-shadow: none`；用空阴影而不是 `none`，是为了它放在阴影列表里（比如焦点环旁边）时整条声明仍然有效，焦点环照常显示。运行光、`--elev-well`、`--elev-contact`、`--elev-thumb` 不受影响。
@@ -217,17 +217,18 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 结构约束（每条都对应现有代码）：
 
 - **计划条目 HUD** 在「更新计划」气泡上方独立显示。标题后先放计时器图标和本段耗时，沿用本轮用时的格式。第一步出现时，向右倾斜的实心脚印和步数在耗时右侧平滑展开。执行中按秒更新，切换条目时定格。历史缺少开头时隐藏耗时。工具详情沿用流式消息的展开和收起时机，HUD 不占消息序列。条目收放用气泡自身的阴影，不额外叠渐变阴影。
-- **气泡**：`MessageBubble.vue` 的 `BUBBLE_BASE_CLASS` 是 `px-4 py-2 text-sm shadow-bubble`。圆角是 `rounded-lg` 加尾角 `-sm`：AI 气泡的尾角在左上（`rounded-tl-sm`），用户气泡在右下（`rounded-br-sm`）。底色写 `--bubble-fill`，不直接写 `background`（会话地图的叠层节点和小地图也读它）：AI 是 `--bubble-assistant`，用户是 `--bubble-user`（`message-bubble-surface.css`）。静止时没有描边：1px 边框取调色板的 `--bubble-assistant-border` / `--bubble-user-border`（透明），底色铺到边框下面，气泡的边界就是底色和 `shadow-bubble`。分享导出图和应用内用同一条气泡规则（`message-bubble-surface`），由导出区的 `chat-share-theme-*` 重新给 token 取值，不另写分享专用的底色和边框。
+- **气泡**：`MessageBubble.vue` 的 `BUBBLE_BASE_CLASS` 是 `relative px-4 py-2 text-sm shadow-bubble`。正式对话气泡与独立工具气泡共用同一套无描边真人 IM 软垫表面（`--bubble-assistant` 半透灰底、`transparent` 边框、`shadow-bubble` 投影与左上 `rounded-lg rounded-tl-sm` 发言尖角，用户消息按强调色染色 `--bubble-user` 与右下 `rounded-lg rounded-br-sm`）；独立工具气泡（`.tool-bubble`）保持 28px 紧凑高度，左状态灯完全沿用原版 `x = 11px`、`2 × 8px` 造型，仅在内部把节奏拉舒展：状态灯 → `10px` 留白 → 紧贴成组且光学居中的 `[12px 类型图标 (ink-2) + 3.5px + 动作名 (ink-soft, 500)]` → `9px` 分隔的主参数 → `8px` 分隔的次参数 → 右侧 `10px` 网格间距与轻收 `-6px` 的 `24 × 24px` 展开钮（按钮框距右沿 `11px` 与左侧状态灯对称、12px 箭头距右沿 `17px`）。底色写 `--bubble-fill`，不直接写 `background`（会话地图的叠层节点和小地图也读它，见 `message-bubble-surface.css`）。分享导出图和应用内用同一条气泡规则（`message-bubble-surface`），由导出区的 `chat-share-theme-*` 重新给 token 取值，不另写分享专用的底色和边框。
 - **用户气泡的颜色**跟随强调色。同一模式共用目标明度，再反推透明度为 30% 的色层。浅色下，强调色越淡，染色比例越高（`0.22 × √(0.142 / 强调色彩度)`），让金色和绿色气泡也能从玻璃上分辨出来。深色沿用 0.3，石墨保持无彩。
 - **居中 = 系统发生的事**：时间分隔居中，在首条内容、跨日或超过五分钟没有实质内容后出现；署名单独按身份和执行连续性判断，详见 [时间与署名规则](behavior/chat-labels.md)。系统注入的消息显示成居中的提示药丸（`SystemNoticePill.vue`）。位置本身就是语义。
 - **操作进菜单**：PC 上右键、手机上长按唤出菜单（`src/components/chat/messageMenu/`）。气泡下面不放复制、重试、编辑按钮。菜单键盘可达。链接和代码块选区保留原生菜单。
 - **渠道重试、切换、报错** 显示在回复下方的同一行，不另起系统卡片。独立卡片只留给需要填表单的情况（缺 key、没配渠道）。
 - **工具卡默认收成一行**。收起后仍需要能点的操作（例如打开子会话）放在卡片头部，不放在详情里。
-- **展开的工具直接躺在回复上**（`--surface-tool`，透明），不再叠一层底，原始输入输出的分节也不画卡片框；只有代码和终端输出沉进 `.tool-code-well`（`--surface-code`，两种模式下都比回复低一档），Read、Write、Grep、Edit 悬停预览以及工作区“工具原文”面板（`src/components/tool-source/`）里的代码块也一样。工具原文里展开的多行 JSON 字符串用 `--surface-subtle` 嵌在 `.tool-code-well` 内，不可见字符/控制字符用 `--warn-soft` / `--warn-ink` 标记。
+- **展开的工具直接躺在回复表面上**（`--surface-tool`，透明），上沿眉头保持与折叠态一致的 28px 高度（不额外加顶距）；只有代码和终端输出沉进无描边下沉的 `.tool-code-well`（`--surface-code`，独立工具气泡内左/右/下统一 4px 窄边并取 8px 同心圆角 `12 − 4 = 8`，EditDiff 红绿块再内缩 4px 取 4px 同心圆角），Read、Write、Grep、Edit 悬停预览以及工作区“工具原文”面板（`src/components/tool-source/`）里的代码块也一样。代码排版统一 `12px / 20px`（`text-xs leading-5`），内部分隔线统一 `1px var(--line)` 实线（`.tool-well-divider`）。长内容折叠时，代码区按 `2.6` 行（`52px`）通过四段 S 曲线（`1.3rem`）柔和渐隐，使末行文字在触及裁切边界前自然融化，并叠加一层无 `1px` 线框与高光的单向柔雾内收影（`.tool-fold-pocket`，在截断点干净收住不向外渗影、仅向被折叠内容一侧柔散 `22px`，左右留 `10px` 贴壁空余后再经 `clamp(24px, 11%, 46px)` 多段余弦精致淡出），让内容柔和地向内藏入阴影而不是发虚没墨，随弹簧开合同步隐去；下方展开条铺满整行便于点击，代码井统一提示「展开（共 N 行）」。工具原文里展开的多行 JSON 字符串用 `--surface-subtle` 嵌在 `.tool-code-well` 内，不可见字符/控制字符用 `--warn-soft` / `--warn-ink` 标记。
 - **AI 回复的图片条** 放在回复组内，紧跟正文气泡；报错和重试永远在图片下方。
 - **对话里的图片尺寸**：每张图按原比例缩进同一个正方形框，边长 `--chat-image-box`（240px，窄屏取消息列宽的 80%）。用户发的、AI 回的、工具卡里生成的图都按这一条，生成中的占位格也按它算，落图时不跳。给它的宽度不够时（窄的工具卡、带分享勾选框的行、旁边站着叠起按钮），图缩小让开，不溢出。比框小的图不放大，两边都小于 48px 的放进 48px 的框，保证能点中；长宽比超过 2.5:1 的按 2.5:1 截取（长图从顶部、全景从中间），标「长图」或「全景」，点开看全图。正文 markdown 里的图点不开，只套同一个框、同样不放大，不加 48px 框也不截取，免得截掉的部分再也看不到。图片和自己的文字气泡相隔 4px。
 - **一条消息的多张图** 上下排列，每张同单张尺寸，不裁成宫格。超过 3 张时第一张旁边（助手的图在右，用户的图在左）有一个切换按钮，与第一张下沿对齐：展开时写「叠起」，叠起时写「展开」，键盘只经过这一个控件；生成时就给它留好位置，图都落地后才出现，免得落图时图片为它缩小。叠起后是这些图自己叠成的一摞：第一张在上、保持单张的尺寸，后两张斜着垫底，其余藏在下面，第一张角上标张数；按钮站在这一摞旁边（尺寸不一的一摞，它贴着一摞的外沿）。点按钮或点这一摞都能展开；停在底部时展开，也是从原地往下展开，对话不跟着贴底往上推。叠起和展开有动效（见 [motion.md](./motion.md) 第 4 节）。最新一轮默认展开，更早的默认叠起：一轮从一条用户消息起，run 中途送达的通知不另起一轮。读者手动展开或叠起过的以手动为准。工具行里的缩略图、输入框的附件卡、排队缩略图是过程里的小图，保持各自尺寸，只是不放大。
 - **输入框的模型选择器下面不放文字**。发送受阻的提示叠在选择器上：加载中是毛玻璃加转圈，失败是淡红毛玻璃加重试图标，没有可用模型时显示 `--`。不加文字行，也不加常驻横幅。
+- **输入框主动作钮** 采用 `38×38px` 纯平哑光正圆（发送 `--accent-color` + `19px` 光学回正纸飞机、停止 `--destructive`、继续 `--ok`，右下微收 `2px` 与左侧 `32px` 凹槽胶囊共享水平中线且不撑高输入框），底栏不放行内 `Enter` / `Shift+Enter` 键帽提示。
 - **连接状态和 Agent 状态分开表达**。Agent 状态条里不写"重连"。离线横幅只在设备离线时出现。
 
 ## 8. 组件方案
@@ -259,7 +260,7 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 | 单选分段 | `src/components/chat/PillToggle.vue` | 滑块是不透明的 `--raised-solid` 加 `elev-0`，圆角 6 = 轨道 8 − 内缩 2 |
 | 凹槽玻璃滑块 | `.glass-thumb`（`utilities/workspace-material.css`） | 沉在 `--track` + `--elev-well` 凹槽里的磨砂玻璃滑块（纯材质：`--thumb` / 悬停 `--thumb-hover` + 135° 单层顺光切边 `--thumb-rim` + `--elev-thumb`，定位与过渡由调用方自定），见第 5 节 |
 | 浮层、弹窗 | `.workspace-popover`（第 5 节）、`BaseDialog.vue`、`ConfirmDialog.vue` | 破坏性操作分两步：入口是淡红 `-danger`，它打开的 `ConfirmDialog` 里，确认是实心 `-danger-solid`，取消是 `-quiet`；不破坏数据的确认用 `-primary`。手机上两个按钮纵向叠放，确认在上 |
-| 气泡、工具卡 | `message-bubble-surface.css`、`tool-call.css` | 见第 7 节。工具里的代码和终端输出（命令和它的输出、stdin、文件行、diff、原始输入输出，悬停预览里的也算）一律放进 `.tool-code-well`（`--surface-code`），内距和左右出血由各视图自己定 |
+| 气泡、工具卡 | `message-bubble-surface.css`、`tool-call.css`、`toolCall/toolShell/` | 见第 7 节。独立工具气泡的展开内容区统一由 `toolShell/`（`ToolCallPanel`、`ToolCallDivider`、`ToolCallKvRow`）承载，靠 `.tool-bubble` 外壳统一给出 28px 眉头与左/右/下 4px 同心窄边（8px 圆角），各工具视图不再各自手写负边距出血或外层间距；悬停预览与工作区“工具原文”面板里的代码块同样使用 `.tool-code-well`（`--surface-code`） |
 | 头像 | `AgentAvatar.vue`、`ModelAvatar.vue`、`ChannelAvatar.vue` | 圆形还是方砖由头像组件决定。渠道方砖 `ChannelAvatar` 用 `size`：`sm` 24/6、`md` 32/8、`lg` 48/12 |
 | 品牌图形 | `src/shared/ui/BrandMark.vue` | 只画 Logo，填满头像组件给的盒子，继承它的圆角。Logo 文件 `src/assets/logo_*.svg` 以 `?raw` 引入后内联，每个实例给渐变 ID 加自己的前缀。文件根上带两种取景：`viewBox` 给方砖，`data-avatar-viewbox` 给圆形。底纸、描边按第 1 节的品牌 token：白纸只在方砖上画 0.5px 线，带自己底色的品牌和圆形都不画 |
 

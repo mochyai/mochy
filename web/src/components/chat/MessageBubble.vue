@@ -13,7 +13,7 @@ import {
   useId,
   watch,
 } from 'vue'
-import { Lightbulb, ChevronLeft, ChevronRight, ChevronDown, ChevronUp } from '@/shared/icons'
+import { Lightbulb, ChevronRight, ChevronDown, ChevronUp } from '@/shared/icons'
 import MessageSenderHeader from './messageBubble/MessageSenderHeader.vue'
 import AssistantBranchPager from './messageBubble/AssistantBranchPager.vue'
 import StallPill from './messageBubble/StallPill.vue'
@@ -839,22 +839,6 @@ const assistantFileAttachments = computed(() =>
     : (message.value.attachments ?? []).filter((item) => !isChatImageAttachment(item))
 )
 const hasBranches = computed(() => (props.branchInfo?.total ?? 0) > 1)
-const branchLabel = computed(() => {
-  const branch = props.branchInfo
-  if (!branch || branch.total <= 1) return ''
-  return `${branch.current}/${branch.total}`
-})
-const branchTarget = (direction: -1 | 1) => {
-  const branch = props.branchInfo
-  if (!branch || branch.options.length === 0) return ''
-  const nextIndex = Math.min(Math.max(branch.current - 1 + direction, 0), branch.options.length - 1)
-  return branch.options[nextIndex]?.sessionId || ''
-}
-
-const emitBranch = (direction: -1 | 1) => {
-  const target = branchTarget(direction)
-  if (target) emit('branch', target)
-}
 // Report visible units, not transport chunks or hidden tool details. The parent
 // supplies stable source identity across stream IDs and database reconciliation.
 watch(
@@ -1378,38 +1362,18 @@ watch(
 
       <div
         v-if="showMessageActions && isUser && hasBranches"
-        class="mr-1 mt-1 flex items-center justify-end gap-1 text-ink-2"
+        class="mr-1 mt-1 flex items-center justify-end"
         :class="[
           USER_BUBBLE_WIDTH_CLASS,
           { 'message-surface-enter message-surface-enter--below-tail': shouldAnimateUser },
         ]"
         data-share-ui="true"
       >
-        <button
-          type="button"
-          aria-label="上一个分支"
-          class="grid h-6 w-6 place-items-center rounded-full hover:bg-accent-fill-1 hover:text-ink transition-colors"
-          :disabled="isBusy || branchInfo?.current === 1"
-          :class="isBusy || branchInfo?.current === 1 ? 'opacity-35 cursor-not-allowed' : ''"
-          @click="emitBranch(-1)"
-        >
-          <ChevronLeft class="w-3 h-3" />
-        </button>
-        <span class="text-xs tabular-nums">{{ branchLabel }}</span>
-        <button
-          type="button"
-          aria-label="下一个分支"
-          class="grid h-6 w-6 place-items-center rounded-full hover:bg-accent-fill-1 hover:text-ink transition-colors"
-          :disabled="isBusy || branchInfo?.current === branchInfo?.total"
-          :class="
-            isBusy || branchInfo?.current === branchInfo?.total
-              ? 'opacity-35 cursor-not-allowed'
-              : ''
-          "
-          @click="emitBranch(1)"
-        >
-          <ChevronRight class="w-3 h-3" />
-        </button>
+        <AssistantBranchPager
+          :branch-info="branchInfo"
+          :disabled="isBusy"
+          @branch="emit('branch', $event)"
+        />
       </div>
     </div>
   </div>

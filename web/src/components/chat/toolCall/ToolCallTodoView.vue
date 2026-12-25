@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Check, Coffee, Loader2 } from '@/shared/icons'
 import type { FriendlyTodoItem } from './toolCallFriendly'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import ToolStreamText from '../toolStream/ToolStreamText.vue'
 
 defineProps<{
@@ -10,11 +11,8 @@ defineProps<{
 </script>
 
 <template>
-  <div class="mt-2">
-    <div
-      v-if="todos.length === 0"
-      class="flex items-center gap-1.5 px-0.5 py-1 text-meta text-ink-3"
-    >
+  <ToolCallPanel>
+    <div v-if="todos.length === 0" class="flex items-center gap-1.5 text-meta text-ink-3">
       <Loader2 v-if="isStreaming" class="h-3 w-3 animate-spin" />
       <Coffee v-else class="h-3 w-3" />
       <span>{{ isStreaming ? '正在读取计划...' : '暂无计划项' }}</span>
@@ -33,7 +31,7 @@ defineProps<{
               ? 'border-ok bg-ok text-on-ok'
               : todo.status === 'in_progress'
                 ? 'border-transparent bg-run-soft text-run-ink'
-                : 'border-muted-foreground/35 text-transparent',
+                : 'border-line-strong text-transparent',
           ]"
           aria-hidden="true"
         >
@@ -45,7 +43,7 @@ defineProps<{
             :class="[
               'text-xs leading-relaxed [overflow-wrap:anywhere]',
               todo.status === 'completed'
-                ? 'text-ink-2 line-through decoration-muted-foreground/50'
+                ? 'text-ink-2 line-through decoration-ink-3'
                 : 'text-ink-soft',
             ]"
           >
@@ -54,7 +52,7 @@ defineProps<{
         </div>
       </li>
     </TransitionGroup>
-  </div>
+  </ToolCallPanel>
 </template>
 
 <style scoped>

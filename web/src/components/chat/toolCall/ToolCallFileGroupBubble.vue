@@ -32,6 +32,9 @@ import ToolCallReadFileView from './ToolCallReadFileView.vue'
 import ToolCallWriteFileView from './ToolCallWriteFileView.vue'
 import ToolOutputNotice from './ToolOutputNotice.vue'
 import ToolCallFailureBar from './toolFailure/ToolCallFailureBar.vue'
+import ToolCallDivider from './toolShell/ToolCallDivider.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
+import { countTrimmedEditLines } from './editDiff/editDiff'
 import { resolveImageItems } from '@/features/chat/mappers/displayMetadata'
 import { injectToolImageRepeats, shownToolImages } from '../image/turnToolImageDedup'
 
@@ -176,6 +179,37 @@ const groupStatus = computed<ToolCallState['status']>(() => {
   if (parsedEntries.value.some((entry) => entry.status === 'error')) return 'error'
   return hasRunningToolCall.value ? 'running' : 'done'
 })
+
+const groupFileCountLabel = computed(() => `${props.toolCalls.length} 个文件`)
+const groupLineTotals = computed(() => {
+  if (props.kind === 'edit') {
+    let added = 0
+    let removed = 0
+    let hasEdits = false
+    for (const entry of visibleFriendlyEntries.value) {
+      if (entry.view.kind !== 'edit' || !entry.view.edits.length) continue
+      hasEdits = true
+      const counts = countTrimmedEditLines(entry.view.edits, { trimSuffix: !entry.argsStreaming })
+      added += counts.added
+      removed += counts.removed
+    }
+    return hasEdits ? { added, removed, showRemoved: true } : null
+  }
+  if (props.kind === 'write') {
+    let added = 0
+    let hasContent = false
+    for (const entry of visibleFriendlyEntries.value) {
+      if (entry.view.kind !== 'write' || !entry.view.hasContent) continue
+      hasContent = true
+      added += entry.view.lineCount
+    }
+    return hasContent ? { added, removed: 0, showRemoved: false } : null
+  }
+  return null
+})
+const hasOpenGroupFileDetails = computed(() =>
+  visibleFriendlyEntries.value.some((entry) => fileDetailsOpen(entry.id))
+)
 </script>
 
 <template>
@@ -190,40 +224,59 @@ const groupStatus = computed<ToolCallState['status']>(() => {
       :details-id="detailsId"
       @toggle-details="toggleDetails"
     >
-      <FileText v-if="kind === 'read'" class="h-3 w-3 shrink-0 text-primary" />
-      <FilePlus2 v-else-if="kind === 'write'" class="h-3 w-3 shrink-0 text-primary" />
-      <PencilLine v-else class="h-3 w-3 shrink-0 text-primary" />
-      <span class="shrink-0 text-xs font-medium leading-tight text-ink">{{ headerLabel }}</span>
+      <span class="tool-header-identity">
+        <FileText v-if="kind === 'read'" class="tool-header-icon" />
+        <FilePlus2 v-else-if="kind === 'write'" class="tool-header-icon" />
+        <PencilLine v-else class="tool-header-icon" />
+        <span class="tool-header-title">{{ headerLabel }}</span>
+      </span>
+      <span
+        data-testid="tool-group-count"
+        class="shrink-0 text-xs leading-tight tabular-nums text-ink-2"
+        >{{ groupFileCountLabel }}</span
+      >
+      <span
+        v-if="groupLineTotals && !detailsVisible"
+        data-testid="tool-group-stats"
+        class="flex shrink-0 items-center gap-1.5 font-mono text-xs leading-tight tabular-nums"
+      >
+        <span class="text-ok-ink">+{{ groupLineTotals.added }}</span>
+        <span v-if="groupLineTotals.showRemoved" class="text-danger-ink"
+          >-{{ groupLineTotals.removed }}</span
+        >
+      </span>
       <span
         v-if="groupOutputBadge && !detailsVisible"
-        class="shrink-0 rounded-sm px-1.5 py-0.5 text-meta font-medium leading-none"
+        class="tool-header-meta-optional shrink-0 rounded-sm px-1.5 py-0.5 text-meta font-medium leading-none"
         :class="groupOutputBadge.warn ? 'bg-warn-soft text-warn-ink' : 'bg-fill-1 text-ink-3'"
       >
         {{ groupOutputBadge.label }}
       </span>
     </ToolCallHeader>
-    <ToolCallFailureBar
-      v-for="failure in failures"
-      :key="failure.key"
-      :text="failure.text"
-      :expanded="detailsVisible"
-      :class="detailsVisible ? 'mt-2' : 'mt-1.5'"
-    />
+    <div v-if="failures.length" class="tool-body-slot space-y-1">
+      <ToolCallFailureBar
+        v-for="failure in failures"
+        :key="failure.key"
+        :text="failure.text"
+        :expanded="detailsVisible"
+      />
+    </div>
     <ToolCallDetailsTransition :flow="autoDetailsManaged">
       <div v-show="detailsVisible" :id="detailsId" class="tool-details" data-tool-details>
-        <template v-if="canShowFriendly">
+        <ToolCallPanel v-if="canShowFriendly">
           <ToolCallFileListTransition
-            class="space-y-0"
+            class="space-y-1"
             :is-running="hasRunningToolCall"
             :appear="animateInitialFileList"
           >
             <div
-              v-for="entry in visibleFriendlyEntries"
+              v-for="(entry, entryIndex) in visibleFriendlyEntries"
               :key="entry.rowKey"
               :data-tool-ids="entry.id"
               :data-tool-message-id="entry.messageId"
               class="min-w-0"
             >
+              <ToolCallDivider v-if="entryIndex > 0 && hasOpenGroupFileDetails" tight />
               <ToolCallReadFileView
                 v-if="entry.view.kind === 'read'"
                 :read="entry.view"
@@ -274,9 +327,9 @@ const groupStatus = computed<ToolCallState['status']>(() => {
               />
             </div>
           </ToolCallFileListTransition>
-        </template>
+        </ToolCallPanel>
 
-        <div v-else class="mt-1.5 space-y-2">
+        <div v-else class="space-y-2">
           <ToolCallDetailsTransition
             v-for="entry in parsedEntries"
             :key="entry.rowKey"

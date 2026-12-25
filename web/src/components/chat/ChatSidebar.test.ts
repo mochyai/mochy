@@ -660,10 +660,11 @@ describe('ChatSidebar lines of work', () => {
     const w = await mountList(line())
     // The line's newest activity (btw1, 2 minutes ago) puts it above "other".
     expect(ids(w)).toEqual(['main', 'other'])
-    expect(toggle(w).text()).toBe('3枝')
+    expect(toggle(w).text()).toBe('3')
+    expect(toggle(w).findAll('svg')).toHaveLength(2)
     // The toggle is not inside the row's button, and the row keeps its place.
     expect(toggle(w).element.closest('[role="button"]')).toBeNull()
-    expect(w.find('[data-conversation-id="main"] .line-toggle-place').text()).toBe('3枝')
+    expect(w.find('[data-conversation-id="main"] .line-toggle-place').text()).toBe('3')
     expect(toggle(w).attributes('aria-expanded')).toBe('false')
     expect(toggle(w).attributes('aria-label')).toBe('展开 2 条分支')
     await toggle(w).trigger('click')

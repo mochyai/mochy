@@ -214,8 +214,8 @@ const hiddenRootFolders = computed(() =>
   >
     <!-- Header -->
     <div
-      class="shrink-0"
-      :style="fullBleed || embedded ? { paddingTop: 'env(safe-area-inset-top)' } : undefined"
+      class="shrink-0 md:pt-2"
+      :style="fullBleed ? { paddingTop: 'env(safe-area-inset-top)' } : undefined"
     >
       <div class="flex h-[52px] items-center justify-between px-3 md:px-2">
         <h1 v-if="!collapsed" class="text-lg font-medium text-ink">文件空间</h1>

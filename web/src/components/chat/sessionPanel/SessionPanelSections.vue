@@ -546,7 +546,7 @@ const toolIcon = (id: string) =>
 
   <!-- Skills -->
   <div v-else-if="section === 'skills'" class="section-list">
-    <p v-if="!skills.length" class="note">还没有可用的 Skill。</p>
+    <p v-if="!skills.length" class="note">还没有可用的技能。</p>
     <button
       v-for="skill in skills"
       :key="skill.name"
@@ -634,7 +634,7 @@ const toolIcon = (id: string) =>
 
   <!-- Monitor: the conversation's timed checks, its sub-agents' included -->
   <div v-else-if="section === 'monitor'" class="section-list">
-    <p v-if="!monitors.active.length" class="note">没有运行中的 Monitor。</p>
+    <p v-if="!monitors.active.length" class="note">没有运行中的监控。</p>
     <div v-for="row in monitors.active" :key="row.id" class="row is-static" :data-monitor="row.id">
       <span class="kind-icon kind-monitor"><Eye :size="14" /></span>
       <span class="row-main"

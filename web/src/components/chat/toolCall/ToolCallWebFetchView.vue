@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import ToolCallFavicon from './ToolCallFavicon.vue'
+import ToolCallDivider from './toolShell/ToolCallDivider.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import type { FriendlyWebFetchView } from './toolCallFriendly'
 import ToolStreamText from '../toolStream/ToolStreamText.vue'
 
@@ -19,7 +21,7 @@ const pageName = computed(
 </script>
 
 <template>
-  <div class="mt-2 space-y-1 text-xs">
+  <ToolCallPanel>
     <div class="flex min-w-0 items-center gap-1.5">
       <ToolCallFavicon :favicon="webFetch.favicon" :host="webFetch.host" />
       <a
@@ -48,14 +50,15 @@ const pageName = computed(
       </template>
     </div>
 
-    <div v-if="webFetch.noContent" class="py-1 text-meta text-ink-3">
-      这个网页没有可显示的返回内容。
-    </div>
+    <ToolCallDivider v-if="webFetch.noContent || webFetch.excerpt" />
 
-    <div v-else-if="webFetch.excerpt" class="rounded-sm bg-fill-1 px-2.5 py-1.5">
-      <p class="line-clamp-4 whitespace-pre-wrap text-xs leading-relaxed text-ink-soft">
-        {{ webFetch.excerpt }}
-      </p>
-    </div>
-  </div>
+    <div v-if="webFetch.noContent" class="text-meta text-ink-3">这个网页没有可显示的返回内容。</div>
+
+    <p
+      v-else-if="webFetch.excerpt"
+      class="line-clamp-4 whitespace-pre-wrap text-xs leading-5 text-ink-soft"
+    >
+      {{ webFetch.excerpt }}
+    </p>
+  </ToolCallPanel>
 </template>

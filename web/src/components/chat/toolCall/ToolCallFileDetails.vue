@@ -4,6 +4,7 @@ import ToolCallDetailsTransition from './ToolCallDetailsTransition.vue'
 import ToolCallEditDiff from './ToolCallEditDiff.vue'
 import ToolCallFileLines from './ToolCallFileLines.vue'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import { useInnerFold } from './useToolAutoDisclosure'
 import { cachedFormatValue } from './toolCallFormat'
 import { useDisplaySequence } from '../messageBubble/useDisplaySequence'
@@ -78,18 +79,18 @@ const collapsible = computed(() => {
   if (!showFallback.value) return false
   return fallback.value.split('\n').length > 3 || fallback.value.length > 300
 })
-// Folded to two lines and an optical half of the third (2.75 rows clears top leading and
-// the bottom fade, matching command output): a line cut through says there is more, where
-// a fold on a whole line reads as the end.
-const foldedHeight = computed(() =>
-  lines.value.length ? 'calc(0.25rem + 2.75 * 1.25rem)' : 'calc(0.375rem + 2.75 * 1.21875rem)'
+// Folded to two full rows and a soft peeking third (2.6 * 20px = 52px): the third line
+// dissolves along an S-curve into the lineless recess shadow before reaching the clip edge.
+const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
+const expandText = computed(() =>
+  lines.value.length > 3 ? `展开（共 ${lines.value.length} 行）` : '展开'
 )
 </script>
 
 <template>
   <div>
     <ToolCallDetailsTransition flow>
-      <div v-show="expanded" class="mt-1" data-tool-file-details>
+      <div v-show="expanded" :class="{ 'mt-1': !!toolId }" data-tool-file-details>
         <ToolCallEditDiff
           v-if="edits.length"
           :edits="edits"
@@ -97,22 +98,29 @@ const foldedHeight = computed(() =>
           :retain-name="editRetainName"
           :streaming="argsStreaming"
         />
-        <ToolInnerFold
-          v-else
-          v-model:open="open"
-          :collapsible="collapsible"
-          :folded-height="foldedHeight"
-          :pin="view.kind === 'write' ? 'bottom' : 'top'"
+        <ToolCallPanel
+          v-else-if="lines.length || showFallback"
+          :padding="lines.length ? 'lines' : 'default'"
         >
-          <div v-if="lines.length" class="tool-code-well py-1">
-            <ToolCallFileLines :lines="lines" :content="lineContent" :runs="lineRuns" />
-          </div>
-          <pre
-            v-else-if="showFallback"
-            class="tool-code-well whitespace-pre-wrap break-words px-2.5 py-1.5 pr-[var(--fold-reserve,0.625rem)] font-mono text-xs leading-relaxed text-ink-soft [overflow-wrap:anywhere]"
-          ><ToolStreamText :text="fallback" :pace="false"
-          /></pre>
-        </ToolInnerFold>
+          <ToolInnerFold
+            v-model:open="open"
+            :collapsible="collapsible"
+            :folded-height="CODE_FOLDED_HEIGHT"
+            toggle="below"
+            :pin="view.kind === 'write' ? 'bottom' : 'top'"
+            :expand-text="expandText"
+            :toggle-class="lines.length ? 'px-2' : ''"
+          >
+            <div v-if="lines.length">
+              <ToolCallFileLines :lines="lines" :content="lineContent" :runs="lineRuns" />
+            </div>
+            <pre
+              v-else
+              class="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-ink-soft [overflow-wrap:anywhere]"
+            ><ToolStreamText :text="fallback" :pace="false"
+            /></pre>
+          </ToolInnerFold>
+        </ToolCallPanel>
       </div>
     </ToolCallDetailsTransition>
   </div>

@@ -2,27 +2,15 @@
 # file once it reaches zero. Recorded 2026-11-07 from origin/main 8c9a1d88.
 src/assets/styles/utilities/config-chip.css 1
 src/assets/styles/utilities/switch.css 1
-src/assets/styles/utilities/tool-call.css 1
 src/components/chat/agent/ComposerResponder.vue 1
 src/components/chat/agent/ThinkingControl.vue 2
 src/components/chat/BackToBottomButton.vue 4
-src/components/chat/ChatInput.vue 1
-src/components/chat/ChatSidebar.vue 1
-src/components/chat/ContextFootnote.vue 1
 src/components/chat/ConversationMap.vue 8
-src/components/chat/LineToggleChip.vue 1
 src/components/chat/messageBubble/styles/animations.css 1
 src/components/chat/messageBubble/styles/md-editor.css 2
 src/components/chat/RunActivity.vue 2
-src/components/chat/sessionPanel/SessionComingSoon.vue 2
-src/components/chat/sessionPanel/sessionPanel.css 2
-src/components/chat/sessionPanel/sessionPanelRows.css 3
-src/components/chat/sessionPanel/SessionTile.vue 2
 src/components/chat/SwipeConversationRow.vue 1
 src/components/chat/SystemNoticePill.vue 2
-src/components/chat/toolCall/ToolCallAskUserView.vue 4
-src/components/chat/toolCall/ToolCallGateView.vue 4
-src/components/chat/UsageDetails.vue 2
 src/components/container-terminal/ContainerTerminalView.vue 4
 src/components/settings/channels/EndpointEditor.vue 1
 src/components/settings/channels/FormatSheet.vue 1

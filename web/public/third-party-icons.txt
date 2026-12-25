@@ -7,10 +7,11 @@ Navigation artwork preserves the original proportions. Cloud and server-stack-01
 CheckSquare adjusts the horizontal coordinates of the box and check mark in Hugeicons SquareCheckBigIcon and adds a path to close the top-right corner.
 ShieldX combines the shield from Hugeicons SecurityCheckIcon with the cross from ShieldXIcon.
 SquareUnread keeps the frame of Hugeicons NotificationSquareIcon, removes both horizontal lines and replaces the ring with a solid dot.
+BranchFork (src/shared/icons/index.ts) adapts Hugeicons WorkflowCircle06Icon by removing the top ring, extending the x=6 vertical stem to the top, trimming the bottom and right rings from r=3 to r=2.5, and extending the horizontal branch arm to meet the right ring.
 ConversationMapPointer.vue uses the unchanged Hugeicons Cursor02Icon path with a tighter viewBox, a fill and an optional rocking animation.
 DeviceOsTag.vue draws the Apple device mark with the Simple Icons apple path, unchanged (CC0 1.0).
-logo_channel_bailian.svg, logo_channel_xai.svg, logo_kimi.svg and logo_qwen.svg use the paths from LobeHub's bailian-color.svg, xai.svg, kimi-color.svg and qwen-color.svg unchanged, with custom viewBox/data-avatar-viewbox attributes and currentColor or CSS variables for dark-mode fills.
-logo_GPT.svg, logo_claude2.svg, logo_gemini.svg, logo_grok.svg, logo_deepseek.svg, logo_doubao.svg, logo_minimax.svg and logo_zhipuai.svg adapt LobeHub's openai.svg, claude.svg, gemini-color.svg, grok.svg, deepseek.svg, doubao-color.svg, minimax-color.svg and zhipu.svg into a 48px coordinate frame with custom viewBox/data-avatar-viewbox attributes and currentColor or CSS variables for dark-mode fills/gradients.
+logo_channel_bailian.svg, logo_channel_xai.svg, logo_kimi.svg, logo_qwen.svg and logo_zhipuai.svg use the paths from LobeHub's bailian-color.svg, xai.svg, kimi-color.svg, qwen-color.svg and zai.svg unchanged, with custom viewBox/data-avatar-viewbox attributes and currentColor or CSS variables for dark-mode fills.
+logo_GPT.svg, logo_claude2.svg, logo_gemini.svg, logo_grok.svg, logo_deepseek.svg, logo_doubao.svg and logo_minimax.svg adapt LobeHub's openai.svg, claude.svg, gemini-color.svg, grok.svg, deepseek.svg, doubao-color.svg and minimax-color.svg into a 48px coordinate frame with custom viewBox/data-avatar-viewbox attributes and currentColor or CSS variables for dark-mode fills/gradients.
 logo_meta.svg adapts the public-domain Meta Platforms mark from Wikimedia Commons (File:Meta_Platforms_Inc._logo_(cropped).svg) with custom viewBox/data-avatar-viewbox attributes and CSS variables for its gradient stops.
 
 MingCute: https://github.com/mingcute-design/mingcute-icons

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { ArrowUpRight, Link } from '@/shared/icons'
 import type { FriendlyCloudObjectView } from './toolCallFriendly'
 import { formatBytes, formatDuration } from './toolCallFormat'
+import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 
 const props = defineProps<{
   object: FriendlyCloudObjectView
@@ -33,7 +34,7 @@ const infoLine = computed(() =>
 </script>
 
 <template>
-  <div class="mt-2 text-xs">
+  <ToolCallPanel padding="bar">
     <div v-if="object.action === 'link'" class="flex min-w-0 items-center gap-1.5">
       <a
         :href="object.url"
@@ -51,5 +52,5 @@ const infoLine = computed(() =>
     <div v-else class="text-meta text-ink-3">
       {{ infoLine }}
     </div>
-  </div>
+  </ToolCallPanel>
 </template>
