@@ -33,18 +33,21 @@ func denyRest(next http.Handler) http.Handler {
 }
 
 // testAPI answers the stripped path and counts every request reaching it.
-func testAPI(hits *int) http.Handler {
+func testAPI(hits *int) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/x", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /x", func(w http.ResponseWriter, r *http.Request) {
+		if hits != nil {
+			*hits++
+		}
 		_, _ = io.WriteString(w, "path="+r.URL.Path)
 	})
-	mux.HandleFunc("POST /v1/items", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /items", func(w http.ResponseWriter, _ *http.Request) {
+		if hits != nil {
+			*hits++
+		}
 		w.WriteHeader(http.StatusCreated)
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*hits++
-		mux.ServeHTTP(w, r)
-	})
+	return mux
 }
 
 type apiEnv struct {
@@ -52,26 +55,31 @@ type apiEnv struct {
 	account  identity.AccountRoutes
 	frontend fstest.MapFS
 	drain    chan struct{}
-	api      http.Handler
+	rest     *http.ServeMux
+	stream   *http.ServeMux
 }
 
 func (e apiEnv) handler(hits *int) http.Handler {
-	api := e.api
-	if api == nil {
-		api = testAPI(hits)
+	rest := e.rest
+	if rest == nil {
+		rest = testAPI(hits)
 	}
 	idp := e.idp
 	if idp == nil {
 		idp = provider{}
 	}
 	c := Config{
-		Ready:    func() app.Readiness { return app.Readiness{Ready: true} },
-		Caps:     func() domain.Capabilities { return domain.Capabilities{} },
-		Identity: idp, Rest: denyRest, Stream: denyRest, Account: e.account,
-		Blob:    text("blob"),
-		API:     api,
-		Version: "abc123",
-		Drain:   e.drain,
+		Ready:        func() app.Readiness { return app.Readiness{Ready: true} },
+		Caps:         func() domain.Capabilities { return domain.Capabilities{} },
+		Identity:     idp,
+		Rest:         denyRest,
+		Stream:       denyRest,
+		Account:      e.account,
+		Blob:         text("blob"),
+		NativeRest:   rest,
+		NativeStream: e.stream,
+		Version:      "abc123",
+		Drain:        e.drain,
 	}
 	if e.frontend != nil {
 		c.Frontend = e.frontend
@@ -114,14 +122,14 @@ func TestNativeRoutesKeepTheirMiddlewareOnPublicOverlap(t *testing.T) {
 func TestAPIPrefixRoutesToStrippedPath(t *testing.T) {
 	var hits int
 	h := apiEnv{}.handler(&hits)
-	if rec := serve(h, "GET", "/api/v1/x", true); rec.Code != 200 || rec.Body.String() != "path=/v1/x" {
-		t.Fatalf("GET /api/v1/x = %d %q, want 200 path=/v1/x", rec.Code, rec.Body.String())
+	if rec := serve(h, "GET", "/api/x", true); rec.Code != 200 || rec.Body.String() != "path=/x" {
+		t.Fatalf("GET /api/x = %d %q, want 200 path=/x", rec.Code, rec.Body.String())
 	}
-	if rec := serve(h, "POST", "/api/v1/items", true); rec.Code != http.StatusCreated {
-		t.Fatalf("POST /api/v1/items = %d, want 201", rec.Code)
+	if rec := serve(h, "POST", "/api/items", true); rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/items = %d, want 201", rec.Code)
 	}
-	if rec := serve(h, "GET", "/api/v1/x", false); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("GET /api/v1/x without a credential = %d, want the middleware's 401", rec.Code)
+	if rec := serve(h, "GET", "/api/x", false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /api/x without a credential = %d, want the middleware's 401", rec.Code)
 	}
 	if rec := serve(h, "GET", "/api/blob/k", false); rec.Body.String() != "blob" {
 		t.Fatalf("GET /api/blob/k = %d %q, want the unauthenticated blob handler", rec.Code, rec.Body.String())
@@ -131,16 +139,14 @@ func TestAPIPrefixRoutesToStrippedPath(t *testing.T) {
 	}
 }
 
-// An unclean path is redirected to its cleaned form with /api kept. The
-// stdlib mux answers 307 where the old router answered 301; 307 also keeps
-// the method of a POST.
+// An unclean path is redirected to its cleaned form with /api kept.
 func TestUncleanPathRedirectKeepsAPIPrefix(t *testing.T) {
 	var hits int
 	h := apiEnv{}.handler(&hits)
-	for _, p := range []string{"/api//v1/x", "//api/v1/x", "/api/./v1/x"} {
+	for _, p := range []string{"/api//x", "//api/x", "/api/./x"} {
 		rec := serve(h, "GET", p, true)
-		if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/api/v1/x" {
-			t.Errorf("GET %s = %d Location %q, want 307 /api/v1/x", p, rec.Code, rec.Header().Get("Location"))
+		if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/api/x" {
+			t.Errorf("GET %s = %d Location %q, want 307 /api/x", p, rec.Code, rec.Header().Get("Location"))
 		}
 	}
 	if hits != 0 {
@@ -150,7 +156,7 @@ func TestUncleanPathRedirectKeepsAPIPrefix(t *testing.T) {
 
 func TestPathsOutsideAPIPrefixAreNotFound(t *testing.T) {
 	for _, method := range []string{"GET", "POST"} {
-		for _, p := range []string{"/", "/health", "/v1/x", "/v1/items", "/other/path", "/chat/abc"} {
+		for _, p := range []string{"/", "/health", "/x", "/items", "/other/path", "/chat/abc"} {
 			var hits int
 			rec := serve(apiEnv{}.handler(&hits), method, p, true)
 			if rec.Code != http.StatusNotFound || hits != 0 {
@@ -167,8 +173,8 @@ func TestCORSHeadersOnEveryResponse(t *testing.T) {
 		method, path string
 		bearer       bool
 	}{{"GET", "/capabilities", false}, {"POST", "/capabilities", false},
-		{"GET", "/api/health", false}, {"POST", "/api/v1/items", true}, {"GET", "/api/missing", true},
-		{"GET", "/api/v1/x", false}, {"GET", "/api/blob/k", false}} {
+		{"GET", "/api/health", false}, {"POST", "/api/items", true}, {"GET", "/api/missing", true},
+		{"GET", "/api/x", false}, {"GET", "/api/blob/k", false}} {
 		rec := serve(h, tc.method, tc.path, tc.bearer)
 		for k, v := range wantCORS {
 			if got := rec.Header().Get(k); got != v {
@@ -184,7 +190,7 @@ func TestCORSHeadersOnEveryResponse(t *testing.T) {
 // A preflight is 204 before routing and authentication, with no
 // credential, and nothing reaches the API.
 func TestPreflightAnsweredBeforeRouting(t *testing.T) {
-	for _, p := range []string{"/capabilities", "/api/v1/items", "/api/v1/x", "/api/health", "/api/missing"} {
+	for _, p := range []string{"/capabilities", "/api/items", "/api/x", "/api/health", "/api/missing"} {
 		var hits int
 		rec := serve(apiEnv{}.handler(&hits), http.MethodOptions, p, false)
 		if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 || hits != 0 {
@@ -212,15 +218,14 @@ func (loginProvider) Routes() http.Handler {
 type accountRoutes struct{}
 
 func (accountRoutes) AccountRoutes() ([]string, http.Handler) {
-	return []string{"/auth/userinfo", "/v1/user/"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return []string{"/auth/userinfo", "/user/"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "account "+r.URL.Path)
 	})
 }
 
-// TestAuthRoutesUnderAPI: the old frontend reaches the provider's login
-// routes at /api/auth/ without a credential, and its account routes behind
-// the middleware; every other /api/ path is still the API's. A provider
-// without them leaves /api/auth/ to the API. A bare /auth/ path is 404.
+// TestAuthRoutesUnderAPI: login routes live at /api/auth/ without a
+// credential, and account routes behind the middleware; every other /api/
+// path is still the API's. A bare /auth/ path is 404.
 func TestAuthRoutesUnderAPI(t *testing.T) {
 	var hits int
 	h := apiEnv{idp: loginProvider{}, account: accountRoutes{}}.handler(&hits)
@@ -236,10 +241,10 @@ func TestAuthRoutesUnderAPI(t *testing.T) {
 		{"GET", "/auth/login", false, 404, "404 page not found\n"},
 		{"GET", "/api/auth/userinfo", false, 401, ""},
 		{"GET", "/api/auth/userinfo", true, 200, "account /auth/userinfo"},
-		{"POST", "/api/v1/user/avatar", false, 401, ""},
-		{"POST", "/api/v1/user/avatar", true, 200, "account /v1/user/avatar"},
-		{"GET", "/api/v1/user/u1/avatar", true, 200, "account /v1/user/u1/avatar"},
-		{"GET", "/api/v1/x", true, 200, "path=/v1/x"},
+		{"POST", "/api/user/avatar", false, 401, ""},
+		{"POST", "/api/user/avatar", true, 200, "account /user/avatar"},
+		{"GET", "/api/user/u1/avatar", true, 200, "account /user/u1/avatar"},
+		{"GET", "/api/x", true, 200, "path=/x"},
 		{"POST", "/api/auth/ticket", true, 404, "404 page not found\n"},
 	} {
 		rec := serve(h, c.method, c.path, c.bearer)
@@ -248,13 +253,13 @@ func TestAuthRoutesUnderAPI(t *testing.T) {
 		}
 	}
 	if hits != 1 {
-		t.Fatalf("the API was reached %d times; want only by /api/v1/x", hits)
+		t.Fatalf("the API was reached %d times; want only by /api/x", hits)
 	}
 
 	hits = 0
 	plain := apiEnv{}.handler(&hits)
 	if rec := serve(plain, "GET", "/api/auth/userinfo", true); rec.Code != http.StatusNotFound || hits != 0 {
-		t.Fatalf("without login routes /api/auth/userinfo = %d (hits %d); want fallback JSON 404 without reaching compat API", rec.Code, hits)
+		t.Fatalf("without login routes /api/auth/userinfo = %d (hits %d); want fallback JSON 404", rec.Code, hits)
 	}
 }
 
@@ -281,60 +286,56 @@ func TestBareAuthIsNotFound(t *testing.T) {
 	}
 }
 
-// Compat SSE and WebSocket routes under /api/ run behind Stream; every other
-// method or path under /api/ stays behind Rest, with the /api prefix stripped
-// and escaped path segments preserved.
-func TestCompatStreamRoutesUseStreamMiddleware(t *testing.T) {
-	api := http.NewServeMux()
+// Native stream routes under /api/ run behind Stream; every other method or
+// path under /api/ stays behind Rest, with the /api prefix stripped and
+// escaped path segments preserved.
+func TestNativeStreamRoutesUseStreamMiddleware(t *testing.T) {
+	rest := http.NewServeMux()
+	stream := http.NewServeMux()
 	echo := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Path", r.URL.Path)
 		w.Header().Set("X-ID", r.PathValue("id"))
 	}
-	api.HandleFunc("POST /v1/chat", echo)
-	api.HandleFunc("GET /v1/sessions/activity/events", echo)
-	api.HandleFunc("GET /v1/sessions/{id}/events", echo)
-	api.HandleFunc("GET /v1/preferences/events", echo)
-	api.HandleFunc("GET /v1/containers/{id}/terminal", echo)
-	api.HandleFunc("/", echo)
+	stream.HandleFunc("GET /activity/stream", echo)
+	stream.HandleFunc("GET /branches/{id}/events", echo)
+	stream.HandleFunc("GET /environments/{id}/terminal", echo)
+	rest.HandleFunc("GET /branches/{id}/leaf", echo)
+	rest.HandleFunc("GET /environments/{id}", echo)
 
 	h := New(Config{
-		Ready:    func() app.Readiness { return app.Readiness{Ready: true} },
-		Caps:     func() domain.Capabilities { return domain.Capabilities{} },
-		Identity: provider{},
-		Rest:     tag("rest"),
-		Stream:   tag("stream"),
-		API:      api,
+		Ready:        func() app.Readiness { return app.Readiness{Ready: true} },
+		Caps:         func() domain.Capabilities { return domain.Capabilities{} },
+		Identity:     provider{},
+		Rest:         tag("rest"),
+		Stream:       tag("stream"),
+		NativeRest:   rest,
+		NativeStream: stream,
 	})
 	for _, c := range []struct {
 		method, target, mw, wantPath, wantID string
+		wantCode                             int
 	}{
-		{"POST", "/api/v1/chat", "stream", "/v1/chat", ""},
-		{"GET", "/api/v1/chat", "rest", "/v1/chat", ""},
-		{"GET", "/api/v1/sessions/activity/events", "stream", "/v1/sessions/activity/events", ""},
-		{"GET", "/api/v1/sessions/s1/events", "stream", "/v1/sessions/s1/events", "s1"},
-		{"GET", "/api/v1/sessions/a%2Fb/events", "stream", "/v1/sessions/a/b/events", "a/b"},
-		{"POST", "/api/v1/sessions/s1/events", "rest", "/v1/sessions/s1/events", ""},
-		{"GET", "/api/v1/sessions/s1", "rest", "/v1/sessions/s1", ""},
-		{"GET", "/api/v1/preferences/events", "stream", "/v1/preferences/events", ""},
-		{"POST", "/api/v1/preferences/events", "rest", "/v1/preferences/events", ""},
-		{"GET", "/api/v1/preferences", "rest", "/v1/preferences", ""},
-		{"GET", "/api/v1/containers/c1/terminal", "stream", "/v1/containers/c1/terminal", "c1"},
-		{"GET", "/api/v1/containers/a%2Fb/terminal", "stream", "/v1/containers/a/b/terminal", "a/b"},
-		{"GET", "/api/v1/containers/c1", "rest", "/v1/containers/c1", ""},
-		{"GET", "/api/v1/missing", "rest", "/v1/missing", ""},
+		{"GET", "/api/activity/stream", "stream", "/activity/stream", "", http.StatusOK},
+		{"GET", "/api/branches/s1/events", "stream", "/branches/s1/events", "s1", http.StatusOK},
+		{"GET", "/api/branches/a%2Fb/events", "stream", "/branches/a/b/events", "a/b", http.StatusOK},
+		{"POST", "/api/branches/s1/events", "rest", "", "", http.StatusMethodNotAllowed},
+		{"GET", "/api/branches/s1/leaf", "rest", "/branches/s1/leaf", "s1", http.StatusOK},
+		{"GET", "/api/environments/c1/terminal", "stream", "/environments/c1/terminal", "c1", http.StatusOK},
+		{"GET", "/api/environments/a%2Fb/terminal", "stream", "/environments/a/b/terminal", "a/b", http.StatusOK},
+		{"GET", "/api/environments/c1", "rest", "/environments/c1", "c1", http.StatusOK},
 	} {
 		rec := serve(h, c.method, c.target, true)
-		if rec.Code != http.StatusOK || rec.Header().Get("X-MW") != c.mw ||
+		if rec.Code != c.wantCode || rec.Header().Get("X-MW") != c.mw ||
 			rec.Header().Get("X-Path") != c.wantPath || rec.Header().Get("X-ID") != c.wantID {
-			t.Errorf("%s %s = %d mw=%q path=%q id=%q, want 200 mw=%q path=%q id=%q",
+			t.Errorf("%s %s = %d mw=%q path=%q id=%q, want %d mw=%q path=%q id=%q",
 				c.method, c.target, rec.Code, rec.Header().Get("X-MW"), rec.Header().Get("X-Path"),
-				rec.Header().Get("X-ID"), c.mw, c.wantPath, c.wantID)
+				rec.Header().Get("X-ID"), c.wantCode, c.mw, c.wantPath, c.wantID)
 		}
 	}
 	if rec := serve(h, "GET", "/api/missing", true); rec.Code != http.StatusNotFound || rec.Header().Get("X-MW") != "rest" {
 		t.Fatalf("GET /api/missing = %d mw=%q, want fallback 404 behind rest", rec.Code, rec.Header().Get("X-MW"))
 	}
-	if rec := serve(h, http.MethodOptions, "/api/v1/chat", false); rec.Code != http.StatusNoContent || rec.Header().Get("X-MW") != "" {
-		t.Fatalf("OPTIONS /api/v1/chat = %d mw=%q, want 204 before auth", rec.Code, rec.Header().Get("X-MW"))
+	if rec := serve(h, http.MethodOptions, "/api/branches/s1/events", false); rec.Code != http.StatusNoContent || rec.Header().Get("X-MW") != "" {
+		t.Fatalf("OPTIONS /api/branches/s1/events = %d mw=%q, want 204 before auth", rec.Code, rec.Header().Get("X-MW"))
 	}
 }

@@ -188,40 +188,28 @@ func (r *responseRecorder) Unwrap() http.ResponseWriter { return r.w }
 // routeClassifier maps every HTTP request to a bounded route pattern and
 // stream flag using ServeMux matchers so raw request paths never enter metrics.
 type routeClassifier struct {
-	outerMux       *http.ServeMux
-	apiMux         *http.ServeMux
-	public         *http.ServeMux
-	nativeStream   *http.ServeMux
-	nativeRest     *http.ServeMux
-	compatMux      *http.ServeMux
-	streamPatterns map[string]bool
-	hasFrontend    bool
-	previewHost    func(string) bool
+	outerMux     *http.ServeMux
+	apiMux       *http.ServeMux
+	public       *http.ServeMux
+	nativeStream *http.ServeMux
+	nativeRest   *http.ServeMux
+	hasFrontend  bool
+	previewHost  func(string) bool
 }
 
 func newRouteClassifier(c Config, outerMux, apiRoutes *http.ServeMux) routeClassifier {
-	sp := make(map[string]bool, len(apiStreamPatterns))
-	for _, p := range apiStreamPatterns {
-		sp[p] = true
-	}
-	var compatMux *http.ServeMux
-	if m, ok := c.API.(*http.ServeMux); ok {
-		compatMux = m
-	}
 	var previewHost func(string) bool
 	if c.Preview != nil && c.PreviewHost != nil {
 		previewHost = c.PreviewHost
 	}
 	return routeClassifier{
-		outerMux:       outerMux,
-		apiMux:         apiRoutes,
-		public:         c.Public,
-		nativeStream:   c.NativeStream,
-		nativeRest:     c.NativeRest,
-		compatMux:      compatMux,
-		streamPatterns: sp,
-		hasFrontend:    c.Frontend != nil,
-		previewHost:    previewHost,
+		outerMux:     outerMux,
+		apiMux:       apiRoutes,
+		public:       c.Public,
+		nativeStream: c.NativeStream,
+		nativeRest:   c.NativeRest,
+		hasFrontend:  c.Frontend != nil,
+		previewHost:  previewHost,
 	}
 }
 
@@ -246,12 +234,6 @@ func (rc routeClassifier) classify(r *http.Request) (route string, isStream bool
 
 func (rc routeClassifier) classifyAPI(r *http.Request, ws bool) (string, bool) {
 	if _, pat := rc.apiMux.Handler(r); pat != "" {
-		if rc.streamPatterns[pat] {
-			return normalizePattern(pat), true
-		}
-		if pat == "/api/v1/" {
-			return rc.classifyCompat(r), ws
-		}
 		return normalizePattern(pat), ws
 	}
 	stripped, ok := stripAPIPrefix(r)
@@ -275,9 +257,6 @@ func (rc routeClassifier) classifyAPI(r *http.Request, ws bool) (string, bool) {
 	// Recover the bounded route pattern on method mismatch (405) or CORS
 	// preflight (OPTIONS) without classifying it as an active stream.
 	if pat := probePattern(rc.apiMux, r); pat != "" {
-		if pat == "/api/v1/" {
-			return rc.classifyCompat(r), false
-		}
 		return normalizePattern(pat), false
 	}
 	if ok {
@@ -298,23 +277,6 @@ func (rc routeClassifier) classifyAPI(r *http.Request, ws bool) (string, bool) {
 		}
 	}
 	return "unmatched", ws
-}
-
-func (rc routeClassifier) classifyCompat(r *http.Request) string {
-	if rc.compatMux == nil {
-		return "/api/v1"
-	}
-	stripped, ok := stripAPIPrefix(r)
-	if !ok {
-		return "/api/v1"
-	}
-	if pat := resolveMuxPattern(rc.compatMux, stripped); pat != "" {
-		return "/api" + normalizePattern(pat)
-	}
-	if pat := probePattern(rc.compatMux, stripped); pat != "" {
-		return "/api" + normalizePattern(pat)
-	}
-	return "/api/v1"
 }
 
 func normalizePattern(pattern string) string {

@@ -156,19 +156,6 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 	nativeStream.HandleFunc("GET /branches/{id}/events", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	compatInner := http.NewServeMux()
-	compatInner.HandleFunc("GET /v1/sessions/{id}", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	compatInner.HandleFunc("POST /v1/chat", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	compatInner.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	})
-	// Mirror production host/wire compatAPI: outer mux wraps inner compat mux at "/".
-	compatMux := http.NewServeMux()
-	compatMux.Handle("/", compatInner)
 
 	h := New(Config{
 		Ready:        func() app.Readiness { return app.Readiness{Ready: true} },
@@ -182,7 +169,6 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 		Public:       public,
 		NativeRest:   nativeRest,
 		NativeStream: nativeStream,
-		API:          compatMux,
 		Metrics:      metrics,
 		Clock:        clk,
 		Log:          logger,
@@ -204,9 +190,6 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 		{http.MethodPost, "/api/runs/run-1111/stop", false},
 		{http.MethodPost, "/api/runs/run-2222/stop", false},
 		{http.MethodGet, "/api/branches/br-9999/events", false},
-		{http.MethodGet, "/api/v1/sessions/sess-8888", false},
-		{http.MethodPost, "/api/v1/chat", false},
-		{http.MethodGet, "/api/v1/unknown-compat-uuid-7777", false},
 		{http.MethodGet, "/api/machine/ws", true},
 		{http.MethodPost, "/api/machine/pair", false},
 		// Random 404s must all collapse to "unmatched".
@@ -237,9 +220,6 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 		`mochy_http_requests_total{method="OPTIONS",route="/api/hooks/{name}",status="204"} 1`,
 		`mochy_http_requests_total{method="POST",route="/api/runs/{id}/stop",status="204"} 2`,
 		`mochy_http_requests_total{method="GET",route="/api/branches/{id}/events",status="200"} 1`,
-		`mochy_http_requests_total{method="GET",route="/api/v1/sessions/{id}",status="200"} 1`,
-		`mochy_http_requests_total{method="POST",route="/api/v1/chat",status="200"} 1`,
-		`mochy_http_requests_total{method="GET",route="/api/v1",status="404"} 1`,
 		`mochy_http_requests_total{method="GET",route="/api/machine",status="200"} 1`,
 		`mochy_http_requests_total{method="POST",route="/api/machine",status="200"} 1`,
 		`mochy_http_requests_total{method="GET",route="unmatched",status="404"} 4`,
@@ -253,14 +233,14 @@ func TestObserveBoundedRoutesAndStreamClassification(t *testing.T) {
 	}
 
 	// None of the raw UUIDs or random 404 paths may appear anywhere in metrics.
-	for _, forbidden := range []string{"opaque-example", "run-1111", "run-2222", "br-9999", "sess-8888", "7777", "aaaa", "bbbb", "cccc", "dddd", "token-abc"} {
+	for _, forbidden := range []string{"opaque-example", "run-1111", "run-2222", "br-9999", "aaaa", "bbbb", "cccc", "dddd", "token-abc"} {
 		if strings.Contains(out, forbidden) {
 			t.Errorf("metrics leaked raw path segment %q:\n%s", forbidden, out)
 		}
 	}
 
 	// Stream routes must NOT record into non-streaming duration histogram.
-	for _, streamRoute := range []string{`route="/api/branches/{id}/events"`, `route="/api/v1/chat"`} {
+	for _, streamRoute := range []string{`route="/api/branches/{id}/events"`} {
 		for _, line := range strings.Split(out, "\n") {
 			if strings.HasPrefix(line, "mochy_http_request_duration_seconds") && strings.Contains(line, streamRoute) {
 				t.Errorf("stream route recorded in non-stream duration histogram: %s", line)
@@ -789,21 +769,19 @@ func TestObservePathSecretsNeverLogged(t *testing.T) {
 		}
 	}
 
-	compatInner := http.NewServeMux()
-	compatInner.HandleFunc("GET /v1/machines/pair/{code}", dispatchMode)
-	compatMux := http.NewServeMux()
-	compatMux.Handle("/", compatInner)
+	nativeRest := http.NewServeMux()
+	nativeRest.HandleFunc("GET /machines/pair/{code}", dispatchMode)
 
 	h := New(Config{
-		Ready:    func() app.Readiness { return app.Readiness{Ready: true} },
-		Caps:     func() domain.Capabilities { return domain.Capabilities{} },
-		Identity: provider{},
-		Rest:     tag("rest"),
-		Stream:   tag("stream"),
-		Signed:   http.HandlerFunc(dispatchMode),
-		API:      compatMux,
-		Clock:    clk,
-		Log:      logger,
+		Ready:      func() app.Readiness { return app.Readiness{Ready: true} },
+		Caps:       func() domain.Capabilities { return domain.Capabilities{} },
+		Identity:   provider{},
+		Rest:       tag("rest"),
+		Stream:     tag("stream"),
+		Signed:     http.HandlerFunc(dispatchMode),
+		NativeRest: nativeRest,
+		Clock:      clk,
+		Log:        logger,
 	})
 
 	cases := []struct {
@@ -821,8 +799,8 @@ func TestObservePathSecretsNeverLogged(t *testing.T) {
 		{
 			name:      "api_pair",
 			method:    http.MethodGet,
-			target:    "/api/v1/machines/pair/SECRET_CODE",
-			wantRoute: "/api/v1/machines/pair/{code}",
+			target:    "/api/machines/pair/SECRET_CODE",
+			wantRoute: "/api/machines/pair/{code}",
 		},
 	}
 

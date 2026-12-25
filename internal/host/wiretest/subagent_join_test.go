@@ -25,9 +25,10 @@ func TestForegroundChildrenJoinAfterOneCompletesAndOneStops(t *testing.T) {
 		calls.ToolCalls = append(calls.ToolCalls, agentCall("child-b", map[string]any{"description": "B", "prompt": "inspect B"}).ToolCalls...)
 		up := fakeoai.New(t, calls, heldBefore(fakeoai.Text("child completed"), a), heldBefore(fakeoai.Text("must be stopped"), b), fakeoai.Text("parent joined"))
 		p := subagentProc(t, db, up)
-		stream := p.open(p.request(http.MethodPost, "/api/v1/chat", agentChat("two-children", "", "join both"))).frames()
-		started := awaitFrame(t, stream, "run start", func(f frame) bool { return f.typ() == "RUN_STARTED" })
-		branch := started[0].ev["sessionId"].(string)
+		adm, st := p.startRun("", agentChat("two-children", "join both"))
+		stream := st.frames()
+		awaitFrame(t, stream, "run start", func(f frame) bool { return f.typ() == "RUN_STARTED" })
+		branch := adm.Branch
 		reached(t, a)
 		reached(t, b)
 		parkedAttempt := func() int {

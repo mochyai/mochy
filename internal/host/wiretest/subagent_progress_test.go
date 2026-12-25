@@ -2,11 +2,11 @@ package wiretest
 
 import (
 	"fmt"
-	"github.com/mochyai/mochy/internal/host/wire"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/host/wire"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -26,7 +26,7 @@ func heldBefore(r fakeoai.Reply, g *fakeoai.Gate) fakeoai.Reply {
 }
 
 // frames reads s in the background; the channel closes at its end.
-func (s *oldStream) frames() <-chan frame {
+func (s *runStream) frames() <-chan frame {
 	ch := make(chan frame, 64)
 	go func() {
 		defer close(ch)
@@ -59,7 +59,7 @@ func awaitFrame(t *testing.T, ch <-chan frame, what string, ok func(frame) bool)
 }
 
 // progressOf is the round of a tool_progress frame for call, 0 for any
-// other frame. It checks the old value: the transfer counts at 0 and no id.
+// other frame. It checks the transfer counts at 0 and no id.
 func progressOf(t *testing.T, f frame, call string) int {
 	t.Helper()
 	v, _ := f.ev["value"].(map[string]any)
@@ -89,11 +89,9 @@ func rounds(t *testing.T, fs []frame, call string) []int {
 	return out
 }
 
-// Requirement (old TestRelayOnlyIntoAWaitingParent and
-// TestAGUIStreamEncoder_ToolProgressCarriesSubagentRound): while a
-// sub-agent runs in the foreground, each round it ends reaches the card of
-// the call that delegated it as tool_progress with the round, after the
-// call's start and before its result; a reconnect to the waiting parent at
+// While a sub-agent runs in the foreground, each round it ends reaches the
+// card of the call that delegated it as tool_progress with the round, after
+// the call's start and before its result; a reconnect to the waiting parent at
 // its cursor shows the rounds again from the sub-agent's stream.
 func TestSubagentRoundsReachTheCard(t *testing.T) {
 	t.Parallel()
@@ -102,7 +100,8 @@ func TestSubagentRoundsReachTheCard(t *testing.T) {
 		up := fakeoai.New(t, agentCall("call_1", map[string]any{"description": "Explore", "prompt": "look around"}),
 			refusedAgentCall("sub_1"), heldBefore(fakeoai.Text("child answer"), hold), fakeoai.Text("parent done"))
 		p := subagentProc(t, db, up)
-		ch := p.open(p.request(http.MethodPost, "/api/v1/chat", agentChat("run-1", "", "q"))).frames()
+		adm, st := p.startRun("", agentChat("run-1", "q"))
+		ch := st.frames()
 		before := awaitFrame(t, ch, "round 1", func(f frame) bool { return progressOf(t, f, "call_1") == 1 })
 		reached(t, hold)
 		started := false
@@ -118,8 +117,7 @@ func TestSubagentRoundsReachTheCard(t *testing.T) {
 
 		// A reconnect while the parent waits: the same round, from the
 		// child's stream, and nothing past it.
-		session, _ := before[0].ev["sessionId"].(string)
-		again := p.open(p.request(http.MethodGet, fmt.Sprintf("/api/v1/sessions/%s/events?offset=%s", session, lastID(before)), nil)).frames()
+		again := p.open(p.request(http.MethodGet, fmt.Sprintf("/api/branches/%s/events?cursor=%s", adm.Branch, lastID(before)), nil)).frames()
 		resumed := awaitFrame(t, again, "round 1 again", func(f frame) bool { return progressOf(t, f, "call_1") == 1 })
 		if got := rounds(t, resumed, "call_1"); len(got) != 1 {
 			t.Fatalf("reconnect rounds %v", got)
@@ -141,7 +139,7 @@ func TestSubagentRoundsReachTheCard(t *testing.T) {
 	})
 }
 
-// taskRounds is the session's one task as GET tasks shows it.
+// taskRounds is the tree's one task as GET /api/trees/{tree}/tasks shows it.
 type taskRounds struct {
 	ID     string `json:"id"`
 	Tool   string `json:"tool"`
@@ -149,12 +147,12 @@ type taskRounds struct {
 	Rounds *int   `json:"rounds"`
 }
 
-func (p *compatProc) task(session string) taskRounds {
+func (p *wireProc) task(tree string) taskRounds {
 	p.t.Helper()
 	var body struct {
 		Tasks []taskRounds `json:"tasks"`
 	}
-	p.call(http.MethodGet, "/api/v1/sessions/"+session+"/tasks", nil, http.StatusOK, &body)
+	p.call(http.MethodGet, "/api/trees/"+tree+"/tasks", nil, http.StatusOK, &body)
 	if len(body.Tasks) != 1 {
 		p.t.Fatalf("tasks %+v, want one", body.Tasks)
 	}
@@ -169,15 +167,14 @@ func (t taskRounds) rounds() int {
 }
 
 // version is tree's version in the activity snapshot.
-func (p *compatProc) version(tree string) int64 {
+func (p *wireProc) version(tree string) int64 {
 	p.t.Helper()
-	var a oldActivities
+	var a activitySnapshot
 	p.call(http.MethodGet, activityPath, nil, http.StatusOK, &a)
-	return a.Activities[tree].Version
+	return a.Trees[tree].Version
 }
 
-// Requirement (old TestBackgroundSubagentRoundsReachTheTaskView): a
-// sub-agent in the background shows its steps in the parent's task view
+// A sub-agent in the background shows its steps in the parent's task view
 // as it takes them. Its branch is its own tree, so each round it ends also
 // advances the parent's tree, whose task view readers follow. The card's
 // stream stops showing them once the call moved there.
@@ -191,49 +188,52 @@ func TestBackgroundSubagentRoundsReachTheTaskView(t *testing.T) {
 			heldBefore(refusedAgentCall("sub_1"), first), fakeoai.Text("parent turn"),
 			heldBefore(fakeoai.Text("background answer"), second), fakeoai.Text("noted"))
 		p := subagentProc(t, db, up)
-		ch := p.open(p.request(http.MethodPost, "/api/v1/chat", agentChat("run-1", "", "q"))).frames()
-		start := awaitFrame(t, ch, "the Agent call", func(f frame) bool { return f.typ() == "TOOL_CALL_START" })
+		adm, st := p.startRun("", agentChat("run-1", "q"))
+		ch := st.frames()
+		awaitFrame(t, ch, "the Agent call", func(f frame) bool { return f.typ() == "TOOL_CALL_START" })
 		reached(t, first)
-		session, _ := start[0].ev["sessionId"].(string)
-		tree, _ := start[0].ev["threadId"].(string)
 
-		// Send-now moves the waiting child to the background.
-		var item struct {
-			ID float64 `json:"id"`
+		// Queue and promote to send-now, moving the waiting child to the background.
+		var queued struct {
+			Item string `json:"item"`
 		}
-		p.call(http.MethodPost, "/api/v1/sessions/"+session+"/inbox", map[string]any{"role": "user",
-			"content": []any{map[string]any{"type": "text", "text": "meanwhile"}}}, http.StatusCreated, &item)
-		p.call(http.MethodPatch, fmt.Sprintf("/api/v1/sessions/%s/inbox/%d", session, int(item.ID)),
+		p.call(http.MethodPost, branchesPath+adm.Branch+"/messages", map[string]any{
+			"key":     "meanwhile-1",
+			"queue":   true,
+			"deliver": "run_end",
+			"message": map[string]any{"content": "meanwhile"},
+		}, http.StatusAccepted, &queued)
+		p.call(http.MethodPatch, "/api/inbox/"+queued.Item+"/delivery",
 			map[string]any{"deliver": "now"}, http.StatusOK, nil)
 		rest := awaitFrame(t, ch, "the parent's end", func(f frame) bool { return f.typ() == "RUN_FINISHED" })
 		if got := rounds(t, rest, "call_1"); len(got) != 0 {
 			t.Fatalf("card rounds %v before any ended", got)
 		}
-		if task := p.task(session); task.Tool != "Agent" || task.Status != "running" || task.Rounds != nil {
+		if task := p.task(adm.Tree); task.Tool != "Agent" || task.Status != "running" || task.Rounds != nil {
 			t.Fatalf("task before the first step %+v", task)
 		}
 
-		before := p.version(tree)
+		before := p.version(adm.Tree)
 		first.Release()
 		reached(t, second)
 		testkit.EventuallyNoError(t, "the first round on the task and a newer parent tree", testkit.Patience, func() error {
-			if n, v := p.task(session).rounds(), p.version(tree); n != 1 || v == before {
+			if n, v := p.task(adm.Tree).rounds(), p.version(adm.Tree); n != 1 || v == before {
 				return fmt.Errorf("rounds %d, parent tree version %d -> %d", n, before, v)
 			}
 			return nil
 		})
-		if task := p.task(session); task.Status != "running" {
+		if task := p.task(adm.Tree); task.Status != "running" {
 			t.Fatalf("task %+v", task)
 		}
 
 		second.Release()
 		testkit.EventuallyNoError(t, "the task to complete", testkit.Patience, func() error {
-			if task := p.task(session); task.Status != "completed" {
+			if task := p.task(adm.Tree); task.Status != "completed" {
 				return fmt.Errorf("task %+v", task)
 			}
 			return nil
 		})
-		if got := p.task(session).rounds(); got != 2 {
+		if got := p.task(adm.Tree).rounds(); got != 2 {
 			t.Fatalf("ended task rounds %d, want 2", got)
 		}
 	})

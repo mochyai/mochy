@@ -54,7 +54,7 @@ func (s *stack) buildMemory(cfg memorydomain.Config, localDir, install string, t
 		Runs:          s.Runs,
 		Sessions:      &sessionReads,
 		Exec:          s.Exec,
-		DeleteBranch:  &s.deleteBranch.Tx,
+		DeleteBranch:  &s.deleteBranch,
 		Clock:         s.Clock,
 	})
 	for kind, h := range memoryworker.Terminal(s.Memory) {

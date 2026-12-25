@@ -83,7 +83,11 @@ func (c *client) call(method, path string, body any, status int, out any) {
 }
 func (c *client) chat(key, text string) string {
 	c.t.Helper()
-	b, err := json.Marshal(map[string]any{"runId": key, "messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": text}}}}, "forwardedProps": map[string]any{"agent": c.agent, "mode": "chat"}})
+	b, err := json.Marshal(map[string]any{
+		"key":     key,
+		"message": map[string]any{"content": text},
+		"agent":   map[string]any{"preset_id": c.agent},
+	})
 	if err != nil {
 		c.t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
+	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg"
 	runapp "github.com/mochyai/mochy/internal/run/app"
@@ -64,4 +65,14 @@ func hi() *msg.Message { return &msg.Message{Role: "user", Content: "hi"} }
 func (r *keyRig) newTree(t *testing.T, key rundomain.AdmitKey) (runapp.AdmitOutput, error) {
 	t.Helper()
 	return r.admit.AdmitRun(t.Context(), keyOwner, runapp.AdmitRunInput{Target: rundomain.NewTree(), Key: key, Message: hi()})
+}
+
+func (r *keyRig) item(t *testing.T, key inboxdomain.IdempotencyKey) inboxdomain.Item {
+	t.Helper()
+	var it inboxdomain.Item
+	inboxTx(t, r.s.DB, r.s.Inbox, func(ctx context.Context, rp inboxapp.Repos) (err error) {
+		it, _, err = rp.Items.Get(ctx, inboxdomain.ItemIDFor(keyOwner.Owner, key))
+		return err
+	})
+	return it
 }

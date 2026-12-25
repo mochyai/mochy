@@ -63,7 +63,7 @@ func TestRunToolOrder(t *testing.T) {
 			{tool.Selection{Mode: "agent", Groups: []string{}}, everyAgent},
 			{tool.Selection{Mode: "chat", Groups: []string{}}, nil},
 		} {
-			p.send(toolSelectionChat(fmt.Sprintf("tools-%d", i), tc.sel))
+			p.send("", toolSelectionChat(fmt.Sprintf("tools-%d", i), tc.sel))
 			req := upRequests(t, up)[i]
 			var got []string
 			for _, tool := range req.Tools {
@@ -94,22 +94,17 @@ func TestModeSwitchDisablesAndReenablesEveryRunTools(t *testing.T) {
 			fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "call_ok", Name: "MonitorList", Arguments: "{}"}}},
 			fakeoai.Text("agent back"),
 		)
-		p := newCompatProcWith(t, db, wire.Options{Deploy: upDeploy(up)})
+		p := newWireProcWith(t, db, wire.Options{Deploy: upDeploy(up)})
 		p.start()
 
-		first := p.send(toolSelectionChat("switch-1", tool.Selection{Mode: "agent", Groups: []string{}}))
-		session := first.session
-		if session == "" {
-			t.Fatal("missing session id")
+		first := p.send("", toolSelectionChat("switch-1", tool.Selection{Mode: "agent", Groups: []string{}}))
+		branch := first.branch
+		if branch == "" {
+			t.Fatal("missing branch id")
 		}
 
-		chatBody := toolSelectionChat("switch-2", tool.Selection{Mode: "chat", Groups: []string{}})
-		chatBody["sessionId"] = session
-		p.send(chatBody)
-
-		backBody := toolSelectionChat("switch-3", tool.Selection{Mode: "agent", Groups: []string{}})
-		backBody["sessionId"] = session
-		p.send(backBody)
+		p.send(branch, toolSelectionChat("switch-2", tool.Selection{Mode: "chat", Groups: []string{}}))
+		p.send(branch, toolSelectionChat("switch-3", tool.Selection{Mode: "agent", Groups: []string{}}))
 
 		reqs := upRequests(t, up)
 		if len(reqs) != 5 {
@@ -158,7 +153,7 @@ func TestRetiredMemoriesGroupStillRuns(t *testing.T) {
 		mem := memorydomain.DefaultConfig()
 		mem.Enabled = true
 		p, up := toolOrderRig(t, db, 1, mem)
-		p.send(toolSelectionChat("memory-tools", tool.Selection{Mode: "agent", Groups: []string{"web", "memories"}, Skills: []string{"pdf"}}))
+		p.send("", toolSelectionChat("memory-tools", tool.Selection{Mode: "agent", Groups: []string{"web", "memories"}, Skills: []string{"pdf"}}))
 		var got []string
 		for _, tool := range upRequests(t, up)[0].Tools {
 			got = append(got, tool.Function.Name)
@@ -170,18 +165,17 @@ func TestRetiredMemoriesGroupStillRuns(t *testing.T) {
 	})
 }
 
-// Every registered tool's parameter schema is closed at every object level,
-// as the old system's reflected schemas were: a strict model rejects an
-// argument the tool does not declare.
+// Every registered tool's parameter schema is closed at every object level:
+// a strict model rejects an argument the tool does not declare.
 func TestToolSchemasAreClosed(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		p, up := toolOrderRig(t, db, 1, memorydomain.Config{})
 		var registry struct {
-			Tools []string `json:"tools"`
+			Groups []string `json:"groups"`
 		}
-		p.call(http.MethodGet, "/api/v1/registry/tools", nil, http.StatusOK, &registry)
-		p.send(toolSelectionChat("schemas", tool.Selection{Mode: "agent", Groups: registry.Tools, Skills: []string{"pdf"}}))
+		p.call(http.MethodGet, "/api/tools", nil, http.StatusOK, &registry)
+		p.send("", toolSelectionChat("schemas", tool.Selection{Mode: "agent", Groups: registry.Groups, Skills: []string{"pdf"}}))
 		tools := upRequests(t, up)[0].Tools
 		if len(tools) == 0 {
 			t.Fatal("no tools registered")
@@ -201,10 +195,10 @@ func TestDesktopDisableCloudSpaceToolOrder(t *testing.T) {
 	t.Parallel()
 	matrix.One(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		up := fakeoai.New(t, fakeoai.Text("done"))
-		p := newCompatProcWith(t, db, wire.Options{Deploy: upDeploy(up), DisableCloudSpace: true})
+		p := newWireProcWith(t, db, wire.Options{Deploy: upDeploy(up), DisableCloudSpace: true})
 		p.start()
 
-		p.send(toolSelectionChat("desktop-fs", tool.Selection{Mode: "agent", Groups: []string{"fs"}}))
+		p.send("", toolSelectionChat("desktop-fs", tool.Selection{Mode: "agent", Groups: []string{"fs"}}))
 		var got []string
 		for _, tl := range upRequests(t, up)[0].Tools {
 			got = append(got, tl.Function.Name)
@@ -217,7 +211,7 @@ func TestDesktopDisableCloudSpaceToolOrder(t *testing.T) {
 	})
 }
 
-func toolOrderRig(t *testing.T, db store.DB, n int, mem memorydomain.Config) (*compatProc, *fakeoai.Server) {
+func toolOrderRig(t *testing.T, db store.DB, n int, mem memorydomain.Config) (*wireProc, *fakeoai.Server) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "pdf"), 0755); err != nil {
@@ -227,7 +221,7 @@ func toolOrderRig(t *testing.T, db store.DB, n int, mem memorydomain.Config) (*c
 		t.Fatal(err)
 	}
 	up := fakeoai.New(t, fakeoai.Times(n, fakeoai.Text("done"))...)
-	p := newCompatProcWith(t, db, wire.Options{Deploy: upDeploy(up), SkillsDirs: dir, Memory: mem})
+	p := newWireProcWith(t, db, wire.Options{Deploy: upDeploy(up), SkillsDirs: dir, Memory: mem})
 	p.start()
 	return p, up
 }
@@ -237,9 +231,31 @@ func toolSelectionChat(key string, sel tool.Selection) map[string]any {
 	if skills == nil {
 		skills = []string{}
 	}
-	body := agentChat(key, "", "show tools")
-	body["forwardedProps"] = map[string]any{"mode": sel.Mode, "agent_config": map[string]any{"system_prompt": "test", "tools": sel.Groups, "skills": skills}}
-	return body
+	if sel.Mode == "chat" {
+		return map[string]any{
+			"key":     key,
+			"message": map[string]any{"content": "show tools"},
+			"agent": map[string]any{
+				"chat":          true,
+				"system_prompt": "test",
+			},
+		}
+	}
+	groups := slices.Clone(sel.Groups)
+	if groups == nil {
+		groups = []string{}
+	}
+	return map[string]any{
+		"key":     key,
+		"message": map[string]any{"content": "show tools"},
+		"agent": map[string]any{
+			"inline": map[string]any{
+				"instructions": "test",
+				"tools":        groups,
+				"skills":       skills,
+			},
+		},
+	}
 }
 
 // openObjects lists the paths of the objects in a JSON schema that do not

@@ -185,10 +185,10 @@ func TestAssembleServer(t *testing.T) {
 			{"tools", "GET", "/api/tools", "", true, http.StatusOK},
 			{"request formats", "GET", "/api/request-formats", "", true, http.StatusOK},
 			{"agents reorder wired", "POST", "/api/agents/reorder", `{"ids":[]}`, true, http.StatusBadRequest},
-			{"old health is public", "GET", "/api/health", "", false, http.StatusOK},
-			{"old api needs auth", "GET", "/api/v1/nope", "", false, http.StatusUnauthorized},
-			{"old api unknown path", "GET", "/api/v1/nope", "", true, http.StatusNotFound},
-			{"old api preflight", "OPTIONS", "/api/v1/chat", "", false, http.StatusNoContent},
+			{"health is public", "GET", "/api/health", "", false, http.StatusOK},
+			{"api needs auth", "GET", "/api/nope", "", false, http.StatusUnauthorized},
+			{"api unknown path", "GET", "/api/nope", "", true, http.StatusNotFound},
+			{"api preflight", "OPTIONS", "/api/trees", "", false, http.StatusNoContent},
 			{"no frontend outside api", "GET", "/chat/abc", "", false, http.StatusNotFound},
 		} {
 			if got := do(t, h, c.method, c.path, c.body, c.auth); got != c.want {

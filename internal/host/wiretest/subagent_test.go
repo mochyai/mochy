@@ -3,34 +3,35 @@ package wiretest
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/mochyai/mochy/internal/host/wire"
 	"net/http"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/mochyai/mochy/internal/host/wire"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/testkit"
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-// The sub-agent tests run the Agent tool through the old chat API on the
-// assembled server, as old internal/service/subagent_tool_test.go ran it
-// through the chat service: the fake upstream answers the parent, the
-// sub-agent and the parent again in the order the runs ask.
+// The sub-agent tests run the Agent tool through the native run API on the
+// assembled server: the fake upstream answers the parent, the sub-agent and
+// the parent again in the order the runs ask.
 
-// agentChat is an old agent-mode chat body with the agent and runner
-// groups, session "" starting a conversation.
-func agentChat(run, session, text string) map[string]any {
-	b := map[string]any{"runId": run, "messages": []any{map[string]any{"role": "user",
-		"content": []any{map[string]any{"type": "text", "text": text}}}},
-		"forwardedProps": map[string]any{"mode": "agent",
-			"agent_config": map[string]any{"system_prompt": "parent instructions", "tools": []any{"agent"}, "skills": []any{}}}}
-	if session != "" {
-		b["sessionId"] = session
+// agentChat is a native agent-mode admission body with the agent tool group.
+func agentChat(key, text string) map[string]any {
+	return map[string]any{
+		"key":     key,
+		"message": map[string]any{"content": text},
+		"agent": map[string]any{
+			"inline": map[string]any{
+				"instructions": "parent instructions",
+				"tools":        []string{"agent"},
+				"skills":       []string{},
+			},
+		},
 	}
-	return b
 }
 
 // agentCall is a reply calling Agent with args, as call id.
@@ -40,9 +41,9 @@ func agentCall(id string, args map[string]any) fakeoai.Reply {
 }
 
 // subagentProc is a started server whose model is up.
-func subagentProc(t *testing.T, db store.DB, up *fakeoai.Server) *compatProc {
+func subagentProc(t *testing.T, db store.DB, up *fakeoai.Server) *wireProc {
 	t.Helper()
-	p := newCompatProcWith(t, db, wire.Options{Deploy: upDeploy(up)})
+	p := newWireProcWith(t, db, wire.Options{Deploy: upDeploy(up)})
 	p.start()
 	return p
 }
@@ -85,34 +86,34 @@ func (c upCall) toolResult() string {
 
 var sessionLine = regexp.MustCompile(`session_id: (\S+)`)
 
-// subagentOrigin is the old BranchOrigin of a listed entry.
+// subagentOrigin is the native OriginJSON of a listed entry.
 type subagentOrigin struct {
 	Kind         string `json:"kind"`
 	ParentTree   string `json:"parent_tree_id"`
-	ParentBranch string `json:"parent_session_id"`
+	ParentBranch string `json:"parent_branch_id"`
 	RootTree     string `json:"root_tree_id"`
 	Depth        int    `json:"depth"`
 	ToolCall     string `json:"spawned_by_tool_call_id"`
 	Task         string `json:"task"`
 }
 
-// listed is the session's entry in the old activity snapshot: its tree,
+// listed is the branch's entry in the native activity snapshot: its tree,
 // title and origin, or false.
-func (p *compatProc) listed(session string) (tree, title string, o *subagentOrigin, ok bool) {
+func (p *wireProc) listed(branch string) (tree, title string, o *subagentOrigin, ok bool) {
 	p.t.Helper()
 	var a struct {
-		Activities map[string]struct {
+		Trees map[string]struct {
 			Branches []struct {
-				Session string          `json:"session_id"`
-				Title   string          `json:"title"`
-				Origin  *subagentOrigin `json:"origin"`
+				Branch string          `json:"branch_id"`
+				Title  string          `json:"title"`
+				Origin *subagentOrigin `json:"origin"`
 			} `json:"branches"`
-		} `json:"activities"`
+		} `json:"trees"`
 	}
 	p.call(http.MethodGet, activityPath, nil, http.StatusOK, &a)
-	for tr, t := range a.Activities {
+	for tr, t := range a.Trees {
 		for _, b := range t.Branches {
-			if b.Session == session {
+			if b.Branch == branch {
 				return tr, b.Title, b.Origin, true
 			}
 		}
@@ -139,10 +140,9 @@ func toolResultMeta(fs []frame, call string) string {
 	return ""
 }
 
-// Requirement (old TestAgentToolFreshContext): by default the sub-agent is
-// a new conversation of its own that sees only its prompt and a hidden
-// note naming the parent's conversation, runs with the parent's
-// configuration, records who started it (titled by its task), and its
+// By default a sub-agent is a new conversation of its own that sees only its
+// prompt and a hidden note naming the parent's conversation, runs with the
+// parent's configuration, records who started it (titled by its task), and its
 // final message comes back as the call's result, which the parent's model
 // reads once; the card learns how it ended.
 func TestSubagentFreshContext(t *testing.T) {
@@ -151,14 +151,14 @@ func TestSubagentFreshContext(t *testing.T) {
 		up := fakeoai.New(t, agentCall("call_1", map[string]any{"description": "Explore auth", "prompt": "find the auth code"}),
 			fakeoai.Text("child answer"), fakeoai.Text("parent done"))
 		p := subagentProc(t, db, up)
-		r := p.send(agentChat("run-1", "", "secret parent question"))
+		r := p.send("", agentChat("run-1", "secret parent question"))
 		rs := upRequests(t, up)
 		if len(rs) != 3 {
 			t.Fatalf("upstream calls %d, want parent, child, parent", len(rs))
 		}
 		child := rs[1]
 		if child.has("secret parent question") || !child.has("find the auth code") || !child.has("<subagent-context>") ||
-			!child.has("Parent conversation: "+r.thread) || !child.has("parent instructions") {
+			!child.has("Parent conversation: "+r.tree) || !child.has("parent instructions") {
 			t.Fatalf("child request %+v", child.Messages)
 		}
 		result := rs[2].toolResult()
@@ -168,9 +168,9 @@ func TestSubagentFreshContext(t *testing.T) {
 			t.Fatalf("parent read %q", result)
 		}
 		tree, title, o, ok := p.listed(sid[1])
-		want := subagentOrigin{Kind: "agent", ParentTree: r.thread, ParentBranch: r.session, RootTree: r.thread, Depth: 1,
+		want := subagentOrigin{Kind: "delegation", ParentTree: r.tree, ParentBranch: r.branch, RootTree: r.tree, Depth: 1,
 			ToolCall: "call_1", Task: "Explore auth"}
-		if !ok || tree == r.thread || title != "Explore auth" || o == nil || *o != want ||
+		if !ok || tree == r.tree || title != "Explore auth" || o == nil || *o != want ||
 			!strings.Contains(result, "conversation_id: "+tree) {
 			t.Fatalf("child listed in %q title %q origin %+v (want %+v)", tree, title, o, want)
 		}
@@ -187,9 +187,8 @@ func TestSubagentFreshContext(t *testing.T) {
 	})
 }
 
-// Requirement (old TestAgentToolForkContinuesOnANewBranch): fork=true
-// continues the parent's conversation on a new branch of its tree, from
-// the point before the delegating turn: the sub-agent sees the earlier
+// fork=true continues the parent's conversation on a new branch of its tree,
+// from the point before the delegating turn: the sub-agent sees the earlier
 // turns and the question, nothing of the turn that delegates, and is told
 // the request above is its own task.
 func TestSubagentForkContinuesOnANewBranch(t *testing.T) {
@@ -199,8 +198,8 @@ func TestSubagentForkContinuesOnANewBranch(t *testing.T) {
 			agentCall("call_1", map[string]any{"description": "Verify plan", "prompt": "check the plan", "fork": true}),
 			fakeoai.Text("forked answer"), fakeoai.Text("parent done"))
 		p := subagentProc(t, db, up)
-		first := p.send(agentChat("run-1", "", "earlier question"))
-		p.send(agentChat("run-2", first.session, "current question"))
+		first := p.send("", agentChat("run-1", "earlier question"))
+		p.send(first.branch, agentChat("run-2", "current question"))
 		rs := upRequests(t, up)
 		if len(rs) != 4 {
 			t.Fatalf("upstream calls %d", len(rs))
@@ -222,14 +221,13 @@ func TestSubagentForkContinuesOnANewBranch(t *testing.T) {
 			t.Fatalf("parent read %q", result)
 		}
 		tree, title, o, ok := p.listed(sid[1])
-		if !ok || tree != first.thread || sid[1] == first.session || o == nil || o.ToolCall != "call_1" || o.Depth != 1 ||
-			o.ParentBranch != first.session || title != "Verify plan" {
+		if !ok || tree != first.tree || sid[1] == first.branch || o == nil || o.ToolCall != "call_1" || o.Depth != 1 ||
+			o.ParentBranch != first.branch || title != "Verify plan" {
 			t.Fatalf("fork listed in %q title %q origin %+v", tree, title, o)
 		}
 	})
 }
 
-// Requirement (old TestAgentToolInBackgroundWakesTheParent):
 // run_in_background returns the started receipt at once and the parent's
 // turn goes on; the sub-agent's report reaches the parent as a task
 // notification: at the parent's next boundary when the sub-agent ends
@@ -242,7 +240,7 @@ func TestSubagentInBackgroundWakesTheParent(t *testing.T) {
 		up := fakeoai.New(t, agentCall("call_1", map[string]any{"description": "Slow task", "prompt": "take your time",
 			"run_in_background": true}), fakeoai.Text("turn a"), fakeoai.Text("turn b"), fakeoai.Text("noted"))
 		p := subagentProc(t, db, up)
-		p.send(agentChat("run-1", "", "q"))
+		p.send("", agentChat("run-1", "q"))
 		testkit.EventuallyNoError(t, "the notice to reach the parent", testkit.Patience, func() error {
 			var receipt, notice bool
 			for _, c := range upRequests(t, up)[1:] {

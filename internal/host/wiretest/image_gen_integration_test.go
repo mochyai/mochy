@@ -79,13 +79,6 @@ func (f *fakeImageUpstream) count() int {
 	return len(f.requests)
 }
 
-func userTextMsg(text string) map[string]any {
-	return map[string]any{
-		"role":    "user",
-		"content": []any{map[string]any{"type": "text", "text": text}},
-	}
-}
-
 func imageDeploy(chatURL, imageURL string) *wire.DeployConfig {
 	return &wire.DeployConfig{
 		DefaultModel: "up-model",
@@ -107,26 +100,27 @@ func imageDeploy(chatURL, imageURL string) *wire.DeployConfig {
 	}
 }
 
-func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
+func TestWiredPureImageEndToEndConsistency(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		chatUp := fakeoai.New(t, fakeoai.Text("unused"))
 		imgUp := newFakeImageUpstream(t, "sunlit lighthouse on rocky coast")
-		p := newCompatProcWith(t, db, wire.Options{Deploy: imageDeploy(chatUp.URL(), imgUp.URL())})
+		p := newWireProcWith(t, db, wire.Options{Deploy: imageDeploy(chatUp.URL(), imgUp.URL())})
 		p.start()
 
 		// 1. Catalog exposes image metadata & official_thinking_levels: null for pure-image models.
 		var catalog []struct {
 			ID                        string         `json:"id"`
+			Key                       string         `json:"key"`
 			OfficialThinkingLevels    any            `json:"official_thinking_levels"`
 			SupportsTools             bool           `json:"supports_tools"`
 			Modalities                map[string]any `json:"modalities"`
 			OfficialImageCapabilities map[string]any `json:"official_image_capabilities"`
 		}
-		p.call(http.MethodGet, "/api/v1/models", nil, http.StatusOK, &catalog)
+		p.call(http.MethodGet, "/api/models", nil, http.StatusOK, &catalog)
 		foundT2I := false
 		for _, m := range catalog {
-			if m.ID == "glm-image" {
+			if m.Key == "glm-image" {
 				foundT2I = true
 				if m.OfficialThinkingLevels != nil || m.SupportsTools || m.OfficialImageCapabilities == nil {
 					t.Fatalf("pure-image catalog entry = %+v", m)
@@ -139,12 +133,12 @@ func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
 
 		// 2. Admission guards reject agent mode & invalid image_params with 400 JSON codes.
 		var errBody map[string]string
-		p.call(http.MethodPost, "/api/v1/chat", map[string]any{
-			"runId":    "bad-agent-mode",
-			"messages": []any{userTextMsg("draw")},
-			"forwardedProps": map[string]any{
-				"mode":  "agent",
-				"model": "gpt-image-2.6-sunburst",
+		p.call(http.MethodPost, "/api/trees", map[string]any{
+			"key":     "bad-agent-mode",
+			"message": map[string]any{"content": "draw"},
+			"agent": map[string]any{
+				"preset_id": "builtin:agent",
+				"model":     "gpt-image-2.6-sunburst",
 			},
 		}, http.StatusBadRequest, &errBody)
 		if errBody["code"] != "model_agent_unsupported" {
@@ -152,11 +146,11 @@ func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
 		}
 
 		errBody = nil
-		p.call(http.MethodPost, "/api/v1/chat", map[string]any{
-			"runId":    "bad-params",
-			"messages": []any{userTextMsg("draw")},
-			"forwardedProps": map[string]any{
-				"mode":         "chat",
+		p.call(http.MethodPost, "/api/trees", map[string]any{
+			"key":     "bad-params",
+			"message": map[string]any{"content": "draw"},
+			"agent": map[string]any{
+				"chat":         true,
 				"model":        "gpt-image-2.6-sunburst",
 				"image_params": map[string]any{"aspect_ratio": "99:1"},
 			},
@@ -166,11 +160,11 @@ func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
 		}
 
 		// 3. Valid pure-image chat succeeds end-to-end.
-		r := p.send(map[string]any{
-			"runId":    "pure-img-1",
-			"messages": []any{userTextMsg("paint a lighthouse")},
-			"forwardedProps": map[string]any{
-				"mode":         "chat",
+		r := p.send("", map[string]any{
+			"key":     "pure-img-1",
+			"message": map[string]any{"content": "paint a lighthouse"},
+			"agent": map[string]any{
+				"chat":         true,
 				"model":        "gpt-image-2.6-sunburst",
 				"image_params": map[string]any{"aspect_ratio": "16:9", "n": 1},
 			},
@@ -230,49 +224,12 @@ func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
 			t.Fatalf("message_display messageId=%q does not match ref=%q", streamDispMsgID, streamRef)
 		}
 
-		// 4. Five-path consistency across:
+		// 4. Consistency across all native paths:
 		//    (a) live SSE stream,
 		//    (b) native SSE ResumeRound (?from=round),
-		//    (c) compat history (/api/v1/sessions/{id}),
-		//    (d) native branch messages (/api/branches/{id}/messages),
-		//    (e) native tree messages (/api/trees/{id}/messages).
-		var compatHist struct {
-			Messages []struct {
-				Role         string         `json:"role"`
-				Extra        map[string]any `json:"extra"`
-				ResponseMeta *struct {
-					Usage struct {
-						GeneratedImages int `json:"generated_images"`
-					} `json:"usage"`
-				} `json:"response_meta"`
-				Out []struct {
-					Image *struct {
-						Extra map[string]any `json:"extra"`
-					} `json:"image"`
-				} `json:"assistant_output_multi_content"`
-			} `json:"messages"`
-		}
-		p.call(http.MethodGet, sessions+r.session, nil, http.StatusOK, &compatHist)
-		if len(compatHist.Messages) != 2 || len(compatHist.Messages[1].Out) != 1 || compatHist.Messages[1].Out[0].Image == nil {
-			t.Fatalf("compat history = %+v", compatHist)
-		}
-		asst := compatHist.Messages[1]
-		if asst.Out[0].Image.Extra["ref"] != streamRef || asst.Out[0].Image.Extra["s3_key"] != streamKey {
-			t.Fatalf("compat history image extra = %v, want ref=%q key=%q", asst.Out[0].Image.Extra, streamRef, streamKey)
-		}
-		if asst.ResponseMeta == nil || asst.ResponseMeta.Usage.GeneratedImages != 1 {
-			t.Fatalf("compat history usage = %+v, want generated_images=1", asst.ResponseMeta)
-		}
-		compatDisp, _ := asst.Extra["_display"].(map[string]any)
-		compatIG, _ := compatDisp["image_gen"].(map[string]any)
-		assertImageGenFields("compat history", compatIG)
-
-		// Replay via native SSE ?from=round (ResumeRound) using the committed _reply_run id.
-		replyRunID, _ := asst.Extra["_reply_run"].(string)
-		if replyRunID == "" {
-			t.Fatalf("compat history missing _reply_run: %v", asst.Extra)
-		}
-		resumedFrames := p.open(p.request(http.MethodGet, "/api/branches/"+r.session+"/events?run="+replyRunID+"&from=round", nil)).rest()
+		//    (c) native branch messages (/api/branches/{id}/messages),
+		//    (d) native tree messages (/api/trees/{id}/messages).
+		resumedFrames := p.open(p.request(http.MethodGet, "/api/branches/"+r.branch+"/events?run="+r.run+"&from=round", nil)).rest()
 		var resRef, resKey string
 		var resIG map[string]any
 		var resGenImages float64
@@ -315,7 +272,7 @@ func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
 				} `json:"node"`
 			} `json:"messages"`
 		}
-		p.call(http.MethodGet, "/api/branches/"+r.session+"/messages", nil, http.StatusOK, &nativeBranch)
+		p.call(http.MethodGet, "/api/branches/"+r.branch+"/messages", nil, http.StatusOK, &nativeBranch)
 		if len(nativeBranch.Messages) != 2 || len(nativeBranch.Messages[1].Node.Parts) != 1 {
 			t.Fatalf("native branch messages = %+v", nativeBranch)
 		}
@@ -343,7 +300,7 @@ func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
 				} `json:"messages"`
 			} `json:"branches"`
 		}
-		p.call(http.MethodGet, "/api/trees/"+r.thread+"/messages", nil, http.StatusOK, &nativeTree)
+		p.call(http.MethodGet, "/api/trees/"+r.tree+"/messages", nil, http.StatusOK, &nativeTree)
 		foundTreeRef := false
 		for _, br := range nativeTree.Branches {
 			for _, m := range br.Messages {
@@ -363,21 +320,18 @@ func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
 			t.Fatalf("native tree messages missing ref=%q key=%q: %+v", streamRef, streamKey, nativeTree)
 		}
 
-		// 5. Re-referencing the generated image by its s3_key in Vision Chat must
+		// 5. Re-referencing the generated image by its key in Vision Chat must
 		//    deduplicate against the historical generated image (sending 1 image, not 2).
-		p.send(map[string]any{
-			"runId":     "vision-reref-1",
-			"threadId":  r.thread,
-			"sessionId": r.session,
-			"messages": []any{map[string]any{
-				"role": "user",
-				"content": []any{
-					map[string]any{"type": "text", "text": "describe this lighthouse again"},
-					map[string]any{"type": "s3_key", "s3Key": streamKey, "mimeType": "image/png"},
+		p.send(r.branch, map[string]any{
+			"key": "vision-reref-1",
+			"message": map[string]any{
+				"parts": []any{
+					map[string]any{"t": "text", "text": "describe this lighthouse again"},
+					map[string]any{"t": "image", "key": streamKey, "mime": "image/png"},
 				},
-			}},
-			"forwardedProps": map[string]any{
-				"mode":  "chat",
+			},
+			"agent": map[string]any{
+				"chat":  true,
 				"model": "up-model",
 			},
 		})
@@ -390,7 +344,7 @@ func TestWiredPureImageEndToEndAndFivePathConsistency(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := countRequestImageURLs(lastReq); got != 1 {
-			t.Fatalf("Vision Chat s3_key re-reference sent %d image_url(s), want 1 (deduplicated)", got)
+			t.Fatalf("Vision Chat key re-reference sent %d image_url(s), want 1 (deduplicated)", got)
 		}
 	})
 }
@@ -448,21 +402,20 @@ func TestWiredAgentImageGenReadDedupAndSecurity(t *testing.T) {
 		t.Cleanup(chatSrv.Close)
 
 		imgUp := newFakeImageUpstream(t, "vivid blue bird")
-		p := newCompatProcWith(t, db, wire.Options{Deploy: imageDeploy(chatSrv.URL+"/v1", imgUp.URL())})
+		p := newWireProcWith(t, db, wire.Options{Deploy: imageDeploy(chatSrv.URL+"/v1", imgUp.URL())})
 		p.start()
 
 		// Turn 1: Agent mode with ONLY "image" group (NO "fs"/"runner" -> files:// reference must be denied!).
-		r1 := p.send(map[string]any{
-			"runId":    "agent-img-1",
-			"messages": []any{userTextMsg("create and inspect a blue bird")},
-			"forwardedProps": map[string]any{
-				"mode":        "agent",
+		r1 := p.send("", map[string]any{
+			"key":     "agent-img-1",
+			"message": map[string]any{"content": "create and inspect a blue bird"},
+			"agent": map[string]any{
 				"model":       "up-model",
 				"image_model": "gpt-image-2.6-sunburst",
-				"agent_config": map[string]any{
-					"system_prompt": "helpful artist",
-					"tools":         []any{"image"},
-					"skills":        []any{},
+				"inline": map[string]any{
+					"instructions": "helpful artist",
+					"tools":        []string{"image"},
+					"skills":       []string{},
 				},
 			},
 		})
@@ -521,15 +474,13 @@ func TestWiredAgentImageGenReadDedupAndSecurity(t *testing.T) {
 			t.Fatalf("Round 3 after Read: sent %d image_url(s), want 1", r3Images)
 		}
 
-		// Turn 2: Switch same branch to Vision Chat (mode: "chat", no Read).
+		// Turn 2: Switch same branch to Vision Chat (chat mode, no Read).
 		// Vision Chat Real-Read MUST deduplicate generate_image + Read via source_ref -> 1 image (NOT 2)!
-		p.send(map[string]any{
-			"runId":     "vision-chat-2",
-			"threadId":  r1.thread,
-			"sessionId": r1.session,
-			"messages":  []any{userTextMsg("what bird is in the image?")},
-			"forwardedProps": map[string]any{
-				"mode":  "chat",
+		p.send(r1.branch, map[string]any{
+			"key":     "vision-chat-2",
+			"message": map[string]any{"content": "what bird is in the image?"},
+			"agent": map[string]any{
+				"chat":  true,
 				"model": "up-model",
 			},
 		})
@@ -652,29 +603,27 @@ func TestWiredParallelGenerateImageAndSwitchNowIsolation(t *testing.T) {
 				{ID: "img-up", Name: "img-up", Format: "openai", BaseURL: imgSrv.URL + "/v1", Key: kernel.NewSecret("sk-i"), Models: []wire.DeployBinding{{ID: "gpt-image-2.6-sunburst"}}},
 			},
 		}
-		p := newCompatProcWith(t, db, wire.Options{Deploy: deploy})
+		p := newWireProcWith(t, db, wire.Options{Deploy: deploy})
 		p.start()
 
-		st := p.open(p.request(http.MethodPost, "/api/v1/chat", map[string]any{
-			"runId":    "parallel-img-switch",
-			"messages": []any{userTextMsg("generate two images in parallel")},
-			"forwardedProps": map[string]any{
-				"mode":        "agent",
+		adm, st := p.startRun("", map[string]any{
+			"key":     "parallel-img-switch",
+			"message": map[string]any{"content": "generate two images in parallel"},
+			"agent": map[string]any{
 				"model":       "up-model",
 				"image_model": "gpt-image-2.6-sunburst",
-				"agent_config": map[string]any{
-					"system_prompt": "artist",
-					"tools":         []any{"image"},
-					"skills":        []any{},
+				"inline": map[string]any{
+					"instructions": "artist",
+					"tools":        []string{"image"},
+					"skills":       []string{},
 				},
 			},
-		}))
-		// Read RUN_STARTED to learn the branch session ID.
+		})
+		// Read RUN_STARTED to confirm stream started.
 		first, ok := st.next()
 		if !ok || first.typ() != "RUN_STARTED" {
 			t.Fatalf("first frame = %v (%v), want RUN_STARTED", first, ok)
 		}
-		sessionID, _ := first.ev["sessionId"].(string)
 
 		// Wait until BOTH parallel generate_image calls are in-flight on imgSrv.
 		for range 2 {
@@ -687,7 +636,7 @@ func TestWiredParallelGenerateImageAndSwitchNowIsolation(t *testing.T) {
 
 		// Issue SwitchNow on the branch while both generate_image calls are in-flight.
 		// Because generate_image runs with Branch == "", it is unaffected AND does NOT clobber the main switch.
-		p.call(http.MethodPost, "/api/v1/sessions/"+sessionID+"/switch-channel", map[string]any{"provider_id": "managed:chat-b"}, http.StatusOK, nil)
+		p.call(http.MethodPost, "/api/branches/"+adm.Branch+"/switch-channel", map[string]any{"to": "managed:chat-b"}, http.StatusOK, nil)
 
 		ungate()
 		rest := st.rest()
@@ -703,7 +652,7 @@ func TestWiredParallelGenerateImageAndSwitchNowIsolation(t *testing.T) {
 	})
 }
 
-func TestWiredCompatQueueFrozenMetadataAndRoundDiscard(t *testing.T) {
+func TestWiredNativeQueueFrozenMetadataAndRoundDiscard(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		b64 := tinyPNGBase64(t)
@@ -766,61 +715,59 @@ func TestWiredCompatQueueFrozenMetadataAndRoundDiscard(t *testing.T) {
 		}))
 		t.Cleanup(chatSrv.Close)
 
-		p := newCompatProcWith(t, db, wire.Options{Deploy: imageDeploy(chatSrv.URL+"/v1", imgSrv.URL+"/v1")})
+		p := newWireProcWith(t, db, wire.Options{Deploy: imageDeploy(chatSrv.URL+"/v1", imgSrv.URL+"/v1")})
 		p.start()
 
 		// 1. Start an active pure-image run and hold it in flight.
-		st := p.open(p.request(http.MethodPost, "/api/v1/chat", map[string]any{
-			"runId":    "busy-pure-1",
-			"messages": []any{userTextMsg("first drawing")},
-			"forwardedProps": map[string]any{
-				"mode":  "chat",
+		adm, st := p.startRun("", map[string]any{
+			"key":     "busy-pure-1",
+			"message": map[string]any{"content": "first drawing"},
+			"agent": map[string]any{
+				"chat":  true,
 				"model": "gpt-image-2.6-sunburst",
 			},
-		}))
+		})
 		first, ok := st.next()
 		if !ok || first.typ() != "RUN_STARTED" {
 			t.Fatalf("first frame = %v (%v), want RUN_STARTED", first, ok)
 		}
-		threadID, _ := first.ev["threadId"].(string)
-		sessionID, _ := first.ev["sessionId"].(string)
 		select {
 		case <-inFlight:
 		case <-time.After(10 * time.Second):
 			t.Fatal("timed out waiting for active pure-image run")
 		}
 
-		// 2. Queue a second pure-image turn via compat POST /api/v1/chat -> 202 receipt MUST include model & image_params.
+		// 2. Queue a second pure-image turn via POST /api/branches/{id}/messages -> 202 receipt MUST include model & image_params.
 		var receipt struct {
 			Deliver     string         `json:"deliver"`
 			Model       string         `json:"model"`
 			ImageParams map[string]any `json:"image_params"`
 		}
-		p.call(http.MethodPost, "/api/v1/chat", map[string]any{
-			"runId":     "queued-pure-2",
-			"threadId":  threadID,
-			"sessionId": sessionID,
-			"messages":  []any{userTextMsg("second drawing")},
-			"forwardedProps": map[string]any{
-				"mode":         "chat",
+		p.call(http.MethodPost, branchesPath+adm.Branch+"/messages", map[string]any{
+			"key":     "queued-pure-2",
+			"queue":   true,
+			"deliver": "run_end",
+			"message": map[string]any{"content": "second drawing"},
+			"agent": map[string]any{
+				"chat":         true,
 				"model":        "glm-image",
 				"image_params": map[string]any{"aspect_ratio": "16:9", "n": 1},
 			},
 		}, http.StatusAccepted, &receipt)
 		if receipt.Deliver != "run_end" || receipt.Model != "glm-image" || receipt.ImageParams["aspect_ratio"] != "16:9" {
-			t.Fatalf("compat 202 queued receipt = %+v, want deliver=run_end model=glm-image aspect_ratio=16:9", receipt)
+			t.Fatalf("202 queued receipt = %+v, want deliver=run_end model=glm-image aspect_ratio=16:9", receipt)
 		}
 
-		// 3. Compat GET /api/v1/sessions/{id}/inbox MUST also return frozen model & image_params.
+		// 3. GET /api/branches/{id}/inbox MUST also return frozen model & image_params.
 		var inboxResp struct {
 			Items []struct {
 				Model       string         `json:"model"`
 				ImageParams map[string]any `json:"image_params"`
 			} `json:"items"`
 		}
-		p.call(http.MethodGet, sessions+sessionID+"/inbox", nil, http.StatusOK, &inboxResp)
+		p.call(http.MethodGet, branchesPath+adm.Branch+"/inbox", nil, http.StatusOK, &inboxResp)
 		if len(inboxResp.Items) != 1 || inboxResp.Items[0].Model != "glm-image" || inboxResp.Items[0].ImageParams["aspect_ratio"] != "16:9" {
-			t.Fatalf("compat GET inbox = %+v, want 1 item with model=glm-image aspect_ratio=16:9", inboxResp)
+			t.Fatalf("GET inbox = %+v, want 1 item with model=glm-image aspect_ratio=16:9", inboxResp)
 		}
 
 		ungate()
@@ -830,11 +777,11 @@ func TestWiredCompatQueueFrozenMetadataAndRoundDiscard(t *testing.T) {
 		}
 
 		// 4. Verify round_discard (preserved=true) path on a fresh chat run whose 1st attempt resets mid-stream.
-		rDisc := p.send(map[string]any{
-			"runId":    "discard-check-1",
-			"messages": []any{userTextMsg("say hello")},
-			"forwardedProps": map[string]any{
-				"mode":  "chat",
+		rDisc := p.send("", map[string]any{
+			"key":     "discard-check-1",
+			"message": map[string]any{"content": "say hello"},
+			"agent": map[string]any{
+				"chat":  true,
 				"model": "up-model",
 			},
 		})

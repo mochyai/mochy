@@ -9,7 +9,6 @@ import (
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	executiondata "github.com/mochyai/mochy/internal/execution/data"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
-	"github.com/mochyai/mochy/internal/host/compat/kit"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	"github.com/mochyai/mochy/internal/inject"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
@@ -77,7 +76,6 @@ var (
 	_ monitorapp.Notifier         = runapp.Stores{}
 	_ monitorapp.Roots            = (*runapp.Runs)(nil)
 	_ monitorapp.Targets          = (*envapp.ResolveWorld)(nil)
-	_ kit.Files                   = (*filesapp.Keys)(nil)
 	_ loopapp.HistoryReader       = (*convapp.Service)(nil)
 	_ loopapp.InputSource         = (*inboxapp.Service)(nil)
 	_ runapp.BranchReader         = (*convapp.Service)(nil)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/wire"
+	"github.com/mochyai/mochy/internal/kernel"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
 )
 
@@ -337,4 +338,37 @@ eino:
 			t.Fatal("negative idle_timeout loaded")
 		}
 	})
+}
+
+func TestParseThinkingLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   any
+		want kernel.ThinkingLevel
+		err  bool
+	}{
+		{"nil", nil, "", false},
+		{"empty", "", "", false},
+		{"true", true, kernel.ThinkingHigh, false},
+		{"false", false, kernel.ThinkingOff, false},
+		{"auto", "auto", kernel.ThinkingAuto, false},
+		{"low", "low", kernel.ThinkingLow, false},
+		{"custom", "deep-1_2", kernel.ThinkingLevel("deep-1_2"), false},
+		{"uppercase", "High", "", true},
+		{"too long", "aaaaaaaaaaaaaaaaaaaaa", "", true},
+		{"number", 42, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseThinkingLevel(tc.in)
+			if tc.err {
+				if !errors.Is(err, errThinking) {
+					t.Fatalf("parseThinkingLevel(%v) = (%q, %v), want errThinking", tc.in, got, err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("parseThinkingLevel(%v) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+			}
+		})
+	}
 }

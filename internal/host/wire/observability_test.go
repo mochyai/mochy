@@ -115,20 +115,19 @@ func TestObservabilityEndToEnd(t *testing.T) {
 			t.Fatalf("traceparent = %q, want trace_id=%s with fresh span_id", apiResp.Header.Get("traceparent"), clientTraceID)
 		}
 
-		// 2b. Production /api/v1/* compat route must resolve to its specific pattern
-		// through wire's nested ServeMux rather than collapsing to "/api/v1".
-		compatReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+rt.Addr()+"/api/v1/models", nil)
+		// 2b. Parameterized native route resolves to its bounded pattern rather than leaking IDs.
+		modelsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+rt.Addr()+"/api/models", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		compatReq.Header.Set("Authorization", "Bearer "+testToken)
-		compatResp, err := testClient.Do(compatReq)
+		modelsReq.Header.Set("Authorization", "Bearer "+testToken)
+		modelsResp, err := testClient.Do(modelsReq)
 		if err != nil {
-			t.Fatalf("GET /api/v1/models: %v", err)
+			t.Fatalf("GET /api/models: %v", err)
 		}
-		compatResp.Body.Close()
-		if compatResp.StatusCode != http.StatusOK {
-			t.Fatalf("GET /api/v1/models status = %d, want 200", compatResp.StatusCode)
+		modelsResp.Body.Close()
+		if modelsResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/models status = %d, want 200", modelsResp.StatusCode)
 		}
 
 		// 3. Main listener MUST NOT expose Prometheus metrics.
@@ -188,7 +187,7 @@ func TestObservabilityEndToEnd(t *testing.T) {
 			`mochy_build_info{version="test-obs",form="single",engine="sqlite"} 1`,
 			"mochy_process_ready 1",
 			"mochy_store_alive 1",
-			`mochy_http_requests_total{method="GET",route="/api/v1/models",status="200"} 1`,
+			`mochy_http_requests_total{method="GET",route="/api/models",status="200"} 1`,
 			"mochy_http_requests_total",
 			"mochy_store_ops_total",
 			"mochy_store_pool_connections",
@@ -202,9 +201,6 @@ func TestObservabilityEndToEnd(t *testing.T) {
 			if !strings.Contains(scrapeBody, want) {
 				t.Errorf("/metrics missing %q\nfull output:\n%s", want, scrapeBody)
 			}
-		}
-		if strings.Contains(scrapeBody, `route="/api/v1"`) {
-			t.Errorf("compat route collapsed to bare /api/v1:\n%s", scrapeBody)
 		}
 
 		// 6. OnMetrics handler serves the same registry.

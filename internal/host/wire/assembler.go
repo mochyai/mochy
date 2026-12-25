@@ -203,7 +203,6 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 		Public:       public,
 		NativeRest:   rest,
 		NativeStream: stream,
-		API:          s.compatAPI(drainingOf(ready)),
 		Daemon:       s.Machine.Daemon,
 		Blob:         s.Files.Blob.Handler,
 		Signed:       s.filesSigned(),

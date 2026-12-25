@@ -7,18 +7,23 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/mochyai/mochy/internal/host/compat/stream"
 )
 
 func TestLostStreamThroughHostChainIsUnexpectedEOF(t *testing.T) {
-	c := Config{Identity: provider{}, Rest: tag("rest"), Stream: tag("stream"), Drain: make(chan struct{})}
-	c.API = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		stream.Serve(w, r, stream.Started{Run: "lost-run"}, stream.Plan{Lost: true, Resumed: true, ResumeOffset: 5}, nil)
+	streamMux := http.NewServeMux()
+	streamMux.HandleFunc("GET /branches/{id}/events", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"type\":\"RUN_STARTED\",\"runId\":\"lost-run\"}\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		panic(http.ErrAbortHandler)
 	})
+	c := Config{Identity: provider{}, Rest: tag("rest"), Stream: tag("stream"), NativeStream: streamMux, Drain: make(chan struct{})}
 	srv := httptest.NewServer(New(c))
 	defer srv.Close()
-	req := httptest.NewRequest("GET", srv.URL+"/api/v1/sessions/branch/events", nil)
+	req := httptest.NewRequest("GET", srv.URL+"/api/branches/branch/events", nil)
 	req.RequestURI = ""
 	resp, err := srv.Client().Do(req)
 	if err != nil {

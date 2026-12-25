@@ -2,7 +2,6 @@ package wiretest
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-// The rest of a sub-agent's life through the Agent tool and the old routes,
+// The rest of a sub-agent's life through the Agent tool and the native routes,
 // each reply read by the run it was written for (routedUpstream): a child
 // that goes to the background without being asked to, a child that asks the
 // user, and a stop of the parent.
@@ -39,16 +38,20 @@ func TestSubagentGoesToTheBackground(t *testing.T) {
 		// sent is how often the user's message is in the history the parent
 		// reads from its next request on.
 		sent int
-		move func(p *compatProc, session string)
+		move func(p *wireProc, branch string)
 	}{
-		{"past the window", window, "Task was moved to the background after running for over ", 0, func(*compatProc, string) {}},
-		{"send-now while parked", 0, "Task was moved to the background (ID: ", 1, func(p *compatProc, session string) {
-			var item struct {
-				ID float64 `json:"id"`
+		{"past the window", window, "Task was moved to the background after running for over ", 0, func(*wireProc, string) {}},
+		{"send-now while parked", 0, "Task was moved to the background (ID: ", 1, func(p *wireProc, branch string) {
+			var queued struct {
+				Item string `json:"item"`
 			}
-			p.call(http.MethodPost, sessions+session+"/inbox", map[string]any{"role": "user",
-				"content": []any{map[string]any{"type": "text", "text": hurry}}}, http.StatusCreated, &item)
-			p.call(http.MethodPatch, fmt.Sprintf("%s%s/inbox/%d", sessions, session, int(item.ID)),
+			p.call(http.MethodPost, branchesPath+branch+"/messages", map[string]any{
+				"key":     "hurry-1",
+				"queue":   true,
+				"deliver": "run_end",
+				"message": map[string]any{"content": hurry},
+			}, http.StatusAccepted, &queued)
+			p.call(http.MethodPatch, "/api/inbox/"+queued.Item+"/delivery",
 				map[string]any{"deliver": "now"}, http.StatusOK, nil)
 		}},
 	}
@@ -61,11 +64,12 @@ func TestSubagentGoesToTheBackground(t *testing.T) {
 					fakeoai.Text("parent carried on"), fakeoai.Text("parent saw the report"))
 				child := fakeoai.New(t, heldBefore(fakeoai.Text("slow report"), hold))
 				p := routedProc(t, db, row.fg, route{fromSubagent("slow work"), child}, route{anyRequest, parent})
-				stream := p.open(p.request(http.MethodPost, "/api/v1/chat", agentChat("run-1", "", "q"))).frames()
+				adm, st := p.startRun("", agentChat("run-1", "q"))
+				stream := st.frames()
 				started := awaitFrame(t, stream, "run start", func(f frame) bool { return f.typ() == "RUN_STARTED" })
-				session, _ := started[0].ev["sessionId"].(string)
+				branch := adm.Branch
 				reached(t, hold)
-				row.move(p, session)
+				row.move(p, branch)
 				ended := awaitFrame(t, stream, "the parent's end", func(f frame) bool { return f.typ() == "RUN_FINISHED" })
 				results := 0
 				for _, f := range append(started, ended...) {
@@ -93,7 +97,7 @@ func TestSubagentGoesToTheBackground(t *testing.T) {
 
 				hold.Release()
 				testkit.Eventually(t, "the wake run's request", testkit.Patience, func() bool { return len(upRequests(t, parent)) == 3 })
-				testkit.Eventually(t, "the wake run to end", testkit.Patience, func() bool { return !p.running(session) })
+				testkit.Eventually(t, "the wake run to end", testkit.Patience, func() bool { return !p.running(branch) })
 				rs = upRequests(t, parent)
 				third := rs[2]
 				if len(rs) != 3 || third.count("slow report") != 1 || !third.has("task_notification") || !third.has("status: completed") {
@@ -119,34 +123,39 @@ func TestSubagentQuestionIsAnsweredOnItsOwnBranch(t *testing.T) {
 			fakeoai.Text("parent saw the choice"))
 		child := fakeoai.New(t, askCall("ask_1"), fakeoai.Text("child used MySQL"))
 		p := routedProc(t, db, 0, route{fromSubagent("pick a database"), child}, route{anyRequest, parent})
-		stream := p.open(p.request(http.MethodPost, "/api/v1/chat", agentChat("run-1", "", "q"))).frames()
-		started := awaitFrame(t, stream, "run start", func(f frame) bool { return f.typ() == "RUN_STARTED" })
-		session, _ := started[0].ev["sessionId"].(string)
+		adm, st := p.startRun("", agentChat("run-1", "q"))
+		stream := st.frames()
+		awaitFrame(t, stream, "run start", func(f frame) bool { return f.typ() == "RUN_STARTED" })
+		branch := adm.Branch
 		var kid string
 		var pending []pendingQuestion
 		testkit.Eventually(t, "the sub-agent's pending question", testkit.Patience, func() bool {
-			c, ok := p.children(session)["call_1"]
+			c, ok := p.children(branch)["call_1"]
 			if !ok {
 				return false
 			}
-			kid, pending = c.Session, p.pendingQuestions(c.Session)
+			kid, pending = c.Branch, p.pendingQuestions(c.Branch)
 			return len(pending) == 1
 		})
-		if pending[0].Status != "pending" || pending[0].ToolCallID == "" {
+		if pending[0].Status != "pending" || pending[0].ToolCallID == "" || pending[0].ID == "" {
 			t.Fatalf("pending question %+v", pending)
 		}
 		if n := len(upRequests(t, parent)); n != 1 {
 			t.Fatalf("parent requests %d while its child waits for an answer, want only the delegating round", n)
 		}
 
-		path := sessions + kid + "/questions/" + pending[0].ToolCallID + "/answer"
-		answers := map[string]any{"answers": []any{
-			map[string]any{"selected": []string{"MySQL"}},
-			map[string]any{"selected": []string{"Auth", "Billing"}}}}
-		var got map[string]string
+		path := "/api/questions/" + pending[0].ID + "/answer"
+		answers := map[string]any{"selections": []any{
+			map[string]any{"labels": []string{"MySQL"}},
+			map[string]any{"labels": []string{"Auth", "Billing"}}}}
+		var got struct {
+			Outcome struct {
+				Kind string `json:"kind"`
+			} `json:"outcome"`
+		}
 		p.call(http.MethodPost, path, answers, http.StatusOK, &got)
-		if got["status"] != "answered" {
-			t.Fatalf("answer = %v", got)
+		if got.Outcome.Kind != "answered" {
+			t.Fatalf("answer = %+v", got)
 		}
 		awaitFrame(t, stream, "the parent's end", func(f frame) bool { return f.typ() == "RUN_FINISHED" })
 		p.call(http.MethodPost, path, answers, http.StatusConflict, nil)
@@ -170,16 +179,16 @@ func TestSubagentQuestionIsAnsweredOnItsOwnBranch(t *testing.T) {
 	})
 }
 
-// parentParkedAgain waits until the run on session has been woken by its
+// parentParkedAgain waits until the run on branch has been woken by its
 // background child's receipt and parked on the foreground call again: its
 // second attempt is over and no third is due.
-func parentParkedAgain(t *testing.T, db store.DB, session string) {
+func parentParkedAgain(t *testing.T, db store.DB, branch string) {
 	t.Helper()
 	testkit.Eventually(t, "the parent to park again", testkit.Patience, func() bool {
 		var seq, state int
 		if err := db.Read(t.Context(), func(_ context.Context, s store.Snapshot) error {
 			return query.Of(s).QueryRow(`SELECT seq, state FROM work_items WHERE kind = 'run.attempt' AND fence_key = ? ORDER BY seq DESC LIMIT 1`,
-				"branch:"+session).Scan(&seq, &state)
+				"branch:"+branch).Scan(&seq, &state)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -203,9 +212,10 @@ func TestParentStopEndsOnlyTheForegroundChild(t *testing.T) {
 		fgUp := fakeoai.New(t, heldBefore(fakeoai.Text("fg report"), fgHold))
 		bgUp := fakeoai.New(t, heldBefore(fakeoai.Text("bg report"), bgHold))
 		p := routedProc(t, db, 0, route{fromSubagent("fg work"), fgUp}, route{fromSubagent("bg work"), bgUp}, route{anyRequest, parent})
-		stream := p.open(p.request(http.MethodPost, "/api/v1/chat", agentChat("run-1", "", "q"))).frames()
-		started := awaitFrame(t, stream, "run start", func(f frame) bool { return f.typ() == "RUN_STARTED" })
-		session, _ := started[0].ev["sessionId"].(string)
+		adm, st := p.startRun("", agentChat("run-1", "q"))
+		stream := st.frames()
+		awaitFrame(t, stream, "run start", func(f frame) bool { return f.typ() == "RUN_STARTED" })
+		branch := adm.Branch
 		reached(t, fgHold)
 		reached(t, bgHold)
 		if n := len(upRequests(t, parent)); n != 1 {
@@ -213,24 +223,24 @@ func TestParentStopEndsOnlyTheForegroundChild(t *testing.T) {
 		}
 		// The background receipt wakes the parent once, which re-parks on the
 		// foreground call; the stop comes after that.
-		parentParkedAgain(t, db, session)
+		parentParkedAgain(t, db, branch)
 
-		p.call(http.MethodPost, sessions+session+"/cancel", nil, http.StatusOK, nil)
+		p.call(http.MethodPost, branchesPath+branch+"/cancel", nil, http.StatusNoContent, nil)
 		ended := awaitFrame(t, stream, "the parent's end", func(f frame) bool { return f.typ() == "RUN_ERROR" || f.typ() == "RUN_FINISHED" })
 		if end := ended[len(ended)-1]; end.typ() != "RUN_ERROR" || end.ev["code"] != "cancelled" {
 			t.Fatalf("the stopped parent ended with %v", end.ev)
 		}
 		testkit.Eventually(t, "the foreground child to end cancelled", testkit.Patience, func() bool {
-			c := p.children(session)["fg"]
+			c := p.children(branch)["fg"]
 			return !c.Running && c.LatestRun != nil && c.LatestRun.Status == "cancelled"
 		})
-		if bg := p.children(session)["bg"]; !bg.Running {
+		if bg := p.children(branch)["bg"]; !bg.Running {
 			t.Fatalf("the stop ended the background child: %+v", bg)
 		}
 
 		bgHold.Release()
 		testkit.Eventually(t, "the background report to wake the parent", testkit.Patience, func() bool { return len(upRequests(t, parent)) == 2 })
-		testkit.Eventually(t, "the wake run to end", testkit.Patience, func() bool { return !p.running(session) })
+		testkit.Eventually(t, "the wake run to end", testkit.Patience, func() bool { return !p.running(branch) })
 		rs := upRequests(t, parent)
 		second := rs[1]
 		if len(rs) != 2 || second.count("bg report") != 1 || !second.has("task_notification") || !second.has("status: completed") {

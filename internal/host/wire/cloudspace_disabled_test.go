@@ -46,13 +46,13 @@ func tinyPNG(t *testing.T) []byte {
 
 // TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead verifies that setting
 // Options.DisableCloudSpace turns off cloud space cleanly across capabilities,
-// routes (/api/v1/cloud-space/* and /api/signed/cloud-space/*), tool
+// routes (/api/cloud-space/* and /api/signed/cloud-space/*), tool
 // registration, and Read of a space reference, while keeping local image
 // reads via ImageStore working.
 func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
-		p := newCompatProcWith(t, db, Options{DisableCloudSpace: true})
+		p := newWireProcWith(t, db, Options{DisableCloudSpace: true})
 
 		// 1. /capabilities reports cloud_space: false (vs true when enabled).
 		var caps struct {
@@ -62,16 +62,14 @@ func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 		if caps.CloudSpace {
 			t.Fatalf("capabilities.cloud_space = true with DisableCloudSpace, want false")
 		}
-		pOn := newCompatProcWith(t, db, Options{})
+		pOn := newWireProcWith(t, db, Options{})
 		pOn.call(http.MethodGet, "/capabilities", nil, http.StatusOK, &caps)
 		if !caps.CloudSpace {
 			t.Fatalf("capabilities.cloud_space = false by default, want true")
 		}
 
-		// 2. Cloud space API (compat + native) and signed upload routes are not mounted (404).
+		// 2. Cloud space API and signed upload routes are not mounted (404).
 		for _, rt := range []struct{ method, path string }{
-			{http.MethodGet, "/api/v1/cloud-space/files"},
-			{http.MethodPost, "/api/v1/cloud-space/upload-plan"},
 			{http.MethodGet, "/api/cloud-space/files"},
 			{http.MethodPost, "/api/cloud-space/upload-plan"},
 			{http.MethodPut, "/api/signed/cloud-space/any-grant"},
@@ -101,7 +99,7 @@ func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 			UploadURL string `json:"upload_url"`
 			S3Key     string `json:"s3_key"`
 		}
-		p.call(http.MethodPost, "/api/v1/files/presign-upload", map[string]string{
+		p.call(http.MethodPost, "/api/files/presign-upload", map[string]string{
 			"filename":     "pic.png",
 			"content_type": "image/png",
 		}, http.StatusOK, &preResp)
@@ -109,7 +107,7 @@ func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 			t.Fatalf("presign-upload with DisableCloudSpace = %+v, want upload_url and s3_key", preResp)
 		}
 
-		// 3. GET /api/tools and GET /api/v1/registry/tools omit all cloud tools and s3 group.
+		// 3. GET /api/tools omits all cloud tools.
 		var toolsResp struct {
 			Tools []toolsapp.ToolEntry `json:"tools"`
 		}
@@ -131,13 +129,6 @@ func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 			if !registered[present] {
 				t.Errorf("GET /api/tools missing %q with DisableCloudSpace", present)
 			}
-		}
-		var regResp struct {
-			Tools []string `json:"tools"`
-		}
-		p.call(http.MethodGet, "/api/v1/registry/tools", nil, http.StatusOK, &regResp)
-		if slices.Contains(regResp.Tools, "s3") {
-			t.Fatalf("/api/v1/registry/tools = %v, should omit s3 when DisableCloudSpace", regResp.Tools)
 		}
 
 		// 4. Read of a space reference is refused, a retired files:// one names
@@ -185,7 +176,7 @@ func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 // fake World, in the agent mode with the fs group on.
 func toolStack(t *testing.T, db store.DB, opt Options) (*stack, toolrt.Scope) {
 	t.Helper()
-	plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "compat-root")
+	plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "wire-root")
 	s, err := buildStack(t.Context(), db, testKeys(t), plan, catalogWith(nil), opt, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +209,7 @@ func TestDisableCloudSpaceKeepsChatAttachments(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
 		up := fakeoai.New(t, fakeoai.Reply{Content: []string{"a dot"}})
-		p := newCompatProcWith(t, db, Options{DisableCloudSpace: true})
+		p := newWireProcWith(t, db, Options{DisableCloudSpace: true})
 		p.start()
 		p.configureModel(up, []string{"text", "image"})
 		data := testPNG(t, 120)
@@ -226,7 +217,7 @@ func TestDisableCloudSpaceKeepsChatAttachments(t *testing.T) {
 			UploadURL string `json:"upload_url"`
 			S3Key     string `json:"s3_key"`
 		}
-		p.call(http.MethodPost, filesAPI+"presign-upload", map[string]any{"filename": "dot.png", "content_type": "image/png"}, http.StatusOK, &pre)
+		p.call(http.MethodPost, "/api/files/presign-upload", map[string]any{"filename": "dot.png", "content_type": "image/png"}, http.StatusOK, &pre)
 		put, err := http.NewRequestWithContext(t.Context(), http.MethodPut, p.srv.URL+pre.UploadURL, bytes.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
@@ -234,9 +225,22 @@ func TestDisableCloudSpaceKeepsChatAttachments(t *testing.T) {
 		put.Header.Set("Content-Type", "image/png")
 		p.do(put, http.StatusCreated, nil)
 
-		fs := p.open(p.request(http.MethodPost, "/api/v1/chat", p.imageChat("run-img", "what is it", s3Part(pre.S3Key)))).rest()
-		if end := fs[len(fs)-1]; end.typ() != "RUN_FINISHED" {
-			t.Fatalf("chat ended %v (%v)", end.ev, types(fs))
+		var adm struct {
+			Run    string `json:"run"`
+			Branch string `json:"branch"`
+		}
+		p.call(http.MethodPost, "/api/trees", map[string]any{
+			"key":   "run-img",
+			"agent": map[string]any{"preset_id": p.agent},
+			"message": map[string]any{
+				"parts": []map[string]any{
+					{"t": "text", "text": "what is it"},
+					{"t": "image", "key": pre.S3Key, "mime": "image/png"},
+				},
+			},
+		}, http.StatusAccepted, &adm)
+		if end := readNativeTerminalType(t, p, adm.Branch, adm.Run, testClient); end != "RUN_FINISHED" {
+			t.Fatalf("chat ended %s, want RUN_FINISHED", end)
 		}
 		want := "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
 		if urls := dataURLs(t, up); len(urls) != 1 || urls[0] != want {
@@ -283,21 +287,30 @@ func TestReadSpaceReferenceReadsSpacePathsOnly(t *testing.T) {
 	})
 }
 
-// TestCompatChatContextStateAndHistoryInstructionsHash verifies that a live
-// chat run streams the AG-UI CUSTOM context_state event and GET /api/v1/sessions/{id}
-// exposes the matching instructions_hash.
-func TestCompatChatContextStateAndHistoryInstructionsHash(t *testing.T) {
+// TestNativeChatContextStateAndHistoryInstructionsHash verifies that a live
+// chat run streams the AG-UI CUSTOM context_state event and native history and
+// messages endpoints expose the matching instructions_hash.
+func TestNativeChatContextStateAndHistoryInstructionsHash(t *testing.T) {
 	t.Parallel()
 	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
 		up := fakeoai.New(t, fakeoai.Text("hello"))
-		p := newCompatProc(t, db)
+		p := newWireProc(t, db)
 		p.start()
 		p.configure(up)
 
-		r := p.send(p.chat("run-ctx", "", "hi"))
+		var adm struct {
+			Run    string `json:"run"`
+			Branch string `json:"branch"`
+		}
+		p.call(http.MethodPost, "/api/trees", map[string]any{
+			"key":     "run-ctx",
+			"message": map[string]any{"content": "hi"},
+			"agent":   map[string]any{"preset_id": p.agent},
+		}, http.StatusAccepted, &adm)
+		frames := readNativeEvents(t, p, adm.Branch, adm.Run, testClient)
 		var gotHash string
-		for _, f := range r.frames {
-			if f.typ() == "CUSTOM" && f.ev["name"] == "context_state" {
+		for _, f := range frames {
+			if f.typ() == "CUSTOM" && f.ev["name"] == "mochy.context_state" {
 				b, err := json.Marshal(f.ev["value"])
 				if err != nil {
 					t.Fatal(err)
@@ -312,32 +325,22 @@ func TestCompatChatContextStateAndHistoryInstructionsHash(t *testing.T) {
 			}
 		}
 		wantHash := msgwire.InstructionsHash("test")
-		if r.session == "" {
-			t.Fatalf("missing RUN_STARTED sessionId in frames")
-		}
 		if gotHash != wantHash {
 			t.Fatalf("SSE context_state instructions_hash = %q, want %q", gotHash, wantHash)
-		}
-		var hist struct {
-			InstructionsHash string `json:"instructions_hash"`
-		}
-		p.call(http.MethodGet, "/api/v1/sessions/"+r.session, nil, http.StatusOK, &hist)
-		if hist.InstructionsHash != wantHash {
-			t.Fatalf("GET /api/v1/sessions/%s instructions_hash = %q, want %q", r.session, hist.InstructionsHash, wantHash)
 		}
 		var nativeHist struct {
 			InstructionsHash string `json:"instructions_hash"`
 		}
-		p.call(http.MethodGet, "/api/branches/"+r.session+"/history", nil, http.StatusOK, &nativeHist)
+		p.call(http.MethodGet, "/api/branches/"+adm.Branch+"/history", nil, http.StatusOK, &nativeHist)
 		if nativeHist.InstructionsHash != wantHash {
-			t.Fatalf("GET /api/branches/%s/history instructions_hash = %q, want %q", r.session, nativeHist.InstructionsHash, wantHash)
+			t.Fatalf("GET /api/branches/%s/history instructions_hash = %q, want %q", adm.Branch, nativeHist.InstructionsHash, wantHash)
 		}
 		var nativeMsgs struct {
 			InstructionsHash string `json:"instructions_hash"`
 		}
-		p.call(http.MethodGet, "/api/branches/"+r.session+"/messages", nil, http.StatusOK, &nativeMsgs)
+		p.call(http.MethodGet, "/api/branches/"+adm.Branch+"/messages", nil, http.StatusOK, &nativeMsgs)
 		if nativeMsgs.InstructionsHash != wantHash {
-			t.Fatalf("GET /api/branches/%s/messages instructions_hash = %q, want %q", r.session, nativeMsgs.InstructionsHash, wantHash)
+			t.Fatalf("GET /api/branches/%s/messages instructions_hash = %q, want %q", adm.Branch, nativeMsgs.InstructionsHash, wantHash)
 		}
 	})
 }
@@ -349,7 +352,7 @@ func TestFileSpaceConvergenceWiring(t *testing.T) {
 	t.Parallel()
 	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
 		up := fakeoai.New(t, fakeoai.Reply{Content: []string{"looks good"}})
-		p := newCompatProc(t, db)
+		p := newWireProc(t, db)
 		p.start()
 		p.configureModel(up, []string{"text", "image"})
 
@@ -387,10 +390,24 @@ func TestFileSpaceConvergenceWiring(t *testing.T) {
 		}
 		p.call(http.MethodPost, "/api/files/commit", map[string]string{"object_id": pre.ObjectID}, http.StatusOK, &committed)
 
-		r := p.send(p.imageChat("run-conv", "inspect diagram", s3Part(committed.S3Key)))
-		if r.session == "" {
-			t.Fatalf("missing session id from chat run")
+		var adm struct {
+			Run    string `json:"run"`
+			Branch string `json:"branch"`
 		}
+		p.call(http.MethodPost, "/api/trees", map[string]any{
+			"key":   "run-conv",
+			"agent": map[string]any{"preset_id": p.agent},
+			"message": map[string]any{
+				"parts": []map[string]any{
+					{"t": "text", "text": "inspect diagram"},
+					{"t": "image", "key": committed.S3Key, "mime": "image/png"},
+				},
+			},
+		}, http.StatusAccepted, &adm)
+		if end := readNativeTerminalType(t, p, adm.Branch, adm.Run, testClient); end != "RUN_FINISHED" {
+			t.Fatalf("chat run ended with %s, want RUN_FINISHED", end)
+		}
+		branch := adm.Branch
 
 		// GET /api/branches/{id}/files lists the bound upload with its file_id & path.
 		var bf struct {
@@ -401,9 +418,9 @@ func TestFileSpaceConvergenceWiring(t *testing.T) {
 				Deleted bool   `json:"deleted"`
 			} `json:"files"`
 		}
-		p.call(http.MethodGet, "/api/branches/"+r.session+"/files", nil, http.StatusOK, &bf)
+		p.call(http.MethodGet, "/api/branches/"+branch+"/files", nil, http.StatusOK, &bf)
 		if len(bf.Files) != 1 || bf.Files[0].FileID == "" || bf.Files[0].Path == "" || bf.Files[0].Ref == "" {
-			t.Fatalf("GET /api/branches/%s/files = %+v, want 1 bound upload", r.session, bf.Files)
+			t.Fatalf("GET /api/branches/%s/files = %+v, want 1 bound upload", branch, bf.Files)
 		}
 		fileID, ref := bf.Files[0].FileID, bf.Files[0].Ref
 
@@ -429,7 +446,7 @@ func TestFileSpaceConvergenceWiring(t *testing.T) {
 		if before.Tree == "" || before.Title != "inspect diagram" || before.Path != "Uploads/"+before.Name+"/" || !strings.HasPrefix(bf.Files[0].Path, before.Path) {
 			t.Fatalf("folder = %+v for %s", before, bf.Files[0].Path)
 		}
-		p.call(http.MethodPatch, "/api/branches/"+r.session, map[string]string{"title": "Budget / revised"}, http.StatusNoContent, nil)
+		p.call(http.MethodPatch, "/api/branches/"+branch, map[string]string{"title": "Budget / revised"}, http.StatusNoContent, nil)
 		after := listUpload()
 		if before.Version == 0 || after.Version <= before.Version || after.Title != "Budget / revised" || after.Name != before.Name || after.Path != before.Path || after.Tree != before.Tree {
 			t.Fatalf("rename changed folder binding or left stale title: %+v -> %+v", before, after)
@@ -449,8 +466,8 @@ func TestFileSpaceConvergenceWiring(t *testing.T) {
 			} `json:"references"`
 		}
 		p.call(http.MethodGet, "/api/cloud-space/entries/"+fileID+"/references", nil, http.StatusOK, &refs)
-		if len(refs.References) != 1 || refs.References[0].BranchID != r.session {
-			t.Fatalf("GET references = %+v, want branch %q", refs.References, r.session)
+		if len(refs.References) != 1 || refs.References[0].BranchID != branch {
+			t.Fatalf("GET references = %+v, want branch %q", refs.References, branch)
 		}
 
 		// Unforced delete is blocked with 409; forced delete with impact_token succeeds and revokes content to 410 Gone.
@@ -470,7 +487,7 @@ func TestFileSpaceConvergenceWiring(t *testing.T) {
 		var gone struct {
 			Error string `json:"error"`
 		}
-		p.call(http.MethodGet, "/api/branches/"+r.session+"/attachments/content?ref="+url.QueryEscape(ref), nil, http.StatusGone, &gone)
+		p.call(http.MethodGet, "/api/branches/"+branch+"/attachments/content?ref="+url.QueryEscape(ref), nil, http.StatusGone, &gone)
 		if gone.Error != "attachment_deleted" {
 			t.Fatalf("revoked attachment content = %+v, want attachment_deleted", gone)
 		}
@@ -484,7 +501,7 @@ func TestFilePartAdmissionRoundTrip(t *testing.T) {
 	t.Parallel()
 	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
 		up := fakeoai.New(t, fakeoai.Reply{Content: []string{"received both files"}})
-		p := newCompatProc(t, db)
+		p := newWireProc(t, db)
 		p.start()
 		p.configureModel(up, []string{"text", "image"})
 		var ag struct {

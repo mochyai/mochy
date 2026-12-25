@@ -1,17 +1,45 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/mochyai/mochy/internal/host/compat/kit"
 	"github.com/mochyai/mochy/internal/host/wire"
 	"github.com/mochyai/mochy/internal/kernel"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 )
+
+// errThinking reports a deploy config thinking value that is not null, a bool, or a level.
+var errThinking = errors.New("thinking must be null, auto or a level: lowercase letters, digits, - or _, at most 20")
+
+// parseThinkingLevel reads a deploy config thinking value: null and "" are
+// unset; bool true maps to high and false to off; a string must be a valid
+// thinking level word.
+func parseThinkingLevel(v any) (kernel.ThinkingLevel, error) {
+	switch v := v.(type) {
+	case nil:
+		return "", nil
+	case bool:
+		if v {
+			return kernel.ThinkingHigh, nil
+		}
+		return kernel.ThinkingOff, nil
+	case string:
+		if v == "" {
+			return "", nil
+		}
+		l, err := kernel.ParseThinkingLevel(v)
+		if err != nil {
+			return "", errThinking
+		}
+		return l, nil
+	}
+	return "", errThinking
+}
 
 // deployFile is the old config file (internal/conf Config), which the
 // server accepts as it is: -conf or --deploy-config, YAML or JSON. Its
@@ -222,7 +250,7 @@ func deployOf(f *deployFile, path string, getenv func(string) string) (cfg *wire
 		skills = DefaultSkillsDir
 	}
 	ad := e.AgentDefaults
-	level, err := kit.ThinkingOf(ad.Thinking)
+	level, err := parseThinkingLevel(ad.Thinking)
 	if err != nil {
 		return nil, "", fmt.Errorf("server: deploy config %s: eino.agent_defaults.thinking: %w", path, err)
 	}

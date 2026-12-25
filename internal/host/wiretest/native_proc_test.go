@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -18,31 +19,32 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-// compatProc is one assembled server over a shared store, its readiness
+// wireProc is one assembled server over a shared store, its readiness
 // set by the test as Boot's Process would be. Its HTTP is served by a
 // test server; its work loops run only after start.
-type compatProc struct {
+type wireProc struct {
 	t      *testing.T
 	rt     app.Runtime
 	srv    *httptest.Server
 	client *http.Client
 }
 
-func newCompatProcWith(t *testing.T, db store.DB, opt wire.Options) *compatProc {
+func newWireProcWith(t *testing.T, db store.DB, opt wire.Options) *wireProc {
 	t.Helper()
 	rt := assembleWith(t, db, opt)
-	p := &compatProc{t: t, rt: rt, srv: httptest.NewServer(rt.Handler()), client: &http.Client{Timeout: 30 * time.Second}}
+	p := &wireProc{t: t, rt: rt, srv: httptest.NewServer(rt.Handler()), client: &http.Client{Timeout: 30 * time.Second}}
 	t.Cleanup(p.srv.Close)
 	return p
 }
-func (p *compatProc) start() {
+
+func (p *wireProc) start() {
 	p.t.Helper()
 	if err := p.rt.Start(p.t.Context()); err != nil {
 		p.t.Fatal(err)
 	}
 }
 
-func (p *compatProc) request(method, path string, body any) *http.Request {
+func (p *wireProc) request(method, path string, body any) *http.Request {
 	p.t.Helper()
 	var r io.Reader
 	if body != nil {
@@ -62,7 +64,7 @@ func (p *compatProc) request(method, path string, body any) *http.Request {
 }
 
 // call sends a JSON request and decodes a JSON answer into out (nil skips).
-func (p *compatProc) call(method, path string, body any, want int, out any) {
+func (p *wireProc) call(method, path string, body any, want int, out any) {
 	p.t.Helper()
 	resp, err := p.client.Do(p.request(method, path, body))
 	if err != nil {
@@ -80,7 +82,7 @@ func (p *compatProc) call(method, path string, body any, want int, out any) {
 	}
 }
 
-// frame is one old SSE event.
+// frame is one SSE event.
 type frame struct {
 	id string
 	ev map[string]any
@@ -88,15 +90,15 @@ type frame struct {
 
 func (f frame) typ() string { s, _ := f.ev["type"].(string); return s }
 
-// oldStream is an open old event stream.
-type oldStream struct {
+// runStream is an open native event stream.
+type runStream struct {
 	t    *testing.T
 	resp *http.Response
 	sc   *bufio.Scanner
 }
 
 // open sends req and returns its stream; a status other than 200 fails.
-func (p *compatProc) open(req *http.Request) *oldStream {
+func (p *wireProc) open(req *http.Request) *runStream {
 	p.t.Helper()
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -107,11 +109,13 @@ func (p *compatProc) open(req *http.Request) *oldStream {
 		b, _ := io.ReadAll(resp.Body)
 		p.t.Fatalf("%s %s = %d %s, want a stream", req.Method, req.URL.Path, resp.StatusCode, b)
 	}
-	return &oldStream{t: p.t, resp: resp, sc: bufio.NewScanner(resp.Body)}
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	return &runStream{t: p.t, resp: resp, sc: sc}
 }
 
 // next reads the next frame; ok is false at the end of the stream.
-func (s *oldStream) next() (frame, bool) {
+func (s *runStream) next() (frame, bool) {
 	var f frame
 	for s.sc.Scan() {
 		line := s.sc.Text()
@@ -129,7 +133,7 @@ func (s *oldStream) next() (frame, bool) {
 }
 
 // rest reads the stream to its end.
-func (s *oldStream) rest() []frame {
+func (s *runStream) rest() []frame {
 	var fs []frame
 	for f, ok := s.next(); ok; f, ok = s.next() {
 		fs = append(fs, f)
@@ -155,56 +159,94 @@ func lastID(fs []frame) string {
 	return ""
 }
 
-const sessions = "/api/v1/sessions/"
+const (
+	branchesPath = "/api/branches/"
+	activityPath = "/api/activity/list"
+)
 
-type oldMessage struct {
-	ID       int64          `json:"id"`
-	ParentID int64          `json:"parent_id"`
-	Role     string         `json:"role"`
-	Content  string         `json:"content"`
-	Session  string         `json:"session"`
-	Created  time.Time      `json:"created_at"`
-	Starts   bool           `json:"starts_branch"`
-	Extra    map[string]any `json:"extra"`
-	Branch   *struct {
-		Current int `json:"current"`
-		Total   int `json:"total"`
-		Options []struct {
-			MessageID int64  `json:"message_id"`
-			SessionID string `json:"session_id"`
-		} `json:"options"`
-	} `json:"branch"`
+type branchPart struct {
+	T    string `json:"t"`
+	Text string `json:"text"`
+	Key  string `json:"key"`
+	Ref  string `json:"ref"`
 }
 
-type oldHistory struct {
-	Messages []oldMessage `json:"messages"`
+type branchNode struct {
+	ID    string       `json:"id"`
+	Role  string       `json:"role"`
+	Parts []branchPart `json:"parts"`
 }
 
-// run is one finished old chat: its ids and frames.
-type run struct {
-	thread, session string
-	frames          []frame
+func (n branchNode) text() string {
+	var b strings.Builder
+	for _, p := range n.Parts {
+		if p.T == "text" {
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
 }
 
-// send posts body and reads its stream to the end.
-func (p *compatProc) send(body map[string]any) run {
+type branchMessage struct {
+	No       int64      `json:"no"`
+	ParentNo int64      `json:"parent_no"`
+	Node     branchNode `json:"node"`
+}
+
+type branchHistory struct {
+	Messages []branchMessage `json:"messages"`
+}
+
+// runResult is one finished native run: its ids and frames.
+type runResult struct {
+	tree, branch, run, exec string
+	frames                  []frame
+}
+
+// admit starts a new tree when branch is empty, or sends a message on branch.
+func (p *wireProc) admit(branch string, body map[string]any) nativeAdmission {
 	p.t.Helper()
-	fs := p.open(p.request(http.MethodPost, "/api/v1/chat", body)).rest()
+	path := "/api/trees"
+	if branch != "" {
+		path = branchesPath + branch + "/messages"
+	}
+	var adm nativeAdmission
+	p.call(http.MethodPost, path, body, http.StatusAccepted, &adm)
+	return adm
+}
+
+// openRun opens the native SSE stream pinned to adm.Run.
+func (p *wireProc) openRun(adm nativeAdmission) *runStream {
+	p.t.Helper()
+	q := url.Values{"run": {adm.Run}}
+	return p.open(p.request(http.MethodGet, branchesPath+url.PathEscape(adm.Branch)+"/events?"+q.Encode(), nil))
+}
+
+// startRun admits a run and immediately opens its SSE stream.
+func (p *wireProc) startRun(branch string, body map[string]any) (nativeAdmission, *runStream) {
+	p.t.Helper()
+	adm := p.admit(branch, body)
+	return adm, p.openRun(adm)
+}
+
+// send admits body on branch (or a new tree if empty) and reads its stream to the end.
+func (p *wireProc) send(branch string, body map[string]any) runResult {
+	p.t.Helper()
+	adm, st := p.startRun(branch, body)
+	fs := st.rest()
 	if len(fs) == 0 || fs[0].typ() != "RUN_STARTED" {
 		p.t.Fatalf("chat stream = %v, want RUN_STARTED first", types(fs))
 	}
 	if end := fs[len(fs)-1]; end.typ() != "RUN_FINISHED" {
 		p.t.Fatalf("chat ended %v (%v)", end.ev, types(fs))
 	}
-	th, _ := fs[0].ev["threadId"].(string)
-	s, _ := fs[0].ev["sessionId"].(string)
-	return run{thread: th, session: s, frames: fs}
+	return runResult{tree: adm.Tree, branch: adm.Branch, run: adm.Run, exec: adm.Exec, frames: fs}
 }
 
-func (p *compatProc) history(session string) oldHistory {
+func (p *wireProc) history(branch string) branchHistory {
 	p.t.Helper()
-	var h oldHistory
-	p.call(http.MethodGet, sessions+session, nil, http.StatusOK, &h)
+	var h branchHistory
+	p.call(http.MethodGet, branchesPath+branch+"/messages", nil, http.StatusOK, &h)
 	return h
 }
 
@@ -217,44 +259,39 @@ func reached(t *testing.T, g *fakeoai.Gate) {
 	}
 }
 
-const activityPath = "/api/v1/sessions/activity"
-
-// oldRun is the old ActivityRun.
-type oldRun struct {
-	RunID   string `json:"run_id"`
-	Session string `json:"session_id"`
-	Status  string `json:"status"`
-	Final   *int64 `json:"final_message_id"`
+type activityRun struct {
+	RunID  string `json:"run_id"`
+	Status string `json:"status"`
+	Final  int64  `json:"final_message_id"`
 }
 
-// oldEntry is the old BranchActivity, with Raw holding every key it sent.
-type oldEntry struct {
-	Session     string   `json:"session_id"`
-	Tree        string   `json:"tree_id"`
-	Title       string   `json:"title"`
-	LastMessage string   `json:"last_message"`
-	Pinned      bool     `json:"pinned"`
-	UpdatedAt   string   `json:"updated_at"`
-	Running     bool     `json:"running"`
-	HasUnread   bool     `json:"has_unread"`
-	Marked      bool     `json:"marked_unread"`
-	ActiveRun   *oldRun  `json:"active_run"`
-	LatestRun   *oldRun  `json:"latest_run"`
-	UnreadRuns  []oldRun `json:"unread_runs"`
-	PathEnd     int64    `json:"path_end"`
+type activityEntry struct {
+	Branch      string        `json:"branch_id"`
+	Tree        string        `json:"tree_id"`
+	Title       string        `json:"title"`
+	LastMessage string        `json:"last_message"`
+	Pinned      bool          `json:"pinned"`
+	UpdatedAt   string        `json:"updated_at"`
+	Running     bool          `json:"running"`
+	HasUnread   bool          `json:"has_unread"`
+	Marked      bool          `json:"marked_unread"`
+	ActiveRun   *activityRun  `json:"active_run"`
+	LatestRun   *activityRun  `json:"latest_run"`
+	UnreadRuns  []activityRun `json:"unread_runs"`
+	PathEnd     int64         `json:"path_end"`
 	Responders  []struct {
 		Model string `json:"model"`
 	} `json:"responders"`
 }
 
-type oldTree struct {
-	Deleted  bool       `json:"deleted"`
-	Version  int64      `json:"version"`
-	Branches []oldEntry `json:"branches"`
+type activityTree struct {
+	Deleted  bool            `json:"deleted"`
+	Version  int64           `json:"version"`
+	Branches []activityEntry `json:"branches"`
 }
 
-type oldActivities struct {
-	Activities map[string]oldTree `json:"activities"`
+type activitySnapshot struct {
+	Trees map[string]activityTree `json:"trees"`
 }
 
 func upDeploy(up *fakeoai.Server) *wire.DeployConfig { return upDeployAt(up.URL()) }

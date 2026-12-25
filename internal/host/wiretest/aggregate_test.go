@@ -77,16 +77,47 @@ func newAggregateAgent(s *nativeAPI) string {
 	return a.ID
 }
 
+func bindPublishedChannel(s *nativeAPI, clientKey, upstream string, up *fakeoai.Server) {
+	s.t.Helper()
+	var ch struct {
+		ID string `json:"id"`
+	}
+	s.call(http.MethodPost, "/api/channels", map[string]any{
+		"client_key": clientKey,
+		"name":       clientKey,
+		"base_url":   up.URL(),
+		"format":     "openai",
+		"formats":    []string{"openai"},
+		"location":   map[string]any{"kind": "server"},
+		"key":        map[string]any{"plain": "example-" + clientKey},
+	}, http.StatusCreated, &ch)
+	var models []struct {
+		ID      string `json:"id"`
+		Key     string `json:"key"`
+		Version int    `json:"version"`
+	}
+	s.call(http.MethodGet, "/api/models", nil, http.StatusOK, &models)
+	at := slices.IndexFunc(models, func(m struct {
+		ID      string `json:"id"`
+		Key     string `json:"key"`
+		Version int    `json:"version"`
+	}) bool {
+		return m.Key == "published"
+	})
+	if at < 0 {
+		s.t.Fatalf("missing published model in catalog %+v", models)
+	}
+	s.call(http.MethodPost, "/api/catalog/"+models[at].ID+"/bind", map[string]any{
+		"version":  models[at].Version,
+		"channel":  ch.ID,
+		"upstream": upstream,
+	}, http.StatusOK, nil)
+}
+
 func configurePersonalRoute(s *nativeAPI, up *fakeoai.Server, order []string) {
 	s.t.Helper()
-	s.call(http.MethodPost, "/api/v1/providers", map[string]any{
-		"id": "personal", "name": "personal", "api_key": "example-personal",
-		"base_url": up.URL(), "supported_formats": []string{"openai"},
-	}, http.StatusCreated, nil)
-	s.call(http.MethodPost, "/api/v1/providers/personal/bindings", map[string]string{
-		"model_id": "published", "override_api_id": "personal",
-	}, http.StatusCreated, nil)
-	s.call(http.MethodPost, "/api/v1/providers/reorder", map[string]any{"ids": order}, http.StatusNoContent, nil)
+	bindPublishedChannel(s, "personal", "personal", up)
+	s.call(http.MethodPost, "/api/channels/reorder", map[string]any{"ids": order}, http.StatusNoContent, nil)
 }
 
 func checkAggregateSourceRequests(t *testing.T, up *fakeoai.Server, want []string) {
@@ -183,7 +214,7 @@ func TestAggregateRoutesThroughUserAndSourceOrder(t *testing.T) {
 				})
 				configurePersonalRoute(s, up, tc.order)
 				if tc.manual {
-					s.call(http.MethodPut, "/api/v1/preferences", map[string]bool{"manual_channel_switch": true}, http.StatusOK, nil)
+					s.call(http.MethodPut, "/api/model/settings", map[string]bool{"manual_channel_switch": true}, http.StatusOK, nil)
 				}
 				adm := s.newTree(newAggregateAgent(s), "hello")
 				events := s.openStream(adm).toEnd()
@@ -280,29 +311,23 @@ func TestStopActiveAggregateSource(t *testing.T) {
 }
 
 // TestTargetedPublicSwitchDuringSourceBackoff verifies that a targeted switch
-// via the old HTTP route interrupts an aggregate source's retry backoff and
-// emits the public provider_fallback notice to the chosen personal channel.
+// interrupts an aggregate source's retry backoff and emits the public
+// provider_fallback notice to the chosen personal channel.
 func TestTargetedPublicSwitchDuringSourceBackoff(t *testing.T) {
 	t.Parallel()
 	matrix.One(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		up := fakeoai.New(t, fakeoai.Fail(503, "busy"), fakeoai.Text("selected"))
 		policy := modeldomain.RetryPolicy{MaxRetries: 1, InitialDelay: 2 * time.Minute, MaxDelay: 2 * time.Minute}
 		s := startNative(t, db, wire.Options{Deploy: aggregateDeployConfig(up, 100, policy)})
-		s.call(http.MethodPost, "/api/v1/providers", map[string]any{
-			"id": "middle", "name": "middle", "api_key": "example-middle",
-			"base_url": up.URL(), "supported_formats": []string{"openai"},
-		}, http.StatusCreated, nil)
-		s.call(http.MethodPost, "/api/v1/providers/middle/bindings", map[string]string{
-			"model_id": "published", "override_api_id": "middle",
-		}, http.StatusCreated, nil)
+		bindPublishedChannel(s, "middle", "middle", up)
 		configurePersonalRoute(s, up, []string{"managed:public", "middle", "personal"})
 		from := time.Now().UTC().Add(-time.Minute)
 		adm := s.newTree(newAggregateAgent(s), "hello")
 		if rows := s.waitUsage(adm.Tree, from, 1); rows[0].Status != "failed" {
 			t.Fatalf("first attempt %+v", rows)
 		}
-		s.call(http.MethodPost, "/api/v1/sessions/"+adm.Branch+"/switch-channel", map[string]string{
-			"from_provider_id": "managed:public", "provider_id": "personal",
+		s.call(http.MethodPost, "/api/branches/"+adm.Branch+"/switch-channel", map[string]string{
+			"from": "managed:public", "to": "personal",
 		}, http.StatusOK, nil)
 		deadline := time.Now().Add(15 * time.Second)
 		events := s.openStreamBy(adm, deadline).toEndBy(deadline)

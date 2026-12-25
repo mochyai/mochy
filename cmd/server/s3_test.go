@@ -60,7 +60,7 @@ func smokeS3(t *testing.T, dsn, dir string, env []string) {
 	})
 }
 
-// uploadFile stores data through the old upload route and returns its key.
+// uploadFile stores data through the native upload route and returns its key.
 func uploadFile(t *testing.T, base, token, name, data string) string {
 	t.Helper()
 	var body bytes.Buffer
@@ -74,7 +74,7 @@ func uploadFile(t *testing.T, base, token, name, data string) string {
 	var out struct {
 		S3Key string `json:"s3_key"`
 	}
-	call(t, http.MethodPost, base+"/api/v1/files/upload-to-s3", token, mw.FormDataContentType(), &body, &out)
+	call(t, http.MethodPost, base+"/api/files/upload", token, mw.FormDataContentType(), &body, &out)
 	if !strings.HasPrefix(out.S3Key, "u/") {
 		t.Fatalf("upload key %q", out.S3Key)
 	}
@@ -86,7 +86,7 @@ func downloadURL(t *testing.T, base, token, key string) string {
 	var out struct {
 		URL string `json:"url"`
 	}
-	call(t, http.MethodGet, base+"/api/v1/files/download-url?s3_key="+url.QueryEscape(key), token, "", nil, &out)
+	call(t, http.MethodGet, base+"/api/files/download-url?s3_key="+url.QueryEscape(key), token, "", nil, &out)
 	return out.URL
 }
 

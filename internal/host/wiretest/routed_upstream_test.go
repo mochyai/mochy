@@ -65,9 +65,9 @@ func routedUpstream(t *testing.T, routes ...route) string {
 
 // routedProc is a started server whose model is the routed upstream; fg is
 // the foreground window of a delegation, zero for the default.
-func routedProc(t *testing.T, db store.DB, fg time.Duration, routes ...route) *compatProc {
+func routedProc(t *testing.T, db store.DB, fg time.Duration, routes ...route) *wireProc {
 	t.Helper()
-	p := newCompatProcWith(t, db, wire.Options{Deploy: upDeployAt(routedUpstream(t, routes...)), FgWindow: fg})
+	p := newWireProcWith(t, db, wire.Options{Deploy: upDeployAt(routedUpstream(t, routes...)), FgWindow: fg})
 	p.start()
 	return p
 }
@@ -91,24 +91,24 @@ func (c upCall) count(s string) int {
 
 // childEntry is a listed sub-agent branch.
 type childEntry struct {
-	Session   string          `json:"session_id"`
+	Branch    string          `json:"branch_id"`
 	Running   bool            `json:"running"`
 	Origin    *subagentOrigin `json:"origin"`
-	LatestRun *oldRun         `json:"latest_run"`
+	LatestRun *activityRun    `json:"latest_run"`
 }
 
 // children are the sub-agent branches listed for parent, by the tool call
 // that started each.
-func (p *compatProc) children(parent string) map[string]childEntry {
+func (p *wireProc) children(parent string) map[string]childEntry {
 	p.t.Helper()
 	var a struct {
-		Activities map[string]struct {
+		Trees map[string]struct {
 			Branches []childEntry `json:"branches"`
-		} `json:"activities"`
+		} `json:"trees"`
 	}
 	p.call(http.MethodGet, activityPath, nil, http.StatusOK, &a)
 	out := map[string]childEntry{}
-	for _, tree := range a.Activities {
+	for _, tree := range a.Trees {
 		for _, b := range tree.Branches {
 			if b.Origin != nil && b.Origin.ParentBranch == parent {
 				out[b.Origin.ToolCall] = b
@@ -118,33 +118,34 @@ func (p *compatProc) children(parent string) map[string]childEntry {
 	return out
 }
 
-// running is whether session is listed as running.
-func (p *compatProc) running(session string) bool {
+// running is whether branch is listed as running.
+func (p *wireProc) running(branch string) bool {
 	p.t.Helper()
-	var a oldActivities
+	var a activitySnapshot
 	p.call(http.MethodGet, activityPath, nil, http.StatusOK, &a)
-	for _, tree := range a.Activities {
+	for _, tree := range a.Trees {
 		for _, b := range tree.Branches {
-			if b.Session == session {
+			if b.Branch == branch {
 				return b.Running
 			}
 		}
 	}
-	p.t.Fatalf("session %s is not listed", session)
+	p.t.Fatalf("branch %s is not listed", branch)
 	return false
 }
 
 type pendingQuestion struct {
+	ID         string `json:"id"`
 	ToolCallID string `json:"tool_call_id"`
 	Status     string `json:"status"`
 }
 
-func (p *compatProc) pendingQuestions(session string) []pendingQuestion {
+func (p *wireProc) pendingQuestions(branch string) []pendingQuestion {
 	p.t.Helper()
 	var body struct {
 		Questions []pendingQuestion `json:"questions"`
 	}
-	p.call(http.MethodGet, sessions+session+"/questions", nil, http.StatusOK, &body)
+	p.call(http.MethodGet, branchesPath+branch+"/questions", nil, http.StatusOK, &body)
 	return body.Questions
 }
 

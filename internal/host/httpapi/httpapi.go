@@ -1,10 +1,10 @@
 // Package httpapi is the host's HTTP entry: the unauthenticated probes,
 // /capabilities, everything under /api/ (public /api/health and
 // /api/capabilities, /api/blob/, /api/signed/, the identity provider's
-// /api/auth/ and account routes, /api/machine/, every native context handler
-// behind identity middleware, and the compatibility API under /api/v1/),
-// and the frontend files for every other GET. A bare /auth/ path is not a
-// route: login is reached only under /api/.
+// /api/auth/ and account routes, /api/machine/, and every native context
+// handler behind identity middleware), and the frontend files for every
+// other GET. A bare /auth/ path is not a route: login is reached only under
+// /api/.
 package httpapi
 
 import (
@@ -51,10 +51,6 @@ type Config struct {
 	// /api/ with the prefix stripped and behind drainedAt+Stream (method
 	// mismatches answer 405 behind Rest).
 	NativeStream *http.ServeMux
-	// API is the old frontend's contract (host/compat), served under /api/v1/
-	// with /api stripped: streaming and WebSocket routes behind Stream, the
-	// rest behind Rest; nil omits the compatibility routes.
-	API http.Handler
 	// Daemon is machine's pairing routes and daemon WebSocket, served at
 	// /api/machine/ with /api stripped and without Rest: a daemon has no
 	// account, it signs with its key. nil serves none.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/host/wire"
@@ -27,27 +28,55 @@ func TestOfficialCreditsLifecycleAcrossRestart(t *testing.T) {
 		deploy.Channels[0].Grant = &grant
 		deploy.Channels[0].Models[0].Input, deploy.Channels[0].Models[0].Output = 2, 8
 		deploy.DefaultModels = []wire.DeployModel{{ID: "up-model", Name: "Up"}}
-		balance := func(t *testing.T, p *compatProc, micro int64) {
+		balance := func(t *testing.T, p *wireProc, micro int64) {
 			t.Helper()
 			var out struct{ Channels []struct{ Balance *float64 } }
-			p.call(http.MethodGet, "/api/v1/providers/official", nil, 200, &out)
+			p.call(http.MethodGet, "/api/channels/official", nil, http.StatusOK, &out)
 			if len(out.Channels) != 1 || out.Channels[0].Balance == nil || *out.Channels[0].Balance != usagedomain.Credits(micro) {
 				t.Fatalf("balance %+v, want %d microcredits", out, micro)
 			}
 		}
-		chat := func(t *testing.T, p *compatProc, key string) {
+		chat := func(t *testing.T, p *wireProc, key string) {
 			t.Helper()
-			fs := p.open(p.request(http.MethodPost, "/api/v1/chat", agentChat(key, "", "hello"))).rest()
-			if len(fs) == 0 || fs[len(fs)-1].typ() != "RUN_FINISHED" {
-				t.Fatalf("%s: frames %v", key, types(fs))
-			}
+			p.send("", agentChat(key, "hello"))
 		}
 		t.Run("spend and fall back", func(t *testing.T) {
-			p := newCompatProcWith(t, db, wire.Options{Deploy: deploy})
+			p := newWireProcWith(t, db, wire.Options{Deploy: deploy})
 			p.start()
-			p.call(http.MethodPost, "/api/v1/providers", map[string]any{"id": "mine", "name": "Mine", "base_url": own.URL(), "supported_formats": []string{"openai"}, "api_key": "sk-own"}, 201, nil)
-			p.call(http.MethodPost, "/api/v1/providers/mine/bindings", map[string]any{"model_id": "up-model"}, 201, nil)
-			p.call(http.MethodPost, "/api/v1/providers/reorder", map[string]any{"ids": []string{"managed:up", "mine"}}, 204, nil)
+			var ch struct {
+				ID string `json:"id"`
+			}
+			p.call(http.MethodPost, "/api/channels", map[string]any{
+				"client_key": "mine",
+				"name":       "Mine",
+				"base_url":   own.URL(),
+				"format":     "openai",
+				"formats":    []string{"openai"},
+				"location":   map[string]any{"kind": "server"},
+				"key":        map[string]any{"plain": "sk-own"},
+			}, http.StatusCreated, &ch)
+			var models []struct {
+				ID      string `json:"id"`
+				Key     string `json:"key"`
+				Version int    `json:"version"`
+			}
+			p.call(http.MethodGet, "/api/models", nil, http.StatusOK, &models)
+			at := slices.IndexFunc(models, func(m struct {
+				ID      string `json:"id"`
+				Key     string `json:"key"`
+				Version int    `json:"version"`
+			}) bool {
+				return m.Key == "up-model"
+			})
+			if at < 0 {
+				t.Fatalf("missing up-model in catalog %+v", models)
+			}
+			p.call(http.MethodPost, "/api/catalog/"+models[at].ID+"/bind", map[string]any{
+				"version":  models[at].Version,
+				"channel":  ch.ID,
+				"upstream": "up-model",
+			}, http.StatusOK, nil)
+			p.call(http.MethodPost, "/api/channels/reorder", map[string]any{"ids": []string{"managed:up", "mine"}}, http.StatusNoContent, nil)
 			balance(t, p, 30)
 			for i, micro := range []int64{8, -14, -14} {
 				chat(t, p, fmt.Sprintf("credit-%d", i))
@@ -58,7 +87,7 @@ func TestOfficialCreditsLifecycleAcrossRestart(t *testing.T) {
 			}
 		})
 		t.Run("rebuild", func(t *testing.T) {
-			p := newCompatProcWith(t, db, wire.Options{Deploy: deploy})
+			p := newWireProcWith(t, db, wire.Options{Deploy: deploy})
 			p.start()
 			balance(t, p, -14)
 			chat(t, p, "credit-after-restart")

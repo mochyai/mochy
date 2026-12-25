@@ -193,7 +193,7 @@ func TestDesktopOwnerStartsWithBuiltInModels(t *testing.T) {
 		t.Fatalf("Boot: %v", err)
 	}
 	defer drain(t, d)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.RT.Addr()+"/api/v1/models", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.RT.Addr()+"/api/models", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,19 +203,19 @@ func TestDesktopOwnerStartsWithBuiltInModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var models []struct{ ID string }
+	var models []struct{ Key string }
 	if err := json.NewDecoder(resp.Body).Decode(&models); err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/v1/models = %d, %v", resp.StatusCode, err)
+		t.Fatalf("GET /api/models = %d, %v", resp.StatusCode, err)
 	}
-	if !slices.Contains(ids(models), "claude-opus-5-5") {
+	if !slices.Contains(keys(models), "claude-opus-5-5") {
 		t.Fatalf("models = %v; want the built-in catalog", models)
 	}
 }
 
-func ids(models []struct{ ID string }) []string {
+func keys(models []struct{ Key string }) []string {
 	out := make([]string, len(models))
 	for i, m := range models {
-		out[i] = m.ID
+		out[i] = m.Key
 	}
 	return out
 }
@@ -276,7 +276,6 @@ func TestDesktopNoCloudSpaceAndLiveLocalSkills(t *testing.T) {
 
 	// 2. Cloud space API and signed routes are 404.
 	for _, rt := range []struct{ method, path string }{
-		{http.MethodGet, "/api/v1/cloud-space/files"},
 		{http.MethodGet, "/api/cloud-space/files"},
 		{http.MethodPut, "/api/signed/cloud-space/tok"},
 	} {
@@ -307,10 +306,10 @@ func TestDesktopNoCloudSpaceAndLiveLocalSkills(t *testing.T) {
 	}
 
 	// 4. ~/.agents/skills did not exist at boot, yet creating a skill later is
-	// discovered live by GET /api/v1/skills without a restart.
+	// discovered live by GET /api/skills without a restart.
 	listSkills := func() []string {
 		t.Helper()
-		resp := doAuth(http.MethodGet, "/api/v1/skills")
+		resp := doAuth(http.MethodGet, "/api/skills")
 		defer resp.Body.Close()
 		var body struct {
 			Skills []struct {
@@ -318,7 +317,7 @@ func TestDesktopNoCloudSpaceAndLiveLocalSkills(t *testing.T) {
 			} `json:"skills"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET /api/v1/skills = %d, %v", resp.StatusCode, err)
+			t.Fatalf("GET /api/skills = %d, %v", resp.StatusCode, err)
 		}
 		var out []string
 		for _, s := range body.Skills {
@@ -344,7 +343,7 @@ func TestDesktopNoCloudSpaceAndLiveLocalSkills(t *testing.T) {
 // Desktop enables memory backed by ~/.agents/memories by default: readiness
 // and reset routes are mounted, the directory is not created while the user's
 // switch stays off, a summary written to ~/.agents/memories/memory_summary.md
-// is observed by readiness, and DELETE /api/v1/memories clears the directory.
+// is observed by readiness, and DELETE /api/memory clears the directory.
 func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -385,7 +384,7 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 
 	readiness := func() (ready, valid bool, count int) {
 		t.Helper()
-		resp := doAuth(http.MethodGet, "/api/v1/memories/readiness?min_consolidated_threads=1")
+		resp := doAuth(http.MethodGet, "/api/memory/readiness?min_consolidated_threads=1")
 		defer resp.Body.Close()
 		var body struct {
 			Ready          bool `json:"ready"`
@@ -393,7 +392,7 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 			MaxThreadCount int  `json:"max_thread_count"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET /api/v1/memories/readiness = %d, %v", resp.StatusCode, err)
+			t.Fatalf("GET /api/memory/readiness = %d, %v", resp.StatusCode, err)
 		}
 		return body.Ready, body.ValidSummary, body.MaxThreadCount
 	}
@@ -413,10 +412,10 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 		t.Fatal("readiness did not observe ~/.agents/memories/memory_summary.md")
 	}
 
-	resp := doAuth(http.MethodDelete, "/api/v1/memories")
+	resp := doAuth(http.MethodDelete, "/api/memory")
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE /api/v1/memories = %d, want 204", resp.StatusCode)
+		t.Fatalf("DELETE /api/memory = %d, want 204", resp.StatusCode)
 	}
 	if _, err := os.Stat(summaryPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("summary file %s still exists after reset: %v", summaryPath, err)

@@ -15,7 +15,7 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-func TestCompatRunIDIdempotency(t *testing.T) {
+func TestRunKeyIdempotency(t *testing.T) {
 	t.Parallel()
 	db, err := pg.Open(t.Context(), matrix.PGDatabase(t), wire.Migrations())
 	if err != nil {
@@ -31,6 +31,10 @@ func TestCompatRunIDIdempotency(t *testing.T) {
 	c := newClient(t, db, up)
 	body := c.chat("same-key", "one input")
 	const n = 10
+	type admitResp struct {
+		nativeAdmission
+		Replayed bool `json:"replayed"`
+	}
 	replies := make([]string, n)
 	statuses := make([]int, n)
 	var wg sync.WaitGroup
@@ -38,7 +42,7 @@ func TestCompatRunIDIdempotency(t *testing.T) {
 	for i := range n {
 		wg.Go(func() {
 			<-ready
-			r := c.request(http.MethodPost, "/api/v1/chat", body, token)
+			r := c.request(http.MethodPost, "/api/trees", body, token)
 			replies[i], statuses[i] = r.Body.String(), r.Code
 		})
 	}
@@ -48,21 +52,38 @@ func TestCompatRunIDIdempotency(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("model never reached")
 	}
-	gate.Release()
 	wg.Wait()
-	var branch string
+	gate.Release()
+
+	var first admitResp
+	fresh := 0
 	for i, reply := range replies {
-		fs := frames(t, reply)
-		if statuses[i] != 200 || len(fs) == 0 || fs[0]["type"] != "RUN_STARTED" || fs[0]["runId"] != "same-key" || fs[len(fs)-1]["type"] != "RUN_FINISHED" {
+		if statuses[i] != http.StatusAccepted {
 			t.Fatalf("request %d: %d %s", i, statuses[i], reply)
 		}
-		if i == 0 {
-			branch, _ = fs[0]["sessionId"].(string)
+		var adm admitResp
+		if err := json.Unmarshal([]byte(reply), &adm); err != nil {
+			t.Fatalf("request %d decode: %v (%s)", i, err, reply)
 		}
-		if fs[0]["sessionId"] != branch {
-			t.Fatalf("request %d branch %v, want %s", i, fs[0]["sessionId"], branch)
+		if i == 0 {
+			first = adm
+		}
+		if adm.Branch != first.Branch || adm.Run != first.Run || adm.Tree != first.Tree {
+			t.Fatalf("request %d admission %+v, want %+v", i, adm.nativeAdmission, first.nativeAdmission)
+		}
+		if !adm.Replayed {
+			fresh++
 		}
 	}
+	if fresh != 1 || first.Branch == "" || first.Run == "" {
+		t.Fatalf("fresh admissions = %d, first = %+v", fresh, first)
+	}
+	ev := c.request(http.MethodGet, "/api/branches/"+first.Branch+"/events?run="+first.Run, "", token)
+	fs := frames(t, ev.Body.String())
+	if ev.Code != http.StatusOK || len(fs) == 0 || fs[0]["type"] != "RUN_STARTED" || fs[0]["runId"] != "same-key" || fs[len(fs)-1]["type"] != "RUN_FINISHED" {
+		t.Fatalf("stream: %d %s", ev.Code, ev.Body.String())
+	}
+
 	assertSingle := func() {
 		t.Helper()
 		var runs int
@@ -76,25 +97,17 @@ func TestCompatRunIDIdempotency(t *testing.T) {
 		}
 	}
 	assertSingle()
-	r := c.request(http.MethodPost, "/api/v1/chat", body, token)
-	fs := frames(t, r.Body.String())
-	if r.Code != 200 || len(fs) == 0 || fs[0]["type"] != "RUN_STARTED" || fs[len(fs)-1]["type"] != "RUN_FINISHED" {
+
+	r := c.request(http.MethodPost, "/api/trees", body, token)
+	var replayed admitResp
+	if r.Code != http.StatusAccepted || json.Unmarshal(r.Body.Bytes(), &replayed) != nil ||
+		!replayed.Replayed || replayed.Run != first.Run || replayed.Branch != first.Branch {
 		t.Fatalf("replay: %d %s", r.Code, r.Body.String())
 	}
-	assertSingle()
-	// Retired executor fields do not participate in the admission hash.
-	var retry map[string]any
-	if err := json.Unmarshal([]byte(body), &retry); err != nil {
-		t.Fatal(err)
-	}
-	retry["clientExecutorId"] = "retired-client"
-	raw, err := json.Marshal(retry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r = c.request(http.MethodPost, "/api/v1/chat", string(raw), token)
-	if r.Code != 200 {
-		t.Fatalf("retired field replay: %d %s", r.Code, r.Body.String())
+	ev = c.request(http.MethodGet, "/api/branches/"+replayed.Branch+"/events?run="+replayed.Run, "", token)
+	fs = frames(t, ev.Body.String())
+	if ev.Code != http.StatusOK || len(fs) == 0 || fs[0]["type"] != "RUN_STARTED" || fs[len(fs)-1]["type"] != "RUN_FINISHED" {
+		t.Fatalf("replay stream: %d %s", ev.Code, ev.Body.String())
 	}
 	assertSingle()
 
@@ -103,10 +116,10 @@ func TestCompatRunIDIdempotency(t *testing.T) {
 		change func(map[string]any)
 	}{
 		{"message", func(b map[string]any) {
-			b["messages"].([]any)[0].(map[string]any)["content"] = []any{map[string]any{"type": "text", "text": "different"}}
+			b["message"].(map[string]any)["content"] = "different"
 		}},
-		{"message id", func(b map[string]any) { b["messages"].([]any)[0].(map[string]any)["id"] = "different-message" }},
-		{"model", func(b map[string]any) { b["forwardedProps"].(map[string]any)["model"] = "different-model" }},
+		{"client id", func(b map[string]any) { b["client_id"] = "different-message" }},
+		{"model", func(b map[string]any) { b["agent"].(map[string]any)["model"] = "different-model" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var b map[string]any
@@ -118,16 +131,14 @@ func TestCompatRunIDIdempotency(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := c.request(http.MethodPost, "/api/v1/chat", string(raw), token)
+			r := c.request(http.MethodPost, "/api/trees", string(raw), token)
 			var problem struct {
 				Code string `json:"code"`
 			}
-			// A replayed stream is not JSON: check the status first so a missing
-			// conflict reads as a status, not as a decode error.
-			if r.Code != 409 {
+			if r.Code != http.StatusConflict {
 				t.Fatalf("changed body: %d %.200s", r.Code, r.Body.String())
 			}
-			if err := json.Unmarshal(r.Body.Bytes(), &problem); err != nil || problem.Code != "RUN_CONFLICT" {
+			if err := json.Unmarshal(r.Body.Bytes(), &problem); err != nil || problem.Code != "idempotency_conflict" {
 				t.Fatalf("changed body: %d %s (%v)", r.Code, r.Body.String(), err)
 			}
 			assertSingle()
@@ -135,36 +146,37 @@ func TestCompatRunIDIdempotency(t *testing.T) {
 	}
 }
 
-func TestCompatRunKeysAreScopedToOwner(t *testing.T) {
+func TestRunKeysAreScopedToOwner(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
-		up := fakeoai.New(t, fakeoai.Text("first owner"), fakeoai.Text("second owner"), fakeoai.Text("third reply"), fakeoai.Text("fourth reply"))
+		up := fakeoai.New(t, fakeoai.Text("first owner"), fakeoai.Text("second owner"), fakeoai.Text("third reply"))
 		first := newClient(t, db, up)
 		second := clientAs(t, first.h, up, otherToken)
-		a := first.request(http.MethodPost, "/api/v1/chat", first.chat("shared-key", "first question"), token)
-		b := second.request(http.MethodPost, "/api/v1/chat", second.chat("shared-key", "second question"), otherToken)
-		fa, fb := frames(t, a.Body.String()), frames(t, b.Body.String())
-		if a.Code != 200 || b.Code != 200 || len(fa) == 0 || len(fb) == 0 ||
-			fa[0]["type"] != "RUN_STARTED" || fa[len(fa)-1]["type"] != "RUN_FINISHED" ||
-			fb[0]["type"] != "RUN_STARTED" || fb[len(fb)-1]["type"] != "RUN_FINISHED" {
-			t.Fatalf("chat statuses %d %s / %d %s", a.Code, a.Body.String(), b.Code, b.Body.String())
+		admitAndFinish := func(c *client, key, text, cred string) nativeAdmission {
+			t.Helper()
+			r := c.request(http.MethodPost, "/api/trees", c.chat(key, text), cred)
+			if r.Code != http.StatusAccepted {
+				t.Fatalf("POST /api/trees = %d %s", r.Code, r.Body.String())
+			}
+			var adm nativeAdmission
+			if err := json.Unmarshal(r.Body.Bytes(), &adm); err != nil {
+				t.Fatalf("decode admission: %v", err)
+			}
+			ev := c.request(http.MethodGet, "/api/branches/"+adm.Branch+"/events?run="+adm.Run, "", cred)
+			fs := frames(t, ev.Body.String())
+			if ev.Code != http.StatusOK || len(fs) == 0 || fs[0]["type"] != "RUN_STARTED" || fs[len(fs)-1]["type"] != "RUN_FINISHED" {
+				t.Fatalf("stream %d %s", ev.Code, ev.Body.String())
+			}
+			return adm
 		}
-		if fa[0]["sessionId"] == fb[0]["sessionId"] || len(up.Requests()) != 2 {
+		a := admitAndFinish(first, "shared-key", "first question", token)
+		b := admitAndFinish(second, "shared-key", "second question", otherToken)
+		if a.Branch == b.Branch || len(up.Requests()) != 2 {
 			t.Fatal("owners shared an admission")
 		}
-		for _, tc := range []struct {
-			path, body, key string
-			status          int
-		}{
-			{"/api/runs/stop", `{"key":"first-next-native"}`, "first-next-native", 204},
-			{"/api/v1/runs/first-next-compat/cancel", `{}`, "first-next-compat", 200},
-		} {
-			if r := second.request(http.MethodPost, tc.path, tc.body, otherToken); r.Code != tc.status {
-				t.Fatalf("owner stop %s: %d %s", tc.path, r.Code, r.Body.String())
-			}
-			if r := first.request(http.MethodPost, "/api/v1/chat", first.chat(tc.key, "still allowed"), token); r.Code != 200 {
-				t.Fatalf("other owner's stop crossed namespaces: %d %s", r.Code, r.Body.String())
-			}
+		if r := second.request(http.MethodPost, "/api/runs/stop", `{"key":"first-next-native"}`, otherToken); r.Code != http.StatusNoContent {
+			t.Fatalf("owner stop: %d %s", r.Code, r.Body.String())
 		}
+		admitAndFinish(first, "first-next-native", "still allowed", token)
 	})
 }

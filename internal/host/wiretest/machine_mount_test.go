@@ -42,7 +42,7 @@ func TestMachineMountNeedsItsOwnAuth(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &start) != nil {
 		t.Fatalf("pair start without an account = %d %s", rec.Code, rec.Body.String())
 	}
-	c.call(http.MethodPost, "/api/v1/machines/pair/confirm", map[string]string{"code": start.Code, "name": "pending"}, http.StatusOK, nil)
+	c.call(http.MethodPost, "/api/machines/pair/confirm", map[string]string{"code": start.Code, "name": "pending"}, http.StatusOK, nil)
 	rows := protectedRows(t, db)
 	signed := func(sig []byte) string {
 		body, err := json.Marshal(machineproto.PairSignedRequest{PairID: start.PairID, Sig: sig})

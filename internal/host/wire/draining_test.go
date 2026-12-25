@@ -2,6 +2,8 @@ package wire
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/host/app"
@@ -11,11 +13,10 @@ import (
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
-// The old chat answers 503 to a continue only once the process has the stop
-// signal, which is Draining or Stopped; a process still booting reaches the
-// run as usual. Routing does not depend on the storage engine, so one engine
-// is enough. Serving is pinned by the continue tests.
-func TestCompatChatDrainsOnlyAfterStop(t *testing.T) {
+// Process draining state is reported as active only once the process enters
+// Draining or Stopped; while Booting it is not draining. After rt.Drain closes
+// the drain signal, late /api/ requests are aborted with http.ErrAbortHandler.
+func TestProcessDrainsOnlyAfterStop(t *testing.T) {
 	t.Parallel()
 	db, err := sqlite.Open(t.Context(), matrix.Storage(t, store.EngineSQLite, Migrations()), Migrations())
 	if err != nil {
@@ -26,25 +27,43 @@ func TestCompatChatDrainsOnlyAfterStop(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	asm := New(catalog(nil), nil, &keyStore{}, Options{})
 	plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
 	for _, c := range []struct {
-		state   hostdomain.State
-		refused bool
+		state    hostdomain.State
+		draining bool
 	}{
 		{hostdomain.StateBooting, false},
 		{hostdomain.StateDraining, true},
 		{hostdomain.StateStopped, true},
 	} {
+		var metricsH http.Handler
+		asm := New(catalog(nil), nil, &keyStore{}, Options{
+			OnMetrics: func(h http.Handler) { metricsH = h },
+		})
 		ready := func() app.Readiness { return app.Readiness{State: string(c.state)} }
 		rt, err := asm.Assemble(t.Context(), plan, db, ready)
 		if err != nil {
 			t.Fatalf("%s: Assemble: %v", c.state, err)
 		}
-		got := do(t, rt.Handler(), "POST", "/api/v1/chat", `{"sessionId":"b1","continue":true,"messages":[]}`, true)
-		if refused := got == http.StatusServiceUnavailable; refused != c.refused {
-			t.Errorf("%s: continue = %d, want refused %v", c.state, got, c.refused)
+		rec := httptest.NewRecorder()
+		metricsH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		want := "mochy_process_draining 0"
+		if c.draining {
+			want = "mochy_process_draining 1"
+		}
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: metrics missing %q", c.state, want)
 		}
 		stop(t, rt)
+		var recovered any
+		func() {
+			defer func() { recovered = recover() }()
+			req := httptest.NewRequest(http.MethodGet, "/api/runs/active", nil)
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			rt.Handler().ServeHTTP(httptest.NewRecorder(), req)
+		}()
+		if recovered != http.ErrAbortHandler {
+			t.Errorf("%s: request after Drain recovered %v, want http.ErrAbortHandler", c.state, recovered)
+		}
 	}
 }
