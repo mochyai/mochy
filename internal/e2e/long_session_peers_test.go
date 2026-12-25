@@ -88,8 +88,8 @@ func TestLongSessionAcrossKillAndPeer(t *testing.T) {
 		adm := a.send(l.branches["main"], l.preset, "ask me")
 		st := a.follow(adm, "")
 		st.until(t, func(e event) bool { return e.Type == "CUSTOM" && e.Name == "ask_user_question" })
-		eventually(t, "the question pending on B", func() bool { return pendingQuestions(t, b, l.branches["main"]) == 1 })
-		b.call(http.MethodPost, "/api/v1/sessions/"+l.branches["main"]+"/questions/call_ask/answer", answerOf("Postgres", "Auth"), http.StatusOK, nil)
+		q := waitPendingQuestion(t, b, l.branches["main"])
+		b.call(http.MethodPost, "/api/questions/"+q.ID+"/answer", answerOf("Postgres", "Auth"), http.StatusOK, nil)
 		es := l.seal(st)
 		if end := es[len(es)-1]; end.Type != "RUN_FINISHED" {
 			t.Fatalf("the run ended with %s", end.Raw)

@@ -66,18 +66,31 @@ func TestS10DesktopShellOnTheHost(t *testing.T) {
 	}
 }
 
-// task is a row of the old client's task list.
+// task is a row of GET /api/trees/{tree}/tasks.
 type task struct {
 	ID     string `json:"id"`
 	Call   string `json:"call_id"`
 	Status string `json:"status"`
 }
 
+func (c *client) treeOf(branch string) string {
+	c.t.Helper()
+	if b, ok := c.activity()[branch]; ok && b.Tree != "" {
+		return b.Tree
+	}
+	var m struct {
+		Tree string `json:"tree_id"`
+	}
+	c.call(http.MethodGet, "/api/branches/"+branch+"/messages?limit=1", nil, http.StatusOK, &m)
+	return m.Tree
+}
+
 func (c *client) tasks(branch string) map[string]task {
+	c.t.Helper()
 	var out struct {
 		Tasks []task `json:"tasks"`
 	}
-	c.call(http.MethodGet, "/api/v1/sessions/"+branch+"/tasks", nil, http.StatusOK, &out)
+	c.call(http.MethodGet, "/api/trees/"+c.treeOf(branch)+"/tasks", nil, http.StatusOK, &out)
 	m := map[string]task{}
 	for _, x := range out.Tasks {
 		m[x.Call] = x
@@ -159,7 +172,7 @@ func TestS10BackgroundCommandSurvivesRestart(t *testing.T) {
 		t.Fatalf("the counter started %d times, want once", starts)
 	}
 
-	d.call(http.MethodPost, "/api/v1/sessions/"+adm.Branch+"/tasks/"+ts["call_sleep"].ID+"/cancel", nil, http.StatusOK, nil)
+	d.call(http.MethodPost, "/api/trees/"+adm.Tree+"/tasks/"+ts["call_sleep"].ID+"/cancel", nil, http.StatusOK, nil)
 	eventually(t, "the sleeper's end", func() bool { return d.tasks(adm.Branch)["call_sleep"].Status == "cancelled" })
 	eventually(t, "the sleeper's process to go", func() bool { return syscall.Kill(pid, 0) != nil })
 }

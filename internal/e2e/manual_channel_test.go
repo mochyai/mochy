@@ -3,92 +3,14 @@
 package e2e
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
-
-// oldFrame is one event of an old-route chat stream.
-type oldFrame struct {
-	Type, Name, Delta string
-	Value             json.RawMessage
-}
-
-// oldFrames is one old-route chat stream's events.
-type oldFrames []oldFrame
-
-// oldChat posts body to the old chat route and reads its stream to the
-// terminal frame.
-func (c *client) oldChat(body map[string]any) oldFrames {
-	c.t.Helper()
-	raw, err := json.Marshal(body)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	req := c.request(http.MethodPost, "/api/v1/chat", nil)
-	req.Body = io.NopCloser(bytes.NewReader(raw))
-	req.ContentLength = int64(len(raw))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		c.t.Fatalf("POST /api/v1/chat = %d: %s", resp.StatusCode, b)
-	}
-	var out oldFrames
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	for sc.Scan() {
-		line, ok := strings.CutPrefix(sc.Text(), "data: ")
-		if !ok {
-			continue
-		}
-		var ev struct {
-			Type, Name, Delta string
-			Value             json.RawMessage
-			Event             struct {
-				Type, Name, Delta string
-				Value             json.RawMessage
-			} `json:"event"`
-		}
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			c.t.Fatalf("frame %.200q: %v", line, err)
-		}
-		f := oldFrame{Type: ev.Type, Name: ev.Name, Delta: ev.Delta, Value: ev.Value}
-		if ev.Event.Type != "" {
-			f = oldFrame{Type: ev.Event.Type, Name: ev.Event.Name, Delta: ev.Event.Delta, Value: ev.Event.Value}
-		}
-		out = append(out, f)
-		if f.Type == "RUN_FINISHED" || f.Type == "RUN_ERROR" {
-			return out
-		}
-	}
-	c.t.Fatalf("the chat stream ended without a terminal frame after %v", out)
-	return nil
-}
-
-// text is the stream's text deltas joined.
-func (f oldFrames) text() string {
-	var b strings.Builder
-	for _, e := range f {
-		if e.Type == "TEXT_MESSAGE_CONTENT" {
-			b.WriteString(e.Delta)
-		}
-	}
-	return b.String()
-}
 
 // A user who switches channels by hand: the run spends its only channel,
 // stops with channel_failed (run_stopped before RUN_ERROR) and does not
@@ -105,7 +27,7 @@ func TestManualStopContinueOverHTTP(t *testing.T) {
 	via := startServer(t, "via", dsn, filepath.Join(dir, "via"))
 	t.Cleanup(func() { via.signal(syscall.SIGCONT) })
 	preset, firstKey, secondKey := holder.configureTwo(first, second)
-	holder.call(http.MethodPut, "/api/v1/preferences", map[string]any{"manual_channel_switch": true}, http.StatusOK, nil)
+	holder.call(http.MethodPut, "/api/model/settings", map[string]any{"manual_channel_switch": true}, http.StatusOK, nil)
 
 	// The first channel's stored key no longer opens: the call gives the
 	// channel up without a round trip, which is a spent channel at once.
@@ -114,9 +36,8 @@ func TestManualStopContinueOverHTTP(t *testing.T) {
 	// The via process is frozen while the run is admitted, so the holder
 	// runs it; it is let go once the run has stopped.
 	via.signal(syscall.SIGSTOP)
-	stopped := holder.oldChat(map[string]any{"runId": key(), "messages": []any{map[string]any{
-		"role": "user", "content": []any{map[string]any{"type": "text", "text": "go"}}}},
-		"forwardedProps": map[string]any{"agent": preset, "mode": "chat"}})
+	adm := holder.newTree(preset, "go")
+	stopped := holder.follow(adm, "").toEnd(t)
 	via.signal(syscall.SIGCONT)
 	if end := stopped[len(stopped)-1].Type; end != "RUN_ERROR" {
 		t.Fatalf("the run ended with %s, want RUN_ERROR", end)
@@ -146,10 +67,12 @@ func TestManualStopContinueOverHTTP(t *testing.T) {
 		} `json:"trees"`
 	}
 	holder.call(http.MethodGet, "/api/activity/list", nil, http.StatusOK, &list)
-	var branch, tree string
-	for id, tr := range list.Trees {
+	var branch string
+	for _, tr := range list.Trees {
 		for _, b := range tr.Branches {
-			branch, tree = b.Branch, id
+			if b.Branch == adm.Branch {
+				branch = b.Branch
+			}
 		}
 	}
 	if branch == "" {
@@ -162,25 +85,23 @@ func TestManualStopContinueOverHTTP(t *testing.T) {
 	// The user switches to the second channel on the other process, which
 	// continues the branch there.
 	second.Enqueue(fakeoai.Text("from the second"))
-	switched := via.oldChat(map[string]any{"runId": key(), "sessionId": branch, "continue": true,
-		"switchChannel": true, "channel": secondKey,
-		"forwardedProps": map[string]any{"agent": preset, "mode": "chat"}})
-	if end := switched[len(switched)-1]; end.Type != "RUN_FINISHED" || switched.text() != "from the second" {
-		t.Fatalf("the switched continue ended with %s, text %q", end.Type, switched.text())
-	}
+	var switchedAdm admission
+	via.call(http.MethodPost, "/api/branches/"+branch+"/continue", map[string]any{
+		"key":            key(),
+		"switch_channel": true,
+		"channel":        secondKey,
+		"agent":          map[string]any{"preset_id": preset},
+	}, http.StatusAccepted, &switchedAdm)
+	switched := via.follow(switchedAdm, "").toEnd(t)
+	requireReply(t, switched, "from the second")
 	if n := len(second.ChatRequests()); n != 1 {
 		t.Fatalf("the second channel was called %d times, want once", n)
 	}
 
 	// The user chose this channel: their next message stays on it.
 	second.Enqueue(fakeoai.Text("still the second"))
-	next := via.oldChat(map[string]any{"runId": key(), "threadId": tree, "sessionId": branch,
-		"messages": []any{map[string]any{"role": "user",
-			"content": []any{map[string]any{"type": "text", "text": "more"}}}},
-		"forwardedProps": map[string]any{"agent": preset, "mode": "chat"}})
-	if end := next[len(next)-1]; end.Type != "RUN_FINISHED" || next.text() != "still the second" {
-		t.Fatalf("the next run ended with %s, text %q", end.Type, next.text())
-	}
+	next := via.follow(via.send(branch, preset, "more"), "").toEnd(t)
+	requireReply(t, next, "still the second")
 	if n := len(second.ChatRequests()); n != 2 {
 		t.Fatalf("the second channel was called %d times, want twice", n)
 	}
@@ -193,15 +114,10 @@ func TestManualStopContinueOverHTTP(t *testing.T) {
 	// stickiness off makes the next run start from the top once its key is
 	// restored.
 	restoreKey()
-	via.call(http.MethodPut, "/api/v1/preferences", map[string]any{"manual_channel_switch": false}, http.StatusOK, nil)
+	via.call(http.MethodPut, "/api/model/settings", map[string]any{"manual_channel_switch": false}, http.StatusOK, nil)
 	second.Enqueue(fakeoai.Text("sticky second"))
-	sticky := via.oldChat(map[string]any{"runId": key(), "threadId": tree, "sessionId": branch,
-		"messages": []any{map[string]any{"role": "user",
-			"content": []any{map[string]any{"type": "text", "text": "sticky"}}}},
-		"forwardedProps": map[string]any{"agent": preset, "mode": "chat"}})
-	if end := sticky[len(sticky)-1]; end.Type != "RUN_FINISHED" || sticky.text() != "sticky second" {
-		t.Fatalf("the sticky automatic run ended with %s, text %q", end.Type, sticky.text())
-	}
+	sticky := via.follow(via.send(branch, preset, "sticky"), "").toEnd(t)
+	requireReply(t, sticky, "sticky second")
 	if n := len(second.ChatRequests()); n != 3 {
 		t.Fatalf("the second channel was called %d times, want three times", n)
 	}
@@ -209,15 +125,10 @@ func TestManualStopContinueOverHTTP(t *testing.T) {
 		t.Fatalf("the first channel was called %d times during sticky window, want none", n)
 	}
 
-	via.call(http.MethodPut, "/api/v1/routing-policy", map[string]any{"sticky_ttl_sec": 0}, http.StatusOK, nil)
+	via.call(http.MethodPut, "/api/routing-policy", map[string]any{"sticky_ttl_sec": 0}, http.StatusOK, nil)
 	first.Enqueue(fakeoai.Text("from the top"))
-	auto := via.oldChat(map[string]any{"runId": key(), "threadId": tree, "sessionId": branch,
-		"messages": []any{map[string]any{"role": "user",
-			"content": []any{map[string]any{"type": "text", "text": "auto"}}}},
-		"forwardedProps": map[string]any{"agent": preset, "mode": "chat"}})
-	if end := auto[len(auto)-1]; end.Type != "RUN_FINISHED" || auto.text() != "from the top" {
-		t.Fatalf("the automatic run ended with %s, text %q", end.Type, auto.text())
-	}
+	auto := via.follow(via.send(branch, preset, "auto"), "").toEnd(t)
+	requireReply(t, auto, "from the top")
 	if n := len(first.ChatRequests()); n != 1 {
 		t.Fatalf("the first channel was called %d times, want once", n)
 	}

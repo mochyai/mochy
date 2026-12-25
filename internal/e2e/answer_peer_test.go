@@ -20,12 +20,12 @@ import (
 func TestAnswerOnPeerWakesParkedRun(t *testing.T) {
 	t.Run("heard through the hint bus", func(t *testing.T) {
 		dsn, dir := pgEngine.dsn(t), t.TempDir()
-		_, _, adm, st, ask := askOn(t, "A", dsn, filepath.Join(dir, "a"), answerFlags...)
+		_, _, adm, st, _ := askOn(t, "A", dsn, filepath.Join(dir, "a"), answerFlags...)
 		b := startServer(t, "B", dsn, filepath.Join(dir, "b"), answerFlags...)
-		eventually(t, "the question pending on B", func() bool { return pendingQuestions(t, b, adm.Branch) == 1 })
+		q := waitPendingQuestion(t, b, adm.Branch)
 
 		answered := time.Now()
-		b.call(http.MethodPost, "/api/v1/sessions/"+adm.Branch+"/questions/"+ask.ToolCallID+"/answer",
+		b.call(http.MethodPost, "/api/questions/"+q.ID+"/answer",
 			answerOf("MySQL", "Billing"), http.StatusOK, nil)
 		es := st.toEndBy(t, answered.Add(2*time.Second))
 		if end := es[len(es)-1]; end.Type != "RUN_FINISHED" || text(es) != "noted" {
@@ -42,13 +42,13 @@ func TestAnswerOnPeerWakesParkedRun(t *testing.T) {
 		// everything once after the reconnect, must leave the parked run
 		// runnable.
 		dsn, dir := pgEngine.dsn(t), t.TempDir()
-		a, _, adm, st, ask := askOn(t, "A", dsn, filepath.Join(dir, "a"), answerFlags...)
+		a, _, adm, st, _ := askOn(t, "A", dsn, filepath.Join(dir, "a"), answerFlags...)
 		b := startServer(t, "B", dsn, filepath.Join(dir, "b"), answerFlags...)
-		eventually(t, "the question pending on B", func() bool { return pendingQuestions(t, b, adm.Branch) == 1 })
+		q := waitPendingQuestion(t, b, adm.Branch)
 
 		a.signal(syscall.SIGSTOP)
 		matrix.KillListeners(t, dsn)
-		b.call(http.MethodPost, "/api/v1/sessions/"+adm.Branch+"/questions/"+ask.ToolCallID+"/answer",
+		b.call(http.MethodPost, "/api/questions/"+q.ID+"/answer",
 			answerOf("Postgres", "Auth"), http.StatusOK, nil)
 		a.signal(syscall.SIGCONT)
 

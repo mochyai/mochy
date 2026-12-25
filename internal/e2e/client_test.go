@@ -38,7 +38,7 @@ func (c *client) translatePath(path string) string {
 	if path == "/api/runs/stop" {
 		return "/v1/runs/stop"
 	}
-	for _, keep := range []string{"/api/v1/", "/api/machine/", "/api/auth/", "/api/usage/", "/api/blob/", "/api/signed/"} {
+	for _, keep := range []string{"/api/machine/", "/api/auth/", "/api/usage/", "/api/blob/", "/api/signed/"} {
 		if strings.HasPrefix(path, keep) {
 			return path
 		}

@@ -206,11 +206,10 @@ func TestPresetMemorySectionsOverHTTP(t *testing.T) {
 		t.Fatalf("chat runs opened epochs: %+v", eps)
 	}
 
-	// Branch history, messages, and compat session endpoints all report epoch_has_memory=true.
+	// Branch history and messages endpoints report epoch_has_memory=true.
 	for _, path := range []string{
 		"/api/branches/" + adm.Branch + "/history",
 		"/api/branches/" + adm.Branch + "/messages",
-		"/api/v1/sessions/" + adm.Branch,
 	} {
 		var state struct {
 			EpochHasMemory bool `json:"epoch_has_memory"`

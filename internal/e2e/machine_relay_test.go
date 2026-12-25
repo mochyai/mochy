@@ -32,7 +32,7 @@ func TestModelRequestsGoThroughTheComputer(t *testing.T) {
 			Models bool   `json:"supports_model_requests"`
 		} `json:"machines"`
 	}
-	s.call(http.MethodGet, "/api/v1/machines", nil, http.StatusOK, &list)
+	s.call(http.MethodGet, "/api/machines", nil, http.StatusOK, &list)
 	if len(list.Machines) != 1 || !list.Machines[0].Models {
 		t.Fatalf("machines %+v", list.Machines)
 	}

@@ -65,7 +65,7 @@ func TestAggregatePublicBillAndBalance(t *testing.T) {
 					Balance *float64
 				}
 			}
-			s.call(http.MethodGet, "/api/v1/providers/official", nil, http.StatusOK, &officials)
+			s.call(http.MethodGet, "/api/channels/official", nil, http.StatusOK, &officials)
 			if len(officials.Channels) != 1 || officials.Channels[0].ID != "managed:public" || officials.Channels[0].Balance == nil {
 				t.Fatalf("missing public balance: %+v", officials)
 			}

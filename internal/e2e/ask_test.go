@@ -20,8 +20,9 @@ const askArgs = `{"questions":[` +
 	`{"question":"Which features?","header":"Features","multiSelect":true,"options":[` +
 	`{"label":"Auth","description":"Sign-in and accounts"},{"label":"Billing","description":"Plans and invoices"}]}]}`
 
-// askStatus is the value of one ask_user_question event.
+// askStatus is the value of one ask_user_question event or pending question row.
 type askStatus struct {
+	ID          string `json:"id"`
 	ToolCallID  string `json:"tool_call_id"`
 	Status      string `json:"status"`
 	ExpiresInMS *int64 `json:"expires_in_ms"`
@@ -113,36 +114,41 @@ func cardStatus(t *testing.T, history []entry) string {
 	return ""
 }
 
-// code:inbox#36 and row 19 (TestAskUserRun_AnswerResumesModel): the answer
-// posted through the old route reaches the model's next request, the
-// stream shows pending then answered, and history's card is answered.
+// The answer posted through the native question route reaches the model's
+// next request, the stream shows pending then answered, and history's card
+// is answered.
 func TestAskUserAnswerResumesModel(t *testing.T) {
 	t.Parallel()
 	for _, eng := range []engine{sqliteEngine, pgEngine} {
 		t.Run(eng.name, func(t *testing.T) {
 			s, up, adm, st, ask := askScenario(t, eng)
-			base := "/api/v1/sessions/" + adm.Branch + "/questions"
+			listPath := "/api/branches/" + adm.Branch + "/questions"
 			var pending struct {
 				Questions []askStatus `json:"questions"`
 			}
 			eventually(t, "the pending question", func() bool {
-				s.call(http.MethodGet, base, nil, http.StatusOK, &pending)
+				s.call(http.MethodGet, listPath, nil, http.StatusOK, &pending)
 				return len(pending.Questions) == 1
 			})
-			if pending.Questions[0].ToolCallID != ask.ToolCallID || pending.Questions[0].Status != "pending" {
+			q := pending.Questions[0]
+			if q.ID == "" || q.ToolCallID != ask.ToolCallID || q.Status != "pending" {
 				t.Fatalf("pending %+v", pending.Questions)
 			}
-			s.call(http.MethodPost, base+"/"+ask.ToolCallID+"/presence",
+			s.call(http.MethodPost, "/api/questions/"+q.ID+"/presence",
 				map[string]any{"client": "e2e-tab", "watching": true, "seq": 1}, http.StatusNoContent, nil)
-			answers := map[string]any{"answers": []any{
-				map[string]any{"selected": []string{"MySQL"}},
-				map[string]any{"selected": []string{"Auth", "Billing"}}}}
-			var got map[string]string
-			s.call(http.MethodPost, base+"/"+ask.ToolCallID+"/answer", answers, http.StatusOK, &got)
-			if got["status"] != "answered" {
-				t.Fatalf("answer = %v", got)
+			answers := map[string]any{"selections": []any{
+				map[string]any{"labels": []string{"MySQL"}},
+				map[string]any{"labels": []string{"Auth", "Billing"}}}}
+			var got struct {
+				Outcome struct {
+					Kind string `json:"kind"`
+				} `json:"outcome"`
 			}
-			if code, _ := s.do(http.MethodPost, base+"/"+ask.ToolCallID+"/answer", answers); code != http.StatusConflict {
+			s.call(http.MethodPost, "/api/questions/"+q.ID+"/answer", answers, http.StatusOK, &got)
+			if got.Outcome.Kind != "answered" {
+				t.Fatalf("answer = %+v", got)
+			}
+			if code, _ := s.do(http.MethodPost, "/api/questions/"+q.ID+"/answer", answers); code != http.StatusConflict {
 				t.Fatalf("second answer = %d, want 409", code)
 			}
 			es := st.toEnd(t)
@@ -171,7 +177,7 @@ func TestAskUserAnswerResumesModel(t *testing.T) {
 			if got := cardStatus(t, h); got != "answered" {
 				t.Fatalf("history card %q, want answered", got)
 			}
-			s.call(http.MethodGet, base, nil, http.StatusOK, &pending)
+			s.call(http.MethodGet, listPath, nil, http.StatusOK, &pending)
 			if len(pending.Questions) != 0 {
 				t.Fatalf("still pending %+v", pending.Questions)
 			}
