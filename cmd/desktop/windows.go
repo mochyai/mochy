@@ -154,6 +154,15 @@ func (w *windows) serving(base string, ticket func() string, runs func(context.C
 	w.startKeepAwake()
 }
 
+func (w *windows) applyWindowTargets(count int, title string, set func(i int, title, u string)) {
+	if title == "" {
+		title = "Mochy"
+	}
+	for i := range count {
+		set(i, title, w.pageURL())
+	}
+}
+
 func (w *windows) firstWindow() {
 	if !w.ready() {
 		return
@@ -166,19 +175,15 @@ func (w *windows) firstWindow() {
 		}
 		return
 	}
-	u := w.pageURL()
 	w.mu.Lock()
 	title := w.windowTitle
 	w.mu.Unlock()
-	if title == "" {
-		title = "Mochy"
-	}
-	for _, win := range all {
-		win.SetTitle(title)
+	w.applyWindowTargets(len(all), title, func(i int, title, u string) {
+		all[i].SetTitle(title)
 		if u != "" {
-			win.SetURL(u)
+			all[i].SetURL(u)
 		}
-	}
+	})
 	all[0].Show()
 	all[0].Focus()
 }

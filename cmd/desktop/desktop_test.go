@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -457,9 +458,18 @@ func TestDesktopLaunchRouteAndWindowsReady(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET %s: %v", u, err)
 	}
+	rawBody, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" || resp.Header.Get("Cache-Control") != "no-store" {
-		t.Fatalf("GET /api/launch = %d loc=%q cc=%q", resp.StatusCode, resp.Header.Get("Location"), resp.Header.Get("Cache-Control"))
+	if err != nil {
+		t.Fatalf("read launch body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK ||
+		resp.Header.Get("Cache-Control") != "no-store" ||
+		resp.Header.Get("Referrer-Policy") != "no-referrer" ||
+		resp.Header.Get("Content-Type") != "text/html; charset=utf-8" ||
+		!strings.Contains(string(rawBody), `window.location.replace("/")`) {
+		t.Fatalf("GET /api/launch = %d ct=%q cc=%q rp=%q body=%q",
+			resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Cache-Control"), resp.Header.Get("Referrer-Policy"), string(rawBody))
 	}
 	var launchCookie *http.Cookie
 	for _, c := range resp.Cookies() {
@@ -469,6 +479,23 @@ func TestDesktopLaunchRouteAndWindowsReady(t *testing.T) {
 	}
 	if launchCookie == nil {
 		t.Fatalf("GET /api/launch set cookies %v, want %s", resp.Cookies(), local.CookieName)
+	}
+
+	// Same-origin navigation to / with the granted cookie serves the app page.
+	indexReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.RT.Addr()+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	indexReq.Header.Set("Sec-Fetch-Mode", "navigate")
+	indexReq.AddCookie(launchCookie)
+	indexResp, err := testClient.Do(indexReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexResp.Body.Close()
+	if indexResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / with launch cookie = %d, want 200", indexResp.StatusCode)
 	}
 
 	// Reusing the spent ticket without the cookie is rejected.

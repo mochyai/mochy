@@ -54,6 +54,7 @@ type controller struct {
 
 	mu                sync.Mutex
 	state             *shellState
+	stopped           bool
 	activeMode        shellMode
 	activeWebURL      string
 	curCard           cardSnapshot
@@ -133,6 +134,9 @@ func (c *controller) initialTarget() (shellMode, string) {
 func (c *controller) shutdown() (domain.StopReason, error) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
+	c.mu.Lock()
+	c.stopped = true
+	c.mu.Unlock()
 	c.auth.cancel()
 	c.stopRemoteLocked()
 	reason, err, hadLocal := c.stopLocalLocked()

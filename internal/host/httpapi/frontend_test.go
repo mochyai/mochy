@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -27,7 +28,7 @@ func (g granting) Grant(w http.ResponseWriter, _ *http.Request) error {
 	if g.refuse != nil {
 		return g.refuse
 	}
-	http.SetCookie(w, &http.Cookie{Name: "launch", Value: "v", HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{Name: "launch", Value: "launch-cookie-secret", HttpOnly: true})
 	return nil
 }
 
@@ -98,14 +99,25 @@ func TestFrontend(t *testing.T) {
 }
 
 func TestLaunchRouteGrantsAndRedirects(t *testing.T) {
-	t.Run("grants cookie and redirects with no-store", func(t *testing.T) {
+	t.Run("grants cookie and returns same-origin redirect document with no-store", func(t *testing.T) {
 		rec := serve(apiEnv{idp: granting{}, frontend: site}.handler(nil), "GET", "/api/launch?ticket=t1", false)
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" || rec.Header().Get("Cache-Control") != "no-store" {
-			t.Fatalf("GET /api/launch = %d loc=%q cc=%q", rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+		if rec.Code != http.StatusOK ||
+			rec.Header().Get("Cache-Control") != "no-store" ||
+			rec.Header().Get("Referrer-Policy") != "no-referrer" ||
+			rec.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+			t.Fatalf("GET /api/launch = %d ct=%q cc=%q rp=%q",
+				rec.Code, rec.Header().Get("Content-Type"), rec.Header().Get("Cache-Control"), rec.Header().Get("Referrer-Policy"))
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `window.location.replace("/")`) {
+			t.Fatalf("GET /api/launch body = %q, want window.location.replace(\"/\")", body)
 		}
 		cookies := rec.Result().Cookies()
 		if len(cookies) != 1 || cookies[0].Name != "launch" {
 			t.Fatalf("cookies = %v, want launch", cookies)
+		}
+		if strings.Contains(body, cookies[0].Value) || strings.Contains(body, "t1") {
+			t.Fatalf("GET /api/launch body leaked cookie or ticket: %q", body)
 		}
 	})
 	t.Run("refused grant returns 403 without cookie", func(t *testing.T) {
@@ -125,23 +137,24 @@ func TestLaunchRouteGrantsAndRedirects(t *testing.T) {
 	})
 }
 
-// A window's page load, which the web view and browsers mark Sec-Fetch-Site
-// none and keep so through the redirect, follows /api/launch to / and is
-// served the page on the cookie it was just granted, from a provider that
-// requires tickets. Without a valid cookie or an unused ticket the page is
+// A window's page load hits /api/launch with a one-time ticket to commit a
+// same-origin document that sets the SameSite=Strict launch cookie and then
+// navigates to / via window.location.replace("/"). Both the immediate
+// same-origin navigation and a subsequent reload (Sec-Fetch-Site: none) are
+// served the app page, while missing/wrong cookies and spent tickets are
 // refused.
 func TestLaunchRedirectServesPageToAppNavigation(t *testing.T) {
 	p := local.New()
 	p.RequireTickets()
 	srv := httptest.NewServer(apiEnv{idp: p, frontend: site}.handler(nil))
 	defer srv.Close()
-	navigate := func(t *testing.T, c *http.Client, path string, cookie *http.Cookie) (*http.Response, string) {
+	navigate := func(t *testing.T, c *http.Client, path, fetchSite string, cookie *http.Cookie) (*http.Response, string) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Sec-Fetch-Site", "none")
+		req.Header.Set("Sec-Fetch-Site", fetchSite)
 		req.Header.Set("Sec-Fetch-Mode", "navigate")
 		if cookie != nil {
 			req.AddCookie(cookie)
@@ -161,11 +174,34 @@ func TestLaunchRedirectServesPageToAppNavigation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	client := &http.Client{Jar: jar}
 	ticket := p.Ticket()
 	launch := "/api/launch?" + local.TicketParam + "=" + ticket
-	resp, body := navigate(t, &http.Client{Jar: jar}, launch, nil)
-	if resp.StatusCode != http.StatusOK || resp.Request.URL.Path != "/" || body != "<html>app</html>" {
-		t.Fatalf("launch then / = %d at %s %q, want 200 at / with the page", resp.StatusCode, resp.Request.URL.Path, body)
+
+	// Step 1: GET /api/launch?ticket=<tk> returns 200 HTML and stores mochy_launch.
+	resp, body := navigate(t, client, launch, "none", nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `window.location.replace("/")`) {
+		t.Fatalf("GET %s = %d %q, want 200 with window.location.replace(\"/\")", launch, resp.StatusCode, body)
+	}
+	if strings.Contains(body, ticket) || strings.Contains(body, p.LaunchToken().Reveal()) {
+		t.Fatalf("GET %s body leaked ticket or launch token: %q", launch, body)
+	}
+	var gotCookie bool
+	for _, c := range resp.Cookies() {
+		if c.Name == local.CookieName {
+			gotCookie = true
+		}
+	}
+	if !gotCookie {
+		t.Fatalf("GET %s did not set %s cookie: %v", launch, local.CookieName, resp.Cookies())
+	}
+
+	// Step 2: Same-origin navigation to / and subsequent reload both serve index.html.
+	for _, siteHeader := range []string{"same-origin", "none"} {
+		resp, body := navigate(t, client, "/", siteHeader, nil)
+		if resp.StatusCode != http.StatusOK || body != "<html>app</html>" {
+			t.Fatalf("GET / (Sec-Fetch-Site: %s) = %d %q, want 200 index.html", siteHeader, resp.StatusCode, body)
+		}
 	}
 
 	wrong := &http.Cookie{Name: local.CookieName, Value: local.New().LaunchToken().Reveal()}
@@ -178,7 +214,7 @@ func TestLaunchRedirectServesPageToAppNavigation(t *testing.T) {
 		{"spent ticket", launch, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if resp, _ := navigate(t, srv.Client(), tc.path, tc.cookie); resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
+			if resp, _ := navigate(t, srv.Client(), tc.path, "none", tc.cookie); resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
 				t.Fatalf("GET %s = %d cookies %v, want 403 and none", tc.path, resp.StatusCode, resp.Cookies())
 			}
 		})

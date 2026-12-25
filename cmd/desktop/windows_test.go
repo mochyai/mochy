@@ -371,3 +371,36 @@ func TestPendingHardReloadFromZeroWindows(t *testing.T) {
 		t.Fatalf("second navigationScripts len=%d, want [bridge] only", len(second))
 	}
 }
+
+func TestFirstWindowMintsDistinctTicketsPerWindow(t *testing.T) {
+	t.Parallel()
+	var n int
+	w := &windows{
+		ctx:  t.Context(),
+		mode: modeLocal,
+		base: "http://127.0.0.1:24567",
+		ticket: func() string {
+			n++
+			return fmt.Sprintf("tk-%d", n)
+		},
+	}
+	var gotURLs []string
+	var gotTitles []string
+	w.applyWindowTargets(3, "", func(_ int, title, u string) {
+		gotTitles = append(gotTitles, title)
+		gotURLs = append(gotURLs, u)
+	})
+	if n != 3 || len(gotURLs) != 3 {
+		t.Fatalf("minted %d tickets for 3 windows: %v", n, gotURLs)
+	}
+	seen := map[string]bool{}
+	for i, u := range gotURLs {
+		if gotTitles[i] != "Mochy" {
+			t.Fatalf("window %d title = %q, want Mochy", i, gotTitles[i])
+		}
+		if seen[u] {
+			t.Fatalf("duplicate launch ticket URL across windows: %v", gotURLs)
+		}
+		seen[u] = true
+	}
+}

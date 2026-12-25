@@ -178,9 +178,13 @@ func (c *controller) handlePaired(server, machineID, name string, key ed25519.Pr
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	c.mu.Lock()
+	stopped := c.stopped || c.ctx.Err() != nil
 	stillTarget := c.activeMode == modeWeb && c.activeWebURL == server && c.state.ExecutorEnabled
 	cliDir := c.cliDir
 	c.mu.Unlock()
+	if stopped {
+		return
+	}
 
 	// Stop any superseded executor before writing cliDir so we never block our
 	// own TrySavePairingIfUnlocked on re-pair.
