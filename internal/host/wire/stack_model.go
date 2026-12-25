@@ -109,7 +109,7 @@ func buildModel(db store.DB, keys Keys, server egress.Sender, clk kernel.Clock, 
 	creds := modelapp.NewCredentials(sealed, credenv.New(credenv.Allow{Prefixes: []string{CredEnvPrefix}}), system, sealed)
 	m.Creds = creds
 	m.Models = modelapp.NewCatalog(m.Catalog, m.Channels, m.Routes, opts...)
-	m.Settings = modelapp.NewSettings(settings, append(opts, modelapp.WithCatalog(m.Models))...)
+	m.Settings = modelapp.NewSettings(settings, append(opts, modelapp.WithCatalog(m.Models), modelapp.WithClock(clk))...)
 	m.ChannelOps = modelapp.NewChannels(m.Channels, sealed, machines, opts...)
 	m.Keyring = modelapp.NewKeyringCheck(m.Channels, creds)
 	usage := modelapp.UsageLog{Begin: usageapp.NewBegin(db, usagedata.Bind, clk), Finish: usageapp.NewFinish(db, usagedata.Bind, clk)}

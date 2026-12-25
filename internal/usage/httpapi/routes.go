@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -79,7 +80,7 @@ func (h handler) run(w http.ResponseWriter, r *http.Request) {
 }
 
 // requests serves GET /usage/requests?from=&to=[&purpose=][&tree=]
-// [&run=][&cursor=][&limit=].
+// [&run=][&channel=][&order=asc|desc][&cursor=][&limit=].
 func (h handler) requests(w http.ResponseWriter, r *http.Request) {
 	o, ok := owner(w, r)
 	if !ok {
@@ -112,19 +113,44 @@ func requestsQuery(r *http.Request) (app.Filter, app.Cursor, int, error) {
 	if err != nil {
 		return app.Filter{}, app.Cursor{}, 0, err
 	}
-	f := app.Filter{From: from, To: to, Purpose: r.URL.Query().Get("purpose")}
+	q := r.URL.Query()
+	channel := q.Get("channel")
+	if !validChannelParam(channel) {
+		return app.Filter{}, app.Cursor{}, 0, badRequest("channel", nil)
+	}
+	var desc bool
+	switch order := q.Get("order"); order {
+	case "", "asc":
+	case "desc":
+		desc = true
+	default:
+		return app.Filter{}, app.Cursor{}, 0, fmt.Errorf("%w: order %q", app.ErrInvalidQuery, order)
+	}
+	f := app.Filter{From: from, To: to, Purpose: q.Get("purpose"), ChannelID: channel, Desc: desc}
 	if f.TreeID, err = optionalID[kernel.TreeID](r, "tree"); err != nil {
 		return app.Filter{}, app.Cursor{}, 0, err
 	}
 	if f.RunID, err = optionalID[kernel.RunID](r, "run"); err != nil {
 		return app.Filter{}, app.Cursor{}, 0, err
 	}
-	c, err := decodeCursor(r.URL.Query().Get("cursor"))
+	c, err := decodeCursor(q.Get("cursor"))
 	if err != nil {
 		return app.Filter{}, app.Cursor{}, 0, err
 	}
 	limit, err := limitQuery(r)
 	return f, c, limit, err
+}
+
+func validChannelParam(s string) bool {
+	if len(s) > 128 {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // site serves GET /usage/site?from=&to=, every owner's usage per

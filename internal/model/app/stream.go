@@ -172,6 +172,8 @@ func (a *attempt) begin(ctx context.Context, opts []einomodel.Option) (*schema.S
 				return nil, h, a.beginTimeoutError(rerr)
 			}
 			ttft := a.attemptDuration()
+			ttftMs := max(ttft.Milliseconds(), 0)
+			a.ttftMs = &ttftMs
 			a.c.r.opts.metrics.ObserveModelTTFT(string(a.cand.Format), string(a.cand.Location.Kind), ttft)
 			a.span.SetAttrs(obs.Int("mochy.model.ttft_ms", ttft.Milliseconds()))
 			h.msg = msg

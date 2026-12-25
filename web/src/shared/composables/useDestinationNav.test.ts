@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory, type RouteLocationRaw, type Router } from 'vue-router'
-import { legacySettingsRedirect, useDestinationNav } from './useDestinationNav'
+import {
+  legacySettingsRedirect,
+  registerExtensionSettingsSection,
+  sectionOfParam,
+  useDestinationNav,
+} from './useDestinationNav'
 
 // Mount a throwaway component that exposes the composable's API, driven by a real
 // router so the route-name / query reads and router.push calls are exercised end
@@ -121,6 +126,34 @@ describe('useDestinationNav', () => {
     const bogus = setup()
     await mountAt(bogus, '/chat/settings/nonsense')
     expect(bogus.getApi().settingsSection.value).toBe('')
+  })
+
+  it('recognizes a registered extension settings section, respects gating, and rejects built-in collisions', async () => {
+    expect(sectionOfParam('custom-panel')).toBe('')
+    try {
+      const s = setup()
+      await mountAt(s, '/chat/settings/custom-panel/detail')
+      expect(s.getApi().settingsSection.value).toBe('')
+
+      const enabled = ref(false)
+      registerExtensionSettingsSection('  custom-panel  ', () => enabled.value)
+      expect(sectionOfParam('custom-panel')).toBe('')
+      expect(s.getApi().settingsSection.value).toBe('')
+
+      enabled.value = true
+      expect(sectionOfParam('custom-panel')).toBe('custom-panel')
+      expect(sectionOfParam('other-panel')).toBe('')
+      expect(s.getApi().settingsSection.value).toBe('custom-panel')
+      expect(s.getApi().settingsSub.value).toEqual(['detail'])
+
+      // Built-in names cannot be shadowed by an extension registration.
+      registerExtensionSettingsSection('display')
+      expect(sectionOfParam('custom-panel')).toBe('')
+      expect(sectionOfParam('display')).toBe('display')
+    } finally {
+      registerExtensionSettingsSection('')
+    }
+    expect(sectionOfParam('custom-panel')).toBe('')
   })
 
   it('chat route is not a destination', async () => {

@@ -156,6 +156,27 @@ export interface Provider {
   routingPolicy?: RoutingPolicyOverride
 }
 
+export interface OfficialChannelModelPrice {
+  input: number
+  cached: number
+  cacheWrite?: number
+  output: number
+}
+
+export interface OfficialChannelModelHealth {
+  status: 'idle' | 'healthy' | 'degraded' | 'unavailable'
+  total: number
+  succeeded: number
+  failed: number
+  medianTtftMs?: number
+}
+
+export interface OfficialChannelModel {
+  id: string
+  price: OfficialChannelModelPrice
+  health: OfficialChannelModelHealth
+}
+
 // A channel the deployment runs with its own key (`managed:` + config id). The user
 // cannot edit, delete or disable it, only move it among their own providers.
 export interface OfficialChannel {
@@ -165,6 +186,8 @@ export interface OfficialChannel {
   label: string
   /** Catalog model ids it opens. */
   models: string[]
+  /** Optional per-model pricing and rolling health reported by the server. */
+  modelDetails?: OfficialChannelModel[]
   /** This user's balance on it in credits, shown as ¥; null when it has no credits. */
   balance: number | null
   /** Shares the providers' position space; null = after all of the user's own. */

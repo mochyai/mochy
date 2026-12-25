@@ -145,7 +145,7 @@ func (s *Settings) OfficialChannels(ctx context.Context, owner kernel.OwnerID) (
 	if err != nil {
 		return nil, err
 	}
-	return s.opts.system.officials(order), nil
+	return s.opts.system.officials(order, s.opts.clock.Now()), nil
 }
 
 // Reserved reports whether key is a deployment channel's, which an

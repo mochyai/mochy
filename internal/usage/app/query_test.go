@@ -119,3 +119,24 @@ func TestQueryValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestListRequestsForwardsFilter(t *testing.T) {
+	ctx := context.Background()
+	h := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	v := &captureRequestsViews{Views: newFakeDB()}
+	want := Filter{
+		From:      h,
+		To:        h.Add(time.Hour),
+		Purpose:   "run",
+		TreeID:    "t1",
+		RunID:     "r1",
+		ChannelID: "managed:a",
+		Desc:      true,
+	}
+	if _, _, err := NewListRequests(v).Do(ctx, "o1", want, Cursor{}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if v.gotFilter != want {
+		t.Fatalf("forwarded filter = %+v, want %+v", v.gotFilter, want)
+	}
+}

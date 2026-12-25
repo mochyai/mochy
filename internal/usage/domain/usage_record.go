@@ -19,13 +19,16 @@ type UsageRecord struct {
 }
 
 // Snapshot is the persisted form of a UsageRecord. EndedAt is zero while
-// Open.
+// Open. CostMicro is the micro-credit charge computed from Attribution.Price
+// and Usage when Usage.Known is true, or the sum across folded physical
+// attempts in a request listing.
 type Snapshot struct {
 	ID          RequestID
 	Attribution Attribution
 	StartedAt   time.Time
 	Status      Status
 	Usage       TokenUsage
+	CostMicro   int64
 	Late        bool
 	EndedAt     time.Time
 }
@@ -69,8 +72,12 @@ func Restore(s Snapshot) (*UsageRecord, error) {
 
 // Snapshot returns the persisted form.
 func (r *UsageRecord) Snapshot() Snapshot {
-	return Snapshot{ID: r.id, Attribution: r.attr, StartedAt: r.startedAt,
+	s := Snapshot{ID: r.id, Attribution: r.attr, StartedAt: r.startedAt,
 		Status: r.status, Usage: r.usage, Late: r.late, EndedAt: r.endedAt}
+	if s.Usage.Known {
+		s.CostMicro = s.Attribution.Price.Cost(s.Usage)
+	}
+	return s
 }
 
 func (r *UsageRecord) ID() RequestID            { return r.id }

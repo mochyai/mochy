@@ -93,6 +93,16 @@ func (db *fakeDB) Requests(context.Context, kernel.OwnerID, Filter, Cursor, int)
 	return nil, Cursor{}, nil
 }
 
+type captureRequestsViews struct {
+	Views
+	gotFilter Filter
+}
+
+func (c *captureRequestsViews) Requests(_ context.Context, _ kernel.OwnerID, f Filter, _ Cursor, _ int) ([]RequestRow, Cursor, error) {
+	c.gotFilter = f
+	return nil, Cursor{}, nil
+}
+
 // fakeClock is a kernel.Clock whose time moves only when set. Usage never
 // waits, so the embedded nil Clock (NewTimer) is never called.
 type fakeClock struct {

@@ -1,4 +1,4 @@
-import { computed, watch, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter, type LocationQuery, type RouteLocationRaw } from 'vue-router'
 import { backInApp } from './useNativeTraversal'
 
@@ -7,7 +7,7 @@ export type ModelsTab = 'models' | 'providers' | 'agents'
 // Settings is a master-detail page: the bare route is the list, an optional
 // :section param drills into one detail pane, and the sections that have pages of
 // their own (a channel, its models) address them by the path segments after it.
-export type SettingsSection =
+export type BuiltInSettingsSection =
   | 'account'
   | 'features'
   | 'display'
@@ -17,8 +17,9 @@ export type SettingsSection =
   | 'search'
   | 'devices'
   | 'usage'
-// Single source of truth for valid settings sections, read through sectionOfParam.
-const SETTINGS_SECTIONS: readonly SettingsSection[] = [
+export type SettingsSection = BuiltInSettingsSection | (string & {})
+// Single source of truth for built-in settings sections, read through sectionOfParam.
+const SETTINGS_SECTIONS: readonly BuiltInSettingsSection[] = [
   'account',
   'features',
   'display',
@@ -30,9 +31,41 @@ const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   'usage',
 ]
 
+const extensionSection = ref('')
+let extensionSectionEnabled: () => boolean = () => true
+
+/**
+ * Registers an optional deployment-supplied settings section slug.
+ * Built-in section names cannot be shadowed. The optional `isEnabled`
+ * predicate lets callers gate recognition on server capabilities.
+ */
+export const registerExtensionSettingsSection = (
+  section: string,
+  isEnabled: () => boolean = () => true
+): void => {
+  const trimmed = section.trim()
+  if (trimmed === '' || SETTINGS_SECTIONS.includes(trimmed as BuiltInSettingsSection)) {
+    extensionSection.value = ''
+    extensionSectionEnabled = () => false
+    return
+  }
+  extensionSection.value = trimmed
+  extensionSectionEnabled = isEnabled
+}
+
 /** A route's settings section, or '' for none (the settings list, or any other value). */
-export const sectionOfParam = (s: unknown): SettingsSection | '' =>
-  SETTINGS_SECTIONS.includes(s as SettingsSection) ? (s as SettingsSection) : ''
+export const sectionOfParam = (s: unknown): SettingsSection | '' => {
+  if (SETTINGS_SECTIONS.includes(s as BuiltInSettingsSection)) return s as BuiltInSettingsSection
+  if (
+    typeof s === 'string' &&
+    extensionSection.value !== '' &&
+    s === extensionSection.value &&
+    extensionSectionEnabled()
+  ) {
+    return s
+  }
+  return ''
+}
 /** A route's path below the section, as segments; [] at the section's own page. */
 export const subOfParam = (sub: unknown): string[] =>
   Array.isArray(sub) ? sub : typeof sub === 'string' && sub ? [sub] : []

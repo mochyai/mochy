@@ -37,11 +37,12 @@ var (
 // config share it. ADK calls the wrapper to start a round and again after
 // GetFailoverModel for each retry and switch; pending tells them apart.
 type call struct {
-	r     *Router
-	spec  CallSpec
-	model domain.ModelID
-	caps  domain.Capabilities
-	skip  *skip
+	r        *Router
+	spec     CallSpec
+	model    domain.ModelID
+	modelKey string
+	caps     domain.Capabilities
+	skip     *skip
 
 	mu sync.Mutex
 	domain.RouteCursor
@@ -54,6 +55,7 @@ type call struct {
 	innerStarted        time.Time
 	innerPending        bool
 	innerDecision       domain.Decision
+	innerUpstreamFail   bool
 	fresh               bool
 	pending             bool
 	verdict             domain.Decision
@@ -101,13 +103,15 @@ func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
 		return Bound{}, routeStopToCallError(in.Route.Stopped)
 	}
 	var effCaps domain.Capabilities
+	var modelKey string
 	if in.Model != nil {
 		effCaps = in.Model.EffectiveCapabilities()
+		modelKey = in.Model.ClientKey()
 		if verr := domain.ValidateImageParams(spec.ImageParams, effCaps.Image); verr != nil {
 			return Bound{}, verr
 		}
 	}
-	c := &call{r: r, spec: spec, model: model, caps: effCaps, skip: newSkip(), fresh: true, higherHopSkipped: higherHopSkipped(route.Hops),
+	c := &call{r: r, spec: spec, model: model, modelKey: modelKey, caps: effCaps, skip: newSkip(), fresh: true, higherHopSkipped: higherHopSkipped(route.Hops),
 		RouteCursor: domain.RouteCursor{Candidates: route.Candidates, Manual: in.Manual, Failures: in.Failures, Policy: r.opts.policy}}
 	st, serr := c.place(in.Route)
 	var goneErr *domain.ChannelGoneError
@@ -199,6 +203,7 @@ func (c *call) enter(now time.Time) {
 	c.quiet = false
 	c.retryBudget = 0
 	c.awaitingReconnect = false
+	c.innerUpstreamFail = false
 }
 
 func (c *call) isAwaitingReconnect() bool {
@@ -249,6 +254,7 @@ func (c *call) reload(ctx context.Context) error {
 	c.mu.Lock()
 	if in.Model != nil {
 		c.caps = in.Model.EffectiveCapabilities()
+		c.modelKey = in.Model.ClientKey()
 	}
 	prev := c.Candidates[c.At]
 	st := c.routeState()
@@ -410,6 +416,10 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 	c.mu.Lock()
 	c.awaitingReconnect = false
 	public := c.Candidates[c.At]
+	publicModelKey := public.ModelKey
+	if publicModelKey == "" {
+		publicModelKey = c.modelKey
+	}
 	if !f.Skipped && c.skip.take(public.Key) {
 		f.FaultBeforeSkip = f.ChannelFault()
 		f.Skipped = true
@@ -419,12 +429,17 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 	canSalvage := c.spec.AllowSalvage && split != nil && split.Keep != nil && len(split.Keep.ToolCalls) > 0 &&
 		!f.Skipped && ctx.Err() == nil && f.Class != domain.FailContentFiltered && f.Class != domain.FailCanceled
 	var skippedLeaf *domain.Candidate
+	var fromInnerStop, innerUpstreamFail bool
 	if c.inner != nil {
 		sourceFailure := !f.SlowTTFT && !f.HardTimeout && f.Setup != domain.ReasonCreditsExhausted
 		switch {
 		case !f.Skipped && sourceFailure:
 			src := c.sourceID(public, cand)
 			slog.WarnContext(ctx, "model source failed", append([]any{"channel", public.Channel, "source", src, "upstream", cand.Upstream, "err", err}, logAttrs...)...)
+			upstreamFail := isUpstreamHealthFailure(f)
+			if upstreamFail {
+				c.innerUpstreamFail = true
+			}
 			d, state := c.judgeSource(cand, f, now)
 			if d.Blame {
 				defer c.markFailed(ctx, cand, now)
@@ -444,12 +459,18 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 					c.mu.Unlock()
 					return publicFailure(err, f.Class)
 				}
+				recordEndFail := d.Verdict == domain.End && upstreamFail
 				c.mu.Unlock()
+				if recordEndFail {
+					c.r.opts.system.RecordFailure(public.Channel, publicModelKey, now)
+				}
 				if state != nil {
 					c.saveRoute(ctx, *state)
 				}
 				return publicFailure(err, f.Class)
 			}
+			fromInnerStop = true
+			innerUpstreamFail = c.innerUpstreamFail
 			failedSource, failedUpstream = src, cand.Upstream
 			if !f.Infra && !f.Local && f.Class != domain.FailContextOverflow && f.Setup != domain.ReasonFileUnsupported {
 				// Inner judgeSource only reaches Stop when every tried source
@@ -481,6 +502,7 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 		}
 		cand = public
 		c.inner = nil
+		c.innerUpstreamFail = false
 		c.claimed = false
 	}
 
@@ -563,7 +585,13 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 			err = &cp
 		}
 	}
+	recordFail := (giveUp || d.Verdict == domain.End) &&
+		((!fromInnerStop && isUpstreamHealthFailure(f)) ||
+			(fromInnerStop && innerUpstreamFail && !f.Skipped && !f.SendTimeout && !f.SlowTTFT))
 	c.mu.Unlock()
+	if recordFail {
+		c.r.opts.system.RecordFailure(public.Channel, publicModelKey, now)
+	}
 	if giveUp && d.Blame {
 		c.markFailed(ctx, cand, now)
 		if skippedLeaf != nil {
@@ -686,6 +714,7 @@ func (c *call) servedOrSkipped(ctx context.Context, cand, public domain.Candidat
 	recovered := c.machineRecovering
 	c.machineRecovering = false
 	c.awaitingReconnect = false
+	c.innerUpstreamFail = false
 	if c.warmKeys == nil {
 		c.warmKeys = map[string]bool{}
 	}

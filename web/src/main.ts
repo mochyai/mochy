@@ -33,6 +33,7 @@ import { createFenceCachePlugin } from '@/shared/lib/fenceCachePlugin'
 import { preloadMarkdownAssets } from '@/shared/lib/markdownAssets'
 import { sanitizingMermaid } from '@/shared/lib/markdownSanitizer'
 import { darkPie } from '@/shared/theme/palette'
+import { initDeploymentUI } from '@/extensions/ui'
 import App from './App.vue'
 import router from './router'
 import { restoreLastConversation } from './router/restoreLastConversation'
@@ -99,6 +100,7 @@ mermaid.initialize(
 )
 
 app.use(pinia)
+initDeploymentUI()
 // Runs carry and learn the conversation's machine mount through these hooks.
 registerMachineMountHooks(createMachineMountHooks())
 installStaleBuildRecovery(router)

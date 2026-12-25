@@ -72,6 +72,7 @@ type attempt struct {
 	// format's own.
 	maxOutput         int
 	startedAt         time.Time
+	ttftMs            *int64
 	mode              string
 	inflightDone      func()
 	span              *obs.Span
@@ -661,9 +662,24 @@ func (a *attempt) failure(ctx context.Context, err error) Failure {
 
 func (a *attempt) finish(ctx context.Context, u usagedomain.TokenUsage) {
 	a.endInflight()
-	a.c.r.opts.metrics.ObserveModelAttempt(string(a.cand.Format), string(a.cand.Location.Kind), a.mode, "succeeded", "", a.attemptDuration())
+	dur := a.attemptDuration()
+	a.c.r.opts.metrics.ObserveModelAttempt(string(a.cand.Format), string(a.cand.Location.Kind), a.mode, "succeeded", "", dur)
 	a.finishUsage(a.traceCtx(ctx), u, nil)
 	a.endSpan("succeeded", "", a.obs.Status, u, nil)
+	ttftMs := a.ttftMs
+	if a.mode != "stream" {
+		d := max(dur.Milliseconds(), 0)
+		ttftMs = &d
+	}
+	pub := a.public
+	if pub.Channel == "" {
+		pub = a.cand
+	}
+	modelKey := pub.ModelKey
+	if modelKey == "" {
+		modelKey = a.c.modelKey
+	}
+	a.c.r.opts.system.RecordSuccess(pub.Channel, modelKey, a.c.r.opts.clock.Now(), ttftMs)
 }
 
 func (m *candidateModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {

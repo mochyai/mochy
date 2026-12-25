@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -80,6 +81,7 @@ type systemEntry struct {
 type SystemChannels struct {
 	entries []systemEntry
 	hashKey []byte
+	health  *systemHealth
 }
 
 // NewSystemChannels builds the deployment's channels; none is a valid,
@@ -89,7 +91,7 @@ func NewSystemChannels(cs []SystemChannel, hashKey []byte) (*SystemChannels, err
 	return newSystemChannels(cs, hashKey, SystemKeyPrefix)
 }
 func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*SystemChannels, error) {
-	s := &SystemChannels{hashKey: hashKey}
+	s := &SystemChannels{hashKey: hashKey, health: newSystemHealth()}
 	for _, sc := range cs {
 		if sc.Name == "" {
 			sc.Name = sc.ID
@@ -261,10 +263,27 @@ func (s *SystemChannels) Resolve(_ context.Context, _ domain.Binding, ref domain
 	return s.entries[i].Key, nil
 }
 
+// OfficialModelPrice is a deployment model's credit price per million tokens.
+type OfficialModelPrice struct {
+	Input      float64
+	Cached     float64
+	CacheWrite float64
+	Output     float64
+}
+
+// OfficialModel is a deployment channel's catalog model with its configured
+// price and rolling health snapshot.
+type OfficialModel struct {
+	ID     string
+	Price  OfficialModelPrice
+	Health OfficialModelHealth
+}
+
 // OfficialChannel is a deployment channel as an owner sees it.
 type OfficialChannel struct {
 	Key, Name, Label string
-	Models           []string // catalog model client keys, as configured
+	Models           []string        // catalog model client keys, as configured
+	ModelDetails     []OfficialModel // deduplicated by model key, in configured order
 	// Grant is each owner's first balance on it in micro-credits, nil for
 	// a channel without a balance; usage's Balance reads the owner's.
 	Grant *int64
@@ -275,12 +294,33 @@ type OfficialChannel struct {
 
 // officials lists the deployment channels at their places in order, the
 // owner's channel order by client key.
-func (s *SystemChannels) officials(order []string) []OfficialChannel {
+func (s *SystemChannels) officials(order []string, now time.Time) []OfficialChannel {
 	out := make([]OfficialChannel, 0, len(s.entries))
 	for _, e := range s.entries {
-		o := OfficialChannel{Key: string(e.id), Name: e.Name, Label: e.Label, Models: []string{}}
+		o := OfficialChannel{
+			Key:          string(e.id),
+			Name:         e.Name,
+			Label:        e.Label,
+			Models:       []string{},
+			ModelDetails: []OfficialModel{},
+		}
+		seen := make(map[string]bool, len(e.Models))
 		for _, l := range e.Models {
 			o.Models = append(o.Models, l.Model)
+			if seen[l.Model] {
+				continue
+			}
+			seen[l.Model] = true
+			o.ModelDetails = append(o.ModelDetails, OfficialModel{
+				ID: l.Model,
+				Price: OfficialModelPrice{
+					Input:      l.Price.Input,
+					Cached:     l.Price.Cached,
+					CacheWrite: l.Price.CacheWrite,
+					Output:     l.Price.Output,
+				},
+				Health: s.health.Snapshot(o.Key, l.Model, now),
+			})
 		}
 		if i := slices.Index(order, o.Key); i >= 0 {
 			o.Position = &i

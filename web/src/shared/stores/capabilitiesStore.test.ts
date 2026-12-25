@@ -127,7 +127,7 @@ describe('useCapabilitiesStore', () => {
   })
 
   it("starts from what this origin answered last, until this page's own answer arrives", async () => {
-    fetchCapabilities.mockResolvedValue(cloud)
+    fetchCapabilities.mockResolvedValue({ ...cloud, extensions: ['extra'] })
     await useCapabilitiesStore().load()
 
     let answer: (caps: DeploymentCapabilities) => void = () => {}
@@ -135,6 +135,7 @@ describe('useCapabilitiesStore', () => {
     const store = reload()
     expect(store.cloudSpace).toBe(true)
     expect(store.sandboxes).toEqual(['docker'])
+    expect(store.extensions).toEqual(['extra'])
     expect(store.loaded).toBe(false)
 
     const loading = store.load()
@@ -142,6 +143,7 @@ describe('useCapabilitiesStore', () => {
     await loading
     expect(store.cloudSpace).toBe(false)
     expect(store.sandboxes).toEqual([])
+    expect(store.extensions).toEqual([])
 
     // The newer answer is the one a reload starts from.
     const next = reload()
@@ -149,6 +151,7 @@ describe('useCapabilitiesStore', () => {
     expect(isAuthEnabled).toBe(false)
     expect(next.cloudSpace).toBe(false)
     expect(next.sandboxes).toEqual([])
+    expect(next.extensions).toEqual([])
   })
 
   it('keeps the last known answer shown when this load fails', async () => {

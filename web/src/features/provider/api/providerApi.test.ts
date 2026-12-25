@@ -415,6 +415,100 @@ describe('providerApi', () => {
       expect(mockGet).toHaveBeenCalledWith('/api/channels/official')
       expect(result).toEqual([channel])
     })
+
+    it('maps model_details pricing and rolling health fields when present', async () => {
+      mockGet.mockResolvedValue({
+        data: {
+          channels: [
+            {
+              id: 'managed:official',
+              name: '官方渠道',
+              label: '官方',
+              models: ['model-a', 'model-b'],
+              model_details: [
+                {
+                  id: 'model-a',
+                  price: { input: 2.5, cached: 0.25, cache_write: 3.125, output: 10 },
+                  health: {
+                    status: 'healthy',
+                    total: 12,
+                    succeeded: 11,
+                    failed: 1,
+                    median_ttft_ms: 420,
+                  },
+                },
+                {
+                  id: 'model-b',
+                  price: { input: 1, cached: 0.1, output: 4 },
+                  health: { status: 'idle', total: 0, succeeded: 0, failed: 0 },
+                },
+              ],
+              balance: 8.42,
+              position: 1,
+            },
+          ],
+        },
+      })
+
+      const result = await fetchOfficialChannels()
+
+      expect(result).toEqual([
+        {
+          id: 'managed:official',
+          name: '官方渠道',
+          label: '官方',
+          models: ['model-a', 'model-b'],
+          modelDetails: [
+            {
+              id: 'model-a',
+              price: { input: 2.5, cached: 0.25, cacheWrite: 3.125, output: 10 },
+              health: {
+                status: 'healthy',
+                total: 12,
+                succeeded: 11,
+                failed: 1,
+                medianTtftMs: 420,
+              },
+            },
+            {
+              id: 'model-b',
+              price: { input: 1, cached: 0.1, output: 4 },
+              health: { status: 'idle', total: 0, succeeded: 0, failed: 0 },
+            },
+          ],
+          balance: 8.42,
+          position: 1,
+        },
+      ])
+    })
+
+    it('defaults missing optional model_details fields cleanly', async () => {
+      mockGet.mockResolvedValue({
+        data: {
+          channels: [
+            {
+              id: 'managed:official',
+              name: '官方渠道',
+              label: '',
+              models: ['model-c'],
+              model_details: [{ id: 'model-c' }],
+              balance: null,
+              position: null,
+            },
+          ],
+        },
+      })
+
+      const result = await fetchOfficialChannels()
+
+      expect(result[0]!.modelDetails).toEqual([
+        {
+          id: 'model-c',
+          price: { input: 0, cached: 0, output: 0 },
+          health: { status: 'idle', total: 0, succeeded: 0, failed: 0 },
+        },
+      ])
+    })
   })
 
   describe('resetProviders', () => {

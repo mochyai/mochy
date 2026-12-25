@@ -37,10 +37,29 @@
         @back="emit('back')"
       />
 
+      <component
+        :is="extSection.component"
+        v-else-if="extSection?.ownHeader"
+        :sub="sub"
+        :standalone="standalone"
+        :full-bleed="fullBleed"
+        class="flex-1 min-h-0"
+        @back="emit('back')"
+      />
+
       <div v-else class="flex-1 overflow-y-auto">
         <div class="mx-auto w-full max-w-2xl px-4 md:px-6">
+          <component
+            :is="extSection.component"
+            v-if="extSection"
+            :sub="sub"
+            :standalone="standalone"
+            :full-bleed="fullBleed"
+            @back="emit('back')"
+          />
+
           <!-- Usage statistics (admin-only) -->
-          <UsageStatsView v-if="section === 'usage'" />
+          <UsageStatsView v-else-if="section === 'usage'" />
 
           <!-- Paired user machines -->
           <DevicesView v-else-if="section === 'devices'" />
@@ -237,7 +256,11 @@ import { useUserProfile } from '@/features/auth/composables/useUserProfile'
 import { uploadAvatar } from '@/shared/api/auth'
 import type { ThemeMode } from '@/shared/types'
 import { ACCENT_PRESETS, derivePalette } from '@/shared/theme/palette'
-import type { SettingsSection } from '@/shared/composables/useDestinationNav'
+import { useDeploymentUI } from '@/extensions/ui'
+import type {
+  BuiltInSettingsSection,
+  SettingsSection,
+} from '@/shared/composables/useDestinationNav'
 import PillToggle from './PillToggle.vue'
 import type { PillOption } from './PillToggle.vue'
 import SettingsPages from '@/components/settings/SettingsPages.vue'
@@ -263,7 +286,12 @@ const emit = defineEmits<{
   (e: 'back'): void
 }>()
 
-const SECTION_TITLES: Record<SettingsSection, string> = {
+const ui = useDeploymentUI()
+const extSection = computed(() =>
+  ui.value?.settingsSection?.section === props.section ? ui.value.settingsSection : undefined
+)
+
+const SECTION_TITLES: Record<BuiltInSettingsSection, string> = {
   account: '账户',
   features: '功能',
   display: '显示',
@@ -274,7 +302,9 @@ const SECTION_TITLES: Record<SettingsSection, string> = {
   devices: '我的设备',
   usage: '用量统计',
 }
-const sectionTitle = computed(() => SECTION_TITLES[props.section])
+const sectionTitle = computed(
+  () => extSection.value?.label ?? SECTION_TITLES[props.section as BuiltInSettingsSection] ?? ''
+)
 // The sections with pages of their own; each draws its own header.
 const PAGED = ['features', 'channels', 'models', 'agents'] as const
 const paged = computed(() =>
@@ -282,7 +312,7 @@ const paged = computed(() =>
     ? (props.section as (typeof PAGED)[number])
     : null
 )
-const ownHeader = computed(() => !!paged.value)
+const ownHeader = computed(() => !!paged.value || !!extSection.value?.ownHeader)
 
 const { theme, setTheme } = useTheme()
 const preferenceStore = usePreferenceStore()

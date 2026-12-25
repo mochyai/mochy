@@ -2,6 +2,9 @@ import type {
   ChannelBalance,
   ChannelPreset,
   OfficialChannel,
+  OfficialChannelModel,
+  OfficialChannelModelHealth,
+  OfficialChannelModelPrice,
   ProbeResult,
   ProbeTarget,
   Provider,
@@ -218,12 +221,80 @@ export const reorderProviders = async (ids: string[]): Promise<void> => {
   await chatApiClient.post('/api/channels/reorder', { ids })
 }
 
-// Its fields come back in the client's shape already.
+interface ApiOfficialChannelModelPrice {
+  input?: number
+  cached?: number
+  cache_write?: number
+  output?: number
+}
+
+interface ApiOfficialChannelModelHealth {
+  status?: OfficialChannelModelHealth['status']
+  total?: number
+  succeeded?: number
+  failed?: number
+  median_ttft_ms?: number
+}
+
+interface ApiOfficialChannelModel {
+  id: string
+  price?: ApiOfficialChannelModelPrice
+  health?: ApiOfficialChannelModelHealth
+}
+
+interface ApiOfficialChannel {
+  id: string
+  name: string
+  label: string
+  models?: string[]
+  model_details?: ApiOfficialChannelModel[] | null
+  balance: number | null
+  position: number | null
+}
+
+const OFFICIAL_HEALTH_STATUSES = new Set<OfficialChannelModelHealth['status']>([
+  'idle',
+  'healthy',
+  'degraded',
+  'unavailable',
+])
+
+const officialChannelModelFromApi = (m: ApiOfficialChannelModel): OfficialChannelModel => {
+  const price: OfficialChannelModelPrice = {
+    input: m.price?.input ?? 0,
+    cached: m.price?.cached ?? 0,
+    output: m.price?.output ?? 0,
+    ...(m.price?.cache_write != null ? { cacheWrite: m.price.cache_write } : {}),
+  }
+  const status =
+    m.health?.status && OFFICIAL_HEALTH_STATUSES.has(m.health.status) ? m.health.status : 'idle'
+  const health: OfficialChannelModelHealth = {
+    status,
+    total: m.health?.total ?? 0,
+    succeeded: m.health?.succeeded ?? 0,
+    failed: m.health?.failed ?? 0,
+    ...(m.health?.median_ttft_ms != null ? { medianTtftMs: m.health.median_ttft_ms } : {}),
+  }
+  return { id: m.id, price, health }
+}
+
+const officialChannelFromApi = (c: ApiOfficialChannel): OfficialChannel => ({
+  id: c.id,
+  name: c.name,
+  label: c.label,
+  models: c.models ?? [],
+  balance: c.balance,
+  position: c.position,
+  ...(Array.isArray(c.model_details)
+    ? { modelDetails: c.model_details.map(officialChannelModelFromApi) }
+    : {}),
+})
+
 export const fetchOfficialChannels = async (): Promise<OfficialChannel[]> => {
-  const { data } = await chatApiClient.get<{ channels: OfficialChannel[] }>(
+  const { data } = await chatApiClient.get<{ channels: ApiOfficialChannel[] }>(
     '/api/channels/official'
   )
-  return data.channels
+  return (data.channels ?? []).map(officialChannelFromApi)
 }
 
 export const resetProviders = async (): Promise<Provider[]> => {
