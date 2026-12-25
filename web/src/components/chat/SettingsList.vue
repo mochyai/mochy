@@ -92,6 +92,28 @@
           <span v-if="item.note" class="text-xs text-warn-ink">{{ item.note }}</span>
           <ChevronRight class="w-4 h-4 text-ink-3 shrink-0" />
         </button>
+
+        <!-- Standalone deployment page: visually separated below core settings with an external-style arrow. -->
+        <div v-if="standaloneEntry" class="pt-2 mt-2 border-t border-edge">
+          <RouterLink
+            :to="standaloneEntry.to"
+            class="settings-navigation-row nav-row w-full rounded-md flex items-center gap-3 p-3 transition-colors duration-150 text-left"
+          >
+            <component
+              :is="standaloneEntry.icon"
+              :size="20"
+              class="nav-icon w-5 h-5 text-ink-3 shrink-0"
+            />
+            <span class="flex-1 text-sm text-ink">{{ standaloneEntry.label }}</span>
+            <span v-if="standaloneEntry.note" class="text-xs text-warn-ink">{{
+              standaloneEntry.note
+            }}</span>
+            <span v-else-if="standaloneEntry.meta" class="text-xs text-ink-2 tabular-nums">{{
+              standaloneEntry.meta
+            }}</span>
+            <ArrowUpRight class="w-4 h-4 text-ink-3 shrink-0" />
+          </RouterLink>
+        </div>
       </div>
     </div>
 
@@ -133,7 +155,9 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, type Component } from 'vue'
+import { RouterLink } from 'vue-router'
 import {
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   GitCommitHorizontal,
@@ -147,7 +171,7 @@ import {
   RotateCw,
   Globe,
 } from '@/shared/icons'
-import { useDeploymentUI } from '@/extensions/ui'
+import { deploymentPageLocation, resolveStandalonePage, useDeploymentUI } from '@/extensions/ui'
 import { fetchBackendVersion } from '@/shared/api/systemApi'
 import { officialChannelExhausted, useOfficialChannelStore } from '@/features/provider'
 import AgentSymbol from './AgentSymbol.vue'
@@ -216,8 +240,19 @@ const channelsNote = computed(() =>
 )
 
 const sectionItems = computed<SectionItem[]>(() => {
-  const items: SectionItem[] = []
-  const ext = ui.value?.settingsSection
+  const items: SectionItem[] = [
+    { section: 'features', label: '功能', icon: SlidersHorizontal },
+    { section: 'display', label: '显示', icon: Palette },
+    { section: 'channels', label: '渠道', icon: Server, note: channelsNote.value },
+    { section: 'models', label: '模型', icon: Boxes },
+    { section: 'agents', label: 'Agent', icon: AgentSymbol },
+    { section: 'search', label: '网页搜索', icon: Globe },
+  ]
+  // Usage statistics is admin-only (backend enforces 403; this just hides the entry).
+  if (isAdmin.value) {
+    items.push({ section: 'usage', label: '用量统计', icon: BarChart3 })
+  }
+  const ext = !resolveStandalonePage(ui.value) ? ui.value?.settingsSection : undefined
   if (ext) {
     items.push({
       section: ext.section,
@@ -226,19 +261,20 @@ const sectionItems = computed<SectionItem[]>(() => {
       note: ext.note?.() || undefined,
     })
   }
-  items.push(
-    { section: 'features', label: '功能', icon: SlidersHorizontal },
-    { section: 'display', label: '显示', icon: Palette },
-    { section: 'channels', label: '渠道', icon: Server, note: channelsNote.value },
-    { section: 'models', label: '模型', icon: Boxes },
-    { section: 'agents', label: 'Agent', icon: AgentSymbol },
-    { section: 'search', label: '网页搜索', icon: Globe }
-  )
-  // Usage statistics is admin-only (backend enforces 403; this just hides the entry).
-  if (isAdmin.value) {
-    items.push({ section: 'usage', label: '用量统计', icon: BarChart3 })
-  }
   return items
+})
+
+const standaloneEntry = computed(() => {
+  const resolved = resolveStandalonePage(ui.value)
+  if (!resolved) return undefined
+  const { page } = resolved
+  return {
+    to: deploymentPageLocation(),
+    label: page.label,
+    icon: page.icon,
+    note: page.note?.() || '',
+    meta: page.meta?.() || '',
+  }
 })
 
 onMounted(() => {

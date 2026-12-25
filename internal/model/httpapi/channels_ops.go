@@ -15,12 +15,20 @@ type officialModelPriceJSON struct {
 	Output     float64 `json:"output"`
 }
 
+type officialModelHealthBucketJSON struct {
+	Status    string `json:"status"`
+	Total     int64  `json:"total,omitempty"`
+	Succeeded int64  `json:"succeeded,omitempty"`
+	Failed    int64  `json:"failed,omitempty"`
+}
+
 type officialModelHealthJSON struct {
-	Status       string `json:"status"`
-	Total        int64  `json:"total"`
-	Succeeded    int64  `json:"succeeded"`
-	Failed       int64  `json:"failed"`
-	MedianTTFTMs *int64 `json:"median_ttft_ms,omitempty"`
+	Status       string                          `json:"status"`
+	Total        int64                           `json:"total"`
+	Succeeded    int64                           `json:"succeeded"`
+	Failed       int64                           `json:"failed"`
+	MedianTTFTMs *int64                          `json:"median_ttft_ms,omitempty"`
+	Buckets      []officialModelHealthBucketJSON `json:"buckets,omitempty"`
 }
 
 type officialModelJSON struct {
@@ -52,6 +60,18 @@ func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
 		}
 		details := make([]officialModelJSON, len(ch.ModelDetails))
 		for j, m := range ch.ModelDetails {
+			var buckets []officialModelHealthBucketJSON
+			if len(m.Health.Buckets) > 0 {
+				buckets = make([]officialModelHealthBucketJSON, len(m.Health.Buckets))
+				for k, b := range m.Health.Buckets {
+					buckets[k] = officialModelHealthBucketJSON{
+						Status:    b.Status,
+						Total:     b.Total,
+						Succeeded: b.Succeeded,
+						Failed:    b.Failed,
+					}
+				}
+			}
 			details[j] = officialModelJSON{
 				ID: m.ID,
 				Price: officialModelPriceJSON{
@@ -66,6 +86,7 @@ func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
 					Succeeded:    m.Health.Succeeded,
 					Failed:       m.Health.Failed,
 					MedianTTFTMs: m.Health.MedianTTFTMs,
+					Buckets:      buckets,
 				},
 			}
 		}

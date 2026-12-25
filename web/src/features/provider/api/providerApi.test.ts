@@ -435,6 +435,11 @@ describe('providerApi', () => {
                     succeeded: 11,
                     failed: 1,
                     median_ttft_ms: 420,
+                    buckets: [
+                      { status: 'idle' },
+                      { status: 'healthy', total: 10, succeeded: 10, failed: 0 },
+                      { status: 'degraded', total: 2, succeeded: 1, failed: 1 },
+                    ],
                   },
                 },
                 {
@@ -468,6 +473,11 @@ describe('providerApi', () => {
                 succeeded: 11,
                 failed: 1,
                 medianTtftMs: 420,
+                buckets: [
+                  { status: 'idle', total: 0, succeeded: 0, failed: 0 },
+                  { status: 'healthy', total: 10, succeeded: 10, failed: 0 },
+                  { status: 'degraded', total: 2, succeeded: 1, failed: 1 },
+                ],
               },
             },
             {

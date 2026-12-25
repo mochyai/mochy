@@ -139,6 +139,9 @@ func TestOfficialChannelModelDetailsResponse(t *testing.T) {
 	if _, ok := idleHealth["median_ttft_ms"]; ok {
 		t.Fatalf("expected median_ttft_ms omitted when nil: %v", idleHealth)
 	}
+	if _, ok := idleHealth["buckets"]; ok {
+		t.Fatalf("expected buckets omitted when all 24h idle: %v", idleHealth)
+	}
 
 	// Verify typed decoding matches expected fields and backward-compatible models array.
 	var typed struct {
@@ -162,7 +165,10 @@ func TestOfficialChannelModelDetailsResponse(t *testing.T) {
 	if fast.ID != "model-fast" ||
 		fast.Price != (officialModelPriceJSON{Input: 1.2, Cached: 0.3, CacheWrite: 1.5, Output: 4.8}) ||
 		fast.Health.Status != "healthy" || fast.Health.Total != 3 || fast.Health.Succeeded != 3 || fast.Health.Failed != 0 ||
-		fast.Health.MedianTTFTMs == nil || *fast.Health.MedianTTFTMs != 180 {
+		fast.Health.MedianTTFTMs == nil || *fast.Health.MedianTTFTMs != 180 ||
+		len(fast.Health.Buckets) != 24 ||
+		fast.Health.Buckets[21].Status != "healthy" || fast.Health.Buckets[21].Total != 1 ||
+		fast.Health.Buckets[22].Status != "healthy" || fast.Health.Buckets[22].Total != 3 {
 		t.Fatalf("fast detail = %+v", fast)
 	}
 	idle := ch0.ModelDetails[1]

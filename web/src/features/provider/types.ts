@@ -163,12 +163,23 @@ export interface OfficialChannelModelPrice {
   output: number
 }
 
+export type OfficialHealthStatus = 'idle' | 'healthy' | 'degraded' | 'unavailable'
+
+export interface OfficialChannelModelHealthBucket {
+  status: OfficialHealthStatus
+  total: number
+  succeeded: number
+  failed: number
+}
+
 export interface OfficialChannelModelHealth {
-  status: 'idle' | 'healthy' | 'degraded' | 'unavailable'
+  status: OfficialHealthStatus
   total: number
   succeeded: number
   failed: number
   medianTtftMs?: number
+  /** Optional chronological hourly buckets covering the past 24 hours (oldest first). */
+  buckets?: OfficialChannelModelHealthBucket[]
 }
 
 export interface OfficialChannelModel {

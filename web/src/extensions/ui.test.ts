@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DEPLOYMENT_PAGE_ROUTE_NAME,
+  deploymentPageLocation,
+  deploymentRoutes,
+  normalizeStandalonePath,
+  resolveStandalonePage,
+} from './ui'
+
+describe('extensions/ui standalone page seam', () => {
+  it('normalizes standalone page slugs and rejects reserved or malformed paths', () => {
+    expect(normalizeStandalonePath('console')).toBe('console')
+    expect(normalizeStandalonePath(' /my-console/ ')).toBe('my-console')
+    expect(normalizeStandalonePath('')).toBe('')
+    expect(normalizeStandalonePath('   ')).toBe('')
+    expect(normalizeStandalonePath('settings')).toBe('')
+    expect(normalizeStandalonePath('experience')).toBe('')
+    expect(normalizeStandalonePath('forbidden')).toBe('')
+    expect(normalizeStandalonePath('environments')).toBe('')
+    expect(normalizeStandalonePath('a/b')).toBe('')
+    expect(normalizeStandalonePath('bad space')).toBe('')
+    expect(normalizeStandalonePath('bad?q=1')).toBe('')
+    expect(normalizeStandalonePath('bad#hash')).toBe('')
+  })
+
+  it('resolves standalone pages only when the slug is valid and non-reserved', () => {
+    const stubComponent = { template: '<div />' }
+    expect(resolveStandalonePage(undefined)).toBeNull()
+    expect(
+      resolveStandalonePage({
+        id: 'ext',
+        standalonePage: {
+          path: 'settings',
+          label: 'Bad',
+          icon: stubComponent,
+          component: stubComponent,
+        },
+      })
+    ).toBeNull()
+    const ok = resolveStandalonePage({
+      id: 'ext',
+      standalonePage: {
+        path: ' /console/ ',
+        label: 'Console',
+        icon: stubComponent,
+        component: stubComponent,
+      },
+    })
+    expect(ok?.slug).toBe('console')
+    expect(ok?.page.label).toBe('Console')
+  })
+
+  it('builds named route locations for the standalone page', () => {
+    expect(deploymentPageLocation()).toEqual({
+      name: DEPLOYMENT_PAGE_ROUTE_NAME,
+      params: { sub: [] },
+    })
+    expect(deploymentPageLocation('usage')).toEqual({
+      name: DEPLOYMENT_PAGE_ROUTE_NAME,
+      params: { sub: ['usage'] },
+    })
+  })
+
+  it('registers no deployment routes in an open-source build', () => {
+    expect(deploymentRoutes()).toEqual([])
+  })
+})

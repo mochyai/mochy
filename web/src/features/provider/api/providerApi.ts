@@ -4,6 +4,7 @@ import type {
   OfficialChannel,
   OfficialChannelModel,
   OfficialChannelModelHealth,
+  OfficialChannelModelHealthBucket,
   OfficialChannelModelPrice,
   ProbeResult,
   ProbeTarget,
@@ -228,12 +229,20 @@ interface ApiOfficialChannelModelPrice {
   output?: number
 }
 
+interface ApiOfficialChannelModelHealthBucket {
+  status?: OfficialChannelModelHealth['status']
+  total?: number
+  succeeded?: number
+  failed?: number
+}
+
 interface ApiOfficialChannelModelHealth {
   status?: OfficialChannelModelHealth['status']
   total?: number
   succeeded?: number
   failed?: number
   median_ttft_ms?: number
+  buckets?: ApiOfficialChannelModelHealthBucket[]
 }
 
 interface ApiOfficialChannelModel {
@@ -268,12 +277,21 @@ const officialChannelModelFromApi = (m: ApiOfficialChannelModel): OfficialChanne
   }
   const status =
     m.health?.status && OFFICIAL_HEALTH_STATUSES.has(m.health.status) ? m.health.status : 'idle'
+  const buckets: OfficialChannelModelHealthBucket[] | undefined = Array.isArray(m.health?.buckets)
+    ? m.health.buckets.map((b) => ({
+        status: b.status && OFFICIAL_HEALTH_STATUSES.has(b.status) ? b.status : 'idle',
+        total: b.total ?? 0,
+        succeeded: b.succeeded ?? 0,
+        failed: b.failed ?? 0,
+      }))
+    : undefined
   const health: OfficialChannelModelHealth = {
     status,
     total: m.health?.total ?? 0,
     succeeded: m.health?.succeeded ?? 0,
     failed: m.health?.failed ?? 0,
     ...(m.health?.median_ttft_ms != null ? { medianTtftMs: m.health.median_ttft_ms } : {}),
+    ...(buckets && buckets.length > 0 ? { buckets } : {}),
   }
   return { id: m.id, price, health }
 }

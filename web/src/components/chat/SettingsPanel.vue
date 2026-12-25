@@ -256,7 +256,7 @@ import { useUserProfile } from '@/features/auth/composables/useUserProfile'
 import { uploadAvatar } from '@/shared/api/auth'
 import type { ThemeMode } from '@/shared/types'
 import { ACCENT_PRESETS, derivePalette } from '@/shared/theme/palette'
-import { useDeploymentUI } from '@/extensions/ui'
+import { resolveStandalonePage, useDeploymentUI } from '@/extensions/ui'
 import type {
   BuiltInSettingsSection,
   SettingsSection,
@@ -288,7 +288,9 @@ const emit = defineEmits<{
 
 const ui = useDeploymentUI()
 const extSection = computed(() =>
-  ui.value?.settingsSection?.section === props.section ? ui.value.settingsSection : undefined
+  !resolveStandalonePage(ui.value) && ui.value?.settingsSection?.section === props.section
+    ? ui.value.settingsSection
+    : undefined
 )
 
 const SECTION_TITLES: Record<BuiltInSettingsSection, string> = {
