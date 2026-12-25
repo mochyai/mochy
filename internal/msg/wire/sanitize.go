@@ -24,19 +24,39 @@ func Sanitized(n Node) Node {
 	return n
 }
 
-// SanitizedEntry is e as it is stored: a Node as Sanitized makes it, a
-// context entry with NUL replaced in every text, Text included. Other
-// entries are returned as they are.
+// SanitizedEntry is e as it is stored: a Node as Sanitized makes it, and a
+// Segment, Failure or context entry with NUL replaced in every text, Text
+// included. Other entries are returned as they are.
 func SanitizedEntry(e Entry) Entry {
 	switch e := e.(type) {
 	case Node:
 		return Sanitized(e)
+	case Segment:
+		e.Summary = kernel.SanitizeText(e.Summary)
+		return e
+	case Failure:
+		e.Message = kernel.SanitizeText(e.Message)
+		e.FinishReason = kernel.SanitizeText(e.FinishReason)
+		e.Stop = sanitizeRunStop(e.Stop)
+		return e
 	case ContextEpochEntry:
 		return ContextEpochEntry{ContextEpoch: *sanitizeContextEpoch(&e.ContextEpoch), Text: kernel.SanitizeText(e.Text)}
 	case ContextDeltaEntry:
 		return ContextDeltaEntry{ContextDelta: *sanitizeContextDelta(&e.ContextDelta), Text: kernel.SanitizeText(e.Text)}
 	}
 	return e
+}
+
+func sanitizeRunStop(s *RunStop) *RunStop {
+	if s == nil {
+		return nil
+	}
+	c := *s
+	c.Kind = kernel.SanitizeText(c.Kind)
+	c.Channel = kernel.SanitizeText(c.Channel)
+	c.ProviderID = kernel.SanitizeText(c.ProviderID)
+	c.Error = kernel.SanitizeText(c.Error)
+	return &c
 }
 
 func sanitizeParts(in Parts) Parts {
@@ -203,6 +223,7 @@ func sanitizeExecEnv(ee *ExecEnvState) *ExecEnvState {
 		Predicted:  ee.Predicted,
 		CreateKind: kernel.SanitizeText(ee.CreateKind),
 		EnvLocked:  ee.EnvLocked,
+		NoSandbox:  ee.NoSandbox,
 	}
 	if ee.Mounted != nil {
 		out.Mounted = make([]MountedEnv, len(ee.Mounted))

@@ -5,7 +5,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
 )
 
@@ -88,8 +90,9 @@ func TestSanitizedKeepsCleanNode(t *testing.T) {
 	}
 }
 
-// SanitizedEnv carries every field of EnvState: one it dropped would read
-// as a change at every boundary and open a new epoch each time.
+// SanitizedEnv carries every field of EnvState and its nested structs:
+// one it dropped would read as a change at every boundary and open a new
+// epoch each time.
 func TestSanitizedEnvKeepsEveryField(t *testing.T) {
 	e := EnvState{
 		Skills:      []SkillSummary{{Name: "s", Description: "d"}},
@@ -97,25 +100,129 @@ func TestSanitizedEnvKeepsEveryField(t *testing.T) {
 		ImageModels: []ImageModelSummary{{ID: "im", Name: "Img", Description: "d"}},
 		CloudSpace:  CloudSpaceState{Available: true, SpaceID: "sp", LastSpaceID: "sp", HostScope: "h", ReadCloudOff: true},
 		ExecEnv: &ExecEnvState{
-			FocusKind: "persistent_workspace",
-			FocusID:   "w_1",
-			FocusName: "工作区",
-			OS:        "linux", Arch: "amd64", Shell: "/bin/sh", WorkDir: "/work", Image: "debian:12",
-			EnvLocked: true,
-			Mounted:   []MountedEnv{{Kind: "user_machine", ID: "m1", Name: "Mac"}},
+			FocusKind:  "persistent_workspace",
+			FocusID:    "w_1",
+			FocusName:  "工作区",
+			Predicted:  true,
+			OS:         "linux",
+			Arch:       "amd64",
+			Shell:      "/bin/sh",
+			WorkDir:    "/work",
+			Image:      "debian:12",
+			CreateKind: "persistent_workspace",
+			EnvLocked:  true,
+			NoSandbox:  true,
+			Mounted:    []MountedEnv{{Kind: "user_machine", ID: "m1", Name: "Mac"}},
 		},
 		WebMonth:       "May 2026",
 		MemoryEnabled:  true,
 		MemorySections: []string{"home", "work"},
 		MemoryReadOnly: true,
 	}
-	v := reflect.ValueOf(e)
-	for i := range v.NumField() {
-		if v.Field(i).IsZero() {
-			t.Fatalf("EnvState.%s is zero; set every field here", v.Type().Field(i).Name)
-		}
-	}
+	assertNoZeroFields(t, "EnvState", reflect.ValueOf(e))
 	if got := SanitizedEnv(e); !reflect.DeepEqual(got, e) {
 		t.Fatalf("SanitizedEnv = %#v, want %#v", got, e)
+	}
+}
+
+func assertNoZeroFields(t *testing.T, path string, v reflect.Value) {
+	t.Helper()
+	switch v.Kind() {
+	case reflect.Pointer:
+		if v.IsNil() {
+			t.Fatalf("%s is nil; set every field here", path)
+		}
+		assertNoZeroFields(t, path, v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			f := v.Type().Field(i)
+			fv := v.Field(i)
+			fp := path + "." + f.Name
+			if fv.IsZero() {
+				t.Fatalf("%s is zero; set every field here", fp)
+			}
+			assertNoZeroFields(t, fp, fv)
+		}
+	case reflect.Slice:
+		if v.Len() == 0 {
+			t.Fatalf("%s is empty; set at least one element here", path)
+		}
+		for i := range v.Len() {
+			assertNoZeroFields(t, path+"[]", v.Index(i))
+		}
+	}
+}
+
+func TestSanitizedEntrySegmentAndFailure(t *testing.T) {
+	const nul = "a\x00b"
+	const clean = "a\uFFFDb"
+	at := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
+
+	segIn := Segment{UpTo: NodeRef{Branch: "b1", Seq: 3}, Summary: nul}
+	segOut, ok := SanitizedEntry(segIn).(Segment)
+	if !ok {
+		t.Fatalf("SanitizedEntry(Segment) returned %T", SanitizedEntry(segIn))
+	}
+	if segOut.Summary != clean || segOut.UpTo != segIn.UpTo {
+		t.Fatalf("sanitized Segment = %+v", segOut)
+	}
+	if segIn.Summary != nul {
+		t.Fatalf("SanitizedEntry mutated input Segment: %+v", segIn)
+	}
+
+	stopIn := &RunStop{
+		FailureKind: runevent.FailureUnavailable,
+		Kind:        nul,
+		Channel:     nul,
+		ProviderID:  nul,
+		Error:       nul,
+		At:          at,
+	}
+	failIn := Failure{
+		Run:          "r1",
+		OnNode:       "n1",
+		Kind:         runevent.FailureUnavailable,
+		Message:      nul,
+		FinishReason: nul,
+		Stop:         stopIn,
+	}
+	failOut, ok := SanitizedEntry(failIn).(Failure)
+	if !ok {
+		t.Fatalf("SanitizedEntry(Failure) returned %T", SanitizedEntry(failIn))
+	}
+	b, err := json.Marshal(failOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `\u0000`) || strings.IndexByte(string(b), 0) >= 0 {
+		t.Fatalf("sanitized Failure holds NUL: %s", b)
+	}
+	wantFail := Failure{
+		Run:          "r1",
+		OnNode:       "n1",
+		Kind:         runevent.FailureUnavailable,
+		Message:      clean,
+		FinishReason: clean,
+		Stop: &RunStop{
+			FailureKind: runevent.FailureUnavailable,
+			Kind:        clean,
+			Channel:     clean,
+			ProviderID:  clean,
+			Error:       clean,
+			At:          at,
+		},
+	}
+	if !reflect.DeepEqual(failOut, wantFail) {
+		t.Fatalf("sanitized Failure = %#v, want %#v", failOut, wantFail)
+	}
+	// Caller's RunStop pointer must not be mutated in place.
+	if stopIn.Kind != nul || stopIn.Channel != nul || stopIn.ProviderID != nul || stopIn.Error != nul {
+		t.Fatalf("SanitizedEntry mutated input RunStop: %+v", stopIn)
+	}
+
+	// Nil Stop stays nil and clean Failure is preserved.
+	cleanFail := Failure{Run: "r2", Kind: runevent.FailureInternal, Message: "ok", FinishReason: "error"}
+	if got := SanitizedEntry(cleanFail); !reflect.DeepEqual(got, cleanFail) {
+		t.Fatalf("SanitizedEntry(clean Failure) = %#v, want %#v", got, cleanFail)
 	}
 }

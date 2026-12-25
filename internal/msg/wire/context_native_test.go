@@ -82,8 +82,12 @@ func TestSanitizedEntryContext(t *testing.T) {
 			t.Fatalf("SanitizedEntry changed its %T input", e)
 		}
 	}
-	if got := SanitizedEntry(Segment{Summary: "a\x00b"}); got != (Segment{Summary: "a\x00b"}) {
-		t.Fatalf("segment = %#v, want it untouched", got)
+	if got := SanitizedEntry(Segment{Summary: "a\x00b"}); got != (Segment{Summary: "a\uFFFDb"}) {
+		t.Fatalf("segment = %#v, want sanitized summary", got)
+	}
+	forked := Forked{Parent: "b1", At: NodeRef{Branch: "b1", Seq: 1}, Kind: BranchUser}
+	if got := SanitizedEntry(forked); got != forked {
+		t.Fatalf("forked = %#v, want it untouched", got)
 	}
 }
 
