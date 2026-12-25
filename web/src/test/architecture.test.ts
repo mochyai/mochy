@@ -17,7 +17,7 @@ function sources(dir: string, include: (file: string) => boolean = isCode): stri
 function imports(file: string): string[] {
   const source = readFileSync(file, 'utf8')
   const script = file.endsWith('.vue')
-    ? [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n')
+    ? [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join('\n')
     : source
   const parsed = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true)
   const result: string[] = []

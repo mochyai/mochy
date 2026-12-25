@@ -81,7 +81,7 @@ func (s *SSE) Frame(b []byte) error {
 
 // Event writes one named event carrying data, which holds no newline.
 func (s *SSE) Event(name string, data []byte) error {
-	b := make([]byte, 0, len("event: \ndata: \n\n")+len(name)+len(data))
+	var b []byte
 	b = append(b, "event: "...)
 	b = append(b, name...)
 	b = append(b, "\ndata: "...)

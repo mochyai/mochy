@@ -5,6 +5,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -290,19 +291,27 @@ func decode(r *http.Request, v any) error { return decodeLimit(r, maxBody, v, fa
 // decodeLimit reads one JSON object of at most limit bytes into v; when
 // allowEmpty is true, an empty body leaves v at its zero value.
 func decodeLimit(r *http.Request, limit int64, v any, allowEmpty bool) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, limit+1))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		return fmt.Errorf("%w: body: %v", errBadRequest, err)
+	}
+	if int64(len(raw)) > limit {
+		return fmt.Errorf("%w: body too large", errBadRequest)
+	}
+	if allowEmpty && len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		if allowEmpty && errors.Is(err, io.EOF) {
-			return nil
-		}
 		var ute *json.UnmarshalTypeError
 		if errors.As(err, &ute) && (strings.Contains(ute.Field, "image_params") || strings.Contains(ute.Field, "ImageParams")) {
 			return fmt.Errorf("%w: %v", domain.ErrInvalidImageParams, err)
 		}
 		return fmt.Errorf("%w: body: %v", errBadRequest, err)
 	}
-	if dec.More() {
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
 		return fmt.Errorf("%w: body: trailing data", errBadRequest)
 	}
 	return nil
