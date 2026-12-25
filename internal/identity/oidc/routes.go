@@ -29,7 +29,7 @@ func (p *Provider) Routes() http.Handler {
 	mux.HandleFunc("GET /auth/callback", p.callback)
 	mux.HandleFunc("POST /auth/logout", p.logout)
 	mux.HandleFunc("POST /auth/desktop/start", p.desktopStart)
-	mux.HandleFunc("GET /auth/desktop/complete", p.desktopComplete)
+	mux.HandleFunc("POST /auth/desktop/complete", p.desktopComplete)
 	return mux
 }
 

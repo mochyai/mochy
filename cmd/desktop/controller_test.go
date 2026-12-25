@@ -6,16 +6,22 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/domain"
+	"github.com/mochyai/mochy/internal/machine/hostexec"
 	"github.com/mochyai/mochy/internal/machine/proto"
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
+	"github.com/mochyai/mochy/internal/testkit"
 )
 
 func TestWindowTitleFor(t *testing.T) {
@@ -589,6 +595,114 @@ func TestControllerRePairKeepsExistingExecutorUntilConfirmed(t *testing.T) {
 	case <-newStarted:
 	case <-time.After(5 * time.Second):
 		t.Fatal("new executor did not start after re-pair confirmed")
+	}
+	c.shutdown()
+}
+
+func TestControllerOnlineQuitConfirmationWhenRemoteExecActive(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+	_, privKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &shellState{
+		Mode:             modeWeb,
+		WebURL:           srvURL,
+		ExecutorEnabled:  true,
+		AutoPairPrompted: map[string]bool{srvURL: true},
+	}
+	c, w := newTestController(t, st, srvURL)
+	if err := commitServerPairing(c.stateDir, st, srvURL, "mach-quit", "Quit Mac", privKey); err != nil {
+		t.Fatal(err)
+	}
+
+	execReady := make(chan *hostexec.Executor, 1)
+	worldDone := make(chan []byte, 1)
+	c.remote.runClient = func(ctx context.Context, cfg wsclient.Config) error {
+		var worldBuf []byte
+		cfg.Exec.Attach(1, proto.Current, func(ch proto.Chunk) {
+			if ch.ID == "call-world" {
+				worldBuf = append(worldBuf, ch.Data...)
+				if ch.End != nil {
+					worldDone <- worldBuf
+				}
+			}
+			go cfg.Exec.Ack(1, proto.Ack{ID: ch.ID, Seq: ch.Seq})
+		})
+		execReady <- cfg.Exec
+		<-ctx.Done()
+		return nil
+	}
+	c.enterMode(modeWeb, srvURL, true)
+
+	var x *hostexec.Executor
+	select {
+	case x = <-execReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("remote executor did not start")
+	}
+
+	worldRoot := t.TempDir()
+	worldReq, err := json.Marshal(hostexec.EnsureReq{Key: "w-quit", Root: worldRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.Call(proto.Call{ID: "call-world", Kind: hostexec.OpWorldEnsure, Payload: worldReq, Epoch: 1, TimeoutMS: 10000})
+	var worldReply struct {
+		Result hostexec.EnsureRes `json:"result"`
+	}
+	select {
+	case raw := <-worldDone:
+		if err := json.Unmarshal(raw, &worldReply); err != nil {
+			t.Fatalf("decode world reply: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("world.ensure did not finish")
+	}
+
+	gate := filepath.Join(worldRoot, "release")
+	script := `while [ ! -f release ]; do sleep 0.05; done`
+	if runtime.GOOS == "windows" {
+		script = `powershell -NoProfile -Command "while (!(Test-Path release)) { Start-Sleep -Milliseconds 50 }"`
+	}
+	execPayload, err := json.Marshal(hostexec.ExecReq{
+		World:  hostexec.World{Key: "w-quit", Inc: worldReply.Result.Inc},
+		Script: script,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.Call(proto.Call{ID: "call-run", Kind: hostexec.OpExecRun, Payload: execPayload, Epoch: 1, TimeoutMS: 20000})
+
+	testkit.Eventually(t, "w.running() > 0 while remote command is active", testkit.Patience, func() bool {
+		n, rerr := w.running()
+		return rerr == nil && n > 0
+	})
+
+	// Quitting while remote command is active must prompt (asking=true) and NOT start drain.
+	promptPosted := false
+	w.postMain = func(func()) { promptPosted = true }
+	w.requestQuit()
+	if !w.asking.Load() || !promptPosted {
+		t.Fatalf("expected quit confirmation dialog: asking=%v promptPosted=%v", w.asking.Load(), promptPosted)
+	}
+	if w.ctx.Err() != nil {
+		t.Fatal("requestQuit drained immediately despite active remote executor command")
+	}
+
+	// Cancel the dialog, let the command finish, and verify quit drains immediately when idle.
+	w.asking.Store(false)
+	if err := os.WriteFile(gate, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "w.running() == 0 after remote command finishes", testkit.Patience, func() bool {
+		n, rerr := w.running()
+		return rerr == nil && n == 0
+	})
+	w.requestQuit()
+	if w.ctx.Err() == nil {
+		t.Fatal("requestQuit did not drain immediately once remote executor became idle")
 	}
 	c.shutdown()
 }

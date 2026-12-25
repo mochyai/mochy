@@ -124,6 +124,42 @@ func (w *windows) openAuthResultURL(targetURL, title string, runs func(context.C
 	})
 }
 
+// openAuthCompletePost clears any active card and loads an auto-submitting
+// POST form into ONLY the front/single window (or one newly focused window)
+// so handoff and verifier are submitted strictly in the POST body without
+// mutating w.webURL or racing secondary windows.
+func (w *windows) openAuthCompletePost(html, script, title string, runs func(context.Context) (int, error)) {
+	w.mu.Lock()
+	w.card = cardRenderState{}
+	w.windowTitle = title
+	if runs != nil {
+		w.runs = runs
+	}
+	w.mu.Unlock()
+	w.startKeepAwake()
+	if html == "" || w.app == nil {
+		return
+	}
+	w.post(func() {
+		if !w.ready() {
+			return
+		}
+		w.tray()
+		all := w.app.Window.GetAll()
+		if len(all) == 0 {
+			w.createWindow(title, "", html).Focus()
+			return
+		}
+		all[0].SetTitle(title)
+		all[0].SetHTML(html)
+		if script != "" {
+			all[0].ExecJS(script)
+		}
+		all[0].Show()
+		all[0].Focus()
+	})
+}
+
 // openOneShotURL clears any active card and navigates only the front window
 // (or opens one focused window) to u without mutating w.webURL, used for
 // one-time pairing verification links.

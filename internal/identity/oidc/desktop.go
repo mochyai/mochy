@@ -200,12 +200,17 @@ func (p *Provider) finishDesktopCallback(w http.ResponseWriter, r *http.Request,
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
-// desktopComplete verifies the one-time handoff and PKCE S256 verifier inside
-// the desktop WebView, mints a fresh desktop session, sets the session cookie,
-// and redirects to the saved return_to URL.
+// desktopComplete verifies the one-time handoff and PKCE S256 verifier posted
+// from the desktop WebView body, mints a fresh desktop session, sets the
+// session cookie, and redirects to the saved return_to URL.
 func (p *Provider) desktopComplete(w http.ResponseWriter, r *http.Request) {
-	handoff := r.URL.Query().Get("handoff")
-	verifier := r.URL.Query().Get("verifier")
+	r.Body = http.MaxBytesReader(w, r.Body, desktopStartMaxBody)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	handoff := r.PostFormValue("handoff")
+	verifier := r.PostFormValue("verifier")
 	if handoff == "" || verifier == "" {
 		http.Error(w, "missing handoff parameters", http.StatusBadRequest)
 		return

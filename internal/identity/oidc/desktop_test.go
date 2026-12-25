@@ -19,6 +19,19 @@ func postDesktopStart(p *Provider, body string) *httptest.ResponseRecorder {
 	return serveRoute(p, r)
 }
 
+func postDesktopComplete(p *Provider, handoff, verifier string) *httptest.ResponseRecorder {
+	form := url.Values{}
+	if handoff != "" {
+		form.Set("handoff", handoff)
+	}
+	if verifier != "" {
+		form.Set("verifier", verifier)
+	}
+	r := httptest.NewRequest(http.MethodPost, "https://api.example/auth/desktop/complete", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return serveRoute(p, r)
+}
+
 func startDesktopFlow(t *testing.T, p *Provider, port int, verifier, returnTo string) (authorizeURL, attempt string) {
 	t.Helper()
 	challenge := oauth2.S256ChallengeFromVerifier(verifier)
@@ -125,9 +138,22 @@ func TestDesktopHandoffFullRoundTripCrossInstance(t *testing.T) {
 		t.Fatal("handoff state not stored")
 	}
 
-	completeReq := httptest.NewRequest(http.MethodGet,
+	// GET with query params must be rejected (405) without consuming the handoff.
+	getReq := httptest.NewRequest(http.MethodGet,
 		"/auth/desktop/complete?handoff="+url.QueryEscape(handoff)+"&verifier="+url.QueryEscape(verifier), nil)
-	compRes := serveRoute(other, completeReq)
+	if getRes := serveRoute(other, getReq); getRes.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET desktop/complete = %d, want 405", getRes.Code)
+	}
+
+	// POST with query params only and empty body must be rejected (400) without consuming the handoff.
+	queryOnlyReq := httptest.NewRequest(http.MethodPost,
+		"/auth/desktop/complete?handoff="+url.QueryEscape(handoff)+"&verifier="+url.QueryEscape(verifier), nil)
+	queryOnlyReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if qRes := serveRoute(other, queryOnlyReq); qRes.Code != http.StatusBadRequest {
+		t.Fatalf("POST desktop/complete query-only = %d, want 400", qRes.Code)
+	}
+
+	compRes := postDesktopComplete(other, handoff, verifier)
 	if compRes.Code != http.StatusSeeOther {
 		t.Fatalf("desktop/complete = %d %s, want 303", compRes.Code, compRes.Body)
 	}
@@ -159,7 +185,7 @@ func TestDesktopHandoffFullRoundTripCrossInstance(t *testing.T) {
 	}
 
 	// Replaying handoff must fail with 400 and set no session cookie.
-	replay := serveRoute(g.p, completeReq)
+	replay := postDesktopComplete(g.p, handoff, verifier)
 	if replay.Code != http.StatusBadRequest || cookieOf(replay.Result(), SessionCookie) != nil {
 		t.Fatalf("replayed handoff = %d cookies=%v, want 400 and no cookie", replay.Code, replay.Result().Cookies())
 	}
@@ -171,14 +197,12 @@ func TestDesktopHandoffWrongVerifierAndExpiry(t *testing.T) {
 		verifier := oauth2.GenerateVerifier()
 		_, handoff, _ := runDesktopCallback(t, g, g.p, g.p, g.p, 41235, verifier, "/chat", "user-1")
 
-		bad := serveRoute(g.p, httptest.NewRequest(http.MethodGet,
-			"/auth/desktop/complete?handoff="+url.QueryEscape(handoff)+"&verifier="+url.QueryEscape(oauth2.GenerateVerifier()), nil))
+		bad := postDesktopComplete(g.p, handoff, oauth2.GenerateVerifier())
 		if bad.Code != http.StatusBadRequest || cookieOf(bad.Result(), SessionCookie) != nil {
 			t.Fatalf("wrong verifier = %d cookies=%v, want 400 and no cookie", bad.Code, bad.Result().Cookies())
 		}
 		// Handoff was atomically consumed on the failed attempt.
-		after := serveRoute(g.p, httptest.NewRequest(http.MethodGet,
-			"/auth/desktop/complete?handoff="+url.QueryEscape(handoff)+"&verifier="+url.QueryEscape(verifier), nil))
+		after := postDesktopComplete(g.p, handoff, verifier)
 		if after.Code != http.StatusBadRequest || cookieOf(after.Result(), SessionCookie) != nil {
 			t.Fatalf("after wrong verifier = %d, want 400", after.Code)
 		}
@@ -190,8 +214,7 @@ func TestDesktopHandoffWrongVerifierAndExpiry(t *testing.T) {
 		_, handoff, _ := runDesktopCallback(t, g, g.p, g.p, g.p, 41236, verifier, "/chat", "user-1")
 		g.advance(desktopCompleteTTL)
 
-		res := serveRoute(g.p, httptest.NewRequest(http.MethodGet,
-			"/auth/desktop/complete?handoff="+url.QueryEscape(handoff)+"&verifier="+url.QueryEscape(verifier), nil))
+		res := postDesktopComplete(g.p, handoff, verifier)
 		if res.Code != http.StatusBadRequest || cookieOf(res.Result(), SessionCookie) != nil {
 			t.Fatalf("expired handoff = %d cookies=%v, want 400", res.Code, res.Result().Cookies())
 		}
@@ -208,11 +231,11 @@ func TestDesktopHandoffWrongVerifierAndExpiry(t *testing.T) {
 		}
 	})
 
-	t.Run("missing complete query params returns 400", func(t *testing.T) {
+	t.Run("missing complete body params returns 400", func(t *testing.T) {
 		g := newRig(t)
-		for _, target := range []string{"/auth/desktop/complete", "/auth/desktop/complete?handoff=x", "/auth/desktop/complete?verifier=y"} {
-			if res := serveRoute(g.p, httptest.NewRequest(http.MethodGet, target, nil)); res.Code != http.StatusBadRequest {
-				t.Fatalf("%s = %d, want 400", target, res.Code)
+		for _, pair := range [][2]string{{"", ""}, {"x", ""}, {"", "y"}} {
+			if res := postDesktopComplete(g.p, pair[0], pair[1]); res.Code != http.StatusBadRequest {
+				t.Fatalf("post(%q, %q) = %d, want 400", pair[0], pair[1], res.Code)
 			}
 		}
 	})
@@ -253,8 +276,7 @@ func TestDesktopStartValidationAndSanitization(t *testing.T) {
 			g := newRig(t)
 			verifier := oauth2.GenerateVerifier()
 			_, handoff, _ := runDesktopCallback(t, g, g.p, g.p, g.p, 41238, verifier, badReturn, "user-1")
-			res := serveRoute(g.p, httptest.NewRequest(http.MethodGet,
-				"/auth/desktop/complete?handoff="+url.QueryEscape(handoff)+"&verifier="+url.QueryEscape(verifier), nil))
+			res := postDesktopComplete(g.p, handoff, verifier)
 			if res.Code != http.StatusSeeOther || res.Header().Get("Location") != frontend {
 				t.Fatalf("bad return_to %q -> %d %q, want 303 %q", badReturn, res.Code, res.Header().Get("Location"), frontend)
 			}
@@ -286,8 +308,7 @@ func TestDesktopStartValidationAndSanitization(t *testing.T) {
 		g := newRig(t, func(c *Config) { c.CookieSecure = true })
 		verifier := oauth2.GenerateVerifier()
 		_, handoff, _ := runDesktopCallback(t, g, g.p, g.p, g.p, 41240, verifier, "/chat", "user-1")
-		res := serveRoute(g.p, httptest.NewRequest(http.MethodGet,
-			"/auth/desktop/complete?handoff="+url.QueryEscape(handoff)+"&verifier="+url.QueryEscape(verifier), nil))
+		res := postDesktopComplete(g.p, handoff, verifier)
 		if res.Code != http.StatusSeeOther {
 			t.Fatalf("status = %d", res.Code)
 		}
@@ -303,8 +324,7 @@ func TestDesktopStartValidationAndSanitization(t *testing.T) {
 		verifier := oauth2.GenerateVerifier()
 		_, handoff, _ := runDesktopCallback(t, g, g.p, g.p, g.p, 41241, verifier, "/chat", "user-1")
 		g.sessions.down = true
-		res := serveRoute(g.p, httptest.NewRequest(http.MethodGet,
-			"/auth/desktop/complete?handoff="+url.QueryEscape(handoff)+"&verifier="+url.QueryEscape(verifier), nil))
+		res := postDesktopComplete(g.p, handoff, verifier)
 		if res.Code != http.StatusServiceUnavailable || cookieOf(res.Result(), SessionCookie) != nil {
 			t.Fatalf("status = %d cookies=%v, want 503", res.Code, res.Result().Cookies())
 		}

@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -25,13 +24,16 @@ import (
 
 func TestAuthHandoffFullRoundTrip(t *testing.T) {
 	t.Parallel()
+	type completedPayload struct {
+		webURL, handoff, verifier string
+	}
 	var (
-		mu             sync.Mutex
-		gotPort        int
-		gotChallenge   string
-		gotReturnTo    string
-		openedBrowser  string
-		completedURLCh = make(chan string, 1)
+		mu            sync.Mutex
+		gotPort       int
+		gotChallenge  string
+		gotReturnTo   string
+		openedBrowser string
+		completedCh   = make(chan completedPayload, 1)
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/auth/desktop/start" || r.Method != http.MethodPost {
@@ -63,8 +65,8 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 			mu.Unlock()
 			return nil
 		},
-		func(_, completeURL string) {
-			completedURLCh <- completeURL
+		func(webURL, handoff, verifier string) {
+			completedCh <- completedPayload{webURL: webURL, handoff: handoff, verifier: verifier}
 		},
 	)
 	defer mgr.cancel()
@@ -105,7 +107,8 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 		t.Fatalf("empty callback status = %d, want 204", emptyResp.StatusCode)
 	}
 
-	// Valid callback returns 200 no-store HTML and delivers completeURL with matching PKCE verifier.
+	// Valid callback returns 200 no-store HTML and delivers (webURL, handoff, verifier)
+	// directly without placing credentials in any URL.
 	cbResp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/callback?handoff=hf-xyz", port))
 	if err != nil {
 		t.Fatal(err)
@@ -119,23 +122,55 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 		t.Fatalf("callback body missing confirmation message: %s", cbBody)
 	}
 
-	var completeURL string
+	var completed completedPayload
 	select {
-	case completeURL = <-completedURLCh:
+	case completed = <-completedCh:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for onComplete")
 	}
-	u, err := url.Parse(completeURL)
+	if completed.webURL != srv.URL || completed.handoff != "hf-xyz" {
+		t.Fatalf("completed = %+v, want webURL=%q handoff=hf-xyz", completed, srv.URL)
+	}
+	sum := sha256.Sum256([]byte(completed.verifier))
+	if got := base64.RawURLEncoding.EncodeToString(sum[:]); got != challenge {
+		t.Fatalf("PKCE challenge mismatch: got %q, want %q", got, challenge)
+	}
+}
+
+func TestRenderAuthCompleteForm(t *testing.T) {
+	t.Parallel()
+	const action = "https://mochy.example.com/api/auth/desktop/complete"
+	html, script, err := renderAuthCompleteForm(action, `hf"<&1`, `ver"<&2`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Path != "/api/auth/desktop/complete" || u.Query().Get("handoff") != "hf-xyz" {
-		t.Fatalf("completeURL = %q", completeURL)
+	for _, want := range []string{
+		`method="POST"`,
+		`action="` + action + `"`,
+		`id="auth-complete-form"`,
+		`data-submit-id="`,
+		`name="handoff" value="hf&#34;&lt;&amp;1"`,
+		`name="verifier" value="ver&#34;&lt;&amp;2"`,
+		`<noscript><button type="submit">`,
+		`正在完成登录…`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("auth complete form HTML missing %q", want)
+		}
 	}
-	verifier := u.Query().Get("verifier")
-	sum := sha256.Sum256([]byte(verifier))
-	if got := base64.RawURLEncoding.EncodeToString(sum[:]); got != challenge {
-		t.Fatalf("PKCE challenge mismatch: got %q, want %q", got, challenge)
+	if strings.Contains(html, action+"?") {
+		t.Fatal("action URL must not carry query parameters")
+	}
+	for _, want := range []string{
+		`if (window.__mochyAuthSubmit === ID) return;`,
+		`var f = document.getElementById('auth-complete-form');`,
+		`if (!f || f.getAttribute('data-submit-id') !== ID) return;`,
+		`window.__mochyAuthSubmit = ID;`,
+		`f.submit();`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("auth complete submit script missing %q", want)
+		}
 	}
 }
 
@@ -146,7 +181,7 @@ func TestAuthHandoffOldServerReturnsErrorAndClosesListener(t *testing.T) {
 
 	mgr := newAuthHandoffManager(
 		func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
-		func(string, string) { t.Error("must not complete on 404") },
+		func(string, string, string) { t.Error("must not complete on 404") },
 	)
 	if err := mgr.start(t.Context(), srv.URL, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat"); err == nil {
 		t.Fatal("expected error on 404 from /api/auth/desktop/start")

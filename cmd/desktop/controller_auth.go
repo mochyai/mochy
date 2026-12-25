@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
 func (c *controller) initAuthHandoff() {
@@ -57,7 +58,7 @@ func (c *controller) beginBrowserAuth(returnTo, fallbackLoginURL string, ack fun
 	c.showCardOverlayLocked(modeWeb, cardModeAuth, webURL, "")
 }
 
-func (c *controller) handleAuthComplete(webURL, completeURL string) {
+func (c *controller) handleAuthComplete(webURL, handoff, verifier string) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	if c.ctx.Err() != nil {
@@ -74,8 +75,13 @@ func (c *controller) handleAuthComplete(webURL, completeURL string) {
 	if !stillTarget {
 		return
 	}
+	html, script, err := renderAuthCompleteForm(wsclient.APIURL(webURL, "/auth/desktop/complete"), handoff, verifier)
+	if err != nil {
+		slog.Error("desktop: render auth complete form", "err", err)
+		return
+	}
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
-	c.w.openAuthResultURL(completeURL, title, c.remoteRuns())
+	c.w.openAuthCompletePost(html, script, title, c.remoteRuns())
 	c.syncMenus()
 }
 

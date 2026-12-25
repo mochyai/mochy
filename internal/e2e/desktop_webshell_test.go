@@ -229,9 +229,45 @@ func TestDesktopOIDCBrowserHandoffRoundTrip(t *testing.T) {
 		t.Fatalf("callback redirect missing handoff: %q", cbResp.Header.Get("Location"))
 	}
 
-	// Desktop WebView exchanges handoff + PKCE verifier for an independent session cookie.
-	completeURL := "http://" + addr + "/api/auth/desktop/complete?handoff=" + url.QueryEscape(handoff) + "&verifier=" + url.QueryEscape(verifier)
-	compResp := get(t, completeURL, nil)
+	// GET /api/auth/desktop/complete with query params must be rejected (405) without consuming handoff.
+	completeEndpoint := "http://" + addr + "/api/auth/desktop/complete"
+	queryURL := completeEndpoint + "?handoff=" + url.QueryEscape(handoff) + "&verifier=" + url.QueryEscape(verifier)
+	if getResp := get(t, queryURL, nil); getResp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /api/auth/desktop/complete = %d, want 405", getResp.StatusCode)
+	}
+
+	// POST with query params only and empty body must be rejected (400) without consuming handoff.
+	qReq, err := http.NewRequest(http.MethodPost, queryURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	qResp, err := noRedirect.Do(qReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qResp.Body.Close()
+	if qResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST query-only /api/auth/desktop/complete = %d, want 400", qResp.StatusCode)
+	}
+
+	// Desktop WebView POSTs handoff + PKCE verifier in the form body for an independent session cookie.
+	postComplete := func() *http.Response {
+		t.Helper()
+		form := url.Values{"handoff": {handoff}, "verifier": {verifier}}.Encode()
+		req, err := http.NewRequest(http.MethodPost, completeEndpoint, strings.NewReader(form))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	compResp := postComplete()
 	if compResp.StatusCode != http.StatusSeeOther || compResp.Header.Get("Location") != "https://app.example/chat#login-done" {
 		t.Fatalf("complete = %d loc=%q, want 303 to https://app.example/chat#login-done", compResp.StatusCode, compResp.Header.Get("Location"))
 	}
@@ -246,8 +282,7 @@ func TestDesktopOIDCBrowserHandoffRoundTrip(t *testing.T) {
 	}
 
 	// Replaying handoff must be rejected with 400.
-	replayResp := get(t, completeURL, nil)
-	if replayResp.StatusCode != http.StatusBadRequest {
+	if replayResp := postComplete(); replayResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("replayed handoff = %d, want 400", replayResp.StatusCode)
 	}
 
