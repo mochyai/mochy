@@ -360,3 +360,102 @@ func TestControllerProbeErrorAndSetupCard(t *testing.T) {
 		t.Fatalf("cancelled switch changed mode to %q", mode)
 	}
 }
+
+func TestControllerConcurrentPairFinalizeAndShutdownNoDeadlock(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+	_, privKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+	c, _ := newTestController(t, st, srvURL)
+
+	finalizeEntered := make(chan struct{})
+	releaseFinalize := make(chan struct{})
+	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
+		return &wsclient.StartedPair{
+			Server: srvURL,
+			Key:    privKey,
+			Resp:   proto.PairStartResponse{PairID: "p-race", VerifyURL: srvURL + "/pair"},
+			TTL:    time.Minute,
+		}, nil
+	}
+	c.remote.waitPair = func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairPollResponse, error) {
+		return proto.PairPollResponse{Status: proto.PairConfirmed, MachineName: "Race Mac"}, nil
+	}
+	c.remote.finalizePair = func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairFinalizeResponse, error) {
+		close(finalizeEntered)
+		<-releaseFinalize
+		return proto.PairFinalizeResponse{MachineID: "mach-race"}, nil
+	}
+	c.remote.runClient = func(ctx context.Context, _ wsclient.Config) error {
+		<-ctx.Done()
+		return nil
+	}
+
+	c.enterMode(modeWeb, srvURL, true)
+	<-finalizeEntered
+
+	// Hold opMu via shutdown while finalize finishes and invokes handlePaired;
+	// this must complete promptly without AB-BA deadlock.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.shutdown()
+	}()
+	close(releaseFinalize)
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("deadlock between pairing completion and controller shutdown")
+	}
+}
+
+func TestControllerLocalOnReadyPreservesEditCard(t *testing.T) {
+	t.Parallel()
+	st := &shellState{Mode: modeLocal, WebURL: "https://mochy.example.com", ExecutorEnabled: true}
+	c, w := newTestController(t, st, "https://mochy.example.com")
+
+	bootEntered := make(chan struct{})
+	releaseBoot := make(chan struct{})
+	readyDone := make(chan struct{})
+	c.bootLocal = func(ctx context.Context, onReady func(string, func() string, func(context.Context) (int, error))) (domain.StopReason, error) {
+		close(bootEntered)
+		<-releaseBoot
+		onReady("http://127.0.0.1:23456", func() string { return "tok" }, func(context.Context) (int, error) { return 0, nil })
+		close(readyDone)
+		<-ctx.Done()
+		return domain.StopDrained, nil
+	}
+
+	c.enterMode(modeLocal, "", true)
+	<-bootEntered
+
+	// Open edit server card before local boot finishes.
+	c.openEditServerCard()
+	close(releaseBoot)
+	<-readyDone
+
+	w.mu.Lock()
+	cardHTML := w.cardHTML
+	base := w.base
+	w.mu.Unlock()
+	if cardHTML == "" {
+		t.Fatal("bootLocal onReady clobbered active edit card")
+	}
+	if base != "http://127.0.0.1:23456" {
+		t.Fatalf("local base = %q, want http://127.0.0.1:23456", base)
+	}
+
+	// Cancelling the edit card returns cleanly to the local target.
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "cancel"})
+	w.mu.Lock()
+	cardAfter := w.cardHTML
+	w.mu.Unlock()
+	if cardAfter != "" {
+		t.Fatal("cardHTML still set after cancelling edit card")
+	}
+	c.shutdown()
+}

@@ -7,9 +7,23 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
+
+func resolvedDefaultWebURL() string {
+	raw := strings.TrimSpace(defaultWebURL)
+	if raw == "" {
+		return ""
+	}
+	norm, err := wsclient.NormalizeServer(raw)
+	if err != nil {
+		slog.Warn("desktop: invalid built-in default web url", "err", err)
+		return ""
+	}
+	return norm
+}
 
 func (c *controller) markAutoPairPrompted(server string) {
 	c.mu.Lock()
@@ -46,23 +60,32 @@ func (c *controller) requestSwitchMode(target shellMode) {
 	c.mu.Lock()
 	cur := c.activeMode
 	onCard := c.onCard
-	webURL := c.activeWebURL
-	if webURL == "" {
-		webURL = c.state.WebURL
-	}
 	c.mu.Unlock()
 	if cur == target && !onCard {
 		c.syncMenus()
 		return
 	}
 	doSwitch := func() {
+		c.opMu.Lock()
+		defer c.opMu.Unlock()
+		if c.ctx.Err() != nil {
+			return
+		}
 		c.mu.Lock()
 		c.state.Mode = target
+		targetURL := c.activeWebURL
+		if targetURL == "" {
+			targetURL = c.state.WebURL
+		}
 		if err := saveShellState(c.stateDir, c.state); err != nil {
 			slog.Warn("desktop: save mode", "err", err)
 		}
 		c.mu.Unlock()
-		c.enterMode(target, webURL, true)
+		if target == modeLocal {
+			c.enterLocalLocked()
+			return
+		}
+		c.enterWebLocked(targetURL, true)
 	}
 	if cur == target {
 		doSwitch()
@@ -163,6 +186,11 @@ func (c *controller) applyWebURLChange(norm string) {
 		"%d tasks are running. Changing server interrupts them.",
 		"Tasks may still be running. Changing server interrupts them.",
 		func() {
+			c.opMu.Lock()
+			defer c.opMu.Unlock()
+			if c.ctx.Err() != nil {
+				return
+			}
 			c.mu.Lock()
 			c.state.Mode = modeWeb
 			c.state.WebURL = norm
@@ -170,7 +198,7 @@ func (c *controller) applyWebURLChange(norm string) {
 				slog.Warn("desktop: save server url", "err", err)
 			}
 			c.mu.Unlock()
-			c.enterMode(modeWeb, norm, true)
+			c.enterWebLocked(norm, true)
 		},
 	)
 }

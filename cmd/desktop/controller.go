@@ -10,14 +10,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/app"
 	"github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
 const serverProbeTimeout = 4 * time.Second
@@ -56,19 +54,6 @@ type controller struct {
 type localStopOutcome struct {
 	reason domain.StopReason
 	err    error
-}
-
-func resolvedDefaultWebURL() string {
-	raw := strings.TrimSpace(defaultWebURL)
-	if raw == "" {
-		return ""
-	}
-	norm, err := wsclient.NormalizeServer(raw)
-	if err != nil {
-		slog.Warn("desktop: invalid built-in default web url", "err", err)
-		return ""
-	}
-	return norm
 }
 
 func windowTitleFor(mode shellMode, webURL, defURL string, onCard bool, cm cardMode) string {
@@ -207,8 +192,15 @@ func (c *controller) enterLocalLocked() {
 	go func() {
 		defer close(done)
 		reason, err := c.bootLocal(localCtx, func(base string, ticket func() string, runs func(context.Context) (int, error)) {
+			c.mu.Lock()
+			onCard := c.onCard
+			c.mu.Unlock()
 			if c.w != nil {
-				c.w.serving(base, ticket, runs)
+				if onCard {
+					c.w.setLocalReadyBackground(base, ticket, runs)
+				} else {
+					c.w.serving(base, ticket, runs)
+				}
 			}
 			c.syncMenus()
 		})

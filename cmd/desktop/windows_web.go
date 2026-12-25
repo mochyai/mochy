@@ -12,6 +12,13 @@ import (
 	"github.com/mochyai/mochy/internal/hostui"
 )
 
+func (w *windows) setLocalReadyBackground(base string, ticket func() string, runs func(context.Context) (int, error)) {
+	w.mu.Lock()
+	w.base, w.ticket, w.runs = base, ticket, runs
+	w.mu.Unlock()
+	w.startKeepAwake()
+}
+
 func (w *windows) clearLocalTarget() {
 	w.mu.Lock()
 	w.base = ""

@@ -248,27 +248,47 @@ func (m *remoteExecManager) beginPairing(
 	m.mu.Unlock()
 
 	go func() {
-		defer close(done)
-		defer cancel()
-		poll, err := m.waitPair(pairCtx, m.http, started)
-		if err != nil {
-			if pairCtx.Err() == nil {
-				slog.Warn("desktop: pairing confirmation ended", "server", server, "err", err)
+		var (
+			paired      bool
+			machineID   string
+			machineName string
+		)
+		func() {
+			defer func() {
+				m.mu.Lock()
+				if m.pairDone == done {
+					m.pairCancel = nil
+					m.pairDone = nil
+				}
+				m.mu.Unlock()
+				cancel()
+				close(done)
+			}()
+			poll, err := m.waitPair(pairCtx, m.http, started)
+			if err != nil {
+				if pairCtx.Err() == nil {
+					slog.Warn("desktop: pairing confirmation ended", "server", server, "err", err)
+				}
+				return
 			}
-			return
-		}
-		fin, err := m.finalizePair(pairCtx, m.http, started)
-		if err != nil {
-			if pairCtx.Err() == nil {
-				slog.Warn("desktop: pairing finalize failed", "server", server, "err", err)
+			fin, err := m.finalizePair(pairCtx, m.http, started)
+			if err != nil {
+				if pairCtx.Err() == nil {
+					slog.Warn("desktop: pairing finalize failed", "server", server, "err", err)
+				}
+				return
 			}
-			return
-		}
-		if pairCtx.Err() != nil {
-			return
-		}
-		if onPaired != nil {
-			onPaired(server, fin.MachineID, poll.MachineName, started.Key)
+			if pairCtx.Err() != nil {
+				return
+			}
+			paired = true
+			machineID = fin.MachineID
+			machineName = poll.MachineName
+		}()
+		// Invoke onPaired after closing m.pairDone so cancelPairing under
+		// controller.opMu can never AB-BA deadlock with handlePaired.
+		if paired && onPaired != nil {
+			onPaired(server, machineID, machineName, started.Key)
 		}
 	}()
 	return verifyURL, nil

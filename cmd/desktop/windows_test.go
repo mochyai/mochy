@@ -285,6 +285,27 @@ func TestWindowClosingDestroysInWebModeAndHidesInLocalMode(t *testing.T) {
 			t.Fatal("ModeLocal hide-on-last-close must keep framed and saveFrame intact")
 		}
 	})
+
+	t.Run("web mode resets framed when closing last non-first window after mode switch", func(t *testing.T) {
+		w := &windows{
+			ctx:       t.Context(),
+			mode:      modeLocal,
+			base:      "http://127.0.0.1:1",
+			framed:    true,
+			saveFrame: func() {},
+		}
+		// Win1 (first=true) closes while Win2 is still open in ModeLocal.
+		w.handleWindowClosing(true, 2, func() { t.Error("unexpected cancel") }, func() { t.Error("unexpected hide") })
+		if !w.framed || w.saveFrame != nil {
+			t.Fatalf("after closing first of two local windows: framed=%v saveFrame!=nil=%v", w.framed, w.saveFrame != nil)
+		}
+		// Switch to ModeWeb and close Win2 (first=false, openCount=1): framed must reset.
+		w.mode = modeWeb
+		w.handleWindowClosing(false, 1, func() { t.Error("unexpected cancel") }, func() { t.Error("unexpected hide") })
+		if w.framed || w.saveFrame != nil {
+			t.Fatalf("after closing last web window: framed=%v saveFrame!=nil=%v, want false/nil", w.framed, w.saveFrame != nil)
+		}
+	})
 }
 
 func TestWebModeReadyAndBrowserURL(t *testing.T) {

@@ -340,10 +340,10 @@ func (w *windows) handleWindowClosing(first bool, openCount int, cancelClose fun
 	save := w.saveFrame
 	w.mu.Unlock()
 	if inWeb {
-		if first {
-			if save != nil {
-				save()
-			}
+		if first && save != nil {
+			save()
+		}
+		if first || openCount <= 1 {
 			w.mu.Lock()
 			w.framed = false
 			w.saveFrame = nil
