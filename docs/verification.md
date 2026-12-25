@@ -271,12 +271,12 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 17. **纯规则不碰进程环境**（`TestHardBans`）：domain/app 不读环境变量，domain 不打日志，app 不在 `backgroundRoots` 之外自建根 context。
 18. **模型规则**（`TestModelRules`）：默认 HTTP transport 只克隆、不替换；模型层不叠加 eino 重试；渠道名称仅出现在配置预设和它的读取器里（生产代码里不按渠道名分支；`TestTestNamesNameNoChannel` 对测试函数名同样不许带渠道名，预设表和读取器自己的测试文件除外）。格式名称不算渠道名称。
 19. **独立的协议实现只用标准库**（`rules_test.go` 的 `rule6`）：`standalone` 名单里的包（今天只有 `agui`）连同它们的测试，只能 import 标准库和自己目录下的包，`kernel` 也不行。它们实现的是公开规范，给任何程序用，原样搬出本模块就能单独发布。
-20. **文档测试名与代码同源**（`docrefs_test.go` 的 `TestVerificationDocTestsExist`）：`docs/verification.md` 正文反引号中引用的完整现行 `Test\w+`（含 `pkg.Test\w+`，排除通配符与代码块命令）必须存在于仓库测试源码中。
+20. **文档引用与代码同源**（`docrefs_test.go` 的 `TestVerificationDocTestsExist`、`TestActiveDocsRefsExist`）：`docs/*.md` 与 `docs/knowledge/*.md` 正文反引号中引用的现行 `Test\w+`（含 `pkg.Test\w+`，排除通配符与代码块命令），以及核心活文档（`docs/principles.md`、`docs/decisions.md`、`docs/verification.md` 与 `docs/knowledge/*.md`）引用的本仓 Go 文件路径与文件内符号声明，必须存在于仓库源码中。
 21. **领域隔离与资源 URI / 回滚守卫**：`memory_isolation_test.go` 的 `TestMemoryMaintenanceKindConfined`、`TestNoMemoryStringsOutsideAllowedLayers` 防止记忆维护专用枚举和耦合符号泄漏到下层上下文；`resourceuri_test.go` 的 `TestResourceURIConstants` 禁止退役 URI scheme 并约束 `space:/`、`attachment:/` 常量归属；`rollback_test.go` 的 `TestRollbackCheck` 校验回滚检查脚本自身判法。
 
 14、15 和第 10 条用 `types.Implements` 判，参数和返回值类型都要对上，未导出的类型也算，值和指针的方法集都看；测试专用包不算。这三条是硬禁止，没有例外名单：任何一处违规都失败。
 
-另外有几条元测试，用构造出来的输入检查规则本身判得对不对：`TestRules`（含层号表与 `e2e` 禁查表）、`TestE2EQueryRule`、`TestVerificationDocCheck`、`TestTestImports`、`TestClockRules`、`TestStoppingWriteRule`、`TestLoadSeesTestsAndTaggedFiles`，以及 `TestTypedRules`：在临时目录里建一个小模块，走同一条加载路径，每条类型级规则各有一个必须报出的样本（未导出类型、指针接收者、只有方法名和参数个数相同的不算）。
+另外有几条元测试，用构造出来的输入检查规则本身判得对不对：`TestRules`（含层号表与 `e2e` 禁查表）、`TestE2EQueryRule`、`TestVerificationDocCheck`、`TestActiveDocsRefsCheck`、`TestTestImports`、`TestClockRules`、`TestStoppingWriteRule`、`TestLoadSeesTestsAndTaggedFiles`，以及 `TestTypedRules`：在临时目录里建一个小模块，走同一条加载路径，每条类型级规则各有一个必须报出的样本（未导出类型、指针接收者、只有方法名和参数个数相同的不算）。
 
 已知缺口（读代码推出来的，都没有测试覆盖）：
 
