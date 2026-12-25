@@ -40,7 +40,16 @@ func (p *Provider) loginRedirect(w http.ResponseWriter, r *http.Request) {
 }
 
 type loginRequest struct {
+	Account  string `json:"account,omitempty"`
+	Username string `json:"username,omitempty"`
 	Password string `json:"password"`
+}
+
+func (r loginRequest) accountKey() string {
+	if r.Account != "" {
+		return r.Account
+	}
+	return r.Username
 }
 
 func writeRateLimited(w http.ResponseWriter, wait time.Duration) {
@@ -61,11 +70,6 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if wait := p.limiter.retryAfter(p.clock.Now()); wait > 0 {
-		writeRateLimited(w, wait)
-		return
-	}
-
 	body := http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
 	defer body.Close()
 	var req loginRequest
@@ -85,7 +89,12 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ok, wait := p.verifyPassword(p.clock.Now(), req.Password)
+	account := req.accountKey()
+	if wait := p.limiter.retryAfter(account, p.clock.Now()); wait > 0 {
+		writeRateLimited(w, wait)
+		return
+	}
+	ok, wait := p.verifyPassword(account, p.clock.Now(), req.Password)
 	if wait > 0 {
 		writeRateLimited(w, wait)
 		return

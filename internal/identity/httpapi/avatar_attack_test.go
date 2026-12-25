@@ -128,3 +128,15 @@ func TestAvatarReadRefusesMalformedIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestAvatarAllowsStandardOIDCSubjectCharacters(t *testing.T) {
+	h, _ := env(t)
+	for _, sub := range []string{"auth0|12345", "alice.smith@example.com", "urn:oidc:sub-99"} {
+		if code, body := uploadParts(t, h, sub, part{"file", "image/png", png}); code != http.StatusOK {
+			t.Fatalf("upload for %q: %d %s", sub, code, body)
+		}
+		if code, ct, _, body := storedAvatar(h, sub); code != http.StatusOK || ct != "image/png" || body != string(png) {
+			t.Fatalf("read back for %q: %d %q", sub, code, ct)
+		}
+	}
+}

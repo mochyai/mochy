@@ -23,6 +23,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 )
 
 // ID is the provider id host reports in /capabilities.
@@ -41,6 +42,7 @@ type Provider struct {
 	digest [sha256.Size]byte
 	bootID string
 	ext    identity.External
+	clk    kernel.Clock
 	ticketState
 }
 
@@ -76,7 +78,16 @@ func newProvider(tok string) *Provider {
 		digest: sha256.Sum256([]byte(tok)),
 		bootID: rand.Text(),
 		ext:    ext,
+		clk:    wallclock.Clock{},
 	}
+}
+
+// WithClock replaces the clock used for ticket expiration.
+func (p *Provider) WithClock(clk kernel.Clock) *Provider {
+	if clk != nil {
+		p.clk = clk
+	}
+	return p
 }
 
 // BootID returns a per-process crypto-random identifier generated on startup

@@ -40,11 +40,16 @@ const (
 )
 
 // Failure rate-limit parameters: up to failureBurst wrong passwords before
-// throttling, replenishing one attempt every failureRefill.
+// throttling per account, replenishing one attempt every failureRefill, with
+// at most maxLimiterAccounts tracked in memory.
 const (
-	failureBurst  = 10
-	failureRefill = 6 * time.Second
+	failureBurst       = 10
+	failureRefill      = 6 * time.Second
+	maxLimiterAccounts = 1024
 )
+
+// MinPasswordLen is the shortest password Check accepts.
+const MinPasswordLen = 8
 
 // ErrConfig: a required setting is missing or blank.
 var ErrConfig = errors.New("builtin: invalid config")
@@ -78,10 +83,14 @@ type Provider struct {
 
 var _ identity.Provider = (*Provider)(nil)
 
-// Check reports whether cfg holds a non-blank password.
+// Check reports whether cfg holds a non-blank password meeting MinPasswordLen.
 func Check(cfg Config) error {
-	if strings.TrimSpace(cfg.Password.Reveal()) == "" {
+	pw := cfg.Password.Reveal()
+	if strings.TrimSpace(pw) == "" {
 		return fmt.Errorf("%w: password is empty", ErrConfig)
+	}
+	if len(pw) < MinPasswordLen {
+		return fmt.Errorf("%w: password must be at least %d characters", ErrConfig, MinPasswordLen)
 	}
 	return nil
 }
@@ -110,7 +119,7 @@ func New(cfg Config, d Deps) (*Provider, error) {
 		sessions:     d.Sessions,
 		clock:        d.Clock,
 		log:          log,
-		limiter:      newFailureLimiter(d.Clock.Now()),
+		limiter:      newFailureLimiter(),
 	}, nil
 }
 
@@ -161,32 +170,46 @@ func macPassword(key [32]byte, password string) [sha256.Size]byte {
 	return sum
 }
 
-// failureLimiter bounds failed password attempts globally in O(1) memory so
-// reverse-proxied requests cannot bypass throttling via spoofed X-Forwarded-For.
+type accountBucket struct {
+	tokens   float64
+	last     time.Time
+	lastSeen time.Time
+}
+
+// failureLimiter bounds failed password attempts per account in a bounded map
+// so one locked account cannot DoS another and arbitrary usernames cannot grow
+// memory without bound.
 type failureLimiter struct {
-	mu     sync.Mutex
-	tokens float64
-	last   time.Time
+	mu      sync.Mutex
+	buckets map[string]*accountBucket
 }
 
-func newFailureLimiter(now time.Time) failureLimiter {
-	return failureLimiter{tokens: failureBurst, last: now}
+func newFailureLimiter() failureLimiter {
+	return failureLimiter{buckets: map[string]*accountBucket{}}
 }
 
-func (l *failureLimiter) refillLocked(now time.Time) {
-	if now.After(l.last) {
-		elapsed := now.Sub(l.last)
-		l.tokens = min(failureBurst, l.tokens+float64(elapsed)/float64(failureRefill))
-		l.last = now
+func normalizeAccountKey(account string) string {
+	k := strings.ToLower(strings.TrimSpace(account))
+	if k == "" {
+		return Subject
+	}
+	return k
+}
+
+func (b *accountBucket) refill(now time.Time) {
+	if now.After(b.last) {
+		elapsed := now.Sub(b.last)
+		b.tokens = min(failureBurst, b.tokens+float64(elapsed)/float64(failureRefill))
+		b.last = now
 	}
 }
 
-func (l *failureLimiter) waitLocked(now time.Time) time.Duration {
-	l.refillLocked(now)
-	if l.tokens >= 1 {
+func (b *accountBucket) wait(now time.Time) time.Duration {
+	b.refill(now)
+	if b.tokens >= 1 {
 		return 0
 	}
-	need := 1 - l.tokens
+	need := 1 - b.tokens
 	d := time.Duration(need * float64(failureRefill))
 	if d < time.Second {
 		return time.Second
@@ -194,26 +217,63 @@ func (l *failureLimiter) waitLocked(now time.Time) time.Duration {
 	return d
 }
 
-// retryAfter returns 0 when an attempt may proceed, or the positive wait
-// duration until one attempt token replenishes.
-func (l *failureLimiter) retryAfter(now time.Time) time.Duration {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.waitLocked(now)
+func (l *failureLimiter) bucketLocked(account string, now time.Time) *accountBucket {
+	key := normalizeAccountKey(account)
+	if b, ok := l.buckets[key]; ok {
+		b.lastSeen = now
+		return b
+	}
+	if len(l.buckets) >= maxLimiterAccounts {
+		// Evict any fully replenished idle buckets first; if still at capacity,
+		// evict the least-recently-seen entry.
+		for k, b := range l.buckets {
+			b.refill(now)
+			if b.tokens >= failureBurst {
+				delete(l.buckets, k)
+			}
+		}
+		if len(l.buckets) >= maxLimiterAccounts {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, b := range l.buckets {
+				if oldestKey == "" || b.lastSeen.Before(oldestTime) {
+					oldestKey, oldestTime = k, b.lastSeen
+				}
+			}
+			delete(l.buckets, oldestKey)
+		}
+	}
+	b := &accountBucket{tokens: failureBurst, last: now, lastSeen: now}
+	l.buckets[key] = b
+	return b
 }
 
-// verifyPassword checks the rate-limit budget, compares candidate in constant
-// time, and deducts one token on mismatch under a single lock so concurrent
-// requests cannot exceed failureBurst.
-func (p *Provider) verifyPassword(now time.Time, candidate string) (bool, time.Duration) {
+// retryAfter returns 0 when an attempt for account may proceed, or the positive
+// wait duration until one attempt token replenishes.
+func (l *failureLimiter) retryAfter(account string, now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[normalizeAccountKey(account)]
+	if !ok {
+		return 0
+	}
+	b.lastSeen = now
+	return b.wait(now)
+}
+
+// verifyPassword checks account's rate-limit budget, compares candidate in
+// constant time, and deducts one token on mismatch under a single lock so
+// concurrent requests cannot exceed failureBurst.
+func (p *Provider) verifyPassword(account string, now time.Time, candidate string) (bool, time.Duration) {
 	p.limiter.mu.Lock()
 	defer p.limiter.mu.Unlock()
-	if wait := p.limiter.waitLocked(now); wait > 0 {
+	b := p.limiter.bucketLocked(account, now)
+	if wait := b.wait(now); wait > 0 {
 		return false, wait
 	}
 	if p.matchesPassword(candidate) {
 		return true, 0
 	}
-	p.limiter.tokens = max(0, p.limiter.tokens-1)
+	b.tokens = max(0, b.tokens-1)
 	return false, 0
 }

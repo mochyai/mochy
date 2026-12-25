@@ -22,13 +22,13 @@ func TestConfigValidation(t *testing.T) {
 	t.Parallel()
 	clk := logicalclock.New(start)
 	sess := &fakeSessions{clock: clk, rows: map[string]sessionRow{}}
-	for _, pw := range []string{"", "   ", "\t\n"} {
+	for _, pw := range []string{"", "   ", "\t\n", "short", "1234567"} {
 		_, err := builtin.New(builtin.Config{Password: kernel.NewSecret(pw)}, builtin.Deps{Sessions: sess, Clock: clk})
 		if !errors.Is(err, builtin.ErrConfig) {
 			t.Fatalf("password %q: err = %v, want ErrConfig", pw, err)
 		}
 	}
-	if _, err := builtin.New(builtin.Config{Password: kernel.NewSecret("ok")}, builtin.Deps{Clock: clk}); !errors.Is(err, builtin.ErrConfig) {
+	if _, err := builtin.New(builtin.Config{Password: kernel.NewSecret("valid-pass")}, builtin.Deps{Clock: clk}); !errors.Is(err, builtin.ErrConfig) {
 		t.Fatalf("nil sessions: err = %v, want ErrConfig", err)
 	}
 }
@@ -206,5 +206,29 @@ func TestRejectsForeignProviderSession(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+tok)
 	if _, err := g.p.Authenticate(context.Background(), req); !errors.Is(err, identity.ErrRejected) {
 		t.Fatalf("foreign session err = %v, want ErrRejected", err)
+	}
+}
+
+func TestPerAccountRateLimitIsolation(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	accountReq := func(account, pw string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "http://api.example/auth/login",
+			bytes.NewBufferString(`{"account":"`+account+`","password":"`+pw+`"}`))
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+	// Exhaust account "alice".
+	for range 10 {
+		if w := serveRoute(g.p, accountReq("alice", "wrong-password")); w.Code != http.StatusUnauthorized {
+			t.Fatalf("alice attempt: got %d, want 401", w.Code)
+		}
+	}
+	if w := serveRoute(g.p, accountReq("alice", testPassword)); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("alice locked: got %d, want 429", w.Code)
+	}
+	// Another account "bob" is unaffected by alice's failures.
+	if w := serveRoute(g.p, accountReq("bob", testPassword)); w.Code != http.StatusOK {
+		t.Fatalf("bob login while alice throttled: got %d, want 200", w.Code)
 	}
 }

@@ -188,9 +188,14 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 // logout ends the request's session and clears its cookie (and any the
-// old server left). The browser is logged out even when the store cannot
-// delete the row right now; that only logs.
+// old server left). Cross-origin browser POSTs without a bearer token are
+// rejected to prevent logout CSRF. The browser is logged out even when the
+// store cannot delete the row right now; that only logs.
 func (p *Provider) logout(w http.ResponseWriter, r *http.Request) {
+	if len(r.Header.Values("Authorization")) == 0 && !identity.SameOrigin(r, p.site) {
+		http.Error(w, "cross-origin logout rejected", http.StatusForbidden)
+		return
+	}
 	if tok, err := identity.Credential(r, SessionCookie, p.site); err == nil {
 		if err := p.sessions.End(r.Context(), tok); err != nil {
 			p.log.WarnContext(r.Context(), "oidc: end session", "err", err)

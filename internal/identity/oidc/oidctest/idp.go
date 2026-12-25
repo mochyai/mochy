@@ -41,7 +41,10 @@ type User struct {
 type Claims struct {
 	Issuer, Subject string
 	Audience        []string
+	AuthorizedParty string
+	Nonce           string
 	IssuedAt, Exp   time.Time
+	NotBefore       time.Time
 	Profile         User
 }
 
@@ -199,9 +202,18 @@ func (p *IdP) sign(k *ecdsa.PrivateKey, kid string, c Claims) string {
 	}
 	std := jwt.Claims{Issuer: c.Issuer, Subject: c.Subject, Audience: jwt.Audience(c.Audience),
 		IssuedAt: jwt.NewNumericDate(c.IssuedAt), Expiry: jwt.NewNumericDate(c.Exp)}
+	if !c.NotBefore.IsZero() {
+		std.NotBefore = jwt.NewNumericDate(c.NotBefore)
+	}
 	extra := map[string]any{}
 	if u := c.Profile; u.InToken {
 		extra = map[string]any{"name": u.Name, "preferred_username": u.PreferredUsername, "email": u.Email, "picture": u.Picture}
+	}
+	if c.AuthorizedParty != "" {
+		extra["azp"] = c.AuthorizedParty
+	}
+	if c.Nonce != "" {
+		extra["nonce"] = c.Nonce
 	}
 	raw, err := jwt.Signed(s).Claims(std).Claims(extra).Serialize()
 	if err != nil {
