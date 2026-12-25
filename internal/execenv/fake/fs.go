@@ -213,10 +213,18 @@ func (f fsys) Write(ctx context.Context, t execenv.Target, data []byte, g execen
 	if err := checkGuard(t.Path, g); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(t.Path), 0o755); err != nil {
+	var ver execenv.Version
+	if err := execenv.CommitAround(ctx, func() error {
+		if err := os.MkdirAll(filepath.Dir(t.Path), 0o755); err != nil {
+			return err
+		}
+		var err error
+		ver, err = writeFile(t.Path, data)
+		return err
+	}); err != nil {
 		return "", err
 	}
-	return writeFile(t.Path, data)
+	return ver, nil
 }
 
 func writeFile(path string, data []byte) (execenv.Version, error) {
@@ -270,7 +278,9 @@ func (f fsys) Remove(ctx context.Context, t execenv.Target, g execenv.Guard) err
 	} else if err := checkGuard(t.Path, g); err != nil {
 		return err
 	}
-	return os.Remove(t.Path)
+	return execenv.CommitAround(ctx, func() error {
+		return os.Remove(t.Path)
+	})
 }
 
 func (f fsys) ReadDir(ctx context.Context, t execenv.Target) ([]execenv.Info, error) {
