@@ -5,7 +5,7 @@ import {
   listRecordings,
   recordingBundle,
   recordingDownloadUrl,
-} from '@/shared/api/experienceApi'
+} from '@/features/experience/api/experienceApi'
 import { scenarios } from '@/features/experience/lab/scenarios'
 import {
   bodyText,

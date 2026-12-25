@@ -16,13 +16,13 @@ src/components/settings/channels/EndpointEditor.vue 1
 src/components/settings/channels/FormatSheet.vue 1
 src/components/settings/ui/BalanceCard.vue 1
 src/components/settings/ui/settings.css 2
+src/dev/ConversationMapDemo.vue 13
+src/dev/ScreenshotLab.vue 6
+src/dev/ToolViewsDemo.vue 4
 src/dev/cursor-blink/CursorBlinkCompare.vue 12
 src/dev/cursor-exit/CursorExitPreview.vue 15
 src/features/experience/lab/scenarios.ts 2
 src/layout/experience/ExperienceTimeline.vue 1
 src/layout/ExperienceLab.vue 11
 src/pages/BackgroundLayersPreview.vue 3
-src/pages/ConversationMapDemo.vue 13
-src/pages/ScreenshotLab.vue 6
-src/pages/ToolViewsDemo.vue 4
 src/shared/icons/SendIcon.vue 1

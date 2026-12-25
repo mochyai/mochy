@@ -269,6 +269,7 @@ import { confirmAction } from '../ui/confirm'
 import BalanceCard from '../ui/BalanceCard.vue'
 import ChannelAvatar from '../ui/ChannelAvatar.vue'
 import { useJustAdded } from '../ui/useJustCreated'
+import { useSettingsDraft } from '@/features/settings/useSettingsDraft'
 import SaveBar from '../ui/SaveBar.vue'
 import { useSettingsNav } from '../useSettingsNav'
 import { useUnsavedGuard } from '../useUnsavedGuard'
@@ -401,28 +402,26 @@ const closeBinding = () => {
 }
 
 // --- The form: its fields wait for the save bar ---
-const draft = ref<ChannelDraft>(provider.value ? draftOf(provider.value) : ({} as ChannelDraft))
-const saved = ref(JSON.stringify(draft.value))
-const saveError = ref('')
+// The channel loads late, or changes elsewhere: the form follows it while nothing is typed.
+const {
+  draft,
+  dirty,
+  error: saveError,
+  done: gone,
+  hasUnsavedChanges,
+  reset,
+} = useSettingsDraft<ChannelDraft>({
+  initial: () => (provider.value ? draftOf(provider.value) : ({} as ChannelDraft)),
+  canBeDirty: () => !!provider.value,
+  syncWhen: provider,
+  requireTruthySync: true,
+})
 const routingProblem = computed(() =>
   draft.value.routingPolicy ? routingPolicyProblem(draft.value.routingPolicy) : ''
 )
-const reset = () => {
-  if (!provider.value) return
-  draft.value = draftOf(provider.value)
-  saved.value = JSON.stringify(draft.value)
-  saveError.value = ''
-}
-const dirty = computed(() => !!provider.value && JSON.stringify(draft.value) !== saved.value)
-// The channel loads late, or changes elsewhere: the form follows it while nothing is typed.
-watch(provider, (p, before) => {
-  if (p && (!before || !dirty.value)) reset()
-})
-const gone = ref(false)
-useUnsavedGuard(() => !gone.value && dirty.value)
+useUnsavedGuard(() => hasUnsavedChanges.value)
 
 const saving = ref(false)
-watch(draft, () => (saveError.value = ''), { deep: true })
 
 const save = async () => {
   const p = provider.value!

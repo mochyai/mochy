@@ -1,6 +1,6 @@
 import { watch } from 'vue'
 import { isAuthEnabledRef, onRuntimeApiOriginChange } from '@/shared/api/base'
-import { getTimeZone, setTimeZone } from '@/shared/api/timeZoneApi'
+import { getTimeZone, setTimeZone } from '@/features/experience/api/timeZoneApi'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { browserTimeZone, canonicalTimeZone } from '@/shared/utils/timeZone'
 import { useAuth } from '@/features/auth/composables/useAuth'
