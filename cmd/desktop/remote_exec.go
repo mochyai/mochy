@@ -53,8 +53,9 @@ type remoteExecManager struct {
 	runCancel context.CancelFunc
 	runDone   chan struct{}
 
-	pairCancel context.CancelFunc
-	pairDone   chan struct{}
+	pairCancel    context.CancelFunc
+	pairDone      chan struct{}
+	pairVerifyURL string
 }
 
 func newRemoteExecManager(stateDir string, env func() localExecEnv, onStatus func(), onRevoked func(server, machineID string)) *remoteExecManager {
@@ -96,6 +97,12 @@ func (m *remoteExecManager) status() remoteExecState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state
+}
+
+func (m *remoteExecManager) pendingVerifyURL() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pairVerifyURL
 }
 
 func (m *remoteExecManager) notifyStatus() {
@@ -245,6 +252,7 @@ func (m *remoteExecManager) beginPairing(
 	m.mu.Lock()
 	m.pairCancel = cancel
 	m.pairDone = done
+	m.pairVerifyURL = verifyURL
 	m.mu.Unlock()
 
 	go func() {
@@ -259,6 +267,7 @@ func (m *remoteExecManager) beginPairing(
 				if m.pairDone == done {
 					m.pairCancel = nil
 					m.pairDone = nil
+					m.pairVerifyURL = ""
 				}
 				m.mu.Unlock()
 				cancel()

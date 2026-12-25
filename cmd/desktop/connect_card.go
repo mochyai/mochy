@@ -22,6 +22,7 @@ const (
 	cardModeSetup cardMode = "setup"
 	cardModeEdit  cardMode = "edit"
 	cardModeError cardMode = "error"
+	cardModeAuth  cardMode = "auth"
 )
 
 const cardActionMessageType = "mochy:card-action"
@@ -212,6 +213,14 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     <h1>{{.Heading}}</h1>
     <p class="desc">{{.Subtitle}}</p>
     {{if .ErrorMessage}}<div class="error-box" id="err-box">{{.ErrorMessage}}</div>{{end}}
+    {{if .ShowAuthActions}}
+    <div class="actions">
+      <button type="button" class="primary" id="btn-reopen-auth">重新打开浏览器</button>
+      <button type="button" class="secondary" id="btn-in-window-auth">改用窗口内登录</button>
+      <button type="button" class="secondary" id="btn-edit-server">修改服务端地址</button>
+      <button type="button" class="ghost" id="btn-local">切换到本地独立模式</button>
+    </div>
+    {{else}}
     <form id="connect-form" novalidate>
       <label for="server-url">服务端地址</label>
       <input id="server-url" name="url" type="url" autocomplete="off" spellcheck="false"
@@ -224,6 +233,7 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
         {{if .ShowLocal}}<button type="button" class="ghost" id="btn-local">切换到本地独立模式</button>{{end}}
       </div>
     </form>
+    {{end}}
   </main>
   <script>
   (function() {
@@ -237,56 +247,53 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
       }
     }
     var form = document.getElementById('connect-form');
-    var input = document.getElementById('server-url');
-    var hint = document.getElementById('hint');
-    form.addEventListener('submit', function(e) {
-      e.preventDefault();
-      var raw = (input.value || '').trim();
-      if (!raw) {
-        hint.textContent = '请输入服务端地址';
-        input.focus();
-        return;
-      }
-      hint.textContent = '';
-      post({ type: 'mochy:card-action', nonce: NONCE, action: 'connect', url: raw });
-    });
-    var restore = document.getElementById('btn-restore');
-    if (restore) {
-      restore.addEventListener('click', function() {
-        post({ type: 'mochy:card-action', nonce: NONCE, action: 'restore_default' });
+    if (form) {
+      var input = document.getElementById('server-url');
+      var hint = document.getElementById('hint');
+      form.addEventListener('submit', function(e) {
+        e.preventDefault();
+        var raw = (input.value || '').trim();
+        if (!raw) {
+          hint.textContent = '请输入服务端地址';
+          input.focus();
+          return;
+        }
+        hint.textContent = '';
+        post({ type: 'mochy:card-action', nonce: NONCE, action: 'connect', url: raw });
       });
     }
-    var cancel = document.getElementById('btn-cancel');
-    if (cancel) {
-      cancel.addEventListener('click', function() {
-        post({ type: 'mochy:card-action', nonce: NONCE, action: 'cancel' });
+    function bind(id, action) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('click', function() {
+        post({ type: 'mochy:card-action', nonce: NONCE, action: action });
       });
     }
-    var localBtn = document.getElementById('btn-local');
-    if (localBtn) {
-      localBtn.addEventListener('click', function() {
-        post({ type: 'mochy:card-action', nonce: NONCE, action: 'switch_local' });
-      });
-    }
+    bind('btn-restore', 'restore_default');
+    bind('btn-cancel', 'cancel');
+    bind('btn-local', 'switch_local');
+    bind('btn-reopen-auth', 'reopen-auth');
+    bind('btn-in-window-auth', 'in-window-auth');
+    bind('btn-edit-server', 'edit-server');
   })();
   </script>
 </body>
 </html>`))
 
 type connectCardView struct {
-	Title        string
-	Heading      string
-	Subtitle     string
-	CurrentURL   string
-	ErrorMessage string
-	PrimaryLabel string
-	ShowRestore  bool
-	ShowCancel   bool
-	ShowLocal    bool
-	NonceJS      template.JS
+	Title           string
+	Heading         string
+	Subtitle        string
+	CurrentURL      string
+	ErrorMessage    string
+	PrimaryLabel    string
+	ShowAuthActions bool
+	ShowRestore     bool
+	ShowCancel      bool
+	ShowLocal       bool
+	NonceJS         template.JS
 }
 
-// renderConnectCard renders the self-contained HTML for the 3-in-1 connection card.
+// renderConnectCard renders the self-contained HTML for the connection card.
 func renderConnectCard(d connectCardData) (string, error) {
 	nonceJSON, err := json.Marshal(d.Nonce)
 	if err != nil {
@@ -310,6 +317,11 @@ func renderConnectCard(d connectCardData) (string, error) {
 		v.Subtitle = "请检查网络或服务端地址后重试，也可以先切换到本地独立模式。"
 		v.PrimaryLabel = "重试连接"
 		v.ShowLocal = true
+	case cardModeAuth:
+		v.Heading = "在浏览器中完成登录"
+		v.Subtitle = "已在系统默认浏览器打开登录页，支持 Touch ID 指纹与通行密钥；登录完成后将自动回到 Mochy。"
+		v.ShowAuthActions = true
+		v.ShowRestore = false
 	default:
 		v.Heading = "连接到 Mochy 服务端"
 		v.Subtitle = "输入你的 Mochy 服务端地址进入在线模式，或使用本地独立模式。"
@@ -349,7 +361,7 @@ func parseCardActionForOS(goos, message, expectedNonce string, originInfo *appli
 		return cardAction{}, false
 	}
 	switch act.Action {
-	case "connect", "cancel", "switch_local", "restore_default":
+	case "connect", "cancel", "switch_local", "restore_default", "reopen-auth", "in-window-auth", "edit-server":
 		return act, true
 	default:
 		return cardAction{}, false

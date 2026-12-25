@@ -3,16 +3,21 @@
 package e2e
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/identity/oidc/oidctest"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
@@ -146,4 +151,113 @@ func TestDesktopHeadlessDefaultPreservesLocalMode(t *testing.T) {
 		t.Fatalf("capabilities form = %q, want desktop", caps.Form)
 	}
 	d.terminate()
+}
+
+// OIDC desktop browser handoff end-to-end against a real cmd/server:
+// POST /api/auth/desktop/start -> System Browser OIDC login + callback ->
+// loopback redirect carrying one-time handoff -> Desktop WebView
+// GET /api/auth/desktop/complete?handoff=...&verifier=... mints an
+// independent HttpOnly Strict session cookie and preserves fragment return_to.
+func TestDesktopOIDCBrowserHandoffRoundTrip(t *testing.T) {
+	t.Parallel()
+	idp := oidctest.New(t, time.Now)
+	_, addr := startOIDCServer(t, "oidc-desktop", "sqlite:"+t.TempDir(), idp, "admin-sub")
+
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		t.Fatal(err)
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(raw[:])
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	startBody, err := json.Marshal(map[string]any{
+		"loopback_port":  45123,
+		"code_challenge": challenge,
+		"return_to":      "https://app.example/chat#login-done",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startResp, err := http.Post("http://"+addr+"/api/auth/desktop/start", "application/json", bytes.NewReader(startBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var started struct {
+		AuthorizeURL string `json:"authorize_url"`
+	}
+	if err := json.NewDecoder(startResp.Body).Decode(&started); err != nil {
+		startResp.Body.Close()
+		t.Fatal(err)
+	}
+	startResp.Body.Close()
+	if startResp.StatusCode != http.StatusOK || started.AuthorizeURL == "" {
+		t.Fatalf("POST /api/auth/desktop/start = %d %+v", startResp.StatusCode, started)
+	}
+	authURL, err := url.Parse(started.AuthorizeURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// System browser hits /api/auth/login?desktop_attempt=... on the server.
+	loginResp := get(t, "http://"+addr+authURL.RequestURI(), nil)
+	if loginResp.StatusCode != http.StatusFound || !strings.HasPrefix(loginResp.Header.Get("Location"), idp.URL()) {
+		t.Fatalf("desktop login = %d to %q", loginResp.StatusCode, loginResp.Header.Get("Location"))
+	}
+	backURL, err := url.Parse(idp.Approve(loginResp.Header.Get("Location"), "desktop-user"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cbResp := get(t, "http://"+addr+backURL.RequestURI(), loginResp.Cookies())
+	if cbResp.StatusCode != http.StatusFound {
+		t.Fatalf("callback = %d to %q, want 302", cbResp.StatusCode, cbResp.Header.Get("Location"))
+	}
+	cbLoc, err := url.Parse(cbResp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cbLoc.Scheme != "http" || cbLoc.Host != "127.0.0.1:45123" || cbLoc.Path != "/callback" {
+		t.Fatalf("callback redirect = %q, want http://127.0.0.1:45123/callback", cbResp.Header.Get("Location"))
+	}
+	handoff := cbLoc.Query().Get("handoff")
+	if handoff == "" {
+		t.Fatalf("callback redirect missing handoff: %q", cbResp.Header.Get("Location"))
+	}
+
+	// Desktop WebView exchanges handoff + PKCE verifier for an independent session cookie.
+	completeURL := "http://" + addr + "/api/auth/desktop/complete?handoff=" + url.QueryEscape(handoff) + "&verifier=" + url.QueryEscape(verifier)
+	compResp := get(t, completeURL, nil)
+	if compResp.StatusCode != http.StatusSeeOther || compResp.Header.Get("Location") != "https://app.example/chat#login-done" {
+		t.Fatalf("complete = %d loc=%q, want 303 to https://app.example/chat#login-done", compResp.StatusCode, compResp.Header.Get("Location"))
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range compResp.Cookies() {
+		if c.Name == "mochy_session" && c.MaxAge > 0 && c.HttpOnly && c.SameSite == http.SameSiteStrictMode {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatalf("complete response missing HttpOnly Strict mochy_session cookie: %v", compResp.Cookies())
+	}
+
+	// Replaying handoff must be rejected with 400.
+	replayResp := get(t, completeURL, nil)
+	if replayResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("replayed handoff = %d, want 400", replayResp.StatusCode)
+	}
+
+	// The minted desktop session cookie authenticates API calls on the server.
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/api/models", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(sessionCookie)
+	apiResp, err := noRedirect.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiResp.Body.Close()
+	if apiResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/models with desktop handoff cookie = %d, want 200", apiResp.StatusCode)
+	}
 }

@@ -66,6 +66,32 @@ func TestRenderConnectCardModes(t *testing.T) {
 		}
 	})
 
+	t.Run("auth waiting card", func(t *testing.T) {
+		html, err := renderConnectCard(connectCardData{
+			Mode:       cardModeAuth,
+			CurrentURL: "https://mochy.example.com",
+			Nonce:      "nonce-auth",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"在浏览器中完成登录",
+			"Touch ID",
+			`id="btn-reopen-auth"`,
+			`id="btn-in-window-auth"`,
+			`id="btn-edit-server"`,
+			`id="btn-local"`,
+		} {
+			if !strings.Contains(html, want) {
+				t.Errorf("auth card missing %q", want)
+			}
+		}
+		if strings.Contains(html, `id="connect-form"`) {
+			t.Error("auth card should not render URL input form")
+		}
+	})
+
 	t.Run("error escapes html", func(t *testing.T) {
 		html, err := renderConnectCard(connectCardData{
 			Mode:         cardModeError,
@@ -123,6 +149,12 @@ func TestParseCardActionValidation(t *testing.T) {
 	}
 	if _, ok := parseCardAction(valid, "", &application.OriginInfo{IsMainFrame: true}); ok {
 		t.Fatal("empty expected nonce must be rejected")
+	}
+	for _, action := range []string{"reopen-auth", "in-window-auth", "edit-server"} {
+		msg := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: action})
+		if act, ok := parseCardActionForOS("darwin", msg, nonce, &application.OriginInfo{IsMainFrame: true}); !ok || act.Action != action {
+			t.Fatalf("auth card action %q rejected: (%+v, %v)", action, act, ok)
+		}
 	}
 	badAction := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: "exec"})
 	if _, ok := parseCardAction(badAction, nonce, nil); ok {

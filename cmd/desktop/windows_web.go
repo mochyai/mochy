@@ -12,6 +12,18 @@ import (
 	"github.com/mochyai/mochy/internal/hostui"
 )
 
+func (w *windows) setAllowInWindowAuth(allow bool) {
+	w.mu.Lock()
+	w.allowInWindowAuth = allow
+	w.mu.Unlock()
+}
+
+func (w *windows) inWindowAuthAllowed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.allowInWindowAuth
+}
+
 func (w *windows) setLocalReadyBackground(base string, ticket func() string, runs func(context.Context) (int, error)) {
 	w.mu.Lock()
 	w.base, w.ticket, w.runs = base, ticket, runs
@@ -204,6 +216,7 @@ func (w *windows) navigationScripts() []string {
 	inWeb := w.mode == modeWeb
 	onCard := w.card.active
 	webURL := w.webURL
+	skipAuth := w.allowInWindowAuth
 	hardReload := w.pendingHardReload
 	if inWeb && !onCard && webURL != "" {
 		w.pendingHardReload = false
@@ -222,7 +235,7 @@ func (w *windows) navigationScripts() []string {
 			acc = a
 		}
 	}
-	script, err := webBridgeScript(origin, acc)
+	script, err := webBridgeScript(origin, acc, skipAuth)
 	if err != nil {
 		return nil
 	}
@@ -250,5 +263,16 @@ func (w *windows) handleRawMessage(win application.Window, message string, origi
 		}
 		return
 	}
-	handleWebBridgeMessage(w.ctx, mode, card.active, webURL, w.ui, win, message, originInfo)
+	var authCB bridgeAuthCallbacks
+	if w.ctrl != nil {
+		authCB = bridgeAuthCallbacks{
+			onAuthLogin: func(returnTo, loginURL string) {
+				go w.ctrl.beginBrowserAuth(returnTo, loginURL, false)
+			},
+			onExternalAuth: func() {
+				go w.ctrl.beginBrowserAuth("", "", true)
+			},
+		}
+	}
+	handleWebBridgeMessage(w.ctx, mode, card.active, webURL, w.ui, win, message, originInfo, authCB)
 }

@@ -12,6 +12,22 @@ import (
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
+func windowTitleFor(mode shellMode, webURL, defURL string, onCard bool, cm cardMode) string {
+	if mode == modeLocal {
+		return "Mochy · 本地独立"
+	}
+	if webURL == "" || (onCard && cm == cardModeSetup) {
+		return "Mochy"
+	}
+	if defURL != "" && webURL == defURL {
+		return "Mochy"
+	}
+	if h := hostOf(webURL); h != "" {
+		return "Mochy · " + h
+	}
+	return "Mochy"
+}
+
 func resolvedDefaultWebURL() string {
 	raw := strings.TrimSpace(defaultWebURL)
 	if raw == "" {
@@ -112,11 +128,17 @@ func (c *controller) openEditServerCard() {
 	if curURL == "" {
 		curURL = c.state.WebURL
 	}
-	if !c.curCard.active || c.curCard.mode != cardModeEdit {
+	wasAuth := c.curCard.active && c.curCard.mode == cardModeAuth
+	if wasAuth {
+		c.preEditCard = nil
+	} else if !c.curCard.active || c.curCard.mode != cardModeEdit {
 		prev := c.curCard
 		c.preEditCard = &prev
 	}
 	c.mu.Unlock()
+	if wasAuth {
+		c.auth.cancel()
+	}
 	c.showCardOverlayLocked(mode, cardModeEdit, curURL, "")
 }
 
@@ -133,6 +155,12 @@ func (c *controller) handleCardAction(act cardAction) {
 		c.requestSwitchMode(modeLocal)
 	case "cancel":
 		c.cancelCard()
+	case "reopen-auth":
+		c.reopenBrowserAuth()
+	case "in-window-auth":
+		c.switchToInWindowAuth()
+	case "edit-server":
+		c.openEditServerCard()
 	case "restore_default":
 		if c.defaultWebURL != "" {
 			c.applyWebURLChange(c.defaultWebURL)

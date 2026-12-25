@@ -61,6 +61,7 @@ type windows struct {
 	card              cardRenderState
 	windowTitle       string
 	pendingHardReload bool
+	allowInWindowAuth bool
 	framed            bool
 	saveFrame         func()
 	appMenu           *menuHandles
@@ -244,6 +245,8 @@ func (w *windows) reloadOnMain() {
 	if card.active {
 		if card.mode == cardModeError && w.ctrl != nil {
 			go w.ctrl.retryCurrentWebURL()
+		} else if card.mode == cardModeAuth && w.ctrl != nil {
+			go w.ctrl.cancelAuthAndReload()
 		}
 		return
 	}

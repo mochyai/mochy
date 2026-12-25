@@ -42,6 +42,7 @@ type controller struct {
 	env           func() localExecEnv
 	w             *windows
 	remote        *remoteExecManager
+	auth          *authHandoffManager
 	onMetrics     func(http.Handler)
 
 	// Injectable hooks for deterministic tests.
@@ -62,22 +63,6 @@ type controller struct {
 	fatalStop    chan localStopOutcome
 }
 
-func windowTitleFor(mode shellMode, webURL, defURL string, onCard bool, cm cardMode) string {
-	if mode == modeLocal {
-		return "Mochy · 本地独立"
-	}
-	if webURL == "" || (onCard && cm == cardModeSetup) {
-		return "Mochy"
-	}
-	if defURL != "" && webURL == defURL {
-		return "Mochy"
-	}
-	if h := hostOf(webURL); h != "" {
-		return "Mochy · " + h
-	}
-	return "Mochy"
-}
-
 func newController(ctx context.Context, cfg config, stateDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
 	c := &controller{
 		ctx:           ctx,
@@ -94,6 +79,7 @@ func newController(ctx context.Context, cfg config, stateDir, defWebURL string, 
 	w.ctrl = c
 	c.confirmFn = w.confirmIfBusy
 	c.remote = newRemoteExecManager(stateDir, env, c.syncMenus, c.handleRevoked)
+	c.initAuthHandoff()
 	c.bootLocal = c.runLocalServer
 	return c
 }
@@ -138,6 +124,7 @@ func (c *controller) initialTarget() (shellMode, string) {
 func (c *controller) shutdown() (domain.StopReason, error) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
+	c.auth.cancel()
 	c.remote.stop()
 	reason, err, hadLocal := c.stopLocalLocked()
 	if hadLocal {
@@ -160,6 +147,7 @@ func (c *controller) enterMode(mode shellMode, webURL string, ensureWindow bool)
 }
 
 func (c *controller) enterLocalLocked() {
+	c.auth.cancel()
 	c.remote.stop()
 	if reason, err, had := c.stopLocalLocked(); had && err != nil {
 		slog.Warn("desktop: local server drain", "reason", reason, "err", err)
@@ -249,7 +237,9 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 	if reason, err, had := c.stopLocalLocked(); had && err != nil {
 		slog.Warn("desktop: local server drain on mode switch", "reason", reason, "err", err)
 	}
+	c.auth.cancel()
 	c.remote.stop()
+	c.w.setAllowInWindowAuth(false)
 
 	c.mu.Lock()
 	c.activeMode = modeWeb
@@ -354,7 +344,7 @@ func (c *controller) menuState() menuSnapshot {
 	}
 	enabled := c.state.ExecutorEnabled
 	_, paired := c.state.Pairings[webURL]
-	onSetupOrErr := c.curCard.active && (c.curCard.mode == cardModeSetup || c.curCard.mode == cardModeError)
+	onSetupOrErr := c.curCard.active && (c.curCard.mode == cardModeSetup || c.curCard.mode == cardModeError || c.curCard.mode == cardModeAuth)
 	c.mu.Unlock()
 	canOpen := false
 	if mode == modeWeb {
