@@ -153,6 +153,33 @@ func (r branches) ApplyApproval(ctx context.Context, e *domain.BranchEnv, expect
 	return expectedVersion + 1, nil
 }
 
+// DeleteBranches removes environment_branches and environment_applied_approvals
+// rows for bs. Redelivery is idempotent.
+func (r branches) DeleteBranches(ctx context.Context, bs []kernel.BranchID) error {
+	if len(bs) == 0 {
+		return nil
+	}
+	return r.writeTx(ctx, func(tx store.Tx) error {
+		q := query.Of(tx)
+		const chunkSize = 200
+		for start := 0; start < len(bs); start += chunkSize {
+			chunk := bs[start:min(start+chunkSize, len(bs))]
+			ph := placeholders(len(chunk))
+			args := make([]any, len(chunk))
+			for i, b := range chunk {
+				args[i] = string(b)
+			}
+			if _, err := q.Exec(`DELETE FROM environment_applied_approvals WHERE branch_id IN (`+ph+`)`, args...); err != nil {
+				return fmt.Errorf("environment: purge applied approvals: %w", err)
+			}
+			if _, err := q.Exec(`DELETE FROM environment_branches WHERE branch_id IN (`+ph+`)`, args...); err != nil {
+				return fmt.Errorf("environment: purge branches: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
 func saveBranch(q query.Q, e *domain.BranchEnv, expectedVersion int64) error {
 	s := e.Snapshot()
 	mounts, err := encodeMounts(s.Mounts)
@@ -288,6 +315,17 @@ func (r trees) CrossSession(ctx context.Context, t kernel.TreeID) (bool, error) 
 func (r trees) GrantCrossSession(ctx context.Context, t kernel.TreeID) error {
 	return r.write(ctx, func(q query.Q) error {
 		_, err := q.Exec(`INSERT INTO environment_cross_session_trees (tree_id) VALUES (?) ON CONFLICT DO NOTHING`, string(t))
+		return err
+	})
+}
+
+// DeleteTree removes a deleted tree's cross-session grant row. Idempotent.
+func (r trees) DeleteTree(ctx context.Context, t kernel.TreeID) error {
+	if t == "" {
+		return nil
+	}
+	return r.write(ctx, func(q query.Q) error {
+		_, err := q.Exec(`DELETE FROM environment_cross_session_trees WHERE tree_id = ?`, string(t))
 		return err
 	})
 }

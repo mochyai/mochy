@@ -3,9 +3,12 @@ package s3
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -14,40 +17,122 @@ import (
 	"github.com/mochyai/mochy/internal/blob"
 )
 
-// Get reads the whole object in one GetObject. A span first reads the size
-// with Stat, so the range is checked against the object rather than left
-// to S3, which shortens an overlong range instead of refusing it.
+// Get reads the whole object or a byte span in one GetObject without a
+// preceding HeadObject. A span sends a Range header and validates the object's
+// full size from Content-Range (falling back to Stat only for zero-length
+// spans or 416 responses, where exact-EOF selects zero bytes).
 func (s *Store) Get(ctx context.Context, key string, o blob.GetOpts) (io.ReadCloser, blob.Info, error) {
 	if err := blob.ValidKey(key); err != nil {
 		return nil, blob.Info{}, err
 	}
-	in := &s3api.GetObjectInput{Bucket: aws.String(s.bucket), Key: s.key(key)}
-	var info blob.Info
-	if o != blob.Whole {
-		var err error
-		if info, err = s.Stat(ctx, key); err != nil {
-			return nil, blob.Info{}, err
-		}
-		off, n, err := blob.Span(info.Size, o)
-		if err != nil {
-			return nil, blob.Info{}, err
-		}
-		if n == 0 {
-			return io.NopCloser(strings.NewReader("")), info, nil
-		}
-		in.Range = aws.String(fmt.Sprintf("bytes=%d-%d", off, off+n-1))
-	}
-	out, err := s.client.GetObject(ctx, in)
-	if err != nil {
-		return nil, blob.Info{}, readErr("get", key, err)
-	}
 	if o == blob.Whole {
-		if info, err = objectInfo(key, aws.ToInt64(out.ContentLength), out.ContentType, out.Metadata); err != nil {
+		out, err := s.client.GetObject(ctx, &s3api.GetObjectInput{Bucket: aws.String(s.bucket), Key: s.key(key)})
+		if err != nil {
+			return nil, blob.Info{}, readErr("get", key, err)
+		}
+		info, err := objectInfo(key, aws.ToInt64(out.ContentLength), out.ContentType, out.Metadata)
+		if err != nil {
 			out.Body.Close()
 			return nil, blob.Info{}, err
 		}
+		return out.Body, info, nil
 	}
-	return out.Body, info, nil
+	if o.Offset < 0 {
+		return nil, blob.Info{}, fmt.Errorf("%w: offset %d", blob.ErrInvalidRange, o.Offset)
+	}
+	if o.Length == 0 || (o.Length > 0 && o.Offset > math.MaxInt64-o.Length) {
+		return s.getEmptyOrInvalidSpan(ctx, key, o)
+	}
+	in := &s3api.GetObjectInput{Bucket: aws.String(s.bucket), Key: s.key(key)}
+	if o.Length > 0 {
+		in.Range = aws.String(fmt.Sprintf("bytes=%d-%d", o.Offset, o.Offset+o.Length-1))
+	} else {
+		in.Range = aws.String(fmt.Sprintf("bytes=%d-", o.Offset))
+	}
+	out, err := s.client.GetObject(ctx, in)
+	if err != nil {
+		rerr := readErr("get", key, err)
+		if errors.Is(rerr, blob.ErrInvalidRange) {
+			return s.getEmptyOrInvalidSpan(ctx, key, o)
+		}
+		return nil, blob.Info{}, rerr
+	}
+	if cr := aws.ToString(out.ContentRange); cr != "" {
+		total, err := parseContentRangeTotal(cr)
+		if err != nil {
+			out.Body.Close()
+			return nil, blob.Info{}, fmt.Errorf("s3: get %q: %w", key, err)
+		}
+		_, n, err := blob.Span(total, o)
+		if err != nil {
+			out.Body.Close()
+			return nil, blob.Info{}, err
+		}
+		if gotLen := aws.ToInt64(out.ContentLength); gotLen != n {
+			out.Body.Close()
+			return nil, blob.Info{}, fmt.Errorf("s3: get %q: range length %d, want %d", key, gotLen, n)
+		}
+		info, err := objectInfo(key, total, out.ContentType, out.Metadata)
+		if err != nil {
+			out.Body.Close()
+			return nil, blob.Info{}, err
+		}
+		return out.Body, info, nil
+	}
+	// Server returned 200 OK (full object, e.g., empty object or ignored Range).
+	total := aws.ToInt64(out.ContentLength)
+	off, n, err := blob.Span(total, o)
+	if err != nil {
+		out.Body.Close()
+		return nil, blob.Info{}, err
+	}
+	info, err := objectInfo(key, total, out.ContentType, out.Metadata)
+	if err != nil {
+		out.Body.Close()
+		return nil, blob.Info{}, err
+	}
+	if n == 0 {
+		out.Body.Close()
+		return io.NopCloser(strings.NewReader("")), info, nil
+	}
+	if off == 0 && n == total {
+		return out.Body, info, nil
+	}
+	if _, err := io.CopyN(io.Discard, out.Body, off); err != nil {
+		out.Body.Close()
+		return nil, blob.Info{}, fmt.Errorf("s3: get %q: skip offset: %w", key, err)
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(out.Body, n), out.Body}, info, nil
+}
+
+func (s *Store) getEmptyOrInvalidSpan(ctx context.Context, key string, o blob.GetOpts) (io.ReadCloser, blob.Info, error) {
+	info, err := s.Stat(ctx, key)
+	if err != nil {
+		return nil, blob.Info{}, err
+	}
+	_, n, err := blob.Span(info.Size, o)
+	if err != nil {
+		return nil, blob.Info{}, err
+	}
+	if n == 0 {
+		return io.NopCloser(strings.NewReader("")), info, nil
+	}
+	return nil, blob.Info{}, fmt.Errorf("%w: unexpected empty range for %q", blob.ErrInvalidRange, key)
+}
+
+func parseContentRangeTotal(cr string) (int64, error) {
+	_, rest, ok := strings.Cut(cr, "/")
+	if !ok || rest == "" || rest == "*" {
+		return 0, fmt.Errorf("invalid Content-Range %q", cr)
+	}
+	total, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || total < 0 {
+		return 0, fmt.Errorf("invalid Content-Range %q", cr)
+	}
+	return total, nil
 }
 
 // GetForeign reads the whole object as stored, without the digest every

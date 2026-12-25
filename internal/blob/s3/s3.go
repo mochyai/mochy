@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -111,7 +112,11 @@ func newStore(ctx context.Context, cfg Config, wrap func(aws.HTTPClient) aws.HTT
 	if cfg.PresignEndpoint != "" {
 		signing = s3api.New(c.Options(), func(o *s3api.Options) { o.BaseEndpoint = aws.String(cfg.PresignEndpoint) })
 	}
-	return &Store{client: c, signer: s3api.NewPresignClient(signing), bucket: loc.bucket, prefix: loc.prefix,
+	prefix := loc.prefix
+	if prefix != "" && !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return &Store{client: c, signer: s3api.NewPresignClient(signing), bucket: loc.bucket, prefix: prefix,
 		public: cfg.PresignEndpoint != "" || publicOrigin != "", publicOrigin: publicOrigin}, nil
 }
 
@@ -122,7 +127,8 @@ func (s *Store) key(k string) *string { return aws.String(s.prefix + k) }
 // Bucket is the bucket name parsed from the store's blob URL.
 func (s *Store) Bucket() string { return s.bucket }
 
-// Prefix is the literal key prefix parsed from the store's blob URL.
+// Prefix is the normalized key prefix (ending with "/" when non-empty) parsed
+// from the store's blob URL.
 func (s *Store) Prefix() string { return s.prefix }
 
 // Capabilities reports the deployment's declaration of public reachability.

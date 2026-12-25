@@ -26,14 +26,18 @@ type BranchSelectionService struct {
 }
 
 func NewBranchSelectionService(resolve *ResolveRunConfig, t Transactor, b Binder, clock kernel.Clock) *BranchSelectionService {
-	return &BranchSelectionService{resolve: resolve, tx: txRepos{t, b}, clock: clock}
+	var rb ReadBinder
+	if resolve != nil {
+		rb = resolve.tx.rb
+	}
+	return &BranchSelectionService{resolve: resolve, tx: txRepos{t: t, b: b, rb: rb}, clock: clock}
 }
 
 // Get returns the stored selection for (owner, branch), or nil when none has
 // been saved.
 func (s *BranchSelectionService) Get(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID) (*BranchSelection, error) {
 	var got *BranchSelection
-	err := s.tx.do(ctx, func(r Repos) error {
+	err := s.tx.read(ctx, func(r Repos) error {
 		var err error
 		got, err = r.BranchSelections.Get(owner, branch)
 		return err

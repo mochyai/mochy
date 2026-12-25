@@ -368,8 +368,8 @@ func (r *WorldsRepo) ListFencedIn(h store.Snapshot, limit int) ([]domain.World, 
 	return out, nil
 }
 
-// ListReclaimCandidates lists non-persistent isolated worlds stopped before
-// stoppedCutoff.
+// ListReclaimCandidates lists non-persistent (ephemeral) worlds stopped before
+// stoppedCutoff, regardless of trust domain.
 func (r *WorldsRepo) ListReclaimCandidates(ctx context.Context, stoppedCutoff time.Time, limit int) ([]domain.World, error) {
 	var out []domain.World
 	err := r.db.Read(ctx, func(_ context.Context, h store.Snapshot) error {
@@ -382,8 +382,8 @@ func (r *WorldsRepo) ListReclaimCandidates(ctx context.Context, stoppedCutoff ti
 
 // ListReclaimCandidatesIn runs ListReclaimCandidates on snapshot h.
 func (r *WorldsRepo) ListReclaimCandidatesIn(h store.Snapshot, stoppedCutoff time.Time, limit int) ([]domain.World, error) {
-	sql := `SELECT ` + worldCols + ` FROM environment_worlds WHERE reclaimed_at IS NULL AND persistent = ? AND trust = ? AND stopped_at IS NOT NULL AND stopped_at < ? ORDER BY stopped_at, id`
-	args := []any{false, string(domain.TrustIsolated), stoppedCutoff.UTC()}
+	sql := `SELECT ` + worldCols + ` FROM environment_worlds WHERE reclaimed_at IS NULL AND persistent = ? AND stopped_at IS NOT NULL AND stopped_at < ? ORDER BY stopped_at, id`
+	args := []any{false, stoppedCutoff.UTC()}
 	if limit > 0 {
 		sql += ` LIMIT ?`
 		args = append(args, int64(limit))

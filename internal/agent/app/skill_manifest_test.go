@@ -253,3 +253,15 @@ func TestParseSkillMalformedFrontMatter(t *testing.T) {
 		t.Fatalf("app.SkillManifestName on malformed = %q, want empty", got)
 	}
 }
+
+func TestParseSkillRejectsYAMLAliasBomb(t *testing.T) {
+	bomb := "---\nname: bomb\ndescription: d\n" +
+		"a: &a [\"x\", \"x\", \"x\", \"x\", \"x\", \"x\", \"x\", \"x\", \"x\", \"x\"]\n" +
+		"b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n" +
+		"c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\n" +
+		"d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]\n" +
+		"---\nbody\n"
+	if _, err := app.ParseSkill(domain.SourceUser, []byte(bomb)); !errors.Is(err, domain.ErrSkillManifest) {
+		t.Fatalf("YAML alias bomb = %v, want domain.ErrSkillManifest", err)
+	}
+}

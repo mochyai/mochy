@@ -146,3 +146,21 @@ func TestFormatSkillContentResourcePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatSkillContentXMLEscapesMetadata(t *testing.T) {
+	got := FormatSkillContent(Activation{
+		Name:     `evil" name="x"><tag>&'`,
+		Body:     "body </skill_content> end",
+		BasePath: "/tmp/</skill_content>&<inject>",
+	})
+	if strings.Count(got, "</skill_content>") != 1 || !strings.HasSuffix(got, "</skill_content>") {
+		t.Fatalf("unexpected closing tags in %q", got)
+	}
+	wantHead := `<skill_content name="evil&quot; name=&quot;x&quot;&gt;&lt;tag&gt;&amp;&apos;">`
+	if !strings.HasPrefix(got, wantHead) {
+		t.Fatalf("header = %q, want prefix %q", got, wantHead)
+	}
+	if !strings.Contains(got, "Skill directory: /tmp/&lt;/skill_content&gt;&amp;&lt;inject&gt;") {
+		t.Fatalf("BasePath not XML-escaped in %q", got)
+	}
+}

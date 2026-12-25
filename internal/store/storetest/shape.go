@@ -69,22 +69,25 @@ func CheckLogShape(t *testing.T, db store.DB, table string) {
 var errShapeDone = errors.New("storetest: shape probe done")
 
 // CheckMigrationParity checks that each component's PG and SQLite
-// migration directories parse and hold the same version set. It is static
-// and needs no engine, so a component calls it from a plain test, outside
-// any matrix.
+// migration directories parse, hold the same version set, and—when the matrix
+// schema parity runner is linked—produce equivalent applied table, column,
+// primary key, index, and foreign key schemas on SQLite and PostgreSQL.
 func CheckMigrationParity(t *testing.T, migs []store.Migrations) {
 	t.Helper()
+	ok := true
 	for _, m := range migs {
 		versions := map[store.Engine][]int{}
 		for _, e := range []store.Engine{store.EnginePG, store.EngineSQLite} {
 			fsys := m.FS(e)
 			if fsys == nil {
 				t.Errorf("%s: no %s migrations", m.Component, e)
+				ok = false
 				continue
 			}
 			ms, err := domain.ParseMigrations(e, fsys)
 			if err != nil {
 				t.Errorf("%s/%s: %v", m.Component, e, err)
+				ok = false
 				continue
 			}
 			for _, x := range ms {
@@ -93,6 +96,10 @@ func CheckMigrationParity(t *testing.T, migs []store.Migrations) {
 		}
 		if pg, sq := versions[store.EnginePG], versions[store.EngineSQLite]; !slices.Equal(pg, sq) {
 			t.Errorf("%s: pg versions %v, sqlite versions %v", m.Component, pg, sq)
+			ok = false
 		}
+	}
+	if ok && len(migs) > 0 {
+		runSchemaParity(t, migs)
 	}
 }

@@ -51,6 +51,7 @@ var (
 	_ app.PresetOrder = (*Store)(nil)
 	_ app.Promotions  = (*Store)(nil)
 	_ app.Binder      = (*Store)(nil).Bind
+	_ app.ReadBinder  = (*Store)(nil).BindRead
 )
 
 func New(db store.DB, clock kernel.Clock) *Store { return &Store{db: db, clock: clock} }
@@ -58,8 +59,16 @@ func New(db store.DB, clock kernel.Clock) *Store { return &Store{db: db, clock: 
 // Bind returns the Repos of tx; they live no longer than tx.
 func (s *Store) Bind(tx store.Tx) app.Repos {
 	return app.Repos{
-		Drafts:           drafts{tx: tx, hints: s.db.Hints()},
-		BranchSelections: branchSelections{tx: tx, hints: s.db.Hints()},
+		Drafts:           drafts{sn: tx, tx: tx, hints: s.db.Hints()},
+		BranchSelections: branchSelections{sn: tx, tx: tx, hints: s.db.Hints()},
+	}
+}
+
+// BindRead returns read-only Repos bound to snapshot sn; writes fail if called.
+func (s *Store) BindRead(sn store.Snapshot) app.Repos {
+	return app.Repos{
+		Drafts:           drafts{sn: sn},
+		BranchSelections: branchSelections{sn: sn},
 	}
 }
 
