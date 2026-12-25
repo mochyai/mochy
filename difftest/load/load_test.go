@@ -13,20 +13,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/difftest/oldsys"
+	"github.com/mochyai/difftest/newsys"
 )
 
 var (
-	loadFlag   = flag.Bool("load", false, "run the load comparison of the old system and the new server")
-	budgetFlag = flag.Bool("budget", false, "check the new server's statements, transactions and round trips per turn against load/budget.json")
+	loadFlag   = flag.Bool("load", false, "run the load benchmark against the server")
+	budgetFlag = flag.Bool("budget", false, "check the server's statements, transactions and round trips per turn against load/budget.json")
 	levels     = flag.String("levels", "1,8,32,64", "concurrent conversations per level")
-	runs       = flag.Int("runs", 3, "runs per system and level")
+	runs       = flag.Int("runs", 3, "runs per level")
 	chunks     = flag.Int("chunks", 4, "text chunks per answer")
 	interval   = flag.Duration("interval", 40*time.Millisecond, "wait before each further chunk")
 )
-
-// oldSrc is main 9fe5a2d, what production runs (DIFFTEST_OLD_SRC overrides).
-const oldSrc = "../../../devops-backend-9fe5a2d-ro"
 
 func workload(c int) Workload {
 	return Workload{Conversations: c, Turns: 5, ToolEvery: 4,
@@ -35,30 +32,21 @@ func workload(c int) Workload {
 
 func TestLoad(t *testing.T) {
 	if !*loadFlag {
-		t.Skip("load comparison: run with -load (make load)")
+		t.Skip("load benchmark: run with -load (make load)")
 	}
 	admin := os.Getenv("DIFFTEST_PG_ADMIN_DSN")
 	if admin == "" {
-		admin = oldsys.DefaultAdminDSN
+		admin = newsys.DefaultAdminDSN
 	}
-	if err := oldsys.CheckAdminDSN(admin); err != nil {
+	if err := newsys.CheckAdminDSN(admin); err != nil {
 		t.Fatal(err)
 	}
-	src := os.Getenv("DIFFTEST_OLD_SRC")
-	if src == "" {
-		src = oldSrc
-	}
-	src, _ = filepath.Abs(src)
 	cache, _ := filepath.Abs(filepath.Join("..", ".cache"))
-	old, err := oldsys.Build(src, cache)
-	if err != nil {
-		t.Fatal(err)
-	}
 	newBin, newTree := newServer(t, cache)
-	systems := []System{{Name: "old", Bin: old.Server, Start: startOld}, {Name: "new", Bin: newBin, Start: startNew}}
+	systems := []System{{Name: "new", Bin: newBin, Start: startNew}}
 	out, stamp, cfg := setup(t, cache, admin)
 	w := workload(0)
-	rep := Report{Started: time.Now().Format(time.RFC3339), OldSHA: old.SHA, NewTree: newTree,
+	rep := Report{Started: time.Now().Format(time.RFC3339), NewTree: newTree,
 		Workload: map[string]any{"turns": w.Turns, "tool_every": w.ToolEvery, "ttft_ms": ms(w.Pacing.TTFT),
 			"interval_ms": ms(w.Pacing.Interval), "chunks": w.Pacing.Chunks, "runs": *runs, "levels": *levels}}
 	for _, c := range parseLevels(t, *levels) {
@@ -123,9 +111,9 @@ func TestBudget(t *testing.T) {
 	}
 	admin := os.Getenv("DIFFTEST_PG_ADMIN_DSN")
 	if admin == "" {
-		admin = oldsys.DefaultAdminDSN
+		admin = newsys.DefaultAdminDSN
 	}
-	if err := oldsys.CheckAdminDSN(admin); err != nil {
+	if err := newsys.CheckAdminDSN(admin); err != nil {
 		t.Fatal(err)
 	}
 	cache, _ := filepath.Abs(filepath.Join("..", ".cache"))

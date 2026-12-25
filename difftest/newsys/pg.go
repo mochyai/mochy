@@ -1,4 +1,4 @@
-package oldsys
+package newsys
 
 import (
 	"context"
@@ -18,14 +18,14 @@ import (
 const DefaultAdminDSN = "postgres://test:test@127.0.0.1:55460/mochy?sslmode=disable"
 
 // ErrSharedServer refuses the shared development server on port 55449.
-var ErrSharedServer = errors.New("oldsys: refusing the shared PostgreSQL on port 55449")
+var ErrSharedServer = errors.New("newsys: refusing the shared PostgreSQL on port 55449")
 
 // CheckAdminDSN fails fast for a DSN that names the shared server or does
 // not parse.
 func CheckAdminDSN(dsn string) error {
 	u, err := url.Parse(dsn)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("oldsys: bad admin DSN %q", dsn)
+		return fmt.Errorf("newsys: bad admin DSN %q", dsn)
 	}
 	if u.Port() == "55449" {
 		return ErrSharedServer
@@ -62,22 +62,22 @@ func withDB(dsn, db string) string {
 	return u.String()
 }
 
-// CreateDB creates difftest_<scenario>_<rand> and returns its DSN and a
+// CreateDB creates difftest_<name>_<rand> and returns its DSN and a
 // drop function that removes it WITH (FORCE).
-func CreateDB(ctx context.Context, admin, scenario string) (string, func(context.Context) error, error) {
+func CreateDB(ctx context.Context, admin, name string) (string, func(context.Context) error, error) {
 	if err := CheckAdminDSN(admin); err != nil {
 		return "", nil, err
 	}
 	var r [4]byte
 	_, _ = rand.Read(r[:])
-	name := "difftest_" + sanitize(scenario) + "_" + hex.EncodeToString(r[:])
-	if err := adminExec(ctx, admin, `CREATE DATABASE "`+name+`"`); err != nil {
+	db := "difftest_" + sanitize(name) + "_" + hex.EncodeToString(r[:])
+	if err := adminExec(ctx, admin, `CREATE DATABASE "`+db+`"`); err != nil {
 		return "", nil, err
 	}
 	drop := func(ctx context.Context) error {
-		return adminExec(ctx, admin, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+		return adminExec(ctx, admin, `DROP DATABASE IF EXISTS "`+db+`" WITH (FORCE)`)
 	}
-	return withDB(admin, name), drop, nil
+	return withDB(admin, db), drop, nil
 }
 
 func adminExec(ctx context.Context, admin, sql string) error {
@@ -85,56 +85,13 @@ func adminExec(ctx context.Context, admin, sql string) error {
 	defer cancel()
 	conn, err := pgx.Connect(ctx, admin)
 	if err != nil {
-		return fmt.Errorf("oldsys: connect admin: %w", err)
+		return fmt.Errorf("newsys: connect admin: %w", err)
 	}
 	defer conn.Close(ctx)
 	if _, err := conn.Exec(ctx, sql); err != nil {
-		return fmt.Errorf("oldsys: %s: %w", sql, err)
+		return fmt.Errorf("newsys: %s: %w", sql, err)
 	}
 	return nil
-}
-
-// probe runs a read-only query in a read-only transaction and returns its
-// rows as maps; an error becomes a single {"error": ...} row.
-func probe(ctx context.Context, dsn, sql string) []map[string]any {
-	rows, err := query(ctx, dsn, sql)
-	if err != nil {
-		return []map[string]any{{"error": err.Error()}}
-	}
-	return rows
-}
-
-func query(ctx context.Context, dsn, sql string) ([]map[string]any, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close(ctx)
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, sql)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []map[string]any
-	for rows.Next() {
-		vals, err := rows.Values()
-		if err != nil {
-			return nil, err
-		}
-		row := map[string]any{}
-		for i, f := range rows.FieldDescriptions() {
-			row[f.Name] = vals[i]
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
 }
 
 func sanitize(s string) string {

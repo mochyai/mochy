@@ -23,45 +23,64 @@ type Result struct {
 	Latency     time.Duration // send to RUN_FINISHED
 	FirstFrame  time.Duration // send to the first SSE data line
 	Finished    time.Time     // when RUN_FINISHED was read
-	Err         string        // empty, http_<status>, conn, RUN_ERROR:<code>, eof
+	Err         string        // empty, http_<status>, conn, queued, RUN_ERROR:<code>, eof
 }
 
-// chatBody is the old-protocol POST /v1/chat body: an agent-mode message
-// offering the runner tool group, in a new conversation or in session. A
-// computer turn also offers the agent group, and machine mounts that
-// computer on the request.
-func chatBody(run, session, text string, computer bool, machine string) map[string]any {
-	tools := []any{"runner"}
+// chatBody is a native POST /trees or POST /branches/{id}/messages body: an
+// inline agent-mode message offering the runner tool group. A computer turn
+// also offers the agent group, and machine mounts that computer on the
+// request.
+func chatBody(key, text string, computer bool, machine string) map[string]any {
+	tools := []string{"runner"}
 	if computer {
-		tools = []any{"runner", "agent"}
+		tools = []string{"runner", "agent"}
 	}
-	b := map[string]any{"runId": run,
-		"messages": []any{userMessage(text)},
-		"forwardedProps": map[string]any{"model": model, "mode": "agent",
-			"agent_config": map[string]any{"tools": tools}}}
+	b := map[string]any{
+		"key":     key,
+		"message": map[string]any{"content": text},
+		"agent": map[string]any{
+			"model": model,
+			"inline": map[string]any{
+				"instructions": "",
+				"tools":        tools,
+				"skills":       []string{},
+			},
+		},
+	}
 	if machine != "" {
-		b["machineId"] = machine
-	}
-	if session != "" {
-		b["sessionId"] = session
+		b["mount"] = machine
 	}
 	return b
 }
 
-// userMessage is one user text message as the old protocol's POSTs carry it.
-func userMessage(text string) map[string]any {
-	return map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": text}}}
+// admitResp is the 202 Accepted body returned by native run admission routes.
+type admitResp struct {
+	Run    string `json:"run"`
+	Tree   string `json:"tree"`
+	Branch string `json:"branch"`
+	Item   string `json:"item"`
+	Queued bool   `json:"queued"`
 }
 
-// sendTurn posts one turn and reads its stream to the end.
+// admitPath returns the native admission route for branch: POST /trees for a
+// new conversation, POST /branches/{id}/messages for a follow-up.
+func admitPath(branch string) string {
+	if branch == "" {
+		return "/trees"
+	}
+	return "/branches/" + branch + "/messages"
+}
+
+// sendTurn admits one turn via the native REST API and reads its SSE stream
+// to RUN_FINISHED.
 func sendTurn(ctx context.Context, p *proc, run, session string, t Turn) Result {
 	r := Result{Conv: t.Conv, Index: t.Index, Tool: t.Tool, Session: session}
-	raw, _ := json.Marshal(chatBody(run, session, t.Text, t.Computer, t.Machine))
+	raw, _ := json.Marshal(chatBody(run, t.Text, t.Computer, t.Machine))
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+"/v1/chat", bytes.NewReader(raw))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+admitPath(session), bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Accept", "application/json")
 	p.auth(req)
 	sent := time.Now()
 	resp, err := client.Do(req)
@@ -69,14 +88,39 @@ func sendTurn(ctx context.Context, p *proc, run, session string, t Turn) Result 
 		r.Err = "conn"
 		return r
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+	admitRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
 		r.Err = fmt.Sprintf("http_%d", resp.StatusCode)
 		return r
 	}
+	var admitted admitResp
+	if err := json.Unmarshal(admitRaw, &admitted); err != nil || admitted.Branch == "" {
+		r.Err = "bad_admit"
+		return r
+	}
+	r.Session = admitted.Branch
+	if admitted.Queued || admitted.Run == "" {
+		r.Err = "queued"
+		return r
+	}
+
+	sreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.api+"/branches/"+admitted.Branch+"/events?run="+admitted.Run, nil)
+	sreq.Header.Set("Accept", "text/event-stream")
+	p.auth(sreq)
+	sresp, err := client.Do(sreq)
+	if err != nil {
+		r.Err = "conn"
+		return r
+	}
+	defer sresp.Body.Close()
+	if sresp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, sresp.Body)
+		r.Err = fmt.Sprintf("http_%d", sresp.StatusCode)
+		return r
+	}
 	r.Err = "eof"
-	_ = readSSE(resp.Body, func(data []byte) bool {
+	_ = readSSE(sresp.Body, func(data []byte) bool {
 		if r.FirstFrame == 0 {
 			r.FirstFrame = time.Since(sent)
 		}

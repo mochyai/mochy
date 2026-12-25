@@ -20,7 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mochyai/difftest/fakeup"
-	"github.com/mochyai/difftest/oldsys"
+	"github.com/mochyai/difftest/newsys"
 )
 
 var fanoutFlag = flag.Bool("fanout", false, "200 run readers over 20 branches and 50 activity readers on two instances (make load-fanout)")
@@ -60,13 +60,13 @@ type reader struct {
 	at     time.Time
 }
 
-// TestLoadCompatFanout holds 20 branches mid-round on two single-form
+// TestLoadFanout holds 20 branches mid-round on two single-form
 // processes sharing one PostgreSQL, attaches 200 run readers and 50
 // activity readers, releases the answers and checks that every reader of a
 // branch saw the identical frame sequence, that p99 delivery is within the
 // budget, that no connection is held idle in a transaction while readers
 // wait, and that the servers' goroutines return to their baseline.
-func TestLoadCompatFanout(t *testing.T) {
+func TestLoadFanout(t *testing.T) {
 	if !*fanoutFlag {
 		t.Skip("fanout load: run with -fanout (make load-fanout)")
 	}
@@ -87,7 +87,7 @@ func TestLoadCompatFanout(t *testing.T) {
 		up.Push(lanes, fakeup.Reply{Text: "answer " + lanes + strings.Repeat(" chunk", 4), Chunks: 4,
 			Delay: 20 * time.Millisecond, Interval: 20 * time.Millisecond, Gate: gates[b]})
 	}
-	dsn, drop, err := oldsys.CreateDB(context.Background(), admin, "fanout_"+stamp)
+	dsn, drop, err := newsys.CreateDB(context.Background(), admin, "fanout_"+stamp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,17 +105,18 @@ func TestLoadCompatFanout(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	baselines := make([]int, len(nodes))
 	for i, n := range nodes {
-		if baselines[i], err = oldsys.Goroutines(n.p.pprof); err != nil {
+		if baselines[i], err = newsys.Goroutines(n.p.pprof); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	// One running conversation per branch, spread over the two instances.
 	sessions := make([]string, fanoutBranches)
+	runIDs := make([]string, fanoutBranches)
 	held := make([]chan struct{}, fanoutBranches)
 	for b := range fanoutBranches {
 		n := nodes[b%len(nodes)].p
-		sessions[b], held[b], err = startHeldBranch(context.Background(), n, b)
+		sessions[b], runIDs[b], held[b], err = startHeldBranch(context.Background(), n, b)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +128,7 @@ func TestLoadCompatFanout(t *testing.T) {
 	for b := range fanoutBranches {
 		for range fanoutPerBranch {
 			n := nodes[b%len(nodes)].p
-			req, _ := http.NewRequest(http.MethodGet, n.api+"/v1/sessions/"+sessions[b]+"/events", nil)
+			req, _ := http.NewRequest(http.MethodGet, n.api+"/branches/"+sessions[b]+"/events?run="+runIDs[b], nil)
 			req.Header.Set("Accept", "text/event-stream")
 			n.auth(req)
 			resp, err := fanoutClient.Do(req)
@@ -151,7 +152,7 @@ func TestLoadCompatFanout(t *testing.T) {
 	activityConns := make([]io.ReadCloser, 0, fanoutActivity)
 	for i := range fanoutActivity {
 		n := nodes[i%len(nodes)].p
-		req, _ := http.NewRequest(http.MethodGet, n.api+"/v1/sessions/activity/events", nil)
+		req, _ := http.NewRequest(http.MethodGet, n.api+"/activity/stream", nil)
 		req.Header.Set("Accept", "text/event-stream")
 		n.auth(req)
 		resp, err := fanoutClient.Do(req)
@@ -256,24 +257,43 @@ func warmNode(t *testing.T, p *proc, calls int) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			raw, _ := json.Marshal(chatBody(runID(), "", "warm", false, ""))
+			raw, _ := json.Marshal(chatBody(runID(), "warm", false, ""))
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+"/v1/chat", bytes.NewReader(raw))
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+"/trees", bytes.NewReader(raw))
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "text/event-stream")
+			req.Header.Set("Accept", "application/json")
 			p.auth(req)
 			resp, err := fanoutClient.Do(req)
 			if err != nil {
 				t.Errorf("warm-up: %v", err)
 				return
 			}
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
+			admitRaw, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusAccepted {
 				t.Errorf("warm-up: status %d", resp.StatusCode)
 				return
 			}
-			if _, err := readRunFinished(resp.Body); err != nil {
+			var admitted admitResp
+			if err := json.Unmarshal(admitRaw, &admitted); err != nil || admitted.Branch == "" || admitted.Run == "" || admitted.Queued {
+				t.Errorf("warm-up: bad admit %s", strings.TrimSpace(string(admitRaw)))
+				return
+			}
+			sreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.api+"/branches/"+admitted.Branch+"/events?run="+admitted.Run, nil)
+			sreq.Header.Set("Accept", "text/event-stream")
+			p.auth(sreq)
+			sresp, err := fanoutClient.Do(sreq)
+			if err != nil {
+				t.Errorf("warm-up stream: %v", err)
+				return
+			}
+			defer sresp.Body.Close()
+			if sresp.StatusCode != http.StatusOK {
+				t.Errorf("warm-up stream: status %d", sresp.StatusCode)
+				return
+			}
+			if _, err := readRunFinished(sresp.Body); err != nil {
 				t.Errorf("warm-up: %v", err)
 			}
 		}()
@@ -296,31 +316,45 @@ func readRunFinished(body io.Reader) ([]string, error) {
 }
 
 // startHeldBranch opens one conversation on p and waits for RUN_STARTED,
-// returning its session and a channel closed when the run ends. The model
-// reply is gated, so the run stays open until the gate is released. One
-// reader owns the body from the start: a second reader would lose whatever
-// the first scanner buffered past RUN_STARTED.
-func startHeldBranch(ctx context.Context, p *proc, b int) (string, chan struct{}, error) {
-	raw, _ := json.Marshal(chatBody(runID(), "", "branch "+strconv.Itoa(b)+" "+fakeup.Marker(fmt.Sprintf("fanout%d", b)), false, ""))
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+"/v1/chat", bytes.NewReader(raw))
+// returning its branch id, run id, and a channel closed when the run ends.
+// The model reply is gated, so the run stays open until the gate is released.
+func startHeldBranch(ctx context.Context, p *proc, b int) (string, string, chan struct{}, error) {
+	raw, _ := json.Marshal(chatBody(runID(), "branch "+strconv.Itoa(b)+" "+fakeup.Marker(fmt.Sprintf("fanout%d", b)), false, ""))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+"/trees", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Accept", "application/json")
 	p.auth(req)
 	resp, err := fanoutClient.Do(req)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return "", nil, fmt.Errorf("branch %d: status %d", b, resp.StatusCode)
+	admitRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		return "", "", nil, fmt.Errorf("branch %d: status %d", b, resp.StatusCode)
+	}
+	var admitted admitResp
+	if err := json.Unmarshal(admitRaw, &admitted); err != nil || admitted.Branch == "" || admitted.Run == "" || admitted.Queued {
+		return "", "", nil, fmt.Errorf("branch %d: bad admit %s", b, strings.TrimSpace(string(admitRaw)))
+	}
+	sreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.api+"/branches/"+admitted.Branch+"/events?run="+admitted.Run, nil)
+	sreq.Header.Set("Accept", "text/event-stream")
+	p.auth(sreq)
+	sresp, err := fanoutClient.Do(sreq)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if sresp.StatusCode != http.StatusOK {
+		sresp.Body.Close()
+		return "", "", nil, fmt.Errorf("branch %d stream: status %d", b, sresp.StatusCode)
 	}
 	session := make(chan string, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer resp.Body.Close()
+		defer sresp.Body.Close()
 		var once sync.Once
-		_ = readSSE(resp.Body, func(data []byte) bool {
+		_ = readSSE(sresp.Body, func(data []byte) bool {
 			var ev struct {
 				Type      string `json:"type"`
 				SessionID string `json:"sessionId"`
@@ -339,9 +373,12 @@ func startHeldBranch(ctx context.Context, p *proc, b int) (string, chan struct{}
 	}()
 	select {
 	case id := <-session:
-		return id, done, nil
+		if id == "" {
+			id = admitted.Branch
+		}
+		return id, admitted.Run, done, nil
 	case <-time.After(30 * time.Second):
-		return "", nil, fmt.Errorf("branch %d never started", b)
+		return "", "", nil, fmt.Errorf("branch %d never started", b)
 	}
 }
 
@@ -422,7 +459,7 @@ func waitGoroutines(p *proc, base int, timeout time.Duration) error {
 	var now int
 	for {
 		var err error
-		if now, err = oldsys.Goroutines(p.pprof); err != nil {
+		if now, err = newsys.Goroutines(p.pprof); err != nil {
 			return err
 		}
 		if withinGoroutines(base, now) {
@@ -459,7 +496,7 @@ func idleInTransaction(t *testing.T, admin, dsn string) int {
 	var n int
 	if err := conn.QueryRow(context.Background(),
 		`SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND state = 'idle in transaction'`,
-		oldsys.DBName(dsn)).Scan(&n); err != nil {
+		newsys.DBName(dsn)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -468,7 +505,7 @@ func idleInTransaction(t *testing.T, admin, dsn string) int {
 // adminForTest is the PG admin DSN the gated load tests use.
 func adminForTest(t *testing.T) string {
 	t.Helper()
-	dsn, err := oldsys.AdminDSNFromEnv()
+	dsn, err := newsys.AdminDSNFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}

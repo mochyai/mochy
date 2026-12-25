@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mochyai/difftest/fakeup"
-	"github.com/mochyai/difftest/oldsys"
 )
 
 var soakFlag = flag.Bool("soak", false, "run the 30-minute leak soak (make soak)")
@@ -87,7 +86,7 @@ func TestSoak(t *testing.T) {
 		go func() {
 			var started bool
 			var err error
-			session, started, err = sendChat(ctx, s, soakChat(fmt.Sprintf("soak-%d", minute), soakLane(c, minute/soakSessions), sessions[c], comp.id))
+			session, started, err = sendChat(ctx, s, sessions[c], soakChat(fmt.Sprintf("soak-%d", minute), soakLane(c, minute/soakSessions), comp.id))
 			if err == nil && !started {
 				err = fmt.Errorf("run never started")
 			}
@@ -175,7 +174,7 @@ func soakCounts(t *testing.T, s *server, admin, dsn string, comp *computer) coun
 	t.Helper()
 	var c counts
 	var err error
-	if c.goroutines, err = oldsys.Goroutines(s.pprof); err != nil {
+	if c.goroutines, err = Goroutines(s.pprof); err != nil {
 		t.Fatal(err)
 	}
 	if c.fds, err = fds(s.cmd.Process.Pid); err != nil {
@@ -276,7 +275,7 @@ func waitOnline(t *testing.T, s *server, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		req, _ := http.NewRequest(http.MethodGet, s.base()+"/v1/machines", nil)
+		req, _ := http.NewRequest(http.MethodGet, s.base()+"/machines", nil)
 		req.Header.Set("Authorization", "Bearer "+s.token)
 		resp, err := http.DefaultClient.Do(req)
 		if err == nil {
@@ -303,17 +302,20 @@ func waitOnline(t *testing.T, s *server, timeout time.Duration) {
 // soakChat is an agent-mode turn that mounts the computer and offers its
 // tools; lane travels in the text, so every request of the session finds
 // its replies.
-func soakChat(run, lane, session, machine string) map[string]any {
-	body := map[string]any{"runId": run,
-		"messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{
-			"type": "text", "text": "soak " + lane + " " + fakeup.Marker(lane)}}}},
-		"forwardedProps": map[string]any{"model": "difftest-model", "mode": "agent",
-			"agent_config": map[string]any{"tools": []any{"runner", "agent"}}},
-		"machineId": machine}
-	if session != "" {
-		body["sessionId"] = session
+func soakChat(key, lane, machine string) map[string]any {
+	return map[string]any{
+		"key":     key,
+		"message": map[string]any{"content": "soak " + lane + " " + fakeup.Marker(lane)},
+		"agent": map[string]any{
+			"model": testModel,
+			"inline": map[string]any{
+				"instructions": "",
+				"tools":        []string{"runner", "agent"},
+				"skills":       []string{},
+			},
+		},
+		"mount": machine,
 	}
-	return body
 }
 
 // soakLane is the upstream lane of session c's turn k.

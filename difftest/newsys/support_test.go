@@ -19,10 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mochyai/difftest/drive"
 	"github.com/mochyai/difftest/fakeup"
-	"github.com/mochyai/difftest/oldsys"
-	"github.com/mochyai/difftest/scenario"
 )
 
 // testSrc is the mochy module the tests run; testCache holds its binaries.
@@ -74,7 +71,7 @@ func buildTestPlain(t *testing.T) Binary {
 func startTestServer(t *testing.T, bin, dsn, upstream string) *server {
 	t.Helper()
 	dir := t.TempDir()
-	deploy, err := writeDeploy(drive.ServerOpts{Dir: dir, Upstream: upstream, Step: scenario.StartServer{Proc: "A", Machines: true}})
+	deploy, err := writeDeploy(dir, upstream, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,26 +107,52 @@ func freeAddr() (string, error) {
 	return ln.Addr().String(), nil
 }
 
-// sendChat posts one chat turn and reads its stream to RUN_FINISHED,
-// returning the session and whether the run started.
-func sendChat(ctx context.Context, s *server, body map[string]any) (session string, started bool, err error) {
+// sendChat admits one native chat turn and reads its SSE stream to
+// RUN_FINISHED, returning the branch id and whether the run started.
+func sendChat(ctx context.Context, s *server, branch string, body map[string]any) (session string, started bool, err error) {
 	raw, _ := json.Marshal(body)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.base()+"/v1/chat", bytes.NewReader(raw))
+	path := "/trees"
+	if branch != "" {
+		path = "/branches/" + branch + "/messages"
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.base()+path, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+s.token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", false, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return "", false, fmt.Errorf("chat: status %d", resp.StatusCode)
+	admitRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		return "", false, fmt.Errorf("admit %s: status %d %s", path, resp.StatusCode, strings.TrimSpace(string(admitRaw)))
 	}
-	sc := bufio.NewScanner(resp.Body)
+	var admitted struct {
+		Run    string `json:"run"`
+		Branch string `json:"branch"`
+		Queued bool   `json:"queued"`
+	}
+	if err := json.Unmarshal(admitRaw, &admitted); err != nil || admitted.Branch == "" || admitted.Run == "" || admitted.Queued {
+		return "", false, fmt.Errorf("admit %s: unexpected body %s", path, strings.TrimSpace(string(admitRaw)))
+	}
+	session = admitted.Branch
+
+	streamReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.base()+"/branches/"+admitted.Branch+"/events?run="+admitted.Run, nil)
+	streamReq.Header.Set("Accept", "text/event-stream")
+	streamReq.Header.Set("Authorization", "Bearer "+s.token)
+	streamResp, err := http.DefaultClient.Do(streamReq)
+	if err != nil {
+		return session, false, err
+	}
+	defer streamResp.Body.Close()
+	if streamResp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, streamResp.Body)
+		return session, false, fmt.Errorf("events: status %d", streamResp.StatusCode)
+	}
+	sc := bufio.NewScanner(streamResp.Body)
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for sc.Scan() {
 		line := sc.Text()
@@ -196,7 +219,7 @@ func rssMiB(pid int) (float64, error) {
 // pgConnections is how many backends are attached to the database dsn
 // names, read through the admin connection.
 func pgConnections(ctx context.Context, admin, dsn string) (int, error) {
-	db := oldsys.DBName(dsn)
+	db := DBName(dsn)
 	conn, err := pgx.Connect(ctx, admin)
 	if err != nil {
 		return 0, err
@@ -252,7 +275,7 @@ func newUpstream(t *testing.T) *fakeup.Server {
 // createDB makes a fresh database for a test and drops it after.
 func createDB(t *testing.T, admin, name string) string {
 	t.Helper()
-	dsn, drop, err := oldsys.CreateDB(context.Background(), admin, name)
+	dsn, drop, err := CreateDB(context.Background(), admin, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +285,7 @@ func createDB(t *testing.T, admin, name string) string {
 
 func adminDSN(t *testing.T) string {
 	t.Helper()
-	dsn, err := oldsys.AdminDSNFromEnv()
+	dsn, err := AdminDSNFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}

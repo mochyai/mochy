@@ -220,7 +220,7 @@ func resumeProblem(calls int) string {
 	return ""
 }
 
-// mixBranch is one branch as GET /v1/sessions/activity shows it.
+// mixBranch is one branch as GET /activity/list shows it.
 type mixBranch struct {
 	Running     bool    `json:"running"`
 	LastMessage string  `json:"last_message"`
@@ -281,8 +281,8 @@ func (r *mixRunner) run(actions []mixAction) {
 // with that answer. It opens the lane's conversation when there is none.
 func (r *mixRunner) send(token string) error {
 	r.up.Push(r.lane, fakeup.Reply{Text: "answer " + token})
-	st, q, run, err := r.openOnce(func(run string) map[string]any {
-		return chatBody(run, r.session, "turn "+token+r.marker(), false, "")
+	st, q, run, err := r.openOnce(admitPath(r.session), func(run string) map[string]any {
+		return chatBody(run, "turn "+token+r.marker(), false, "")
 	})
 	if err != nil {
 		return err
@@ -290,9 +290,9 @@ func (r *mixRunner) send(token string) error {
 	if q != nil {
 		// The branch still held its writer key: the turn waits for the
 		// wake that delivers it, then the lane carries on.
-		r.session = q.SessionID
-		if q.ThreadID != "" {
-			r.thread = q.ThreadID
+		r.session = q.Branch
+		if q.Tree != "" {
+			r.thread = q.Tree
 		}
 		if err := r.waitRequests(token, 1); err != nil {
 			return err
@@ -319,15 +319,15 @@ func (r *mixRunner) send(token string) error {
 	return nil
 }
 
-// stop starts a run whose first model chunk is held, cancels it by runId,
+// stop starts a run whose first model chunk is held, cancels it by admit key,
 // and checks that the stream ends, the branch stops running and the model
 // is not called again (no retry of a stopped run).
 func (r *mixRunner) stop(step int) error {
 	token := fmt.Sprintf("stop-%s-%d", r.lane, step)
 	gate := "mix-gate-" + token
 	r.up.Push(r.lane, fakeup.Reply{Text: "held " + token, Gate: gate})
-	st, q, run, err := r.openOnce(func(run string) map[string]any {
-		return chatBody(run, r.session, "hold "+token+r.marker(), false, "")
+	st, q, run, err := r.openOnce(admitPath(r.session), func(run string) map[string]any {
+		return chatBody(run, "hold "+token+r.marker(), false, "")
 	})
 	if err != nil {
 		return err
@@ -335,16 +335,16 @@ func (r *mixRunner) stop(step int) error {
 	if q != nil {
 		// The held turn queued behind the branch's writer key; the wake
 		// runs it once the key frees, and it is stopped by its branch.
-		session := q.SessionID
+		session := q.Branch
 		if err := r.waitGate(gate); err != nil {
 			return err
 		}
 		before := r.up.Calls(r.lane)
-		code, body, err := r.call(http.MethodPost, "/v1/sessions/"+session+"/cancel", nil)
+		code, body, err := r.call(http.MethodPost, "/branches/"+session+"/cancel", nil)
 		if err != nil {
 			return err
 		}
-		if code != http.StatusOK {
+		if code != http.StatusNoContent && code != http.StatusOK {
 			return fmt.Errorf("cancel branch: status %d %s", code, brief(body))
 		}
 		if err := r.up.Release(gate); err != nil {
@@ -367,12 +367,12 @@ func (r *mixRunner) stop(step int) error {
 		return err
 	}
 	before := r.up.Calls(r.lane)
-	code, body, err := r.call(http.MethodPost, "/v1/runs/"+run+"/cancel", nil)
+	code, body, err := r.call(http.MethodPost, "/runs/stop", map[string]any{"key": run})
 	if err != nil {
 		return err
 	}
-	if code != http.StatusOK {
-		return fmt.Errorf("cancel run: status %d %s", code, brief(body))
+	if code != http.StatusNoContent && code != http.StatusOK {
+		return fmt.Errorf("stop run: status %d %s", code, brief(body))
 	}
 	if err := r.up.Release(gate); err != nil {
 		return err
@@ -394,8 +394,8 @@ func (r *mixRunner) sendNow(step int) error {
 	now := fmt.Sprintf("now-%s-%d", r.lane, step)
 	gate := "mix-gate-" + held
 	r.up.Push(r.lane, fakeup.Reply{Text: "held " + held, Gate: gate}, fakeup.Reply{Text: "answer " + now})
-	st, q, _, err := r.openOnce(func(run string) map[string]any {
-		return chatBody(run, r.session, "hold "+held+r.marker(), false, "")
+	st, q, _, err := r.openOnce(admitPath(r.session), func(run string) map[string]any {
+		return chatBody(run, "hold "+held+r.marker(), false, "")
 	})
 	if err != nil {
 		return err
@@ -404,7 +404,7 @@ func (r *mixRunner) sendNow(step int) error {
 	if q != nil {
 		// The held turn queued behind the branch key and runs from its
 		// wake; the take-over below does not need its stream.
-		session = q.SessionID
+		session = q.Branch
 	} else {
 		defer st.close()
 		session, _, err = st.waitStarted()
@@ -415,20 +415,20 @@ func (r *mixRunner) sendNow(step int) error {
 	if err := r.waitGate(gate); err != nil {
 		return err
 	}
-	code, raw, err := r.call(http.MethodPost, "/v1/sessions/"+session+"/inbox", userMessage("queued "+now+r.marker()))
+	queueBody := chatBody(runID(), "queued "+now+r.marker(), false, "")
+	queueBody["queue"] = true
+	code, raw, err := r.call(http.MethodPost, "/branches/"+session+"/messages", queueBody)
 	if err != nil {
 		return err
 	}
-	if code != http.StatusOK && code != http.StatusCreated {
+	if code != http.StatusAccepted {
 		return fmt.Errorf("queue: status %d %s", code, brief(raw))
 	}
-	var queued struct {
-		ID int64 `json:"id"`
-	}
-	if err := json.Unmarshal(raw, &queued); err != nil || queued.ID == 0 {
+	var queued admitResp
+	if err := json.Unmarshal(raw, &queued); err != nil || queued.Item == "" || !queued.Queued {
 		return fmt.Errorf("queue: no item id in %.160s", raw)
 	}
-	code, raw, err = r.call(http.MethodPatch, fmt.Sprintf("/v1/sessions/%s/inbox/%d", session, queued.ID), map[string]any{"deliver": "now"})
+	code, raw, err = r.call(http.MethodPatch, "/inbox/"+queued.Item+"/delivery", map[string]any{"deliver": "now"})
 	if err != nil {
 		return err
 	}
@@ -464,10 +464,9 @@ func (r *mixRunner) fork(step int) error {
 	}
 	token := fmt.Sprintf("fork-%s-%d", r.lane, step)
 	r.up.Push(r.lane, fakeup.Reply{Text: "answer " + token})
-	st, q, _, err := r.openOnce(func(run string) map[string]any {
-		body := chatBody(run, "", "continue "+token+r.marker(), false, "")
-		body["threadId"] = r.thread
-		body["branchParentMessageId"] = parent
+	st, q, _, err := r.openOnce("/trees/"+r.thread+"/fork", func(run string) map[string]any {
+		body := chatBody(run, "continue "+token+r.marker(), false, "")
+		body["from_no"] = parent
 		return body
 	})
 	if err != nil {
@@ -477,12 +476,12 @@ func (r *mixRunner) fork(step int) error {
 	if q != nil {
 		// The fork queued behind the branch key; its wake opens the new
 		// branch and answers there.
-		if q.SessionID == old {
-			return fmt.Errorf("the queued fork stayed on branch %s", q.SessionID)
+		if q.Branch == old {
+			return fmt.Errorf("the queued fork stayed on branch %s", q.Branch)
 		}
-		r.session = q.SessionID
-		if q.ThreadID != "" {
-			r.thread = q.ThreadID
+		r.session = q.Branch
+		if q.Tree != "" {
+			r.thread = q.Tree
 		}
 		if err := r.waitRequests(token, 1); err != nil {
 			return err
@@ -516,7 +515,7 @@ func (r *mixRunner) fork(step int) error {
 // is gone from history; the lane's next action is the seeded send.
 func (r *mixRunner) delete() error {
 	session := r.session
-	code, raw, err := r.call(http.MethodDelete, "/v1/sessions/"+session, nil)
+	code, raw, err := r.call(http.MethodDelete, "/branches/"+session, nil)
 	if err != nil {
 		return err
 	}
@@ -526,7 +525,7 @@ func (r *mixRunner) delete() error {
 	if err := r.waitGone(session); err != nil {
 		return err
 	}
-	code, raw, err = r.call(http.MethodGet, "/v1/sessions/"+session, nil)
+	code, raw, err = r.call(http.MethodGet, "/branches/"+session+"/messages", nil)
 	if err != nil {
 		return err
 	}
@@ -541,8 +540,8 @@ func (r *mixRunner) delete() error {
 // run finishes and the model is called again with the answered turn.
 func (r *mixRunner) ask(token string) error {
 	r.up.Push(r.lane, mixAskReply(), fakeup.Reply{Text: "answer " + token})
-	st, run, err := r.openRun(func(run string) map[string]any {
-		return chatBody(run, r.session, "ask "+token+r.marker(), false, "")
+	st, run, err := r.openRun(admitPath(r.session), func(run string) map[string]any {
+		return chatBody(run, "ask "+token+r.marker(), false, "")
 	})
 	if err != nil {
 		return err
@@ -556,11 +555,11 @@ func (r *mixRunner) ask(token string) error {
 	if err != nil {
 		return err
 	}
-	if ev.Value.ToolCallID == "" {
-		return fmt.Errorf("the question event names no call")
+	if ev.Value.QuestionID == "" {
+		return fmt.Errorf("the question event names no question_id")
 	}
-	code, raw, err := r.call(http.MethodPost, "/v1/sessions/"+session+"/questions/"+ev.Value.ToolCallID+"/answer",
-		map[string]any{"answers": []any{map[string]any{"selected": []any{"Postgres"}}}})
+	code, raw, err := r.call(http.MethodPost, "/questions/"+ev.Value.QuestionID+"/answer",
+		map[string]any{"selections": []any{map[string]any{"labels": []any{"Postgres"}}}})
 	if err != nil {
 		return err
 	}
@@ -593,30 +592,32 @@ func mixAskReply() fakeup.Reply {
 
 func (r *mixRunner) marker() string { return " " + fakeup.Marker(r.lane) }
 
-// openOnce sends one chat request. A nil stream with a receipt means the
-// branch's writer key was still held and the message queued for a wake.
-func (r *mixRunner) openOnce(body func(run string) map[string]any) (*mixStream, *mixQueued, string, error) {
+// openOnce sends one native chat admission request. A nil stream with a
+// receipt means the branch's writer key was still held and the message queued
+// for a wake.
+func (r *mixRunner) openOnce(path string, body func(run string) map[string]any) (*mixStream, *mixQueued, string, error) {
 	run := runID()
-	st, q, err := openMixStream(r.ctx, r.p, body(run))
+	st, q, err := openMixStream(r.ctx, r.p, path, body(run))
 	return st, q, run, err
 }
 
 // openRun starts a run and retries when the branch's writer key is still
-// held from the run before it: the server queues the message (202) and
-// answers no stream, so the queued turn is withdrawn and the request tried
-// again under a new runId. The queue's own path is send-now's to exercise.
-func (r *mixRunner) openRun(body func(run string) map[string]any) (*mixStream, string, error) {
+// held from the run before it: the server queues the message (queued: true),
+// so the queued turn is withdrawn via DELETE /inbox/{item} and the request
+// tried again under a new admit key. The queue's own path is send-now's to
+// exercise.
+func (r *mixRunner) openRun(path string, body func(run string) map[string]any) (*mixStream, string, error) {
 	deadline := time.Now().Add(mixWait)
 	for {
 		run := runID()
-		st, q, err := openMixStream(r.ctx, r.p, body(run))
+		st, q, err := openMixStream(r.ctx, r.p, path, body(run))
 		if err != nil {
 			return nil, "", err
 		}
 		if q == nil {
 			return st, run, nil
 		}
-		code, raw, err := r.call(http.MethodDelete, fmt.Sprintf("/v1/sessions/%s/inbox/%d", q.SessionID, q.ID), nil)
+		code, raw, err := r.call(http.MethodDelete, "/inbox/"+q.Item, nil)
 		if err != nil {
 			return nil, "", err
 		}
@@ -696,7 +697,7 @@ func (r *mixRunner) waitRequests(token string, n int) error {
 // not show a branch the moment it is created, so history is the proof.
 func (r *mixRunner) readableBranches(branches ...string) error {
 	for _, b := range branches {
-		code, raw, err := r.call(http.MethodGet, "/v1/sessions/"+b, nil)
+		code, raw, err := r.call(http.MethodGet, "/branches/"+b+"/messages", nil)
 		if err != nil {
 			return err
 		}
@@ -749,7 +750,7 @@ func (r *mixRunner) waitGone(session string) error {
 
 // branch reads one branch from the activity snapshot.
 func (r *mixRunner) branch(session string) (mixBranch, bool, error) {
-	code, raw, err := r.call(http.MethodGet, "/v1/sessions/activity", nil)
+	code, raw, err := r.call(http.MethodGet, "/activity/list", nil)
 	if err != nil {
 		return mixBranch{}, false, err
 	}
@@ -757,21 +758,25 @@ func (r *mixRunner) branch(session string) (mixBranch, bool, error) {
 		return mixBranch{}, false, fmt.Errorf("activity: status %d %s", code, brief(raw))
 	}
 	var doc struct {
-		Activities map[string]struct {
+		Trees map[string]struct {
+			Deleted  bool `json:"deleted"`
 			Branches []struct {
-				SessionID   string  `json:"session_id"`
+				BranchID    string  `json:"branch_id"`
 				Running     bool    `json:"running"`
 				LastMessage string  `json:"last_message"`
 				LatestRun   *mixRun `json:"latest_run"`
 			} `json:"branches"`
-		} `json:"activities"`
+		} `json:"trees"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return mixBranch{}, false, fmt.Errorf("activity: %w", err)
 	}
-	for _, tree := range doc.Activities {
+	for _, tree := range doc.Trees {
+		if tree.Deleted {
+			continue
+		}
 		for _, b := range tree.Branches {
-			if b.SessionID == session {
+			if b.BranchID == session {
 				return mixBranch{Running: b.Running, LastMessage: b.LastMessage, LatestRun: b.LatestRun}, true, nil
 			}
 		}
@@ -782,7 +787,7 @@ func (r *mixRunner) branch(session string) (mixBranch, bool, error) {
 // lastReply is the conversation's newest assistant message No, the parent a
 // fork grows from.
 func (r *mixRunner) lastReply() (int64, error) {
-	code, raw, err := r.call(http.MethodGet, "/v1/sessions/"+r.session, nil)
+	code, raw, err := r.call(http.MethodGet, "/branches/"+r.session+"/messages", nil)
 	if err != nil {
 		return 0, err
 	}
@@ -791,16 +796,18 @@ func (r *mixRunner) lastReply() (int64, error) {
 	}
 	var doc struct {
 		Messages []struct {
-			ID   int64  `json:"id"`
-			Role string `json:"role"`
+			No   int64 `json:"no"`
+			Node struct {
+				Role string `json:"role"`
+			} `json:"node"`
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return 0, fmt.Errorf("history: %w", err)
 	}
 	for i := len(doc.Messages) - 1; i >= 0; i-- {
-		if doc.Messages[i].Role == "assistant" && doc.Messages[i].ID != 0 {
-			return doc.Messages[i].ID, nil
+		if doc.Messages[i].Node.Role == "assistant" && doc.Messages[i].No != 0 {
+			return doc.Messages[i].No, nil
 		}
 	}
 	return 0, fmt.Errorf("branch %s has no reply to fork from", r.session)
@@ -828,6 +835,7 @@ type mixEvent struct {
 	Name      string `json:"name"`
 	Code      string `json:"code"`
 	Value     struct {
+		QuestionID string `json:"question_id"`
 		ToolCallID string `json:"tool_call_id"`
 	} `json:"value"`
 }
@@ -838,46 +846,61 @@ type mixDone struct {
 	err      error
 }
 
-// mixQueued is the 202 receipt of a message queued because the branch's
-// writer key is still held from the run before it.
+// mixQueued is the queued 202 receipt of a message queued because the
+// branch's writer key is still held from the run before it.
 type mixQueued struct {
-	ID        int64  `json:"id"`
-	SessionID string `json:"sessionId"`
-	ThreadID  string `json:"threadId"`
+	Item   string
+	Branch string
+	Tree   string
 }
 
-func openMixStream(ctx context.Context, p *proc, body map[string]any) (*mixStream, *mixQueued, error) {
+func openMixStream(ctx context.Context, p *proc, path string, body map[string]any) (*mixStream, *mixQueued, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	streamCtx, cancel := context.WithCancel(ctx)
-	req, _ := http.NewRequestWithContext(streamCtx, http.MethodPost, p.api+"/v1/chat", bytes.NewReader(raw))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+path, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Accept", "application/json")
 	p.auth(req)
 	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	admitRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		return nil, nil, fmt.Errorf("admit %s: status %d %s", path, resp.StatusCode, brief(admitRaw))
+	}
+	var admitted admitResp
+	if err := json.Unmarshal(admitRaw, &admitted); err != nil || admitted.Branch == "" {
+		return nil, nil, fmt.Errorf("admit %s: bad receipt %s", path, brief(admitRaw))
+	}
+	if admitted.Queued {
+		if admitted.Item == "" {
+			return nil, nil, fmt.Errorf("admit %s: queued receipt without item %s", path, brief(admitRaw))
+		}
+		return nil, &mixQueued{Item: admitted.Item, Branch: admitted.Branch, Tree: admitted.Tree}, nil
+	}
+	if admitted.Run == "" {
+		return nil, nil, fmt.Errorf("admit %s: missing run id in %s", path, brief(admitRaw))
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	sreq, _ := http.NewRequestWithContext(streamCtx, http.MethodGet, p.api+"/branches/"+admitted.Branch+"/events?run="+admitted.Run, nil)
+	sreq.Header.Set("Accept", "text/event-stream")
+	p.auth(sreq)
+	sresp, err := client.Do(sreq)
 	if err != nil {
 		cancel()
 		return nil, nil, err
 	}
-	if resp.StatusCode == http.StatusAccepted {
-		var q mixQueued
-		err := json.NewDecoder(resp.Body).Decode(&q)
-		resp.Body.Close()
+	if sresp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(sresp.Body)
+		sresp.Body.Close()
 		cancel()
-		if err != nil || q.ID == 0 || q.SessionID == "" {
-			return nil, nil, fmt.Errorf("chat: queued receipt: %v", err)
-		}
-		return nil, &q, nil
+		return nil, nil, fmt.Errorf("events: status %d %s", sresp.StatusCode, brief(b))
 	}
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		cancel()
-		return nil, nil, fmt.Errorf("chat: status %d %s", resp.StatusCode, brief(b))
-	}
-	st := &mixStream{body: resp.Body, cancel: cancel, started: make(chan struct{}),
+	st := &mixStream{body: sresp.Body, cancel: cancel, started: make(chan struct{}),
 		customs: make(chan mixEvent, 8), done: make(chan mixDone, 1)}
 	go st.read()
 	return st, nil, nil

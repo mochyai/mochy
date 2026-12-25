@@ -10,7 +10,6 @@ import (
 // Report is the whole result written to .cache/load.
 type Report struct {
 	Started  string         `json:"started"`
-	OldSHA   string         `json:"old_sha"`
 	NewTree  string         `json:"new_tree"`
 	Workload map[string]any `json:"workload"`
 	Levels   []Level        `json:"levels"`
@@ -47,7 +46,7 @@ var (
 // the median over the runs with [min–max] after it.
 func (r Report) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "old %s, new-server tree %s, started %s\n\n", short(r.OldSHA), short(r.NewTree), r.Started)
+	fmt.Fprintf(&b, "server tree %s, started %s\n\n", short(r.NewTree), r.Started)
 	b.WriteString("Client side (ms; latency minus the fixed model time; list = RUN_FINISHED to the list showing the turn settled)\n\n")
 	r.table(&b, clientCols, true)
 	b.WriteString("\nPacing (ms; net = latency minus the model time the fake upstream really took, from its own send times; pace over = that time minus the paced one, the upstream timer's overshoot)\n\n")

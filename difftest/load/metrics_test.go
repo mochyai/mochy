@@ -74,8 +74,8 @@ func TestLevelAndMarkdown(t *testing.T) {
 	if l.Errors["RUN_ERROR:x"] != 3 {
 		t.Fatalf("errors %v, want RUN_ERROR:x summed to 3", l.Errors)
 	}
-	md := Report{OldSHA: "910e1897c0abc", NewTree: "abc", Levels: []Level{l}, Failures: []string{"old_c1_r0: boom"}}.Markdown()
-	for _, want := range []string{"| new | 8 | 20 [10–30] |", "RUN_ERROR:x×3 | 2 | 0 |", "old 910e1897c0,", "FAILED: old_c1_r0: boom"} {
+	md := Report{NewTree: "abc", Levels: []Level{l}, Failures: []string{"new_c1_r0: boom"}}.Markdown()
+	for _, want := range []string{"| new | 8 | 20 [10–30] |", "RUN_ERROR:x×3 | 2 | 0 |", "server tree abc,", "FAILED: new_c1_r0: boom"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)
 		}

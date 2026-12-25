@@ -1,39 +1,9 @@
-# Differential harness: the old backend (main 9fe5a2d) against the new server.
-# DIFFTEST_OLD_SRC (default ../../devops-backend-9fe5a2d-ro from the repo root)
-# and DIFFTEST_PG_ADMIN_DSN (default the tmpfs test server on 55460) apply.
-# check, stable and migrate run the old system and fail without its checkout.
+# External load, soak, and statement-budget harness for the server.
+# DIFFTEST_PG_ADMIN_DSN (default the tmpfs test server on 55460) applies.
 GO := GOWORK=off go
 T := -count=1 -timeout 60m
 
-.PHONY: record check stable diff long record-long migrate unit static load load-multi load-mix load-stream budget budget-computer load-admit soak load-many load-fanout
-
-record:
-	$(GO) test $(T) -run 'TestOld' -v . -update
-
-check:
-	$(GO) test $(T) -run 'TestOld|TestEditedGoldenFrameIsReported' -v .
-
-stable:
-	$(GO) test $(T) -run 'TestStable' -v . -stable
-
-diff:
-	$(GO) test $(T) -run 'TestDiff' -v .
-
-# The long scenarios (scenario.Long), which no other target runs: the old
-# system against its recording, twice against itself, and the new server
-# against the recording. record-long records them from the old system.
-long:
-	$(GO) test $(T) -run 'TestLong' -v . -stable
-
-record-long:
-	$(GO) test $(T) -run 'TestLongOld' -v . -update
-
-# The history import: the old server writes, the new server imports, both answer the
-# same reads. A missing old checkout fails instead of skipping. The target
-# shares its name with the migrate/ directory, so .PHONY keeps make from
-# calling it up to date.
-migrate:
-	DIFFTEST_REQUIRE_OLD=1 $(GO) test $(T) -run 'TestImport' -v ./migrate
+.PHONY: unit static load load-multi load-mix load-stream budget budget-computer load-admit soak load-many load-fanout
 
 # A new session's POST to RUN_STARTED while 32 conversations keep the server
 # and PostgreSQL busy. Every probe must start (the gate); the latency is
@@ -60,21 +30,20 @@ soak:
 	$(GO) test -count=1 -timeout 60m -run '^TestSoak$$' -v ./newsys -soak
 	$(GO) test -count=1 -timeout 60m -run '^TestBackToBackTurnsKeepStatementsFlat$$' -v ./newsys -soakflat
 
-# HARN-C3-3: 200 background commands over 20 branches ending out of order;
-# every one runs (no capacity rejection) and leaves exactly one task
-# notification, which wakes its run once. Outside the default job.
+# 200 background commands over 20 branches ending out of order; every one
+# runs (no capacity rejection) and leaves exactly one task notification,
+# which wakes its run once. Outside the default job.
 load-many:
 	$(GO) test -count=1 -timeout 20m -run '^TestManyBackgroundCommands$$' -v ./newsys -many
 
-# HOST-C3-1/HARN-C3-5: 20 running branches on two single-form instances
-# sharing one PostgreSQL, 200 run readers and 50 activity readers. Every
-# reader of a branch must see the identical frame sequence, p99 delivery
-# under 2 s on an idle host, no backend idle in a transaction while readers
-# wait, and the goroutines back to baseline. On a loaded host set
-# DIFFTEST_FANOUT_DELIVERY_BUDGET (e.g. 5s); the measured p99 is still
-# logged. Outside the default job.
+# 20 running branches on two single-form instances sharing one PostgreSQL,
+# 200 run readers and 50 activity readers. Every reader of a branch must see
+# the identical frame sequence, p99 delivery under 2 s on an idle host, no
+# backend idle in a transaction while readers wait, and the goroutines back
+# to baseline. On a loaded host set DIFFTEST_FANOUT_DELIVERY_BUDGET (e.g. 5s);
+# the measured p99 is still logged. Outside the default job.
 load-fanout:
-	$(GO) test -count=1 -timeout 20m -run '^TestLoadCompatFanout$$' -v ./load -fanout
+	$(GO) test -count=1 -timeout 20m -run '^TestLoadFanout$$' -v ./load -fanout
 
 # gofmt and vet; .cache holds exported trees of other modules, not ours.
 static:
@@ -85,37 +54,34 @@ static:
 unit:
 	$(GO) test $(T) -short ./...
 
-# Load comparison of the old system (main 9fe5a2d unless DIFFTEST_OLD_SRC
-# says otherwise) and the new server at HEAD; results in .cache/load/<stamp>.{json,md}.
+# Load benchmark of the server at HEAD; results in .cache/load/<stamp>.{json,md}.
 # Then load-multi. Not in the CI harnesses job: the full run takes minutes.
 load:
 	$(GO) test -count=1 -timeout 40m -run '^TestLoad$$' -v ./load -load
 	$(MAKE) load-multi
 
-# Two new-server instances on one PostgreSQL, 64 sessions of 10 rounds (the plan's
-# scale; DIFFTEST_MULTI_SESSIONS and DIFFTEST_MULTI_ROUNDS change it), every
-# turn on the other instance than the one before. Fails on a turn in error,
-# unsent or never settled on either instance's list, a model call off the
-# plan, a charge missing, doubled or another reply's, or a lease generation
-# that went back. Latency is reported to .cache/load/multi-<stamp>.json,
-# never asserted. Needs no old checkout.
+# Two server instances on one PostgreSQL, 64 sessions of 10 rounds
+# (DIFFTEST_MULTI_SESSIONS and DIFFTEST_MULTI_ROUNDS change it), every turn
+# on the other instance than the one before. Fails on a turn in error, unsent
+# or never settled on either instance's list, a model call off the plan, a
+# charge missing, doubled or another reply's, or a lease generation that went
+# back. Latency is reported to .cache/load/multi-<stamp>.json, never asserted.
 load-multi:
 	$(GO) test -count=1 -timeout 40m -run '^TestLoadMulti$$' -v ./load -multi
 
-# The default load workload sends turns only. This one adds the plan's
-# mixed actions as an explicit ratio (5 send, 1 stop, 1 send-now, 1 fork,
-# 1 delete, 1 ask) and gates each effect: a stop ends its run without a
-# retry, a send-now admits its queued message exactly once, a fork opens a
-# second branch, a delete removes it, and an answer resumes its question;
-# every turn must finish and the error count is zero. Outside the default
-# job, so make load keeps the send-only workload and its numbers.
+# Mixed-action gate as an explicit ratio (5 send, 1 stop, 1 send-now, 1 fork,
+# 1 delete, 1 ask) gating each effect: a stop ends its run without a retry, a
+# send-now admits its queued message exactly once, a fork opens a second
+# branch, a delete removes it, and an answer resumes its question; every turn
+# must finish and the error count is zero. Outside the default job, so make
+# load keeps the send-only workload and its numbers.
 # DIFFTEST_MIX_CONVERSATIONS (default 5) and DIFFTEST_MIX_ACTIONS (default
 # 10) shrink a smoke run.
 load-mix:
 	$(GO) test -count=1 -timeout 20m -run '^TestLoadMix$$' -v ./load -mix
 
-# The new server at HEAD and load/budget.json's reference tree side by side under its
-# workload, conversations one after another, each database counted on the
+# The server at HEAD and load/budget.json's reference tree side by side under
+# its workload, conversations one after another, each database counted on the
 # wire: fails on an errored, unsent or unsettled turn, model calls off the
 # plan, or statements, transactions or round trips per turn over budget,
 # HEAD read as the recorded numbers plus its median difference from the
@@ -123,17 +89,16 @@ load-mix:
 budget:
 	$(GO) test -count=1 -timeout 20m -run '^TestBudget$$' -v ./load -budget
 
-# MACH-C3-3: the same comparison under a workload whose tool turns run
-# exec_command on a paired computer, each command outliving one 5s
-# pollWait, so the per-turn statements include that call-row churn. Outside
-# the default job: it pairs a real client and takes minutes. Shrink a smoke
-# run with DIFFTEST_BUDGET_RUNS; DIFFTEST_RECORD=1 records the reference's
-# absolute numbers instead of checking.
+# The same comparison under a workload whose tool turns run exec_command on a
+# paired computer, each command outliving one 5s pollWait, so the per-turn
+# statements include that call-row churn. Outside the default job: it pairs a
+# real client and takes minutes. Shrink a smoke run with DIFFTEST_BUDGET_RUNS;
+# DIFFTEST_RECORD=1 records the reference's absolute numbers instead of checking.
 budget-computer:
 	$(GO) test -count=1 -timeout 40m -run '^TestComputerBudget$$' -v ./load -budget-computer
 
-# The same comparison with answers streamed as real ones are (300 chunks
-# 30ms apart), where the stream's own cost shows; the default 4 chunks hide
-# it. One level, one run: each turn takes about 9s of model time.
+# The same benchmark with answers streamed as real ones are (300 chunks 30ms
+# apart), where the stream's own cost shows; the default 4 chunks hide it.
+# One level, one run: each turn takes about 9s of model time.
 load-stream:
 	$(GO) test -count=1 -timeout 40m -run '^TestLoad$$' -v ./load -load -levels 64 -runs 1 -chunks 300 -interval 30ms

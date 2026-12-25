@@ -10,22 +10,16 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
-
-	"github.com/mochyai/difftest/drive"
-	"github.com/mochyai/difftest/oldsys"
-	"github.com/mochyai/difftest/scenario"
 )
 
 func TestSharedServerIsRefused(t *testing.T) {
-	_, err := Runner{}.Run(context.Background(), scenario.Scenario{Name: "guard"},
-		scenario.Env{PGAdminDSN: "postgres://u:p@127.0.0.1:55449/x?sslmode=disable"})
-	if !errors.Is(err, oldsys.ErrSharedServer) {
-		t.Fatalf("run on 55449: %v", err)
+	_, _, err := CreateDB(context.Background(), "postgres://u:p@127.0.0.1:55449/x?sslmode=disable", "guard")
+	if !errors.Is(err, ErrSharedServer) {
+		t.Fatalf("create db on 55449: %v", err)
 	}
 }
 
-// The default new-server build is race-instrumented: the build args carry -race and
+// The default server build is race-instrumented: the build args carry -race and
 // the binary lives apart from the load harness's and BuildPlain's builds of
 // the tree. BuildPlain's args have no detector.
 func TestBuildIsRaceInstrumented(t *testing.T) {
@@ -55,13 +49,12 @@ func TestRaceReportFailsTheRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	x := &system{servers: map[string]*server{
-		"b": {log: clean},
-		"a": {log: racy},
-	}}
-	err := x.raceReport()
-	if err == nil || !strings.Contains(err.Error(), "server a") {
-		t.Fatalf("race report: %v, want server a", err)
+	if err := (&server{log: clean}).raceReport(); err != nil {
+		t.Fatalf("clean log reported a race: %v", err)
+	}
+	err := (&server{log: racy}).raceReport()
+	if err == nil || !strings.Contains(err.Error(), "data race") {
+		t.Fatalf("race report: %v, want data race error", err)
 	}
 	if err := raceError(filepath.Join(dir, "absent.log")); err != nil {
 		t.Fatalf("a missing log: %v", err)
@@ -76,7 +69,7 @@ const help = `Usage of server:
 `
 
 // A server whose log holds a race report fails the cleanup that stops it,
-// whatever the scenario itself did. The child run exits non-zero exactly
+// whatever the test itself did. The child run exits non-zero exactly
 // when the cleanup reports the race.
 func TestServerStopReportsRace(t *testing.T) {
 	if os.Getenv("DIFFTEST_STOP_RACE_CHILD") == "1" {
@@ -98,35 +91,6 @@ func TestServerStopReportsRace(t *testing.T) {
 	cmd.Env = append(os.Environ(), "DIFFTEST_STOP_RACE_CHILD=1")
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("a race report in the log did not fail the server stop:\n%s", out)
-	}
-}
-
-func TestSupports(t *testing.T) {
-	without := &system{bin: Binary{Flags: help}}
-	with := &system{bin: Binary{Flags: help + "  -ask-away-timeout duration\n    \tx\n"}}
-	tests := []struct {
-		name string
-		sys  *system
-		step scenario.Step
-		want error
-	}{
-		{"http", without, scenario.HTTP{}, nil},
-		{"probe is skipped, not refused", without, scenario.Probe{}, nil},
-		{"server", without, scenario.StartServer{ShutdownBudget: time.Second}, nil},
-		{"computer", without, scenario.StartComputer{}, nil},
-		{"offline", without, scenario.ComputerOffline{}, nil},
-		{"online", without, scenario.ComputerOnline{}, nil},
-		{"check", without, scenario.Check{}, nil},
-		{"ask timeout without the flag", without, scenario.StartServer{AskTimeout: time.Second}, ErrNoAskTimeout},
-		{"ask timeout with the flag", with, scenario.StartServer{AskTimeout: time.Second}, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.sys.Supports(tt.step)
-			if !errors.Is(err, tt.want) || tt.want != nil && !errors.Is(err, drive.ErrUnsupported) {
-				t.Fatalf("Supports = %v, want %v", err, tt.want)
-			}
-		})
 	}
 }
 

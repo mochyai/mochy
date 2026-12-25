@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/difftest/oldsys"
+	"github.com/mochyai/difftest/newsys"
 )
 
 var multiFlag = flag.Bool("multi", false, "run the multi-instance load test (TestLoadMulti)")
@@ -31,9 +31,9 @@ func TestLoadMulti(t *testing.T) {
 	}
 	admin := os.Getenv("DIFFTEST_PG_ADMIN_DSN")
 	if admin == "" {
-		admin = oldsys.DefaultAdminDSN
+		admin = newsys.DefaultAdminDSN
 	}
-	if err := oldsys.CheckAdminDSN(admin); err != nil {
+	if err := newsys.CheckAdminDSN(admin); err != nil {
 		t.Fatal(err)
 	}
 	cache, _ := filepath.Abs(filepath.Join("..", ".cache"))

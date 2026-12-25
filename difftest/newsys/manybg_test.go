@@ -65,7 +65,7 @@ func TestManyBackgroundCommands(t *testing.T) {
 	for b := range branches {
 		go func() {
 			lane := fmt.Sprintf("many%d", b)
-			_, ok, err := sendChat(ctx, s, soakChat(fmt.Sprintf("many-%d", b), lane, "", comp.id))
+			_, ok, err := sendChat(ctx, s, "", soakChat(fmt.Sprintf("many-%d", b), lane, comp.id))
 			if err == nil && !ok {
 				err = fmt.Errorf("branch %s never started", lane)
 			}

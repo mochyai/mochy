@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/mochyai/difftest/fakeup"
-	"github.com/mochyai/difftest/oldsys"
+	"github.com/mochyai/difftest/newsys"
 )
 
 // TestLoadMix runs the plan's mixed actions as an explicit ratio: sends,
@@ -45,7 +45,7 @@ func TestLoadMix(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer up.Close()
-	dsn, drop, err := oldsys.CreateDB(context.Background(), admin, "load_mix_"+stamp)
+	dsn, drop, err := newsys.CreateDB(context.Background(), admin, "load_mix_"+stamp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,22 +190,24 @@ func TestMixProblemsNameErrorsAndLostTurns(t *testing.T) {
 }
 
 // A message sent while the previous run still holds the branch's writer
-// key is queued with a 202; the driver withdraws it and retries under a new
-// runId, so the action still runs its own stream.
+// key is queued (queued: true); the driver withdraws it and retries under
+// a new key, so the action still runs its own stream.
 func TestMixWithdrawsAQueuedTurnAndRetries(t *testing.T) {
 	var posts, deletes atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat":
+		case r.Method == http.MethodPost && r.URL.Path == "/branches/s/messages":
+			w.WriteHeader(http.StatusAccepted)
 			if posts.Add(1) == 1 {
-				w.WriteHeader(http.StatusAccepted)
-				_, _ = io.WriteString(w, `{"id":7,"sessionId":"s"}`)
+				_, _ = io.WriteString(w, `{"item":"inb_7","branch":"s","queued":true}`)
 				return
 			}
+			_, _ = io.WriteString(w, `{"run":"run_1","branch":"s","queued":false}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/branches/s/events" && r.URL.Query().Get("run") == "run_1":
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: {\"type\":\"RUN_STARTED\",\"sessionId\":\"s\"}\n\n")
 			_, _ = io.WriteString(w, "data: {\"type\":\"RUN_FINISHED\"}\n\n")
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1/sessions/s/inbox/7":
+		case r.Method == http.MethodDelete && r.URL.Path == "/inbox/inb_7":
 			deletes.Add(1)
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -214,7 +216,7 @@ func TestMixWithdrawsAQueuedTurnAndRetries(t *testing.T) {
 	}))
 	defer srv.Close()
 	r := &mixRunner{ctx: context.Background(), p: &proc{api: srv.URL}}
-	st, run, err := r.openRun(func(run string) map[string]any { return map[string]any{"runId": run} })
+	st, run, err := r.openRun("/branches/s/messages", func(run string) map[string]any { return map[string]any{"key": run} })
 	if err != nil {
 		t.Fatal(err)
 	}

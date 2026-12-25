@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -142,19 +142,27 @@ func (s *server) kill() {
 // raceReport is the race detector's report in the server's log, or nil.
 func (s *server) raceReport() error { return raceError(s.log) }
 
-// exitResult waits for the exit and describes it as oldsys does.
-func (s *server) exitResult(timeout time.Duration) map[string]any {
-	select {
-	case <-s.done:
-	case <-time.After(timeout):
-		return map[string]any{"exited": false}
+// Goroutines is a server's goroutine count from its pprof listener, read
+// from the "goroutine profile: total N" line.
+func Goroutines(addr string) (int, error) {
+	if addr == "" {
+		return 0, fmt.Errorf("no pprof listener")
 	}
-	code := 0
-	var ee *exec.ExitError
-	if errors.As(s.err, &ee) {
-		code = ee.ExitCode()
+	resp, err := http.Get("http://" + addr + "/debug/pprof/goroutine?debug=1")
+	if err != nil {
+		return 0, err
 	}
-	return map[string]any{"exited": true, "code": code}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, err
+	}
+	fields := strings.Fields(strings.SplitN(string(raw), "\n", 2)[0])
+	n, err := strconv.Atoi(fields[len(fields)-1])
+	if err != nil {
+		return 0, fmt.Errorf("goroutine profile line %q: %w", fields, err)
+	}
+	return n, nil
 }
 
 // cleanEnv drops the MOCHY_* variables the server reads, the old web and

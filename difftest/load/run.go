@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/mochyai/difftest/fakeup"
-	"github.com/mochyai/difftest/oldsys"
+	"github.com/mochyai/difftest/newsys"
 	"github.com/mochyai/difftest/pgwire"
 )
 
@@ -78,7 +78,7 @@ func Run(ctx context.Context, cfg Config, sys System, w Workload, tag string) (R
 	}
 	defer up.Close()
 	raw := Raw{Model: map[[2]int]time.Duration{}, Actual: map[[2]int]time.Duration{}}
-	dsn, drop, err := oldsys.CreateDB(ctx, cfg.AdminDSN, "load_"+tag)
+	dsn, drop, err := newsys.CreateDB(ctx, cfg.AdminDSN, "load_"+tag)
 	if err != nil {
 		return Raw{}, err
 	}

@@ -130,8 +130,8 @@ func TestBackToBackTurnsKeepStatementsFlat(t *testing.T) {
 		before := wire.Counts()
 		for i := start; i < end; i++ {
 			token := fmt.Sprintf("t%d", i)
-			body := flatChat(fmt.Sprintf("soakflat-%d", i), lane, session, token)
-			next, started, err := sendChat(ctx, s, body)
+			body := flatChat(fmt.Sprintf("soakflat-%d", i), lane, token)
+			next, started, err := sendChat(ctx, s, session, body)
 			if err != nil {
 				t.Fatalf("turn %d: %v", i, err)
 			}
@@ -194,7 +194,7 @@ func replay(t *testing.T, ctx context.Context, s *server, up *fakeup.Server, w *
 	up.Push(lane, flatReplies(pairs*block)...)
 	up.Push(freshLane, flatReplies(pairs*block+1)...)
 	fresh := ""
-	if next, started, err := sendChat(ctx, s, flatChat("soakflat-fresh-warm", freshLane, "", "fw")); err != nil || !started {
+	if next, started, err := sendChat(ctx, s, "", flatChat("soakflat-fresh-warm", freshLane, "fw")); err != nil || !started {
 		t.Fatalf("fresh warm turn: started=%v err=%v", started, err)
 	} else {
 		fresh = next
@@ -225,7 +225,7 @@ func blockTurns(t *testing.T, ctx context.Context, s *server, w *pgwire.Proxy, s
 	t.Helper()
 	before := w.Counts()
 	for i := 0; i < n; i++ {
-		next, started, err := sendChat(ctx, s, flatChat(fmt.Sprintf("soakflat-%s-%d", prefix, base+i), lane, session, fmt.Sprintf("%s%d", prefix, base+i)))
+		next, started, err := sendChat(ctx, s, session, flatChat(fmt.Sprintf("soakflat-%s-%d", prefix, base+i), lane, fmt.Sprintf("%s%d", prefix, base+i)))
 		if err != nil {
 			t.Fatalf("%s turn %d: %v", prefix, base+i, err)
 		}
@@ -289,16 +289,19 @@ func growthProblem(name string, base, now int) string {
 // flatChat is one agent-mode turn on the soak's branch: the lane travels in
 // the text so every request of the branch finds its replies, and a tool
 // round runs before the text.
-func flatChat(run, lane, session, token string) map[string]any {
-	body := map[string]any{"runId": run,
-		"messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{
-			"type": "text", "text": "turn " + token + " " + fakeup.Marker(lane)}}}},
-		"forwardedProps": map[string]any{"model": "difftest-model", "mode": "agent",
-			"agent_config": map[string]any{"tools": []any{"runner"}}}}
-	if session != "" {
-		body["sessionId"] = session
+func flatChat(key, lane, token string) map[string]any {
+	return map[string]any{
+		"key":     key,
+		"message": map[string]any{"content": "turn " + token + " " + fakeup.Marker(lane)},
+		"agent": map[string]any{
+			"model": testModel,
+			"inline": map[string]any{
+				"instructions": "",
+				"tools":        []string{"runner"},
+				"skills":       []string{},
+			},
+		},
 	}
-	return body
 }
 
 // flatReplies scripts every turn as a update_plan round and its answer. No
