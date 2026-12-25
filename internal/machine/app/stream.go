@@ -10,9 +10,12 @@ import (
 
 const (
 	bodyPage = 128
-	// streamResync bounds how long a lost CallTopic hint can delay waking a
-	// stream waiting on a long-lived call.
-	streamResync = 5 * time.Second
+	// streamResync bounds how long a lost CallTopic hint (without a store
+	// Resync) can delay waking a stream waiting on a long-lived call, and caps
+	// wall-clock sleep drift. It stays above relay timeout/grace floors (up to
+	// 180s) so short- and medium-lived calls neither poll the store nor shadow
+	// shorter attempt timers on a shared clock.
+	streamResync = 5 * time.Minute
 )
 
 // stream yields one call's body to an Invoke consumer, from the memory
@@ -28,6 +31,8 @@ type stream struct {
 	until        time.Time
 	deadline     <-chan time.Time
 	timer        kernel.Timer
+	resync       kernel.Timer
+	resyncCh     <-chan time.Time
 	wrote        chan<- bool
 	checkedProto bool
 	ephemeral    bool
@@ -159,14 +164,9 @@ func (st *stream) wait(ctx context.Context, extra <-chan struct{}) (changed, ok 
 		st.timer = st.s.clock.NewTimer(left)
 		st.deadline = st.timer.C()
 	}
-	var (
-		resyncTimer kernel.Timer
-		resyncCh    <-chan time.Time
-	)
-	if !st.ephemeral && st.deadline != nil && left > streamResync {
-		resyncTimer = st.s.clock.NewTimer(streamResync)
-		resyncCh = resyncTimer.C()
-		defer resyncTimer.Stop()
+	if !st.ephemeral && st.deadline != nil && st.resync == nil && left > streamResync {
+		st.resync = st.s.clock.NewTimer(streamResync)
+		st.resyncCh = st.resync.C()
 	}
 	var wake <-chan struct{}
 	if !st.ephemeral {
@@ -180,10 +180,17 @@ func (st *stream) wait(ctx context.Context, extra <-chan struct{}) (changed, ok 
 		return true, true
 	case <-extra:
 		return false, true
-	case <-resyncCh:
+	case <-st.resyncCh:
+		st.resync = nil
+		st.resyncCh = nil
 		return true, true
 	case <-st.deadline:
 		st.deadline = nil
+		if st.resync != nil {
+			st.resync.Stop()
+			st.resync = nil
+			st.resyncCh = nil
+		}
 		if st.ephemeral {
 			return true, true
 		}
@@ -213,5 +220,8 @@ func (st *stream) settle(ctx context.Context) func(Tx) error {
 func (st *stream) stop() {
 	if st.timer != nil {
 		st.timer.Stop()
+	}
+	if st.resync != nil {
+		st.resync.Stop()
 	}
 }

@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	"github.com/mochyai/mochy/internal/testkit"
 )
 
 // High-frequency ephemeral ops (preview.loopback, process.input, process.resize)
@@ -131,13 +133,17 @@ func (silentWakeups) Subscribe(context.Context, string) (<-chan struct{}, func()
 }
 
 // A lost CallTopic hint on a long-deadline (1 hour) call must not stall until
-// the deadline: the periodic resync timer wakes follow and delivers the body.
+// the deadline: the periodic resync timer wakes follow and delivers the body,
+// while staying above relay timeout floors (> 180s) so it does not shadow
+// shorter attempt timers on a shared clock.
 func TestStreamPeriodicResyncRecoversLostHint(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	a := w.process("holder")
+	clk := logicalclock.New(t0)
 	b := w.service("caller", func(cfg *app.Config) {
 		cfg.Wakeups = silentWakeups{}
+		cfg.Clock = clk
 	})
 	id := w.local(a)
 	c := &conn{}
@@ -148,14 +154,28 @@ func TestStreamPeriodicResyncRecoversLostHint(t *testing.T) {
 	done := streamAsync(t, b, req)
 	waitSent(t, c, 1)
 
-	// Daemon delivers full body on holder; caller never receives CallTopic hint.
+	var resyncAt time.Time
+	testkit.Eventually(t, "stream resync timer armed", testkit.Patience, func() bool {
+		dl, ok := clk.NextDeadline()
+		if !ok || !dl.Before(req.Deadline) {
+			return false
+		}
+		resyncAt = dl
+		return true
+	})
+	if delay := resyncAt.Sub(t0); delay <= 180*time.Second {
+		t.Fatalf("stream resync delay = %v, want > 180s so it does not shadow relay timeouts", delay)
+	}
+
+	// Daemon delivers full body on holder while caller is parked; caller never
+	// receives the CallTopic hint.
 	if err := a.ReceiveFrame(t.Context(), c, frame(id, 1, req.CallID, 1, "resynced", completed())); err != nil {
 		t.Fatal(err)
 	}
 
-	// Advance clock by only 10s (far short of the 1h deadline) so the periodic
-	// resync timer fires and wakes stream.follow.
-	w.clock.Set(t0.Add(10 * time.Second))
+	// Advance clock to the periodic resync deadline (far short of the 1h call
+	// deadline) so the resync timer fires and wakes stream.follow.
+	clk.AdvanceTo(resyncAt)
 	select {
 	case got := <-done:
 		if got.err != nil {
@@ -165,7 +185,10 @@ func TestStreamPeriodicResyncRecoversLostHint(t *testing.T) {
 		if data != "resynced" || end != domain.Completed() {
 			t.Fatalf("got %q %+v", data, end)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testkit.Patience):
 		t.Fatal("stream stalled after lost hint despite periodic resync timer")
+	}
+	if dl, ok := clk.NextDeadline(); ok {
+		t.Fatalf("leaked stream timer at %v after stream completed", dl)
 	}
 }
