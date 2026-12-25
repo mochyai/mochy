@@ -165,12 +165,12 @@ var thirdParty = map[string][]string{
 	"environment/wsterm": {"github.com/gorilla/websocket"},
 	// Preview proxy verifies distinct eTLD+1 domain separation via publicsuffix.
 	"environment/previewproxy": {"golang.org/x/net/publicsuffix"},
-	// The daemon WebSocket and the user-machine client that dials it; the
-	// client locks its config dir and checks elevation through x/sys on
-	// Windows, and on a terminal logs through tint after asking x/term.
-	"machine/ws": {"github.com/gorilla/websocket"},
-	"cmd/mochy": {"github.com/gorilla/websocket", "golang.org/x/sys/windows",
-		"github.com/lmittmann/tint", "golang.org/x/term"},
+	// The daemon WebSocket and the outbound client transport that dials it; the
+	// CLI locks its config dir and checks elevation through x/sys on Windows,
+	// and on a terminal logs through tint after asking x/term.
+	"machine/ws":                 {"github.com/gorilla/websocket"},
+	"machine/transport/wsclient": {"github.com/gorilla/websocket"},
+	"cmd/mochy":                  {"golang.org/x/sys/windows", "github.com/lmittmann/tint", "golang.org/x/term"},
 	// The executor's job objects, pseudoconsoles and named pipes on Windows.
 	"machine/hostexec": {"golang.org/x/sys/windows"},
 	// State-directory instance locking and per-user named-pipe control channel on Windows.
@@ -187,7 +187,7 @@ var thirdParty = map[string][]string{
 // own tests, the server's smoke test and the two-server e2e; getsid for
 // hostexec's session test, which syscall has on darwin only.
 var testThirdParty = map[string][]string{redisBus: {miniredis}, "cmd/server": {miniredis}, "e2e": {miniredis},
-	"machine/hostexec": {"golang.org/x/sys/unix"}}
+	"machine/hostexec": {"golang.org/x/sys/unix"}, "cmd/mochy": {"github.com/gorilla/websocket"}}
 
 const eino = "github.com/cloudwego/eino"
 

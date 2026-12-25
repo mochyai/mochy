@@ -25,6 +25,7 @@ import (
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/proto"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 	"github.com/mochyai/mochy/internal/machine/ws"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
@@ -246,25 +247,23 @@ func TestServeProtocolMismatchKeepsTheKey(t *testing.T) {
 	}
 }
 
-// Every close code the server may send: revoked, replaced and protocol
-// stop the client, the others make it reconnect.
-func TestCloseCodes(t *testing.T) {
-	for _, c := range []proto.CloseCode{proto.CloseRevoked, proto.CloseReplaced, proto.CloseProtocol} {
-		if err := closeError(c); !c.Final() || err == nil || !(errors.Is(err, errRevoked) || errors.Is(err, errReplaced) || errors.Is(err, errProtocol)) {
-			t.Errorf("%s: %v", c, err)
+// Terminal wsclient errors map to CLI user-facing errors; other errors pass through.
+func TestMapRunError(t *testing.T) {
+	cases := []struct {
+		in   error
+		want error
+	}{
+		{wsclient.ErrRevoked, errRevoked},
+		{wsclient.ErrReplaced, errReplaced},
+		{wsclient.ErrProtocol, errProtocol},
+	}
+	for _, tc := range cases {
+		if got := mapRunError(tc.in); !errors.Is(got, tc.want) {
+			t.Errorf("mapRunError(%v) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
-	for _, c := range []proto.CloseCode{proto.CloseUnavailable, proto.CloseReconnect, "newer"} {
-		if err := closeError(c); c.Final() || errors.Is(err, errRevoked) || errors.Is(err, errReplaced) || errors.Is(err, errProtocol) {
-			t.Errorf("%s: %v", c, err)
-		}
-	}
-}
-
-func TestJitter(t *testing.T) {
-	for range 100 {
-		if d := jitter(10 * time.Second); d < 5*time.Second || d > 10*time.Second {
-			t.Fatalf("jitter %v outside [5s, 10s]", d)
-		}
+	other := errors.New("boom")
+	if got := mapRunError(other); !errors.Is(got, other) {
+		t.Errorf("mapRunError(other) = %v, want %v", got, other)
 	}
 }

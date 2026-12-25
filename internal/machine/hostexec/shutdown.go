@@ -9,6 +9,25 @@ import (
 	"time"
 )
 
+// Active reports how many commands or calls this Executor is currently
+// running: the greater of its live supervised processes and its unfinished
+// calls.
+func (e *Executor) Active() int {
+	e.pmu.Lock()
+	procs := len(e.live)
+	e.pmu.Unlock()
+
+	e.mu.Lock()
+	calls := 0
+	for _, cl := range e.calls {
+		if cl.doneAt.IsZero() {
+			calls++
+		}
+	}
+	e.mu.Unlock()
+	return max(procs, calls)
+}
+
 // Open lists the calls this Executor still has, for a reconnect's hello:
 // running, or ended with chunks the server has not acked.
 func (e *Executor) Open() []string {

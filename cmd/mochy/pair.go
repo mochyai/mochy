@@ -2,22 +2,20 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/mochyai/mochy/internal/machine/domain"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/machine/proto"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
@@ -52,25 +50,13 @@ func pair(ctx context.Context, server string, opts pairOptions) (*config, ed2551
 	if err := opts.check(); err != nil {
 		return nil, nil, err
 	}
-	server, err := normalizeServer(server)
+	started, err := wsclient.StartPair(ctx, httpClient, server, version)
 	if err != nil {
 		return nil, nil, err
 	}
-	key, err := newKey()
-	if err != nil {
-		return nil, nil, err
-	}
-	pub := key.Public().(ed25519.PublicKey)
-	hostname, _ := os.Hostname()
-
-	var start proto.PairStartResponse
-	if err := postJSON(ctx, apiURL(server, proto.PathPairStart), proto.PairStartRequest{
-		PublicKey: pub, Hostname: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, ClientVersion: version,
-	}, &start); err != nil {
-		return nil, nil, fmt.Errorf("start pairing: %w", err)
-	}
-	ttl := time.Duration(start.ExpiresIn) * time.Second
-	if ttl <= 0 {
+	start := started.Resp
+	ttl := started.TTL
+	if start.ExpiresIn <= 0 {
 		ttl = defaultPairTTL
 	}
 
@@ -79,9 +65,9 @@ func pair(ctx context.Context, server string, opts pairOptions) (*config, ed2551
 	if copyToClipboard(start.Code) == nil {
 		copied = " " + u.dim("(copied to clipboard)")
 	}
-	u.printf("\n%s %s\n\n", u.bold("Pair this computer with"), u.cyan(server))
+	u.printf("\n%s %s\n\n", u.bold("Pair this computer with"), u.cyan(started.Server))
 	u.printf("  %s  %s%s\n", u.dim("One-time code"), u.badge(start.Code), copied)
-	u.printf("  %s    %s\n\n", u.dim("Fingerprint"), domain.FingerprintOf(domain.PublicKey(pub)))
+	u.printf("  %s    %s\n\n", u.dim("Fingerprint"), started.Fingerprint)
 	// The verify URL carries a secret: it goes to the browser, never to the
 	// screen, so nobody watching can confirm it for their own account.
 	opened := start.VerifyURL != "" && openBrowser(start.VerifyURL) == nil
@@ -96,13 +82,13 @@ func pair(ctx context.Context, server string, opts pairOptions) (*config, ed2551
 	case start.DevicesURL != "":
 		u.printf("Open %s and enter the code.\n", u.cyan(start.DevicesURL))
 	default:
-		u.printf("Open %s → Settings → Devices → Add device, and enter the code.\n", u.cyan(server))
+		u.printf("Open %s → Settings → Devices → Add device, and enter the code.\n", u.cyan(started.Server))
 	}
 	u.printf("\n")
 
 	deadline := time.Now().Add(ttl)
 	wait := u.wait("Waiting for confirmation", deadline)
-	poll, err := waitConfirmed(ctx, server, start.PairID, key, deadline, wait.problem)
+	poll, err := wsclient.WaitConfirmed(ctx, httpClient, wallclock.Clock{}, started, pollInterval, deadline, wait.problem)
 	wait.end()
 	if err != nil {
 		return nil, nil, err
@@ -122,61 +108,16 @@ func pair(ctx context.Context, server string, opts pairOptions) (*config, ed2551
 		return nil, nil, errors.New("pairing cancelled")
 	}
 
-	var fin proto.PairFinalizeResponse
-	req := proto.PairSignedRequest{PairID: start.PairID, Sig: ed25519.Sign(key, domain.PairSigningBytes(domain.PairingID(start.PairID), domain.PairActionFinalize))}
-	if err := postJSON(ctx, apiURL(server, proto.PathPairFinalize), req, &fin); err != nil {
-		return nil, nil, fmt.Errorf("finalize pairing: %w", err)
+	fin, err := wsclient.FinalizePair(ctx, httpClient, started)
+	if err != nil {
+		return nil, nil, err
 	}
-	cfg := &config{Server: server, MachineID: fin.MachineID, Name: poll.MachineName}
-	if err := commitPairing(cfg, key); err != nil {
+	cfg := &config{Server: started.Server, MachineID: fin.MachineID, Name: poll.MachineName}
+	if err := commitPairing(cfg, started.Key); err != nil {
 		return nil, nil, fmt.Errorf("paired as %s but could not save it (revoke it in Settings → Devices and pair again): %w", fin.MachineID, err)
 	}
 	u.printf("\n%sPaired as %s %s\n", u.okMark(), u.bold(strconv.Quote(cfg.Name)), u.dim("("+fin.MachineID+")"))
-	return cfg, key, nil
-}
-
-// waitConfirmed polls until the web user confirmed the code. Transient
-// failures (network, 5xx, 429) are retried until the deadline; anything else
-// means the pairing is gone and is returned.
-//
-// report hears the first failure of a run of transient ones, and nil once
-// polling works again.
-func waitConfirmed(ctx context.Context, server, pairID string, key ed25519.PrivateKey, deadline time.Time, report func(error)) (proto.PairPollResponse, error) {
-	req := proto.PairSignedRequest{PairID: pairID, Sig: ed25519.Sign(key, domain.PairSigningBytes(domain.PairingID(pairID), domain.PairActionPoll))}
-	var lastErr error
-	for {
-		if time.Now().After(deadline) {
-			if lastErr != nil {
-				return proto.PairPollResponse{}, fmt.Errorf("the one-time code expired before it was confirmed (last error: %w); run the command again for a new code", lastErr)
-			}
-			return proto.PairPollResponse{}, errors.New("the one-time code expired before it was confirmed; run the command again for a new code")
-		}
-		var poll proto.PairPollResponse
-		err := postJSON(ctx, apiURL(server, proto.PathPairPoll), req, &poll)
-		switch {
-		case err == nil && poll.Status == proto.PairConfirmed:
-			return poll, nil
-		case err == nil:
-			if lastErr != nil {
-				report(nil)
-			}
-			lastErr = nil
-		case ctx.Err() != nil:
-			return proto.PairPollResponse{}, ctx.Err()
-		case !transient(err):
-			return proto.PairPollResponse{}, fmt.Errorf("poll pairing: %w", err)
-		default:
-			if lastErr == nil {
-				report(fmt.Errorf("poll pairing: %w", err))
-			}
-			lastErr = err
-		}
-		select {
-		case <-ctx.Done():
-			return proto.PairPollResponse{}, ctx.Err()
-		case <-time.After(pollInterval):
-		}
-	}
+	return cfg, started.Key, nil
 }
 
 func confirm(prompt string) bool {
@@ -184,57 +125,4 @@ func confirm(prompt string) bool {
 	line, _ := bufio.NewReader(stdin).ReadString('\n')
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"
-}
-
-// httpStatusError is a non-200 reply from the server.
-type httpStatusError struct {
-	status int
-	msg    string
-}
-
-func (e *httpStatusError) Error() string {
-	if e.msg != "" {
-		return fmt.Sprintf("%s (HTTP %d)", e.msg, e.status)
-	}
-	return fmt.Sprintf("HTTP %d", e.status)
-}
-
-// transient reports whether retrying the same request may succeed: network
-// failures, server errors and rate limiting. Other statuses are answers.
-func transient(err error) bool {
-	var se *httpStatusError
-	if errors.As(err, &se) {
-		return se.status >= 500 || se.status == http.StatusTooManyRequests
-	}
-	var syn *json.SyntaxError
-	return !errors.As(err, &syn) // a garbled 200 body is not worth retrying
-}
-
-func postJSON(ctx context.Context, url string, body, out any) error {
-	data, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &e) // best effort: a body that is not JSON leaves msg empty and the error reads "HTTP <status>"
-		return &httpStatusError{status: resp.StatusCode, msg: e.Error}
-	}
-	return json.Unmarshal(raw, out)
 }

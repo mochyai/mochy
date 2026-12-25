@@ -2,15 +2,14 @@ package main
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
+
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
 // config is the persisted client state. The private key lives in a separate
@@ -139,14 +138,6 @@ func saveConfig(cfg *config) error {
 		return err
 	}
 	return writeFileAtomic(filepath.Join(dir, "config.json"), data, 0o600)
-}
-
-// newKey creates a fresh key for a new pairing. Re-pairing always rotates
-// the key, so a leaked old key is useless once the old machine is revoked.
-// It stays in memory until pairing finalized: before that it is worthless.
-func newKey() (ed25519.PrivateKey, error) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	return priv, err
 }
 
 // commitPairing persists a finalized pairing: first the machine's own key
@@ -288,35 +279,5 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 // normalizeServer validates the origin. Plain http is only allowed for
 // loopback so the key exchange can never run in clear text over a network.
 func normalizeServer(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
-	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("invalid server URL %q", raw)
-	}
-	switch u.Scheme {
-	case "https":
-	case "http":
-		if !isLoopbackHost(u.Hostname()) {
-			return "", fmt.Errorf("server %q must use https", raw)
-		}
-	default:
-		return "", fmt.Errorf("server URL must start with https://")
-	}
-	return u.Scheme + "://" + u.Host + strings.TrimSuffix(u.Path, "/api"), nil
-}
-
-func isLoopbackHost(h string) bool {
-	return h == "localhost" || h == "127.0.0.1" || h == "::1"
-}
-
-// apiURL maps the web origin to the backend API, which is mounted at /api.
-func apiURL(server, path string) string {
-	return server + "/api" + path
-}
-
-func wsURL(server, path string) string {
-	u := apiURL(server, path)
-	if strings.HasPrefix(u, "https://") {
-		return "wss://" + strings.TrimPrefix(u, "https://")
-	}
-	return "ws://" + strings.TrimPrefix(u, "http://")
+	return wsclient.NormalizeServer(raw)
 }
