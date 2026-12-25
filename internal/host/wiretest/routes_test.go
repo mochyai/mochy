@@ -14,7 +14,6 @@ import (
 	"image/color"
 	"image/png"
 	"io"
-	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -139,73 +138,111 @@ func evalRouteExpr(expr ast.Expr, bases []string) (patterns []string, skip bool,
 	}
 }
 
-// nativeRoutes discovers every authenticated native HTTP/SSE/WebSocket route
-// registered across internal/*/{httpapi,sse,wsterm} (excluding internal/host,
-// daemon pairing routes, and unauthenticated HMAC signed upload routes).
-func nativeRoutes(t *testing.T) []string {
+// wiredRouteDirs returns the internal/<ctx>/{httpapi,sse,wsterm} directories
+// imported by internal/host/wire (excluding internal/host itself), so wiretest
+// verifies the exact HTTP surface assembled by host/wire.
+func wiredRouteDirs(t *testing.T) []string {
 	t.Helper()
-	var got []string
-	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		rel, err := filepath.Rel("../..", path)
-		if err != nil {
-			return err
-		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if len(parts) != 3 || parts[0] == "host" {
-			return nil
-		}
-		if parts[1] != "httpapi" && parts[1] != "sse" && parts[1] != "wsterm" {
-			return nil
-		}
-		f, err := parser.ParseFile(gotoken.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		bases := nativeRouteBases(rel)
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" {
-				return true
-			}
-			pats, skip, err := evalRouteExpr(call.Args[0], bases)
-			if err != nil {
-				t.Fatalf("%s: unrecognized route pattern expression %T", rel, call.Args[0])
-			}
-			if skip {
-				return true
-			}
-			for _, pat := range pats {
-				if strings.Contains(pat, " /api/signed/") {
-					continue
-				}
-				switch pat {
-				case "GET /admin/channels/presets",
-					"PUT /admin/channels/{id}/binding",
-					"GET /admin/channels/official",
-					"POST /admin/channels/reorder",
-					"POST /admin/channels/reset",
-					"POST /admin/catalog/reorder",
-					"POST /admin/catalog/reset":
-					continue
-				}
-				got = append(got, pat)
-			}
-			return true
-		})
-		return nil
-	})
+	const modInternal = "github.com/mochyai/mochy/internal/"
+	entries, err := os.ReadDir(filepath.Join("..", "wire"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	fset := gotoken.NewFileSet()
+	var dirs []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join("..", "wire", e.Name()), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			pkg, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rel, ok := strings.CutPrefix(pkg, modInternal)
+			if !ok {
+				continue
+			}
+			parts := strings.Split(rel, "/")
+			if len(parts) != 2 || parts[0] == "host" {
+				continue
+			}
+			if parts[1] == "httpapi" || parts[1] == "sse" || parts[1] == "wsterm" {
+				dirs = append(dirs, rel)
+			}
+		}
+	}
+	slices.Sort(dirs)
+	dirs = slices.Compact(dirs)
+	if len(dirs) == 0 {
+		t.Fatal("discovered no wired route packages in internal/host/wire")
+	}
+	return dirs
+}
+
+// nativeRoutes discovers every authenticated native HTTP/SSE/WebSocket route
+// registered across the internal/*/{httpapi,sse,wsterm} packages wired by
+// internal/host/wire (excluding internal/host, daemon pairing routes, and
+// unauthenticated HMAC signed upload routes).
+func nativeRoutes(t *testing.T) []string {
+	t.Helper()
+	fset := gotoken.NewFileSet()
+	var got []string
+	for _, dir := range wiredRouteDirs(t) {
+		entries, err := os.ReadDir(filepath.Join("..", "..", filepath.FromSlash(dir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+				continue
+			}
+			rel := dir + "/" + e.Name()
+			path := filepath.Join("..", "..", filepath.FromSlash(rel))
+			f, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bases := nativeRouteBases(rel)
+			ast.Inspect(f, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) == 0 {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" {
+					return true
+				}
+				pats, skip, err := evalRouteExpr(call.Args[0], bases)
+				if err != nil {
+					t.Fatalf("%s: unrecognized route pattern expression %T", rel, call.Args[0])
+				}
+				if skip {
+					return true
+				}
+				for _, pat := range pats {
+					if strings.Contains(pat, " /api/signed/") {
+						continue
+					}
+					switch pat {
+					case "GET /admin/channels/presets",
+						"PUT /admin/channels/{id}/binding",
+						"GET /admin/channels/official",
+						"POST /admin/channels/reorder",
+						"POST /admin/channels/reset",
+						"POST /admin/catalog/reorder",
+						"POST /admin/catalog/reset":
+						continue
+					}
+					got = append(got, pat)
+				}
+				return true
+			})
+		}
 	}
 	slices.Sort(got)
 	got = slices.Compact(got)
