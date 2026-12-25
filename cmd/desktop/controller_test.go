@@ -490,6 +490,14 @@ func TestControllerLocalOnReadyPreservesEditCard(t *testing.T) {
 		return domain.StopDrained, nil
 	}
 
+	// Simulate switching from ModeWeb to ModeLocal while opening edit card
+	// before local boot finishes.
+	w.mu.Lock()
+	w.mode = modeWeb
+	w.webReady = true
+	w.webURL = "https://mochy.example.com"
+	w.mu.Unlock()
+
 	c.enterMode(modeLocal, "", true)
 	<-bootEntered
 
@@ -501,22 +509,24 @@ func TestControllerLocalOnReadyPreservesEditCard(t *testing.T) {
 	w.mu.Lock()
 	cardActive := w.card.active
 	base := w.base
+	modeAfterReady := w.mode
 	w.mu.Unlock()
 	if !cardActive {
 		t.Fatal("bootLocal onReady clobbered active edit card")
 	}
-	if base != "http://127.0.0.1:23456" {
-		t.Fatalf("local base = %q, want http://127.0.0.1:23456", base)
+	if base != "http://127.0.0.1:23456" || modeAfterReady != modeLocal {
+		t.Fatalf("local base=%q mode=%q, want http://127.0.0.1:23456 and local", base, modeAfterReady)
 	}
 
 	// Clicking current mode (ModeLocal) while on edit card cancels the edit
-	// card without interrupting/restarting the running local server.
+	// card without interrupting/restarting the running local server, keeping modeLocal.
 	c.requestSwitchMode(modeLocal)
 	w.mu.Lock()
 	cardAfter := w.card.active
+	modeAfterCancel := w.mode
 	w.mu.Unlock()
-	if cardAfter {
-		t.Fatal("card still active after clicking current mode on edit card")
+	if cardAfter || modeAfterCancel != modeLocal {
+		t.Fatalf("after cancel: cardActive=%v mode=%q, want false and local", cardAfter, modeAfterCancel)
 	}
 	// Starting in ModeLocal still shows the saved WebURL host in menus.
 	snap := c.menuState()
@@ -949,6 +959,81 @@ func TestControllerCLILockHandoffAndRevocation(t *testing.T) {
 			c.mu.Unlock()
 			return !hasServerPairing(c.stateDir, cliDir, srvURL) && prompted && c.remote.status() == execStateStopped
 		})
+		c.shutdown()
+	})
+
+	t.Run("CLI switching to another server persists Desktop isolated pairing", func(t *testing.T) {
+		t.Parallel()
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, otherKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliDir := filepath.Join(t.TempDir(), "mochy-cli-switch")
+		if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+			Server:    srvURL,
+			MachineID: "mach-orig",
+			Name:      "Orig Mac",
+		}, key); err != nil {
+			t.Fatal(err)
+		}
+
+		st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
+		c, _ := newTestController(t, st, srvURL)
+		c.cliDir = cliDir
+		c.remote.lockRetryInterval = 20 * time.Millisecond
+
+		var locked atomic.Bool
+		locked.Store(true)
+		c.remote.lockDir = func(dir string) (*os.File, error) {
+			if locked.Load() {
+				return nil, wsclient.ErrDirLocked
+			}
+			return wsclient.LockDir(dir)
+		}
+		connected := make(chan string, 1)
+		c.remote.runClient = func(ctx context.Context, cfg wsclient.Config) error {
+			if cfg.OnState != nil {
+				cfg.OnState(wsclient.StateConnected, nil)
+			}
+			connected <- cfg.MachineID
+			<-ctx.Done()
+			return nil
+		}
+
+		c.enterMode(modeWeb, srvURL, true)
+		testkit.Eventually(t, "execStateCLIActive before CLI server switch", testkit.Patience, func() bool {
+			return c.remote.status() == execStateCLIActive
+		})
+
+		// CLI pairs to a different server, then releases lock.
+		if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+			Server:    "https://other.example.com",
+			MachineID: "mach-other",
+			Name:      "Other Mac",
+		}, otherKey); err != nil {
+			t.Fatal(err)
+		}
+		locked.Store(false)
+
+		select {
+		case id := <-connected:
+			if id != "mach-orig" {
+				t.Fatalf("connected machine = %q, want mach-orig", id)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Desktop did not reconnect after CLI switched server")
+		}
+		if !hasServerPairing(c.stateDir, cliDir, srvURL) {
+			t.Fatal("isolated pairing was not persisted for srvURL after CLI switched server")
+		}
+		saved, savedKey, err := wsclient.LoadPairing(remoteServerDir(c.stateDir, srvURL))
+		if err != nil || saved.MachineID != "mach-orig" || !savedKey.Equal(key) {
+			t.Fatalf("isolated pairing = (%+v, err=%v), want mach-orig", saved, err)
+		}
 		c.shutdown()
 	})
 }

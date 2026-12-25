@@ -14,6 +14,7 @@ import (
 
 func (w *windows) setLocalReadyBackground(base string, ticket func() string, runs func(context.Context) (int, error)) {
 	w.mu.Lock()
+	w.mode = modeLocal
 	w.base, w.ticket, w.runs = base, ticket, runs
 	w.mu.Unlock()
 	w.startKeepAwake()
@@ -31,6 +32,7 @@ func (w *windows) clearLocalTarget() {
 
 func (w *windows) restoreLocalView(title string) {
 	w.mu.Lock()
+	w.mode = modeLocal
 	w.card = cardRenderState{}
 	w.windowTitle = title
 	w.mu.Unlock()
@@ -207,7 +209,7 @@ func (w *windows) setWebCard(serverURL string, cm cardMode, html, script, nonce,
 	}
 	w.mu.Unlock()
 	w.startKeepAwake()
-	w.renderCardOnMain(html, script, title)
+	w.renderCardOnMain(cm, html, script, title)
 }
 
 // showCardOverlay displays or updates a connection card without modifying
@@ -217,10 +219,10 @@ func (w *windows) showCardOverlay(cm cardMode, html, script, nonce, title string
 	w.card = cardRenderState{active: true, mode: cm, html: html, script: script, nonce: nonce}
 	w.windowTitle = title
 	w.mu.Unlock()
-	w.renderCardOnMain(html, script, title)
+	w.renderCardOnMain(cm, html, script, title)
 }
 
-func (w *windows) renderCardOnMain(html, script, title string) {
+func (w *windows) renderCardOnMain(cm cardMode, html, script, title string) {
 	if w.app == nil {
 		return
 	}
@@ -236,7 +238,11 @@ func (w *windows) renderCardOnMain(html, script, title string) {
 			}
 			return
 		}
-		for _, win := range all {
+		targets := all
+		if cm == cardModeAuth {
+			targets = all[:1]
+		}
+		for _, win := range targets {
 			win.SetTitle(title)
 			win.SetHTML(html)
 			if script != "" {
@@ -274,17 +280,6 @@ func (w *windows) registerNavigationHook(win application.Window) {
 	case "linux":
 		win.OnWindowEvent(events.Linux.WindowLoadFinished, onNav)
 	}
-}
-
-func (w *windows) triggerWebReload(had bool, openNew, execReload func()) {
-	if !had {
-		w.mu.Lock()
-		w.pendingHardReload = true
-		w.mu.Unlock()
-		openNew()
-		return
-	}
-	execReload()
 }
 
 func (w *windows) navigationScripts() []string {

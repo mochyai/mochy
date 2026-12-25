@@ -35,6 +35,7 @@ type localStopOutcome struct {
 // executor over a single process lifetime.
 type controller struct {
 	ctx           context.Context
+	cancel        context.CancelFunc
 	cfg           config
 	stateDir      string
 	cliDir        string
@@ -54,7 +55,6 @@ type controller struct {
 
 	mu                sync.Mutex
 	state             *shellState
-	stopped           bool
 	activeMode        shellMode
 	activeWebURL      string
 	curCard           cardSnapshot
@@ -65,13 +65,15 @@ type controller struct {
 	fatalStop         chan localStopOutcome
 }
 
-func newController(ctx context.Context, cfg config, stateDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
+func newController(parent context.Context, cfg config, stateDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
+	ctx, cancel := context.WithCancel(parent)
 	cliDir := resolveSharedCLIDir(stateDir, os.Getenv)
 	if cliDir != "" {
 		syncInitialCLIDir(stateDir, cliDir, cfg.WebURL, defWebURL, st)
 	}
 	c := &controller{
 		ctx:           ctx,
+		cancel:        cancel,
 		cfg:           cfg,
 		stateDir:      stateDir,
 		cliDir:        cliDir,
@@ -132,11 +134,9 @@ func (c *controller) initialTarget() (shellMode, string) {
 }
 
 func (c *controller) shutdown() (domain.StopReason, error) {
+	c.cancel()
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
-	c.mu.Lock()
-	c.stopped = true
-	c.mu.Unlock()
 	c.auth.cancel()
 	c.stopRemoteLocked()
 	reason, err, hadLocal := c.stopLocalLocked()

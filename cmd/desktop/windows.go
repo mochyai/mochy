@@ -154,15 +154,6 @@ func (w *windows) serving(base string, ticket func() string, runs func(context.C
 	w.startKeepAwake()
 }
 
-func (w *windows) applyWindowTargets(count int, title string, set func(i int, title, u string)) {
-	if title == "" {
-		title = "Mochy"
-	}
-	for i := range count {
-		set(i, title, w.pageURL())
-	}
-}
-
 func (w *windows) firstWindow() {
 	if !w.ready() {
 		return
@@ -178,12 +169,15 @@ func (w *windows) firstWindow() {
 	w.mu.Lock()
 	title := w.windowTitle
 	w.mu.Unlock()
-	w.applyWindowTargets(len(all), title, func(i int, title, u string) {
-		all[i].SetTitle(title)
-		if u != "" {
-			all[i].SetURL(u)
+	if title == "" {
+		title = "Mochy"
+	}
+	for _, win := range all {
+		win.SetTitle(title)
+		if u := w.pageURL(); u != "" {
+			win.SetURL(u)
 		}
-	})
+	}
 	all[0].Show()
 	all[0].Focus()
 }
@@ -265,11 +259,16 @@ func (w *windows) reloadOnMain() {
 	}
 	had := len(w.app.Window.GetAll()) > 0
 	if inWeb {
-		w.triggerWebReload(had, func() { w.newWindow() }, func() {
-			if win := w.frontOnMain(); win != nil {
-				win.ExecJS(hardReloadScript)
-			}
-		})
+		if !had {
+			w.mu.Lock()
+			w.pendingHardReload = true
+			w.mu.Unlock()
+			w.newWindow()
+			return
+		}
+		if win := w.frontOnMain(); win != nil {
+			win.ExecJS(hardReloadScript)
+		}
 		return
 	}
 	if win := w.frontOnMain(); win != nil && had {

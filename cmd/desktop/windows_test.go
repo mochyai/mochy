@@ -349,15 +349,11 @@ func TestWebModeReadyAndBrowserURL(t *testing.T) {
 func TestPendingHardReloadFromZeroWindows(t *testing.T) {
 	t.Parallel()
 	w := &windows{
-		ctx:      t.Context(),
-		mode:     modeWeb,
-		webReady: true,
-		webURL:   "https://mochy.example.com",
-	}
-	opened := false
-	w.triggerWebReload(false, func() { opened = true }, func() { t.Error("unexpected immediate execReload") })
-	if !opened || !w.pendingHardReload {
-		t.Fatalf("expected opened=true pendingHardReload=true, got opened=%v pending=%v", opened, w.pendingHardReload)
+		ctx:               t.Context(),
+		mode:              modeWeb,
+		webReady:          true,
+		webURL:            "https://mochy.example.com",
+		pendingHardReload: true,
 	}
 	first := w.navigationScripts()
 	if len(first) != 2 || first[1] != hardReloadScript {
@@ -372,7 +368,7 @@ func TestPendingHardReloadFromZeroWindows(t *testing.T) {
 	}
 }
 
-func TestFirstWindowMintsDistinctTicketsPerWindow(t *testing.T) {
+func TestPageURLMintsDistinctTicketsPerCall(t *testing.T) {
 	t.Parallel()
 	var n int
 	w := &windows{
@@ -384,23 +380,15 @@ func TestFirstWindowMintsDistinctTicketsPerWindow(t *testing.T) {
 			return fmt.Sprintf("tk-%d", n)
 		},
 	}
-	var gotURLs []string
-	var gotTitles []string
-	w.applyWindowTargets(3, "", func(_ int, title, u string) {
-		gotTitles = append(gotTitles, title)
-		gotURLs = append(gotURLs, u)
-	})
-	if n != 3 || len(gotURLs) != 3 {
-		t.Fatalf("minted %d tickets for 3 windows: %v", n, gotURLs)
-	}
 	seen := map[string]bool{}
-	for i, u := range gotURLs {
-		if gotTitles[i] != "Mochy" {
-			t.Fatalf("window %d title = %q, want Mochy", i, gotTitles[i])
-		}
+	for range 3 {
+		u := w.pageURL()
 		if seen[u] {
-			t.Fatalf("duplicate launch ticket URL across windows: %v", gotURLs)
+			t.Fatalf("duplicate launch ticket URL %q", u)
 		}
 		seen[u] = true
+	}
+	if n != 3 {
+		t.Fatalf("minted %d tickets, want 3", n)
 	}
 }

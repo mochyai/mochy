@@ -82,6 +82,19 @@ func (m *remoteExecManager) reloadSharedPairing(done chan struct{}, sharedCLIDir
 	}
 }
 
+func persistIsolatedPairing(pairingDir, server string, p wsclient.StoredPairing, key ed25519.PrivateKey) {
+	if existing, _, err := wsclient.LoadPairing(pairingDir); err == nil && existing != nil && sameNormalizedServer(existing.Server, server) {
+		return
+	}
+	if err := wsclient.CommitPairing(pairingDir, &wsclient.StoredPairing{
+		Server:    server,
+		MachineID: p.MachineID,
+		Name:      p.Name,
+	}, key); err != nil {
+		slog.Warn("desktop: persist isolated pairing after cli server switch", "server", server, "dir", pairingDir, "err", err)
+	}
+}
+
 func (m *remoteExecManager) tryCloseIdleExec() (int, bool) {
 	m.mu.Lock()
 	x := m.exec

@@ -213,6 +213,8 @@ func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, 
 					closeLock()
 					sharedCLI = false
 					pairingDir = remoteServerDir(m.stateDir, server)
+					persistIsolatedPairing(pairingDir, server, p, key)
+					m.notifyStatus()
 				case reloadUpdated:
 					p = nextP
 					key = nextKey
