@@ -154,3 +154,53 @@ func TestProxyHandshakeHonoursCancel(t *testing.T) {
 		}
 	}
 }
+
+func TestSocksConnectStripsIPv6Zone(t *testing.T) {
+	px := startProxy(t, "socks5", nil, replyOK)
+	g := newGuard(Policy{}, px.url)
+	g.lookup = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("2001:db8::7"), Zone: "en0"}}, nil
+	}
+	c, err := g.Dial(t.Context(), "tcp", "zoned.test:443")
+	if err != nil {
+		t.Fatalf("Dial zoned IPv6 via socks5: %v", err)
+	}
+	defer c.Close()
+	got, err := io.ReadAll(c)
+	if err != nil || string(got) != "tunnel" {
+		t.Fatalf("tunnel read = %q, %v; want tunnel", got, err)
+	}
+	_, targets, _ := px.snapshot()
+	if !slices.Equal(targets, []string{"[2001:db8::7]:443"}) {
+		t.Fatalf("proxy targets = %q, want [[2001:db8::7]:443]", targets)
+	}
+}
+
+type zeroReadConn struct {
+	net.Conn
+	reads int
+}
+
+func (z *zeroReadConn) Read([]byte) (int, error) {
+	z.reads++
+	return 0, nil
+}
+
+func TestReadFullAndReadHeadGuardZeroByteBusyLoop(t *testing.T) {
+	z1 := &zeroReadConn{}
+	var buf [4]byte
+	if _, err := readFull(z1, buf[:]); !errors.Is(err, errProxyResponse) {
+		t.Fatalf("readFull err = %v, want errProxyResponse", err)
+	}
+	if z1.reads > 32 {
+		t.Fatalf("readFull spun %d times on zero-byte reads", z1.reads)
+	}
+
+	z2 := &zeroReadConn{}
+	if _, err := readHead(z2); !errors.Is(err, errProxyResponse) {
+		t.Fatalf("readHead err = %v, want errProxyResponse", err)
+	}
+	if z2.reads > 32 {
+		t.Fatalf("readHead spun %d times on zero-byte reads", z2.reads)
+	}
+}

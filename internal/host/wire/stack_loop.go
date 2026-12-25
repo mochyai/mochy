@@ -11,7 +11,7 @@ import (
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/host/netguard"
+	"github.com/mochyai/mochy/internal/netguard"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxtool "github.com/mochyai/mochy/internal/inbox/tool"
 	"github.com/mochyai/mochy/internal/inject"

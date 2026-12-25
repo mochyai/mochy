@@ -1,6 +1,9 @@
 package netguard
 
-import "net"
+import (
+	"net"
+	"net/netip"
+)
 
 const (
 	socksVersion   = 5
@@ -54,12 +57,18 @@ func (p *proxy) socksConnect(c net.Conn, target string) error {
 			return err
 		}
 	}
-	ip := net.ParseIP(host)
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return textError("netguard: socks target is not a valid IP")
+	}
+	addr = addr.WithZone("").Unmap()
 	req := []byte{socksVersion, socksConnect, 0}
-	if v4 := ip.To4(); v4 != nil {
-		req = append(append(req, socksIPv4), v4...)
+	if addr.Is4() {
+		a4 := addr.As4()
+		req = append(append(req, socksIPv4), a4[:]...)
 	} else {
-		req = append(append(req, socksIPv6), ip.To16()...)
+		a16 := addr.As16()
+		req = append(append(req, socksIPv6), a16[:]...)
 	}
 	req = append(req, byte(port>>8), byte(port))
 	if _, err := c.Write(req); err != nil {
@@ -123,15 +132,25 @@ func socksReadReply(c net.Conn) error {
 	return err
 }
 
-// readFull reads exactly len(b) bytes.
+// readFull reads exactly len(b) bytes, guarding against 0-byte busy loops.
 func readFull(c net.Conn, b []byte) (int, error) {
+	const maxZeroReads = 16
 	n := 0
+	zeros := 0
 	for n < len(b) {
 		m, err := c.Read(b[n:])
 		n += m
 		if err != nil && n < len(b) {
 			return n, err
 		}
+		if m == 0 && n < len(b) {
+			zeros++
+			if zeros >= maxZeroReads {
+				return n, errProxyResponse
+			}
+			continue
+		}
+		zeros = 0
 	}
 	return n, nil
 }

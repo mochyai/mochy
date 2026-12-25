@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+
+	"github.com/mochyai/mochy/internal/netguard"
 )
 
 // SendPhase is how far a direct attempt got. Phases are ordered.
@@ -46,22 +48,22 @@ type NetPolicy struct {
 	BlockPrivateNetworks bool
 }
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+func (p NetPolicy) guardPolicy() netguard.Policy {
+	if p.BlockPrivateNetworks {
+		return netguard.Policy{}
+	}
+	return netguard.Policy{AllowPrivate: true, AllowLoopback: true}
+}
 
-// CheckDialAddr always rejects link-local addresses, where cloud metadata
-// lives, and rejects every other non-public address when the policy blocks
-// private networks. It must run on every IP actually dialed (DNS rebinding).
+// CheckDialAddr delegates to the shared L0 netguard policy: link-local, cloud
+// metadata, multicast, broadcast, unspecified, 0.0.0.0/8, reserved ranges, and
+// IPv6 transition wrappers of refused IPv4 addresses are always refused, while
+// loopback and LAN/private ranges are allowed when BlockPrivateNetworks is
+// false (desktop and single forms). It must run on every IP actually dialed
+// (DNS rebinding).
 func CheckDialAddr(p NetPolicy, ip netip.Addr) error {
-	ip = ip.Unmap()
-	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
-		return Refuse(ReasonPrivateNetwork, ip.String())
-	}
-	if !p.BlockPrivateNetworks {
-		return nil
-	}
-	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsInterfaceLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || cgnat.Contains(ip) {
-		return Refuse(ReasonPrivateNetwork, ip.String())
+	if err := p.guardPolicy().CheckAddr(ip); err != nil {
+		return Refuse(ReasonPrivateNetwork, ip.Unmap().String())
 	}
 	return nil
 }

@@ -102,16 +102,30 @@ func (p *proxy) httpConnect(c net.Conn, target string) error {
 // readHead reads up to and including the blank line ending a response
 // header, one byte at a time so no tunnel bytes are consumed.
 func readHead(c net.Conn) (string, error) {
-	const maxHead = 8 << 10
+	const (
+		maxHead      = 8 << 10
+		maxZeroReads = 16
+	)
 	buf := make([]byte, 0, 256)
 	b := make([]byte, 1)
+	zeros := 0
 	for len(buf) < maxHead {
-		if _, err := c.Read(b); err != nil {
+		n, err := c.Read(b)
+		if n > 0 {
+			zeros = 0
+			buf = append(buf, b[0])
+			if l := len(buf); l >= 4 && string(buf[l-4:]) == "\r\n\r\n" {
+				return string(buf), nil
+			}
+		}
+		if err != nil {
 			return "", err
 		}
-		buf = append(buf, b[0])
-		if n := len(buf); n >= 4 && string(buf[n-4:]) == "\r\n\r\n" {
-			return string(buf), nil
+		if n == 0 {
+			zeros++
+			if zeros >= maxZeroReads {
+				return "", errProxyResponse
+			}
 		}
 	}
 	return "", errProxyResponse

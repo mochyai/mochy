@@ -15,7 +15,7 @@ import (
 	"time"
 
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/host/netguard"
+	"github.com/mochyai/mochy/internal/netguard"
 	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"

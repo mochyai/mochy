@@ -29,6 +29,7 @@ const readBuf = 32 << 10
 // never reused for a request that requires it. Safe for concurrent use.
 type Transport struct {
 	open, blocking *http.Transport
+	resolver       *net.Resolver
 	clock          kernel.Clock
 }
 
@@ -63,6 +64,7 @@ func newTransport(res *net.Resolver) *Transport {
 	return &Transport{
 		open:     newHTTPTransport(domain.NetPolicy{}, http.ProxyFromEnvironment, res),
 		blocking: newHTTPTransport(domain.NetPolicy{BlockPrivateNetworks: true}, nil, res),
+		resolver: res,
 		clock:    wallclock.Clock{},
 	}
 }
@@ -119,6 +121,15 @@ func (t *Transport) Do(ctx context.Context, r domain.Request, p domain.NetPolicy
 	rt := t.open
 	if p.BlockPrivateNetworks {
 		rt = t.blocking
+	} else if t.open.Proxy != nil {
+		// Through a proxy the dialer only sees the proxy's address, so verify
+		// target IPs before handing off to ensure link-local, cloud metadata,
+		// and other always-refused destinations are never proxied.
+		if proxyURL, perr := t.open.Proxy(hr); perr == nil && proxyURL != nil {
+			if cerr := t.checkProxiedTarget(ctx, hr.URL.Hostname(), p); cerr != nil {
+				return nil, domain.PhaseResolving, cerr
+			}
+		}
 	}
 	resp, err := rt.RoundTrip(hr)
 	if err != nil {
@@ -126,6 +137,31 @@ func (t *Transport) Do(ctx context.Context, r domain.Request, p domain.NetPolicy
 	}
 	phase.firstResponseByte()
 	return &egress.Response{Status: resp.StatusCode, Header: resp.Header, Body: body(ctx, resp.Body)}, domain.PhaseHeadReceived, nil
+}
+
+func (t *Transport) checkProxiedTarget(ctx context.Context, host string, p domain.NetPolicy) error {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return domain.CheckDialAddr(p, addr)
+	}
+	res := t.resolver
+	if res == nil {
+		res = net.DefaultResolver
+	}
+	ips, err := res.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// In proxy-only DNS environments local resolution may fail for public
+		// hosts; let the proxy handle resolution when no local answer exists.
+		return nil
+	}
+	for _, ip := range ips {
+		if err := domain.CheckDialAddr(p, ip); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // body yields resp chunks as they arrive. A read error after a cancel is
