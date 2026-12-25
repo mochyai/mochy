@@ -225,6 +225,24 @@ func TestKeepalive(t *testing.T) {
 	})
 }
 
+// A non-positive interval disables keepalives without panicking and returns a
+// reusable no-op stop function.
+func TestKeepaliveNonPositive(t *testing.T) {
+	for _, every := range []time.Duration{0, -time.Second, -time.Nanosecond} {
+		c := newConn()
+		s := httpkit.StartSSE(t.Context(), c, logicalclock.New(t0))
+		stop := s.Keepalive(every)
+		stop()
+		stop()
+		if err := s.Event("ok", []byte("1")); err != nil {
+			t.Fatalf("every=%v: Event = %v", every, err)
+		}
+		if got := c.written(); got != "event: ok\ndata: 1\n\n" {
+			t.Fatalf("every=%v: written %q", every, got)
+		}
+	}
+}
+
 // A failed keepalive ends the stream's context, so a stream idle on its
 // feed ends with it.
 func TestKeepaliveFailureEndsContext(t *testing.T) {
