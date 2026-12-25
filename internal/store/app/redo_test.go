@@ -211,7 +211,7 @@ func TestRedoReleasingFencedTx(t *testing.T) {
 					return err
 				}
 				return f.db.Leases().Release(tx, ref)
-			}, store.Fenced(ref))
+			}, store.FencedRelease(ref))
 			if err != nil {
 				t.Fatalf("InTx = %v, want nil", err)
 			}

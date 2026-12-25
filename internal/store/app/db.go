@@ -64,6 +64,7 @@ func (d *DB) inTx(ctx context.Context, start time.Time, redos *int64, fn func(ct
 		return false, store.ErrNestedTx
 	}
 	fences := store.FencesOf(opts)
+	exclusive := store.FencedExclusive(opts)
 	confirm := slices.Contains(opts, store.ConfirmCommit())
 	fenced := len(fences) > 0
 	backoff := redoBase
@@ -79,7 +80,7 @@ func (d *DB) inTx(ctx context.Context, start time.Time, redos *int64, fn func(ct
 		}
 	}()
 	for {
-		redo, engineErr, err := d.attempt(ctx, fn, fences, confirm, &prev)
+		redo, engineErr, err := d.attempt(ctx, fn, fences, exclusive, confirm, &prev)
 		if errors.Is(err, store.ErrCommitUnknown) {
 			unknown = true
 			if !fenced {
@@ -112,7 +113,7 @@ func (d *DB) inTx(ctx context.Context, start time.Time, redos *int64, fn func(ct
 // a fenced Tx whose COMMIT returned ErrCommitUnknown: once openFences
 // verifies every declared Gen unchanged, alreadyCommitted checks whether
 // prev's fenced append landed and, if so, finishes prev instead of running fn.
-func (d *DB) attempt(ctx context.Context, fn func(context.Context, store.Tx) error, fences []kernel.LeaseRef, confirm bool, prev **tx) (redo bool, engineErr bool, err error) {
+func (d *DB) attempt(ctx context.Context, fn func(context.Context, store.Tx) error, fences []kernel.LeaseRef, exclusive, confirm bool, prev **tx) (redo bool, engineErr bool, err error) {
 	tctx, cancel := context.WithTimeout(ctx, d.cfg.MaxTxDuration)
 	defer cancel()
 	tctx = context.WithValue(tctx, txMark{}, true)
@@ -144,7 +145,7 @@ func (d *DB) attempt(ctx context.Context, fn func(context.Context, store.Tx) err
 		}
 	}()
 	if err := runTx(tctx, t, func(c context.Context, st store.Tx) error {
-		if err := d.openFences(t, fences, *prev); err != nil {
+		if err := d.openFences(t, fences, exclusive, *prev); err != nil {
 			return err
 		}
 		ok, err := d.alreadyCommitted(t, *prev)
@@ -213,12 +214,12 @@ func (d *DB) alreadyCommitted(t *tx, prev *tx) (bool, error) {
 	return heads[w.key].Head > w.from, nil
 }
 
-// openFences reads the declared keys' rows FOR SHARE in one statement and
-// puts them into the fence set; a moved Gen or an already-released key is
-// ErrLeaseLost before fn runs, unless prev is an ErrCommitUnknown attempt
-// that itself released that key so alreadyCommitted can recognize its own
-// commit.
-func (d *DB) openFences(t *tx, refs []kernel.LeaseRef, prev *tx) error {
+// openFences reads the declared keys' rows in one statement (FOR SHARE, or
+// FOR NO KEY UPDATE when exclusive is set) and puts them into the fence set;
+// a moved Gen or an already-released key is ErrLeaseLost before fn runs,
+// unless prev is an ErrCommitUnknown attempt that itself released that key so
+// alreadyCommitted can recognize its own commit.
+func (d *DB) openFences(t *tx, refs []kernel.LeaseRef, exclusive bool, prev *tx) error {
 	if len(refs) == 0 {
 		return nil
 	}
@@ -231,7 +232,15 @@ func (d *DB) openFences(t *tx, refs []kernel.LeaseRef, prev *tx) error {
 		t.declared[r.Key] = true
 	}
 	slices.Sort(keys)
-	rows, err := d.leases.Share(t, keys)
+	var (
+		rows map[string]domain.LeaseState
+		err  error
+	)
+	if exclusive {
+		rows, err = d.leases.Lock(t, keys)
+	} else {
+		rows, err = d.leases.Share(t, keys)
+	}
 	if err != nil {
 		return err
 	}

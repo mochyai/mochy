@@ -26,7 +26,6 @@
     "lint:fix": "eslint src --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,vue,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,vue,css,json}\"",
-    "e2e:background": "node e2e/background-tasks.cdp.mjs",
     "guard": "bash scripts/guard/shape.sh && bash scripts/guard/ratchet.sh",
     "guard:hygiene": "bash scripts/guard/hygiene.sh --staged"
   },

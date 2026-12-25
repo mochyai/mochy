@@ -23,7 +23,7 @@ func testEndTx(t *testing.T, f *fx) {
 	endTx := func() error {
 		return f.db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
 			return f.st.EndTx(ctx, tx, a.Lease, succeeded(), f.clock.Now())
-		}, store.Fenced(a.Lease))
+		}, store.FencedRelease(a.Lease))
 	}
 	if err := endTx(); err != nil {
 		t.Fatalf("EndTx: %v", err)

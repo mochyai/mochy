@@ -65,10 +65,15 @@ func affected(r query.Result, err error) (bool, error) {
 	return n == 1, err
 }
 
-// Share locks the rows FOR NO KEY UPDATE on PG (SQLite's one writer needs no
-// lock). Exclusive row locking avoids FOR SHARE -> FOR UPDATE upgrade deadlocks
-// when a fenced transaction later releases the lease in the same transaction.
+// Share locks the rows FOR SHARE on PG (SQLite's one writer needs no lock).
 func (l Leases) Share(tx query.Q, keys []string) (map[string]domain.LeaseState, error) {
+	return l.leaseRows(tx, keys, query.Pick(l.e, " FOR SHARE", ""))
+}
+
+// Lock locks the rows FOR NO KEY UPDATE on PG (SQLite's one writer needs no
+// lock), avoiding FOR SHARE -> FOR NO KEY UPDATE upgrade deadlocks when a
+// fenced transaction releases a lease in the same transaction.
+func (l Leases) Lock(tx query.Q, keys []string) (map[string]domain.LeaseState, error) {
 	return l.leaseRows(tx, keys, query.Pick(l.e, " FOR NO KEY UPDATE", ""))
 }
 

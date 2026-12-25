@@ -60,6 +60,10 @@ type LeaseRepo interface {
 	// Share reads the rows of keys FOR SHARE, so a later takeover waits for
 	// this Tx. Absent keys are missing from the map.
 	Share(tx query.Q, keys []string) (map[string]domain.LeaseState, error)
+	// Lock reads the rows of keys FOR NO KEY UPDATE on PG, for a Tx that
+	// intends to release one of those keys in the same Tx. Absent keys are
+	// missing from the map.
+	Lock(tx query.Q, keys []string) (map[string]domain.LeaseState, error)
 	// ShareSkipLocked is Share, but a row another transaction holds is
 	// skipped and named in busy. Absent keys are in neither result.
 	ShareSkipLocked(tx query.Q, keys []string) (rows map[string]domain.LeaseState, busy []string, err error)

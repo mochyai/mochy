@@ -222,7 +222,7 @@ func (s *Service) commit(ctx context.Context, lease kernel.LeaseRef, m domain.Mo
 		due := step.Due(now)
 		out = &workdomain.Outcome{Kind: workdomain.OutcomeSucceeded, Next: &due, Recorded: true}
 		return s.d.Work.EndTx(ctx, tx, lease, *out)
-	}, store.Fenced(lease))
+	}, store.FencedRelease(lease))
 	if err != nil {
 		return domain.Monitor{}, nil, err
 	}
@@ -269,7 +269,7 @@ func (s *Service) markClosed(ctx context.Context, lease kernel.LeaseRef, id doma
 			return err
 		}
 		return s.d.Work.EndTx(ctx, tx, lease, out)
-	}, store.Fenced(lease))
+	}, store.FencedRelease(lease))
 	if err != nil {
 		return workapp.Fail(err, nil)
 	}

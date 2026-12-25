@@ -19,6 +19,7 @@ type fakeLeases struct {
 	rows   map[string]domain.LeaseState
 	procs  *fakeProcesses
 	shared [][]string
+	locked [][]string
 }
 
 func newFakeLeases(procs *fakeProcesses) *fakeLeases {
@@ -76,6 +77,19 @@ func (f *fakeLeases) Share(_ query.Q, keys []string) (map[string]domain.LeaseSta
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shared = append(f.shared, keys)
+	out := map[string]domain.LeaseState{}
+	for _, k := range keys {
+		if s, ok := f.rows[k]; ok {
+			out[k] = s
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeLeases) Lock(_ query.Q, keys []string) (map[string]domain.LeaseState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.locked = append(f.locked, keys)
 	out := map[string]domain.LeaseState{}
 	for _, k := range keys {
 		if s, ok := f.rows[k]; ok {

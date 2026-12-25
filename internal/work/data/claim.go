@@ -154,7 +154,7 @@ func (s *Store) End(ctx context.Context, no domain.AttemptNo, lease kernel.Lease
 		}
 		state, err = s.endRow(ctx, tx, r, lease, out, now)
 		return err
-	}, store.Fenced(lease))
+	}, store.FencedRelease(lease))
 	if errors.Is(err, store.ErrLeaseReleased) {
 		return 0, fmt.Errorf("%w: no item runs under %s/%d", domain.ErrStaleAttempt, lease.Key, lease.Gen)
 	}

@@ -41,7 +41,7 @@ func (s Stores) EndRun(ctx context.Context, p RunEndPlan) error {
 			return err
 		}
 		return s.Work.EndTx(ctx, tx, p.Lease, workdomain.Outcome{Kind: workdomain.OutcomeSucceeded})
-	})
+	}, store.FencedRelease(p.Lease))
 	if !errors.Is(err, store.ErrLeaseReleased) {
 		return err
 	}

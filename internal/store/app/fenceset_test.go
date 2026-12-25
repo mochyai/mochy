@@ -116,6 +116,27 @@ func TestFencedOpenReleased(t *testing.T) {
 	}
 }
 
+// FencedRelease locks the declared keys via Lock instead of Share, and combining
+// Fenced with FencedRelease deduplicates keys into one Lock call.
+func TestFencedReleaseUsesLock(t *testing.T) {
+	f := newFixture(t, store.EngineSQLite)
+	ref := *fencedT(f)
+	f.leases.shared = nil
+	f.leases.locked = nil
+	err := f.db.InTx(context.Background(), func(_ context.Context, tx store.Tx) error {
+		return f.db.Leases().Check(tx, ref)
+	}, store.FencedRelease(ref), store.Fenced(ref))
+	if err != nil {
+		t.Fatalf("InTx = %v, want nil", err)
+	}
+	if len(f.leases.shared) != 0 {
+		t.Fatalf("shared reads %v, want none", f.leases.shared)
+	}
+	if len(f.leases.locked) != 1 || len(f.leases.locked[0]) != 1 || f.leases.locked[0][0] != ref.Key {
+		t.Fatalf("locked reads %v, want [[%s]]", f.leases.locked, ref.Key)
+	}
+}
+
 // Each Tx reads the row itself: a second Tx sees a takeover the first did
 // not.
 func TestFenceSetNotKeptAcrossTx(t *testing.T) {
