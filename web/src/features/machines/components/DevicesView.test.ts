@@ -205,11 +205,11 @@ describe('DevicesView', () => {
     await flushPromises()
     const command = () => wrapper.find('[data-testid="install-command"]').text()
     expect(command()).toBe(
-      `curl -fsSL ${DL}/install.sh | sh -s -- --server https://devops.example.com --download-url ${DL}`
+      `curl -fsSL '${DL}/install.sh' | sh -s -- --server 'https://devops.example.com' --download-url '${DL}'`
     )
     await wrapper.find('[data-testid="install-os-toggle"]').trigger('click')
     expect(command()).toBe(
-      `& ([scriptblock]::Create((irm ${DL}/install.ps1))) -Server https://devops.example.com -DownloadUrl ${DL}`
+      `& ([scriptblock]::Create((irm '${DL}/install.ps1'))) -Server 'https://devops.example.com' -DownloadUrl '${DL}'`
     )
     expect(wrapper.text()).toContain('PowerShell')
     // The private release page and manual install steps are gone.
@@ -234,6 +234,16 @@ describe('DevicesView', () => {
     expect(wrapper.find('[data-testid="install-command"]').exists()).toBe(false)
     expect(wrapper.find('[role="alert"]').text()).toContain('读取安装命令失败')
     expect(wrapper.find('#pair-code').exists()).toBe(true)
+  })
+
+  it('refuses an invalid download URL instead of rendering an unsafe install command', async () => {
+    api.fetchMachines.mockResolvedValue([])
+    api.fetchDownloadURL.mockResolvedValue('javascript:alert(1)')
+    const wrapper = await mountView()
+    await button(wrapper, '添加设备')?.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="install-command"]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').text()).toContain('读取安装命令失败')
   })
 
   it('says before pairing the first computer of a server without a sandbox that commands run on it by default', async () => {

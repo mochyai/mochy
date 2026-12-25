@@ -5,6 +5,7 @@ import { getRuntimeApiOrigin } from '@/shared/api/base'
 import BaseDialog from '@/components/chat/BaseDialog.vue'
 import { fetchDownloadURL } from '@/features/machines/api/machineApi'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
+import { buildInstallCommand, normalizePairingUrl } from '@/features/machines/utils/installCommand'
 import { platformLabel } from '@/features/machines/utils/platform'
 import type { UserMachine } from '@/features/machines/types'
 
@@ -39,12 +40,9 @@ let openGeneration = 0
 
 const server = getRuntimeApiOrigin() || window.location.origin
 
-const installCommand = computed(() => {
-  const dl = downloadURL.value
-  return windowsInstall.value
-    ? `& ([scriptblock]::Create((irm ${dl}/install.ps1))) -Server ${server} -DownloadUrl ${dl}`
-    : `curl -fsSL ${dl}/install.sh | sh -s -- --server ${server} --download-url ${dl}`
-})
+const installCommand = computed(
+  () => buildInstallCommand(downloadURL.value, server, windowsInstall.value) ?? ''
+)
 
 const stopPolling = () => {
   clearInterval(pollTimer)
@@ -55,13 +53,19 @@ const loadDownloadURL = async () => {
   if (downloadURL.value) return
   downloadError.value = ''
   try {
-    downloadURL.value = await fetchDownloadURL()
+    const normalized = normalizePairingUrl(await fetchDownloadURL())
+    if (!normalized) {
+      downloadError.value = '读取安装命令失败，请重试'
+      return
+    }
+    downloadURL.value = normalized
   } catch {
     downloadError.value = '读取安装命令失败，请重试'
   }
 }
 
 const copyCommand = async () => {
+  if (!installCommand.value) return
   clearTimeout(copiedTimer)
   try {
     await navigator.clipboard.writeText(installCommand.value)
@@ -177,7 +181,13 @@ onBeforeUnmount(() => {
       <template v-if="step === 'code'">
         <div class="space-y-2 text-xs text-ink-2">
           <p>在要添加的电脑上打开{{ windowsInstall ? ' PowerShell' : '终端' }}运行：</p>
-          <p v-if="downloadError" class="text-danger-ink" role="alert">{{ downloadError }}</p>
+          <p
+            v-if="downloadError || (downloadURL && !installCommand)"
+            class="text-danger-ink"
+            role="alert"
+          >
+            {{ downloadError || '读取安装命令失败，请重试' }}
+          </p>
           <div v-else-if="!downloadURL" class="flex items-center gap-2 py-2" role="status">
             <Loader2 :size="14" class="animate-spin" />
             <span>读取安装命令…</span>

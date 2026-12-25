@@ -53,8 +53,12 @@
             <template v-if="held.step === 'code'">
               <div class="space-y-1.5 text-xs text-ink-2">
                 <p>在要添加的电脑上打开{{ windowsInstall ? ' PowerShell' : '终端' }}，运行：</p>
-                <p v-if="downloadError" class="text-danger-ink" role="alert">
-                  {{ downloadError }}
+                <p
+                  v-if="downloadError || (downloadURL && !installCommand)"
+                  class="text-danger-ink"
+                  role="alert"
+                >
+                  {{ downloadError || '读取安装命令失败，请重新打开“添加设备”' }}
                 </p>
                 <div v-else-if="!downloadURL" class="flex items-center gap-2 py-2" role="status">
                   <Loader2 :size="14" class="animate-spin" />读取安装命令…
@@ -395,6 +399,7 @@ import { useFollowHeight } from '@/shared/ui/useFollowHeight'
 import { fetchDownloadURL } from '../api/machineApi'
 import { useMachineStore } from '../stores/machineStore'
 import type { UserMachine } from '../types'
+import { buildInstallCommand, normalizePairingUrl } from '../utils/installCommand'
 import { platformLabel } from '../utils/platform'
 import DeviceOsTag from './DeviceOsTag.vue'
 
@@ -434,22 +439,25 @@ const loadDownloadURL = async () => {
   if (downloadURL.value) return
   downloadError.value = ''
   try {
-    downloadURL.value = await fetchDownloadURL()
+    const normalized = normalizePairingUrl(await fetchDownloadURL())
+    if (!normalized) {
+      downloadError.value = '读取安装命令失败，请重新打开“添加设备”'
+      return
+    }
+    downloadURL.value = normalized
   } catch {
     downloadError.value = '读取安装命令失败，请重新打开“添加设备”'
   }
 }
 const windowsInstall = ref(/Windows/i.test(navigator.userAgent))
-const installCommand = computed(() => {
-  const dl = downloadURL.value
-  return windowsInstall.value
-    ? `& ([scriptblock]::Create((irm ${dl}/install.ps1))) -Server ${server} -DownloadUrl ${dl}`
-    : `curl -fsSL ${dl}/install.sh | sh -s -- --server ${server} --download-url ${dl}`
-})
+const installCommand = computed(
+  () => buildInstallCommand(downloadURL.value, server, windowsInstall.value) ?? ''
+)
 
 const commandCopied = ref(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 const copyCommand = async () => {
+  if (!installCommand.value) return
   clearTimeout(copiedTimer)
   try {
     await navigator.clipboard.writeText(installCommand.value)
