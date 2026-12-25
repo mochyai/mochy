@@ -59,10 +59,12 @@ export function useConversationListCache(chatStore: ReturnType<typeof useChatSto
 
   // Cancel any queued write on account reset or teardown so a logout / account switch
   // can't be undone by a pending debounce firing afterwards and contaminating the next user.
+  // chatStore registers its reset listener before this composable, so conversations may
+  // already be empty by the time this callback runs; set skipResetPersist unconditionally.
   const stopAccountReset = onAccountReset(() => {
     accountVersion++
     persistDebounced.cancel()
-    if (chatStore.conversations.length > 0) skipResetPersist = true
+    skipResetPersist = true
   })
 
   // failSilently: useChat runs inside component setup in production, but several

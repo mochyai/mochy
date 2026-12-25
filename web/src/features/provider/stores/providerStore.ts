@@ -529,9 +529,11 @@ export const useProviderStore = defineStore('provider', () => {
     accountVersion++
     persistProviders.cancel()
     debouncedReorder.cancel()
-    if (providers.value.length > 0) skipResetPersist = true
     syncing.value = false
-    providers.value = []
+    if (providers.value.length > 0) {
+      skipResetPersist = true
+      providers.value = []
+    }
     requestFormats.value = []
     for (const id of Object.keys(balances)) delete balances[id]
     detectingBalance.clear()

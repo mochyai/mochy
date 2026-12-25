@@ -178,19 +178,20 @@ export function useAuth() {
   // returnTo is where a late 401 sends the user back to: the destination being
   // navigated to, which can differ from the address bar (redirected legacy URLs).
   const initAuth = (returnTo?: string): Promise<void> => {
-    if (!initPromise) {
-      const current = runInitAuth(returnTo, () => current)
-      initPromise = current
-    }
-    return initPromise
+    if (initPromise) return initPromise
+    let current: Promise<void> | undefined
+    let failed = false
+    current = runInitAuth(returnTo, () => {
+      failed = true
+      if (current && initPromise === current) initPromise = null
+    })
+    if (!failed) initPromise = current
+    return current
   }
 
   // 注意：第一个 await 之前的部分同步执行——调用方在 initAuth() 返回后立刻就能
   // 看到乐观态（isLoading=false, isAuthenticated=true），据此决定是否等待。
-  const runInitAuth = async (
-    returnTo: string | undefined,
-    getSelf: () => Promise<void>
-  ): Promise<void> => {
+  const runInitAuth = async (returnTo: string | undefined, onFailed: () => void): Promise<void> => {
     const epoch = authEpoch
     // 如果认证被禁用，立即设置为已认证状态
     if (!authEnabled()) {
@@ -237,7 +238,7 @@ export function useAuth() {
       })
       writeJsonCache('authUser', userInfo, AUTH_USER_CACHE_VERSION)
     } catch (err) {
-      if (initPromise === getSelf()) initPromise = null
+      onFailed()
       if (epoch !== authEpoch || isRedirecting) return
       const isUnauthorized = isApiClientError(err) && err.kind === 'unauthorized'
 

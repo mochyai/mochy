@@ -585,4 +585,22 @@ describe('account changes', () => {
     expect(user.value?.sub).toBe(B.sub)
     expect(fetchUserInfo).toHaveBeenCalledTimes(3)
   })
+
+  it('clears initPromise safely when fetchUserInfo throws synchronously', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { useAuth } = await loadUseAuth()
+    const { initAuth, isAuthenticated, isUndetermined, user } = useAuth()
+
+    fetchUserInfo.mockImplementationOnce(() => {
+      throw new Error('sync transport failure')
+    })
+    await initAuth()
+    expect(isUndetermined.value).toBe(true)
+    expect(isAuthenticated.value).toBe(false)
+
+    fetchUserInfo.mockResolvedValueOnce(A)
+    await initAuth()
+    expect(isAuthenticated.value).toBe(true)
+    expect(user.value?.sub).toBe(A.sub)
+  })
 })

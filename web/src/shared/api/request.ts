@@ -157,7 +157,11 @@ const runWithPolicy = async <T>(
 
       attempt += 1
       policy?.onRetry?.()
-      await sleep(Math.min(retryDelayMs * attempt, policy?.retryMaxDelayMs ?? Infinity), signal)
+      try {
+        await sleep(Math.min(retryDelayMs * attempt, policy?.retryMaxDelayMs ?? Infinity), signal)
+      } catch (sleepError) {
+        throw normalizeApiError(sleepError)
+      }
     }
   }
 }

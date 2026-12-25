@@ -284,9 +284,11 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     accountVersion++
     persistCatalog.cancel()
     debouncedReorder.cancel()
-    if (models.value.length > 0) skipResetPersist = true
     syncing.value = false
-    models.value = []
+    if (models.value.length > 0) {
+      skipResetPersist = true
+      models.value = []
+    }
     loadFailed.value = false
   }
   const stopAccountReset = onAccountReset(reset)
