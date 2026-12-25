@@ -114,9 +114,7 @@ func (w *windows) openAuthResultURL(targetURL, title string, runs func(context.C
 		w.tray()
 		all := w.app.Window.GetAll()
 		if len(all) == 0 {
-			if win := w.createWindow(title, targetURL, ""); win != nil {
-				win.Focus()
-			}
+			w.createWindow(title, targetURL, "").Focus()
 			return
 		}
 		all[0].SetTitle(title)
@@ -144,9 +142,7 @@ func (w *windows) openOneShotURL(u, title string) {
 		w.tray()
 		all := w.app.Window.GetAll()
 		if len(all) == 0 {
-			if win := w.createWindow(title, u, ""); win != nil {
-				win.Focus()
-			}
+			w.createWindow(title, u, "").Focus()
 			return
 		}
 		all[0].SetTitle(title)
