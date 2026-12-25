@@ -605,7 +605,7 @@ function downloadBlob(blob: Blob, filename: string) {
   link.click()
   link.remove()
 
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function collectBubbleRects(node: HTMLElement) {

@@ -1,4 +1,5 @@
 import { inject, nextTick, onUnmounted, ref, watch, type Ref } from 'vue'
+import { onViewportResize } from '@/shared/composables/useViewportWidth'
 import { createFirstTextReveal, type FirstTextReveal } from './firstTextReveal'
 import { captureBottomAnchorKey } from './useStickToBottom'
 import { sharedSpring, type SpringOwner } from '@/shared/motion/sharedSpring'
@@ -250,12 +251,11 @@ export function useAssistantHandoff(options: {
   const fontsLoaded = () => {
     if (firstText) morphRenderedContent()
   }
-  window.addEventListener('resize', cancelAll)
+  onViewportResize(cancelAll)
   media?.addEventListener('change', cancelAll)
   onUnmounted(() => {
     contentObserver?.disconnect()
     cancelAll()
-    window.removeEventListener('resize', cancelAll)
     media?.removeEventListener('change', cancelAll)
   })
   return { active, releasedShape }

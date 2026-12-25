@@ -22,6 +22,7 @@ export interface UseSettingsDraftOptions<T> {
 
 export interface UseSettingsDraftResult<T> {
   draft: Ref<T>
+  saved: Ref<string>
   dirty: ComputedRef<boolean>
   error: Ref<string>
   done: Ref<boolean>
@@ -85,6 +86,7 @@ export function useSettingsDraft<T>(
 
   return {
     draft,
+    saved,
     dirty,
     error,
     done,

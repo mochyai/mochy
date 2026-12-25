@@ -283,7 +283,10 @@ export async function renderConversationImage(
 
   let restoreAgentIconRasters = () => {}
   try {
-    const scale = options.pixelRatio ?? 2
+    const requestedScale = options.pixelRatio ?? 2
+    const scale = isIosDevice()
+      ? Math.min(requestedScale, Math.min(window.devicePixelRatio || 1, 2))
+      : requestedScale
     const quality = options.quality ?? 0.92
     restoreAgentIconRasters = await prepareAgentIconRasters(node, scale)
     // The clone is laid out again inside an SVG image, with every box fixed at its size
@@ -479,7 +482,9 @@ export async function downloadConversationImage(
   link.click()
   link.remove()
 
-  URL.revokeObjectURL(url)
+  // Safari reads the blob URL asynchronously after link.click(); deferring
+  // revocation keeps Safari from aborting the download with an empty file.
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
   return { ok: true, method: 'download' }
 }
 

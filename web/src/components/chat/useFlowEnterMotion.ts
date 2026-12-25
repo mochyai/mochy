@@ -1,4 +1,5 @@
 import { inject, nextTick, onUnmounted, watch, type Ref } from 'vue'
+import { onViewportResize } from '@/shared/composables/useViewportWidth'
 import { captureBottomAnchorKey } from './messageBubble/useStickToBottom'
 import { springDriver, writeLengths, type SpringDriver } from '@/shared/motion/springAnimate'
 import { FLOW_EASING, MOTION, layoutDuration, layoutSpring } from '@/shared/motion/tokens'
@@ -237,11 +238,10 @@ export function useFlowEnterMotion(
     for (const el of [...entries.keys()]) cancel(el)
   }
   media.addEventListener?.('change', cancelAll)
-  window.addEventListener('resize', cancelAll)
+  onViewportResize(cancelAll)
   onUnmounted(() => {
     cancelAll()
     media.removeEventListener?.('change', cancelAll)
-    window.removeEventListener('resize', cancelAll)
   })
   return { beforeEnter, enter, leave, cancel }
 }

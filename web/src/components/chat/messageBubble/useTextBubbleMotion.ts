@@ -2,6 +2,7 @@ import { inject, onUnmounted, watch, type Ref } from 'vue'
 import { captureBottomAnchorKey } from './useStickToBottom'
 import { followCritically } from '@/shared/motion/spring'
 import { MOTION } from '@/shared/motion/tokens'
+import { subscribeViewportResize } from '@/shared/composables/useViewportWidth'
 import type { FirstTextReveal } from './firstTextReveal'
 
 // The stream spring (src/shared/motion/tokens.ts), integrated per frame here; the
@@ -65,6 +66,7 @@ export function useTextBubbleMotion(options: {
   const captureBottomAnchor = inject(captureBottomAnchorKey, () => () => {})
   let observer: MutationObserver | undefined
   let resizeObserver: ResizeObserver | undefined
+  let stopViewportResize: (() => void) | undefined
   let frame: number | undefined
   let restore: (() => void) | undefined
   let measure: (() => void) | undefined
@@ -86,7 +88,8 @@ export function useTextBubbleMotion(options: {
     generation++
     document.fonts?.removeEventListener('loadingdone', fontsLoaded)
     clearTimeout(releaseTimer)
-    window.removeEventListener('resize', start)
+    stopViewportResize?.()
+    stopViewportResize = undefined
     media.removeEventListener('change', start)
     observer?.disconnect()
     resizeObserver?.disconnect()
@@ -124,7 +127,7 @@ export function useTextBubbleMotion(options: {
       handed?.firstText?.dispose()
       return
     }
-    window.addEventListener('resize', start)
+    stopViewportResize = subscribeViewportResize(start)
     media.addEventListener('change', start)
     if (settling) scheduleRelease()
     const bubble = options.bubble.value

@@ -198,14 +198,16 @@ const fromModel = (): ModelDraft => {
 }
 
 // The model loads late, or changes elsewhere: the form follows it while nothing is typed.
-const { draft, dirty, error, done, hasUnsavedChanges, reset } = useSettingsDraft<ModelDraft>({
-  initial: fromModel,
-  syncWhen: model,
-  requireTruthySync: true,
-  onReset: () => {
-    probeStatus.value = ''
-  },
-})
+const { draft, saved, dirty, error, done, hasUnsavedChanges, reset } = useSettingsDraft<ModelDraft>(
+  {
+    initial: fromModel,
+    syncWhen: model,
+    requireTruthySync: true,
+    onReset: () => {
+      probeStatus.value = ''
+    },
+  }
+)
 const owned = computed(() => world.value.entries.flatMap((e) => (e.provider ? [e.provider] : [])))
 const target = computed(() => ({
   id: draft.value.id,

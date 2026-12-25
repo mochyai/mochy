@@ -9,7 +9,7 @@ import {
   type EyeSet,
   type MotionTrack,
 } from './agentSymbolMotion'
-import { runStatusState } from './agentState'
+import { runStatusState } from '@/components/chat/agentState'
 
 const motion = buildAgentMotion()
 const tracks = Object.keys(motion) as (keyof typeof motion)[]
