@@ -92,7 +92,7 @@ func TestSelect(t *testing.T) {
 	}
 	for name, tr := range traits {
 		wantIdem := tool.Yes
-		if name == app.ToolWriteFile || name == app.ToolEditFile || name == app.ToolDeleteFile || name == app.ToolWriteStdin || name == domain.ToolMove {
+		if name == app.ToolWriteFile || name == app.ToolEditFile || name == app.ToolDeleteFile || name == app.ToolWriteStdin || name == domain.ToolCopy || name == domain.ToolMove {
 			wantIdem = tool.No
 		}
 		if tr.Idempotent != wantIdem {
