@@ -93,12 +93,7 @@ export const setAccountCacheAccess = (allowed: () => boolean) => {
   canUseAccountCache = allowed
 }
 
-export const clearAccountCaches = () => {
-  for (const key of accountCaches) removeAppStorage(key)
-}
-
-const getStorage = (key: AppStorageKey): Storage | null => {
-  if (accountCaches.has(key) && canUseAccountCache && !canUseAccountCache()) return null
+const rawStorage = (): Storage | null => {
   if (typeof window === 'undefined') {
     return null
   }
@@ -107,6 +102,22 @@ const getStorage = (key: AppStorageKey): Storage | null => {
   } catch {
     return null
   }
+}
+
+// Always bypass canUseAccountCache() so logout and opt-out evict stale cached
+// entries even when account cache access is currently denied or unbound.
+export const clearAccountCaches = () => {
+  const storage = rawStorage()
+  if (!storage) {
+    return
+  }
+  ensureMigration(storage)
+  for (const key of accountCaches) safeRemoveItem(storage, toScopedKey(key))
+}
+
+const getStorage = (key: AppStorageKey): Storage | null => {
+  if (accountCaches.has(key) && canUseAccountCache && !canUseAccountCache()) return null
+  return rawStorage()
 }
 
 const toScopedKey = (key: AppStorageKey): string =>

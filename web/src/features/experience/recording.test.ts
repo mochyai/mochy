@@ -526,9 +526,8 @@ describe('what a turn holds (AI output only)', () => {
     seam.setTransport(impl)
     uninstall = recorder.installRecording()
     const { chatApiClient } = await import('@/shared/api/base')
-    // Read before consent: the snapshot still carries it.
-    await chatApiClient.get('/api/branches/s1/messages')
     recorder.setRecordingConsent(true)
+    await chatApiClient.get('/api/branches/s1/messages')
     const data = 'aGVsbG8='
     const actions = await shell({
       sendMessage: vi.fn(async () => {
@@ -1119,7 +1118,7 @@ describe('size', () => {
 })
 
 describe('state reads', () => {
-  it("starts a turn from its session's last history read alone, consent or not", async () => {
+  it("starts a turn from its session's last history read alone once consent is on", async () => {
     seam.setTransport(
       network(runs(), {
         '/api/branches/s1/messages': (config) =>
@@ -1135,6 +1134,7 @@ describe('state reads', () => {
     )
     uninstall = recorder.installRecording()
     const { chatApiClient } = await import('@/shared/api/base')
+    recorder.setRecordingConsent(true)
     await chatApiClient.get('/api/branches/s1/messages')
     await chatApiClient.get('/api/branches/s2/messages')
     // Global reads and the session's other reads are not where a turn starts.
@@ -1148,7 +1148,6 @@ describe('state reads', () => {
       'branches/s1/inbox',
     ])
       await chatApiClient.get(`/api/${path}`)
-    recorder.setRecordingConsent(true)
     await (await shell()).sendMessage({ text: 'hi' })
     await settle()
     const api = accepted()[0]!.body.events[0]!.meta?.api as Array<{ key: string; body: string }>
@@ -1159,12 +1158,59 @@ describe('state reads', () => {
     })
   })
 
+  it('does not retain history reads before consent, and clears stored state on opt-out or account reset', async () => {
+    seam.setTransport(
+      network(runs(), {
+        '/api/branches/s1/messages': (config) =>
+          (config.method ?? 'GET').toUpperCase() === 'GET'
+            ? { status: 200, data: { messages: ['private'] } }
+            : {
+                status: 202,
+                data: { run: 'run-s1', exec: 'e1', tree: 'tree_s1', branch: 's1', queued: false },
+              },
+      })
+    )
+    uninstall = recorder.installRecording()
+    const { chatApiClient } = await import('@/shared/api/base')
+    const { notifyAccountReset } = await import('@/shared/lib/accountReset')
+
+    // History read while consent is unknown or disabled must not be buffered.
+    await chatApiClient.get('/api/branches/s1/messages')
+    recorder.setRecordingConsent(false)
+    await chatApiClient.get('/api/branches/s1/messages')
+    recorder.setRecordingConsent(true)
+    await (await shell()).sendMessage({ text: 'after-consent' })
+    await settle()
+    expect(accepted()[0]!.body.events[0]!.meta?.api).toEqual([])
+
+    // History read while consent is enabled is cleared when consent turns off.
+    await chatApiClient.get('/api/branches/s1/messages')
+    recorder.setRecordingConsent(false)
+    recorder.setRecordingConsent(true)
+    await (await shell()).sendMessage({ text: 'after-reenable' })
+    await settle()
+    expect(accepted()[1]!.body.events[0]!.meta?.api).toEqual([])
+
+    // Account reset clears both consent confirmation and buffered histories.
+    await chatApiClient.get('/api/branches/s1/messages')
+    notifyAccountReset()
+    await (await shell()).sendMessage({ text: 'after-reset-without-consent' })
+    await settle()
+    expect(accepted()).toHaveLength(2)
+
+    recorder.setRecordingConsent(true)
+    await (await shell()).sendMessage({ text: 'after-reset-with-consent' })
+    await settle()
+    expect(accepted()).toHaveLength(3)
+    expect(accepted()[2]!.body.events[0]!.meta?.api).toEqual([])
+  })
+
   it('a new conversation starts with no history; a branch run with its source session', async () => {
     seam.setTransport(network(runs()))
     uninstall = recorder.installRecording()
     const { chatApiClient } = await import('@/shared/api/base')
-    await chatApiClient.get('/api/branches/s1/messages')
     recorder.setRecordingConsent(true)
+    await chatApiClient.get('/api/branches/s1/messages')
     const actions = await shell({
       sendMessage: vi.fn(async () => {
         // A new conversation posts to /api/trees; the 202 binds tree & branch onto the turn.
@@ -1247,8 +1293,8 @@ describe('state reads', () => {
     seam.setTransport(network(runs()))
     uninstall = recorder.installRecording()
     const { chatApiClient } = await import('@/shared/api/base')
-    for (let i = 0; i <= 20; i++) await chatApiClient.get(`/api/branches/x${i}/messages`)
     recorder.setRecordingConsent(true)
+    for (let i = 0; i <= 20; i++) await chatApiClient.get(`/api/branches/x${i}/messages`)
     store.conversations.push(conversation('x0'), conversation('x1'))
     const actions = await shell()
     // x0, read first, is gone; x1 is the oldest kept.

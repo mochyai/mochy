@@ -396,11 +396,27 @@ describe('account changes', () => {
       oldTab.removeAppStorage(key)
       expect(currentTab.readAppStorage(key)).toBe('current')
     }
-    oldTab.clearAccountCaches()
-    for (const key of keys) expect(currentTab.readAppStorage(key)).toBe('current')
 
     oldTab.writeAppStorage('theme', 'dark')
     expect(currentTab.readAppStorage('theme')).toBe('dark')
+  })
+
+  it('clears stale account caches on logout even when account cache access is unbound', async () => {
+    logoutApi.mockResolvedValueOnce(undefined)
+    const { useAuth } = await loadUseAuth()
+    const storage = await import('@/shared/lib/storage/appStorage')
+    const owner = await import('@/shared/lib/storage/accountOwner')
+    storage.writeAppStorage('conversationList', 'stale-conversations')
+    storage.writeAppStorage('modelCatalog', 'stale-models')
+    owner.bindAccountStorage(null)
+    expect(storage.readAppStorage('conversationList')).toBeNull()
+
+    await useAuth().logout()
+
+    owner.bindAccountStorage('owner-a')
+    storage.writeAppStorage('accountOwner', 'owner-a')
+    expect(storage.readAppStorage('conversationList')).toBeNull()
+    expect(storage.readAppStorage('modelCatalog')).toBeNull()
   })
 
   it('keeps local caches usable when authentication is disabled', async () => {
