@@ -14,7 +14,7 @@ import (
 // matches the original stream. A resumed stream carries ResumeCursor and
 // LiveCursor (plus RoundAfter for ?from=round) and emits CUSTOM replay_end
 // once LiveSeq has been shown. Lost signals a voided/evicted cursor (emit
-// RUN_STARTED without LiveCursor then abort); Done signals a cursor already
+// RUN_STARTED without LiveCursor then end cleanly); Done signals a cursor already
 // past the Seal of a completed execution (return 404).
 type Plan struct {
 	Cursor       kernel.Cursor

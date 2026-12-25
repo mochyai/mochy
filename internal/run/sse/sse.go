@@ -237,7 +237,7 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if plan.Lost {
-		panic(http.ErrAbortHandler)
+		return
 	}
 	ctx := out.Context()
 	stopKeepalive := out.Keepalive(httpkit.Keepalive)
@@ -318,7 +318,7 @@ func lost(ctx context.Context, err error) bool {
 	if errors.Is(context.Cause(ctx), http.ErrServerClosed) {
 		return true
 	}
-	return err != nil && ctx.Err() == nil && !errors.Is(err, httpkit.ErrWrite)
+	return err != nil && ctx.Err() == nil && !errors.Is(err, httpkit.ErrWrite) && !errors.Is(err, errRestarted)
 }
 
 // writer encodes the stream's events in its profile onto the shared SSE

@@ -172,13 +172,27 @@ func (h *handler) readOutput(ctx context.Context, term execenv.Terminal, output 
 		n, err := term.Read(buf)
 		if n > 0 {
 			last.Store(h.clk.Now().UnixNano())
+			frame := append([]byte(nil), buf[:n]...)
 			select {
-			case output <- append([]byte(nil), buf[:n]...):
+			case output <- frame:
 			case <-ctx.Done():
 				return
 			default:
-				send(ctx, events, event{kind: "error", code: "output_backpressure", message: "terminal output exceeded the browser read rate"})
-				return
+				wait := h.backpressureTimeout
+				if wait <= 0 {
+					wait = backpressureTimeout
+				}
+				timer := time.NewTimer(wait)
+				select {
+				case output <- frame:
+					timer.Stop()
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+					send(ctx, events, event{kind: "error", code: "output_backpressure", message: "terminal output exceeded the browser read rate"})
+					return
+				}
 			}
 		}
 		if err == nil {
