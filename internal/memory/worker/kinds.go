@@ -48,9 +48,17 @@ func Kinds(svc *app.Service) []workapp.KindReg {
 
 // Terminal returns memory's work terminal hooks.
 func Terminal(svc *app.Service) map[workdomain.KindName]func(context.Context, store.Tx, workdomain.Item, workdomain.ItemTerminated, kernel.LeaseRef) error {
+	deadBackoff := func(ctx context.Context, tx store.Tx, it workdomain.Item, ev workdomain.ItemTerminated, _ kernel.LeaseRef) error {
+		if ev.State != workdomain.Dead {
+			return nil
+		}
+		return svc.WorkDead(ctx, tx, ev.Kind, it.Payload())
+	}
 	return map[workdomain.KindName]func(context.Context, store.Tx, workdomain.Item, workdomain.ItemTerminated, kernel.LeaseRef) error{
 		app.KindReset: func(ctx context.Context, tx store.Tx, it workdomain.Item, _ workdomain.ItemTerminated, _ kernel.LeaseRef) error {
 			return svc.ResetEnded(ctx, tx, it.Payload())
 		},
+		app.KindMaintain: deadBackoff,
+		app.KindRefresh:  deadBackoff,
 	}
 }

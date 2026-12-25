@@ -45,8 +45,12 @@ func (s *Service) Refresh(ctx context.Context, in workapp.AttemptInput) workdoma
 	}
 	if skippedOwnerEdit {
 		now := s.d.Clock.Now()
-		if err := s.inEpoch(ctx, t.Owner, t.ScopeID, t.Epoch, func(ctx context.Context, tx store.Tx, _ Repos) error {
-			return s.scheduleMaintainTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, now)
+		if err := s.inEpoch(ctx, t.Owner, t.ScopeID, t.Epoch, func(ctx context.Context, tx store.Tx, _ Repos, st domain.MemoryState) error {
+			due := now
+			if st.BackoffUntil != nil && st.BackoffUntil.After(now) {
+				due = later(due, *st.BackoffUntil)
+			}
+			return s.scheduleMaintainTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, due)
 		}); err != nil {
 			return s.failed(ctx, err)
 		}
@@ -87,13 +91,50 @@ func (s *Service) Cleanup(ctx context.Context, in workapp.AttemptInput) workdoma
 	}
 	if t.Succeeded && !t.RefreshScheduled && s.d.Work != nil {
 		now := s.d.Clock.Now()
-		if err := s.inEpoch(ctx, t.Owner, t.ScopeID, t.Epoch, func(ctx context.Context, tx store.Tx, _ Repos) error {
+		if err := s.inEpoch(ctx, t.Owner, t.ScopeID, t.Epoch, func(ctx context.Context, tx store.Tx, _ Repos, _ domain.MemoryState) error {
 			return s.scheduleRefreshTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, now)
 		}); err != nil {
 			return s.failed(ctx, err)
 		}
 	}
 	return succeededOutcome
+}
+
+// WorkDead runs in the Terminal hook transaction when a KindMaintain or
+// KindRefresh item exhausts its work retries and transitions to Dead. It
+// records bounded exponential failure backoff in memory_state and reschedules
+// the item at the backed-off time so repeated infrastructure or cloud failures
+// neither spin in a zero-delay retry loop nor silently abandon pending work.
+func (s *Service) WorkDead(ctx context.Context, tx store.Tx, kind workdomain.KindName, payload []byte) error {
+	t, err := ParseTask(payload)
+	if err != nil {
+		return nil
+	}
+	repos := s.d.Bind(tx)
+	set, _, err := repos.Settings.Get(ctx, t.Owner)
+	if err != nil || !set.Enabled() {
+		return err
+	}
+	if err := repos.V2.LockScope(t.Owner, t.ScopeID); err != nil {
+		return err
+	}
+	st, _, err := repos.V2.GetState(t.Owner, t.ScopeID)
+	if err != nil || st.ResetEpoch != t.Epoch {
+		return err
+	}
+	now := s.d.Clock.Now()
+	backoffAt := now.Add(domain.ComputeBackoff(st.FailCount + 1))
+	if _, err := repos.V2.RecordRunFailure(t.Owner, t.ScopeID, backoffAt, now); err != nil {
+		return err
+	}
+	switch kind {
+	case KindMaintain:
+		return s.scheduleMaintainTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, backoffAt)
+	case KindRefresh:
+		return s.scheduleRefreshTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, backoffAt)
+	default:
+		return nil
+	}
 }
 
 // DrainLegacy hands off any queued legacy v1 work items (memory.generate,

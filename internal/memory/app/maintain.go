@@ -98,8 +98,18 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 				return err
 			}
 			var err error
+			curSt, _, err := r.V2.GetState(t.Owner, t.ScopeID)
+			if err != nil {
+				return err
+			}
 			released, err = r.V2.ReleaseActiveRun(t.Owner, t.ScopeID, staleRun, now)
 			if err != nil || !released {
+				return err
+			}
+			// Record bounded exponential failure backoff when a librarian run
+			// disappears without RunEnded reaching memory so repeated crashes
+			// cannot spin in a zero-delay retry loop.
+			if _, err := r.V2.RecordRunFailure(t.Owner, t.ScopeID, now.Add(domain.ComputeBackoff(curSt.FailCount+1)), now); err != nil {
 				return err
 			}
 			nextGS, err = r.V2.GetGardenState(t.Owner, t.ScopeID)
@@ -258,14 +268,14 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 					return err
 				}
 				var nextDue *time.Time
-				if settleTo < p.Head {
+				if settleTo > c.BranchUpToSeq && settleTo < p.Head {
 					nextDue = &now
 				} else if s.d.Conv != nil {
 					v, err := s.d.Conv.Bind(tx, nil).Branches().ReadView(ctx, c.BranchID)
 					if err != nil && !isGone(err) {
 						return err
 					}
-					if err == nil && v.Head > settleTo {
+					if err == nil && v.Head > max(settleTo, c.BranchUpToSeq) {
 						nextDue = &now
 					}
 				}
@@ -313,9 +323,10 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 	return succeededOutcome
 }
 
-// retryAt sets the owner's maintain item to at.
+// retryAt sets the owner's maintain item to at under LockScope and reset_epoch
+// fencing so a concurrent Reset or Wake cannot be overwritten.
 func (s *Service) retryAt(ctx context.Context, t Task, epoch int64, at time.Time) workdomain.Outcome {
-	if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+	if err := s.inEpoch(ctx, t.Owner, t.ScopeID, epoch, func(ctx context.Context, tx store.Tx, _ Repos, _ domain.MemoryState) error {
 		return s.scheduleMaintainTx(ctx, tx, t.Owner, t.ScopeID, epoch, at)
 	}); err != nil {
 		return s.failed(ctx, err)

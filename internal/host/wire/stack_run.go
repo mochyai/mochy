@@ -22,11 +22,11 @@ import (
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// buildUseCases builds environment, the monitor, tools, the loop, run and
-// the job use cases on the stores, and adds run's and the monitor's hooks
-// to terminal.
+// buildUseCases builds environment, the monitor, tools, admission, memory, the
+// loop, run and the job use cases on the stores, and adds run's, memory's and
+// the monitor's hooks to terminal.
 func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdomain.DeploymentPlan, opt Options,
-	terminal map[workdomain.KindName]workapp.TerminalHook) error {
+	install string, terminal map[workdomain.KindName]workapp.TerminalHook) error {
 	machines := s.Machine.Service
 	apply := envapp.NewApplyMountApproval(s.Machine.Service, machines, s.DB, environmentdata.Binder(s.DB), s.Clock)
 	s.Questions = tx.Questions()
@@ -72,8 +72,14 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		runapp.WithFirstAttempt(s.localClaim()), runapp.WithMounts(envapp.NewSessionMachine(s.Env, access, machines, s.Clock).WithSandbox(sandbox)),
 		runapp.WithCloudSpace(!opt.DisableCloudSpace),
 		runapp.WithBranchAccess(access))
+	if err := s.buildMemory(opt.Memory, plan.Cfg.MemoryDir, install, terminal); err != nil {
+		return err
+	}
 	if s.Memory != nil {
-		s.Memory.SetAdmission(s.Admission)
+		tx.RunEnded = append(tx.RunEnded, s.Memory.OnRunEnded)
+	}
+	if opt.Titles.Enabled {
+		tx.RunEnded = append(tx.RunEnded, s.Titles.OnRunEnded)
 	}
 	attempts := runapp.NewAttempts(runapp.AttemptsDeps{Runs: s.Runs, Branches: branches, Config: cfg,
 		Models: s.Model.Models, Drive: s.buildDriver(tx, world).Drive, Drain: s.drain,

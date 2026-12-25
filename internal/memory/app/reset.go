@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -200,6 +201,108 @@ func (s *Service) assertResetOwnerTx(ctx context.Context, tx store.Tx, o kernel.
 	}
 	if st.ResetEpoch != expectedEpoch {
 		return domain.ErrEpochMismatch
+	}
+	return nil
+}
+
+// assertResetOwnerRead verifies reset_epoch == expectedEpoch and KindReset item
+// ownership in a read-only store.Snapshot (safe inside Local.DeleteIf preCheck
+// while holding Local.mu without opening a DB write transaction).
+func (s *Service) assertResetOwnerRead(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64, item workdomain.ItemID, fromRequest bool) error {
+	if s.d.BindRead == nil {
+		return errors.New("memory: ReadBinder is required for read-only reset checks")
+	}
+	return s.d.DB.Read(ctx, func(ctx context.Context, sn store.Snapshot) error {
+		if s.d.Work != nil && item != "" {
+			items, err := s.d.Work.LiveAt(ctx, sn, KindReset, string(ownerKey(o)))
+			if err != nil {
+				return err
+			}
+			var found bool
+			var matched workapp.LiveItem
+			for _, it := range items {
+				if it.ID == item {
+					found = true
+					matched = it
+					break
+				}
+			}
+			if !found {
+				return domain.ErrEpochMismatch
+			}
+			if fromRequest {
+				if matched.Started {
+					return domain.ErrEpochMismatch
+				}
+			} else if !matched.Running || !matched.Started {
+				return domain.ErrEpochMismatch
+			}
+		}
+		st, _, err := s.d.BindRead(sn).GetState(o, scopeID)
+		if err != nil {
+			return err
+		}
+		if st.ResetEpoch != expectedEpoch {
+			return domain.ErrEpochMismatch
+		}
+		return nil
+	})
+}
+
+// emptyRoot deletes every file of o's memory root while reset_epoch still
+// equals expectedEpoch and the tracked reset item remains owned by this caller.
+//
+// On cloud space (LocalRoot == ""), each delete runs inside a LockScope
+// transaction alongside assertResetOwnerTx via files.DeleteEntry.DeleteIn (pure
+// DB metadata; zero host-FS I/O inside InTx).
+//
+// On desktop local disk (LocalRoot != ""), host-FS file deletion runs strictly
+// outside any DB write InTx via Local.DeleteIf, re-checking reset_epoch and
+// reset ownership via a read-only snapshot under Local.mu before each unlink
+// (plus a DB-only lease check before each file when running as ResetItem).
+func (s *Service) emptyRoot(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64, item workdomain.ItemID, fromRequest bool, lease *kernel.LeaseRef) error {
+	var txOpts []store.TxOption
+	if lease != nil {
+		txOpts = append(txOpts, store.Fenced(*lease))
+	}
+	// Preflight ownership check performs no writes and runs assertResetOwnerTx
+	// directly (without store.Fenced preempting the !it.Running check) so a
+	// backing-off item returns ErrEpochMismatch (no-op) while a running item
+	// with a stale lease fails Leases().Check with ErrLeaseLost.
+	if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		return s.assertResetOwnerTx(ctx, tx, o, scopeID, expectedEpoch, item, fromRequest, lease)
+	}); err != nil {
+		return err
+	}
+	all, err := s.d.Cloud.List(ctx, o)
+	if err != nil {
+		return err
+	}
+	local := s.d.Cloud.LocalRoot() != ""
+	for p, lf := range all {
+		var derr error
+		if local {
+			if !fromRequest && lease != nil {
+				if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+					return s.assertResetOwnerTx(ctx, tx, o, scopeID, expectedEpoch, item, fromRequest, lease)
+				}, txOpts...); err != nil {
+					return err
+				}
+			}
+			derr = s.d.Cloud.DeleteIf(ctx, o, p, lf.Token, func(pctx context.Context) error {
+				return s.assertResetOwnerRead(pctx, o, scopeID, expectedEpoch, item, fromRequest)
+			})
+		} else {
+			derr = s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+				if err := s.assertResetOwnerTx(ctx, tx, o, scopeID, expectedEpoch, item, fromRequest, lease); err != nil {
+					return err
+				}
+				return s.d.Cloud.DeleteIn(ctx, tx, o, p, lf.Token)
+			}, txOpts...)
+		}
+		if derr != nil && !errors.Is(derr, fs.ErrNotExist) && !errors.Is(derr, ErrConflict) {
+			return derr
+		}
 	}
 	return nil
 }

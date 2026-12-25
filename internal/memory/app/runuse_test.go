@@ -144,6 +144,9 @@ func (fakeCloud) Read(context.Context, kernel.OwnerID, string) ([]byte, string, 
 }
 func (fakeCloud) Write(context.Context, kernel.OwnerID, string, []byte, string) error { return nil }
 func (fakeCloud) Delete(context.Context, kernel.OwnerID, string, string) error        { return nil }
+func (fakeCloud) DeleteIf(context.Context, kernel.OwnerID, string, string, func(context.Context) error) error {
+	return nil
+}
 func (fakeCloud) DeleteIn(context.Context, store.Tx, kernel.OwnerID, string, string) error {
 	return nil
 }

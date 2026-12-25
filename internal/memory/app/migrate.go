@@ -297,7 +297,7 @@ func (s *Service) migrateLegacy(ctx context.Context, o kernel.OwnerID, scopeID s
 			}
 			listed[rel], wroteAny = domain.ListedFile{Token: "migrated"}, true
 		}
-		return s.tx.do(ctx, func(r Repos) error {
+		return s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(_ context.Context, _ store.Tx, r Repos, _ domain.MemoryState) error {
 			_, err := r.V2.MarkMigrated(o, scopeID, c.ID, s.d.Clock.Now())
 			return err
 		})

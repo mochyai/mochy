@@ -9,6 +9,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // globalMovedKey records in the migration ledger that a scope's global part
@@ -40,7 +41,7 @@ func (s *Service) settleGlobalDir(ctx context.Context, o kernel.OwnerID, scopeID
 	if err := s.moveLegacyGlobal(ctx, o, scopeID, epoch); err != nil {
 		return err
 	}
-	return s.tx.do(ctx, func(r Repos) error {
+	return s.inActiveScope(ctx, o, scopeID, epoch, func(_ context.Context, _ store.Tx, r Repos, _ domain.MemoryState) error {
 		_, err := r.V2.MarkMigrated(o, scopeID, globalMovedKey, s.d.Clock.Now())
 		return err
 	})

@@ -82,6 +82,10 @@ func (c *clouds) Delete(ctx context.Context, o kernel.OwnerID, p string, expecte
 	return c.of(o).Delete(ctx, o, p, expected)
 }
 
+func (c *clouds) DeleteIf(ctx context.Context, o kernel.OwnerID, p string, expected string, preCheck func(context.Context) error) error {
+	return c.of(o).DeleteIf(ctx, o, p, expected, preCheck)
+}
+
 func (c *clouds) DeleteIn(ctx context.Context, tx store.Tx, o kernel.OwnerID, p string, expected string) error {
 	return c.of(o).DeleteIn(ctx, tx, o, p, expected)
 }
@@ -177,6 +181,15 @@ func (c *cloud) put(p string, data []byte) {
 	c.n++
 	sum := sha256.Sum256(data)
 	c.files[p], c.tokens[p] = data, fmt.Sprintf("%s-%d", hex.EncodeToString(sum[:4]), c.n)
+}
+
+func (c *cloud) DeleteIf(ctx context.Context, o kernel.OwnerID, p string, expected string, preCheck func(context.Context) error) error {
+	if preCheck != nil {
+		if err := preCheck(ctx); err != nil {
+			return err
+		}
+	}
+	return c.Delete(ctx, o, p, expected)
 }
 
 func (c *cloud) DeleteIn(ctx context.Context, _ store.Tx, o kernel.OwnerID, p string, expected string) error {

@@ -72,8 +72,28 @@ func updateSingleBaselineIn(v2 V2Repo, o kernel.OwnerID, scopeID string, st doma
 
 // removeSectionSummary deletes an empty non-global section's summary file (when
 // present, guarded by expectedFile) and clears its summary baselines under
-// LockScope fencing.
+// LockScope fencing. On desktop local disk, file deletion runs outside DB InTx
+// via DeleteIf with a read-only epoch/baseline preCheck under Local.mu.
 func (s *Service) removeSectionSummary(ctx context.Context, o kernel.OwnerID, scopeID, relPath, expectedFile, observedBase string, fileExists bool, expectedEpoch int64) error {
+	if s.d.Cloud.LocalRoot() != "" {
+		if fileExists {
+			preCheck := s.localActivePreCheck(o, scopeID, expectedEpoch, func(st domain.MemoryState) error {
+				if st.LastTokens[relPath] != observedBase {
+					return ErrConflict
+				}
+				return nil
+			})
+			if err := s.d.Cloud.DeleteIf(ctx, o, relPath, expectedFile, preCheck); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		return s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(_ context.Context, _ store.Tx, r Repos, st domain.MemoryState) error {
+			if st.LastTokens[relPath] != observedBase {
+				return ErrConflict
+			}
+			return deleteSingleBaselineIn(r.V2, o, scopeID, st, relPath)
+		})
+	}
 	return s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(ctx context.Context, tx store.Tx, r Repos, st domain.MemoryState) error {
 		if st.LastTokens[relPath] != observedBase {
 			return ErrConflict

@@ -145,5 +145,10 @@ type Cloud interface {
 	Read(ctx context.Context, o kernel.OwnerID, p string) ([]byte, string, error)
 	Write(ctx context.Context, o kernel.OwnerID, p string, data []byte, expected string) error
 	Delete(ctx context.Context, o kernel.OwnerID, p string, expected string) error
+	// DeleteIf runs preCheck and deletes p under strict CAS. On the local
+	// filesystem adapter (LocalRoot != ""), preCheck and the delete run
+	// serialized under Local.mu outside any DB write Tx; preCheck must perform
+	// read-only checks only.
+	DeleteIf(ctx context.Context, o kernel.OwnerID, p string, expected string, preCheck func(context.Context) error) error
 	DeleteIn(ctx context.Context, tx store.Tx, o kernel.OwnerID, p string, expected string) error
 }
