@@ -149,8 +149,12 @@ func (p *Provider) Ensure(ctx context.Context, key execenv.WorldKey, spec execen
 			if call.err != nil {
 				return execenv.Ref{}, call.err
 			}
-			// Re-verify ownership on shared flight result.
-			if detail, derr := p.getSandbox(ctx, call.ref.Handle); derr == nil && detail.Metadata[p.ownerLabel()] != string(spec.Owner) {
+			// Re-verify ownership on shared flight result; fail closed on lookup error.
+			detail, derr := p.getSandbox(ctx, call.ref.Handle)
+			if derr != nil {
+				return execenv.Ref{}, derr
+			}
+			if detail.Metadata[p.ownerLabel()] != string(spec.Owner) {
 				return execenv.Ref{}, fmt.Errorf("%w: world %s belongs to another owner", execenv.ErrNotFound, key)
 			}
 			return call.ref, nil

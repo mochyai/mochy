@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -217,7 +218,7 @@ func (p *Provider) DaemonStatus(ctx context.Context) (execenv.DaemonStatus, erro
 	}
 
 	now := p.clock.Now()
-	bootKey := daemonBootKey(info)
+	bootKey := p.daemonBootKey(info)
 	p.isoMu.Lock()
 	cache := p.isoCache
 	p.isoMu.Unlock()
@@ -283,7 +284,7 @@ func (p *Provider) VerifyIsolation(ctx context.Context) (IsolationReport, error)
 	}
 	info := res.Info
 	now := p.clock.Now()
-	bootKey := daemonBootKey(info)
+	bootKey := p.daemonBootKey(info)
 
 	p.isoMu.Lock()
 	p.infoCache = &daemonInfoCache{info: info, checkedAt: now}
@@ -610,8 +611,29 @@ func sortedRuntimeNames(info system.Info) []string {
 	return names
 }
 
-func daemonBootKey(info system.Info) string {
-	return info.KernelVersion + "|" + info.OperatingSystem + "|" + info.DefaultRuntime
+// readHostBootID reads the Linux kernel boot UUID when available so host
+// reboots (which can flush non-persistent firewall rules) invalidate cached
+// isolation verification results even when kernel/OS strings are unchanged.
+var readHostBootID = func() string {
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (p *Provider) daemonBootKey(info system.Info) string {
+	return strings.Join([]string{
+		readHostBootID(),
+		info.KernelVersion,
+		info.OperatingSystem,
+		info.DefaultRuntime,
+		strings.TrimSpace(p.cfg.NetworkMode),
+		strings.TrimSpace(p.cfg.BridgeName),
+		strings.TrimSpace(p.cfg.BridgeSubnet),
+		strings.TrimSpace(p.cfg.BlockedCIDRs),
+		strings.TrimSpace(p.cfg.Runtime),
+	}, "|")
 }
 
 func parseDaemonTime(raw string) time.Time {

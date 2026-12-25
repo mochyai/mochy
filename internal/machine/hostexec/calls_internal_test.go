@@ -4,6 +4,8 @@ package hostexec
 
 import (
 	"bytes"
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/machine/proto"
@@ -64,5 +66,32 @@ func TestAckClearsAndReleasesUnacked(t *testing.T) {
 	x.mu.Unlock()
 	if !stillTracked || !unackedNil || !allCleared {
 		t.Fatalf("after full ack: tracked=%v unackedNil=%v allCleared=%v", stillTracked, unackedNil, allCleared)
+	}
+}
+
+// A panic inside a call goroutine is recovered into OutcomeFailed rather than
+// crashing the host process.
+func TestRunRecoversPanicIntoFailedEnd(t *testing.T) {
+	x, err := New(Config{Dir: t.TempDir(), BootID: "boot", Shell: "/bin/sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(x.Close)
+
+	const panicOp = "test.panic"
+	handlers[panicOp] = func(*Executor, context.Context, []byte) (any, error) {
+		panic("boom-in-handler")
+	}
+	t.Cleanup(func() { delete(handlers, panicOp) })
+
+	done := make(chan proto.Chunk, 4)
+	x.Attach(1, proto.Current, func(ch proto.Chunk) {
+		done <- ch
+	})
+	x.Call(proto.Call{ID: "c-panic", Kind: panicOp, TimeoutMS: 5000})
+
+	ch := <-done
+	if ch.End == nil || ch.End.Outcome != proto.OutcomeFailed || !strings.Contains(ch.End.Detail, "boom-in-handler") {
+		t.Fatalf("panic end = %+v, want OutcomeFailed naming panic", ch.End)
 	}
 }

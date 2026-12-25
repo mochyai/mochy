@@ -330,25 +330,33 @@ func testBranchBoundaryAndFocusWorld(t *testing.T, db store.DB) {
 		t.Fatalf("isolated child = %+v", child.Snapshot())
 	}
 
-	// Live lock toggle updates trust, boundary_id, env_locked, and focus_world_id under version CAS.
-	unlocked, uv, err := r.Get(ctx, "b-iso")
-	must(t, "get before unlock", err)
-	unlocked.FocusWorld("w-iso-2", domain.SandboxFocus{Key: "isolated/bound-uuid-1", Handle: "c2"})
-	unlocked.SetEnvLocked(false)
-	uv, err = r.Save(ctx, unlocked, uv)
+	// Explicit isolated boundaries cannot be downgraded to personal via SetEnvLocked(false).
+	isoLocked, _, err := r.Get(ctx, "b-iso")
+	must(t, "get before unlock attempt", err)
+	if isoLocked.SetEnvLocked(false) || !isoLocked.EnvLocked() || isoLocked.Boundary() != domain.IsolatedBoundary("bound-uuid-1") {
+		t.Fatalf("explicit isolated boundary downgraded: locked=%v boundary=%+v", isoLocked.EnvLocked(), isoLocked.Boundary())
+	}
+
+	// Live lock toggle on a personal branch updates trust, boundary_id, env_locked, and focus_world_id under version CAS.
+	live := domain.NewBranchEnv("b-live", owner, "t-live")
+	live.FocusWorld("w-iso-2", domain.SandboxFocus{Key: "branch/b-live", Handle: "c2"})
+	lv, err := r.Save(ctx, live, 0)
+	must(t, "insert live", err)
+	live.SetEnvLocked(true)
+	lv, err = r.Save(ctx, live, lv)
+	must(t, "save locked", err)
+	afterLock, _, err := r.Get(ctx, "b-live")
+	must(t, "get after lock", err)
+	if !afterLock.EnvLocked() || afterLock.Boundary() != domain.IsolatedBoundary("lock-t-live") || !afterLock.WorldMounted("w-iso-2") {
+		t.Fatalf("after lock: locked=%v boundary=%+v mountedWorlds=%v", afterLock.EnvLocked(), afterLock.Boundary(), afterLock.MountedWorlds())
+	}
+	afterLock.SetEnvLocked(false)
+	_, err = r.Save(ctx, afterLock, lv)
 	must(t, "save unlocked", err)
-	afterUnlock, _, err := r.Get(ctx, "b-iso")
+	afterUnlock, _, err := r.Get(ctx, "b-live")
 	must(t, "get after unlock", err)
 	if afterUnlock.EnvLocked() || afterUnlock.Boundary() != domain.PersonalBoundary() || afterUnlock.FocusWorldID() != "w-iso-2" {
 		t.Fatalf("after unlock: locked=%v boundary=%+v focusWorldID=%q", afterUnlock.EnvLocked(), afterUnlock.Boundary(), afterUnlock.FocusWorldID())
-	}
-	afterUnlock.SetEnvLocked(true)
-	_, err = r.Save(ctx, afterUnlock, uv)
-	must(t, "save relocked", err)
-	afterRelock, _, err := r.Get(ctx, "b-iso")
-	must(t, "get after relock", err)
-	if !afterRelock.EnvLocked() || afterRelock.Boundary() != domain.IsolatedBoundary("lock-t-iso") || !afterRelock.WorldMounted("w-iso-2") {
-		t.Fatalf("after relock: locked=%v boundary=%+v mountedWorlds=%v", afterRelock.EnvLocked(), afterRelock.Boundary(), afterRelock.MountedWorlds())
 	}
 
 	// BackfillBranchFocusWorldID sets focus_world_id only when empty.

@@ -21,6 +21,7 @@ import (
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/store"
 )
 
@@ -259,7 +260,9 @@ func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID s
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	addVary(w.Header(), "Service-Worker")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	// Only GET may consume a single-use ticket; HEAD probes must never burn it.
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -321,6 +324,16 @@ func (h *Handler) dialGrant(ctx context.Context, g domain.PreviewGrant, cg *cach
 			return nil, rerr
 		}
 		conn, err = h.localDialer.DialLoopback(ctx, ref, g.Port)
+		if err != nil {
+			h.mu.Lock()
+			if cg.localRef == ref {
+				cg.localRef = execenv.Ref{}
+			}
+			h.mu.Unlock()
+			if errors.Is(err, execenv.ErrNotFound) {
+				h.InvalidateMachine(g.MachineID)
+			}
+		}
 	case domain.TargetSandbox:
 		if h.sandboxDialer == nil {
 			return nil, execenv.ErrUnsupported
@@ -516,6 +529,10 @@ func (h *Handler) watchLongLived(ctx context.Context, cancel context.CancelFunc,
 		}
 		sessionCh = h.watchSession(ctx, claims.SessionID, se)
 	}
+	var machineRevokeCh <-chan store.Hint
+	if g.TargetKind == domain.TargetLocalHost && h.hints != nil && g.Owner != "" {
+		machineRevokeCh = h.hints.Subscribe(ctx, machineapp.RevokedTopic(g.Owner))
+	}
 	for {
 		timer := h.clock.NewTimer(sessionPollEvery)
 		select {
@@ -524,6 +541,15 @@ func (h *Handler) watchLongLived(ctx context.Context, cancel context.CancelFunc,
 			return
 		case <-sessionCh:
 			timer.Stop()
+			cancel()
+			return
+		case _, ok := <-machineRevokeCh:
+			timer.Stop()
+			if !ok {
+				machineRevokeCh = nil
+				continue
+			}
+			h.InvalidateMachine(g.MachineID)
 			cancel()
 			return
 		case <-timer.C():
@@ -543,6 +569,13 @@ func (h *Handler) watchLongLived(ctx context.Context, cancel context.CancelFunc,
 				}
 				cancel()
 				return
+			}
+			if g.TargetKind == domain.TargetLocalHost && h.localProvisioner != nil {
+				if _, err := h.localProvisioner.Ensure(ctx, app.MachineKey(g.MachineID), execenv.Spec{Owner: g.Owner}); err != nil {
+					h.InvalidateMachine(g.MachineID)
+					cancel()
+					return
+				}
 			}
 			if claims.SessionID != "" && h.sessionAlive != nil {
 				alive, err := h.sessionAlive(ctx, claims.SessionID)

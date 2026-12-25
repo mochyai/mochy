@@ -93,7 +93,8 @@ type PathReq struct {
 }
 
 type ResolveRes struct {
-	Path string `json:"path"`
+	Path     string `json:"path"`
+	RealPath string `json:"real_path,omitempty"`
 }
 
 type Info struct {

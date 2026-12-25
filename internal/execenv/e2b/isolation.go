@@ -49,6 +49,11 @@ func (p *Provider) DaemonStatus(ctx context.Context) (execenv.DaemonStatus, erro
 		return st, err
 	}
 
+	if p.cfg.LegacyAPI {
+		st.IsolationError = "e2b: legacy_api disables per-sandbox envd authentication and cannot satisfy strong isolation"
+		p.storeIsoCache(st, now)
+		return st, nil
+	}
 	if p.cfg.AllowPublicTraffic {
 		st.IsolationError = "e2b: allow_public_traffic must be false for strong isolation"
 		p.storeIsoCache(st, now)

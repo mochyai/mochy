@@ -83,6 +83,14 @@ func (e *Executor) startRelay(ctx context.Context, cl *call, c proto.Call) {
 // is read, within maxRelayBuffer unacked bytes. Its slot is freed by
 // finish, with the End.
 func (e *Executor) relay(ctx context.Context, c proto.Call, emitWrote bool) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			e.finish(c.ID, nil, proto.End{
+				Outcome: proto.OutcomeFailed,
+				Detail:  fmt.Sprintf("hostexec relay panic: %v", rec),
+			})
+		}
+	}()
 	line, body, ok := bytes.Cut(c.Payload, []byte{'\n'})
 	var r relayRequest
 	if !ok || json.Unmarshal(line, &r) != nil {

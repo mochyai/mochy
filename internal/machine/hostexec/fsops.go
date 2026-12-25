@@ -70,12 +70,38 @@ func (e *Executor) resolve(r PathReq) (ResolveRes, error) {
 	if err != nil {
 		return ResolveRes{}, err
 	}
+	realPath := evalSymlinksBestEffort(full)
 	if !independent(r.Path) {
 		if rel, err := filepath.Rel(root, full); err == nil && filepath.IsLocal(rel) {
-			return ResolveRes{Path: filepath.ToSlash(rel)}, nil
+			return ResolveRes{Path: filepath.ToSlash(rel), RealPath: realPath}, nil
 		}
 	}
-	return ResolveRes{Path: filepath.ToSlash(full)}, nil
+	return ResolveRes{Path: filepath.ToSlash(full), RealPath: realPath}, nil
+}
+
+// evalSymlinksBestEffort resolves symlinks for p; when p does not exist yet it
+// resolves the deepest existing ancestor and re-attaches the remaining tail so
+// callers checking virtual filesystem boundaries see the canonical target.
+func evalSymlinksBestEffort(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.ToSlash(real)
+	}
+	cur := filepath.Clean(p)
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.ToSlash(real)
+		}
+	}
 }
 
 // independent reports whether p names its own location rather than one

@@ -330,3 +330,71 @@ func TestPathPolicyCheckWriteContent(t *testing.T) {
 		t.Fatalf("refusal CheckWriteContent = (%q, %v), want (\"\", %v)", warn, err, wantErr)
 	}
 }
+
+func TestPathPolicyWorldWindowsNormalizationAndAllowOnlyFoldCase(t *testing.T) {
+	// Windows paths must normalize identically even when the server runs on POSIX.
+	winJail := toolrt.AllowOnlyPaths(toolrt.PathRule{
+		Space:    toolrt.PathSpaceWorld,
+		Prefix:   `C:\Data\Alice\memories`,
+		FoldCase: true,
+	})
+	winJail.DenyWrite = []toolrt.PathRule{
+		{Space: toolrt.PathSpaceWorld, Prefix: `C:\Data\Alice\memories\global\summary.md`, FoldCase: true},
+	}
+
+	for _, okPath := range []string{
+		`C:\Data\Alice\memories\global\cards\a.md`,
+		`c:/data/alice/Memories/global/cards/a.md`,
+		`C:/Data/Alice\memories\sub\..\global\cards\a.md`,
+	} {
+		if err := winJail.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, okPath); err != nil {
+			t.Errorf("Windows FoldCase AllowOnly denied %q: %v", okPath, err)
+		}
+	}
+	for _, badPath := range []string{
+		`C:\Data\Alice\memories\..\secret.txt`,
+		`C:/Data/Alice/memories\..\secret.txt`,
+		`D:\Data\Alice\memories\a.md`,
+		`\\server\share\memories\a.md`,
+	} {
+		if err := winJail.Check(toolrt.PathSpaceWorld, toolrt.PathRead, badPath); !errors.Is(err, toolrt.ErrPathDenied) {
+			t.Errorf("Windows traversal/outside %q err=%v, want ErrPathDenied", badPath, err)
+		}
+	}
+	if err := winJail.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, `c:\data\alice\memories\GLOBAL\Summary.MD`); !errors.Is(err, toolrt.ErrPathDenied) {
+		t.Errorf("Windows DenyWrite did not block backslash/case variant: %v", err)
+	}
+
+	// FoldCase: false on AllowOnly stays case-sensitive.
+	strictJail := toolrt.AllowOnlyPaths(toolrt.PathRule{
+		Space:    toolrt.PathSpaceWorld,
+		Prefix:   "/srv/Alice/memories",
+		FoldCase: false,
+	})
+	if err := strictJail.Check(toolrt.PathSpaceWorld, toolrt.PathRead, "/srv/alice/memories/a.md"); !errors.Is(err, toolrt.ErrPathDenied) {
+		t.Errorf("case-sensitive AllowOnly allowed wrong case: %v", err)
+	}
+
+	// FoldCase: true on POSIX AllowOnly matches case-insensitively including Unicode fold.
+	foldJail := toolrt.AllowOnlyPaths(toolrt.PathRule{
+		Space:    toolrt.PathSpaceWorld,
+		Prefix:   "/srv/Alice/kelvin",
+		FoldCase: true,
+	})
+	if err := foldJail.Check(toolrt.PathSpaceWorld, toolrt.PathRead, "/srv/ALICE/\u212aelvin/note.md"); err != nil {
+		t.Errorf("FoldCase AllowOnly denied folded path: %v", err)
+	}
+
+	// Windows drive root prefix ("C:/") works cleanly for AllowOnly and RelUnderRoot.
+	driveRoot := toolrt.AllowOnlyPaths(toolrt.PathRule{
+		Space:    toolrt.PathSpaceWorld,
+		Prefix:   `C:\`,
+		FoldCase: true,
+	})
+	if err := driveRoot.Check(toolrt.PathSpaceWorld, toolrt.PathRead, `c:\work\file.txt`); err != nil {
+		t.Errorf("Windows drive root AllowOnly denied c:\\work\\file.txt: %v", err)
+	}
+	if rel, ok := toolrt.RelUnderRoot(toolrt.PathSpaceWorld, `C:\work\file.txt`, `C:\`); !ok || rel != "work/file.txt" {
+		t.Fatalf("RelUnderRoot drive root = %q, %v; want work/file.txt, true", rel, ok)
+	}
+}
