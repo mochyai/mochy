@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
 func TestLoadOrInitShellStateFirstRun(t *testing.T) {
@@ -84,88 +85,96 @@ func TestLoadOrInitShellStateFirstRun(t *testing.T) {
 	})
 }
 
-func TestCommitLoadAndClearServerPairing(t *testing.T) {
+func TestRemoteServerDirIsolatedPerServer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	st, err := loadOrInitShellState(dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, key1, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, key2, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	const srv = "https://mochy.example.com"
-	if err := commitServerPairing(dir, st, srv, "mach-1", "My Mac", key1); err != nil {
-		t.Fatal(err)
-	}
-	p, ok := st.Pairings[srv]
-	if !ok || p.MachineID != "mach-1" || p.Name != "My Mac" || p.KeyFile != "key-mach-1" {
-		t.Fatalf("pairing = %+v (ok=%v)", p, ok)
-	}
-	keyPath1 := filepath.Join(dir, pairingsDir, "key-mach-1")
-	info, err := os.Stat(keyPath1)
-	if err != nil {
-		t.Fatalf("key file missing: %v", err)
-	}
-	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
-		t.Fatalf("key file perm = %o, want 0600", info.Mode().Perm())
-	}
-	loaded, err := loadServerKey(dir, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(loaded.Seed(), key1.Seed()) {
-		t.Fatal("loaded key seed mismatch")
-	}
-
-	// Re-pairing rotates key and cleans up superseded key file.
-	if err := commitServerPairing(dir, st, srv, "mach-2", "My Mac 2", key2); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(keyPath1); !os.IsNotExist(err) {
-		t.Fatalf("superseded key file still exists: %v", err)
-	}
-	loaded2, err := loadServerKey(dir, st.Pairings[srv])
-	if err != nil || !bytes.Equal(loaded2.Seed(), key2.Seed()) {
-		t.Fatalf("loaded rotated key = %v", err)
-	}
-
-	// Clearing with mismatched machineID leaves newer pairing intact.
-	if err := clearServerPairing(dir, st, srv, "mach-1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := st.Pairings[srv]; !ok {
-		t.Fatal("mismatched machineID cleared newer pairing")
-	}
-
-	// Clearing with matching machineID removes pairing and key file.
-	if err := clearServerPairing(dir, st, srv, "mach-2"); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := st.Pairings[srv]; ok {
-		t.Fatal("pairing still present after clear")
-	}
-	if _, err := os.Stat(filepath.Join(dir, pairingsDir, "key-mach-2")); !os.IsNotExist(err) {
-		t.Fatalf("cleared key file still exists: %v", err)
-	}
-}
-
-func TestRemoteExecDirIsolatedPerServer(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	a := remoteExecDir(dir, "https://one.example.com")
-	b := remoteExecDir(dir, "https://two.example.com")
+	a := remoteServerDir(dir, "https://one.example.com")
+	b := remoteServerDir(dir, "https://two.example.com")
 	localDir := filepath.Join(dir, "exec")
 	if a == b || a == localDir || b == localDir {
 		t.Fatalf("dirs not isolated: a=%q b=%q local=%q", a, b, localDir)
 	}
 	if !strings.HasPrefix(a, filepath.Join(dir, remoteExecRoot)+string(filepath.Separator)) {
-		t.Fatalf("remoteExecDir = %q, want under %s", a, remoteExecRoot)
+		t.Fatalf("remoteServerDir = %q, want under %s", a, remoteExecRoot)
+	}
+}
+
+func TestPairingDirForServerSingleSourceOfTruth(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	cliDir := filepath.Join(t.TempDir(), "cli")
+	const srvA = "https://a.example.com"
+	const srvB = "https://b.example.com"
+
+	// Without cliDir, always uses isolated per-server dir.
+	dir, shared := pairingDirForServer(stateDir, "", srvA)
+	if shared || dir != remoteServerDir(stateDir, srvA) {
+		t.Fatalf("no cliDir: got (%q, %v), want isolated", dir, shared)
+	}
+
+	// Empty cliDir is shared for srvA.
+	dir, shared = pairingDirForServer(stateDir, cliDir, srvA)
+	if !shared || dir != cliDir {
+		t.Fatalf("empty cliDir: got (%q, %v), want (%q, true)", dir, shared, cliDir)
+	}
+
+	// When cliDir holds srvA pairing, srvA uses cliDir and srvB stays isolated.
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wsclient.CommitPairing(cliDir, &wsclient.StoredPairing{
+		Server:    srvA,
+		MachineID: "mach-a",
+		Name:      "Mac A",
+	}, key); err != nil {
+		t.Fatal(err)
+	}
+	dirA, sharedA := pairingDirForServer(stateDir, cliDir, srvA)
+	if !sharedA || dirA != cliDir {
+		t.Fatalf("srvA with cliDir bound to srvA: got (%q, %v)", dirA, sharedA)
+	}
+	dirB, sharedB := pairingDirForServer(stateDir, cliDir, srvB)
+	if sharedB || dirB != remoteServerDir(stateDir, srvB) {
+		t.Fatalf("srvB with cliDir bound to srvA: got (%q, %v), want isolated", dirB, sharedB)
+	}
+}
+
+func TestMigrateLegacyCLIDirRunsBeforeOpenLog(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("MOCHY_HOME", "")
+	t.Setenv(StateDirEnv, "")
+
+	cfgBase, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	legacyDir := filepath.Join(cfgBase, "eino-machine")
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "config.json"), []byte(`{"server":"https://legacy.example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stateDir := defaultStateDir(os.Getenv)
+	if err := migrateLegacyCLIDir(stateDir, os.Getenv); err != nil {
+		t.Fatalf("migrateLegacyCLIDir: %v", err)
+	}
+	closeLog, err := openLog(stateDir, "info", "text")
+	if err != nil {
+		t.Fatalf("openLog: %v", err)
+	}
+	t.Cleanup(func() { _ = closeLog() })
+
+	migratedCfg := filepath.Join(cfgBase, "mochy", "config.json")
+	if _, err := os.Stat(migratedCfg); err != nil {
+		t.Fatalf("legacy config.json was not migrated before openLog: %v", err)
+	}
+	if _, err := os.Stat(logFile(stateDir)); err != nil {
+		t.Fatalf("desktop log missing after openLog: %v", err)
 	}
 }

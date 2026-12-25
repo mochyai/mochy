@@ -160,7 +160,7 @@ func TestMochyUnpairYieldsIdleDesktop(t *testing.T) {
 	var err error
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		err = removeState(t.Context())
+		err = removeState(t.Context(), false)
 		if err == nil || !errors.Is(err, errLocked) || time.Now().After(deadline) {
 			break
 		}
@@ -184,4 +184,82 @@ func TestMochyUnpairYieldsIdleDesktop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("ServeYield did not finish")
 	}
+}
+
+func TestMochyUnpairAndPairSupportTakeoverFlag(t *testing.T) {
+	t.Run("unpair --takeover yields busy desktop", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("MOCHY_HOME", dir)
+		pairedAt(t, "https://mochy.example.com", "m-unpair-busy")
+
+		var active atomic.Int32
+		active.Store(1)
+		yielded, serveDone := startFakeDesktopHolder(t, dir, &active)
+
+		var busyErr *wsclient.DesktopBusyError
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			err := removeState(t.Context(), false)
+			if errors.As(err, &busyErr) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("expected DesktopBusyError on unpair without --takeover, got %v", err)
+			}
+		}
+		if code := runCLI(t.Context(), []string{"unpair", "--takeover"}); code != 0 {
+			t.Fatalf("runCLI(unpair --takeover) = %d, want 0", code)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "config.json")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("config.json still exists after unpair --takeover: %v", statErr)
+		}
+		select {
+		case tookOver := <-yielded:
+			if !tookOver {
+				t.Fatal("expected takeover=true from unpair --takeover")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("desktop holder was not yielded by unpair --takeover")
+		}
+		if serr := <-serveDone; serr != nil {
+			t.Fatalf("ServeYield error: %v", serr)
+		}
+	})
+
+	t.Run("pair --takeover yields busy desktop", func(t *testing.T) {
+		dir := setupPair(t, "")
+		recordBrowser(t)
+		_, url := linkServer(t)
+
+		var active atomic.Int32
+		active.Store(1)
+		yielded, serveDone := startFakeDesktopHolder(t, dir, &active)
+
+		var busyErr *wsclient.DesktopBusyError
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			_, err := lockConfigWithYield(t.Context(), false)
+			if errors.As(err, &busyErr) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("expected DesktopBusyError before pair --takeover, got %v", err)
+			}
+		}
+		if code := runCLI(t.Context(), []string{"pair", "--server", url, "--takeover"}); code != 0 {
+			t.Fatalf("runCLI(pair --takeover) = %d, want 0", code)
+		}
+		assertPairedAs(t, dir, url)
+		select {
+		case tookOver := <-yielded:
+			if !tookOver {
+				t.Fatal("expected takeover=true from pair --takeover")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("desktop holder was not yielded by pair --takeover")
+		}
+		if serr := <-serveDone; serr != nil {
+			t.Fatalf("ServeYield error: %v", serr)
+		}
+	})
 }

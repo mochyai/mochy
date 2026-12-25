@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -62,16 +61,8 @@ func runHeadlessWeb(ctx context.Context, cfg config, args []string, open func(ap
 	revokedCh := make(chan error, 1)
 	rm := newRemoteExecManager(stateDir, loginEnv(sigCtx), nil, func(server, machineID string) {
 		stateMu.Lock()
-		st.ensureMaps()
-		st.AutoPairPrompted[server] = true
-		if err := clearServerPairing(stateDir, st, server, machineID); err != nil {
-			slog.Warn("desktop: clear revoked pairing", "err", err)
-		}
-		if err := saveShellState(stateDir, st); err != nil {
-			slog.Warn("desktop: save revoked shell state", "err", err)
-		}
+		clearRevokedPairing(stateDir, cliDir, st, server, machineID)
 		stateMu.Unlock()
-		clearCLIDirPairing(cliDir, machineID)
 		select {
 		case revokedCh <- wsclient.ErrRevoked:
 		default:
@@ -80,11 +71,8 @@ func runHeadlessWeb(ctx context.Context, cfg config, args []string, open func(ap
 	defer rm.stop()
 
 	if st.ExecutorEnabled && webURL != "" {
-		stateMu.Lock()
-		p, key, sharedCLIDir, ok := resolveServerPairing(stateDir, cliDir, st, webURL)
-		stateMu.Unlock()
-		if ok {
-			if err := rm.start(sigCtx, webURL, p, key, sharedCLIDir); err != nil {
+		if p, key, dir, sharedCLI, ok := resolveServerPairing(stateDir, cliDir, webURL); ok {
+			if err := rm.start(sigCtx, webURL, p, key, dir, sharedCLI); err != nil {
 				return err
 			}
 		}

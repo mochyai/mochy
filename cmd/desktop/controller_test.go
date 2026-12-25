@@ -78,6 +78,9 @@ func TestMenuSnapshotLabels(t *testing.T) {
 	if got := s.execToggleLabel(); got != "本机执行器（终端运行中）" {
 		t.Fatalf("execToggleLabel cli_active = %q, want 本机执行器（终端运行中）", got)
 	}
+	if s.execActionEnabled() {
+		t.Fatal("execAction must be disabled while ExecState is execStateCLIActive")
+	}
 	s.ExecState = execStateReconnecting
 	if got := s.execToggleLabel(); got != "本机执行器（重连中…）" {
 		t.Fatalf("execToggleLabel reconnecting = %q", got)
@@ -133,6 +136,17 @@ func TestProbeServerStatuses(t *testing.T) {
 		if (err != nil) != tc.wantErr {
 			t.Errorf("status %d: err=%v wantErr=%v", tc.status, err, tc.wantErr)
 		}
+	}
+}
+
+func seedDesktopPairing(t *testing.T, stateDir, server, machineID, name string, key ed25519.PrivateKey) {
+	t.Helper()
+	if err := wsclient.CommitPairing(remoteServerDir(stateDir, server), &wsclient.StoredPairing{
+		Server:    server,
+		MachineID: machineID,
+		Name:      name,
+	}, key); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -200,7 +214,7 @@ func TestControllerRuntimeModeSwitchingAndAutoPair(t *testing.T) {
 			TTL:    time.Minute,
 		}, nil
 	}
-	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair) (proto.PairPollResponse, error) {
+	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair, _ <-chan struct{}) (proto.PairPollResponse, error) {
 		select {
 		case <-pairGate:
 			return proto.PairPollResponse{Status: proto.PairConfirmed, MachineName: "Dev Mac"}, nil
@@ -236,10 +250,10 @@ func TestControllerRuntimeModeSwitchingAndAutoPair(t *testing.T) {
 	if st.AutoPairPrompted[srvURL] {
 		t.Fatal("AutoPairPrompted must not be marked before pairing completes")
 	}
-	scripts := w.navigationScripts()
-	if len(scripts) != 2 || !strings.Contains(scripts[1], "/api/machines/pair/confirm") {
-		t.Fatalf("expected auto-confirm script in navigationScripts, got len=%d", len(scripts))
-	}
+	testkit.Eventually(t, "auto-confirm script available in navigationScripts", testkit.Patience, func() bool {
+		scripts := w.navigationScripts()
+		return len(scripts) == 2 && strings.Contains(scripts[1], "/api/machines/pair/confirm")
+	})
 
 	// 2. Completing pairing commits shell.json + key, marks AutoPairPrompted,
 	// and starts wsclient immediately.
@@ -311,9 +325,7 @@ func TestControllerPauseKeepsPairingAndRevokedClearsPairing(t *testing.T) {
 		AutoPairPrompted: map[string]bool{srvURL: true},
 	}
 	c, _ := newTestController(t, st, srvURL)
-	if err := commitServerPairing(c.stateDir, st, srvURL, "mach-rev", "Mac", privKey); err != nil {
-		t.Fatal(err)
-	}
+	seedDesktopPairing(t, c.stateDir, srvURL, "mach-rev", "Mac", privKey)
 
 	revokeNow := make(chan struct{})
 	started := make(chan struct{}, 2)
@@ -338,7 +350,7 @@ func TestControllerPauseKeepsPairingAndRevokedClearsPairing(t *testing.T) {
 	if st.ExecutorEnabled {
 		t.Fatal("ExecutorEnabled = true after pause")
 	}
-	if _, ok := st.Pairings[srvURL]; !ok {
+	if !hasServerPairing(c.stateDir, c.cliDir, srvURL) {
 		t.Fatal("pausing executor must keep saved pairing intact")
 	}
 	if c.remote.status() != execStateStopped {
@@ -350,20 +362,9 @@ func TestControllerPauseKeepsPairingAndRevokedClearsPairing(t *testing.T) {
 	<-started
 	close(revokeNow)
 
-	deadline := time.After(5 * time.Second)
-	for {
-		c.mu.Lock()
-		_, stillPaired := c.state.Pairings[srvURL]
-		c.mu.Unlock()
-		if !stillPaired {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatal("ErrRevoked did not clear server pairing")
-		default:
-		}
-	}
+	testkit.Eventually(t, "ErrRevoked cleared server pairing", testkit.Patience, func() bool {
+		return !hasServerPairing(c.stateDir, c.cliDir, srvURL)
+	})
 	c.shutdown()
 }
 
@@ -440,7 +441,7 @@ func TestControllerConcurrentPairFinalizeAndShutdownNoDeadlock(t *testing.T) {
 			TTL:    time.Minute,
 		}, nil
 	}
-	c.remote.waitPair = func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairPollResponse, error) {
+	c.remote.waitPair = func(context.Context, *http.Client, *wsclient.StartedPair, <-chan struct{}) (proto.PairPollResponse, error) {
 		return proto.PairPollResponse{Status: proto.PairConfirmed, MachineName: "Race Mac"}, nil
 	}
 	c.remote.finalizePair = func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairFinalizeResponse, error) {
@@ -561,9 +562,7 @@ func TestControllerRePairKeepsExistingExecutorUntilConfirmed(t *testing.T) {
 	}
 	st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srvURL: true}}
 	c, _ := newTestController(t, st, srvURL)
-	if err := commitServerPairing(c.stateDir, st, srvURL, "mach-old", "Old Mac", oldKey); err != nil {
-		t.Fatal(err)
-	}
+	seedDesktopPairing(t, c.stateDir, srvURL, "mach-old", "Old Mac", oldKey)
 
 	oldStarted := make(chan struct{}, 1)
 	oldStopped := make(chan struct{}, 1)
@@ -586,7 +585,7 @@ func TestControllerRePairKeepsExistingExecutorUntilConfirmed(t *testing.T) {
 	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
 		return &wsclient.StartedPair{Server: srvURL, Key: newKey, Resp: proto.PairStartResponse{PairID: "p2", VerifyURL: srvURL + "/pair"}, TTL: time.Minute}, nil
 	}
-	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair) (proto.PairPollResponse, error) {
+	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair, _ <-chan struct{}) (proto.PairPollResponse, error) {
 		select {
 		case <-confirmGate:
 			return proto.PairPollResponse{Status: proto.PairConfirmed, MachineName: "New Mac"}, nil
@@ -633,9 +632,7 @@ func TestControllerOnlineQuitConfirmationWhenRemoteExecActive(t *testing.T) {
 		AutoPairPrompted: map[string]bool{srvURL: true},
 	}
 	c, w := newTestController(t, st, srvURL)
-	if err := commitServerPairing(c.stateDir, st, srvURL, "mach-quit", "Quit Mac", privKey); err != nil {
-		t.Fatal(err)
-	}
+	seedDesktopPairing(t, c.stateDir, srvURL, "mach-quit", "Quit Mac", privKey)
 
 	execReady := make(chan *hostexec.Executor, 1)
 	worldDone := make(chan []byte, 1)
@@ -774,8 +771,8 @@ func TestControllerCLIAdoptionAndSync(t *testing.T) {
 		if st.WebURL != srvURL {
 			t.Fatalf("adopted WebURL = %q, want %q", st.WebURL, srvURL)
 		}
-		if st.Pairings[srvURL].MachineID != "mach-cli-adopt" {
-			t.Fatalf("adopted MachineID = %q, want mach-cli-adopt", st.Pairings[srvURL].MachineID)
+		if !hasServerPairing(c.stateDir, cliDir, srvURL) {
+			t.Fatal("expected hasServerPairing to see CLI pairing directly from cliDir")
 		}
 
 		c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
@@ -948,10 +945,9 @@ func TestControllerCLILockHandoffAndRevocation(t *testing.T) {
 
 		testkit.Eventually(t, "Desktop pairing cleared after CLI revocation", testkit.Patience, func() bool {
 			c.mu.Lock()
-			_, paired := c.state.Pairings[srvURL]
 			prompted := c.state.AutoPairPrompted[srvURL]
 			c.mu.Unlock()
-			return !paired && prompted && c.remote.status() == execStateStopped
+			return !hasServerPairing(c.stateDir, cliDir, srvURL) && prompted && c.remote.status() == execStateStopped
 		})
 		c.shutdown()
 	})
@@ -1010,10 +1006,10 @@ func TestControllerZeroClickAutoConfirmNudgeWakesPollImmediately(t *testing.T) {
 	if got := w.pageURL(); got != srv.URL {
 		t.Fatalf("pageURL() = %q, want %q", got, srv.URL)
 	}
-	scripts := w.navigationScripts()
-	if len(scripts) != 2 || !strings.Contains(scripts[1], `"token":"tok-fast"`) {
-		t.Fatalf("expected auto-confirm script with token, got %v", scripts)
-	}
+	testkit.Eventually(t, "auto-confirm script with token ready", testkit.Patience, func() bool {
+		scripts := w.navigationScripts()
+		return len(scripts) == 2 && strings.Contains(scripts[1], `"token":"tok-fast"`)
+	})
 
 	// Wait for the initial pending poll, then flip to confirmed and send the
 	// mochy:pair-confirmed bridge message to wake polling immediately.
@@ -1057,7 +1053,7 @@ func TestControllerPreLoginQuitDoesNotMarkPromptedAndRevokePreventsAutoRePair(t 
 	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
 		return &wsclient.StartedPair{Server: srvURL, Key: privKey, Resp: proto.PairStartResponse{PairID: "p-pre", Code: "AAAA-BBBB"}, TTL: time.Minute}, nil
 	}
-	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair) (proto.PairPollResponse, error) {
+	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair, _ <-chan struct{}) (proto.PairPollResponse, error) {
 		<-ctx.Done()
 		return proto.PairPollResponse{}, ctx.Err()
 	}
@@ -1076,19 +1072,16 @@ func TestControllerPreLoginQuitDoesNotMarkPromptedAndRevokePreventsAutoRePair(t 
 	// 2. Revoking a paired machine sets AutoPairPrompted=true and prevents auto-re-pair.
 	st2 := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true}
 	c2, _ := newTestController(t, st2, srvURL)
-	if err := commitServerPairing(c2.stateDir, st2, srvURL, "mach-rev2", "Rev2", privKey); err != nil {
-		t.Fatal(err)
-	}
+	seedDesktopPairing(t, c2.stateDir, srvURL, "mach-rev2", "Rev2", privKey)
 	c2.remote.runClient = func(context.Context, wsclient.Config) error {
 		return wsclient.ErrRevoked
 	}
 	c2.enterMode(modeWeb, srvURL, true)
 	testkit.Eventually(t, "revoked pairing cleared and AutoPairPrompted set", testkit.Patience, func() bool {
 		c2.mu.Lock()
-		_, paired := c2.state.Pairings[srvURL]
 		prompted := c2.state.AutoPairPrompted[srvURL]
 		c2.mu.Unlock()
-		return !paired && prompted
+		return !hasServerPairing(c2.stateDir, c2.cliDir, srvURL) && prompted
 	})
 
 	c2.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {

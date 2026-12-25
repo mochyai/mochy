@@ -41,6 +41,7 @@ type pendingPairInfo struct {
 	pairID string
 	token  string
 	code   string
+	ttl    time.Duration
 	nudge  chan struct{}
 }
 
@@ -61,7 +62,7 @@ type remoteExecManager struct {
 	lockDir           func(string) (*os.File, error)
 	runClient         func(context.Context, wsclient.Config) error
 	startPair         func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error)
-	waitPair          func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairPollResponse, error)
+	waitPair          func(context.Context, *http.Client, *wsclient.StartedPair, <-chan struct{}) (proto.PairPollResponse, error)
 	finalizePair      func(context.Context, *http.Client, *wsclient.StartedPair) (proto.PairFinalizeResponse, error)
 
 	mu        sync.Mutex
@@ -94,7 +95,18 @@ func newRemoteExecManager(stateDir string, env func() localExecEnv, onStatus fun
 			return wsclient.FinalizePair(ctx, hc, started)
 		},
 	}
-	m.waitPair = m.defaultWaitPair
+	m.waitPair = func(ctx context.Context, hc *http.Client, started *wsclient.StartedPair, wake <-chan struct{}) (proto.PairPollResponse, error) {
+		clk := wallclock.Clock{}
+		interval := m.pairPollInterval
+		if interval <= 0 {
+			interval = defaultPairPollInterval
+		}
+		return wsclient.WaitConfirmedWithWake(ctx, hc, clk, started, interval, clk.Now().Add(started.TTL), wake, func(err error) {
+			if err != nil {
+				slog.Warn("desktop: pair poll transient error", "err", err)
+			}
+		})
+	}
 	return m
 }
 
@@ -126,12 +138,11 @@ func (m *remoteExecManager) notifyStateChange(server string, st remoteExecState)
 	}
 }
 
-// start launches the remote hostexec executor + wsclient loop for server.
-// When sharedCLIDir is non-empty it coordinates with cmd/mochy via an exclusive
-// OS lock, serves the local yield channel for CLI handoff, and shares
-// wsclient.ExecDir(sharedCLIDir). Any previously running executor is stopped
-// cleanly first.
-func (m *remoteExecManager) start(parent context.Context, server string, p serverPairing, key ed25519.PrivateKey, sharedCLIDir string) error {
+// start launches the remote hostexec executor + wsclient loop for server using
+// pairingDir. When sharedCLI is true it coordinates with cmd/mochy via an
+// exclusive OS lock and local yield channel on pairingDir. Any previously
+// running executor is stopped cleanly first.
+func (m *remoteExecManager) start(parent context.Context, server string, p *wsclient.StoredPairing, key ed25519.PrivateKey, pairingDir string, sharedCLI bool) error {
 	m.stopRun()
 
 	home, err := os.UserHomeDir()
@@ -150,11 +161,11 @@ func (m *remoteExecManager) start(parent context.Context, server string, p serve
 	m.mu.Unlock()
 	m.notifyStatus()
 
-	go m.runLoop(runCtx, done, server, p, key, sharedCLIDir, home)
+	go m.runLoop(runCtx, done, server, *p, key, pairingDir, sharedCLI, home)
 	return nil
 }
 
-func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, server string, p serverPairing, key ed25519.PrivateKey, sharedCLIDir, home string) {
+func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, server string, p wsclient.StoredPairing, key ed25519.PrivateKey, pairingDir string, sharedCLI bool, home string) {
 	var (
 		lockMu sync.Mutex
 		lock   *os.File
@@ -171,7 +182,7 @@ func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, 
 		lockMu.Unlock()
 		if f != nil {
 			if cerr := f.Close(); cerr != nil {
-				slog.Warn("desktop: close cli dir lock", "dir", sharedCLIDir, "err", cerr)
+				slog.Warn("desktop: close cli dir lock", "dir", pairingDir, "err", cerr)
 			}
 		}
 	}
@@ -180,18 +191,16 @@ func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, 
 
 	reloadAfterYield := false
 	for runCtx.Err() == nil {
-		execDir := remoteExecDir(m.stateDir, server)
-		if sharedCLIDir != "" {
-			f, waited, ok := m.acquireCLILock(runCtx, done, sharedCLIDir)
+		if sharedCLI {
+			f, waited, ok := m.acquireCLILock(runCtx, done, pairingDir)
 			if !ok {
 				m.finishRun(done, server)
 				return
 			}
 			setLock(f)
-			execDir = wsclient.ExecDir(sharedCLIDir)
 			if waited || reloadAfterYield {
 				reloadAfterYield = false
-				nextP, nextKey, action := m.reloadSharedPairing(done, sharedCLIDir, server, p, key)
+				nextP, nextKey, action := m.reloadSharedPairing(done, pairingDir, server, p, key)
 				switch action {
 				case reloadRevoked:
 					m.finishRun(done, server)
@@ -202,8 +211,8 @@ func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, 
 					return
 				case reloadSwitchedServer:
 					closeLock()
-					sharedCLIDir = ""
-					execDir = remoteExecDir(m.stateDir, server)
+					sharedCLI = false
+					pairingDir = remoteServerDir(m.stateDir, server)
 				case reloadUpdated:
 					p = nextP
 					key = nextKey
@@ -214,7 +223,7 @@ func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, 
 
 		le := m.env()
 		x, err := hostexec.New(hostexec.Config{
-			Dir:   execDir,
+			Dir:   wsclient.ExecDir(pairingDir),
 			Root:  home,
 			Shell: le.shell,
 			Env:   userEnv(le.env),
@@ -282,7 +291,11 @@ func (m *remoteExecManager) runLoop(runCtx context.Context, done chan struct{}, 
 			m.mu.Unlock()
 		}()
 
-		yieldCancel, yieldDone := m.startYieldListener(runCtx, done, sharedCLIDir, &yieldedToCLI, sessionCancel, sessionDone, closeLock)
+		yieldDir := ""
+		if sharedCLI {
+			yieldDir = pairingDir
+		}
+		yieldCancel, yieldDone := m.startYieldListener(runCtx, done, yieldDir, &yieldedToCLI, sessionCancel, sessionDone, closeLock)
 
 		<-sessionDone
 		sessionCancel()
@@ -346,20 +359,6 @@ func (m *remoteExecManager) stopRun() {
 	m.mu.Lock()
 	cancel := m.runCancel
 	done := m.runDone
-	m.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if done != nil {
-		<-done
-	}
-}
-
-// cancelPairing cancels any in-flight pairing poll and waits for it to finish.
-func (m *remoteExecManager) cancelPairing() {
-	m.mu.Lock()
-	cancel := m.pairCancel
-	done := m.pairDone
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()

@@ -89,7 +89,7 @@ func clearPairing(machineID string) error {
 	return wsclient.ClearPairing(dir, machineID)
 }
 
-func removeState(ctx context.Context) error {
+func removeState(ctx context.Context, takeover bool) error {
 	dir, err := configDir()
 	if err != nil {
 		return err
@@ -97,7 +97,7 @@ func removeState(ctx context.Context) error {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	lock, err := lockConfigWithYield(ctx, false)
+	lock, err := lockConfigWithYield(ctx, takeover)
 	if err != nil {
 		return err
 	}

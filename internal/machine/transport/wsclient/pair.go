@@ -125,6 +125,12 @@ func PollPair(ctx context.Context, hc *http.Client, started *StartedPair) (proto
 // report hears the first failure of a run of transient ones, and nil once
 // polling works again.
 func WaitConfirmed(ctx context.Context, hc *http.Client, clk kernel.Clock, started *StartedPair, pollInterval time.Duration, deadline time.Time, report func(error)) (proto.PairPollResponse, error) {
+	return WaitConfirmedWithWake(ctx, hc, clk, started, pollInterval, deadline, nil, report)
+}
+
+// WaitConfirmedWithWake behaves like WaitConfirmed and additionally polls
+// immediately whenever wake receives a signal (wake may be nil).
+func WaitConfirmedWithWake(ctx context.Context, hc *http.Client, clk kernel.Clock, started *StartedPair, pollInterval time.Duration, deadline time.Time, wake <-chan struct{}, report func(error)) (proto.PairPollResponse, error) {
 	if started == nil || len(started.Key) != ed25519.PrivateKeySize || started.Resp.PairID == "" {
 		return proto.PairPollResponse{}, errors.New("poll pairing: invalid pairing state")
 	}
@@ -165,8 +171,14 @@ func WaitConfirmed(ctx context.Context, hc *http.Client, clk kernel.Clock, start
 			}
 			lastErr = err
 		}
-		if err := kernel.Pause(ctx, clk, pollInterval); err != nil {
-			return proto.PairPollResponse{}, err
+		t := clk.NewTimer(pollInterval)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return proto.PairPollResponse{}, ctx.Err()
+		case <-wake:
+			t.Stop()
+		case <-t.C():
 		}
 	}
 }

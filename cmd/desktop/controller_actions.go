@@ -230,7 +230,7 @@ func (c *controller) requestToggleExecutor() {
 					slog.Warn("desktop: save executor state", "err", err)
 				}
 				c.mu.Unlock()
-				c.remote.stop()
+				c.stopRemoteLocked()
 				c.syncMenus()
 			},
 		)
@@ -277,14 +277,9 @@ func (c *controller) requestPairExecutor() {
 			c.mu.Unlock()
 			// Keep any currently running executor alive until the user confirms
 			// pairing; handlePaired replaces it cleanly once finalized.
-			if err := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); err != nil {
-				slog.Warn("desktop: pair start failed", "server", webURL, "err", err)
-				c.syncMenus()
-				return
-			}
+			c.remote.beginPairing(c.ctx, webURL, c.pushPendingPairScript, c.handlePaired)
 			title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
 			c.w.ensureWebWindow(title)
-			c.pushPendingPairScript(webURL)
 			c.syncMenus()
 		},
 	)

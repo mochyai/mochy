@@ -134,7 +134,7 @@ func (c *controller) shutdown() (domain.StopReason, error) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	c.auth.cancel()
-	c.remote.stop()
+	c.stopRemoteLocked()
 	reason, err, hadLocal := c.stopLocalLocked()
 	if hadLocal {
 		return reason, err
@@ -157,7 +157,7 @@ func (c *controller) enterMode(mode shellMode, webURL string, ensureWindow bool)
 
 func (c *controller) enterLocalLocked() {
 	c.auth.cancel()
-	c.remote.stop()
+	c.stopRemoteLocked()
 	if reason, err, had := c.stopLocalLocked(); had && err != nil {
 		slog.Warn("desktop: local server drain", "reason", reason, "err", err)
 	}
@@ -247,7 +247,7 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 		slog.Warn("desktop: local server drain on mode switch", "reason", reason, "err", err)
 	}
 	c.auth.cancel()
-	c.remote.stop()
+	c.stopRemoteLocked()
 
 	c.mu.Lock()
 	c.activeMode = modeWeb
@@ -280,14 +280,11 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 		paired = c.startPairedExecutorLocked(webURL)
 	}
 	if enabled && !paired && !prompted {
-		if perr := c.remote.beginPairing(c.ctx, webURL, c.handlePaired); perr != nil {
-			slog.Warn("desktop: auto pair start failed", "server", webURL, "err", perr)
-		}
+		c.remote.beginPairing(c.ctx, webURL, c.pushPendingPairScript, c.handlePaired)
 	}
 
 	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
 	c.w.setWebMode(webURL, title, c.remoteRuns(), ensureWindow)
-	c.pushPendingPairScript(webURL)
 	c.syncMenus()
 }
 
@@ -342,9 +339,10 @@ func (c *controller) menuState() menuSnapshot {
 		webURL = c.state.WebURL
 	}
 	enabled := c.state.ExecutorEnabled
-	_, paired := c.state.Pairings[webURL]
 	onCard := c.curCard.active
+	cliDir := c.cliDir
 	c.mu.Unlock()
+	paired := hasServerPairing(c.stateDir, cliDir, webURL)
 	canOpen := false
 	if mode == modeWeb {
 		canOpen = webURL != ""

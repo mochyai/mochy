@@ -210,7 +210,7 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 
 func TestAutoConfirmPairScriptAndMachinesChangedScript(t *testing.T) {
 	t.Parallel()
-	tokenScript, err := autoConfirmPairScript("https://mochy.example.com", "pair-1", "tok-abc", "ABCD-1234")
+	tokenScript, err := autoConfirmPairScript("https://mochy.example.com", "pair-1", "tok-abc", "ABCD-1234", 60000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,6 +222,8 @@ func TestAutoConfirmPairScriptAndMachinesChangedScript(t *testing.T) {
 		`mochy:pair-confirmed`,
 		`resp.status === 401`,
 		`1500`,
+		`Date.now() >= deadline`,
+		`60000`,
 	} {
 		if !strings.Contains(tokenScript, want) {
 			t.Errorf("autoConfirmPairScript(token) missing %q", want)
@@ -231,12 +233,26 @@ func TestAutoConfirmPairScriptAndMachinesChangedScript(t *testing.T) {
 		t.Error("autoConfirmPairScript with token should send token payload, not code")
 	}
 
-	codeScript, err := autoConfirmPairScript("https://mochy.example.com", "pair-2", "", "ABCD-1234")
+	codeScript, err := autoConfirmPairScript("https://mochy.example.com", "pair-2", "", "ABCD-1234", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(codeScript, `"code":"ABCD-1234"`) {
 		t.Errorf("autoConfirmPairScript(code) missing code payload: %s", codeScript)
+	}
+
+	clearScript, err := clearAutoConfirmPairScript("https://mochy.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`if (window.location.origin !== expectedOrigin) return;`,
+		`window.__mochyAutoPairID = '';`,
+		`clearTimeout(window.__mochyAutoPairTimer);`,
+	} {
+		if !strings.Contains(clearScript, want) {
+			t.Errorf("clearAutoConfirmPairScript missing %q", want)
+		}
 	}
 
 	changedScript, err := machinesChangedScript("https://mochy.example.com")

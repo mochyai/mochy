@@ -55,6 +55,9 @@ func main() {
 		os.Exit(2)
 	}
 	cfg.ModelCatalogURL = catalogsync.ResolveURL(cfg.ModelCatalogURL)
+	if err := migrateLegacyCLIDir(cfg.StateDir, os.Getenv); err != nil {
+		fmt.Fprintf(os.Stderr, "desktop: migrate legacy cli dir: %v\n", err)
+	}
 	closeLog, err := openLog(cfg.StateDir, cfg.LogLevel, cfg.LogFormat)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "desktop: log: %v\n", err)

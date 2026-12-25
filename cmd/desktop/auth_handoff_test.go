@@ -307,7 +307,7 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 	c.remote.startPair = func(context.Context, *http.Client, string, string) (*wsclient.StartedPair, error) {
 		return &wsclient.StartedPair{Server: srv.URL, Resp: proto.PairStartResponse{PairID: "p", VerifyURL: verifyURL}, TTL: time.Minute}, nil
 	}
-	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair) (proto.PairPollResponse, error) {
+	c.remote.waitPair = func(ctx context.Context, _ *http.Client, _ *wsclient.StartedPair, _ <-chan struct{}) (proto.PairPollResponse, error) {
 		select {
 		case <-pairGate:
 			return proto.PairPollResponse{}, context.Canceled
@@ -315,9 +315,7 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 			return proto.PairPollResponse{}, ctx.Err()
 		}
 	}
-	if err := c.remote.beginPairing(t.Context(), srv.URL, nil); err != nil {
-		t.Fatal(err)
-	}
+	c.remote.beginPairing(t.Context(), srv.URL, nil, nil)
 	c.beginBrowserAuth(srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
 	mu.Lock()
 	lastRT := returnTos[len(returnTos)-1]

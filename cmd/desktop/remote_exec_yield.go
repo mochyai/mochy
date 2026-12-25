@@ -61,27 +61,35 @@ func (m *remoteExecManager) acquireCLILock(ctx context.Context, done chan struct
 	}
 }
 
-func (m *remoteExecManager) reloadSharedPairing(done chan struct{}, sharedCLIDir, server string, cur serverPairing, curKey ed25519.PrivateKey) (serverPairing, ed25519.PrivateKey, sharedReloadAction) {
+func (m *remoteExecManager) reloadSharedPairing(done chan struct{}, sharedCLIDir, server string, cur wsclient.StoredPairing, curKey ed25519.PrivateKey) (wsclient.StoredPairing, ed25519.PrivateKey, sharedReloadAction) {
 	cliCfg, cliKey, lerr := wsclient.LoadPairing(sharedCLIDir)
 	switch {
 	case errors.Is(lerr, wsclient.ErrNotPaired):
 		return cur, curKey, reloadRevoked
 	case lerr == nil && cliCfg != nil && sameNormalizedServer(cliCfg.Server, server):
-		cur.MachineID = cliCfg.MachineID
-		cur.Name = cliCfg.Name
 		m.mu.Lock()
 		if m.runDone == done {
-			m.machineID = cur.MachineID
+			m.machineID = cliCfg.MachineID
 		}
 		m.mu.Unlock()
-		return cur, cliKey, reloadUpdated
+		return *cliCfg, cliKey, reloadUpdated
 	case lerr == nil && cliCfg != nil && cliCfg.Server != "" && !sameNormalizedServer(cliCfg.Server, server):
 		// CLI switched to a different server while we waited; release the
-		// shared lock and run isolated in Desktop's own exec dir.
+		// shared lock and run isolated in Desktop's own server dir.
 		return cur, curKey, reloadSwitchedServer
 	default:
 		return cur, curKey, reloadUnchanged
 	}
+}
+
+func (m *remoteExecManager) tryCloseIdleExec() (int, bool) {
+	m.mu.Lock()
+	x := m.exec
+	m.mu.Unlock()
+	if x == nil {
+		return 0, true
+	}
+	return x.TryCloseIdle()
 }
 
 func (m *remoteExecManager) startYieldListener(
@@ -102,8 +110,10 @@ func (m *remoteExecManager) startYieldListener(
 	go func() {
 		defer close(yieldDone)
 		err := wsclient.ServeYield(yieldCtx, sharedCLIDir, func(req wsclient.YieldRequest) wsclient.YieldResponse {
-			if active := m.active(); active > 0 && !req.Takeover {
-				return wsclient.YieldResponse{Yielded: false, Active: active}
+			if !req.Takeover {
+				if active, closed := m.tryCloseIdleExec(); !closed {
+					return wsclient.YieldResponse{Yielded: false, Active: active}
+				}
 			}
 			yieldedToCLI.Store(true)
 			m.setStateIfCurrent(done, execStateCLIActive)

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -53,31 +54,29 @@ func TestDesktopWebShellHeadlessRemoteExecutor(t *testing.T) {
 	sig := ed25519.Sign(key, domain.PairSigningBytes(domain.PairingID(start.PairID), domain.PairActionFinalize))
 	srv.call(http.MethodPost, "/api/machine/v1/pair/finalize", map[string]any{"pair_id": start.PairID, "sig": sig}, http.StatusOK, &fin)
 
-	// Seed desktop stateDir with shell.json and pairings/key-<machineID>.
+	// Seed desktop stateDir with shell.json and isolated wsclient pairing dir
+	// under <deskState>/remote-exec/<sha256(serverURL)[:8]>.
 	deskState := filepath.Join(dir, "desktop-state")
 	deskHome := filepath.Join(dir, "desktop-home")
-	pairDir := filepath.Join(deskState, "pairings")
-	for _, d := range []string{deskState, deskHome, pairDir} {
+	serverURL := "http://" + srv.addr()
+	sum := sha256.Sum256([]byte(serverURL))
+	remoteDir := filepath.Join(deskState, "remote-exec", hex.EncodeToString(sum[:8]))
+	for _, d := range []string{deskState, deskHome, remoteDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	keyFile := "key-" + fin.MachineID
-	if err := os.WriteFile(filepath.Join(pairDir, keyFile), key.Seed(), 0o600); err != nil {
+	if err := wsclient.CommitPairing(remoteDir, &wsclient.StoredPairing{
+		Server:    serverURL,
+		MachineID: fin.MachineID,
+		Name:      "desktop-e2e",
+	}, key); err != nil {
 		t.Fatal(err)
 	}
-	serverURL := "http://" + srv.addr()
 	shellCfg, err := json.Marshal(map[string]any{
-		"mode":             "web",
-		"web_url":          serverURL,
-		"executor_enabled": true,
-		"pairings": map[string]any{
-			serverURL: map[string]any{
-				"machine_id": fin.MachineID,
-				"name":       "desktop-e2e",
-				"key_file":   keyFile,
-			},
-		},
+		"mode":               "web",
+		"web_url":            serverURL,
+		"executor_enabled":   true,
 		"auto_pair_prompted": map[string]bool{serverURL: true},
 	})
 	if err != nil {
@@ -394,12 +393,9 @@ func TestDesktopZeroClickPairAndSharedCLILockHandoff(t *testing.T) {
 	desk.cmd.Env = append(withoutEnv(os.Environ(), "HOME", "ZDOTDIR", "MOCHY_HOME"), "HOME="+deskHome, "MOCHY_HOME="+sharedHome)
 	desk.begin()
 
-	eventually(t, "desktop adopted CLI pairing into shell.json", func() bool {
-		raw, err := os.ReadFile(filepath.Join(deskState, "shell.json"))
-		if err != nil {
-			return false
-		}
-		return strings.Contains(string(raw), fin.MachineID)
+	eventually(t, "desktop initialized shell.json while yielding to CLI", func() bool {
+		_, err := os.Stat(filepath.Join(deskState, "shell.json"))
+		return err == nil
 	})
 	if n := countMachines(); n != 1 {
 		t.Fatalf("machines count while CLI+Desktop share MOCHY_HOME = %d, want 1", n)

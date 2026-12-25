@@ -77,7 +77,7 @@ func (s menuSnapshot) showExecToggle() bool {
 }
 
 func (s menuSnapshot) execActionEnabled() bool {
-	return s.Mode == modeWeb && s.WebURL != "" && !s.OnCard
+	return s.Mode == modeWeb && s.WebURL != "" && !s.OnCard && s.ExecState != execStateCLIActive
 }
 
 func (h *menuHandles) apply(s menuSnapshot) {

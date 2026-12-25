@@ -27,10 +27,10 @@ Usage:
   mochy [--server URL] [--takeover] [run and pair flags]
       Connects. The first time, or after the machine was revoked, it pairs
       first: it opens the confirmation page in your browser.
-  mochy pair --server https://your-server [--account ACCOUNT [--yes]]
+  mochy pair --server https://your-server [--account ACCOUNT [--yes]] [--takeover]
   mochy run [--workdir DIR] [--allow-root] [--takeover] [-v|--verbose]
   mochy status
-  mochy unpair
+  mochy unpair [--takeover]
   mochy version
 `
 
@@ -79,6 +79,7 @@ func runCLI(ctx context.Context, args []string) int {
 	case "pair":
 		fs := flag.NewFlagSet("pair", flag.ExitOnError)
 		server := fs.String("server", "", "server URL, e.g. https://mochy.example.com")
+		takeover := fs.Bool("takeover", false, "interrupt active commands in Mochy desktop to take over this machine")
 		popts := pairFlags(fs)
 		_ = fs.Parse(args)
 		if *server == "" {
@@ -86,7 +87,7 @@ func runCLI(ctx context.Context, args []string) int {
 			break
 		}
 		var lock *os.File
-		lock, err = lockConfigWithYield(ctx, false)
+		lock, err = lockConfigWithYield(ctx, *takeover)
 		if err != nil {
 			break
 		}
@@ -103,7 +104,10 @@ func runCLI(ctx context.Context, args []string) int {
 	case "status":
 		err = status()
 	case "unpair":
-		err = removeState(ctx)
+		fs := flag.NewFlagSet("unpair", flag.ExitOnError)
+		takeover := fs.Bool("takeover", false, "interrupt active commands in Mochy desktop to take over this machine")
+		_ = fs.Parse(args) // ExitOnError terminates on parse failure
+		err = removeState(ctx, *takeover)
 		if err == nil {
 			u := newUI(os.Stdout)
 			u.printf("%sLocal pairing removed. %s\n", u.okMark(), u.yellow("Also revoke the device in Settings → Devices."))
