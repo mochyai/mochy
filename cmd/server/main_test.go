@@ -429,10 +429,10 @@ func browser(t *testing.T, base string) {
 	if err != nil || resp.StatusCode != http.StatusOK || string(page) != "<html>app</html>" || len(cs) != 1 {
 		t.Fatalf("GET /chat/abc = %d %q cookies %v (%v)", resp.StatusCode, page, cs, err)
 	}
-	if code := get(t, base+"/api/v1/nope"); code != http.StatusUnauthorized {
+	if code := get(t, base+"/api/nope"); code != http.StatusUnauthorized {
 		t.Fatalf("/api without the cookie = %d, want 401", code)
 	}
-	req, err := http.NewRequest(http.MethodGet, base+"/api/v1/nope", nil)
+	req, err := http.NewRequest(http.MethodGet, base+"/api/nope", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

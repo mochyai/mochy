@@ -1,7 +1,7 @@
 name: backend
 
 # The Go module at the repository root (server, desktop and client) and the
-# two harness modules that test it from outside, difftest/ and e2e-frontend/.
+# external harness module difftest/.
 # Automatic runs come from ci.yml. A manual main run can also publish.
 #
 # Go caching is handled by ./.github/actions/setup-go-cache in two layers
@@ -199,16 +199,13 @@ jobs:
           path: ${{ steps.go.outputs.gocache-paths }}
           key: ${{ steps.go.outputs.gobuild-key }}
 
-  # The harnesses' own checks, statement budget, and rollback compatibility
-  # share one PostgreSQL runner and full-history checkout. The gates that need
-  # the old system's source (make diff, check, long, migrate, and the difftest
-  # root package's unit tests, which check the goldens against it) do not run
-  # here: this repository does not carry it. The official deployment's release
-  # scripts and its image smoke test live with its operations files, outside
-  # this repository.
+  # The difftest harness checks, statement budget, and rollback compatibility
+  # share one PostgreSQL runner and full-history checkout. The official
+  # deployment's release scripts and its image smoke test live with its
+  # operations files, outside this repository.
   harnesses-and-rollback:
     if: ${{ !inputs.flake }}
-    name: difftest, e2e-frontend and rollback check
+    name: difftest and rollback check
     # The repository variable CI_RUNNER picks the runner (unset: GitHub's ubuntu-latest).
     # Pull requests from other repositories run untrusted code; they always get ubuntu-latest.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -234,12 +231,10 @@ jobs:
         run: bash scripts/ci/prepare-runner.sh --pg
 
       - name: Static checks
-        run: make -C difftest static && make -C e2e-frontend static
+        run: make -C difftest static
 
       - name: Unit tests
-        run: |
-          (cd difftest && go test -count=1 -timeout 60m -short $(go list ./... | grep -vx github.com/mochyai/difftest))
-          make -C e2e-frontend unit
+        run: make -C difftest unit
 
       # make unit runs -short; the counting proxy's case against a real
       # PostgreSQL is not short.

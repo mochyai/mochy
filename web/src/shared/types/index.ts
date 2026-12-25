@@ -1,4 +1,9 @@
-import type { ImageParams, WireRunStartedImageParams } from '@/shared/models/imageCapabilities'
+import type {
+  ImageCapabilities,
+  ImageParams,
+  ModelModalities,
+  WireRunStartedImageParams,
+} from '@/shared/models/imageCapabilities'
 import type { AguiEvent } from './agui'
 export type { AguiEvent, AguiEventOf } from './agui'
 // JSON 可序列化值（用于收敛 unknown 过宽字段）
@@ -179,6 +184,22 @@ export interface WirePresetOverrides {
   tools?: string[]
   skills?: string[]
   image_model?: string
+}
+
+export type WirePresetOverrideKey = keyof WirePresetOverrides
+
+export interface Model {
+  id: string
+  catalogId?: string
+  name: string
+  description: string
+  /** Context window in tokens, unset when unknown. */
+  contextWindow?: number
+  /** Effective proactive compaction threshold in tokens (0 = off / passive only). */
+  effectiveCompactionThreshold?: number
+  modalities?: ModelModalities | null
+  supportsTools?: boolean
+  officialImageCapabilities?: ImageCapabilities | null
 }
 
 // The agent selection as a turn sends it.

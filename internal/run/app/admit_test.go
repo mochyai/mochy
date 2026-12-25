@@ -7,12 +7,16 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	"github.com/mochyai/mochy/internal/run/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 type afterLastRead struct {
@@ -263,4 +267,87 @@ func lastNode(t *testing.T, r *rig, b kernel.BranchID) kernel.NodeID {
 		t.Fatalf("rows %+v, %v", h.Rows, err)
 	}
 	return h.Rows[len(h.Rows)-1].Node.ID
+}
+
+// TestAdmitExistingDeletedAndVisibleGuards verifies that admitIn always rejects
+// deleted branches on TargetExisting (including hidden wake runs) while gating
+// BranchVisible strictly on non-hidden admissions.
+func TestAdmitExistingDeletedAndVisibleGuards(t *testing.T) {
+	t.Parallel()
+	one(t, func(t *testing.T, d fx) {
+		hiddenCfg := validAgentConfig(t, true)
+		visibleCfg := validAgentConfig(t, false)
+		adm := runapp.NewAdmission(d.Runs, d.Stores.Conversation, staticCfg{visibleCfg}, d.Stores, ownKeys{}, textOnly{})
+		del := runapp.NewDeleteBranch(d.DeleteDeps())
+		p := kernel.Principal{Owner: owner}
+
+		// 1. Admit a hidden branch and finish its first run so the branch is idle.
+		initPlan, err := adm.PlanHidden(ctx, p, runapp.AdmitHiddenInput{
+			Key: "guard-hidden-init", Message: text("internal"), Config: hiddenCfg,
+		})
+		if err != nil {
+			t.Fatalf("PlanHidden: %v", err)
+		}
+		var hidden runapp.AdmitOutput
+		if err := d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			var aerr error
+			hidden, aerr = adm.AdmitIn(ctx, tx, p, initPlan)
+			return aerr
+		}); err != nil {
+			t.Fatalf("AdmitIn: %v", err)
+		}
+		in := claim(t, d, hidden.Run, time.Minute)
+		if err := d.EndRun(ctx, endPlan(t, d, hidden.Run, in.Lease, domain.Completed())); err != nil {
+			t.Fatalf("EndRun: %v", err)
+		}
+
+		existingPlan := func(id string, cfg domain.ConfigSnapshot, wakeHead inboxdomain.ItemID) runapp.AdmissionPlan {
+			target := domain.ExistingBranch(hidden.Branch)
+			key := domain.AdmitKey("k-" + id)
+			r, err := domain.Admit(domain.AdmitRequest{
+				Owner: owner, Target: target, AdmitKey: key, Kind: domain.KindUser, Config: cfg,
+			}, domain.Placement{Exec: kernel.ExecID("r-" + id), Tree: hidden.Tree, Branch: hidden.Branch},
+				nil, convdomain.BranchStatus{Tree: hidden.Tree}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return runapp.AdmissionPlan{
+				Owner: owner, Run: &r, Branch: hidden.Branch, Tree: hidden.Tree, RootBranch: hidden.Branch,
+				Key: key, Target: target, Message: text("msg " + id), WakeHead: wakeHead,
+			}
+		}
+
+		// 2. Non-hidden run and queue-only admission on a live hidden branch fail BranchVisible.
+		if _, err := d.Stores.Admit(ctx, existingPlan("non-hidden", visibleCfg, "")); !errors.Is(err, convdomain.ErrBranchNotFound) {
+			t.Fatalf("non-hidden on hidden branch: err = %v, want ErrBranchNotFound", err)
+		}
+		queueOnly := runapp.AdmissionPlan{
+			Owner: owner, Branch: hidden.Branch, Tree: hidden.Tree, Key: "k-queue-hidden",
+			Target: domain.ExistingBranch(hidden.Branch), Message: text("queued"),
+		}
+		if _, err := d.Stores.Admit(ctx, queueOnly); !errors.Is(err, convdomain.ErrBranchNotFound) {
+			t.Fatalf("queue-only on hidden branch: err = %v, want ErrBranchNotFound", err)
+		}
+
+		// 3. Hidden run on a live hidden branch (even without WakeHead) bypasses BranchVisible and succeeds.
+		second := existingPlan("hidden-followup", hiddenCfg, "")
+		if _, err := d.Stores.Admit(ctx, second); err != nil {
+			t.Fatalf("hidden follow-up on live hidden branch: err = %v, want nil", err)
+		}
+		in2 := claim(t, d, second.Run.ID, time.Minute)
+		if err := d.EndRun(ctx, endPlan(t, d, second.Run.ID, in2.Lease, domain.Completed())); err != nil {
+			t.Fatalf("EndRun second: %v", err)
+		}
+
+		// 4. Delete the hidden branch; hidden runs (with or without WakeHead) must be rejected with ErrBranchDeleted.
+		if _, err := del.Do(ctx, owner, hidden.Branch); err != nil {
+			t.Fatalf("DeleteBranch.Do(hidden): %v", err)
+		}
+		if _, err := d.Stores.Admit(ctx, existingPlan("hidden-del-wake", hiddenCfg, "item-1")); !errors.Is(err, convdomain.ErrBranchDeleted) {
+			t.Fatalf("hidden wake on deleted branch: err = %v, want ErrBranchDeleted", err)
+		}
+		if _, err := d.Stores.Admit(ctx, existingPlan("hidden-del-nowake", hiddenCfg, "")); !errors.Is(err, convdomain.ErrBranchDeleted) {
+			t.Fatalf("hidden non-wake on deleted branch: err = %v, want ErrBranchDeleted", err)
+		}
+	})
 }

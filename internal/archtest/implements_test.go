@@ -3,7 +3,6 @@ package archtest
 import (
 	"fmt"
 	"go/types"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -14,9 +13,6 @@ import (
 type impl struct {
 	iface, ifacePkg string
 	typ, typPkg     string
-	// holds are the other contexts' data packages whose types are fields
-	// of the implementing type.
-	holds []string
 }
 
 // impls are every implements relation across packages in t: a named
@@ -41,8 +37,7 @@ func impls(t *typed) []impl {
 						continue
 					}
 					if types.Implements(tn.Type(), it) || types.Implements(types.NewPointer(tn.Type()), it) {
-						out = append(out, impl{iface: p + "." + itn.Name(), ifacePkg: p, typ: q + "." + tn.Name(), typPkg: q,
-							holds: heldData(t, q, tn)})
+						out = append(out, impl{iface: p + "." + itn.Name(), ifacePkg: p, typ: q + "." + tn.Name(), typPkg: q})
 					}
 				}
 			}
@@ -54,31 +49,6 @@ func impls(t *typed) []impl {
 		}
 		return out[i].typ < out[j].typ
 	})
-	return out
-}
-
-// heldData are the data packages of contexts other than q's that the
-// fields of tn, a struct, have a type of.
-func heldData(t *typed, q string, tn *types.TypeName) []string {
-	st, ok := tn.Type().Underlying().(*types.Struct)
-	if !ok {
-		return nil
-	}
-	var out []string
-	for f := range st.Fields() {
-		ft := f.Type()
-		if ptr, ok := ft.(*types.Pointer); ok {
-			ft = ptr.Elem()
-		}
-		named, ok := ft.(*types.Named)
-		if !ok || named.Obj().Pkg() == nil {
-			continue
-		}
-		lp, ok := t.paths[named.Obj().Pkg()]
-		if ok && layered(lp) && role(lp) == "data" && unit(lp) != unit(q) && !slices.Contains(out, lp) {
-			out = append(out, lp)
-		}
-	}
 	return out
 }
 
@@ -138,20 +108,14 @@ func dataOnly(is []impl) []string {
 }
 
 // adapters: a composition-root type, exported or not, implements an
-// interface a context declares, or implements a port host/compat declares
-// by reading another context's data package. host and cmd construct and
-// wire; a type that translates one context's port into another's calls,
-// or answers compat from a context's rows, is a rule without an owner
-// (red line 6).
+// interface a context declares. host and cmd construct and wire; a type
+// that translates one context's port into another's calls is a rule
+// without an owner (red line 6).
 func adapters(is []impl) []string {
 	var out []string
 	for _, i := range is {
-		switch {
-		case !composition(i.typPkg):
-		case layered(i.ifacePkg) && !composition(i.ifacePkg):
+		if composition(i.typPkg) && layered(i.ifacePkg) && !composition(i.ifacePkg) {
 			out = append(out, fmt.Sprintf("adapter: %s implements %s", i.typ, i.iface))
-		case hasPrefixPath(i.ifacePkg, "host/compat") && len(i.holds) > 0:
-			out = append(out, fmt.Sprintf("adapter: %s implements %s over %s", i.typ, i.iface, strings.Join(i.holds, ", ")))
 		}
 	}
 	return out

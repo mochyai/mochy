@@ -21,8 +21,8 @@ import (
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/tool"
 	toolsapp "github.com/mochyai/mochy/internal/tools/app"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -531,7 +531,7 @@ func (s *Service) dispatchLibrarian(ctx context.Context, lease kernel.LeaseRef, 
 		keyPrefix: "memory-maintain",
 		presetID:  rundomain.MaintenancePresetID,
 		instr:     domain.LibrarianSystemPrompt(s.d.Cloud.LocalRoot()),
-		tools:     []string{toolsapp.GroupFS, toolsdomain.GroupSessions},
+		tools:     []string{toolsapp.GroupFS, tool.GroupSessions},
 		prompt:    prompt,
 		target:    target,
 		handed:    handed,

@@ -199,3 +199,76 @@ func TestRedoContract(t *testing.T) {
 		return db
 	})
 }
+
+// TestForeignKeysEnforcedAndCascade verifies that SQLite connections enable
+// PRAGMA foreign_keys = ON, rejecting dangling references and executing
+// ON DELETE CASCADE.
+func TestForeignKeysEnforcedAndCascade(t *testing.T) {
+	t.Parallel()
+	db := openT(t, testDSN(t.TempDir()))
+	ctx := t.Context()
+
+	err := db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		q := query.Of(tx)
+		if _, err := q.Exec(`CREATE TABLE fk_parent (id TEXT PRIMARY KEY)`); err != nil {
+			return err
+		}
+		if _, err := q.Exec(`CREATE TABLE fk_child (
+			id TEXT PRIMARY KEY,
+			parent_id TEXT NOT NULL REFERENCES fk_parent(id) ON DELETE CASCADE
+		)`); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("create tables: %v", err)
+	}
+
+	// Dangling FK insert must be rejected as store.ErrRejected.
+	err = db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		_, err := query.Of(tx).Exec(`INSERT INTO fk_child (id, parent_id) VALUES ('c1', 'missing')`)
+		return err
+	})
+	if !errors.Is(err, store.ErrRejected) {
+		t.Fatalf("dangling FK insert: err = %v, want store.ErrRejected", err)
+	}
+
+	// Valid parent + child insert followed by parent delete must cascade to child.
+	err = db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		q := query.Of(tx)
+		if _, err := q.Exec(`INSERT INTO fk_parent (id) VALUES ('p1')`); err != nil {
+			return err
+		}
+		if _, err := q.Exec(`INSERT INTO fk_child (id, parent_id) VALUES ('c1', 'p1')`); err != nil {
+			return err
+		}
+		if _, err := q.Exec(`DELETE FROM fk_parent WHERE id = 'p1'`); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("insert and cascade delete: %v", err)
+	}
+
+	var fkEnabled int64
+	if err := db.Read(ctx, func(_ context.Context, s store.Snapshot) error {
+		return query.Of(s).QueryRow(`PRAGMA foreign_keys`).Scan(&fkEnabled)
+	}); err != nil {
+		t.Fatalf("PRAGMA foreign_keys on reader: %v", err)
+	}
+	if fkEnabled != 1 {
+		t.Fatalf("reader PRAGMA foreign_keys = %d, want 1", fkEnabled)
+	}
+
+	var count int64
+	if err := db.Read(ctx, func(_ context.Context, s store.Snapshot) error {
+		return query.Of(s).QueryRow(`SELECT COUNT(*) FROM fk_child`).Scan(&count)
+	}); err != nil {
+		t.Fatalf("count children: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("fk_child count after parent delete = %d, want 0 (ON DELETE CASCADE)", count)
+	}
+}

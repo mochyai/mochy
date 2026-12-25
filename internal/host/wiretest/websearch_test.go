@@ -132,14 +132,22 @@ func TestDesktopWebSearchUsesTheModelsSearch(t *testing.T) {
 	}
 	rt := assembleWith(t, sqliteDB(t), wire.Options{Deploy: deploy, LocalMachine: noMachine},
 		func(r *domain.RawConfig) { r.Form = domain.FormDesktop })
-	p := &compatProc{t: t, rt: rt, srv: httptest.NewServer(rt.Handler()), client: &http.Client{Timeout: 30 * time.Second}}
+	p := &wireProc{t: t, rt: rt, srv: httptest.NewServer(rt.Handler()), client: &http.Client{Timeout: 30 * time.Second}}
 	t.Cleanup(p.srv.Close)
 	p.start()
 
-	body := agentChat("search-run", "", "find go generics docs")
-	body["forwardedProps"] = map[string]any{"mode": "agent",
-		"agent_config": map[string]any{"system_prompt": "test", "tools": []any{"web"}, "skills": []any{}}}
-	p.send(body)
+	body := map[string]any{
+		"key":     "search-run",
+		"message": map[string]any{"content": "find go generics docs"},
+		"agent": map[string]any{
+			"inline": map[string]any{
+				"instructions": "test",
+				"tools":        []string{"web"},
+				"skills":       []string{},
+			},
+		},
+	}
+	p.send("", body)
 
 	reqs := up.requests()
 	var chats, searches []claudeRequest

@@ -216,7 +216,7 @@ func uploadAt(t *testing.T, h http.Handler, path, sub string, data []byte) *http
 
 func upload(t *testing.T, h http.Handler, sub string, data []byte) *httptest.ResponseRecorder {
 	t.Helper()
-	return uploadAt(t, h, "/v1/user/avatar", sub, data)
+	return uploadAt(t, h, "/user/avatar", sub, data)
 }
 
 // TestUserinfo: the old body; the name is the deployment's (not what the
@@ -242,37 +242,36 @@ func TestUserinfo(t *testing.T) {
 
 var png = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 
-// TestAvatar: the old frontend's upload, read by sub and delete, on the
-// deployment's own files; the read answers the stored type with nosniff.
-// Another signed-in user reads it as the old route allowed; unknown or
-// malformed ids, and no avatar, are 404.
+// TestAvatar: upload, read by sub and delete, on the deployment's own files;
+// the read answers the stored type with nosniff. Another signed-in user reads
+// it; unknown or malformed ids, and no avatar, are 404.
 func TestAvatar(t *testing.T) {
 	h, _ := env(t)
-	if w := do(h, http.MethodGet, "/v1/user/u2/avatar", "u2", nil, ""); w.Code != http.StatusNotFound {
+	if w := do(h, http.MethodGet, "/user/u2/avatar", "u2", nil, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("no avatar yet = %d", w.Code)
 	}
 	if w := upload(t, h, "u2", png); w.Code != http.StatusOK || w.Body.String() != "{}\n" {
 		t.Fatalf("upload = %d %s", w.Code, w.Body)
 	}
 	for _, reader := range []string{"u2", "boss"} {
-		w := do(h, http.MethodGet, "/v1/user/u2/avatar", reader, nil, "")
+		w := do(h, http.MethodGet, "/user/u2/avatar", reader, nil, "")
 		if w.Code != http.StatusOK || w.Body.String() != string(png) || w.Header().Get("Content-Type") != "image/png" ||
-			w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != "private, max-age=3600" {
 			t.Fatalf("%s reads u2's avatar: %d %q %v", reader, w.Code, w.Body, w.Header())
 		}
 	}
-	for _, path := range []string{"/v1/user/nobody/avatar", "/v1/user/u.2/avatar"} {
+	for _, path := range []string{"/user/nobody/avatar", "/user/u.2/avatar"} {
 		if w := do(h, http.MethodGet, path, "u2", nil, ""); w.Code != http.StatusNotFound {
 			t.Fatalf("%s = %d; want 404", path, w.Code)
 		}
 	}
-	if w := do(h, http.MethodGet, "/v1/user/u2/avatar", "", nil, ""); w.Code != http.StatusUnauthorized {
+	if w := do(h, http.MethodGet, "/user/u2/avatar", "", nil, ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("signed-out read = %d; want 401", w.Code)
 	}
-	if w := do(h, http.MethodDelete, "/v1/user/avatar", "u2", nil, ""); w.Code != http.StatusOK {
+	if w := do(h, http.MethodDelete, "/user/avatar", "u2", nil, ""); w.Code != http.StatusOK {
 		t.Fatalf("delete = %d", w.Code)
 	}
-	if w := do(h, http.MethodGet, "/v1/user/u2/avatar", "u2", nil, ""); w.Code != http.StatusNotFound {
+	if w := do(h, http.MethodGet, "/user/u2/avatar", "u2", nil, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("after delete = %d; want 404", w.Code)
 	}
 }
@@ -287,62 +286,21 @@ func TestAvatarUploadRefused(t *testing.T) {
 			t.Fatalf("%s: %d %s; want 400", name, w.Code, w.Body)
 		}
 	}
-	if w := do(h, http.MethodPost, "/v1/user/avatar", "u2", strings.NewReader("x"), "text/plain"); w.Code != http.StatusBadRequest {
+	if w := do(h, http.MethodPost, "/user/avatar", "u2", strings.NewReader("x"), "text/plain"); w.Code != http.StatusBadRequest {
 		t.Fatalf("no multipart file = %d; want 400", w.Code)
 	}
-	if w := do(h, http.MethodGet, "/v1/user/u2/avatar", "u2", nil, ""); w.Code != http.StatusNotFound {
+	if w := do(h, http.MethodGet, "/user/u2/avatar", "u2", nil, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("a refused upload stored an avatar: %d", w.Code)
 	}
 }
 
-// TestAccountRoutesPatterns confirms AccountRoutes exposes both native /user/
-// and compatibility /v1/user/ mounts alongside /auth/userinfo.
+// TestAccountRoutesPatterns confirms AccountRoutes exposes /auth/userinfo and /user/.
 func TestAccountRoutesPatterns(t *testing.T) {
 	accts := &accounts{rows: map[domain.SubjectRef]domain.Account{}, ver: map[domain.SubjectRef]uint64{}}
 	profiles := app.NewProfiles(accts, &files{objs: map[domain.FileKey]file{}}, slog.Default())
 	patterns, _ := httpapi.New(profiles).AccountRoutes()
-	want := []string{"/auth/userinfo", "/user/", "/v1/user/"}
+	want := []string{"/auth/userinfo", "/user/"}
 	if fmt.Sprint(patterns) != fmt.Sprint(want) {
 		t.Fatalf("patterns = %v; want %v", patterns, want)
-	}
-}
-
-// TestNativeAvatarRoutes covers POST/DELETE /user/avatar and GET /user/{id}/avatar
-// alongside the /v1/user/* compatibility aliases.
-func TestNativeAvatarRoutes(t *testing.T) {
-	h, _ := env(t)
-	if w := do(h, http.MethodGet, "/user/u2/avatar", "u2", nil, ""); w.Code != http.StatusNotFound {
-		t.Fatalf("no avatar yet = %d", w.Code)
-	}
-	if w := uploadAt(t, h, "/user/avatar", "u2", png); w.Code != http.StatusOK || w.Body.String() != "{}\n" {
-		t.Fatalf("native upload = %d %s", w.Code, w.Body)
-	}
-	for _, path := range []string{"/user/u2/avatar", "/v1/user/u2/avatar"} {
-		for _, reader := range []string{"u2", "boss"} {
-			w := do(h, http.MethodGet, path, reader, nil, "")
-			if w.Code != http.StatusOK || w.Body.String() != string(png) || w.Header().Get("Content-Type") != "image/png" ||
-				w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != "private, max-age=3600" {
-				t.Fatalf("%s via %s: %d %q %v", reader, path, w.Code, w.Body, w.Header())
-			}
-		}
-	}
-	for _, path := range []string{"/user/nobody/avatar", "/user/u.2/avatar"} {
-		if w := do(h, http.MethodGet, path, "u2", nil, ""); w.Code != http.StatusNotFound {
-			t.Fatalf("%s = %d; want 404", path, w.Code)
-		}
-	}
-	if w := do(h, http.MethodGet, "/user/u2/avatar", "", nil, ""); w.Code != http.StatusUnauthorized {
-		t.Fatalf("signed-out native read = %d; want 401", w.Code)
-	}
-	if w := do(h, http.MethodPost, "/user/avatar", "u2", strings.NewReader("x"), "text/plain"); w.Code != http.StatusBadRequest {
-		t.Fatalf("native upload no multipart file = %d; want 400", w.Code)
-	}
-	if w := do(h, http.MethodDelete, "/user/avatar", "u2", nil, ""); w.Code != http.StatusOK {
-		t.Fatalf("native delete = %d", w.Code)
-	}
-	for _, path := range []string{"/user/u2/avatar", "/v1/user/u2/avatar"} {
-		if w := do(h, http.MethodGet, path, "u2", nil, ""); w.Code != http.StatusNotFound {
-			t.Fatalf("after native delete %s = %d; want 404", path, w.Code)
-		}
 	}
 }

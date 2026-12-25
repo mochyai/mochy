@@ -148,7 +148,7 @@ func pairComputer(t *testing.T, s *proc) *computer {
 		Code   string `json:"code"`
 	}
 	s.call(http.MethodPost, "/api/machine/v1/pair/start", map[string]any{"public_key": []byte(pub), "hostname": "e2e"}, http.StatusOK, &start)
-	s.call(http.MethodPost, "/api/v1/machines/pair/confirm", map[string]any{"code": start.Code, "name": "e2e"}, http.StatusOK, nil)
+	s.call(http.MethodPost, "/api/machines/pair/confirm", map[string]any{"code": start.Code, "name": "e2e"}, http.StatusOK, nil)
 	var fin struct {
 		MachineID string `json:"machine_id"`
 	}
@@ -246,7 +246,7 @@ func (p *proc) online(id string) bool {
 			Online bool   `json:"online"`
 		} `json:"machines"`
 	}
-	p.call(http.MethodGet, "/api/v1/machines", nil, http.StatusOK, &out)
+	p.call(http.MethodGet, "/api/machines", nil, http.StatusOK, &out)
 	for _, m := range out.Machines {
 		if m.ID == id {
 			return m.Online
@@ -269,7 +269,7 @@ func useOnce(machine string) string {
 	return jsonArgs(map[string]any{"action": "switch", "environment_id": machine})
 }
 
-// cancelTask is the old task cancel route.
+// cancelTask cancels a background task on branch's tree.
 func (p *proc) cancelTask(branch, id string) {
-	p.call(http.MethodPost, fmt.Sprintf("/api/v1/sessions/%s/tasks/%s/cancel", branch, id), nil, http.StatusOK, nil)
+	p.call(http.MethodPost, fmt.Sprintf("/api/trees/%s/tasks/%s/cancel", p.treeOf(branch), id), nil, http.StatusOK, nil)
 }

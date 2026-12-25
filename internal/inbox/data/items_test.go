@@ -9,7 +9,6 @@ import (
 	"github.com/mochyai/mochy/internal/inbox/app"
 	"github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/query"
 )
 
 func testEnqueueDedupe(t *testing.T, h *harness) {
@@ -176,40 +175,4 @@ type staleItems struct{ app.ItemRepo }
 
 func (s staleItems) Save(ctx context.Context, it domain.Item, ver int64) error {
 	return s.ItemRepo.Save(ctx, it, ver+1)
-}
-
-func testReserveSeq(t *testing.T, h *harness) {
-	ctx := context.Background()
-	reserve := app.NewReserveSeq(h.atomic())
-	must(t, "reserve zero", reserve.Do(ctx, 0))
-	must(t, "reserve negative", reserve.Do(ctx, -3))
-	// Reserve on a fresh store with no prior inserts, then verify a smaller
-	// reservation does not move the allocator backward.
-	must(t, "reserve 7", reserve.Do(ctx, 7))
-	must(t, "reserve smaller 3", reserve.Do(ctx, 3))
-	first, inserted := h.enqueue(turn("o1", "b1", "k1"))
-	if !inserted || first.Seq() < 8 {
-		t.Fatalf("first seq after reserving 7 = %d (inserted=%v), want >= 8", first.Seq(), inserted)
-	}
-	must(t, "reserve below current", reserve.Do(ctx, 2))
-	second, inserted := h.enqueue(turn("o1", "b1", "k2"))
-	if !inserted || second.Seq() <= first.Seq() {
-		t.Fatalf("second seq = %d after %d (inserted=%v)", second.Seq(), first.Seq(), inserted)
-	}
-	must(t, "reserve 25", reserve.Do(ctx, 25))
-	third, inserted := h.enqueue(turn("o1", "b1", "k3"))
-	if !inserted || third.Seq() < 26 {
-		t.Fatalf("third seq after reserving 25 = %d (inserted=%v), want >= 26", third.Seq(), inserted)
-	}
-	if h.db.Engine() == store.EngineSQLite {
-		var rows int64
-		if err := h.db.Read(ctx, func(_ context.Context, s store.Snapshot) error {
-			return query.Of(s).QueryRow(`SELECT count(*) FROM sqlite_sequence WHERE name = 'inbox_items'`).Scan(&rows)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if rows != 1 {
-			t.Fatalf("sqlite_sequence rows for inbox_items = %d, want 1", rows)
-		}
-	}
 }

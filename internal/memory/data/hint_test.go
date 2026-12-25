@@ -42,13 +42,14 @@ func testHintOnChangeOnly(t *testing.T, db store.DB) {
 	o := newOwner()
 	ch := storetest.Subscribe(t, ctx, db, actdomain.PrefTopic)
 
-	_, err := svc.SetEnabled(ctx, kernel.Principal{Owner: o}, true)
+	on := true
+	_, err := svc.Set(ctx, kernel.Principal{Owner: o}, &on, nil)
 	must(t, "enable", err)
 	got := heard(t, db, ch)
 	if len(got) != 1 || got[0] != (actdomain.PrefHint{Owner: o, Topic: memorydata.HintTopic}) {
 		t.Fatalf("after enable heard %+v; want one {%s %s}", got, o, memorydata.HintTopic)
 	}
-	_, err = svc.SetEnabled(ctx, kernel.Principal{Owner: o}, true)
+	_, err = svc.Set(ctx, kernel.Principal{Owner: o}, &on, nil)
 	must(t, "enable again", err)
 	if got := heard(t, db, ch); len(got) != 0 {
 		t.Fatalf("unchanged set published %+v", got)
@@ -64,10 +65,11 @@ func testStoredWithoutReadiness(t *testing.T, db store.DB) {
 	ctx := context.Background()
 	svc := app.NewSettingsService(db, memorydata.Binder(db))
 	p := kernel.Principal{Owner: newOwner()}
-	got, err := svc.SetEnabled(ctx, p, true)
+	on := true
+	got, err := svc.Set(ctx, p, &on, nil)
 	must(t, "enable", err)
 	if !got.Enabled() {
-		t.Fatal("SetEnabled(true) returned Off")
+		t.Fatal("Set(true) returned Off")
 	}
 	back, err := svc.Get(ctx, p)
 	must(t, "get", err)

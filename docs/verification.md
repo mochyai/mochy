@@ -4,13 +4,12 @@
 
 文中“新系统”指本仓库的后端，“旧系统”指它取代的、已经停掉的旧后端。S1、S4 这类场景编号来自 `docs/architecture/04-scenarios.md`；difftest 场景名里的 `s1-`、`s2-` 是另一套编号，两者没有对应关系。
 
-仓库里和验证有关的是三个独立的 Go 模块，各有自己的 `go.mod`：
+仓库里和验证有关的是两个独立的 Go 模块，各有自己的 `go.mod`：
 
 - 仓库根目录：后端本身，包括单测、契约套件、archtest、e2e。
-- `difftest/`：拿旧系统录下的输出和新系统逐帧对照，另带压测。
-- `e2e-frontend/`：用旧前端在浏览器里跑新系统后端。
+- `difftest/`：外部压测、浸泡测试与 PostgreSQL 语句/事务/往返计数预算。
 
-后两个模块不 import 任何后端代码，只通过进程、HTTP 和 SSE 和被测系统打交道。`difftest/self_test.go` 的 `TestIsolation` 检查这一点。所有 go 命令都带 `GOWORK=off`，否则工作区文件会把别的模块混进来。
+`difftest/` 不 import 任何后端代码，只通过进程、HTTP 和 SSE 和被测系统打交道。`difftest/self_test.go` 的 `TestIsolation` 检查这一点。所有 go 命令都带 `GOWORK=off`，否则工作区文件会把别的模块混进来。
 
 ## 状态标记
 
@@ -20,7 +19,7 @@
 - **可跳过**：检查已经有了，但缺前置条件时会跳过，或者只写报告、退出码仍是 0。
 - **规划中**：方案已定，代码里还没有。
 
-各工作流按事件和改动范围启用，具体见第 8 节。对照录像、历史导入、压测和旧前端浏览器流程仍只在本地跑。
+各工作流按事件和改动范围启用，具体见第 8 节。大负载压测与浸泡测试仍只在本地跑。
 
 ## 0. 测试宪法与选层
 
@@ -41,7 +40,7 @@
 5. **门禁关着失败，文档与门禁同源**：缺条件、漏场景或跳过必跑项直接失败（无静默退化，前端 `web/e2e/live` 禁打桩且 `retries: 0`）；本文反引号引用的现行 `Test\w+`（`TestVerificationDocTestsExist`）与旧测试资产归属（`docs/legacy-tests.tsv`、`TestLegacyTestsHaveOwners`）由机械守卫守住；不设定时巡检任务（8.1 节）。
 6. **无契约替身止血与兼容层退役**：
    - **无契约 `data` 端口 fake 止血**：禁止新增 `data` 端口的无契约手写 fake（统一改用 `matrix.One` 真实现）；存量按“改到哪包换哪包”消化（优先含假锁/假回滚的有状态替身），不为存量包批量补契约。
-   - **兼容层退役**：`host/compat` 已进入退役轨道，不再新增 compat 覆盖、不做 compat↔httpapi 大对拍，退役时连带清理 `host/wire` 中的兼容旧路由测试。
+   - **兼容层已退役**：`host/compat` 已退役，HTTP 接口全部经各上下文的 `httpapi` 导出与验证。
 
 ### 0.2 4+1 形状与最小失效环境选层表
 
@@ -52,7 +51,7 @@
 | 仓储 SQL、条件更新、并发锁序、重做、跨引擎差异（③ / ④） | `data/` 矩阵或 PG 并发用例 | ③ `matrix.Run` / 真 PG |
 | 编排逻辑、公开 HTTP/SSE 行为（①） | `app/`、`host/wiretest`（黑盒）、`host/wire`（白盒装配） | ② `matrix.One` |
 | 跨进程接管、围栏、排空、三形态接线、长复合主干（②） | `internal/e2e`（只经公开接口观测，禁直查 `store/query`） | 真二进制（SQLite / PG） |
-| 新前端 × 新后端真实浏览器主干、旧系统对照、性能预算（② / +1） | `web/e2e/live`、`difftest/`、`e2e-frontend/` | 真进程 + 独立 oracle |
+| 新前端 × 新后端真实浏览器主干、性能预算与浸泡（② / +1） | `web/e2e/live`、`difftest/` | 真进程 + 独立 oracle |
 
 ### 0.3 引擎差异保留清单（强制双引擎 E1–E5、E7；CI 单库附带覆盖 E6）
 
@@ -88,13 +87,12 @@
 今天已经按棘轮写的有：
 
 - archtest 的 `mechanismTempo`（时钟例外）：多一处没登记的调用会失败，登记了却匹配不到调用也失败。
-- difftest 的 `KnownNewDiff`：只放过新系统恰好停在 `KnownNewStop` 那一步；已经一致、跑过了那一步、停在别处，都失败（2.6 节）。
 - `scripts/guard/ratchet.sh` 的过程编号、错误丢弃、测试 Sleep、不可达函数、单实现接口和事务闭包外写入（5.3 节）。
 - archtest 的 `registrationPoints`（登记点）、`unlayered`（不分层的目录）、`clockDebt`（时钟存量）和 `backgroundRoots`（app 里自建 context 的文件）：多一条没登记的失败，登记了却已经不存在也失败。
 
 契约套件的“不适用”声明（2.3 节）是另一种同样关着失败的名单：提供方缺一项能力就得写明理由，不写失败；写了却其实有这项能力，也失败。
 
-SKIP 名单已经按同样规则检查，e2e-frontend 的预期错误白名单也是（2.7 节）。**规划中**：有意差异登记。
+SKIP 名单已经按同样规则检查。
 
 ### 1.3 测过不等于接上
 
@@ -131,9 +129,7 @@ SKIP 名单已经按同样规则检查，e2e-frontend 的预期错误白名单�
 | 契约套件 | 一个接缝的每个实现是否守同一份约定 | `**/*test` 包 |
 | archtest | 包之间的依赖方向对不对 | `archtest` |
 | e2e | 真二进制能不能跑通跨进程的保证 | `e2e` |
-| difftest | 新系统的接口输出和旧系统是否逐帧一样 | `difftest/` |
-| e2e-frontend | 旧前端连新系统能不能走完页面流程 | `e2e-frontend/` |
-| 压测 | 同样负载下，代价和旧系统比怎样 | `difftest/load` |
+| 压测、浸泡与预算 | 负载下的稳定性与每轮数据库语句/事务/往返代价 | `difftest/` |
 
 ### 2.1 单测
 
@@ -176,9 +172,8 @@ SKIP 名单已经按同样规则检查，e2e-frontend 的预期错误白名单�
 
 **PG 测试纪律**：
 
-- 用一个专用的测试 PG 实例：数据放 tmpfs，关 fsync。不要用好几个项目共用、积压着别人旧库的开发实例。那种实例上负载一高，建库删库就超时，看上去像大面积回归，其实是服务器被拖垮了。difftest 和 e2e-frontend 在代码里直接拒绝那个共享实例（`ErrSharedServer`，在 `difftest/oldsys/pg.go` 和 `e2e-frontend/launch/pg.go`）。
-- 管理 DSN 从代码里取，别手抄：`export TEST_DATABASE_DSN="$(grep -o 'postgres://[^"]*' difftest/oldsys/pg.go)"`。difftest 自己读的是 `DIFFTEST_PG_ADMIN_DSN`，不设就用同一个默认值。
-- e2e-frontend 不带 PG 驱动，建库删库靠 `docker exec` 进容器跑 `psql`。容器名写死在 `e2e-frontend/launch/pg.go` 的 `PGContainer` 里，所以 pg、multi、old 三种模式只能用这个容器。
+- 用一个专用的测试 PG 实例：数据放 tmpfs，关 fsync。不要用好几个项目共用、积压着别人旧库的开发实例。那种实例上负载一高，建库删库就超时，看上去像大面积回归，其实是服务器被拖垮了。difftest 在代码里直接拒绝那个共享实例（`ErrSharedServer`，在 `difftest/newsys/pg.go`）。
+- 管理 DSN 从代码里取，别手抄：`export TEST_DATABASE_DSN="$(grep -o 'postgres://[^"]*' difftest/newsys/pg.go)"`。difftest 自己读的是 `DIFFTEST_PG_ADMIN_DSN`，不设就用同一个默认值。
 - 每个测试独占一个库，只能保证数据互不影响，挡不住负载互相干扰。跑之前看一眼测试实例的 `/dev/shm` 用了多少，残留的库太多就清理，或者另起一个实例。
 - **镜像与排序规则**：生产环境为 Debian 12 glibc PostgreSQL 17（libc `en_US.utf8`），CI 与 `internal/e2e` 测试 PG 已统一切换为同源的 Debian glibc `postgres:17`（不再使用 alpine/musl）；SQLite 按字节序与 ASCII 大小写折叠，PG 按 glibc 区域规则和 `ILIKE` 折叠。非 ASCII 搜索差异和游标翻页已由 `internal/activity/data` 的 `TestSearchNonASCIICaseFolding` 和 `TestSessionCursorPaginationWithNonASCIITitles` 在双引擎上钉住（**已强制**）；不同引擎对非 ASCII 大小写折叠的行为差异属于三形态间的已知缺口，按现状记录。
 
@@ -265,14 +260,14 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 7. **时钟分层**（`clock_test.go` 的 `TestClockLayering`）：`domain` 和 `app` 层不能直接读墙钟，也不能等真实时长（`time.Now`、`time.Sleep`、`time.NewTimer`、`context.WithDeadline` 等），只能经 `kernel.Clock`。data 层可以用计时器和 `Sleep`。例外只能登记在 `mechanismTempo` 里，按棘轮管：多出一处没登记的调用失败，登记了却匹配不到调用也失败。
 8. **`go.mod` 不许打开 `asynctimerchan`**（`TestGoModKeepsSyncTimers`）：时钟契约依赖同步的计时器通道。
 9. **只有 execution 写“停止中”状态**（`stopping_test.go` 的 `TestOnlyExecutionWritesStopping`）：给 `StateStopping` 赋值、在复合字面量里写它、或者 SQL 里 `SET state = 'stopping'`，都只许出现在 `execution` 里。读和比较不受限。
-10. **组合根不持有适配器**（`wire_test.go` 的 `TestWireHoldsNoAdapters`）：`host/`、`cmd/` 里的任何类型，导出的和未导出的都算，实现了某个上下文（不是 host 自己）声明的接口就失败；实现了 `host/compat` 自己声明的接口、同时字段持有别的上下文 data 包里的类型，也失败。
+10. **组合根不持有适配器**（`wire_test.go` 的 `TestWireHoldsNoAdapters`）：`host/`、`cmd/` 里的任何类型，导出的和未导出的都算，实现了某个上下文（不是 host 自己）声明的接口就失败。
 11. **只有结束函数结束执行**（`endtree_test.go` 的 `TestOnlyEndTreeEndsExecutions`）：聚合的 `End(head, lease, outcome, result, at)` 只许在 `execution/app/endtree.go` 里调用；`execution/domain` 自己的命令除外（D-r4-3）。
 12. **只有二进制在 internal/ 外面**（`layoutpath_test.go` 的 `TestOnlyBinariesOutsideInternal`）：除 `cmd/` 外的每个包都在 `internal/` 下。
 13. **层号表覆盖所有顶层目录**（`rules_test.go` 的 `ruleLayers`，在 `TestArchitecture` 里）：顶层目录既不在 `testkit/layers` 的层号表里、也不在 `unlayered` 名单（`archtest`、`e2e`、`testkit`，都只有测试代码）里，就失败。名单里的目录已经没有包了也失败。
 14. **向上实现只许在登记点**（`points_test.go` 的 `TestUpwardOnlyAtRegistrationPoints`）：一个上下文里的类型实现了层号更低（或同层）的另一个上下文声明的接口，这就是低层调高层的一条边，import 规则看不见。只有接口登记在 `registrationPoints`（每条写理由）时才放行。L0 定义包的接口不算，提供它们本来就是 L0 的用途。今天的登记点只有 `model/app.Notices`。
 15. **不许只由别人的 data 实现**（`TestNoDataOnlyPorts`）：一个接口在声明它的上下文以外，所有实现都是别的上下文的 `data` 类型，就失败。这是用结构类型去接别人的 data 层，绕开了规则 1。
 
-16. **时钟和入口规则**（`TestClockLayering`）：worker、httpapi、sse、compat、机器传输等入口也查时钟调用；app 的 `context.WithTimeout` 纳入检查，存量由 `clockDebt` 只减不增。
+16. **时钟和入口规则**（`TestClockLayering`）：worker、httpapi、sse、机器传输等入口也查时钟调用；app 的 `context.WithTimeout` 纳入检查，存量由 `clockDebt` 只减不增。
 17. **纯规则不碰进程环境**（`TestHardBans`）：domain/app 不读环境变量，domain 不打日志，app 不在 `backgroundRoots` 之外自建根 context。
 18. **模型规则**（`TestModelRules`）：默认 HTTP transport 只克隆、不替换；模型层不叠加 eino 重试；渠道名称仅出现在配置预设和它的读取器里（生产代码里不按渠道名分支；`TestTestNamesNameNoChannel` 对测试函数名同样不许带渠道名，预设表和读取器自己的测试文件除外）。格式名称不算渠道名称。
 19. **独立的协议实现只用标准库**（`rules_test.go` 的 `rule6`）：`standalone` 名单里的包（今天只有 `agui`）连同它们的测试，只能 import 标准库和自己目录下的包，`kernel` 也不行。它们实现的是公开规范，给任何程序用，原样搬出本模块就能单独发布。
@@ -302,92 +297,32 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 - **怎样算过**：带 `TEST_DATABASE_DSN` 全过（**已强制**，前提是跑了）。整轮验证跑一遍；连跑两遍放在手动触发的重复检查里（8.1 节）。
 - **已知缺口**：
   - 没设变量时，PG 部分跳过；设了 `MOCHY_REQUIRE_PG=1` 则失败（同 2.2 节）。
-  - e2e 已退掉 `-overlay` 改写二进制：持续 503 重试与断流撤回全量矩阵（`TestUpstreamKeeps503`、`TestBadUpstreamStreamsRetryAndDiscard`）以及聚合渠道公开路由/超时/停止/切换矩阵已下沉到 `host/wiretest`（`upstream_retry_test.go`、`aggregate_test.go`）在完整黑盒装配加 `fakeoai` 上全量覆盖，聚合私有审计表双引擎对账（`TestAggregatePublicBillMatchesSourceAudit`）放在白盒 `host/wire`（`aggregate_audit_test.go`）；同一套持续 503 语义也由 `host/wire` 的 `TestErrorTextSameInRetryFallbackAndRunError` 钉住。正式未改写二进制上不跑 10 次真实退避等待（约两分半钟），e2e 仅保留正式二进制上的主干（含 `TestBadUpstreamStreams` 单次断流自动重试撤回与 `TestAggregatePublicBillAndBalance` 计费余额闭环）与外部黑盒观测。
+  - e2e 已退掉 `-overlay` 改写二进制：持续 503 重试与断流撤回全量矩阵（`TestUpstreamKeeps503`、`TestBadUpstreamStreamsRetryAndDiscard`）以及聚合渠道公开路由/超时/停止/切换矩阵已下沉到 `host/wiretest`（`upstream_retry_test.go`、`aggregate_test.go`）在完整黑盒装配加 `fakeoai` 上全量覆盖，聚合私有审计表双引擎对账（`TestAggregatePublicBillMatchesSourceAudit`）放在白盒 `host/wire`（`aggregate_audit_test.go`）。正式未改写二进制上不跑 10 次真实退避等待（约两分半钟），e2e 仅保留正式二进制上的主干（含 `TestBadUpstreamStreams` 单次断流自动重试撤回与 `TestAggregatePublicBillAndBalance` 计费余额闭环）与外部黑盒观测。
 
-### 2.6 difftest
+### 2.6 压测、浸泡与计数预算（`difftest`）
 
-- **查什么**：同一份脚本先在旧系统上跑，把全部 HTTP 响应、SSE 事件和打到上游的请求录成 `difftest/testdata/golden/*.json`（录像）；再在新系统上跑同一份脚本，逐帧比较。比较前做归一化：id 换成按出现顺序编号的占位符，时间、时长、主机信息、月份（如 `June 2026`：WebSearch 的描述里写着当月）换成固定记号，SSE id 按“关系”比；执行环境信息里 `Meta` 的成员按键排序（旧系统用 sonic 写 Go map，Go 1.26 下每次运行的顺序都不同，结构体字段的顺序是定的，不排）；活动列表里一棵树的分支按创建时间先后读，收件箱条目按 id 读（旧系统按会话 id 排，聊天开的分支的 id 是请求的哈希，不是规则；新系统有意按创建顺序）。Go 1.27 起 sonic 退回 `encoding/json`，顺序是排好的，所以用 1.27 的笔记本上 `make check` 看不到这件事，在 1.26.0（各 `go.mod` 写的版本）下才会红；本机复现要设 `GOTOOLCHAIN=go1.26.0` 并先清掉 `difftest/.cache/bin`（二进制按提交缓存，不按工具链）。打到上游的请求录角色、正文、工具调用，以及请求带的工具定义（`fakeup.Request.Tools`：按发送顺序的名字、描述、参数 JSON schema；系统提示词不录）。和新系统对照时，同一 lane 同一序号的两条请求的工具先配对（`compare.PairTools`）：顺序只比两边都有的工具，记成一个 `tools.order`；定义按名字放在 `tools.defs.<名字>` 下，少了一个工具或改了一处描述各报一处。场景定义在 `difftest/scenario/`，`All()` 列出全部场景，`Long()` 另列 `s19-long-session`（只有 `make long` 跑）。`StartServer.Web` 让两边都配上 firecrawl 搜索后端，地址指向假上游（假上游不应答 firecrawl 的路由，所以没有请求离开本机）；`StartServer.Skills` 把技能写进本次运行目录，作为两边的全局技能目录。
-- **命令**（`difftest/Makefile`，超时 60 分钟）：
+- **查什么**：`difftest/` 保留外部进程黑盒压测、浸泡测试和 PostgreSQL 协议计数预算（`difftest/load`、`difftest/newsys`、`difftest/pgwire`；旧版逐帧录像对照、历史导入和 `e2e-frontend` 已随 `host/compat` 一并退役）。单实例压测在并发 1、8、32、64 个会话、每个会话 5 轮（每 4 轮含 1 轮工具调用、固定模型时间）下度量延迟、吞吐、列表更新、每轮写库与 CPU/内存；浸泡与扇出目标另覆盖资源泄露、连续多轮语句平坦度、大量后台命令乱序回报与两实例多读者扇出。
+- **命令**（`difftest/Makefile`）：
 
   | 目标 | 做什么 |
   |---|---|
-  | `make record` | 在旧系统上跑全部场景，重录录像 |
-  | `make check` | 旧系统再跑一遍和录像比，再验证手改过的录像能被发现 |
-  | `make stable` | 旧系统每个场景跑两遍，两遍必须一样 |
-  | `make diff` | 新系统对着录像跑（`TestDiff`） |
-  | `make long` | 只跑 `Long()` 里的场景：旧系统对录像、旧系统自己跑两遍、新系统对录像（`TestLongOld`、`TestLongStable`、`TestLongDiff`）。其他目标和 CI 都不跑它们；热缓存下约 4 秒，冷编两边的二进制要 2 到 3 分钟 |
-  | `make record-long` | 在旧系统上重录 `Long()` 的场景 |
-| `make migrate` | 旧系统写历史，新系统导入，两边回答同一批读请求（`difftest/migrate` 的 `TestImport*`）；缺旧检出判失败 |
-  | `make unit` | 只跑 difftest 自己的单测（`-short`） |
-  | `make static` | gofmt（除 `.cache/`）和 vet |
-  | `make budget` | 新系统 HEAD 和参照树并排压，每轮语句、事务、往返数按差值对预算（第 3 节） |
-  | `make budget-computer` | 同上，负载的工具轮经 `exec_command` 在配对电脑上跑一条超过 5 秒轮询的命令，对 `load/budget.json` 的 `computer` 行；不在默认门禁里，短式用 `DIFFTEST_BUDGET_RUNS` 减少配对数 |
+  | `make static` | gofmt（除 `.cache/`）和 `go vet ./...` |
+  | `make unit` | 跑 difftest 自己的单测（`-short`），含隔离与共享实例拒绝检查（`TestIsolation`、`TestSharedServerIsRefused`） |
+  | `make budget` | HEAD 和参照树并排压，每轮语句、事务、往返数按差值对预算（第 3 节） |
+  | `make budget-computer` | 同上，负载的工具轮经 `exec_command` 在配对电脑上跑一条超过 5 秒轮询的命令，对 `load/budget.json` 的 `computer` 行；短式用 `DIFFTEST_BUDGET_RUNS` 减少配对数 |
+  | `make load` | 对 HEAD 跑单实例压测（结果写到 `difftest/.cache/load/<时间戳>.{json,md}`），再跑 `make load-multi` |
+  | `make load-stream` | 只跑并发 64 一档、一次，回答按真实流式发出（300 块、每块间隔 30 ms） |
+  | `make load-multi` | 两实例共用 PG 轮流承接会话的并发压测与账本核对（见下） |
+  | `make load-mix` / `load-admit` / `load-many` / `load-fanout` / `soak` | 混合动作门禁、PG 负载下准入延迟、200 后台命令、两实例多读者扇出与长时泄露/语句平坦度浸泡 |
 
-  环境变量：`DIFFTEST_OLD_SRC` 指旧系统源码的只读检出，`DIFFTEST_NEW_SRC` 指新系统源码，`DIFFTEST_PG_ADMIN_DSN` 是测试 PG，`DIFFTEST_KEEP=1` 保留每次运行的库和目录，`DIFFTEST_REQUIRE_OLD=1` 让缺旧检出或缺 `TEST_DATABASE_DSN` 的 `difftest/migrate` 和 `e2e-frontend/launch` 用例判失败而不是跳过（`make migrate` 带它）。旧系统源码树有未提交改动时，拒绝编译（`ErrDirtySource`）。
-- **怎样算过**：`make diff` 和 `make unit` 全过。`TestDiff` 的判法（`difftest/harness_test.go`）：
-  - 没写 `KnownNewDiff`、结果不一致，或者新系统在某一步停下（`drive.ErrUnsupported`）：失败（**已强制**）。
-  - 写了 `KnownNewDiff` 的场景必须同时写 `KnownNewStop`（一个步骤类型，指场景里第一个这种步骤），`TestEveryScenarioIsDocumented` 查两者同在。它放过的只有一种结果：新系统在这一步以“不支持”停下，只记日志（**已强制**）。
-  - 写了 `KnownNewStop`，新系统却跑过了这一步：结果一致就失败，提示删掉；不一致也失败，因为差异已经不是这条说明写的那一种，要改写或删掉。停在别的步骤也失败（**已强制**，判法在 `judgeDiff`，`TestJudgeDiff` 逐条钉住）。
-  - 登记在 `compare.Registry` 里的有意差异，先还原再比其余部分，报告里单独列出（**已强制**，第 4 节）。只有新系统才发的一整帧或列表里的一个元素（比如流上的 `context_state`、上游请求里压缩纪元的提示消息）登记成“插入”：旧值写 `<missing>`、路径为空（整帧）或以列表的 `*` 结尾，比较前先从新系统一侧拿掉，后面的帧和元素才对得齐。每个通道或列表只拿掉规则认可的第一个，重复的照样报出；纪元提示还必须紧跟在一条用户消息之后，放到历史开头也报出。太长、不便内联的确切文本（改写过的工具描述、新增工具的定义）放在 `difftest/compare/intended/`，按原值比。
-  - 新系统跑完了、只是工具定义和旧系统不同的，登记在 `compare.KnownNew`：每条限定路径和新旧值，写明由哪项工作消除；新系统比旧系统多出来的差异是回归，修新系统，不登记，发布门要求这张表是空的。它在 `compare.Registry` 之后还原，报告里以 “known new-server difference” 单独列出。完整跑一遍 `make diff` 后，哪条一处也没用上就失败，提示删掉（**已强制**）。
-- **测试台自己的测试**（**已强制**，都在 `make unit` 里）：
-  - `TestEditedGoldenFrameIsReported`：手改录像里的一帧，比较必须恰好报出这一处。
-  - `TestEditedGoldensAreReported`、`TestEditedRuleFrameIsReported`：按某条业务规则改坏录像，必须被报出来。
-  - `TestGoldensKeepTheirRules`、`TestPhase3GoldensKeepTheirRules`：录像里必须真的有它要证明的那条规则的帧。
-  - `TestGoldensKeepTheOffsetInvariants`：旧系统的录像也要满足 SSE id 的约定。
-  - `TestGoldensKeepTheirTools`：录像里的工具按旧系统的顺序；`TestEditedGoldensAreReported` 里把工具改成按名字排、改一处参数描述，都必须被报出来。
-  - `TestPairTools`、`TestKnownNew`：配对后顺序、缺失、定义改动各报一处；`compare.KnownNew` 的每类登记各有一个“形状对、值或上下文不对”的样本，必须照样报出。
-  - `compare/checks_test.go`：插入只拿掉规则认可的第一个帧或元素，重复的、位置不对的照样报出，拿掉后 id 重新编号；内容时间、历史附加字段、指令哈希、纪元提示、技能迁移、会话工具、子 agent 说明各有形状对、值或位置不对的样本，必须照样报出。
-  - `TestEveryScenarioIsDocumented`：名字不重复，`Assets`、`Steps` 不为空；写了 `OldKnownBug` 就必须同时写 `Intended`。
-  - `TestIsolation`、`TestSharedServerIsRefused`。
-- **已知缺口**：
-  - **遇到不支持的步骤，整个场景都不比**：`diffReport` 遇到 `drive.ErrUnsupported` 直接返回“stopped”，连这一步之前已经跑完的帧也不比（**可跳过**）。接电脑的 s1、s2 已经不停（D-s12-7），今天没有场景停在中途。**规划中**：把已经录到的前缀和录像里同样长度的前缀照常比较。
-  - **`KnownNewStop` 只限定停在哪一步**：停下之前那段已经跑完的帧不比，挂着它的场景前缀里的回归看不见（上一条）。
-  - ~~**接了执行环境的工具列表没比过**~~：s1、s2 接电脑跑到模型调用（D-s12-7），有执行环境时的工具列表两边一致。以下是当时的说明：接电脑的三个场景停在 `StartComputer`，其余场景都不接电脑，所以模型在有执行环境时看到的工具（比如按 `Needs` 过滤的 Grep）从没比过。新系统服务端没有一种两边都能给的环境：没有 Docker 提供方（MP-41），也没有配对和电脑连入的路由（MP-44）。desktop 的本机是另一种部署形态（只有 SQLite、不读部署配置、挂载要审批），旧系统里没有对应的东西，拿它比不公平。MP-44 落地后补一个接电脑、走到模型调用的场景。
-  - **web 工具和 activate_skill 只比定义**：`s17-web-skills` 不调用它们。调用 web 工具得先把假后端做出来；activate_skill 的结果里有技能目录的绝对路径，两边的目录不同，得先把路径归一化才能比。
-  - **`Poll` 只比结果，不比耗时**：超时也只记一笔，不让步骤失败（`scenario/steps.go`）。`Poll.Feeds` 让一次轮询同时等设备：`Follow` 把活动流开成又一台设备，帧像客户端那样折成列表（快照整体替换，增量只在版本更新时替换那棵树，没有条目的树或墓碑不列出），帧本身不录；轮询在字段到位后还要每台设备都显示 GET 返回的那份列表，落后的设备等它自己的下一帧，不靠睡眠，一直落后就在步骤结果里写 `behind` 并点名（s18 用它在每一步后查两台设备和列表读者收敛）。“写完马上看得到”这类时效 difftest 管不住，要靠 e2e-frontend 和压测。
-  - ~~**SSE id 不查重复**~~：新系统一侧（`make diff`、`make migrate`）用 `compare.StrictOffsets`，id 要严格递增，同一个 id 出现两次也报（**已强制**，`TestStrictOffsets`）。旧系统的录像仍用 `compare.Offsets`：它一个 chunk 里的事件共用一个 id，只查不变小。
-  - ~~**`make long` 红在 `tool_calls[].index`**~~：旧历史把提供方的流给每个调用的位置原样带出（流式回复有，没流式的回复和旧库里补写的调用没有，值也不一定等于调用在回复里的位置）。新系统的存储形态以前不留它，所以 `s19-long-session` 报 30 处；转换时按位置补会让 `make migrate` 变红，因为旧调用本来就没有，补出的 0 是凭空的。现在 `wire.ToolCall.Index` 存提供方给的值（可空，没有就没有），运行里的回复留着它，导入照旧值，历史原样读出，`make long` 和 `make migrate` 都绿，`imported-tool-call-index` 那条已定差异也删了。`make migrate` 的写入阶段补了一个带 `index: 3`、不等于位置的旧调用，钉住导入不改值。向 Chat Completions 上游重放历史时，`model/data/protocol/chat_request.go` 按请求协议刻意省略 `tool_calls[].index`（`TestChatHistoryShapes` 钉住该行为），与 `difftest` 录像中的出站请求形状一致。
-  - **覆盖面窄**：新系统只在 PG 上跑；对照时关了登录，“只有本人能操作”从没比过；假上游 `difftest/fakeup` 只说 OpenAI 一种协议，也没有一个场景设 `Reply.Status`，所以模型调用失败的那条路径没有对照过。
-
-### 2.7 e2e-frontend
-
-- **查什么**：把旧前端原样构建出来，在无头 Chromium 里连新系统后端，逐个走页面流程；同样的流程也对旧后端跑一遍，当作基线。流程表在 `driver/flows.cjs`，每个模式跑哪些由它的 `forMode` 定。各模式共有：加载、新对话、发送和流式、停止、继续、提问作答、思考时长、会话列表、删除、切换分支、重新生成、五个设置页流程、从知名渠道添加、Key 被拒、渠道余额，以及后加的：`offline-mid-stream`（网络在回复写到一半时消失，页面不停重试续流，回复在没人读的时候写完，网络回来后页面显示一次，上游 1 次）、`close-mid-stream`（页面在回复写到一半时关掉，之后打开的页面显示一次）、`close-before-start`（服务端受理了请求，页面没读到应答；从页面外原样重发同一个请求，接上同一次运行，模型没被问第二次）、`list-pin-unread`（置顶和取消置顶，手动标未读和已读，刷新后各自保持）、`queue-withdraw`（运行中排的一条消息撤回到输入框，回复不受影响）、`agent-save-preset`（把输入框里的 Agent 存成预设）、`two-tabs-stop`（在第二个标签页停止，两个标签页都停在已停止）、`long-mixed-session`（一个会话里 21 次模型回复：工具卡、提问卡、运行中排队、停止、刷新、重新生成、第二个标签页中途加入、编辑分出分支又回到原分支；上游被问的次数等于脚本的回复数）。`cloud-space`（云空间：建文件夹、传文件夹树、再传一次全部“未变”、看文件、下载链接、删文件夹）只在新系统单实例跑，没有旧系统基线：旧系统要有对象存储才挂云空间路由，multi 里每个实例各有自己的 blob 目录。multi 另外加故障流程（`chaos-kill-holder`、`chaos-kill-peer`、`chaos-term-holder`、`chaos-term-peer`）：回复写到一半时，对持有这次运行的实例（持有者，由聊天响应头 `X-E2E-Instance` 认出）或另一个实例（旁观者）发 SIGKILL 或 SIGTERM。两段回复的文字不同，并且断言上游被调用的次数：杀持有者，存活的实例接管，上游 2 次，页面停在第二段回复；排空持有者，让它把这一轮写完（1 次，第一段回复），或超过宽限由对方接手（2 次，第二段回复）；对旁观者发信号，运行不受影响，1 次，第一段回复。被杀的那次尝试的半截文字可能折叠保留（`interrupted-output.md`），所以只要求另一段回复的全文不出现。
-- **命令**（`e2e-frontend/Makefile`）：
-
-  | 目标 | 后端 |
-  |---|---|
-  | `make run` | 新系统一个实例，SQLite |
-  | `make pg` | 新系统一个实例，新建的 PG 库，前面挂代理。不进 `make table`：`multi` 失败时用它分辨是 PG 的问题还是两个实例的问题 |
-  | `make multi` | 新系统两个实例共用一个 PG 库，前面挂轮转代理 |
-  | `make old` | 旧后端，自己的 PG 库 |
-  | `make table` | 不跑测试，只把 old、run、multi 三份报告并排，以 old 为基线 |
-  | `make dry` | 起后端但不给前端，`load` 流程必须失败 |
-  | `make serve` / `make unit` | 起好上游和后端供手动调试 / 模块自己的单测 |
-  | `make static` | gofmt（除 `.cache/`）和 vet |
-
-  依赖：`bun`、`@playwright/test` 1.60.0 的 `node_modules`、前端和旧后端的只读检出（`-ui-src`、`-old-src`、`-node-modules` 指定），pg、multi、old 三种模式还要测试 PG 容器（2.2 节）。每种模式默认把所有流程跑两遍，两遍结果不同记为不稳定。
-- **怎样算过**：old、run、multi 三种模式下所有流程都通过，新系统的服务端日志里没有数据竞争报告，`make table` 退出 0。新系统服务端是用 `-race` 编译的，每次运行结束后读各实例的日志，有 `WARNING: DATA RACE` 就让这次运行退出 1，`make table` 也把它列为失败（**已强制**，`TestServerBuildReportsARaceInItsLog`、`TestRaceFindingsNameRunAndInstance`）。流程里的错误要事先声明才不算失败：没声明的 4xx/5xx 或失败的请求（状态 0）、任何被前端丢掉的 SSE 事件（`rejected_events`）、任何页面未捕获错误，都让这条流程在步骤 `no undeclared errors` 失败（**已强制**，`TestRecorderUndeclared`、`TestDriverGateFailsUndeclaredErrors`）。声明写在 `driver/harness.cjs` 的 `BASELINE_ERRORS`（所有流程）和各流程的 `expectedErrors`，每条写明方法、路径、状态码（失败的请求写 0 和错误文字）和理由。清单只许变短：`expected_errors_test.go` 的 `pinnedErrors` 列出全部声明，多一条或少一条都要同时改那里（**已强制**，`TestExpectedErrorsOnlyShrink`）。不在门里的：页面自己中止的请求（重载或跳转时的 `net::ERR_ABORTED`）和控制台错误。只要有流程失败，`run`、`pg`、`multi`、`old` 就退出 1（**已强制**）。`make table`（`report/gate.go`）：有“new-server regression”或“no old baseline”（新系统失败、旧系统没跑这条）退出 1；三份报告不能并排时退出 2，即新系统提交不一致、任何一份在脏树上跑、前端提交不一致或不是原样提供、某份只跑了 `-only` 的部分流程、某份只跑了一次（至少两次才看得出偶发失败）、没有恰好一份 old 报告、同一模式出现两次（**已强制**，`TestUnmatched`、`TestFindings`）。两边都失败的流程只列在表里，不让它失败（**已强制**，`TestTableDoesNotFailAFlowThatFailsOnOldToo`）。
-- **失败时留下什么**：流程失败，运行目录（`.cache/<模式>/run-N/`）里有 `diag-<流程>.json`：失败步骤、页面发出的 /api 请求时间线（含状态码和应答的实例）、每个页面的 URL、输入框文字和发送键是否可用、这条流程推过的每条通道上游收到几次请求；还有 `log-<流程>-<名>.log`，是流程运行期间各服务端日志新增的行，代理的访问日志（名为 `proxy`）就是准入日志，能看出 `POST /api/v1/chat` 到没到、到了哪个实例。要看 SSE 帧设 `E2E_CAPTURE=1`（它会改页面的 fetch，所以不默认开）。M171（pg 模式 `sendNew` 在 setup 里 `waitForURL` 超时）的根因就是这样查出来的：失败流程的代理日志里根本没有 `POST /api/v1/chat`，是驱动在发送键还没可用时按了 Enter，前端丢掉这次回车且不会重发（`ChatInput` 的 `canSend`），慢的 agents 读取把窗口拉大；给 `GET /api/v1/agents` 加 1.5 s 延迟可以每次复现。现在 `ui.send` 等发送键可用再按（`TestSendWaitsForEnabledSendButton`）。
-- **已知缺口**：
-  - **排空持有者时聊天流以 `ERR_INCOMPLETE_CHUNKED_ENCODING` 结束**：回复已经写完、页面从事件流读余下的，已声明为预期；没和旧系统在同一情形（SIGTERM 落在流中途）下比过。
-  - **流程覆盖不全**：子 Agent、图片上传、用量、切渠道仍然没有流程（工具卡在 `long-mixed-session` 里只走了一个 TaskStop）。`settings-memory` 只证明开关存得住，证明不了记忆真的接上了。设备页（配对、改名、撤销）也没有：旧系统在这个 harness 里关了机器，新系统的 single 形态没有注册表，两边的 `/api/v1/machines` 都是 404。
-  - **断网用页面里的事件流断开模拟**：Chromium 的离线模式只拦新请求，不会断开已经在读的响应（探测过：回复照样到），所以 `offline-mid-stream` 在页面里让事件流的读取报网络错误，再用离线模式让重试真的失败。
-  - **云空间没有旧系统基线**：见上。要补，得给两边起一个对象存储容器（镜像 `pgsty/silo` 本地已有）。
-  - **页面在会话读取变慢时不更新分支翻页**：前端在一轮结束后重读会话，才拿到这一轮的存储 id 和分支翻页；读取晚到（延迟 300 毫秒起，1500 毫秒时每次都出）时，重试被存成一条普通重发而不是分支，编辑后翻页留在编辑前的样子，`2/2` 不出现。旧系统同样如此（`regenerate`、`switch-branch` 加 1500 毫秒读取延迟，在 old 和新系统上都挂，不加延迟都过）；前端检出是只读的，没有改。后果是主机负载高时 `long-mixed-session` 偶尔挂（一次扫描里约一半出现过，已改成等本轮自己的气泡、等页面标已读、编辑后从存储重载，300 毫秒延迟下 4 次全过，1500 毫秒下仍挂在 `regenerate` 的翻页上）。放行要在不忙的主机上跑。
-
-### 2.8 压测
-
-- **查什么**：同样的负载分别打旧系统和新系统，比延迟、吞吐、列表多久更新、每轮写了多少库（从 `pg_stat_database` 算）、空闲时每秒提交几次、CPU 和内存。负载是并发 1、8、32、64 个会话，每个会话 5 轮，每 4 轮有 1 轮带工具调用。模型时间是固定的。每一档每个系统跑 3 次取中位数，两个系统轮流先跑。
-- **命令**：`make -C difftest load`（超时 40 分钟）。`make -C difftest load-stream` 只跑并发 64 一档、一次，回答像真模型那样流式发出（300 块、每块间隔 30 ms，每轮约 9 s 模型时间），默认的 4 块遮住的流本身的代价在这一档才显出来。结果写到 `difftest/.cache/load/<时间戳>.{json,md}`。改档位直接跑：`cd difftest && GOWORK=off go test -count=1 -timeout 40m -run TestLoad -v ./load -load -levels 1,8 -runs 1`。新系统从 HEAD 用 `git archive` 导出后构建，工作区里没提交的改动不进入测量。
-- **怎样算过**：每次运行（旧系统和新系统都算）出错的轮数、没发出去的轮数、列表没显示结束的轮数都是 0，上游实际调用次数等于计划次数，否则 `t.Errorf`，并写进报告的 `failures`（**已强制**，`Metrics.Problems`，`TestProblems`）。延迟和吞吐只报告（第 3 节）。
-- **比法**：只比同一次压测里旧系统和新系统的比值，不跨次比绝对数，因为机器负载能让同一个系统的吞吐差一倍。压测里出了失败要查原因，不能只看数字。负载下才出现的问题常常是真缺陷。
+  环境变量：`DIFFTEST_NEW_SRC` 指服务端源码（默认仓库根目录），`DIFFTEST_PG_ADMIN_DSN` 是测试 PG，`DIFFTEST_KEEP=1` 保留每次运行的库和目录。新系统从 HEAD 用 `git archive` 导出后构建，工作区里没提交的改动不进入测量。
+- **怎样算过**：每次运行出错的轮数、没发出去的轮数、列表没显示结束的轮数都是 0，上游实际调用次数等于计划次数，否则 `t.Errorf`，并写进报告的 `failures`（**已强制**，`Metrics.Problems`，`TestProblems`）。延迟和吞吐只报告（第 3 节）。
 - **延迟的 A/B 要在同样忙的主机上比**：假上游 `difftest/fakeup` 按计时器发块，主机闲的时候计时器反而睡过头，300 块累积起来是几百 ms。所以一边让 CPU 一直忙、另一边闲，流式那一档的延迟差可能全是假上游的，和服务端无关。规矩：两个版本的延迟只在同样忙的主机上比（比如两边都开同样多的空转进程），或者比服务端自己的分段打点。报告里的 Pacing 表把这一项拆出来：假上游记下每块真实的发送时间（`fakeup.Request.Sent`），**pace over** = 真实模型时间减去计划的模型时间，即计时器睡过头的量；**net lat** = 发送到 `RUN_FINISHED` 减去真实模型时间，即服务端自己加的延迟。比延迟看 net lat；pace over 两边差得多，说明两边主机不一样忙。
 
 #### 多实例压测
 
 - **查什么**：两个新系统实例共用一个 PG 库，同时跑 N 个会话、每个 M 轮，找只有多实例才有的竞态。两个实例各有自己的状态目录，共用启动令牌和根密钥，一个接一个启动（第一个先迁移）。没有负载均衡：会话 c 的第 i 轮发给实例 `(c+i)%2`，所以每一轮的后续都落在上一轮没服务过的那个实例上。每 3 轮（跨会话数）有 1 轮带工具调用；前一半轮次回答 4 块，后一半 300 块、每块间隔 30 ms；每个回复报告自己独有的 token 数（`fakeup.Reply.Usage`），账上才分得出每一笔。一轮算完成，要等两个实例的会话列表都显示该会话已结束：列表不轮询，只靠对端的提示（hint）更新，对端的提示丢了，这一轮就永远显示不了结束。
-- **命令**：`make -C difftest load-multi`（超时 40 分钟）；`make -C difftest load` 在新旧对比之后也会跑它。**不在 CI 的 `harnesses-and-rollback` 任务里**：没有 `-multi` 就跳过，默认规模要几分钟。不需要旧系统检出。结果写到 `difftest/.cache/load/multi-<时间戳>.json`。
+- **命令**：`make -C difftest load-multi`（超时 40 分钟）；`make -C difftest load` 之后也会跑它。**不在 CI 的 `harnesses-and-rollback` 任务里**：没有 `-multi` 就跳过，默认规模要几分钟。结果写到 `difftest/.cache/load/multi-<时间戳>.json`。
 - **规模**由两个环境变量定，没设就是 64 个会话、10 轮：`DIFFTEST_MULTI_SESSIONS`、`DIFFTEST_MULTI_ROUNDS`。不是正整数直接报错，不会悄悄用默认值。小规模自检：`DIFFTEST_MULTI_SESSIONS=8 DIFFTEST_MULTI_ROUNDS=3 make -C difftest load-multi`。只有一轮时没有后一半。
 - **怎样算过**（**已强制**，`MultiProblems`、`CheckLedger`，各有单测）：下面每一项都是精确的 0，不是阈值。
   - 出错的轮数、没发出去的轮数、任一实例的列表没显示结束的轮数都是 0；
@@ -423,57 +358,22 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 - 延迟 p50/p95、吞吐、CPU、内存只报告，旧系统和新系统并排给出，以旧系统为及格线。
 - **已知缺口**：测试 PG 在 tmpfs 上、关了 fsync，生产级 PG 上没测过。
 
-## 4. 差分测试的规则
+## 4. 存储差分与并发验证规则
 
-difftest 是“以旧系统为准”的主要证据。它可信的前提是录像和差异登记都诚实。下面几条规则都是为了守住这一点。
-
-### 4.1 录像带输入哈希
-
-- 录像必须是在旧系统上跑出来的，不能手写，也不能手改（**已强制**：手改的帧能被 `make check` 和自测发现）。
-- 旧系统合了新提交，对照基线就前移，全部录像重录。不能把新行为登记成有意差异来顶替重录。
-- 录像的 `meta` 记三样，`readGolden` 每次都重算核对（**已强制**，`difftest/harness_test.go` 的 `checkGoldenSource`）：
-  - `old_sha`：录像对应的旧提交，和 `DIFFTEST_OLD_SRC` 当前的 HEAD 比对，不相等就失败。
-  - `script_sha256`：场景脚本的哈希（上游回复和步骤，`scenario.Scenario.ScriptHash`）。
-  - `deploy_sha256`：部署配置的哈希（两边共用的渠道和目录，加上每个服务的机器、web、技能、排空预算、提问超时，`scenario.Scenario.DeployHash`）。
-- 改了场景脚本或部署配置却没有重录，哈希对不上，`make check`、`make diff`、`make unit` 都失败，提示 `make record`。场景改名或只改资产清单不改哈希（`TestHashesBindTheScriptAndTheConfig`）。blob 目录是每次运行现选的路径，不在配置哈希里。
-
-### 4.2 差异怎么分，登记只降不升
-
-| 类 | 是什么 | 处理 |
-|---|---|---|
-| 行为差异 | 新系统和旧系统不一样，又没有决定说要不一样 | 是新系统的缺陷，修新系统，不登记 |
-| 有意差异（`compare.Registry`） | 已经有决定，新系统就是要和旧系统不同 | 登记一条，限定通道、事件类型或路径，以及新旧两边的值，不会顺带放过别的差异 |
-| 暂时做不到（`KnownNewDiff` + `KnownNewStop`） | 新系统暂时还做不到某一步，计划以后补上 | 写在场景上，只放过停在那一步；跑过了那一步就必须改写或删掉 |
-| 已知的工具差异（`compare.KnownNew`） | 新系统跑完了，给上游的工具定义和旧系统不同，没有决定说要不同 | 每条写明由哪项工作消除，发布门要求表是空的；一处也没用上就失败，删掉 |
-| 旧系统的 bug（`OldKnownBug`） | 录像按旧系统的真实行为录，即使那是 bug | 必须同时写 `Intended`，说明正确的行为是什么 |
-
-规划中：
-
-- `Intended.Decision` 必须指向仓库里能查到的决定记录。自由文本不行，“旧系统合了某个提交”也不行。
-- `KnownNewDiff` 再细到结构化列表 `{Step, Path, Decision}`：新系统能跑完、只差几处时，只放过列出来的那几处，其余照常比。今天的 `KnownNewStop` 只覆盖“停在某一步”这一种。
-- 两张表都按棘轮管：只许变短，新增一条要过评审。
-- 有意差异不是“基线落后”的代名词。旧系统新合了行为，新系统要么跟上，要么登记成“暂时做不到”并写明由哪项工作补上。
-
-### 4.3 比值，不只比形状
-
-有意差异的 `Same` 函数决定“这一处算不算一致”。只比形状的 `Same` 会放过值算错的情况。历史版本曾有过只检查形状的 `provider-preset-id` 规则；该规则已经从当前登记表删掉，文档中的旧例不再作为当前门禁依据。
-
-规划中：自测给每条登记各喂一个“形状对、值错”的样本，必须判成不一致。实在只能比形状的（比如值已经被归一化成了占位符），要在登记里写明理由，并且由另一道测试去钉住真实值。
-
-### 4.4 存储差分
+### 4.1 存储差分
 
 - 同一套契约在 SQLite 和 PG 上各跑一遍（2.2、2.3 节；PG 一侧今天**可跳过**）。
 - `TestS15SameTranscriptOnBothEngines`：同一个 server 二进制只换 DSN，S1、S6、S12 在两种引擎上的规范化转录必须相同。生成的 id 按第一次出现的顺序换成编号，游标 id 去掉不比（**已强制**，前提是设了 PG 变量）。
 - 替身也要跑同一套契约，或者换成内存 SQLite 上的真实现（2.3 节，**规划中**）。
 - 已知的引擎差异写成断言，不能只写在注释里。例子：`activity/data/view.go` 的搜索在 PG 上用 `ILIKE`，在 SQLite 上用 `LIKE`，后者只对 ASCII 做大小写折叠；该差异及非 ASCII 标题游标翻页已由 `TestSearchNonASCIICaseFolding` 和 `TestSessionCursorPaginationWithNonASCIITitles` 在 Debian glibc PG 与 SQLite 上按引擎分别断言（**已强制**）。
 
-### 4.5 并发不变量用例
+### 4.2 并发不变量用例
 
 测试大多是顺序执行的，测不出 PG 上“先读后写”的竞态。SQLite 只有一个写者，掩盖了这类问题。规则是：正确性不能靠单写者。先读后写，必须用条件更新（CAS）、`ON CONFLICT` 或者行锁。
 
 并发不变量用例已经有：存储契约里的 `createRace`、`leaseContention`、`fenceRace`，和各上下文只在 PG 上跑的竞态用例（`inbox/data` 的 `TestSameKeyEnqueueRacePG`、`TestClaimWithdrawDeleteRacePG`，`conversation/data` 的 `TestForkDeleteInterleavePG` 等）。做法是在 PG 上起 N 个并发写者，对同一个对象做同一种写，结束后检查不变量，比如每个键只落一行、`position` 不重复、绑定不撞键。新增先读后写的路径要补一条这样的用例。并发守卫的那些分支（条件更新没命中时的错误分类、并发认领时的“跳过”）要直接构造输入去测，不要经过用例层（1.3 节）。
 
-### 4.6 快路径对照参考实现
+### 4.3 快路径对照参考实现
 
 增量计算或缓存这类快路径，都要配一个慢的、明显正确的参考实现，在随机切点上逐个比较结果。后端今天能对上的只有两处：契约套件（各实现互相对照）和 S15（两种引擎互相对照）。
 
@@ -487,7 +387,7 @@ Go 代码的结构规则放在 archtest 里，其余的检查放在 `scripts/gua
 scripts/guard/shape.sh
 ```
 
-脚本按 [shape.conf](../scripts/guard/shape.conf) 统计 Git 跟踪的 Go 文件行数和每个目录直属的非测试 Go 文件数，排除 `difftest/`、`e2e-frontend/`。超限按[仓库开发指南第 6 节](../AGENTS.md)审查结构，数值本身不判失败。
+脚本按 [shape.conf](../scripts/guard/shape.conf) 统计 Git 跟踪的 Go 文件行数和每个目录直属的非测试 Go 文件数，排除 `difftest/`。超限按[仓库开发指南第 6 节](../AGENTS.md)审查结构，数值本身不判失败。
 
 ### 5.2 `scripts/guard/hygiene.sh`：提交卫生
 
@@ -513,7 +413,7 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 
 - `process_refs`：注释里引用内部过程编号（`M12`、`MP-3`、`D-run-17`、`R3b`、`row 4`、`wave 2`）。读代码的人查不到这些编号，做完这件事之后它们也不再有意义；理由直接写进注释。定基线时有 304 个文件。
 - `deadcode`：没有一个二进制到得了的函数。`go run golang.org/x/tools/cmd/deadcode@v0.52.0 ./...`（钉版本、用当前工具链现编，和 staticcheck 一样），根是模块里所有 `main` 包，所以一个没有二进制 import 的包整包都算。测试支撑包（目录名以 `test`、`fake`、`testkit` 结尾）本来就只给测试用，不算。`internal/agui` 也不算：它是独立的协议实现（2.4 节第 19 条），API 就是整份 AG-UI schema，二进制只用到其中一部分，全部由它自己的 fixture 测试覆盖。定基线时（a8006e5）103 个文件 337 个函数；`internal/kernel/logicalclock` 只给测试用、名字不合上面的约定，照算。
-- `single_impl`：只有一个具名类型实现的接口。计数器是嵌套模块 `scripts/guard/singleimpl`（它要 `golang.org/x/tools`，本模块不依赖它）：带测试加载全部包，接口要声明在非测试文件里、有方法、不是类型约束；实现者是模块里任何地方（测试文件也算）声明的非接口具名类型，值或指针的方法集含全部方法且签名相同，泛型类型不算。出站端口的测试替身算第二个实现：有替身的端口是在被测试用，不算空转的间接层；`httpapi/` 和 `host/compat/` 的入口接口只数生产实现，不能靠替换整个用例绕过规则。定基线时 22 个文件 36 个接口；2026-11-11 `host/compat/` 纳入同一规则，该范围内已有的接口另行登记，只许减少。`singleimpl` 自己的测试（`TestFixture`）用 `testdata/fixture` 里埋好的各种情况钉住判法，跑在 `make verify-test` 里。
+- `single_impl`：只有一个具名类型实现的接口。计数器是嵌套模块 `scripts/guard/singleimpl`（它要 `golang.org/x/tools`，本模块不依赖它）：带测试加载全部包，接口要声明在非测试文件里、有方法、不是类型约束；实现者是模块里任何地方（测试文件也算）声明的非接口具名类型，值或指针的方法集含全部方法且签名相同，泛型类型不算。出站端口的测试替身算第二个实现：有替身的端口是在被测试用，不算空转的间接层；`httpapi/` 入口接口只数生产实现，不能靠替换整个用例绕过规则。`singleimpl` 自己的测试（`TestFixture`）用 `testdata/fixture` 里埋好的各种情况钉住判法，跑在 `make verify-test` 里。
 
 跨上下文的 data 实现不在这里数，由 archtest 的 `TestNoDataOnlyPorts` 按接口逐条登记（2.4 节）。
 
@@ -533,7 +433,6 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 
 - 删测试、放宽断言、加大超时。
 - 加豁免：往跳过名单、棘轮清单、`mechanismTempo`、`clockDebt` 里加一行来让检查通过。名单只许变短。
-- 把行为差异登记成有意差异，或者把 `KnownNewDiff` 的说明加回去，来代替修新系统或者重录录像。
 - 改 `go.mod`、`go.sum` 绕开失败，或者顺手升级固定的依赖。升级依赖要单独决定、单独做。
 - 没设 PG 变量、没确认 PG 测试真的跑了，就报告“全绿”。
 - 只加一层防御或者抽象，不碰根因。
@@ -572,29 +471,14 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 | 给接缝加一个提供方 | 在它的测试里调对应契约套件的 `Run`（2.3 节） |
 | 接缝的语义 | 在契约套件里加用例，旧实现的边界用例也写进去 |
 | app 层的一个替身 | 让它跑和真实现同一套契约，或者改用内存 SQLite 上的真实现 |
-| 先读后写的仓储方法 | 直接测仓储层的守卫分支；PG 上的并发不变量用例（4.5 节） |
+| 先读后写的仓储方法 | 直接测仓储层的守卫分支；PG 上的并发不变量用例（4.2 节） |
 | 包之间的依赖或者新的顶层目录 | 在 `testkit/layers/layers.go` 里登记层号；改规则就同时改 archtest 的元测试 |
 | 跨进程的保证（接管、排空、续读、停止） | `e2e` |
-| 和旧系统对齐的接口行为 | difftest 场景 |
-| 页面上的一个流程 | e2e-frontend 流程 |
-| 每轮的 SQL 成本 | 语句数断言（参照 `routes_stmts_test.go`）；以后进预算文件（第 3 节） |
+| 页面上的主干流程 | `web/e2e/live` |
+| 每轮的 SQL 成本 | 语句数断言（参照 `routes_stmts_test.go`）；或 `difftest/load/budget.json`（第 3 节） |
 
-### 7.1 加一个 difftest 场景
+### 7.1 只跑一部分
 
-1. 在 `difftest/scenario/` 里写一个返回 `Scenario` 的函数。`Name`、`Steps`、`Assets`（它覆盖了哪些旧规则和旧测试）必填；`Upstream` 按 lane 给出假上游的回复。lane 是对话里的一个标记 `[[lane:NAME]]`，假上游按它把回复分到不同的队列。
-2. 步骤从 `scenario/steps.go` 里选：起停进程、发 HTTP、开 SSE、等事件、卡住和放行模型、`Poll`、`Probe` 等。
-3. 把它加进 `scenario/body.go` 的 `All()`。跑一次要几十秒、不该进默认门禁的放进 `Long()`，用 `make long` 和 `make record-long`；带 `Plan` 的场景（`s19`）还要保证上游请求数等于脚本、一条分支的令牌不出现在别处、每个工具调用恰好一个结果（`compare.CheckPlan`，录像由 `TestGoldensKeepTheirPlan` 在 `make unit` 里查）。
-4. 在旧系统上录像。只录这一个场景：`cd difftest && GOWORK=off go test -count=1 -run 'TestOld/<场景名>' -v . -update`。
-5. `make diff` 看新系统的结果。不一致就是新系统的缺陷，修新系统。新系统确实暂时做不到某一步，才写 `KnownNewDiff` 和 `KnownNewStop`；有决定说就是要不一样，才进 `compare.Registry`（4.2 节）。
-6. `make unit` 会检查场景的文档字段是否齐全。
-
-### 7.2 加一个 e2e-frontend 流程
-
-流程写在 `e2e-frontend/driver/flows_*.cjs` 里，按主题分文件。只跑某几个流程用 `-only`：`cd e2e-frontend && GOWORK=off go run . -runs 1 -only delete`。加完要 old、run、multi 三种模式都跑一遍，再看 `make table`；multi 失败时再跑 `make pg` 分辨原因。
-
-### 7.3 只跑一部分
-
-- 单个 difftest 场景：`cd difftest && GOWORK=off go test -count=1 -run 'TestDiff/<场景名>' -v .`
 - 单条 e2e：`GOWORK=off go test -race -count=1 -tags e2e -run '^TestS15SameTranscriptOnBothEngines$/^S12$' ./internal/e2e/...`
 - 单条契约用例：先用 `-v` 跑一遍，看子测试的完整名字，再用 `-run` 按这个路径筛选。每个套件的层级不一样，具体看各自的 `Run`。
 
@@ -666,6 +550,30 @@ Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡�
 没有覆盖的缺口：重复检查不上传 fuzz 的语料目录，失败输入只留在日志里；没有定时任务，偶发失败要靠平时的 CI 或手动触发才会发现。
 
 
+### 8.2 `difftest` 模块、计数预算与压测
+
+门禁定义在 `difftest/Makefile`。CI（`backend.yml` 的 `harnesses-and-rollback` 任务，触发条件同 8.1）带一个测试 PG，顺序跑下面四步后再跑回滚兼容（**已强制**）：
+
+| 步骤 | 跑什么 |
+|---|---|
+| Static checks | `make -C difftest static`：`gofmt -l .`（除 `.cache/`）为空，`go vet ./...` |
+| Unit tests | `make -C difftest unit`：`difftest` 全部包 `-short` |
+| Counting proxy against PostgreSQL | `difftest` 的 `go test ./pgwire`：计数代理对真 PG 的用例（`-short` 跳过它） |
+| Statement budget | `make -C difftest budget`（第 3 节）：HEAD 和 `budget.json` 的参照树在这个 PG 上并排跑 3 对，按差值对预算，约 3.4 分钟（含编两棵树）；参照靠完整历史（`fetch-depth: 0`）找到 |
+
+CI 设 `DIFFTEST_PG_ADMIN_DSN` 和 `TEST_DATABASE_DSN`（都指这个 PG），`DIFFTEST_NEW_SRC` 指仓库根目录。
+
+下面这些只在本地跑：判法不变，跑了照样挡，但 CI 不跑。
+
+- **压测与浸泡**：`make -C difftest load`、`load-multi`、`load-stream`、`load-mix`、`load-admit`、`load-many`、`load-fanout`、`soak`、`budget-computer`（2.6 节）。
+
+```sh
+make -C difftest load                                   # 单实例压测，再跑多实例压测 load-multi（2.6 节；不在 CI）
+make -C difftest load-stream                            # 流式那一档；延迟只在同样忙的主机上比（2.6 节）
+```
+
+怎样算过：每条命令退出码都是 0；压测有出错、漏掉或调用次数不符，或者计数预算超出容差时，退出非零（2.6、3 节）。
+
 ### 8.3 发版：回滚兼容
 
 CI（`backend.yml` 的 `harnesses-and-rollback` 任务，与工具模块共享测试 PG 和完整历史检出，并以 `if: !cancelled()` 保留独立信号，触发条件同 8.1）跑 `scripts/rollback-check.sh BASE`（**已强制**）：用 BASE（PR 的目标、或这次推送之前的提交）的源码编 `cmd/server`，跑 `TestRollbackCompat`（含三个 salvage 子测试，以及原生上下文、压缩边界、委派分叉三个兼容子测试）：上一版写一段对话并配一台电脑，本版迁移后读出这段历史、接着写、再配一台电脑，上一版再起来读出四条消息、两台电脑都在、续写、新开一棵树。脚本同时在 git 历史里查找删除 `internal/identity/app/ticket.go` 前的最后一个换票版本（当它存在且不同于 BASE 时另编该版本的 server），一并跑 `TestRollbackIdentityCompat` 验证旧换票表与资料列仍可读。脚本用 Python 3 读取 `go test -json`，按完整名称核对父测试、六个子测试和适用的身份测试。必须逐项通过，缺失、跳过或命令失败均判失败。BASE 没有 `cmd/server` 时报跳过。本地跑：`TEST_DATABASE_DSN=... scripts/rollback-check.sh <上一版提交>`。
@@ -676,39 +584,6 @@ CI（`backend.yml` 的 `harnesses-and-rollback` 任务，与工具模块共享�
 - **迁移只扩不缩本身**：没有机械检查拦住一条 `DROP`。上一版还在读写的列和表，靠评审（红线 13）。
 
 怎样算过：退出码是 0。失败时先看日志定位漏跑或失败的用例。若迁移收缩了上一版还在读写的表、列或默认值（红线 13），改成先扩展、下一版再收缩。
-
-### 8.2 其余两个模块和压测
-
-门禁定义在 `difftest/Makefile`、`e2e-frontend/Makefile`。CI（`backend.yml` 的 `harnesses-and-rollback` 任务，触发条件同 8.1）带一个测试 PG，顺序跑下面四步后再跑回滚兼容（**已强制**）：
-
-| 步骤 | 跑什么 |
-|---|---|
-| Static checks | 两个模块各 `make static`：`gofmt -l .`（除 `.cache/`）为空，`go vet ./...` |
-| Unit tests | `difftest` 除根包以外的全部包 `-short`；`make -C e2e-frontend unit` |
-| Counting proxy against PostgreSQL | `difftest` 的 `go test ./pgwire`：计数代理对真 PG 的用例（`-short` 跳过它） |
-| Statement budget | `make -C difftest budget`（第 3 节）：HEAD 和 `budget.json` 的参照树在这个 PG 上并排跑 3 对，按差值对预算，约 3.4 分钟（含编两棵树）。不要旧系统、不读录像；参照靠完整历史（`fetch-depth: 0`）找到 |
-
-CI 设 `DIFFTEST_PG_ADMIN_DSN` 和 `TEST_DATABASE_DSN`（都指这个 PG），`DIFFTEST_NEW_SRC` 指仓库根目录；不设 `DIFFTEST_OLD_SRC`、`DIFFTEST_REQUIRE_OLD`，也没有旧系统的检出。所以 `e2e-frontend/launch` 里要旧检出的单测在 CI 上跳过（**可跳过**），`difftest/migrate` 的导入用例在 `-short` 下本来就跳过。
-
-下面这些只在本地跑：判法不变，跑了照样挡，但 CI 不跑。
-
-- **要旧系统源码的**：`make -C difftest check`、`diff`、`long`、`migrate`，以及 difftest 根包的单测（`make -C difftest unit` 里跑）。`diff`、`check`、`long` 和根包里读录像的单测，读时拿 `meta.old_sha` 对旧检出的 HEAD（4.1 节）；`check`、`long`、`migrate` 要编旧系统。本仓库不带旧系统的源码。
-- **压测**：`make -C difftest load`、`load-multi`、`load-stream` 等（2.8 节）。
-- **浏览器流程**：见下一段。
-
-`e2e-frontend` 的浏览器兼容流程（`driver/flows.cjs` 及 `flows_chaos.cjs`、`flows_long.cjs`、`flows_resilience.cjs`）用固定提交的旧前端检出（`eino-flow-ui` `41b42c99`）和旧后端并排核对兼容层行为。当前 `web/` 前端已并入本仓库（其浏览器联调由 `live.yml` 在 CI 运行），而本仓库不带已归档的旧前后端源码，因此 `e2e-frontend` 的浏览器流程只在本地跑，需要核对兼容层放行时在最终提交、干净工作区上产出真实报告（提交一变就作废，重做）：
-
-```sh
-make -C e2e-frontend old run multi                      # 旧前端跑旧后端，跑新系统的单实例（SQLite）和 multi，三份报告（2.7 节）；不要带 -skip-build
-scripts/guard/frontend-report.sh > e2e-frontend/.cache/release-table.txt   # 放行检查：报告是这个提交跑出来的，再跑 make table
-cat e2e-frontend/.cache/release-table.txt
-make -C difftest load                                   # 与旧系统并排压测，再跑多实例压测 load-multi（2.8 节；不在 CI）
-make -C difftest load-stream                            # 流式那一档；延迟只在同样忙的主机上比（2.8 节）
-```
-
-放行时附上：`release-table.txt` 和三份报告 `e2e-frontend/.cache/old/report.json`、`.cache/report.json`、`.cache/multi/report.json`。
-
-怎样算过：每条命令退出码都是 0。`frontend-report.sh` 在工作区有未提交改动、某份新系统报告缺失或其 `server.commit` 不是 HEAD 时退出 1，不往下跑 `make table`（**已强制**，`TestGuardScripts` 的 frontend-report 用例）：`make table` 本身不知道 HEAD，只要求几份新系统报告彼此一致，拿旧提交跑出的绿报告也能通过，这一条靠脚本。`make table`（`report/gate.go`）在这些情况退出 2：旧后端报告的提交不是固定的 `OldCommit`（9fe5a2d），前端不是固定的 `FrontendCommit`（41b42c99），前端不是本次从检出构建的（用了 `-skip-build`，或报告没记构建），前端检出一开始就有改动，某份报告只跑了一次，或 2.7 节列的其余不能并排的情形；这两个固定提交写在 `gate.go` 里，换前端或旧后端基线就是改那两行（**已强制**，`TestUnmatched`、`TestTableGatesPinnedGreenReports`）。三个报告类工具发现问题都退出非零：`make table` 有新系统回退或报告不能并排时（2.7 节），`make diff` 有任何没被 `KnownNewStop` 放过的结果时（2.6 节），压测有出错、漏掉或调用次数不符时（2.8 节）。
 
 ### 8.4 桌面发布前的手动验收
 

@@ -12,10 +12,6 @@ import (
 	"github.com/mochyai/mochy/internal/toolrt"
 )
 
-// sessionsGroup is tools/domain.GroupSessions, spelled here because run's entry
-// does not import tools.
-const sessionsGroup = "sessions"
-
 type ListSessions struct{ Reads runapp.SessionReads }
 type ReadSession struct{ Reads runapp.SessionReads }
 
@@ -41,7 +37,7 @@ func (ReadSession) Info(context.Context) (*schema.ToolInfo, error) {
 }
 
 func (ListSessions) Traits() tool.Traits {
-	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: sessionsGroup}
+	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: tool.GroupSessions}
 }
 
 func (ReadSession) Traits() tool.Traits { return ListSessions{}.Traits() }

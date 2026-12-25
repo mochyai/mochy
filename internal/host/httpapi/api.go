@@ -11,25 +11,14 @@ import (
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 )
 
-// apiStreamPatterns are the long-lived SSE and WebSocket routes under /api/v1/
-// whose request contexts must follow session revocation and expiry (Stream).
-var apiStreamPatterns = []string{
-	"POST /api/v1/chat",
-	"GET /api/v1/sessions/activity/events",
-	"GET /api/v1/sessions/{id}/events",
-	"GET /api/v1/preferences/events",
-	"GET /api/v1/containers/{id}/terminal",
-}
-
 // apiMux is everything under /api/: the public health and capabilities probes,
 // signed blob URLs and signed routes, the identity provider's login routes
 // (public), identity's account routes (behind Rest), machine daemon routes,
-// every native context mount (behind Rest or drainedAt+Stream), and the
-// compatibility API under /api/v1/ (streaming routes behind Stream, the rest
-// behind Rest), all seeing paths with /api stripped. Unmatched /api/* requests
-// stay behind Rest so unauthenticated probes get 401 and authenticated misses
-// get a JSON 404 (or 405 on a method mismatch). The outer mux has already
-// cleaned the full path, so a redirect for /api//x stays under /api.
+// and every native context mount (behind Rest or drainedAt+Stream), all seeing
+// paths with /api stripped. Unmatched /api/* requests stay behind Rest so
+// unauthenticated probes get 401 and authenticated misses get a JSON 404 (or
+// 405 on a method mismatch). The outer mux has already cleaned the full path,
+// so a redirect for /api//x stays under /api.
 func apiMux(c Config) (http.Handler, *http.ServeMux) {
 	clk := c.Clock
 	if clk == nil {
@@ -75,17 +64,6 @@ func apiMux(c Config) (http.Handler, *http.ServeMux) {
 	}
 	if c.Daemon != nil {
 		mux.Handle("/api/machine/", http.StripPrefix("/api", c.Daemon))
-	}
-	if c.API != nil {
-		stripped := http.StripPrefix("/api", c.API)
-		// Only a long-lived stream follows the drain: its ctx is cancelled so
-		// an open one ends. An ordinary route already in flight runs to
-		// completion, as the old server did until its process exited.
-		stream := drainedAt(c.Drain, c.Stream(stripped))
-		for _, p := range apiStreamPatterns {
-			mux.Handle(p, stream)
-		}
-		mux.Handle("/api/v1/", c.Rest(stripped))
 	}
 	var streamH, stream405, restH http.Handler
 	if c.NativeStream != nil {
@@ -210,7 +188,7 @@ func cors(next http.Handler) http.Handler {
 // the close has its connection dropped so it never answers 5xx or hits
 // authentication with a cancelled context. A request already in flight is
 // left alone so ordinary routes complete; only streams follow the drain via
-// drainedAt around apiStreamPatterns and native stream mounts.
+// drainedAt around native stream mounts.
 func drained(drain <-chan struct{}, next http.Handler) http.Handler {
 	if drain == nil {
 		return next

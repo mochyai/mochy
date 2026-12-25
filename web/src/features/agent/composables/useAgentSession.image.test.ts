@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 import { useAgentSession } from './useAgentSession'
-import type { Model } from '@/features/chat/composables/useModelManagement'
+import type { Model } from '@/shared/types'
 
 vi.mock('./useAgentManagement', () => ({
   useAgentManagement: () => ({

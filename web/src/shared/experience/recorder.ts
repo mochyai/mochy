@@ -4,6 +4,7 @@ import { getRuntimeApiOrigin, getRuntimeApiUrl, isAuthEnabled } from '@/shared/a
 import { decorateTransport, transportFetch, type Transport } from '@/shared/api/transport'
 import { SseParser } from '@/shared/api/sse/parser'
 import type { SseMessage } from '@/shared/api/sse/types'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import { randomUUID } from '@/shared/utils/randomUUID'
 import {
   encodeBytes,
@@ -225,20 +226,35 @@ export function setRecordingConsent(enabled: boolean) {
   if (disabled) return
   const who = owner()
   const was = confirmed?.owner === who ? confirmed.enabled : undefined
+  if (confirmed && confirmed.owner !== who) clearHistories()
   confirmed = { owner: who, enabled }
-  if (was && !enabled)
-    for (const turn of open)
-      if (turn.owner === ownerKey() && recording(turn)) {
-        append(turn, build('recording_paused', undefined, { reason: 'consent disabled' }))
-        turn.paused = true
-      }
+  if (!enabled) {
+    clearHistories()
+    if (was)
+      for (const turn of open)
+        if (turn.owner === ownerKey() && recording(turn)) {
+          append(turn, build('recording_paused', undefined, { reason: 'consent disabled' }))
+          turn.paused = true
+        }
+  }
   void flushRecordings()
 }
 export function disableRecordingForReplay() {
   disabled = true
   confirmed = undefined
+  clearHistories()
+  for (const turn of open) turn.paused = true
   open.clear()
 }
+onAccountReset(() => {
+  confirmed = undefined
+  clearHistories()
+  for (const turn of open) turn.paused = true
+  open.clear()
+  clearTimeout(retryTimer)
+  retryDelay = 0
+  recordingError.value = ''
+})
 /** Who records, and the minimal client state a turn starts from. */
 export function configureRecording(
   getOwner: () => string,
@@ -644,14 +660,32 @@ function recordFetch(inner: typeof fetch): typeof fetch {
 // Native branch history reads (messages or history). Read when the turn opens,
 // it is where the turn starts; read after the stream ends, it is where the turn lands.
 const HISTORY_PATH = /^\/api\/branches\/([^/]+)\/(?:messages|history)$/
-// Each session's last history read (20 sessions), kept whether or not anyone
-// records. The raw reply is kept by reference (strings are immutable), so
-// masking and encoding are paid only when a turn opens.
-type History = { key: string; status: number; raw: string; at: number }
+// Each session's last history read (20 sessions), kept until consent is
+// explicitly declined or the account resets. The raw reply is kept by
+// reference (strings are immutable), so masking and encoding are paid only
+// when a turn opens.
+type History = { owner: string; key: string; status: number; raw: string; at: number }
 const histories = new Map<string, History>()
-function remember(session: string, history: History) {
+let historyGeneration = 0
+function clearHistories() {
+  historyGeneration++
+  histories.clear()
+}
+function remember(
+  session: string,
+  history: Omit<History, 'owner'>,
+  startedGeneration: number,
+  startedOwner: string
+) {
+  if (
+    disabled ||
+    startedGeneration !== historyGeneration ||
+    startedOwner !== ownerKey() ||
+    (confirmed?.owner === owner() && !confirmed.enabled)
+  )
+    return
   histories.delete(session)
-  histories.set(session, history)
+  histories.set(session, { ...history, owner: startedOwner })
   for (const oldest of histories.keys()) {
     if (histories.size <= RECORDING_LIMITS.stateSessions) break
     histories.delete(oldest)
@@ -659,7 +693,7 @@ function remember(session: string, history: History) {
 }
 function startingHistory(sessionId?: string): SnapshotExchange[] {
   const history = sessionId ? histories.get(sessionId) : undefined
-  if (!history) return []
+  if (!history || history.owner !== ownerKey()) return []
   return [
     {
       key: history.key,
@@ -702,11 +736,18 @@ function recordAdapter(inner: Transport['adapter']): Transport['adapter'] {
         )
         for (const turn of turns) append(turn, event)
       }
+      const startedGeneration = historyGeneration
+      const startedOwner = ownerKey()
       try {
         const response = await inner(config)
         // Only an immutable raw reply is kept; a parsed object may be changed in place.
         if (typeof response.data === 'string')
-          remember(session, { key, status: response.status, raw: response.data, at: wallNow() })
+          remember(
+            session,
+            { key, status: response.status, raw: response.data, at: wallNow() },
+            startedGeneration,
+            startedOwner
+          )
         respond(response.status, response.data)
         return response
       } catch (error) {

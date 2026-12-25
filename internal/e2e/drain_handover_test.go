@@ -110,8 +110,9 @@ func TestDrainMidSessionHandsOver(t *testing.T) {
 	}
 
 	// The answer lands on B; the parked run resumes there at once.
+	q := waitPendingQuestion(t, b, admQ.Branch)
 	answered := time.Now()
-	b.call(http.MethodPost, "/api/v1/sessions/"+admQ.Branch+"/questions/call_ask/answer",
+	b.call(http.MethodPost, "/api/questions/"+q.ID+"/answer",
 		answerOf("MySQL", "Billing"), http.StatusOK, nil)
 	testkit.Eventually(t, "the answered run's round", 2*time.Second, func() bool {
 		return len(upQ.ChatRequests()) >= 2

@@ -219,9 +219,8 @@ func (l *longSession) script() {
 		adm := s.send(l.branches["main"], l.preset, "ask me")
 		st := s.follow(adm, "")
 		st.until(t, func(e event) bool { return e.Type == "CUSTOM" && e.Name == "ask_user_question" })
-		path := "/api/v1/sessions/" + l.branches["main"] + "/questions/call_ask/answer"
-		eventually(t, "the question pending", func() bool { return pendingQuestions(t, s, l.branches["main"]) == 1 })
-		s.call(http.MethodPost, path, answerOf("Postgres", "Auth"), http.StatusOK, nil)
+		q := waitPendingQuestion(t, s, l.branches["main"])
+		s.call(http.MethodPost, "/api/questions/"+q.ID+"/answer", answerOf("Postgres", "Auth"), http.StatusOK, nil)
 		es := l.seal(st)
 		if end := es[len(es)-1]; end.Type != "RUN_FINISHED" {
 			t.Fatalf("the run ended with %s", end.Raw)

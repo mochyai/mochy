@@ -1,8 +1,7 @@
 // Package httpapi serves signed-in account routes on the deployment's own
-// profile: /auth/userinfo, and avatar upload, delete and read under /user/
-// (with /v1/user/ aliases kept for compatibility). host mounts them, behind
-// the identity middleware, for a deployment with an interactive login. The
-// user's time zone (TimeZone) is mounted in every form.
+// profile: /auth/userinfo, and avatar upload, delete and read under /user/.
+// host mounts them, behind the identity middleware, for a deployment with an
+// interactive login. The user's time zone (TimeZone) is mounted in every form.
 package httpapi
 
 import (
@@ -35,10 +34,7 @@ func (a Account) AccountRoutes() ([]string, http.Handler) {
 	mux.HandleFunc("POST /user/avatar", a.uploadAvatar)
 	mux.HandleFunc("DELETE /user/avatar", a.deleteAvatar)
 	mux.HandleFunc("GET /user/{id}/avatar", a.getAvatar)
-	mux.HandleFunc("POST /v1/user/avatar", a.uploadAvatar)
-	mux.HandleFunc("DELETE /v1/user/avatar", a.deleteAvatar)
-	mux.HandleFunc("GET /v1/user/{id}/avatar", a.getAvatar)
-	return []string{"/auth/userinfo", "/user/", "/v1/user/"}, mux
+	return []string{"/auth/userinfo", "/user/"}, mux
 }
 
 // userinfoBody is the old /auth/userinfo body. The name is the

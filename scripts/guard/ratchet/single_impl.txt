@@ -1,28 +1,5 @@
 # <file> <count> for the single_impl rule in ratchet.conf: interfaces only one type implements.
-# A count may only go down; remove a file once it reaches zero. Recorded 2026-11-08 at e0d2ff4 (36 in 22 files);
-# the host/compat entries were recorded 2026-11-11, when that scope joined the rule.
-internal/host/compat/activity/activity.go 5
-internal/host/compat/agents/agents.go 8
-internal/host/compat/chat/chat.go 5
-internal/host/compat/chat/images.go 1
-internal/host/compat/containers/containers.go 1
-internal/host/compat/files/files.go 1
-internal/host/compat/imports/imports.go 1
-internal/host/compat/inbox/inbox.go 7
-internal/host/compat/kit/activity.go 1
-internal/host/compat/kit/files.go 1
-internal/host/compat/kit/images.go 1
-internal/host/compat/kit/kit.go 2
-internal/host/compat/kit/reads.go 1
-internal/host/compat/kit/sessions.go 2
-internal/host/compat/models/models.go 6
-internal/host/compat/prefs/prefs.go 2
-internal/host/compat/questions/questions.go 1
-internal/host/compat/sessions/images.go 2
-internal/host/compat/sessions/machine.go 1
-internal/host/compat/sessions/sessions.go 3
-internal/host/compat/stream/progress.go 1
-internal/host/compat/tasks/tasks.go 1
+# A count may only go down; remove a file once it reaches zero. Recorded 2026-11-08 at e0d2ff4 (36 in 22 files).
 internal/run/app/config.go 1
 internal/store/leases.go 1
 internal/tools/app/resume.go 1

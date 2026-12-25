@@ -12,20 +12,20 @@ import (
 // own answer comes only from the clean spelling of its route.
 func TestHostilePathsNeverSkipTheGate(t *testing.T) {
 	paths := []string{
-		"/api/../v1/x",
-		"/api/%2e%2e/v1/x",
-		"/api//v1/x",
-		"//api/v1/x",
-		"/api/v1%2fx",
-		"/api/v1%2Fx",
-		"/api/v1/x%00",
-		"/api/v1/x/../x",
-		"/api/v1/x;a=b",
-		"/api/v1/x%2f",
-		"/API/v1/x",
+		"/api/../x",
+		"/api/%2e%2e/x",
+		"/api//x",
+		"//api/x",
+		"/api/%2fx",
+		"/api/%2Fx",
+		"/api/x%00",
+		"/api/x/../x",
+		"/api/x;a=b",
+		"/api/x%2f",
+		"/API/x",
 		"/api",
 		"/api/",
-		"/api/v1/" + strings.Repeat("a", 64<<10),
+		"/api/" + strings.Repeat("a", 64<<10),
 	}
 	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodDelete, "PROPFIND"}
 	for _, method := range methods {
@@ -59,11 +59,11 @@ func TestHostilePathsNeverSkipTheGate(t *testing.T) {
 	// above can fail.
 	var hits int
 	h := apiEnv{frontend: site}.handler(&hits)
-	if rec := serve(h, http.MethodGet, "/api/v1/x", true); rec.Body.String() != "path=/v1/x" {
-		t.Fatalf("GET /api/v1/x = %d %q, want the API's answer", rec.Code, rec.Body.String())
+	if rec := serve(h, http.MethodGet, "/api/x", true); rec.Body.String() != "path=/x" {
+		t.Fatalf("GET /api/x = %d %q, want the API's answer", rec.Code, rec.Body.String())
 	}
 
-	// Same invariant for native mounts under /api/ when compat API is nil.
+	// Same invariant for nested native paths under /api/.
 	nativePaths := []string{
 		"/api/../native/x",
 		"/api/%2e%2e/native/x",

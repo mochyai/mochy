@@ -47,8 +47,8 @@ func TestMemoryMaintenanceKindConfined(t *testing.T) {
 }
 
 // TestNoMemoryStringsOutsideAllowedLayers ensures retired memory-specific
-// coupling symbols and MaintenancePresetID never appear in lower-layer or
-// compat production files outside memory and run/domain.
+// coupling symbols and MaintenancePresetID never appear in lower-layer
+// production files outside memory and run/domain.
 func TestNoMemoryStringsOutsideAllowedLayers(t *testing.T) {
 	t.Parallel()
 	guardedUnits := []string{
@@ -73,7 +73,7 @@ func TestNoMemoryStringsOutsideAllowedLayers(t *testing.T) {
 		if pf.pkg == "run/domain" {
 			continue
 		}
-		inGuarded := slices.Contains(guardedUnits, unit(pf.pkg)) || strings.HasPrefix(pf.pkg, "host/compat")
+		inGuarded := slices.Contains(guardedUnits, unit(pf.pkg))
 		if !inGuarded {
 			continue
 		}

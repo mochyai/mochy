@@ -2,6 +2,7 @@ package execenvtest
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"io/fs"
@@ -15,6 +16,7 @@ import (
 var fsCases = []testCase{
 	{"FSRoundTripInPlace", testFSRoundTripInPlace},
 	{"FSGuards", testFSGuards},
+	{"FSCommitCheck", testFSCommitCheck},
 	{"FSBoundedRead", testFSBoundedRead},
 	{"FSMissingFile", testFSMissingFile},
 	{"FSReadDirKeepsSymlinks", testFSReadDirKeepsSymlinks},
@@ -84,6 +86,64 @@ func testFSGuards(t *testing.T, s Subject) {
 	}
 	_, err = w.FS().Write(ctx, tg, []byte("x"), execenv.IfVersion(v3))
 	wantErr(t, "IfVersion on a removed file", err, execenv.ErrVersionConflict)
+}
+
+func testFSCommitCheck(t *testing.T, s Subject) {
+	ctx := testCtx(t)
+	wd := ensure(t, s)
+	fsys := wd.w.FS()
+
+	blocked := execenv.WithCommitCheck(ctx, func(context.Context, func() error) error {
+		return fs.ErrPermission
+	})
+
+	// Denied Write on a new file must not create the file.
+	newTarget, err := fsys.Resolve(ctx, "blocked/new.txt")
+	must(t, "Resolve new", err)
+	_, err = fsys.Write(blocked, newTarget, []byte("secret"), execenv.CreateIfAbsent())
+	wantErr(t, "Write new denied at commit", err, fs.ErrPermission)
+	if _, ok := readFile(t, wd.w, "blocked/new.txt"); ok {
+		t.Fatal("denied Write published a new file")
+	}
+
+	// Denied overwrite must leave existing content intact.
+	v1 := writeFile(t, wd.w, "existing.txt", "original")
+	existing, err := fsys.Resolve(ctx, "existing.txt")
+	must(t, "Resolve existing", err)
+	_, err = fsys.Write(blocked, existing, []byte("mutated"), execenv.IfVersion(v1))
+	wantErr(t, "Write overwrite denied at commit", err, fs.ErrPermission)
+	if got, ok := readFile(t, wd.w, "existing.txt"); !ok || got != "original" {
+		t.Fatalf("existing after denied overwrite = %q (ok=%v), want original", got, ok)
+	}
+
+	// Denied Remove must leave existing file intact.
+	err = fsys.Remove(blocked, existing, execenv.IfVersion(v1))
+	wantErr(t, "Remove denied at commit", err, fs.ErrPermission)
+	if got, ok := readFile(t, wd.w, "existing.txt"); !ok || got != "original" {
+		t.Fatalf("existing after denied remove = %q (ok=%v), want original", got, ok)
+	}
+
+	// Allowing commit check runs around both Write and Remove.
+	var checks int
+	allowed := execenv.WithCommitCheck(ctx, func(_ context.Context, publish func() error) error {
+		checks++
+		return publish()
+	})
+	v2, err := fsys.Write(allowed, existing, []byte("updated"), execenv.IfVersion(v1))
+	must(t, "Write allowed at commit", err)
+	if checks != 1 {
+		t.Fatalf("commit checks after Write = %d, want 1", checks)
+	}
+	if got, ok := readFile(t, wd.w, "existing.txt"); !ok || got != "updated" {
+		t.Fatalf("existing after allowed write = %q (ok=%v), want updated", got, ok)
+	}
+	must(t, "Remove allowed at commit", fsys.Remove(allowed, existing, execenv.IfVersion(v2)))
+	if checks != 2 {
+		t.Fatalf("commit checks after Remove = %d, want 2", checks)
+	}
+	if _, ok := readFile(t, wd.w, "existing.txt"); ok {
+		t.Fatal("existing still present after allowed Remove")
+	}
 }
 
 func testFSBoundedRead(t *testing.T, s Subject) {

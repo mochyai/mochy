@@ -186,8 +186,6 @@ func (r trees) Insert(_ context.Context, t domain.Tree) (bool, error) {
 	return true, nil
 }
 
-func (r trees) Count(context.Context) (int64, error) { return int64(len(r.st.trees)), nil }
-
 // MarkDeleted drops the tree's import receipts and keeps its row, so its id
 // stays taken as in the SQL store.
 func (r trees) MarkDeleted(_ context.Context, id kernel.TreeID, at time.Time) error {
@@ -225,8 +223,6 @@ func (r imports) Insert(_ context.Context, rc domain.ImportReceipt) (bool, error
 	r.st.imports[k] = rc
 	return true, nil
 }
-
-func (r imports) Count(context.Context) (int64, error) { return int64(len(r.st.imports)), nil }
 
 func (r imports) Take(_ context.Context, owner kernel.OwnerID, now time.Time, window time.Duration, limit int) (bool, error) {
 	q, ok := r.st.quota[owner]

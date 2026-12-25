@@ -29,6 +29,7 @@ import (
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modelhttp "github.com/mochyai/mochy/internal/model/httpapi"
 	monitorhttp "github.com/mochyai/mochy/internal/monitor/httpapi"
+	runapp "github.com/mochyai/mochy/internal/run/app"
 	runhttp "github.com/mochyai/mochy/internal/run/httpapi"
 	runsse "github.com/mochyai/mochy/internal/run/sse"
 	"github.com/mochyai/mochy/internal/store"
@@ -82,13 +83,17 @@ func (s *stack) registerInbox(mux *http.ServeMux) {
 	}, s.branchAccess())
 }
 
+func (s *stack) stopByKey() *runapp.StopByKey {
+	return runapp.NewStopByKey(s.Runs, inboxapp.NewWithdrawItem(s.inboxTx).Do, s.Exec)
+}
+
 func (s *stack) registerRun(mux *http.ServeMux) {
 	runhttp.Register(mux, runhttp.UseCases{
 		Admission:    s.Admission,
 		SendNow:      s.SendNow,
 		Queries:      s.Queries,
 		Stop:         s.stopByKey(),
-		Delete:       s.deleteBranch.Tx,
+		Delete:       s.deleteBranch,
 		Files:        s.Files.Keys,
 		Router:       s.Model.Router,
 		Models:       s.Model.Models,

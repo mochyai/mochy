@@ -39,7 +39,7 @@ func TestCapabilitiesMemoryMatchesItsRoutes(t *testing.T) {
 			if on {
 				opt, want = memoryOn(), http.StatusOK
 			}
-			p := newCompatProcWith(t, db, opt)
+			p := newWireProcWith(t, db, opt)
 			var caps struct {
 				Memory *bool `json:"memory"`
 			}
@@ -81,7 +81,7 @@ func librarianWrite(t *testing.T, path, content, episode string) []fakeoai.Reply
 // makeCursorDueNow backdates the source cursor so the fixed-window
 // debounce is immediately elapsed in integration tests, then wakes maintenance
 // through PUT /api/memory/settings.
-func makeCursorDueNow(t *testing.T, p *compatProc, db store.DB, branch string) {
+func makeCursorDueNow(t *testing.T, p *wireProc, db store.DB, branch string) {
 	t.Helper()
 	past := time.Now().UTC().Add(-time.Minute)
 	if err := db.InTx(t.Context(), func(_ context.Context, tx store.Tx) error {
@@ -98,7 +98,7 @@ func makeCursorDueNow(t *testing.T, p *compatProc, db store.DB, branch string) {
 
 // converse starts a conversation keyed key on the native route with the
 // agent preset, and waits for its run to finish.
-func converse(t *testing.T, p *compatProc, key, preset, text string) string {
+func converse(t *testing.T, p *wireProc, key, preset, text string) string {
 	t.Helper()
 	var adm struct {
 		Run    string `json:"run"`
@@ -148,7 +148,7 @@ func TestMemoryLibrarianExtractsOnWorker(t *testing.T) {
 		up := fakeoai.New(t, fakeoai.Text("noted"))
 		up.Enqueue(librarianWrite(t, cardPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
 			"Saved indentation preference card.")...)
-		p := newCompatProcWith(t, db, memoryOn())
+		p := newWireProcWith(t, db, memoryOn())
 		p.start()
 		p.configure(up)
 		p.call(http.MethodPut, "/api/memory/settings", map[string]any{"enabled": true, "model": p.model.ID}, http.StatusOK, nil)
@@ -224,7 +224,7 @@ func TestMemoryModelChosenByNameRunsTheLibrarian(t *testing.T) {
 		up := fakeoai.New(t, fakeoai.Text("noted"))
 		up.Enqueue(librarianWrite(t, cardPath, memoryCard(t, "c-tabs", "Tabs", "The user indents with tabs."),
 			"The user stated an indentation preference.")...)
-		p := newCompatProcWith(t, db, memoryOn())
+		p := newWireProcWith(t, db, memoryOn())
 		p.start()
 		p.configure(up)
 		var ch, m struct {
@@ -302,7 +302,7 @@ func TestMemoryLocalDirWiringAndAuthGuard(t *testing.T) {
 		up := fakeoai.New(t, fakeoai.Text("local reply"))
 		up.Enqueue(librarianWrite(t, cardPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
 			"Saved indentation preference card.")...)
-		p := newCompatProcPlan(t, db, Options{Memory: cfg, DisableCloudSpace: true}, localMemoryPlan(t, memDir))
+		p := newWireProcPlan(t, db, Options{Memory: cfg, DisableCloudSpace: true}, localMemoryPlan(t, memDir))
 		p.start()
 		p.configure(up)
 		p.call(http.MethodPut, "/api/memory/settings", map[string]any{"enabled": true}, http.StatusOK, nil)
@@ -427,7 +427,7 @@ func memoryDiagnostics(db store.DB) string {
 func localMemoryPlan(t *testing.T, dir string) hostdomain.DeploymentPlan {
 	t.Helper()
 	plan, err := hostdomain.Plan(hostdomain.BinaryServer, hostdomain.RawConfig{Form: hostdomain.FormSingle, DSN: "sqlite:unused",
-		BlobDir: t.TempDir(), Listen: "127.0.0.1:0", RootKey: kernel.NewSecret("compat-root"),
+		BlobDir: t.TempDir(), Listen: "127.0.0.1:0", RootKey: kernel.NewSecret("wire-root"),
 		Timings: hostdomain.DefaultTimings(), MemoryDir: dir})
 	if err != nil {
 		t.Fatal(err)

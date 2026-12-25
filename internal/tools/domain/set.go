@@ -10,17 +10,8 @@ import (
 	"github.com/mochyai/mochy/internal/tool"
 )
 
-// GroupSkills is the group of skill tools: a run gets it when its selection
-// names at least one skill, not by naming the group.
-const GroupSkills = "skills"
-
 // GroupImage is the image-generation tool group.
 const GroupImage = "image"
-
-// GroupSessions is the read-only cross-session inspection group (ListSessions,
-// ReadSession), included in the "agent" alias for foreground runs and selectable
-// independently without delegation/messaging tools.
-const GroupSessions = "sessions"
 
 // ToolActivateSkill is the skill activation tool's model-facing name.
 const ToolActivateSkill = "activate_skill"
@@ -101,7 +92,7 @@ func (s ToolSet[I]) Lookup(name string) (Entry[I], bool) {
 // Selected reports whether sel chooses a tool with traits t: chat mode selects
 // no tools; otherwise an EveryRun tool is always selected, and any other tool
 // requires its Modes to be empty or hold sel.Mode and its group to be selected,
-// directly or through an old name in GroupAliases (skill tools when sel names
+// directly or through an old name in tool.GroupAliases (skill tools when sel names
 // at least one skill).
 func Selected(t tool.Traits, sel tool.Selection) bool {
 	if sel.Mode == "chat" {
@@ -113,10 +104,10 @@ func Selected(t tool.Traits, sel tool.Selection) bool {
 	if len(t.Modes) > 0 && !slices.Contains(t.Modes, sel.Mode) {
 		return false
 	}
-	if t.Group == GroupSkills {
+	if t.Group == tool.GroupSkills {
 		return len(sel.Skills) > 0
 	}
-	return slices.Contains(ExpandGroups(sel.Groups), t.Group)
+	return slices.Contains(tool.ExpandGroups(sel.Groups), t.Group)
 }
 
 // GroupWeb is the web tools' group, which also brings the readers marked
@@ -128,9 +119,9 @@ const GroupWeb = "web"
 const GroupFS = "fs"
 
 // HasGroup reports whether sel selects group, directly or through an old
-// name in GroupAliases.
+// name in tool.GroupAliases.
 func HasGroup(sel tool.Selection, group string) bool {
-	return slices.Contains(ExpandGroups(sel.Groups), group)
+	return slices.Contains(tool.ExpandGroups(sel.Groups), group)
 }
 
 // FSPerms describes which file address spaces a run's tool selection permits.
@@ -197,9 +188,6 @@ func AgentCanCopyAttachments(sel tool.Selection, cloudSpaceOn bool) bool {
 func AgentPullsAttachments(sel tool.Selection, cloudSpaceEnabled bool) bool {
 	return AgentCanCopyAttachments(sel, cloudSpaceEnabled)
 }
-
-// GroupDelegation is the group of the sub-agent tool (old "agent").
-const GroupDelegation = "delegation"
 
 // slot is a place in modelOrder. brought marks a reader that comes with
 // the selection when it does not choose the reader itself: the web group

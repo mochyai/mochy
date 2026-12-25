@@ -1159,6 +1159,52 @@ describe('state reads', () => {
     })
   })
 
+  it('clears stored history state on opt-out or account reset and skips buffering while opted out', async () => {
+    seam.setTransport(
+      network(runs(), {
+        '/api/branches/s1/messages': (config) =>
+          (config.method ?? 'GET').toUpperCase() === 'GET'
+            ? { status: 200, data: { messages: ['private'] } }
+            : {
+                status: 202,
+                data: { run: 'run-s1', exec: 'e1', tree: 'tree_s1', branch: 's1', queued: false },
+              },
+      })
+    )
+    uninstall = recorder.installRecording()
+    const { chatApiClient } = await import('@/shared/api/base')
+    const { notifyAccountReset } = await import('@/shared/lib/accountReset')
+
+    // History read while explicitly opted out must not be buffered.
+    recorder.setRecordingConsent(false)
+    await chatApiClient.get('/api/branches/s1/messages')
+    recorder.setRecordingConsent(true)
+    await (await shell()).sendMessage({ text: 'after-opt-out' })
+    await settle()
+    expect(accepted()[0]!.body.events[0]!.meta?.api).toEqual([])
+
+    // History read while consent is enabled is cleared when consent turns off.
+    await chatApiClient.get('/api/branches/s1/messages')
+    recorder.setRecordingConsent(false)
+    recorder.setRecordingConsent(true)
+    await (await shell()).sendMessage({ text: 'after-reenable' })
+    await settle()
+    expect(accepted()[1]!.body.events[0]!.meta?.api).toEqual([])
+
+    // Account reset clears both consent confirmation and buffered histories.
+    await chatApiClient.get('/api/branches/s1/messages')
+    notifyAccountReset()
+    await (await shell()).sendMessage({ text: 'after-reset-without-consent' })
+    await settle()
+    expect(accepted()).toHaveLength(2)
+
+    recorder.setRecordingConsent(true)
+    await (await shell()).sendMessage({ text: 'after-reset-with-consent' })
+    await settle()
+    expect(accepted()).toHaveLength(3)
+    expect(accepted()[2]!.body.events[0]!.meta?.api).toEqual([])
+  })
+
   it('a new conversation starts with no history; a branch run with its source session', async () => {
     seam.setTransport(network(runs()))
     uninstall = recorder.installRecording()

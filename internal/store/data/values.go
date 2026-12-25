@@ -86,7 +86,7 @@ func timeArg(e store.Engine, t time.Time) any {
 // that only mentions the escape, is unchanged.
 func sanitizeText(s string) string {
 	if strings.IndexByte(s, 0) >= 0 {
-		return kernel.SanitizeText(s)
+		s = kernel.SanitizeText(s)
 	}
 	if strings.Contains(s, `\u0000`) && json.Valid([]byte(s)) {
 		return string(kernel.SanitizeJSON([]byte(s)))

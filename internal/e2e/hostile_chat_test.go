@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -14,32 +15,46 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-// chatRaw posts body to the old chat route as it is, and reads the stream
-// to its terminal frame; a refusal comes back with its status and body.
-func (c *client) chatRaw(body []byte) compatSeen {
+// postRaw posts body to path as it is (so it may hold bytes json.Marshal would
+// not write) and returns the HTTP status, decoded admission (on 202), or error
+// body (on refusal).
+func (c *client) postRaw(path string, body []byte) (int, admission, map[string]string) {
 	c.t.Helper()
-	r := c.readCompat(http.MethodPost, "/api/v1/chat", body)
-	if r.err != nil {
-		c.t.Fatalf("POST /api/v1/chat (%d bytes): %v", len(body), r.err)
+	req := c.request(http.MethodPost, path, nil)
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.ContentLength = int64(len(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.t.Fatalf("POST %s (%d bytes): %v", path, len(body), err)
 	}
-	if r.code == http.StatusOK && r.terminal() == "" {
-		c.t.Fatalf("the chat stream ended without a terminal frame after %v", r.frames)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatalf("POST %s body: %v", path, err)
 	}
-	return r
+	if resp.StatusCode == http.StatusAccepted {
+		var adm admission
+		if err := json.Unmarshal(raw, &adm); err != nil {
+			c.t.Fatalf("POST %s decode %s: %v", path, raw, err)
+		}
+		return resp.StatusCode, adm, nil
+	}
+	var errBody map[string]string
+	_ = json.Unmarshal(raw, &errBody)
+	return resp.StatusCode, admission{}, errBody
 }
 
-// hostileBody is an old chat body for preset with one user message whose
+// hostileBody builds a raw native POST /api/trees or
+// POST /api/branches/{id}/messages body for preset with one user message whose
 // text is the JSON string literal textLit (so it may hold bytes json.Marshal
-// would not write), session when set, and more members spliced into the
-// top level and into forwardedProps (each starts with a comma).
-func hostileBody(preset, session, textLit, top, props string) []byte {
+// would not write), and optional extra top-level members spliced in (each
+// starting with a comma).
+func hostileBody(preset, textLit, extra string) []byte {
 	var b strings.Builder
-	b.WriteString(`{"runId":` + strconv.Quote(key()))
-	if session != "" {
-		b.WriteString(`,"sessionId":` + strconv.Quote(session))
-	}
-	b.WriteString(`,"messages":[{"role":"user","content":[{"type":"text","text":` + textLit + `}]}]`)
-	b.WriteString(`,"forwardedProps":{"agent":` + strconv.Quote(preset) + `,"mode":"agent"` + props + `}` + top + `}`)
+	b.WriteString(`{"key":` + strconv.Quote(key()))
+	b.WriteString(`,"message":{"content":` + textLit + `}`)
+	b.WriteString(`,"agent":{"preset_id":` + strconv.Quote(preset) + `}` + extra + `}`)
 	return []byte(b.String())
 }
 
@@ -92,49 +107,47 @@ func upstreamTexts(t *testing.T, up *fakeoai.Server) []string {
 	return out
 }
 
-func mustFinish(t *testing.T, r compatSeen, what string) {
-	t.Helper()
-	if r.code != http.StatusOK || len(r.frames) == 0 || r.frames[len(r.frames)-1] != "RUN_FINISHED" {
-		t.Fatalf("%s: status %d, frames %v, body %v; want a run that finishes", what, r.code, r.frames, r.body)
-	}
-}
-
-// Hostile input to the old chat route, on both engines. A NUL in the
-// user's text and in the model's reply is stored as U+FFFD (a NUL cannot
-// be stored in PostgreSQL text and jsonb, and a message that fails to
-// write fails the same way on every retry; TestHostileAnswerText has the
-// NUL that reaches a tool's display); a NUL escape in a tool call's
-// arguments is only text and the run goes on; invalid
-// UTF-8 becomes U+FFFD in the decoder; an 8 MB message and 1000 levels of
-// nesting in members the route ignores are accepted, as the old route
-// accepted them; nesting past the decoder's limit is the old 400
-// invalid_request_body. After each, the branch takes a follow-up, the list
-// reads, and the server is alive.
+// Hostile input to the native chat admission routes, on both engines. A NUL in
+// the user's text and in the model's reply is stored as U+FFFD (a NUL cannot
+// be stored in PostgreSQL text and jsonb, and a message that fails to write
+// fails the same way on every retry; TestHostileAnswerText has the NUL that
+// reaches a tool's display); a NUL escape in a tool call's arguments is only
+// text and the run goes on; invalid UTF-8 becomes U+FFFD in the decoder; an
+// 8 MB message is accepted; deeply nested JSON and nesting past the decoder's
+// limit are refused cleanly with 400 invalid_request. After each, the branch
+// takes a follow-up, the list reads, and the server is alive.
 func TestHostileChatInput(t *testing.T) {
 	t.Parallel()
-	const fffd = "�"
+	const fffd = "\ufffd"
 	for _, eng := range []engine{sqliteEngine, pgEngine} {
 		t.Run(eng.name, func(t *testing.T) {
 			up := fakeoai.New(t)
 			s := startServer(t, "server", eng.dsn(t), filepath.Join(t.TempDir(), "state"))
 			preset := s.configure(up, "todo")
-			// run posts body and expects a run that finishes with replies.
-			run := func(t *testing.T, body []byte, replies ...fakeoai.Reply) compatSeen {
+			// run posts body to POST /api/trees and expects a run that finishes with replies.
+			run := func(t *testing.T, body []byte, replies ...fakeoai.Reply) admission {
 				t.Helper()
 				up.Enqueue(replies...)
-				r := s.chatRaw(body)
-				mustFinish(t, r, "the hostile message")
-				return r
+				code, adm, errBody := s.postRaw("/api/trees", body)
+				if code != http.StatusAccepted {
+					t.Fatalf("the hostile message: status %d, body %v; want 202", code, errBody)
+				}
+				s.follow(adm, "").requireSuccess(t)
+				return adm
 			}
-			followUp := func(t *testing.T, session string) {
+			followUp := func(t *testing.T, branch string) {
 				t.Helper()
 				up.Enqueue(fakeoai.Text("still here"))
-				mustFinish(t, s.chatRaw(hostileBody(preset, session, `"and again"`, "", "")), "the follow-up")
+				code, adm, errBody := s.postRaw("/api/branches/"+branch+"/messages", hostileBody(preset, `"and again"`, ""))
+				if code != http.StatusAccepted {
+					t.Fatalf("the follow-up: status %d, body %v; want 202", code, errBody)
+				}
+				s.follow(adm, "").requireSuccess(t)
 			}
 
 			t.Run("NUL in the user's text", func(t *testing.T) {
-				r := run(t, hostileBody(preset, "", `"a\u0000b"`, "", ""), fakeoai.Text("ok"))
-				if got := texts(s.history(r.session)); got != "a"+fffd+"b|ok" {
+				r := run(t, hostileBody(preset, `"a\u0000b"`, ""), fakeoai.Text("ok"))
+				if got := texts(s.history(r.Branch)); got != "a"+fffd+"b|ok" {
 					t.Fatalf("history = %q", got)
 				}
 				if got := upstreamTexts(t, up); !strings.Contains(strings.Join(got, "|"), "a"+fffd+"b") {
@@ -145,15 +158,15 @@ func TestHostileChatInput(t *testing.T) {
 						t.Fatalf("the list holds a NUL: %q %q", b.Title, b.LastMessage)
 					}
 				}
-				followUp(t, r.session)
+				followUp(t, r.Branch)
 			})
 
 			t.Run("NUL in the model's reply", func(t *testing.T) {
-				r := run(t, hostileBody(preset, "", `"say something"`, "", ""), fakeoai.Text("x\x00y"))
-				if got := texts(s.history(r.session)); got != "say something|x"+fffd+"y" {
+				r := run(t, hostileBody(preset, `"say something"`, ""), fakeoai.Text("x\x00y"))
+				if got := texts(s.history(r.Branch)); got != "say something|x"+fffd+"y" {
 					t.Fatalf("history = %q", got)
 				}
-				followUp(t, r.session)
+				followUp(t, r.Branch)
 				if got := upstreamTexts(t, up); !strings.Contains(strings.Join(got, "|"), "x"+fffd+"y") {
 					t.Fatalf("the follow-up sent the model %q", got)
 				}
@@ -161,9 +174,9 @@ func TestHostileChatInput(t *testing.T) {
 
 			t.Run("a NUL escape in a tool call's arguments", func(t *testing.T) {
 				todos := `{"todos":[{"content":"a\u0000b","activeForm":"c\u0000d","status":"in_progress"}]}`
-				r := run(t, hostileBody(preset, "", `"plan it"`, "", ""),
+				r := run(t, hostileBody(preset, `"plan it"`, ""),
 					fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "call_todo", Name: "update_plan", Arguments: todos}}}, fakeoai.Text("planned"))
-				h := s.history(r.session)
+				h := s.history(r.Branch)
 				if got := roles(h); got != "user assistant tool assistant" {
 					t.Fatalf("history roles = %q", got)
 				}
@@ -176,42 +189,44 @@ func TestHostileChatInput(t *testing.T) {
 						t.Fatalf("history holds a NUL: %s", e.Raw)
 					}
 				}
-				followUp(t, r.session)
+				followUp(t, r.Branch)
 			})
 
 			t.Run("invalid UTF-8", func(t *testing.T) {
 				lit := []byte(`"a@b"`)
 				lit = bytes.Replace(lit, []byte("@"), []byte{0xff, 0xc3}, 1)
-				r := run(t, hostileBody(preset, "", string(lit), "", ""), fakeoai.Text("ok"))
-				if got := texts(s.history(r.session)); got != "a"+fffd+fffd+"b|ok" {
+				r := run(t, hostileBody(preset, string(lit), ""), fakeoai.Text("ok"))
+				if got := texts(s.history(r.Branch)); got != "a"+fffd+fffd+"b|ok" {
 					t.Fatalf("history = %q", got)
 				}
-				followUp(t, r.session)
+				followUp(t, r.Branch)
 			})
 
 			t.Run("8 MB message", func(t *testing.T) {
 				big := strings.Repeat("0123456789abcdef", 8<<20/16)
-				r := run(t, hostileBody(preset, "", strconv.Quote(big), "", ""), fakeoai.Text("read it"))
-				h := s.history(r.session)
+				r := run(t, hostileBody(preset, strconv.Quote(big), ""), fakeoai.Text("read it"))
+				h := s.history(r.Branch)
 				if len(h) != 2 || len(h[0].text()) != len(big) || h[0].text() != big {
 					t.Fatalf("history: %d entries, first of %d bytes, want the 8 MB message whole", len(h), len(h[0].text()))
 				}
-				followUp(t, r.session)
+				followUp(t, r.Branch)
 			})
 
 			t.Run("1000 levels of nesting", func(t *testing.T) {
 				deep := nested(1000)
-				r := run(t, hostileBody(preset, "", `"deep"`, `,"state":`+deep+`,"context":`+deep, `,"x":`+deep), fakeoai.Text("ok"))
-				if got := texts(s.history(r.session)); got != "deep|ok" {
-					t.Fatalf("history = %q", got)
+				code, _, errBody := s.postRaw("/api/trees", hostileBody(preset, `"deep"`, `,"state":`+deep))
+				if code != http.StatusBadRequest || errBody["code"] != "invalid_request" {
+					t.Fatalf("status %d, body %v, want 400 invalid_request", code, errBody)
 				}
-				followUp(t, r.session)
+				r := run(t, hostileBody(preset, `"after deep"`, ""), fakeoai.Text("ok"))
+				followUp(t, r.Branch)
 			})
 
 			t.Run("nesting past the decoder's limit", func(t *testing.T) {
-				r := s.chatRaw(hostileBody(preset, "", `"deeper"`, `,"state":`+nested(20000), ""))
-				if r.code != http.StatusBadRequest || r.body["code"] != "invalid_request_body" {
-					t.Fatalf("status %d, body %v, want 400 invalid_request_body", r.code, r.body)
+				raw := []byte(`{"key":` + strconv.Quote(key()) + `,"message":` + nested(20000) + `}`)
+				code, _, errBody := s.postRaw("/api/trees", raw)
+				if code != http.StatusBadRequest || errBody["code"] != "invalid_request" || !strings.Contains(errBody["error"], "exceeded max depth") {
+					t.Fatalf("status %d, body %v, want 400 invalid_request exceeded max depth", code, errBody)
 				}
 			})
 
@@ -229,15 +244,14 @@ func TestHostileChatInput(t *testing.T) {
 // U+FFFD, so the history route and the model's next request carry no NUL.
 func TestHostileAnswerText(t *testing.T) {
 	t.Parallel()
-	const fffd = "�"
+	const fffd = "\ufffd"
 	for _, eng := range []engine{sqliteEngine, pgEngine} {
 		t.Run(eng.name, func(t *testing.T) {
-			s, up, adm, st, ask := askScenario(t, eng)
-			eventually(t, "the pending question", func() bool { return pendingQuestions(t, s, adm.Branch) == 1 })
-			path := "/api/v1/sessions/" + adm.Branch + "/questions/" + ask.ToolCallID + "/answer"
-			s.call(http.MethodPost, path, map[string]any{"answers": []any{
-				map[string]any{"selected": []string{}, "other": "a\x00b"},
-				map[string]any{"selected": []string{"Auth"}}}}, http.StatusOK, nil)
+			s, up, adm, st, _ := askScenario(t, eng)
+			q := waitPendingQuestion(t, s, adm.Branch)
+			s.call(http.MethodPost, "/api/questions/"+q.ID+"/answer", map[string]any{"selections": []any{
+				map[string]any{"labels": []string{}, "other": "a\x00b"},
+				map[string]any{"labels": []string{"Auth"}}}}, http.StatusOK, nil)
 			if es := st.toEnd(t); es[len(es)-1].Type != "RUN_FINISHED" {
 				t.Fatalf("run ended with %s", es[len(es)-1].Raw)
 			}

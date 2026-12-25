@@ -146,22 +146,24 @@ func TestOIDCAdminCannotReadAnotherOwner(t *testing.T) {
 		{http.MethodGet, "/api/branches/" + a.Branch + "/events?run=" + a.Run},
 		{http.MethodGet, "/api/usage/runs/" + a.Run},
 		{http.MethodGet, "/api/usage/trees/" + a.Tree},
-		{http.MethodGet, "/api/v1/sessions/" + a.Branch + "/events"},
+		{http.MethodGet, "/api/branches/" + a.Branch + "/events"},
 		{http.MethodPost, "/api/executions/" + a.Exec + "/cancel"},
-		{http.MethodPost, "/api/v1/sessions/" + a.Branch + "/cancel"},
+		{http.MethodPost, "/api/branches/" + a.Branch + "/cancel"},
 	}
 	for _, f := range foreign {
 		if code, body := o1.do(f.method, f.path, nil); code != http.StatusNotFound {
 			t.Errorf("admin o1 %s %s = %d %s; want 404", f.method, f.path, code, body)
 		}
 	}
-	// The old routes keep their answers: a foreign session is 403, and a
-	// stop by the client's run id looks only among the caller's own ids,
-	// so o2's id stops nothing of o2's.
-	if code, body := o1.do(http.MethodGet, "/api/v1/sessions/"+a.Branch, nil); code != http.StatusForbidden {
-		t.Errorf("admin o1 reading o2's old session = %d %s; want the old 403", code, body)
+	// A foreign branch's messages endpoint returns 403, and a stop by admit
+	// key looks only among the caller's own keys, so o2's key stops nothing
+	// of o2's.
+	if code, body := o1.do(http.MethodGet, "/api/branches/"+a.Branch+"/messages", nil); code != http.StatusForbidden {
+		t.Errorf("admin o1 reading o2's branch messages = %d %s; want 403", code, body)
 	}
-	o1.do(http.MethodPost, "/api/v1/runs/"+msg["key"].(string)+"/cancel", nil)
+	if code, body := o1.do(http.MethodPost, "/api/runs/stop", map[string]any{"key": msg["key"].(string)}); code != http.StatusNoContent {
+		t.Errorf("admin o1 stopping o2's run by key = %d %s; want 204 (scoped to o1 only)", code, body)
+	}
 	gate.Release()
 	if end := o2.follow(a, "").toEnd(t); end[len(end)-1].Type != "RUN_FINISHED" || text(end) != "mine" {
 		t.Fatalf("o2's run after o1's stops: %s %q; want it to finish as sent", end[len(end)-1].Raw, text(end))
@@ -192,11 +194,11 @@ func TestOIDCAdminCannotReadAnotherOwner(t *testing.T) {
 		UserID string `json:"user_id"`
 		Calls  int64  `json:"calls"`
 	}
-	o1.call(http.MethodGet, "/api/v1/usage/summary", nil, http.StatusOK, &cells)
+	o1.call(http.MethodGet, "/api/admin/usage/summary", nil, http.StatusOK, &cells)
 	if len(cells) != 1 || cells[0].UserID != "o2-sub" || cells[0].Calls != 1 {
-		t.Fatalf("old summary %+v; want o2-sub's one call", cells)
+		t.Fatalf("admin usage summary %+v; want o2-sub's one call", cells)
 	}
-	for _, path := range []string{site, "/api/v1/usage/summary"} {
+	for _, path := range []string{site, "/api/admin/usage/summary"} {
 		if code, _ := o2.do(http.MethodGet, path, nil); code != http.StatusForbidden {
 			t.Errorf("non-admin o2 %s = %d; want 403", path, code)
 		}
@@ -272,12 +274,12 @@ func TestOIDCLoginRoundTrip(t *testing.T) {
 		t.Fatalf("userinfo with the session token as a bearer = %d; want 200", code)
 	}
 
-	if code, got := same(http.MethodGet, "/api/v1/user/u-admin/avatar"); code != http.StatusOK || string(got) != string(png) {
+	if code, got := same(http.MethodGet, "/api/user/u-admin/avatar"); code != http.StatusOK || string(got) != string(png) {
 		t.Fatalf("avatar after the first login = %d %q; want the IdP's picture", code, got)
 	}
 	newer := []byte("GIF89a-mine")
 	uploadAvatar(t, c, session, newer)
-	if code, got := same(http.MethodGet, "/api/v1/user/u-admin/avatar"); code != http.StatusOK || string(got) != string(newer) {
+	if code, got := same(http.MethodGet, "/api/user/u-admin/avatar"); code != http.StatusOK || string(got) != string(newer) {
 		t.Fatalf("avatar after the upload = %d %q", code, got)
 	}
 	if code, body := same(http.MethodGet, "/api/auth/userinfo"); code != http.StatusOK ||
@@ -290,16 +292,16 @@ func TestOIDCLoginRoundTrip(t *testing.T) {
 		!strings.Contains(string(body), `"name":"Ann"`) || !strings.Contains(string(body), `"email":"ann@example.com"`) {
 		t.Fatalf("a later login changed the deployment's profile: %d %s", code, body)
 	}
-	if code, got := same(http.MethodGet, "/api/v1/user/u-admin/avatar"); string(got) != string(newer) {
+	if code, got := same(http.MethodGet, "/api/user/u-admin/avatar"); string(got) != string(newer) {
 		t.Fatalf("a later login replaced the uploaded avatar: %d %q", code, got)
 	}
 
 	// The user removes the uploaded avatar; the profile it belongs to is
 	// unchanged, before and after.
-	if code, _ := browser(c, again, nil)(http.MethodDelete, "/api/v1/user/avatar"); code != http.StatusOK {
+	if code, _ := browser(c, again, nil)(http.MethodDelete, "/api/user/avatar"); code != http.StatusOK {
 		t.Fatalf("avatar delete = %d", code)
 	}
-	if code, _ := same(http.MethodGet, "/api/v1/user/u-admin/avatar"); code != http.StatusNotFound {
+	if code, _ := same(http.MethodGet, "/api/user/u-admin/avatar"); code != http.StatusNotFound {
 		t.Fatalf("avatar after the delete = %d; want 404", code)
 	}
 	if code, body := browser(c, again, nil)(http.MethodGet, "/api/auth/userinfo"); code != http.StatusOK ||
@@ -326,7 +328,7 @@ func uploadAvatar(t *testing.T, c *client, session *http.Cookie, data []byte) {
 	fw, _ := mw.CreateFormFile("file", "a.gif")
 	_, _ = fw.Write(data)
 	_ = mw.Close()
-	req, err := http.NewRequest(http.MethodPost, c.base+"/api/v1/user/avatar", &b)
+	req, err := http.NewRequest(http.MethodPost, c.base+"/api/user/avatar", &b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +397,7 @@ func TestOIDCLoginAcrossRestart(t *testing.T) {
 		var listed struct {
 			Machines []struct{ ID string } `json:"machines"`
 		}
-		c.call(http.MethodGet, "/api/v1/machines", nil, http.StatusOK, &listed)
+		c.call(http.MethodGet, "/api/machines", nil, http.StatusOK, &listed)
 		if len(listed.Machines) != 1 || listed.Machines[0].ID != device {
 			t.Fatal("paired device changed")
 		}
@@ -420,7 +422,7 @@ func TestOIDCLoginAcrossRestart(t *testing.T) {
 func checkFixtureDownload(t *testing.T, c *client, key, want string) {
 	t.Helper()
 	var signed struct{ URL string }
-	c.call(http.MethodGet, "/api/v1/files/download-url?s3_key="+url.QueryEscape(key), nil, http.StatusOK, &signed)
+	c.call(http.MethodGet, "/api/files/download-url?s3_key="+url.QueryEscape(key), nil, http.StatusOK, &signed)
 	if !strings.HasPrefix(signed.URL, "/api/blob/") {
 		t.Fatal("expected a local signed blob path")
 	}

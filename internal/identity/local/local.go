@@ -1,6 +1,6 @@
 // Package local is the desktop and single-user identity provider. A
-// request is accepted only from a loopback source, with Host localhost or
-// 127.0.0.1, carrying this launch's token as a bearer or, for a page host
+// request is accepted only from a loopback source, with Host localhost,
+// 127.0.0.1 or ::1, carrying this launch's token as a bearer or, for a page host
 // serves, in the cookie Grant set (decision M40). The token lives in memory
 // only, so a restart invalidates every earlier one, unless the operator
 // supplies one token to every process of a deployment (WithToken,
@@ -135,6 +135,8 @@ func loopbackSource(remote string) bool {
 func allowedHost(h string) bool {
 	if host, _, err := net.SplitHostPort(h); err == nil {
 		h = host
+	} else if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
 	}
-	return strings.EqualFold(h, "localhost") || h == "127.0.0.1"
+	return strings.EqualFold(h, "localhost") || h == "127.0.0.1" || h == "::1"
 }

@@ -213,7 +213,7 @@ func TestBranchMessagesShapeSiblingsAndContextStart(t *testing.T) {
 		)
 		f.appendEntries("b1",
 			wire.Segment{UpTo: c1[0].Ref, Summary: "compacted"},
-			wire.Node{ID: wire.UnnamedReply(99), Role: wire.RoleAssistant, Parts: wire.Parts{wire.Text{Text: "after"}}},
+			wire.Node{ID: wire.UnnamedReplyPrefix + "99", Role: wire.RoleAssistant, Parts: wire.Parts{wire.Text{Text: "after"}}},
 		)
 
 		rec := f.do("o1", http.MethodGet, "/branches/b1/messages", "")
@@ -529,7 +529,7 @@ func TestMessageRowsCarryTheView(t *testing.T) {
 			wire.Node{ID: "u1", Role: wire.RoleUser, ClientID: "client-u1", Parts: wire.Parts{wire.Text{Text: "hello"}}},
 			wire.Node{ID: "a1", Role: wire.RoleAssistant, Parts: wire.Parts{wire.ToolCall{CallID: "call1", Name: "read", Args: `{}`}}},
 			wire.Node{ID: "tr1", Role: wire.RoleTool, Parts: wire.Parts{wire.ToolResult{CallID: "call1", Name: "read", Status: wire.ToolOK, Content: "ok"}}},
-			wire.Node{ID: wire.UnnamedReply(9), Role: wire.RoleAssistant, Parts: wire.Parts{wire.Text{Text: "after"}}},
+			wire.Node{ID: wire.UnnamedReplyPrefix + "9", Role: wire.RoleAssistant, Parts: wire.Parts{wire.Text{Text: "after"}}},
 		)
 		want := []map[string]any{
 			{"uid": "inbox_3", "notice": true, "inbox_seq": 3.0},

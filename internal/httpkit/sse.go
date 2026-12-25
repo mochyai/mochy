@@ -81,7 +81,7 @@ func (s *SSE) Frame(b []byte) error {
 
 // Event writes one named event carrying data, which holds no newline.
 func (s *SSE) Event(name string, data []byte) error {
-	b := make([]byte, 0, len("event: \ndata: \n\n")+len(name)+len(data))
+	var b []byte
 	b = append(b, "event: "...)
 	b = append(b, name...)
 	b = append(b, "\ndata: "...)
@@ -97,8 +97,12 @@ func (s *SSE) Event(name string, data []byte) error {
 func (s *SSE) Context() context.Context { return s.ctx }
 
 // Keepalive writes a comment frame every interval until the stream's
-// Context ends or stop is called; stop waits for the loop to end.
+// Context ends or stop is called; stop waits for the loop to end. A
+// non-positive interval disables keepalives and returns a no-op stop.
 func (s *SSE) Keepalive(every time.Duration) (stop func()) {
+	if every <= 0 {
+		return func() {}
+	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	ended := make(chan struct{})
 	go func() {

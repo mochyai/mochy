@@ -9,7 +9,7 @@ import {
   type OverrideValueMap,
   type SessionOverrideKey,
 } from '../overrideSchema'
-import { encodeAgentSelection } from '@/features/chat/api/chatApi'
+import { encodeAgentSelection } from '@/shared/lib/agentSelection'
 import { readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
 import {
   createAgent,

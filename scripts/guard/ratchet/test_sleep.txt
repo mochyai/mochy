@@ -11,16 +11,13 @@ internal/capture/app/fake_test.go 1
 internal/capture/data/hint_test.go 1
 internal/e2e/ask_restart_test.go 2
 internal/e2e/firstattempt_test.go 1
+internal/e2e/proc_race_test.go 2
 internal/e2e/transcript_test.go 1
 internal/execenv/docker/wait_test.go 2
 internal/execution/data/batch_cut_test.go 4
 internal/execution/data/batch_retry_test.go 1
 internal/execution/data/degraded_test.go 2
-internal/host/compat/activity/events_test.go 2
-internal/host/compat/prefs/stream_test.go 1
-internal/host/compat/stream/writer_test.go 8
 internal/host/data/control_test.go 1
-internal/host/wire/compat_chat_reasoning_test.go 1
 internal/run/app/await_local_test.go 2
 internal/run/app/stop_peer_test.go 1
 internal/store/app/process_test.go 2
@@ -28,4 +25,3 @@ internal/store/hintbus/redisbus/docker_test.go 1
 internal/store/pg/liveness_test.go 1
 internal/tools/app/detach_test.go 3
 internal/work/data/degraded_test.go 1
-internal/e2e/proc_race_test.go 2

@@ -64,40 +64,12 @@ type Service struct{}
 
 func (Service) Pending() int { return 0 }
 `,
-	// An unexported adapter in the composition root; rows answers a port
-	// compat declares from conversation's data layer, calls from its app.
+	// An unexported adapter in the composition root.
 	"internal/host/wire/wire.go": `package wire
-
-import (
-	"example.com/m/internal/conversation/app"
-	"example.com/m/internal/conversation/data"
-)
 
 type remover struct{}
 
 func (remover) Do(string) error { return nil }
-
-type rows struct{ conv *data.Store }
-
-func (rows) Rows(string) int { return 0 }
-
-type calls struct{ svc app.Service }
-
-func (calls) Calls(string) int { return 0 }
-`,
-	"internal/host/compat/kit/kit.go": `package kit
-
-type Rows interface{ Rows(branch string) int }
-
-type Calls interface{ Calls(branch string) int }
-`,
-	"internal/conversation/data/store.go": `package data
-
-type Store struct{}
-`,
-	"internal/conversation/app/service.go": `package app
-
-type Service struct{}
 `,
 	// The identity definition package declares a seam only its data layer
 	// implements: an L0 seam, not a data-only port.
@@ -145,8 +117,7 @@ func TestTypedRules(t *testing.T) {
 	}{
 		{"upward", up, []string{"upward: run/app.ranker (L7) implements conversation/app.Ranker (L3)"}},
 		{"data-only", dataOnly(is), []string{"data-only: run/app.Work is implemented outside its context only by work/data.Store"}},
-		{"adapter", adapters(is), []string{"adapter: host/wire.remover implements conversation/app.Deleter",
-			"adapter: host/wire.rows implements host/compat/kit.Rows over conversation/data"}},
+		{"adapter", adapters(is), []string{"adapter: host/wire.remover implements conversation/app.Deleter"}},
 	}
 	for _, c := range cases {
 		if !slices.Equal(c.got, c.want) {

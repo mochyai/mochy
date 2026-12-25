@@ -197,4 +197,103 @@ func TestMediaRevocationDeletedALiveSiblingBAcrossWarmCache(t *testing.T) {
 	})
 }
 
+// TestToolShapeAttachmentCheckFailClosed verifies that toolShape never serves
+// a stored (or warm-cached) tool image when checkAttachmentLive fails, whether
+// due to deletion (ErrObjectDeleted) or any other lookup/context error.
+func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []store.Migrations{filesdata.Migrations()}, func(t *testing.T, db store.DB) {
+		ctx := t.Context()
+		lfs, err := localfs.New(localfs.Config{Root: t.TempDir(), BaseURL: "/api/blob"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = lfs.Close() }) // test cleanup
+		clk := logicalclock.New(time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC))
+		fcfg, err := filesapp.DeploymentConfig(10<<20, 15*time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fbind := filesapp.Binder{Rows: filesdata.Bind, Work: noopReclaimWork{}}
+		keys := filesapp.NewKeys(db, fbind, lfs, false, clk, fcfg)
+		space := filesapp.NewSpace(db, fbind, lfs, clk, fcfg, []byte("test-key-32-bytes-0123456789abcd"), 10*time.Minute)
+
+		meta, err := keys.UploadDraft(ctx, filesapp.UploadRequest{
+			Actor: filesdomain.Actor{Owner: owner}, Filename: "tool.png", MediaType: "image/png", Data: tinyPNG(t),
+		}, "tool-img-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pA, _ := filesdomain.ParsePath("Uploads/Tool/tool.png")
+		vA, err := space.CopyAttachment(ctx, owner, meta.Key, pA, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			return fbind.Bind(ctx, tx).InsertReferences([]filesdomain.FileReference{
+				{Owner: owner, RefKind: filesdomain.RefKindConvNode, RefID: "b1:t1:0", ObjectID: meta.ID, FileID: vA.FileID, BranchID: "b1", NodeID: "t1", CreatedAt: clk.Now()},
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		c := &call{
+			r:    &Router{images: keys, publicURL: false},
+			spec: CallSpec{Owner: owner},
+			caps: domain.Capabilities{
+				Modalities: domain.Modalities{
+					In:  []domain.Modality{domain.ModalityText, domain.ModalityImage},
+					Out: []domain.Modality{domain.ModalityText},
+				},
+			},
+		}
+
+		imgPart := schema.MessageInputPart{
+			Type:  schema.ChatMessagePartTypeImageURL,
+			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+		}
+		msg.SetInputBlobKey(&imgPart, meta.Key)
+		msg.SetInputFileID(&imgPart, string(vA.FileID))
+		toolMsg := &schema.Message{
+			Role:                  schema.Tool,
+			Content:               "screenshot taken",
+			UserInputMultiContent: []schema.MessageInputPart{imgPart},
+		}
+
+		// Round 1: warms both c.media.data and keys.fitCache with the live image.
+		outLive := c.toolShape(ctx, toolMsg, filesdomain.MaxInlineFitBytes)
+		if len(outLive.UserInputMultiContent) != 2 || outLive.UserInputMultiContent[1].Image == nil {
+			t.Fatalf("live toolShape = %+v, want text + 1 image", outLive.UserInputMultiContent)
+		}
+
+		// Round 2: non-deleted checkAttachmentLive error (cancelled context) must
+		// fail closed and omit the image instead of leaking warm-cached bytes.
+		cancelledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		outErr := c.toolShape(cancelledCtx, toolMsg, filesdomain.MaxInlineFitBytes)
+		if len(outErr.UserInputMultiContent) != 1 || outErr.UserInputMultiContent[0].Image != nil {
+			t.Fatalf("checkAttachmentLive error leaked image: %+v", outErr.UserInputMultiContent)
+		}
+		if !strings.Contains(outErr.UserInputMultiContent[0].Text, "[image omitted:") {
+			t.Fatalf("checkAttachmentLive error text = %q, want omission note", outErr.UserInputMultiContent[0].Text)
+		}
+
+		// Round 3: ErrObjectDeleted emits deleted tombstone and omits warm-cached bytes.
+		imp, err := space.DeleteImpact(ctx, owner, pA, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := space.DeleteEntryWithImpact(ctx, owner, pA, "", true, imp.ImpactToken, nil); err != nil {
+			t.Fatal(err)
+		}
+		outDel := c.toolShape(ctx, toolMsg, filesdomain.MaxInlineFitBytes)
+		if len(outDel.UserInputMultiContent) != 1 || outDel.UserInputMultiContent[0].Image != nil {
+			t.Fatalf("deleted attachment leaked image: %+v", outDel.UserInputMultiContent)
+		}
+		if !strings.Contains(outDel.UserInputMultiContent[0].Text, "[attachment deleted by user: image]") {
+			t.Fatalf("deleted attachment text = %q, want deleted note", outDel.UserInputMultiContent[0].Text)
+		}
+	})
+}
+
 var _ = kernel.OwnerID("")

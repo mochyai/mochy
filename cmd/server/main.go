@@ -66,9 +66,6 @@ type announcement struct {
 // drained it. It returns the process exit code: 2 for a configuration
 // error, 1 for a failure past it.
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "import-v0" {
-		return importV0(ctx, args[1:], getenv, stdout, stderr)
-	}
 	cfg, err := parseConfigWith(args, getenv, stderr, deployments...)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

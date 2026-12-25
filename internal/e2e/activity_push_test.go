@@ -21,12 +21,12 @@ type activityTree struct {
 	Deleted  bool  `json:"deleted"`
 	Version  int64 `json:"version"`
 	Branches []struct {
-		Session string `json:"session_id"`
+		Branch  string `json:"branch_id"`
 		Running bool   `json:"running"`
 		Origin  *struct {
-			Kind            string `json:"kind"`
-			ParentSessionID string `json:"parent_session_id"`
-			ToolCallID      string `json:"spawned_by_tool_call_id"`
+			Kind           string `json:"kind"`
+			ParentBranchID string `json:"parent_branch_id"`
+			ToolCallID     string `json:"spawned_by_tool_call_id"`
 		} `json:"origin"`
 		LatestRun *struct {
 			Status string `json:"status"`
@@ -34,18 +34,18 @@ type activityTree struct {
 	} `json:"branches"`
 }
 
-// activityUpdate is one frame of GET /api/v1/sessions/activity/events;
+// activityUpdate is one snapshot or trees frame of GET /api/activity/stream;
 // Snapshot marks the whole list.
 type activityUpdate struct {
-	Activities map[string]activityTree `json:"activities"`
-	Snapshot   bool                    `json:"snapshot"`
+	Trees    map[string]activityTree `json:"trees"`
+	Snapshot bool                    `json:"-"`
 }
 
 // childTreeOf is the tree holding a sub-agent of parent, "" when none does.
 func (u activityUpdate) childTreeOf(parent string) string {
-	for tree, t := range u.Activities {
+	for tree, t := range u.Trees {
 		for _, b := range t.Branches {
-			if b.Origin != nil && b.Origin.Kind == "agent" && b.Origin.ParentSessionID == parent {
+			if b.Origin != nil && b.Origin.Kind == "delegation" && b.Origin.ParentBranchID == parent {
 				return tree
 			}
 		}
@@ -67,16 +67,16 @@ func (s *activityStream) close() { s.cancel() }
 func (c *client) activityEvents() *activityStream {
 	c.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req := c.request(http.MethodGet, "/api/v1/sessions/activity/events", nil).WithContext(ctx)
+	req := c.request(http.MethodGet, "/api/activity/stream", nil).WithContext(ctx)
 	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
 		cancel()
-		c.t.Fatalf("activity events: %v", err)
+		c.t.Fatalf("activity stream: %v", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		cancel()
-		c.t.Fatalf("activity events = %d", resp.StatusCode)
+		c.t.Fatalf("activity stream = %d", resp.StatusCode)
 	}
 	s := &activityStream{cancel: cancel, frames: make(chan activityUpdate, 64)}
 	c.t.Cleanup(s.close)
@@ -85,24 +85,31 @@ func (c *client) activityEvents() *activityStream {
 		defer close(s.frames)
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(make([]byte, 64<<10), 4<<20)
+		var evName string
 		var data []string
 		for sc.Scan() {
 			line := sc.Text()
 			switch {
 			case line == "":
 				if len(data) == 0 {
+					evName = ""
 					continue
 				}
-				var u activityUpdate
-				if s.err = json.Unmarshal([]byte(strings.Join(data, "\n")), &u); s.err != nil {
-					return
+				if evName == "snapshot" || evName == "trees" {
+					var u activityUpdate
+					if s.err = json.Unmarshal([]byte(strings.Join(data, "\n")), &u); s.err != nil {
+						return
+					}
+					u.Snapshot = evName == "snapshot"
+					select {
+					case s.frames <- u:
+					case <-ctx.Done():
+						return
+					}
 				}
-				select {
-				case s.frames <- u:
-				case <-ctx.Done():
-					return
-				}
-				data = nil
+				evName, data = "", nil
+			case strings.HasPrefix(line, "event:"):
+				evName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 			case strings.HasPrefix(line, "data:"):
 				data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 			}
@@ -131,12 +138,12 @@ func (s *activityStream) until(t *testing.T, what string, timeout time.Duration,
 	}
 }
 
-// ended is a delta frame in which tree ended, Running and succeeded.
+// ended is a delta frame in which tree ended, not running and succeeded.
 func ended(u activityUpdate, tree string) bool {
 	if u.Snapshot {
 		return false
 	}
-	t, ok := u.Activities[tree]
+	t, ok := u.Trees[tree]
 	if !ok {
 		return false
 	}

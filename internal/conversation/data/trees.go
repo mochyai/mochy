@@ -65,11 +65,6 @@ func (r trees) Insert(_ context.Context, t domain.Tree) (bool, error) {
 	return n == 1, err
 }
 
-func (r trees) Count(_ context.Context) (n int64, err error) {
-	err = r.q.QueryRow("SELECT COUNT(*) FROM conv_trees").Scan(&n)
-	return n, err
-}
-
 // MarkDeleted sets deleted_at and drops the receipts of the imports into
 // the tree, whose keys a later import of the same content may then take.
 func (r trees) MarkDeleted(_ context.Context, id kernel.TreeID, at time.Time) error {

@@ -32,7 +32,7 @@ func frame(session string, running bool, preview string) []byte {
 	if running {
 		r = "true"
 	}
-	return []byte(`{"activities":{"t1":{"branches":[{"session_id":"` + session + `","running":` + r +
+	return []byte(`{"trees":{"t1":{"version":1,"branches":[{"branch_id":"` + session + `","running":` + r +
 		`,"last_message":"` + preview + `"}]}}}`)
 }
 

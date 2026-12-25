@@ -9,8 +9,8 @@ import (
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	executiondata "github.com/mochyai/mochy/internal/execution/data"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
-	"github.com/mochyai/mochy/internal/host/compat/kit"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
+	inboxworker "github.com/mochyai/mochy/internal/inbox/worker"
 	"github.com/mochyai/mochy/internal/inject"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
@@ -77,7 +77,6 @@ var (
 	_ monitorapp.Notifier         = runapp.Stores{}
 	_ monitorapp.Roots            = (*runapp.Runs)(nil)
 	_ monitorapp.Targets          = (*envapp.ResolveWorld)(nil)
-	_ kit.Files                   = (*filesapp.Keys)(nil)
 	_ loopapp.HistoryReader       = (*convapp.Service)(nil)
 	_ loopapp.InputSource         = (*inboxapp.Service)(nil)
 	_ runapp.BranchReader         = (*convapp.Service)(nil)
@@ -93,5 +92,6 @@ var (
 
 // Job use cases: every field of Jobs takes its owner's use case.
 var _ = Jobs{Attempts: (*runapp.Attempts)(nil), Wakes: (*runapp.Wakes)(nil),
-	Await: (*runapp.Awaits)(nil), Questions: (*inboxapp.Questions)(nil), Purge: runapp.PurgeDeleted{},
+	Await: (*runapp.Awaits)(nil), Questions: (*inboxapp.Questions)(nil),
+	InboxPurge: (*inboxworker.Jobs)(nil), Purge: runapp.PurgeDeleted{},
 	Monitor: (*monitorapp.Service)(nil)}

@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mochyai/difftest/fakeup"
-	"github.com/mochyai/difftest/oldsys"
+	"github.com/mochyai/difftest/newsys"
 )
 
 // node is one new-server instance of a multi-instance run and the activity list it
@@ -171,7 +171,7 @@ func RunMulti(ctx context.Context, cfg Config, bin string, w Workload, tag strin
 			raw.Model[[2]int{t.Conv, t.Index}] = t.ModelTime()
 		}
 	}
-	dsn, drop, err := oldsys.CreateDB(ctx, cfg.AdminDSN, "multi_"+tag)
+	dsn, drop, err := newsys.CreateDB(ctx, cfg.AdminDSN, "multi_"+tag)
 	if err != nil {
 		return raw, err
 	}

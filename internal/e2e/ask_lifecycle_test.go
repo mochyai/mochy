@@ -12,10 +12,10 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-// reportPresence sends one client's report on call's question.
-func reportPresence(t *testing.T, s *proc, branch, call, client string, watching bool, seq int64) {
+// reportPresence sends one client's report on a question.
+func reportPresence(t *testing.T, s *proc, questionID, client string, watching bool, seq int64) {
 	t.Helper()
-	s.call(http.MethodPost, "/api/v1/sessions/"+branch+"/questions/"+call+"/presence",
+	s.call(http.MethodPost, "/api/questions/"+questionID+"/presence",
 		map[string]any{"client": client, "watching": watching, "seq": seq}, http.StatusNoContent, nil)
 }
 
@@ -26,7 +26,7 @@ func pendingQuestion(t *testing.T, s *proc, branch string) askStatus {
 	var out struct {
 		Questions []askStatus `json:"questions"`
 	}
-	s.call(http.MethodGet, "/api/v1/sessions/"+branch+"/questions", nil, http.StatusOK, &out)
+	s.call(http.MethodGet, "/api/branches/"+branch+"/questions", nil, http.StatusOK, &out)
 	if len(out.Questions) != 1 {
 		t.Fatalf("%s lists %d pending questions, want 1", s.name, len(out.Questions))
 	}
@@ -127,9 +127,10 @@ func askLifecycle(t *testing.T, dsn string) {
 
 	// Two devices watch the question. The first leaves; the second still
 	// watching keeps the away clock off, so no countdown is shown.
-	reportPresence(t, a, adm.Branch, "call_ask1", "device-a", true, 1)
-	reportPresence(t, a, adm.Branch, "call_ask1", "device-b", true, 1)
-	reportPresence(t, a, adm.Branch, "call_ask1", "device-a", false, 2)
+	q1 := waitPendingQuestion(t, a, adm.Branch)
+	reportPresence(t, a, q1.ID, "device-a", true, 1)
+	reportPresence(t, a, q1.ID, "device-b", true, 1)
+	reportPresence(t, a, q1.ID, "device-a", false, 2)
 	if q := pendingQuestion(t, a, adm.Branch); q.ToolCallID != "call_ask1" || q.ExpiresInMS != nil {
 		t.Fatalf("pending question %+v: the watching device must hold the countdown off", q)
 	}
@@ -138,14 +139,12 @@ func askLifecycle(t *testing.T, dsn string) {
 	st.close()
 	a.terminate()
 	b := startServer(t, "B", dsn, filepath.Join(dir, "b"), answerFlags...)
-	eventually(t, "the question pending after the restart", func() bool {
-		return pendingQuestions(t, b, adm.Branch) == 1
-	})
+	q1b := waitPendingQuestion(t, b, adm.Branch)
 
 	// Device B answers the first question on the new process; the run goes
 	// on and asks a second one.
 	next := b.follow(adm, "")
-	b.call(http.MethodPost, "/api/v1/sessions/"+adm.Branch+"/questions/call_ask1/answer",
+	b.call(http.MethodPost, "/api/questions/"+q1b.ID+"/answer",
 		answerOf("Postgres", "Auth"), http.StatusOK, nil)
 	es := next.until(t, askPending("call_ask2"))
 	if got := askLast(t, es, "call_ask1").Status; got != "answered" {

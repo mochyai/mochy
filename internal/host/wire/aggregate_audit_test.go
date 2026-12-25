@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -100,48 +99,10 @@ func checkAggregateSourceAudit(t *testing.T, db store.DB, publicID string, recov
 	}
 }
 
-func readNativeTerminalType(t *testing.T, p *compatProc, branch, run string, client *http.Client) string {
+func readNativeTerminalType(t *testing.T, p *wireProc, branch, run string, client *http.Client) string {
 	t.Helper()
-	q := url.Values{"run": {run}, "profile": {"3"}}
-	req := p.request(http.MethodGet, "/api/branches/"+url.PathEscape(branch)+"/events?"+q.Encode(), nil)
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("events status = %d, want 200", resp.StatusCode)
-	}
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	var data []string
-	for sc.Scan() {
-		line := sc.Text()
-		switch {
-		case line == "":
-			if len(data) == 0 {
-				continue
-			}
-			raw := strings.Join(data, "\n")
-			data = nil
-			var ev struct {
-				Type string `json:"type"`
-			}
-			if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-				t.Fatalf("event %q: %v", raw, err)
-			}
-			if ev.Type == "RUN_FINISHED" || ev.Type == "RUN_ERROR" {
-				return ev.Type
-			}
-		case strings.HasPrefix(line, "data:"):
-			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
-		}
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatalf("read events: %v", err)
-	}
-	t.Fatal("events stream ended without a terminal event")
-	return ""
+	fs := readNativeEvents(t, p, branch, run, client)
+	return fs[len(fs)-1].typ()
 }
 
 // TestAggregatePublicBillMatchesSourceAudit verifies on both SQLite and
@@ -199,7 +160,7 @@ func TestAggregatePublicBillMatchesSourceAudit(t *testing.T) {
 					Usage:   &fakeoai.Usage{PromptTokens: 5, CompletionTokens: 3, TotalTokens: 8},
 				}
 				up := fakeoai.New(t, first, ok)
-				p := newCompatProcWith(t, subDB, Options{Deploy: aggregateAuditDeployConfig(up, tc.grant, policy)})
+				p := newWireProcWith(t, subDB, Options{Deploy: aggregateAuditDeployConfig(up, tc.grant, policy)})
 				p.start()
 
 				var models []struct {
@@ -264,7 +225,7 @@ func TestAggregatePublicBillMatchesSourceAudit(t *testing.T) {
 						Balance *float64
 					}
 				}
-				p.call(http.MethodGet, "/api/v1/providers/official", nil, http.StatusOK, &officials)
+				p.call(http.MethodGet, "/api/channels/official", nil, http.StatusOK, &officials)
 				if len(officials.Channels) != 1 || officials.Channels[0].ID != "managed:public" || officials.Channels[0].Balance == nil {
 					t.Fatalf("missing public balance: %+v", officials)
 				}

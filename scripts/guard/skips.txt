@@ -133,7 +133,6 @@ skip internal/e2e TestRollbackIdentityCompat always the ticket-era server is sup
 skip ... .*/pg no-pg the matrix PostgreSQL leg needs TEST_DATABASE_DSN
 skip internal/store/pg Test.* no-pg PostgreSQL provider cases need TEST_DATABASE_DSN; parser-only cases still run
 skip internal/store/storetest/matrix TestPGContract/.* no-pg the standalone PostgreSQL contract needs TEST_DATABASE_DSN
-skip internal/legacy/data Test(ReadLatestShape|ReadOlderReleaseShape|OpenRefusesAnotherDatabase|StoreBlobs) no-pg importing the old database needs TEST_DATABASE_DSN
 skip internal/store/storetest/matrix TestRedosCountsRealConflicts/pg_deadlock no-pg the PostgreSQL deadlock probe needs TEST_DATABASE_DSN
 skip cmd/server TestSmoke(Postgres|S3Postgres|RedisPostgres) no-pg PostgreSQL boot smoke tests need TEST_DATABASE_DSN
 skip cmd/server TestRunHintBusRefused/unreachable no-pg the Redis rejection smoke test uses PostgreSQL

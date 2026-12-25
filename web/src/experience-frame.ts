@@ -51,6 +51,7 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
     { chatRoutes },
     { usePreferenceStore },
     { provideChatActionsSlot },
+    { configureMarkdown },
   ] = await Promise.all([
     import('vue'),
     import('pinia'),
@@ -58,6 +59,7 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
     import('@/router/chatRoutes'),
     import('@/shared/stores/preferenceStore'),
     import('@/features/experience/actions'),
+    import('@/shared/lib/configureMarkdown'),
   ])
   const app = createApp({ render: () => h(RouterView) })
   const actions = provideChatActionsSlot(app)
@@ -66,6 +68,7 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
   prefs.initTheme()
   if (preferences) prefs.$patch(preferences)
   document.documentElement.classList.toggle('dark', prefs.isDark)
+  configureMarkdown(prefs.isDark)
   // The main app's chat routes, in memory. Not the main router: its auth and
   // admin guards belong to a signed-in page, not to a replay.
   const router = createRouter({ history: createMemoryHistory(), routes: chatRoutes })

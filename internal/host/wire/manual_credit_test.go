@@ -14,10 +14,10 @@ import (
 
 func TestAdminCreditsOnlyMeteredChannels(t *testing.T) {
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
-		deploy := difftestDeploy()
+		deploy := testDeploy()
 		deploy.Channels[0].Grant = new(2.0)
 		mux := http.NewServeMux()
-		newModelsRig(t, db, deploy).s.registerModel(mux)
+		newModelStack(t, db, deploy).registerModel(mux)
 		post := func(admin bool, channel, amount string, want int, applied string) {
 			t.Helper()
 			req := httptest.NewRequest(http.MethodPost, "/admin/channels/"+channel+"/credits", strings.NewReader(`{"owner":"member","credit_id":"receipt","amount_micro":`+amount+`}`))
@@ -32,10 +32,10 @@ func TestAdminCreditsOnlyMeteredChannels(t *testing.T) {
 				t.Fatal(w.Body)
 			}
 		}
-		post(false, "managed:difftest", "3", 403, "")
+		post(false, "managed:managed-test", "3", 403, "")
 		post(true, "missing", "3", 404, "")
-		post(true, "managed:difftest", "3", 200, "true")
-		post(true, "managed:difftest", "3", 200, "false")
-		post(true, "managed:difftest", "4", 409, "")
+		post(true, "managed:managed-test", "3", 200, "true")
+		post(true, "managed:managed-test", "3", 200, "false")
+		post(true, "managed:managed-test", "4", 409, "")
 	})
 }

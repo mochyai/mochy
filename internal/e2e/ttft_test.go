@@ -91,7 +91,7 @@ func TestSlowTTFTNoticeAndAutoSwitch(t *testing.T) {
 
 	// Manual mode (slow_ttft_auto: false): emit slow_ttft notice after 5s, keep
 	// waiting, and complete on the first channel once its first token arrives.
-	s.call(http.MethodPut, "/api/v1/routing-policy", map[string]any{
+	s.call(http.MethodPut, "/api/routing-policy", map[string]any{
 		"sticky_ttl_sec":          0,
 		"slow_ttft_sec":           5,
 		"slow_ttft_auto":          false,
@@ -146,7 +146,7 @@ func TestSlowTTFTNoticeAndAutoSwitch(t *testing.T) {
 
 	// Auto mode (slow_ttft_auto: true): switch to second after 5s with reason
 	// slow_ttft, no retries, and no channel health blame.
-	s.call(http.MethodPut, "/api/v1/routing-policy", map[string]any{
+	s.call(http.MethodPut, "/api/routing-policy", map[string]any{
 		"sticky_ttl_sec":          0,
 		"slow_ttft_sec":           5,
 		"slow_ttft_auto":          true,
@@ -206,7 +206,7 @@ func TestFirstFrameTimeoutRedline(t *testing.T) {
 	s := startServer(t, "server", sqliteEngine.dsn(t), filepath.Join(t.TempDir(), "state"))
 	preset, firstKey, secondKey := s.configureTwo(first, second)
 
-	s.call(http.MethodPut, "/api/v1/routing-policy", map[string]any{
+	s.call(http.MethodPut, "/api/routing-policy", map[string]any{
 		"sticky_ttl_sec":          0,
 		"slow_ttft_sec":           5,
 		"slow_ttft_auto":          false,

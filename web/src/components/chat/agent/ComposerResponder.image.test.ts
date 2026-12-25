@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ComposerResponder from './ComposerResponder.vue'
 import { TEMPORARY_ID } from '@/features/agent/composables/useAgentSession'
 import type { WorkMode } from '@/features/agent/sessionTypes'
-import type { Model } from '@/features/chat/composables/useModelManagement'
+import type { Model } from '@/shared/types'
 
 vi.mock('@/shared/motion/sharedSpring', () => ({
   layoutSize: (el: HTMLElement) => ({

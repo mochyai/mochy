@@ -83,10 +83,10 @@ func TestSwitchNowOnPeer(t *testing.T) {
 	s := a.follow(adm, "")
 	defer s.close()
 	var out map[string]string
-	b.call(http.MethodPost, "/api/v1/sessions/"+adm.Branch+"/switch-channel", nil, http.StatusOK, &out)
+	b.call(http.MethodPost, "/api/branches/"+adm.Branch+"/switch-channel", nil, http.StatusOK, &out)
 	es := s.toEndBy(t, time.Now().Add(15*time.Second))
-	if out["status"] != "switching" {
-		t.Fatalf("switch response = %v, want switching", out)
+	if _, ok := out["channel"]; !ok {
+		t.Fatalf("switch response = %v, want channel key", out)
 	}
 	b.checkCompleted(adm, es, "from the second")
 	if n := len(second.Requests()); n != 1 {

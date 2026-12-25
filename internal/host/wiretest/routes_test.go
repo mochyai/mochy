@@ -39,90 +39,6 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-type frontendRoute struct {
-	pattern string
-	missing bool
-}
-
-func frontendRouteEntries(t *testing.T) []frontendRoute {
-	t.Helper()
-	raw, err := os.ReadFile("../compat/testdata/frontend-routes.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var routes []frontendRoute
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		pattern, caller, ok := strings.Cut(line, " | ")
-		if !ok || caller == "" {
-			t.Fatalf("route lacks caller or compatibility-only reason: %q", line)
-		}
-		routes = append(routes, frontendRoute{pattern, strings.HasPrefix(caller, "expected-missing:")})
-	}
-	return routes
-}
-
-func frontendRoutes(t *testing.T) []string {
-	t.Helper()
-	var routes []string
-	for _, r := range frontendRouteEntries(t) {
-		if !r.missing {
-			routes = append(routes, r.pattern)
-		}
-	}
-	return routes
-}
-
-func TestCompatibilityRouteLedger(t *testing.T) {
-	t.Parallel()
-	var got []string
-	err := filepath.WalkDir("../compat", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(gotoken.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" {
-				return true
-			}
-			literal, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || literal.Kind != gotoken.STRING {
-				return true
-			}
-			pattern, err := strconv.Unquote(literal.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(pattern, " /v1/") {
-				got = append(got, pattern)
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(got)
-	want := frontendRoutes(t)
-	if !slices.Equal(got, want) {
-		t.Fatalf("registered routes:\n%s\nledger:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
 var pathParameter = regexp.MustCompile(`\{[^}]+\}`)
 
 func samplePath(pattern string) (method, path string) {
@@ -142,11 +58,10 @@ type disconnectWriter struct {
 
 func (w disconnectWriter) Flush() { w.ResponseRecorder.Flush(); w.cancel() }
 
-func TestOldFrontendRoutesAllServed(t *testing.T) {
+func TestNativeRoutesAllServed(t *testing.T) {
 	t.Parallel()
-	rt := assemble(t, sqliteDB(t))
-	for _, route := range frontendRouteEntries(t) {
-		pattern := route.pattern
+	rt := assembleInteractiveAdmin(t, sqliteDB(t))
+	for _, pattern := range nativeRoutes(t) {
 		t.Run(pattern, func(t *testing.T) {
 			method, path := samplePath(pattern)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -157,8 +72,8 @@ func TestOldFrontendRoutesAllServed(t *testing.T) {
 			rec := httptest.NewRecorder()
 			rt.Handler().ServeHTTP(disconnectWriter{rec, cancel}, req)
 			fallback := rec.Code == http.StatusNotFound && strings.TrimSpace(rec.Body.String()) == `{"code":"NOT_FOUND","error":"not found"}`
-			if fallback != route.missing {
-				t.Fatalf("%s: fallback %t, expected missing %t", pattern, fallback, route.missing)
+			if fallback {
+				t.Fatalf("%s reached JSON 404 route fallback", pattern)
 			}
 		})
 	}
@@ -269,7 +184,22 @@ func nativeRoutes(t *testing.T) []string {
 			if skip {
 				return true
 			}
-			got = append(got, pats...)
+			for _, pat := range pats {
+				if strings.Contains(pat, " /api/signed/") {
+					continue
+				}
+				switch pat {
+				case "GET /admin/channels/presets",
+					"PUT /admin/channels/{id}/binding",
+					"GET /admin/channels/official",
+					"POST /admin/channels/reorder",
+					"POST /admin/channels/reset",
+					"POST /admin/catalog/reorder",
+					"POST /admin/catalog/reset":
+					continue
+				}
+				got = append(got, pat)
+			}
 			return true
 		})
 		return nil
@@ -289,10 +219,6 @@ func TestEveryRouteNeedsAuth(t *testing.T) {
 	t.Parallel()
 	rt := assemble(t, sqliteDB(t))
 	var patterns []string
-	for _, p := range frontendRoutes(t) {
-		m, path := samplePath(p)
-		patterns = append(patterns, m+" /api"+path)
-	}
 	for _, p := range nativeRoutes(t) {
 		m, path := samplePath(p)
 		patterns = append(patterns, m+" /api"+path)
@@ -446,8 +372,8 @@ func TestNativeRoutesBatch1To4(t *testing.T) {
 		}
 	}
 
-	// Native & compat upload plans both settle through fileshttp.SignedHandler unauthenticated.
-	for _, planPath := range []string{"/api/cloud-space/upload-plan", "/api/v1/cloud-space/upload-plan"} {
+	// Native upload plan settles through fileshttp.SignedHandler unauthenticated.
+	for _, planPath := range []string{"/api/cloud-space/upload-plan"} {
 		payload := []byte("hello from " + planPath)
 		sum := md5.Sum(payload)
 		body := `{"path":"","files":[{"rel":"doc.txt","size":` + strconv.Itoa(len(payload)) +

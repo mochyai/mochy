@@ -142,13 +142,18 @@
 </template>
 
 <script lang="ts">
+import { onAccountReset } from '@/shared/lib/accountReset'
+
 // A key typed for one known channel that looks like another's goes with the user to that
 // channel's page, kept in memory only, never in the address.
 let handedKey = ''
+onAccountReset(() => {
+  handedKey = ''
+})
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, onUnmounted, ref, watch } from 'vue'
 import { debounce } from '@/shared/lib/debounce'
 import { useRouter } from 'vue-router'
 import { AlertCircle, Check, Loader2 } from '@/shared/icons'
@@ -262,11 +267,24 @@ const cancel = () => {
   nav.up()
 }
 // The key looks like another known channel's: its page, the key along, in this one's place.
+let handingOff = false
 const switchPreset = (p: ChannelPreset) => {
+  if (handingOff) return
   handedKey = draft.value.apiKey
+  handingOff = true
   done.value = true
-  void router.replace(settingsLocation('channels', 'new', p.id))
+  const abortHandoff = () => {
+    handingOff = false
+    handedKey = ''
+    done.value = false
+  }
+  void router.replace(settingsLocation('channels', 'new', p.id)).then((failure) => {
+    if (failure) abortHandoff()
+  }, abortHandoff)
 }
+onUnmounted(() => {
+  if (!handingOff) handedKey = ''
+})
 
 // --- Reading the channel through the server: its key, its models, its balance ---
 const probe = useRemoteModels()

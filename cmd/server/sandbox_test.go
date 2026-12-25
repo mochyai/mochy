@@ -86,7 +86,7 @@ func TestSmokeDockerSandbox(t *testing.T) {
 		logged: []string{"sandbox=docker"},
 		step: func(t *testing.T, base, token string) {
 			var envs []map[string]any
-			call(t, http.MethodGet, base+"/api/v1/containers", token, "", nil, &envs)
+			call(t, http.MethodGet, base+"/api/environments", token, "", nil, &envs)
 			if len(envs) != 0 {
 				t.Fatalf("a fresh owner lists %v", envs)
 			}
@@ -108,7 +108,7 @@ func TestSmokeTerminalBaseURLOrigin(t *testing.T) {
 				"https://mochy.example.com": http.StatusNotFound,
 				"https://other.example.com": http.StatusForbidden,
 			} {
-				req, err := http.NewRequest(http.MethodGet, base+"/api/v1/containers/nope/terminal?cols=80&rows=24", nil)
+				req, err := http.NewRequest(http.MethodGet, base+"/api/environments/nope/terminal?cols=80&rows=24", nil)
 				if err != nil {
 					t.Fatal(err)
 				}

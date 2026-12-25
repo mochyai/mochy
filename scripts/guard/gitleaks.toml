@@ -14,6 +14,4 @@ regexes = [
   # counting hex keys: 0123456789abcdef and 00112233...eeff repeated
   '''^(0123456789abcdef)+$''',
   '''^(00112233445566778899aabbccddeeff)+$''',
-  # the old-system key of difftest/migrate's fixture database
-  '''^8c5e1f0a9b2d4c6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e$''',
 ]

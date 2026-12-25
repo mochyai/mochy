@@ -30,13 +30,6 @@ func (s *SettingsService) Get(ctx context.Context, p kernel.Principal) (domain.M
 	return st, err
 }
 
-// SetEnabled stores the switch; an unchanged switch writes nothing.
-func (s *SettingsService) SetEnabled(ctx context.Context, p kernel.Principal, on bool) (domain.MemorySettings, error) {
-	return s.retry(ctx, func(r Repos) (domain.MemorySettings, error) {
-		return setEnabledIn(ctx, r, p.Owner, on)
-	})
-}
-
 // Set stores whichever of the switch and the memory model are given, in one
 // Tx: both land or neither. A model name is trimmed and "" clears it; an
 // unchanged value writes nothing.
@@ -87,17 +80,6 @@ func setSettings(ctx context.Context, tx txRepos, p kernel.Principal, enabled *b
 	})
 }
 
-// SetEnabledIn is SetEnabled inside the caller's tx, so the switch commits
-// with the caller's other writes; a lost CAS is ErrVersionConflict, left to
-// the caller to redo.
-func (s *SettingsService) SetEnabledIn(ctx context.Context, tx store.Tx, p kernel.Principal, on bool) (domain.MemorySettings, error) {
-	return setEnabledIn(ctx, s.tx.b(tx), p.Owner, on)
-}
-
-func (s *SettingsService) retry(ctx context.Context, fn func(Repos) (domain.MemorySettings, error)) (domain.MemorySettings, error) {
-	return retrySet(ctx, s.tx, fn)
-}
-
 func retrySet(ctx context.Context, tx txRepos, fn func(Repos) (domain.MemorySettings, error)) (domain.MemorySettings, error) {
 	var cur domain.MemorySettings
 	err := kernel.RetryConflict(setRetries, ErrVersionConflict, func() error {
@@ -107,10 +89,6 @@ func retrySet(ctx context.Context, tx txRepos, fn func(Repos) (domain.MemorySett
 		})
 	})
 	return cur, err
-}
-
-func setEnabledIn(ctx context.Context, r Repos, o kernel.OwnerID, on bool) (domain.MemorySettings, error) {
-	return change(ctx, r, o, func(st domain.MemorySettings) (domain.MemorySettings, bool) { return st.SetEnabled(on) })
 }
 
 // change saves f's result at the read version only when f reports a change.

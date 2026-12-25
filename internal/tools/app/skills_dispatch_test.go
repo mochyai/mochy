@@ -24,7 +24,7 @@ func (skillTool) Info(context.Context) (*schema.ToolInfo, error) {
 	return &schema.ToolInfo{Name: "activate_skill", Desc: "Load a skill from conversation context."}, nil
 }
 func (skillTool) Traits() tool.Traits {
-	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: domain.GroupSkills}
+	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: tool.GroupSkills}
 }
 func (skillTool) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
 	return "activated", nil

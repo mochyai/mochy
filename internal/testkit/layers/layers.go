@@ -12,9 +12,6 @@ import "strings"
 // reacts to a run's end and reads run's kinds. monitor sits above run too:
 // it wakes a branch through run's notices and finds a sub-agent's
 // conversation through run's lineage, and run's tools do not know it.
-// legacy, the old system's
-// database imported into the contexts, sits above every context it
-// restores.
 var table = map[string]int{
 	"kernel": 0, "agui": 0, "runevent": 0, "tool": 0, "msg": 0, "inject": 0, "toolrt": 0,
 	"store": 0, "blob": 0, "execenv": 0, "hostui": 0, "resourceuri": 0, "httpkit": 0, "obs": 0,
@@ -26,8 +23,7 @@ var table = map[string]int{
 	"agent":   6,
 	"run":     7,
 	"capture": 8, "memory": 8, "monitor": 8, "titles": 8,
-	"legacy": 9,
-	"host":   10, "cmd": 10,
+	"host": 9, "cmd": 9,
 }
 
 func top(p string) string {

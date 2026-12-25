@@ -2,6 +2,7 @@ package wiretest
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -20,18 +21,33 @@ func TestChatBodyBoundariesThroughHost(t *testing.T) {
 	c := newClient(t, sqliteDB(t), up)
 	body := c.chat("body-limit", "hello")
 	const cap = 20 << 20
-	for _, n := range []int{cap, cap + 1} {
-		rec := c.request(http.MethodPost, "/api/v1/chat", strings.Repeat(" ", n-len(body))+body, token)
-		want := http.StatusOK
-		if n > cap {
-			want = http.StatusBadRequest
+	// run/httpapi reads with io.LimitReader(r.Body, maxBody+1), so a body of
+	// exactly cap bytes is accepted while cap+2 truncates the closing brace.
+	for _, tc := range []struct {
+		n    int
+		want int
+	}{
+		{cap, http.StatusAccepted},
+		{cap + 2, http.StatusBadRequest},
+	} {
+		rec := c.request(http.MethodPost, "/api/trees", strings.Repeat(" ", tc.n-len(body))+body, token)
+		if rec.Code != tc.want {
+			t.Fatalf("%d bytes: %d %.200s, want %d", tc.n, rec.Code, rec.Body, tc.want)
 		}
-		if rec.Code != want {
-			t.Fatalf("%d bytes: %d %.200s", n, rec.Code, rec.Body)
+		if tc.want == http.StatusAccepted {
+			var adm nativeAdmission
+			if err := json.Unmarshal(rec.Body.Bytes(), &adm); err != nil {
+				t.Fatalf("decode admission: %v", err)
+			}
+			ev := c.request(http.MethodGet, "/api/branches/"+adm.Branch+"/events?run="+adm.Run, "", token)
+			fs := frames(t, ev.Body.String())
+			if ev.Code != http.StatusOK || len(fs) < 2 || fs[0]["type"] != "RUN_STARTED" || fs[len(fs)-1]["type"] != "RUN_FINISHED" {
+				t.Fatalf("accepted run stream = %d %s", ev.Code, ev.Body.String())
+			}
 		}
 	}
 	for name, raw := range map[string]string{"truncated": body[:len(body)-1], "trailing": body + "garbage"} {
-		rec := c.request(http.MethodPost, "/api/v1/chat", raw, token)
+		rec := c.request(http.MethodPost, "/api/trees", raw, token)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
 		}
@@ -42,7 +58,7 @@ func TestChatBodyBoundariesThroughHost(t *testing.T) {
 	// direct handler call and httptest.NewRequest do not provide.
 	for _, length := range []int{len(body) - 1, len(body) + 1} {
 		t.Run(fmt.Sprint(length), func(t *testing.T) {
-			status, raw := rawExchange(t, srv.URL, http.MethodPost, "/api/v1/chat", length, body,
+			status, raw := rawExchange(t, srv.URL, http.MethodPost, "/api/trees", length, body,
 				"Authorization: Bearer "+token, "Content-Type: application/json")
 			if status != http.StatusBadRequest {
 				t.Fatalf("length %d: %d %s", length, status, raw)

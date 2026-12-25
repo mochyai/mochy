@@ -573,7 +573,7 @@ func TestCompactionRebakeAndCrashRecovery(t *testing.T) {
 
 // Desktop boots with cloud space disabled, discovers newly added ~/.agents/skills
 // live without a restart, injects only selected skills, streams context_state,
-// and exposes matching instructions_hash on native and compat history routes.
+// and exposes matching instructions_hash on branch history and messages routes.
 func TestDesktopNoCloudSpaceLiveSkillsAndContextState(t *testing.T) {
 	if !supported() {
 		t.Skip("desktop is built for darwin and linux only")
@@ -596,7 +596,7 @@ func TestDesktopNoCloudSpaceLiveSkillsAndContextState(t *testing.T) {
 		t.Fatalf("desktop capabilities = %+v, want form=desktop cloud_space=false sandboxes=[]", caps)
 	}
 	for _, rt := range []struct{ method, path string }{
-		{http.MethodGet, "/api/v1/cloud-space/files"},
+		{http.MethodGet, "/api/cloud-space/files"},
 		{http.MethodPut, "/api/signed/cloud-space/any-grant"},
 	} {
 		if code, _ := d.do(rt.method, rt.path, nil); code != http.StatusNotFound {
@@ -624,7 +624,7 @@ func TestDesktopNoCloudSpaceLiveSkillsAndContextState(t *testing.T) {
 				Name string `json:"name"`
 			} `json:"skills"`
 		}
-		d.call(http.MethodGet, "/api/v1/skills", nil, http.StatusOK, &body)
+		d.call(http.MethodGet, "/api/skills", nil, http.StatusOK, &body)
 		out := make([]string, len(body.Skills))
 		for i, sk := range body.Skills {
 			out[i] = sk.Name
@@ -696,12 +696,12 @@ func TestDesktopNoCloudSpaceLiveSkillsAndContextState(t *testing.T) {
 	if !sawNativeEpoch {
 		t.Fatalf("GET /api/branches/%s/history missing native %q entry: %+v", adm1.Branch, wire.KindContextEpoch, nativeHist.Entries)
 	}
-	var compatHist struct {
+	var msgsHist struct {
 		InstructionsHash string `json:"instructions_hash"`
 	}
-	d.call(http.MethodGet, "/api/v1/sessions/"+adm1.Branch, nil, http.StatusOK, &compatHist)
-	if compatHist.InstructionsHash != wantHash {
-		t.Fatalf("GET /api/v1/sessions/%s instructions_hash = %q, want %q", adm1.Branch, compatHist.InstructionsHash, wantHash)
+	d.call(http.MethodGet, "/api/branches/"+adm1.Branch+"/messages", nil, http.StatusOK, &msgsHist)
+	if msgsHist.InstructionsHash != wantHash {
+		t.Fatalf("GET /api/branches/%s/messages instructions_hash = %q, want %q", adm1.Branch, msgsHist.InstructionsHash, wantHash)
 	}
 
 	adm2 := d.newTree(noSkill, "hello unselected")
@@ -725,14 +725,14 @@ func TestDesktopNoCloudSpaceLiveSkillsAndContextState(t *testing.T) {
 		t.Fatalf("no-skill request unexpectedly injected unselected skill: %s", reqs[1].Body)
 	}
 
-	// Local memory at ~/.agents/memories: disabled until memory_enabled is on,
+	// Local memory at ~/.agents/memories: disabled until memory is enabled,
 	// then the run's epoch carries the host summary with no cloud guidance,
-	// and DELETE /api/v1/memories empties the host directory.
+	// and DELETE /api/memory empties the host directory.
 	memDir := filepath.Join(home, ".agents", "memories")
 	if _, err := os.Stat(memDir); !os.IsNotExist(err) {
-		t.Fatalf("~/.agents/memories created while memory_enabled is off: %v", err)
+		t.Fatalf("~/.agents/memories created while memory is off: %v", err)
 	}
-	d.call(http.MethodPut, "/api/v1/preferences", map[string]any{"memory_enabled": true}, http.StatusOK, nil)
+	d.call(http.MethodPut, "/api/memory/settings", map[string]any{"enabled": true}, http.StatusOK, nil)
 	if err := os.MkdirAll(filepath.Join(memDir, "global"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -751,15 +751,15 @@ func TestDesktopNoCloudSpaceLiveSkillsAndContextState(t *testing.T) {
 	if strings.Contains(body2, "cloud_pull") || strings.Contains(body2, "space:/") {
 		t.Fatalf("desktop local memory request leaked cloud guidance: %s", body2)
 	}
-	testkit.EventuallyNoError(t, "desktop DELETE /api/v1/memories succeeds", testkit.Patience, func() error {
-		code, body := d.do(http.MethodDelete, "/api/v1/memories", nil)
+	testkit.EventuallyNoError(t, "desktop DELETE /api/memory succeeds", testkit.Patience, func() error {
+		code, body := d.do(http.MethodDelete, "/api/memory", nil)
 		if code == http.StatusNoContent {
 			return nil
 		}
 		if code == http.StatusConflict {
 			return os.ErrInvalid // a reset still finishing; retry
 		}
-		t.Fatalf("DELETE /api/v1/memories = %d %s, want 204", code, body)
+		t.Fatalf("DELETE /api/memory = %d %s, want 204", code, body)
 		return nil
 	})
 	if _, err := os.Stat(summaryPath); !os.IsNotExist(err) {

@@ -18,15 +18,13 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/mochyai/difftest/oldsys"
 )
 
-// computer is the new-server mochy client on a temp MOCHY_HOME, reaching its server
-// through the harness proxy.
+// computer is the server's mochy client on a temp MOCHY_HOME, reaching its
+// server through the harness proxy.
 type computer struct {
 	id      string
-	proxy   *oldsys.Proxy
+	proxy   *Proxy
 	home    string
 	workDir string
 	log     string
@@ -75,7 +73,7 @@ func pairAt(ctx context.Context, api, token, bin, dir string) (*computer, error)
 		"hostname": "difftest", "os": runtime.GOOS, "arch": runtime.GOARCH, "client_version": "difftest"}, &start); err != nil {
 		return nil, err
 	}
-	if err := post(ctx, api, token, "/v1/machines/pair/confirm", map[string]any{"code": start.Code, "name": "difftest"}, nil); err != nil {
+	if err := post(ctx, api, token, "/machines/pair/confirm", map[string]any{"code": start.Code, "name": "difftest"}, nil); err != nil {
 		return nil, err
 	}
 	var fin struct {
@@ -89,7 +87,7 @@ func pairAt(ctx context.Context, api, token, bin, dir string) (*computer, error)
 	if err != nil {
 		return nil, err
 	}
-	p, err := oldsys.NewProxy(u.Host)
+	p, err := NewProxy(u.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +129,7 @@ func (c *computer) start(bin string, key ed25519.PrivateKey) error {
 		return err
 	}
 	c.cmd = exec.Command(bin, "run", "--workdir", c.workDir)
-	// As oldsys: the reported shell must not be the host's.
+	// Pin the reported shell rather than inheriting the host's.
 	c.cmd.Env = append(cleanEnv(), "MOCHY_HOME="+c.home, "SHELL=/bin/sh")
 	c.cmd.Stdout, c.cmd.Stderr = logFile, logFile
 	if err := c.cmd.Start(); err != nil {

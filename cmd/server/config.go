@@ -252,15 +252,11 @@ func intOrEmpty(n int) string {
 	return strconv.Itoa(n)
 }
 
-// parseConfig reads the flags; a flag not given takes its value from the
+// parseConfigWith reads the flags; a flag not given takes its value from the
 // settings table. The deploy file is -conf or --deploy-config, else
 // MOCHY_DEPLOY_CONFIG, else DefaultConf when it exists; its env section
 // fills the names the process left unset. The root key is not read here: statedir
 // reads MOCHY_ROOT_KEY itself before falling back to the stored key.
-func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (config, error) {
-	return parseConfigWith(args, getenv, stderr)
-}
-
 type configureExtension func(raw []byte, getenv func(string) string) (wire.Extension, error)
 
 func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer, linked ...configureExtension) (config, error) {

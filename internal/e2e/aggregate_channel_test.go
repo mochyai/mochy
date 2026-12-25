@@ -166,7 +166,7 @@ func TestSkipActiveSourceFromPeer(t *testing.T) {
 		t.Fatal("source did not receive request")
 	}
 	b.signal(syscall.SIGCONT)
-	b.call(http.MethodPost, "/api/v1/sessions/"+adm.Branch+"/switch-channel", nil, http.StatusOK, nil)
+	b.call(http.MethodPost, "/api/branches/"+adm.Branch+"/switch-channel", nil, http.StatusOK, nil)
 	es := a.follow(adm, "").toEnd(t)
 	gate.Release()
 	b.checkCompleted(adm, es, "selected public channel")

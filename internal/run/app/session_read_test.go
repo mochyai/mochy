@@ -499,7 +499,7 @@ func TestReadSessionRealCatalogExecuteNoWorldNeverSpills(t *testing.T) {
 					Owner:     own,
 					Branch:    "b-caller",
 					World:     nil, // No execution world: > 30,000 B would spill to 2 KB preview!
-					Selection: tool.Selection{Mode: "agent", Groups: []string{toolsdomain.GroupSessions}},
+					Selection: tool.Selection{Mode: "agent", Groups: []string{tool.GroupSessions}},
 				},
 				Args: args,
 			})
@@ -585,7 +585,7 @@ func TestReadSessionAndListRedactTruncatedPreviewAndTitle(t *testing.T) {
 				Scope: toolrt.Scope{
 					Owner:     own,
 					Branch:    "b-caller",
-					Selection: tool.Selection{Mode: "agent", Groups: []string{toolsdomain.GroupSessions}},
+					Selection: tool.Selection{Mode: "agent", Groups: []string{tool.GroupSessions}},
 				},
 				Args: args,
 			})
@@ -710,7 +710,7 @@ func TestReadSessionAskQuestionPairingAndDenseHTMLSessionMessage(t *testing.T) {
 					Owner:     own,
 					Branch:    "b-caller",
 					World:     nil,
-					Selection: tool.Selection{Mode: "agent", Groups: []string{toolsdomain.GroupSessions}},
+					Selection: tool.Selection{Mode: "agent", Groups: []string{tool.GroupSessions}},
 				},
 				Args: args,
 			})

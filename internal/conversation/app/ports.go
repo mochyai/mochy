@@ -47,13 +47,11 @@ type SnapshotRepo interface {
 // import may run again; its branches, logs and metas stay. Get does not
 // see a deleted tree. LockOf locks the tree b belongs to for the rest of
 // the Tx, so the Txs that delete from one tree take turns; a branch with
-// no row locks nothing. SQLite's one writer already is the lock. Count is
-// every tree row of every owner, a deleted tree's too: its id stays taken.
+// no row locks nothing. SQLite's one writer already is the lock.
 type TreeRepo interface {
 	Get(ctx context.Context, id kernel.TreeID) (domain.Tree, error)
 	LockOf(ctx context.Context, b kernel.BranchID) error
 	Insert(ctx context.Context, t domain.Tree) (inserted bool, err error)
-	Count(ctx context.Context) (int64, error)
 	MarkDeleted(ctx context.Context, id kernel.TreeID, at time.Time) error
 }
 
@@ -76,9 +74,7 @@ type TreeRepo interface {
 //   - Map fills each row's LeafSeq and LeafAt from the node index, and
 //     DeletedAt and PurgeAt from its purge schedule.
 //   - NextNos allocates n message numbers, increasing, never reused; Append
-//     writes each node's Committed.No to the node index. ReserveNos moves
-//     the allocator past no, so a number a restore wrote is never
-//     allocated again.
+//     writes each node's Committed.No to the node index.
 //   - Point and PointByNo locate a node by id or by No; an unknown one is
 //     ErrForkPointInvalid.
 //   - LastNodeAt finds b's last node at or before seq upTo in the node
@@ -99,7 +95,6 @@ type BranchRepo interface {
 	ReadRange(ctx context.Context, b kernel.BranchID, from, to kernel.Seq) ([]wire.RawEntry, error)
 	MarkDeleted(ctx context.Context, b kernel.BranchID, ifEpoch int64, at time.Time) error
 	NextNos(ctx context.Context, n int) ([]int64, error)
-	ReserveNos(ctx context.Context, no int64) error
 	Point(ctx context.Context, n kernel.NodeID) (NodePoint, error)
 	PointByNo(ctx context.Context, no int64) (NodePoint, error)
 	LastNodeAt(ctx context.Context, b kernel.BranchID, upTo kernel.Seq) (seq kernel.Seq, no int64, ok bool, err error)
@@ -165,7 +160,6 @@ type WriterLeases interface {
 //   - Find reads owner's receipt of (source, key); found is false without one.
 //   - Insert writes r unless the owner has a receipt of its (source, key)
 //     already, then writes nothing and leaves the Tx usable.
-//   - Count is the receipts of every owner.
 //   - Take counts one import request of owner at now against limit per
 //     window, in one conditional write: a window opens with the first
 //     request and the count restarts once it is over. ok is false, and
@@ -173,7 +167,6 @@ type WriterLeases interface {
 type ImportRepo interface {
 	Find(ctx context.Context, owner kernel.OwnerID, source, key string) (r domain.ImportReceipt, found bool, err error)
 	Insert(ctx context.Context, r domain.ImportReceipt) (inserted bool, err error)
-	Count(ctx context.Context) (int64, error)
 	Take(ctx context.Context, owner kernel.OwnerID, now time.Time, window time.Duration, limit int) (ok bool, err error)
 }
 

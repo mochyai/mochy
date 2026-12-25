@@ -3,7 +3,6 @@ package data
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
@@ -13,7 +12,7 @@ import (
 )
 
 // state implements app.StateRepo inside one Tx for Release 1 rollback
-// compatibility, legacy migration reads, and legacy restore.
+// compatibility and legacy migration reads.
 type state struct {
 	tx     store.Tx
 	engine store.Engine
@@ -47,17 +46,6 @@ func (r state) MaxThreadCount(o kernel.OwnerID) (int, error) {
 		return 0, nil
 	}
 	return int(v), wrap("read max_thread_count", err)
-}
-
-// noNUL replaces NUL bytes (which PostgreSQL text refuses) with U+FFFD.
-func noNUL(s string) string { return strings.ReplaceAll(s, "\x00", "\uFFFD") }
-
-func (r state) markStage1(o kernel.OwnerID, thread string, watermark int64) error {
-	_, err := r.q().Exec(`INSERT INTO memory_stage1_progress (thread_id, watermark, owner) VALUES (?, ?, ?)
-ON CONFLICT (owner, thread_id) DO UPDATE SET
-    watermark = CASE WHEN excluded.watermark > memory_stage1_progress.watermark THEN excluded.watermark ELSE memory_stage1_progress.watermark END`,
-		thread, watermark, string(o))
-	return wrap("mark stage 1", err)
 }
 
 // Clear clears legacy pipeline state alongside V2Store.ResetScope for rollback parity.

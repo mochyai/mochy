@@ -4,10 +4,8 @@ package e2e
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -20,43 +18,46 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-// compatSeen is what a client of the old routes saw on one stream.
-type compatSeen struct {
-	code     int
-	session  string
-	frames   []string
-	saidDone bool              // a text delta "done" came by
-	body     map[string]string // a refusal's {code, error}
-	err      error
+// streamSeen is what one SSE reader saw on GET /api/branches/{id}/events.
+type streamSeen struct {
+	code   int
+	frames []string
+	body   map[string]string
+	err    error
 }
 
 // terminal is the terminal frame the stream ended with, "" when it ended
 // without one.
-func (s compatSeen) terminal() string {
+func (s streamSeen) terminal() string {
 	if n := len(s.frames); n > 0 && (s.frames[n-1] == "RUN_FINISHED" || s.frames[n-1] == "RUN_ERROR") {
 		return s.frames[n-1]
 	}
 	return ""
 }
 
-// readCompat reads one old-route stream to its terminal frame or to its
-// end. It never fails the test: it runs beside others on goroutines.
-func (c *client) readCompat(method, path string, body []byte) compatSeen {
-	req := c.request(method, path, nil)
-	if body != nil {
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		req.ContentLength = int64(len(body))
-		req.Header.Set("Content-Type", "application/json")
-	}
+// readStream reads one native branch event stream to its terminal frame or EOF.
+// It never fails the test: it runs beside others on goroutines. When opened is
+// non-nil it is closed as soon as the response headers arrive.
+func (c *client) readStream(path string, opened chan<- struct{}) streamSeen {
+	req := c.request(http.MethodGet, path, nil)
 	resp, err := (&http.Client{}).Do(req) // no overall timeout: the stream is held
 	if err != nil {
-		return compatSeen{err: err}
+		if opened != nil {
+			close(opened)
+		}
+		return streamSeen{err: err}
 	}
 	defer resp.Body.Close()
-	out := compatSeen{code: resp.StatusCode}
+	out := streamSeen{code: resp.StatusCode}
 	if resp.StatusCode != http.StatusOK {
 		_ = json.NewDecoder(resp.Body).Decode(&out.body)
+		if opened != nil {
+			close(opened)
+		}
 		return out
+	}
+	if opened != nil {
+		close(opened)
 	}
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 32<<20)
@@ -66,30 +67,14 @@ func (c *client) readCompat(method, path string, body []byte) compatSeen {
 			continue
 		}
 		var ev struct {
-			Event struct {
-				Type  string `json:"type"`
-				Delta string `json:"delta"`
-			} `json:"event"`
-			Type      string `json:"type"`
-			Delta     string `json:"delta"`
-			SessionID string `json:"sessionId"`
+			Type string `json:"type"`
 		}
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			out.err = fmt.Errorf("frame %.200q: %w", line, err)
 			return out
 		}
-		typ, delta := ev.Event.Type, ev.Event.Delta
-		if typ == "" {
-			typ, delta = ev.Type, ev.Delta
-		}
-		if typ == "RUN_STARTED" && ev.SessionID != "" {
-			out.session = ev.SessionID
-		}
-		if typ == "TEXT_MESSAGE_CONTENT" && delta == "done" {
-			out.saidDone = true
-		}
-		out.frames = append(out.frames, typ)
-		if typ == "RUN_FINISHED" || typ == "RUN_ERROR" {
+		out.frames = append(out.frames, ev.Type)
+		if ev.Type == "RUN_FINISHED" || ev.Type == "RUN_ERROR" {
 			return out
 		}
 	}
@@ -97,8 +82,8 @@ func (c *client) readCompat(method, path string, body []byte) compatSeen {
 }
 
 const (
-	// loadSessions is how many old-client chats are in flight, each with a
-	// second reader on its session: twice as many open streams.
+	// loadSessions is how many chats are in flight, each with two readers on
+	// its branch event stream: twice as many open streams.
 	loadSessions = 50
 	// loadQueued is how many messages arrive while the server drains.
 	loadQueued = 10
@@ -107,16 +92,15 @@ const (
 // label is a message no other message's text contains.
 func label(prefix string, i int) string { return fmt.Sprintf("[%s-%03d]", prefix, i) }
 
-// Drain under load: fifty old-client chats stream, each with a second
-// reader of its session (a hundred open streams), every model call held,
-// when the server is told to stop. Messages sent while it drains are
-// accepted (202), never refused. When the drain closes the streams, each of
-// the hundred ends without a terminal frame: none carries a RUN_FINISHED or
-// a RUN_ERROR for a run that was still going. The server leaves by
-// draining, not at its deadline. The server started next finishes every run
-// and answers every queued message, each exactly once: the model is asked
-// once for each message of the queue, and twice for each of the others (a
-// tool round and the reply).
+// Drain under load: fifty chats stream, each with two readers on its branch
+// event stream (a hundred open streams), every model call held, when the
+// server is told to stop. Messages sent while it drains are accepted (202),
+// never refused. When the drain closes the streams, each of the hundred ends
+// without a terminal frame: none carries a RUN_FINISHED or a RUN_ERROR for a
+// run that was still going. The server leaves by draining, not at its
+// deadline. The server started next finishes every run and answers every
+// queued message, each exactly once: the model is asked once for each message
+// of the queue, and twice for each of the others (a tool round and the reply).
 func TestDrainUnderLoad(t *testing.T) {
 	dsn, dir := pgEngine.dsn(t), t.TempDir()
 	// The probe window is where late sends are accepted; it is long enough
@@ -135,26 +119,46 @@ func TestDrainUnderLoad(t *testing.T) {
 	a := startServer(t, "A", dsn, filepath.Join(dir, "a"), flags...)
 	preset := a.configure(up, "todo")
 
-	posts := make([]compatSeen, loadSessions)
-	follows := make([]compatSeen, loadSessions)
-	var wg sync.WaitGroup
+	adms := make([]admission, loadSessions)
+	admitErrs := make([]error, loadSessions)
+	var admitWG sync.WaitGroup
 	for i := range loadSessions {
-		wg.Go(func() {
-			posts[i] = a.readCompat(http.MethodPost, "/api/v1/chat", hostileBody(preset, "", strconv.Quote(label("run", i)), "", ""))
+		admitWG.Go(func() {
+			code, body := a.do(http.MethodPost, "/api/trees", message(preset, label("run", i)))
+			if code != http.StatusAccepted {
+				admitErrs[i] = fmt.Errorf("POST /api/trees (%d) = %d %s", i, code, body)
+				return
+			}
+			if err := json.Unmarshal(body, &adms[i]); err != nil {
+				admitErrs[i] = fmt.Errorf("decode admit %d: %w", i, err)
+			}
 		})
 	}
-	// A reader follows each session as soon as its chat names it.
+	admitWG.Wait()
+	for _, err := range admitErrs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	sessions := make([]string, loadSessions)
+	posts := make([]streamSeen, loadSessions)
+	follows := make([]streamSeen, loadSessions)
+	opened := make([]chan struct{}, 2*loadSessions)
+	var wg sync.WaitGroup
+	for i, adm := range adms {
+		sessions[i] = adm.Branch
+		streamPath := "/api/branches/" + adm.Branch + "/events?run=" + adm.Run + "&profile=3"
+		ch1, ch2 := make(chan struct{}), make(chan struct{})
+		opened[2*i], opened[2*i+1] = ch1, ch2
+		wg.Go(func() { posts[i] = a.readStream(streamPath, ch1) })
+		wg.Go(func() { follows[i] = a.readStream(streamPath, ch2) })
+	}
+	for _, ch := range opened {
+		<-ch
+	}
 	testkit.Eventually(t, "every chat to reach the model", bootTimeout, func() bool { return chatCalls(up) == loadSessions })
 	testkit.Eventually(t, "every chat's session in the list", bootTimeout, func() bool { return len(a.activity()) == loadSessions })
-	n := 0
-	for id := range a.activity() {
-		sessions[n] = id
-		n++
-	}
-	for i, id := range sessions {
-		wg.Go(func() { follows[i] = a.readCompat(http.MethodGet, "/api/v1/sessions/"+id+"/events?offset=0", nil) })
-	}
 
 	a.signal(syscall.SIGTERM)
 	testkit.Eventually(t, "A not ready", bootTimeout, func() bool {
@@ -163,25 +167,21 @@ func TestDrainUnderLoad(t *testing.T) {
 	})
 	queued := make([]string, loadQueued)
 	for i := range loadQueued {
-		code, body := a.do(http.MethodPost, "/api/v1/chat", json.RawMessage(hostileBody(preset, "", strconv.Quote(label("late", i)), "", "")))
+		code, body := a.do(http.MethodPost, "/api/trees", message(preset, label("late", i)))
 		if code != http.StatusAccepted {
 			t.Fatalf("a message sent during the drain = %d %s, want 202", code, body)
 		}
-		var q struct {
-			Session string `json:"sessionId"`
-			Status  string `json:"status"`
-		}
-		if err := json.Unmarshal(body, &q); err != nil || q.Session == "" || q.Status != "pending" {
+		var q admission
+		if err := json.Unmarshal(body, &q); err != nil || q.Branch == "" {
 			t.Fatalf("receipt %s: %v", body, err)
 		}
-		queued[i] = q.Session
+		queued[i] = q.Branch
 	}
 
-	// The window closes: a request to the old routes then has its connection
-	// dropped, as when the old server's process exited (never a 5xx), and the
-	// hundred streams end because their ctx is cancelled.
+	// The window closes: a request to the API then has its connection dropped
+	// (never a 5xx), and the hundred streams end because their ctx is cancelled.
 	testkit.Eventually(t, "the probe window to close", bootTimeout, func() bool {
-		resp, err := a.http.Do(a.request(http.MethodGet, "/api/v1/models", nil))
+		resp, err := a.http.Do(a.request(http.MethodGet, "/api/models", nil))
 		if err != nil {
 			return true
 		}

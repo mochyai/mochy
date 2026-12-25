@@ -67,15 +67,15 @@ func TestStoreFailuresAreLogged(t *testing.T) {
 		{"store avatar", "failed to store avatar", func() (int, string) {
 			w := upload(t, acc, "u2", png)
 			return w.Code, w.Body.String()
-		}, "/v1/user/avatar"},
+		}, "/user/avatar"},
 		{"delete avatar", "failed to delete avatar", func() (int, string) {
 			w := do(acc, http.MethodDelete, "/user/avatar", "u2", nil, "")
 			return w.Code, w.Body.String()
 		}, "/user/avatar"},
 		{"read avatar", "failed to read avatar", func() (int, string) {
-			w := do(acc, http.MethodGet, "/v1/user/ghost/avatar", "u2", nil, "")
+			w := do(acc, http.MethodGet, "/user/ghost/avatar", "u2", nil, "")
 			return w.Code, w.Body.String()
-		}, "/v1/user/ghost/avatar"},
+		}, "/user/ghost/avatar"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			logs := testkit.CaptureLogs(t)

@@ -7,7 +7,7 @@ import (
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
+	"github.com/mochyai/mochy/internal/tool"
 )
 
 // The JSON shapes are this package's published language, decoupled from
@@ -36,7 +36,7 @@ type specJSON struct {
 func specOut(s domain.Spec, entries []modelapp.ModelEntry, clientGroups []string) specJSON {
 	out := specJSON{Name: s.Name, Description: s.Description, Instructions: s.Instructions,
 		Model: string(s.Model), ImageModel: string(s.ImageModel), Thinking: string(s.Thinking), Mode: string(s.Mode),
-		ToolGroups: toolsdomain.SwitchableGroups(s.ToolGroups, clientGroups), Skills: []string{},
+		ToolGroups: tool.SwitchableGroups(s.ToolGroups, clientGroups), Skills: []string{},
 		EnvPolicy: s.EnvPolicy, DefaultLockEnv: s.EffectiveDefaultLockEnv()}
 	if s.Model != "" {
 		if e := modelapp.FindModel(entries, string(s.Model)); e != nil {
@@ -137,7 +137,7 @@ func defaultConfigOut(s domain.Spec, defaultModel string, clientGroups []string,
 		ImageModel:   string(s.ImageModel),
 		Thinking:     string(s.Thinking),
 		Instructions: s.Instructions,
-		ToolGroups:   toolsdomain.SwitchableGroups(s.ToolGroups, clientGroups),
+		ToolGroups:   tool.SwitchableGroups(s.ToolGroups, clientGroups),
 		Skills:       []string{},
 	}
 	if s.Model != "" {

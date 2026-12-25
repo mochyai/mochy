@@ -9,9 +9,6 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
-// KindPurge is the periodic purge job.
-const KindPurge = "inbox.purge"
-
 // Jobs runs the inbox's work items.
 type Jobs struct {
 	purge *app.Purge

@@ -16,10 +16,10 @@ import (
 
 // branchByToolCall is the branch of a sub-agent a parent's call started.
 func branchByToolCall(u activityUpdate, parent, call string) string {
-	for _, tree := range u.Activities {
+	for _, tree := range u.Trees {
 		for _, b := range tree.Branches {
-			if b.Origin != nil && b.Origin.ParentSessionID == parent && b.Origin.ToolCallID == call {
-				return b.Session
+			if b.Origin != nil && b.Origin.ParentBranchID == parent && b.Origin.ToolCallID == call {
+				return b.Branch
 			}
 		}
 	}
@@ -114,7 +114,7 @@ func TestS17DelegateAcrossInstances(t *testing.T) {
 		t.Fatalf("children of the stop are not listed: %+v", snap)
 	}
 
-	b.call(http.MethodPost, "/api/v1/sessions/"+stopped.Branch+"/cancel", nil, http.StatusOK, nil)
+	b.call(http.MethodPost, "/api/branches/"+stopped.Branch+"/cancel", nil, http.StatusNoContent, nil)
 	es := st.toEndBy(t, time.Now().Add(testkit.Patience))
 	if end := es[len(es)-1]; end.Type != "RUN_FINISHED" && (end.Type != "RUN_ERROR" || end.Code != "cancelled") {
 		t.Fatalf("the stopped parent ended with %s", end.Raw)

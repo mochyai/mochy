@@ -53,10 +53,7 @@ func TestHealth(t *testing.T) {
 }
 
 func TestAPIUnknownPathIsTheAPIsAnswer(t *testing.T) {
-	api := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"code": "NOT_FOUND"})
-	})
-	rec := serve(apiEnv{api: api, frontend: site}.handler(nil), "GET", "/api/nope", true)
+	rec := serve(apiEnv{frontend: site}.handler(nil), "GET", "/api/nope", true)
 	var body map[string]string
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 404 || body["code"] != "NOT_FOUND" {
 		t.Fatalf("GET /api/nope = %d %q, want the JSON 404, never index.html", rec.Code, rec.Body.String())
@@ -193,16 +190,17 @@ func TestLaunchRedirectServesPageToAppNavigation(t *testing.T) {
 func TestDrainCancelsAPIStreams(t *testing.T) {
 	drain := make(chan struct{})
 	entered, cause := make(chan struct{}), make(chan error, 1)
-	api := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	stream := http.NewServeMux()
+	stream.HandleFunc("GET /branches/{id}/events", func(_ http.ResponseWriter, r *http.Request) {
 		close(entered)
 		<-r.Context().Done()
 		cause <- context.Cause(r.Context())
 	})
-	h := apiEnv{api: api, drain: drain}.handler(nil)
+	h := apiEnv{stream: stream, drain: drain}.handler(nil)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		serve(h, "GET", "/api/v1/sessions/b1/events", true)
+		serve(h, "GET", "/api/branches/b1/events", true)
 	}()
 	<-entered
 	close(drain)
@@ -212,19 +210,20 @@ func TestDrainCancelsAPIStreams(t *testing.T) {
 	}
 }
 
-// A request to the old routes that arrives after Drain closes has its
-// connection dropped, as when the old server's process exited: never a
-// 5xx, and never an answer that reads as a success.
+// A request to /api routes that arrives after Drain closes has its
+// connection dropped: never a 5xx, and never an answer that reads as a success.
 func TestDrainAbortsAPIRequestsAfterClose(t *testing.T) {
 	drain := make(chan struct{})
 	close(drain)
-	h := apiEnv{api: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	rest := http.NewServeMux()
+	rest.HandleFunc("GET /x", func(http.ResponseWriter, *http.Request) {
 		t.Error("a request arriving during the drain reached the handler")
-	}), drain: drain}.handler(nil)
+	})
+	h := apiEnv{rest: rest, drain: drain}.handler(nil)
 	var recovered any
 	func() {
 		defer func() { recovered = recover() }()
-		serve(h, "GET", "/api/v1/x", true)
+		serve(h, "GET", "/api/x", true)
 	}()
 	if recovered != http.ErrAbortHandler {
 		t.Fatalf("late request recovered %v, want http.ErrAbortHandler (its connection dropped)", recovered)
@@ -236,15 +235,16 @@ func TestDrainAbortsAPIRequestsAfterClose(t *testing.T) {
 func TestDrainLetsInFlightAPIRequestFinish(t *testing.T) {
 	drain := make(chan struct{})
 	inCtx, release, entered := make(chan context.Context, 1), make(chan struct{}), make(chan struct{})
-	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rest := http.NewServeMux()
+	rest.HandleFunc("GET /x", func(w http.ResponseWriter, r *http.Request) {
 		inCtx <- r.Context()
 		close(entered)
 		<-release
 		writeJSON(w, http.StatusOK, map[string]string{"ok": "yes"})
 	})
-	h := apiEnv{api: api, drain: drain}.handler(nil)
+	h := apiEnv{rest: rest, drain: drain}.handler(nil)
 	rec := make(chan *httptest.ResponseRecorder, 1)
-	go func() { rec <- serve(h, "GET", "/api/v1/x", true) }()
+	go func() { rec <- serve(h, "GET", "/api/x", true) }()
 	ctx := <-inCtx
 	<-entered
 	close(drain)

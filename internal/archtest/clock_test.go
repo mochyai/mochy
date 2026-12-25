@@ -196,7 +196,7 @@ func f(ctx context.Context) {
 		{"run/sse", "time.NewTicker", false},
 		{"run/sse", "time.Now", true},
 		{"machine/hostexec", "time.Now", true},
-		{"host/compat/stream", "time.Since", true},
+		{"activity/sse", "time.Since", true},
 		{"run/app", "context.WithTimeout", true},
 		{"execution/data", "context.WithTimeout", false},
 		{"machine/ws", "context.WithTimeout", false},

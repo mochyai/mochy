@@ -153,11 +153,11 @@ func (c *computerPairing) ran() error {
 	return nil
 }
 
-// waitOnline waits until GET /v1/machines lists id as connected.
+// waitOnline waits until GET /machines lists id as connected.
 func waitOnline(ctx context.Context, p *proc, id string) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.api+"/v1/machines", nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.api+"/machines", nil)
 		p.auth(req)
 		if resp, err := http.DefaultClient.Do(req); err == nil {
 			var body struct {

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/mochyai/difftest/fakeup"
-	"github.com/mochyai/difftest/oldsys"
+	"github.com/mochyai/difftest/newsys"
 )
 
 var admitFlag = flag.Bool("admit", false, "measure a new session's POST to RUN_STARTED under background load (make load-admit)")
@@ -55,7 +55,7 @@ func TestAdmitLatencyUnderPGLoad(t *testing.T) {
 		up.Push(probeLane(k), fakeup.Reply{Text: "probe answered"})
 	}
 	ctx := context.Background()
-	dsn, drop, err := oldsys.CreateDB(ctx, admin, "admit_"+stamp)
+	dsn, drop, err := newsys.CreateDB(ctx, admin, "admit_"+stamp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,30 +174,46 @@ func probeAdmission(ctx context.Context, p *proc, logf func(string, ...any)) []t
 	return out
 }
 
-// admitOne posts one new conversation and returns when RUN_STARTED is
-// read, or -1 if the stream ended, errored or never started.
+// admitOne admits one new conversation via POST /trees, opens its native
+// SSE stream, and returns when RUN_STARTED is read, or -1 on failure.
 func admitOne(ctx context.Context, p *proc, k int) time.Duration {
 	lane := probeLane(k)
-	body := chatBody(runID(), "", "admit "+fakeup.Marker(lane), false, "")
+	body := chatBody(runID(), "admit "+fakeup.Marker(lane), false, "")
 	raw, _ := json.Marshal(body)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+"/v1/chat", bytes.NewReader(raw))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.api+"/trees", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Accept", "application/json")
 	p.auth(req)
 	sent := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return -1
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+	admitRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		return -1
+	}
+	var admitted admitResp
+	if err := json.Unmarshal(admitRaw, &admitted); err != nil || admitted.Branch == "" || admitted.Run == "" || admitted.Queued {
+		return -1
+	}
+	sreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.api+"/branches/"+admitted.Branch+"/events?run="+admitted.Run, nil)
+	sreq.Header.Set("Accept", "text/event-stream")
+	p.auth(sreq)
+	sresp, err := client.Do(sreq)
+	if err != nil {
+		return -1
+	}
+	defer sresp.Body.Close()
+	if sresp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, sresp.Body)
 		return -1
 	}
 	var at time.Duration = -1
-	_ = readSSE(resp.Body, func(data []byte) bool {
+	_ = readSSE(sresp.Body, func(data []byte) bool {
 		var ev struct {
 			Type string `json:"type"`
 		}

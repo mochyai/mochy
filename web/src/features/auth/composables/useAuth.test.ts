@@ -403,6 +403,28 @@ describe('account changes', () => {
     expect(currentTab.readAppStorage('theme')).toBe('dark')
   })
 
+  it('clears account sessionStorage drafts and recovery keys on logout even when chat/draft stores are not initialized', async () => {
+    logoutApi.mockResolvedValueOnce(undefined)
+    sessionStorage.setItem('eino_flow_ui:v1:new_chat_drafts:owner-a', '[{"key":"d1","listedAt":1}]')
+    sessionStorage.setItem('eino_flow_ui:v1:composer_drafts:owner-a', '{"c1":"secret"}')
+    sessionStorage.setItem('eino_flow_ui:v1:inbox_recovery:owner-a', '{"queued":{}}')
+    sessionStorage.setItem('eino_flow_ui:v1:question_recovery:["owner-a","c1","q1"]', '{}')
+    sessionStorage.setItem('eino_flow_ui:v1:followed_entries:owner-a', '["c1"]')
+    sessionStorage.setItem('unrelated_session_key', 'keep')
+
+    const { useAuth } = await loadUseAuth()
+    await useAuth().logout()
+
+    expect(sessionStorage.getItem('eino_flow_ui:v1:new_chat_drafts:owner-a')).toBeNull()
+    expect(sessionStorage.getItem('eino_flow_ui:v1:composer_drafts:owner-a')).toBeNull()
+    expect(sessionStorage.getItem('eino_flow_ui:v1:inbox_recovery:owner-a')).toBeNull()
+    expect(
+      sessionStorage.getItem('eino_flow_ui:v1:question_recovery:["owner-a","c1","q1"]')
+    ).toBeNull()
+    expect(sessionStorage.getItem('eino_flow_ui:v1:followed_entries:owner-a')).toBeNull()
+    expect(sessionStorage.getItem('unrelated_session_key')).toBe('keep')
+  })
+
   it('keeps local caches usable when authentication is disabled', async () => {
     const { useAuth } = await loadUseAuth('local')
     const storage = await import('@/shared/lib/storage/appStorage')

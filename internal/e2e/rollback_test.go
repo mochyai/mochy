@@ -120,7 +120,7 @@ func TestRollbackCompat(t *testing.T) {
 			Questions []askStatus `json:"questions"`
 		}
 		eventually(t, "pending question on "+branch, func() bool {
-			cur.call(http.MethodGet, "/api/v1/sessions/"+branch+"/questions", nil, http.StatusOK, &pending)
+			cur.call(http.MethodGet, "/api/branches/"+branch+"/questions", nil, http.StatusOK, &pending)
 			return len(pending.Questions) == 1
 		})
 	}
@@ -210,14 +210,18 @@ func TestRollbackCompat(t *testing.T) {
 
 	answerAsk := func(t *testing.T, branch, callID string) {
 		t.Helper()
-		answers := map[string]any{"answers": []any{
-			map[string]any{"selected": []string{"Postgres"}},
-			map[string]any{"selected": []string{"Auth"}},
-		}}
-		var got map[string]string
-		back.call(http.MethodPost, "/api/v1/sessions/"+branch+"/questions/"+callID+"/answer", answers, http.StatusOK, &got)
-		if got["status"] != "answered" {
-			t.Fatalf("answer %s = %v", callID, got)
+		q := waitPendingQuestion(t, back, branch)
+		if q.ToolCallID != callID {
+			t.Fatalf("pending question on %s = %+v, want call %s", branch, q, callID)
+		}
+		var got struct {
+			Outcome struct {
+				Kind string `json:"kind"`
+			} `json:"outcome"`
+		}
+		back.call(http.MethodPost, "/api/questions/"+q.ID+"/answer", answerOf("Postgres", "Auth"), http.StatusOK, &got)
+		if got.Outcome.Kind != "answered" {
+			t.Fatalf("answer %s = %+v", callID, got)
 		}
 	}
 
@@ -403,7 +407,7 @@ func sessionInstructionsHash(t *testing.T, c *client, branch string) string {
 	var out struct {
 		InstructionsHash string `json:"instructions_hash"`
 	}
-	c.call(http.MethodGet, "/api/v1/sessions/"+branch, nil, http.StatusOK, &out)
+	c.call(http.MethodGet, "/api/branches/"+branch+"/messages", nil, http.StatusOK, &out)
 	return out.InstructionsHash
 }
 
@@ -504,7 +508,7 @@ func checkNativeEpochAndDelta(t *testing.T, c *client, branch, wantHash string, 
 		t.Fatalf("branch %s /history instructions_hash = %q, want %q", branch, h.InstructionsHash, wantHash)
 	}
 	if got := sessionInstructionsHash(t, c, branch); got != wantHash {
-		t.Fatalf("branch %s /v1/sessions instructions_hash = %q, want %q", branch, got, wantHash)
+		t.Fatalf("branch %s /messages instructions_hash = %q, want %q", branch, got, wantHash)
 	}
 }
 
@@ -548,7 +552,7 @@ func checkCompactionUpToNativeDelta(t *testing.T, c *client, branch, wantHash st
 		t.Fatalf("branch %s /history instructions_hash = %q, want %q", branch, h.InstructionsHash, wantHash)
 	}
 	if got := sessionInstructionsHash(t, c, branch); got != wantHash {
-		t.Fatalf("branch %s /v1/sessions instructions_hash = %q, want %q", branch, got, wantHash)
+		t.Fatalf("branch %s /messages instructions_hash = %q, want %q", branch, got, wantHash)
 	}
 	return segUpTo
 }
@@ -603,7 +607,7 @@ func checkDelegateForkAtNativeEpoch(t *testing.T, c *client, tree, parentBranch,
 		t.Fatalf("delegate child %s /history instructions_hash = %q, want %q", childBranch, childHist.InstructionsHash, wantHash)
 	}
 	if got := sessionInstructionsHash(t, c, childBranch); got != wantHash {
-		t.Fatalf("delegate child %s /v1/sessions instructions_hash = %q, want %q", childBranch, got, wantHash)
+		t.Fatalf("delegate child %s /messages instructions_hash = %q, want %q", childBranch, got, wantHash)
 	}
 	return epochRef, childBranch
 }
@@ -767,7 +771,7 @@ func machineIDs(p *proc) []string {
 			ID string `json:"id"`
 		} `json:"machines"`
 	}
-	p.call(http.MethodGet, "/api/v1/machines", nil, http.StatusOK, &out)
+	p.call(http.MethodGet, "/api/machines", nil, http.StatusOK, &out)
 	var ids []string
 	for _, m := range out.Machines {
 		ids = append(ids, m.ID)

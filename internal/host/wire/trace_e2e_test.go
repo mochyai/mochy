@@ -102,7 +102,7 @@ func TestTraceWaterfallAndOTLPExportEndToEnd(t *testing.T) {
 
 		up := fakeoai.New(t, fakeoai.Text("traced reply"))
 		var metricsHandler http.Handler
-		p := newCompatProcWith(t, db, Options{
+		p := newWireProcWith(t, db, Options{
 			Version: "test-trace-e2e",
 			OnMetrics: func(h http.Handler) {
 				metricsHandler = h
@@ -158,29 +158,37 @@ func TestTraceWaterfallAndOTLPExportEndToEnd(t *testing.T) {
 			clientTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
 			clientSpanID  = "00f067aa0ba902b7"
 		)
-		chatReq := p.request(http.MethodPost, "/api/v1/chat", p.chat("run-trace-1", "", "hello traced world"))
-		chatReq.Header.Set("traceparent", "00-"+clientTraceID+"-"+clientSpanID+"-01")
-		live := p.open(chatReq)
-
-		if got := live.resp.Header.Get("X-Request-Id"); got != "" {
-			t.Fatalf("POST /api/v1/chat returned unexpected X-Request-Id = %q", got)
+		admitReq := p.request(http.MethodPost, "/api/trees", map[string]any{
+			"key":     "run-trace-1",
+			"message": map[string]any{"content": "hello traced world"},
+			"agent":   map[string]any{"preset_id": p.agent},
+		})
+		admitReq.Header.Set("traceparent", "00-"+clientTraceID+"-"+clientSpanID+"-01")
+		admitResp, err := testClient.Do(admitReq)
+		if err != nil {
+			t.Fatalf("POST /api/trees: %v", err)
 		}
-		serverSC, ok := obs.ParseTraceParent(live.resp.Header.Get("traceparent"))
+		admitBody, _ := io.ReadAll(admitResp.Body)
+		admitResp.Body.Close()
+		if admitResp.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST /api/trees = %d %s, want 202", admitResp.StatusCode, admitBody)
+		}
+		if got := admitResp.Header.Get("X-Request-Id"); got != "" {
+			t.Fatalf("POST /api/trees returned unexpected X-Request-Id = %q", got)
+		}
+		serverSC, ok := obs.ParseTraceParent(admitResp.Header.Get("traceparent"))
 		if !ok || serverSC.TraceID != clientTraceID || serverSC.SpanID == clientSpanID {
-			t.Fatalf("POST /api/v1/chat traceparent = %q, want trace_id=%s with fresh span_id", live.resp.Header.Get("traceparent"), clientTraceID)
+			t.Fatalf("POST /api/trees traceparent = %q, want trace_id=%s with fresh span_id", admitResp.Header.Get("traceparent"), clientTraceID)
 		}
-
-		frames := live.rest()
-		live.resp.Body.Close()
-		var finished bool
-		for _, f := range frames {
-			if f.typ() == "RUN_FINISHED" {
-				finished = true
-				break
-			}
+		var adm struct {
+			Run    string `json:"run"`
+			Branch string `json:"branch"`
 		}
-		if !finished {
-			t.Fatalf("chat stream did not reach RUN_FINISHED: %v", types(frames))
+		if err := json.Unmarshal(admitBody, &adm); err != nil {
+			t.Fatalf("decode /api/trees: %v %s", err, admitBody)
+		}
+		if end := readNativeTerminalType(t, p, adm.Branch, adm.Run, testClient); end != "RUN_FINISHED" {
+			t.Fatalf("run stream ended with %s, want RUN_FINISHED", end)
 		}
 
 		// Upstream LLM calls must never leak Mochy's internal traceparent header.

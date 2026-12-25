@@ -17,11 +17,11 @@ import (
 // are about who settles it, not about the away clock.
 var answerFlags = []string{"--ask-away-timeout", "10m"}
 
-// answerOf is the answers body of the old route that picks db and one feature.
+// answerOf is the native answer body that picks db and one feature.
 func answerOf(db, feature string) map[string]any {
-	return map[string]any{"answers": []any{
-		map[string]any{"selected": []string{db}},
-		map[string]any{"selected": []string{feature}}}}
+	return map[string]any{"selections": []any{
+		map[string]any{"labels": []string{db}},
+		map[string]any{"labels": []string{feature}}}}
 }
 
 // outcome is one racer's response.
@@ -71,8 +71,22 @@ func pendingQuestions(t *testing.T, p *proc, branch string) int {
 	var out struct {
 		Questions []askStatus `json:"questions"`
 	}
-	p.call(http.MethodGet, "/api/v1/sessions/"+branch+"/questions", nil, http.StatusOK, &out)
+	p.call(http.MethodGet, "/api/branches/"+branch+"/questions", nil, http.StatusOK, &out)
 	return len(out.Questions)
+}
+
+// waitPendingQuestion waits until p lists one pending question on branch and
+// returns it.
+func waitPendingQuestion(t *testing.T, p *proc, branch string) askStatus {
+	t.Helper()
+	var out struct {
+		Questions []askStatus `json:"questions"`
+	}
+	eventually(t, "the question pending on "+p.name, func() bool {
+		p.call(http.MethodGet, "/api/branches/"+branch+"/questions", nil, http.StatusOK, &out)
+		return len(out.Questions) == 1
+	})
+	return out.Questions[0]
 }
 
 // Two instances over one database answer the same question at once, each
@@ -88,10 +102,10 @@ func TestAskAnsweredOnBothInstances(t *testing.T) {
 	dir := t.TempDir()
 	a, up, adm, st, ask := askOn(t, "A", dsn, filepath.Join(dir, "a"), answerFlags...)
 	b := startServer(t, "B", dsn, filepath.Join(dir, "b"), answerFlags...)
-	eventually(t, "the question pending on B", func() bool { return pendingQuestions(t, b, adm.Branch) == 1 })
+	q := waitPendingQuestion(t, b, adm.Branch)
 	onB := b.follow(adm, "")
 
-	path := "/api/v1/sessions/" + adm.Branch + "/questions/" + ask.ToolCallID + "/answer"
+	path := "/api/questions/" + q.ID + "/answer"
 	got := postTogether(t, []*proc{a, b}, path, []any{answerOf("Postgres", "Auth"), answerOf("MySQL", "Billing")})
 	winner := -1
 	for i, o := range got {
@@ -101,8 +115,12 @@ func TestAskAnsweredOnBothInstances(t *testing.T) {
 				t.Fatalf("both answers were accepted: %d %s, %d %s", got[0].code, got[0].body, got[1].code, got[1].body)
 			}
 			winner = i
-			var v map[string]string
-			if err := json.Unmarshal(o.body, &v); err != nil || v["status"] != "answered" {
+			var v struct {
+				Outcome struct {
+					Kind string `json:"kind"`
+				} `json:"outcome"`
+			}
+			if err := json.Unmarshal(o.body, &v); err != nil || v.Outcome.Kind != "answered" {
 				t.Fatalf("accepted answer body %s", o.body)
 			}
 		case http.StatusConflict:
@@ -166,15 +184,22 @@ func TestLateAnswerAfterRestart(t *testing.T) {
 			a.terminate()
 
 			b := startServer(t, "B", dsn, filepath.Join(dir, "b"), answerFlags...)
-			eventually(t, "the question still pending on B", func() bool { return pendingQuestions(t, b, adm.Branch) == 1 })
+			q := waitPendingQuestion(t, b, adm.Branch)
+			if q.ToolCallID != ask.ToolCallID {
+				t.Fatalf("pending question %+v, want call %s", q, ask.ToolCallID)
+			}
 			if got := cardStatus(t, b.history(adm.Branch)); got == "answered" {
 				t.Fatalf("the card is %q before the answer", got)
 			}
-			path := "/api/v1/sessions/" + adm.Branch + "/questions/" + ask.ToolCallID + "/answer"
-			var settled map[string]string
+			path := "/api/questions/" + q.ID + "/answer"
+			var settled struct {
+				Outcome struct {
+					Kind string `json:"kind"`
+				} `json:"outcome"`
+			}
 			b.call(http.MethodPost, path, answerOf("MySQL", "Billing"), http.StatusOK, &settled)
-			if settled["status"] != "answered" {
-				t.Fatalf("late answer = %v", settled)
+			if settled.Outcome.Kind != "answered" {
+				t.Fatalf("late answer = %+v", settled)
 			}
 			if code, _ := b.do(http.MethodPost, path, answerOf("Postgres", "Auth")); code != http.StatusConflict {
 				t.Fatalf("second answer = %d, want 409", code)

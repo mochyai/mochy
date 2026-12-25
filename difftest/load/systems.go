@@ -11,57 +11,20 @@ import (
 	"time"
 )
 
-// model is the one model both systems' channel lists.
+// model is the one model the test channel lists.
 const model = "difftest-model"
 
-// key is the fixed 64-hex secret both systems need (old
-// PROVIDER_ENCRYPTION_KEY, the new server's MOCHY_ROOT_KEY).
+// key is the fixed 64-hex MOCHY_ROOT_KEY the server needs.
 const key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-// channel is the eino block both systems start from: the oldsys/newsys
-// channel pointed at this run's upstream.
+// channel is the eino block pointing the test channel at this run's upstream.
 func channel(upstream string) map[string]any {
 	return map[string]any{"default_model": model, "channels": []any{map[string]any{
 		"id": "difftest", "name": "difftest", "format": "openai", "base_url": upstream, "api_key": "x",
 		"models": []any{map[string]any{"id": model}}}}}
 }
 
-// startOld runs the old server as oldsys does, with machines enabled so
-// the runner tool group (TodoWrite) is offered, and log level info as in
-// production.
-func startOld(bin, dir, dsn, upstream string) (*proc, error) {
-	port, err := freePort()
-	if err != nil {
-		return nil, err
-	}
-	cfg := map[string]any{
-		"database": map[string]any{"dsn": dsn},
-		"server":   map[string]any{"base_url": "http://127.0.0.1", "log_level": "info"},
-		"auth":     map[string]any{"enabled": false},
-		"eino":     channel(upstream),
-		"runner":   map[string]any{"enabled": false},
-		"storage":  map[string]any{"blob_url": ""},
-		"memories": map[string]any{"enabled": false, "generate_memories": false, "use_memories": false},
-		"machines": map[string]any{"enabled": true, "allow_unauthenticated_loopback": true},
-	}
-	path := filepath.Join(dir, "config.yaml")
-	if err := writeJSON(path, cfg); err != nil {
-		return nil, err
-	}
-	addr := "127.0.0.1:" + strconv.Itoa(port)
-	cmd := exec.Command(bin, "-conf", path)
-	cmd.Dir = dir
-	cmd.Env = append(cleanEnv(), "PROVIDER_ENCRYPTION_KEY="+key, "DIFFTEST_LISTEN="+addr,
-		"MACHINES_ENABLED=true", "MACHINES_ALLOW_UNAUTHENTICATED_LOOPBACK=true")
-	p, err := start(cmd, filepath.Join(dir, "server.log"), nil)
-	if err != nil {
-		return nil, err
-	}
-	p.api = "http://" + addr + "/api"
-	return p, p.ready(90 * time.Second)
-}
-
-// startNew runs the new server as newsys does and reads its announcement.
+// startNew runs the server as newsys does and reads its announcement.
 func startNew(bin, dir, dsn, upstream string) (*proc, error) {
 	return startNewEnv(bin, dir, dsn, upstream)
 }

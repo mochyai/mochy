@@ -17,7 +17,7 @@ function sources(dir: string, include: (file: string) => boolean = isCode): stri
 function imports(file: string): string[] {
   const source = readFileSync(file, 'utf8')
   const script = file.endsWith('.vue')
-    ? [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n')
+    ? [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join('\n')
     : source
   const parsed = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true)
   const result: string[] = []
@@ -79,14 +79,13 @@ describe('feature dependencies', () => {
   // Every feature-to-feature import that exists today. The list may only shrink: a new edge
   // means shared code belongs in shared/ or the shell should wire the two together. chat and
   // machines never import each other (machines mounts devices into conversations; the app
-  // shell wires the mount hooks). chat and agent, and chat and experience, import each other;
-  // those cycles are debt to remove.
+  // shell wires the mount hooks). chat and experience import each other; that cycle is debt
+  // to remove.
   const allowed = [
-    'agent -> chat',
-    'auth -> chat',
     'chat -> agent',
     'chat -> experience',
     'chat -> provider',
+    'container-terminal -> container-inspector',
     'experience -> agent',
     'experience -> auth',
     'experience -> chat',
@@ -94,7 +93,7 @@ describe('feature dependencies', () => {
     'settings -> machines',
     'settings -> provider',
   ]
-  const feature = (path: string) => /^features\/([^/]+)\//.exec(path)?.[1]
+  const feature = (path: string) => /^features\/([^/]+)(?:\/|$)/.exec(path)?.[1]
   const edges = new Map<string, string>()
   for (const file of sources(root)) {
     const source = relative(root, file).split(sep).join('/')

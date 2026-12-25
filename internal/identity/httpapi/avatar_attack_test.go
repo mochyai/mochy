@@ -29,7 +29,7 @@ func uploadParts(t *testing.T, h http.Handler, sub string, parts ...part) (code 
 		w.Write(p.data)
 	}
 	mw.Close()
-	w := do(h, http.MethodPost, "/v1/user/avatar", sub, &b, mw.FormDataContentType())
+	w := do(h, http.MethodPost, "/user/avatar", sub, &b, mw.FormDataContentType())
 	return w.Code, w.Body.String()
 }
 
@@ -38,7 +38,7 @@ func padded(head []byte, n int) []byte {
 }
 
 func storedAvatar(h http.Handler, sub string) (code int, ct, nosniff, body string) {
-	w := do(h, http.MethodGet, "/v1/user/"+sub+"/avatar", sub, nil, "")
+	w := do(h, http.MethodGet, "/user/"+sub+"/avatar", sub, nil, "")
 	return w.Code, w.Header().Get("Content-Type"), w.Header().Get("X-Content-Type-Options"), w.Body.String()
 }
 
@@ -122,7 +122,7 @@ func TestAvatarReadRefusesMalformedIDs(t *testing.T) {
 		t.Fatalf("upload: %d %s", code, body)
 	}
 	for _, id := range []string{"u2%2F..", "..%2Fu2", "%2e%2e", "u2%00", "u2%20", "u2;x", "u%C3%A9", "u2/x", ".", ""} {
-		w := do(h, http.MethodGet, "/v1/user/"+id+"/avatar", "boss", nil, "")
+		w := do(h, http.MethodGet, "/user/"+id+"/avatar", "boss", nil, "")
 		if w.Code == http.StatusOK || bytes.Contains(w.Body.Bytes(), png) {
 			t.Errorf("id %q: %d %q; want no avatar", id, w.Code, w.Body)
 		}

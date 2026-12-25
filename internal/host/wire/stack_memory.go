@@ -2,6 +2,7 @@ package wire
 
 import (
 	"github.com/mochyai/mochy/internal/execenv"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
@@ -53,11 +54,20 @@ func (s *stack) buildMemory(cfg memorydomain.Config, localDir, install string, t
 		Runs:          s.Runs,
 		Sessions:      &sessionReads,
 		Exec:          s.Exec,
-		DeleteBranch:  &s.deleteBranch.Tx,
+		DeleteBranch:  &s.deleteBranch,
 		Clock:         s.Clock,
 	})
 	for kind, h := range memoryworker.Terminal(s.Memory) {
 		terminal[kind] = h
 	}
 	return nil
+}
+
+// memoryCloud is the memory root in the owners' cloud space.
+func (s *stack) memoryCloud() memorydata.Cloud {
+	f := s.Files
+	return memorydata.Cloud{Lister: filesapp.NewListSpace(f.DB, f.Bind, f.Config),
+		Reader:  filesapp.NewReadEntry(f.DB, f.Bind, f.Blob.Store, f.Config),
+		Writer:  filesapp.NewWriteEntry(f.DB, f.Bind, f.Blob.Store, f.Clock, f.Config),
+		Deleter: filesapp.NewDeleteEntry(f.DB, f.Bind, f.Clock, f.Config)}
 }

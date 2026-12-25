@@ -32,6 +32,8 @@ type Jobs struct {
 	Wakes     runworker.Wakes
 	Await     runworker.Awaits
 	Questions inboxworker.TimeOuts
+	// InboxPurge purges terminal inbox items and expired presence rows past their retention.
+	InboxPurge *inboxworker.Jobs
 	// Purger runs one execution.purge link.
 	Purger job.Purger
 	// Items is the work store work.purge clears.
@@ -80,6 +82,7 @@ func (j Jobs) kinds(reg *workapp.Registry) []workapp.KindReg {
 		runworker.Kinds(j.Attempts, j.Wakes, j.Await, j.Clock),
 		runworker.PurgeKinds(j.Purge, j.Clock),
 		inboxworker.Kinds(j.Questions),
+		inboxworker.PurgeKinds(j.InboxPurge, j.Clock),
 		execworker.Kinds(j.Purger, j.Clock),
 		workworker.Kinds(j.Items, reg, j.Clock),
 		filesworker.Kinds(j.Reclaim),
@@ -112,9 +115,9 @@ func excluded(name string, exclude []string) bool {
 }
 
 // JoinPurges queues work.purge, the current minute's execution.purge link,
-// capture.sweep, conversation.purge and monitor.purge, keeping the ones already queued (old
-// execution_repo.go:53-58). A failure is only logged, as before: cleanup
-// waits for the next boot.
+// capture.sweep, conversation.purge, inbox.purge and monitor.purge, keeping
+// the ones already queued (old execution_repo.go:53-58). A failure is only
+// logged, as before: cleanup waits for the next boot.
 func (s *stack) JoinPurges(ctx context.Context) {
 	err := s.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		if err := workworker.JoinPurge(ctx, tx, s.Queue); err != nil {
@@ -124,6 +127,9 @@ func (s *stack) JoinPurges(ctx context.Context) {
 			return err
 		}
 		if err := runworker.JoinPurge(ctx, tx, s.Queue); err != nil {
+			return err
+		}
+		if err := inboxworker.JoinPurge(ctx, tx, s.Queue); err != nil {
 			return err
 		}
 		if err := monitorworker.JoinPurge(ctx, tx, s.Queue); err != nil {

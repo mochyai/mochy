@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
-	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/query"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -25,19 +26,39 @@ const (
 
 const legacyModePolluted = "polluted"
 
+type legacyMemorySeed struct {
+	Owner                     kernel.OwnerID
+	Threads                   []app.Thread
+	Outputs                   []legacyOutputSeed
+	Watermarks                map[string]int64
+	MaxThreadCount, NotBefore int64
+	Files                     map[string][]byte
+}
+
+type legacyOutputSeed struct {
+	ThreadID                string
+	SourceUpdatedAt         int64
+	RawMemory, Summary      string
+	Slug                    *string
+	GeneratedAt             int64
+	UsageCount, LastUsage   *int64
+	Selected                int64
+	SelectedSourceUpdatedAt *int64
+}
+
 // upgradeLegacy is one owner's state as the previous release left it: an
 // enabled, a historically polluted and a disabled session, two un-consolidated
 // stage-1 outputs, the legacy summary, MEMORY.md and one ad-hoc note.
-func upgradeLegacy(o kernel.OwnerID) app.RestoredState {
+func upgradeLegacy(o kernel.OwnerID) legacyMemorySeed {
 	slug := "deploy-notes"
-	return app.RestoredState{
+	return legacyMemorySeed{
 		Owner: o,
 		Threads: []app.Thread{
 			{Owner: o, Branch: "b-ok", Source: "s-ok-" + uniq(), Mode: app.ModeEnabled},
 			{Owner: o, Branch: "b-bad", Source: "s-bad-" + uniq(), Mode: legacyModePolluted},
 			{Owner: o, Branch: "b-off", Source: "s-off-" + uniq(), Mode: app.ModeDisabled, Delegate: true, Context: []string{"ctx"}},
 		},
-		Outputs: []app.RestoredOutput{
+		Outputs: []legacyOutputSeed{
 			{ThreadID: "thr-1", SourceUpdatedAt: 100, Summary: "Deploy with make release", Slug: &slug, GeneratedAt: 1_700_000_000},
 			{ThreadID: "thr-2", SourceUpdatedAt: 200, RawMemory: "User keeps tabs over spaces", GeneratedAt: 1_700_000_100},
 		},
@@ -51,9 +72,71 @@ func upgradeLegacy(o kernel.OwnerID) app.RestoredState {
 	}
 }
 
-func upgradeRestore(f *fx, s app.RestoredState) {
+// seedLegacyMemory writes legacy release rows and files directly for upgrade tests.
+func seedLegacyMemory(f *fx, s legacyMemorySeed) {
 	f.t.Helper()
-	must(f.t, "restore", app.NewRestore(f.db, memorydata.Binder(f.db), f.clouds).Do(f.ctx(), s))
+	o := string(s.Owner)
+	f.inTx(func(_ context.Context, tx store.Tx, r app.Repos) error {
+		if err := r.State.LockUser(s.Owner); err != nil {
+			return err
+		}
+		q := query.Of(tx)
+		for _, th := range s.Threads {
+			var ctxVal any
+			if th.Context != nil {
+				b, err := json.Marshal(th.Context)
+				if err != nil {
+					return err
+				}
+				ctxVal = string(b)
+			}
+			if _, err := q.Exec(`INSERT INTO memory_threads (owner, branch, source, mode, delegate, context) VALUES (?, ?, ?, ?, ?, ?)`,
+				o, string(th.Branch), th.Source, th.Mode, th.Delegate, ctxVal); err != nil {
+				return err
+			}
+		}
+		for _, x := range s.Outputs {
+			if _, err := q.Exec(`INSERT INTO memory_stage1_outputs (owner, thread_id, source_updated_at, raw_memory, rollout_summary,
+	rollout_slug, generated_at, usage_count, last_usage, selected_for_phase2, selected_for_phase2_source_updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, o, x.ThreadID, x.SourceUpdatedAt, x.RawMemory, x.Summary,
+				x.Slug, x.GeneratedAt, x.UsageCount, x.LastUsage, x.Selected, x.SelectedSourceUpdatedAt); err != nil {
+				return err
+			}
+		}
+		threads := make([]string, 0, len(s.Watermarks))
+		for t := range s.Watermarks {
+			threads = append(threads, t)
+		}
+		sort.Strings(threads)
+		for _, t := range threads {
+			if _, err := q.Exec(`INSERT INTO memory_stage1_progress (thread_id, watermark, owner) VALUES (?, ?, ?)
+ON CONFLICT (owner, thread_id) DO UPDATE SET
+	watermark = CASE WHEN excluded.watermark > memory_stage1_progress.watermark THEN excluded.watermark ELSE memory_stage1_progress.watermark END`,
+				t, s.Watermarks[t], o); err != nil {
+				return err
+			}
+		}
+		if s.MaxThreadCount != 0 || s.NotBefore != 0 {
+			if _, err := q.Exec(`UPDATE memory_consolidation_progress SET max_thread_count = ?, phase2_not_before = ? WHERE owner = ?`,
+				s.MaxThreadCount, s.NotBefore, o); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	paths := make([]string, 0, len(s.Files))
+	for p := range s.Files {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	for _, p := range paths {
+		must(f.t, "write legacy file "+p, f.clouds.Write(f.ctx(), s.Owner, p, s.Files[p], ""))
+	}
+}
+
+func upgradeRestore(f *fx, s legacyMemorySeed) {
+	f.t.Helper()
+	seedLegacyMemory(f, s)
 }
 
 func upgradeMigrate(f *fx) {
@@ -122,17 +205,11 @@ func upgradeWantClosed(f *fx, b kernel.BranchID) {
 // does, without anything of this release reacting to them.
 func upgradeSeedThreads(f *fx, threads ...app.Thread) {
 	f.t.Helper()
-	f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-		if err := r.State.LockUser(f.owner); err != nil {
-			return err
-		}
-		return r.State.Restore(app.RestoredState{Owner: f.owner, Threads: threads})
-	})
+	seedLegacyMemory(f, legacyMemorySeed{Owner: f.owner, Threads: threads})
 }
 
-// Restoring a legacy state writes its rows and files as the previous release
-// keeps them, closes its disabled sessions (without freezing historically
-// polluted sessions), and leaves migrating the files to maintenance.
+// Legacy state rows and files are readable through StateRepo, and migrating
+// closes disabled sessions without freezing historically polluted sessions.
 func TestUpgradeRestoreKeepsLegacyAndClosesDisabled(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
@@ -142,11 +219,11 @@ func TestUpgradeRestoreKeepsLegacyAndClosesDisabled(t *testing.T) {
 
 		for p, want := range legacy.Files {
 			if got, ok := f.file(p); !ok || got != string(want) {
-				t.Fatalf("restored %s = %q (present %v), want %q", p, got, ok, want)
+				t.Fatalf("seeded %s = %q (present %v), want %q", p, got, ok, want)
 			}
 		}
 		if got := upgradeFiles(f, domain.GlobalDir+"/"); len(got) != 0 {
-			t.Fatalf("restore wrote memory v2 files %v", got)
+			t.Fatalf("seed wrote memory v2 files %v", got)
 		}
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
 			outs, err := r.State.ListLegacyOutputs(f.owner)
@@ -174,6 +251,7 @@ func TestUpgradeRestoreKeepsLegacyAndClosesDisabled(t *testing.T) {
 			}
 			return nil
 		})
+		upgradeMigrate(f)
 		upgradeWantClosed(f, "b-off")
 		if c, ok := upgradeCursor(f, "b-bad"); ok {
 			t.Fatalf("historically polluted session got closed cursor %+v", c)
@@ -428,7 +506,7 @@ func TestUpgradeMigratesOnlyUnconsolidatedNonDisabledOutputs(t *testing.T) {
 		f := newFx(t, db)
 		at := int64(50)
 		s := upgradeLegacy(f.owner)
-		s.Outputs = []app.RestoredOutput{
+		s.Outputs = []legacyOutputSeed{
 			{ThreadID: "taken", SourceUpdatedAt: 100, Summary: "already in MEMORY.md", GeneratedAt: 1, Selected: 1, SelectedSourceUpdatedAt: new(int64(100))},
 			{ThreadID: "regenerated", SourceUpdatedAt: 200, Summary: "newer than its selection", GeneratedAt: 2, Selected: 1, SelectedSourceUpdatedAt: &at},
 			{ThreadID: s.Threads[1].Source, SourceUpdatedAt: 300, Summary: "from a historically polluted session", GeneratedAt: 3},

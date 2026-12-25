@@ -621,8 +621,12 @@ func (c *call) toolShape(ctx context.Context, m *schema.Message, maxBytes int64)
 				continue
 			}
 			fileID := msg.InputFileID(p)
-			if err := c.checkAttachmentLive(ctx, fileID, key); errors.Is(err, filesdomain.ErrObjectDeleted) {
-				fmt.Fprintf(&text, "\n%s", deletedAttachmentNote("image"))
+			if err := c.checkAttachmentLive(ctx, fileID, key); err != nil {
+				if errors.Is(err, filesdomain.ErrObjectDeleted) {
+					fmt.Fprintf(&text, "\n%s", deletedAttachmentNote("image"))
+				} else {
+					fmt.Fprintf(&text, "\n[image omitted: %s]", classifyImage(0, maxBytes, err).omitted())
+				}
 				continue
 			}
 			v, err := c.readImage(ctx, key, maxBytes, false)

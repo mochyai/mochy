@@ -51,7 +51,7 @@ func TestCloudForm(t *testing.T) {
 	var signed struct {
 		URL string `json:"url"`
 	}
-	o.call(http.MethodGet, "/api/v1/files/download-url?s3_key="+url.QueryEscape(key), nil, http.StatusOK, &signed)
+	o.call(http.MethodGet, "/api/files/download-url?s3_key="+url.QueryEscape(key), nil, http.StatusOK, &signed)
 	resp, err := http.Get(signed.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestCloudForm(t *testing.T) {
 	}
 }
 
-// upload stores data through the old upload route and returns its key.
+// upload stores data through POST /api/files/upload and returns its key.
 func upload(t *testing.T, c *client, name, data string) string {
 	t.Helper()
 	var body bytes.Buffer
@@ -118,7 +118,7 @@ func upload(t *testing.T, c *client, name, data string) string {
 	}
 	_, _ = io.WriteString(fw, data)
 	_ = mw.Close()
-	req, err := http.NewRequest(http.MethodPost, c.base+"/api/v1/files/upload-to-s3", &body)
+	req, err := http.NewRequest(http.MethodPost, c.base+"/api/files/upload", &body)
 	if err != nil {
 		t.Fatal(err)
 	}

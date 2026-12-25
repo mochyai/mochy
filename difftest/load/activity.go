@@ -18,9 +18,9 @@ type branch struct {
 	at      time.Time // when the frame that set it was read
 }
 
-// activity follows GET /v1/sessions/activity/events. Frames are a snapshot
-// and then deltas of {activities: {tree: {branches: [...]}}}; a branch is
-// keyed by its session_id.
+// activity follows GET /activity/stream. Frames are a snapshot and then
+// trees deltas of {trees: {tree: {branches: [...]}}}; a branch is keyed by
+// its branch_id.
 type activity struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -66,7 +66,7 @@ func watchActivity(p *proc) (*activity, error) {
 }
 
 func openActivity(ctx context.Context, p *proc) (io.ReadCloser, error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.api+"/v1/sessions/activity/events", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.api+"/activity/stream", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	p.auth(req)
 	resp, err := client.Do(req)
@@ -84,26 +84,31 @@ func (a *activity) close() { a.cancel(); <-a.done }
 
 func (a *activity) apply(data []byte, at time.Time) {
 	var f struct {
-		Activities map[string]struct {
-			Branches []struct {
-				SessionID   string `json:"session_id"`
+		Trees map[string]struct {
+			Deleted   bool `json:"deleted"`
+			Unchanged bool `json:"unchanged"`
+			Branches  []struct {
+				BranchID    string `json:"branch_id"`
 				Running     bool   `json:"running"`
 				LastMessage string `json:"last_message"`
 			} `json:"branches"`
-		} `json:"activities"`
+		} `json:"trees"`
 	}
-	if json.Unmarshal(data, &f) != nil {
+	if json.Unmarshal(data, &f) != nil || f.Trees == nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, tree := range f.Activities {
+	for _, tree := range f.Trees {
+		if tree.Deleted || tree.Unchanged {
+			continue
+		}
 		for _, b := range tree.Branches {
-			old, seen := a.branches[b.SessionID]
+			old, seen := a.branches[b.BranchID]
 			if seen && old.running == b.Running && old.preview == b.LastMessage {
 				continue // an unchanged branch keeps the time it changed
 			}
-			a.branches[b.SessionID] = branch{running: b.Running, preview: b.LastMessage, at: at}
+			a.branches[b.BranchID] = branch{running: b.Running, preview: b.LastMessage, at: at}
 		}
 	}
 	a.frames++

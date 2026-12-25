@@ -72,7 +72,7 @@ func TestSubagentCommandWakeReportsToParent(t *testing.T) {
 						Call             string `json:"call_id"`
 					} `json:"tasks"`
 				}
-				s.call(http.MethodGet, "/api/v1/sessions/"+adm.Branch+"/tasks", nil, http.StatusOK, &tasks)
+				s.call(http.MethodGet, "/api/trees/"+adm.Tree+"/tasks", nil, http.StatusOK, &tasks)
 				current := ""
 				for _, task := range tasks.Tasks {
 					if task.Session == branch && task.Status == "running" && task.Tool == "Agent" && task.Call == "" {

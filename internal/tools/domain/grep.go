@@ -131,7 +131,7 @@ func RgArgv(a GrepArgs, dir string) []string {
 	if a.Type != "" {
 		argv = append(argv, "--type", a.Type)
 	}
-	return append(argv, dir)
+	return append(argv, "--", dir)
 }
 
 // GrepQuery is the search RgArgv describes, for a World that searches on

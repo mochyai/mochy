@@ -109,13 +109,13 @@ func TestComputerLifecycleLongSession(t *testing.T) {
 	testkit.Eventually(t, "the command gone", testkit.Patience, func() bool { return !l.pc.alive("bg.pid") })
 
 	// The user renames the computer mid-session.
-	l.s.call(http.MethodPatch, "/api/v1/machines/"+l.pc.id, map[string]any{"name": "renamed"}, http.StatusOK, nil)
+	l.s.call(http.MethodPatch, "/api/machines/"+l.pc.id, map[string]any{"name": "renamed"}, http.StatusOK, nil)
 	var list struct {
 		Machines []struct {
 			ID, Name string
 		} `json:"machines"`
 	}
-	l.s.call(http.MethodGet, "/api/v1/machines", nil, http.StatusOK, &list)
+	l.s.call(http.MethodGet, "/api/machines", nil, http.StatusOK, &list)
 	if len(list.Machines) != 1 || list.Machines[0].Name != "renamed" {
 		t.Fatalf("machines after the rename = %+v", list.Machines)
 	}
@@ -130,7 +130,7 @@ func TestComputerLifecycleLongSession(t *testing.T) {
 	// answer is scripted before the revocation.
 	l.up.Enqueue(fakeoai.Text("noted"))
 	asked := len(l.up.ChatRequests())
-	l.s.call(http.MethodDelete, "/api/v1/machines/"+l.pc.id, nil, http.StatusNoContent, nil)
+	l.s.call(http.MethodDelete, "/api/machines/"+l.pc.id, nil, http.StatusNoContent, nil)
 
 	// The client stops on the revoked close, and its commands with it.
 	select {

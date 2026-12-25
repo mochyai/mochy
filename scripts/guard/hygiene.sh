@@ -64,7 +64,7 @@ allowed() { # rule path [line]: an entry is "<rule> <path regex> [<line regex>]"
 # Added lines. awk only splits the diff (no regex intervals, which old mawk ignores); each rule's
 # regex runs in grep over the added text, one line per added line, so grep -n maps back to it.
 added=$(mktemp)
-git diff "${diff[@]}" -U0 --no-color --diff-filter=AM "${paths[@]}" | awk '
+git diff "${diff[@]}" -U0 --no-color --no-renames --diff-filter=ACMR "${paths[@]}" | awk '
   /^\+\+\+ / { path = substr($0, 7); next }
   /^@@ / { split($3, h, ","); ln = substr(h[1], 2) + 0; next }
   /^\+/ { t = substr($0, 2); gsub(/\t/, " ", t); printf "%s\t%d\t%s\n", path, ln, t; ln++ }' > "$added"
@@ -94,7 +94,7 @@ while read -r _ _ _ blob status path; do
     7f454c46 | cffaedfe | cefaedfe | feedfacf | feedface | cafebabe | 4d5a*)
       allowed binary "$path" || fail "$path [binary] compiled executable" ;;
   esac
-done < <(git diff "${diff[@]}" --raw --no-abbrev --no-renames --diff-filter=AM "${paths[@]}" | sed 's/^://' | tr '\t' ' ')
+done < <(git diff "${diff[@]}" --raw --no-abbrev --no-renames --diff-filter=ACMR "${paths[@]}" | sed 's/^://' | tr '\t' ' ')
 
 # Secrets. A range goes through git history with the same paths; the index has no history,
 # so its added and modified files are copied out and scanned as a directory.
@@ -106,7 +106,7 @@ elif [ -n "$range" ]; then
 else
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
-  git diff --cached --name-only --diff-filter=AM -z "${paths[@]}" | while IFS= read -r -d '' f; do
+  git diff --cached --name-only --no-renames --diff-filter=ACMR -z "${paths[@]}" | while IFS= read -r -d '' f; do
     mkdir -p "$stage/$(dirname "$f")" && git show ":$f" > "$stage/$f"
   done
   gitleaks dir "$stage" --config "$here/gitleaks.toml" --no-banner --redact >/dev/null 2>&1 ||

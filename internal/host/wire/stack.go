@@ -147,8 +147,8 @@ type stack struct {
 	// cloud space identity for this process.
 	disableCloudSpace bool
 
-	// deleteBranch is the old and native branch delete.
-	deleteBranch BranchDelete
+	// deleteBranch deletes a branch and stops its executions in one Tx.
+	deleteBranch runapp.DeleteBranch
 	metrics      *obs.Metrics
 	tracer       *obs.Tracer
 	drain        chan struct{}
@@ -261,7 +261,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		Claim: s.localClaim(), Env: environmentdata.Binder(db), Agent: s.Agents.Bind,
 		EnvBranches: s.Env.Branches, HasSandbox: s.sandbox.Runs(), WorldHolds: s.Lifecycle.Bind, Activity: s.Activity.Bind,
 		Metrics: metrics}
-	s.deleteBranch = BranchDelete{Tx: runapp.NewDeleteBranch(tx.DeleteDeps())}
+	s.deleteBranch = runapp.NewDeleteBranch(tx.DeleteDeps())
 	s.memoryDir = plan.Cfg.MemoryDir
 	if err = s.buildMemory(opt.Memory, plan.Cfg.MemoryDir, install, terminal); err != nil {
 		return nil, err

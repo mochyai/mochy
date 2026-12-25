@@ -44,7 +44,7 @@ func TestViewOfEachNodeKind(t *testing.T) {
 			wire.Node{ID: "a2", Role: wire.RoleAssistant, ClientID: "inbox_8", Display: json.RawMessage(`{"system_reminder":true}`)},
 			nodeViewJSON{UID: "a2"}},
 		{"unnamed reply has no uid",
-			wire.Node{ID: wire.UnnamedReply(3), Role: wire.RoleAssistant},
+			wire.Node{ID: wire.UnnamedReplyPrefix + "3", Role: wire.RoleAssistant},
 			nodeViewJSON{}},
 		{"tool result keeps its client id and delivers no item",
 			wire.Node{ID: "tr1", Role: wire.RoleTool, ClientID: "inbox_9"},

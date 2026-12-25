@@ -7,24 +7,6 @@ import (
 	"github.com/mochyai/mochy/internal/tool"
 )
 
-func TestExpandGroups(t *testing.T) {
-	cases := []struct{ in, want []string }{
-		{nil, nil},
-		{[]string{"web"}, []string{"web"}},
-		{[]string{"runner", "web"}, []string{"fs", "shell", "todo", "web"}},
-		{[]string{"fs", "s3", "runner"}, []string{"fs", "s3", "shell", "todo"}},
-		{[]string{"agent"}, []string{"delegation", "sessions"}},
-		{[]string{"delegation"}, []string{"delegation", "sessions"}},
-		{[]string{"sessions"}, []string{"sessions"}},
-		{[]string{"memories", "web"}, []string{"web"}},
-	}
-	for _, c := range cases {
-		if got := ExpandGroups(c.in); !reflect.DeepEqual(got, c.want) {
-			t.Fatalf("ExpandGroups(%v) = %v, want %v", c.in, got, c.want)
-		}
-	}
-}
-
 func aliasRegistry(t *testing.T) *Registry[string] {
 	t.Helper()
 	reg := NewRegistry[string]()
@@ -39,7 +21,7 @@ func aliasRegistry(t *testing.T) *Registry[string] {
 	add("Bash", tool.Traits{Group: "shell"})
 	add("update_plan", tool.Traits{Group: "todo"})
 	add("WebFetch", tool.Traits{Group: "web"})
-	add("activate_skill", tool.Traits{Group: GroupSkills})
+	add("activate_skill", tool.Traits{Group: tool.GroupSkills})
 	reg.Freeze()
 	return reg
 }
@@ -61,21 +43,5 @@ func TestSelectThroughAliases(t *testing.T) {
 	}
 	if got := reg.Groups(); !reflect.DeepEqual(got, []string{"fs", "shell", "todo", "web"}) {
 		t.Fatalf("Groups = %v", got)
-	}
-}
-
-func TestSwitchableGroups(t *testing.T) {
-	want := []string{"agent", "image", "runner", "s3", "web"}
-	for _, groups := range [][]string{
-		{"delegation", "fs", "image", "interaction", "s3", "sessions", "shell", "skills", "todo", "web"},
-		{"delegation", "fs", "image", "interaction", "s3", "shell", "skills", "todo", "web"},
-	} {
-		got := SwitchableGroups(groups, []string{"interaction"})
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("SwitchableGroups(%v) = %v, want %v", groups, got, want)
-		}
-	}
-	if got := SwitchableGroups(nil, nil); got == nil || len(got) != 0 {
-		t.Fatalf("empty SwitchableGroups = %#v, want non-nil empty slice", got)
 	}
 }

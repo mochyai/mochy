@@ -12,7 +12,7 @@ import (
 )
 
 // A sub-agent's life beyond the first answer, through the Agent tool and
-// the old routes: the id the parent reads back as session_id addresses the
+// the native routes: the id the parent reads back as session_id addresses the
 // child's own branch, so a later delegation naming it runs that branch
 // again (the child sees its earlier task and answer, and the new task is
 // its next message) instead of starting another child; and deleting the
@@ -25,7 +25,7 @@ func TestSubagentSessionLifecycle(t *testing.T) {
 			agentCall("call_1", map[string]any{"description": "Survey", "prompt": "survey the repo"}),
 			fakeoai.Text("first survey"), fakeoai.Text("parent saw the survey"))
 		p := subagentProc(t, db, up)
-		first := p.send(agentChat("run-1", "", "start the survey"))
+		first := p.send("", agentChat("run-1", "start the survey"))
 		rs := upRequests(t, up)
 		if len(rs) != 3 {
 			t.Fatalf("upstream calls %d, want parent, child, parent", len(rs))
@@ -38,10 +38,10 @@ func TestSubagentSessionLifecycle(t *testing.T) {
 
 		up.Enqueue(agentCall("call_2", map[string]any{"description": "Survey again", "prompt": "now the tests", "session_id": child}),
 			fakeoai.Text("second survey"), fakeoai.Text("parent saw both"))
-		second := p.send(agentChat("run-2", first.session, "continue the survey"))
+		second := p.send(first.branch, agentChat("run-2", "continue the survey"))
 		rs = upRequests(t, up)
-		if second.session != first.session {
-			t.Fatalf("the second run is on %s, not the parent's branch %s", second.session, first.session)
+		if second.branch != first.branch {
+			t.Fatalf("the second run is on %s, not the parent's branch %s", second.branch, first.branch)
 		}
 		// Only a request of the child carries its hidden context note.
 		var followUps []upCall
@@ -61,15 +61,15 @@ func TestSubagentSessionLifecycle(t *testing.T) {
 			t.Fatalf("parent read %q, want the same child session %s", result, child)
 		}
 
-		p.call(http.MethodDelete, sessions+first.session, nil, http.StatusNoContent, nil)
-		p.call(http.MethodGet, sessions+first.session, nil, http.StatusNotFound, nil)
+		p.call(http.MethodDelete, branchesPath+first.branch, nil, http.StatusNoContent, nil)
+		p.call(http.MethodGet, branchesPath+first.branch+"/messages", nil, http.StatusNotFound, nil)
 		if _, _, _, ok := p.listed(child); !ok {
 			t.Fatal("deleting the parent removed the sub-agent from the list")
 		}
 		var texts []string
 		for _, msg := range p.history(child).Messages {
-			if msg.Role == "user" || msg.Role == "assistant" {
-				texts = append(texts, msg.Content)
+			if msg.Node.Role == "user" || msg.Node.Role == "assistant" {
+				texts = append(texts, msg.Node.text())
 			}
 		}
 		for _, want := range []string{"survey the repo", "first survey", "now the tests", "second survey"} {
