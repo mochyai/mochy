@@ -407,11 +407,14 @@ onBeforeUnmount(() => {
       </select>
       <label class="file-input"
         >导入录制<input type="file" accept=".json" @change="importFile" /></label
-      ><button :disabled="!selected" @click="exportFile">导出</button>
-      <button :disabled="!ready" @click="togglePlayback">{{ paused ? '播放' : '暂停' }}</button
-      ><button @click="restart">重播</button
-      ><button :disabled="!ready" @click="control({ action: 'frame' })">逐帧</button
-      ><button :disabled="!ready" @click="control({ action: 'step' })">下一事件</button>
+      ><button type="button" :disabled="!selected" @click="exportFile">导出</button>
+      <button type="button" :disabled="!ready" @click="togglePlayback">
+        {{ paused ? '播放' : '暂停' }}</button
+      ><button type="button" @click="restart">重播</button
+      ><button type="button" :disabled="!ready" @click="control({ action: 'frame' })">逐帧</button
+      ><button type="button" :disabled="!ready" @click="control({ action: 'step' })">
+        下一事件
+      </button>
       <select
         :value="speed"
         aria-label="播放速度"
@@ -452,6 +455,7 @@ onBeforeUnmount(() => {
           <button
             v-for="row in rows"
             :key="row.id"
+            type="button"
             class="recording-row"
             :aria-current="row.id === selected?.id"
             @click="load(row)"
@@ -469,7 +473,7 @@ onBeforeUnmount(() => {
               >不完整：{{ row.incomplete.join('、') }}</small
             >
           </button>
-          <button v-if="cursor" class="more" :disabled="busy" @click="search(true)">
+          <button v-if="cursor" type="button" class="more" :disabled="busy" @click="search(true)">
             加载更多录制
           </button>
         </details>
@@ -479,7 +483,7 @@ onBeforeUnmount(() => {
             placeholder="问题与分析记录"
             aria-label="问题与分析记录"
           /><label><input v-model="regression" type="checkbox" />加入回归集</label
-          ><button @click="annotate">保存标注</button>
+          ><button type="button" @click="annotate">保存标注</button>
         </div>
         <h2>事件时间线</h2>
         <input
@@ -530,6 +534,7 @@ onBeforeUnmount(() => {
           <button
             v-for="lane in lanes"
             :key="lane.id"
+            type="button"
             class="lane"
             :aria-pressed="lane.id === primary"
             :disabled="lane.source !== 'client'"
@@ -550,6 +555,7 @@ onBeforeUnmount(() => {
           <button
             v-for="call in timeline.calls"
             :key="call.id"
+            type="button"
             class="call"
             :aria-pressed="call.id === focus?.callId"
             @click="locateCall(call.id)"

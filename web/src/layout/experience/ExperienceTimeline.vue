@@ -131,6 +131,7 @@ defineExpose({
           :style="{ transform: `translateY(${start}px)` }"
         >
           <button
+            type="button"
             class="timeline-row"
             :class="{
               'is-selected': entry.row.key === selected,

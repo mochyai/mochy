@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import {
   Code2,
   Copy,
@@ -16,6 +16,7 @@ import {
   Upload,
 } from '@/shared/icons'
 import type { CloudFile } from '@/features/cloud-space'
+import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
 import { useUploadTitle } from './useUploadTitle'
 import { isHiddenSegment } from './fileSpaceState'
 
@@ -28,6 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   open: [entry: CloudFile]
   toggleMenu: [entryId: string]
+  closeMenu: []
   download: [entry: CloudFile]
   copyPath: [entry: CloudFile]
   quote: [entry: CloudFile]
@@ -35,6 +37,25 @@ const emit = defineEmits<{
   move: [entry: CloudFile]
   delete: [entry: CloudFile]
 }>()
+
+const menuTriggerId = useId()
+const menuTriggerRef = ref<HTMLButtonElement | null>(null)
+const menuRef = ref<HTMLElement | null>(null)
+
+watch(
+  () => props.menuOpen,
+  (open) => {
+    if (open) void nextTick(() => focusFirstMenuItem(menuRef.value))
+  }
+)
+
+const onMenuKeydown = (event: KeyboardEvent) => {
+  handleMenuKeydown(
+    event,
+    () => emit('closeMenu'),
+    () => menuTriggerRef.value?.focus({ preventScroll: true })
+  )
+}
 
 const sessionTitle = useUploadTitle(() => props.entry)
 const showSubtitle = computed(() => sessionTitle.value && sessionTitle.value !== props.entry.name)
@@ -83,11 +104,17 @@ const formattedDate = computed(() => {
     }"
     @click="emit('open', entry)"
   >
-    <div class="flex min-w-0 items-center gap-2.5">
+    <button
+      type="button"
+      class="flex min-w-0 w-full items-center gap-2.5 text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mark"
+      :aria-label="`${entry.is_dir ? '打开目录' : '预览文件'} ${showSubtitle ? `${sessionTitle} (${entry.name})` : entry.name}`"
+    >
       <component :is="icon" :size="17" class="shrink-0" :class="iconClass" aria-hidden="true" />
-      <div v-if="showSubtitle" class="min-w-0 flex-1 py-0.5">
-        <div class="truncate text-sm text-ink" :title="sessionTitle">{{ sessionTitle }}</div>
-        <div
+      <span v-if="showSubtitle" class="block min-w-0 flex-1 py-0.5">
+        <span class="block truncate text-sm text-ink" :title="sessionTitle">{{
+          sessionTitle
+        }}</span>
+        <span
           v-if="uuid"
           class="flex min-w-0 font-mono text-meta text-ink-3"
           :title="entry.name"
@@ -95,16 +122,18 @@ const formattedDate = computed(() => {
         >
           <span class="truncate">{{ entry.name.slice(0, -8) }}</span
           ><span class="shrink-0">{{ entry.name.slice(-8) }}</span>
-        </div>
-        <div v-else class="truncate text-meta text-ink-3" :title="entry.name">{{ entry.name }}</div>
-      </div>
-      <div v-else class="flex min-w-0 items-center gap-1.5">
+        </span>
+        <span v-else class="block truncate text-meta text-ink-3" :title="entry.name">{{
+          entry.name
+        }}</span>
+      </span>
+      <span v-else class="flex min-w-0 items-center gap-1.5">
         <span class="truncate text-sm text-ink" :class="isDot ? 'font-mono text-code' : ''">
           {{ entry.name }}
         </span>
         <span v-if="isDot" class="ms-chip">隐藏</span>
-      </div>
-    </div>
+      </span>
+    </button>
 
     <span
       v-if="!showSubtitle"
@@ -119,9 +148,12 @@ const formattedDate = computed(() => {
 
     <div class="relative flex justify-end" @click.stop>
       <button
+        :id="menuTriggerId"
+        ref="menuTriggerRef"
         type="button"
         class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-fill-2 hover:text-ink"
         :aria-label="`更多操作 ${sessionTitle || entry.name}`"
+        aria-haspopup="menu"
         :aria-expanded="menuOpen"
         @click="emit('toggleMenu', entry.id)"
       >
@@ -130,8 +162,11 @@ const formattedDate = computed(() => {
 
       <div
         v-if="menuOpen"
+        ref="menuRef"
         class="workspace-popover absolute right-0 top-full z-30 mt-1 min-w-40 rounded-lg p-1"
         role="menu"
+        :aria-labelledby="menuTriggerId"
+        @keydown="onMenuKeydown"
       >
         <button
           type="button"

@@ -15,6 +15,7 @@
       <div class="flex items-center gap-1 px-2 md:px-3 h-[52px]">
         <button
           v-if="!embedded"
+          type="button"
           class="header-chip grid place-items-center w-11 h-11 rounded-full text-ink-2 hover:text-ink hover:bg-fill-1 transition-colors duration-150 shrink-0"
           aria-label="返回"
           @click="emit('close')"
@@ -33,6 +34,7 @@
         <!-- Account row (avatar + identity, like a conversation row) -->
         <button
           v-if="isAuthEnabled"
+          type="button"
           class="settings-navigation-row nav-row w-full rounded-md flex items-center gap-3 p-3 transition-colors duration-150 text-left"
           :class="{ 'nav-selected': activeSection === 'account' }"
           :aria-current="activeSection === 'account' ? 'page' : undefined"
@@ -82,6 +84,7 @@
         <button
           v-for="item in sectionItems"
           :key="item.section"
+          type="button"
           class="settings-navigation-row nav-row w-full rounded-md flex items-center gap-3 p-3 transition-colors duration-150 text-left"
           :class="{ 'nav-selected': activeSection === item.section }"
           :aria-current="activeSection === item.section ? 'page' : undefined"
@@ -140,6 +143,7 @@
            version so users who notice a stale build can pull the newest frontend on
            demand — the safety net for when autoUpdate has not landed yet (mobile/PWA). -->
       <button
+        type="button"
         class="ml-1.5 grid place-items-center w-6 h-6 rounded-full text-ink-2 hover:text-ink hover:bg-fill-1 transition-colors duration-150 disabled:opacity-50"
         :disabled="refreshing"
         aria-label="强制刷新到最新版本"

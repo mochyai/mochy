@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { X } from '@/shared/icons'
 import type { SaveTargetSnapshot, ToolOption } from '@/features/agent/sessionTypes'
 import { isOverrideEmpty } from '@/features/agent/overrideSchema'
@@ -15,6 +15,9 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ save: [name: string, update: boolean]; close: [] }>()
 const dialog = ref<HTMLDialogElement>()
+const titleId = useId()
+const nameInputId = useId()
+const actionRadioName = useId()
 const name = ref('')
 const action = ref<'update' | 'new'>('new')
 const locked = ref<SaveTargetSnapshot | null>(null)
@@ -57,11 +60,15 @@ const modelName = computed(() => {
   return props.models.find((m) => m.id === id)?.name || id
 })
 
-function open(snapshot: SaveTargetSnapshot) {
+async function open(snapshot: SaveTargetSnapshot) {
   locked.value = snapshot
   name.value = snapshot.initialName
   action.value = snapshot.initialAction
-  dialog.value?.showModal()
+  // Flush reactive heading text before showModal() so screen readers announce the updated title.
+  await nextTick()
+  if (locked.value && dialog.value && !dialog.value.open) {
+    dialog.value.showModal()
+  }
 }
 function handleClosed() {
   if (!locked.value) return
@@ -84,21 +91,24 @@ defineExpose({ open, close })
   <dialog
     ref="dialog"
     class="save-agent-dialog workspace-popover"
+    :aria-labelledby="titleId"
     @click="$event.target === dialog && dismiss()"
     @cancel="props.saving && $event.preventDefault()"
     @close="handleClosed"
   >
     <form @submit.prevent="submit">
       <div class="dialog-title">
-        <h2>{{ isSaved ? '保存 Agent' : '给这个 Agent 起个名字' }}</h2>
-        <button type="button" aria-label="关闭保存" @click="dismiss"><X :size="17" /></button>
+        <h2 :id="titleId">{{ isSaved ? '保存 Agent' : '给这个 Agent 起个名字' }}</h2>
+        <button type="button" aria-label="关闭保存" :disabled="saving" @click="dismiss">
+          <X :size="17" aria-hidden="true" />
+        </button>
       </div>
       <p class="dialog-subtitle">{{ subtitle }}</p>
-      <label for="agent-name">名称</label
+      <label :for="nameInputId">名称</label
       ><input
-        id="agent-name"
+        :id="nameInputId"
         v-model="name"
-        class="surface-input"
+        class="agent-name-input surface-input"
         autofocus
         required
         maxlength="40"
@@ -124,14 +134,19 @@ defineExpose({ open, close })
         <p v-if="locked?.instructionPreview">{{ locked.instructionPreview }}</p>
       </div>
       <div v-if="isSaved" class="save-actions">
-        <label><input v-model="action" type="radio" value="update" />更新当前 Agent</label
-        ><label><input v-model="action" type="radio" value="new" />另存为新 Agent</label>
+        <label
+          ><input v-model="action" type="radio" :name="actionRadioName" value="update" />更新当前
+          Agent</label
+        ><label
+          ><input v-model="action" type="radio" :name="actionRadioName" value="new" />另存为新
+          Agent</label
+        >
       </div>
       <p v-if="displayError" role="alert" class="text-xs text-destructive mt-3">
         {{ displayError }}
       </p>
       <div class="dialog-footer">
-        <button type="button" @click="dismiss">取消</button
+        <button type="button" :disabled="saving" @click="dismiss">取消</button
         ><button
           type="submit"
           class="save-confirm"
@@ -192,7 +207,7 @@ form > label {
   color: var(--ink-2);
   line-height: var(--text-meta--line-height);
 }
-#agent-name {
+.agent-name-input {
   width: 100%;
   padding: 10px 12px;
   border-radius: 8px;

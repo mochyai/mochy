@@ -693,6 +693,7 @@ function manageFromPanel() {
           <SubagentParentLink :conversation="conversation" />
           <button
             v-if="conversationId && (messages.length || tree.nodes.length)"
+            type="button"
             data-map-toggle
             class="workspace-island header-island-btn"
             :class="mapTarget ? 'header-island-btn-collapse' : 'header-island-btn-icon'"

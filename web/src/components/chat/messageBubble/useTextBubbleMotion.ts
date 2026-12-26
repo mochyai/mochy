@@ -13,6 +13,17 @@ const SETTLE = MOTION.stream.duration + 320
 const ATOMIC = 'tr, img, svg, math, .katex, .MathJax, .md-editor-code-head, video, iframe'
 // The hold clip must not trim anything sideways or above, e.g. a code block's shadow.
 const OUTSET = 9999
+// Direct owned preview elements inside `.markdown-content` (or unit-test containers),
+// excluding any `.md-editor-preview` nested inside raw markdown HTML or tool-call cards.
+const OWNED_PREVIEWS = [
+  ':scope > .md-editor-preview',
+  ':scope > .md-editor > .md-editor-preview',
+  ':scope > .md-editor > .md-editor-preview-wrapper > .md-editor-preview',
+  ':scope > .smooth-stream-text > .md-editor > .md-editor-preview',
+  ':scope > .smooth-stream-text > .md-editor > .md-editor-preview-wrapper > .md-editor-preview',
+  ':scope > .smooth-stream-text > .streaming-md-blocks > .md-editor > .md-editor-preview',
+  ':scope > .smooth-stream-text > .streaming-md-blocks > .md-editor > .md-editor-preview-wrapper > .md-editor-preview',
+].join(', ')
 
 // Keep velocity when the stream advances; repeated DOM/resize notifications
 // must not restart an easing curve or make the shell jump to a new width.
@@ -197,18 +208,22 @@ export function useTextBubbleMotion(options: {
       const end = targetHeight - bottomInset
       shown = Math.min(shown, end)
       const found: Stop[] = [{ top: end, bottom: end }]
-      const blocks = Array.from(content.querySelector('.md-editor-preview')?.children ?? [])
-      for (const block of blocks.reverse()) {
-        const bottom = offset(block.getBoundingClientRect().bottom)
-        if (bottom <= shown) break
-        // A block edge is a fallback stop only, so it never counts as partly shown.
-        found.push({ top: bottom, bottom })
-        for (const unit of units(block).reverse()) {
-          const rects = rectsOf(unit).filter((rect) => rect.height)
-          if (rects.length && rects.every((rect) => offset(rect.bottom) <= shown)) break
-          for (const rect of rects) {
-            const stop = { top: offset(rect.top), bottom: offset(rect.bottom) }
-            if (stop.bottom > shown) found.push(stop)
+      const previews = content.querySelectorAll(OWNED_PREVIEWS)
+      outer: for (let i = previews.length - 1; i >= 0; i--) {
+        const children = previews[i]!.children
+        for (let j = children.length - 1; j >= 0; j--) {
+          const block = children[j]!
+          const bottom = offset(block.getBoundingClientRect().bottom)
+          if (bottom <= shown) break outer
+          // A block edge is a fallback stop only, so it never counts as partly shown.
+          found.push({ top: bottom, bottom })
+          for (const unit of units(block).reverse()) {
+            const rects = rectsOf(unit).filter((rect) => rect.height)
+            if (rects.length && rects.every((rect) => offset(rect.bottom) <= shown)) break
+            for (const rect of rects) {
+              const stop = { top: offset(rect.top), bottom: offset(rect.bottom) }
+              if (stop.bottom > shown) found.push(stop)
+            }
           }
         }
       }

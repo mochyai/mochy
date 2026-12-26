@@ -1084,6 +1084,7 @@ defineExpose({ open, close, toggle })
       <div class="map-breadcrumb" :style="{ opacity: progress }" @pointerdown.stop>
         <button
           v-if="scope"
+          type="button"
           data-map-back
           class="map-back workspace-island"
           :disabled="busy"
@@ -1205,6 +1206,7 @@ defineExpose({ open, close, toggle })
         @pointerleave="hoverNode('', $event)"
       >
         <button
+          type="button"
           :data-map-node="node.id"
           :data-active-path="activePath.has(node.id)"
           class="map-node message-bubble-surface rounded-[14px]"
@@ -1406,28 +1408,31 @@ defineExpose({ open, close, toggle })
       <div ref="cloneLayer" class="map-clones" aria-hidden="true" inert />
       <div class="map-controls workspace-popover" :style="{ opacity: progress }">
         <button
+          type="button"
           class="map-icon-button"
           aria-label="缩小地图"
           :disabled="busy"
           @click="zoomBy(0.85, true)"
         >
-          <Minus class="h-4 w-4" />
+          <Minus class="h-4 w-4" aria-hidden="true" />
         </button>
         <button
+          type="button"
           class="map-icon-button"
           aria-label="居中当前分支"
           :disabled="busy"
           @click="recenter"
         >
-          <Scan class="h-4 w-4" />
+          <Scan class="h-4 w-4" aria-hidden="true" />
         </button>
         <button
+          type="button"
           class="map-icon-button"
           aria-label="放大地图"
           :disabled="busy"
           @click="zoomBy(1.18, true)"
         >
-          <Plus class="h-4 w-4" />
+          <Plus class="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
       <ConversationMinimap

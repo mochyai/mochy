@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { ChevronDown, ChevronUp } from '@/shared/icons'
 import { MdPreview } from 'md-editor-v3'
 import { markdownIcons } from '@/shared/icons/markdownIcons'
 import { sanitizeMarkdownHtml } from '@/shared/lib/markdownSanitizer'
 import { useHiddenContextFold } from './useHiddenContextFold'
+
+const INTERACTIVE_DESCENDANT = 'a, button, input, summary, [role="button"]'
 
 const props = defineProps<{
   editorId: string
@@ -18,10 +20,29 @@ const props = defineProps<{
 const hiddenMarkdown = computed(() =>
   (props.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 )
+const bodyId = useId()
 const hiddenContentRef = ref<HTMLElement>()
+const toggleBtnRef = ref<HTMLButtonElement | null>(null)
 const { isCollapsed, toggle } = useHiddenContextFold(hiddenContentRef, () => props.autoCollapse)
 // Recognized notices render as a pill; this fold only sees what was not recognized.
 const label = computed(() => (props.notice ? '后台任务通知' : 'system context'))
+
+watch(
+  isCollapsed,
+  (collapsed) => {
+    // Move focus out synchronously before `inert` hides the collapsed body.
+    if (collapsed && hiddenContentRef.value?.contains(document.activeElement)) {
+      toggleBtnRef.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'pre' }
+)
+
+const handleContainerClick = (event: MouseEvent) => {
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest(INTERACTIVE_DESCENDANT)) return
+  toggle()
+}
 
 defineExpose({
   setCollapsed: (collapsed: boolean) => {
@@ -33,12 +54,14 @@ defineExpose({
 <template>
   <div
     class="max-w-[95%] md:max-w-[85%] text-ink-3 text-sm cursor-pointer select-none"
-    @click="toggle"
+    @click="handleContainerClick"
   >
     <div
+      :id="bodyId"
       ref="hiddenContentRef"
       class="hidden-context-fold markdown-content relative"
       :class="isCollapsed ? 'is-collapsed max-h-[3.5rem] overflow-hidden' : ''"
+      :inert="isCollapsed || undefined"
     >
       <MdPreview
         :editor-id="editorId"
@@ -53,14 +76,18 @@ defineExpose({
         :code-foldable="false"
       />
     </div>
-    <div v-if="isCollapsed" class="flex items-center gap-0.5 text-xs text-ink-3 mt-0.5">
-      <ChevronDown class="w-3 h-3" />
-      <span>{{ label }}</span>
-    </div>
-    <div v-else class="flex items-center gap-0.5 text-xs text-ink-3 mt-0.5">
-      <ChevronUp class="w-3 h-3" />
-      <span>收起</span>
-    </div>
+    <button
+      ref="toggleBtnRef"
+      type="button"
+      class="flex items-center gap-0.5 text-xs text-ink-3 mt-0.5 cursor-pointer select-none rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mark"
+      :aria-expanded="!isCollapsed"
+      :aria-controls="bodyId"
+      @click.stop="toggle"
+    >
+      <ChevronDown v-if="isCollapsed" class="w-3 h-3" aria-hidden="true" />
+      <ChevronUp v-else class="w-3 h-3" aria-hidden="true" />
+      <span>{{ isCollapsed ? label : '收起' }}</span>
+    </button>
   </div>
 </template>
 

@@ -119,9 +119,27 @@ const CARETLESS = 'pre, table, svg, .md-editor-mermaid, .md-editor-katex-block'
 // Inline math lays its glyphs out of DOM order; the caret goes after the whole formula.
 const ATOMIC = '.katex, .MathJax, math'
 
-/** The block holding the final visible text. */
+// Direct owned preview elements inside `.smooth-stream-text` (or unit-test roots),
+// ignoring any `.md-editor-preview` nested inside rendered markdown HTML.
+const OWNED_PREVIEWS = [
+  ':scope > .md-editor-preview',
+  ':scope > .md-editor > .md-editor-preview',
+  ':scope > .md-editor > .md-editor-preview-wrapper > .md-editor-preview',
+  ':scope > .streaming-md-blocks > .md-editor > .md-editor-preview',
+  ':scope > .streaming-md-blocks > .md-editor > .md-editor-preview-wrapper > .md-editor-preview',
+].join(', ')
+
+/** The block holding the final visible text across one or more preview segments. */
 function caretLeaf(root: HTMLElement) {
-  let leaf = root.querySelector('.md-editor-preview')?.lastElementChild
+  const previews = root.querySelectorAll(OWNED_PREVIEWS)
+  let leaf: Element | null | undefined
+  for (let i = previews.length - 1; i >= 0; i--) {
+    const candidate = previews[i]?.lastElementChild
+    if (candidate) {
+      leaf = candidate
+      break
+    }
+  }
   if (leaf?.matches('ul, ol')) {
     leaf = [...leaf.querySelectorAll('li')].filter((li) => !li.querySelector('ul, ol')).at(-1)
   } else if (leaf?.matches('blockquote')) {
@@ -180,6 +198,9 @@ export function useSmoothStreamPresentation(options: {
 }) {
   const positioned = ref(false)
   const fading = ref(false)
+  // True while the leading block of the active tail (or a lineIn mask sweep) is still fading,
+  // so block freezing waits until the candidate prefix finishes fading instead of snapping opacity.
+  const headFading = ref(false)
   // Text laid out that the caret has not reached yet: not on screen.
   const unreached = ref(false)
   const cursor = shallowRef<HTMLElement | null>(null)
@@ -196,8 +217,15 @@ export function useSmoothStreamPresentation(options: {
   })
   const pending = computed(() => fading.value || motion.moving.value)
   let changed = false
+  let hadContent = false
   let previousHtml = ''
   let previousText: string | undefined = ''
+  let previousBlocks: { html: string; text: string }[] = []
+  let activeSegmentKey: string | undefined
+  let activeSettledLength = 0
+  let activeSettledBlocks = 0
+  let pendingDroppedBlocks = 0
+  let tailShiftMode: 'none' | 'settled' | 'reset' = 'none'
   let reveals: Reveal[] = []
   let fadeTimer: ReturnType<typeof setTimeout> | undefined
   let observers: { disconnect(): void }[] = []
@@ -221,7 +249,11 @@ export function useSmoothStreamPresentation(options: {
   // chunk renders after the stream ends, while a resync of a settled message never fades.
   watch(
     options.displayed,
-    () => {
+    (next, prev) => {
+      if (prev && !next.startsWith(prev) && next.length < prev.length) {
+        // Full non-append replacement / clear resets initial-content guard.
+        if (!next.trim()) hadContent = false
+      }
       changed ||= options.live.value
     },
     { flush: 'sync' }
@@ -473,6 +505,7 @@ export function useSmoothStreamPresentation(options: {
         span.style.opacity = String(opacity)
       }
     }
+    if (headFading.value) updateHeadFading(now)
     if (moving && typeof requestAnimationFrame === 'function')
       fadeFrame = requestAnimationFrame(paintFades)
   }
@@ -491,10 +524,40 @@ export function useSmoothStreamPresentation(options: {
     for (const reveal of reveals) if (reveal.born === undefined) release(reveal, now)
   }
 
+  const updateHeadFading = (now = performance.now()) => {
+    if (lineFrame !== undefined || appearing) {
+      headFading.value = true
+      return
+    }
+    if (!reveals.length) {
+      headFading.value = false
+      return
+    }
+    // Guard every block strictly before the final 2 blocks (the entire candidate settled
+    // prefix), or block 0 when <= 2 blocks exist so a 3rd block arriving mid-fade cannot
+    // snap it. Blocks at the active frontier still stream without starving settlement.
+    const nonWsBlocks: { end: number }[] = []
+    let offset = 0
+    for (const block of previousBlocks) {
+      offset += block.text.length
+      if (block.html.trim()) nonWsBlocks.push({ end: offset })
+    }
+    const guardCount =
+      nonWsBlocks.length >= 3 ? nonWsBlocks.length - 2 : Math.min(1, nonWsBlocks.length)
+    const guardedEnd = guardCount > 0 ? nonWsBlocks[guardCount - 1]!.end : 0
+    headFading.value =
+      guardedEnd > 0 &&
+      reveals.some(
+        (r) =>
+          r.start < guardedEnd && (r.born === undefined || now - r.born < STREAM_REVEAL_DURATION)
+      )
+  }
+
   const holdFade = (now: number) => {
     clearTimeout(fadeTimer)
     unreached.value = reveals.some((reveal) => reveal.born === undefined)
     fading.value = reveals.length > 0
+    updateHeadFading(now)
     if (!fading.value) return
     const waiting = reveals.filter((reveal) => reveal.born === undefined)
     if (waiting.length) {
@@ -513,6 +576,8 @@ export function useSmoothStreamPresentation(options: {
     const until = Math.max(...reveals.map((reveal) => reveal.born!)) + STREAM_REVEAL_DURATION
     fadeTimer = setTimeout(() => {
       fading.value = false
+      reveals = []
+      updateHeadFading()
       unwrapFades()
     }, until - now)
   }
@@ -582,6 +647,7 @@ export function useSmoothStreamPresentation(options: {
       if (t >= end) {
         root.style.removeProperty('mask-image')
         root.style.removeProperty('-webkit-mask-image')
+        updateHeadFading()
         return
       }
       // A unit is one shade top to bottom; what streams in under the last takes its shade.
@@ -599,13 +665,142 @@ export function useSmoothStreamPresentation(options: {
     return true
   }
 
+  /**
+   * Aligns the local tail diff baseline synchronously when a settled chunk freezes
+   * or when the active streaming segment changes, without touching channel-level
+   * `unreached` / `fading` or re-triggering the initial `lineIn` sweep.
+   */
+  const syncTailBoundary = (boundary: {
+    segmentKey: string
+    settledLength: number
+    settledBlockCount: number
+  }) => {
+    if (activeSegmentKey === undefined) {
+      activeSegmentKey = boundary.segmentKey
+      activeSettledLength = boundary.settledLength
+      activeSettledBlocks = boundary.settledBlockCount
+      return
+    }
+    if (
+      boundary.segmentKey === activeSegmentKey &&
+      boundary.settledLength === activeSettledLength
+    ) {
+      return
+    }
+    if (boundary.segmentKey !== activeSegmentKey) {
+      activeSegmentKey = boundary.segmentKey
+      activeSettledLength = boundary.settledLength
+      activeSettledBlocks = boundary.settledBlockCount
+      pendingDroppedBlocks = 0
+      previousText = ''
+      previousHtml = ''
+      previousBlocks = []
+      sanitizeStreaming = undefined
+      tailShiftMode = 'none'
+      return
+    }
+    if (boundary.settledLength > activeSettledLength) {
+      pendingDroppedBlocks += Math.max(0, boundary.settledBlockCount - activeSettledBlocks)
+      activeSettledLength = boundary.settledLength
+      activeSettledBlocks = boundary.settledBlockCount
+      tailShiftMode = 'settled'
+    } else {
+      // Fallback to unsplit preview (e.g., reference definition arrived or non-append rewrite).
+      activeSettledLength = boundary.settledLength
+      activeSettledBlocks = boundary.settledBlockCount
+      pendingDroppedBlocks = 0
+      tailShiftMode = 'reset'
+      sanitizeStreaming = undefined
+    }
+  }
+
+  /**
+   * When a prefix of the active tail moves into a settled preview, drop the exact
+   * leading blocks from `previousBlocks` / `previousText` and shift active `reveals`
+   * so untouched blocks in the remaining tail never re-fade.
+   *
+   * Skips whitespace-only `#text` separator nodes (`\n`) between HTML blocks and probes
+   * the exact settled block-count delta first so repeated identical paragraphs align
+   * unambiguously even when the final retained block grows on the same frame.
+   */
+  const dropSettledPrefix = (
+    nextBlocks: readonly { html: string; text: string }[],
+    expectedDrop: number
+  ) => {
+    const prevContent: { html: string; text: string; offset: number }[] = []
+    let prevOffset = 0
+    for (const block of previousBlocks) {
+      if (block.html.trim()) {
+        prevContent.push({ html: block.html, text: block.text, offset: prevOffset })
+      }
+      prevOffset += block.text.length
+    }
+    const nextContent = nextBlocks.filter((b) => b.html.trim())
+    if (!prevContent.length || !nextContent.length) {
+      previousText = ''
+      reveals = []
+      return
+    }
+    const prevLen = prevContent.length
+    const nextLen = nextContent.length
+    const matchesAt = (d: number) => {
+      if (d < 1 || d >= prevLen) return false
+      const kept = prevLen - d
+      if (kept > nextLen) return false
+      for (let j = 0; j < kept - 1; j++) {
+        if (prevContent[d + j]!.html !== nextContent[j]!.html) return false
+      }
+      const prevLast = prevContent[prevLen - 1]!
+      const nextLast = nextContent[kept - 1]!
+      if (nextLast.html === prevLast.html) return true
+      if (prevLast.text.length > 0) return nextLast.text.startsWith(prevLast.text)
+      return nextLast.text === '' && nextLast.html.slice(0, 6) === prevLast.html.slice(0, 6)
+    }
+
+    let drop = -1
+    if (expectedDrop >= 1 && matchesAt(expectedDrop)) {
+      drop = expectedDrop
+    } else {
+      const anchor = Math.max(1, Math.min(prevLen - 1, expectedDrop || 1))
+      for (let dist = 0; dist < prevLen; dist++) {
+        if (matchesAt(anchor + dist)) {
+          drop = anchor + dist
+          break
+        }
+        if (dist > 0 && matchesAt(anchor - dist)) {
+          drop = anchor - dist
+          break
+        }
+      }
+    }
+    if (drop < 0) {
+      previousText = ''
+      reveals = []
+      return
+    }
+    const droppedChars = prevContent[drop]!.offset
+    const prevFull = previousText ?? previousBlocks.map((b) => b.text).join('')
+    previousText = prevFull.slice(droppedChars)
+    const shifted: Reveal[] = []
+    for (const reveal of reveals) {
+      if (reveal.end <= droppedChars) continue
+      shifted.push({
+        ...reveal,
+        start: Math.max(0, reveal.start - droppedChars),
+        end: reveal.end - droppedChars,
+      })
+    }
+    reveals = shifted
+  }
+
   /** md-editor's `sanitize` hook: one sanitizing parse serves both safety and the fade. */
   const renderHtml = (html: string) => {
     const now = performance.now()
-    // Text appearing where there was none, or catching up: it may be several lines (lineIn).
+    // Text appearing where there was none (first content only), or catching up: it may be several lines (lineIn).
     if (
       changed &&
-      (options.catchUp?.() || (!previousText && !previousHtml.replace(/<[^>]*>/g, '').trim()))
+      (options.catchUp?.() ||
+        (!hadContent && !previousText && !previousHtml.replace(/<[^>]*>/g, '').trim()))
     )
       appearing = true
     const animate = changed && !reducedMotion()
@@ -623,17 +818,31 @@ export function useSmoothStreamPresentation(options: {
       sanitizeStreaming ??= createStreamingSanitizer(plainText, options.sanitize)
     else sanitizeStreaming = undefined
     const blocks = sanitizeStreaming?.(html)
+    const shift = tailShiftMode
+    const droppedBlocks = pendingDroppedBlocks
+    tailShiftMode = 'none'
+    pendingDroppedBlocks = 0
     // Nothing fading: skip the text walk entirely.
     if (!blocks || (!animate && !reveals.length)) {
       previousHtml = blocks
         ? blocks.map((block) => block.html).join('')
         : sanitizeMarkdownHtml(html, options.sanitize)
+      previousBlocks = blocks ? [...blocks] : []
+      if (previousHtml.replace(/<[^>]*>/g, '').trim()) hadContent = true
       previousText = undefined
       holdFade(now)
       return previousHtml
     }
     const text = blocks.map((block) => block.text).join('')
-    if (animate) {
+    if (text.trim()) hadContent = true
+    if (shift === 'settled') {
+      dropSettledPrefix(blocks, droppedBlocks)
+    } else if (shift === 'reset') {
+      // Unsplit fallback expanded the preview back to the full document: snap without re-fading.
+      previousText = text
+      reveals = []
+    }
+    if (animate && shift !== 'reset') {
       const previous =
         previousText ??
         (() => {
@@ -644,6 +853,7 @@ export function useSmoothStreamPresentation(options: {
       track(previous, text, now)
     }
     previousText = text
+    previousBlocks = [...blocks]
     // Only blocks under a fade are parsed again; the rest reuse their sanitized HTML.
     let offset = 0
     const parts = blocks.map((block) => {
@@ -669,5 +879,5 @@ export function useSmoothStreamPresentation(options: {
     if (lineFrame !== undefined) cancelAnimationFrame(lineFrame)
     disconnectObservers()
   })
-  return { pending, positioned, renderHtml, unreached }
+  return { pending, positioned, renderHtml, unreached, headFading, syncTailBoundary }
 }

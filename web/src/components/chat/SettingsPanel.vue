@@ -176,7 +176,7 @@
             <!-- Not logged in -->
             <template v-else-if="!user">
               <p class="text-sm text-ink-2">未登录</p>
-              <button class="ms-btn ms-btn-quiet mt-2" @click="login">登录</button>
+              <button type="button" class="ms-btn ms-btn-quiet mt-2" @click="login">登录</button>
             </template>
 
             <!-- User info -->
@@ -189,7 +189,10 @@
                 @change="handleAvatarUpload"
               />
               <button
-                class="relative w-16 h-16 rounded-full group cursor-pointer"
+                type="button"
+                class="relative w-16 h-16 rounded-full group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mark focus-visible:ring-offset-2"
+                aria-label="更换头像"
+                :aria-busy="uploading || undefined"
                 :disabled="uploading"
                 @click="fileInputRef?.click()"
               >
@@ -207,14 +210,16 @@
                   {{ userInitials }}
                 </div>
                 <div
-                  class="absolute inset-0 rounded-full bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+                  class="absolute inset-0 rounded-full bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150"
+                  aria-hidden="true"
                 >
                   <Loader2 v-if="uploading" :size="20" class="animate-spin text-white" />
                   <Camera v-else :size="20" class="text-white" />
                 </div>
               </button>
 
-              <span v-if="uploadError" class="text-xs text-danger-ink -mt-1">
+              <span v-if="uploading" role="status" class="sr-only">正在上传头像…</span>
+              <span v-if="uploadError" role="alert" class="text-xs text-danger-ink -mt-1">
                 {{ uploadError }}
               </span>
 
@@ -225,12 +230,13 @@
               </span>
 
               <button
+                type="button"
                 class="mt-4 w-full max-w-xs py-2.5 rounded-lg bg-danger-soft text-danger-ink hover:bg-danger/18 transition-colors duration-200 text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50"
                 :disabled="loggingOut"
                 @click="handleLogout"
               >
-                <Loader2 v-if="loggingOut" :size="14" class="animate-spin" />
-                <LogOut v-else :size="14" />
+                <Loader2 v-if="loggingOut" :size="14" class="animate-spin" aria-hidden="true" />
+                <LogOut v-else :size="14" aria-hidden="true" />
                 退出登录
               </button>
             </template>
@@ -245,7 +251,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, watch, type Ref, type Component } from 'vue'
+import {
+  ref,
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  watch,
+  type Ref,
+  type Component,
+} from 'vue'
 import { Sun, Moon, Monitor, Loader2, LogOut, Camera, User } from '@/shared/icons'
 import { storeToRefs } from 'pinia'
 import { useTheme } from '@/shared/composables/useTheme'
@@ -558,8 +573,18 @@ const refreshAllPills = () => {
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024 // 5 MB
 const ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
+let uploadErrorTimer: ReturnType<typeof setTimeout> | undefined
+let unmounted = false
 const clearUploadError = () => {
+  clearTimeout(uploadErrorTimer)
+  uploadErrorTimer = undefined
   uploadError.value = ''
+}
+const showUploadError = (message: string) => {
+  if (unmounted) return
+  clearTimeout(uploadErrorTimer)
+  uploadError.value = message
+  uploadErrorTimer = setTimeout(clearUploadError, 4000)
 }
 
 const handleAvatarUpload = async (event: Event) => {
@@ -569,25 +594,22 @@ const handleAvatarUpload = async (event: Event) => {
   if (!file) return
 
   if (!ALLOWED_TYPES.has(file.type)) {
-    uploadError.value = '仅支持 PNG、JPEG、GIF、WebP 格式'
-    setTimeout(clearUploadError, 4000)
+    showUploadError('仅支持 PNG、JPEG、GIF、WebP 格式')
     return
   }
   if (file.size > MAX_AVATAR_SIZE) {
-    uploadError.value = '文件大小不能超过 5MB'
-    setTimeout(clearUploadError, 4000)
+    showUploadError('文件大小不能超过 5MB')
     return
   }
 
   uploading.value = true
-  uploadError.value = ''
+  clearUploadError()
   try {
     await uploadAvatar(file)
     bumpAvatarVersion()
     avatarFailed.value = false
   } catch {
-    uploadError.value = '上传失败，请重试'
-    setTimeout(clearUploadError, 4000)
+    showUploadError('上传失败，请重试')
   } finally {
     uploading.value = false
   }
@@ -611,9 +633,13 @@ watch(
 
 onMounted(() => {
   avatarFailed.value = false
-  uploadError.value = ''
+  clearUploadError()
   uploading.value = false
   nextTick(refreshAllPills)
+})
+onUnmounted(() => {
+  unmounted = true
+  clearTimeout(uploadErrorTimer)
 })
 </script>
 

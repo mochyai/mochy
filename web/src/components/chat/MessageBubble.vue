@@ -81,6 +81,7 @@ import { isChatImageAttachment } from '@/features/chat/utils/chatImages'
 import { provideMessageTurn } from './image/imageFold'
 import { useMessageImages } from './image/useMessageImages'
 import AssistantMarkdownSegments from './messageBubble/AssistantMarkdownSegments.vue'
+import StreamingMarkdown from './messageBubble/StreamingMarkdown.vue'
 import { useMarkdownAttachments } from './messageBubble/useMarkdownAttachments'
 import { useReplySplit } from './messageBubble/replySplit'
 
@@ -529,6 +530,34 @@ const contentCursor = useStreamCursor({
 const liveSanitize = (html: string) =>
   contentCursor.trackRenderedHtml(contentPresentation.renderHtml(html))
 const restingSanitize = (html: string) => sanitizeMarkdownHtml(html, attachmentSanitize)
+// Latch freeze mode once a reply actually streams so settled chunks stay mounted across
+// streaming -> sent with zero DOM teardown or layout jump, while history stays single-preview.
+const shouldFreezeContent = () =>
+  isStreaming.value || (contentPending.value && !animateInitialContent.value)
+const everStreamedContent = ref(shouldFreezeContent())
+watch(
+  shouldFreezeContent,
+  (live) => {
+    if (live) everStreamedContent.value = true
+  },
+  { flush: 'sync' }
+)
+const shouldFreezeReasoning = () =>
+  (isStreaming.value && isThinking.value) || (reasoningPending.value && !animateInitialReasoning)
+const everStreamedReasoning = ref(shouldFreezeReasoning())
+watch(
+  shouldFreezeReasoning,
+  (live) => {
+    if (live) everStreamedReasoning.value = true
+  },
+  { flush: 'sync' }
+)
+const contentHoldFreeze = computed(
+  () => contentView.value?.fastForward === true || contentPresentation.headFading.value
+)
+const reasoningHoldFreeze = computed(
+  () => reasoningView.value?.fastForward === true || reasoningPresentation.headFading.value
+)
 const contentCursorShown = computed(
   () => contentCursor.visible.value && contentPresentation.positioned.value
 )
@@ -538,24 +567,16 @@ const contentCursorClass = computed(() => ({
   'is-exiting': contentCursor.exiting.value,
   'is-handing-off': contentCursor.handingOff.value,
 }))
-const contentPreviewProps = computed(() => ({
-  theme: markdownTheme.value,
-  language: 'zh-CN',
-  showCodeRowNumber: true,
-  codeTheme: 'github',
-  previewTheme: 'default',
-  customIcon: markdownIcons,
-  codeFoldable: false,
-}))
 const reasoningCursor = useStreamCursor({
   motionPending: reasoningPresentation.pending,
   receiving: computed(() => streamConnected.value && isThinking.value),
   pending: reasoningPending,
   displayed: displayReasoning,
 })
-// Stable sanitizer reference so body token updates do not force reasoning MdPreview to re-sanitize.
+// Stable sanitizer references so body token updates do not force reasoning MdPreview to re-sanitize.
 const reasoningSanitize = (html: string) =>
   reasoningCursor.trackRenderedHtml(reasoningPresentation.renderHtml(html))
+const reasoningRestingSanitize = (html: string) => sanitizeMarkdownHtml(html)
 
 const assistantHandoffActive = ref(false)
 const { active: toolDetailsMotionActive } = useToolBubbleMotion()
@@ -861,6 +882,11 @@ watch(
       :preview-id="reasoningPreviewId"
       :display-reasoning="displayReasoning"
       :sanitize="reasoningSanitize"
+      :resting-sanitize="reasoningRestingSanitize"
+      :freeze="everStreamedReasoning"
+      :hold-freeze="reasoningHoldFreeze"
+      :on-tail-boundary="reasoningPresentation.syncTailBoundary"
+      :on-unchanged-tail="reasoningCursor.acknowledgeRender"
       :markdown-theme="markdownTheme"
       :is-thinking="isThinking"
       :reasoning-title="reasoningTitle"
@@ -978,12 +1004,19 @@ watch(
             @load.capture="onTextImageEvent"
             @error.capture="onTextImageEvent"
           >
-            <MdPreview
-              :key="attachmentTextVersion"
+            <StreamingMarkdown
               :editor-id="previewId"
-              :model-value="bubbleMarkdown"
-              :sanitize="leadIsLast ? liveSanitize : restingSanitize"
-              v-bind="contentPreviewProps"
+              :markdown="bubbleMarkdown"
+              :freeze="everStreamedContent"
+              :hold-freeze="contentHoldFreeze"
+              :active="leadIsLast"
+              segment-key="lead"
+              :live-sanitize="liveSanitize"
+              :resting-sanitize="restingSanitize"
+              :attachment-version="attachmentTextVersion"
+              :theme="markdownTheme"
+              :on-tail-boundary="contentPresentation.syncTailBoundary"
+              :on-unchanged-tail="contentCursor.acknowledgeRender"
             />
             <span
               v-show="leadIsLast && contentCursorShown"
@@ -1016,12 +1049,19 @@ watch(
                 @load.capture="onTextImageEvent"
                 @error.capture="onTextImageEvent"
               >
-                <MdPreview
-                  :key="attachmentTextVersion"
+                <StreamingMarkdown
                   :editor-id="`${previewId}-${partKey}`"
-                  :model-value="markdown"
-                  :sanitize="last ? liveSanitize : restingSanitize"
-                  v-bind="contentPreviewProps"
+                  :markdown="markdown"
+                  :freeze="everStreamedContent"
+                  :hold-freeze="contentHoldFreeze"
+                  :active="last"
+                  :segment-key="partKey"
+                  :live-sanitize="liveSanitize"
+                  :resting-sanitize="restingSanitize"
+                  :attachment-version="attachmentTextVersion"
+                  :theme="markdownTheme"
+                  :on-tail-boundary="contentPresentation.syncTailBoundary"
+                  :on-unchanged-tail="contentCursor.acknowledgeRender"
                 />
                 <span
                   v-if="last"
