@@ -15,24 +15,36 @@ $base = $DownloadUrl.TrimEnd('/')
 # A 32-bit PowerShell on 64-bit Windows reports x86 here; the WOW64 variable has the real one.
 $cpu = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $arch = switch ($cpu) {
-    'AMD64' { 'amd64' }
+    'AMD64' { 'x64' }
     'ARM64' { 'arm64' }
     default { throw "mochy install: unsupported CPU $cpu" }
 }
-$file = "mochy-windows-$arch.exe"
+$file = "mochy-cli-windows-$arch.exe"
 $dir = Join-Path $env:LOCALAPPDATA 'mochy'
 $exe = Join-Path $dir 'mochy.exe'
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
+    $sumsPath = Join-Path $tmp 'SHA256SUMS'
+    Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS" -OutFile $sumsPath
+    $sums = Get-Content -LiteralPath $sumsPath
+    $findHash = {
+        param([string]$target)
+        $sums |
+            ForEach-Object { $f = -split $_; if ($f.Count -eq 2 -and $f[1].TrimStart('*') -eq $target) { $f[0] } } |
+            Select-Object -First 1
+    }
+    $want = & $findHash $file
+    if (-not $want -and $arch -eq 'arm64') {
+        $fallback = 'mochy-cli-windows-x64.exe'
+        $want = & $findHash $fallback
+        if ($want) { $file = $fallback }
+    }
+    if (-not $want) { throw "mochy install: $file is not available in $base" }
+
     Write-Host "Downloading $file from $base"
     Invoke-WebRequest -UseBasicParsing "$base/$file" -OutFile (Join-Path $tmp $file)
-    Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
-    $want = Get-Content (Join-Path $tmp 'SHA256SUMS') |
-        ForEach-Object { $f = -split $_; if ($f.Count -eq 2 -and $f[1].TrimStart('*') -eq $file) { $f[0] } } |
-        Select-Object -First 1
-    if (-not $want) { throw "mochy install: $file is not listed in SHA256SUMS" }
     $got = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $file)).Hash
     if ($got -ne $want) { throw "mochy install: checksum mismatch for $file" }
 

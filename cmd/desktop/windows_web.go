@@ -94,6 +94,9 @@ func (w *windows) applyWindowSpecTo(all []application.Window, create func(title,
 		if spec.html != "" && spec.script != "" {
 			win.ExecJS(spec.script)
 		}
+		if spec.html != "" {
+			w.injectFrameScript(win)
+		}
 		if spec.bindCardWin {
 			w.mu.Lock()
 			if w.card.active && w.card.single {
@@ -113,6 +116,7 @@ func (w *windows) applyWindowSpecTo(all []application.Window, create func(title,
 				// inline <script> tags; ExecJS runs the idempotent init script.
 				win.ExecJS(spec.script)
 			}
+			w.injectFrameScript(win)
 			return
 		}
 		if spec.pageURL != nil {

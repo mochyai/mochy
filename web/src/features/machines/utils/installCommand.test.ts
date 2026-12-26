@@ -4,6 +4,7 @@ import {
   normalizePairingUrl,
   quotePosixShell,
   quotePowerShell,
+  resolveClientScriptBaseUrl,
 } from './installCommand'
 
 describe('installCommand', () => {
@@ -66,6 +67,39 @@ describe('installCommand', () => {
     expect(ps).not.toBeNull()
     expect(ps).not.toContain('\u2019')
     expect(ps).toContain('%E2%80%99')
+  })
+
+  it('resolves GitHub Releases download URLs to raw.githubusercontent.com scripts while preserving --download-url', () => {
+    const latestDl = 'https://github.com/mochyai/mochy/releases/latest/download'
+    expect(resolveClientScriptBaseUrl(latestDl)).toBe(
+      'https://raw.githubusercontent.com/mochyai/mochy/main/scripts/client'
+    )
+    expect(buildInstallCommand(latestDl, 'https://app.example.com', false)).toBe(
+      "curl -fsSL 'https://raw.githubusercontent.com/mochyai/mochy/main/scripts/client/install.sh' | sh -s -- --server 'https://app.example.com' --download-url 'https://github.com/mochyai/mochy/releases/latest/download'"
+    )
+    expect(buildInstallCommand(latestDl, 'https://app.example.com', true)).toBe(
+      "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/mochyai/mochy/main/scripts/client/install.ps1'))) -Server 'https://app.example.com' -DownloadUrl 'https://github.com/mochyai/mochy/releases/latest/download'"
+    )
+
+    const taggedDl = 'https://github.com/mochyai/mochy/releases/download/v0.7.3'
+    expect(resolveClientScriptBaseUrl(taggedDl)).toBe(
+      'https://raw.githubusercontent.com/mochyai/mochy/v0.7.3/scripts/client'
+    )
+    expect(buildInstallCommand(taggedDl, 'https://app.example.com', false)).toBe(
+      "curl -fsSL 'https://raw.githubusercontent.com/mochyai/mochy/v0.7.3/scripts/client/install.sh' | sh -s -- --server 'https://app.example.com' --download-url 'https://github.com/mochyai/mochy/releases/download/v0.7.3'"
+    )
+    expect(buildInstallCommand(taggedDl, 'https://app.example.com', true)).toBe(
+      "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/mochyai/mochy/v0.7.3/scripts/client/install.ps1'))) -Server 'https://app.example.com' -DownloadUrl 'https://github.com/mochyai/mochy/releases/download/v0.7.3'"
+    )
+
+    const customMirror = 'https://mirror.example.com/mochy/client'
+    expect(resolveClientScriptBaseUrl(customMirror)).toBe(customMirror)
+    expect(buildInstallCommand(customMirror, 'https://app.example.com', false)).toBe(
+      "curl -fsSL 'https://mirror.example.com/mochy/client/install.sh' | sh -s -- --server 'https://app.example.com' --download-url 'https://mirror.example.com/mochy/client'"
+    )
+    expect(buildInstallCommand(customMirror, 'https://app.example.com', true)).toBe(
+      "& ([scriptblock]::Create((irm 'https://mirror.example.com/mochy/client/install.ps1'))) -Server 'https://app.example.com' -DownloadUrl 'https://mirror.example.com/mochy/client'"
+    )
   })
 
   it('returns null when either downloadUrl or serverUrl fails validation', () => {

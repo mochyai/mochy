@@ -188,12 +188,17 @@ func (w *windows) navigationScripts(win application.Window) []string {
 }
 
 func (w *windows) onNavigationFinished(win application.Window) {
+	w.injectFrameScript(win)
 	for _, script := range w.navigationScripts(win) {
 		win.ExecJS(script)
 	}
 }
 
 func (w *windows) handleRawMessage(win application.Window, message string, originInfo *application.OriginInfo) {
+	if act, ok := parseFrameAction(message, w.windowFrameToken(win), originInfo); ok {
+		w.handleFrameAction(win, act)
+		return
+	}
 	w.mu.Lock()
 	mode := w.mode
 	card := w.card
