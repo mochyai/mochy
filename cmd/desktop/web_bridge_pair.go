@@ -239,9 +239,6 @@ func (w *windows) navigationScripts(win application.Window) []string {
 		return nil
 	}
 	scripts := []string{script}
-	if runtime.GOOS == "windows" {
-		scripts = append(scripts, windowsDocStartAuthGuardJS)
-	}
 	if w.ctrl != nil {
 		if pairScript := w.ctrl.pendingPairScript(webURL); pairScript != "" {
 			scripts = append(scripts, pairScript)
@@ -312,8 +309,12 @@ func (w *windows) onNavigationFinished(win application.Window) {
 	}
 	w.ensureWindowRuntimeReady(win)
 	w.injectFrameScript(win)
-	for _, script := range w.navigationScripts(win) {
+	scripts := w.navigationScripts(win)
+	for _, script := range scripts {
 		win.ExecJS(script)
+	}
+	if runtime.GOOS == "windows" && len(scripts) > 0 {
+		win.ExecJS(windowsDocStartAuthGuardJS)
 	}
 }
 
