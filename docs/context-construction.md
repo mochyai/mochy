@@ -4,7 +4,7 @@
 
 本文描述 Mochy 模型请求上下文构建（Context Construction）的完整重设计，以及与之耦合的 `tools` 装配收敛、前置历史清理、桌面形态能力收敛（云空间、技能、容器页、记忆）与两层前缀缓存守卫方案。
 
-文中包路径相对模块根并省略 `internal/` 前缀（与 `AGENTS.md`、`docs/architecture/05-layout.md` 一致）。设计基线核对自 `origin/feat/desktop-shell`（`6c84406`）合入 `origin/main`（`5db5b46`）后的代码。
+文中包路径相对模块根并省略 `internal/` 前缀（与 `AGENTS.md`、`internal/testkit/layers/layers.go` 一致）。设计基线核对自 `origin/feat/desktop-shell`（`6c84406`）合入 `origin/main`（`5db5b46`）后的代码。
 
 ---
 

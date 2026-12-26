@@ -5,12 +5,14 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   buildComponentGraphs,
+  checkFrontendDocRefs,
   collectFiles,
   extractImports,
   findCycles,
 } from './architectureChecks'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+const webRoot = resolve(root, '..')
 
 describe('dependency boundaries', () => {
   it('keeps shared below features, features below the application shell, and render helpers free of API adapters', () => {
@@ -143,6 +145,12 @@ describe('component domain boundaries and cycles', () => {
       }
     }
     expect(violations).toEqual([])
+  })
+})
+
+describe('frontend living documentation references', () => {
+  it('keeps every file path and markdown link in web/AGENTS.md and active web/docs/ valid', () => {
+    expect(checkFrontendDocRefs(webRoot)).toEqual([])
   })
 })
 

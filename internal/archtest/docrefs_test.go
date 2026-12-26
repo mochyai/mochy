@@ -36,10 +36,11 @@ func TestVerificationDocTestsExist(t *testing.T) {
 	}
 }
 
-// TestActiveDocsRefsExist checks that active docs under docs/*.md and
-// docs/knowledge/*.md do not carry stale test references, and that living
-// reference docs (principles, decisions, verification, knowledge) do not carry
-// stale Go file paths or file-qualified symbol declarations.
+// TestActiveDocsRefsExist checks that active docs (root AGENTS.md, docs/*.md,
+// and docs/knowledge/*.md) do not carry stale test references, and that living
+// reference docs (AGENTS.md, principles, decisions, verification, knowledge)
+// do not carry stale Go file paths, file-qualified symbol declarations, or
+// broken relative Markdown links.
 func TestActiveDocsRefsExist(t *testing.T) {
 	t.Parallel()
 	errs, err := checkActiveDocsRefs(moduleRoot, historicalDeletedDocPaths)
@@ -51,9 +52,10 @@ func TestActiveDocsRefsExist(t *testing.T) {
 	}
 }
 
-// livingPathDocs are the living reference docs whose Go file path and symbol
-// references must stay synchronized with current source code.
+// livingPathDocs are the living reference docs whose Go file path, symbol, and
+// relative Markdown link references must stay synchronized with current source code.
 var livingPathDocs = map[string]bool{
+	"AGENTS.md":            true,
 	"docs/principles.md":   true,
 	"docs/decisions.md":    true,
 	"docs/verification.md": true,
@@ -85,9 +87,16 @@ type docGoSymbolRef struct {
 	raw  string
 }
 
+type docMarkdownLinkRef struct {
+	line int
+	href string
+	raw  string
+}
+
 var (
 	inlineCodeRe = regexp.MustCompile("`([^`]+)`")
 	strikeRe     = regexp.MustCompile("~~[^~]+~~")
+	mdLinkRe     = regexp.MustCompile(`!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 	docTestRefRe = regexp.MustCompile(`^(?:([a-z][a-z0-9_]*)\.)?(Test[A-Z0-9_][A-Za-z0-9_]*)$`)
 	docGoFileRe  = regexp.MustCompile(`^([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+\.go)$`)
 	docGoSymRe   = regexp.MustCompile("`([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+\\.go)`\\s*(?:的|里的)\\s*`([A-Za-z_][A-Za-z0-9_.]*(?:\\([^`]*\\))?)`")
@@ -138,6 +147,38 @@ func extractDocGoRefs(doc string) ([]docGoFileRef, []docGoSymbolRef) {
 		}
 	}
 	return files, syms
+}
+
+func extractDocMarkdownLinks(doc string) []docMarkdownLinkRef {
+	var links []docMarkdownLinkRef
+	for i, cleaned := range docProseLines(doc) {
+		for _, m := range mdLinkRe.FindAllStringSubmatch(cleaned, -1) {
+			raw := strings.TrimSpace(m[1])
+			if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "mailto:") {
+				continue
+			}
+			lower := strings.ToLower(raw)
+			if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+				continue
+			}
+			href := raw
+			if cut, _, ok := strings.Cut(href, "#"); ok {
+				href = cut
+			}
+			if cut, _, ok := strings.Cut(href, "?"); ok {
+				href = cut
+			}
+			if href == "" {
+				continue
+			}
+			links = append(links, docMarkdownLinkRef{
+				line: i + 1,
+				href: href,
+				raw:  raw,
+			})
+		}
+	}
+	return links
 }
 
 // docProseLines splits doc into lines, replacing fenced code blocks with empty
@@ -290,8 +331,18 @@ func checkActiveDocsRefs(root string, historical map[string]string) ([]string, e
 				errs = append(errs, fmt.Sprintf("%s:%d: symbol %q not declared in %s", rel, ref.line, ref.raw, ref.path))
 			}
 		}
+		docDir := filepath.Dir(filepath.Join(root, filepath.FromSlash(rel)))
+		for _, link := range extractDocMarkdownLinks(doc) {
+			target := filepath.Join(docDir, filepath.FromSlash(link.href))
+			if _, err := os.Stat(target); err != nil {
+				errs = append(errs, fmt.Sprintf("%s:%d: broken markdown link %q", rel, link.line, link.raw))
+			}
+		}
 	}
 	for _, p := range sortedKeys(historical) {
+		if resolveRepoGoFile(root, p) != "" {
+			errs = append(errs, fmt.Sprintf("historicalDeletedDocPaths: %q exists on disk; remove it", p))
+		}
 		if !seenHistorical[p] {
 			errs = append(errs, fmt.Sprintf("historicalDeletedDocPaths: %q is no longer referenced in living docs; remove it", p))
 		}
@@ -301,6 +352,9 @@ func checkActiveDocsRefs(root string, historical map[string]string) ([]string, e
 
 func collectActiveDocs(root string) ([]string, error) {
 	var docs []string
+	if st, err := os.Stat(filepath.Join(root, "AGENTS.md")); err == nil && !st.IsDir() {
+		docs = append(docs, "AGENTS.md")
+	}
 	for _, dir := range []string{"docs", "docs/knowledge"} {
 		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
 		if os.IsNotExist(err) {
@@ -526,17 +580,23 @@ import "testing"
 func TestAlphaOK(t *testing.T) {}
 `,
 		"cmd/demo/main.go": "package main\nfunc main() {}\n",
+		"AGENTS.md": strings.Join([]string{
+			"See [decisions](docs/decisions.md) and [external](https://example.com) and [anchor](#top).",
+			"Bad link: [missing](docs/missing.md).",
+			"Bad agents file: `alpha/no_agents_file.go`.",
+			"Bad agents test: `TestGoneInAgents`.",
+		}, "\n"),
 		"docs/decisions.md": strings.Join([]string{
-			"Valid refs: `TestAlphaOK`, `alpha/foo.go` 的 `Limit`，`alpha/foo.go` 里的 `table`，`alpha/foo.go` 的 `Worker.Run`，`alpha/foo.go` 的 `Helper(n)`，`cmd/demo/main.go`。",
+			"Valid refs: `TestAlphaOK`, `alpha/foo.go` 的 `Limit`，`alpha/foo.go` 里的 `table`，`alpha/foo.go` 的 `Worker.Run`，`alpha/foo.go` 的 `Helper(n)`，`cmd/demo/main.go`，[guide](knowledge/guide.md#sec).",
 			"External SDK ignored: `models/components/chatrequest.go`, `internal/config/sdkconfiguration.go`.",
-			"Historical allowed: `internal/alpha/retired.go`.",
+			"Historical allowed: `internal/alpha/retired.go` and `internal/alpha/foo.go`.",
 			"Struck through ignored: ~~`alpha/gone.go` 的 `Gone`~~.",
 			"```go",
 			"`alpha/in_fence.go` 的 `Missing`",
 			"```",
 			"Bad file: `alpha/missing.go` and `cmd/demo/missing.go`.",
 			"Bad symbol: `alpha/foo.go` 的 `Switchable` and `alpha/foo.go` 的 `Worker.Missing`.",
-			"Bad test: `TestGoneInDecisions`.",
+			"Bad test: `TestGoneInDecisions` and [broken](./no_such.md).",
 		}, "\n"),
 		"docs/knowledge/guide.md": strings.Join([]string{
 			"Good: `internal/alpha/foo.go` 的 `Worker.Ready`.",
@@ -558,6 +618,7 @@ func TestAlphaOK(t *testing.T) {}
 
 	historical := map[string]string{
 		"internal/alpha/retired.go": "referenced historical marker",
+		"internal/alpha/foo.go":     "restored file must be flagged",
 		"internal/alpha/unused.go":  "stale historical marker",
 	}
 	got, err := checkActiveDocsRefs(dir, historical)
@@ -565,15 +626,20 @@ func TestAlphaOK(t *testing.T) {}
 		t.Fatal(err)
 	}
 	want := []string{
+		`AGENTS.md:4: referenced test "TestGoneInAgents" does not exist`,
+		`AGENTS.md:3: referenced Go file "alpha/no_agents_file.go" does not exist`,
+		`AGENTS.md:2: broken markdown link "docs/missing.md"`,
 		`docs/decisions.md:10: referenced test "TestGoneInDecisions" does not exist`,
 		`docs/decisions.md:8: referenced Go file "alpha/missing.go" does not exist`,
 		`docs/decisions.md:8: referenced Go file "cmd/demo/missing.go" does not exist`,
 		`docs/decisions.md:9: symbol "Switchable" not declared in alpha/foo.go`,
 		`docs/decisions.md:9: symbol "Worker.Missing" not declared in alpha/foo.go`,
+		`docs/decisions.md:10: broken markdown link "./no_such.md"`,
 		`docs/feature.md:1: referenced test "TestGoneInFeature" does not exist`,
 		`docs/knowledge/guide.md:4: referenced test "TestGoneInKnowledge" does not exist`,
 		`docs/knowledge/guide.md:2: referenced Go file "internal/alpha/no_such.go" does not exist`,
 		`docs/knowledge/guide.md:3: symbol "OldFunc" not declared in alpha/foo.go`,
+		`historicalDeletedDocPaths: "internal/alpha/foo.go" exists on disk; remove it`,
 		`historicalDeletedDocPaths: "internal/alpha/unused.go" is no longer referenced in living docs; remove it`,
 	}
 	if !slices.Equal(got, want) {

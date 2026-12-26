@@ -16,7 +16,7 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用。本目录（`web/`）
 2. **视觉只改被点名的项。** 顺手配套的改动先提议再做。图标不比同行文字小。（评审）
 3. **动效优化只改实现。** 已定的编排意图（谁先动、怎么衔接、何时出现）要改，先问。（评审，见 `docs/motion.md`）
 4. **视觉值只来自 token。** 颜色、字号、圆角、间距（4 的倍数）走 token；图标只用 hugeicons。（`scripts/guard/ratchet.sh` 的 tokens 规则，存量只降不升）
-5. **依赖单向。** `shared` 不依赖 `features`，`features` 不依赖 `components`/`layout`/`pages`；feature 之间新增依赖要先说明，现有的只许减少。（`src/test/architecture.test.ts`）
+5. **依赖单向。** `shared` 不依赖 `features`，`features` 不依赖 `components`/`layout`/`pages`；feature 之间新增依赖要先说明，现有的只许减少；`components/` 禁止文件级循环依赖（Tarjan SCC，含自环），顶层组件域环路仅限已登记的历史 `{chat, settings}` 强连通分量。（`src/test/architecture.test.ts`）
 6. **不擅自改变已有行为。** 新的限制、默认值、拒绝分支，先查现在怎么做、需求里有没有。删掉的线上效果逐条列出。（评审）
 7. **只适配最新一代模型，不写渠道特判。** 前端按后端给的能力描述渲染，不按模型名或渠道名分支。（评审）
 8. **用户看过的原型就是交互基线。** 正式实现与原型的任何差异都要逐条告知。（评审）
@@ -47,6 +47,7 @@ bun run guard                                                # 文件行数、�
 bun run guard:hygiene                                        # 提交前，检查暂存区（要装 gitleaks）
 bunx vitest run <改过的测试文件>                               # 单独验证新增或修改的测试
 bun run test:coverage                                        # 全量测试及覆盖率
+bun run e2e                                                  # Playwright 打桩 E2E（排除 e2e/live/；CI frontend.yml 必跑）
 ```
 
 各层测试查什么、怎样算过、性能与差分规则，见 `docs/verification.md`。
@@ -79,8 +80,8 @@ token、视觉与交互原语均由本仓直接自维护，不依赖外部无样
 
 以下存量问题按清单管理，登记现状，只许变少，新增即失败，删到 0 后转为硬禁止。
 
-- `scripts/guard/ratchet/*.txt`：按文件记录的存量计数，规则在 `scripts/guard/ratchet.conf`：散落的颜色、px 字号和非 hugeicons 图标（tokens），测试里按 CSS 类名定位元素（test_class_selectors），注释里的工单或 PR 编号（process_refs，今天为 0，即硬禁止）。
-- `src/test/architecture.test.ts` 的 feature 依赖表。
+- `scripts/guard/ratchet/*.txt`：按文件记录的存量计数，规则在 `scripts/guard/ratchet.conf`：散落的颜色（仅放过真正半透明黑白 `alpha < 1` 及 CSS mask 声明）、px 字号和非 hugeicons 图标（tokens），测试里按 CSS 类名定位元素（test_class_selectors），测试里的 Tailwind 工具类断言（test_utility_class_asserts），`e2e/live/` 禁打桩与零重试（live_e2e_no_stub），注释里的工单或 PR 编号（process_refs，今天为 0，即硬禁止）。
+- `src/test/architecture.test.ts` 的 feature 依赖表、`components/` 顶层域环路名单（`{chat, settings}`）与前端活文档引用守卫（`checkFrontendDocRefs`）。
 - `scripts/guard/hygiene-allow.txt`：卫生规则豁免，每条要能说出理由。
 
 改到一个文件时让它的计数变小是好事；让名单变长需要在 PR 里单独说明为什么不能不加。

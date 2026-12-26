@@ -479,7 +479,7 @@ TaskStop      { task_id }                    // 已有工具，签名不变；�
 | `internal/testkit/layers`、`internal/archtest` | 层号表、`einoPkgs` |
 | `internal/host/wiretest/{tool_order,kinds}_test.go` | 加入新工具、新 kind |
 | `web/src` | 面板段与 `PanelSection`、下一拍显示函数、通知类型与标签、工具卡（先拆 `toolCallFriendly.ts`）、API；`SessionPanel.test.ts` 跟着改 |
-| `docs/decisions.md`、`docs/architecture/05-layout.md`、`03-context-02-work.md`、`02-seam-08-kernel.Clock.md`、`docs/knowledge/agent-tools-reference.md` | 决策、目录树、等待上限决策的补充（两处）、与 Claude Code 的对照 |
+| `docs/decisions.md`、`internal/testkit/layers/layers.go`、`03-context-02-work.md`、`02-seam-08-kernel.Clock.md`、`docs/knowledge/agent-tools-reference.md` | 决策、层号表、等待上限决策的补充（两处）、与 Claude Code 的对照 |
 
 ## 7. 怎么证明它对
 

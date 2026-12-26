@@ -6,7 +6,7 @@
 
 - **【已强制】**：对应 CI 检查启用时，违反规则就失败。
 - **【已有·不在 CI】**：命令或脚本存在，但没人自动跑，结果靠自觉。
-- **【规划中】**：规则已定，脚本或用例还没写。
+- **【已知缺口】**：尚未机械化落地的目标能力，当前不计作门禁保护。
 
 前端检查和镜像构建见 [frontend.yml](../../.github/workflows/frontend.yml)，真前后端浏览器联调见 [live.yml](../../.github/workflows/live.yml)。按[仓库验证指南第 8 节](../../docs/verification.md)核对本次应跑的组合和发布条件。
 
@@ -23,7 +23,7 @@
 - jsdom 没有布局，也不加载 SFC 样式，几何类结论必须到真实浏览器里量；
 - 模拟器在 load 前就出帧，真机不会；冷启动、帧时序、iOS 视口类结论只认真机。
 
-**形同虚设的门禁要么进 CI，要么删。** 看起来在保护、实际不跑的检查比没有更糟，因为它让人以为有保护。覆盖率阈值原来是 30/25/20/30、CI 又不跑，等于没有；现在 CI 跑 `bun run test:coverage`，按架构层对核心逻辑通配设硬地板（见 3.5）。真前后端浏览器联调（`e2e/live/`）已独立接入 `.github/workflows/live.yml` 并做 fail-closed 核验；其余依赖 mock 的 Playwright spec 仍在 CI 外，只作手动验收工具，不计作门禁保护。
+**形同虚设的门禁要么进 CI，要么删。** 看起来在保护、实际不跑的检查比没有更糟，因为它让人以为有保护。覆盖率阈值原来是 30/25/20/30、CI 又不跑，等于没有；现在 CI 跑 `bun run test:coverage`，按架构层对核心逻辑通配设硬地板（见 3.5）。真前后端浏览器联调（`e2e/live/`）独立接入 `.github/workflows/live.yml` 并做 fail-closed 核验；打桩 Playwright E2E（`bun run e2e`，覆盖 `e2e/*.spec.ts` 并经 `testIgnore: ['**/live/**']` 隔离 live 用例）已接入 `.github/workflows/frontend.yml` 的 `e2e` 任务作为必跑门禁。
 
 **门禁只用确定性的计数，耗时只报告。** 耗时受机器负载影响，拿来判失败会天天误报。能当门禁的是字节数、调用次数、挂载行数、坐标差这类同输入必同输出的量。耗时数据只用于前后对比的报告。
 
@@ -36,7 +36,7 @@
 | 每次提交前 | 分别跑 `bun run format:check`、`bun run lint`、`bun run type-check` |
 | 新增或修改测试 | 推送前单独跑改动的测试。单测用 `bunx vitest run <文件...>`，浏览器用例见 3.4 |
 | 改了某个 e2e 用例覆盖的功能 | 跑相关用例（见 3.4） |
-| 最终候选涉及前端检查 | 跑 `bun run guard` 和 `scripts/guard/hygiene.sh --range "$BASE..HEAD"`（目标提交到合并结果），核对上述静态检查，跑 `bun run test:coverage`。按 `frontend.yml` 的平台和构建参数构建 Docker 镜像，不推送 |
+| 最终候选涉及前端检查 | 跑 `bun run guard` 和 `scripts/guard/hygiene.sh --range "$BASE..HEAD"`（目标提交到合并结果），核对上述静态检查，跑 `bun run test:coverage` 与 `bun run e2e`。按 `frontend.yml` 的平台和构建参数构建 Docker 镜像，不推送 |
 | 涉及 live 联调 | 用同一候选的带 `-race` 后端和 `bun run build` 产物，按 `live.yml` 设置路径、安装 Chromium、跑用例并核验报告（见 3.4） |
 
 - `type-check` 在 CI 里用 Node 22.12.0 跑，因为 vue-tsc 在 Bun 运行时下会解析错 `.vue` 的 prop 类型。生产构建只跑 `vite build`，不做类型检查，所以 lint job 是唯一的类型门禁。
@@ -68,6 +68,8 @@
 |---|---|
 | `src/test/architecture.test.ts` | 依赖方向：`shared/` 只能 import `shared/`；`features/` 只能 import `features/` 和 `shared/`；`components/chat/messageBubble/`、`components/chat/toolCall/` 和 `components/chat/ToolCall*` 不能 import 任何 `api` 目录（静态资源除外）。 |
 | 同上 | feature 间依赖：登记成只减不增的名单，名单外的新边失败（见下）。 |
+| 同上 | `components/` 循环依赖守卫（经 `src/test/architectureChecks.ts` 的 Tarjan SCC，含自环）：文件级零环路；顶层组件域环路仅允许已登记的历史 `{chat, settings}` 强连通分量（配合 `allowedChatImports` 边棘轮）。 |
+| 同上 | 前端活文档引用守卫（`checkFrontendDocRefs`）：`web/AGENTS.md` 与现行 `web/docs/**`（排除历史归档）中的反引号文件路径与相对 Markdown 链接必须指向仓库中真实存在的文件或目录。 |
 | 同上 | 每条 CSS 规则里 `-webkit-backdrop-filter` 写在 `backdrop-filter` 前面（生产压缩只保留一对里的最后一条，顺序反了 Chrome 就读不到）。 |
 | `src/shared/theme/palette.test.ts` | 提交进仓库的 `palette-default.css` 逐字节等于生成器输出。改调色板 token 后跑 `bun scripts/gen-palette.ts`。 |
 | `src/shared/motion/spring.test.ts` | 动效 token 样式表逐字节等于生成器输出。改动效 token 后跑 `bun scripts/gen-motion.ts`。 |
@@ -80,8 +82,8 @@ ESLint（`eslint.config.js`）另有一组 `no-restricted-imports`：feature 不
 已知缺口：
 
 - 【已强制】`architecture.test.ts` 的 `feature dependencies` 把今天存在的 feature 间依赖边登记成名单：出现新边就失败，名单里的边消失了也失败（逼着把名单改小）。chat 和 machines 不在名单里，所以它们互不 import 也由这条守着。目标是所有 feature 互不 import，统一走 `shared/`；chat 与 agent、chat 与 experience 之间的互相依赖是要清掉的债。
-- `layout/`、`components/` 层没有方向约束。
-- ESLint 只扫 `src`，没有 `--max-warnings`，warning 不挡；Prettier 也只查 `src`。`e2e/`、`scripts/`、vitest 和 Playwright 配置都不做类型检查。
+- `layout/` 层暂无方向约束；`components/` 域级历史 `{chat, settings}` 强连通分量尚未清零。
+- ESLint 已启用 `--max-warnings=0` 并将 `vue/no-v-html`、`@typescript-eslint/no-explicit-any`、`@typescript-eslint/no-unused-vars`、`no-debugger`、`no-console`、`prefer-const` 提升为 `error`，但仍只扫 `src`；Prettier 也只查 `src`。`e2e/`、`scripts/`、vitest 和 Playwright 配置都不做类型检查。
 
 ### 3.3 构建期断言 【已强制】
 
@@ -93,12 +95,12 @@ ESLint（`eslint.config.js`）另有一组 `no-restricted-imports`：feature 不
 
 这类问题 dev server 永远看不到。改入口、分包、新增 HTML 入口时，要在生产构建产物上验证，不能只看 dev。
 
-### 3.4 Playwright（live 在 CI，其余手动验收）
+### 3.4 Playwright（live 与打桩 E2E 均已进 CI）
 
 | 配置 | 用途 | 跑法 | 状态 |
 |---|---|---|---|
-| `playwright.live.config.ts` | `e2e/live/**/*.live.ts`，单 worker、`retries: 0`，拉起同提交的 `-race` `cmd/server` + 生产 `web/dist` + 本地假模型上游，覆盖多轮图文、无缓存复访、中途停止、断流续接、预设更新与 Chat 隔离。浏览器不打桩 | `bun run test:e2e:live && node scripts/verify-live-report.mjs` | `live.yml` 逐项核对必跑清单、通过报告和流量摘要，漏项、重复、跳过、重试和缺流量都失败 |
-| `playwright.config.ts` | `e2e/*.spec.ts`，单个 chromium project（Desktop Chrome，1280×720），屏蔽 Service Worker，断言和操作都最多等 10s，webServer 用 `bun run dev` 起在 5173；CI 环境下重试 2 次、1 个 worker | `bun run e2e` | 【已有·不在 CI】 |
+| `playwright.live.config.ts` | `e2e/live/**/*.live.ts`，单 worker、`retries: 0`，拉起同提交的 `-race` `cmd/server` + 生产 `web/dist` + 本地假模型上游，覆盖多轮图文、无缓存复访、中途停止、断流续接、预设更新与 Chat 隔离。浏览器不打桩 | `bun run test:e2e:live && node scripts/verify-live-report.mjs` | 【已强制】`live.yml` 逐项核对必跑清单、通过报告和流量摘要，漏项、重复、跳过、重试和缺流量都失败 |
+| `playwright.config.ts` | `e2e/*.spec.ts`（显式配置 `testIgnore: ['**/live/**']`），单个 chromium project（Desktop Chrome，1280×720），屏蔽 Service Worker，断言和操作都最多等 10s，webServer 用 `bun run dev` 起在 5173；CI 环境下重试 2 次、1 个 worker、`forbidOnly: true` | `bun run e2e` | 【已强制】接入 `frontend.yml` `e2e` 任务 |
 | `playwright.agent.config.ts` | 同一批 spec 跑 desktop（1280×800）和 mobile（390×844，触屏）两个 project；2 个 worker，不重试，屏蔽 Service Worker，baseURL 5199；不起 webServer，要自己先起 preview | `bunx playwright test --config=playwright.agent.config.ts`（没有 package script） | 【已有·不在 CI】 |
 
 `test:e2e:live` 先用 Node 合成正常和异常报告自检核验器，再跑 4 个浏览器场景。新增场景或轮次时，同步更新 `scripts/verify-live-report.mjs` 里的项目、文件、标题和逐次提示词。每次上游请求单独记录用户文本，第二轮携带的历史不能替第一轮作证。
@@ -135,17 +137,14 @@ UI 类脚本只用内置演示会话，不发消息、不保存配置，结束�
 
 | 脚本 | 查什么 | 现状 |
 |---|---|---|
-| `verify-local-ui.cjs` | 明暗主题 × 1440/1024/390/320 宽：输入区在视口内且不溢出、模型浮层在视口内、工具摘要默认收起且键盘能展开、表单断点切换时草稿保留 | 过时：用到的多个类名在 `src` 里已不存在，照现状跑会失败 |
-| `verify-workspace-material.cjs` | 聊天框的玻璃材质：模糊值、渐变、宽屏 rim 遮罩、浮层不透明度、`prefers-reduced-transparency` 回退、设置页只有一层材质 | 过时：模糊值已改，部分类名已不存在 |
-| `verify-settings-polish.cjs` | 显示设置的分组与开关唯一、`aria-pressed`/`aria-current` 唯一、模型行操作按钮尺寸、触屏按钮高 ≥ 44 | 部分过时：模型行操作按钮的类名已不存在 |
-| `verify-mobile-list-sheet.cjs` | 窄屏下列表面板的边距、宽度、圆角，背后卡片 inert，返回不重播动画，reduced-motion 下时长为 0 | 选择器还在，断言数值待核实 |
-| `verify-settings-back.cjs` | 逐帧采样设置页离场：过程中不变成聊天页、标题不变、路径不变；reduced-motion 下立即落定 | 选择器还在，能否跑通待核实 |
-| `verify-async-tools.cjs` | 后台任务：回执、继续对话、断网恢复、完成后自动续写、自动转后台、刷新后可取消 | 需要真实后端；路由还在，能否跑通待核实 |
+| `verify-mobile-list-sheet.cjs` | 窄屏下列表面板的边距、宽度、圆角，背后卡片 inert，返回不重播动画，reduced-motion 下时长为 0 | 手动 CDP 脚本，选择器仍在，使用前需在当前 UI 上核对断言数值 |
+| `verify-settings-back.cjs` | 逐帧采样设置页离场：过程中不变成聊天页、标题不变、路径不变；reduced-motion 下立即落定 | 手动 CDP 脚本，选择器仍在，需配合真实 dev server 手动验证 |
+| `verify-async-tools.cjs` | 后台任务：回执、继续对话、断网恢复、完成后自动续写、自动转后台、刷新后可取消 | 手动 CDP 脚本，需配合真实后端手动验证 |
 | `verify-experience-lab.mjs` | 所有构造场景都在生产 ChatLayout 的 frame 里播完、终态断言成立、没有真实 API 请求逃逸、导入录制缺少读取时提示并继续、构造场景遇到未录制的写请求时报"回放与录制不一致"并停住 | 可用；`verify-motion-lab.mjs` 是它的别名 |
 | `verify-experience-roundtrip.mjs` | fixture 事件导入成录制再回放，能还原最终回复；暂停时逻辑时钟不走；长间隔能逐帧跳过而不真实等待 | 可用 |
 | `verify-experience-entries.mjs` | 入口级差分：同一份录制分别驱动 Lab 入口和生产入口，store、渲染行、路由必须 `deepEqual` | 可用 |
 
-`local-ui-cdp.cjs`、`experience-cdp.mjs` 是 CDP 辅助库，不是测试。过时的脚本要么修好，要么删掉；在它们修好之前不要把"跑过 verify 脚本"当作验收证据。
+`local-ui-cdp.cjs`、`experience-cdp.mjs` 是 CDP 辅助库，不是测试。原先已失效的三个旧脚本（`verify-local-ui.cjs`、`verify-workspace-material.cjs`、`verify-settings-polish.cjs`）已移除；保留的手动脚本均不计作 CI 门禁。
 
 ## 4. 测试写法规矩
 
@@ -194,8 +193,8 @@ UI 类脚本只用内置演示会话，不发消息、不保存配置，结束�
 | 代码高亮调用次数 | 已闭合的 fence 只高亮一次，后续流式文本不再触发；有 fence 的消息每次渲染只问一次高亮器（`fenceCachePlugin.test.ts`） | 【已强制】 |
 | 录制体积 | 单轮正文超限后停止保留，事件体总字节有上限，stream chunk 数有上限（`recording.test.ts`） | 【已强制】 |
 | 包体 gzip 字节 | 启动集合和全部 JS/CSS 的 gzip 字节 | 结构审查提示，见第 8 节 |
-| 流式渲染次数 | 固定的流式事件脚本下，关键组件（消息行、气泡、工具卡）的渲染次数不超过预算 | 【规划中】今天没有渲染计数类用例 |
-| 长任务个数 | Playwright Chromium 下跑固定的流式和滚动脚本，用 `PerformanceObserver` 统计 > 50ms 的 long task 个数 | 【规划中】 |
+| 流式渲染次数 | 固定的流式事件脚本下，关键组件（消息行、气泡、工具卡）的渲染次数不超过预算 | 【已知缺口】今天没有渲染计数类用例 |
+| 长任务个数 | Playwright Chromium 下跑固定的流式和滚动脚本，用 `PerformanceObserver` 统计 > 50ms 的 long task 个数 | 【已知缺口】 |
 | 冷启动首帧、交互延迟、script time | 只报告，不判失败 | 【已有·不在 CI】，测量工具不在本仓库 |
 
 预算文件放在仓库里，计数器也放在仓库里，换机器跑出的结论要一样。预算文件的具体位置和格式待第一条计数门禁落地时确定。
@@ -216,7 +215,7 @@ UI 类脚本只用内置演示会话，不发消息、不保存配置，结束�
 
 - 切点要覆盖每个前缀或每个事件边界，而不是挑几个代表值。
 - 参考实现要一直被测试调用。只作为"兜底"留在代码里、没人调用的参照，会悄悄消失。
-- 【规划中】在固定切点之外加随机切点：用固定种子的生成器产生输入和切点，失败时打印种子，便于复现（写法参考 `sparkField.test.ts` 里的带种子生成器）。今天的输入都是固定前缀或手写序列。
+- 【已知缺口】在固定切点之外加随机切点：用固定种子的生成器产生输入和切点，失败时打印种子，便于复现（写法参考 `sparkField.test.ts` 里的带种子生成器）。今天的输入都是固定前缀或手写序列。
 
 现有的差分测试（都在 vitest 里，【已强制】）：
 
@@ -238,12 +237,12 @@ UI 类脚本只用内置演示会话，不发消息、不保存配置，结束�
 
 - `src/features/chat/utils/turnBranches.ts`：单遍构建分支表，测试只有手写用例，没有和朴素多遍扫描对比。
 - `src/features/chat/mappers/sessionMappers.ts` 的 `mapSessionMessages`：历史工具结果按 id 建 Map 查找，没有和逐条线性查找的结果对比。
-- `src/components/chat/messageBubble/useSmoothStreamPresentation.ts`：测试都是手写场景，没有和全量处理的结果对比。它的快路径具体是哪几处（例如遍历时跳过未淡入元素的整棵子树），参照该怎么写，待核实。
+- `src/components/chat/messageBubble/useSmoothStreamPresentation.ts`：测试都是手写场景，尚未针对其快路径（跳过未淡入子树等）补充与全量处理的差分对照。
 - 虚拟列表：只断言挂载行数，没有和全量渲染比较可见行的内容。
-- 【规划中】流式 reducer（`agUiStreamHandler` 和 chat store）：逐事件增量应用的结果，和从完整事件日志一次重放的结果，在随机切点上比较。
-- 【规划中】增量 Markdown 端到端：今天 fence 缓存和分块净化各自有对照，但没有"流式逐步渲染到最后的 DOM 等于整段一次渲染"这一条。
+- 【已知缺口】流式 reducer（`agUiStreamHandler` 和 chat store）：逐事件增量应用的结果，和从完整事件日志一次重放的结果，在随机切点上比较。
+- 【已知缺口】增量 Markdown 端到端：今天 fence 缓存和分块净化各自有对照，但没有"流式逐步渲染到最后的 DOM 等于整段一次渲染"这一条。
 
-## 7. 动效采样门禁 【规划中】
+## 7. 动效采样门禁 【已知缺口】
 
 今天的动效回归（元素凭空出现、位置跳一下、动画停不下来）只能靠人眼或临时写的探针发现。计划把它变成可重复的门禁：
 
@@ -282,7 +281,7 @@ UI 类脚本只用内置演示会话，不发消息、不保存配置，结束�
 
 **`scripts/guard/ratchet.sh`：只降不升的存量计数。** 规则写在 `scripts/guard/ratchet.conf`，每条规则按文件统计命中数，记录在 `scripts/guard/ratchet/<规则>.txt`。没登记的文件必须为 0；登记的文件不许变多；降到 0 必须删掉这一行。清单为空的规则就是硬禁止。今天五条：
 
-- `tokens`：散落的颜色字面量（纯黑、纯白加透明度不算，它们是遮罩和阴影）、`px` 写死的字号、非 hugeicons 的图标 import。token 和主题的源文件不计，注释行不计。
+- `tokens`：散落的颜色字面量（仅放过真正半透明黑白 `alpha < 1` 用于阴影/遮罩，以及 `awk` 声明级上下文跟踪的 CSS `mask`/`-webkit-mask`/`mask-image`/`-webkit-mask-image`/`--ramp-x`/`--ramp-y`/`--cap-*` 声明；不透明黑白如 `#ffff`/`rgba(..., 1)` 与非 mask 的普通色标均计数）、`px` 写死的字号、非 hugeicons 的图标 import。token 和主题的源文件不计，注释行不计。基线防止净增长，清零后转硬禁止。
 - `test_class_selectors`：测试里按 CSS 类名定位元素（`querySelector('.x')`、`find('.x')`、`locator('.x')` 等）。
 - `test_utility_class_asserts`：测试里对 Tailwind 工具类做断言（`.classes()`、`.attributes('class')`、`toHaveClass()`、`classList.contains()` 参数内的 `bg-*`、`text-*`、`hidden`、`inline-flex` 等工具类字面量），按平衡括号收窄到当前断言调用，不误计语义类名或同行后续语句。
 - `live_e2e_no_stub`：`e2e/live/` 下禁止 `.route(` / `.routeFromHAR(` / `.routeWebSocket(` / `.fulfill(` 路由打桩和非零 `retries`，且 `playwright.live.config.ts` 必须保持 `retries: 0`。基线为空，硬禁止。
@@ -297,26 +296,26 @@ UI 类脚本只用内置演示会话，不发消息、不保存配置，结束�
 | 检查 | 命令或位置 | 状态 |
 |---|---|---|
 | Prettier | `bun run format:check` | 【已强制】只查 `src` |
-| ESLint（含两组 import 限制） | `bun run lint` | 【已强制】只扫 `src`，warning 不挡 |
+| ESLint（含两组 import 限制与 `--max-warnings=0`） | `bun run lint` | 【已强制】只扫 `src`，0 警告 0 错误 |
 | vue-tsc | `bun run type-check` | 【已强制】不含 e2e、scripts、测试配置 |
-| 锁文件 | `bun install --frozen-lockfile` | 【已强制】 |
+| 锁文件 | `bun install --frozen-lockfile` | 【已强制】统一使用 `registry.npmjs.org` |
 | Vitest 全量与覆盖率阈值 | `bun run test:coverage` | 【已强制】8 组核心逻辑通配地板，`*.vue` 不设硬线 |
-| 架构测试、生成物比对、dev 隔离 | 随 vitest | 【已强制】feature 间依赖登记成只减不增的名单 |
+| 架构测试、生成物比对、dev 隔离与活文档引用 | 随 vitest | 【已强制】feature 依赖名单、`components/` Tarjan SCC 环路检测、`checkFrontendDocRefs` |
 | 构建期断言 | `bun run build`（CI 在 Docker 里） | 【已强制】 |
 | 计数类性能断言（挂载行数、高亮次数、录制体积） | 随 vitest | 【已强制】 |
 | 单元级差分测试 | 随 vitest | 【已强制】只有固定切点 |
 | Trivy 镜像扫描 | CI security scan job | main 前端镜像发布前须成功执行，扫描发现写入日志 |
-| Playwright live 联调 | `bun run test:e2e:live && node scripts/verify-live-report.mjs`（`live.yml`） | 在 CI 运行，漏跑必需场景即失败 |
+| Playwright live 联调 | `bun run test:e2e:live && node scripts/verify-live-report.mjs`（`live.yml`） | 【已强制】在 CI 运行，漏跑必需场景即失败 |
+| Playwright 打桩 E2E | `bun run e2e`（`frontend.yml` `e2e` 任务） | 【已强制】排除 `e2e/live/`，CI 必跑 |
 | 改过的测试推送前先跑 | `bunx vitest run <文件>` | 约定，不在 CI |
-| Playwright 默认配置 | `bun run e2e` | 【已有·不在 CI】，手动验收用，不算门禁 |
 | Playwright agent 矩阵 | `bunx playwright test --config=playwright.agent.config.ts` | 【已有·不在 CI】 |
-| 手动 verify 脚本（不含 live） | `node scripts/verify-*` | 【已有·不在 CI】，其中三个过时 |
+| 手动 verify 脚本（不含 live） | `node scripts/verify-*` | 【已有·不在 CI】，已删除 3 个失效旧脚本 |
 | 入口级差分、录制往返 | `verify-experience-entries.mjs`、`verify-experience-roundtrip.mjs` | 【已有·不在 CI】 |
 | 冷启动等耗时测量 | 仓库外工具 | 只报告 |
 | 文件和目录规模、包体 gzip 体积 | `bun run guard`、`bun run build` | 结构审查提示 |
-| 渲染次数、长任务个数 | — | 【规划中】 |
-| 随机切点差分、流式 reducer 对重放 | — | 【规划中】 |
-| 动效采样门禁 | — | 【规划中】 |
+| 渲染次数、长任务个数 | — | 【已知缺口】 |
+| 随机切点差分、流式 reducer 对重放 | — | 【已知缺口】 |
+| 动效采样门禁 | — | 【已知缺口】 |
 | 存量计数（token、测试类名、工具类断言、live 禁桩、注释编号）、提交卫生 | `bun run guard`、`bun run guard:hygiene`、`frontend.yml` `lint` job | 【已强制】 |
 | WebKit / 真机 | XCUITest、人眼 | 不进门禁 |
 

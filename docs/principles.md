@@ -49,7 +49,7 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用。用户在网页或手
 
 出网的差别有原因：单机用户常连本机或局域网上的上游（比如本地跑的模型服务）；多实例的服务端不该碰得到云上内网。
 
-内置账号的方向是“自包含的多用户提供方，对内只实现身份接口，用户管理只做命令行”。设计文档里身份上下文仍按单用户写，两者不一致（待核实，动手做内置账号前先改设计文档）。
+内置账号提供方（`identity/builtin`）已按“自包含的多用户提供方，对内只实现身份接口”的方向落地；`docs/architecture/` 下的早期过程文档若仍按单用户描述，以现行代码和本文件为准。
 
 ### 1.3 开源版和官方部署分开
 
@@ -265,7 +265,7 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用。用户在网页或手
 - **为什么**：发版失败要能退回上一版；多实例滚动发布时，新旧进程同时读写同一个库。迁移一旦删掉上一版还在读写的列，回滚和滚动发布都会直接坏掉。
 - **不用背的包袱**：不为旧版本的旧会话、旧格式做长期兼容；用户少时短暂停机可以接受。要保证的只是“能回滚到上一版”。
 - **其他落盘的 JSON 同理**：字段的 JSON 名用 golden 测试钉住，改名即失败；新的字段形状也先只读一版。
-- **怎么检查**：已执行迁移的内容被改动，打开库时返回 `store.ErrMigrationChecksum`；版本号不连续返回 `store.ErrMigrationGap`。“只做扩展”本身没有机械检查，靠评审。`msg/wire` 的 `TestNextVersionRefused` 和 `conversation/app` 的 `TestReadRefusesNextVersion` 钉住上一版遇到新格式时报错、不跳过；“先只读”本身靠评审，规则写在 `msg/wire/entry.go` 的版本表旁。这条从哪个版本开始强制执行待核实：公开发布前的迁移里有过删列（例如 `activity/data/migrations/pg/0002_tree_versions.sql`）。
+- **怎么检查**：已执行迁移的内容被改动，打开库时返回 `store.ErrMigrationChecksum`；版本号不连续返回 `store.ErrMigrationGap`；CI 的 `harnesses-and-rollback` 任务通过 `scripts/rollback-check.sh` 用上一版二进制对本版迁移后的数据库做双向读写验证。“只做扩展”本身没有机械检查，靠评审。`msg/wire` 的 `TestNextVersionRefused` 和 `conversation/app` 的 `TestReadRefusesNextVersion` 钉住上一版遇到新格式时报错、不跳过；“先只读”本身靠评审，规则写在 `msg/wire/entry.go` 的版本表旁。首次公开发布前的早期迁移里曾有删列（例如 `activity/data/migrations/pg/0002_tree_versions.sql`），现行版本一律遵守两步收缩规则。
 
 ### 4.16 旧实现里的知识是资产
 

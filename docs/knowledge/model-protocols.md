@@ -373,7 +373,7 @@ Neon 的输入与输出共用 1,048,576 tokens，支持 low、medium、high、xh
 
 - 事实：经部分上游调用 gemini-4-argon 时，即使 `includeThoughts: true` 也没有任何 thought part，首个 token 要等 23–54 秒（关思考也要 39 秒），流式本身逐块正常。gemini-3.8-flash 首 token 约 7 秒，有 thought part。
 - 后果：用户看到长时间没有任何输出，也没有思考过程。
-- 我们的处理：没有处理。待核实：没有 Google 直连 key 对照，分不清是网关剥离了思考，还是模型本身就这样。
+- 我们的处理：没有处理。上述观察缺少官方直连密钥对照，尚无法区分属于网关剥离还是上游模型默认省略。
 - 适用：2026-10 观察。
 
 ## DeepSeek
