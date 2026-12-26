@@ -78,7 +78,8 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f6f7f9;
+    --bg: #ededf1;
+    --canvas: var(--bg);
     --card: #ffffff;
     --fg: #111827;
     --muted: #6b7280;
@@ -97,7 +98,8 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0f1115;
+      --bg: #0d0d0e;
+      --canvas: var(--bg);
       --card: #171a21;
       --fg: #f3f4f6;
       --muted: #9ca3af;
@@ -128,7 +130,7 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 24px;
+    padding: calc(24px + var(--desktop-top-strip, 0px)) 24px 24px;
   }
   .card {
     width: 100%;

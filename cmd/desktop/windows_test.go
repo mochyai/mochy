@@ -400,20 +400,39 @@ func TestPageURLMintsDistinctTicketsPerCall(t *testing.T) {
 
 type fakeAppWindow struct {
 	application.Window
-	title   string
-	url     string
-	html    string
-	scripts []string
-	shown   int
-	focused int
+	id         uint
+	title      string
+	url        string
+	html       string
+	scripts    []string
+	shown      int
+	focused    int
+	minimised  int
+	toggledMax int
+	closed     int
+	maximised  bool
+	fullscreen bool
+	messages   []string
+	bg         application.RGBA
 }
 
+func (f *fakeAppWindow) ID() uint                                 { return f.id }
+func (f *fakeAppWindow) IsMaximised() bool                        { return f.maximised }
+func (f *fakeAppWindow) IsFullscreen() bool                       { return f.fullscreen }
 func (f *fakeAppWindow) SetTitle(title string) application.Window { f.title = title; return f }
 func (f *fakeAppWindow) SetURL(u string) application.Window       { f.url = u; return f }
 func (f *fakeAppWindow) SetHTML(html string) application.Window   { f.html = html; return f }
 func (f *fakeAppWindow) ExecJS(js string)                         { f.scripts = append(f.scripts, js) }
 func (f *fakeAppWindow) Show() application.Window                 { f.shown++; return f }
 func (f *fakeAppWindow) Focus()                                   { f.focused++ }
+func (f *fakeAppWindow) Minimise() application.Window             { f.minimised++; return f }
+func (f *fakeAppWindow) ToggleMaximise()                          { f.toggledMax++ }
+func (f *fakeAppWindow) Close()                                   { f.closed++ }
+func (f *fakeAppWindow) HandleMessage(msg string)                 { f.messages = append(f.messages, msg) }
+func (f *fakeAppWindow) SetBackgroundColour(c application.RGBA) application.Window {
+	f.bg = c
+	return f
+}
 
 func TestEnterLocalPendingResetsWebAndAllowsEditCardDuringBoot(t *testing.T) {
 	t.Parallel()
@@ -541,5 +560,113 @@ func TestMultiWindowSingleTargetAuthCardScoping(t *testing.T) {
 	w.mu.Unlock()
 	if cardAfterClose.active {
 		t.Fatalf("closing auth target window with openCount==2 left w.card active: %+v", cardAfterClose)
+	}
+}
+
+func TestBuildWindowOptionsPerOS(t *testing.T) {
+	t.Parallel()
+	w := &windows{ctx: t.Context()}
+
+	macLight := w.buildWindowOptions("darwin", false, "Mochy", "https://mochy.example.com", "")
+	if !macLight.UseApplicationMenu || macLight.Frameless {
+		t.Fatalf("darwin opts: UseApplicationMenu=%v Frameless=%v, want true/false", macLight.UseApplicationMenu, macLight.Frameless)
+	}
+	if macLight.JS != "" {
+		t.Fatalf("darwin opts.JS = %q, want empty (frame script must be injected live on navigation)", macLight.JS)
+	}
+	if macLight.MinWidth != 420 || macLight.MinHeight != 520 {
+		t.Fatalf("darwin min size = %dx%d, want 420x520", macLight.MinWidth, macLight.MinHeight)
+	}
+	if macLight.Mac.TitleBar != application.MacTitleBarHidden {
+		t.Fatalf("darwin TitleBar = %+v, want MacTitleBarHidden", macLight.Mac.TitleBar)
+	}
+	if macLight.BackgroundColour != application.NewRGB(237, 237, 241) {
+		t.Fatalf("darwin light bg = %+v, want (237,237,241)", macLight.BackgroundColour)
+	}
+	if len(macLight.KeyBindings) != 0 {
+		t.Fatalf("darwin should not install non-darwin KeyBindings, got %d", len(macLight.KeyBindings))
+	}
+
+	for _, goos := range []string{"windows", "linux"} {
+		opts := w.buildWindowOptions(goos, true, "", "", "<main/>")
+		if opts.UseApplicationMenu || !opts.Frameless {
+			t.Fatalf("%s opts: UseApplicationMenu=%v Frameless=%v, want false/true", goos, opts.UseApplicationMenu, opts.Frameless)
+		}
+		if opts.JS != "" {
+			t.Fatalf("%s opts.JS = %q, want empty", goos, opts.JS)
+		}
+		if opts.BackgroundColour != application.NewRGB(13, 13, 14) {
+			t.Fatalf("%s dark bg = %+v, want (13,13,14)", goos, opts.BackgroundColour)
+		}
+		if !opts.Windows.DisableMenu || opts.Windows.DisableFramelessWindowDecorations {
+			t.Fatalf("%s Windows opts = %+v, want DisableMenu=true DisableFramelessWindowDecorations=false", goos, opts.Windows)
+		}
+		for _, k := range []string{"cmdorctrl+n", "cmdorctrl+r", "f5", "cmdorctrl+q", "cmdorctrl+w"} {
+			if opts.KeyBindings[k] == nil {
+				t.Errorf("%s missing KeyBindings[%q]", goos, k)
+			}
+		}
+	}
+}
+
+func TestHandleFrameActionAndNavigationInjection(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:      t.Context(),
+		mode:     modeWeb,
+		webReady: true,
+		webURL:   "https://mochy.example.com",
+		postMain: func(fn func()) { fn() },
+	}
+	win := &fakeAppWindow{id: 42}
+	const tok = "frame-token-42"
+	w.registerFrameToken(win, tok)
+
+	// Window control & background sync frame actions work even while on a card.
+	w.card = cardRenderState{active: true, mode: cardModeEdit, nonce: "card-nonce"}
+	send := func(a frameAction) {
+		a.Type = frameActionMessageType
+		a.Token = tok
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.handleRawMessage(win, string(b), &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: true})
+	}
+	send(frameAction{Action: "win-minimise"})
+	send(frameAction{Action: "win-toggle-maximise"})
+	send(frameAction{Action: "win-close"})
+	send(frameAction{Action: "sync-bg", Dark: true})
+	if win.minimised != 1 || win.toggledMax != 1 || win.closed != 1 || win.bg != application.NewRGB(13, 13, 14) {
+		t.Fatalf("window control dispatch = (min=%d max=%d close=%d bg=%+v)", win.minimised, win.toggledMax, win.closed, win.bg)
+	}
+
+	// Navigation finish injects the live frame snapshot from lastMenu.
+	w.syncMenus(menuSnapshot{
+		Mode:            modeWeb,
+		WebURL:          "https://mochy.example.com",
+		ExecutorEnabled: true,
+		Paired:          true,
+		ExecState:       execStateConnected,
+		CanOpenBrowser:  true,
+	})
+	win.scripts = nil
+	w.card = cardRenderState{}
+	w.onNavigationFinished(win)
+	if len(win.scripts) == 0 || !strings.Contains(win.scripts[0], `"execState":"connected"`) {
+		t.Fatalf("onNavigationFinished did not inject live snapshot: %v", win.scripts)
+	}
+
+	// Closing last window in ModeLocal hides without deleting frameToken;
+	// closing in ModeWeb deletes frameToken.
+	w.mode = modeLocal
+	w.handleWindowClosing(win, false, 1, func() {}, func() {})
+	if w.windowFrameToken(win) != tok {
+		t.Fatal("local-mode hide-on-last-close must preserve frameToken")
+	}
+	w.mode = modeWeb
+	w.handleWindowClosing(win, false, 1, func() {}, func() {})
+	if w.windowFrameToken(win) != "" {
+		t.Fatal("web-mode destroy must remove frameToken")
 	}
 }

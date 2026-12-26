@@ -300,3 +300,119 @@ func TestMainFrameMatchesOriginPerOS(t *testing.T) {
 		})
 	}
 }
+
+func TestParseFrameActionValidationAndPerOS(t *testing.T) {
+	t.Parallel()
+	const tok = "0123456789abcdef0123456789abcdef"
+	goodDarwin := &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: true}
+
+	marshal := func(a frameAction) string {
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	valid := marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "win-minimise"})
+	if _, ok := parseFrameActionForOS("darwin", valid, "", goodDarwin); ok {
+		t.Fatal("empty expectedToken must reject")
+	}
+	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: "wrong", Action: "win-minimise"}), tok, goodDarwin); ok {
+		t.Fatal("wrong token must reject")
+	}
+	if _, ok := parseFrameActionForOS("darwin", valid, tok, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}); ok {
+		t.Fatal("darwin subframe must reject")
+	}
+	if _, ok := parseFrameActionForOS("windows", valid, tok, &application.OriginInfo{Origin: "https://inner.example", TopOrigin: "https://outer.example"}); ok {
+		t.Fatal("windows cross-origin subframe must reject")
+	}
+	if _, ok := parseFrameActionForOS("windows", valid, tok, &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "https://mochy.example.com"}); !ok {
+		t.Fatal("windows same-origin top frame must accept")
+	}
+	if _, ok := parseFrameActionForOS("windows", valid, tok, nil); !ok {
+		t.Fatal("windows nil originInfo (local card) with valid token must accept")
+	}
+	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "switch-mode", Mode: "invalid"}), tok, goodDarwin); ok {
+		t.Fatal("invalid switch-mode value must reject")
+	}
+	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "set-chrome"}), tok, goodDarwin); ok {
+		t.Fatal("removed set-chrome action must reject")
+	}
+	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "exec-arbitrary"}), tok, goodDarwin); ok {
+		t.Fatal("unknown frame action must reject")
+	}
+	for _, a := range []frameAction{
+		{Type: frameActionMessageType, Token: tok, Action: "win-minimise"},
+		{Type: frameActionMessageType, Token: tok, Action: "win-toggle-maximise"},
+		{Type: frameActionMessageType, Token: tok, Action: "win-close"},
+		{Type: frameActionMessageType, Token: tok, Action: "titlebar-doubleclick"},
+		{Type: frameActionMessageType, Token: tok, Action: "sync-bg", Dark: true},
+		{Type: frameActionMessageType, Token: tok, Action: "switch-mode", Mode: "web"},
+		{Type: frameActionMessageType, Token: tok, Action: "switch-mode", Mode: "local"},
+		{Type: frameActionMessageType, Token: tok, Action: "edit-server"},
+		{Type: frameActionMessageType, Token: tok, Action: "toggle-executor"},
+		{Type: frameActionMessageType, Token: tok, Action: "pair-executor"},
+		{Type: frameActionMessageType, Token: tok, Action: "reload"},
+		{Type: frameActionMessageType, Token: tok, Action: "new-window"},
+		{Type: frameActionMessageType, Token: tok, Action: "open-browser"},
+		{Type: frameActionMessageType, Token: tok, Action: "show-log"},
+	} {
+		if _, ok := parseFrameActionForOS("darwin", marshal(a), tok, goodDarwin); !ok {
+			t.Errorf("valid action %+v rejected", a)
+		}
+	}
+}
+
+func TestWindowFrameScriptPerOS(t *testing.T) {
+	t.Parallel()
+	const tok = "secret-frame-token-123"
+	for _, goos := range []string{"darwin", "windows", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			s, err := windowFrameScript(tok, frameSnapshot{
+				OS:     goos,
+				Mode:   modeWeb,
+				WebURL: "https://mochy.example.com",
+				Host:   "mochy.example.com",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{
+				`window.__mochyUpdateDesktopFrame`,
+				`attachShadow({ mode: 'closed' })`,
+				`mochy:frame-action`,
+				`wails:drag`,
+				`wails:resize:`,
+				`data-mochy-desktop`,
+				`first-paint-theme`,
+				`#ededf1`,
+				`#0d0d0e`,
+				`>浏览器<`,
+				`"os":"` + goos + `"`,
+			} {
+				if !strings.Contains(s, want) {
+					t.Errorf("windowFrameScript(%s) missing %q", goos, want)
+				}
+			}
+			for _, forbid := range []string{
+				`window.` + tok,
+				`__mochyFrameToken`,
+				`getBoundingClientRect`,
+				`ResizeObserver`,
+				`subtree: true`,
+				`setProperty('--desktop-`,
+				`data-mochy-chrome-aware`,
+				`data-mochy-desktop-chrome`,
+				`data-mochy-rail-docked`,
+				`set-chrome`,
+				`isPageDraggable`,
+				`.workspace-island`,
+			} {
+				if strings.Contains(s, forbid) {
+					t.Errorf("windowFrameScript(%s) must not contain %q", goos, forbid)
+				}
+			}
+		})
+	}
+}

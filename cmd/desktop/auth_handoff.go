@@ -34,9 +34,9 @@ const authStatusCardHead = `<!doctype html>
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mochy</title>
 <style>
-  :root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb}
-  @media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--fg:#f3f4f6;--muted:#9ca3af;--border:#2a2f3a}}
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:24px}
+  :root{color-scheme:light dark;--bg:#ededf1;--canvas:var(--bg);--card:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb}
+  @media(prefers-color-scheme:dark){:root{--bg:#0d0d0e;--canvas:var(--bg);--card:#171a21;--fg:#f3f4f6;--muted:#9ca3af;--border:#2a2f3a}}
+  body{margin:0;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:calc(24px + var(--desktop-top-strip, 0px)) 24px 24px}
   .card{max-width:360px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px;text-align:center}
   h1{margin:0 0 8px;font-size:18px}p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
 </style>
