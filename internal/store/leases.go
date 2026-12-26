@@ -78,7 +78,10 @@ type Leases interface {
 	// once. A moved Gen returns the soft ErrLeaseLost.
 	Release(tx Tx, ref kernel.LeaseRef) error
 	// Forget deletes a key with no live holder. A live holder returns the
-	// soft ErrLeaseHeld; a missing row is a no-op.
+	// soft ErrLeaseHeld; a missing row is a no-op. Deleting a row discards
+	// its Gen history (a later Acquire would start at Gen 1 again), so
+	// callers must only Forget keys tied to permanently purged identities
+	// that will never be acquired again.
 	Forget(tx Tx, key string) error
 }
 

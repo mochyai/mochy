@@ -1,7 +1,9 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -76,22 +78,57 @@ func (f *fakeItems) AcquireTx(ctx context.Context, _ store.Tx, id domain.ItemID,
 	return f.Acquire(ctx, id, now, domain.KindSpec{})
 }
 
-// Orphans lists every Running item orphanOf holds, whether or not the
-// store still holds its key, like the store's holder = self read.
-func (f *fakeItems) Orphans(_ context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error) {
+// Orphans lists a bounded keyset-paginated slice of Running items orphanOf
+// holds, ordered by (started_at, id), excluding exclude and starting strictly
+// after after, matching the store's Orphans contract.
+func (f *fakeItems) Orphans(_ context.Context, kinds []domain.KindName, exclude []domain.ItemID, after OrphanCursor, limit int) (OrphanPage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.fault("Orphans"); err != nil {
-		return nil, err
+		return OrphanPage{}, err
 	}
-	var out []domain.ClaimableView
+	if limit <= 0 {
+		limit = 256
+	}
+	ex := make(map[domain.ItemID]struct{}, len(exclude))
+	for _, id := range exclude {
+		ex[id] = struct{}{}
+	}
+	var all []domain.ClaimableView
 	for _, it := range f.items {
 		a, ok := it.Attempt()
-		if ok && a.Holder == f.orphanOf && containsKind(kinds, it.Kind()) {
-			out = append(out, domain.ClaimableView{ID: it.ID(), Kind: it.Kind(), State: domain.Running, FenceKey: it.FenceKey()})
+		if !ok || a.Holder != f.orphanOf || !containsKind(kinds, it.Kind()) {
+			continue
 		}
+		if _, skip := ex[it.ID()]; skip {
+			continue
+		}
+		if after.ID != "" {
+			if a.StartedAt.Before(after.StartedAt) || (a.StartedAt.Equal(after.StartedAt) && it.ID() <= after.ID) {
+				continue
+			}
+		}
+		all = append(all, domain.ClaimableView{ID: it.ID(), Kind: it.Kind(), State: domain.Running, FenceKey: it.FenceKey(), StartedAt: a.StartedAt})
 	}
-	return out, nil
+	slices.SortFunc(all, func(a, b domain.ClaimableView) int {
+		if !a.StartedAt.Equal(b.StartedAt) {
+			if a.StartedAt.Before(b.StartedAt) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	more := len(all) > limit
+	if more {
+		all = all[:limit]
+	}
+	var next OrphanCursor
+	if len(all) > 0 {
+		last := all[len(all)-1]
+		next = OrphanCursor{StartedAt: last.StartedAt, ID: last.ID}
+	}
+	return OrphanPage{Views: all, Next: next, More: more}, nil
 }
 
 func (f *fakeItems) End(_ context.Context, no domain.AttemptNo, lease kernel.LeaseRef, out domain.Outcome, now time.Time, _ domain.KindSpec) (domain.ItemState, error) {

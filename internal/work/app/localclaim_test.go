@@ -269,6 +269,49 @@ func TestClaimLocalInGivesBackOnRollback(t *testing.T) {
 	})
 }
 
+// TestClaimLocalUncommittedTriggersOrphanRecovery verifies that when a Resync
+// orphan pass runs while a ClaimLocal.In item is still in p.claiming (racing
+// Tx.Done cleanup after ErrCommitUnknown whose commit landed), releasing
+// claiming on Tx.Done without OnCommit re-arms that kind's orphan pass so
+// ClaimLoop recovers the item without waiting for another Resync.
+func TestClaimLocalUncommittedTriggersOrphanRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, noop, 2)
+		p := e.process("h1")
+		runLoop(t, e, p)
+		synctest.Wait()
+
+		id := e.enqueue(t, "")
+		tx := newClaimTx()
+		if err := e.local(p).In(tx, localOf(e, id)); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate ErrCommitUnknown where the commit landed (Running under h1)
+		// and its lease was released, AND Resync's orphan pass ran BEFORE
+		// tx.Done() released p.claiming[id].
+		fenceKey := e.items.fence(id)
+		e.items.mu.Lock()
+		e.items.leases[fenceKey].held = false
+		e.items.orphanOf = "h1"
+		e.items.mu.Unlock()
+
+		e.hints.resync()
+		synctest.Wait()
+		if s := e.items.item(id).State; s != domain.Running {
+			t.Fatalf("item state = %v while still in claiming, want Running", s)
+		}
+
+		// Now tx.Done closes with committed=false (OnCommit never ran):
+		// releaseUncommitted sees orphanSkipped and re-arms the orphan pass.
+		tx.end(false)
+		synctest.Wait()
+
+		if s := e.items.item(id).State; s != domain.Succeeded {
+			t.Fatalf("item state = %v after uncommitted ClaimLocal Done, want Succeeded via orphan pass", s)
+		}
+	})
+}
+
 // TestClaimLocalInRefused: a process that drains, or has no free slot,
 // claims nothing and fails the Tx with ErrNoLocalSlot.
 func TestClaimLocalInRefused(t *testing.T) {

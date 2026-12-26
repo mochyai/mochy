@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/work/app"
 	"github.com/mochyai/mochy/internal/work/domain"
 )
 
@@ -177,11 +178,11 @@ func testOrphans(f *fixture) {
 	id, other := f.enqueue(k, "p"), f.enqueue(k, "p")
 	f.acquire(id, "")
 	f.acquire(other, "")
-	views, err := f.items.Orphans(f.Context(), []domain.KindName{k})
-	if err != nil || !has(views, id) || !has(views, other) {
-		f.Fatalf("Orphans = %v, %v; want both Running items", views, err)
+	page, err := f.items.Orphans(f.Context(), []domain.KindName{k}, nil, app.OrphanCursor{}, 256)
+	if err != nil || !has(page.Views, id) || !has(page.Views, other) {
+		f.Fatalf("Orphans = %+v, %v; want both Running items", page, err)
 	}
-	for _, v := range views {
+	for _, v := range page.Views {
 		if v.State != domain.Running {
 			f.Fatalf("orphan %+v not Running", v)
 		}

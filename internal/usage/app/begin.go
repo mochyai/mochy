@@ -57,8 +57,14 @@ func (b *Begin) Do(ctx context.Context, in BeginInput) error {
 		}
 		err = r.Records().Insert(ctx, rec)
 		if errors.Is(err, ErrExists) {
-			_, err = matchExisting(ctx, r.Records(), in.RequestID, attr)
-			return err
+			matched, merr := matchExisting(ctx, r.Records(), in.RequestID, attr)
+			if merr != nil {
+				return merr
+			}
+			if !matched {
+				return err
+			}
+			return nil
 		}
 		if err != nil {
 			return err

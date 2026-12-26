@@ -38,10 +38,13 @@ func (p *Process) take(kind domain.KindName, id domain.ItemID) (context.Context,
 	if p.run == nil || p.run.Err() != nil || p.draining || p.free[kind] <= 0 {
 		return nil, false
 	}
-	if _, running := p.slots[id]; running || p.claiming[id] {
+	if _, running := p.slots[id]; running {
 		return nil, false
 	}
-	p.claiming[id] = true
+	if _, claiming := p.claiming[id]; claiming {
+		return nil, false
+	}
+	p.claiming[id] = claimEntry{kind: kind}
 	p.free[kind]--
 	p.attempts.Add(1)
 	return p.run, true
@@ -50,6 +53,30 @@ func (p *Process) take(kind domain.KindName, id domain.ItemID) (context.Context,
 // untake gives back a take and wakes the claim loop.
 func (p *Process) untake(kind domain.KindName, id domain.ItemID) {
 	p.giveBack(kind, id, true)
+}
+
+// releaseUncommitted gives back a ClaimLocal take whose Tx ended without
+// running OnCommit (rollback or ErrCommitUnknown). If an orphan pass skipped
+// id while it was still in claiming (Resync racing Tx.Done cleanup), kind is
+// re-armed for an orphan pass so the committed orphan cannot be missed.
+func (p *Process) releaseUncommitted(kind domain.KindName, id domain.ItemID) {
+	p.mu.Lock()
+	c := p.claiming[id]
+	delete(p.claiming, id)
+	p.free[kind]++
+	if c.orphanSkipped {
+		p.orphanNotify[kind] = struct{}{}
+	}
+	p.mu.Unlock()
+	p.attempts.Done()
+	p.signal()
+}
+
+// freeForKind reports the current free slot count for kind.
+func (p *Process) freeForKind(kind domain.KindName) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.free[kind]
 }
 
 func (p *Process) giveBack(kind domain.KindName, id domain.ItemID, wake bool) {

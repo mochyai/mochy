@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -53,17 +54,29 @@ func (u ClaimLoop) Run(ctx context.Context) {
 	ready := u.Hints.Subscribe(ctx, TopicReady)
 	u.Process.start(ctx, u.Kinds)
 	defer u.Process.close()
-	// orphans stays set from a Resync until a round has read this
-	// identity's orphans and found a slot for each of them; failures
-	// counts the rounds in a row that failed; zeroClaimSeen accumulates
+	// orphanKinds tracks kinds needing an orphan scan (armed on Resync or
+	// uncommitted ClaimLocal cleanup) and orphanCursors persists each kind's
+	// (started_at, id) keyset position across rounds until its pass completes;
+	// failures counts the rounds in a row that failed; zeroClaimSeen accumulates
 	// candidate IDs across consecutive contended zero-claim full batches so
 	// we keep re-reading while new due items surface behind peers without
 	// spinning on fixed or oscillating persistently blocked subsets.
-	orphans, failures := false, 0
+	orphanKinds := map[domain.KindName]struct{}{}
+	orphanCursors := map[domain.KindName]OrphanCursor{}
+	// orphanRearm records kinds where an orphan failed take or Acquire mid-pass
+	// (value true for non-skippable Acquire errors). The current pass keeps
+	// advancing its cursor so a failing item never starves later pages, then
+	// re-arms from cursor zero once !kindMore finishes the pass.
+	orphanRearm := map[domain.KindName]bool{}
+	orphanRR, failures := 0, 0
 	var zeroClaimSeen map[domain.ItemID]struct{}
 	for ctx.Err() == nil && !u.Process.Draining() {
-		r := u.round(ctx, orphans)
-		orphans = r.orphans
+		for _, k := range u.Process.takeOrphanNotices() {
+			orphanKinds[k] = struct{}{}
+			delete(orphanCursors, k)
+			delete(orphanRearm, k)
+		}
+		r := u.round(ctx, orphanKinds, orphanCursors, orphanRearm, &orphanRR)
 		if r.failed {
 			failures++
 		} else {
@@ -86,55 +99,97 @@ func (u ClaimLoop) Run(ctx context.Context) {
 		}
 		var resync bool
 		ready, resync = u.wait(ctx, ready, next)
-		orphans = orphans || resync
+		if resync {
+			for _, k := range u.Kinds.Names() {
+				orphanKinds[k] = struct{}{}
+			}
+			clear(orphanCursors)
+			clear(orphanRearm)
+		}
 	}
 }
 
-// roundResult is what one claim round found: more is a full batch claimed,
-// so another round should start at once; orphans, that this identity's
-// orphans are still to be taken over; next, the first future Due of the
-// kinds with a free slot (zero for none); failed, that a read or an
-// Acquire failed, so the round has to be tried again; contended holds the
-// candidate IDs of a full batch that claimed zero items solely because of
-// concurrent peer claims/leases.
+// roundResult is what one claim round found: more is a full batch claimed or
+// remaining orphan scan work, so another round should start at once; next is
+// the first future Due of the kinds with a free slot (zero for none); failed,
+// that a read or an Acquire failed, so the round has to be tried again;
+// contended holds the candidate IDs of a full batch that claimed zero items
+// solely because of concurrent peer claims/leases.
 type roundResult struct {
-	more, orphans, failed bool
-	next                  time.Time
-	contended             []domain.ItemID
+	more, failed bool
+	next         time.Time
+	contended    []domain.ItemID
 }
 
-// round claims one batch, with this identity's orphans first when orphans
-// is set. A kind with no free slot waits for a freed slot, not for a time.
-// Each candidate is checked and marked under the Process lock first, so an
-// item ClaimLocal is claiming, or that runs here, is skipped unread. An
-// Acquire that a live holder's key refuses is not a failure: that key's
-// commit hints ready when it frees.
-func (u ClaimLoop) round(ctx context.Context, orphans bool) roundResult {
+// round claims one batch, with this identity's orphans first when any free
+// kind is pending an orphan pass. A kind with no free slot waits for a freed
+// slot, not for a time. Each candidate is checked and marked under the Process
+// lock first, so an item ClaimLocal is claiming, or that runs here, is skipped
+// unread. An Acquire that a live holder's key refuses is not a failure: that
+// key's commit hints ready when it frees.
+func (u ClaimLoop) round(ctx context.Context, orphanKinds map[domain.KindName]struct{}, orphanCursors map[domain.KindName]OrphanCursor, orphanRearm map[domain.KindName]bool, orphanRR *int) roundResult {
 	m := u.Process.opts.Metrics
 	kinds, slots := u.Process.hasFree()
 	if len(kinds) == 0 {
 		m.ObserveWorkSchedulerRound("no_slots", u.Clock.Now())
-		return roundResult{orphans: orphans}
+		return roundResult{}
 	}
 	limit := min(slots, u.Process.opts.ClaimBatch)
 	r, err := u.Items.Candidates(ctx, kinds, u.Clock.Now(), limit)
 	if err != nil {
 		u.Process.opts.Logger.Warn("work: candidates failed", "err", err)
 		m.ObserveWorkSchedulerRound("error", u.Clock.Now())
-		return roundResult{orphans: orphans, failed: true}
+		return roundResult{failed: true}
 	}
-	res := roundResult{orphans: orphans}
+	var res roundResult
 	if r.HasNext {
 		res.next = r.NextDue
 	}
 	views := append(r.Takeovers, r.Due...)
 	rand.Shuffle(len(views), func(i, j int) { views[i], views[j] = views[j], views[i] })
-	var own []domain.ClaimableView
-	if orphans {
-		own, res.failed = u.orphans(ctx)
-		res.orphans = res.failed
-		views = append(own, views...)
+
+	var pendingFree []domain.KindName
+	for _, k := range kinds {
+		if _, ok := orphanKinds[k]; ok {
+			pendingFree = append(pendingFree, k)
+		}
 	}
+	slices.Sort(pendingFree)
+
+	var (
+		own          []domain.ClaimableView
+		orphanKind   domain.KindName
+		kindMore     bool
+		orphanFailed bool
+		rearmed      bool
+		rearmedErr   bool
+	)
+	if len(pendingFree) > 0 {
+		orphanKind = pendingFree[*orphanRR%len(pendingFree)]
+		*orphanRR++
+		want := min(limit, u.Process.freeForKind(orphanKind))
+		if want > 0 {
+			var nextCursor OrphanCursor
+			own, nextCursor, kindMore, orphanFailed = u.orphansForKind(ctx, orphanKind, orphanCursors[orphanKind], want)
+			if orphanFailed {
+				res.failed = true
+				orphanCursors[orphanKind] = nextCursor
+			} else if kindMore {
+				orphanCursors[orphanKind] = nextCursor
+			} else {
+				delete(orphanCursors, orphanKind)
+				if failedEarlier, ok := orphanRearm[orphanKind]; ok {
+					delete(orphanRearm, orphanKind)
+					rearmed = true
+					rearmedErr = failedEarlier
+				} else {
+					delete(orphanKinds, orphanKind)
+				}
+			}
+			views = append(own, views...)
+		}
+	}
+
 	claimed, contended := 0, 0
 	for i, v := range views {
 		reg, err := u.Kinds.Lookup(v.Kind)
@@ -144,7 +199,16 @@ func (u ClaimLoop) round(ctx context.Context, orphans bool) roundResult {
 		run, ok := u.Process.take(v.Kind, v.ID)
 		if !ok {
 			if i < len(own) {
-				res.orphans = true
+				if kindMore || orphanFailed {
+					// Keep advancing the cursor through the current pass so a
+					// skipped orphan never starves later pages; re-arm from
+					// zero once the pass completes.
+					if _, exists := orphanRearm[v.Kind]; !exists {
+						orphanRearm[v.Kind] = false
+					}
+				} else {
+					orphanKinds[v.Kind] = struct{}{}
+				}
 			}
 			continue
 		}
@@ -159,15 +223,29 @@ func (u ClaimLoop) round(ctx context.Context, orphans bool) roundResult {
 			claimed++
 		case !skippable(err):
 			res.failed = true
-			res.orphans = res.orphans || i < len(own)
+			if i < len(own) {
+				if kindMore || orphanFailed {
+					orphanRearm[v.Kind] = true
+				} else {
+					orphanKinds[v.Kind] = struct{}{}
+				}
+			}
 		case !errors.Is(err, store.ErrProcessStopped):
 			if i >= len(own) {
 				contended++
 			}
 		}
 	}
+	if rearmedErr {
+		res.failed = true
+	}
 	fullBatch := len(views)-len(own) == limit
-	res.more = claimed > 0 && fullBatch
+	// Advance orphan pagination independently of claimed > 0 so a page of
+	// ErrLeaseHeld or capped active items never stalls discovery of claimable
+	// orphans behind it; gate on !res.failed so any read or Acquire failure
+	// backs off via ReadRetryDelay instead of tight-looping.
+	orphanProgress := !res.failed && (((kindMore || rearmed) && u.Process.freeForKind(orphanKind) > 0) || len(pendingFree) > 1)
+	res.more = (claimed > 0 && fullBatch) || orphanProgress
 	if claimed == 0 && !res.failed && fullBatch && contended > 0 {
 		ids := make([]domain.ItemID, 0, len(views)-len(own))
 		for _, v := range views[len(own):] {
@@ -225,24 +303,63 @@ func (u ClaimLoop) claim(run context.Context, id domain.ItemID, fenceKey string,
 	return nil
 }
 
-// orphans are the Running items this identity holds that no local attempt
-// runs: an end Tx whose redo ran out, a claim whose commit outcome was
-// unknown. Their keys are let go by the store's reconciliation. It reads
-// every kind, a busy one included, and reports whether the read failed.
-func (u ClaimLoop) orphans(ctx context.Context) (views []domain.ClaimableView, failed bool) {
-	views, err := u.Items.Orphans(ctx, u.Kinds.Names())
-	if err != nil {
-		u.Process.opts.Logger.Warn("work: orphans failed", "err", err)
-		return nil, true
+const (
+	// maxOrphanSQLExclude caps the active-ID slice sent to SQL per orphan page;
+	// beyond this bound the keyset cursor loop still filters in Go cleanly.
+	maxOrphanSQLExclude = 2048
+	// maxOrphanPagesPerRound bounds the number of DB pages scanned for orphans
+	// inside one claim round before yielding to the next round with the saved
+	// cursor.
+	maxOrphanPagesPerRound = 8
+	// orphanScanPageSize is the minimum page size when scanning past
+	// un-excluded active items so progress stays fast while bounded.
+	orphanScanPageSize = 64
+)
+
+// orphansForKind scans up to maxOrphanPagesPerRound bounded pages of Running
+// items held by this identity for kind starting after after, returning up to
+// want inactive orphans (an end Tx whose redo ran out, a claim whose commit
+// outcome was unknown), the cursor of the last actually inspected row, whether
+// more rows remain in this pass, and whether a read failed.
+func (u ClaimLoop) orphansForKind(ctx context.Context, kind domain.KindName, after OrphanCursor, want int) (out []domain.ClaimableView, next OrphanCursor, more bool, failed bool) {
+	next = after
+	if want <= 0 {
+		return nil, next, true, false
 	}
-	running := u.Process.running()
-	out := views[:0]
-	for _, v := range views {
-		if _, ok := running[v.ID]; !ok {
+	exclude := u.Process.activeForKind(kind, maxOrphanSQLExclude)
+	sqlCapped := len(exclude) >= maxOrphanSQLExclude
+	for range maxOrphanPagesPerRound {
+		if len(out) >= want {
+			return out, next, true, false
+		}
+		pageLimit := want - len(out)
+		if sqlCapped && pageLimit < orphanScanPageSize {
+			pageLimit = orphanScanPageSize
+		}
+		page, err := u.Items.Orphans(ctx, []domain.KindName{kind}, exclude, next, pageLimit)
+		if err != nil {
+			u.Process.opts.Logger.Warn("work: orphans failed", "kind", kind, "err", err)
+			return out, next, true, true
+		}
+		if len(page.Views) == 0 {
+			return out, OrphanCursor{}, false, false
+		}
+		active := u.Process.activeMask(page.Views)
+		for i, v := range page.Views {
+			next = OrphanCursor{StartedAt: v.StartedAt, ID: v.ID}
+			if active[i] {
+				continue
+			}
 			out = append(out, v)
+			if len(out) >= want {
+				return out, next, page.More || i+1 < len(page.Views), false
+			}
+		}
+		if !page.More {
+			return out, OrphanCursor{}, false, false
 		}
 	}
-	return out, false
+	return out, next, true, false
 }
 
 // maxWait bounds one timed wait. Due is a persisted wall time, and the wall

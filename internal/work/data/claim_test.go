@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ var claimCases = []testCase{
 	{"CandidatesPastKeyHeldItems", testCandidatesPastKeyHeldItems},
 	{"ReleaseHintsReadyAtOnce", testReleaseHintsReadyAtOnce},
 	{"OrphansOrderAndUnbounded", testOrphansOrderAndUnbounded},
+	{"OrphansEqualStartedAtTieBoundary", testOrphansEqualStartedAtTieBoundary},
 }
 
 func succeeded() domain.Outcome { return domain.Outcome{Kind: domain.OutcomeSucceeded} }
@@ -254,9 +256,9 @@ func testReleaseHintsReadyAtOnce(t *testing.T, f *fx) {
 	f.acquire(t, blocked, "")
 }
 
-// testOrphansOrderAndUnbounded verifies Orphans returns more than 256 Running
-// items in deterministic (started_at, id) order so healthy in-process items
-// cannot crowd out real orphans behind them.
+// testOrphansOrderAndUnbounded verifies Orphans paginates across more than
+// 256 Running items in deterministic (started_at, id) order with bounded pages
+// and SQL exclusion of healthy in-process items.
 func testOrphansOrderAndUnbounded(t *testing.T, f *fx) {
 	const total = 260
 	want := make([]domain.ItemID, 0, total)
@@ -266,12 +268,27 @@ func testOrphansOrderAndUnbounded(t *testing.T, f *fx) {
 		f.acquire(t, id, "")
 		want = append(want, id)
 	}
-	views, err := f.st.Orphans(t.Context(), []domain.KindName{"job"})
-	if err != nil {
-		t.Fatalf("Orphans: %v", err)
+	const pageLimit = 100
+	var views []domain.ClaimableView
+	var cursor app.OrphanCursor
+	pages := 0
+	for {
+		page, err := f.st.Orphans(t.Context(), []domain.KindName{"job"}, nil, cursor, pageLimit)
+		if err != nil {
+			t.Fatalf("Orphans page %d: %v", pages, err)
+		}
+		if len(page.Views) > pageLimit {
+			t.Fatalf("Orphans page %d returned %d items, want <= %d", pages, len(page.Views), pageLimit)
+		}
+		views = append(views, page.Views...)
+		pages++
+		if !page.More {
+			break
+		}
+		cursor = page.Next
 	}
-	if len(views) < total {
-		t.Fatalf("Orphans returned %d items, want at least %d", len(views), total)
+	if pages < 3 || len(views) < total {
+		t.Fatalf("Orphans returned %d items across %d pages, want at least %d items across >=3 pages", len(views), pages, total)
 	}
 	pos := make(map[domain.ItemID]int, len(views))
 	for i, v := range views {
@@ -287,5 +304,82 @@ func testOrphansOrderAndUnbounded(t *testing.T, f *fx) {
 			t.Fatalf("Orphans order violated at %s: pos %d after %d", id, p, prev)
 		}
 		prev = p
+	}
+
+	// Excluding the first 258 healthy items in SQL must return the last 2
+	// orphans in a single bounded page.
+	excluded := want[:total-2]
+	page, err := f.st.Orphans(t.Context(), []domain.KindName{"job"}, excluded, app.OrphanCursor{}, 10)
+	if err != nil {
+		t.Fatalf("Orphans with exclude: %v", err)
+	}
+	gotExcluded := make(map[domain.ItemID]bool, len(page.Views))
+	for _, v := range page.Views {
+		gotExcluded[v.ID] = true
+	}
+	for _, id := range excluded {
+		if gotExcluded[id] {
+			t.Fatalf("Orphans returned excluded healthy item %s", id)
+		}
+	}
+	for _, id := range want[total-2:] {
+		if !gotExcluded[id] {
+			t.Fatalf("Orphans with exclude missed trailing orphan %s (got %v)", id, page.Views)
+		}
+	}
+}
+
+// testOrphansEqualStartedAtTieBoundary verifies that an equal-started_at tie
+// group spanning a keyset page boundary paginates deterministically by id
+// with zero duplicates and zero skips on both SQLite and PostgreSQL.
+func testOrphansEqualStartedAtTieBoundary(t *testing.T, f *fx) {
+	const tieCount = 5
+	tied := make([]domain.ItemID, 0, tieCount)
+	// Acquire all items at the exact same clock timestamp so their started_at
+	// values are identical and tie-breaking relies purely on id.
+	for i := range tieCount {
+		id := f.enqueue(t, "job", fmt.Sprintf("tie-%d", i))
+		f.acquire(t, id, "")
+		tied = append(tied, id)
+	}
+	slices.Sort(tied)
+	tieSet := make(map[domain.ItemID]bool, tieCount)
+	for _, id := range tied {
+		tieSet[id] = true
+	}
+
+	var got []domain.ItemID
+	seen := make(map[domain.ItemID]bool, tieCount)
+	var cursor app.OrphanCursor
+	pages := 0
+	for {
+		page, err := f.st.Orphans(t.Context(), []domain.KindName{"job"}, nil, cursor, 2)
+		if err != nil {
+			t.Fatalf("Orphans tie page %d: %v", pages, err)
+		}
+		if len(page.Views) > 2 {
+			t.Fatalf("Orphans tie page %d returned %d items, want <= 2", pages, len(page.Views))
+		}
+		pages++
+		for _, v := range page.Views {
+			if !tieSet[v.ID] {
+				continue
+			}
+			if seen[v.ID] {
+				t.Fatalf("Orphans tie pagination duplicated item %s", v.ID)
+			}
+			seen[v.ID] = true
+			got = append(got, v.ID)
+		}
+		if !page.More {
+			break
+		}
+		cursor = page.Next
+	}
+	if pages < 3 {
+		t.Fatalf("Orphans tie pagination took %d pages, want >= 3 for %d items at limit 2", pages, tieCount)
+	}
+	if !slices.Equal(got, tied) {
+		t.Fatalf("Orphans tie pagination got %v, want strictly ascending %v", got, tied)
 	}
 }

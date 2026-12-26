@@ -66,9 +66,11 @@ type Items interface {
 	// NextDue is after now whatever the index: a waiting loop arms its
 	// timer with it. One snapshot meets the whole contract in one read.
 	Candidates(ctx context.Context, kinds []domain.KindName, now time.Time, limit int) (Round, error)
-	// Orphans are the Running items of kinds this process's identity holds:
-	// read on a Resync, the ones no local attempt runs are taken over.
-	Orphans(ctx context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error)
+	// Orphans returns one bounded page of Running items of kinds held by this
+	// process's identity, ordered by (started_at, id), excluding item IDs in
+	// exclude and starting strictly after after (when after.ID != "").
+	// limit <= 0 falls back to a bounded default page size.
+	Orphans(ctx context.Context, kinds []domain.KindName, exclude []domain.ItemID, after OrphanCursor, limit int) (OrphanPage, error)
 	// Acquire takes the FenceKey, Held by the caller, with Leases.Acquire as
 	// this process, for a first claim and a takeover alike, and writes the
 	// holder column in the same Tx; on takeover it ends the old attempt as
@@ -94,6 +96,20 @@ type Round struct {
 	Due       []domain.ClaimableView
 	NextDue   time.Time
 	HasNext   bool
+}
+
+// OrphanCursor is the (started_at, id) keyset position for paginating Orphans.
+// A zero cursor (ID == "") starts from the oldest Running item.
+type OrphanCursor struct {
+	StartedAt time.Time
+	ID        domain.ItemID
+}
+
+// OrphanPage is one bounded page of Running items held by this identity.
+type OrphanPage struct {
+	Views []domain.ClaimableView
+	Next  OrphanCursor
+	More  bool
 }
 
 // Liveness is the subset of store.Process the job use cases call: the

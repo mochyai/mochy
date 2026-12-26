@@ -78,6 +78,13 @@ func (fencedOption) txOption() {}
 // rows FOR SHARE in one statement when the Tx opens, returns ErrLeaseLost
 // without running fn when a Gen has moved, and applies the ErrCommitUnknown
 // redo rule to them. Several Fenced options add up.
+//
+// On ErrCommitUnknown, InTx recognizes an already-committed attempt without
+// re-running fn only when it advanced a log head under a declared fence
+// (Logs().Append) or released a declared key (Leases().Release). Any other
+// Fenced closure may run again after an unknown commit, so fn must be
+// idempotent by domain key, CAS, or upsert without overwriting newer committed
+// state or assuming an earlier attempt's OnCommit ran.
 func Fenced(refs ...kernel.LeaseRef) TxOption { return fencedOption{refs: refs} }
 
 // FencedRelease is Fenced for a Tx that intends to release one or more of

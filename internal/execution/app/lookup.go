@@ -46,6 +46,18 @@ func (s *Service) ByIDsIn(ctx context.Context, u Unit, ids []kernel.ExecID) ([]*
 	return u.Executions().ByIDs(ctx, ids)
 }
 
+// ByIDs reads those of ids that exist, in one query, in id order.
+func (s *Service) ByIDs(ctx context.Context, ids []kernel.ExecID) (out []*domain.Execution, err error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	err = s.do(ctx, func(u Unit) error {
+		out, err = u.Executions().ByIDs(ctx, ids)
+		return err
+	})
+	return out, err
+}
+
 // ClaimStartIn claims, in u, the start of root execution id under owner
 // before its admission writes it: the EarlyStop recorded ahead of it, nil
 // when there is none, and fresh when this call wrote the claim

@@ -165,6 +165,9 @@ func (s Stores) endIn(ctx context.Context, l *actapp.Listing, p RunEndPlan) erro
 			if errors.Is(err, envdomain.ErrIsolatedBoundaryRefused) {
 				readerBoundaryRefused = true
 				report = fallbackSubagentReport(r, o, envdomain.ErrIsolatedBoundaryRefused.Error())
+			} else if errors.Is(err, errBoundaryUnverified) {
+				readerBoundaryRefused = true
+				report = fallbackSubagentReport(r, o, errBoundaryUnverified.Error())
 			} else {
 				report = fallbackSubagentReport(r, o, o.Reason)
 			}
@@ -200,7 +203,7 @@ func (s Stores) endIn(ctx context.Context, l *actapp.Listing, p RunEndPlan) erro
 				}
 				slog.ErrorContext(ctx, "run: origin subagent report failed on run end; continuing to end execution",
 					"run", r.ID, "branch", r.Branch, "origin_parent", origin.ParentBranch, "err", err)
-				if errors.Is(err, envdomain.ErrIsolatedBoundaryRefused) {
+				if errors.Is(err, envdomain.ErrIsolatedBoundaryRefused) || errors.Is(err, errBoundaryUnverified) {
 					skipOriginNotice = true
 				} else {
 					originReport = fallbackSubagentReport(r, o, o.Reason)

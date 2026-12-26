@@ -55,15 +55,27 @@ type Process struct {
 	yield    chan struct{}
 	slots    map[domain.ItemID]*slot
 
-	free     map[domain.KindName]int
-	claiming map[domain.ItemID]bool
-	run      context.Context // nil until ClaimLoop runs and after it closed
-	attempts sync.WaitGroup
-	released chan struct{} // a slot came back; capacity 1
+	free         map[domain.KindName]int
+	claiming     map[domain.ItemID]claimEntry
+	orphanNotify map[domain.KindName]struct{}
+	run          context.Context // nil until ClaimLoop runs and after it closed
+	attempts     sync.WaitGroup
+	released     chan struct{} // a slot came back; capacity 1
+}
+
+// claimEntry records an in-flight local or loop claim before it registers a
+// running slot. orphanSkipped marks that an orphan pass observed and excluded
+// this item while it was still in claiming, so if the claim ends uncommitted
+// (e.g. ErrCommitUnknown whose commit landed after Resync raced Tx.Done) the
+// cleanup re-arms an orphan pass for kind.
+type claimEntry struct {
+	kind          domain.KindName
+	orphanSkipped bool
 }
 
 // slot is one running attempt.
 type slot struct {
+	kind   domain.KindName
 	lease  kernel.LeaseRef
 	cancel context.CancelCauseFunc
 	force  chan struct{} // closed by Drain when grace runs out
@@ -77,8 +89,9 @@ func NewProcess(live Liveness, opts Options) *Process {
 	return &Process{
 		live: live, opts: opts.withDefaults(),
 		yield: make(chan struct{}), slots: map[domain.ItemID]*slot{},
-		free: map[domain.KindName]int{}, claiming: map[domain.ItemID]bool{},
-		released: make(chan struct{}, 1),
+		free: map[domain.KindName]int{}, claiming: map[domain.ItemID]claimEntry{},
+		orphanNotify: map[domain.KindName]struct{}{},
+		released:     make(chan struct{}, 1),
 	}
 }
 
@@ -94,7 +107,7 @@ func (p *Process) Draining() bool {
 
 // register adds a running attempt; it fails once draining. A newer slot
 // for the same item replaces an older one still winding down.
-func (p *Process) register(id domain.ItemID, lease kernel.LeaseRef, cancel context.CancelCauseFunc) (*slot, bool) {
+func (p *Process) register(id domain.ItemID, kind domain.KindName, lease kernel.LeaseRef, cancel context.CancelCauseFunc) (*slot, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.draining {
@@ -102,7 +115,7 @@ func (p *Process) register(id domain.ItemID, lease kernel.LeaseRef, cancel conte
 	}
 	force, ended := make(chan struct{}), make(chan struct{})
 	s := &slot{
-		lease: lease, cancel: cancel, force: force, ended: ended,
+		kind: kind, lease: lease, cancel: cancel, force: force, ended: ended,
 		stop: sync.OnceFunc(func() { close(force) }),
 		end:  sync.OnceFunc(func() { close(ended) }),
 	}
@@ -134,13 +147,76 @@ func (p *Process) beginDrain() []*slot {
 	return out
 }
 
-// running returns the leases of the running attempts by item.
-func (p *Process) running() map[domain.ItemID]kernel.LeaseRef {
+// activeForKind returns up to cap active (running or claiming) item IDs of
+// kind for SQL exclusion in Orphans without copying unrelated kinds. Every
+// claiming entry of kind is marked orphanSkipped (even beyond cap) so a
+// Resync racing ClaimLocal's Tx.Done cleanup cannot miss an uncommitted
+// ClaimLocal orphan, while pre-Resync ClaimLocal endings and ordinary
+// rollbacks do not spuriously self-reclaim before Resync.
+func (p *Process) activeForKind(kind domain.KindName, cap int) []domain.ItemID {
+	if cap <= 0 {
+		return nil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := make(map[domain.ItemID]kernel.LeaseRef, len(p.slots))
-	for id, s := range p.slots {
-		out[id] = s.lease
+	var out []domain.ItemID
+	// Walk claiming first and mark every entry of kind unconditionally so
+	// saturation beyond cap (len(slots) >= cap) can never leave orphanSkipped
+	// unset on an in-flight ClaimLocal.
+	for id, c := range p.claiming {
+		if c.kind != kind {
+			continue
+		}
+		c.orphanSkipped = true
+		p.claiming[id] = c
+		if _, inSlots := p.slots[id]; !inSlots && len(out) < cap {
+			out = append(out, id)
+		}
 	}
+	for id, s := range p.slots {
+		if s.kind != kind {
+			continue
+		}
+		if len(out) >= cap {
+			break
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+// activeMask reports, for each view in views, whether its item is currently
+// running or being claimed in this process, under one brief lock acquisition.
+func (p *Process) activeMask(views []domain.ClaimableView) []bool {
+	mask := make([]bool, len(views))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, v := range views {
+		if _, ok := p.slots[v.ID]; ok {
+			mask[i] = true
+			continue
+		}
+		if c, ok := p.claiming[v.ID]; ok {
+			c.orphanSkipped = true
+			p.claiming[v.ID] = c
+			mask[i] = true
+		}
+	}
+	return mask
+}
+
+// takeOrphanNotices returns and clears kinds whose uncommitted ClaimLocal
+// released claiming on Tx.Done without OnCommit running.
+func (p *Process) takeOrphanNotices() []domain.KindName {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.orphanNotify) == 0 {
+		return nil
+	}
+	out := make([]domain.KindName, 0, len(p.orphanNotify))
+	for k := range p.orphanNotify {
+		out = append(out, k)
+	}
+	clear(p.orphanNotify)
 	return out
 }

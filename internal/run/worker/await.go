@@ -98,7 +98,12 @@ func awaitLocalKind(a Awaits, clock kernel.Clock) workapp.KindReg {
 }
 
 // awaitReg registers name continuing calls with a; pinned attempts ignore
-// the drain's yield.
+// the drain's yield. Both tools.await and tools.await_local stay unbounded
+// (only capped by workapp.Unbounded against runaway): each attempt holds a
+// lightweight waiting goroutine for the lifetime of a background process, so a
+// small cap would starve completed remote commands behind long-running ones
+// and cause local handoffs (ClaimLocal.In) to roll back RecordResults with
+// ErrYield on ErrNoLocalSlot.
 func awaitReg(name string, spec workdomain.KindSpec, a Awaits, clock kernel.Clock, pinned bool) workapp.KindReg {
 	await := AwaitHandler(a)
 	return workapp.KindReg{Name: workdomain.KindName(name), Spec: spec, MaxConcurrent: workapp.Unbounded,

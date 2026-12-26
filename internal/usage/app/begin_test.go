@@ -139,6 +139,20 @@ func TestBeginInsertRace(t *testing.T) {
 	}
 }
 
+// TestBeginInsertErrExistsUnmatchedReturnsError verifies that if Insert
+// reports ErrExists and matchExisting finds no matching row (for example a
+// concurrent delete/purge race), Begin.Do returns ErrExists instead of nil.
+func TestBeginInsertErrExistsUnmatchedReturnsError(t *testing.T) {
+	e := newEnv()
+	e.db.insertErr = ErrExists
+	if err := e.begin.Do(context.Background(), beginIn("q-race")); !errors.Is(err, ErrExists) {
+		t.Fatalf("Begin = %v, want ErrExists", err)
+	}
+	if e.db.applies != 0 {
+		t.Fatalf("applies = %d, want 0", e.db.applies)
+	}
+}
+
 // hook runs MarkInterrupted in its own Tx, as usage/worker does.
 func (e *env) hook(ctx context.Context, l kernel.LeaseRef) error {
 	return inTx(ctx, e.db, e.db.bind, func(ctx context.Context, r Repos) error {

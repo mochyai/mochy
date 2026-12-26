@@ -232,7 +232,8 @@ func (f *fixture) startRun(t *testing.T, owner kernel.OwnerID, tree kernel.TreeI
 			ID: execID, Kind: execdomain.KindRun, Delivery: execdomain.Foreground,
 			Work: itemID, Owner: owner, Branch: branch, RootRun: runID,
 		}
-		return f.exec.AdmitRunIn(ctx, f.exec.Unit(tx), row, cmd)
+		_, err := f.exec.AdmitRunIn(ctx, f.exec.Unit(tx), row, cmd)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)

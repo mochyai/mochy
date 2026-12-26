@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"time"
 
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	actdomain "github.com/mochyai/mochy/internal/activity/domain"
@@ -88,7 +89,8 @@ func (s Stores) admitIn(ctx context.Context, l *actapp.Listing, p AdmissionPlan)
 			return s.queue(ctx, l, conv, p)
 		}
 	}
-	return AdmitCommitted{}, s.startRun(ctx, l, conv, p)
+	startedAt, err := s.startRun(ctx, l, conv, p)
+	return AdmitCommitted{StartedAt: startedAt}, err
 }
 
 // queue commits only p's message, as a pending Turn of the branch inbox
@@ -144,7 +146,7 @@ func (s Stores) replay(ctx context.Context, l *actapp.Listing, conv convapp.Repo
 // parent's, and last its input; then p.First claims run.attempt for this
 // process. A key taken by another admission thus fails on the run row
 // before any node is written.
-func (s Stores) startRun(ctx context.Context, l *actapp.Listing, conv convapp.Repos, p AdmissionPlan) error {
+func (s Stores) startRun(ctx context.Context, l *actapp.Listing, conv convapp.Repos, p AdmissionPlan) (time.Time, error) {
 	tx, r := l.Tx(), *p.Run
 	hidden := RecordProps(ctx, nil, r).Hidden
 	if hidden {
@@ -152,7 +154,7 @@ func (s Stores) startRun(ctx context.Context, l *actapp.Listing, conv convapp.Re
 	}
 	parentBranch, err := s.genesis(ctx, l, conv, p)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	if !hidden {
 		// A sub-agent's branch starts with an environment of its own, empty:
@@ -161,25 +163,25 @@ func (s Stores) startRun(ctx context.Context, l *actapp.Listing, conv convapp.Re
 			parentBranch = ""
 		}
 		if parentBranch, err = s.withEnv(ctx, tx, parentBranch); err != nil {
-			return err
+			return time.Time{}, err
 		}
 		bEnv, err := envapp.InheritFocusWithBoundary(ctx, s.Env(tx).Branches, r.Owner, p.Tree, parentBranch, p.Branch, p.Boundary)
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 		if p.RequireIsolated && !bEnv.IsIsolated() {
-			return ErrEnvPolicyMismatch
+			return time.Time{}, ErrEnvPolicyMismatch
 		}
 		if p.Mount != nil {
 			bEnv, err = envapp.ApplySendMount(ctx, s.Env(tx).Branches, p.Branch, *p.Mount, s.Clock.Now(), s.HasSandbox)
 			if err != nil {
-				return err
+				return time.Time{}, err
 			}
 		}
 		if bEnv.EnvLocked() && len(r.Config.Body) > 0 {
 			body, err := agentapp.WithEnvPolicy(r.Config.Body, agentdomain.EnvPolicyIsolated)
 			if err != nil {
-				return err
+				return time.Time{}, err
 			}
 			r.Config.Body = body
 			h := sha256.Sum256(body)
@@ -189,13 +191,13 @@ func (s Stores) startRun(ctx context.Context, l *actapp.Listing, conv convapp.Re
 	s.recordStarted(ctx, l, r)
 	item, err := s.enqueueAttempt(ctx, tx, r)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	cmd := startCmd(r, item, p.Delegate)
 	if p.Delegate == nil && p.Target.Kind == domain.TargetExisting {
 		origin, err := s.Exec.SubagentOriginIn(ctx, s.Exec.Unit(tx), r.Branch)
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 		if origin != nil {
 			cmd.Delivery = execdomain.Background
@@ -203,30 +205,36 @@ func (s Stores) startRun(ctx context.Context, l *actapp.Listing, conv convapp.Re
 			l.Add(actdomain.TaskChanged{Branch: origin.ParentBranch})
 		}
 	}
-	err = s.Exec.AdmitRunIn(ctx, s.Exec.Unit(tx), rowOf(r), cmd)
+	created, err := s.Exec.AdmitRunIn(ctx, s.Exec.Unit(tx), rowOf(r), cmd)
 	switch {
 	case errors.Is(err, execapp.ErrRunKeyTaken):
-		return fmt.Errorf("%w: %w", ErrAdmitKeyTaken, err)
+		return time.Time{}, fmt.Errorf("%w: %w", ErrAdmitKeyTaken, err)
 	case errors.Is(err, execapp.ErrSlotTaken):
-		return fmt.Errorf("%w: %w", domain.ErrSlotBusy, err)
+		return time.Time{}, fmt.Errorf("%w: %w", domain.ErrSlotBusy, err)
 	case err != nil:
-		return err
+		return time.Time{}, err
 	}
 	if r.Kind == domain.KindContinue && s.Models != nil {
 		if err := s.Models.ContinueIn(ctx, tx, p.Owner, p.Branch, string(p.Key), p.SwitchChannel, p.Channel); err != nil {
-			return err
+			return time.Time{}, err
 		}
 	}
 	if err := s.writeInput(ctx, l, p); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	started := domain.RunStarted{Run: r.ID, Owner: r.Owner, Branch: r.Branch, Kind: r.Kind, Hidden: hidden, Target: p.Target.Kind}
 	for _, react := range s.RunStarted {
 		if err := react(ctx, tx, started); err != nil {
-			return fmt.Errorf("run: run started reaction for %s: %w", started.Run, err)
+			return time.Time{}, fmt.Errorf("run: run started reaction for %s: %w", started.Run, err)
 		}
 	}
-	return claimFirst(p.First, tx, r, item)
+	if err := claimFirst(p.First, tx, r, item); err != nil {
+		return time.Time{}, err
+	}
+	if created != nil {
+		return created.StartedAt(), nil
+	}
+	return time.Time{}, nil
 }
 
 // stoppedEarly claims the derived root id of a client-keyed admission

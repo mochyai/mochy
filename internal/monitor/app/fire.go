@@ -259,7 +259,11 @@ func (s *Service) markClosed(ctx context.Context, lease kernel.LeaseRef, id doma
 	err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		repo := s.d.Bind(tx)
 		if s.d.WorldHolds != nil {
-			if m, gerr := repo.Get(id); gerr == nil {
+			m, gerr := repo.Get(id)
+			if gerr != nil && !errors.Is(gerr, store.ErrNotFound) {
+				return gerr
+			}
+			if gerr == nil {
 				if err := s.releaseHoldIn(tx, m); err != nil {
 					return err
 				}
@@ -358,7 +362,11 @@ func (s *Service) Terminated(ctx context.Context, tx store.Tx, id domain.ID, dea
 			tx.OnCommit(func() { s.stopDead(m) })
 		}
 	} else if s.d.WorldHolds != nil {
-		if m, err := repo.Get(id); err == nil {
+		m, err := repo.Get(id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil {
 			if err := s.releaseHoldIn(tx, m); err != nil {
 				return err
 			}

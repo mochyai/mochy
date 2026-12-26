@@ -71,7 +71,7 @@ func (u ClaimLocal) In(tx store.Tx, c LocalClaim) error {
 		<-tx.Done() // after OnCommit, which set committed before it closed
 		if !committed {
 			done()
-			u.Process.untake(c.Kind, c.ItemID)
+			u.Process.releaseUncommitted(c.Kind, c.ItemID)
 		}
 	}()
 	return nil

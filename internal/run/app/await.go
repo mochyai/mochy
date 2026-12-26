@@ -136,7 +136,11 @@ func (a *Awaits) GivenUpIn(ctx context.Context, tx store.Tx, item workdomain.Ite
 		return err
 	}
 	if s.WorldHolds != nil {
-		if st, serr := s.Exec.Unit(tx).Executions().Settlement(ctx, e.ID()); serr == nil && len(st.Handle) > 0 {
+		st, serr := s.Exec.Unit(tx).Executions().Settlement(ctx, e.ID())
+		if serr != nil && !errors.Is(serr, execapp.ErrNotFound) {
+			return serr
+		}
+		if serr == nil && len(st.Handle) > 0 {
 			if herr := s.releaseBgExecHoldIn(tx, e.ID(), st.Handle); herr != nil {
 				return herr
 			}

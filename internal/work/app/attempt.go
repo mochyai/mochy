@@ -51,7 +51,7 @@ func (u RunAttempt) Do(held context.Context, in AttemptInput, reg KindReg) {
 	)
 	defer span.End(nil)
 
-	s, ok := u.Process.register(in.ItemID, in.Lease, cancel)
+	s, ok := u.Process.register(in.ItemID, in.Kind, in.Lease, cancel)
 	if !ok {
 		out, commitStatus := u.end(actx, in, reg.Spec, domain.Outcome{Kind: domain.OutcomeYielded})
 		outcome := attemptOutcome(out, commitStatus)

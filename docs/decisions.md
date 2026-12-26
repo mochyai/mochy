@@ -138,11 +138,11 @@
     - 智能体、模型、渠道的写接口 16MiB（`agent/httpapi/httpapi.go`、`model/httpapi/errors.go` 的 `maxBody`）。旧系统这几个接口不设上限，系统提示词的列也不限长，没有现成的合法上界可抄。最大的模型窗口约一百万 token，对应几 MiB 文字，16MiB 留足余量。原来的 1MiB 是新系统自己加的，比旧系统能存的内容小，属于回退，已去掉。
     - 小的修改类接口 1～4KiB（例如记忆设置与录制同意均为 4096 字节，`memory/httpapi/httpapi.go` 的 `maxSettingsBytes`、`capture/httpapi/httpapi.go` 的 `maxConsentBytes`）。其余各接口的上限是各自路由文件里的常量。
   - 已送达或撤回的排队消息，保留 7 天后删除（`inbox/app/jobs.go` 的 `DefaultRetention`）。
-  - 每个进程的并发上限：运行 64 个（`run/worker/kinds.go`），各类后台工作 4～16 个。
+  - 每个进程的并发上限：各类后台工作按种类限 1～16 个（如 `run.wake` 与 `run.question_timeout` 16、`monitor.fire` 8、`files.reclaim` 4、各类清理与巡检 1）。
   - 发图片而模型不收图片时，在准入时就拒。
   - 客户端给的 runId 和原生接口的 key，最长 256 字节，超过回 400（`run/domain/admit_key.go` 的 `MaxAdmitKeyLen`，两条路由共用一个解析器）。旧系统对 runId 只去空白、不限长，这是新加的拒绝；submission_id 在旧收件箱里本来就限 200 字节，照旧。没有这条，超长的 key 会在 (owner, key) 唯一索引处失败，回 500。
-- **没选什么**：后台命令跟进（等待命令结果）的并发上限。它保持不限（`run/worker/await.go`）。
-- **为什么**：前几条防的是真实会发生的资源耗尽，代价可控。等待命令结果只占一个协程、不占 CPU，设上限反而会让超出上限的那个命令的结果一直拿不到。
+- **没选什么**：代理运行（`run.attempt`，`run/worker/kinds.go`）与后台命令跟进（`tools.await` / `tools.await_local`，`run/worker/await.go`）的小并发上限。它们保持不限（仅由 `workapp.Unbounded` 兜底防失控）。
+- **为什么**：前几条防的是真实会发生的资源耗尽，代价可控。代理运行上，父运行与子代理共用 `run.attempt`：虽然停靠的父运行已释放槽位，但前台超时窗口到期后父运行必须重新认领 `run.attempt` 才能把慢子代理切到后台（`backgroundDue`），设小上限会让占满槽位的长时子代理饿死父运行的超时切换。等待命令结果只占一个轻量协程、不占 CPU，设上限会让超出上限的已完成命令队头饥饿，并导致本机进程交接（`tools.await_local`）在 `ClaimLocal.In` 撞上 `ErrNoLocalSlot` 时回滚 `RecordResults` 反复让出。
 - **何时重新考虑**：线上出现因上限导致的拒绝或排队投诉时，按实测调。
 
 ### 3.5 体验录制只录，不做服务端回放
