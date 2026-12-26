@@ -102,7 +102,7 @@ func TestStoreRegisteredHooksDispatchOrderAndLazySeal(t *testing.T) {
 		var id domain.ItemID
 		err := db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 			var err error
-			id, _, err = s.EnqueueTx(ctx, tx, app.EnqueueReq{Kind: "k.normal", Due: now}, app.NewItemID(), now)
+			id, _, err = s.EnqueueTx(ctx, tx, app.EnqueueReq{Kind: "k.normal", Payload: []byte("{}"), Due: now}, app.NewItemID(), now)
 			return err
 		})
 		if err != nil {
