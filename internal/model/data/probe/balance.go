@@ -41,6 +41,9 @@ func (r *Reader) Balance(ctx context.Context, c app.ProbeChannel) (*domain.Chann
 // balance reads c's balance; the result says whether the key worked.
 func (r *Reader) balance(ctx context.Context, c app.ProbeChannel) (*domain.ChannelBalance, result) {
 	parse := balanceSchemas[c.Preset.BalanceSchema]
+	if parse == nil {
+		return nil, result{}
+	}
 	base := c.Channel.BaseURL()
 	res := r.get(ctx, c, request{url: join(base, c.Preset.BalancePath), auth: bearer(c.Key), bound: base, keyed: true})
 	if !res.OK {

@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
@@ -25,7 +26,7 @@ func (x *transfer) extractArchive(tr execenv.Trees, root execenv.Target, action 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		err := recovered(func() error { return tr.Extract(ctx, root, pr) })
+		err := toolbase.Recovered(func() error { return tr.Extract(ctx, root, pr) })
 		if err != nil {
 			cancel(fmt.Errorf("copy into environment: %w", err))
 		}

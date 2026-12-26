@@ -17,7 +17,6 @@ import (
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
-	"github.com/mochyai/mochy/internal/model/data/protocol/pureimage"
 )
 
 // ChatCompletions is the row of every format that speaks Chat Completions
@@ -69,17 +68,13 @@ type chatModel struct {
 	tools []*schema.ToolInfo
 }
 
-// newChat builds a Chat Completions client; a model whose output is only
-// images gets the dialect's image API client instead (newPureImage), and an
-// OpenRouter model whose output includes images is asked whole
-// (chatImageModel).
+// newChat builds a Chat Completions client; an OpenRouter model whose output
+// includes images is asked whole (chatImageModel). Pure-image models are
+// routed directly to protocol/pureimage by the parent protocol factory.
 func newChat(d chatDialect) func(context.Context, app.ModelConfig, *http.Client) (einomodel.ToolCallingChatModel, error) {
 	return func(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomodel.ToolCallingChatModel, error) {
 		if cfg.Upstream == "" {
 			return nil, errors.New("protocol: a chat completions model needs its upstream name")
-		}
-		if cfg.Caps.IsPureImage() {
-			return pureimage.New(cfg, hc, d.openRouter)
 		}
 		extras, effort, err := chatExtras(cfg, d)
 		if err != nil {

@@ -73,14 +73,14 @@ type DefaultsRepo interface {
 type Defaults struct {
 	cfg  DeploymentDefaults
 	repo DefaultsRepo
-	opts options
+	opts Config
 	// done holds the owners whose marker was seen; the marker is never
 	// removed, so they need no further read.
 	done sync.Map
 }
 
 func NewDefaults(cfg DeploymentDefaults, repo DefaultsRepo, opts ...Option) *Defaults {
-	return &Defaults{cfg: cfg, repo: repo, opts: collect(opts)}
+	return &Defaults{cfg: cfg, repo: repo, opts: Collect(opts...)}
 }
 
 // Ensure materialises the owner's defaults unless done before. Concurrent
@@ -151,7 +151,11 @@ func newProvider(scope domain.Scope, dp DefaultProvider) (*domain.Channel, error
 }
 
 func (d *Defaults) catalog() []DefaultModel {
-	return d.cfg.EffectiveCatalog(d.opts.bundle())
+	return d.catalogWithBundle(d.opts.Bundle())
+}
+
+func (d *Defaults) catalogWithBundle(b domain.ModelBundle) []DefaultModel {
+	return d.cfg.EffectiveCatalog(b)
 }
 
 // models are the default catalog models of scope, unbound.

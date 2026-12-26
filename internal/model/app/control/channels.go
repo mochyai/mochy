@@ -52,13 +52,13 @@ type Channels struct {
 	repo     ChannelRepo
 	sealer   CredentialSealer
 	machines Machines
-	opts     options
+	opts     Config
 }
 
 // NewChannels checks a machine location's machine against the owner
 // through machines on create and update.
 func NewChannels(repo ChannelRepo, sealer CredentialSealer, machines Machines, opts ...Option) *Channels {
-	return &Channels{repo: repo, sealer: sealer, machines: machines, opts: collect(opts)}
+	return &Channels{repo: repo, sealer: sealer, machines: machines, opts: Collect(opts...)}
 }
 
 type CreateChannelInput struct {

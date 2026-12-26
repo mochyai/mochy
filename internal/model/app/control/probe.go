@@ -64,13 +64,13 @@ type Probe struct {
 	creds    CredentialSource
 	reader   ChannelReader
 	machines Machines
-	opts     options
+	opts     Config
 }
 
 // NewProbe checks a draft's machine location against the owner through
 // machines.
 func NewProbe(repo ChannelRepo, creds CredentialSource, reader ChannelReader, machines Machines, opts ...Option) *Probe {
-	return &Probe{repo: repo, creds: creds, reader: reader, machines: machines, opts: collect(opts)}
+	return &Probe{repo: repo, creds: creds, reader: reader, machines: machines, opts: Collect(opts...)}
 }
 
 // Probe reads the target's model list, key and balance at once.
@@ -144,7 +144,7 @@ func (p *Probe) channel(ctx context.Context, owner kernel.OwnerID, t ProbeTarget
 	}
 	preset, ok := domain.MatchPreset(c.BaseURL())
 	return ProbeChannel{Channel: c, Key: key, Preset: preset, HasPreset: ok, Target: tg,
-		Header: ChannelHeader(c.BaseURL(), p.opts.site)}, nil
+		Header: ChannelHeader(c.BaseURL(), p.opts.Site)}, nil
 }
 
 func (p *Probe) target(ctx context.Context, t ProbeTarget) (*domain.Channel, kernel.Secret, error) {

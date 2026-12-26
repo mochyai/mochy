@@ -134,6 +134,12 @@ func (u *userMedia) filePart(ctx context.Context, role schema.RoleType, p schema
 		clearInputFileMeta(&p)
 		file := *p.File
 		if err := u.resolveFile(ctx, &file.MessagePartCommon, key, fileID); err != nil {
+			if errors.Is(err, filesdomain.ErrObjectDeleted) {
+				return schema.MessageInputPart{
+					Type: schema.ChatMessagePartTypeText,
+					Text: deletedAttachmentNote(file.Name),
+				}, nil
+			}
 			if u.pullHint != "" && errors.Is(err, ErrFileUndeliverable) {
 				return schema.MessageInputPart{
 					Type: schema.ChatMessagePartTypeText,
@@ -148,11 +154,16 @@ func (u *userMedia) filePart(ctx context.Context, role schema.RoleType, p schema
 }
 
 // File delivery is independent of image preferences and fitting. Use the
-// original bytes when a file link is unavailable or was refused.
+// original bytes when a file link is unavailable or was refused, except when
+// revocation failed (never fall back to cached bytes for a revoked attachment).
 func (u *userMedia) resolveFile(ctx context.Context, p *schema.MessagePartCommon, key, fileID string) error {
 	if u.fileURL {
-		if err := u.link(ctx, p, key, fileID, FileLinks); err == nil {
+		err := u.link(ctx, p, key, fileID, FileLinks)
+		if err == nil {
 			return nil
+		}
+		if isRevocationErr(err) || ctx.Err() != nil {
+			return err
 		}
 	}
 	err := u.inlineFilePart(ctx, p, key)

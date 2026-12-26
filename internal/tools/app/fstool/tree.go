@@ -72,7 +72,7 @@ func runTree(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope, ar
 	if err != nil {
 		return "", nil, err
 	}
-	perms := fsPerms(sc, space)
+	perms := FSPerms(sc, space)
 	if a.Path != "" {
 		ref, err := resourceuri.Parse(a.Path)
 		if err != nil {

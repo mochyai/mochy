@@ -115,7 +115,7 @@ func (s *Store) VoidTx(ctx context.Context, tx store.Tx, ref app.ItemRef, now ti
 	// Bind to the specific item ID loaded above so a concurrent replacement
 	// under RefKey cannot void a newly superseded item under the wrong lease.
 	target := app.RefID(r.it.ID())
-	s.ensureSealed()
+	s.Seal()
 	if s.opts.Terminal[r.it.Kind()] == nil {
 		return s.void(ctx, effects{tx: tx, r: r, now: now}, target)
 	}

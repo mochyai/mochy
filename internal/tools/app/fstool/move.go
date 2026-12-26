@@ -108,7 +108,7 @@ func moveTool(cloud toolbase.CloudSpace, clock kernel.Clock) toolrt.Tool {
 				}
 				return "", nil, fmt.Errorf("to move between the active environment and File Space, use %s, verify the destination, then use %s on the source", domain.ToolCopy, domain.ToolDelete)
 			}
-			perms := fsPerms(sc, cloud)
+			perms := FSPerms(sc, cloud)
 			var (
 				out   MoveOutput
 				state *tool.FileState

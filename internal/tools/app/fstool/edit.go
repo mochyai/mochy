@@ -68,7 +68,7 @@ func editFile(cloud toolbase.CloudSpace) toolrt.Tool {
 			if err != nil {
 				return "", nil, err
 			}
-			perms := fsPerms(sc, cloud)
+			perms := FSPerms(sc, cloud)
 			if ref.Kind == resourceuri.KindSpace {
 				if cloud == nil {
 					return "", nil, errCloudUnavailable

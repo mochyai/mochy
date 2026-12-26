@@ -213,7 +213,7 @@ type fetchMeta struct {
 // is refused. As the old WebFetch (910e189 internal/tools/web_fetch.go:
 // 103-140) an error status still gives the body; its code heads the text.
 func fetchedPage(r web.FetchResponse) (string, json.RawMessage, error) {
-	mt, _, _ := mime.ParseMediaType(r.ContentType) // malformed header falls back to empty mt (plain text pass-through)
+	mt, _, _ := mime.ParseMediaType(r.ContentType) // keep parsed mt even when parameter parsing fails; empty mt falls through as plain text
 	meta := fetchMeta{URL: r.FinalURL, Title: r.Title, Favicon: r.Favicon}
 	if u, err := url.Parse(r.FinalURL); err == nil {
 		meta.Host = u.Hostname()

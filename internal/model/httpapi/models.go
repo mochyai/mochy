@@ -60,7 +60,8 @@ func loadChannelKeys(ctx context.Context, channels *app.Channels, scope domain.S
 
 func listModelsJSON(ctx context.Context, c caller, catalog *app.Catalog, channels *app.Channels,
 	official map[string]bool) ([]modelEntryJSON, error) {
-	es, err := catalog.List(ctx, c.owner)
+	bundle := catalog.Bundle()
+	es, err := catalog.ListWithBundle(ctx, c.owner, bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +80,6 @@ func listModelsJSON(ctx context.Context, c caller, catalog *app.Catalog, channel
 			}
 		}
 	}
-	bundle := catalog.Bundle()
 	out := make([]modelEntryJSON, 0, len(es))
 	for i, e := range es {
 		v := app.ModelView{
@@ -138,7 +138,7 @@ type modelPresetJSON struct {
 func (h modelRoutes) presets(*http.Request, caller) (int, any, error) {
 	bundle := h.catalog.Bundle()
 	out := []modelPresetJSON{}
-	for _, m := range h.catalog.Presets() {
+	for _, m := range h.catalog.PresetsWithBundle(bundle) {
 		if h.official[m.ID] {
 			continue
 		}

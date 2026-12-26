@@ -80,7 +80,7 @@ func TestSyncerRefreshETagCooldownAndFallback(t *testing.T) {
 		}
 	}}
 
-	s := New("https://example.com/models.json", sender, clk, WithStore(bundles))
+	s := New("https://example.com/models.json", sender, clk).WithStore(bundles)
 	s.minInterval = 30 * time.Second
 	s.pollInterval = time.Hour
 

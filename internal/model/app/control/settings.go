@@ -82,11 +82,11 @@ type ChannelModelBinding struct {
 // /providers routes.
 type Settings struct {
 	repo SettingsRepo
-	opts options
+	opts Config
 }
 
 func NewSettings(repo SettingsRepo, opts ...Option) *Settings {
-	return &Settings{repo: repo, opts: collect(opts)}
+	return &Settings{repo: repo, opts: Collect(opts...)}
 }
 
 // ModelByKey and ChannelByKey address rows by client key; both are first
@@ -99,7 +99,7 @@ func (s *Settings) ModelByKey(ctx context.Context, owner kernel.OwnerID, key str
 	if err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.bundle()), nil
+	return modelViewOf(m, s.opts.Bundle()), nil
 }
 
 func (s *Settings) ChannelByKey(ctx context.Context, owner kernel.OwnerID, key string) (ChannelView, error) {
@@ -119,7 +119,7 @@ func (s *Settings) ChannelOrder(ctx context.Context, owner kernel.OwnerID) ([]st
 	if err := s.opts.ensure(ctx, owner); err != nil {
 		return nil, err
 	}
-	return s.repo.ChannelOrder(ctx, owner, s.opts.system.Keys())
+	return s.repo.ChannelOrder(ctx, owner, s.opts.System.Keys())
 }
 
 // ReorderChannels sets the global channel order; keys must be exactly the
@@ -130,7 +130,7 @@ func (s *Settings) ReorderChannels(ctx context.Context, owner kernel.OwnerID, ke
 	if err := s.opts.ensure(ctx, owner); err != nil {
 		return err
 	}
-	return s.repo.SetChannelOrder(ctx, owner, keys, s.opts.system.Keys())
+	return s.repo.SetChannelOrder(ctx, owner, keys, s.opts.System.Keys())
 }
 
 // OfficialChannels lists the deployment's channels in configuration order
@@ -138,19 +138,19 @@ func (s *Settings) ReorderChannels(ctx context.Context, owner kernel.OwnerID, ke
 // (old OfficialChannels.List); none is an empty list. The owner's balance
 // is usage's.
 func (s *Settings) OfficialChannels(ctx context.Context, owner kernel.OwnerID) ([]OfficialChannel, error) {
-	if len(s.opts.system.entries) == 0 {
+	if len(s.opts.System.entries) == 0 {
 		return []OfficialChannel{}, nil
 	}
 	order, err := s.ChannelOrder(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	return s.opts.system.officials(order, s.opts.clock.Now()), nil
+	return s.opts.System.officials(order, s.opts.Clock.Now()), nil
 }
 
 // Reserved reports whether key is a deployment channel's, which an
 // owner's channel cannot take.
-func (s *Settings) Reserved(key string) bool { return s.opts.system.Reserved(key) }
+func (s *Settings) Reserved(key string) bool { return s.opts.System.Reserved(key) }
 
 // ReorderModels sets the catalog order; keys must be exactly the owner's
 // models.
@@ -166,14 +166,14 @@ func (s *Settings) ReorderModels(ctx context.Context, owner kernel.OwnerID, keys
 // existing model of its key already had. Without deployment defaults the
 // default list is empty.
 func (s *Settings) ResetCatalog(ctx context.Context, owner kernel.OwnerID) error {
-	if s.opts.refresher != nil {
-		s.opts.refresher.Refresh(ctx)
+	if s.opts.Refresher != nil {
+		s.opts.Refresher.Refresh(ctx)
 	}
 	if err := s.opts.ensure(ctx, owner); err != nil {
 		return err
 	}
 	var models []*domain.CatalogModel
-	if d := s.opts.defaults; d != nil {
+	if d := s.opts.Defaults; d != nil {
 		var err error
 		if models, err = d.models(domain.OwnerScope(owner)); err != nil {
 			return err
@@ -194,7 +194,7 @@ func (s *Settings) ResetChannels(ctx context.Context, owner kernel.OwnerID) erro
 		seed  Seed
 		binds []ChannelModelBinding
 	)
-	if d := s.opts.defaults; d != nil {
+	if d := s.opts.Defaults; d != nil {
 		var err error
 		if seed, err = d.Build(ctx, owner); err != nil {
 			return err
@@ -261,11 +261,11 @@ func (s *Settings) UpdateOwnerSettings(ctx context.Context, owner kernel.OwnerID
 		if entries != nil {
 			return entries, nil
 		}
-		if s.opts.catalog == nil {
+		if s.opts.Catalog == nil {
 			return nil, errors.New("model: catalog not configured on settings service")
 		}
 		var err error
-		entries, err = s.opts.catalog.List(ctx, owner)
+		entries, err = s.opts.Catalog.List(ctx, owner)
 		return entries, err
 	}
 	if patch.DefaultImageModel != nil {

@@ -71,7 +71,7 @@ func deleteFile(cloud toolbase.CloudSpace) toolrt.Tool {
 				}
 				return fileOutput{}, nil, errors.New("an attachment:/ reference cannot be deleted; delete the file in space:/ instead")
 			}
-			perms := fsPerms(sc, cloud)
+			perms := FSPerms(sc, cloud)
 			if ref.Kind == resourceuri.KindSpace {
 				if cloud == nil {
 					return fileOutput{}, nil, errCloudUnavailable

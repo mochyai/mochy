@@ -27,6 +27,7 @@ type chatSplitState struct {
 	reasoning    strings.Builder
 	filtered     bool
 	fromGenerate bool
+	hasIndexed   bool
 	nilIndex     bool
 	nextAutoIdx  int
 	calls        map[int]*chatCallState
@@ -65,6 +66,7 @@ func (s *chatSplitState) observe(m *schema.Message, finish string) {
 	for i, tc := range m.ToolCalls {
 		var idx int
 		if tc.Index != nil {
+			s.hasIndexed = true
 			idx = *tc.Index
 			if idx >= s.nextAutoIdx {
 				s.nextAutoIdx = idx + 1
@@ -106,6 +108,9 @@ func (c *chatCallState) complete() bool {
 }
 
 func (s *chatSplitState) allCallsCompleteAndContiguous() bool {
+	if s.hasIndexed && s.nilIndex {
+		return false
+	}
 	for i := 0; i < len(s.calls); i++ {
 		cs, ok := s.calls[i]
 		if !ok || cs.conflict || cs.name == "" {

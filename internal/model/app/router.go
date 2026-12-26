@@ -34,7 +34,7 @@ type Router struct {
 func NewRouter(routes RouteSource, states RouteRepo, sender egress.Sender, models ChatModels, creds CredentialSource,
 	images Images, usage UsageLog, publicURLReachable bool, opts ...Option) *Router {
 	return &Router{routes: routes, states: states, sender: sender, models: models, creds: creds, images: images,
-		usage: usage, publicURL: publicURLReachable, opts: control.Collect(opts)}
+		usage: usage, publicURL: publicURLReachable, opts: control.Collect(opts...)}
 }
 
 // resolve loads the route inputs, asks Ready once per distinct location

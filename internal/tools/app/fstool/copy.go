@@ -114,7 +114,7 @@ func (x *transfer) copy(rawSrc, rawDest string) (CopyOutput, error) {
 		return CopyOutput{}, err
 	}
 
-	perms := fsPerms(x.sc, x.d.CloudSpace)
+	perms := FSPerms(x.sc, x.d.CloudSpace)
 	if srcRef.Kind == resourceuri.KindPath || dstRef.Kind == resourceuri.KindPath {
 		if !perms.AllowNativeFS {
 			return CopyOutput{}, errNativeFSDenied

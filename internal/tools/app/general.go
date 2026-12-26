@@ -39,14 +39,15 @@ type GeneralDeps struct {
 // write_stdin and TaskStop, and the todo list. main registers them with
 // RegisterTools.
 func GeneralTools(d GeneralDeps) []toolrt.Tool {
-	var tools []toolrt.Tool
-	tools = append(tools, fstool.Tools(fstool.Deps{
+	fsDeps := fstool.Deps{
 		Images:       d.Images,
 		CloudSpace:   d.CloudSpace,
 		Conversation: d.Conversation,
 		Clock:        d.Clock,
 		MaxFileSize:  d.MaxFileSize,
-	})...)
+	}
+	var tools []toolrt.Tool
+	tools = append(tools, fstool.CoreTools(fsDeps)...)
 	tools = append(tools, updatePlan())
 	tools = append(tools, shelltool.Tools(shelltool.Deps{
 		Sessions:    d.Sessions,
@@ -57,5 +58,6 @@ func GeneralTools(d GeneralDeps) []toolrt.Tool {
 		TaskStopper: d.TaskStopper,
 		Clock:       d.Clock,
 	})...)
+	tools = append(tools, fstool.SpaceInfoTools(fsDeps)...)
 	return tools
 }

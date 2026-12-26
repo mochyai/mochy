@@ -103,8 +103,12 @@ func TestChannelsAreWellFormed(t *testing.T) {
 		if !slices.Contains(lists, p.ModelList) || !slices.Contains(bals, p.Balance) || !slices.Contains(schemas, p.BalanceSchema) {
 			t.Errorf("%s: model_list %q, balance %q, balance_schema %q", p.ID, p.ModelList, p.Balance, p.BalanceSchema)
 		}
-		if (p.Balance != "") != (p.BalancePath != "" && p.BalanceSchema != "") {
-			t.Errorf("%s: balance=%q requires balance_path=%q and balance_schema=%q", p.ID, p.Balance, p.BalancePath, p.BalanceSchema)
+		hasBalance := p.Balance != ""
+		if hasBalance != (p.BalancePath != "") || hasBalance != (p.BalanceSchema != "") {
+			t.Errorf("%s: balance=%q, balance_path=%q, balance_schema=%q must be all set or all empty", p.ID, p.Balance, p.BalancePath, p.BalanceSchema)
+		}
+		if p.BalancePath != "" && p.BalancePath[0] != '/' {
+			t.Errorf("%s: balance_path %q must start with /", p.ID, p.BalancePath)
 		}
 		if p.CatalogPath != "" && p.CatalogPath[0] != '/' {
 			t.Errorf("%s: catalog_path %q must start with /", p.ID, p.CatalogPath)

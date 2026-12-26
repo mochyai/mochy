@@ -52,7 +52,7 @@ func (s *Store) AcquireTx(ctx context.Context, tx store.Tx, id domain.ItemID, no
 // taken before the item row is locked, the same order VoidTx and End take
 // them in.
 func (s *Store) acquireIn(ctx context.Context, tx store.Tx, id domain.ItemID, now time.Time) (in app.AttemptInput, after error, err error) {
-	s.ensureSealed()
+	s.Seal()
 	q := query.Of(tx)
 	r, err := s.load(q, app.RefID(id), false)
 	if err != nil {

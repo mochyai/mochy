@@ -71,7 +71,7 @@ func runGlob(ctx context.Context, cloud toolbase.CloudSpace, sc toolrt.Scope, ar
 	if a.Pattern == "" {
 		return "", nil, errPatternRequired
 	}
-	perms := fsPerms(sc, cloud)
+	perms := FSPerms(sc, cloud)
 	if spaceGlob(a) {
 		if cloud == nil {
 			return "", nil, errCloudUnavailable

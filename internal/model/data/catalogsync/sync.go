@@ -57,24 +57,10 @@ type Syncer struct {
 	etag        string
 }
 
-// Option configures a Syncer constructed by New.
-type Option func(*Syncer)
-
-// WithStore directs the Syncer to publish validated bundles into bundles.
-// When omitted or nil, the Syncer uses a private local BundleStore.
-func WithStore(bundles *domain.BundleStore) Option {
-	return func(s *Syncer) {
-		if bundles != nil {
-			s.bundles = bundles
-		}
-	}
-}
-
 // New creates a Syncer that fetches rawURL through sender and publishes
-// validated bundles into its BundleStore (configured via WithStore or a local
-// store by default).
-func New(rawURL string, sender egress.Sender, clk kernel.Clock, opts ...Option) *Syncer {
-	s := &Syncer{
+// validated bundles into a private local BundleStore.
+func New(rawURL string, sender egress.Sender, clk kernel.Clock) *Syncer {
+	return &Syncer{
 		url:          strings.TrimSpace(rawURL),
 		sender:       sender,
 		clk:          clk,
@@ -84,10 +70,13 @@ func New(rawURL string, sender egress.Sender, clk kernel.Clock, opts ...Option) 
 		timeout:      defaultTimeout,
 		maxBytes:     defaultMaxBytes,
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(s)
-		}
+}
+
+// WithStore directs s to publish validated bundles into bundles and returns s.
+// Must be called during startup before Refresh or Run.
+func (s *Syncer) WithStore(bundles *domain.BundleStore) *Syncer {
+	if s != nil && bundles != nil {
+		s.bundles = bundles
 	}
 	return s
 }

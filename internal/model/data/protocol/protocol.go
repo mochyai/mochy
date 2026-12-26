@@ -20,6 +20,7 @@ import (
 	"github.com/mochyai/mochy/internal/model/data/protocol/chat"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 	"github.com/mochyai/mochy/internal/model/data/protocol/gemini"
+	"github.com/mochyai/mochy/internal/model/data/protocol/pureimage"
 	"github.com/mochyai/mochy/internal/model/data/protocol/responses"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -72,7 +73,16 @@ func (Models) New(ctx context.Context, f domain.Format, cfg app.ModelConfig, rt 
 		Transport:     codec.WithEndpoint(rt, cfg.Endpoint, cfg.Upstream),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("protocol: upstream redirect refused") },
 	}
-	inner, err := row.NewClient(ctx, cfg, hc)
+	wire := domain.TraitsOf(f).Wire
+	var inner einomodel.ToolCallingChatModel
+	if cfg.Caps.IsPureImage() && (wire == domain.WireChatCompletions || wire == domain.WireChatOpenRouter) {
+		if cfg.Upstream == "" {
+			return nil, errors.New("protocol: a chat completions model needs its upstream name")
+		}
+		inner, err = pureimage.New(cfg, hc, wire == domain.WireChatOpenRouter)
+	} else {
+		inner, err = row.NewClient(ctx, cfg, hc)
+	}
 	if err != nil {
 		return nil, err
 	}

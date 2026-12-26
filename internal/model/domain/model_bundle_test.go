@@ -100,6 +100,21 @@ func TestModelBundleApplyAndValidation(t *testing.T) {
 	if len(zeroBundle.BuiltinModels()) != origCount {
 		t.Fatalf("zero ModelBundle did not fall back to embedded bundle")
 	}
+
+	// Post-refresh invalid payloads must preserve the previously applied bundle
+	// rather than reverting to the embedded bundle or partially mutating state.
+	for _, bad := range []string{`{`, `{"version":1,"catalog":[]}`, `{"version":2,"catalog":[{"id":"x","name":"X"}]}`} {
+		if err := store.Apply([]byte(bad)); err == nil {
+			t.Fatalf("post-refresh Apply(%s) = nil, want error", bad)
+		}
+		cur := store.Current()
+		if ms := cur.BuiltinModels(); len(ms) != 2 || ms[0].ID != "nova-1" || ms[1].ID != "nova-img" {
+			t.Fatalf("post-refresh invalid Apply clobbered catalog: %+v", ms)
+		}
+		if f, ok := cur.FamilyOf("nova-1"); !ok || f.Name != "nova" {
+			t.Fatalf("post-refresh invalid Apply clobbered family: %+v %v", f, ok)
+		}
+	}
 }
 
 func TestBundleStoreConcurrentIsolation(t *testing.T) {
@@ -128,6 +143,71 @@ func TestBundleStoreConcurrentIsolation(t *testing.T) {
 				}
 				if got := s2.Current().BuiltinModels(); len(got) != 1 || got[0].ID != "stack-two" {
 					t.Errorf("s2 got %+v", got)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestBundleStoreAlternatingSnapshotConsistency(t *testing.T) {
+	t.Parallel()
+	store := NewBundleStore()
+	bundleA := []byte(`{
+		"version": 1,
+		"catalog": [{"id": "alpha-1", "name": "Alpha", "context_window": 100000}],
+		"thinking_families": [{"name": "alpha", "pattern": "^alpha-", "official": ["low"]}],
+		"image_specs": {"alpha-1": {"modalities": {"in": ["text"], "out": ["image"]}, "max_n": 1}}
+	}`)
+	bundleB := []byte(`{
+		"version": 1,
+		"catalog": [{"id": "beta-1", "name": "Beta", "context_window": 200000}],
+		"thinking_families": [{"name": "beta", "pattern": "^beta-", "official": ["high"]}],
+		"image_specs": {"beta-1": {"modalities": {"in": ["text"], "out": ["image"]}, "max_n": 4}}
+	}`)
+	if err := store.Apply(bundleA); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 80 {
+			p := bundleA
+			if i%2 == 1 {
+				p = bundleB
+			}
+			if err := store.Apply(p); err != nil {
+				t.Errorf("Apply(%d): %v", i, err)
+			}
+		}
+	})
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				snap := store.Current()
+				ms := snap.BuiltinModels()
+				if len(ms) != 1 {
+					t.Errorf("unexpected catalog len %d", len(ms))
+					return
+				}
+				switch ms[0].ID {
+				case "alpha-1":
+					f, ok := snap.FamilyOf("alpha-1")
+					eff := snap.EffectiveCapabilities("alpha-1", Capabilities{})
+					if !ok || f.Name != "alpha" || eff.Image == nil || eff.Image.MaxN != 1 {
+						t.Errorf("mixed snapshot for alpha-1: family=%+v ok=%v eff=%+v", f, ok, eff)
+						return
+					}
+				case "beta-1":
+					f, ok := snap.FamilyOf("beta-1")
+					eff := snap.EffectiveCapabilities("beta-1", Capabilities{})
+					if !ok || f.Name != "beta" || eff.Image == nil || eff.Image.MaxN != 4 {
+						t.Errorf("mixed snapshot for beta-1: family=%+v ok=%v eff=%+v", f, ok, eff)
+						return
+					}
+				default:
+					t.Errorf("unexpected model id %q", ms[0].ID)
+					return
 				}
 			}
 		})

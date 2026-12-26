@@ -37,10 +37,6 @@ func FSPerms(sc toolrt.Scope, space toolbase.CloudSpace) domain.FSPerms {
 	return domain.FSPermissions(sc.Selection, space != nil)
 }
 
-func fsPerms(sc toolrt.Scope, space toolbase.CloudSpace) domain.FSPerms {
-	return FSPerms(sc, space)
-}
-
 // ReadWorldImageBytes opens and reads a world-hosted reference image file
 // under sc's path policy, enforcing maxBytes on both stat and read.
 func ReadWorldImageBytes(ctx context.Context, sc toolrt.Scope, ref, path string, maxBytes int64) ([]byte, error) {

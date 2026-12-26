@@ -105,7 +105,7 @@ func buildModel(db store.DB, keys Keys, server egress.Sender, clk kernel.Clock, 
 		opts, m.OfficialModels = append(opts, modelapp.WithDefaults(m.Defaults)), dep.OfficialModels
 	}
 	if modelCatalogURL != "" {
-		m.CatalogSync = catalogsync.New(modelCatalogURL, server, clk, catalogsync.WithStore(bundles))
+		m.CatalogSync = catalogsync.New(modelCatalogURL, server, clk).WithStore(bundles)
 		opts = append(opts, modelapp.WithBundleRefresher(m.CatalogSync))
 	}
 	creds := modelapp.NewCredentials(sealed, credenv.New(credenv.Allow{Prefixes: []string{CredEnvPrefix}}), system, sealed)

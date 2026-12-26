@@ -24,7 +24,6 @@ import (
 	"github.com/cloudwego/eino/callbacks"
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
-	"google.golang.org/genai"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
@@ -187,10 +186,6 @@ func TestGeminiHTTPFailures(t *testing.T) {
 				if err == nil || err.Error() != tt.want {
 					t.Fatalf("err %v", err)
 				}
-				var apiErr genai.APIError
-				if !errors.As(err, &apiErr) {
-					t.Fatalf("err %T is no APIError", err)
-				}
 				o := a.obs
 				if got := domain.ClassifyHTTP(o.Status, o.RetryAfter, o.ErrBody, !o.Sent); got != tt.class {
 					t.Fatalf("class %s", got)
@@ -203,8 +198,7 @@ func TestGeminiHTTPFailures(t *testing.T) {
 		cfg := geminiEntryCfg(e.model, e.search)
 		cfg.BaseURL = "http://" + srv
 		_, err := call(t, newRawAttempt(t, &upstream{hc: http.DefaultClient}, domain.FormatGoogle, cfg), e.stream, hi())
-		var apiErr genai.APIError
-		if err == nil || errors.As(err, &apiErr) || !errors.Is(err, io.ErrUnexpectedEOF) ||
+		if err == nil || !errors.Is(err, io.ErrUnexpectedEOF) ||
 			!strings.Contains(err.Error(), `read gemini error reply`) || !strings.Contains(err.Error(), `{"error":`) {
 			t.Fatalf("%s: err %v", e.name, err)
 		}

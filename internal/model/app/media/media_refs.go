@@ -21,7 +21,8 @@ var (
 
 // checkAttachmentLive verifies that an attachment reference/file is not revoked
 // and its backing object is live BEFORE consulting any per-call or in-process
-// media cache.
+// media cache. Non-deletion check failures wrap ErrRefCheckUnavailable so
+// callers never swallow a failed revocation check into an inline cache fallback.
 func checkAttachmentLive(ctx context.Context, cc CallContext, fileID, key string) error {
 	if cc.Images == nil {
 		if fileID != "" {
@@ -29,7 +30,17 @@ func checkAttachmentLive(ctx context.Context, cc CallContext, fileID, key string
 		}
 		return nil
 	}
-	return cc.Images.CheckAttachmentLive(ctx, cc.Owner, filesdomain.FileID(fileID), key)
+	err := cc.Images.CheckAttachmentLive(ctx, cc.Owner, filesdomain.FileID(fileID), key)
+	if err == nil || errors.Is(err, filesdomain.ErrObjectDeleted) || errors.Is(err, ErrRefCheckUnavailable) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrRefCheckUnavailable, err)
+}
+
+// isRevocationErr reports an attachment revocation or revocation-check failure
+// that must never fall back to delivering cached inline bytes.
+func isRevocationErr(err error) bool {
+	return errors.Is(err, filesdomain.ErrObjectDeleted) || errors.Is(err, ErrRefCheckUnavailable)
 }
 
 func (u *userMedia) linkScoped(ctx context.Context, key string, fileID string, fitImage bool) (string, bool, error) {

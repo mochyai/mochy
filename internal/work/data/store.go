@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -84,13 +85,6 @@ func (s *Store) Seal() {
 	s.hookMu.Unlock()
 }
 
-func (s *Store) ensureSealed() {
-	if s.sealed.Load() {
-		return
-	}
-	s.Seal()
-}
-
 // RegisterAttemptEnd appends attempt-end hooks during startup before the store
 // is sealed. It panics on a nil hook or if called after Seal.
 func (s *Store) RegisterAttemptEnd(hooks ...app.AttemptEndHook) {
@@ -101,7 +95,7 @@ func (s *Store) RegisterAttemptEnd(hooks ...app.AttemptEndHook) {
 	}
 	for i, h := range hooks {
 		if h == nil {
-			panic("work/data: nil AttemptEndHook at index " + itoa(i))
+			panic("work/data: nil AttemptEndHook at index " + strconv.Itoa(i))
 		}
 	}
 	s.opts.Hooks = append(s.opts.Hooks, hooks...)
@@ -147,20 +141,6 @@ func (s *Store) RegisterTerminal(kind domain.KindName, hook app.TerminalHook) {
 		panic("work/data: duplicate TerminalHook for " + string(kind))
 	}
 	s.opts.Terminal[kind] = hook
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
 }
 
 // attemptTable is the attempt log.

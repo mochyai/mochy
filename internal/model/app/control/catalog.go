@@ -42,17 +42,23 @@ type Catalog struct {
 	models   CatalogRepo
 	channels ChannelRepo
 	listing  ListingQuery
-	opts     options
+	opts     Config
 }
 
 func NewCatalog(models CatalogRepo, channels ChannelRepo, listing ListingQuery, opts ...Option) *Catalog {
-	return &Catalog{models: models, channels: channels, listing: listing, opts: collect(opts)}
+	return &Catalog{models: models, channels: channels, listing: listing, opts: Collect(opts...)}
 }
 
 // Bundle returns the currently active immutable ModelBundle snapshot for this catalog.
-func (s *Catalog) Bundle() domain.ModelBundle { return s.opts.bundle() }
+func (s *Catalog) Bundle() domain.ModelBundle { return s.opts.Bundle() }
 
 func (s *Catalog) Get(ctx context.Context, scope domain.Scope, id domain.ModelID) (ModelView, error) {
+	return s.GetWithBundle(ctx, scope, id, s.opts.Bundle())
+}
+
+// GetWithBundle loads one model and computes its effective capabilities against
+// the caller-supplied immutable ModelBundle snapshot.
+func (s *Catalog) GetWithBundle(ctx context.Context, scope domain.Scope, id domain.ModelID, b domain.ModelBundle) (ModelView, error) {
 	if !scope.IsSystem() {
 		if err := s.opts.ensure(ctx, scope.Owner()); err != nil {
 			return ModelView{}, err
@@ -62,7 +68,7 @@ func (s *Catalog) Get(ctx context.Context, scope domain.Scope, id domain.ModelID
 	if err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.bundle()), nil
+	return modelViewOf(m, b), nil
 }
 
 func (s *Catalog) Create(ctx context.Context, scope domain.Scope, name string, caps domain.Capabilities) (ModelView, error) {
@@ -73,11 +79,16 @@ func (s *Catalog) Create(ctx context.Context, scope domain.Scope, name string, c
 	if err := s.models.Save(ctx, m); err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.bundle()), nil
+	return modelViewOf(m, s.opts.Bundle()), nil
 }
 
 func (s *Catalog) apply(ctx context.Context, scope domain.Scope, id domain.ModelID, version int,
 	cmd func(*domain.CatalogModel) error) (ModelView, error) {
+	return s.applyWithBundle(ctx, scope, id, version, s.opts.Bundle(), cmd)
+}
+
+func (s *Catalog) applyWithBundle(ctx context.Context, scope domain.Scope, id domain.ModelID, version int,
+	b domain.ModelBundle, cmd func(*domain.CatalogModel) error) (ModelView, error) {
 	m, err := s.models.Get(ctx, scope, id)
 	if err != nil {
 		return ModelView{}, err
@@ -91,7 +102,7 @@ func (s *Catalog) apply(ctx context.Context, scope domain.Scope, id domain.Model
 	if err := s.models.Save(ctx, m); err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.bundle()), nil
+	return modelViewOf(m, b), nil
 }
 
 func (s *Catalog) UpdateCapabilities(ctx context.Context, scope domain.Scope, id domain.ModelID, version int,
@@ -135,13 +146,18 @@ func (s *Catalog) Delete(ctx context.Context, scope domain.Scope, id domain.Mode
 // List materialises the owner's defaults on the first read. A model a
 // deployment channel serves is available.
 func (s *Catalog) List(ctx context.Context, owner kernel.OwnerID) ([]ModelEntry, error) {
+	return s.ListWithBundle(ctx, owner, s.opts.Bundle())
+}
+
+// ListWithBundle lists the owner's models and evaluates effective capabilities
+// against the caller-supplied immutable ModelBundle snapshot.
+func (s *Catalog) ListWithBundle(ctx context.Context, owner kernel.OwnerID, b domain.ModelBundle) ([]ModelEntry, error) {
 	if err := s.opts.ensure(ctx, owner); err != nil {
 		return nil, err
 	}
-	b := s.opts.bundle()
 	es, err := s.listing.Models(ctx, owner)
 	for i, e := range es {
-		es[i].Available = e.Available || s.opts.system.serves(e.Key)
+		es[i].Available = e.Available || s.opts.System.serves(e.Key)
 		es[i].Caps = b.EffectiveCapabilities(e.Key, e.Caps)
 	}
 	return es, err
@@ -187,7 +203,7 @@ func (s *Catalog) Capabilities(ctx context.Context, owner kernel.OwnerID, id dom
 	if err != nil {
 		return Capabilities{}, err
 	}
-	b := s.opts.bundle()
+	b := s.opts.Bundle()
 	c := m.EffectiveCapabilities(b)
 	out := Capabilities{Key: m.ClientKey(), Name: m.Name(),
 		In: c.Modalities.In, Out: c.Modalities.Out,

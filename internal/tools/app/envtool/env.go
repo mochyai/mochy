@@ -118,7 +118,10 @@ func (t envTool) InvokableRun(ctx context.Context, args string, opts ...einotool
 	return out.text, err
 }
 
-var _ einotool.InvokableTool = envTool{}
+var (
+	_ einotool.InvokableTool = envTool{}
+	_ toolbase.SettledRunner = envTool{}
+)
 
 // RunSettled is Catalog.run for an envTool.
 func (t envTool) RunSettled(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {

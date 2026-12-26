@@ -224,8 +224,7 @@ var thirdParty = map[string][]string{
 // own tests, the server's smoke test and the two-server e2e; getsid for
 // hostexec's session test, which syscall has on darwin only.
 var testThirdParty = map[string][]string{redisBus: {miniredis}, "cmd/server": {miniredis}, "e2e": {miniredis},
-	"machine/hostexec": {"golang.org/x/sys/unix"}, "cmd/mochy": {"github.com/gorilla/websocket"},
-	"model/data/protocol": {"google.golang.org/genai"}}
+	"machine/hostexec": {"golang.org/x/sys/unix"}, "cmd/mochy": {"github.com/gorilla/websocket"}}
 
 const eino = "github.com/cloudwego/eino"
 

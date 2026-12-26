@@ -40,6 +40,11 @@ func modelID(r *http.Request) domain.ModelID { return domain.ModelID(r.PathValue
 
 func (h catalogRoutes) modelResult(ctx context.Context, c caller, status int, v app.ModelView,
 	loaded *channelKeysMap, err error) (int, any, error) {
+	return h.modelResultWithBundle(ctx, c, status, h.svc.Bundle(), v, loaded, err)
+}
+
+func (h catalogRoutes) modelResultWithBundle(ctx context.Context, c caller, status int, bundle domain.ModelBundle, v app.ModelView,
+	loaded *channelKeysMap, err error) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
@@ -52,7 +57,7 @@ func (h catalogRoutes) modelResult(ctx context.Context, c caller, status int, v 
 			return 0, nil, err
 		}
 	}
-	return status, modelWithMeta(h.svc.Bundle(), v, 0, ck), nil
+	return status, modelWithMeta(bundle, v, 0, ck), nil
 }
 
 type createModelJSON struct {
@@ -108,14 +113,15 @@ func (h catalogRoutes) create(r *http.Request, c caller) (int, any, error) {
 		loaded = &ck
 		pri = domain.Priority{Enabled: in.Priority.Enabled, Order: priorityIn(in.Key, in.Priority.Order, ck)}
 	}
+	bundle := h.svc.Bundle()
 	v, err := h.svc.CreateModel(r.Context(), app.CreateModelInput{
 		Scope: c.scope, Key: in.Key, Name: in.Name, Description: in.Description,
 		ContextWindow: in.ContextWindow, MaxOutput: in.MaxOutput,
 		CompactionThreshold: in.CompactionThreshold, CompactionMode: in.CompactionMode,
 		ReferenceModel: in.ReferenceModel, Instructions: in.Instructions,
-		Priority: pri, Caps: caps,
+		Priority: pri, Caps: caps, Bundle: &bundle,
 	})
-	return h.modelResult(r.Context(), c, http.StatusCreated, v, loaded, err)
+	return h.modelResultWithBundle(r.Context(), c, http.StatusCreated, bundle, v, loaded, err)
 }
 
 type priorityPatchJSON struct {
@@ -159,9 +165,11 @@ func (h catalogRoutes) update(r *http.Request, c caller) (int, any, error) {
 	if setLadder {
 		u.Thinking = &domain.ThinkingSupport{Levels: ladder}
 	}
+	bundle := h.svc.Bundle()
+	u.Bundle = &bundle
 	var loaded *channelKeysMap
 	if in.Priority != nil {
-		cur, err := h.svc.Get(r.Context(), c.scope, id)
+		cur, err := h.svc.GetWithBundle(r.Context(), c.scope, id, bundle)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -180,7 +188,7 @@ func (h catalogRoutes) update(r *http.Request, c caller) (int, any, error) {
 		u.Priority = &p
 	}
 	v, err := h.svc.UpdateModel(r.Context(), u)
-	return h.modelResult(r.Context(), c, http.StatusOK, v, loaded, err)
+	return h.modelResultWithBundle(r.Context(), c, http.StatusOK, bundle, v, loaded, err)
 }
 
 type setCapsJSON struct {

@@ -65,7 +65,7 @@ func readFile(images toolbase.ImageStore, space toolbase.CloudSpace, conv toolba
 				return fileOutput{}, nil, err
 			}
 			ref, err := resourceuri.Parse(a.FilePath)
-			perms := fsPerms(sc, space)
+			perms := FSPerms(sc, space)
 			switch {
 			case err != nil:
 				return fileOutput{}, nil, err
@@ -100,7 +100,7 @@ var errNoFileTools = fmt.Errorf("this run does not have the file tools (the %s t
 // native FS permission, or for a web run the very file a web result the model
 // sees was saved to.
 func readsWorld(sc toolrt.Scope, space toolbase.CloudSpace, path string) bool {
-	if fsPerms(sc, space).AllowNativeFS {
+	if FSPerms(sc, space).AllowNativeFS {
 		return true
 	}
 	by := sc.Files.SavedBy(path)

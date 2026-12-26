@@ -29,10 +29,9 @@ type Deps struct {
 	MaxFileSize  int64
 }
 
-// Tools returns Read, Write, Delete, Edit, Glob, Tree, Grep, Copy, Move, and
-// (when CloudSpace is enabled) FileInfo and FileDownloadLink.
-func Tools(d Deps) []toolrt.Tool {
-	tools := []toolrt.Tool{
+// CoreTools returns Read, Write, Delete, Edit, Glob, Tree, Grep, Copy, and Move.
+func CoreTools(d Deps) []toolrt.Tool {
+	return []toolrt.Tool{
 		readFile(d.Images, d.CloudSpace, d.Conversation),
 		writeFile(d.CloudSpace),
 		deleteFile(d.CloudSpace),
@@ -43,13 +42,17 @@ func Tools(d Deps) []toolrt.Tool {
 		copyTool(d),
 		moveTool(d.CloudSpace, d.Clock),
 	}
-	if d.CloudSpace != nil {
-		tools = append(tools,
-			fileInfoTool(d.CloudSpace),
-			fileDownloadLinkTool(d.CloudSpace, d.Clock),
-		)
+}
+
+// SpaceInfoTools returns FileInfo and FileDownloadLink when CloudSpace is enabled.
+func SpaceInfoTools(d Deps) []toolrt.Tool {
+	if d.CloudSpace == nil {
+		return nil
 	}
-	return tools
+	return []toolrt.Tool{
+		fileInfoTool(d.CloudSpace),
+		fileDownloadLinkTool(d.CloudSpace, d.Clock),
+	}
 }
 
 // resultJSON encodes v compactly without escaping HTML characters.
@@ -138,7 +141,7 @@ func fileInfoTool(space toolbase.CloudSpace) toolrt.Tool {
 			if space == nil {
 				return "", errCloudUnavailable
 			}
-			if !fsPerms(sc, space).AllowSpaceFS {
+			if !FSPerms(sc, space).AllowSpaceFS {
 				return "", errSpaceFSDenied
 			}
 			var a pathArgs
@@ -187,7 +190,7 @@ func fileDownloadLinkTool(space toolbase.CloudSpace, clock kernel.Clock) toolrt.
 			if space == nil {
 				return "", errCloudUnavailable
 			}
-			if !fsPerms(sc, space).AllowSpaceFS {
+			if !FSPerms(sc, space).AllowSpaceFS {
 				return "", errSpaceFSDenied
 			}
 			var a pathArgs

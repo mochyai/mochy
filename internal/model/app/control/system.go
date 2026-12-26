@@ -245,10 +245,8 @@ func (s *SystemChannels) GroupSource(pub, leaf domain.ChannelID) (*SystemChannel
 // GroupSourceID returns the configured source id for an aggregate leaf
 // candidate, falling back to string(leaf) when absent.
 func (s *SystemChannels) GroupSourceID(pub, leaf domain.ChannelID) string {
-	if pe := s.entry(pub); pe != nil && pe.group != nil {
-		if se := pe.group.sources.entry(leaf); se != nil {
-			return se.ID
-		}
+	if _, id := s.GroupSource(pub, leaf); id != "" {
+		return id
 	}
 	return string(leaf)
 }

@@ -47,4 +47,21 @@ func TestChatSalvageReviewRegressions(t *testing.T) {
 			t.Fatalf("indexless stream must not salvage: %+v", sp)
 		}
 	})
+
+	t.Run("mixed indexed and indexless calls fail completeness and refuse salvage", func(t *testing.T) {
+		idx0 := 0
+		var st chatSplitState
+		st.observe(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
+			{Index: &idx0, ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{"p":"a"}`}},
+		}}, "")
+		st.observe(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
+			{ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "Write", Arguments: `{"p":"b"}`}},
+		}}, "")
+		if st.allCallsCompleteAndContiguous() {
+			t.Fatal("mixed indexed/indexless stream must not be treated as complete and contiguous")
+		}
+		if sp := st.buildSplit("", true, ""); sp != nil {
+			t.Fatalf("mixed indexed/indexless stream must not salvage: %+v", sp)
+		}
+	})
 }

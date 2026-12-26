@@ -60,7 +60,7 @@ func (r *Reader) Probe(ctx context.Context, c app.ProbeChannel) domain.ProbeResu
 			chk = r.get(ctx, c, request{url: join(base, c.Preset.Check), auth: bearer(c.Key), bound: base, keyed: true})
 		})
 	}
-	if keyed && c.HasPreset && c.Preset.BalanceSchema != "" && c.Preset.BalancePath != "" {
+	if keyed && c.HasPreset && c.Preset.BalancePath != "" && balanceSchemas[c.Preset.BalanceSchema] != nil {
 		hasBal = true
 		wg.Go(func() { balance, bal = r.balance(ctx, c) })
 	}

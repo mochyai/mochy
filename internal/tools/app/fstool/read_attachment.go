@@ -256,8 +256,20 @@ func isValidUTF8Prefix(head []byte, eof bool) bool {
 	if eof {
 		return false
 	}
-	for trim := 1; trim <= 3 && trim < len(head); trim++ {
-		if utf8.Valid(head[:len(head)-trim]) {
+	for trim := 1; trim <= 3 && trim <= len(head); trim++ {
+		prefix := head[:len(head)-trim]
+		tail := head[len(head)-trim:]
+		if !utf8.Valid(prefix) || utf8.FullRune(tail) {
+			continue
+		}
+		validTail := true
+		for _, b := range tail[1:] {
+			if b&0xC0 != 0x80 {
+				validTail = false
+				break
+			}
+		}
+		if validTail {
 			return true
 		}
 	}

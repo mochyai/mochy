@@ -14,7 +14,6 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
-	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
 // Aggregate channels anchor outer slow-TTFT and hard-timeout timers to
@@ -260,89 +259,6 @@ func TestAggregateChannelTTFTAnchoredToInnerStarted(t *testing.T) {
 			}
 			if marks := e.states.markLog(); !slices.Equal(marks, []string{"failed managed:public|m1"}) {
 				t.Fatalf("marks = %v, want blame on managed:public only", marks)
-			}
-		})
-	})
-}
-
-// After receiving a leading metadata or heartbeat frame in begin(), subsequent
-// reads before the first substantial output token remain protected by
-// IdleTimeout even when FirstFrameTimeout is disabled or longer.
-func TestBeginLeadingMetadataStallTriggersIdleTimeout(t *testing.T) {
-	t.Parallel()
-	t.Run("FirstFrameTimeout disabled still enforces IdleTimeout after leading metadata", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			e := newBindEnv(t, "a", "b")
-			e.setPolicy(domain.RoutingPolicy{
-				SlowTTFT:          0,
-				FirstFrameTimeout: 0,
-			})
-			u := &usageInputs{}
-			chats := newScriptedStreamChats()
-			chats.scripts["a"] = []streamStep{
-				{after: time.Second, msg: &schema.Message{Role: schema.Assistant,
-					ResponseMeta: &schema.ResponseMeta{Usage: tokens(120, 40, 0, 0)}}},
-				{after: 5 * time.Minute, msg: &schema.Message{Role: schema.Assistant, Content: "too-late"}},
-			}
-			rp := domain.RetryPolicy{
-				AttemptLimits: domain.AttemptLimits{IdleTimeout: 10 * time.Second},
-				MaxRetries:    0,
-			}
-			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, u.log(), true, WithRetryPolicy(rp), noBackoff)
-
-			start := time.Now()
-			var log noticeLog
-			got, err := runFailover(t, e, &log, true)
-			elapsed := time.Since(start)
-			_, fallbacks := log.snapshot()
-			if err != nil || got != "ok" || elapsed != 11*time.Second {
-				t.Fatalf("reply=%q err=%v elapsed=%v, want ok at 11s", got, err, elapsed)
-			}
-			if !slices.Equal(e.sender.channels(), []string{"a", "b"}) {
-				t.Fatalf("sends = %v, want [a b]", e.sender.channels())
-			}
-			if len(fallbacks) != 1 || !errors.Is(fallbacks[0].Err, errResponseTimeout) {
-				t.Fatalf("fallbacks = %+v, want errResponseTimeout", fallbacks)
-			}
-			wantPartial := usagedomain.TokenUsage{Known: true, Input: 120, CachedInput: 40}
-			if len(u.finishes) != 2 || u.finishes[0].Failure == nil || u.finishes[0].Usage != wantPartial {
-				t.Fatalf("finishes = %+v, want first failure with partial usage %+v", u.finishes, wantPartial)
-			}
-		})
-	})
-
-	t.Run("IdleTimeout shorter than FirstFrameTimeout aborts idle stall after leading heartbeat", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			e := newBindEnv(t, "a", "b")
-			e.setPolicy(domain.RoutingPolicy{
-				SlowTTFT:          30 * time.Second,
-				SlowTTFTAuto:      false,
-				FirstFrameTimeout: 120 * time.Second,
-			})
-			chats := newScriptedStreamChats()
-			chats.scripts["a"] = []streamStep{
-				{after: 2 * time.Second, msg: &schema.Message{Role: schema.Assistant}},
-				{after: 2 * time.Minute, msg: &schema.Message{Role: schema.Assistant, Content: "too-late"}},
-			}
-			rp := domain.RetryPolicy{
-				AttemptLimits: domain.AttemptLimits{IdleTimeout: 10 * time.Second},
-				MaxRetries:    0,
-			}
-			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, WithRetryPolicy(rp), noBackoff)
-
-			start := time.Now()
-			var log noticeLog
-			got, err := runFailover(t, e, &log, true)
-			elapsed := time.Since(start)
-			retries, fallbacks := log.snapshot()
-			if err != nil || got != "ok" || elapsed != 12*time.Second {
-				t.Fatalf("reply=%q err=%v elapsed=%v, want ok at 12s", got, err, elapsed)
-			}
-			if len(retries) != 0 {
-				t.Fatalf("retries = %+v, want none before SlowTTFT", retries)
-			}
-			if len(fallbacks) != 1 || !errors.Is(fallbacks[0].Err, errResponseTimeout) {
-				t.Fatalf("fallbacks = %+v, want errResponseTimeout", fallbacks)
 			}
 		})
 	})

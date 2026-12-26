@@ -38,7 +38,8 @@ func healthSnapshot(t *testing.T, sys *SystemChannels, chKey, modelKey string, c
 			}
 		}
 	}
-	return OfficialModelHealth{Status: "idle"}
+	t.Fatalf("healthSnapshot: (%q, %q) not present in OfficialChannels", chKey, modelKey)
+	return OfficialModelHealth{}
 }
 
 type advancingChats struct {
@@ -189,7 +190,10 @@ func TestRouterTelemetryAggregateInnerFailoverAndOuterFailure(t *testing.T) {
 	p.MaxRetries = 0
 	group := SystemChannel{
 		ID: "official", Retry: &p,
-		Models: []SystemListing{{Model: "m1", Upstream: "inner-model", Price: Price{Input: 1.5, Output: 4.5}}},
+		Models: []SystemListing{
+			{Model: "m1", Upstream: "inner-model", Price: Price{Input: 1.5, Output: 4.5}},
+			{Model: "inner-model", Upstream: "inner-model"},
+		},
 		Sources: []SystemChannel{
 			{ID: "s1", Format: domain.FormatOpenAI, BaseURL: "https://s1.test", Key: kernel.NewSecret("k1"), Models: []SystemListing{{Model: "inner-model", Upstream: "up-1"}}},
 			{ID: "s2", Format: domain.FormatOpenAI, BaseURL: "https://s2.test", Key: kernel.NewSecret("k2"), Models: []SystemListing{{Model: "inner-model", Upstream: "up-2"}}},
@@ -244,8 +248,19 @@ func TestRouterTelemetryAggregateInnerFailoverAndOuterFailure(t *testing.T) {
 	if got.Status != "degraded" || got.Total != 2 || got.Succeeded != 1 || got.Failed != 1 {
 		t.Fatalf("after outer failover = %+v, want 1 success 1 failure", got)
 	}
-	if ownHealth := healthSnapshot(t, sys, "own", "m1", clock); ownHealth.Total != 0 {
-		t.Fatalf("owner channel telemetry should be ignored: %+v", ownHealth)
+	// inner-model remains untouched across outer failover, and owner channel "own"
+	// is never promoted into OfficialChannels telemetry.
+	if inner := healthSnapshot(t, sys, "managed:official", "inner-model", clock); inner.Total != 0 {
+		t.Fatalf("unexpected inner model telemetry after outer failover: %+v", inner)
+	}
+	chans, err := NewSettings(staticHealthSettingsRepo{}, WithSystem(sys), WithClock(clock)).OfficialChannels(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range chans {
+		if ch.Key == "own" {
+			t.Fatalf("owner channel leaked into OfficialChannels: %+v", ch)
+		}
 	}
 }
 

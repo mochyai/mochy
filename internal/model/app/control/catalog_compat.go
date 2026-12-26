@@ -86,6 +86,9 @@ type CreateModelInput struct {
 	Instructions        string
 	Priority            domain.Priority
 	Caps                domain.Capabilities
+	// Bundle optionally pins the immutable ModelBundle snapshot used to build
+	// the returned ModelView; nil reads the catalog's current bundle.
+	Bundle *domain.ModelBundle
 }
 
 // CreateModel creates a keyed catalog model (code:model#74): key and name
@@ -94,6 +97,10 @@ type CreateModelInput struct {
 func (s *Catalog) CreateModel(ctx context.Context, in CreateModelInput) (ModelView, error) {
 	if err := s.opts.ensure(ctx, in.Scope.Owner()); err != nil {
 		return ModelView{}, err
+	}
+	b := s.opts.Bundle()
+	if in.Bundle != nil {
+		b = *in.Bundle
 	}
 	m, err := newKeyedModel(in.Scope, in.Key, in.Name, in.ContextWindow, in.MaxOutput, in.CompactionThreshold, in.CompactionMode, in.Caps)
 	if err != nil {
@@ -110,7 +117,7 @@ func (s *Catalog) CreateModel(ctx context.Context, in CreateModelInput) (ModelVi
 	if err := s.models.Save(ctx, m); err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.bundle()), nil
+	return modelViewOf(m, b), nil
 }
 
 // UpdateModelInput changes only the fields that are set. ContextWindow 0
@@ -131,10 +138,17 @@ type UpdateModelInput struct {
 	// Thinking replaces the stored ladder; the rest of the stored
 	// capabilities stay as declared, the registry overlay unwritten.
 	Thinking *domain.ThinkingSupport
+	// Bundle optionally pins the immutable ModelBundle snapshot used to build
+	// the returned ModelView; nil reads the catalog's current bundle.
+	Bundle *domain.ModelBundle
 }
 
 func (s *Catalog) UpdateModel(ctx context.Context, in UpdateModelInput) (ModelView, error) {
-	return s.apply(ctx, in.Scope, in.ID, in.Version, func(m *domain.CatalogModel) error {
+	b := s.opts.Bundle()
+	if in.Bundle != nil {
+		b = *in.Bundle
+	}
+	return s.applyWithBundle(ctx, in.Scope, in.ID, in.Version, b, func(m *domain.CatalogModel) error {
 		if in.Name != nil {
 			m.Rename(*in.Name)
 		}

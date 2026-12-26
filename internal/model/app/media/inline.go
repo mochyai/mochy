@@ -155,11 +155,19 @@ func (u *userMedia) resolveImage(ctx context.Context, p *schema.MessagePartCommo
 		// back to signing a URL before giving up.
 		if serr := u.link(ctx, p, key, fileID, ImageLinks); serr == nil {
 			return "", false, nil
+		} else if errors.Is(serr, filesdomain.ErrObjectDeleted) {
+			return deletedAttachmentNote("image"), true, nil
+		} else if isRevocationErr(serr) || ctx.Err() != nil {
+			return "", false, serr
 		}
 		return handleFitErr(rerr)
 	}
-	if err := u.link(ctx, p, key, fileID, ImageLinks); err == nil {
+	if lerr := u.link(ctx, p, key, fileID, ImageLinks); lerr == nil {
 		return "", false, nil
+	} else if errors.Is(lerr, filesdomain.ErrObjectDeleted) {
+		return deletedAttachmentNote("image"), true, nil
+	} else if isRevocationErr(lerr) || ctx.Err() != nil {
+		return "", false, lerr
 	}
 	var v inlined
 	if v, rerr = u.inlineImagePart(ctx, p, key); rerr != nil {

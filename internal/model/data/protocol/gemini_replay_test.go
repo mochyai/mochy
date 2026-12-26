@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
-	"google.golang.org/genai"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -427,7 +426,12 @@ func TestGeminiPlaceholderLeavesTheReplyAlone(t *testing.T) {
 		t.Fatalf("the reply's Extra changed: %v", reply.Extra)
 	}
 	var body struct {
-		Contents []*genai.Content `json:"contents"`
+		Contents []struct {
+			Parts []struct {
+				Text             string `json:"text"`
+				ThoughtSignature []byte `json:"thoughtSignature"`
+			} `json:"parts"`
+		} `json:"contents"`
 	}
 	if err := json.Unmarshal(n.requests()[0].Raw, &body); err != nil {
 		t.Fatal(err)
