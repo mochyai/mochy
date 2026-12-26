@@ -11,11 +11,9 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
-	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/resourceuri"
-	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/domain"
@@ -181,13 +179,7 @@ func fileDownloadLinkTool(space CloudSpace, clock kernel.Clock) fn {
 				URL       string `json:"url"`
 				ExpiresIn int    `json:"expires_in,omitempty"`
 			}
-			signer, ok := space.(interface {
-				URL(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path) (filesapp.Signed, filesdomain.EntryView, error)
-			})
-			if !ok {
-				return "", errors.New("generate download link: download links are not supported by this space")
-			}
-			s, _, err := signer.URL(ctx, sc.Owner, p)
+			s, _, err := space.URL(ctx, sc.Owner, p)
 			if err != nil {
 				return "", fmt.Errorf("generate download link: %w", err)
 			}
@@ -202,30 +194,4 @@ func fileDownloadLinkTool(space CloudSpace, clock kernel.Clock) fn {
 			})
 		},
 	}
-}
-
-// spacePut writes p unconditionally when space implements Put (files/app.Space),
-// falling back to Stat + PutExpected for minimal CloudSpace doubles.
-func spacePut(
-	ctx context.Context,
-	space CloudSpace,
-	owner kernel.OwnerID,
-	p filesdomain.Path,
-	data []byte,
-	mediaType string,
-	check func(context.Context, store.Tx) error,
-) (filesdomain.EntryView, error) {
-	if putter, ok := space.(interface {
-		Put(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, data []byte, mediaType string,
-			check func(context.Context, store.Tx) error) (filesdomain.EntryView, error)
-	}); ok {
-		return putter.Put(ctx, owner, p, data, mediaType, check)
-	}
-	var expected filesdomain.EntryToken
-	if cur, err := space.Stat(ctx, owner, p); err == nil {
-		expected = cur.Token
-	} else if !errors.Is(err, filesdomain.ErrNotFound) {
-		return filesdomain.EntryView{}, err
-	}
-	return space.PutExpected(ctx, owner, p, data, mediaType, expected, check)
 }

@@ -69,7 +69,7 @@ func TestAgentPureReadsUseSnapshotNotInTx(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		resolve := app.NewResolveRunConfig(st, cdb, st.Bind, testModelCatalog{}, testToolGroups{}, nil, nil)
+		resolve := app.NewResolveRunConfig(st, cdb, st.Bind, testModelCatalog{}, testToolGroups{}, nil, nil, app.WithReadBinder(st.BindRead))
 		selections := app.NewBranchSelectionService(resolve, cdb, st.Bind, clk)
 		if _, err := selections.Put(ctx, owner, branch, app.RunSelection{UseDraft: tree}, 0); err != nil {
 			t.Fatal(err)
@@ -92,7 +92,7 @@ func TestAgentPureReadsUseSnapshotNotInTx(t *testing.T) {
 			t.Fatalf("BranchSelectionService.Get = (%+v, %v)", gotSel, err)
 		}
 
-		// 3. ResolveRunConfig.Do with UseDraft (auto-detects BindRead on Store).
+		// 3. ResolveRunConfig.Do with UseDraft (uses WithReadBinder).
 		if _, err := resolve.Do(ctx, owner, domain.AgentChoice{UseDraft: tree}, domain.RunOverrides{}); err != nil {
 			t.Fatalf("ResolveRunConfig.Do = %v", err)
 		}

@@ -180,7 +180,9 @@ func TestBranchFilesReferencesSaveAttachmentAndRevocation(t *testing.T) {
 		if refRec.Code != http.StatusOK {
 			t.Fatalf("GET references = %d %s", refRec.Code, refRec.Body.String())
 		}
-		if !strings.Contains(refRec.Body.String(), `"branch_id":"b1"`) || !strings.Contains(refRec.Body.String(), `"node_id":"n1"`) {
+		if !strings.Contains(refRec.Body.String(), `"branch_id":"b1"`) ||
+			!strings.Contains(refRec.Body.String(), `"node_id":"n1"`) ||
+			!strings.Contains(refRec.Body.String(), `"title":"Quarterly Chart"`) {
 			t.Fatalf("unexpected references body: %s", refRec.Body.String())
 		}
 

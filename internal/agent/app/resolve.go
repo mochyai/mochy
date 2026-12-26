@@ -9,7 +9,6 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
-	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
 )
 
@@ -32,11 +31,8 @@ type ResolveRunConfig struct {
 }
 
 func NewResolveRunConfig(p Presets, t Transactor, b Binder, m ModelCatalog, g ToolGroups, gs GlobalSkills, us UserSkills, opts ...Option) *ResolveRunConfig {
-	var rb ReadBinder
-	if rp, ok := p.(interface{ BindRead(store.Snapshot) Repos }); ok {
-		rb = rp.BindRead
-	}
-	return &ResolveRunConfig{presets: p, tx: txRepos{t: t, b: b, rb: rb}, models: m, groups: g, skills: skillReader{gs, us}, o: newOptions(opts)}
+	o := newOptions(opts)
+	return &ResolveRunConfig{presets: p, tx: txRepos{t: t, b: b, rb: o.readBind}, models: m, groups: g, skills: skillReader{gs, us}, o: o}
 }
 
 func (u *ResolveRunConfig) Do(ctx context.Context, owner kernel.OwnerID, choice domain.AgentChoice, ov domain.RunOverrides) (Resolved, error) {

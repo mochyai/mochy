@@ -255,7 +255,9 @@ func (u *ActivateSkill) Do(ctx context.Context, owner kernel.OwnerID, sel tool.S
 }
 
 // Load validates name is in sel.Skills and reads its live body, directory,
-// and resource files (user shadowing global).
+// and resource files (user shadowing global). NoModelInvocation controls
+// discoverability in the model-visible catalog (LiveCatalog.ListSkills);
+// selected skills remain activatable by name.
 func (u *ActivateSkill) Load(ctx context.Context, owner kernel.OwnerID, sel tool.Selection, name domain.SkillName) (Activation, error) {
 	if !slices.Contains(sel.Skills, string(name)) {
 		return Activation{}, fmt.Errorf("%w: %q is not selected", domain.ErrUnknownSkill, name)

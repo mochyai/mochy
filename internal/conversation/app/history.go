@@ -110,11 +110,7 @@ func (s *Service) HistoryAt(sn store.Snapshot) ReadHistory {
 func (s *Service) BranchTitle(ctx context.Context, b kernel.BranchID) string {
 	var title string
 	_ = s.View(ctx, func(ctx context.Context, r Reads) error { // best-effort read-only title lookup
-		m, ok := r.(interface{ Metas() MetaRepo })
-		if !ok {
-			return nil
-		}
-		meta, err := m.Metas().Get(ctx, b)
+		meta, err := r.Metas().Get(ctx, b)
 		if err == nil {
 			if t := meta.Title(); t != nil {
 				title = t.Text

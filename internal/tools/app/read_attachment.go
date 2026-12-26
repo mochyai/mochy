@@ -18,10 +18,8 @@ import (
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
-	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/resourceuri"
-	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/domain"
@@ -397,7 +395,7 @@ func (x *transfer) copyAttachmentToWorld(rawURI string, ref resourceuri.Attachme
 }
 
 // copyAttachmentToSpace saves attachment:/<node>/<idx> directly into space:/
-// without booting a sandbox. Uses O(1) CopyAttachment when available.
+// without booting a sandbox via O(1) CopyAttachment.
 func (x *transfer) copyAttachmentToSpace(rawURI string, ref resourceuri.AttachmentRef, rawDest string, dstRef resourceuri.Parsed) (CopyOutput, error) {
 	att, metaSize, metaHash, name, mediaType, err := x.resolveAttachmentMeta(rawURI, ref)
 	if err != nil {
@@ -441,45 +439,15 @@ func (x *transfer) copyAttachmentToSpace(rawURI string, ref resourceuri.Attachme
 	defer x.progress.finish()
 	check := x.sc.PathPolicy.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: dstPath.String()})
 
-	if copier, ok := x.d.CloudSpace.(interface {
-		CopyAttachment(ctx context.Context, owner kernel.OwnerID, key string, dst filesdomain.Path, check func(context.Context, store.Tx) error) (filesdomain.EntryView, error)
-	}); ok {
-		ev, err := copier.CopyAttachment(x.ctx, x.sc.Owner, att.Key, dstPath, check)
-		if err != nil {
-			if isDeletedAttachmentErr(err) {
-				return CopyOutput{}, fmt.Errorf("%s was deleted by the user and is no longer available", rawURI)
-			}
-			return CopyOutput{}, fmt.Errorf("copy %s to %s: %w", rawURI, destURI, err)
+	ev, err := x.d.CloudSpace.CopyAttachment(x.ctx, x.sc.Owner, att.Key, dstPath, check)
+	if err != nil {
+		if isDeletedAttachmentErr(err) {
+			return CopyOutput{}, fmt.Errorf("%s was deleted by the user and is no longer available", rawURI)
 		}
-		x.progress.add(1, ev.Size)
-		x.stats.record(existed, fmt.Sprintf("%s (%s)", destURI, formatBytes(ev.Size)))
-		carryToSpace(ev.Token)
-		return x.copyResult(rawURI, destURI), nil
+		return CopyOutput{}, fmt.Errorf("copy %s to %s: %w", rawURI, destURI, err)
 	}
-
-	_, rc, err := x.d.Images.Open(x.ctx, x.sc.Owner, att.Key)
-	if err != nil {
-		return CopyOutput{}, fmt.Errorf("open %s: %w", rawURI, err)
-	}
-	defer rc.Close()
-	limit := x.d.MaxFileSize
-	if limit <= 0 {
-		limit = 1<<63 - 2
-	}
-	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
-	if err != nil {
-		return CopyOutput{}, fmt.Errorf("read %s: %w", rawURI, err)
-	}
-	if int64(len(data)) > limit {
-		return CopyOutput{}, domain.FileTooLargeTransfer(rawURI, int64(len(data)), x.d.MaxFileSize)
-	}
-	mt := cmp.Or(mediaType, domain.UploadMediaType(dstPath.Base(), data))
-	ev, err := spacePut(x.ctx, x.d.CloudSpace, x.sc.Owner, dstPath, data, mt, check)
-	if err != nil {
-		return CopyOutput{}, fmt.Errorf("write %s: %w", destURI, err)
-	}
-	x.progress.add(1, int64(len(data)))
-	x.stats.record(existed, fmt.Sprintf("%s (%s)", destURI, formatBytes(int64(len(data)))))
+	x.progress.add(1, ev.Size)
+	x.stats.record(existed, fmt.Sprintf("%s (%s)", destURI, formatBytes(ev.Size)))
 	carryToSpace(ev.Token)
 	return x.copyResult(rawURI, destURI), nil
 }

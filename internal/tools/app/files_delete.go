@@ -9,9 +9,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
-	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/resourceuri"
-	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/domain"
@@ -150,13 +148,7 @@ func deleteCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, display
 		return "", nil, errModified
 	}
 	check := f.policy.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: f.path.String()})
-	if guarded, ok := f.space.(interface {
-		DeleteEntryWithImpact(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, expected filesdomain.EntryToken, force bool, impactToken string, check func(context.Context, store.Tx) error) error
-	}); ok {
-		err = guarded.DeleteEntryWithImpact(ctx, f.owner, f.path, filesdomain.EntryToken(w.Version), false, "", check)
-	} else {
-		err = f.space.DeleteExpected(ctx, f.owner, f.path, filesdomain.EntryToken(w.Version), check)
-	}
+	err = f.space.DeleteEntryWithImpact(ctx, f.owner, f.path, filesdomain.EntryToken(w.Version), false, "", check)
 	switch {
 	case err == nil:
 		s := f.state("")
@@ -193,34 +185,18 @@ func deleteCloudDir(ctx context.Context, space CloudSpace, sc toolrt.Scope, disp
 		return "", nil, err
 	}
 	// Verify every descendant path passes PathPolicy before deleting.
-	var entries []filesdomain.EntryView
 	if err := space.Walk(ctx, sc.Owner, dir, func(e filesdomain.EntryView) error {
-		if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, e.Path.String()); err != nil {
-			return err
-		}
-		entries = append(entries, e)
-		return nil
+		return sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, e.Path.String())
 	}); err != nil {
 		return "", nil, err
 	}
 	check := sc.PathPolicy.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: dir.String()})
-	if guarded, ok := space.(interface {
-		DeleteTreeWithImpact(ctx context.Context, owner kernel.OwnerID, dir filesdomain.Path, force bool, impactToken string, check func(context.Context, store.Tx) error) (int, error)
-	}); ok {
-		n, err := guarded.DeleteTreeWithImpact(ctx, sc.Owner, dir, false, "", check)
-		if isDeleteConfirmErr(err) {
-			return "", nil, fmt.Errorf("cannot delete %s: one or more files are actively referenced by conversation history; ask the user to confirm deletion in File Space (%w)", resourceuri.FormatSpace(dir.String()+"/"), err)
-		}
-		if err != nil {
-			return "", nil, err
-		}
-		return fmt.Sprintf("Directory deleted successfully: %s (%d files)", resourceuri.FormatSpace(dir.String()+"/"), n), nil, nil
+	n, err := space.DeleteTreeWithImpact(ctx, sc.Owner, dir, false, "", check)
+	if isDeleteConfirmErr(err) {
+		return "", nil, fmt.Errorf("cannot delete %s: one or more files are actively referenced by conversation history; ask the user to confirm deletion in File Space (%w)", resourceuri.FormatSpace(dir.String()+"/"), err)
 	}
-	for _, e := range entries {
-		eCheck := sc.PathPolicy.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: e.Path.String()})
-		if err := space.DeleteExpected(ctx, sc.Owner, e.Path, e.Token, eCheck); err != nil {
-			return "", nil, err
-		}
+	if err != nil {
+		return "", nil, err
 	}
-	return fmt.Sprintf("Directory deleted successfully: %s (%d files)", resourceuri.FormatSpace(dir.String()+"/"), len(entries)), nil, nil
+	return fmt.Sprintf("Directory deleted successfully: %s (%d files)", resourceuri.FormatSpace(dir.String()+"/"), n), nil, nil
 }

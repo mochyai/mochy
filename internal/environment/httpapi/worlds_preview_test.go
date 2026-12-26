@@ -40,6 +40,12 @@ func (httpMachines) Machine(context.Context, kernel.MachineID) (*machinedomain.M
 func (httpMachines) OwnedMachines(context.Context, kernel.OwnerID) ([]*machinedomain.Machine, error) {
 	return nil, nil
 }
+func (httpMachines) MachineAt(context.Context, store.Snapshot, kernel.MachineID) (*machinedomain.Machine, error) {
+	return nil, store.ErrNotFound
+}
+func (httpMachines) OwnedMachinesAt(context.Context, store.Snapshot, kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return nil, nil
+}
 
 type invFake struct {
 	*fake.Provisioner

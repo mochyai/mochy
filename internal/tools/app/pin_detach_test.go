@@ -138,6 +138,14 @@ func (m pinTestMachines) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*
 	return out, nil
 }
 
+func (m pinTestMachines) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+
+func (m pinTestMachines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
+}
+
 type pinTestStatus struct{}
 
 func (pinTestStatus) GetStatus(_ context.Context, o kernel.OwnerID, id kernel.MachineID) (machinedomain.StatusView, error) {

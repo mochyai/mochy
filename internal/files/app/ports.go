@@ -20,6 +20,7 @@ import (
 // retry, and every use case is idempotent under retry (D-r3-3).
 type Transactor interface {
 	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
+	Engine() store.Engine
 }
 
 // snapshotReader is implemented by store.DB so pure reads run on Read
@@ -47,15 +48,6 @@ func (a txRepos) read(ctx context.Context, fn func(s Store) error) error {
 		return r.Read(ctx, func(_ context.Context, s store.Snapshot) error { return fn(a.b.Rows(s)) })
 	}
 	return a.do(ctx, fn)
-}
-
-// engineOf returns the underlying store engine of t, defaulting to SQLite for
-// in-memory test transactors.
-func engineOf(t Transactor) store.Engine {
-	if e, ok := t.(interface{ Engine() store.Engine }); ok {
-		return e.Engine()
-	}
-	return store.EngineSQLite
 }
 
 // Version is the CAS version of an object row. A new row is written with

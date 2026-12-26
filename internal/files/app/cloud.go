@@ -104,15 +104,6 @@ func (s *Space) PutExpected(ctx context.Context, owner kernel.OwnerID, p domain.
 	return s.write.Do(ctx, WriteRequest{Actor: userOf(owner), Path: p, Data: data, MediaType: mediaType, Expected: expected, Check: check})
 }
 
-// DeleteExpected removes the entry at p only when p currently holds expected
-// token. Unlike Delete, it never retries on conflict; a concurrent modification
-// fails with domain.ErrVersionConflict. When non-nil, check runs inside the
-// transaction that removes the entry.
-func (s *Space) DeleteExpected(ctx context.Context, owner kernel.OwnerID, p domain.Path, expected domain.EntryToken,
-	check func(context.Context, store.Tx) error) error {
-	return s.del.Do(ctx, userOf(owner), p, expected, check)
-}
-
 // Delete removes the entry at p whatever it holds; a missing entry is
 // domain.ErrNotFound. When non-nil, check runs inside the transaction that
 // removes the entry.
@@ -199,7 +190,7 @@ func (s *Space) EnsureDefaultFolders(ctx context.Context, owner kernel.OwnerID) 
 	if done {
 		return nil
 	}
-	engine := engineOf(s.tx.t)
+	engine := s.tx.t.Engine()
 	candidate := domain.NewSpaceID()
 	now := s.clock.Now()
 	defaults := defaultHomeFolders()

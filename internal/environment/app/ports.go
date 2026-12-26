@@ -213,10 +213,13 @@ const MachineProvider = "machine"
 
 // Machines is machine's pairing reads, machine/app.Service's, narrowed for
 // this package's fakes. Machine returns an error matching
-// store.ErrNotFound for an unknown machine.
+// store.ErrNotFound for an unknown machine. MachineAt and OwnedMachinesAt
+// read on snapshot sn (or outside a Tx when sn is nil).
 type Machines interface {
 	Machine(ctx context.Context, id kernel.MachineID) (*machinedomain.Machine, error)
 	OwnedMachines(ctx context.Context, o kernel.OwnerID) ([]*machinedomain.Machine, error)
+	MachineAt(ctx context.Context, sn store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error)
+	OwnedMachinesAt(ctx context.Context, sn store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error)
 }
 
 // machineInfo is what a mount reads of machine id.

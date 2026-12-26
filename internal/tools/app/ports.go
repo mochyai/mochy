@@ -93,13 +93,26 @@ type CloudSpace interface {
 	Walk(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, fn func(filesdomain.EntryView) error) error
 	Read(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, offset, length int64) (filesdomain.EntryView, io.ReadCloser, error)
 	Stat(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path) (filesdomain.EntryView, error)
+	URL(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path) (filesapp.Signed, filesdomain.EntryView, error)
+	// Put writes data to p unconditionally, running check (when set) in the Tx
+	// that publishes the entry.
+	Put(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, data []byte, mediaType string,
+		check func(context.Context, store.Tx) error) (filesdomain.EntryView, error)
 	// PutExpected runs check, when set, in the Tx that publishes the entry.
 	PutExpected(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, data []byte, mediaType string, expected filesdomain.EntryToken,
 		check func(context.Context, store.Tx) error) (filesdomain.EntryView, error)
-	// DeleteExpected removes p only when it still holds expected token, running
-	// check (when set) in the Tx that removes the entry.
-	DeleteExpected(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, expected filesdomain.EntryToken,
+	CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst filesdomain.Path,
+		check func(context.Context, store.Tx) error) (filesdomain.EntryView, error)
+	CopyAttachment(ctx context.Context, owner kernel.OwnerID, key string, dst filesdomain.Path,
+		check func(context.Context, store.Tx) error) (filesdomain.EntryView, error)
+	// DeleteEntryWithImpact removes p only when it still holds expected token
+	// and enforces conversation reference-count protection unless force is set.
+	DeleteEntryWithImpact(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, expected filesdomain.EntryToken, force bool, impactToken string,
 		check func(context.Context, store.Tx) error) error
+	// DeleteTreeWithImpact removes dir and its descendants atomically,
+	// enforcing conversation reference-count protection unless force is set.
+	DeleteTreeWithImpact(ctx context.Context, owner kernel.OwnerID, dir filesdomain.Path, force bool, impactToken string,
+		check func(context.Context, store.Tx) error) (int, error)
 }
 
 // ConversationImages resolves an attachment:/<node_id>/<n> reference to the

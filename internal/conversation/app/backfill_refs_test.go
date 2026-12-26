@@ -126,11 +126,26 @@ func TestBackfillRefsAndUploadBinding(t *testing.T) {
 			t.Fatalf("incomplete backfill returned TotalRefs=0, want conservative non-zero guard")
 		}
 
-		// Run real BackfillRefs over convdata.Store -> records ref for legacyObj
-		// and survives orphan-no-object.png without failing, then marks complete!
+		// Verify Service.BranchTitle works both without and with WithFiles wired.
+		if got := svcPlain.BranchTitle(ctx, "b_leg"); got != "legacy chat" {
+			t.Fatalf("svcPlain.BranchTitle(b_leg) = %q, want %q", got, "legacy chat")
+		}
 		svcBound := app.NewService(st.Bind, st).WithFiles(refs, false)
-		if err := svcBound.BackfillRefs(ctx); err != nil {
-			t.Fatalf("BackfillRefs: %v", err)
+		if got := svcBound.BranchTitle(ctx, "b_leg"); got != "legacy chat" {
+			t.Fatalf("svcBound.BranchTitle(b_leg) = %q, want %q", got, "legacy chat")
+		}
+		// Nil scanner fails closed instead of silently skipping backfill, even when refs is nil.
+		if err := app.NewRefBackfiller(nil, refs).Run(ctx); err == nil {
+			t.Fatal("NewRefBackfiller(nil, refs).Run() = nil, want explicit error")
+		}
+		if err := app.NewRefBackfiller(nil, nil).Run(ctx); err == nil {
+			t.Fatal("NewRefBackfiller(nil, nil).Run() = nil, want explicit error")
+		}
+
+		// Run real RefBackfiller over convdata.Store -> records ref for legacyObj
+		// and survives orphan-no-object.png without failing, then marks complete!
+		if err := app.NewRefBackfiller(st.ScanNodesAfter, refs).Run(ctx); err != nil {
+			t.Fatalf("RefBackfiller.Run: %v", err)
 		}
 		_, completed, err := refs.BackfillState(ctx)
 		if err != nil || !completed {

@@ -51,6 +51,14 @@ func (l localMachineOnly) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]
 	return []*machinedomain.Machine{l.m}, nil
 }
 
+func (l localMachineOnly) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return l.Machine(ctx, id)
+}
+
+func (l localMachineOnly) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return l.OwnedMachines(ctx, o)
+}
+
 func TestOriginResolverDomainSeparation(t *testing.T) {
 	t.Parallel()
 	// Distinct eTLD+1 passes.

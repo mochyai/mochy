@@ -123,7 +123,7 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	ch := u.cfg.placementChanges(pl, versions, now)
 	return &PreparedEntry{
 		bind:       u.tx.b,
-		engine:     engineOf(u.tx.t),
+		engine:     u.tx.t.Engine(),
 		owner:      r.Actor.Owner,
 		changes:    ch,
 		candidates: pl.CandidateRelease,
@@ -159,7 +159,7 @@ func (u *DeleteEntry) Do(ctx context.Context, a domain.Actor, p domain.Path, exp
 // transaction.
 func (u *DeleteEntry) DeleteIn(ctx context.Context, tx store.Tx, a domain.Actor, p domain.Path, expected domain.EntryToken) error {
 	s := u.tx.b.Bind(ctx, tx)
-	if err := s.LockOwnerNamespace(engineOf(u.tx.t), a.Owner); err != nil {
+	if err := s.LockOwnerNamespace(u.tx.t.Engine(), a.Owner); err != nil {
 		return err
 	}
 	cur, err := readSlot(s, a.Owner, p)

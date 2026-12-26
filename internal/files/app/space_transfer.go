@@ -57,7 +57,7 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 	}
 
 	a := userOf(owner)
-	engine := engineOf(s.tx.t)
+	engine := s.tx.t.Engine()
 	now := s.clock.Now()
 	var committed []domain.EntryView
 	err = s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {

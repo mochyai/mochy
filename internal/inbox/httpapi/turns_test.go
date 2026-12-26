@@ -31,6 +31,8 @@ type turnsFake struct {
 	branches map[kernel.BranchID]kernel.OwnerID
 }
 
+func (f *turnsFake) Engine() store.Engine { return store.EngineSQLite }
+
 func (f *turnsFake) Queue(ctx context.Context, o kernel.OwnerID, b kernel.BranchID) ([]domain.Item, error) {
 	f.queueHit = true
 	return f.fake.Queue(ctx, o, b)

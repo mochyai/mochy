@@ -173,6 +173,14 @@ func (f fakeMachines) OwnedMachines(ctx context.Context, o kernel.OwnerID) ([]*m
 	return out, nil
 }
 
+func (f fakeMachines) MachineAt(ctx context.Context, _ store.Snapshot, m kernel.MachineID) (*machinedomain.Machine, error) {
+	return f.Machine(ctx, m)
+}
+
+func (f fakeMachines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return f.OwnedMachines(ctx, o)
+}
+
 // countingProvisioner counts Ensure calls; gone makes Ensure report the
 // machine revoked.
 type countingProvisioner struct {

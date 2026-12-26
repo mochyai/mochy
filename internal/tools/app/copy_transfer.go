@@ -489,7 +489,7 @@ func (x *transfer) put(ctx context.Context, p filesdomain.Path, name string, dat
 		return err
 	}
 	check := x.sc.PathPolicy.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: p.String()})
-	if _, err := spacePut(ctx, x.d.CloudSpace, x.sc.Owner, p, data, domain.UploadMediaType(name, data), check); err != nil {
+	if _, err := x.d.CloudSpace.Put(ctx, x.sc.Owner, p, data, domain.UploadMediaType(name, data), check); err != nil {
 		return fmt.Errorf("upload %s: %w", resourceuri.FormatSpace(p.String()), err)
 	}
 	x.stats.record(update, resourceuri.FormatSpace(p.String()))

@@ -40,6 +40,12 @@ func (previewTestMachines) Machine(context.Context, kernel.MachineID) (*machined
 func (previewTestMachines) OwnedMachines(context.Context, kernel.OwnerID) ([]*machinedomain.Machine, error) {
 	return nil, nil
 }
+func (previewTestMachines) MachineAt(context.Context, store.Snapshot, kernel.MachineID) (*machinedomain.Machine, error) {
+	return nil, store.ErrNotFound
+}
+func (previewTestMachines) OwnedMachinesAt(context.Context, store.Snapshot, kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return nil, nil
+}
 
 func TestCreatePreviewStripsOpenTicketPathFromModelText(t *testing.T) {
 	t.Parallel()

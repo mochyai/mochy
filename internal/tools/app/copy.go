@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -19,9 +18,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
-	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/resourceuri"
-	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/domain"
@@ -339,8 +336,7 @@ func (x *transfer) readRemote(ctx context.Context, p filesdomain.Path) ([]byte, 
 }
 
 // copySpaceToSpace copies a file or directory within space:/ with zero sandbox
-// boot, using O(1) CopyEntry (minting a new file_id sharing object_id) when
-// available.
+// boot, using O(1) CopyEntry (minting a new file_id sharing object_id).
 func (x *transfer) copySpaceToSpace(rawSrc string, srcRef resourceuri.Parsed, rawDest string, dstRef resourceuri.Parsed) (CopyOutput, error) {
 	if !srcRef.Dir {
 		srcPath, err := filesdomain.ParsePath(srcRef.Path)
@@ -462,28 +458,12 @@ func (x *transfer) copyOneSpaceFile(ctx context.Context, src filesdomain.EntryVi
 		return "", err
 	}
 	check := x.sc.PathPolicy.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: dst.String()})
-	if copier, ok := x.d.CloudSpace.(interface {
-		CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst filesdomain.Path, check func(context.Context, store.Tx) error) (filesdomain.EntryView, error)
-	}); ok {
-		ev, err := copier.CopyEntry(ctx, x.sc.Owner, src.Path, dst, check)
-		if err != nil {
-			return "", fmt.Errorf("copy %s to %s: %w", resourceuri.FormatSpace(src.Path.String()), resourceuri.FormatSpace(dst.String()), err)
-		}
-		x.stats.record(existed, resourceuri.FormatSpace(dst.String()))
-		x.progress.add(1, src.Size)
-		return ev.Token, nil
-	}
-	data, err := x.readRemote(ctx, src.Path)
-	if err != nil {
-		return "", err
-	}
-	mt := cmp.Or(src.MediaType, domain.UploadMediaType(dst.Base(), data))
-	ev, err := spacePut(ctx, x.d.CloudSpace, x.sc.Owner, dst, data, mt, check)
+	ev, err := x.d.CloudSpace.CopyEntry(ctx, x.sc.Owner, src.Path, dst, check)
 	if err != nil {
 		return "", fmt.Errorf("copy %s to %s: %w", resourceuri.FormatSpace(src.Path.String()), resourceuri.FormatSpace(dst.String()), err)
 	}
 	x.stats.record(existed, resourceuri.FormatSpace(dst.String()))
-	x.progress.add(1, int64(len(data)))
+	x.progress.add(1, src.Size)
 	return ev.Token, nil
 }
 

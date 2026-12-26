@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/environment/previewproxy"
@@ -172,7 +173,10 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 	// idempotently before serving so delete-impact checks see accurate counts.
 	// Sandbox daemon binding and legacy monitor backfill run before workers
 	// start so env.sweep never sees unpinned legacy monitors.
-	steps := []func(context.Context) error{s.Questions.RestartAwayClocks, s.Conv.BackfillRefs}
+	steps := []func(context.Context) error{
+		s.Questions.RestartAwayClocks,
+		convapp.NewRefBackfiller(s.Conversation.ScanNodesAfter, s.Files.Keys.Refs()).Run,
+	}
 	if plan.Sandbox != "" {
 		steps = append(steps, s.startupSandbox)
 	}

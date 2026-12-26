@@ -114,7 +114,7 @@ func (u *MakeFolder) Do(ctx context.Context, a domain.Actor, p domain.Path) erro
 	if err := u.cfg.grants.CanWrite(a, a.Owner, p); err != nil {
 		return err
 	}
-	engine := engineOf(u.tx.t)
+	engine := u.tx.t.Engine()
 	return u.tx.do(ctx, func(s Store) error {
 		if err := s.LockOwnerNamespace(engine, a.Owner); err != nil {
 			return err
@@ -146,7 +146,7 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 	if err := u.cfg.grants.CanWrite(a, a.Owner, dir); err != nil {
 		return err
 	}
-	engine := engineOf(u.tx.t)
+	engine := u.tx.t.Engine()
 	now := u.clock.Now()
 	return u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
 		if err := s.LockOwnerNamespace(engine, a.Owner); err != nil {

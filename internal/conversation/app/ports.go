@@ -16,14 +16,10 @@ import (
 // Repos are repositories bound to one store Tx; they commit or roll back
 // together. The Tx itself is never seen here.
 type Repos interface {
-	Trees() TreeRepo
-	Branches() BranchRepo
-	Metas() MetaRepo
+	Reads
 	Leases() WriterLeases
 	Imports() ImportRepo
 	Purges() PurgeRepo
-	Snapshots() SnapshotRepo
-	Snapshot() store.Snapshot
 	Facts() FactSink
 }
 
@@ -31,6 +27,7 @@ type Repos interface {
 type Reads interface {
 	Trees() TreeRepo
 	Branches() BranchRepo
+	Metas() MetaRepo
 	Snapshots() SnapshotRepo
 	Snapshot() store.Snapshot
 }

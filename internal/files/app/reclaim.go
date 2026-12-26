@@ -33,7 +33,7 @@ func (u *ReclaimObject) Do(ctx context.Context, owner kernel.OwnerID, id domain.
 	err := u.tx.doTx(ctx, func(tx store.Tx, s Store) (err error) {
 		o, v, act = domain.Object{}, 0, domain.ReclaimAction{}
 		if stage == StageDraft || stage == StageReleased {
-			if err := s.LockOwnerNamespace(engineOf(u.tx.t), owner); err != nil {
+			if err := s.LockOwnerNamespace(u.tx.t.Engine(), owner); err != nil {
 				return err
 			}
 		}

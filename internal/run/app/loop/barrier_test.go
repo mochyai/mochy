@@ -1018,14 +1018,38 @@ func (s stubSpace) Read(ctx context.Context, o kernel.OwnerID, p filesdomain.Pat
 	return v, io.NopCloser(strings.NewReader(s[p.String()])), nil
 }
 
+func (stubSpace) URL(context.Context, kernel.OwnerID, filesdomain.Path) (filesapp.Signed, filesdomain.EntryView, error) {
+	return filesapp.Signed{}, filesdomain.EntryView{}, errors.New("read-only space")
+}
+
+func (stubSpace) Put(context.Context, kernel.OwnerID, filesdomain.Path, []byte, string,
+	func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
+	return filesdomain.EntryView{}, errors.New("read-only space")
+}
+
 func (stubSpace) PutExpected(context.Context, kernel.OwnerID, filesdomain.Path, []byte, string, filesdomain.EntryToken,
 	func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
 	return filesdomain.EntryView{}, errors.New("read-only space")
 }
 
-func (stubSpace) DeleteExpected(context.Context, kernel.OwnerID, filesdomain.Path, filesdomain.EntryToken,
+func (stubSpace) CopyEntry(context.Context, kernel.OwnerID, filesdomain.Path, filesdomain.Path,
+	func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
+	return filesdomain.EntryView{}, errors.New("read-only space")
+}
+
+func (stubSpace) CopyAttachment(context.Context, kernel.OwnerID, string, filesdomain.Path,
+	func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
+	return filesdomain.EntryView{}, errors.New("read-only space")
+}
+
+func (stubSpace) DeleteEntryWithImpact(context.Context, kernel.OwnerID, filesdomain.Path, filesdomain.EntryToken, bool, string,
 	func(context.Context, store.Tx) error) error {
 	return errors.New("read-only space")
+}
+
+func (stubSpace) DeleteTreeWithImpact(context.Context, kernel.OwnerID, filesdomain.Path, bool, string,
+	func(context.Context, store.Tx) error) (int, error) {
+	return 0, errors.New("read-only space")
 }
 
 type stubWebFetcher struct{ body string }

@@ -736,3 +736,56 @@ func (*memSpace) MoveEntryWithOptions(context.Context, kernel.OwnerID, filesdoma
 func (*memSpace) MoveTree(context.Context, kernel.OwnerID, filesdomain.Path, filesdomain.Path, func(context.Context, store.Tx) error) (int, error) {
 	return 0, errors.New("space does not support moves")
 }
+
+func (s *memSpace) CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst filesdomain.Path, check func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
+	s.mu.Lock()
+	data, ok := s.data[src.String()]
+	s.mu.Unlock()
+	if !ok {
+		return filesdomain.EntryView{}, filesdomain.ErrNotFound
+	}
+	return s.Put(ctx, owner, dst, bytes.Clone(data), "application/octet-stream", check)
+}
+
+func (*memSpace) CopyAttachment(context.Context, kernel.OwnerID, string, filesdomain.Path, func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
+	return filesdomain.EntryView{}, errors.New("space does not support attachment copy")
+}
+
+func (s *memSpace) DeleteEntryWithImpact(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, expected filesdomain.EntryToken, _ bool, _ string, check func(context.Context, store.Tx) error) error {
+	return s.DeleteExpected(ctx, owner, p, expected, check)
+}
+
+func (s *memSpace) DeleteTreeWithImpact(ctx context.Context, o kernel.OwnerID, dir filesdomain.Path, _ bool, _ string, check func(context.Context, store.Tx) error) (int, error) {
+	if check != nil {
+		if err := check(ctx, nil); err != nil {
+			return 0, err
+		}
+	}
+	if o != owner {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.putErr != nil && !s.failAfterPut {
+		return 0, s.putErr
+	}
+	var keys []string
+	for k := range s.data {
+		fp, err := filesdomain.ParsePath(k)
+		if err == nil && fp.Within(dir) {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
+		delete(s.data, k)
+		delete(s.tokens, k)
+		delete(s.mtimes, k)
+	}
+	if s.failAfterPut {
+		if s.putErr != nil {
+			return 0, s.putErr
+		}
+		return 0, errConnLost
+	}
+	return len(keys), nil
+}

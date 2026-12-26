@@ -51,6 +51,14 @@ func (m machines) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*machine
 	return out, nil
 }
 
+func (m machines) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+
+func (m machines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
+}
+
 // machineOf is machine's aggregate for i; a revoked one was revoked at
 // some instant.
 func machineOf(i domain.MachineInfo) *machinedomain.Machine {

@@ -183,6 +183,12 @@ func (staticMachines) Machine(context.Context, kernel.MachineID) (*machinedomain
 func (staticMachines) OwnedMachines(context.Context, kernel.OwnerID) ([]*machinedomain.Machine, error) {
 	return nil, nil
 }
+func (staticMachines) MachineAt(context.Context, store.Snapshot, kernel.MachineID) (*machinedomain.Machine, error) {
+	return nil, store.ErrNotFound
+}
+func (staticMachines) OwnedMachinesAt(context.Context, store.Snapshot, kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return nil, nil
+}
 func (staticMachines) GetStatus(context.Context, kernel.OwnerID, kernel.MachineID) (machinedomain.StatusView, error) {
 	return machinedomain.StatusView{}, machinedomain.ErrNotOwner
 }

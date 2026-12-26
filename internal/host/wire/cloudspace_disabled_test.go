@@ -348,7 +348,7 @@ func TestNativeChatContextStateAndHistoryInstructionsHash(t *testing.T) {
 }
 
 // TestFileSpaceConvergenceWiring verifies the assembled stack wires WithFiles,
-// convhttp Space routes, BackfillRefs startup, ref-count delete protection, and
+// convhttp Space routes, RefBackfiller startup, ref-count delete protection, and
 // centralized 410 attachment revocation end to end.
 func TestFileSpaceConvergenceWiring(t *testing.T) {
 	t.Parallel()

@@ -4,6 +4,7 @@ import (
 	"context"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"net/url"
+	"slices"
 	"strings"
 
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
@@ -64,7 +65,8 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 	}
 	s.AgentCfg.opts = s.agentOptions()
 	resolve := agentapp.NewResolveRunConfig(s.Agents, s.DB, s.Agents.Bind, s.Model.Models,
-		s.Tools, s.AgentCfg.Global, s.AgentCfg.User, s.AgentCfg.opts...)
+		s.Tools, s.AgentCfg.Global, s.AgentCfg.User,
+		slices.Concat(s.AgentCfg.opts, []agentapp.Option{agentapp.WithReadBinder(s.Agents.BindRead)})...)
 	selections := agentapp.NewBranchSelectionService(resolve, s.DB, s.Agents.Bind, s.Clock)
 	branches := s.Conv
 	cfg := runapp.Configs{Agents: resolve, Selections: selections, Runs: s.Runs, FgWindow: opt.FgWindow}

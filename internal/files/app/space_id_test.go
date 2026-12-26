@@ -29,6 +29,8 @@ func (c *countedTx) InTx(ctx context.Context, fn func(context.Context, store.Tx)
 	return c.inner.InTx(ctx, fn, opts...)
 }
 
+func (c *countedTx) Engine() store.Engine { return c.inner.Engine() }
+
 func TestSpaceID(t *testing.T) {
 	t.Parallel()
 	runStore(t, func(t *testing.T, f *fx) {

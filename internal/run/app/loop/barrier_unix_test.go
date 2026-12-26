@@ -74,6 +74,12 @@ func (m loopMachinesMem) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*
 	}
 	return out, nil
 }
+func (m loopMachinesMem) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+func (m loopMachinesMem) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
+}
 
 type loopStatusMem struct{}
 

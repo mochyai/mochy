@@ -140,13 +140,18 @@ func TestStaticInfoAndLiveActivation(t *testing.T) {
 	}
 }
 
-// A selected skill marked disable-model-invocation remains activatable when
-// explicitly requested because it stays in Selection.Skills.
+// A selected skill marked disable-model-invocation is hidden from the
+// model-visible catalog (LiveCatalog.ListSkills) yet remains activatable by
+// name because it stays in Selection.Skills.
 func TestExplicitActivationOfNoModelInvocationSkill(t *testing.T) {
 	g, u := fixture()
 	g["manual"] = []byte("---\nname: manual\ndescription: Manual only\nmetadata:\n  disable-model-invocation: true\n---\nMANUAL_BODY")
 	tl := New(app.NewActivateSkill(g, u))
 	sel := selection(t, g, u, "manual", "shared")
+	listed, missing, err := app.NewLiveCatalog(nil, g, u).ListSkills(context.Background(), "alice", sel.Skills)
+	if err != nil || len(missing) != 0 || len(listed) != 1 || listed[0].Name != "shared" {
+		t.Fatalf("ListSkills = (%+v, %v, %v), want only [shared] (manual hidden)", listed, missing, err)
+	}
 	if out, err := call(t, tl, sel, `{"name":"manual"}`); err != nil || !strings.Contains(out, "MANUAL_BODY") {
 		t.Fatalf("manual = %q %v", out, err)
 	}

@@ -155,6 +155,14 @@ func (m *rigMachines) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*mac
 	return out, nil
 }
 
+func (m *rigMachines) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+
+func (m *rigMachines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
+}
+
 func (m *rigMachines) GetStatus(_ context.Context, o kernel.OwnerID, id kernel.MachineID) (machinedomain.StatusView, error) {
 	v, ok := m.items[id]
 	if !ok || v.Owner() != o {
