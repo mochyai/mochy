@@ -30,13 +30,42 @@ func unit(p string) string { return layers.Unit(p) }
 
 func layerOf(p string) int { return layers.Of(p) }
 
-// testOnly packages are contract suites, fakes and test kits (D-test-5).
+// testOnlyPrefixes lists the exact package-root prefixes that hold test-only
+// code (contract suites, fakes, test kits, e2e, archtest). Matching explicit
+// prefixes rather than a "*test" suffix ensures a production package such as
+// "latest" or "attest" can never escape layering, clock, or typed rules.
+// Mirror this list in scripts/guard/ratchet.conf (TEST_SUPPORT_RE).
+var testOnlyPrefixes = []string{
+	"agent/contracttest",
+	"archtest",
+	"blob/blobtest",
+	"e2e",
+	"egress/egresstest",
+	"environment/sandbox/docker/dockertest",
+	"execenv/execenvtest",
+	"execenv/fake",
+	"host/wiretest",
+	"identity/identitytest",
+	"identity/oidc/oidctest",
+	"kernel/clocktest",
+	"kernel/logicalclock",
+	"machine/machinetest",
+	"model/app/credtest",
+	"model/data/protocol/prefixtest",
+	"run/agui/aguitest",
+	"store/storetest",
+	"testkit",
+	"toolrt/taskstoptest",
+	"toolrt/toolrttest",
+	"tools/app/apptest",
+	"tools/web/webtest",
+	"work/worktest",
+}
+
+// testOnly reports whether p sits under an explicit test-only package prefix.
 func testOnly(p string) bool {
-	if top(p) == "testkit" || p == "execenv/fake" || p == "kernel/logicalclock" || p == "e2e" || p == "archtest" {
-		return true
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if len(seg) > len("test") && strings.HasSuffix(seg, "test") {
+	for _, prefix := range testOnlyPrefixes {
+		if hasPrefixPath(p, prefix) {
 			return true
 		}
 	}

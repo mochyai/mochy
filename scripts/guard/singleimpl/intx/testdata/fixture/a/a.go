@@ -30,14 +30,24 @@ func (s *svc) cases(ctx context.Context) {
 	var got []int
 	var n int
 	seen := map[string]bool{}
+	resetMap := map[string]bool{}
 	var parentErr []error
+	fixedSlots := make([]error, 2)
 	var buf []int
 	var p *int
+	ch := make(chan int, 1)
+	doneCh := make(chan struct{})
+	var leaked []int
 	_ = s.db.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		clear(resetMap)
 		clear(parentErr)
+		clear(fixedSlots)
 		buf = buf[:0]
-		parentErr = append(parentErr, nil) // reset first: not reported
-		buf = append(buf, 1)               // reset first: not reported
+		resetMap["ok"] = true              // map cleared first: not reported
+		fixedSlots[0] = nil                // indexed write on cleared slice: not reported
+		buf = append(buf, 1)               // slice reset first: not reported
+		parentErr = append(parentErr, nil) // reported: clear(slice) keeps length, append still grows
+		leaked = []int{n}                  // reported: composite lit reads outer var
 		got = append(got, 1)               // reported
 		n++                                // reported
 		seen["a"] = true                   // reported
@@ -48,12 +58,21 @@ func (s *svc) cases(ctx context.Context) {
 		delete(seen, "a")                  // reported
 		copy(got, buf)                     // reported
 		clear(seen)                        // reported, not a leading reset
+		ch <- 1                            // reported: channel send leaks across retries
+		close(doneCh)                      // reported: closing outer channel leaks across retries
 		local := 0
 		local++ // declared inside: not reported
+		localCh := make(chan int, 1)
+		localCh <- 1   // declared inside: not reported
+		close(localCh) // declared inside: not reported
 		var later []int
 		later = append(later, local) // declared inside: not reported
 		_ = later                    // blank: not reported
-		tx.OnCommit(func() { n++ })  // after commit: not reported
+		tx.OnCommit(func() {
+			n++
+			ch <- 2
+			close(doneCh)
+		}) // after commit: not reported
 		for _, v := range []int{1} {
 			func() { n = v }() // reported, nested literal
 		}
@@ -71,7 +90,7 @@ func (s *svc) cases(ctx context.Context) {
 		n = 2 // not an InTx closure: not reported
 		return nil
 	})
-	_, _, _, _ = got, n, seen, p
+	_, _, _, _, _ = got, n, seen, p, leaked
 }
 
 func other(fn func() error) { _ = fn() }

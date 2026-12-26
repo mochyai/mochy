@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -58,14 +59,40 @@ func prodFiles(root string) ([]prodFile, error) {
 func importNames(f *ast.File) map[string]string {
 	names := map[string]string{}
 	for _, s := range f.Imports {
-		path := strings.Trim(s.Path.Value, `"`)
+		path, err := strconv.Unquote(s.Path.Value)
+		if err != nil {
+			continue
+		}
 		name := path[strings.LastIndex(path, "/")+1:]
 		if s.Name != nil {
+			if s.Name.Name == "." || s.Name.Name == "_" {
+				continue
+			}
 			name = s.Name.Name
 		}
 		names[name] = path
 	}
 	return names
+}
+
+// dotImports returns the positions of any dot-imports (`import . "pkg"`) of
+// the named standard packages in f.
+func dotImports(fset *token.FileSet, f *ast.File, pkgs ...string) map[string][]string {
+	want := map[string]bool{}
+	for _, p := range pkgs {
+		want[p] = true
+	}
+	out := map[string][]string{}
+	for _, s := range f.Imports {
+		if s.Name == nil || s.Name.Name != "." {
+			continue
+		}
+		path, err := strconv.Unquote(s.Path.Value)
+		if err == nil && want[path] {
+			out[path] = append(out[path], fset.Position(s.Pos()).String())
+		}
+	}
+	return out
 }
 
 // pkgSelectors returns "importpath.Name" -> positions of every selector on an
@@ -95,10 +122,43 @@ var backgroundRoots = map[string]string{
 	"monitor/app/fire.go":         "a dead monitor's processes are let go after the Tx that ended its item commits, and that Tx's context refuses the Tx the world's opening takes; bounded by the release timeout",
 }
 
-// TestHardBans holds three rules of principles section 5 that no code breaks
-// today: domain and app read no environment variables (configuration comes
-// in from cmd), domain logs nothing (it returns what happened), and app
-// starts no context of its own outside backgroundRoots.
+// withoutCancelAllow ratchets app-layer files that detach cancellation with
+// context.WithoutCancel, recording exact counts and reasons so calls only
+// shrink or stay explicitly audited (AGENTS.md section 6).
+var withoutCancelAllow = map[string]countedReason{
+	"activity/app/follow.go":           {1, "long-lived follow stream derives its own cancellable lifecycle from caller values"},
+	"environment/app/holds.go":         {1, "post-cancel hold release must persist after caller ctx ends"},
+	"environment/app/lifecycle.go":     {3, "post-cancel hold-release warning, world lifecycle cancel-cause, and terminal world state publish"},
+	"environment/app/lifecycle_ops.go": {2, "post-cancel terminal world state publish and final reload"},
+	"environment/app/sandbox_user.go":  {4, "post-cancel browser hold release and structured warning logs"},
+	"execution/app/held.go":            {1, "held-execution transition completes under lease ownership after caller ctx ends"},
+	"host/app/drain.go":                {1, "drain runs after shutdown signal cancels the server root ctx, bounded by drain deadline"},
+	"machine/app/connect.go":           {1, "machine disconnect cleanup outlives cancelled connection ctx"},
+	"machine/app/invoke.go":            {3, "asynchronous ephemeral/detached call cancellation and detached invocation ctx"},
+	"memory/app/reset.go":              {1, "memory reset finishes cleanup once admitted"},
+	"model/app/chainstate.go":          {3, "bounded channel failure/cooldown state writes outlive cancelled upstream attempt"},
+	"model/app/usagelog.go":            {1, "billing usage finish must record consumed tokens after client ctx cancels"},
+	"monitor/app/check.go":             {3, "bounded stop, kill, and hold release after monitor ctx ends"},
+	"monitor/app/holds.go":             {1, "releases monitor hold after stream process stop completes"},
+	"run/app/await.go":                 {1, "bounded commit grace for terminal await result after cancel"},
+	"run/app/end.go":                   {1, "bounded terminal run end write after stop/cancel"},
+	"run/app/loop/call.go":             {1, "bounded stop cleanup after model call cancel"},
+	"run/app/loop/drive.go":            {1, "bounded stop persistence after drive loop cancel"},
+	"run/app/loop/takeover.go":         {1, "bounded takeover cleanup after cancel"},
+	"tools/app/await.go":               {2, "bounded background tool stop and output recording after cancel"},
+	"tools/app/detach.go":              {1, "detached background command outlives originating turn ctx with its own cancel cause"},
+	"tools/app/fstool/move.go":         {1, "bounded rollback cleanup of destination on move failure after cancel"},
+	"tools/app/resume.go":              {3, "bounded stop and detach cleanup on resumed tool calls after cancel"},
+	"tools/app/shelltool/exec_read.go": {1, "bounded persistence of captured command output after cancel"},
+	"tools/app/toolbase/release.go":    {1, "bounded world hold release after tool ctx cancels"},
+	"work/app/attempt.go":              {1, "bounded attempt end persistence after work attempt ctx cancels"},
+}
+
+// TestHardBans holds hard-ban rules of principles section 5: domain and app
+// read no environment variables (configuration comes in from cmd), domain logs
+// nothing (it returns what happened), domain never starts a context or detaches
+// cancellation, and app starts no root context outside backgroundRoots nor
+// detaches cancellation outside withoutCancelAllow.
 func TestHardBans(t *testing.T) {
 	t.Parallel()
 	files, err := moduleProdFiles()
@@ -106,15 +166,25 @@ func TestHardBans(t *testing.T) {
 		t.Fatal(err)
 	}
 	used := map[string]bool{}
+	wcCounts := map[string]int{}
 	for _, pf := range files {
 		r := role(pf.pkg)
-		for _, v := range bans(pf, r, used) {
+		for _, v := range bans(pf, r, used, wcCounts) {
 			t.Error(v)
 		}
 	}
 	for _, k := range sortedKeys(backgroundRoots) {
 		if !used[k] {
 			t.Errorf("backgroundRoots: %s starts no context any more; remove the entry", k)
+		}
+	}
+	for _, k := range sortedKeys(withoutCancelAllow) {
+		got := wcCounts[k]
+		want := withoutCancelAllow[k].count
+		if got == 0 {
+			t.Errorf("withoutCancelAllow: %s has no context.WithoutCancel left; remove the entry", k)
+		} else if got < want {
+			t.Errorf("withoutCancelAllow: %s count dropped to %d; lower allowed count from %d", k, got, want)
 		}
 	}
 }
@@ -126,12 +196,18 @@ var envCalls = []string{
 }
 
 // bans is pf's violations of the hard-ban rules for a package of role r; used
-// collects the backgroundRoots entries that matched.
-func bans(pf prodFile, r string, used map[string]bool) []string {
+// collects the backgroundRoots entries that matched and wcCounts tallies
+// app-layer context.WithoutCancel calls per file.
+func bans(pf prodFile, r string, used map[string]bool, wcCounts map[string]int) []string {
 	if r != "domain" && r != "app" {
 		return nil
 	}
 	var out []string
+	for pkg, positions := range dotImports(pf.fset, pf.f, "context", "os", "syscall") {
+		for _, pos := range positions {
+			out = append(out, pos+": dot-import of "+pkg+" in "+r+" is banned")
+		}
+	}
 	sels := pkgSelectors(pf.fset, pf.f)
 	for _, ref := range envCalls {
 		for _, pos := range sels[ref] {
@@ -143,11 +219,11 @@ func bans(pf prodFile, r string, used map[string]bool) []string {
 	}
 	if r == "domain" {
 		for _, s := range pf.f.Imports {
-			if p := strings.Trim(s.Path.Value, `"`); p == "log" || p == "log/slog" {
+			if p, err := strconv.Unquote(s.Path.Value); err == nil && (p == "log" || p == "log/slog") {
 				out = append(out, pf.fset.Position(s.Pos()).String()+": domain imports "+p+"; return what happened instead")
 			}
 		}
-		for _, ref := range []string{"context.Background", "context.TODO"} {
+		for _, ref := range []string{"context.Background", "context.TODO", "context.WithoutCancel"} {
 			for _, pos := range sels[ref] {
 				out = append(out, pos+": "+ref+" in domain; domain starts no context of its own")
 			}
@@ -161,6 +237,17 @@ func bans(pf prodFile, r string, used map[string]bool) []string {
 					continue
 				}
 				out = append(out, pos+": "+ref+" in app; take the caller's context (or record why in backgroundRoots)")
+			}
+		}
+		if positions := sels["context.WithoutCancel"]; len(positions) > 0 {
+			wcCounts[pf.rel] += len(positions)
+			a, ok := withoutCancelAllow[pf.rel]
+			if !ok {
+				for _, pos := range positions {
+					out = append(out, pos+": context.WithoutCancel in app; bound cleanup or record why in withoutCancelAllow")
+				}
+			} else if wcCounts[pf.rel] > a.count {
+				out = append(out, positions[len(positions)-1]+": context.WithoutCancel count in "+pf.rel+" grew to "+strconv.Itoa(wcCounts[pf.rel])+", allowed "+strconv.Itoa(a.count))
 			}
 		}
 	}
@@ -178,12 +265,13 @@ import (
 	sys "os"
 	"syscall"
 )
-func f() {
+func f(ctx context.Context) {
 	_ = sys.Getenv("A")
 	_ = sys.Setenv("A", "1")
 	_ = syscall.Setenv("A", "1")
 	sys.Exit(1)
 	_ = context.Background()
+	_ = context.WithoutCancel(ctx)
 	slog.Info("x")
 }`
 	fset := token.NewFileSet()
@@ -195,17 +283,19 @@ func f() {
 		pkg, rel string
 		want     []string
 	}{
-		{"conversation/domain", "conversation/domain/x.go", []string{"os.Getenv in domain", "os.Setenv in domain", "syscall.Setenv in domain", "os.Exit in domain", "domain imports log/slog", "context.Background in domain"}},
-		{"run/app", "run/app/x.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app"}},
-		{"run/app/loop", "run/app/loop/x.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app"}},
-		{"host/app", "host/app/boot.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app"}},
+		{"conversation/domain", "conversation/domain/x.go", []string{"os.Getenv in domain", "os.Setenv in domain", "syscall.Setenv in domain", "os.Exit in domain", "domain imports log/slog", "context.Background in domain", "context.WithoutCancel in domain"}},
+		{"run/app", "run/app/x.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app", "context.WithoutCancel in app"}},
+		{"run/app/loop", "run/app/loop/x.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app", "context.WithoutCancel in app"}},
+		{"host/app", "host/app/boot.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.WithoutCancel in app"}},
+		{"run/app", "run/app/end.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app"}},
 		{"store/app", "store/app/x.go", nil}, // L0: store is the engine, not a context
 		{"run/data", "run/data/x.go", nil},
 		{"host/wire", "host/wire/x.go", nil},
 	}
 	for _, c := range cases {
 		used := map[string]bool{}
-		got := bans(prodFile{c.rel, c.pkg, fset, f}, role(c.pkg), used)
+		wc := map[string]int{}
+		got := bans(prodFile{c.rel, c.pkg, fset, f}, role(c.pkg), used, wc)
 		if len(got) != len(c.want) {
 			t.Errorf("%s: got %q, want %q", c.pkg, got, c.want)
 			continue
@@ -215,5 +305,17 @@ func f() {
 				t.Errorf("%s: violation %d = %q, want it to say %q", c.pkg, i, got[i], w)
 			}
 		}
+	}
+
+	dotSrc := `package x
+import . "context"
+func f() { _ = Background() }`
+	dotF, err := parser.ParseFile(fset, "dot.go", dotSrc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dotGot := bans(prodFile{"run/app/dot.go", "run/app", fset, dotF}, role("run/app"), map[string]bool{}, map[string]int{})
+	if len(dotGot) != 1 || !strings.Contains(dotGot[0], "dot-import of context in app") {
+		t.Errorf("dot-import bans = %q, want dot-import of context in app", dotGot)
 	}
 }

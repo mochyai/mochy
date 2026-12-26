@@ -474,7 +474,7 @@ func (p *pathNodes) imageWithRefID(ctx context.Context, ref resourceuri.Attachme
 	if err != nil {
 		return wire.Image{}, "", err
 	}
-	root, checkRef, _ := p.resolveImageRoot(ctx, ref, img, false)
+	root, checkRef, _ := p.resolveImageRoot(ctx, ref, img, false) // strict=false never returns an error
 	if img.FileID == "" {
 		img.FileID = root.FileID
 	}

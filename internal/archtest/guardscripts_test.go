@@ -467,7 +467,7 @@ func TestRatchetQuickRulesOnPlantedSamples(t *testing.T) {
 		f.write(filepath.Join(f.mod, "scripts", "guard", "ratchet", r+".txt"), "# counts\n", 0o644)
 	}
 	w := func(name, body string) { f.write(filepath.Join(f.mod, name), body, 0o644) }
-	w("discard.go", "package m\n\nfunc a() {\n\t_ = remove(\"p\")\n\tn, _ := strconv.Atoi(\"3\")\n\t_ = n\n\tu, _ := url.Parse(\"https://x\")\n}\n")
+	w("discard.go", "package m\n\nfunc a() {\n\t_ = remove(\"p\")\n\tn, _ := strconv.Atoi(\"3\")\n\t_ = n\n\tu, _ := url.Parse(\"https://x\")\n\tfunc() { _ = remove(\"q\") }()\n}\n")
 	w("exempt.go", "package m\n\nfunc b(f *file) {\n"+
 		"\t_ = remove(\"p\") // best effort: the file may be gone already\n"+
 		"\t_ = f.Close()\n\t_ = enc.Encode(v)\n\t_ = tx.Rollback()\n\t_ = c.SetReadDeadline(t)\n}\n")
@@ -479,7 +479,7 @@ func TestRatchetQuickRulesOnPlantedSamples(t *testing.T) {
 	if code != 1 || lines(out, "FAIL ") != 3 {
 		t.Fatalf("exit %d, want 1 and three FAILs:\n%s", code, out)
 	}
-	for _, want := range []string{"FAIL [bare_discard] discard.go: 3 hit(s)", "FAIL [process_refs] process.go: 1 hit(s)",
+	for _, want := range []string{"FAIL [bare_discard] discard.go: 4 hit(s)", "FAIL [process_refs] process.go: 1 hit(s)",
 		"FAIL [test_sleep] sleep_test.go: 1 hit(s)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
@@ -674,4 +674,24 @@ func TestPreCommitHookRunsShapeAndRatchet(t *testing.T) {
 		t.Fatalf("want a successful commit with a size reminder (exit %d):\n%s", code, out)
 	}
 	refused("mark.go", "package m // MARK\n", "[marks]")
+}
+
+// Neither root nor web gitleaks.toml may carry a blanket path allowlist (such
+// as skipping test/ or e2e/ directories), so a real secret next to a dummy
+// fixture value is always caught.
+func TestGitleaksHasNoBlanketPathAllowlist(t *testing.T) {
+	t.Parallel()
+	pathsAttr := regexp.MustCompile(`(?m)^\s*paths\s*=`)
+	for _, rel := range []string{
+		filepath.Join("scripts", "guard", "gitleaks.toml"),
+		filepath.Join("web", "scripts", "guard", "gitleaks.toml"),
+	} {
+		b, err := os.ReadFile(filepath.Join(moduleRoot, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pathsAttr.Match(b) {
+			t.Errorf("%s sets a blanket paths allowlist; allow specific dummy values by rule/regex instead", rel)
+		}
+	}
 }

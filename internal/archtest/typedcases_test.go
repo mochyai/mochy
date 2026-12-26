@@ -119,11 +119,48 @@ type Avatars struct{}
 func (Avatars) SaveAvatar(string) error { return nil }
 `,
 	// A test-only package implements without counting.
-	"internal/conversation/app/apptest/fake.go": `package apptest
+	"internal/tools/app/apptest/fake.go": `package apptest
 
 type Fake struct{}
 
 func (Fake) Rank(string) (string, error) { return "", nil }
+`,
+	// Generic type instantiated with string implements conversation/app.Ranker
+	// (upward) and a generic interface in conversation/app.
+	"internal/conversation/app/generic.go": `package app
+
+type GenericPort[T any] interface{ Emit(v T) error }
+
+// Hook is an unregistered upward callback; RegHook is registered.
+type Hook func(string) error
+type RegHook func(string) error
+`,
+	"internal/run/app/generic.go": `package app
+
+import conv "example.com/m/internal/conversation/app"
+
+type GenericRanker[T any] struct{}
+
+func (*GenericRanker[T]) Rank(string) (string, error) { return "", nil }
+func (*GenericRanker[T]) Emit(T) error                { return nil }
+
+var _ = (*GenericRanker[string])(nil)
+var _ conv.GenericPort[int] = (*GenericRanker[int])(nil)
+
+func OnEvent(string) error { return nil }
+func MakeHook() conv.Hook  { return OnEvent }
+func MakeReg() conv.RegHook { return OnEvent }
+`,
+	"internal/host/wire/callbacks.go": `package wire
+
+import (
+	conv "example.com/m/internal/conversation/app"
+	runapp "example.com/m/internal/run/app"
+)
+
+func wireHooks() ([]conv.Hook, []conv.RegHook) {
+	return []conv.Hook{runapp.OnEvent, runapp.MakeHook()}, []conv.RegHook{runapp.MakeReg()}
+}
 `,
 }
 
@@ -146,11 +183,16 @@ func TestTypedRules(t *testing.T) {
 	is := impls(ty)
 	points := map[string]string{"conversation/app.Listener": "fixture", "conversation/app.Gone": "fixture"}
 	up, seen := upward(is, points)
+	cbPoints := map[string]string{"conversation/app.RegHook": "fixture", "conversation/app.GoneHook": "fixture"}
+	cbs, cbSeen := upwardCallbacks(ty.callbacks, cbPoints)
 	cases := []struct {
 		rule      string
 		got, want []string
 	}{
 		{"upward", up, []string{
+			"upward: run/app.GenericRanker[int] (L7) implements conversation/app.GenericPort[int] (L3)",
+			"upward: run/app.GenericRanker[int] (L7) implements conversation/app.Ranker (L3)",
+			"upward: run/app.GenericRanker[string] (L7) implements conversation/app.Ranker (L3)",
 			"upward: run/app.ranker (L7) implements conversation/app.Ranker (L3)",
 			"upward: egress/data.Lookup (L0) implements identity/app.DataOnlyPort (L0)",
 			"upward: files/app.Avatars (L2) implements identity/app.HigherPort (L0)",
@@ -161,6 +203,11 @@ func TestTypedRules(t *testing.T) {
 			"data-only: run/app.Work is implemented outside its context only by work/data.Store",
 		}},
 		{"adapter", adapters(is), []string{"adapter: host/wire.remover implements conversation/app.Deleter"}},
+		{"callbacks", cbs, []string{
+			"upward callback: run/app (L7) wired into conversation/app.Hook (L3)",
+			"upward callback: run/app (L7) wired into conversation/app.Hook (L3)",
+			"upward callback: run/app (L7) wired into conversation/app.Hook (L3)",
+		}},
 	}
 	for _, c := range cases {
 		if !slices.Equal(c.got, c.want) {
@@ -169,5 +216,71 @@ func TestTypedRules(t *testing.T) {
 	}
 	if !seen["conversation/app.Listener"] || seen["conversation/app.Gone"] {
 		t.Errorf("seen = %v, want the registered Listener and not the stale Gone", seen)
+	}
+	if !cbSeen["conversation/app.RegHook"] || cbSeen["conversation/app.GoneHook"] {
+		t.Errorf("cbSeen = %v, want the registered RegHook and not the stale GoneHook", cbSeen)
+	}
+}
+
+// TestTypedRulesCrossOS verifies that build-tagged violations (e.g. Windows-only
+// adapters and OS-specific data-only ports) are caught regardless of host OS,
+// and that a non-data implementation on Linux cannot mask a data-only port on
+// Windows because each OS is evaluated in its own type universe.
+func TestTypedRulesCrossOS(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module example.com/cross\n\ngo 1.26.0\n",
+		"internal/conversation/app/ports.go": `package app
+type Closer interface{ CloseIt() error }
+`,
+		"internal/host/wire/win_windows.go": `//go:build windows
+
+package wire
+
+type winAdapter struct{}
+
+func (winAdapter) CloseIt() error { return nil }
+`,
+		"internal/host/wire/unix_linux.go": `//go:build !windows
+
+package wire
+
+var ok = 1
+`,
+		"internal/run/app/port.go": `package app
+type Repo interface{ Save() error }
+`,
+		"internal/work/data/store.go": `package data
+type Store struct{}
+func (Store) Save() error { return nil }
+`,
+		"internal/work/app/svc_linux.go": `//go:build linux
+
+package app
+type Svc struct{}
+func (Svc) Save() error { return nil }
+`,
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum, err := checkTypedAcrossOS(dir, []string{"linux", "windows"}, map[string]string{}, map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAdapters := []string{"adapter: host/wire.winAdapter implements conversation/app.Closer"}
+	if !slices.Equal(sum.adapters, wantAdapters) {
+		t.Errorf("adapters = %q, want %q", sum.adapters, wantAdapters)
+	}
+	wantDataOnly := []string{"data-only: run/app.Repo is implemented outside its context only by work/data.Store"}
+	if !slices.Equal(sum.dataOnly, wantDataOnly) {
+		t.Errorf("dataOnly = %q, want %q", sum.dataOnly, wantDataOnly)
 	}
 }

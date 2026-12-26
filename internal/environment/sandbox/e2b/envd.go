@@ -404,7 +404,7 @@ func (p *Provider) envdOpenStream(ctx context.Context, conn sandboxConn, procedu
 		return nil, classifyTransportErr(ctx, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10)) // best-effort error body snippet for classification
 		resp.Body.Close()
 		return nil, p.classifyEnvdHTTPError(ctx, conn.sandboxID, resp.StatusCode, body)
 	}
@@ -426,7 +426,7 @@ func (p *Provider) envdReadFile(ctx context.Context, conn sandboxConn, filePath 
 		return nil, classifyTransportErr(ctx, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10)) // best-effort error body snippet for classification
 		resp.Body.Close()
 		return nil, p.classifyEnvdHTTPError(ctx, conn.sandboxID, resp.StatusCode, body)
 	}
@@ -477,7 +477,7 @@ func (p *Provider) envdWriteFile(ctx context.Context, conn sandboxConn, filePath
 		return classifyTransportErr(ctx, err)
 	}
 	defer resp.Body.Close()
-	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10)) // best-effort error body snippet for classification
 	if resp.StatusCode != http.StatusOK {
 		return p.classifyEnvdHTTPError(ctx, conn.sandboxID, resp.StatusCode, respBytes)
 	}

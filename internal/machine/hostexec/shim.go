@@ -120,7 +120,7 @@ func copyOutput(dst *segWriter, src io.Reader) *shimOutput {
 	go func() {
 		defer close(o.done)
 		defer dst.Close()
-		_, _ = io.Copy(o, src)
+		_, _ = io.Copy(o, src) // pipe EOF/close ends capture; write errors are tracked inside segWriter
 	}()
 	return o
 }

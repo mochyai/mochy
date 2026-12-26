@@ -2,7 +2,6 @@
 # remove a file once it reaches zero. Recorded 2026-11-10 at d5d125cc.
 cmd/mochy/main.go 3
 cmd/server/main.go 1
-internal/blob/localfs/sign.go 1
 internal/execution/data/codec.go 1
 internal/host/data/logfile/logfile.go 1
 internal/machine/hostexec/conpty_windows.go 1
@@ -12,7 +11,6 @@ internal/machine/hostexec/shim_windows.go 1
 internal/machine/hostexec/shutdown.go 2
 internal/machine/hostexec/spawn.go 2
 internal/machine/ws/conn.go 2
-internal/model/data/probe/models.go 1
 internal/store/sqlite/open.go 1
 internal/store/storetest/cancel_cases.go 1
 internal/store/storetest/fence_cases.go 1

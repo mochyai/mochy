@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"net/url"
 	"sync"
 
@@ -165,14 +166,14 @@ func (d *DB) Close() error {
 // name within PG's 63-byte identifier limit.
 func hintChannel(schema string) string {
 	h := fnv.New64a()
-	_, _ = h.Write([]byte(schema))
+	_, _ = h.Write([]byte(schema)) // fnv64a.Write never fails
 	return fmt.Sprintf("mochy_hint_%016x", h.Sum64())
 }
 
 // lockKey is the advisory-lock key of the instance's migrations.
 func lockKey(schema string) int64 {
 	h := fnv.New64a()
-	_, _ = h.Write([]byte("mochy-migrate:" + schema))
+	_, _ = h.Write([]byte("mochy-migrate:" + schema)) // fnv64a.Write never fails
 	return int64(h.Sum64())
 }
 
@@ -194,7 +195,12 @@ func (l migrationLock) Lock(ctx context.Context) (func(), error) {
 		return nil, classify(err)
 	}
 	return func() {
-		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", l.key)
+		var unlocked bool
+		if err := conn.QueryRow(context.Background(), "SELECT pg_advisory_unlock($1)", l.key).Scan(&unlocked); err != nil {
+			slog.Warn("store/pg: migration advisory unlock failed", "key", l.key, "err", err)
+		} else if !unlocked {
+			slog.Warn("store/pg: migration advisory lock was not held on unlock", "key", l.key)
+		}
 		_ = conn.Close(context.Background())
 	}, nil
 }

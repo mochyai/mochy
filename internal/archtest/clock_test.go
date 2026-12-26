@@ -4,8 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,74 +57,63 @@ func banned(layer, ref string) bool {
 	return layer == "strict" || !slices.Contains(dataAllowed, ref)
 }
 
-// clockRefs returns "file ref" -> first position of every time or context
-// selector used in production files of covered packages.
-func clockRefs(root string) (map[string]string, error) {
+// clockRefs returns "file ref" -> first position of every banned time or
+// context selector (or dot-import) used in production files of covered packages.
+func clockRefs(files []prodFile) map[string]string {
 	refs := map[string]string{}
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir() && path != root && skipDir(d.Name()):
-			return filepath.SkipDir
-		case d.IsDir():
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = logical(rel)
-		layer := clockLayer(filepath.ToSlash(filepath.Dir(rel)))
+	for _, pf := range files {
+		layer := clockLayer(pf.pkg)
 		if layer == "" {
-			return nil
+			continue
 		}
-		f, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return err
-		}
-		for _, ref := range fileClockRefs(fset, f) {
-			if banned(layer, ref.name) {
-				key := rel + " " + ref.name
+		for _, ref := range fileClockRefs(pf.fset, pf.f) {
+			if ref.dotImport || banned(layer, ref.name) {
+				key := pf.rel + " " + ref.name
 				if _, ok := refs[key]; !ok {
 					refs[key] = ref.pos
 				}
 			}
 		}
-		return nil
-	})
-	return refs, err
+	}
+	return refs
 }
 
-type clockRef struct{ name, pos string }
+type clockRef struct {
+	name, pos string
+	dotImport bool
+}
 
 // fileClockRefs resolves the local names of the time and context imports
-// and returns every selector on them, called or taken as a value.
+// and returns every selector on them (called or taken as a value), plus any
+// dot-import of time or context which would otherwise bypass selector checks.
 func fileClockRefs(fset *token.FileSet, f *ast.File) []clockRef {
 	local := map[string]string{}
+	var out []clockRef
 	for _, s := range f.Imports {
-		path, _ := strconv.Unquote(s.Path.Value)
-		if path != "time" && path != "context" {
+		path, err := strconv.Unquote(s.Path.Value)
+		if err != nil || (path != "time" && path != "context") {
 			continue
 		}
 		name := path
 		if s.Name != nil {
+			if s.Name.Name == "." {
+				out = append(out, clockRef{name: path + ".<dot-import>", pos: fset.Position(s.Pos()).String(), dotImport: true})
+				continue
+			}
+			if s.Name.Name == "_" {
+				continue
+			}
 			name = s.Name.Name
 		}
 		local[name] = path
 	}
-	var out []clockRef
 	ast.Inspect(f, func(n ast.Node) bool {
 		sel, ok := n.(*ast.SelectorExpr)
 		if !ok {
 			return true
 		}
 		if id, ok := sel.X.(*ast.Ident); ok && local[id.Name] != "" {
-			out = append(out, clockRef{local[id.Name] + "." + sel.Sel.Name, fset.Position(sel.Pos()).String()})
+			out = append(out, clockRef{name: local[id.Name] + "." + sel.Sel.Name, pos: fset.Position(sel.Pos()).String()})
 		}
 		return true
 	})
@@ -135,10 +122,11 @@ func fileClockRefs(fset *token.FileSet, f *ast.File) []clockRef {
 
 func TestClockLayering(t *testing.T) {
 	t.Parallel()
-	refs, err := clockRefs(moduleRoot)
+	files, err := moduleProdFiles()
 	if err != nil {
 		t.Fatal(err)
 	}
+	refs := clockRefs(files)
 	for _, key := range sortedKeys(refs) {
 		_, tempo := mechanismTempo[key]
 		if !tempo && !slices.Contains(clockDebt, key) {
@@ -159,16 +147,7 @@ func TestClockLayering(t *testing.T) {
 
 func TestClockRules(t *testing.T) {
 	t.Parallel()
-	src := `package x
-import (
-	"context"
-	tm "time"
-)
-func f(ctx context.Context) {
-	_ = tm.Now
-	tm.Sleep(1)
-	context.WithDeadline(ctx, tm.Time{})
-}`
+	src := "package x\nimport (\n\t\"context\"\n\ttm `time`\n)\nfunc f(ctx context.Context) {\n\t_ = tm.Now\n\ttm.Sleep(1)\n\tcontext.WithDeadline(ctx, tm.Time{})\n}\n"
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "x.go", src, 0)
 	if err != nil {
@@ -181,6 +160,24 @@ func f(ctx context.Context) {
 	want := []string{"context.Context", "time.Now", "time.Sleep", "context.WithDeadline", "time.Time"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("refs = %v, want %v", got, want)
+	}
+
+	dotSrc := `package x
+import (
+	. "time"
+	. "context"
+)
+func g() { _ = Now; _ = Background }
+`
+	dotF, err := parser.ParseFile(fset, "dot.go", dotSrc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dotRefs := clockRefs([]prodFile{{rel: "execution/data/dot.go", pkg: "execution/data", fset: fset, f: dotF}})
+	for _, wantKey := range []string{"execution/data/dot.go time.<dot-import>", "execution/data/dot.go context.<dot-import>"} {
+		if _, ok := dotRefs[wantKey]; !ok {
+			t.Errorf("dot-import missing from clockRefs: want %q in %v", wantKey, dotRefs)
+		}
 	}
 	cases := []struct {
 		pkg, ref string

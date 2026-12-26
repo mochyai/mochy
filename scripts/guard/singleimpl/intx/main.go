@@ -11,13 +11,15 @@
 // is a function literal passed to a call of a function or method named InTx
 // or inTx (or prefixed with InTx/inTx, covering context wrappers over it).
 // Inside it, nested literals included, a write is an assignment,
-// op-assignment, ++/--, or builtin mutation (delete, copy, non-leading clear)
-// whose target is rooted at a variable declared outside the closure: the
-// variable itself, a field, an element or what it points to. A variable the
-// closure resets in its leading statements (`x = nil`, `x = T{}`,
-// `x = x[:0]`, `clear(x)`) starts over on every run and is not counted. Output is one
-// line per write, "path:line: name written inside an InTx closure", paths
-// relative to the module directory.
+// op-assignment, ++/--, channel send (`ch <- v`), or builtin mutation
+// (delete, copy, close, non-leading clear) whose target is rooted at a variable
+// declared outside the closure: the variable itself, a field, an element or
+// what it points to. A variable the closure resets in its leading statements
+// (`x = nil`, `x = T{}`, `x = x[:0]`, `clear(m)` on a map) starts over on every
+// run and is not counted; `clear(s)` on a slice zeroes elements in place so
+// indexed writes (`s[i] = ...`) are safe, while `append` still grows the slice
+// and is reported. Output is one line per write, "path:line: name written
+// inside an InTx closure", paths relative to the module directory.
 package main
 
 import (
@@ -130,14 +132,24 @@ func isInTxName(name string) bool {
 // less the ones its leading statements reset.
 func closureWrites(info *types.Info, lit *ast.FuncLit) []write {
 	inside := func(v *types.Var) bool { return v.Pos() >= lit.Pos() && v.Pos() < lit.End() }
-	reset := resets(info, lit.Body)
+	reset, clearedSlice, leadingClears := resets(info, lit.Body, inside)
 	var out []write
 	check := func(lhs ast.Expr) {
 		v := rootVar(info, lhs)
 		if v == nil || inside(v) || reset[v] {
 			return
 		}
+		if clearedSlice[v] && isSliceIndexTarget(lhs) {
+			return
+		}
 		out = append(out, write{lhs.Pos(), types.ExprString(lhs)})
+	}
+	checkNoReset := func(target ast.Expr) {
+		v := rootVar(info, target)
+		if v == nil || inside(v) {
+			return
+		}
+		out = append(out, write{target.Pos(), types.ExprString(target)})
 	}
 	ast.Inspect(lit.Body, func(n ast.Node) bool {
 		switch s := n.(type) {
@@ -147,11 +159,20 @@ func closureWrites(info *types.Info, lit *ast.FuncLit) []write {
 			if sel, ok := s.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "OnCommit" {
 				return false
 			}
+			// Closing an outer channel is an irreversible side effect even if
+			// earlier statements touched the variable; never exempt via reset.
+			if len(s.Args) == 1 && isBuiltin(info, s.Fun, "close") {
+				checkNoReset(s.Args[0])
+			}
 			// Builtin mutators (delete, copy, non-leading clear) write to their
 			// first argument without an assignment statement.
-			if len(s.Args) >= 1 && (isBuiltin(info, s.Fun, "delete") || isBuiltin(info, s.Fun, "copy") || isBuiltin(info, s.Fun, "clear")) {
+			if len(s.Args) >= 1 && (isBuiltin(info, s.Fun, "delete") || isBuiltin(info, s.Fun, "copy") || (isBuiltin(info, s.Fun, "clear") && !leadingClears[s])) {
 				check(s.Args[0])
 			}
+		case *ast.SendStmt:
+			// Sending on an outer channel leaks across transaction redos and
+			// cannot be undone by leading resets.
+			checkNoReset(s.Chan)
 		case *ast.AssignStmt:
 			if s.Tok != token.DEFINE {
 				for _, l := range s.Lhs {
@@ -201,70 +222,125 @@ func rootVar(info *types.Info, e ast.Expr) *types.Var {
 	return nil
 }
 
-// resets is the variables body's leading statements set to a fresh value:
-// `x = nil`, a literal, `make(...)`, `&T{}`, `x = x[:0]`, or `clear(x)`.
-func resets(info *types.Info, body *ast.BlockStmt) map[*types.Var]bool {
-	out := map[*types.Var]bool{}
+// isSliceIndexTarget reports whether e targets an element (or field of an
+// element) of a slice rather than reassigning the slice header itself.
+func isSliceIndexTarget(e ast.Expr) bool {
+	switch x := e.(type) {
+	case *ast.IndexExpr, *ast.IndexListExpr:
+		return true
+	case *ast.SelectorExpr:
+		return isSliceIndexTarget(x.X)
+	case *ast.StarExpr:
+		return isSliceIndexTarget(x.X)
+	case *ast.ParenExpr:
+		return isSliceIndexTarget(x.X)
+	}
+	return false
+}
+
+// resets returns:
+//   - full: variables set to a fresh value in leading statements (`x = nil`,
+//     literal/make/&T{} with no outer-var reads, `x = x[:0]`, `clear(m)` on a map)
+//   - clearedSlice: slice variables cleared in leading statements (`clear(s)`),
+//     which zeroes existing slots for indexed writes (`s[i] = ...`) but keeps len(s)
+//   - leadingClears: the leading `clear(...)` CallExprs themselves
+func resets(info *types.Info, body *ast.BlockStmt, inside func(*types.Var) bool) (full, clearedSlice map[*types.Var]bool, leadingClears map[*ast.CallExpr]bool) {
+	full = map[*types.Var]bool{}
+	clearedSlice = map[*types.Var]bool{}
+	leadingClears = map[*ast.CallExpr]bool{}
 	for _, st := range body.List {
-		vars, ok := resetStmt(info, st)
+		vars, sliceVar, clearCall, ok := resetStmt(info, st, inside)
 		if !ok {
 			break
 		}
 		for _, v := range vars {
-			out[v] = true
+			full[v] = true
+		}
+		if sliceVar != nil {
+			clearedSlice[sliceVar] = true
+		}
+		if clearCall != nil {
+			leadingClears[clearCall] = true
 		}
 	}
-	return out
+	return full, clearedSlice, leadingClears
 }
 
-func resetStmt(info *types.Info, st ast.Stmt) ([]*types.Var, bool) {
+func resetStmt(info *types.Info, st ast.Stmt, inside func(*types.Var) bool) ([]*types.Var, *types.Var, *ast.CallExpr, bool) {
 	switch s := st.(type) {
 	case *ast.ExprStmt:
 		call, ok := s.X.(*ast.CallExpr)
 		if !ok || len(call.Args) != 1 || !isBuiltin(info, call.Fun, "clear") {
-			return nil, false
+			return nil, nil, nil, false
 		}
 		id, ok := call.Args[0].(*ast.Ident)
 		if v, isVar := info.Uses[id].(*types.Var); ok && isVar {
-			return []*types.Var{v}, true
+			switch v.Type().Underlying().(type) {
+			case *types.Map:
+				return []*types.Var{v}, nil, call, true
+			case *types.Slice:
+				return nil, v, call, true
+			}
 		}
 	case *ast.AssignStmt:
 		if s.Tok != token.ASSIGN || len(s.Lhs) != len(s.Rhs) {
-			return nil, false
+			return nil, nil, nil, false
 		}
 		var vars []*types.Var
 		for i, l := range s.Lhs {
 			id, ok := l.(*ast.Ident)
 			v, isVar := info.Uses[id].(*types.Var)
-			if !ok || !isVar || !fresh(info, id, s.Rhs[i]) {
-				return nil, false
+			if !ok || !isVar || !fresh(info, id, s.Rhs[i], inside) {
+				return nil, nil, nil, false
 			}
 			vars = append(vars, v)
 		}
-		return vars, true
+		return vars, nil, nil, true
 	}
-	return nil, false
+	return nil, nil, nil, false
 }
 
-// fresh reports whether e is a value that does not carry x's last one.
-func fresh(info *types.Info, x *ast.Ident, e ast.Expr) bool {
+// fresh reports whether e is a value that does not carry x's last one or
+// depend on outer mutable state.
+func fresh(info *types.Info, x *ast.Ident, e ast.Expr, inside func(*types.Var) bool) bool {
 	switch r := e.(type) {
 	case *ast.Ident:
 		_, isNil := info.Uses[r].(*types.Nil)
 		return isNil || r.Name == "false" || r.Name == "true"
-	case *ast.BasicLit, *ast.CompositeLit:
+	case *ast.BasicLit:
 		return true
+	case *ast.CompositeLit:
+		return !readsOuterVar(info, r, inside)
 	case *ast.UnaryExpr:
-		_, lit := r.X.(*ast.CompositeLit)
-		return r.Op == token.AND && lit
+		lit, isLit := r.X.(*ast.CompositeLit)
+		return r.Op == token.AND && isLit && !readsOuterVar(info, lit, inside)
 	case *ast.CallExpr:
-		return isBuiltin(info, r.Fun, "make")
+		return isBuiltin(info, r.Fun, "make") && !readsOuterVar(info, r, inside)
 	case *ast.SliceExpr:
 		id, ok := r.X.(*ast.Ident)
 		hi, isLit := r.High.(*ast.BasicLit)
 		return ok && info.Uses[id] == info.Uses[x] && r.Low == nil && isLit && hi.Value == "0"
 	}
 	return false
+}
+
+// readsOuterVar reports whether e references any variable declared outside the
+// closure (ignoring types, builtins, package names, and constants).
+func readsOuterVar(info *types.Info, e ast.Expr, inside func(*types.Var) bool) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok {
+			if v, isVar := info.Uses[id].(*types.Var); isVar && !inside(v) {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }
 
 func isBuiltin(info *types.Info, fun ast.Expr, name string) bool {

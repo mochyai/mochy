@@ -170,7 +170,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		if cfg.OIDC == nil && cfg.Builtin == nil {
 			a.LaunchToken = idp.LaunchToken().Reveal()
 		}
-		line, _ := json.Marshal(a)
+		line, _ := json.Marshal(a) // string-only struct always marshals
 		fmt.Fprintln(stdout, string(line))
 	}, nil)
 	if running == nil {

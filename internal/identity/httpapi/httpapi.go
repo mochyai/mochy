@@ -134,7 +134,9 @@ func (a Account) getAvatar(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	_, _ = io.Copy(w, rc)
+	if _, err := io.Copy(w, rc); err != nil {
+		slog.WarnContext(r.Context(), "identity/httpapi: avatar stream interrupted", "err", err)
+	}
 }
 
 // internalError answers a failure the caller cannot act on with a 500

@@ -78,7 +78,7 @@ func StartPair(ctx context.Context, hc *http.Client, server, clientVersion strin
 		return nil, err
 	}
 	pub := key.Public().(ed25519.PublicKey)
-	hostname, _ := os.Hostname()
+	hostname, _ := os.Hostname() // best-effort display metadata; empty hostname is accepted
 
 	var resp proto.PairStartResponse
 	if err := postJSON(ctx, httpClientOrDefault(hc), APIURL(server, proto.PathPairStart), proto.PairStartRequest{

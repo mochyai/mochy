@@ -27,7 +27,7 @@ func (m meta) owns() bool {
 }
 
 // killShim kills m's shim, which then writes nothing more.
-func (m meta) killShim() { _ = syscall.Kill(m.Shim, syscall.SIGKILL) }
+func (m meta) killShim() { _ = syscall.Kill(m.Shim, syscall.SIGKILL) } // best-effort kill; shim may already be gone
 
 // signalGroup ignores ESRCH (gone) and EPERM (macOS answers it for a group
 // of zombies).

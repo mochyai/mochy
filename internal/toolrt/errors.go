@@ -37,7 +37,7 @@ func ErrorText(err error) string {
 
 // MessageFailure is the negative counterpart of a SendMessage receipt.
 func MessageFailure(err error) string {
-	b, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()})
+	b, _ := json.Marshal(map[string]any{"success": false, "error": err.Error()}) // fixed primitives; always marshals
 	return string(b)
 }
 

@@ -174,20 +174,17 @@ func (h *claudePrefixHasher) sum() string {
 func (h *claudePrefixHasher) writeInt(n int) {
 	var buf [8]byte
 	binary.BigEndian.PutUint64(buf[:], uint64(n))
-	// sha256.Hash.Write never returns an error (stdlib hash.Hash contract).
-	_, _ = h.h.Write(buf[:])
+	_, _ = h.h.Write(buf[:]) // sha256.Hash.Write never fails
 }
 
 func (h *claudePrefixHasher) writeString(s string) {
 	h.writeInt(len(s))
-	// sha256.Hash.Write never returns an error (stdlib hash.Hash contract).
-	_, _ = h.h.Write([]byte(s))
+	_, _ = h.h.Write([]byte(s)) // sha256.Hash.Write never fails
 }
 
 func (h *claudePrefixHasher) writeBytes(b []byte) {
 	h.writeInt(len(b))
-	// sha256.Hash.Write never returns an error (stdlib hash.Hash contract).
-	_, _ = h.h.Write(b)
+	_, _ = h.h.Write(b) // sha256.Hash.Write never fails
 }
 
 // canonicalJSON serializes v with deterministic map key ordering (Go's

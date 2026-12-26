@@ -12,7 +12,7 @@ func (p *Process) start(ctx context.Context, kinds *Registry) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, n := range kinds.Names() {
-		k, _ := kinds.Lookup(n)
+		k, _ := kinds.Lookup(n) // n came from kinds.Names() so lookup cannot miss
 		p.free[n] = k.MaxConcurrent
 	}
 	p.run = ctx

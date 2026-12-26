@@ -66,7 +66,7 @@ func withLeadingField(body []byte, field, value string) []byte {
 		return body
 	}
 	name, _ := json.Marshal(field) // a string always marshals
-	val, _ := json.Marshal(value)
+	val, _ := json.Marshal(value)  // a string always marshals
 	out := make([]byte, 0, len(trimmed)+len(name)+len(val)+2)
 	out = append(out, '{')
 	out = append(out, name...)

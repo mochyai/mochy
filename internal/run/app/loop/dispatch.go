@@ -328,8 +328,7 @@ func (a *attempt) recordLocked(ctx context.Context, rs ...ResultWrite) (Recorded
 // background_task added, as every old receipt carried it; a d that is not
 // an object stays as it is (recordLocked reports it).
 func backgroundDisplay(d json.RawMessage, exec kernel.ExecID) json.RawMessage {
-	// Strings only: the marshal cannot fail.
-	task, _ := json.Marshal(map[string]runevent.BackgroundTask{"background_task": {TaskID: string(exec), Status: runevent.TaskRunning}})
+	task, _ := json.Marshal(map[string]runevent.BackgroundTask{"background_task": {TaskID: string(exec), Status: runevent.TaskRunning}}) // strings only; always marshals
 	return mergeDisplay(d, task)
 }
 
@@ -352,8 +351,7 @@ func mergeDisplay(d, extra json.RawMessage) json.RawMessage {
 		return d
 	}
 	maps.Copy(m, add)
-	// Raw values that already decoded: marshalling them cannot fail.
-	out, _ := json.Marshal(m)
+	out, _ := json.Marshal(m) // raw values already decoded; always marshals
 	return out
 }
 
@@ -373,9 +371,9 @@ func (a *attempt) settledWrite(act domain.Action, text string, isError bool) Res
 // closedQuestion is the display and status of a question the user's stop
 // closed: a cancelled card, as the inbox settles it.
 func closedQuestion(questionID, wire string) (display, status json.RawMessage) {
-	display, _ = json.Marshal(map[string]map[string]string{runevent.AskUserQuestionName: {"status": runevent.QuestionCancelled}})
-	status, _ = json.Marshal(runevent.AskUserQuestion{QuestionID: questionID, ToolCallID: wire, Status: runevent.QuestionCancelled})
-	return display, status // fixed shapes, always marshal
+	display, _ = json.Marshal(map[string]map[string]string{runevent.AskUserQuestionName: {"status": runevent.QuestionCancelled}})    // fixed shape; always marshals
+	status, _ = json.Marshal(runevent.AskUserQuestion{QuestionID: questionID, ToolCallID: wire, Status: runevent.QuestionCancelled}) // fixed shape; always marshals
+	return display, status                                                                                                           // fixed shapes, always marshal
 }
 
 func textOf(r *schema.ToolResult) string {

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -159,9 +160,11 @@ func (s *Store) sendParts(ctx context.Context, key string, id *string, r io.Read
 func (s *Store) abort(key string, id *string) {
 	ctx, cancel := context.WithTimeout(context.Background(), abortBudget)
 	defer cancel()
-	_, _ = s.client.AbortMultipartUpload(ctx, &s3api.AbortMultipartUploadInput{
+	if _, err := s.client.AbortMultipartUpload(ctx, &s3api.AbortMultipartUploadInput{
 		Bucket: aws.String(s.bucket), Key: s.key(key), UploadId: id,
-	})
+	}); err != nil {
+		slog.WarnContext(ctx, "blob/s3: abort multipart upload failed", "key", key, "err", err)
+	}
 }
 
 func checksum(sum []byte) *string { return aws.String(base64.StdEncoding.EncodeToString(sum)) }
