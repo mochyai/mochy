@@ -3,8 +3,10 @@ package worktest
 import (
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/work/app"
 	"github.com/mochyai/mochy/internal/work/domain"
 )
 
@@ -17,6 +19,8 @@ var claimCases = []testCase{
 	{"BudgetSpentGoesDead", testDeadBudget},
 	{"TakeoverSpendsBudget", testTakeoverDead},
 	{"Orphans", testOrphans},
+	{"OrphansScope", testOrphansScope},
+	{"OrphansBatches", testOrphansBatches},
 }
 
 func testConcurrentClaim(f *fixture) {
@@ -177,13 +181,101 @@ func testOrphans(f *fixture) {
 	id, other := f.enqueue(k, "p"), f.enqueue(k, "p")
 	f.acquire(id, "")
 	f.acquire(other, "")
-	views, err := f.items.Orphans(f.Context(), []domain.KindName{k})
-	if err != nil || !has(views, id) || !has(views, other) {
-		f.Fatalf("Orphans = %v, %v; want both Running items", views, err)
+	batch, err := f.items.Orphans(f.Context(), []domain.KindName{k}, nil)
+	if err != nil || !has(batch.Items, id) || !has(batch.Items, other) || batch.More {
+		f.Fatalf("Orphans = %+v, %v; want both Running items without More", batch, err)
 	}
-	for _, v := range views {
+	for _, v := range batch.Items {
 		if v.State != domain.Running {
 			f.Fatalf("orphan %+v not Running", v)
 		}
+	}
+}
+
+func testOrphansScope(f *fixture) {
+	k, otherKind := f.kind("job"), f.kind("job")
+	own, ownOther := f.enqueue(k, "p"), f.enqueue(k, "p")
+	wrongKind, foreign := f.enqueue(otherKind, "p"), f.enqueue(k, "p")
+	f.acquire(own, "")
+	f.acquire(ownOther, "")
+	f.acquire(wrongKind, "")
+	f.acquire(foreign, "A")
+
+	batch, err := f.items.Orphans(f.Context(), []domain.KindName{k}, nil)
+	if err != nil || batch.More || len(batch.Items) != 2 || !has(batch.Items, own) || !has(batch.Items, ownOther) ||
+		has(batch.Items, wrongKind) || has(batch.Items, foreign) {
+		f.Fatalf("Orphans for %s = %+v, %v; want only this holder's items of requested kind", k, batch, err)
+	}
+	batch, err = f.items.Orphans(f.Context(), nil, nil)
+	if err != nil || batch.More || len(batch.Items) != 0 {
+		f.Fatalf("Orphans with empty kinds = %+v, %v; want empty batch", batch, err)
+	}
+	batch, err = f.items.Orphans(f.Context(), []domain.KindName{k}, []domain.ItemID{own, ownOther})
+	if err != nil || batch.More || len(batch.Items) != 0 {
+		f.Fatalf("Orphans with all active = %+v, %v; want empty batch", batch, err)
+	}
+}
+
+// testOrphansBatches checks the exact boundary and that repeated active-ID
+// exclusions drain a larger set without duplicates or omissions.
+func testOrphansBatches(f *fixture) {
+	k := f.kind("job")
+	all := make([]domain.ItemID, 0, app.OrphanBatchSize+1)
+	for i := range app.OrphanBatchSize + 1 {
+		if i > 0 {
+			f.clock.AdvanceTo(f.clock.Now().Add(time.Second))
+		}
+		id := f.enqueue(k, "p")
+		f.acquire(id, "")
+		all = append(all, id)
+	}
+	kinds := []domain.KindName{k}
+
+	boundary, err := f.items.Orphans(f.Context(), kinds, []domain.ItemID{all[0]})
+	if err != nil || boundary.More || len(boundary.Items) != app.OrphanBatchSize || has(boundary.Items, all[0]) {
+		f.Fatalf("Orphans with one active of %d = %d items, More %v, err %v; want the exact %d-item boundary without the active item",
+			len(all), len(boundary.Items), boundary.More, err, app.OrphanBatchSize)
+	}
+
+	first, err := f.items.Orphans(f.Context(), kinds, nil)
+	if err != nil || len(first.Items) != app.OrphanBatchSize || !first.More {
+		f.Fatalf("first Orphans batch = %d items, More %v, err %v; want %d and More", len(first.Items), first.More, err, app.OrphanBatchSize)
+	}
+	want := make(map[domain.ItemID]struct{}, len(all))
+	for _, id := range all {
+		want[id] = struct{}{}
+	}
+	seen := make(map[domain.ItemID]struct{}, len(all))
+	active := make([]domain.ItemID, 0, len(all))
+	for _, v := range first.Items {
+		if _, ok := want[v.ID]; !ok || v.Kind != k || v.State != domain.Running {
+			f.Fatalf("first Orphans batch contains unexpected view %+v", v)
+		}
+		if _, duplicate := seen[v.ID]; duplicate {
+			f.Fatalf("first Orphans batch repeats %s", v.ID)
+		}
+		seen[v.ID] = struct{}{}
+		active = append(active, v.ID)
+	}
+	second, err := f.items.Orphans(f.Context(), kinds, active)
+	if err != nil || second.More || len(second.Items) != 1 {
+		f.Fatalf("second Orphans batch = %d items, More %v, err %v; want one item and no More", len(second.Items), second.More, err)
+	}
+	for _, v := range second.Items {
+		if _, ok := want[v.ID]; !ok || v.Kind != k || v.State != domain.Running {
+			f.Fatalf("second Orphans batch contains unexpected view %+v", v)
+		}
+		if _, duplicate := seen[v.ID]; duplicate {
+			f.Fatalf("Orphans batches repeat %s", v.ID)
+		}
+		seen[v.ID] = struct{}{}
+		active = append(active, v.ID)
+	}
+	if len(seen) != len(all) {
+		f.Fatalf("Orphans batches returned %d distinct items, want all %d", len(seen), len(all))
+	}
+	last, err := f.items.Orphans(f.Context(), kinds, active)
+	if err != nil || last.More || len(last.Items) != 0 {
+		f.Fatalf("Orphans after all IDs are active = %+v, %v; want empty batch", last, err)
 	}
 }

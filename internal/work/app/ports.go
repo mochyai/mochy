@@ -66,9 +66,11 @@ type Items interface {
 	// NextDue is after now whatever the index: a waiting loop arms its
 	// timer with it. One snapshot meets the whole contract in one read.
 	Candidates(ctx context.Context, kinds []domain.KindName, now time.Time, limit int) (Round, error)
-	// Orphans are the Running items of kinds this process's identity holds:
-	// read on a Resync, the ones no local attempt runs are taken over.
-	Orphans(ctx context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error)
+	// Orphans reads up to OrphanBatchSize Running items of kinds held by
+	// this identity, excluding active before applying the limit. More means
+	// another eligible item exists. A caller continues by excluding the
+	// attempts it has started. No ordering or cursor is required.
+	Orphans(ctx context.Context, kinds []domain.KindName, active []domain.ItemID) (OrphanBatch, error)
 	// Acquire takes the FenceKey, Held by the caller, with Leases.Acquire as
 	// this process, for a first claim and a takeover alike, and writes the
 	// holder column in the same Tx; on takeover it ends the old attempt as
@@ -86,6 +88,15 @@ type Items interface {
 	// Purge deletes terminal items of the kinds in specs whose snapshotted
 	// retention has passed; the spec values themselves are not read.
 	Purge(ctx context.Context, now time.Time, specs map[domain.KindName]domain.KindSpec, limit int) (int, error)
+}
+
+// OrphanBatchSize bounds one recovery read and its claim round.
+const OrphanBatchSize = 256
+
+// OrphanBatch is one recovery read after excluding local attempts.
+type OrphanBatch struct {
+	Items []domain.ClaimableView
+	More  bool
 }
 
 // Round is what one Candidates call found.

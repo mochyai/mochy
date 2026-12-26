@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -76,20 +77,24 @@ func (f *fakeItems) AcquireTx(ctx context.Context, _ store.Tx, id domain.ItemID,
 	return f.Acquire(ctx, id, now, domain.KindSpec{})
 }
 
-// Orphans lists every Running item orphanOf holds, whether or not the
-// store still holds its key, like the store's holder = self read.
-func (f *fakeItems) Orphans(_ context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error) {
+// Orphans applies the same active exclusion and bound as the store.
+func (f *fakeItems) Orphans(_ context.Context, kinds []domain.KindName, active []domain.ItemID) (OrphanBatch, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.fault("Orphans"); err != nil {
-		return nil, err
+		return OrphanBatch{}, err
 	}
-	var out []domain.ClaimableView
+	var out OrphanBatch
 	for _, it := range f.items {
 		a, ok := it.Attempt()
-		if ok && a.Holder == f.orphanOf && containsKind(kinds, it.Kind()) {
-			out = append(out, domain.ClaimableView{ID: it.ID(), Kind: it.Kind(), State: domain.Running, FenceKey: it.FenceKey()})
+		if !ok || a.Holder != f.orphanOf || !containsKind(kinds, it.Kind()) || slices.Contains(active, it.ID()) {
+			continue
 		}
+		if len(out.Items) == OrphanBatchSize {
+			out.More = true
+			break
+		}
+		out.Items = append(out.Items, domain.ClaimableView{ID: it.ID(), Kind: it.Kind(), State: domain.Running, FenceKey: it.FenceKey()})
 	}
 	return out, nil
 }

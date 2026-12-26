@@ -72,8 +72,8 @@ func (f *items) AcquireTx(ctx context.Context, _ store.Tx, id domain.ItemID, now
 	return f.Acquire(ctx, id, now, domain.KindSpec{})
 }
 
-func (f *items) Orphans(context.Context, []domain.KindName) ([]domain.ClaimableView, error) {
-	return nil, nil
+func (f *items) Orphans(context.Context, []domain.KindName, []domain.ItemID) (app.OrphanBatch, error) {
+	return app.OrphanBatch{}, nil
 }
 
 func (f *items) End(_ context.Context, _ domain.AttemptNo, _ kernel.LeaseRef, out domain.Outcome, _ time.Time, _ domain.KindSpec) (domain.ItemState, error) {

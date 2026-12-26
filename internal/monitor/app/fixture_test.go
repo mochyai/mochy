@@ -314,14 +314,14 @@ func (f *fx) claim() (workapp.AttemptInput, bool) {
 // no attempt left on it, as a Resync takes its orphans over.
 func (f *fx) takeOver() workapp.AttemptInput {
 	f.t.Helper()
-	views, err := f.work.Orphans(f.ctx(), kinds)
+	batch, err := f.work.Orphans(f.ctx(), kinds, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if len(views) != 1 {
-		f.t.Fatalf("%d orphaned items, want 1", len(views))
+	if len(batch.Items) != 1 || batch.More {
+		f.t.Fatalf("orphan batch = %+v, want 1 item and no more", batch)
 	}
-	return f.acquire(views[0].ID)
+	return f.acquire(batch.Items[0].ID)
 }
 
 // acquire starts an attempt of the item id, holding its fence key.

@@ -53,9 +53,9 @@ func (u ClaimLoop) Run(ctx context.Context) {
 	ready := u.Hints.Subscribe(ctx, TopicReady)
 	u.Process.start(ctx, u.Kinds)
 	defer u.Process.close()
-	// orphans stays set from a Resync until a round has read this
-	// identity's orphans and found a slot for each of them; failures
-	// counts the rounds in a row that failed; zeroClaimSeen accumulates
+	// orphans stays set from a Resync until every batch has been read
+	// and every kind has had a free slot for recovery. failures counts the
+	// rounds in a row that failed; zeroClaimSeen accumulates
 	// candidate IDs across consecutive contended zero-claim full batches so
 	// we keep re-reading while new due items surface behind peers without
 	// spinning on fixed or oscillating persistently blocked subsets.
@@ -129,13 +129,16 @@ func (u ClaimLoop) round(ctx context.Context, orphans bool) roundResult {
 	}
 	views := append(r.Takeovers, r.Due...)
 	rand.Shuffle(len(views), func(i, j int) { views[i], views[j] = views[j], views[i] })
-	var own []domain.ClaimableView
+	var batch OrphanBatch
 	if orphans {
-		own, res.failed = u.orphans(ctx)
-		res.orphans = res.failed
-		views = append(own, views...)
+		batch, res.failed = u.orphans(ctx, kinds)
+		// Busy kinds still need a recovery read once a slot frees.
+		res.orphans = res.failed || batch.More || len(kinds) < len(u.Kinds.kinds)
+		views = append(batch.Items, views...)
 	}
+	own := batch.Items
 	claimed, contended := 0, 0
+	orphanProgress := false
 	for i, v := range views {
 		reg, err := u.Kinds.Lookup(v.Kind)
 		if err != nil {
@@ -154,7 +157,13 @@ func (u ClaimLoop) round(ctx context.Context, orphans bool) roundResult {
 		} else if v.TakeOver() {
 			mode = "takeover"
 		}
-		switch err := u.claim(run, v.ID, v.FenceKey, reg, mode, v.Due); {
+		err = u.claim(run, v.ID, v.FenceKey, reg, mode, v.Due)
+		if i < len(own) {
+			// A terminal takeover removes a row without starting a handler.
+			orphanProgress = orphanProgress || err == nil || errors.Is(err, domain.ErrTerminal) ||
+				errors.Is(err, ErrNotFound) || errors.Is(err, domain.ErrNotClaimable)
+		}
+		switch {
 		case err == nil:
 			claimed++
 		case !skippable(err):
@@ -167,7 +176,7 @@ func (u ClaimLoop) round(ctx context.Context, orphans bool) roundResult {
 		}
 	}
 	fullBatch := len(views)-len(own) == limit
-	res.more = claimed > 0 && fullBatch
+	res.more = (claimed > 0 && fullBatch) || (batch.More && orphanProgress)
 	if claimed == 0 && !res.failed && fullBatch && contended > 0 {
 		ids := make([]domain.ItemID, 0, len(views)-len(own))
 		for _, v := range views[len(own):] {
@@ -227,22 +236,21 @@ func (u ClaimLoop) claim(run context.Context, id domain.ItemID, fenceKey string,
 
 // orphans are the Running items this identity holds that no local attempt
 // runs: an end Tx whose redo ran out, a claim whose commit outcome was
-// unknown. Their keys are let go by the store's reconciliation. It reads
-// every kind, a busy one included, and reports whether the read failed.
-func (u ClaimLoop) orphans(ctx context.Context) (views []domain.ClaimableView, failed bool) {
-	views, err := u.Items.Orphans(ctx, u.Kinds.Names())
+// unknown. Their keys are let go by the store's reconciliation. Only kinds
+// with a free slot are read, so a busy kind cannot hide another's orphans.
+func (u ClaimLoop) orphans(ctx context.Context, kinds []domain.KindName) (batch OrphanBatch, failed bool) {
+	active := u.Process.active()
+	batch, err := u.Items.Orphans(ctx, kinds, active)
 	if err != nil {
 		u.Process.opts.Logger.Warn("work: orphans failed", "err", err)
-		return nil, true
+		return OrphanBatch{}, true
 	}
-	running := u.Process.running()
-	out := views[:0]
-	for _, v := range views {
-		if _, ok := running[v.ID]; !ok {
-			out = append(out, v)
-		}
+	// An attempt can finish while the snapshot is being read. Keep recovery
+	// pending so an End failure cannot strand its still-Running item.
+	if u.Process.activeChanged(active) {
+		batch.More = true
 	}
-	return out, false
+	return batch, false
 }
 
 // maxWait bounds one timed wait. Due is a persisted wall time, and the wall

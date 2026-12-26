@@ -134,13 +134,44 @@ func (p *Process) beginDrain() []*slot {
 	return out
 }
 
-// running returns the leases of the running attempts by item.
-func (p *Process) running() map[domain.ItemID]kernel.LeaseRef {
+// active includes claims whose handler has not registered yet, so a
+// recovery read cannot spend its batch on locally owned attempts.
+func (p *Process) active() []domain.ItemID {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := make(map[domain.ItemID]kernel.LeaseRef, len(p.slots))
-	for id, s := range p.slots {
-		out[id] = s.lease
+	out := make([]domain.ItemID, 0, len(p.slots)+len(p.claiming))
+	for id := range p.slots {
+		out = append(out, id)
+	}
+	for id := range p.claiming {
+		out = append(out, id)
 	}
 	return out
+}
+
+// activeChanged reports whether the process's locally active item set moved
+// since a snapshot. Map iteration order is intentionally not part of active.
+func (p *Process) activeChanged(before []domain.ItemID) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(before) != len(p.slots)+len(p.claiming) {
+		return true
+	}
+	seen := make(map[domain.ItemID]struct{}, len(before))
+	for _, id := range before {
+		seen[id] = struct{}{}
+	}
+	for id := range p.slots {
+		if _, ok := seen[id]; !ok {
+			return true
+		}
+		delete(seen, id)
+	}
+	for id := range p.claiming {
+		if _, ok := seen[id]; !ok {
+			return true
+		}
+		delete(seen, id)
+	}
+	return len(seen) != 0
 }

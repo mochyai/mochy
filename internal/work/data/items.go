@@ -57,23 +57,37 @@ func (s *Store) Candidates(ctx context.Context, kinds []domain.KindName, now tim
 	return r, nil
 }
 
-// Orphans are the Running items of kinds this identity holds.
-func (s *Store) Orphans(ctx context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error) {
+// Orphans reads one bounded batch of Running items this identity holds,
+// excluding active attempts before applying the limit.
+func (s *Store) Orphans(ctx context.Context, kinds []domain.KindName, active []domain.ItemID) (app.OrphanBatch, error) {
 	if len(kinds) == 0 {
-		return nil, nil
+		return app.OrphanBatch{}, nil
 	}
-	var out []domain.ClaimableView
+	where := `state = 2 AND holder = ? AND kind IN ` + s.inJSON()
+	args := []any{s.db.Process().Holder(), kindsJSON(kinds)}
+	if len(active) > 0 {
+		ids, _ := json.Marshal(active) // a []ItemID always marshals
+		where += ` AND id NOT IN ` + s.inJSON()
+		args = append(args, string(ids))
+	}
+	var batch app.OrphanBatch
 	err := s.read(ctx, func(h store.Snapshot) (err error) {
 		q := query.Of(h)
-		out, err = s.views(q, `state = 2 AND holder = ? AND kind IN `+s.inJSON(), maxOrphans,
-			s.db.Process().Holder(), kindsJSON(kinds))
-		return err
+		batch.Items, err = s.views(q, where, app.OrphanBatchSize+1, args...)
+		if err != nil {
+			return err
+		}
+		if len(batch.Items) > app.OrphanBatchSize {
+			batch.Items = batch.Items[:app.OrphanBatchSize]
+			batch.More = true
+		}
+		return nil
 	})
-	return out, err
+	if err != nil {
+		return app.OrphanBatch{}, err
+	}
+	return batch, nil
 }
-
-// maxOrphans bounds one Resync's orphan read; more wait for the next.
-const maxOrphans = 256
 
 func (s *Store) views(q query.Q, where string, limit int, args ...any) ([]domain.ClaimableView, error) {
 	if limit <= 0 {
