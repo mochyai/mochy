@@ -318,6 +318,11 @@ func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMod
 		if onAuthLogin == nil {
 			return false
 		}
+		if msg.URL != "" {
+			if _, _, ok := matchLoginNavigationURL(webURL, msg.URL); !ok {
+				return false
+			}
+		}
 		ack := func() {
 			if win != nil {
 				win.ExecJS("window.__mochyDesktopAuthAck && window.__mochyDesktopAuthAck();")

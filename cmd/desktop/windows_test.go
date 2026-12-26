@@ -592,8 +592,17 @@ func TestBuildWindowOptionsPerOS(t *testing.T) {
 		if opts.UseApplicationMenu || !opts.Frameless {
 			t.Fatalf("%s opts: UseApplicationMenu=%v Frameless=%v, want false/true", goos, opts.UseApplicationMenu, opts.Frameless)
 		}
-		if opts.JS != "" {
-			t.Fatalf("%s opts.JS = %q, want empty", goos, opts.JS)
+		if goos == "linux" && opts.JS != "" {
+			t.Fatalf("linux opts.JS = %q, want empty", opts.JS)
+		}
+		if goos == "windows" {
+			if !strings.Contains(opts.JS, "window.navigation") || !strings.Contains(opts.JS, "mochy:auth-login") {
+				t.Fatalf("windows opts.JS missing doc-start auth guard: %q", opts.JS)
+			}
+			urlOpts := w.buildWindowOptions("windows", true, "Mochy", "https://mochy.example.com", "")
+			if urlOpts.URL != "" || !strings.Contains(urlOpts.HTML, "#0d0d0e") || urlOpts.JS != windowsDocStartAuthGuardJS {
+				t.Fatalf("windows URL bootstrap opts = (URL=%q HTML=%q JS=%v)", urlOpts.URL, urlOpts.HTML, urlOpts.JS != "")
+			}
 		}
 		if opts.BackgroundColour != application.NewRGB(13, 13, 14) {
 			t.Fatalf("%s dark bg = %+v, want (13,13,14)", goos, opts.BackgroundColour)
@@ -657,17 +666,19 @@ func TestHandleFrameActionAndNavigationInjection(t *testing.T) {
 		t.Fatalf("onNavigationFinished did not inject live snapshot: %v", win.scripts)
 	}
 
-	// Closing last window in ModeLocal hides without deleting frameToken;
-	// closing in ModeWeb deletes frameToken.
+	// Closing last window in ModeLocal hides without deleting frameToken or
+	// invoking nav-guard cleanup; closing in ModeWeb deletes frameToken and runs cleanup.
+	cleanupCalled := 0
+	w.setWindowNavGuardCleanup(win, func() { cleanupCalled++ })
 	w.mode = modeLocal
 	w.handleWindowClosing(win, false, 1, func() {}, func() {})
-	if w.windowFrameToken(win) != tok {
-		t.Fatal("local-mode hide-on-last-close must preserve frameToken")
+	if w.windowFrameToken(win) != tok || cleanupCalled != 0 {
+		t.Fatalf("local-mode hide-on-last-close must preserve frameToken and nav guard (tok=%q cleanup=%d)", w.windowFrameToken(win), cleanupCalled)
 	}
 	w.mode = modeWeb
 	w.handleWindowClosing(win, false, 1, func() {}, func() {})
-	if w.windowFrameToken(win) != "" {
-		t.Fatal("web-mode destroy must remove frameToken")
+	if w.windowFrameToken(win) != "" || cleanupCalled != 1 {
+		t.Fatalf("web-mode destroy must remove frameToken and invoke cleanup once (tok=%q cleanup=%d)", w.windowFrameToken(win), cleanupCalled)
 	}
 }
 
@@ -707,5 +718,55 @@ func TestWindowRuntimeReadySignaledOnceAcrossRawMessageAndNavigation(t *testing.
 	}
 	if len(win2.scripts) < 2 {
 		t.Fatalf("expected frame + bridge scripts injected after runtime ready, got %d", len(win2.scripts))
+	}
+}
+
+func TestWindowsDeferredInitialURLBootstrap(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:               t.Context(),
+		mode:              modeWeb,
+		webReady:          true,
+		webURL:            "https://mochy.example.com",
+		pendingHardReload: true,
+		postMain:          func(fn func()) { fn() },
+	}
+	win := &fakeAppWindow{id: 51}
+	w.registerFrameToken(win, "tok-51")
+	w.setPendingInitialURL(win, "https://mochy.example.com")
+
+	// Updating URL before bootstrap finishes updates pendingInitialURL without
+	// calling win.SetURL prematurely (so WebView2 runs chromium.Init first).
+	w.navigateWindowURL(win, "https://mochy.example.com/updated")
+	if win.url != "" {
+		t.Fatalf("navigateWindowURL called SetURL prematurely during bootstrap: %q", win.url)
+	}
+
+	// First onNavigationFinished consumes pendingInitialURL, navigates once,
+	// and does NOT consume pendingHardReload or inject scripts into the blank bootstrap page.
+	w.onNavigationFinished(win)
+	if win.url != "https://mochy.example.com/updated" {
+		t.Fatalf("bootstrap onNavigationFinished url = %q, want updated URL", win.url)
+	}
+	if len(win.scripts) != 0 {
+		t.Fatalf("bootstrap onNavigationFinished must not inject scripts, got %d", len(win.scripts))
+	}
+	w.mu.Lock()
+	stillPendingReload := w.pendingHardReload
+	w.mu.Unlock()
+	if !stillPendingReload {
+		t.Fatal("bootstrap onNavigationFinished prematurely consumed pendingHardReload")
+	}
+
+	// Second onNavigationFinished (real page) injects scripts and consumes pendingHardReload.
+	w.onNavigationFinished(win)
+	if len(win.scripts) < 2 {
+		t.Fatalf("real page onNavigationFinished injected %d scripts, want >= 2", len(win.scripts))
+	}
+	w.mu.Lock()
+	stillPendingReload = w.pendingHardReload
+	w.mu.Unlock()
+	if stillPendingReload {
+		t.Fatal("real page onNavigationFinished did not consume pendingHardReload")
 	}
 }

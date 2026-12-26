@@ -258,3 +258,10 @@ func decodePlacement(b []byte) (w32.WINDOWPLACEMENT, bool) {
 	}
 	return wp, true
 }
+
+// installLoginNavigationGuard is a no-op on Windows, where Wails v3 does not
+// expose ICoreWebView2.NavigationStarting; Windows uses AddScriptToExecuteOnDocumentCreated
+// (windowsDocStartAuthGuardJS) with deferred initial-URL navigation instead.
+func installLoginNavigationGuard(application.Window, loginNavigationGuard) func() {
+	return nil
+}

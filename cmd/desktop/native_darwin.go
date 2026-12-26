@@ -5,7 +5,9 @@ package main
 import (
 	"sync"
 	"time"
+	"unsafe"
 
+	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -107,4 +109,151 @@ func configureAppOptions(opts *application.Options, stateDir string) {
 
 func nsString(s string) objc.ID {
 	return objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), s)
+}
+
+const (
+	wkNavigationActionPolicyCancel uintptr = 0
+	wkNavigationActionPolicyAllow  uintptr = 1
+)
+
+type objcBlockLiteral struct {
+	isa      uintptr
+	flags    int32
+	reserved int32
+	invoke   uintptr
+}
+
+var (
+	darwinNavGuards     sync.Map // uintptr(WKWebView) -> loginNavigationGuard
+	darwinNavPolicyOnce sync.Once
+	darwinNavPolicyIMP  objc.IMP
+
+	selContentView           = objc.RegisterName("contentView")
+	selSubviews              = objc.RegisterName("subviews")
+	selCount                 = objc.RegisterName("count")
+	selObjectAtIndex         = objc.RegisterName("objectAtIndex:")
+	selIsKindOfClass         = objc.RegisterName("isKindOfClass:")
+	selNavigationDelegate    = objc.RegisterName("navigationDelegate")
+	selSetNavigationDelegate = objc.RegisterName("setNavigationDelegate:")
+	selRespondsToSelector    = objc.RegisterName("respondsToSelector:")
+	selDecidePolicy          = objc.RegisterName("webView:decidePolicyForNavigationAction:decisionHandler:")
+	selTargetFrame           = objc.RegisterName("targetFrame")
+	selIsMainFrame           = objc.RegisterName("isMainFrame")
+	selRequest               = objc.RegisterName("request")
+	selHTTPMethod            = objc.RegisterName("HTTPMethod")
+	selURL                   = objc.RegisterName("URL")
+	selAbsoluteString        = objc.RegisterName("absoluteString")
+	selUTF8String            = objc.RegisterName("UTF8String")
+)
+
+// installLoginNavigationGuard attaches a native WKNavigationDelegate policy
+// hook on win's WKWebView so main-frame GET navigations to /api/auth/login are
+// cancelled before leaving WebKit (independent of JS timing or OS version).
+// The returned cleanup callback removes the webview entry on actual close.
+func installLoginNavigationGuard(win application.Window, guard loginNavigationGuard) func() {
+	if win == nil || guard == nil {
+		return nil
+	}
+	var cleanup func()
+	application.InvokeSync(func() {
+		ns := win.NativeWindow()
+		if ns == nil {
+			return
+		}
+		wv := findWKWebView(objc.ID(ns).Send(selContentView))
+		if wv == 0 {
+			return
+		}
+		del := wv.Send(selNavigationDelegate)
+		if del == 0 {
+			return
+		}
+		darwinNavPolicyOnce.Do(func() {
+			darwinNavPolicyIMP = objc.NewIMP(handleDarwinDecidePolicy)
+		})
+		if !objc.Send[bool](del, selRespondsToSelector, selDecidePolicy) {
+			del.Class().AddMethod(selDecidePolicy, darwinNavPolicyIMP, "v@:@@@")
+		}
+		key := uintptr(wv)
+		darwinNavGuards.Store(key, guard)
+		cleanup = func() { darwinNavGuards.Delete(key) }
+		// Re-assign navigationDelegate so WKWebView refreshes its cached
+		// respondsToSelector bitmask for decidePolicyForNavigationAction.
+		wv.Send(selSetNavigationDelegate, objc.ID(0))
+		wv.Send(selSetNavigationDelegate, del)
+	})
+	return cleanup
+}
+
+func handleDarwinDecidePolicy(_ objc.ID, _ objc.SEL, wv objc.ID, action objc.ID, decisionHandler objc.ID) {
+	policy := wkNavigationActionPolicyAllow
+	if v, ok := darwinNavGuards.Load(uintptr(wv)); ok && action != 0 {
+		guard := v.(loginNavigationGuard)
+		targetFrame := action.Send(selTargetFrame)
+		isMain := targetFrame != 0 && objc.Send[bool](targetFrame, selIsMainFrame)
+		req := action.Send(selRequest)
+		var method, rawURL string
+		if req != 0 {
+			method = objcString(req.Send(selHTTPMethod))
+			if u := req.Send(selURL); u != 0 {
+				rawURL = objcString(u.Send(selAbsoluteString))
+			}
+		}
+		if guard(method, rawURL, isMain) {
+			policy = wkNavigationActionPolicyCancel
+		}
+	}
+	invokeDecisionBlock(decisionHandler, policy)
+}
+
+func findWKWebView(view objc.ID) objc.ID {
+	if view == 0 {
+		return 0
+	}
+	wkCls := objc.ID(objc.GetClass("WKWebView"))
+	if wkCls == 0 {
+		return 0
+	}
+	if objc.Send[bool](view, selIsKindOfClass, wkCls) {
+		return view
+	}
+	subs := view.Send(selSubviews)
+	if subs == 0 {
+		return 0
+	}
+	count := objc.Send[uint](subs, selCount)
+	for i := uint(0); i < count; i++ {
+		if found := findWKWebView(subs.Send(selObjectAtIndex, i)); found != 0 {
+			return found
+		}
+	}
+	return 0
+}
+
+func objcString(s objc.ID) string {
+	if s == 0 {
+		return ""
+	}
+	p := objc.Send[uintptr](s, selUTF8String)
+	if p == 0 {
+		return ""
+	}
+	buf := (*[1 << 20]byte)(*(*unsafe.Pointer)(unsafe.Pointer(&p)))
+	n := 0
+	for n < len(buf) && buf[n] != 0 {
+		n++
+	}
+	return string(buf[:n])
+}
+
+func invokeDecisionBlock(block objc.ID, policy uintptr) {
+	if block == 0 {
+		return
+	}
+	b := uintptr(block)
+	lit := (*objcBlockLiteral)(*(*unsafe.Pointer)(unsafe.Pointer(&b)))
+	if lit == nil || lit.invoke == 0 {
+		return
+	}
+	purego.SyscallN(lit.invoke, b, policy)
 }

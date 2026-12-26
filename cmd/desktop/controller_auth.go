@@ -5,12 +5,55 @@ package main
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/mochyai/mochy/internal/hostui"
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
+
+const inWindowAuthPermitTTL = 15 * time.Second
+
+func winPermitID(win application.Window) uint {
+	if win == nil {
+		return 0
+	}
+	return win.ID()
+}
+
+func (c *controller) clearInWindowAuthLocked() {
+	c.allowInWindowAuth = false
+	c.allowInWindowWin = nil
+	c.allowInWindowUntil = time.Time{}
+	c.inWindowNavPermits = nil
+}
+
+func (c *controller) permitInWindowNavLocked(target application.Window, webURL string) {
+	if c.inWindowNavPermits == nil {
+		c.inWindowNavPermits = map[uint]string{}
+	}
+	c.inWindowNavPermits[winPermitID(target)] = webURL
+}
+
+func (c *controller) consumeAllowInWindowLocked(win application.Window) bool {
+	if !c.allowInWindowAuth {
+		return false
+	}
+	if !c.allowInWindowUntil.IsZero() && time.Now().After(c.allowInWindowUntil) {
+		c.allowInWindowAuth = false
+		c.allowInWindowWin = nil
+		c.allowInWindowUntil = time.Time{}
+		return false
+	}
+	if c.allowInWindowWin != nil && win != nil && c.allowInWindowWin != win {
+		return false
+	}
+	c.allowInWindowAuth = false
+	c.allowInWindowWin = nil
+	c.allowInWindowUntil = time.Time{}
+	return true
+}
 
 func (c *controller) initAuthHandoff() {
 	openBrowser := func(ctx context.Context, rawURL string) error {
@@ -22,7 +65,47 @@ func (c *controller) initAuthHandoff() {
 	c.auth = newAuthHandoffManager(openBrowser, c.handleAuthComplete)
 }
 
+// interceptLoginNavigation decides whether a main-frame GET navigation to
+// rawURL should be cancelled and handed off to system-browser OIDC login.
+// Per-window one-shot permits recorded by handleAuthFallbackInWindowLocked
+// allow explicit in-window login fallbacks through without looping.
+func (c *controller) interceptLoginNavigation(win application.Window, rawURL string) bool {
+	c.mu.Lock()
+	if c.activeMode != modeWeb || c.activeWebURL == "" {
+		c.mu.Unlock()
+		return false
+	}
+	webURL := c.activeWebURL
+	ret, loginURL, ok := matchLoginNavigationURL(webURL, rawURL)
+	if !ok {
+		c.mu.Unlock()
+		return false
+	}
+	id := winPermitID(win)
+	if c.inWindowNavPermits != nil {
+		if c.inWindowNavPermits[id] == webURL {
+			delete(c.inWindowNavPermits, id)
+			c.consumeAllowInWindowLocked(win)
+			c.mu.Unlock()
+			return false
+		}
+		if id != 0 && c.inWindowNavPermits[0] == webURL {
+			delete(c.inWindowNavPermits, 0)
+			c.consumeAllowInWindowLocked(win)
+			c.mu.Unlock()
+			return false
+		}
+	}
+	c.mu.Unlock()
+	go c.beginBrowserAuth(win, ret, loginURL, nil)
+	return true
+}
+
 func (c *controller) beginBrowserAuth(win application.Window, returnTo, fallbackLoginURL string, ack func()) {
+	c.startBrowserAuth(win, returnTo, fallbackLoginURL, ack, false)
+}
+
+func (c *controller) startBrowserAuth(win application.Window, returnTo, fallbackLoginURL string, ack func(), forceRestart bool) {
 	if c.ctx.Err() != nil {
 		return
 	}
@@ -44,18 +127,17 @@ func (c *controller) beginBrowserAuth(win application.Window, returnTo, fallback
 	c.mu.Lock()
 	mode := c.activeMode
 	webURL := c.activeWebURL
+	allowInWin := c.consumeAllowInWindowLocked(win)
+	alreadyActive := c.curCard.active && c.curCard.mode == cardModeAuth && c.activeWebURL == webURL
+	if mode != modeWeb || webURL == "" || (!forceRestart && !allowInWin && alreadyActive) {
+		c.mu.Unlock()
+		return
+	}
 	if win != nil {
 		c.authWin = win
 	}
 	targetWin := c.authWin
-	allowInWin := c.allowInWindowAuth
-	if allowInWin {
-		c.allowInWindowAuth = false
-	}
 	c.mu.Unlock()
-	if mode != modeWeb || webURL == "" {
-		return
-	}
 	if allowInWin {
 		c.handleAuthFallbackInWindowLocked(targetWin, webURL, resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL))
 		return
@@ -82,7 +164,7 @@ func (c *controller) handleAuthComplete(webURL, handoff, verifier string) {
 		c.curCard = cardSnapshot{}
 		c.preEditCard = nil
 		c.authWin = nil
-		c.allowInWindowAuth = false
+		c.clearInWindowAuthLocked()
 	}
 	c.mu.Unlock()
 	if !stillTarget {
@@ -105,6 +187,7 @@ func (c *controller) handleAuthFallbackInWindowLocked(targetWin application.Wind
 		c.curCard = cardSnapshot{}
 		c.preEditCard = nil
 		c.authWin = nil
+		c.permitInWindowNavLocked(targetWin, webURL)
 	}
 	c.mu.Unlock()
 	if !stillTarget {
@@ -118,7 +201,7 @@ func (c *controller) handleAuthFallbackInWindowLocked(targetWin application.Wind
 func (c *controller) reopenBrowserAuth() {
 	webURL, returnTo, fallbackURL := c.auth.lastParams()
 	c.mu.Lock()
-	c.allowInWindowAuth = false
+	c.clearInWindowAuthLocked()
 	if webURL == "" {
 		webURL = c.activeWebURL
 	}
@@ -126,7 +209,7 @@ func (c *controller) reopenBrowserAuth() {
 	if webURL == "" {
 		return
 	}
-	c.beginBrowserAuth(nil, returnTo, fallbackURL, nil)
+	c.startBrowserAuth(nil, returnTo, fallbackURL, nil, true)
 }
 
 func (c *controller) switchToInWindowAuth() {
@@ -140,6 +223,8 @@ func (c *controller) switchToInWindowAuth() {
 	}
 	targetWin := c.authWin
 	c.allowInWindowAuth = true
+	c.allowInWindowWin = targetWin
+	c.allowInWindowUntil = time.Now().Add(inWindowAuthPermitTTL)
 	c.mu.Unlock()
 	if webURL == "" {
 		return
@@ -162,7 +247,7 @@ func (c *controller) cancelAuthAndReload() {
 	c.curCard = cardSnapshot{}
 	c.preEditCard = nil
 	c.authWin = nil
-	c.allowInWindowAuth = false
+	c.clearInWindowAuthLocked()
 	c.mu.Unlock()
 	if mode != modeWeb || webURL == "" {
 		return
@@ -181,7 +266,7 @@ func (c *controller) cancelAuthOnWindowClose(nonce string) {
 		c.curCard = cardSnapshot{}
 		c.preEditCard = nil
 		c.authWin = nil
-		c.allowInWindowAuth = false
+		c.clearInWindowAuthLocked()
 	}
 	c.mu.Unlock()
 	if !match {
