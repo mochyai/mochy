@@ -73,7 +73,7 @@ interface DesktopAuthWindow extends Window {
   __mochyDesktopAuthAck?: () => void
 }
 
-const DESKTOP_AUTH_ACK_TIMEOUT_MS = 200
+const DESKTOP_AUTH_ACK_TIMEOUT_MS = 1500
 
 function getDesktopPostMessage(win: DesktopAuthWindow): ((message: string) => void) | null {
   const webkitHandler = win.webkit?.messageHandlers?.external
