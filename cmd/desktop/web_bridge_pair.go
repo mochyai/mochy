@@ -188,6 +188,7 @@ func (w *windows) navigationScripts(win application.Window) []string {
 }
 
 func (w *windows) onNavigationFinished(win application.Window) {
+	w.ensureWindowRuntimeReady(win)
 	w.injectFrameScript(win)
 	for _, script := range w.navigationScripts(win) {
 		win.ExecJS(script)
@@ -195,6 +196,7 @@ func (w *windows) onNavigationFinished(win application.Window) {
 }
 
 func (w *windows) handleRawMessage(win application.Window, message string, originInfo *application.OriginInfo) {
+	w.ensureWindowRuntimeReady(win)
 	if act, ok := parseFrameAction(message, w.windowFrameToken(win), originInfo); ok {
 		w.handleFrameAction(win, act)
 		return

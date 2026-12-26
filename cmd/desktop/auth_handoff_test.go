@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
 	"github.com/mochyai/mochy/internal/machine/proto"
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
@@ -372,6 +374,99 @@ func TestControllerBeginBrowserAuthStartErrorFallsBackInWindow(t *testing.T) {
 	w.mu.Unlock()
 	if cardActive {
 		t.Fatal("card must not remain active after start error fallback")
+	}
+	c.shutdown()
+}
+
+func TestControllerBeginBrowserAuthAcksWhileOpMuHeld(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/desktop/start" {
+			if err := json.NewEncoder(w).Encode(map[string]string{"authorize_url": "https://idp.example.com/auth"}); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	st := &shellState{Mode: modeWeb, WebURL: srv.URL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srv.URL: true}}
+	c, w := newTestController(t, st, srv.URL)
+	c.auth.openBrowser = func(context.Context, string) error { return nil }
+	c.enterMode(modeWeb, srv.URL, true)
+
+	// Hold opMu to simulate an in-flight transition; ack must still fire immediately.
+	c.opMu.Lock()
+	acked := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login", func() { close(acked) })
+	}()
+	select {
+	case <-acked:
+	case <-time.After(500 * time.Millisecond):
+		c.opMu.Unlock()
+		t.Fatal("beginBrowserAuth did not invoke ack while opMu was held")
+	}
+	c.opMu.Unlock()
+	<-done
+
+	w.mu.Lock()
+	gotCard := w.card.active && w.card.mode == cardModeAuth
+	w.mu.Unlock()
+	if !gotCard {
+		t.Fatal("expected cardModeAuth after opMu released")
+	}
+	c.shutdown()
+}
+
+func TestRawAuthLoginBeforeNavigationSignalsRuntimeReadyBeforeAck(t *testing.T) {
+	t.Parallel()
+	openedCh := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/desktop/start" {
+			if err := json.NewEncoder(w).Encode(map[string]string{"authorize_url": "https://idp.example.com/auth"}); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	st := &shellState{Mode: modeWeb, WebURL: srv.URL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srv.URL: true}}
+	c, w := newTestController(t, st, srv.URL)
+	c.auth.openBrowser = func(_ context.Context, raw string) error {
+		openedCh <- raw
+		return nil
+	}
+	c.enterMode(modeWeb, srv.URL, true)
+
+	win := &fakeAppWindow{id: 19}
+	w.registerFrameToken(win, "tok-19")
+	msg, err := json.Marshal(bridgeMessage{
+		Type:     bridgeMsgAuthLogin,
+		URL:      srv.URL + "/api/auth/login?return_to=%2Fchat",
+		ReturnTo: srv.URL + "/chat",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deliver mochy:auth-login before onNavigationFinished has fired.
+	w.handleRawMessage(win, string(msg), &application.OriginInfo{Origin: srv.URL, IsMainFrame: true})
+
+	select {
+	case <-openedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("raw mochy:auth-login did not trigger browser auth")
+	}
+	if len(win.messages) != 1 || win.messages[0] != "wails:runtime:ready" {
+		t.Fatalf("runtime ready messages = %v, want [wails:runtime:ready]", win.messages)
+	}
+	if len(win.scripts) == 0 || !strings.Contains(win.scripts[0], "__mochyDesktopAuthAck") {
+		t.Fatalf("expected __mochyDesktopAuthAck ExecJS, got %v", win.scripts)
 	}
 	c.shutdown()
 }

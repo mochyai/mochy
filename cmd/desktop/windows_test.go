@@ -670,3 +670,42 @@ func TestHandleFrameActionAndNavigationInjection(t *testing.T) {
 		t.Fatal("web-mode destroy must remove frameToken")
 	}
 }
+
+func TestWindowRuntimeReadySignaledOnceAcrossRawMessageAndNavigation(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:      t.Context(),
+		mode:     modeWeb,
+		webReady: true,
+		webURL:   "https://mochy.example.com",
+		postMain: func(fn func()) { fn() },
+	}
+
+	// Case 1: A raw message arriving before onNavigationFinished (e.g. cold-start
+	// mochy:auth-login while subresources are still loading) unlocks runtimeReady
+	// immediately and subsequent navigation finish does not signal a second time.
+	win1 := &fakeAppWindow{id: 7}
+	w.registerFrameToken(win1, "frame-token-7")
+	w.handleRawMessage(win1, `{"type":"mochy:auth-login"}`, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: true})
+	if len(win1.messages) != 1 || win1.messages[0] != "wails:runtime:ready" {
+		t.Fatalf("raw message before navigation did not signal runtime ready: %v", win1.messages)
+	}
+	w.onNavigationFinished(win1)
+	w.onNavigationFinished(win1)
+	if len(win1.messages) != 1 {
+		t.Fatalf("runtime ready signaled more than once across raw message + navigations: %v", win1.messages)
+	}
+
+	// Case 2: Without a prior raw message, onNavigationFinished signals runtime
+	// ready once before injecting frame and bridge scripts.
+	win2 := &fakeAppWindow{id: 8}
+	w.registerFrameToken(win2, "frame-token-8")
+	w.onNavigationFinished(win2)
+	w.onNavigationFinished(win2)
+	if len(win2.messages) != 1 || win2.messages[0] != "wails:runtime:ready" {
+		t.Fatalf("onNavigationFinished runtime ready messages = %v, want single [wails:runtime:ready]", win2.messages)
+	}
+	if len(win2.scripts) < 2 {
+		t.Fatalf("expected frame + bridge scripts injected after runtime ready, got %d", len(win2.scripts))
+	}
+}

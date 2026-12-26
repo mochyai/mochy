@@ -101,10 +101,10 @@ func (w *windows) registerFrameToken(win application.Window, token string) {
 		return
 	}
 	w.mu.Lock()
-	if w.frameTokens == nil {
-		w.frameTokens = map[uint]string{}
+	if w.frames == nil {
+		w.frames = map[uint]*windowFrameState{}
 	}
-	w.frameTokens[win.ID()] = token
+	w.frames[win.ID()] = &windowFrameState{token: token}
 	w.mu.Unlock()
 }
 
@@ -113,8 +113,8 @@ func (w *windows) deleteFrameToken(win application.Window) {
 		return
 	}
 	w.mu.Lock()
-	if len(w.frameTokens) > 0 {
-		delete(w.frameTokens, win.ID())
+	if len(w.frames) > 0 {
+		delete(w.frames, win.ID())
 	}
 	w.mu.Unlock()
 }
@@ -125,10 +125,37 @@ func (w *windows) windowFrameToken(win application.Window) string {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(w.frameTokens) == 0 {
+	if len(w.frames) == 0 {
 		return ""
 	}
-	return w.frameTokens[win.ID()]
+	if st := w.frames[win.ID()]; st != nil {
+		return st.token
+	}
+	return ""
+}
+
+// ensureWindowRuntimeReady signals wails:runtime:ready once per window on its
+// first completed navigation or first incoming raw message. Mochy loads
+// standard web pages and self-contained HTML cards without bundling
+// @wailsio/runtime; without this signal Wails v3 leaves
+// WebviewWindow.runtimeLoaded false and queues every ExecJS call in pendingJS
+// forever.
+func (w *windows) ensureWindowRuntimeReady(win application.Window) {
+	if win == nil {
+		return
+	}
+	w.mu.Lock()
+	var st *windowFrameState
+	if len(w.frames) > 0 {
+		st = w.frames[win.ID()]
+	}
+	w.mu.Unlock()
+	if st == nil {
+		return
+	}
+	st.readyOnce.Do(func() {
+		win.HandleMessage("wails:runtime:ready")
+	})
 }
 
 func (w *windows) frameSnapshotFor(win application.Window, maximised, fullscreen bool) frameSnapshot {

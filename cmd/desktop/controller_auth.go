@@ -23,6 +23,19 @@ func (c *controller) initAuthHandoff() {
 }
 
 func (c *controller) beginBrowserAuth(win application.Window, returnTo, fallbackLoginURL string, ack func()) {
+	if c.ctx.Err() != nil {
+		return
+	}
+	c.mu.Lock()
+	canTakeOver := c.activeMode == modeWeb && c.activeWebURL != ""
+	c.mu.Unlock()
+	if !canTakeOver {
+		return
+	}
+	if ack != nil {
+		ack()
+	}
+
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	if c.ctx.Err() != nil {
@@ -42,9 +55,6 @@ func (c *controller) beginBrowserAuth(win application.Window, returnTo, fallback
 	c.mu.Unlock()
 	if mode != modeWeb || webURL == "" {
 		return
-	}
-	if ack != nil {
-		ack()
 	}
 	if allowInWin {
 		c.handleAuthFallbackInWindowLocked(targetWin, webURL, resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL))

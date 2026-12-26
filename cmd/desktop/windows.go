@@ -22,6 +22,11 @@ import (
 	"github.com/mochyai/mochy/internal/identity/local"
 )
 
+type windowFrameState struct {
+	token     string
+	readyOnce sync.Once
+}
+
 // windows is the window layer of a windowed launch: it renders either the
 // local loopback server (ModeLocal) or a remote server / built-in connection
 // card (ModeWeb), keeps the app menu bar and system tray synchronized, and
@@ -57,7 +62,7 @@ type windows struct {
 	pendingHardReload bool
 	framed            bool
 	saveFrame         func()
-	frameTokens       map[uint]string
+	frames            map[uint]*windowFrameState
 	appMenu           *menuHandles
 	trayMenu          *menuHandles
 	lastMenu          menuSnapshot
