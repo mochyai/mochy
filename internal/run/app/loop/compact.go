@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cloudwego/eino/adk"
+	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
@@ -191,39 +191,24 @@ func (a *attempt) summarize(ctx context.Context, cut int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("compile summary context: %w", err)
 	}
-	tools, err := compiledTools(plan.Tools)
+	toolInfos, err := compiledToolInfos(plan.Tools)
 	if err != nil {
 		return "", fmt.Errorf("compile summary tools: %w", err)
 	}
-	cfg := &adk.ChatModelAgentConfig{Name: ContextCompaction, Description: "summarize the context", Model: b.Model,
-		ModelFailoverConfig: b.Failover, MaxIterations: modelapp.ADKMaxIterations(1), Handlers: []adk.ChatModelAgentMiddleware{direct{}}}
-	cfg.ToolsConfig.Tools = tools
-	ag, err := adk.NewChatModelAgent(ctx, cfg)
-	if err != nil {
-		return "", fmt.Errorf("build summary agent: %w", err)
+	var cur einomodel.BaseChatModel = b.Model
+	if len(toolInfos) > 0 {
+		boundCur, werr := b.Model.WithTools(toolInfos)
+		if werr != nil {
+			return "", fmt.Errorf("bind summary tools: %w", werr)
+		}
+		cur = boundCur
 	}
-	var reply *schema.Message
-	it := adk.NewRunner(ctx, adk.RunnerConfig{Agent: ag, EnableStreaming: true}).Run(ctx, msgs)
-	for {
-		ev, ok := it.Next()
-		if !ok {
-			break
-		}
-		if ev.Err != nil {
-			return "", ev.Err
-		}
-		if ev.Output == nil || ev.Output.MessageOutput == nil {
-			continue
-		}
-		m, err := ev.Output.MessageOutput.GetMessage()
-		var again *adk.WillRetryError
-		if errors.As(err, &again) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		reply = m
+	reply, _, _, err := a.callModelStream(ctx, b, cur, msgs, false)
+	if err != nil {
+		return "", err
+	}
+	if reply != nil && len(reply.ToolCalls) > 0 {
+		return "", &compactionFailure{Kind: runevent.FailureContextOverflow, Cause: "summary request called a tool"}
 	}
 	return summaryOf(reply)
 }
@@ -245,19 +230,6 @@ func summaryOf(reply *schema.Message) (string, error) {
 		return "", &compactionFailure{Kind: runevent.FailureContextOverflow, Cause: "summary is empty"}
 	}
 	return s, nil
-}
-
-// direct is the handler of an internal model call: tools are visible, not
-// callable, so a reply that calls one fails before any call runs.
-type direct struct {
-	*adk.BaseChatModelAgentMiddleware
-}
-
-func (direct) AfterModelRewriteState(ctx context.Context, st *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
-	if m := st.Messages[len(st.Messages)-1]; m != nil && len(m.ToolCalls) > 0 {
-		return ctx, st, &compactionFailure{Kind: runevent.FailureContextOverflow, Cause: "summary request called a tool"}
-	}
-	return ctx, st, nil
 }
 
 // commitSegment commits summary in place of the path before cut, appended

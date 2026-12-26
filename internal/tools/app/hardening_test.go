@@ -97,7 +97,7 @@ func TestGrepContextNegativeAndHugeClamped(t *testing.T) {
 	t.Parallel()
 	neg := -5
 	huge := 1 << 30
-	out, err := domain.GrepAttachmentReader(domain.GrepArgs{
+	out, _, err := domain.GrepAttachmentReaderWithDisplay(domain.GrepArgs{
 		Pattern:    "hit",
 		OutputMode: domain.GrepContent,
 		Before:     &huge,

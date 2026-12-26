@@ -161,7 +161,6 @@ func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
 			d:         &Driver{registry: reg},
 			snapshots: snaps,
 			calls:     map[domain.CallKey]callInfo{},
-			byWire:    map[string]domain.CallKey{},
 		}
 		for _, pe := range v.entries {
 			if err := a.apply(pe.Ref, pe.No, pe.Entry, nil); err != nil {
@@ -175,21 +174,13 @@ func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s CompileContext: %v", v.name, err)
 		}
-		msgs, _, err := a.materialize(&plan, false)
+		msgs, _, err := a.materializeWith(&plan, false, false)
 		if err != nil {
 			t.Fatalf("%s materialize: %v", v.name, err)
 		}
-		baseTools, err := compiledTools(plan.Tools)
+		infos, err := compiledToolInfos(plan.Tools)
 		if err != nil {
-			t.Fatalf("%s compiledTools: %v", v.name, err)
-		}
-		infos := make([]*schema.ToolInfo, len(baseTools))
-		for i, bt := range baseTools {
-			info, err := bt.Info(context.Background())
-			if err != nil {
-				t.Fatalf("%s tool Info: %v", v.name, err)
-			}
-			infos[i] = info
+			t.Fatalf("%s compiledToolInfos: %v", v.name, err)
 		}
 		results[v.name] = compiled{plan: plan, msgs: msgs, tools: infos}
 	}
@@ -333,7 +324,6 @@ func TestLegacyMultiPartAndEmptyTextInjectionPreserved(t *testing.T) {
 		d:         &Driver{registry: wire.NewRegistry()},
 		snapshots: map[string]wire.ToolSnapshot{},
 		calls:     map[domain.CallKey]callInfo{},
-		byWire:    map[string]domain.CallKey{},
 	}
 	for seq, n := range []wire.Node{u, multi, emptyTextPart, zeroParts} {
 		if err := a.apply(ref(kernel.Seq(seq+2)), int64(seq+1), n, nil); err != nil {
@@ -356,7 +346,7 @@ func TestLegacyMultiPartAndEmptyTextInjectionPreserved(t *testing.T) {
 	if len(plan.Body) != 2 {
 		t.Fatalf("Body len = %d, want 2 (u + single empty-text part)", len(plan.Body))
 	}
-	msgs, _, err := a.materialize(&plan, false)
+	msgs, _, err := a.materializeWith(&plan, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -114,7 +114,6 @@ func TestLegacyLayout1OutboundHeaderInvariantAcrossProtocols(t *testing.T) {
 			d:         &Driver{registry: reg},
 			snapshots: snaps,
 			calls:     map[domain.CallKey]callInfo{},
-			byWire:    map[string]domain.CallKey{},
 		}
 		for _, e := range tl {
 			if err := a.apply(e.Ref, e.No, e.Entry, nil); err != nil {
@@ -125,7 +124,7 @@ func TestLegacyLayout1OutboundHeaderInvariantAcrossProtocols(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msgs, _, err := a.materialize(&plan, false)
+		msgs, _, err := a.materializeWith(&plan, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +299,6 @@ func TestHeaderBoundStripsStaleThinkingBeforeHeaderCut(t *testing.T) {
 			d:         &Driver{registry: reg},
 			snapshots: snaps,
 			calls:     map[domain.CallKey]callInfo{},
-			byWire:    map[string]domain.CallKey{},
 		}
 		for _, e := range tl {
 			if err := a.apply(e.Ref, e.No, e.Entry, nil); err != nil {
@@ -311,7 +309,7 @@ func TestHeaderBoundStripsStaleThinkingBeforeHeaderCut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msgs, _, err := a.materialize(&plan, false)
+		msgs, _, err := a.materializeWith(&plan, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -437,7 +435,6 @@ func TestHeaderBoundStripsStaleThinkingBeforeHeaderCut(t *testing.T) {
 			d:         &Driver{registry: reg},
 			snapshots: snaps,
 			calls:     map[domain.CallKey]callInfo{},
-			byWire:    map[string]domain.CallKey{},
 		}
 		for _, e := range tl {
 			if err := a.apply(e.Ref, e.No, e.Entry, nil); err != nil {
@@ -448,7 +445,7 @@ func TestHeaderBoundStripsStaleThinkingBeforeHeaderCut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msgs, _, err := a.materialize(&plan, false)
+		msgs, _, err := a.materializeWith(&plan, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}

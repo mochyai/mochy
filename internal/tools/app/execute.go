@@ -91,8 +91,15 @@ func (c *Catalog) run(ctx context.Context, t toolrt.Tool, tr tool.Traits, inv to
 		return t.execute(ctx, inv.Scope, inv.Args)
 	case webTool:
 		return t.execute(ctx, inv.Scope, inv.Args)
-	case outcomeTool:
-		return t.run(ctx, inv.Scope, inv.Args)
+	case toolrt.OutcomeRunner:
+		o, err := t.Run(ctx, inv.Scope, inv.Args)
+		if err != nil {
+			return o, err
+		}
+		if err := context.Cause(ctx); err != nil && !stopped(ctx) {
+			return toolrt.Outcome{}, err
+		}
+		return o, nil
 	case einotool.InvokableTool:
 		out, err := t.InvokableRun(ctx, inv.Args, toolrt.WithScope(inv.Scope))
 		if err != nil {

@@ -237,6 +237,8 @@ type ToolResultMetadata struct {
 	ToolOutput      json.RawMessage `json:"tool_output,omitempty"`
 	ImageGen        json.RawMessage `json:"image_gen,omitempty"`
 	Todo            json.RawMessage `json:"todo,omitempty"`
+	ToolDisplay     json.RawMessage `json:"tool_display,omitempty"`
+	SandboxLocked   bool            `json:"sandbox_locked,omitempty"`
 }
 
 // TaskRunning is the status of a BackgroundTask a receipt names.

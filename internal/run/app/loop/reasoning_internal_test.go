@@ -46,17 +46,3 @@ func TestImageEndsThinking(t *testing.T) {
 		t.Fatalf("events\n%v\nwant\n%v", got, want)
 	}
 }
-
-// A whole response (Generate) shows its thought and its answer at once:
-// the thought has no measurable time, so none is sent or kept.
-func TestSnapshotRecordsNoThinkingTime(t *testing.T) {
-	t.Parallel()
-	clk := logicalclock.New(time.Unix(1000, 0))
-	a, lines := timedAttempt(t, clk)
-	a.snapshot(&schema.Message{Role: schema.Assistant, ReasoningContent: "all", Content: "at once"})
-	clk.AdvanceTo(clk.Now().Add(time.Second))
-	a.endThinking()
-	if got := lines(); slices.ContainsFunc(got, func(l string) bool { return l[0] == 'C' }) || a.stream.think.totalMs != 0 {
-		t.Fatalf("events %v, total %d", got, a.stream.think.totalMs)
-	}
-}

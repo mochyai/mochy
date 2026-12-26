@@ -38,7 +38,7 @@ func TestUnansweredCallIsShownTheAbortedText(t *testing.T) {
 		schema.ToolMessage("file", "done", schema.WithToolName("read")),
 		schema.UserMessage("next"),
 	}}
-	shown, _, err := a.materialize(&domain.CompiledPlan{Body: a.context(len(a.entries)).Body}, false)
+	shown, _, err := a.materializeWith(&domain.CompiledPlan{Body: a.context(len(a.entries)).Body}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

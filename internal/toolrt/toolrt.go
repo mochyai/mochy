@@ -26,6 +26,16 @@ type Tool interface {
 	Traits() tool.Traits
 }
 
+// OutcomeRunner is a tool that executes directly and returns a full Outcome
+// (such as structured display metadata alongside text). Implementors must
+// follow toolrt.Exec error semantics: validation and domain errors return
+// (ErrorOutcome(err), nil); canceled or infrastructure errors return
+// (Outcome{}, err).
+type OutcomeRunner interface {
+	Tool
+	Run(ctx context.Context, sc Scope, args string) (Outcome, error)
+}
+
 // Intent is a tool that only encodes what its owner should do later (a
 // question or a delegation). Execute calls Intent instead of running it.
 type Intent interface {

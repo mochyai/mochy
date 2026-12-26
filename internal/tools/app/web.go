@@ -154,7 +154,8 @@ func webSearch(s *Web) toolrt.Tool {
 			for i, h := range hits {
 				out[i] = domain.SearchHit{Title: h.Title, URL: h.URL, Snippet: h.Snippet}
 			}
-			return domain.SearchText(a.Query, out), nil, nil
+			disp := withDisplay(nil, domain.ToolDisplayKey, domain.NewWebSearchDisplay(a.Query, out))
+			return domain.SearchText(a.Query, out), disp, nil
 		},
 	}
 }

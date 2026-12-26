@@ -224,8 +224,34 @@ func TestImageFieldsAdditiveJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(emptyMeta, []byte("image_gen")) || bytes.Contains(emptyMeta, []byte(`"todo"`)) {
+	if bytes.Contains(emptyMeta, []byte("image_gen")) || bytes.Contains(emptyMeta, []byte(`"todo"`)) ||
+		bytes.Contains(emptyMeta, []byte(`"tool_display"`)) || bytes.Contains(emptyMeta, []byte(`"sandbox_locked"`)) {
 		t.Fatalf("empty metadata fields were not omitted: %s", emptyMeta)
+	}
+}
+
+func TestToolResultMetadataDisplayAndSandboxLockedJSON(t *testing.T) {
+	meta := ToolResultMetadata{
+		ToolCallID:    "c2",
+		ToolDisplay:   json.RawMessage(`{"kind":"glob","files":["a.go"],"total":1}`),
+		SandboxLocked: true,
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"tool_display":{"kind":"glob","files":["a.go"],"total":1}`)) {
+		t.Fatalf("missing tool_display in %s", b)
+	}
+	if !bytes.Contains(b, []byte(`"sandbox_locked":true`)) {
+		t.Fatalf("missing sandbox_locked in %s", b)
+	}
+	var got ToolResultMetadata
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.ToolDisplay) != string(meta.ToolDisplay) || !got.SandboxLocked {
+		t.Fatalf("round-trip = %+v, want %+v", got, meta)
 	}
 }
 

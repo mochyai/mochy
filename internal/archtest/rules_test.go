@@ -135,9 +135,9 @@ func pureLanguage(p string) bool {
 }
 
 // einoPkgs are the packages that import eino in production code (rule 3):
-// the language that is written over eino, model's calls, run's loop on
-// the ADK runner, and the tools implemented as eino tools. memory's and
-// monitor's tools are eino's too.
+// the language that is written over eino, model's calls, run's loop over
+// eino's model/schema types, and the tools implemented as eino tools. memory's
+// and monitor's tools are eino's too.
 var einoPkgs = []string{
 	"msg", "toolrt", "model/app", "model/data/protocol", "run/app/loop",
 	"tools/app", "inbox/tool", "agent/skilltool", "run/delegatetool",

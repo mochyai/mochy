@@ -126,10 +126,9 @@ internal/run/app/listing_test.go 2
 internal/run/app/loop/attempt.go 2
 internal/run/app/loop/deleted_test.go 1
 internal/run/app/loop/drive.go 3
-internal/run/app/loop/errors.go 3
+internal/run/app/loop/errors.go 2
 internal/run/app/loop/image_reply_test.go 2
 internal/run/app/loop/integrity_test.go 1
-internal/run/app/loop/loop.go 1
 internal/run/app/loop/media.go 1
 internal/run/app/loop/mem_test.go 1
 internal/run/app/loop/ports.go 1

@@ -126,16 +126,33 @@ func empty(m *schema.Message) bool {
 	return m.Content == "" && m.ReasoningContent == "" && len(m.AssistantGenMultiContent) == 0 && len(m.ToolCalls) == 0
 }
 
+// roundCommitKind describes how commitRound concluded the round.
+type roundCommitKind int
+
+const (
+	commitContinue roundCommitKind = iota
+	commitCut
+	commitSalvagedRebind
+)
+
+// roundCommit is the structured result of commitRound.
+type roundCommit struct {
+	out  *schema.Message
+	fb   *modelapp.Fallback
+	kind roundCommitKind
+}
+
 // commitRound is the round barrier: nothing of the round is dispatched,
 // and the model never sees it again, until CommitRound has returned. An
 // empty response ends the turn uncommitted; cut short by its finish reason
-// it also ends the agent, and the boundary fails the run (code:chat
-// persistRound judges the finish reason first). A length-truncated round with
-// a salvaged complete tool prefix commits the split and continues tool
-// execution; any other round cut short commits incomplete and returns
-// errFinished, so none of its calls is dispatched.
+// it also ends the round with commitCut, and the boundary fails the run
+// (code:chat persistRound judges the finish reason first). A length-truncated
+// round with a salvaged complete tool prefix commits the split and signals
+// commitSalvagedRebind so the caller releases and re-binds on NextRoute after
+// executing Keep; any other round cut short commits incomplete and returns
+// commitCut, so none of its calls is dispatched.
 func (a *attempt) commitRound(ctx context.Context, m *schema.Message,
-	takeSalvage func() *modelapp.Salvage, takeRouteClear func() *modeldomain.RouteState) (*schema.Message, *modelapp.Fallback, error) {
+	takeSalvage func() *modelapp.Salvage, takeRouteClear func() *modeldomain.RouteState) (roundCommit, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if empty(m) {
@@ -143,19 +160,26 @@ func (a *attempt) commitRound(ctx context.Context, m *schema.Message,
 		a.round, a.partial, a.got, a.emptyTurn = nil, "", nil, true
 		if stop := domain.FinishStop(finishOf(m)); stop == domain.StopLength || stop == domain.StopFiltered {
 			a.lastStop, a.lastFinish = stop, finishOf(m)
-			return m, nil, errFinished
+			return roundCommit{out: m, kind: commitCut}, nil
 		}
-		return m, nil, nil
+		return roundCommit{out: m, kind: commitContinue}, nil
+	}
+	if ctx.Err() != nil {
+		return roundCommit{}, context.Cause(ctx)
 	}
 	if domain.FinishStop(finishOf(m)) == domain.StopLength && takeSalvage != nil {
 		if sv := takeSalvage(); sv != nil {
-			return a.commitSalvagedLocked(ctx, sv, m)
+			out, fb, err := a.commitSalvagedLocked(ctx, sv, m)
+			if err != nil {
+				return roundCommit{fb: fb}, err
+			}
+			return roundCommit{out: out, fb: fb, kind: commitSalvagedRebind}, nil
 		}
 	}
 	usage := usageOf(m)
 	f, err := a.round.Seal(shapeOf(m), sealUsage(usage))
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", errBadOutput, err)
+		return roundCommit{}, fmt.Errorf("%w: %w", errBadOutput, err)
 	}
 	var nextRoute *modeldomain.RouteState
 	if takeRouteClear != nil {
@@ -166,14 +190,14 @@ func (a *attempt) commitRound(ctx context.Context, m *schema.Message,
 	id, thought := f.Node, a.endThinking()
 	out, err := a.commitMessageRoute(ctx, f, m, usage, nextRoute)
 	if err != nil {
-		return nil, nil, err
+		return roundCommit{}, err
 	}
 	a.emitThinking(string(id), thought)
 	a.lastStop, a.lastFinish = f.Stop, f.Finish
 	if f.Incomplete {
-		return out, nil, errFinished
+		return roundCommit{out: out, kind: commitCut}, nil
 	}
-	return out, nil, nil
+	return roundCommit{out: out, kind: commitContinue}, nil
 }
 
 // commitMessage commits m as the round's assistant node, its usage, finish

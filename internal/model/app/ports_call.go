@@ -321,8 +321,11 @@ type Salvage struct {
 	StopErr   *CallError
 }
 
-// Bound is used sequentially by one attempt's ChatModelAgent. Release,
-// when set, is called once the agent is done with it: the call stops
+// FailoverContext is the per-attempt context passed to Bound.Failover.GetFailoverModel.
+type FailoverContext = adk.FailoverContext[*schema.Message]
+
+// Bound is used sequentially by one attempt's direct model loop. Release,
+// when set, is called once the round session is done with it: the call stops
 // taking SwitchNow.
 type Bound struct {
 	Model          einomodel.ToolCallingChatModel

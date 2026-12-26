@@ -45,7 +45,7 @@ func TestCopyMatchesBaseline(t *testing.T) {
 		got[name+".params"] = string(raw)
 	}
 	long := strings.Repeat("abcdefgh\n", 400)
-	got["poll.truncated.saved"] = domain.FormatPoll("sess", domain.Poll{Output: long, Wall: time.Second, Exited: true}, 50, domain.SavedNote("/x"))
+	got["poll.truncated.saved"], _ = domain.FormatPollWithDisplay("", "sess", "", domain.Poll{Output: long, Wall: time.Second, Exited: true}, 50, "/x", domain.SavedNote("/x"), false, false)
 	for k, w := range want {
 		g := got[k]
 		if strings.HasSuffix(k, ".params") {

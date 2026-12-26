@@ -65,67 +65,80 @@ func grepParams(hasSpace bool) map[string]*schema.ParameterInfo {
 }
 
 func grepFiles(images ImageStore, conv ConversationImages, space CloudSpace) toolrt.Tool {
-	return fn{
+	return outcomeTool{
 		info:   info(ToolGrep, grepDesc, grepParams(space != nil), "pattern"),
 		traits: pure(GroupFS, tool.Yes, tool.Needs{}),
-		run: func(ctx context.Context, sc toolrt.Scope, args string) (string, error) {
-			var a domain.GrepArgs
-			if err := decode(args, &a); err != nil {
-				return "", err
+		run: func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
+			text, disp, err := runGrep(ctx, images, conv, space, sc, args)
+			if disp == nil {
+				return displayOutcome(ctx, text, nil, err)
 			}
-			if a.Pattern == "" {
-				return "", errPatternRequired
-			}
-			if a.Path != "" {
-				ref, err := resourceuri.Parse(a.Path)
-				if err != nil {
-					return "", err
-				}
-				switch ref.Kind {
-				case resourceuri.KindAttachment:
-					return grepAttachment(ctx, images, conv, sc, a, ref.Attachment)
-				case resourceuri.KindSpace:
-					return "", errGrepSpace
-				}
-			}
-			if !domain.FSPermissions(sc.Selection, false).AllowNativeFS && !domain.HasGroup(sc.Selection, GroupWeb) {
-				return "", errNativeFSDenied
-			}
-			if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-				return "", fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-			}
-			if !hasWorld(sc.World) {
-				return "", domain.ErrNeedsWorld
-			}
-			dir, isFile, err := searchDir(ctx, sc, a.Path)
-			if err != nil {
-				return "", err
-			}
-			out, cut, err := grep(ctx, sc, a, dir)
-			if err != nil {
-				return "", err
-			}
-			if !isFile && sc.PathPolicy != nil && len(sc.PathPolicy.AllowOnly) > 0 {
-				out = filterGrepByPathPolicy(ctx, sc, a.OutputMode, out)
-			}
-			return domain.GrepText(a, out, cut), nil
+			return displayOutcome(ctx, text, *disp, err)
 		},
 	}
 }
 
-func grepAttachment(ctx context.Context, images ImageStore, conv ConversationImages, sc toolrt.Scope, a domain.GrepArgs, at resourceuri.AttachmentRef) (string, error) {
+func runGrep(ctx context.Context, images ImageStore, conv ConversationImages, space CloudSpace, sc toolrt.Scope, args string) (string, *domain.GrepDisplay, error) {
+	var a domain.GrepArgs
+	if err := decode(args, &a); err != nil {
+		return "", nil, err
+	}
+	if a.Pattern == "" {
+		return "", nil, errPatternRequired
+	}
+	if a.Path != "" {
+		ref, err := resourceuri.Parse(a.Path)
+		if err != nil {
+			return "", nil, err
+		}
+		switch ref.Kind {
+		case resourceuri.KindAttachment:
+			return grepAttachment(ctx, images, conv, sc, a, ref.Attachment)
+		case resourceuri.KindSpace:
+			return "", nil, errGrepSpace
+		}
+	}
+	if !domain.FSPermissions(sc.Selection, false).AllowNativeFS && !domain.HasGroup(sc.Selection, GroupWeb) {
+		return "", nil, errNativeFSDenied
+	}
+	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
+		return "", nil, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
+	}
+	if !hasWorld(sc.World) {
+		return "", nil, domain.ErrNeedsWorld
+	}
+	dir, isFile, err := searchDir(ctx, sc, a.Path)
+	if err != nil {
+		return "", nil, err
+	}
+	out, cut, err := grep(ctx, sc, a, dir)
+	if err != nil {
+		return "", nil, err
+	}
+	if !isFile && sc.PathPolicy != nil && len(sc.PathPolicy.AllowOnly) > 0 {
+		out = filterGrepByPathPolicy(ctx, sc, a.OutputMode, out)
+	}
+	defaultFile := ""
+	if isFile {
+		defaultFile = dir
+	}
+	text, disp := domain.GrepTextWithDisplay(a, out, cut, defaultFile)
+	return text, disp, nil
+}
+
+func grepAttachment(ctx context.Context, images ImageStore, conv ConversationImages, sc toolrt.Scope, a domain.GrepArgs, at resourceuri.AttachmentRef) (string, *domain.GrepDisplay, error) {
 	opened, err := openStoredAttachment(ctx, images, conv, sc, "grep", a.Path, at)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer opened.Close()
 	if opened.isImage {
-		return "", fmt.Errorf("cannot Grep image attachment %s; use Read to view it", a.Path)
+		return "", nil, fmt.Errorf("cannot Grep image attachment %s; use Read to view it", a.Path)
 	}
 	if !opened.isText {
-		return "", fmt.Errorf("cannot Grep binary attachment %s", a.Path)
+		return "", nil, fmt.Errorf("cannot Grep binary attachment %s", a.Path)
 	}
-	return domain.GrepAttachmentReader(a, a.Path, opened.br)
+	return domain.GrepAttachmentReaderWithDisplay(a, a.Path, opened.br)
 }
 
 // errGrepSpace refuses a space reference in Grep and points the model at

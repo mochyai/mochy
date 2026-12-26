@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	einotool "github.com/cloudwego/eino/components/tool"
@@ -21,10 +22,12 @@ type fileTool struct {
 	run    func(ctx context.Context, sc toolrt.Scope, args string) (fileOutput, *tool.FileState, error)
 }
 
-// fileOutput is a file tool's text and, for Read of an image, the image.
+// fileOutput is a file tool's text, optional image (for Read of an image),
+// and optional display-only metadata.
 type fileOutput struct {
-	text  string
-	image *schema.ToolOutputPart
+	text    string
+	image   *schema.ToolOutputPart
+	display json.RawMessage
 }
 
 // textOnly adapts a file tool whose result is text.
@@ -71,6 +74,7 @@ func (f fileTool) execute(ctx context.Context, sc toolrt.Scope, args string) (to
 		o.Result.Parts = append(o.Result.Parts, *out.image)
 	}
 	o.File = state
+	o.Display = out.display
 	return o, nil
 }
 

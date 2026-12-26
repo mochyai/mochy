@@ -100,8 +100,18 @@ func TestWebSearch(t *testing.T) {
 	}
 	inv := e.inv(app.ToolWebSearch, `{"query":"golang generics","allowed_domains":["go.dev"]}`)
 	o := e.exec(t, inv)
-	if o.IsError || o.Display != nil {
+	if o.IsError {
 		t.Fatalf("result %q display %s", text(o), o.Display)
+	}
+	var disp struct {
+		ToolDisplay *domain.WebSearchDisplay `json:"tool_display"`
+	}
+	if err := json.Unmarshal(o.Display, &disp); err != nil || disp.ToolDisplay == nil {
+		t.Fatalf("expected structured web_search tool_display, got %s (err=%v)", o.Display, err)
+	}
+	if disp.ToolDisplay.Kind != domain.DisplayKindWebSearch || disp.ToolDisplay.Query != "golang generics" ||
+		disp.ToolDisplay.ResultCount != 10 || len(disp.ToolDisplay.Results) != 10 {
+		t.Fatalf("unexpected web_search tool_display: %+v", disp.ToolDisplay)
 	}
 	if !slices.Equal(o.Sources, []wire.SourceID{wire.SourceID("web:" + inv.Exec)}) {
 		t.Fatalf("sources %v", o.Sources)

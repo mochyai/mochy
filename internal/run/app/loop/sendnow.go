@@ -91,6 +91,7 @@ func (a *attempt) endBatch() {
 	a.mu.Lock()
 	open := a.sendNow != nil
 	a.sendNow = nil
+	a.declared = nil
 	a.mu.Unlock()
 	if open {
 		a.d.batches.end(a.spec.Exec, a.spec.Lease.Gen)

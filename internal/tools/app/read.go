@@ -127,7 +127,15 @@ func readOpened(ctx context.Context, images ImageStore, sc toolrt.Scope, src rea
 	defer src.body.Close()
 	if src.version != "" {
 		if w, err := domain.Witness(sc.Files, src.world, src.path); err == nil && domain.RepeatRead(w, offset, limit, src.version) {
-			return fileOutput{text: domain.RepeatReadText}, nil, false, nil
+			return fileOutput{
+				text: domain.RepeatReadText,
+				display: withDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
+					Kind:      domain.DisplayKindRead,
+					Target:    src.display,
+					StartLine: offset,
+					Unchanged: true,
+				}),
+			}, nil, false, nil
 		}
 	}
 	if src.size > domain.MaxFileBytes && isImagePath(src.path, nil) {
@@ -176,14 +184,25 @@ func readOpened(ctx context.Context, images ImageStore, sc toolrt.Scope, src rea
 		recordSeen(sc.Owner, src.world, src.path, src.version, domain.NormalizeText(string(full)))
 	}
 	pg, err := domain.ReadPage(br, src.display, offset, limit)
-	if err != nil || pg.PastEnd {
-		return fileOutput{text: pg.Text}, nil, false, err
+	if err != nil {
+		return fileOutput{}, nil, false, err
+	}
+	readDisp := withDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
+		Kind:       domain.DisplayKindRead,
+		Target:     src.display,
+		StartLine:  pg.StartLine,
+		NumLines:   pg.NumLines,
+		TotalLines: pg.TotalLines,
+		Truncated:  pg.Cut,
+	})
+	if pg.PastEnd {
+		return fileOutput{text: pg.Text, display: readDisp}, nil, false, nil
 	}
 	delivered := pg.Text != domain.ReadEmptyText
 	if !haveFull && (src.size <= 0 || src.size > domain.MaxFileBytes) {
-		return fileOutput{text: pg.Text}, nil, delivered, nil
+		return fileOutput{text: pg.Text, display: readDisp}, nil, delivered, nil
 	}
-	return fileOutput{text: pg.Text}, &tool.FileState{
+	return fileOutput{text: pg.Text, display: readDisp}, &tool.FileState{
 		World:      src.world,
 		Path:       src.path,
 		Version:    src.version,
@@ -215,7 +234,15 @@ func readWorldFile(ctx context.Context, images ImageStore, sc toolrt.Scope, path
 		}
 		if info.Version != "" {
 			if w, err := f.witness(sc); err == nil && domain.RepeatRead(w, offset, limit, string(info.Version)) {
-				return fileOutput{text: domain.RepeatReadText}, nil, nil
+				return fileOutput{
+					text: domain.RepeatReadText,
+					display: withDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
+						Kind:      domain.DisplayKindRead,
+						Target:    f.t.DisplayPath,
+						StartLine: offset,
+						Unchanged: true,
+					}),
+				}, nil, nil
 			}
 		}
 		if info.Size > domain.MaxFileBytes && isImagePath(f.t.Path, nil) {

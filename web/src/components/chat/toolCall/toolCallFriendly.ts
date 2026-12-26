@@ -4,7 +4,12 @@ import {
   isTodoWriteToolName,
   normalizeToolName,
 } from '@/features/chat/utils/toolClassification'
-import { buildGrepView, parseGrepResult, type FriendlyGrepView } from './grepTool/grepToolView'
+import {
+  buildGrepResultFromDisplay,
+  buildGrepView,
+  parseGrepResult,
+  type FriendlyGrepView,
+} from './grepTool/grepToolView'
 import { buildSessionToolView, type SessionToolView } from './sessionTools/sessionToolView'
 import {
   buildEnvironmentToolView,
@@ -36,12 +41,32 @@ import {
 } from './fileTransfer/fileTransferToolView'
 import type {
   AskUserQuestionSpec,
+  CommandToolDisplayMeta,
+  GlobToolDisplayMeta,
+  ReadToolDisplayMeta,
+  SkillToolDisplayMeta,
   SubagentMeta,
   TodoMeta,
+  ToolDisplayMeta,
   ToolProgressMeta,
+  TreeToolDisplayMeta,
   WebFetchMeta,
+  WebSearchToolDisplayMeta,
 } from '@/features/chat/types'
 import { parseAskUserQuestions } from '@/features/chat/mappers/displayMetadata'
+import {
+  getLegacyGlobFilesFromResult,
+  getLegacyListEntriesFromResult,
+  legacyGlobHasNoMatches,
+  legacyResultAsExec,
+  legacyResultHasNoListEntries,
+  LIST_COUNT_KEYS,
+  parseLegacyCloudTreeResult,
+  parseLegacyExecResult,
+  parseLegacyReadLines,
+  parseLegacySkillResult,
+  type LegacyExecResult,
+} from './toolCallLegacyParsers'
 
 export type FriendlyTodoStatus = 'completed' | 'in_progress' | 'pending'
 
@@ -71,6 +96,8 @@ export interface FriendlyCommandView {
   output: string
   // Where the server saved the full output when it had to cut the middle.
   savedPath: string
+  aborted?: boolean
+  lost?: boolean
 }
 
 export interface FriendlyReadLine {
@@ -155,6 +182,8 @@ export interface FriendlyGlobView {
   files: FriendlyGlobFile[]
   fileCount: number
   noMatches: boolean
+  truncated?: boolean
+  displayLimited?: boolean
 }
 
 export interface FriendlyListEntry {
@@ -176,6 +205,8 @@ export interface FriendlyListView {
   noEntries: boolean
   // Replaces the entry count in the footer when the result states its own totals.
   summary: string
+  truncated?: boolean
+  displayLimited?: boolean
 }
 
 export interface FriendlyWebFetchView {
@@ -200,6 +231,8 @@ export interface FriendlyWebSearchView {
   results: FriendlyWebSearchResult[]
   resultCount: number
   noResults: boolean
+  truncated?: boolean
+  displayLimited?: boolean
 }
 
 export interface FriendlyAskUserView {
@@ -284,6 +317,8 @@ export interface FriendlyStdinView {
   exitCode: string
   output: string
   savedPath: string
+  aborted?: boolean
+  lost?: boolean
 }
 
 export type FriendlyAgentStatus =
@@ -352,6 +387,8 @@ export interface FriendlyToolBuildOptions {
   gated?: boolean
   imageGenMeta?: ImageGenMeta
   todoMeta?: TodoMeta
+  // Structured backend tool display metadata (display.tool_display).
+  toolDisplay?: ToolDisplayMeta
 }
 
 const TASK_STOP_TOOL_NAME = 'taskstop'
@@ -383,6 +420,7 @@ const EDIT_TOOL_NAMES = new Set(['edit', 'multiedit', 'multi_edit', 'multi-edit'
 const GREP_TOOL_NAMES = new Set(['grep'])
 const GLOB_TOOL_NAMES = new Set(['glob'])
 const LIST_TOOL_NAMES = new Set([
+  'tree',
   'ls',
   'list',
   'listdir',
@@ -465,18 +503,6 @@ function isWebSearchTool(name: string): boolean {
   return WEB_SEARCH_TOOL_NAMES.has(normalizeToolName(name))
 }
 
-function getStringArrayField(data: Record<string, unknown>, keys: string[]): string[] {
-  for (const key of keys) {
-    const value = data[key]
-    if (!Array.isArray(value)) continue
-    return value
-      .filter((item): item is string => typeof item === 'string')
-      .map((item) => item.trim())
-      .filter(Boolean)
-  }
-  return []
-}
-
 function getFlexibleStringArrayField(data: Record<string, unknown>, keys: string[]): string[] {
   for (const key of keys) {
     const value = data[key]
@@ -540,59 +566,36 @@ function buildTodoWriteView(parsedArgs: unknown, todoMeta?: TodoMeta): FriendlyT
   }
 }
 
-function normalizeGlobFilePath(value: string): string {
-  return value
-    .replace(/^\s*[-*]\s+/, '')
-    .replace(/^\s*\d+[.)]\s+/, '')
-    .trim()
-}
-
-function getGlobFilesFromResult(parsedResult: unknown): string[] {
-  if (Array.isArray(parsedResult)) {
-    return parsedResult
-      .filter((item): item is string => typeof item === 'string')
-      .map(normalizeGlobFilePath)
-      .filter(Boolean)
-  }
-
-  if (isPlainObject(parsedResult)) {
-    const arrayFiles = getStringArrayField(parsedResult, [
-      'files',
-      'filenames',
-      'matches',
-      'paths',
-      'results',
-    ])
-    if (arrayFiles.length) return arrayFiles.map(normalizeGlobFilePath).filter(Boolean)
-
-    const content = getStringField(parsedResult, ['content', 'output']).trim()
-    if (content) return getGlobFilesFromResult(content)
-  }
-
-  if (typeof parsedResult === 'string') {
-    return parsedResult
-      .split(/\r?\n/)
-      .map(normalizeGlobFilePath)
-      .filter((line) => line.length > 0 && !/^No files found/i.test(line))
-      .filter((line) => !/^Found \d+ files?$/i.test(line))
-  }
-
-  return []
-}
-
-function buildGlobView(parsedArgs: unknown, parsedResult: unknown): FriendlyGlobView {
+function buildGlobView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: GlobToolDisplayMeta
+): FriendlyGlobView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
-  const files = getGlobFilesFromResult(parsedResult)
+  if (toolDisplay) {
+    // Never pass structured backend paths through legacy bullet/prefix cleaners.
+    const files = (toolDisplay.files ?? []).map((path, index) => ({
+      id: `${index}-${path}`,
+      path,
+    }))
+    return {
+      kind: 'glob',
+      displayName: '查找文件',
+      pattern: getStringField(args, ['pattern', 'glob']).trim(),
+      path: getStringField(args, ['path']).trim(),
+      files,
+      fileCount: toolDisplay.total,
+      noMatches: toolDisplay.no_matches === true,
+      ...(toolDisplay.truncated ? { truncated: true } : {}),
+      ...(toolDisplay.display_limited ? { displayLimited: true } : {}),
+    }
+  }
+
+  const files = getLegacyGlobFilesFromResult(parsedResult)
   const fileCountFromResult = isPlainObject(parsedResult)
     ? getNumberField(parsedResult, ['numFiles', 'fileCount', 'count', 'total'])
     : 0
-  const noMatches =
-    (isPlainObject(parsedResult) &&
-      fileCountFromResult === 0 &&
-      (getStringArrayField(parsedResult, ['files', 'filenames', 'matches', 'paths', 'results'])
-        .length === 0 ||
-        /No files found/i.test(getStringField(parsedResult, ['content', 'output'])))) ||
-    (typeof parsedResult === 'string' && /No files found/i.test(parsedResult))
+  const noMatches = legacyGlobHasNoMatches(parsedResult, fileCountFromResult)
 
   return {
     kind: 'glob',
@@ -608,166 +611,72 @@ function buildGlobView(parsedArgs: unknown, parsedResult: unknown): FriendlyGlob
   }
 }
 
-const LIST_RESULT_KEYS = ['entries', 'items', 'files', 'paths', 'children', 'results']
-const LIST_COUNT_KEYS = ['numEntries', 'entryCount', 'numItems', 'itemCount', 'count', 'total']
-const NO_LIST_ENTRIES_PATTERN =
-  /No (files|entries|items|children|directory entries) found|directory is empty|empty directory|Found 0 (entries|items|files|directories)/i
-
-function shouldSkipListLine(line: string): boolean {
-  const trimmed = line.trim()
-  if (!trimmed) return true
-  if (/^total\s+\d+$/i.test(trimmed)) return true
-  if (/^Found \d+ (entries|items|files|directories|paths)$/i.test(trimmed)) return true
-  return NO_LIST_ENTRIES_PATTERN.test(trimmed)
-}
-
-function getListLineDepth(line: string): number {
-  const markerIndex = line.search(/├──|└──|├─|└─|`--|\+--/)
-  if (markerIndex >= 0) {
-    const prefix = line.slice(0, markerIndex)
-    return prefix.match(/[│|]\s{2,}|\s{4}/g)?.length ?? 0
+function formatListPath(
+  rawPath: string,
+  forceCloud: boolean
+): { displayName: FriendlyListView['displayName']; path: string } {
+  if (rawPath.startsWith('space:/')) {
+    return { displayName: '查看云端文件', path: cloudLabel(rawPath.slice('space:/'.length)) }
   }
-
-  const leadingSpaces = line.match(/^\s*/)?.[0].length ?? 0
-  return Math.floor(leadingSpaces / 2)
-}
-
-function normalizeListEntryPath(line: string): string {
-  return line
-    .replace(/^\s*(?:[-*]\s+|\d+[.)]\s+)/, '')
-    .replace(/^\s*(?:(?:[│|]\s{2,})|\s{2,})*(?:├──|└──|├─|└─|`--|\+--)\s*/, '')
-    .replace(/^\s*(?:[│|]\s*)+/, '')
-    .trim()
-}
-
-function buildListEntryFromString(line: string, index: number): FriendlyListEntry | null {
-  if (shouldSkipListLine(line)) return null
-
-  const path = normalizeListEntryPath(line)
-  if (!path) return null
-
-  return {
-    id: `${index}-${path}`,
-    name: getFileName(path.replace(/[\\/]+$/, '')) || path,
-    path,
-    isDirectory: /[\\/]$/.test(path),
-    depth: getListLineDepth(line),
+  if (forceCloud) {
+    return { displayName: '查看云端文件', path: cloudLabel(rawPath) }
   }
+  return { displayName: '列出目录', path: rawPath }
 }
 
-function buildListEntriesFromString(content: string): FriendlyListEntry[] {
-  const entries: FriendlyListEntry[] = []
-  for (const line of content.split(/\r?\n/)) {
-    const entry = buildListEntryFromString(line, entries.length)
-    if (entry) entries.push(entry)
-  }
-  return entries
-}
-
-function buildListEntryFromObject(
-  item: Record<string, unknown>,
-  index: number
-): FriendlyListEntry | null {
-  const path =
-    getStringField(item, ['path', 'file_path', 'filePath', 'fullPath', 'name']).trim() ||
-    getStringField(item, ['label']).trim()
-  if (!path) return null
-
-  const rawType = getStringField(item, ['type', 'kind']).trim().toLowerCase()
-  const isDirectory =
-    getBooleanField(item, ['isDirectory', 'is_directory', 'isDir', 'directory']) ||
-    rawType === 'directory' ||
-    rawType === 'dir' ||
-    rawType === 'folder' ||
-    /[\\/]$/.test(path)
-
-  return {
-    id: `${index}-${path}`,
-    name:
-      getStringField(item, ['name', 'label']).trim() || getFileName(path.replace(/[\\/]+$/, '')),
-    path,
-    isDirectory,
-    depth: getNumberField(item, ['depth', 'level']),
-  }
-}
-
-function buildListEntriesFromArray(items: unknown[]): FriendlyListEntry[] {
-  const entries: FriendlyListEntry[] = []
-  for (const item of items) {
-    if (typeof item === 'string' || typeof item === 'number') {
-      entries.push(...buildListEntriesFromString(String(item)))
-      continue
-    }
-
-    if (!isPlainObject(item)) continue
-    const entry = buildListEntryFromObject(item, entries.length)
-    if (entry) entries.push(entry)
-  }
-  return entries.map((entry, index) => ({
-    ...entry,
-    id: `${index}-${entry.path}`,
-  }))
-}
-
-function getListEntriesFromResult(parsedResult: unknown): FriendlyListEntry[] {
-  if (Array.isArray(parsedResult)) return buildListEntriesFromArray(parsedResult)
-
-  if (isPlainObject(parsedResult)) {
-    for (const key of LIST_RESULT_KEYS) {
-      const value = parsedResult[key]
-      if (Array.isArray(value)) return buildListEntriesFromArray(value)
-    }
-
-    const content = getStringField(parsedResult, ['content', 'output']).trim()
-    if (content) return buildListEntriesFromString(content)
-  }
-
-  if (typeof parsedResult === 'string') return buildListEntriesFromString(parsedResult)
-
-  return []
-}
-
-function resultHasNoListEntries(parsedResult: unknown): boolean {
-  if (Array.isArray(parsedResult)) return parsedResult.length === 0
-
-  if (isPlainObject(parsedResult)) {
-    for (const key of LIST_RESULT_KEYS) {
-      const value = parsedResult[key]
-      if (Array.isArray(value)) {
-        return value.length === 0 && getNumberField(parsedResult, LIST_COUNT_KEYS) === 0
-      }
-    }
-
-    const content = getStringField(parsedResult, ['content', 'output']).trim()
-    if (content) return NO_LIST_ENTRIES_PATTERN.test(content) || /^total\s+0$/i.test(content)
-
-    const hasCount = LIST_COUNT_KEYS.some((key) => key in parsedResult)
-    return hasCount && getNumberField(parsedResult, LIST_COUNT_KEYS) === 0
-  }
-
-  if (typeof parsedResult === 'string') {
-    const content = parsedResult.trim()
-    return content === '' || NO_LIST_ENTRIES_PATTERN.test(content) || /^total\s+0$/i.test(content)
-  }
-
-  return false
-}
-
-function buildListView(parsedArgs: unknown, parsedResult: unknown): FriendlyListView {
+function buildListView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  options: { isTree?: boolean; forceCloud?: boolean; toolDisplay?: TreeToolDisplayMeta } = {}
+): FriendlyListView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
-  const entries = getListEntriesFromResult(parsedResult)
+  const ignore = getFlexibleStringArrayField(args, ['ignore', 'ignores', 'exclude', 'excludes'])
+
+  if (options.toolDisplay) {
+    const td = options.toolDisplay
+    const rawPath =
+      td.target ||
+      getStringField(args, ['path', 'dir', 'directory']).trim() ||
+      (options.isTree ? '.' : '')
+    const { displayName, path } = formatListPath(rawPath, !!options.forceCloud)
+    const entries: FriendlyListEntry[] = (td.entries ?? []).map((entry, index) => ({
+      id: `${index}-${entry.path}`,
+      name: entry.name,
+      path: entry.path,
+      isDirectory: entry.is_dir === true,
+      depth: entry.depth ?? 0,
+      ...(entry.size ? { size: entry.size } : {}),
+    }))
+    return {
+      kind: 'list',
+      displayName,
+      path,
+      ignore,
+      entries,
+      entryCount: td.total,
+      noEntries: td.total === 0 && entries.length === 0 && td.truncated !== true,
+      summary: '',
+      ...(td.truncated ? { truncated: true } : {}),
+      ...(td.display_limited ? { displayLimited: true } : {}),
+    }
+  }
+
+  const rawPath =
+    getStringField(args, ['path', 'dir', 'directory']).trim() || (options.isTree ? '.' : '')
+  const { displayName, path } = formatListPath(rawPath, !!options.forceCloud)
+  const entries = getLegacyListEntriesFromResult(parsedResult)
   const entryCountFromResult = isPlainObject(parsedResult)
     ? getNumberField(parsedResult, LIST_COUNT_KEYS)
     : 0
 
   return {
     kind: 'list',
-    displayName: '列出目录',
-    path: getStringField(args, ['path', 'dir', 'directory']).trim(),
-    ignore: getFlexibleStringArrayField(args, ['ignore', 'ignores', 'exclude', 'excludes']),
+    displayName,
+    path,
+    ignore,
     entries,
     entryCount: entryCountFromResult || entries.length,
-    noEntries: resultHasNoListEntries(parsedResult),
+    noEntries: legacyResultHasNoListEntries(parsedResult),
     summary: '',
   }
 }
@@ -786,58 +695,26 @@ export function getToolCallFailure(
   return (toolCall.status === 'error' && toolCall.error) || getToolResultError(parsedResult)
 }
 
-const CLOUD_TREE_ENTRY_PATTERN = /^((?:│ {3}| {4})*)[├└]── (.+)$/
-const CLOUD_TREE_FILE_PATTERN = /^(.*\S) {2}\((.+)\)$/
-const CLOUD_TREE_TOTAL_PATTERN = /^(\d+) files, (.+) total$/
-const CLOUD_TREE_CAP_PATTERN = /^\.\.\. (\d+) more lines/
-
-// The result is the text doCloudTree renders: a "space:/" root ("cloud:/" in older results), one ├──/└── line per
-// entry (files as "name  (size)", directories as "name/"), an optional
-// "... N more lines" cap, then "N files, X total". Anything else yields no entries.
-function buildCloudTreeView(parsedArgs: unknown, parsedResult: unknown): FriendlyListView {
+function buildCloudTreeView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: TreeToolDisplayMeta
+): FriendlyListView {
+  if (toolDisplay) {
+    return buildListView(parsedArgs, parsedResult, { forceCloud: true, toolDisplay })
+  }
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
-  const view: FriendlyListView = {
+  const legacy = parseLegacyCloudTreeResult(parsedResult)
+  return {
     kind: 'list',
     displayName: '查看云端文件',
     path: cloudLabel(getStringField(args, ['path'])),
     ignore: [],
-    entries: [],
-    entryCount: 0,
-    noEntries: false,
-    summary: '',
+    entries: legacy?.entries ?? [],
+    entryCount: legacy?.entryCount ?? 0,
+    noEntries: legacy?.noEntries ?? false,
+    summary: legacy?.summary ?? '',
   }
-  const lines = typeof parsedResult === 'string' ? parsedResult.trimEnd().split('\n') : []
-  if (lines[0] !== 'space:/' && lines[0] !== 'cloud:/') return view
-  // An externalized result's preview may stop before the totals line, cutting its
-  // last line short; that line is dropped rather than shown as a partial name.
-  const total = lines.at(-1)?.match(CLOUD_TREE_TOTAL_PATTERN)
-
-  let hiddenLines = 0
-  for (const line of lines.slice(1, total ? undefined : -1)) {
-    const cap = line.match(CLOUD_TREE_CAP_PATTERN)
-    if (cap) {
-      hiddenLines = Number(cap[1])
-      continue
-    }
-    const entry = line.match(CLOUD_TREE_ENTRY_PATTERN)
-    if (!entry) continue
-    const label = entry[2] ?? ''
-    const file = label.match(CLOUD_TREE_FILE_PATTERN)
-    const path = file?.[1] ?? label
-    view.entries.push({
-      id: `${view.entries.length}-${path}`,
-      name: path.replace(/\/$/, ''),
-      path,
-      isDirectory: !file,
-      depth: (entry[1] ?? '').length / 4,
-      ...(file ? { size: file[2] } : {}),
-    })
-  }
-
-  view.entryCount = view.entries.length + hiddenLines
-  view.noEntries = total?.[1] === '0'
-  view.summary = total ? `${total[1]} 个文件 · ${total[2]}` : ''
-  return view
 }
 
 function compactWebContent(value: string): string {
@@ -904,8 +781,29 @@ function resultHasNoWebSearchResults(parsedResult: unknown): boolean {
   return false
 }
 
-function buildWebSearchView(parsedArgs: unknown, parsedResult: unknown): FriendlyWebSearchView {
+function buildWebSearchView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: WebSearchToolDisplayMeta
+): FriendlyWebSearchView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
+  if (toolDisplay) {
+    // Reuse getWebSearchResultsFromObject so HTTP(S) sanitization and URL deduplication apply uniformly.
+    const results = getWebSearchResultsFromObject({ results: toolDisplay.results ?? [] })
+    return {
+      kind: 'web-search',
+      displayName: '搜索网页',
+      query: toolDisplay.query || getStringField(args, ['query']).trim(),
+      allowedDomains: getFlexibleStringArrayField(args, ['allowed_domains', 'allowedDomains']),
+      blockedDomains: getFlexibleStringArrayField(args, ['blocked_domains', 'blockedDomains']),
+      results,
+      resultCount: toolDisplay.result_count,
+      noResults: toolDisplay.result_count === 0 && results.length === 0,
+      ...(toolDisplay.truncated ? { truncated: true } : {}),
+      ...(toolDisplay.display_limited ? { displayLimited: true } : {}),
+    }
+  }
+
   const results = isPlainObject(parsedResult)
     ? getWebSearchResultsFromObject(parsedResult)
     : typeof parsedResult === 'string'
@@ -994,52 +892,52 @@ function buildWebFetchView(
   }
 }
 
-// The server answers exec_command, write_stdin and a session's TaskStop in one
-// layout: optional note lines, then "Wall time", the exit or session line, an
-// optional "Original token count" with the full output's saved path (or why it
-// could not be saved), and "Output:" followed by the output.
-const EXEC_RESULT_HEADER =
-  /^Wall time: [\d.]+ seconds\n(?:Process exited with code (-?\d+)|Process running with session ID \S+)\n(?:Original token count: \d+\n)?(?:Full output saved to (.+); Read or Grep it for the omitted part\.\n|Full output could not be saved: .*\n)?Output:\n/m
-
-interface ExecResult {
-  notes: string[]
-  exited: boolean
-  exitCode: string
-  output: string
-  savedPath: string
+// Walks headerLines newlines in O(headerLines) without allocating a split array.
+// Returns null when a spilled preview ended before the full header completed.
+// Preserves trailing whitespace and CRLF verbatim.
+function sliceAfterHeaderLines(text: string, headerLines: number): string | null {
+  if (headerLines <= 0) return text
+  let pos = 0
+  for (let i = 0; i < headerLines; i++) {
+    const nl = text.indexOf('\n', pos)
+    if (nl < 0) return null
+    pos = nl + 1
+  }
+  return text.slice(pos)
 }
 
-function parseExecResult(result: string): ExecResult | null {
-  const header = EXEC_RESULT_HEADER.exec(result)
-  if (!header) return null
+interface CommandOutcomeFields extends LegacyExecResult {
+  aborted?: boolean
+  lost?: boolean
+}
+
+function execResultFromDisplay(
+  display: CommandToolDisplayMeta,
+  parsedResult: unknown
+): CommandOutcomeFields {
+  const text = typeof parsedResult === 'string' ? parsedResult : ''
+  let output: string
+  if (display.header_lines !== undefined) {
+    output = sliceAfterHeaderLines(text, display.header_lines) ?? text
+  } else {
+    output = parseLegacyExecResult(text)?.output ?? text
+  }
   return {
-    notes: result
-      .slice(0, header.index)
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean),
-    exited: header[1] !== undefined,
-    exitCode: header[1] ?? '',
-    output: result.slice(header.index + header[0].length).trimEnd(),
-    savedPath: header[2] ?? '',
+    notes: display.notes ? [...display.notes] : [],
+    exited: display.exited,
+    exitCode: display.exit_code !== undefined ? String(display.exit_code) : '',
+    output,
+    savedPath: display.saved_path ?? '',
+    ...(display.aborted ? { aborted: true } : {}),
+    ...(display.lost ? { lost: true } : {}),
   }
 }
 
-// A result outside the layout (an error text) is shown as plain output.
-function resultAsExec(parsedResult: unknown): ExecResult {
-  const text = typeof parsedResult === 'string' ? parsedResult : ''
-  return (
-    parseExecResult(text) ?? {
-      notes: [],
-      exited: false,
-      exitCode: '',
-      output: text.trimEnd(),
-      savedPath: '',
-    }
-  )
-}
-
-function buildCommandView(parsedArgs: unknown, parsedResult: unknown): FriendlyCommandView {
+function buildCommandView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: CommandToolDisplayMeta
+): FriendlyCommandView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
   return {
     kind: 'command',
@@ -1047,7 +945,9 @@ function buildCommandView(parsedArgs: unknown, parsedResult: unknown): FriendlyC
     description: getStringField(args, ['description']).trim(),
     command: getStringField(args, ['cmd', 'command']).trim(),
     workdir: getStringField(args, ['workdir']).trim(),
-    ...resultAsExec(parsedResult),
+    ...(toolDisplay
+      ? execResultFromDisplay(toolDisplay, parsedResult)
+      : legacyResultAsExec(parsedResult)),
   }
 }
 
@@ -1076,7 +976,7 @@ function buildSessionView(
   action: FriendlyStdinAction,
   sessionId: string,
   chars: string,
-  result: ExecResult
+  result: CommandOutcomeFields
 ): FriendlyStdinView {
   return {
     kind: 'stdin',
@@ -1090,17 +990,38 @@ function buildSessionView(
     exitCode: result.exitCode,
     output: result.output,
     savedPath: result.savedPath,
+    ...(result.aborted ? { aborted: true } : {}),
+    ...(result.lost ? { lost: true } : {}),
   }
 }
 
-function buildStdinView(parsedArgs: unknown, parsedResult: unknown): FriendlyStdinView {
+function buildStdinView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: CommandToolDisplayMeta
+): FriendlyStdinView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
   const chars = typeof args.chars === 'string' ? args.chars : ''
+  if (toolDisplay) {
+    const action: FriendlyStdinAction =
+      toolDisplay.action === 'write' || toolDisplay.action === 'poll'
+        ? toolDisplay.action
+        : chars
+          ? 'write'
+          : 'poll'
+    const sessionId = toolDisplay.session_id || getStringField(args, ['session_id']).trim()
+    return buildSessionView(
+      action,
+      sessionId,
+      chars,
+      execResultFromDisplay(toolDisplay, parsedResult)
+    )
+  }
   return buildSessionView(
     chars ? 'write' : 'poll',
     getStringField(args, ['session_id']).trim(),
     chars,
-    resultAsExec(parsedResult)
+    legacyResultAsExec(parsedResult)
   )
 }
 
@@ -1108,33 +1029,79 @@ function buildStdinView(parsedArgs: unknown, parsedResult: unknown): FriendlyStd
 // task's TaskStop result is a task record (buildTaskStopView).
 function buildSessionStopView(
   parsedArgs: unknown,
-  parsedResult: unknown
+  parsedResult: unknown,
+  toolDisplay?: CommandToolDisplayMeta
 ): FriendlyStdinView | null {
-  const result = typeof parsedResult === 'string' ? parseExecResult(parsedResult) : null
-  if (!result) return null
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
+  if (toolDisplay?.action === 'stop') {
+    const sessionId = toolDisplay.session_id || getStringField(args, ['task_id']).trim()
+    return buildSessionView('stop', sessionId, '', execResultFromDisplay(toolDisplay, parsedResult))
+  }
+  const result = typeof parsedResult === 'string' ? parseLegacyExecResult(parsedResult) : null
+  if (!result) return null
   return buildSessionView('stop', getStringField(args, ['task_id']).trim(), '', result)
 }
 
-function parseReadLines(content: string, startLine: number): FriendlyReadLine[] {
-  return content
-    .split(/\r?\n/)
-    .filter((line) => line.length > 0)
-    .map((line, index) => {
-      const match = line.match(/^(\d+)\t(.*)$/)
-      const fallbackLineNumber = startLine > 0 ? String(startLine + index) : ''
-      const lineNumber = match?.[1] ?? fallbackLineNumber
-      const text = match?.[2] ?? line
-      return {
-        id: `${index}-${lineNumber}-${text}`,
-        lineNumber,
-        text,
-      }
-    })
+const READ_TRUNCATED_BANNER = '[Truncated: PARTIAL view'
+
+// Strips ONLY the exact expected "${startLine + idx}\t" prefix per line without
+// trimEnd() dropping trailing blank lines, capped at expectedLines.
+function parseStructuredReadLines(
+  rawContent: string,
+  startLine: number,
+  expectedLines: number
+): FriendlyReadLine[] {
+  if (!rawContent || expectedLines <= 0) return []
+  const rawLines = rawContent.split(/\r?\n/)
+  if (rawLines.length > expectedLines && rawLines.at(-1) === '') {
+    rawLines.pop()
+  }
+  const lines: FriendlyReadLine[] = []
+  const baseLine = startLine > 0 ? startLine : 1
+  for (let i = 0; i < rawLines.length && lines.length < expectedLines; i++) {
+    const line = rawLines[i] ?? ''
+    if (line.startsWith(READ_TRUNCATED_BANNER)) break
+    const lineNumber = String(baseLine + lines.length)
+    const exactPrefix = `${lineNumber}\t`
+    if (line.startsWith(exactPrefix)) {
+      const text = line.slice(exactPrefix.length)
+      lines.push({ id: `${lines.length}-${lineNumber}-${text}`, lineNumber, text })
+    } else {
+      lines.push({ id: `${lines.length}--${line}`, lineNumber: '', text: line })
+    }
+  }
+  return lines
 }
 
-function buildReadView(parsedArgs: unknown, parsedResult: unknown): FriendlyReadView {
+function buildReadView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: ReadToolDisplayMeta
+): FriendlyReadView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
+  if (toolDisplay) {
+    const rawContent = typeof parsedResult === 'string' ? parsedResult : ''
+    const startLine = toolDisplay.start_line ?? getNumberField(args, ['offset'])
+    const unchanged = toolDisplay.unchanged === true
+    const numLines = toolDisplay.num_lines ?? 0
+    const lines = unchanged ? [] : parseStructuredReadLines(rawContent, startLine, numLines)
+    return {
+      kind: 'read',
+      displayName: '读取文件',
+      filePath:
+        toolDisplay.target || getStringField(args, ['file_path', 'filePath', 'path']).trim(),
+      offset: getStringField(args, ['offset']).trim(),
+      limit: getStringField(args, ['limit']).trim(),
+      type: unchanged ? 'file_unchanged' : '',
+      startLine,
+      numLines,
+      totalLines: toolDisplay.total_lines ?? 0,
+      content: rawContent,
+      lines,
+      unchanged,
+    }
+  }
+
   const result = isPlainObject(parsedResult) ? parsedResult : null
 
   const resultContent = result ? getStringField(result, ['content']).trimEnd() : ''
@@ -1143,7 +1110,7 @@ function buildReadView(parsedArgs: unknown, parsedResult: unknown): FriendlyRead
   const startLine =
     (result ? getNumberField(result, ['start_line', 'startLine']) : 0) ||
     getNumberField(args, ['offset'])
-  const lines = content ? parseReadLines(content, startLine) : []
+  const lines = content ? parseLegacyReadLines(content, startLine) : []
   const type = result ? getStringField(result, ['type']).trim() : ''
 
   return {
@@ -1386,19 +1353,28 @@ function buildCloudSyncView(
   }
 }
 
-const SKILL_PATTERN = /^<skill_content name="([^"]*)">/
-const SKILL_DIRECTORY_PATTERN = /\n\nSkill directory: (.+)/
-const SKILL_RESOURCE_PATTERN = /<file>(.*?)<\/file>/g
-
-// The backend's xmlEscape covers &, < and >.
-function unescapeXml(value: string): string {
-  return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-}
-
-// Result is the <skill_content> document formatSkillContent writes, or {error}.
-// The instruction body is for the model; the view shows what the skill brings along.
-function buildSkillView(parsedArgs: unknown, parsedResult: unknown): FriendlySkillView {
+// Structured skill metadata is used directly (never XML-unescaped); legacy results
+// fall back to parsing the <skill_content> XML document.
+function buildSkillView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: SkillToolDisplayMeta
+): FriendlySkillView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
+  if (toolDisplay) {
+    const directory = toolDisplay.directory ?? ''
+    const resources = toolDisplay.resources ? [...toolDisplay.resources] : []
+    return {
+      kind: 'skill',
+      displayName: '启用技能',
+      name: toolDisplay.target || getStringField(args, ['name']),
+      directory,
+      resources,
+      hasResult: true,
+      hasBundle: toolDisplay.has_bundle === true || !!directory || resources.length > 0,
+    }
+  }
+
   const view: FriendlySkillView = {
     kind: 'skill',
     displayName: '启用技能',
@@ -1408,20 +1384,12 @@ function buildSkillView(parsedArgs: unknown, parsedResult: unknown): FriendlySki
     hasResult: false,
     hasBundle: false,
   }
-  if (typeof parsedResult !== 'string') return view
-  const content = parsedResult.match(SKILL_PATTERN)
-  if (!content) return view
-  // The resource block follows the body, so only its tail is parsed.
-  const resourceStart = parsedResult.lastIndexOf('<skill_resources>')
+  const legacy = parseLegacySkillResult(parsedResult)
+  if (!legacy) return view
   view.hasResult = true
-  view.name = content[1] || view.name
-  view.directory = parsedResult.match(SKILL_DIRECTORY_PATTERN)?.[1]?.trim() ?? ''
-  view.resources =
-    resourceStart < 0
-      ? []
-      : [...parsedResult.slice(resourceStart).matchAll(SKILL_RESOURCE_PATTERN)].map((match) =>
-          unescapeXml(match[1] ?? '')
-        )
+  view.name = legacy.name || view.name
+  view.directory = legacy.directory
+  view.resources = legacy.resources
   view.hasBundle = !!view.directory || view.resources.length > 0
   return view
 }
@@ -1550,8 +1518,12 @@ export function buildFriendlyToolView(
   const requireComplete =
     (options.status === 'error' && options.errorAvailable === true) ||
     (options.status === 'done' && options.resultAvailable === true)
+  const hasResultError = !!getToolResultError(parsedResult)
   // A done call whose result is neither its contract nor {error} falls back to raw.
-  const settled = requireComplete && options.status === 'done' && !getToolResultError(parsedResult)
+  const settled = requireComplete && options.status === 'done' && !hasResultError
+  // Only settled, non-error calls consume structured toolDisplay metadata so
+  // streaming args and error states keep exact lifecycle precedence.
+  const toolDisplay = settled ? options.toolDisplay : undefined
 
   if (isTodoWriteToolName(toolName)) {
     const view = buildTodoWriteView(parsedArgs, options.todoMeta)
@@ -1561,20 +1533,28 @@ export function buildFriendlyToolView(
   }
 
   if (isCommandTool(toolName)) {
-    const view = buildCommandView(parsedArgs, parsedResult)
+    const commandDisplay =
+      toolDisplay?.kind === 'command' && !toolDisplay.action ? toolDisplay : undefined
+    const view = buildCommandView(parsedArgs, parsedResult, commandDisplay)
     return requireComplete && !view.command ? null : view
   }
 
   if (isStdinTool(toolName)) {
-    const view = buildStdinView(parsedArgs, parsedResult)
+    const stdinDisplay =
+      toolDisplay?.kind === 'command' &&
+      (toolDisplay.action === 'write' || toolDisplay.action === 'poll')
+        ? toolDisplay
+        : undefined
+    const view = buildStdinView(parsedArgs, parsedResult, stdinDisplay)
     return requireComplete && !view.sessionId ? null : view
   }
 
   if (isReadTool(toolName)) {
-    const view = buildReadView(parsedArgs, parsedResult)
+    const readDisplay = toolDisplay?.kind === 'read' ? toolDisplay : undefined
+    const view = buildReadView(parsedArgs, parsedResult, readDisplay)
     if (requireComplete && !view.filePath) return null
     // A failed read has no content but is complete: it shows as the file plus its error.
-    if (settled && !view.content && !view.unchanged) return null
+    if (settled && !readDisplay && !view.content && !view.unchanged) return null
     return view
   }
 
@@ -1591,20 +1571,25 @@ export function buildFriendlyToolView(
   }
 
   if (isGrepTool(toolName)) {
+    const grepDisplay = toolDisplay?.kind === 'grep' ? toolDisplay : undefined
+    const structured = grepDisplay ? buildGrepResultFromDisplay(parsedArgs, grepDisplay) : null
     const result =
-      typeof parsedResult === 'string' ? parseGrepResult(parsedArgs, parsedResult) : null
-    const view = buildGrepView(parsedArgs, result)
+      structured ??
+      (typeof parsedResult === 'string' ? parseGrepResult(parsedArgs, parsedResult) : null)
+    const view = buildGrepView(parsedArgs, result, structured ? grepDisplay?.mode : undefined)
     if (requireComplete && !view.pattern) return null
     if (settled && !result) return null
     return view
   }
 
   if (isGlobTool(toolName)) {
-    const view = buildGlobView(parsedArgs, parsedResult)
+    const globDisplay = toolDisplay?.kind === 'glob' ? toolDisplay : undefined
+    const view = buildGlobView(parsedArgs, parsedResult, globDisplay)
     if (requireComplete && !view.pattern) return null
     if (
       requireComplete &&
       options.status === 'done' &&
+      !globDisplay &&
       view.files.length === 0 &&
       !view.noMatches
     ) {
@@ -1613,12 +1598,19 @@ export function buildFriendlyToolView(
     return view
   }
 
+  const normalizedName = normalizeToolName(toolName)
+
   if (isListTool(toolName)) {
-    const view = buildListView(parsedArgs, parsedResult)
+    const treeDisplay = toolDisplay?.kind === 'tree' ? toolDisplay : undefined
+    const view = buildListView(parsedArgs, parsedResult, {
+      isTree: normalizedName === 'tree',
+      toolDisplay: treeDisplay,
+    })
     if (requireComplete && !view.path) return null
     if (
       requireComplete &&
       options.status === 'done' &&
+      !treeDisplay &&
       view.entries.length === 0 &&
       !view.noEntries
     ) {
@@ -1647,11 +1639,10 @@ export function buildFriendlyToolView(
     return view
   }
 
-  const normalizedName = normalizeToolName(toolName)
-
   if (normalizedName === CLOUD_TREE_TOOL_NAME) {
-    const view = buildCloudTreeView(parsedArgs, parsedResult)
-    return settled && view.entries.length === 0 && !view.noEntries ? null : view
+    const treeDisplay = toolDisplay?.kind === 'tree' ? toolDisplay : undefined
+    const view = buildCloudTreeView(parsedArgs, parsedResult, treeDisplay)
+    return settled && !treeDisplay && view.entries.length === 0 && !view.noEntries ? null : view
   }
 
   const cloudObjectAction = CLOUD_OBJECT_ACTIONS.get(normalizedName)
@@ -1661,25 +1652,29 @@ export function buildFriendlyToolView(
   }
 
   if (normalizedName === SKILL_TOOL_NAME) {
-    const view = buildSkillView(parsedArgs, parsedResult)
+    const skillDisplay = toolDisplay?.kind === 'skill' ? toolDisplay : undefined
+    const view = buildSkillView(parsedArgs, parsedResult, skillDisplay)
     return settled && !view.hasResult ? null : view
   }
 
   if (normalizedName === TASK_STOP_TOOL_NAME) {
-    const session = buildSessionStopView(parsedArgs, parsedResult)
+    const stopDisplay =
+      toolDisplay?.kind === 'command' && toolDisplay.action === 'stop' ? toolDisplay : undefined
+    const session = buildSessionStopView(parsedArgs, parsedResult, stopDisplay)
     if (session) return session
     const view = buildTaskStopView(parsedArgs, parsedResult)
     return settled && !view.status ? null : view
   }
 
-  if (normalizeToolName(toolName) === AGENT_TOOL_NAME) {
+  if (normalizedName === AGENT_TOOL_NAME) {
     const view = buildAgentView(parsedArgs, parsedResult, options)
     if (requireComplete && !view.prompt) return null
     return view
   }
 
   if (isWebSearchTool(toolName)) {
-    const view = buildWebSearchView(parsedArgs, parsedResult)
+    const searchDisplay = toolDisplay?.kind === 'web_search' ? toolDisplay : undefined
+    const view = buildWebSearchView(parsedArgs, parsedResult, searchDisplay)
     if (requireComplete && !view.query) return null
     if (settled && view.results.length === 0 && !view.noResults) return null
     return view
@@ -1690,6 +1685,7 @@ export function buildFriendlyToolView(
     requireComplete,
     settled,
     progress: options.progress,
+    toolDisplay,
   })
   if (unifiedFileView) return unifiedFileView
 

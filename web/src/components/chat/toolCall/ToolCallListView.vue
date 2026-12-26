@@ -42,11 +42,15 @@ const resultSummary = computed(() => {
   if (props.isRunning && !props.list.path) return '正在读取目录...'
   if (props.isRunning && props.list.entries.length === 0) return '正在列出目录...'
   if (props.list.noEntries) return '目录为空'
+  if (props.list.entries.length === 0 && props.list.truncated) return '目录扫描已截断'
   return ''
 })
 const listFooterSummary = computed(() => {
   const total = props.list.summary || `共 ${totalEntryCount.value} 项`
-  return hiddenEntryCount.value > 0 ? `...+${hiddenEntryCount.value}，${total}` : total
+  const base = hiddenEntryCount.value > 0 ? `...+${hiddenEntryCount.value}，${total}` : total
+  if (props.list.truncated) return `${base} · 结果已截断`
+  if (props.list.displayLimited) return `${base} · 仅展示部分结果`
+  return base
 })
 
 function entryIndent(depth: number): string {

@@ -76,22 +76,23 @@ func follow(ctx context.Context, sc toolrt.Scope, key execenv.StartKey, tl *doma
 const saveTimeout = 30 * time.Second
 
 // saveOutput saves out, the output a read of session took from offset
-// from, when it is over the budget, and returns the line that says where
-// it went or why it could not be saved; empty when it fits.
-func saveOutput(ctx context.Context, w execenv.World, session string, from int64, out string, maxTokens int) string {
+// from, when it is over the budget, and returns the saved file path (when
+// saved) plus the line that says where it went or why it could not be saved;
+// both empty when it fits.
+func saveOutput(ctx context.Context, w execenv.World, session string, from int64, out string, maxTokens int) (savedPath, savedLine string) {
 	if !domain.NeedsTruncation(out, maxTokens) {
-		return ""
+		return "", ""
 	}
 	if w == nil || !w.Capabilities().FS {
-		return domain.UnsavedNote(domain.UnsavedNoWorld)
+		return "", domain.UnsavedNote(domain.UnsavedNoWorld)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
 	path := execSpillPath(ctx, w, session, from)
 	if err := spill(ctx, w, path, out); err != nil {
-		return domain.UnsavedNote(err.Error())
+		return "", domain.UnsavedNote(err.Error())
 	}
-	return domain.SavedNote(path)
+	return path, domain.SavedNote(path)
 }
 
 // execSpillPath chooses the spill file path for the target world's OS: Unix

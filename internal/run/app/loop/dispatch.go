@@ -40,10 +40,11 @@ type gate struct {
 
 // scheduleBatch partitions keys in call order into alternating concurrent-safe
 // segments and single-call serial barriers. Calls absent from declared (when
-// non-nil) are routed to eino's UnknownToolsHandler and get no gate. Caller
-// holds mu.
+// non-nil) or activeTraits are scheduled as non-ordinary inactive calls so
+// they never create execution records or invoke real tools. Caller holds mu.
 func (a *attempt) scheduleBatch(keys []domain.CallKey, declared map[string]bool) []*segment {
 	a.gates = make(map[domain.CallKey]*gate, len(keys))
+	a.declared = declared
 	a.batchKeys = a.batchKeys[:0]
 	a.preClosed = map[domain.CallKey]string{}
 	a.batchErr = nil
@@ -55,11 +56,11 @@ func (a *attempt) scheduleBatch(keys []domain.CallKey, declared map[string]bool)
 	)
 	for _, k := range keys {
 		c := a.calls[k]
-		if declared != nil && !declared[c.Name] {
-			continue
-		}
 		a.batchKeys = append(a.batchKeys, k)
 		t, active := a.activeTraits[c.Name]
+		if declared != nil && !declared[c.Name] {
+			active = false
+		}
 		t = toolsdomain.CallTraits(c.Name, c.Args, t)
 		safe := !active || domain.TraitsOf(t).ConcurrentSafe
 		done := make(chan struct{})
@@ -341,15 +342,20 @@ func backgroundDisplay(d json.RawMessage, exec kernel.ExecID) json.RawMessage {
 
 // mergeDisplay is display d with the keys of extra added over it, as a
 // granted approval's card joins what the call it resumed wrote; a d that
-// is not an object stays as it is (recordLocked reports it), and an extra
-// that is not one adds nothing.
+// is not a JSON object (including JSON null) stays as it is (recordLocked
+// reports it), and an extra that is not an object adds nothing.
 func mergeDisplay(d, extra json.RawMessage) json.RawMessage {
 	m := map[string]json.RawMessage{}
-	if len(d) > 0 && json.Unmarshal(d, &m) != nil {
+	if len(d) > 0 {
+		if json.Unmarshal(d, &m) != nil || m == nil {
+			return d
+		}
+	}
+	if len(extra) == 0 {
 		return d
 	}
 	add := map[string]json.RawMessage{}
-	if json.Unmarshal(extra, &add) != nil {
+	if json.Unmarshal(extra, &add) != nil || add == nil {
 		return d
 	}
 	maps.Copy(m, add)

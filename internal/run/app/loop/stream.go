@@ -3,7 +3,6 @@ package loop
 import (
 	"context"
 
-	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -21,47 +20,6 @@ type streamState struct {
 	started         map[int]string
 	think           thinkTimer
 	timing          wire.ContentTiming
-}
-
-// teeModel shows every chunk of the open round as it arrives (WrapModel).
-// The model retries and switches channels under it: each try calls it
-// again. What an earlier try of the round showed is kept and folded once a
-// later try shows something that replaces it (restartRound); a try that
-// shows nothing leaves the round as it was, for a stop or a failure to
-// commit as the run's last partial round.
-type teeModel struct {
-	inner einomodel.BaseChatModel
-	a     *attempt
-}
-
-// Generate shows a whole response, which is a cumulative snapshot of the
-// round: only what it adds to what the round has shown is emitted.
-func (m *teeModel) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
-	m.a.holdThought()
-	out, err := m.inner.Generate(ctx, in, opts...)
-	if err != nil {
-		return out, err
-	}
-	if err := m.a.restartRound(ctx); err != nil {
-		return nil, err
-	}
-	m.a.snapshot(out)
-	return out, nil
-}
-
-func (m *teeModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
-	m.a.holdThought()
-	sr, err := m.inner.Stream(ctx, in, opts...)
-	if err != nil {
-		return nil, err
-	}
-	if err := m.a.restartRound(ctx); err != nil {
-		sr.Close()
-		return nil, err
-	}
-	return schema.StreamReaderWithConvert(sr, func(c *schema.Message) (*schema.Message, error) {
-		return m.a.chunk(c), nil
-	}), nil
 }
 
 // holdThought ends the open thought as a try starts, so the wait for the
@@ -114,32 +72,6 @@ func (a *attempt) chunk(c *schema.Message) *schema.Message {
 		a.show(c)
 	}
 	return c
-}
-
-// snapshot shows the part of the cumulative message c that the round has
-// not shown yet. A text that does not extend what was shown is dropped and
-// logged; calls already started keep the arguments they showed.
-func (a *attempt) snapshot(c *schema.Message) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.round == nil || c == nil {
-		return
-	}
-	a.got = []*schema.Message{c}
-	d := &schema.Message{Role: c.Role}
-	var ok bool
-	if d.ReasoningContent, ok = domain.SnapshotDelta(a.stream.thought, c.ReasoningContent); !ok {
-		a.d.log.Warn("snapshot reasoning diverged from the shown text; delta dropped", "run", a.spec.Run)
-	}
-	if d.Content, ok = domain.SnapshotDelta(a.partial, replyText(c)); !ok {
-		a.d.log.Warn("snapshot text diverged from the shown text; delta dropped", "run", a.spec.Run)
-	}
-	for i, tc := range c.ToolCalls {
-		if _, shown := a.stream.started[indexOf(i, tc)]; !shown {
-			d.ToolCalls = append(d.ToolCalls, tc)
-		}
-	}
-	a.show(d)
 }
 
 func indexOf(i int, tc schema.ToolCall) int {

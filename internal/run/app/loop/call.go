@@ -56,14 +56,15 @@ func (a *attempt) runCall(ctx context.Context, k domain.CallKey) (text string, e
 	if isClosed {
 		return closedText, nil
 	}
-	if !active {
-		return a.runInactive(ctx, k, c, preAdopted, timeline)
-	}
-
+	// Adopt the segment before any call in it (including inactive/deferred calls)
+	// commits results, so ExpectedSeq cannot drift against AdoptExecs.
 	if g != nil {
 		if err = a.adoptSegment(ctx, g.seg); err != nil {
 			return "", err
 		}
+	}
+	if !active {
+		return a.runInactive(ctx, k, c, preAdopted, timeline)
 	}
 
 	// A stop can arrive while the segment is taking its leases.
@@ -120,6 +121,9 @@ func (a *attempt) callSetup(k domain.CallKey) (c callInfo, ok bool, rawTraits to
 		return
 	}
 	rawTraits, active = a.activeTraits[c.Name]
+	if a.declared != nil && !a.declared[c.Name] {
+		active = false
+	}
 	rawTraits = toolsdomain.CallTraits(c.Name, c.Args, rawTraits)
 	if !active {
 		preAdopted = a.preAdopted[k]

@@ -170,6 +170,122 @@ export interface TodoMeta {
   completed?: TodoStepRef[]
 }
 
+export interface CommandToolDisplayMeta {
+  kind: 'command'
+  action?: 'write' | 'poll' | 'stop'
+  session_id?: string
+  exited: boolean
+  exit_code?: number
+  saved_path?: string
+  header_lines?: number
+  notes?: string[]
+  aborted?: boolean
+  lost?: boolean
+}
+
+export interface GrepCountDisplayItem {
+  file: string
+  count: number
+}
+
+export interface GrepLineDisplayItem {
+  file: string
+  line: number
+  text: string
+  is_match?: boolean
+}
+
+export interface GrepToolDisplayMeta {
+  kind: 'grep'
+  mode: 'files_with_matches' | 'count' | 'content'
+  filenames?: string[]
+  counts?: GrepCountDisplayItem[]
+  matches?: GrepLineDisplayItem[]
+  num_files: number
+  num_matches: number
+  truncated?: boolean
+  display_limited?: boolean
+  no_matches?: boolean
+}
+
+export interface GlobToolDisplayMeta {
+  kind: 'glob'
+  files?: string[]
+  total: number
+  truncated?: boolean
+  display_limited?: boolean
+  no_matches?: boolean
+}
+
+export interface TreeDisplayEntry {
+  name: string
+  path: string
+  is_dir?: boolean
+  depth?: number
+  size?: string
+}
+
+export interface TreeToolDisplayMeta {
+  kind: 'tree'
+  target?: string
+  entries?: TreeDisplayEntry[]
+  total: number
+  truncated?: boolean
+  display_limited?: boolean
+}
+
+export interface DeleteToolDisplayMeta {
+  kind: 'delete'
+  target: string
+  is_dir?: boolean
+  deleted_count?: number
+}
+
+export interface ReadToolDisplayMeta {
+  kind: 'read'
+  target: string
+  start_line?: number
+  num_lines?: number
+  total_lines?: number
+  truncated?: boolean
+  unchanged?: boolean
+}
+
+export interface WebSearchDisplayHit {
+  title: string
+  url: string
+  snippet?: string
+}
+
+export interface WebSearchToolDisplayMeta {
+  kind: 'web_search'
+  query: string
+  results?: WebSearchDisplayHit[]
+  result_count: number
+  truncated?: boolean
+  display_limited?: boolean
+}
+
+export interface SkillToolDisplayMeta {
+  kind: 'skill'
+  target: string
+  directory?: string
+  has_bundle?: boolean
+  resources?: string[]
+  truncated?: boolean
+}
+
+// Backend-authored structured tool display metadata persisted under display.tool_display.
+export type ToolDisplayMeta =
+  | CommandToolDisplayMeta
+  | GrepToolDisplayMeta
+  | GlobToolDisplayMeta
+  | TreeToolDisplayMeta
+  | DeleteToolDisplayMeta
+  | ReadToolDisplayMeta
+  | WebSearchToolDisplayMeta
+  | SkillToolDisplayMeta
+
 // Live-only tool progress: a transfer (cloud_pull / cloud_push), or a sub-agent's
 // round (Agent); never persisted.
 export interface ToolProgressMeta {
@@ -361,6 +477,7 @@ export interface ToolCallState {
     subagent?: SubagentMeta
     imageGen?: ImageGenMeta
     todo?: TodoMeta
+    toolDisplay?: ToolDisplayMeta
   }
 }
 

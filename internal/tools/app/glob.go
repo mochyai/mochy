@@ -46,52 +46,61 @@ func globFiles(cloud CloudSpace) toolrt.Tool {
 		dirLead = "Directory in the active environment or File Space (space:/) to search in."
 	}
 	pathDesc := dirLead + ` Omit to use the current working directory (do not pass "null" or "undefined").`
-	return fn{
+	return outcomeTool{
 		info: info(ToolGlob, globDesc(hasSpace), map[string]*schema.ParameterInfo{
 			"pattern": str("The glob pattern to match files against"),
 			"path":    str(pathDesc),
 		}, "pattern"),
 		traits: pure(GroupFS, tool.Yes, tool.Needs{}),
-		run: func(ctx context.Context, sc toolrt.Scope, args string) (string, error) {
-			var a domain.GlobArgs
-			if err := decode(args, &a); err != nil {
-				return "", err
+		run: func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
+			text, disp, err := runGlob(ctx, cloud, sc, args)
+			if disp == nil {
+				return displayOutcome(ctx, text, nil, err)
 			}
-			if a.Pattern == "" {
-				return "", errPatternRequired
-			}
-			perms := fsPerms(sc, cloud)
-			if spaceGlob(a) {
-				if cloud == nil {
-					return "", errCloudUnavailable
-				}
-				if !perms.AllowSpaceFS {
-					return "", errSpaceFSDenied
-				}
-				return globCloud(ctx, cloud, sc, a)
-			}
-			for _, p := range []string{a.Pattern, a.Path} {
-				if _, err := worldPath(p); err != nil {
-					return "", err
-				}
-			}
-			if !perms.AllowNativeFS {
-				return "", errNativeFSDenied
-			}
-			if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-				return "", fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-			}
-			fsys, err := worldFS(sc)
-			if err != nil {
-				return "", err
-			}
-			files, truncated, err := glob(ctx, fsys, sc.PathPolicy, a)
-			if err != nil {
-				return "", err
-			}
-			return domain.GlobText(files, truncated), nil
+			return displayOutcome(ctx, text, *disp, err)
 		},
 	}
+}
+
+func runGlob(ctx context.Context, cloud CloudSpace, sc toolrt.Scope, args string) (string, *domain.GlobDisplay, error) {
+	var a domain.GlobArgs
+	if err := decode(args, &a); err != nil {
+		return "", nil, err
+	}
+	if a.Pattern == "" {
+		return "", nil, errPatternRequired
+	}
+	perms := fsPerms(sc, cloud)
+	if spaceGlob(a) {
+		if cloud == nil {
+			return "", nil, errCloudUnavailable
+		}
+		if !perms.AllowSpaceFS {
+			return "", nil, errSpaceFSDenied
+		}
+		return globCloud(ctx, cloud, sc, a)
+	}
+	for _, p := range []string{a.Pattern, a.Path} {
+		if _, err := worldPath(p); err != nil {
+			return "", nil, err
+		}
+	}
+	if !perms.AllowNativeFS {
+		return "", nil, errNativeFSDenied
+	}
+	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
+		return "", nil, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
+	}
+	fsys, err := worldFS(sc)
+	if err != nil {
+		return "", nil, err
+	}
+	files, truncated, err := glob(ctx, fsys, sc.PathPolicy, a)
+	if err != nil {
+		return "", nil, err
+	}
+	disp := domain.NewGlobDisplay(files, truncated)
+	return domain.GlobText(files, truncated), &disp, nil
 }
 
 // globHit is a matched file: its path relative to the world root and its
@@ -259,46 +268,46 @@ func spaceDir(raw string) (filesdomain.Path, error) {
 
 // globCloud matches files in the owner's space using bounded paginated
 // metadata enumeration via Space.Walk (zero object-store GETs).
-func globCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, a domain.GlobArgs) (string, error) {
+func globCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, a domain.GlobArgs) (string, *domain.GlobDisplay, error) {
 	if space == nil {
-		return "", errCloudUnavailable
+		return "", nil, errCloudUnavailable
 	}
 	dirKey, pattern, ok, err := domain.SpaceGlob(a.Pattern)
 	if err != nil {
-		return "", fmt.Errorf("glob search failed: %w", err)
+		return "", nil, fmt.Errorf("glob search failed: %w", err)
 	}
 	if ok && a.Path != "" {
 		explicitDir, err := spaceDir(a.Path)
 		if err != nil {
-			return "", fmt.Errorf("glob search failed: %w", err)
+			return "", nil, fmt.Errorf("glob search failed: %w", err)
 		}
 		if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathRead, explicitDir.String()); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if err := checkCloudNotFile(ctx, space, sc.Owner, explicitDir, a.Path); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	if !ok {
 		ref, err := resourceuri.Parse(a.Path)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if _, err := worldPath(a.Pattern); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		dirKey, pattern = ref.Path, a.Pattern
 	}
 	dirPath, err := parseCloudDir(dirKey)
 	if err != nil {
-		return "", fmt.Errorf("glob search failed: %w", err)
+		return "", nil, fmt.Errorf("glob search failed: %w", err)
 	}
 	if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathRead, dirPath.String()); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	m, err := domain.NewGlobMatcher(domain.ExpandBraces(pattern))
 	if err != nil {
-		return "", fmt.Errorf("glob search failed: %w", err)
+		return "", nil, fmt.Errorf("glob search failed: %w", err)
 	}
 	if len(m.Exprs()) == 0 {
 		disp := a.Path
@@ -306,9 +315,10 @@ func globCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, a domain.
 			disp = resourceuri.FormatSpace(dirPath.String())
 		}
 		if err := checkCloudNotFile(ctx, space, sc.Owner, dirPath, disp); err != nil {
-			return "", err
+			return "", nil, err
 		}
-		return domain.GlobText(nil, false), nil
+		d := domain.NewGlobDisplay(nil, false)
+		return domain.GlobText(nil, false), &d, nil
 	}
 
 	var (
@@ -353,7 +363,7 @@ func globCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, a domain.
 		return nil
 	})
 	if walkErr != nil && !errors.Is(walkErr, errGlobLimit) {
-		return "", fmt.Errorf("glob search failed: %w", walkErr)
+		return "", nil, fmt.Errorf("glob search failed: %w", walkErr)
 	}
 	if sawExactFile && !sawChild {
 		disp := a.Path
@@ -361,7 +371,7 @@ func globCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, a domain.
 			disp = resourceuri.FormatSpace(dirPath.String())
 		}
 		//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
-		return "", fmt.Errorf("Path is not a directory: %s", disp)
+		return "", nil, fmt.Errorf("Path is not a directory: %s", disp)
 	}
 	slices.SortFunc(hits, func(x, y globHit) int {
 		return cmp.Or(y.mtime.Compare(x.mtime), strings.Compare(x.rel, y.rel))
@@ -371,11 +381,13 @@ func globCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, a domain.
 		hits = hits[:domain.GlobMaxResults]
 	}
 	if len(hits) == 0 && truncated {
-		return "No files found\n(Results are truncated after reaching the File Space scan limit. Consider using a more specific path or pattern.)", nil
+		d := domain.NewGlobDisplay(nil, true)
+		return "No files found\n(Results are truncated after reaching the File Space scan limit. Consider using a more specific path or pattern.)", &d, nil
 	}
 	files := make([]string, 0, len(hits))
 	for _, h := range hits {
 		files = append(files, resourceuri.FormatSpace(h.rel))
 	}
-	return domain.GlobText(files, truncated), nil
+	d := domain.NewGlobDisplay(files, truncated)
+	return domain.GlobText(files, truncated), &d, nil
 }

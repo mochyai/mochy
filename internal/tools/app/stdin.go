@@ -35,6 +35,11 @@ type outcomeTool struct {
 
 func (t outcomeTool) Info(context.Context) (*schema.ToolInfo, error) { return t.info, nil }
 func (t outcomeTool) Traits() tool.Traits                            { return t.traits }
+func (t outcomeTool) Run(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
+	return t.run(ctx, sc, args)
+}
+
+var _ toolrt.OutcomeRunner = outcomeTool{}
 
 // InvokableRun exists only to satisfy eino's tool interface; Execute runs
 // the tool through run.
@@ -122,13 +127,17 @@ func (x stdin) interact(ctx context.Context, sc toolrt.Scope, a stdinArgs) (tool
 				return toolrt.Outcome{}, fmt.Errorf("look up notice for %s: %w", id, err)
 			}
 			if ok {
-				return toolrt.Outcome{
+				o := toolrt.Outcome{
 					Result: textResult(text),
 					WithdrawNotice: &toolrt.NoticeWithdraw{
 						Item:     notice,
 						Fallback: toolrt.ErrorText(endedErr),
 					},
-				}, nil
+				}
+				if disp, ok := domain.ParseCommandNoticeDisplay("poll", id, text); ok {
+					o.Display = withDisplay(nil, domain.ToolDisplayKey, disp)
+				}
+				return o, nil
 			}
 		}
 		return toolrt.Outcome{}, endedErr
@@ -190,13 +199,21 @@ func (x stdin) interact(ctx context.Context, sc toolrt.Scope, a stdinArgs) (tool
 	}
 	out, end := tl.Unread(sess.Read.Offset, exit != nil)
 	p := domain.Poll{Output: out, Wall: x.clock.Now().Sub(start), Exited: exit != nil}
+	aborted, lost := false, false
 	if exit != nil {
 		p.ExitCode = domain.ExitCode(exit.Code, exit.Signal)
+		aborted, lost = exit.Aborted, exit.Lost
 	}
-	saved := saveOutput(ctx, w, id, sess.Read.Offset, out, a.MaxOutputTokens)
+	savedPath, savedLine := saveOutput(ctx, w, id, sess.Read.Offset, out, a.MaxOutputTokens)
+	action := "poll"
+	if a.Chars != "" {
+		action = "write"
+	}
+	text, disp := domain.FormatPollWithDisplay(action, id, "", p, a.MaxOutputTokens, savedPath, savedLine, aborted, lost)
 	return toolrt.Outcome{
-		Result: textResult(domain.FormatPoll(id, p, a.MaxOutputTokens, saved)),
-		Read:   &tool.ProcessRead{Session: sess.View.ID, Offset: end, Exit: exit != nil},
+		Result:  textResult(text),
+		Display: withDisplay(nil, domain.ToolDisplayKey, disp),
+		Read:    &tool.ProcessRead{Session: sess.View.ID, Offset: end, Exit: exit != nil},
 	}, nil
 }
 
@@ -353,7 +370,11 @@ func taskStop(s Sessions, stopper toolrt.TaskStopper) toolrt.Tool {
 			case out.View.Tool == ToolExecCommand && out.Stopped && out.View.Status == execapp.TaskRunning:
 				return errorOutcome(errors.New("could not confirm the process stopped")), nil
 			case out.View.Tool == ToolExecCommand && out.Stopped:
-				return textOutcome(out.Result), nil
+				o := textOutcome(out.Result)
+				if disp, ok := domain.ParseCommandNoticeDisplay("stop", string(id), out.Result); ok {
+					o.Display = withDisplay(nil, domain.ToolDisplayKey, disp)
+				}
+				return o, nil
 			}
 			view, err := json.Marshal(out.View)
 			if err != nil {

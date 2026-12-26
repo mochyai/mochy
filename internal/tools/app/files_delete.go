@@ -52,31 +52,31 @@ func deleteFile(cloud CloudSpace) toolrt.Tool {
 			Group:          GroupFS,
 			Needs:          tool.Needs{},
 		},
-		run: textOnly(func(ctx context.Context, sc toolrt.Scope, args string) (string, *tool.FileState, error) {
+		run: func(ctx context.Context, sc toolrt.Scope, args string) (fileOutput, *tool.FileState, error) {
 			var a deleteArgs
 			if err := decode(args, &a); err != nil {
-				return "", nil, err
+				return fileOutput{}, nil, err
 			}
 			if a.FilePath == "" {
-				return "", nil, domain.ErrNoFilePath
+				return fileOutput{}, nil, domain.ErrNoFilePath
 			}
 			ref, err := resourceuri.Parse(a.FilePath)
 			if err != nil {
-				return "", nil, err
+				return fileOutput{}, nil, err
 			}
 			if ref.Kind == resourceuri.KindAttachment {
 				if cloud == nil {
-					return "", nil, errors.New("an attachment:/ reference is read-only and cannot be deleted")
+					return fileOutput{}, nil, errors.New("an attachment:/ reference is read-only and cannot be deleted")
 				}
-				return "", nil, errors.New("an attachment:/ reference cannot be deleted; delete the file in space:/ instead")
+				return fileOutput{}, nil, errors.New("an attachment:/ reference cannot be deleted; delete the file in space:/ instead")
 			}
 			perms := fsPerms(sc, cloud)
 			if ref.Kind == resourceuri.KindSpace {
 				if cloud == nil {
-					return "", nil, errCloudUnavailable
+					return fileOutput{}, nil, errCloudUnavailable
 				}
 				if !perms.AllowSpaceFS {
-					return "", nil, errSpaceFSDenied
+					return fileOutput{}, nil, errSpaceFSDenied
 				}
 				if a.Recursive || ref.Dir {
 					return deleteCloudDir(ctx, cloud, sc, a.FilePath, ref, a.Recursive)
@@ -84,68 +84,71 @@ func deleteFile(cloud CloudSpace) toolrt.Tool {
 				return deleteCloud(ctx, cloud, sc, a.FilePath, ref)
 			}
 			if !perms.AllowNativeFS {
-				return "", nil, errNativeFSDenied
+				return fileOutput{}, nil, errNativeFSDenied
 			}
 			if a.Recursive {
 				if cloud == nil {
-					return "", nil, errors.New("recursive Delete is not supported in the active environment; delete a single file or use exec_command")
+					return fileOutput{}, nil, errors.New("recursive Delete is not supported in the active environment; delete a single file or use exec_command")
 				}
-				return "", nil, errors.New("recursive Delete is only supported for space:/ directories; in the active environment delete a single file or use exec_command")
+				return fileOutput{}, nil, errors.New("recursive Delete is only supported for space:/ directories; in the active environment delete a single file or use exec_command")
 			}
 			f, _, exists, unlock, err := openWritable(ctx, sc, ref.Path)
 			if err != nil {
-				return "", nil, err
+				return fileOutput{}, nil, err
 			}
 			defer unlock()
 			return f.remove(ctx, sc, exists)
-		}),
+		},
 	}
 }
 
-func (f worldFile) remove(ctx context.Context, sc toolrt.Scope, exists bool) (string, *tool.FileState, error) {
+func (f worldFile) remove(ctx context.Context, sc toolrt.Scope, exists bool) (fileOutput, *tool.FileState, error) {
 	if !exists {
-		return "", nil, f.notExist(ctx)
+		return fileOutput{}, nil, f.notExist(ctx)
 	}
 	w, err := f.witness(sc)
 	if err != nil {
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	err = f.fs.Remove(execenv.WithCommitCheck(ctx, f.commit), f.t, execenv.IfVersion(execenv.Version(w.Version)))
 	switch {
 	case err == nil:
 		s := f.state("")
 		s.Invalid = true
-		return "File deleted successfully: " + f.t.DisplayPath, s, nil
+		return fileOutput{
+			text:    "File deleted successfully: " + f.t.DisplayPath,
+			display: withDisplay(nil, domain.ToolDisplayKey, domain.NewDeleteDisplay(f.t.DisplayPath, false, 1)),
+		}, s, nil
 	case conflict(err):
-		return "", nil, errModified
+		return fileOutput{}, nil, errModified
 	case errors.Is(err, toolrt.ErrPathDenied):
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	s := f.state("")
 	s.Invalid = true
 	ncErr := &domain.NotConfirmedError{Delete: true, Path: f.t.DisplayPath, Err: err}
-	return "", s, ncErr
+	return fileOutput{}, s, ncErr
 }
 
-func deleteCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, display string, ref resourceuri.Parsed) (string, *tool.FileState, error) {
+func deleteCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, display string, ref resourceuri.Parsed) (fileOutput, *tool.FileState, error) {
 	f, unlock, err := openCloudFile(ctx, space, sc, display, ref, false)
 	if err != nil {
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	defer unlock()
 	v, exists, err := f.stat(ctx)
 	if err != nil {
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	if !exists {
-		return "", nil, f.notExist()
+		return fileOutput{}, nil, f.notExist()
 	}
 	w, err := f.witness(sc)
 	if err != nil {
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	if w.Version != string(v.Token) {
-		return "", nil, errModified
+		return fileOutput{}, nil, errModified
 	}
 	check := f.policy.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: f.path.String()})
 	err = f.space.DeleteEntryWithImpact(ctx, f.owner, f.path, filesdomain.EntryToken(w.Version), false, "", check)
@@ -153,50 +156,57 @@ func deleteCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, display
 	case err == nil:
 		s := f.state("")
 		s.Invalid = true
-		return "File deleted successfully: " + f.display, s, nil
+		return fileOutput{
+			text:    "File deleted successfully: " + f.display,
+			display: withDisplay(nil, domain.ToolDisplayKey, domain.NewDeleteDisplay(f.display, false, 1)),
+		}, s, nil
 	case isDeleteConfirmErr(err):
-		return "", nil, fmt.Errorf("cannot delete %s: file is actively referenced by conversation history; ask the user to confirm deletion in File Space (%w)", f.display, err)
+		return fileOutput{}, nil, fmt.Errorf("cannot delete %s: file is actively referenced by conversation history; ask the user to confirm deletion in File Space (%w)", f.display, err)
 	case errors.Is(err, filesdomain.ErrVersionConflict), errors.Is(err, filesdomain.ErrNotFound):
-		return "", nil, errModified
+		return fileOutput{}, nil, errModified
 	case cloudPutRefused(err):
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	s := f.state("")
 	s.Invalid = true
 	ncErr := &domain.NotConfirmedError{Delete: true, Path: f.display, Err: err}
-	return "", s, ncErr
+	return fileOutput{}, s, ncErr
 }
 
-func deleteCloudDir(ctx context.Context, space CloudSpace, sc toolrt.Scope, display string, ref resourceuri.Parsed, recursive bool) (string, *tool.FileState, error) {
+func deleteCloudDir(ctx context.Context, space CloudSpace, sc toolrt.Scope, display string, ref resourceuri.Parsed, recursive bool) (fileOutput, *tool.FileState, error) {
 	if !recursive {
-		return "", nil, fmt.Errorf("%s is a directory; pass recursive: true to delete a directory in space:/", display)
+		return fileOutput{}, nil, fmt.Errorf("%s is a directory; pass recursive: true to delete a directory in space:/", display)
 	}
 	dir, err := filesdomain.ParseDir(ref.Path)
 	if err != nil {
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	if dir.IsRoot() {
-		return "", nil, errors.New("cannot recursively delete the space:/ root directory")
+		return fileOutput{}, nil, errors.New("cannot recursively delete the space:/ root directory")
 	}
 	if isAgentsPath(dir.String()) {
-		return "", nil, fmt.Errorf("%w: recursive deletion under space:/.agents/ is not permitted", toolrt.ErrPathDenied)
+		return fileOutput{}, nil, fmt.Errorf("%w: recursive deletion under space:/.agents/ is not permitted", toolrt.ErrPathDenied)
 	}
 	if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, dir.String()); err != nil {
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	// Verify every descendant path passes PathPolicy before deleting.
 	if err := space.Walk(ctx, sc.Owner, dir, func(e filesdomain.EntryView) error {
 		return sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, e.Path.String())
 	}); err != nil {
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
 	check := sc.PathPolicy.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: dir.String()})
 	n, err := space.DeleteTreeWithImpact(ctx, sc.Owner, dir, false, "", check)
 	if isDeleteConfirmErr(err) {
-		return "", nil, fmt.Errorf("cannot delete %s: one or more files are actively referenced by conversation history; ask the user to confirm deletion in File Space (%w)", resourceuri.FormatSpace(dir.String()+"/"), err)
+		return fileOutput{}, nil, fmt.Errorf("cannot delete %s: one or more files are actively referenced by conversation history; ask the user to confirm deletion in File Space (%w)", resourceuri.FormatSpace(dir.String()+"/"), err)
 	}
 	if err != nil {
-		return "", nil, err
+		return fileOutput{}, nil, err
 	}
-	return fmt.Sprintf("Directory deleted successfully: %s (%d files)", resourceuri.FormatSpace(dir.String()+"/"), n), nil, nil
+	target := resourceuri.FormatSpace(dir.String() + "/")
+	return fileOutput{
+		text:    fmt.Sprintf("Directory deleted successfully: %s (%d files)", target, n),
+		display: withDisplay(nil, domain.ToolDisplayKey, domain.NewDeleteDisplay(target, true, n)),
+	}, nil, nil
 }

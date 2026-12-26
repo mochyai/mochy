@@ -223,7 +223,7 @@ func (c *Catalog) background(ctx context.Context, t toolrt.Resumable, inv toolrt
 	if o.Result != nil {
 		receipt = resultText(o.Result)
 	}
-	return toolrt.Outcome{Result: textResult(receipt), Deferred: &d, Read: o.Read}, nil
+	return toolrt.Outcome{Result: textResult(receipt), Display: o.Display, Deferred: &d, Read: o.Read}, nil
 }
 
 // releasing gives a final result of the process key in w its Release

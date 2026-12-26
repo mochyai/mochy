@@ -170,15 +170,22 @@ func spill(ctx context.Context, w execenv.World, path, text string) error {
 }
 
 // withDisplay is display with key set to v. A display that is not a JSON
-// object is replaced: every tool writes an object.
+// object (including JSON null) is replaced: every tool writes an object.
+// Any tool_display payload that still exceeds MaxToolDisplayBytes after
+// per-tool trimming is omitted cleanly so rows and SSE streams stay bounded.
 func withDisplay(display json.RawMessage, key string, v any) json.RawMessage {
-	m := map[string]json.RawMessage{}
-	if len(display) > 0 && json.Unmarshal(display, &m) != nil {
-		m = map[string]json.RawMessage{}
-	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return display
+	}
+	if key == domain.ToolDisplayKey && len(b) > domain.MaxToolDisplayBytes {
+		return display
+	}
+	m := map[string]json.RawMessage{}
+	if len(display) > 0 {
+		if json.Unmarshal(display, &m) != nil || m == nil {
+			m = map[string]json.RawMessage{}
+		}
 	}
 	m[key] = b
 	out, err := json.Marshal(m)

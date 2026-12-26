@@ -1,6 +1,6 @@
 # eino 与 eino-ext
 
-eino 框架（`github.com/cloudwego/eino`，主要用 adk）和模型适配库 eino-ext 的行为事实。路径相对仓库根目录。当前版本见 `go.mod`：eino v0.9.22。各协议行都已不用 eino-ext，下文 eino-ext 的条目只作历史参照。
+eino 框架（`github.com/cloudwego/eino`，运行循环直接用 `schema` 与 `components/model`，`model/app` 的 `Router.RunInternal` 与 `Bound.Failover` 仍保留 `adk` 类型）和模型适配库 eino-ext 的行为事实。路径相对仓库根目录。当前版本见 `go.mod`：eino v0.9.22。各协议行都已不用 eino-ext，下文 eino-ext 的条目只作历史参照。
 
 ## adk
 
@@ -15,7 +15,7 @@ eino 框架（`github.com/cloudwego/eino`，主要用 adk）和模型适配库 e
 
 - 事实：adk 给模型套包装的顺序是 failover 在最外，然后 retry，然后用户注册的 handler，最里面是模型。`BeforeModelRewriteState` 在 retry 之外执行，重试时不会再执行一遍。
 - 后果：在 `BeforeModelRewriteState` 里做的事（比如从收件箱取新消息）每次模型调用只做一次，重试复用同一份状态；在 handler 里做的事则每次重试都会重做。
-- 我们的处理：当前代码不用 adk 的 retry，只用 failover：`model/app/call.go` 的 `Bind` 返回 `ModelFailoverConfig`，要不要换候选由同文件的 `shouldFailover` 判断。停靠、让出、领取新输入这类每次模型调用前只做一次的边界动作，放在 `run/app/loop/loop.go` 的 `BeforeModelRewriteState`。
+- 我们的处理：当前代码不用 adk 的 retry，会话运行循环（`run/app/loop`）也不再经 `adk.Runner`/`adk.ChatModelAgent`，而是由 `run/app/loop/drive.go` 与 `run.go` 直接驱动 `BaseChatModel.Stream` 与 `Bound.Failover`；停靠、让出、领取新输入与压缩边界统一由 `Drive` 单循环调用 `boundary()` 处理。`model/app/call.go` 的 `Bind` 仍返回 `ModelFailoverConfig`，要不要换候选由同文件的 `shouldFailover` 判断。
 - 适用：eino v0.9.21 读源码，v0.9.22 结构相同。
 
 ### retry 的 ShouldRetry 会读完整条流再判断
@@ -43,14 +43,14 @@ eino 框架（`github.com/cloudwego/eino`，主要用 adk）和模型适配库 e
 
 - 事实：`adk.TurnLoop` 的抢占只发生在轮次边界。
 - 后果：用它做“用户插话立刻进入当前轮”做不到，插话要等这一轮跑完。
-- 我们的处理：不用 TurnLoop，在每次模型调用前的边界上处理新输入（`run/app/loop/loop.go` 的 `BeforeModelRewriteState`）。
+- 我们的处理：不用 TurnLoop，会话运行循环直接由 `run/app/loop/drive.go` 在每次模型调用前的 `boundary()` 边界处理新输入。
 - 适用：eino v0.9.21 实测。
 
 ### ChatModelAgentConfig.MaxIterations <= 0 静默退化为 20 轮
 
 - 事实：adk 的 `ChatModelAgent` 在构建运行循环时写的是 `maxIter := 20; if config.maxIterations > 0 { maxIter = config.maxIterations }`（adk `react.go`）。只要 `ChatModelAgentConfig.MaxIterations <= 0`（包括不填零值 `0`），循环都会在跑满 20 轮模型调用后静默返回 `adk.ErrExceedMaxIterations`，而不是“不限轮数”。
 - 后果：调用方若按 Go 习惯用 `0` 表示“不设最大轮数上限”，长任务会在第 20 轮被意外截断为 `budget_exhausted`。
-- 我们的处理：在构造 `adk.ChatModelAgentConfig` 的统一适配函数 `model/app/internal.go` 的 `ADKMaxIterations(limit)` 中，把 `<= 0` 映射为 `math.MaxInt`。会话运行循环保留可选的 `MaxRounds` 封顶能力但默认均不设上限（`MaxRounds = 0` -> `ADKMaxIterations(0)`），压缩摘要单次直调传 `ADKMaxIterations(1)`，独立于会话树的 `Router.RunInternal` 保留 `InternalMaxIterations = 200`。
+- 我们的处理：会话运行循环已移除 `adk.ChatModelAgent`，轮次上限由 `run/domain/loop/step.go` 的 `NextStep`/`RemainingRounds` 直接判定（默认 `MaxRounds = 0` 不设上限）；仍通过 `adk.ChatModelAgent` 执行的 `model/app/internal.go` 的 `Router.RunInternal` 通过 `ADKMaxIterations(limit)` 把 `<= 0` 映射为 `math.MaxInt` 并保留 `InternalMaxIterations = 200`。
 - 适用：eino v0.9.22 读源码核对。
 
 ### 取消与检查点

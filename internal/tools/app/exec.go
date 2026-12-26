@@ -195,9 +195,14 @@ func (x execCommand) Await(ctx context.Context, sc toolrt.Scope, key execenv.Sta
 func (x execCommand) running(ctx context.Context, sc toolrt.Scope, tl *domain.Tail, wall time.Duration, maxTokens int) toolrt.Outcome {
 	out, end := tl.Unread(0, false)
 	p := domain.Poll{Output: out, Wall: wall}
-	text := domain.FormatPoll(string(sc.Exec), p, maxTokens, saveOutput(ctx, sc.World, string(sc.Exec), 0, out, maxTokens))
-	return toolrt.Outcome{Result: textResult("You will be notified when this command exits.\n" + text), Running: true,
-		Read: &tool.ProcessRead{Session: sc.Exec, Offset: end}}
+	savedPath, savedLine := saveOutput(ctx, sc.World, string(sc.Exec), 0, out, maxTokens)
+	text, disp := domain.FormatPollWithDisplay("", string(sc.Exec), "You will be notified when this command exits.\n", p, maxTokens, savedPath, savedLine, false, false)
+	return toolrt.Outcome{
+		Result:  textResult(text),
+		Display: withDisplay(nil, domain.ToolDisplayKey, disp),
+		Running: true,
+		Read:    &tool.ProcessRead{Session: sc.Exec, Offset: end},
+	}
 }
 
 // exited is the result of a command that exited: what the model has not
@@ -215,14 +220,20 @@ func (x execCommand) exited(ctx context.Context, sc toolrt.Scope, tl *domain.Tai
 	}
 	code := domain.ExitCode(e.Code, e.Signal)
 	p := domain.Poll{Output: out, Wall: max(x.clock.Now().Sub(st.StartedAt), 0), Exited: true, ExitCode: code}
-	text := domain.FormatPoll(string(sc.Exec), p, maxTokens, saveOutput(ctx, sc.World, string(sc.Exec), st.Offset, out, maxTokens))
+	savedPath, savedLine := saveOutput(ctx, sc.World, string(sc.Exec), st.Offset, out, maxTokens)
+	var prefix string
 	switch {
 	case e.Aborted:
-		return toolrt.Outcome{Result: textResult("The command was stopped before it started.\n" + text), IsError: true}, nil
+		prefix = "The command was stopped before it started.\n"
 	case e.Lost:
-		return toolrt.Outcome{Result: textResult("The command vanished without an exit status.\n" + text), IsError: true}, nil
+		prefix = "The command vanished without an exit status.\n"
 	}
-	return toolrt.Outcome{Result: textResult(text), Failed: code != 0}, nil
+	text, disp := domain.FormatPollWithDisplay("", string(sc.Exec), prefix, p, maxTokens, savedPath, savedLine, e.Aborted, e.Lost)
+	display := withDisplay(nil, domain.ToolDisplayKey, disp)
+	if e.Aborted || e.Lost {
+		return toolrt.Outcome{Result: textResult(text), Display: display, IsError: true}, nil
+	}
+	return toolrt.Outcome{Result: textResult(text), Display: display, Failed: code != 0}, nil
 }
 
 // hinter reports the command's possible prompt once per silence; the

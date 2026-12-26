@@ -7,12 +7,17 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 
+	actapp "github.com/mochyai/mochy/internal/activity/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
+	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg"
+	"github.com/mochyai/mochy/internal/msg/wire"
 	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	loopdomain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -20,6 +25,7 @@ import (
 	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/toolrt"
+	toolsapp "github.com/mochyai/mochy/internal/tools/app"
 )
 
 // meta is a tool_result_metadata event of call.
@@ -250,6 +256,128 @@ func TestResultMetadataFollowsItsResult(t *testing.T) {
 		}
 		if res := h.results(); len(res) != 3 {
 			t.Fatalf("results %q, want all three", res)
+		}
+	})
+}
+
+// Duplicate activate_skill elision replaces the model-facing content with a
+// short pointer while preserving tool_display so the frontend card still shows
+// the skill metadata.
+func TestDuplicateSkillElisionPreservesToolDisplay(t *testing.T) {
+	t.Parallel()
+	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
+		h := newHarness(t,
+			turn{calls: []schema.ToolCall{call("c1", "activate_skill", `{"name":"pdf"}`)}, stop: "tool_calls"},
+			turn{calls: []schema.ToolCall{call("c2", "activate_skill", `{"name":"pdf"}`)}, stop: "tool_calls"},
+			turn{text: "done", stop: "stop"},
+		)
+		h.tool("activate_skill", idem, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
+			return toolrt.Outcome{
+				Result:  &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "<skill_content name=\"pdf\">\nfull body\n</skill_content>"}}},
+				Display: json.RawMessage(`{"tool_display":{"kind":"skill","target":"pdf","directory":"/skills/pdf","has_bundle":true,"resources":["a.py"]}}`),
+			}, nil
+		})
+		h.mustDrive(loopapp.Ended)
+
+		var foundElided, foundMetadata bool
+		for _, c := range h.mem.Chunks() {
+			if c.Event.Type == runevent.ToolCallResult && c.Event.ToolCallID == "c2" {
+				if strings.Contains(c.Event.Content, "already loaded above") {
+					foundElided = true
+				}
+			}
+			if c.Event.Type == runevent.Custom && c.Event.Name == runevent.ToolResultMetadataName {
+				var m runevent.ToolResultMetadata
+				if err := json.Unmarshal(c.Event.Value, &m); err != nil {
+					t.Fatal(err)
+				}
+				if m.ToolCallID == "c2" {
+					foundMetadata = true
+					if !strings.Contains(string(m.ToolDisplay), `"kind":"skill"`) {
+						t.Fatalf("c2 tool_display lost on elision: %s", m.ToolDisplay)
+					}
+				}
+			}
+		}
+		if !foundElided {
+			t.Fatalf("expected c2 skill content to be elided; results=%v", h.results())
+		}
+		if !foundMetadata {
+			t.Fatal("expected c2 tool_result_metadata event to be emitted")
+		}
+	})
+}
+
+// When a real enqueued TaskNotice is already withdrawn before the tool result
+// commits, the NoticeWithdraw fallback must construct a fresh display without
+// leaking stale tool_display from the superseded outcome.
+func TestNoticeWithdrawFailureDoesNotLeakStaleToolDisplay(t *testing.T) {
+	t.Parallel()
+	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
+		h := newHarness(t,
+			turn{calls: []schema.ToolCall{call("c1", "RunCmd", `{}`)}, stop: "tool_calls"},
+			turn{text: "done", stop: "stop"},
+		)
+		h.tool("RunCmd", idem, func(ctx context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
+			var noticeID inboxdomain.ItemID
+			if err := h.mem.d.Stores.Loop().InTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+				it, _, err := inboxapp.EnqueueIn(ctx, h.mem.d.Inbox.Bind(tx, inboxapp.Listed{List: l}), time.Unix(1000, 0).UTC(), inboxapp.NewItem{
+					Owner:   "o1",
+					Branch:  h.mem.branch,
+					Kind:    inboxdomain.TaskNotice,
+					Mode:    inboxdomain.NextCall,
+					Key:     "notice-race-1",
+					Content: inboxdomain.Content{Text: "done", Notice: toolsapp.TaskNotice("exec-race-1", execdomain.Completed)},
+				})
+				if err != nil {
+					return err
+				}
+				noticeID = it.ID()
+				return nil
+			}); err != nil {
+				return toolrt.Outcome{}, err
+			}
+			if err := h.mem.d.Stores.Loop().InTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+				ok, err := inboxapp.WithdrawNoticeIn(ctx, h.mem.d.Inbox.Bind(tx, inboxapp.Listed{List: l}), "o1", h.mem.branch, noticeID)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					t.Errorf("WithdrawNotice did not withdraw %s", noticeID)
+				}
+				return nil
+			}); err != nil {
+				return toolrt.Outcome{}, err
+			}
+			return toolrt.Outcome{
+				Result:  &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "stale output"}}},
+				Display: json.RawMessage(`{"tool_display":{"kind":"command","exited":true,"exit_code":0}}`),
+				WithdrawNotice: &toolrt.NoticeWithdraw{
+					Item:     string(noticeID),
+					Fallback: `{"error":"backgrounded fallback"}`,
+				},
+			}, nil
+		})
+		h.mustDrive(loopapp.Ended)
+
+		for _, c := range h.mem.Chunks() {
+			if c.Event.Type == runevent.Custom && c.Event.Name == runevent.ToolResultMetadataName {
+				var m runevent.ToolResultMetadata
+				if err := json.Unmarshal(c.Event.Value, &m); err != nil {
+					t.Fatal(err)
+				}
+				if m.ToolCallID == "c1" && len(m.ToolDisplay) != 0 {
+					t.Fatalf("stale tool_display leaked onto WithdrawNotice fallback: %s", m.ToolDisplay)
+				}
+			}
+		}
+		for _, e := range h.mem.RawEntries() {
+			if n, ok := e.Entry.(wire.Node); ok && n.Role == wire.RoleTool && strings.Contains(string(n.Display), "tool_display") {
+				t.Fatalf("persisted fallback tool node leaked stale tool_display: %s", n.Display)
+			}
+		}
+		if res := h.results(); len(res) != 1 || !strings.Contains(res[0], "backgrounded fallback") {
+			t.Fatalf("results = %v, want fallback text", res)
 		}
 	})
 }

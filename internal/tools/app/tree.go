@@ -43,7 +43,7 @@ func treeParams(hasSpace bool) map[string]*schema.ParameterInfo {
 }
 
 func treeTool(space CloudSpace) toolrt.Tool {
-	return fn{
+	return outcomeTool{
 		info: info(ToolTree, treeDesc(space != nil), treeParams(space != nil)),
 		traits: tool.Traits{
 			Idempotent:     tool.Yes,
@@ -52,57 +52,65 @@ func treeTool(space CloudSpace) toolrt.Tool {
 			NoSpill:        true,
 			Group:          GroupFS,
 		},
-		run: func(ctx context.Context, sc toolrt.Scope, args string) (string, error) {
-			var a domain.TreeArgs
-			if err := decode(args, &a); err != nil {
-				return "", err
+		run: func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
+			text, disp, err := runTree(ctx, space, sc, args)
+			if disp == nil {
+				return displayOutcome(ctx, text, nil, err)
 			}
-			depth, err := a.EffectiveDepth()
-			if err != nil {
-				return "", err
-			}
-			perms := fsPerms(sc, space)
-			if a.Path != "" {
-				ref, err := resourceuri.Parse(a.Path)
-				if err != nil {
-					return "", err
-				}
-				switch ref.Kind {
-				case resourceuri.KindAttachment:
-					//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
-					return "", errors.New("Tree lists directories, not attachment:/ references; use Read to inspect an attachment")
-				case resourceuri.KindSpace:
-					if space == nil {
-						return "", errCloudUnavailable
-					}
-					if !perms.AllowSpaceFS {
-						return "", errSpaceFSDenied
-					}
-					return treeCloud(ctx, space, sc, a.Path, ref.Path, depth)
-				}
-			}
-			if !perms.AllowNativeFS {
-				return "", errNativeFSDenied
-			}
-			if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-				return "", fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-			}
-			if !hasWorld(sc.World) {
-				return "", domain.ErrNeedsWorld
-			}
-			return treeWorld(ctx, sc, a.Path, depth)
+			return displayOutcome(ctx, text, *disp, err)
 		},
 	}
 }
 
-func treeWorld(ctx context.Context, sc toolrt.Scope, rawPath string, depth int) (string, error) {
+func runTree(ctx context.Context, space CloudSpace, sc toolrt.Scope, args string) (string, *domain.TreeDisplay, error) {
+	var a domain.TreeArgs
+	if err := decode(args, &a); err != nil {
+		return "", nil, err
+	}
+	depth, err := a.EffectiveDepth()
+	if err != nil {
+		return "", nil, err
+	}
+	perms := fsPerms(sc, space)
+	if a.Path != "" {
+		ref, err := resourceuri.Parse(a.Path)
+		if err != nil {
+			return "", nil, err
+		}
+		switch ref.Kind {
+		case resourceuri.KindAttachment:
+			//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
+			return "", nil, errors.New("Tree lists directories, not attachment:/ references; use Read to inspect an attachment")
+		case resourceuri.KindSpace:
+			if space == nil {
+				return "", nil, errCloudUnavailable
+			}
+			if !perms.AllowSpaceFS {
+				return "", nil, errSpaceFSDenied
+			}
+			return treeCloud(ctx, space, sc, a.Path, ref.Path, depth)
+		}
+	}
+	if !perms.AllowNativeFS {
+		return "", nil, errNativeFSDenied
+	}
+	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
+		return "", nil, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
+	}
+	if !hasWorld(sc.World) {
+		return "", nil, domain.ErrNeedsWorld
+	}
+	return treeWorld(ctx, sc, a.Path, depth)
+}
+
+func treeWorld(ctx context.Context, sc toolrt.Scope, rawPath string, depth int) (string, *domain.TreeDisplay, error) {
 	fsys := sc.World.FS()
 	root, err := searchRoot(ctx, fsys, cmp.Or(rawPath, "."))
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, root.Path); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	tree := &domain.TreeNode{IsDir: true}
 	var count int
@@ -147,19 +155,20 @@ func treeWorld(ctx context.Context, sc toolrt.Scope, rawPath string, depth int) 
 		return nil
 	}
 	if err := walk(root, tree, 1); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	label := cmp.Or(root.DisplayPath, ".")
-	return domain.FormatTree(label, tree, domain.TreeMaxEntries, truncated), nil
+	text, disp := domain.FormatTreeWithDisplay(label, tree, domain.TreeMaxEntries, truncated)
+	return text, &disp, nil
 }
 
-func treeCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, rawDisplay, refPath string, depth int) (string, error) {
+func treeCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, rawDisplay, refPath string, depth int) (string, *domain.TreeDisplay, error) {
 	dirPath, err := parseCloudDir(refPath)
 	if err != nil {
-		return "", fmt.Errorf("tree failed: %w", err)
+		return "", nil, fmt.Errorf("tree failed: %w", err)
 	}
 	if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathRead, dirPath.String()); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	root := &domain.TreeNode{IsDir: true}
 	dirIndex := map[string]*domain.TreeNode{"": root}
@@ -237,15 +246,16 @@ func treeCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, rawDispla
 		return nil
 	})
 	if walkErr != nil && !errors.Is(walkErr, errGlobLimit) {
-		return "", fmt.Errorf("tree failed: %w", walkErr)
+		return "", nil, fmt.Errorf("tree failed: %w", walkErr)
 	}
 	if sawExactFile && !sawChild {
 		//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
-		return "", fmt.Errorf("Path is not a directory: %s", cmp.Or(rawDisplay, resourceuri.FormatSpace(dirPath.String())))
+		return "", nil, fmt.Errorf("Path is not a directory: %s", cmp.Or(rawDisplay, resourceuri.FormatSpace(dirPath.String())))
 	}
 	label := resourceuri.FormatSpace(dirPath.String())
 	if !dirPath.IsRoot() && !strings.HasSuffix(label, "/") {
 		label += "/"
 	}
-	return domain.FormatTree(label, root, domain.TreeMaxEntries, truncated), nil
+	text, disp := domain.FormatTreeWithDisplay(label, root, domain.TreeMaxEntries, truncated)
+	return text, &disp, nil
 }

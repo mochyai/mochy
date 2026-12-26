@@ -1,4 +1,8 @@
-import type { ToolProgressMeta } from '@/features/chat/types'
+import type {
+  DeleteToolDisplayMeta,
+  ToolDisplayMeta,
+  ToolProgressMeta,
+} from '@/features/chat/types'
 import { getBooleanField, getNumberField, getStringField, isPlainObject } from '../toolCallFormat'
 import { displayFilePath, resourcePathBadge } from '../toolFilePath'
 import { getUrlHost } from '../webSearch/webSearchResults'
@@ -24,7 +28,7 @@ export interface FriendlyFileDeleteView {
   scopeBadge: '文件空间' | '会话附件' | ''
   recursive: boolean
   isDir: boolean
-  deletedCount: number
+  deletedCount?: number
   hasResult: boolean
 }
 
@@ -125,10 +129,32 @@ function buildMoveView(parsedArgs: unknown, parsedResult: unknown): FriendlyFile
   }
 }
 
-function buildDeleteView(parsedArgs: unknown, parsedResult: unknown): FriendlyFileDeleteView {
+function buildDeleteView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: DeleteToolDisplayMeta
+): FriendlyFileDeleteView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
-  const rawPath = getStringField(args, ['file_path', 'filePath', 'path']).trim()
   const recursive = getBooleanField(args, ['recursive'])
+
+  if (toolDisplay) {
+    const rawPath =
+      toolDisplay.target || getStringField(args, ['file_path', 'filePath', 'path']).trim()
+    const isDir = toolDisplay.is_dir === true
+    return {
+      kind: 'file-delete',
+      displayName: isDir ? '删除目录' : '删除文件',
+      filePath: rawPath,
+      displayPath: rawPath ? displayFilePath(rawPath) : '',
+      scopeBadge: resourcePathBadge(rawPath),
+      recursive,
+      isDir,
+      deletedCount: toolDisplay.deleted_count,
+      hasResult: true,
+    }
+  }
+
+  const rawPath = getStringField(args, ['file_path', 'filePath', 'path']).trim()
   const text = typeof parsedResult === 'string' ? parsedResult.trim() : ''
   const dirMatch = text ? DIR_DELETE_RE.exec(text) : null
   const fileMatch = text ? FILE_DELETE_RE.exec(text) : null
@@ -207,6 +233,7 @@ export function buildUnifiedFileToolView(
     requireComplete: boolean
     settled: boolean
     progress?: ToolProgressMeta
+    toolDisplay?: ToolDisplayMeta
   }
 ): UnifiedFileToolView | null {
   if (COPY_TOOL_NAMES.has(normalizedName)) {
@@ -224,7 +251,8 @@ export function buildUnifiedFileToolView(
   }
 
   if (DELETE_TOOL_NAMES.has(normalizedName)) {
-    const view = buildDeleteView(parsedArgs, parsedResult)
+    const deleteDisplay = options.toolDisplay?.kind === 'delete' ? options.toolDisplay : undefined
+    const view = buildDeleteView(parsedArgs, parsedResult, deleteDisplay)
     if (options.requireComplete && !view.filePath) return null
     if (options.settled && !view.hasResult) return null
     return view

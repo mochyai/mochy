@@ -189,7 +189,7 @@ func TestSnapshotLeadsTheConversationOnEveryProtocol(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &attempt{d: &Driver{registry: wire.NewRegistry()}, snapshots: map[string]wire.ToolSnapshot{},
-				calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}, segment: tc.seg}
+				calls: map[domain.CallKey]callInfo{}, segment: tc.seg}
 			for i, e := range tc.entries {
 				if err := a.apply(ref(kernel.Seq(i+2)), int64(i+1), e, nil); err != nil {
 					t.Fatal(err)
@@ -199,7 +199,7 @@ func TestSnapshotLeadsTheConversationOnEveryProtocol(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msgs, _, err := a.materialize(&plan, false)
+			msgs, _, err := a.materializeWith(&plan, false, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -273,7 +273,7 @@ func TestDeveloperProjectionAndTrustBoundaryAcrossProtocols(t *testing.T) {
 	}
 
 	a := &attempt{d: &Driver{registry: wire.NewRegistry()}, snapshots: map[string]wire.ToolSnapshot{},
-		calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}, segment: seg}
+		calls: map[domain.CallKey]callInfo{}, segment: seg}
 	for i, e := range entries {
 		if err := a.apply(ref(kernel.Seq(i+2)), int64(i+1), e, nil); err != nil {
 			t.Fatal(err)
@@ -283,7 +283,7 @@ func TestDeveloperProjectionAndTrustBoundaryAcrossProtocols(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, _, err := a.materialize(&plan, false)
+	msgs, _, err := a.materializeWith(&plan, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestSnapshotInAnotherShellSendsTwoParts(t *testing.T) {
 	t.Parallel()
 	frozen := "<system-reminder>\nframed another way\n</system-reminder>"
 	a := &attempt{d: &Driver{registry: wire.NewRegistry()}, snapshots: map[string]wire.ToolSnapshot{},
-		calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}}
+		calls: map[domain.CallKey]callInfo{}}
 	for i, e := range []wire.Entry{
 		wire.Node{ID: "u1", Role: wire.RoleUser, Parts: wire.Parts{wire.Text{Text: "hello"}}},
 		wire.ContextEpochEntry{ContextEpoch: wire.ContextEpoch{MemoryFragments: []string{"m1"}}, Text: frozen},
@@ -367,7 +367,7 @@ func TestSnapshotInAnotherShellSendsTwoParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, _, err := a.materialize(&plan, false)
+	msgs, _, err := a.materializeWith(&plan, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestLegacyImageSnapshotIsProjectedWithBody(t *testing.T) {
 	newAttempt := func(caps modeldomain.Capabilities) *attempt {
 		a := &attempt{d: &Driver{registry: wire.NewRegistry(), log: slog.Default(), p: Ports{Attachments: stats}},
 			snapshots: map[string]wire.ToolSnapshot{}, imageSizes: map[string]int64{},
-			calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}}
+			calls: map[domain.CallKey]callInfo{}}
 		a.spec.Config.Caps = caps
 		for i, e := range []wire.Entry{user, epoch} {
 			if err := a.apply(wire.NodeRef{Branch: "b1", Seq: kernel.Seq(i + 2)}, int64(i+1), e, nil); err != nil {
@@ -427,7 +427,7 @@ func TestLegacyImageSnapshotIsProjectedWithBody(t *testing.T) {
 	}
 
 	textOnly := newAttempt(modeldomain.Capabilities{Modalities: modeldomain.Modalities{In: []modeldomain.Modality{modeldomain.ModalityText}}})
-	msgs, _, err := textOnly.materialize(&plan, false)
+	msgs, _, err := textOnly.materializeWith(&plan, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

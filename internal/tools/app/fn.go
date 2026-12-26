@@ -84,4 +84,20 @@ func pure(group string, concurrent tool.Tri, needs tool.Needs) tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: concurrent, Group: group, Needs: needs}
 }
 
+// displayOutcome turns a (text, display, err) tool result into a toolrt.Outcome
+// while preserving Catalog.run's exact settle and cancellation semantics.
+func displayOutcome(ctx context.Context, text string, disp any, err error) (toolrt.Outcome, error) {
+	if err != nil {
+		return settle(ctx, err)
+	}
+	if cerr := context.Cause(ctx); cerr != nil && !stopped(ctx) {
+		return toolrt.Outcome{}, cerr
+	}
+	o := textOutcome(text)
+	if disp != nil {
+		o.Display = withDisplay(nil, domain.ToolDisplayKey, disp)
+	}
+	return o, nil
+}
+
 var _ einotool.InvokableTool = fn{}

@@ -177,7 +177,15 @@ func readAttachment(
 				Truncated:  pg.Cut,
 			}
 		}
-		return fileOutput{text: pg.Text}, state, nil
+		readDisp := withDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
+			Kind:       domain.DisplayKindRead,
+			Target:     display,
+			StartLine:  pg.StartLine,
+			NumLines:   pg.NumLines,
+			TotalLines: pg.TotalLines,
+			Truncated:  pg.Cut,
+		})
+		return fileOutput{text: pg.Text, display: readDisp}, state, nil
 	}
 
 	var msgBuf strings.Builder

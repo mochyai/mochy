@@ -28,12 +28,16 @@ var ErrLineTooLarge = fmt.Errorf("The line exceeds %s, more than a read can retu
 
 // Page is a rendered Read of normalized text. Empty and PastEnd mark the
 // two texts that record no page; Cut marks a Read whose requested range
-// stopped early at MaxReadContent with a continuation banner.
+// stopped early at MaxReadContent with a continuation banner. TotalLines is
+// populated only when ReadPage reached EOF.
 type Page struct {
-	Text    string
-	Empty   bool
-	PastEnd bool
-	Cut     bool
+	Text       string
+	Empty      bool
+	PastEnd    bool
+	Cut        bool
+	StartLine  int
+	NumLines   int
+	TotalLines int
 }
 
 // ReadPage streams lines from r starting at 1-based offset in cat -n format
@@ -72,7 +76,7 @@ func ReadPage(r io.Reader, display string, offset, limit int) (Page, error) {
 				return Page{}, perr
 			}
 			if done {
-				return p.finish(), nil
+				return p.finish(false), nil
 			}
 		}
 	}
@@ -95,7 +99,7 @@ func ReadPage(r io.Reader, display string, offset, limit int) (Page, error) {
 					}
 					if need > MaxReadContent {
 						p.cut = true
-						return p.finish(), nil
+						return p.finish(false), nil
 					}
 				}
 				return Page{}, ScanLimitError(MaxFileBytes, offset)
@@ -120,7 +124,7 @@ func ReadPage(r io.Reader, display string, offset, limit int) (Page, error) {
 				return Page{}, perr
 			}
 			if done {
-				return p.finish(), nil
+				return p.finish(false), nil
 			}
 		}
 		if errors.Is(rerr, io.EOF) {
@@ -139,11 +143,11 @@ func ReadPage(r io.Reader, display string, offset, limit int) (Page, error) {
 	totalLines := p.lineNum - 1
 	switch {
 	case totalLines == 0:
-		return Page{Text: ReadEmptyText, Empty: true}, nil
+		return Page{Text: ReadEmptyText, Empty: true, StartLine: offset, NumLines: 0, TotalLines: 0}, nil
 	case p.offset > totalLines:
-		return Page{Text: ReadPastEndText(p.offset, totalLines), PastEnd: true}, nil
+		return Page{Text: ReadPastEndText(p.offset, totalLines), PastEnd: true, StartLine: offset, NumLines: 0, TotalLines: totalLines}, nil
 	}
-	return p.finish(), nil
+	return p.finish(true), nil
 }
 
 // readPrefix fills buf from r until len(buf) bytes have been read, EOF is
@@ -178,13 +182,23 @@ type streamPager struct {
 	out           strings.Builder
 }
 
-func (p *streamPager) finish() Page {
+func (p *streamPager) finish(reachedEOF bool) Page {
 	if p.cut {
 		end := p.offset + p.collected - 1
 		fmt.Fprintf(&p.out, "\n[Truncated: PARTIAL view — %s (showing lines %d-%d). Do NOT answer from this page alone if the answer may be further in the file. Call Read with offset=%d to continue.]",
 			p.display, p.offset, end, end+1)
 	}
-	return Page{Text: p.out.String(), Cut: p.cut}
+	totalLines := 0
+	if reachedEOF {
+		totalLines = p.lineNum - 1
+	}
+	return Page{
+		Text:       p.out.String(),
+		Cut:        p.cut,
+		StartLine:  p.offset,
+		NumLines:   p.collected,
+		TotalLines: totalLines,
+	}
 }
 
 func (p *streamPager) processChunk(chunk []byte) (done bool, err error) {

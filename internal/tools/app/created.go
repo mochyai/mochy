@@ -1,6 +1,9 @@
 package app
 
 import (
+	"encoding/json"
+	"strings"
+
 	"github.com/cloudwego/eino/schema"
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
@@ -54,5 +57,35 @@ func noteCreated(name tool.ToolName, w execenv.World, o toolrt.Outcome) toolrt.O
 	r := *o.Result
 	r.Parts = parts
 	o.Result = &r
+	if before != "" && len(o.Display) > 0 {
+		o.Display = prependCommandCreatedNote(o.Display, before)
+	}
 	return o
+}
+
+// prependCommandCreatedNote updates display.tool_display when noteCreated
+// prepends lines before exec_command's poll header, keeping Notes and
+// HeaderLines synchronized only for kind=="command".
+func prependCommandCreatedNote(display json.RawMessage, before string) json.RawMessage {
+	var env map[string]json.RawMessage
+	if json.Unmarshal(display, &env) != nil || env == nil {
+		return display
+	}
+	raw, ok := env[domain.ToolDisplayKey]
+	if !ok || len(raw) == 0 {
+		return display
+	}
+	var cmd domain.CommandDisplay
+	if json.Unmarshal(raw, &cmd) != nil || cmd.Kind != domain.DisplayKindCommand {
+		return display
+	}
+	var added []string
+	for _, line := range strings.Split(before, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			added = append(added, t)
+		}
+	}
+	cmd.Notes = append(added, cmd.Notes...)
+	cmd.HeaderLines += strings.Count(before, "\n")
+	return withDisplay(display, domain.ToolDisplayKey, domain.CapCommandDisplay(cmd))
 }

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	einotool "github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
@@ -52,10 +51,10 @@ type attempt struct {
 	snapshots     map[string]wire.ToolSnapshot
 	activeTraits  map[string]tool.Traits
 	calls         map[domain.CallKey]callInfo
-	byWire        map[string]domain.CallKey
 	dispatched    map[domain.CallKey]bool
 	// Batch barrier state, reset per batch in scheduleBatch.
 	gates     map[domain.CallKey]*gate
+	declared  map[string]bool
 	batchKeys []domain.CallKey
 	preClosed map[domain.CallKey]string
 	batchErr  error
@@ -81,10 +80,6 @@ type attempt struct {
 	// prevPrefix tracks the previous compiled model request's Layer-1 rolling
 	// prefix state within this attempt for prefix-invariance verification.
 	prevPrefix *domain.PrefixState
-	// nextPlan stashes an already-compiled plan when BeforeModelRewriteState
-	// returns errToolsChanged so Drive rebuilds the agent without reconciling
-	// a second time.
-	nextPlan *domain.CompiledPlan
 	// lastRound is the run's last committed assistant node.
 	lastRound           kernel.NodeID
 	lastContentAt       int64
@@ -130,7 +125,6 @@ func (d *Driver) newAttempt(in DriveInput) *attempt {
 		snapshots:          map[string]wire.ToolSnapshot{},
 		activeTraits:       map[string]tool.Traits{},
 		calls:              map[domain.CallKey]callInfo{},
-		byWire:             map[string]domain.CallKey{},
 		dispatched:         map[domain.CallKey]bool{},
 		gates:              map[domain.CallKey]*gate{},
 		preClosed:          map[domain.CallKey]string{},
@@ -181,7 +175,6 @@ func (a *attempt) apply(ref wire.NodeRef, no int64, e wire.Entry, shown *schema.
 		for i, c := range shown.ToolCalls {
 			key := domain.CallKey{Node: n.ID, Ordinal: i}
 			a.calls[key] = callInfo{Name: c.Function.Name, Args: c.Function.Arguments, WireID: c.ID}
-			a.byWire[c.ID] = key
 		}
 	}
 	return nil
@@ -343,7 +336,7 @@ func (a *attempt) mergeSnapshots(snaps []wire.ToolSnapshot) {
 
 func (a *attempt) exec(k domain.CallKey) kernel.ExecID { return domain.ExecOf(a.spec.Run, k) }
 
-// materialize builds the model request messages from a pure CompiledPlan:
+// materializeWith builds the model request messages from a pure CompiledPlan:
 // the instructions as system prompt, optional epoch-frozen ModelInstructions
 // as developer prompt, the context snapshot, the summary handoff, then Body.
 // One Stage 1 stateless read-time image projection covers the snapshot's own
@@ -351,10 +344,6 @@ func (a *attempt) exec(k domain.CallKey) kernel.ExecID { return domain.ExecOf(a.
 // model's LinksImages. It also returns how many history images the request
 // leaves out as too large to inline. Pure-image runs emit only the admitted
 // user message with zero system prompt. Caller holds mu.
-func (a *attempt) materialize(p *domain.CompiledPlan, links bool) ([]*schema.Message, int, error) {
-	return a.materializeWith(p, links, false)
-}
-
 func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint bool) ([]*schema.Message, int, error) {
 	msgs, oversized, _, err := a.materializeProjected(p, links, disableReadHint)
 	return msgs, oversized, err
@@ -502,29 +491,19 @@ func (a *attempt) load(ctx context.Context) error {
 	return nil
 }
 
-// compiledToolStub wraps a frozen CAS *schema.ToolInfo for adk.ChatModelAgent.
-// It never touches live Catalog; execution always routes through loop's
-// middleware hooks into attempt.runCall.
-type compiledToolStub struct {
-	info *schema.ToolInfo
-}
-
-func (s compiledToolStub) Info(context.Context) (*schema.ToolInfo, error) {
-	return s.info, nil
-}
-
-func (s compiledToolStub) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
-	return "", fmt.Errorf("loop: compiled tool stub %q invoked directly", s.info.Name)
-}
-
-func compiledTools(snaps []wire.ToolSnapshot) ([]einotool.BaseTool, error) {
-	out := make([]einotool.BaseTool, len(snaps))
+// compiledToolInfos decodes frozen CAS tool snapshots into *schema.ToolInfo
+// declarations passed directly to model calls via einomodel.WithTools.
+func compiledToolInfos(snaps []wire.ToolSnapshot) ([]*schema.ToolInfo, error) {
+	if len(snaps) == 0 {
+		return nil, nil
+	}
+	out := make([]*schema.ToolInfo, len(snaps))
 	for i, snap := range snaps {
 		info, err := toolrt.ToolInfoOf(snap)
 		if err != nil {
 			return nil, fmt.Errorf("decode tool snapshot %q (%s): %w", snap.Name, snap.Hash, err)
 		}
-		out[i] = compiledToolStub{info: info}
+		out[i] = info
 	}
 	return out, nil
 }

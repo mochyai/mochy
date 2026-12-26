@@ -107,7 +107,7 @@ func shownImages(n wire.Node, origin func(resourceuri.AttachmentRef) (string, bo
 // resultMetadata is the tool_result_metadata event of result node n, the
 // display-only data a client shows with the result: n's display with its
 // call's id, and its images (shownImages). A node with neither has none
-// (nil); a display that is not an object is an error.
+// (nil); a display that is not a JSON object (including JSON null) is an error.
 func resultMetadata(n wire.Node, origin func(resourceuri.AttachmentRef) (string, bool)) (*runevent.Event, error) {
 	images := shownImages(n, origin)
 	if len(n.Display) == 0 && len(images) == 0 {
@@ -115,6 +115,10 @@ func resultMetadata(n wire.Node, origin func(resourceuri.AttachmentRef) (string,
 	}
 	var m runevent.ToolResultMetadata
 	if len(n.Display) > 0 {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(n.Display, &obj); err != nil || obj == nil {
+			return nil, fmt.Errorf("tool result display is not an object: %v", err)
+		}
 		if err := json.Unmarshal(n.Display, &m); err != nil {
 			return nil, fmt.Errorf("tool result display is not an object: %w", err)
 		}
