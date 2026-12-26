@@ -57,12 +57,11 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 	}
 
 	a := userOf(owner)
-	engine := s.tx.t.Engine()
 	now := s.clock.Now()
 	var committed []domain.EntryView
 	err = s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		views := make([]domain.EntryView, 0, len(ids))

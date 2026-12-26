@@ -34,7 +34,7 @@ type WriteEntry struct {
 	cfg   Config
 }
 
-func NewWriteEntry(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *WriteEntry {
+func NewWriteEntry(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *WriteEntry {
 	return &WriteEntry{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 
@@ -42,7 +42,6 @@ func NewWriteEntry(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *Wri
 // ApplyIn joins the caller's transaction; it performs no blob I/O.
 type PreparedEntry struct {
 	bind       Binder
-	engine     store.Engine
 	owner      kernel.OwnerID
 	changes    Changes
 	candidates []domain.ObjectID
@@ -56,7 +55,7 @@ func (w *PreparedEntry) View() domain.EntryView { return w.view }
 
 func (w *PreparedEntry) ApplyIn(ctx context.Context, tx store.Tx) error {
 	s := w.bind.Bind(ctx, tx)
-	if err := s.LockOwnerNamespace(w.engine, w.owner); err != nil {
+	if err := s.LockOwnerNamespace(w.owner); err != nil {
 		return err
 	}
 	if err := s.Apply(w.changes); err != nil {
@@ -123,7 +122,6 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	ch := u.cfg.placementChanges(pl, versions, now)
 	return &PreparedEntry{
 		bind:       u.tx.b,
-		engine:     u.tx.t.Engine(),
 		owner:      r.Actor.Owner,
 		changes:    ch,
 		candidates: pl.CandidateRelease,
@@ -140,7 +138,7 @@ type DeleteEntry struct {
 	cfg   Config
 }
 
-func NewDeleteEntry(t Transactor, bind Binder, c Clock, cfg Config) *DeleteEntry {
+func NewDeleteEntry(t store.Transactor, bind Binder, c Clock, cfg Config) *DeleteEntry {
 	return &DeleteEntry{tx: txRepos{t, bind}, clock: c, cfg: cfg}
 }
 
@@ -159,7 +157,7 @@ func (u *DeleteEntry) Do(ctx context.Context, a domain.Actor, p domain.Path, exp
 // transaction.
 func (u *DeleteEntry) DeleteIn(ctx context.Context, tx store.Tx, a domain.Actor, p domain.Path, expected domain.EntryToken) error {
 	s := u.tx.b.Bind(ctx, tx)
-	if err := s.LockOwnerNamespace(u.tx.t.Engine(), a.Owner); err != nil {
+	if err := s.LockOwnerNamespace(a.Owner); err != nil {
 		return err
 	}
 	cur, err := readSlot(s, a.Owner, p)

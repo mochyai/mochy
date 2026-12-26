@@ -1,5 +1,5 @@
 // Package app holds the files use cases, one type each, and the ports they
-// need: Transactor, Binder and Store for state, Blobs for bytes, Clock for
+// need: store.Transactor, Binder and Store for state, Blobs for bytes, Clock for
 // time. Blob I/O never happens inside a transaction.
 package app
 
@@ -14,18 +14,9 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
-// Transactor opens a use case's own transaction and reports the store engine;
-// store.DB is one. An error from fn rolls everything back. fn does no blob or
-// other external I/O. Calls do not nest. A commit-unknown error is passed up
-// as is; callers retry, and every use case is idempotent under retry.
-type Transactor interface {
-	store.Transactor
-	Engine() store.Engine
-}
-
 // txRepos runs fn in one Tx or Read snapshot of t with the Store b binds to it.
 type txRepos struct {
-	t Transactor
+	t store.Transactor
 	b Binder
 }
 
@@ -93,7 +84,7 @@ type Store interface {
 	MarkDefaultFoldersSeeded(owner kernel.OwnerID, candidateSpaceID string, now time.Time) error
 	// LockOwnerNamespace acquires owner's transaction-scoped namespace lock on
 	// PG (no-op on SQLite). Must run AFTER any conversation or environment lock.
-	LockOwnerNamespace(engine store.Engine, owner kernel.OwnerID) error
+	LockOwnerNamespace(owner kernel.OwnerID) error
 
 	EntryByFileID(owner kernel.OwnerID, id domain.FileID) (domain.SpaceEntry, error)
 	EntriesByFileIDs(owner kernel.OwnerID, ids []domain.FileID) (map[domain.FileID]domain.EntryView, error)

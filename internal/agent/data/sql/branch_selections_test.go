@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/app"
 	agentsql "github.com/mochyai/mochy/internal/agent/data/sql"
 	"github.com/mochyai/mochy/internal/agent/domain"
@@ -24,7 +23,7 @@ import (
 func TestBranchSelectionsCRUDDeleteAndHint(t *testing.T) {
 	matrix.Run(t, []store.Migrations{agentsql.Migrations()}, func(t *testing.T, db store.DB) {
 		ctx := context.Background()
-		hints := storetest.Subscribe(t, ctx, db, actdomain.PrefTopic)
+		hints := storetest.Subscribe(t, ctx, db, kernel.PrefTopic)
 		st := agentsql.New(db, wallclock.Clock{})
 		const o1 kernel.OwnerID = "alice"
 		const o2 kernel.OwnerID = "bob"
@@ -224,10 +223,10 @@ func waitBranchHint(t *testing.T, ch <-chan store.Hint, wantOwner kernel.OwnerID
 			if !ok {
 				t.Fatal("hint channel closed before branch selection hint arrived")
 			}
-			if h.Topic != actdomain.PrefTopic {
+			if h.Topic != kernel.PrefTopic {
 				continue
 			}
-			ph, err := actdomain.DecodePrefHint(h.Payload)
+			ph, err := kernel.DecodePrefHint(h.Payload)
 			if err != nil {
 				t.Fatalf("decode PrefHint: %v", err)
 			}

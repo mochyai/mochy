@@ -258,7 +258,7 @@ func buildPreviewHandler(s *stack, plan hostdomain.DeploymentPlan, keys Keys, id
 			sessionAlive = idp.Sessions.SessionAlive
 		}
 	}
-	return previewproxy.NewHandler(previewproxy.Config{
+	h := previewproxy.NewHandler(previewproxy.Config{
 		Resolver:         s.PreviewOrigin,
 		Previews:         s.Previews,
 		SandboxDialer:    sandboxDialer,
@@ -273,6 +273,10 @@ func buildPreviewHandler(s *stack, plan hostdomain.DeploymentPlan, keys Keys, id
 		Clock:            s.Clock,
 		Log:              slog.Default(),
 	})
+	if s.Previews != nil {
+		s.Previews.SetOnRevoke(h.InvalidatePreview)
+	}
+	return h
 }
 
 func (s *stack) startupSandbox(ctx context.Context) error {

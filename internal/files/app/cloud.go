@@ -39,7 +39,7 @@ type Space struct {
 
 // NewSpace builds Space; grantKey signs the put grants of a server upload
 // plan, which live grantTTL.
-func NewSpace(t Transactor, bind Binder, b Blobs, c Clock, cfg Config, grantKey []byte, grantTTL time.Duration) *Space {
+func NewSpace(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config, grantKey []byte, grantTTL time.Duration) *Space {
 	write := NewWriteEntry(t, bind, b, c, cfg)
 	stat := NewStatEntry(t, bind, cfg)
 	return &Space{list: NewListSpace(t, bind, cfg), browse: NewBrowseSpace(t, bind, cfg),
@@ -190,13 +190,12 @@ func (s *Space) EnsureDefaultFolders(ctx context.Context, owner kernel.OwnerID) 
 	if done {
 		return nil
 	}
-	engine := s.tx.t.Engine()
 	candidate := domain.NewSpaceID()
 	now := s.clock.Now()
 	defaults := defaultHomeFolders()
 	return s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		if _, err := st.EnsureDefaultFolders(owner, candidate, defaults, now); err != nil {

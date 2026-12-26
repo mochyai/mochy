@@ -14,6 +14,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // ErrBadGrant: a put grant is malformed, forged or expired, or the upload
@@ -36,7 +37,7 @@ type PutGrants struct {
 	put   *PutEntry
 }
 
-func NewPutGrants(key []byte, ttl time.Duration, t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *PutGrants {
+func NewPutGrants(key []byte, ttl time.Duration, t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *PutGrants {
 	return &PutGrants{key: key, ttl: ttl, tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg, put: NewPutEntry(t, bind, b, c, cfg)}
 }
 

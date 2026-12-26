@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
 	"github.com/mochyai/mochy/internal/store"
@@ -35,11 +34,11 @@ func sub(dir string) fs.FS {
 const HintTopic = "memory"
 
 func publish(h store.Hints, tx store.Tx, o kernel.OwnerID) error {
-	b, err := actdomain.PrefHint{Owner: o, Topic: HintTopic}.Encode()
+	b, err := kernel.PrefHint{Owner: o, Topic: HintTopic}.Encode()
 	if err != nil {
 		return err
 	}
-	if err := h.Publish(tx, actdomain.PrefTopic, b); err != nil {
+	if err := h.Publish(tx, kernel.PrefTopic, b); err != nil {
 		return fmt.Errorf("memory: publish pref hint: %w", err)
 	}
 	return nil

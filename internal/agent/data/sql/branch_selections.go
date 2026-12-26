@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/app"
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -78,7 +77,7 @@ func (b branchSelections) Save(s app.BranchSelection, expectedVersion int64) err
 		}
 		return err
 	}
-	return publish(b.hints, b.tx, actdomain.PrefHint{
+	return publish(b.hints, b.tx, kernel.PrefHint{
 		Owner: s.Owner,
 		Topic: topicBranchSelectionPrefix + string(s.Branch),
 	})

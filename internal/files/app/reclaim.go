@@ -21,7 +21,7 @@ type ReclaimObject struct {
 	cfg   Config
 }
 
-func NewReclaimObject(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *ReclaimObject {
+func NewReclaimObject(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *ReclaimObject {
 	return &ReclaimObject{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 
@@ -33,7 +33,7 @@ func (u *ReclaimObject) Do(ctx context.Context, owner kernel.OwnerID, id domain.
 	err := u.tx.doTx(ctx, func(tx store.Tx, s Store) (err error) {
 		o, v, act = domain.Object{}, 0, domain.ReclaimAction{}
 		if stage == StageDraft || stage == StageReleased {
-			if err := s.LockOwnerNamespace(u.tx.t.Engine(), owner); err != nil {
+			if err := s.LockOwnerNamespace(owner); err != nil {
 				return err
 			}
 		}

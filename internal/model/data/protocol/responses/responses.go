@@ -16,6 +16,7 @@ import (
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
+	"github.com/mochyai/mochy/internal/model/data/protocol/openaihttp"
 )
 
 // Row is the OpenAI Responses API row, built on the official
@@ -86,7 +87,7 @@ func (m *responsesModel) Generate(ctx context.Context, in []*schema.Message, opt
 	var raw *http.Response
 	call := append(append([]option.RequestOption(nil), m.params...), option.WithResponseBodyInto(&raw))
 	if _, err = m.svc.New(ctx, req, call...); err != nil {
-		return nil, openAIFailure(raw, err)
+		return nil, openaihttp.Failure(raw, err)
 	}
 	body, replaced, err := codec.JSONReply("responses", raw, nil)
 	if err != nil {
@@ -135,9 +136,9 @@ func (m *responsesModel) Stream(ctx context.Context, in []*schema.Message, opts 
 		return nil, err
 	}
 	var raw *http.Response
-	call := append(append([]option.RequestOption(nil), m.params...), streamOptions(&raw)...)
+	call := append(append([]option.RequestOption(nil), m.params...), openaihttp.StreamOptions(&raw)...)
 	if _, err = m.svc.New(ctx, req, call...); err != nil {
-		return nil, openAIFailure(raw, err)
+		return nil, openaihttp.Failure(raw, err)
 	}
 	searching := m.cfg.Search != nil
 	return codec.OpenStream(ctx, raw, cbIn.Config, "responses", func(emit func(*schema.Message)) codec.EventRow {

@@ -31,9 +31,9 @@ export default defineConfig({
         'src/**/*.spec.ts',
         'src/**/__tests__/**',
         'src/test/**',
-        // All files under src/pages/ are dev-only Demo, Preview, Debug, and Lab
-        // pages; production views live in src/layout/ and src/components/.
-        'src/pages/**',
+        // Dev-only Demo, Preview, Debug, and Lab views live under src/dev/;
+        // production views live in src/layout/ and src/components/.
+        'src/dev/**',
         'src/conversation-map-demo.ts',
         'src/main.ts',
         'src/vite-env.d.ts',

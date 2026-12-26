@@ -38,12 +38,7 @@ func (h catalogRoutes) register(mux *http.ServeMux, base string) {
 
 func modelID(r *http.Request) domain.ModelID { return domain.ModelID(r.PathValue("id")) }
 
-func (h catalogRoutes) modelResult(ctx context.Context, c caller, status int, v app.ModelView,
-	loaded *channelKeysMap, err error) (int, any, error) {
-	return h.modelResultWithBundle(ctx, c, status, h.svc.Bundle(), v, loaded, err)
-}
-
-func (h catalogRoutes) modelResultWithBundle(ctx context.Context, c caller, status int, bundle domain.ModelBundle, v app.ModelView,
+func (h catalogRoutes) modelResult(ctx context.Context, c caller, status int, bundle domain.ModelBundle, v app.ModelView,
 	loaded *channelKeysMap, err error) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
@@ -84,13 +79,15 @@ func (h catalogRoutes) create(r *http.Request, c caller) (int, any, error) {
 		in.MaxOutput != 0 || in.CompactionThreshold != 0 || in.CompactionMode != "" ||
 		in.ReferenceModel != "" || in.Instructions != "" ||
 		in.Priority != nil || in.ThinkingLevels != nil
+	bundle := h.svc.Bundle()
+	svc := h.svc.WithBundle(bundle)
 	if !extended {
 		var caps domain.Capabilities
 		if in.Caps != nil {
 			caps = in.Caps.domain()
 		}
-		v, err := h.svc.Create(r.Context(), c.scope, in.Name, caps)
-		return h.modelResult(r.Context(), c, http.StatusCreated, v, nil, err)
+		v, err := svc.Create(r.Context(), c.scope, in.Name, caps)
+		return h.modelResult(r.Context(), c, http.StatusCreated, bundle, v, nil, err)
 	}
 	_, ladder, err := ladderField(in.ThinkingLevels)
 	if err != nil {
@@ -113,15 +110,14 @@ func (h catalogRoutes) create(r *http.Request, c caller) (int, any, error) {
 		loaded = &ck
 		pri = domain.Priority{Enabled: in.Priority.Enabled, Order: priorityIn(in.Key, in.Priority.Order, ck)}
 	}
-	bundle := h.svc.Bundle()
-	v, err := h.svc.CreateModel(r.Context(), app.CreateModelInput{
+	v, err := svc.CreateModel(r.Context(), app.CreateModelInput{
 		Scope: c.scope, Key: in.Key, Name: in.Name, Description: in.Description,
 		ContextWindow: in.ContextWindow, MaxOutput: in.MaxOutput,
 		CompactionThreshold: in.CompactionThreshold, CompactionMode: in.CompactionMode,
 		ReferenceModel: in.ReferenceModel, Instructions: in.Instructions,
-		Priority: pri, Caps: caps, Bundle: &bundle,
+		Priority: pri, Caps: caps,
 	})
-	return h.modelResultWithBundle(r.Context(), c, http.StatusCreated, bundle, v, loaded, err)
+	return h.modelResult(r.Context(), c, http.StatusCreated, bundle, v, loaded, err)
 }
 
 type priorityPatchJSON struct {
@@ -166,10 +162,10 @@ func (h catalogRoutes) update(r *http.Request, c caller) (int, any, error) {
 		u.Thinking = &domain.ThinkingSupport{Levels: ladder}
 	}
 	bundle := h.svc.Bundle()
-	u.Bundle = &bundle
+	svc := h.svc.WithBundle(bundle)
 	var loaded *channelKeysMap
 	if in.Priority != nil {
-		cur, err := h.svc.GetWithBundle(r.Context(), c.scope, id, bundle)
+		cur, err := svc.Get(r.Context(), c.scope, id)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -187,8 +183,8 @@ func (h catalogRoutes) update(r *http.Request, c caller) (int, any, error) {
 		}
 		u.Priority = &p
 	}
-	v, err := h.svc.UpdateModel(r.Context(), u)
-	return h.modelResultWithBundle(r.Context(), c, http.StatusOK, bundle, v, loaded, err)
+	v, err := svc.UpdateModel(r.Context(), u)
+	return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, loaded, err)
 }
 
 type setCapsJSON struct {
@@ -201,8 +197,9 @@ func (h catalogRoutes) setCaps(r *http.Request, c caller) (int, any, error) {
 	if err := decode(r, &in); err != nil {
 		return 0, nil, err
 	}
-	v, err := h.svc.UpdateCapabilities(r.Context(), c.scope, modelID(r), in.Version, in.Caps.domain())
-	return h.modelResult(r.Context(), c, http.StatusOK, v, nil, err)
+	bundle := h.svc.Bundle()
+	v, err := h.svc.WithBundle(bundle).UpdateCapabilities(r.Context(), c.scope, modelID(r), in.Version, in.Caps.domain())
+	return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, nil, err)
 }
 
 type bindJSON struct {
@@ -217,17 +214,19 @@ func (h catalogRoutes) bind(r *http.Request, c caller) (int, any, error) {
 	if err := decode(r, &in); err != nil {
 		return 0, nil, err
 	}
+	bundle := h.svc.Bundle()
+	svc := h.svc.WithBundle(bundle)
 	if in.Formats != nil {
 		set, err := domain.NewFormatSet(in.Formats)
 		if err != nil {
 			return 0, nil, err
 		}
 		b := domain.ModelBinding{Channel: in.Channel, Upstream: in.Upstream, Formats: set}
-		v, err := h.svc.BindUpstream(r.Context(), c.scope, modelID(r), in.Version, b)
-		return h.modelResult(r.Context(), c, http.StatusOK, v, nil, err)
+		v, err := svc.BindUpstream(r.Context(), c.scope, modelID(r), in.Version, b)
+		return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, nil, err)
 	}
-	v, err := h.svc.BindChannel(r.Context(), c.scope, modelID(r), in.Version, in.Channel, in.Upstream)
-	return h.modelResult(r.Context(), c, http.StatusOK, v, nil, err)
+	v, err := svc.BindChannel(r.Context(), c.scope, modelID(r), in.Version, in.Channel, in.Upstream)
+	return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, nil, err)
 }
 
 type setBindingFormatsJSON struct {
@@ -242,9 +241,10 @@ func (h catalogRoutes) setBindingFormats(r *http.Request, c caller) (int, any, e
 	if err := decode(r, &in); err != nil {
 		return 0, nil, err
 	}
+	bundle := h.svc.Bundle()
 	ref := domain.BindingRef{Channel: in.Channel, Upstream: in.Upstream}
-	v, err := h.svc.SetBindingFormats(r.Context(), c.scope, modelID(r), in.Version, ref, in.Formats)
-	return h.modelResult(r.Context(), c, http.StatusOK, v, nil, err)
+	v, err := h.svc.WithBundle(bundle).SetBindingFormats(r.Context(), c.scope, modelID(r), in.Version, ref, in.Formats)
+	return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, nil, err)
 }
 
 type unbindJSON struct {
@@ -258,13 +258,15 @@ func (h catalogRoutes) unbind(r *http.Request, c caller) (int, any, error) {
 	if err := decode(r, &in); err != nil {
 		return 0, nil, err
 	}
+	bundle := h.svc.Bundle()
+	svc := h.svc.WithBundle(bundle)
 	if in.Upstream != "" {
 		ref := domain.BindingRef{Channel: in.Channel, Upstream: in.Upstream}
-		v, err := h.svc.UnbindUpstream(r.Context(), c.scope, modelID(r), in.Version, ref)
-		return h.modelResult(r.Context(), c, http.StatusOK, v, nil, err)
+		v, err := svc.UnbindUpstream(r.Context(), c.scope, modelID(r), in.Version, ref)
+		return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, nil, err)
 	}
-	v, err := h.svc.UnbindChannel(r.Context(), c.scope, modelID(r), in.Version, in.Channel)
-	return h.modelResult(r.Context(), c, http.StatusOK, v, nil, err)
+	v, err := svc.UnbindChannel(r.Context(), c.scope, modelID(r), in.Version, in.Channel)
+	return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, nil, err)
 }
 
 type reorderJSON struct {
@@ -277,8 +279,9 @@ func (h catalogRoutes) reorder(r *http.Request, c caller) (int, any, error) {
 	if err := decode(r, &in); err != nil {
 		return 0, nil, err
 	}
-	v, err := h.svc.ReorderBindings(r.Context(), c.scope, modelID(r), in.Version, in.Order)
-	return h.modelResult(r.Context(), c, http.StatusOK, v, nil, err)
+	bundle := h.svc.Bundle()
+	v, err := h.svc.WithBundle(bundle).ReorderBindings(r.Context(), c.scope, modelID(r), in.Version, in.Order)
+	return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, nil, err)
 }
 
 func (h catalogRoutes) delete(r *http.Request, c caller) (int, any, error) {

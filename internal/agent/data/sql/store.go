@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/app"
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -74,12 +73,12 @@ func (s *Store) BindRead(sn store.Snapshot) app.Repos {
 
 // publish registers the account-pref-changed Hint in tx; it is delivered
 // only after commit.
-func publish(h store.Hints, tx store.Tx, p actdomain.PrefHint) error {
+func publish(h store.Hints, tx store.Tx, p kernel.PrefHint) error {
 	b, err := p.Encode()
 	if err != nil {
 		return err
 	}
-	if err := h.Publish(tx, actdomain.PrefTopic, b); err != nil {
+	if err := h.Publish(tx, kernel.PrefTopic, b); err != nil {
 		return fmt.Errorf("agent: publish %s hint: %w", p.Topic, err)
 	}
 	return nil

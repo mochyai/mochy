@@ -138,7 +138,7 @@ func TestConversationMutationsInvalidateSharedActivityFeed(t *testing.T) {
 		for _, o := range []kernel.OwnerID{"bob", "alice"} {
 			err := h.db.InTx(t.Context(), func(_ context.Context, tx store.Tx) error {
 				p, _ := json.Marshal(map[string]string{"owner": string(o), "topic": "agent.presets"})
-				return h.db.Hints().Publish(tx, domain.PrefTopic, p)
+				return h.db.Hints().Publish(tx, kernel.PrefTopic, p)
 			})
 			if err != nil {
 				t.Fatal(err)

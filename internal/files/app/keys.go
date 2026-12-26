@@ -8,13 +8,14 @@ import (
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // Keys is files as the other contexts name it: by blob key, an attachment
 // key (u/<owner>/...). A presigned attachment is committed the first time its key is
 // used: the old client PUTs and then names the key, with no commit call.
 type Keys struct {
-	tx       Transactor
+	tx       store.Transactor
 	bind     Binder
 	blobs    Blobs
 	public   bool
@@ -29,7 +30,7 @@ type Keys struct {
 
 // NewKeys builds Keys; publicURLs is the blob store's PublicURLReachable:
 // upstreams fetch its signed URLs themselves.
-func NewKeys(t Transactor, bind Binder, b Blobs, publicURLs bool, c Clock, cfg Config) *Keys {
+func NewKeys(t store.Transactor, bind Binder, b Blobs, publicURLs bool, c Clock, cfg Config) *Keys {
 	ku := NewKeyURL(t, bind, b, c)
 	if cfg.urlCache != nil {
 		ku.cache = cfg.urlCache

@@ -8,6 +8,7 @@ import (
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // Upload is a pending object and the signed PUT that fills it.
@@ -35,7 +36,7 @@ type BeginUpload struct {
 	cfg   Config
 }
 
-func NewBeginUpload(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *BeginUpload {
+func NewBeginUpload(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *BeginUpload {
 	return &BeginUpload{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 
@@ -116,7 +117,7 @@ type PlanUpload struct {
 	cfg   Config
 }
 
-func NewPlanUpload(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *PlanUpload {
+func NewPlanUpload(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *PlanUpload {
 	return &PlanUpload{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 

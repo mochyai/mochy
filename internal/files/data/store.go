@@ -62,11 +62,12 @@ func (s txStore) Apply(ch app.Changes) error {
 
 // LockOwnerNamespace acquires owner's transaction-scoped advisory lock on PG
 // and is a no-op on SQLite (which serializes write transactions via BEGIN IMMEDIATE).
-func (s txStore) LockOwnerNamespace(engine store.Engine, owner kernel.OwnerID) error {
-	if engine != store.EnginePG {
+func (s txStore) LockOwnerNamespace(owner kernel.OwnerID) error {
+	q := query.Of(s.q)
+	if q.Engine() != store.EnginePG {
 		return nil
 	}
-	_, err := query.Of(s.q).Exec(`SELECT pg_advisory_xact_lock(hashtext('files:' || ?)::bigint)`, string(owner))
+	_, err := q.Exec(`SELECT pg_advisory_xact_lock(hashtext('files:' || ?)::bigint)`, string(owner))
 	return err
 }
 

@@ -51,7 +51,7 @@ type CommitUpload struct {
 	cfg   Config
 }
 
-func NewCommitUpload(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *CommitUpload {
+func NewCommitUpload(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *CommitUpload {
 	return &CommitUpload{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 
@@ -136,7 +136,7 @@ func (u *CommitUpload) commitEntry(ctx context.Context, a domain.Actor, o domain
 	versions := map[domain.ObjectID]Version{o.ID(): v}
 	ch := u.cfg.placementChanges(pl, versions, now)
 	err = u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
-		if err := s.LockOwnerNamespace(u.tx.t.Engine(), a.Owner); err != nil {
+		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
 		}
 		if err := s.Apply(ch); err != nil {

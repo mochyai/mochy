@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/mochyai/mochy/internal/activity/app"
-	"github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -90,7 +89,7 @@ func (s *Store) addSub(sub *ownerSub) *subHub {
 			closed: make(chan struct{}),
 		}
 		s.hub = h
-		hints := s.db.Hints().Subscribe(hubCtx, TreeTopic, domain.PrefTopic)
+		hints := s.db.Hints().Subscribe(hubCtx, TreeTopic, kernel.PrefTopic)
 		go s.runSubHub(h, hints)
 	}
 	h.mu.Lock()
@@ -203,8 +202,8 @@ func decodeHint(h store.Hint) (owner kernel.OwnerID, sig app.Signal, broadcast, 
 			return "", app.Signal{}, false, false
 		}
 		return th.Owner, app.Signal{Kind: app.SignalChanged, Trees: []kernel.TreeID{th.Tree}}, false, true
-	case h.Topic == domain.PrefTopic:
-		ph, err := domain.DecodePrefHint(h.Payload)
+	case h.Topic == kernel.PrefTopic:
+		ph, err := kernel.DecodePrefHint(h.Payload)
 		if err != nil || ph.Owner == "" {
 			return "", app.Signal{}, false, false
 		}

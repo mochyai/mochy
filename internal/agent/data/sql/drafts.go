@@ -3,7 +3,6 @@ package sql
 import (
 	"errors"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -117,7 +116,7 @@ func (d drafts) DeleteTree(tree kernel.TreeID) error {
 }
 
 func (d drafts) changed(owner kernel.OwnerID, tree kernel.TreeID) error {
-	return publish(d.hints, d.tx, actdomain.PrefHint{Owner: owner, Topic: topicDraft, Tree: tree})
+	return publish(d.hints, d.tx, kernel.PrefHint{Owner: owner, Topic: topicDraft, Tree: tree})
 }
 
 func (d drafts) missOrConflict(owner kernel.OwnerID, tree kernel.TreeID) error {

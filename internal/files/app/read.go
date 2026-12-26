@@ -7,6 +7,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // Reads take offset and length as blob.GetOpts does: length < 0 reads to
@@ -23,7 +24,7 @@ type ReadEntry struct {
 	cfg   Config
 }
 
-func NewReadEntry(t Transactor, bind Binder, b Blobs, cfg Config) *ReadEntry {
+func NewReadEntry(t store.Transactor, bind Binder, b Blobs, cfg Config) *ReadEntry {
 	return &ReadEntry{tx: txRepos{t, bind}, blobs: b, cfg: cfg}
 }
 
@@ -46,7 +47,7 @@ type EntryURL struct {
 	cfg   Config
 }
 
-func NewEntryURL(t Transactor, bind Binder, b Blobs, cfg Config) *EntryURL {
+func NewEntryURL(t store.Transactor, bind Binder, b Blobs, cfg Config) *EntryURL {
 	return &EntryURL{tx: txRepos{t, bind}, blobs: b, cfg: cfg}
 }
 
@@ -99,7 +100,7 @@ type ListSpace struct {
 	cfg Config
 }
 
-func NewListSpace(t Transactor, bind Binder, cfg Config) *ListSpace {
+func NewListSpace(t store.Transactor, bind Binder, cfg Config) *ListSpace {
 	return &ListSpace{tx: txRepos{t, bind}, cfg: cfg}
 }
 

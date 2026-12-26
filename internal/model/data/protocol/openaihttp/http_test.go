@@ -1,4 +1,4 @@
-package chat
+package openaihttp
 
 import (
 	"encoding/json"
@@ -18,7 +18,7 @@ func failedResponse(code int, status, body string) *http.Response {
 // An HTTP failure the SDK read whole shows the upstream's message when its
 // error object has one, the body itself otherwise; any other failure is
 // the SDK's error as it is, and the SDK's error stays the cause.
-func TestOpenAIFailureText(t *testing.T) {
+func TestFailureText(t *testing.T) {
 	t.Parallel()
 	sdkErr := &openai.Error{StatusCode: 400}
 	typeErr := &json.UnmarshalTypeError{Value: "string"}
@@ -42,31 +42,31 @@ func TestOpenAIFailureText(t *testing.T) {
 			"error, status code: 400, status: 400 Bad Request, body: maintenance"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			err := openAIFailure(failedResponse(400, "400 Bad Request", tt.body), tt.err)
+			err := Failure(failedResponse(400, "400 Bad Request", tt.body), tt.err)
 			if err.Error() != tt.want || !errors.Is(err, tt.err) {
 				t.Fatalf("got %q (cause %v), want %q", err, errors.Unwrap(err), tt.want)
 			}
 		})
 	}
 	broken := errors.New("upstream body interrupted")
-	if err := openAIFailure(failedResponse(502, "502 Bad Gateway", ""), broken); err != broken {
+	if err := Failure(failedResponse(502, "502 Bad Gateway", ""), broken); err != broken {
 		t.Fatalf("a broken read became %v", err)
 	}
-	if err := openAIFailure(nil, sdkErr); err != sdkErr {
+	if err := Failure(nil, sdkErr); err != sdkErr {
 		t.Fatalf("no response became %v", err)
 	}
-	if err := openAIFailure(failedResponse(200, "200 OK", "{}"), sdkErr); err != sdkErr {
+	if err := Failure(failedResponse(200, "200 OK", "{}"), sdkErr); err != sdkErr {
 		t.Fatalf("a 200 became %v", err)
 	}
 }
 
 // Keys are matched by their exact name, and a message list must be all
 // strings.
-func TestOpenAIFailureErrorKeysExact(t *testing.T) {
+func TestFailureErrorKeysExact(t *testing.T) {
 	t.Parallel()
 	sdkErr := &openai.Error{StatusCode: 400}
 	for _, body := range []string{`{"Error":{"Message":"bad"}}`, `{"error":{"message":["bad",null]}}`} {
-		err := openAIFailure(failedResponse(400, "400 Bad Request", body), sdkErr)
+		err := Failure(failedResponse(400, "400 Bad Request", body), sdkErr)
 		if want := "error, status code: 400, status: 400 Bad Request, body: " + body; err.Error() != want {
 			t.Fatalf("%s: %q", body, err)
 		}

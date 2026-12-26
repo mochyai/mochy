@@ -68,15 +68,15 @@ func TestLibrarianSettlesOnceAcrossPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := "space:/" + memorydomain.CloudRoot + "/" + memorydomain.GlobalCardsPrefix + "indent.md"
-	args, err := json.Marshal(map[string]string{"file_path": path, "content": string(card)})
+	path := memorydomain.GlobalCardsPrefix + "indent.md"
+	args, err := json.Marshal(map[string]string{"path": path, "content": string(card)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	up := fakeoai.New(t, fakeoai.Text("noted"))
 	hold := fakeoai.NewGate()
 	defer hold.Release()
-	lib := fakeoai.New(t, fakeoai.Reply{Hold: hold, ToolCalls: []fakeoai.ToolCall{{ID: "write", Name: "Write", Arguments: string(args)}}}, fakeoai.Text("Saved indentation preference."))
+	lib := fakeoai.New(t, fakeoai.Reply{Hold: hold, ToolCalls: []fakeoai.ToolCall{{ID: "write", Name: "MemoryWrite", Arguments: string(args)}}}, fakeoai.Text("Saved indentation preference."))
 	preset := a.configure(up)
 	model := configureModel(a.client, lib, "librarian")
 	settings := map[string]any{"enabled": true, "model": model}

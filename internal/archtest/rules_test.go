@@ -183,10 +183,11 @@ var thirdParty = map[string][]string{
 	"tools/app/fstool":  {"golang.org/x/sync"},
 	// Each wire-protocol adapter subpackage owns only its vendor SDK; the
 	// shared codec, pureimage, and root protocol packages import none.
-	"model/data/protocol/chat":      {"github.com/openai/openai-go/v3"},
-	"model/data/protocol/responses": {"github.com/openai/openai-go/v3"},
-	"model/data/protocol/anthropic": {"github.com/anthropics/anthropic-sdk-go"},
-	"model/data/protocol/gemini":    {"google.golang.org/genai"},
+	"model/data/protocol/openaihttp": {"github.com/openai/openai-go/v3"},
+	"model/data/protocol/chat":       {"github.com/openai/openai-go/v3"},
+	"model/data/protocol/responses":  {"github.com/openai/openai-go/v3"},
+	"model/data/protocol/anthropic":  {"github.com/anthropics/anthropic-sdk-go"},
+	"model/data/protocol/gemini":     {"google.golang.org/genai"},
 	// Tool parameters close their objects on eino's JSON Schema type.
 	"toolrt": {"github.com/eino-contrib/jsonschema"},
 	// The Redis hint bus is written on go-redis.

@@ -16,6 +16,7 @@ import (
 	"github.com/mochyai/mochy/internal/files/domain"
 	identitydomain "github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 const avatarBackfillBatchSize = 200
@@ -38,7 +39,7 @@ type AvatarBackfiller struct {
 
 // NewAvatarBackfiller constructs a one-time idempotent startup backfiller for
 // legacy cloud-space avatars.
-func NewAvatarBackfiller(t Transactor, bind Binder, blobs Blobs, c Clock, log *slog.Logger) *AvatarBackfiller {
+func NewAvatarBackfiller(t store.Transactor, bind Binder, blobs Blobs, c Clock, log *slog.Logger) *AvatarBackfiller {
 	if log == nil {
 		log = slog.Default()
 	}

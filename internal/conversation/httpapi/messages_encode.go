@@ -15,9 +15,27 @@ import (
 )
 
 // encodeRows is rows as history shows them, each assistant row with what
-// the references in its text reach (app.RowAttachments).
+// the references in its text reach (app.RowAttachments), checking attachment
+// revocation in a single batched read snapshot.
 func (h *handler) encodeRows(ctx context.Context, owner kernel.OwnerID, rows []domain.Row) ([]rowJSON, error) {
-	return h.encodeRowWindow(ctx, owner, rows, 0, len(rows))
+	if len(rows) == 0 {
+		return []rowJSON{}, nil
+	}
+	entries := make([]wire.PathEntry, len(rows))
+	byID := make(map[kernel.NodeID]orderedNode, len(rows))
+	for i, row := range rows {
+		entries[i] = wire.PathEntry{Entry: row.Node}
+		byID[row.Node.ID] = orderedNode{parts: row.Node.Parts, branch: physicalBranch(row)}
+	}
+	origin := wire.OriginLookup(entries)
+	reached := app.RowAttachments(rows)
+	deleted, err := h.batchCheckRowAttachments(ctx, owner, rows, reached, byID, false)
+	if err != nil {
+		return nil, err
+	}
+	return h.encodeResolvedRows(ctx, owner, rows, reached, deleted, func(domain.Row) func(resourceuri.AttachmentRef) (string, bool) {
+		return origin
+	}), nil
 }
 
 type orderedNode struct {
@@ -96,11 +114,9 @@ func (h *handler) encodeBranchWindow(ctx context.Context, owner kernel.OwnerID, 
 	if err != nil {
 		return nil, err
 	}
-	out := make([]rowJSON, len(win.Rows))
-	remaining := h.maxInlineBytes
-	for i, row := range win.Rows {
+	return h.encodeResolvedRows(ctx, owner, win.Rows, reached, deleted, func(row domain.Row) func(resourceuri.AttachmentRef) (string, bool) {
 		rOrd, rHasOrd := win.Path.Ord(row.Ref)
-		origin := func(src resourceuri.AttachmentRef) (string, bool) {
+		return func(src resourceuri.AttachmentRef) (string, bool) {
 			e, ok := byID[src.Node]
 			if !ok || !rHasOrd || !e.hasOrd || e.ord.Compare(rOrd) >= 0 {
 				return "", false
@@ -108,45 +124,20 @@ func (h *handler) encodeBranchWindow(ctx context.Context, owner kernel.OwnerID, 
 			img, ok := wire.ImagePartAt(e.parts, src.Index)
 			return img.Key, ok && img.Key != ""
 		}
-		srcBranch := physicalBranch(row)
-		out[i] = rowJSON{
-			No:           row.No,
-			ParentNo:     row.ParentNo,
-			BranchID:     row.Branch,
-			CreatedAt:    formatRowTime(row.At),
-			StartsBranch: row.StartsBranch,
-			Siblings:     siblingsOf(row.Siblings),
-			Node:         h.encodeNode(ctx, owner, srcBranch, row.Node, &remaining, origin, deleted),
-		}
-		out[i].Node.View.ResolvedAttachments = h.resolvedByRef(ctx, owner, srcBranch, reached[i], &remaining, deleted)
-	}
-	return out, nil
+	}), nil
 }
 
-// encodeRowWindow encodes rows[start:end] while resolving image origins and
-// attachment references against the full rows slice, checking attachment
-// revocation in a single batched read snapshot.
-func (h *handler) encodeRowWindow(ctx context.Context, owner kernel.OwnerID, rows []domain.Row, start, end int) ([]rowJSON, error) {
-	if start >= end {
-		return []rowJSON{}, nil
-	}
-	entries := make([]wire.PathEntry, len(rows))
-	byID := make(map[kernel.NodeID]orderedNode, len(rows))
-	for i, row := range rows {
-		entries[i] = wire.PathEntry{Entry: row.Node}
-		byID[row.Node.ID] = orderedNode{parts: row.Node.Parts, branch: physicalBranch(row)}
-	}
-	origin := wire.OriginLookup(entries)
-	reachedAll := app.RowAttachments(rows)
-	window := rows[start:end]
-	reached := reachedAll[start:end]
-	deleted, err := h.batchCheckRowAttachments(ctx, owner, window, reached, byID, false)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]rowJSON, len(window))
+func (h *handler) encodeResolvedRows(
+	ctx context.Context,
+	owner kernel.OwnerID,
+	rows []domain.Row,
+	reached [][]app.ResolvedAttachment,
+	deleted map[refCheckKey]bool,
+	originForRow func(domain.Row) func(resourceuri.AttachmentRef) (string, bool),
+) []rowJSON {
+	out := make([]rowJSON, len(rows))
 	remaining := h.maxInlineBytes
-	for i, row := range window {
+	for i, row := range rows {
 		srcBranch := physicalBranch(row)
 		out[i] = rowJSON{
 			No:           row.No,
@@ -155,11 +146,11 @@ func (h *handler) encodeRowWindow(ctx context.Context, owner kernel.OwnerID, row
 			CreatedAt:    formatRowTime(row.At),
 			StartsBranch: row.StartsBranch,
 			Siblings:     siblingsOf(row.Siblings),
-			Node:         h.encodeNode(ctx, owner, srcBranch, row.Node, &remaining, origin, deleted),
+			Node:         h.encodeNode(ctx, owner, srcBranch, row.Node, &remaining, originForRow(row), deleted),
 		}
 		out[i].Node.View.ResolvedAttachments = h.resolvedByRef(ctx, owner, srcBranch, reached[i], &remaining, deleted)
 	}
-	return out, nil
+	return out
 }
 
 func physicalBranch(row domain.Row) kernel.BranchID {

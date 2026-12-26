@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -103,7 +102,7 @@ func (s *Store) Delete(ctx context.Context, owner kernel.OwnerID, id domain.Pres
 		if _, err := deletePreset(tx, owner, id, expectedVersion); err != nil {
 			return err
 		}
-		return publish(s.db.Hints(), tx, actdomain.PrefHint{Owner: owner, Topic: topicPresets})
+		return publish(s.db.Hints(), tx, kernel.PrefHint{Owner: owner, Topic: topicPresets})
 	})
 }
 
@@ -164,7 +163,7 @@ func (s *Store) insertPreset(tx store.Tx, p domain.Preset) (domain.Preset, error
 			return domain.Preset{}, err
 		}
 		if n == 1 {
-			return p, publish(s.db.Hints(), tx, actdomain.PrefHint{Owner: p.Owner(), Topic: topicPresets})
+			return p, publish(s.db.Hints(), tx, kernel.PrefHint{Owner: p.Owner(), Topic: topicPresets})
 		}
 		cur, err := getPreset(query.Of(tx), p.Owner(), p.ID())
 		switch {
@@ -252,7 +251,7 @@ func (s *Store) editPreset(tx store.Tx, owner kernel.OwnerID, id domain.PresetID
 	if n != 1 {
 		return domain.Preset{}, domain.ErrNameTaken
 	}
-	return stored, publish(s.db.Hints(), tx, actdomain.PrefHint{Owner: owner, Topic: topicPresets})
+	return stored, publish(s.db.Hints(), tx, kernel.PrefHint{Owner: owner, Topic: topicPresets})
 }
 
 // deletedRow is a preset row as its delete returned it.
@@ -313,7 +312,7 @@ func (s *Store) Reorder(ctx context.Context, owner kernel.OwnerID, order []domai
 				return err
 			}
 		}
-		return publish(s.db.Hints(), tx, actdomain.PrefHint{Owner: owner, Topic: topicPresets})
+		return publish(s.db.Hints(), tx, kernel.PrefHint{Owner: owner, Topic: topicPresets})
 	})
 }
 

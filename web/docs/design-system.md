@@ -27,7 +27,7 @@
 | 装饰 | `--watermark` | 空首屏的水印，只用在这里：`ink` 加 6% 透明度。它是装饰，不是文字，所以第 2 节"中性 ink 不加 alpha"管不到它 |
 | shadcn 角色 | `background` `foreground` `card` `popover` `primary` `muted` `border` `ring` … | 兼容层 |
 
-shadcn 角色名是兼容层：它们由材质合成成不透明色，再输出成 HSL 三元组，所以 `hsl(var(--x) / a)` 仍然能用。新代码优先用上表前五组。尤其 `text-muted-foreground` 是旧写法（还剩 45 处，都在 `src/pages/` 下的演示和实验页），新代码一律用 `text-ink-2` 或 `text-ink-3`。
+shadcn 角色名是兼容层：它们由材质合成成不透明色，再输出成 HSL 三元组，所以 `hsl(var(--x) / a)` 仍然能用。新代码优先用上表前五组。尤其 `text-muted-foreground` 是旧写法（剩余都集中在 `src/dev/` 下的演示和实验页），新代码一律用 `text-ink-2` 或 `text-ink-3`。
 
 **内容里的线用半透明的 `line`，不用 `--border`。** `--border` 是 `line` 叠在 card 上合成的不透明色，只在 card 上对：浅色下画到窗格、气泡、代码井上几乎和底同色，有的还比底亮。`line` 是半透明的墨色，叠在什么底上都和底拉开差不多一档（浅色压暗，深色提亮）。Markdown 的表格线、`<hr>`（回复、用户消息和思考过程里都一样），上下文压缩的分隔线，会话胶囊里的竖隔，子 agent 结果的竖线，都用它。
 
@@ -299,7 +299,7 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 
 ## 10. 现状偏离（改到时收口，新代码别照抄）
 
-- `text-muted-foreground` 45 处，都在 `src/pages/` 下的演示和实验页，应该换成 `text-ink-2` / `text-ink-3`。
+- `text-muted-foreground` 剩余用法都在 `src/dev/` 下的演示和实验页，应该换成 `text-ink-2` / `text-ink-3`。
 - 不在网格上的圆角：`rounded-[3px]`、`rounded-[14px]` 共 3 处（`grep -rnE "rounded-\[[0-9]+px\]" src`）。`PillToggle` 的 `rounded-[6px]` 不算：它是同心圆角，轨道 8 − 内缩 2（第 8 节，也是 `design-tokens.css` 圆角段写的嵌套规则）。
 - 不是 4 的倍数的间距（见第 4 节）。
 - `text-destructive`（旧的 shadcn 角色）还有约 25 处（`git grep -n "text-destructive" -- src`）。危险文字的出处是 `text-danger-ink`，改到时换过去，淡底 `bg-destructive/10` 换成 `bg-danger-soft`。

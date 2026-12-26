@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	app "github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -225,11 +224,11 @@ func (r *Settings) updateOwnerSettingsIn(tx store.Tx, owner kernel.OwnerID, patc
 		return app.OwnerSettings{}, err
 	}
 	if next != cur {
-		b, err := actdomain.PrefHint{Owner: owner, Topic: HintTopic}.Encode()
+		b, err := kernel.PrefHint{Owner: owner, Topic: HintTopic}.Encode()
 		if err != nil {
 			return app.OwnerSettings{}, err
 		}
-		if err := r.db.Hints().Publish(tx, actdomain.PrefTopic, b); err != nil {
+		if err := r.db.Hints().Publish(tx, kernel.PrefTopic, b); err != nil {
 			return app.OwnerSettings{}, fmt.Errorf("model: publish pref hint: %w", err)
 		}
 	}

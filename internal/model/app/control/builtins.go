@@ -101,12 +101,7 @@ func builtinCatalog(b domain.ModelBundle) []DefaultModel {
 // GET /models/presets): the deployment's catalog, else the built-in one.
 // It is not an owner's catalog: models an owner added are not in it.
 func (s *Catalog) Presets() []DefaultModel {
-	return s.PresetsWithBundle(s.opts.Bundle())
-}
-
-// PresetsWithBundle returns Presets evaluated against the caller-supplied
-// immutable ModelBundle snapshot.
-func (s *Catalog) PresetsWithBundle(b domain.ModelBundle) []DefaultModel {
+	b := s.opts.Bundle()
 	if s.opts.Defaults == nil {
 		return builtinCatalog(b)
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
+	"github.com/mochyai/mochy/internal/model/data/protocol/openaihttp"
 )
 
 // ChatCompletions is the row of every format that speaks Chat Completions
@@ -195,7 +196,7 @@ func (m *chatModel) Generate(ctx context.Context, in []*schema.Message, opts ...
 	}
 	var raw *http.Response
 	if _, err = m.svc.New(ctx, req, option.WithResponseBodyInto(&raw)); err != nil {
-		return nil, openAIFailure(raw, err)
+		return nil, openaihttp.Failure(raw, err)
 	}
 	var reply openai.ChatCompletion
 	body, replaced, err := codec.JSONReply(m.dialect.row, raw, &reply)
@@ -226,8 +227,8 @@ func (m *chatModel) Stream(ctx context.Context, in []*schema.Message, opts ...ei
 		return nil, err
 	}
 	var raw *http.Response
-	if _, err = m.svc.New(ctx, req, streamOptions(&raw)...); err != nil {
-		return nil, openAIFailure(raw, err)
+	if _, err = m.svc.New(ctx, req, openaihttp.StreamOptions(&raw)...); err != nil {
+		return nil, openaihttp.Failure(raw, err)
 	}
 	return codec.OpenStream(ctx, raw, cbIn.Config, m.dialect.row, func(emit func(*schema.Message)) codec.EventRow {
 		s := &chatStream{emit: emit, dialect: m.dialect}

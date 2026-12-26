@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // UploadKind is what a user upload is for.
@@ -47,7 +48,7 @@ type UploadAttachment struct {
 	cfg   Config
 }
 
-func NewUploadAttachment(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *UploadAttachment {
+func NewUploadAttachment(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *UploadAttachment {
 	return &UploadAttachment{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 

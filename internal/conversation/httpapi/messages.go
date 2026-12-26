@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"time"
 
@@ -133,29 +132,6 @@ type usageBeforeJSON struct {
 	Rounds          int   `json:"rounds"`
 }
 
-func usageBefore(rows []domain.Row, start int) *usageBeforeJSON {
-	if start == 0 {
-		return nil
-	}
-	total := usageBeforeJSON{BeforeNo: rows[start].No}
-	for i := range rows[:start] {
-		node := &rows[i].Node
-		u := node.Usage
-		if node.Role != wire.RoleAssistant || u == nil || (u.Input <= 0 && u.Output <= 0 && u.GeneratedImages <= 0) {
-			continue
-		}
-		total.Input += max(0, u.Input)
-		total.Output += max(0, u.Output)
-		total.CacheRead += max(0, u.CacheRead)
-		total.GeneratedImages += max(0, u.GeneratedImages)
-		total.Rounds++
-	}
-	if total.Rounds == 0 {
-		return nil
-	}
-	return &total
-}
-
 type branchMessagesJSON struct {
 	UsageBefore      *usageBeforeJSON         `json:"usage_before,omitempty"`
 	BranchID         kernel.BranchID          `json:"branch_id"`
@@ -278,8 +254,7 @@ func (h *handler) branchMessages(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	start, end, more := sliceRowWindow(hist.Rows, page)
-	rows, err := h.encodeRowWindow(r.Context(), o, hist.Rows, start, end)
+	rows, err := h.encodeRows(r.Context(), o, hist.Rows)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -294,20 +269,14 @@ func (h *handler) branchMessages(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	var prefix *usageBeforeJSON
-	if page.before == 0 {
-		prefix = usageBefore(hist.Rows, start)
-	}
 	writeJSON(w, http.StatusOK, branchMessagesJSON{
-		UsageBefore:      prefix,
 		BranchID:         b,
 		TreeID:           treeID,
 		Messages:         rows,
-		More:             more,
 		ContextStart:     cs,
 		InstructionsHash: hist.InstructionsHash,
 		EpochHasMemory:   hist.EpochHasMemory,
-		ContextNotices:   encodeContextNotices(windowNotices(hist.ContextNotices, hist.Rows, start, end)),
+		ContextNotices:   encodeContextNotices(hist.ContextNotices),
 	})
 }
 
@@ -339,44 +308,6 @@ func parseMessagesPage(r *http.Request) (messagesPage, error) {
 		p.limit = defaultMessagesLimit
 	}
 	return p, nil
-}
-
-// sliceRowWindow returns the half-open index range [start, end) of rows
-// selected by page and whether older rows exist before start.
-// rows must be ordered by ascending Row.No.
-func sliceRowWindow(rows []domain.Row, page messagesPage) (start, end int, more bool) {
-	end = len(rows)
-	if !page.paged {
-		return 0, end, false
-	}
-	if page.before > 0 {
-		end = sort.Search(len(rows), func(i int) bool { return rows[i].No >= page.before })
-	}
-	if end > page.limit {
-		return end - page.limit, end, true
-	}
-	return 0, end, false
-}
-
-// windowNotices keeps the notices a client places inside rows[start:end]:
-// a notice goes after the last row numbered at or below its AfterNo, so the
-// first page also takes those before every row and the last page those after
-// its last row. Pages then carry disjoint notices.
-func windowNotices(ns []domain.SkillUpdateNotice, rows []domain.Row, start, end int) []domain.SkillUpdateNotice {
-	if start == end && len(rows) > 0 {
-		return nil
-	}
-	var out []domain.SkillUpdateNotice
-	for _, n := range ns {
-		if start > 0 && n.AfterNo < rows[start].No {
-			continue
-		}
-		if end < len(rows) && n.AfterNo >= rows[end].No {
-			continue
-		}
-		out = append(out, n)
-	}
-	return out
 }
 
 func encodeContextNotices(ns []domain.SkillUpdateNotice) []runevent.ContextNotice {

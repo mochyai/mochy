@@ -20,7 +20,7 @@ import (
 var spaceUUIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 type countedTx struct {
-	inner app.Transactor
+	inner store.Transactor
 	calls atomic.Int64
 }
 
@@ -28,8 +28,6 @@ func (c *countedTx) InTx(ctx context.Context, fn func(context.Context, store.Tx)
 	c.calls.Add(1)
 	return c.inner.InTx(ctx, fn, opts...)
 }
-
-func (c *countedTx) Engine() store.Engine { return c.inner.Engine() }
 
 func TestSpaceID(t *testing.T) {
 	t.Parallel()

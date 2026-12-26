@@ -31,7 +31,7 @@ func (s *swappingListing) Keys(ctx context.Context, ids []domain.ModelID) (map[d
 
 // TestModelsListUsesSingleBundleSnapshot verifies that GET /models captures one
 // immutable ModelBundle snapshot per request even when the underlying
-// BundleStore refreshes mid-request between Catalog.ListWithBundle and JSON
+// BundleStore refreshes mid-request between Catalog.List and JSON
 // projection.
 func TestModelsListUsesSingleBundleSnapshot(t *testing.T) {
 	t.Parallel()

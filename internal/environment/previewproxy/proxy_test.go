@@ -324,11 +324,12 @@ func TestPreviewProxyAuthHygieneSWBlockCSWSHAndBootID(t *testing.T) {
 		t.Fatalf("cookie from previous bootID status = %d, want 401", recRestart.Code)
 	}
 
-	// 7. Revoke + InvalidatePreview rejects subsequent requests immediately even inside 5s cache window.
+	// 7. Revoke synchronously invalidates same-process previewproxy cache via OnRevoke
+	// even inside the 5s cache window (without waiting for WatchHints or manual InvalidatePreview).
+	previews.SetOnRevoke(handler.InvalidatePreview)
 	if _, err := previews.Revoke(ctx, alice, grant.ID); err != nil {
 		t.Fatal(err)
 	}
-	handler.InvalidatePreview(grant.ID)
 	recRev := httptest.NewRecorder()
 	reqRev := httptest.NewRequest(http.MethodGet, origin+"/app", nil)
 	reqRev.Host = host

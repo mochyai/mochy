@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/app"
 	"github.com/mochyai/mochy/internal/agent/contracttest"
 	agentsql "github.com/mochyai/mochy/internal/agent/data/sql"
@@ -29,7 +28,7 @@ func TestContract(t *testing.T) {
 	matrix.Run(t, []store.Migrations{agentsql.Migrations()}, func(t *testing.T, db store.DB) {
 		s := agentsql.New(db, wallclock.Clock{})
 		contracttest.Run(t, contracttest.Ports{
-			Tx: db, Presets: s, Promotions: s, Bind: s.Bind, Hints: db.Hints(), HintTopic: actdomain.PrefTopic,
+			Tx: db, Presets: s, Promotions: s, Bind: s.Bind, Hints: db.Hints(), HintTopic: kernel.PrefTopic,
 		})
 	})
 }
@@ -138,10 +137,10 @@ func waitPresetsHint(t *testing.T, ch <-chan store.Hint, wantOwner kernel.OwnerI
 			if !ok {
 				t.Fatal("hint channel closed before agent.presets hint arrived")
 			}
-			if h.Topic != actdomain.PrefTopic {
+			if h.Topic != kernel.PrefTopic {
 				continue
 			}
-			ph, err := actdomain.DecodePrefHint(h.Payload)
+			ph, err := kernel.DecodePrefHint(h.Payload)
 			if err != nil {
 				t.Fatalf("decode PrefHint: %v", err)
 			}
@@ -186,7 +185,7 @@ func TestPatchPresetOverridesMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		hints := storetest.Subscribe(t, ctx, db, actdomain.PrefTopic)
+		hints := storetest.Subscribe(t, ctx, db, kernel.PrefTopic)
 
 		uc := app.NewPatchPresetOverrides(s, staticGroups{"fs", "web"}, nil, nil)
 		newModel := domain.CatalogModelID("m2")

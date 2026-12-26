@@ -9,7 +9,6 @@ import (
 
 	"github.com/mochyai/mochy/internal/activity/app"
 	activitydata "github.com/mochyai/mochy/internal/activity/data"
-	"github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -83,8 +82,8 @@ func TestSubscribeRoutesByOwnerOnSingleUpstreamSubscription(t *testing.T) {
 	}
 
 	// Send pref hint for bob only, then verify alice did not get bob's signal and bob did not get alice's.
-	pB, _ := (domain.PrefHint{Owner: "bob", Topic: "agent.presets"}).Encode()
-	sh.ch <- store.Hint{Topic: domain.PrefTopic, Payload: pB}
+	pB, _ := (kernel.PrefHint{Owner: "bob", Topic: "agent.presets"}).Encode()
+	sh.ch <- store.Hint{Topic: kernel.PrefTopic, Payload: pB}
 
 	select {
 	case sig := <-chB:

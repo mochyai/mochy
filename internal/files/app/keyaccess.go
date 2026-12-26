@@ -10,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // MaxInlineBytes bounds one non-image file read (Keys.Read) and history inline
@@ -27,7 +28,7 @@ const MaxInlineBytes = domain.MaxInlineBytes
 // domain.ErrForbiddenKey, with one text for every reason.
 type KeyAccess struct{ check *CheckAttachments }
 
-func NewKeyAccess(t Transactor, bind Binder) *KeyAccess {
+func NewKeyAccess(t store.Transactor, bind Binder) *KeyAccess {
 	return &KeyAccess{check: NewCheckAttachments(t, bind)}
 }
 
@@ -142,7 +143,7 @@ type ReadBytes struct {
 	cfg    Config
 }
 
-func NewReadBytes(t Transactor, bind Binder, b Blobs, cfg Config) *ReadBytes {
+func NewReadBytes(t store.Transactor, bind Binder, b Blobs, cfg Config) *ReadBytes {
 	return &ReadBytes{access: NewKeyAccess(t, bind), blobs: b, cfg: cfg}
 }
 

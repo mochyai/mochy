@@ -84,7 +84,6 @@ func (s *Space) MoveEntryWithOptions(ctx context.Context, owner kernel.OwnerID, 
 	} else if !domain.IsFileID(string(opts.ExpectedFileID)) {
 		return domain.EntryView{}, domain.ErrNotFound
 	}
-	engine := s.tx.t.Engine()
 	now := s.clock.Now()
 	var out domain.EntryView
 	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -94,7 +93,7 @@ func (s *Space) MoveEntryWithOptions(ctx context.Context, owner kernel.OwnerID, 
 			}
 		}
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		var cur domain.SpaceEntry
@@ -210,7 +209,6 @@ func (s *Space) MoveTree(ctx context.Context, owner kernel.OwnerID, srcDir, dstD
 	if srcDir == dstDir {
 		return 0, nil
 	}
-	engine := s.tx.t.Engine()
 	now := s.clock.Now()
 	var movedCount int
 	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -221,7 +219,7 @@ func (s *Space) MoveTree(ctx context.Context, owner kernel.OwnerID, srcDir, dstD
 			}
 		}
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		entries, err := st.EntriesBelow(owner, srcDir)
@@ -324,7 +322,6 @@ func (s *Space) CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst do
 	if err := s.cfg.grants.CanWrite(a, owner, dst); err != nil {
 		return domain.EntryView{}, err
 	}
-	engine := s.tx.t.Engine()
 	now := s.clock.Now()
 	var out domain.EntryView
 	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -334,7 +331,7 @@ func (s *Space) CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst do
 			}
 		}
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		curSrc, err := st.Entry(owner, src)
@@ -452,7 +449,6 @@ func (s *Space) CopyAttachment(ctx context.Context, owner kernel.OwnerID, key st
 
 func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj domain.Object, dst domain.Path,
 	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
-	engine := s.tx.t.Engine()
 	now := s.clock.Now()
 	d := obj.Declared()
 	var out domain.EntryView
@@ -463,7 +459,7 @@ func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj 
 			}
 		}
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		curObj, _, err := st.Object(owner, obj.ID())
@@ -531,11 +527,10 @@ func (s *Space) DeleteImpact(ctx context.Context, owner kernel.OwnerID, p domain
 	if err := s.cfg.grants.CanRead(a, owner, p); err != nil {
 		return domain.DeleteImpact{}, err
 	}
-	engine := s.tx.t.Engine()
 	var impact domain.DeleteImpact
 	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		entries, err := loadDeleteTargetEntries(st, owner, p, isDir)
@@ -561,11 +556,10 @@ func (s *Space) DeleteImpactByFileID(ctx context.Context, owner kernel.OwnerID, 
 		return domain.DeleteImpact{}, domain.ErrNotFound
 	}
 	a := userOf(owner)
-	engine := s.tx.t.Engine()
 	var impact domain.DeleteImpact
 	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		cur, err := st.EntryByFileID(owner, id)
@@ -618,7 +612,6 @@ func (s *Space) deleteEntryWithImpact(ctx context.Context, owner kernel.OwnerID,
 			return err
 		}
 	}
-	engine := s.tx.t.Engine()
 	now := s.clock.Now()
 	return s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		if check != nil {
@@ -627,7 +620,7 @@ func (s *Space) deleteEntryWithImpact(ctx context.Context, owner kernel.OwnerID,
 			}
 		}
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		var cur domain.SpaceEntry
@@ -690,7 +683,6 @@ func (s *Space) DeleteTreeWithImpact(ctx context.Context, owner kernel.OwnerID, 
 	if err := s.cfg.grants.CanWrite(a, owner, dir); err != nil {
 		return 0, err
 	}
-	engine := s.tx.t.Engine()
 	now := s.clock.Now()
 	var deletedCount int
 	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -701,7 +693,7 @@ func (s *Space) DeleteTreeWithImpact(ctx context.Context, owner kernel.OwnerID, 
 			}
 		}
 		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
+		if err := st.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		entries, err := st.EntriesBelow(owner, dir)

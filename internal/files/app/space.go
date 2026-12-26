@@ -20,7 +20,7 @@ type BrowseSpace struct {
 	list *ListSpace
 }
 
-func NewBrowseSpace(t Transactor, bind Binder, cfg Config) *BrowseSpace {
+func NewBrowseSpace(t store.Transactor, bind Binder, cfg Config) *BrowseSpace {
 	return &BrowseSpace{tx: txRepos{t, bind}, cfg: cfg, list: NewListSpace(t, bind, cfg)}
 }
 
@@ -87,7 +87,7 @@ type StatEntry struct {
 	cfg Config
 }
 
-func NewStatEntry(t Transactor, bind Binder, cfg Config) *StatEntry {
+func NewStatEntry(t store.Transactor, bind Binder, cfg Config) *StatEntry {
 	return &StatEntry{tx: txRepos{t, bind}, cfg: cfg}
 }
 
@@ -103,7 +103,7 @@ type MakeFolder struct {
 	cfg Config
 }
 
-func NewMakeFolder(t Transactor, bind Binder, cfg Config) *MakeFolder {
+func NewMakeFolder(t store.Transactor, bind Binder, cfg Config) *MakeFolder {
 	return &MakeFolder{tx: txRepos{t, bind}, cfg: cfg}
 }
 
@@ -114,9 +114,8 @@ func (u *MakeFolder) Do(ctx context.Context, a domain.Actor, p domain.Path) erro
 	if err := u.cfg.grants.CanWrite(a, a.Owner, p); err != nil {
 		return err
 	}
-	engine := u.tx.t.Engine()
 	return u.tx.do(ctx, func(s Store) error {
-		if err := s.LockOwnerNamespace(engine, a.Owner); err != nil {
+		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
 		}
 		if err := s.PutFolder(a.Owner, p); err != nil {
@@ -135,7 +134,7 @@ type DeleteTree struct {
 	cfg   Config
 }
 
-func NewDeleteTree(t Transactor, bind Binder, c Clock, cfg Config) *DeleteTree {
+func NewDeleteTree(t store.Transactor, bind Binder, c Clock, cfg Config) *DeleteTree {
 	return &DeleteTree{tx: txRepos{t, bind}, clock: c, cfg: cfg}
 }
 
@@ -146,10 +145,9 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 	if err := u.cfg.grants.CanWrite(a, a.Owner, dir); err != nil {
 		return err
 	}
-	engine := u.tx.t.Engine()
 	now := u.clock.Now()
 	return u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
-		if err := s.LockOwnerNamespace(engine, a.Owner); err != nil {
+		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
 		}
 		entries, err := s.EntriesBelow(a.Owner, dir)
@@ -208,7 +206,7 @@ type PutEntry struct {
 	stat  *StatEntry
 }
 
-func NewPutEntry(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *PutEntry {
+func NewPutEntry(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *PutEntry {
 	return &PutEntry{write: NewWriteEntry(t, bind, b, c, cfg), stat: NewStatEntry(t, bind, cfg)}
 }
 

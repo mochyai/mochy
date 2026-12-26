@@ -6,6 +6,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // CheckAttachments verifies the attachments a user message references.
@@ -14,7 +15,7 @@ import (
 // is permanent.
 type CheckAttachments struct{ tx txRepos }
 
-func NewCheckAttachments(t Transactor, bind Binder) *CheckAttachments {
+func NewCheckAttachments(t store.Transactor, bind Binder) *CheckAttachments {
 	return &CheckAttachments{tx: txRepos{t, bind}}
 }
 

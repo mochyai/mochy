@@ -26,21 +26,28 @@ type Option func(*Config)
 // Config holds the collected Option values for control-plane services and
 // cross-subpackage callers (such as root model/app Router).
 type Config struct {
-	Defaults  *Defaults
-	System    *SystemChannels
-	Refresher BundleRefresher
-	Bundles   *domain.BundleStore
-	Catalog   *Catalog
-	Site      string
-	Clock     kernel.Clock
-	Policy    domain.RetryPolicy
-	Backoff   func(attempt int) time.Duration
-	Metrics   *obs.Metrics
-	Tracer    *obs.Tracer
+	Defaults     *Defaults
+	System       *SystemChannels
+	Refresher    BundleRefresher
+	Bundles      *domain.BundleStore
+	pinnedBundle *domain.ModelBundle
+	Catalog      *Catalog
+	Site         string
+	Clock        kernel.Clock
+	Policy       domain.RetryPolicy
+	Backoff      func(attempt int) time.Duration
+	Metrics      *obs.Metrics
+	Tracer       *obs.Tracer
 }
 
-// Bundle returns the current model bundle snapshot.
-func (c Config) Bundle() domain.ModelBundle { return c.Bundles.Current() }
+// Bundle returns the pinned bundle snapshot when scoped via WithBundle,
+// otherwise the current live snapshot from the store.
+func (c Config) Bundle() domain.ModelBundle {
+	if c.pinnedBundle != nil {
+		return *c.pinnedBundle
+	}
+	return c.Bundles.Current()
+}
 
 // ensure materialises the owner's defaults; it is a no-op without
 // defaults or for the System scope.

@@ -64,7 +64,7 @@ type RefService struct {
 }
 
 // NewRefService builds a RefService over t and bind.
-func NewRefService(t Transactor, bind Binder, c Clock, cfg Config) *RefService {
+func NewRefService(t store.Transactor, bind Binder, c Clock, cfg Config) *RefService {
 	return &RefService{tx: txRepos{t, bind}, clock: c, cfg: cfg}
 }
 
@@ -176,7 +176,7 @@ func (r *RefService) BindConversationUploadsInTx(ctx context.Context, tx store.T
 		return nil, nil
 	}
 	s := r.tx.b.Bind(ctx, tx)
-	if err := s.LockOwnerNamespace(r.tx.t.Engine(), req.Owner); err != nil {
+	if err := s.LockOwnerNamespace(req.Owner); err != nil {
 		return nil, err
 	}
 	now := r.clock.Now()
@@ -393,10 +393,9 @@ func (r *RefService) RemoveNodeRefsInTx(ctx context.Context, tx store.Tx, target
 	}
 	slices.Sort(owners)
 	s := r.tx.b.Bind(ctx, tx)
-	engine := r.tx.t.Engine()
 	now := r.clock.Now()
 	for _, owner := range owners {
-		if err := s.LockOwnerNamespace(engine, owner); err != nil {
+		if err := s.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		var candidates []domain.ObjectID
@@ -426,10 +425,9 @@ func (r *RefService) RemoveBranchRefsInTx(ctx context.Context, tx store.Tx, byOw
 	}
 	slices.Sort(owners)
 	s := r.tx.b.Bind(ctx, tx)
-	engine := r.tx.t.Engine()
 	now := r.clock.Now()
 	for _, owner := range owners {
-		if err := s.LockOwnerNamespace(engine, owner); err != nil {
+		if err := s.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		ids, err := s.DeleteBranchRefs(owner, byOwner[owner])
@@ -456,12 +454,11 @@ func (r *RefService) RemoveTreeSessionFoldersInTx(ctx context.Context, tx store.
 	}
 	slices.Sort(owners)
 	s := r.tx.b.Bind(ctx, tx)
-	engine := r.tx.t.Engine()
 	for _, owner := range owners {
 		if len(byOwner[owner]) == 0 {
 			continue
 		}
-		if err := s.LockOwnerNamespace(engine, owner); err != nil {
+		if err := s.LockOwnerNamespace(owner); err != nil {
 			return err
 		}
 		if err := s.DeleteSessionFoldersByTrees(owner, byOwner[owner]); err != nil {
@@ -642,10 +639,9 @@ func (r *RefService) RecordBackfillRefs(ctx context.Context, refs []domain.FileR
 		owners = append(owners, o)
 	}
 	slices.Sort(owners)
-	engine := r.tx.t.Engine()
 	return r.tx.do(ctx, func(s Store) error {
 		for _, owner := range owners {
-			if err := s.LockOwnerNamespace(engine, owner); err != nil {
+			if err := s.LockOwnerNamespace(owner); err != nil {
 				return err
 			}
 			resolved := make([]domain.FileReference, 0, len(byOwner[owner]))
