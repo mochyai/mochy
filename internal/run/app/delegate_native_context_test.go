@@ -16,7 +16,6 @@ import (
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -24,6 +23,7 @@ import (
 	loop "github.com/mochyai/mochy/internal/run/app/loop"
 	ldomain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/toolrt"
 	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )

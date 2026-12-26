@@ -12,8 +12,8 @@ import (
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type machines map[kernel.MachineID]domain.MachineInfo

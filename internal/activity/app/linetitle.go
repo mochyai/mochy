@@ -12,7 +12,7 @@ import (
 // existing transaction.
 type LineTitles struct{ tx txRepos }
 
-func NewLineTitles(t Transactor, b Binder, rb ...ReadBinder) *LineTitles {
+func NewLineTitles(t store.Transactor, b Binder, rb ...ReadBinder) *LineTitles {
 	var readBind ReadBinder
 	if len(rb) > 0 {
 		readBind = rb[0]

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/testkit"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // High-frequency ephemeral ops (preview.loopback, process.input, process.resize)

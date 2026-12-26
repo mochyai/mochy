@@ -10,9 +10,9 @@ import (
 	"github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/execution/worker"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )

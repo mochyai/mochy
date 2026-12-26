@@ -174,7 +174,7 @@ type deleteOutcome struct {
 // countTx counts the Txs a use case opens, which for the delete is one per
 // deleteTries attempt.
 type countTx struct {
-	runapp.Transactor
+	store.Transactor
 	calls int
 }
 

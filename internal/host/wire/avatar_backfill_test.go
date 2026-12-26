@@ -18,9 +18,9 @@ import (
 	identitydata "github.com/mochyai/mochy/internal/identity/data"
 	identitydomain "github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 )

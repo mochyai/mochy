@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/environment/sandbox/docker"
+	"github.com/mochyai/mochy/internal/environment/sandbox/docker/dockertest"
+	"github.com/mochyai/mochy/internal/environment/sandbox/e2b"
 	"github.com/mochyai/mochy/internal/execenv"
-	"github.com/mochyai/mochy/internal/execenv/docker"
-	"github.com/mochyai/mochy/internal/execenv/docker/dockertest"
-	"github.com/mochyai/mochy/internal/execenv/e2b"
 	"github.com/mochyai/mochy/internal/host/domain"
 )
 

@@ -467,7 +467,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 				return callOut("wrote", false), nil
 			})
 			var writes atomic.Int32
-			h.db = func(tx app.Transactor) app.Transactor {
+			h.db = func(tx store.Transactor) store.Transactor {
 				return committedCrash{Transactor: tx, count: &writes, at: 1, before: true, ran: func() bool {
 					return h.execCount(toolsdomain.ToolEnvironment) > 0
 				}}
@@ -891,7 +891,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 			return o, nil
 		})
 		// Commit count 1 after Edit ran rolls back RecordResults with ErrLeaseLost -> LeaseLost.
-		h2.db = func(tx app.Transactor) app.Transactor {
+		h2.db = func(tx store.Transactor) store.Transactor {
 			return committedCrash{Transactor: tx, count: &writes, at: 1, before: true, ran: func() bool { return h2.execCount("Edit") > 0 }}
 		}
 		h2.mustDrive(app.LeaseLost)

@@ -94,6 +94,12 @@ func (u *ResolveWorld) reopenMachine(ctx context.Context, e *domain.BranchEnv, m
 	return w, nil
 }
 
+func matchesIsolatedWorldKey(key execenv.WorldKey, boundaryID string) bool {
+	prefix := IsolatedWorldKey(boundaryID)
+	s := string(key)
+	return s == prefix || strings.HasPrefix(s, prefix+"/")
+}
+
 func (u *ResolveWorld) reopenSandbox(ctx context.Context, e *domain.BranchEnv, t CallTarget) (execenv.World, error) {
 	if u.sandbox == nil {
 		if e.IsIsolated() {
@@ -104,25 +110,17 @@ func (u *ResolveWorld) reopenSandbox(ctx context.Context, e *domain.BranchEnv, t
 	if u.lifecycle != nil {
 		return u.reopenSandboxLifecycle(ctx, e, t)
 	}
-	if e.IsIsolated() {
+	if e.IsIsolated() || t.NoWake {
 		if inv, ok := u.sandbox.(execenv.Inventory); ok {
 			desc, err := inv.Describe(ctx, t.Ref)
 			if err != nil {
 				return nil, gone(err)
 			}
 			// Without a Lifecycle worlds table, verify the isolated key prefix matches.
-			if !strings.HasPrefix(string(desc.Key), IsolatedWorldKey(e.Boundary().ID)) {
+			if e.IsIsolated() && !matchesIsolatedWorldKey(desc.Key, e.Boundary().ID) {
 				return nil, domain.ErrIsolatedBoundaryRefused
 			}
-		}
-	}
-	if t.NoWake {
-		if inv, ok := u.sandbox.(execenv.Inventory); ok {
-			desc, err := inv.Describe(ctx, t.Ref)
-			if err != nil {
-				return nil, gone(err)
-			}
-			if desc.State != "" && desc.State != "running" {
+			if t.NoWake && desc.State != "" && desc.State != "running" {
 				return nil, domain.ErrWorldSleeping
 			}
 		}

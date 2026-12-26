@@ -25,7 +25,6 @@ import (
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/model/app"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -33,6 +32,7 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )

@@ -115,7 +115,7 @@ jobs:
       # Overlap PostgreSQL startup (tmpfs, fsync=off, room for many test
       # databases at once; docs/verification.md 2.2), pre-pulling the container
       # images used by verify/flake (default sandbox image from
-      # execenv/docker Defaults, Redis contract image, and S3 contract image)
+      # environment/sandbox/docker Defaults, Redis contract image, and S3 contract image)
       # so slow registry pulls stay out of Go's 30s test budgets, and
       # installing pinned ripgrep for native search comparison tests.
       - name: Start PostgreSQL, pull test images, and install ripgrep
@@ -292,7 +292,7 @@ jobs:
       - name: Build and vet
         run: |
           go build -tags purego ./...
-          go vet -tags purego ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/hostui/...
+          go vet -tags purego ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/host/hostui/... ./internal/host/httpapi/...
 
       # The same pinned release as the Linux jobs; the chocolatey feed does
       # not carry 14.1.1.
@@ -311,7 +311,7 @@ jobs:
           GOTRACEBACK: all
         run: |
           export PATH="/c/Program Files/Git/usr/bin:$PATH"
-          go -C scripts/guard/skipcheck run . -root ../../.. -env no-pg,no-machine-soak go test -tags purego -count=1 -timeout 15m ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/hostui/...
+          go -C scripts/guard/skipcheck run . -root ../../.. -env no-pg,no-machine-soak go test -tags purego -count=1 -timeout 15m ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/host/hostui/... ./internal/host/httpapi/...
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}

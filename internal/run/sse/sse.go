@@ -20,7 +20,6 @@ import (
 
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
-	"github.com/mochyai/mochy/internal/agui"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
@@ -29,6 +28,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/run/agui"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/runevent"

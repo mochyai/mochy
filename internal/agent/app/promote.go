@@ -6,6 +6,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // readDraft reads a tree's draft at draftVersion. A missing draft, as after
@@ -36,7 +37,7 @@ type PromoteDraft struct {
 	promotions Promotions
 }
 
-func NewPromoteDraft(t Transactor, b Binder, p Presets, pr Promotions) *PromoteDraft {
+func NewPromoteDraft(t store.Transactor, b Binder, p Presets, pr Promotions) *PromoteDraft {
 	return &PromoteDraft{tx: txRepos{t: t, b: b}, presets: p, promotions: pr}
 }
 
@@ -88,7 +89,7 @@ type SaveDraftAs struct {
 	store SaveAsStore
 }
 
-func NewSaveDraftAs(t Transactor, b Binder, s SaveAsStore) *SaveDraftAs {
+func NewSaveDraftAs(t store.Transactor, b Binder, s SaveAsStore) *SaveDraftAs {
 	return &SaveDraftAs{tx: txRepos{t: t, b: b}, store: s}
 }
 

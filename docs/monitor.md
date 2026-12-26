@@ -37,7 +37,7 @@ work 队列按 `Due` 触发一拍。检查命令的输出就是事件：没有�
 4. **在世界里跑命令**（`execenv/world.go:160-215`）：
    - 不需要 run 或租约，副作用靠 `StartKey` 去重；`Start` 遇到已有的 key 什么都不做，所以同一个 key 重试是安全的。
    - `Read` 是长轮询，读到封口时 `Chunk.Exit` 带上退出状态，不需要另调 `Wait`。输出是 stdout 和 stderr 合在一起的一条流。
-   - `Exit` 区分正常退出（`Code`）、被信号结束（`Code = -1`，`Signal` 有值）、进程丢失（`Lost`）、启动前被 Kill 拦下（`Aborted`）。docker 在 shell 起不来时写一行报错并以 127 封口（`execenv/docker/scripts.go:56`），和 shell 的“找不到命令”是同一个退出码。
+   - `Exit` 区分正常退出（`Code`）、被信号结束（`Code = -1`，`Signal` 有值）、进程丢失（`Lost`）、启动前被 Kill 拦下（`Aborted`）。docker 在 shell 起不来时写一行报错并以 127 封口（`environment/sandbox/posix/scripts.go`），和 shell 的“找不到命令”是同一个退出码。
    - `Release` 会杀掉仍在跑的进程，并删掉输出和去重记录，所以要等结果落库之后才能释放。
 5. **工具拿到的世界是惰性的**：
    - 每次工具调用拿到的是 `CallWorld`，第一次操作时才解析分支焦点并打开，之后固定在那个世界（`environment/app/world.go:168`）。

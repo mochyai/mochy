@@ -8,21 +8,16 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
-// Transactor opens a standalone command's own Tx; store.DB is one.
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
 // Binder returns the Repos of tx, publishing to facts; the data layer's
-// Store.Bind is one (D-r3-3).
+// Store.Bind is one.
 type Binder func(tx store.Tx, facts FactSink) Repos
 
 // Deps are what the standalone commands and jobs open their own Tx with:
 // each Tx binds inbox's Repos to it, publishes to the Tx's Listing and
-// flushes the list last (D-r3-14). Fragments that join another context's
+// flushes the list last. Fragments that join another context's
 // Tx never use it.
 type Deps struct {
-	Tx       Transactor
+	Tx       store.Transactor
 	Bind     Binder
 	Activity actapp.Binder
 }

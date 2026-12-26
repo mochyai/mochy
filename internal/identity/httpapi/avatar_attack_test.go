@@ -17,7 +17,7 @@ import (
 	"github.com/mochyai/mochy/internal/identity/httpapi"
 	"github.com/mochyai/mochy/internal/identity/httpmw"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // part is one multipart field of an upload.

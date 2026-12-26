@@ -16,7 +16,6 @@ import (
 	conversationdata "github.com/mochyai/mochy/internal/conversation/data"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/monitor/app"
 	monitordata "github.com/mochyai/mochy/internal/monitor/data"
 	"github.com/mochyai/mochy/internal/monitor/domain"
@@ -25,6 +24,7 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 )

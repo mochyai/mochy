@@ -23,8 +23,8 @@ import (
 	"github.com/mochyai/mochy/internal/capture/httpapi"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type storedTurn struct {

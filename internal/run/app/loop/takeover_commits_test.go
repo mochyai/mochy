@@ -23,7 +23,7 @@ import (
 // after ran reports true count, and the one lost rolls back instead: what
 // the holder did up to it (a tool it ran) has no record.
 type committedCrash struct {
-	app.Transactor
+	store.Transactor
 	count  *atomic.Int32
 	at     int32
 	before bool
@@ -67,7 +67,7 @@ func TestTakeoverAtEveryLoopCommit(t *testing.T) {
 				return toolrt.Outcome{Result: callOut("background started", false).Result, Deferred: &tool.Deferred{Kind: tool.DeferBackground, Exec: inv.Exec, Pos: inv.Pos, Handle: []byte("handle")}}, nil
 			})
 			var commits atomic.Int32
-			h.db = func(tx app.Transactor) app.Transactor {
+			h.db = func(tx store.Transactor) store.Transactor {
 				return committedCrash{Transactor: tx, count: &commits, at: crashAt}
 			}
 			for range 10 {
@@ -149,7 +149,7 @@ func TestUnsafeCallTakeoverAtEveryCommit(t *testing.T) {
 			h := newHarness(t, turns...)
 			h.tool("write", unsafe, reply("written"))
 			var commits atomic.Int32
-			h.db = func(tx app.Transactor) app.Transactor {
+			h.db = func(tx store.Transactor) store.Transactor {
 				return committedCrash{Transactor: tx, count: &commits, at: crashAt, before: before,
 					ran: func() bool { return h.execCount("write") > 0 }}
 			}

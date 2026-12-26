@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/agui"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/run/agui"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	"github.com/mochyai/mochy/internal/runevent"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // countingRecorder wraps httptest.ResponseRecorder to record every Flush call

@@ -23,7 +23,6 @@ import (
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/hostexec"
@@ -33,6 +32,7 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/testkit"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func openAISSE(text string) string {

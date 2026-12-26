@@ -32,7 +32,7 @@ import (
 	execworker "github.com/mochyai/mochy/internal/execution/worker"
 	"github.com/mochyai/mochy/internal/host/app"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/host/hostui"
 	identityapp "github.com/mochyai/mochy/internal/identity/app"
 	identitydata "github.com/mochyai/mochy/internal/identity/data"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"

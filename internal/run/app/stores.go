@@ -28,7 +28,7 @@ type Stores struct {
 	// Tx opens run's own Txs and the lower contexts' standalone ones.
 	// Leases, Process and Hints are the store's seams themselves, which
 	// store.DB hands out with Tx.
-	Tx      Transactor
+	Tx      store.Transactor
 	Leases  store.Leases
 	Process Process
 	Hints   store.Hints

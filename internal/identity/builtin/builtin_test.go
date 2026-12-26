@@ -15,7 +15,7 @@ import (
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/identity/builtin"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func TestConfigValidation(t *testing.T) {

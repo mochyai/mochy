@@ -83,7 +83,7 @@ func TestConcurrentDispatchSendsOnce(t *testing.T) {
 // runs the transaction again, as an engine redoes one whose commit failed
 // retryably.
 type redoAfter struct {
-	app.Transactor
+	store.Transactor
 	armed   atomic.Bool
 	between func()
 }

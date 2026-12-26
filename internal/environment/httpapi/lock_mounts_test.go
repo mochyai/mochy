@@ -14,9 +14,9 @@ import (
 	"github.com/mochyai/mochy/internal/environment/httpapi"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fake"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func TestBranchLockWorldMountsAndRenameHTTPAPI(t *testing.T) {

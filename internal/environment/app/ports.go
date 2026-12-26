@@ -181,13 +181,9 @@ type DefaultsRepo interface {
 	SetDefault(ctx context.Context, o kernel.OwnerID, m kernel.MachineID, at time.Time) error
 }
 
-// Transactor opens a use case's own short transaction; store.DB is one. It
-// fails with store.ErrNestedTx on a ctx that already carries one (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
-// Binder returns the Repos bound to tx; environment/data.Binder is one.
+// Binder returns the Repos bound to tx; environment/data.Binder is one. Use
+// cases open their own short transaction through store.Transactor (failing
+// with store.ErrNestedTx on a ctx that already carries one).
 type Binder func(tx store.Tx) Repos
 
 // ReadBinder returns read-only Repos bound to a snapshot; environment/data.ReadBinder is one.

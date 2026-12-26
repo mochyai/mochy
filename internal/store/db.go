@@ -10,8 +10,8 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
-// DB is the one storage handle of a deployment.
-type DB interface {
+// Transactor opens a write transaction; DB is one.
+type Transactor interface {
 	// InTx runs fn in one atomic commit. The ctx fn receives carries the
 	// transaction mark and deadline; fn uses only that ctx. Calling InTx or
 	// Read with a marked ctx returns ErrNestedTx. An error from fn, a panic,
@@ -29,11 +29,21 @@ type DB interface {
 	// fn may run more than once, so it leaves effects only through tx and
 	// OnCommit; an error fn returns itself is never redone.
 	InTx(ctx context.Context, fn func(ctx context.Context, tx Tx) error, opts ...TxOption) error
+}
+
+// SnapshotReader opens a consistent read-only snapshot; DB is one.
+type SnapshotReader interface {
 	// Read gives fn one consistent read-only snapshot without blocking
 	// writers. The ctx fn receives carries the mark and the same deadline
 	// as InTx's; fn uses only that ctx. Past the deadline statements return
 	// ErrTxAborted and Read returns the error.
 	Read(ctx context.Context, fn func(ctx context.Context, s Snapshot) error) error
+}
+
+// DB is the one storage handle of a deployment.
+type DB interface {
+	Transactor
+	SnapshotReader
 	// Isolate derives or attaches the isolated instance named id. One id
 	// always names the same instance and migrations run idempotently.
 	// cleanup destroys all its data. Isolate on an isolated instance returns

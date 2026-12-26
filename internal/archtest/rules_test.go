@@ -16,16 +16,25 @@ import (
 // picks them (rule 4).
 var formProviders = []string{
 	"store/pg", "store/sqlite", redisBus, "blob/localfs", "blob/s3",
-	"identity/local", "identity/builtin", "identity/oidc", "execenv/docker", "execenv/e2b",
-	"hostui/wails",
+	"identity/local", "identity/builtin", "identity/oidc",
+	"environment/sandbox/docker", "environment/sandbox/e2b",
+	"host/hostui/wails",
 }
 
 // desktopBanned are the server-only providers cmd/desktop never links, and
 // desktopBannedExt their drivers; the AWS SDK only the S3 provider links.
+// serverBanned and helperBanned enforce the dual exclusions for cmd/server
+// (never links Wails) and cmd/sandbox-helper (never links sandbox drivers or Wails).
 var (
-	desktopBanned    = []string{"store/pg", redisBus, "blob/s3", "identity/builtin", "identity/oidc", "execenv/docker", "execenv/e2b"}
+	desktopBanned    = []string{"store/pg", redisBus, "blob/s3", "identity/builtin", "identity/oidc", "environment/sandbox/docker", "environment/sandbox/e2b"}
 	desktopBannedExt = []string{"github.com/jackc/pgx/v5", goRedis, "github.com/aws/aws-sdk-go-v2", goJose, dockerSDK}
+	serverBanned     = []string{"host/hostui/wails"}
+	serverBannedExt  = []string{wailsSDK}
+	helperBanned     = []string{"environment/sandbox/docker", "environment/sandbox/e2b", "host/hostui/wails"}
+	helperBannedExt  = []string{dockerSDK, wailsSDK}
 )
+
+const wailsSDK = "github.com/wailsapp/wails/v3"
 
 // dockerSDK is the Docker client the sandbox provider runs on; only
 // cmd/server links it.
@@ -42,8 +51,13 @@ const miniredis = "github.com/alicebob/miniredis/v2"
 // link it.
 const goJose = "github.com/go-jose/go-jose/v4"
 
-func formProvider(p string) bool {
-	return slices.ContainsFunc(formProviders, func(f string) bool { return hasPrefixPath(p, f) })
+func formProviderRoot(p string) (string, bool) {
+	for _, f := range formProviders {
+		if hasPrefixPath(p, f) {
+			return f, true
+		}
+	}
+	return "", false
 }
 
 // rule1 is the layering: across contexts an import goes only to a lower
@@ -176,7 +190,7 @@ var thirdParty = map[string][]string{
 	"identity/oidc":          {goJose, "golang.org/x/oauth2"},
 	"identity/oidc/oidctest": {goJose},
 	// The Docker sandbox is written on the Docker client and its API types.
-	"execenv/docker": {dockerSDK, "github.com/opencontainers/image-spec", "github.com/containerd/errdefs"},
+	"environment/sandbox/docker": {dockerSDK, "github.com/opencontainers/image-spec", "github.com/containerd/errdefs"},
 	// The container terminal WebSocket is served with gorilla's.
 	"environment/wsterm": {"github.com/gorilla/websocket"},
 	// Preview proxy verifies distinct eTLD+1 domain separation via publicsuffix.
@@ -195,8 +209,8 @@ var thirdParty = map[string][]string{
 	// The desktop's windows, tray and quit run on Wails, and so does its host
 	// screen provider; keeping the system awake and remembering the window's
 	// frame use Objective-C/GTK4 without cgo on macOS/Linux and Win32/registry APIs on Windows.
-	"cmd/desktop":  {"github.com/wailsapp/wails/v3", "github.com/ebitengine/purego", "golang.org/x/sys/windows"},
-	"hostui/wails": {"github.com/wailsapp/wails/v3"},
+	"cmd/desktop":       {wailsSDK, "github.com/ebitengine/purego", "golang.org/x/sys/windows"},
+	"host/hostui/wails": {wailsSDK},
 }
 
 // testThirdParty are the third-party packages a package's tests import
@@ -245,30 +259,42 @@ func thirdPartyOK(p, ext string) bool {
 }
 
 // rule4: the providers chosen per deployment form are imported only by
-// cmd, and cmd/desktop links none of the server-only ones (nor pgx,
-// go-redis, the S3 client or the JOSE library they bring).
+// cmd (or within the provider itself and same-unit test-only harnesses), and
+// each binary links none of its banned providers or third-party drivers.
 func rule4(m *module) []string {
 	var out []string
 	for p, pk := range m.pkgs {
 		for im := range pk.prod {
-			if im.internal && formProvider(im.path) && top(p) != "cmd" && unit(p) != unit(im.path) {
+			if !im.internal {
+				continue
+			}
+			if root, ok := formProviderRoot(im.path); ok &&
+				top(p) != "cmd" &&
+				!hasPrefixPath(p, root) &&
+				!(testOnly(p) && unit(p) == unit(root)) {
 				out = append(out, fmt.Sprintf("rule 4: %s imports %s; only cmd picks a provider", show(p), im.path))
 			}
 		}
 	}
-	if _, ok := m.pkgs["cmd/desktop"]; ok {
-		r := reach(m, "cmd/desktop")
+	checkBinary := func(bin string, bannedPkgs, bannedExt []string) {
+		if _, ok := m.pkgs[bin]; !ok {
+			return
+		}
+		r := reach(m, bin)
 		for _, p := range r.pkgs {
-			if slices.Contains(desktopBanned, p) {
-				out = append(out, "rule 4: cmd/desktop links "+p)
+			if slices.ContainsFunc(bannedPkgs, func(b string) bool { return hasPrefixPath(p, b) }) {
+				out = append(out, "rule 4: "+bin+" links "+p)
 			}
 		}
 		for _, e := range r.ext {
-			if slices.ContainsFunc(desktopBannedExt, func(b string) bool { return hasPrefixPath(e, b) }) {
-				out = append(out, "rule 4: cmd/desktop links "+e)
+			if slices.ContainsFunc(bannedExt, func(b string) bool { return hasPrefixPath(e, b) }) {
+				out = append(out, "rule 4: "+bin+" links "+e)
 			}
 		}
 	}
+	checkBinary("cmd/desktop", desktopBanned, desktopBannedExt)
+	checkBinary("cmd/server", serverBanned, serverBannedExt)
+	checkBinary("cmd/sandbox-helper", helperBanned, helperBannedExt)
 	return out
 }
 
@@ -318,16 +344,22 @@ func ruleLayers(m *module) []string {
 
 // standalone are packages that implement a public protocol for any
 // program: they and their tests import only the standard library and
-// their own directory, so they can leave the module as they are.
-var standalone = []string{"agui"}
+// their own directory subtree, so they can leave the module as they are.
+var standalone = []string{"run/agui"}
 
 // rule6: a standalone package imports nothing beyond the standard library
-// and its own directory.
+// and its own directory subtree.
 func rule6(m *module) []string {
 	var out []string
 	for p, pk := range m.pkgs {
-		root := top(p)
-		if !slices.Contains(standalone, root) {
+		root := ""
+		for _, s := range standalone {
+			if hasPrefixPath(p, s) {
+				root = s
+				break
+			}
+		}
+		if root == "" {
 			continue
 		}
 		for _, imps := range []map[imp]bool{pk.prod, pk.test} {

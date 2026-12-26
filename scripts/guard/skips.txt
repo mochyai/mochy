@@ -37,7 +37,7 @@ condition no-rg ripgrep is not on the PATH of the test binary, so comparisons ag
 # Platform: the test is about another OS.
 skip cmd/mochy TestBrowser_NoDisplayOnLinux darwin,windows display detection is for Linux
 skip cmd/mochy TestBrowser_EnvOverride windows the test's browser is a shell script
-skip internal/execenv/docker Test(ReadDirScriptKeepsSymlinks|RunnerScriptSealGrace|RunnerScriptKilledCommandOutputIsOnlyWhatItPrinted) darwin,windows these container scripts require Linux procfs and stat
+skip internal/environment/sandbox/docker Test(ReadDirScriptKeepsSymlinks|RunnerScriptSealGrace|RunnerScriptKilledCommandOutputIsOnlyWhatItPrinted) darwin,windows these container scripts require Linux procfs and stat
 
 # Engine: the case proves something only the other engine can get wrong.
 skip internal/conversation/data TestForkDeleteInterleavePG/sqlite always PG only: the two orders need two concurrent transactions, which SQLite's one writer cannot interleave
@@ -80,22 +80,22 @@ skip internal/machine/app TestMachineCallsSoak no-machine-soak two-minute PG wor
 # Docker: the cases run on real containers.
 skip internal/blob/blobtest/s3server TestStart no-docker no Docker, so no MinIO-compatible object store
 skip internal/blob/s3 Test(Contract|PrefixOnMinIO|PresignEndpointOnMinIO) no-docker no Docker, so no MinIO-compatible object store; the fake-S3 cases still run
-skip internal/execenv/docker TestContract no-docker requires a real Docker daemon
-skip internal/execenv/docker TestProcessKillRightAfterStartEndsTree no-docker requires a real Docker daemon
-skip internal/execenv/docker TestReleaseRacedByLostSeal no-docker requires a real Docker daemon
-skip internal/execenv/docker TestProcessKillConfirmsExecEnded no-docker requires a real Docker daemon
-skip internal/execenv/docker TestProcessInterruptReachesWholeTree no-docker requires a real Docker daemon
-skip internal/execenv/docker TestProcessPipeSetsNonInteractiveEnv no-docker requires a real Docker daemon
-skip internal/execenv/docker TestRecoveryCleansOnlyLostProcessTree no-docker requires a real Docker daemon
-skip internal/execenv/docker TestRecoveryIgnoresReusedPID no-docker requires a real Docker daemon
-skip internal/execenv/docker TestRunnerPublishesShimByRename no-docker requires a real Docker daemon
-skip internal/execenv/docker TestProcessTerminalCtrlCInterrupts no-docker requires a real Docker daemon
-skip internal/execenv/docker TestInventory no-docker requires a real Docker daemon
-skip internal/execenv/docker TestEnsureHeals no-docker requires a real Docker daemon
-skip internal/execenv/docker TestBrowser no-docker requires a real Docker daemon
-skip internal/execenv/docker TestTerminalWait no-docker requires a real Docker daemon
-skip internal/execenv/docker TestConcurrentFirstCallsNegotiateOnce no-docker requires a real Docker daemon
-skip internal/execenv/docker TestTrees no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestContract no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestProcessKillRightAfterStartEndsTree no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestReleaseRacedByLostSeal no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestProcessKillConfirmsExecEnded no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestProcessInterruptReachesWholeTree no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestProcessPipeSetsNonInteractiveEnv no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestRecoveryCleansOnlyLostProcessTree no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestRecoveryIgnoresReusedPID no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestRunnerPublishesShimByRename no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestProcessTerminalCtrlCInterrupts no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestInventory no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestEnsureHeals no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestBrowser no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestTerminalWait no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestConcurrentFirstCallsNegotiateOnce no-docker requires a real Docker daemon
+skip internal/environment/sandbox/docker TestTrees no-docker requires a real Docker daemon
 skip internal/store/hintbus/redisbus TestRealRedisContract no-docker no Docker, so no real Redis to disconnect; the bus still runs on the in-process Redis
 skip cmd/server TestSmoke(S3SQLite|S3Postgres|DockerSandbox) no-docker no Docker, so no object store or sandbox for the server's smoke tests
 skip internal/e2e TestS41DockerSandboxAutoCreates no-docker the sandbox smoke test needs a Docker daemon
@@ -113,8 +113,8 @@ contract internal/machine/egress TestMachineSenderContract/.* the machine sender
 contract internal/egress/direct TestContract/.* the direct sender's declared absences
 contract internal/egress/egresstest TestSuiteAgainstReferenceSender/.* the reference sender's declared absences
 contract internal/execenv/fake TestContract/.* the fake's declared absences
-contract internal/execenv/docker TestContract/.* the Docker environment's declared absences
-contract internal/execenv/e2b TestContract/.* the E2B environment's declared absences
+contract internal/environment/sandbox/docker TestContract/.* the Docker environment's declared absences
+contract internal/environment/sandbox/e2b TestContract/.* the E2B environment's declared absences
 contract internal/identity/builtin TestContract/.* the builtin password provider's declared absences
 contract internal/identity/identitytest Test(RunFake|RunSessionCookie)/.* the fake provider's and the cookie session's declared absences
 contract internal/identity/local TestContract(SharedToken)?/.* the launch-token provider's declared absences

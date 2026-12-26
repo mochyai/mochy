@@ -10,20 +10,20 @@ import (
 
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	loop "github.com/mochyai/mochy/internal/run/app/loop"
 	ldomain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/tool"
 )
 
 // countingTx wraps a Transactor and counts every execution of an InTx closure
 // (including retries/redos after ErrCommitUnknown).
 type countingTx struct {
-	inner runapp.Transactor
+	inner store.Transactor
 	runs  atomic.Int32
 }
 

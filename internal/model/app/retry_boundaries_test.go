@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/egress"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // A request that loses the user's computer twice and then gets through is

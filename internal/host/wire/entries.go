@@ -17,7 +17,7 @@ import (
 	exechttp "github.com/mochyai/mochy/internal/execution/httpapi"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	fileshttp "github.com/mochyai/mochy/internal/files/httpapi"
-	hostuihttp "github.com/mochyai/mochy/internal/hostui/httpapi"
+	hosthttp "github.com/mochyai/mochy/internal/host/httpapi"
 	identityapp "github.com/mochyai/mochy/internal/identity/app"
 	identitydata "github.com/mochyai/mochy/internal/identity/data"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
@@ -52,7 +52,7 @@ func (s *stack) nativeMuxes() (rest, stream *http.ServeMux) {
 	s.registerEnvironment(rest)
 	s.registerMachine(rest)
 	fileshttp.Register(rest, s.filesConfig())
-	hostuihttp.Register(rest, s.screen, slog.Default())
+	hosthttp.RegisterHostUI(rest, s.screen, slog.Default())
 	s.registerCapture(rest)
 	s.registerMemory(rest)
 	monitorhttp.Register(rest, s.Monitor)

@@ -19,8 +19,8 @@ import (
 	"github.com/mochyai/mochy/internal/host/app"
 	"github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/httpkit"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/obs"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func newTestLogger(level slog.Level) (*slog.Logger, *bytes.Buffer) {

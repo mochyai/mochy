@@ -9,6 +9,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
 )
 
@@ -30,7 +31,7 @@ type ResolveRunConfig struct {
 	o       options
 }
 
-func NewResolveRunConfig(p Presets, t Transactor, b Binder, m ModelCatalog, g ToolGroups, gs GlobalSkills, us UserSkills, opts ...Option) *ResolveRunConfig {
+func NewResolveRunConfig(p Presets, t store.Transactor, b Binder, m ModelCatalog, g ToolGroups, gs GlobalSkills, us UserSkills, opts ...Option) *ResolveRunConfig {
 	o := newOptions(opts)
 	return &ResolveRunConfig{presets: p, tx: txRepos{t: t, b: b, rb: o.readBind}, models: m, groups: g, skills: skillReader{gs, us}, o: o}
 }

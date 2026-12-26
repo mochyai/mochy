@@ -9,7 +9,7 @@ internal/activity/app/group_test.go 2
 internal/activity/app/listing.go 1
 internal/activity/app/listing_test.go 1
 internal/activity/app/mark.go 2
-internal/activity/app/ports.go 4
+internal/activity/app/ports.go 2
 internal/activity/app/view.go 1
 internal/activity/domain/apply.go 1
 internal/activity/domain/entry.go 1
@@ -25,7 +25,6 @@ internal/activity/domain/run_test.go 3
 internal/activity/httpapi/marks.go 1
 internal/activity/sse/sse_test.go 2
 internal/agent/app/defaults_test.go 2
-internal/agent/app/ports.go 1
 internal/agent/data/sql/order_test.go 1
 internal/agent/httpapi/httpapi_test.go 1
 internal/archtest/clock_test.go 4
@@ -45,12 +44,10 @@ internal/e2e/stop_dual_test.go 1
 internal/egress/alias.go 1
 internal/egress/domain/rules_test.go 1
 internal/egress/domain/value.go 1
-internal/environment/app/ports.go 1
 internal/execenv/world.go 2
 internal/execution/app/cancel.go 2
 internal/execution/app/follow.go 1
 internal/execution/app/holds.go 1
-internal/execution/app/ports.go 1
 internal/execution/app/registry_test.go 1
 internal/execution/app/service.go 2
 internal/execution/app/stopwatch.go 2
@@ -60,7 +57,6 @@ internal/execution/data/purge_test.go 1
 internal/execution/data/sql.go 1
 internal/execution/domain/values.go 1
 internal/files/app/keyurl_test.go 1
-internal/files/app/ports.go 1
 internal/files/app/upload_attachment.go 1
 internal/files/app/upload_attachment_test.go 1
 internal/files/app/upload_named_test.go 2
@@ -80,7 +76,6 @@ internal/inbox/app/jobs.go 1
 internal/inbox/app/listing.go 3
 internal/inbox/app/listing_test.go 1
 internal/inbox/app/ports.go 1
-internal/inbox/app/tx.go 2
 internal/inbox/app/tx_test.go 1
 internal/inbox/data/capacity_test.go 1
 internal/inbox/data/items.go 1
@@ -98,7 +93,7 @@ internal/inbox/httpapi/httpapi.go 1
 internal/inbox/tool/result_test.go 1
 internal/inbox/tool/tool_test.go 1
 internal/machine/app/connect.go 1
-internal/machine/app/ports.go 2
+internal/machine/app/ports.go 1
 internal/machine/app/service.go 1
 internal/machine/data/sql/tx.go 1
 internal/machine/domain/call.go 4
@@ -133,7 +128,7 @@ internal/run/app/loop/media.go 1
 internal/run/app/loop/mem_test.go 1
 internal/run/app/loop/ports.go 1
 internal/run/app/loop/rebuild_test.go 1
-internal/run/app/loop/stores.go 2
+internal/run/app/loop/stores.go 1
 internal/run/app/loop/stream.go 1
 internal/run/app/loop/takeover.go 2
 internal/run/app/loop/usage_test.go 1
@@ -172,7 +167,6 @@ internal/tools/app/spill_test.go 1
 internal/tools/app/witness_test.go 1
 internal/tools/domain/set_test.go 1
 internal/tools/domain/shape_test.go 1
-internal/usage/app/ports.go 1
 internal/usage/domain/record.go 1
 internal/usage/domain/usage_record.go 1
 internal/usage/domain/value.go 2

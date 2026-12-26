@@ -20,7 +20,7 @@ const markAttempts = 3
 // (D-act-16). Errors: domain.ErrEntryNotFound, domain.ErrVersionConflict.
 type MarkRead struct{ tx txRepos }
 
-func NewMarkRead(t Transactor, b Binder) *MarkRead { return &MarkRead{tx: txRepos{t: t, b: b}} }
+func NewMarkRead(t store.Transactor, b Binder) *MarkRead { return &MarkRead{tx: txRepos{t: t, b: b}} }
 
 func (c *MarkRead) Do(ctx context.Context, p kernel.Principal, b kernel.BranchID, upTo kernel.Seq) error {
 	return mark(ctx, c.tx, p, b, func(_ domain.Entry, r domain.ReadReceipt) (domain.ReadReceipt, bool) {
@@ -39,7 +39,7 @@ func (c *MarkRead) Ended(ctx context.Context, p kernel.Principal, b kernel.Branc
 // MarkUnread flags a branch unread for the caller. Errors as MarkRead.
 type MarkUnread struct{ tx txRepos }
 
-func NewMarkUnread(t Transactor, b Binder) *MarkUnread {
+func NewMarkUnread(t store.Transactor, b Binder) *MarkUnread {
 	return &MarkUnread{tx: txRepos{t: t, b: b}}
 }
 
@@ -84,7 +84,7 @@ func mark(ctx context.Context, a txRepos, p kernel.Principal, b kernel.BranchID,
 // txRepos opens one Tx and binds the Repos of it, or reads via a snapshot
 // when rb is configured and t supports Read.
 type txRepos struct {
-	t  Transactor
+	t  store.Transactor
 	b  Binder
 	rb ReadBinder
 }
@@ -95,9 +95,7 @@ func (a txRepos) do(ctx context.Context, fn func(Repos) error) error {
 
 func (a txRepos) read(ctx context.Context, fn func(Repos) error) error {
 	if a.rb != nil {
-		if rdb, ok := a.t.(interface {
-			Read(ctx context.Context, fn func(ctx context.Context, s store.Snapshot) error) error
-		}); ok {
+		if rdb, ok := a.t.(store.SnapshotReader); ok {
 			return rdb.Read(ctx, func(_ context.Context, sn store.Snapshot) error {
 				return fn(a.rb(sn))
 			})
@@ -148,7 +146,7 @@ func saveReceipts(ctx context.Context, r Repos, o kernel.OwnerID, es []domain.En
 // with no entry of the caller, domain.ErrVersionConflict.
 type AckRuns struct{ tx txRepos }
 
-func NewAckRuns(t Transactor, b Binder) *AckRuns { return &AckRuns{tx: txRepos{t: t, b: b}} }
+func NewAckRuns(t store.Transactor, b Binder) *AckRuns { return &AckRuns{tx: txRepos{t: t, b: b}} }
 
 func (c *AckRuns) Do(ctx context.Context, p kernel.Principal, t kernel.TreeID, runs []kernel.RunID) error {
 	return retry(ctx, c.tx, func(r Repos) error {

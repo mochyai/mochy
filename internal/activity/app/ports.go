@@ -12,16 +12,10 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
-// Transactor opens the read marks' own transaction; store.DB is one. fn
-// failing or panicking rolls it back, and Hints registered through
-// Repos.Publisher are delivered only after commit. A writer does not use
-// it: it binds its own Tx and calls Apply (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
 // Binder returns the Repos of tx, valid only while tx lives; the data
-// layer's Store.Bind is one (D-r3-3).
+// layer's Store.Bind is one. Read-mark use cases open their own transaction
+// through store.Transactor (Hints registered through Repos.Publisher are
+// delivered only after commit); writers join their own Tx and call Apply.
 type Binder func(tx store.Tx) Repos
 
 // ReadBinder returns read-only Repos bound to a snapshot; the data layer's

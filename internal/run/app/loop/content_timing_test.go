@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/runevent"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func TestContentTimingSurvivesRecovery(t *testing.T) {

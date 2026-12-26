@@ -13,7 +13,6 @@ import (
 
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
@@ -21,6 +20,7 @@ import (
 	memoryworker "github.com/mochyai/mochy/internal/memory/worker"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"

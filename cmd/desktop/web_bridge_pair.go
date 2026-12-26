@@ -11,7 +11,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
-	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/host/hostui"
 )
 
 const defaultAutoConfirmTTL = 10 * time.Minute

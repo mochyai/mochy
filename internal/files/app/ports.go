@@ -14,19 +14,13 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
-// Transactor opens a use case's own transaction; store.DB is one. An error
-// from fn rolls everything back. fn does no blob or other external I/O.
-// Calls do not nest. A commit-unknown error is passed up as is; callers
-// retry, and every use case is idempotent under retry (D-r3-3).
+// Transactor opens a use case's own transaction and reports the store engine;
+// store.DB is one. An error from fn rolls everything back. fn does no blob or
+// other external I/O. Calls do not nest. A commit-unknown error is passed up
+// as is; callers retry, and every use case is idempotent under retry.
 type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
+	store.Transactor
 	Engine() store.Engine
-}
-
-// snapshotReader is implemented by store.DB so pure reads run on Read
-// snapshots without acquiring SQLite's single-writer lock.
-type snapshotReader interface {
-	Read(ctx context.Context, fn func(ctx context.Context, s store.Snapshot) error) error
 }
 
 // txRepos runs fn in one Tx or Read snapshot of t with the Store b binds to it.
@@ -44,7 +38,7 @@ func (a txRepos) doTx(ctx context.Context, fn func(tx store.Tx, s Store) error) 
 }
 
 func (a txRepos) read(ctx context.Context, fn func(s Store) error) error {
-	if r, ok := a.t.(snapshotReader); ok {
+	if r, ok := a.t.(store.SnapshotReader); ok {
 		return r.Read(ctx, func(_ context.Context, s store.Snapshot) error { return fn(a.b.Rows(s)) })
 	}
 	return a.do(ctx, fn)

@@ -11,14 +11,10 @@ import (
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// Transactor opens the use cases' own transactions; store.DB is one. In
-// forms never open a Tx or retry; Hints and OnCommit take effect only
-// after the outermost commit (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
-// Binder returns the Unit of tx; execution/data's Store.Bind is one.
+// Binder returns the Unit of tx; execution/data's Store.Bind is one. Use
+// cases open their own transactions through store.Transactor; In forms never
+// open a Tx or retry, and Hints/OnCommit take effect only after the outermost
+// commit.
 type Binder func(tx store.Tx) Unit
 
 // Unit is one store.Tx; data/sql.Bind(tx) returns it. There is no

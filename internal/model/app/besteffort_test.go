@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )

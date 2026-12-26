@@ -16,9 +16,9 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/obs"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 )
 

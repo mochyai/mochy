@@ -196,7 +196,7 @@ SKIP 名单已经按同样规则检查。
 | `egress/egresstest` | 出网 | `egress/direct` |
 | `model/app/credtest` | 凭据来源 | `model/data/credenv`、`model/data/credsealed`；套件里的内存实现给其他测试当替身用 |
 | `tools/web/webtest` | 联网工具 | 抓取：`tools/web/httpfetch`（托管后端的抓取不跑这套，在各自子包里对 httptest 假端点测）；搜索：`tools/web/firecrawl`（httptest 假上游），另有套件自带的参考实现 |
-| `kernel/clocktest` | 时钟 | `kernel/wallclock`、`kernel/logicalclock` |
+| `kernel/clocktest` | 时钟 | `kernel/wallclock`、`testkit/logicalclock` |
 
 Redis bus 的真 Redis 用例要 docker（D-h3-2）：
 
@@ -212,10 +212,10 @@ Redis bus 的真 Redis 用例要 docker（D-h3-2）：
 - 设了 `MOCHY_REQUIRE_S3=1`：没 docker 时 `t.Fatalf("docker is not available and MOCHY_REQUIRE_S3=1 ...")`，测试失败（**已强制**）。只认值 `1`。`s3server.TestRequireDocker` 用子进程验证三种情况。
 - 和 Redis 一样，`make verify` 不自动设它，要的时候显式传：`make verify MOCHY_REQUIRE_S3=1`。CI 的 `backend` 工作流设它。镜像固定为 `pgsty/silo:RELEASE.2026-10-18T00-00-00Z`（minio/minio 已从 Docker Hub 和 quay.io 撤下），第一次跑要能拉到。
 
-Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
+Docker 沙箱 `environment/sandbox/docker` 的真容器用例也要 docker（D-mp41-2）：
 
-- 用例：`execenv/docker` 的 `TestContract`（整套 `execenvtest`，含 `KillTree`）、`TestProcess*`、`TestRecovery*`。都经 `execenv/docker/dockertest.New` 连本机 daemon（`DOCKER_HOST` 或 docker CLI 当前 context），镜像是默认的 `debian:bookworm-slim`，标签前缀 `mochytest`，用完删容器。
-- 连不上 daemon 时，这些用例跳过，原因写在跳过信息里（**可跳过**）；假 client 上的用例（`TestWaitExec*`、`TestReadTarFile_*`、文件浏览路径、`limitedWriter`）照常跑。
+- 用例：`environment/sandbox/docker` 的 `TestContract`（整套 `execenvtest`，含 `KillTree`）、`TestProcess*`、`TestRecovery*`。都经 `environment/sandbox/docker/dockertest.New` 连本机 daemon（`DOCKER_HOST` 或 docker CLI 当前 context），镜像是默认的 `debian:bookworm-slim`，标签前缀 `mochytest`，用完删容器。
+- 连不上 daemon 时，这些用例跳过，原因写在跳过信息里（**可跳过**）；假 client 上的用例（`TestWaitExec*`、`TestReadTarFile_*`、文件浏览路径、`LimitedWriter`）照常跑。
 - 设了 `MOCHY_REQUIRE_DOCKER=1`：连不上时 `t.Fatalf("docker is not available and MOCHY_REQUIRE_DOCKER=1 ...")`，测试失败（**已强制**）。只认值 `1`。`dockertest.TestRequireDocker` 用子进程（`DOCKER_HOST` 指向不存在的 socket）验证三种情况。
 - 和 Redis、S3 一样，`make verify` 不自动设它，要的时候显式传：`make verify MOCHY_REQUIRE_DOCKER=1`。CI 的 `backend` 工作流设它，第一次跑要能拉到镜像。
 
@@ -251,12 +251,12 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 
 今天强制的规则（**已强制**，都按代码核对过）：
 
-1. **分层**（`rules_test.go` 的 `rule1`）：跨上下文的 import 只能指向层号更低的上下文，而且只能 import 它的 `app` 或 `domain`；层号 0 的基础定义包对外开放，结构化 L0 上下文（`identity`、`egress`、`hostui`）的子包仍按 `domain`、`app`、`data`、入口分别受控（其他上下文只能 import 它们的根包、`domain` 或 `app`，L0 跨单元不许 import 对方的 `app`、`data` 或入口，且 L0 根包不许 import 自己的 `app`、`data` 或入口）；L0 出了本目录只能 import 层号 0 的包，`identity` 下的测试也不许 import L1+ 上下文。同一个上下文里，`app`、`domain` 不能 import 自己的 data 层或入口包，`domain` 也不能 import 自己的 `app`。`store/query` 只给 data 层用；`internal/e2e` 同样禁止 import `store/query`（现有 3 个文件登记在 `e2eQueryAllow` 双向棘轮中：`dbfault_test.go` 集中造数/故障注入夹具以及 `firstattempt_test.go`、`machine_channel_test.go` 两处具名例外；新增即失败，移除导入后未同步删名单也失败）。`host` 和 `cmd` 合起来算组合根，可以 import 任何包。层号表在 `testkit/layers/layers.go`。
+1. **分层**（`rules_test.go` 的 `rule1`）：跨上下文的 import 只能指向层号更低的上下文，而且只能 import 它的 `app` 或 `domain`；层号 0 的基础定义包对外开放，结构化 L0 上下文（`identity`、`egress`）的子包仍按 `domain`、`app`、`data`、入口分别受控（其他上下文只能 import 它们的根包、`domain` 或 `app`，L0 跨单元不许 import 对方的 `app`、`data` 或入口，且 L0 根包不许 import 自己的 `app`、`data` 或入口）；L0 出了本目录只能 import 层号 0 的包，`identity` 下的测试也不许 import L1+ 上下文。同一个上下文里，`app`、`domain` 不能 import 自己的 data 层或入口包，`domain` 也不能 import 自己的 `app`。`store/query` 只给 data 层用；`internal/e2e` 同样禁止 import `store/query`（现有 3 个文件登记在 `e2eQueryAllow` 双向棘轮中：`dbfault_test.go` 集中造数/故障注入夹具以及 `firstattempt_test.go`、`machine_channel_test.go` 两处具名例外；新增即失败，移除导入后未同步删名单也失败）。`host` 和 `cmd` 合起来算组合根，可以 import 任何包。层号表在 `testkit/layers/layers.go`。
 2. **上下文之间不成环**（`closure_test.go` 的 `unitCycles`）。Go 本身只禁止包之间成环，这一条把范围扩大到上下文。
 3. **domain 纯净**（`rule2`）：`domain` 包，以及 `kernel`、`runevent`、`tool`、`msg/wire`、`resourceuri`、`obs`、`obs/otlp`、`obs/pprof` 这几个纯 Go 包，不管直接还是间接，都不能碰到 eino 或任何第三方包。
 4. **第三方白名单**（`rule3`）：eino 只能出现在 `einoPkgs` 列出的包里（`msg`、`toolrt`、`model/app`、`model/data/protocol`、`run/app/loop`、`tools/app`、`inbox/tool`、`agent/skilltool`、`run/delegatetool`、`monitor/tool`、`titles/app`、`titles/tool`）。pgx 只在 `store/pg` 和 `store/storetest/matrix`，modernc sqlite 只在 `store/sqlite`，yaml 只在 `cmd/server` 和 `agent/app`（Skill front matter），webp 只在 `files/app`，go-redis 只在 `store/hintbus/redisbus`，miniredis 只在它、`cmd/server` 和 e2e 的测试里，其余第三方白名单均以 `rules_test.go` 的 `thirdParty` 为准。测试里不许用断言库和 mock 库。
-5. **形态提供方只能由 `cmd` 挑**（`rule4`）：`store/pg`、`store/sqlite`、`store/hintbus/redisbus`、`blob/localfs`、`blob/s3`、`identity/local`、`identity/builtin`、`identity/oidc`、`execenv/docker`、`execenv/e2b`、`hostui/wails`。`cmd/desktop` 不许链接 `store/pg`、`store/hintbus/redisbus`、`blob/s3`、`identity/builtin`、`identity/oidc`、`execenv/docker`、`execenv/e2b`，也不许链接 pgx、go-redis、AWS SDK（`aws-sdk-go-v2`）、`go-jose` 和 Docker 客户端（`github.com/moby/moby`）。`cmd/server` 链接 Redis bus 和 go-redis，只在配了 `--hint-bus-url` 时用（D-redis-1）。
-6. **测试专用包只给测试用**（`rule5`）：契约套件、替身、`testkit/`、`e2e`、`archtest`。
+5. **形态提供方只能由 `cmd` 挑**（`rule4`）：`store/pg`、`store/sqlite`、`store/hintbus/redisbus`、`blob/localfs`、`blob/s3`、`identity/local`、`identity/builtin`、`identity/oidc`、`environment/sandbox/docker`、`environment/sandbox/e2b`、`host/hostui/wails`。`cmd/desktop` 不许链接 `store/pg`、`store/hintbus/redisbus`、`blob/s3`、`identity/builtin`、`identity/oidc`、`environment/sandbox/docker`、`environment/sandbox/e2b`，也不许链接 pgx、go-redis、AWS SDK（`aws-sdk-go-v2`）、`go-jose` 和 Docker 客户端（`github.com/moby/moby`）；`cmd/server` 不许链接 `host/hostui/wails` 与 Wails SDK；`cmd/sandbox-helper` 不许链接沙箱驱动与 Wails。`cmd/server` 链接 Redis bus 和 go-redis，只在配了 `--hint-bus-url` 时用（D-redis-1）。
+6. **测试专用包只给测试用**（`rule5`）：契约套件、替身、`testkit/`、`kernel/logicalclock`、`e2e`、`archtest`。
 7. **时钟分层**（`clock_test.go` 的 `TestClockLayering`）：`domain` 和 `app` 层不能直接读墙钟，也不能等真实时长（`time.Now`、`time.Sleep`、`time.NewTimer`、`context.WithDeadline` 等），只能经 `kernel.Clock`。data 层可以用计时器和 `Sleep`。例外只能登记在 `mechanismTempo` 里，按棘轮管：多出一处没登记的调用失败，登记了却匹配不到调用也失败。
 8. **`go.mod` 不许打开 `asynctimerchan`**（`TestGoModKeepsSyncTimers`）：时钟契约依赖同步的计时器通道。
 9. **只有 execution 写“停止中”状态**（`stopping_test.go` 的 `TestOnlyExecutionWritesStopping`）：给 `StateStopping` 赋值、在复合字面量里写它、或者 SQL 里 `SET state = 'stopping'`，都只许出现在 `execution` 里。读和比较不受限。
@@ -270,7 +270,7 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 16. **时钟和入口规则**（`TestClockLayering`）：worker、httpapi、sse、机器传输等入口也查时钟调用；app 的 `context.WithTimeout` 纳入检查，存量由 `clockDebt` 只减不增。
 17. **纯规则不碰进程环境**（`TestHardBans`）：domain/app 不读环境变量，domain 不打日志，app 不在 `backgroundRoots` 之外自建根 context。
 18. **模型规则**（`TestModelRules`）：默认 HTTP transport 只克隆、不替换；模型层不叠加 eino 重试；渠道名称仅出现在配置预设和它的读取器里（生产代码里不按渠道名分支；`TestTestNamesNameNoChannel` 对测试函数名同样不许带渠道名，预设表和读取器自己的测试文件除外）。格式名称不算渠道名称。
-19. **独立的协议实现只用标准库**（`rules_test.go` 的 `rule6`）：`standalone` 名单里的包（今天只有 `agui`）连同它们的测试，只能 import 标准库和自己目录下的包，`kernel` 也不行。它们实现的是公开规范，给任何程序用，原样搬出本模块就能单独发布。
+19. **独立的协议实现只用标准库**（`rules_test.go` 的 `rule6`）：`standalone` 名单里的包（今天只有 `run/agui`）连同它们的测试，只能 import 标准库和自己目录下的包，`kernel` 也不行。它们实现的是公开规范，给任何程序用，原样搬出本模块就能单独发布。
 20. **文档引用与代码同源**（`docrefs_test.go` 的 `TestVerificationDocTestsExist`、`TestActiveDocsRefsExist`）：`docs/*.md` 与 `docs/knowledge/*.md` 正文反引号中引用的现行 `Test\w+`（含 `pkg.Test\w+`，排除通配符与代码块命令），以及核心活文档（`docs/principles.md`、`docs/decisions.md`、`docs/verification.md` 与 `docs/knowledge/*.md`）引用的本仓 Go 文件路径与文件内符号声明，必须存在于仓库源码中。
 21. **领域隔离与资源 URI / 回滚守卫**：`memory_isolation_test.go` 的 `TestMemoryMaintenanceKindConfined`、`TestNoMemoryStringsOutsideAllowedLayers` 防止记忆维护专用枚举和耦合符号泄漏到下层上下文；`resourceuri_test.go` 的 `TestResourceURIConstants` 禁止退役 URI scheme 并约束 `space:/`、`attachment:/` 常量归属；`rollback_test.go` 的 `TestRollbackCheck` 校验回滚检查脚本自身判法。
 
@@ -413,7 +413,7 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 今天三条，规则命令本身失败（工具下载不了、包加载报错）也算这条规则失败：
 
 - `process_refs`：注释里引用内部过程编号（`M12`、`MP-3`、`D-run-17`、`R3b`、`row 4`、`wave 2`）。读代码的人查不到这些编号，做完这件事之后它们也不再有意义；理由直接写进注释。定基线时有 304 个文件。
-- `deadcode`：没有一个二进制到得了的函数。`go run golang.org/x/tools/cmd/deadcode@v0.52.0 ./...`（钉版本、用当前工具链现编，和 staticcheck 一样），根是模块里所有 `main` 包，所以一个没有二进制 import 的包整包都算。测试支撑包（目录名以 `test`、`fake`、`testkit` 结尾）本来就只给测试用，不算。`internal/agui` 也不算：它是独立的协议实现（2.4 节第 19 条），API 就是整份 AG-UI schema，二进制只用到其中一部分，全部由它自己的 fixture 测试覆盖。定基线时（a8006e5）103 个文件 337 个函数；`internal/kernel/logicalclock` 只给测试用、名字不合上面的约定，照算。
+- `deadcode`：没有一个二进制到得了的函数。`go run golang.org/x/tools/cmd/deadcode@v0.52.0 ./...`（钉版本、用当前工具链现编，和 staticcheck 一样），根是模块里所有 `main` 包，所以一个没有二进制 import 的包整包都算。测试支撑包（目录名以 `test`、`fake`、`testkit` 结尾）本来就只给测试用，不算。`internal/run/agui` 也不算：它是独立的协议实现（2.4 节第 19 条），API 就是整份 AG-UI schema，二进制只用到其中一部分，全部由它自己的 fixture 测试覆盖；`internal/kernel/logicalclock` 是专供外部测试套件的兼容别名包（受 `rule5` 禁止生产代码导入），同样排除。定基线时（a8006e5）103 个文件 337 个函数。
 - `single_impl`：只有一个具名类型实现的接口。计数器是嵌套模块 `scripts/guard/singleimpl`（它要 `golang.org/x/tools`，本模块不依赖它）：带测试加载全部包，接口要声明在非测试文件里、有方法、不是类型约束；实现者是模块里任何地方（测试文件也算）声明的非接口具名类型，值或指针的方法集含全部方法且签名相同，泛型类型不算。出站端口的测试替身算第二个实现：有替身的端口是在被测试用，不算空转的间接层；`httpapi/` 入口接口只数生产实现，不能靠替换整个用例绕过规则。`singleimpl` 自己的测试（`TestFixture`）用 `testdata/fixture` 里埋好的各种情况钉住判法，跑在 `make verify-test` 里。
 
 跨上下文的 data 实现不在这里数，由 archtest 的 `TestNoDataOnlyPorts` 按接口逐条登记（2.4 节）。
@@ -531,7 +531,7 @@ Go 缓存经本地 composite action（`.github/actions/setup-go-cache`）拆成�
 Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡住后续独立检查。
 
 - `static` 跑 `make verify-static`、`make verify-guard`，再用 `scripts/guard/hygiene.sh --range "$BASE..$BRANCH_SHA"` 和 `scripts/guard/commitmsg.sh --range "$BASE..$BRANCH_SHA"` 查新增提交（`BASE` 为目标提交，`BRANCH_SHA` 为待推分支头，不含临时合并提交）。
-- `windows` 在 `windows-latest` 上跑 `go build -tags purego ./...`、桌面与客户端的 `go vet`，以及 `cmd/desktop`、`cmd/mochy`、`internal/host/data`、`internal/hostui`、`internal/machine` 的全量单测（过 SKIP 名单，`-env no-pg,no-machine-soak`）。
+- `windows` 在 `windows-latest` 上跑 `go build -tags purego ./...`、桌面与客户端的 `go vet`，以及 `cmd/desktop`、`cmd/mochy`、`internal/host/data`、`internal/host/hostui`、`internal/host/httpapi`、`internal/machine` 的全量单测（过 SKIP 名单，`-env no-pg,no-machine-soak`）。
 - `verify` 和 `e2e` 分别跑 `make verify-unit`、`make verify-e2e`（均按容器可用核数自适应并行度）。用 PostgreSQL 17，配置 `TEST_DATABASE_DSN`，将 `MOCHY_REQUIRE_PG`、`MOCHY_REQUIRE_REDIS`、`MOCHY_REQUIRE_S3`、`MOCHY_REQUIRE_DOCKER` 都设为 1，保留 SQLite 与 PostgreSQL 矩阵、真实容器、race 和跳过名单检查。
 - `harnesses-and-rollback` 要有完整历史，见 8.2、8.3 节。
 

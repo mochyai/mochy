@@ -23,11 +23,9 @@ var ErrInvalidQuery = errors.New("usage: invalid query")
 // answer is the same for another owner's and for one that does not exist.
 var ErrNotFound = errors.New("usage: not found")
 
-// Transactor opens the use cases' own transaction; store.DB is one. An
-// error from fn rolls back (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
+// Transactor aliases store.Transactor for callers that open the use cases'
+// own transaction (an error from fn rolls back).
+type Transactor = store.Transactor
 
 // Binder returns the repositories bound to tx; usage/data.Bind is one.
 type Binder func(tx store.Tx) Repos

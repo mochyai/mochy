@@ -19,7 +19,6 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
@@ -28,6 +27,7 @@ import (
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -55,7 +55,7 @@ type harness struct {
 	ports      func(*app.Ports)
 	// db wraps the store the loop writes through, to fail or observe its
 	// Txs.
-	db            func(app.Transactor) app.Transactor
+	db            func(store.Transactor) store.Transactor
 	epochContrib  []app.EpochContributor
 	rebake        domain.RebakePolicy
 	onPrefixDrift func(app.PrefixDrift)

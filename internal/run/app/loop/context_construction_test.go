@@ -235,10 +235,10 @@ func (s *snapshotSpy) readSnapshots() []store.Snapshot {
 	return slices.Clone(s.reads)
 }
 
-// countingTx wraps app.Transactor to count committed writer transactions
+// countingTx wraps store.Transactor to count committed writer transactions
 // (excluding rolled-back CutTx stream-CAS retries).
 type countingTx struct {
-	app.Transactor
+	store.Transactor
 	committed atomic.Int32
 }
 
@@ -400,7 +400,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 			h.system = "be concise"
 			h.tool("read", idem, reply("file"))
 			var counter *countingTx
-			h.db = func(tx app.Transactor) app.Transactor {
+			h.db = func(tx store.Transactor) store.Transactor {
 				counter = &countingTx{Transactor: tx}
 				return counter
 			}

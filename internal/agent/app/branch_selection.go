@@ -7,6 +7,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // BranchSelection is the declarative agent selection stored on a branch.
@@ -25,7 +26,7 @@ type BranchSelectionService struct {
 	clock   kernel.Clock
 }
 
-func NewBranchSelectionService(resolve *ResolveRunConfig, t Transactor, b Binder, clock kernel.Clock) *BranchSelectionService {
+func NewBranchSelectionService(resolve *ResolveRunConfig, t store.Transactor, b Binder, clock kernel.Clock) *BranchSelectionService {
 	var rb ReadBinder
 	if resolve != nil {
 		rb = resolve.tx.rb

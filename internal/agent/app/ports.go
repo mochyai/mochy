@@ -46,12 +46,6 @@ type Repos struct {
 	BranchSelections BranchSelections
 }
 
-// Transactor opens a use case's own short transaction; store.DB is one. It
-// fails with store.ErrNestedTx on a ctx that already carries one (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
 // Binder returns the Repos bound to tx; agent/data/sql's Store.Bind is one.
 type Binder func(tx store.Tx) Repos
 
@@ -59,10 +53,11 @@ type Binder func(tx store.Tx) Repos
 // Store.BindRead is one.
 type ReadBinder func(sn store.Snapshot) Repos
 
-// txRepos runs fn in one Tx of t with the Repos b binds to it, or on a
+// txRepos runs fn in one short Tx of t with the Repos b binds to it (failing
+// with store.ErrNestedTx on a ctx that already carries one), or on a
 // read-only snapshot via rb when read is used.
 type txRepos struct {
-	t  Transactor
+	t  store.Transactor
 	b  Binder
 	rb ReadBinder
 }
@@ -73,9 +68,7 @@ func (a txRepos) do(ctx context.Context, fn func(r Repos) error) error {
 
 func (a txRepos) read(ctx context.Context, fn func(r Repos) error) error {
 	if a.rb != nil {
-		if rdb, ok := a.t.(interface {
-			Read(ctx context.Context, fn func(ctx context.Context, s store.Snapshot) error) error
-		}); ok {
+		if rdb, ok := a.t.(store.SnapshotReader); ok {
 			return rdb.Read(ctx, func(_ context.Context, sn store.Snapshot) error {
 				return fn(a.rb(sn))
 			})

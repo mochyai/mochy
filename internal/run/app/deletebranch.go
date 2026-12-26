@@ -27,14 +27,9 @@ const deleteTries = 3
 // errRootsMoved: the delete's Tx found a run root it did not lock first.
 var errRootsMoved = errors.New("run: a run was admitted while the branch was deleted")
 
-// Transactor opens a use case's own Tx; store.DB is one.
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
 // DeleteDeps are what DeleteBranch opens its Tx with and writes through.
 type DeleteDeps struct {
-	Tx             Transactor
+	Tx             store.Transactor
 	Runs           RunStore
 	Bind           Binder
 	Conversation   *convapp.Service

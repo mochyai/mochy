@@ -66,7 +66,7 @@ func (r *rig) notice(t *testing.T, b kernel.BranchID, key string) {
 // failAfterBody runs each Tx body and, for the first left of them, fails
 // with err after its writes, so they roll back; calls counts the Txs.
 type failAfterBody struct {
-	runapp.Transactor
+	store.Transactor
 	err         error
 	left, calls int
 }

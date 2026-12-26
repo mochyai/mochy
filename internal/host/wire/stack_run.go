@@ -13,7 +13,7 @@ import (
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/host/hostui"
 	inboxworker "github.com/mochyai/mochy/internal/inbox/worker"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"

@@ -35,7 +35,7 @@ var _ Process = store.Process(nil)
 // write through: a question row is inbox's, its conclusion its question
 // execution's result slot, so each Tx reads and writes both.
 type QuestionDeps struct {
-	Tx       Transactor
+	Tx       store.Transactor
 	Process  Process
 	Clock    Clock
 	Bind     Binder
@@ -68,9 +68,7 @@ func (q *Questions) inTx(ctx context.Context, fn func(ctx context.Context, tx st
 // support snapshot reads, avoiding SQLite's single-writer lock. Otherwise it
 // falls back to inTx (for test doubles that only implement InTx).
 func (q *Questions) read(ctx context.Context, fn func(ctx context.Context, repos Repos, byIDs execByIDs) error) error {
-	if rdb, ok := q.d.Tx.(interface {
-		Read(ctx context.Context, fn func(ctx context.Context, s store.Snapshot) error) error
-	}); ok && q.d.ReadBind != nil && q.d.Exec.CanReadSnapshot() {
+	if rdb, ok := q.d.Tx.(store.SnapshotReader); ok && q.d.ReadBind != nil && q.d.Exec.CanReadSnapshot() {
 		return rdb.Read(ctx, func(ctx context.Context, sn store.Snapshot) error {
 			return fn(ctx, q.d.ReadBind(sn), func(ctx context.Context, ids []kernel.ExecID) ([]*execdomain.Execution, error) {
 				return q.d.Exec.ByIDsAt(ctx, sn, ids)

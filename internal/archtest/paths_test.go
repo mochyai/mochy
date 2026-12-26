@@ -32,7 +32,7 @@ func layerOf(p string) int { return layers.Of(p) }
 
 // testOnly packages are contract suites, fakes and test kits (D-test-5).
 func testOnly(p string) bool {
-	if top(p) == "testkit" || p == "execenv/fake" || p == "e2e" || p == "archtest" {
+	if top(p) == "testkit" || p == "execenv/fake" || p == "kernel/logicalclock" || p == "e2e" || p == "archtest" {
 		return true
 	}
 	for _, seg := range strings.Split(p, "/") {
@@ -55,7 +55,7 @@ func composition(p string) bool { return unit(p) == "host" }
 // data layer, which alone runs SQL) or "entry" (everything else: workers,
 // HTTP, job handlers, registered tools, run's transactions). Foundational L0
 // roots/utility packages and the store engine itself are "l0"; structured L0
-// capabilities (identity, egress, hostui) keep their subpackage roles so SQL
+// capabilities (identity, egress) keep their subpackage roles so SQL
 // ownership, domain purity, internal layering, hard bans and e2e data bans
 // apply unchanged.
 func role(p string) string {
@@ -68,7 +68,7 @@ func role(p string) string {
 		if t == "store" || !strings.Contains(p, "/") {
 			return "l0"
 		}
-		if t != "identity" && t != "egress" && t != "hostui" {
+		if t != "identity" && t != "egress" {
 			return "l0"
 		}
 	}

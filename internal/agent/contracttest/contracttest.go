@@ -24,7 +24,7 @@ import (
 // publish on and Hints the bus they publish to; a provider without a bus
 // leaves Hints nil and declares it in NotApplicable.
 type Ports struct {
-	Tx            app.Transactor
+	Tx            store.Transactor
 	Presets       app.Presets
 	Promotions    app.Promotions
 	Bind          func(store.Tx) app.Repos

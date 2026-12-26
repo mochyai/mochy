@@ -439,10 +439,9 @@ func (u *Sandboxes) List(ctx context.Context, p kernel.Principal, b kernel.Branc
 		if err != nil {
 			return nil, err
 		}
-		prefix := IsolatedWorldKey(e.Boundary().ID)
 		out := make([]SandboxView, 0)
 		for _, d := range ds {
-			if strings.HasPrefix(string(d.Key), prefix) {
+			if matchesIsolatedWorldKey(d.Key, e.Boundary().ID) {
 				out = append(out, viewOf(d))
 			}
 		}

@@ -3,7 +3,6 @@
 cmd/mochy/main.go 3
 cmd/server/main.go 1
 internal/blob/localfs/sign.go 1
-internal/execenv/docker/poll.go 3
 internal/execution/data/codec.go 1
 internal/host/data/logfile/logfile.go 1
 internal/machine/hostexec/conpty_windows.go 1

@@ -500,3 +500,100 @@ func TestOpenTargetOtherErrors(t *testing.T) {
 		t.Fatalf("unknown branch: %v", err)
 	}
 }
+
+type countingInventory struct {
+	*inventory
+	describes int
+}
+
+func (c *countingInventory) Describe(ctx context.Context, ref execenv.Ref) (execenv.Description, error) {
+	c.describes++
+	return c.inventory.Describe(ctx, ref)
+}
+
+func TestMatchesIsolatedWorldKey(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		key      execenv.WorldKey
+		boundary string
+		want     bool
+	}{
+		{"isolated/abc", "abc", true},
+		{"isolated/abc/b1", "abc", true},
+		{"isolated/abc/exec/e1", "abc", true},
+		{"isolated/abcd", "abc", false},
+		{"isolated/abcd/b1", "abc", false},
+		{"primary/alice", "abc", false},
+		{"", "abc", false},
+	}
+	for _, tc := range cases {
+		if got := matchesIsolatedWorldKey(tc.key, tc.boundary); got != tc.want {
+			t.Errorf("matchesIsolatedWorldKey(%q, %q) = %v, want %v", tc.key, tc.boundary, got, tc.want)
+		}
+	}
+}
+
+func TestReopenSandboxIsolatedNoWakeSingleDescribe(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newSandboxHarness(t, true)
+	ci := &countingInventory{inventory: h.inv}
+	h.resolve.sandbox = ci
+
+	// Create an isolated branch with boundary "abc" and two sandboxes:
+	// one in "abc" (running) and one in "abcd" (prefix collision trap).
+	bABC := kernel.BranchID("b-iso-abc")
+	eABC, err := domain.NewBranchEnvWithBoundary(bABC, owner, tree, domain.IsolatedBoundary("abc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.branches.Save(ctx, eABC, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	refABC, err := h.inv.Ensure(ctx, execenv.WorldKey("isolated/abc/"+string(bABC)), execenv.Spec{Owner: owner, Label: execenv.Label(tree)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refABCD, err := h.inv.Ensure(ctx, execenv.WorldKey("isolated/abcd/"+string(bABC)), execenv.Spec{Owner: owner, Label: execenv.Label(tree)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Sibling boundary "abcd" must be refused by boundary "abc" in a single Describe.
+	ci.describes = 0
+	if _, err := h.resolve.OpenTarget(ctx, bABC, CallTarget{Ref: refABCD, NoWake: true}); !errors.Is(err, domain.ErrIsolatedBoundaryRefused) {
+		t.Fatalf("OpenTarget(abcd from abc) = %v, want ErrIsolatedBoundaryRefused", err)
+	}
+	if ci.describes != 1 {
+		t.Fatalf("describes on boundary mismatch = %d, want 1", ci.describes)
+	}
+
+	// Matching running world with NoWake succeeds in a single Describe.
+	ci.describes = 0
+	if w, err := h.resolve.OpenTarget(ctx, bABC, CallTarget{Ref: refABC, NoWake: true}); err != nil || w.Ref() != refABC {
+		t.Fatalf("OpenTarget(abc running, NoWake) = %v, %v", w, err)
+	}
+	if ci.describes != 1 {
+		t.Fatalf("describes on running isolated NoWake = %d, want 1", ci.describes)
+	}
+
+	// Matching stopped world with NoWake returns ErrWorldSleeping in a single Describe.
+	h.inv.stops[refABC.Handle] = true
+	ci.describes = 0
+	if _, err := h.resolve.OpenTarget(ctx, bABC, CallTarget{Ref: refABC, NoWake: true}); !errors.Is(err, domain.ErrWorldSleeping) {
+		t.Fatalf("OpenTarget(abc stopped, NoWake) = %v, want ErrWorldSleeping", err)
+	}
+	if ci.describes != 1 {
+		t.Fatalf("describes on stopped isolated NoWake = %d, want 1", ci.describes)
+	}
+
+	// Sandboxes.List on isolated branch "abc" must not include "abcd".
+	listed, err := h.sb.List(ctx, me, bABC, false)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(listed) != 1 || listed[0].ID != ShortID(refABC.Handle) {
+		t.Fatalf("List(abc) = %+v, want only %s", listed, ShortID(refABC.Handle))
+	}
+}

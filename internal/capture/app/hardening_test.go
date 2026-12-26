@@ -10,7 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/capture/app"
 	"github.com/mochyai/mochy/internal/capture/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type captureSink struct {

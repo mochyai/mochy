@@ -105,7 +105,7 @@ class ScopeTest(unittest.TestCase):
         ]
         for path in ["docs/verification.md", "docs/legacy-tests.tsv", "docs/compose.yaml",
                      "docs/architecture/plan.json", "docs/testdata/case.md", "internal/resourceuri/attachment.go",
-                     "internal/run/domain/loop/compaction_prompt.md", "internal/agui/testdata/spec/UPSTREAM.md",
+                     "internal/run/domain/loop/compaction_prompt.md", "internal/run/agui/testdata/spec/UPSTREAM.md",
                      "Dockerfile", ".github/actions/setup-go-cache/action.yml",
                      "scripts/guard/hygiene-allow.txt", "scripts/guard/shape.sh", "scripts/guard/skips.txt",
                      "scripts/ci/scope.py", "scripts/ci/prepare-runner.sh", ".github/workflows/ci.yml"]:

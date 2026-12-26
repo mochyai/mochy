@@ -14,8 +14,6 @@ internal/inbox/app/facts.go 2
 internal/inbox/domain/outcome.go 1
 internal/inbox/tool/result.go 1
 internal/inbox/worker/worker.go 1
-internal/kernel/logicalclock/logicalclock.go 8
-internal/kernel/logicalclock/timer.go 4
 internal/machine/execenv/provider.go 1
 internal/model/domain/family.go 1
 internal/model/domain/route.go 1

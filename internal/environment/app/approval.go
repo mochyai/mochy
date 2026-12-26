@@ -17,12 +17,12 @@ import (
 type ApplyMountApproval struct {
 	status   MachineStatus
 	machines Machines
-	tx       Transactor
+	tx       store.Transactor
 	bind     Binder
 	clock    kernel.Clock
 }
 
-func NewApplyMountApproval(s MachineStatus, m Machines, t Transactor, b Binder, c kernel.Clock) *ApplyMountApproval {
+func NewApplyMountApproval(s MachineStatus, m Machines, t store.Transactor, b Binder, c kernel.Clock) *ApplyMountApproval {
 	return &ApplyMountApproval{status: s, machines: m, tx: t, bind: b, clock: c}
 }
 

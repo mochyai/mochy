@@ -17,7 +17,7 @@ import (
 // range read (default 256). Tail waits are unbounded: a lost wake comes
 // back as a Resync (D-r2-8).
 type Deps struct {
-	Tx      Transactor
+	Tx      store.Transactor
 	Bind    Binder
 	Leases  Leases
 	Holds   Holds

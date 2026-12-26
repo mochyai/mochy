@@ -68,21 +68,21 @@
 
 - 事实：dockerd 先回 exec start 的请求、后把 exec 标成 running，刚启动的 exec inspect 出来是 `Running=false, Pid=0, ExitCode=0`，像是“成功退出”。命令留下的后台子进程拿着输出不放时，命令本身退出了输出也不断开。events 请求先回响应头、后订阅，中间的 exec_die 会丢。
 - 后果：按输出 EOF 或一次 inspect 判结束，会把还没跑的命令当成退出 0，或一直等一个早已退出的命令。
-- 我们的处理：`execenv/docker/wait.go`：结束是 `!Running && (Pid!=0 || ExitCode!=0)`；先订阅 exec_die（`Since: "1"` 让 dockerd 回放缓冲里的事件，exec ID 唯一，不会撞到旧事件），再 inspect；断流后重新订阅再 inspect；输出 EOF 时也 inspect（启动失败的 exec 没有 exec_die）。旧系统同样做法。
+- 我们的处理：`environment/sandbox/docker/wait.go`：结束是 `!Running && (Pid!=0 || ExitCode!=0)`；先订阅 exec_die（`Since: "1"` 让 dockerd 回放缓冲里的事件，exec ID 唯一，不会撞到旧事件），再 inspect；断流后重新订阅再 inspect；输出 EOF 时也 inspect（启动失败的 exec 没有 exec_die）。旧系统同样做法。
 - 适用：Docker 28。
 
 ### Docker 客户端的版本协商与并发首调
 
 - 事实：`github.com/moby/moby/client` v0.6.4 默认在首次请求时懒协商 API 版本；`Client.getAPIPath` 调 `checkVersion` 时会丢弃 `Ping` 失败的错误，继续无锁读取 `cli.version`，而另一条并发请求随后协商成功时会在锁内写入 `cli.version`。
 - 后果：首次 Ping 失败（例如 daemon 尚未就绪或短暂失败）后，并发发出的请求在 `-race` 下会与后续协商成功路径产生数据竞争，同时第一次调用也不会立即把 Ping 失败返回给上层。
-- 我们的处理：`execenv/docker/api.go` 的 `negotiated.ready` 在 `c.mu` 锁下先显式调用一次 `Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})`，成功后再放行后续调用，失败时立即返回给调用方、留待下次再协商；`Ensure`、`Open`、`List`、`Owned`、`Ping` 等入口均先过它。测试 `TestConcurrentFirstCallsNegotiateOnce` 覆盖并发首次调用。
+- 我们的处理：`environment/sandbox/docker/api.go` 的 `negotiated.ready` 在 `c.mu` 锁下先显式调用一次 `Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})`，成功后再放行后续调用，失败时立即返回给调用方、留待下次再协商；`Ensure`、`Open`、`List`、`Owned`、`Ping` 等入口均先过它。测试 `TestConcurrentFirstCallsNegotiateOnce` 覆盖并发首次调用。
 - 适用：github.com/moby/moby/client v0.6.4。
 
 ### 容器重启后 PID 从头分配，/tmp 还在
 
 - 事实：`docker restart` 后容器里的 PID 重新从 1 开始，可写层（包括 /tmp）保留。
 - 后果：记在容器文件里的 PID 在重启后可能指向另一个进程。
-- 我们的处理：`execenv/docker` 的进程记录里每个 PID 都带内核启动时间（`/proc/PID/stat` 第 22 列），不符就当作已经不在，不发信号；runner 不在了而没写 seal 时，读者把记录封成 lost。
+- 我们的处理：`environment/sandbox/docker` 的进程记录里每个 PID 都带内核启动时间（`/proc/PID/stat` 第 22 列），不符就当作已经不在，不发信号；runner 不在了而没写 seal 时，读者把记录封成 lost。
 - 适用：Linux 容器，2026-11 在 OrbStack（Docker 28）上观察。
 
 ### docker image prune -a 不看 tag
@@ -103,13 +103,13 @@
 
 ### 超过 256 KiB 的文件用元数据作 Version
 
-- 事实：对每个文件都算全量 SHA-256，大文件在 `Stat`、乐观锁守卫和按段读取时会被反复整文件扫描。因此各执行环境实现（`execenv/docker/fs.go`、`machine/hostexec/fsops.go`）按 256 KiB 分档：不超过 256 KiB 算全量 SHA-256；超过 256 KiB 改为基于 stat 元数据的 `m:...` 版本（宿主机在 darwin/linux 上含 dev/ino/size/mtime/ctime，其余平台与 Docker 容器侧用 size/mtime）。
+- 事实：对每个文件都算全量 SHA-256，大文件在 `Stat`、乐观锁守卫和按段读取时会被反复整文件扫描。因此各执行环境实现（`environment/sandbox/docker/fs.go`、`machine/hostexec/fsops.go`）按 256 KiB 分档：不超过 256 KiB 算全量 SHA-256；超过 256 KiB 改为基于 stat 元数据的 `m:...` 版本（宿主机在 darwin/linux 上含 dev/ino/size/mtime/ctime，其余平台与 Docker 容器侧用 size/mtime）。
 - 后果：
   - 大文件接受有限的 TOCTOU 窗口：内容被原地改写且在元数据粒度内保持大小与时间戳不变时，版本可能感知不到（Docker 容器侧没有 ctime/ino，仅靠 size/mtime；单次读取中靠读取前后 fstat 复查或比对 tar 头与 `PathStat` 大小拦住并发变更）。
   - Docker 容器侧写完超过 256 KiB 的文件后需要再做一次 `statPath` 拿版本号，写入与 stat 之间存在短暂窗口；若文件在此期间消失，不能返回 `fs.ErrNotExist`，而是返回普通错误让上层按“写入结果未确认”处理。
   - 滚动升级跨过分档版本上线边界时，旧实例对大文件发出的 SHA-256 `Version` 与新实例算出的 `m:...` 不同，首次带乐观锁写回会报 `ErrVersionConflict`，调用方按既有冲突流程重读一次即可收敛。
 - 我们的处理：256 KiB 以下继续全量哈希守住小文件强一致；256 KiB 以上接受上述权衡以换取 O(1) `Stat`/守卫与有界流式读取，`m:` 前缀保证两套版本空间互不冲突。
-- 适用：全部部署形态（`execenv/docker/fs.go`、`machine/hostexec/fsops.go`）。
+- 适用：全部部署形态（`environment/sandbox/docker/fs.go`、`machine/hostexec/fsops.go`）。
 
 ## 部署相关的平台限制
 
@@ -127,7 +127,7 @@
 - 事实：不同用户可能自带任意 Linux 基础镜像（Alpine、Debian、Ubuntu 等），不保证容器内预装 `rg`、GNU `find` 或 `socat`。
 - 我们的处理：默认沙箱镜像切为中性 Debian 基础镜像，并配套极简静态编译二进制 `cmd/sandbox-helper`（内置 `execenv/fsearch` 文件搜索、有界目录列举 `ls`、以及供预览代理转发容器回环端口的 5 字节帧式 `dial`）。Docker 与 E2B 提供方按架构自动投递该辅助二进制，容器内 `rg` 不可用时无缝回退到 `mochy-helper grep`。
 - 现状与待评估：`sandbox-helper.amd64` 与 `sandbox-helper.arm64` 目前作为外部文件旁路携带（官方服务端镜像打进 `/usr/local/libexec/mochy/`，源码直编 `cmd/server` 时需另跑 `make sandbox-helper` 生成到 `dist/`，未内嵌进服务端单二进制），运行时按容器镜像自身的架构经 `CopyToContainer` 写入 Linux 容器的 `/tmp/.mochy-execenv/mochy-helper`（仅支持 `amd64`/`arm64` 的 Linux 容器）。后续可重新评估更整洁的携带与注入方式。
-- 适用：`cmd/sandbox-helper`、`internal/execenv/fsearch`、`internal/execenv/docker`、`internal/execenv/e2b`。
+- 适用：`cmd/sandbox-helper`、`internal/execenv/fsearch`、`internal/environment/sandbox/helper`、`internal/environment/sandbox/docker`、`internal/environment/sandbox/e2b`。
 
 ### Docker 托管网桥 `mochy-sandbox` 与宿主机防火墙
 
@@ -138,5 +138,5 @@
 ### E2B 云端 MicroVM 沙箱（`--sandbox=e2b`）
 
 - 事实：多实例云端在无特权宿主机或追求硬件虚拟化强隔离时，可以直接对接 Firecracker MicroVM 的 E2B 协议（不依赖本地 Docker daemon）。
-- 我们的处理：`internal/execenv/e2b` 以纯 Go 标准库实现 E2B Control Plane（创建带 `Idempotency-Key`、分页列表、原生 `pause`/`connect` 休眠与冷恢复、`timeout` 续期、销毁）与 `envd` Connect-RPC（流式进程、文件读写、PTY 终端与通过 `mochy-helper dial` 转发的回环预览拨号）。默认强制 `allowPublicTraffic: false` 并校验私网段在 `denyOut` 中；缺失有效隔离配置时 fail-closed，拒绝宣告强隔离。桌面端（`cmd/desktop`）按架构规则禁止链接 E2B 与 Docker。
+- 我们的处理：`internal/environment/sandbox/e2b` 以纯 Go 标准库实现 E2B Control Plane（创建带 `Idempotency-Key`、分页列表、原生 `pause`/`connect` 休眠与冷恢复、`timeout` 续期、销毁）与 `envd` Connect-RPC（流式进程、文件读写、PTY 终端与通过 `mochy-helper dial` 转发的回环预览拨号）。默认强制 `allowPublicTraffic: false` 并校验私网段在 `denyOut` 中；缺失有效隔离配置时 fail-closed，拒绝宣告强隔离。桌面端（`cmd/desktop`）按架构规则禁止链接 E2B 与 Docker。
 - 适用：单机与多实例云端（`cmd/server --sandbox=e2b` 或 `e2b.enabled: true`）。

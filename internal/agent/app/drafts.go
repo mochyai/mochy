@@ -7,12 +7,13 @@ import (
 	"github.com/mochyai/mochy/internal/agent/domain"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // GetDraft returns a tree's draft, nil when there is none.
 type GetDraft struct{ tx txRepos }
 
-func NewGetDraft(t Transactor, b Binder, rb ...ReadBinder) *GetDraft {
+func NewGetDraft(t store.Transactor, b Binder, rb ...ReadBinder) *GetDraft {
 	var readBind ReadBinder
 	if len(rb) > 0 {
 		readBind = rb[0]
@@ -56,7 +57,7 @@ type EditDraft struct {
 	o       options
 }
 
-func NewEditDraft(p Presets, trees Trees, t Transactor, b Binder, g ToolGroups, gs GlobalSkills, us UserSkills, opts ...Option) *EditDraft {
+func NewEditDraft(p Presets, trees Trees, t store.Transactor, b Binder, g ToolGroups, gs GlobalSkills, us UserSkills, opts ...Option) *EditDraft {
 	return &EditDraft{presets: p, trees: trees, tx: txRepos{t: t, b: b}, checker: newChecker(g, gs, us), o: newOptions(opts)}
 }
 
@@ -123,7 +124,7 @@ func (u *EditDraft) next(r Repos, owner kernel.OwnerID, in EditDraftInput, base 
 // DiscardDraft deletes a tree's draft under a version CAS.
 type DiscardDraft struct{ tx txRepos }
 
-func NewDiscardDraft(t Transactor, b Binder) *DiscardDraft {
+func NewDiscardDraft(t store.Transactor, b Binder) *DiscardDraft {
 	return &DiscardDraft{tx: txRepos{t: t, b: b}}
 }
 

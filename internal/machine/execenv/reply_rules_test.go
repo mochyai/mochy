@@ -13,10 +13,10 @@ import (
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	machineenv "github.com/mochyai/mochy/internal/machine/execenv"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // What the provider makes of the daemon's reply is checked without a
