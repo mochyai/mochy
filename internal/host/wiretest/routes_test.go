@@ -478,7 +478,7 @@ func TestNativeRoutesBatch1To4(t *testing.T) {
 		t.Fatalf("memory off GET /api/memory/settings = %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := doAPI(rtNoMem.Handler(), http.MethodGet, "/api/memory/readiness", token, ""); rec.Code != http.StatusNotFound ||
-		strings.TrimSpace(rec.Body.String()) != `{"code":"NOT_FOUND","error":"not found"}` {
+		strings.TrimSpace(rec.Body.String()) != `{"error":"NOT_FOUND","message":"not found"}` {
 		t.Fatalf("memory off GET /api/memory/readiness = %d %s, want JSON 404", rec.Code, rec.Body.String())
 	}
 }
@@ -542,7 +542,7 @@ func TestNativeRoutesBatch5To6(t *testing.T) {
 	// reject_busy while active -> 409 RUN_ACTIVE.
 	busyRec := doAPI(h, http.MethodPost, "/api/branches/"+adm.Branch+"/messages", token,
 		`{"key":"k-busy","reject_busy":true,"message":{"content":"nope"},"agent":{"preset_id":"`+c.agent+`"}}`)
-	if busyRec.Code != http.StatusConflict || !strings.Contains(busyRec.Body.String(), `"code":"RUN_ACTIVE"`) {
+	if busyRec.Code != http.StatusConflict || !strings.Contains(busyRec.Body.String(), `"error":"RUN_ACTIVE"`) {
 		t.Fatalf("reject_busy = %d %s, want 409 RUN_ACTIVE", busyRec.Code, busyRec.Body.String())
 	}
 
@@ -597,11 +597,11 @@ func TestNativeRoutesBatch5To6(t *testing.T) {
 		t.Fatalf("GET /api/trees/%s/tasks = %d %s", adm.Tree, rec.Code, rec.Body.String())
 	}
 	if rec := doAPI(h, http.MethodPost, "/api/trees/"+adm.Tree+"/tasks/missing-task-id/cancel", token, "{}"); rec.Code != http.StatusNotFound ||
-		strings.Contains(rec.Body.String(), `"code":"NOT_FOUND"`) {
+		strings.Contains(rec.Body.String(), `"error":"NOT_FOUND"`) {
 		t.Fatalf("POST cancel missing task = %d %s, want handler 404", rec.Code, rec.Body.String())
 	}
 	if rec := doAPI(h, http.MethodPost, "/api/branches/"+adm.Branch+"/switch-channel", token, `{"to":"nonexistent"}`); rec.Code != http.StatusBadRequest ||
-		!strings.Contains(rec.Body.String(), `"code":"unknown_channel"`) {
+		!strings.Contains(rec.Body.String(), `"error":"unknown_channel"`) {
 		t.Fatalf("POST switch-channel = %d %s, want 400 unknown_channel", rec.Code, rec.Body.String())
 	}
 

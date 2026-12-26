@@ -347,9 +347,10 @@ func TestAnotherOwnersChatIsRefused(t *testing.T) {
 			}
 			rec := c.request(http.MethodPost, tc.path, string(raw), otherToken)
 			var errResp struct {
-				Code string `json:"code"`
+				Error   string `json:"error"`
+				Message string `json:"message"`
 			}
-			if rec.Code != http.StatusForbidden || json.Unmarshal(rec.Body.Bytes(), &errResp) != nil || errResp.Code != "forbidden" {
+			if rec.Code != http.StatusForbidden || json.Unmarshal(rec.Body.Bytes(), &errResp) != nil || errResp.Error != "forbidden" || errResp.Message == "" {
 				t.Errorf("%s = %d %s, want 403 forbidden", tc.name, rec.Code, rec.Body.String())
 			}
 			if after := protectedRows(t, db); !reflect.DeepEqual(after, rows) {
