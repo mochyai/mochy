@@ -71,9 +71,12 @@ export function conversationWorkGroups(
     const active = [...members].reverse().find((node) => activePath.has(node.id))
     const latest = members.at(-1)
     if (!latest) continue
-    const final = active?.message.content.trim()
-      ? active
-      : ([...members].reverse().find((node) => node.message.content.trim()) ?? latest)
+    const hasVisibleText = (node: ConversationMapNode) =>
+      node.hasText ?? !!node.message.content.trim()
+    const final =
+      active && hasVisibleText(active)
+        ? active
+        : ([...members].reverse().find(hasVisibleText) ?? latest)
     const tools = new Map(
       raw.flatMap((node) => (node.message.tool_calls ?? []).map((tool) => [tool.id, tool] as const))
     )

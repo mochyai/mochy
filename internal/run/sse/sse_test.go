@@ -1300,3 +1300,139 @@ func TestSyntheticToolCallEndDoesNotAdvanceCursor(t *testing.T) {
 		t.Fatalf("reconnect from %q missed TOOL_CALL_RESULT", startID)
 	}
 }
+
+func TestPreStreamErrorsUseUnifiedEnvelope(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	cases := []struct {
+		name     string
+		path     string
+		owner    string
+		cursor   string
+		wantHTTP int
+		wantCode string
+	}{
+		{"unauthenticated", "/branches/b1/events", "", "", http.StatusUnauthorized, "unauthorized"},
+		{"invalid cursor", "/branches/b1/events", "o1", "bad-cursor", http.StatusBadRequest, "bad_request"},
+		{"invalid profile", "/branches/b1/events?profile=99", "o1", "", http.StatusBadRequest, "bad_request"},
+		{"missing run", "/branches/b-missing/events", "o1", "", http.StatusNotFound, "not_found"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := f.get(t, tc.path, tc.owner, tc.cursor)
+			if rec.Code != tc.wantHTTP {
+				t.Fatalf("status = %d, want %d (%s)", rec.Code, tc.wantHTTP, rec.Body)
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Fatalf("Content-Type = %q, want application/json", ct)
+			}
+			var body struct {
+				Error   string `json:"error"`
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode %s: %v", rec.Body, err)
+			}
+			if body.Error != tc.wantCode || strings.TrimSpace(body.Message) == "" {
+				t.Fatalf("body = %+v, want error=%q with non-empty message", body, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestProfile3ToolCallStartPrecedesToolProgressLiveAndSilentReplay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		silentReplay bool
+	}{
+		{"live stream", false},
+		{"silent replay exit", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			parent := f.startRun(t, "o1", "t1", "b1", "r-p3", "k-p3", agentdomain.ModeAgent, "", "")
+			ctx := context.Background()
+
+			var started *execdomain.Execution
+			if err := f.db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+				itemID, _, werr := f.work.EnqueueTx(ctx, tx, workapp.EnqueueReq{
+					Kind: "test.child", Key: workdomain.DedupeKey("child-p3-" + tc.name), Payload: []byte("{}"),
+				})
+				if werr != nil {
+					return werr
+				}
+				var serr error
+				started, _, serr = f.exec.StartIn(ctx, f.exec.Unit(tx), execapp.StartCmd{
+					ID: "child-p3", Kind: execdomain.KindRun, Delivery: execdomain.Foreground, Work: itemID,
+					Owner: "o1", Branch: "b-sub", RootRun: "r-p3", Parent: parent.execID,
+					Label: execdomain.Label{Tool: runapp.AgentTool, Call: "call-sub"},
+				})
+				return serr
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sub := f.openAttempt(t, "r-p3", "child-p3", started.FenceKey(), 1, "")
+
+			// Emit parent TOOL_CALL_START and flush to durable log.
+			f.emit(t, parent, runevent.NewToolCallStart("call-sub", runapp.AgentTool, "pm1"))
+			f.cut(t, parent)
+
+			var cursor string
+			if tc.silentReplay {
+				// Resume right after TOOL_CALL_START so TOOL_CALL_START is in the silent prefix
+				// and must be restated & flushed before background tool_progress emits.
+				head, err := f.exec.Head(ctx, kernel.Principal{Owner: "o1"}, parent.execID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cursor = sse.FormatCursor(kernel.Cursor{Gen: head.Gen, Offset: head.Tail})
+			}
+
+			nw := newNotifyWriter()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				req := httptest.NewRequest("GET", "/branches/b1/events?profile=3", nil).WithContext(
+					identity.WithPrincipal(context.Background(), kernel.Principal{Owner: "o1"}),
+				)
+				if cursor != "" {
+					req.Header.Set("Last-Event-ID", cursor)
+				}
+				f.handler.ServeHTTP(nw, req)
+			}()
+
+			// Wait until TOOL_CALL_START (direct or restated on silent-replay exit) is flushed.
+			nw.waitFor(t, `"TOOL_CALL_START"`)
+
+			// Emit sub-agent round completion so real progress goroutine emits tool_progress.
+			f.emit(t, sub, runevent.NewTextMessageStart("sm1"))
+			f.emit(t, sub, runevent.NewTextMessageEnd("sm1"))
+			f.cut(t, sub)
+			nw.waitFor(t, `"round":1`)
+
+			f.endExec(t, sub, execdomain.Outcome{Status: execdomain.Completed})
+			f.emit(t, parent, runevent.NewToolCallResult("pr1", "call-sub", "done"))
+			f.cut(t, parent)
+			f.endExec(t, parent, execdomain.Outcome{Status: execdomain.Completed})
+			<-done
+
+			frames := parseSSE(t, strings.NewReader(nw.body()))
+			startIdx, progIdx := -1, -1
+			for i, fr := range frames {
+				if fr.typ() == "TOOL_CALL_START" && fr.ev["toolCallId"] == "call-sub" && startIdx < 0 {
+					startIdx = i
+				}
+				if fr.typ() == "CUSTOM" && fr.name() == "mochy.tool_progress" && progIdx < 0 {
+					progIdx = i
+				}
+			}
+			if startIdx < 0 || progIdx < 0 {
+				t.Fatalf("missing frames: startIdx=%d progIdx=%d frames=%+v", startIdx, progIdx, frames)
+			}
+			if startIdx >= progIdx {
+				t.Fatalf("TOOL_CALL_START (idx=%d) did not precede tool_progress (idx=%d): frames=%+v", startIdx, progIdx, frames)
+			}
+		})
+	}
+}

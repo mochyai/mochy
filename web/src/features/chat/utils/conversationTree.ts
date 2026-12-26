@@ -1,18 +1,31 @@
 import { collapseConversationTools } from './collapseConversationTools'
-import type { Message } from '@/features/chat/types'
+import type { Message, ToolCallState } from '@/features/chat/types'
 import type {
   BranchActivity,
+  NativeMessageOrigin,
   NativeMessageRow,
+  NativeTreeMapNode,
   SessionMessagesResponse,
 } from '@/features/chat/wire'
 import { mapSessionMessages } from '@/features/chat/mappers/sessionMappers'
+import { persistedToolMessageId } from '@/features/chat/messageIdentity'
+import { displaySources } from '@/features/chat/groupToolCallMessages'
+import { joinedSpan, spanFields } from './contentTiming'
+import { shouldShowTimeSeparator } from './conversationLabels'
 import { conversationDisplayMessages } from './conversationDisplayMessages'
 import { liveNodeId, type ConversationMapNode } from './conversationMapLayout'
+
+const BUILTIN_AGENT_PREFIX = 'builtin:'
 
 export interface ConversationTreeTarget {
   sessionId: string
   messages: Message[]
   anchor?: number
+  /** Exact display-message boundary when hydrating lazily from a single branch. */
+  endMessageId?: string
+  endCount?: number
+  /** True when messages must be hydrated lazily via GET /api/branches/{sessionId}/messages. */
+  lazy?: boolean
   branch: boolean
 }
 export interface ConversationTree {
@@ -87,6 +100,9 @@ export function addLiveRunPlaceholders(
         return tailTarget.messages
       },
       anchor: tailTarget.anchor,
+      ...(tailTarget.endMessageId ? { endMessageId: tailTarget.endMessageId } : {}),
+      ...(tailTarget.endCount !== undefined ? { endCount: tailTarget.endCount } : {}),
+      ...(tailTarget.lazy ? { lazy: true } : {}),
       branch: false,
     }
   }
@@ -186,10 +202,291 @@ export function buildConversationTree(
             : mapSessionMessages(pathTo(anchor), conversationId).slice(0, end)
         },
         anchor,
-        branch: rawEnd < raw.length - 1,
+        branch: rawEnd < raw.length - 1 || end < messages.length,
       }
     })
   }
+  return {
+    nodes: collapseConversationTools(
+      [...nodes.values()].sort((a, b) => (anchors.get(a.id) ?? 0) - (anchors.get(b.id) ?? 0))
+    ),
+    targets,
+  }
+}
+
+const normalizeMapOrigin = (origin: NativeMessageOrigin | undefined) => {
+  const rawAgent = origin?.agent || origin?.agent_id
+  const agent = rawAgent && !rawAgent.startsWith(BUILTIN_AGENT_PREFIX) ? rawAgent : undefined
+  const agentName = agent ? origin?.agent_name || undefined : undefined
+  const mode: Message['mode'] =
+    origin?.mode === 'agent' ? 'agent' : origin?.mode === 'chat' ? 'chat' : undefined
+  const speakerModel = origin?.model || undefined
+  const model = origin?.upstream || origin?.model || undefined
+  return {
+    agent,
+    agentName,
+    mode,
+    speakerModel,
+    model,
+    replyRun: origin?.run || undefined,
+  }
+}
+
+interface CompactMapMeta {
+  hasText: boolean
+  hasImages: boolean
+  hasToolImages: boolean
+}
+
+function mapCompactNodesToMessages(
+  raw: NativeTreeMapNode[],
+  conversationId: string
+): {
+  messages: Message[]
+  meta: Map<string, CompactMapMeta>
+  rawIndexByMessageId: Map<string, number>
+} {
+  const messages: Message[] = []
+  const meta = new Map<string, CompactMapMeta>()
+  const rawIndexByMessageId = new Map<string, number>()
+
+  for (let rawIndex = 0; rawIndex < raw.length; rawIndex++) {
+    const node = raw[rawIndex]!
+    const uid = node.uid || undefined
+    const origin = normalizeMapOrigin(node.origin)
+    const parentDbId = node.parent_no || undefined
+    const branch: Message['branch'] = node.has_siblings
+      ? { current: 1, total: 2, options: [] }
+      : undefined
+    const ts = node.created_at
+      ? new Date(node.created_at).getTime()
+      : Date.now() - (1000 - messages.length)
+    const content = node.preview ?? ''
+    const hasText = node.has_text ?? !!content.trim()
+    const hasImages = !!node.has_images
+
+    if (node.role === 'assistant') {
+      const tools = node.tools ?? []
+      const bodyId =
+        uid ||
+        (node.no ? `${conversationId}-${node.no}` : `${conversationId}-index-${messages.length}`)
+      const body: Message = {
+        id: bodyId,
+        sourceMessageId: uid,
+        dbId: node.no,
+        parentDbId,
+        sessionId: node.branch_id,
+        conversationId,
+        role: 'assistant',
+        content,
+        timestamp: ts,
+        ...spanFields(node.timing?.body),
+        speakerModel: origin.speakerModel,
+        replyRun: origin.replyRun,
+        status: 'sent',
+        model: origin.model,
+        agent: origin.agent,
+        mode: origin.mode,
+        agent_name: origin.agentName,
+        branch,
+        startsBranch: node.starts_branch,
+        continuesRun: node.continues_run || undefined,
+        incomplete: node.incomplete || undefined,
+        superseded: node.superseded || undefined,
+      }
+
+      if (tools.length > 0) {
+        const firstCall = node.timing?.tools?.[tools[0]!.id]
+        const separateThought =
+          !!node.has_reasoning &&
+          !!firstCall?.start &&
+          shouldShowTimeSeparator(body, {
+            timestamp: firstCall.start,
+            previousContentAt: firstCall.previous,
+          })
+        const hasBody = hasText || hasImages || separateThought
+        if (hasBody) {
+          messages.push(body)
+          meta.set(body.id, { hasText, hasImages, hasToolImages: false })
+          rawIndexByMessageId.set(body.id, rawIndex)
+        }
+
+        for (let i = 0; i < tools.length; i++) {
+          const tc = tools[i]!
+          const shouldCarryReasoning = i === 0 && !hasBody && !!node.has_reasoning
+          const call: ToolCallState = {
+            id: tc.id,
+            name: tc.name,
+            args: '',
+            status: tc.status === 'error' ? 'error' : 'done',
+            notExecuted: node.superseded || undefined,
+          }
+          const toolMsgId = persistedToolMessageId(conversationId, uid, node.no, tc.id)
+          messages.push({
+            id: toolMsgId,
+            sourceMessageId: uid,
+            dbId: i === 0 ? node.no : undefined,
+            parentDbId: i === 0 ? parentDbId : undefined,
+            sessionId: node.branch_id,
+            conversationId,
+            role: 'assistant',
+            content: '',
+            timestamp: ts,
+            ...spanFields(
+              shouldCarryReasoning
+                ? joinedSpan(node.timing?.body, node.timing?.tools?.[tc.id])
+                : node.timing?.tools?.[tc.id]
+            ),
+            replyRun: origin.replyRun,
+            speakerModel: origin.speakerModel,
+            status: 'sent',
+            model: origin.model,
+            agent: origin.agent,
+            mode: origin.mode,
+            agent_name: origin.agentName,
+            branch: i === 0 ? branch : undefined,
+            startsBranch: i === 0 && !!node.starts_branch,
+            incomplete: node.incomplete || undefined,
+            superseded: node.superseded || undefined,
+            tool_calls: [call],
+          })
+          meta.set(toolMsgId, {
+            hasText: false,
+            hasImages: false,
+            hasToolImages: !!tc.has_images,
+          })
+          rawIndexByMessageId.set(toolMsgId, rawIndex)
+        }
+        continue
+      }
+
+      messages.push(body)
+      meta.set(body.id, { hasText, hasImages, hasToolImages: false })
+      rawIndexByMessageId.set(body.id, rawIndex)
+      continue
+    }
+
+    const role: Message['role'] = node.role === 'system' ? 'system' : 'user'
+    const id =
+      uid ||
+      (node.no ? `${conversationId}-${node.no}` : `${conversationId}-index-${messages.length}`)
+    const mapped: Message = {
+      id,
+      sourceMessageId: uid,
+      dbId: node.no,
+      parentDbId,
+      sessionId: node.branch_id,
+      conversationId,
+      role,
+      content,
+      ...(role === 'user' ? { inputText: content } : {}),
+      timestamp: ts,
+      ...spanFields(node.timing?.body),
+      replyRun: origin.replyRun,
+      status: 'sent',
+      model: origin.model,
+      agent: origin.agent,
+      mode: origin.mode,
+      agent_name: origin.agentName,
+      branch,
+      startsBranch: node.starts_branch,
+      continuesRun: node.continues_run || undefined,
+      incomplete: node.incomplete || undefined,
+      superseded: node.superseded || undefined,
+      ...(node.notice ? { hidden: true, notice: true } : {}),
+    }
+    messages.push(mapped)
+    meta.set(id, { hasText, hasImages, hasToolImages: false })
+    rawIndexByMessageId.set(id, rawIndex)
+  }
+
+  return { messages, meta, rawIndexByMessageId }
+}
+
+/** Build the interactive conversation map from compact /api/trees/{id}/map?view=nodes
+ * data without loading full message bodies, tool args/results, or signed images.
+ * Targets carry exact lazy-hydration boundaries for on-demand single-branch loading.
+ */
+export function buildConversationTreeFromMap(
+  conversationId: string,
+  sessionId: string,
+  mapNodes: NativeTreeMapNode[],
+  options: { mergeTools: boolean }
+): ConversationTree {
+  const persisted = mapNodes.filter((node) => node.no > 0)
+  const rawById = new Map(persisted.map((node) => [node.no, node]))
+  const parents = new Set(persisted.map((node) => node.parent_no))
+  const pathTo = (no: number) => {
+    const path: NativeTreeMapNode[] = []
+    let current = rawById.get(no)
+    while (current) {
+      path.push(current)
+      current = current.parent_no > 0 ? rawById.get(current.parent_no) : undefined
+    }
+    return path.reverse()
+  }
+  const leaves = persisted.filter((node) => !parents.has(node.no))
+  leaves.sort(
+    (a, b) => Number(b.branch_id === sessionId) - Number(a.branch_id === sessionId) || a.no - b.no
+  )
+
+  const nodes = new Map<string, ConversationMapNode>()
+  const targets: ConversationTree['targets'] = {}
+  const anchors = new Map<string, number>()
+
+  for (const leaf of leaves) {
+    const raw = pathTo(leaf.no)
+    const { messages, meta, rawIndexByMessageId } = mapCompactNodesToMessages(raw, conversationId)
+    const visible = conversationDisplayMessages(messages, options.mergeTools)
+    const messageIndices = new Map(messages.map((message, i) => [message.id, i]))
+
+    visible.forEach((message, i) => {
+      if (nodes.has(message.id)) return
+      const next = visible[i + 1]
+      const end = next ? messageIndices.get(next.id)! : messages.length
+      const last = messages[end - 1]
+      const rawEnd = last ? (rawIndexByMessageId.get(last.id) ?? -1) : -1
+      const rawNode = raw[rawEnd]
+      const anchor = rawNode ? (rawNode.anchor_no ?? rawNode.no) : undefined
+
+      const sources = displaySources(message).members
+      let hasText = false
+      let hasImages = false
+      let hasToolImages = false
+      for (const member of sources) {
+        const m = meta.get(member.id)
+        if (!m) continue
+        if (m.hasText) hasText = true
+        if (m.hasImages) hasImages = true
+        if (m.hasToolImages) hasToolImages = true
+      }
+
+      nodes.set(message.id, {
+        id: message.id,
+        parentId: visible[i - 1]?.id ?? null,
+        summary:
+          message.content ||
+          message.errorText ||
+          message.tool_calls?.map((t) => t.name).join(' · ') ||
+          '消息',
+        hasText,
+        hasImages,
+        hasToolImages,
+        message,
+      })
+      if (anchor !== undefined) anchors.set(message.id, anchor)
+      targets[message.id] = {
+        sessionId: leaf.branch_id || sessionId,
+        messages: [],
+        anchor,
+        endMessageId: last?.id,
+        endCount: end,
+        lazy: true,
+        branch: rawEnd < raw.length - 1 || end < messages.length,
+      }
+    })
+  }
+
   return {
     nodes: collapseConversationTools(
       [...nodes.values()].sort((a, b) => (anchors.get(a.id) ?? 0) - (anchors.get(b.id) ?? 0))

@@ -18,7 +18,6 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/runevent"
-	"github.com/mochyai/mochy/internal/tool"
 )
 
 type contextStartJSON struct {
@@ -38,13 +37,24 @@ type siblingsJSON struct {
 	Options []siblingOptionJSON `json:"options"`
 }
 
-// messagePartJSON is a part in its stored shape (wire.PartJSON), an image
-// with its preview (a fetchable URL, or its bytes as Data) and its
-// references written out: the stored source and quoted objects are never
-// shown as they are stored.
+// messagePartJSON is the public HTTP projection of a message part: explicit
+// client fields only (never embedding internal storage fields like thinking
+// signatures, tool spill refs, read-witness file state, internal file flags,
+// or stored AttachmentRef objects), plus image preview/reference metadata.
 type messagePartJSON struct {
-	wire.PartJSON
-	URL string `json:"url,omitempty"`
+	T      string          `json:"t"`
+	Text   string          `json:"text,omitempty"`
+	Key    string          `json:"key,omitempty"`
+	FileID string          `json:"file_id,omitempty"`
+	Name   string          `json:"name,omitempty"`
+	Mime   string          `json:"mime,omitempty"`
+	Size   int64           `json:"size,omitempty"`
+	Data   string          `json:"data,omitempty"`
+	CallID string          `json:"call,omitempty"`
+	Args   string          `json:"args,omitempty"`
+	Index  *int            `json:"idx,omitempty"`
+	Status wire.ToolStatus `json:"status,omitempty"`
+	URL    string          `json:"url,omitempty"`
 	// Ref is a stored image's own attachment reference, none for an image
 	// kept only inline.
 	Ref string `json:"ref,omitempty"`
@@ -58,17 +68,16 @@ type messagePartJSON struct {
 	Deleted bool `json:"deleted,omitempty"`
 }
 
-// messageNodeJSON is wire.Node.Public() with image parts carrying their
-// signed URL or inlined base64 bytes for display alongside the durable key,
-// and View, what the server's rules say about showing the node.
+// messageNodeJSON is the public HTTP projection of a conversation node with
+// image parts carrying their signed URL or inlined base64 bytes for display
+// alongside the durable key, and View, what the server's rules say about
+// showing the node. Internal persistence metadata (annotations, provider
+// extras, injection notices) is omitted.
 type messageNodeJSON struct {
 	ID           kernel.NodeID      `json:"id"`
 	Role         wire.Role          `json:"role"`
 	Parts        []messagePartJSON  `json:"parts,omitempty"`
 	Origin       wire.Origin        `json:"origin,omitzero"`
-	Annotations  wire.Annotations   `json:"annotations,omitzero"`
-	Extras       wire.Extras        `json:"extras,omitzero"`
-	Notices      []tool.FileNotice  `json:"notices,omitempty"`
 	Incomplete   bool               `json:"incomplete,omitempty"`
 	Superseded   bool               `json:"superseded,omitempty"`
 	ClientID     string             `json:"client_id,omitempty"`
@@ -442,57 +451,52 @@ func (h *handler) encodeRowWindow(ctx context.Context, owner kernel.OwnerID, row
 // scaled copies among the rows shown with it.
 func (h *handler) encodeNode(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID, n wire.Node, inlineRemaining *int64,
 	origin func(resourceuri.AttachmentRef) (string, bool)) messageNodeJSON {
-	pub := n.Public()
 	var parts []messagePartJSON
-	if len(pub.Parts) > 0 {
-		parts = make([]messagePartJSON, 0, len(pub.Parts))
-		attach := wire.AttachmentIndices(pub.Parts)
-		for i, p := range pub.Parts {
+	if len(n.Parts) > 0 {
+		parts = make([]messagePartJSON, 0, len(n.Parts))
+		attach := wire.AttachmentIndices(n.Parts)
+		for i, p := range n.Parts {
 			if f, ok := p.(wire.File); ok && f.Internal {
 				continue
 			}
 			refID := ""
 			if attach[i] >= 0 && branch != "" {
-				refID = filesdomain.FormatConvRefID(branch, pub.ID, attach[i])
+				refID = filesdomain.FormatConvRefID(branch, n.ID, attach[i])
 			}
 			out := h.encodePart(ctx, owner, refID, p, inlineRemaining)
 			switch pt := p.(type) {
 			case wire.Image:
-				imageRefs(&out, pub.ID, attach[i], pt, origin)
+				imageRefs(&out, n.ID, attach[i], pt, origin)
 			case wire.File:
 				if pt.Key != "" {
-					out.Ref = resourceuri.FormatAttachment(pub.ID, attach[i])
+					out.Ref = resourceuri.FormatAttachment(n.ID, attach[i])
 				}
 			}
 			parts = append(parts, out)
 		}
 	}
 	return messageNodeJSON{
-		ID:           pub.ID,
-		Role:         pub.Role,
+		ID:           n.ID,
+		Role:         n.Role,
 		Parts:        parts,
-		Origin:       pub.Origin,
-		Annotations:  pub.Annotations,
-		Extras:       pub.Extras,
-		Notices:      pub.Notices,
-		Incomplete:   pub.Incomplete,
-		Superseded:   pub.Superseded,
-		ClientID:     pub.ClientID,
-		ContinuesRun: pub.ContinuesRun,
-		Usage:        pub.Usage,
-		FinishReason: pub.FinishReason,
-		ReasoningMs:  pub.ReasoningMs,
-		Timing:       pub.Timing,
-		Display:      pub.Display,
+		Origin:       n.Origin,
+		Incomplete:   n.Incomplete,
+		Superseded:   n.Superseded,
+		ClientID:     n.ClientID,
+		ContinuesRun: n.ContinuesRun,
+		Usage:        n.Usage,
+		FinishReason: n.FinishReason,
+		ReasoningMs:  n.ReasoningMs,
+		Timing:       n.Timing,
+		Display:      n.Display,
 		View:         viewOf(n),
 	}
 }
 
-// imageRefs writes out the references of img, attachment idx of node, in
-// place of its stored ones. An image kept only inline has none.
+// imageRefs writes out the references of img, attachment idx of node. An image
+// kept only inline has none.
 func imageRefs(out *messagePartJSON, node kernel.NodeID, idx int, img wire.Image,
 	origin func(resourceuri.AttachmentRef) (string, bool)) {
-	out.Source, out.Quoted = resourceuri.AttachmentRef{}, resourceuri.AttachmentRef{}
 	if img.Key == "" {
 		return
 	}
@@ -514,29 +518,37 @@ func viewOf(n wire.Node) nodeViewJSON {
 	return v
 }
 
-// encodePart is p in its stored shape, an image with its preview. Part is a
-// closed set: EncodePart fails only on a type this server does not know,
-// which shows as an empty part.
+// encodePart projects p onto its public HTTP shape, attaching an image's
+// preview or revocation state. Part is a closed union: unknown types log a
+// warning and render as an empty part.
 func (h *handler) encodePart(ctx context.Context, owner kernel.OwnerID, refID string, p wire.Part, inlineRemaining *int64) messagePartJSON {
-	j, err := wire.EncodePart(p)
-	if err != nil {
-		h.log.WarnContext(ctx, "conversation/httpapi: encode part", "err", err)
-		return messagePartJSON{}
-	}
-	out := messagePartJSON{PartJSON: j}
 	switch pt := p.(type) {
+	case wire.Text:
+		return messagePartJSON{T: "text", Text: pt.Text}
+	case wire.Reasoning:
+		return messagePartJSON{T: "reasoning", Text: pt.Text}
 	case wire.Image:
+		out := messagePartJSON{T: "image", Key: pt.Key, FileID: pt.FileID, Size: pt.Size, Mime: pt.Mime, Data: pt.Data}
 		if pt.Key != "" && h.isAttachmentDeleted(ctx, owner, refID, filesdomain.FileID(pt.FileID), pt.Key) {
 			out.Deleted = true
 			return out
 		}
 		h.previewImage(ctx, owner, &out, inlineRemaining)
+		return out
 	case wire.File:
+		out := messagePartJSON{T: "file", Key: pt.Key, FileID: pt.FileID, Name: pt.Name, Mime: pt.Mime, Size: pt.Size}
 		if pt.Key != "" && h.isAttachmentDeleted(ctx, owner, refID, filesdomain.FileID(pt.FileID), pt.Key) {
 			out.Deleted = true
 		}
+		return out
+	case wire.ToolCall:
+		return messagePartJSON{T: "tool_call", CallID: pt.CallID, Name: pt.Name, Args: pt.Args, Index: pt.Index}
+	case wire.ToolResult:
+		return messagePartJSON{T: "tool_result", CallID: pt.CallID, Name: pt.Name, Status: pt.Status, Text: pt.Content}
+	default:
+		h.log.WarnContext(ctx, "conversation/httpapi: encode part", "part_type", fmt.Sprintf("%T", p))
+		return messagePartJSON{}
 	}
-	return out
 }
 
 func (h *handler) isAttachmentDeleted(ctx context.Context, owner kernel.OwnerID, refID string, fileID filesdomain.FileID, key string) bool {

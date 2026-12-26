@@ -6,6 +6,7 @@ import (
 
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
@@ -26,7 +27,7 @@ func (h *handler) deleteBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if code := deleteStatus(err); code != 0 {
-		writeJSON(w, code, errorJSON{Error: http.StatusText(code)})
+		httpkit.WriteError(w, code, httpkit.StatusCode(code), http.StatusText(code))
 		return
 	}
 	h.writeError(w, r, err)

@@ -108,7 +108,7 @@ func TestImageRetryIsSameRequestWhetherOrNotStored(t *testing.T) {
 				t.Fatalf("%s: retry = %d %v, want a replay of %v", c.name, retry.Code, retry.Body, first.Body)
 			}
 			if other := s.do(t, "POST", c.path, "o1", body(key, c.extra, imgB)); other.Code != http.StatusConflict ||
-				other.Body["code"] != "idempotency_conflict" {
+				other.Body["error"] != "idempotency_conflict" {
 				t.Fatalf("%s: other image under the key = %d %v, want 409 idempotency_conflict", c.name, other.Code, other.Body)
 			}
 		}
@@ -232,7 +232,7 @@ func TestImageRetryAcrossReleaseBoundaries(t *testing.T) {
 				t.Fatalf("%s: retry = %d %v, want replay of %v", tc.name, retry.Code, retry.Body, tc.first.Body)
 			}
 			if other := s.do(t, "POST", tc.path, "o1", body(tc.key, b64B)); other.Code != http.StatusConflict ||
-				other.Body["code"] != "idempotency_conflict" {
+				other.Body["error"] != "idempotency_conflict" {
 				t.Fatalf("%s: different image = %d %v, want 409 idempotency_conflict", tc.name, other.Code, other.Body)
 			}
 		}
@@ -249,7 +249,7 @@ func TestCorruptInlineImageRejectedBeforeWritingBlob(t *testing.T) {
 		s := newRichServer(t, db, true)
 		before := s.blobs.puts.Load()
 		resp := s.do(t, "POST", "/branches/b1/messages", "o1", body)
-		if resp.Code != http.StatusBadRequest || resp.Body["code"] != "image_corrupt" {
+		if resp.Code != http.StatusBadRequest || resp.Body["error"] != "image_corrupt" {
 			t.Fatalf("corrupt inline image = %d %v, want 400 image_corrupt", resp.Code, resp.Body)
 		}
 		if after := s.blobs.puts.Load(); after != before {

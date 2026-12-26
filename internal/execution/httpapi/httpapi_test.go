@@ -144,10 +144,10 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"status", "o1", "GET", "/executions/t1", 200,
 			`{"id":"t1","kind":"tool","root":"t1","branch":"b1","root_run":"r1","delivery":"foreground","state":"live"}`},
-		{"another owner", "o2", "GET", "/executions/t1", 404, `{"error":"execution: not found"}`},
-		{"no principal", "", "GET", "/executions/t1", 401, `{"error":"unauthenticated"}`},
+		{"another owner", "o2", "GET", "/executions/t1", 404, `{"error":"not_found","message":"execution: not found"}`},
+		{"no principal", "", "GET", "/executions/t1", 401, `{"error":"unauthorized","message":"unauthenticated"}`},
 		{"bad id", "o1", "GET", "/executions/a%20b", 400, ""},
-		{"internal error", "o1", "GET", "/executions/broken", 500, `{"error":"Internal Server Error"}`},
+		{"internal error", "o1", "GET", "/executions/broken", 500, `{"error":"internal_error","message":"Internal Server Error"}`},
 		{"lineage", "o1", "GET", "/executions/t1/lineage", 200,
 			`{"root":"t1","edges":[{"child":"t1","branch":"b1","root_run":"r1","delivery":"foreground","state":"live","has_work":false},` +
 				`{"parent":"t1","child":"t2","branch":"b1","root_run":"r1","delivery":"background","state":"live","has_work":true}]}`},

@@ -147,7 +147,7 @@ func TestAvailability(t *testing.T) {
 	}
 	for _, p := range actions {
 		var errBody map[string]string
-		if code := call(t, none, http.MethodPost, p, map[string]string{"url": "https://example.com"}, &errBody, true); code != http.StatusNotFound || errBody["error"] != "no host screen" {
+		if code := call(t, none, http.MethodPost, p, map[string]string{"url": "https://example.com"}, &errBody, true); code != http.StatusNotFound || errBody["error"] != "not_found" || errBody["message"] != "no host screen" {
 			t.Fatalf("no screen POST %s: %d %v; want 404 no host screen", p, code, errBody)
 		}
 	}
@@ -203,7 +203,7 @@ func TestOpenAndJSONCap(t *testing.T) {
 
 	f.openErr = errors.New("browser crashed")
 	var errBody map[string]string
-	if code := call(t, h, http.MethodPost, "/host-ui/open", map[string]string{"url": "https://example.com"}, &errBody, true); code != http.StatusInternalServerError || errBody["error"] != "host screen failed" {
+	if code := call(t, h, http.MethodPost, "/host-ui/open", map[string]string{"url": "https://example.com"}, &errBody, true); code != http.StatusInternalServerError || errBody["error"] != "internal_error" || errBody["message"] != "host screen failed" {
 		t.Fatalf("host failure = %d %v; want 500", code, errBody)
 	}
 }
@@ -216,7 +216,7 @@ func TestDownloads(t *testing.T) {
 	}
 	big := io.LimitReader(zeros{}, 64<<20+1)
 	var errBody map[string]string
-	if code := call(t, h, http.MethodPost, "/host-ui/downloads?name=big.bin", big, &errBody, true); code != http.StatusRequestEntityTooLarge || errBody["error"] != "file too large" {
+	if code := call(t, h, http.MethodPost, "/host-ui/downloads?name=big.bin", big, &errBody, true); code != http.StatusRequestEntityTooLarge || errBody["error"] != "request_too_large" || errBody["message"] != "file too large" {
 		t.Fatalf("too large: %d %v; want 413", code, errBody)
 	}
 }

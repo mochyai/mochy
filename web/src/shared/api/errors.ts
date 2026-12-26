@@ -58,8 +58,9 @@ const decodePayload = (payload: unknown): unknown => {
   }
 }
 
-// Runs return {code, error}, agents and files return {error, message}.
-// A lone error is human-readable text unless the endpoint says otherwise.
+// Native HTTP APIs return {error, message} via httpkit.WriteError. Legacy
+// {code, error}, {code, message}, and bare {error} shapes remain accepted
+// during rolling deploys and for third-party responses.
 const readErrorBody = (input: unknown): { code?: string; message?: string } => {
   if (!input || typeof input !== 'object') return {}
   const value = input as Record<string, unknown>

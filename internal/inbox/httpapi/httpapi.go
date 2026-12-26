@@ -131,5 +131,5 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 	if code == http.StatusInternalServerError {
 		msg = http.StatusText(code) // internal detail stays in the server
 	}
-	httpkit.WriteJSON(w, code, map[string]string{"error": msg})
+	httpkit.WriteError(w, code, httpkit.StatusCode(code), msg)
 }

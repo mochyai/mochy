@@ -7,6 +7,7 @@ import (
 	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/httpkit"
 )
 
 type createEnvBody struct {
@@ -32,8 +33,7 @@ type upgradeSpecBody struct {
 }
 
 type busyErrorJSON struct {
-	Code        string   `json:"error"`
-	Message     string   `json:"message"`
+	httpkit.ErrorBody
 	ActiveHolds []string `json:"active_holds,omitempty"`
 }
 
@@ -213,8 +213,7 @@ func (h handler) worldError(w http.ResponseWriter, r *http.Request, err error) {
 			holds = append(holds, string(hk))
 		}
 		writeJSON(w, http.StatusConflict, busyErrorJSON{
-			Code:        "world_busy",
-			Message:     "environment has active operations",
+			ErrorBody:   httpkit.ErrorBody{Code: "world_busy", Message: "environment has active operations"},
 			ActiveHolds: holds,
 		})
 	case errors.Is(err, domain.ErrWorldBusy):

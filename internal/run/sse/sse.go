@@ -353,7 +353,7 @@ func (s *writer) event(id string, ev any) error {
 	return s.event2(id, ev)
 }
 
-func (s *writer) event3(id string, ev any) error {
+func appendEvent3(dst []byte, id string, ev any) ([]byte, error) {
 	var e agui.Event
 	switch ev := ev.(type) {
 	case runStartedFrame:
@@ -361,14 +361,18 @@ func (s *writer) event3(id string, ev any) error {
 	case runevent.Event:
 		var err error
 		if e, err = event3(ev); err != nil {
-			return err
+			return nil, err
 		}
 	case agui.Event:
 		e = ev
 	default:
-		return fmt.Errorf("run/sse: no profile 3 form for %T", ev)
+		return nil, fmt.Errorf("run/sse: no profile 3 form for %T", ev)
 	}
-	b, err := agui.AppendFrame(nil, id, e)
+	return agui.AppendFrame(dst, id, e)
+}
+
+func (s *writer) event3(id string, ev any) error {
+	b, err := appendEvent3(nil, id, ev)
 	if err != nil {
 		return err
 	}
@@ -399,5 +403,5 @@ func (s *writer) event2(id string, ev any) error {
 }
 
 func writeJSONError(w http.ResponseWriter, code int, msg string) {
-	httpkit.WriteJSON(w, code, map[string]string{"error": msg})
+	httpkit.WriteError(w, code, httpkit.StatusCode(code), msg)
 }

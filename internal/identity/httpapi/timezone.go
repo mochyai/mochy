@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/identity/app"
 	"github.com/mochyai/mochy/internal/identity/domain"
@@ -25,7 +26,7 @@ func TimeZone(p *app.Profiles) http.Handler {
 	mux.HandleFunc("GET /user/time-zone", func(w http.ResponseWriter, r *http.Request) {
 		pr, ok := identity.PrincipalFrom(r.Context())
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
+			httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
 			return
 		}
 		zone, err := p.TimeZone(r.Context(), pr.Owner)
@@ -38,19 +39,19 @@ func TimeZone(p *app.Profiles) http.Handler {
 	mux.HandleFunc("PUT /user/time-zone", func(w http.ResponseWriter, r *http.Request) {
 		pr, ok := identity.PrincipalFrom(r.Context())
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
+			httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
 			return
 		}
 		var body timeZoneBody
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body must be {\"time_zone\": \"<IANA name>\"}"})
+			httpkit.WriteError(w, http.StatusBadRequest, "bad_request", "body must be {\"time_zone\": \"<IANA name>\"}")
 			return
 		}
 		switch err := p.SetTimeZone(r.Context(), pr, body.TimeZone); {
 		case errors.Is(err, domain.ErrInvalidTimeZone):
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "time_zone must be an IANA time zone name, such as Asia/Shanghai"})
+			httpkit.WriteError(w, http.StatusBadRequest, "bad_request", "time_zone must be an IANA time zone name, such as Asia/Shanghai")
 		case errors.Is(err, app.ErrVersionConflict):
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "the profile changed meanwhile; try again"})
+			httpkit.WriteError(w, http.StatusConflict, "conflict", "the profile changed meanwhile; try again")
 		case err != nil:
 			internalError(w, r, "failed to store the time zone", err)
 		default:

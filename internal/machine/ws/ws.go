@@ -92,11 +92,11 @@ type handler struct {
 // message limit.
 func (h *handler) upgrade(w http.ResponseWriter, r *http.Request) (*websocket.Conn, bool) {
 	if r.Header.Get("Origin") != "" {
-		httpkit.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "browser origins are not allowed"})
+		httpkit.WriteError(w, http.StatusForbidden, "forbidden", "browser origins are not allowed")
 		return nil, false
 	}
 	if !h.connects.Allow(h.c.Peers.ClientIP(r)) {
-		httpkit.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many connection attempts"})
+		httpkit.WriteError(w, http.StatusTooManyRequests, "too_many_requests", "too many connection attempts")
 		return nil, false
 	}
 	ws, err := h.up.Upgrade(w, r, nil)

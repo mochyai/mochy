@@ -277,7 +277,7 @@ func TestUserPairingByLinkMalformedAndLimits(t *testing.T) {
 	next, _ := f.start(t, "box2")
 	var e map[string]string
 	if code := f.do(t, http.MethodPost, "/machines/pair/confirm", "alice", map[string]string{"code": string(next.Code)}, &e); code != http.StatusConflict ||
-		e["error"] != "machine limit reached (1)" {
+		e["error"] != "conflict" || e["message"] != "machine limit reached (1)" {
 		t.Fatalf("limit = %d %v", code, e)
 	}
 
@@ -289,7 +289,7 @@ func TestUserPairingByLinkMalformedAndLimits(t *testing.T) {
 	for _, body := range []map[string]string{{}, {"code": "ABCD-EFGH", "token": strings.Repeat("a", 64)}} {
 		e = nil
 		if code := f.do(t, http.MethodPost, "/machines/pair/confirm", "bob", body, &e); code != http.StatusBadRequest ||
-			e["error"] != "invalid pairing request: give either a code or a token" {
+			e["error"] != "bad_request" || e["message"] != "invalid pairing request: give either a code or a token" {
 			t.Fatalf("confirm %v = %d %v", body, code, e)
 		}
 	}

@@ -240,6 +240,11 @@ func TestPostJSONErrorBodiesAndTransient(t *testing.T) {
 		status           int
 	}{
 		{"json message", `{"error":"expired"}`, "expired (HTTP 410)", http.StatusGone},
+		{"unified json error prefers message", `{"error":"gone","message":"pairing expired"}`, "pairing expired (HTTP 410)", http.StatusGone},
+		{"unified json error falls back to error", `{"error":"gone","message":""}`, "gone (HTTP 410)", http.StatusGone},
+		{"whitespace message falls back to trimmed error", `{"error":"  bad_code  ","message":"   "}`, "bad_code (HTTP 400)", http.StatusBadRequest},
+		{"whitespace both leaves status only", `{"error":"  ","message":" \t "}`, "HTTP 400", http.StatusBadRequest},
+		{"malformed field types leaves status only", `{"error":123,"message":["bad"]}`, "HTTP 502", http.StatusBadGateway},
 		{"html page", `<html>bad gateway</html>`, "HTTP 502", http.StatusBadGateway},
 		{"empty body", ``, "HTTP 503", http.StatusServiceUnavailable},
 	} {

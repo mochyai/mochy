@@ -13,6 +13,7 @@ import (
 	"github.com/mochyai/mochy/internal/conversation/domain"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/resourceuri"
 )
@@ -128,7 +129,7 @@ func (h *handler) entryReferences(w http.ResponseWriter, r *http.Request) {
 	}
 	refs, err := h.space.ListEntryReferences(r.Context(), o, fp)
 	if errors.Is(err, filesdomain.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "file_not_found", "message": "file not found"})
+		httpkit.WriteError(w, http.StatusNotFound, "file_not_found", "file not found")
 		return
 	}
 	if err != nil {
@@ -222,7 +223,7 @@ func (h *handler) saveAttachment(w http.ResponseWriter, r *http.Request) {
 	ev, err := h.space.CopyAttachment(ctx, o, auth.Key, dst, nil)
 	if err != nil {
 		if errors.Is(err, filesdomain.ErrProtectedPrefix) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "protected_prefix", "message": err.Error()})
+			httpkit.WriteError(w, http.StatusForbidden, "protected_prefix", err.Error())
 			return
 		}
 		h.writeError(w, r, err)
@@ -246,7 +247,7 @@ func (h *handler) resolveSpaceFilePath(w http.ResponseWriter, r *http.Request, o
 	if filesdomain.IsFileID(rawID) {
 		ev, err := h.space.StatByFileID(r.Context(), o, filesdomain.FileID(rawID))
 		if errors.Is(err, filesdomain.ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file_not_found", "message": "file not found"})
+			httpkit.WriteError(w, http.StatusNotFound, "file_not_found", "file not found")
 			return filesdomain.Path{}, false
 		}
 		if err != nil {
@@ -257,18 +258,18 @@ func (h *handler) resolveSpaceFilePath(w http.ResponseWriter, r *http.Request, o
 	}
 	b, err := base64.RawURLEncoding.DecodeString(rawID)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_path", "message": "invalid file id"})
+		httpkit.WriteError(w, http.StatusBadRequest, "invalid_path", "invalid file id")
 		return filesdomain.Path{}, false
 	}
 	key := string(b)
 	if !filesdomain.OwnsKey(o, key) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden", "message": "access denied"})
+		httpkit.WriteError(w, http.StatusForbidden, "forbidden", "access denied")
 		return filesdomain.Path{}, false
 	}
 	rel := strings.TrimPrefix(key, filesdomain.OwnerPrefix(o))
 	fp, err := filesdomain.ParsePath(rel)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_path", "message": err.Error()})
+		httpkit.WriteError(w, http.StatusBadRequest, "invalid_path", err.Error())
 		return filesdomain.Path{}, false
 	}
 	return fp, true

@@ -183,7 +183,7 @@ func onQuestion(w http.ResponseWriter, r *http.Request, v any, fn func(kernel.Pr
 func principal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bool) {
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok || p.Owner == "" {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": http.StatusText(http.StatusUnauthorized)})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", http.StatusText(http.StatusUnauthorized))
 		return kernel.Principal{}, false
 	}
 	return p, true
@@ -245,7 +245,7 @@ func writeQuestionError(w http.ResponseWriter, r *http.Request, err error) {
 	case http.StatusBadRequest:
 		msg = err.Error()
 	}
-	writeJSON(w, code, map[string]string{"error": msg})
+	httpkit.WriteError(w, code, httpkit.StatusCode(code), msg)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

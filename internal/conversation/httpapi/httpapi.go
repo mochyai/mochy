@@ -156,7 +156,7 @@ func status(err error) int {
 
 func (h *handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, filesdomain.ErrObjectDeleted) {
-		writeJSON(w, http.StatusGone, map[string]string{"error": "attachment_deleted", "message": "attachment was deleted"})
+		httpkit.WriteError(w, http.StatusGone, "attachment_deleted", "attachment was deleted")
 		return
 	}
 	code := status(err)
@@ -166,7 +166,7 @@ func (h *handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	} else if code == http.StatusBadRequest {
 		msg = err.Error()
 	}
-	writeJSON(w, code, map[string]string{"error": msg})
+	httpkit.WriteError(w, code, httpkit.StatusCode(code), msg)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -178,7 +178,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func principal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bool) {
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok || p.Owner == "" {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": http.StatusText(http.StatusUnauthorized)})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", http.StatusText(http.StatusUnauthorized))
 		return kernel.Principal{}, false
 	}
 	return p, true

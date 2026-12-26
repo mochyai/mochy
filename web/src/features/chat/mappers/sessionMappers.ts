@@ -25,7 +25,7 @@ import type {
   SessionMessage,
   SessionMessagesResponse,
 } from '@/features/chat/wire'
-import { hasMessageBody, messageUid, toolMessageId } from '@/features/chat/messageIdentity'
+import { hasMessageBody, messageUid, persistedToolMessageId } from '@/features/chat/messageIdentity'
 
 const BUILTIN_AGENT_PREFIX = 'builtin:'
 
@@ -493,7 +493,7 @@ export function mapSessionMessages(rows: NativeMessageRow[], conversationId: str
           }
           if (!node.superseded) toolCalls.set(tc.id, call)
           result.push({
-            id: uid ? toolMessageId(uid, tc.id) : `${conversationId}-tool-${tc.id}`,
+            id: persistedToolMessageId(conversationId, uid, row.no, tc.id),
             sourceMessageId: uid,
             dbId: i === 0 ? row.no : undefined,
             parentDbId: i === 0 ? parentDbId : undefined,

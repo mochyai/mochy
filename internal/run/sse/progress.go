@@ -21,6 +21,10 @@ import (
 // the parent run's SSE stream as CUSTOM tool_progress.
 var transferTools = []string{toolsdomain.ToolCloudPull, toolsdomain.ToolCloudPush, toolsdomain.ToolCopy}
 
+func tracksProgress(name string) bool {
+	return name == runapp.AgentTool || slices.Contains(transferTools, name)
+}
+
 type roundProgress struct {
 	ToolCallID string `json:"tool_call_id"`
 	Done       int    `json:"done"`
@@ -79,10 +83,10 @@ func newProgress(ctx context.Context, exec *execapp.Service, caller kernel.Princ
 }
 
 func (p *progress) open(name, call string) {
-	transfer := slices.Contains(transferTools, name)
-	if p == nil || name != runapp.AgentTool && !transfer {
+	if p == nil || !tracksProgress(name) {
 		return
 	}
+	transfer := slices.Contains(transferTools, name)
 	p.mu.Lock()
 	if _, ok := p.calls[call]; ok {
 		p.mu.Unlock()

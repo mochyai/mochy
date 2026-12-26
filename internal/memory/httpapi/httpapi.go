@@ -244,7 +244,7 @@ func decodeStrict(w http.ResponseWriter, body io.ReadCloser, limit int64, dst an
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	httpkit.WriteError(w, status, httpkit.StatusCode(status), msg)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

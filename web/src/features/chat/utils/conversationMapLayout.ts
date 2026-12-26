@@ -27,6 +27,10 @@ export interface ConversationMapNode {
   stack?: ConversationMapNode[]
   orderTimestamp?: number
   branchName?: string
+  /** Compact server-projected predicates when loaded via /map?view=nodes. */
+  hasText?: boolean
+  hasImages?: boolean
+  hasToolImages?: boolean
   message: Message
   live?: LiveRun
   work?: {

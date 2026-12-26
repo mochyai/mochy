@@ -4,6 +4,9 @@ import type {
   InboxDeliveryRequest,
   InboxSnapshotResponse,
   NativeMessagePart,
+  NativeMessageRow,
+  NativeTreeMapNode,
+  NativeTreeMapResponse,
   NativeTreeMessagesResponse,
   QueuedMessageResponse,
   QueuedTurnResponse,
@@ -641,6 +644,7 @@ export const resolveBranchAttachments = async (
 export interface FetchSessionMessagesOptions {
   limit?: number
   before?: number
+  signal?: AbortSignal
 }
 
 // Branch messages API - 获取分支可见消息历史
@@ -663,8 +667,45 @@ export const fetchSessionMessages = async (
     {
       retryCount: 1,
       timeoutMs: 10000,
-    }
+    },
+    options?.signal
   )
+}
+
+export type ConversationMapFetchResult =
+  | { kind: 'map'; treeId?: string; nodes: NativeTreeMapNode[] }
+  | { kind: 'rows'; treeId?: string; messages: NativeMessageRow[] }
+
+// Compact conversation map read via GET /api/trees/{id}/map?view=nodes.
+// Falls back to GET /api/trees/{id}/messages during rolling deploys when an
+// older server either ignores ?view=nodes (omitting `nodes`) or does not
+// accept a branch ID on /map (returning 404).
+export const fetchConversationMap = async (
+  treeOrBranchId: string,
+  signal?: AbortSignal
+): Promise<ConversationMapFetchResult> => {
+  try {
+    const data = await requestWithPolicy(
+      async (requestSignal) => {
+        const response = await chatApiClient.get<NativeTreeMapResponse>(
+          `/api/trees/${encodeURIComponent(treeOrBranchId)}/map`,
+          { signal: requestSignal, params: { view: 'nodes' } }
+        )
+        return response.data
+      },
+      { retryCount: 1, timeoutMs: 10000 },
+      signal
+    )
+    if (Array.isArray(data?.nodes)) {
+      return { kind: 'map', treeId: data.tree, nodes: data.nodes }
+    }
+  } catch (error) {
+    if (!isApiClientError(error) || error.status !== 404) {
+      throw error
+    }
+  }
+  const fallback = await fetchConversationTree(treeOrBranchId, signal)
+  return { kind: 'rows', treeId: fallback.tree_id, messages: fallback.messages }
 }
 
 // Flat tree snapshot: one request regardless of the number of branches.

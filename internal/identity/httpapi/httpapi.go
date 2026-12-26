@@ -56,7 +56,7 @@ type userinfoBody struct {
 func (a Account) userinfo(w http.ResponseWriter, r *http.Request) {
 	pr, ok := identity.PrincipalFrom(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
 		return
 	}
 	ext, _ := identity.ExternalFrom(r.Context())
@@ -69,25 +69,25 @@ func (a Account) userinfo(w http.ResponseWriter, r *http.Request) {
 func (a Account) uploadAvatar(w http.ResponseWriter, r *http.Request) {
 	pr, ok := identity.PrincipalFrom(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
 		return
 	}
 	limit := domain.DefaultAvatarPolicy.MaxBytes
 	r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
 	f, _, err := r.FormFile("file")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing avatar file"})
+		httpkit.WriteError(w, http.StatusBadRequest, "bad_request", "missing avatar file")
 		return
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read avatar"})
+		httpkit.WriteError(w, http.StatusBadRequest, "bad_request", "failed to read avatar")
 		return
 	}
 	switch err := a.profiles.SetAvatar(r.Context(), pr, http.DetectContentType(data), data); {
 	case errors.Is(err, domain.ErrAvatarRejected):
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "avatar must be a png, jpeg, gif or webp image up to 5 MB"})
+		httpkit.WriteError(w, http.StatusBadRequest, "bad_request", "avatar must be a png, jpeg, gif or webp image up to 5 MB")
 	case err != nil:
 		internalError(w, r, "failed to store avatar", err)
 	default:
@@ -98,7 +98,7 @@ func (a Account) uploadAvatar(w http.ResponseWriter, r *http.Request) {
 func (a Account) deleteAvatar(w http.ResponseWriter, r *http.Request) {
 	pr, ok := identity.PrincipalFrom(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
 		return
 	}
 	if err := a.profiles.ClearAvatar(r.Context(), pr); err != nil {
@@ -141,7 +141,7 @@ func (a Account) getAvatar(w http.ResponseWriter, r *http.Request) {
 // saying only msg; its cause is logged, the one place it is recorded.
 func internalError(w http.ResponseWriter, r *http.Request, msg string, err error) {
 	slog.ErrorContext(r.Context(), "identity/httpapi", "path", r.URL.Path, "err", err)
-	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": msg})
+	httpkit.WriteError(w, http.StatusInternalServerError, "internal_error", msg)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

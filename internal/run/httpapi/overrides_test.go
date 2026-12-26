@@ -207,7 +207,7 @@ func TestAgentResolutionErrorCodes(t *testing.T) {
 				cfg.err = tc.err
 				body := fmt.Sprintf(`{"key":"err-%d","message":{"content":"hi"},"agent":{"preset_id":"p1"}}`, i)
 				r := s.do(t, "POST", "/trees", "o1", body)
-				if r.Code != tc.wantStatus || r.Body["code"] != tc.wantCode {
+				if r.Code != tc.wantStatus || r.Body["error"] != tc.wantCode {
 					t.Fatalf("POST /trees = %d %v, want %d %q", r.Code, r.Body, tc.wantStatus, tc.wantCode)
 				}
 			})
@@ -312,8 +312,8 @@ func TestAgentResolutionRealForRunErrorCodes(t *testing.T) {
 				if r.Code != tc.wantStatus {
 					t.Fatalf("POST /trees = %d %v, want %d", r.Code, r.Body, tc.wantStatus)
 				}
-				if tc.wantCode != "" && r.Body["code"] != tc.wantCode {
-					t.Fatalf("POST /trees code = %v, want %q (body=%v)", r.Body["code"], tc.wantCode, r.Body)
+				if tc.wantCode != "" && r.Body["error"] != tc.wantCode {
+					t.Fatalf("POST /trees code = %v, want %q (body=%v)", r.Body["error"], tc.wantCode, r.Body)
 				}
 			})
 		}

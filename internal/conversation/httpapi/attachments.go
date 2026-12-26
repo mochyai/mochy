@@ -14,6 +14,7 @@ import (
 	"github.com/mochyai/mochy/internal/conversation/app"
 	"github.com/mochyai/mochy/internal/conversation/domain"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/resourceuri"
 )
@@ -232,10 +233,7 @@ func (h *handler) attachmentContent(w http.ResponseWriter, r *http.Request) {
 	if rerr != nil {
 		headers.Set("Accept-Ranges", "bytes")
 		headers.Set("Content-Range", fmt.Sprintf("bytes */%d", m.Size))
-		writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]string{
-			"error":   "range_not_satisfiable",
-			"message": "invalid or unsupported byte range",
-		})
+		httpkit.WriteError(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "invalid or unsupported byte range")
 		return
 	}
 	if rg.Status == http.StatusPartialContent {

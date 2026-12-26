@@ -5,7 +5,6 @@
 package wsterm
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +19,7 @@ import (
 	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
@@ -112,7 +112,7 @@ func (h *handler) terminal(w http.ResponseWriter, r *http.Request) {
 	}
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		apiError(w, http.StatusUnauthorized, "unauthorized", "unauthenticated")
 		return
 	}
 	term, release, err := h.envs.OpenTerminal(r.Context(), p, r.PathValue("id"), uint16(rows), uint16(cols))
@@ -210,11 +210,5 @@ func (h *handler) terminalError(w http.ResponseWriter, r *http.Request, err erro
 }
 
 func apiError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"error": code, "message": message})
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	httpkit.WriteError(w, status, code, message)
 }

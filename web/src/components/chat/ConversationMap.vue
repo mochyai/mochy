@@ -75,6 +75,12 @@ const props = defineProps<{
   retryDisabled?: boolean
   /** A running branch's reply text as it streams, where this client holds it. */
   liveText?: (sessionId: string) => string | undefined
+  /** Optional async preparation hook awaited before zooming back to chat. Returning false cancels close. */
+  beforeClose?: (
+    id: string,
+    action: ConversationMapAction | undefined,
+    signal: AbortSignal
+  ) => Promise<boolean> | boolean
 }>()
 const liveNodes = shallowRef(props.nodes)
 const overview = computed(() =>
@@ -119,6 +125,7 @@ const emit = defineEmits<{
   composer: [visible: boolean]
   prepare: [id: string, action?: ConversationMapAction]
   closed: []
+  error: [message: string]
 }>()
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const shown = ref(false),
@@ -172,6 +179,13 @@ const chromeFadeDuration = 140
 const zoomDuration = 1000
 let targetMap = false
 let preparing = false
+let prepareController: AbortController | undefined
+let prepareSeq = 0
+function cancelPrepare() {
+  prepareSeq++
+  prepareController?.abort()
+  prepareController = undefined
+}
 let zoomScene:
   | {
       departureDuration: number
@@ -762,10 +776,12 @@ function finishChat() {
 
 async function open(element: HTMLElement) {
   if (disposed) return
+  cancelPrepare()
   setTarget(true)
   source = element
   if (shown.value) {
     if (zoomScene) zoomMotion.to(1)
+    else if (preparing) finishMap()
     return
   }
   scopeId.value = null
@@ -812,21 +828,47 @@ async function close(id = activeId.value, navigate = false, action?: Conversatio
     zoomMotion.to(0)
     return
   }
-  // During branch loading retain the latest intent. Repeated clicks
-  // neither launch another preparation nor get lost behind a busy guard.
-  if (preparing) return
+  // While initial open() layout is still settling, targetMap=false closes it directly.
+  // Otherwise, cancel and replace any in-flight async beforeClose preparation.
+  if (preparing && !prepareController) return
+  cancelPrepare()
+  const controller = new AbortController()
+  prepareController = controller
+  const seq = ++prepareSeq
   preparing = true
   busy.value = true
   clearPointers()
   cameraMotion.stop()
   // Keep the map's existing layout and camera. Only the destination path
   // changes; the close-up is projected from its current position in this tree.
-  if (navigate) emit('prepare', id, action)
+  if (navigate) {
+    if (props.beforeClose) {
+      let ok = false
+      let rejected = false
+      try {
+        ok = await props.beforeClose(id, action, controller.signal)
+      } catch {
+        ok = false
+        rejected = true
+      }
+      if (disposed || seq !== prepareSeq || controller.signal.aborted) return
+      if (!ok) {
+        prepareController = undefined
+        setTarget(true)
+        finishMap()
+        if (rejected) emit('error', '加载目标分支失败，请重试')
+        return
+      }
+    } else {
+      emit('prepare', id, action)
+    }
+  }
   await nextTick()
   await new Promise<void>((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   )
-  if (disposed) return
+  if (disposed || seq !== prepareSeq || controller.signal.aborted) return
+  prepareController = undefined
   if (targetMap) {
     finishMap()
     return
@@ -1042,6 +1084,7 @@ function handleEscape(event: KeyboardEvent) {
 }
 onBeforeUnmount(() => {
   disposed = true
+  cancelPrepare()
   for (const timer of enterTimers) clearTimeout(timer)
   for (const slide of slides.values()) slide.cancel()
   cancelPreviewHydration()

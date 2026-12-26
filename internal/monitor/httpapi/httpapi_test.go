@@ -232,7 +232,7 @@ func TestCancelStopsWithinTheConversation(t *testing.T) {
 			{"o1", "/trees/t1/monitors/m00000000000000000000000000000000/cancel"},
 		} {
 			rec := f.serve(c.o, http.MethodPost, c.path)
-			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"error":"monitor not found"}` {
+			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"error":"not_found","message":"monitor not found"}` {
 				t.Errorf("%s by %s = %d %s, want 404", c.path, c.o, rec.Code, rec.Body)
 			}
 		}

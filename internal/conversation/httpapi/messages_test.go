@@ -17,6 +17,7 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/tool"
 )
 
 type testPart struct {
@@ -160,8 +161,8 @@ func TestMessagesStatusDistinction(t *testing.T) {
 				}
 				if tc.errMsg != "" {
 					body := decodeBody[map[string]string](t, rec)
-					if body["error"] != tc.errMsg {
-						t.Fatalf("error = %q, want %q", body["error"], tc.errMsg)
+					if body["message"] != tc.errMsg || body["error"] == "" {
+						t.Fatalf("error body = %v, want message=%q with code", body, tc.errMsg)
 					}
 				}
 			})
@@ -626,5 +627,110 @@ func TestBranchMessagesSkillNoticesAndSummaryOmitEmpty(t *testing.T) {
 		if _, err := time.Parse(time.RFC3339Nano, n.CreatedAt); err != nil {
 			t.Fatalf("created_at %q invalid RFC3339: %v", n.CreatedAt, err)
 		}
+	})
+}
+
+func TestMessagesStripInternalFieldsOverHTTP(t *testing.T) {
+	t.Parallel()
+	runMatrix(t, func(t *testing.T, db store.DB) {
+		f := newConvFixture(t, db, true, 100)
+		f.openTree("o1", "t1", "b1")
+		imgKey := f.putImage("o1", "image/png", []byte("png"))
+		idx0 := 0
+		f.appendEntries("b1",
+			wire.Node{
+				ID:   "u1",
+				Role: wire.RoleUser,
+				Parts: wire.Parts{
+					wire.Text{Text: "hi"},
+					wire.Image{Key: imgKey, Mime: "image/png"},
+					wire.File{Key: "u/o1/internal", Name: "secret.txt", Internal: true},
+				},
+			},
+			wire.Node{
+				ID:          "a1",
+				Role:        wire.RoleAssistant,
+				Annotations: wire.Annotations{Sources: []wire.SourceID{"external"}},
+				Extras: wire.Extras{
+					Origin:  "anthropic/claude",
+					Values:  map[string]json.RawMessage{"claude_signature": json.RawMessage(`"sig-blob"`)},
+					Runtime: map[string]json.RawMessage{"protocol_endpoint": json.RawMessage(`"ep"`)},
+				},
+				Parts: wire.Parts{
+					wire.Reasoning{Text: "plan", Signature: "thinking-proof"},
+					wire.Text{Text: "calling"},
+					wire.ToolCall{CallID: "c1", Name: "Read", Args: `{}`, Index: &idx0},
+					wire.ToolCall{CallID: "c2", Name: "Glob", Args: `{}`},
+				},
+			},
+			wire.Node{
+				ID:   "tr1",
+				Role: wire.RoleTool,
+				Parts: wire.Parts{
+					wire.ToolResult{
+						CallID:  "c1",
+						Name:    "Read",
+						Status:  wire.ToolOK,
+						Content: "ok",
+						Spill:   &tool.SpillRef{Path: "/var/spill/1", Bytes: 999},
+						File:    &tool.FileState{World: "w1", Path: "/src/a.go", Version: "v1"},
+					},
+					wire.Image{Key: imgKey, Mime: "image/png", SourceRef: resourceuri.AttachmentRef{Node: "u1", Index: 0}},
+				},
+			},
+		)
+
+		checkRows := func(label string, rawRows []any) {
+			t.Helper()
+			if len(rawRows) != 3 {
+				t.Fatalf("%s: got %d rows, want 3", label, len(rawRows))
+			}
+			for ri, rawRow := range rawRows {
+				node := rawRow.(map[string]any)["node"].(map[string]any)
+				for _, k := range []string{"annotations", "extras", "notices"} {
+					if _, exists := node[k]; exists {
+						t.Errorf("%s row[%d]: leaked node.%s", label, ri, k)
+					}
+				}
+				parts, _ := node["parts"].([]any)
+				for pi, rawPart := range parts {
+					part := rawPart.(map[string]any)
+					for _, k := range []string{"sig", "spill", "file", "internal", "source", "quoted"} {
+						if _, exists := part[k]; exists {
+							t.Errorf("%s row[%d].parts[%d]: leaked %s", label, ri, pi, k)
+						}
+					}
+				}
+			}
+			// Verify explicit idx=0 vs omitted idx=nil preserved.
+			aParts := rawRows[1].(map[string]any)["node"].(map[string]any)["parts"].([]any)
+			if aParts[2].(map[string]any)["idx"] != float64(0) {
+				t.Errorf("%s: tool_call[0] idx = %v, want 0", label, aParts[2].(map[string]any)["idx"])
+			}
+			if _, hasNilIdx := aParts[3].(map[string]any)["idx"]; hasNilIdx {
+				t.Errorf("%s: tool_call[1] nil idx should be omitted", label)
+			}
+		}
+
+		bRec := f.do("o1", http.MethodGet, "/branches/b1/messages", "")
+		if bRec.Code != http.StatusOK {
+			t.Fatalf("branch messages = %d %s", bRec.Code, bRec.Body)
+		}
+		var bMap map[string]any
+		if err := json.Unmarshal(bRec.Body.Bytes(), &bMap); err != nil {
+			t.Fatal(err)
+		}
+		checkRows("branch", bMap["messages"].([]any))
+
+		tRec := f.do("o1", http.MethodGet, "/trees/t1/messages", "")
+		if tRec.Code != http.StatusOK {
+			t.Fatalf("tree messages = %d %s", tRec.Code, tRec.Body)
+		}
+		var tMap map[string]any
+		if err := json.Unmarshal(tRec.Body.Bytes(), &tMap); err != nil {
+			t.Fatal(err)
+		}
+		branches := tMap["branches"].([]any)
+		checkRows("tree", branches[0].(map[string]any)["messages"].([]any))
 	})
 }

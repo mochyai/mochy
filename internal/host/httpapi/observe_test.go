@@ -413,7 +413,7 @@ func TestObservePanicRecoveryAndErrAbortHandlerPassthrough(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
 		t.Fatalf("panic body not json: %v (%s)", err, rec.Body.String())
 	}
-	if errBody["code"] != "INTERNAL_ERROR" {
+	if errBody["error"] != "INTERNAL_ERROR" || errBody["message"] != "internal server error" {
 		t.Fatalf("panic body = %v, want INTERNAL_ERROR", errBody)
 	}
 	out := scrapeMetrics(metrics)

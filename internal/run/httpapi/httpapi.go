@@ -137,11 +137,6 @@ func Register(mux *http.ServeMux, u UseCases) {
 // errBadRequest marks a request that does not parse or validate.
 var errBadRequest = errors.New("bad request")
 
-type errorJSON struct {
-	Error string `json:"error"`
-	Code  string `json:"code,omitempty"`
-}
-
 var imageErrorCodes = []struct {
 	err   error
 	code  string
@@ -267,7 +262,7 @@ func (h *handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	if status == http.StatusInternalServerError {
 		h.log.ErrorContext(r.Context(), "run/httpapi", "path", r.URL.Path, "err", err)
 	}
-	writeJSON(w, status, errorJSON{Error: msg, Code: code})
+	httpkit.WriteError(w, status, code, msg)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -279,7 +274,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func principal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bool) {
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok || p.Owner == "" {
-		writeJSON(w, http.StatusUnauthorized, errorJSON{Error: http.StatusText(http.StatusUnauthorized), Code: "unauthenticated"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthenticated", http.StatusText(http.StatusUnauthorized))
 		return kernel.Principal{}, false
 	}
 	return p, true

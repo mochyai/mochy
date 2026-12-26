@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -127,9 +128,9 @@ func do(t *testing.T, h http.Handler, p *kernel.Principal, method, path, body st
 	return w
 }
 
-func errorOf(t *testing.T, w *httptest.ResponseRecorder) errorBody {
+func errorOf(t *testing.T, w *httptest.ResponseRecorder) httpkit.ErrorBody {
 	t.Helper()
-	var e errorBody
+	var e httpkit.ErrorBody
 	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil {
 		t.Fatalf("error body %q: %v", w.Body.String(), err)
 	}
