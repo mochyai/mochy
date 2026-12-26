@@ -26,15 +26,15 @@ export const clearBranchAgentDrafts = (): void => {
     if (typeof localStorage === 'undefined') return
     const onlyAccount = departingAccountForReset()
     if (onlyAccount === null) return
+    const currentOrigin = getRuntimeApiOrigin()
     for (const key of Object.keys(localStorage)) {
       if (!key.startsWith(BRANCH_AGENT_DRAFT_PREFIX)) continue
-      if (onlyAccount !== undefined) {
-        try {
-          const parsed: unknown = JSON.parse(key.slice(BRANCH_AGENT_DRAFT_PREFIX.length))
-          if (!Array.isArray(parsed) || parsed[1] !== onlyAccount) continue
-        } catch {
-          continue
-        }
+      try {
+        const parsed: unknown = JSON.parse(key.slice(BRANCH_AGENT_DRAFT_PREFIX.length))
+        if (!Array.isArray(parsed) || parsed[0] !== currentOrigin) continue
+        if (onlyAccount !== undefined && parsed[1] !== onlyAccount) continue
+      } catch {
+        continue
       }
       localStorage.removeItem(key)
     }

@@ -282,7 +282,7 @@ func (s *Service) emptyRoot(ctx context.Context, o kernel.OwnerID, scopeID strin
 	for p, lf := range all {
 		var derr error
 		if local {
-			if !fromRequest && lease != nil && s.d.Work == nil {
+			if !fromRequest && lease != nil {
 				if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 					return s.assertResetOwnerTx(ctx, tx, o, scopeID, expectedEpoch, item, fromRequest, lease)
 				}, txOpts...); err != nil {

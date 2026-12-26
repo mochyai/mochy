@@ -170,20 +170,48 @@ func searchDir(ctx context.Context, sc toolrt.Scope, p string) (string, bool, er
 }
 
 // filterGrepByPathPolicy drops lines from directory-level Grep output whose
-// matched file violates sc.PathPolicy (fail-closed if Resolve fails).
+// matched file violates sc.PathPolicy (fail-closed if Resolve/Stat fails or
+// if any ambiguous existing-file candidate on the line is disallowed).
 func filterGrepByPathPolicy(ctx context.Context, sc toolrt.Scope, mode, out string) string {
 	if out == "" {
 		return ""
 	}
-	cache := map[string]bool{}
-	isAllowed := func(rel string) bool {
-		if ok, seen := cache[rel]; seen {
-			return ok
+	type fileVerdict struct {
+		existsFile bool
+		allowed    bool
+	}
+	cache := map[string]fileVerdict{}
+	checkFile := func(rel string) fileVerdict {
+		if v, seen := cache[rel]; seen {
+			return v
 		}
-		t, err := sc.World.FS().Resolve(ctx, rel)
-		ok := err == nil && sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, t.Path) == nil
-		cache[rel] = ok
-		return ok
+		var v fileVerdict
+		if t, err := sc.World.FS().Resolve(ctx, rel); err == nil {
+			if info, serr := sc.World.FS().Stat(ctx, t); serr == nil && !info.IsDir {
+				v.existsFile = true
+				v.allowed = sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, t.Path) == nil
+			}
+		}
+		cache[rel] = v
+		return v
+	}
+	lineAllowed := func(line string) bool {
+		cands := grepLineCandidates(mode, line)
+		if len(cands) == 0 {
+			return false
+		}
+		matchedFile := false
+		for _, rel := range cands {
+			v := checkFile(rel)
+			if !v.existsFile {
+				continue
+			}
+			matchedFile = true
+			if !v.allowed {
+				return false
+			}
+		}
+		return matchedFile
 	}
 	var kept []string
 	pendingSep := false
@@ -199,8 +227,7 @@ func filterGrepByPathPolicy(ctx context.Context, sc toolrt.Scope, mode, out stri
 			}
 			continue
 		}
-		rel, ok := grepLineFile(mode, trimmed)
-		if !ok || !isAllowed(rel) {
+		if !lineAllowed(trimmed) {
 			continue
 		}
 		if pendingSep {
@@ -212,46 +239,52 @@ func filterGrepByPathPolicy(ctx context.Context, sc toolrt.Scope, mode, out stri
 	return strings.Join(kept, "\n")
 }
 
-// grepLineFile extracts the file path prefix from one line of directory Grep
-// output for files_with_matches, count, or content modes.
-func grepLineFile(mode, line string) (string, bool) {
+// grepLineCandidates returns all candidate file-path prefixes for one line of
+// directory Grep output across files_with_matches, count, and content modes.
+func grepLineCandidates(mode, line string) []string {
 	switch mode {
 	case "", domain.GrepFiles:
-		return line, true
+		return []string{line}
 	case domain.GrepCount:
 		i := strings.LastIndexByte(line, ':')
 		if i <= 0 {
-			return "", false
+			return nil
 		}
-		return line[:i], true
+		return []string{line[:i]}
 	case domain.GrepContent:
-		colon := strings.IndexByte(line, ':')
-		// Context lines use "<file>-<lineno>-<text>"; prefer the earliest
-		// "-<digits>-" delimiter if it precedes the first colon (or no colon).
-		dash := -1
-		for i := 1; i+2 < len(line); i++ {
-			if line[i] != '-' || line[i+1] < '0' || line[i+1] > '9' {
+		var out []string
+		add := func(p string) {
+			if p == "" {
+				return
+			}
+			for _, prev := range out {
+				if prev == p {
+					return
+				}
+			}
+			out = append(out, p)
+		}
+		for i := 1; i < len(line); i++ {
+			sep := line[i]
+			if sep != ':' && sep != '-' {
 				continue
 			}
-			j := i + 1
-			for j < len(line) && line[j] >= '0' && line[j] <= '9' {
-				j++
+			if sep == ':' {
+				add(line[:i])
 			}
-			if j < len(line) && line[j] == '-' {
-				dash = i
-				break
+			if i+2 < len(line) && line[i+1] >= '0' && line[i+1] <= '9' {
+				j := i + 1
+				for j < len(line) && line[j] >= '0' && line[j] <= '9' {
+					j++
+				}
+				if j < len(line) && line[j] == sep {
+					add(line[:i])
+				}
 			}
 		}
-		switch {
-		case dash > 0 && (colon < 0 || dash < colon):
-			return line[:dash], true
-		case colon > 0:
-			return line[:colon], true
-		default:
-			return "", false
-		}
+		return out
 	default:
-		return "", false
+		return nil
 	}
 }
 

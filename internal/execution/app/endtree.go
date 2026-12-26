@@ -62,8 +62,13 @@ func (s *Service) endAttempt(ctx context.Context, u Unit, a *Attempt, o domain.O
 		}
 		return err
 	}
-	head, err := s.cutAttempt(ctx, u, a)
+	head, err := s.cutAttempt(ctx, u, a, true)
 	if err != nil {
+		a.mu.Lock()
+		if a.closingTx == u.Tx() {
+			a.closingTx = nil
+		}
+		a.mu.Unlock()
 		return err
 	}
 	e, v, err := u.Executions().Get(ctx, a.exec)
@@ -71,6 +76,11 @@ func (s *Service) endAttempt(ctx context.Context, u Unit, a *Attempt, o domain.O
 		err = s.closeIn(ctx, u, e, v, head, a.lease, o, result, data, tree)
 	}
 	if err != nil {
+		a.mu.Lock()
+		if a.closingTx == u.Tx() {
+			a.closingTx = nil
+		}
+		a.mu.Unlock()
 		return err
 	}
 	u.OnCommit(func() { a.stop(ErrAttemptClosed) })

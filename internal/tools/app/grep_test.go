@@ -332,7 +332,10 @@ func TestGrepFiltersDisallowedFilesByPathPolicy(t *testing.T) {
 	t.Parallel()
 	s := newSession(t)
 	s.put(t, "allowed/ok.txt", "SECRET_TOKEN visible\n")
+	s.put(t, "allowed/doc-12-v2.txt", "SECRET_TOKEN hyphenated\n")
+	s.put(t, "allowed/foo", "decoy file\n")
 	s.put(t, "private/secret.txt", "SECRET_TOKEN hidden\n")
+	s.put(t, "allowed-99-leak/secret.txt", "SECRET_TOKEN escaped\n")
 	allowedTarget, err := s.world.FS().Resolve(context.Background(), "allowed")
 	if err != nil {
 		t.Fatal(err)
@@ -359,9 +362,10 @@ func TestGrepFiltersDisallowedFilesByPathPolicy(t *testing.T) {
 	}
 	wantExact(t, runWithOutput("allowed/ok.txt\nprivate/secret.txt\n", args("pattern", "SECRET_TOKEN", "path", "allowed")),
 		false, "Found 1 file\nallowed/ok.txt")
-	wantExact(t, runWithOutput("allowed/ok.txt:1:SECRET_TOKEN visible\n--\nprivate/secret.txt:1:SECRET_TOKEN hidden\n",
+	wantExact(t, runWithOutput(
+		"allowed/ok.txt:1:SECRET_TOKEN visible\n--\nallowed/doc-12-v2.txt:1:SECRET_TOKEN hyphenated\n--\nallowed-99-leak/secret.txt:1:SECRET_TOKEN escaped\n--\nprivate/secret.txt:1:SECRET_TOKEN hidden\n",
 		args("pattern", "SECRET_TOKEN", "path", "allowed", "output_mode", "content")),
-		false, "allowed/ok.txt:1:SECRET_TOKEN visible")
+		false, "allowed/ok.txt:1:SECRET_TOKEN visible\n--\nallowed/doc-12-v2.txt:1:SECRET_TOKEN hyphenated")
 	wantExact(t, runWithOutput("allowed/ok.txt:1\nprivate/secret.txt:1\n",
 		args("pattern", "SECRET_TOKEN", "path", "allowed", "output_mode", "count")),
 		false, "allowed/ok.txt:1\n\nFound 1 total occurrence across 1 file.")

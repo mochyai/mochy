@@ -180,6 +180,12 @@ func TestCallbackVerifiesIDTokenOnce(t *testing.T) {
 		"single audience wrong azp": func(g *rig, s string) string {
 			return g.idp.Sign(oidctest.Claims{Subject: s, AuthorizedParty: "other-client"})
 		},
+		"missing nonce": func(g *rig, s string) string {
+			return g.idp.Sign(oidctest.Claims{Subject: s})
+		},
+		"wrong nonce": func(g *rig, s string) string {
+			return g.idp.Sign(oidctest.Claims{Subject: s, Nonce: "wrong-nonce"})
+		},
 		"unpublished key": func(g *rig, s string) string { return g.idp.Unpublished(s) },
 		"unsigned":        func(g *rig, _ string) string { return unsigned(g.idp.URL()) },
 		"hmac signed":     func(g *rig, _ string) string { return hmacSigned(t, g.idp.URL()) },

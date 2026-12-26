@@ -49,13 +49,9 @@ type oidcExtra struct {
 	Nonce           string `json:"nonce"`
 }
 
-// verify checks the callback's ID token: its signature and algorithm against
-// the issuer's keys, and its iss, aud/azp (the client id), nbf, exp, sub,
-// and nonce (when expected).
-func (p *Provider) verify(ctx context.Context, raw string) (claims, error) {
-	return p.verifyWithNonce(ctx, raw, "")
-}
-
+// verifyWithNonce checks the callback's ID token: its signature and algorithm
+// against the issuer's keys, and its iss, aud/azp (the client id), nbf, exp,
+// sub, and nonce (when expected).
 func (p *Provider) verifyWithNonce(ctx context.Context, raw, expectedNonce string) (claims, error) {
 	tok, err := jwt.ParseSigned(raw, asymmetric)
 	if err != nil || len(tok.Headers) != 1 {

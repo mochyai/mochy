@@ -642,7 +642,16 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
         break
       }
       case 'REASONING_MESSAGE_END': {
-        if (reasoningMessageId && event.messageId && event.messageId !== reasoningMessageId) break
+        if (
+          event.messageId &&
+          (reasoningMessageId
+            ? event.messageId !== reasoningMessageId
+            : reasoningOwnerId
+              ? event.messageId !== reasoningOwnerId
+              : !activeMsg || activeMsg.id !== event.messageId)
+        ) {
+          break
+        }
         const target =
           (reasoningOwnerId ? getList()?.find((m) => m.id === reasoningOwnerId) : undefined) ??
           activeMsg

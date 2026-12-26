@@ -250,13 +250,14 @@ case "$BACKEND" in
     ;;
   auto)
     # Select exactly one backend so nftables and iptables-nft never install
-    # conflicting duplicate tables.
-    if command -v nft >/dev/null 2>&1; then
-      apply_nftables
+    # conflicting duplicate tables, falling back to iptables if nft fails.
+    if command -v nft >/dev/null 2>&1 && apply_nftables; then
+      :
     elif command -v iptables >/dev/null 2>&1 && command -v iptables-restore >/dev/null 2>&1; then
+      remove_nftables
       apply_iptables
     else
-      echo "setup-firewall: neither nft nor iptables+iptables-restore found" >&2
+      echo "setup-firewall: failed to apply nftables and iptables+iptables-restore unavailable" >&2
       exit 1
     fi
     ;;

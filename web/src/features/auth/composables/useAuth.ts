@@ -41,6 +41,7 @@ const AUTH_USER_CACHE_VERSION = 1
 
 // 首次检查只跑一次；并发调用共享同一个 Promise，失败或登出时清空以便重试/重登
 let initPromise: Promise<void> | null = null
+let logoutPromise: Promise<void> | null = null
 let signedOut = false
 let authEpoch = 0
 
@@ -204,6 +205,11 @@ export function useAuth() {
       authStore.setLoading(false)
       return
     }
+    if (logoutPromise) {
+      await logoutPromise
+      onFailed()
+      if (signedOut || epoch !== authEpoch) return
+    }
 
     authStore.clearError()
     authStore.setUndetermined(false)
@@ -290,16 +296,24 @@ export function useAuth() {
     removeAppStorage('accountOwner')
     removeAppStorage('authUser')
 
-    try {
-      // Revoke while the auth cookie is still valid, and notify the user's other tabs.
-      await revokeClientExecutor()
-      await logoutApi()
-    } catch (err) {
-      console.error('登出错误:', err)
-    } finally {
-      // 即使登出失败，也清除本地状态
-      authStore.setAuthResult({ isAuthenticated: false, user: null, error: null })
-    }
+    let currentLogout: Promise<void> | undefined
+    currentLogout = (async () => {
+      try {
+        // Revoke while the auth cookie is still valid, and notify the user's other tabs.
+        await revokeClientExecutor()
+        await logoutApi()
+      } catch (err) {
+        console.error('登出错误:', err)
+      } finally {
+        // 即使登出失败，也清除本地状态，并失效登出期间任何并发 initAuth
+        authEpoch++
+        initPromise = null
+        if (currentLogout && logoutPromise === currentLogout) logoutPromise = null
+        authStore.setAuthResult({ isAuthenticated: false, user: null, error: null })
+      }
+    })()
+    logoutPromise = currentLogout
+    await currentLogout
   }
 
   /**

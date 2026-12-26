@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
-
 	"errors"
 	"net/http"
 	"net/url"
@@ -47,6 +47,13 @@ func (p *Provider) exchange(ctx context.Context, md *metadata, code, verifier st
 	return md.oauth(p.cfg).Exchange(ctx, code, oauth2.VerifierOption(verifier))
 }
 
+// loginNonce derives the OIDC nonce deterministically from the per-login PKCE
+// verifier so the callback enforces nonce binding without altering login_state.
+func loginNonce(verifier string) string {
+	sum := sha256.Sum256([]byte("mochy-oidc-nonce:" + verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
 // login starts the code flow: a 32-byte state and PKCE verifier kept for
 // StateTTL with where to land, the state also in a Lax cookie of this
 // browser (Lax, so the IdP's redirect back carries it), then the redirect
@@ -75,7 +82,11 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 	}
 	p.setCookie(w, &http.Cookie{Name: stateCookie(state), Value: state, Path: "/", MaxAge: int(StateTTL / time.Second),
 		HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, md.oauth(p.cfg).AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+	http.Redirect(w, r, md.oauth(p.cfg).AuthCodeURL(
+		state,
+		oauth2.S256ChallengeOption(verifier),
+		oauth2.SetAuthURLParam("nonce", loginNonce(verifier)),
+	), http.StatusFound)
 }
 
 // returnTo picks where login lands: the requested page when it is on the
@@ -154,7 +165,7 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no id_token in response", http.StatusInternalServerError)
 		return
 	}
-	cl, err := p.verify(r.Context(), rawID)
+	cl, err := p.verifyWithNonce(r.Context(), rawID, loginNonce(st.Verifier))
 	if err != nil {
 		if !errors.Is(err, identity.ErrRejected) {
 			unavailable(w)

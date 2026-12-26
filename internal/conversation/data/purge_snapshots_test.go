@@ -84,7 +84,7 @@ func TestPurgeDeletedCleansUnusedToolSnapshots(t *testing.T) {
 		// Purge past retention.
 		purgeAt := domain.PurgeDue(t0).Add(time.Second)
 		p := f.purgeAll(t, purgeAt)
-		if len(p.DroppedTrees) == 0 && p.Trees != 1 {
+		if len(p.DroppedTrees) != 1 || p.Trees != 1 {
 			t.Fatalf("expected 1 dropped tree, got %+v", p)
 		}
 

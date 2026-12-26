@@ -46,6 +46,10 @@ type Attempt struct {
 	heldTx store.Tx
 	heldIn store.Tx
 	heldTo int64
+	// closingTx is the Tx currently ending this attempt; while its Done channel
+	// is open, concurrent writes return ErrAttemptClosed so head cannot advance
+	// between cutAttempt and closeIn. Automatically clears once closingTx ends.
+	closingTx store.Tx
 	// pending is the latest write the batcher has not answered, watching
 	// whether watch runs for it (enqueue).
 	pending  pendingWrite

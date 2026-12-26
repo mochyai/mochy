@@ -121,7 +121,8 @@ func TestHardBans(t *testing.T) {
 
 var envCalls = []string{
 	"os.Getenv", "os.LookupEnv", "os.Environ", "os.ExpandEnv",
-	"os.Setenv", "os.Unsetenv", "os.Clearenv", "syscall.Getenv",
+	"os.Setenv", "os.Unsetenv", "os.Clearenv",
+	"syscall.Getenv", "syscall.Setenv", "syscall.Unsetenv", "syscall.Clearenv",
 }
 
 // bans is pf's violations of the hard-ban rules for a package of role r; used
@@ -175,10 +176,12 @@ import (
 	"context"
 	"log/slog"
 	sys "os"
+	"syscall"
 )
 func f() {
 	_ = sys.Getenv("A")
 	_ = sys.Setenv("A", "1")
+	_ = syscall.Setenv("A", "1")
 	sys.Exit(1)
 	_ = context.Background()
 	slog.Info("x")
@@ -192,10 +195,10 @@ func f() {
 		pkg, rel string
 		want     []string
 	}{
-		{"conversation/domain", "conversation/domain/x.go", []string{"os.Getenv in domain", "os.Setenv in domain", "os.Exit in domain", "domain imports log/slog", "context.Background in domain"}},
-		{"run/app", "run/app/x.go", []string{"os.Getenv in app", "os.Setenv in app", "os.Exit in app", "context.Background in app"}},
-		{"run/app/loop", "run/app/loop/x.go", []string{"os.Getenv in app", "os.Setenv in app", "os.Exit in app", "context.Background in app"}},
-		{"host/app", "host/app/boot.go", []string{"os.Getenv in app", "os.Setenv in app", "os.Exit in app"}},
+		{"conversation/domain", "conversation/domain/x.go", []string{"os.Getenv in domain", "os.Setenv in domain", "syscall.Setenv in domain", "os.Exit in domain", "domain imports log/slog", "context.Background in domain"}},
+		{"run/app", "run/app/x.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app"}},
+		{"run/app/loop", "run/app/loop/x.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app"}},
+		{"host/app", "host/app/boot.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app"}},
 		{"store/app", "store/app/x.go", nil}, // L0: store is the engine, not a context
 		{"run/data", "run/data/x.go", nil},
 		{"host/wire", "host/wire/x.go", nil},

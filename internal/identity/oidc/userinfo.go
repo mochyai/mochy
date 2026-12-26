@@ -112,6 +112,18 @@ func (p *Provider) fetchPicture(ctx context.Context, raw string) (*identity.Pict
 	return &identity.Picture{ContentType: http.DetectContentType(data), Data: data}, nil
 }
 
+func checkPictureRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxPictureRedirects {
+		return errors.New("picture: too many redirects")
+	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return fmt.Errorf("picture: redirect to non-http(s) scheme %q", req.URL.Scheme)
+	}
+	req.Header.Del("Authorization")
+	req.Header.Del("Cookie")
+	return nil
+}
+
 // pictureClient wraps picture fetches with netguard so third-party or
 // redirected avatar URLs cannot reach loopback, private, link-local, or cloud
 // metadata endpoints. Avatars hosted directly on the configured IdP's own
@@ -120,7 +132,11 @@ func (p *Provider) fetchPicture(ctx context.Context, raw string) (*identity.Pict
 func (p *Provider) pictureClient() (*http.Client, func()) {
 	if p.http != nil && p.http.Transport != nil {
 		if _, isStd := p.http.Transport.(*http.Transport); !isStd {
-			return p.http, func() {}
+			return &http.Client{
+				Transport:     p.http.Transport,
+				Timeout:       p.http.Timeout,
+				CheckRedirect: checkPictureRedirect,
+			}, func() {}
 		}
 	}
 	var tr *http.Transport
@@ -142,18 +158,8 @@ func (p *Provider) pictureClient() (*http.Client, func()) {
 		return netguard.Dialer(policy, nil)(ctx, network, addr)
 	}
 	hc := &http.Client{
-		Transport: tr,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxPictureRedirects {
-				return errors.New("picture: too many redirects")
-			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return fmt.Errorf("picture: redirect to non-http(s) scheme %q", req.URL.Scheme)
-			}
-			req.Header.Del("Authorization")
-			req.Header.Del("Cookie")
-			return nil
-		},
+		Transport:     tr,
+		CheckRedirect: checkPictureRedirect,
 	}
 	return hc, tr.CloseIdleConnections
 }
