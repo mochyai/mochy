@@ -21,6 +21,14 @@ var callbackRegistrationPoints = map[string]string{
 	"run/app.OnBranchesPurged": "run notifies higher-layer listeners (memory) inside the Tx that purges deleted branches",
 }
 
+// extensionCallbackRegistrationPoints lists optional callback registration
+// points exposed for deployment extensions (host/wire/extension.go). They are
+// permitted when wired by an extension and are not flagged as stale when no
+// extension is linked.
+var extensionCallbackRegistrationPoints = map[string]string{
+	"environment/app.SandboxGate": "environment checks an optional deployment-extension gate before opening a sandbox; environment knows nothing of policy extensions",
+}
+
 // callbackEdge is one statically resolved wiring of a higher-or-equal-layer
 // function/method/factory value into a lower context's named function type.
 type callbackEdge struct {
@@ -55,7 +63,9 @@ func upwardCallbacks(edges []callbackEdge, points map[string]string) (out []stri
 		}
 		seen[e.target] = true
 		if _, ok := points[e.target]; !ok {
-			out = append(out, fmt.Sprintf("upward callback: %s (L%d) wired into %s (L%d)", q, layerOf(q), e.target, layerOf(p)))
+			if _, extOK := extensionCallbackRegistrationPoints[e.target]; !extOK {
+				out = append(out, fmt.Sprintf("upward callback: %s (L%d) wired into %s (L%d)", q, layerOf(q), e.target, layerOf(p)))
+			}
 		}
 	}
 	return out, seen
