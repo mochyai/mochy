@@ -76,6 +76,13 @@ func (w *windows) buildWindowOptions(goos string, dark bool, title, u, html stri
 			DisableMenu:                       true,
 		},
 	}
+	if goos == "windows" {
+		opts.JS = windowsDocStartAuthGuardJS
+		if html == "" && u != "" {
+			opts.HTML = windowsBootstrapHTML(dark)
+			opts.URL = ""
+		}
+	}
 	if goos != "darwin" {
 		opts.KeyBindings = map[string]func(application.Window){
 			"cmdorctrl+n": func(application.Window) {
@@ -113,8 +120,24 @@ func (w *windows) deleteFrameToken(win application.Window) {
 		return
 	}
 	w.mu.Lock()
-	if len(w.frames) > 0 {
+	var cleanup func()
+	if st := w.frames[win.ID()]; st != nil {
+		cleanup = st.cleanupNavGuard
 		delete(w.frames, win.ID())
+	}
+	w.mu.Unlock()
+	if cleanup != nil {
+		cleanup()
+	}
+}
+
+func (w *windows) setWindowNavGuardCleanup(win application.Window, cleanup func()) {
+	if win == nil || cleanup == nil {
+		return
+	}
+	w.mu.Lock()
+	if st := w.frames[win.ID()]; st != nil {
+		st.cleanupNavGuard = cleanup
 	}
 	w.mu.Unlock()
 }

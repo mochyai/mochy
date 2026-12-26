@@ -186,6 +186,14 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, false, webURL, nil, nil, authMsg, &application.OriginInfo{Origin: "https://evil.example", IsMainFrame: true}, onAuth, nil) {
 		t.Fatal("cross-origin mochy:auth-login must be rejected")
 	}
+	wrongSubpathMsg := marshal(bridgeMessage{
+		Type:     bridgeMsgAuthLogin,
+		URL:      "https://mochy.example.com/other/api/auth/login?return_to=%2Fchat",
+		ReturnTo: "https://mochy.example.com/chat",
+	})
+	if handleWebBridgeMessageForOS(t.Context(), "windows", modeWeb, false, webURL, nil, nil, wrongSubpathMsg, &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "https://mochy.example.com"}, onAuth, nil) {
+		t.Fatal("non-matching subpath mochy:auth-login must be rejected")
+	}
 	if !handleWebBridgeMessageForOS(t.Context(), "windows", modeWeb, false, webURL, nil, nil, authMsg, &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "https://mochy.example.com", IsMainFrame: false}, onAuth, nil) {
 		t.Fatal("windows main-frame mochy:auth-login must be accepted")
 	}

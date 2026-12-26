@@ -56,17 +56,20 @@ type controller struct {
 
 	opMu sync.Mutex // serializes mode/server transitions and shutdown
 
-	mu                sync.Mutex
-	state             *shellState
-	activeMode        shellMode
-	activeWebURL      string
-	curCard           cardSnapshot
-	preEditCard       *cardSnapshot
-	authWin           application.Window
-	allowInWindowAuth bool
-	localCancel       context.CancelFunc
-	localResult       chan localStopOutcome
-	fatalStop         chan localStopOutcome
+	mu                 sync.Mutex
+	state              *shellState
+	activeMode         shellMode
+	activeWebURL       string
+	curCard            cardSnapshot
+	preEditCard        *cardSnapshot
+	authWin            application.Window
+	allowInWindowAuth  bool
+	allowInWindowWin   application.Window
+	allowInWindowUntil time.Time
+	inWindowNavPermits map[uint]string
+	localCancel        context.CancelFunc
+	localResult        chan localStopOutcome
+	fatalStop          chan localStopOutcome
 }
 
 func newController(parent context.Context, cfg config, stateDir, cliDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
@@ -171,6 +174,7 @@ func (c *controller) enterLocalLocked() {
 	c.curCard = cardSnapshot{}
 	c.preEditCard = nil
 	c.authWin = nil
+	c.clearInWindowAuthLocked()
 	c.mu.Unlock()
 	c.w.enterLocalPending(windowTitleFor(modeLocal, "", "", false, ""))
 	c.syncMenus()
@@ -260,7 +264,7 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 	c.activeWebURL = webURL
 	c.preEditCard = nil
 	c.authWin = nil
-	c.allowInWindowAuth = false
+	c.clearInWindowAuthLocked()
 	c.mu.Unlock()
 
 	if webURL == "" {

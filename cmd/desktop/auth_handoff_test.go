@@ -470,3 +470,229 @@ func TestRawAuthLoginBeforeNavigationSignalsRuntimeReadyBeforeAck(t *testing.T) 
 	}
 	c.shutdown()
 }
+
+func TestMatchLoginNavigationURL(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		webURL   string
+		rawURL   string
+		wantOK   bool
+		wantRet  string
+		wantFull string
+	}{
+		{
+			name:     "root login with return_to",
+			webURL:   "https://mochy.example.com",
+			rawURL:   "https://mochy.example.com/api/auth/login?return_to=%2Fchat",
+			wantOK:   true,
+			wantRet:  "/chat",
+			wantFull: "https://mochy.example.com/api/auth/login?return_to=%2Fchat",
+		},
+		{
+			name:     "relative login path without return_to defaults to webURL",
+			webURL:   "https://mochy.example.com",
+			rawURL:   "/api/auth/login",
+			wantOK:   true,
+			wantRet:  "https://mochy.example.com",
+			wantFull: "https://mochy.example.com/api/auth/login",
+		},
+		{
+			name:     "subpath deployment login matched",
+			webURL:   "https://mochy.example.com/app",
+			rawURL:   "https://mochy.example.com/app/api/auth/login?return_to=%2Fapp%2Fchat",
+			wantOK:   true,
+			wantRet:  "/app/chat",
+			wantFull: "https://mochy.example.com/app/api/auth/login?return_to=%2Fapp%2Fchat",
+		},
+		{
+			name:   "subpath mismatch rejected",
+			webURL: "https://mochy.example.com/app",
+			rawURL: "https://mochy.example.com/other/api/auth/login?return_to=%2Fchat",
+			wantOK: false,
+		},
+		{
+			name:   "desktop_attempt excluded",
+			webURL: "https://mochy.example.com",
+			rawURL: "https://mochy.example.com/api/auth/login?desktop_attempt=att-1",
+			wantOK: false,
+		},
+		{
+			name:   "off-origin rejected",
+			webURL: "https://mochy.example.com",
+			rawURL: "https://evil.example/api/auth/login",
+			wantOK: false,
+		},
+		{
+			name:   "userinfo rejected",
+			webURL: "https://mochy.example.com",
+			rawURL: "https://user:pass@mochy.example.com/api/auth/login",
+			wantOK: false,
+		},
+		{
+			name:   "non-login path ignored",
+			webURL: "https://mochy.example.com",
+			rawURL: "https://mochy.example.com/api/auth/desktop/complete",
+			wantOK: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ret, full, ok := matchLoginNavigationURL(tt.webURL, tt.rawURL)
+			if ok != tt.wantOK {
+				t.Fatalf("matchLoginNavigationURL(%q, %q) ok=%v, want %v", tt.webURL, tt.rawURL, ok, tt.wantOK)
+			}
+			if !ok {
+				return
+			}
+			if ret != tt.wantRet || full != tt.wantFull {
+				t.Fatalf("matchLoginNavigationURL = (%q, %q), want (%q, %q)", ret, full, tt.wantRet, tt.wantFull)
+			}
+		})
+	}
+}
+
+func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
+	t.Parallel()
+	var (
+		mu     sync.Mutex
+		starts int
+	)
+	openedCh := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/capabilities":
+			w.WriteHeader(http.StatusOK)
+		case "/api/auth/desktop/start":
+			mu.Lock()
+			starts++
+			n := starts
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"authorize_url": fmt.Sprintf("http://%s/api/auth/login?desktop_attempt=att-%d", r.Host, n),
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	st := &shellState{Mode: modeWeb, WebURL: srv.URL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srv.URL: true}}
+	c, w := newTestController(t, st, srv.URL)
+	c.auth.openBrowser = func(_ context.Context, raw string) error {
+		openedCh <- raw
+		return nil
+	}
+	c.enterMode(modeWeb, srv.URL, true)
+
+	winA := &fakeAppWindow{id: 31}
+	winB := &fakeAppWindow{id: 32}
+	loginURL := srv.URL + "/api/auth/login?return_to=%2Fchat"
+
+	// Non-main-frame and POST requests must never be intercepted.
+	if w.interceptLoginNavigation(winA, http.MethodGet, loginURL, false) {
+		t.Fatal("subframe navigation must not be intercepted")
+	}
+	if w.interceptLoginNavigation(winA, http.MethodPost, loginURL, true) {
+		t.Fatal("POST navigation must not be intercepted")
+	}
+
+	// Main-frame GET to /api/auth/login is cancelled and starts browser auth on winA.
+	if !w.interceptLoginNavigation(winA, http.MethodGet, loginURL, true) {
+		t.Fatal("expected main-frame GET /api/auth/login to be intercepted")
+	}
+	select {
+	case <-openedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("intercepted login navigation did not start browser auth")
+	}
+
+	// Duplicate automatic beginBrowserAuth from winB while cardModeAuth is active
+	// must NOT cancel the active loopback listener, open a second browser tab, or
+	// overwrite c.authWin (winA must stay the auth target).
+	ackedDup := false
+	c.beginBrowserAuth(winB, srv.URL+"/chat", loginURL, func() { ackedDup = true })
+	if !ackedDup {
+		t.Fatal("duplicate beginBrowserAuth should still ack immediately")
+	}
+	mu.Lock()
+	afterDup := starts
+	mu.Unlock()
+	if afterDup != 1 {
+		t.Fatalf("duplicate automatic trigger started %d attempts, want 1", afterDup)
+	}
+	c.mu.Lock()
+	keptAuthWin := c.authWin
+	c.mu.Unlock()
+	if keptAuthWin != winA {
+		t.Fatalf("duplicate trigger from winB overwrote c.authWin: got %v, want winA", keptAuthWin)
+	}
+
+	// Explicit reopen-auth forces a fresh attempt.
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "reopen-auth"})
+	select {
+	case <-openedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reopen-auth did not open browser")
+	}
+	mu.Lock()
+	afterReopen := starts
+	mu.Unlock()
+	if afterReopen != 2 {
+		t.Fatalf("reopen-auth starts = %d, want 2", afterReopen)
+	}
+
+	// Switching to in-window auth scopes the one-shot permit to winA:
+	// winB cannot steal winA's permit, winA matches even with uppercase host/scheme,
+	// and consuming winA's permit also clears c.allowInWindowAuth (no leak to next login).
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
+	if !w.interceptLoginNavigation(winB, http.MethodGet, loginURL, true) {
+		t.Fatal("winB must not steal winA's one-shot in-window fallback permit")
+	}
+	select {
+	case <-openedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("winB navigation did not start browser auth")
+	}
+	// Restore clean in-window permit for winA and verify case-insensitive URL match
+	// consumes both the nav permit and allowInWindowAuth.
+	c.cancelAuthAndReload()
+	if !w.interceptLoginNavigation(winA, http.MethodGet, loginURL, true) {
+		t.Fatal("expected winA login interception")
+	}
+	select {
+	case <-openedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("winA login did not start browser auth")
+	}
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
+	upperLoginURL := strings.Replace(loginURL, "http://", "HTTP://", 1)
+	if w.interceptLoginNavigation(winA, http.MethodGet, upperLoginURL, true) {
+		t.Fatal("permitted one-shot fallback URL on winA must be allowed through regardless of URL case")
+	}
+	c.mu.Lock()
+	leakedAllow := c.allowInWindowAuth
+	c.mu.Unlock()
+	if leakedAllow {
+		t.Fatal("consuming native in-window permit must also clear controller.allowInWindowAuth")
+	}
+
+	// Subsequent login navigation on winA after consumed permit triggers browser auth again.
+	if !w.interceptLoginNavigation(winA, http.MethodGet, loginURL, true) {
+		t.Fatal("subsequent login navigation after consumed permit must be intercepted again")
+	}
+	select {
+	case <-openedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("re-armed login interception did not trigger browser auth")
+	}
+
+	// ModeLocal never intercepts.
+	c.mu.Lock()
+	c.activeMode = modeLocal
+	c.mu.Unlock()
+	if w.interceptLoginNavigation(winA, http.MethodGet, loginURL, true) {
+		t.Fatal("ModeLocal must not intercept login navigation")
+	}
+	c.shutdown()
+}

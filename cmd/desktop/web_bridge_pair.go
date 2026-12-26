@@ -16,6 +16,69 @@ import (
 
 const defaultAutoConfirmTTL = 10 * time.Minute
 
+// windowsDocStartAuthGuardJS is registered via WebView2's
+// AddScriptToExecuteOnDocumentCreated (and re-injected idempotently after
+// navigation so WebView2 crash rebuilds stay guarded) so main-frame in-page GET
+// navigations to /api/auth/login (including subpath deployments) are
+// intercepted before any cached or Service Worker page script runs. Embedder
+// win.SetURL calls bypass NavigateEvent; if the host does not ack within
+// 1500ms (e.g. ModeLocal or non-matching subpath), the one-shot bypassHref lets
+// navigation proceed.
+const windowsDocStartAuthGuardJS = `(function() {
+  if (window !== window.top || window.__mochyWinAuthGuard) return;
+  if (!window.navigation || typeof window.navigation.addEventListener !== 'function') return;
+  if (!window.chrome || !window.chrome.webview || typeof window.chrome.webview.postMessage !== 'function') return;
+  window.__mochyWinAuthGuard = true;
+  var bypassHref = '';
+  var pendingTimer = 0;
+  window.navigation.addEventListener('navigate', function(event) {
+    if (!event || !event.cancelable || event.hashChange || event.downloadRequest != null || event.formData) return;
+    var destUrl = event.destination && event.destination.url;
+    if (!destUrl) return;
+    var resolved;
+    try {
+      resolved = new URL(String(destUrl), window.location.href);
+    } catch (_) {
+      return;
+    }
+    if (resolved.origin !== window.location.origin) return;
+    if (!/\/api\/auth\/login$/.test(resolved.pathname)) return;
+    if (resolved.searchParams.has('desktop_attempt')) return;
+    if (bypassHref === resolved.href) {
+      bypassHref = '';
+      return;
+    }
+    event.preventDefault();
+    if (pendingTimer) return;
+    var ret = resolved.searchParams.get('return_to') || window.location.href;
+    pendingTimer = setTimeout(function() {
+      pendingTimer = 0;
+      delete window.__mochyDesktopAuthAck;
+      bypassHref = resolved.href;
+      window.location.replace(resolved.href);
+    }, 1500);
+    window.__mochyDesktopAuthAck = function() {
+      if (!pendingTimer) return;
+      clearTimeout(pendingTimer);
+      pendingTimer = 0;
+      delete window.__mochyDesktopAuthAck;
+    };
+    window.chrome.webview.postMessage(JSON.stringify({
+      type: 'mochy:auth-login',
+      url: resolved.href,
+      returnTo: ret
+    }));
+  });
+})();`
+
+func windowsBootstrapHTML(dark bool) string {
+	bg := "#ededf1"
+	if dark {
+		bg = "#0d0d0e"
+	}
+	return fmt.Sprintf(`<!doctype html><html><head><style>html,body{margin:0;background:%s}</style></head><body></body></html>`, bg)
+}
+
 // autoConfirmPairScript builds an origin-gated script that silently confirms a
 // Desktop-initiated machine pairing once the main frame has an authenticated
 // same-origin session. On 401 it retries every 1500ms while the same pairID
@@ -187,11 +250,71 @@ func (w *windows) navigationScripts(win application.Window) []string {
 	return scripts
 }
 
+func (w *windows) setPendingInitialURL(win application.Window, u string) {
+	if win == nil || u == "" {
+		return
+	}
+	w.mu.Lock()
+	if st := w.frames[win.ID()]; st != nil {
+		st.pendingInitialURL = u
+	}
+	w.mu.Unlock()
+}
+
+func (w *windows) takePendingInitialURL(win application.Window) string {
+	if win == nil {
+		return ""
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if st := w.frames[win.ID()]; st != nil && st.pendingInitialURL != "" {
+		u := st.pendingInitialURL
+		st.pendingInitialURL = ""
+		return u
+	}
+	return ""
+}
+
+func (w *windows) clearPendingInitialURL(win application.Window) {
+	if win == nil {
+		return
+	}
+	w.mu.Lock()
+	if st := w.frames[win.ID()]; st != nil {
+		st.pendingInitialURL = ""
+	}
+	w.mu.Unlock()
+}
+
+// navigateWindowURL calls win.SetURL(u), or updates the deferred Windows
+// bootstrap URL if win has not yet finished its initial bootstrap load.
+func (w *windows) navigateWindowURL(win application.Window, u string) {
+	if win == nil || u == "" {
+		return
+	}
+	w.mu.Lock()
+	if st := w.frames[win.ID()]; st != nil && st.pendingInitialURL != "" {
+		st.pendingInitialURL = u
+		w.mu.Unlock()
+		return
+	}
+	w.mu.Unlock()
+	win.SetURL(u)
+}
+
 func (w *windows) onNavigationFinished(win application.Window) {
+	if initURL := w.takePendingInitialURL(win); initURL != "" {
+		win.SetURL(initURL)
+		return
+	}
 	w.ensureWindowRuntimeReady(win)
 	w.injectFrameScript(win)
-	for _, script := range w.navigationScripts(win) {
+	scripts := w.navigationScripts(win)
+	for _, script := range scripts {
 		win.ExecJS(script)
+	}
+	if runtime.GOOS == "windows" && len(scripts) > 0 {
+		win.ExecJS(windowsDocStartAuthGuardJS)
 	}
 }
 

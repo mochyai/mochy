@@ -109,6 +109,54 @@ func generatePKCE() (verifier, challenge string, err error) {
 	return verifier, challenge, nil
 }
 
+// loginNavigationGuard decides whether a WebView navigation request to
+// (method, rawURL, isMainFrame) should be cancelled by the host and handed off
+// to system-browser OIDC login.
+type loginNavigationGuard func(method, rawURL string, isMainFrame bool) bool
+
+// matchLoginNavigationURL reports whether rawNavURL (absolute or relative to
+// webURL) targets webURL's /api/auth/login endpoint (including subpath
+// deployments) without desktop_attempt, returning the extracted return_to (or
+// webURL) and normalized absolute login URL.
+func matchLoginNavigationURL(webURL, rawNavURL string) (returnTo, loginURL string, ok bool) {
+	if webURL == "" {
+		return "", "", false
+	}
+	raw := strings.TrimSpace(rawNavURL)
+	if raw == "" {
+		return "", "", false
+	}
+	base, err := url.Parse(webURL)
+	if err != nil || base.Host == "" {
+		return "", "", false
+	}
+	expected := wsclient.APIURL(webURL, "/auth/login")
+	expU, err := url.Parse(expected)
+	if err != nil || expU.Host == "" {
+		return "", "", false
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return "", "", false
+	}
+	navU := base.ResolveReference(ref)
+	if (navU.Scheme != "http" && navU.Scheme != "https") || navU.Host == "" || navU.User != nil {
+		return "", "", false
+	}
+	if !sameOrigin(navU.String(), expected) || (navU.Path != expU.Path && navU.Path != "/api/auth/login") {
+		return "", "", false
+	}
+	q := navU.Query()
+	if q.Get("desktop_attempt") != "" {
+		return "", "", false
+	}
+	ret := q.Get("return_to")
+	if ret == "" {
+		ret = webURL
+	}
+	return ret, navU.String(), true
+}
+
 func defaultFallbackLoginURL(webURL, returnTo string) string {
 	return wsclient.APIURL(webURL, "/auth/login") + "?return_to=" + url.QueryEscape(returnTo)
 }

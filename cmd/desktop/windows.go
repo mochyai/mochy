@@ -23,8 +23,10 @@ import (
 )
 
 type windowFrameState struct {
-	token     string
-	readyOnce sync.Once
+	token             string
+	readyOnce         sync.Once
+	cleanupNavGuard   func()
+	pendingInitialURL string
 }
 
 // windows is the window layer of a windowed launch: it renders either the
@@ -257,7 +259,7 @@ func (w *windows) reloadOnMain() {
 	}
 	if win := w.frontOnMain(); win != nil && had {
 		if u := w.pageURL(); u != "" {
-			win.SetURL(u)
+			w.navigateWindowURL(win, u)
 		}
 	}
 }
@@ -334,6 +336,12 @@ func (w *windows) createWindow(title, u, html string) application.Window {
 	opts := w.buildWindowOptions(runtime.GOOS, dark, title, u, html)
 	win := w.app.Window.NewWithOptions(opts)
 	w.registerFrameToken(win, frameToken)
+	if runtime.GOOS == "windows" && html == "" && u != "" {
+		w.setPendingInitialURL(win, u)
+	}
+	w.setWindowNavGuardCleanup(win, installLoginNavigationGuard(win, func(method, rawURL string, isMain bool) bool {
+		return w.interceptLoginNavigation(win, method, rawURL, isMain)
+	}))
 	w.mu.Lock()
 	first := !w.framed
 	w.framed = true

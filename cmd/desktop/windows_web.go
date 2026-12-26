@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -110,6 +112,7 @@ func (w *windows) applyWindowSpecTo(all []application.Window, create func(title,
 	applyOne := func(win application.Window) {
 		win.SetTitle(title)
 		if spec.html != "" {
+			w.clearPendingInitialURL(win)
 			win.SetHTML(spec.html)
 			if spec.script != "" {
 				// Windows Wails v3.1.0 SetHTML uses innerHTML, which skips
@@ -121,7 +124,7 @@ func (w *windows) applyWindowSpecTo(all []application.Window, create func(title,
 		}
 		if spec.pageURL != nil {
 			if u := spec.pageURL(); u != "" {
-				win.SetURL(u)
+				w.navigateWindowURL(win, u)
 			}
 		}
 	}
@@ -216,6 +219,19 @@ func (w *windows) finishAuthWindow(target application.Window, targetURL, html, s
 // window (or creates one focused window) to targetURL without mutating w.webURL.
 func (w *windows) openAuthResultURL(target application.Window, targetURL, title string, runs func(context.Context) (int, error)) {
 	w.finishAuthWindow(target, targetURL, "", "", title, runs)
+}
+
+// interceptLoginNavigation filters non-main-frame and non-GET requests at the
+// WebView navigation policy boundary and delegates auth policy to controller.
+func (w *windows) interceptLoginNavigation(win application.Window, method, rawURL string, isMainFrame bool) bool {
+	if !isMainFrame || (method != "" && !strings.EqualFold(method, http.MethodGet)) {
+		return false
+	}
+	ctrl := w.ctrl
+	if ctrl == nil {
+		return false
+	}
+	return ctrl.interceptLoginNavigation(win, rawURL)
 }
 
 // openAuthCompletePost clears any active card and loads an auto-submitting
