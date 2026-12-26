@@ -54,8 +54,7 @@ docker-compose*.yml
 .prettierignore
 eslint.config.js
 *.tsbuildinfo
-# 仅用 Bun：保留 bun.lock 供镜像内 bun install --frozen-lockfile 使用
+# 仅用 Bun：保留 bun.lock 与 bunfig.toml 供镜像内 bun install --frozen-lockfile 使用
 pnpm-lock.yaml
 yarn.lock
 package-lock.json
-bunfig.toml

@@ -7,7 +7,7 @@
 # No configuration is copied in: the deploy file, the DSN and the keys come
 # from the deployment (docker-compose.yml).
 
-FROM golang:1.26-alpine AS builder
+FROM golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS builder
 
 WORKDIR /build
 
@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /build/server ./cmd/server
 
-FROM alpine:3.21
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
 
 # ca-certificates for HTTPS to model vendors, OIDC and S3; su-exec for the
 # entrypoint to drop root; tzdata for TZ.

@@ -73,13 +73,31 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual({k for k, v in scope(paths).items() if v}, expected)
 
     def test_prose_keeps_commit_checks_without_selecting_an_image(self):
-        for path in ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md",
-                     "docs/quickstart.md", "docs/architecture/00-overview.md", "docs/knowledge/go-runtime.md"]:
+        plain_prose = ["README.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md",
+                       "docs/architecture/00-overview.md"]
+        living_prose = ["AGENTS.md", "docs/quickstart.md", "docs/knowledge/go-runtime.md"]
+        for path in plain_prose:
             for deferred in (False, True):
                 with self.subTest(path=path, deferred=deferred):
                     self.assertEqual(automatic({path}, deferred), dict(
                         backend=False, web=False, live=False, catalog=False,
-                        defer=deferred, root_commits=True, web_commits=False))
+                        docrefs=False, defer=deferred, root_commits=True, web_commits=False))
+        for path in living_prose:
+            for deferred in (False, True):
+                with self.subTest(path=path, deferred=deferred):
+                    self.assertEqual(automatic({path}, deferred), dict(
+                        backend=False, web=False, live=False, catalog=False,
+                        docrefs=True, defer=deferred, root_commits=True, web_commits=False))
+
+    def test_living_docs_with_backend_change_do_not_duplicate_docrefs_job(self):
+        result = automatic({"AGENTS.md", "go.mod"})
+        self.assertTrue(result["backend"])
+        self.assertFalse(result["docrefs"])
+
+        mixed_web = automatic({"docs/principles.md", "web/src/a.ts"})
+        self.assertFalse(mixed_web["backend"])
+        self.assertTrue(mixed_web["web"])
+        self.assertTrue(mixed_web["docrefs"])
 
     def test_all_shared_web_fixtures_exist_and_trigger_both_suites(self):
         self.assertGreaterEqual(len(WEB_FIXTURES), 6)
