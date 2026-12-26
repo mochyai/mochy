@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/usage/app"
 	"github.com/mochyai/mochy/internal/usage/domain"
 )
@@ -102,4 +103,8 @@ func (v *views) Requests(_ context.Context, o kernel.OwnerID, f app.Filter, c ap
 	}
 	last := rows[limit-1]
 	return rows[:limit], app.Cursor{StartedAt: last.StartedAt, RequestID: last.ID}, v.err
+}
+
+func (v *views) PositiveCreditedChannels(context.Context, store.Snapshot, kernel.OwnerID) ([]string, error) {
+	return nil, v.err
 }

@@ -72,6 +72,8 @@ type (
 	SystemListing             = control.SystemListing
 	Price                     = control.Price
 	SystemChannels            = control.SystemChannels
+	ChannelAccess             = control.ChannelAccess
+	ChannelGate               = control.ChannelGate
 	OfficialModelPrice        = control.OfficialModelPrice
 	OfficialModel             = control.OfficialModel
 	OfficialChannel           = control.OfficialChannel

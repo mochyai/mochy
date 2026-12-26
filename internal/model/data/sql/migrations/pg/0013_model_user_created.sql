@@ -1,0 +1,1 @@
+ALTER TABLE model_catalog ADD COLUMN user_created INTEGER NOT NULL DEFAULT 0;

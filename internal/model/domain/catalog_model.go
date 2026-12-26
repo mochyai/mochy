@@ -21,6 +21,7 @@ type CatalogModel struct {
 	compactionMode CompactionMode
 	referenceModel string
 	instructions   string
+	userCreated    bool
 	version        int
 	events         []Event
 }

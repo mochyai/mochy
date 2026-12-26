@@ -94,6 +94,7 @@ type SealedKey struct {
 // absent and returns ErrConflict on a version mismatch.
 type CatalogRepo interface {
 	Get(ctx context.Context, scope domain.Scope, id domain.ModelID) (*domain.CatalogModel, error)
+	GetByKey(ctx context.Context, scope domain.Scope, key string) (*domain.CatalogModel, error)
 	GetVisible(ctx context.Context, owner kernel.OwnerID, id domain.ModelID) (*domain.CatalogModel, error)
 	Save(ctx context.Context, m *domain.CatalogModel) error
 	Delete(ctx context.Context, scope domain.Scope, id domain.ModelID, version int) error
@@ -188,6 +189,10 @@ type ModelEntry struct {
 	Bindings            []domain.ModelBinding
 	Priority            domain.Priority
 	Caps                domain.Capabilities
+	UserCreated         bool
 	Version             int
 	Available           bool
 }
+
+// Personal reports whether the owner created or bound this catalog model.
+func (e ModelEntry) Personal() bool { return e.UserCreated || len(e.Bindings) > 0 }

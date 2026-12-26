@@ -165,23 +165,20 @@ func (h catalogRoutes) update(r *http.Request, c caller) (int, any, error) {
 	svc := h.svc.WithBundle(bundle)
 	var loaded *channelKeysMap
 	if in.Priority != nil {
-		cur, err := svc.Get(r.Context(), c.scope, id)
-		if err != nil {
-			return 0, nil, err
-		}
-		p := cur.Priority
-		if in.Priority.Enabled != nil {
-			p.Enabled = *in.Priority.Enabled
-		}
+		u.PriorityEnabled = in.Priority.Enabled
 		if in.Priority.Order != nil {
+			cur, err := svc.Get(r.Context(), c.scope, id)
+			if err != nil {
+				return 0, nil, err
+			}
 			ck, err := loadChannelKeys(r.Context(), h.channels, c.scope)
 			if err != nil {
 				return 0, nil, err
 			}
 			loaded = &ck
-			p.Order = priorityIn(cur.Key, in.Priority.Order, ck)
+			ord := priorityIn(cur.Key, in.Priority.Order, ck)
+			u.PriorityOrder = &ord
 		}
-		u.Priority = &p
 	}
 	v, err := svc.UpdateModel(r.Context(), u)
 	return h.modelResult(r.Context(), c, http.StatusOK, bundle, v, loaded, err)

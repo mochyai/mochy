@@ -89,4 +89,22 @@ describe('extensions/ui standalone page seam', () => {
       '/chat/settings/console/:sub*',
     ])
   })
+
+  it('keeps standalone routes reachable even when the navigation entry is hidden', () => {
+    const stubComponent = { template: '<div />' }
+    const routes = deploymentRoutesFor({
+      id: 'ext',
+      standalonePage: {
+        path: 'console',
+        label: 'Console',
+        icon: stubComponent,
+        hidden: () => true,
+        component: stubComponent,
+      },
+    })
+    expect(routes.map((r) => r.path)).toEqual([
+      '/chat/console/:sub*',
+      '/chat/settings/console/:sub*',
+    ])
+  })
 })

@@ -140,3 +140,9 @@ func TestListRequestsForwardsFilter(t *testing.T) {
 		t.Fatalf("forwarded filter = %+v, want %+v", v.gotFilter, want)
 	}
 }
+
+func TestPositiveCreditedChannelsRejectsEmptyOwner(t *testing.T) {
+	if _, err := NewPositiveCreditedChannels(newFakeDB()).Do(context.Background(), nil, ""); !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("err = %v, want ErrInvalidQuery", err)
+	}
+}

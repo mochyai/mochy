@@ -59,6 +59,10 @@ func (a *accounts) Save(_ context.Context, acc domain.Account, _ uint64, _ domai
 	return nil
 }
 
+func (a *accounts) SaveTimeZone(ctx context.Context, acc domain.Account, ver uint64, ev domain.ProfileChanged, _ func(context.Context, store.Tx) error) error {
+	return a.Save(ctx, acc, ver, ev)
+}
+
 // feed delivers hints sent on in to its one subscriber.
 type feed struct{ in chan store.Hint }
 

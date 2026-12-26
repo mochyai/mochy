@@ -258,3 +258,44 @@ func (v views) Requests(ctx context.Context, o kernel.OwnerID, f app.Filter, c a
 	last := out[limit-1]
 	return out, app.Cursor{StartedAt: last.StartedAt, RequestID: last.ID}, nil
 }
+
+func (v views) PositiveCreditedChannels(ctx context.Context, sn store.Snapshot, o kernel.OwnerID) ([]string, error) {
+	scan := func(q query.Q) ([]string, error) {
+		rows, err := q.Query(`SELECT b.channel_id
+			FROM usage_balances b
+			WHERE b.owner = ?
+			  AND b.balance > 0
+			  AND EXISTS (
+			    SELECT 1 FROM usage_credits c
+			    WHERE c.owner = b.owner AND c.channel_id = b.channel_id
+			  )
+			ORDER BY b.channel_id`, string(o))
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var ch string
+			if err := rows.Scan(&ch); err != nil {
+				return nil, err
+			}
+			out = append(out, ch)
+		}
+		return out, rows.Err()
+	}
+	if sn != nil {
+		out, err := scan(query.Of(sn))
+		if err != nil {
+			return nil, fmt.Errorf("usage: read positive credited channels: %w", err)
+		}
+		return out, nil
+	}
+	var out []string
+	err := v.read(ctx, "positive credited channels", func(q query.Q) error {
+		var err error
+		out, err = scan(q)
+		return err
+	})
+	return out, err
+}

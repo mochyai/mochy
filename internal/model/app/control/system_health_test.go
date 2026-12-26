@@ -243,7 +243,7 @@ func TestOfficialChannelsModelDetailsDeduplicationAndHealth(t *testing.T) {
 	ttft := int64(210)
 	sys.RecordSuccess("managed:official", "m-alpha", t0.Add(-5*time.Minute), &ttft)
 
-	got := sys.officials(nil, t0)
+	got := sys.officials(nil, t0, ChannelAccess{})
 	if len(got) != 1 {
 		t.Fatalf("channels = %+v", got)
 	}

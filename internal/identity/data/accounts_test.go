@@ -100,6 +100,18 @@ func testAccountSaveCAS(t *testing.T, db store.DB) {
 	if got.TimeZone() != zone || got.DisplayName() != "new" || ver != 3 {
 		t.Fatalf("after the zone: %+v v%d", got.Snapshot(), ver)
 	}
+	errHook := errors.New("after hook failed")
+	nextZone, err := domain.ParseTimeZone("UTC")
+	must(t, "next zone", err)
+	ev, _ = got.SetTimeZone(nextZone)
+	if err := repo.SaveTimeZone(ctx, got, ver, ev, func(context.Context, store.Tx) error { return errHook }); !errors.Is(err, errHook) {
+		t.Fatalf("Save with failing after hook: err = %v; want %v", err, errHook)
+	}
+	got, verAfter, err := repo.GetByOwner(ctx, acc.Owner())
+	must(t, "get after rollback", err)
+	if got.TimeZone() != zone || verAfter != ver {
+		t.Fatalf("after rollback: zone %q v%d; want %q v%d", got.TimeZone(), verAfter, zone, ver)
+	}
 }
 
 // testAccountSaveHint: a stale CAS Save publishes no pref hint, while a

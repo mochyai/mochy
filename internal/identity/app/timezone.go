@@ -7,6 +7,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // TimeZone is the IANA name of owner's time zone, "" when the user has
@@ -40,7 +41,12 @@ func (u *Profiles) SetTimeZone(ctx context.Context, p kernel.Principal, name str
 		if !changed {
 			return nil
 		}
-		err = u.accounts.Save(ctx, acc, ver, ev)
+		var hook func(context.Context, store.Tx) error
+		if u.tzHook != nil {
+			owner, tz := acc.Owner(), string(zone)
+			hook = func(txCtx context.Context, tx store.Tx) error { return u.tzHook(txCtx, tx, owner, tz) }
+		}
+		err = u.accounts.SaveTimeZone(ctx, acc, ver, ev, hook)
 		switch {
 		case errors.Is(err, ErrVersionConflict) && !retried:
 			continue

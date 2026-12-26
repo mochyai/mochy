@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/mochyai/mochy/internal/identity/domain"
+	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // SetTimeZone takes a name the server loads and writes it once; reading it
@@ -65,5 +67,42 @@ func TestSetTimeZoneRetriesOnce(t *testing.T) {
 	}
 	if e.accounts.racing != 0 {
 		t.Fatalf("%d racing saves left: it tried more than twice", e.accounts.racing)
+	}
+}
+
+func TestSetTimeZoneHookLifecycle(t *testing.T) {
+	ctx := context.Background()
+	e := newProfileEnv(t, localRef, "Ann")
+	var calls []string
+	var fail bool
+	e.u.SetTimeZoneHook(func(_ context.Context, _ store.Tx, owner kernel.OwnerID, tz string) error {
+		calls = append(calls, string(owner)+":"+tz)
+		if fail {
+			return errDown
+		}
+		return nil
+	})
+	// Retry after one version conflict runs the hook only once on the winning save.
+	e.accounts.racing = 1
+	if err := e.u.SetTimeZone(ctx, e.p, "Asia/Shanghai"); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0] != "o1:Asia/Shanghai" {
+		t.Fatalf("calls = %v, want [o1:Asia/Shanghai]", calls)
+	}
+	// Unchanged time zone does not invoke the hook.
+	if err := e.u.SetTimeZone(ctx, e.p, "Asia/Shanghai"); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("unchanged zone called hook again: %v", calls)
+	}
+	// Failing hook aborts the save and leaves the previous time zone intact.
+	fail = true
+	if err := e.u.SetTimeZone(ctx, e.p, "Europe/London"); !errors.Is(err, errDown) {
+		t.Fatalf("got err = %v, want errDown", err)
+	}
+	if got := e.accounts.get(localRef).acc.TimeZone(); got != "Asia/Shanghai" {
+		t.Fatalf("zone changed after hook failure: %q", got)
 	}
 }

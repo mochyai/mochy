@@ -59,7 +59,11 @@ func scanStrings(rows query.Rows) ([]string, error) {
 
 // keyIDs maps the client keys of the owner's rows in table to their ids.
 func keyIDs(q query.Q, table string, owner kernel.OwnerID) (map[string]string, []string, error) {
-	rows, err := q.Query(`SELECT client_key, id FROM `+table+` WHERE owner = ?`, string(owner))
+	order := ""
+	if table == "model_catalog" {
+		order = " ORDER BY position, name, id"
+	}
+	rows, err := q.Query(`SELECT client_key, id FROM `+table+` WHERE owner = ?`+order, string(owner))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -78,10 +82,10 @@ func keyIDs(q query.Q, table string, owner kernel.OwnerID) (map[string]string, [
 }
 
 // reorder writes keys' positions with set when keys are exactly the
-// owner's rows of table plus any of system, each once; otherwise it changes
-// nothing. A key of system is its own id. clear runs first, when it is not
-// nil.
-func (r *Settings) reorder(ctx context.Context, table string, owner kernel.OwnerID, keys, system []string,
+// owner's non-hidden rows of table plus any of system, each once; otherwise it
+// changes nothing. Hidden rows keep their relative stored order after keys.
+// A key of system is its own id. clear runs first, when it is not nil.
+func (r *Settings) reorder(ctx context.Context, table string, owner kernel.OwnerID, keys, system, hidden []string,
 	clear func(tx store.Tx) error, set func(tx store.Tx, pos int, id string) error) error {
 	return write(ctx, r.db, func(tx store.Tx) error {
 		if err := lockOwner(tx, r.db.Engine(), string(owner)); err != nil {
@@ -90,6 +94,19 @@ func (r *Settings) reorder(ctx context.Context, table string, owner kernel.Owner
 		ids, have, err := keyIDs(query.Of(tx), table, owner)
 		if err != nil {
 			return err
+		}
+		var visible, kept []string
+		if len(hidden) == 0 {
+			visible = have
+		} else {
+			visible = make([]string, 0, len(have))
+			for _, k := range have {
+				if slices.Contains(hidden, k) {
+					kept = append(kept, k)
+				} else {
+					visible = append(visible, k)
+				}
+			}
 		}
 		var own, placed []string
 		for _, k := range keys {
@@ -100,8 +117,8 @@ func (r *Settings) reorder(ctx context.Context, table string, owner kernel.Owner
 				own = append(own, k)
 			}
 		}
-		if !domain.CheckPermutation(have, own) || len(slices.Compact(slices.Sorted(slices.Values(placed)))) != len(placed) {
-			return fmt.Errorf("%w: order must list each of the %d ids exactly once", app.ErrInvalid, len(have))
+		if !domain.CheckPermutation(visible, own) || len(slices.Compact(slices.Sorted(slices.Values(placed)))) != len(placed) {
+			return fmt.Errorf("%w: order must list each of the %d ids exactly once", app.ErrInvalid, len(visible))
 		}
 		if clear != nil {
 			if err := clear(tx); err != nil {
@@ -110,6 +127,11 @@ func (r *Settings) reorder(ctx context.Context, table string, owner kernel.Owner
 		}
 		for i, k := range keys {
 			if err := set(tx, i, ids[k]); err != nil {
+				return err
+			}
+		}
+		for i, k := range kept {
+			if err := set(tx, len(keys)+i, ids[k]); err != nil {
 				return err
 			}
 		}
@@ -124,7 +146,7 @@ func (r *Settings) SetChannelOrder(ctx context.Context, owner kernel.OwnerID, ke
 		_, err := query.Of(tx).Exec(`DELETE FROM model_channel_order WHERE owner = ?`, string(owner))
 		return err
 	}
-	return r.reorder(ctx, "model_channels", owner, keys, system, clear, func(tx store.Tx, pos int, id string) error {
+	return r.reorder(ctx, "model_channels", owner, keys, system, nil, clear, func(tx store.Tx, pos int, id string) error {
 		_, err := query.Of(tx).Exec(`INSERT INTO model_channel_order (owner, channel_id, pos) VALUES (?, ?, ?)`,
 			string(owner), id, pos)
 		return err
@@ -132,9 +154,11 @@ func (r *Settings) SetChannelOrder(ctx context.Context, owner kernel.OwnerID, ke
 }
 
 // ReorderModels sets catalog positions; the position is listing order,
-// not model state, so versions stay.
-func (r *Settings) ReorderModels(ctx context.Context, owner kernel.OwnerID, keys []string) error {
-	return r.reorder(ctx, "model_catalog", owner, keys, nil, nil, func(tx store.Tx, pos int, id string) error {
+// not model state, so versions stay. Hidden deployment-only models are
+// excluded from the permutation check and appended after the visible order
+// preserving their existing relative order.
+func (r *Settings) ReorderModels(ctx context.Context, owner kernel.OwnerID, keys, hidden []string) error {
+	return r.reorder(ctx, "model_catalog", owner, keys, nil, hidden, nil, func(tx store.Tx, pos int, id string) error {
 		_, err := query.Of(tx).Exec(`UPDATE model_catalog SET position = ? WHERE id = ?`, pos, id)
 		return err
 	})

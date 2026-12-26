@@ -292,7 +292,7 @@ func IsUpstreamHealthFailure(f domain.Failure) bool {
 	if f.Skipped || f.Infra || f.Local || f.CallerLost || f.Path != "" || f.SlowTTFT || f.SendTimeout {
 		return false
 	}
-	if f.Setup == domain.ReasonCreditsExhausted || f.Setup == domain.ReasonFileUnsupported {
+	if f.Setup == domain.ReasonCreditsExhausted || f.Setup == domain.ReasonFileUnsupported || f.Setup == domain.ReasonChannelUnavailable {
 		return false
 	}
 	switch f.Class {

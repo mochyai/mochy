@@ -41,6 +41,7 @@ func newLedger(db store.DB, clk kernel.Clock) ledger {
 
 // modelStack is model and usage: the repos, the credentials and the Router.
 type modelStack struct {
+	System   *modelapp.SystemChannels
 	Metered  modelapp.MeteredChannels
 	Ledger   ledger
 	Channels *modelsql.Channels
@@ -93,6 +94,7 @@ func buildModel(db store.DB, keys Keys, server egress.Sender, clk kernel.Clock, 
 	if err != nil {
 		return nil, err
 	}
+	m.System = system
 	m.Metered = system.Metered
 	m.Ledger = newLedger(db, clk)
 	senders := map[egress.Location]egress.Sender{
@@ -108,6 +110,7 @@ func buildModel(db store.DB, keys Keys, server egress.Sender, clk kernel.Clock, 
 	if deploy != nil {
 		m.Defaults = modelapp.NewDefaults(dep.Defaults, settings, modelapp.WithBundleStore(bundles))
 		opts, m.OfficialModels = append(opts, modelapp.WithDefaults(m.Defaults)), dep.OfficialModels
+		system.SetOfficialOnly(dep.OfficialModels)
 	}
 	if modelCatalogURL != "" {
 		m.CatalogSync = catalogsync.New(modelCatalogURL, server, clk).WithStore(bundles)

@@ -32,6 +32,7 @@ type compatEnv struct {
 	db       store.DB
 	repo     *modelsql.Settings
 	sealer   *credtest.Memory
+	system   *app.SystemChannels
 	settings *app.Settings
 	catalog  *app.Catalog
 	channels *app.Channels
@@ -70,10 +71,11 @@ func newCompatEnv(t *testing.T, db store.DB, cfg deployCfg) *compatEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.system = system
 	opts := []app.Option{app.WithSystem(system), app.WithDefaults(app.NewDefaults(cfg.defaults, e.repo)), app.WithClock(wallclock.Clock{})}
 	chans, routes := modelsql.NewChannels(db), modelsql.NewRoutes(db)
-	e.settings = app.NewSettings(e.repo, opts...)
 	e.catalog = app.NewCatalog(modelsql.NewCatalog(db), chans, routes, opts...)
+	e.settings = app.NewSettings(e.repo, append(opts, app.WithCatalog(e.catalog))...)
 	e.channels = app.NewChannels(chans, sealer, e.machines, opts...)
 	ropts := append(opts, app.WithBackoff(func(int) time.Duration { return 0 }))
 	e.router = app.NewRouter(routes, routes, readySender{e.machines}, failingChats{}, app.NewCredentials(sealer, nil, system, sealer), nil,

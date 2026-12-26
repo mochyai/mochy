@@ -255,6 +255,7 @@ interface ApiOfficialChannel {
   id: string
   name: string
   label: string
+  currency?: string
   models?: string[]
   model_details?: ApiOfficialChannelModel[] | null
   balance: number | null
@@ -296,17 +297,21 @@ const officialChannelModelFromApi = (m: ApiOfficialChannelModel): OfficialChanne
   return { id: m.id, price, health }
 }
 
-const officialChannelFromApi = (c: ApiOfficialChannel): OfficialChannel => ({
-  id: c.id,
-  name: c.name,
-  label: c.label,
-  models: c.models ?? [],
-  balance: c.balance,
-  position: c.position,
-  ...(Array.isArray(c.model_details)
-    ? { modelDetails: c.model_details.map(officialChannelModelFromApi) }
-    : {}),
-})
+const officialChannelFromApi = (c: ApiOfficialChannel): OfficialChannel => {
+  const currency = typeof c.currency === 'string' ? c.currency.trim() : ''
+  return {
+    id: c.id,
+    name: c.name,
+    label: c.label,
+    ...(currency ? { currency } : {}),
+    models: c.models ?? [],
+    balance: c.balance,
+    position: c.position,
+    ...(Array.isArray(c.model_details)
+      ? { modelDetails: c.model_details.map(officialChannelModelFromApi) }
+      : {}),
+  }
+}
 
 export const fetchOfficialChannels = async (): Promise<OfficialChannel[]> => {
   const { data } = await chatApiClient.get<{ channels: ApiOfficialChannel[] }>(

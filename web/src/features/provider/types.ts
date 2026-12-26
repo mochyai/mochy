@@ -47,6 +47,8 @@ export interface CatalogModel {
   supportsTools?: boolean
   /** Official image generation capabilities when output includes image; null otherwise. */
   officialImageCapabilities?: ImageCapabilities | null
+  /** True when introduced solely by deployment channels (not user-created or in base catalog). */
+  officialOnly?: boolean
   position: number
   createdAt: string
   updatedAt: string
@@ -195,11 +197,13 @@ export interface OfficialChannel {
   name: string
   /** Badge text next to the name (e.g. 官方); empty = no badge. */
   label: string
+  /** Optional ISO 4217 display currency code reported by the server (e.g. CNY, USD). */
+  currency?: string
   /** Catalog model ids it opens. */
   models: string[]
   /** Optional per-model pricing and rolling health reported by the server. */
   modelDetails?: OfficialChannelModel[]
-  /** This user's balance on it in credits, shown as ¥; null when it has no credits. */
+  /** This user's balance on it in credits; null when it has no credits. */
   balance: number | null
   /** Shares the providers' position space; null = after all of the user's own. */
   position: number | null

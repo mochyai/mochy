@@ -50,6 +50,7 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 	toolsapp "github.com/mochyai/mochy/internal/tools/app"
 	toolsdata "github.com/mochyai/mochy/internal/tools/data"
+	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	usageworker "github.com/mochyai/mochy/internal/usage/worker"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
@@ -253,14 +254,25 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		return nil, err
 	}
 	if build := opt.Extension.Build; build != nil {
+		posCredited := usageapp.NewPositiveCreditedChannels(s.Model.Usage)
 		s.extension, err = build(ctx, ExtensionDeps{
 			DB: db, Clock: s.Clock, Channels: s.Model.Metered,
-			Credit: s.Model.Ledger.Credit, Debit: s.Model.Ledger.Debit,
+			DeploymentChannels:       s.Model.System.Keys(),
+			ChannelCurrencies:        s.Model.System.Currencies(),
+			AccountTimeZone:          s.Profiles.TimeZone,
+			PositiveCreditedChannels: posCredited.Do,
+			Credit:                   s.Model.Ledger.Credit, Debit: s.Model.Ledger.Debit,
 			Sender: server, Queue: s.Queue, Kinds: s.Kinds,
 			TrustedProxies: opt.TrustedProxies,
 		})
 		if err != nil {
 			return nil, err
+		}
+		if s.extension.ChannelGate != nil {
+			s.Model.System.SetGate(s.extension.ChannelGate)
+		}
+		if s.extension.OnTimeZoneChanged != nil {
+			s.Profiles.SetTimeZoneHook(s.extension.OnTimeZoneChanged)
 		}
 	}
 	if s.Worlds, err = newExecRegistry(s.Machine.Provider.Driver(), cat, plan); err != nil {

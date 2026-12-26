@@ -90,7 +90,9 @@ type CreateModelInput struct {
 
 // CreateModel creates a keyed catalog model (code:model#74): key and name
 // are required, a negative window is ErrInvalid and a key the owner
-// already uses is ErrConflict.
+// already uses is ErrConflict. A hidden deployment-only seed row is claimed
+// in place as owner-created so callers can add personal BYOK models without
+// probing hidden deployment models.
 func (s *Catalog) CreateModel(ctx context.Context, in CreateModelInput) (ModelView, error) {
 	if err := s.opts.ensure(ctx, in.Scope.Owner()); err != nil {
 		return ModelView{}, err
@@ -107,10 +109,30 @@ func (s *Catalog) CreateModel(ctx context.Context, in CreateModelInput) (ModelVi
 		m.SetInstructions(in.Instructions)
 	}
 	m.SetPriority(in.Priority)
-	if err := s.models.Save(ctx, m); err != nil {
+	if !in.Scope.IsSystem() {
+		m.MarkUserCreated()
+	}
+	err = s.models.Save(ctx, m)
+	if errors.Is(err, ErrConflict) && !in.Scope.IsSystem() && s.opts.System.ModelGated() {
+		existing, kerr := s.models.GetByKey(ctx, in.Scope, in.Key)
+		if kerr == nil && !existing.Personal() {
+			if visErr := s.opts.System.requireModelVisible(ctx, in.Scope.Owner(), existing); errors.Is(visErr, ErrNotFound) {
+				if cerr := existing.ClaimAsUserCreated(m); cerr != nil {
+					return ModelView{}, invalid(cerr)
+				}
+				if serr := s.models.Save(ctx, existing); serr != nil {
+					return ModelView{}, serr
+				}
+				return s.opts.System.projectModel(ctx, in.Scope, existing, s.opts.Bundle())
+			} else if visErr != nil {
+				return ModelView{}, visErr
+			}
+		}
+	}
+	if err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.Bundle()), nil
+	return s.opts.System.projectModel(ctx, in.Scope, m, s.opts.Bundle())
 }
 
 // UpdateModelInput changes only the fields that are set. ContextWindow 0
@@ -127,7 +149,8 @@ type UpdateModelInput struct {
 	CompactionMode      *domain.CompactionMode
 	ReferenceModel      *string
 	Instructions        *string
-	Priority            *domain.Priority
+	PriorityEnabled     *bool
+	PriorityOrder       *[]domain.BindingRef
 	// Thinking replaces the stored ladder; the rest of the stored
 	// capabilities stay as declared, the registry overlay unwritten.
 	Thinking *domain.ThinkingSupport
@@ -152,8 +175,15 @@ func (s *Catalog) UpdateModel(ctx context.Context, in UpdateModelInput) (ModelVi
 		if in.Instructions != nil {
 			m.SetInstructions(*in.Instructions)
 		}
-		if in.Priority != nil {
-			m.SetPriority(*in.Priority)
+		if in.PriorityEnabled != nil || in.PriorityOrder != nil {
+			p := m.Priority()
+			if in.PriorityEnabled != nil {
+				p.Enabled = *in.PriorityEnabled
+			}
+			if in.PriorityOrder != nil {
+				p.Order = *in.PriorityOrder
+			}
+			m.SetPriority(p)
 		}
 		if in.Thinking != nil {
 			caps := m.Capabilities()

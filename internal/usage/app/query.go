@@ -7,6 +7,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/usage/domain"
 )
 
@@ -148,4 +149,19 @@ func (q *ListRequests) Do(ctx context.Context, o kernel.OwnerID, f Filter, c Cur
 		return nil, Cursor{}, fmt.Errorf("%w: limit %d", ErrInvalidQuery, limit)
 	}
 	return q.views.Requests(ctx, o, f, c, limit)
+}
+
+// PositiveCreditedChannels lists channel IDs where an owner has at least one
+// recorded credit receipt and a current positive balance.
+type PositiveCreditedChannels struct{ views Views }
+
+func NewPositiveCreditedChannels(v Views) *PositiveCreditedChannels {
+	return &PositiveCreditedChannels{views: v}
+}
+
+func (q *PositiveCreditedChannels) Do(ctx context.Context, sn store.Snapshot, o kernel.OwnerID) ([]string, error) {
+	if err := checkOwner(o); err != nil {
+		return nil, err
+	}
+	return q.views.PositiveCreditedChannels(ctx, sn, o)
 }

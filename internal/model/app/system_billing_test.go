@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/llm"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -378,4 +381,396 @@ func TestOfficialChargesCancelledStreamsAndBoundTools(t *testing.T) {
 	case <-time.After(testkit.Patience):
 		t.Fatal("a stopped stream was never finished")
 	}
+}
+
+func TestParseCurrency(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{"", "", true},
+		{"  ", "", true},
+		{"cny", "CNY", true},
+		{" USD ", "USD", true},
+		{"US", "", false},
+		{"USDD", "", false},
+		{"12A", "", false},
+		{"¥¥¥", "", false},
+	} {
+		got, err := control.ParseCurrency(tc.raw)
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Errorf("ParseCurrency(%q) = (%q, %v), want (%q, ok=%v)", tc.raw, got, err, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestSystemChannelsReservedNamespace(t *testing.T) {
+	sys, err := NewSystemChannels([]SystemChannel{
+		{ID: "secret", Format: domain.FormatOpenAI, BaseURL: "https://example.invalid/v1", Currency: "cny", Models: []SystemListing{{Model: "chat"}}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sys.Reserved("managed:secret") {
+		t.Fatal("configured deployment channel must be reserved")
+	}
+	if sys.Reserved("managed:other-hidden") {
+		t.Fatal("without gate, unconfigured managed: keys preserve prior behavior")
+	}
+	sys.SetGate(func(context.Context, kernel.OwnerID) (ChannelAccess, error) { return ChannelAccess{}, nil })
+	if !sys.Reserved("managed:other-hidden") {
+		t.Fatal("with gate installed, entire managed: namespace must be reserved to prevent ID enumeration")
+	}
+	if sys.Reserved("personal-relay") {
+		t.Fatal("ordinary client key must not be reserved")
+	}
+	if got, err := NewSettings(&gateTestSettingsRepo{}, WithSystem(sys), WithClock(wallclock.Clock{})).OfficialChannels(t.Context(), owner); err != nil || len(got) != 1 || got[0].Currency != "CNY" {
+		t.Fatalf("officials = %+v, err=%v, want currency CNY", got, err)
+	}
+	if got := sys.Currencies(); got["managed:secret"] != "CNY" || len(got) != 1 {
+		t.Fatalf("Currencies = %+v, want {managed:secret:CNY}", got)
+	}
+}
+
+func TestSystemChannelGateFiltersChannelsModelsAndOrder(t *testing.T) {
+	sys, err := NewSystemChannels([]SystemChannel{
+		{
+			ID:       "pub",
+			Format:   domain.FormatOpenAI,
+			BaseURL:  "https://pub.example/v1",
+			Currency: "USD",
+			Models:   []SystemListing{{Model: "shared"}, {Model: "pub-only"}},
+		},
+		{
+			ID:       "restricted",
+			Format:   domain.FormatOpenAI,
+			BaseURL:  "https://restricted.example/v1",
+			Currency: "CNY",
+			Models:   []SystemListing{{Model: "shared"}, {Model: "secret-model"}},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys.SetOfficialOnly([]string{"pub-only", "secret-model"})
+	sys.SetGate(func(_ context.Context, owner kernel.OwnerID) (ChannelAccess, error) {
+		return ChannelAccess{Allow: func(key string) bool {
+			if key == "managed:restricted" {
+				return owner == "vip"
+			}
+			return true
+		}}, nil
+	})
+
+	// Empty owner is evaluated by gate: public stays visible, restricted stays hidden.
+	if ok, err := sys.Allows(t.Context(), "", "managed:pub"); err != nil || !ok {
+		t.Fatalf("empty owner pub = %v, %v", ok, err)
+	}
+	if ok, err := sys.Allows(t.Context(), "", "managed:restricted"); err != nil || ok {
+		t.Fatalf("empty owner restricted = %v, %v", ok, err)
+	}
+
+	// Build a minimal catalog & settings backed by fakes.
+	ch := domain.RestoreChannel(domain.ChannelSnapshot{
+		ID: "ch_byok", Scope: domain.OwnerScope("anon"), Name: "BYOK",
+		BaseURL: "https://byok.example/v1", Format: domain.FormatOpenAI,
+		Formats: []domain.Format{domain.FormatOpenAI}, State: domain.StateDisabled,
+		Version: 1, ClientKey: "byok",
+	})
+	mShared := domain.RestoreCatalogModel(domain.CatalogModelSnapshot{
+		ID: "mdl_shared", Scope: domain.OwnerScope("anon"), Name: "Shared", ClientKey: "shared", Version: 1,
+	})
+	mPub := domain.RestoreCatalogModel(domain.CatalogModelSnapshot{
+		ID: "mdl_pub", Scope: domain.OwnerScope("anon"), Name: "Pub", ClientKey: "pub-only", Version: 1,
+	})
+	mSecret := domain.RestoreCatalogModel(domain.CatalogModelSnapshot{
+		ID: "mdl_secret", Scope: domain.OwnerScope("anon"), Name: "Secret", ClientKey: "secret-model", Version: 1,
+	})
+	mSecretByok := domain.RestoreCatalogModel(domain.CatalogModelSnapshot{
+		ID: "mdl_secret_byok", Scope: domain.OwnerScope("anon"), Name: "Secret", ClientKey: "secret-model", Version: 1,
+		Bindings: []domain.ModelBinding{{Channel: ch.ID(), Upstream: "up"}},
+	})
+
+	// Unauthorized owner without BYOK binding does not see restricted channel or secret-model,
+	// and Priority.Order filters hidden system channels without mutating persisted state.
+	mShared.SetPriority(domain.Priority{
+		Enabled: true,
+		Order: []domain.BindingRef{
+			{Channel: "managed:restricted", Upstream: "shared"},
+			{Channel: "managed:pub", Upstream: "shared"},
+		},
+	})
+	listing := &gateTestListing{entries: []ModelEntry{
+		{ID: mShared.ID(), Key: "shared", Priority: mShared.Priority()},
+		{ID: mPub.ID(), Key: "pub-only"},
+		{ID: mSecret.ID(), Key: "secret-model"},
+	}}
+	catRepo := &gateTestCatalogRepo{models: map[domain.ModelID]*domain.CatalogModel{
+		mShared.ID(): mShared,
+		mPub.ID():    mPub,
+		mSecret.ID(): mSecret,
+	}}
+	setRepo := &gateTestSettingsRepo{byKey: map[string]*domain.CatalogModel{
+		"shared":       mShared,
+		"pub-only":     mPub,
+		"secret-model": mSecret,
+	}}
+	cat := NewCatalog(catRepo, nil, listing, WithSystem(sys))
+	settings := NewSettings(setRepo, WithSystem(sys), WithCatalog(cat), WithClock(wallclock.Clock{}))
+
+	// OfficialChannels returns only managed:pub with currency USD.
+	offs, err := settings.OfficialChannels(t.Context(), "anon")
+	if err != nil || len(offs) != 1 || offs[0].Key != "managed:pub" || offs[0].Currency != "USD" {
+		t.Fatalf("anon OfficialChannels = %+v, %v", offs, err)
+	}
+	// VIP sees both channels.
+	offsVip, err := settings.OfficialChannels(t.Context(), "vip")
+	if err != nil || len(offsVip) != 2 {
+		t.Fatalf("vip OfficialChannels = %+v, %v", offsVip, err)
+	}
+
+	// Catalog.List hides secret-model for anon and shows both for vip.
+	listAnon, err := cat.List(t.Context(), "anon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotAnon := []string{}
+	for _, e := range listAnon {
+		gotAnon = append(gotAnon, e.Key)
+	}
+	if !slices.Equal(gotAnon, []string{"shared", "pub-only"}) {
+		t.Fatalf("anon models = %v, want [shared pub-only]", gotAnon)
+	}
+	if len(listAnon[0].Priority.Order) != 1 || listAnon[0].Priority.Order[0].Channel != "managed:pub" {
+		t.Fatalf("anon Priority.Order leaked hidden channel: %+v", listAnon[0].Priority.Order)
+	}
+	if gotShared, err := cat.Get(t.Context(), domain.OwnerScope("anon"), mShared.ID()); err != nil || len(gotShared.Priority.Order) != 1 || gotShared.Priority.Order[0].Channel != "managed:pub" {
+		t.Fatalf("anon Get Priority.Order = %+v, %v", gotShared.Priority.Order, err)
+	}
+	if len(mShared.Priority().Order) != 2 {
+		t.Fatalf("underlying Priority.Order was mutated: %+v", mShared.Priority().Order)
+	}
+	if _, err := cat.Get(t.Context(), domain.OwnerScope("anon"), mSecret.ID()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("anon Get hidden model = %v, want ErrNotFound", err)
+	}
+	if _, err := cat.Capabilities(t.Context(), "anon", mSecret.ID()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("anon Capabilities hidden model = %v, want ErrNotFound", err)
+	}
+	if _, err := settings.ModelByKey(t.Context(), "anon", "secret-model"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("anon ModelByKey hidden model = %v, want ErrNotFound", err)
+	}
+	if _, err := cat.UpdateCapabilities(t.Context(), domain.OwnerScope("anon"), mSecret.ID(), 1, domain.Capabilities{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("anon UpdateCapabilities hidden model = %v, want ErrNotFound", err)
+	}
+	if err := cat.Delete(t.Context(), domain.OwnerScope("anon"), mSecret.ID(), 1); err != nil {
+		t.Fatalf("anon Delete hidden model = %v, want nil (idempotent)", err)
+	}
+	if catRepo.deleted != 0 {
+		t.Fatalf("anon Delete touched repo for hidden model (%d deletes)", catRepo.deleted)
+	}
+
+	// Owner with a disabled BYOK binding on secret-model still sees it (Available=false).
+	listing.entries[2].Bindings = mSecretByok.Bindings()
+	listWithByok, err := cat.List(t.Context(), "anon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listWithByok) != 3 || listWithByok[2].Key != "secret-model" || listWithByok[2].Available {
+		t.Fatalf("anon with disabled BYOK = %+v", listWithByok)
+	}
+
+	// ReorderModels rejects explicitly naming a hidden deployment-only model
+	// with the same error contract as unknown models (no existence oracle).
+	listing.entries[2].Bindings = nil
+	if err := settings.ReorderModels(t.Context(), "anon", []string{"pub-only", "shared", "secret-model"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ReorderModels with hidden model = %v, want ErrInvalid", err)
+	}
+	if !slices.Equal(setRepo.hidden, []string{"secret-model"}) {
+		t.Fatalf("ReorderModels hidden = %v, want [secret-model]", setRepo.hidden)
+	}
+
+	// ReorderModels passes visible keys and hidden keys to the repo atomically.
+	if err := settings.ReorderModels(t.Context(), "anon", []string{"pub-only", "shared"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(setRepo.reordered, []string{"pub-only", "shared"}) || !slices.Equal(setRepo.hidden, []string{"secret-model"}) {
+		t.Fatalf("reordered = %v hidden = %v, want [pub-only shared] and [secret-model]", setRepo.reordered, setRepo.hidden)
+	}
+}
+
+func TestRevokedAggregateChannelFailsFastWithoutBlamingHealth(t *testing.T) {
+	if (domain.Failure{Class: domain.FailUnavailable, Setup: domain.ReasonChannelUnavailable}).ChannelFault() {
+		t.Fatal("ReasonChannelUnavailable must not be counted as a channel fault")
+	}
+	if control.IsUpstreamHealthFailure(domain.Failure{Class: domain.FailUnavailable, Setup: domain.ReasonChannelUnavailable}) {
+		t.Fatal("ReasonChannelUnavailable must not count toward rolling health failures")
+	}
+	sys, err := NewSystemChannels([]SystemChannel{
+		{
+			ID:     "agg",
+			Name:   "Aggregate",
+			Models: []SystemListing{{Model: "m1"}},
+			Sources: []SystemChannel{
+				{ID: "s1", Format: domain.FormatOpenAI, BaseURL: "https://s1.example/v1", Key: kernel.NewSecret("k1"), Models: []SystemListing{{Model: "m1"}}},
+				{ID: "s2", Format: domain.FormatOpenAI, BaseURL: "https://s2.example/v1", Key: kernel.NewSecret("k2"), Models: []SystemListing{{Model: "m1"}}},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := true
+	sys.SetGate(func(_ context.Context, _ kernel.OwnerID) (ChannelAccess, error) {
+		return ChannelAccess{Allow: func(string) bool { return allowed }}, nil
+	})
+	e := newBindEnv(t)
+	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true, WithSystem(sys), noBackoff)
+	bound, err := e.router.Bind(t.Context(), CallSpec{Owner: owner, Branch: "b-rev", Run: "r-rev", Model: "m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bound.Release()
+
+	// Revoke mid-call before sending.
+	allowed = false
+	_, err = bound.Model.Generate(t.Context(), []*llm.Message{llm.UserMessage("hi")})
+	if err == nil {
+		t.Fatal("expected revoked aggregate channel call to fail")
+	}
+	var ce *CallError
+	if !errors.As(err, &ce) || ce.Stop != nil {
+		t.Fatalf("revoked channel call must not expose hidden channel in CallStop: %+v", ce)
+	}
+	if got := len(e.chats.configs); got != 0 {
+		t.Fatalf("expected 0 upstream sends across internal sources, got %d", got)
+	}
+	allowed = true
+	offs, err := NewSettings(&gateTestSettingsRepo{}, WithSystem(sys), WithClock(wallclock.Clock{})).OfficialChannels(t.Context(), owner)
+	if err != nil || len(offs) != 1 || len(offs[0].ModelDetails) != 1 || offs[0].ModelDetails[0].Health.Failed != 0 {
+		t.Fatalf("revocation polluted rolling health: %+v (err=%v)", offs, err)
+	}
+}
+
+func TestPureBYOKRoutingSkipsChannelGate(t *testing.T) {
+	sys, err := NewSystemChannels([]SystemChannel{
+		{ID: "official", Format: domain.FormatOpenAI, BaseURL: "https://official.example/v1", Models: []SystemListing{{Model: "other-model"}}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateCalls := 0
+	sys.SetGate(func(_ context.Context, _ kernel.OwnerID) (ChannelAccess, error) {
+		gateCalls++
+		return ChannelAccess{}, errors.New("audience store down")
+	})
+	e := newBindEnv(t)
+	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true, WithSystem(sys), noBackoff)
+	if _, err := e.router.Preview(t.Context(), owner, "m1", "", ""); !errors.Is(err, domain.ErrNoCandidate) {
+		t.Fatalf("pure BYOK preview err = %v, want ErrNoCandidate (not gate error)", err)
+	}
+	if gateCalls != 0 {
+		t.Fatalf("pure BYOK preview called gate %d times, want 0", gateCalls)
+	}
+}
+
+func TestHiddenStickySystemChannelDoesNotLeakChannelGoneError(t *testing.T) {
+	sys, err := NewSystemChannels([]SystemChannel{
+		{ID: "secret", Name: "Secret Channel", Format: domain.FormatOpenAI, BaseURL: "https://secret.example/v1", Models: []SystemListing{{Model: "m1"}}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys.SetGate(func(_ context.Context, _ kernel.OwnerID) (ChannelAccess, error) {
+		return ChannelAccess{Allow: func(string) bool { return false }}, nil
+	})
+	e := newBindEnv(t)
+	// Seed a sticky route on the now-hidden deployment channel with zero remaining candidates.
+	if err := e.states.SaveRoute(t.Context(), owner, "b-gone", domain.RouteState{
+		Model:    "m1",
+		Run:      "r-old",
+		Channel:  domain.ChannelRef{ID: "managed:secret", Key: "managed:secret", Name: "Secret Channel", Upstream: "m1"},
+		ServedAt: time.Now(),
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true, WithSystem(sys), noBackoff)
+	_, err = e.router.Bind(t.Context(), CallSpec{Owner: owner, Branch: "b-gone", Run: "r-new", Model: "m1"})
+	if err == nil {
+		t.Fatal("expected Bind error when only hidden channel existed")
+	}
+	var gone *domain.ChannelGoneError
+	if errors.As(err, &gone) || strings.Contains(err.Error(), "managed:secret") || strings.Contains(err.Error(), "Secret Channel") {
+		t.Fatalf("Bind leaked hidden channel via ChannelGoneError: %v", err)
+	}
+}
+
+type gateTestListing struct {
+	entries []ModelEntry
+}
+
+func (g *gateTestListing) Models(context.Context, kernel.OwnerID) ([]ModelEntry, error) {
+	return slices.Clone(g.entries), nil
+}
+
+func (g *gateTestListing) Keys(context.Context, []domain.ModelID) (map[domain.ModelID]string, error) {
+	return map[domain.ModelID]string{}, nil
+}
+
+type gateTestCatalogRepo struct {
+	CatalogRepo
+	models  map[domain.ModelID]*domain.CatalogModel
+	deleted int
+}
+
+func (r *gateTestCatalogRepo) Delete(context.Context, domain.Scope, domain.ModelID, int) error {
+	r.deleted++
+	return nil
+}
+
+func (r *gateTestCatalogRepo) Get(_ context.Context, _ domain.Scope, id domain.ModelID) (*domain.CatalogModel, error) {
+	if m, ok := r.models[id]; ok {
+		return m, nil
+	}
+	return nil, ErrNotFound
+}
+
+func (r *gateTestCatalogRepo) GetVisible(_ context.Context, _ kernel.OwnerID, id domain.ModelID) (*domain.CatalogModel, error) {
+	if m, ok := r.models[id]; ok {
+		return m, nil
+	}
+	return nil, ErrNotFound
+}
+
+type gateTestSettingsRepo struct {
+	SettingsRepo
+	byKey     map[string]*domain.CatalogModel
+	reordered []string
+	hidden    []string
+}
+
+func (r *gateTestSettingsRepo) ChannelOrder(context.Context, kernel.OwnerID, []string) ([]string, error) {
+	return nil, nil
+}
+
+func (r *gateTestSettingsRepo) ModelByKey(_ context.Context, _ domain.Scope, key string) (*domain.CatalogModel, error) {
+	if m, ok := r.byKey[key]; ok {
+		return m, nil
+	}
+	return nil, ErrNotFound
+}
+
+func (r *gateTestSettingsRepo) ReorderModels(_ context.Context, _ kernel.OwnerID, keys, hidden []string) error {
+	r.hidden = slices.Clone(hidden)
+	var visible []string
+	for k := range r.byKey {
+		if !slices.Contains(hidden, k) {
+			visible = append(visible, k)
+		}
+	}
+	if !domain.CheckPermutation(visible, keys) {
+		return ErrInvalid
+	}
+	r.reordered = slices.Clone(keys)
+	return nil
 }

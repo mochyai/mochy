@@ -102,6 +102,10 @@ type Views interface {
 	// catalog model; only the admin's site summary reads across owners.
 	SiteHourly(ctx context.Context, from, to time.Time) ([]SiteRow, error)
 	Requests(ctx context.Context, o kernel.OwnerID, f Filter, c Cursor, limit int) ([]RequestRow, Cursor, error)
+	// PositiveCreditedChannels lists channel IDs where o has at least one recorded
+	// credit receipt and a current positive balance. When sn is non-nil it reads
+	// from sn instead of opening a read transaction.
+	PositiveCreditedChannels(ctx context.Context, sn store.Snapshot, o kernel.OwnerID) ([]string, error)
 }
 
 // Failure is a failed request; nil means it completed.

@@ -155,6 +155,19 @@ func (m *candidateModel) start(ctx context.Context, cand domain.Candidate, input
 		}
 		return nil, a.setupFailed(ctx, domain.Failure{Class: domain.FailUnavailable}, &CallError{Class: domain.FailUnavailable, Err: err})
 	}
+	if r.opts.System.HasChannel(a.public.Channel) {
+		allowed, err := r.opts.System.Allows(a.watched, c.spec.Owner, string(a.public.Channel))
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			return nil, a.setupFailed(ctx, domain.Failure{Class: domain.FailUnavailable, Infra: true}, &CallError{Class: domain.FailUnavailable, Err: err})
+		}
+		if !allowed {
+			return nil, a.setupFailed(ctx, domain.Failure{Class: domain.FailUnavailable, Setup: domain.ReasonChannelUnavailable},
+				&CallError{Class: domain.FailUnavailable, Err: errChannelHidden})
+		}
+	}
 	key, err := creds.Resolve(a.watched, cand.Binding, cand.Cred)
 	if err != nil {
 		if ctx.Err() != nil {

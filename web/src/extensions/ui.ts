@@ -27,6 +27,8 @@ export interface DeploymentStandalonePage {
   meta?: () => string
   /** Optional warning note shown when attention is required. */
   note?: () => string
+  /** Optional predicate hiding the navigation row while keeping the route directly reachable. */
+  hidden?: () => boolean
   /** Route-level component (use `() => import(...)` for Vue Router lazy loading & error recovery). */
   component: Component | (() => Promise<Component | { default: Component }>)
 }

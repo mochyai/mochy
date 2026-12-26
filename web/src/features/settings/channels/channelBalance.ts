@@ -39,14 +39,14 @@ export const balanceSegment = (b: ChannelBalance) => {
   return `本月已用 ${amount}`
 }
 
-/** The server's own channel's balance as any channel's: an account in CNY, spent when used up. */
+/** The server's own channel's balance as any channel's: an account in its display currency (default CNY), spent when used up. */
 export const officialBalance = (ch: OfficialChannel): ChannelBalance | null =>
   ch.balance === null
     ? null
     : {
         kind: 'account',
         amount: ch.balance.toFixed(2),
-        currency: 'CNY',
+        currency: ch.currency || 'CNY',
         low: officialChannelExhausted(ch),
       }
 

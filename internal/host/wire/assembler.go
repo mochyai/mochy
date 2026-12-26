@@ -220,12 +220,20 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 		public = http.NewServeMux()
 		register(rest, public)
 	}
+	restMW := httpmw.Middleware(idp.Provider, ids)
+	streamMW := httpmw.StreamMiddleware(idp.Provider, ids)
+	if wrap := s.extension.WrapAuthed; wrap != nil {
+		rest := restMW
+		stream := streamMW
+		restMW = func(next http.Handler) http.Handler { return rest(wrap(next)) }
+		streamMW = func(next http.Handler) http.Handler { return stream(wrap(next)) }
+	}
 	rt.handler = httpapi.New(httpapi.Config{
 		Ready:        ready,
 		Caps:         caps.Load,
 		Identity:     idp.Provider,
-		Rest:         httpmw.Middleware(idp.Provider, ids),
-		Stream:       httpmw.StreamMiddleware(idp.Provider, ids),
+		Rest:         restMW,
+		Stream:       streamMW,
 		Account:      idp.Account,
 		TimeZone:     idp.TimeZone,
 		Public:       public,

@@ -41,6 +41,7 @@ type officialChannelJSON struct {
 	ID           string              `json:"id"`
 	Name         string              `json:"name"`
 	Label        string              `json:"label"`
+	Currency     string              `json:"currency,omitempty"`
 	Models       []string            `json:"models"`
 	ModelDetails []officialModelJSON `json:"model_details"`
 	Balance      *float64            `json:"balance"`
@@ -94,6 +95,7 @@ func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
 			ID:           ch.Key,
 			Name:         ch.Name,
 			Label:        ch.Label,
+			Currency:     ch.Currency,
 			Models:       models,
 			ModelDetails: details,
 			Position:     ch.Position,

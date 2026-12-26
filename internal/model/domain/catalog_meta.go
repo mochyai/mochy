@@ -138,6 +138,41 @@ func (m *CatalogModel) SetClientKey(k string) error {
 // a binding or a configured priority.
 func (m *CatalogModel) Routed() bool { return len(m.bindings) > 0 || m.priority.Configured() }
 
+// MarkUserCreated marks the model as explicitly created by the owner rather
+// than seeded from deployment defaults.
+func (m *CatalogModel) MarkUserCreated() {
+	if !m.userCreated {
+		m.userCreated = true
+		m.record()
+	}
+}
+
+// Personal reports whether the owner created or bound this catalog model.
+func (m *CatalogModel) Personal() bool { return m.userCreated || len(m.bindings) > 0 }
+
+// ClaimAsUserCreated converts a hidden deployment-seeded row into an
+// owner-created catalog model while preserving its row ID and CAS version.
+func (m *CatalogModel) ClaimAsUserCreated(src *CatalogModel) error {
+	if src == nil {
+		return ErrInvalidCapabilities
+	}
+	if err := src.caps.validate(); err != nil {
+		return err
+	}
+	m.name = src.name
+	m.desc = src.desc
+	m.caps = src.caps.clone()
+	m.compaction = src.compaction
+	m.compactionMode = src.compactionMode
+	m.referenceModel = src.referenceModel
+	m.instructions = src.instructions
+	m.priority = src.priority.clone()
+	m.bindings = nil
+	m.userCreated = true
+	m.record()
+	return nil
+}
+
 // CatalogModelSnapshot is the stored form of a CatalogModel. Context window
 // and max output live solely in Caps.Limits.
 type CatalogModelSnapshot struct {
@@ -151,6 +186,7 @@ type CatalogModelSnapshot struct {
 	CompactionMode      CompactionMode
 	ReferenceModel      string
 	Instructions        string
+	UserCreated         bool
 	Bindings            []ModelBinding
 	Priority            Priority
 	Caps                Capabilities
@@ -165,13 +201,13 @@ func RestoreCatalogModel(s CatalogModelSnapshot) *CatalogModel {
 	return &CatalogModel{id: s.ID, scope: s.Scope, clientKey: key, name: s.Name, desc: s.Description,
 		bindings: slices.Clone(s.Bindings), priority: s.Priority.clone(), caps: s.Caps.clone(),
 		compaction: s.CompactionThreshold, compactionMode: s.CompactionMode,
-		referenceModel: s.ReferenceModel, instructions: s.Instructions, version: s.Version}
+		referenceModel: s.ReferenceModel, instructions: s.Instructions, userCreated: s.UserCreated, version: s.Version}
 }
 
 func (m *CatalogModel) Snapshot() CatalogModelSnapshot {
 	return CatalogModelSnapshot{ID: m.id, ClientKey: m.clientKey, Scope: m.scope, Name: m.name,
 		Description: m.desc, CompactionThreshold: m.compaction, CompactionMode: m.compactionMode,
-		ReferenceModel: m.referenceModel, Instructions: m.instructions,
+		ReferenceModel: m.referenceModel, Instructions: m.instructions, UserCreated: m.userCreated,
 		Bindings: slices.Clone(m.bindings), Priority: m.priority.clone(), Caps: m.caps.clone(), Version: m.version}
 }
 
@@ -188,6 +224,7 @@ func (m *CatalogModel) CompactionMode() CompactionMode {
 }
 func (m *CatalogModel) ReferenceModel() string { return m.referenceModel }
 func (m *CatalogModel) Instructions() string   { return m.instructions }
+func (m *CatalogModel) UserCreated() bool      { return m.userCreated }
 
 func (m *CatalogModel) EffectiveCompactionThreshold(b ModelBundle) int {
 	_, _, eff := b.CompactionThresholds(m.clientKey, m.referenceModel, m.compactionMode, m.compaction, m.caps.Limits.ContextWindow, m.caps.Limits.MaxOutput)

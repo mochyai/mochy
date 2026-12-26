@@ -442,7 +442,6 @@ describe('useModelCatalogStore', () => {
       expect(store.models).toEqual([])
       expect(store.loadFailed).toBe(false)
     })
-
     it('cancels pending debounced cache and reorder writes on account reset', async () => {
       vi.useFakeTimers()
       try {
@@ -461,6 +460,21 @@ describe('useModelCatalogStore', () => {
       } finally {
         vi.useRealTimers()
       }
+    })
+    it('drops an older concurrent loadFromApi response when a newer load settles first', async () => {
+      let resolveFirst!: (v: ReturnType<typeof sampleModel>[]) => void
+      let resolveSecond!: (v: ReturnType<typeof sampleModel>[]) => void
+      fetchModelsMock
+        .mockReturnValueOnce(new Promise((r) => (resolveFirst = r)))
+        .mockReturnValueOnce(new Promise((r) => (resolveSecond = r)))
+      const store = useModelCatalogStore()
+      const p1 = store.loadFromApi()
+      const p2 = store.loadFromApi()
+      resolveSecond([sampleModel('fresh')])
+      await p2
+      resolveFirst([sampleModel('stale')])
+      await p1
+      expect(store.models.map((m) => m.id)).toEqual(['fresh'])
     })
   })
 })

@@ -21,11 +21,18 @@ type Profiles struct {
 	accounts Accounts
 	files    AvatarFiles
 	log      *slog.Logger
+	tzHook   func(ctx context.Context, tx store.Tx, owner kernel.OwnerID, timeZone string) error
 }
 
 // NewProfiles returns the profile use cases; every argument is required.
 func NewProfiles(accounts Accounts, files AvatarFiles, log *slog.Logger) *Profiles {
 	return &Profiles{accounts: accounts, files: files, log: log}
+}
+
+// SetTimeZoneHook registers a callback invoked inside the same write transaction
+// when SetTimeZone commits a new time zone. Must be set before serving traffic.
+func (u *Profiles) SetTimeZoneHook(fn func(ctx context.Context, tx store.Tx, owner kernel.OwnerID, timeZone string) error) {
+	u.tzHook = fn
 }
 
 // UpdateDisplayName sets the caller's display name. It returns

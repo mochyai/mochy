@@ -131,26 +131,35 @@ type agentsListJSON struct {
 	DefaultConfig *defaultConfigJSON `json:"default_config,omitempty"`
 }
 
-func defaultConfigOut(s domain.Spec, defaultModel string, clientGroups []string, entries []modelapp.ModelEntry) *defaultConfigJSON {
+func defaultConfigOut(s domain.Spec, defaultModel string, clientGroups []string, entries []modelapp.ModelEntry, hasCatalog bool) *defaultConfigJSON {
 	out := &defaultConfigJSON{
-		Model:        defaultModel,
-		ImageModel:   string(s.ImageModel),
 		Thinking:     string(s.Thinking),
 		Instructions: s.Instructions,
 		ToolGroups:   tool.SwitchableGroups(s.ToolGroups, clientGroups),
 		Skills:       []string{},
 	}
 	if s.Model != "" {
-		out.Model = string(s.Model)
 		if e := modelapp.FindModel(entries, string(s.Model)); e != nil {
+			out.Model = string(s.Model)
 			out.ModelKey = e.Key
+		} else if !hasCatalog {
+			out.Model = string(s.Model)
 		}
 	} else if defaultModel != "" {
-		out.ModelKey = defaultModel
+		if e := modelapp.FindModel(entries, defaultModel); e != nil {
+			out.Model = defaultModel
+			out.ModelKey = e.Key
+		} else if !hasCatalog {
+			out.Model = defaultModel
+			out.ModelKey = defaultModel
+		}
 	}
 	if s.ImageModel != "" {
 		if e := modelapp.FindModel(entries, string(s.ImageModel)); e != nil {
+			out.ImageModel = string(s.ImageModel)
 			out.ImageModelKey = e.Key
+		} else if !hasCatalog {
+			out.ImageModel = string(s.ImageModel)
 		}
 	}
 	for _, k := range s.Skills {

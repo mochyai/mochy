@@ -93,7 +93,7 @@ func listModelsJSON(ctx context.Context, c caller, catalog *app.Catalog, channel
 		out = append(out, modelEntryJSON{
 			modelJSON:    modelWithMeta(bundle, v, i, ck),
 			Available:    e.Available,
-			OfficialOnly: official[e.Key],
+			OfficialOnly: official[e.Key] && !e.Personal(),
 		})
 	}
 	return out, nil

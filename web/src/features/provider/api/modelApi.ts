@@ -93,6 +93,7 @@ const fromApi = (m: ApiCatalogModel): CatalogModel => ({
   ...(m.official_image_capabilities !== undefined
     ? { officialImageCapabilities: m.official_image_capabilities }
     : {}),
+  ...(m.official_only ? { officialOnly: true } : {}),
   position: m.position ?? 0,
   createdAt: '',
   updatedAt: '',
@@ -102,7 +103,7 @@ const fromApi = (m: ApiCatalogModel): CatalogModel => ({
 
 export const fetchModels = async (): Promise<CatalogModel[]> => {
   const { data } = await chatApiClient.get<ApiCatalogModel[]>('/api/models')
-  return data.filter((m) => !m.official_only).map(fromApi)
+  return data.filter((m) => !m.official_only || Boolean(m.available)).map(fromApi)
 }
 
 export const createModel = async (req: {
@@ -217,7 +218,7 @@ export const reorderModels = async (ids: string[]): Promise<void> => {
 
 export const resetModels = async (): Promise<CatalogModel[]> => {
   const { data } = await chatApiClient.post<ApiCatalogModel[]>('/api/catalog/reset')
-  return data.filter((m) => !m.official_only).map(fromApi)
+  return data.filter((m) => !m.official_only || Boolean(m.available)).map(fromApi)
 }
 
 interface ApiRouteLocation {
