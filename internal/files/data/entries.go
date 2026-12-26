@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
@@ -163,6 +164,37 @@ func (s txStore) EntriesBelow(owner kernel.OwnerID, dir domain.Path) ([]domain.E
 			return nil, err
 		}
 		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// EntriesByPrefix pages entries across all owners whose path starts with
+// prefix (exact case-sensitive match, non-empty and ending with '/'), ordered
+// by (owner, path) strictly after (afterOwner, afterPath).
+func (s txStore) EntriesByPrefix(prefix string, afterOwner kernel.OwnerID, afterPath string, limit int) ([]domain.EntryView, error) {
+	if prefix == "" || !strings.HasSuffix(prefix, "/") || limit <= 0 {
+		return nil, nil
+	}
+	q := `SELECT ` + entryCols + ` FROM files_entries WHERE substr(path, 1, ?) = ?`
+	args := []any{utf8.RuneCountInString(prefix), prefix}
+	if afterOwner != "" || afterPath != "" {
+		q += ` AND (owner > ? OR (owner = ? AND path > ?))`
+		args = append(args, string(afterOwner), string(afterOwner), afterPath)
+	}
+	q += ` ORDER BY owner, path LIMIT ?`
+	args = append(args, limit)
+	rows, err := query.Of(s.q).Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.EntryView
+	for rows.Next() {
+		v, err := scanEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, domain.RestoreEntry(v).View())
 	}
 	return out, rows.Err()
 }

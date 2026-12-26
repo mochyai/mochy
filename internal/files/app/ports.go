@@ -103,6 +103,10 @@ type Store interface {
 	EntriesByFileIDs(owner kernel.OwnerID, ids []domain.FileID) (map[domain.FileID]domain.EntryView, error)
 	FirstFileIDByObject(owner kernel.OwnerID, objID domain.ObjectID) (domain.FileID, error)
 	EntriesBelow(owner kernel.OwnerID, dir domain.Path) ([]domain.EntryView, error)
+	// EntriesByPrefix pages entries across all owners whose path starts with
+	// prefix (exact case-sensitive match), ordered by (owner, path) after
+	// (afterOwner, afterPath).
+	EntriesByPrefix(prefix string, afterOwner kernel.OwnerID, afterPath string, limit int) ([]domain.EntryView, error)
 	CountEntriesByObject(owner kernel.OwnerID, objID domain.ObjectID) (int, error)
 	CountEntriesByObjects(owner kernel.OwnerID, objIDs []domain.ObjectID) (map[domain.ObjectID]int, error)
 	MoveEntryRow(owner kernel.OwnerID, src, dst domain.Path, expected domain.EntryToken, expectedFileID domain.FileID, newVersion int64, now time.Time) error
@@ -130,6 +134,7 @@ type Store interface {
 
 	BackfillState(name string) (cursor string, completed bool, err error)
 	SaveBackfillState(name, cursor string, completedAt *time.Time) error
+	SaveBackfillStateCAS(name, expectedCursor, nextCursor string, completedAt *time.Time) (advanced bool, err error)
 
 	Apply(ch Changes) error
 }

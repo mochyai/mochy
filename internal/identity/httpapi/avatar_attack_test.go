@@ -2,10 +2,22 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
+	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/mochyai/mochy/internal/identity/app"
+	"github.com/mochyai/mochy/internal/identity/domain"
+	"github.com/mochyai/mochy/internal/identity/httpapi"
+	"github.com/mochyai/mochy/internal/identity/httpmw"
+	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 )
 
 // part is one multipart field of an upload.
@@ -138,5 +150,65 @@ func TestAvatarAllowsStandardOIDCSubjectCharacters(t *testing.T) {
 		if code, ct, _, body := storedAvatar(h, sub); code != http.StatusOK || ct != "image/png" || body != string(png) {
 			t.Fatalf("read back for %q: %d %q", sub, code, ct)
 		}
+	}
+}
+
+type trackingCloser struct {
+	io.Reader
+	closed atomic.Bool
+}
+
+func (c *trackingCloser) Close() error {
+	c.closed.Store(true)
+	return nil
+}
+
+type unsafeAvatarFiles struct {
+	ct     string
+	closer *trackingCloser
+}
+
+func (u *unsafeAvatarFiles) Put(context.Context, kernel.OwnerID, string, []byte) (domain.FileKey, error) {
+	return ".profile/unsafe", nil
+}
+
+func (u *unsafeAvatarFiles) Open(context.Context, kernel.OwnerID, domain.FileKey) (io.ReadCloser, string, error) {
+	return u.closer, u.ct, nil
+}
+
+func (u *unsafeAvatarFiles) Delete(context.Context, kernel.OwnerID, domain.FileKey) error { return nil }
+
+func TestGetAvatarRefusesDisallowedStoredMIMEAndClosesBody(t *testing.T) {
+	for _, ct := range []string{"text/html", "image/svg+xml", ""} {
+		t.Run(ct, func(t *testing.T) {
+			accts := &accounts{rows: map[domain.SubjectRef]domain.Account{}, ver: map[domain.SubjectRef]uint64{}}
+			ref := domain.SubjectRef{Issuer: issuer, Subject: "u2"}
+			acc, ev, err := domain.Register(ref, "own-u2", "Name u2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := acc.SetAvatar(".profile/unsafe"); err != nil {
+				t.Fatal(err)
+			}
+			_ = accts.Create(context.Background(), acc, ev)
+			rc := &trackingCloser{Reader: bytes.NewReader([]byte("<script>alert(1)</script>"))}
+			svc := app.NewService(app.Config{
+				Accounts: accts,
+				Sessions: noSessions{},
+				Feed:     noFeed{},
+				Clock:    logicalclock.New(time.Unix(0, 0)),
+			})
+			profiles := app.NewProfiles(accts, &unsafeAvatarFiles{ct: ct, closer: rc}, slog.Default())
+			_, routes := httpapi.New(profiles).AccountRoutes()
+			h := httpmw.Middleware(provider{}, svc)(routes)
+
+			w := do(h, http.MethodGet, "/user/u2/avatar", "u2", nil, "")
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("stored %q: code = %d body = %q, want 404", ct, w.Code, w.Body.String())
+			}
+			if !rc.closed.Load() {
+				t.Fatalf("stored %q: avatar body reader was not closed on MIME refusal", ct)
+			}
+		})
 	}
 }

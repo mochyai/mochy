@@ -15,6 +15,7 @@ import (
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/environment/previewproxy"
 	"github.com/mochyai/mochy/internal/execenv"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/host/app"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/host/httpapi"
@@ -176,6 +177,7 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 	steps := []func(context.Context) error{
 		s.Questions.RestartAwayClocks,
 		convapp.NewRefBackfiller(s.Conversation.ScanNodesAfter, s.Files.Keys.Refs()).Run,
+		filesapp.NewAvatarBackfiller(s.Files.DB, s.Files.Bind, s.Files.Blob.Store, s.Clock, slog.Default()).Run,
 	}
 	if plan.Sandbox != "" {
 		steps = append(steps, s.startupSandbox)

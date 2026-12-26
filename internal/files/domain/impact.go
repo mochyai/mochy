@@ -18,6 +18,9 @@ const (
 
 	// BackfillNameConvRefs identifies the legacy conversation node reference backfill.
 	BackfillNameConvRefs = "conv_node_refs"
+
+	// BackfillNameIdentityAvatars identifies the one-time legacy avatar blob backfill.
+	BackfillNameIdentityAvatars = "identity_avatars"
 )
 
 // DeleteImpact summarizes the blast radius of deleting a file or folder.

@@ -71,17 +71,52 @@ type remover struct{}
 
 func (remover) Do(string) error { return nil }
 `,
-	// The identity definition package declares a seam only its data layer
-	// implements: an L0 seam, not a data-only port.
+	// An L0 seam package (identity root) implemented by a higher context's
+	// data layer is an L0 seam, not a data-only port or upward violation.
 	"internal/identity/states.go": `package identity
 
 type States interface{ Take(string) error }
 `,
-	"internal/identity/data/states.go": `package data
+	"internal/work/data/states.go": `package data
 
 type States struct{}
 
 func (States) Take(string) error { return nil }
+`,
+	// An L0 structured context's app port (identity/app) may be satisfied by
+	// a foundational L0 package (store/app), but NOT by a structured L0 peer
+	// (egress/app), a higher context (files/app), or exclusively another unit's
+	// data layer (egress/data).
+	"internal/identity/app/ports.go": `package app
+
+type Feed interface{ Sub(string) error }
+type PeerPort interface{ Ping(string) error }
+type HigherPort interface{ SaveAvatar(string) error }
+type DataOnlyPort interface{ Lookup(string) error }
+`,
+	"internal/store/app/feed.go": `package app
+
+type Feed struct{}
+
+func (Feed) Sub(string) error { return nil }
+`,
+	"internal/egress/app/peer.go": `package app
+
+type Peer struct{}
+
+func (Peer) Ping(string) error { return nil }
+`,
+	"internal/egress/data/lookup.go": `package data
+
+type Lookup struct{}
+
+func (Lookup) Lookup(string) error { return nil }
+`,
+	"internal/files/app/avatars.go": `package app
+
+type Avatars struct{}
+
+func (Avatars) SaveAvatar(string) error { return nil }
 `,
 	// A test-only package implements without counting.
 	"internal/conversation/app/apptest/fake.go": `package apptest
@@ -115,8 +150,16 @@ func TestTypedRules(t *testing.T) {
 		rule      string
 		got, want []string
 	}{
-		{"upward", up, []string{"upward: run/app.ranker (L7) implements conversation/app.Ranker (L3)"}},
-		{"data-only", dataOnly(is), []string{"data-only: run/app.Work is implemented outside its context only by work/data.Store"}},
+		{"upward", up, []string{
+			"upward: run/app.ranker (L7) implements conversation/app.Ranker (L3)",
+			"upward: egress/data.Lookup (L0) implements identity/app.DataOnlyPort (L0)",
+			"upward: files/app.Avatars (L2) implements identity/app.HigherPort (L0)",
+			"upward: egress/app.Peer (L0) implements identity/app.PeerPort (L0)",
+		}},
+		{"data-only", dataOnly(is), []string{
+			"data-only: identity/app.DataOnlyPort is implemented outside its context only by egress/data.Lookup",
+			"data-only: run/app.Work is implemented outside its context only by work/data.Store",
+		}},
 		{"adapter", adapters(is), []string{"adapter: host/wire.remover implements conversation/app.Deleter"}},
 	}
 	for _, c := range cases {

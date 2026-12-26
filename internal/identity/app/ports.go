@@ -1,7 +1,7 @@
 // Package app holds the identity use cases: the deployment's sessions
 // (Sessions), the authentication hot path (Service: Resolve, revocation
-// watching) and the account profile use cases. It declares the ports its data adapters implement and never
-// imports net/http.
+// watching) and the account profile use cases. It declares the ports its data
+// adapters implement.
 package app
 
 import (
@@ -62,8 +62,8 @@ type RevocationFeed interface {
 	Subscribe(ctx context.Context, topics ...string) <-chan store.Hint
 }
 
-// AvatarFiles is the files context's grant on AvatarPrefix in the owner's
-// own space. Every Put writes a new random key; Delete is idempotent.
+// AvatarFiles stores an owner's avatar bytes under domain.AvatarPrefix.
+// Every Put writes a new random key; Delete is idempotent.
 type AvatarFiles interface {
 	Put(ctx context.Context, owner kernel.OwnerID, contentType string, data []byte) (domain.FileKey, error)
 	// Open returns the file and its content type; the caller closes it.

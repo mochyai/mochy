@@ -251,7 +251,7 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 
 今天强制的规则（**已强制**，都按代码核对过）：
 
-1. **分层**（`rules_test.go` 的 `rule1`）：跨上下文的 import 只能指向层号更低的上下文，而且只能 import 它的 `app` 或 `domain`；层号 0 的包对外都开放；它自己出了本目录只能 import 层号 0 的包。同一个上下文里，`app`、`domain` 不能 import 自己的 data 层或入口包，`domain` 也不能 import 自己的 `app`。`store/query` 只给 data 层用；`internal/e2e` 同样禁止 import `store/query`（现有 3 个文件登记在 `e2eQueryAllow` 双向棘轮中：`dbfault_test.go` 集中造数/故障注入夹具以及 `firstattempt_test.go`、`machine_channel_test.go` 两处具名例外；新增即失败，移除导入后未同步删名单也失败）。`host` 和 `cmd` 合起来算组合根，可以 import 任何包。层号表在 `testkit/layers/layers.go`。
+1. **分层**（`rules_test.go` 的 `rule1`）：跨上下文的 import 只能指向层号更低的上下文，而且只能 import 它的 `app` 或 `domain`；层号 0 的基础定义包对外开放，结构化 L0 上下文（`identity`、`egress`、`hostui`）的子包仍按 `domain`、`app`、`data`、入口分别受控（其他上下文只能 import 它们的根包、`domain` 或 `app`，L0 跨单元不许 import 对方的 `app`、`data` 或入口，且 L0 根包不许 import 自己的 `app`、`data` 或入口）；L0 出了本目录只能 import 层号 0 的包，`identity` 下的测试也不许 import L1+ 上下文。同一个上下文里，`app`、`domain` 不能 import 自己的 data 层或入口包，`domain` 也不能 import 自己的 `app`。`store/query` 只给 data 层用；`internal/e2e` 同样禁止 import `store/query`（现有 3 个文件登记在 `e2eQueryAllow` 双向棘轮中：`dbfault_test.go` 集中造数/故障注入夹具以及 `firstattempt_test.go`、`machine_channel_test.go` 两处具名例外；新增即失败，移除导入后未同步删名单也失败）。`host` 和 `cmd` 合起来算组合根，可以 import 任何包。层号表在 `testkit/layers/layers.go`。
 2. **上下文之间不成环**（`closure_test.go` 的 `unitCycles`）。Go 本身只禁止包之间成环，这一条把范围扩大到上下文。
 3. **domain 纯净**（`rule2`）：`domain` 包，以及 `kernel`、`runevent`、`tool`、`msg/wire`、`resourceuri`、`obs`、`obs/otlp`、`obs/pprof` 这几个纯 Go 包，不管直接还是间接，都不能碰到 eino 或任何第三方包。
 4. **第三方白名单**（`rule3`）：eino 只能出现在 `einoPkgs` 列出的包里（`msg`、`toolrt`、`model/app`、`model/data/protocol`、`run/app/loop`、`tools/app`、`inbox/tool`、`agent/skilltool`、`run/delegatetool`、`monitor/tool`、`titles/app`、`titles/tool`）。pgx 只在 `store/pg` 和 `store/storetest/matrix`，modernc sqlite 只在 `store/sqlite`，yaml 只在 `cmd/server` 和 `agent/app`（Skill front matter），webp 只在 `files/app`，go-redis 只在 `store/hintbus/redisbus`，miniredis 只在它、`cmd/server` 和 e2e 的测试里，其余第三方白名单均以 `rules_test.go` 的 `thirdParty` 为准。测试里不许用断言库和 mock 库。
@@ -264,7 +264,7 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 11. **只有结束函数结束执行**（`endtree_test.go` 的 `TestOnlyEndTreeEndsExecutions`）：聚合的 `End(head, lease, outcome, result, at)` 只许在 `execution/app/endtree.go` 里调用；`execution/domain` 自己的命令除外（D-r4-3）。
 12. **只有二进制在 internal/ 外面**（`layoutpath_test.go` 的 `TestOnlyBinariesOutsideInternal`）：除 `cmd/` 外的每个包都在 `internal/` 下。
 13. **层号表覆盖所有顶层目录**（`rules_test.go` 的 `ruleLayers`，在 `TestArchitecture` 里）：顶层目录既不在 `testkit/layers` 的层号表里、也不在 `unlayered` 名单（`archtest`、`e2e`、`testkit`，都只有测试代码）里，就失败。名单里的目录已经没有包了也失败。
-14. **向上实现只许在登记点**（`points_test.go` 的 `TestUpwardOnlyAtRegistrationPoints`）：一个上下文里的类型实现了层号更低（或同层）的另一个上下文声明的接口，这就是低层调高层的一条边，import 规则看不见。只有接口登记在 `registrationPoints`（每条写理由）时才放行。L0 定义包的接口不算，提供它们本来就是 L0 的用途。今天的登记点只有 `model/app.Notices`。
+14. **向上实现只许在登记点**（`points_test.go` 的 `TestUpwardOnlyAtRegistrationPoints`）：一个上下文里的类型实现了层号更低（或同层）的另一个上下文声明的接口，这就是低层调高层的一条边，import 规则看不见。只有接口登记在 `registrationPoints`（每条写理由）时才放行。L0 根定义包（`role == "l0"`）的接口不算，提供它们本来就是 L0 接缝的用途；结构化 L0 上下文的 `app` 端口（如 `identity/app`）只允许基础 L0 实现（如 `store/app`），不允许同层结构化 L0 或 L1+ 向上实现。今天的登记点只有 `model/app.Notices`。
 15. **不许只由别人的 data 实现**（`TestNoDataOnlyPorts`）：一个接口在声明它的上下文以外，所有实现都是别的上下文的 `data` 类型，就失败。这是用结构类型去接别人的 data 层，绕开了规则 1。
 
 16. **时钟和入口规则**（`TestClockLayering`）：worker、httpapi、sse、机器传输等入口也查时钟调用；app 的 `context.WithTimeout` 纳入检查，存量由 `clockDebt` 只减不增。

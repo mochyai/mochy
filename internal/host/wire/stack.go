@@ -113,7 +113,7 @@ type stack struct {
 	Activity *activitydata.Store
 	Feed     *actapp.FollowFeed
 	Files    *filesStack
-	// Profiles are the user's own profile: its avatar in the files, its
+	// Profiles are the user's own profile: its avatar in blob storage, its
 	// time zone, which monitor reads too.
 	Profiles *identityapp.Profiles
 	Capture  *captureStack
@@ -235,7 +235,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	}
 	s.Files = fs
 	s.Conv.WithFiles(s.Files.Keys.Refs(), opt.DisableCloudSpace)
-	s.Profiles = identityapp.NewProfiles(identitydata.NewAccounts(db), identitydata.Avatars{Space: fs.Space}, slog.Default())
+	s.Profiles = identityapp.NewProfiles(identitydata.NewAccounts(db), identitydata.NewAvatars(fs.Blob.Store), slog.Default())
 	s.Capture = buildCapture(db, plan, cat, s.Clock, s.Conv)
 	defer func() {
 		if err != nil {

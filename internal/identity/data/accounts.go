@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/identity/app"
 	"github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -145,11 +144,11 @@ func (a *Accounts) Save(ctx context.Context, acc domain.Account, expectedVersion
 			}
 			return err
 		}
-		b, err := actdomain.PrefHint{Owner: s.Owner, Topic: HintTopic}.Encode()
+		b, err := kernel.PrefHint{Owner: s.Owner, Topic: HintTopic}.Encode()
 		if err != nil {
 			return err
 		}
-		return a.db.Hints().Publish(tx, actdomain.PrefTopic, b)
+		return a.db.Hints().Publish(tx, kernel.PrefTopic, b)
 	})
 	if err != nil {
 		return fmt.Errorf("identity/data: save account: %w", err)

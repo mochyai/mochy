@@ -53,15 +53,24 @@ func composition(p string) bool { return unit(p) == "host" }
 
 // role is what a package is to its context: "domain", "app", "data" (the
 // data layer, which alone runs SQL) or "entry" (everything else: workers,
-// HTTP, job handlers, registered tools, run's transactions). An L0 package
-// is "l0".
+// HTTP, job handlers, registered tools, run's transactions). Foundational L0
+// roots/utility packages and the store engine itself are "l0"; structured L0
+// capabilities (identity, egress, hostui) keep their subpackage roles so SQL
+// ownership, domain purity, internal layering, hard bans and e2e data bans
+// apply unchanged.
 func role(p string) string {
-	switch {
-	case layerOf(p) == 0:
-		return "l0"
-	case p == "tools/web":
+	if p == "tools/web" {
 		// tools' own Web port (seam 07): an interface package like a domain.
 		return "domain"
+	}
+	if layerOf(p) == 0 {
+		t := top(p)
+		if t == "store" || !strings.Contains(p, "/") {
+			return "l0"
+		}
+		if t != "identity" && t != "egress" && t != "hostui" {
+			return "l0"
+		}
 	}
 	_, rest, _ := strings.Cut(p, "/")
 	switch seg, _, _ := strings.Cut(rest, "/"); seg {

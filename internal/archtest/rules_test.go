@@ -64,6 +64,14 @@ func rule1(m *module) []string {
 				out = append(out, fmt.Sprintf("rule 1: %s -> %s: %s", show(p), show(im.path), why))
 			}
 		}
+		if unit(p) == "identity" {
+			for im := range pk.test {
+				if !im.internal || im.path == p || !layers.Known(im.path) || layerOf(im.path) == 0 {
+					continue
+				}
+				out = append(out, fmt.Sprintf("rule 1: %s (test) -> %s: L0 identity tests import L%d", show(p), show(im.path), layerOf(im.path)))
+			}
+		}
 	}
 	return out
 }
@@ -83,11 +91,19 @@ func edge(from, to string) string {
 	case composition(from):
 		return ""
 	case unit(from) == unit(to):
+		if role(from) == "l0" && (role(to) == "app" || role(to) == "data" || role(to) == "entry") {
+			return "l0 imports its own " + role(to)
+		}
 		if (role(from) == "app" || role(from) == "domain") && (role(to) == "data" || role(to) == "entry") {
 			return role(from) + " imports its own " + role(to)
 		}
 		if role(from) == "domain" && role(to) == "app" {
 			return "domain imports its own app"
+		}
+		return ""
+	case layerOf(from) == 0 && layerOf(to) == 0:
+		if role(to) == "app" || role(to) == "data" || role(to) == "entry" {
+			return "L0 imports another L0 unit's " + role(to)
 		}
 		return ""
 	case layerOf(from) == 0 && layerOf(to) != 0, layerOf(to) >= layerOf(from) && layerOf(from) != 0:

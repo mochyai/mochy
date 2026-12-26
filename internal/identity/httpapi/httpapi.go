@@ -127,6 +127,10 @@ func (a Account) getAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rc.Close()
+	if !domain.AvatarContentTypeAllowed(ct, domain.DefaultAvatarPolicy) {
+		http.NotFound(w, r)
+		return
+	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")

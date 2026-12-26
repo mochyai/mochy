@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 type profileEnv struct {
@@ -149,5 +151,48 @@ func TestAvatarUnknownSubject(t *testing.T) {
 	e := newProfileEnv(t, remoteRef, "")
 	if _, _, err := e.u.Avatar(context.Background(), domain.SubjectRef{Issuer: idp, Subject: "nobody"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown subject: %v", err)
+	}
+}
+
+func TestSetAvatarCommitUnknownKeepsNewBlob(t *testing.T) {
+	ctx := context.Background()
+	e := newProfileEnv(t, remoteRef, "")
+	e.accounts.saveErr = store.ErrCommitUnknown
+	if err := e.u.SetAvatar(ctx, e.p, "image/png", png); !errors.Is(err, store.ErrCommitUnknown) {
+		t.Fatalf("SetAvatar err = %v, want ErrCommitUnknown", err)
+	}
+	if e.files.count() != 1 {
+		t.Fatalf("commit-unknown save deleted new blob: files=%d, want 1", e.files.count())
+	}
+}
+
+func TestFillSniffsPictureBytesAndRespectsCommitUnknown(t *testing.T) {
+	ctx := context.Background()
+	e := newProfileEnv(t, remoteRef, "")
+	acc, ver, err := e.accounts.GetByOwner(ctx, e.p.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Disguised HTML claiming image/png must be ignored.
+	e.u.fill(ctx, acc, ver, identity.ProfileClaims{
+		Picture: &identity.Picture{ContentType: "image/png", Data: []byte("<!doctype html><script>x</script>")},
+	})
+	if e.files.count() != 0 {
+		t.Fatalf("disguised HTML stored as avatar: files=%d", e.files.count())
+	}
+	// Valid PNG with wrong declared type is sniffed and stored as image/png.
+	e.accounts.saveErr = store.ErrCommitUnknown
+	e.u.fill(ctx, acc, ver, identity.ProfileClaims{
+		Picture: &identity.Picture{ContentType: "application/octet-stream", Data: png},
+	})
+	if e.files.count() != 1 {
+		t.Fatalf("commit-unknown fill deleted new blob: files=%d, want 1", e.files.count())
+	}
+	e.files.mu.Lock()
+	defer e.files.mu.Unlock()
+	for k, obj := range e.files.objects {
+		if obj.contentType != "image/png" {
+			t.Fatalf("stored blob %q contentType = %q, want sniffed image/png", k, obj.contentType)
+		}
 	}
 }

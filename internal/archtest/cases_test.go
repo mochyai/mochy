@@ -40,8 +40,31 @@ func TestRules(t *testing.T) {
 		{"SQL outside a data layer", graph("run/app -> store/query"),
 			[]string{"rule 1: run/app -> store/query: only a data layer runs SQL"}},
 		{"binary imported", graph("host/wire -> cmd/server"), []string{"rule 1: host/wire -> cmd/server: binaries"}},
-		{"the identity definition package is no part of the identity context",
-			graph("activity/sse -> identity", "identity/data -> activity/domain"), nil},
+		{"L0 identity is imported by higher contexts and uses L0 store/query in data",
+			graph("activity/sse -> identity", "model/httpapi -> identity/app", "monitor/app -> identity/domain",
+				"identity/data -> store/query", "identity/data -> blob"), nil},
+		{"L0 identity cannot import higher contexts",
+			graph("identity/data -> activity/domain", "identity/data -> files/app"),
+			[]string{"rule 1: identity/data -> activity/domain: L0 imports L1",
+				"rule 1: identity/data -> files/app: L0 imports L2"}},
+		{"L0 identity internal layering and SQL ownership",
+			graph("identity -> identity/app", "identity/domain -> identity/app", "identity/app -> identity/data",
+				"identity/app -> store/query", "run/app -> identity/data", "run/app -> identity/httpapi", "e2e -> identity/data"),
+			[]string{"rule 1: e2e -> identity/data: e2e observes",
+				"rule 1: identity -> identity/app: l0 imports its own app",
+				"rule 1: identity/app -> identity/data: app imports its own data",
+				"rule 1: identity/app -> store/query: only a data layer runs SQL",
+				"rule 1: identity/domain -> identity/app: domain imports its own app",
+				"rule 1: run/app -> identity/data: only another context's app and domain",
+				"rule 1: run/app -> identity/httpapi: only another context's app and domain"}},
+		{"cross-unit L0 packages cannot import another L0 unit's app, data or entry",
+			graph("kernel -> identity/app", "identity/app -> egress/app", "identity/domain -> egress/app",
+				"identity/app -> egress/data", "identity/app -> hostui/httpapi"),
+			[]string{"rule 1: identity/app -> egress/app: L0 imports another L0 unit's app",
+				"rule 1: identity/app -> egress/data: L0 imports another L0 unit's data",
+				"rule 1: identity/app -> hostui/httpapi: L0 imports another L0 unit's entry",
+				"rule 1: identity/domain -> egress/app: L0 imports another L0 unit's app",
+				"rule 1: kernel -> identity/app: L0 imports another L0 unit's app"}},
 		{"context cycle through host-free edges",
 			graph("files/app -> execution/app", "execution/data -> files/domain"),
 			[]string{"context cycle: execution -> files -> execution",
@@ -133,6 +156,26 @@ func TestTestImports(t *testing.T) {
 	if len(got) != 2 || !strings.HasPrefix(got[0], "rule 3: run/app (test) imports github.com/stretchr/testify") ||
 		!strings.HasPrefix(got[1], "rule 3: store/pg (test) imports "+miniredis) {
 		t.Fatalf("rule3 = %q, want the assertion library and miniredis outside the bus's tests refused", got)
+	}
+
+	// L0 identity test files may not import L1+ layered contexts (such as
+	// activity, files, or L1+ test-only packages like host/wiretest).
+	im := graph()
+	im.pkg("identity/data").test[in("activity/data")] = true
+	im.pkg("identity/data").test[in("files/app")] = true
+	im.pkg("identity/data").test[in("host/wiretest")] = true
+	im.pkg("identity/data").test[in("blob/blobtest")] = true
+	im.pkg("identity/data").test[in("store/storetest")] = true
+	im.pkg("identity/data").test[in("testkit/contract")] = true
+	ig := rule1(im)
+	slices.Sort(ig)
+	wantIG := []string{
+		"rule 1: identity/data (test) -> activity/data: L0 identity tests import L1",
+		"rule 1: identity/data (test) -> files/app: L0 identity tests import L2",
+		"rule 1: identity/data (test) -> host/wiretest: L0 identity tests import L9",
+	}
+	if !slices.Equal(ig, wantIG) {
+		t.Fatalf("rule1(identity tests) = %q, want %q", ig, wantIG)
 	}
 }
 

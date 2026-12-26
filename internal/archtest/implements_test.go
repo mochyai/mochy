@@ -70,7 +70,8 @@ func upward(is []impl, points map[string]string) (out []string, seen map[string]
 	seen = map[string]bool{}
 	for _, i := range is {
 		p, q := i.ifacePkg, i.typPkg
-		if !layered(p) || !layered(q) || composition(p) || composition(q) || layerOf(p) == 0 ||
+		if !layered(p) || !layered(q) || composition(p) || composition(q) ||
+			role(p) == "l0" || (layerOf(p) == 0 && role(q) == "l0") ||
 			unit(p) == unit(q) || layerOf(q) < layerOf(p) {
 			continue
 		}
@@ -92,7 +93,7 @@ func dataOnly(is []impl) []string {
 	other := map[string]bool{}
 	for _, i := range is {
 		p, q := i.ifacePkg, i.typPkg
-		if !layered(p) || !layered(q) || composition(p) || composition(q) || layerOf(p) == 0 || unit(p) == unit(q) {
+		if !layered(p) || !layered(q) || composition(p) || composition(q) || role(p) == "l0" || unit(p) == unit(q) {
 			continue
 		}
 		by[i.iface] = append(by[i.iface], i.typ)

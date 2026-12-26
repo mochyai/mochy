@@ -328,3 +328,30 @@ func (s txStore) SaveBackfillState(name, cursor string, completedAt *time.Time) 
 		name, cursor, comp)
 	return err
 }
+
+// SaveBackfillStateCAS atomically advances cursor (and optionally sets
+// completed_at) only when the row is absent or still uncompleted at
+// expectedCursor. Returns advanced=true iff this call inserted or updated the
+// row, independent of database text collation.
+func (s txStore) SaveBackfillStateCAS(name, expectedCursor, nextCursor string, completedAt *time.Time) (bool, error) {
+	var comp any
+	if completedAt != nil {
+		comp = millis(*completedAt)
+	}
+	res, err := query.Of(s.q).Exec(`INSERT INTO files_backfill_state (name, cursor, completed_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET
+			cursor = excluded.cursor,
+			completed_at = COALESCE(files_backfill_state.completed_at, excluded.completed_at)
+		WHERE files_backfill_state.completed_at IS NULL
+		  AND files_backfill_state.cursor = ?`,
+		name, nextCursor, comp, expectedCursor)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
