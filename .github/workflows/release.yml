@@ -1,16 +1,15 @@
 name: release
 
-# A version tag (v*) publishes one release folder on that tag's release:
-# the macOS desktop app for Apple silicon and Intel (ad-hoc signed, with
-# install-desktop.sh), the Linux desktop app for amd64 and arm64 (with
-# install-desktop.sh), the Windows desktop app for amd64 and arm64 (unsigned,
-# with install-desktop.ps1), and the user-machine client with install.sh and
-# install.ps1. One SHA256SUMS covers all of them; each installer looks its own
-# file up in it. The latest release is the default download URL of
-# install-desktop.sh, install-desktop.ps1, and the server's
-# machines.download_url.
-# A manual run builds the same and keeps it as the run's artifact without
-# publishing.
+# A version tag (v*) publishes an 8-asset release folder on that tag's release:
+# 3 desktop GUI packages (Mochy-Desktop-macos-arm64.zip,
+# Mochy-Desktop-windows-x64.zip, Mochy-Desktop-linux-x64.tar.gz), 4 headless
+# CLI binaries (mochy-cli-linux-x64, mochy-cli-linux-arm64,
+# mochy-cli-macos-arm64, mochy-cli-windows-x64.exe), and one combined
+# SHA256SUMS covering all 7 artifacts. Install scripts live in the repository
+# (scripts/desktop/install.{sh,ps1} and scripts/client/install.{sh,ps1}) and
+# are not uploaded as release assets.
+# A manual run builds the same 8 files and keeps them as the run's artifact
+# without publishing.
 on:
   push:
     tags:
@@ -68,18 +67,25 @@ jobs:
       - name: Build the desktop app
         env:
           MOCHY_DEFAULT_WEB_URL: ${{ vars.MOCHY_DEFAULT_WEB_URL }}
-        run: scripts/desktop/build.sh "${{ steps.meta.outputs.version }}" dist/desktop darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
+        run: scripts/desktop/build.sh "${{ steps.meta.outputs.version }}" dist/desktop darwin/arm64 linux/amd64 windows/amd64
 
       - name: Build the user-machine client
-        run: scripts/client/build.sh "${{ steps.meta.outputs.version }}" dist/client
+        run: scripts/client/build.sh "${{ steps.meta.outputs.version }}" dist/client darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 
       - name: Gather the release folder
         run: |
-          mkdir dist/release
-          cp dist/desktop/Mochy-darwin-*.tar.gz dist/desktop/Mochy-linux-*.tar.gz dist/desktop/Mochy-windows-*.zip \
-            dist/desktop/install-desktop.sh dist/desktop/install-desktop.ps1 \
-            dist/client/mochy-* dist/client/install.sh dist/client/install.ps1 dist/release/
+          mkdir -p dist/release
+          cp dist/desktop/Mochy-Desktop-macos-arm64.zip \
+            dist/desktop/Mochy-Desktop-windows-x64.zip \
+            dist/desktop/Mochy-Desktop-linux-x64.tar.gz \
+            dist/client/mochy-cli-linux-x64 \
+            dist/client/mochy-cli-linux-arm64 \
+            dist/client/mochy-cli-macos-arm64 \
+            dist/client/mochy-cli-windows-x64.exe \
+            dist/release/
           cat dist/desktop/SHA256SUMS dist/client/SHA256SUMS > dist/release/SHA256SUMS
+          (cd dist/release && shasum -a 256 -c SHA256SUMS)
+          [ "$(ls -1 dist/release | wc -l | tr -d ' ')" = "8" ]
 
       - name: Keep the release folder
         uses: actions/upload-artifact@v4
@@ -107,6 +113,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "Mochy $GITHUB_REF_NAME"
+          cat > notes.md <<EOF
+          ## Mochy ${GITHUB_REF_NAME}
+
+          ### 一键安装最新桌面客户端
+
+          - **macOS / Linux**：
+            \`\`\`sh
+            curl -fsSL https://raw.githubusercontent.com/${GH_REPO}/main/scripts/desktop/install.sh | sh
+            \`\`\`
+          - **Windows (PowerShell)**：
+            \`\`\`powershell
+            irm https://raw.githubusercontent.com/${GH_REPO}/main/scripts/desktop/install.ps1 | iex
+            \`\`\`
+
+          ### 资产说明
+
+          - **\`Mochy-Desktop-*\`（桌面客户端）**：带图形界面的独立桌面应用，内嵌本机执行器，支持在线模式与本地独立模式无缝切换。
+            - \`Mochy-Desktop-macos-arm64.zip\`：macOS（Apple Silicon）
+            - \`Mochy-Desktop-windows-x64.zip\`：Windows（x64，Windows 11 ARM64 可直接兼容运行）
+            - \`Mochy-Desktop-linux-x64.tar.gz\`：Linux x64（免 cgo 通用预编译包，运行时依赖系统 GTK4 与 WebKitGTK 6.0，兼容 Ubuntu / Debian / Fedora / Arch 等主流桌面；ARM64 桌面或缺少上述依赖的系统请使用 \`mochy-cli-*\` 或参考 \`docs/quickstart.md\` 自行构建）
+          - **\`mochy-cli-*\`（终端客户端）**：单文件无头命令行执行器，适用于无图形界面的服务器或轻量 CLI 配对接入。
+            - \`mochy-cli-linux-x64\` / \`mochy-cli-linux-arm64\` / \`mochy-cli-macos-arm64\` / \`mochy-cli-windows-x64.exe\`
+          - **\`SHA256SUMS\`**：上述 7 个发布文件的 SHA-256 校验清单。
+          EOF
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi
           gh release upload "$GITHUB_REF_NAME" --clobber dist/release/*
