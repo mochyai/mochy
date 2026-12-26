@@ -1,4 +1,3 @@
-/* eslint-disable vue/one-component-per-file -- Each case mounts an isolated composable host. */
 import { mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { expect, it, vi } from 'vitest'

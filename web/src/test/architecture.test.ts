@@ -1,58 +1,23 @@
 // @vitest-environment node
-import { readFileSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import {
+  buildComponentGraphs,
+  collectFiles,
+  extractImports,
+  findCycles,
+} from './architectureChecks'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const isCode = (file: string) => /\.(ts|tsx|vue)$/.test(file) && !/\.(test|spec|d)\.ts$/.test(file)
-function sources(dir: string, include: (file: string) => boolean = isCode): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const file = join(dir, entry.name)
-    if (entry.isDirectory()) return sources(file, include)
-    return include(file) ? [file] : []
-  })
-}
-function imports(file: string): string[] {
-  const source = readFileSync(file, 'utf8')
-  const script = file.endsWith('.vue')
-    ? [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join('\n')
-    : source
-  const parsed = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true)
-  const result: string[] = []
-  function visit(node: ts.Node) {
-    if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-      node.moduleSpecifier &&
-      ts.isStringLiteral(node.moduleSpecifier)
-    )
-      result.push(node.moduleSpecifier.text)
-    if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments[0] &&
-      ts.isStringLiteral(node.arguments[0])
-    )
-      result.push(node.arguments[0].text)
-    ts.forEachChild(node, visit)
-  }
-  visit(parsed)
-  return result.map((target) =>
-    target.startsWith('@/')
-      ? resolve(root, target.slice(2))
-      : target.startsWith('.')
-        ? resolve(dirname(file), target)
-        : target
-  )
-}
 
 describe('dependency boundaries', () => {
   it('keeps shared below features, features below the application shell, and render helpers free of API adapters', () => {
     const violations: string[] = []
-    for (const file of sources(root)) {
+    for (const file of collectFiles(root)) {
       const source = relative(root, file).split(sep).join('/')
-      for (const dependency of imports(file)) {
+      for (const dependency of extractImports(root, file)) {
         if (!dependency.startsWith(root)) continue
         const target = relative(root, dependency).split(sep).join('/')
         // Static assets carry no dependency on application behavior.
@@ -94,7 +59,7 @@ describe('feature dependencies', () => {
   const feature = (path: string) => /^features\/([^/]+)(?:\/|$)/.exec(path)?.[1]
   const edges = new Map<string, string>()
   const graph = new Map<string, Set<string>>()
-  for (const file of sources(root)) {
+  for (const file of collectFiles(root)) {
     const source = relative(root, file).split(sep).join('/')
     const from = feature(source)
     if (!from) continue
@@ -103,7 +68,7 @@ describe('feature dependencies', () => {
       neighbors = new Set()
       graph.set(from, neighbors)
     }
-    for (const dependency of imports(file)) {
+    for (const dependency of extractImports(root, file)) {
       const to = feature(relative(root, dependency).split(sep).join('/'))
       if (to && to !== from) {
         neighbors.add(to)
@@ -125,70 +90,31 @@ describe('feature dependencies', () => {
   })
 
   it('keeps the feature dependency graph acyclic', () => {
-    let nextIndex = 0
-    const index = new Map<string, number>()
-    const lowlink = new Map<string, number>()
-    const onStack = new Set<string>()
-    const stack: string[] = []
-    const cycles: string[][] = []
-
-    const strongConnect = (node: string) => {
-      const nodeIndex = nextIndex++
-      let nodeLow = nodeIndex
-      index.set(node, nodeIndex)
-      lowlink.set(node, nodeLow)
-      stack.push(node)
-      onStack.add(node)
-
-      for (const neighbor of graph.get(node) ?? []) {
-        const neighborIndex = index.get(neighbor)
-        if (neighborIndex === undefined) {
-          strongConnect(neighbor)
-          const neighborLow = lowlink.get(neighbor) ?? nodeLow
-          if (neighborLow < nodeLow) nodeLow = neighborLow
-          lowlink.set(node, nodeLow)
-        } else if (onStack.has(neighbor)) {
-          if (neighborIndex < nodeLow) nodeLow = neighborIndex
-          lowlink.set(node, nodeLow)
-        }
-      }
-
-      if (nodeLow === nodeIndex) {
-        const component: string[] = []
-        let member: string | undefined
-        do {
-          member = stack.pop()
-          if (member === undefined) break
-          onStack.delete(member)
-          component.push(member)
-        } while (member !== node)
-        if (component.length > 1) cycles.push(component.sort())
-      }
-    }
-
-    for (const node of [...graph.keys()].sort()) {
-      if (!index.has(node)) strongConnect(node)
-    }
-    expect(cycles).toEqual([])
+    expect(findCycles(graph)).toEqual([])
   })
 })
 
-describe('component domain boundaries', () => {
+describe('component domain boundaries and cycles', () => {
   // settings and environments must not pull in chat components; shared primitives belong in
   // shared/ui. Recorded legacy edges may only shrink as remaining controls migrate to shared/ui.
   const allowedChatImports = [
     'components/settings/agents/AgentDetailPage.vue -> components/chat/agent/ThinkingControl.vue',
   ]
+  // Exact top-level component-domain SCCs that exist today (solely due to allowedChatImports
+  // above). Any new 2+ domain cycle or expansion of {chat, settings} fails immediately.
+  const allowedDomainCycles: string[][] = [['chat', 'settings']]
   const chatImports = new Set<string>()
-  for (const file of sources(root)) {
+  for (const file of collectFiles(root)) {
     const source = relative(root, file).split(sep).join('/')
     if (!/^components\/(settings|environments)\//.test(source)) continue
-    for (const dependency of imports(file)) {
+    for (const dependency of extractImports(root, file)) {
       if (!dependency.startsWith(root)) continue
       const target = relative(root, dependency).split(sep).join('/')
       if (target.startsWith('components/chat/')) chatImports.add(`${source} -> ${target}`)
     }
   }
+
+  const { fileGraph, domainGraph } = buildComponentGraphs(root)
 
   it('keeps components/settings and components/environments free of new components/chat imports', () => {
     expect([...chatImports].filter((edge) => !allowedChatImports.includes(edge)).sort()).toEqual([])
@@ -198,11 +124,19 @@ describe('component domain boundaries', () => {
     expect(allowedChatImports.filter((edge) => !chatImports.has(edge))).toEqual([])
   })
 
+  it('keeps the components/ file-level import graph strictly acyclic', () => {
+    expect(findCycles(fileGraph)).toEqual([])
+  })
+
+  it('keeps top-level component-domain SCCs confined to recorded legacy cycles', () => {
+    expect(findCycles(domainGraph)).toEqual(allowedDomainCycles)
+  })
+
   it('keeps the two chat compatibility shims as pure wrappers over shared/ui', () => {
     const shims = ['components/chat/PillToggle.vue', 'components/chat/agent/AgentAvatar.vue']
     const violations: string[] = []
     for (const shim of shims) {
-      for (const dependency of imports(resolve(root, shim))) {
+      for (const dependency of extractImports(root, resolve(root, shim))) {
         if (!dependency.startsWith(root)) continue
         const target = relative(root, dependency).split(sep).join('/')
         if (!target.startsWith('shared/ui/')) violations.push(`${shim} -> ${target}`)
@@ -218,7 +152,7 @@ describe('component domain boundaries', () => {
 describe('backdrop-filter pairs', () => {
   it('puts -webkit-backdrop-filter before backdrop-filter in every rule', () => {
     const violations: string[] = []
-    for (const file of sources(root, (f) => /\.(css|vue)$/.test(f))) {
+    for (const file of collectFiles(root, (f) => /\.(css|vue)$/.test(f))) {
       const source = readFileSync(file, 'utf8')
       for (const block of source.matchAll(/\{([^{}]*)\}/g)) {
         const body = block[1] ?? ''

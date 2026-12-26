@@ -35,22 +35,22 @@
       <!-- A model in the list opens its page; one that is not is only named. -->
       <div class="ms-rows">
         <component
-          :is="catalog.getModelById(id) ? 'button' : 'div'"
-          v-for="id in official.models"
-          :key="id"
-          :type="catalog.getModelById(id) ? 'button' : undefined"
+          :is="catalog.getModelById(modelId) ? 'button' : 'div'"
+          v-for="modelId in official.models"
+          :key="modelId"
+          :type="catalog.getModelById(modelId) ? 'button' : undefined"
           class="ms-row"
-          @click="catalog.getModelById(id) && openModel(id)"
+          @click="catalog.getModelById(modelId) && openModel(modelId)"
         >
-          <AgentAvatar :model-id="id" size="md" :mark="false" />
+          <AgentAvatar :model-id="modelId" size="md" :mark="false" />
           <span class="ms-row-main">
             <span class="ms-row-title"
-              ><span>{{ id }}</span></span
+              ><span>{{ modelId }}</span></span
             >
-            <LinkedModel :name="modelName(id)" />
+            <LinkedModel :name="modelName(modelId)" />
           </span>
           <ChevronRight
-            v-if="catalog.getModelById(id)"
+            v-if="catalog.getModelById(modelId)"
             :size="16"
             class="ms-chevron"
             aria-hidden="true"

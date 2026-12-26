@@ -1,8 +1,8 @@
 <template>
   <div v-if="creating || model" class="ms-body">
     <ModelCardHeader
-      ref="cardHeaderRef"
       :id="draft.id"
+      ref="cardHeaderRef"
       :creating="creating"
       :id-locked="!!createdId"
       :id-problem="idProblem"

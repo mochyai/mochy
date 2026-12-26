@@ -46,19 +46,21 @@ export default tseslint.config(
     rules: {
       // TypeScript 规则
       '@typescript-eslint/no-unused-vars': [
-        'warn',
+        'error',
         {
           argsIgnorePattern: '^_',
           varsIgnorePattern: '^_',
         },
       ],
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/explicit-function-return-type': 'off',
-      '@typescript-eslint/no-non-null-assertion': 'warn',
+      // noUncheckedIndexedAccess makes indexed reads on length-checked arrays,
+      // typed arrays, and v-model drafts legitimately require `!`.
+      '@typescript-eslint/no-non-null-assertion': 'off',
 
       // Vue 规则
       'vue/multi-word-component-names': 'off',
-      'vue/no-v-html': 'warn',
+      'vue/no-v-html': 'error',
       'vue/require-default-prop': 'off',
       'vue/html-self-closing': [
         'warn',
@@ -72,10 +74,19 @@ export default tseslint.config(
       ],
 
       // 通用规则
-      'no-console': ['warn', { allow: ['warn', 'error'] }],
-      'no-debugger': 'warn',
-      'prefer-const': 'warn',
+      'no-console': ['error', { allow: ['warn', 'error'] }],
+      'no-debugger': 'error',
+      'prefer-const': ['error', { ignoreReadBeforeAssign: true }],
       'no-var': 'error',
+    },
+  },
+
+  // 单测与测试辅助模块允许在单文件内定义多个轻量 stub 组件
+  {
+    files: ['src/**/*.{test,spec}.ts', 'src/test/**/*.ts'],
+    rules: {
+      'vue/one-component-per-file': 'off',
+      'vue/require-prop-types': 'off',
     },
   },
 

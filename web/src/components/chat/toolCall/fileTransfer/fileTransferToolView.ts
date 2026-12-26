@@ -6,7 +6,45 @@ import type {
 import { getBooleanField, getNumberField, getStringField, isPlainObject } from '../toolCallFormat'
 import { displayFilePath, resourcePathBadge } from '../toolFilePath'
 import { getUrlHost } from '../webSearch/webSearchResults'
-import type { FriendlyCloudObjectView, FriendlyCloudSyncView } from '../toolCallFriendly'
+
+export type FriendlyCloudSyncDirection = 'pull' | 'push' | 'copy'
+
+export interface FriendlyCloudSyncView {
+  kind: 'cloud-sync'
+  displayName: '拉取云端文件' | '推送到云端' | '复制文件'
+  direction: FriendlyCloudSyncDirection
+  source: string
+  target: string
+  scopeBadge?: '文件空间' | '会话附件' | ''
+  hasResult: boolean
+  newCount: number
+  updatedCount: number
+  unchangedCount: number
+  errorCount: number
+  files: string[]
+  createdEnvironment: boolean
+  progress?: ToolProgressMeta
+}
+
+export type FriendlyCloudObjectAction = 'link' | 'info' | 'delete'
+
+export interface FriendlyCloudObjectView {
+  kind: 'cloud-object'
+  displayName: '生成下载链接' | '查看云端文件信息' | '查看文件信息' | '删除云端文件'
+  action: FriendlyCloudObjectAction
+  path: string
+  scopeBadge?: '文件空间' | '会话附件' | ''
+  fileId?: string
+  // Only http(s) or app-relative /api links; anything else is not rendered as a link.
+  url: string
+  host: string
+  expiresInSeconds: number
+  permanent?: boolean
+  size: number
+  contentType: string
+  modTime: string
+  hasResult: boolean
+}
 
 export interface FriendlyFileMoveView {
   kind: 'file-move'

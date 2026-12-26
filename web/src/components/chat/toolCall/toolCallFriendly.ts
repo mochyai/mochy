@@ -1,4 +1,4 @@
-import { splitEditStrings } from './editDiff/editDiff'
+import { splitEditStrings, type FriendlyEditItem, type FriendlyEditLine } from './editDiff/editDiff'
 import {
   extractToolResultError,
   isTodoWriteToolName,
@@ -36,6 +36,10 @@ import {
 } from './webSearch/webSearchResults'
 import {
   buildUnifiedFileToolView,
+  type FriendlyCloudObjectAction,
+  type FriendlyCloudObjectView,
+  type FriendlyCloudSyncDirection,
+  type FriendlyCloudSyncView,
   type FriendlyFileDeleteView,
   type FriendlyFileMoveView,
 } from './fileTransfer/fileTransferToolView'
@@ -139,25 +143,7 @@ export interface FriendlyWriteView {
   resultSummary: string
 }
 
-export interface FriendlyEditItem {
-  id: string
-  index: number
-  startLine: number
-  oldString: string
-  newString: string
-  oldLines: FriendlyEditLine[]
-  newLines: FriendlyEditLine[]
-  oldPreview: string
-  newPreview: string
-  summary: string
-  replaceAll: boolean
-}
-
-export interface FriendlyEditLine {
-  id: string
-  lineNumber: string
-  text: string
-}
+export type { FriendlyEditItem, FriendlyEditLine }
 
 export interface FriendlyEditView {
   kind: 'edit'
@@ -241,23 +227,11 @@ export interface FriendlyAskUserView {
   questions: AskUserQuestionSpec[]
 }
 
-export type FriendlyCloudSyncDirection = 'pull' | 'push' | 'copy'
-
-export interface FriendlyCloudSyncView {
-  kind: 'cloud-sync'
-  displayName: '拉取云端文件' | '推送到云端' | '复制文件'
-  direction: FriendlyCloudSyncDirection
-  source: string
-  target: string
-  scopeBadge?: '文件空间' | '会话附件' | ''
-  hasResult: boolean
-  newCount: number
-  updatedCount: number
-  unchangedCount: number
-  errorCount: number
-  files: string[]
-  createdEnvironment: boolean
-  progress?: ToolProgressMeta
+export type {
+  FriendlyCloudObjectAction,
+  FriendlyCloudObjectView,
+  FriendlyCloudSyncDirection,
+  FriendlyCloudSyncView,
 }
 
 export type FriendlyStdinAction = 'write' | 'poll' | 'stop'
@@ -271,26 +245,6 @@ export interface FriendlySkillView {
   hasResult: boolean
   // An instruction-only skill brings no directory or files along.
   hasBundle: boolean
-}
-
-export type FriendlyCloudObjectAction = 'link' | 'info' | 'delete'
-
-export interface FriendlyCloudObjectView {
-  kind: 'cloud-object'
-  displayName: '生成下载链接' | '查看云端文件信息' | '查看文件信息' | '删除云端文件'
-  action: FriendlyCloudObjectAction
-  path: string
-  scopeBadge?: '文件空间' | '会话附件' | ''
-  fileId?: string
-  // Only http(s) or app-relative /api links; anything else is not rendered as a link.
-  url: string
-  host: string
-  expiresInSeconds: number
-  permanent?: boolean
-  size: number
-  contentType: string
-  modTime: string
-  hasResult: boolean
 }
 
 export interface FriendlyTaskStopView {

@@ -22,7 +22,7 @@
     "e2e:report": "playwright show-report",
     "test:e2e:live": "node --test scripts/verify-live-report.test.mjs && playwright test -c playwright.live.config.ts",
     "type-check": "vue-tsc --noEmit",
-    "lint": "eslint src",
+    "lint": "eslint src --max-warnings=0",
     "lint:fix": "eslint src --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,vue,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,vue,css,json}\"",

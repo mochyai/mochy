@@ -182,6 +182,7 @@ export function useAuth() {
     if (initPromise) return initPromise
     let current: Promise<void> | undefined
     let failed = false
+    // eslint-disable-next-line prefer-const -- referenced inside onFailed callback before assignment completes
     current = runInitAuth(returnTo, () => {
       failed = true
       if (current && initPromise === current) initPromise = null
@@ -297,6 +298,7 @@ export function useAuth() {
     removeAppStorage('authUser')
 
     let currentLogout: Promise<void> | undefined
+    // eslint-disable-next-line prefer-const -- self-referenced inside async finally block before assignment
     currentLogout = (async () => {
       try {
         // Revoke while the auth cookie is still valid, and notify the user's other tabs.

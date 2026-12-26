@@ -79,6 +79,7 @@ export const useAgentStore = defineStore('agent', () => {
       return activeFetch.finally(finishForeground)
     }
     let loop!: Promise<boolean>
+    // eslint-disable-next-line prefer-const -- self-referenced inside async finally block before assignment
     loop = (async (): Promise<boolean> => {
       let lastOk = true
       while (true) {

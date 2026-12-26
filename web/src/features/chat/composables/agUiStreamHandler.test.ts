@@ -1886,7 +1886,7 @@ describe('createAgUiStreamHandler', () => {
       handler.handleEvent({ type: 'REASONING_MESSAGE_END', messageId: 'rm1' })
       handler.handleEvent({ type: 'REASONING_END', messageId: 'r1' })
 
-      let msg = findAssistant(messagesMap, 'conv-1')
+      const msg = findAssistant(messagesMap, 'conv-1')
       expect(msg?.reasoning_content).toBe('Let me think...')
       expect(msg?.reasoningStatus).toBe('done')
 
