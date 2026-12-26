@@ -17,7 +17,7 @@ import (
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
-const wantJSONNotFound = `{"code":"NOT_FOUND","error":"not found"}`
+const wantJSONNotFound = `{"error":"NOT_FOUND","message":"not found"}`
 
 type noIdentity struct{}
 

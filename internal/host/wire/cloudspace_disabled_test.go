@@ -700,8 +700,11 @@ func fallback(t *testing.T, p *wireProc, method, path, body string) (int, bool) 
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	var out struct {
-		Code string `json:"code"`
+		Error   string `json:"error"`
+		Message string `json:"message"`
 	}
-	_ = json.Unmarshal(b, &out)
-	return resp.StatusCode, resp.StatusCode == http.StatusNotFound && out.Code == "NOT_FOUND"
+	if err := json.Unmarshal(b, &out); err != nil {
+		return resp.StatusCode, false
+	}
+	return resp.StatusCode, resp.StatusCode == http.StatusNotFound && out.Error == "NOT_FOUND" && out.Message != ""
 }
