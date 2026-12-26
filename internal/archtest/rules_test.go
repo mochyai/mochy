@@ -153,7 +153,11 @@ func pureLanguage(p string) bool {
 // eino's model/schema types, and the tools implemented as eino tools. memory's
 // and monitor's tools are eino's too.
 var einoPkgs = []string{
-	"msg", "toolrt", "model/app", "model/data/protocol", "run/app/loop",
+	"msg", "toolrt", "model/app",
+	"model/data/protocol", "model/data/protocol/codec", "model/data/protocol/pureimage",
+	"model/data/protocol/chat", "model/data/protocol/responses",
+	"model/data/protocol/anthropic", "model/data/protocol/gemini",
+	"run/app/loop",
 	"tools/app", "inbox/tool", "agent/skilltool", "run/delegatetool",
 	"memory/tool", "monitor/tool", "titles/app", "titles/tool",
 }
@@ -174,13 +178,12 @@ var thirdParty = map[string][]string{
 	// bound their requests and memory with x/sync's group and weighted
 	// semaphore.
 	"tools/app": {"golang.org/x/net/html", "golang.org/x/sync"},
-	// The Gemini row takes only genai's types, its requests' and the error
-	// value, and sends and reads the API itself. The openai-family rows are
-	// built on the official SDK: Chat Completions is only in its root
-	// package, which the Responses row shares; the Messages API row on the
-	// Anthropic SDK's message service, which its root package holds.
-	"model/data/protocol": {"google.golang.org/genai", "github.com/openai/openai-go/v3",
-		"github.com/anthropics/anthropic-sdk-go"},
+	// Each wire-protocol adapter subpackage owns only its vendor SDK; the
+	// shared codec, pureimage, and root protocol packages import none.
+	"model/data/protocol/chat":      {"github.com/openai/openai-go/v3"},
+	"model/data/protocol/responses": {"github.com/openai/openai-go/v3"},
+	"model/data/protocol/anthropic": {"github.com/anthropics/anthropic-sdk-go"},
+	"model/data/protocol/gemini":    {"google.golang.org/genai"},
 	// Tool parameters close their objects on eino's JSON Schema type.
 	"toolrt": {"github.com/eino-contrib/jsonschema"},
 	// The Redis hint bus is written on go-redis.
@@ -218,7 +221,8 @@ var thirdParty = map[string][]string{
 // own tests, the server's smoke test and the two-server e2e; getsid for
 // hostexec's session test, which syscall has on darwin only.
 var testThirdParty = map[string][]string{redisBus: {miniredis}, "cmd/server": {miniredis}, "e2e": {miniredis},
-	"machine/hostexec": {"golang.org/x/sys/unix"}, "cmd/mochy": {"github.com/gorilla/websocket"}}
+	"machine/hostexec": {"golang.org/x/sys/unix"}, "cmd/mochy": {"github.com/gorilla/websocket"},
+	"model/data/protocol": {"google.golang.org/genai"}}
 
 const eino = "github.com/cloudwego/eino"
 

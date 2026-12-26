@@ -35,7 +35,7 @@
 
 - 事实：每次请求都发 max_tokens：按内置模型表取默认值和上限（未知模型 32k/128k）；可以被远程配置、网关 `/v1/models` 返回的 max_tokens（≥ 4096）、环境变量 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`（不超过上限）覆盖。`stop_reason=max_tokens` 时不提高上限，而是注入 “Output token limit hit. Resume directly…” 让模型接着写，最多 3 次。遇到 “input length and max_tokens exceed context limit” 的 400 时，把 max_tokens 设成 `上限 − 输入 − 1000` 重试，小于 3000 就报错。自动压缩预留 `min(最大输出, 20000)`。
 - 后果：适配 Anthropic 协议时，max_tokens 的取值和超窗口处理可以直接参照这一套。
-- 我们的处理：Anthropic 格式已基于官方 `anthropic-sdk-go` 落地在 `model/data/protocol/claude.go`：`claudeDefaultMaxOutput` 默认请求 128k（若目录记录了更小的 `max_output` 则向下钳位），`claudeFit` 解析超窗口 400 并返回 `app.OutputTooLong`，`model/app/fitoutput.go` 按 `window - input - 1000`（下限 `claudeMinOutput = 3000`）缩小预算重试一次，不足则按上下文超长处理；细节见 [model-protocols.md](model-protocols.md) 的“max_tokens 必填”。
+- 我们的处理：Anthropic 格式已基于官方 `anthropic-sdk-go` 落地在 `model/data/protocol/anthropic/claude.go`：`claudeDefaultMaxOutput` 默认请求 128k（若目录记录了更小的 `max_output` 则向下钳位），`claudeFit` 解析超窗口 400 并返回 `app.OutputTooLong`，`model/app/fitoutput.go` 按 `window - input - 1000`（下限 `claudeMinOutput = 3000`）缩小预算重试一次，不足则按上下文超长处理；细节见 [model-protocols.md](model-protocols.md) 的“max_tokens 必填”。
 - 适用：Claude Code 2.1.283。
 
 ### 重试参数

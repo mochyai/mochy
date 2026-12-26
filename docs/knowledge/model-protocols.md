@@ -15,7 +15,7 @@
 
 - 事实：各家 Go SDK（OpenAI、Anthropic、genai）都只能配 base URL，不能配完整端点；但都接受注入的 `HTTPClient`（OpenAI 和 Anthropic 另有 middleware）。Gemini 的模型名在 URL 路径里，流式请求是 `…/models/{model}:streamGenerateContent?alt=sse`。
 - 后果：要接路径不标准的网关，只靠 base URL 拼不出来。
-- 我们的处理：`model/data/protocol/endpoint.go` 的 `withEndpoint` 在这次请求的 transport 上把 SDK 拼出的 URL 换成配置的完整端点，`{model}` 和 `{method}`（冒号后面那段，比如 `streamGenerateContent`）按请求填入，SDK 加的查询参数（如 `alt=sse`）保留。只包这一次请求的 transport，不碰全局（见 [go-runtime.md](go-runtime.md) 的 DefaultTransport 一条）。
+- 我们的处理：`model/data/protocol/codec/endpoint.go` 的 `WithEndpoint` 在这次请求的 transport 上把 SDK 拼出的 URL 换成配置的完整端点，`{model}` 和 `{method}`（冒号后面那段，比如 `streamGenerateContent`）按请求填入，SDK 加的查询参数（如 `alt=sse`）保留。只包这一次请求的 transport，不碰全局（见 [go-runtime.md](go-runtime.md) 的 DefaultTransport 一条）。
 - 适用：2026-11 各 SDK 版本。
 
 ### 中途断流和空响应要先重测再定性
@@ -96,14 +96,14 @@
 
 - 事实：Chat Completions 协议里 role=tool 的消息只收文本，不能带图片。
 - 后果：工具结果里的截图、读取的图片发不过去。
-- 我们的处理：`model/data/protocol/toolimages.go` 的 `hoistModel`：工具结果保留文字，图片移到紧跟在这组工具结果后面的一条 user 消息里，这样工具结果仍然紧挨着它的调用。
+- 我们的处理：`model/data/protocol/codec/toolimages.go` 的 `hoistModel`：工具结果保留文字，图片移到紧跟在这组工具结果后面的一条 user 消息里，这样工具结果仍然紧挨着它的调用。
 - 适用：Chat Completions 协议。
 
 ### 厂商私有字段不能跨端点带
 
 - 事实：思考签名、`thought_signature` 这类字段由产生它的端点签发，换一个端点或模型就可能验不过。
 - 后果：带着别的端点的私有字段去请求，可能直接 400，且之后这个会话每次都挂。
-- 我们的处理：`model/data/protocol/origin.go` 的 `originModel` 给每条输出记下产生它的端点；发请求时，来自别的端点的消息去掉私有字段。
+- 我们的处理：`model/data/protocol/codec/origin.go` 的 `originModel` 给每条输出记下产生它的端点；发请求时，来自别的端点的消息去掉私有字段。
 - 适用：通用。
 
 ### 回复里正文总在工具调用之前
@@ -130,7 +130,7 @@
   - 豆包 Seed 2.x：`thinking.type` enabled/disabled，effort minimal..high，xhigh 和 max 按 high 处理。
   - MiMo V2.6：`thinking.type` enabled/disabled，没有 effort。
 - 后果：按模型名猜参数会发错，轻则静默无效，重则 400。
-- 我们的处理：家族和官方档位表在 `model/domain/family.go`，`Family.Levels(format)` 给出协议可发送的档位，接口和请求编码共用；自定义阶梯优先。Chat Completions 的字段编码在 `model/data/protocol/chatthinking.go`（`chatFamilies`）。显式 `auto` 保留到编码层，有自动模式的家族发送对应参数；未设置仍按模型配置的默认值处理。只按最新一代写，不为旧代际按名字留分支。
+- 我们的处理：家族和官方档位表在 `model/domain/family.go`，`Family.Levels(format)` 给出协议可发送的档位，接口和请求编码共用；自定义阶梯优先。Chat Completions 的字段编码在 `model/data/protocol/codec/chatthinking.go`（`chatFamilies`）。显式 `auto` 保留到编码层，有自动模式的家族发送对应参数；未设置仍按模型配置的默认值处理。只按最新一代写，不为旧代际按名字留分支。
 - 适用：2026-11-01 查的官方文档。新模型发布后要重查。
 
 ### 档位用词不统一
@@ -158,7 +158,7 @@
 
 - 事实：OpenRouter 对所有模型统一用 `reasoning: {effort | max_tokens | enabled | exclude}`，`GET /api/v1/models` 公开每个模型的 `reasoning.supported_efforts`、`mandatory`、`default_effort`；模型不支持的档位它自己就近映射。Claude 的 effort 它按 max_tokens 的比例换算成 budget（max/xhigh 0.95、high 0.8、medium 0.5、low 0.2、minimal 0.1）。它公开的档位和我们的家族表基本一致。
 - 后果：给 OpenRouter 再按别的协议发一套思考字段是多余的。
-- 我们的处理：`model/data/protocol/chat_openrouter.go` 的 `openRouterReasoning`：档位先落到家族官方档位，off 发 `enabled: false`，没有 effort 词的家族只发 `enabled`。
+- 我们的处理：`model/data/protocol/chat/chat_openrouter.go` 的 `openRouterReasoning`：档位先落到家族官方档位，off 发 `enabled: false`，没有 effort 词的家族只发 `enabled`。
 - 适用：2026-11 文档。
 
 ## Anthropic（Claude）
@@ -167,14 +167,14 @@
 
 - 事实：当前 Claude 模型不发 thinking 字段时仍会思考。Opus、Sonnet 收到 `thinking: {type: "disabled"}` 返回 400，只有 Haiku 收。另外，不发 thinking 时，部分上游会把模型的思考当成 `text_delta` 混进正文流（Anthropic 协议流式，官方链路没有这个问题）。
 - 后果：以为“不发就是关”，结果模型照样思考；遇到会漏思考的上游，思考内容直接出现在回复正文里。
-- 我们的处理：`model/data/protocol/claude.go` 的 `claudeThinking` 统一处理：解析为 `off` 时显式发 `thinking: {type: "disabled"}`，其他情况（含未设置和 `auto`）一律发 `adaptive`（Opus/Sonnet 档位表里没有 `off`，选“关”会落到 `low`），有 effort 的家族写入 `output_config.effort`。即使这样，部分上游在关档时仍会漏，只能等上游修。
+- 我们的处理：`model/data/protocol/anthropic/claude.go` 的 `claudeThinking` 统一处理：解析为 `off` 时显式发 `thinking: {type: "disabled"}`，其他情况（含未设置和 `auto`）一律发 `adaptive`（Opus/Sonnet 档位表里没有 `off`，选“关”会落到 `low`），有 effort 的家族写入 `output_config.effort`。即使这样，部分上游在关档时仍会漏，只能等上游修。
 - 适用：Claude 5.x，2026-11。早先的观察记录写过“关思考就是不发 thinking 字段”，和官方文档、旧系统代码都对不上，以代码为准。
 
 ### adaptive 的 display 默认不给思考文本
 
 - 事实：Claude 5 系列 adaptive 模式的 `display` 默认是 omitted：回复里有签名，但思考文本是空的。
 - 后果：思考过程存不下来。曾经线上一天 79 条回复都有签名，没有一条有思考文本。
-- 我们的处理：`model/data/protocol/claude.go` 的 `claudeThinking` 发 `adaptive` 时显式设 `Display: "summarized"`。
+- 我们的处理：`model/data/protocol/anthropic/claude.go` 的 `claudeThinking` 发 `adaptive` 时显式设 `Display: "summarized"`。
 - 适用：Claude 5.x，2026-10。
 
 ### 思考签名：只验签名，伪造会毒死会话
@@ -321,7 +321,7 @@ Neon 的输入与输出共用 1,048,576 tokens，支持 low、medium、high、xh
 
 - 事实：Google 从 2026-06-16 起收紧入参校验：纯文本模型的请求里 `responseModalities` 含 IMAGE 或 AUDIO 直接 400；出图模型不填也默认出图。
 - 后果：图省事“全开”所有模态，纯文本模型全部报错。
-- 我们的处理：`model/data/protocol/gemini.go` 的 Gemini 请求一律不设 `responseModalities`，跟随模型默认。
+- 我们的处理：`model/data/protocol/gemini/gemini.go` 的 Gemini 请求一律不设 `responseModalities`，跟随模型默认。
 - 适用：2026-06 之后。
 
 ### 关思考要发 low
@@ -358,7 +358,7 @@ Neon 的输入与输出共用 1,048,576 tokens，支持 low、medium、high、xh
 - 后果：错误事件和截断到不了我们的判断，分类也拿不到错误码。
 - 我们的处理：Gemini 行只用 genai 的类型（请求的 Content、Part、配置，回复的 grounding 网页和枚举，错误值 `APIError`），HTTP 和流自己做：
   - 请求照旧经 map 编码。生产路径上消息映射和思考参数与旧客户端相同，其余差异逐项见 PR 描述，其中包括缺签名的首个调用另带的占位签名（见上文）；请求体里的数字（包括工具声明和输出的 schema）保留原写法和精度；经 WithTools 绑定时不再隐含 toolConfig AUTO（生产没有调用方）。行自己只设 Content-Type 和 key 两个头，不再发 genai 的 UA 和 `x-goog-api-client`；`User-Agent: Mochy` 和其他各行一样由 model 的渠道公共头（`channelHeader`）统一设上；base 为空时显式用官方地址，不读环境变量。
-  - 流用共用的分帧器（`model/data/protocol/sse.go` 的 `maxSSEEvent` 单个事件上限 64 MiB，计整个事件、不套整条流 24 MiB 上限；2026-11-29 唯一一次流式出图里图的 base64 和它的签名在同一个事件里，事件是原图的约 4.2 倍，比例不变的话装得下约 15 MiB 的单张图，没测过这么大的图；流首的一个 UTF-8 BOM 去掉，否则第一帧会被当成未知字段跳过），读到流尾；只走 `generateContent` 的非流式出图回复按 `maxImageResponseBytes`（24 MiB，`model/data/protocol/image_limits.go`）封顶，普通非流式 JSON 回复按 `maxJSONReplyBytes`（64 MiB，`model/data/protocol/upstream.go`）封顶（见 `model/data/protocol/gemini.go`）；见过有效的终因才算完整，之前流断判中断，不发 finishReason 的中转因此每次都失败。200 但不是 `text/event-stream` 的回复报错，缺 MIME 也报错：一个不规范却能用的中转会因此失败。这两条都是新的拒绝。
+  - 流用共用的分帧器（`model/data/protocol/codec/sse.go` 的 `maxSSEEvent` 单个事件上限 64 MiB，计整个事件、不套整条流 24 MiB 上限；2026-11-29 唯一一次流式出图里图的 base64 和它的签名在同一个事件里，事件是原图的约 4.2 倍，比例不变的话装得下约 15 MiB 的单张图，没测过这么大的图；流首的一个 UTF-8 BOM 去掉，否则第一帧会被当成未知字段跳过），读到流尾；只走 `generateContent` 的非流式出图回复按 `MaxImageResponseBytes`（24 MiB，`model/data/protocol/codec/image_limits.go`）封顶，普通非流式 JSON 回复按 `MaxJSONReplyBytes`（64 MiB，`model/data/protocol/codec/upstream.go`）封顶（见 `model/data/protocol/gemini/gemini.go`）；见过有效的终因才算完整，之前流断判中断，不发 finishReason 的中转因此每次都失败。200 但不是 `text/event-stream` 的回复报错，缺 MIME 也报错：一个不规范却能用的中转会因此失败。这两条都是新的拒绝。
   - 每块先单独交出用量，再判错误（带原始 data），再判被拦截的 prompt（明确的 blockReason 归为内容过滤），最后读第一个候选。HTTP 错误按 genai 的规则构造 `APIError`，各入口都不加前缀；分类读的是 egress 观测到的正文前 64 KiB，不是错误文本，200 里的错误才按错误文本分类。
 - 适用：genai v1.70.0。
 
@@ -403,7 +403,7 @@ Neon 的输入与输出共用 1,048,576 tokens，支持 low、medium、high、xh
 
 - 事实：eino-ext deepseek 客户端（v0.1.7）遇到 UserInputMultiContent 里的非文本部分（比如图片）直接返回错误。
 - 后果：图片一旦落进历史，这个会话之后每一轮都失败。
-- 我们的处理：deepseek 格式和 openai 格式共用同一个 Chat Completions 客户端（`model/data/protocol/chat.go` 的 `chatCompletions`）。
+- 我们的处理：deepseek 格式和 openai 格式共用同一个 Chat Completions 客户端（`model/data/protocol/chat/chat.go` 的 `ChatCompletions`）。
 - 适用：eino-ext deepseek v0.1.7。
 
 聚合渠道中，每个来源各自解析协议、endpoint 和上游模型名。公开模型的消息仍按实际来源隔离 provider Extras，避免把一个来源签发的思考签名回传到另一个来源。详见[聚合渠道配置示例](../aggregate-channel-plan.md#9-部署配置示例)。
