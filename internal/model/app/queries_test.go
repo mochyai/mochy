@@ -8,6 +8,7 @@ import (
 
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -119,7 +120,7 @@ func TestCatalogUseCases(t *testing.T) {
 
 type runModelListing struct{ ListingQuery }
 
-func (runModelListing) Models(_ context.Context, owner kernel.OwnerID) ([]ModelEntry, error) {
+func (runModelListing) Models(_ context.Context, owner kernel.OwnerID) ([]control.ModelEntry, error) {
 	if owner != "alice" {
 		return nil, ErrNotFound
 	}

@@ -326,7 +326,7 @@ func TestAggregateChannelSendShiftAndSendTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.routes.order = []domain.ChannelID{"managed:public", "own"}
-		return e, s.entries[0].group.sources.Keys()
+		return e, firstGroupSourceKeys(s)
 	}
 
 	t.Run("failed source send duration shifts innerStarted so next source keeps full TTFT budget", func(t *testing.T) {

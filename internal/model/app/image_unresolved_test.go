@@ -52,7 +52,7 @@ func TestUnresolvedImageErrorsOrFallsBackToLink(t *testing.T) {
 			cand := domain.Candidate{Channel: "ch-1", Format: domain.FormatOpenAI, InlineImages: c.inline}
 			in := blobMessages()
 			if c.refused {
-				cl.media.refuse(cand.Channel)
+				cl.media.Refuse(cand.Channel)
 				// The trailing user message makes this an oversized historical
 				// image. It must be explained in place without re-signing.
 				history, linked, err := cl.prepare(t.Context(), cand, in)

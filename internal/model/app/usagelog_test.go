@@ -152,6 +152,10 @@ type staticDefaultModel struct {
 	model *domain.CatalogModel
 }
 
+func (r staticDefaultModel) Materialized(context.Context, kernel.OwnerID) (bool, error) {
+	return true, nil
+}
+
 func (r staticDefaultModel) ModelByKey(context.Context, domain.Scope, string) (*domain.CatalogModel, error) {
 	return r.model, nil
 }
@@ -165,8 +169,7 @@ func TestDefaultModelAttribution(t *testing.T) {
 			e := newBindEnv(t, "a")
 			d := NewDefaults(DeploymentDefaults{DefaultModel: "default"},
 				staticDefaultModel{model: domain.RestoreCatalogModel(e.routes.model)})
-			d.done.Store(owner, struct{}{})
-			e.router.opts.defaults = d
+			e.router.opts.Defaults = d
 			e.spec.Model = ""
 
 			var begins []usageapp.BeginInput

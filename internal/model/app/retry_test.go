@@ -416,7 +416,7 @@ func TestSwitchChannelDuringRetries(t *testing.T) {
 	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.warm("a")
-	e.router.opts.backoff = func(int) time.Duration { return time.Hour }
+	e.router.opts.Backoff = func(int) time.Duration { return time.Hour }
 	e.sender.script["a"] = failing(1, 503, overloaded)
 	log := noticeLog{onRetry: func(Retry) {
 		if err := e.router.SwitchNow(context.Background(), owner, "b1", "m1", "a", ""); err != nil {
@@ -443,7 +443,7 @@ func TestSwitchChannelToAProvider(t *testing.T) {
 	t.Parallel()
 	e := newBindEnv(t, "a", "b", "c")
 	e.warm("a")
-	e.router.opts.backoff = func(int) time.Duration { return time.Hour }
+	e.router.opts.Backoff = func(int) time.Duration { return time.Hour }
 	e.sender.script["a"] = failing(11, 503, overloaded)
 	e.sender.script["b"] = failing(11, 503, overloaded)
 	log := noticeLog{onRetry: func(Retry) {
@@ -467,7 +467,7 @@ func TestStaleSwitchRequestIsDropped(t *testing.T) {
 	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.warm("a")
-	e.router.opts.backoff = func(int) time.Duration { return 30 * time.Millisecond }
+	e.router.opts.Backoff = func(int) time.Duration { return 30 * time.Millisecond }
 	e.sender.script["a"] = failing(1, 503, overloaded)
 	e.sender.script["b"] = failing(1, 503, overloaded)
 	log := noticeLog{onRetry: func(r Retry) {
@@ -491,7 +491,7 @@ func TestRetryAndSwitchCarryTheFailure(t *testing.T) {
 	t.Parallel()
 	e := newBindEnv(t, "a", "b")
 	e.warm("a")
-	e.router.opts.backoff = func(attempt int) time.Duration { return time.Duration(attempt) * time.Millisecond }
+	e.router.opts.Backoff = func(attempt int) time.Duration { return time.Duration(attempt) * time.Millisecond }
 	e.sender.script["a"] = failing(11, 503, overloaded)
 	var log noticeLog
 	if _, err := e.run(t, &log, true); err != nil {
@@ -544,7 +544,7 @@ func TestSwitchNowFromAnotherProcess(t *testing.T) {
 			if tc.from == "b" {
 				wait = 30 * time.Millisecond
 			}
-			e.router.opts.backoff = func(int) time.Duration { return wait }
+			e.router.opts.Backoff = func(int) time.Duration { return wait }
 			e.sender.script["a"] = failing(1, 503, overloaded)
 			peer := e.peer(t)
 			var once sync.Once
@@ -601,7 +601,7 @@ func TestSwitchNowDuringInfraBackoffDoesNotBlameChannel(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
-		e.router.opts.backoff = func(int) time.Duration { return time.Hour }
+		e.router.opts.Backoff = func(int) time.Duration { return time.Hour }
 		e.usage.beginErr = errors.New("db unavailable")
 		e.usage.beginFailures = 1
 		switched := false
@@ -644,7 +644,7 @@ func TestManualSwitchExhaustionAndContinue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newBindEnv(t, tc.order...)
-			now := e.router.opts.clock.Now()
+			now := e.router.opts.Clock.Now()
 			e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "previous", Channel: ref("a"), ServedAt: now}
 			e.states.failures[hk("b")] = now.Add(-time.Minute)
 			e.sender.script["b"] = failing(11, 429, "Your project has exceeded its monthly spending cap.")

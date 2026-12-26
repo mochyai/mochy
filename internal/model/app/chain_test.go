@@ -447,7 +447,7 @@ func TestStickyFallbackWithinTTLSlidingAndExpiry(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 	e.sender.script["a"] = failing(domain.FastRetries+1, 503, overloaded)
 
 	// Run 1 falls back from a to b and records ServedAt = t0.
@@ -503,7 +503,7 @@ func TestStickyPrimaryZeroExtraWritesAndRespectsReorder(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 
 	// Multi-round run on healthy primary writes SaveRoute once on round 1 and 0 times later.
 	b, err := e.router.Bind(context.Background(), e.spec)
@@ -563,7 +563,7 @@ func TestStickyOfflineMachineSkipRefreshesEveryRound(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "pc", "srv")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 	e.routes.policy = &domain.RoutingPolicy{StickyTTL: 30 * time.Second}
 	e.onMachine("m-1", "pc")
 	e.sender.notOK = map[egress.Location]bool{egress.LocationMachine: true}
@@ -618,7 +618,7 @@ func TestStickyFallbackMultiRoundRefreshesShortTTL(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 	e.routes.policy = &domain.RoutingPolicy{StickyTTL: 30 * time.Second}
 	e.sender.script["a"] = failing(11, 503, overloaded)
 
@@ -663,7 +663,7 @@ func TestStickyUnboundMachineDoesNotMakeNextNonPrimary(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "pc", "srv")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 	e.onMachine("", "pc") // permanently unbound machine channel
 
 	b, err := e.router.Bind(context.Background(), e.spec)
@@ -694,7 +694,7 @@ func TestStickyClientChannelDoesNotMakeNextNonPrimary(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "tc", "srv")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 	s := e.routes.chans["tc"]
 	s.Location = domain.Location{Kind: egress.LocationBrowser}
 	e.routes.chans["tc"] = s
@@ -720,7 +720,7 @@ func TestStickyFailureStopClearsStickiness(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 	e.sender.script["a"] = failing(11, 503, overloaded)
 	e.sender.script["b"] = append([]reply{{status: 200, body: []string{"ok"}}}, failing(11, 503, overloaded)...)
 
@@ -764,7 +764,7 @@ func TestStickyUnavailableSilentlyFallsBackAndFailureReturnsToTop(t *testing.T) 
 
 	t.Run("disabled sticky channel falls back silently without channel_unavailable", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
-		e.router.opts.clock = logicalclock.New(t0.Add(time.Minute))
+		e.router.opts.Clock = logicalclock.New(t0.Add(time.Minute))
 		e.routes.setState("b", domain.StateDisabled)
 		e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("b"), ServedAt: t0}
 		var log noticeLog
@@ -779,7 +779,7 @@ func TestStickyUnavailableSilentlyFallsBackAndFailureReturnsToTop(t *testing.T) 
 
 	t.Run("sticky channel failing returns to top candidate first", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b", "c")
-		e.router.opts.clock = logicalclock.New(t0.Add(time.Minute))
+		e.router.opts.Clock = logicalclock.New(t0.Add(time.Minute))
 		e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("b"), ServedAt: t0}
 		e.sender.script["b"] = failing(11, 503, overloaded)
 		if _, err := e.run(t, nil, true); err != nil {
@@ -810,7 +810,7 @@ func TestStickyAggregatePreClaimAndReloadPreserveServedAt(t *testing.T) {
 		e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true,
 			WithSystem(sys), WithClock(clock), noBackoff)
 		e.routes.order = []domain.ChannelID{"own", "managed:public"}
-		return e, sys.entries[0].group.sources.Keys()
+		return e, firstGroupSourceKeys(sys)
 	}
 
 	t.Run("aborted aggregate sticky run preserves ServedAt after pre-claim", func(t *testing.T) {

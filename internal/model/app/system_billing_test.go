@@ -141,7 +141,7 @@ func TestUserChannelFirstThenOfficialCharged(t *testing.T) {
 	bs := l.begins()
 	last := bs[len(bs)-1]
 	if len(bs) != 1+11+1 || last.Attribution.ChannelID != "managed:ds" || last.Metered == nil ||
-		last.Metered.Grant != 1000 || last.Attribution.Price != officialPrice.usage() || last.Attribution.UpstreamModel != "deepseek-flash" {
+		last.Metered.Grant != 1000 || last.Attribution.Price != officialPrice.Usage() || last.Attribution.UpstreamModel != "deepseek-flash" {
 		t.Fatalf("begins %d, last %+v", len(bs), last)
 	}
 }
@@ -249,7 +249,7 @@ func TestUnmeteredOfficialIsNotRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := l.begins()[0]
-	if b.Attribution.ChannelID != "managed:ds" || b.Metered != nil || b.Attribution.Price != officialPrice.usage() {
+	if b.Attribution.ChannelID != "managed:ds" || b.Metered != nil || b.Attribution.Price != officialPrice.Usage() {
 		t.Fatalf("begin %+v", b)
 	}
 }
@@ -295,8 +295,8 @@ func TestOfficialPricesEachListing(t *testing.T) {
 	}
 	bs := l.begins()
 	first, last := bs[0], bs[len(bs)-1]
-	if first.Attribution.UpstreamModel != "deepseek-flash" || first.Attribution.Price != officialPrice.usage() ||
-		last.Attribution.UpstreamModel != "deepseek-flash-cheap" || last.Attribution.Price != cheap.usage() {
+	if first.Attribution.UpstreamModel != "deepseek-flash" || first.Attribution.Price != officialPrice.Usage() ||
+		last.Attribution.UpstreamModel != "deepseek-flash-cheap" || last.Attribution.Price != cheap.Usage() {
 		t.Fatalf("first %+v, last %+v", first.Attribution, last.Attribution)
 	}
 	// The served request: 3 prompt tokens × 1 credit per million = 3 µ.
@@ -335,7 +335,7 @@ func TestListingPriceIncludesCatalogModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		b := l.begins()[i]
-		if b.Attribution.Price != listing.Price.usage() || b.Attribution.UpstreamModel != "shared" {
+		if b.Attribution.Price != listing.Price.Usage() || b.Attribution.UpstreamModel != "shared" {
 			t.Errorf("%s: attribution %+v", listing.Model, b.Attribution)
 		}
 		wantBalance -= int64(i+1) * 100
@@ -371,7 +371,7 @@ func TestOfficialChargesCancelledStreamsAndBoundTools(t *testing.T) {
 	}
 	sr.Close()
 	bs := l.begins()
-	if len(bs) != 1 || bs[0].Metered == nil || bs[0].Attribution.Price != officialPrice.usage() {
+	if len(bs) != 1 || bs[0].Metered == nil || bs[0].Attribution.Price != officialPrice.Usage() {
 		t.Fatalf("begins %+v", bs)
 	}
 	select {

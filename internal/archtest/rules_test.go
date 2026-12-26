@@ -153,7 +153,7 @@ func pureLanguage(p string) bool {
 // eino's model/schema types, and the tools implemented as eino tools. memory's
 // and monitor's tools are eino's too.
 var einoPkgs = []string{
-	"msg", "toolrt", "model/app",
+	"msg", "toolrt", "model/app", "model/app/media",
 	"model/data/protocol", "model/data/protocol/codec", "model/data/protocol/pureimage",
 	"model/data/protocol/chat", "model/data/protocol/responses",
 	"model/data/protocol/anthropic", "model/data/protocol/gemini",

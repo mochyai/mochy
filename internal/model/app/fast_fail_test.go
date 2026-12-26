@@ -68,7 +68,7 @@ func TestColdPrimaryFastFailsSilentlyThenWarmGetsFullVisibleRetries(t *testing.T
 		t0 := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 		clock := logicalclock.New(t0)
 		e := newBindEnv(t, "a", "b")
-		e.router.opts.clock = clock
+		e.router.opts.Clock = clock
 
 		// Run 1 serves on primary a at t0 -> persists WarmAt=t0, ServedAt=0.
 		if _, err := e.run(t, nil, true); err != nil {
@@ -113,7 +113,7 @@ func TestColdPrimaryFastFailsSilentlyThenWarmGetsFullVisibleRetries(t *testing.T
 		t0 := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 		clock := logicalclock.New(t0)
 		e := newBindEnv(t, "a", "b")
-		e.router.opts.clock = clock
+		e.router.opts.Clock = clock
 
 		if _, err := e.run(t, nil, true); err != nil {
 			t.Fatal(err)
@@ -208,7 +208,7 @@ func TestRefusalClassCapAndMixedSequence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		keys := sys.entries[0].group.sources.Keys()
+		keys := firstGroupSourceKeys(sys)
 		e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true,
 			WithSystem(sys), WithRetryPolicy(domain.RetryPolicy{MaxRetries: 0}), noBackoff)
 		e.routes.order = []domain.ChannelID{"managed:public"}
@@ -235,7 +235,7 @@ func TestPrimaryWarmRefreshAheadOnlyPastHalfTTL(t *testing.T) {
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 	// Default StickyTTL is 5m -> TTL/2 is 2m30s.
 
 	b, err := e.router.Bind(context.Background(), e.spec)

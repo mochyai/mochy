@@ -16,6 +16,7 @@ import (
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -138,7 +139,7 @@ func (e *bindEnv) warm(id string) {
 		Model:   e.spec.Model,
 		Run:     "run-warm",
 		Channel: ref(id),
-		WarmAt:  e.router.opts.clock.Now(),
+		WarmAt:  e.router.opts.Clock.Now(),
 	}
 	e.states.mu.Unlock()
 }
@@ -251,14 +252,21 @@ func (f *fakeImages) ModelImageURL(ctx context.Context, o kernel.OwnerID, key st
 
 func (f *fakeImages) ModelReadURL(ctx context.Context, o kernel.OwnerID, key string, fileID filesdomain.FileID, _ bool) (string, error) {
 	if fileID != "" {
-		return "", errScopedURLUnavailable
+		return "", media.ErrScopedURLUnavailable
 	}
 	return f.ModelURL(ctx, o, key)
 }
 
 func (f *fakeImages) CheckAttachmentLive(_ context.Context, _ kernel.OwnerID, fileID filesdomain.FileID, _ string) error {
 	if fileID != "" {
-		return errRefCheckUnavailable
+		return media.ErrRefCheckUnavailable
 	}
 	return nil
+}
+
+// firstGroupSourceKeys returns the internal source channel keys of the first
+// aggregate system channel in sys, in configured order.
+func firstGroupSourceKeys(sys *SystemChannels) []string {
+	src, _ := sys.GroupSource(domain.ChannelID(sys.Keys()[0]), "")
+	return src.Keys()
 }

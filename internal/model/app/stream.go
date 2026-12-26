@@ -121,7 +121,7 @@ func (a *attempt) begin(ctx context.Context, opts []einomodel.Option) (*schema.S
 			a.endInflight()
 		}
 	}()
-	a.startedAt = a.c.r.opts.clock.Now()
+	a.startedAt = a.c.r.opts.Clock.Now()
 	stopFirstRecv, stop := a.startWaitTimers(true)
 	a.untilResult(stop)
 	in, err := a.client.Stream(a.watched, a.input, opts...)
@@ -174,7 +174,7 @@ func (a *attempt) begin(ctx context.Context, opts []einomodel.Option) (*schema.S
 			ttft := a.attemptDuration()
 			ttftMs := max(ttft.Milliseconds(), 0)
 			a.ttftMs = &ttftMs
-			a.c.r.opts.metrics.ObserveModelTTFT(string(a.cand.Format), string(a.cand.Location.Kind), ttft)
+			a.c.r.opts.Metrics.ObserveModelTTFT(string(a.cand.Format), string(a.cand.Location.Kind), ttft)
 			a.span.SetAttrs(obs.Int("mochy.model.ttft_ms", ttft.Milliseconds()))
 			h.msg = msg
 			handedOff = true
@@ -316,7 +316,7 @@ func (a *attempt) cancelStream(ctx context.Context, u schema.TokenUsage) {
 	a.ended()
 	a.endInflight()
 	f := Failure{Class: domain.FailCanceled, Message: "consumer closed the stream"}
-	a.c.r.opts.metrics.ObserveModelAttempt(string(a.cand.Format), string(a.cand.Location.Kind), a.mode, "canceled", string(f.Class), a.attemptDuration())
+	a.c.r.opts.Metrics.ObserveModelAttempt(string(a.cand.Format), string(a.cand.Location.Kind), a.mode, "canceled", string(f.Class), a.attemptDuration())
 	pu := partialUsage(u)
 	a.finishUsage(a.traceCtx(ctx), pu, &f)
 	a.endSpan("canceled", string(f.Class), a.obs.Status, pu, nil)

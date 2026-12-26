@@ -60,7 +60,7 @@ func TestGroupIsOnePublicAttempt(t *testing.T) {
 			if public.ModelKey != "m1" || leaf.ModelKey != "gpt-6.1-sol" || leaf.Family.Name != "gpt-6.1-sol" {
 				t.Fatalf("public model %s, physical model %s, family %s", public.ModelKey, leaf.ModelKey, leaf.Family.Name)
 			}
-			keys := s.entries[0].group.sources.Keys()
+			keys := firstGroupSourceKeys(s)
 			for i, key := range keys {
 				if tc.exhaust || i == 0 {
 					e.sender.script[key] = failing(12, 503, "hidden error")
@@ -87,7 +87,7 @@ func TestGroupIsOnePublicAttempt(t *testing.T) {
 				if a.ChannelID == "own" {
 					continue
 				}
-				if a.ChannelID != "managed:public" || a.UpstreamModel != "m1" || a.Price != officialPrice.usage() || a.LogicalID == "" || a.SourceAttempt != i%6+1 {
+				if a.ChannelID != "managed:public" || a.UpstreamModel != "m1" || a.Price != officialPrice.Usage() || a.LogicalID == "" || a.SourceAttempt != i%6+1 {
 					t.Fatalf("attempt %d: %+v", i, a)
 				}
 			}
@@ -116,7 +116,7 @@ func TestGroupAttemptLimits(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				keys := s.entries[0].group.sources.Keys()
+				keys := firstGroupSourceKeys(s)
 				var chats ChatModels = e.chats
 				if tc.stall {
 					sc := newScriptedStreamChats()
@@ -185,7 +185,7 @@ func TestLongHealthyStreamNotCutByTotalDuration(t *testing.T) {
 						t.Fatal(err)
 					}
 					chats.scripts["https://one.example"] = steps
-					wantSend = s.entries[0].group.sources.Keys()[0]
+					wantSend = firstGroupSourceKeys(s)[0]
 					e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true,
 						WithSystem(s), WithRetryPolicy(domain.RetryPolicy{AttemptLimits: limits, MaxRetries: 2}), noBackoff)
 					e.routes.order = []domain.ChannelID{"managed:public", "other"}
@@ -240,7 +240,7 @@ func TestGroupResumeAndExplicitSwitch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			keys := s.entries[0].group.sources.Keys()
+			keys := firstGroupSourceKeys(s)
 			st := domain.RouteState{Model: "m1", Channel: domain.ChannelRef{ID: "managed:public", Upstream: "m1"}, Run: "previous",
 				Inner: &domain.InnerRoute{Model: "m1", Channel: domain.ChannelRef{ID: domain.ChannelID(keys[1]), Upstream: "m1"}}}
 			if tc.sameRun {
@@ -332,7 +332,7 @@ func TestGroupRetryRecordsSourceBeforeSendAndRefreshesHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := s.entries[0].group.sources.Keys()
+	keys := firstGroupSourceKeys(s)
 	for _, k := range keys {
 		e.sender.script[k] = failing(3, 503, "busy")
 	}
@@ -390,7 +390,7 @@ func TestGroupAndPublicRetriesKeepSeparateSchedules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		keys := s.entries[0].group.sources.Keys()
+		keys := firstGroupSourceKeys(s)
 		for _, key := range keys {
 			e.sender.script[key] = failing(6, 503, "busy")
 		}
@@ -449,7 +449,7 @@ func TestGroupManualSwitchBlamesPublicAndSourceAndProbesSilently(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := s.entries[0].group.sources.Keys()
+	keys := firstGroupSourceKeys(s)
 	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true,
 		WithSystem(s), WithRetryPolicy(outer), noBackoff)
 	e.routes.order = []domain.ChannelID{"managed:public", "own"}
@@ -561,7 +561,7 @@ func TestGroupSwitchNowBetweenSourcesDoesNotBlameUntouchedNextSource(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := s.entries[0].group.sources.Keys()
+	keys := firstGroupSourceKeys(s)
 	e.sender.script[keys[0]] = failing(1, 503, "busy")
 	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true,
 		WithSystem(s), WithRetryPolicy(outer), noBackoff)
@@ -674,7 +674,7 @@ func newLoggedGroupEnv(t *testing.T, inner, outer domain.RetryPolicy, sources []
 		WithSystem(s), WithRetryPolicy(outer), noBackoff)
 	order := append([]domain.ChannelID{"managed:public"}, userChans...)
 	e.routes.order = order
-	return e, s.entries[0].group.sources.Keys()
+	return e, firstGroupSourceKeys(s)
 }
 
 func TestGroupFailureLogsRealCauseAndMasksPublicErrors(t *testing.T) {
@@ -691,7 +691,7 @@ func TestGroupFailureLogsRealCauseAndMasksPublicErrors(t *testing.T) {
 			Model:   e.spec.Model,
 			Run:     "run-warm",
 			Channel: domain.ChannelRef{ID: "managed:public", Upstream: "m1"},
-			WarmAt:  e.router.opts.clock.Now(),
+			WarmAt:  e.router.opts.Clock.Now(),
 		}
 		e.sender.script[keys[0]] = failing(4, 429, "rate limit exceeded")
 		e.sender.script[keys[1]] = failing(4, 503, "upstream backend overloaded")
@@ -974,7 +974,7 @@ func TestGroupSpecialFailuresLogRealCauseAndMaskPublic(t *testing.T) {
 		logs := captureWarnLogs(t)
 		synctest.Test(t, func(t *testing.T) {
 			e, keys := newLoggedGroupEnv(t, domain.RetryPolicy{MaxRetries: 2}, domain.RetryPolicy{MaxRetries: 0}, sources, "own")
-			e.router.opts.backoff = func(int) time.Duration { return time.Minute }
+			e.router.opts.Backoff = func(int) time.Duration { return time.Minute }
 			e.setPolicy(domain.RoutingPolicy{FirstFrameTimeout: 25 * time.Second})
 			e.sender.script[keys[0]] = failing(2, 503, "first attempt busy")
 

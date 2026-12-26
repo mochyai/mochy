@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -17,8 +18,8 @@ import (
 func deployWith(providers []app.DefaultProvider, catalog []app.DefaultModel) deployCfg {
 	cfg := defaultsCfg()
 	cfg.system[0].ID, cfg.system[0].Name = "deploy", "Deploy"
-	cfg.defaults.Providers = app.DefaultProviders(providers)
-	cfg.defaults.Catalog = append(app.DefaultCatalog(catalog), cfg.defaults.Catalog...)
+	cfg.defaults.Providers = control.DefaultProviders(providers)
+	cfg.defaults.Catalog = append(control.DefaultCatalog(catalog), cfg.defaults.Catalog...)
 	return cfg
 }
 
@@ -46,7 +47,7 @@ func providerRows(t *testing.T, e *compatEnv, o kernel.OwnerID, keys []string) [
 // theirs, and a reset leaves none; a created one is the owner's first.
 func TestBuiltinProviders(t *testing.T) {
 	t.Parallel()
-	if got := app.DefaultProviders(nil); len(got) != 0 {
+	if got := control.DefaultProviders(nil); len(got) != 0 {
 		t.Fatalf("unconfigured defaults = %+v, want none", got)
 	}
 	runCompat(t, deployWith(nil, nil), func(t *testing.T, e *compatEnv) {
@@ -103,7 +104,7 @@ func TestDefaultCatalogDescriptions(t *testing.T) {
 		first, see string
 		n          int
 	}{
-		{"builtin", nil, "deepseek-v4-pro", "Advanced reasoning model", len(app.DefaultCatalog(nil)) + 2},
+		{"builtin", nil, "deepseek-v4-pro", "Advanced reasoning model", len(control.DefaultCatalog(nil)) + 2},
 		{"configured", []app.DefaultModel{{ID: "own", Name: "Own", Description: "mine"}}, "own", "mine", 3},
 	}
 	for _, c := range cases {
@@ -139,7 +140,7 @@ func equalRows(a, b []providerRow) bool {
 // an owner's own model is not among them (old TestModelHandlerPresets).
 func TestPresets(t *testing.T) {
 	t.Parallel()
-	builtin := app.DefaultCatalog(nil)
+	builtin := control.DefaultCatalog(nil)
 	own := []app.DefaultModel{{ID: "z-model", Name: "Z"}, {ID: "gpt-6-luna", Name: "Luna"}}
 	cases := []struct {
 		name string
@@ -258,7 +259,7 @@ func TestNewDeployment(t *testing.T) {
 	ch := app.SystemChannel{ID: "c", Models: []app.SystemListing{{Model: "deepseek-v4-pro"}, {Model: "only-here"},
 		{Model: "only-here", Upstream: "up-2"}}}
 	d := app.NewDeployment("deepseek-v4-pro", nil, nil, []app.SystemChannel{ch})
-	builtin := app.DefaultCatalog(nil)
+	builtin := control.DefaultCatalog(nil)
 	if d.Defaults.DefaultModel != "deepseek-v4-pro" || len(d.Defaults.Providers) != 0 || len(d.Channels) != 1 {
 		t.Fatalf("deployment %+v", d)
 	}

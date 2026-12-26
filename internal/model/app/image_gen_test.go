@@ -18,13 +18,14 @@ import (
 	"github.com/mochyai/mochy/internal/egress"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
 
 func TestCatalogBuiltinImageModelsAndOverlay(t *testing.T) {
 	t.Parallel()
-	presets := DefaultCatalog(nil)
+	presets := control.DefaultCatalog(nil)
 	wantImageKeys := []string{
 		"gemini-nano-banana-3",
 		"gpt-image-2.6-sunburst",
@@ -78,17 +79,19 @@ func TestCatalogBuiltinImageModelsAndOverlay(t *testing.T) {
 	}
 
 	// A text-in pure-image model keeps its declared input: image input is refused.
-	t2i, err := newKeyedModel(domain.OwnerScope(owner), "glm-image", "GLM-Image", 0, 0, 0, "", domain.Capabilities{
-		Modalities: domain.Modalities{In: []domain.Modality{domain.ModalityText}, Out: []domain.Modality{domain.ModalityImage}},
-		Limits:     domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
+	t2i, err := uc.CreateModel(context.Background(), CreateModelInput{
+		Scope: domain.OwnerScope(owner),
+		Key:   "glm-image",
+		Name:  "GLM-Image",
+		Caps: domain.Capabilities{
+			Modalities: domain.Modalities{In: []domain.Modality{domain.ModalityText}, Out: []domain.Modality{domain.ModalityImage}},
+			Limits:     domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cat.Save(context.Background(), t2i); err != nil {
-		t.Fatal(err)
-	}
-	got, err := uc.Capabilities(context.Background(), owner, t2i.ID())
+	got, err := uc.Capabilities(context.Background(), owner, t2i.ID)
 	if err != nil || !slices.Equal(got.In, []domain.Modality{domain.ModalityText}) {
 		t.Fatalf("Capabilities(text-in image model).In = %v (%v), want [text]", got.In, err)
 	}
@@ -566,8 +569,8 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 			t.Fatal(err)
 		}
 		// Put group first, user's backup channel second.
-		e.routes.order = []domain.ChannelID{sys.entries[0].id, "backup"}
-		for _, key := range sys.entries[0].group.sources.Keys() {
+		e.routes.order = []domain.ChannelID{domain.ChannelID(sys.Keys()[0]), "backup"}
+		for _, key := range firstGroupSourceKeys(sys) {
 			e.sender.script[key] = failing(20, 429, `{"error":{"type":"rate_limit_error"}}`)
 		}
 		e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true,

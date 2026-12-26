@@ -19,6 +19,7 @@ import (
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -442,7 +443,7 @@ func TestPureImageReferenceUsesModelCapOrDefault10MiB(t *testing.T) {
 
 func TestWrapImageUndeliverableMaxDimAndIncompressibleLimit(t *testing.T) {
 	t.Parallel()
-	dimErr := wrapImageUndeliverable(context.Background(), 1, filesdomain.MaxInlineFitBytes,
+	dimErr := media.WrapImageUndeliverable(context.Background(), 1, filesdomain.MaxInlineFitBytes,
 		&filesdomain.ImagePixelsError{Width: 9000, Height: 100, MaxDim: 8000})
 	var imgErr *ImageUndeliverable
 	if !errors.As(dimErr, &imgErr) || imgErr.MaxDim != 8000 || imgErr.Limit != 0 {
@@ -452,7 +453,7 @@ func TestWrapImageUndeliverableMaxDimAndIncompressibleLimit(t *testing.T) {
 		t.Fatalf("dimErr.Error() = %q, want 8000px wording", dimErr.Error())
 	}
 
-	incErr := wrapImageUndeliverable(context.Background(), 2, filesdomain.MaxInlineFitBytes, filesdomain.ErrImageIncompressible)
+	incErr := media.WrapImageUndeliverable(context.Background(), 2, filesdomain.MaxInlineFitBytes, filesdomain.ErrImageIncompressible)
 	if !errors.As(incErr, &imgErr) || imgErr.Reason != ImageReasonIncompressible || imgErr.Limit != filesdomain.MaxInlineFitBytes {
 		t.Fatalf("incErr = %+v, want Limit=MaxInlineFitBytes", imgErr)
 	}
@@ -713,7 +714,7 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 	t.Run("pullable degradation for oversized and pixel-bomb images", func(t *testing.T) {
 		fi := &fittingImages{blobs: map[string][]byte{"huge": oversized}}
 		cl := &call{r: &Router{images: fi, publicURL: true}, spec: CallSpec{Owner: owner, AttachmentPullHint: hint}}
-		cl.media.refuse("ch-1")
+		cl.media.Refuse("ch-1")
 		in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("check"), blobImage("huge")}}}
 		out, _, err := cl.prepare(context.Background(), domain.Candidate{Channel: "ch-1", Format: domain.FormatOpenAI}, in)
 		if err != nil {
@@ -805,7 +806,7 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 		}
 
 		clChat := &call{r: &Router{images: fiPix, publicURL: true}, spec: CallSpec{Owner: owner}}
-		clChat.media.refuse("ch-1")
+		clChat.media.Refuse("ch-1")
 		histPix := []*schema.Message{
 			{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("turn1"), blobImage("bomb")}},
 			{Role: schema.Assistant, Content: "ok"},

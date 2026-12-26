@@ -396,7 +396,7 @@ Neon 的输入与输出共用 1,048,576 tokens，支持 low、medium、high、xh
 
 - 事实：deepseek-v4.1-flash（OpenAI 格式）能看图；deepseek-v4-pro 收到图片不报错，但静默丢掉。
 - 后果：用户发了图，模型回答“看不到图”，接着污染后续轮次（见上文）。
-- 我们的处理：模型目录登记能收哪些输入（`model/app/catalog.go` 的 `Capabilities` 报出的输入模态，由 `model/domain/catalog.go` 的 `AcceptsImage` 判定），不收图片的模型在准入时就拒绝带图请求（`run/app/images.go`）。
+- 我们的处理：模型目录登记能收哪些输入（`model/app/control/catalog.go` 的 `Capabilities` 报出的输入模态，由 `model/domain/catalog.go` 的 `AcceptsImage` 判定），不收图片的模型在准入时就拒绝带图请求（`run/app/images.go`）。
 - 适用：2026-10 观察。
 
 ### 用 OpenAI 客户端，不用 eino-ext deepseek 客户端

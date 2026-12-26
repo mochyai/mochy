@@ -61,7 +61,7 @@ func TestFailedRouteWriteIsWrittenAtTheNextServe(t *testing.T) {
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "a", "b")
-	e.router.opts.clock = clock
+	e.router.opts.Clock = clock
 	e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("a"), WarmAt: t0.Add(-30 * time.Second)}
 	b, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {

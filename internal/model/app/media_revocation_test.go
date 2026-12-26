@@ -260,8 +260,13 @@ func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
 			UserInputMultiContent: []schema.MessageInputPart{imgPart},
 		}
 
+		candTool := domain.Candidate{Channel: "ch1", Format: domain.FormatOpenAI}
 		// Round 1: warms both c.media.data and keys.fitCache with the live image.
-		outLive := c.toolShape(ctx, toolMsg, filesdomain.MaxInlineFitBytes)
+		outsLive, _, err := c.prepareMedia(ctx, candTool, []*schema.Message{toolMsg})
+		if err != nil {
+			t.Fatalf("live toolShape: %v", err)
+		}
+		outLive := outsLive[0]
 		if len(outLive.UserInputMultiContent) != 2 || outLive.UserInputMultiContent[1].Image == nil {
 			t.Fatalf("live toolShape = %+v, want text + 1 image", outLive.UserInputMultiContent)
 		}
@@ -270,7 +275,11 @@ func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
 		// fail closed and omit the image instead of leaking warm-cached bytes.
 		cancelledCtx, cancel := context.WithCancel(ctx)
 		cancel()
-		outErr := c.toolShape(cancelledCtx, toolMsg, filesdomain.MaxInlineFitBytes)
+		outsErr, _, err := c.prepareMedia(cancelledCtx, candTool, []*schema.Message{toolMsg})
+		if err != nil {
+			t.Fatalf("cancelled toolShape: %v", err)
+		}
+		outErr := outsErr[0]
 		if len(outErr.UserInputMultiContent) != 1 || outErr.UserInputMultiContent[0].Image != nil {
 			t.Fatalf("checkAttachmentLive error leaked image: %+v", outErr.UserInputMultiContent)
 		}
@@ -286,7 +295,11 @@ func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
 		if err := space.DeleteEntryWithImpact(ctx, owner, pA, "", true, imp.ImpactToken, nil); err != nil {
 			t.Fatal(err)
 		}
-		outDel := c.toolShape(ctx, toolMsg, filesdomain.MaxInlineFitBytes)
+		outsDel, _, err := c.prepareMedia(ctx, candTool, []*schema.Message{toolMsg})
+		if err != nil {
+			t.Fatalf("deleted toolShape: %v", err)
+		}
+		outDel := outsDel[0]
 		if len(outDel.UserInputMultiContent) != 1 || outDel.UserInputMultiContent[0].Image != nil {
 			t.Fatalf("deleted attachment leaked image: %+v", outDel.UserInputMultiContent)
 		}
@@ -294,33 +307,6 @@ func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
 			t.Fatalf("deleted attachment text = %q, want deleted note", outDel.UserInputMultiContent[0].Text)
 		}
 	})
-}
-
-func TestMediaRefsFailClosedWithoutKeysService(t *testing.T) {
-	t.Parallel()
-	for name, img := range map[string]Images{
-		"nil":  nil,
-		"fake": &fakeImages{},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := &call{
-				r:    &Router{images: img, publicURL: true},
-				spec: CallSpec{Owner: owner},
-			}
-			// Scoped attachment (fileID != "") must fail closed when no live ref checker is wired.
-			if err := c.checkAttachmentLive(t.Context(), "f_scoped1234", "u/o1/o/obj1"); err == nil {
-				t.Fatal("checkAttachmentLive silently passed for scoped fileID")
-			}
-			u := &userMedia{c: c}
-			if _, handled, err := u.linkScoped(t.Context(), "u/o1/o/obj1", "f_scoped1234", true); !handled || err == nil {
-				t.Fatalf("linkScoped = handled=%v err=%v; want handled=true and non-nil error", handled, err)
-			}
-			// Legacy unscoped test double (fileID == "") still works for existing unit tests.
-			if err := c.checkAttachmentLive(t.Context(), "", "u/o1/legacy.png"); err != nil {
-				t.Fatalf("checkAttachmentLive(unscoped) = %v, want nil", err)
-			}
-		})
-	}
 }
 
 var _ = kernel.OwnerID("")

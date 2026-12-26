@@ -29,7 +29,7 @@ func (m *candidateModel) reopenFitted(ctx context.Context, a *attempt, cause err
 	a.ended()
 	a.endInflight()
 	f := a.failure(ctx, cause)
-	a.c.r.opts.metrics.ObserveModelAttempt(string(a.cand.Format), string(a.cand.Location.Kind), a.mode, "failed", string(f.Class), a.attemptDuration())
+	a.c.r.opts.Metrics.ObserveModelAttempt(string(a.cand.Format), string(a.cand.Location.Kind), a.mode, "failed", string(f.Class), a.attemptDuration())
 	a.finishUsage(a.traceCtx(ctx), u, &f)
 	a.endSpan("failed", string(f.Class), f.Status, u, cause)
 	return m.start(ctx, a.cand, input, maxOutput, a.mode)

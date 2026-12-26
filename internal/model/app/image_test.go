@@ -12,9 +12,14 @@ import (
 
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
+
+func (c *call) prepareMedia(ctx context.Context, cand domain.Candidate, input []*schema.Message) ([]*schema.Message, media.LinkKinds, error) {
+	return c.media.Prepare(ctx, c.mediaCtx(), cand, input)
+}
 
 // The image fixtures compare the presence of a link across attempts.
 func (c *call) prepare(ctx context.Context, cand domain.Candidate, input []*schema.Message) ([]*schema.Message, bool, error) {
@@ -183,7 +188,7 @@ func TestHistoricalFileProjectionPreservesOrExplains(t *testing.T) {
 					t.Fatal("compatible history lost its file")
 				}
 				if tc.format == domain.FormatOpenAIResponses {
-					if linked != fileLinks || parts[1].File.URL == nil {
+					if linked != media.FileLinks || parts[1].File.URL == nil {
 						t.Fatal("expected file URL")
 					}
 				} else if linked != 0 || parts[1].File.Base64Data == nil {
@@ -227,7 +232,7 @@ func TestShapeForModel(t *testing.T) {
 		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{}}}}
 	plain := schema.UserMessage("hi")
 	in := []*schema.Message{mixed, texts, gen, plain}
-	out := shapeForModel(in)
+	out := media.ShapeForModel(in)
 	if out[0].Content != "" || len(out[0].UserInputMultiContent) != 2 {
 		t.Fatalf("user [text, image] = %+v", out[0])
 	}
@@ -374,12 +379,16 @@ func TestRewriteAssistantOutputClearsBlobKey(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := makeMsg("gen1")
-			if !hasBlob(in) {
-				t.Fatal("hasBlob = false for AssistantGenMultiContent blob key")
+			if !media.HasBlob(in) {
+				t.Fatal("HasBlob = false for AssistantGenMultiContent blob key")
 			}
 			cl := &call{r: &Router{images: &fakeImages{}, publicURL: tc.canLink}, spec: CallSpec{Owner: tc.owner}}
-			u := &userMedia{c: cl, mustInline: !tc.canLink, inline: tc.inline}
-			out, err := rewrite(context.Background(), in, u)
+			cand := domain.Candidate{Format: domain.FormatOpenAI, InlineImages: tc.inline}
+			outs, _, err := cl.prepareMedia(context.Background(), cand, []*schema.Message{in})
+			var out *schema.Message
+			if len(outs) > 0 {
+				out = outs[0]
+			}
 			// Input must stay untouched in all cases.
 			if k, ok := msg.OutputBlobKey(in.AssistantGenMultiContent[1]); !ok || k != "gen1" || in.AssistantGenMultiContent[1].Image.URL != nil {
 				t.Fatalf("input mutated: %+v", in.AssistantGenMultiContent[1])
