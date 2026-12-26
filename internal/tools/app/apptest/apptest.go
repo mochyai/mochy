@@ -10,8 +10,10 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
+	modelcontrol "github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app"
+	"github.com/mochyai/mochy/internal/tools/app/webtool"
 	"github.com/mochyai/mochy/internal/tools/domain"
 	"github.com/mochyai/mochy/internal/tools/web"
 )
@@ -55,7 +57,7 @@ func (noSearch) Search(context.Context, web.SearchQuery) ([]web.SearchHit, error
 
 type autoRepo struct{}
 
-func (autoRepo) Choice(context.Context, kernel.OwnerID) (domain.WebSettings, map[string]app.StoredKey, error) {
+func (autoRepo) Choice(context.Context, kernel.OwnerID) (domain.WebSettings, map[string]webtool.StoredKey, error) {
 	return domain.DefaultWeb, nil, nil
 }
 
@@ -63,8 +65,10 @@ func (autoRepo) View(context.Context, kernel.OwnerID) (domain.WebSettings, []str
 	return domain.DefaultWeb, nil, nil
 }
 
-func (autoRepo) Update(context.Context, kernel.OwnerID, app.WebUpdate) error { return nil }
+func (autoRepo) Update(context.Context, kernel.OwnerID, webtool.WebUpdate) error { return nil }
 
 type noModels struct{}
 
-func (noModels) List(context.Context, kernel.OwnerID) ([]modelapp.ModelEntry, error) { return nil, nil }
+func (noModels) List(context.Context, kernel.OwnerID) ([]modelcontrol.ModelEntry, error) {
+	return nil, nil
+}

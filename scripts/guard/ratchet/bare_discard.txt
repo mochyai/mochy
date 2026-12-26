@@ -20,5 +20,3 @@ internal/store/storetest/hint_cases.go 1
 internal/store/storetest/lease_cases.go 1
 internal/store/storetest/misc_cases.go 1
 internal/store/storetest/tx_cases.go 2
-internal/tools/app/resume.go 1
-internal/tools/app/web.go 1

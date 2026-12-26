@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
 func TestWithDisplayNullJSONAndNonObjectSafety(t *testing.T) {
 	t.Parallel()
 	// Null JSON must never panic on nil map write.
-	raw := withDisplay(json.RawMessage("null"), domain.ToolDisplayKey, domain.NewGlobDisplay([]string{"a.go"}, false))
+	raw := toolbase.WithDisplay(json.RawMessage("null"), domain.ToolDisplayKey, domain.NewGlobDisplay([]string{"a.go"}, false))
 	var env struct {
 		ToolDisplay *domain.GlobDisplay `json:"tool_display"`
 	}
@@ -20,7 +21,7 @@ func TestWithDisplayNullJSONAndNonObjectSafety(t *testing.T) {
 	}
 
 	// Non-object display is replaced cleanly without panicking.
-	raw2 := withDisplay(json.RawMessage(`["bad"]`), domain.ToolDisplayKey, domain.NewDeleteDisplay("a.txt", false, 1))
+	raw2 := toolbase.WithDisplay(json.RawMessage(`["bad"]`), domain.ToolDisplayKey, domain.NewDeleteDisplay("a.txt", false, 1))
 	var env2 struct {
 		ToolDisplay *domain.DeleteDisplay `json:"tool_display"`
 	}
@@ -30,7 +31,7 @@ func TestWithDisplayNullJSONAndNonObjectSafety(t *testing.T) {
 
 	// Any tool_display exceeding 32 KiB (e.g. huge fixed field) is omitted cleanly.
 	huge := domain.WebSearchDisplay{Kind: domain.DisplayKindWebSearch, Query: strings.Repeat("q", domain.MaxToolDisplayBytes+100)}
-	if got := withDisplay(nil, domain.ToolDisplayKey, huge); got != nil {
+	if got := toolbase.WithDisplay(nil, domain.ToolDisplayKey, huge); got != nil {
 		t.Fatalf("expected nil display when tool_display exceeds 32 KiB, got %d bytes", len(got))
 	}
 }
@@ -38,7 +39,7 @@ func TestWithDisplayNullJSONAndNonObjectSafety(t *testing.T) {
 func TestPrependCommandCreatedNoteSyncsOnlyCommandDisplay(t *testing.T) {
 	t.Parallel()
 	// Command display gets Notes prepended and HeaderLines bumped.
-	cmdDisp := withDisplay(nil, domain.ToolDisplayKey, domain.CommandDisplay{
+	cmdDisp := toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.CommandDisplay{
 		Kind:        domain.DisplayKindCommand,
 		Exited:      true,
 		HeaderLines: 3,
@@ -58,7 +59,7 @@ func TestPrependCommandCreatedNoteSyncsOnlyCommandDisplay(t *testing.T) {
 	}
 
 	// Non-command tool_display (e.g. glob) is left untouched.
-	globDisp := withDisplay(nil, domain.ToolDisplayKey, domain.NewGlobDisplay([]string{"a.go"}, false))
+	globDisp := toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.NewGlobDisplay([]string{"a.go"}, false))
 	unchanged := prependCommandCreatedNote(globDisp, "Environment auto-created: env-1\n")
 	if string(unchanged) != string(globDisp) {
 		t.Fatalf("non-command display modified:\ngot:  %s\nwant: %s", unchanged, globDisp)

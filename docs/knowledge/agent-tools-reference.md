@@ -17,7 +17,7 @@
 
 - 事实：不带 limit 且文件大于 256KB 时报错；内容超过 25000 token 截断，并标记为部分内容（isPartialView）。工具描述里写的 2000 行限制，代码里并不执行。上下文压缩后清空已读文件状态，再自动重读最近 5 个文件（每个最多 5000 token，合计 50000）。
 - 后果：只看工具描述文案去对齐，会对出一个原版并不存在的 2000 行限制。
-- 我们的处理：World 与云空间统一走流式 `ReadPage`，有意不沿用 Claude Code 对大于 256KB 文件无 `limit` 即拒读的门禁——流式读取已在所有后端上把单次输出与内存统一封顶在 120KB、原始扫描封顶在 16MB，超限时直接按整行截断并附带 `PARTIAL view` 警示与续读 `offset`，无需靠拒读来保护上下文或内存。单行超 120KB 报错，仅图片保留 16MB 大小上限，超 16MB 文本只读不签发写见证，详见 `tools/domain/page.go`、`tools/app/read.go`。
+- 我们的处理：World 与云空间统一走流式 `ReadPage`，有意不沿用 Claude Code 对大于 256KB 文件无 `limit` 即拒读的门禁——流式读取已在所有后端上把单次输出与内存统一封顶在 120KB、原始扫描封顶在 16MB，超限时直接按整行截断并附带 `PARTIAL view` 警示与续读 `offset`，无需靠拒读来保护上下文或内存。单行超 120KB 报错，仅图片保留 16MB 大小上限，超 16MB 文本只读不签发写见证，详见 `tools/domain/page.go`、`tools/app/fstool/read.go`。
 - 适用：Claude Code 2026-10 版（从二进制里导出的字符串核对）。
 
 ### Edit 与 Write 的未读文件门禁（preReadGuard）

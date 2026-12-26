@@ -16,6 +16,7 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
@@ -31,26 +32,26 @@ func (c *Catalog) AwaitCall(ctx context.Context, sc toolrt.AwaitScope, d tool.De
 	}
 	h, err := domain.DecodeHandle(d.Handle)
 	if err != nil {
-		return errorOutcome(err), nil
+		return toolbase.ErrorOutcome(err), nil
 	}
 	if h.Local {
 		return c.awaitLocal(ctx, sc, emit)
 	}
 	t, ok := c.tools[tool.ToolName(h.Tool)].(toolrt.Resumable)
 	if !ok {
-		return errorOutcome(fmt.Errorf("%w: %q is not resumable", domain.ErrBadHandle, h.Tool)), nil
+		return toolbase.ErrorOutcome(fmt.Errorf("%w: %q is not resumable", domain.ErrBadHandle, h.Tool)), nil
 	}
 	ref, key := execenv.Ref{Provider: h.Provider, Handle: h.RefHandle}, execenv.StartKey(h.StartKey)
-	if stopped(ctx) {
+	if toolbase.Stopped(ctx) {
 		// A stop that came before this attempt must still reach the process.
 		return c.stopUnopened(ctx, t, sc, d, emit, h, ref, key, h.Args)
 	}
 	w, err := c.openAwaitWorld(ctx, sc.Owner, h, ref, false)
-	if err != nil && stopped(ctx) {
+	if err != nil && toolbase.Stopped(ctx) {
 		return c.stopUnopened(ctx, t, sc, d, emit, h, ref, key, h.Args) // a stop during the open
 	}
 	if err != nil {
-		return settle(ctx, err)
+		return toolbase.Settle(ctx, err)
 	}
 	full := toolrt.Scope{
 		Owner: sc.Owner, Run: sc.Run, RunExec: sc.RunExec, Exec: sc.Exec, Pos: d.Pos,
@@ -62,10 +63,10 @@ func (c *Catalog) AwaitCall(ctx context.Context, sc toolrt.AwaitScope, d tool.De
 		return releasing(w, key)(o, nil)
 	case err == nil:
 		return releasing(w, key)(shape(ctx, tool.ToolName(h.Tool), c.images, sc.Owner, sc.Exec, o), nil)
-	case stopped(ctx):
+	case toolbase.Stopped(ctx):
 		return releasing(w, key)(stopBackground(ctx, t, full, key, h.Args))
 	}
-	return settle(ctx, err)
+	return toolbase.Settle(ctx, err)
 }
 
 func (c *Catalog) openAwaitWorld(ctx context.Context, owner kernel.OwnerID, h domain.AwaitHandle, ref execenv.Ref, noWake bool) (execenv.World, error) {
@@ -103,12 +104,12 @@ func (c *Catalog) stopUnopened(ctx context.Context, t toolrt.Resumable, sc toolr
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
 		defer cancel()
 		if derr := d.DeferRelease(dctx, ref, key); derr != nil {
-			return settle(ctx, errors.Join(err, derr))
+			return toolbase.Settle(ctx, errors.Join(err, derr))
 		}
 		return deferredStop(), nil
 	}
 	if err != nil {
-		return settle(ctx, err)
+		return toolbase.Settle(ctx, err)
 	}
 	full := toolrt.Scope{
 		Owner: sc.Owner, Run: sc.Run, RunExec: sc.RunExec, Exec: sc.Exec, Pos: d.Pos,
@@ -123,7 +124,7 @@ func (c *Catalog) stopUnopened(ctx context.Context, t toolrt.Resumable, sc toolr
 // the stop's error, its timeout joined with the hub's offline error
 // (9fe5a2d biz/call_execution.go, tools/exec_command.go stopSession).
 func deferredStop() toolrt.Outcome {
-	return toolrt.Outcome{Result: textResult("\ncould not confirm the process stopped\nuser machine is offline"), IsError: true}
+	return toolrt.Outcome{Result: toolbase.TextResult("\ncould not confirm the process stopped\nuser machine is offline"), IsError: true}
 }
 
 // AwaitPayload is the work payload of one tools.await item.
@@ -217,8 +218,8 @@ func (b *AwaitBackground) Await(ctx context.Context, p AwaitPayload, lease kerne
 	if o.Deferred != nil || o.Result == nil {
 		return Completion{}, false, errNoResult
 	}
-	c = Completion{Text: resultText(o.Result), Files: resultFiles(o.Result), Outcome: CallOutcome(o), Release: o.Release}
-	if stopped(actx) {
+	c = Completion{Text: toolbase.ResultText(o.Result), Files: resultFiles(o.Result), Outcome: CallOutcome(o), Release: o.Release}
+	if toolbase.Stopped(actx) {
 		c.Outcome = execdomain.Outcome{Status: execdomain.Cancelled}
 	}
 	return c, true, nil

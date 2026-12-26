@@ -9,6 +9,7 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
@@ -22,36 +23,36 @@ func updatePlan() toolrt.Tool {
 		"status": {Type: schema.String, Required: true, Desc: "Current step state",
 			Enum: []string{"pending", "in_progress", "completed"}},
 	}}
-	return outcomeTool{
-		info: info(domain.ToolUpdatePlan, todoPrompt, map[string]*schema.ParameterInfo{
+	return toolbase.NewOutcomeTool(
+		toolbase.Info(domain.ToolUpdatePlan, todoPrompt, map[string]*schema.ParameterInfo{
 			"todos": {Type: schema.Array, ElemInfo: item,
 				Desc: "Full task list to initialize, replace, or clear (pass [] to clear). Mutually exclusive with advance, done, and start."},
-			"advance": boolean("Complete the current in_progress step and start the next pending step. Mutually exclusive with todos, done, and start."),
+			"advance": toolbase.Boolean("Complete the current in_progress step and start the next pending step. Mutually exclusive with todos, done, and start."),
 			"done": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Integer},
 				Desc: "1-based step numbers to mark completed. Mutually exclusive with todos and advance."},
-			"start": integer("1-based step number to mark in_progress, suspending any other active step. Mutually exclusive with todos and advance."),
+			"start": toolbase.Integer("1-based step number to mark in_progress, suspending any other active step. Mutually exclusive with todos and advance."),
 		}),
-		traits: tool.Traits{
+		tool.Traits{
 			Idempotent:     tool.Yes,
 			Yieldable:      tool.No,
 			ConcurrentSafe: tool.No,
 			Group:          GroupTodo,
 			NoSpill:        true,
 		},
-		run: func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
+		func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
 			var a domain.TodoArgs
-			if err := decode(args, &a); err != nil {
-				return settle(ctx, err)
+			if err := toolbase.Decode(args, &a); err != nil {
+				return toolbase.Settle(ctx, err)
 			}
 			tr, err := domain.ApplyTodo(sc.Todos, a)
 			if err != nil {
-				return settle(ctx, err)
+				return toolbase.Settle(ctx, err)
 			}
-			o := textOutcome(domain.FormatTodoResult(tr))
-			o.Display = withDisplay(nil, domain.TodoDisplayKey, tr.Display())
+			o := toolbase.TextOutcome(domain.FormatTodoResult(tr))
+			o.Display = toolbase.WithDisplay(nil, domain.TodoDisplayKey, tr.Display())
 			return o, nil
 		},
-	}
+	)
 }
 
 // TodoReminder returns one reminder node at a run's first call boundary when

@@ -155,8 +155,6 @@ internal/store/storetest/fence_cases.go 1
 internal/store/storetest/hint_cases.go 1
 internal/store/storetest/lease_cases.go 2
 internal/store/storetest/redo_cases.go 1
-internal/tools/app/outcome.go 1
-internal/tools/app/ports.go 1
 internal/tools/app/read_image_reject_test.go 1
 internal/tools/app/read_image_test.go 1
 internal/tools/app/spill_test.go 1

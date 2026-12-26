@@ -6,18 +6,12 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
-	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
-
-// createdWorld is a call's world that knows whether its first operation
-// made it (environment's CallWorld).
-type createdWorld interface {
-	Created() *envapp.Created
-}
 
 // noteCreated adds the old "Environment auto-created" note to o when the
 // call's first operation made its sandbox world: above exec_command's
@@ -25,7 +19,7 @@ type createdWorld interface {
 // calls are left as they are, as the old tools noted only their own
 // successful output.
 func noteCreated(name tool.ToolName, w execenv.World, o toolrt.Outcome) toolrt.Outcome {
-	cw, ok := w.(createdWorld)
+	cw, ok := w.(toolbase.CreatedWorld)
 	if !ok || o.Result == nil || o.IsError || o.Deferred != nil {
 		return o
 	}
@@ -87,5 +81,5 @@ func prependCommandCreatedNote(display json.RawMessage, before string) json.RawM
 	}
 	cmd.Notes = append(added, cmd.Notes...)
 	cmd.HeaderLines += strings.Count(before, "\n")
-	return withDisplay(display, domain.ToolDisplayKey, domain.CapCommandDisplay(cmd))
+	return toolbase.WithDisplay(display, domain.ToolDisplayKey, domain.CapCommandDisplay(cmd))
 }

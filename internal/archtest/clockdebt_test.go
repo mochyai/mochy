@@ -45,9 +45,9 @@ var clockDebt = []string{
 	"run/app/loop/drive.go context.WithTimeout",
 	"run/app/loop/takeover.go context.WithTimeout",
 	"tools/app/await.go context.WithTimeout",
-	"tools/app/exec_read.go context.WithTimeout",
 	"tools/app/filechanges.go context.WithTimeout",
-	"tools/app/grep.go context.WithTimeout",
 	"tools/app/resume.go context.WithTimeout",
+	"tools/app/shelltool/exec_read.go context.WithTimeout",
+	"tools/app/toolbase/release.go context.WithTimeout",
 	"work/app/attempt.go context.WithTimeout",
 }

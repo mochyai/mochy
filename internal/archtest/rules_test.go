@@ -158,7 +158,9 @@ var einoPkgs = []string{
 	"model/data/protocol/chat", "model/data/protocol/responses",
 	"model/data/protocol/anthropic", "model/data/protocol/gemini",
 	"run/app/loop",
-	"tools/app", "inbox/tool", "agent/skilltool", "run/delegatetool",
+	"tools/app", "tools/app/toolbase", "tools/app/webtool", "tools/app/envtool",
+	"tools/app/shelltool", "tools/app/fstool", "tools/app/imagetool",
+	"inbox/tool", "agent/skilltool", "run/delegatetool",
 	"memory/tool", "monitor/tool", "titles/app", "titles/tool",
 }
 
@@ -177,7 +179,8 @@ var thirdParty = map[string][]string{
 	// WebFetch reads HTML with the x/net tokenizer; the cloud transfers
 	// bound their requests and memory with x/sync's group and weighted
 	// semaphore.
-	"tools/app": {"golang.org/x/net/html", "golang.org/x/sync"},
+	"tools/app/webtool": {"golang.org/x/net/html"},
+	"tools/app/fstool":  {"golang.org/x/sync"},
 	// Each wire-protocol adapter subpackage owns only its vendor SDK; the
 	// shared codec, pureimage, and root protocol packages import none.
 	"model/data/protocol/chat":      {"github.com/openai/openai-go/v3"},

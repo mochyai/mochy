@@ -4,6 +4,8 @@ import (
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/toolrt"
+	"github.com/mochyai/mochy/internal/tools/app/fstool"
+	"github.com/mochyai/mochy/internal/tools/app/shelltool"
 )
 
 // GeneralDeps are the ports the general tools use. Images stores the images
@@ -37,26 +39,23 @@ type GeneralDeps struct {
 // write_stdin and TaskStop, and the todo list. main registers them with
 // RegisterTools.
 func GeneralTools(d GeneralDeps) []toolrt.Tool {
-	tools := []toolrt.Tool{
-		readFile(d.Images, d.CloudSpace, d.Conversation),
-		writeFile(d.CloudSpace),
-		deleteFile(d.CloudSpace),
-		editFile(d.CloudSpace),
-		globFiles(d.CloudSpace),
-		treeTool(d.CloudSpace),
-		grepFiles(d.Images, d.Conversation, d.CloudSpace),
-		copyTool(d),
-		moveTool(d.CloudSpace, d.Clock),
-		updatePlan(),
-		execCommand{reads: d.Reads, clock: d.Clock},
-		writeStdin(d.Sessions, d.Worlds, d.Resolve, d.Notices, d.Clock),
-		taskStop(d.Sessions, d.TaskStopper),
-	}
-	if d.CloudSpace != nil {
-		tools = append(tools,
-			fileInfoTool(d.CloudSpace),
-			fileDownloadLinkTool(d.CloudSpace, d.Clock),
-		)
-	}
+	var tools []toolrt.Tool
+	tools = append(tools, fstool.Tools(fstool.Deps{
+		Images:       d.Images,
+		CloudSpace:   d.CloudSpace,
+		Conversation: d.Conversation,
+		Clock:        d.Clock,
+		MaxFileSize:  d.MaxFileSize,
+	})...)
+	tools = append(tools, updatePlan())
+	tools = append(tools, shelltool.Tools(shelltool.Deps{
+		Sessions:    d.Sessions,
+		Reads:       d.Reads,
+		Notices:     d.Notices,
+		Worlds:      d.Worlds,
+		Resolve:     d.Resolve,
+		TaskStopper: d.TaskStopper,
+		Clock:       d.Clock,
+	})...)
 	return tools
 }
