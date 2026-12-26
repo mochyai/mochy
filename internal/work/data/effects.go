@@ -46,6 +46,7 @@ type effects struct {
 }
 
 func (s *Store) apply(ctx context.Context, e effects, evs []domain.Event) error {
+	s.ensureSealed()
 	ready := e.released
 	for _, ev := range evs {
 		var err error

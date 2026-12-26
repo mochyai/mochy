@@ -179,7 +179,6 @@ internal/work/data/claim.go 1
 internal/work/data/commands.go 2
 internal/work/data/items.go 1
 internal/work/data/restart_test.go 1
-internal/work/data/store.go 1
 internal/work/domain/events.go 1
 internal/work/domain/retry_test.go 2
 internal/work/domain/wake.go 1

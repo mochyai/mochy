@@ -23,7 +23,6 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
-	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
 type env struct {
@@ -55,8 +54,7 @@ func newEnv(t *testing.T, withService bool) (*env, http.Handler) {
 	}
 	if withService {
 		reg := workapp.NewRegistry()
-		terminal := map[workdomain.KindName]workapp.TerminalHook{}
-		workStore := workdata.New(db, workdata.Options{Kinds: reg.Spec, Terminal: terminal})
+		workStore := workdata.New(db, workdata.Options{Kinds: reg.Spec})
 		e.queue = workapp.NewQueue(workStore, clk)
 		cfg := memorydomain.DefaultConfig()
 		cfg.Enabled = true
@@ -73,7 +71,7 @@ func newEnv(t *testing.T, withService bool) (*env, http.Handler) {
 			}
 		}
 		for k, hook := range memoryworker.Terminal(e.svc) {
-			terminal[k] = hook
+			workStore.RegisterTerminal(k, hook)
 		}
 		s.Service = e.svc
 	}

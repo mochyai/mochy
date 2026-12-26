@@ -62,8 +62,7 @@ func newFxWith(t *testing.T, db store.DB, with func(app.Deps) app.Deps, edit ...
 	}
 	f := &fx{t: t, db: db, clock: logicalclock.New(start), reg: workapp.NewRegistry(), cfg: cfg,
 		owner: kernel.OwnerID("o-" + uniq())}
-	terminal := map[workdomain.KindName]workapp.TerminalHook{}
-	f.work = workdata.New(db, workdata.Options{Kinds: f.reg.Spec, Terminal: terminal})
+	f.work = workdata.New(db, workdata.Options{Kinds: f.reg.Spec})
 	f.queue = workapp.NewQueue(f.work, f.clock)
 	d := with(f.deps())
 	f.svc = app.New(cfg, d)
@@ -72,7 +71,7 @@ func newFxWith(t *testing.T, db store.DB, with func(app.Deps) app.Deps, edit ...
 		must(t, "register kind", f.reg.Register(k))
 	}
 	for k, h := range memoryworker.Terminal(f.svc) {
-		terminal[k] = h
+		f.work.RegisterTerminal(k, h)
 	}
 	return f
 }

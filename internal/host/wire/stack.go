@@ -52,7 +52,6 @@ import (
 	usageworker "github.com/mochyai/mochy/internal/usage/worker"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
-	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
 // stack is every native store and use case of one process, built on one DB.
@@ -167,9 +166,9 @@ func (s *stack) RunBatcher(ctx context.Context) {
 	}
 }
 
-// buildStack constructs the stores and use cases in dependency order.
-// Work's Terminal map is filled last: its consumers are
-// built on the work store, and work reads the maps only once it runs.
+// buildStack constructs the stores and use cases in dependency order:
+// work (L1) is built first, execution (L2) on work's queue, then higher-layer
+// attempt-end and terminal hooks are registered before sealing work.
 func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.DeploymentPlan, cat app.ProviderCatalog, opt Options, install string, metrics *obs.Metrics, tracer *obs.Tracer) (*stack, error) {
 	s := &stack{DB: db, Clock: wallclock.Clock{},
 		Registry: msgwire.NewRegistry(), Kinds: workapp.NewRegistry(), Batches: loopapp.NewBatches(),
@@ -183,45 +182,28 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		return nil, err
 	}
 	s.ExecStore = es
-	terminal := map[workdomain.KindName]workapp.TerminalHook{}
-	// The attempt-end hooks in list order: execution first, then usage.
-	// run.attempt ends its own attempts (D-r1-5) with the same chain.
-	// Capture only the single initialized pointers (not *stack) with explicit
-	// fail-fast guards so an attempt-end hook can never silently dereference a
-	// nil service or queue.
-	var (
-		execSvc *execapp.Service
-		queue   *workapp.Queue
-	)
-	ends := []workapp.AttemptEndHook{
-		execworker.AttemptEnd(func() *execapp.Service {
-			if execSvc == nil {
-				panic("wire: execution AttemptEnd invoked before execapp.Service initialized")
-			}
-			return execSvc
-		}, es),
-		usageworker.AttemptEnd,
-	}
-	s.Work = workdata.New(db, workdata.Options{Kinds: s.Kinds.Spec, Terminal: terminal,
-		Hooks: append(ends, execworker.PurgeChain(func() *workapp.Queue {
-			if queue == nil {
-				panic("wire: execution PurgeChain invoked before workapp.Queue initialized")
-			}
-			return queue
-		})),
-		Own: map[workdomain.KindName]workapp.AttemptEndHook{runapp.KindAttempt: workapp.Chain(ends...)}})
-	queue = workapp.NewQueue(s.Work, s.Clock)
-	s.Queue = queue
+	s.Work = workdata.New(db, workdata.Options{Kinds: s.Kinds.Spec})
+	s.Queue = workapp.NewQueue(s.Work, s.Clock)
 	s.Queue.SetMetrics(metrics)
 	wopt := workOptions()
 	wopt.Metrics = metrics
 	wopt.Tracer = tracer
 	s.WorkProc = workapp.NewProcess(db.Process(), wopt)
-	if execSvc, err = execapp.New(execapp.Deps{Tx: db, Bind: es.Bind, Leases: db.Leases(), Holds: db.Process(), Batcher: es.Batcher(), Tail: es, Hints: db.Hints(),
-		Work: s.Queue, Clock: s.Clock, Runs: es.Runs(), HiddenRunKinds: rundomain.LegacyHiddenRunKinds()}); err != nil {
+	execSvc, err := execapp.New(execapp.Deps{Tx: db, Bind: es.Bind, Leases: db.Leases(), Holds: db.Process(), Batcher: es.Batcher(), Tail: es, Hints: db.Hints(),
+		Work: s.Queue, Clock: s.Clock, Runs: es.Runs(), HiddenRunKinds: rundomain.LegacyHiddenRunKinds()})
+	if err != nil {
 		return nil, err
 	}
 	s.Exec = execSvc
+	// The attempt-end hooks in list order: execution first, then usage.
+	// run.attempt ends its own attempts with the same chain.
+	ends := []workapp.AttemptEndHook{
+		execworker.AttemptEnd(s.Exec, es),
+		usageworker.AttemptEnd,
+	}
+	s.Work.RegisterAttemptEnd(ends...)
+	s.Work.RegisterAttemptEnd(execworker.PurgeChain(s.Queue))
+	s.Work.RegisterOwnAttemptEnd(runapp.KindAttempt, workapp.Chain(ends...))
 	s.Conversation = conversationdata.New(db, s.Registry)
 	s.Conv = convapp.NewService(s.Conversation.Bind, s.Conversation)
 	s.Runs = runapp.NewRuns(s.Exec)
@@ -290,9 +272,10 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	if opt.Titles.Enabled {
 		tx.RunStarted = append(tx.RunStarted, s.Titles.OnRunStarted)
 	}
-	if err = s.buildUseCases(ctx, tx, plan, opt, install, terminal); err != nil {
+	if err = s.buildUseCases(ctx, tx, plan, opt, install); err != nil {
 		return nil, err
 	}
+	s.Work.Seal()
 	return s, nil
 }
 

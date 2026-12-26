@@ -44,7 +44,7 @@ func testAttemptEnd(t *testing.T, db store.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook := worker.AttemptEnd(func() *app.Service { return svc }, st)
+	hook := worker.AttemptEnd(svc, st)
 	for i, c := range []struct {
 		name   string
 		out    workdomain.OutcomeKind

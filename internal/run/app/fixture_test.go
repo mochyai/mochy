@@ -80,12 +80,11 @@ func newDepsAs(t *testing.T, db store.DB, terminal map[workdomain.KindName]worka
 	t.Helper()
 	clk := wallclock.Clock{}
 	ws := workdata.New(db, workdata.Options{Kinds: kinds, Terminal: terminal})
-	return newFx(t, db, clk, ws, nil, executiondata.BatchOptions{})
+	return newFx(t, db, clk, ws, executiondata.BatchOptions{})
 }
 
-// newFx builds the services on ws, the batcher with bo; svc, when set,
-// receives execution's Service before anything runs.
-func newFx(t *testing.T, db store.DB, clk wallclock.Clock, ws *workdata.Store, svc **execapp.Service, bo executiondata.BatchOptions) fx {
+// newFx builds the services on ws and the batcher with bo.
+func newFx(t *testing.T, db store.DB, clk wallclock.Clock, ws *workdata.Store, bo executiondata.BatchOptions) fx {
 	t.Helper()
 	q := workapp.NewQueue(ws, clk)
 	es, err := executiondata.New(db, bo)
@@ -96,9 +95,6 @@ func newFx(t *testing.T, db store.DB, clk wallclock.Clock, ws *workdata.Store, s
 		Work: q, Clock: clk, Runs: es.Runs()})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if svc != nil {
-		*svc = exec
 	}
 	// t.Context is canceled before cleanup. Let the final flush finish before closing db.
 	ctx := t.Context()

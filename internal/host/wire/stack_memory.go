@@ -9,8 +9,6 @@ import (
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
 	memoryworker "github.com/mochyai/mochy/internal/memory/worker"
-	workapp "github.com/mochyai/mochy/internal/work/app"
-	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
 // buildMemoryCards is Stage 1 of memory wiring (before buildTools): it builds
@@ -42,7 +40,7 @@ func (s *stack) buildMemoryCards(cfg memorydomain.Config, mirrorDir, install str
 // buildMemory is Stage 2 of memory wiring (after Admission): it builds the
 // background maintenance orchestration service over Stage-1 CardService +
 // Admission and registers memory's terminal work hooks.
-func (s *stack) buildMemory(cfg memorydomain.Config, terminal map[workdomain.KindName]workapp.TerminalHook) {
+func (s *stack) buildMemory(cfg memorydomain.Config) {
 	if !cfg.Enabled || s.MemoryCards == nil {
 		return
 	}
@@ -69,6 +67,6 @@ func (s *stack) buildMemory(cfg memorydomain.Config, terminal map[workdomain.Kin
 		Clock:         s.Clock,
 	})
 	for kind, h := range memoryworker.Terminal(s.Memory) {
-		terminal[kind] = h
+		s.Work.RegisterTerminal(kind, h)
 	}
 }
