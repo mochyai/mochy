@@ -162,6 +162,7 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	defer f.Close()
 	rel := f.name
 	if dir := domain.CleanDir(f.dir); dir != "" {
 		rel = dir + "/" + f.name
@@ -171,7 +172,7 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
 		return
 	}
-	ev, err := d.space.Put(r.Context(), p.Owner, target, f.data, f.mediaType, nil)
+	ev, err := d.space.PutStream(r.Context(), p.Owner, target, f.body, f.mediaType, nil)
 	if errors.Is(err, domain.ErrTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", d.maxSize))
 		return
@@ -181,13 +182,13 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to upload file")
 		return
 	}
-	pv := domain.SniffStoredPreview(f.name, f.mediaType, f.data[:min(len(f.data), sniffBytes)])
+	pv := domain.SniffStoredPreview(f.name, f.mediaType, f.sniff)
 	writeJSON(w, http.StatusCreated, fileOut{
 		ID:          encodeID(keyOf(p.Owner, rel)),
 		FileID:      string(ev.FileID),
 		Name:        f.name,
 		Path:        rel,
-		Size:        int64(len(f.data)),
+		Size:        f.size,
 		ContentType: pv.ContentType,
 		CreatedAt:   d.clock.Now().Format(time.RFC3339),
 		PreviewKind: pv.Kind,

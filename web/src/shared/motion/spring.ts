@@ -64,17 +64,59 @@ export function followCritically(
   return [target + next, (velocity - w * drift * dt) * decay]
 }
 
+/** Whether the host environment asks for reduced motion. */
+export const prefersReducedMotion = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 /**
  * How long until the spring stays within `tolerance` (a share of the travel) of rest.
  * A motion over a known distance passes `px / distance` to end once it is sub-pixel.
+ * Uses the analytical decay envelope to bound the search window tightly before
+ * refining backwards, avoiding a fixed 5,001-step scan on every retarget.
  */
 export function springDuration(spring: Spring, v0 = 0, tolerance = 0.001): number {
-  let last = 0
-  for (let t = 0; t <= 5000; t++) {
-    const [x, v] = offset(spring, t, v0)
-    if (Math.abs(x) >= tolerance || Math.abs(v) * 16 >= tolerance) last = t
+  const maxT = 5000
+  if (spring.response <= 0 || tolerance <= 0) return 1
+  const w = omega(spring)
+  const z = Math.min(spring.damping, 1)
+  let hi = maxT
+  if (z >= 1) {
+    const b = v0 - w
+    const absB = Math.abs(b)
+    const absBW = Math.abs(b + w)
+    const envelope = (t: number) =>
+      Math.max(1 + absB * t, 16 * (absBW + w * absB * t)) * Math.exp(-w * t)
+    // Beyond t = 1/w the critically damped envelope is strictly decreasing.
+    let lo = Math.ceil(1 / w)
+    let bound = Math.min(maxT, Math.max(lo, 1))
+    while (bound < maxT && envelope(bound) >= tolerance) {
+      lo = bound
+      bound = Math.min(maxT, bound * 2)
+    }
+    if (envelope(bound) < tolerance) {
+      let r = bound
+      while (lo < r) {
+        const mid = (lo + r) >> 1
+        if (envelope(mid) < tolerance) r = mid
+        else lo = mid + 1
+      }
+      hi = r
+    }
+  } else if (z > 0) {
+    const wd = w * Math.sqrt(1 - z * z)
+    const b = (v0 - z * w) / wd
+    const ax = Math.hypot(1, b)
+    const av = Math.hypot(z * w + wd * b, wd - z * w * b)
+    const amp = Math.max(ax, 16 * av)
+    hi = amp <= tolerance ? 0 : Math.min(maxT, Math.ceil(Math.log(amp / tolerance) / (z * w)))
   }
-  return last + 1
+  for (let t = hi; t >= 0; t--) {
+    const [x, v] = offset(spring, t, v0)
+    if (Math.abs(x) >= tolerance || Math.abs(v) * 16 >= tolerance) return t + 1
+  }
+  return 1
 }
 
 /**

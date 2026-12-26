@@ -92,6 +92,51 @@ func TestFencedOpenLost(t *testing.T) {
 	}
 }
 
+// An initial store.Fenced on an already-released lease (empty holder, same Gen)
+// fails with ErrLeaseLost before fn runs.
+func TestFencedOpenReleased(t *testing.T) {
+	f := newFixture(t, store.EngineSQLite)
+	ref := *fencedT(f)
+	if err := f.db.InTx(context.Background(), func(_ context.Context, tx store.Tx) error {
+		return f.db.Leases().Release(tx, ref)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.leases.shared = nil
+	ran := false
+	err := f.db.InTx(context.Background(), func(context.Context, store.Tx) error {
+		ran = true
+		return nil
+	}, store.Fenced(ref))
+	if !errors.Is(err, store.ErrLeaseReleased) || !errors.Is(err, store.ErrLeaseLost) || ran {
+		t.Fatalf("InTx on released lease = %v, ran %v; want ErrLeaseReleased (wrapping ErrLeaseLost) before fn", err, ran)
+	}
+	if len(f.leases.shared) != 1 || len(f.leases.shared[0]) != 1 {
+		t.Fatalf("lease reads %v, want one Share read", f.leases.shared)
+	}
+}
+
+// FencedRelease locks the declared keys via Lock instead of Share, and combining
+// Fenced with FencedRelease deduplicates keys into one Lock call.
+func TestFencedReleaseUsesLock(t *testing.T) {
+	f := newFixture(t, store.EngineSQLite)
+	ref := *fencedT(f)
+	f.leases.shared = nil
+	f.leases.locked = nil
+	err := f.db.InTx(context.Background(), func(_ context.Context, tx store.Tx) error {
+		return f.db.Leases().Check(tx, ref)
+	}, store.FencedRelease(ref), store.Fenced(ref))
+	if err != nil {
+		t.Fatalf("InTx = %v, want nil", err)
+	}
+	if len(f.leases.shared) != 0 {
+		t.Fatalf("shared reads %v, want none", f.leases.shared)
+	}
+	if len(f.leases.locked) != 1 || len(f.leases.locked[0]) != 1 || f.leases.locked[0][0] != ref.Key {
+		t.Fatalf("locked reads %v, want [[%s]]", f.leases.locked, ref.Key)
+	}
+}
+
 // Each Tx reads the row itself: a second Tx sees a takeover the first did
 // not.
 func TestFenceSetNotKeptAcrossTx(t *testing.T) {

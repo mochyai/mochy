@@ -13,7 +13,7 @@ import { useToolGateReveal } from './useToolGateReveal'
 import { useAskUserCard } from '@/features/chat/composables/useAskUserCard'
 import { storeToRefs } from 'pinia'
 import ToolCallHeader from './ToolCallHeader.vue'
-import AgentSymbol from '../AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import {
   ArrowRight,
   ArrowUpRight,

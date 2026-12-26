@@ -10,7 +10,6 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/blob"
-	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
@@ -71,10 +70,7 @@ func (a *attempt) warmImageSizes(ctx context.Context, plan *domain.CompiledPlan)
 	if a.d.p.Attachments == nil || plan == nil {
 		return
 	}
-	var refs *filesapp.RefService
-	if rp, ok := a.d.p.Attachments.(interface{ Refs() *filesapp.RefService }); ok {
-		refs = rp.Refs()
-	}
+	refs := a.d.p.Attachments.Refs()
 	type refCheck struct {
 		refURI string
 		refID  string

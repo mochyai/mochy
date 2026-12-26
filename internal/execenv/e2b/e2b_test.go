@@ -480,3 +480,35 @@ func TestRenamer(t *testing.T) {
 	srv := newMockE2BServer(t)
 	execenvtest.TestRenamer(t, func(t *testing.T) execenvtest.Subject { return newSubject(t, srv) })
 }
+
+func TestE2BLegacyAPIAndIPv6DenyOutFailClosed(t *testing.T) {
+	t.Parallel()
+	srv := newMockE2BServer(t)
+	ctx := t.Context()
+
+	pLegacy := newTestProvider(t, srv, func(c *e2b.Config) {
+		c.LegacyAPI = true
+	})
+	st, err := pLegacy.DaemonStatus(ctx)
+	if err != nil || st.IsolationVerified || st.StrongIsolation {
+		t.Fatalf("LegacyAPI DaemonStatus = %+v, %v; want unverified and StrongIsolation=false", st, err)
+	}
+
+	// IPv4-only DenyOut (missing IPv6 loopback/ULA/link-local/transition ranges) must not certify StrongIsolation.
+	pIPv4Only := newTestProvider(t, srv, func(c *e2b.Config) {
+		c.DenyOut = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8"
+	})
+	st4, err := pIPv4Only.DaemonStatus(ctx)
+	if err != nil || st4.IsolationVerified || st4.StrongIsolation {
+		t.Fatalf("IPv4-only DenyOut DaemonStatus = %+v, %v; want unverified and StrongIsolation=false", st4, err)
+	}
+
+	// Blocking all IPv6 via ::/0 alongside mandatory IPv4 CIDRs satisfies StrongIsolation.
+	pAllV6 := newTestProvider(t, srv, func(c *e2b.Config) {
+		c.DenyOut = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8,::/0"
+	})
+	st6, err := pAllV6.DaemonStatus(ctx)
+	if err != nil || !st6.IsolationVerified || !st6.StrongIsolation {
+		t.Fatalf("::/0 DenyOut DaemonStatus = %+v, %v; want StrongIsolation=true", st6, err)
+	}
+}

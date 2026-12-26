@@ -55,7 +55,7 @@ func (a *attempt) boundary(ctx context.Context) (domain.Step, *domain.CompiledPl
 		s := a.nextStep(pending)
 		if s.Kind == domain.StepDispatch {
 			if len(s.Calls) > 0 {
-				a.sendNow = a.d.batches.begin(a.spec.Exec)
+				a.sendNow = a.d.batches.begin(a.spec.Exec, a.spec.Lease.Gen)
 			}
 			err = a.prepare(ctx, s.Calls, nil, policy)
 		}

@@ -168,6 +168,24 @@ func TestCallbackVerifiesIDTokenOnce(t *testing.T) {
 		"already expired": func(g *rig, s string) string {
 			return g.idp.Sign(oidctest.Claims{Subject: s, Exp: start.Add(-time.Hour)})
 		},
+		"not yet valid (nbf)": func(g *rig, s string) string {
+			return g.idp.Sign(oidctest.Claims{Subject: s, NotBefore: start.Add(time.Minute)})
+		},
+		"multi audience missing azp": func(g *rig, s string) string {
+			return g.idp.Sign(oidctest.Claims{Subject: s, Audience: []string{oidctest.ClientID, "other-client"}})
+		},
+		"multi audience wrong azp": func(g *rig, s string) string {
+			return g.idp.Sign(oidctest.Claims{Subject: s, Audience: []string{oidctest.ClientID, "other-client"}, AuthorizedParty: "other-client"})
+		},
+		"single audience wrong azp": func(g *rig, s string) string {
+			return g.idp.Sign(oidctest.Claims{Subject: s, AuthorizedParty: "other-client"})
+		},
+		"missing nonce": func(g *rig, s string) string {
+			return g.idp.Sign(oidctest.Claims{Subject: s})
+		},
+		"wrong nonce": func(g *rig, s string) string {
+			return g.idp.Sign(oidctest.Claims{Subject: s, Nonce: "wrong-nonce"})
+		},
 		"unpublished key": func(g *rig, s string) string { return g.idp.Unpublished(s) },
 		"unsigned":        func(g *rig, _ string) string { return unsigned(g.idp.URL()) },
 		"hmac signed":     func(g *rig, _ string) string { return hmacSigned(t, g.idp.URL()) },
@@ -314,10 +332,39 @@ func TestLogout(t *testing.T) {
 		t.Fatalf("GET logout = %d; want 405", w.Code)
 	}
 	other := g.signIn("user-1")
+	cross := withCookies(httptest.NewRequest(http.MethodPost, "https://api.example/auth/logout", nil), SessionCookie, other)
+	cross.Header.Set("Origin", "https://evil.example")
+	if w := serveRoute(g.p, cross); w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("cross-origin logout = %d, %d cookies; want 403 and no cookie cleared", w.Code, len(w.Result().Cookies()))
+	}
+	if _, err := g.p.Authenticate(t.Context(), bearer(other)); err != nil {
+		t.Fatalf("cross-origin logout revoked session: %v", err)
+	}
 	g.sessions.down = true
 	if w := serveRoute(g.p, withCookies(httptest.NewRequest(http.MethodPost, "/auth/logout", nil), SessionCookie, other)); w.Code != http.StatusOK ||
 		cookieOf(w.Result(), SessionCookie).MaxAge != -1 {
 		t.Fatalf("logout with the store down = %d; want 200 and the cookie deleted", w.Code)
+	}
+}
+
+func TestVerifyAlgorithmBindingNonceAndMultiAudienceAZP(t *testing.T) {
+	g := newRig(t)
+	// Multi-audience with matching azp succeeds.
+	multiOK := g.idp.Sign(oidctest.Claims{
+		Subject:         "user-1",
+		Audience:        []string{oidctest.ClientID, "other-client"},
+		AuthorizedParty: oidctest.ClientID,
+		Nonce:           "expected-nonce-123",
+	})
+	if _, err := g.p.verifyWithNonce(t.Context(), multiOK, "expected-nonce-123"); err != nil {
+		t.Fatalf("valid multi-aud + azp + nonce failed: %v", err)
+	}
+	if _, err := g.p.verifyWithNonce(t.Context(), multiOK, "wrong-nonce"); err == nil {
+		t.Fatal("mismatched expected nonce was accepted")
+	}
+	noNonce := g.idp.Sign(oidctest.Claims{Subject: "user-1"})
+	if _, err := g.p.verifyWithNonce(t.Context(), noNonce, "expected-nonce-123"); err == nil {
+		t.Fatal("missing nonce when expected was accepted")
 	}
 }
 

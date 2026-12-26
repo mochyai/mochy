@@ -8,6 +8,7 @@ import (
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // ErrInvalidPolicy: a ReclaimPolicy breaks the timing constraints.
@@ -31,11 +32,12 @@ type ReclaimPolicy struct {
 
 // Config is the validated configuration every use case shares.
 type Config struct {
-	limits domain.Limits
-	grants domain.GrantTable
-	policy ReclaimPolicy
-	model  modelURLs
-	edge   modelEdge
+	limits   domain.Limits
+	grants   domain.GrantTable
+	policy   ReclaimPolicy
+	model    modelURLs
+	edge     modelEdge
+	urlCache *urlCache
 }
 
 // NewConfig checks the policy against the limits and the blob signing
@@ -55,7 +57,15 @@ func NewConfig(lim domain.Limits, g domain.GrantTable, p ReclaimPolicy) (Config,
 		return Config{}, fmt.Errorf("%w: ReadGrace %v < max(SignGetTTL %v, ReadDeadline %v)",
 			ErrInvalidPolicy, p.ReadGrace, p.SignGetTTL, p.ReadDeadline)
 	}
-	return Config{limits: lim, grants: g, policy: p}, nil
+	return Config{limits: lim, grants: g, policy: p, urlCache: newURLCache(KeyURLTTL, maxCachedURLs)}, nil
+}
+
+func (c Config) invalidateURL(owner kernel.OwnerID, key string) {
+	c.urlCache.invalidateKey(owner, key)
+}
+
+func (c Config) invalidateOwnerURLs(owner kernel.OwnerID) {
+	c.urlCache.invalidateOwner(owner)
 }
 
 // The timings a deployment does not set. A pending upload waits as long
@@ -130,9 +140,12 @@ func (c Config) placementChanges(pl domain.Placement, versions map[domain.Object
 // releaseCandidates transitions each candidate object to Released and enqueues
 // its deferred reclaim ONLY if zero files_entries and zero active
 // files_references remain for (owner, id). Caller must hold owner namespace lock.
-func (c Config) releaseCandidates(s Store, owner kernel.OwnerID, ids []domain.ObjectID, now time.Time) error {
+// When tx is non-nil, cached signed URLs for released objects are invalidated
+// on commit.
+func (c Config) releaseCandidates(tx store.Tx, s Store, owner kernel.OwnerID, ids []domain.ObjectID, now time.Time) error {
 	seen := make(map[domain.ObjectID]bool, len(ids))
 	var ch Changes
+	var releasedKeys []string
 	for _, id := range ids {
 		if id == "" || seen[id] {
 			continue
@@ -163,6 +176,7 @@ func (c Config) releaseCandidates(s Store, owner kernel.OwnerID, ids []domain.Ob
 			continue
 		}
 		o.Release()
+		releasedKeys = append(releasedKeys, o.Key())
 		ch.Objects = append(ch.Objects, ObjectWrite{Obj: o, Expected: v})
 		ch.Reclaim = append(ch.Reclaim, ReclaimAt{
 			Owner: owner,
@@ -174,5 +188,16 @@ func (c Config) releaseCandidates(s Store, owner kernel.OwnerID, ids []domain.Ob
 	if len(ch.Objects) == 0 {
 		return nil
 	}
-	return s.Apply(ch)
+	if err := s.Apply(ch); err != nil {
+		return err
+	}
+	if tx != nil && c.urlCache != nil && len(releasedKeys) > 0 {
+		keys := releasedKeys
+		tx.OnCommit(func() {
+			for _, k := range keys {
+				c.invalidateURL(owner, k)
+			}
+		})
+	}
+	return nil
 }

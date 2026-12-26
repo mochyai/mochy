@@ -23,6 +23,7 @@ const (
 	maxRead   = 128 << 10
 	maxOutput = 1 << 20 // exec.run output
 	pollEvery = 20 * time.Millisecond
+	pollMax   = 200 * time.Millisecond
 )
 
 // start claims the key with mkdir and starts the process under the same
@@ -107,12 +108,19 @@ func (e *Executor) withRecord(ref World, key string, fn func(rec string, x exitR
 }
 
 // poll calls try until it reports ready, wait passes or ctx ends; timedOut
-// is true when wait passed first.
+// is true when wait passed first. Idle polls back off from pollEvery up to
+// pollMax to avoid 50Hz exclusive lock contention, while e.notify() wakes
+// waiters immediately on process state transitions.
 func (e *Executor) poll(ctx context.Context, wait time.Duration, try func() (bool, error)) (timedOut bool, err error) {
-	t := time.NewTimer(wait)
-	defer t.Stop()
-	tick := time.NewTicker(pollEvery)
-	defer tick.Stop()
+	if wait <= 0 {
+		ready, err := try()
+		return !ready && err == nil, err
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	delay := pollEvery
+	step := time.NewTimer(delay)
+	defer step.Stop()
 	for {
 		changed := e.changes()
 		if ready, err := try(); err != nil || ready {
@@ -120,8 +128,18 @@ func (e *Executor) poll(ctx context.Context, wait time.Duration, try func() (boo
 		}
 		select {
 		case <-changed:
-		case <-tick.C:
-		case <-t.C:
+			delay = pollEvery
+			if !step.Stop() {
+				select {
+				case <-step.C:
+				default:
+				}
+			}
+			step.Reset(delay)
+		case <-step.C:
+			delay = min(delay*2, pollMax)
+			step.Reset(delay)
+		case <-deadline.C:
 			return true, nil
 		case <-ctx.Done():
 			return false, ctx.Err()

@@ -34,19 +34,28 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
   // The last load failed; with a warm cache the old list still stands in.
   const loadFailed = ref(false)
 
+  let accountVersion = 0
+  let skipResetPersist = false
+  const persistCatalog = debounce((next: CatalogModel[], version: number) => {
+    if (version !== accountVersion) return
+    writeJsonCache('modelCatalog', next, MODEL_CATALOG_CACHE_VERSION)
+  }, 300)
+
   // Mirror every catalog change back to the cache so the next load starts warm.
   // A deep, debounced watch covers all mutations (incl. nested edits) in one place
   // instead of scattering persist() calls across each action.
   watch(
     models,
-    debounce(
-      (next: CatalogModel[]) => writeJsonCache('modelCatalog', next, MODEL_CATALOG_CACHE_VERSION),
-      300
-    ),
+    (next) => {
+      if (skipResetPersist) {
+        skipResetPersist = false
+        if (next.length === 0) return
+      }
+      persistCatalog(next, accountVersion)
+    },
     { deep: true }
   )
 
-  let accountVersion = 0
   const loadFromApi = async () => {
     const version = accountVersion
     syncing.value = true
@@ -242,7 +251,8 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     )
   }
 
-  const debouncedReorder = debounce((ids: string[]) => {
+  const debouncedReorder = debounce((ids: string[], version: number) => {
+    if (version !== accountVersion) return
     reorderModels(ids).catch((err) => console.warn('Failed to reorder models:', err))
   }, 300)
 
@@ -258,7 +268,10 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     const [item] = models.value.splice(fromIndex, 1)
     if (!item) return false
     models.value.splice(toIndex, 0, item)
-    debouncedReorder(models.value.map((m) => m.id))
+    debouncedReorder(
+      models.value.map((m) => m.id),
+      accountVersion
+    )
     return true
   }
 
@@ -269,11 +282,21 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
   // Another account's models never show to the next one.
   const reset = () => {
     accountVersion++
+    persistCatalog.cancel()
+    debouncedReorder.cancel()
     syncing.value = false
-    models.value = []
+    if (models.value.length > 0) {
+      skipResetPersist = true
+      models.value = []
+    }
     loadFailed.value = false
   }
-  onScopeDispose(onAccountReset(reset), true)
+  const stopAccountReset = onAccountReset(reset)
+  onScopeDispose(() => {
+    stopAccountReset()
+    persistCatalog.cancel()
+    debouncedReorder.cancel()
+  }, true)
 
   return {
     models,

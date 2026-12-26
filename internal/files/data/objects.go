@@ -49,17 +49,17 @@ func scanObject(sc scanner) (domain.Object, app.Version, error) {
 }
 
 func (s txStore) Object(owner kernel.OwnerID, id domain.ObjectID) (domain.Object, app.Version, error) {
-	return scanObject(query.Of(s.tx).QueryRow(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND id = ?`,
+	return scanObject(query.Of(s.q).QueryRow(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND id = ?`,
 		string(owner), string(id)))
 }
 
 func (s txStore) ObjectByIdem(owner kernel.OwnerID, idemKey string) (domain.Object, app.Version, error) {
-	return scanObject(query.Of(s.tx).QueryRow(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND idem_key = ?`,
+	return scanObject(query.Of(s.q).QueryRow(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND idem_key = ?`,
 		string(owner), idemKey))
 }
 
 func (s txStore) ObjectByKey(owner kernel.OwnerID, key string) (domain.Object, app.Version, error) {
-	return scanObject(query.Of(s.tx).QueryRow(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND blob_key = ?`,
+	return scanObject(query.Of(s.q).QueryRow(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND blob_key = ?`,
 		string(owner), key))
 }
 
@@ -71,7 +71,7 @@ func (s txStore) Objects(owner kernel.OwnerID, ids []domain.ObjectID) ([]domain.
 	for _, id := range ids {
 		args = append(args, string(id))
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND id IN (`+
+	rows, err := query.Of(s.q).Query(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND id IN (`+
 		strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -95,7 +95,7 @@ func (s txStore) writeObject(w app.ObjectWrite) error {
 	o := w.Obj
 	d := o.Declared()
 	if w.Expected == 0 {
-		r, err := query.Of(s.tx).Exec(`INSERT INTO files_objects (`+objectCols+`, idem_key)
+		r, err := query.Of(s.q).Exec(`INSERT INTO files_objects (`+objectCols+`, idem_key)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?) ON CONFLICT DO NOTHING`,
 			string(o.Owner()), string(o.ID()), string(o.Use()), d.Size, d.Hash.String(), d.MD5.String(), d.MediaType, d.Name,
 			o.Target().String(), string(o.State()), o.ExpiresAt(), nullable(o.Snapshot().Key), nullable(w.IdemKey))
@@ -104,7 +104,7 @@ func (s txStore) writeObject(w app.ObjectWrite) error {
 		}
 		return soft(query.ExpectOne(r))
 	}
-	r, err := query.Of(s.tx).Exec(`UPDATE files_objects SET size = ?, hash = ?, md5 = ?, media_type = ?, state = ?, expires_at = ?, version = version + 1
+	r, err := query.Of(s.q).Exec(`UPDATE files_objects SET size = ?, hash = ?, md5 = ?, media_type = ?, state = ?, expires_at = ?, version = version + 1
 		WHERE owner = ? AND id = ? AND version = ?`,
 		d.Size, d.Hash.String(), d.MD5.String(), d.MediaType, string(o.State()), o.ExpiresAt(), string(o.Owner()), string(o.ID()), int64(w.Expected))
 	if err != nil {
@@ -115,7 +115,7 @@ func (s txStore) writeObject(w app.ObjectWrite) error {
 
 // dropObject deletes the row at Expected; a row already gone is done.
 func (s txStore) dropObject(ref app.ObjectRef) error {
-	r, err := query.Of(s.tx).Exec(`DELETE FROM files_objects WHERE owner = ? AND id = ? AND version = ?`,
+	r, err := query.Of(s.q).Exec(`DELETE FROM files_objects WHERE owner = ? AND id = ? AND version = ?`,
 		string(ref.Owner), string(ref.ID), int64(ref.Expected))
 	if err != nil {
 		return err
@@ -124,7 +124,7 @@ func (s txStore) dropObject(ref app.ObjectRef) error {
 		return err
 	}
 	var one int64
-	err = query.Of(s.tx).QueryRow(`SELECT 1 FROM files_objects WHERE owner = ? AND id = ?`, string(ref.Owner), string(ref.ID)).Scan(&one)
+	err = query.Of(s.q).QueryRow(`SELECT 1 FROM files_objects WHERE owner = ? AND id = ?`, string(ref.Owner), string(ref.ID)).Scan(&one)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
@@ -136,7 +136,7 @@ func (s txStore) dropObject(ref app.ObjectRef) error {
 
 // UpdateObjectTarget updates an entry object's recorded target path on rename.
 func (s txStore) UpdateObjectTarget(owner kernel.OwnerID, id domain.ObjectID, target domain.Path) error {
-	_, err := query.Of(s.tx).Exec(`UPDATE files_objects SET target = ? WHERE owner = ? AND id = ? AND use = ?`,
+	_, err := query.Of(s.q).Exec(`UPDATE files_objects SET target = ? WHERE owner = ? AND id = ? AND use = ?`,
 		target.String(), string(owner), string(id), string(domain.UseEntry))
 	return err
 }

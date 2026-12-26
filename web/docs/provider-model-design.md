@@ -79,12 +79,11 @@ Chat 发消息时：`catalogModelId` → 按 provider 优先级找 binding → �
 - 匹配到 → 绑定到已有 catalog model + 设 overrideApiId
 - 匹配不到 → 创建新 catalog entry
 
-### 3. 远程模型获取：直接浏览器 fetch
+### 3. 远程模型获取：服务端探测与兼容路径
 
-- 调用 `{provider.baseUrl}/models`，Bearer token auth
-- OpenRouter 支持 CORS，AiHubMix 待验证
-- CORS 失败 → 清晰的中文错误提示
-- 30s timeout，不重试
+- 常规拉取经服务端代理完成（`POST /api/channels/probe` 与 `GET /api/channels/{id}/remote-models`），避免浏览器跨域（CORS）限制和在前端暴露已保存密钥
+- 浏览器直连 `{provider.baseUrl}/models` 仅适用于上游开启 CORS 的场景；部分上游或聚合网关不支持浏览器 CORS，失败时给出清晰的中文错误提示
+- 请求有明确超时，不静默重试
 
 ### 4. 统一模型面板（非分离 picker）
 
@@ -114,4 +113,4 @@ Provider 展开后：顶部搜索框 + 统计 → "已启用" section + "未启�
 | 删除 Provider 时级联提示 | 中 | 某些模型可能只有这一个 provider |
 | 模型能力差异 | 低 | 同模型不同 provider 的能力差异（function calling 等） |
 | 批量选择优化 | 低 | 远程模型 50+ 时需要全选/按厂商分组等 |
-| 后端配置存取 | 后续 | 4 个 config-blob 端点（GET/PUT models + providers），后端只做整体存取 + API Key 加密，不承接业务逻辑。前端已实现 API-primary + localStorage-fallback 双写。见 `docs/provider-api-design.md` |
+| 后端原生模型与渠道接口 | 已落地 | 统一由 `internal/model/httpapi` 提供 `/api/models*`、`/api/catalog*`、`/api/channels*`、`/api/routing-policy` 与 `/api/admin/*` 接口，后端负责持久化、CAS 版本控制、API Key 加密与路由解析。详见 `docs/provider-api-design.md` |

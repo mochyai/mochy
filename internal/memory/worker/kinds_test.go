@@ -64,7 +64,7 @@ func TestTerminalHooks(t *testing.T) {
 		kinds = append(kinds, string(k))
 	}
 	slices.Sort(kinds)
-	want := []string{string(app.KindReset)}
+	want := []string{string(app.KindMaintain), string(app.KindRefresh), string(app.KindReset)}
 	if !slices.Equal(kinds, want) {
 		t.Fatalf("hooks for %v; want %v", kinds, want)
 	}

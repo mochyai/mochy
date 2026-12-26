@@ -10,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg/wire"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // Repos are repositories bound to one store Tx; they commit or roll back
@@ -22,6 +23,7 @@ type Repos interface {
 	Imports() ImportRepo
 	Purges() PurgeRepo
 	Snapshots() SnapshotRepo
+	Snapshot() store.Snapshot
 	Facts() FactSink
 }
 
@@ -30,6 +32,7 @@ type Reads interface {
 	Trees() TreeRepo
 	Branches() BranchRepo
 	Snapshots() SnapshotRepo
+	Snapshot() store.Snapshot
 }
 
 // SnapshotRepo stores immutable content-addressed tool declarations keyed by
@@ -124,10 +127,12 @@ type PurgedNode struct {
 //   - Schedule writes each branch's deleted_at and purge_at, zero as NULL.
 type PurgeRepo interface {
 	Due(ctx context.Context, now time.Time, limit int) ([]DueTree, error)
-	Cut(ctx context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []PurgedNode, error)
+	LockTree(ctx context.Context, t kernel.TreeID) (exists bool, deleted bool, err error)
+	Cut(ctx context.Context, b kernel.BranchID, keep kernel.Seq, n int) (int, kernel.Seq, []PurgedNode, []string, error)
 	Drop(ctx context.Context, t kernel.TreeID, bs []kernel.BranchID) error
 	DropTree(ctx context.Context, t kernel.TreeID) error
 	Schedule(ctx context.Context, ts []domain.PurgeTime) error
+	PurgeUnusedSnapshots(ctx context.Context, hashes []string, olderThan time.Time) (int, error)
 }
 
 // DueTree is a tree with a deleted branch due for its purge.

@@ -139,7 +139,6 @@ func (u RunAttempt) supervise(held, actx context.Context, cancel context.CancelC
 			commitStatus := closeOut(&out)
 			return attemptOutcome(out, commitStatus)
 		case <-s.force:
-			s.end()
 			cancel(ErrDraining)
 			closeOut(nil)
 			return "aborted"

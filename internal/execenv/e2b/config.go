@@ -25,7 +25,7 @@ const (
 	DefaultMaxOutputBytes  = 16 << 20
 	DefaultIsolationTTL    = 15 * time.Minute
 	DefaultLabelPrefix     = "mochy"
-	DefaultDenyOut         = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8"
+	DefaultDenyOut         = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,127.0.0.0/8,::1/128,fc00::/7,fe80::/10,ff00::/8,64:ff9b::/96,64:ff9b:1::/48,2002::/16,2001::/32"
 	DefaultProfileCPU      = 2
 	DefaultProfileMemoryMB = 2048
 	HeavyProfileCPU        = 4
@@ -42,6 +42,14 @@ var mandatoryDenyPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("169.254.0.0/16"),
 	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
 }
 
 // Config configures the E2B provider. All fields stay comparable so server

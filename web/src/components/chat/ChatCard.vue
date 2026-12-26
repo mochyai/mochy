@@ -26,13 +26,14 @@ import {
   type Range,
   type Virtualizer,
 } from '@tanstack/vue-virtual'
-import { ChevronLeft, Moon, Sun, Share2, Copy, Download, Loader2 } from '@/shared/icons'
+import { ChevronLeft, Share2, Loader2 } from '@/shared/icons'
 import type { ImageAttachment, Message } from '@/features/chat'
 import type { AvatarItem, ComposerLimits, ContinueOptions } from '@/features/chat/types'
 import type { WorkMode } from '@/features/agent/sessionTypes'
-import MessageBubble from './MessageBubble.vue'
 import ChatMessageRow from './ChatMessageRow.vue'
 import TodoChapterRow from './todoChapter/TodoChapterRow.vue'
+import ChatShareExportHost from './share/ChatShareExportHost.vue'
+import ChatShareToolbar from './share/ChatShareToolbar.vue'
 import { useChapterFoldMotion } from './todoChapter/useChapterFoldMotion'
 import { estimateChatRowSize, useTodoChapterView } from './todoChapter/useTodoChapterView'
 import { hasPendingAskUser, type ChatVirtualRow } from '@/features/chat/utils/todoChapters'
@@ -47,7 +48,6 @@ import { useCardComposers } from './composer/cardComposers'
 import { provideLatestTurn } from './image/imageFold'
 import ShareCheckMark from './ShareCheckMark.vue'
 import { EnterGroup } from './EnterGroup'
-import MessageTimeSeparator from './MessageTimeSeparator.vue'
 import { messageMarkdownImages } from './messageBubble/markdownImageSegments'
 import BackToBottomButton from './BackToBottomButton.vue'
 import { useRenderedActivity } from './messageBubble/useRenderedActivity'
@@ -667,6 +667,10 @@ const canRetryMessage = (msg: Message, idx: number) =>
 
 const canEditMessage = (msg: Message) => !props.sendDisabled && msg.role === 'user' && !msg.hidden
 
+// Header expand panel (declared before floating dock and chapter projection so
+// sharing pauses dock height reservation and locks chapter folds).
+const showSharePreview = ref(false)
+const dockActive = computed(() => !showSharePreview.value)
 const dockRef = ref<HTMLElement | null>(null)
 const scrollViewportRef = ref<HTMLElement | null>(null)
 useFloatingDock(
@@ -674,7 +678,8 @@ useFloatingDock(
   scrollViewportRef,
   () => dockRef.value?.querySelector<HTMLElement>('[data-keyboard-composer]'),
   // The reserved space changed under a pinned conversation; keep its last line clear.
-  () => pin({ requireGenerating: false })
+  () => pin({ requireGenerating: false }),
+  dockActive
 )
 defineExpose({
   setComposerText: (text: string, attachments?: ImageAttachment[]) =>
@@ -796,8 +801,6 @@ const popsIn = (msg: Message) =>
 const animatesLiveRow = (msg: Message) =>
   isNewMessage(msg) && !entersWithBatch(msg) && !showSharePreview.value
 
-// Header expand panel (declared before chapter projection so sharing locks chapter folds).
-const showSharePreview = ref(false)
 // An open confirmation or question holds the run; reading history must not hide that.
 const awaitingUser = computed(() => props.messages.some(hasPendingAskUser))
 
@@ -1172,13 +1175,25 @@ const virtualHeight = computed(() =>
 // While scrolling, the virtualizer leaves a freshly mounted row to its ResizeObserver,
 // a frame later: that frame paints the rows below shifted by the row's estimate
 // error. Measure each row's first appearance now, so its correction lands in this frame.
+// Skip re-measuring elements already observed and cached by the virtualizer so active
+// token streaming does not trigger synchronous full-list layout reads on every patch.
 const measureRow = (el: unknown) => {
-  if (!(el instanceof HTMLElement)) return
-  if (!chapterView.enterFoldOf(el)) holdBottomAcrossPatch()
   const instance = virtualizer.value
-  instance.measureElement(el)
+  if (!(el instanceof HTMLElement)) {
+    if (el === null) instance.measureElement(null)
+    return
+  }
   const index = Number(el.dataset.index)
   const key = instance.measurementsCache[index]?.key
+  if (
+    key !== undefined &&
+    instance.elementsCache.get(key) === el &&
+    instance.itemSizeCache.has(key)
+  ) {
+    return
+  }
+  if (!chapterView.enterFoldOf(el)) holdBottomAcrossPatch()
+  instance.measureElement(el)
   if (key !== undefined && !instance.itemSizeCache.has(key))
     instance.resizeItem(index, measureRowSize(el, undefined, instance))
 }
@@ -1399,7 +1414,10 @@ useConversationReadReceipt({
   bubblesPending,
   renderPending: sequence.pending,
 })
-const shareExportAreaRef = ref<HTMLElement | null>(null)
+const shareExportHostRef = ref<InstanceType<typeof ChatShareExportHost> | null>(null)
+const shareExportAreaRef = computed(() => shareExportHostRef.value?.areaRef ?? null)
+const shareRowRenderKey = (shareRow: ChatVirtualRow) =>
+  shareRow.kind === 'message' ? messageRenderKeys.value.get(shareRow.msg.id) : shareRow.id
 const {
   shareSelectedIds,
   shareExportState,
@@ -1877,102 +1895,23 @@ const chooseMenuAction = (action: MessageMenuAction) => {
               />
             </div>
 
-            <div
+            <ChatShareExportHost
               v-if="isShareExporting"
-              class="chat-share-export-host"
-              :class="shareExportThemeClass"
-              aria-hidden="true"
-            >
-              <div
-                ref="shareExportAreaRef"
-                class="chat-share-export-root is-share-exporting chat-share-export-root--shadow-safe"
-                :class="shareExportThemeClass"
-                aria-hidden="true"
-              >
-                <!-- Rendered into the screenshot first, then cropped out. Kept for older Safari
-                   builds, which can over-darken the box shadows they capture; exported bubbles
-                   drop their shadow (a drop-shadow on their translucent fill shadowed the text). -->
-                <div
-                  class="chat-share-crop-dummies"
-                  data-share-crop-before="true"
-                  data-share-crop-bleed="16"
-                >
-                  <div class="chat-share-crop-dummy chat-share-message-row" data-role="user">
-                    <MessageBubble
-                      :message="shareCropDummyMessage"
-                      :hide-actions="true"
-                      :theme-override="shareExportTheme"
-                    />
-                  </div>
-                  <div class="chat-share-card chat-share-card--dummy space-y-6"></div>
-                </div>
-
-                <div class="chat-share-card space-y-6">
-                  <div class="chat-share-export-header">
-                    <div
-                      class="chat-share-export-title-chip flex h-9 min-w-0 items-center gap-1.5 rounded-full pl-1 pr-3"
-                    >
-                      <ModelAvatar :avatars="conversationModels" size="title" class="shrink-0" />
-                      <h3 class="chat-title-text truncate text-sm font-medium text-ink">
-                        {{ conversationTitle || 'Chat' }}
-                      </h3>
-                    </div>
-                  </div>
-
-                  <div
-                    v-for="(shareRow, idx) in selectedShareRows"
-                    :key="
-                      shareRow.kind === 'message'
-                        ? messageRenderKeys.get(shareRow.msg.id)
-                        : shareRow.id
-                    "
-                    class="chat-share-message-row"
-                  >
-                    <MessageTimeSeparator
-                      v-if="!hideTimestamp && shareLabels[idx]?.showTime"
-                      :timestamp="shareRowTimestamp(shareRow)"
-                    />
-                    <TodoChapterRow
-                      v-if="shareRow.kind === 'chapter'"
-                      :chapter="shareRow.chapter"
-                      :label-source="shareRow.labelSource"
-                      :row-key="shareRow.id"
-                      :hide-label="shareLabels[idx]?.hideLabel"
-                      :sharing="true"
-                      :exporting="true"
-                      :chosen="true"
-                    />
-                    <MessageBubble
-                      v-else
-                      :message="shareRow.msg"
-                      :is-new="false"
-                      :hide-label="shareLabels[idx]?.hideLabel"
-                      :followed-by-tool="shareFollowedByTool(idx)"
-                      :hide-actions="true"
-                      :hide-retries="!shareShowRetries"
-                      :theme-override="shareExportTheme"
-                    />
-                  </div>
-
-                  <div
-                    v-if="loading"
-                    class="flex justify-start animate-in fade-in slide-in-from-bottom-2 duration-300"
-                  >
-                    <div
-                      class="message-bubble-surface message-bubble-surface--assistant shadow-bubble border rounded-lg rounded-tl-sm px-4 py-3 flex items-center gap-1"
-                    >
-                      <span
-                        class="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce [animation-delay:-0.3s]"
-                      ></span>
-                      <span
-                        class="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce [animation-delay:-0.15s]"
-                      ></span>
-                      <span class="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"></span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+              ref="shareExportHostRef"
+              :theme="shareExportTheme"
+              :theme-class="shareExportThemeClass"
+              :conversation-title="conversationTitle"
+              :conversation-models="conversationModels"
+              :crop-dummy-message="shareCropDummyMessage"
+              :rows="selectedShareRows"
+              :labels="shareLabels"
+              :row-key="shareRowRenderKey"
+              :row-timestamp="shareRowTimestamp"
+              :followed-by-tool="shareFollowedByTool"
+              :hide-timestamp="hideTimestamp"
+              :show-retries="shareShowRetries"
+              :loading="loading"
+            />
           </div>
 
           <!-- Back-to-bottom: floats at the viewport's bottom-center, shown only
@@ -1995,8 +1934,9 @@ const chooseMenuAction = (action: MessageMenuAction) => {
           </Transition>
         </div>
 
-        <!-- Floating dock: timing row + composer over the conversation's bottom edge. -->
-        <div v-if="!showSharePreview" ref="dockRef" data-keyboard-dock class="chat-dock">
+        <!-- Floating dock: timing row + composer over the conversation's bottom edge.
+           Kept mounted with v-show during share preview so in-flight uploads and drafts survive. -->
+        <div v-show="!showSharePreview" ref="dockRef" data-keyboard-dock class="chat-dock">
           <!-- Usage on the left; the run's status takes the rest and truncates before it. -->
           <div class="chat-dock-row">
             <ContextFootnote :usage="usage" />
@@ -2042,103 +1982,23 @@ const chooseMenuAction = (action: MessageMenuAction) => {
       <component :is="lightbox" v-if="lightbox" v-bind="lightboxBindings" />
     </div>
 
-    <footer
+    <ChatShareToolbar
       v-if="showSharePreview"
-      class="chat-share-shellbar shrink-0 px-2 pb-1 md:px-3"
-      :class="shareExportThemeClass"
-      data-share-ui="true"
-    >
-      <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            data-testid="share-toggle-all"
-            class="chat-share-action-button chat-share-check-button flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
-            :class="allShareSelected ? 'chat-share-check-button--selected' : ''"
-            :disabled="!hasShareMessages"
-            :aria-label="allShareSelected ? '取消全选消息' : '全选消息'"
-            @click="setAllShareMessagesSelected(!allShareSelected)"
-          >
-            <ShareCheckMark :checked="allShareSelected" />
-            {{ allShareSelected ? '取消全选' : '全选' }}
-          </button>
-          <button
-            v-if="hasShareRetries"
-            type="button"
-            data-testid="share-toggle-retries"
-            class="chat-share-action-button chat-share-check-button flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium"
-            :class="shareShowRetries ? 'chat-share-check-button--selected' : ''"
-            :aria-pressed="shareShowRetries"
-            @click="toggleShareRetries"
-          >
-            <ShareCheckMark :checked="shareShowRetries" />
-            重试信息
-          </button>
-          <div
-            class="chat-share-theme-segment flex h-9 items-center rounded-lg border p-0.5"
-            aria-label="截图主题"
-          >
-            <button
-              type="button"
-              data-testid="share-theme-light"
-              class="chat-share-theme-button flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-ink-2 transition-colors duration-150 hover:text-ink"
-              :class="shareExportTheme === 'light' ? 'chat-share-theme-button--active' : ''"
-              :aria-pressed="shareExportTheme === 'light'"
-              aria-label="截图使用白天模式"
-              @click="setShareExportTheme('light')"
-            >
-              <Sun class="h-3.5 w-3.5" />
-              白天
-            </button>
-            <button
-              type="button"
-              data-testid="share-theme-dark"
-              class="chat-share-theme-button flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-ink-2 transition-colors duration-150 hover:text-ink"
-              :class="shareExportTheme === 'dark' ? 'chat-share-theme-button--active' : ''"
-              :aria-pressed="shareExportTheme === 'dark'"
-              aria-label="截图使用夜间模式"
-              @click="setShareExportTheme('dark')"
-            >
-              <Moon class="h-3.5 w-3.5" />
-              夜间
-            </button>
-          </div>
-        </div>
-
-        <p
-          class="min-h-5 flex-1 text-xs"
-          :class="shareExportState === 'error' ? 'text-destructive' : 'text-ink-2'"
-          role="status"
-        >
-          {{ shareStatusText }}
-        </p>
-
-        <div class="flex gap-2">
-          <button
-            type="button"
-            data-testid="share-copy"
-            class="chat-share-action-button flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="!canExportShareImage"
-            @click="handleShareCopy"
-          >
-            <Loader2 v-if="shareExportState === 'rendering'" class="h-4 w-4 animate-spin" />
-            <Copy v-else class="h-4 w-4" />
-            复制 JPG
-          </button>
-          <button
-            type="button"
-            data-testid="share-download"
-            class="chat-share-primary-button flex h-9 items-center justify-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="!canExportShareImage"
-            @click="handleShareDownload"
-          >
-            <Loader2 v-if="shareExportState === 'rendering'" class="h-4 w-4 animate-spin" />
-            <Download v-else class="h-4 w-4" />
-            下载 JPG
-          </button>
-        </div>
-      </div>
-    </footer>
+      :theme="shareExportTheme"
+      :theme-class="shareExportThemeClass"
+      :has-messages="hasShareMessages"
+      :all-selected="allShareSelected"
+      :has-retries="hasShareRetries"
+      :show-retries="shareShowRetries"
+      :status-text="shareStatusText"
+      :export-state="shareExportState"
+      :can-export="canExportShareImage"
+      @toggle-all="setAllShareMessagesSelected(!allShareSelected)"
+      @toggle-retries="toggleShareRetries"
+      @set-theme="setShareExportTheme"
+      @copy="handleShareCopy"
+      @download="handleShareDownload"
+    />
 
     <div
       v-if="isDragOverCard"
@@ -2420,48 +2280,11 @@ const chooseMenuAction = (action: MessageMenuAction) => {
   transform: none;
 }
 
-.chat-share-shellbar {
-  animation: share-shellbar-enter 180ms ease-out both;
-  color: var(--ink);
-}
-
-.chat-share-action-button,
-.chat-share-theme-segment {
-  border-color: var(--edge);
-  background: hsl(var(--background));
-  color: var(--ink);
-}
-
-.chat-share-action-button {
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease;
-}
-
-.chat-share-action-button:hover:not(:disabled) {
-  background: var(--fill-1);
-}
-
-.chat-share-primary-button {
-  background: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
-}
-
-.chat-share-primary-button:hover:not(:disabled) {
-  background: hsl(var(--primary) / 0.9);
-}
-
 .chat-share-check-button {
   transition:
     background-color 150ms ease,
     border-color 150ms ease,
     color 150ms ease;
-}
-
-.chat-share-theme-button--active {
-  background: var(--accent-fill-1);
-  color: hsl(var(--primary));
 }
 
 /* The palette for these scopes is declared in palette-default.css (and by the runtime
@@ -2474,129 +2297,9 @@ const chooseMenuAction = (action: MessageMenuAction) => {
   color-scheme: dark;
 }
 
-/* Export root = the gutter around the card. It stays transparent so the single
-   backgroundColor passed to the renderer paints the faint-grey backdrop on every
-   side (and the crop's top filler strip), keeping one source of truth for the mat. */
-.chat-share-export-host {
-  position: fixed;
-  left: -10000px;
-  top: 0;
-  z-index: -1;
-  width: min(100vw, 48rem);
-  pointer-events: none;
-}
-
-.chat-share-export-root.is-share-exporting {
-  box-sizing: border-box;
-  overflow: visible;
-  padding: 1.5rem;
-}
-
-/* Card surface: transparent passthrough normally, full chat-card chrome on export. */
-.chat-share-card {
-  box-sizing: border-box;
-  position: relative;
-  isolation: isolate;
-}
-
-.chat-share-export-root.is-share-exporting .chat-share-card {
-  overflow: visible;
-  padding: 1.25rem 1.5rem 1.5rem;
-  border: 1px solid var(--edge);
-  border-radius: 0.75rem;
-  background: hsl(var(--background));
-  box-shadow: none;
-}
-
-.chat-share-export-root--shadow-safe .chat-share-card {
-  filter: drop-shadow(0 4px 6px rgb(0 0 0 / 0.1)) drop-shadow(0 2px 4px rgb(0 0 0 / 0.08));
-}
-
-.chat-share-export-root.is-share-exporting .chat-share-card::before {
-  display: none;
-}
-
-.chat-share-card--dummy {
-  min-height: 4rem;
-}
-
-.chat-share-export-root--shadow-safe .chat-share-card--dummy {
-  filter: none;
-}
-
-.chat-share-export-header {
-  display: flex;
-}
-
-.chat-share-export-root.is-share-exporting .chat-share-export-header {
-  min-height: 3rem;
-  align-items: center;
-  justify-content: flex-start;
-  margin: -0.25rem 0 -0.125rem;
-}
-
-.chat-share-export-title-chip {
-  max-width: min(100%, 28rem);
-  border: 1px solid var(--edge);
-  background: hsl(var(--background));
-  color: var(--ink);
-  box-shadow: none;
-  filter: drop-shadow(0 1px 2px hsl(var(--foreground) / 0.08));
-}
-
-.chat-share-export-title-chip::before {
-  display: none;
-}
-
-.chat-share-export-root.is-share-exporting :deep([data-share-ui='true']) {
-  display: none;
-}
-
-/* The offscreen copy is photographed once. Never freeze a picture mid-fade
-   or at the inline height held by its arrival spring. */
-.chat-share-export-root :deep(.chat-image-img) {
-  transition: none;
-}
-
-.chat-share-export-root :deep(.chat-image-shell) {
-  height: auto !important;
-}
-
-.chat-share-export-root.is-share-exporting .chat-share-message-row {
-  display: block;
-  margin: -0.375rem -0.75rem;
-  overflow: visible;
-  padding: 0.375rem 0.75rem;
-}
-
-.chat-share-export-root--shadow-safe .chat-share-message-row :deep(.shadow-bubble) {
-  box-shadow: none !important;
-}
-
-.chat-share-crop-dummies {
-  margin-bottom: 1.5rem;
-  pointer-events: none;
-}
-
-.chat-share-crop-dummy {
-  margin-bottom: 1.5rem;
-}
-
-@keyframes share-shellbar-enter {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .chat-empty-leave-active,
-  .chat-share-check-button,
-  .chat-share-shellbar {
+  .chat-share-check-button {
     animation: none;
     transition: none;
   }

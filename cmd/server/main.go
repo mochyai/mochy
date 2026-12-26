@@ -15,6 +15,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	// A cron monitor's zone resolves the same whether or not the host has
 	// a time zone database.
@@ -35,6 +38,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/data/catalogsync"
+	"github.com/mochyai/mochy/internal/netguard"
 	obspprof "github.com/mochyai/mochy/internal/obs/pprof"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/hintbus"
@@ -208,13 +212,40 @@ func oidcProvider(cfg config, clk kernel.Clock, log *slog.Logger) func(domain.Ra
 	if cfg.OIDC == nil {
 		return nil
 	}
-	return func(_ domain.RawConfig, d identity.BuiltinDeps) (app.IdentityProvider, error) {
-		p, err := oidc.New(*cfg.OIDC, oidc.Deps{Sessions: d.Sessions, States: d.LoginStates, Clock: clk, Log: log})
+	return func(raw domain.RawConfig, d identity.BuiltinDeps) (app.IdentityProvider, error) {
+		p, err := oidc.New(*cfg.OIDC, oidc.Deps{
+			Sessions: d.Sessions,
+			States:   d.LoginStates,
+			Clock:    clk,
+			HTTP:     oidcHTTPClient(raw.Form),
+			Log:      log,
+		})
 		if err != nil {
 			return app.IdentityProvider{}, err
 		}
 		return app.IdentityProvider{Provider: p, Admins: cfg.Admins}, nil
 	}
+}
+
+// oidcHTTPClient guards IdP traffic through netguard so cloud metadata,
+// link-local, multicast, broadcast, unspecified, and reserved addresses are
+// always refused, while still allowing operator-configured private/loopback IdPs.
+func oidcHTTPClient(form domain.Form) *http.Client {
+	policy := netguard.Policy{AllowPrivate: true, AllowLoopback: true}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		var proxyURL *url.URL
+		if form != domain.FormCloud {
+			u, err := http.ProxyFromEnvironment(&http.Request{URL: &url.URL{Scheme: "https", Host: addr}})
+			if err != nil {
+				return nil, err
+			}
+			proxyURL = u
+		}
+		return netguard.Dialer(policy, proxyURL)(ctx, network, addr)
+	}
+	return &http.Client{Transport: tr}
 }
 
 // catalog registers the providers this binary links: both store engines,

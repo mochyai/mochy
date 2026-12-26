@@ -14,7 +14,7 @@
 </template>
 
 <script setup lang="ts">
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 
 defineOptions({ inheritAttrs: false })
 const model = defineModel<string>()

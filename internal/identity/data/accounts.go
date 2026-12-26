@@ -46,6 +46,7 @@ func (a *Accounts) get(ctx context.Context, stmt string, args ...any) (domain.Ac
 		ver int64
 	)
 	err := a.db.Read(ctx, func(_ context.Context, rh store.Snapshot) error {
+		s, ver = domain.AccountSnapshot{}, 0
 		q := query.Of(rh)
 
 		return q.QueryRow(stmt, args...).Scan(&s.Ref.Issuer, &s.Ref.Subject, &s.Owner,
@@ -79,6 +80,7 @@ func (a *Accounts) Names(ctx context.Context, owners []kernel.OwnerID) (map[kern
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?, ", len(owners)), ", ")
 	err := a.db.Read(ctx, func(_ context.Context, rh store.Snapshot) error {
+		out = make(map[kernel.OwnerID]app.Entry, len(owners))
 		rows, err := query.Of(rh).Query(`SELECT owner, subject, display_name FROM identity_accounts WHERE owner IN (`+marks+`)`, args...)
 		if err != nil {
 			return err

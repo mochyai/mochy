@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/identity/local"
+	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 )
 
 // ticketed is a provider that requires tickets.
@@ -164,5 +166,32 @@ func TestNoTicketsGrantsDirectLocal(t *testing.T) {
 	p := local.New()
 	if cs, err := grant(p, pageRequest("")); err != nil || len(cs) != 1 {
 		t.Fatalf("err %v, cookies %v", err, cs)
+	}
+}
+
+func TestTicketExpiresAfterTTLAndEvictsOldestAtCap(t *testing.T) {
+	clk := logicalclock.New(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	p := local.New().WithClock(clk)
+	p.RequireTickets()
+
+	expiring := p.Ticket()
+	clk.AdvanceTo(clk.Now().Add(local.TicketTTL))
+	if cs, err := grant(p, pageRequest(expiring)); !errors.Is(err, identity.ErrRejected) || len(cs) != 0 {
+		t.Fatalf("expired ticket: err=%v cookies=%v; want ErrRejected", err, cs)
+	}
+
+	// Issue more than maxOpenTickets (64); the oldest must be evicted while the newest succeeds.
+	first := p.Ticket()
+	var last string
+	for i := range 70 {
+		clk.AdvanceTo(clk.Now().Add(time.Millisecond))
+		last = p.Ticket()
+		_ = i
+	}
+	if cs, err := grant(p, pageRequest(first)); !errors.Is(err, identity.ErrRejected) || len(cs) != 0 {
+		t.Fatalf("evicted oldest ticket: err=%v cookies=%v; want ErrRejected", err, cs)
+	}
+	if cs, err := grant(p, pageRequest(last)); err != nil || len(cs) != 1 {
+		t.Fatalf("newest ticket after cap eviction: err=%v cookies=%v; want success", err, cs)
 	}
 }

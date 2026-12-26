@@ -59,7 +59,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { AlertCircle } from '@/shared/icons'
-import PillToggle from '@/components/chat/PillToggle.vue'
+import PillToggle from '@/shared/ui/PillToggle.vue'
 import type { ProviderEndpoint } from '@/features/provider'
 import {
   endpointCheck,

@@ -104,14 +104,16 @@ func (g *PutGrants) Put(ctx context.Context, token, mediaType string, body io.Re
 		return domain.EntryView{}, ErrBadGrant
 	}
 	limit := g.cfg.limits.MaxSize(domain.UseEntry)
-	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	stream, err := spoolBounded(body, limit)
 	if err != nil {
 		return domain.EntryView{}, err
 	}
-	if int64(len(data)) > limit {
-		return domain.EntryView{}, fmt.Errorf("%w: more than %d bytes", domain.ErrTooLarge, limit)
+	defer stream.Close()
+	rd, err := stream.Reader()
+	if err != nil {
+		return domain.EntryView{}, err
 	}
-	return g.put.Do(ctx, WriteRequest{Actor: domain.Actor{Owner: gr.Owner}, Path: p, Data: data, MediaType: gr.MediaType})
+	return g.put.Do(ctx, WriteRequest{Actor: domain.Actor{Owner: gr.Owner}, Path: p, Body: rd, MediaType: gr.MediaType})
 }
 
 // ServerPlan is the decision for one item of a server upload plan. When the
@@ -143,7 +145,7 @@ func (g *PutGrants) PlanServerUpload(ctx context.Context, a domain.Actor, items 
 	}
 	current := map[domain.Path]domain.EntryView{}
 	if len(paths) > 0 {
-		err := g.tx.do(ctx, func(s Store) (err error) {
+		err := g.tx.read(ctx, func(s Store) (err error) {
 			current = nil
 			current, err = s.Entries(a.Owner, paths)
 			return err

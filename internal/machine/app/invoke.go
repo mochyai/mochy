@@ -53,9 +53,13 @@ func (s *Service) invoke(ctx context.Context, req InvokeRequest, wrote chan<- bo
 			if ended {
 				return
 			}
+			if w != nil && w.ephemeral {
+				go s.cancelEphemeral(context.WithoutCancel(ctx), w, req.CallID)
+				return
+			}
 			go s.cancelDetached(context.WithoutCancel(ctx), req.CallID)
 		}()
-		st := &stream{s: s, id: req.CallID, wake: wake, yield: yield, until: req.Deadline, wrote: wrote}
+		st := &stream{s: s, id: req.CallID, wake: wake, yield: yield, until: req.Deadline, wrote: wrote, ephemeral: w != nil && w.ephemeral}
 		defer st.stop()
 		if w != nil {
 			defer s.conns.removeWaiter(req.CallID, w)
@@ -128,6 +132,22 @@ func (s *Service) cancelContext(ctx context.Context, d time.Duration) (context.C
 		<-done
 		cancel()
 	}
+}
+
+// cancelEphemeral cancels an in-memory ephemeral call directly on its
+// connection without touching machine_calls.
+func (s *Service) cancelEphemeral(ctx context.Context, w *waiter, id domain.CallID) {
+	c, done := s.cancelContext(ctx, cancelTimeout)
+	defer done()
+	if err := w.conn.SendCancel(c, id); err != nil && !errors.Is(err, ErrConnClosed) {
+		slog.WarnContext(ctx, "machine: cancel of an abandoned ephemeral call", "call_id", id, "err", err)
+	}
+}
+
+// isEphemeralOp reports high-frequency streaming/interactive ops that run
+// entirely in memory on RouteLocal without inserting machine_calls rows.
+func isEphemeralOp(kind domain.OpKind) bool {
+	return kind == domain.OpPreview || kind == "process.input" || kind == "process.resize"
 }
 
 // errAttach reports that the CallID exists: follow the original call.
@@ -238,10 +258,33 @@ func (s *Service) startOnce(ctx context.Context, req InvokeRequest, wrote chan<-
 // startLocal checks the holder lease, stores the call already Dispatched and
 // sends it with plaintext headers; nothing needs sealing on this route. Its
 // reader waits in this process, so the body goes to it in memory and is
-// stored only once the waiter falls behind or leaves.
+// stored only once the waiter falls behind or leaves. High-frequency ephemeral
+// ops without a caller lease bypass machine_calls entirely on RouteLocal.
 func (s *Service) startLocal(ctx context.Context, req InvokeRequest, m *domain.Machine, conn Conn, route domain.Route) (*waiter, error) {
 	now := s.clock.Now()
 	hv := domain.HolderView{Machine: m.ID(), State: domain.StateConnected, Epoch: route.Epoch}
+	if req.Caller.Key == "" && isEphemeralOp(req.Op.Kind) {
+		c, _, err := domain.NewCall(req.CallID, m, route, req.Op, req.Caller, nil, req.Deadline)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, _, err := c.Dispatch(hv, now); err != nil {
+			return nil, err
+		}
+		held, _, ok := s.conns.heldCtx(m.ID(), route.Epoch)
+		if !ok || held.Err() != nil {
+			return nil, ErrLeaseLost
+		}
+		w := newEphemeralWaiter(m.ID(), route.Epoch, conn)
+		if !s.conns.addWaiter(req.CallID, w) {
+			return nil, ErrConflict
+		}
+		if err := conn.SendCall(ctx, req.CallID, req.Op, req.Headers, route.Epoch, req.Deadline.Sub(now)); err != nil {
+			s.conns.removeWaiter(req.CallID, w)
+			return nil, fmt.Errorf("%w: %w", ErrConnClosed, err)
+		}
+		return w, nil
+	}
 	err := s.do(ctx, func(tx Tx) error {
 		if err := tx.CheckLease(leaseRef(m.ID(), route.Epoch)); err != nil {
 			return err
@@ -261,7 +304,7 @@ func (s *Service) startLocal(ctx context.Context, req InvokeRequest, m *domain.M
 	if err != nil {
 		return nil, err
 	}
-	w := newWaiter(m.ID(), route.Epoch)
+	w := newWaiter(m.ID(), route.Epoch, req.Caller)
 	s.conns.addWaiter(req.CallID, w)
 	if err := conn.SendCall(ctx, req.CallID, req.Op, req.Headers, route.Epoch, req.Deadline.Sub(now)); err != nil {
 		s.conns.removeWaiter(req.CallID, w)

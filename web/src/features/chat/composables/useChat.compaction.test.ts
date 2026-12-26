@@ -432,4 +432,51 @@ describe('上下文压缩：实时', () => {
     expect(targetAfterResync).toBeUndefined()
     expect(summaryAfterResync).toBe('Committed before reconnect')
   })
+
+  it('clears superseded unadmittedSends entry when continueRun/compactRun overwrites held.pending', async () => {
+    const chat = setup()
+    const store = useChatStore()
+    store.showView({
+      sourceId: THREAD,
+      session: THREAD,
+      anchor: 2,
+      path: [
+        {
+          id: 'u1',
+          conversationId: THREAD,
+          role: 'user',
+          content: 'hi',
+          timestamp: 1,
+          status: 'sent',
+        },
+      ],
+      messages: [],
+    })
+
+    let releaseFirst!: () => void
+    streamChat
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve
+        })
+      })
+      .mockImplementationOnce(async (_req, cbs) => {
+        profile2(cbs)({ ...STARTED, runKind: 'compact' })
+        profile2(cbs)({ type: 'RUN_FINISHED', threadId: THREAD, runId: 'run_2' })
+        cbs.onDone?.()
+      })
+
+    const first = chat.continueRun(THREAD)
+    expect(store.unadmittedSends.size).toBe(1)
+
+    const second = chat.compactRun(THREAD)
+    await second
+    expect(store.unadmittedSends.size).toBe(0)
+    expect(store.isStreaming).toBe(false)
+
+    releaseFirst()
+    await first
+    expect(store.unadmittedSends.size).toBe(0)
+    expect(store.isStreaming).toBe(false)
+  })
 })

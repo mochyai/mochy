@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -101,10 +102,21 @@ func (s *responsesStream) handle(data []byte) (end bool, err error) {
 		if !badUTF8 {
 			return
 		}
-		if it := s.byIndex[at]; it != nil && (it.item.Type == itemFunctionCall || strings.HasPrefix(ev.Type, "response.function_call")) {
-			it.corrupt = true
-			it.settled = false
+		if it := s.byIndex[at]; it != nil {
+			if it.item.Type == itemFunctionCall || strings.HasPrefix(ev.Type, "response.function_call") {
+				it.corrupt = true
+				it.settled = false
+			} else if it.item.Type == itemReasoning {
+				it.item.Encrypted = ""
+				it.corrupt = true
+				it.settled = false
+			}
 		}
+	}
+	if ev.Type != "error" && ev.Type == "" && errorShape(data) {
+		code, message := responsesErrorShape(data)
+		s.release()
+		return true, upstreamError("responses stream error", code, message)
 	}
 	switch ev.Type {
 	case "response.created", "response.in_progress":
@@ -144,12 +156,15 @@ func (s *responsesStream) handle(data []byte) (end bool, err error) {
 	case "response.completed", "response.incomplete", "response.failed":
 		if badUTF8 {
 			for i, u := range ev.Response.Output {
-				if u.Type == itemFunctionCall {
+				if u.Type == itemFunctionCall || u.Type == itemReasoning {
 					idx := int64(i)
 					if known, ok := s.byID[u.ID]; u.ID != "" && ok {
 						idx = known
 					}
 					it := s.item(idx)
+					if u.Type == itemReasoning {
+						it.item.Encrypted = ""
+					}
 					it.corrupt = true
 					it.settled = false
 				}
@@ -159,7 +174,7 @@ func (s *responsesStream) handle(data []byte) (end bool, err error) {
 	case "error":
 		code, message := ev.Code, ev.Message
 		if code == "" && message == "" {
-			code, message = nestedError(data)
+			code, message = responsesErrorShape(data)
 		}
 		s.release()
 		return true, upstreamError("responses stream error", code, message)
@@ -181,16 +196,42 @@ func (s *responsesStream) index(ev responses.ResponseStreamEventUnion) int64 {
 	return ev.OutputIndex
 }
 
-// nestedError is the code and message of an error event that wraps them
-// in an error object, as some gateways send it.
-func nestedError(data []byte) (string, string) {
-	var e struct {
-		Error struct{ Code, Message string } `json:"error"`
-	}
-	if json.Unmarshal(data, &e) != nil {
+// responsesErrorShape extracts (code, message) from a top-level "error" field,
+// whether it is an object {"code": ..., "message": ...} or a bare string.
+func responsesErrorShape(data []byte) (string, string) {
+	raw := bytes.TrimSpace(topField(data, "error"))
+	if len(raw) == 0 {
 		return "", ""
 	}
-	return e.Error.Code, e.Error.Message
+	if raw[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			return "", s
+		}
+		return "", ""
+	}
+	var e struct {
+		Code    string `json:"code"`
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &e); err != nil {
+		if m, ok := errorMessage(data); ok {
+			return "", m
+		}
+		return "", ""
+	}
+	code := e.Code
+	if code == "" {
+		code = e.Type
+	}
+	msg := e.Message
+	if msg == "" {
+		if m, ok := errorMessage(data); ok {
+			msg = m
+		}
+	}
+	return code, msg
 }
 
 // usageSnapshot delivers the usage an in-progress response already

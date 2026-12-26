@@ -87,6 +87,9 @@ func testFolders(t *testing.T, db store.DB) {
 	if _, err := read(t, db, func(s app.Store) (struct{}, error) { return struct{}{}, s.DropFolders("fo", domain.Path{}) }); !errors.Is(err, domain.ErrInvalidPath) {
 		t.Fatalf("drop root = %v", err)
 	}
+	if _, err := read(t, db, func(s app.Store) (struct{}, error) { return struct{}{}, s.DropSessionFolders("fo", domain.Path{}) }); !errors.Is(err, domain.ErrInvalidPath) {
+		t.Fatalf("drop session folders root = %v", err)
+	}
 }
 
 // An entry keeps its MD5 and modified time; a row without them reads

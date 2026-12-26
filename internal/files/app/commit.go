@@ -1,10 +1,8 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 
@@ -83,8 +81,8 @@ func (u *CommitUpload) load(ctx context.Context, owner kernel.OwnerID, id domain
 	var o domain.Object
 	var v Version
 	var cur slot
-	err := u.tx.do(ctx, func(s Store) (err error) {
-		cur = slot{}
+	err := u.tx.read(ctx, func(s Store) (err error) {
+		o, v, cur = domain.Object{}, 0, slot{}
 		if o, v, err = s.Object(owner, id); err != nil {
 			return err
 		}
@@ -137,14 +135,14 @@ func (u *CommitUpload) commitEntry(ctx context.Context, a domain.Actor, o domain
 	}
 	versions := map[domain.ObjectID]Version{o.ID(): v}
 	ch := u.cfg.placementChanges(pl, versions, now)
-	err = u.tx.do(ctx, func(s Store) error {
+	err = u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
 		if err := s.LockOwnerNamespace(engineOf(u.tx.t), a.Owner); err != nil {
 			return err
 		}
 		if err := s.Apply(ch); err != nil {
 			return err
 		}
-		return u.cfg.releaseCandidates(s, a.Owner, pl.CandidateRelease, now)
+		return u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now)
 	})
 	if err != nil {
 		return Committed{}, err
@@ -189,20 +187,18 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 	}
 	defer rc.Close()
 	limit := u.cfg.limits.MaxSize(domain.UseAttachment)
-	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	stream, err := spoolBounded(rc, limit)
 	if err != nil {
 		return Committed{}, false, err
 	}
-	if int64(len(data)) > limit {
-		return Committed{}, false, fmt.Errorf("%w: more than %d bytes", domain.ErrTooLarge, limit)
-	}
-	obs := domain.Observed{Size: int64(len(data)), Hash: domain.HashOf(data)}
+	defer stream.Close()
+	obs := domain.Observed{Size: stream.Size, Hash: stream.Hash}
 	if o.Unmeasured() {
 		mediaType := o.Declared().MediaType
 		if mediaType == "" {
-			mediaType = http.DetectContentType(data)
+			mediaType = http.DetectContentType(stream.Sniff)
 		}
-		if err := o.Measure(obs, domain.MD5Of(data), mediaType, u.cfg.limits, u.clock.Now()); err != nil {
+		if err := o.Measure(obs, stream.MD5, mediaType, u.cfg.limits, u.clock.Now()); err != nil {
 			return Committed{}, false, err
 		}
 		err = u.tx.do(ctx, func(s Store) error {
@@ -220,7 +216,11 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 		return Committed{}, false, err
 	}
 	if !frozen {
-		_, err = u.blobs.Put(ctx, o.Key(), bytes.NewReader(data), blob.PutOpts{ContentType: o.Declared().MediaType, Size: obs.Size, SHA256: sum(obs.Hash)})
+		rd, rerr := stream.Reader()
+		if rerr != nil {
+			return Committed{}, false, rerr
+		}
+		_, err = u.blobs.Put(ctx, o.Key(), io.LimitReader(rd, obs.Size), blob.PutOpts{ContentType: o.Declared().MediaType, Size: obs.Size, SHA256: sum(obs.Hash)})
 		if errors.Is(err, blob.ErrExists) {
 			return Committed{}, true, err
 		}
@@ -234,8 +234,12 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 		if cur.entry != nil {
 			expected = cur.entry.Token()
 		}
+		rd, rerr := stream.Reader()
+		if rerr != nil {
+			return Committed{}, false, rerr
+		}
 		entry, err = NewWriteEntry(u.tx.t, u.tx.b, u.blobs, u.clock, u.cfg).Prepare(ctx, WriteRequest{
-			Actor: userOf(o.Owner()), Path: o.Target(), Data: data, MediaType: o.Declared().MediaType, Expected: expected,
+			Actor: userOf(o.Owner()), Path: o.Target(), Body: rd, MediaType: o.Declared().MediaType, Expected: expected,
 		})
 		if errors.Is(err, domain.ErrVersionConflict) {
 			return Committed{}, true, err

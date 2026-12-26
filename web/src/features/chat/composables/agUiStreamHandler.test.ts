@@ -467,6 +467,41 @@ describe('createAgUiStreamHandler', () => {
       handler.handleEvent({ type: 'REASONING_END', messageId: 'r1' })
       expect(msg?.reasoningStatus).toBeUndefined()
     })
+
+    it('verifies REASONING_END ownership before closing active reasoning state', () => {
+      const { handler, messagesMap } = makeHandler()
+
+      handler.handleEvent({ type: 'RUN_STARTED', threadId: 'thread-1' })
+      handler.handleEvent({ type: 'REASONING_START', messageId: 'r1' })
+      handler.handleEvent({ type: 'REASONING_MESSAGE_CONTENT', messageId: 'rm1', delta: 'first' })
+      handler.handleEvent({ type: 'REASONING_START', messageId: 'r2' })
+      handler.handleEvent({ type: 'REASONING_MESSAGE_CONTENT', messageId: 'rm2', delta: 'second' })
+
+      // Stale REASONING_END for r1 must not close r2's active reasoning.
+      handler.handleEvent({ type: 'REASONING_END', messageId: 'r1' })
+      const list = messagesMap.value['conv-1'] ?? []
+      expect(list.find((m) => m.id === 'r2')?.reasoningStatus).toBe('thinking')
+
+      handler.handleEvent({ type: 'REASONING_END', messageId: 'r2' })
+      expect(list.find((m) => m.id === 'r2')?.reasoningStatus).toBe('done')
+    })
+
+    it('uses a monotonic counter tie-breaker so same-millisecond stream placeholders get unique ids', () => {
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+      try {
+        const a = makeHandler({ getConversationId: () => 'conv-a' })
+        const b = makeHandler({ getConversationId: () => 'conv-b' })
+        a.handler.handleEvent({ type: 'RUN_STARTED', threadId: 't1' })
+        b.handler.handleEvent({ type: 'RUN_STARTED', threadId: 't2' })
+        const idA = a.messagesMap.value['conv-a']?.[0]?.id
+        const idB = b.messagesMap.value['conv-b']?.[0]?.id
+        expect(idA).toBeTruthy()
+        expect(idB).toBeTruthy()
+        expect(idA).not.toBe(idB)
+      } finally {
+        nowSpy.mockRestore()
+      }
+    })
   })
 
   // -----------------------------------------------------------------------

@@ -76,13 +76,21 @@ func (s *Service) Unhold(ctx context.Context, lease kernel.LeaseRef) {
 		return
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	switch {
 	case a.err != nil || len(a.held) == 0:
+		a.mu.Unlock()
+	case d.Gen != a.lease.Gen:
+		// Another generation took over the stream: gen 1's held chunks must
+		// neither be published as durable nor re-enqueued to the batcher.
+		a.held, a.holds, a.heldIn, a.heldTx = nil, nil, nil, nil
+		a.mu.Unlock()
+		a.stop(ErrLeaseLost)
 	case d.Tail >= a.held[0].Seq:
 		a.releaseTo(d.Tail)
+		a.mu.Unlock()
 	default:
 		a.dropHolds()
+		a.mu.Unlock()
 	}
 }
 

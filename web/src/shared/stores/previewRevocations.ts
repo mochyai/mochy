@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
+import { onAccountReset } from '@/shared/lib/accountReset'
 
 // A preview ID cannot become active again. Chat results and manual
 // revocations must invalidate the same cards and in-flight lists.
@@ -8,5 +9,9 @@ export const usePreviewRevocations = defineStore('previewRevocations', () => {
   function markInactive(id: string) {
     revokedPreviewIds.value[id] = true
   }
-  return { revokedPreviewIds, markInactive }
+  function reset() {
+    revokedPreviewIds.value = {}
+  }
+  onScopeDispose(onAccountReset(reset), true)
+  return { revokedPreviewIds, markInactive, reset }
 })

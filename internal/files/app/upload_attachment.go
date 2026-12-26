@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/mochyai/mochy/internal/files/domain"
@@ -21,7 +22,8 @@ const (
 
 // UploadRequest is one user upload through the server. An empty MediaType
 // is detected from the bytes. Dir and Filename name the attachment's key
-// (domain.NamedKey).
+// (domain.NamedKey). When Body is non-nil it is streamed in bounded memory
+// instead of reading Data.
 type UploadRequest struct {
 	Actor     domain.Actor
 	Kind      UploadKind
@@ -29,6 +31,7 @@ type UploadRequest struct {
 	Filename  string
 	MediaType string
 	Data      []byte
+	Body      io.ReadSeeker
 }
 
 // UploadAttachment stores a user's upload as a committed attachment under
@@ -49,9 +52,13 @@ func NewUploadAttachment(t Transactor, bind Binder, b Blobs, c Clock, cfg Config
 }
 
 func (u *UploadAttachment) Do(ctx context.Context, r UploadRequest) (ObjectMeta, error) {
+	stream, err := measureUpload(r.Body, r.Data, u.cfg.limits.MaxSize(domain.UseAttachment))
+	if err != nil {
+		return ObjectMeta{}, err
+	}
 	mt := r.MediaType
 	if mt == "" && r.Kind == UploadFile {
-		mt = http.DetectContentType(r.Data)
+		mt = http.DetectContentType(stream.Sniff)
 	}
 	if r.Kind == UploadImage {
 		var ok bool
@@ -59,7 +66,7 @@ func (u *UploadAttachment) Do(ctx context.Context, r UploadRequest) (ObjectMeta,
 			return ObjectMeta{}, fmt.Errorf("%w: %q", domain.ErrMediaUnsupported, r.MediaType)
 		}
 	}
-	d := domain.Declared{Size: int64(len(r.Data)), Hash: domain.HashOf(r.Data), MediaType: mt}
+	d := domain.Declared{Size: stream.Size, Hash: stream.Hash, MediaType: mt}
 	o, err := domain.NewNamedAttachment(r.Actor.Owner, r.Dir, r.Filename, d, u.clock.Now(), u.cfg.limits)
 	if err != nil {
 		return ObjectMeta{}, err
@@ -68,7 +75,7 @@ func (u *UploadAttachment) Do(ctx context.Context, r UploadRequest) (ObjectMeta,
 	if err != nil || o.State() != domain.Pending {
 		return metaOf(o), err
 	}
-	obs, err := putBytes(ctx, u.blobs, o, r.Data)
+	obs, err := putMeasured(ctx, u.blobs, o, stream)
 	if err != nil {
 		return ObjectMeta{}, err
 	}
@@ -88,14 +95,18 @@ func (u *UploadAttachment) Do(ctx context.Context, r UploadRequest) (ObjectMeta,
 // creating any space entry yet. Retrying with the same idemKey and content
 // returns the existing committed attachment.
 func (u *UploadAttachment) DoDraft(ctx context.Context, r UploadRequest, idemKey string) (ObjectMeta, error) {
+	stream, err := measureUpload(r.Body, r.Data, u.cfg.limits.MaxSize(domain.UseAttachment))
+	if err != nil {
+		return ObjectMeta{}, err
+	}
 	mt := r.MediaType
 	if mt == "" {
-		mt = http.DetectContentType(r.Data)
+		mt = http.DetectContentType(stream.Sniff)
 	}
 	d := domain.Declared{
-		Size:      int64(len(r.Data)),
-		Hash:      domain.HashOf(r.Data),
-		MD5:       domain.MD5Of(r.Data),
+		Size:      stream.Size,
+		Hash:      stream.Hash,
+		MD5:       stream.MD5,
 		MediaType: mt,
 		Name:      domain.SanitizeFilename(r.Filename),
 	}
@@ -103,7 +114,7 @@ func (u *UploadAttachment) DoDraft(ctx context.Context, r UploadRequest, idemKey
 	if err != nil || o.State() == domain.Committed {
 		return metaOf(o), err
 	}
-	obs, err := putBytes(ctx, u.blobs, o, r.Data)
+	obs, err := putMeasured(ctx, u.blobs, o, stream)
 	if err != nil {
 		return ObjectMeta{}, err
 	}
@@ -120,7 +131,8 @@ func (u *UploadAttachment) DoDraft(ctx context.Context, r UploadRequest, idemKey
 	})
 	if errors.Is(err, domain.ErrVersionConflict) && idemKey != "" {
 		var got domain.Object
-		err = u.tx.do(ctx, func(s Store) (rerr error) {
+		err = u.tx.read(ctx, func(s Store) (rerr error) {
+			got = domain.Object{}
 			got, _, rerr = s.ObjectByIdem(r.Actor.Owner, idemKey)
 			return rerr
 		})
@@ -197,7 +209,8 @@ func (u *UploadAttachment) reserve(ctx context.Context, o domain.Object) (domain
 }
 
 func (u *UploadAttachment) byKey(ctx context.Context, o domain.Object) (got domain.Object, v Version, err error) {
-	err = u.tx.do(ctx, func(s Store) error {
+	err = u.tx.read(ctx, func(s Store) error {
+		got, v = domain.Object{}, 0
 		got, v, err = s.ObjectByKey(o.Owner(), o.Key())
 		return err
 	})

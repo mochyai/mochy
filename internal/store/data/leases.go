@@ -52,6 +52,50 @@ func (l Leases) Acquire(tx query.Q, key, me string, steal bool) (kernel.LeaseRef
 	return ref, err
 }
 
+// LockFree locks key when it has no live holder without advancing gen. When
+// key is absent it inserts an uncommitted (key, ”, 0) placeholder row to hold
+// the row lock; when key exists and is free it takes the row lock in place.
+func (l Leases) LockFree(tx query.Q, key, me string) (int64, bool, error) {
+	var gen int64
+	err := tx.QueryRow(`INSERT INTO store_leases (key, holder, gen)
+		SELECT ?, '', 0 WHERE `+l.liveSQL("?")+`
+		ON CONFLICT (key) DO NOTHING RETURNING gen`, key, me).Scan(&gen)
+	if err == nil {
+		return gen, true, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return 0, false, err
+	}
+	err = tx.QueryRow(`UPDATE store_leases SET holder = store_leases.holder
+		WHERE key = ? AND (holder = '' OR NOT `+l.liveSQL("store_leases.holder")+`) AND `+l.liveSQL("?")+` RETURNING gen`,
+		key, me).Scan(&gen)
+	if err == nil {
+		return gen, false, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return 0, false, err
+	}
+	var one int64
+	err = tx.QueryRow(`SELECT 1 WHERE `+l.liveSQL("?"), me).Scan(&one)
+	switch {
+	case err == nil:
+		return 0, false, store.ErrLeaseHeld
+	case errors.Is(err, store.ErrNotFound):
+		return 0, false, store.ErrProcessStopped
+	}
+	return 0, false, err
+}
+
+func (l Leases) CommitTransient(tx query.Q, key string, prevGen, nextGen int64) (bool, error) {
+	r, err := tx.Exec(`UPDATE store_leases SET gen = ?, holder = '' WHERE key = ? AND gen = ?`, nextGen, key, prevGen)
+	return affected(r, err)
+}
+
+func (l Leases) DiscardTransient(tx query.Q, key string) error {
+	_, err := tx.Exec(`DELETE FROM store_leases WHERE key = ? AND gen = 0 AND holder = ''`, key)
+	return err
+}
+
 func (l Leases) Release(tx query.Q, ref kernel.LeaseRef) (bool, error) {
 	r, err := tx.Exec(`UPDATE store_leases SET holder = '' WHERE key = ? AND gen = ? AND holder <> ''`, ref.Key, ref.Gen)
 	return affected(r, err)
@@ -65,9 +109,16 @@ func affected(r query.Result, err error) (bool, error) {
 	return n == 1, err
 }
 
-// Share reads the rows FOR SHARE (SQLite's one writer needs no lock).
+// Share locks the rows FOR SHARE on PG (SQLite's one writer needs no lock).
 func (l Leases) Share(tx query.Q, keys []string) (map[string]domain.LeaseState, error) {
 	return l.leaseRows(tx, keys, query.Pick(l.e, " FOR SHARE", ""))
+}
+
+// Lock locks the rows FOR NO KEY UPDATE on PG (SQLite's one writer needs no
+// lock), avoiding FOR SHARE -> FOR NO KEY UPDATE upgrade deadlocks when a
+// fenced transaction releases a lease in the same transaction.
+func (l Leases) Lock(tx query.Q, keys []string) (map[string]domain.LeaseState, error) {
+	return l.leaseRows(tx, keys, query.Pick(l.e, " FOR NO KEY UPDATE", ""))
 }
 
 // leaseRows reads keys' rows in one statement with suffix as its locking

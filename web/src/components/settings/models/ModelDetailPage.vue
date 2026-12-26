@@ -105,7 +105,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Trash2 } from '@/shared/icons'
 import { isPureImageModel } from '@/shared/models/imageCapabilities'
@@ -127,6 +127,7 @@ import {
   tokensInputValue,
 } from '@/features/settings/models/modelRules'
 import { sameLadder, supersetLadder } from '@/features/settings/models/thinkingLadder'
+import { useSettingsDraft } from '@/features/settings/useSettingsDraft'
 import SaveBar from '../ui/SaveBar.vue'
 import { confirmAction } from '../ui/confirm'
 import { markCreated } from '../ui/useJustCreated'
@@ -196,9 +197,17 @@ const fromModel = (): ModelDraft => {
   }
 }
 
-const draft = ref<ModelDraft>(fromModel())
-const saved = ref(JSON.stringify(draft.value))
-const error = ref('')
+// The model loads late, or changes elsewhere: the form follows it while nothing is typed.
+const { draft, saved, dirty, error, done, hasUnsavedChanges, reset } = useSettingsDraft<ModelDraft>(
+  {
+    initial: fromModel,
+    syncWhen: model,
+    requireTruthySync: true,
+    onReset: () => {
+      probeStatus.value = ''
+    },
+  }
+)
 const owned = computed(() => world.value.entries.flatMap((e) => (e.provider ? [e.provider] : [])))
 const target = computed(() => ({
   id: draft.value.id,
@@ -229,25 +238,12 @@ const {
   },
 })
 
-const reset = () => {
-  draft.value = fromModel()
-  saved.value = JSON.stringify(draft.value)
-  error.value = ''
-  probeStatus.value = ''
-}
-const dirty = computed(() => JSON.stringify(draft.value) !== saved.value)
-// The model loads late, or changes elsewhere: the form follows it while nothing is typed.
-watch(model, (m, before) => {
-  if (m && (!before || !dirty.value)) reset()
-})
 const createdId = ref('')
-const done = ref(false)
-useUnsavedGuard(() => !done.value && dirty.value)
+useUnsavedGuard(() => hasUnsavedChanges.value)
 const cancel = () => {
   done.value = true
   nav.up()
 }
-watch(draft, () => (error.value = ''), { deep: true })
 
 // --- Preset resolution & derived model specs ---
 const directPreset = computed(() => {

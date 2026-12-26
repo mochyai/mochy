@@ -397,16 +397,38 @@ func (l *Local) DeleteIn(ctx context.Context, _ store.Tx, o kernel.OwnerID, p st
 	return l.Delete(ctx, o, p, expected)
 }
 
-// Delete removes the file at p when its current SHA-256 token equals expected,
-// and prunes now-empty parent directories inside the root.
-func (l *Local) Delete(ctx context.Context, _ kernel.OwnerID, p string, expected string) error {
+// DeleteIf acquires Local.mu once, runs preCheck (which must only perform
+// read-only snapshot checks and never open a write Tx) while holding the lock,
+// and then removes the file at p when its current SHA-256 token equals
+// expected, pruning now-empty parent directories inside the root.
+func (l *Local) DeleteIf(ctx context.Context, _ kernel.OwnerID, p string, expected string, preCheck func(context.Context) error) error {
 	rel, err := localPath(ctx, p)
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if preCheck != nil {
+		if err := preCheck(ctx); err != nil {
+			return err
+		}
+	}
+	return l.deleteRelLocked(ctx, rel, expected)
+}
 
+// Delete removes the file at p when its current SHA-256 token equals expected,
+// and prunes now-empty parent directories inside the root.
+func (l *Local) Delete(ctx context.Context, o kernel.OwnerID, p string, expected string) error {
+	return l.DeleteIf(ctx, o, p, expected, nil)
+}
+
+func (l *Local) deleteRelLocked(ctx context.Context, rel string, expected string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	root, err := l.openRoot(false)
 	if err != nil {
 		return wrapRel(rel, err)

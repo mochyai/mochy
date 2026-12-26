@@ -61,7 +61,7 @@ func (s *responsesStream) itemDone(index int64, u responses.ResponseOutputItemUn
 				it.corrupt = true
 			}
 		}
-		if u.Type == itemReasoning && u.EncryptedContent != "" {
+		if u.Type == itemReasoning && u.EncryptedContent != "" && !it.corrupt {
 			it.item.Encrypted = u.EncryptedContent
 		}
 		if it.incomplete || it.corrupt {
@@ -100,7 +100,9 @@ func (s *responsesStream) itemDone(index int64, u responses.ResponseOutputItemUn
 			it.item.Summary = append(it.item.Summary, sm.Text)
 			s.final(index, fieldReasoning, fmt.Sprint("s", i), sm.Text)
 		}
-		it.item.Encrypted = u.EncryptedContent
+		if !it.corrupt {
+			it.item.Encrypted = u.EncryptedContent
+		}
 	case itemFunctionCall:
 		it.known = true
 		announced := it.call >= 0
@@ -243,6 +245,7 @@ func (s *responsesStream) terminal(r responses.Response, status string) error {
 
 func (s *responsesStream) onAbort() bool {
 	if s.refused {
+		s.release()
 		if !s.terminalSent {
 			s.terminalSent = true
 			s.send(&schema.Message{
@@ -350,11 +353,9 @@ func (s *responsesStream) buildSplit(stop string) *app.StreamSplit {
 				}
 				keepReason.WriteString(t)
 			}
-			if !it.settled || it.item.Encrypted == "" {
-				canSkeleton = false
-			} else if it.known {
-				skeletonItems = append(skeletonItems, it.item)
-			}
+			// Never replay encrypted_content from an incomplete/errored/aborted split:
+			// omit the reasoning skeleton so subsequent turns do not send tainted state.
+			canSkeleton = false
 		case itemFunctionCall:
 			liveIdx := it.call
 			newOrd := len(keepCalls)
@@ -494,10 +495,21 @@ func responsesUsage(u responses.ResponseUsage) (*schema.TokenUsage, error) {
 
 // responseMessage is a non-streamed reply as one message, through the same
 // settling as a stream's end. A reply that failed after billing reports its
-// usage with the error, for the attempt to settle once.
-func responseMessage(r *responses.Response, searching bool) (*schema.Message, error) {
+// usage with the error, for the attempt to settle once. When replaced is true
+// (invalid UTF-8 was scrubbed from the raw JSON), reasoning encrypted_content
+// is tainted and stripped from the stored skeleton.
+func responseMessage(r *responses.Response, searching, replaced bool) (*schema.Message, error) {
 	var chunks []*schema.Message
 	s := newResponsesStream(func(m *schema.Message) { chunks = append(chunks, m) }, searching)
+	if replaced {
+		for i, u := range r.Output {
+			if u.Type == itemReasoning {
+				it := s.item(int64(i))
+				it.corrupt = true
+				it.settled = false
+			}
+		}
+	}
 	err := s.terminal(*r, string(r.Status))
 	out, cerr := schema.ConcatMessages(chunks)
 	if cerr != nil {

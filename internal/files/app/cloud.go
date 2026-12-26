@@ -65,7 +65,8 @@ func (s *Space) Browse(ctx context.Context, owner kernel.OwnerID, dir domain.Pat
 // UploadTrees resolves the owner's automatic folders on a visible page.
 func (s *Space) UploadTrees(ctx context.Context, owner kernel.OwnerID, dirs []domain.Path) (map[domain.Path]kernel.TreeID, error) {
 	var trees map[domain.Path]kernel.TreeID
-	err := s.tx.do(ctx, func(r Store) (err error) {
+	err := s.tx.read(ctx, func(r Store) (err error) {
+		trees = nil
 		trees, err = r.UploadTrees(owner, dirs)
 		return err
 	})
@@ -87,6 +88,12 @@ func (s *Space) Stat(ctx context.Context, owner kernel.OwnerID, p domain.Path) (
 func (s *Space) Put(ctx context.Context, owner kernel.OwnerID, p domain.Path, data []byte, mediaType string,
 	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
 	return s.put.Do(ctx, WriteRequest{Actor: userOf(owner), Path: p, Data: data, MediaType: mediaType, Check: check})
+}
+
+// PutStream streams body to p over whatever it holds in bounded memory.
+func (s *Space) PutStream(ctx context.Context, owner kernel.OwnerID, p domain.Path, body io.ReadSeeker, mediaType string,
+	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
+	return s.put.Do(ctx, WriteRequest{Actor: userOf(owner), Path: p, Body: body, MediaType: mediaType, Check: check})
 }
 
 // PutExpected writes data to p only when p currently holds expected token
@@ -160,7 +167,7 @@ func (s *Space) Upload(ctx context.Context, r UploadRequest) (ObjectMeta, error)
 		return m, err
 	}
 	if p, perr := domain.ParsePath(domain.NamedPath(r.Dir, r.Filename)); perr == nil {
-		_, err = s.put.Do(ctx, WriteRequest{Actor: r.Actor, Path: p, Data: r.Data, MediaType: m.MediaType})
+		_, err = s.put.Do(ctx, WriteRequest{Actor: r.Actor, Path: p, Data: r.Data, Body: r.Body, MediaType: m.MediaType})
 	}
 	return m, err
 }

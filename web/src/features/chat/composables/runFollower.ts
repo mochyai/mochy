@@ -79,7 +79,13 @@ export const createRunFollower = (
   const cursor = createStreamCursor()
   let bound = false
   let boundRunId: string | undefined
+  // Backend kernel.RunID from 202 accepted.run (distinct from RUN_STARTED.runId / AdmitKey).
+  let serverRunId: string | undefined
   let dbHoldsEarlierRounds = false
+
+  const bindServerRunId = (id: string | undefined) => {
+    if (id) serverRunId = id
+  }
 
   const applyEvent = (event: AguiEvent, id?: string) => {
     onApply?.()
@@ -176,7 +182,8 @@ export const createRunFollower = (
           },
         },
         attempt.signal,
-        from
+        from,
+        ...(serverRunId ? ([serverRunId] as const) : ([] as const))
       )
     } catch (err) {
       if (!gap && !ended) throw err
@@ -281,5 +288,5 @@ export const createRunFollower = (
     return load === 'loaded' ? 'reloaded' : 'failed'
   }
 
-  return { applyEvent, resumeOnce, reconnect }
+  return { applyEvent, bindServerRunId, resumeOnce, reconnect }
 }

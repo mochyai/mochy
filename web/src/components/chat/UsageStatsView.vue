@@ -173,8 +173,8 @@ import { ref, shallowRef, onMounted } from 'vue'
 import { Loader2 } from '@/shared/icons'
 import { getUsageSummary } from '@/shared/api/usageApi'
 import type { usageStats } from '@/components/settings/usageStats'
-import AgentAvatar from './agent/AgentAvatar.vue'
-import PillToggle from './PillToggle.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
+import PillToggle from '@/shared/ui/PillToggle.vue'
 
 type Dimension = 'user' | 'model'
 

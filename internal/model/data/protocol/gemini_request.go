@@ -55,9 +55,26 @@ func (m *geminiModel) request(in []*schema.Message, opts []einomodel.Option) ([]
 	return body, cb, err
 }
 
+// geminiManaged are the top-level request fields the Gemini row owns.
+var geminiManaged = map[string]bool{
+	"contents": true, "systemInstruction": true, "tools": true, "toolConfig": true, "generationConfig": true,
+}
+
+func checkGeminiParams(params domain.DialectParams) error {
+	for _, k := range slices.Sorted(maps.Keys(params)) {
+		if geminiManaged[k] {
+			return fmt.Errorf("protocol: channel param %q sets a field the Gemini API row manages", k)
+		}
+	}
+	return nil
+}
+
 func (m *geminiModel) build(in []*schema.Message, o *einomodel.Options, conf *einomodel.Config) (*geminiRequest, error) {
 	gc := &genai.GenerationConfig{ThinkingConfig: m.thinking}
-	if o.MaxTokens != nil {
+	switch {
+	case m.cfg.MaxOutput > 0:
+		conf.MaxTokens, gc.MaxOutputTokens = m.cfg.MaxOutput, int32(m.cfg.MaxOutput)
+	case o.MaxTokens != nil:
 		conf.MaxTokens, gc.MaxOutputTokens = *o.MaxTokens, int32(*o.MaxTokens)
 	}
 	if o.Temperature != nil {
@@ -67,6 +84,9 @@ func (m *geminiModel) build(in []*schema.Message, o *einomodel.Options, conf *ei
 	if o.TopP != nil {
 		p := *o.TopP
 		conf.TopP, gc.TopP = p, &p
+	}
+	if len(o.Stop) > 0 {
+		conf.Stop, gc.StopSequences = o.Stop, o.Stop
 	}
 	if m.schema != nil {
 		gc.ResponseMIMEType, gc.ResponseJsonSchema = "application/json", m.schema

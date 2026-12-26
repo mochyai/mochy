@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -116,6 +117,30 @@ func (c *urlCache) put(k string, s Signed, now time.Time) {
 		}
 		delete(c.entries, oldest)
 	}
+}
+
+func (c *urlCache) invalidateKey(owner kernel.OwnerID, key string) {
+	if c == nil || key == "" {
+		return
+	}
+	ck := string(owner) + "\x00" + key
+	c.mu.Lock()
+	delete(c.entries, ck)
+	c.mu.Unlock()
+}
+
+func (c *urlCache) invalidateOwner(owner kernel.OwnerID) {
+	if c == nil || owner == "" {
+		return
+	}
+	prefix := string(owner) + "\x00"
+	c.mu.Lock()
+	for k := range c.entries {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.entries, k)
+		}
+	}
+	c.mu.Unlock()
 }
 
 func (c *urlCache) len() int {

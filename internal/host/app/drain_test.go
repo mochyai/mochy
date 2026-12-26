@@ -75,6 +75,21 @@ func TestDrainPastDeadline(t *testing.T) {
 	assertStopped(t, run.Proc, domain.StopDeadline)
 }
 
+func TestDrainWorkDeadlineBeforeReserveSetsStopDeadline(t *testing.T) {
+	h := newHarness()
+	run := serving(t, h)
+	// Simulate work.Drain exhausting its sub-budget while HTTP shutdown
+	// completes before the outer deadline: Drain must still report StopDeadline.
+	h.rt.drain = func(context.Context) error {
+		return context.DeadlineExceeded
+	}
+	reason, err := NewDrain(run.Proc, h.clk).Run(context.Background())
+	if reason != domain.StopDeadline || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run = %q, %v; want deadline", reason, err)
+	}
+	assertStopped(t, run.Proc, domain.StopDeadline)
+}
+
 func TestDrainRepeatedReturnsRecordedReason(t *testing.T) {
 	h := newHarness()
 	run := serving(t, h)

@@ -97,7 +97,11 @@ func (s *Service) ListBranchFiles(ctx context.Context, owner kernel.OwnerID, b k
 			if n.Role == wire.RoleAssistant || n.Role == wire.RoleTool {
 				source = "delivered"
 			}
-			refID := filesdomain.FormatConvRefID(row.Branch, n.ID, attach[i])
+			physBranch := row.Ref.Branch
+			if physBranch == "" {
+				physBranch = row.Branch
+			}
+			refID := filesdomain.FormatConvRefID(physBranch, n.ID, attach[i])
 			id := ref
 			if fid != "" {
 				id = fid

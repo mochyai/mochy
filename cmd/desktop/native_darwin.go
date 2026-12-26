@@ -3,6 +3,7 @@
 package main
 
 import (
+	"runtime"
 	"sync"
 	"time"
 
@@ -21,24 +22,42 @@ type awake struct {
 	token objc.ID // the retained activity, zero when off
 }
 
+// withAutoreleasePool runs fn on a locked OS thread inside a fresh
+// NSAutoreleasePool so Objective-C calls from background Go goroutines do not
+// leak autoreleased objects or drain a pool across migrated pthreads.
+func withAutoreleasePool(fn func()) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).
+		Send(objc.RegisterName("alloc")).
+		Send(objc.RegisterName("init"))
+	defer pool.Send(objc.RegisterName("drain"))
+	fn()
+}
+
 // hold takes the assertion when on and releases it when not; repeating
 // the current state does nothing.
 func (a *awake) hold(on bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	info := objc.ID(objc.GetClass("NSProcessInfo")).Send(objc.RegisterName("processInfo"))
-	switch {
-	case on && a.token == 0:
-		reason := nsString("Mochy is running tasks")
-		// The activity lasts while the object lives; it is autoreleased,
-		// so it is retained until it ends.
-		a.token = info.Send(objc.RegisterName("beginActivityWithOptions:reason:"), uint64(activityUserInitiated), reason).
-			Send(objc.RegisterName("retain"))
-	case !on && a.token != 0:
-		info.Send(objc.RegisterName("endActivity:"), a.token)
-		a.token.Send(objc.RegisterName("release"))
-		a.token = 0
+	if (on && a.token != 0) || (!on && a.token == 0) {
+		return
 	}
+	withAutoreleasePool(func() {
+		info := objc.ID(objc.GetClass("NSProcessInfo")).Send(objc.RegisterName("processInfo"))
+		switch {
+		case on && a.token == 0:
+			reason := nsString("Mochy is running tasks")
+			// The activity lasts while the object lives; it is autoreleased,
+			// so it is retained until it ends.
+			a.token = info.Send(objc.RegisterName("beginActivityWithOptions:reason:"), uint64(activityUserInitiated), reason).
+				Send(objc.RegisterName("retain"))
+		case !on && a.token != 0:
+			info.Send(objc.RegisterName("endActivity:"), a.token)
+			a.token.Send(objc.RegisterName("release"))
+			a.token = 0
+		}
+	})
 }
 
 // rememberFrame has the system keep win's size and position and restore

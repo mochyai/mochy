@@ -15,7 +15,6 @@ import (
 	monitordata "github.com/mochyai/mochy/internal/monitor/data"
 	"github.com/mochyai/mochy/internal/monitor/domain"
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
@@ -24,7 +23,7 @@ var migrations = []store.Migrations{monitordata.Migrations()}
 var t0 = time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 
 func TestMigrationParity(t *testing.T) {
-	storetest.CheckMigrationParity(t, migrations)
+	matrix.CheckMigrationParity(t, migrations)
 }
 
 func TestMonitors(t *testing.T) {

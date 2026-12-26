@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.vue'
-import PillToggle, { type PillOption } from '@/components/chat/PillToggle.vue'
+import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import { ChevronLeft, Loader2, Plus, Server } from '@/shared/icons'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import {

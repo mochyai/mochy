@@ -14,8 +14,10 @@ import (
 	"github.com/mochyai/mochy/internal/store/query"
 )
 
-// branchSelections implements app.BranchSelections on one bound transaction.
+// branchSelections implements app.BranchSelections on one bound transaction
+// or read snapshot.
 type branchSelections struct {
+	sn    store.Snapshot
 	tx    store.Tx
 	hints store.Hints
 }
@@ -23,7 +25,7 @@ type branchSelections struct {
 func (b branchSelections) Get(owner kernel.OwnerID, branch kernel.BranchID) (*app.BranchSelection, error) {
 	var raw string
 	var version, updatedNano int64
-	err := query.Of(b.tx).QueryRow(
+	err := query.Of(b.sn).QueryRow(
 		`SELECT selection, version, updated_at FROM agent_branch_selections WHERE owner = ? AND branch = ?`,
 		string(owner), string(branch),
 	).Scan(&raw, &version, &updatedNano)
@@ -47,6 +49,9 @@ func (b branchSelections) Get(owner kernel.OwnerID, branch kernel.BranchID) (*ap
 }
 
 func (b branchSelections) Save(s app.BranchSelection, expectedVersion int64) error {
+	if b.tx == nil {
+		return errReadOnlyTx
+	}
 	raw, err := json.Marshal(s.Selection)
 	if err != nil {
 		return err
@@ -80,6 +85,9 @@ func (b branchSelections) Save(s app.BranchSelection, expectedVersion int64) err
 }
 
 func (b branchSelections) DeleteBranches(owner kernel.OwnerID, branches []kernel.BranchID) error {
+	if b.tx == nil {
+		return errReadOnlyTx
+	}
 	for _, br := range branches {
 		if _, err := query.Of(b.tx).Exec(
 			`DELETE FROM agent_branch_selections WHERE owner = ? AND branch = ?`,

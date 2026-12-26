@@ -44,11 +44,14 @@ func (s *V2Store) GetGardenState(o kernel.OwnerID, scopeID string) (domain.Garde
 // SaveGardenState replaces the gardener scheduling metadata row for
 // (owner, scope_id). Passing a zero GardenState removes any stored row.
 //
-// Callers MUST hold LockScope on (owner, scope_id) in the same transaction so
-// the DELETE + INSERT pair on memory_migrated (where the JSON payload is part
-// of primary key source_key) is serialized under PostgreSQL READ COMMITTED.
+// Acquires LockScope on (owner, scope_id) in the same transaction so the
+// DELETE + INSERT pair on memory_migrated (where the JSON payload is part of
+// primary key source_key) is serialized under PostgreSQL READ COMMITTED.
 func (s *V2Store) SaveGardenState(o kernel.OwnerID, scopeID string, st domain.GardenState) error {
 	sc := domain.NormalizeScopeID(scopeID)
+	if err := s.LockScope(o, sc); err != nil {
+		return err
+	}
 	if _, err := s.q().Exec(
 		`DELETE FROM memory_migrated WHERE owner = ? AND scope_id = ? AND substr(source_key, 1, ?) = ?`,
 		string(o), sc, len(gardenStateKeyPrefix), gardenStateKeyPrefix,

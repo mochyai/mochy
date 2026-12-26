@@ -1019,7 +1019,7 @@ func TestLostCursorAndMidStreamResume(t *testing.T) {
 		}
 	}
 
-	// Wrong-gen cursor triggers Lost: RUN_STARTED without liveCursor then http.ErrAbortHandler.
+	// Wrong-gen cursor triggers Lost: RUN_STARTED without liveCursor then clean stream termination (no panic).
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/branches/b1/events", nil).WithContext(
 		identity.WithPrincipal(context.Background(), kernel.Principal{Owner: "o1"}),
@@ -1030,13 +1030,98 @@ func TestLostCursorAndMidStreamResume(t *testing.T) {
 		defer func() { recovered = recover() }()
 		f.handler.ServeHTTP(rec, req)
 	}()
-	if err, _ := recovered.(error); !errors.Is(err, http.ErrAbortHandler) {
-		t.Fatalf("lost recovered = %v, want http.ErrAbortHandler", recovered)
+	if recovered != nil {
+		t.Fatalf("lost recovered = %v, want clean termination (nil)", recovered)
 	}
 	lostFrames := parseSSE(t, rec.Body)
 	if len(lostFrames) != 1 || lostFrames[0].ev["resumeCursor"] != "99.1" || lostFrames[0].ev["liveCursor"] != nil {
 		t.Fatalf("lost frames = %+v", lostFrames)
 	}
+}
+
+func TestProgressSuppressedDuringSilentWarmupAndResetOnDiscard(t *testing.T) {
+	t.Parallel()
+	t.Run("silent warmup suppresses tool_progress for already-settled calls", func(t *testing.T) {
+		f := newFixture(t)
+		parent := f.startRun(t, "o1", "t1", "b1", "r-warm", "k-warm", agentdomain.ModeAgent, "", "")
+		ctx := context.Background()
+		var started *execdomain.Execution
+		if err := f.db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			itemID, _, werr := f.work.EnqueueTx(ctx, tx, workapp.EnqueueReq{
+				Kind: "test.child", Key: workdomain.DedupeKey("child-warm"), Payload: []byte("{}"),
+			})
+			if werr != nil {
+				return werr
+			}
+			var serr error
+			started, _, serr = f.exec.StartIn(ctx, f.exec.Unit(tx), execapp.StartCmd{
+				ID: "child-warm", Kind: execdomain.KindTool, Delivery: execdomain.Foreground, Work: itemID,
+				Owner: "o1", RootRun: "r-warm", Parent: parent.execID,
+				Label: execdomain.Label{Tool: toolsdomain.ToolCopy, Call: "c1"},
+			})
+			return serr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		child := f.openAttempt(t, "r-warm", "child-warm", started.FenceKey(), 1, "")
+		progEv, _ := runevent.NewCustom("tool_progress", tool.Progress{Done: 1, Total: 2, Bytes: 100, TotalBytes: 200})
+		f.emit(t, child, progEv)
+		f.cut(t, child)
+		f.endExec(t, child, execdomain.Outcome{Status: execdomain.Completed})
+
+		f.emit(t, parent, runevent.NewToolCallStart("c1", toolsdomain.ToolCopy, "m1"))
+		f.emit(t, parent, runevent.NewToolCallEnd("c1"))
+		f.emit(t, parent, runevent.NewToolCallResult("r1", "c1", "ok"))
+		f.emit(t, parent, runevent.NewTextMessageStart("m1"))
+		f.emit(t, parent, runevent.NewTextMessageContent("m1", "after-copy"))
+		f.emit(t, parent, runevent.NewTextMessageEnd("m1"))
+		f.cut(t, parent)
+		f.endExec(t, parent, execdomain.Outcome{Status: execdomain.Completed})
+
+		full := parseSSE(t, f.get(t, "/branches/b1/events", "o1", "").Body)
+		var resID string
+		for _, fr := range full {
+			if fr.typ() == "TOOL_CALL_RESULT" {
+				resID = fr.id
+			}
+		}
+		if resID == "" {
+			t.Fatalf("missing TOOL_CALL_RESULT id in %+v", full)
+		}
+		resumed := parseSSE(t, f.get(t, "/branches/b1/events", "o1", resID).Body)
+		for _, fr := range resumed {
+			if fr.typ() == "CUSTOM" && fr.name() == "tool_progress" {
+				t.Fatalf("silent warmup leaked tool_progress: %+v", resumed)
+			}
+		}
+	})
+
+	t.Run("discard and takeover reset active progress followers", func(t *testing.T) {
+		f := newFixture(t)
+		se := f.startRun(t, "o1", "t1", "b1", "r-disc", "k-disc", agentdomain.ModeAgent, "", "")
+		f.emit(t, se, runevent.NewToolCallStart("c1", toolsdomain.ToolCopy, "m1"))
+		resetEv, _ := runevent.NewCustom(runevent.RoundResetName, map[string]any{"message_id": "m1"})
+		f.emit(t, se, resetEv)
+		f.emit(t, se, runevent.NewTextMessageStart("m2"))
+		f.emit(t, se, runevent.NewTextMessageContent("m2", "retried"))
+		f.emit(t, se, runevent.NewTextMessageEnd("m2"))
+		f.cut(t, se)
+		f.endExec(t, se, execdomain.Outcome{Status: execdomain.Completed})
+
+		frames := parseSSE(t, f.get(t, "/branches/b1/events", "o1", "").Body)
+		var sawDiscard, sawRetried bool
+		for _, fr := range frames {
+			if fr.typ() == "CUSTOM" && fr.name() == sse.RoundDiscardName {
+				sawDiscard = true
+			}
+			if fr.typ() == "TEXT_MESSAGE_CONTENT" && fr.ev["delta"] == "retried" {
+				sawRetried = true
+			}
+		}
+		if !sawDiscard || !sawRetried {
+			t.Fatalf("sawDiscard=%v sawRetried=%v frames=%+v", sawDiscard, sawRetried, frames)
+		}
+	})
 }
 
 func TestHeadBeforeWriteAndZeroCursorResume(t *testing.T) {

@@ -5,15 +5,13 @@ import (
 	"errors"
 	"fmt"
 
-	actapp "github.com/mochyai/mochy/internal/activity/app"
 	"github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
 )
 
 // The question queries read the question rows with their question
-// executions' result slots in one Tx.
+// executions' result slots in one read-only snapshot (DB.Read).
 
 // ByCall is the caller's question that the model's call wire asked on
 // branch b, or on a sub-agent under root branch b: the pending one first
@@ -21,12 +19,13 @@ import (
 // ErrNotFound.
 func (q *Questions) ByCall(ctx context.Context, p kernel.Principal, b kernel.BranchID, wire string) (Asked, error) {
 	var out Asked
-	err := q.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
-		vs, err := q.repos(l).Questions.ByWireCall(ctx, b, wire)
+	err := q.read(ctx, func(ctx context.Context, repos Repos, byIDs execByIDs) error {
+		out = Asked{}
+		vs, err := repos.Questions.ByWireCall(ctx, b, wire)
 		if err != nil {
 			return err
 		}
-		all, err := askedOf(ctx, q.d.Exec, tx, owned(vs, p))
+		all, err := askedWith(ctx, byIDs, owned(vs, p))
 		if err != nil {
 			return err
 		}
@@ -50,14 +49,13 @@ func (q *Questions) ByCall(ctx context.Context, p kernel.Principal, b kernel.Bra
 // presence its away clock reads.
 func (q *Questions) PendingOnBranch(ctx context.Context, p kernel.Principal, b kernel.BranchID) ([]Watched, error) {
 	var out []Watched
-	err := q.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+	err := q.read(ctx, func(ctx context.Context, repos Repos, byIDs execByIDs) error {
 		out = nil
-		repos := q.repos(l)
 		vs, err := repos.Questions.ByBranch(ctx, b)
 		if err != nil {
 			return err
 		}
-		pending, err := pendingIn(ctx, q.d.Exec, tx, owned(vs, p))
+		pending, err := pendingWith(ctx, byIDs, owned(vs, p))
 		if err != nil {
 			return err
 		}
@@ -78,14 +76,13 @@ func (q *Questions) PendingOnBranch(ctx context.Context, p kernel.Principal, b k
 // in ask order, each with the presence its away clock reads.
 func (q *Questions) PendingUnder(ctx context.Context, p kernel.Principal, root kernel.RunID) ([]Watched, error) {
 	var out []Watched
-	err := q.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+	err := q.read(ctx, func(ctx context.Context, repos Repos, byIDs execByIDs) error {
 		out = nil
-		repos := q.repos(l)
 		vs, err := repos.Questions.ByRootRun(ctx, p.Owner, root)
 		if err != nil {
 			return err
 		}
-		pending, err := pendingIn(ctx, q.d.Exec, tx, vs)
+		pending, err := pendingWith(ctx, byIDs, vs)
 		if err != nil || len(pending) == 0 {
 			return err
 		}
@@ -110,13 +107,13 @@ func (q *Questions) LatestApproval(ctx context.Context, o kernel.OwnerID, b kern
 		ref domain.ApprovalRef
 		st  = domain.ApprovalState{Status: domain.ApprovalNone}
 	)
-	err := q.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+	err := q.read(ctx, func(ctx context.Context, repos Repos, byIDs execByIDs) error {
 		ref, st = domain.ApprovalRef{}, domain.ApprovalState{Status: domain.ApprovalNone}
-		vs, err := q.repos(l).Questions.Approvals(ctx, o, b, subject)
+		vs, err := repos.Questions.Approvals(ctx, o, b, subject)
 		if err != nil {
 			return err
 		}
-		all, err := askedOf(ctx, q.d.Exec, tx, vs)
+		all, err := askedWith(ctx, byIDs, vs)
 		if err != nil {
 			return err
 		}
@@ -139,16 +136,16 @@ func (q *Questions) CallApproval(ctx context.Context, run kernel.RunID, pos tool
 		ref domain.ApprovalRef
 		st  domain.ApprovalState
 	)
-	err := q.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+	err := q.read(ctx, func(ctx context.Context, repos Repos, byIDs execByIDs) error {
 		ref, st = domain.ApprovalRef{}, domain.ApprovalState{Status: domain.ApprovalNone}
-		v, ver, err := q.repos(l).Questions.GetByCall(ctx, run, pos.CallID())
+		v, ver, err := repos.Questions.GetByCall(ctx, run, pos.CallID())
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		all, err := askedOf(ctx, q.d.Exec, tx, []VersionedQuestion{{Question: v, Version: ver}})
+		all, err := askedWith(ctx, byIDs, []VersionedQuestion{{Question: v, Version: ver}})
 		if err != nil {
 			return err
 		}

@@ -179,7 +179,7 @@ func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Cl
 		populateMoveCreated(sc.World, &out)
 		var state *tool.FileState
 		if !srcInfo.IsDir {
-			state = carryWitness(sc.Files, wKey, srcT.Path, string(srcVer), dstT.Path, func() (string, string) {
+			state = carryWitness(sc.Owner, sc.Files, wKey, srcT.Path, string(srcVer), dstT.Path, func() (string, string) {
 				return wKey, resolveDstVer()
 			})
 		}
@@ -303,7 +303,7 @@ func moveSpace(ctx context.Context, space CloudSpace, sc toolrt.Scope, a moveArg
 			dstURI := resourceuri.FormatSpace(dstPath.String())
 			carry := func(tok filesdomain.EntryToken) *tool.FileState {
 				sw := spaceWorldKey(ctx, space, sc.Owner)
-				return carryWitness(sc.Files, sw, srcPath.String(), string(srcEntry.Token), dstPath.String(), func() (string, string) {
+				return carryWitness(sc.Owner, sc.Files, sw, srcPath.String(), string(srcEntry.Token), dstPath.String(), func() (string, string) {
 					return sw, string(tok)
 				})
 			}

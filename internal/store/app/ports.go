@@ -56,10 +56,23 @@ type LeaseRepo interface {
 	// Otherwise it returns ErrLeaseHeld, or ErrProcessStopped when me is
 	// not alive.
 	Acquire(tx query.Q, key, me string, steal bool) (kernel.LeaseRef, error)
+	// LockFree locks key when it has no live holder without advancing gen,
+	// inserting a temporary (key, '', 0) row if absent (inserted=true).
+	LockFree(tx query.Q, key, me string) (prevGen int64, inserted bool, err error)
+	// CommitTransient advances a LockFree-locked row from prevGen to nextGen
+	// with holder cleared.
+	CommitTransient(tx query.Q, key string, prevGen, nextGen int64) (ok bool, err error)
+	// DiscardTransient deletes an uncommitted placeholder (gen=0, holder='')
+	// inserted by LockFree when the transient operation is declined.
+	DiscardTransient(tx query.Q, key string) error
 	Release(tx query.Q, ref kernel.LeaseRef) (ok bool, err error)
 	// Share reads the rows of keys FOR SHARE, so a later takeover waits for
 	// this Tx. Absent keys are missing from the map.
 	Share(tx query.Q, keys []string) (map[string]domain.LeaseState, error)
+	// Lock reads the rows of keys FOR NO KEY UPDATE on PG, for a Tx that
+	// intends to release one of those keys in the same Tx. Absent keys are
+	// missing from the map.
+	Lock(tx query.Q, keys []string) (map[string]domain.LeaseState, error)
 	// ShareSkipLocked is Share, but a row another transaction holds is
 	// skipped and named in busy. Absent keys are in neither result.
 	ShareSkipLocked(tx query.Q, keys []string) (rows map[string]domain.LeaseState, busy []string, err error)

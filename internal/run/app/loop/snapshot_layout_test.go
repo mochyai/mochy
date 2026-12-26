@@ -391,6 +391,8 @@ func (s *statCounter) Stat(_ context.Context, _ kernel.OwnerID, key string) (fil
 	return filesapp.ObjectMeta{Key: key, Size: 64}, nil
 }
 
+func (s *statCounter) Refs() *filesapp.RefService { return nil }
+
 // An older epoch node holding an image is the snapshot as stored: its
 // image is sized and projected in the same pass as Body's, and the memory
 // follows the projected parts.

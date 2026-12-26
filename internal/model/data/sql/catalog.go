@@ -52,13 +52,13 @@ func (r *Catalog) Save(ctx context.Context, m *domain.CatalogModel) error {
 		}
 	}
 	err := write(ctx, r.db, func(tx store.Tx) error {
+		if err := lockOwner(tx, r.db.Engine(), ownerCol(s.Scope)); err != nil {
+			return err
+		}
 		if err := checkBindingFormats(tx, r.db.Engine(), s.Scope, checks); err != nil {
 			return err
 		}
 		if s.Version == 0 {
-			if err := lockOwner(tx, r.db.Engine(), ownerCol(s.Scope)); err != nil {
-				return err
-			}
 			return insertModel(tx, s, 1)
 		}
 		return updateModel(tx, s)
@@ -126,8 +126,16 @@ func updateModel(tx store.Tx, s domain.CatalogModelSnapshot) error {
 
 // Delete succeeds when no row of scope exists and conflicts on a stale
 // version; the model's bindings stay on their channels as unlinked ids.
+// Acquires lockOwner then bound channels in sorted ID order before locking
+// model_catalog to match Catalog.Save, Channels.Save, and ResetChannels.
 func (r *Catalog) Delete(ctx context.Context, scope domain.Scope, id domain.ModelID, version int) error {
 	return write(ctx, r.db, func(tx store.Tx) error {
+		if err := lockOwner(tx, r.db.Engine(), ownerCol(scope)); err != nil {
+			return err
+		}
+		if err := lockModelChannels(tx, r.db.Engine(), id); err != nil {
+			return err
+		}
 		res, err := query.Of(tx).Exec(`DELETE FROM model_catalog WHERE id = ? AND owner = ? AND version = ?`,
 			string(id), ownerCol(scope), version)
 		err = cas(res, err, "catalog model", id)
@@ -147,6 +155,28 @@ func (r *Catalog) Delete(ctx context.Context, scope domain.Scope, id domain.Mode
 		}
 		return unlinkBindings(tx, id)
 	})
+}
+
+// lockModelChannels locks every channel bound to id in ascending ID order on PG
+// so Catalog.Delete never locks model_catalog before model_channels.
+func lockModelChannels(tx store.Tx, engine store.Engine, id domain.ModelID) error {
+	if engine != store.EnginePG {
+		return nil
+	}
+	rows, err := query.Of(tx).Query(`SELECT id FROM model_channels
+		WHERE id IN (SELECT DISTINCT channel_id FROM model_bindings WHERE model_id = ?)
+		ORDER BY id FOR UPDATE`, string(id))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var chID string
+		if err := rows.Scan(&chID); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // unlinkBindings turns the deleted model's bindings into unlinked ids of

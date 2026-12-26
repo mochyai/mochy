@@ -7,10 +7,12 @@ import (
 	"strings"
 
 	"github.com/mochyai/mochy/internal/conversation/domain"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // An attachment:/<node_id>/<n> reference reaches a node's attachment only
@@ -210,7 +212,9 @@ type Quote struct {
 // at, which does not exist yet, has only at and what is before it. A
 // branch that is not owner's is domain.ErrForbidden, a deleted one
 // domain.ErrBranchDeleted; a reference that does not reach a stored image
-// is ErrImageNotFound, naming it.
+// is ErrImageNotFound, naming it. When r carries file reference checking on
+// its snapshot, revoked or deleted backing objects are rejected with
+// filesdomain.ErrObjectDeleted.
 func ResolveQuotes(ctx context.Context, r Reads, owner kernel.OwnerID, b kernel.BranchID, at kernel.NodeID,
 	refs []resourceuri.AttachmentRef) ([]Quote, error) {
 	p, err := ownedPath(ctx, r.Branches(), owner, b)
@@ -228,34 +232,52 @@ func ResolveQuotes(ctx context.Context, r Reads, owner kernel.OwnerID, b kernel.
 		}
 		p.path = cut
 	}
+	var (
+		fileRefs *filesapp.RefService
+		sn       store.Snapshot
+	)
+	if rf, ok := r.(readsWithFiles); ok {
+		fileRefs, sn = rf.fileRefs(), rf.Snapshot()
+	}
 	out := make([]Quote, 0, len(refs))
 	for _, ref := range refs {
-		q, err := p.quote(ctx, ref)
+		q, refID, err := p.quote(ctx, ref)
 		if err != nil {
 			return nil, err
+		}
+		if fileRefs != nil {
+			if sn == nil {
+				return nil, errors.New("conversation: snapshot unavailable for attachment liveness check")
+			}
+			if err := fileRefs.CheckRefLiveInSnapshot(sn, owner, refID, filesdomain.FileID(q.Image.FileID), q.Image.Key); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, q)
 	}
 	return out, nil
 }
 
-// quote is the Quote ref stands for on the path.
-func (p *pathNodes) quote(ctx context.Context, ref resourceuri.AttachmentRef) (Quote, error) {
+// quote is the Quote ref stands for on the path, together with the physical
+// owning branch's files_references ref_id for liveness checks.
+func (p *pathNodes) quote(ctx context.Context, ref resourceuri.AttachmentRef) (Quote, string, error) {
 	img, err := p.image(ctx, ref)
+	checkRef := ref
 	if err == nil && !img.SourceRef.IsZero() {
 		ref = img.SourceRef
+		checkRef = ref
 		img, err = p.image(ctx, ref)
 	}
 	if errors.Is(err, ErrImageNotFound) {
-		return Quote{}, fmt.Errorf("quoted image %s: %w", ref.Format(), err)
+		return Quote{}, "", fmt.Errorf("quoted image %s: %w", ref.Format(), err)
 	}
 	if err != nil {
-		return Quote{}, err
+		return Quote{}, "", err
 	}
 	if !img.QuotedRef.IsZero() {
 		ref = img.QuotedRef
 	}
-	return Quote{Image: img, Root: ref}, nil
+	return Quote{Image: img, Root: ref}, p.refIDFor(checkRef), nil
 }
 
 // RowAttachments is, for each of rows, what the attachment references in

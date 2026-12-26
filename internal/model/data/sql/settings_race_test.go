@@ -23,6 +23,7 @@ func TestSettingsRaces(t *testing.T) {
 	runMatrix(t, []repoCase{
 		{"ConcurrentChannelOrder", concurrentChannelOrder},
 		{"ConcurrentResetChannels", concurrentResetChannels},
+		{"ConcurrentCatalogChannelLockOrder", concurrentCatalogChannelLockOrder},
 		{"ConcurrentModelCreate", concurrentModelCreate},
 		{"ConcurrentRoutingPolicy", concurrentRoutingPolicy},
 		{"ConcurrentRoutingPolicyAndManualSwitch", concurrentRoutingPolicyAndManualSwitch},
@@ -211,4 +212,121 @@ func concurrentRoutingPolicyAndManualSwitch(t *testing.T, db store.DB) {
 	if got.StickyTTLSec == nil || *got.StickyTTLSec != sticky {
 		t.Fatalf("routing policy = %+v, want sticky_ttl_sec=%d", got, sticky)
 	}
+}
+
+// Concurrent Catalog.Save, Catalog.Delete, Channels.Save, and ResetChannels
+// on the same owner follow canonical lock order (owner -> sorted channels ->
+// catalog) and never deadlock on PG.
+func concurrentCatalogChannelLockOrder(t *testing.T, db store.DB) {
+	o := owner()
+	scope := domain.OwnerScope(o)
+	cat, chs, settings := NewCatalog(db), NewChannels(db), NewSettings(db)
+
+	c1 := keyedChannel(t, o, "c1")
+	c2 := keyedChannel(t, o, "c2")
+	for _, c := range []*domain.Channel{c1, c2} {
+		if err := chs.Save(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := newModel(t, scope, "shared")
+	if err := shared.Bind(domain.ModelBinding{Channel: c1.ID(), Upstream: "u1"}, scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := shared.Bind(domain.ModelBinding{Channel: c2.ID(), Upstream: "u2"}, scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.Save(t.Context(), shared); err != nil {
+		t.Fatal(err)
+	}
+
+	// Phase 1: Catalog.Save (reversed binding order), Catalog.Delete, and
+	// Channels.Save concurrently on stable channels must all succeed without deadlock.
+	race(t, func(i int) error {
+		switch i % 3 {
+		case 0:
+			m := newModel(t, scope, fmt.Sprintf("save-%02d", i))
+			if err := m.Bind(domain.ModelBinding{Channel: c2.ID(), Upstream: "u2"}, scope); err != nil {
+				return err
+			}
+			if err := m.Bind(domain.ModelBinding{Channel: c1.ID(), Upstream: "u1"}, scope); err != nil {
+				return err
+			}
+			return cat.Save(t.Context(), m)
+		case 1:
+			m := newModel(t, scope, fmt.Sprintf("del-%02d", i))
+			if err := m.Bind(domain.ModelBinding{Channel: c1.ID(), Upstream: "u1"}, scope); err != nil {
+				return err
+			}
+			if err := m.Bind(domain.ModelBinding{Channel: c2.ID(), Upstream: "u2"}, scope); err != nil {
+				return err
+			}
+			if err := cat.Save(t.Context(), m); err != nil {
+				return err
+			}
+			return cat.Delete(t.Context(), scope, m.ID(), m.Version())
+		default:
+			c := c1
+			if i%2 == 1 {
+				c = c2
+			}
+			loaded, err := chs.Get(t.Context(), scope, c.ID())
+			if err != nil {
+				return err
+			}
+			err = chs.Save(t.Context(), loaded)
+			if errors.Is(err, app.ErrConflict) {
+				return nil
+			}
+			return err
+		}
+	})
+
+	// Phase 2: ResetChannels racing Catalog.Save / Catalog.Delete / Channels.Save
+	// must never deadlock (domain errors like ErrChannelNotFound / ErrNotFound are
+	// expected when ResetChannels replaces channels mid-flight).
+	o2 := owner()
+	scope2 := domain.OwnerScope(o2)
+	baseCh := keyedChannel(t, o2, "p1")
+	if err := chs.Save(t.Context(), baseCh); err != nil {
+		t.Fatal(err)
+	}
+	m2 := newModel(t, scope2, "m2")
+	if err := m2.SetClientKey("m2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.Save(t.Context(), m2); err != nil {
+		t.Fatal(err)
+	}
+	race(t, func(i int) error {
+		switch i % 3 {
+		case 0:
+			c, err := domain.NewChannel(domain.ChannelID(fmt.Sprintf("ch_%s_%02d", o2, i)), scope2, "p1",
+				"https://api.example.com/v1", domain.FormatOpenAI, domain.Location{Kind: egressdomain.LocationServer}, domain.NoCredential(), nil)
+			if err == nil {
+				err = c.SetClientKey("p1")
+			}
+			if err != nil {
+				return err
+			}
+			return settings.ResetChannels(t.Context(), o2, []*domain.Channel{c}, []domain.ChannelID{c.ID()},
+				[]app.ChannelModelBinding{{Channel: c.ID(), Model: "m2", Upstream: "up"}})
+		case 1:
+			m := newModel(t, scope2, fmt.Sprintf("race-m-%02d", i))
+			if err := m.Bind(domain.ModelBinding{Channel: baseCh.ID(), Upstream: "u"}, scope2); err != nil {
+				return err
+			}
+			err := cat.Save(t.Context(), m)
+			if errors.Is(err, app.ErrNotFound) || errors.Is(err, app.ErrConflict) {
+				return nil
+			}
+			return err
+		default:
+			err := chs.Save(t.Context(), baseCh)
+			if errors.Is(err, app.ErrNotFound) || errors.Is(err, app.ErrConflict) {
+				return nil
+			}
+			return err
+		}
+	})
 }

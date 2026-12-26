@@ -2,17 +2,20 @@ package app
 
 import (
 	"context"
+	"io"
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 )
 
-// WriteRequest is a server-side write of a whole entry.
+// WriteRequest is a server-side write of a whole entry. When Body is non-nil
+// it is streamed in bounded memory instead of reading Data.
 type WriteRequest struct {
 	Actor     domain.Actor
 	Path      domain.Path
 	Data      []byte
+	Body      io.ReadSeeker
 	MediaType string
 	// Expected is the entry's present token; "" requires the path empty.
 	Expected domain.EntryToken
@@ -59,7 +62,7 @@ func (w *PreparedEntry) ApplyIn(ctx context.Context, tx store.Tx) error {
 	if err := s.Apply(w.changes); err != nil {
 		return err
 	}
-	return w.cfg.releaseCandidates(s, w.owner, w.candidates, w.clock.Now())
+	return w.cfg.releaseCandidates(tx, s, w.owner, w.candidates, w.clock.Now())
 }
 
 func (u *WriteEntry) Do(ctx context.Context, r WriteRequest) (domain.EntryView, error) {
@@ -87,7 +90,11 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	if err := u.cfg.grants.CanWrite(r.Actor, r.Actor.Owner, r.Path); err != nil {
 		return nil, err
 	}
-	d := domain.Declared{Size: int64(len(r.Data)), Hash: domain.HashOf(r.Data), MD5: domain.MD5Of(r.Data), MediaType: r.MediaType}
+	stream, err := measureUpload(r.Body, r.Data, u.cfg.limits.MaxSize(domain.UseEntry))
+	if err != nil {
+		return nil, err
+	}
+	d := domain.Declared{Size: stream.Size, Hash: stream.Hash, MD5: stream.MD5, MediaType: r.MediaType}
 	o, err := domain.NewPending(r.Actor.Owner, domain.UseEntry, d, r.Path, u.clock.Now(), u.cfg.limits)
 	if err != nil {
 		return nil, err
@@ -103,7 +110,7 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	if err != nil {
 		return nil, err
 	}
-	obs, err := putBytes(ctx, u.blobs, o, r.Data)
+	obs, err := putMeasured(ctx, u.blobs, o, stream)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +181,8 @@ func (u *DeleteEntry) DeleteIn(ctx context.Context, tx store.Tx, a domain.Actor,
 		if err := s.RevokeReferencesByFiles(a.Owner, []domain.FileID{fid}, now); err != nil {
 			return err
 		}
+		owner := a.Owner
+		tx.OnCommit(func() { u.cfg.invalidateOwnerURLs(owner) })
 	}
-	return u.cfg.releaseCandidates(s, a.Owner, pl.CandidateRelease, now)
+	return u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now)
 }

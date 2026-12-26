@@ -191,8 +191,8 @@ import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { ChevronRight, GripVertical, Plus } from '@/shared/icons'
 import MotionList from '@/shared/ui/MotionList.vue'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
-import PillToggle, { type PillOption } from '@/components/chat/PillToggle.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
+import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import {
   bindingKey,
   channelIdProblem,

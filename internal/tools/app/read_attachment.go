@@ -348,7 +348,7 @@ func (x *transfer) copyAttachmentToWorld(rawURI string, ref resourceuri.Attachme
 		if metaHash != (filesdomain.ContentHash{}) && st.Size == metaSize {
 			if data, rerr := x.readLocal(x.ctx, dst); rerr == nil && filesdomain.HashOf(data) == metaHash {
 				x.stats.same()
-				x.file = carryWitness(x.sc.Files, attachmentWorldKey, srcAttPath, att.Key, dst.Path, func() (string, string) {
+				x.file = carryWitness(x.sc.Owner, x.sc.Files, attachmentWorldKey, srcAttPath, att.Key, dst.Path, func() (string, string) {
 					return worldKey(x.sc.World), string(st.Version)
 				})
 				out := x.copyResult(rawURI, dst.DisplayPath)
@@ -387,7 +387,7 @@ func (x *transfer) copyAttachmentToWorld(rawURI string, ref resourceuri.Attachme
 	}
 	x.progress.add(1, written)
 	x.stats.record(existed, fmt.Sprintf("%s (%s)", dst.DisplayPath, formatBytes(written)))
-	x.file = carryWitness(x.sc.Files, attachmentWorldKey, srcAttPath, att.Key, dst.Path, func() (string, string) {
+	x.file = carryWitness(x.sc.Owner, x.sc.Files, attachmentWorldKey, srcAttPath, att.Key, dst.Path, func() (string, string) {
 		if st, serr := x.fs.Stat(x.ctx, dst); serr == nil {
 			return worldKey(x.sc.World), string(st.Version)
 		}
@@ -419,7 +419,7 @@ func (x *transfer) copyAttachmentToSpace(rawURI string, ref resourceuri.Attachme
 	destURI := resourceuri.FormatSpace(dstPath.String())
 	srcAttPath := resourceuri.FormatAttachment(ref.Node, ref.Index)
 	carryToSpace := func(tok filesdomain.EntryToken) {
-		x.file = carryWitness(x.sc.Files, attachmentWorldKey, srcAttPath, att.Key, dstPath.String(), func() (string, string) {
+		x.file = carryWitness(x.sc.Owner, x.sc.Files, attachmentWorldKey, srcAttPath, att.Key, dstPath.String(), func() (string, string) {
 			return spaceWorldKey(x.ctx, x.d.CloudSpace, x.sc.Owner), string(tok)
 		})
 	}

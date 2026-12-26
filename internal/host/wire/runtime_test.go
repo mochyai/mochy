@@ -5,10 +5,15 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	hostdomain "github.com/mochyai/mochy/internal/host/domain"
+	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 )
 
 var errBoom = errors.New("boom")
@@ -103,5 +108,140 @@ func TestRuntimeStepFailureStopsStart(t *testing.T) {
 	}
 	if err := rt.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// blockingWorker waits for its Drain ctx to expire so we can prove Runtime.Drain
+// preserves a shutdown reserve for srv.Shutdown rather than letting work.Drain
+// consume the entire deadline.
+type blockingWorker struct {
+	grace atomic.Int64
+}
+
+func (*blockingWorker) Start(context.Context) {}
+func (w *blockingWorker) Drain(ctx context.Context, grace time.Duration) int {
+	w.grace.Store(int64(grace))
+	<-ctx.Done()
+	return 1
+}
+
+func TestRuntimeDrainPreservesHTTPShutdownBudget(t *testing.T) {
+	t.Parallel()
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	h := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		close(inFlight)
+		<-release
+		rw.WriteHeader(http.StatusOK)
+	})
+	bw := &blockingWorker{}
+	rt := NewRuntime("127.0.0.1:0", h, bw)
+	if err := rt.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := rt.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	reqDone := make(chan error, 1)
+	go func() {
+		resp, err := testClient.Get("http://" + rt.Addr() + "/")
+		if err == nil {
+			resp.Body.Close()
+		}
+		reqDone <- err
+	}()
+	<-inFlight
+
+	ctx, cancel := context.WithTimeout(t.Context(), 800*time.Millisecond)
+	defer cancel()
+	drainDone := make(chan error, 1)
+	go func() { drainDone <- rt.Drain(ctx) }()
+
+	// Release the HTTP request once work.Drain finishes and srv.Shutdown is waiting.
+	timer := time.NewTimer(650 * time.Millisecond)
+	defer timer.Stop()
+	<-timer.C
+	close(release)
+
+	if err := <-drainDone; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Runtime.Drain = %v, want context.DeadlineExceeded for forced work attempts", err)
+	}
+	if err := <-reqDone; err != nil {
+		t.Fatalf("in-flight HTTP request failed during graceful shutdown: %v", err)
+	}
+	if got := time.Duration(bw.grace.Load()); got <= 0 || got >= 800*time.Millisecond {
+		t.Fatalf("work.Drain grace = %v, want strictly less than total 800ms deadline", got)
+	}
+}
+
+func TestCapsCacheServesLockFreeAndRefreshesInBackground(t *testing.T) {
+	t.Parallel()
+	clk := logicalclock.New(time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC))
+	var calls atomic.Int32
+	refreshed := make(chan int32, 4)
+	cache := newCapsCache(clk, 30*time.Second, func(context.Context) hostdomain.Capabilities {
+		n := calls.Add(1)
+		iso := n >= 2
+		select {
+		case refreshed <- n:
+		default:
+		}
+		return hostdomain.Capabilities{IsolationAvailable: iso}
+	})
+
+	// Prime synchronously before listening.
+	cache.Refresh(t.Context())
+	if got := cache.Load(); got.IsolationAvailable {
+		t.Fatalf("primed caps = %+v, want IsolationAvailable=false", got)
+	}
+	// Repeated Loads must never invoke refresh inline.
+	for range 10 {
+		_ = cache.Load()
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("inline Load triggered refresh: calls = %d, want 1", got)
+	}
+	<-refreshed // consume prime signal
+
+	runCtx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cache.Run(runCtx)
+	}()
+
+	// Wait until Run registers its timer, then advance the logical clock.
+	deadline := time.Now().Add(5 * time.Second)
+	var nextDL time.Time
+	for {
+		if dl, ok := clk.NextDeadline(); ok {
+			nextDL = dl
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for capsCache.Run to arm its timer")
+		}
+		runtime.Gosched()
+	}
+	clk.AdvanceTo(nextDL)
+	select {
+	case n := <-refreshed:
+		if n != 2 {
+			t.Fatalf("background refresh call = %d, want 2", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background capabilities refresh")
+	}
+	if got := cache.Load(); !got.IsolationAvailable {
+		t.Fatalf("refreshed caps = %+v, want IsolationAvailable=true", got)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("capsCache.Run did not stop on context cancel")
 	}
 }

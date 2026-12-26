@@ -40,8 +40,9 @@ type shimSpec struct {
 // Input frames on a terminal's input channel: a kind byte, a big-endian
 // length, then the payload (the bytes to type, or rows and cols).
 const (
-	frameData   = 'd'
-	frameResize = 'r'
+	frameData     = 'd'
+	frameResize   = 'r'
+	maxFrameBytes = 1 << 20
 )
 
 // runShim starts the command of rec and reports on ready: nothing (and
@@ -156,7 +157,11 @@ func applyFrames(r io.Reader, t *term) (ok bool) {
 		if _, err := io.ReadFull(r, hdr[:]); err != nil {
 			return true
 		}
-		body := make([]byte, binary.BigEndian.Uint32(hdr[1:]))
+		size := binary.BigEndian.Uint32(hdr[1:])
+		if size > maxFrameBytes {
+			return true
+		}
+		body := make([]byte, size)
 		if _, err := io.ReadFull(r, body); err != nil {
 			return true
 		}

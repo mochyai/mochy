@@ -141,11 +141,8 @@ func (s *V2Store) TryAcquireActiveRun(o kernel.OwnerID, scopeID string, runID ke
 		return false, fmt.Errorf("memory: acquire active run: empty run id")
 	}
 	sc := domain.NormalizeScopeID(scopeID)
-	if _, err := s.q().Exec(
-		`INSERT INTO memory_state (owner, scope_id) VALUES (?, ?) ON CONFLICT (owner, scope_id) DO NOTHING`,
-		string(o), sc,
-	); err != nil {
-		return false, wrap("seed memory state", err)
+	if err := s.LockScope(o, sc); err != nil {
+		return false, err
 	}
 	// Preserve existing idle Adopted markers for paths not re-handed in this pass,
 	// and carry Adopted forward when handing a follow-up edit over an adopted base.
@@ -209,7 +206,7 @@ func (s *V2Store) affected(what, stmt string, args ...any) (bool, error) {
 func (s *V2Store) ReleaseActiveRun(o kernel.OwnerID, scopeID string, runID kernel.RunID, at time.Time) (bool, error) {
 	sc := domain.NormalizeScopeID(scopeID)
 	var curHandedJSON string
-	err := s.q().QueryRow(`SELECT handed_edits_json FROM memory_state WHERE owner = ? AND scope_id = ? AND active_run_id = ?`,
+	err := s.q().QueryRow(`SELECT handed_edits_json FROM memory_state WHERE owner = ? AND scope_id = ? AND active_run_id = ?`+query.Pick(s.engine, " FOR UPDATE", ""),
 		string(o), sc, string(runID)).Scan(&curHandedJSON)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil

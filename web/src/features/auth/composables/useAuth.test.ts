@@ -555,4 +555,52 @@ describe('account changes', () => {
     expect(readJsonCache('authUser')).toBeNull()
     expect(readAppStorage('accountOwner')).toBeNull()
   })
+
+  it('clears initPromise on failure and logout so subsequent retry and re-login work cleanly', async () => {
+    logoutApi.mockResolvedValue(undefined)
+    const { useAuth, ApiClientError } = await loadUseAuth()
+    const { initAuth, logout, isAuthenticated, isUndetermined, user } = useAuth()
+
+    // First check fails with a transient network error -> initPromise cleared -> retry succeeds.
+    fetchUserInfo.mockRejectedValueOnce(
+      new ApiClientError({ kind: 'network', message: 'offline', retryable: true })
+    )
+    await initAuth()
+    expect(isUndetermined.value).toBe(true)
+    expect(isAuthenticated.value).toBe(false)
+
+    fetchUserInfo.mockResolvedValueOnce(A)
+    await initAuth()
+    expect(isAuthenticated.value).toBe(true)
+    expect(user.value?.sub).toBe(A.sub)
+
+    // Logout clears initPromise -> subsequent initAuth re-fetches and signs in the new user.
+    await logout()
+    expect(isAuthenticated.value).toBe(false)
+
+    const B = { sub: 'owner-b', name: 'Bob' }
+    fetchUserInfo.mockResolvedValueOnce(B)
+    await initAuth()
+    expect(isAuthenticated.value).toBe(true)
+    expect(user.value?.sub).toBe(B.sub)
+    expect(fetchUserInfo).toHaveBeenCalledTimes(3)
+  })
+
+  it('clears initPromise safely when fetchUserInfo throws synchronously', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { useAuth } = await loadUseAuth()
+    const { initAuth, isAuthenticated, isUndetermined, user } = useAuth()
+
+    fetchUserInfo.mockImplementationOnce(() => {
+      throw new Error('sync transport failure')
+    })
+    await initAuth()
+    expect(isUndetermined.value).toBe(true)
+    expect(isAuthenticated.value).toBe(false)
+
+    fetchUserInfo.mockResolvedValueOnce(A)
+    await initAuth()
+    expect(isAuthenticated.value).toBe(true)
+    expect(user.value?.sub).toBe(A.sub)
+  })
 })

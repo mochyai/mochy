@@ -4,7 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessageSquare, ChevronUp, Loader2, RotateCcw } from '@/shared/icons'
 import type { ModelCapabilityLike } from '@/shared/models/imageCapabilities'
-import AgentSymbol from '../AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import ModelAvatar from '../ModelAvatar.vue'
 import ComposerResponderMenu from './ComposerResponderMenu.vue'
 import {

@@ -97,6 +97,11 @@ func newChat(d chatDialect) func(context.Context, app.ModelConfig, *http.Client)
 	}
 }
 
+// chatManaged are the top-level fields the Chat Completions row owns.
+var chatManaged = map[string]bool{
+	"model": true, "messages": true, "tools": true, "tool_choice": true, "stream": true, "stream_options": true,
+}
+
 // chatExtras are cfg's top-level fields beside the SDK's typed ones, and
 // the reasoning effort that is one of them. The channel's params are the
 // operator's, so they win over the family's thinking fields and the output
@@ -104,6 +109,11 @@ func newChat(d chatDialect) func(context.Context, app.ModelConfig, *http.Client)
 // the web plugin of a search and the image output of a model that makes
 // images win over them.
 func chatExtras(cfg app.ModelConfig, d chatDialect) (map[string]any, string, error) {
+	for k := range cfg.Params {
+		if chatManaged[k] {
+			return nil, "", fmt.Errorf("protocol: channel param %q sets a field the Chat Completions row manages", k)
+		}
+	}
 	extras := map[string]any{}
 	effort := ""
 	if !d.openRouter {

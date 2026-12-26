@@ -48,7 +48,7 @@ func (s txStore) InsertReferences(refs []domain.FileReference) error {
 		if r.RevokedAt != nil {
 			revoked = millis(*r.RevokedAt)
 		}
-		_, err := query.Of(s.tx).Exec(`INSERT INTO files_references (`+refCols+`)
+		_, err := query.Of(s.q).Exec(`INSERT INTO files_references (`+refCols+`)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 			string(r.Owner), string(r.ObjectID), string(r.FileID), r.RefKind, r.RefScope,
 			string(r.BranchID), string(r.NodeID), r.RefID, millis(r.CreatedAt), revoked)
@@ -69,7 +69,7 @@ func (s txStore) ListReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.Fi
 	for _, id := range fileIDs {
 		args = append(args, string(id))
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT `+refCols+` FROM files_references
+	rows, err := query.Of(s.q).Query(`SELECT `+refCols+` FROM files_references
 		WHERE owner = ? AND revoked_at IS NULL AND file_id IN (`+
 		strings.TrimSuffix(strings.Repeat("?, ", len(fileIDs)), ", ")+`) ORDER BY created_at DESC, ref_id ASC`, args...)
 	if err != nil {
@@ -98,7 +98,7 @@ func (s txStore) ReferencesByRefIDs(owner kernel.OwnerID, refIDs []string) ([]do
 	for _, id := range refIDs {
 		args = append(args, id)
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT `+refCols+` FROM files_references
+	rows, err := query.Of(s.q).Query(`SELECT `+refCols+` FROM files_references
 		WHERE owner = ? AND ref_kind = ? AND ref_id IN (`+
 		strings.TrimSuffix(strings.Repeat("?, ", len(refIDs)), ", ")+`)`, args...)
 	if err != nil {
@@ -128,7 +128,7 @@ func (s txStore) RevokedFileIDs(owner kernel.OwnerID, fileIDs []domain.FileID) (
 	for _, id := range fileIDs {
 		args = append(args, string(id))
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT DISTINCT file_id FROM files_references
+	rows, err := query.Of(s.q).Query(`SELECT DISTINCT file_id FROM files_references
 		WHERE owner = ? AND revoked_at IS NOT NULL AND file_id IN (`+
 		strings.TrimSuffix(strings.Repeat("?, ", len(fileIDs)), ", ")+`)`, args...)
 	if err != nil {
@@ -147,7 +147,7 @@ func (s txStore) RevokedFileIDs(owner kernel.OwnerID, fileIDs []domain.FileID) (
 
 // ListReferencesByBranch returns all references (active or revoked) recorded on branch.
 func (s txStore) ListReferencesByBranch(owner kernel.OwnerID, branch kernel.BranchID) ([]domain.FileReference, error) {
-	rows, err := query.Of(s.tx).Query(`SELECT `+refCols+` FROM files_references
+	rows, err := query.Of(s.q).Query(`SELECT `+refCols+` FROM files_references
 		WHERE owner = ? AND branch_id = ? ORDER BY created_at DESC, ref_id ASC`,
 		string(owner), string(branch))
 	if err != nil {
@@ -167,14 +167,14 @@ func (s txStore) ListReferencesByBranch(owner kernel.OwnerID, branch kernel.Bran
 
 func (s txStore) CountActiveRefsByObject(owner kernel.OwnerID, objID domain.ObjectID) (int, error) {
 	var n int
-	err := query.Of(s.tx).QueryRow(`SELECT COUNT(*) FROM files_references WHERE owner = ? AND object_id = ? AND revoked_at IS NULL`,
+	err := query.Of(s.q).QueryRow(`SELECT COUNT(*) FROM files_references WHERE owner = ? AND object_id = ? AND revoked_at IS NULL`,
 		string(owner), string(objID)).Scan(&n)
 	return n, err
 }
 
 func (s txStore) HasRevokedRefForObject(owner kernel.OwnerID, objID domain.ObjectID) (bool, error) {
 	var one int
-	err := query.Of(s.tx).QueryRow(`SELECT 1 FROM files_references WHERE owner = ? AND object_id = ? AND revoked_at IS NOT NULL LIMIT 1`,
+	err := query.Of(s.q).QueryRow(`SELECT 1 FROM files_references WHERE owner = ? AND object_id = ? AND revoked_at IS NOT NULL LIMIT 1`,
 		string(owner), string(objID)).Scan(&one)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
@@ -186,7 +186,7 @@ func (s txStore) HasRevokedRefForObject(owner kernel.OwnerID, objID domain.Objec
 func (s txStore) CheckRefState(owner kernel.OwnerID, refID string, fileID domain.FileID) (found bool, revoked bool, err error) {
 	if refID != "" {
 		var rev sql.NullInt64
-		err = query.Of(s.tx).QueryRow(`SELECT revoked_at FROM files_references WHERE owner = ? AND ref_kind = ? AND ref_id = ? LIMIT 1`,
+		err = query.Of(s.q).QueryRow(`SELECT revoked_at FROM files_references WHERE owner = ? AND ref_kind = ? AND ref_id = ? LIMIT 1`,
 			string(owner), domain.RefKindConvNode, refID).Scan(&rev)
 		if err == nil {
 			return true, rev.Valid, nil
@@ -197,7 +197,7 @@ func (s txStore) CheckRefState(owner kernel.OwnerID, refID string, fileID domain
 	}
 	if fileID != "" {
 		var one int
-		err = query.Of(s.tx).QueryRow(`SELECT 1 FROM files_references WHERE owner = ? AND file_id = ? AND revoked_at IS NOT NULL LIMIT 1`,
+		err = query.Of(s.q).QueryRow(`SELECT 1 FROM files_references WHERE owner = ? AND file_id = ? AND revoked_at IS NOT NULL LIMIT 1`,
 			string(owner), string(fileID)).Scan(&one)
 		if err == nil {
 			return true, true, nil
@@ -205,7 +205,7 @@ func (s txStore) CheckRefState(owner kernel.OwnerID, refID string, fileID domain
 		if !errors.Is(err, store.ErrNotFound) {
 			return false, false, err
 		}
-		err = query.Of(s.tx).QueryRow(`SELECT 1 FROM files_references WHERE owner = ? AND file_id = ? AND revoked_at IS NULL LIMIT 1`,
+		err = query.Of(s.q).QueryRow(`SELECT 1 FROM files_references WHERE owner = ? AND file_id = ? AND revoked_at IS NULL LIMIT 1`,
 			string(owner), string(fileID)).Scan(&one)
 		if err == nil {
 			return true, false, nil
@@ -227,7 +227,7 @@ func (s txStore) RevokeReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.
 	for _, id := range fileIDs {
 		args = append(args, string(id))
 	}
-	_, err := query.Of(s.tx).Exec(`UPDATE files_references SET revoked_at = ?
+	_, err := query.Of(s.q).Exec(`UPDATE files_references SET revoked_at = ?
 		WHERE owner = ? AND revoked_at IS NULL AND file_id IN (`+
 		strings.TrimSuffix(strings.Repeat("?, ", len(fileIDs)), ", ")+`)`, args...)
 	return err
@@ -236,7 +236,7 @@ func (s txStore) RevokeReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.
 // DeleteNodeRefs removes all references owned by (owner, branch, node) and
 // returns the distinct object_ids that lost references.
 func (s txStore) DeleteNodeRefs(owner kernel.OwnerID, branch kernel.BranchID, node kernel.NodeID) ([]domain.ObjectID, error) {
-	rows, err := query.Of(s.tx).Query(`SELECT DISTINCT object_id FROM files_references
+	rows, err := query.Of(s.q).Query(`SELECT DISTINCT object_id FROM files_references
 		WHERE owner = ? AND ref_kind = ? AND branch_id = ? AND node_id = ?`,
 		string(owner), domain.RefKindConvNode, string(branch), string(node))
 	if err != nil {
@@ -257,7 +257,7 @@ func (s txStore) DeleteNodeRefs(owner kernel.OwnerID, branch kernel.BranchID, no
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	_, err = query.Of(s.tx).Exec(`DELETE FROM files_references WHERE owner = ? AND ref_kind = ? AND branch_id = ? AND node_id = ?`,
+	_, err = query.Of(s.q).Exec(`DELETE FROM files_references WHERE owner = ? AND ref_kind = ? AND branch_id = ? AND node_id = ?`,
 		string(owner), domain.RefKindConvNode, string(branch), string(node))
 	return ids, err
 }
@@ -274,7 +274,7 @@ func (s txStore) DeleteBranchRefs(owner kernel.OwnerID, branches []kernel.Branch
 	for _, b := range branches {
 		args = append(args, string(b))
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT DISTINCT object_id FROM files_references
+	rows, err := query.Of(s.q).Query(`SELECT DISTINCT object_id FROM files_references
 		WHERE owner = ? AND ref_kind = ? AND branch_id IN (`+in+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -294,14 +294,14 @@ func (s txStore) DeleteBranchRefs(owner kernel.OwnerID, branches []kernel.Branch
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	_, err = query.Of(s.tx).Exec(`DELETE FROM files_references WHERE owner = ? AND ref_kind = ? AND branch_id IN (`+in+`)`, args...)
+	_, err = query.Of(s.q).Exec(`DELETE FROM files_references WHERE owner = ? AND ref_kind = ? AND branch_id IN (`+in+`)`, args...)
 	return ids, err
 }
 
 func (s txStore) BackfillState(name string) (cursor string, completed bool, err error) {
 	var cur string
 	var completedAt sql.NullInt64
-	err = query.Of(s.tx).QueryRow(`SELECT cursor, completed_at FROM files_backfill_state WHERE name = ?`, name).Scan(&cur, &completedAt)
+	err = query.Of(s.q).QueryRow(`SELECT cursor, completed_at FROM files_backfill_state WHERE name = ?`, name).Scan(&cur, &completedAt)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", false, nil
 	}
@@ -319,7 +319,7 @@ func (s txStore) SaveBackfillState(name, cursor string, completedAt *time.Time) 
 	if completedAt != nil {
 		comp = millis(*completedAt)
 	}
-	_, err := query.Of(s.tx).Exec(`INSERT INTO files_backfill_state (name, cursor, completed_at)
+	_, err := query.Of(s.q).Exec(`INSERT INTO files_backfill_state (name, cursor, completed_at)
 		VALUES (?, ?, ?)
 		ON CONFLICT (name) DO UPDATE SET
 			cursor = CASE WHEN excluded.cursor > files_backfill_state.cursor THEN excluded.cursor ELSE files_backfill_state.cursor END,

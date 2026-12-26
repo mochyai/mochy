@@ -32,6 +32,7 @@ const (
 	maxInputBytes       = 64 << 10
 	outputFrameBytes    = 32 << 10
 	outputQueueFrames   = 32
+	backpressureTimeout = 30 * time.Second
 	pingInterval        = 25 * time.Second
 	pongTimeout         = 60 * time.Second
 	writeTimeout        = 10 * time.Second
@@ -73,15 +74,22 @@ func Register(mux *http.ServeMux, c Config) {
 			origins[strings.ToLower(trimmed)] = true
 		}
 	}
-	h := &handler{envs: c.Environments, origins: origins, clk: clk, log: log}
+	h := &handler{
+		envs:                c.Environments,
+		origins:             origins,
+		clk:                 clk,
+		log:                 log,
+		backpressureTimeout: backpressureTimeout,
+	}
 	mux.HandleFunc("GET /environments/{id}/terminal", h.terminal)
 }
 
 type handler struct {
-	envs    *app.UserEnvironments
-	origins map[string]bool
-	clk     kernel.Clock
-	log     *slog.Logger
+	envs                *app.UserEnvironments
+	origins             map[string]bool
+	clk                 kernel.Clock
+	log                 *slog.Logger
+	backpressureTimeout time.Duration
 }
 
 func (h *handler) terminal(w http.ResponseWriter, r *http.Request) {

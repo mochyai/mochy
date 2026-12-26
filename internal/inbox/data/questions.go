@@ -17,11 +17,11 @@ import (
 const questionCols = `id, owner, branch, root_branch, run_id, root_run, tool_call_id, wire_call, intent,
 	away_timeout, engaged_timeout, asked_at, away_from, engaged, version`
 
-// questions implements app.QuestionRepo in one Tx. kind and subject are
-// written once at insert for the approval index and never rewritten.
+// questions implements app.QuestionRepo in one Tx or read snapshot. kind and
+// subject are written once at insert for the approval index and never rewritten.
 type questions struct {
-	e  store.Engine
-	tx store.Tx
+	e store.Engine
+	q store.Snapshot
 }
 
 func (r questions) InsertIfAbsent(ctx context.Context, q domain.Question) (domain.Question, bool, error) {
@@ -29,7 +29,7 @@ func (r questions) InsertIfAbsent(ctx context.Context, q domain.Question) (domai
 	if err != nil {
 		return domain.Question{}, false, err
 	}
-	res, err := query.Of(r.tx).Exec(`INSERT INTO inbox_questions (id, owner, branch, root_branch, run_id, root_run, tool_call_id,
+	res, err := query.Of(r.q).Exec(`INSERT INTO inbox_questions (id, owner, branch, root_branch, run_id, root_run, tool_call_id,
 		wire_call, kind, subject, intent, away_timeout, engaged_timeout, asked_at, away_from, engaged, version)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING`,
 		string(q.ID()), string(q.Owner()), string(q.Branch()), string(q.RootBranch()), string(q.Run()),
@@ -55,7 +55,7 @@ func (r questions) GetByCall(_ context.Context, run kernel.RunID, toolCall strin
 }
 
 func (r questions) one(where string, args ...any) (domain.Question, int64, error) {
-	return oneQuestion(query.Of(r.tx), where, args...)
+	return oneQuestion(query.Of(r.q), where, args...)
 }
 
 func oneQuestion(q query.Q, where string, args ...any) (domain.Question, int64, error) {
@@ -68,7 +68,7 @@ func oneQuestion(q query.Q, where string, args ...any) (domain.Question, int64, 
 
 // Save rewrites the away clock and engaged.
 func (r questions) Save(_ context.Context, q domain.Question, version int64) error {
-	res, err := query.Of(r.tx).Exec(`UPDATE inbox_questions SET away_from = ?, engaged = ?, version = version + 1
+	res, err := query.Of(r.q).Exec(`UPDATE inbox_questions SET away_from = ?, engaged = ?, version = version + 1
 		WHERE id = ? AND version = ?`, q.AwayFrom(), boolInt(q.Engaged()), string(q.ID()), version)
 	if err != nil {
 		return err
@@ -110,7 +110,7 @@ func (r questions) Approvals(_ context.Context, o kernel.OwnerID, b kernel.Branc
 }
 
 func (r questions) list(where string, args ...any) ([]app.VersionedQuestion, error) {
-	return listQuestions(query.Of(r.tx), where, args...)
+	return listQuestions(query.Of(r.q), where, args...)
 }
 
 func listQuestions(q query.Q, where string, args ...any) ([]app.VersionedQuestion, error) {
@@ -126,7 +126,7 @@ func (r questions) ForgetBranches(_ context.Context, bs []kernel.BranchID) error
 	}
 	in, args := inBranches("branch", bs)
 	rootIn, rootArgs := inBranches("root_branch", bs)
-	_, err := query.Of(r.tx).Exec(`DELETE FROM inbox_questions WHERE `+in+` OR `+rootIn, append(args, rootArgs...)...)
+	_, err := query.Of(r.q).Exec(`DELETE FROM inbox_questions WHERE `+in+` OR `+rootIn, append(args, rootArgs...)...)
 	return err
 }
 

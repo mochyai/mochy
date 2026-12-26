@@ -67,7 +67,7 @@ func millis(t time.Time) int64 {
 }
 
 func (s txStore) Entry(owner kernel.OwnerID, p domain.Path) (domain.SpaceEntry, error) {
-	v, err := scanEntry(query.Of(s.tx).QueryRow(`SELECT `+entryCols+` FROM files_entries WHERE owner = ? AND path = ?`,
+	v, err := scanEntry(query.Of(s.q).QueryRow(`SELECT `+entryCols+` FROM files_entries WHERE owner = ? AND path = ?`,
 		string(owner), p.String()))
 	if err != nil {
 		return domain.SpaceEntry{}, err
@@ -76,7 +76,7 @@ func (s txStore) Entry(owner kernel.OwnerID, p domain.Path) (domain.SpaceEntry, 
 }
 
 func (s txStore) EntryByFileID(owner kernel.OwnerID, id domain.FileID) (domain.SpaceEntry, error) {
-	v, err := scanEntry(query.Of(s.tx).QueryRow(`SELECT `+entryCols+` FROM files_entries WHERE owner = ? AND file_id = ?`,
+	v, err := scanEntry(query.Of(s.q).QueryRow(`SELECT `+entryCols+` FROM files_entries WHERE owner = ? AND file_id = ?`,
 		string(owner), string(id)))
 	if err != nil {
 		return domain.SpaceEntry{}, err
@@ -94,7 +94,7 @@ func (s txStore) EntriesByFileIDs(owner kernel.OwnerID, ids []domain.FileID) (ma
 	for _, id := range ids {
 		args = append(args, string(id))
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT `+entryCols+` FROM files_entries WHERE owner = ? AND file_id IN (`+
+	rows, err := query.Of(s.q).Query(`SELECT `+entryCols+` FROM files_entries WHERE owner = ? AND file_id IN (`+
 		strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func (s txStore) EntriesByFileIDs(owner kernel.OwnerID, ids []domain.FileID) (ma
 
 func (s txStore) FirstFileIDByObject(owner kernel.OwnerID, objID domain.ObjectID) (domain.FileID, error) {
 	var fid string
-	err := query.Of(s.tx).QueryRow(`SELECT file_id FROM files_entries WHERE owner = ? AND object_id = ? ORDER BY path ASC LIMIT 1`,
+	err := query.Of(s.q).QueryRow(`SELECT file_id FROM files_entries WHERE owner = ? AND object_id = ? ORDER BY path ASC LIMIT 1`,
 		string(owner), string(objID)).Scan(&fid)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
@@ -131,7 +131,7 @@ func (s txStore) Entries(owner kernel.OwnerID, ps []domain.Path) (map[domain.Pat
 	for _, p := range ps {
 		args = append(args, p.String())
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT `+entryCols+` FROM files_entries WHERE owner = ? AND path IN (`+
+	rows, err := query.Of(s.q).Query(`SELECT `+entryCols+` FROM files_entries WHERE owner = ? AND path IN (`+
 		strings.TrimSuffix(strings.Repeat("?, ", len(ps)), ", ")+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ func (s txStore) Entries(owner kernel.OwnerID, ps []domain.Path) (map[domain.Pat
 // EntriesBelow returns every entry strictly below dir in path order.
 func (s txStore) EntriesBelow(owner kernel.OwnerID, dir domain.Path) ([]domain.EntryView, error) {
 	cond, args := below(dir)
-	rows, err := query.Of(s.tx).Query(`SELECT `+entryCols+` FROM files_entries WHERE owner = ?`+cond+` ORDER BY path`,
+	rows, err := query.Of(s.q).Query(`SELECT `+entryCols+` FROM files_entries WHERE owner = ?`+cond+` ORDER BY path`,
 		append([]any{string(owner)}, args...)...)
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ func (s txStore) EntriesBelow(owner kernel.OwnerID, dir domain.Path) ([]domain.E
 
 func (s txStore) CountEntriesByObject(owner kernel.OwnerID, objID domain.ObjectID) (int, error) {
 	var n int
-	err := query.Of(s.tx).QueryRow(`SELECT COUNT(*) FROM files_entries WHERE owner = ? AND object_id = ?`,
+	err := query.Of(s.q).QueryRow(`SELECT COUNT(*) FROM files_entries WHERE owner = ? AND object_id = ?`,
 		string(owner), string(objID)).Scan(&n)
 	return n, err
 }
@@ -184,7 +184,7 @@ func (s txStore) CountEntriesByObjects(owner kernel.OwnerID, objIDs []domain.Obj
 	for _, id := range objIDs {
 		args = append(args, string(id))
 	}
-	rows, err := query.Of(s.tx).Query(`SELECT object_id, COUNT(*) FROM files_entries WHERE owner = ? AND object_id IN (`+
+	rows, err := query.Of(s.q).Query(`SELECT object_id, COUNT(*) FROM files_entries WHERE owner = ? AND object_id IN (`+
 		strings.TrimSuffix(strings.Repeat("?, ", len(objIDs)), ", ")+`) GROUP BY object_id`, args...)
 	if err != nil {
 		return nil, err
@@ -217,7 +217,7 @@ func (s txStore) ListEntries(owner kernel.OwnerID, dir domain.Path, cursor strin
 		q += ` AND (path = ? OR (path >= ? AND path < ?))`
 		args = append(args, dir.String(), dir.String()+"/", dir.String()+"0")
 	}
-	rows, err := query.Of(s.tx).Query(q+` ORDER BY path LIMIT ?`, append(args, int64(limit)+1)...)
+	rows, err := query.Of(s.q).Query(q+` ORDER BY path LIMIT ?`, append(args, int64(limit)+1)...)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -288,7 +288,7 @@ func (s txStore) writeEntry(w app.EntryWrite) error {
 		if created.IsZero() {
 			created = v.Modified
 		}
-		r, err = query.Of(s.tx).Exec(`INSERT INTO files_entries (`+entryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		r, err = query.Of(s.q).Exec(`INSERT INTO files_entries (`+entryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 			string(w.Owner), w.Path.String(), string(fid), string(objID), ver, v.Size, v.Hash.String(), v.MD5.String(), v.MediaType, millis(created), millis(v.Modified))
 	case w.Delete:
 		expObj, expVer, hasVer := domain.ParseEntryToken(w.Expected)
@@ -302,7 +302,7 @@ func (s txStore) writeEntry(w app.EntryWrite) error {
 			q += ` AND file_id = ?`
 			args = append(args, string(w.ExpectedFileID))
 		}
-		r, err = query.Of(s.tx).Exec(q, args...)
+		r, err = query.Of(s.q).Exec(q, args...)
 	default:
 		objID := v.ObjectID
 		if objID == "" {
@@ -327,7 +327,7 @@ func (s txStore) writeEntry(w app.EntryWrite) error {
 			q += ` AND file_id = ?`
 			args = append(args, string(w.ExpectedFileID))
 		}
-		r, err = query.Of(s.tx).Exec(q, args...)
+		r, err = query.Of(s.q).Exec(q, args...)
 	}
 	if err != nil {
 		return err
@@ -356,7 +356,7 @@ func (s txStore) MoveEntryRow(owner kernel.OwnerID, src, dst domain.Path, expect
 		q += ` AND file_id = ?`
 		args = append(args, string(expectedFileID))
 	}
-	r, err := query.Of(s.tx).Exec(q, args...)
+	r, err := query.Of(s.q).Exec(q, args...)
 	if err != nil {
 		return err
 	}

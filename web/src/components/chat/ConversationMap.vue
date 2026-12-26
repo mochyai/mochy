@@ -36,11 +36,7 @@ import {
 import { useTheme } from '@/shared/composables/useTheme'
 import { createBranchFill, type EdgeCoverage } from '@/features/chat/utils/conversationBranchFill'
 import { createReversibleProgress } from '@/features/chat/utils/reversibleProgress'
-import {
-  createCameraMotion,
-  releaseSpeed,
-  type PanSample,
-} from '@/features/chat/utils/conversationMapCameraMotion'
+import { createCameraMotion } from '@/features/chat/utils/conversationMapCameraMotion'
 import { sanitizeMarkdownHtml } from '@/shared/lib/markdownSanitizer'
 import {
   conversationPath,
@@ -55,6 +51,21 @@ import {
   type ConversationMapCamera,
   type ConversationMapRect as Rect,
 } from '@/features/chat/utils/conversationMapZoom'
+import {
+  buildEdgePath,
+  buildNodeMaskPath,
+  buildNodeStyle,
+  editorIdPart,
+  nodeHeight,
+  nodeWidth,
+  shortText,
+} from './conversationMap/mapGeometry'
+import {
+  capturePlaceholderContents,
+  collectCardRects,
+  settleMapArrivals,
+} from './conversationMap/mapArrivalTransitions'
+import { useMapGestures } from './conversationMap/useMapGestures'
 
 const { isDark } = useTheme()
 const props = defineProps<{
@@ -83,24 +94,12 @@ let overviewView:
       coverage: Record<string, number>
     }
   | undefined
-const shortText = (text: string) =>
-  text
-    .replace(/```[\s\S]*?```/g, '代码')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '图片')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[#*_>`~]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-const editorIdPart = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, '-')
 const scopeTitle = computed(() =>
   shortText(
     liveNodes.value.find((node) => node.id === scope.value?.work?.entryId)?.message.content ??
       '工作过程'
   )
 )
-const nodeWidth = (node: ConversationMapNode) => (node.work ? 244 : 180)
-const nodeHeight = (node: ConversationMapNode, zoom: number) =>
-  node.work ? Math.max(136 / zoom, 152) : Math.max(56 / zoom, 64)
 const owners = computed(
   () =>
     new Map(
@@ -193,12 +192,18 @@ const zoomMotion = createReversibleProgress({
     else finishChat()
   },
 })
-type MapPointer = { x: number; y: number }
-const pointers = new Map<number, MapPointer>()
-let gesture: { center: MapPointer; distance: number; camera: ConversationMapCamera } | undefined
-// Where the camera was during the current pan, for its speed when the finger lifts.
-let panSamples: PanSample[] = []
-let suppressPointerClick = false
+const { startDrag, moveDrag, endDrag, guardGestureClick, wheel, clearPointers } = useMapGestures({
+  stage,
+  busy,
+  camera,
+  cameraMotion,
+  syncPositions: () => {
+    positions.value = mapRects()
+  },
+  zoomBy,
+  pausePreviewHydration,
+  resumePreviewHydration,
+})
 let observer: ResizeObserver | undefined
 const activePath = computed(() => new Set(conversationPath(visibleNodes.value, activeId.value)))
 const previewPath = computed(() => new Set(conversationPath(visibleNodes.value, selected.value)))
@@ -223,153 +228,34 @@ const replacing = shallowRef<ReadonlySet<string>>(new Set())
 const drawingEdges = computed(() => new Set([...entering.value, ...moving.value]))
 const enterTimers = new Set<ReturnType<typeof setTimeout>>()
 const slides = new Map<string, Animation>()
-const runKey = (node: ConversationMapNode) =>
-  node.live && `${node.live.sessionId}:${node.live.runId}`
-/** Where each card is on screen now, by node. */
-function cardRects() {
-  const rects = new Map<string, DOMRect>()
-  for (const card of stage.value?.querySelectorAll<HTMLElement>('[data-map-node]') ?? []) {
-    const group = card.parentElement
-    if (card.dataset.mapNode && group)
-      rects.set(card.dataset.mapNode, group.getBoundingClientRect())
-  }
-  return rects
-}
 // What a placeholder card showed, frozen at this frame, for it to fade out where
 // it was if a reply takes its card over: the reply's content fades in across it.
 const ghostLayer = ref<HTMLElement>()
-function freezeContent(content: HTMLElement) {
-  const copy = content.cloneNode(true) as HTMLElement
-  const live = [content, ...content.querySelectorAll<HTMLElement>('*')]
-  const frozen = [copy, ...copy.querySelectorAll<HTMLElement>('*')]
-  live.forEach((el, i) => {
-    const css = getComputedStyle(el),
-      to = frozen[i]
-    if (!to) return
-    to.style.animation = 'none'
-    to.style.opacity = css.opacity
-    to.style.clipPath = css.clipPath
-    to.style.filter = css.filter
-  })
-  // Its pointer sees itself off separately.
-  copy.querySelector('.map-live-pen')?.remove()
-  return copy
-}
-function placeholderContents() {
-  const out = new Map<string, { copy: HTMLElement; rect: DOMRect }>()
-  for (const card of stage.value?.querySelectorAll<HTMLElement>('[data-map-node^="live:"]') ?? []) {
-    const content = card.querySelector<HTMLElement>('.map-node-content')
-    if (card.dataset.mapNode && content)
-      out.set(card.dataset.mapNode, {
-        copy: freezeContent(content),
-        rect: content.getBoundingClientRect(),
-      })
-  }
-  return out
-}
-function fadeOutGhost({ copy, rect }: { copy: HTMLElement; rect: DOMRect }) {
-  const layer = ghostLayer.value,
-    origin = stage.value?.getBoundingClientRect()
-  if (!layer || !origin) return
-  Object.assign(copy.style, {
-    position: 'absolute',
-    left: `${rect.left - origin.left}px`,
-    top: `${rect.top - origin.top}px`,
-    width: `${rect.width}px`,
-    height: `${rect.height}px`,
-  })
-  layer.append(copy)
-  const fade = copy.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: MOTION.fade.duration,
-    easing: MOTION.fade.easing,
-  })
-  fade.onfinish = fade.oncancel = () => copy.remove()
-}
-/** After the new data is on screen: classify what changed and set it in motion. */
-function settleArrivals(
+const cardRects = () => collectCardRects(stage.value)
+const placeholderContents = () => capturePlaceholderContents(stage.value)
+const settleArrivals = (
   before: ReadonlyMap<string, ConversationMapNode>,
   from: ReadonlyMap<string, DOMRect>,
   contents: ReadonlyMap<string, { copy: HTMLElement; rect: DOMRect }>
-) {
-  const known = new Set([...before.values()].flatMap((node) => node.sourceIds ?? [node.id]))
-  const runs = new Set([...before.values()].filter(isPlaceholder).map(runKey))
-  const groups = new Map(
-    [...(stage.value?.querySelectorAll<HTMLElement>('[data-map-node]') ?? [])].map((card) => [
-      card.dataset.mapNode ?? '',
-      card.parentElement,
-    ])
+) =>
+  settleMapArrivals(
+    {
+      stage,
+      ghostLayer,
+      visibleNodes,
+      nodeLookup,
+      mapOwner,
+      slides,
+      entering,
+      moving,
+      replacing,
+      enterTimers,
+      enterMs: ENTER_MS,
+    },
+    before,
+    from,
+    contents
   )
-  const to = cardRects()
-  const moved = new Map<string, { dx: number; dy: number }>()
-  for (const [id, rect] of to) {
-    const was = from.get(id)
-    if (!was) continue
-    const dx = was.left - rect.left,
-      dy = was.top - rect.top
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) moved.set(id, { dx, dy })
-  }
-  // A writing card that moved on to grow from a new reply left that reply its spot.
-  const movedOn = [...before.values()].filter(
-    (old) => isPlaceholder(old) && nodeLookup.value.get(old.id)?.parentId !== old.parentId
-  )
-  const arrived = { entering: [] as string[], replacing: [] as string[] }
-  for (const node of visibleNodes.value) {
-    const members = node.sourceIds ?? [node.id]
-    const old = before.get(node.id)
-    if (old) {
-      if (!isPlaceholder(node) && members.length > (old.sourceIds ?? [old.id]).length)
-        arrived.replacing.push(node.id)
-      continue
-    }
-    if (members.some((id) => known.has(id))) continue
-    const takesOver =
-      !isPlaceholder(node) &&
-      (runs.has(runKey(node)) ||
-        movedOn.some(
-          (old) =>
-            old.parentId === node.parentId && nodeLookup.value.get(old.id)?.parentId === node.id
-        ))
-    arrived[takesOver ? 'replacing' : 'entering'].push(node.id)
-  }
-  // A placeholder whose reply took over (its run's reply, or the card it grew on,
-  // which the reply joined): its content fades out where it was, across the heir's.
-  for (const old of before.values()) {
-    if (!isPlaceholder(old) || nodeLookup.value.has(old.id)) continue
-    const heir = visibleNodes.value.find(
-      (node) => runKey(node) === runKey(old) || node.id === mapOwner(old.parentId ?? '')
-    )
-    const ghost = contents.get(old.id)
-    if (!heir || !ghost) continue
-    if (!arrived.replacing.includes(heir.id)) arrived.replacing.push(heir.id)
-    fadeOutGhost(ghost)
-  }
-  for (const [id, { dx, dy }] of moved) {
-    slides.get(id)?.cancel()
-    const group = groups.get(id)
-    if (!group) continue
-    const slide = group.animate(
-      [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }],
-      { duration: MOTION.layout.duration, easing: MOTION.layout.easing }
-    )
-    slides.set(id, slide)
-    slide.onfinish = slide.oncancel = () => slides.get(id) === slide && slides.delete(id)
-  }
-  const slid = [...moved.keys()]
-  if (!arrived.entering.length && !arrived.replacing.length && !slid.length) return
-  entering.value = new Set([...entering.value, ...arrived.entering])
-  moving.value = new Set([...moving.value, ...slid])
-  replacing.value = new Set([...replacing.value, ...arrived.replacing])
-  const timer = setTimeout(() => {
-    enterTimers.delete(timer)
-    const done = (ids: ReadonlySet<string>, ended: string[]) =>
-      new Set([...ids].filter((id) => !ended.includes(id)))
-    entering.value = done(entering.value, arrived.entering)
-    moving.value = done(moving.value, slid)
-    replacing.value = done(replacing.value, arrived.replacing)
-  }, ENTER_MS)
-  enterTimers.add(timer)
-}
-const isPlaceholder = (node: ConversationMapNode) => isLivePlaceholder(node.id)
 // A card that stops writing (its reply landed, or its run ended) leaves its pointer
 // here, where it was, to shrink back into its tip.
 const leavingPointers = shallowRef<Array<{ key: number; x: number; y: number }>>([])
@@ -931,8 +817,7 @@ async function close(id = activeId.value, navigate = false, action?: Conversatio
   if (preparing) return
   preparing = true
   busy.value = true
-  pointers.clear()
-  gesture = undefined
+  clearPointers()
   cameraMotion.stop()
   // Keep the map's existing layout and camera. Only the destination path
   // changes; the close-up is projected from its current position in this tree.
@@ -1143,149 +1028,11 @@ function zoomBy(factor: number, animate = false) {
   positions.value = mapRects()
   resumePreviewHydration()
 }
-function pointerFrame() {
-  const [a, b] = [...pointers.values()]
-  if (!a) return undefined
-  return {
-    center: b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a,
-    distance: b ? Math.hypot(b.x - a.x, b.y - a.y) : 0,
-  }
-}
-function rebaseGesture() {
-  const frame = pointerFrame()
-  gesture = frame ? { ...frame, camera: { ...camera.value } } : undefined
-  panSamples = []
-}
-function startDrag(event: PointerEvent) {
-  if (busy.value || event.button !== 0) return
-  if (!pointers.size) suppressPointerClick = false
-  // A press on a coasting map stops it, as on a scroll view, and selects nothing.
-  if (cameraMotion.gliding) {
-    cameraMotion.stop()
-    suppressPointerClick = true
-  }
-  const target = event.target as HTMLElement
-  const button = target.closest('button')
-  // Touch gestures can begin on message cards; toolbar buttons retain their actions.
-  if (button && (event.pointerType !== 'touch' || !button.matches('[data-map-node]'))) return
-  pausePreviewHydration()
-  cameraMotion.stop()
-  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
-  if (pointers.size > 1) suppressPointerClick = true
-  rebaseGesture()
-  ;(button ?? stage.value)?.setPointerCapture(event.pointerId)
-}
-function moveDrag(event: PointerEvent) {
-  if (!gesture || !pointers.has(event.pointerId) || busy.value) return
-  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
-  const frame = pointerFrame()
-  const bounds = stage.value?.getBoundingClientRect()
-  if (!frame || !bounds) return
-  const dx = frame.center.x - gesture.center.x
-  const dy = frame.center.y - gesture.center.y
-  if (!suppressPointerClick && Math.hypot(dx, dy) < 4) return
-  suppressPointerClick = true
-  // Capture on the stable canvas once moving; cards may leave the rendered viewport.
-  for (const id of pointers.keys()) stage.value?.setPointerCapture(id)
-  const initial = gesture.camera
-  const zoom = Math.max(
-    0.6,
-    Math.min(1.7, initial.zoom * (gesture.distance ? frame.distance / gesture.distance : 1))
-  )
-  const ratio = zoom / initial.zoom
-  const anchorX = gesture.center.x - bounds.left - bounds.width / 2
-  const anchorY = gesture.center.y - bounds.top
-  camera.value = {
-    x: anchorX + dx - (anchorX - initial.x) * ratio,
-    y: anchorY + dy - (anchorY - initial.y) * ratio,
-    zoom,
-  }
-  positions.value = mapRects()
-  const now = performance.now()
-  panSamples = panSamples.filter((sample) => sample.time >= now - 100)
-  panSamples.push({ time: now, x: camera.value.x, y: camera.value.y })
-}
-function endDrag(event: PointerEvent) {
-  if (event.type === 'lostpointercapture' && event.target !== stage.value) return
-  if (!pointers.delete(event.pointerId)) return
-  // The last finger off a moving pan lets the map coast on at the pan's speed.
-  const released =
-    !pointers.size && event.type !== 'pointercancel' && suppressPointerClick
-      ? releaseSpeed(panSamples, performance.now())
-      : undefined
-  // Rebase when either finger lifts, keeping the remaining finger's drag continuous.
-  rebaseGesture()
-  if (released) cameraMotion.glide(released, released.since)
-  if (!pointers.size) resumePreviewHydration(450)
-}
-function guardGestureClick(event: MouseEvent) {
-  if (!suppressPointerClick || event.detail === 0) return
-  if (!(event.target as Element).closest('[data-map-node]')) return
-  event.preventDefault()
-  event.stopPropagation()
-}
-function wheel(event: WheelEvent) {
-  event.preventDefault()
-  if (busy.value) return
-  pausePreviewHydration()
-  if (event.ctrlKey || event.metaKey) zoomBy(Math.exp(-event.deltaY * 0.008))
-  else {
-    // The system's own scroll momentum arrives as wheel events: follow them directly.
-    cameraMotion.stop()
-    camera.value.x -= event.deltaX
-    camera.value.y -= event.deltaY
-    positions.value = mapRects()
-  }
-  resumePreviewHydration(220)
-}
-function edgePath(node: ConversationMapNode) {
-  const parent = nodeLookup.value.get(node.parentId ?? '')
-  const base = node.parentId && visualRect(node.parentId)
-  const layer =
-    parent && node.parentSourceId ? conversationStackOffset(parent, node.parentSourceId) : 0
-  const a = base
-      ? {
-          ...base,
-          x: base.x - layer * STACK_STEP * progress.value,
-          y: base.y + layer * STACK_STEP * progress.value,
-        }
-      : undefined,
-    b = visualRect(node.id)
-  if (!a || !b) return ''
-  const x1 = a.x + a.width / 2,
-    y1 = a.y + a.height,
-    x2 = b.x + b.width / 2,
-    y2 = b.y
-  return `M${x1},${y1} C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2} ${x2},${y2}`
-}
-function nodeStyle(node: ConversationMapNode) {
-  const r = visualRect(node.id)
-  if (!r) return { display: 'none' }
-  return {
-    left: r.x + 'px',
-    top: r.y + 'px',
-    width: r.width + 'px',
-    height: r.height + 'px',
-    '--map-content-lines': Math.max(
-      1,
-      Math.floor((r.height - 16) / ((14 - 2 * progress.value) * 1.6))
-    ),
-    opacity: activePath.value.has(node.id) ? Math.min(1, progress.value * 3) : 1,
-  }
-}
-function nodeMaskPath(node: ConversationMapNode) {
-  const r = visualRect(node.id)
-  if (!r) return ''
-  const { x, y, width: w, height: h } = r
-  const corner = Math.min(14, w / 2, h / 2)
-  const smallCorner = Math.min(6, corner)
-  const bl = node.message.role === 'user' ? corner : smallCorner
-  const br = node.message.role === 'user' ? smallCorner : corner
-  return `M${x + corner},${y} H${x + w - corner} Q${x + w},${y} ${x + w},${y + corner}
-    V${y + h - br} Q${x + w},${y + h} ${x + w - br},${y + h}
-    H${x + bl} Q${x},${y + h} ${x},${y + h - bl}
-    V${y + corner} Q${x},${y} ${x + corner},${y} Z`
-}
+const edgePath = (node: ConversationMapNode) =>
+  buildEdgePath(node, nodeLookup.value, visualRect, progress.value)
+const nodeStyle = (node: ConversationMapNode) =>
+  buildNodeStyle(node, visualRect(node.id), activePath.value, progress.value)
+const nodeMaskPath = (node: ConversationMapNode) => buildNodeMaskPath(node, visualRect(node.id))
 function handleEscape(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()

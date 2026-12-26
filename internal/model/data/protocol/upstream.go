@@ -16,7 +16,13 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+
+	"github.com/mochyai/mochy/internal/model/app"
 )
+
+// maxJSONReplyBytes bounds a non-streamed JSON reply body so an oversized
+// upstream payload cannot cause unbounded memory allocation.
+const maxJSONReplyBytes = 64 << 20
 
 // replyExcerpt keeps a bounded, valid UTF-8 prefix of a cleaned reply.
 func replyExcerpt(clean []byte) []byte {
@@ -37,9 +43,17 @@ func replyExcerpt(clean []byte) []byte {
 // decoded, for a failure that quotes the reply.
 func jsonReply(row string, raw *http.Response, v any) (body []byte, replaced bool, err error) {
 	defer raw.Body.Close()
+	reader := io.Reader(raw.Body)
+	if _, alreadyBounded := raw.Body.(*boundedReadCloser); !alreadyBounded {
+		reader = &boundedReadCloser{rc: raw.Body, limit: maxJSONReplyBytes, remain: maxJSONReplyBytes}
+	}
 	head := &headWriter{max: 512}
 	var value json.RawMessage
-	if err := json.NewDecoder(io.TeeReader(raw.Body, head)).Decode(&value); err != nil {
+	if err := json.NewDecoder(io.TeeReader(reader, head)).Decode(&value); err != nil {
+		var pe *app.ProtocolError
+		if errors.As(err, &pe) {
+			return nil, false, pe
+		}
 		var syntax *json.SyntaxError
 		if !errors.As(err, &syntax) && err != io.EOF && err != io.ErrUnexpectedEOF {
 			return nil, false, fmt.Errorf("protocol: read %s reply: %w", row, err)
@@ -48,9 +62,11 @@ func jsonReply(row string, raw *http.Response, v any) (body []byte, replaced boo
 			raw.Header.Get("Content-Type"), bytes.TrimSpace(bytes.ToValidUTF8(head.b, []byte("�"))))
 	}
 	clean := bytes.ToValidUTF8(value, []byte("�"))
-	if err := json.Unmarshal(clean, v); err != nil {
-		return nil, false, fmt.Errorf("protocol: %s reply (%q) does not decode: %w: %s", row,
-			raw.Header.Get("Content-Type"), err, replyExcerpt(clean))
+	if v != nil {
+		if err := json.Unmarshal(clean, v); err != nil {
+			return nil, false, fmt.Errorf("protocol: %s reply (%q) does not decode: %w: %s", row,
+				raw.Header.Get("Content-Type"), err, replyExcerpt(clean))
+		}
 	}
 	return clean, !bytes.Equal(clean, value), nil
 }

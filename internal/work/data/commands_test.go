@@ -6,8 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/work/app"
+	workdata "github.com/mochyai/mochy/internal/work/data"
 	"github.com/mochyai/mochy/internal/work/domain"
 )
 
@@ -17,6 +20,9 @@ var commandCases = []testCase{
 	{"MergedEnqueueHintsReady", testDedupeHint},
 	{"VoidNeverStartedFenced", testVoidUnstarted},
 	{"VoidUnstartedWhileKeyHeld", testVoidKeyHeld},
+	{"VoidRefKeySupersededDoesNotVoidReplacement", testVoidRefKeySuperseded},
+	{"VoidSoftRefusalLeavesLeaseGenUnchanged", testVoidSoftRefusalNoGenAdvance},
+	{"VoidHardErrorNotMaskedByTxAborted", testVoidHardErrorNotMasked},
 	{"PurgeForgetsLease", testPurge},
 	{"LaterDueHintsItsTime", testLaterDueHints},
 	{"LiveByKeyPrefix", testLiveByPrefix},
@@ -64,6 +70,21 @@ func testLiveByPrefix(t *testing.T, f *fx) {
 		t.Fatalf("live %+v", got)
 	}
 	_ = a
+
+	// Multi-byte UTF-8 prefix must match by character count, not UTF-8 byte length.
+	utfPrefix := "中文-" + p + "/"
+	utfItem := enq("job", utfPrefix+"x")
+	enq("job", "中文-"+p+"y/z")
+	var utfGot []app.LiveItem
+	if err := f.db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) (err error) {
+		utfGot, err = f.st.LiveTx(ctx, tx, "job", utfPrefix)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(utfGot) != 1 || utfGot[0].ID != utfItem {
+		t.Fatalf("live UTF-8 prefix %q = %+v, want [%s]", utfPrefix, utfGot, utfItem)
+	}
 }
 
 // testDedupeHint: an Enqueue that wakes the live item under its key to
@@ -143,6 +164,165 @@ func testVoidKeyHeld(t *testing.T, f *fx) {
 	b := f.acquire(t, queued, "")
 	if st, err := f.st.End(t.Context(), b.No, b.Lease, succeeded(), f.clock.Now(), specs["branch"]); err != nil || st != domain.Succeeded {
 		t.Fatalf("End queued = %v, %v; want Succeeded", st, err)
+	}
+}
+
+// hookLeases runs beforeAcquire right before delegating Leases.Acquire.
+type hookLeases struct {
+	store.Leases
+	beforeAcquire func(key string)
+}
+
+func (l *hookLeases) Acquire(tx store.Tx, key string, opts ...store.AcquireOption) (kernel.LeaseRef, error) {
+	if l.beforeAcquire != nil {
+		l.beforeAcquire(key)
+	}
+	return l.Leases.Acquire(tx, key, opts...)
+}
+
+func (l *hookLeases) WithTransient(tx store.Tx, key string, fn func(kernel.LeaseRef) error) error {
+	if l.beforeAcquire != nil {
+		l.beforeAcquire(key)
+	}
+	return l.Leases.WithTransient(tx, key, fn)
+}
+
+type hookDB struct {
+	store.DB
+	leases *hookLeases
+}
+
+func (d *hookDB) Leases() store.Leases { return d.leases }
+
+// testVoidRefKeySuperseded: if the item loaded unlocked by RefKey finishes and
+// is replaced by a new item under the same key before Acquire, VoidTx must
+// refuse with ErrTerminal rather than voiding the replacement under the old
+// item's fence key.
+func testVoidRefKeySuperseded(t *testing.T, f *fx) {
+	if f.db.Engine() != store.EnginePG {
+		return
+	}
+	dk := key("superseded")
+	first, _, err := submit(t, f.db, f.st, f.clock, app.EnqueueReq{Kind: "job", Key: dk, Payload: []byte("v1"), Due: f.clock.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replacement domain.ItemID
+	ran := false
+	hdb := &hookDB{
+		DB: f.db,
+		leases: &hookLeases{
+			Leases: f.db.Leases(),
+			beforeAcquire: func(string) {
+				if ran {
+					return
+				}
+				ran = true
+				a := f.acquire(t, first, "")
+				if _, err := f.st.End(t.Context(), a.No, a.Lease, succeeded(), f.clock.Now(), specs["job"]); err != nil {
+					t.Errorf("End first: %v", err)
+					return
+				}
+				var cerr error
+				replacement, _, cerr = submit(t, f.db, f.st, f.clock, app.EnqueueReq{Kind: "job", Key: dk, Payload: []byte("v2"), Due: f.clock.Now()})
+				if cerr != nil {
+					t.Errorf("Enqueue replacement: %v", cerr)
+				}
+			},
+		},
+	}
+	st := workdata.New(hdb, f.opts)
+	err = hdb.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
+		return st.VoidTx(ctx, tx, app.RefKey("job", dk), f.clock.Now())
+	})
+	if !errors.Is(err, domain.ErrTerminal) {
+		t.Fatalf("VoidTx after RefKey replacement = %v, want ErrTerminal", err)
+	}
+	if replacement == "" || f.state(t, replacement) != domain.Scheduled {
+		t.Fatalf("replacement %s state = %v, want Scheduled (untouched)", replacement, f.state(t, replacement))
+	}
+}
+
+// testVoidSoftRefusalNoGenAdvance: when an item becomes non-voidable between
+// the unlocked read and the locked check (after Acquire), VoidTx rolls back
+// its Acquire savepoint so committing the caller's Tx (e.g. after WakeTx)
+// leaves no stale gen advance in store_leases.
+func testVoidSoftRefusalNoGenAdvance(t *testing.T, f *fx) {
+	if f.db.Engine() != store.EnginePG {
+		return
+	}
+	id := f.enqueue(t, "job", "soft-refusal")
+	it, _, err := f.st.Get(t.Context(), app.RefID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var genBefore int64
+	ran := false
+	hdb := &hookDB{
+		DB: f.db,
+		leases: &hookLeases{
+			Leases: f.db.Leases(),
+			beforeAcquire: func(string) {
+				if ran {
+					return
+				}
+				ran = true
+				a := f.acquire(t, id, "")
+				if _, err := f.st.End(t.Context(), a.No, a.Lease, domain.Outcome{Kind: domain.OutcomeParked}, f.clock.Now(), specs["job"]); err != nil {
+					t.Errorf("End parked: %v", err)
+				}
+				genBefore = a.Lease.Gen
+			},
+		},
+	}
+	st := workdata.New(hdb, f.opts)
+	var voidErr error
+	err = hdb.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
+		voidErr = st.VoidTx(ctx, tx, app.RefID(id), f.clock.Now())
+		if errors.Is(voidErr, domain.ErrNotVoidable) {
+			return st.WakeTx(ctx, tx, app.RefID(id), f.clock.Now(), f.clock.Now())
+		}
+		return voidErr
+	})
+	if err != nil {
+		t.Fatalf("InTx(VoidTx -> WakeTx) = %v, want nil", err)
+	}
+	if !errors.Is(voidErr, domain.ErrNotVoidable) {
+		t.Fatalf("VoidTx = %v, want ErrNotVoidable", voidErr)
+	}
+	infos, err := leases(t, f, it.FenceKey())
+	if err != nil || len(infos) != 1 || infos[0].Ref.Gen != genBefore || infos[0].Holder != "" {
+		t.Fatalf("lease after soft refusal = %+v, %v; want gen=%d unheld", infos, err, genBefore)
+	}
+	if st := f.state(t, id); st != domain.Scheduled {
+		t.Fatalf("state after WakeTx = %v, want Scheduled", st)
+	}
+}
+
+// testVoidHardErrorNotMasked: if a Terminal hook aborts the Tx with a DB error,
+// VoidTx returns that underlying error rather than masking it with ErrTxAborted
+// from Release.
+func testVoidHardErrorNotMasked(t *testing.T, f *fx) {
+	id := f.enqueue(t, "job", "hard-err")
+	opts := f.opts
+	opts.Terminal = map[domain.KindName]app.TerminalHook{
+		"job": func(_ context.Context, tx store.Tx, _ domain.Item, _ domain.ItemTerminated, _ kernel.LeaseRef) error {
+			// Execute invalid SQL to abort tx with a hard DB error.
+			_, err := query.Of(tx).Exec(`SELECT * FROM nonexistent_table_for_void_test`)
+			return err
+		},
+	}
+	st := workdata.New(f.db, opts)
+	var verr error
+	_ = f.db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
+		verr = st.VoidTx(ctx, tx, app.RefID(id), f.clock.Now())
+		return verr
+	})
+	if verr == nil {
+		t.Fatal("VoidTx = nil, want hard SQL error from Terminal hook")
+	}
+	if errors.Is(verr, store.ErrTxAborted) {
+		t.Fatalf("VoidTx masked hook error with ErrTxAborted: %v", verr)
 	}
 }
 

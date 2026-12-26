@@ -145,6 +145,9 @@ func claudeMarkLast(blocks []anthropic.ContentBlockParamUnion) {
 func claudeTools(tools []*schema.ToolInfo) ([]anthropic.ToolUnionParam, error) {
 	var out []anthropic.ToolUnionParam
 	for _, t := range tools {
+		if t == nil {
+			return nil, errors.New("protocol: nil tool")
+		}
 		s, err := t.ToJSONSchema()
 		if err != nil {
 			return nil, fmt.Errorf("protocol: tool %s schema: %w", t.Name, err)
@@ -213,19 +216,26 @@ func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, para
 	if len(in) == 0 {
 		return nil, nil, "", errors.New("input is empty")
 	}
+	sawSystem := false
 	first := 0
-	for first < len(in) && in[first].Role == schema.System {
+	for first < len(in) && (in[first] == nil || in[first].Role == schema.System) {
+		if in[first] != nil {
+			sawSystem = true
+		}
 		first++
 	}
 	if first == len(in) {
-		return nil, nil, "", errors.New("only system message in input, require at least 1 user message")
+		if sawSystem {
+			return nil, nil, "", errors.New("only system message in input, require at least 1 user message")
+		}
+		return nil, nil, "", errors.New("input is empty")
 	}
 	if in[first].Role != schema.User && in[first].Role != roleDeveloper {
 		return nil, nil, "", errors.New("first non-system message should be user message")
 	}
 	var system []anthropic.TextBlockParam
 	for _, m := range in[:first] {
-		if m.Content != "" {
+		if m != nil && m.Content != "" {
 			system = append(system, anthropic.TextBlockParam{Text: m.Content})
 		}
 	}

@@ -25,7 +25,7 @@ var lockWaits storetest.LockWaits
 
 func TestMigrationParity(t *testing.T) {
 	t.Parallel()
-	storetest.CheckMigrationParity(t, []store.Migrations{executiondata.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{executiondata.Migrations()})
 }
 
 // env is one engine's store, batcher and service.

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	egressapp "github.com/mochyai/mochy/internal/egress/app"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -14,6 +13,7 @@ import (
 	"github.com/mochyai/mochy/internal/machine/data/sealbox"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
+	machineegress "github.com/mochyai/mochy/internal/machine/egress"
 	machineexec "github.com/mochyai/mochy/internal/machine/execenv"
 	machinehttp "github.com/mochyai/mochy/internal/machine/httpapi"
 	"github.com/mochyai/mochy/internal/machine/proto"
@@ -97,14 +97,14 @@ func buildMachine(db store.DB, keys Keys, clk kernel.Clock, cfg *Machines, siteU
 // the owner's computer, within the call frame the daemon reads. Plain http
 // goes anywhere: a model server on the computer's own network is the
 // point.
-func (m *machineStack) sender(clk kernel.Clock) *egressapp.MachineSender {
+func (m *machineStack) sender(clk kernel.Clock) *machineegress.MachineSender {
 	var max int64
 	if m.cfg != nil {
 		max = m.cfg.MaxMessageBytes
 	}
 	g := egressdomain.Guard{AnyHTTP: true, MaxRequestBytes: machinedomain.RelayBodyBudget(machinews.MessageLimit(max)),
 		MaxHeaderBytes: machinedomain.RelayMaxHeaderBytes}
-	return egressapp.NewMachineSender(m.Service, g, clk)
+	return machineegress.NewMachineSender(m.Service, g, clk)
 }
 
 // kinds is machine.sweep when user machines are on.

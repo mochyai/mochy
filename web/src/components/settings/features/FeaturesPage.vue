@@ -178,7 +178,7 @@ import {
   systemNotificationAccess,
 } from '@/shared/services/systemNotification'
 import { useAuth } from '@/features/auth/composables/useAuth'
-import PillToggle, { type PillOption } from '@/components/chat/PillToggle.vue'
+import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import NotificationSwitch from '../ui/NotificationSwitch.vue'
 import MemoryModelSetting from '../MemoryModelSetting.vue'
 import TitleModelSetting from '../TitleModelSetting.vue'

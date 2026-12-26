@@ -372,3 +372,18 @@ func TestListFailsWhenContextDone(t *testing.T) {
 		}
 	})
 }
+
+func TestListBoundsOversizedSkillManifest(t *testing.T) {
+	fs := newFakeSpace()
+	fs.put("alice", ".agents/skills/good/SKILL.md", "tok-good", skillMD("good", "Good skill", "body"))
+	fs.put("alice", ".agents/skills/huge/SKILL.md", "tok-huge", skillMD("huge", "Huge", strings.Repeat("x", MaxSkillFileBytes+64)))
+	u := fs.skills(defaultCacheCap)
+
+	got, err := u.List(t.Context(), "alice")
+	if !errors.Is(err, agentdomain.ErrSkillManifest) {
+		t.Fatalf("List err = %v, want agentdomain.ErrSkillManifest", err)
+	}
+	if len(got) != 1 || got[0].Name != "good" {
+		t.Fatalf("List returned %+v, want only good", got)
+	}
+}

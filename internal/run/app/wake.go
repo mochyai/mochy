@@ -221,7 +221,9 @@ func planWakeBatch(items []inboxdomain.Item) (wakePlan, bool) {
 }
 
 // planFirstTurn picks the earliest pending Turn item so a pure-image branch
-// never wakes on TaskNotices alone while still letting a queued Turn wake.
+// never wakes on TaskNotices alone while still letting a queued Turn wake
+// isolated (so admission claims that specific Turn rather than mismatching
+// a preceding TaskNotice head).
 func planFirstTurn(items []inboxdomain.Item, newest inboxdomain.Seq) (wakePlan, bool) {
 	for _, it := range items {
 		if it.Kind() == inboxdomain.Turn {
@@ -231,6 +233,7 @@ func planFirstTurn(items []inboxdomain.Item, newest inboxdomain.Seq) (wakePlan, 
 				config:   it.Config(),
 				headID:   it.ID(),
 				headSeq:  it.Seq(),
+				isolated: true,
 			}, true
 		}
 	}

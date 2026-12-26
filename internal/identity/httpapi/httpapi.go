@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
@@ -17,8 +18,9 @@ import (
 	"github.com/mochyai/mochy/internal/identity/domain"
 )
 
-// avatarID is the subject the old avatar read takes.
-var avatarID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+// avatarID allows standard OIDC subject characters while getAvatar still
+// rejects path-traversal segments ("." / "..").
+var avatarID = regexp.MustCompile(`^[a-zA-Z0-9_.:|@-]+$`)
 
 // Account implements identity.AccountRoutes.
 type Account struct{ profiles *app.Profiles }
@@ -111,7 +113,7 @@ func (a Account) deleteAvatar(w http.ResponseWriter, r *http.Request) {
 func (a Account) getAvatar(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	ext, ok := identity.ExternalFrom(r.Context())
-	if !avatarID.MatchString(id) || !ok {
+	if !avatarID.MatchString(id) || id == "." || id == ".." || strings.Contains(id, "..") || !ok {
 		http.NotFound(w, r)
 		return
 	}

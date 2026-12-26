@@ -76,44 +76,10 @@ func (r *RefService) CheckRefLive(ctx context.Context, owner kernel.OwnerID, ref
 		return nil
 	}
 	var checkErr error
-	err := r.tx.do(ctx, func(s Store) error {
-		checkErr = nil
-		if refID != "" || fileID != "" {
-			_, revoked, err := s.CheckRefState(owner, refID, fileID)
-			if err != nil {
-				return err
-			}
-			if revoked {
-				checkErr = domain.ErrObjectDeleted
-				return nil
-			}
-		}
-		if key == "" {
-			return nil
-		}
-		o, found, err := lookupObjectByKey(s, owner, key)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return nil
-		}
-		if !o.Live() {
-			checkErr = domain.ErrObjectDeleted
-			return nil
-		}
-		// If the caller did not supply a specific ref_id or file_id, reject
-		// unscoped access when any reference to this object was revoked.
-		if refID == "" && fileID == "" {
-			revoked, err := s.HasRevokedRefForObject(owner, o.ID())
-			if err != nil {
-				return err
-			}
-			if revoked {
-				checkErr = domain.ErrObjectDeleted
-			}
-		}
-		return nil
+	err := r.tx.read(ctx, func(s Store) error {
+		var err error
+		checkErr, err = checkRefLiveInStore(s, owner, refID, fileID, key)
+		return err
 	})
 	if err != nil {
 		return err
@@ -121,7 +87,58 @@ func (r *RefService) CheckRefLive(ctx context.Context, owner kernel.OwnerID, ref
 	return checkErr
 }
 
-// lookupObjectByKey finds a recorded object by blob_key or legacy attachment key.
+// CheckRefLiveInSnapshot verifies attachment reference and object liveness
+// inside a caller's already-open read snapshot without opening a nested Tx.
+func (r *RefService) CheckRefLiveInSnapshot(sn store.Snapshot, owner kernel.OwnerID, refID string, fileID domain.FileID, key string) error {
+	if r == nil || sn == nil {
+		return nil
+	}
+	checkErr, err := checkRefLiveInStore(r.tx.b.Rows(sn), owner, refID, fileID, key)
+	if err != nil {
+		return err
+	}
+	return checkErr
+}
+
+func checkRefLiveInStore(s Store, owner kernel.OwnerID, refID string, fileID domain.FileID, key string) (checkErr error, err error) {
+	if refID != "" || fileID != "" {
+		_, revoked, err := s.CheckRefState(owner, refID, fileID)
+		if err != nil {
+			return nil, err
+		}
+		if revoked {
+			return domain.ErrObjectDeleted, nil
+		}
+	}
+	if key == "" {
+		return nil, nil
+	}
+	o, found, err := lookupObjectByKey(s, owner, key)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, nil
+	}
+	if !o.Live() {
+		return domain.ErrObjectDeleted, nil
+	}
+	// If the caller did not supply a specific ref_id or file_id, reject
+	// unscoped access when any reference to this object was revoked.
+	if refID == "" && fileID == "" {
+		revoked, err := s.HasRevokedRefForObject(owner, o.ID())
+		if err != nil {
+			return nil, err
+		}
+		if revoked {
+			return domain.ErrObjectDeleted, nil
+		}
+	}
+	return nil, nil
+}
+
+// lookupObjectByKey finds a recorded object by blob_key, immutable object key,
+// or legacy attachment key.
 func lookupObjectByKey(s Store, owner kernel.OwnerID, key string) (domain.Object, bool, error) {
 	o, _, err := s.ObjectByKey(owner, key)
 	if err == nil {
@@ -130,7 +147,10 @@ func lookupObjectByKey(s Store, owner kernel.OwnerID, key string) (domain.Object
 	if !errors.Is(err, domain.ErrNotFound) {
 		return domain.Object{}, false, err
 	}
-	id, perr := domain.ParseAttachmentKey(owner, key)
+	id, perr := domain.ParseObjectKey(owner, key)
+	if perr != nil {
+		id, perr = domain.ParseAttachmentKey(owner, key)
+	}
 	if perr != nil {
 		return domain.Object{}, false, nil
 	}
@@ -387,7 +407,7 @@ func (r *RefService) RemoveNodeRefsInTx(ctx context.Context, tx store.Tx, target
 			}
 			candidates = append(candidates, ids...)
 		}
-		if err := r.cfg.releaseCandidates(s, owner, candidates, now); err != nil {
+		if err := r.cfg.releaseCandidates(tx, s, owner, candidates, now); err != nil {
 			return err
 		}
 	}
@@ -416,7 +436,35 @@ func (r *RefService) RemoveBranchRefsInTx(ctx context.Context, tx store.Tx, byOw
 		if err != nil {
 			return err
 		}
-		if err := r.cfg.releaseCandidates(s, owner, ids, now); err != nil {
+		if err := r.cfg.releaseCandidates(tx, s, owner, ids, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RemoveTreeSessionFoldersInTx deletes files_session_folders bindings for
+// permanently purged conversation trees inside the purge transaction in sorted
+// ascending owner order.
+func (r *RefService) RemoveTreeSessionFoldersInTx(ctx context.Context, tx store.Tx, byOwner map[kernel.OwnerID][]kernel.TreeID) error {
+	if r == nil || len(byOwner) == 0 {
+		return nil
+	}
+	owners := make([]kernel.OwnerID, 0, len(byOwner))
+	for o := range byOwner {
+		owners = append(owners, o)
+	}
+	slices.Sort(owners)
+	s := r.tx.b.Bind(ctx, tx)
+	engine := engineOf(r.tx.t)
+	for _, owner := range owners {
+		if len(byOwner[owner]) == 0 {
+			continue
+		}
+		if err := s.LockOwnerNamespace(engine, owner); err != nil {
+			return err
+		}
+		if err := s.DeleteSessionFoldersByTrees(owner, byOwner[owner]); err != nil {
 			return err
 		}
 	}
@@ -462,8 +510,8 @@ func (r *RefService) ResolveBranchAttachments(ctx context.Context, owner kernel.
 		}
 	}
 	var result map[string]BranchAttachmentStatus
-	err := r.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		st := r.tx.b.Bind(ctx, tx)
+	err := r.tx.read(ctx, func(st Store) error {
+		result = nil
 		refs, err := st.ReferencesByRefIDs(owner, refIDs)
 		if err != nil {
 			return err
@@ -555,9 +603,7 @@ func (r *RefService) ResolveBranchAttachments(ctx context.Context, owner kernel.
 			}
 			out[q.RefID] = stOut
 		}
-		tx.OnCommit(func() {
-			result = out
-		})
+		result = out
 		return nil
 	})
 	return result, err
@@ -569,7 +615,7 @@ func (r *RefService) ListBranchReferences(ctx context.Context, owner kernel.Owne
 		return nil, nil
 	}
 	var out []domain.FileReference
-	err := r.tx.do(ctx, func(s Store) error {
+	err := r.tx.read(ctx, func(s Store) error {
 		out = nil
 		refs, err := s.ListReferencesByBranch(owner, branch)
 		if err != nil {
@@ -623,7 +669,7 @@ func (r *RefService) ResolveBackfillKey(ctx context.Context, owner kernel.OwnerI
 	if r == nil || key == "" {
 		return "", "", false, nil
 	}
-	err = r.tx.do(ctx, func(s Store) error {
+	err = r.tx.read(ctx, func(s Store) error {
 		objID, fileID, ok = "", "", false
 		o, found, err := lookupObjectByKey(s, owner, key)
 		if err != nil || !found {
@@ -652,7 +698,7 @@ func (r *RefService) BackfillState(ctx context.Context) (cursor string, complete
 	if r == nil {
 		return "", true, nil
 	}
-	err = r.tx.do(ctx, func(s Store) error {
+	err = r.tx.read(ctx, func(s Store) error {
 		cursor, completed = "", false
 		c, done, berr := s.BackfillState(domain.BackfillNameConvRefs)
 		if berr != nil {

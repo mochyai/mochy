@@ -3,6 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/execenv"
@@ -83,9 +87,45 @@ func saveOutput(ctx context.Context, w execenv.World, session string, from int64
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
-	path := domain.ExecSpillPath(session, from)
+	path := execSpillPath(ctx, w, session, from)
 	if err := spill(ctx, w, path, out); err != nil {
 		return domain.UnsavedNote(err.Error())
 	}
 	return domain.SavedNote(path)
+}
+
+// execSpillPath chooses the spill file path for the target world's OS: Unix
+// worlds keep /tmp/tool-results/<session>-<from>.txt while Windows worlds use
+// a Windows temp directory instead of a hardcoded POSIX /tmp path.
+func execSpillPath(ctx context.Context, w execenv.World, session string, from int64) string {
+	if cwd, err := w.FS().Resolve(ctx, "."); err == nil && isWindowsWorldPath(cwd.Path) {
+		name := fmt.Sprintf("%s-%d.txt", session, from)
+		if dir := windowsTempDir(cwd.Path); dir != "" {
+			return dir + `\tool-results\` + name
+		}
+		return strings.TrimRight(cwd.Path, `\/`) + `\.tool-results\` + name
+	}
+	return domain.ExecSpillPath(session, from)
+}
+
+func isWindowsWorldPath(p string) bool {
+	if strings.HasPrefix(p, `\\`) {
+		return true
+	}
+	return len(p) >= 2 && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
+}
+
+func windowsTempDir(cwd string) string {
+	if runtime.GOOS == "windows" {
+		if dir := strings.TrimRight(os.TempDir(), `\/`); dir != "" {
+			return dir
+		}
+	}
+	norm := strings.ReplaceAll(cwd, "/", `\`)
+	parts := strings.Split(norm, `\`)
+	// Match "<Drive>:\Users\<name>\..." to target the user's writable Local Temp.
+	if len(parts) >= 3 && len(parts[0]) == 2 && parts[0][1] == ':' && strings.EqualFold(parts[1], "Users") && parts[2] != "" {
+		return parts[0] + `\Users\` + parts[2] + `\AppData\Local\Temp`
+	}
+	return ""
 }

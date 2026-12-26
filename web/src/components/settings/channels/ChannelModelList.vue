@@ -128,7 +128,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import type { ChannelModel } from '@/features/provider'
 import { AlertCircle, Check, ListChecks, Loader2, RefreshCw, Search } from '@/shared/icons'
 import MotionList from '@/shared/ui/MotionList.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import ModelIdInput from '../ui/ModelIdInput.vue'
 import {
   bindingKey,

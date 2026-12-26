@@ -55,14 +55,33 @@ type Transactor interface {
 // Binder returns the Repos bound to tx; agent/data/sql's Store.Bind is one.
 type Binder func(tx store.Tx) Repos
 
-// txRepos runs fn in one Tx of t with the Repos b binds to it.
+// ReadBinder returns read-only Repos bound to a snapshot; agent/data/sql's
+// Store.BindRead is one.
+type ReadBinder func(sn store.Snapshot) Repos
+
+// txRepos runs fn in one Tx of t with the Repos b binds to it, or on a
+// read-only snapshot via rb when read is used.
 type txRepos struct {
-	t Transactor
-	b Binder
+	t  Transactor
+	b  Binder
+	rb ReadBinder
 }
 
 func (a txRepos) do(ctx context.Context, fn func(r Repos) error) error {
 	return a.t.InTx(ctx, func(_ context.Context, tx store.Tx) error { return fn(a.b(tx)) })
+}
+
+func (a txRepos) read(ctx context.Context, fn func(r Repos) error) error {
+	if a.rb != nil {
+		if rdb, ok := a.t.(interface {
+			Read(ctx context.Context, fn func(ctx context.Context, s store.Snapshot) error) error
+		}); ok {
+			return rdb.Read(ctx, func(_ context.Context, sn store.Snapshot) error {
+				return fn(a.rb(sn))
+			})
+		}
+	}
+	return a.do(ctx, fn)
 }
 
 // Drafts works on the bound transaction. Get returns nil when there is no

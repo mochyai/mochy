@@ -1,8 +1,10 @@
 package data
 
 import (
+	"cmp"
 	"encoding/json"
 	"iter"
+	"slices"
 	"strings"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -36,6 +38,10 @@ func (l Logs) Heads(q query.Q, table string, keys []string) (map[string]domain.S
 	if len(keys) == 1 {
 		arg = keys[0]
 	} else {
+		if !slices.IsSorted(keys) {
+			keys = slices.Clone(keys)
+			slices.Sort(keys)
+		}
 		where, arg = keyInSQL(l.e, "key"), jsonKeys(keys)
 	}
 	rs, err := q.Query("SELECT key, head, fence_key FROM "+table+"_heads WHERE "+where, arg)
@@ -61,24 +67,33 @@ type advanceRow struct {
 }
 
 // Advance CASes every head in one statement; a head another writer moved
-// matches no row and is missing from the result.
+// matches no row and is missing from the result. Rows are sorted and locked
+// by key order on PostgreSQL so multi-stream appends never deadlock.
 func (l Logs) Advance(tx query.Q, table string, adv []domain.Advance) (map[string]bool, error) {
 	if err := domain.ValidTable(table); err != nil {
 		return nil, err
+	}
+	if len(adv) == 0 {
+		return map[string]bool{}, nil
 	}
 	in := make([]advanceRow, len(adv))
 	for i, a := range adv {
 		in[i] = advanceRow{K: a.Key, F: a.From, T: a.To}
 	}
+	slices.SortFunc(in, func(a, b advanceRow) int { return cmp.Compare(a.K, b.K) })
 	b, err := json.Marshal(in)
 	if err != nil {
 		return nil, err
 	}
-	src := query.Pick(l.e,
-		"SELECT x->>'k' AS vk, CAST(x->>'f' AS bigint) AS vf, CAST(x->>'t' AS bigint) AS vt FROM jsonb_array_elements(CAST(? AS jsonb)) AS x",
-		"SELECT json_extract(value, '$.k') AS vk, json_extract(value, '$.f') AS vf, json_extract(value, '$.t') AS vt FROM json_each(?)")
-	rs, err := tx.Query("UPDATE "+table+"_heads SET head = v.vt FROM ("+src+") AS v WHERE "+
-		table+"_heads.key = v.vk AND "+table+"_heads.head = v.vf RETURNING key", string(b))
+	heads := table + "_heads"
+	pgSQL := "WITH v AS (SELECT x->>'k' AS vk, CAST(x->>'f' AS bigint) AS vf, CAST(x->>'t' AS bigint) AS vt " +
+		"FROM jsonb_array_elements(CAST(? AS jsonb)) AS x), " +
+		"locked AS (SELECT h.key, v.vf, v.vt FROM " + heads + " h JOIN v ON h.key = v.vk ORDER BY h.key FOR UPDATE OF h) " +
+		"UPDATE " + heads + " SET head = locked.vt FROM locked WHERE " + heads + ".key = locked.key AND " + heads + ".head = locked.vf RETURNING " + heads + ".key"
+	sqliteSQL := "UPDATE " + heads + " SET head = v.vt FROM (" +
+		"SELECT json_extract(value, '$.k') AS vk, json_extract(value, '$.f') AS vf, json_extract(value, '$.t') AS vt FROM json_each(?)" +
+		") AS v WHERE " + heads + ".key = v.vk AND " + heads + ".head = v.vf RETURNING key"
+	rs, err := tx.Query(query.Pick(l.e, pgSQL, sqliteSQL), string(b))
 	if err != nil {
 		return nil, err
 	}

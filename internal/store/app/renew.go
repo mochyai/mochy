@@ -47,7 +47,14 @@ func (p *process) loop(live <-chan store.Hint, wait time.Duration) {
 			}
 			continue
 		}
-		t.Reset(p.tick())
+		if p.life.Err() != nil {
+			return
+		}
+		next := p.tick()
+		if p.life.Err() != nil {
+			return
+		}
+		t.Reset(next)
 	}
 }
 
@@ -106,12 +113,13 @@ func (p *process) see(peers []string) (gone bool) {
 
 // renew extends the row and lets go of the keys this identity holds but no
 // longer uses. Failing past 2/3 TTL since the last renewal, or finding the
-// row expired or dead, stops the identity.
+// row expired or dead, stops the identity. Wall-clock timestamps (monotonic
+// reading stripped) are used so host sleep advances the liveness budget.
 func (p *process) renew() time.Duration {
 	p.mu.Lock()
 	id := p.cur
 	p.mu.Unlock()
-	at := time.Now()
+	at := time.Now().Round(0)
 	var dead bool
 	var let int
 	var peers []string
@@ -143,6 +151,9 @@ func (p *process) renew() time.Duration {
 		peers, first, err = p.repo.Peers(t, id.holder)
 		return err
 	})
+	if p.life.Err() != nil {
+		return 0
+	}
 	switch {
 	case dead:
 		p.selfStop(id, "liveness row expired or dead")
@@ -161,13 +172,15 @@ func (p *process) renew() time.Duration {
 			p.bus.Resync()
 		}
 		return p.next(first)
-	case time.Since(p.renewed) >= p.ttl*2/3:
+	}
+	elapsed := time.Now().Round(0).Sub(p.renewed)
+	if elapsed >= p.ttl*2/3 {
 		p.selfStop(id, err.Error())
 		return 0
 	}
 	p.livenessMetrics().IncStoreLivenessEvent("renew_failed")
 	slog.Warn("store: renewal failed", "holder", id.holder, "err", err)
-	return min(p.ttl/6, p.ttl*2/3-time.Since(p.renewed))
+	return min(p.ttl/6, p.ttl*2/3-elapsed)
 }
 
 // selfStop ends id: its Holds are cancelled with ErrProcessStopped and
@@ -197,12 +210,23 @@ func (p *process) selfStop(id *ident, why string) {
 // readers re-subscribe under the new holder and the claim loop takes the
 // stopped identity's keys back.
 func (p *process) register(ctx context.Context) (time.Duration, error) {
+	p.regMu.Lock()
+	defer p.regMu.Unlock()
 	p.mu.Lock()
+	if p.retired {
+		p.mu.Unlock()
+		return time.Hour, nil
+	}
 	cur, prev := p.cur, p.prev
 	p.mu.Unlock()
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(cur.ctx, cancel)
+	defer stop()
+	at := time.Now().Round(0)
 	var peers []string
 	var first time.Duration
-	err := p.run(ctx, func(t *tx) error {
+	err := p.run(rctx, func(t *tx) error {
 		if err := p.repo.Register(t, cur.holder, p.ttl); err != nil {
 			return err
 		}
@@ -220,11 +244,15 @@ func (p *process) register(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	p.mu.Lock()
-	if p.cur == cur && !p.retired {
+	retired := p.retired
+	if p.cur == cur && !retired {
 		p.registered, p.prev = true, ""
 	}
 	p.mu.Unlock()
-	p.renewed = time.Now()
+	if retired {
+		return time.Hour, nil
+	}
+	p.renewed = at
 	if p.see(peers) || prev != "" {
 		p.bus.Resync()
 	}

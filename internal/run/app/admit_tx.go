@@ -64,22 +64,8 @@ func (s Stores) admitIn(ctx context.Context, l *actapp.Listing, p AdmissionPlan)
 		}
 	}
 	if p.Target.Kind == domain.TargetExisting {
-		v, err := conv.Branches().WriteView(ctx, p.Branch)
-		if err != nil {
+		if err := s.checkExistingBranch(ctx, l, conv, p.Owner, p.Branch, p.Run != nil && RecordProps(ctx, nil, *p.Run).Hidden, p.RequireIsolated, p.Mount); err != nil {
 			return AdmitCommitted{}, err
-		}
-		if v.Deleted {
-			return AdmitCommitted{}, convdomain.ErrBranchDeleted
-		}
-		hidden := p.Run != nil && RecordProps(ctx, nil, *p.Run).Hidden
-		if !hidden {
-			visible, err := l.BranchVisible(ctx, p.Owner, p.Branch)
-			if err != nil {
-				return AdmitCommitted{}, err
-			}
-			if !visible {
-				return AdmitCommitted{}, convdomain.ErrBranchNotFound
-			}
 		}
 	}
 	// Enforce boundary & mount policy BEFORE branching into queue or
@@ -89,24 +75,6 @@ func (s Stores) admitIn(ctx context.Context, l *actapp.Listing, p AdmissionPlan)
 	// in-flight turn's active mount.
 	if p.Boundary.IsIsolated() && p.Mount != nil && !p.Mount.Detach {
 		return AdmitCommitted{}, envdomain.ErrIsolatedBoundaryRefused
-	}
-	if p.Target.Kind == domain.TargetExisting && s.Env != nil && (p.RequireIsolated || (p.Mount != nil && !p.Mount.Detach)) {
-		bEnv, _, err := s.Env(tx).Branches.Get(ctx, p.Branch)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			if p.RequireIsolated {
-				return AdmitCommitted{}, ErrEnvPolicyMismatch
-			}
-		case err != nil:
-			return AdmitCommitted{}, err
-		default:
-			if p.RequireIsolated && !bEnv.IsIsolated() {
-				return AdmitCommitted{}, ErrEnvPolicyMismatch
-			}
-			if p.Mount != nil && !p.Mount.Detach && bEnv.IsIsolated() {
-				return AdmitCommitted{}, envdomain.ErrIsolatedBoundaryRefused
-			}
-		}
 	}
 	if p.Run == nil {
 		return s.queue(ctx, l, conv, p)
@@ -278,6 +246,56 @@ func (s Stores) stoppedEarly(ctx context.Context, tx store.Tx, ref StopRef) (boo
 		return fresh, err
 	}
 	return false, fmt.Errorf("%w: exec %s", domain.ErrRunCancelled, ref.Exec)
+}
+
+// checkExistingBranch validates that an existing target branch is not deleted,
+// is visible to owner (unless hidden), and satisfies isolation/mount boundary
+// rules. Shared by admitIn and SendNow.once so admission rules have one owner.
+func (s Stores) checkExistingBranch(
+	ctx context.Context,
+	l *actapp.Listing,
+	conv convapp.Repos,
+	owner kernel.OwnerID,
+	branch kernel.BranchID,
+	hidden bool,
+	requireIsolated bool,
+	mount *envapp.SendMount,
+) error {
+	v, err := conv.Branches().WriteView(ctx, branch)
+	if err != nil {
+		return err
+	}
+	if v.Deleted {
+		return convdomain.ErrBranchDeleted
+	}
+	if !hidden {
+		visible, err := l.BranchVisible(ctx, owner, branch)
+		if err != nil {
+			return err
+		}
+		if !visible {
+			return convdomain.ErrBranchNotFound
+		}
+	}
+	if s.Env != nil && (requireIsolated || (mount != nil && !mount.Detach)) {
+		bEnv, _, err := s.Env(l.Tx()).Branches.Get(ctx, branch)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			if requireIsolated {
+				return ErrEnvPolicyMismatch
+			}
+		case err != nil:
+			return err
+		default:
+			if requireIsolated && !bEnv.IsIsolated() {
+				return ErrEnvPolicyMismatch
+			}
+			if mount != nil && !mount.Detach && bEnv.IsIsolated() {
+				return envdomain.ErrIsolatedBoundaryRefused
+			}
+		}
+	}
+	return nil
 }
 
 // queueTurn writes the message as a Turn of the plan's mode (next_call when

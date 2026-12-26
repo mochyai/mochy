@@ -14,6 +14,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
+	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -191,6 +192,8 @@ type Images interface {
 	ReadForInline(ctx context.Context, owner kernel.OwnerID, key string, maxBytes int64, pureImage bool) (filesapp.FittedImage, error)
 	ModelURL(ctx context.Context, owner kernel.OwnerID, key string) (string, error)
 	ModelImageURL(ctx context.Context, owner kernel.OwnerID, key string) (string, error)
+	ModelReadURL(ctx context.Context, owner kernel.OwnerID, key string, fileID filesdomain.FileID, fitImage bool) (string, error)
+	CheckAttachmentLive(ctx context.Context, owner kernel.OwnerID, fileID filesdomain.FileID, key string) error
 }
 
 // CallSpec is one model call request. Lease must be non-zero; usage's

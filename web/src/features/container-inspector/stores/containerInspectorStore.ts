@@ -1,5 +1,6 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore, storeToRefs } from 'pinia'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import { usePreviewRevocations } from '@/shared/stores/previewRevocations'
 import { normalizeApiError } from '@/shared/api/errors'
 import { prepareExternalWindow } from '@/shared/services/externalLinks'
@@ -73,6 +74,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
 
   // Monotonic counters so an in-flight poll that started before a lifecycle
   // mutation (wake/sleep/upgrade/create/delete) never overwrites newer state.
+  let accountEpoch = 0
   let loadGeneration = 0
   let mutationEpoch = 0
   let filesRequestGen = 0
@@ -181,6 +183,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
   const createIsolated = async (
     req: Omit<CreateEnvironmentRequest, 'trust' | 'persistent'> = {}
   ): Promise<ContainerDetail | null> => {
+    const acc = accountEpoch
     mutationEpoch++
     creating.value = true
     globalError.value = ''
@@ -190,19 +193,21 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
         trust: 'isolated',
         persistent: false,
       })
+      if (acc !== accountEpoch) return null
       upsertContainer(created)
       return created
     } catch (e) {
-      globalError.value = formatEnvError(e, '新建隔离环境失败')
+      if (acc === accountEpoch) globalError.value = formatEnvError(e, '新建隔离环境失败')
       return null
     } finally {
-      creating.value = false
+      if (acc === accountEpoch) creating.value = false
     }
   }
 
   const createWorkspace = async (
     req: Omit<CreateEnvironmentRequest, 'trust' | 'persistent'> = {}
   ) => {
+    const acc = accountEpoch
     mutationEpoch++
     creating.value = true
     globalError.value = ''
@@ -214,13 +219,14 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
         persistent: true,
         confirm_additional_persistent: req.confirm_additional_persistent ?? hasExisting,
       })
+      if (acc !== accountEpoch) return { ok: false, code: undefined } as const
       upsertContainer(created)
       return { ok: true, created } as const
     } catch (e) {
-      globalError.value = formatEnvError(e, '创建工作区失败')
+      if (acc === accountEpoch) globalError.value = formatEnvError(e, '创建工作区失败')
       return { ok: false, code: normalizeApiError(e).code } as const
     } finally {
-      creating.value = false
+      if (acc === accountEpoch) creating.value = false
     }
   }
 
@@ -230,6 +236,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       'trust' | 'persistent' | 'confirm_additional_persistent'
     > = {}
   ): Promise<ContainerDetail | null> => {
+    const acc = accountEpoch
     mutationEpoch++
     creating.value = true
     globalError.value = ''
@@ -240,13 +247,14 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
         persistent: true,
         confirm_additional_persistent: true,
       })
+      if (acc !== accountEpoch) return null
       upsertContainer(created)
       return created
     } catch (e) {
-      globalError.value = formatEnvError(e, '新建额外持久环境失败')
+      if (acc === accountEpoch) globalError.value = formatEnvError(e, '新建额外持久环境失败')
       return null
     } finally {
-      creating.value = false
+      if (acc === accountEpoch) creating.value = false
     }
   }
 
@@ -257,52 +265,58 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
     const trimmed = name.trim()
     if (!trimmed) return null
     const key = typeof envOrId === 'string' ? envOrId : environmentTargetId(envOrId)
+    const acc = accountEpoch
     mutationEpoch++
     setBusy(key, 'renaming')
     setEnvError(key, '')
     try {
       const updated = await renameEnvironment(key, { name: trimmed })
+      if (acc !== accountEpoch) return null
       upsertContainer(updated)
       return updated
     } catch (e) {
-      setEnvError(key, formatEnvError(e, '重命名环境失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '重命名环境失败'))
       return null
     } finally {
-      setBusy(key, null)
+      if (acc === accountEpoch) setBusy(key, null)
     }
   }
 
   const wake = async (envOrId: ContainerDetail | string): Promise<ContainerDetail | null> => {
     const key = typeof envOrId === 'string' ? envOrId : environmentTargetId(envOrId)
+    const acc = accountEpoch
     mutationEpoch++
     setBusy(key, 'waking')
     setEnvError(key, '')
     try {
       const updated = await wakeEnvironment(key)
+      if (acc !== accountEpoch) return null
       upsertContainer(updated)
       return updated
     } catch (e) {
-      setEnvError(key, formatEnvError(e, '唤醒环境失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '唤醒环境失败'))
       return null
     } finally {
-      setBusy(key, null)
+      if (acc === accountEpoch) setBusy(key, null)
     }
   }
 
   const sleep = async (envOrId: ContainerDetail | string): Promise<ContainerDetail | null> => {
     const key = typeof envOrId === 'string' ? envOrId : environmentTargetId(envOrId)
+    const acc = accountEpoch
     mutationEpoch++
     setBusy(key, 'sleeping')
     setEnvError(key, '')
     try {
       const updated = await sleepEnvironment(key)
+      if (acc !== accountEpoch) return null
       upsertContainer(updated)
       return updated
     } catch (e) {
-      setEnvError(key, formatEnvError(e, '休眠环境失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '休眠环境失败'))
       return null
     } finally {
-      setBusy(key, null)
+      if (acc === accountEpoch) setBusy(key, null)
     }
   }
 
@@ -311,35 +325,39 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
     req: UpgradeEnvironmentSpecRequest
   ): Promise<ContainerDetail | null> => {
     const key = typeof envOrId === 'string' ? envOrId : environmentTargetId(envOrId)
+    const acc = accountEpoch
     mutationEpoch++
     setBusy(key, 'upgrading')
     setEnvError(key, '')
     try {
       const updated = await upgradeEnvironmentSpec(key, req)
+      if (acc !== accountEpoch) return null
       upsertContainer(updated)
       return updated
     } catch (e) {
-      setEnvError(key, formatEnvError(e, '升级规格失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '升级规格失败'))
       return null
     } finally {
-      setBusy(key, null)
+      if (acc === accountEpoch) setBusy(key, null)
     }
   }
 
   const remove = async (envOrId: ContainerDetail | string): Promise<boolean> => {
     const key = typeof envOrId === 'string' ? envOrId : environmentTargetId(envOrId)
+    const acc = accountEpoch
     mutationEpoch++
     setBusy(key, 'deleting')
     setEnvError(key, '')
     try {
       await deleteEnvironment(key)
+      if (acc !== accountEpoch) return false
       removeContainer(key)
       return true
     } catch (e) {
-      setEnvError(key, formatEnvError(e, '销毁环境失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '销毁环境失败'))
       return false
     } finally {
-      setBusy(key, null)
+      if (acc === accountEpoch) setBusy(key, null)
     }
   }
 
@@ -386,18 +404,22 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
     req: CreatePreviewRequest
   ): Promise<PreviewGrant | null> => {
     const key = typeof envOrId === 'string' ? envOrId : environmentTargetId(envOrId)
+    const acc = accountEpoch
     bumpPreviewEpoch(key)
     previewErrors.value = { ...previewErrors.value, [key]: '' }
     try {
       const grant = await createEnvironmentPreview(key, req)
+      if (acc !== accountEpoch) return null
       bumpPreviewEpoch(key)
       const current = (previewsByEnv.value[key] ?? []).filter((item) => item.id !== grant.id)
       previewsByEnv.value = { ...previewsByEnv.value, [key]: [grant, ...current] }
       return grant
     } catch (e) {
-      previewErrors.value = {
-        ...previewErrors.value,
-        [key]: formatEnvError(e, '创建预览失败'),
+      if (acc === accountEpoch) {
+        previewErrors.value = {
+          ...previewErrors.value,
+          [key]: formatEnvError(e, '创建预览失败'),
+        }
       }
       return null
     }
@@ -448,6 +470,37 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
     }
   }
 
+  const reset = () => {
+    accountEpoch++
+    loadGeneration++
+    mutationEpoch++
+    filesRequestGen++
+    bumpPreviewEpoch()
+    previewLoadGenerations.clear()
+    previewMutationEpochs.clear()
+    containers.value = []
+    isLoading.value = false
+    expandedId.value = null
+    selectedContainerId.value = null
+    currentPath.value = '/'
+    parentPath.value = '/'
+    entries.value = []
+    nextCursor.value = ''
+    directoryTruncated.value = false
+    isFilesLoading.value = false
+    filesError.value = ''
+    creating.value = false
+    globalError.value = ''
+    busyOps.value = {}
+    envErrors.value = {}
+    previewsByEnv.value = {}
+    previewsLoading.value = {}
+    previewErrors.value = {}
+    openingPreviewId.value = null
+    revokingPreviewId.value = null
+  }
+  onScopeDispose(onAccountReset(reset), true)
+
   return {
     containers,
     userMachines,
@@ -491,5 +544,6 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
     openPreview,
     revokePreviewById,
     removePreviewFromState: revocations.markInactive,
+    reset,
   }
 })

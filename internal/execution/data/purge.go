@@ -107,15 +107,40 @@ func dbNow(e store.Engine) string {
 }
 
 // PurgeBranches deletes by branch through execution_executions_branch;
-// the dependent rows go first, keyed by the executions' ids.
+// any exec-key lease rows are forgotten first (preserving store_leases ->
+// execution_* lock order), then dependent rows go keyed by the executions' ids.
 func (r purgeRepo) PurgeBranches(_ context.Context, bs []kernel.BranchID) (int, error) {
 	in := "(?" + strings.Repeat(", ?", len(bs)-1) + ")"
 	args := make([]any, len(bs))
 	for i, b := range bs {
 		args[i] = string(b)
 	}
-	ids := `SELECT id FROM execution_executions WHERE branch IN ` + in
 	q := query.Of(r.u.tx)
+	rows, err := q.Query(`SELECT id, fence_key FROM execution_executions WHERE branch IN `+in+` ORDER BY fence_key, id`, args...)
+	if err != nil {
+		return 0, err
+	}
+	var cs []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.fence); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		cs = append(cs, c)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, c := range cs {
+		if _, err := r.forget(kernel.ExecID(c.id), c.fence); err != nil {
+			return 0, err
+		}
+	}
+	ids := `SELECT id FROM execution_executions WHERE branch IN ` + in
 	for _, s := range []string{
 		`DELETE FROM execution_stream WHERE key IN (` + ids + `)`,
 		`DELETE FROM execution_stream_heads WHERE key IN (` + ids + `)`,

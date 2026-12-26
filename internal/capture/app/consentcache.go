@@ -59,6 +59,7 @@ func NewConsentCache(repo ConsentRepo, hints PrefHints, clock kernel.Clock) *Con
 }
 
 func newConsentCache(repo ConsentRepo, hints PrefHints, clock kernel.Clock, ttl, sweep time.Duration) *ConsentCache {
+	clock = clockOrWall(clock)
 	ctx, cancel := context.WithCancel(context.Background())
 	return &ConsentCache{repo: repo, hints: hints, clock: clock, ttl: ttl, sweep: sweep,
 		owners: map[kernel.OwnerID]*consentEntry{}, ctx: ctx, cancel: cancel, ready: make(chan struct{})}

@@ -8,6 +8,7 @@ import (
 
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
+	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -38,6 +39,7 @@ type QuestionDeps struct {
 	Process  Process
 	Clock    Clock
 	Bind     Binder
+	ReadBind func(store.Snapshot) Repos
 	Activity actapp.Binder
 	Exec     *execapp.Service
 	Work     Work
@@ -59,6 +61,26 @@ func (q *Questions) inTx(ctx context.Context, fn func(ctx context.Context, tx st
 			return err
 		}
 		return l.Flush(ctx)
+	})
+}
+
+// read runs fn on a read-only DB.Read snapshot when Tx, ReadBind, and Exec
+// support snapshot reads, avoiding SQLite's single-writer lock. Otherwise it
+// falls back to inTx (for test doubles that only implement InTx).
+func (q *Questions) read(ctx context.Context, fn func(ctx context.Context, repos Repos, byIDs execByIDs) error) error {
+	if rdb, ok := q.d.Tx.(interface {
+		Read(ctx context.Context, fn func(ctx context.Context, s store.Snapshot) error) error
+	}); ok && q.d.ReadBind != nil && q.d.Exec.CanReadSnapshot() {
+		return rdb.Read(ctx, func(ctx context.Context, sn store.Snapshot) error {
+			return fn(ctx, q.d.ReadBind(sn), func(ctx context.Context, ids []kernel.ExecID) ([]*execdomain.Execution, error) {
+				return q.d.Exec.ByIDsAt(ctx, sn, ids)
+			})
+		})
+	}
+	return q.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+		return fn(ctx, q.repos(l), func(ctx context.Context, ids []kernel.ExecID) ([]*execdomain.Execution, error) {
+			return q.d.Exec.ByIDsIn(ctx, q.d.Exec.Unit(tx), ids)
+		})
 	})
 }
 

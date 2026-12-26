@@ -50,15 +50,25 @@ func (s *Service) follow(ctx context.Context, in workapp.AttemptInput, m domain.
 	// Incarnation check BEFORE Start: if a sandbox stream monitor's container
 	// was recreated (handle changed, /tmp cleared), end the stale stream cleanly
 	// as EndExited (lost) instead of spawning a fresh process and skipping its
-	// initial output via stale StreamOffset.
-	if m.Machine == "" && m.ContainerHandle != "" {
-		if curHandle := w.Ref().Handle; curHandle != "" && curHandle != m.ContainerHandle {
-			step := m.Deliver(domain.NewPending(m.StreamOffset).Batch(1, true), &domain.StreamExit{}, s.now())
-			_, out, err := s.commitStream(ctx, in.Lease, m, step, true)
-			if err != nil {
-				return workapp.Fail(err, nil)
+	// initial output via stale StreamOffset. If world_incarnation was still
+	// empty (lazy start / pre-incarnation row), persist the concrete container
+	// handle cleanly so subsequent resumes detect container recreation.
+	if m.Machine == "" {
+		if curHandle := w.Ref().Handle; curHandle != "" {
+			if m.ContainerHandle != "" && curHandle != m.ContainerHandle {
+				step := m.Deliver(domain.NewPending(m.StreamOffset).Batch(1, true), &domain.StreamExit{}, s.now())
+				_, out, err := s.commitStream(ctx, in.Lease, m, step, true)
+				if err != nil {
+					return workapp.Fail(err, nil)
+				}
+				return *out
 			}
-			return *out
+			if m.ContainerHandle == "" {
+				if err := s.pinIncarnation(ctx, in.Lease, m.ID, curHandle); err != nil {
+					return workapp.Fail(err, nil)
+				}
+				m.ContainerHandle = curHandle
+			}
 		}
 	}
 	key, p := domain.StreamKey(m.ID), w.Process()
@@ -72,6 +82,16 @@ func (s *Service) follow(ctx context.Context, in workapp.AttemptInput, m domain.
 		return s.endStream(ctx, in.Lease, m, domain.EndEnvironmentGone)
 	default:
 		return workapp.Fail(err, nil)
+	}
+	// If the world only resolved its concrete container handle lazily on Start,
+	// persist world_incarnation now.
+	if m.Machine == "" && m.ContainerHandle == "" {
+		if curHandle := w.Ref().Handle; curHandle != "" {
+			if err := s.pinIncarnation(ctx, in.Lease, m.ID, curHandle); err != nil {
+				return workapp.Fail(err, nil)
+			}
+			m.ContainerHandle = curHandle
+		}
 	}
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()

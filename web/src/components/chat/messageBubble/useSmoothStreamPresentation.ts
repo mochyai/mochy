@@ -214,6 +214,8 @@ export function useSmoothStreamPresentation(options: {
   let sanitizeStreaming: ReturnType<typeof createStreamingSanitizer> | undefined
   // The final Markdown commit can land after the stream stops and only restyle text.
   let remeasure = false
+  let observedRoot: HTMLElement | null | undefined
+  let measureFrame: number | undefined
 
   // Sampled when the text changes, not when md-editor renders it a task later: the final
   // chunk renders after the stream ends, while a resync of a settled message never fades.
@@ -315,21 +317,63 @@ export function useSmoothStreamPresentation(options: {
     if (instant || !motion.moving.value) releaseAll()
   }
 
+  const scheduleResizeMeasure = () => {
+    if (measureFrame !== undefined) return
+    if (typeof requestAnimationFrame !== 'function') {
+      measure()
+      return
+    }
+    measureFrame = requestAnimationFrame(() => {
+      measureFrame = undefined
+      measure()
+    })
+  }
+
+  const disconnectObservers = () => {
+    observers.forEach((observer) => observer.disconnect())
+    observers = []
+    observedRoot = undefined
+    if (measureFrame !== undefined) {
+      cancelAnimationFrame(measureFrame)
+      measureFrame = undefined
+    }
+  }
+
+  const syncObservers = () => {
+    const root = options.root.value
+    const active = !!root && (options.live.value || pending.value || appearing || remeasure)
+    if (!active) {
+      disconnectObservers()
+      return
+    }
+    if (observedRoot === root && observers.length) return
+    disconnectObservers()
+    observedRoot = root
+    const resize = new ResizeObserver(scheduleResizeMeasure)
+    resize.observe(root)
+    const mutations = new MutationObserver(measure)
+    mutations.observe(root, { subtree: true, childList: true, characterData: true })
+    observers = [resize, mutations]
+  }
+
   watch(
     options.root,
     (root) => {
-      observers.forEach((observer) => observer.disconnect())
-      observers = []
+      disconnectObservers()
       positioned.value = false
       caretHeight = 0
       cursor.value = root?.querySelector<HTMLElement>(':scope > .stream-cursor') ?? null
       if (!root) return
-      const resize = new ResizeObserver(measure)
-      resize.observe(root)
-      const mutations = new MutationObserver(measure)
-      mutations.observe(root, { subtree: true, childList: true, characterData: true })
-      observers = [resize, mutations]
+      syncObservers()
       measure()
+    },
+    { flush: 'post' }
+  )
+
+  watch(
+    () => options.live.value || pending.value,
+    () => {
+      syncObservers()
     },
     { flush: 'post' }
   )
@@ -567,6 +611,7 @@ export function useSmoothStreamPresentation(options: {
     const animate = changed && !reducedMotion()
     remeasure ||= changed
     changed = false
+    if (remeasure || appearing) syncObservers()
     reveals = reducedMotion()
       ? []
       : reveals.filter(
@@ -622,7 +667,7 @@ export function useSmoothStreamPresentation(options: {
     clearTimeout(fadeTimer)
     if (fadeFrame !== undefined) cancelAnimationFrame(fadeFrame)
     if (lineFrame !== undefined) cancelAnimationFrame(lineFrame)
-    observers.forEach((observer) => observer.disconnect())
+    disconnectObservers()
   })
   return { pending, positioned, renderHtml, unreached }
 }

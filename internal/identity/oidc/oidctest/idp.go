@@ -41,7 +41,10 @@ type User struct {
 type Claims struct {
 	Issuer, Subject string
 	Audience        []string
+	AuthorizedParty string
+	Nonce           string
 	IssuedAt, Exp   time.Time
+	NotBefore       time.Time
 	Profile         User
 }
 
@@ -51,25 +54,26 @@ type IdP struct {
 	srv *httptest.Server
 	now func() time.Time
 
-	mu       sync.Mutex
-	keys     []*ecdsa.PrivateKey // published, newest last
-	kids     []string
-	users    map[string]User
-	codes    map[string]grant  // authorization code -> grant
-	access   map[string]access // access token -> subject and expiry
-	avatars  map[string][]byte // subject -> avatar
-	avatarCT string
-	failing  bool
-	noInfo   bool
-	stall    bool
-	mint     func(subject string) string
-	release  chan struct{}
+	mu        sync.Mutex
+	keys      []*ecdsa.PrivateKey // published, newest last
+	kids      []string
+	users     map[string]User
+	codes     map[string]grant  // authorization code -> grant
+	access    map[string]access // access token -> subject and expiry
+	avatars   map[string][]byte // subject -> avatar
+	avatarCT  string
+	failing   bool
+	noInfo    bool
+	stall     bool
+	mint      func(subject string) string
+	lastNonce string
+	release   chan struct{}
 
 	// KeyFetches counts JWKS requests.
 	KeyFetches int
 }
 
-type grant struct{ subject, challenge, redirect string }
+type grant struct{ subject, challenge, redirect, nonce string }
 
 type access struct {
 	subject string
@@ -95,6 +99,14 @@ func New(t *testing.T, now func() time.Time) *IdP {
 
 // URL is the issuer URL.
 func (p *IdP) URL() string { return p.srv.URL }
+
+// LastNonce returns the nonce sent with the most recent authorization_code
+// exchange so MintWith test hooks can sign valid nonce-bound ID tokens.
+func (p *IdP) LastNonce() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastNonce
+}
 
 // SetUser sets subject's profile.
 func (p *IdP) SetUser(subject string, u User) {
@@ -199,9 +211,18 @@ func (p *IdP) sign(k *ecdsa.PrivateKey, kid string, c Claims) string {
 	}
 	std := jwt.Claims{Issuer: c.Issuer, Subject: c.Subject, Audience: jwt.Audience(c.Audience),
 		IssuedAt: jwt.NewNumericDate(c.IssuedAt), Expiry: jwt.NewNumericDate(c.Exp)}
+	if !c.NotBefore.IsZero() {
+		std.NotBefore = jwt.NewNumericDate(c.NotBefore)
+	}
 	extra := map[string]any{}
 	if u := c.Profile; u.InToken {
 		extra = map[string]any{"name": u.Name, "preferred_username": u.PreferredUsername, "email": u.Email, "picture": u.Picture}
+	}
+	if c.AuthorizedParty != "" {
+		extra["azp"] = c.AuthorizedParty
+	}
+	if c.Nonce != "" {
+		extra["nonce"] = c.Nonce
 	}
 	raw, err := jwt.Signed(s).Claims(std).Claims(extra).Serialize()
 	if err != nil {
@@ -224,7 +245,7 @@ func (p *IdP) Approve(authorize, subject string) string {
 		p.t.Fatalf("authorize URL %s: want a code request with S256 PKCE and a state", authorize)
 	}
 	code := rand.Text()
-	p.set(func() { p.codes[code] = grant{subject, q.Get("code_challenge"), q.Get("redirect_uri")} })
+	p.set(func() { p.codes[code] = grant{subject, q.Get("code_challenge"), q.Get("redirect_uri"), q.Get("nonce")} })
 	back, err := url.Parse(q.Get("redirect_uri"))
 	if err != nil {
 		p.t.Fatal(err)
@@ -238,10 +259,10 @@ func (p *IdP) Approve(authorize, subject string) string {
 
 // session issues the tokens a completed login returns: an ID token and
 // an access token valid for TokenTTL.
-func (p *IdP) session(subject string) (id, accessToken string) {
+func (p *IdP) session(subject, nonce string) (id, accessToken string) {
 	accessToken = rand.Text()
 	p.set(func() { p.access[accessToken] = access{subject, p.now().Add(TokenTTL)} })
-	return p.IDToken(subject), accessToken
+	return p.Sign(Claims{Subject: subject, Nonce: nonce}), accessToken
 }
 
 func (p *IdP) gate(w http.ResponseWriter) bool {
@@ -300,7 +321,7 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
 		return
 	}
-	var subject string
+	var subject, nonce string
 	switch r.PostForm.Get("grant_type") {
 	case "authorization_code":
 		p.mu.Lock()
@@ -312,13 +333,14 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 			return
 		}
-		subject = g.subject
+		subject, nonce = g.subject, g.nonce
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_grant_type"})
 		return
 	}
-	id, accessToken := p.session(subject)
+	id, accessToken := p.session(subject, nonce)
 	p.mu.Lock()
+	p.lastNonce = nonce
 	mint := p.mint
 	p.mu.Unlock()
 	if mint != nil {

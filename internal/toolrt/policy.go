@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"github.com/mochyai/mochy/internal/execenv"
@@ -37,8 +36,9 @@ const (
 // PathRule names one rooted subtree or pattern inside a PathSpace.
 // For AllowOnly rules, Prefix is a literal rooted directory prefix.
 // For DenyWrite rules, Prefix may include single-segment "*" wildcards (for
-// example ".agents/memories/sections/*/summary.md"), and FoldCase enables
-// case-insensitive matching across case-folding filesystems.
+// example ".agents/memories/sections/*/summary.md"). FoldCase enables Unicode
+// simple case-insensitive matching for both AllowOnly and DenyWrite rules
+// across case-folding filesystems.
 type PathRule struct {
 	Space    PathSpace
 	Prefix   string
@@ -192,7 +192,7 @@ func (p *PathPolicy) Check(space PathSpace, op PathOp, target string) error {
 			if !prefixOK {
 				continue
 			}
-			if hasPathPrefix(cleanTarget, cleanPrefix) {
+			if hasPathPrefix(cleanTarget, cleanPrefix, rule.FoldCase) {
 				allowed = true
 				break
 			}
@@ -237,6 +237,12 @@ func relUnderRoot(target, root string) (string, bool) {
 			return "", false
 		}
 		return strings.TrimPrefix(target, "/"), true
+	}
+	if isWindowsDriveRoot(root) {
+		if !strings.HasPrefix(target, root) {
+			return "", false
+		}
+		return strings.TrimPrefix(target, root), true
 	}
 	if target == root {
 		return "", true
@@ -286,23 +292,96 @@ func cleanPolicyPath(space PathSpace, raw string) (string, bool) {
 		}
 		return c, true
 	case PathSpaceWorld:
-		if raw == "" {
-			return "", false
-		}
-		return filepath.ToSlash(filepath.Clean(raw)), true
+		return cleanWorldPath(raw)
 	default:
 		return "", false
 	}
 }
 
-func hasPathPrefix(target, prefix string) bool {
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isWindowsDrive(raw string) bool {
+	return len(raw) >= 2 && isASCIIAlpha(raw[0]) && raw[1] == ':'
+}
+
+func isWindowsDriveRoot(p string) bool {
+	return len(p) == 3 && isASCIIAlpha(p[0]) && p[1] == ':' && p[2] == '/'
+}
+
+// cleanWorldPath normalizes a world path according to the target path's OS
+// conventions (Windows drive/UNC/backslash paths vs POSIX paths) regardless of
+// the server process's host runtime.GOOS.
+func cleanWorldPath(raw string) (string, bool) {
+	if raw == "" {
+		return "", false
+	}
+	switch {
+	case isWindowsDrive(raw):
+		s := strings.ReplaceAll(raw, `\`, "/")
+		drive := strings.ToUpper(s[:2])
+		rest := s[2:]
+		if rest == "" {
+			return drive + "/", true
+		}
+		if strings.HasPrefix(rest, "/") {
+			return drive + path.Clean(rest), true
+		}
+		return drive + path.Clean(rest), true
+	case strings.HasPrefix(raw, `\\`) || strings.HasPrefix(raw, "//"):
+		s := strings.ReplaceAll(raw, `\`, "/")
+		trimmed := strings.TrimLeft(s, "/")
+		if trimmed == "" {
+			return "", false
+		}
+		cleaned := path.Clean("/" + trimmed)
+		if cleaned == "/" {
+			return "", false
+		}
+		return "/" + cleaned, true
+	case strings.HasPrefix(raw, `\`):
+		s := strings.ReplaceAll(raw, `\`, "/")
+		return path.Clean(s), true
+	default:
+		return path.Clean(raw), true
+	}
+}
+
+func hasPathPrefix(target, prefix string, foldCase bool) bool {
 	if prefix == "" {
 		return true
 	}
 	if prefix == "/" {
 		return strings.HasPrefix(target, "/")
 	}
-	return target == prefix || strings.HasPrefix(target, prefix+"/")
+	if isWindowsDriveRoot(prefix) {
+		if len(target) < 3 {
+			return false
+		}
+		if foldCase {
+			return strings.EqualFold(target[:3], prefix)
+		}
+		return target[:3] == prefix
+	}
+	if !foldCase {
+		return target == prefix || strings.HasPrefix(target, prefix+"/")
+	}
+	if strings.HasPrefix(target, "//") != strings.HasPrefix(prefix, "//") ||
+		strings.HasPrefix(target, "/") != strings.HasPrefix(prefix, "/") {
+		return false
+	}
+	tSegs := strings.Split(strings.TrimLeft(target, "/"), "/")
+	pSegs := strings.Split(strings.TrimLeft(prefix, "/"), "/")
+	if len(tSegs) < len(pSegs) {
+		return false
+	}
+	for i, ps := range pSegs {
+		if !strings.EqualFold(tSegs[i], ps) {
+			return false
+		}
+	}
+	return true
 }
 
 // matchesDenyRule checks whether cleanTarget matches rule's segment prefix
@@ -320,11 +399,21 @@ func matchesDenyRule(cleanTarget string, rule PathRule) bool {
 	if cleanPat == "/" {
 		return strings.HasPrefix(cleanTarget, "/")
 	}
-	if strings.HasPrefix(cleanTarget, "/") != strings.HasPrefix(cleanPat, "/") {
+	if isWindowsDriveRoot(cleanPat) {
+		if len(cleanTarget) < 3 {
+			return false
+		}
+		if rule.FoldCase {
+			return strings.EqualFold(cleanTarget[:3], cleanPat)
+		}
+		return cleanTarget[:3] == cleanPat
+	}
+	if strings.HasPrefix(cleanTarget, "//") != strings.HasPrefix(cleanPat, "//") ||
+		strings.HasPrefix(cleanTarget, "/") != strings.HasPrefix(cleanPat, "/") {
 		return false
 	}
-	tSegs := strings.Split(strings.TrimPrefix(cleanTarget, "/"), "/")
-	pSegs := strings.Split(strings.TrimPrefix(cleanPat, "/"), "/")
+	tSegs := strings.Split(strings.TrimLeft(cleanTarget, "/"), "/")
+	pSegs := strings.Split(strings.TrimLeft(cleanPat, "/"), "/")
 	if len(tSegs) < len(pSegs) {
 		return false
 	}

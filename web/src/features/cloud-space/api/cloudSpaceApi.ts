@@ -58,7 +58,7 @@ export const uploadCloudFile = async (file: File, path?: string): Promise<CloudF
 export const deleteCloudFile = async (id: string): Promise<void> => {
   return requestWithPolicy(
     async (signal) => {
-      await chatApiClient.delete(`/api/cloud-space/files/${id}`, { signal })
+      await chatApiClient.delete(`/api/cloud-space/files/${encodeURIComponent(id)}`, { signal })
     },
     { retryCount: 0, timeoutMs: 10000 }
   )
@@ -112,7 +112,7 @@ export const createCloudFolder = async (path: string): Promise<CloudFile> => {
 export const deleteCloudFolder = async (id: string): Promise<void> => {
   return requestWithPolicy(
     async (signal) => {
-      await chatApiClient.delete(`/api/cloud-space/folders/${id}`, { signal })
+      await chatApiClient.delete(`/api/cloud-space/folders/${encodeURIComponent(id)}`, { signal })
     },
     { retryCount: 0, timeoutMs: 30000 }
   )

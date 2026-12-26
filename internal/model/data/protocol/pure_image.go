@@ -154,31 +154,71 @@ type pureImageResponseEnvelope struct {
 	} `json:"usage"`
 }
 
+func (env pureImageResponseEnvelope) tokenUsage() *schema.TokenUsage {
+	u := env.Usage
+	if u == nil {
+		return nil
+	}
+	inTok := max(u.InputTokens, u.PromptTokens)
+	outTok := max(u.OutputTokens, u.CompletionTokens)
+	totTok := max(u.TotalTokens, inTok+outTok)
+	cached := 0
+	if u.InputTokensDetails != nil {
+		cached = max(cached, u.InputTokensDetails.CachedTokens)
+	}
+	if u.PromptTokensDetails != nil {
+		cached = max(cached, u.PromptTokensDetails.CachedTokens)
+	}
+	if inTok == 0 && outTok == 0 && totTok == 0 && cached == 0 {
+		return nil
+	}
+	return &schema.TokenUsage{
+		PromptTokens:     inTok,
+		CompletionTokens: outTok,
+		TotalTokens:      totTok,
+		PromptTokenDetails: schema.PromptTokenDetails{
+			CachedTokens: cached,
+		},
+	}
+}
+
+func withUsageError(usage *schema.TokenUsage, err error) error {
+	if err == nil || usage == nil {
+		return err
+	}
+	var existing *app.UsageError
+	if errors.As(err, &existing) {
+		return err
+	}
+	return &app.UsageError{Usage: *usage, Err: err}
+}
+
 func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.Context, string) ([]byte, string, error), maxImages int) (*schema.Message, error) {
 	var env pureImageResponseEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, &app.ProtocolError{Class: domain.FailUnavailable, Message: fmt.Sprintf("protocol: invalid image response JSON: %v", err)}
 	}
+	usage := env.tokenUsage()
 	if env.BaseResp != nil && env.BaseResp.StatusCode != 0 {
-		return nil, &app.ProtocolError{
+		return nil, withUsageError(usage, &app.ProtocolError{
 			Class:   classifyBaseResp(env.BaseResp.StatusMsg),
 			Message: fmt.Sprintf("upstream image error %d: %s", env.BaseResp.StatusCode, env.BaseResp.StatusMsg),
-		}
+		})
 	}
 	if env.Error != nil && env.Error.Message != "" {
-		return nil, &app.ProtocolError{
+		return nil, withUsageError(usage, &app.ProtocolError{
 			Class:   domain.ClassifyHTTP(http.StatusBadRequest, "", raw, false),
 			Message: env.Error.Message,
-		}
+		})
 	}
 	if len(env.Data) == 0 {
-		return nil, &app.ProtocolError{Class: domain.FailContentFiltered, Message: "upstream returned no generated images"}
+		return nil, withUsageError(usage, &app.ProtocolError{Class: domain.FailContentFiltered, Message: "upstream returned no generated images"})
 	}
 	if maxImages > 0 && len(env.Data) > maxImages {
-		return nil, &app.ProtocolError{
+		return nil, withUsageError(usage, &app.ProtocolError{
 			Class:   domain.FailUnavailable,
 			Message: fmt.Sprintf("upstream returned %d images, exceeding limit %d", len(env.Data), maxImages),
-		}
+		})
 	}
 
 	var (
@@ -194,11 +234,11 @@ func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.
 		case item.B64JSON != "":
 			decoded, mime, clean, err := decodeAndVerifyUpstreamImage(item.B64JSON)
 			if err != nil {
-				return nil, err
+				return nil, withUsageError(usage, err)
 			}
 			totalBytes += int64(len(decoded))
 			if totalBytes > maxBatchImageBytes {
-				return nil, &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream images exceed 32 MiB batch limit"}
+				return nil, withUsageError(usage, &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream images exceed 32 MiB batch limit"})
 			}
 			parts = append(parts, schema.MessageOutputPart{
 				Type: schema.ChatMessagePartTypeImageURL,
@@ -209,11 +249,11 @@ func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.
 		case item.URL != "":
 			data, mime, err := fetchImageWithRetry(ctx, fetch, item.URL)
 			if err != nil {
-				return nil, err
+				return nil, withUsageError(usage, err)
 			}
 			totalBytes += int64(len(data))
 			if totalBytes > maxBatchImageBytes {
-				return nil, &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream images exceed 32 MiB batch limit"}
+				return nil, withUsageError(usage, &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream images exceed 32 MiB batch limit"})
 			}
 			b64 := base64.StdEncoding.EncodeToString(data)
 			parts = append(parts, schema.MessageOutputPart{
@@ -225,31 +265,7 @@ func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.
 		}
 	}
 	if len(parts) == 0 {
-		return nil, &app.ProtocolError{Class: domain.FailContentFiltered, Message: "upstream returned no usable images"}
-	}
-
-	var usage *schema.TokenUsage
-	if u := env.Usage; u != nil {
-		inTok := max(u.InputTokens, u.PromptTokens)
-		outTok := max(u.OutputTokens, u.CompletionTokens)
-		totTok := max(u.TotalTokens, inTok+outTok)
-		cached := 0
-		if u.InputTokensDetails != nil {
-			cached = max(cached, u.InputTokensDetails.CachedTokens)
-		}
-		if u.PromptTokensDetails != nil {
-			cached = max(cached, u.PromptTokensDetails.CachedTokens)
-		}
-		if inTok > 0 || outTok > 0 || totTok > 0 || cached > 0 {
-			usage = &schema.TokenUsage{
-				PromptTokens:     inTok,
-				CompletionTokens: outTok,
-				TotalTokens:      totTok,
-				PromptTokenDetails: schema.PromptTokenDetails{
-					CachedTokens: cached,
-				},
-			}
-		}
+		return nil, withUsageError(usage, &app.ProtocolError{Class: domain.FailContentFiltered, Message: "upstream returned no usable images"})
 	}
 	return &schema.Message{
 		Role:                     schema.Assistant,

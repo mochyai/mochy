@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import BrandMark from '@/shared/ui/BrandMark.vue'
-import AgentSymbol from '../AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import AgentAvatar from './AgentAvatar.vue'
 
 vi.mock('@/shared/utils/modelIcons', () => ({

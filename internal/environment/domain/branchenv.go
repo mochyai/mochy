@@ -138,11 +138,24 @@ func (e *BranchEnv) index(m kernel.MachineID) int {
 	return slices.IndexFunc(e.mounts, func(x Mount) bool { return x.Machine == m })
 }
 
+func (e *BranchEnv) syntheticLockBoundaryID() string {
+	if e.tree != "" {
+		return "lock-" + string(e.tree)
+	}
+	return "lock-" + string(e.branch)
+}
+
+func (e *BranchEnv) isSyntheticLockBoundary() bool {
+	return e.boundary.IsIsolated() && e.boundary.ID == e.syntheticLockBoundaryID()
+}
+
 // SetEnvLocked toggles live environment lock while keeping Boundary.Valid().
 // Locking preserves any existing isolated boundary ID or allocates
 // IsolatedBoundary("lock-"+tree) when coming from TrustPersonal, and keeps
 // already-mounted machines and the currently focused world authorized.
-// Unlocking clears envLocked and restores PersonalBoundary().
+// Unlocking clears envLocked and restores PersonalBoundary() only for the
+// synthetic live lock boundary; an explicit persisted isolated boundary cannot
+// be downgraded to personal.
 func (e *BranchEnv) SetEnvLocked(locked bool) bool {
 	if locked {
 		if e.envLocked && e.boundary.IsIsolated() {
@@ -150,11 +163,7 @@ func (e *BranchEnv) SetEnvLocked(locked bool) bool {
 		}
 		e.envLocked = true
 		if !e.boundary.IsIsolated() {
-			id := "lock-" + string(e.tree)
-			if e.tree == "" {
-				id = "lock-" + string(e.branch)
-			}
-			e.boundary = IsolatedBoundary(id)
+			e.boundary = IsolatedBoundary(e.syntheticLockBoundaryID())
 		}
 		if e.focusWorldID != "" {
 			e.MountWorld(e.focusWorldID)
@@ -162,6 +171,9 @@ func (e *BranchEnv) SetEnvLocked(locked bool) bool {
 		return true
 	}
 	if !e.envLocked && !e.boundary.IsIsolated() {
+		return false
+	}
+	if e.boundary.IsIsolated() && !e.isSyntheticLockBoundary() {
 		return false
 	}
 	e.envLocked = false

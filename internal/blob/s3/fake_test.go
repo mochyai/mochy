@@ -138,9 +138,21 @@ func (f *fakeS3) serveObject(w http.ResponseWriter, r *http.Request, o fakeObjec
 	if rg, ok := strings.CutPrefix(r.Header.Get("Range"), "bytes="); ok {
 		first, last, _ := strings.Cut(rg, "-")
 		lo, _ := strconv.Atoi(first)
+		if lo < 0 || lo >= len(o.body) {
+			h.Set("Content-Range", fmt.Sprintf("bytes */%d", len(o.body)))
+			s3Error(w, http.StatusRequestedRangeNotSatisfiable, "InvalidRange")
+			return
+		}
 		hi := len(o.body) - 1
 		if last != "" {
-			hi, _ = strconv.Atoi(last)
+			if parsed, err := strconv.Atoi(last); err == nil && parsed < hi {
+				hi = parsed
+			}
+		}
+		if hi < lo {
+			h.Set("Content-Range", fmt.Sprintf("bytes */%d", len(o.body)))
+			s3Error(w, http.StatusRequestedRangeNotSatisfiable, "InvalidRange")
+			return
 		}
 		b, status = o.body[lo:hi+1], http.StatusPartialContent
 		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", lo, hi, len(o.body)))

@@ -24,6 +24,10 @@ type Transactor interface {
 // layer's Store.Bind is one (D-r3-3).
 type Binder func(tx store.Tx) Repos
 
+// ReadBinder returns read-only Repos bound to a snapshot; the data layer's
+// Store.BindRead is one.
+type ReadBinder func(sn store.Snapshot) Repos
+
 // Repos are bound to one Tx, valid only while it lives (D-int-26).
 type Repos struct {
 	Entries   EntryRepo

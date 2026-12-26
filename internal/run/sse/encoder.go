@@ -38,14 +38,20 @@ type heldEvent struct {
 	ev runevent.Event
 }
 
+type progCall struct {
+	name string
+	call string
+}
+
 type encoder struct {
 	write  emitFn
 	silent bool
 	// more is set while the chunk at hand has a successor Follow yields
 	// without waiting (FollowItem.More): only then may a frame wait for it.
-	more bool
-	sign func(key string) (string, error)
-	prog *progress
+	more        bool
+	sign        func(key string) (string, error)
+	prog        *progress
+	pendingProg []progCall
 
 	asked  []runevent.AskUserQuestion
 	called bool
@@ -122,6 +128,7 @@ func (h *handler) streamRun(
 		e.silent, e.more = c.Seq < plan.ShowFrom, it.More
 		id := FormatCursor(kernel.Cursor{Gen: c.Gen, Offset: c.Seq})
 		if c.Kind == execdomain.ChunkSeal {
+			e.pendingProg = nil
 			if err := e.flush(c.Outcome.Status == execdomain.Completed); err != nil {
 				return err
 			}
@@ -138,6 +145,9 @@ func (h *handler) streamRun(
 			return e.undecodable(out, err)
 		} else if err != nil {
 			return err
+		}
+		if !e.silent || (c.Seq >= plan.ShowFrom-1 && !e.more) {
+			e.flushProg()
 		}
 		if !e.silent {
 			if err := marker(c.Seq); err != nil {
@@ -228,6 +238,7 @@ func (e *encoder) event(ev runevent.Event, id string) error {
 		e.settle()
 	case runevent.ToolCallResult:
 		e.settleAsk(ev.ToolCallID)
+		e.pendingProg = slices.DeleteFunc(e.pendingProg, func(pc progCall) bool { return pc.call == ev.ToolCallID })
 		e.prog.settle(ev.ToolCallID)
 		if slices.Contains(e.calls, ev.ToolCallID) {
 			// Omit id on the synthetic close so a disconnect before the
@@ -250,7 +261,13 @@ func (e *encoder) event(ev runevent.Event, id string) error {
 		return err
 	}
 	if ev.Type == runevent.ToolCallStart {
-		e.prog.open(ev.ToolName, ev.ToolCallID)
+		if e.silent {
+			if !slices.ContainsFunc(e.pendingProg, func(pc progCall) bool { return pc.call == ev.ToolCallID }) {
+				e.pendingProg = append(e.pendingProg, progCall{name: ev.ToolName, call: ev.ToolCallID})
+			}
+		} else {
+			e.prog.open(ev.ToolName, ev.ToolCallID)
+		}
 	}
 	return nil
 }
@@ -272,6 +289,8 @@ func (e *encoder) custom(ev runevent.Event, id string) error {
 			return fmt.Errorf("%w: round reset: %w", errUndecodable, err)
 		}
 		if reset.Preserved {
+			e.pendingProg = nil
+			e.prog.reset()
 			if err := e.closeOpen(); err != nil {
 				return err
 			}
@@ -371,6 +390,8 @@ func (e *encoder) restart(id string, round int) error {
 }
 
 func (e *encoder) discard(id string) error {
+	e.pendingProg = nil
+	e.prog.reset()
 	if err := e.closeOpen(); err != nil {
 		return err
 	}
@@ -381,6 +402,19 @@ func (e *encoder) discard(id string) error {
 
 func (e *encoder) reset() {
 	e.msg, e.reasoning, e.text, e.calls, e.called = "", "", false, nil, false
+	e.pendingProg = nil
+	e.prog.reset()
+}
+
+func (e *encoder) flushProg() {
+	if len(e.pendingProg) == 0 {
+		return
+	}
+	pending := e.pendingProg
+	e.pendingProg = nil
+	for _, pc := range pending {
+		e.prog.open(pc.name, pc.call)
+	}
 }
 
 func (e *encoder) flush(goesOn bool) error {

@@ -299,3 +299,30 @@ func TestRecordingsWithoutBlobs(t *testing.T) {
 }
 
 func sha(s string) blob.SHA256 { return sha256.Sum256([]byte(s)) }
+
+func TestRecordingsSweepBoundsListScan(t *testing.T) {
+	recordings(t, func(t *testing.T, s *capturedata.Recordings, _ store.DB, b blob.Store) {
+		ctx := context.Background()
+		for i := range 6 {
+			key := fmt.Sprintf("v2/2026-10-01/b%02d.json.gz", i)
+			if _, err := b.Put(ctx, key, strings.NewReader("x"), blob.PutOpts{Size: 1, SHA256: sha("x")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		restore := capturedata.SetSweepLimitsForTest(3, 2)
+		defer restore()
+
+		must(t, "first bounded sweep", s.Sweep(ctx, day0))
+		if left := len(blobKeys(t, b)); left != 4 {
+			t.Fatalf("after first bounded sweep (maxDeletes=2): %d blobs left, want 4", left)
+		}
+		must(t, "second bounded sweep", s.Sweep(ctx, day0))
+		if left := len(blobKeys(t, b)); left != 2 {
+			t.Fatalf("after second bounded sweep: %d blobs left, want 2", left)
+		}
+		must(t, "third bounded sweep", s.Sweep(ctx, day0))
+		if left := len(blobKeys(t, b)); left != 0 {
+			t.Fatalf("after third bounded sweep: %d blobs left, want 0", left)
+		}
+	})
+}

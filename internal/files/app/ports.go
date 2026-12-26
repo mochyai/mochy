@@ -22,7 +22,13 @@ type Transactor interface {
 	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
 }
 
-// txRepos runs fn in one Tx of t with the Store b binds to it.
+// snapshotReader is implemented by store.DB so pure reads run on Read
+// snapshots without acquiring SQLite's single-writer lock.
+type snapshotReader interface {
+	Read(ctx context.Context, fn func(ctx context.Context, s store.Snapshot) error) error
+}
+
+// txRepos runs fn in one Tx or Read snapshot of t with the Store b binds to it.
 type txRepos struct {
 	t Transactor
 	b Binder
@@ -30,6 +36,17 @@ type txRepos struct {
 
 func (a txRepos) do(ctx context.Context, fn func(s Store) error) error {
 	return a.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error { return fn(a.b.Bind(ctx, tx)) })
+}
+
+func (a txRepos) doTx(ctx context.Context, fn func(tx store.Tx, s Store) error) error {
+	return a.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error { return fn(tx, a.b.Bind(ctx, tx)) })
+}
+
+func (a txRepos) read(ctx context.Context, fn func(s Store) error) error {
+	if r, ok := a.t.(snapshotReader); ok {
+		return r.Read(ctx, func(_ context.Context, s store.Snapshot) error { return fn(a.b.Rows(s)) })
+	}
+	return a.do(ctx, fn)
 }
 
 // engineOf returns the underlying store engine of t, defaulting to SQLite for
@@ -116,6 +133,8 @@ type Store interface {
 	UploadTrees(owner kernel.OwnerID, dirs []domain.Path) (map[domain.Path]kernel.TreeID, error)
 	UpsertSessionFolder(f domain.SessionFolder) error
 	MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) error
+	DropSessionFolders(owner kernel.OwnerID, dir domain.Path) error
+	DeleteSessionFoldersByTrees(owner kernel.OwnerID, trees []kernel.TreeID) error
 
 	BackfillState(name string) (cursor string, completed bool, err error)
 	SaveBackfillState(name, cursor string, completedAt *time.Time) error

@@ -27,6 +27,10 @@ const userSkillsDir = ".agents/skills"
 // defaultCacheCap bounds the per-instance manifest cache.
 const defaultCacheCap = 1024
 
+// MaxSkillFileBytes caps the raw size of a user-uploaded SKILL.md read from
+// cloud space so oversized manifests cannot exhaust memory.
+const MaxSkillFileBytes = 512 << 10
+
 // skillResourceDirs are the resource directories listed with a skill.
 var skillResourceDirs = []string{"scripts", "references", "assets"}
 
@@ -183,9 +187,15 @@ func (u *Skills) manifest(ctx context.Context, owner kernel.OwnerID, dir string,
 		return cachedManifest{}, false, err
 	}
 	defer rc.Close()
-	b, err := io.ReadAll(rc)
+	if ev.Size > MaxSkillFileBytes {
+		return cachedManifest{}, false, fmt.Errorf("%w: SKILL.md exceeds %d bytes", agentdomain.ErrSkillManifest, MaxSkillFileBytes)
+	}
+	b, err := io.ReadAll(io.LimitReader(rc, MaxSkillFileBytes+1))
 	if err != nil {
 		return cachedManifest{}, false, err
+	}
+	if len(b) > MaxSkillFileBytes {
+		return cachedManifest{}, false, fmt.Errorf("%w: SKILL.md exceeds %d bytes", agentdomain.ErrSkillManifest, MaxSkillFileBytes)
 	}
 	m := cachedManifest{content: b}
 	if s, err := agentapp.ParseSkill(agentdomain.SourceUser, b); err == nil {

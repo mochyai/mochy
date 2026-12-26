@@ -69,9 +69,8 @@ func CheckLogShape(t *testing.T, db store.DB, table string) {
 var errShapeDone = errors.New("storetest: shape probe done")
 
 // CheckMigrationParity checks that each component's PG and SQLite
-// migration directories parse and hold the same version set. It is static
-// and needs no engine, so a component calls it from a plain test, outside
-// any matrix.
+// migration directories parse and hold the same version set. To also compare
+// real applied SQLite and PostgreSQL schemas, call matrix.CheckMigrationParity.
 func CheckMigrationParity(t *testing.T, migs []store.Migrations) {
 	t.Helper()
 	for _, m := range migs {

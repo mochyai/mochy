@@ -4,20 +4,20 @@ package layers
 
 import "strings"
 
-// table numbers every top-level directory. The identity and egress
-// definition packages are L0; the rest of those directories is the L3
-// context of the same name (see Of). inbox sits above execution because a
-// question's conclusion ends its question execution; environment reads
-// approvals from inbox, and tools uses both. memory sits above run: it
-// reacts to a run's end and reads run's kinds. monitor sits above run too:
-// it wakes a branch through run's notices and finds a sub-agent's
-// conversation through run's lineage, and run's tools do not know it.
+// table numbers every top-level directory. The identity definition package is
+// L0; the rest of that directory is the L3 identity context (see Of). egress
+// is L0 throughout: its machine sender lives in machine/egress. inbox sits
+// above execution because a question's conclusion ends its question execution;
+// environment reads approvals from inbox, and tools uses both. memory sits
+// above run: it reacts to a run's end and reads run's kinds. monitor sits
+// above run too: it wakes a branch through run's notices and finds a
+// sub-agent's conversation through run's lineage, and run's tools do not know it.
 var table = map[string]int{
 	"kernel": 0, "agui": 0, "runevent": 0, "tool": 0, "msg": 0, "inject": 0, "toolrt": 0,
-	"store": 0, "blob": 0, "execenv": 0, "hostui": 0, "resourceuri": 0, "httpkit": 0, "obs": 0,
+	"store": 0, "blob": 0, "execenv": 0, "hostui": 0, "resourceuri": 0, "httpkit": 0, "obs": 0, "netguard": 0, "egress": 0,
 	"work": 1, "activity": 1,
 	"execution": 2, "files": 2, "usage": 2, "machine": 2,
-	"conversation": 3, "identity": 3, "egress": 3, "inbox": 3,
+	"conversation": 3, "identity": 3, "inbox": 3,
 	"environment": 4, "model": 4,
 	"tools":   5,
 	"agent":   6,
@@ -39,7 +39,7 @@ func Known(p string) bool {
 
 // Of is the layer of p.
 func Of(p string) int {
-	if p == "identity" || p == "egress" {
+	if p == "identity" {
 		return 0
 	}
 	return table[top(p)]

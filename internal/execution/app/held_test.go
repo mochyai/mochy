@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -318,4 +319,95 @@ func TestEmitHeldInReplacesRolledBackTx(t *testing.T) {
 			t.Fatalf("durable %v, want %v", got, want)
 		}
 	})
+}
+
+// Unhold stops gen 1 with ErrLeaseLost when another generation has taken over
+// the stream, without publishing gen 1's held chunks as durable or re-enqueuing
+// them to the batcher.
+func TestUnholdStopsAttemptWhenGenerationAdvanced(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	a1 := h.startRoot(t, "root")
+	h.Emit(a1, 1, payloads("text"))
+	if _, err := h.EmitHeld(a1.Lease(), []byte("gen1-ask")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.EmitEvent(a1.Lease(), []byte("gen1-after")); err != nil {
+		t.Fatal(err)
+	}
+	h.batch.flush()
+	h.db.fails = 1
+	if err := h.cut(a1); err == nil {
+		t.Fatal("cut committed, want injected failure")
+	}
+
+	// Gen 2 takes over the writer lease and opens its attempt, advancing stream
+	// Gen beyond a1.lease.Gen and Tail past a1.held[0].Seq.
+	h.db.expire(kernel.WriterKey("b1"))
+	l2 := h.claim(t, kernel.WriterKey("b1"))
+	a2, err := h.OpenAttempt(ctx, "root", l2, 2, false, nil)
+	if err != nil {
+		t.Fatalf("OpenAttempt gen 2: %v", err)
+	}
+	h.Emit(a2, 2, payloads("gen2-a", "gen2-b"))
+	h.batch.flush()
+
+	h.Unhold(ctx, a1.Lease())
+
+	if !errors.Is(a1.Err(), ErrLeaseLost) {
+		t.Fatalf("gen 1 attempt err = %v, want ErrLeaseLost", a1.Err())
+	}
+	if a1.holding() {
+		t.Fatal("gen 1 attempt still holding chunks after generation mismatch")
+	}
+	for _, got := range h.live("root") {
+		if got == "gen1-ask" || got == "gen1-after" {
+			t.Fatalf("gen 1 held chunk %q leaked to live hub after gen 2 takeover", got)
+		}
+	}
+	for _, got := range dataOf(h.chunks("root")) {
+		if got == "gen1-ask" || got == "gen1-after" {
+			t.Fatalf("gen 1 held chunk %q leaked to durable stream after gen 2 takeover", got)
+		}
+	}
+}
+
+// Neither CutRoundIn nor EndIn may hold Attempt.mu across Stream.Append DB I/O.
+func TestCutAndEndDoNotHoldAttemptMutexAcrossDB(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	a := h.startRoot(t, "root")
+	h.Emit(a, 1, payloads("c1"))
+	if _, err := h.EmitHeld(a.Lease(), []byte("held-1")); err != nil {
+		t.Fatal(err)
+	}
+	appendCalls := 0
+	h.db.onAppend = func(id kernel.ExecID) {
+		if id != "root" {
+			return
+		}
+		appendCalls++
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = a.Head()
+			_ = a.holding()
+		}()
+		<-done
+	}
+	if err := h.cut(a); err != nil {
+		t.Fatalf("CutRoundIn: %v", err)
+	}
+	if _, err := h.EmitHeld(a.Lease(), []byte("held-2")); err != nil {
+		t.Fatal(err)
+	}
+	err := h.in(func(u Unit) error {
+		return h.EndIn(ctx, u, a, domain.Outcome{Status: domain.Completed}, domain.ResultRef{}, []byte("pre-seal"))
+	})
+	if err != nil {
+		t.Fatalf("EndIn: %v", err)
+	}
+	if appendCalls < 2 {
+		t.Fatalf("expected Stream.Append hook to fire for both cut and end, got %d", appendCalls)
+	}
 }

@@ -50,6 +50,7 @@ type CopyOutput struct {
 
 func copyTraits() tool.Traits {
 	t := pure(GroupFS, tool.No, tool.Needs{})
+	t.Idempotent = tool.No
 	t.Yieldable = tool.Yes
 	return t
 }
@@ -365,7 +366,7 @@ func (x *transfer) copySpaceToSpace(rawSrc string, srcRef resourceuri.Parsed, ra
 			destURI := resourceuri.FormatSpace(dstPath.String())
 			carry := func(tok filesdomain.EntryToken) {
 				sw := spaceWorldKey(x.ctx, x.d.CloudSpace, x.sc.Owner)
-				x.file = carryWitness(x.sc.Files, sw, srcPath.String(), string(srcEntry.Token), dstPath.String(), func() (string, string) {
+				x.file = carryWitness(x.sc.Owner, x.sc.Files, sw, srcPath.String(), string(srcEntry.Token), dstPath.String(), func() (string, string) {
 					return sw, string(tok)
 				})
 			}
@@ -520,7 +521,7 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 		wKey := worldKey(x.sc.World)
 		if path.Clean(srcT.Path) == path.Clean(dstT.Path) {
 			x.stats.same()
-			x.file = carryWitness(x.sc.Files, wKey, srcT.Path, string(srcInfo.Version), dstT.Path, func() (string, string) {
+			x.file = carryWitness(x.sc.Owner, x.sc.Files, wKey, srcT.Path, string(srcInfo.Version), dstT.Path, func() (string, string) {
 				return wKey, string(srcInfo.Version)
 			})
 			return x.copyResult(srcT.DisplayPath, dstT.DisplayPath), nil
@@ -538,7 +539,7 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 			if dstInfo.Size == int64(len(data)) {
 				if existing, rerr := x.readLocal(x.ctx, dstT); rerr == nil && bytes.Equal(existing, data) {
 					x.stats.same()
-					x.file = carryWitness(x.sc.Files, wKey, srcT.Path, string(srcInfo.Version), dstT.Path, func() (string, string) {
+					x.file = carryWitness(x.sc.Owner, x.sc.Files, wKey, srcT.Path, string(srcInfo.Version), dstT.Path, func() (string, string) {
 						return wKey, string(dstInfo.Version)
 					})
 					return x.copyResult(srcT.DisplayPath, dstT.DisplayPath), nil
@@ -553,7 +554,7 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 			return CopyOutput{}, fmt.Errorf("write %s: %w", dstT.DisplayPath, err)
 		}
 		x.stats.record(existed, dstT.DisplayPath)
-		x.file = carryWitness(x.sc.Files, wKey, srcT.Path, string(srcInfo.Version), dstT.Path, func() (string, string) {
+		x.file = carryWitness(x.sc.Owner, x.sc.Files, wKey, srcT.Path, string(srcInfo.Version), dstT.Path, func() (string, string) {
 			return wKey, string(dstVer)
 		})
 		return x.copyResult(srcT.DisplayPath, dstT.DisplayPath), nil

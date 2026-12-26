@@ -173,7 +173,7 @@ func readOpened(ctx context.Context, images ImageStore, sc toolrt.Scope, src rea
 		}
 	}
 	if haveFull {
-		recordSeen(src.world, src.path, src.version, domain.NormalizeText(string(full)))
+		recordSeen(sc.Owner, src.world, src.path, src.version, domain.NormalizeText(string(full)))
 	}
 	pg, err := domain.ReadPage(br, src.display, offset, limit)
 	if err != nil || pg.PastEnd {

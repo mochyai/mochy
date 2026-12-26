@@ -184,21 +184,42 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	terminal := map[workdomain.KindName]workapp.TerminalHook{}
 	// The attempt-end hooks in list order: execution first, then usage.
 	// run.attempt ends its own attempts (D-r1-5) with the same chain.
-	ends := []workapp.AttemptEndHook{execworker.AttemptEnd(func() *execapp.Service { return s.Exec }, es),
-		usageworker.AttemptEnd}
+	// Capture only the single initialized pointers (not *stack) with explicit
+	// fail-fast guards so an attempt-end hook can never silently dereference a
+	// nil service or queue.
+	var (
+		execSvc *execapp.Service
+		queue   *workapp.Queue
+	)
+	ends := []workapp.AttemptEndHook{
+		execworker.AttemptEnd(func() *execapp.Service {
+			if execSvc == nil {
+				panic("wire: execution AttemptEnd invoked before execapp.Service initialized")
+			}
+			return execSvc
+		}, es),
+		usageworker.AttemptEnd,
+	}
 	s.Work = workdata.New(db, workdata.Options{Kinds: s.Kinds.Spec, Terminal: terminal,
-		Hooks: append(ends, execworker.PurgeChain(func() *workapp.Queue { return s.Queue })),
-		Own:   map[workdomain.KindName]workapp.AttemptEndHook{runapp.KindAttempt: workapp.Chain(ends...)}})
-	s.Queue = workapp.NewQueue(s.Work, s.Clock)
+		Hooks: append(ends, execworker.PurgeChain(func() *workapp.Queue {
+			if queue == nil {
+				panic("wire: execution PurgeChain invoked before workapp.Queue initialized")
+			}
+			return queue
+		})),
+		Own: map[workdomain.KindName]workapp.AttemptEndHook{runapp.KindAttempt: workapp.Chain(ends...)}})
+	queue = workapp.NewQueue(s.Work, s.Clock)
+	s.Queue = queue
 	s.Queue.SetMetrics(metrics)
 	wopt := workOptions()
 	wopt.Metrics = metrics
 	wopt.Tracer = tracer
 	s.WorkProc = workapp.NewProcess(db.Process(), wopt)
-	if s.Exec, err = execapp.New(execapp.Deps{Tx: db, Bind: es.Bind, Leases: db.Leases(), Holds: db.Process(), Batcher: es.Batcher(), Tail: es, Hints: db.Hints(),
+	if execSvc, err = execapp.New(execapp.Deps{Tx: db, Bind: es.Bind, Leases: db.Leases(), Holds: db.Process(), Batcher: es.Batcher(), Tail: es, Hints: db.Hints(),
 		Work: s.Queue, Clock: s.Clock, Runs: es.Runs(), HiddenRunKinds: rundomain.LegacyHiddenRunKinds()}); err != nil {
 		return nil, err
 	}
+	s.Exec = execSvc
 	s.Conversation = conversationdata.New(db, s.Registry)
 	s.Conv = convapp.NewService(s.Conversation.Bind, s.Conversation)
 	s.Runs = runapp.NewRuns(s.Exec)
@@ -259,23 +280,16 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		Away: askPolicy(plan.Timings()), Conversation: s.Conv, FileRefs: s.Files.Keys.Refs(),
 		Runs: s.Runs, BindRuns: s.Runs.Bind, Exec: s.Exec, Inbox: s.InboxSvc, Work: s.Queue, Models: s.Model.Router,
 		Claim: s.localClaim(), Env: environmentdata.Binder(db), Agent: s.Agents.Bind,
-		EnvBranches: s.Env.Branches, HasSandbox: s.sandbox.Runs(), WorldHolds: s.Lifecycle.Bind, Activity: s.Activity.Bind,
+		EnvBranches: s.Env.Branches, HasSandbox: s.sandbox.Runs(), WorldHolds: s.Lifecycle.Bind, EnvLifecycle: s.Lifecycle, Activity: s.Activity.Bind,
 		Metrics: metrics}
 	s.deleteBranch = runapp.NewDeleteBranch(tx.DeleteDeps())
 	s.memoryDir = plan.Cfg.MemoryDir
-	if err = s.buildMemory(opt.Memory, plan.Cfg.MemoryDir, install, terminal); err != nil {
-		return nil, err
-	}
-	if s.Memory != nil {
-		tx.RunEnded = append(tx.RunEnded, s.Memory.OnRunEnded)
-	}
 	s.convTx, s.inboxTx = tx.ConvDeps(), tx.InboxDeps()
 	s.buildTitles(opt.Titles)
 	if opt.Titles.Enabled {
 		tx.RunStarted = append(tx.RunStarted, s.Titles.OnRunStarted)
-		tx.RunEnded = append(tx.RunEnded, s.Titles.OnRunEnded)
 	}
-	if err = s.buildUseCases(ctx, tx, plan, opt, terminal); err != nil {
+	if err = s.buildUseCases(ctx, tx, plan, opt, install, terminal); err != nil {
 		return nil, err
 	}
 	return s, nil

@@ -9,6 +9,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
 )
 
@@ -31,7 +32,11 @@ type ResolveRunConfig struct {
 }
 
 func NewResolveRunConfig(p Presets, t Transactor, b Binder, m ModelCatalog, g ToolGroups, gs GlobalSkills, us UserSkills, opts ...Option) *ResolveRunConfig {
-	return &ResolveRunConfig{presets: p, tx: txRepos{t, b}, models: m, groups: g, skills: skillReader{gs, us}, o: newOptions(opts)}
+	var rb ReadBinder
+	if rp, ok := p.(interface{ BindRead(store.Snapshot) Repos }); ok {
+		rb = rp.BindRead
+	}
+	return &ResolveRunConfig{presets: p, tx: txRepos{t: t, b: b, rb: rb}, models: m, groups: g, skills: skillReader{gs, us}, o: newOptions(opts)}
 }
 
 func (u *ResolveRunConfig) Do(ctx context.Context, owner kernel.OwnerID, choice domain.AgentChoice, ov domain.RunOverrides) (Resolved, error) {
@@ -131,7 +136,7 @@ func (u *ResolveRunConfig) source(ctx context.Context, owner kernel.OwnerID, c d
 		return v, nil, err
 	}
 	var d *domain.Draft
-	err := u.tx.do(ctx, func(r Repos) error {
+	err := u.tx.read(ctx, func(r Repos) error {
 		var err error
 		d, err = r.Drafts.Get(owner, c.UseDraft)
 		return err

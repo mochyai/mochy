@@ -1,13 +1,15 @@
 import { inject, shallowRef, type App, type InjectionKey, type ShallowRef } from 'vue'
 import type { AskUserAnswerPayload } from '@/features/chat/composables/askUserQuestion'
 import type { NativeAgentSelection } from '@/shared/types'
-import {
-  findAskUserCard,
-  type AskUserSubmitOutcome,
-} from '@/features/chat/composables/useAskUserCard'
+import { findAskUserCard } from '@/features/chat/composables/useAskUserCard'
 import { useSessionInbox } from '@/features/chat/composables/sessionInbox'
 import { selectionModel } from '@/features/chat/composables/chatRunHelpers'
-import type { useChat } from '@/features/chat/composables/useChat'
+import {
+  RECORDED_CHAT_ACTIONS,
+  type ChatActions,
+  type RecordedChatAction,
+  type ShellActions,
+} from '@/features/chat/composables/chatActions'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { useDraftStore } from '@/features/chat/stores/draftStore'
 import { shownMessages } from '@/features/chat/shownKey'
@@ -15,51 +17,8 @@ import { RECORDED_DRAFT_KEY } from './recordedDraft'
 import { openTurn, recordAction, type TurnEntry } from '@/shared/experience/recorder'
 import { isEphemeralConversationId } from '@/shared/utils/conversationId'
 
-// The one place user intents are named, recorded and replayed. The shell builds
-// one ChatActions and provides it; components call it, and replay calls the same
-// instance, so a recorded input and its replay share one entry and one check.
-// History loading is not an intent: routes and activity trigger it, and replay
-// reproduces those inputs instead.
-const SHELL_ACTIONS = [
-  'sendMessage',
-  'regenerateMessage',
-  'continueRun',
-  'compactRun',
-  'editMessage',
-  'switchMessageBranch',
-  // Picking a conversation-map node sets where the next send branches from.
-  'selectMapTarget',
-  'stopStreaming',
-] as const
-export const RECORDED_CHAT_ACTIONS = [
-  ...SHELL_ACTIONS,
-  // Queued turns: send now / after this run, withdraw, confirm-or-resend, refresh.
-  'setQueuedDelivery',
-  'withdrawQueued',
-  'retryQueued',
-  'reconcileQueue',
-  // The card's submit calls this; it drives the card the answer belongs to.
-  'answerQuestion',
-] as const
-type RecordedChatAction = (typeof RECORDED_CHAT_ACTIONS)[number]
-
-export type ShellActions = Pick<ReturnType<typeof useChat>, (typeof SHELL_ACTIONS)[number]>
-type Inbox = ReturnType<typeof useSessionInbox>
-interface QueueActions {
-  setQueuedDelivery: Inbox['setDelivery']
-  withdrawQueued: Inbox['withdraw']
-  retryQueued: Inbox['retry']
-  reconcileQueue: (conversationId: string) => Promise<boolean>
-}
-interface Handlers extends ShellActions, QueueActions {
-  answerQuestion: (
-    conversationId: string,
-    toolCallId: string,
-    answers: AskUserAnswerPayload[]
-  ) => Promise<AskUserSubmitOutcome>
-}
-// Keyed by the list, so every recorded name has a handler.
-export type ChatActions = { [K in RecordedChatAction]: Handlers[K] }
+export { RECORDED_CHAT_ACTIONS }
+export type { ChatActions, ShellActions }
 
 // A replay host provides this slot on its app; the shell fills it, so replayed
 // actions take the same handlers as clicks.

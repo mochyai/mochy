@@ -119,9 +119,13 @@ func TestHardBans(t *testing.T) {
 	}
 }
 
-var envReads = []string{"os.Getenv", "os.LookupEnv", "os.Environ", "os.ExpandEnv"}
+var envCalls = []string{
+	"os.Getenv", "os.LookupEnv", "os.Environ", "os.ExpandEnv",
+	"os.Setenv", "os.Unsetenv", "os.Clearenv",
+	"syscall.Getenv", "syscall.Setenv", "syscall.Unsetenv", "syscall.Clearenv",
+}
 
-// bans is pf's violations of the three rules for a package of role r; used
+// bans is pf's violations of the hard-ban rules for a package of role r; used
 // collects the backgroundRoots entries that matched.
 func bans(pf prodFile, r string, used map[string]bool) []string {
 	if r != "domain" && r != "app" {
@@ -129,15 +133,23 @@ func bans(pf prodFile, r string, used map[string]bool) []string {
 	}
 	var out []string
 	sels := pkgSelectors(pf.fset, pf.f)
-	for _, ref := range envReads {
+	for _, ref := range envCalls {
 		for _, pos := range sels[ref] {
 			out = append(out, pos+": "+ref+" in "+r+"; configuration comes in from cmd")
 		}
+	}
+	for _, pos := range sels["os.Exit"] {
+		out = append(out, pos+": os.Exit in "+r+"; only cmd exits the process")
 	}
 	if r == "domain" {
 		for _, s := range pf.f.Imports {
 			if p := strings.Trim(s.Path.Value, `"`); p == "log" || p == "log/slog" {
 				out = append(out, pf.fset.Position(s.Pos()).String()+": domain imports "+p+"; return what happened instead")
+			}
+		}
+		for _, ref := range []string{"context.Background", "context.TODO"} {
+			for _, pos := range sels[ref] {
+				out = append(out, pos+": "+ref+" in domain; domain starts no context of its own")
 			}
 		}
 	}
@@ -164,9 +176,13 @@ import (
 	"context"
 	"log/slog"
 	sys "os"
+	"syscall"
 )
 func f() {
 	_ = sys.Getenv("A")
+	_ = sys.Setenv("A", "1")
+	_ = syscall.Setenv("A", "1")
+	sys.Exit(1)
 	_ = context.Background()
 	slog.Info("x")
 }`
@@ -179,10 +195,10 @@ func f() {
 		pkg, rel string
 		want     []string
 	}{
-		{"conversation/domain", "conversation/domain/x.go", []string{"os.Getenv in domain", "domain imports log/slog"}},
-		{"run/app", "run/app/x.go", []string{"os.Getenv in app", "context.Background in app"}},
-		{"run/app/loop", "run/app/loop/x.go", []string{"os.Getenv in app", "context.Background in app"}},
-		{"host/app", "host/app/boot.go", []string{"os.Getenv in app"}},
+		{"conversation/domain", "conversation/domain/x.go", []string{"os.Getenv in domain", "os.Setenv in domain", "syscall.Setenv in domain", "os.Exit in domain", "domain imports log/slog", "context.Background in domain"}},
+		{"run/app", "run/app/x.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app"}},
+		{"run/app/loop", "run/app/loop/x.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app", "context.Background in app"}},
+		{"host/app", "host/app/boot.go", []string{"os.Getenv in app", "os.Setenv in app", "syscall.Setenv in app", "os.Exit in app"}},
 		{"store/app", "store/app/x.go", nil}, // L0: store is the engine, not a context
 		{"run/data", "run/data/x.go", nil},
 		{"host/wire", "host/wire/x.go", nil},

@@ -171,8 +171,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { ChevronRight, PencilLine } from '@/shared/icons'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
-import PillToggle, { type PillOption } from '@/components/chat/PillToggle.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
+import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import Collapse from '@/shared/ui/Collapse.vue'
 import { isPureImageModel } from '@/shared/models/imageCapabilities'
 import type { CompactionMode, ModelPreset } from '@/features/provider'

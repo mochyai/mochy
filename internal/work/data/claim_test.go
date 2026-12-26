@@ -23,12 +23,12 @@ var claimCases = []testCase{
 	{"BudgetSpentGoesDeadFenced", testDeadFenced},
 	{"TakeoverSpendsBudgetReleases", testTakeoverDead},
 	{"OwnAttemptEnd", testOwnEnd},
-	{"EndRedoneAfterUnknownCommit", testEndRedo},
 	{"EndTxInOwnersTx", testEndTx},
 	{"ProgressTxResetsFailures", testProgressTx},
 	{"CandidatesOneRead", testCandidatesOneRead},
 	{"CandidatesPastKeyHeldItems", testCandidatesPastKeyHeldItems},
 	{"ReleaseHintsReadyAtOnce", testReleaseHintsReadyAtOnce},
+	{"OrphansOrderAndUnbounded", testOrphansOrderAndUnbounded},
 }
 
 func succeeded() domain.Outcome { return domain.Outcome{Kind: domain.OutcomeSucceeded} }
@@ -252,4 +252,40 @@ func testReleaseHintsReadyAtOnce(t *testing.T, f *fx) {
 		t.Fatalf("Candidates after the release = %v, %v; want %s due at once", views, err, blocked)
 	}
 	f.acquire(t, blocked, "")
+}
+
+// testOrphansOrderAndUnbounded verifies Orphans returns more than 256 Running
+// items in deterministic (started_at, id) order so healthy in-process items
+// cannot crowd out real orphans behind them.
+func testOrphansOrderAndUnbounded(t *testing.T, f *fx) {
+	const total = 260
+	want := make([]domain.ItemID, 0, total)
+	for i := range total {
+		f.clock.AdvanceTo(f.clock.Now().Add(time.Microsecond))
+		id := f.enqueue(t, "job", fmt.Sprintf("orphan-%d", i))
+		f.acquire(t, id, "")
+		want = append(want, id)
+	}
+	views, err := f.st.Orphans(t.Context(), []domain.KindName{"job"})
+	if err != nil {
+		t.Fatalf("Orphans: %v", err)
+	}
+	if len(views) < total {
+		t.Fatalf("Orphans returned %d items, want at least %d", len(views), total)
+	}
+	pos := make(map[domain.ItemID]int, len(views))
+	for i, v := range views {
+		pos[v.ID] = i
+	}
+	prev := -1
+	for _, id := range want {
+		p, ok := pos[id]
+		if !ok {
+			t.Fatalf("Orphans missed item %s (got %d items)", id, len(views))
+		}
+		if p <= prev {
+			t.Fatalf("Orphans order violated at %s: pos %d after %d", id, p, prev)
+		}
+		prev = p
+	}
 }

@@ -62,14 +62,14 @@ func (l *loop) BeforeModelRewriteState(ctx context.Context, st *adk.ChatModelAge
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.isPureImage() {
-		a.checkPrefix(ctx, plan)
-	}
-	a.openRound()
-	msgs, oversized, err := a.materialize(plan, l.linksImages)
+	msgs, oversized, projected, err := a.materializeProjected(plan, l.linksImages, false)
 	if err != nil {
 		return ctx, st, err
 	}
+	if !a.isPureImage() {
+		a.checkPrefix(ctx, plan, projected)
+	}
+	a.openRound()
 	a.oversized = oversized
 	st.Messages = msgs
 	return ctx, st, nil
@@ -99,7 +99,7 @@ func (l *loop) AfterModelRewriteState(ctx context.Context, st *adk.ChatModelAgen
 	if len(out.ToolCalls) > 0 {
 		// The batch opens before its executions are taken, so a send-now
 		// moves a call still starting too.
-		a.sendNow = a.d.batches.begin(a.spec.Exec)
+		a.sendNow = a.d.batches.begin(a.spec.Exec, a.spec.Lease.Gen)
 	}
 	keys := make([]domain.CallKey, len(out.ToolCalls))
 	for i := range out.ToolCalls {

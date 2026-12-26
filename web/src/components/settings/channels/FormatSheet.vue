@@ -90,7 +90,7 @@
 import { ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import type { ProviderEndpoint, ProviderEndpoints } from '@/features/provider'
 import {
   endpointCheck,

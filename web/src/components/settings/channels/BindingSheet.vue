@@ -93,9 +93,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, PencilLine } from '@/shared/icons'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
-import PillToggle from '@/components/chat/PillToggle.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
+import PillToggle from '@/shared/ui/PillToggle.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import {
   bindingKey,
   channelIdProblem,

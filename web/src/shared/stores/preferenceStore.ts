@@ -1,6 +1,7 @@
 import { setRecordingConsent } from '@/shared/experience/recorder'
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import type { ThemeMode } from '@/shared/types'
 import {
   DEFAULT_ACCENT,
@@ -393,6 +394,7 @@ export const usePreferenceStore = defineStore('preference', () => {
     titleSummaryModel.value = ''
     memoryLoaded.value = false
   }
+  onScopeDispose(onAccountReset(resetServerPreferences), true)
   /** Re-read one preference domain or all three ('*'); partial failures or superseded topics preserve newer values. */
   const reloadPreferenceTopic = async (
     topic: PreferenceTopic,

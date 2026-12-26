@@ -34,8 +34,9 @@ func globLines(t *testing.T, s *session, a map[string]any) []string {
 }
 
 // Port of TestGlob_BraceExpansion* and the rg flags: braces expanded, no
-// ignore files, hidden files included, oldest first, names at any depth.
-func TestGlobMatchesOldestFirst(t *testing.T) {
+// ignore files, hidden files included, newest first (mtime descending), names
+// at any depth.
+func TestGlobMatchesNewestFirst(t *testing.T) {
 	t.Parallel()
 	s := newSession(t)
 	for i, f := range []string{"z/new.ts", ".hidden.js", "ignored.js", "a.go", ".gitignore"} {
@@ -45,7 +46,7 @@ func TestGlobMatchesOldestFirst(t *testing.T) {
 	s.put(t, ".gitignore", "ignored.js\n")
 	s.touch(t, ".gitignore", 0)
 	got := strings.Join(globLines(t, s, args("pattern", "**/*.{js,ts}")), ",")
-	if got != "ignored.js,.hidden.js,z/new.ts" {
+	if got != "z/new.ts,.hidden.js,ignored.js" {
 		t.Fatalf("got %s", got)
 	}
 	if got := strings.Join(globLines(t, s, args("pattern", "*.ts")), ","); got != "z/new.ts" {
@@ -60,7 +61,7 @@ func TestGlobMatchesOldestFirst(t *testing.T) {
 	}
 }
 
-// Port of TestGlob_Truncation: 150 files give the 100 oldest and the note.
+// Port of TestGlob_Truncation: 150 files give the 100 newest and the note.
 func TestGlobTruncation(t *testing.T) {
 	t.Parallel()
 	s := newSession(t)
@@ -70,7 +71,7 @@ func TestGlobTruncation(t *testing.T) {
 		s.touch(t, f, i)
 	}
 	lines := globLines(t, s, args("pattern", "*.txt"))
-	if len(lines) != 101 || lines[0] != "f000.txt" || lines[99] != "f099.txt" ||
+	if len(lines) != 101 || lines[0] != "f149.txt" || lines[99] != "f050.txt" ||
 		lines[100] != "(Results are truncated. Consider using a more specific path or pattern.)" {
 		t.Fatalf("got %d lines: first %q, last %q", len(lines), lines[0], lines[len(lines)-1])
 	}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchWithPolicy } from '@/shared/api/request'
-import { streamSse } from '@/shared/api/sse/sseClient'
+import { DEFAULT_SSE_IDLE_TIMEOUT_MS, streamSse } from '@/shared/api/sse/sseClient'
 
 vi.mock('@/shared/api/request', () => ({
   fetchWithPolicy: vi.fn(),
@@ -164,5 +164,64 @@ describe('streamSse', () => {
       id: undefined,
       retry: undefined,
     })
+  })
+
+  it('aborts a silent half-open stream after idleTimeoutMs with a retryable timeout error', async () => {
+    vi.useFakeTimers()
+    try {
+      const cancel = vi.fn().mockResolvedValue(undefined)
+      const read = vi.fn().mockReturnValue(new Promise(() => {}))
+      vi.mocked(fetchWithPolicy).mockResolvedValue({
+        body: { getReader: () => ({ read, cancel }) },
+      } as unknown as Response)
+
+      const promise = streamSse('http://localhost/sse', {}, { idleTimeoutMs: 500 })
+      const rejection = expect(promise).rejects.toMatchObject({
+        name: 'ApiClientError',
+        kind: 'timeout',
+        retryable: true,
+      })
+
+      await vi.advanceTimersByTimeAsync(500)
+      await rejection
+      expect(cancel).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resets the idle watchdog on every chunk including keepalive comments', async () => {
+    vi.useFakeTimers()
+    try {
+      const cancel = vi.fn().mockResolvedValue(undefined)
+      const keepalive = new TextEncoder().encode(': keepalive\n\n')
+      let deliver!: (r: ReadableStreamReadResult<Uint8Array>) => void
+      const read = vi.fn().mockImplementation(
+        () =>
+          new Promise<ReadableStreamReadResult<Uint8Array>>((resolve) => {
+            deliver = resolve
+          })
+      )
+      vi.mocked(fetchWithPolicy).mockResolvedValue({
+        body: { getReader: () => ({ read, cancel }) },
+      } as unknown as Response)
+
+      const onComplete = vi.fn()
+      const promise = streamSse('http://localhost/sse', {}, { idleTimeoutMs: 1000, onComplete })
+
+      await vi.advanceTimersByTimeAsync(900)
+      deliver({ done: false, value: keepalive })
+      await Promise.resolve()
+
+      await vi.advanceTimersByTimeAsync(900)
+      expect(cancel).not.toHaveBeenCalled()
+
+      deliver({ done: true, value: undefined })
+      await promise
+      expect(onComplete).toHaveBeenCalledOnce()
+      expect(DEFAULT_SSE_IDLE_TIMEOUT_MS).toBe(45_000)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

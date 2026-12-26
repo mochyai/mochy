@@ -79,6 +79,10 @@ func (t taskTail) SubscribeStream(_ context.Context, _ kernel.ExecID) (<-chan st
 	return make(chan struct{}), nil, func() {}
 }
 
+func (t taskTail) ByIDsAt(context.Context, store.Snapshot, []kernel.ExecID) ([]*domain.Execution, error) {
+	return nil, app.ErrInvalidDeps
+}
+
 func (f *taskFake) Save(_ context.Context, e *domain.Execution, _ app.Version, evs ...domain.Event) error {
 	sn := e.Snapshot()
 	if f.endOnStop[sn.ID] && sn.State == domain.StateStopping {

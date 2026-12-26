@@ -126,6 +126,7 @@ func plural(n int, word string) string {
 const (
 	maxAttachmentGrepBytes   = 100 << 20
 	maxAttachmentOutputBytes = 2 << 20
+	maxGrepContext           = 1000
 )
 
 // GrepAttachmentReader runs a pure-Go regex search matching rg's flags and
@@ -169,7 +170,7 @@ func grepAttachmentStream(a GrepArgs, re *regexp.Regexp, display string, r io.Re
 	showLineNum := a.LineNumbers == nil || *a.LineNumbers
 	var prev []numberedLine
 	if mode == GrepContent && before > 0 {
-		prev = make([]numberedLine, 0, before)
+		prev = make([]numberedLine, 0, min(before, 256))
 	}
 
 	br := bufio.NewReader(io.LimitReader(r, maxAttachmentGrepBytes+1))
@@ -315,11 +316,14 @@ func grepAttachmentMultiline(a GrepArgs, re *regexp.Regexp, display, text string
 }
 
 func grepContext(a GrepArgs) (before, after int) {
-	before, after = max(intOf(a.Before), 0), max(intOf(a.After), 0)
+	clamp := func(v int) int { return min(max(v, 0), maxGrepContext) }
+	before, after = clamp(intOf(a.Before)), clamp(intOf(a.After))
 	if c := intOf(a.Context); c > 0 {
+		c = clamp(c)
 		return c, c
 	}
 	if c := intOf(a.ContextC); c > 0 {
+		c = clamp(c)
 		return c, c
 	}
 	return before, after

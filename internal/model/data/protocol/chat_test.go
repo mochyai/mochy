@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/data/protocol"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -95,12 +96,19 @@ func TestChatGenerateCalls(t *testing.T) {
 	}
 }
 
-// A streamed request asks for the stream and its usage, as the SDK sends
-// stream; a non-streamed one keeps the channel's own stream param.
+// A streamed request asks for the stream and its usage, and channel Params
+// cannot overwrite protocol-managed fields such as stream, model, messages,
+// tools, tool_choice, or stream_options.
 func TestChatStreamFlag(t *testing.T) {
 	t.Parallel()
+	for _, k := range []string{"model", "messages", "tools", "tool_choice", "stream", "stream_options"} {
+		if _, err := (protocol.Models{}).New(t.Context(), domain.FormatOpenAI,
+			app.ModelConfig{Upstream: "m", Params: domain.DialectParams{k: "x"}}, nil); err == nil {
+			t.Fatalf("chat param %q was not refused", k)
+		}
+	}
 	up := newNative(t, chatSSE(`{"id":"r","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`, "[DONE]"))
-	cfg := app.ModelConfig{Upstream: "m", Params: domain.DialectParams{"stream": "false"}}
+	cfg := app.ModelConfig{Upstream: "m"}
 	if _, err := call(t, up.attempt(domain.FormatOpenAI, cfg), true, hi()); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +121,7 @@ func TestChatStreamFlag(t *testing.T) {
 	if _, err := call(t, up.attempt(domain.FormatOpenAI, cfg), false, hi()); err != nil {
 		t.Fatal(err)
 	}
-	if req := up.requests()[0]; req.Body["stream"] != "false" || req.Body["stream_options"] != nil {
+	if req := up.requests()[0]; req.Body["stream"] != nil || req.Body["stream_options"] != nil {
 		t.Fatalf("generate request %s", req.Raw)
 	}
 }

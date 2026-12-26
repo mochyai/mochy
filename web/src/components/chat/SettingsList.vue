@@ -174,7 +174,7 @@ import {
 import { deploymentPageLocation, resolveStandalonePage, useDeploymentUI } from '@/extensions/ui'
 import { fetchBackendVersion } from '@/shared/api/systemApi'
 import { officialChannelExhausted, useOfficialChannelStore } from '@/features/provider'
-import AgentSymbol from './AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { useUserProfile } from '@/features/auth/composables/useUserProfile'
 import type { SettingsSection } from '@/shared/composables/useDestinationNav'

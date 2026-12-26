@@ -436,6 +436,24 @@ describe('playing a turn', () => {
     expect(w.get('[role="alert"]').text()).toBe('回放与录制不一致：x')
     expect(replay.of('experience:control').at(-1)).toMatchObject({ paused: true })
   })
+
+  it('steps across very large recordings without overflowing the call stack', async () => {
+    const w = await mountLab()
+    const replay = await openTurn(w)
+    await replay.send({ type: 'experience:loaded' })
+    await replay.send({ type: 'experience:ready' })
+    const largeStages = Array.from({ length: 150_000 }, (_, i) => ({
+      at: 500 + i,
+      label: `s-${i}`,
+    }))
+    await replay.send({ type: 'experience:stages', stages: largeStages })
+    await replay.send({ type: 'experience:position', elapsed: 499 })
+
+    await button(w, '下一事件').trigger('click')
+    const last = replay.of('experience:control').at(-1)
+    expect(last).toMatchObject({ paused: true })
+    expect((last as { step?: number })?.step).toBeCloseTo(1.01, 2)
+  })
 })
 
 describe('locating', () => {

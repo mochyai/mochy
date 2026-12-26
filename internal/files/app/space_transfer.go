@@ -25,7 +25,7 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 		return nil, domain.ErrInvalidDeclaration
 	}
 	var loaded []domain.Object
-	err := s.tx.do(ctx, func(st Store) (err error) {
+	err := s.tx.read(ctx, func(st Store) (err error) {
 		loaded = nil
 		loaded, err = st.Objects(owner, ids)
 		return err
@@ -98,7 +98,7 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 			candidates = append(candidates, pl.CandidateRelease...)
 		}
 		if len(candidates) > 0 {
-			if err := s.cfg.releaseCandidates(st, owner, candidates, now); err != nil {
+			if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
 				return err
 			}
 		}

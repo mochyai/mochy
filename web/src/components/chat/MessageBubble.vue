@@ -13,9 +13,10 @@ import {
   useId,
   watch,
 } from 'vue'
-import { Lightbulb, ChevronRight, ChevronDown, ChevronUp } from '@/shared/icons'
 import MessageSenderHeader from './messageBubble/MessageSenderHeader.vue'
 import AssistantBranchPager from './messageBubble/AssistantBranchPager.vue'
+import MessageReasoningSection from './messageBubble/MessageReasoningSection.vue'
+import MessageHiddenContext from './messageBubble/MessageHiddenContext.vue'
 import StallPill from './messageBubble/StallPill.vue'
 import RunTrouble from './RunTrouble.vue'
 import { RUN_TROUBLE } from './runTrouble'
@@ -46,12 +47,7 @@ import type { ToolCallState } from '@/features/chat/types'
 import { useBubbleResizeMotion } from './useBubbleResizeMotion'
 import { useToolBubbleWidthMotion } from './useToolBubbleWidthMotion'
 import { useToolBubbleMotion } from './useToolBubbleMotion'
-import {
-  ENTER_MS,
-  useFlowEnterMotion,
-  useFoldHeight,
-  useReasoningHeightMotion,
-} from './useFlowEnterMotion'
+import { ENTER_MS, useFlowEnterMotion } from './useFlowEnterMotion'
 import { TEXT_LEAD_SPACE, useTextBubbleMotion } from './messageBubble/useTextBubbleMotion'
 import { useAssistantHandoff } from './messageBubble/useAssistantHandoff'
 import { reasoningLabel } from './messageBubble/reasoningLabel'
@@ -75,7 +71,7 @@ import {
 import { useModelManagement } from '@/features/chat/composables/useModelManagement'
 import { sanitizeMarkdownHtml } from '@/shared/lib/markdownSanitizer'
 import { provideRetainedRow, useRetainedRef } from './retainedState'
-import { FLOW_EASING, MOTION, layoutDuration } from '@/shared/motion/tokens'
+import { FLOW_EASING, layoutDuration } from '@/shared/motion/tokens'
 import { toolBubbleEnteringKey } from './toolCall/useToolAutoDisclosure'
 import StreamWaitingDots from './StreamWaitingDots.vue'
 import ChatImages from './image/ChatImages.vue'
@@ -87,7 +83,6 @@ import { useMessageImages } from './image/useMessageImages'
 import AssistantMarkdownSegments from './messageBubble/AssistantMarkdownSegments.vue'
 import { useMarkdownAttachments } from './messageBubble/useMarkdownAttachments'
 import { useReplySplit } from './messageBubble/replySplit'
-import { useHiddenContextFold } from './messageBubble/useHiddenContextFold'
 
 const { isDark } = useTheme()
 const { getModelById } = useModelManagement()
@@ -377,13 +372,11 @@ const contentStreamRef = computed(() =>
 const displayReasoning = computed(() =>
   holdTrailingMarker(streamedReasoning.value, reasoningLive.value)
 )
-const reasoningStreamRef = ref<HTMLElement>()
+const reasoningSectionRef = ref<InstanceType<typeof MessageReasoningSection> | null>(null)
+const reasoningStreamRef = computed(() => reasoningSectionRef.value?.streamRef)
 // Reasoning's caret element, and whether the reply's caret has taken over from it.
-const reasoningCaretEl = ref<HTMLElement>()
+const reasoningCaretEl = computed(() => reasoningSectionRef.value?.caretEl)
 const reasoningCaretHanded = ref(false)
-// Set once the reasoning shell's motion exists (below); a caret moving before it is
-// a caret with no shell to keep it inside.
-let reasoningCaretMoved = () => {}
 // Thinking again (a reply cut short by more reasoning in the same row): its caret is back.
 watch(isThinking, (thinking) => thinking && (reasoningCaretHanded.value = false))
 // A row new to the reader shows text it already has as appearing (lined in), not history.
@@ -409,7 +402,7 @@ const reasoningPresentation = useSmoothStreamPresentation({
   land: animateInitialReasoning,
   catchUp: () => reasoningView.value?.fastForward === true,
   // The shell keeps the caret's line inside it (useReasoningHeightMotion).
-  onCaretMove: () => reasoningCaretMoved(),
+  onCaretMove: () => reasoningSectionRef.value?.onCaretMove(),
 })
 // Typed out means on screen: released by the typewriter and reached by the caret (its
 // last glyph has begun to fade in). Reasoning a successor cuts off types out what it
@@ -475,12 +468,13 @@ watch(reasoningEnded, (ended) => {
 })
 onUnmounted(() => clearTimeout(foldTimer))
 
+const hiddenContextRef = ref<InstanceType<typeof MessageHiddenContext> | null>(null)
 // Sync reasoning sections when user toggles the setting
 watch(secondaryLongContentAutoCollapse, (autoCollapse) => {
   if (!hasReasoning.value || isThinking.value) return
   reasoningReaderChoice.value = null
   reasoningAutoCollapsed.value = autoCollapse
-  if (isHidden.value) isHiddenCollapsed.value = autoCollapse
+  if (isHidden.value) hiddenContextRef.value?.setCollapsed(autoCollapse)
 })
 
 // "可见"负载：工具调用立即可见；正文必须等打字机吐出首字（contentActive）才算可见。
@@ -559,6 +553,9 @@ const reasoningCursor = useStreamCursor({
   pending: reasoningPending,
   displayed: displayReasoning,
 })
+// Stable sanitizer reference so body token updates do not force reasoning MdPreview to re-sanitize.
+const reasoningSanitize = (html: string) =>
+  reasoningCursor.trackRenderedHtml(reasoningPresentation.renderHtml(html))
 
 const assistantHandoffActive = ref(false)
 const { active: toolDetailsMotionActive } = useToolBubbleMotion()
@@ -701,25 +698,6 @@ const leaveTool = (element: Element, done: () => void) => {
     if (leavingTools === 0) retainingTools.value = false
   })
 }
-const reasoningShell = ref<HTMLElement | null>(null)
-const reasoningInner = ref<HTMLElement | null>(null)
-const reasoningFoldBody = ref<HTMLElement | null>(null)
-reasoningCaretMoved = useReasoningHeightMotion(reasoningShell, reasoningInner)
-// The body folds on the layout spring over its height (useFoldHeight); the display
-// sequencer plays on at REASONING_COLLAPSE_MS, when it reads as done, under its tail.
-useFoldHeight(reasoningFoldBody, isReasoningCollapsed, reasoningShell)
-// The compact header growing in over it runs the same curve for the same distance,
-// taken before the patch that flips it (pre flush).
-const reasoningFoldDuration = ref(MOTION.layout.duration)
-watch(
-  isReasoningCollapsed,
-  () => (reasoningFoldDuration.value = layoutDuration(reasoningShell.value?.offsetHeight ?? 0)),
-  { flush: 'pre' }
-)
-const reasoningFoldStyle = computed(() => ({
-  transitionDuration: `${reasoningFoldDuration.value}ms`,
-  transitionTimingFunction: 'var(--motion-layout)',
-}))
 watch(
   handoffActive,
   (active) => {
@@ -733,17 +711,6 @@ defineExpose({ markdownContentRef, bubbleRef })
 
 const isHidden = computed(() => !!message.value.hidden)
 const noticeLabel = computed(() => systemNoticeLabel(message.value))
-// Unrecognized injected text renders as markdown, with its tags shown literally.
-const hiddenMarkdown = computed(() =>
-  (message.value.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-)
-const hiddenContentRef = ref<HTMLElement>()
-const { isCollapsed: isHiddenCollapsed, toggle: toggleHidden } = useHiddenContextFold(
-  hiddenContentRef,
-  () => secondaryLongContentAutoCollapse.value
-)
-// Recognized notices render as a pill; this fold only sees what was not recognized.
-const hiddenNoticeLabel = computed(() => (message.value.notice ? '后台任务通知' : 'system context'))
 
 const BUBBLE_BASE_CLASS = 'relative px-4 py-2 text-sm shadow-bubble'
 
@@ -888,126 +855,28 @@ watch(
 
     <!-- Reasoning/Thinking Section (only for assistant messages with reasoning) -->
     <!-- 思考区域独立于气泡，有思考内容时就显示 -->
-    <Transition
-      :css="false"
-      @before-enter="reasoningEntry.beforeEnter"
-      @enter="reasoningEntry.enter"
-      @enter-cancelled="reasoningEntry.cancel"
-    >
-      <div
-        v-if="!isUser && hasVisibleReasoning"
-        data-message-chrome
-        class="reasoning-section mb-1 ml-1"
-      >
-        <div class="flow-root">
-          <!-- 带标题模式：header 始终可见 -->
-          <div
-            v-if="reasoningShowHeader"
-            class="flex items-center gap-1.5 mb-1 cursor-pointer select-none"
-            @click="setReasoningCollapsed(!isReasoningCollapsed)"
-          >
-            <Lightbulb
-              class="w-4 h-4 -translate-y-px text-ink-3"
-              :class="{ 'animate-pulse motion-reduce:animate-none': isThinking }"
-            />
-            <span class="text-xs text-ink-3">
-              {{ isThinking ? '思考中' : reasoningTitle }}
-            </span>
-            <component
-              :is="isReasoningCollapsed ? ChevronRight : ChevronDown"
-              class="w-3 h-3 text-ink-3"
-            />
-          </div>
-
-          <!-- Compact header grows in while the body folds away, without a header-height jump. -->
-          <div
-            v-else
-            class="grid transition-[grid-template-rows,opacity] motion-reduce:transition-none"
-            :style="reasoningFoldStyle"
-            :class="
-              isReasoningCollapsed ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-            "
-            :inert="!isReasoningCollapsed"
-            :aria-hidden="!isReasoningCollapsed"
-          >
-            <div class="min-h-0 overflow-hidden">
-              <div
-                class="flex items-center gap-1.5 mb-1 cursor-pointer select-none"
-                @click="setReasoningCollapsed(false)"
-              >
-                <Lightbulb class="w-4 h-4 -translate-y-px text-ink-3" />
-                <span class="text-xs text-ink-3">{{ reasoningTitle }}</span>
-                <ChevronRight class="w-3 h-3 text-ink-3" />
-              </div>
-            </div>
-          </div>
-
-          <!-- 内容区：grid 高度动画 -->
-          <div
-            ref="reasoningFoldBody"
-            class="reasoning-collapse-wrapper grid"
-            :class="isReasoningCollapsed ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'"
-          >
-            <div class="overflow-hidden">
-              <div
-                ref="reasoningShell"
-                class="reasoning-content overflow-hidden border-l-2 border-muted-foreground/30 pl-3 ml-0.5"
-              >
-                <div
-                  ref="reasoningInner"
-                  class="reasoning-markdown-content flow-root text-xs text-ink-3"
-                >
-                  <div ref="reasoningStreamRef" class="smooth-stream-text">
-                    <MdPreview
-                      :editor-id="reasoningPreviewId"
-                      :model-value="displayReasoning"
-                      :sanitize="
-                        (html) =>
-                          reasoningCursor.trackRenderedHtml(reasoningPresentation.renderHtml(html))
-                      "
-                      :theme="markdownTheme"
-                      language="zh-CN"
-                      :show-code-row-number="false"
-                      code-theme="github"
-                      preview-theme="default"
-                      :custom-icon="markdownIcons"
-                      :code-foldable="false"
-                    />
-                    <span
-                      v-show="
-                        reasoningCursor.visible.value &&
-                        reasoningPresentation.positioned.value &&
-                        !reasoningCaretHanded
-                      "
-                      ref="reasoningCaretEl"
-                      class="stream-cursor stream-cursor-muted"
-                      :class="{
-                        'is-typing': reasoningCursor.typing.value,
-                        'is-stalled': reasoningCursor.stalled.value,
-                        'is-exiting': reasoningCursor.exiting.value,
-                      }"
-                      :style="cursorExitStyle"
-                      aria-hidden="true"
-                      ><span class="stream-cursor-ink"
-                    /></span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 简洁模式展开态：悬浮显示的收起按钮 -->
-          <button
-            v-if="!reasoningShowHeader && !isReasoningCollapsed && !isThinking"
-            class="reasoning-collapse-btn"
-            aria-label="收起思考过程"
-            @click.stop="setReasoningCollapsed(true)"
-          >
-            <ChevronUp class="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-    </Transition>
+    <MessageReasoningSection
+      ref="reasoningSectionRef"
+      :visible="!isUser && hasVisibleReasoning"
+      :preview-id="reasoningPreviewId"
+      :display-reasoning="displayReasoning"
+      :sanitize="reasoningSanitize"
+      :markdown-theme="markdownTheme"
+      :is-thinking="isThinking"
+      :reasoning-title="reasoningTitle"
+      :show-header="reasoningShowHeader"
+      :collapsed="isReasoningCollapsed"
+      :cursor-visible="reasoningCursor.visible.value && reasoningPresentation.positioned.value"
+      :cursor-typing="reasoningCursor.typing.value"
+      :cursor-stalled="reasoningCursor.stalled.value"
+      :cursor-exiting="reasoningCursor.exiting.value"
+      :cursor-exit-style="cursorExitStyle"
+      :caret-handed="reasoningCaretHanded"
+      :on-before-enter="reasoningEntry.beforeEnter"
+      :on-enter="reasoningEntry.enter"
+      :on-enter-cancelled="reasoningEntry.cancel"
+      @update:collapsed="setReasoningCollapsed"
+    />
 
     <div
       v-if="isUser && message.attachments?.length"
@@ -1279,38 +1148,15 @@ watch(
     <SystemNoticePill v-if="noticeLabel" :label="noticeLabel" :raw="message.content" />
 
     <!-- Other hidden message: system-injected content, fade-truncated like CollapsibleContent -->
-    <div
+    <MessageHiddenContext
       v-else-if="isHidden"
-      class="max-w-[95%] md:max-w-[85%] text-ink-3 text-sm cursor-pointer select-none"
-      @click="toggleHidden"
-    >
-      <div
-        ref="hiddenContentRef"
-        class="hidden-context-fold markdown-content relative"
-        :class="isHiddenCollapsed ? 'is-collapsed max-h-[3.5rem] overflow-hidden' : ''"
-      >
-        <MdPreview
-          :editor-id="previewId"
-          :model-value="hiddenMarkdown"
-          :sanitize="sanitizeMarkdownHtml"
-          :theme="markdownTheme"
-          language="zh-CN"
-          :show-code-row-number="false"
-          code-theme="github"
-          preview-theme="default"
-          :custom-icon="markdownIcons"
-          :code-foldable="false"
-        />
-      </div>
-      <div v-if="isHiddenCollapsed" class="flex items-center gap-0.5 text-xs text-ink-3 mt-0.5">
-        <ChevronDown class="w-3 h-3" />
-        <span>{{ hiddenNoticeLabel }}</span>
-      </div>
-      <div v-else class="flex items-center gap-0.5 text-xs text-ink-3 mt-0.5">
-        <ChevronUp class="w-3 h-3" />
-        <span>收起</span>
-      </div>
-    </div>
+      ref="hiddenContextRef"
+      :editor-id="previewId"
+      :content="message.content"
+      :notice="message.notice"
+      :markdown-theme="markdownTheme"
+      :auto-collapse="secondaryLongContentAutoCollapse"
+    />
 
     <!-- User Bubble -->
     <!-- Text and its actions pop together from the bubble's tail corner: the row's bottom
@@ -1422,26 +1268,5 @@ watch(
 [data-message-surface]:focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
-}
-
-/* Hidden context fades out over the bottom 2.45rem of its 3.5rem fold (black 30% →
- * transparent). Opened, the fade is pushed below the box, so it slides out with the
- * fold instead of switching off in the first frame. */
-.hidden-context-fold {
-  --hidden-fade: 2.45rem;
-  mask-image: linear-gradient(to bottom, black calc(100% - var(--hidden-fade)), transparent 100%);
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    black calc(100% - var(--hidden-fade)),
-    transparent 100%
-  );
-  mask-repeat: no-repeat;
-  -webkit-mask-repeat: no-repeat;
-  mask-size: 100% calc(100% + var(--hidden-fade));
-  -webkit-mask-size: 100% calc(100% + var(--hidden-fade));
-}
-.hidden-context-fold.is-collapsed {
-  mask-size: 100% 100%;
-  -webkit-mask-size: 100% 100%;
 }
 </style>

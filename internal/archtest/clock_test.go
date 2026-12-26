@@ -22,8 +22,9 @@ import (
 // may take it.
 var (
 	strictBanned = []string{"time.Now", "time.Since", "time.Until", "time.After", "time.AfterFunc",
-		"time.NewTimer", "time.NewTicker", "time.Tick", "time.Sleep", "context.WithDeadline", "context.WithTimeout"}
-	dataAllowed = []string{"time.NewTimer", "time.NewTicker", "time.Sleep", "context.WithTimeout"}
+		"time.NewTimer", "time.NewTicker", "time.Tick", "time.Sleep",
+		"context.WithDeadline", "context.WithDeadlineCause", "context.WithTimeout", "context.WithTimeoutCause"}
+	dataAllowed = []string{"time.NewTimer", "time.NewTicker", "time.Sleep", "context.WithTimeout", "context.WithTimeoutCause"}
 )
 
 // mechanismTempo lists the app-layer waits that are mechanism tempo in real
@@ -198,9 +199,14 @@ func f(ctx context.Context) {
 		{"machine/hostexec", "time.Now", true},
 		{"activity/sse", "time.Since", true},
 		{"run/app", "context.WithTimeout", true},
+		{"run/app", "context.WithTimeoutCause", true},
 		{"execution/data", "context.WithTimeout", false},
+		{"execution/data", "context.WithTimeoutCause", false},
 		{"machine/ws", "context.WithTimeout", false},
+		{"machine/ws", "context.WithTimeoutCause", false},
+		{"host/app", "context.WithDeadlineCause", true},
 		{"execution/data", "context.WithDeadline", true},
+		{"execution/data", "context.WithDeadlineCause", true},
 		{"cmd/mochy", "time.Now", false},
 		{"agent/contracttest", "time.Now", false},
 	}

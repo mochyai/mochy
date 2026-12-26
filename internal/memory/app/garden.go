@@ -108,7 +108,7 @@ func (s *Service) syncGardenScheduleAfterRefresh(ctx context.Context, o kernel.O
 	if err != nil || !stale || curGS.BaselineRunID == "" {
 		return err
 	}
-	return s.inEpoch(ctx, o, scopeID, expectedEpoch, func(txCtx context.Context, tx store.Tx, _ Repos) error {
+	return s.inEpoch(ctx, o, scopeID, expectedEpoch, func(txCtx context.Context, tx store.Tx, _ Repos, _ domain.MemoryState) error {
 		return s.scheduleRefreshTx(txCtx, tx, o, scopeID, expectedEpoch, now)
 	})
 }

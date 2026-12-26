@@ -10,6 +10,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	maxYAMLDepth = 16
+	maxYAMLNodes = 4096
+)
+
 // SkillManifest holds the optional display fields of a SKILL.md.
 type SkillManifest struct {
 	License, Compatibility string
@@ -54,15 +59,15 @@ func SkillWarnings(dir string, s domain.Skill, content []byte) []error {
 // Keys the skill does not use are ignored; a fence line is "---" with an
 // optional trailing comment.
 func parseFrontMatter(content []byte) (domain.SkillFront, string, error) {
+	fail := func(err error) (domain.SkillFront, string, error) {
+		return domain.SkillFront{}, "", fmt.Errorf("%w: %w", domain.ErrSkillManifest, err)
+	}
 	text := strings.ReplaceAll(strings.TrimPrefix(string(content), "\uFEFF"), "\r\n", "\n")
 	lines := strings.Split(strings.TrimLeft(text, " \t\n"), "\n")
 	fence := func(line string) bool {
 		rest, ok := strings.CutPrefix(line, "---")
 		rest = strings.TrimLeft(rest, " \t")
 		return ok && (rest == "" || strings.HasPrefix(rest, "#"))
-	}
-	fail := func(err error) (domain.SkillFront, string, error) {
-		return domain.SkillFront{}, "", fmt.Errorf("%w: %w", domain.ErrSkillManifest, err)
 	}
 	if !fence(lines[0]) {
 		return fail(fmt.Errorf("missing front matter"))
@@ -74,13 +79,53 @@ func parseFrontMatter(content []byte) (domain.SkillFront, string, error) {
 	end++
 	block := strings.Join(lines[1:end], "\n") + "\n"
 	var f domain.SkillFront
-	if err := yaml.Unmarshal([]byte(block), &f); err != nil {
+	if err := decodeFrontYAML([]byte(block), &f); err != nil {
 		f = domain.SkillFront{}
-		if yaml.Unmarshal([]byte(fixUnquotedColons(block)), &f) != nil {
+		if decodeFrontYAML([]byte(fixUnquotedColons(block)), &f) != nil {
 			return fail(err)
 		}
 	}
 	return f, strings.TrimSpace(strings.Join(lines[end+1:], "\n")), nil
+}
+
+// decodeFrontYAML parses YAML into an AST first, rejecting aliases, deep
+// nesting, and excessive nodes before decoding so alias-expansion bombs cannot
+// allocate unbounded memory.
+func decodeFrontYAML(raw []byte, out *domain.SkillFront) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	nodes := 0
+	if err := checkYAMLNode(&doc, 0, &nodes); err != nil {
+		return err
+	}
+	if doc.Kind == 0 {
+		return nil
+	}
+	return doc.Decode(out)
+}
+
+func checkYAMLNode(n *yaml.Node, depth int, count *int) error {
+	if n == nil {
+		return nil
+	}
+	if depth > maxYAMLDepth {
+		return fmt.Errorf("front matter YAML nesting exceeds %d", maxYAMLDepth)
+	}
+	*count++
+	if *count > maxYAMLNodes {
+		return fmt.Errorf("front matter YAML exceeds %d nodes", maxYAMLNodes)
+	}
+	if n.Kind == yaml.AliasNode {
+		return fmt.Errorf("YAML aliases are not allowed in skill front matter")
+	}
+	for _, child := range n.Content {
+		if err := checkYAMLNode(child, depth+1, count); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fixUnquotedColons quotes the top-level plain scalars whose value holds a

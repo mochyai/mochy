@@ -9,6 +9,15 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 )
 
+func isRefusedVirtualPath(clean string) bool {
+	top, _, _ := strings.Cut(strings.TrimPrefix(clean, "/"), "/")
+	switch top {
+	case "proc", "sys", "dev":
+		return true
+	}
+	return false
+}
+
 // The browser uses slash paths on every client. A Windows drive is shown
 // as /C:/... in the navigation hierarchy, but sent to the device as C:/....
 func (w *world) browserTarget(ctx context.Context, name string) (execenv.Target, error) {
@@ -16,18 +25,27 @@ func (w *world) browserTarget(ctx context.Context, name string) (execenv.Target,
 		return execenv.Target{}, execenv.ErrPathRefused
 	}
 	name = path.Clean(name)
-	top, _, _ := strings.Cut(strings.TrimPrefix(name, "/"), "/")
-	switch top {
-	case "proc", "sys", "dev":
+	if isRefusedVirtualPath(name) {
 		return execenv.Target{}, execenv.ErrPathRefused
 	}
+	top, _, _ := strings.Cut(strings.TrimPrefix(name, "/"), "/")
 	if w.windows && len(top) == 2 && top[1] == ':' {
 		name = strings.TrimPrefix(name, "/")
 		if name == top {
 			name += "/"
 		}
 	}
-	return w.FS().Resolve(ctx, name)
+	if !w.caps.FS {
+		return execenv.Target{}, execenv.ErrUnsupported
+	}
+	var res resolveRes
+	if err := w.call(ctx, opFSResolve, pathReq{World: w.h.world(), Path: name}, &res, 0); err != nil {
+		return execenv.Target{}, err
+	}
+	if res.RealPath != "" && isRefusedVirtualPath(path.Clean(res.RealPath)) {
+		return execenv.Target{}, execenv.ErrPathRefused
+	}
+	return execenv.Target{Path: res.Path, DisplayPath: path.Clean(res.Path)}, nil
 }
 
 func browserEntry(p string, i execenv.Info) execenv.BrowseEntry {

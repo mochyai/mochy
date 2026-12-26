@@ -151,6 +151,29 @@ func (p *progress) stop() {
 	p.wg.Wait()
 }
 
+// reset stops and awaits every active child follower for the current round
+// without tearing down the parent watcher, so a discarded or taken-over round
+// never leaks zombie tool_progress events into the next round.
+func (p *progress) reset() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	var active []*childFollow
+	for _, f := range p.calls {
+		if f != nil {
+			f.cancel()
+			active = append(active, f)
+		}
+	}
+	p.calls = map[string]*childFollow{}
+	p.transfers = map[string]bool{}
+	p.mu.Unlock()
+	for _, f := range active {
+		<-f.done
+	}
+}
+
 func (p *progress) watch() {
 	for ds, err := range p.exec.ForegroundCalls(p.ctx, p.caller, p.parent, transferTools) {
 		if err != nil {
@@ -219,13 +242,13 @@ func (p *progress) follow(ctx context.Context, call string, f *childFollow) {
 			continue
 		}
 		if f.transfer {
-			if v, ok := transferProgress(*it.Chunk); ok && !p.showTransfer(call, v) {
+			if v, ok := transferProgress(*it.Chunk); ok && !p.showTransfer(ctx, call, v) {
 				return
 			}
 		} else {
 			doneRounds = execdomain.AdvanceRounds(doneRounds, *it.Chunk)
 			for ; shown < doneRounds; shown++ {
-				if !p.show(call, shown+1) {
+				if !p.show(ctx, call, shown+1) {
 					return
 				}
 			}
@@ -240,7 +263,10 @@ func (p *progress) follow(ctx context.Context, call string, f *childFollow) {
 	}
 }
 
-func (p *progress) show(call string, round int) bool {
+func (p *progress) show(ctx context.Context, call string, round int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	ev, err := runevent.NewCustom(toolProgressName, roundProgress{ToolCallID: call, Round: round})
 	if err != nil {
 		p.fail("tool_progress", err)
@@ -264,7 +290,10 @@ func transferProgress(c execdomain.Chunk) (tool.Progress, bool) {
 	return v, true
 }
 
-func (p *progress) showTransfer(call string, v tool.Progress) bool {
+func (p *progress) showTransfer(ctx context.Context, call string, v tool.Progress) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	ev, err := runevent.NewCustom(toolProgressName, roundProgress{
 		ToolCallID: call, Done: v.Done, Total: v.Total, Bytes: v.Bytes, TotalBytes: v.TotalBytes,
 	})

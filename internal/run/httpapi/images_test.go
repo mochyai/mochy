@@ -238,3 +238,22 @@ func TestImageRetryAcrossReleaseBoundaries(t *testing.T) {
 		}
 	})
 }
+
+func TestCorruptInlineImageRejectedBeforeWritingBlob(t *testing.T) {
+	t.Parallel()
+	validB64 := base64.StdEncoding.EncodeToString(testPNGBytes(t, 9, 8, 7))
+	corruptB64 := base64.StdEncoding.EncodeToString([]byte("definitely-not-a-valid-png"))
+	body := fmt.Sprintf(`{"key":"corrupt-img","message":{"parts":[{"t":"image","data":%q,"mime":"image/png"},{"t":"image","data":%q,"mime":"image/png"}]}}`,
+		validB64, corruptB64)
+	matrix.Run(t, richMigrations(), func(t *testing.T, db store.DB) {
+		s := newRichServer(t, db, true)
+		before := s.blobs.puts.Load()
+		resp := s.do(t, "POST", "/branches/b1/messages", "o1", body)
+		if resp.Code != http.StatusBadRequest || resp.Body["code"] != "image_corrupt" {
+			t.Fatalf("corrupt inline image = %d %v, want 400 image_corrupt", resp.Code, resp.Body)
+		}
+		if after := s.blobs.puts.Load(); after != before {
+			t.Fatalf("blob store received %d writes for rejected corrupt message, want 0", after-before)
+		}
+	})
+}

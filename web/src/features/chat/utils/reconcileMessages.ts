@@ -48,9 +48,18 @@ export const reconcileMessageList = (
     const tools = new Map(prev.tool_calls?.map((tc) => [tc.id, tc]))
     const toolCalls = next.tool_calls?.map((tc) => {
       const existing = tools.get(tc.id)
-      return existing ? patchChanged(existing, tc) : tc
+      // Explicitly pass transient keys (`awaitingResult`, `meta` carrying `progress`/`askUser`)
+      // so vanished live-only properties are cleared when absent on the authoritative row.
+      return existing
+        ? patchChanged(existing, {
+            ...tc,
+            awaitingResult: tc.awaitingResult,
+            meta: tc.meta,
+          })
+        : tc
     })
     // The run's error is local, so it is kept; the answer is the persisted one when there is one.
+    const keepStoppedTrouble = prev === errorTail && prev.trouble?.state === 'stopped'
     const kept =
       prev === errorTail && (errorTail.runError?.settled || !next.content)
         ? {
@@ -58,8 +67,13 @@ export const reconcileMessageList = (
             content: next.content || prev.content,
             errorText: prev.errorText,
             runError: prev.runError,
+            trouble: next.trouble ?? prev.trouble,
           }
-        : { runError: undefined, errorText: undefined }
+        : {
+            runError: undefined,
+            errorText: undefined,
+            trouble: keepStoppedTrouble ? (next.trouble ?? prev.trouble) : next.trouble,
+          }
     patchChanged(prev, { ...next, tool_calls: toolCalls, retryHint: undefined, ...kept })
     return prev
   })

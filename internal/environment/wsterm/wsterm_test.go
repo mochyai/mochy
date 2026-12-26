@@ -620,3 +620,57 @@ func TestTerminalDrainsFinalOutputBeforeExit(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalBurstyOutputFlowsWithoutBackpressureKill(t *testing.T) {
+	fp, h := newTestHandler(t, true)
+	// Prefill 96 frames of 32 KiB each (3 MiB total, 3x the 1 MiB output channel
+	// buffer) so a non-blocking channel send would instantly kill the session.
+	const numFrames = 96
+	chunk := []byte(strings.Repeat("A", 32<<10))
+	chunks := make([][]byte, numFrames)
+	for i := range numFrames {
+		chunks[i] = chunk
+	}
+	fp.mu.Lock()
+	fp.prefill = map[string][][]byte{"c1": chunks}
+	fp.mu.Unlock()
+
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	d := websocket.Dialer{Subprotocols: []string{proto}}
+	conn, _, err := d.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/environments/c1/terminal?cols=80&rows=24",
+		http.Header{"Origin": {srv.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if k, msg, err := conn.ReadMessage(); err != nil || k != websocket.TextMessage || string(msg) != `{"type":"ready"}` {
+		t.Fatalf("ready = %d %q %v", k, msg, err)
+	}
+	var totalBytes int
+	var sawExit bool
+	for {
+		k, msg, err := conn.ReadMessage()
+		if err != nil {
+			var ce *websocket.CloseError
+			if errors.As(err, &ce) && ce.Code == websocket.CloseNormalClosure {
+				break
+			}
+			t.Fatalf("read after %d bytes: %v", totalBytes, err)
+		}
+		if k == websocket.BinaryMessage {
+			totalBytes += len(msg)
+			continue
+		}
+		if string(msg) != `{"type":"exit","exitCode":3}` {
+			t.Fatalf("unexpected text frame after %d bytes: %s", totalBytes, msg)
+		}
+		sawExit = true
+	}
+	if !sawExit || totalBytes != numFrames*len(chunk) {
+		t.Fatalf("sawExit=%v totalBytes=%d, want true and %d", sawExit, totalBytes, numFrames*len(chunk))
+	}
+}

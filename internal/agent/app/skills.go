@@ -203,14 +203,17 @@ type Activation struct {
 	Resources []string
 }
 
-// FormatSkillContent wraps an activated skill for the model. A literal closing
-// tag in the body is escaped so the body cannot end the block early.
+// FormatSkillContent wraps an activated skill for the model. Skill metadata
+// (name, directory path, resource paths) is XML-escaped and literal closing
+// tags in the body are escaped so content cannot break out of the block.
 func FormatSkillContent(a Activation) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<skill_content name=%q>\n", string(a.Name))
+	b.WriteString(`<skill_content name="`)
+	b.WriteString(xmlAttrEscape(string(a.Name)))
+	b.WriteString("\">\n")
 	b.WriteString(strings.ReplaceAll(a.Body, "</skill_content>", "&lt;/skill_content&gt;"))
 	if a.BasePath != "" {
-		b.WriteString("\n\nSkill directory: " + a.BasePath)
+		b.WriteString("\n\nSkill directory: " + xmlEscape(a.BasePath))
 		b.WriteString("\nRelative paths in this skill are relative to the skill directory.")
 	}
 	if len(a.Resources) > 0 {
@@ -232,6 +235,10 @@ func FormatSkillContent(a Activation) string {
 
 func xmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}
+
+func xmlAttrEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(s)
 }
 
 // ActivateSkill loads the live instructions and resources of a skill in the

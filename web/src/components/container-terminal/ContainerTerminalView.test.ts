@@ -73,6 +73,15 @@ class MockWebSocket {
     this.listeners.set(type, listeners)
   }
 
+  removeEventListener(type: string, listener: (event: MessageEvent) => void) {
+    const listeners = this.listeners.get(type)
+    if (!listeners) return
+    this.listeners.set(
+      type,
+      listeners.filter((fn) => fn !== listener)
+    )
+  }
+
   send(data: string | ArrayBufferLike | Blob | ArrayBufferView) {
     this.sent.push(data)
   }
@@ -167,5 +176,43 @@ describe('ContainerTerminalView', () => {
     socket?.emit('message', JSON.stringify({ type: 'error', message: 'limit reached' }))
     expect(store.activeTab).toMatchObject({ status: 'error', error: 'limit reached' })
     wrapper.unmount()
+  })
+
+  it('detaches old socket close/error listeners so late events after retry never overwrite new state', async () => {
+    const store = useContainerTerminalStore()
+    store.tabs.push({
+      containerId: 'c-retry',
+      label: 'c-retry',
+      status: 'connecting',
+      error: '',
+      exitCode: null,
+      generation: 0,
+    })
+    store.activeContainerId = 'c-retry'
+    const component = (await import('./ContainerTerminalView.vue')).default
+
+    const first = mount(component, { props: { containerId: 'c-retry' } })
+    await flushPromises()
+    const oldSocket = MockWebSocket.instances[0]
+    oldSocket?.emit('open')
+    oldSocket?.emit('message', JSON.stringify({ type: 'ready' }))
+    expect(store.activeTab?.status).toBe('ready')
+
+    // Simulate retry: store resets tab to connecting, old view unmounts, new view mounts.
+    store.retry('c-retry')
+    first.unmount()
+    const second = mount(component, { props: { containerId: 'c-retry' } })
+    await flushPromises()
+    const newSocket = MockWebSocket.instances[1]
+    newSocket?.emit('open')
+    newSocket?.emit('message', JSON.stringify({ type: 'ready' }))
+    expect(store.activeTab?.status).toBe('ready')
+
+    // Late close/error events from the replaced socket must be ignored.
+    oldSocket?.emit('error')
+    oldSocket?.emit('close')
+    expect(store.activeTab).toMatchObject({ status: 'ready', error: '' })
+
+    second.unmount()
   })
 })

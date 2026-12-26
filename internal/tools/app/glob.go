@@ -102,8 +102,8 @@ type globHit struct {
 }
 
 // glob lists the regular files under the search directory that match,
-// oldest first, at most GlobMaxResults. It reads the World's file system
-// only: no ignore files, hidden files included, symlinks not followed.
+// newest first (mtime descending), at most GlobMaxResults. It reads the World's
+// file system only: no ignore files, hidden files included, symlinks not followed.
 func glob(ctx context.Context, fsys execenv.FS, policy *toolrt.PathPolicy, a domain.GlobArgs) ([]string, bool, error) {
 	dir, pattern := a.Path, a.Pattern
 	if base, rel, ok := domain.AbsGlob(pattern); ok {
@@ -154,7 +154,7 @@ func glob(ctx context.Context, fsys execenv.FS, policy *toolrt.PathPolicy, a dom
 		hits = append(hits, globHit{rel: e.Rel, mtime: e.ModTime})
 	}
 	slices.SortFunc(hits, func(x, y globHit) int {
-		return cmp.Or(x.mtime.Compare(y.mtime), strings.Compare(x.rel, y.rel))
+		return cmp.Or(y.mtime.Compare(x.mtime), strings.Compare(x.rel, y.rel))
 	})
 	truncated := len(hits) > domain.GlobMaxResults || res.Truncated
 	hits = hits[:min(len(hits), domain.GlobMaxResults)]
@@ -364,7 +364,7 @@ func globCloud(ctx context.Context, space CloudSpace, sc toolrt.Scope, a domain.
 		return "", fmt.Errorf("Path is not a directory: %s", disp)
 	}
 	slices.SortFunc(hits, func(x, y globHit) int {
-		return cmp.Or(x.mtime.Compare(y.mtime), strings.Compare(x.rel, y.rel))
+		return cmp.Or(y.mtime.Compare(x.mtime), strings.Compare(x.rel, y.rel))
 	})
 	if len(hits) > domain.GlobMaxResults {
 		truncated = true

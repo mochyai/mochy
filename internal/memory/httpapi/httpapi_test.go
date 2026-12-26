@@ -104,6 +104,15 @@ func (c *fakeCloud) Delete(_ context.Context, o kernel.OwnerID, p string, _ stri
 	return nil
 }
 
+func (c *fakeCloud) DeleteIf(ctx context.Context, o kernel.OwnerID, p string, expected string, preCheck func(context.Context) error) error {
+	if preCheck != nil {
+		if err := preCheck(ctx); err != nil {
+			return err
+		}
+	}
+	return c.Delete(ctx, o, p, expected)
+}
+
 func (c *fakeCloud) DeleteIn(ctx context.Context, _ store.Tx, o kernel.OwnerID, p string, expected string) error {
 	return c.Delete(ctx, o, p, expected)
 }

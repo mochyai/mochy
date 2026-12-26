@@ -122,7 +122,21 @@ const beforeLeave = (element: Element) => {
     pointerEvents: 'none',
   })
 }
-const afterLeave = (el: Element) => leaving.delete(el as HTMLElement)
+const clearLeaveStyles = (el: HTMLElement) => {
+  Object.assign(el.style, {
+    position: '',
+    top: '',
+    left: '',
+    width: '',
+    margin: '',
+    pointerEvents: '',
+  })
+}
+const afterLeave = (el: Element) => {
+  const htmlEl = el as HTMLElement
+  leaving.delete(htmlEl)
+  clearLeaveStyles(htmlEl)
+}
 
 const settleUpdate = () => {
   stagger()

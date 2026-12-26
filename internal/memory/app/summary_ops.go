@@ -479,7 +479,7 @@ func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.Owne
 	}
 	if needRefresh && s.d.Work != nil {
 		now := s.d.Clock.Now()
-		if err := s.inEpoch(ctx, o, scopeID, expectedEpoch, func(ctx context.Context, tx store.Tx, _ Repos) error {
+		if err := s.inEpoch(ctx, o, scopeID, expectedEpoch, func(ctx context.Context, tx store.Tx, _ Repos, _ domain.MemoryState) error {
 			return s.scheduleRefreshTx(ctx, tx, o, scopeID, expectedEpoch, now)
 		}); err != nil {
 			return nil, nil, err

@@ -22,7 +22,7 @@ import {
   TerminalSquare,
   X,
 } from '@/shared/icons'
-import AgentSymbol from '../AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import ModelAvatar from '../ModelAvatar.vue'
 import UsageDetails from '../UsageDetails.vue'
 import Collapse from '@/shared/ui/Collapse.vue'

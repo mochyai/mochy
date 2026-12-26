@@ -814,6 +814,9 @@ export function useChat() {
     if (model) chatStore.setActivityKind(timing, runActivityKind(model))
     if (runInput.compact) timing.phase = 'compacting'
     if (held) {
+      if (held.pending) {
+        chatStore.unadmittedSends.delete(held.pending.controller)
+      }
       held.pending = { controller: abortController }
       held.timing = timing
       chatStore.unadmittedSends.add(abortController)
@@ -831,9 +834,9 @@ export function useChat() {
     // gives its user turn back to its entry's composer; one shown does once it is left.
     const finalizeStreamRequest = () => {
       onRun(chatStore.completeStreamingRequest)
+      chatStore.unadmittedSends.delete(abortController)
       if (streamRequestId !== null || held?.pending?.controller !== abortController) return
       held.pending = undefined
-      chatStore.unadmittedSends.delete(abortController)
       timing.finishedAt ??= Date.now()
       timing.phase = timing.compactingTarget = timing.stopping = undefined
       if (view && chatStore.viewOf(view.sourceId) !== view) chatStore.giveBackTurn(view)
@@ -1057,8 +1060,9 @@ export function useChat() {
         {
           onAccepted: (accepted) => {
             adopt(accepted)
-            if (!accepted.queued && accepted.branch && accepted.run) {
-              agentStore.recordAcceptedRun(accepted.branch, accepted.run)
+            if (!accepted.queued && accepted.run) {
+              follower.bindServerRunId(accepted.run)
+              if (accepted.branch) agentStore.recordAcceptedRun(accepted.branch, accepted.run)
             }
             // The hook's contract: the server took a run carrying this machine or isolated boundary.
             if (

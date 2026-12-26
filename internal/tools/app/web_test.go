@@ -136,8 +136,8 @@ func TestWebFetch(t *testing.T) {
 	e, r := recordingEnv(t)
 	for _, tc := range []struct{ url, want string }{
 		{"https://e.x/" + strings.Repeat("a", domain.MaxFetchURL), errText("URL exceeds maximum length of 2000 characters")},
-		{"://nope", errText(`Invalid URL "://nope". The URL provided could not be parsed.`)},
-		{"https://user:pass@e.x/", errText(`Invalid URL "https://user:pass@e.x/". URLs with embedded credentials are not allowed.`)},
+		{"://nope", errText(`Invalid URL. The URL provided could not be parsed.`)},
+		{"https://user:pass@e.x/", errText(`Invalid URL "https://user:xxxxx@e.x/". URLs with embedded credentials are not allowed.`)},
 	} {
 		args, _ := json.Marshal(map[string]string{"url": tc.url})
 		wantExact(t, e.exec(t, e.inv(app.ToolWebFetch, string(args))), true, tc.want)

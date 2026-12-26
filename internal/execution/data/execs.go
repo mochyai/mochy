@@ -255,6 +255,10 @@ func (r execRepo) Stopping(_ context.Context, ids []kernel.ExecID) (map[kernel.E
 }
 
 func (r execRepo) ByIDs(_ context.Context, ids []kernel.ExecID) ([]*domain.Execution, error) {
+	return byIDsQuery(query.Of(r.u.tx), ids)
+}
+
+func byIDsQuery(q query.Q, ids []kernel.ExecID) ([]*domain.Execution, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -262,7 +266,20 @@ func (r execRepo) ByIDs(_ context.Context, ids []kernel.ExecID) ([]*domain.Execu
 	for i, id := range ids {
 		args[i] = string(id)
 	}
-	return r.many(`SELECT `+readCols+` FROM execution_executions WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`) ORDER BY id`, args...)
+	rows, err := q.Query(`SELECT `+readCols+` FROM execution_executions WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`) ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*domain.Execution
+	for rows.Next() {
+		e, err := scanExec(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 func (r execRepo) LiveQuestions(_ context.Context) ([]kernel.ExecID, error) {

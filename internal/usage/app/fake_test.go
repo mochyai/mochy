@@ -39,6 +39,7 @@ type fakeDB struct {
 	txApplies    int
 	beforeSave   func(*fakeDB)
 	beforeInsert func(*fakeDB)
+	txErrs       []error // errors returned before executing fn, one per InTx call
 	// balances are by owner/channel; balanceErr fails every read.
 	balances   map[string]int64
 	balanceErr error
@@ -59,6 +60,12 @@ func (fakeTx) Done() <-chan struct{} { return nil }
 func (db *fakeDB) bind(store.Tx) Repos { return db }
 
 func (db *fakeDB) InTx(ctx context.Context, fn func(context.Context, store.Tx) error, opts ...store.TxOption) error {
+	if len(db.txErrs) > 0 {
+		err := db.txErrs[0]
+		db.txErrs = db.txErrs[1:]
+		db.runs++
+		return err
+	}
 	fences := store.FencesOf(opts)
 	for _, ref := range fences {
 		if db.gens[ref.Key] != ref.Gen {

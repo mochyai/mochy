@@ -72,6 +72,22 @@ func (r *Settings) ResetChannels(ctx context.Context, owner kernel.OwnerID, chan
 		if err := lockOwner(tx, r.db.Engine(), string(owner)); err != nil {
 			return err
 		}
+		if r.db.Engine() == store.EnginePG {
+			rows, err := query.Of(tx).Query(`SELECT id FROM model_channels WHERE owner = ? ORDER BY id FOR UPDATE`, string(owner))
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					_ = rows.Close()
+					return err
+				}
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+				return err
+			}
+		}
 		sub := `channel_id IN (SELECT id FROM model_channels WHERE owner = ?)`
 		if err := dropChannelRefs(tx, sub, string(owner)); err != nil {
 			return err

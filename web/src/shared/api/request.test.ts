@@ -472,4 +472,30 @@ describe('api request policy', () => {
       retryable: false,
     })
   })
+
+  it('normalizes an abort during retry sleep to a non-retryable ApiClientError', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const task = vi
+      .fn()
+      .mockRejectedValue(
+        new ApiClientError({ kind: 'network', message: 'offline', retryable: true })
+      )
+    const pending = requestWithPolicy(
+      task,
+      { retryCount: Infinity, retryDelayMs: 5000 },
+      controller.signal
+    )
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: 'ApiClientError',
+      kind: 'abort',
+      retryable: false,
+    })
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(task).toHaveBeenCalledTimes(1)
+    controller.abort()
+    await assertion
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

@@ -30,15 +30,24 @@ func AwaitGivenUpTerminal(g Awaits, release func(ctx context.Context, payload []
 	return func(ctx context.Context, tx store.Tx, it workdomain.Item, ev workdomain.ItemTerminated, _ kernel.LeaseRef) error {
 		if ev.State == workdomain.Cancelled && release != nil {
 			// A stop voided the item before an attempt ran it: nothing killed
-			// the call's process. It is released once the commit is in.
+			// the call's process. Release it asynchronously once the commit is
+			// in so tx.OnCommit never blocks up to releaseTimeout on I/O.
 			payload := it.Payload()
+			itemID := it.ID()
 			bg := context.WithoutCancel(ctx)
 			tx.OnCommit(func() {
-				rctx, cancel := context.WithTimeout(bg, releaseTimeout)
-				defer cancel()
-				if err := release(rctx, payload); err != nil {
-					slog.WarnContext(rctx, "run: release a stopped background call's process", "item", it.ID(), "err", err)
-				}
+				go func() {
+					rctx, cancel := context.WithTimeout(bg, releaseTimeout)
+					defer cancel()
+					defer func() {
+						if r := recover(); r != nil {
+							slog.ErrorContext(rctx, "run: panic releasing stopped background call's process", "item", itemID, "panic", r)
+						}
+					}()
+					if err := release(rctx, payload); err != nil {
+						slog.WarnContext(rctx, "run: release a stopped background call's process", "item", itemID, "err", err)
+					}
+				}()
 			})
 		}
 		return g.GivenUpIn(ctx, tx, it.ID())

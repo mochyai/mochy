@@ -12,11 +12,17 @@ import (
 // GetDraft returns a tree's draft, nil when there is none.
 type GetDraft struct{ tx txRepos }
 
-func NewGetDraft(t Transactor, b Binder) *GetDraft { return &GetDraft{tx: txRepos{t, b}} }
+func NewGetDraft(t Transactor, b Binder, rb ...ReadBinder) *GetDraft {
+	var readBind ReadBinder
+	if len(rb) > 0 {
+		readBind = rb[0]
+	}
+	return &GetDraft{tx: txRepos{t: t, b: b, rb: readBind}}
+}
 
 func (u *GetDraft) Do(ctx context.Context, p kernel.Principal, tree kernel.TreeID) (*domain.Draft, error) {
 	var d *domain.Draft
-	err := u.tx.do(ctx, func(r Repos) error {
+	err := u.tx.read(ctx, func(r Repos) error {
 		var err error
 		d, err = r.Drafts.Get(p.Owner, tree)
 		return err
@@ -51,7 +57,7 @@ type EditDraft struct {
 }
 
 func NewEditDraft(p Presets, trees Trees, t Transactor, b Binder, g ToolGroups, gs GlobalSkills, us UserSkills, opts ...Option) *EditDraft {
-	return &EditDraft{presets: p, trees: trees, tx: txRepos{t, b}, checker: newChecker(g, gs, us), o: newOptions(opts)}
+	return &EditDraft{presets: p, trees: trees, tx: txRepos{t: t, b: b}, checker: newChecker(g, gs, us), o: newOptions(opts)}
 }
 
 // Do refuses a tree that is not the caller's before anything is read or
@@ -117,7 +123,9 @@ func (u *EditDraft) next(r Repos, owner kernel.OwnerID, in EditDraftInput, base 
 // DiscardDraft deletes a tree's draft under a version CAS.
 type DiscardDraft struct{ tx txRepos }
 
-func NewDiscardDraft(t Transactor, b Binder) *DiscardDraft { return &DiscardDraft{tx: txRepos{t, b}} }
+func NewDiscardDraft(t Transactor, b Binder) *DiscardDraft {
+	return &DiscardDraft{tx: txRepos{t: t, b: b}}
+}
 
 func (u *DiscardDraft) Do(ctx context.Context, p kernel.Principal, tree kernel.TreeID, expectedVersion int64) error {
 	return u.tx.do(ctx, func(r Repos) error {

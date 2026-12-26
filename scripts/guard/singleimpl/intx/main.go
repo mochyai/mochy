@@ -9,12 +9,13 @@
 //
 // Every production package of the module is loaded. A closure counts when it
 // is a function literal passed to a call of a function or method named InTx
-// or inTx (store's and every context's wrapper over it). Inside it, nested
-// literals included, a write is an assignment, op-assignment or ++/-- whose
-// target is rooted at a variable declared outside the closure: the variable
-// itself, a field, an element or what it points to. A variable the closure
-// resets in its leading statements (`x = nil`, `x = T{}`, `x = x[:0]`,
-// `clear(x)`) starts over on every run and is not counted. Output is one
+// or inTx (or prefixed with InTx/inTx, covering context wrappers over it).
+// Inside it, nested literals included, a write is an assignment,
+// op-assignment, ++/--, or builtin mutation (delete, copy, non-leading clear)
+// whose target is rooted at a variable declared outside the closure: the
+// variable itself, a field, an element or what it points to. A variable the
+// closure resets in its leading statements (`x = nil`, `x = T{}`,
+// `x = x[:0]`, `clear(x)`) starts over on every run and is not counted. Output is one
 // line per write, "path:line: name written inside an InTx closure", paths
 // relative to the module directory.
 package main
@@ -110,13 +111,19 @@ func fileWrites(info *types.Info, f *ast.File) []write {
 func isInTx(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
-		return f.Name == "InTx" || f.Name == "inTx"
+		return isInTxName(f.Name)
 	case *ast.SelectorExpr:
-		return f.Sel.Name == "InTx" || f.Sel.Name == "inTx"
+		return isInTxName(f.Sel.Name)
 	case *ast.IndexExpr: // a generic function instantiated by hand
+		return isInTx(f.X)
+	case *ast.IndexListExpr: // a generic function with multiple type args
 		return isInTx(f.X)
 	}
 	return false
+}
+
+func isInTxName(name string) bool {
+	return strings.HasPrefix(name, "InTx") || strings.HasPrefix(name, "inTx")
 }
 
 // closureWrites is the writes lit makes to variables declared outside it,
@@ -139,6 +146,11 @@ func closureWrites(info *types.Info, lit *ast.FuncLit) []write {
 			// writes do not leak state from an attempt that gets redone.
 			if sel, ok := s.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "OnCommit" {
 				return false
+			}
+			// Builtin mutators (delete, copy, non-leading clear) write to their
+			// first argument without an assignment statement.
+			if len(s.Args) >= 1 && (isBuiltin(info, s.Fun, "delete") || isBuiltin(info, s.Fun, "copy") || isBuiltin(info, s.Fun, "clear")) {
+				check(s.Args[0])
 			}
 		case *ast.AssignStmt:
 			if s.Tok != token.DEFINE {

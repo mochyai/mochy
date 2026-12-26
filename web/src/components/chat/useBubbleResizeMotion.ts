@@ -5,6 +5,7 @@ import { withoutLeavingDetails } from './useToolBubbleMotion'
 import { pinWidths, shellSpring } from './useToolBubbleWidthMotion'
 import { layoutSize, type SpringOwner } from '@/shared/motion/sharedSpring'
 import { writeLengths } from '@/shared/motion/springAnimate'
+import { onViewportResize } from '@/shared/composables/useViewportWidth'
 
 // The shell's insets the spring moves with its width: a bubble losing its last tool
 // closes its padding and border too (.tool-bubble-leaving), not in one frame.
@@ -74,7 +75,7 @@ export function useBubbleResizeMotion(root: Ref<HTMLElement | null>, sources: Wa
     generation++
     stop()
   }
-  window.addEventListener('resize', cancelForLayoutChange)
+  onViewportResize(cancelForLayoutChange)
   media?.addEventListener('change', cancelForLayoutChange)
   watch(
     sources,
@@ -154,7 +155,6 @@ export function useBubbleResizeMotion(root: Ref<HTMLElement | null>, sources: Wa
   onUnmounted(() => {
     generation++
     stop()
-    window.removeEventListener('resize', cancelForLayoutChange)
     media?.removeEventListener('change', cancelForLayoutChange)
   })
 }

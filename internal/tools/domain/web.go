@@ -3,9 +3,11 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"net"
+	"net/netip"
 	"net/url"
 	"strings"
+
+	"github.com/mochyai/mochy/internal/netguard"
 )
 
 // Input rules of WebSearch and WebFetch (5c7889d web_search.go,
@@ -38,8 +40,8 @@ func CheckSearch(query string, allowed, blocked []string) error {
 }
 
 // FetchURL is raw checked for WebFetch (5c7889d validateWebFetchURL),
-// before any fetcher: at most MaxFetchURL bytes, with a host, without
-// credentials and not a literal loopback, private or link-local IP; http
+// before any fetcher: at most MaxFetchURL bytes, http/https scheme only,
+// with a host, without credentials and not a literal non-public IP; http
 // is upgraded to https. A hosted backend reaches the page itself, so this
 // is the only check its fetches get; a host name the direct fetcher
 // resolves is the dial guard's to judge.
@@ -48,17 +50,32 @@ func FetchURL(raw string) (string, error) {
 		return "", fmt.Errorf("URL exceeds maximum length of %d characters", MaxFetchURL)
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil {
 		//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
-		return "", fmt.Errorf("Invalid URL %q. The URL provided could not be parsed.", raw)
+		return "", errors.New("Invalid URL. The URL provided could not be parsed.")
+	}
+	redacted := u.Redacted()
+	if u.Host == "" {
+		//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
+		return "", fmt.Errorf("Invalid URL %q. The URL provided could not be parsed.", redacted)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
+		return "", fmt.Errorf("Invalid URL %q. Only http and https URLs are allowed.", redacted)
 	}
 	if u.User != nil {
 		//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
-		return "", fmt.Errorf("Invalid URL %q. URLs with embedded credentials are not allowed.", raw)
+		return "", fmt.Errorf("Invalid URL %q. URLs with embedded credentials are not allowed.", redacted)
 	}
-	if ip := net.ParseIP(u.Hostname()); ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
-		//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
-		return "", fmt.Errorf("Invalid URL %q. Private/loopback addresses are not allowed.", raw)
+	if addr, err := netip.ParseAddr(u.Hostname()); err == nil {
+		// Always reject loopback, link-local, cloud metadata, multicast,
+		// broadcast, unspecified, reserved, NAT64/6to4/Teredo wrappers of those,
+		// and RFC 1918/ULA literals here; shared CGNAT (100.64.0.0/10 except
+		// metadata) is left to netguard so --webfetch-allow-private can govern it.
+		if (netguard.Policy{AllowPrivate: true}).CheckAddr(addr) != nil || addr.Unmap().IsPrivate() {
+			//lint:ignore ST1005 model-facing guidance text, worded as the model reads it
+			return "", fmt.Errorf("Invalid URL %q. Private/loopback addresses are not allowed.", redacted)
+		}
 	}
 	if u.Scheme == "http" {
 		u.Scheme = "https"

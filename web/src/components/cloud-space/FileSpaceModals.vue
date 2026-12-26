@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { Loader2 } from '@/shared/icons'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import type { CloudFile, DeleteImpact } from '@/features/cloud-space'
 
 const QUICK_DIRS = ['Documents', 'Pictures', 'Projects', 'Downloads'] as const

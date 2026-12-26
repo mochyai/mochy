@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import axios, { AxiosError, type AxiosResponse } from 'axios'
 import { chatApiClient } from '@/shared/api/base'
+import { notifyAccountReset } from '@/shared/lib/accountReset'
 import type { PreviewFile } from '../types'
 import {
   buildPreviewContentUrl,
@@ -249,5 +250,31 @@ describe('filePreviewApi', () => {
       code,
       message: `detail ${code}`,
     })
+  })
+
+  it('clears cached cloud preview URLs on account reset', async () => {
+    const apiGet = vi.spyOn(chatApiClient, 'get').mockResolvedValue({
+      data: {
+        url: 'https://storage.example.test/bucket/obj?sig=1',
+        expires_in: 300,
+        mode: 'direct',
+      },
+    } as never)
+    vi.spyOn(axios, 'get').mockResolvedValue({
+      status: 206,
+      data: new TextEncoder().encode('hello').buffer,
+      headers: { 'content-range': 'bytes 0-4/5', 'content-type': 'text/plain' },
+    } as never)
+
+    await fetchPreviewRange(cloudFile, 0, 4)
+    expect(apiGet).toHaveBeenCalledTimes(1)
+
+    await fetchPreviewRange(cloudFile, 0, 4)
+    expect(apiGet).toHaveBeenCalledTimes(1)
+
+    notifyAccountReset()
+
+    await fetchPreviewRange(cloudFile, 0, 4)
+    expect(apiGet).toHaveBeenCalledTimes(2)
   })
 })

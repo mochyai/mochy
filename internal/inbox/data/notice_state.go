@@ -11,19 +11,25 @@ import (
 )
 
 func (r items) NoticeStates(_ context.Context, bs []kernel.BranchID, runs []kernel.RunID) ([]app.NoticeState, error) {
-	if len(bs) == 0 || len(runs) == 0 {
+	if len(bs) == 0 && len(runs) == 0 {
 		return nil, nil
 	}
+	var clauses []string
 	args := make([]any, 0, len(bs)+len(runs))
-	for _, b := range bs {
-		args = append(args, string(b))
+	if len(bs) > 0 {
+		clauses = append(clauses, `(branch IN (?`+strings.Repeat(",?", len(bs)-1)+`) AND state = 'pending' AND kind = 'task_notice')`)
+		for _, b := range bs {
+			args = append(args, string(b))
+		}
 	}
-	for _, run := range runs {
-		args = append(args, string(run))
+	if len(runs) > 0 {
+		clauses = append(clauses, `claimed_by IN (?`+strings.Repeat(",?", len(runs)-1)+`)`)
+		for _, run := range runs {
+			args = append(args, string(run))
+		}
 	}
 	return readNoticeStates(query.Of(r.tx), `SELECT branch, claimed_by, state = 'pending', MAX(seq) FROM inbox_items
- WHERE (branch IN (?`+strings.Repeat(",?", len(bs)-1)+`) AND state = 'pending' AND kind = 'task_notice')
- OR claimed_by IN (?`+strings.Repeat(",?", len(runs)-1)+`) GROUP BY branch, claimed_by, state`, args...)
+ WHERE `+strings.Join(clauses, " OR ")+` GROUP BY branch, claimed_by, state`, args...)
 }
 func (s *Store) SessionNotices(sn store.Snapshot, owner kernel.OwnerID, branches []kernel.BranchID, runs []kernel.RunID) ([]app.NoticeState, error) {
 	if len(runs) > 0 {

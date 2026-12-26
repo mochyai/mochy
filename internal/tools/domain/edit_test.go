@@ -48,6 +48,8 @@ func TestReplace(t *testing.T) {
 		{"desanitized tag", "<name>x</name>", EditRequest{Old: "<n>x</n>", New: "<n>y</n>"}, "<name>y</name>"},
 		{"trailing space only", "a\r\nb\n\r", EditRequest{Path: "a.go", Old: "b", New: "b  "}, "a\r\nb\n\r"},
 		{"deletion eats newline", "a\nb\nc\n", EditRequest{Old: "b", New: ""}, "a\nc\n"},
+		{"end-of-line substring deletion preserves newline", "foo bar\nbaz\n", EditRequest{Old: " bar", New: ""}, "foo\nbaz\n"},
+		{"newline-prefixed deletion preserves trailing newline", "a\nb\n", EditRequest{Old: "\nb", New: ""}, "a\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

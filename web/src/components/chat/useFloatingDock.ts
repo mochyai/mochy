@@ -9,13 +9,21 @@ export function useFloatingDock(
   dock: Ref<HTMLElement | null>,
   host: Ref<HTMLElement | null>,
   composer: () => HTMLElement | null | undefined,
-  onResize: () => void
+  onResize: () => void,
+  active?: Ref<boolean>
 ) {
   let observer: ResizeObserver | undefined
   let dockHeight = -1
   let composerHeight = -1
 
+  function clear() {
+    dockHeight = composerHeight = -1
+    host.value?.style.removeProperty('--dock-height')
+    host.value?.style.removeProperty('--composer-height')
+  }
+
   function measure() {
+    if (active && !active.value) return
     const root = dock.value
     const target = host.value
     if (!root || !target) return
@@ -32,16 +40,15 @@ export function useFloatingDock(
   }
 
   watch(
-    dock,
-    (root) => {
+    [dock, () => (active ? active.value : true)],
+    ([root, isActive]) => {
       observer?.disconnect()
       observer = undefined
-      dockHeight = composerHeight = -1
-      if (!root) {
-        host.value?.style.removeProperty('--dock-height')
-        host.value?.style.removeProperty('--composer-height')
+      if (!root || !isActive) {
+        clear()
         return
       }
+      dockHeight = composerHeight = -1
       measure()
       if (typeof ResizeObserver === 'undefined') return
       observer = new ResizeObserver(measure)

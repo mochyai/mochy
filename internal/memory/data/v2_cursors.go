@@ -255,3 +255,23 @@ WHERE owner = ? AND scope_id = ? AND due_at IS NOT NULL AND due_at <= ? AND clos
 	}
 	return out, wrap("list due cursors", rows.Err())
 }
+
+// DeleteBranchCursors removes memory_cursors rows across all scopes for
+// permanently purged branches of owner.
+func (s *V2Store) DeleteBranchCursors(o kernel.OwnerID, branches []kernel.BranchID) error {
+	if len(branches) == 0 {
+		return nil
+	}
+	args := make([]any, 0, 1+len(branches))
+	args = append(args, string(o))
+	marks := make([]string, len(branches))
+	for i, b := range branches {
+		marks[i] = "?"
+		args = append(args, string(b))
+	}
+	_, err := s.q().Exec(
+		`DELETE FROM memory_cursors WHERE owner = ? AND branch_id IN (`+strings.Join(marks, ",")+`)`,
+		args...,
+	)
+	return wrap("delete branch cursors", err)
+}

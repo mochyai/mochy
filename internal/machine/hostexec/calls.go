@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/mochyai/mochy/internal/machine/proto"
@@ -84,6 +85,14 @@ func (e *Executor) Ack(epoch int64, a proto.Ack) {
 }
 
 func (e *Executor) run(ctx context.Context, c proto.Call) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			e.finishCall(c.ID, nil, proto.End{
+				Outcome: proto.OutcomeFailed,
+				Detail:  fmt.Sprintf("hostexec panic: %v", rec),
+			}, nil)
+		}
+	}()
 	if c.Kind == OpFSWalk {
 		if timeout := time.Duration(c.TimeoutMS) * time.Millisecond; timeout > 2*walkDeadlineMargin {
 			softCtx, softCancel := context.WithTimeout(ctx, timeout-walkDeadlineMargin)

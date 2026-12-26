@@ -40,7 +40,7 @@
 
 ### 1.5 出网是否拦内网地址按形态定
 
-- **选了什么**：desktop 和 selfhost 不拦内网地址；cloud 拦（目标）。link-local 地址（云上元数据服务所在）在所有形态下都拦（`egress/domain/rules.go`）。网页抓取另有 `--webfetch-allow-private` 开关。
+- **选了什么**：desktop 和 single 不拦内网地址；cloud 拦（`host/domain/plan.go` 的 `forms` 表中 `FormCloud` 设 `BlockPrivateNetworks: true`）。`egress` 整体位于 L0（用户电脑发送器在 L2 的 `machine/egress`），直连拨号检查（`egress/domain/rules.go` 的 `CheckDialAddr`）委托给共享 L0 的 `netguard` 策略（`netguard/policy.go`）：link-local、云元数据、多播、广播、保留段及对应 IPv6 过渡封装在所有形态下都拦，回环与私网仅在 desktop 和 single 下放行。网页抓取另有 `--webfetch-allow-private` 开关，同样经 `netguard` 执行。
 - **没选什么**：所有形态一律拦；所有形态一律放。
 - **为什么**：单机用户常连本机或局域网上的上游（比如本地跑的模型服务）；多实例的服务端不该碰得到云上内网。link-local 拦了不会误伤正常使用。
 - **何时重新考虑**：cloud 形态实现时按部署环境细化名单。
@@ -50,7 +50,7 @@
 - **选了什么**：唤醒通知默认走引擎自己的传输（SQLite 进程内，PG 用 NOTIFY），什么都不用配。几个进程共用一个 PG 的部署可以配 `--hint-bus-url redis://...` 改走 Redis pub/sub。SQLite 上配了启动即报错；桌面二进制不链接 Redis 的客户端；服务端二进制链接它，但不配就不连 Redis。Redis 连不上时启动失败，运行中断线靠重连后整份重读补齐，不退回 NOTIFY（`host/domain/plan.go` 的 `forms`，`store/hintbus/redisbus`）。
 - **没选什么**：Redis 只留在测试里；单机默认部署也要 Redis；Redis 连不上时悄悄退回 NOTIFY。
 - **为什么**：负责人的话：“redis 可加，但是暂时给 server 单机的默认部署不想加 redis”。唤醒只是“快来读”的提醒，丢了靠整份重读补，数据和正确性都在 PG 里，所以 Redis 不是第二个存储。悄悄退回会让一个部署的进程分走两种传输，彼此收不到唤醒。
-- **何时重新考虑**：有了单独的多实例形态（cloud）时，把 Redis 的放行从 single+pg 挪到那一行；或者单机默认部署也需要跨进程唤醒时。
+- **何时重新考虑**：单机默认部署也需要跨进程唤醒，或需要收紧 single+pg 对 Redis 的放行范围时（当前 `host/domain/plan.go` 的 `forms` 表对 single+pg 与 cloud+pg 均允许 `HintRedis`）。
 
 ### 1.7 桌面外壳：Wails v3 默认在线壳，支持运行时切换本地独立模式与内嵌本机执行器
 
@@ -134,9 +134,9 @@
 
 - **选了什么**：以下限制保留，数字都是设定值：
   - 请求体上限。旧系统有上限的接口，新上限不低于它；旧系统不设上限的接口，取一个远大于合法内容的值，只防请求体撑爆进程内存：
-    - 发送 20MiB（`host/compat/chat/post.go` 的 `maxBody`）。旧系统的聊天接口不限读取大小（`internal/api/chat.go` 直接解码请求体），只限图片：最多 4 张、单张 5MiB、合计 10MiB（旧 `maxInputBinaryParts`、`maxInputBinaryBytes`、`maxInputTotalBytes`，新 `run/domain/images.go` 同值）。10MiB 的二进制转 base64 约 13.3MiB，再加 JSON 和文字，所以上限取 20MiB，给文字留约 6.7MiB。证据：`TestChatBodyAtOldImageMaximumIsAdmitted` 发两张 5MiB 的图，两张都收下并存储；`TestChatBodyBoundariesThroughHost` 钉住恰好 20MiB 收下、多一字节回 400。代价：图片占满时，留给文字的只有约 6.7MiB；旧系统不限的纯文字请求，超过 20MiB 现在回 400。
-    - 智能体、模型、渠道的写接口 16MiB（`host/compat/kit` 的 `MaxWriteBody`）。旧系统这几个接口不设上限，系统提示词的列也不限长，没有现成的合法上界可抄。最大的模型窗口约一百万 token，对应几 MiB 文字，16MiB 留足余量。原来的 1MiB 是新系统自己加的，比旧系统能存的内容小，属于回退，已去掉。
-    - 小的修改类接口 1～4KiB（例如偏好设置 4096 字节，`host/compat/prefs/prefs.go`）。其余各接口的上限是各自路由文件里的常量。
+    - 发送 20MiB（`run/httpapi/httpapi.go` 的 `maxBody`）。旧系统的聊天接口不限读取大小（`internal/api/chat.go` 直接解码请求体），只限图片：最多 4 张、单张 5MiB、合计 10MiB（旧 `maxInputBinaryParts`、`maxInputBinaryBytes`、`maxInputTotalBytes`，新 `run/domain/images.go` 同值）。10MiB 的二进制转 base64 约 13.3MiB，再加 JSON 和文字，所以上限取 20MiB，给文字留约 6.7MiB。证据：`host/wiretest/body_test.go` 的 `TestChatBodyBoundariesThroughHost` 钉住恰好 20MiB 收下、超限回 400，`run/httpapi/body_limit_test.go` 守住原生消息路由上限。代价：图片占满时，留给文字的只有约 6.7MiB；旧系统不限的纯文字请求，超过 20MiB 现在回 400。
+    - 智能体、模型、渠道的写接口 16MiB（`agent/httpapi/httpapi.go`、`model/httpapi/errors.go` 的 `maxBody`）。旧系统这几个接口不设上限，系统提示词的列也不限长，没有现成的合法上界可抄。最大的模型窗口约一百万 token，对应几 MiB 文字，16MiB 留足余量。原来的 1MiB 是新系统自己加的，比旧系统能存的内容小，属于回退，已去掉。
+    - 小的修改类接口 1～4KiB（例如记忆设置与录制同意均为 4096 字节，`memory/httpapi/httpapi.go` 的 `maxSettingsBytes`、`capture/httpapi/httpapi.go` 的 `maxConsentBytes`）。其余各接口的上限是各自路由文件里的常量。
   - 已送达或撤回的排队消息，保留 7 天后删除（`inbox/app/jobs.go` 的 `DefaultRetention`）。
   - 每个进程的并发上限：运行 64 个（`run/worker/kinds.go`），各类后台工作 4～16 个。
   - 发图片而模型不收图片时，在准入时就拒。
@@ -291,7 +291,7 @@
   - 用量：PromptTokens 计入 `toolUsePromptTokenCount`（负责人 2026-11-29 确认），思考计入输出一次。模拟流第一帧就带用量。
   - 三种形态共用同一条路径，不改表；每次 attempt 多出的语句、事务和往返都是 0。
 - **没选什么**：直接包 genai 的客户端（原先的共识）：流里的错误事件变成空回复、注释行让整个流失败、截断当成功，拿不到原始 body，构造客户端就读环境变量；要截下 body 只能在 transport 里旁路，而 genai 还在迭代一份它看不到的流。用 genai 的回复类型整体解码：`1e2`、`1.0`、非 RFC3339 的 createTime 今天能过，改后会失败，用量卡在 int32，草稿图的坏 base64 会让整条回复失败。照发 `x-server-timeout`、genai 的 UA 和 `x-goog-api-client`：前者生产上从没发过（ctx 没有 deadline），后两者等于冒用 genai 客户端的身份。也不用 Go 的默认 UA：它只说明是某个 Go 程序，和匿名脚本混在一起；这一行发 `User-Agent: Mochy`，如实标出发请求的应用（负责人 2026-11-29 定，其他行以后统一成同一个值）。占位签名不发字面文本（标准 base64 解码器会拒字面文本）、不按 turn 过滤（会破坏前缀字节稳定性）、不按模型名或版本分支（守通用底座原则）。
-- **为什么**：流里的事件和错误要到我们自己的循环里，才能判截断、带着原始错误分类；HTTP 和分帧本来就和其他几行共用。负责人要求尽量用官方 SDK、碍事时再不用：genai 的类型照用，碍事的只是它的客户端。代价：HTTP 和分帧由我们维护。单个事件上限 64 MiB，计的是整个事件。2026-11-29 唯一一次流式出图里，图（按 base64 写）和它的签名在同一个事件里，事件是原图的约 4.2 倍（图 420,181 字节，事件 1,772,395 字节）；比例不变的话，一个事件装得下约 15 MiB 的单张图。这么大的图没测过，签名是否随图按比例变大也不知道。只走 generateContent 的出图模型读整个回复，不受这个上限。有两处新的拒绝：MIME 严格校验，不规范却能用的中转会因此失败；没有终因就断开判中断，不发 finishReason 的中转每次都会失败。占位签名换取恢复由首个调用缺签名引起的 400，代价是官方文档所称的效果下降及可能以 `MALFORMED_FUNCTION_CALL` 结束，且 2.x 与走 google 格式的非 Gemini 模型未实测（若不接受占位则是新的 400 风险）。
+- **为什么**：流里的事件和错误要到我们自己的循环里，才能判截断、带着原始错误分类；HTTP 和分帧本来就和其他几行共用。负责人要求尽量用官方 SDK、碍事时再不用：genai 的类型照用，碍事的只是它的客户端。代价：HTTP 和分帧由我们维护。流式 SSE 的单个事件上限 `maxSSEEvent` 为 64 MiB（`model/data/protocol/sse.go`），计的是整个事件、不套整条流 24 MiB 上限。2026-11-29 唯一一次流式出图里，图（按 base64 写）和它的签名在同一个事件里，事件是原图的约 4.2 倍（图 420,181 字节，事件 1,772,395 字节）；比例不变的话，一个事件装得下约 15 MiB 的单张图。这么大的图没测过，签名是否随图按比例变大也不知道。只走 `generateContent` 的非流式出图回复按 `maxImageResponseBytes`（24 MiB，`model/data/protocol/image_limits.go`）封顶，普通非流式 JSON 回复按 `maxJSONReplyBytes`（64 MiB，`model/data/protocol/upstream.go`）封顶（见 `model/data/protocol/gemini.go`）。有两处新的拒绝：MIME 严格校验，不规范却能用的中转会因此失败；没有终因就断开判中断，不发 finishReason 的中转每次都会失败。占位签名换取恢复由首个调用缺签名引起的 400，代价是官方文档所称的效果下降及可能以 `MALFORMED_FUNCTION_CALL` 结束，且 2.x 与走 google 格式的非 Gemini 模型未实测（若不接受占位则是新的 400 风险）。
 - **照旧保留的已知缺口**：流式时不在调用上的签名会离开它原来的 part，图片的签名回放时落到配文上（Google 的图像文档要求每个 part 原样返回签名，“只影响效果”这一点不保证）；thought 的签名与输出 part 在同一个候选里时可能丢；不使用上游的 `functionCall.id`；搜索的域名过滤不生效；回复里的未知字段被丢弃；按 principles 4.13 只对齐最新一代，2.x 模型照旧收到 thinkingLevel，属于旧模型受影响。
 - **何时重新考虑**：genai 的客户端能交出原始流、不读环境变量时；要换成自己写的最小客户端时（类型也一起换掉）；Google 改变签名或用量的规则时。和旧行为相比的变化逐条列在这一行的 PR 描述里，负责人 2026-11-29 确认。
 
@@ -458,7 +458,7 @@
 
 ## 记忆首页按最近使用排序，向量预召回只留接口，调度与选模收敛
 
-- **选了什么**：向量预召回只保留 `VectorIndex` 接口和值类型，没有任何实现，运行时不装配；`memory_vectors` 表只在 `global/` 路径迁移搬键和重置清表时访问，留到之后的收缩迁移删除。摘要首页的卡片排序：置顶卡先占最多 8 个席位，其余按最近活动时间（卡片更新时间与最近一次被读的较晚者，没有时用创建时间或文件修改时间兜底）降序；读一张非空卡片后单调更新它的最近使用时间，读别的文件不碰数据库，去掉旧的热度、引用计数、读去重和 1 小时冷却。分支调度用固定窗口防抖：前台 run 结束后 60 分钟（设定 `IdleDelay`）触发，窗口内不后推；不再按增量大小分档。维护结束后不再写分支前情提要（`branch_episodes` 只剩空表）。后台记忆选模按固定顺序回落：用户选的记忆模型 → 部署默认记忆模型 → 该分支最近一次回复用的模型 → 部署默认模型，不再记录“上次用的工具模型”这类漂移状态。
+- **选了什么**：向量预召回只保留 `VectorIndex` 接口和值类型，没有任何实现，运行时不装配；`memory_vectors` 表只在 `global/` 路径迁移搬键和重置清表时访问，留到之后的收缩迁移删除。摘要首页的卡片排序：置顶卡先占最多 8 个席位，其余按最近活动时间（卡片更新时间与最近一次被读的较晚者，没有时用创建时间或文件修改时间兜底）降序；读一张非空卡片后单调更新它的最近使用时间，读别的文件不碰数据库，去掉旧的热度、引用计数、读去重和 1 小时冷却。分支调度用固定窗口防抖：前台 run 结束后 60 分钟（设定 `memory/domain/schedule.go` 的 `IdleDelay`）触发，窗口内不后推；不再按增量大小分档。维护结束后不再写分支前情提要（`branch_episodes` 只剩空表）。后台记忆选模按固定顺序回落：用户选的记忆模型 → 部署默认记忆模型 → 该分支最近一次回复用的模型 → 部署默认模型，不再记录“上次用的工具模型”这类漂移状态。
 - **没选什么**：让一个空实现挂在运行路径上（只有一个空壳实现的接口没有行为，还让人以为向量已接线）；为排序另建表或迁移；在读路径上入队刷新；靠历史上漂移的模型决定后台提取模型。
 - **为什么**：真正的语义检索落地之前，空壳实现只是让每次重置和刷新多维护一层无意义的调用。最近使用排序零新表就能让冷卡被再次读到后回到首页，读路径只多一步单调更新。固定防抖、停写前情提要和确定的选模顺序减少了隐式状态，三种形态行为一致、可预期。
 - **何时重新考虑**：确定引入真实的嵌入模型和向量检索后端时，实现 `VectorIndex` 并接入装配。

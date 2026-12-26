@@ -561,6 +561,26 @@ describe('modelMeta: what a listed model says of itself', () => {
     expect(modelMeta({ id: 'a', priceIn: 2 })).toBe('')
     expect(modelMeta({ id: 'a' })).toBe('')
   })
+
+  it('respects priceCurrency instead of hardcoding $', () => {
+    expect(
+      modelMeta({
+        id: 'a',
+        contextWindow: 128_000,
+        priceIn: 2,
+        priceOut: 8,
+        priceCurrency: 'CNY',
+      })
+    ).toBe('128K 上下文 · ¥2 / ¥8 每百万 tokens')
+    expect(
+      modelMeta({
+        id: 'a',
+        priceIn: 1.5,
+        priceOut: 6,
+        priceCurrency: 'EUR',
+      })
+    ).toBe('EUR 1.5 / EUR 6 每百万 tokens')
+  })
 })
 
 describe('preferredMachine', () => {

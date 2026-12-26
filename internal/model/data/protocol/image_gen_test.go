@@ -1215,3 +1215,83 @@ func TestProtocolContractFixtures(t *testing.T) {
 		}
 	})
 }
+
+func TestImageGenerationErrorPreservesUsageError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pure_image empty data preserves usage", func(t *testing.T) {
+		n := newNative(t, wireReply{
+			Type: "application/json",
+			Body: `{"data":[],"usage":{"input_tokens":12,"output_tokens":34,"total_tokens":46}}`,
+		})
+		cfg := app.ModelConfig{
+			Upstream: "gpt-image-2.6",
+			Caps: domain.Capabilities{
+				Modalities: domain.Modalities{Out: []domain.Modality{domain.ModalityImage}},
+			},
+		}
+		_, err := call(t, n.attempt(domain.FormatOpenAI, cfg), false, hi())
+		var pe *app.ProtocolError
+		if !errors.As(err, &pe) || pe.Class != domain.FailContentFiltered {
+			t.Fatalf("err = %v, want ProtocolError(FailContentFiltered)", err)
+		}
+		var ue *app.UsageError
+		if !errors.As(err, &ue) {
+			t.Fatalf("err = %v, want wrapped *app.UsageError", err)
+		}
+		if ue.Usage.PromptTokens != 12 || ue.Usage.CompletionTokens != 34 || ue.Usage.TotalTokens != 46 {
+			t.Fatalf("UsageError.Usage = %+v, want {12, 34, 46}", ue.Usage)
+		}
+	})
+
+	t.Run("chat_image verification error preserves usage", func(t *testing.T) {
+		b64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
+		reply := `{"id":"gen-err","object":"chat.completion","model":"google/gemini-nano-banana-2.1",` +
+			`"choices":[{"index":0,"message":{"role":"assistant","content":"two images",` +
+			`"images":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + b64 + `"}},` +
+			`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + b64 + `"}}]},` +
+			`"finish_reason":"stop"}],` +
+			`"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}`
+		n := newNative(t, wireReply{Type: "application/json", Body: reply})
+		cfg := app.ModelConfig{
+			Upstream: "google/gemini-nano-banana-2.1",
+			Caps: domain.Capabilities{
+				Modalities: domain.Modalities{
+					In:  []domain.Modality{domain.ModalityText},
+					Out: []domain.Modality{domain.ModalityText, domain.ModalityImage},
+				},
+			},
+		}
+		_, err := call(t, n.attempt(domain.FormatOpenRouter, cfg), false, hi())
+		var pe *app.ProtocolError
+		if !errors.As(err, &pe) {
+			t.Fatalf("err = %v, want ProtocolError", err)
+		}
+		var ue *app.UsageError
+		if !errors.As(err, &ue) {
+			t.Fatalf("err = %v, want wrapped *app.UsageError", err)
+		}
+		if ue.Usage.PromptTokens != 10 || ue.Usage.CompletionTokens != 20 || ue.Usage.TotalTokens != 30 {
+			t.Fatalf("UsageError.Usage = %+v, want {10, 20, 30}", ue.Usage)
+		}
+	})
+
+	t.Run("gemini_image content filter preserves usageMetadata", func(t *testing.T) {
+		body := `{"candidates":[{"finishReason":"IMAGE_SAFETY"}],"usageMetadata":{"promptTokenCount":15,"candidatesTokenCount":5,"totalTokenCount":20}}`
+		n := newNative(t, geminiJSON(body))
+		cfg := geminiCfg("gemini-nano-banana-2.1", "", false)
+		cfg.Caps = domain.Capabilities{Modalities: domain.Modalities{Out: []domain.Modality{domain.ModalityText, domain.ModalityImage}}}
+		_, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, hi())
+		var pe *app.ProtocolError
+		if !errors.As(err, &pe) || pe.Class != domain.FailContentFiltered {
+			t.Fatalf("err = %v, want ProtocolError(FailContentFiltered)", err)
+		}
+		var ue *app.UsageError
+		if !errors.As(err, &ue) {
+			t.Fatalf("err = %v, want wrapped *app.UsageError", err)
+		}
+		if ue.Usage.PromptTokens != 15 || ue.Usage.CompletionTokens != 5 || ue.Usage.TotalTokens != 20 {
+			t.Fatalf("UsageError.Usage = %+v, want {15, 5, 20}", ue.Usage)
+		}
+	})
+}

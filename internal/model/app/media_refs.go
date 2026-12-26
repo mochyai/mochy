@@ -2,15 +2,19 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 
 	"github.com/cloudwego/eino/schema"
 
-	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
-	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg"
+)
+
+var (
+	errRefCheckUnavailable  = errors.New("model: attachment revocation check unavailable")
+	errScopedURLUnavailable = errors.New("model: file-scoped attachment URL signing unavailable")
 )
 
 // checkAttachmentLive verifies that an attachment reference/file is not revoked
@@ -18,30 +22,22 @@ import (
 // media cache.
 func (c *call) checkAttachmentLive(ctx context.Context, fileID, key string) error {
 	if c.r.images == nil {
+		if fileID != "" {
+			return errRefCheckUnavailable
+		}
 		return nil
 	}
-	rp, ok := c.r.images.(interface{ Refs() *filesapp.RefService })
-	if !ok {
-		return nil
-	}
-	refs := rp.Refs()
-	if refs == nil {
-		return nil
-	}
-	return refs.CheckRefLive(ctx, c.spec.Owner, "", filesdomain.FileID(fileID), key)
+	return c.r.images.CheckAttachmentLive(ctx, c.spec.Owner, filesdomain.FileID(fileID), key)
 }
 
 func (u *userMedia) linkScoped(ctx context.Context, key string, fileID string, fitImage bool) (string, bool, error) {
 	if fileID == "" {
 		return "", false, nil
 	}
-	scoped, ok := u.c.r.images.(interface {
-		ModelReadURL(ctx context.Context, owner kernel.OwnerID, key string, fileID filesdomain.FileID, fitImage bool) (string, error)
-	})
-	if !ok {
-		return "", false, nil
+	if u.c.r.images == nil {
+		return "", true, errScopedURLUnavailable
 	}
-	url, err := scoped.ModelReadURL(ctx, u.c.spec.Owner, key, filesdomain.FileID(fileID), fitImage)
+	url, err := u.c.r.images.ModelReadURL(ctx, u.c.spec.Owner, key, filesdomain.FileID(fileID), fitImage)
 	return url, true, err
 }
 

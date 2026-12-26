@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // The cloud space as the user's pages and the agent's cloud tools use it,
@@ -39,7 +40,8 @@ func (u *BrowseSpace) Do(ctx context.Context, a domain.Actor, dir domain.Path, q
 	}
 	var es []domain.EntryView
 	var dirs []domain.Path
-	err := u.tx.do(ctx, func(s Store) (err error) {
+	err := u.tx.read(ctx, func(s Store) (err error) {
+		es, dirs = nil, nil
 		es, dirs, err = s.Level(a.Owner, dir)
 		return err
 	})
@@ -146,7 +148,7 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 	}
 	engine := engineOf(u.tx.t)
 	now := u.clock.Now()
-	return u.tx.do(ctx, func(s Store) error {
+	return u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
 		if err := s.LockOwnerNamespace(engine, a.Owner); err != nil {
 			return err
 		}
@@ -178,12 +180,19 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 				if err := s.RevokeReferencesByFiles(a.Owner, fids, now); err != nil {
 					return err
 				}
-				if err := u.cfg.releaseCandidates(s, a.Owner, candidates, now); err != nil {
+				if len(fids) > 0 {
+					owner := a.Owner
+					tx.OnCommit(func() { u.cfg.invalidateOwnerURLs(owner) })
+				}
+				if err := u.cfg.releaseCandidates(tx, s, a.Owner, candidates, now); err != nil {
 					return err
 				}
 			}
 		}
-		return s.DropFolders(a.Owner, dir)
+		if err := s.DropFolders(a.Owner, dir); err != nil {
+			return err
+		}
+		return s.DropSessionFolders(a.Owner, dir)
 	})
 }
 

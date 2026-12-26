@@ -82,6 +82,7 @@ type StateRepo interface {
 	Thread(o kernel.OwnerID, b kernel.BranchID) (Thread, bool, error)
 	ListLegacyOutputs(o kernel.OwnerID) ([]domain.Stage1Output, error)
 	ListLegacyThreads(o kernel.OwnerID) ([]Thread, error)
+	DeleteBranchThreads(o kernel.OwnerID, branches []kernel.BranchID) error
 }
 
 // V2ReadRepo is the read-only subset of V2Repo safe to bind to a store.Snapshot.
@@ -113,6 +114,7 @@ type V2Repo interface {
 	MinDueAt(o kernel.OwnerID, scopeID string) (*time.Time, error)
 	ListDueCursors(o kernel.OwnerID, scopeID string, asOf time.Time, oldestFirst bool, limit int) ([]domain.Cursor, error)
 	ListOpenCursors(o kernel.OwnerID, scopeID string) ([]kernel.BranchID, error)
+	DeleteBranchCursors(o kernel.OwnerID, branches []kernel.BranchID) error
 	TouchCardUsed(o kernel.OwnerID, scopeID, relPath string, usedAt, createdAt time.Time) error
 	DeleteCardStatsForPaths(o kernel.OwnerID, scopeID string, paths []string, olderThan time.Time) error
 	ListCardStats(o kernel.OwnerID, scopeID string) ([]domain.CardStats, error)
@@ -145,5 +147,10 @@ type Cloud interface {
 	Read(ctx context.Context, o kernel.OwnerID, p string) ([]byte, string, error)
 	Write(ctx context.Context, o kernel.OwnerID, p string, data []byte, expected string) error
 	Delete(ctx context.Context, o kernel.OwnerID, p string, expected string) error
+	// DeleteIf runs preCheck and deletes p under strict CAS. On the local
+	// filesystem adapter (LocalRoot != ""), preCheck and the delete run
+	// serialized under Local.mu outside any DB write Tx; preCheck must perform
+	// read-only checks only.
+	DeleteIf(ctx context.Context, o kernel.OwnerID, p string, expected string, preCheck func(context.Context) error) error
 	DeleteIn(ctx context.Context, tx store.Tx, o kernel.OwnerID, p string, expected string) error
 }

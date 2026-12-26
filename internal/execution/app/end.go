@@ -11,23 +11,51 @@ import (
 // chunks commit with its history. u's commit acknowledges them; a u that
 // ends without commit gives them back for the next cut.
 func (s *Service) CutRoundIn(ctx context.Context, u Unit, a *Attempt) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return s.cutIn(ctx, u, a)
+	_, err := s.cutAttempt(ctx, u, a, false)
+	return err
 }
 
-// cutIn is CutRoundIn for a caller that holds a.mu. The held chunks follow
-// the batcher's in the same Append, at most once per Tx. An empty cut can
-// leave chunks below a.head in a flush still in flight; a durable tail
-// short of a.head is then ErrSeqConflict, and the caller's retry waits for
-// that flush to land.
-func (s *Service) cutIn(ctx context.Context, u Unit, a *Attempt) error {
+// cutAttempt snapshots a's unflushed and held chunks under a.mu and writes
+// them to u without holding a.mu across database I/O. When closing is true it
+// marks a.closingTx under a.mu so concurrent writes cannot advance a.head
+// between the cut and closeIn. It returns the head snapshot that was cut so
+// endAttempt can seal immediately after.
+// isClosingLocked reports whether an ending Tx is still in flight on a.
+// Caller holds a.mu. If the recorded closingTx has already finished (rolled
+// back without committing), it clears closingTx so writes and redos resume.
+func (a *Attempt) isClosingLocked() bool {
+	if a.closingTx == nil {
+		return false
+	}
+	if done := a.closingTx.Done(); done != nil {
+		select {
+		case <-done:
+			a.closingTx = nil
+			return false
+		default:
+		}
+	}
+	return true
+}
+
+func (s *Service) cutAttempt(ctx context.Context, u Unit, a *Attempt, closing bool) (domain.StreamHead, error) {
+	a.mu.Lock()
+	if a.err != nil {
+		err := a.err
+		a.mu.Unlock()
+		return domain.StreamHead{}, err
+	}
 	if a.heldTx != nil && a.heldTx != u.Tx() {
 		a.dropHolds()
 	}
 	cs, expected, err := s.d.Batcher.Cut(u.Tx(), a.exec)
 	if err != nil {
-		return err
+		a.mu.Unlock()
+		return domain.StreamHead{}, err
+	}
+	if a.isClosingLocked() && a.closingTx != u.Tx() {
+		a.mu.Unlock()
+		return domain.StreamHead{}, ErrAttemptClosed
 	}
 	held := a.held
 	if a.heldIn == u.Tx() {
@@ -36,18 +64,35 @@ func (s *Service) cutIn(ctx context.Context, u Unit, a *Attempt) error {
 	if len(cs) == 0 && len(held) > 0 {
 		expected = held[0].Seq - 1
 	}
-	if cs = append(cs, held...); len(cs) > 0 {
-		if err := u.Stream().Append(ctx, a.exec, expected, a.lease, cs); err != nil {
-			return err
+	var toWrite []domain.Chunk
+	if n := len(cs) + len(held); n > 0 {
+		toWrite = make([]domain.Chunk, 0, n)
+		toWrite = append(toWrite, cs...)
+		toWrite = append(toWrite, held...)
+	}
+	if closing {
+		a.closingTx = u.Tx()
+	}
+	head := a.head
+	lease := a.lease
+	a.mu.Unlock()
+
+	if len(toWrite) > 0 {
+		if err := u.Stream().Append(ctx, a.exec, expected, lease, toWrite); err != nil {
+			return domain.StreamHead{}, err
 		}
-		a.wroteHeld(u, held)
-		return nil
+		if len(held) > 0 {
+			a.mu.Lock()
+			a.wroteHeld(u, held)
+			a.mu.Unlock()
+		}
+		return head, nil
 	}
 	d, err := u.Stream().Head(ctx, a.exec)
-	if err == nil && d.Tail < a.head.Tail {
-		err = fmt.Errorf("%w: stream %s durable at %d, attempt at %d", ErrSeqConflict, a.exec, d.Tail, a.head.Tail)
+	if err == nil && d.Tail < head.Tail {
+		err = fmt.Errorf("%w: stream %s durable at %d, attempt at %d", ErrSeqConflict, a.exec, d.Tail, head.Tail)
 	}
-	return err
+	return head, err
 }
 
 // End runs EndIn in its own Tx.

@@ -67,7 +67,10 @@ func (confirmCommitOption) txOption() {}
 // still applies. Work before COMMIT and retries remain cancellable.
 func ConfirmCommit() TxOption { return confirmCommitOption{} }
 
-type fencedOption struct{ refs []kernel.LeaseRef }
+type fencedOption struct {
+	refs      []kernel.LeaseRef
+	exclusive bool
+}
 
 func (fencedOption) txOption() {}
 
@@ -75,10 +78,18 @@ func (fencedOption) txOption() {}
 // rows FOR SHARE in one statement when the Tx opens, returns ErrLeaseLost
 // without running fn when a Gen has moved, and applies the ErrCommitUnknown
 // redo rule to them. Several Fenced options add up.
-func Fenced(refs ...kernel.LeaseRef) TxOption { return fencedOption{refs} }
+func Fenced(refs ...kernel.LeaseRef) TxOption { return fencedOption{refs: refs} }
 
-// FencesOf returns every ref the Fenced options in opts declare; providers
-// call it.
+// FencedRelease is Fenced for a Tx that intends to release one or more of
+// refs in the same Tx: InTx locks their rows FOR NO KEY UPDATE on PG when
+// the Tx opens, avoiding FOR SHARE -> FOR NO KEY UPDATE upgrade deadlocks
+// with concurrent readers of the same lease.
+func FencedRelease(refs ...kernel.LeaseRef) TxOption {
+	return fencedOption{refs: refs, exclusive: true}
+}
+
+// FencesOf returns every ref the Fenced or FencedRelease options in opts
+// declare; providers call it.
 func FencesOf(opts []TxOption) []kernel.LeaseRef {
 	var refs []kernel.LeaseRef
 	for _, o := range opts {
@@ -87,6 +98,17 @@ func FencesOf(opts []TxOption) []kernel.LeaseRef {
 		}
 	}
 	return refs
+}
+
+// FencedExclusive reports whether any fence option in opts requests exclusive
+// row locking (FencedRelease); providers call it.
+func FencedExclusive(opts []TxOption) bool {
+	for _, o := range opts {
+		if f, is := o.(fencedOption); is && f.exclusive {
+			return true
+		}
+	}
+	return false
 }
 
 // Snapshot is the opaque handle of one consistent read. An app holds it and

@@ -51,6 +51,7 @@ func (s *stack) buildMemory(cfg memorydomain.Config, localDir, install string, t
 		Conv:          s.Conv,
 		Models:        s.Model.Models,
 		ModelDefaults: s.Model.Defaults,
+		Admission:     s.Admission,
 		Runs:          s.Runs,
 		Sessions:      &sessionReads,
 		Exec:          s.Exec,

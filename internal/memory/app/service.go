@@ -20,7 +20,6 @@ import (
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	"github.com/mochyai/mochy/internal/store"
 	workapp "github.com/mochyai/mochy/internal/work/app"
-	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
 // Deps are what the Memory v2 use cases run on. Cross-context dependencies are
@@ -183,10 +182,6 @@ func (s *Service) RetryAt(ctx context.Context, o kernel.OwnerID) (*time.Time, er
 	return st.BackoffUntil, nil
 }
 
-// SetAdmission binds the run admission use case after stack assembly resolves
-// the tools -> admission dependency order.
-func (s *Service) SetAdmission(a *runapp.Admission) { s.d.Admission = a }
-
 // LocalRoot returns the local host memory directory path, or "" when backed by
 // cloud space.
 func (s *Service) LocalRoot() string {
@@ -249,7 +244,7 @@ func (s *Service) Readiness(ctx context.Context, o kernel.OwnerID, minimum int) 
 // inEpoch runs fn in a Tx holding o's scope lock, only while the reset epoch
 // is still epoch: what a reset overtook is dropped, not written into the
 // emptied scope.
-func (s *Service) inEpoch(ctx context.Context, o kernel.OwnerID, scopeID string, epoch int64, fn func(context.Context, store.Tx, Repos) error) error {
+func (s *Service) inEpoch(ctx context.Context, o kernel.OwnerID, scopeID string, epoch int64, fn func(context.Context, store.Tx, Repos, domain.MemoryState) error) error {
 	return s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		r := s.d.Bind(tx)
 		if err := r.V2.LockScope(o, scopeID); err != nil {
@@ -259,7 +254,7 @@ func (s *Service) inEpoch(ctx context.Context, o kernel.OwnerID, scopeID string,
 		if err != nil || st.ResetEpoch != epoch {
 			return err
 		}
-		return fn(ctx, tx, r)
+		return fn(ctx, tx, r, st)
 	})
 }
 
@@ -390,38 +385,4 @@ func (s *Service) resolveModelID(ctx context.Context, o kernel.OwnerID, name str
 		return e.ID, nil
 	}
 	return modeldomain.ModelID(name), nil
-}
-
-// emptyRoot deletes every file of o's memory root while reset_epoch still
-// equals expectedEpoch and the tracked reset item remains owned by this caller.
-// Each delete runs inside a LockScope transaction alongside assertResetOwnerTx
-// (cloud via files.DeleteEntry.DeleteIn in the same DB tx; desktop via
-// Local.DeleteIn obeying DB write Tx -> Local.mu), so a paused or overtaken
-// reset cannot delete post-reset files.
-func (s *Service) emptyRoot(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64, item workdomain.ItemID, fromRequest bool, lease *kernel.LeaseRef) error {
-	var txOpts []store.TxOption
-	if lease != nil {
-		txOpts = append(txOpts, store.Fenced(*lease))
-	}
-	if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return s.assertResetOwnerTx(ctx, tx, o, scopeID, expectedEpoch, item, fromRequest, lease)
-	}, txOpts...); err != nil {
-		return err
-	}
-	all, err := s.d.Cloud.List(ctx, o)
-	if err != nil {
-		return err
-	}
-	for p, lf := range all {
-		err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-			if err := s.assertResetOwnerTx(ctx, tx, o, scopeID, expectedEpoch, item, fromRequest, lease); err != nil {
-				return err
-			}
-			return s.d.Cloud.DeleteIn(ctx, tx, o, p, lf.Token)
-		}, txOpts...)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, ErrConflict) {
-			return err
-		}
-	}
-	return nil
 }

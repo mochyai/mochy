@@ -50,6 +50,9 @@ func (fakeStateRepo) ListLegacyOutputs(kernel.OwnerID) ([]domain.Stage1Output, e
 	return nil, nil
 }
 func (fakeStateRepo) ListLegacyThreads(kernel.OwnerID) ([]Thread, error) { return nil, nil }
+func (fakeStateRepo) DeleteBranchThreads(kernel.OwnerID, []kernel.BranchID) error {
+	return nil
+}
 
 type fakeV2Repo struct{}
 
@@ -101,6 +104,7 @@ func (fakeV2Repo) ListDueCursors(kernel.OwnerID, string, time.Time, bool, int) (
 	return nil, nil
 }
 func (fakeV2Repo) ListOpenCursors(kernel.OwnerID, string) ([]kernel.BranchID, error) { return nil, nil }
+func (fakeV2Repo) DeleteBranchCursors(kernel.OwnerID, []kernel.BranchID) error       { return nil }
 func (fakeV2Repo) TouchCardUsed(kernel.OwnerID, string, string, time.Time, time.Time) error {
 	return nil
 }
@@ -144,6 +148,9 @@ func (fakeCloud) Read(context.Context, kernel.OwnerID, string) ([]byte, string, 
 }
 func (fakeCloud) Write(context.Context, kernel.OwnerID, string, []byte, string) error { return nil }
 func (fakeCloud) Delete(context.Context, kernel.OwnerID, string, string) error        { return nil }
+func (fakeCloud) DeleteIf(context.Context, kernel.OwnerID, string, string, func(context.Context) error) error {
+	return nil
+}
 func (fakeCloud) DeleteIn(context.Context, store.Tx, kernel.OwnerID, string, string) error {
 	return nil
 }

@@ -357,7 +357,7 @@ func TestResponsesErrorCodesSurvive(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"error":{"code":"context_length_exceeded","message":"too long"}}`), &r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := responseMessage(&r, false); err == nil || !strings.Contains(err.Error(), "context_length_exceeded") {
+	if _, err := responseMessage(&r, false, false); err == nil || !strings.Contains(err.Error(), "context_length_exceeded") {
 		t.Fatalf("200 error body without a status: %v", err)
 	}
 }

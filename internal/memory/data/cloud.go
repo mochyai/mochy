@@ -137,6 +137,15 @@ func (c Cloud) Write(ctx context.Context, o kernel.OwnerID, p string, data []byt
 	return cloudErr(p, err)
 }
 
+func (c Cloud) DeleteIf(ctx context.Context, o kernel.OwnerID, p string, expected string, preCheck func(context.Context) error) error {
+	if preCheck != nil {
+		if err := preCheck(ctx); err != nil {
+			return err
+		}
+	}
+	return c.Delete(ctx, o, p, expected)
+}
+
 func (c Cloud) Delete(ctx context.Context, o kernel.OwnerID, p string, expected string) error {
 	ep, err := entryPath(p)
 	if err != nil {

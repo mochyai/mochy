@@ -44,7 +44,7 @@ func TestCloudMemoryLibrarianWithoutWorld(t *testing.T) {
 	}
 
 	wantExact(t, call(app.ToolGlob, args("pattern", "**/*.md", "path", resourceuri.FormatSpace(".agents/memories"))),
-		false, resourceuri.FormatSpace(summary)+"\n"+resourceuri.FormatSpace(card))
+		false, resourceuri.FormatSpace(card)+"\n"+resourceuri.FormatSpace(summary))
 
 	read := call(app.ToolReadFile, args("file_path", resourceuri.FormatSpace(card)))
 	wantText(t, read, false, "fact: alpha")
