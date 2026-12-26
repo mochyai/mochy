@@ -111,6 +111,10 @@ func (s Stores) awaitingInput(ctx context.Context, lease kernel.LeaseRef, exec k
 		if err != nil || e.IsEnded() {
 			return err
 		}
+		gone, err := convapp.BranchGoneIn(ctx, s.conv(l), e.Placement().Branch)
+		if err != nil || gone {
+			return err
+		}
 		text, notice := toolsapp.AwaitingInputNotice(exec, tail)
 		_, _, err = s.queueInput(ctx, l, inboxapp.NewItem{
 			Owner: e.Placement().Owner, Branch: e.Placement().Branch, Kind: inboxdomain.TaskNotice, Mode: inboxdomain.Queued,
@@ -208,25 +212,44 @@ func awaitOutcome(e *execdomain.Execution, end execdomain.Outcome) execdomain.Ou
 // that ends it or, after Abandon ended it, in work's terminal hook.
 func (s Stores) deliverBackground(ctx context.Context, l *actapp.Listing, e *execdomain.Execution,
 	branch kernel.BranchID, o execdomain.Outcome, files []wire.File, text func() (string, error)) error {
-	if err := s.queueBackgroundReport(ctx, l, e, branch, o, toolsapp.CompletionNoticeKey(e.ID()), files, text); err != nil {
+	needWake, err := s.deliverBackgroundNoWake(ctx, l, e, branch, o, files, text)
+	if err != nil {
 		return err
 	}
-	return s.Exec.ClaimDeliveryIn(ctx, s.Exec.Unit(l.Tx()), e.ID(), execdomain.ToInbox)
+	if needWake {
+		return s.wakeBranch(ctx, l.Tx(), e.Placement().Owner, branch)
+	}
+	return nil
 }
 
-// queueBackgroundReport also serves independent sub-agent runs, whose
-// execution delivery remains ToNone.
-func (s Stores) queueBackgroundReport(ctx context.Context, l *actapp.Listing, e *execdomain.Execution,
-	branch kernel.BranchID, o execdomain.Outcome, key inboxdomain.IdempotencyKey, files []wire.File, text func() (string, error)) error {
+// deliverBackgroundNoWake queues the background report and claims delivery
+// without touching work_items, reporting whether branch needs a run.wake.
+func (s Stores) deliverBackgroundNoWake(ctx context.Context, l *actapp.Listing, e *execdomain.Execution,
+	branch kernel.BranchID, o execdomain.Outcome, files []wire.File, text func() (string, error)) (bool, error) {
+	needWake, err := s.queueBackgroundReportNoWake(ctx, l, e, branch, o, toolsapp.CompletionNoticeKey(e.ID()), files, text)
+	if err != nil {
+		return false, err
+	}
+	if err := s.Exec.ClaimDeliveryIn(ctx, s.Exec.Unit(l.Tx()), e.ID(), execdomain.ToInbox); err != nil {
+		return false, err
+	}
+	return needWake, nil
+}
+
+// queueBackgroundReportNoWake queues a background TaskNotice without touching
+// work_items so callers touching multiple branches can acquire all
+// conv_branches/inbox_items locks before enqueuing work_items wakes.
+func (s Stores) queueBackgroundReportNoWake(ctx context.Context, l *actapp.Listing, e *execdomain.Execution,
+	branch kernel.BranchID, o execdomain.Outcome, key inboxdomain.IdempotencyKey, files []wire.File, text func() (string, error)) (bool, error) {
 	l.Add(actdomain.TaskChanged{Branch: branch})
 	gone, err := convapp.BranchGoneIn(ctx, s.conv(l), branch)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !gone && !e.ResultShown(o) {
 		t, err := text()
 		if err != nil {
-			return err
+			return false, err
 		}
 		notice := toolsapp.TaskNotice(e.ID(), o.Status)
 		if ref := e.Result().Ref; ref != "" {
@@ -236,13 +259,14 @@ func (s Stores) queueBackgroundReport(ctx context.Context, l *actapp.Listing, e 
 		for _, f := range files {
 			atts = append(atts, inboxdomain.Attachment{Key: f.Key, FileID: f.FileID, Name: f.Name, Mime: f.Mime, Size: f.Size, Internal: f.Internal})
 		}
-		_, _, err = s.queueInput(ctx, l, inboxapp.NewItem{
+		_, inserted, err := s.queueInputNoWake(ctx, l, inboxapp.NewItem{
 			Owner: e.Placement().Owner, Branch: branch, Kind: inboxdomain.TaskNotice,
 			Mode: inboxdomain.Queued, Key: key,
 			Content: inboxdomain.Content{Text: t, Attachments: atts, Notice: notice}})
 		if err != nil {
-			return err
+			return false, err
 		}
+		return inserted, nil
 	}
-	return nil
+	return false, nil
 }

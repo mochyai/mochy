@@ -194,6 +194,144 @@ func (t trees) Lock(_ context.Context, o kernel.OwnerID, tree kernel.TreeID) (bo
 	return true, nil
 }
 
+// LockForFold locks the tree version row on PostgreSQL and skips the read on
+// SQLite when existence is not needed, since SQLite's single writer already
+// serializes all writer transactions.
+func (t trees) LockForFold(ctx context.Context, o kernel.OwnerID, tree kernel.TreeID, needExistence bool) (bool, error) {
+	if t.e == store.EngineSQLite && !needExistence {
+		return false, nil
+	}
+	return t.Lock(ctx, o, tree)
+}
+
+// CommitFold applies the fold's entry changes and bumps (or drops) the tree
+// version row. On PostgreSQL, single-batch folds run in one atomic writable
+// CTE; empty change sets run only Bump or Drop without empty CTE clauses.
+func (t trees) CommitFold(ctx context.Context, o kernel.OwnerID, tree kernel.TreeID, cs []domain.Change, drop bool) error {
+	var (
+		removes []kernel.BranchID
+		puts    []domain.Entry
+	)
+	for _, c := range cs {
+		if c.Removed {
+			removes = append(removes, c.Entry.Branch)
+		} else {
+			puts = append(puts, c.Entry)
+		}
+	}
+	if len(puts) == 0 && len(removes) == 0 {
+		if drop {
+			return t.Drop(ctx, o, tree)
+		}
+		_, err := t.Bump(ctx, o, tree)
+		return err
+	}
+	if t.e == store.EnginePG && len(cs) <= entryBatchSize {
+		return t.commitFoldPG(o, tree, removes, puts, drop)
+	}
+	er := entries{t.q}
+	if len(removes) > 0 {
+		if err := er.RemoveMany(ctx, o, removes); err != nil {
+			return err
+		}
+	}
+	if len(puts) > 0 {
+		if err := er.PutMany(ctx, puts); err != nil {
+			return err
+		}
+	}
+	if drop {
+		return t.Drop(ctx, o, tree)
+	}
+	_, err := t.Bump(ctx, o, tree)
+	return err
+}
+
+func (t trees) commitFoldPG(o kernel.OwnerID, tree kernel.TreeID, removes []kernel.BranchID, puts []domain.Entry, drop bool) error {
+	// Fast path: 1-row upsert + tree bump (the 99% hot path).
+	if len(removes) == 0 && len(puts) == 1 && !drop {
+		e := puts[0]
+		body, err := encodeEntry(e)
+		if err != nil {
+			return err
+		}
+		var v int64
+		err = t.q.QueryRow(`WITH upsert_entries AS (
+			INSERT INTO activity_entries (branch, owner, tree, listed, title, preview, body)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (branch) DO UPDATE SET listed = excluded.listed,
+				title = excluded.title, preview = excluded.preview, body = excluded.body
+		)
+		INSERT INTO activity_trees (owner, tree, version) VALUES (?, ?, 1)
+		ON CONFLICT (owner, tree) DO UPDATE SET version = activity_trees.version + 1
+		RETURNING version`,
+			string(e.Branch), string(e.Owner), string(e.Tree), e.Listed, e.Title, e.Preview.Text, body,
+			string(o), string(tree)).Scan(&v)
+		if err != nil {
+			return fmt.Errorf("activity: commit fold %s: %w", tree, err)
+		}
+		return nil
+	}
+	var (
+		b    strings.Builder
+		args []any
+		ctes int
+	)
+	addCTE := func(clause string) {
+		if ctes == 0 {
+			b.WriteString("WITH ")
+		} else {
+			b.WriteString(", ")
+		}
+		b.WriteString(clause)
+		ctes++
+	}
+	if len(removes) > 0 {
+		m := marks(len(removes))
+		bArgs := make([]any, len(removes))
+		for i, br := range removes {
+			bArgs[i] = string(br)
+		}
+		addCTE(`rem_entries AS (DELETE FROM activity_entries WHERE branch IN (` + m + `))`)
+		args = append(args, bArgs...)
+		addCTE(`rem_receipts AS (DELETE FROM activity_receipts WHERE owner = ? AND branch IN (` + m + `))`)
+		args = append(args, string(o))
+		args = append(args, bArgs...)
+	}
+	if len(puts) > 0 {
+		var pb strings.Builder
+		pb.WriteString(`upsert_entries AS (INSERT INTO activity_entries (branch, owner, tree, listed, title, preview, body) VALUES `)
+		for i, e := range puts {
+			body, err := encodeEntry(e)
+			if err != nil {
+				return err
+			}
+			if i > 0 {
+				pb.WriteString(", ")
+			}
+			pb.WriteString(`(?, ?, ?, ?, ?, ?, ?)`)
+			args = append(args, string(e.Branch), string(e.Owner), string(e.Tree), e.Listed, e.Title, e.Preview.Text, body)
+		}
+		pb.WriteString(` ON CONFLICT (branch) DO UPDATE SET listed = excluded.listed, title = excluded.title, preview = excluded.preview, body = excluded.body)`)
+		addCTE(pb.String())
+	}
+	if drop {
+		b.WriteString(` DELETE FROM activity_trees WHERE owner = ? AND tree = ?`)
+		args = append(args, string(o), string(tree))
+		if _, err := t.q.Exec(b.String(), args...); err != nil {
+			return fmt.Errorf("activity: commit drop %s: %w", tree, err)
+		}
+		return nil
+	}
+	b.WriteString(` INSERT INTO activity_trees (owner, tree, version) VALUES (?, ?, 1) ON CONFLICT (owner, tree) DO UPDATE SET version = activity_trees.version + 1 RETURNING version`)
+	args = append(args, string(o), string(tree))
+	var v int64
+	if err := t.q.QueryRow(b.String(), args...).Scan(&v); err != nil {
+		return fmt.Errorf("activity: commit fold %s: %w", tree, err)
+	}
+	return nil
+}
+
 // Bump is one statement on both engines: the upsert takes the row lock
 // (PG) or runs on the one writer (SQLite) and returns the new version.
 func (t trees) Bump(_ context.Context, o kernel.OwnerID, tree kernel.TreeID) (kernel.Seq, error) {

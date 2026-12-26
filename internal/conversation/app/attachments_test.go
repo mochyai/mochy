@@ -263,10 +263,10 @@ func TestResolveAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ResolvedAttachment{
-		{Ref: ref("tr1", 0), Image: wire.Image{Key: "u/o/img-t0", Mime: "image/webp", SourceRef: ref("a1", 0)}, OriginKey: "key:u/o/img-a0"},
-		{Ref: ref("u1", 2), Image: wire.Image{Key: "u/o/img-u1", Mime: "image/webp"}, OriginKey: "key:u/o/img-u1"},
-		{Ref: ref("a1", 0), Image: wire.Image{Key: "u/o/img-a0", Mime: "image/jpeg"}, OriginKey: "key:u/o/img-a0"},
-		{Ref: ref("u1", 2), Image: wire.Image{Key: "u/o/img-u1", Mime: "image/webp"}, OriginKey: "key:u/o/img-u1"},
+		{Ref: ref("tr1", 0), SourceBranch: "b1", Image: wire.Image{Key: "u/o/img-t0", Mime: "image/webp", SourceRef: ref("a1", 0)}, OriginKey: "key:u/o/img-a0"},
+		{Ref: ref("u1", 2), SourceBranch: "b1", Image: wire.Image{Key: "u/o/img-u1", Mime: "image/webp"}, OriginKey: "key:u/o/img-u1"},
+		{Ref: ref("a1", 0), SourceBranch: "b1", Image: wire.Image{Key: "u/o/img-a0", Mime: "image/jpeg"}, OriginKey: "key:u/o/img-a0"},
+		{Ref: ref("u1", 2), SourceBranch: "b1", Image: wire.Image{Key: "u/o/img-u1", Mime: "image/webp"}, OriginKey: "key:u/o/img-u1"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ResolveAttachments =\n%+v\nwant\n%+v", got, want)

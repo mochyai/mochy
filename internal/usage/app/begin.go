@@ -49,13 +49,9 @@ func (b *Begin) Do(ctx context.Context, in BeginInput) error {
 		return err
 	}
 	// Fenced: a lost COMMIT acknowledgement is redone, and the redo finds
-	// its own record through matchExisting.
+	// its own record through ErrExists -> matchExisting.
 	return inTx(ctx, b.tx, b.bind, func(ctx context.Context, r Repos) error {
-		matched, err := matchExisting(ctx, r.Records(), in.RequestID, attr)
-		if matched || err != nil {
-			return err
-		}
-		err = r.Records().Insert(ctx, rec)
+		err := r.Records().Insert(ctx, rec)
 		if errors.Is(err, ErrExists) {
 			matched, merr := matchExisting(ctx, r.Records(), in.RequestID, attr)
 			if merr != nil {

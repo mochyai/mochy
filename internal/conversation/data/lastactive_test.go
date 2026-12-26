@@ -48,7 +48,8 @@ func (f *fixture) appendOne(t *testing.T, b kernel.BranchID, head kernel.Seq, n 
 		}
 		cs[0].At = nextWriteTime()
 		next = nv.Head
-		return r.Branches().Append(ctx, b, head, &l, nv, cs)
+		_, err = r.Branches().Append(ctx, b, head, &l, nv, cs)
+		return err
 	})
 	return next
 }

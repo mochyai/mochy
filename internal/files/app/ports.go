@@ -68,6 +68,8 @@ type Store interface {
 	// (owner, key) pair holds at most one, and an insert that clashes is
 	// domain.ErrVersionConflict.
 	ObjectByKey(owner kernel.OwnerID, key string) (domain.Object, Version, error)
+	// ObjectsByKeys returns the objects matching keys by blob_key for owner.
+	ObjectsByKeys(owner kernel.OwnerID, keys []string) (map[string]domain.Object, error)
 	// Objects returns the rows found, in no order; missing IDs are skipped.
 	Objects(owner kernel.OwnerID, ids []domain.ObjectID) ([]domain.Object, error)
 	Entry(owner kernel.OwnerID, p domain.Path) (domain.SpaceEntry, error)
@@ -120,6 +122,9 @@ type Store interface {
 	ListReferencesByBranch(owner kernel.OwnerID, branch kernel.BranchID) ([]domain.FileReference, error)
 	CountActiveRefsByObject(owner kernel.OwnerID, objID domain.ObjectID) (int, error)
 	HasRevokedRefForObject(owner kernel.OwnerID, objID domain.ObjectID) (bool, error)
+	// RevokedObjectIDs returns the subset of objIDs that have at least one
+	// revoked reference row for owner.
+	RevokedObjectIDs(owner kernel.OwnerID, objIDs []domain.ObjectID) (map[domain.ObjectID]bool, error)
 	CheckRefState(owner kernel.OwnerID, refID string, fileID domain.FileID) (found bool, revoked bool, err error)
 	RevokeReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.FileID, now time.Time) error
 	DeleteNodeRefs(owner kernel.OwnerID, branch kernel.BranchID, node kernel.NodeID) ([]domain.ObjectID, error)

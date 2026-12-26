@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,10 +12,8 @@ import (
 
 	"github.com/mochyai/mochy/internal/conversation/app"
 	"github.com/mochyai/mochy/internal/conversation/domain"
-	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg/wire"
-	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/runevent"
 )
 
@@ -202,6 +199,58 @@ func (h *handler) branchMessages(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
+	if page.paged {
+		var win app.BranchWindow
+		err = h.reads.View(r.Context(), func(ctx context.Context, rd app.Reads) error {
+			var rerr error
+			win, rerr = app.NewReadBranchWindow(rd.Branches()).Do(ctx, o, b, page.before, page.limit)
+			return rerr
+		})
+		if err != nil {
+			h.writeError(w, r, err)
+			return
+		}
+		if err := h.requireVisibleBranch(r.Context(), o, b); err != nil {
+			h.writeError(w, r, err)
+			return
+		}
+		rows, err := h.encodeBranchWindow(r.Context(), o, win)
+		if err != nil {
+			h.writeError(w, r, err)
+			return
+		}
+		var cs *contextStartJSON
+		if win.ContextStart != 0 {
+			cs = &contextStartJSON{
+				No:      win.ContextStart,
+				UID:     win.ContextStartUID,
+				Summary: win.ContextSummary,
+			}
+		}
+		var prefix *usageBeforeJSON
+		if win.UsageBefore != nil {
+			prefix = &usageBeforeJSON{
+				BeforeNo:        win.UsageBefore.BeforeNo,
+				Input:           win.UsageBefore.Input,
+				Output:          win.UsageBefore.Output,
+				CacheRead:       win.UsageBefore.CacheRead,
+				GeneratedImages: win.UsageBefore.GeneratedImages,
+				Rounds:          win.UsageBefore.Rounds,
+			}
+		}
+		writeJSON(w, http.StatusOK, branchMessagesJSON{
+			UsageBefore:      prefix,
+			BranchID:         b,
+			TreeID:           win.TreeID,
+			Messages:         rows,
+			More:             win.More,
+			ContextStart:     cs,
+			InstructionsHash: win.InstructionsHash,
+			EpochHasMemory:   win.EpochHasMemory,
+			ContextNotices:   encodeContextNotices(win.ContextNotices),
+		})
+		return
+	}
 	var (
 		treeID kernel.TreeID
 		hist   domain.History
@@ -230,7 +279,11 @@ func (h *handler) branchMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start, end, more := sliceRowWindow(hist.Rows, page)
-	rows := h.encodeRowWindow(r.Context(), o, hist.Rows, start, end)
+	rows, err := h.encodeRowWindow(r.Context(), o, hist.Rows, start, end)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
 	var cs *contextStartJSON
 	if hist.ContextStart != 0 {
 		cs = &contextStartJSON{No: hist.ContextStart, Summary: hist.ContextSummary}
@@ -404,206 +457,15 @@ func (h *handler) treeMessages(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	encoded := h.encodeRows(r.Context(), o, rows)
+	encoded, err := h.encodeRows(r.Context(), o, rows)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, treeMessagesJSON{
 		TreeID:   treeID,
 		Branches: groupTreeBranches(encoded),
 	})
-}
-
-// encodeRows is rows as history shows them, each assistant row with what
-// the references in its text reach (app.RowAttachments).
-func (h *handler) encodeRows(ctx context.Context, owner kernel.OwnerID, rows []domain.Row) []rowJSON {
-	return h.encodeRowWindow(ctx, owner, rows, 0, len(rows))
-}
-
-// encodeRowWindow encodes rows[start:end] while resolving image origins and
-// attachment references against the full rows slice.
-func (h *handler) encodeRowWindow(ctx context.Context, owner kernel.OwnerID, rows []domain.Row, start, end int) []rowJSON {
-	if start >= end {
-		return []rowJSON{}
-	}
-	out := make([]rowJSON, end-start)
-	remaining := h.maxInlineBytes
-	entries := make([]wire.PathEntry, len(rows))
-	for i, row := range rows {
-		entries[i] = wire.PathEntry{Entry: row.Node}
-	}
-	origin := wire.OriginLookup(entries)
-	reached := app.RowAttachments(rows)
-	for i := start; i < end; i++ {
-		row := rows[i]
-		out[i-start] = rowJSON{
-			No:           row.No,
-			ParentNo:     row.ParentNo,
-			BranchID:     row.Branch,
-			CreatedAt:    formatRowTime(row.At),
-			StartsBranch: row.StartsBranch,
-			Siblings:     siblingsOf(row.Siblings),
-			Node:         h.encodeNode(ctx, owner, row.Branch, row.Node, &remaining, origin),
-		}
-		out[i-start].Node.View.ResolvedAttachments = h.resolvedByRef(ctx, owner, row.Branch, reached[i], &remaining)
-	}
-	return out
-}
-
-// encodeNode is n as history shows it; origin finds the originals of its
-// scaled copies among the rows shown with it.
-func (h *handler) encodeNode(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID, n wire.Node, inlineRemaining *int64,
-	origin func(resourceuri.AttachmentRef) (string, bool)) messageNodeJSON {
-	var parts []messagePartJSON
-	if len(n.Parts) > 0 {
-		parts = make([]messagePartJSON, 0, len(n.Parts))
-		attach := wire.AttachmentIndices(n.Parts)
-		for i, p := range n.Parts {
-			if f, ok := p.(wire.File); ok && f.Internal {
-				continue
-			}
-			refID := ""
-			if attach[i] >= 0 && branch != "" {
-				refID = filesdomain.FormatConvRefID(branch, n.ID, attach[i])
-			}
-			out := h.encodePart(ctx, owner, refID, p, inlineRemaining)
-			switch pt := p.(type) {
-			case wire.Image:
-				imageRefs(&out, n.ID, attach[i], pt, origin)
-			case wire.File:
-				if pt.Key != "" {
-					out.Ref = resourceuri.FormatAttachment(n.ID, attach[i])
-				}
-			}
-			parts = append(parts, out)
-		}
-	}
-	return messageNodeJSON{
-		ID:           n.ID,
-		Role:         n.Role,
-		Parts:        parts,
-		Origin:       n.Origin,
-		Incomplete:   n.Incomplete,
-		Superseded:   n.Superseded,
-		ClientID:     n.ClientID,
-		ContinuesRun: n.ContinuesRun,
-		Usage:        n.Usage,
-		FinishReason: n.FinishReason,
-		ReasoningMs:  n.ReasoningMs,
-		Timing:       n.Timing,
-		Display:      n.Display,
-		View:         viewOf(n),
-	}
-}
-
-// imageRefs writes out the references of img, attachment idx of node. An image
-// kept only inline has none.
-func imageRefs(out *messagePartJSON, node kernel.NodeID, idx int, img wire.Image,
-	origin func(resourceuri.AttachmentRef) (string, bool)) {
-	if img.Key == "" {
-		return
-	}
-	out.Ref = resourceuri.FormatAttachment(node, idx)
-	out.SourceRef = img.SourceRef.Format()
-	out.QuotedRef = img.QuotedRef.Format()
-	out.OriginKey = wire.ImageOriginKey(node, idx, img, origin)
-}
-
-// viewOf is the view of n by the server's rules.
-func viewOf(n wire.Node) nodeViewJSON {
-	v := nodeViewJSON{UID: wire.NodeUID(n)}
-	if n.Role == wire.RoleUser {
-		v.Notice = wire.IsNotice(n.Display)
-		if seq, ok := wire.InboxSeq(n.ClientID); ok {
-			v.InboxSeq = seq
-		}
-	}
-	return v
-}
-
-// encodePart projects p onto its public HTTP shape, attaching an image's
-// preview or revocation state. Part is a closed union: unknown types log a
-// warning and render as an empty part.
-func (h *handler) encodePart(ctx context.Context, owner kernel.OwnerID, refID string, p wire.Part, inlineRemaining *int64) messagePartJSON {
-	switch pt := p.(type) {
-	case wire.Text:
-		return messagePartJSON{T: "text", Text: pt.Text}
-	case wire.Reasoning:
-		return messagePartJSON{T: "reasoning", Text: pt.Text}
-	case wire.Image:
-		out := messagePartJSON{T: "image", Key: pt.Key, FileID: pt.FileID, Size: pt.Size, Mime: pt.Mime, Data: pt.Data}
-		if pt.Key != "" && h.isAttachmentDeleted(ctx, owner, refID, filesdomain.FileID(pt.FileID), pt.Key) {
-			out.Deleted = true
-			return out
-		}
-		h.previewImage(ctx, owner, &out, inlineRemaining)
-		return out
-	case wire.File:
-		out := messagePartJSON{T: "file", Key: pt.Key, FileID: pt.FileID, Name: pt.Name, Mime: pt.Mime, Size: pt.Size}
-		if pt.Key != "" && h.isAttachmentDeleted(ctx, owner, refID, filesdomain.FileID(pt.FileID), pt.Key) {
-			out.Deleted = true
-		}
-		return out
-	case wire.ToolCall:
-		return messagePartJSON{T: "tool_call", CallID: pt.CallID, Name: pt.Name, Args: pt.Args, Index: pt.Index}
-	case wire.ToolResult:
-		return messagePartJSON{T: "tool_result", CallID: pt.CallID, Name: pt.Name, Status: pt.Status, Text: pt.Content}
-	default:
-		h.log.WarnContext(ctx, "conversation/httpapi: encode part", "part_type", fmt.Sprintf("%T", p))
-		return messagePartJSON{}
-	}
-}
-
-func (h *handler) isAttachmentDeleted(ctx context.Context, owner kernel.OwnerID, refID string, fileID filesdomain.FileID, key string) bool {
-	if h.files == nil || key == "" {
-		return false
-	}
-	err := h.files.Refs().CheckRefLive(ctx, owner, refID, fileID, key)
-	return errors.Is(err, filesdomain.ErrObjectDeleted)
-}
-
-// previewImage keeps the durable blob key and attaches its preview.
-func (h *handler) previewImage(ctx context.Context, owner kernel.OwnerID, out *messagePartJSON, inlineRemaining *int64) {
-	if out.Key == "" || h.files == nil {
-		return
-	}
-	p := h.preview(ctx, owner, out.Key, inlineRemaining)
-	out.Data, out.URL = p.data, p.url
-}
-
-// preview is how a client shows a stored image: its bytes, or a signed URL
-// and the whole seconds it still has (none when the store does not say).
-type preview struct {
-	data, url string
-	expiresIn *int
-}
-
-// preview inlines the image at key as base64 when the deployment does not
-// serve public signed URLs and it fits the response's remaining inline
-// budget (nil: inline nothing), and signs a GET URL otherwise. An unreadable
-// or over-budget image falls back to a signed URL; an unsignable image has
-// neither.
-func (h *handler) preview(ctx context.Context, owner kernel.OwnerID, key string, inlineRemaining *int64) preview {
-	if key == "" || h.files == nil {
-		return preview{}
-	}
-	if inlineRemaining != nil && *inlineRemaining > 0 {
-		data, err := h.files.HistoryBytesBounded(ctx, owner, key, *inlineRemaining)
-		if err != nil {
-			h.log.WarnContext(ctx, "conversation/httpapi: inline image", "key", key, "err", err)
-		} else if data != nil {
-			*inlineRemaining -= int64(len(data))
-			return preview{data: base64.StdEncoding.EncodeToString(data)}
-		}
-	}
-	signed, err := h.files.Sign(ctx, owner, key)
-	if err != nil {
-		h.log.WarnContext(ctx, "conversation/httpapi: sign image", "key", key, "err", err)
-		return preview{}
-	}
-	p := preview{url: signed.URL}
-	if h.clock != nil && !signed.ExpiresAt.IsZero() {
-		left := int(max(0, signed.ExpiresAt.Sub(h.clock.Now()).Seconds()))
-		p.expiresIn = &left
-	}
-	return p
 }
 
 func siblingsOf(s *domain.Siblings) *siblingsJSON {

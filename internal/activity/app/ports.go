@@ -62,6 +62,13 @@ type TreeRepo interface {
 	// after the other, and reports whether the row exists. A tree without a
 	// row yet has no committed entries and is only created by Apply.
 	Lock(ctx context.Context, o kernel.OwnerID, t kernel.TreeID) (bool, error)
+	// LockForFold serializes tree folding on PostgreSQL (SELECT ... FOR UPDATE)
+	// and skips the query on SQLite when needExistence is false, since SQLite's
+	// single writer already serializes every writer Tx.
+	LockForFold(ctx context.Context, o kernel.OwnerID, t kernel.TreeID, needExistence bool) (bool, error)
+	// CommitFold applies the fold's entry changes and bumps (or drops) the tree
+	// version row; on PostgreSQL up to one batch executes in a single CTE.
+	CommitFold(ctx context.Context, o kernel.OwnerID, t kernel.TreeID, cs []domain.Change, drop bool) error
 	// Bump adds one to the tree's version with UPDATE … SET v = v + 1,
 	// creating the row at 1; the row lock holds until commit.
 	Bump(ctx context.Context, o kernel.OwnerID, t kernel.TreeID) (kernel.Seq, error)

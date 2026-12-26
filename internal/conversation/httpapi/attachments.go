@@ -13,6 +13,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/conversation/app"
 	"github.com/mochyai/mochy/internal/conversation/domain"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -37,7 +38,7 @@ type resolvedAttachmentJSON struct {
 	Deleted   bool   `json:"deleted,omitempty"`
 }
 
-func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID, a app.ResolvedAttachment, inlineRemaining *int64) resolvedAttachmentJSON {
+func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBranch kernel.BranchID, a app.ResolvedAttachment, inlineRemaining *int64, deleted map[refCheckKey]bool) resolvedAttachmentJSON {
 	out := resolvedAttachmentJSON{
 		Key:       a.Image.Key,
 		FileID:    a.Image.FileID,
@@ -46,12 +47,17 @@ func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, branch ker
 		SourceRef: a.Image.SourceRef.Format(),
 		OriginKey: a.OriginKey,
 	}
-	refID := ""
-	if branch != "" && a.Ref.Valid() {
-		refID = filesdomain.FormatConvRefID(branch, a.Ref.Node, a.Ref.Index)
+	attBranch := a.SourceBranch
+	if attBranch == "" {
+		attBranch = fallbackBranch
 	}
-	if a.Deleted || h.isAttachmentDeleted(ctx, owner, refID, filesdomain.FileID(a.Image.FileID), a.Image.Key) {
+	refID := ""
+	if attBranch != "" && a.Ref.Valid() {
+		refID = filesdomain.FormatConvRefID(attBranch, a.Ref.Node, a.Ref.Index)
+	}
+	if a.Deleted || deleted[refCheckKey{refID: refID, fileID: filesdomain.FileID(a.Image.FileID), key: a.Image.Key}] {
 		out.Deleted = true
+		out.Data = ""
 		return out
 	}
 	p := h.preview(ctx, owner, a.Image.Key, inlineRemaining)
@@ -63,13 +69,13 @@ func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, branch ker
 
 // resolvedByRef is found as a messages response shows it: keyed by the
 // reference written lower case, nil when nothing resolved.
-func (h *handler) resolvedByRef(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID, found []app.ResolvedAttachment, inlineRemaining *int64) map[string]resolvedAttachmentJSON {
+func (h *handler) resolvedByRef(ctx context.Context, owner kernel.OwnerID, fallbackBranch kernel.BranchID, found []app.ResolvedAttachment, inlineRemaining *int64, deleted map[refCheckKey]bool) map[string]resolvedAttachmentJSON {
 	if len(found) == 0 {
 		return nil
 	}
 	out := make(map[string]resolvedAttachmentJSON, len(found))
 	for _, a := range found {
-		out[a.Ref.Format()] = h.resolved(ctx, owner, branch, a, inlineRemaining)
+		out[a.Ref.Format()] = h.resolved(ctx, owner, fallbackBranch, a, inlineRemaining, deleted)
 	}
 	return out
 }
@@ -119,7 +125,27 @@ func (h *handler) resolveAttachments(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	out := resolveResponseJSON{Resolved: h.resolvedByRef(r.Context(), o, b, found, nil)}
+	var checks []filesapp.RefCheckItem
+	for _, a := range found {
+		if a.Deleted || a.Image.Key == "" {
+			continue
+		}
+		attBranch := a.SourceBranch
+		if attBranch == "" {
+			attBranch = b
+		}
+		refID := ""
+		if attBranch != "" && a.Ref.Valid() {
+			refID = filesdomain.FormatConvRefID(attBranch, a.Ref.Node, a.Ref.Index)
+		}
+		checks = append(checks, filesapp.RefCheckItem{RefID: refID, FileID: filesdomain.FileID(a.Image.FileID), Key: a.Image.Key})
+	}
+	deleted, err := h.batchCheckItems(r.Context(), o, checks)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	out := resolveResponseJSON{Resolved: h.resolvedByRef(r.Context(), o, b, found, nil, deleted)}
 	if out.Resolved == nil {
 		out.Resolved = map[string]resolvedAttachmentJSON{}
 	}
@@ -160,8 +186,18 @@ func (h *handler) attachmentContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Run revocation check via h.files.Refs() as well in case Service.WithFiles
-	// was not wired separately in standalone tests.
-	if err := h.files.Refs().CheckRefLive(ctx, o, filesdomain.FormatConvRefID(b, p.Attachment.Node, p.Attachment.Index), auth.FileID, auth.Key); err != nil {
+	// was not wired separately in standalone tests, using the canonical root
+	// node's physical branch and CheckRef so parent branch revocations
+	// propagate across forks and multi-hop SourceRef chains.
+	sourceBranch := auth.SourceBranch
+	if sourceBranch == "" {
+		sourceBranch = b
+	}
+	checkRef := auth.CheckRef
+	if checkRef.IsZero() {
+		checkRef = p.Attachment
+	}
+	if err := h.files.Refs().CheckRefLive(ctx, o, filesdomain.FormatConvRefID(sourceBranch, checkRef.Node, checkRef.Index), auth.FileID, auth.Key); err != nil {
 		h.writeError(w, r, err)
 		return
 	}

@@ -91,7 +91,7 @@ type BranchRepo interface {
 	Map(ctx context.Context, t kernel.TreeID) (domain.TreeMap, map[kernel.BranchID]int64, error)
 	Genesis(ctx context.Context, row domain.BranchRow, e wire.Entry, v domain.WriteView) (existed bool, err error)
 	BumpChildEpoch(ctx context.Context, parent kernel.BranchID) error
-	Append(ctx context.Context, b kernel.BranchID, expected kernel.Seq, lease *kernel.LeaseRef, next domain.WriteView, c []wire.Committed) error
+	Append(ctx context.Context, b kernel.BranchID, expected kernel.Seq, lease *kernel.LeaseRef, next domain.WriteView, c []wire.Committed) ([]int64, error)
 	ReadRange(ctx context.Context, b kernel.BranchID, from, to kernel.Seq) ([]wire.RawEntry, error)
 	MarkDeleted(ctx context.Context, b kernel.BranchID, ifEpoch int64, at time.Time) error
 	NextNos(ctx context.Context, n int) ([]int64, error)
@@ -99,6 +99,11 @@ type BranchRepo interface {
 	PointByNo(ctx context.Context, no int64) (NodePoint, error)
 	LastNodeAt(ctx context.Context, b kernel.BranchID, upTo kernel.Seq) (seq kernel.Seq, no int64, ok bool, err error)
 	ReadLog(ctx context.Context, b kernel.BranchID, from, to kernel.Seq) ([]domain.LogEntry, error)
+	ReadWindowNodes(ctx context.Context, b kernel.BranchID, from, to kernel.Seq) ([]domain.LogEntry, error)
+	ReadContextEntriesDesc(ctx context.Context, b kernel.BranchID, from, to kernel.Seq, limit int) ([]domain.LogEntry, error)
+	ReadContextDeltas(ctx context.Context, b kernel.BranchID, from, to kernel.Seq) ([]domain.LogEntry, error)
+	SumUsageBefore(ctx context.Context, prefixes []domain.PrefixRef) (domain.UsageSummary, error)
+	ReadNodesByID(ctx context.Context, prefixes []domain.PrefixRef, ids []kernel.NodeID) ([]domain.AncestorNode, error)
 	NodeIndex(ctx context.Context, t kernel.TreeID) ([]domain.IndexNode, error)
 	ReadPhysicalRange(ctx context.Context, owner kernel.OwnerID, b kernel.BranchID, from, to kernel.Seq) (domain.PhysicalSlice, error)
 }

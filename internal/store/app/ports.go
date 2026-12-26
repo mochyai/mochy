@@ -111,12 +111,15 @@ type ProcessRepo interface {
 // <table>_heads(key, head, fence_key). It validates table before splicing
 // it into SQL. A conflict shows as no returned row.
 type LogRepo interface {
-	CreateHead(tx query.Q, table, key, fenceKey string, head kernel.Seq) (created bool, err error)
+	// Create inserts the stream's head row and initial rows atomically;
+	// created is false when key already exists.
+	Create(tx query.Q, table, key, fenceKey string, head kernel.Seq, rows []domain.KeyedEvent) (created bool, err error)
 	// Heads returns the existing streams among keys.
 	Heads(q query.Q, table string, keys []string) (map[string]domain.StreamState, error)
-	// Advance CASes each head From -> To; advanced names the keys that moved.
-	Advance(tx query.Q, table string, adv []domain.Advance) (advanced map[string]bool, err error)
-	Insert(tx query.Q, table string, rows []domain.KeyedEvent) error
+	// AppendFenced CASes each head From -> To conditioned on the stream being
+	// unfenced or fenced by a key in ownedFences, and inserts rows for every
+	// advanced stream. moved maps each advanced key to its fence_key.
+	AppendFenced(tx query.Q, table string, adv []domain.Advance, rows []domain.KeyedEvent, ownedFences []string) (moved map[string]string, err error)
 	Range(q query.Q, table, key string, after, upTo kernel.Seq) iter.Seq2[store.Record, error]
 }
 

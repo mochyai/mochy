@@ -26,15 +26,17 @@ import (
 // AuthorizedAttachment is a branch-authorized, revocation-verified attachment
 // (image or arbitrary file) resolved on a branch's visible path.
 type AuthorizedAttachment struct {
-	Ref       resourceuri.AttachmentRef
-	Key       string
-	FileID    filesdomain.FileID
-	Name      string
-	Mime      string
-	Size      int64
-	IsImage   bool
-	Image     wire.Image
-	OriginKey string
+	Ref          resourceuri.AttachmentRef
+	CheckRef     resourceuri.AttachmentRef
+	SourceBranch kernel.BranchID
+	Key          string
+	FileID       filesdomain.FileID
+	Name         string
+	Mime         string
+	Size         int64
+	IsImage      bool
+	Image        wire.Image
+	OriginKey    string
 }
 
 // AuthorizeAttachmentRef is the centralized attachment authorization entry
@@ -129,14 +131,17 @@ func (s *Service) ResolveStoredAttachment(ctx context.Context, owner kernel.Owne
 	}, nil
 }
 
-// ResolvedAttachment is one reference ResolveAttachments found: the image
-// and its wire.ImageOriginKey, a copy's original looked up on the same
-// path. Deleted is true when the reference was revoked by user delete.
+// ResolvedAttachment is one reference ResolveAttachments found: the image,
+// its wire.ImageOriginKey (a copy's original looked up on the same path),
+// and SourceBranch, the physical branch where the referenced node lives
+// (used for files_references revocation checks across forks). Deleted is
+// true when the reference was revoked by user delete.
 type ResolvedAttachment struct {
-	Ref       resourceuri.AttachmentRef
-	Image     wire.Image
-	OriginKey string
-	Deleted   bool
+	Ref          resourceuri.AttachmentRef
+	SourceBranch kernel.BranchID
+	Image        wire.Image
+	OriginKey    string
+	Deleted      bool
 }
 
 // ResolveAttachments is ResolveAttachment for each of refs, in their order,
@@ -175,7 +180,7 @@ func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, 
 				return lookupErr
 			}
 			found = append(found, resolvedWithID{
-				att:   ResolvedAttachment{Ref: ref, Image: img, OriginKey: origin},
+				att:   ResolvedAttachment{Ref: ref, SourceBranch: p.branches[ref.Node], Image: img, OriginKey: origin},
 				refID: refID,
 			})
 		}
@@ -280,6 +285,14 @@ func (p *pathNodes) quote(ctx context.Context, ref resourceuri.AttachmentRef) (Q
 	return Quote{Image: img, Root: ref}, p.refIDFor(checkRef), nil
 }
 
+type pathPartEntry struct {
+	parts  wire.Parts
+	branch kernel.BranchID
+	ord    domain.PathOrd
+	hasOrd bool
+	depth  int
+}
+
 // RowAttachments is, for each of rows, what the attachment references in
 // its text resolve to when it is an assistant message: the stored images
 // on its own path, itself and the rows its ParentNo chain passes, in the
@@ -302,7 +315,8 @@ func RowAttachments(rows []domain.Row) [][]ResolvedAttachment {
 		}
 	}
 	out := make([][]ResolvedAttachment, len(rows))
-	onPath := make(map[kernel.NodeID]wire.Parts, len(rows))
+	onPath := make(map[kernel.NodeID]pathPartEntry, len(rows))
+	depth := 0
 	// A depth-first walk: ^i on the stack leaves row i, taking its node
 	// off the path once every row below it is done.
 	for len(stack) > 0 {
@@ -310,20 +324,53 @@ func RowAttachments(rows []domain.Row) [][]ResolvedAttachment {
 		stack = stack[:len(stack)-1]
 		if i < 0 {
 			delete(onPath, rows[^i].Node.ID)
+			depth--
 			continue
 		}
+		depth++
 		n := rows[i].Node
-		onPath[n.ID] = n.Parts
-		out[i] = textAttachments(n, onPath)
+		onPath[n.ID] = pathPartEntry{parts: n.Parts, branch: rowSourceBranch(rows[i]), depth: depth}
+		out[i] = textAttachments(n, onPath, domain.PathOrd{}, false)
 		stack = append(stack, ^i)
 		stack = append(stack, children[i]...)
 	}
 	return out
 }
 
+// BranchRowAttachments resolves assistant text attachment references for a
+// single-branch linear window without requiring intermediate rows between
+// fetched visible ancestors and window[0]. ancestors must contain only visible
+// nodes strictly preceding window[0] on path; every SourceRef hop enforces
+// strict targetOrd < sourceOrd so later ancestors cannot be resolved by
+// earlier nodes.
+func BranchRowAttachments(path domain.Path, ancestors []domain.AncestorNode, window []domain.Row) [][]ResolvedAttachment {
+	out := make([][]ResolvedAttachment, len(window))
+	if len(window) == 0 {
+		return out
+	}
+	onPath := make(map[kernel.NodeID]pathPartEntry, len(ancestors)+len(window))
+	for _, a := range ancestors {
+		ord, hasOrd := path.Ord(a.Ref)
+		onPath[a.Node.ID] = pathPartEntry{parts: a.Node.Parts, branch: a.Ref.Branch, ord: ord, hasOrd: hasOrd}
+	}
+	for i, r := range window {
+		rOrd, hasOrd := path.Ord(r.Ref)
+		onPath[r.Node.ID] = pathPartEntry{parts: r.Node.Parts, branch: rowSourceBranch(r), ord: rOrd, hasOrd: hasOrd}
+		out[i] = textAttachments(r.Node, onPath, rOrd, hasOrd)
+	}
+	return out
+}
+
+func rowSourceBranch(r domain.Row) kernel.BranchID {
+	if r.Ref.Branch != "" {
+		return r.Ref.Branch
+	}
+	return r.Branch
+}
+
 // textAttachments are the stored images on onPath, n's path, that the
 // references in assistant node n's text name.
-func textAttachments(n wire.Node, onPath map[kernel.NodeID]wire.Parts) []ResolvedAttachment {
+func textAttachments(n wire.Node, onPath map[kernel.NodeID]pathPartEntry, nOrd domain.PathOrd, nHasOrd bool) []ResolvedAttachment {
 	if n.Role != wire.RoleAssistant {
 		return nil
 	}
@@ -333,20 +380,40 @@ func textAttachments(n wire.Node, onPath map[kernel.NodeID]wire.Parts) []Resolve
 			texts = append(texts, t.Text)
 		}
 	}
-	reach := func(ref resourceuri.AttachmentRef) (wire.Image, bool) {
-		parts, on := onPath[ref.Node]
-		img, err := storedImage(parts, ref.Index)
-		return img, on && err == nil
-	}
-	origin := func(src resourceuri.AttachmentRef) (string, bool) {
-		img, ok := reach(src)
-		return img.Key, ok
-	}
 	var out []ResolvedAttachment
 	for _, ref := range resourceuri.FindAttachments(strings.Join(texts, "\n")) {
-		if img, ok := reach(ref); ok {
-			out = append(out, ResolvedAttachment{Ref: ref, Image: img, OriginKey: wire.ImageOriginKey(ref.Node, ref.Index, img, origin)})
+		entry, on := onPath[ref.Node]
+		if !on {
+			continue
 		}
+		if nHasOrd && entry.hasOrd && entry.ord.Compare(nOrd) > 0 {
+			continue
+		}
+		img, err := storedImage(entry.parts, ref.Index)
+		if err != nil {
+			continue
+		}
+		origin := func(src resourceuri.AttachmentRef) (string, bool) {
+			srcEntry, ok := onPath[src.Node]
+			if !ok {
+				return "", false
+			}
+			if entry.hasOrd && srcEntry.hasOrd {
+				if srcEntry.ord.Compare(entry.ord) >= 0 {
+					return "", false
+				}
+			} else if entry.depth > 0 && srcEntry.depth > 0 && srcEntry.depth >= entry.depth {
+				return "", false
+			}
+			simg, err := storedImage(srcEntry.parts, src.Index)
+			return simg.Key, err == nil
+		}
+		out = append(out, ResolvedAttachment{
+			Ref:          ref,
+			SourceBranch: entry.branch,
+			Image:        img,
+			OriginKey:    wire.ImageOriginKey(ref.Node, ref.Index, img, origin),
+		})
 	}
 	return out
 }
@@ -401,22 +468,41 @@ func (p *pathNodes) image(ctx context.Context, ref resourceuri.AttachmentRef) (w
 }
 
 // imageWithRefID resolves a stored image and its canonical files_references
-// ref_id (following SourceRef to the root original's ref_id when applicable).
+// ref_id (following SourceRef chains iteratively to the root original).
 func (p *pathNodes) imageWithRefID(ctx context.Context, ref resourceuri.AttachmentRef) (wire.Image, string, error) {
 	img, err := p.image(ctx, ref)
 	if err != nil {
 		return wire.Image{}, "", err
 	}
-	checkRef := ref
-	if !img.SourceRef.IsZero() {
-		if orig, oerr := p.image(ctx, img.SourceRef); oerr == nil {
-			if img.FileID == "" {
-				img.FileID = orig.FileID
-			}
-			checkRef = img.SourceRef
-		}
+	root, checkRef, _ := p.resolveImageRoot(ctx, ref, img, false)
+	if img.FileID == "" {
+		img.FileID = root.FileID
 	}
 	return img, p.refIDFor(checkRef), nil
+}
+
+// resolveImageRoot follows img.SourceRef iteratively to the canonical root
+// image on the path with cycle protection. When strict is true, a broken
+// SourceRef returns its error; otherwise it stops at the last reachable image.
+func (p *pathNodes) resolveImageRoot(ctx context.Context, ref resourceuri.AttachmentRef, img wire.Image, strict bool) (wire.Image, resourceuri.AttachmentRef, error) {
+	curImg, curRef := img, ref
+	seen := map[resourceuri.AttachmentRef]bool{ref: true}
+	for !curImg.SourceRef.IsZero() {
+		nextRef := curImg.SourceRef
+		if seen[nextRef] {
+			break
+		}
+		seen[nextRef] = true
+		orig, oerr := p.image(ctx, nextRef)
+		if oerr != nil {
+			if strict {
+				return wire.Image{}, resourceuri.AttachmentRef{}, oerr
+			}
+			break
+		}
+		curImg, curRef = orig, nextRef
+	}
+	return curImg, curRef, nil
 }
 
 func (p *pathNodes) refIDFor(ref resourceuri.AttachmentRef) string {
@@ -445,27 +531,23 @@ func (p *pathNodes) authorizedAttachment(ctx context.Context, ref resourceuri.At
 	case wire.File:
 		if v.Key != "" {
 			return AuthorizedAttachment{
-				Ref:    ref,
-				Key:    v.Key,
-				FileID: filesdomain.FileID(v.FileID),
-				Name:   v.Name,
-				Mime:   v.Mime,
-				Size:   v.Size,
+				Ref:          ref,
+				CheckRef:     ref,
+				SourceBranch: p.branches[ref.Node],
+				Key:          v.Key,
+				FileID:       filesdomain.FileID(v.FileID),
+				Name:         v.Name,
+				Mime:         v.Mime,
+				Size:         v.Size,
 			}, p.refIDFor(ref), nil
 		}
 	case wire.Image:
 		if v.Key == "" {
 			break
 		}
-		target := v
-		checkRef := ref
-		if !v.SourceRef.IsZero() {
-			orig, oerr := p.image(ctx, v.SourceRef)
-			if oerr != nil {
-				return AuthorizedAttachment{}, "", oerr
-			}
-			target = orig
-			checkRef = v.SourceRef
+		target, checkRef, oerr := p.resolveImageRoot(ctx, ref, v, true)
+		if oerr != nil {
+			return AuthorizedAttachment{}, "", oerr
 		}
 		var lookupErr error
 		origin := wire.ImageOriginKey(ref.Node, ref.Index, v, func(src resourceuri.AttachmentRef) (string, bool) {
@@ -479,14 +561,16 @@ func (p *pathNodes) authorizedAttachment(ctx context.Context, ref resourceuri.At
 			return AuthorizedAttachment{}, "", lookupErr
 		}
 		return AuthorizedAttachment{
-			Ref:       ref,
-			Key:       target.Key,
-			FileID:    filesdomain.FileID(target.FileID),
-			Mime:      target.Mime,
-			Size:      target.Size,
-			IsImage:   true,
-			Image:     v,
-			OriginKey: origin,
+			Ref:          ref,
+			CheckRef:     checkRef,
+			SourceBranch: p.branches[checkRef.Node],
+			Key:          target.Key,
+			FileID:       filesdomain.FileID(target.FileID),
+			Mime:         target.Mime,
+			Size:         target.Size,
+			IsImage:      true,
+			Image:        v,
+			OriginKey:    origin,
 		}, p.refIDFor(checkRef), nil
 	}
 	return AuthorizedAttachment{}, "", ErrImageNotFound

@@ -4,6 +4,7 @@ import (
 	"context"
 	"iter"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -213,11 +214,12 @@ func newFakeLogs() *fakeLogs {
 	return &fakeLogs{heads: map[string]domain.StreamState{}, lose: map[string]bool{}}
 }
 
-func (f *fakeLogs) CreateHead(_ query.Q, _, key, fenceKey string, head kernel.Seq) (bool, error) {
+func (f *fakeLogs) Create(_ query.Q, _, key, fenceKey string, head kernel.Seq, rows []domain.KeyedEvent) (bool, error) {
 	if _, ok := f.heads[key]; ok {
 		return false, nil
 	}
 	f.heads[key] = domain.StreamState{Key: key, Head: head, FenceKey: fenceKey}
+	f.rows = append(f.rows, rows...)
 	return true, nil
 }
 
@@ -231,16 +233,24 @@ func (f *fakeLogs) Heads(_ query.Q, _ string, keys []string) (map[string]domain.
 	return out, nil
 }
 
-func (f *fakeLogs) Advance(_ query.Q, _ string, adv []domain.Advance) (map[string]bool, error) {
-	moved := map[string]bool{}
+func (f *fakeLogs) AppendFenced(_ query.Q, _ string, adv []domain.Advance, rows []domain.KeyedEvent, ownedFences []string) (map[string]string, error) {
+	moved := map[string]string{}
 	for _, a := range adv {
-		s := f.heads[a.Key]
-		if f.lose[a.Key] || s.Head != a.From {
+		s, ok := f.heads[a.Key]
+		if !ok || f.lose[a.Key] || s.Head != a.From {
+			continue
+		}
+		if s.FenceKey != "" && !slices.Contains(ownedFences, s.FenceKey) {
 			continue
 		}
 		s.Head = a.To
 		f.heads[a.Key] = s
-		moved[a.Key] = true
+		moved[a.Key] = s.FenceKey
+	}
+	for _, r := range rows {
+		if _, ok := moved[r.Key]; ok {
+			f.rows = append(f.rows, r)
+		}
 	}
 	return moved, nil
 }
@@ -249,11 +259,6 @@ func (f *fakeLogs) Advance(_ query.Q, _ string, adv []domain.Advance) (map[strin
 func (f *fakeLogs) snapshot() func() {
 	heads, n := maps.Clone(f.heads), len(f.rows)
 	return func() { f.heads, f.rows = heads, f.rows[:n] }
-}
-
-func (f *fakeLogs) Insert(_ query.Q, _ string, rows []domain.KeyedEvent) error {
-	f.rows = append(f.rows, rows...)
-	return nil
 }
 
 func (f *fakeLogs) Range(query.Q, string, string, kernel.Seq, kernel.Seq) iter.Seq2[store.Record, error] {

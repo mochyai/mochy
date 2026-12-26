@@ -63,29 +63,87 @@ func (s txStore) ObjectByKey(owner kernel.OwnerID, key string) (domain.Object, a
 		string(owner), key))
 }
 
+const objectBatchSize = 200
+
+func (s txStore) ObjectsByKeys(owner kernel.OwnerID, keys []string) (map[string]domain.Object, error) {
+	out := make(map[string]domain.Object, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(keys); start += objectBatchSize {
+		chunk := keys[start:min(start+objectBatchSize, len(keys))]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, string(owner))
+		for _, k := range chunk {
+			args = append(args, k)
+		}
+		rows, err := query.Of(s.q).Query(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND blob_key IN (`+
+			strings.TrimSuffix(strings.Repeat("?, ", len(chunk)), ", ")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			o, _, err := scanObject(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[o.Snapshot().Key] = o
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (s txStore) Objects(owner kernel.OwnerID, ids []domain.ObjectID) ([]domain.Object, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	args := []any{string(owner)}
+	seen := make(map[domain.ObjectID]struct{}, len(ids))
+	uniq := make([]domain.ObjectID, 0, len(ids))
 	for _, id := range ids {
-		args = append(args, string(id))
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, id)
 	}
-	rows, err := query.Of(s.q).Query(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND id IN (`+
-		strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")+`)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []domain.Object
-	for rows.Next() {
-		o, _, err := scanObject(rows)
+	out := make([]domain.Object, 0, len(uniq))
+	for start := 0; start < len(uniq); start += objectBatchSize {
+		chunk := uniq[start:min(start+objectBatchSize, len(uniq))]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, string(owner))
+		for _, id := range chunk {
+			args = append(args, string(id))
+		}
+		rows, err := query.Of(s.q).Query(`SELECT `+objectCols+` FROM files_objects WHERE owner = ? AND id IN (`+
+			strings.TrimSuffix(strings.Repeat("?, ", len(chunk)), ", ")+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, o)
+		for rows.Next() {
+			o, _, err := scanObject(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, o)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // writeObject inserts at Expected 0, where any unique clash (id, or owner

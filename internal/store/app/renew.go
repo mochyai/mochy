@@ -270,7 +270,7 @@ func (p *process) run(ctx context.Context, fn func(t *tx) error) error {
 	if err != nil {
 		return err
 	}
-	t := &tx{ctx: ctx, etx: etx}
+	t := &tx{ctx: ctx, engine: p.engine.Engine(), etx: etx}
 	if err := runTx(ctx, t, func(context.Context, store.Tx) error { return fn(t) }); err != nil {
 		return err
 	}

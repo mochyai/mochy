@@ -103,7 +103,7 @@ func TestEncodeNodeStripsInternalFields(t *testing.T) {
 			},
 		},
 	}
-	encoded := h.encodeNode(context.Background(), "o1", "b1", node, nil, nil)
+	encoded := h.encodeNode(context.Background(), "o1", "b1", node, nil, nil, nil)
 	raw, err := json.Marshal(encoded)
 	if err != nil {
 		t.Fatal(err)

@@ -137,7 +137,7 @@ func (d *DB) attempt(ctx context.Context, fn func(context.Context, store.Tx) err
 	if err != nil {
 		return errors.Is(err, store.ErrRetryable) && ctx.Err() == nil, true, err
 	}
-	t := &tx{ctx: tctx, etx: etx, done: make(chan struct{})}
+	t := &tx{ctx: tctx, engine: d.engine.Engine(), etx: etx, done: make(chan struct{})}
 	keepOpen := false
 	defer func() {
 		if !keepOpen {
@@ -344,7 +344,7 @@ func (d *DB) read(ctx context.Context, fn func(ctx context.Context, s store.Snap
 		return err, true
 	}
 	defer func() { _ = etx.Rollback() }()
-	t := &tx{ctx: ctx, etx: etx}
+	t := &tx{ctx: ctx, engine: d.engine.Engine(), etx: etx}
 	err = fn(ctx, t)
 	return err, t.aborted != nil
 }

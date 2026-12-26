@@ -58,6 +58,20 @@ func (l *Listing) Add(changes ...domain.Fact) {
 	}
 }
 
+// NoteRoute records a routing hint (branch -> owner, tree) for a caller that
+// already holds those identifiers in memory, avoiding an extra activity_entries
+// lookup in Flush. Empty identifiers are ignored, and Flush still checks
+// entry existence against the tree's rows before applying changes.
+func (l *Listing) NoteRoute(b kernel.BranchID, owner kernel.OwnerID, tree kernel.TreeID) {
+	if l == nil || b == "" || owner == "" || tree == "" {
+		return
+	}
+	if l.routes == nil {
+		l.routes = map[kernel.BranchID]route{}
+	}
+	l.routes[b] = route{tree: tree, owner: owner}
+}
+
 // BranchVisible reports whether branch b has an activity entry owned by owner
 // in this Tx (a hidden branch has none). When l has no binder (bare tests),
 // every branch is treated as visible.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -22,6 +23,7 @@ func marked(ctx context.Context) bool { return ctx.Value(txMark{}) != nil }
 type tx struct {
 	store.TxSeal
 	ctx      context.Context
+	engine   store.Engine
 	etx      EngineTx
 	done     chan struct{} // Done; nil on a Read or a process Tx
 	aborted  error
@@ -140,6 +142,26 @@ func (t *tx) check(err error) error {
 	}
 	return err
 }
+
+// ownedFences returns the sorted fence keys currently held and owned by
+// this Tx, matching domain.CheckFence's acceptance rule (own && holder != "").
+func (t *tx) ownedFences() []string {
+	if len(t.fences) == 0 {
+		return nil
+	}
+	var out []string
+	for k, r := range t.fences {
+		if r.own && r.s.Holder != "" {
+			out = append(out, k)
+		}
+	}
+	if len(out) > 1 {
+		slices.Sort(out)
+	}
+	return out
+}
+
+func (t *tx) Engine() store.Engine { return t.engine }
 
 func (t *tx) Exec(sql string, args ...any) (query.Result, error) {
 	if err := t.ready(); err != nil {

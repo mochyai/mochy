@@ -78,6 +78,16 @@ func (r items) Pending(_ context.Context, b kernel.BranchID) ([]app.VersionedIte
 	return pendingItems(query.Of(r.tx), b)
 }
 
+func (r items) HasPending(_ context.Context, b kernel.BranchID) (bool, error) {
+	var one int
+	err := query.Of(r.tx).QueryRow(`SELECT 1 FROM inbox_items WHERE branch = ? AND state = ? LIMIT 1`,
+		string(b), string(domain.StatePending)).Scan(&one)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func pendingItems(q query.Q, b kernel.BranchID) ([]app.VersionedItem, error) {
 	rows, err := q.Query(`SELECT `+itemCols+` FROM inbox_items WHERE branch = ? AND state = ? ORDER BY seq`,
 		string(b), string(domain.StatePending))

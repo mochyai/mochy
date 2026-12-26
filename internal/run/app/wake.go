@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
@@ -149,7 +150,7 @@ func (u *Wakes) WakeOnFacts(ctx context.Context, j WakeJob, item string) error {
 			owner:      j.Owner,
 			target:     domain.ExistingBranch(j.Branch),
 			kind:       domain.KindWake,
-			key:        domain.AdmitKey("wake:" + item),
+			key:        domain.AdmitKey(fmt.Sprintf("wake:%s:%d", item, plan.headSeq)),
 			config:     &cfg,
 			wokenFor:   int64(plan.wokenFor),
 			wakeHead:   plan.headID,
