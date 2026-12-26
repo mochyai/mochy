@@ -16,6 +16,7 @@ import (
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
+	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 
 // Drive runs one attempt (D-int-65): read history once, open the stream,
@@ -75,14 +76,13 @@ func (d *Driver) Drive(ctx context.Context, in DriveInput) (res DriveResult, err
 	if err := a.announceAdmitted(ctx); err != nil {
 		return DriveResult{}, err
 	}
-	policy, err := a.resolvePathPolicy(ctx)
-	if err != nil {
-		return DriveResult{}, fmt.Errorf("resolve path policy: %w", err)
+	if a.spec.Hidden {
+		if toolsdomain.HasGroup(a.spec.Config.Selection, toolsdomain.GroupFS) ||
+			!toolsdomain.HasGroup(a.spec.Config.Selection, tool.GroupMemory) {
+			return a.finish(domain.AttemptOutcome{Kind: domain.OutcomeFailed, Failure: runevent.FailureUnavailable, Reason: "hidden run refused: requires memory tool group without legacy file tools"}), nil
+		}
 	}
-	if a.spec.Hidden && a.spec.SourceKind != "" && policy == nil {
-		return a.finish(domain.AttemptOutcome{Kind: domain.OutcomeFailed, Failure: runevent.FailureUnavailable, Reason: "hidden run refused: required path policy unavailable"}), nil
-	}
-	_, a.activeTraits = a.selectTools(policy)
+	_, a.activeTraits = a.selectTools()
 	if in.Spec.Canceled {
 		return a.stop(ctx)
 	}

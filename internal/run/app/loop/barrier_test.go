@@ -579,7 +579,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 			Execs: execapp.NewToolExecs(h.mem.d.Exec), Models: h, Attachments: h.mem, DB: h.mem.d.DB,
 		}
 		var nextID atomic.Int32
-		drv := app.NewDriver(ports, h.stores(), nil, cat.Execute, app.Options{
+		drv := app.NewDriver(ports, h.stores(), cat.Execute, app.Options{
 			NewNodeID: func() kernel.NodeID { return kernel.NodeID("n" + strings.Repeat("c", int(nextID.Add(1)))) },
 			Clock:     h.clock,
 			Registry:  h.mem.d.Registry,
@@ -977,7 +977,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 			Settlements: h.mem, Tools: h, Worlds: h,
 			Execs: nil, Models: h, Attachments: h.mem, DB: h.mem.d.DB,
 		}
-		drv := app.NewDriver(ports, h.stores(), nil, h.exec, app.Options{
+		drv := app.NewDriver(ports, h.stores(), h.exec, app.Options{
 			NewNodeID: func() kernel.NodeID { panic("newNode boom") },
 			Clock:     h.clock,
 			Registry:  h.mem.d.Registry,

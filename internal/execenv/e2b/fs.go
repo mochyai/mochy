@@ -236,24 +236,19 @@ func (f fsys) Write(ctx context.Context, t execenv.Target, data []byte, g execen
 	if data == nil {
 		data = []byte{}
 	}
-	if err := execenv.CommitAround(ctx, func() error {
-		tmpPath := recBase + "/w-" + randomHex(8)
-		if _, err := f.w.p.sh(ctx, conn, `mkdir -p -- "$1"`, nil, recBase); err != nil {
-			return err
-		}
-		if err := f.w.p.envdWriteFile(ctx, conn, tmpPath, bytes.NewReader(data)); err != nil {
-			return err
-		}
-		r, err := f.w.p.sh(ctx, conn, writeInPlaceScript, nil, tmpPath, t.Path)
-		if err != nil {
-			return err
-		}
-		if r.code != 0 {
-			return fmt.Errorf("e2b: write %s: %s", t.DisplayPath, bytes.TrimSpace(r.stderr))
-		}
-		return nil
-	}); err != nil {
+	tmpPath := recBase + "/w-" + randomHex(8)
+	if _, err := f.w.p.sh(ctx, conn, `mkdir -p -- "$1"`, nil, recBase); err != nil {
 		return "", err
+	}
+	if err := f.w.p.envdWriteFile(ctx, conn, tmpPath, bytes.NewReader(data)); err != nil {
+		return "", err
+	}
+	r, err := f.w.p.sh(ctx, conn, writeInPlaceScript, nil, tmpPath, t.Path)
+	if err != nil {
+		return "", err
+	}
+	if r.code != 0 {
+		return "", fmt.Errorf("e2b: write %s: %s", t.DisplayPath, bytes.TrimSpace(r.stderr))
 	}
 	if int64(len(data)) > contentHashMax {
 		ent, _, serr := f.statFollow(ctx, conn, t.Path)
@@ -278,20 +273,18 @@ func (f fsys) Remove(ctx context.Context, t execenv.Target, g execenv.Guard) err
 	if err := f.check(ctx, conn, t.Path, g); err != nil {
 		return err
 	}
-	return execenv.CommitAround(ctx, func() error {
-		r, err := f.w.p.sh(ctx, conn, removeScript, nil, t.Path)
-		if err != nil {
-			return err
-		}
-		switch r.code {
-		case 0:
-			return nil
-		case 3:
-			return fmt.Errorf("e2b: %s: %w", t.DisplayPath, fs.ErrNotExist)
-		default:
-			return fmt.Errorf("e2b: remove %s: %s", t.DisplayPath, bytes.TrimSpace(r.stderr))
-		}
-	})
+	r, err := f.w.p.sh(ctx, conn, removeScript, nil, t.Path)
+	if err != nil {
+		return err
+	}
+	switch r.code {
+	case 0:
+		return nil
+	case 3:
+		return fmt.Errorf("e2b: %s: %w", t.DisplayPath, fs.ErrNotExist)
+	default:
+		return fmt.Errorf("e2b: remove %s: %s", t.DisplayPath, bytes.TrimSpace(r.stderr))
+	}
 }
 
 func (f fsys) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dstGuard execenv.Guard) error {
@@ -340,22 +333,20 @@ func (f fsys) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dst
 	if dstGuard == execenv.CreateIfAbsent() {
 		noClobber = "1"
 	}
-	return execenv.CommitAround(ctx, func() error {
-		r, err := f.w.p.sh(ctx, conn, sandboxhelper.RenameScript, nil, src.Path, dst.Path, noClobber)
-		if err != nil {
-			return err
-		}
-		switch r.code {
-		case 0:
-			return nil
-		case 3:
-			return fmt.Errorf("e2b: %s: %w", src.DisplayPath, fs.ErrNotExist)
-		case 4:
-			return execenv.ErrVersionConflict
-		default:
-			return fmt.Errorf("e2b: rename %s to %s: %s", src.DisplayPath, dst.DisplayPath, bytes.TrimSpace(r.stderr))
-		}
-	})
+	r, err := f.w.p.sh(ctx, conn, sandboxhelper.RenameScript, nil, src.Path, dst.Path, noClobber)
+	if err != nil {
+		return err
+	}
+	switch r.code {
+	case 0:
+		return nil
+	case 3:
+		return fmt.Errorf("e2b: %s: %w", src.DisplayPath, fs.ErrNotExist)
+	case 4:
+		return execenv.ErrVersionConflict
+	default:
+		return fmt.Errorf("e2b: rename %s to %s: %s", src.DisplayPath, dst.DisplayPath, bytes.TrimSpace(r.stderr))
+	}
 }
 
 func (f fsys) ReadDir(ctx context.Context, t execenv.Target) ([]execenv.Info, error) {

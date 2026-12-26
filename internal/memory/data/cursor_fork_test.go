@@ -3,15 +3,12 @@ package data_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io/fs"
-	"path/filepath"
 	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdata "github.com/mochyai/mochy/internal/conversation/data"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -23,15 +20,12 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
-	"github.com/mochyai/mochy/internal/toolrt"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
 const forkTestScope = domain.DefaultScopeID
-
-const forkMemCloud = ".agents/memories/global/cards/a.md"
 
 func forkV2(t *testing.T, db store.DB, fn func(v2 *memorydata.V2Store) error) {
 	t.Helper()
@@ -145,114 +139,11 @@ func TestForkCursorDualSegment(t *testing.T) {
 	})
 }
 
-// forkLocalRoot is the fixture's memory root reported as a host directory.
-type forkLocalRoot struct {
-	*clouds
-	root string
-}
-
-func (l forkLocalRoot) LocalRoot() string { return l.root }
-
-func forkPolicy(f *fx, kind rundomain.RunKind, b kernel.BranchID) *toolrt.PathPolicy {
+func forkCloseCursor(f *fx, b kernel.BranchID) {
 	f.t.Helper()
-	req := toolrt.PathPolicyReq{Owner: f.owner, Branch: b, Run: "r-" + kernel.RunID(b)}
-	if kind == rundomain.KindMemoryMaintenance {
-		req.SourceKind = string(agentdomain.RefBuiltin)
-		req.SourceID = rundomain.MaintenancePresetID
-		req.Hidden = true
-	}
-	p, err := f.svc.ResolvePathPolicy(f.ctx(), req)
-	must(f.t, "resolve path policy", err)
-	return p
-}
-
-func forkCheck(t *testing.T, p *toolrt.PathPolicy, space toolrt.PathSpace, op toolrt.PathOp, target string, allowed bool) {
-	t.Helper()
-	err := p.Check(space, op, target)
-	if allowed && err != nil {
-		t.Fatalf("op %d on %q (space %d) denied: %v", op, target, space, err)
-	}
-	if !allowed && !errors.Is(err, toolrt.ErrPathDenied) {
-		t.Fatalf("op %d on %q (space %d) = %v, want ErrPathDenied", op, target, space, err)
-	}
-}
-
-func forkLegacyThread(f *fx, b kernel.BranchID, mode string) {
-	f.t.Helper()
-	th := app.Thread{Owner: f.owner, Branch: b, Source: "src-" + uniq(), Mode: mode}
-	seedLegacyMemory(f, legacyMemorySeed{Owner: f.owner, Threads: []app.Thread{th}})
-}
-
-func TestPathPolicyCloudRoot(t *testing.T) {
-	t.Parallel()
-	runMatrix(t, func(t *testing.T, db store.DB) {
-		f := newFx(t, db)
-		cloud, world := toolrt.PathSpaceCloud, toolrt.PathSpaceWorld
-
-		jail := forkPolicy(f, rundomain.KindMemoryMaintenance, "b-maint")
-		if jail == nil {
-			t.Fatal("maintenance run has no path policy")
-		}
-		forkCheck(t, jail, cloud, toolrt.PathWrite, forkMemCloud, true)
-		forkCheck(t, jail, cloud, toolrt.PathRead, forkMemCloud, true)
-		for _, outside := range []string{"notes/x.md", ".agents/memories-other/x.md", ".agents/x.md"} {
-			forkCheck(t, jail, cloud, toolrt.PathWrite, outside, false)
-			forkCheck(t, jail, cloud, toolrt.PathRead, outside, false)
-		}
-		forkCheck(t, jail, world, toolrt.PathWrite, "/tmp/x.md", false)
-		forkCheck(t, jail, world, toolrt.PathRead, "/tmp/x.md", false)
-
-		forkLegacyThread(f, "b-polluted", legacyModePolluted)
-		forkLegacyThread(f, "b-disabled", app.ModeDisabled)
-		for _, tc := range []struct {
-			name string
-			kind rundomain.RunKind
-			b    kernel.BranchID
-		}{
-			{"clean foreground", rundomain.KindUser, "b-clean"},
-			{"legacy polluted", rundomain.KindUser, "b-polluted"},
-			{"legacy disabled", rundomain.KindUser, "b-disabled"},
-			{"continue foreground", rundomain.KindContinue, "b-cont"},
-		} {
-			if p := forkPolicy(f, tc.kind, tc.b); p == nil || len(p.AllowOnly) != 0 || p.Commit == nil || p.OnRead == nil || len(p.DenyWrite) == 0 {
-				t.Fatalf("%s policy = %+v, want DenyWrite + Commit + OnRead with no path restriction", tc.name, p)
-			} else {
-				forkCheck(t, p, cloud, toolrt.PathWrite, "notes/free.md", true)
-				forkCheck(t, p, cloud, toolrt.PathWrite, ".agents/memories/global/summary.md", false)
-				forkCheck(t, p, cloud, toolrt.PathWrite, ".agents/memories/global/cards/a.md", true)
-			}
-		}
-	})
-}
-
-func TestPathPolicyLocalRoot(t *testing.T) {
-	t.Parallel()
-	runMatrix(t, func(t *testing.T, db store.DB) {
-		root := filepath.Join(t.TempDir(), ".agents", "memories")
-		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = forkLocalRoot{clouds: d.Cloud.(*clouds), root: root}
-			return d
-		})
-		world := toolrt.PathSpaceWorld
-		mem := filepath.Join(root, "global", "cards", "a.md")
-		other := filepath.Join(filepath.Dir(root), "notes.md")
-
-		jail := forkPolicy(f, rundomain.KindMemoryMaintenance, "b-maint")
-		if jail == nil {
-			t.Fatal("maintenance run has no path policy")
-		}
-		forkCheck(t, jail, world, toolrt.PathWrite, mem, true)
-		forkCheck(t, jail, world, toolrt.PathRead, mem, true)
-		for _, outside := range []string{other, root + "-other/a.md", "/tmp/x.md"} {
-			forkCheck(t, jail, world, toolrt.PathWrite, outside, false)
-			forkCheck(t, jail, world, toolrt.PathRead, outside, false)
-		}
-
-		if p := forkPolicy(f, rundomain.KindUser, "b-clean"); p == nil || len(p.AllowOnly) != 0 || p.Commit == nil || p.OnRead == nil || len(p.DenyWrite) == 0 {
-			t.Fatalf("foreground policy = %+v, want DenyWrite + Commit + OnRead with no path restriction", p)
-		} else {
-			forkCheck(t, p, world, toolrt.PathWrite, other, true)
-		}
+	f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
+		_, err := r.V2.MarkCursorClosed(f.owner, forkTestScope, b)
+		return err
 	})
 }
 
@@ -325,9 +216,7 @@ func TestLegacyModeDisabledAndForkStayClosed(t *testing.T) {
 			}))
 		}
 
-		forkLegacyThread(f, bPol, legacyModePolluted)
-		forkLegacyThread(f, bDis, app.ModeDisabled)
-		forkLegacyThread(f, bOK, app.ModeEnabled)
+		forkCloseCursor(f, bDis)
 
 		for range 2 {
 			for _, b := range []kernel.BranchID{bPol, bDis, bDisFork, bOK} {
@@ -337,7 +226,7 @@ func TestLegacyModeDisabledAndForkStayClosed(t *testing.T) {
 
 		for _, b := range []kernel.BranchID{bDis, bDisFork} {
 			if c, found := forkCursorOf(t, db, f.owner, b); !found || !c.Closed || c.DueAt != nil {
-				t.Fatalf("legacy-disabled %s cursor = %+v (found %v), want Closed=true DueAt=nil", b, c, found)
+				t.Fatalf("closed %s cursor = %+v (found %v), want Closed=true DueAt=nil", b, c, found)
 			}
 		}
 		for _, b := range []kernel.BranchID{bPol, bOK} {
@@ -347,24 +236,10 @@ func TestLegacyModeDisabledAndForkStayClosed(t *testing.T) {
 		}
 		due := forkDue(t, db, f.owner, far)
 		if slices.Contains(due, bDis) || slices.Contains(due, bDisFork) {
-			t.Fatalf("disabled branch or fork became due: %v", due)
+			t.Fatalf("closed branch or fork became due: %v", due)
 		}
 		if !slices.Contains(due, bPol) || !slices.Contains(due, bOK) {
 			t.Fatalf("due branches = %v, want both bPol and bOK", due)
-		}
-
-		// Migration closes legacy disabled threads that never ran under the new
-		// release, while leaving historically polluted threads unclosed.
-		bIdleDis := kernel.BranchID("b-idle-dis-" + uniq())
-		bIdlePol := kernel.BranchID("b-idle-pol-" + uniq())
-		forkLegacyThread(f, bIdleDis, app.ModeDisabled)
-		forkLegacyThread(f, bIdlePol, legacyModePolluted)
-		must(t, "migrate legacy", f.svc.MigrateLegacy(f.ctx(), f.owner, forkTestScope, f.state().ResetEpoch))
-		if c, found := forkCursorOf(t, db, f.owner, bIdleDis); !found || !c.Closed || c.DueAt != nil {
-			t.Fatalf("migrated disabled cursor = %+v (found %v), want Closed=true", c, found)
-		}
-		if c, found := forkCursorOf(t, db, f.owner, bIdlePol); found {
-			t.Fatalf("migrated polluted cursor = %+v, want not closed", c)
 		}
 	})
 }
@@ -427,9 +302,9 @@ func TestMigration0005RetireCursorTaintAndRollbackCompat(t *testing.T) {
 				for _, th := range []struct {
 					branch, src, mode string
 				}{
-					{"b-dis", "src-dis", app.ModeDisabled},
-					{"b-pol", "src-pol", legacyModePolluted},
-					{"b-ok", "src-ok", app.ModeEnabled},
+					{"b-dis", "src-dis", "disabled"},
+					{"b-pol", "src-pol", "polluted"},
+					{"b-ok", "src-ok", "enabled"},
 				} {
 					if _, err := q.Exec(`INSERT INTO memory_threads (owner, branch, source, mode, delegate)
 VALUES (?, ?, ?, ?, ?)`, string(o), th.branch, th.src, th.mode, false); err != nil {
@@ -735,10 +610,9 @@ func TestMaintainClosesSparseLegacyDisabledFork(t *testing.T) {
 			return err
 		}))
 
-		// A has legacy ModeDisabled; B has NO cursor and NO thread row; C has a
-		// pre-existing historically tainted cursor pointing to parent B that became
-		// due after 0005 retired cursor taint.
-		forkLegacyThread(f, bA, app.ModeDisabled)
+		// A has closed cursor (materialized by 0008 from legacy ModeDisabled);
+		// B has NO cursor; C has a pre-existing due cursor pointing to parent B.
+		forkCloseCursor(f, bA)
 		pastDue := f.clock.Now().Add(-time.Minute)
 		must(t, "seed sparse C cursor", db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 			_, err := query.Of(tx).Exec(`INSERT INTO memory_cursors

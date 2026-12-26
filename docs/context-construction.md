@@ -670,16 +670,28 @@ CREATE TABLE files_spaces (
    - `useSidebarCapabilities.ts` 以 `showContainers = computed(() => capabilitiesStore.sandboxes.length > 0)`（首帧用上次按 API 源记下的答案，第一次访问才默认隐藏，避免桌面版首帧闪现容器图标；加载失败时，窗口重新获得焦点或恢复联网就重试）控制 `SidebarNavBar.vue` 的“容器”入口及 `ChatLayout.vue` 的 `ContainerInspectorSidebar` 挂载；若 `sidebarView === 'containers'` 且 `!showContainers`，回退到 `'conversations'`。
    - `SidebarNavBar.vue` 根据可见 `items` 动态计算 `activeIndex` 与移动端 `tabs`，桌面竖排滑块偏移与移动端底栏均保持对齐。
 5. **记忆上下文钉住统一（三形态管线齐备）**：
-   - 在 `internal/inject/inject.go`（L0）将 `Instructor` 演进为 `EpochContributor`：
+   - 在消费方 `internal/run/app/loop/epoch_contrib.go`（L7，登记于 `archtest` `registrationPoints`）定义窄接口 `EpochContributor`（原 L0 `internal/inject` 已退役）：
      ```go
+     type EpochScopeReq struct {
+         Owner      kernel.OwnerID
+         SourceKind string
+         SourceID   string
+         Tools      []string
+     }
      type EpochReq struct {
-         Owner         kernel.OwnerID
-         Tree          kernel.TreeID
-         Branch        kernel.BranchID
-         Run           kernel.RunID
-         HasCloudSpace bool
+         Owner          kernel.OwnerID
+         Tree           kernel.TreeID
+         Branch         kernel.BranchID
+         Run            kernel.RunID
+         SourceKind     string
+         SourceID       string
+         Tools          []string
+         MemorySections []string
+         MemoryReadOnly bool
+         GateVerified   bool
      }
      type EpochContributor interface {
+         EpochEnabled(ctx context.Context, sn store.Snapshot, r EpochScopeReq) (EpochScopeState, error)
          ContributeEpoch(ctx context.Context, r EpochReq) ([]string, error)
      }
      ```
@@ -892,7 +904,7 @@ Layer 1 验证的是逻辑输入；真实发往厂商 HTTP 端点的 JSON 字节
 
 | 切片 | 拥有文件（互不重叠） | 交付内容与验收 |
 |---|---|---|
-| **P0-A：`msg/wire` + `tool` + `toolrt` + `inject` L0 契约** | `internal/msg/wire/{entry.go,context.go,*_test.go}`、`internal/tool/{traits.go,tool.go,*_test.go}`、`internal/toolrt/{toolrt.go,snapshot.go,*_test.go}`、`internal/inject/inject.go` | 新增 `ContextEpoch`/`ContextDelta`/`ToolSnapshot` 及 golden 编码测试；删 `Needs.Files`、`Selective`；新增 `toolrt.SnapshotOf`/`ToolInfoOf` 规范哈希测试；`inject` 升级 `EpochContributor`；`archtest` 全绿。 |
+| **P0-A：`msg/wire` + `tool` + `toolrt` L0 契约** | `internal/msg/wire/{entry.go,context.go,*_test.go}`、`internal/tool/{traits.go,tool.go,*_test.go}`、`internal/toolrt/{toolrt.go,snapshot.go,*_test.go}` | 新增 `ContextEpoch`/`ContextDelta`/`ToolSnapshot` 及 golden 编码测试；删 `Needs.Files`、`Selective`；新增 `toolrt.SnapshotOf`/`ToolInfoOf` 规范哈希测试；`archtest` 全绿。 |
 | **P0-B：`conversation` CAS 表与迁移** | `internal/conversation/data/migrations/{pg,sqlite}/0007_tool_snapshots.sql`、`internal/conversation/{domain,app,data}/*` | 落地 `conv_tool_snapshots` 读写（`ON CONFLICT DO NOTHING` + `Store` 实例不可变缓存）；`ReadMessages` 同快照收集并返回路径上所有 Epoch/Delta 引用的 `Snapshots`；`History` 折叠 `InstructionsHash`；`RekeyImport` 支持 Epoch/Delta + CAS 打包；过 SQLite+PG 矩阵与并发测试。 |
 | **P0-C：`files` 云空间 `space_id` + `inbox` 共享快照读** | `internal/files/data/migrations/{pg,sqlite}/0004_space_identity.sql`、`internal/files/{domain,app,data}/*`、`internal/inbox/{app,data}/*` | 落地 `files_spaces` 表与 `Space.SpaceID(ctx, owner)`（PG `ON CONFLICT DO NOTHING` + 不可变缓存）；在 `inbox/{app,data}` 补齐 `Service.ClaimableAt` / `Snapshot.PendingAt` 复用 `store.Snapshot`；过 SQLite+PG 矩阵与并发测试。 |
 

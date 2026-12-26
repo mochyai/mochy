@@ -312,9 +312,6 @@ func (x *transfer) copyAttachmentToWorld(rawURI string, ref resourceuri.Attachme
 	if err != nil {
 		return CopyOutput{}, err
 	}
-	if !x.sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-		return CopyOutput{}, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-	}
 	target, err := x.resolve(dest)
 	if err != nil {
 		return CopyOutput{}, err
@@ -383,7 +380,7 @@ func (x *transfer) copyAttachmentToWorld(rawURI string, ref resourceuri.Attachme
 	defer x.progress.finish()
 
 	var written int64
-	if tr, ok := x.fs.(execenv.Trees); ok && (x.sc.PathPolicy == nil || x.sc.PathPolicy.Commit == nil) {
+	if tr, ok := x.fs.(execenv.Trees); ok {
 		written, err = x.streamAttachmentTar(tr, parentDir, fileName, size, rc)
 	} else {
 		written, err = x.writeAttachmentFile(dst, size, rc)
@@ -488,11 +485,7 @@ func (x *transfer) writeAttachmentFile(dst execenv.Target, expectedSize int64, r
 	if expectedSize >= 0 && int64(len(data)) != expectedSize {
 		return 0, fmt.Errorf("attachment size mismatch: got %d, expected %d", len(data), expectedSize)
 	}
-	wKey := worldKey(x.sc.World)
-	commitCtx := execenv.WithCommitCheck(x.ctx, func(ctx context.Context, publish func() error) error {
-		return x.sc.PathPolicy.CommitAround(ctx, toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: wKey, Target: dst.Path}, publish)
-	})
-	if _, err := x.fs.Write(commitCtx, dst, data, execenv.Any()); err != nil {
+	if _, err := x.fs.Write(x.ctx, dst, data, execenv.Any()); err != nil {
 		return 0, fmt.Errorf("write %s: %w", dst.DisplayPath, err)
 	}
 	return int64(len(data)), nil

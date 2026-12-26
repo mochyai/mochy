@@ -12,7 +12,6 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -22,17 +21,6 @@ import (
 )
 
 var errGiveUp = errors.New("process gave the attempt up")
-
-// reminders contributes one hidden reminder naming the run to its first
-// claim, as the todo reminder does; it sets no id or origin.
-type reminders struct{}
-
-func (reminders) Contribute(_ context.Context, r inject.Req) ([]wire.Node, error) {
-	if !r.FirstOfRun {
-		return nil, nil
-	}
-	return []wire.Node{{Role: wire.RoleInjection, Parts: wire.Parts{wire.Text{Text: "reminder " + string(r.Run)}}}}, nil
-}
 
 // render is a request as role:text tokens, calls as +id.
 func render(in []*schema.Message) []string {
@@ -60,7 +48,7 @@ func TestRebuildSendsTheSameRequest(t *testing.T) {
 			turn{calls: []schema.ToolCall{call("c2", "Other", `{}`)}},
 			turn{calls: []schema.ToolCall{call("c3", "Other", `{}`)}},
 			turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
-		h.system, h.contrib = "be brief", []inject.Contributor{reminders{}}
+		h.system = "be brief"
 		h.mem.AddInput("go", 1)
 		newFileFakes(h)
 		h.ports = func(p *app.Ports) { p.Files = &fakeChanges{} }
@@ -77,8 +65,8 @@ func TestRebuildSendsTheSameRequest(t *testing.T) {
 			t.Fatalf("rebuilt request\n  %s\nwant\n  %s", gj, wj)
 		}
 		r := render(got)
-		if len(r) < 5 || r[0] != "system:be brief" || r[1] != baseEpochDeveloper() || r[2] != "user:hello" || r[3] != "user:go" || r[4] != "developer:reminder r1" {
-			t.Fatalf("request does not keep the run's reminder in place: %v", r)
+		if len(r) < 4 || r[0] != "system:be brief" || r[1] != baseEpochDeveloper() || r[2] != "user:hello" || r[3] != "user:go" {
+			t.Fatalf("request does not keep the run's history in place: %v", r)
 		}
 		notices := 0
 		for _, m := range got {
@@ -89,26 +77,6 @@ func TestRebuildSendsTheSameRequest(t *testing.T) {
 		}
 		if notices != 1 {
 			t.Fatalf("request holds %d notices: %v", notices, r)
-		}
-	})
-}
-
-// Run-start injections stay in place in Body across runs so prompt prefixes
-// never shift when a later run appends its own reminder at the tail.
-func TestRemindersStayInPlaceAcrossRuns(t *testing.T) {
-	t.Parallel()
-	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{text: "one", stop: "stop"}, turn{text: "two", stop: "stop"})
-		h.contrib = []inject.Contributor{reminders{}}
-		h.mem.AddInput("go", 1)
-		h.mustDrive(app.Ended)
-		h.mem.AddInput("again", 2)
-		if _, err := h.driveRun(context.Background(), "r2", false); err != nil {
-			t.Fatal(err)
-		}
-		want := []string{"user:hello", "user:go", "developer:reminder r1", "assistant:one", "user:again", "developer:reminder r2"}
-		if got := render(h.model.input(1)); !slices.Equal(got, want) {
-			t.Fatalf("second run's request %v, want %v", got, want)
 		}
 	})
 }
@@ -219,11 +187,11 @@ func baseEpochDeveloper() string {
 // epochMemories is an EpochContributor's static fragments, counting its calls.
 type epochMemories struct{ calls *atomic.Int32 }
 
-func (e epochMemories) EpochEnabled(context.Context, store.Snapshot, inject.EpochScopeReq) (bool, error) {
-	return true, nil
+func (e epochMemories) EpochEnabled(context.Context, store.Snapshot, app.EpochScopeReq) (app.EpochScopeState, error) {
+	return app.EpochScopeState{Enabled: true}, nil
 }
 
-func (e epochMemories) ContributeEpoch(context.Context, inject.EpochReq) ([]string, error) {
+func (e epochMemories) ContributeEpoch(context.Context, app.EpochReq) ([]string, error) {
 	e.calls.Add(1)
 	return []string{"memory one", "memory two"}, nil
 }
@@ -239,7 +207,7 @@ func TestEpochFragmentsLeadEveryRequestPinned(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(context.Background())
 		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "Other", `{}`)}}, turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
 		var calls atomic.Int32
-		h.system, h.epochContrib = "be brief", []inject.EpochContributor{epochMemories{&calls}}
+		h.system, h.epochContrib = "be brief", []app.EpochContributor{epochMemories{&calls}}
 		h.mem.AddInput("go", 1)
 		if _, err := h.drive(ctx, false); !errors.Is(err, errGiveUp) {
 			t.Fatalf("first attempt: %v", err)

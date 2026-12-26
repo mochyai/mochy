@@ -88,17 +88,15 @@ func newDesktop(cfg config, env func() localExecEnv, ui hostui.UI, onMetrics fun
 	}
 	skillsDirs := cfg.SkillsDirs
 	memoriesDir := cfg.MemoriesDir
-	if skillsDirs == "" || memoriesDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			if memoriesDir == "" {
-				return nil, fmt.Errorf("desktop: resolve home directory for memories: %w", err)
-			}
-		} else {
+	if cfg.MemoriesDirDisabled {
+		memoriesDir = ""
+	}
+	if skillsDirs == "" || (memoriesDir == "" && !cfg.MemoriesDirDisabled) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			if skillsDirs == "" {
 				skillsDirs = filepath.Join(home, ".agents", "skills")
 			}
-			if memoriesDir == "" {
+			if memoriesDir == "" && !cfg.MemoriesDirDisabled {
 				memoriesDir = filepath.Join(home, ".agents", "memories")
 			}
 		}
@@ -108,7 +106,8 @@ func newDesktop(cfg config, env func() localExecEnv, ui hostui.UI, onMetrics fun
 	// The deployment config is the server's without a config file: every
 	// owner starts with the built-in model catalog, and no deployment
 	// channel serves it. Cloud space stays disabled until sync is wired;
-	// memory uses local Markdown files at ~/.agents/memories instead.
+	// memory lives in the SQLite database with optional one-way mirror export
+	// to ~/.agents/memories when configured.
 	asm := wire.New(cat, sd, sd, wire.Options{
 		LocalMachine:      localMachine(filepath.Join(stateDir, "exec"), env),
 		HostUI:            ui,

@@ -6,23 +6,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
-func TestEmptySectionSummaryReclaimedOnRefresh(t *testing.T) {
+func TestEmptySectionDisappearsWhenLastCardDeleted(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, libAllMigs, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
 		f.enable(true)
 
 		cardPath := "sections/qqbot/cards/rule.md"
-		sumPath := "sections/qqbot/summary.md"
 		rawCard, err := domain.FormatCard(domain.Card{
 			ID:        "c-qq1",
 			Title:     "QQ Rule",
@@ -32,38 +31,30 @@ func TestEmptySectionSummaryReclaimedOnRefresh(t *testing.T) {
 			Body:      "Keep replies short.",
 		})
 		must(t, "format card", err)
-		must(t, "write card", f.clouds.Write(f.ctx(), f.owner, cardPath, rawCard, ""))
-		must(t, "refresh with card", f.svc.RefreshSummary(f.ctx(), f.owner, domain.DefaultScopeID, "qqbot", 0))
+		res, err := f.cards.Write(f.ctx(), app.WriteCardReq{
+			Owner:   f.owner,
+			RelPath: cardPath,
+			Content: string(rawCard),
+		})
+		must(t, "write card", err)
 
-		if _, _, err := f.clouds.Read(f.ctx(), f.owner, sumPath); err != nil {
-			t.Fatalf("expected section summary to exist: %v", err)
-		}
-
-		// Delete the last card in the non-global section and refresh.
-		_, tok, err := f.clouds.Read(f.ctx(), f.owner, cardPath)
-		must(t, "read card tok", err)
-		must(t, "delete card", f.clouds.Delete(f.ctx(), f.owner, cardPath, tok))
-		must(t, "refresh after delete", f.svc.RefreshSummary(f.ctx(), f.owner, domain.DefaultScopeID, "qqbot", 0))
-
-		if _, _, err := f.clouds.Read(f.ctx(), f.owner, sumPath); err == nil {
-			t.Fatal("empty non-global section summary should have been deleted")
-		}
 		secs, err := f.svc.Sections(f.ctx(), f.owner)
-		must(t, "list sections", err)
+		must(t, "list sections with card", err)
+		if len(secs) != 1 || secs[0].Name != "qqbot" {
+			t.Fatalf("sections with card = %+v, want [qqbot]", secs)
+		}
+
+		// Delete the last card in the non-global section.
+		must(t, "delete card", f.cards.Delete(f.ctx(), app.DeleteCardReq{
+			Owner:        f.owner,
+			RelPath:      cardPath,
+			ExpectedHash: res.Card.ContentHash,
+		}))
+		secs, err = f.svc.Sections(f.ctx(), f.owner)
+		must(t, "list sections after delete", err)
 		if len(secs) != 0 {
 			t.Fatalf("expected no ghost sections, got %+v", secs)
 		}
-		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-			st, _, err := r.V2.GetState(f.owner, domain.DefaultScopeID)
-			must(t, "get state", err)
-			if _, ok := st.LastTokens[sumPath]; ok {
-				t.Fatalf("stale LastTokens entry remained for %s", sumPath)
-			}
-			if _, ok := st.LastGeneratedSummaries[sumPath]; ok {
-				t.Fatalf("stale LastGeneratedSummaries entry remained for %s", sumPath)
-			}
-			return nil
-		})
 	})
 }
 
@@ -105,11 +96,10 @@ func TestContributeEpochAppendsRecentUncoveredSessions(t *testing.T) {
 		})
 
 		// Without ReadSession tool, recent sessions block is omitted.
-		fragsNoTool, err := lf.svc.ContributeEpoch(lf.ctx(), inject.EpochReq{
-			Owner:         lf.owner,
-			Branch:        curBr,
-			HasCloudSpace: true,
-			Tools:         []string{"Read", "Write"},
+		fragsNoTool, err := lf.svc.ContributeEpoch(lf.ctx(), loopapp.EpochReq{
+			Owner:  lf.owner,
+			Branch: curBr,
+			Tools:  []string{app.ToolMemoryRead, app.ToolMemoryWrite},
 		})
 		must(t, "ContributeEpoch without ReadSession", err)
 		if len(fragsNoTool) != 1 || strings.Contains(fragsNoTool[0], domain.RecentSessionsHeading) {
@@ -117,11 +107,10 @@ func TestContributeEpochAppendsRecentUncoveredSessions(t *testing.T) {
 		}
 
 		// With ReadSession tool, newBr and updBr appear; curBr, doneBr, closedBr do not.
-		frags, err := lf.svc.ContributeEpoch(lf.ctx(), inject.EpochReq{
-			Owner:         lf.owner,
-			Branch:        curBr,
-			HasCloudSpace: true,
-			Tools:         []string{"Read", "ReadSession"},
+		frags, err := lf.svc.ContributeEpoch(lf.ctx(), loopapp.EpochReq{
+			Owner:  lf.owner,
+			Branch: curBr,
+			Tools:  []string{app.ToolMemoryRead, app.ToolMemoryWrite, "ReadSession"},
 		})
 		must(t, "ContributeEpoch with ReadSession", err)
 		if len(frags) != 1 {
@@ -149,11 +138,10 @@ func TestContributeEpochAppendsRecentUncoveredSessions(t *testing.T) {
 			must(t, "reset scope", err)
 			return nil
 		})
-		fragsAfterReset, err := lf.svc.ContributeEpoch(lf.ctx(), inject.EpochReq{
-			Owner:         lf.owner,
-			Branch:        curBr,
-			HasCloudSpace: true,
-			Tools:         []string{"Read", "ReadSession"},
+		fragsAfterReset, err := lf.svc.ContributeEpoch(lf.ctx(), loopapp.EpochReq{
+			Owner:  lf.owner,
+			Branch: curBr,
+			Tools:  []string{app.ToolMemoryRead, app.ToolMemoryWrite, "ReadSession"},
 		})
 		must(t, "ContributeEpoch after reset", err)
 		if len(fragsAfterReset) == 1 && strings.Contains(fragsAfterReset[0], domain.RecentSessionsHeading) {

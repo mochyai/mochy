@@ -99,8 +99,13 @@ type Scope struct {
 	// committed history and any earlier update_plan call in the same round.
 	Todos []tool.TodoItem
 	// PathPolicy constrains which world or cloud-space paths file tools may
-	// read or write for this run; nil imposes no extra restriction.
+	// write for this run (for example, env_locked space:/ read-only fencing);
+	// nil imposes no extra restriction.
 	PathPolicy *PathPolicy
+	// Hidden marks a background internal run (not a user-visible conversation
+	// turn), allowing tools such as memory writes to enforce maintenance
+	// admission invariants.
+	Hidden bool
 	// Hint reports, in a background continuation, that the command may be
 	// waiting for input, quoting its latest output; nil elsewhere.
 	Hint func(tail string)

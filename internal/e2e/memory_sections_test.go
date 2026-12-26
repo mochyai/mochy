@@ -25,6 +25,10 @@ func writeMemoryFile(t *testing.T, memDir, rel, body string) {
 	}
 }
 
+func cardMarkdown(id, title, summary, body string) string {
+	return "---\nid: " + id + "\ntitle: " + title + "\nsummary: " + summary + "\norigin: background\nupdated_at: 2026-12-01T00:00:00Z\n---\n" + body + "\n"
+}
+
 // requestWith is the last upstream request whose messages hold text.
 func requestWith(t *testing.T, up *fakeoai.Server, text string) []byte {
 	t.Helper()
@@ -68,8 +72,8 @@ func branchEpochs(c *client, branch string) []epochOnBranch {
 
 // isolateMemoryMaintenance routes background librarian runs to a dedicated
 // held fakeoai upstream so tests asserting foreground L0 memory snapshots and
-// directory migration never race with background extraction on the foreground
-// upstream script or summary rewrites.
+// one-time upgrade seeding never race with background extraction on the
+// foreground upstream script.
 func isolateMemoryMaintenance(t *testing.T, d *proc) {
 	t.Helper()
 	hold := fakeoai.NewGate()
@@ -97,14 +101,15 @@ func TestPresetMemorySectionsOverHTTP(t *testing.T) {
 		workFact   = "Work pinned fact."
 		homeFact   = "Home pinned fact."
 	)
+	memDir := filepath.Join(home, ".agents", "memories")
+	writeMemoryFile(t, memDir, "global/cards/global.md", cardMarkdown("c-global", "Global", globalFact, globalFact))
+	writeMemoryFile(t, memDir, "sections/work/cards/work.md", cardMarkdown("c-work", "Work", workFact, workFact))
+	writeMemoryFile(t, memDir, "sections/home/cards/home.md", cardMarkdown("c-home", "Home", homeFact, homeFact))
+
 	up := fakeoai.New(t, fakeoai.Text("work ready"), fakeoai.Text("home ready"),
 		fakeoai.Text("chat by override"), fakeoai.Text("chat by preset"))
 	d := startDesktop(t, filepath.Join(t.TempDir(), "state"))
 	isolateMemoryMaintenance(t, d)
-	memDir := filepath.Join(home, ".agents", "memories")
-	writeMemoryFile(t, memDir, "global/summary.md", "- "+globalFact+"\n")
-	writeMemoryFile(t, memDir, "sections/work/summary.md", "# Work\n- "+workFact+"\n")
-	writeMemoryFile(t, memDir, "sections/home/summary.md", "# Home\n- "+homeFact+"\n")
 
 	var listed struct {
 		Sections []struct {
@@ -113,19 +118,16 @@ func TestPresetMemorySectionsOverHTTP(t *testing.T) {
 		} `json:"sections"`
 	}
 	d.call(http.MethodGet, "/api/memory/sections", nil, http.StatusOK, &listed)
-	if len(listed.Sections) != 2 || listed.Sections[0].Name != "home" || listed.Sections[1].Name != "work" ||
-		listed.Sections[1].Description != "Work" {
+	if len(listed.Sections) != 2 || listed.Sections[0].Name != "home" || listed.Sections[1].Name != "work" {
 		t.Fatalf("GET /api/memory/sections = %+v", listed.Sections)
 	}
 
 	modelID := configureModel(d.client, up, "memory-sections")
 	newPreset := func(id, mode string, sections []string) string {
 		t.Helper()
-		// The agents carry the file tools, so their epochs show the map of
-		// sections they could open.
 		groups := []string{}
 		if mode == "agent" {
-			groups = []string{"fs"}
+			groups = []string{"memory"}
 		}
 		spec := map[string]any{"name": id, "instructions": "Be brief.", "model": modelID, "mode": mode,
 			"tool_groups": groups, "skills": []string{}}
@@ -162,7 +164,8 @@ func TestPresetMemorySectionsOverHTTP(t *testing.T) {
 	body := requestWith(t, up, "open with work")
 	assertMemoryInSnapshot(t, body, workFact)
 	assertMemoryInSnapshot(t, body, globalFact)
-	if strings.Contains(string(body), homeFact) || !strings.Contains(string(body), "sections/home/summary.md") {
+	if strings.Contains(string(body), "### Section: home") || strings.Contains(string(body), "sections/home/cards/home.md") ||
+		!strings.Contains(string(body), "sections/home/summary.md") {
 		t.Fatalf("unpinned section loaded or unlisted: %s", body)
 	}
 	if strings.Contains(string(body), "sections/work/summary.md") {
@@ -172,7 +175,7 @@ func TestPresetMemorySectionsOverHTTP(t *testing.T) {
 	// Another preset with another section on the same branch.
 	run(d.send(adm.Branch, homeAgent, "switch to home"), "home ready")
 	body = requestWith(t, up, "switch to home")
-	if !strings.Contains(string(body), homeFact) {
+	if !strings.Contains(string(body), "### Section: home") || !strings.Contains(string(body), "sections/home/cards/home.md") {
 		t.Fatalf("switched preset's section not loaded: %s", body)
 	}
 	eps := branchEpochs(d.client, adm.Branch)
@@ -183,14 +186,12 @@ func TestPresetMemorySectionsOverHTTP(t *testing.T) {
 
 	// The same agent run as a chat, then a chat preset: no memory, no new
 	// epoch.
-	// Each turn's request is checked as soon as it ends: a later turn's
-	// request holds the earlier text too.
 	noMemory := func(said string) {
 		t.Helper()
-		body := string(requestWith(t, up, said))
-		for _, fact := range []string{globalFact, workFact, homeFact, "summary.md"} {
-			if strings.Contains(body, fact) {
-				t.Fatalf("chat request for %q carries memory %q: %s", said, fact, body)
+		msgs := wireMessagesText(t, requestWith(t, up, said))
+		for _, fact := range []string{globalFact, workFact, homeFact, "global/cards/", "## Active Cards", "Memory card paths:"} {
+			if strings.Contains(msgs, fact) {
+				t.Fatalf("chat request for %q carries memory %q: %s", said, fact, msgs)
 			}
 		}
 	}
@@ -256,7 +257,7 @@ func TestMemoryOffPresetSwitchDoesNotRebakeOverHTTP(t *testing.T) {
 		}, http.StatusCreated, &out)
 		return out.ID
 	}
-	writable := newPreset("writer-off", []string{"fs"}, []string{"work"})
+	writable := newPreset("writer-off", []string{"memory"}, []string{"work"})
 	readOnly := newPreset("reader-off", []string{}, []string{"home"})
 
 	adm := d.newTree(writable, "turn 1")
@@ -278,11 +279,11 @@ func TestMemoryOffPresetSwitchDoesNotRebakeOverHTTP(t *testing.T) {
 	}
 }
 
-// A memory root left by the release that kept the global part in _global/
-// is moved to global/ by the first memory job after a run: the old
-// directory empties, and the next conversation opens with the moved summary,
-// its card links and the guide naming global/ only.
-func TestLegacyGlobalDirectoryMovesOverHTTP(t *testing.T) {
+// A memory root left by an earlier release under _global/cards/ is imported
+// once into the database under global/cards/ (with relinked frontmatter links)
+// without destructively deleting the user's legacy files, mirrored to global/,
+// and presented in Epoch with Memory* tools and global/ paths only.
+func TestLegacyGlobalDirectorySeedsIntoDBOverHTTP(t *testing.T) {
 	if !supported() {
 		t.Skip("desktop is built for darwin and linux only")
 	}
@@ -291,14 +292,11 @@ func TestLegacyGlobalDirectoryMovesOverHTTP(t *testing.T) {
 	t.Setenv("SKILLS_DIRS", "")
 	t.Setenv("MOCHY_MEMORIES_DIR", "")
 
-	const globalFact = "Legacy global fact."
 	memDir := filepath.Join(home, ".agents", "memories")
-	writeMemoryFile(t, memDir, "_global/summary.md",
-		"- "+globalFact+"\n\n## Active Cards\n- [Tea](_global/cards/tea.md) — Drinks tea.\n")
 	writeMemoryFile(t, memDir, "_global/cards/tea.md",
-		"---\nid: c-0123456789ab\ntitle: Tea\nsummary: Drinks tea.\nlinks:\n  - _global/cards/other.md\n---\nGreen, mostly.\n")
+		"---\nid: c-0123456789ab\ntitle: Tea\nsummary: Drinks tea.\nlinks:\n  - _global/cards/other.md\norigin: background\nupdated_at: 2026-12-01T00:00:00Z\n---\nGreen, mostly.\n")
 
-	up := fakeoai.New(t, fakeoai.Text("first done"), fakeoai.Text("second done"))
+	up := fakeoai.New(t, fakeoai.Text("first done"))
 	d := startDesktop(t, filepath.Join(t.TempDir(), "state"))
 	isolateMemoryMaintenance(t, d)
 	modelID := configureModel(d.client, up, "legacy-global")
@@ -307,34 +305,25 @@ func TestLegacyGlobalDirectoryMovesOverHTTP(t *testing.T) {
 	}
 	d.call(http.MethodPost, "/api/agents", map[string]any{"id": "writer", "spec": map[string]any{
 		"name": "writer", "instructions": "Be brief.", "model": modelID, "mode": "agent",
-		"tool_groups": []string{"fs"}, "skills": []string{}}}, http.StatusCreated, &preset)
-	run := func(said, want string) []byte {
-		t.Helper()
-		es := d.follow(d.newTree(preset.ID, said), "").toEnd(t)
-		if end := es[len(es)-1]; end.Type != "RUN_FINISHED" || text(es) != want {
-			t.Fatalf("run = %q (%s), want %q", text(es), types(es), want)
-		}
-		return requestWith(t, up, said)
-	}
+		"tool_groups": []string{"memory"}, "skills": []string{}}}, http.StatusCreated, &preset)
 
-	run("first conversation", "first done")
-	eventually(t, "the old global directory to empty", func() bool {
-		_, err := os.Stat(filepath.Join(memDir, "_global"))
-		return os.IsNotExist(err)
-	})
-	card, err := os.ReadFile(filepath.Join(memDir, "global", "cards", "tea.md"))
-	if err != nil || !strings.Contains(string(card), "  - global/cards/other.md\n") || !strings.HasSuffix(string(card), "Green, mostly.\n") {
-		t.Fatalf("moved card = %q, %v", card, err)
+	es := d.follow(d.newTree(preset.ID, "first conversation"), "").toEnd(t)
+	if end := es[len(es)-1]; end.Type != "RUN_FINISHED" || text(es) != "first done" {
+		t.Fatalf("run = %q (%s), want first done", text(es), types(es))
 	}
-
-	body := run("second conversation", "second done")
-	assertMemoryInSnapshot(t, body, globalFact)
-	for _, want := range []string{"](global/cards/tea.md)", "`global/summary.md`", "`global/cards/*.md`"} {
+	body := requestWith(t, up, "first conversation")
+	assertMemoryInSnapshot(t, body, "Drinks tea.")
+	for _, want := range []string{"](global/cards/tea.md)", "`global/cards/*.md`", "MemoryWrite"} {
 		if !strings.Contains(string(body), want) {
-			t.Fatalf("second request lacks %q: %s", want, body)
+			t.Fatalf("request lacks %q: %s", want, body)
 		}
 	}
-	if strings.Contains(string(body), "_global") {
-		t.Fatalf("second request names the old directory: %s", body)
+	if strings.Contains(wireMessagesText(t, body), "_global") || strings.Contains(string(body), "_global/") {
+		t.Fatalf("request names the old directory: %s", body)
 	}
+	// Mirror exports the relinked card to global/cards/tea.md asynchronously.
+	eventually(t, "mirrored global/cards/tea.md", func() bool {
+		card, err := os.ReadFile(filepath.Join(memDir, "global", "cards", "tea.md"))
+		return err == nil && strings.Contains(string(card), "  - global/cards/other.md\n") && strings.HasSuffix(string(card), "Green, mostly.\n")
+	})
 }

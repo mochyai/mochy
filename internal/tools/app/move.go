@@ -138,9 +138,6 @@ func moveTool(cloud CloudSpace, clock kernel.Clock) toolrt.Tool {
 const maxMoveFallbackBytes int64 = 128 << 20
 
 func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Clock) (MoveOutput, *tool.FileState, error) {
-	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-		return MoveOutput{}, nil, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-	}
 	fsys, err := worldFS(sc)
 	if err != nil {
 		return MoveOutput{}, nil, err
@@ -196,12 +193,9 @@ func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Cl
 	if a.Overwrite {
 		dstGuard = execenv.Any()
 	}
-	commitCtx := execenv.WithCommitCheck(ctx, func(ctx context.Context, publish func() error) error {
-		return sc.PathPolicy.CommitAround(ctx, toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: wKey, Target: dstT.Path}, publish)
-	})
 
 	if ren, ok := fsys.(execenv.Renamer); ok {
-		err = ren.Rename(commitCtx, srcT, dstT, srcGuard, dstGuard)
+		err = ren.Rename(ctx, srcT, dstT, srcGuard, dstGuard)
 		if err == nil {
 			return finish(srcInfo.Version, func() string {
 				if di, serr := fsys.Stat(ctx, dstT); serr == nil && di.Version != "" {
@@ -246,7 +240,7 @@ func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Cl
 	if err := srcGuard.Check(true, readVer); err != nil {
 		return MoveOutput{}, nil, fmt.Errorf("cannot move %s: source changed concurrently", srcT.DisplayPath)
 	}
-	dstVer, err := fsys.Write(commitCtx, dstT, data, dstGuard)
+	dstVer, err := fsys.Write(ctx, dstT, data, dstGuard)
 	if err != nil {
 		if errors.Is(err, execenv.ErrVersionConflict) {
 			return MoveOutput{}, nil, fmt.Errorf("destination %s already exists (pass overwrite: true to replace it)", dstT.DisplayPath)
@@ -257,7 +251,7 @@ func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Cl
 	if rmGuard == execenv.Any() {
 		rmGuard = execenv.IfVersion(readVer)
 	}
-	if err := fsys.Remove(commitCtx, srcT, rmGuard); err != nil {
+	if err := fsys.Remove(ctx, srcT, rmGuard); err != nil {
 		if !dstExisted {
 			cleanCtx, cancel := kernel.ClockTimeout(context.WithoutCancel(ctx), clock, 5*time.Second)
 			defer cancel()

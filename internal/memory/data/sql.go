@@ -1,7 +1,6 @@
-// Package data stores memory's switch, v2 lightweight state tables, optional
-// BLOB vectors, and Release 1 legacy compatibility queries on the store seam,
-// publishing the account-pref-changed Hint with each switch change. Its SQL is
-// written once and runs unchanged on both engines; only the migrations differ.
+// Package data stores memory's settings, authoritative cards (with dual-engine
+// full-text search), garden scheduling state, dual-segment cursors, and
+// optional read-only upgrade seeding / async desktop directory mirroring.
 package data
 
 import (
@@ -46,13 +45,19 @@ func publish(h store.Hints, tx store.Tx, o kernel.OwnerID) error {
 	return nil
 }
 
+func wrap(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("memory: %s: %w", what, err)
+}
+
 // Binder returns the app.Binder of db: the repositories bound to one
 // transaction, whose Hints go out after commit.
 func Binder(db store.DB) app.Binder {
 	return func(tx store.Tx) app.Repos {
 		return app.Repos{
 			Settings: settings{tx: tx, hints: db.Hints()},
-			State:    state{tx: tx, engine: db.Engine()},
 			V2:       NewV2Store(tx, db.Engine()),
 		}
 	}

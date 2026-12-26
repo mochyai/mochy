@@ -12,10 +12,10 @@ import (
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/store"
+	toolsapp "github.com/mochyai/mochy/internal/tools/app"
 	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 
@@ -38,16 +38,12 @@ func (a *attempt) boundary(ctx context.Context) (domain.Step, *domain.CompiledPl
 			return domain.Step{}, nil, err
 		}
 		a.mu.Unlock()
-		policy, err := a.resolvePathPolicy(ctx)
-		if err != nil {
-			return domain.Step{}, nil, fmt.Errorf("resolve path policy: %w", err)
-		}
-		desiredSnaps, activeTraits := a.selectTools(policy)
+		desiredSnaps, activeTraits := a.selectTools()
 		a.mu.Lock()
 		a.activeTraits = activeTraits
 		a.mu.Unlock()
 
-		pending, presets, activeContrib, execEnv, gateErr, err := a.readBoundary(ctx, desiredSnaps)
+		pending, presets, activeContrib, memReadOnly, execEnv, gateErr, err := a.readBoundary(ctx, desiredSnaps)
 		if err != nil {
 			return domain.Step{}, nil, err
 		}
@@ -57,7 +53,7 @@ func (a *attempt) boundary(ctx context.Context) (domain.Step, *domain.CompiledPl
 			if len(s.Calls) > 0 {
 				a.sendNow = a.d.batches.begin(a.spec.Exec, a.spec.Lease.Gen)
 			}
-			err = a.prepare(ctx, s.Calls, nil, policy)
+			err = a.prepare(ctx, s.Calls, nil)
 		}
 		a.mu.Unlock()
 		switch {
@@ -70,7 +66,7 @@ func (a *attempt) boundary(ctx context.Context) (domain.Step, *domain.CompiledPl
 		case s.Kind == domain.StepClaim:
 			err = a.claim(ctx, s.Claim)
 		case s.Kind == domain.StepCall:
-			plan, rerr := a.prepareCall(ctx, desiredSnaps, presets, activeContrib, execEnv, gateErr)
+			plan, rerr := a.prepareCall(ctx, desiredSnaps, presets, activeContrib, memReadOnly, execEnv, gateErr)
 			if rerr == nil {
 				return s, &plan, nil
 			}
@@ -120,23 +116,25 @@ func (a *attempt) nextStep(pending []domain.InputItem) domain.Step {
 // snapshot when pending is empty and NextStep is StepCall, live saved-agent
 // presets (when Agent is active), active EpochContributors, and the branch
 // execution environment. gateErr is non-fatal when gate evaluation fails transiently.
-func (a *attempt) readBoundary(ctx context.Context, desiredSnaps []wire.ToolSnapshot) ([]domain.InputItem, []wire.PresetSummary, []inject.EpochContributor, *wire.ExecEnvState, error, error) {
+func (a *attempt) readBoundary(ctx context.Context, desiredSnaps []wire.ToolSnapshot) ([]domain.InputItem, []wire.PresetSummary, []EpochContributor, bool, *wire.ExecEnvState, error, error) {
 	if a.isPureImage() {
-		return nil, nil, nil, nil, nil, nil
+		return nil, nil, nil, false, nil, nil, nil
 	}
 	needPresets := a.d.p.Catalog != nil && hasToolSnapshot(desiredSnaps, domain.ToolAgent)
 	needEpochGate := len(a.d.epochContrib) > 0
+	toolNames := snapshotToolNames(desiredSnaps)
 	allowNativeFS := toolsdomain.FSPermissions(a.spec.Config.Selection, a.d.p.CloudSpace != nil).AllowNativeFS
 	needExecEnv := !a.spec.Hidden && hasExecEnvSurface(desiredSnaps, allowNativeFS) && a.d.p.EnvBranches != nil && a.d.p.EnvResolver != nil && a.spec.Branch != ""
 	if a.d.p.DB == nil {
 		pending, err := a.pending(ctx)
 		if err != nil {
-			return nil, nil, nil, nil, nil, fmt.Errorf("pending inputs: %w", err)
+			return nil, nil, nil, false, nil, nil, fmt.Errorf("pending inputs: %w", err)
 		}
 		var (
-			active  []inject.EpochContributor
-			execEnv *wire.ExecEnvState
-			gateErr error
+			active   []EpochContributor
+			readOnly bool
+			execEnv  *wire.ExecEnvState
+			gateErr  error
 		)
 		if len(pending) == 0 && (needEpochGate || needExecEnv) {
 			a.mu.Lock()
@@ -144,7 +142,7 @@ func (a *attempt) readBoundary(ctx context.Context, desiredSnaps []wire.ToolSnap
 			a.mu.Unlock()
 			if step.Kind == domain.StepCall {
 				if needEpochGate {
-					active, gateErr = a.activeEpochContributors(ctx, nil)
+					active, readOnly, gateErr = a.activeEpochContributors(ctx, nil, toolNames)
 				}
 				if needExecEnv {
 					e, _, err := a.d.p.EnvBranches.Get(ctx, a.spec.Branch)
@@ -152,18 +150,19 @@ func (a *attempt) readBoundary(ctx context.Context, desiredSnaps []wire.ToolSnap
 				}
 			}
 		}
-		return pending, nil, active, execEnv, gateErr, nil
+		return pending, nil, active, readOnly, execEnv, gateErr, nil
 	}
 	var (
-		pending []domain.InputItem
-		presets []wire.PresetSummary
-		active  []inject.EpochContributor
-		execEnv *wire.ExecEnvState
-		envErr  error
-		gateErr error
+		pending  []domain.InputItem
+		presets  []wire.PresetSummary
+		active   []EpochContributor
+		readOnly bool
+		execEnv  *wire.ExecEnvState
+		envErr   error
+		gateErr  error
 	)
 	err := a.d.p.DB.Read(ctx, func(ctx context.Context, sn store.Snapshot) error {
-		pending, presets, active, execEnv, envErr, gateErr = nil, nil, nil, nil, nil, nil
+		pending, presets, active, readOnly, execEnv, envErr, gateErr = nil, nil, nil, false, nil, nil, nil
 		items, err := a.d.p.Inputs.ClaimableAt(sn, a.spec.Branch, inboxdomain.RoundBoundary)
 		if err != nil {
 			return fmt.Errorf("pending inputs: %w", err)
@@ -186,7 +185,7 @@ func (a *attempt) readBoundary(ctx context.Context, desiredSnaps []wire.ToolSnap
 			presets = list
 		}
 		if needEpochGate {
-			active, gateErr = a.activeEpochContributors(ctx, sn)
+			active, readOnly, gateErr = a.activeEpochContributors(ctx, sn, toolNames)
 		}
 		if needExecEnv {
 			var branchEnv *envdomain.BranchEnv
@@ -202,16 +201,16 @@ func (a *attempt) readBoundary(ctx context.Context, desiredSnaps []wire.ToolSnap
 		return nil
 	})
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, false, nil, nil, err
 	}
-	return pending, presets, active, a.recordExecEnv(ctx, execEnv, envErr), gateErr, nil
+	return pending, presets, active, readOnly, a.recordExecEnv(ctx, execEnv, envErr), gateErr, nil
 }
 
 // prepareCall runs the Reconciler against live runtime state, batches any
-// Epoch/Delta, FileNotice, and run-start contributor (TodoReminder) nodes plus
+// Epoch/Delta, FileNotice, and run-start reminder (TodoReminder) nodes plus
 // new CAS tool snapshots into one fenced boundary Tx, then compiles the pure
 // model request plan from committed history alone.
-func (a *attempt) prepareCall(ctx context.Context, desiredSnaps []wire.ToolSnapshot, presets []wire.PresetSummary, activeContrib []inject.EpochContributor, execEnv *wire.ExecEnvState, gateErr error) (domain.CompiledPlan, error) {
+func (a *attempt) prepareCall(ctx context.Context, desiredSnaps []wire.ToolSnapshot, presets []wire.PresetSummary, activeContrib []EpochContributor, memReadOnly bool, execEnv *wire.ExecEnvState, gateErr error) (domain.CompiledPlan, error) {
 	if a.isPureImage() {
 		a.mu.Lock()
 		path := a.path(len(a.entries))
@@ -244,8 +243,6 @@ func (a *attempt) prepareCall(ctx context.Context, desiredSnaps []wire.ToolSnaps
 		if err != nil {
 			return domain.CompiledPlan{}, err
 		}
-	} else if a.d.hostScope != "" {
-		cloudSpace = wire.CloudSpaceState{HostScope: a.d.hostScope}
 	}
 	webMonth := a.d.clock.Now().Format("January 2006")
 
@@ -263,7 +260,6 @@ func (a *attempt) prepareCall(ctx context.Context, desiredSnaps []wire.ToolSnaps
 		imageModels = folded.ImageModels
 	}
 	gateFailed := len(a.d.epochContrib) > 0 && gateErr != nil
-	readOnly := !hasToolSnapshot(desiredSnaps, toolsdomain.ToolWrite) && !hasToolSnapshot(desiredSnaps, toolsdomain.ToolEdit)
 	var memScope domain.MemoryScope
 	if gateFailed {
 		// Transient gate failure in readBoundary: preserve the entire folded
@@ -272,7 +268,7 @@ func (a *attempt) prepareCall(ctx context.Context, desiredSnaps []wire.ToolSnaps
 		memScope = folded.Memory
 	} else {
 		memScope = domain.ResolveMemoryScope(
-			a.spec.Config.Mode, folded, len(activeContrib) > 0, a.spec.Config.MemorySections, readOnly,
+			a.spec.Config.Mode, folded, len(activeContrib) > 0, a.spec.Config.MemorySections, memReadOnly,
 		)
 	}
 	fsPerms := toolsdomain.FSPermissions(a.spec.Config.Selection, a.d.p.CloudSpace != nil)
@@ -330,12 +326,9 @@ func (a *attempt) prepareCall(ctx context.Context, desiredSnaps []wire.ToolSnaps
 			domain.MemoryScope{}.ApplyTo(&recIn.Env)
 			reason, open = domain.NeedsEpoch(folded, recIn)
 		case memScope.Enabled:
-			names := make([]string, 0, len(desiredSnaps))
-			for _, sn := range desiredSnaps {
-				names = append(names, sn.Name)
-			}
+			names := snapshotToolNames(desiredSnaps)
 			var memFailed bool
-			recIn.MemoryFragments, memFailed = a.epochFragments(ctx, a.d.p.CloudSpace != nil, names, recIn.Env, activeContrib)
+			recIn.MemoryFragments, memFailed = a.epochFragments(ctx, names, recIn.Env, activeContrib)
 			if memFailed {
 				// A contributor failed transiently: clear persisted memory scope
 				// so recovery retries later, and re-check NeedsEpoch so a
@@ -362,7 +355,7 @@ func (a *attempt) prepareCall(ctx context.Context, desiredSnaps []wire.ToolSnaps
 	if noticeNode, ok := a.checkFileNotices(ctx); ok {
 		extra = append(extra, noticeNode)
 	}
-	contribNodes := a.boundaryContrib(ctx, res.Folded.ActiveTools(), timeline)
+	contribNodes := a.boundaryContrib(res.Folded.ActiveTools(), timeline)
 	extra = append(extra, NodeEntries(contribNodes)...)
 
 	if len(extra) > 0 || len(res.NewSnapshots) > 0 {
@@ -514,14 +507,10 @@ func (a *attempt) claim(ctx context.Context, p domain.ClaimPlan) error {
 	return a.applyAll(got.Entries)
 }
 
-// boundaryContrib asks boundary contributors with FirstOfRun=true at the
-// run's first boundary, and with FirstOfRun=false at a later boundary where
-// user turns grew since the last ask. A boundary retried on ErrInputsChanged
-// reuses the cached nodes instead of asking twice.
-func (a *attempt) boundaryContrib(ctx context.Context, activeTools []wire.ToolRef, timeline []wire.PathEntry) []wire.Node {
-	if len(a.d.contrib) == 0 {
-		return nil
-	}
+// boundaryContrib computes run-start todo reminders directly downward at the
+// run's first boundary. A boundary retried on ErrInputsChanged reuses the
+// cached nodes instead of computing twice.
+func (a *attempt) boundaryContrib(activeTools []wire.ToolRef, timeline []wire.PathEntry) []wire.Node {
 	users := countUserTurns(timeline)
 	a.mu.Lock()
 	first, seen := a.view.First(), a.contribSeen
@@ -529,9 +518,6 @@ func (a *attempt) boundaryContrib(ctx context.Context, activeTools []wire.ToolRe
 	a.mu.Unlock()
 	switch {
 	case seen < 0 && !first, seen >= 0 && first:
-		// An attempt resuming past round 1 takes the turns so far as seen;
-		// so does a retried first boundary for the turns it claimed, which
-		// arrived before the first model call.
 		a.mu.Lock()
 		a.contribSeen = users
 		a.mu.Unlock()
@@ -539,7 +525,21 @@ func (a *attempt) boundaryContrib(ctx context.Context, activeTools []wire.ToolRe
 	case !first && users <= seen:
 		return cached
 	}
-	nodes := a.contribute(ctx, first, activeToolNames(activeTools), timeline)
+	var segUpTo wire.NodeRef
+	a.mu.Lock()
+	if a.segment != nil {
+		segUpTo = a.segment.UpTo
+	}
+	a.mu.Unlock()
+	raw := toolsapp.TodoReminder(first, activeToolNames(activeTools), timeline, segUpTo)
+	nodes := make([]wire.Node, 0, len(raw))
+	for _, n := range raw {
+		if n.ID == "" {
+			n.ID = a.d.newNode()
+		}
+		n.Origin.Run = a.spec.Run
+		nodes = append(nodes, n)
+	}
 	a.mu.Lock()
 	a.contribSeen = users
 	a.pendingContrib = nodes
@@ -556,33 +556,4 @@ func countUserTurns(timeline []wire.PathEntry) int {
 		}
 	}
 	return n
-}
-
-// contribute asks every injector for in-place boundary nodes. A contributor
-// that fails is logged and skipped.
-func (a *attempt) contribute(ctx context.Context, firstOfRun bool, toolNames []string, timeline []wire.PathEntry) []wire.Node {
-	var segUpTo wire.NodeRef
-	a.mu.Lock()
-	if a.segment != nil {
-		segUpTo = a.segment.UpTo
-	}
-	a.mu.Unlock()
-	req := inject.Req{Owner: a.spec.Owner, Tree: a.spec.Tree, Branch: a.spec.Branch, Run: a.spec.Run, RunExec: a.spec.Exec,
-		FirstOfRun: firstOfRun, Mode: a.spec.Config.Mode, Tools: toolNames, Entries: timeline, SegmentUpTo: segUpTo}
-	var contrib []wire.Node
-	for _, c := range a.d.contrib {
-		ns, err := c.Contribute(ctx, req)
-		if err != nil {
-			a.d.log.WarnContext(ctx, "contributor failed; skipped", "run", a.spec.Run, "err", err)
-			continue
-		}
-		for _, n := range ns {
-			if n.ID == "" {
-				n.ID = a.d.newNode()
-			}
-			n.Origin.Run = a.spec.Run
-			contrib = append(contrib, n)
-		}
-	}
-	return contrib
 }

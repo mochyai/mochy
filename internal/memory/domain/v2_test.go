@@ -86,6 +86,13 @@ func TestForkCursorDualSegment(t *testing.T) {
 	if c4.InheritedUpToSeq != 0 || c4.BranchUpToSeq != 0 || c4.InheritedParentBranch != "parent" {
 		t.Fatalf("unexpected child4 cursor: %+v", c4)
 	}
+
+	// Closed status always propagates across forks, even across reset epochs.
+	closedParent := &Cursor{Owner: owner, ScopeID: "s1", BranchID: "p-closed", Closed: true, ResetEpoch: 1}
+	c5 := ForkCursor(closedParent, owner, "s1", "child5", "p-closed", 4, 2)
+	if !c5.Closed {
+		t.Fatalf("closed parent did not propagate Closed=true to child: %+v", c5)
+	}
 }
 
 // A card another card supersedes never reaches the front page, however hot.

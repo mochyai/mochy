@@ -120,7 +120,7 @@ func TestKnownGroups(t *testing.T) {
 	}{
 		{"none", nil, false},
 		{"registered", []string{app.GroupFS, app.GroupShell, app.GroupTodo, app.GroupWeb}, false},
-		{"retired", []string{app.GroupFS, "memories"}, false},
+		{"unregistered alias", []string{app.GroupFS, "memories"}, true},
 		{"unknown", []string{app.GroupFS, "nope"}, true},
 		{"empty name", []string{""}, true},
 	} {

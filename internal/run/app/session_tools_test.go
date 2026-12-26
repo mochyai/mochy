@@ -308,7 +308,7 @@ func TestConcurrentSendMessageLandsInCallOrder(t *testing.T) {
 			Execs:       execapp.NewToolExecs(r.fx.Exec),
 			Models:      oneTurnModel{calls: calls},
 			DB:          r.fx.DB,
-		}, r.fx.Loop(), nil, execFn, loop.Options{
+		}, r.fx.Loop(), execFn, loop.Options{
 			NewNodeID: func() kernel.NodeID { return kernel.NodeID(fmt.Sprintf("sm-%d", ids.Add(1))) },
 		})
 		r.drive = func(in loop.DriveInput) (loop.DriveResult, error) {

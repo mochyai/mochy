@@ -48,7 +48,7 @@ work 队列按 `Due` 触发一拍。检查命令的输出就是事件：没有�
 8. **现有 `TaskStop`**：
    - `ParseID[ExecID]` 只检查字符集，任何由字母、数字、`-`、`_` 组成的串都能通过（`kernel/id.go:44`），然后按执行去查（`tools/app/stdin.go:266`）。执行 id 本身是 `x` 加 32 位十六进制（`kernel/key.go:35`）。
    - 权限是同一 owner、同一对话树、后台交付（`execution/app/tasks.go:93`），工具带 `EveryRun`。
-9. **工具运行时不支持一个工具包装另一个工具**：`Catalog.run` 按具体类型分发（`tools/app/execute.go:79`）。跨层把实现交给上层，靠的是第 0 层的接口，先例是 `toolrt.PathPolicyResolver`（`toolrt/policy.go:152`，由 memory 实现）。
+9. **工具运行时不支持一个工具包装另一个工具**：`Catalog.run` 按具体类型分发（`tools/app/execute.go:79`）。跨层把实现交给上层，靠的是第 0 层的窄契约（如 `toolrt.TaskStopper`）。
 10. **面板刷新**：`TaskChanged{Branch}` 让这个分支所在对话树的版本前进，客户端据此重读任务列表（`activity/domain/fact.go:141`、`activity/app/apply.go:183`）。子代理的分支在自己的对话树里，所以它的 `TaskChanged` 不会让父对话的面板刷新。
 11. **纯图像模型的分支**：上一次 run 用的是纯图像模型时，单独的 TaskNotice 不会唤醒它，留在收件箱里等下一次能读文字的 run（`run/app/wake.go:185`）。
 12. **前端已有占位**：会话面板里已经留了一个 Monitor 占位（`web/src/components/chat/sessionPanel/SessionPanel.vue:135-153`）。

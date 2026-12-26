@@ -44,7 +44,7 @@ func conflict(err error) bool {
 // have landed but was not confirmed returns a NotConfirmedError with an
 // Invalid state, which voids every earlier baseline of the file.
 func (f worldFile) put(ctx context.Context, data []byte, g execenv.Guard, create bool) (*tool.FileState, error) {
-	v, err := f.fs.Write(execenv.WithCommitCheck(ctx, f.commit), f.t, data, g)
+	v, err := f.fs.Write(ctx, f.t, data, g)
 	switch {
 	case err == nil:
 		f.saw(v, domain.NormalizeText(string(data)))

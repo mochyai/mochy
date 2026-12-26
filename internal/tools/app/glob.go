@@ -88,9 +88,6 @@ func runGlob(ctx context.Context, cloud CloudSpace, sc toolrt.Scope, args string
 	if !perms.AllowNativeFS {
 		return "", nil, errNativeFSDenied
 	}
-	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-		return "", nil, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-	}
 	fsys, err := worldFS(sc)
 	if err != nil {
 		return "", nil, err

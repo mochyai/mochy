@@ -114,10 +114,11 @@ func TestSanitizedEnvKeepsEveryField(t *testing.T) {
 			NoSandbox:  true,
 			Mounted:    []MountedEnv{{Kind: "user_machine", ID: "m1", Name: "Mac"}},
 		},
-		WebMonth:       "May 2026",
-		MemoryEnabled:  true,
-		MemorySections: []string{"home", "work"},
-		MemoryReadOnly: true,
+		WebMonth:           "May 2026",
+		MemoryEnabled:      true,
+		MemorySections:     []string{"home", "work"},
+		MemoryReadOnly:     true,
+		MemoryGuideVersion: 1,
 	}
 	assertNoZeroFields(t, "EnvState", reflect.ValueOf(e))
 	if got := SanitizedEnv(e); !reflect.DeepEqual(got, e) {

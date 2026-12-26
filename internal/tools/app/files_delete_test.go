@@ -75,7 +75,6 @@ func TestDeletePathPolicyEnforced(t *testing.T) {
 	_, _ = space.Put(t.Context(), owner, sumPath, []byte("## Active Cards\n"), "text/markdown", nil)
 
 	policy := &toolrt.PathPolicy{
-		AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"}},
 		DenyWrite: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories/global/summary.md"}},
 	}
 	e := newEnv(t, generalTools(app.GeneralDeps{CloudSpace: space}))

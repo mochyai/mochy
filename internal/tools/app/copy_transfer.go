@@ -35,9 +35,6 @@ func pullSize(it pullItem) int64 { return it.entry.Size }
 
 // copySpaceToWorld copies a file or directory from space:/ into the active World.
 func (x *transfer) copySpaceToWorld(rawSrc string, srcRef resourceuri.Parsed, dest string) (CopyOutput, error) {
-	if !x.sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-		return CopyOutput{}, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-	}
 	prefix, err := filesdomain.ParseDir(srcRef.Path)
 	if err != nil {
 		return CopyOutput{}, err
@@ -98,10 +95,7 @@ func (x *transfer) copySpaceToWorld(rawSrc string, srcRef resourceuri.Parsed, de
 			if err != nil {
 				return CopyOutput{}, fmt.Errorf("read %s: %w", rawSrc, err)
 			}
-			commitCtx := execenv.WithCommitCheck(x.ctx, func(ctx context.Context, publish func() error) error {
-				return x.sc.PathPolicy.CommitAround(ctx, toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: wKey, Target: root.Path}, publish)
-			})
-			dstVer, err := x.fs.Write(commitCtx, root, data, execenv.Any())
+			dstVer, err := x.fs.Write(x.ctx, root, data, execenv.Any())
 			if err != nil {
 				return CopyOutput{}, fmt.Errorf("write %s: %w", root.DisplayPath, err)
 			}
@@ -151,7 +145,7 @@ func (x *transfer) copySpaceToWorld(rawSrc string, srcRef resourceuri.Parsed, de
 		}
 		items = append(items, r)
 	}
-	if trees != nil && (x.sc.PathPolicy == nil || x.sc.PathPolicy.Commit == nil) {
+	if trees != nil {
 		err = x.streamPull(trees, root, dest, items)
 	} else {
 		err = x.batchPull(root, dest, items)
@@ -378,7 +372,6 @@ func writeTarEntry(tw *tar.Writer, name string, expectedSize int64, modTime time
 }
 
 func (x *transfer) batchPull(root execenv.Target, dest string, items []pullItem) error {
-	wKey := worldKey(x.sc.World)
 	return runBatches(x.ctx, domain.SplitBatches(items, pullSize), pullSize, func(ctx context.Context, batch []pullItem) error {
 		data := make([][]byte, len(batch))
 		got := make([]bool, len(batch))
@@ -403,10 +396,7 @@ func (x *transfer) batchPull(root execenv.Target, dest string, items []pullItem)
 				continue
 			}
 			target := child(root, it.rel)
-			commitCtx := execenv.WithCommitCheck(ctx, func(ctx context.Context, publish func() error) error {
-				return x.sc.PathPolicy.CommitAround(ctx, toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: wKey, Target: target.Path}, publish)
-			})
-			if _, err := x.fs.Write(commitCtx, target, data[i], execenv.Any()); err != nil {
+			if _, err := x.fs.Write(ctx, target, data[i], execenv.Any()); err != nil {
 				return fmt.Errorf("write into %s: %w", dest, err)
 			}
 			x.stats.record(it.update, path.Join(dest, it.rel))
@@ -418,9 +408,6 @@ func (x *transfer) batchPull(root execenv.Target, dest string, items []pullItem)
 
 // copyWorldToSpace copies a file or directory from the active World into space:/.
 func (x *transfer) copyWorldToSpace(rawSrc, rawDest string, dstRef resourceuri.Parsed) (CopyOutput, error) {
-	if !x.sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-		return CopyOutput{}, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-	}
 	t, err := x.resolve(rawSrc)
 	if err != nil {
 		return CopyOutput{}, err

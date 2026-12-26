@@ -182,37 +182,26 @@ func (f cloudFile) putExpected(ctx context.Context, data []byte, expected filesd
 // readCloudSpace opens a cloud-space file and streams it through readOpened.
 func readCloudSpace(ctx context.Context, images ImageStore, space CloudSpace, sc toolrt.Scope, display string, ref resourceuri.Parsed, offset, limit int) (
 	fileOutput, *tool.FileState, error) {
-	var readEv *toolrt.ReadEvent
-	out, state, err := func() (fileOutput, *tool.FileState, error) {
-		f, unlock, err := openCloudFile(ctx, space, sc, display, ref, true)
-		if err != nil {
-			return fileOutput{}, nil, err
-		}
-		defer unlock()
-		v, rc, err := f.space.Read(ctx, f.owner, f.path, 0, filesapp.WholeFile)
-		if errors.Is(err, filesdomain.ErrNotFound) {
-			return fileOutput{}, nil, f.notExist()
-		}
-		if err != nil {
-			return fileOutput{}, nil, err
-		}
-		out, fs, delivered, err := readOpened(ctx, images, sc, readSource{
-			world:   f.world,
-			path:    f.path.String(),
-			display: f.display,
-			version: string(v.Token),
-			size:    v.Size,
-			body:    rc,
-		}, offset, limit)
-		if err == nil && delivered {
-			readEv = &toolrt.ReadEvent{Space: toolrt.PathSpaceCloud, WorldKey: f.world, Target: f.path.String()}
-		}
-		return out, fs, err
-	}()
-	if readEv != nil {
-		sc.PathPolicy.NotifyRead(ctx, *readEv)
+	f, unlock, err := openCloudFile(ctx, space, sc, display, ref, true)
+	if err != nil {
+		return fileOutput{}, nil, err
 	}
-	return out, state, err
+	defer unlock()
+	v, rc, err := f.space.Read(ctx, f.owner, f.path, 0, filesapp.WholeFile)
+	if errors.Is(err, filesdomain.ErrNotFound) {
+		return fileOutput{}, nil, f.notExist()
+	}
+	if err != nil {
+		return fileOutput{}, nil, err
+	}
+	return readOpened(ctx, images, sc, readSource{
+		world:   f.world,
+		path:    f.path.String(),
+		display: f.display,
+		version: string(v.Token),
+		size:    v.Size,
+		body:    rc,
+	}, offset, limit)
 }
 
 // writeCloud creates a new cloud file (Expected == "") or replaces an existing

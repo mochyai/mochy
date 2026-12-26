@@ -173,63 +173,6 @@ func TestGlobAndTreeDisplayLocalAndCloud(t *testing.T) {
 	}
 }
 
-type mixedGrepWorld struct {
-	execenv.World
-	fs mixedGrepFS
-}
-
-func (w mixedGrepWorld) FS() execenv.FS { return w.fs }
-
-type mixedGrepFS struct {
-	execenv.FS
-}
-
-func (f mixedGrepFS) Grep(_ context.Context, q execenv.GrepQuery) (execenv.GrepResult, error) {
-	switch q.Mode {
-	case domain.GrepCount:
-		return execenv.GrepResult{Output: "allowed/keep.txt:1\nsecret/hide.txt:2\n"}, nil
-	case domain.GrepContent:
-		return execenv.GrepResult{Output: "allowed/keep.txt:1:needle here\nsecret/hide.txt:1:needle secret\n"}, nil
-	default:
-		return execenv.GrepResult{Output: "allowed/keep.txt\nsecret/hide.txt\n"}, nil
-	}
-}
-
-// Grep must build tool_display strictly AFTER PathPolicy filtering so denied
-// paths returned in the same search scope never leak into tool_display.
-func TestGrepDisplayRespectsPathPolicyFilter(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := newSession(t)
-	s.put(t, "allowed/keep.txt", "needle here\n")
-	s.put(t, "secret/hide.txt", "needle secret\n")
-	allowedTarget, err := s.e.world.FS().Resolve(ctx, "allowed")
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy := toolrt.AllowOnlyPaths(toolrt.PathRule{Space: toolrt.PathSpaceWorld, Prefix: allowedTarget.Path})
-	wrapped := mixedGrepWorld{World: s.e.world, fs: mixedGrepFS{FS: s.e.world.FS()}}
-
-	for _, mode := range []string{"files_with_matches", "count", "content"} {
-		t.Run(mode, func(t *testing.T) {
-			inv := s.e.inv(app.ToolGrep, jsonArgs(map[string]any{"pattern": "needle", "path": "allowed", "output_mode": mode}))
-			inv.World = wrapped
-			inv.PathPolicy = policy
-			o := s.e.exec(t, inv)
-			if o.IsError {
-				t.Fatalf("Grep %s failed: %+v", mode, o)
-			}
-			if strings.Contains(string(o.Display), "secret") || strings.Contains(string(o.Display), "hide.txt") {
-				t.Fatalf("PathPolicy-forbidden path leaked into tool_display: %s", o.Display)
-			}
-			gd := unmarshalToolDisplay[domain.GrepDisplay](t, o.Display)
-			if gd.Mode != mode || gd.NumFiles != 1 {
-				t.Fatalf("unexpected grep display: %+v", gd)
-			}
-		})
-	}
-}
-
 type exitOverrideWorld struct {
 	execenv.World
 	proc exitOverrideProcess

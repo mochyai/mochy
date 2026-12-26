@@ -2,9 +2,7 @@ package data_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io/fs"
 	"testing"
 	"time"
 
@@ -15,26 +13,35 @@ import (
 	"github.com/mochyai/mochy/internal/memory/domain"
 	memoryworker "github.com/mochyai/mochy/internal/memory/worker"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// fx is one memory service on db with an in-memory memory root per owner, the
-// real work store and a logical clock. It has no conversation, run or model
-// services: tests that need them build their own Deps from f.deps().
+func migrations() []store.Migrations {
+	return []store.Migrations{memorydata.Migrations(), workdata.Migrations()}
+}
+
+func runMatrix(t *testing.T, fn func(*testing.T, store.DB)) {
+	t.Helper()
+	matrix.Run(t, migrations(), fn)
+}
+
+// fx is one memory service on db with the real work store and a logical clock.
+// It has no conversation, run or model services: tests that need them build
+// their own Deps from f.deps().
 type fx struct {
-	t      *testing.T
-	db     store.DB
-	clock  *logicalclock.Clock
-	clouds *clouds
-	cloud  *cloud // the owner's files in clouds
-	work   *workdata.Store
-	queue  *workapp.Queue
-	reg    *workapp.Registry
-	svc    *app.Service
-	cfg    domain.Config
-	owner  kernel.OwnerID
+	t     *testing.T
+	db    store.DB
+	clock *logicalclock.Clock
+	work  *workdata.Store
+	queue *workapp.Queue
+	reg   *workapp.Registry
+	cards *app.CardService
+	svc   *app.Service
+	cfg   domain.Config
+	owner kernel.OwnerID
 }
 
 var start = time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
@@ -53,13 +60,14 @@ func newFxWith(t *testing.T, db store.DB, with func(app.Deps) app.Deps, edit ...
 	for _, e := range edit {
 		e(&cfg)
 	}
-	f := &fx{t: t, db: db, clock: logicalclock.New(start), clouds: newClouds(), reg: workapp.NewRegistry(), cfg: cfg,
+	f := &fx{t: t, db: db, clock: logicalclock.New(start), reg: workapp.NewRegistry(), cfg: cfg,
 		owner: kernel.OwnerID("o-" + uniq())}
-	f.cloud = f.clouds.of(f.owner)
 	terminal := map[workdomain.KindName]workapp.TerminalHook{}
 	f.work = workdata.New(db, workdata.Options{Kinds: f.reg.Spec, Terminal: terminal})
 	f.queue = workapp.NewQueue(f.work, f.clock)
-	f.svc = app.New(cfg, with(f.deps()))
+	d := with(f.deps())
+	f.svc = app.New(cfg, d)
+	f.cards = f.svc.Cards()
 	for _, k := range memoryworker.Kinds(f.svc) {
 		must(t, "register kind", f.reg.Register(k))
 	}
@@ -69,18 +77,23 @@ func newFxWith(t *testing.T, db store.DB, with func(app.Deps) app.Deps, edit ...
 	return f
 }
 
-// peer is a second owner on f's store, service, work queue, clock and cloud
-// spaces: what f and its peer see apart is apart only by owner.
+// peer is a second owner on f's store, service, work queue, and clock: what f
+// and its peer see apart is apart only by owner.
 func (f *fx) peer() *fx {
 	p := *f
 	p.owner = kernel.OwnerID("o-" + uniq())
-	p.cloud = f.clouds.of(p.owner)
 	return &p
 }
 
 // deps are the service's dependencies this fixture provides.
 func (f *fx) deps() app.Deps {
-	return app.Deps{DB: f.db, Bind: memorydata.Binder(f.db), BindRead: memorydata.ReadBinder(f.db), Work: f.queue, Cloud: f.clouds, Clock: f.clock}
+	return app.Deps{
+		DB:       f.db,
+		Bind:     memorydata.Binder(f.db),
+		BindRead: memorydata.ReadBinder(f.db),
+		Work:     f.queue,
+		Clock:    f.clock,
+	}
 }
 
 func (f *fx) ctx() context.Context { return context.Background() }
@@ -166,67 +179,63 @@ func (f *fx) run(kind workdomain.KindName) (workdomain.Outcome, bool) {
 	return out, true
 }
 
-// putFile writes p in the owner's memory root, over whatever is there.
-func (f *fx) putFile(p string, data []byte) {
-	f.t.Helper()
-	_, tok, err := f.clouds.Read(f.ctx(), f.owner, p)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		f.t.Fatal(err)
-	}
-	must(f.t, "put "+p, f.clouds.Write(f.ctx(), f.owner, p, data, tok))
-}
-
-// putCard writes c at rel in the owner's memory root.
-func (f *fx) putCard(rel string, c domain.Card) {
+// putCard writes or replaces c at rel in memory_cards directly.
+func (f *fx) putCard(rel string, c domain.Card) domain.CardRecord {
 	f.t.Helper()
 	raw, err := domain.FormatCard(c)
 	must(f.t, "format card", err)
-	f.putFile(rel, raw)
-}
-
-// file is the content of p in the owner's memory root; ok is false when absent.
-func (f *fx) file(p string) (string, bool) {
-	f.t.Helper()
-	b, _, err := f.clouds.Read(f.ctx(), f.owner, p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", false
+	ts := c.UpdatedAt
+	if ts.IsZero() {
+		ts = f.clock.Now().UTC()
 	}
-	must(f.t, "read "+p, err)
-	return string(b), true
-}
-
-// cardStatsOf looks up rel's stats row via ListCardStats.
-func cardStatsOf(f *fx, rel string) (domain.CardStats, bool) {
-	f.t.Helper()
-	var (
-		got   domain.CardStats
-		found bool
-	)
+	var saved domain.CardRecord
 	f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-		list, err := r.V2.ListCardStats(f.owner, domain.DefaultScopeID)
+		cur, found, err := r.V2.GetCard(f.owner, domain.DefaultScopeID, rel)
 		if err != nil {
 			return err
 		}
-		for _, cs := range list {
-			if cs.RelPath == rel {
-				got, found = cs, true
-				break
-			}
+		expected := ""
+		if found {
+			expected = cur.ContentHash
 		}
-		return nil
+		saved, err = r.V2.PutCard(domain.CardRecord{
+			Owner:           f.owner,
+			ScopeID:         domain.DefaultScopeID,
+			RelPath:         rel,
+			Section:         domain.SectionOfRelPath(rel),
+			CardID:          c.ID,
+			Title:           c.Title,
+			Summary:         c.Summary,
+			Body:            c.Body,
+			RawMarkdown:     string(raw),
+			ContentHash:     domain.CardContentHash(raw),
+			Pinned:          c.Pinned,
+			FrontpageHidden: c.FrontpageHidden,
+			CreatedAt:       ts,
+			UpdatedAt:       ts,
+		}, expected)
+		if err != nil {
+			return err
+		}
+		_, _, err = r.V2.BumpRevisions(f.owner, domain.DefaultScopeID)
+		return err
 	})
-	return got, found
+	return saved
 }
 
-// refreshAll runs the durable KindRefresh handler for f's owner at the current
-// epoch and fails the test if the outcome is not Succeeded.
-func refreshAll(f *fx) {
+// getCard reads rel from memory_cards; ok is false when absent.
+func (f *fx) getCard(rel string) (domain.CardRecord, bool) {
 	f.t.Helper()
-	payload, err := json.Marshal(app.Task{Owner: f.owner, ScopeID: domain.DefaultScopeID, Epoch: f.state().ResetEpoch})
-	must(f.t, "encode refresh", err)
-	if out := f.svc.Refresh(f.ctx(), workapp.AttemptInput{Payload: payload}); out.Kind != workdomain.OutcomeSucceeded {
-		f.t.Fatalf("Refresh outcome = %+v, want succeeded", out)
-	}
+	var (
+		rec domain.CardRecord
+		ok  bool
+	)
+	f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
+		var err error
+		rec, ok, err = r.V2.GetCard(f.owner, domain.DefaultScopeID, rel)
+		return err
+	})
+	return rec, ok
 }
 
 // A fresh fixture writes nothing and has nothing due: the fixture itself is
@@ -243,7 +252,7 @@ func TestFixtureStartsEmpty(t *testing.T) {
 			t.Fatal("a maintain item is due on a fresh owner")
 		}
 		f.putCard(domain.GlobalCardsPrefix+"a.md", domain.Card{ID: "c-a", Title: "A", Summary: "a", Origin: domain.OriginBackground, UpdatedAt: start, Body: "a"})
-		if got, ok := f.file(domain.GlobalCardsPrefix + "a.md"); !ok || got == "" {
+		if got, ok := f.getCard(domain.GlobalCardsPrefix + "a.md"); !ok || got.RawMarkdown == "" {
 			t.Fatal("card not written")
 		}
 	})

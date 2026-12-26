@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/resourceuri"
 )
 
 func TestComputeCardDigest(t *testing.T) {
@@ -346,41 +345,34 @@ func TestPlanGardenDue(t *testing.T) {
 }
 
 func TestGardenerSystemPrompt(t *testing.T) {
-	cloudPrompt := GardenerSystemPrompt("")
-	wantCloudRoot := resourceuri.FormatSpace(CloudRoot + "/")
-	if !strings.Contains(cloudPrompt, wantCloudRoot) {
-		t.Fatalf("cloud gardener prompt missing cloud root %q", wantCloudRoot)
+	p := GardenerSystemPrompt()
+	if !strings.HasSuffix(p, CardFormatGuide(true)) {
+		t.Fatalf("prompt does not end with CardFormatGuide(true)")
 	}
-
-	localPrompt := GardenerSystemPrompt("/home/user/.agents/memories")
-	if !strings.Contains(localPrompt, "/home/user/.agents/memories/") {
-		t.Fatalf("local gardener prompt missing local root")
+	for _, forbidden := range []string{"ReadSession", "ListSessions", "Explicit Manual Summary Edits", "space:/.agents/memories"} {
+		if strings.Contains(p, forbidden) {
+			t.Fatalf("gardener prompt must not mention %q", forbidden)
+		}
 	}
-
-	for name, p := range map[string]string{"cloud": cloudPrompt, "local": localPrompt} {
-		if !strings.HasSuffix(p, CardFormatGuide(true)) {
-			t.Fatalf("%s prompt does not end with CardFormatGuide(true)", name)
-		}
-		for _, forbidden := range []string{"ReadSession", "ListSessions", "Explicit Manual Summary Edits"} {
-			if strings.Contains(p, forbidden) {
-				t.Fatalf("%s gardener prompt must not mention %q", name, forbidden)
-			}
-		}
-		for _, required := range []string{
-			"16 KiB",
-			"6 KiB",
-			"800",
-			"20",
-			"Write -> Read to verify -> Delete",
-			"BEFORE rewriting global/ cards in place",
-			"No changes.",
-			GlobalSummaryRelPath,
-			"origin: explicit",
-			"pinned: true",
-		} {
-			if !strings.Contains(p, required) {
-				t.Fatalf("%s gardener prompt missing %q", name, required)
-			}
+	for _, required := range []string{
+		"16 KiB",
+		"6 KiB",
+		"800",
+		"20",
+		"MemoryWrite -> MemoryRead to verify -> MemoryDelete",
+		"BEFORE rewriting global/ cards in place",
+		"No changes.",
+		"MemoryList",
+		"MemorySearch",
+		"MemoryRead",
+		"MemoryWrite",
+		"MemoryDelete",
+		"expected_hash",
+		"origin: explicit",
+		"pinned: true",
+	} {
+		if !strings.Contains(p, required) {
+			t.Fatalf("gardener prompt missing %q", required)
 		}
 	}
 }

@@ -17,16 +17,20 @@ const GroupDelegation = "delegation"
 // independently without delegation/messaging tools.
 const GroupSessions = "sessions"
 
+// GroupMemory is the canonical group of the database-backed memory tools
+// (MemoryList, MemorySearch, MemoryRead, MemoryWrite, MemoryDelete).
+const GroupMemory = "memory"
+
 // GroupAliases maps the old system's tool group names to the native groups they
 // became, so presets and requests saved with the old names keep working:
 // runner held the file, shell and todo tools (the cloud transfer tools
-// with them), agent the sub-agent tool, and memories the dedicated memory
-// tools the general file tools replaced, so it selects nothing more. web and
-// s3 kept their names.
+// with them), agent the sub-agent tool, and memories normalizes onto the
+// canonical GroupMemory without SwitchableGroups collapsing "memory" back
+// into "memories". web and s3 kept their names.
 var GroupAliases = map[string][]string{
 	"runner":   {"fs", "shell", "todo"},
 	"agent":    {GroupDelegation, GroupSessions},
-	"memories": nil,
+	"memories": {GroupMemory},
 }
 
 // ExpandGroups is groups with each alias replaced by its native groups, in
@@ -71,7 +75,10 @@ func SwitchableGroups(groups, client []string) []string {
 	out := []string{}
 	for _, a := range aliases {
 		xs := GroupAliases[a]
-		if len(xs) == 0 {
+		// Only composite aliases (2+ native groups) collapse onto the alias
+		// name in SwitchableGroups; single-group legacy renames such as
+		// "memories" -> "memory" stay normalized to the canonical name.
+		if len(xs) < 2 {
 			continue
 		}
 		if !slices.ContainsFunc(xs, func(x string) bool { return !slices.Contains(have, x) || shown[x] }) {

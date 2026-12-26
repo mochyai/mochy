@@ -8,7 +8,6 @@ import (
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -178,46 +177,55 @@ func (a *attempt) loadCompactedSkills(ctx context.Context, timeline []wire.PathE
 
 func (a *attempt) liveCloudSpace(ctx context.Context) (wire.CloudSpaceState, error) {
 	if a.d.p.CloudSpace == nil {
-		return wire.CloudSpaceState{Available: false, HostScope: a.d.hostScope}, nil
+		return wire.CloudSpaceState{Available: false}, nil
 	}
 	id, err := a.d.p.CloudSpace.SpaceID(ctx, a.spec.Owner)
 	if err != nil {
 		return wire.CloudSpaceState{}, fmt.Errorf("file space id: %w", err)
 	}
-	return wire.CloudSpaceState{Available: true, SpaceID: id, HostScope: a.d.hostScope}, nil
+	return wire.CloudSpaceState{Available: true, SpaceID: id}, nil
 }
 
 // activeEpochContributors evaluates every registered EpochContributor inside sn
-// (when non-nil) and returns those enabled for this run. A transient error logs
-// a warning and returns (nil, err) so the caller keeps the current epoch
-// without rebaking while hiding unverified memory.
-func (a *attempt) activeEpochContributors(ctx context.Context, sn store.Snapshot) ([]inject.EpochContributor, error) {
+// (when non-nil) and returns those enabled for this run alongside whether the
+// contributor considers the run read-only. A transient error logs a warning
+// and returns (nil, false, err) so the caller keeps the current epoch without
+// rebaking while hiding unverified memory.
+func (a *attempt) activeEpochContributors(ctx context.Context, sn store.Snapshot, tools []string) ([]EpochContributor, bool, error) {
 	if len(a.d.epochContrib) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
-	req := inject.EpochScopeReq{
+	req := EpochScopeReq{
 		Owner:      a.spec.Owner,
 		SourceKind: a.spec.SourceKind,
 		SourceID:   a.spec.SourceID,
+		Tools:      tools,
 	}
-	var active []inject.EpochContributor
+	var active []EpochContributor
+	readOnly := true
 	for _, ec := range a.d.epochContrib {
-		on, err := ec.EpochEnabled(ctx, sn, req)
+		st, err := ec.EpochEnabled(ctx, sn, req)
 		if err != nil {
 			a.d.log.WarnContext(ctx, "epoch gate check failed; keeping current epoch state", "run", a.spec.Run, "err", err)
-			return nil, err
+			return nil, false, err
 		}
-		if on {
+		if st.Enabled {
 			active = append(active, ec)
+			if !st.ReadOnly {
+				readOnly = false
+			}
 		}
 	}
-	return active, nil
+	if len(active) == 0 {
+		readOnly = false
+	}
+	return active, readOnly, nil
 }
 
 // shouldHideMemory reports whether memory fragments on folded must be omitted
 // from the compiled request: chat mode, gate read error, memory disabled, or a
-// memory scope mismatch (sections or guide tier changed while a rebake is
-// deferred or before compaction opens a new Epoch).
+// memory scope mismatch (sections, guide tier, or guide version changed while
+// a rebake is deferred or before compaction opens a new Epoch).
 func (a *attempt) shouldHideMemory(folded domain.FoldedState, want domain.MemoryScope, gateErr error) bool {
 	if a.spec.Config.Mode == wire.ModeChat || gateErr != nil || !want.Enabled {
 		return true
@@ -230,18 +238,17 @@ func (a *attempt) shouldHideMemory(folded domain.FoldedState, want domain.Memory
 // GateVerified=true so each contributor skips re-querying settings. failed
 // reports that a contributor errored so the caller clears persisted memory
 // scope and avoids rebaking during a sustained outage.
-func (a *attempt) epochFragments(ctx context.Context, hasCloudSpace bool, tools []string, env wire.EnvState, active []inject.EpochContributor) (frags []string, failed bool) {
+func (a *attempt) epochFragments(ctx context.Context, tools []string, env wire.EnvState, active []EpochContributor) (frags []string, failed bool) {
 	if len(active) == 0 {
 		return nil, false
 	}
-	req := inject.EpochReq{
+	req := EpochReq{
 		Owner:          a.spec.Owner,
 		Tree:           a.spec.Tree,
 		Branch:         a.spec.Branch,
 		Run:            a.spec.Run,
 		SourceKind:     a.spec.SourceKind,
 		SourceID:       a.spec.SourceID,
-		HasCloudSpace:  hasCloudSpace,
 		Tools:          tools,
 		MemorySections: env.MemorySections,
 		MemoryReadOnly: env.MemoryReadOnly,
@@ -257,6 +264,18 @@ func (a *attempt) epochFragments(ctx context.Context, hasCloudSpace bool, tools 
 		frags = append(frags, got...)
 	}
 	return frags, failed
+}
+
+func snapshotToolNames(snaps []wire.ToolSnapshot) []string {
+	if len(snaps) == 0 {
+		return nil
+	}
+	names := make([]string, len(snaps))
+	for i, s := range snaps {
+		names[i] = s.Name
+	}
+	slices.Sort(names)
+	return names
 }
 
 func hasToolSnapshot(snaps []wire.ToolSnapshot, name string) bool {

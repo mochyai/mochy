@@ -18,7 +18,6 @@ import (
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -496,7 +495,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			var epochCalls atomic.Int32
-			h.epochContrib = []inject.EpochContributor{epochMemories{&epochCalls}}
+			h.epochContrib = []app.EpochContributor{epochMemories{&epochCalls}}
 			h.mem.Seed(msg.Node{
 				ID:   "a_done",
 				Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
@@ -728,7 +727,7 @@ func TestCompactionRebakeAndCrashTakeover(t *testing.T) {
 		seedPath(h, "u:"+big)
 		h.system = "SYS"
 		var epochCalls atomic.Int32
-		h.epochContrib = []inject.EpochContributor{epochMemories{&epochCalls}}
+		h.epochContrib = []app.EpochContributor{epochMemories{&epochCalls}}
 
 		h.tool("zombie", idem, reply("z"))
 		h.tool("bulk", idem, bulk(35000))

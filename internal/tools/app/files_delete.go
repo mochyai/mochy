@@ -110,7 +110,7 @@ func (f worldFile) remove(ctx context.Context, sc toolrt.Scope, exists bool) (fi
 	if err != nil {
 		return fileOutput{}, nil, err
 	}
-	err = f.fs.Remove(execenv.WithCommitCheck(ctx, f.commit), f.t, execenv.IfVersion(execenv.Version(w.Version)))
+	err = f.fs.Remove(ctx, f.t, execenv.IfVersion(execenv.Version(w.Version)))
 	switch {
 	case err == nil:
 		s := f.state("")

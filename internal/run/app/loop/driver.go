@@ -5,7 +5,6 @@ import (
 	"time"
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -70,12 +69,9 @@ type AttemptSpec struct {
 	// Isolated marks runs started inside a locked/isolated boundary so
 	// resolvePathPolicy falls back to read-only space:/ when live branch repos
 	// are not wired.
-	Isolated bool
-	// PathPolicy optionally pins a per-run PathPolicy directly on every tool
-	// Scope built by this attempt, overriding Options.PathPolicy when non-nil.
-	PathPolicy *toolrt.PathPolicy
-	RootRun    kernel.RunID
-	ParentRun  kernel.RunID
+	Isolated  bool
+	RootRun   kernel.RunID
+	ParentRun kernel.RunID
 	// RootBranch is the lineage root's branch; AdmitKey names the run's own
 	// first message in the inbox.
 	RootBranch kernel.BranchID
@@ -181,21 +177,13 @@ type Options struct {
 	Batches *Batches
 	// EpochContributors provide static system fragments frozen into each newly
 	// opened ContextEpoch (such as memory summaries), in order.
-	EpochContributors []inject.EpochContributor
+	EpochContributors []EpochContributor
 	// RebakePolicy decides whether a non-mandatory Epoch re-bake should open.
 	// Defaults to domain.NoRebake when nil.
 	RebakePolicy domain.RebakePolicy
 	// OnPrefixDrift is called when Layer-1 prefix verification flags an
 	// unexpected drift; nil logs a warning.
 	OnPrefixDrift func(PrefixDrift)
-	// PathPolicy resolves the per-run PathPolicy wired onto toolrt.Scope and
-	// used for tool filtering and world selection. Nil leaves Scope.PathPolicy
-	// unset.
-	PathPolicy toolrt.PathPolicyResolver
-	// HostScope identifies an unsynced host-local storage scope (such as a
-	// local desktop memories directory) so scope switches trigger an Epoch
-	// re-bake via RebakePolicy.
-	HostScope string
 	// Tracer records run.drive and tool.<name> spans; nil disables tracing.
 	Tracer *obs.Tracer
 	// Metrics records run-level delivery histograms; nil disables recording.
@@ -206,27 +194,24 @@ type Options struct {
 type Driver struct {
 	p             Ports
 	w             *Writes
-	contrib       []inject.Contributor
 	exec          toolrt.Exec
 	newNode       func() kernel.NodeID
 	registry      *wire.Registry
 	log           *slog.Logger
 	clock         kernel.Clock
 	batches       *Batches
-	epochContrib  []inject.EpochContributor
+	epochContrib  []EpochContributor
 	rebake        domain.RebakePolicy
 	onPrefixDrift func(PrefixDrift)
-	pathPolicy    toolrt.PathPolicyResolver
-	hostScope     string
 	tracer        *obs.Tracer
 	metrics       *obs.Metrics
 }
 
-func NewDriver(p Ports, s Stores, contrib []inject.Contributor, exec toolrt.Exec, opt Options) *Driver {
-	d := &Driver{p: p, w: NewWrites(s), contrib: contrib, exec: exec, newNode: opt.NewNodeID,
+func NewDriver(p Ports, s Stores, exec toolrt.Exec, opt Options) *Driver {
+	d := &Driver{p: p, w: NewWrites(s), exec: exec, newNode: opt.NewNodeID,
 		registry: opt.Registry, log: opt.Log, clock: opt.Clock, batches: opt.Batches,
 		epochContrib: opt.EpochContributors, rebake: opt.RebakePolicy, onPrefixDrift: opt.OnPrefixDrift,
-		pathPolicy: opt.PathPolicy, hostScope: opt.HostScope, tracer: opt.Tracer, metrics: opt.Metrics}
+		tracer: opt.Tracer, metrics: opt.Metrics}
 	if d.newNode == nil {
 		d.newNode = randomNodeID
 	}

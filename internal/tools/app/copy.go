@@ -469,9 +469,6 @@ func (x *transfer) copyOneSpaceFile(ctx context.Context, src filesdomain.EntryVi
 
 // copyWorldToWorld copies a file or directory within the active environment.
 func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) {
-	if !x.sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-		return CopyOutput{}, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-	}
 	srcT, err := x.resolve(rawSrc)
 	if err != nil {
 		return CopyOutput{}, err
@@ -526,10 +523,7 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 				}
 			}
 		}
-		commitCtx := execenv.WithCommitCheck(x.ctx, func(ctx context.Context, publish func() error) error {
-			return x.sc.PathPolicy.CommitAround(ctx, toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: wKey, Target: dstT.Path}, publish)
-		})
-		dstVer, err := x.fs.Write(commitCtx, dstT, data, execenv.Any())
+		dstVer, err := x.fs.Write(x.ctx, dstT, data, execenv.Any())
 		if err != nil {
 			return CopyOutput{}, fmt.Errorf("write %s: %w", dstT.DisplayPath, err)
 		}
@@ -580,7 +574,6 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 	x.progress = newProgress(x.sc, x.d.Clock, len(rels), totalBytes)
 	defer x.progress.finish()
 
-	wKey := worldKey(x.sc.World)
 	g, gctx := errgroup.WithContext(x.ctx)
 	g.SetLimit(domain.BatchConcurrency)
 	for _, rel := range rels {
@@ -605,10 +598,7 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 					return nil
 				}
 			}
-			commitCtx := execenv.WithCommitCheck(gctx, func(ctx context.Context, publish func() error) error {
-				return x.sc.PathPolicy.CommitAround(ctx, toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: wKey, Target: dt.Path}, publish)
-			})
-			if _, err := x.fs.Write(commitCtx, dt, data, execenv.Any()); err != nil {
+			if _, err := x.fs.Write(gctx, dt, data, execenv.Any()); err != nil {
 				return fmt.Errorf("write %s: %w", dt.DisplayPath, err)
 			}
 			x.stats.record(exists, dt.DisplayPath)

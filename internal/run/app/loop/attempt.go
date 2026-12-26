@@ -286,7 +286,29 @@ func (a *attempt) traits(c callInfo) domain.ToolTraits {
 	return domain.ToolTraits{}
 }
 
-func (a *attempt) selectTools(policy *toolrt.PathPolicy) ([]wire.ToolSnapshot, map[string]tool.Traits) {
+var (
+	// Hardcoded exact-name allowlists for hidden background runs. Enforced
+	// AFTER Select so adding any extra tool to GroupMemory or GroupSessions, or
+	// exposing EveryRun/attachment readers, never leaks into hidden runs.
+	hiddenMemoryTools = map[string]bool{
+		"MemoryList":   true,
+		"MemorySearch": true,
+		"MemoryRead":   true,
+		"MemoryWrite":  true,
+		"MemoryDelete": true,
+	}
+	hiddenMemoryAndSessionTools = map[string]bool{
+		"MemoryList":   true,
+		"MemorySearch": true,
+		"MemoryRead":   true,
+		"MemoryWrite":  true,
+		"MemoryDelete": true,
+		"ListSessions": true,
+		"ReadSession":  true,
+	}
+)
+
+func (a *attempt) selectTools() ([]wire.ToolSnapshot, map[string]tool.Traits) {
 	if !a.spec.Config.Caps.ToolsSupported() || a.d.p.Tools == nil {
 		return nil, map[string]tool.Traits{}
 	}
@@ -294,20 +316,24 @@ func (a *attempt) selectTools(policy *toolrt.PathPolicy) ([]wire.ToolSnapshot, m
 	if traits == nil {
 		traits = map[string]tool.Traits{}
 	}
-	dropEveryRun := a.spec.Hidden
-	dropWorld := (a.spec.Hidden && policy == nil) || (policy != nil && (!policy.AllowsSpace(toolrt.PathSpaceWorld) || (policy.World != nil && !policy.World.Capabilities().Process)))
 	dropMainOnly := a.spec.ParentRun != "" || a.branchKind == wire.BranchDelegate
-	if !dropEveryRun && !dropWorld && !dropMainOnly {
+	if !a.spec.Hidden && !dropMainOnly {
 		return snaps, traits
+	}
+	var allowedNames map[string]bool
+	if a.spec.Hidden {
+		allowedNames = hiddenMemoryTools
+		if toolsdomain.HasGroup(a.spec.Config.Selection, tool.GroupSessions) {
+			allowedNames = hiddenMemoryAndSessionTools
+		}
 	}
 	kept, keptTraits := make([]wire.ToolSnapshot, 0, len(snaps)), make(map[string]tool.Traits, len(traits))
 	for _, snap := range snaps {
 		tr := traits[snap.Name]
-		if dropEveryRun && tr.EveryRun {
-			continue
-		}
-		if dropWorld && tr.Needs.World {
-			continue
+		if a.spec.Hidden {
+			if tr.EveryRun || tr.Needs.World || !allowedNames[snap.Name] {
+				continue
+			}
 		}
 		if dropMainOnly && tr.MainSessionOnly {
 			continue

@@ -19,7 +19,6 @@ import (
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
-	"github.com/mochyai/mochy/internal/toolrt"
 )
 
 // segment is one schedulable unit of a tool batch: either a maximal run of
@@ -95,12 +94,10 @@ func (a *attempt) scheduleBatch(keys []domain.CallKey, declared map[string]bool)
 }
 
 // prepare schedules the batch, binds the world once when any segment has an
-// ordinary call (using policy.World when provided, skipping world resolution
-// when policy disallows PathSpaceWorld, else resolving the branch world), and
-// adopts only segment 0 upfront so later segments remain unadopted until prior
-// barriers settle. policy is pre-resolved lock-free by the caller. Caller holds
-// mu.
-func (a *attempt) prepare(ctx context.Context, keys []domain.CallKey, declared map[string]bool, policy *toolrt.PathPolicy) error {
+// ordinary call (skipping world resolution for hidden runs), and adopts only
+// segment 0 upfront so later segments remain unadopted until prior barriers
+// settle. Caller holds mu.
+func (a *attempt) prepare(ctx context.Context, keys []domain.CallKey, declared map[string]bool) error {
 	segs := a.scheduleBatch(keys, declared)
 	if len(segs) == 0 {
 		return nil
@@ -114,11 +111,7 @@ func (a *attempt) prepare(ctx context.Context, keys []domain.CallKey, declared m
 	}
 	switch {
 	case !hasOrdinary:
-	case policy != nil && policy.World != nil:
-		a.world = policy.World
-	case policy != nil && !policy.AllowsSpace(toolrt.PathSpaceWorld):
-		a.world = nil
-	case a.spec.Hidden && policy == nil:
+	case a.spec.Hidden:
 		a.world = nil
 	default:
 		w, err := resolveWorld(ctx, a.d.p.Worlds, a.spec.Branch)

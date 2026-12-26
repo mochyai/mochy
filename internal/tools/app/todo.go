@@ -6,7 +6,6 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -55,27 +54,20 @@ func updatePlan() toolrt.Tool {
 	}
 }
 
-// TodoReminder is the inject.Contributor that appends a reminder at a run's
-// first call boundary for a todo list the model has neither written nor been
+// TodoReminder returns one reminder node at a run's first call boundary when
+// the branch has an open todo list that the model has neither written nor been
 // reminded of for domain.TodoReminderTurnTrigger assistant turns, on runs
 // whose active tools include update_plan.
-type TodoReminder struct{}
-
-// NewTodoReminder returns the contributor.
-func NewTodoReminder() *TodoReminder { return &TodoReminder{} }
-
-// Contribute returns one reminder node at the start of a run when one is
-// due, or none.
-func (r *TodoReminder) Contribute(ctx context.Context, req inject.Req) ([]wire.Node, error) {
-	if !req.FirstOfRun {
-		return nil, nil
+func TodoReminder(firstOfRun bool, tools []string, entries []wire.PathEntry, segmentUpTo wire.NodeRef) []wire.Node {
+	if !firstOfRun {
+		return nil
 	}
-	if !slices.Contains(req.Tools, domain.ToolUpdatePlan) {
-		return nil, nil
+	if !slices.Contains(tools, domain.ToolUpdatePlan) {
+		return nil
 	}
-	s := r.state(req)
+	s := domain.FoldTodoEntries(entries, segmentUpTo)
 	if !domain.TodoReminderDue(s) {
-		return nil, nil
+		return nil
 	}
 	var text string
 	if s.RemindedSinceWrite {
@@ -84,12 +76,5 @@ func (r *TodoReminder) Contribute(ctx context.Context, req inject.Req) ([]wire.N
 		text = domain.FormatTodoReminder(s.Items)
 	}
 	return []wire.Node{{Role: wire.RoleInjection,
-		Parts: wire.Parts{wire.Text{Text: text}}}}, nil
+		Parts: wire.Parts{wire.Text{Text: text}}}}
 }
-
-// state folds the run's history, the path the attempt already read.
-func (r *TodoReminder) state(req inject.Req) domain.TodoState {
-	return domain.FoldTodoEntries(req.Entries, req.SegmentUpTo)
-}
-
-var _ inject.Contributor = (*TodoReminder)(nil)

@@ -212,7 +212,7 @@ func TestDelegateForkFromNativeContextEntry(t *testing.T) {
 					Execs:       execapp.NewToolExecs(r.fx.Exec),
 					Models:      model,
 					DB:          r.fx.DB,
-				}, r.fx.Loop(), nil, nil, loop.Options{
+				}, r.fx.Loop(), nil, loop.Options{
 					NewNodeID: func() kernel.NodeID { return kernel.NodeID(fmt.Sprintf("child-n-%d", ids.Add(1))) },
 					Clock:     logicalclock.New(tc.clockTime),
 				})

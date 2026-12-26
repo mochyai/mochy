@@ -16,6 +16,7 @@ import (
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
+	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
 
@@ -43,17 +44,22 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 			turns := make([]turn, 0, rounds+1)
 			for i := range rounds {
 				turns = append(turns, turn{
-					calls: []schema.ToolCall{call(fmt.Sprintf("r%d", i), "read", "{}")},
+					calls: []schema.ToolCall{call(fmt.Sprintf("r%d", i), "MemoryRead", "{}")},
 					stop:  "tool_calls",
 				})
 			}
 			turns = append(turns, turn{text: "all done", stop: "stop"})
 			h := newMemHarness(t, turns...)
-			h.spec = func(s *app.AttemptSpec) { s.Hidden = hidden }
-			h.tool("read", idem, reply("file"))
+			h.spec = func(s *app.AttemptSpec) {
+				s.Hidden = hidden
+				s.Config.Selection = tool.Selection{Mode: "agent", Groups: []string{tool.GroupMemory}}
+			}
+			tr := idem
+			tr.Group = tool.GroupMemory
+			h.tool("MemoryRead", tr, reply("file"))
 			res := h.mustDrive(app.Ended)
-			if res.Outcome.Kind != domain.OutcomeDone || h.model.calls() != rounds+1 || h.execCount("read") != rounds {
-				t.Fatalf("outcome = %+v, model calls = %d, read = %d", res.Outcome, h.model.calls(), h.execCount("read"))
+			if res.Outcome.Kind != domain.OutcomeDone || h.model.calls() != rounds+1 || h.execCount("MemoryRead") != rounds {
+				t.Fatalf("outcome = %+v, model calls = %d, read = %d", res.Outcome, h.model.calls(), h.execCount("MemoryRead"))
 			}
 		})
 	}

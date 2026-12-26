@@ -725,19 +725,20 @@ func TestDesktopNoCloudSpaceLiveSkillsAndContextState(t *testing.T) {
 		t.Fatalf("no-skill request unexpectedly injected unselected skill: %s", reqs[1].Body)
 	}
 
-	// Local memory at ~/.agents/memories: disabled until memory is enabled,
-	// then the run's epoch carries the host summary with no cloud guidance,
-	// and DELETE /api/memory empties the host directory.
+	// Local memory at ~/.agents/memories: disabled until memory is enabled
+	// (empty-dir invariant), pre-existing card seeded once into DB on first
+	// access with zero cloud guidance, and DELETE /api/memory clears DB memory
+	// without deleting unmanaged legacy files.
 	memDir := filepath.Join(home, ".agents", "memories")
 	if _, err := os.Stat(memDir); !os.IsNotExist(err) {
 		t.Fatalf("~/.agents/memories created while memory is off: %v", err)
 	}
 	d.call(http.MethodPut, "/api/memory/settings", map[string]any{"enabled": true}, http.StatusOK, nil)
-	if err := os.MkdirAll(filepath.Join(memDir, "global"), 0o700); err != nil {
+	cardPath := filepath.Join(memDir, "global", "cards", "local-pref.md")
+	if err := os.MkdirAll(filepath.Dir(cardPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	summaryPath := filepath.Join(memDir, "global", "summary.md")
-	if err := os.WriteFile(summaryPath, []byte("- Prefer local memory.\n"), 0o600); err != nil {
+	if err := os.WriteFile(cardPath, []byte("---\nid: c-local\ntitle: Local Pref\nsummary: Prefer local memory.\norigin: explicit\nupdated_at: 2026-12-01T00:00:00Z\n---\nPrefer local memory.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	adm3 := d.newTree(noSkill, "check my preferences")
@@ -757,13 +758,21 @@ func TestDesktopNoCloudSpaceLiveSkillsAndContextState(t *testing.T) {
 			return nil
 		}
 		if code == http.StatusConflict {
-			return os.ErrInvalid // a reset still finishing; retry
+			return os.ErrInvalid
 		}
 		t.Fatalf("DELETE /api/memory = %d %s, want 204", code, body)
 		return nil
 	})
-	if _, err := os.Stat(summaryPath); !os.IsNotExist(err) {
-		t.Fatalf("desktop memory file %s survived reset: %v", summaryPath, err)
+	var rd struct {
+		MaxThreadCount int  `json:"max_thread_count"`
+		ValidSummary   bool `json:"valid_summary"`
+	}
+	d.call(http.MethodGet, "/api/memory/readiness?min_consolidated_threads=1", nil, http.StatusOK, &rd)
+	if rd.MaxThreadCount != 0 || rd.ValidSummary {
+		t.Fatalf("readiness after reset = %+v, want 0 cards and invalid summary", rd)
+	}
+	if _, err := os.Stat(cardPath); err != nil {
+		t.Fatalf("unmanaged legacy file %s was unexpectedly deleted by reset: %v", cardPath, err)
 	}
 }
 

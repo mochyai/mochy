@@ -60,6 +60,7 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 
 		Previews: s.Previews,
 	}
+	s.buildMemoryCards(opt.Memory, plan.Cfg.MemoryDir, install, opt.DisableCloudSpace)
 	if err := s.buildTools(ctx, plan, opt, env, world); err != nil {
 		return err
 	}
@@ -76,9 +77,7 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		runapp.WithFirstAttempt(s.localClaim()), runapp.WithMounts(envapp.NewSessionMachine(s.Env, access, machines, s.Clock).WithSandbox(sandbox)),
 		runapp.WithCloudSpace(!opt.DisableCloudSpace),
 		runapp.WithBranchAccess(access))
-	if err := s.buildMemory(opt.Memory, plan.Cfg.MemoryDir, install, terminal); err != nil {
-		return err
-	}
+	s.buildMemory(opt.Memory, terminal)
 	if s.Memory != nil {
 		tx.RunEnded = append(tx.RunEnded, s.Memory.OnRunEnded)
 	}

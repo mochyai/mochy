@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mochyai/mochy/internal/store"
@@ -95,11 +96,14 @@ func introspectPG(ctx context.Context, db store.DB, skipTables map[string]bool) 
 					i.indisprimary,
 					i.indisunique,
 					i.indpred IS NOT NULL,
+					am.amname,
+					pg_get_indexdef(i.indexrelid),
 					COALESCE(a.attname, '<expr>')
 				FROM pg_index i
 				JOIN pg_class tc ON tc.oid = i.indrelid
 				JOIN pg_namespace ns ON ns.oid = tc.relnamespace
 				JOIN pg_class ic ON ic.oid = i.indexrelid
+				JOIN pg_am am ON am.oid = ic.relam
 				CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
 				LEFT JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = k.attnum
 				WHERE ns.nspname = 'public' AND tc.relname = ? AND k.ord <= i.indnkeyatts
@@ -112,6 +116,8 @@ func introspectPG(ctx context.Context, db store.DB, skipTables map[string]bool) 
 				isPrimary bool
 				unique    bool
 				partial   bool
+				amname    string
+				indexDef  string
 				cols      []string
 			}
 			idxMap := map[string]*idxAcc{}
@@ -121,15 +127,23 @@ func introspectPG(ctx context.Context, db store.DB, skipTables map[string]bool) 
 					name              string
 					isPrimary, unique bool
 					partial           bool
+					amname, indexDef  string
 					colName           string
 				)
-				if err := irows.Scan(&name, &isPrimary, &unique, &partial, &colName); err != nil {
+				if err := irows.Scan(&name, &isPrimary, &unique, &partial, &amname, &indexDef, &colName); err != nil {
 					irows.Close()
 					return err
 				}
 				acc := idxMap[name]
 				if acc == nil {
-					acc = &idxAcc{name: strings.ToLower(name), isPrimary: isPrimary, unique: unique, partial: partial}
+					acc = &idxAcc{
+						name:      strings.ToLower(name),
+						isPrimary: isPrimary,
+						unique:    unique,
+						partial:   partial,
+						amname:    strings.ToLower(amname),
+						indexDef:  indexDef,
+					}
 					idxMap[name] = acc
 					idxOrder = append(idxOrder, name)
 				}
@@ -152,6 +166,12 @@ func introspectPG(ctx context.Context, db store.DB, skipTables map[string]bool) 
 						}
 					}
 					continue
+				}
+				if acc.amname == "gin" {
+					if ftCols, ok := extractPGTsvectorColumns(acc.indexDef, ts.Columns); ok {
+						ts.FullText = append(ts.FullText, FullTextSchema{Columns: ftCols})
+						continue
+					}
 				}
 				ts.Indexes = append(ts.Indexes, IndexSchema{
 					Name:    acc.name,
@@ -251,4 +271,173 @@ func pgDelAction(code string) string {
 	default:
 		return code
 	}
+}
+
+// extractPGTsvectorColumns parses a PostgreSQL GIN index definition containing
+// one or more to_tsvector(...) calls and returns the sorted unique base-table
+// columns referenced inside their text expressions.
+func extractPGTsvectorColumns(indexDef string, tableCols map[string]ColumnSchema) ([]string, bool) {
+	low := strings.ToLower(indexDef)
+	const needle = "to_tsvector("
+	pos := 0
+	found := false
+	var cols []string
+	for {
+		idx := strings.Index(low[pos:], needle)
+		if idx < 0 {
+			break
+		}
+		found = true
+		argStart := pos + idx + len(needle)
+		depth := 1
+		var quote byte
+		argEnd := -1
+		for i := argStart; i < len(indexDef); i++ {
+			ch := indexDef[i]
+			if quote != 0 {
+				if ch == quote {
+					if i+1 < len(indexDef) && indexDef[i+1] == quote {
+						i++
+						continue
+					}
+					quote = 0
+				}
+				continue
+			}
+			switch ch {
+			case '\'', '"':
+				quote = ch
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					argEnd = i
+				}
+			}
+			if argEnd >= 0 {
+				break
+			}
+		}
+		if argEnd < 0 {
+			break
+		}
+		args := splitTopLevelComma(indexDef[argStart:argEnd])
+		if len(args) > 0 {
+			textExpr := args[len(args)-1]
+			for _, id := range extractExprIdentifiers(textExpr) {
+				if _, exists := tableCols[id]; exists && !slices.Contains(cols, id) {
+					cols = append(cols, id)
+				}
+			}
+		}
+		pos = argEnd + 1
+	}
+	if !found {
+		return nil, false
+	}
+	slices.Sort(cols)
+	return cols, true
+}
+
+// extractExprIdentifiers scans a PostgreSQL expression and returns lowercased
+// identifiers that are not string literals, type casts (::type), or function
+// names (ident(...)).
+func extractExprIdentifiers(expr string) []string {
+	var out []string
+	i := 0
+	for i < len(expr) {
+		ch := expr[i]
+		// Skip single-quoted SQL string literals.
+		if ch == '\'' {
+			i++
+			for i < len(expr) {
+				if expr[i] == '\'' {
+					if i+1 < len(expr) && expr[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		// Skip ::type casts (both ::ident and ::"quoted ident").
+		if ch == ':' && i+1 < len(expr) && expr[i+1] == ':' {
+			i += 2
+			for i < len(expr) && (expr[i] == ' ' || expr[i] == '\t') {
+				i++
+			}
+			if i < len(expr) && expr[i] == '"' {
+				i++
+				for i < len(expr) {
+					if expr[i] == '"' {
+						i++
+						break
+					}
+					i++
+				}
+			} else {
+				for i < len(expr) && isPGIdentChar(expr[i]) {
+					i++
+				}
+			}
+			continue
+		}
+		// Double-quoted identifier.
+		if ch == '"' {
+			start := i + 1
+			i++
+			for i < len(expr) {
+				if expr[i] == '"' {
+					if i+1 < len(expr) && expr[i+1] == '"' {
+						i += 2
+						continue
+					}
+					break
+				}
+				i++
+			}
+			ident := strings.ReplaceAll(expr[start:i], `""`, `"`)
+			if i < len(expr) {
+				i++
+			}
+			if !nextNonSpaceIs(expr, i, '(') {
+				out = append(out, strings.ToLower(ident))
+			}
+			continue
+		}
+		// Bare identifier.
+		if isPGIdentStart(ch) {
+			start := i
+			i++
+			for i < len(expr) && isPGIdentChar(expr[i]) {
+				i++
+			}
+			ident := expr[start:i]
+			if !nextNonSpaceIs(expr, i, '(') {
+				out = append(out, strings.ToLower(ident))
+			}
+			continue
+		}
+		i++
+	}
+	return out
+}
+
+func isPGIdentStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+func isPGIdentChar(b byte) bool {
+	return isPGIdentStart(b) || (b >= '0' && b <= '9')
+}
+
+func nextNonSpaceIs(s string, i int, want byte) bool {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
+		i++
+	}
+	return i < len(s) && s[i] == want
 }

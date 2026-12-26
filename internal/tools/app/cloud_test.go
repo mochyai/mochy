@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/execenv"
+	execfake "github.com/mochyai/mochy/internal/execenv/fake"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/testkit"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -609,13 +610,6 @@ func TestFileInfoAndDownloadLinkTools(t *testing.T) {
 	}
 }
 
-type rootFSWorld struct{ fs execenv.FS }
-
-func (w rootFSWorld) Capabilities() execenv.Capabilities { return execenv.Capabilities{FS: true} }
-func (w rootFSWorld) FS() execenv.FS                     { return w.fs }
-func (w rootFSWorld) Process() execenv.Process           { return nil }
-func (w rootFSWorld) Ref() execenv.Ref                   { return execenv.Ref{Provider: "root", Handle: "w"} }
-
 func TestCloudPushFailsOnUnreadableSubdir(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -642,11 +636,15 @@ func TestCloudPushFailsOnUnreadableSubdir(t *testing.T) {
 			t.Errorf("restore perms: %v", err)
 		}
 	})
-	fsys, err := execenv.NewRootFS(dir)
+	prov := execfake.NewBackend(t.TempDir()).New()
+	ref, err := prov.Ensure(t.Context(), "unreadable", execenv.Spec{Owner: owner, Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := rootFSWorld{fs: fsys}
+	w, err := prov.Open(t.Context(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cat := cloudCatalog(t, space, 1<<20)
 	o := runCloud(t, cat, domain.ToolCopy, `{"source":"src","dest":"space:/src"}`, w, nil)
 	if !o.IsError {
@@ -798,12 +796,10 @@ func TestBatchPush_UnhashedFallbackAndValidation(t *testing.T) {
 			"/root/proj/ok.txt":     "ok",
 			"/root/proj/secret.txt": "secret",
 		})
-		pol := toolrt.AllowOnlyPaths(
-			toolrt.PathRule{Space: toolrt.PathSpaceCloud, Prefix: "proj"},
-			toolrt.PathRule{Space: toolrt.PathSpaceWorld, Prefix: "/root/proj"},
-		)
-		pol.DenyWrite = []toolrt.PathRule{
-			{Space: toolrt.PathSpaceCloud, Prefix: "proj/secret.txt"},
+		pol := &toolrt.PathPolicy{
+			DenyWrite: []toolrt.PathRule{
+				{Space: toolrt.PathSpaceCloud, Prefix: "proj/secret.txt"},
+			},
 		}
 		inv := cloudCall(domain.ToolCopy, `{"source":"/root/proj","dest":"space:/proj"}`, memWorld{f}, nil, nil)
 		inv.Scope.PathPolicy = pol

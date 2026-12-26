@@ -220,6 +220,7 @@ func TestToolAndDriveSpansRecordInfraAndOutcomeFailures(t *testing.T) {
 		h.spec = func(s *app.AttemptSpec) {
 			s.Hidden = true
 			s.SourceKind = "memory"
+			s.Config.Selection = tool.Selection{Mode: "agent", Groups: []string{"fs"}}
 		}
 		res := h.mustDrive(app.Ended)
 		if res.Outcome.Kind != domain.OutcomeFailed {

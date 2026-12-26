@@ -518,6 +518,19 @@
   id 是完整渠道键。请求传 credit_id、owner、amount_micro、reason，返回 balance_micro 和 applied。
   同一凭据重试只核对账号、渠道和金额。首次建行加上初始赠额，后续只加实际金额。
   单笔金额和变更后的余额均不得超过 `MaxBalanceMicro`。每笔最多两条 SQL，失败一起回滚。
+
+## 记忆统一以主库为唯一真相源，退掉文件态分支与 L0 隐式接缝
+
+- **选了什么**：桌面（SQLite）、单机（SQLite）和云端（PostgreSQL）三种形态统一把主库里的 `memory_cards`、`memory_garden_state`、`memory_state`、`memory_cursors` 作为记忆的唯一权威真相源，删除 `memory` 与 `tools` 业务逻辑里全部 `LocalRoot() != ""` 形态分叉。
+  - **独立结构与双引擎全文检索**（纯扩展迁移 `0008_memory_db_truth.sql`，保留旧表旧列满足 N-1 回滚）：`memory_cards` 采用稳定整型主键 `doc_id`（`VACUUM` 下不变）加 `(owner, scope_id, rel_path)` 唯一约束，SQLite 配外部内容 FTS5（`AFTER UPDATE OF title, summary, body` 触发器，读卡更新 `last_used_at` 零 FTS 重写），PG 配 `to_tsvector('simple', ...)` 加权 GIN 表达式索引，同时对 CJK 与标点回退多词转义 `LIKE`；`memory_garden_state` 独立建表，不再把 JSON 塞进 `memory_migrated` 的 `sys:garden:*` 主键；迁移内将 `memory_threads` 中显式禁用的分支直接物化为 `memory_cursors.closed = true`，沿分叉继承并跨 Reset 保留。
+  - **专用数据库记忆工具与 `memory` 组**：在 `memory/tool` 提供 5 个数据库直连工具（`MemoryList`、`MemorySearch`、`MemoryRead`、`MemoryWrite`、`MemoryDelete`），归属规范组名 `memory`（`GET /api/tools` 只返回 `"memory"`，`ExpandGroups` 兼容旧预设 `"memories"`；`builtin:agent` 自动包含，显式列出 `tool_groups` 且未含 `"memory"`/`"memories"` 的自定义预设保持记忆只读；Chat 模式仍零记忆片段、零工具，后台照常学习）。写删均在 `LockScope` 内做严格 CAS（省略 `expected_hash` 仅允许新建，覆写/编辑/删除必须匹配 `content_hash`）并核对 `SettingsEnabled` 与维护槽位；`SetSettings` 同样经 `LockScope` 串行。
+  - **一次性无损导入与单向桌面镜像**：首次读写或维护前通过 `memory_state.seeded` 执行每作用域一次性导入（不因 `reset_epoch > 0` 或表非空跳过；保留 `memory_migrated` 防复活墓碑、`_global/` 改链与 `memory_card_stats` 活跃时间，Reset 原子置 `seeded = true`）。桌面配置 `MemoryDir`（可为空，空则禁用导入/镜像，数据库记忆照常工作）时，提交后经 `memory.mirror` 异步把数据库快照单向镜像到磁盘，并用 `.mochy-mirror.json` 清单按哈希保护未纳管及用户手改文件，遵循空目录不变量。**桌面启动后在磁盘上手改镜像文件不回写数据库，不作为权威真相**。
+  - **退掉 L0 隐式接缝与后置补丁**：删除 `internal/inject`、`toolrt.PathPolicyResolver`、`execenv.WithCommitCheck`、受限根文件系统适配与 `SetAdmission`；`host/wire` 两阶段装配（先建无 run 依赖的 `CardService` 注册记忆工具，再建 `Admission`，最后建维护编排 `Service`）；`run/app/loop` 直接向下调用 `tools/app.TodoReminder`，并在自身消费端声明窄接口 `EpochContributor`（记入 `archtest` `registrationPoints`）；`EnvLockPathPolicy` 与 `Hidden` 解耦；隐藏维护 run 在 `Select` 后强制白名单裁剪，重启遇到旧版 `fs` 组维护 run 直接失败终止。摘要与园丁状态全部在事务内从 `memory_cards` 单次有序查询实时派生与对账，替代 `memory.refresh`（旧工作类型保留滚动升级排空处理器）。
+- **没选什么**：继续在业务层同时维护云空间文件与宿主机本地文件两套状态机；在数据库写事务里同步读写或删除宿主机磁盘文件；支持磁盘与数据库双向同步（会引入冲突合并与删除复活）；把旧表立即物理删除（会破坏 N-1 回滚验证）。
+- **代价（已确认接受）**：
+  - 桌面端 `~/.agents/memories/*.md` 在完成首次导入后转为单向只读镜像，用户在编辑器里手改磁盘文件不会反向同步进数据库（但镜像会检测哈希差异并保留用户改动，绝不覆盖或误删）。
+  - 滚动回滚至 N-1 旧二进制时，旧版二进制仍可正常读写既有表和旧目录（`rollback-check.sh` 通过），但看不到升级后仅写入 `memory_cards` 的新增卡片；再次升级回新版后数据库中的卡片立即可用。
+- **何时重新考虑**：若后续需要面向用户的本地 Markdown 双向同步或 Git 工作流，应作为显式导入/导出命令或独立的同步协议单独设计，不回到把本地磁盘当作在线权威真相源。
 - `wire.ExtensionDeps` 提供同事务的 `Credit.In` 和 `Debit.In`。扣减由调用方保证幂等，锁定已有余额后最多扣到零，
   余额已透支时归零并返回实扣零。没有余额记录时不创建也不消耗首次赠额。一次扣减最多两条 SQL。
 - 配有沙箱时，账号未获准不会触发单台电脑自动选择。已有沙箱焦点保持原位并报 sandbox_locked。

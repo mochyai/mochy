@@ -22,14 +22,23 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 
 		countGardenRows := func(owner string, sc string) int {
 			t.Helper()
-			var n int
+			var n, legacy int
 			err := db.Read(t.Context(), func(_ context.Context, h store.Snapshot) error {
+				if err := query.Of(h).QueryRow(
+					`SELECT COUNT(*) FROM memory_garden_state WHERE owner = ? AND scope_id = ?`,
+					owner, sc,
+				).Scan(&n); err != nil {
+					return err
+				}
 				return query.Of(h).QueryRow(
 					`SELECT COUNT(*) FROM memory_migrated WHERE owner = ? AND scope_id = ? AND substr(source_key, 1, ?) = ?`,
 					owner, sc, len(prefix), prefix,
-				).Scan(&n)
+				).Scan(&legacy)
 			})
 			must(t, "count garden rows", err)
+			if legacy != 0 {
+				t.Fatalf("unexpected legacy sys:garden:* rows in memory_migrated: %d", legacy)
+			}
 			return n
 		}
 

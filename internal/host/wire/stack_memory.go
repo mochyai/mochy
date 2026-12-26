@@ -1,9 +1,10 @@
 package wire
 
 import (
-	"github.com/mochyai/mochy/internal/execenv"
-	filesapp "github.com/mochyai/mochy/internal/files/app"
-	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
+	"context"
+	"log/slog"
+
+	"github.com/mochyai/mochy/internal/kernel"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
@@ -12,32 +13,42 @@ import (
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// buildMemory builds Memory v2 over the stack's stores when cfg turns it on,
-// and adds its terminal hooks to terminal; off, the stack has none. When
-// localDir is non-empty (the plan admits it only for the local identity),
-// memory files live directly in localDir and maintenance runs bind a
-// confined os.Root world fenced by reset_epoch; install names the host that
-// directory is on.
-func (s *stack) buildMemory(cfg memorydomain.Config, localDir, install string, terminal map[workdomain.KindName]workapp.TerminalHook) error {
+// buildMemoryCards is Stage 1 of memory wiring (before buildTools): it builds
+// the database-backed CardService, its read-only one-time upgrade SeedSource,
+// and the optional desktop DirMirror without any dependency on run Admission.
+func (s *stack) buildMemoryCards(cfg memorydomain.Config, mirrorDir, install string, disableCloudSpace bool) {
 	if !cfg.Enabled {
-		return nil
+		return
 	}
-	var (
-		memRoot    memoryapp.Cloud
-		localWorld execenv.World
-	)
-	if localDir != "" {
-		local, err := memorydata.NewLocal(localDir)
-		if err != nil {
-			return err
-		}
-		mw, err := execenv.NewRootWorld(localDir)
-		if err != nil {
-			return err
-		}
-		memRoot, localWorld = local, mw
-	} else {
-		memRoot = s.memoryCloud()
+	var seed memoryapp.SeedSource
+	if mirrorDir != "" {
+		seed = memorydata.LocalSeedSource{Dir: mirrorDir, InstallID: install}
+	} else if !disableCloudSpace && s.Files != nil && s.Files.Space != nil {
+		seed = memorydata.SpaceSeedSource{Space: s.Files.Space}
+	}
+	readBind := memorydata.ReadBinder(s.DB)
+	s.memoryMirror = memorydata.NewDirMirror(s.DB, readBind, mirrorDir, install, s.Clock, slog.Default())
+	s.MemoryCards = memoryapp.NewCardService(memoryapp.CardServiceDeps{
+		DB:            s.DB,
+		Bind:          memorydata.Binder(s.DB),
+		BindRead:      readBind,
+		Work:          s.Queue,
+		Seed:          seed,
+		MirrorEnabled: s.memoryMirror != nil,
+		Clock:         s.Clock,
+	})
+}
+
+// buildMemory is Stage 2 of memory wiring (after Admission): it builds the
+// background maintenance orchestration service over Stage-1 CardService +
+// Admission and registers memory's terminal work hooks.
+func (s *stack) buildMemory(cfg memorydomain.Config, terminal map[workdomain.KindName]workapp.TerminalHook) {
+	if !cfg.Enabled || s.MemoryCards == nil {
+		return
+	}
+	var mirrorSync func(context.Context, kernel.OwnerID, string) error
+	if s.memoryMirror != nil {
+		mirrorSync = s.memoryMirror.Sync
 	}
 	sessionReads := s.sessionReads()
 	s.Memory = memoryapp.New(cfg, memoryapp.Deps{
@@ -45,9 +56,8 @@ func (s *stack) buildMemory(cfg memorydomain.Config, localDir, install string, t
 		Bind:          memorydata.Binder(s.DB),
 		BindRead:      memorydata.ReadBinder(s.DB),
 		Work:          s.Queue,
-		Cloud:         memRoot,
-		LocalWorld:    localWorld,
-		LocalInstall:  machinedomain.InstallID(install),
+		Cards:         s.MemoryCards,
+		MirrorSync:    mirrorSync,
 		Conv:          s.Conv,
 		Models:        s.Model.Models,
 		ModelDefaults: s.Model.Defaults,
@@ -61,14 +71,4 @@ func (s *stack) buildMemory(cfg memorydomain.Config, localDir, install string, t
 	for kind, h := range memoryworker.Terminal(s.Memory) {
 		terminal[kind] = h
 	}
-	return nil
-}
-
-// memoryCloud is the memory root in the owners' cloud space.
-func (s *stack) memoryCloud() memorydata.Cloud {
-	f := s.Files
-	return memorydata.Cloud{Lister: filesapp.NewListSpace(f.DB, f.Bind, f.Config),
-		Reader:  filesapp.NewReadEntry(f.DB, f.Bind, f.Blob.Store, f.Config),
-		Writer:  filesapp.NewWriteEntry(f.DB, f.Bind, f.Blob.Store, f.Clock, f.Config),
-		Deleter: filesapp.NewDeleteEntry(f.DB, f.Bind, f.Clock, f.Config)}
 }

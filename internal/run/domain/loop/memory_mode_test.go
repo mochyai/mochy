@@ -120,7 +120,7 @@ func TestScopeRebakePolicyComparesSectionSets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reason, ok := ScopeRebakePolicy(RebakeInput{
 				Folded: FoldedState{Memory: NewMemoryScope(true, tc.prev, false)},
-				Env:    wire.EnvState{MemoryEnabled: true, MemorySections: tc.live},
+				Env:    wire.EnvState{MemoryEnabled: true, MemorySections: tc.live, MemoryGuideVersion: CurrentMemoryGuideVersion},
 			})
 			if ok != tc.want || ok && reason != scopeChanged {
 				t.Fatalf("ScopeRebakePolicy = (%q, %v), want ok=%v", reason, ok, tc.want)

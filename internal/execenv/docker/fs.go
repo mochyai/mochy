@@ -213,17 +213,12 @@ func (f fsys) Write(ctx context.Context, t execenv.Target, data []byte, g execen
 	if data == nil {
 		data = []byte{}
 	}
-	if err := execenv.CommitAround(ctx, func() error {
-		r, err := f.w.p.sh(ctx, f.w.id, writeScript, data, t.Path)
-		if err != nil {
-			return err
-		}
-		if r.code != 0 {
-			return fmt.Errorf("docker: write %s: %s", t.DisplayPath, bytes.TrimSpace(r.stderr))
-		}
-		return nil
-	}); err != nil {
+	r, err := f.w.p.sh(ctx, f.w.id, writeScript, data, t.Path)
+	if err != nil {
 		return "", err
+	}
+	if r.code != 0 {
+		return "", fmt.Errorf("docker: write %s: %s", t.DisplayPath, bytes.TrimSpace(r.stderr))
 	}
 	if int64(len(data)) > contentHashMax {
 		st, _, err := f.statPath(ctx, t.Path)
@@ -247,19 +242,17 @@ func (f fsys) Remove(ctx context.Context, t execenv.Target, g execenv.Guard) err
 	if err := f.check(ctx, t.Path, g); err != nil {
 		return err
 	}
-	return execenv.CommitAround(ctx, func() error {
-		r, err := f.w.p.sh(ctx, f.w.id, removeScript, nil, t.Path)
-		if err != nil {
-			return err
-		}
-		switch r.code {
-		case 0:
-			return nil
-		case 3:
-			return fmt.Errorf("docker: %s: %w", t.DisplayPath, fs.ErrNotExist)
-		}
-		return fmt.Errorf("docker: remove %s: %s", t.DisplayPath, bytes.TrimSpace(r.stderr))
-	})
+	r, err := f.w.p.sh(ctx, f.w.id, removeScript, nil, t.Path)
+	if err != nil {
+		return err
+	}
+	switch r.code {
+	case 0:
+		return nil
+	case 3:
+		return fmt.Errorf("docker: %s: %w", t.DisplayPath, fs.ErrNotExist)
+	}
+	return fmt.Errorf("docker: remove %s: %s", t.DisplayPath, bytes.TrimSpace(r.stderr))
 }
 
 func (f fsys) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dstGuard execenv.Guard) error {
@@ -304,21 +297,19 @@ func (f fsys) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dst
 	if dstGuard == execenv.CreateIfAbsent() {
 		noClobber = "1"
 	}
-	return execenv.CommitAround(ctx, func() error {
-		r, err := f.w.p.sh(ctx, f.w.id, sandboxhelper.RenameScript, nil, src.Path, dst.Path, noClobber)
-		if err != nil {
-			return err
-		}
-		switch r.code {
-		case 0:
-			return nil
-		case 3:
-			return fmt.Errorf("docker: %s: %w", src.DisplayPath, fs.ErrNotExist)
-		case 4:
-			return execenv.ErrVersionConflict
-		}
-		return fmt.Errorf("docker: rename %s to %s: %s", src.DisplayPath, dst.DisplayPath, bytes.TrimSpace(r.stderr))
-	})
+	r, err := f.w.p.sh(ctx, f.w.id, sandboxhelper.RenameScript, nil, src.Path, dst.Path, noClobber)
+	if err != nil {
+		return err
+	}
+	switch r.code {
+	case 0:
+		return nil
+	case 3:
+		return fmt.Errorf("docker: %s: %w", src.DisplayPath, fs.ErrNotExist)
+	case 4:
+		return execenv.ErrVersionConflict
+	}
+	return fmt.Errorf("docker: rename %s to %s: %s", src.DisplayPath, dst.DisplayPath, bytes.TrimSpace(r.stderr))
 }
 
 func (f fsys) ReadDir(ctx context.Context, t execenv.Target) ([]execenv.Info, error) {

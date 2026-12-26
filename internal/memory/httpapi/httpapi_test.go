@@ -3,14 +3,11 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,100 +26,11 @@ import (
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-const validSummary = "v1\n\n## User Profile\nA user.\n## User preferences\nConcise.\n## General Tips\nCheck sources.\n## What's in Memory\nSome history.\n"
-
-type fakeCloud struct {
-	mu      sync.Mutex
-	files   map[kernel.OwnerID]map[string][]byte
-	readErr error
-	listErr error
-}
-
-func newFakeCloud() *fakeCloud {
-	return &fakeCloud{files: map[kernel.OwnerID]map[string][]byte{}}
-}
-
-func (c *fakeCloud) put(o kernel.OwnerID, p string, data []byte) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.files[o] == nil {
-		c.files[o] = map[string][]byte{}
-	}
-	c.files[o][p] = append([]byte(nil), data...)
-}
-
-func (c *fakeCloud) List(_ context.Context, o kernel.OwnerID) (map[string]memorydomain.ListedFile, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.listErr != nil {
-		return nil, c.listErr
-	}
-	out := map[string]memorydomain.ListedFile{}
-	for p := range c.files[o] {
-		out[p] = memorydomain.ListedFile{Token: "tok"}
-	}
-	return out, nil
-}
-
-func (c *fakeCloud) Read(_ context.Context, o kernel.OwnerID, p string) ([]byte, string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.readErr != nil {
-		return nil, "", c.readErr
-	}
-	b, ok := c.files[o][p]
-	if !ok {
-		return nil, "", fs.ErrNotExist
-	}
-	return append([]byte(nil), b...), "tok", nil
-}
-
-func (c *fakeCloud) LocalRoot() string { return "" }
-
-func (c *fakeCloud) PrepareWrite(context.Context, kernel.OwnerID, string, []byte, string) (memoryapp.CloudWrite, string, error) {
-	return func(context.Context, store.Tx) error { return nil }, "tok", nil
-}
-
-func (c *fakeCloud) WriteIf(ctx context.Context, o kernel.OwnerID, p string, data []byte, expected string, preCheck func(context.Context) error) error {
-	if preCheck != nil {
-		if err := preCheck(ctx); err != nil {
-			return err
-		}
-	}
-	return c.Write(ctx, o, p, data, expected)
-}
-
-func (c *fakeCloud) Write(_ context.Context, o kernel.OwnerID, p string, data []byte, _ string) error {
-	c.put(o, p, data)
-	return nil
-}
-
-func (c *fakeCloud) Delete(_ context.Context, o kernel.OwnerID, p string, _ string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.files[o], p)
-	return nil
-}
-
-func (c *fakeCloud) DeleteIf(ctx context.Context, o kernel.OwnerID, p string, expected string, preCheck func(context.Context) error) error {
-	if preCheck != nil {
-		if err := preCheck(ctx); err != nil {
-			return err
-		}
-	}
-	return c.Delete(ctx, o, p, expected)
-}
-
-func (c *fakeCloud) DeleteIn(ctx context.Context, _ store.Tx, o kernel.OwnerID, p string, expected string) error {
-	return c.Delete(ctx, o, p, expected)
-}
-
 type env struct {
 	db       store.DB
 	settings *memoryapp.SettingsService
 	svc      *memoryapp.Service
 	queue    *workapp.Queue
-	cloud    *fakeCloud
 	clock    *logicalclock.Clock
 }
 
@@ -139,7 +47,6 @@ func newEnv(t *testing.T, withService bool) (*env, http.Handler) {
 	e := &env{
 		db:       db,
 		settings: memoryapp.NewSettingsService(db, bind),
-		cloud:    newFakeCloud(),
 		clock:    clk,
 	}
 	s := httpapi.Services{
@@ -158,7 +65,6 @@ func newEnv(t *testing.T, withService bool) (*env, http.Handler) {
 			Bind:     bind,
 			BindRead: memorydata.ReadBinder(db),
 			Work:     e.queue,
-			Cloud:    e.cloud,
 			Clock:    clk,
 		})
 		for _, k := range memoryworker.Kinds(e.svc) {
@@ -174,6 +80,41 @@ func newEnv(t *testing.T, withService bool) (*env, http.Handler) {
 	mux := http.NewServeMux()
 	httpapi.Register(mux, s)
 	return e, mux
+}
+
+func seedCard(t *testing.T, e *env, o kernel.OwnerID, relPath, id, title, summary, body string) {
+	t.Helper()
+	raw, err := memorydomain.FormatCard(memorydomain.Card{
+		ID:        id,
+		Title:     title,
+		Summary:   summary,
+		Origin:    memorydomain.OriginBackground,
+		UpdatedAt: e.clock.Now().UTC(),
+		Body:      body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.InTx(t.Context(), func(_ context.Context, tx store.Tx) error {
+		v2 := memorydata.NewV2Store(tx, e.db.Engine())
+		_, err := v2.PutCard(memorydomain.CardRecord{
+			Owner:       o,
+			ScopeID:     memorydomain.DefaultScopeID,
+			RelPath:     relPath,
+			Section:     memorydomain.SectionOfRelPath(relPath),
+			CardID:      id,
+			Title:       title,
+			Summary:     summary,
+			Body:        body,
+			RawMarkdown: string(raw),
+			ContentHash: memorydomain.CardContentHash(raw),
+			CreatedAt:   e.clock.Now().UTC(),
+			UpdatedAt:   e.clock.Now().UTC(),
+		}, "")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func do(h http.Handler, method, path, body, owner string) *httptest.ResponseRecorder {
@@ -323,8 +264,8 @@ func TestServiceNilMountsSettingsOnly(t *testing.T) {
 	}
 }
 
-// GET /memory/sections lists the caller's sections by name, each with its
-// summary's first line and whether it has a summary to load.
+// GET /memory/sections lists the caller's DB-backed sections by name with
+// descriptions derived from their active cards.
 func TestSectionsRoute(t *testing.T) {
 	e, h := newEnv(t, true)
 	if w := do(h, http.MethodGet, "/memory/sections", "", ""); w.Code != http.StatusUnauthorized {
@@ -334,19 +275,27 @@ func TestSectionsRoute(t *testing.T) {
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"sections":[]}` {
 		t.Fatalf("no sections = %d %s", w.Code, w.Body)
 	}
-	e.cloud.put("alice", "sections/work/summary.md", []byte("# Mochy backend\n- fact\n"))
-	e.cloud.put("alice", "sections/finance/cards/c.md", []byte("card"))
-	e.cloud.put("alice", "sections/_global/summary.md", []byte("reserved"))
-	e.cloud.put("bob", "sections/bobs/summary.md", []byte("not alice's"))
+	seedCard(t, e, "alice", "sections/work/cards/mochy.md", "c-work", "Mochy backend", "Go services", "Details")
+	seedCard(t, e, "alice", "sections/finance/cards/budget.md", "c-fin", "Budget", "Monthly budget", "Details")
+	seedCard(t, e, "bob", "sections/bobs/cards/other.md", "c-bob", "Bob", "Not alice's", "Details")
 	w = do(h, http.MethodGet, "/memory/sections", "", "alice")
-	want := `{"sections":[{"name":"finance","description":""},` +
-		`{"name":"work","description":"Mochy backend"}]}`
-	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
-		t.Fatalf("sections = %d %s, want %s", w.Code, w.Body, want)
+	var resp struct {
+		Sections []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"sections"`
 	}
-	e.cloud.listErr = errors.New("cloud down")
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
+		t.Fatalf("sections = %d %s", w.Code, w.Body)
+	}
+	if len(resp.Sections) != 2 || resp.Sections[0].Name != "finance" || resp.Sections[1].Name != "work" {
+		t.Fatalf("sections = %+v; want [finance, work]", resp.Sections)
+	}
+	if err := e.db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if w := do(h, http.MethodGet, "/memory/sections", "", "alice"); w.Code != http.StatusInternalServerError {
-		t.Fatalf("sections with the cloud down = %d; want 500", w.Code)
+		t.Fatalf("sections on closed db = %d; want 500", w.Code)
 	}
 }
 
@@ -373,19 +322,17 @@ func TestReadinessValidationStatusAndErrors(t *testing.T) {
 		}
 	}
 
-	// Seed a valid v2 summary and 5 topic cards to verify bounds and readiness.
-	e.cloud.put("alice", memorydomain.GlobalSummaryRelPath, []byte(validSummary))
+	// Seed 5 global cards in DB to verify derived summary, bounds, and readiness.
 	for i := range 5 {
-		name := memorydomain.GlobalCardsPrefix + "card-" + string(rune('1'+i)) + ".md"
-		e.cloud.put("alice", name, []byte("---\nid: \"c"+string(rune('1'+i))+"\"\ntitle: \"Card\"\nsummary: \"Sum\"\norigin: \"background\"\n---\nbody\n"))
+		ch := string(rune('1' + i))
+		seedCard(t, e, "alice", memorydomain.GlobalCardsPrefix+"card-"+ch+".md", "c-"+ch, "Card "+ch, "Summary "+ch, "body "+ch)
 	}
 
-	// Default threshold (20): valid summary and max_thread_count=5, not yet ready.
+	// Default threshold (20): valid derived summary and max_thread_count=5, not yet ready.
 	w = do(h, http.MethodGet, "/memory/readiness", "", "alice")
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Ready || got.MaxThreadCount != 5 || !got.ValidSummary {
 		t.Fatalf("readiness default = %d %+v", w.Code, got)
 	}
-	// Threshold 1..5 -> ready=true; threshold 4096 -> valid param, ready=false.
 	w = do(h, http.MethodGet, "/memory/readiness?min_consolidated_threads=5", "", "alice")
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.Ready {
 		t.Fatalf("readiness min=5 = %d %+v", w.Code, got)
@@ -399,55 +346,43 @@ func TestReadinessValidationStatusAndErrors(t *testing.T) {
 		t.Fatalf("readiness min=4096 = %d %+v", w.Code, got)
 	}
 
-	// Cloud read failure maps to 503 without leaking raw error text.
-	e.cloud.readErr = errors.New("cloud unavailable")
+	// Store failure maps to 503 without leaking raw error text.
+	if err := e.db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if w := do(h, http.MethodGet, "/memory/readiness", "", "alice"); w.Code != http.StatusServiceUnavailable ||
-		!strings.Contains(w.Body.String(), "memory service unavailable") || strings.Contains(w.Body.String(), "cloud unavailable") {
+		!strings.Contains(w.Body.String(), "memory service unavailable") {
 		t.Fatalf("readiness failure = %d %s; want 503 generic message", w.Code, w.Body)
 	}
 }
 
-func TestResetSuccessBusyAndUnavailable(t *testing.T) {
+func TestResetSuccessAndUnavailable(t *testing.T) {
 	e, h := newEnv(t, true)
 
 	if w := do(h, http.MethodDelete, "/memory", "", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("signed out delete = %d; want 401", w.Code)
 	}
 
-	e.cloud.put("alice", memorydomain.SummaryFile, []byte(validSummary))
+	seedCard(t, e, "alice", memorydomain.GlobalCardsPrefix+"pref.md", "c-1", "Pref", "Summary", "Body")
 	if w := do(h, http.MethodDelete, "/memory", "", "alice"); w.Code != http.StatusNoContent {
 		t.Fatalf("reset = %d %s; want 204", w.Code, w.Body)
 	}
-	if _, _, err := e.cloud.Read(t.Context(), "alice", memorydomain.SummaryFile); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("summary after reset: err = %v; want fs.ErrNotExist", err)
+	var got struct {
+		MaxThreadCount int  `json:"max_thread_count"`
+		ValidSummary   bool `json:"valid_summary"`
+	}
+	w := do(h, http.MethodGet, "/memory/readiness", "", "alice")
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.MaxThreadCount != 0 || got.ValidSummary {
+		t.Fatalf("readiness after reset = %d %+v; want 0 cards and invalid summary", w.Code, got)
 	}
 
-	// A live reset item on the owner's lane makes a concurrent reset return 409 ErrBusy.
-	payload, err := json.Marshal(memoryapp.Task{Owner: "alice"})
-	if err != nil {
+	// Store failure during reset maps to 503 without leaking raw error text.
+	if err := e.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	err = e.db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
-		_, _, err := e.queue.EnqueueTx(ctx, tx, workapp.EnqueueReq{
-			Kind:    memoryapp.KindReset,
-			Key:     workdomain.DedupeKey("alice"),
-			Payload: payload,
-			Due:     e.clock.Now().Add(time.Minute),
-		})
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w := do(h, http.MethodDelete, "/memory", "", "alice"); w.Code != http.StatusConflict {
-		t.Fatalf("busy reset = %d %s; want 409", w.Code, w.Body)
-	}
-
-	// Cloud failure during reset maps to 503 without leaking raw error text.
-	e.cloud.listErr = errors.New("cloud down")
 	if w := do(h, http.MethodDelete, "/memory", "", "bob"); w.Code != http.StatusServiceUnavailable ||
-		!strings.Contains(w.Body.String(), "memory service unavailable") || strings.Contains(w.Body.String(), "cloud down") {
-		t.Fatalf("reset cloud failure = %d %s; want 503 generic message", w.Code, w.Body)
+		!strings.Contains(w.Body.String(), "memory service unavailable") {
+		t.Fatalf("reset db failure = %d %s; want 503 generic message", w.Code, w.Body)
 	}
 }
 

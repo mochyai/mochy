@@ -35,9 +35,9 @@ func pinNames(linked []SectionInfo) []string {
 	return out
 }
 
-// writableGuide is the guide of a run that can write memory in the cloud space.
+// writableGuide is the guide of a run that has memory tools.
 func writableGuide() string {
-	g, _ := ForegroundAccessGuide("", true, true)
+	g, _ := ForegroundAccessGuide(true)
 	return g
 }
 

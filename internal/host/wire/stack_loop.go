@@ -13,7 +13,7 @@ import (
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxtool "github.com/mochyai/mochy/internal/inbox/tool"
-	"github.com/mochyai/mochy/internal/inject"
+	memorytool "github.com/mochyai/mochy/internal/memory/tool"
 	monitortool "github.com/mochyai/mochy/internal/monitor/tool"
 	"github.com/mochyai/mochy/internal/netguard"
 	runapp "github.com/mochyai/mochy/internal/run/app"
@@ -74,6 +74,7 @@ func (s *stack) buildTools(ctx context.Context, plan hostdomain.DeploymentPlan, 
 		Clock:         s.Clock,
 	})...)
 	tools = append(tools, monitortool.Tools(s.Monitor)...)
+	tools = append(tools, memorytool.Tools(s.MemoryCards)...)
 	tools = append(tools, titlestool.New(s.Titles))
 	s.Tools, err = toolsapp.RegisterTools(ctx, toolsapp.Deps{Clock: s.Clock, Worlds: s.Worlds, Resolve: world, Images: s.Files.Keys, YieldAfter: toolsdomain.ExecYieldDefault}, tools)
 	return err
@@ -121,28 +122,21 @@ func (s *stack) buildDriver(tx runapp.Stores, world *envapp.ResolveWorld) *loopa
 		Clock:             s.Clock,
 		Batches:           s.Batches,
 		EpochContributors: s.epochContributors(),
-		HostScope:         s.memoryDir,
 		Metrics:           s.metrics,
 		Tracer:            s.tracer,
 	}
 	if s.Memory != nil {
-		opts.PathPolicy = s.Memory
 		opts.RebakePolicy = loopdomain.ScopeRebakePolicy
 	}
-	return loopapp.NewDriver(p, tx.Loop(), s.contributors(), toolrt.Exec(s.Tools.Execute), opts)
-}
-
-// contributors are the boundary injectors (todo reminder).
-func (s *stack) contributors() []inject.Contributor {
-	return []inject.Contributor{toolsapp.NewTodoReminder()}
+	return loopapp.NewDriver(p, tx.Loop(), toolrt.Exec(s.Tools.Execute), opts)
 }
 
 // epochContributors are memory's static epoch fragments where memory is on.
-func (s *stack) epochContributors() []inject.EpochContributor {
+func (s *stack) epochContributors() []loopapp.EpochContributor {
 	if s.Memory == nil {
 		return nil
 	}
-	return []inject.EpochContributor{s.Memory}
+	return []loopapp.EpochContributor{s.Memory}
 }
 
 // envDialer freezes the environment at assembly and applies NO_PROXY to

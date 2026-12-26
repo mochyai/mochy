@@ -163,15 +163,16 @@ func (e *ExecEnvState) Clone() *ExecEnvState {
 // run's agent loads and MemoryReadOnly says the epoch's memory guide is the
 // one for a run that cannot write files.
 type EnvState struct {
-	Skills         []SkillSummary      `json:"skills,omitempty"`
-	SavedAgents    []PresetSummary     `json:"saved_agents,omitempty"`
-	ImageModels    []ImageModelSummary `json:"image_models,omitempty"`
-	CloudSpace     CloudSpaceState     `json:"cloud_space"`
-	ExecEnv        *ExecEnvState       `json:"exec_env,omitempty"`
-	WebMonth       string              `json:"web_month,omitempty"`
-	MemoryEnabled  bool                `json:"memory_enabled,omitempty"`
-	MemorySections []string            `json:"memory_sections,omitempty"`
-	MemoryReadOnly bool                `json:"memory_read_only,omitempty"`
+	Skills             []SkillSummary      `json:"skills,omitempty"`
+	SavedAgents        []PresetSummary     `json:"saved_agents,omitempty"`
+	ImageModels        []ImageModelSummary `json:"image_models,omitempty"`
+	CloudSpace         CloudSpaceState     `json:"cloud_space"`
+	ExecEnv            *ExecEnvState       `json:"exec_env,omitempty"`
+	WebMonth           string              `json:"web_month,omitempty"`
+	MemoryEnabled      bool                `json:"memory_enabled,omitempty"`
+	MemorySections     []string            `json:"memory_sections,omitempty"`
+	MemoryReadOnly     bool                `json:"memory_read_only,omitempty"`
+	MemoryGuideVersion int                 `json:"memory_guide_version,omitempty"`
 }
 
 // ContextEpoch is the immutable prefix baseline of one compaction epoch:

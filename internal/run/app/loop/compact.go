@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -15,7 +17,6 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 
 // PurposeCompaction is the usage purpose of a summary request.
@@ -156,13 +157,14 @@ func (a *attempt) summarize(ctx context.Context, cut int) (string, error) {
 	if b.Release != nil {
 		defer b.Release()
 	}
-	activeContrib, gateErr := a.activeEpochContributors(ctx, nil)
+	a.mu.Lock()
+	toolNames := slices.Sorted(maps.Keys(a.activeTraits))
+	a.mu.Unlock()
+	activeContrib, readOnly, gateErr := a.activeEpochContributors(ctx, nil, toolNames)
 	a.mu.Lock()
 	entries := a.timeline()
 	folded := domain.FoldContext(entries)
-	_, hasWrite := a.activeTraits[toolsdomain.ToolWrite]
-	_, hasEdit := a.activeTraits[toolsdomain.ToolEdit]
-	wantMem := domain.ResolveMemoryScope(a.spec.Config.Mode, folded, len(activeContrib) > 0, a.spec.Config.MemorySections, !hasWrite && !hasEdit)
+	wantMem := domain.ResolveMemoryScope(a.spec.Config.Mode, folded, len(activeContrib) > 0, a.spec.Config.MemorySections, readOnly)
 	plan, err := domain.CompileContext(domain.CompileInput{
 		Entries:               entries,
 		Segment:               a.segment,

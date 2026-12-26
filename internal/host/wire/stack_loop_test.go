@@ -15,8 +15,8 @@ import (
 	"time"
 
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
+	msgwire "github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/netguard"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
@@ -47,15 +47,11 @@ func TestStackToolsAndReminderGate(t *testing.T) {
 				t.Errorf("tool %q not registered", n)
 			}
 		}
-		c := s.contributors()
-		if len(c) != 1 {
-			t.Fatalf("contributors = %d, want the todo reminder", len(c))
-		}
-		// The gate is the run's own tools, which the loop passes down; it
-		// reads no run.
-		nodes, err := c[0].Contribute(ctx, inject.Req{FirstOfRun: true, Run: "r-unknown", Owner: "o", Branch: "b"})
-		if err != nil || len(nodes) != 0 {
-			t.Fatalf("reminder for a run without update_plan = %d nodes, %v; want none", len(nodes), err)
+		// The gate is the run's own tools, which the loop passes down directly
+		// to toolsapp.TodoReminder without reading any run state.
+		nodes := toolsapp.TodoReminder(true, nil, nil, msgwire.NodeRef{})
+		if len(nodes) != 0 {
+			t.Fatalf("reminder for a run without update_plan = %d nodes; want none", len(nodes))
 		}
 	})
 }

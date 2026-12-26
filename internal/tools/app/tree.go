@@ -94,9 +94,6 @@ func runTree(ctx context.Context, space CloudSpace, sc toolrt.Scope, args string
 	if !perms.AllowNativeFS {
 		return "", nil, errNativeFSDenied
 	}
-	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
-		return "", nil, fmt.Errorf("%w: world paths are outside run policy", toolrt.ErrPathDenied)
-	}
 	if !hasWorld(sc.World) {
 		return "", nil, domain.ErrNeedsWorld
 	}

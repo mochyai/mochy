@@ -102,10 +102,6 @@ func (a *attempt) runRound(ctx context.Context, sess *roundSession, plan *domain
 		return rebind, nil
 	}
 
-	policy, err := a.resolvePathPolicy(ctx)
-	if err != nil {
-		return rebind, fmt.Errorf("resolve path policy: %w", err)
-	}
 	a.mu.Lock()
 	// The batch opens before its executions are taken, so a send-now
 	// moves a call still starting too.
@@ -114,7 +110,7 @@ func (a *attempt) runRound(ctx context.Context, sess *roundSession, plan *domain
 	for i := range out.ToolCalls {
 		keys[i] = domain.CallKey{Node: a.view.LastNode, Ordinal: i}
 	}
-	err = a.prepare(ctx, keys, declared, policy)
+	err = a.prepare(ctx, keys, declared)
 	a.mu.Unlock()
 	if err != nil {
 		return rebind, err

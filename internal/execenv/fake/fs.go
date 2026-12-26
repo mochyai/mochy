@@ -213,18 +213,10 @@ func (f fsys) Write(ctx context.Context, t execenv.Target, data []byte, g execen
 	if err := checkGuard(t.Path, g); err != nil {
 		return "", err
 	}
-	var ver execenv.Version
-	if err := execenv.CommitAround(ctx, func() error {
-		if err := os.MkdirAll(filepath.Dir(t.Path), 0o755); err != nil {
-			return err
-		}
-		var err error
-		ver, err = writeFile(t.Path, data)
-		return err
-	}); err != nil {
+	if err := os.MkdirAll(filepath.Dir(t.Path), 0o755); err != nil {
 		return "", err
 	}
-	return ver, nil
+	return writeFile(t.Path, data)
 }
 
 func writeFile(path string, data []byte) (execenv.Version, error) {
@@ -278,9 +270,7 @@ func (f fsys) Remove(ctx context.Context, t execenv.Target, g execenv.Guard) err
 	} else if err := checkGuard(t.Path, g); err != nil {
 		return err
 	}
-	return execenv.CommitAround(ctx, func() error {
-		return os.Remove(t.Path)
-	})
+	return os.Remove(t.Path)
 }
 
 func (f fsys) ReadDir(ctx context.Context, t execenv.Target) ([]execenv.Info, error) {
@@ -370,19 +360,17 @@ func (f fsys) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dst
 			return err
 		}
 	}
-	return execenv.CommitAround(ctx, func() error {
-		if err := os.MkdirAll(filepath.Dir(dst.Path), 0o755); err != nil {
-			return err
+	if err := os.MkdirAll(filepath.Dir(dst.Path), 0o755); err != nil {
+		return err
+	}
+	if dstGuard == execenv.CreateIfAbsent() && !srcInfo.IsDir() {
+		if err := os.Link(src.Path, dst.Path); err == nil {
+			return os.Remove(src.Path)
+		} else if errors.Is(err, fs.ErrExist) {
+			return execenv.ErrVersionConflict
 		}
-		if dstGuard == execenv.CreateIfAbsent() && !srcInfo.IsDir() {
-			if err := os.Link(src.Path, dst.Path); err == nil {
-				return os.Remove(src.Path)
-			} else if errors.Is(err, fs.ErrExist) {
-				return execenv.ErrVersionConflict
-			}
-		}
-		return os.Rename(src.Path, dst.Path)
-	})
+	}
+	return os.Rename(src.Path, dst.Path)
 }
 
 const maxFakeGrepOutput = 2 << 20

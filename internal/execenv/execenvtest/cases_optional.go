@@ -2,7 +2,6 @@ package execenvtest
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -163,18 +162,6 @@ func TestRenamer(t *testing.T, newSubject func(t *testing.T) Subject) {
 		wantErr(t, "Rename stale srcGuard", err, execenv.ErrVersionConflict)
 		if got, ok := readFile(t, wd.w, "src.txt"); !ok || got != "hello" {
 			t.Fatalf("src after failed guard = %q (ok=%v)", got, ok)
-		}
-
-		blocked := execenv.WithCommitCheck(ctx, func(context.Context, func() error) error {
-			return fs.ErrPermission
-		})
-		err = ren.Rename(blocked, src, dst, execenv.IfVersion(v1), execenv.CreateIfAbsent())
-		wantErr(t, "Rename denied at commit", err, fs.ErrPermission)
-		if got, ok := readFile(t, wd.w, "src.txt"); !ok || got != "hello" {
-			t.Fatalf("src after denied rename = %q (ok=%v)", got, ok)
-		}
-		if _, ok := readFile(t, wd.w, "nested/dst.txt"); ok {
-			t.Fatal("denied rename published the destination")
 		}
 
 		// Valid source guard + CreateIfAbsent creates missing parent dirs and moves file.

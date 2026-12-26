@@ -22,7 +22,6 @@ import (
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
-	toolsapp "github.com/mochyai/mochy/internal/tools/app"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -39,6 +38,35 @@ func (s *Service) failed(ctx context.Context, err error) workdomain.Outcome {
 	return workapp.Fail(err, nil)
 }
 
+// maintainFailed records bounded exponential failure backoff in memory_state
+// inside its own fresh transaction (outside work.End so LockScope is never
+// acquired while holding a work_items row lock) before returning the retryable
+// failure outcome.
+func (s *Service) maintainFailed(ctx context.Context, t Task, err error) workdomain.Outcome {
+	if s.d.DB != nil && s.d.Bind != nil {
+		now := s.d.Clock.Now()
+		if berr := s.d.DB.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
+			r := s.d.Bind(tx)
+			if err := r.V2.LockScope(t.Owner, t.ScopeID); err != nil {
+				return err
+			}
+			on, err := r.V2.SettingsEnabled(txCtx, t.Owner)
+			if err != nil || !on {
+				return err
+			}
+			st, _, err := r.V2.GetState(t.Owner, t.ScopeID)
+			if err != nil || st.ResetEpoch != t.Epoch {
+				return err
+			}
+			_, err = r.V2.RecordRunFailure(t.Owner, t.ScopeID, now.Add(domain.ComputeBackoff(st.FailCount+1)), now)
+			return err
+		}); berr != nil {
+			s.d.Log.WarnContext(ctx, "memory: record maintain failure backoff", "owner", t.Owner, "err", berr)
+		}
+	}
+	return s.failed(ctx, err)
+}
+
 var errSlotContended = errors.New("memory: maintenance slot or target changed before commit")
 
 // Maintain is the single-owner background maintenance work handler
@@ -49,23 +77,18 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 		return invalidOutcome
 	}
 	var (
-		enabled    bool
-		chosen     string
-		st         domain.MemoryState
-		anchoredGS domain.GardenState
+		enabled bool
+		chosen  string
+		st      domain.MemoryState
 	)
 	if err := s.tx.do(ctx, func(r Repos) error {
-		enabled, chosen, st, anchoredGS = false, "", domain.MemoryState{}, domain.GardenState{}
+		enabled, chosen, st = false, "", domain.MemoryState{}
 		set, _, err := r.Settings.Get(ctx, t.Owner)
 		if err != nil {
 			return err
 		}
 		enabled, chosen = set.Enabled(), set.Model()
 		st, _, err = r.V2.GetState(t.Owner, t.ScopeID)
-		if err != nil {
-			return err
-		}
-		anchoredGS, err = r.V2.GetGardenState(t.Owner, t.ScopeID)
 		return err
 	}); err != nil {
 		return s.failed(ctx, err)
@@ -73,31 +96,34 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 	if !enabled {
 		return succeededOutcome
 	}
+	if s.d.Cards != nil {
+		if err := s.d.Cards.EnsureSeeded(ctx, t.Owner, t.ScopeID); err != nil {
+			return s.maintainFailed(ctx, t, err)
+		}
+	}
 	now := s.d.Clock.Now()
 	if st.ActiveRunID != "" {
 		alive, err := s.runAlive(ctx, st)
 		if err != nil {
-			return s.failed(ctx, err)
+			return s.maintainFailed(ctx, t, err)
 		}
 		if alive {
 			return succeededOutcome
 		}
 		// The holder ended without its RunEnded reaching memory: free the slot,
-		// clear any matching gardener active_run_id, enqueue a summary refresh
-		// in the same Tx, and keep its cursor intact.
+		// record exponential backoff, clear any matching gardener active_run_id,
+		// and reconcile GardenState inline from DB cards.
 		staleRun := st.ActiveRunID
 		var (
 			nextSt   domain.MemoryState
-			nextGS   domain.GardenState
 			released bool
 		)
-		if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-			nextSt, nextGS, released = domain.MemoryState{}, domain.GardenState{}, false
+		if err := s.d.DB.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
+			nextSt, released = domain.MemoryState{}, false
 			r := s.d.Bind(tx)
 			if err := r.V2.LockScope(t.Owner, t.ScopeID); err != nil {
 				return err
 			}
-			var err error
 			curSt, _, err := r.V2.GetState(t.Owner, t.ScopeID)
 			if err != nil {
 				return err
@@ -106,33 +132,29 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 			if err != nil || !released {
 				return err
 			}
-			// Record bounded exponential failure backoff when a librarian run
-			// disappears without RunEnded reaching memory so repeated crashes
-			// cannot spin in a zero-delay retry loop.
 			if _, err := r.V2.RecordRunFailure(t.Owner, t.ScopeID, now.Add(domain.ComputeBackoff(curSt.FailCount+1)), now); err != nil {
 				return err
 			}
-			nextGS, err = r.V2.GetGardenState(t.Owner, t.ScopeID)
+			gs, err := r.V2.GetGardenState(t.Owner, t.ScopeID)
 			if err != nil {
 				return err
 			}
-			if nextGS.ActiveRunID == staleRun {
-				nextGS.ActiveRunID = ""
-				if err := r.V2.SaveGardenState(t.Owner, t.ScopeID, nextGS); err != nil {
+			if gs.ActiveRunID == staleRun {
+				gs.ActiveRunID = ""
+				if err := r.V2.SaveGardenState(t.Owner, t.ScopeID, gs); err != nil {
 					return err
 				}
 			}
-			nextSt, _, err = r.V2.GetState(t.Owner, t.ScopeID)
-			if err != nil {
+			if _, _, err := reconcileGardenIn(txCtx, tx, r.V2, nil, t.Owner, t.ScopeID, curSt.ResetEpoch, now, false); err != nil {
 				return err
 			}
-			return s.scheduleRefreshTx(ctx, tx, t.Owner, t.ScopeID, nextSt.ResetEpoch, now)
+			nextSt, _, err = r.V2.GetState(t.Owner, t.ScopeID)
+			return err
 		}); err != nil {
-			return s.failed(ctx, err)
+			return s.maintainFailed(ctx, t, err)
 		}
 		if released {
 			st = nextSt
-			anchoredGS = nextGS
 		}
 	}
 	// Respect failure backoff, probing at least once per ProbePeriod.
@@ -142,42 +164,21 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 	// The owner's foreground conversation goes first.
 	busy, err := s.foregroundBusy(ctx, t.Owner)
 	if err != nil {
-		return s.failed(ctx, err)
+		return s.maintainFailed(ctx, t, err)
 	}
 	if busy {
 		return s.retryAt(ctx, t, st.ResetEpoch, now.Add(domain.ForegroundYield))
 	}
 
-	if err := s.settleGlobalDir(ctx, t.Owner, t.ScopeID, st.ResetEpoch); errors.Is(err, domain.ErrEpochMismatch) {
-		return succeededOutcome
-	} else if err != nil {
-		return s.failed(ctx, err)
-	}
-	if err := s.ensureLegacyMigrated(ctx, t.Owner, t.ScopeID, st.ResetEpoch); errors.Is(err, domain.ErrEpochMismatch) {
-		return succeededOutcome
-	} else if err != nil {
-		return s.failed(ctx, err)
-	}
 	if err := s.runPendingBackfill(ctx, t.Owner, t.ScopeID, st.ResetEpoch, now); errors.Is(err, domain.ErrEpochMismatch) {
 		return succeededOutcome
 	} else if err != nil {
-		return s.failed(ctx, err)
-	}
-	listed, err := s.d.Cloud.List(ctx, t.Owner)
-	if err != nil {
-		return s.failed(ctx, err)
-	}
-	explicitDiffs, handed, err := s.absorbManualEditsWithListed(ctx, t.Owner, t.ScopeID, st.ResetEpoch, listed)
-	if errors.Is(err, domain.ErrEpochMismatch) {
-		return succeededOutcome
-	}
-	if err != nil {
-		return s.failed(ctx, err)
+		return s.maintainFailed(ctx, t, err)
 	}
 
 	fixedModel, err := s.fixedMaintenanceModel(ctx, t.Owner, chosen)
 	if err != nil {
-		return s.failed(ctx, err)
+		return s.maintainFailed(ctx, t, err)
 	}
 	var (
 		fallbackLoaded bool
@@ -196,32 +197,29 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 		return fallbackModel, nil
 	}
 	waiting := false
-	// Priority 1 (explicit manual summary edits) always precedes Gardener so
-	// unhanded user edits are absorbed first. When no manual edits are pending,
-	// Priority 2 gives a due Gardener pass anti-starvation priority over
-	// incremental cursors.
-	if len(explicitDiffs) == 0 && s.d.Admission != nil {
-		gardenPlan, err := s.planGardenPass(ctx, t.Owner, t.ScopeID, st.ResetEpoch, anchoredGS, listed, now)
+	// Give a due Gardener pass anti-starvation priority over incremental cursors.
+	if s.d.Admission != nil {
+		gardenPlan, err := s.planGardenPass(ctx, t.Owner, t.ScopeID, st.ResetEpoch, now)
 		if errors.Is(err, domain.ErrEpochMismatch) {
 			return succeededOutcome
 		}
 		if err != nil {
-			return s.failed(ctx, err)
+			return s.maintainFailed(ctx, t, err)
 		}
 		if gardenPlan.due {
-			m, err := s.resolveModelForManualEdit(ctx, t.Owner, fixedModel, loadFallback)
+			m, err := s.resolveModelForGarden(ctx, t.Owner, fixedModel, loadFallback)
 			if err != nil {
-				return s.failed(ctx, err)
+				return s.maintainFailed(ctx, t, err)
 			}
 			if m == "" {
 				waiting = true
 			} else {
 				prompt := domain.BuildGardenUserPrompt(gardenPlan.obs)
-				if err := s.dispatchGarden(ctx, in.Lease, t.Owner, t.ScopeID, st.ResetEpoch, m, prompt); err != nil {
+				if err := s.dispatchGarden(ctx, in.Lease, t.Owner, t.ScopeID, st.ResetEpoch, gardenPlan.cardsRev, m, prompt); err != nil {
 					if errors.Is(err, domain.ErrEpochMismatch) {
 						return succeededOutcome
 					}
-					return s.failed(ctx, err)
+					return s.maintainFailed(ctx, t, err)
 				}
 				return succeededOutcome
 			}
@@ -237,10 +235,30 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 		return s.failed(ctx, err)
 	}
 	var (
-		plan  *pullPlan
-		model string
+		plan      *pullPlan
+		model     string
+		treeCache = map[kernel.TreeID]convdomain.TreeMap{}
 	)
 	for _, c := range due {
+		if s.d.Conv != nil && s.d.BindRead != nil {
+			var eligible bool
+			if err := s.d.DB.Read(ctx, func(rctx context.Context, sn store.Snapshot) error {
+				var rerr error
+				eligible, rerr = s.branchEligibleRead(rctx, sn, s.d.BindRead(sn), t.Owner, c.BranchID, treeCache)
+				return rerr
+			}); err != nil {
+				return s.failed(ctx, err)
+			}
+			if !eligible {
+				if err := s.tx.do(ctx, func(r Repos) error {
+					_, err := r.V2.MarkCursorClosed(t.Owner, t.ScopeID, c.BranchID)
+					return err
+				}); err != nil {
+					return s.failed(ctx, err)
+				}
+				continue
+			}
+		}
 		p, alive, err := s.planPullRange(ctx, t.Owner, c)
 		if err != nil {
 			return s.failed(ctx, err)
@@ -291,7 +309,6 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 			return s.failed(ctx, err)
 		}
 		if m == "" {
-			// No text model available for this branch yet: keep it due.
 			waiting = true
 			continue
 		}
@@ -299,28 +316,65 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 		model = m
 		break
 	}
-	if plan == nil && len(explicitDiffs) > 0 {
-		m, err := s.resolveModelForManualEdit(ctx, t.Owner, fixedModel, loadFallback)
-		if err != nil {
-			return s.failed(ctx, err)
-		}
-		if m == "" {
-			waiting = true
-		} else {
-			model = m
-		}
-	}
-	if (plan == nil && len(explicitDiffs) == 0) || model == "" {
+	if plan == nil || model == "" {
 		return s.rescheduleRest(ctx, t, st.ResetEpoch, waiting)
 	}
-	prompt := buildMaintenancePrompt(plan, explicitDiffs)
-	if err := s.dispatchLibrarian(ctx, in.Lease, t.Owner, t.ScopeID, st.ResetEpoch, model, plan, handed, prompt); err != nil {
+	prompt := buildMaintenancePrompt(plan)
+	if err := s.dispatchLibrarian(ctx, in.Lease, t.Owner, t.ScopeID, st.ResetEpoch, model, plan, prompt); err != nil {
 		if errors.Is(err, domain.ErrEpochMismatch) {
 			return succeededOutcome
 		}
 		return s.failed(ctx, err)
 	}
 	return succeededOutcome
+}
+
+// runPendingBackfill executes a durable FirstEnable cold-start backfill if
+// pendingBackfillKey is set, registering cursors for recent visible non-hidden
+// branches via run/app.SessionReads and clearing the marker in the same Tx.
+func (s *Service) runPendingBackfill(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64, now time.Time) error {
+	var (
+		pending  bool
+		hasPrior bool
+	)
+	if err := s.tx.do(ctx, func(r Repos) error {
+		pending, hasPrior = false, false
+		var err error
+		pending, err = r.V2.Migrated(o, scopeID, pendingBackfillKey)
+		if err != nil || !pending {
+			return err
+		}
+		n, err := r.V2.CountCards(o, scopeID)
+		if err != nil {
+			return err
+		}
+		hasPrior = n > 0
+		return nil
+	}); err != nil || !pending {
+		return err
+	}
+
+	var branches []kernel.BranchID
+	if !hasPrior && s.cfg.MaxRolloutAgeDays > 0 && s.cfg.GenerateMemories && s.d.Sessions != nil {
+		from := now.Add(-time.Duration(s.cfg.MaxRolloutAgeDays) * 24 * time.Hour)
+		var err error
+		branches, err = s.d.Sessions.RecentVisibleBranches(ctx, o, from, domain.ScanLimit)
+		if err != nil {
+			return err
+		}
+	}
+	return s.inEpoch(ctx, o, scopeID, expectedEpoch, func(txCtx context.Context, tx store.Tx, repos Repos, _ domain.MemoryState) error {
+		treeCache := map[kernel.TreeID]convdomain.TreeMap{}
+		for _, br := range branches {
+			if err := s.ensureCursorInWithCache(txCtx, tx, repos, o, scopeID, br, treeCache); err != nil {
+				return err
+			}
+			if _, err := repos.V2.ScheduleBranchDue(o, scopeID, br, now); err != nil {
+				return err
+			}
+		}
+		return repos.V2.UnmarkMigrated(o, scopeID, pendingBackfillKey)
+	})
 }
 
 // retryAt sets the owner's maintain item to at under LockScope and reset_epoch
@@ -355,7 +409,6 @@ func (s *Service) rescheduleRest(ctx context.Context, t Task, epoch int64, waiti
 		now := s.d.Clock.Now()
 		at := *next
 		if waiting {
-			// Retried after a probe period, not in a hot loop.
 			at = later(at, now.Add(domain.ProbePeriod))
 		}
 		if st.BackoffUntil != nil && st.BackoffUntil.After(now) {
@@ -399,10 +452,10 @@ func (s *Service) resolveModelForBranch(ctx context.Context, o kernel.OwnerID, f
 	return loadFallback()
 }
 
-// resolveModelForManualEdit resolves the model for a manual-edit-only pass
-// (no branch attached): fixed model -> latest active visible branch's text
-// model -> deployment default agent model.
-func (s *Service) resolveModelForManualEdit(ctx context.Context, o kernel.OwnerID, fixedModel string, loadFallback func() (string, error)) (string, error) {
+// resolveModelForGarden resolves the model for a gardener pass (no branch
+// attached): fixed model -> latest active visible branch's text model ->
+// deployment default agent model.
+func (s *Service) resolveModelForGarden(ctx context.Context, o kernel.OwnerID, fixedModel string, loadFallback func() (string, error)) (string, error) {
 	if fixedModel != "" {
 		return fixedModel, nil
 	}
@@ -499,16 +552,9 @@ func (s *Service) planPullRange(ctx context.Context, o kernel.OwnerID, c domain.
 	return pullPlan{branch: c.BranchID, RangeProbe: probe}, true, nil
 }
 
-func buildMaintenancePrompt(p *pullPlan, explicitDiffs []string) string {
+func buildMaintenancePrompt(p *pullPlan) string {
 	var b strings.Builder
 	b.WriteString("Perform incremental memory maintenance.\n\n")
-	if len(explicitDiffs) > 0 {
-		b.WriteString("## Explicit Manual Summary Edits\n")
-		for _, d := range explicitDiffs {
-			b.WriteString(d)
-			b.WriteString("\n\n")
-		}
-	}
 	if p == nil {
 		b.WriteString("No new conversation range in this pass.\n")
 		return b.String()
@@ -526,14 +572,14 @@ type hiddenDispatchSpec struct {
 	tools          []string
 	prompt         string
 	target         domain.ActiveTarget
-	handed         map[string]domain.HandedEdit
 	checkTx        func(Repos, domain.MemoryState, time.Time) error
 	afterAcquireTx func(Repos, kernel.RunID, time.Time) error
 }
 
-// dispatchLibrarian prepares the hidden incremental librarian run and commits
-// admission + slot acquisition atomically inside one fenced transaction.
-func (s *Service) dispatchLibrarian(ctx context.Context, lease kernel.LeaseRef, o kernel.OwnerID, scopeID string, epoch int64, model string, p *pullPlan, handed map[string]domain.HandedEdit, prompt string) error {
+// dispatchLibrarian prepares the hidden incremental librarian run (memory +
+// sessions tools only) and commits admission + slot acquisition atomically
+// inside one fenced transaction.
+func (s *Service) dispatchLibrarian(ctx context.Context, lease kernel.LeaseRef, o kernel.OwnerID, scopeID string, epoch int64, model string, p *pullPlan, prompt string) error {
 	var target domain.ActiveTarget
 	if p != nil {
 		target = domain.ActiveTarget{Branch: p.branch, ToSeq: p.ToSeq}
@@ -541,12 +587,11 @@ func (s *Service) dispatchLibrarian(ctx context.Context, lease kernel.LeaseRef, 
 	return s.dispatchHiddenRun(ctx, lease, o, scopeID, epoch, model, hiddenDispatchSpec{
 		keyPrefix: "memory-maintain",
 		presetID:  rundomain.MaintenancePresetID,
-		instr:     domain.LibrarianSystemPrompt(s.d.Cloud.LocalRoot()),
-		tools:     []string{toolsapp.GroupFS, tool.GroupSessions},
+		instr:     domain.LibrarianSystemPrompt(),
+		tools:     []string{tool.GroupMemory, tool.GroupSessions},
 		prompt:    prompt,
 		target:    target,
-		handed:    handed,
-		checkTx: func(r Repos, st domain.MemoryState, _ time.Time) error {
+		checkTx: func(r Repos, _ domain.MemoryState, _ time.Time) error {
 			if p != nil {
 				cur, ok, err := r.V2.GetCursor(o, scopeID, p.branch)
 				if err != nil {
@@ -556,28 +601,26 @@ func (s *Service) dispatchLibrarian(ctx context.Context, lease kernel.LeaseRef, 
 					return errSlotContended
 				}
 			}
-			for rel, h := range handed {
-				if st.LastTokens[rel] != h.BaseToken {
-					return errSlotContended
-				}
-			}
 			return nil
 		},
 	})
 }
 
-// dispatchGarden prepares a hidden global gardener run (fs tools only, using
-// MaintenancePresetID for N-1 rolling-deploy compatibility) and re-verifies
-// GardenState due-ness atomically under LockScope before admitting and recording
-// gs.ActiveRunID.
-func (s *Service) dispatchGarden(ctx context.Context, lease kernel.LeaseRef, o kernel.OwnerID, scopeID string, epoch int64, model, prompt string) error {
+// dispatchGarden prepares a hidden global gardener run (memory tools only,
+// using MaintenancePresetID for rolling-deploy compatibility) and re-verifies
+// both cards_rev and GardenState due-ness atomically under LockScope before
+// admitting and recording gs.ActiveRunID.
+func (s *Service) dispatchGarden(ctx context.Context, lease kernel.LeaseRef, o kernel.OwnerID, scopeID string, epoch, expectedCardsRev int64, model, prompt string) error {
 	return s.dispatchHiddenRun(ctx, lease, o, scopeID, epoch, model, hiddenDispatchSpec{
 		keyPrefix: "memory-garden",
 		presetID:  rundomain.MaintenancePresetID,
-		instr:     domain.GardenerSystemPrompt(s.d.Cloud.LocalRoot()),
-		tools:     []string{toolsapp.GroupFS},
+		instr:     domain.GardenerSystemPrompt(),
+		tools:     []string{tool.GroupMemory},
 		prompt:    prompt,
-		checkTx: func(r Repos, _ domain.MemoryState, now time.Time) error {
+		checkTx: func(r Repos, st domain.MemoryState, now time.Time) error {
+			if st.CardsRev != expectedCardsRev {
+				return errSlotContended
+			}
 			gs, err := r.V2.GetGardenState(o, scopeID)
 			if err != nil {
 				return err
@@ -599,8 +642,8 @@ func (s *Service) dispatchGarden(ctx context.Context, lease kernel.LeaseRef, o k
 }
 
 // dispatchHiddenRun prepares the hidden maintenance run outside the write
-// transaction and then atomically locks memory_state, re-verifies epoch, reset
-// state, slot, and spec.checkTx, admits the hidden run via Admission.AdmitIn,
+// transaction and then atomically locks memory_state, re-verifies settings,
+// epoch, slot, and spec.checkTx, admits the hidden run via Admission.AdmitIn,
 // and acquires the slot in a single transaction. If TryAcquireActiveRun returns
 // acquired=false, returning errSlotContended rolls back the entire transaction
 // (leaving zero orphan tree or run).
@@ -645,7 +688,7 @@ func (s *Service) dispatchHiddenRun(ctx context.Context, lease kernel.LeaseRef, 
 	if lease.Key != "" {
 		txOpts = append(txOpts, store.Fenced(lease))
 	}
-	err = s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+	err = s.d.DB.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
 		if lease.Key != "" {
 			if err := s.d.DB.Leases().Check(tx, lease); err != nil {
 				return err
@@ -655,17 +698,19 @@ func (s *Service) dispatchHiddenRun(ctx context.Context, lease kernel.LeaseRef, 
 		if err := r.V2.LockScope(o, scopeID); err != nil {
 			return err
 		}
+		on, err := r.V2.SettingsEnabled(txCtx, o)
+		if err != nil {
+			return err
+		}
+		if !on {
+			return errSlotContended
+		}
 		st, _, err := r.V2.GetState(o, scopeID)
 		if err != nil {
 			return err
 		}
 		if st.ResetEpoch != epoch {
 			return domain.ErrEpochMismatch
-		}
-		if busy, err := s.resetBusy(ctx, tx, o); err != nil {
-			return err
-		} else if busy {
-			return ErrBusy
 		}
 		if st.ActiveRunID != "" {
 			return errSlotContended
@@ -675,11 +720,11 @@ func (s *Service) dispatchHiddenRun(ctx context.Context, lease kernel.LeaseRef, 
 				return err
 			}
 		}
-		out, err := s.d.Admission.AdmitIn(ctx, tx, principal, plan)
+		out, err := s.d.Admission.AdmitIn(txCtx, tx, principal, plan)
 		if err != nil {
 			return err
 		}
-		acquired, err := r.V2.TryAcquireActiveRun(o, scopeID, out.Run, spec.target, spec.handed, epoch)
+		acquired, err := r.V2.TryAcquireActiveRun(o, scopeID, out.Run, spec.target, epoch)
 		if err != nil {
 			return err
 		}
@@ -699,13 +744,14 @@ func (s *Service) dispatchHiddenRun(ctx context.Context, lease kernel.LeaseRef, 
 	return err
 }
 
-// cancelRun stops the librarian run, logging a failure: the run's writes are
-// fenced anyway, so a failed stop costs tokens, not correctness.
+// cancelRun stops the librarian or gardener run, logging a failure: the run's
+// writes are fenced by holdsSlot anyway, so a failed stop costs tokens, not
+// correctness.
 func (s *Service) cancelRun(ctx context.Context, o kernel.OwnerID, run kernel.RunID) {
 	if s.d.Exec == nil || run == "" {
 		return
 	}
 	if _, err := s.d.Exec.Cancel(ctx, execapp.CancelCmd{Owner: o, ID: kernel.ExecID(run), Reason: execdomain.UserStop}); err != nil {
-		s.d.Log.WarnContext(ctx, "memory: cancel librarian run", "owner", o, "run", run, "err", err)
+		s.d.Log.WarnContext(ctx, "memory: cancel maintenance run", "owner", o, "run", run, "err", err)
 	}
 }

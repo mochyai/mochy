@@ -55,11 +55,6 @@ func NewLocalMachine(owner kernel.OwnerID, install InstallID, meta Metadata) *Ma
 	}
 }
 
-// LocalMachineID is the ID NewLocalMachine gives (owner, install).
-func LocalMachineID(owner kernel.OwnerID, install InstallID) kernel.MachineID {
-	return localMachineID(owner, install)
-}
-
 func (m *Machine) Rename(name string) (MachineRenamed, error) {
 	if m.Revoked() {
 		return MachineRenamed{}, ErrMachineRevoked

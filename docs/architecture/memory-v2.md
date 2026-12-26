@@ -1,6 +1,12 @@
 # Mochy Memory v2 架构设计（RFC）
 
-> 状态：已实现并合入 main。正文与代码不一致时以代码为准；§10–§11 保留为实现期的拆分与装配记录，不再随代码更新。
+> 状态：历史设计基线（**已被主库统一真相源演进取代**）。当前现行架构请以代码与 `docs/decisions.md`“记忆统一以主库为唯一真相源，退掉文件态分支与 L0 隐式接缝”为准：
+> - **唯一权威真相源**：桌面（SQLite）、单机（SQLite）和云端（PostgreSQL）统一将主库表 `memory_cards`（含 SQLite FTS5 / PG GIN 全文检索）、`memory_garden_state`、`memory_state`、`memory_cursors` 作为唯一真相源（迁移 `0008_memory_db_truth.sql`），零 `LocalRoot() != ""` 业务分叉。
+> - **专用数据库工具**：提供 `MemoryList`、`MemorySearch`、`MemoryRead`、`MemoryWrite`、`MemoryDelete`（归属 `tool.GroupMemory = "memory"`，兼容 `"memories"` 别名），严格 `expected_hash` CAS、事务内 `LockScope` 串行与内联园丁对账（取代 `memory.refresh` 与通用文件工具直写记忆）。
+> - **一次性导入与单向桌面镜像**：首次访问按 `memory_state.seeded` 从旧目录或云空间只读导入一次；桌面 `MemoryDir` 仅在事务提交后经 `memory.mirror` 单向异步导出，并通过 `.mochy-mirror.json` 保护未纳管及用户手改文件（桌面盘上手改不回写数据库）。
+> - **退掉隐式接缝**：`internal/inject`、`toolrt.PathPolicyResolver`、`execenv.WithCommitCheck`、受限根文件系统适配与 `SetAdmission` 已退役；`host/wire` 两阶段装配 `CardService` -> 工具 -> `Admission` -> `Service`，`EpochContributor` 移入消费端 `run/app/loop/epoch_contrib.go`。
+>
+> 下文保留为 Memory v2 演进期间的原始设计记录；§10–§11 保留为实现期的拆分与装配记录，不再随代码更新。
 > 设计基线提交：`main @ e20ac8a7`
 > 配套文档：`docs/context-construction.md`（Epoch / Delta 与静态工具声明）、`docs/architecture/03-context-18-memory.md`（历史设计背景与现行流水线索引）、`docs/principles.md`、`docs/decisions.md`
 > 路径约定：本文 Go 包路径均相对模块根并省略 `internal/` 前缀（例如 `memory/app` 指 `internal/memory/app`），与 `AGENTS.md` 及 `docs/architecture/05-layout.md` 一致。

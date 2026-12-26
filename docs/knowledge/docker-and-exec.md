@@ -103,13 +103,13 @@
 
 ### 超过 256 KiB 的文件用元数据作 Version
 
-- 事实：对每个文件都算全量 SHA-256，大文件在 `Stat`、乐观锁守卫和按段读取时会被反复整文件扫描。因此各执行环境实现（`execenv/rootfs.go`、`execenv/docker/fs.go`、`machine/hostexec/fsops.go`）按 256 KiB 分档：不超过 256 KiB 算全量 SHA-256；超过 256 KiB 改为基于 stat 元数据的 `m:...` 版本（宿主机与 RootFS 在 darwin/linux 上含 dev/ino/size/mtime/ctime，其余平台与 Docker 容器侧用 size/mtime）。
+- 事实：对每个文件都算全量 SHA-256，大文件在 `Stat`、乐观锁守卫和按段读取时会被反复整文件扫描。因此各执行环境实现（`execenv/docker/fs.go`、`machine/hostexec/fsops.go`）按 256 KiB 分档：不超过 256 KiB 算全量 SHA-256；超过 256 KiB 改为基于 stat 元数据的 `m:...` 版本（宿主机在 darwin/linux 上含 dev/ino/size/mtime/ctime，其余平台与 Docker 容器侧用 size/mtime）。
 - 后果：
   - 大文件接受有限的 TOCTOU 窗口：内容被原地改写且在元数据粒度内保持大小与时间戳不变时，版本可能感知不到（Docker 容器侧没有 ctime/ino，仅靠 size/mtime；单次读取中靠读取前后 fstat 复查或比对 tar 头与 `PathStat` 大小拦住并发变更）。
   - Docker 容器侧写完超过 256 KiB 的文件后需要再做一次 `statPath` 拿版本号，写入与 stat 之间存在短暂窗口；若文件在此期间消失，不能返回 `fs.ErrNotExist`，而是返回普通错误让上层按“写入结果未确认”处理。
   - 滚动升级跨过分档版本上线边界时，旧实例对大文件发出的 SHA-256 `Version` 与新实例算出的 `m:...` 不同，首次带乐观锁写回会报 `ErrVersionConflict`，调用方按既有冲突流程重读一次即可收敛。
 - 我们的处理：256 KiB 以下继续全量哈希守住小文件强一致；256 KiB 以上接受上述权衡以换取 O(1) `Stat`/守卫与有界流式读取，`m:` 前缀保证两套版本空间互不冲突。
-- 适用：全部部署形态（`execenv/rootfs.go`、`execenv/docker/fs.go`、`machine/hostexec/fsops.go`）。
+- 适用：全部部署形态（`execenv/docker/fs.go`、`machine/hostexec/fsops.go`）。
 
 ## 部署相关的平台限制
 

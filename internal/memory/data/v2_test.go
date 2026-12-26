@@ -36,6 +36,8 @@ func TestV2MigrationParityAndLegacyPreserved(t *testing.T) {
 			"memory_card_read_dedup",
 			"memory_state",
 			"memory_vectors",
+			"memory_cards",
+			"memory_garden_state",
 		}
 		err := db.Read(t.Context(), func(_ context.Context, h store.Snapshot) error {
 			for _, tbl := range append(legacyTables, v2Tables...) {
@@ -173,10 +175,13 @@ VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`, string(o), scope, "hist-tainted", 7, true, 
 			t.Fatalf("stale AdvanceCursor err = %v, want ErrEpochMismatch", err)
 		}
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
-			for _, id := range []kernel.BranchID{"child1", "parent"} {
-				if _, found, err := v2.GetCursor(o, scope, id); err != nil || found {
-					t.Fatalf("non-tainted %s should be deleted on reset, found=%v err=%v", id, found, err)
-				}
+			if _, found, err := v2.GetCursor(o, scope, "child1"); err != nil || found {
+				t.Fatalf("open child1 should be deleted on reset, found=%v err=%v", found, err)
+			}
+			// Closed parent cursor survives ResetScope with progress cleared and closed=true preserved.
+			gotParent, found, err := v2.GetCursor(o, scope, "parent")
+			if err != nil || !found || !gotParent.Closed || gotParent.BranchUpToSeq != 0 || gotParent.DueAt != nil || gotParent.ResetEpoch != newEpoch {
+				t.Fatalf("closed parent after reset = (%+v, found=%v, err=%v)", gotParent, found, err)
 			}
 			// Historically tainted (non-closed) cursor survived with progress cleared and is
 			// schedulable again under the new release while keeping tainted=true in SQL.
@@ -263,61 +268,57 @@ func TestV2ScheduleDueMinDueAndOrdering(t *testing.T) {
 	})
 }
 
-func TestV2CardStatsDedupAndFrontpageHidden(t *testing.T) {
+func TestV2CardTouchUsedMonotonicAndHashFenced(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		o := newOwner()
 		scope := domain.DefaultScopeID
-		card := "global/cards/go-rules.md"
+		rel := "global/cards/go-rules.md"
 		t1 := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 		t2 := t1.Add(time.Minute)
+		t3 := t2.Add(time.Minute)
+		raw := "---\nid: c-go\ntitle: Go Rules\nsummary: Use gofmt.\norigin: background\n---\nAlways run gofmt.\n"
 
+		var saved domain.CardRecord
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
-			if err := v2.TouchCardUsed(o, scope, "memory:/global/cards/go-rules.md", t1, t1); !errors.Is(err, domain.ErrInvalidRelPath) {
-				t.Fatalf("pseudo-URI err = %v, want ErrInvalidRelPath", err)
-			}
-			if err := v2.TouchCardUsed(o, scope, card, t2, t1); err != nil {
+			var err error
+			saved, err = v2.PutCard(domain.CardRecord{
+				Owner: o, ScopeID: scope, RelPath: rel, Section: domain.GlobalSectionID,
+				CardID: "c-go", Title: "Go Rules", Summary: "Use gofmt.", Body: "Always run gofmt.",
+				RawMarkdown: raw, ContentHash: domain.CardContentHash([]byte(raw)),
+				CreatedAt: t1, UpdatedAt: t1,
+			}, "")
+			if err != nil {
 				return err
 			}
-			// Out-of-order older touch never regresses last_used_at.
-			if err := v2.TouchCardUsed(o, scope, card, t1, t1); err != nil {
+			// Wrong content_hash never touches last_used_at.
+			if err := v2.TouchCardUsed(o, scope, saved.DocID, "wrong-hash", t2); err != nil {
 				return err
 			}
-			t3 := t2.Add(time.Minute)
-			if err := v2.TouchCardUsed(o, scope, card, t3, t3); err != nil {
+			cur, _, err := v2.GetCard(o, scope, rel)
+			if err != nil || cur.LastUsedAt != nil {
+				t.Fatalf("wrong hash touched card: %+v, %v", cur.LastUsedAt, err)
+			}
+			// Matching doc_id + content_hash updates monotonically; older touch never regresses.
+			if err := v2.TouchCardUsed(o, scope, saved.DocID, saved.ContentHash, t2); err != nil {
 				return err
 			}
-
-			list, err := v2.ListCardStats(o, scope)
-			if err != nil || len(list) != 1 || list[0].RelPath != card {
-				t.Fatalf("ListCardStats = %+v, %v", list, err)
-			}
-			got := list[0]
-			if !got.CreatedAt.Equal(t1) || got.LastUsedAt == nil || !got.LastUsedAt.Equal(t3) {
-				t.Fatalf("unexpected stats: %+v", got)
-			}
-			// Atomic cutoff guard: a cutoff <= t3 must NOT delete the freshly touched row.
-			if err := v2.DeleteCardStatsForPaths(o, scope, []string{card}, t3); err != nil {
+			if err := v2.TouchCardUsed(o, scope, saved.DocID, saved.ContentHash, t1); err != nil {
 				return err
 			}
-			list, err = v2.ListCardStats(o, scope)
-			if err != nil || len(list) != 1 {
-				t.Fatalf("cutoff <= last_used_at wrongly deleted fresh row: %+v, %v", list, err)
-			}
-			// Cutoff > max(created_at, last_used_at) deletes the stale row.
-			if err := v2.DeleteCardStatsForPaths(o, scope, []string{card}, t3.Add(time.Second)); err != nil {
+			if err := v2.TouchCardUsed(o, scope, saved.DocID, saved.ContentHash, t3); err != nil {
 				return err
 			}
-			list, err = v2.ListCardStats(o, scope)
-			if err != nil || len(list) != 0 {
-				t.Fatalf("ListCardStats after DeleteCardStatsForPaths = %+v, %v", list, err)
+			cur, _, err = v2.GetCard(o, scope, rel)
+			if err != nil || cur.LastUsedAt == nil || !cur.LastUsedAt.Equal(t3) {
+				t.Fatalf("last_used_at = %v, want %v (err=%v)", cur.LastUsedAt, t3, err)
 			}
 			return nil
 		})
 	})
 }
 
-func TestV2MemoryStateBaselinesAndResetIsolation(t *testing.T) {
+func TestV2MemoryStateAndResetIsolation(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		o := newOwner()
@@ -335,11 +336,11 @@ func TestV2MemoryStateBaselinesAndResetIsolation(t *testing.T) {
 				t.Fatalf("EnsureEnabledAt 2 overwrote first time: %v, %v", en2, err)
 			}
 
-			acq, err := v2.TryAcquireActiveRun(o, "s1", "run-1", domain.ActiveTarget{Branch: "b-1", ToSeq: 7}, nil, 0)
+			acq, err := v2.TryAcquireActiveRun(o, "s1", "run-1", domain.ActiveTarget{Branch: "b-1", ToSeq: 7}, 0)
 			if err != nil || !acq {
 				t.Fatalf("TryAcquireActiveRun 1 = %v, %v", acq, err)
 			}
-			acq2, err := v2.TryAcquireActiveRun(o, "s1", "run-2", domain.ActiveTarget{}, nil, 0)
+			acq2, err := v2.TryAcquireActiveRun(o, "s1", "run-2", domain.ActiveTarget{}, 0)
 			if err != nil || acq2 {
 				t.Fatalf("TryAcquireActiveRun concurrent = %v, %v, want false", acq2, err)
 			}
@@ -359,18 +360,6 @@ func TestV2MemoryStateBaselinesAndResetIsolation(t *testing.T) {
 				t.Fatalf("active after release = %q %+v, %v; want cleared", st.ActiveRunID, st.Active, err)
 			}
 
-			if err := v2.SaveSummaryState(o, "s1", 0, domain.SummaryStatePatch{
-				Tokens:    map[string]string{domain.GlobalSummaryRelPath: "tok-1"},
-				Summaries: map[string]string{domain.GlobalSummaryRelPath: "# Global\n"},
-			}); err != nil {
-				return err
-			}
-			if err := v2.SaveSummaryState(o, "s1", 0, domain.SummaryStatePatch{
-				Tokens: map[string]string{"space:/.agents/memories/global/summary.md": "bad"},
-			}); !errors.Is(err, domain.ErrInvalidRelPath) {
-				t.Fatalf("pseudo-URI baseline err = %v, want ErrInvalidRelPath", err)
-			}
-
 			fc, err := v2.RecordRunFailure(o, "s1", t2.Add(5*time.Minute), t2)
 			if err != nil || fc != 1 {
 				t.Fatalf("RecordRunFailure = %d, %v", fc, err)
@@ -379,9 +368,7 @@ func TestV2MemoryStateBaselinesAndResetIsolation(t *testing.T) {
 			if err != nil || !found {
 				t.Fatalf("GetState = %+v, %v, %v", st, found, err)
 			}
-			if st.FailCount != 1 || st.BackoffUntil == nil ||
-				st.LastTokens[domain.GlobalSummaryRelPath] != "tok-1" ||
-				st.LastGeneratedSummaries[domain.GlobalSummaryRelPath] != "# Global\n" {
+			if st.FailCount != 1 || st.BackoffUntil == nil {
 				t.Fatalf("unexpected state: %+v", st)
 			}
 			if err := v2.RecordRunSuccess(o, "s1", t2.Add(time.Minute)); err != nil {
@@ -403,12 +390,6 @@ func TestV2MemoryStateBaselinesAndResetIsolation(t *testing.T) {
 			if err != nil || epoch != 1 {
 				t.Fatalf("ResetScope = %d, %v", epoch, err)
 			}
-			if err := v2.SaveSummaryState(o, "s1", 0, domain.SummaryStatePatch{
-				Tokens:    map[string]string{},
-				Summaries: map[string]string{},
-			}); !errors.Is(err, domain.ErrEpochMismatch) {
-				t.Fatalf("stale SaveSummaryState err = %v, want ErrEpochMismatch", err)
-			}
 			if _, found, err := v2.GetCursor(o, "s1", "b1"); err != nil || found {
 				t.Fatalf("s1 cursor should be cleared, found=%v err=%v", found, err)
 			}
@@ -423,10 +404,10 @@ func TestV2MemoryStateBaselinesAndResetIsolation(t *testing.T) {
 	})
 }
 
-func TestV2ConcurrentMinDueActiveRunAndDedup(t *testing.T) {
+func TestV2ConcurrentMinDueActiveRunAndTouch(t *testing.T) {
 	t.Parallel()
 	var lw storetest.LockWaits
-	matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
+	matrix.Run(t, migrations(), func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		o := newOwner()
 		scope := domain.DefaultScopeID
@@ -477,7 +458,7 @@ func TestV2ConcurrentMinDueActiveRunAndDedup(t *testing.T) {
 				var ok bool
 				err := db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 					var err error
-					ok, err = memorydata.NewV2Store(tx, db.Engine()).TryAcquireActiveRun(o, scope, runID, domain.ActiveTarget{}, nil, 0)
+					ok, err = memorydata.NewV2Store(tx, db.Engine()).TryAcquireActiveRun(o, scope, runID, domain.ActiveTarget{}, 0)
 					return err
 				})
 				raceErrs <- err
@@ -502,6 +483,18 @@ func TestV2ConcurrentMinDueActiveRunAndDedup(t *testing.T) {
 
 		// 3. Concurrent TouchCardUsed with distinct timestamps monotonically
 		// retains the maximum timestamp with zero SQL/race errors.
+		raw := "---\nid: c-race\ntitle: Race\nsummary: race\norigin: background\n---\nbody\n"
+		var rec domain.CardRecord
+		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
+			var err error
+			rec, err = v2.PutCard(domain.CardRecord{
+				Owner: o, ScopeID: scope, RelPath: "global/cards/race.md", Section: domain.GlobalSectionID,
+				CardID: "c-race", Title: "Race", Summary: "race", Body: "body",
+				RawMarkdown: raw, ContentHash: domain.CardContentHash([]byte(raw)),
+				CreatedAt: base, UpdatedAt: base,
+			}, "")
+			return err
+		})
 		touchErrs := make(chan error, workers)
 		maxTouch := base.Add(time.Duration(workers-1) * time.Second)
 		for i := range workers {
@@ -510,7 +503,7 @@ func TestV2ConcurrentMinDueActiveRunAndDedup(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				err := db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-					return memorydata.NewV2Store(tx, db.Engine()).TouchCardUsed(o, scope, "global/cards/race.md", at, base)
+					return memorydata.NewV2Store(tx, db.Engine()).TouchCardUsed(o, scope, rec.DocID, rec.ContentHash, at)
 				})
 				touchErrs <- err
 			}()
@@ -521,9 +514,9 @@ func TestV2ConcurrentMinDueActiveRunAndDedup(t *testing.T) {
 			must(t, "touch race", err)
 		}
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
-			list, err := v2.ListCardStats(o, scope)
-			if err != nil || len(list) != 1 || list[0].RelPath != "global/cards/race.md" || list[0].LastUsedAt == nil || !list[0].LastUsedAt.Equal(maxTouch) {
-				t.Fatalf("race card stats = %+v, want max last_used_at=%v, err=%v", list, maxTouch, err)
+			got, found, err := v2.GetCard(o, scope, "global/cards/race.md")
+			if err != nil || !found || got.LastUsedAt == nil || !got.LastUsedAt.Equal(maxTouch) {
+				t.Fatalf("race card = %+v, want max last_used_at=%v, err=%v", got, maxTouch, err)
 			}
 			return nil
 		})
@@ -534,7 +527,6 @@ func TestV2ConcurrentMinDueActiveRunAndDedup(t *testing.T) {
 		// sees tx1's earlier due_at instead of overwriting it with a later one.
 		if db.Engine() == store.EnginePG {
 			oPG := newOwner()
-			// Seed memory_state row so FOR UPDATE locks an existing row cleanly.
 			v2Tx(t, db, func(v2 *memorydata.V2Store) error {
 				return v2.LockScope(oPG, scope)
 			})

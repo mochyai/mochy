@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
+	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	monitorapp "github.com/mochyai/mochy/internal/monitor/app"
 	titlesapp "github.com/mochyai/mochy/internal/titles/app"
 	"io"
@@ -117,11 +118,12 @@ type stack struct {
 	// time zone, which monitor reads too.
 	Profiles *identityapp.Profiles
 	Capture  *captureStack
-	// Memory is nil where the deployment has memory off.
-	Memory    *memoryapp.Service
-	Monitor   *monitorapp.Service
-	Titles    *titlesapp.Service
-	memoryDir string
+	// MemoryCards and Memory are nil where the deployment has memory off.
+	MemoryCards  *memoryapp.CardService
+	Memory       *memoryapp.Service
+	memoryMirror *memorydata.DirMirror
+	Monitor      *monitorapp.Service
+	Titles       *titlesapp.Service
 
 	Admission *runapp.Admission
 	Configs   *runapp.Configs
@@ -283,7 +285,6 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		EnvBranches: s.Env.Branches, HasSandbox: s.sandbox.Runs(), WorldHolds: s.Lifecycle.Bind, EnvLifecycle: s.Lifecycle, Activity: s.Activity.Bind,
 		Metrics: metrics}
 	s.deleteBranch = runapp.NewDeleteBranch(tx.DeleteDeps())
-	s.memoryDir = plan.Cfg.MemoryDir
 	s.convTx, s.inboxTx = tx.ConvDeps(), tx.InboxDeps()
 	s.buildTitles(opt.Titles)
 	if opt.Titles.Enabled {

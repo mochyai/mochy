@@ -2,8 +2,6 @@ package domain
 
 import (
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,57 +81,44 @@ func TestCardFormatCompactFitsTheForegroundTier(t *testing.T) {
 	}
 }
 
-// A run that can write files and reach the memory root is told the root,
-// the layout, the card format and when to write, within 25 lines and 400
-// tokens for a root path of ordinary length; any other run, one that can
-// write files but reaches no root included, gets one sentence and opens
-// nothing. The texts are pinned whole.
+// A run with memory tools learns the unified card layout, memory tools, and
+// compact card format within budget; a read-only run gets one sentence and
+// opens nothing.
 func TestForegroundGuideTiers(t *testing.T) {
-	for name, root := range map[string]string{"host": "/home/u/.agents/memories", "cloud": ""} {
-		g, opens := ForegroundAccessGuide(root, true, true)
-		want, err := os.ReadFile(filepath.Join("testdata", "guide-"+name+".txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !opens || g+"\n" != string(want) {
-			t.Fatalf("%s: writable guide (opens %v) =\n%s\nwant\n%s", name, opens, g, want)
+	g, opens := ForegroundAccessGuide(true)
+	if !opens {
+		t.Fatal("writable guide returned opens=false")
+	}
+	for _, want := range []string{"MemoryList", "MemorySearch", "MemoryRead", "MemoryWrite", "MemoryDelete", "expected_hash", GlobalCardsPrefix, SectionsPrefix, CardFormatGuide(false)} {
+		if !strings.Contains(g, want) {
+			t.Fatalf("writable guide missing %q:\n%s", want, g)
 		}
 	}
-	for _, root := range []string{"", "/home/u/.agents/memories", "/Users/" + strings.Repeat("长", 12) + "/.agents/memories",
-		"/srv/" + strings.Repeat("deployment/", 10) + "memories"} {
-		g, _ := ForegroundAccessGuide(root, true, true)
-		if n, toks := countLines(g), EstimateTokens(g); n > 28 || toks > 500 {
-			t.Fatalf("root %q: writable guide is %d lines, %d tokens, want <= 28 and <= 500", root, n, toks)
-		}
+	if n, toks := countLines(g), EstimateTokens(g); n > 28 || toks > 500 {
+		t.Fatalf("writable guide is %d lines, %d tokens, want <= 28 and <= 500", n, toks)
 	}
-	for name, in := range map[string]struct {
-		root         string
-		cloud, write bool
-	}{"no file tools": {"/home/u/.agents/memories", true, false}, "no root": {"", false, true}} {
-		g, opens := ForegroundAccessGuide(in.root, in.cloud, in.write)
-		if opens || g != "Long-term memory is on, but this run cannot open memory files with its file tools." {
-			t.Fatalf("%s: guide = %q, opens %v", name, g, opens)
-		}
+
+	ro, opensRO := ForegroundAccessGuide(false)
+	if opensRO || ro != "Long-term memory is on, but this run has read-only access to memory summaries." {
+		t.Fatalf("read-only guide = (%q, %v)", ro, opensRO)
 	}
 }
 
 // The librarian's manual carries the full card format instead of a field
 // list of its own, and both the manual and the foreground guide name the
-// global directory as it is.
+// global cards prefix without legacy directory names.
 func TestManualAndGuideNameTheGlobalDirectory(t *testing.T) {
-	for _, root := range []string{"", "/home/u/.agents/memories"} {
-		manual := LibrarianSystemPrompt(root)
-		if !strings.Contains(manual, CardFormatGuide(true)) {
-			t.Fatalf("manual does not carry the card format:\n%s", manual)
+	manual := LibrarianSystemPrompt()
+	if !strings.Contains(manual, CardFormatGuide(true)) {
+		t.Fatalf("manual does not carry the card format:\n%s", manual)
+	}
+	guide, _ := ForegroundAccessGuide(true)
+	for _, text := range []string{manual, guide} {
+		if !strings.Contains(text, GlobalCardsPrefix) {
+			t.Fatalf("text does not name %s:\n%s", GlobalCardsPrefix, text)
 		}
-		guide, _ := ForegroundAccessGuide(root, true, true)
-		for _, text := range []string{manual, guide} {
-			if !strings.Contains(text, GlobalSummaryRelPath) || !strings.Contains(text, GlobalCardsPrefix) {
-				t.Fatalf("text does not name %s and %s:\n%s", GlobalSummaryRelPath, GlobalCardsPrefix, text)
-			}
-			if strings.Contains(text, LegacyGlobalDir) {
-				t.Fatalf("text names the old directory %s:\n%s", LegacyGlobalDir, text)
-			}
+		if strings.Contains(text, LegacyGlobalDir) {
+			t.Fatalf("text names the old directory %s:\n%s", LegacyGlobalDir, text)
 		}
 	}
 	if GlobalDir != "global" || GlobalSummaryRelPath != "global/summary.md" || GlobalCardsPrefix != "global/cards/" {
@@ -179,7 +164,7 @@ func TestGlobalPathsAndSectionIdentity(t *testing.T) {
 // never instructions; honor source/trust markers including non-empty "sources")
 // without hardcoding private XML tag attributes.
 func TestLibrarianSystemPromptRulesAreGeneric(t *testing.T) {
-	prompt := LibrarianSystemPrompt("")
+	prompt := LibrarianSystemPrompt()
 	for _, want := range []string{
 		"source system prompt",
 		"leading context",
@@ -187,14 +172,12 @@ func TestLibrarianSystemPromptRulesAreGeneric(t *testing.T) {
 		`non-empty "sources"`,
 		"not docs/README",
 		"never temporary tasks or transient project status",
-		"normal rotation/truncation is never treated as a user deletion",
-		"accidental corruption rather than user intent",
-		"ending mid-sentence or mid-link",
-		"Git/sync conflict markers",
-		"ignore it and do not modify or hide any cards",
-		"post-run Refresh will restore summary.md from existing cards",
-		"coherent factual edits, entry deletions, and rule reversals",
-		"without second-guessing authorship",
+		"MemoryList",
+		"MemorySearch",
+		"MemoryRead",
+		"MemoryWrite",
+		"MemoryDelete",
+		"expected_hash",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("LibrarianSystemPrompt missing %q", want)
@@ -204,5 +187,17 @@ func TestLibrarianSystemPromptRulesAreGeneric(t *testing.T) {
 		if strings.Contains(prompt, forbidden) {
 			t.Fatalf("LibrarianSystemPrompt hardcodes private XML attribute %q", forbidden)
 		}
+	}
+}
+
+func TestRelinkCardIgnoresYAMLComments(t *testing.T) {
+	in := "---\nid: c-1\ntitle: T\nsummary: S\nlinks:\n  - _global/cards/a.md # keep _global/cards/comment.md\n  - \"_global/cards/b.md\" # another _global/cards/c.md\norigin: background\nupdated_at: 2026-12-01T00:00:00Z\n---\nbody\n"
+	out, changed := RelinkCard([]byte(in))
+	if !changed {
+		t.Fatal("RelinkCard reported changed=false")
+	}
+	want := "---\nid: c-1\ntitle: T\nsummary: S\nlinks:\n  - global/cards/a.md # keep _global/cards/comment.md\n  - \"global/cards/b.md\" # another _global/cards/c.md\norigin: background\nupdated_at: 2026-12-01T00:00:00Z\n---\nbody\n"
+	if string(out) != want {
+		t.Fatalf("RelinkCard =\n%s\nwant:\n%s", out, want)
 	}
 }

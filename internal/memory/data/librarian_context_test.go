@@ -35,8 +35,6 @@ import (
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/tool"
-	"github.com/mochyai/mochy/internal/toolrt"
-	toolsapp "github.com/mochyai/mochy/internal/tools/app"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
@@ -70,6 +68,11 @@ var libAllMigs = []store.Migrations{
 }
 
 func newLibFx(t *testing.T, db store.DB) *libFx {
+	t.Helper()
+	return newLibFxWith(t, db, nil)
+}
+
+func newLibFxWith(t *testing.T, db store.DB, adjust func(app.Deps) app.Deps) *libFx {
 	t.Helper()
 	conv := convdata.New(db, wire.NewRegistry())
 	cs := convapp.NewService(conv.Bind, conv)
@@ -129,6 +132,9 @@ func newLibFx(t *testing.T, db store.DB) *libFx {
 		d.Sessions = sessions
 		d.Admission = adm
 		d.Runs = runs
+		if adjust != nil {
+			d = adjust(d)
+		}
 		return d
 	}, func(c *domain.Config) { c.ConsolidationModel = "test-model" })
 	must(t, "register run.attempt", f.reg.Register(workapp.KindReg{
@@ -748,11 +754,11 @@ func TestLibrarianMaintainDispatchPayloadAndSettle(t *testing.T) {
 		must(t, "get librarian run", err)
 		rc, err := agentapp.DecodeRunConfig(rec.Config.Body)
 		must(t, "decode librarian config", err)
-		if rc.Instructions != domain.LibrarianSystemPrompt("") {
+		if rc.Instructions != domain.LibrarianSystemPrompt() {
 			t.Fatalf("librarian system prompt mismatch:\ngot:  %s", rc.Instructions)
 		}
-		if !slices.Contains(rc.ToolGroups, toolsapp.GroupFS) || !slices.Contains(rc.ToolGroups, tool.GroupSessions) || slices.Contains(rc.ToolGroups, tool.GroupDelegation) {
-			t.Fatalf("librarian tool groups = %v, want fs and sessions without delegation", rc.ToolGroups)
+		if !slices.Contains(rc.ToolGroups, tool.GroupMemory) || !slices.Contains(rc.ToolGroups, tool.GroupSessions) || slices.Contains(rc.ToolGroups, tool.GroupDelegation) {
+			t.Fatalf("librarian tool groups = %v, want memory and sessions without delegation", rc.ToolGroups)
 		}
 		userPrompt := l.readLibrarianPrompt(rec.Branch)
 		for _, want := range []string{
@@ -787,16 +793,8 @@ func TestLibrarianMaintainDispatchPayloadAndSettle(t *testing.T) {
 			t.Fatalf("ReadSession leaked MemoryFragments:\n%s", pulled)
 		}
 
-		// 3. Librarian writes a card (verified against its maintenance PathPolicy) and replies.
-		pol, err := l.svc.ResolvePathPolicy(l.ctx(), maintPolicyReq(l.owner, rec.Branch, rec.ID))
-		must(t, "resolve maintenance policy", err)
-		if err := pol.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, ".agents/memories/global/cards/go-pref.md"); err != nil {
-			t.Fatalf("maintenance policy denied memory card write: %v", err)
-		}
-		if err := pol.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, "notes/outside.md"); !errors.Is(err, toolrt.ErrPathDenied) {
-			t.Fatalf("maintenance policy allowed outside write: %v", err)
-		}
-		l.putCard(domain.GlobalCardsPrefix+"go-pref.md", domain.Card{
+		// 3. Librarian writes a card via CardService (fenced by active_run_id) and replies.
+		cardRaw, err := domain.FormatCard(domain.Card{
 			ID:        "c-go-pref",
 			Title:     "Backend language preference",
 			Summary:   "Prefers Go for backend services.",
@@ -805,19 +803,28 @@ func TestLibrarianMaintainDispatchPayloadAndSettle(t *testing.T) {
 			Sources:   []domain.CardSource{{BranchID: string(br), FromSeq: 2, ToSeq: int64(head)}},
 			Body:      "User prefers Go for backend services.",
 		})
+		must(t, "format card", err)
+		if _, err := l.cards.Write(l.ctx(), app.WriteCardReq{
+			Owner: l.owner, RunID: "r-other", Hidden: true,
+			RelPath: domain.GlobalCardsPrefix + "go-pref.md", Content: string(cardRaw),
+		}); !errors.Is(err, domain.ErrCardConflict) {
+			t.Fatalf("non-holder hidden write = %v, want ErrCardConflict", err)
+		}
+		if _, err := l.cards.Write(l.ctx(), app.WriteCardReq{
+			Owner: l.owner, RunID: rec.ID, Hidden: true,
+			RelPath: domain.GlobalCardsPrefix + "go-pref.md", Content: string(cardRaw),
+		}); err != nil {
+			t.Fatalf("holder hidden write failed: %v", err)
+		}
 		l.appendToBranch(rec.Branch, 2, []wire.Entry{
 			aNode("Extracted Go backend preference from Go 1.25 search session."),
 		})
 
-		// 4. Librarian completes -> OnRunEnded + Cleanup advance cursor, save episode, refresh summary.
+		// 4. Librarian completes -> OnRunEnded + Cleanup advance cursor without writing branch_episodes.
 		must(t, "librarian run ended", fenceEnd(l.fx, maintEnded(l.owner, rec.Branch, rec.ID, "gpt-test", true)))
 		cleanOut, ranClean := l.run(app.KindCleanup)
 		if !ranClean || cleanOut.Kind != workdomain.OutcomeSucceeded {
 			t.Fatalf("Cleanup = (%+v, ran=%v), want succeeded", cleanOut, ranClean)
-		}
-		refOut, ranRef := l.run(app.KindRefresh)
-		if !ranRef || refOut.Kind != workdomain.OutcomeSucceeded {
-			t.Fatalf("Refresh = (%+v, ran=%v), want succeeded", refOut, ranRef)
 		}
 		if c, _ := fenceCursor(l.fx, br); c.BranchUpToSeq != head {
 			t.Fatalf("cursor after librarian = %d, want %d", c.BranchUpToSeq, head)
@@ -832,9 +839,10 @@ func TestLibrarianMaintainDispatchPayloadAndSettle(t *testing.T) {
 		if epCount != 0 {
 			t.Fatalf("branch_episodes count = %d, want 0 (episode writes retired)", epCount)
 		}
-		sum, ok := l.file(domain.GlobalSummaryRelPath)
-		if !ok || !strings.Contains(sum, domain.GlobalCardsPrefix+"go-pref.md") {
-			t.Fatalf("global summary missing new card link:\n%s", sum)
+		snap, err := l.cards.DeriveSnapshot(l.ctx(), l.owner, domain.DefaultScopeID)
+		must(t, "derive snapshot", err)
+		if !strings.Contains(snap.GlobalSummary, domain.GlobalCardsPrefix+"go-pref.md") {
+			t.Fatalf("derived global summary missing new card link:\n%s", snap.GlobalSummary)
 		}
 	})
 }
@@ -1100,14 +1108,15 @@ func TestControlOnlySettlePreservesConcurrentNewMessage(t *testing.T) {
 		// Arm the one-shot hook to fire right after buildSandwichSlice's Conv.View
 		// read returns (having seen only control delta up to ctrlHead) and before
 		// Maintain's control-only AdvanceCursor commits.
-		// Maintain's DB.Read order: 1) foregroundBusy, 2) planPullRange.
+		// Maintain's DB.Read order: 1) foregroundBusy, 2) EnsureSeeded,
+		// 3) branchEligibleRead, 4) planPullRange.
 		var readCount atomic.Int32
 		hook = nil
 		wrapped.afterRead = func() {
 			if !armed.Load() {
 				return
 			}
-			if readCount.Add(1) == 2 && fired.CompareAndSwap(false, true) {
+			if readCount.Add(1) == 4 && fired.CompareAndSwap(false, true) {
 				l.appendToBranch(br, ctrlHead, []wire.Entry{uNode("concurrent user message during control settle")})
 			}
 		}

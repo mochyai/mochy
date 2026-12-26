@@ -12,21 +12,20 @@ import (
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// settlePostRun runs a post-run item for t.
 func settlePostRun(f *fx, t app.Task) workdomain.Outcome {
 	f.t.Helper()
 	payload, err := json.Marshal(t)
 	must(f.t, "encode task", err)
-	return f.svc.PostRun(f.ctx(), workapp.AttemptInput{Payload: payload})
+	return f.svc.DrainPostRun(f.ctx(), workapp.AttemptInput{Payload: payload})
 }
 
-// A rolling-upgrade KindPostRun item enqueues an idempotent KindRefresh only
-// while memory is on and no reset came after the run (and sets durable
-// FirstEnable backfill + KindMaintain when FirstEnable is true).
+// A rolling-upgrade KindPostRun item with FirstEnable sets the durable
+// backfill marker and enqueues KindMaintain only while memory is on and no
+// reset came after the run.
 func TestSettlePostRunOnlyWithinItsEpoch(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f := fenceFx(t, db)
 		b := fenceBranch("src")
 		task := app.Task{Owner: f.owner, ScopeID: domain.DefaultScopeID, Epoch: 0, Branch: b, Run: fenceRun("fg"),
 			Succeeded: true, FirstEnable: true}
@@ -34,22 +33,19 @@ func TestSettlePostRunOnlyWithinItsEpoch(t *testing.T) {
 		if out := settlePostRun(f, task); out.Kind != workdomain.OutcomeSucceeded {
 			t.Fatalf("stale post-run outcome = %+v", out)
 		}
-		if _, ok := f.claim(app.KindRefresh); ok {
-			t.Fatal("a post-run item from before the reset enqueued KindRefresh")
+		if _, ok := f.claim(app.KindMaintain); ok {
+			t.Fatal("a post-run item from before the reset enqueued KindMaintain")
 		}
 
 		task.Epoch = f.state().ResetEpoch
 		f.enable(false)
 		settlePostRun(f, task)
-		if _, ok := f.claim(app.KindRefresh); ok {
-			t.Fatal("a post-run item with memory off enqueued KindRefresh")
+		if _, ok := f.claim(app.KindMaintain); ok {
+			t.Fatal("a post-run item with memory off enqueued KindMaintain")
 		}
 		f.enable(true)
 		if out := settlePostRun(f, task); out.Kind != workdomain.OutcomeSucceeded {
 			t.Fatalf("post-run outcome = %+v", out)
-		}
-		if _, ok := f.claim(app.KindRefresh); !ok {
-			t.Fatal("active post-run compat item did not enqueue KindRefresh")
 		}
 		if _, ok := f.claim(app.KindMaintain); !ok {
 			t.Fatal("FirstEnable post-run compat item did not enqueue KindMaintain")
@@ -78,7 +74,7 @@ func TestSettleGenerationOffLeavesNewSessionsUnextracted(t *testing.T) {
 func TestSettleClearsMaintenanceSlotOnSuccessAndFailure(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f := fenceFx(t, db)
 		b := fenceBranch("src")
 		fenceForeground(f, b)
 
@@ -119,7 +115,7 @@ func TestSettleClearsMaintenanceSlotOnSuccessAndFailure(t *testing.T) {
 func TestSettleNextPassAtTheNextBranchDue(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f := fenceFx(t, db)
 		fenceForeground(f, fenceBranch("a"))
 		f.advance(domain.IdleDelay + time.Second)
 		fenceForeground(f, fenceBranch("b"))

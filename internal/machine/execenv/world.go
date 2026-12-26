@@ -105,18 +105,14 @@ func guardOf(g execenv.Guard) guard {
 func (f fsys) Write(ctx context.Context, t execenv.Target, data []byte, g execenv.Guard) (execenv.Version, error) {
 	var res fsWriteRes
 	req := fsWriteReq{World: f.w.h.world(), Path: t.Path, Data: data, Guard: guardOf(g)}
-	if err := execenv.CommitAround(ctx, func() error {
-		return f.w.call(ctx, opFSWrite, req, &res, 0)
-	}); err != nil {
+	if err := f.w.call(ctx, opFSWrite, req, &res, 0); err != nil {
 		return "", err
 	}
 	return execenv.Version(res.Version), nil
 }
 
 func (f fsys) Remove(ctx context.Context, t execenv.Target, g execenv.Guard) error {
-	return execenv.CommitAround(ctx, func() error {
-		return f.w.call(ctx, opFSRemove, fsRemoveReq{World: f.w.h.world(), Path: t.Path, Guard: guardOf(g)}, nil, 0)
-	})
+	return f.w.call(ctx, opFSRemove, fsRemoveReq{World: f.w.h.world(), Path: t.Path, Guard: guardOf(g)}, nil, 0)
 }
 
 func (f fsys) ReadDir(ctx context.Context, t execenv.Target) ([]execenv.Info, error) {
@@ -180,16 +176,14 @@ const maxFallbackRenameBytes int64 = 128 << 20
 // on older daemons, cleaning up newly created dst if Remove fails.
 func (f fsys) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dstGuard execenv.Guard) error {
 	if f.w.proto.AtLeast(domain.ProtoRename) {
-		return execenv.CommitAround(ctx, func() error {
-			req := fsRenameReq{
-				World:    f.w.h.world(),
-				Src:      src.Path,
-				Dst:      dst.Path,
-				SrcGuard: guardOf(srcGuard),
-				DstGuard: guardOf(dstGuard),
-			}
-			return f.w.call(ctx, opFSRename, req, nil, 0)
-		})
+		req := fsRenameReq{
+			World:    f.w.h.world(),
+			Src:      src.Path,
+			Dst:      dst.Path,
+			SrcGuard: guardOf(srcGuard),
+			DstGuard: guardOf(dstGuard),
+		}
+		return f.w.call(ctx, opFSRename, req, nil, 0)
 	}
 	return f.renameFallback(ctx, src, dst, srcGuard, dstGuard)
 }

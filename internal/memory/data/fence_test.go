@@ -3,7 +3,6 @@ package data_test
 import (
 	"context"
 	"errors"
-	"github.com/mochyai/mochy/internal/toolrt"
 	"testing"
 	"time"
 
@@ -19,41 +18,10 @@ import (
 
 const fenceScope = domain.DefaultScopeID
 
-// fenceCloud is the fixture's memory root with hooks that let a test act in
-// the gap between a caller's read and its fenced write.
-type fenceCloud struct {
-	app.Cloud
-	onRead    func(p string)
-	afterRead func(p string)
-	onList    func()
-}
-
-func (c *fenceCloud) Read(ctx context.Context, o kernel.OwnerID, p string) ([]byte, string, error) {
-	if c.onRead != nil {
-		c.onRead(p)
-	}
-	b, tok, err := c.Cloud.Read(ctx, o, p)
-	if c.afterRead != nil {
-		c.afterRead(p)
-	}
-	return b, tok, err
-}
-
-func (c *fenceCloud) List(ctx context.Context, o kernel.OwnerID) (map[string]domain.ListedFile, error) {
-	if c.onList != nil {
-		c.onList()
-	}
-	return c.Cloud.List(ctx, o)
-}
-
-func fenceFx(t *testing.T, db store.DB) (*fx, *fenceCloud) {
-	fc := &fenceCloud{}
-	f := newFxWith(t, db, func(d app.Deps) app.Deps {
-		fc.Cloud, d.Cloud = d.Cloud, fc
-		return d
-	})
+func fenceFx(t *testing.T, db store.DB) *fx {
+	f := newFx(t, db)
 	f.enable(true)
-	return f, fc
+	return f
 }
 
 func fenceBranch(name string) kernel.BranchID { return kernel.BranchID("b-" + name + "-" + uniq()) }
@@ -75,18 +43,7 @@ func fenceForeground(f *fx, b kernel.BranchID) {
 	}))
 }
 
-func maintPolicyReq(owner kernel.OwnerID, b kernel.BranchID, run kernel.RunID) toolrt.PathPolicyReq {
-	return toolrt.PathPolicyReq{
-		Owner:      owner,
-		Branch:     b,
-		Run:        run,
-		SourceKind: string(agentdomain.RefBuiltin),
-		SourceID:   rundomain.MaintenancePresetID,
-		Hidden:     true,
-	}
-}
-
-func maintEnded(owner kernel.OwnerID, b kernel.BranchID, run kernel.RunID, model string, ok bool) rundomain.RunEnded {
+func maintEnded(owner kernel.OwnerID, b kernel.BranchID, run kernel.RunID, _ string, ok bool) rundomain.RunEnded {
 	return rundomain.RunEnded{
 		Run: run, Owner: owner, Branch: b,
 		Kind: rundomain.KindMemoryMaintenance, Succeeded: ok,
@@ -104,7 +61,7 @@ func fenceAcquire(f *fx, run kernel.RunID, target domain.ActiveTarget, epoch int
 	f.t.Helper()
 	var won bool
 	f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) (err error) {
-		won, err = r.V2.TryAcquireActiveRun(f.owner, fenceScope, run, target, nil, epoch)
+		won, err = r.V2.TryAcquireActiveRun(f.owner, fenceScope, run, target, epoch)
 		return err
 	})
 	return won
@@ -151,7 +108,7 @@ func fenceCleanup(f *fx, run kernel.RunID) app.Task {
 func TestFenceHolderSuccessCommitsSlotTarget(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f := fenceFx(t, db)
 		src := fenceBranch("src")
 		fenceForeground(f, src)
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
@@ -189,7 +146,7 @@ func TestFenceHolderSuccessCommitsSlotTarget(t *testing.T) {
 func TestFenceOvertakenRunMovesNothing(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f := fenceFx(t, db)
 		src := fenceBranch("src")
 		fenceForeground(f, src)
 		old := fenceRun("old")
@@ -236,10 +193,10 @@ func TestFenceOvertakenRunMovesNothing(t *testing.T) {
 func TestFenceHolderFailureBacksOff(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f := fenceFx(t, db)
 		src := fenceBranch("src")
 		fenceForeground(f, src)
-		f.advance(domain.IdleDelay + time.Minute) // the cursor is overdue: only backoff delays the pass
+		f.advance(domain.IdleDelay + time.Minute)
 		for i := int64(1); i <= 3; i++ {
 			run := fenceRun("lib")
 			if !fenceAcquire(f, run, domain.ActiveTarget{Branch: src, ToSeq: 5}, 0) {
@@ -269,100 +226,58 @@ func TestFenceHolderFailureBacksOff(t *testing.T) {
 	})
 }
 
-// A fenced write prepared under an epoch a reset has since advanced fails
-// with ErrEpochMismatch, publishes nothing and saves no baseline.
-func TestFenceWriteRejectsStaleEpoch(t *testing.T) {
+// Hidden maintenance writes and deletes commit only while their run holds
+// memory_state.active_run_id under LockScope: another run, a run that ended,
+// and a run a reset overtook are all refused with ErrCardConflict.
+func TestFenceHiddenCardWriteFollowsActiveSlot(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, fc := fenceFx(t, db)
-		sumPath := domain.SummaryRelPathOfSection(domain.GlobalSectionID)
-		card := domain.Card{ID: "c-a", Title: "A", Summary: "a", Origin: domain.OriginBackground, UpdatedAt: start, Body: "a"}
-		f.putCard(domain.GlobalCardsPrefix+"a.md", card)
-		must(t, "refresh at the current epoch", f.svc.RefreshSummary(f.ctx(), f.owner, fenceScope, domain.GlobalSectionID, 0))
-		if _, ok := f.file(sumPath); !ok {
-			t.Fatal("summary not written at the current epoch")
+		f := fenceFx(t, db)
+		raw, err := domain.FormatCard(domain.Card{
+			ID: "c-slot", Title: "Slot", Summary: "slot test", Origin: domain.OriginBackground, UpdatedAt: start, Body: "body",
+		})
+		must(t, "format card", err)
+		rel := domain.GlobalCardsPrefix + "slot.md"
+
+		tryWrite := func(run kernel.RunID, expected string) (string, error) {
+			res, err := f.cards.Write(f.ctx(), app.WriteCardReq{
+				Owner: f.owner, RunID: run, Hidden: true, RelPath: rel, Content: string(raw), ExpectedHash: expected,
+			})
+			return res.Card.ContentHash, err
 		}
 
-		must(t, "reset", f.svc.Reset(f.ctx(), f.owner))
-		epoch := f.state().ResetEpoch
-		if epoch <= 0 {
-			t.Fatalf("reset left epoch %d", epoch)
-		}
-		if err := f.svc.RefreshSummary(f.ctx(), f.owner, fenceScope, domain.GlobalSectionID, 0); !errors.Is(err, domain.ErrEpochMismatch) {
-			t.Fatalf("stale refresh = %v, want ErrEpochMismatch", err)
-		}
-
-		// The reset lands after the caller checked its epoch and before it writes.
-		f.putCard(domain.GlobalCardsPrefix+"a.md", card)
-		var (
-			fired    bool
-			resetErr error
-		)
-		fc.onRead = func(p string) {
-			if p == sumPath && !fired {
-				fired = true
-				resetErr = f.svc.Reset(f.ctx(), f.owner)
-			}
-		}
-		err := f.svc.RefreshSummary(f.ctx(), f.owner, fenceScope, domain.GlobalSectionID, epoch)
-		fc.onRead = nil
-		must(t, "reset in the gap", resetErr)
-		if !fired {
-			t.Fatalf("summary read hook never fired (refresh = %v)", err)
-		}
-		if !errors.Is(err, domain.ErrEpochMismatch) {
-			t.Fatalf("overtaken refresh = %v, want ErrEpochMismatch", err)
-		}
-		if body, ok := f.file(sumPath); ok {
-			t.Fatalf("overtaken write landed: %q", body)
-		}
-		if st := f.state(); st.ResetEpoch <= epoch || len(st.LastTokens) != 0 || len(st.LastGeneratedSummaries) != 0 {
-			t.Fatalf("after overtaken write: epoch %d tokens %v summaries %v", st.ResetEpoch, st.LastTokens, st.LastGeneratedSummaries)
-		}
-	})
-}
-
-// A librarian run's writes commit only while that run holds its owner's slot:
-// in a cloud entry's Tx and before a host rename alike. Another run, a run
-// that ended, and a run a reset overtook are refused with ErrPathDenied.
-func TestFenceCommitCheckFollowsTheRunsSlot(t *testing.T) {
-	t.Parallel()
-	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
-		check := func(run kernel.RunID, want error) {
-			t.Helper()
-			pol, err := f.svc.ResolvePathPolicy(f.ctx(), maintPolicyReq(f.owner, "", run))
-			must(t, "resolve policy", err)
-			published := false
-			ev := toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: domain.CloudRoot + "/" + domain.GlobalCardsPrefix + "a.md"}
-			if err := pol.CommitAround(f.ctx(), ev, func() error { published = true; return nil }); !errors.Is(err, want) || published != (want == nil) {
-				t.Fatalf("host commit of %s = %v (published %v), want %v", run, err, published, want)
-			}
-			must(t, "tx", f.db.InTx(f.ctx(), func(ctx context.Context, tx store.Tx) error {
-				if err := pol.CheckCommitFunc(ev)(ctx, tx); !errors.Is(err, want) {
-					t.Fatalf("in-Tx commit check of %s = %v, want %v", run, err, want)
-				}
-				return nil
-			}))
-		}
 		src := fenceBranch("src")
 		run, other := fenceRun("lib"), fenceRun("other")
-		check(run, toolrt.ErrPathDenied)
-
+		if _, err := tryWrite(run, ""); !errors.Is(err, domain.ErrCardConflict) {
+			t.Fatalf("write without slot = %v, want ErrCardConflict", err)
+		}
 		if !fenceAcquire(f, run, domain.ActiveTarget{Branch: src, ToSeq: 2}, 0) {
 			t.Fatal("slot not acquired")
 		}
-		check(run, nil)
-		check(other, toolrt.ErrPathDenied)
+		hash, err := tryWrite(run, "")
+		must(t, "holder create", err)
+		if _, err := tryWrite(other, hash); !errors.Is(err, domain.ErrCardConflict) {
+			t.Fatalf("non-holder write = %v, want ErrCardConflict", err)
+		}
 		must(t, "librarian end", fenceEnd(f, fenceLibrarian(f, run, true)))
-		check(run, toolrt.ErrPathDenied)
+		if _, err := tryWrite(run, hash); !errors.Is(err, domain.ErrCardConflict) {
+			t.Fatalf("write after end = %v, want ErrCardConflict", err)
+		}
 
 		next := fenceRun("lib2")
 		if !fenceAcquire(f, next, domain.ActiveTarget{Branch: src, ToSeq: 4}, 0) {
 			t.Fatal("slot not acquired again")
 		}
-		check(next, nil)
+		hash2, err := tryWrite(next, hash)
+		must(t, "next holder replace", err)
 		must(t, "reset", f.svc.Reset(f.ctx(), f.owner))
-		check(next, toolrt.ErrPathDenied)
+		if _, err := tryWrite(next, hash2); !errors.Is(err, domain.ErrCardConflict) {
+			t.Fatalf("write after reset = %v, want ErrCardConflict", err)
+		}
+		if err := f.cards.Delete(f.ctx(), app.DeleteCardReq{
+			Owner: f.owner, RunID: next, Hidden: true, RelPath: rel, ExpectedHash: hash2,
+		}); !errors.Is(err, domain.ErrCardConflict) {
+			t.Fatalf("delete after reset = %v, want ErrCardConflict", err)
+		}
 	})
 }

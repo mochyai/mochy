@@ -10,7 +10,6 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -24,31 +23,24 @@ import (
 const pinnedMemory = "pinned memory fact"
 
 // sectionMemory records what each epoch was opened for and answers with
-// one memory fragment; modes records the mode each boundary was asked in.
+// one memory fragment.
 type sectionMemory struct {
 	mu       sync.Mutex
 	sections [][]string
 	readOnly []bool
-	modes    []string
 }
 
-func (s *sectionMemory) EpochEnabled(context.Context, store.Snapshot, inject.EpochScopeReq) (bool, error) {
-	return true, nil
+func (s *sectionMemory) EpochEnabled(_ context.Context, _ store.Snapshot, req app.EpochScopeReq) (app.EpochScopeState, error) {
+	readOnly := !slices.Contains(req.Tools, toolsdomain.ToolWrite) && !slices.Contains(req.Tools, toolsdomain.ToolEdit)
+	return app.EpochScopeState{Enabled: true, ReadOnly: readOnly}, nil
 }
 
-func (s *sectionMemory) ContributeEpoch(_ context.Context, r inject.EpochReq) ([]string, error) {
+func (s *sectionMemory) ContributeEpoch(_ context.Context, r app.EpochReq) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sections = append(s.sections, slices.Clone(r.MemorySections))
 	s.readOnly = append(s.readOnly, r.MemoryReadOnly)
 	return []string{pinnedMemory}, nil
-}
-
-func (s *sectionMemory) Contribute(_ context.Context, r inject.Req) ([]wire.Node, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.modes = append(s.modes, r.Mode)
-	return nil, nil
 }
 
 func (s *sectionMemory) epochs() [][]string {
@@ -63,8 +55,7 @@ func (s *sectionMemory) epochs() [][]string {
 func memoryHarness(t *testing.T, newHarness harnessFactory, mem *sectionMemory, m *windowModel, mode *string, sections *[]string) *harness {
 	h := newHarness(t)
 	h.system = "SYS"
-	h.epochContrib = []inject.EpochContributor{mem}
-	h.contrib = []inject.Contributor{mem}
+	h.epochContrib = []app.EpochContributor{mem}
 	h.rebake = domain.ScopeRebakePolicy
 	var purposes []string
 	windowed(h, m, nil, &purposes)
@@ -146,11 +137,8 @@ func TestChatRequestsCarryNoMemory(t *testing.T) {
 		if n := epochCount(h); n != 1 || len(mem.epochs()) != 1 {
 			t.Fatalf("switching modes opened epochs: %d stored, %d asked", n, len(mem.epochs()))
 		}
-		if !slices.Equal(mem.modes, []string{wire.ModeAgent, wire.ModeChat, wire.ModeAgent}) {
-			t.Fatalf("boundary contributors asked in modes %v", mem.modes)
-		}
 
-		h.epochContrib, h.contrib, h.rebake = nil, nil, nil
+		h.epochContrib, h.rebake = nil, nil
 		mode, sections = wire.ModeChat, nil
 		userTurn(h, "u-off", "memory off now")
 		if _, err := h.driveRun(t.Context(), "r4", false); err != nil {
@@ -290,7 +278,7 @@ func TestChatSummaryRequestsCarryNoMemory(t *testing.T) {
 	})
 }
 
-// gatedMemory implements inject.EpochContributor to exercise per-owner memory
+// gatedMemory implements app.EpochContributor to exercise per-owner memory
 // enable/disable toggling, gate query errors, and transient load errors.
 type gatedMemory struct {
 	mu           sync.Mutex
@@ -299,19 +287,23 @@ type gatedMemory struct {
 	contribErr   error
 	calls        int
 	gateVerified []bool
-	reqs         []inject.EpochReq
+	reqs         []app.EpochReq
 }
 
-func (g *gatedMemory) EpochEnabled(_ context.Context, _ store.Snapshot, _ inject.EpochScopeReq) (bool, error) {
+func (g *gatedMemory) EpochEnabled(_ context.Context, _ store.Snapshot, req app.EpochScopeReq) (app.EpochScopeState, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.enabledErr != nil {
-		return false, g.enabledErr
+		return app.EpochScopeState{}, g.enabledErr
 	}
-	return g.enabled, nil
+	if !g.enabled {
+		return app.EpochScopeState{}, nil
+	}
+	readOnly := !slices.Contains(req.Tools, toolsdomain.ToolWrite) && !slices.Contains(req.Tools, toolsdomain.ToolEdit)
+	return app.EpochScopeState{Enabled: true, ReadOnly: readOnly}, nil
 }
 
-func (g *gatedMemory) ContributeEpoch(_ context.Context, r inject.EpochReq) ([]string, error) {
+func (g *gatedMemory) ContributeEpoch(_ context.Context, r app.EpochReq) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls++
@@ -367,7 +359,7 @@ func TestEpochGateSkipsRebakeWhenMemoryOffAndRebakesOnToggle(t *testing.T) {
 		mode, sections := wire.ModeAgent, []string(nil)
 		h := newHarness(t)
 		h.system = "SYS"
-		h.epochContrib = []inject.EpochContributor{gate}
+		h.epochContrib = []app.EpochContributor{gate}
 		h.rebake = domain.ScopeRebakePolicy
 		var purposes []string
 		windowed(h, m, nil, &purposes)
@@ -441,7 +433,7 @@ func TestEpochGateDetectsMidRunToggleWithinSameAttempt(t *testing.T) {
 			turn{text: "done", stop: "stop"},
 		)
 		h.system = "SYS"
-		h.epochContrib = []inject.EpochContributor{gate}
+		h.epochContrib = []app.EpochContributor{gate}
 		h.rebake = domain.ScopeRebakePolicy
 		h.tool("toggle", idem, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
 			gate.setEnabled(false)
@@ -471,7 +463,7 @@ func TestContributeEpochTransientFailureRetriesOnNextTurn(t *testing.T) {
 		m := &windowModel{window: 1_000_000}
 		h := newHarness(t)
 		h.system = "SYS"
-		h.epochContrib = []inject.EpochContributor{gate}
+		h.epochContrib = []app.EpochContributor{gate}
 		h.rebake = domain.ScopeRebakePolicy
 		var purposes []string
 		windowed(h, m, nil, &purposes)
@@ -532,7 +524,7 @@ func TestMemoryDisableOnCompactedBranchHidesMemoryAndPreservesSkillsDuringSkillL
 		h := newHarness(t)
 		h.system = "SYS"
 		h.catalog = cat
-		h.epochContrib = []inject.EpochContributor{gate}
+		h.epochContrib = []app.EpochContributor{gate}
 		h.rebake = domain.ScopeRebakePolicy
 		h.tool(toolsdomain.ToolActivateSkill, idem, reply("<skill_content name=\"deploy\">\nstep 1\n</skill_content>"))
 		var purposes []string
@@ -701,7 +693,7 @@ func TestEpochEnabledErrorHidesMemoryAndSkipsUnverifiedContribute(t *testing.T) 
 			m := &windowModel{window: 1_000_000}
 			h := newHarness(t)
 			h.system = "SYS"
-			h.epochContrib = []inject.EpochContributor{gate}
+			h.epochContrib = []app.EpochContributor{gate}
 			h.rebake = domain.ScopeRebakePolicy
 			var purposes []string
 			windowed(h, m, nil, &purposes)
@@ -739,7 +731,7 @@ func TestEpochEnabledErrorHidesMemoryAndSkipsUnverifiedContribute(t *testing.T) 
 			m := &windowModel{window: 1_000_000}
 			h := newHarness(t)
 			h.system = "SYS"
-			h.epochContrib = []inject.EpochContributor{gate}
+			h.epochContrib = []app.EpochContributor{gate}
 			h.rebake = domain.ScopeRebakePolicy
 			var purposes []string
 			windowed(h, m, nil, &purposes)
@@ -782,7 +774,7 @@ func TestEpochEnabledErrorHidesMemoryAndSkipsUnverifiedContribute(t *testing.T) 
 			m := &windowModel{window: 1_000_000}
 			h := newHarness(t)
 			h.system = "SYS"
-			h.epochContrib = []inject.EpochContributor{gate}
+			h.epochContrib = []app.EpochContributor{gate}
 			h.rebake = domain.ScopeRebakePolicy
 			var purposes []string
 			windowed(h, m, nil, &purposes)
@@ -856,7 +848,7 @@ func TestSummaryRequestsRespectDisabledMemoryAndTailModelInstructions(t *testing
 				sections := []string{"work"}
 				h := newHarness(t)
 				h.system = "SYS"
-				h.epochContrib = []inject.EpochContributor{gate}
+				h.epochContrib = []app.EpochContributor{gate}
 				h.rebake = domain.ScopeRebakePolicy
 				var purposes []string
 				windowed(h, m, nil, &purposes)

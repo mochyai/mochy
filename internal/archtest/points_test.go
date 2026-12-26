@@ -8,7 +8,8 @@ import "testing"
 // call goes up. A new one needs the same kind of reason; an interface that
 // only dodges an import cycle is not one.
 var registrationPoints = map[string]string{
-	"model/app.Notices": "a call tells its caller of each retry and channel switch; the run loop listens to report them, model knows nothing of run",
+	"model/app.Notices":             "a call tells its caller of each retry and channel switch; the run loop listens to report them, model knows nothing of run",
+	"run/app/loop.EpochContributor": "the run loop asks higher-layer contributors for static epoch fragments when opening an epoch; run knows nothing of memory",
 }
 
 func TestUpwardOnlyAtRegistrationPoints(t *testing.T) {

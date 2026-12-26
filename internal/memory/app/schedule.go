@@ -14,31 +14,37 @@ import (
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// Work kinds registered by memory/worker: v2 maintenance/post-run/cleanup/reset
-// plus legacy drain kinds kept during Release 1 to hand off queued items.
+// Work kinds registered by memory/worker: live maintenance/cleanup/mirror kinds
+// plus rolling-upgrade drain kinds kept so queued historical items complete
+// cleanly.
 const (
 	KindMaintain workdomain.KindName = "memory.maintain"
-	KindPostRun  workdomain.KindName = "memory.post_run"
-	KindRefresh  workdomain.KindName = "memory.refresh"
 	KindCleanup  workdomain.KindName = "memory.cleanup"
-	KindReset    workdomain.KindName = "memory.reset"
+	KindMirror   workdomain.KindName = "memory.mirror"
 
-	// Legacy v1 kinds drained cleanly into memory_cursors on upgrade.
+	// Rolling-upgrade drain kinds from earlier binaries.
+	KindPostRun     workdomain.KindName = "memory.post_run"
+	KindRefresh     workdomain.KindName = "memory.refresh"
+	KindReset       workdomain.KindName = "memory.reset"
 	KindGenerate    workdomain.KindName = "memory.generate"
 	KindStage1      workdomain.KindName = "memory.stage1"
 	KindConsolidate workdomain.KindName = "memory.consolidate"
 )
 
+// pendingBackfillKey records a durable FirstEnable cold-start backfill request
+// in memory_migrated until Maintain registers visible recent branches and
+// clears the marker in the same transaction.
+const pendingBackfillKey = "sys:backfill_pending"
+
 // Task is the JSON payload for memory work items.
 type Task struct {
-	Owner            kernel.OwnerID  `json:"owner"`
-	ScopeID          string          `json:"scope_id,omitempty"`
-	Epoch            int64           `json:"epoch"`
-	Branch           kernel.BranchID `json:"branch,omitempty"`
-	Run              kernel.RunID    `json:"run,omitempty"`
-	Succeeded        bool            `json:"succeeded,omitempty"`
-	RefreshScheduled bool            `json:"refresh_scheduled,omitempty"`
-	FirstEnable      bool            `json:"first_enable,omitempty"`
+	Owner       kernel.OwnerID  `json:"owner"`
+	ScopeID     string          `json:"scope_id,omitempty"`
+	Epoch       int64           `json:"epoch"`
+	Branch      kernel.BranchID `json:"branch,omitempty"`
+	Run         kernel.RunID    `json:"run,omitempty"`
+	Succeeded   bool            `json:"succeeded,omitempty"`
+	FirstEnable bool            `json:"first_enable,omitempty"`
 }
 
 // ParseTask decodes a memory work payload; a payload without an owner is invalid.
@@ -51,32 +57,26 @@ func ParseTask(b []byte) (Task, error) {
 	return t, nil
 }
 
-func ownerKey(o kernel.OwnerID) workdomain.DedupeKey { return workdomain.DedupeKey(o) }
-
 func maintainKey(o kernel.OwnerID, scopeID string) workdomain.DedupeKey {
 	return workdomain.DedupeKey(fmt.Sprintf("%s/%s", o, domain.NormalizeScopeID(scopeID)))
 }
 
-func refreshKey(o kernel.OwnerID, scopeID string, epoch int64) workdomain.DedupeKey {
-	return workdomain.DedupeKey(fmt.Sprintf("%s/%s/%d", o, domain.NormalizeScopeID(scopeID), epoch))
+func mirrorKey(o kernel.OwnerID, scopeID string) workdomain.DedupeKey {
+	return workdomain.DedupeKey(fmt.Sprintf("%s/%s", o, domain.NormalizeScopeID(scopeID)))
 }
 
 func encodeTask(t Task) ([]byte, error) { return json.Marshal(t) }
 
-func (s *Service) enqueue(ctx context.Context, tx store.Tx, kind workdomain.KindName, key workdomain.DedupeKey, t Task, due time.Time) error {
-	if s.d.Work == nil {
+func enqueueWorkTx(ctx context.Context, tx store.Tx, q *workapp.Queue, kind workdomain.KindName, key workdomain.DedupeKey, t Task, due time.Time) error {
+	if q == nil {
 		return nil
 	}
 	payload, err := encodeTask(t)
 	if err != nil {
 		return err
 	}
-	_, _, err = s.d.Work.EnqueueTx(ctx, tx, workapp.EnqueueReq{Kind: kind, Key: key, Payload: payload, Due: due})
+	_, _, err = q.EnqueueTx(ctx, tx, workapp.EnqueueReq{Kind: kind, Key: key, Payload: payload, Due: due})
 	return err
-}
-
-func (s *Service) scheduleKeyTx(ctx context.Context, tx store.Tx, kind workdomain.KindName, key workdomain.DedupeKey, t Task, due time.Time) error {
-	return scheduleWorkKeyTx(ctx, tx, s.d.Work, kind, key, t, due)
 }
 
 func scheduleWorkKeyTx(ctx context.Context, tx store.Tx, q *workapp.Queue, kind workdomain.KindName, key workdomain.DedupeKey, t Task, due time.Time) error {
@@ -103,11 +103,20 @@ func scheduleWorkKeyTx(ctx context.Context, tx store.Tx, q *workapp.Queue, kind 
 	return err
 }
 
+func scheduleMirrorTx(ctx context.Context, tx store.Tx, q *workapp.Queue, o kernel.OwnerID, scopeID string, epoch int64, due time.Time) error {
+	sc := domain.NormalizeScopeID(scopeID)
+	return scheduleWorkKeyTx(ctx, tx, q, KindMirror, mirrorKey(o, sc), Task{Owner: o, ScopeID: sc, Epoch: epoch}, due)
+}
+
+func (s *Service) enqueue(ctx context.Context, tx store.Tx, kind workdomain.KindName, key workdomain.DedupeKey, t Task, due time.Time) error {
+	return enqueueWorkTx(ctx, tx, s.d.Work, kind, key, t, due)
+}
+
 // scheduleMaintainTx enqueues or reschedules the single per-(owner, scope_id)
 // KindMaintain work item to due inside tx using EnqueueTx + RescheduleTx.
 func (s *Service) scheduleMaintainTx(ctx context.Context, tx store.Tx, o kernel.OwnerID, scopeID string, epoch int64, due time.Time) error {
 	sc := domain.NormalizeScopeID(scopeID)
-	return s.scheduleKeyTx(ctx, tx, KindMaintain, maintainKey(o, sc), Task{Owner: o, ScopeID: sc, Epoch: epoch}, due)
+	return scheduleWorkKeyTx(ctx, tx, s.d.Work, KindMaintain, maintainKey(o, sc), Task{Owner: o, ScopeID: sc, Epoch: epoch}, due)
 }
 
 // enqueueMaintainTx ensures the per-(owner, scope_id) KindMaintain work item is
@@ -131,14 +140,6 @@ func (s *Service) hasLiveWorkAt(ctx context.Context, sn store.Snapshot, kind wor
 		}
 	}
 	return false, nil
-}
-
-// scheduleRefreshTx enqueues or reschedules the single per-(owner, scope_id,
-// epoch) KindRefresh work item inside tx so every card write (foreground or
-// background) shares one durable, retryable summary refresh path.
-func (s *Service) scheduleRefreshTx(ctx context.Context, tx store.Tx, o kernel.OwnerID, scopeID string, epoch int64, due time.Time) error {
-	sc := domain.NormalizeScopeID(scopeID)
-	return s.scheduleKeyTx(ctx, tx, KindRefresh, refreshKey(o, sc, epoch), Task{Owner: o, ScopeID: sc, Epoch: epoch}, due)
 }
 
 func earlierPtr(a, b *time.Time) *time.Time {

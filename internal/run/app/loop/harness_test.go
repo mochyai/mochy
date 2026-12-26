@@ -18,7 +18,6 @@ import (
 
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg"
@@ -57,11 +56,9 @@ type harness struct {
 	// db wraps the store the loop writes through, to fail or observe its
 	// Txs.
 	db            func(app.Transactor) app.Transactor
-	contrib       []inject.Contributor
-	epochContrib  []inject.EpochContributor
+	epochContrib  []app.EpochContributor
 	rebake        domain.RebakePolicy
 	onPrefixDrift func(app.PrefixDrift)
-	pathPolicy    toolrt.PathPolicyResolver
 	catalog       app.LiveCatalog
 	cloudSpace    app.CloudSpace
 	system        string
@@ -285,9 +282,9 @@ func (h *harness) driver() *app.Driver {
 		}
 	}
 	next := func() kernel.NodeID { return kernel.NodeID(fmt.Sprintf("n%d", h.ids.Add(1))) }
-	return app.NewDriver(p, h.stores(), h.contrib, h.exec, app.Options{NewNodeID: next, Clock: h.clock, Registry: h.mem.d.Registry,
+	return app.NewDriver(p, h.stores(), h.exec, app.Options{NewNodeID: next, Clock: h.clock, Registry: h.mem.d.Registry,
 		Batches: h.batches, EpochContributors: h.epochContrib, RebakePolicy: h.rebake, OnPrefixDrift: onDrift, Log: h.log,
-		PathPolicy: h.pathPolicy, Tracer: h.tracer, Metrics: h.metrics})
+		Tracer: h.tracer, Metrics: h.metrics})
 }
 
 // drive runs one attempt under a new gen of the branch lease.

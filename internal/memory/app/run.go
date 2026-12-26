@@ -2,90 +2,85 @@ package app
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"io/fs"
-	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/domain"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/toolrt"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-var (
-	_ inject.EpochContributor   = (*Service)(nil)
-	_ toolrt.PathPolicyResolver = (*Service)(nil)
-)
+var _ loopapp.EpochContributor = (*Service)(nil)
 
 func isMaintenanceSource(kind, id string) bool {
 	return kind == string(agentdomain.RefBuiltin) && id == rundomain.MaintenancePresetID
 }
 
 // EpochEnabled reports whether foreground memory injection is currently active
-// for req.Owner and req's run source. When sn is non-nil it reads inside the
-// caller's shared read snapshot so steady-state rounds open zero extra
-// transactions.
-func (s *Service) EpochEnabled(ctx context.Context, sn store.Snapshot, req inject.EpochScopeReq) (bool, error) {
+// for req.Owner and req's run source, and whether this run has read-only access
+// (lacking MemoryWrite and MemoryDelete in its selected tools). When sn is
+// non-nil it reads inside the caller's shared read snapshot so steady-state
+// rounds open zero extra transactions.
+func (s *Service) EpochEnabled(ctx context.Context, sn store.Snapshot, req loopapp.EpochScopeReq) (loopapp.EpochScopeState, error) {
 	if !s.cfg.UseMemories || isMaintenanceSource(req.SourceKind, req.SourceID) {
-		return false, nil
+		return loopapp.EpochScopeState{}, nil
 	}
-	if s.d.BindRead != nil {
-		if sn != nil {
-			return s.d.BindRead(sn).SettingsEnabled(ctx, req.Owner)
-		}
-		if s.d.DB != nil {
-			var on bool
-			err := s.d.DB.Read(ctx, func(ctx context.Context, sn store.Snapshot) error {
-				var rerr error
-				on, rerr = s.d.BindRead(sn).SettingsEnabled(ctx, req.Owner)
-				return rerr
-			})
-			return on, err
-		}
+	var (
+		on  bool
+		err error
+	)
+	switch {
+	case s.d.BindRead != nil && sn != nil:
+		on, err = s.d.BindRead(sn).SettingsEnabled(ctx, req.Owner)
+	case s.d.BindRead != nil && s.d.DB != nil:
+		err = s.d.DB.Read(ctx, func(ctx context.Context, sn store.Snapshot) error {
+			var rerr error
+			on, rerr = s.d.BindRead(sn).SettingsEnabled(ctx, req.Owner)
+			return rerr
+		})
+	case s.d.DB != nil && s.d.Bind != nil:
+		err = s.tx.do(ctx, func(r Repos) error {
+			on = false
+			st, _, gerr := r.Settings.Get(ctx, req.Owner)
+			if gerr != nil {
+				return gerr
+			}
+			on = st.Enabled()
+			return nil
+		})
 	}
-	var on bool
-	err := s.tx.do(ctx, func(r Repos) error {
-		on = false
-		st, _, err := r.Settings.Get(ctx, req.Owner)
-		if err != nil {
-			return err
-		}
-		on = st.Enabled()
-		return nil
-	})
-	return on, err
+	if err != nil || !on {
+		return loopapp.EpochScopeState{}, err
+	}
+	canWrite := slices.Contains(req.Tools, ToolMemoryWrite) || slices.Contains(req.Tools, ToolMemoryDelete)
+	return loopapp.EpochScopeState{Enabled: true, ReadOnly: !canWrite}, nil
 }
 
 // ContributeEpoch returns the L0 static memory fragment pinned into a newly
-// opened ContextEpoch: global/summary.md + the summaries of the sections the
-// run's agent loads + dynamically scanned Available Sections under
-// Token-first budgets plus form-appropriate access guidance. Maintenance runs
-// skip foreground memory injection. A chat run gets it too, with the guide the
-// epoch it continues holds: the loop leaves memory out of a chat run's
-// requests, and the same epoch shows it again once the branch runs as an agent.
-func (s *Service) ContributeEpoch(ctx context.Context, req inject.EpochReq) ([]string, error) {
+// opened ContextEpoch: derived global summary + summaries of pinned sections +
+// Available Sections under Token-first budgets plus unified Memory* tool access
+// guidance. Maintenance runs skip foreground memory injection.
+func (s *Service) ContributeEpoch(ctx context.Context, req loopapp.EpochReq) ([]string, error) {
 	if !s.cfg.UseMemories || isMaintenanceSource(req.SourceKind, req.SourceID) {
 		return nil, nil
 	}
 	if !req.GateVerified {
-		on, err := s.EpochEnabled(ctx, nil, inject.EpochScopeReq{
+		st, err := s.EpochEnabled(ctx, nil, loopapp.EpochScopeReq{
 			Owner:      req.Owner,
 			SourceKind: req.SourceKind,
 			SourceID:   req.SourceID,
+			Tools:      req.Tools,
 		})
-		if err != nil || !on {
+		if err != nil || !st.Enabled {
 			return nil, err
 		}
+		req.MemoryReadOnly = st.ReadOnly
 	}
 	var recent domain.RecentSessions
 	if slices.Contains(req.Tools, toolReadSessionName) {
@@ -95,94 +90,29 @@ func (s *Service) ContributeEpoch(ctx context.Context, req inject.EpochReq) ([]s
 			s.d.Log.WarnContext(ctx, "memory: list recent uncovered sessions", "owner", req.Owner, "branch", req.Branch, "err", rerr)
 		}
 	}
-	frag, err := s.buildEpochFragment(ctx, req.Owner, req.HasCloudSpace, !req.MemoryReadOnly, req.MemorySections, recent)
-	if err != nil {
-		return nil, err
+	var snap DerivedSnapshot
+	if s.d.Cards != nil {
+		var err error
+		snap, err = s.d.Cards.DeriveSnapshot(ctx, req.Owner, domain.DefaultScopeID)
+		if err != nil {
+			return nil, err
+		}
 	}
+	guide, opens := domain.ForegroundAccessGuide(!req.MemoryReadOnly)
+	frag := domain.AssembleEpochSummary(snap.GlobalSummary, snap.Sections, req.MemorySections, guide, opens, recent)
 	return []string{frag}, nil
 }
 
-// buildEpochFragment is the L0 memory block, given even to a memory with
-// nothing in it yet, so a run that can write learns where memory lives from
-// the first conversation on. Only such a run is told the root, the layout
-// and the card format, and shown the list of sections; any other run gets
-// the summaries and one sentence. Of pinned, the sections that exist load
-// their summaries, read once by the scan; the others are ignored.
-func (s *Service) buildEpochFragment(ctx context.Context, o kernel.OwnerID, hasCloudSpace, canWrite bool, pinned []string, recent domain.RecentSessions) (string, error) {
-	globalBytes, _, err := s.d.Cloud.Read(ctx, o, domain.GlobalSummaryRelPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		// Fall back to legacy memory_summary.md if migration has not run yet.
-		globalBytes, _, err = s.d.Cloud.Read(ctx, o, domain.SummaryFile)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	globalSummary := strings.TrimSpace(string(globalBytes))
-	sections, listed := s.listAvailableSections(ctx, o)
-	guide, opens := domain.ForegroundAccessGuide(s.d.Cloud.LocalRoot(), hasCloudSpace, canWrite)
-	return domain.AssembleEpochSummary(globalSummary, sections, pinned, guide, opens && listed, recent), nil
-}
-
-// listAvailableSections is Sections, and false when they cannot be listed:
-// the epoch then opens without the list, which would otherwise claim there
-// is no section.
-func (s *Service) listAvailableSections(ctx context.Context, o kernel.OwnerID) ([]domain.SectionInfo, bool) {
-	out, err := s.Sections(ctx, o)
-	if err != nil {
-		s.d.Log.WarnContext(ctx, "memory: list sections", "owner", o, "err", err)
-		return nil, false
-	}
-	return out, true
-}
-
-// Sections is every section of o's memory with a file under it, by name,
-// with its summary when it has one. A summary that is listed but cannot be
-// read fails the list: a section is never shown without a summary it has.
-func (s *Service) Sections(ctx context.Context, o kernel.OwnerID) ([]domain.SectionInfo, error) {
-	listed, err := s.d.Cloud.List(ctx, o)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var out []domain.SectionInfo
-	for p := range listed {
-		if !strings.HasPrefix(p, domain.SectionsPrefix) {
-			continue
-		}
-		sec := domain.SectionOfRelPath(p)
-		if sec == "" || seen[sec] {
-			continue
-		}
-		seen[sec] = true
-		info := domain.SectionInfo{Name: sec}
-		summaryPath := domain.SummaryRelPathOfSection(sec)
-		if _, has := listed[summaryPath]; has {
-			raw, _, rerr := s.d.Cloud.Read(ctx, o, summaryPath)
-			if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-				return nil, fmt.Errorf("read summary of section %q: %w", sec, rerr)
-			}
-			info.Summary = strings.TrimSpace(string(raw))
-			info.Description = domain.SectionDescription(info.Summary, "")
-		}
-		out = append(out, info)
-	}
-	slices.SortFunc(out, func(a, b domain.SectionInfo) int { return strings.Compare(a.Name, b.Name) })
-	return out, nil
-}
-
-// holdsSlot reports whether run holds st's slot.
+// holdsSlot reports whether run holds st's active maintenance slot.
 func holdsSlot(st domain.MemoryState, run kernel.RunID) bool {
 	return run != "" && st.ActiveRunID == run
 }
 
-// legacyClosed is the previous release's disabled-session gate: a session it
-// marked disabled stays out of automatic extraction.
-func legacyClosed(th Thread) bool { return th.Mode == ModeDisabled }
-
 // OnRunEnded reacts strictly inside tx (ZERO file I/O, ZERO nested transactions):
 //   - Maintenance runs (trusted built-in preset source): verify reset_epoch,
-//     commit cursor progress, clear active_run_id, reschedule next work, and
-//     queue ephemeral maintenance branch cleanup.
+//     commit cursor progress, reconcile GardenState inline from DB cards, clear
+//     active_run_id, reschedule next work, and queue ephemeral maintenance branch
+//     cleanup.
 //   - Unreadable config snapshots: release the maintenance slot and clean up if
 //     e.Run matches active_run_id; otherwise skip foreground learning.
 //   - Other hidden runs and manual compactions: no-op.
@@ -224,17 +154,20 @@ func (s *Service) onForegroundEnded(ctx context.Context, tx store.Tx, e rundomai
 	}
 	const scope = domain.DefaultScopeID
 	repos := s.d.Bind(tx)
-	st, _, err := repos.Settings.Get(ctx, e.Owner)
-	if err != nil {
+	on, err := repos.V2.SettingsEnabled(ctx, e.Owner)
+	if err != nil || !on {
 		return err
-	}
-	now := s.d.Clock.Now()
-	if !st.Enabled() {
-		return nil
 	}
 	if err := repos.V2.LockScope(e.Owner, scope); err != nil {
 		return err
 	}
+	// Re-check SettingsEnabled inside LockScope to serialize cleanly with
+	// concurrent SetSettings(enabled=false).
+	on, err = repos.V2.SettingsEnabled(ctx, e.Owner)
+	if err != nil || !on {
+		return err
+	}
+	now := s.d.Clock.Now()
 	prevState, found, err := repos.V2.GetState(e.Owner, scope)
 	if err != nil {
 		return err
@@ -296,10 +229,10 @@ func (s *Service) onForegroundEnded(ctx context.Context, tx store.Tx, e rundomai
 	return s.enqueueMaintainTx(ctx, tx, e.Owner, scope, prevState.ResetEpoch, *minDue)
 }
 
-// onMaintenanceEnded settles the librarian run e inside its RunEnded Tx. Only
-// the run still holding the slot under the current reset_epoch commits: a
-// reset clears the slot, so an overtaken run moves no cursor. On success the
-// source cursor advances to the slot's target; on failure the owner backs off.
+// onMaintenanceEnded settles the librarian or gardener run e inside its
+// RunEnded Tx. Only the run still holding the slot under the current
+// reset_epoch commits: a reset clears the slot, so an overtaken run moves no
+// cursor.
 func (s *Service) onMaintenanceEnded(ctx context.Context, tx store.Tx, e rundomain.RunEnded) error {
 	const scope = domain.DefaultScopeID
 	repos := s.d.Bind(tx)
@@ -367,13 +300,16 @@ func (s *Service) onMaintenanceEndedLocked(ctx context.Context, tx store.Tx, rep
 		if _, err := repos.V2.ReleaseActiveRun(e.Owner, scope, e.Run, now); err != nil {
 			return err
 		}
-		if e.Succeeded && !isGarden {
-			if err := adoptHandedEditsIn(repos.V2, e.Owner, scope, st); err != nil {
+		// Reconcile GardenState inline from the authoritative DB cards inside
+		// the same LockScope Tx (stamping post-gardener LastDigest & clearing
+		// BaselineRunID immediately after Gardener, or scheduling urgent
+		// Garden after oversized/overflow Librarian writes).
+		if e.Succeeded {
+			reconciledGS, _, err := reconcileGardenIn(ctx, tx, repos.V2, nil, e.Owner, scope, st.ResetEpoch, now, false)
+			if err != nil {
 				return err
 			}
-		}
-		if err := s.scheduleRefreshTx(ctx, tx, e.Owner, scope, st.ResetEpoch, now); err != nil {
-			return err
+			gs = reconciledGS
 		}
 		minDue, err := repos.V2.MinDueAt(e.Owner, scope)
 		if err != nil {
@@ -385,8 +321,6 @@ func (s *Service) onMaintenanceEndedLocked(ctx context.Context, tx store.Tx, rep
 			if next != nil {
 				t := later(*next, backoffAt)
 				next = &t
-			} else if hasPendingManualEdits(st, e.Run) {
-				next = &backoffAt
 			}
 		}
 		if next != nil {
@@ -397,83 +331,12 @@ func (s *Service) onMaintenanceEndedLocked(ctx context.Context, tx store.Tx, rep
 	}
 	return s.enqueue(ctx, tx, KindCleanup, workdomain.DedupeKey(e.Run), Task{
 		Owner: e.Owner, ScopeID: scope, Epoch: st.ResetEpoch, Branch: e.Branch, Run: e.Run,
-		Succeeded: holder && e.Succeeded, RefreshScheduled: holder,
+		Succeeded: holder && e.Succeeded,
 	}, now)
 }
 
-func hasPendingManualEdits(st domain.MemoryState, run kernel.RunID) bool {
-	for _, h := range st.HandedEdits {
-		if h.RunID == run {
-			return true
-		}
-	}
-	return false
-}
-
-// adoptHandedEditsIn advances the stored summary token and baseline for each
-// manual edit handed to the succeeded holder run inside RunEnded's Tx (zero
-// file I/O) and records an Adopted marker until KindRefresh publishes the
-// replacement card-only render.
-func adoptHandedEditsIn(v2 V2Repo, o kernel.OwnerID, scope string, st domain.MemoryState) error {
-	if len(st.HandedEdits) == 0 {
-		return nil
-	}
-	tokens := maps.Clone(st.LastTokens)
-	if tokens == nil {
-		tokens = map[string]string{}
-	}
-	summaries := maps.Clone(st.LastGeneratedSummaries)
-	if summaries == nil {
-		summaries = map[string]string{}
-	}
-	nextHanded := make(map[string]domain.HandedEdit, len(st.HandedEdits))
-	changed := false
-	for _, p := range slices.Sorted(maps.Keys(st.HandedEdits)) {
-		h := st.HandedEdits[p]
-		if h.RunID == st.ActiveRunID {
-			if h.LegacyIncomplete() {
-				// Incomplete N-1 multi-page or snapshot-only handoff: keep
-				// baseline unchanged so the next Maintain cleanly redelivers
-				// the diff, preserving any prior adopted baseline marker.
-				if adoptedTok := h.EffectiveAdoptedToken(); adoptedTok != "" && adoptedTok == tokens[p] {
-					nextHanded[p] = domain.HandedEdit{
-						BaseToken:     adoptedTok,
-						ObservedToken: adoptedTok,
-						Adopted:       true,
-						AdoptedToken:  adoptedTok,
-					}
-				}
-				continue
-			}
-			if tokens[p] == h.BaseToken {
-				tokens[p] = h.ObservedToken
-				summaries[p] = h.ObservedText
-				nextHanded[p] = domain.HandedEdit{
-					BaseToken:     h.ObservedToken,
-					ObservedToken: h.ObservedToken,
-					Adopted:       true,
-					AdoptedToken:  h.ObservedToken,
-				}
-				changed = true
-			}
-			continue
-		}
-		if h.RunID == "" && h.EffectiveAdoptedToken() != "" {
-			nextHanded[p] = h
-		}
-	}
-	if !changed {
-		return nil
-	}
-	return v2.SaveSummaryState(o, scope, st.ResetEpoch, domain.SummaryStatePatch{
-		Tokens:    tokens,
-		Summaries: summaries,
-		Handed:    nextHanded,
-	})
-}
-
 // commitIncrement advances the slot's source cursor to its target, due again
-// at once when the branch has more past it. A summary-only pass has no source.
+// at once when the branch has more past it.
 func (s *Service) commitIncrement(ctx context.Context, tx store.Tx, v2 V2Repo, e rundomain.RunEnded, st domain.MemoryState) error {
 	target := st.Active
 	if target.Branch == "" || target.ToSeq <= 0 {
@@ -495,10 +358,9 @@ func (s *Service) commitIncrement(ctx context.Context, tx store.Tx, v2 V2Repo, e
 }
 
 // ensureCursorIn starts b's cursor inside tx when it has none: a fork inherits
-// its parent's coverage up to the fork point, a branch whose physical parent
-// chain or message path the previous release marked disabled anywhere starts
-// closed, and a sub-agent's branch, or any branch with generate_memories off,
-// is never due.
+// its parent's coverage and closed gate up to the fork point, any physical or
+// message-path ancestor with a closed cursor closes b, and a sub-agent's branch
+// (or any branch with generate_memories off) is never due.
 func (s *Service) ensureCursorIn(ctx context.Context, tx store.Tx, repos Repos, o kernel.OwnerID, scope string, b kernel.BranchID) error {
 	return s.ensureCursorInWithCache(ctx, tx, repos, o, scope, b, nil)
 }
@@ -522,18 +384,17 @@ func (s *Service) ensureCursorInWithCache(ctx context.Context, tx store.Tx, repo
 		return err
 	}
 	if anc.delegate || !s.cfg.GenerateMemories {
-		// A sub-agent's branch is never learned from, and with generation off
-		// no new session is: the cursor is read, never extracted.
 		if _, err := repos.V2.MarkCursorClosed(o, scope, b); err != nil {
 			return err
 		}
+		return nil
 	}
-	for _, brID := range anc.ancestors {
-		th, ok, err := repos.State.Thread(o, brID)
-		if err != nil {
-			return err
-		}
-		if ok && legacyClosed(th) {
+	cursors, err := repos.V2.GetCursors(o, scope, anc.ancestors)
+	if err != nil {
+		return err
+	}
+	for _, cur := range cursors {
+		if cur.Closed {
 			_, err = repos.V2.MarkCursorClosed(o, scope, b)
 			return err
 		}
