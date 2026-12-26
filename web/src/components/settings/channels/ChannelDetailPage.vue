@@ -321,7 +321,8 @@ const blocked = computed(() =>
   provider.value ? channelBlocked(provider.value, machineStore.machines, machineStore.loaded) : ''
 )
 const heroStatus = computed(() => {
-  const p = provider.value!
+  const p = provider.value
+  if (!p) return ''
   if (!p.enabled) return '未启用'
   if (blocked.value) return `${blocked.value} · 将被跳过`
   if (p.executionMode === 'server') return '已启用 · 由服务器发送'
@@ -424,7 +425,8 @@ useUnsavedGuard(() => hasUnsavedChanges.value)
 const saving = ref(false)
 
 const save = async () => {
-  const p = provider.value!
+  const p = provider.value
+  if (!p) return
   const d = draft.value
   const problem = draftProblem(d)
   if (problem) return (saveError.value = problem)
@@ -456,7 +458,8 @@ const save = async () => {
 const switching = ref(false)
 const actionError = ref('')
 const toggle = async (field: 'enabled' | 'inlineImages') => {
-  const p = provider.value!
+  const p = provider.value
+  if (!p) return
   actionError.value = ''
   switching.value = true
   try {
@@ -470,7 +473,8 @@ const toggle = async (field: 'enabled' | 'inlineImages') => {
 }
 
 const remove = async () => {
-  const p = provider.value!
+  const p = provider.value
+  if (!p) return
   const ok = await confirmAction({
     title: `删除「${p.name}」？`,
     body: `将同时删除其 API Key 及 ${p.bindings.length} 个模型配置，模型本身不受影响。`,

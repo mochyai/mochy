@@ -274,7 +274,7 @@ Docker 沙箱 `environment/sandbox/docker` 的真容器用例也要 docker（D-m
 20. **文档引用与代码同源**（`docrefs_test.go` 的 `TestVerificationDocTestsExist`、`TestActiveDocsRefsExist`）：根目录 `AGENTS.md`、`docs/*.md` 与 `docs/knowledge/*.md` 正文反引号中引用的现行 `Test\w+`（含 `pkg.Test\w+`，排除通配符与代码块命令），以及核心活文档（`AGENTS.md`、`docs/principles.md`、`docs/decisions.md`、`docs/verification.md` 与 `docs/knowledge/*.md`）引用的本仓 Go 文件路径、文件内符号声明和相对 Markdown 链接，必须存在于仓库源码中；`historicalDeletedDocPaths` 若重新出现在磁盘上或不再被引用同样失败。
 21. **领域隔离与资源 URI / 回滚守卫**：`memory_isolation_test.go` 的 `TestMemoryMaintenanceKindConfined`、`TestNoMemoryStringsOutsideAllowedLayers` 防止记忆维护专用枚举和耦合符号泄漏到下层上下文；`resourceuri_test.go` 的 `TestResourceURIConstants` 跨三个 `GOOS` 禁止退役 URI scheme 并约束 `space:/`、`attachment:/` 常量归属；`rollback_test.go` 的 `TestRollbackCheck` 校验回滚检查脚本自身判法。
 
-14、15 和第 10 条用 `types.Implements` 判，参数和返回值类型都要对上，未导出的类型与已实例化泛型也算，值和指针的方法集都看；测试专用包不算。这三条是硬禁止，没有例外名单：任何一处违规都失败。
+第 10、14、15 条接口规则用 `types.Implements` 判，参数和返回值类型都要对上，未导出的类型与已实例化泛型也算，值和指针的方法集都看；测试专用包不算。其中第 10 条（`TestWireHoldsNoAdapters`）与第 15 条（`TestNoDataOnlyPorts`）为硬禁止、无例外名单；第 14 条仅放行双向校对的登记点名单（接口 `registrationPoints`、静态回调 `callbackRegistrationPoints`），名单外违规或失效条目均失败。
 
 另外有几条元测试，用构造出来的输入检查规则本身判得对不对：`TestRules`（含层号表与 `e2e` 禁查表）、`TestE2EQueryRule`、`TestTestOnlyMatchesExactPrefixes`、`TestVerificationDocCheck`、`TestActiveDocsRefsCheck`、`TestTestImports`、`TestClockRules`、`TestBanRules`、`TestBareTimeAfterRules`、`TestStoppingWriteRule`、`TestLoadSeesTestsAndTaggedFiles`，以及 `TestTypedRules` 和 `TestTypedRulesCrossOS`：在临时目录里建一个小模块，走同一条加载路径，覆盖未导出类型、指针接收者、泛型实例化、向上函数回调、跨 OS 独有违规与跨 OS `dataOnly` 掩盖样本。
 

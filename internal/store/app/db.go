@@ -291,7 +291,8 @@ func runTx(ctx context.Context, t *tx, fn func(context.Context, store.Tx) error)
 func (d *DB) resyncAll() { d.bus.Publish([]store.Hint{{Topic: store.ResyncTopic}}) }
 
 func (d *DB) afterCommit(t *tx) {
-	if hs, _ := domain.CoalesceHints(t.hints); len(hs) > 0 { // Publish validated every payload, so coalescing cannot fail
+	hs, _ := domain.CoalesceHints(t.hints) // Publish validated every payload, so coalescing cannot fail
+	if len(hs) > 0 {
 		d.bus.Publish(hs)
 	}
 	for _, fn := range t.onCommit {

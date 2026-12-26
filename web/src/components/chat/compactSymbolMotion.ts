@@ -28,27 +28,36 @@ const shift = (d: number) => `translateY(${-d}px)`
 type Knot = [t: number, d: number]
 function smoothPath(knots: Knot[]): (t: number) => number {
   const n = knots.length
-  const slope = (i: number) => (knots[i + 1]![1] - knots[i]![1]) / (knots[i + 1]![0] - knots[i]![0])
+  const knotAt = (idx: number): Knot => knots[idx] ?? [0, 0]
+  const slope = (i: number) => {
+    const [t0, d0] = knotAt(i)
+    const [t1, d1] = knotAt(i + 1)
+    return (d1 - d0) / (t1 - t0)
+  }
   const m = knots.map((_, i) => {
     if (i === 0 || i === n - 1) return 0
     const [a, b] = [slope(i - 1), slope(i)]
     if (a * b <= 0) return 0
-    const [h0, h1] = [knots[i]![0] - knots[i - 1]![0], knots[i + 1]![0] - knots[i]![0]]
+    const [h0, h1] = [knotAt(i)[0] - knotAt(i - 1)[0], knotAt(i + 1)[0] - knotAt(i)[0]]
     const [w1, w2] = [2 * h1 + h0, h1 + 2 * h0]
     return (w1 + w2) / (w1 / a + w2 / b)
   })
   return (t) => {
-    if (t <= knots[0]![0]) return knots[0]![1]
-    const i = knots.findIndex((_, j) => j < n - 1 && t < knots[j + 1]![0])
-    if (i < 0) return knots[n - 1]![1]
-    const [[t0, d0], [t1, d1]] = [knots[i]!, knots[i + 1]!]
+    const first = knotAt(0)
+    if (t <= first[0]) return first[1]
+    const i = knots.findIndex((_, j) => j < n - 1 && t < knotAt(j + 1)[0])
+    if (i < 0) return knotAt(n - 1)[1]
+    const [t0, d0] = knotAt(i)
+    const [t1, d1] = knotAt(i + 1)
     const h = t1 - t0
     const x = (t - t0) / h
+    const mi = m[i] ?? 0
+    const mNext = m[i + 1] ?? 0
     return (
       (2 * x ** 3 - 3 * x ** 2 + 1) * d0 +
-      (x ** 3 - 2 * x ** 2 + x) * h * m[i]! +
+      (x ** 3 - 2 * x ** 2 + x) * h * mi +
       (-2 * x ** 3 + 3 * x ** 2) * d1 +
-      (x ** 3 - x ** 2) * h * m[i + 1]!
+      (x ** 3 - x ** 2) * h * mNext
     )
   }
 }

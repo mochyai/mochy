@@ -40,26 +40,48 @@ func cases(m map[string]int, x any, ch chan int) {
 	// MUST_REPORT
 	v3, _ := customPair()
 
-	// MUST_REPORT
+	// MUST_REPORT_2
 	_, _ = singleErr(), singleErr()
 
 	// MUST_REPORT
 	v4, _ := Encode()
 
-	// Exempted: Close on multiple RHS
+	// MUST_REPORT_2
 	_, _ = Close(), Close()
+
+	// MUST_REPORT
+	vParen, _ := (pair())
+
+	// MUST_REPORT
+	vMultiline, _ := pairArgs( // start-line comment does not justify
+		1,
+	)
+
+	// Exempted: multi-line statement justified after closing paren
+	vMultilineOK, _ := pairArgs(
+		1,
+	) // justified after statement end
 
 	// Exempted: justified with same-line comment
 	v5, _ := pair() // infallible by construction
 
-	// Not reported: non-error comma-ok patterns
+	// Not reported: non-error comma-ok patterns and errors.AsType
 	v6, _ := m["k"]
 	v7, _ := x.(string)
 	v8, _ := <-ch
 	v9, _, _ := strings.Cut("a:b", ":")
-	_, ok := commaOk()
 	_, ok2 := errors.AsType[*customErr](nil)
 
-	_, _, _, _, _, _, _, _, _, _, _, _, _ = v1, v2, v3, v4, v5, v6, v7, v8, v9, ok, ok2, valSpec, valSpecOK
+	// MUST_REPORT
+	_, ok := commaOk()
+
+	// MUST_REPORT
+	if vIf, _ := pair(); vIf > 0 { // unrelated comment on if header
+		_ = vIf
+	}
+
+	_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ = v1, v2, v3, v4, v5, v6, v7, v8, v9, ok, ok2, valSpec, valSpecOK, vParen, vMultiline, vMultilineOK
 	_ = io.EOF
 }
+
+func pairArgs(int) (int, error) { return 0, nil }

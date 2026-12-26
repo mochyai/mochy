@@ -45,7 +45,8 @@ const ladder = computed(() => (offered.value.length ? offered.value : thinkingLe
 const notch = (level: ThinkingLevel) => ladder.value.indexOf(level)
 const lastNotch = computed(() => ladder.value.length - 1)
 const place = (level: ThinkingLevel) => (lastNotch.value ? notch(level) / lastNotch.value : 1)
-const notchAt = (fraction: number) => ladder.value[Math.round(fraction * lastNotch.value)]!
+const notchAt = (fraction: number) =>
+  ladder.value[Math.round(fraction * lastNotch.value)] ?? shown.value
 const isOff = computed(() => !isAuto.value && shown.value === OFF)
 // Sparks stream back from the thumb, more and faster the further along it is. None when off,
 // under auto, or for a model with no levels.
@@ -138,7 +139,8 @@ function stepThinking(event: KeyboardEvent) {
   }[event.key]
   if (to === undefined) return
   event.preventDefault()
-  choose(levels[to]!)
+  const nextLevel = levels[to]
+  if (nextLevel !== undefined) choose(nextLevel)
 }
 
 // Back to the level used where none was chosen, as the model takes it: high, else its nearest.

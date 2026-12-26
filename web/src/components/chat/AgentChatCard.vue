@@ -220,8 +220,8 @@ function sliceHydratedBranch(
   conversationId: string,
   target: ConversationTreeTarget
 ): ConversationTreeTarget | null {
-  const prefixRows =
-    target.anchor !== undefined ? rows.filter((row) => row.no <= target.anchor!) : rows
+  const anchor = target.anchor
+  const prefixRows = anchor !== undefined ? rows.filter((row) => row.no <= anchor) : rows
   let messages = mapSessionMessages(prefixRows, conversationId)
   if (target.endMessageId) {
     const endIdx = messages.findIndex((m) => m.id === target.endMessageId)
@@ -437,11 +437,10 @@ const saveDialogLoader = lazyComponent(() => import('./agent/SaveAgentDialog.vue
 const SaveAgentDialog = saveDialogLoader.component
 const saveDialog = ref<InstanceType<typeof SaveAgentDialogType>>()
 const saveSnapshot = shallowRef<SaveTargetSnapshot | null>(null)
-const saveTargetDeleted = computed(
-  () =>
-    !!saveSnapshot.value?.targetId &&
-    !agentStore.agents.some((a) => a.id === saveSnapshot.value!.targetId)
-)
+const saveTargetDeleted = computed(() => {
+  const targetId = saveSnapshot.value?.targetId
+  return !!targetId && !agentStore.agents.some((a) => a.id === targetId)
+})
 const saving = ref(false)
 const saveError = ref('')
 // Where what is being written would go. The default channel is named only once the

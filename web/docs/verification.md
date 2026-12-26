@@ -36,7 +36,7 @@
 | 每次提交前 | 分别跑 `bun run format:check`、`bun run lint`、`bun run type-check` |
 | 新增或修改测试 | 推送前单独跑改动的测试。单测用 `bunx vitest run <文件...>`，浏览器用例见 3.4 |
 | 改了某个 e2e 用例覆盖的功能 | 跑相关用例（见 3.4） |
-| 最终候选涉及前端检查 | 跑 `bun run guard` 和 `scripts/guard/hygiene.sh --range "$BASE..HEAD"`（目标提交到合并结果），核对上述静态检查，跑 `bun run test:coverage` 与 `bun run e2e`。按 `frontend.yml` 的平台和构建参数构建 Docker 镜像，不推送 |
+| 最终候选涉及前端检查 | 跑 `bun run guard` 和 `scripts/guard/hygiene.sh --range "$BASE..$HEAD_SHA"`（目标提交到待检提交），核对上述静态检查，跑 `bun run test:coverage` 与 `bun run e2e`。按 `frontend.yml` 的平台和构建参数构建 Docker 镜像，不推送 |
 | 涉及 live 联调 | 用同一候选的带 `-race` 后端和 `bun run build` 产物，按 `live.yml` 设置路径、安装 Chromium、跑用例并核验报告（见 3.4） |
 
 - `type-check` 在 CI 里用 Node 22.12.0 跑，因为 vue-tsc 在 Bun 运行时下会解析错 `.vue` 的 prop 类型。生产构建只跑 `vite build`，不做类型检查，所以 lint job 是唯一的类型门禁。
@@ -83,7 +83,7 @@ ESLint（`eslint.config.js`）另有一组 `no-restricted-imports`：feature 不
 
 - 【已强制】`architecture.test.ts` 的 `feature dependencies` 把今天存在的 feature 间依赖边登记成名单：出现新边就失败，名单里的边消失了也失败（逼着把名单改小）。chat 和 machines 不在名单里，所以它们互不 import 也由这条守着。目标是所有 feature 互不 import，统一走 `shared/`；chat 与 agent、chat 与 experience 之间的互相依赖是要清掉的债。
 - `layout/` 层暂无方向约束；`components/` 域级历史 `{chat, settings}` 强连通分量尚未清零。
-- ESLint 已启用 `--max-warnings=0` 并将 `vue/no-v-html`、`@typescript-eslint/no-explicit-any`、`@typescript-eslint/no-unused-vars`、`no-debugger`、`no-console`、`prefer-const` 提升为 `error`，但仍只扫 `src`；Prettier 也只查 `src`。`e2e/`、`scripts/`、vitest 和 Playwright 配置都不做类型检查。
+- ESLint 已启用 `--max-warnings=0` 并将 `vue/no-v-html`、`@typescript-eslint/no-explicit-any`、`@typescript-eslint/no-unused-vars`、`@typescript-eslint/no-non-null-assertion`（生产代码）、`no-debugger`、`no-console`、`prefer-const` 提升为 `error`，但仍只扫 `src`；Prettier 也只查 `src`。`e2e/`、`scripts/`、vitest 和 Playwright 配置都不做类型检查。
 
 ### 3.3 构建期断言 【已强制】
 
@@ -281,7 +281,7 @@ UI 类脚本只用内置演示会话，不发消息、不保存配置，结束�
 
 **`scripts/guard/ratchet.sh`：只降不升的存量计数。** 规则写在 `scripts/guard/ratchet.conf`，每条规则按文件统计命中数，记录在 `scripts/guard/ratchet/<规则>.txt`。没登记的文件必须为 0；登记的文件不许变多；降到 0 必须删掉这一行。清单为空的规则就是硬禁止。今天五条：
 
-- `tokens`：散落的颜色字面量（仅放过真正半透明黑白 `alpha < 1` 用于阴影/遮罩，以及 `awk` 声明级上下文跟踪的 CSS `mask`/`-webkit-mask`/`mask-image`/`-webkit-mask-image`/`--ramp-x`/`--ramp-y`/`--cap-*` 声明；不透明黑白如 `#ffff`/`rgba(..., 1)` 与非 mask 的普通色标均计数）、`px` 写死的字号、非 hugeicons 的图标 import。token 和主题的源文件不计，注释行不计。基线防止净增长，清零后转硬禁止。
+- `tokens`：散落的颜色字面量（仅放过真正数值型半透明黑白 `alpha < 1` 用于阴影/遮罩，以及按 `;`/`{`/`}` 声明边界跟踪的 CSS `mask`/`-webkit-mask`/`mask-image`/`-webkit-mask-image`/`--ramp-x`/`--ramp-y` 声明中的纯黑白遮罩色标，含 `rgba(0, 0, 0, var(...))`；非 mask 声明中的不透明黑白如 `#ffff`/`rgba(..., 1)`、动态变量透明度与普通色标均计数）、`px` 写死的字号、非 hugeicons 的图标 import。token 和主题的源文件不计，注释行不计。基线防止净增长，清零后转硬禁止。
 - `test_class_selectors`：测试里按 CSS 类名定位元素（`querySelector('.x')`、`find('.x')`、`locator('.x')` 等）。
 - `test_utility_class_asserts`：测试里对 Tailwind 工具类做断言（`.classes()`、`.attributes('class')`、`toHaveClass()`、`classList.contains()` 参数内的 `bg-*`、`text-*`、`hidden`、`inline-flex` 等工具类字面量），按平衡括号收窄到当前断言调用，不误计语义类名或同行后续语句。
 - `live_e2e_no_stub`：`e2e/live/` 下禁止 `.route(` / `.routeFromHAR(` / `.routeWebSocket(` / `.fulfill(` 路由打桩和非零 `retries`，且 `playwright.live.config.ts` 必须保持 `retries: 0`。基线为空，硬禁止。

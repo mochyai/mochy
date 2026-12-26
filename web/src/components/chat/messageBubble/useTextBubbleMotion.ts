@@ -210,9 +210,12 @@ export function useTextBubbleMotion(options: {
       const found: Stop[] = [{ top: end, bottom: end }]
       const previews = content.querySelectorAll(OWNED_PREVIEWS)
       outer: for (let i = previews.length - 1; i >= 0; i--) {
-        const children = previews[i]!.children
+        const preview = previews[i]
+        if (!preview) continue
+        const children = preview.children
         for (let j = children.length - 1; j >= 0; j--) {
-          const block = children[j]!
+          const block = children[j]
+          if (!block) continue
           const bottom = offset(block.getBoundingClientRect().bottom)
           if (bottom <= shown) break outer
           // A block edge is a fallback stop only, so it never counts as partly shown.

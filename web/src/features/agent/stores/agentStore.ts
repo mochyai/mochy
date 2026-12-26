@@ -142,7 +142,8 @@ export const useAgentStore = defineStore('agent', () => {
 
   const upsertAgent = (agent: Agent) => {
     const idx = agents.value.findIndex((a) => a.id === agent.id)
-    if (idx >= 0 && agent.version < agents.value[idx]!.version) return
+    const existing = idx >= 0 ? agents.value[idx] : undefined
+    if (existing && agent.version < existing.version) return
     localWriteSeq++
     agents.value =
       idx >= 0

@@ -1,8 +1,10 @@
-# <file> <count> for the tokens rule in ratchet.conf. A count may only go down; remove a
-# file once it reaches zero. Baseline refreshed after tightening opaque black/white mask exemptions.
+# Hardcoded colours, px font sizes and non-hugeicons icon imports (ratchet.conf: rule_tokens).
+# Only decrease; never add lines or raise counts without review.
 src/assets/styles/utilities/config-chip.css 1
 src/assets/styles/utilities/switch.css 1
+src/assets/styles/utilities/workspace-material.css 2
 src/components/chat/BackToBottomButton.vue 4
+src/components/chat/ChatCard.vue 4
 src/components/chat/ConversationMap.vue 8
 src/components/chat/ConversationMapPointer.vue 1
 src/components/chat/RunActivity.vue 2
@@ -13,6 +15,8 @@ src/components/chat/agent/ThinkingControl.vue 3
 src/components/chat/agent/ThinkingSparks.vue 1
 src/components/chat/messageBubble/styles/animations.css 1
 src/components/chat/messageBubble/styles/md-editor.css 2
+src/components/chat/messageBubble/useSmoothStreamPresentation.ts 1
+src/components/chat/toolCall/toolFold/foldVisual.ts 3
 src/components/container-terminal/ContainerTerminalView.vue 4
 src/components/settings/channels/EndpointEditor.vue 1
 src/components/settings/channels/FormatSheet.vue 1

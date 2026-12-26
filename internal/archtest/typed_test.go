@@ -86,11 +86,28 @@ func checkTypedAcrossOS(root string, targets []string, ifacePoints, cbPoints map
 		upwardSeen:    map[string]bool{},
 		callbacksSeen: map[string]bool{},
 	}
-	upSet := map[string]bool{}
-	dataSet := map[string]bool{}
-	adSet := map[string]bool{}
-	cbSet := map[string]bool{}
-	uriSet := map[string]bool{}
+	upSet := map[string][]string{}
+	dataSet := map[string][]string{}
+	adSet := map[string][]string{}
+	cbSet := map[string][]string{}
+	uriSet := map[string][]string{}
+	addFinding := func(m map[string][]string, msg, goos string) {
+		if !slices.Contains(m[msg], goos) {
+			m[msg] = append(m[msg], goos)
+		}
+	}
+	formatFindings := func(m map[string][]string) []string {
+		out := make([]string, 0, len(m))
+		for _, msg := range sortedKeys(m) {
+			oses := m[msg]
+			if len(oses) < len(targets) {
+				out = append(out, fmt.Sprintf("%s [%s]", msg, strings.Join(oses, ",")))
+			} else {
+				out = append(out, msg)
+			}
+		}
+		return out
+	}
 
 	for _, goos := range targets {
 		ty, err := loadTypedForOS(root, goos)
@@ -100,34 +117,34 @@ func checkTypedAcrossOS(root string, targets []string, ifacePoints, cbPoints map
 		is := impls(ty)
 		up, seen := upward(is, ifacePoints)
 		for _, v := range up {
-			upSet[v] = true
+			addFinding(upSet, v, goos)
 		}
 		for k := range seen {
 			sum.upwardSeen[k] = true
 		}
 		for _, v := range dataOnly(is) {
-			dataSet[v] = true
+			addFinding(dataSet, v, goos)
 		}
 		for _, v := range adapters(is) {
-			adSet[v] = true
+			addFinding(adSet, v, goos)
 		}
 		cbs, cbSeen := upwardCallbacks(ty.callbacks, cbPoints)
 		for _, v := range cbs {
-			cbSet[v] = true
+			addFinding(cbSet, v, goos)
 		}
 		for k := range cbSeen {
 			sum.callbacksSeen[k] = true
 		}
 		for _, v := range uriConstants(ty) {
-			uriSet[v] = true
+			addFinding(uriSet, v, goos)
 		}
 	}
 
-	sum.upward = sortedKeys(upSet)
-	sum.dataOnly = sortedKeys(dataSet)
-	sum.adapters = sortedKeys(adSet)
-	sum.callbacks = sortedKeys(cbSet)
-	sum.uriViolations = sortedKeys(uriSet)
+	sum.upward = formatFindings(upSet)
+	sum.dataOnly = formatFindings(dataSet)
+	sum.adapters = formatFindings(adSet)
+	sum.callbacks = formatFindings(cbSet)
+	sum.uriViolations = formatFindings(uriSet)
 	return sum, nil
 }
 
@@ -342,21 +359,17 @@ func (c *checker) record(lp string, p *types.Package, files []*ast.File, info *t
 			c.addNamed("iface", lp, named)
 		}
 	}
-	// Record concrete instantiations of module generic types and interfaces
-	// (filtering out generic function instantiations, whose Type is *types.Signature,
-	// and uninstantiated type-parameterized receiver expressions like G[T]).
-	for _, inst := range info.Instances {
-		named, ok := inst.Type.(*types.Named)
-		if !ok || named.TypeArgs().Len() == 0 || hasTypeParam(named.TypeArgs()) {
-			continue
+	recordInst := func(named *types.Named) {
+		if named == nil || named.TypeArgs().Len() == 0 || hasTypeParam(named.TypeArgs()) {
+			return
 		}
 		tn := named.Origin().Obj()
 		if tn == nil || tn.IsAlias() {
-			continue
+			return
 		}
 		ownerLP, inMod := c.isModulePkg(tn.Pkg())
 		if !inMod {
-			continue
+			return
 		}
 		it, isIface := named.Underlying().(*types.Interface)
 		switch {
@@ -366,7 +379,17 @@ func (c *checker) record(lp string, p *types.Package, files []*ast.File, info *t
 			c.addNamed("iface", ownerLP, named)
 		}
 	}
+	// Record concrete instantiations of module generic types and interfaces
+	// from both info.Instances and expression types (catching generic factory
+	// return types such as `func New[T any]() *Box[T]` whose concrete
+	// `*Box[int]` never appears as an explicit type instantiation ident).
+	for _, inst := range info.Instances {
+		collectInstantiatedNamed(inst.Type, map[types.Type]bool{}, recordInst)
+	}
 	for e, tv := range info.Types {
+		if tv.Type != nil {
+			collectInstantiatedNamed(tv.Type, map[types.Type]bool{}, recordInst)
+		}
 		if tv.Value != nil && tv.Value.Kind() == constant.String {
 			pos := c.fset.Position(e.Pos())
 			at := fmt.Sprintf("%s/%s:%d:%d", lp, filepath.Base(pos.Filename), pos.Line, pos.Column)
@@ -379,15 +402,115 @@ func (c *checker) record(lp string, p *types.Package, files []*ast.File, info *t
 			return strings.Compare(namedDisplay(a), namedDisplay(b))
 		})
 	}
-	sortNamed(c.out.types[lp])
-	sortNamed(c.out.ifaces[lp])
+	for k := range c.out.types {
+		sortNamed(c.out.types[k])
+	}
+	for k := range c.out.ifaces {
+		sortNamed(c.out.ifaces[k])
+	}
+}
+
+func collectInstantiatedNamed(t types.Type, visited map[types.Type]bool, record func(*types.Named)) {
+	if t == nil || visited[t] {
+		return
+	}
+	visited[t] = true
+	switch u := t.(type) {
+	case *types.Named:
+		if u.TypeArgs().Len() > 0 {
+			record(u)
+			for i := 0; i < u.TypeArgs().Len(); i++ {
+				collectInstantiatedNamed(u.TypeArgs().At(i), visited, record)
+			}
+		}
+	case *types.Pointer:
+		collectInstantiatedNamed(u.Elem(), visited, record)
+	case *types.Slice:
+		collectInstantiatedNamed(u.Elem(), visited, record)
+	case *types.Array:
+		collectInstantiatedNamed(u.Elem(), visited, record)
+	case *types.Map:
+		collectInstantiatedNamed(u.Key(), visited, record)
+		collectInstantiatedNamed(u.Elem(), visited, record)
+	case *types.Chan:
+		collectInstantiatedNamed(u.Elem(), visited, record)
+	case *types.Tuple:
+		for i := 0; i < u.Len(); i++ {
+			collectInstantiatedNamed(u.At(i).Type(), visited, record)
+		}
+	case *types.Signature:
+		collectInstantiatedNamed(u.Params(), visited, record)
+		collectInstantiatedNamed(u.Results(), visited, record)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			collectInstantiatedNamed(u.Field(i).Type(), visited, record)
+		}
+	}
 }
 
 func hasTypeParam(args *types.TypeList) bool {
+	visited := map[types.Type]bool{}
 	for i := 0; i < args.Len(); i++ {
-		if _, ok := args.At(i).(*types.TypeParam); ok {
+		if containsTypeParam(args.At(i), visited) {
 			return true
 		}
+	}
+	return false
+}
+
+func containsTypeParam(t types.Type, visited map[types.Type]bool) bool {
+	if t == nil || visited[t] {
+		return false
+	}
+	visited[t] = true
+	switch u := t.(type) {
+	case *types.TypeParam:
+		return true
+	case *types.Pointer:
+		return containsTypeParam(u.Elem(), visited)
+	case *types.Slice:
+		return containsTypeParam(u.Elem(), visited)
+	case *types.Array:
+		return containsTypeParam(u.Elem(), visited)
+	case *types.Map:
+		return containsTypeParam(u.Key(), visited) || containsTypeParam(u.Elem(), visited)
+	case *types.Chan:
+		return containsTypeParam(u.Elem(), visited)
+	case *types.Named:
+		for i := 0; i < u.TypeArgs().Len(); i++ {
+			if containsTypeParam(u.TypeArgs().At(i), visited) {
+				return true
+			}
+		}
+		return false
+	case *types.Tuple:
+		for i := 0; i < u.Len(); i++ {
+			if containsTypeParam(u.At(i).Type(), visited) {
+				return true
+			}
+		}
+		return false
+	case *types.Signature:
+		return containsTypeParam(u.Params(), visited) || containsTypeParam(u.Results(), visited)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if containsTypeParam(u.Field(i).Type(), visited) {
+				return true
+			}
+		}
+		return false
+	case *types.Interface:
+		for i := 0; i < u.NumEmbeddeds(); i++ {
+			if containsTypeParam(u.EmbeddedType(i), visited) {
+				return true
+			}
+		}
+		for i := 0; i < u.NumMethods(); i++ {
+			if containsTypeParam(u.Method(i).Type(), visited) {
+				return true
+			}
+		}
+		return false
 	}
 	return false
 }

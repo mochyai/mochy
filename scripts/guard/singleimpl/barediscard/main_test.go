@@ -16,8 +16,11 @@ func TestFixture(t *testing.T) {
 	var want []string
 	linesSrc := strings.Split(string(src), "\n")
 	for i, l := range linesSrc {
-		if strings.TrimSpace(l) == "// MUST_REPORT" {
+		switch strings.TrimSpace(l) {
+		case "// MUST_REPORT":
 			want = append(want, "a/a.go:"+strconv.Itoa(i+2))
+		case "// MUST_REPORT_2":
+			want = append(want, "a/a.go:"+strconv.Itoa(i+2), "a/a.go:"+strconv.Itoa(i+2))
 		}
 	}
 	lines, err := run("testdata/fixture")
@@ -29,8 +32,8 @@ func TestFixture(t *testing.T) {
 		where, _, _ := strings.Cut(strings.TrimPrefix(l, "a/a.go:"), ":")
 		got = append(got, "a/a.go:"+where)
 	}
-	if len(want) != 6 || !reflect.DeepEqual(got, want) {
-		t.Fatalf("got\n%q\nwant (6 marked lines)\n%q\nfull output:\n%s", got, want, strings.Join(lines, "\n"))
+	if len(want) != 13 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got\n%q\nwant (13 reported error slots)\n%q\nfull output:\n%s", got, want, strings.Join(lines, "\n"))
 	}
 }
 

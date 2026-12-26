@@ -140,20 +140,20 @@ const RoundResetName = "round_reset"
 // RoundReset withdraws every chunk of rounds >= round that a client has
 // shown: a new generation restarted from that round.
 func RoundReset(round int) Event {
-	v, _ := json.Marshal(struct { // fixed int struct; always marshals
+	v, _ := json.Marshal(struct {
 		Round int `json:"round"`
-	}{round})
+	}{round}) // fixed int struct; always marshals
 	return Event{Type: Custom, Name: RoundResetName, Value: v}
 }
 
 // PreservedRound replaces a partial attempt whose content is in history.
 // Generic resync resets keep using RoundReset without a preserved message.
 func PreservedRound(round int, messageID string) Event {
-	v, _ := json.Marshal(struct { // fixed primitive struct; always marshals
+	v, _ := json.Marshal(struct {
 		Round     int    `json:"round"`
 		MessageID string `json:"message_id"`
 		Preserved bool   `json:"preserved"`
-	}{round, messageID, true})
+	}{round, messageID, true}) // fixed primitive struct; always marshals
 	return Event{Type: Custom, Name: RoundResetName, Value: v}
 }
 

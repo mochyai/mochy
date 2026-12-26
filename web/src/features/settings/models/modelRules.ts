@@ -90,12 +90,11 @@ export const sendableRoutes = (world: ModelWorld, modelId: string) =>
 export const sendProblem = (world: ModelWorld, modelId: string): string => {
   if (!world.catalog.some((m) => m.id === modelId)) return '模型已删除，请重新选择'
   const routes = routesFor(world, modelId)
-  if (!routes.length) return '无可用渠道'
+  const first = routes[0]
+  if (!first) return '无可用渠道'
   if (routes.some((r) => !r.blocked)) return ''
   const channels = new Set(routes.map((r) => r.channelId))
-  return channels.size > 1
-    ? `${channels.size} 个渠道均不可用`
-    : `「${routes[0]!.channelName}」不可用`
+  return channels.size > 1 ? `${channels.size} 个渠道均不可用` : `「${first.channelName}」不可用`
 }
 
 /** What a new agent starts on: the first model in the list that can be sent now. */

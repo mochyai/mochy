@@ -144,12 +144,29 @@ type GenericRanker[T any] struct{}
 func (*GenericRanker[T]) Rank(string) (string, error) { return "", nil }
 func (*GenericRanker[T]) Emit(T) error                { return nil }
 
+// FactoryBox is never instantiated directly in an expression ident; it is only
+// returned via a generic factory call MakeBox[bool]().
+type FactoryBox[T any] struct{}
+
+func (*FactoryBox[T]) Rank(string) (string, error) { return "", nil }
+func MakeBox[T any]() *FactoryBox[T]               { return &FactoryBox[T]{} }
+
 var _ = (*GenericRanker[string])(nil)
 var _ conv.GenericPort[int] = (*GenericRanker[int])(nil)
+var _ = MakeBox[bool]()
 
 func OnEvent(string) error { return nil }
 func MakeHook() conv.Hook  { return OnEvent }
 func MakeReg() conv.RegHook { return OnEvent }
+
+func RegisterLocal() {
+	cb := func(string) error { return nil }
+	_ = []conv.Hook{cb}
+}
+
+func ForwardParam(h conv.Hook) {
+	_ = []conv.Hook{h}
+}
 `,
 	"internal/host/wire/callbacks.go": `package wire
 
@@ -191,6 +208,7 @@ func TestTypedRules(t *testing.T) {
 	}{
 		{"upward", up, []string{
 			"upward: run/app.GenericRanker[int] (L7) implements conversation/app.GenericPort[int] (L3)",
+			"upward: run/app.FactoryBox[bool] (L7) implements conversation/app.Ranker (L3)",
 			"upward: run/app.GenericRanker[int] (L7) implements conversation/app.Ranker (L3)",
 			"upward: run/app.GenericRanker[string] (L7) implements conversation/app.Ranker (L3)",
 			"upward: run/app.ranker (L7) implements conversation/app.Ranker (L3)",
@@ -204,6 +222,7 @@ func TestTypedRules(t *testing.T) {
 		}},
 		{"adapter", adapters(is), []string{"adapter: host/wire.remover implements conversation/app.Deleter"}},
 		{"callbacks", cbs, []string{
+			"upward callback: run/app (L7) wired into conversation/app.Hook (L3)",
 			"upward callback: run/app (L7) wired into conversation/app.Hook (L3)",
 			"upward callback: run/app (L7) wired into conversation/app.Hook (L3)",
 			"upward callback: run/app (L7) wired into conversation/app.Hook (L3)",
@@ -275,11 +294,11 @@ func (Svc) Save() error { return nil }
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAdapters := []string{"adapter: host/wire.winAdapter implements conversation/app.Closer"}
+	wantAdapters := []string{"adapter: host/wire.winAdapter implements conversation/app.Closer [windows]"}
 	if !slices.Equal(sum.adapters, wantAdapters) {
 		t.Errorf("adapters = %q, want %q", sum.adapters, wantAdapters)
 	}
-	wantDataOnly := []string{"data-only: run/app.Repo is implemented outside its context only by work/data.Store"}
+	wantDataOnly := []string{"data-only: run/app.Repo is implemented outside its context only by work/data.Store [windows]"}
 	if !slices.Equal(sum.dataOnly, wantDataOnly) {
 		t.Errorf("dataOnly = %q, want %q", sum.dataOnly, wantDataOnly)
 	}

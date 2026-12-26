@@ -340,9 +340,10 @@ export function useChat() {
       }
       if (activeConversationId.value === conversationId) activitySignature = signature
       // While a run streams here the feed's last run is an earlier one.
-      if (!chatStore.isConversationStreaming(conversationId))
+      const convMessages = messages.value[conversationId]
+      if (!chatStore.isConversationStreaming(conversationId) && convMessages)
         attachRunStop(
-          messages.value[conversationId]!,
+          convMessages,
           chatStore.activities[conversationId]?.latest_run,
           sessionId,
           conversationId
@@ -1440,13 +1441,14 @@ export function useChat() {
     // 向上找最近的一条起轮消息作为重生成锚点（跳过续轮系统通知）
     let userIdx = -1
     for (let i = assistantIdx; i >= 0; i--) {
-      if (startsTurn(msgList[i]!)) {
+      const candidate = msgList[i]
+      if (candidate && startsTurn(candidate)) {
         userIdx = i
         break
       }
     }
-    if (userIdx < 0) return // 没有可继续的用户消息，放弃
-    const userMsg = msgList[userIdx]!
+    const userMsg = userIdx >= 0 ? msgList[userIdx] : undefined
+    if (!userMsg) return // 没有可继续的用户消息，放弃
 
     const model = selectionModel(selection)
     const agent = selectionPresetId(selection)

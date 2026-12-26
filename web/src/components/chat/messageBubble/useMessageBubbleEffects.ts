@@ -212,7 +212,7 @@ export function useMessageBubbleEffects(
         const spring = shellSpring(bubble, 'height')
         // On screen: the spring's frame mid-flight, else the held height.
         const current = spring.running
-          ? spring.state().at.height!
+          ? (spring.state().at.height ?? (parseFloat(bubble.style.height) || bubble.offsetHeight))
           : parseFloat(bubble.style.height) || bubble.offsetHeight
         bubble.style.height = ''
 

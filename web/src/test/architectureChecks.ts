@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 
 export const isCodeFile = (file: string): boolean =>
-  /\.(ts|tsx|vue)$/.test(file) && !/\.(test|spec|d)\.ts$/.test(file)
+  /\.(ts|tsx|vue|js|mjs)$/.test(file) && !/\.(test|spec|d)\.ts$/.test(file)
 
 export function collectFiles(
   dir: string,
@@ -18,8 +18,9 @@ export function collectFiles(
 }
 
 export function resolveModulePath(srcRoot: string, fromFile: string, specifier: string): string {
+  const normSrcRoot = resolve(srcRoot)
   const base = specifier.startsWith('@/')
-    ? resolve(srcRoot, specifier.slice(2))
+    ? resolve(normSrcRoot, specifier.slice(2))
     : specifier.startsWith('.')
       ? resolve(dirname(fromFile), specifier)
       : null
@@ -131,19 +132,20 @@ export function buildComponentGraphs(srcRoot: string): {
   fileGraph: Map<string, Set<string>>
   domainGraph: Map<string, Set<string>>
 } {
+  const normSrcRoot = resolve(srcRoot)
   const fileGraph = new Map<string, Set<string>>()
   const domainGraph = new Map<string, Set<string>>()
   const domainOf = (rel: string) => /^components\/([^/]+)(?:\/|$)/.exec(rel)?.[1]
 
-  for (const file of collectFiles(resolve(srcRoot, 'components'))) {
-    const source = relative(srcRoot, file).split(sep).join('/')
+  for (const file of collectFiles(resolve(normSrcRoot, 'components'))) {
+    const source = relative(normSrcRoot, file).split(sep).join('/')
     if (!fileGraph.has(source)) fileGraph.set(source, new Set())
     const fromDomain = domainOf(source)
     if (fromDomain && !domainGraph.has(fromDomain)) domainGraph.set(fromDomain, new Set())
 
-    for (const dependency of extractImports(srcRoot, file)) {
-      if (!dependency.startsWith(srcRoot + sep)) continue
-      const target = relative(srcRoot, dependency).split(sep).join('/')
+    for (const dependency of extractImports(normSrcRoot, file)) {
+      if (!dependency.startsWith(normSrcRoot + sep)) continue
+      const target = relative(normSrcRoot, dependency).split(sep).join('/')
       if (!target.startsWith('components/')) continue
       fileGraph.get(source)?.add(target)
       const toDomain = domainOf(target)
@@ -159,23 +161,24 @@ export function buildComponentGraphs(srcRoot: string): {
 function isArchivedWebDoc(relFromWeb: string): boolean {
   if (/^docs\/(refactor|validation)\//.test(relFromWeb)) return true
   if (/^docs\/testing\/PHASE/i.test(relFromWeb)) return true
-  if (/^docs\/[^/]+_(DESIGN|TRACKER)\.md$/i.test(relFromWeb)) return true
+  if (/(?:^|\/)[^/]+_(?:DESIGN|TRACKER)\.md$/i.test(relFromWeb)) return true
   return false
 }
 
 function collectActiveWebDocs(webRoot: string): string[] {
+  const normWebRoot = resolve(webRoot)
   const out: string[] = []
-  const agents = resolve(webRoot, 'AGENTS.md')
+  const agents = resolve(normWebRoot, 'AGENTS.md')
   if (existsSync(agents)) out.push(agents)
-  for (const file of collectFiles(resolve(webRoot, 'docs'), (f) => f.endsWith('.md'))) {
-    const rel = relative(webRoot, file).split(sep).join('/')
+  for (const file of collectFiles(resolve(normWebRoot, 'docs'), (f) => f.endsWith('.md'))) {
+    const rel = relative(normWebRoot, file).split(sep).join('/')
     if (!isArchivedWebDoc(rel)) out.push(file)
   }
   return out.sort()
 }
 
 const FRONTEND_REPO_PATH_RE =
-  /^(?:web\/)?(?:(?:src\/(?:assets|components|dev|features|layout|pages|router|shared|test)\/|e2e\/|scripts\/)[A-Za-z0-9_./-]+\.(?:ts|tsx|vue|css|js|mjs|cjs|json)|(?:vite|vitest|playwright(?:\.[a-z]+)?|eslint)\.config\.(?:ts|js)|(?:package\.json|bunfig\.toml|nginx\.conf|Dockerfile|index\.html|experience-frame\.html))$/
+  /^(?:web\/)?(?:(?:src\/|e2e\/|scripts\/)[A-Za-z0-9_./-]+\.(?:ts|tsx|vue|css|js|mjs|cjs|json)|docs\/[A-Za-z0-9_./-]+\.md|(?:vite|vitest|playwright(?:\.[a-z]+)?|eslint)\.config\.(?:ts|js)|(?:package\.json|bunfig\.toml|nginx\.conf|Dockerfile|index\.html|experience-frame\.html))$/
 
 function isIgnoredDocRef(ref: string): boolean {
   return (
@@ -216,8 +219,12 @@ export function checkFrontendDocRefs(webRoot: string): string[] {
         const span = (m[1] ?? '').trim()
         if (!span || isIgnoredDocRef(span)) continue
         if (!FRONTEND_REPO_PATH_RE.test(span)) continue
-        const target = span.startsWith('web/') ? resolve(repoRoot, span) : resolve(webRoot, span)
-        if (!existsSync(target)) {
+        const candidates = span.startsWith('web/')
+          ? [resolve(repoRoot, span)]
+          : span.startsWith('docs/')
+            ? [resolve(webRoot, span), resolve(repoRoot, span)]
+            : [resolve(webRoot, span)]
+        if (!candidates.some((target) => existsSync(target))) {
           violations.push(`${docRel}:${i + 1}: missing referenced file ${span}`)
         }
       }

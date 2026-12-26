@@ -131,7 +131,7 @@ export function useFlowEnterMotion(
       restore?.(false)
     }
     const driver = springDriver(
-      (values) => writePinned({ ...values, height: Math.max(0, values.height! + grown) }),
+      (values) => writePinned({ ...values, height: Math.max(0, (values.height ?? 0) + grown) }),
       {
         motion: layoutSpring,
         from: { height: 0, marginTop: 0, marginBottom: 0 },
@@ -152,7 +152,7 @@ export function useFlowEnterMotion(
       target = height
       if (previous >= 0 && performance.now() >= deadline) {
         grown += height - previous
-        writePinned({ height: Math.max(0, driver.state().at.height! + grown) })
+        writePinned({ height: Math.max(0, (driver.state().at.height ?? 0) + grown) })
         return
       }
       driver.to({ height, ...margins })
@@ -323,7 +323,7 @@ export function useFoldHeight(
           })
         }
         Object.assign(el.style, { gridTemplateRows: '1fr', height: `${from}px` })
-        driver!.to({ height: to }, running ? undefined : { height: from })
+        driver?.to({ height: to }, running ? undefined : { height: from })
       })
     },
     { flush: 'pre' }

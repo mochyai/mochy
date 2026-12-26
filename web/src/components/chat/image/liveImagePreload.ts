@@ -25,7 +25,10 @@ function keep(src: string, size: ImageSize) {
   if (!keeps(src)) return
   kept.delete(src)
   kept.set(src, size)
-  if (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value!)
+  if (kept.size > MAX_KEPT) {
+    const oldest = kept.keys().next().value
+    if (oldest !== undefined) kept.delete(oldest)
+  }
 }
 
 /**

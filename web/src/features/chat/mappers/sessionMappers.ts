@@ -296,8 +296,8 @@ export const interleaveContextNotices = (
     const afterNo = notice.after_no ?? 0
     if (afterNo < prevAfterNo) cursor = -1
     prevAfterNo = afterNo
-    while (cursor + 1 < originNos.length && originNos[cursor + 1]! <= afterNo) cursor++
-    const anchor = afterNo > 0 && cursor >= 0 && originNos[cursor]! > 0 ? cursor : -1
+    while (cursor + 1 < originNos.length && (originNos[cursor + 1] ?? Infinity) <= afterNo) cursor++
+    const anchor = afterNo > 0 && cursor >= 0 && (originNos[cursor] ?? 0) > 0 ? cursor : -1
     if (anchor < 0) {
       beforeAll.push(msg)
     } else {
@@ -468,8 +468,9 @@ export function mapSessionMessages(rows: NativeMessageRow[], conversationId: str
         usage,
       }
 
-      if (calls.length > 0) {
-        const firstCall = node.timing?.tools?.[calls[0]!.id]
+      const firstTool = calls[0]
+      if (firstTool) {
+        const firstCall = node.timing?.tools?.[firstTool.id]
         const separateThought =
           !!body.reasoning_content &&
           !!firstCall?.start &&
@@ -482,7 +483,8 @@ export function mapSessionMessages(rows: NativeMessageRow[], conversationId: str
         if (hasBody) result.push(body)
 
         for (let i = 0; i < calls.length; i++) {
-          const tc = calls[i]!
+          const tc = calls[i]
+          if (!tc) continue
           const shouldCarryReasoning = i === 0 && !hasBody && !!reasoningContent
           const call: ToolCallState = {
             id: tc.id,

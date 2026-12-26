@@ -37,8 +37,8 @@ func TestFixture(t *testing.T) {
 	if len(want) != 17 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got\n%q\nwant (17 marked lines)\n%q", got, want)
 	}
-	if !strings.HasSuffix(lines[4], `: seen["a"] written inside an InTx closure`) {
-		t.Errorf("a write names its target: %q", lines[4])
+	if !strings.HasSuffix(lines[3], `: seen["a"] written inside an InTx closure`) {
+		t.Errorf("a write names its target: %q", lines[3])
 	}
 }
 

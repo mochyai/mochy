@@ -155,10 +155,8 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
     if (expandedId.value && !containers.value.some((c) => c.id === expandedId.value)) {
       expandedId.value = null
     }
-    if (
-      selectedContainerId.value &&
-      !containers.value.some((c) => sameEnv(c, selectedContainerId.value!))
-    ) {
+    const selected = selectedContainerId.value
+    if (selected && !containers.value.some((c) => sameEnv(c, selected))) {
       selectedContainerId.value = null
     }
   }

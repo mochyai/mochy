@@ -138,7 +138,8 @@ func searchFile(ctx context.Context, path string, re *regexp.Regexp, o *output) 
 	}
 	defer f.Close()
 	r := bufio.NewReaderSize(f, 64<<10)
-	if head, _ := r.Peek(binaryProbe); bytes.IndexByte(head, 0) >= 0 { // EOF/short-read still returns available prefix bytes
+	head, _ := r.Peek(binaryProbe) // EOF/short-read still returns available prefix bytes
+	if bytes.IndexByte(head, 0) >= 0 {
 		return nil
 	}
 	fe := &fileEmitter{o: o, path: o.q.display(path)}

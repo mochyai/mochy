@@ -16,7 +16,7 @@
 
 - 后端以 `RUN_ERROR{code:'cancelled'}` 结束被停止的 run，原始流与 `/events` 续接流一致。
 - 被停止打断的工具调用没有 result；工具自身的失败仍是 `{"error":...}` result，显示红色失败。
-- 后端如何保证这些、模型下一轮看到什么，见旧后端仓库的 `docs/run-stop.md`（该仓库已归档）；中断时已产生的输出怎样保留，见根目录的 `docs/interrupted-output.md`。
+- 后端如何保证这些、模型下一轮看到什么，见已归档旧后端仓库的 run-stop 契约记录；中断时已产生的输出怎样保留，见根目录的 `docs/interrupted-output.md`。
 
 ## 实现
 

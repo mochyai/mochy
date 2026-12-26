@@ -151,13 +151,20 @@ function simplify(points: [number, number][], error: number): [number, number][]
   keep[0] = keep[points.length - 1] = true
   const stack: [number, number][] = [[0, points.length - 1]]
   while (stack.length) {
-    const [a, b] = stack.pop()!
-    const [ax, ay] = points[a]!
-    const [bx, by] = points[b]!
+    const pair = stack.pop()
+    if (!pair) break
+    const [a, b] = pair
+    const pa = points[a]
+    const pb = points[b]
+    if (!pa || !pb) continue
+    const [ax, ay] = pa
+    const [bx, by] = pb
     let worst = -1
     let at = -1
     for (let i = a + 1; i < b; i++) {
-      const [x, y] = points[i]!
+      const pt = points[i]
+      if (!pt) continue
+      const [x, y] = pt
       const d = Math.abs(y - (ay + ((by - ay) * (x - ax)) / (bx - ax)))
       if (d > worst) {
         worst = d

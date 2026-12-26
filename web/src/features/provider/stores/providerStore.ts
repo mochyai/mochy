@@ -137,9 +137,10 @@ export const useProviderStore = defineStore('provider', () => {
     const old = balances[p.id]
     if (old?.loading) return
     if (!force && old?.value && Date.now() - old.at < BALANCE_TTL) return
-    balances[p.id] = { value: old?.value ?? null, at: old?.at ?? 0, loading: true, failed: false }
+    const nextEntry = { value: old?.value ?? null, at: old?.at ?? 0, loading: true, failed: false }
+    balances[p.id] = nextEntry
     // The reactive entry, not the object assigned: its changes must reach the pages.
-    const entry = balances[p.id]!
+    const entry = balances[p.id] ?? nextEntry
     try {
       entry.value = await fetchBalance(p.channelId ?? p.id)
       entry.at = Date.now()

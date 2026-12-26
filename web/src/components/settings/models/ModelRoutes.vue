@@ -287,7 +287,9 @@ onBeforeUnmount(() => {
 const reorder = useReorder(
   (from, to) => {
     const list = [...routes.value]
-    list.splice(to, 0, list.splice(from, 1)[0]!)
+    const [moved] = list.splice(from, 1)
+    if (!moved) return
+    list.splice(to, 0, moved)
     void saveOrder(priorityOf(list))
   },
   () => routes.value.length

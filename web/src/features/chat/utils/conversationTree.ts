@@ -61,8 +61,9 @@ export function addLiveRunPlaceholders(
           )?.[0]
         : undefined
     const persisted = persistedId ? nodes.findIndex((node) => node.id === persistedId) : -1
-    if (persisted >= 0) {
-      nodes[persisted] = { ...nodes[persisted]!, live }
+    const persistedNode = persisted >= 0 ? nodes[persisted] : undefined
+    if (persistedNode) {
+      nodes[persisted] = { ...persistedNode, live }
       continue
     }
     const tail =
@@ -168,12 +169,12 @@ export function buildConversationTree(
     // Resolve tool-result tails once instead of rescanning/searching the path per node.
     const resultEnds = raw.map((_, i) => i)
     for (let i = raw.length - 2; i >= 0; i--) {
-      if (raw[i + 1]?.node.role === 'tool') resultEnds[i] = resultEnds[i + 1]!
+      if (raw[i + 1]?.node.role === 'tool') resultEnds[i] = resultEnds[i + 1] ?? i
     }
     visible.forEach((message, i) => {
       if (nodes.has(message.id)) return
       const next = visible[i + 1]
-      const end = next ? messageIndices.get(next.id)! : messages.length
+      const end = next ? (messageIndices.get(next.id) ?? messages.length) : messages.length
       const last = messages[end - 1]
       const rawIndex =
         last?.dbId !== undefined
@@ -251,7 +252,8 @@ function mapCompactNodesToMessages(
   const rawIndexByMessageId = new Map<string, number>()
 
   for (let rawIndex = 0; rawIndex < raw.length; rawIndex++) {
-    const node = raw[rawIndex]!
+    const node = raw[rawIndex]
+    if (!node) continue
     const uid = node.uid || undefined
     const origin = normalizeMapOrigin(node.origin)
     const parentDbId = node.parent_no || undefined
@@ -295,8 +297,9 @@ function mapCompactNodesToMessages(
         superseded: node.superseded || undefined,
       }
 
-      if (tools.length > 0) {
-        const firstCall = node.timing?.tools?.[tools[0]!.id]
+      const firstTool = tools[0]
+      if (firstTool) {
+        const firstCall = node.timing?.tools?.[firstTool.id]
         const separateThought =
           !!node.has_reasoning &&
           !!firstCall?.start &&
@@ -312,7 +315,8 @@ function mapCompactNodesToMessages(
         }
 
         for (let i = 0; i < tools.length; i++) {
-          const tc = tools[i]!
+          const tc = tools[i]
+          if (!tc) continue
           const shouldCarryReasoning = i === 0 && !hasBody && !!node.has_reasoning
           const call: ToolCallState = {
             id: tc.id,
@@ -443,7 +447,7 @@ export function buildConversationTreeFromMap(
     visible.forEach((message, i) => {
       if (nodes.has(message.id)) return
       const next = visible[i + 1]
-      const end = next ? messageIndices.get(next.id)! : messages.length
+      const end = next ? (messageIndices.get(next.id) ?? messages.length) : messages.length
       const last = messages[end - 1]
       const rawEnd = last ? (rawIndexByMessageId.get(last.id) ?? -1) : -1
       const rawNode = raw[rawEnd]

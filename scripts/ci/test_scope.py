@@ -74,8 +74,9 @@ class ScopeTest(unittest.TestCase):
 
     def test_prose_keeps_commit_checks_without_selecting_an_image(self):
         plain_prose = ["README.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md",
-                       "docs/architecture/00-overview.md"]
-        living_prose = ["AGENTS.md", "docs/quickstart.md", "docs/knowledge/go-runtime.md"]
+                       "docs/quickstart.md", "docs/architecture/00-overview.md"]
+        living_prose = ["AGENTS.md", "docs/principles.md", "docs/decisions.md",
+                        "docs/knowledge/go-runtime.md"]
         for path in plain_prose:
             for deferred in (False, True):
                 with self.subTest(path=path, deferred=deferred):

@@ -234,7 +234,8 @@ export function useChapterFoldMotion(
       header.style.zIndex = String(count + 2)
     }
     for (let i = 0; i < count; i++) {
-      const member = group.members[i]!
+      const member = group.members[i]
+      if (!member) continue
       member.el.style.position = 'relative'
       member.el.style.zIndex = String(count - i)
       member.el.style.overflow = 'visible'
@@ -261,7 +262,8 @@ export function useChapterFoldMotion(
     const count = group.members.length
     const targetOpen = group.direction === 'enter' ? 1 : 0
     for (let i = 0; i < count; i++) {
-      const member = group.members[i]!
+      const member = group.members[i]
+      if (!member) continue
       const order = group.direction === 'leave' ? count - 1 - i : i
       member.delayMs =
         group.mode === 'extrude' || member.velocity !== 0
@@ -397,16 +399,17 @@ export function useChapterFoldMotion(
     let group = activeEnterGroups.get(groupKey)
     if (!group || group.started) {
       if (group) finishGroup(group, true)
-      group = {
+      const created: FoldGroup = {
         key: groupKey,
         mode,
         direction: 'enter',
         members: [],
         started: false,
       }
-      activeEnterGroups.set(groupKey, group)
+      group = created
+      activeEnterGroups.set(groupKey, created)
       activeEnterKeys.add(groupKey)
-      queueMicrotask(() => startGroup(group!))
+      queueMicrotask(() => startGroup(created))
     }
 
     const member: FoldMember = {
@@ -473,15 +476,16 @@ export function useChapterFoldMotion(
     let group = activeLeaveGroups.get(groupKey)
     if (!group || group.started) {
       if (group) finishGroup(group, true)
-      group = {
+      const created: FoldGroup = {
         key: groupKey,
         mode: 'tuck',
         direction: 'leave',
         members: [],
         started: false,
       }
-      activeLeaveGroups.set(groupKey, group)
-      queueMicrotask(() => startGroup(group!))
+      group = created
+      activeLeaveGroups.set(groupKey, created)
+      queueMicrotask(() => startGroup(created))
     }
 
     const member: FoldMember = {

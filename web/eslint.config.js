@@ -54,9 +54,7 @@ export default tseslint.config(
       ],
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/explicit-function-return-type': 'off',
-      // noUncheckedIndexedAccess makes indexed reads on length-checked arrays,
-      // typed arrays, and v-model drafts legitimately require `!`.
-      '@typescript-eslint/no-non-null-assertion': 'off',
+      '@typescript-eslint/no-non-null-assertion': 'error',
 
       // Vue 规则
       'vue/multi-word-component-names': 'off',
@@ -81,10 +79,11 @@ export default tseslint.config(
     },
   },
 
-  // 单测与测试辅助模块允许在单文件内定义多个轻量 stub 组件
+  // 单测与测试辅助模块允许在单文件内定义多个轻量 stub 组件及非空断言
   {
     files: ['src/**/*.{test,spec}.ts', 'src/test/**/*.ts'],
     rules: {
+      '@typescript-eslint/no-non-null-assertion': 'off',
       'vue/one-component-per-file': 'off',
       'vue/require-prop-types': 'off',
     },

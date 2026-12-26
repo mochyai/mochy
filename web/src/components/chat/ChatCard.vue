@@ -371,7 +371,11 @@ const opensOwnRow = () => {
   const claim = pillClaim.value
   // 接替三点的消息还在显示队列里，不能用已经上屏的行判断它是否独占一行。
   return (
-    !!claim && groupedRows.value.some((row) => toRaw(displaySources(row).members[0]!) === claim)
+    !!claim &&
+    groupedRows.value.some((row) => {
+      const first = displaySources(row).members[0]
+      return first !== undefined && toRaw(first) === claim
+    })
   )
 }
 const stallPill = useStallPill({
@@ -787,11 +791,14 @@ const leaveMessage = (el: Element, done: () => void) => {
   done()
 }
 // Only the first source opens from stall dots; merged sources join the existing row.
-const opensFromPill = (msg: Message) =>
-  newMessages.value.get(toRaw(displaySources(msg).members[0]!)) === 'pill'
+const opensFromPill = (msg: Message) => {
+  const first = displaySources(msg).members[0]
+  return first !== undefined && newMessages.value.get(toRaw(first)) === 'pill'
+}
 // Replies open from stall dots; sent turns open from draft dots.
 const opensFromDots = (msg: Message) => {
-  const kind = newMessages.value.get(toRaw(displaySources(msg).members[0]!))
+  const first = displaySources(msg).members[0]
+  const kind = first !== undefined ? newMessages.value.get(toRaw(first)) : undefined
   return kind === 'pill' || kind === 'draft'
 }
 // A handed-off bubble moves instead of popping; its row still opens like any other.

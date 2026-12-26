@@ -169,7 +169,9 @@ const mapBranch = (item: NativeItemJSON): BranchActivity => {
     has_unread: item.has_unread,
     active_run: mapRun(item.active_run, sessionId),
     latest_run: mapRun(item.latest_run, sessionId),
-    unread_runs: (item.unread_runs ?? []).map((run) => mapRun(run, sessionId)!),
+    unread_runs: (item.unread_runs ?? [])
+      .map((run) => mapRun(run, sessionId))
+      .filter((run): run is ActivityRun => run !== undefined),
   }
 }
 

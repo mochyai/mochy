@@ -65,7 +65,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           ROOT: ${{ env.EXTERNAL_PR == 'true' || steps.paths.outputs.root_commits == 'true' }}
-          WEB: ${{ (env.EXTERNAL_PR == 'true' && steps.paths.outputs.web == 'true') || steps.paths.outputs.web_commits == 'true' }}
+          WEB: ${{ env.EXTERNAL_PR == 'true' || steps.paths.outputs.web_commits == 'true' }}
         run: |
           guard_root=.
           if [ "$EXTERNAL_PR" = true ]; then

@@ -325,7 +325,7 @@ func fresh(info *types.Info, x *ast.Ident, e ast.Expr, inside func(*types.Var) b
 }
 
 // readsOuterVar reports whether e references any variable declared outside the
-// closure (ignoring types, builtins, package names, and constants).
+// closure (ignoring struct field keys, types, builtins, package names, and constants).
 func readsOuterVar(info *types.Info, e ast.Expr, inside func(*types.Var) bool) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
@@ -333,7 +333,7 @@ func readsOuterVar(info *types.Info, e ast.Expr, inside func(*types.Var) bool) b
 			return false
 		}
 		if id, ok := n.(*ast.Ident); ok {
-			if v, isVar := info.Uses[id].(*types.Var); isVar && !inside(v) {
+			if v, isVar := info.Uses[id].(*types.Var); isVar && !v.IsField() && !inside(v) {
 				found = true
 				return false
 			}

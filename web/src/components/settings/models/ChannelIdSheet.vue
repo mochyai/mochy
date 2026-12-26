@@ -180,8 +180,8 @@ watch(
     if (!el) return
     void nextTick(() => {
       const row = el.querySelector<HTMLElement>('[aria-selected="true"]')
-      const scroller = el.parentElement!
-      if (row) scroller.scrollTop = row.offsetTop - scroller.offsetTop - 8
+      const scroller = el.parentElement
+      if (row && scroller) scroller.scrollTop = row.offsetTop - scroller.offsetTop - 8
     })
   }
 )

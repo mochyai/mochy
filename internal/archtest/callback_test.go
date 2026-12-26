@@ -69,6 +69,7 @@ func (c *checker) collectCallbacks(lp string, files []*ast.File, info *types.Inf
 	if testOnly(lp) {
 		return nil
 	}
+	localDefs := collectLocalVarInits(files, info)
 	var out []callbackEdge
 	record := func(targetType types.Type, val ast.Expr) {
 		tn := namedFuncType(targetType)
@@ -79,12 +80,8 @@ func (c *checker) collectCallbacks(lp string, files []*ast.File, info *types.Inf
 		if !ok || testOnly(targetPkg) {
 			return
 		}
-		// Intra-context data/read binders and functional options are same-unit wiring.
 		name := tn.Name()
-		if name == "Binder" || name == "ReadBinder" || name == "Option" {
-			return
-		}
-		for _, prov := range c.callbackProviders(lp, val, info) {
+		for _, prov := range c.callbackProviders(lp, val, info, localDefs, map[*types.Var]bool{}) {
 			if prov == "" || testOnly(prov) || prov == targetPkg {
 				continue
 			}
@@ -227,15 +224,12 @@ func (c *checker) collectCallbacks(lp string, files []*ast.File, info *types.Inf
 			}
 			res := sig.Results()
 			for i := 0; i < res.Len(); i++ {
-				for _, tn := range extractReturnedNamedFuncs(res.At(i).Type()) {
+				for _, tn := range extractReturnedNamedFuncs(res.At(i).Type(), map[types.Type]bool{}) {
 					targetPkg, ok := c.isModulePkg(tn.Pkg())
 					if !ok || testOnly(targetPkg) || targetPkg == lp {
 						continue
 					}
 					name := tn.Name()
-					if name == "Binder" || name == "ReadBinder" || name == "Option" {
-						continue
-					}
 					pos := c.fset.Position(fn.Pos())
 					out = append(out, callbackEdge{
 						target:    targetPkg + "." + name,
@@ -264,54 +258,136 @@ func namedFuncType(t types.Type) *types.TypeName {
 	return named.Obj()
 }
 
-func extractReturnedNamedFuncs(t types.Type) []*types.TypeName {
-	if t == nil {
+func extractReturnedNamedFuncs(t types.Type, visited map[types.Type]bool) []*types.TypeName {
+	if t == nil || visited[t] {
 		return nil
 	}
+	visited[t] = true
 	if tn := namedFuncType(t); tn != nil {
 		return []*types.TypeName{tn}
 	}
 	switch u := t.Underlying().(type) {
 	case *types.Slice:
-		return extractReturnedNamedFuncs(u.Elem())
+		return extractReturnedNamedFuncs(u.Elem(), visited)
 	case *types.Map:
-		return extractReturnedNamedFuncs(u.Elem())
+		return extractReturnedNamedFuncs(u.Elem(), visited)
 	}
 	return nil
 }
 
+// collectLocalVarInits maps each local variable declared or assigned in files
+// to the RHS expressions assigned to it, so `cb := func(...) {}` passed into a
+// lower-layer hook still resolves to its real provider while forwarded function
+// parameters (no local RHS) produce no false upward edge.
+func collectLocalVarInits(files []*ast.File, info *types.Info) map[*types.Var][]ast.Expr {
+	inits := map[*types.Var][]ast.Expr{}
+	addVar := func(id *ast.Ident, rhs ast.Expr) {
+		var v *types.Var
+		if obj := info.Defs[id]; obj != nil {
+			v, _ = obj.(*types.Var)
+		} else if obj := info.Uses[id]; obj != nil {
+			v, _ = obj.(*types.Var)
+		}
+		if v == nil || v.IsField() || (v.Pkg() != nil && v.Parent() == v.Pkg().Scope()) {
+			return
+		}
+		inits[v] = append(inits[v], rhs)
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.AssignStmt:
+				if len(x.Lhs) == len(x.Rhs) {
+					for i, lhs := range x.Lhs {
+						if id, ok := lhs.(*ast.Ident); ok {
+							addVar(id, x.Rhs[i])
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				if len(x.Names) == len(x.Values) {
+					for i, id := range x.Names {
+						addVar(id, x.Values[i])
+					}
+				}
+			}
+			return true
+		})
+	}
+	return inits
+}
+
 // callbackProviders resolves the logical module package(s) supplying the
 // callable expression val.
-func (c *checker) callbackProviders(curLP string, val ast.Expr, info *types.Info) []string {
+func (c *checker) callbackProviders(curLP string, val ast.Expr, info *types.Info, localDefs map[*types.Var][]ast.Expr, seenVars map[*types.Var]bool) []string {
 	switch e := val.(type) {
 	case *ast.ParenExpr:
-		return c.callbackProviders(curLP, e.X, info)
+		return c.callbackProviders(curLP, e.X, info, localDefs, seenVars)
 	case *ast.Ident:
 		if obj := info.Uses[e]; obj != nil {
 			if _, isNil := obj.(*types.Nil); isNil {
 				return nil
 			}
-			if lp, ok := c.isModulePkg(obj.Pkg()); ok {
-				return []string{lp}
+			switch o := obj.(type) {
+			case *types.Func:
+				if lp, ok := c.isModulePkg(o.Pkg()); ok {
+					return []string{lp}
+				}
+			case *types.Var:
+				if o.Pkg() != nil && o.Parent() == o.Pkg().Scope() {
+					if lp, ok := c.isModulePkg(o.Pkg()); ok {
+						return []string{lp}
+					}
+				}
+				// Resolve locally initialized variables (`cb := func(...) {}`,
+				// `cb := svc.Handle`) while ignoring forwarded parameters with
+				// no local initializer.
+				if exprs := localDefs[o]; len(exprs) > 0 && !seenVars[o] {
+					seenVars[o] = true
+					seen := map[string]bool{}
+					for _, rhs := range exprs {
+						for _, p := range c.callbackProviders(curLP, rhs, info, localDefs, seenVars) {
+							if p != "" {
+								seen[p] = true
+							}
+						}
+					}
+					return sortedKeys(seen)
+				}
 			}
 		}
 	case *ast.SelectorExpr:
 		if sel, ok := info.Selections[e]; ok {
-			if lp, ok := c.isModulePkg(sel.Obj().Pkg()); ok {
-				return []string{lp}
+			// Method values (recv.Method) supply a callback from the method's
+			// declaring package; struct field reads (s.Binder) forward an
+			// already-injected callback value and do not create a new edge.
+			if fn, isFunc := sel.Obj().(*types.Func); isFunc {
+				if lp, ok := c.isModulePkg(fn.Pkg()); ok {
+					return []string{lp}
+				}
 			}
+			return nil
 		}
 		if obj := info.Uses[e.Sel]; obj != nil {
-			if lp, ok := c.isModulePkg(obj.Pkg()); ok {
-				return []string{lp}
+			switch o := obj.(type) {
+			case *types.Func:
+				if lp, ok := c.isModulePkg(o.Pkg()); ok {
+					return []string{lp}
+				}
+			case *types.Var:
+				if o.Pkg() != nil && o.Parent() == o.Pkg().Scope() {
+					if lp, ok := c.isModulePkg(o.Pkg()); ok {
+						return []string{lp}
+					}
+				}
 			}
 		}
 	case *ast.CallExpr:
 		// Type conversion P.Hook(inner) unwraps to inner.
 		if tv, ok := info.Types[e.Fun]; ok && tv.IsType() && len(e.Args) == 1 {
-			return c.callbackProviders(curLP, e.Args[0], info)
+			return c.callbackProviders(curLP, e.Args[0], info, localDefs, seenVars)
 		}
-		return c.callbackProviders(curLP, e.Fun, info)
+		return c.callbackProviders(curLP, e.Fun, info, localDefs, seenVars)
 	case *ast.FuncLit:
 		// If a composition-root closure wraps a call into a higher-layer
 		// package, attribute it to any layered non-composition package called
@@ -325,7 +401,7 @@ func (c *checker) callbackProviders(curLP string, val ast.Expr, info *types.Info
 			if !ok {
 				return true
 			}
-			for _, p := range c.callbackProviders(curLP, call.Fun, info) {
+			for _, p := range c.callbackProviders(curLP, call.Fun, info, localDefs, seenVars) {
 				if p != "" && !composition(p) {
 					seen[p] = true
 				}

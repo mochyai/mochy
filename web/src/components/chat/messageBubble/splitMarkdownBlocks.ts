@@ -117,11 +117,12 @@ function scanNeutrality(lines: readonly string[], codeLines: ReadonlySet<number>
 
   for (let i = 0; i < lines.length; i++) {
     neutralBefore[i] = isNeutral()
-    const line = lines[i]!
+    const line = lines[i] ?? ''
 
     if (fenceChar !== null) {
       const close = FENCE_CLOSE.exec(line)
-      if (close && close[1]![0] === fenceChar && close[1]!.length >= fenceLen) {
+      const closeMarker = close?.[1]
+      if (closeMarker && closeMarker[0] === fenceChar && closeMarker.length >= fenceLen) {
         fenceChar = null
         fenceLen = 0
       }
@@ -141,8 +142,8 @@ function scanNeutrality(lines: readonly string[], codeLines: ReadonlySet<number>
     // Parser-identified indented/fenced code blocks cannot open HTML containers or math.
     if (codeLines.has(i)) {
       const fence = FENCE_OPEN.exec(line)
-      if (fence) {
-        const marker = fence[1]!
+      const marker = fence?.[1]
+      if (fence && marker) {
         const info = fence[2] ?? ''
         if (marker[0] === '~' || !info.includes('`')) {
           fenceChar = marker[0] as '`' | '~'
@@ -154,8 +155,8 @@ function scanNeutrality(lines: readonly string[], codeLines: ReadonlySet<number>
 
     if (!inHtmlComment && totalTagDepth === 0) {
       const fence = FENCE_OPEN.exec(line)
-      if (fence) {
-        const marker = fence[1]!
+      const marker = fence?.[1]
+      if (fence && marker) {
         const info = fence[2] ?? ''
         // CommonMark forbids backticks in backtick-fence info strings.
         if (marker[0] === '~' || !info.includes('`')) {
@@ -197,17 +198,20 @@ function scanNeutrality(lines: readonly string[], codeLines: ReadonlySet<number>
         inHtmlComment = false
       } else if (!inHtmlComment) {
         const closing = match[1] === '/'
-        const tag = match[2]!.toLowerCase()
+        const rawTag = match[2]
+        if (!rawTag) continue
+        const tag = rawTag.toLowerCase()
+        const depth = tagDepth[tag] ?? 0
         if (closing) {
-          if (tagDepth[tag]! > 0) {
-            tagDepth[tag] = tagDepth[tag]! - 1
+          if (depth > 0) {
+            tagDepth[tag] = depth - 1
             totalTagDepth--
           }
         } else {
           // Ignore self-closing tags on the same line (e.g., `<div />`).
           const gt = htmlScanLine.indexOf('>', match.index + token.length)
           if (gt > 0 && htmlScanLine[gt - 1] === '/') continue
-          tagDepth[tag] = tagDepth[tag]! + 1
+          tagDepth[tag] = depth + 1
           totalTagDepth++
         }
       }
@@ -224,7 +228,7 @@ function collectTopBlocks(tokens: readonly Token[]): TopBlock[] {
     if (token.level !== 0 || !token.map) continue
     if (token.nesting < 0) continue
     const [startLine, endLine] = token.map
-    if (blocks.length && blocks[blocks.length - 1]!.startLine === startLine) continue
+    if (blocks.at(-1)?.startLine === startLine) continue
     const isFence = token.type === 'fence'
     const isTable = token.type === 'table_open'
     const isCode = token.type === 'code_block'
@@ -416,8 +420,9 @@ export function createMarkdownBlockSplitter(defaultTargetChars = DEFAULT_CHUNK_T
       const maxCandidate = blocks.length - 3
 
       for (let idx = 0; idx <= maxCandidate; idx++) {
-        const current = blocks[idx]!
-        const next = blocks[idx + 1]!
+        const current = blocks[idx]
+        const next = blocks[idx + 1]
+        if (!current || !next) continue
         const blockStart = lineOffsets[current.startLine] ?? 0
         const blockEnd = lineOffsets[current.endLine] ?? tailSource.length
         const blockText = tailSource.slice(blockStart, blockEnd)

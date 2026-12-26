@@ -14,17 +14,13 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
 )
 
-var (
-	errorIface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
-	exemptCall = regexp.MustCompile(`^(Close|CloseHandle|Rollback|Set[A-Za-z]*Deadline)$`)
-)
+var errorIface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 
 func main() {
 	if len(os.Args) != 2 {
@@ -76,14 +72,18 @@ func run(dir string) ([]string, error) {
 			if strings.HasSuffix(rel, "_test.go") || strings.Contains(rel, "/testdata/") {
 				continue
 			}
-			for _, d := range fileDiscards(p.Fset, p.TypesInfo, f) {
+			src, err := os.ReadFile(fname)
+			if err != nil {
+				return nil, err
+			}
+			for _, d := range fileDiscards(p.Fset, p.TypesInfo, f, src) {
 				pos := p.Fset.Position(d.pos)
 				out = append(out, fmt.Sprintf("%s:%d: error result of %s discarded with _", rel, pos.Line, d.call))
 			}
 		}
 	}
 	slices.Sort(out)
-	return slices.Compact(out), nil
+	return out, nil
 }
 
 type discard struct {
@@ -91,8 +91,8 @@ type discard struct {
 	call string
 }
 
-func fileDiscards(fset *token.FileSet, info *types.Info, f *ast.File) []discard {
-	commentLines := justifiedCommentLines(fset, f)
+func fileDiscards(fset *token.FileSet, info *types.Info, f *ast.File, src []byte) []discard {
+	commentsByLine := nonEmptyCommentsByLine(fset, f)
 	var out []discard
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch s := n.(type) {
@@ -100,7 +100,7 @@ func fileDiscards(fset *token.FileSet, info *types.Info, f *ast.File) []discard 
 			if len(s.Lhs) < 2 || len(s.Rhs) == 0 {
 				return true
 			}
-			if stmtHasComment(fset, s, commentLines) {
+			if stmtHasTrailingComment(fset, s, commentsByLine, src) {
 				return true
 			}
 			out = append(out, checkBindings(info, s.Lhs, s.Rhs)...)
@@ -108,7 +108,7 @@ func fileDiscards(fset *token.FileSet, info *types.Info, f *ast.File) []discard 
 			if len(s.Names) < 2 || len(s.Values) == 0 {
 				return true
 			}
-			if stmtHasComment(fset, s, commentLines) {
+			if stmtHasTrailingComment(fset, s, commentsByLine, src) {
 				return true
 			}
 			lhs := make([]ast.Expr, len(s.Names))
@@ -122,9 +122,9 @@ func fileDiscards(fset *token.FileSet, info *types.Info, f *ast.File) []discard 
 	return out
 }
 
-// justifiedCommentLines returns every line carrying a non-empty comment in f.
-func justifiedCommentLines(fset *token.FileSet, f *ast.File) map[int]bool {
-	lines := map[int]bool{}
+// nonEmptyCommentsByLine indexes every non-empty comment in f by its starting line.
+func nonEmptyCommentsByLine(fset *token.FileSet, f *ast.File) map[int][]*ast.Comment {
+	byLine := map[int][]*ast.Comment{}
 	for _, cg := range f.Comments {
 		for _, c := range cg.List {
 			text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(c.Text, "//"), "/*"))
@@ -132,25 +132,38 @@ func justifiedCommentLines(fset *token.FileSet, f *ast.File) map[int]bool {
 			if text == "" {
 				continue
 			}
-			lines[fset.Position(c.Pos()).Line] = true
+			line := fset.Position(c.Pos()).Line
+			byLine[line] = append(byLine[line], c)
 		}
 	}
-	return lines
+	return byLine
 }
 
-// stmtHasComment reports whether the statement's start or end line carries a
-// non-empty AST comment explaining why the discard is right.
-func stmtHasComment(fset *token.FileSet, n ast.Node, commentLines map[int]bool) bool {
-	start := fset.Position(n.Pos()).Line
-	end := fset.Position(n.End()).Line
-	return commentLines[start] || commentLines[end]
+// stmtHasTrailingComment reports whether the statement's end line carries a
+// non-empty AST comment placed directly after n.End() with only whitespace
+// between n.End() and the comment (so an unrelated comment after `; other()`
+// on the same line does not exempt n).
+func stmtHasTrailingComment(fset *token.FileSet, n ast.Node, byLine map[int][]*ast.Comment, src []byte) bool {
+	endPos := fset.Position(n.End())
+	for _, c := range byLine[endPos.Line] {
+		if c.Pos() <= n.End() {
+			continue
+		}
+		cOff := fset.Position(c.Pos()).Offset
+		if endPos.Offset >= 0 && cOff >= endPos.Offset && cOff <= len(src) {
+			if strings.TrimSpace(string(src[endPos.Offset:cOff])) == "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func checkBindings(info *types.Info, lhs, rhs []ast.Expr) []discard {
 	var out []discard
 	if len(rhs) == 1 && len(lhs) >= 2 {
-		call, ok := rhs[0].(*ast.CallExpr)
-		if !ok || isExemptCall(call) {
+		call, ok := ast.Unparen(rhs[0]).(*ast.CallExpr)
+		if !ok {
 			return nil
 		}
 		tv, ok := info.Types[call]
@@ -161,10 +174,9 @@ func checkBindings(info *types.Info, lhs, rhs []ast.Expr) []discard {
 		if !ok || tup.Len() != len(lhs) {
 			return nil
 		}
-		// Skip value-discard on comma-ok type queries such as
-		// `_, ok := errors.AsType[*MyErr](err)` where the last return is bool
-		// and the caller is inspecting ok rather than dropping a failure error.
-		if isCommaOkTuple(tup) && isBlank(lhs[0]) && !isBlank(lhs[len(lhs)-1]) {
+		// Allow `_, ok := errors.AsType[T](err)` where the caller checks whether
+		// err matches target error type T without needing the extracted value.
+		if isErrorsAsTypeCall(info, call) && len(lhs) == 2 && isBlank(lhs[0]) && !isBlank(lhs[1]) {
 			return nil
 		}
 		for i, l := range lhs {
@@ -179,8 +191,8 @@ func checkBindings(info *types.Info, lhs, rhs []ast.Expr) []discard {
 			if !isBlank(l) {
 				continue
 			}
-			call, ok := rhs[i].(*ast.CallExpr)
-			if !ok || isExemptCall(call) {
+			call, ok := ast.Unparen(rhs[i]).(*ast.CallExpr)
+			if !ok {
 				continue
 			}
 			tv, ok := info.Types[call]
@@ -211,21 +223,18 @@ func isErrorType(t types.Type) bool {
 	return types.Implements(t, errorIface)
 }
 
-func isCommaOkTuple(tup *types.Tuple) bool {
-	if tup.Len() != 2 {
+func isErrorsAsTypeCall(info *types.Info, call *ast.CallExpr) bool {
+	fun := ast.Unparen(call.Fun)
+	switch f := fun.(type) {
+	case *ast.IndexExpr:
+		fun = ast.Unparen(f.X)
+	case *ast.IndexListExpr:
+		fun = ast.Unparen(f.X)
+	}
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok {
 		return false
 	}
-	b, ok := tup.At(1).Type().Underlying().(*types.Basic)
-	return ok && b.Kind() == types.Bool
-}
-
-func isExemptCall(call *ast.CallExpr) bool {
-	var name string
-	switch fn := call.Fun.(type) {
-	case *ast.SelectorExpr:
-		name = fn.Sel.Name
-	case *ast.Ident:
-		name = fn.Name
-	}
-	return exemptCall.MatchString(name)
+	fn, ok := info.Uses[sel.Sel].(*types.Func)
+	return ok && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && fn.Name() == "AsType"
 }

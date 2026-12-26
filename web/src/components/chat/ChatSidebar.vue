@@ -312,19 +312,19 @@ watch(
     const list = listElement.value
     if (!list || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const version = ++reorderVersion
-    const positions = new Map(
-      Array.from(list.querySelectorAll<HTMLElement>('[data-flip-key]'), (row) => [
-        row.dataset.flipKey!,
-        row.getBoundingClientRect().top,
-      ])
-    )
+    const positions = new Map<string, number>()
+    for (const row of list.querySelectorAll<HTMLElement>('[data-flip-key]')) {
+      const key = row.dataset.flipKey
+      if (key !== undefined) positions.set(key, row.getBoundingClientRect().top)
+    }
     const plates = platesOnScreen()
     await nextTick()
     if (version !== reorderVersion || listElement.value !== list) return
     glidePlates(plates)
     const mountedIds = new Set<string>()
     for (const row of list.querySelectorAll<HTMLElement>('[data-flip-key]')) {
-      const key = row.dataset.flipKey!
+      const key = row.dataset.flipKey
+      if (key === undefined) continue
       mountedIds.add(key)
       const previousTop = positions.get(key)
       // Scrolled into the window by the reorder: nothing to glide from.

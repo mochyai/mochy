@@ -89,20 +89,22 @@ export function layoutConversationMap(nodes: ConversationMapNode[], activeId: st
     .reverse()
     .map((node) => ({ node, depth: 0, visited: false }))
   while (pending.length) {
-    const item = pending.pop()!
+    const item = pending.pop()
+    if (!item) break
     const descendants = children.get(item.node.id) ?? []
     if (!item.visited && descendants.length) {
       pending.push({ ...item, visited: true })
-      for (let i = descendants.length - 1; i >= 0; i--)
-        pending.push({ node: descendants[i]!, depth: item.depth + 1, visited: false })
+      for (let i = descendants.length - 1; i >= 0; i--) {
+        const desc = descendants[i]
+        if (desc) pending.push({ node: desc, depth: item.depth + 1, visited: false })
+      }
       continue
     }
     const first = descendants[0],
       last = descendants.at(-1)
-    const x =
-      first && last
-        ? (positions.get(first.id)!.x + positions.get(last.id)!.x) / 2
-        : lane++ * laneWidth
+    const firstPos = first ? positions.get(first.id) : undefined
+    const lastPos = last ? positions.get(last.id) : undefined
+    const x = firstPos && lastPos ? (firstPos.x + lastPos.x) / 2 : lane++ * laneWidth
     positions.set(item.node.id, { x, y: item.depth * 104 })
   }
   // Leave space below stacks even at the minimum zoom, where card heights clamp.

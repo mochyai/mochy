@@ -161,8 +161,8 @@ const tiles = computed(() => ({
   running: {
     icon: Activity,
     label: '运行中',
-    value: props.running.length
-      ? `${props.running[0]!.title}${props.running.length > 1 ? ` 等 ${props.running.length} 个` : ''}`
+    value: props.running[0]
+      ? `${props.running[0].title}${props.running.length > 1 ? ` 等 ${props.running.length} 个` : ''}`
       : '无',
     on: props.running.length > 0,
     lamp: props.running.length ? ('run' as const) : undefined,

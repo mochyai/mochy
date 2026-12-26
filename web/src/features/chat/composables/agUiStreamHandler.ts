@@ -236,7 +236,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     // reference (plain objects pushed into a reactive array are only proxied on read-back).
     const list = ensureList()
     list.push(msg)
-    activeMsg = list[list.length - 1]!
+    activeMsg = list[list.length - 1] ?? msg
     activeKind = kind
     syncAssistantMsgId()
     return activeMsg
@@ -257,14 +257,15 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     // Fallback: search the list (handles initialAssistantMsgId and external callers)
     if (!list) return undefined
     for (let i = list.length - 1; i >= 0; i--) {
-      const m = list[i]!
-      if (m.status === 'streaming' && m.role === 'assistant') {
+      const m = list[i]
+      if (m && m.status === 'streaming' && m.role === 'assistant') {
         const hasRunningTC = m.tool_calls?.some((tc) => tc.status === 'running')
         if (!hasRunningTC) return m
       }
     }
     for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i]!.id === state.assistantMsgId) return list[i]
+      const m = list[i]
+      if (m && m.id === state.assistantMsgId) return m
     }
     return undefined
   }
@@ -273,9 +274,10 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     const list = getList()
     if (!list) return undefined
     for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i]!.superseded) continue
-      const tc = list[i]!.tool_calls?.find((t) => t.id === id)
-      if (tc) return { msg: list[i]!, tc }
+      const m = list[i]
+      if (!m || m.superseded) continue
+      const tc = m.tool_calls?.find((t) => t.id === id)
+      if (tc) return { msg: m, tc }
     }
     return undefined
   }
@@ -394,7 +396,8 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     if (messageId) {
       msg.id = messageId
       msg.sourceMessageId = messageId
-      restoreBodyThinking(getList()!, msg, messageId)
+      const list = getList()
+      if (list) restoreBodyThinking(list, msg, messageId)
       syncAssistantMsgId()
     }
     return msg
@@ -436,11 +439,12 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       sealActive()
     }
     list.push(msg)
-    const inserted = list[list.length - 1]!
+    const inserted = list[list.length - 1] ?? msg
     activeMsg = null
     activeKind = 'idle'
-    list.push(placeholder ?? makeAssistantMsg(`stream-inbox-${entry.seq}`))
-    activeMsg = list[list.length - 1]!
+    const nextPlaceholder = placeholder ?? makeAssistantMsg(`stream-inbox-${entry.seq}`)
+    list.push(nextPlaceholder)
+    activeMsg = list[list.length - 1] ?? nextPlaceholder
     syncAssistantMsgId()
     return inserted
   }
@@ -523,8 +527,8 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     // may arrive before or after the discard.
     let retryHint = activeMsg?.retryHint
     for (let i = list.length - 1; messageId && i >= 0; i--) {
-      const m = list[i]!
-      if (m.sourceMessageId !== messageId) continue
+      const m = list[i]
+      if (!m || m.sourceMessageId !== messageId) continue
       retryHint ??= m.retryHint
       if (preserved) supersedeMessage(m)
       else list.splice(i, 1)
@@ -532,8 +536,9 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     reasoningOwnerId = undefined
     reasoningMessageId = undefined
     if (!activeMsg || activeMsg.status !== 'streaming' || !list.includes(activeMsg)) {
-      list.push(makeAssistantMsg(nextStreamMsgId(), { reasoning_content: '', images: [] }))
-      activeMsg = list[list.length - 1]!
+      const replacement = makeAssistantMsg(nextStreamMsgId(), { reasoning_content: '', images: [] })
+      list.push(replacement)
+      activeMsg = list[list.length - 1] ?? replacement
     } else imageEvents.clearMessageImageFields(activeMsg)
     if (retryHint) activeMsg.retryHint = retryHint
     // A removed or folded row hands the run's trouble line to its replacement.
@@ -587,8 +592,12 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
             activeMsg = existing
           } else {
             const l = ensureList()
-            l.push(makeAssistantMsg(nextStreamMsgId(), { reasoning_content: '', images: [] }))
-            activeMsg = l[l.length - 1]! // re-read Proxy from reactive array
+            const created = makeAssistantMsg(nextStreamMsgId(), {
+              reasoning_content: '',
+              images: [],
+            })
+            l.push(created)
+            activeMsg = l[l.length - 1] ?? created // re-read Proxy from reactive array
           }
           activeKind = 'idle'
           syncAssistantMsgId()
@@ -702,7 +711,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
         msg.contentStreamEnded = true
         // Text that arrived after its round's tools reclaimed the row above them. The round
         // is over, so what the run says next (a retry, the next round) belongs below them.
-        if (msg === activeMsg && list!.at(-1) !== msg) sealActive()
+        if (msg === activeMsg && list?.at(-1) !== msg) sealActive()
         break
       }
 
@@ -922,7 +931,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
           })
           const l = ensureList()
           l.push(placeholder)
-          activeMsg = l[l.length - 1]! // re-read Proxy from reactive array
+          activeMsg = l[l.length - 1] ?? placeholder // re-read Proxy from reactive array
           activeKind = 'idle'
           syncAssistantMsgId()
         }

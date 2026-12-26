@@ -191,7 +191,8 @@ const idProblem = computed(() =>
 )
 
 const save = async () => {
-  const b = props.binding!
+  const b = props.binding
+  if (!b) return
   error.value = ''
   busy.value = true
   try {
@@ -211,7 +212,8 @@ const save = async () => {
 }
 
 const remove = async () => {
-  const b = props.binding!
+  const b = props.binding
+  if (!b) return
   const key = bindingKey(b)
   const parts = [
     b.modelId

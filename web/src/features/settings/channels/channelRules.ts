@@ -188,7 +188,7 @@ export const endpointCheck = (
     return {
       warning: 'Base URL 疑似完整端点，系统仍会拼接路径；如需填写完整地址，请选择「完整端点」',
     }
-  const url = requestUrls(base, f, ep, 'model')[0]!.url
+  const url = requestUrls(base, f, ep, 'model')[0]?.url ?? ''
   const repeated = url.match(REPEATED_VERSION)
   if (repeated) return { warning: `地址中 ${repeated[1]} 重复出现，请确认中转站确需如此` }
   return {}

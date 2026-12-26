@@ -17,7 +17,8 @@ import (
 // `synctest.Test` virtual-clock bubbles. Each entry records its exact count
 // and reason so counts only shrink (AGENTS.md section 6).
 var bareTimeAfterAllow = map[string]countedReason{
-	"store/pg/on_test.go": {1, "verifies negative max-lifetime never closes a connection by waiting past the pool cleaner period"},
+	"store/pg/on_test.go":    {1, "verifies negative max-lifetime never closes a connection by waiting past the pool cleaner period"},
+	"work/app/fakes_test.go": {1, "synctest bubble helper idle() called exclusively inside synctest.Test bubbles, paired with synctest.Wait()"},
 }
 
 type countedReason struct {
@@ -43,12 +44,22 @@ func bareTimeAfterCalls(root string) (map[string][]string, error) {
 	hits := map[string][]string{}
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
+		if err != nil {
 			return err
-		case d.IsDir() && path != root && (skipDir(d.Name()) || nestedModule(path) || d.Name() == "web"):
-			return filepath.SkipDir
-		case d.IsDir() || !strings.HasSuffix(path, "_test.go"):
+		}
+		if d.IsDir() {
+			if path != root {
+				relDir, relErr := filepath.Rel(root, path)
+				if relErr != nil {
+					return relErr
+				}
+				if skipDir(d.Name()) || nestedModule(path) || filepath.ToSlash(relDir) == "web" {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
@@ -151,36 +162,6 @@ func fileBareTimeAfter(fset *token.FileSet, f *ast.File) []string {
 		return ok && synctestNames[id.Name]
 	}
 
-	isSynctestWait := func(call *ast.CallExpr) bool {
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Wait" {
-			return false
-		}
-		id, ok := sel.X.(*ast.Ident)
-		return ok && synctestNames[id.Name]
-	}
-
-	bodyCallsSynctestWait := func(body *ast.BlockStmt) bool {
-		if body == nil || len(synctestNames) == 0 {
-			return false
-		}
-		found := false
-		ast.Inspect(body, func(n ast.Node) bool {
-			if found {
-				return false
-			}
-			if _, isLit := n.(*ast.FuncLit); isLit {
-				return false
-			}
-			if c, ok := n.(*ast.CallExpr); ok && isSynctestWait(c) {
-				found = true
-				return false
-			}
-			return true
-		})
-		return found
-	}
-
 	var out []string
 	var walk func(n ast.Node, inSynctest bool, selectCommRecv *ast.UnaryExpr)
 	walk = func(n ast.Node, inSynctest bool, selectCommRecv *ast.UnaryExpr) {
@@ -192,11 +173,6 @@ func fileBareTimeAfter(fset *token.FileSet, f *ast.File) []string {
 				return false
 			}
 			switch x := cur.(type) {
-			case *ast.FuncDecl:
-				if !inSynctest && bodyCallsSynctestWait(x.Body) {
-					walk(x.Body, true, nil)
-					return false
-				}
 			case *ast.CallExpr:
 				if !inSynctest && isSynctestCall(x) {
 					for _, arg := range x.Args {

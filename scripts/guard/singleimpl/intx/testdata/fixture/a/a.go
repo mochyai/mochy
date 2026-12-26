@@ -20,6 +20,10 @@ func inTxWrapper(fn func() error) error { return fn() }
 
 var calls int
 
+type state struct {
+	Count int
+}
+
 type svc struct {
 	db    DB
 	count int
@@ -38,16 +42,18 @@ func (s *svc) cases(ctx context.Context) {
 	ch := make(chan int, 1)
 	doneCh := make(chan struct{})
 	var leaked []int
+	var st state
 	_ = s.db.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		clear(resetMap)
 		clear(parentErr)
 		clear(fixedSlots)
 		buf = buf[:0]
+		st = state{Count: 0}
+		st.Count = 1                       // struct field key in leading reset is not an outer var: not reported
 		resetMap["ok"] = true              // map cleared first: not reported
 		fixedSlots[0] = nil                // indexed write on cleared slice: not reported
 		buf = append(buf, 1)               // slice reset first: not reported
 		parentErr = append(parentErr, nil) // reported: clear(slice) keeps length, append still grows
-		leaked = []int{n}                  // reported: composite lit reads outer var
 		got = append(got, 1)               // reported
 		n++                                // reported
 		seen["a"] = true                   // reported
@@ -79,6 +85,10 @@ func (s *svc) cases(ctx context.Context) {
 		return nil
 	})
 	_ = inTx(func() error {
+		leaked = []int{n} // reported: leading composite lit reads outer var, so not a fresh reset
+		return nil
+	})
+	_ = inTx(func() error {
 		n += 1 // reported, the lower-case wrapper
 		return nil
 	})
@@ -90,7 +100,7 @@ func (s *svc) cases(ctx context.Context) {
 		n = 2 // not an InTx closure: not reported
 		return nil
 	})
-	_, _, _, _, _ = got, n, seen, p, leaked
+	_, _, _, _, _, _ = got, n, seen, p, leaked, st
 }
 
 func other(fn func() error) { _ = fn() }

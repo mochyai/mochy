@@ -575,11 +575,11 @@ const save = async () => {
       markCreated(created.id)
       nav.up()
     } else {
-      if (baseVersion.value === null) {
+      if (baseVersion.value === null || !props.id) {
         error.value = 'Agent 版本信息缺失，请刷新后重试'
         return
       }
-      await editAgent(props.id!, { ...req, version: baseVersion.value, mode: baseMode.value })
+      await editAgent(props.id, { ...req, version: baseVersion.value, mode: baseMode.value })
       reset()
     }
   } catch (err) {
@@ -594,7 +594,8 @@ const save = async () => {
 // --- Delete ---
 const removeError = ref('')
 const remove = async () => {
-  const a = agent.value!
+  const a = agent.value
+  if (!a) return
   const version = a.version
   const ok = await confirmAction({
     title: `删除「${a.name}」？`,

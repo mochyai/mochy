@@ -19,7 +19,7 @@ export function conversationWorkGroups(
       seen.add(parent.id)
       const cached = roots.get(parent.id)
       if (cached) {
-        root = lookup.get(cached.slice(5))!
+        root = lookup.get(cached.slice(5)) ?? root
         break
       }
       trail.push(parent)

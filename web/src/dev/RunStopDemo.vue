@@ -139,7 +139,8 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const play = async (s: Scenario, side: Side) => {
   const id = key(s, side)
-  const panel = panels[id]!
+  const panel = panels[id]
+  if (!panel) return
   const token = ++panel.token
   const live = () => panel.token === token
   const now = Date.now()

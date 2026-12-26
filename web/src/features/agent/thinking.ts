@@ -66,5 +66,5 @@ export function thinkingWithin(
     }
   }
   // A ladder of the user's own words only: its strongest stands for the choice.
-  return best || supported[supported.length - 1]!
+  return best || (supported[supported.length - 1] ?? level)
 }

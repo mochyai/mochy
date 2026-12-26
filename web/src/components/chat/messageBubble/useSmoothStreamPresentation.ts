@@ -341,7 +341,10 @@ export function useSmoothStreamPresentation(options: {
       else ends.set(reveal, end)
     }
     const path = motion.place(x, y, instant, via)
-    for (const line of lineStarts) line.arc = arcAt(path, { x: via[0]!.x, y: line.y })
+    const firstVia = via[0]
+    if (firstVia) {
+      for (const line of lineStarts) line.arc = arcAt(path, { x: firstVia.x, y: line.y })
+    }
     for (const [reveal, end] of ends) reveal.arc = arcAt(path, end)
     if (!motion.moving.value) entered = Math.max(entered, y)
     positioned.value = true
@@ -544,7 +547,7 @@ export function useSmoothStreamPresentation(options: {
     }
     const guardCount =
       nonWsBlocks.length >= 3 ? nonWsBlocks.length - 2 : Math.min(1, nonWsBlocks.length)
-    const guardedEnd = guardCount > 0 ? nonWsBlocks[guardCount - 1]!.end : 0
+    const guardedEnd = guardCount > 0 ? (nonWsBlocks[guardCount - 1]?.end ?? 0) : 0
     headFading.value =
       guardedEnd > 0 &&
       reveals.some(
@@ -573,7 +576,7 @@ export function useSmoothStreamPresentation(options: {
       }, due - now)
       return
     }
-    const until = Math.max(...reveals.map((reveal) => reveal.born!)) + STREAM_REVEAL_DURATION
+    const until = Math.max(...reveals.map((reveal) => reveal.born ?? now)) + STREAM_REVEAL_DURATION
     fadeTimer = setTimeout(() => {
       fading.value = false
       reveals = []
@@ -748,10 +751,11 @@ export function useSmoothStreamPresentation(options: {
       const kept = prevLen - d
       if (kept > nextLen) return false
       for (let j = 0; j < kept - 1; j++) {
-        if (prevContent[d + j]!.html !== nextContent[j]!.html) return false
+        if (prevContent[d + j]?.html !== nextContent[j]?.html) return false
       }
-      const prevLast = prevContent[prevLen - 1]!
-      const nextLast = nextContent[kept - 1]!
+      const prevLast = prevContent[prevLen - 1]
+      const nextLast = nextContent[kept - 1]
+      if (!prevLast || !nextLast) return false
       if (nextLast.html === prevLast.html) return true
       if (prevLast.text.length > 0) return nextLast.text.startsWith(prevLast.text)
       return nextLast.text === '' && nextLast.html.slice(0, 6) === prevLast.html.slice(0, 6)
@@ -778,7 +782,7 @@ export function useSmoothStreamPresentation(options: {
       reveals = []
       return
     }
-    const droppedChars = prevContent[drop]!.offset
+    const droppedChars = prevContent[drop]?.offset ?? 0
     const prevFull = previousText ?? previousBlocks.map((b) => b.text).join('')
     previousText = prevFull.slice(droppedChars)
     const shifted: Reveal[] = []

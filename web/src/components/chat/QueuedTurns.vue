@@ -77,7 +77,8 @@ const header = ref<HTMLElement>()
 const headerContent = ref<HTMLElement>()
 let headerDriver: SpringDriver | undefined
 let headerObserver: ResizeObserver | undefined
-const contentHeight = () => parseFloat(getComputedStyle(headerContent.value!).height) || 0
+const contentHeight = () =>
+  headerContent.value ? parseFloat(getComputedStyle(headerContent.value).height) || 0 : 0
 const restHeader = (el: HTMLElement) => {
   Object.assign(
     el.style,

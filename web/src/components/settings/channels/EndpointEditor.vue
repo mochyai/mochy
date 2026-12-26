@@ -91,10 +91,10 @@ const setMode = (m: Mode) => {
   }
   const url =
     m === 'full'
-      ? requestUrls(props.baseUrl, props.format, endpoint.value, '{model}')[0]!.url.replace(
+      ? (requestUrls(props.baseUrl, props.format, endpoint.value, '{model}')[0]?.url.replace(
           /generateContent$/,
           '{method}'
-        )
+        ) ?? '')
       : endpoint.value?.mode === 'base'
         ? endpoint.value.url
         : props.baseUrl

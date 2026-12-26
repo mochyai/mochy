@@ -21,7 +21,9 @@ export function responderAvatars(
   const seen = new Set<string>()
   const result: AvatarItem[] = []
   for (let i = responders.length - 1; i >= 0 && result.length < limit; i--) {
-    const { mode, model: rawModel, agent_id } = responders[i]!
+    const responder = responders[i]
+    if (!responder) continue
+    const { mode, model: rawModel, agent_id } = responder
     const model = resolveModel ? resolveModel(rawModel) : rawModel
     if (mode === 'agent') {
       const id = agent_id || `mode:agent:${model ?? ''}`

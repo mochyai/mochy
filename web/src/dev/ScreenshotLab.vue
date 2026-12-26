@@ -540,9 +540,11 @@ const displayMessages = computed(() => {
   return next
 })
 
-const activeNakedCase = computed(
-  () => nakedCases.find((item) => item.id === activeNakedCaseId.value) ?? nakedCases[0]!
-)
+const activeNakedCase = computed(() => {
+  const found = nakedCases.find((item) => item.id === activeNakedCaseId.value) ?? nakedCases[0]
+  if (!found) throw new Error('nakedCases must not be empty')
+  return found
+})
 
 const targetClass = computed(() => [
   'screenshot-lab-export-root',
@@ -929,8 +931,10 @@ function nakedMessageFor(item: NakedCase, index: number): Message {
     return { ...sentinelMessage, id: 'naked-array-sentinel' }
   }
 
+  const firstMessage = messages[0]
+  if (!firstMessage) return { ...sentinelMessage, id: `naked-message-${index}` }
   return {
-    ...messages[0]!,
+    ...firstMessage,
     id: `naked-message-${index}`,
     timestamp: baseTimestamp + (index - 1) * 60_000,
   }

@@ -110,7 +110,9 @@ const inboxAdapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) =>
     })
   }
   await wait(config.method === 'patch' ? 250 : 400)
-  const rawItem = decodeURIComponent(itemMatch![1]!)
+  const matchedId = itemMatch?.[1]
+  if (!matchedId) return respond(404, { error: 'not found' })
+  const rawItem = decodeURIComponent(matchedId)
   const seqNum = Number(rawItem.replace(/^item-/, ''))
   const row = rows.find((r) => r.id === seqNum)
   if (!row) return respond(404, { error: 'not found' })

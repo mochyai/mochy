@@ -17,13 +17,20 @@ WEB_FIXTURES = {
 CATALOG = {"internal/model/domain/preset/models.json", ".github/workflows/model-catalog.yml"}
 
 
+LIVING_BACKEND_DOCS = {
+    "AGENTS.md",
+    "docs/principles.md",
+    "docs/decisions.md",
+}
+
+
 def living_doc(path):
-    # Docs checked by TestActiveDocsRefsExist when the full backend suite is skipped.
-    if path == "AGENTS.md":
+    # Evergreen backend living docs checked by TestActiveDocsRefsExist when the
+    # full backend suite is skipped (docs/verification.md already triggers backend).
+    if path in LIVING_BACKEND_DOCS:
         return True
     parent, _, name = path.rpartition("/")
-    return (parent in {"docs", "docs/knowledge"}
-            and name.endswith(".md") and path != "docs/verification.md")
+    return parent == "docs/knowledge" and name.endswith(".md")
 
 
 def prose(path):

@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -97,6 +98,7 @@ var (
 	inlineCodeRe = regexp.MustCompile("`([^`]+)`")
 	strikeRe     = regexp.MustCompile("~~[^~]+~~")
 	mdLinkRe     = regexp.MustCompile(`!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+	mdRefDefRe   = regexp.MustCompile(`^\s*\[[^\]]+\]:\s*<?([^\s>]+)>?`)
 	docTestRefRe = regexp.MustCompile(`^(?:([a-z][a-z0-9_]*)\.)?(Test[A-Z0-9_][A-Za-z0-9_]*)$`)
 	docGoFileRe  = regexp.MustCompile(`^([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+\.go)$`)
 	docGoSymRe   = regexp.MustCompile("`([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+\\.go)`\\s*(?:的|里的)\\s*`([A-Za-z_][A-Za-z0-9_.]*(?:\\([^`]*\\))?)`")
@@ -151,31 +153,44 @@ func extractDocGoRefs(doc string) ([]docGoFileRef, []docGoSymbolRef) {
 
 func extractDocMarkdownLinks(doc string) []docMarkdownLinkRef {
 	var links []docMarkdownLinkRef
+	addRaw := func(lineNo int, raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "mailto:") {
+			return
+		}
+		lower := strings.ToLower(raw)
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			return
+		}
+		href := raw
+		if cut, _, ok := strings.Cut(href, "#"); ok {
+			href = cut
+		}
+		if cut, _, ok := strings.Cut(href, "?"); ok {
+			href = cut
+		}
+		if href == "" {
+			return
+		}
+		if unescaped, err := url.PathUnescape(href); err == nil {
+			href = unescaped
+		}
+		links = append(links, docMarkdownLinkRef{
+			line: lineNo,
+			href: href,
+			raw:  raw,
+		})
+	}
 	for i, cleaned := range docProseLines(doc) {
-		for _, m := range mdLinkRe.FindAllStringSubmatch(cleaned, -1) {
-			raw := strings.TrimSpace(m[1])
-			if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "mailto:") {
-				continue
-			}
-			lower := strings.ToLower(raw)
-			if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-				continue
-			}
-			href := raw
-			if cut, _, ok := strings.Cut(href, "#"); ok {
-				href = cut
-			}
-			if cut, _, ok := strings.Cut(href, "?"); ok {
-				href = cut
-			}
-			if href == "" {
-				continue
-			}
-			links = append(links, docMarkdownLinkRef{
-				line: i + 1,
-				href: href,
-				raw:  raw,
-			})
+		// Strip inline backtick spans before scanning Markdown links so
+		// literal `[text](example.md)` inside inline code is not treated as a link.
+		noCode := inlineCodeRe.ReplaceAllString(cleaned, "")
+		if m := mdRefDefRe.FindStringSubmatch(noCode); m != nil {
+			addRaw(i+1, m[1])
+			continue
+		}
+		for _, m := range mdLinkRe.FindAllStringSubmatch(noCode, -1) {
+			addRaw(i+1, m[1])
 		}
 	}
 	return links
@@ -579,12 +594,15 @@ func Helper(n int) int { return n }
 import "testing"
 func TestAlphaOK(t *testing.T) {}
 `,
-		"cmd/demo/main.go": "package main\nfunc main() {}\n",
+		"cmd/demo/main.go":   "package main\nfunc main() {}\n",
+		"docs/with space.md": "ok\n",
 		"AGENTS.md": strings.Join([]string{
-			"See [decisions](docs/decisions.md) and [external](https://example.com) and [anchor](#top).",
+			"See [decisions](docs/decisions.md), [spaced](docs/with%20space.md), [external](https://example.com), [anchor](#top), and inline `[ignored](docs/nope.md)`.",
 			"Bad link: [missing](docs/missing.md).",
 			"Bad agents file: `alpha/no_agents_file.go`.",
 			"Bad agents test: `TestGoneInAgents`.",
+			"[ref-ok]: docs/decisions.md",
+			"[ref-bad]: docs/ref_missing.md",
 		}, "\n"),
 		"docs/decisions.md": strings.Join([]string{
 			"Valid refs: `TestAlphaOK`, `alpha/foo.go` 的 `Limit`，`alpha/foo.go` 里的 `table`，`alpha/foo.go` 的 `Worker.Run`，`alpha/foo.go` 的 `Helper(n)`，`cmd/demo/main.go`，[guide](knowledge/guide.md#sec).",
@@ -629,6 +647,7 @@ func TestAlphaOK(t *testing.T) {}
 		`AGENTS.md:4: referenced test "TestGoneInAgents" does not exist`,
 		`AGENTS.md:3: referenced Go file "alpha/no_agents_file.go" does not exist`,
 		`AGENTS.md:2: broken markdown link "docs/missing.md"`,
+		`AGENTS.md:6: broken markdown link "docs/ref_missing.md"`,
 		`docs/decisions.md:10: referenced test "TestGoneInDecisions" does not exist`,
 		`docs/decisions.md:8: referenced Go file "alpha/missing.go" does not exist`,
 		`docs/decisions.md:8: referenced Go file "cmd/demo/missing.go" does not exist`,

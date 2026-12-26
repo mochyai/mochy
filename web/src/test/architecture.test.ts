@@ -11,7 +11,7 @@ import {
   findCycles,
 } from './architectureChecks'
 
-const root = fileURLToPath(new URL('../', import.meta.url))
+const root = resolve(fileURLToPath(new URL('../', import.meta.url)))
 const webRoot = resolve(root, '..')
 
 describe('dependency boundaries', () => {

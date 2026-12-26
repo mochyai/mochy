@@ -37,13 +37,14 @@ export function useAppendedFade(source: () => string) {
   }
   const schedule = () => {
     clearTimeout(timer)
-    if (born.length)
+    const firstBorn = born[0]
+    if (firstBorn !== undefined)
       timer = setTimeout(
         () => {
           settle()
           schedule()
         },
-        born[0]! + STREAM_REVEAL_DURATION - performance.now()
+        firstBorn + STREAM_REVEAL_DURATION - performance.now()
       )
   }
   watch(source, (text) => {

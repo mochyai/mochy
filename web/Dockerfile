@@ -4,7 +4,7 @@
 # Pure Bun image. `bun run build` here is just `vite build` (no vue-tsc), which
 # runs correctly under Bun's runtime — type checking is the CI lint job's
 # responsibility (vue-tsc needs a real Node runtime), not the production build's.
-FROM oven/bun:1.3.14-alpine@sha256:5acc90a93e91ff07bf2aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0 AS builder
+FROM oven/bun:1.3.14-alpine@sha256:5acc90a93e91ff07bf72aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0 AS builder
 
 # 设置工作目录
 WORKDIR /app
