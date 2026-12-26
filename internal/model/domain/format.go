@@ -98,8 +98,25 @@ func (s FormatSet) SubsetOf(channel []Format) bool {
 	return err == nil && s&^allowed == 0
 }
 
+// WireProtocol identifies the wire transport family a Format speaks.
+type WireProtocol uint8
+
+const (
+	WireUnknown WireProtocol = iota
+	WireChatCompletions
+	WireChatOpenRouter
+	WireResponses
+	WireAnthropic
+	WireGemini
+)
+
 // FormatTraits are what a format can carry beyond the common message shape.
 type FormatTraits struct {
+	// Wire identifies the underlying wire protocol family.
+	Wire WireProtocol
+	// ModelList is the default model-list reader kind for non-preset channels
+	// whose primary format is this format.
+	ModelList string
 	// ImageURL: the upstream fetches image URLs itself.
 	ImageURL bool
 	// FileURL and FileData describe the non-image user file representations
@@ -125,18 +142,19 @@ type FormatTraits struct {
 }
 
 var traits = map[Format]FormatTraits{
-	FormatOpenAI:    {ImageURL: true, Chat: true, PureImage: true, PureImageInlineRef: true},
-	FormatDeepSeek:  {ImageURL: false, Chat: true},
-	FormatAnthropic: {ImageURL: true, Search: true},
-	FormatGoogle:    {ImageURL: false, FileData: true, Search: true, MultimodalImage: true},
-	FormatOllama:    {ImageURL: false, Chat: true},
-	FormatNewAPI:    {ImageURL: true, Chat: true, PureImage: true, PureImageInlineRef: true},
-	// OpenRouter fetches image URLs for the models it routes, as OpenAI does.
-	FormatOpenRouter: {ImageURL: true, Search: true, MultimodalImage: true, PureImage: true},
+	FormatOpenAI:    {Wire: WireChatCompletions, ModelList: ListOpenAI, ImageURL: true, Chat: true, PureImage: true, PureImageInlineRef: true},
+	FormatDeepSeek:  {Wire: WireChatCompletions, ModelList: ListOpenAI, ImageURL: false, Chat: true},
+	FormatAnthropic: {Wire: WireAnthropic, ModelList: ListAnthropic, ImageURL: true, Search: true},
+	FormatGoogle:    {Wire: WireGemini, ModelList: ListGemini, ImageURL: false, FileData: true, Search: true, MultimodalImage: true},
+	FormatOllama:    {Wire: WireChatCompletions, ModelList: ListOpenAI, ImageURL: false, Chat: true},
+	FormatNewAPI:    {Wire: WireChatCompletions, ModelList: ListOpenAI, ImageURL: true, Chat: true, PureImage: true, PureImageInlineRef: true},
+	// FormatOpenRouter uses Chat Completions dialect with image URL fetch and
+	// search; non-preset channels keep ListOpenAI (public list is preset-only).
+	FormatOpenRouter: {Wire: WireChatOpenRouter, ModelList: ListOpenAI, ImageURL: true, Search: true, MultimodalImage: true, PureImage: true},
 	// The Responses API fetches image URLs as Chat Completions does and
 	// searches with its web_search tool; it is not Chat Completions, so
 	// families keep their official ladder.
-	FormatOpenAIResponses: {ImageURL: true, FileURL: true, FileData: true, Search: true},
+	FormatOpenAIResponses: {Wire: WireResponses, ModelList: ListOpenAI, ImageURL: true, FileURL: true, FileData: true, Search: true},
 }
 
 // formatPolicy returns the preferred and accepted format predicates for

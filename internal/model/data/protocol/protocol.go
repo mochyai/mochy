@@ -33,15 +33,12 @@ type format struct {
 	found func(*schema.Message) app.SearchFound
 }
 
-var formats = map[domain.Format]format{
-	domain.FormatOpenAI:          chatCompletions,
-	domain.FormatDeepSeek:        chatCompletions,
-	domain.FormatOllama:          chatCompletions,
-	domain.FormatNewAPI:          chatCompletions,
-	domain.FormatOpenRouter:      openRouter,
-	domain.FormatAnthropic:       anthropicMessages,
-	domain.FormatGoogle:          google,
-	domain.FormatOpenAIResponses: openAIResponses,
+var wireFormats = map[domain.WireProtocol]format{
+	domain.WireChatCompletions: chatCompletions,
+	domain.WireChatOpenRouter:  openRouter,
+	domain.WireAnthropic:       anthropicMessages,
+	domain.WireGemini:          google,
+	domain.WireResponses:       openAIResponses,
 }
 
 // Models is stateless and safe for concurrent use.
@@ -90,11 +87,17 @@ func (Models) New(ctx context.Context, f domain.Format, cfg app.ModelConfig, rt 
 // and need no location-specific headers. An unregistered format gets the
 // zero slot; New already refuses it, so nothing is sent.
 func (Models) Slot(f domain.Format, _ egress.Location) (egress.AuthSlot, http.Header) {
-	return formats[f].slot, nil
+	if !domain.Servable(f) {
+		return egress.AuthSlot{}, nil
+	}
+	return wireFormats[domain.TraitsOf(f).Wire].slot, nil
 }
 
 func lookup(f domain.Format) (format, error) {
-	row, ok := formats[f]
+	if !domain.Servable(f) {
+		return format{}, fmt.Errorf("%w: %q is not registered in protocol", domain.ErrUnsupportedFormat, f)
+	}
+	row, ok := wireFormats[domain.TraitsOf(f).Wire]
 	if !ok {
 		return format{}, fmt.Errorf("%w: %q is not registered in protocol", domain.ErrUnsupportedFormat, f)
 	}

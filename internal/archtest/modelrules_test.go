@@ -45,9 +45,8 @@ func TestModelRules(t *testing.T) {
 	}
 }
 
-// channelHomes are the files that may name channels: the preset table and
-// the readers it names.
-var channelHomes = []string{"model/domain/preset.go", "model/data/probe/list.go"}
+// channelHomes are the files that may name channels: the preset table alone.
+var channelHomes = []string{"model/domain/preset.go"}
 
 func modelRules(pf prodFile, channels map[string]bool) []string {
 	var out []string

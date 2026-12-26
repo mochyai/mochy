@@ -37,20 +37,21 @@ func (r *Reader) models(ctx context.Context, c app.ProbeChannel, kind string) ([
 		base := baseFor(c.Channel, openAIFormats...)
 		res = r.get(ctx, c, request{url: join(base, "/models"), bound: base})
 		models = parsed(res, parseOpenRouter)
-	case domain.ListAiHubMix:
+	default:
 		var catalog map[string]catalogEntry
-		done := make(chan struct{})
-		go func() { defer close(done); catalog = r.aihubmixCatalog(ctx, c) }()
+		var done chan struct{}
+		if c.HasPreset && c.Preset.CatalogPath != "" {
+			done = make(chan struct{})
+			go func() { defer close(done); catalog = r.publicCatalog(ctx, c, c.Preset.CatalogPath) }()
+		}
 		base := baseFor(c.Channel, openAIFormats...)
 		res = r.get(ctx, c, request{url: join(base, "/models"), auth: bearer(c.Key), bound: base, keyed: keyed})
-		<-done
-		if models = parsed(res, parseOpenAI); models != nil {
+		if done != nil {
+			<-done
+		}
+		if models = parsed(res, parseOpenAI); models != nil && catalog != nil {
 			models = enrich(models, catalog)
 		}
-	default:
-		base := baseFor(c.Channel, openAIFormats...)
-		res = r.get(ctx, c, request{url: join(base, "/models"), auth: bearer(c.Key), bound: base, keyed: keyed})
-		models = parsed(res, parseOpenAI)
 	}
 	if res.OK && models == nil {
 		res.Err = &domain.ProbeError{Kind: domain.ProbeHTTP, Status: 200}
@@ -100,18 +101,19 @@ func (r *Reader) gemini(ctx context.Context, c app.ProbeChannel, keyed bool) ([]
 	return all, result{ProbeOutcome: domain.ProbeOutcome{Keyed: keyed && c.Key.Reveal() != "", OK: true}}
 }
 
-// aihubmixCatalog is AiHubMix's public catalog, nil when it cannot be
-// read. It is read from the known channel's own site, from the server
-// (the same for every user, no key, none of the channel's headers), and
-// kept for catalogTTL.
-func (r *Reader) aihubmixCatalog(ctx context.Context, c app.ProbeChannel) map[string]catalogEntry {
+// publicCatalog reads a preset's public enrichment catalog from the server
+// (shared across users, no key, none of the channel's headers), cached by full
+// URL for catalogTTL.
+func (r *Reader) publicCatalog(ctx context.Context, c app.ProbeChannel, path string) map[string]catalogEntry {
+	bound := origin(c.Preset.BaseURL)
+	fullURL := join(bound, path)
 	r.mu.Lock()
-	if r.catalog != nil && r.clock.Now().Sub(r.catalogAt) < catalogTTL {
-		defer r.mu.Unlock()
-		return r.catalog
+	if cached, ok := r.catalogs[fullURL]; ok && r.clock.Now().Sub(cached.at) < catalogTTL {
+		r.mu.Unlock()
+		return cached.entries
 	}
 	r.mu.Unlock()
-	res := r.get(ctx, c, request{url: join(origin(c.Preset.BaseURL), "/api/v1/models"), bound: origin(c.Preset.BaseURL), public: true})
+	res := r.get(ctx, c, request{url: fullURL, bound: bound, public: true})
 	if !res.OK {
 		return nil
 	}
@@ -120,7 +122,10 @@ func (r *Reader) aihubmixCatalog(ctx context.Context, c app.ProbeChannel) map[st
 		return nil
 	}
 	r.mu.Lock()
-	r.catalog, r.catalogAt = catalog, r.clock.Now()
+	if r.catalogs == nil {
+		r.catalogs = make(map[string]cachedCatalog)
+	}
+	r.catalogs[fullURL] = cachedCatalog{entries: catalog, at: r.clock.Now()}
 	r.mu.Unlock()
 	return catalog
 }

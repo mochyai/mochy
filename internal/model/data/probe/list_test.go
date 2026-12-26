@@ -88,7 +88,7 @@ func TestProbeOpenRouterList(t *testing.T) {
 // AiHubMix answers its list for any key, so the check judges the key: the
 // real 401 for a bad one, 200 for a good one. The key's own list is filled
 // in from the public catalog; non-LLMs it names are left out.
-func TestProbeAiHubMix(t *testing.T) {
+func TestProbePublicCatalogEnrichment(t *testing.T) {
 	for _, tt := range []struct {
 		name, check string
 		status      int
@@ -126,7 +126,7 @@ func TestProbeAiHubMix(t *testing.T) {
 
 // The public catalog is read once for every reader's probes for ten
 // minutes, on the reader's clock.
-func TestAiHubMixCatalogCached(t *testing.T) {
+func TestPublicCatalogCached(t *testing.T) {
 	u := newUpstream(t, map[string]reply{
 		"/v1/models":     {200, fixture(t, "aihubmix_key_models.json")},
 		"/api/v1/models": {200, fixture(t, "aihubmix_catalog.json")},
