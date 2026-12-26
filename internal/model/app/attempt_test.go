@@ -227,7 +227,7 @@ func TestAttemptConfigCarriesCatalogFamily(t *testing.T) {
 		if _, err := b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")}); err != nil {
 			t.Fatal(err)
 		}
-		fam, _ := domain.FamilyOf(c.key)
+		fam, _ := domain.EmbeddedModelBundle().FamilyOf(c.key)
 		cfg := e.chats.configs[0]
 		if cfg.Upstream != "up-a" || cfg.Family.Name != fam.Name || cfg.CustomThinking || cfg.Thinking != c.sent {
 			t.Errorf("%s %q: config = %+v, want thinking %q", c.key, c.want, cfg, c.sent)

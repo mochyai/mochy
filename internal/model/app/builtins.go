@@ -19,7 +19,8 @@ type Deployment struct {
 // NewDeployment applies the old fallbacks to the configured catalog and
 // providers (DefaultCatalog, DefaultProviders). A model a channel serves
 // that the catalog lacks is added under its id, so every channel model
-// resolves, and is one of the official models.
+// resolves, and is one of the official models. OfficialModels is computed
+// once at startup against the embedded compile-time bundle.
 func NewDeployment(defaultModel string, catalog []DefaultModel, providers []DefaultProvider, channels []SystemChannel) Deployment {
 	d := Deployment{Defaults: DeploymentDefaults{
 		DefaultModel: defaultModel,
@@ -73,21 +74,21 @@ func DefaultProviders(configured []DefaultProvider) []DefaultProvider {
 }
 
 // DefaultCatalog is the old merge: the configured models when there are
-// any, else the built-in catalog (old builtinCatalogModels).
+// any, else the built-in catalog from the embedded compile-time bundle.
 func DefaultCatalog(configured []DefaultModel) []DefaultModel {
 	if len(configured) > 0 {
 		return configured
 	}
-	return builtinCatalog()
+	return builtinCatalog(domain.EmbeddedModelBundle())
 }
 
-func builtinCatalog() []DefaultModel {
-	src := domain.BuiltinModels()
+func builtinCatalog(b domain.ModelBundle) []DefaultModel {
+	src := b.BuiltinModels()
 	out := make([]DefaultModel, 0, len(src))
-	for _, b := range src {
-		dm := DefaultModel{ID: b.ID, Name: b.Name, Description: b.Description, ContextWindow: b.ContextWindow, SweetSpot: b.SweetSpot}
-		if eff := domain.EffectiveCapabilities(b.ID, domain.Capabilities{
-			Limits: domain.Limits{ContextWindow: b.ContextWindow},
+	for _, m := range src {
+		dm := DefaultModel{ID: m.ID, Name: m.Name, Description: m.Description, ContextWindow: m.ContextWindow, SweetSpot: m.SweetSpot}
+		if eff := b.EffectiveCapabilities(m.ID, domain.Capabilities{
+			Limits: domain.Limits{ContextWindow: m.ContextWindow},
 		}); eff.OutputsImage() {
 			dm.Caps = eff
 		}
@@ -101,7 +102,7 @@ func builtinCatalog() []DefaultModel {
 // It is not an owner's catalog: models an owner added are not in it.
 func (s *Catalog) Presets() []DefaultModel {
 	if s.opts.defaults == nil {
-		return builtinCatalog()
+		return builtinCatalog(s.opts.bundle())
 	}
 	return s.opts.defaults.catalog()
 }

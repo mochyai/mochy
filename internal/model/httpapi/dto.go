@@ -312,28 +312,28 @@ func priorityIn(modelKey string, entries []priorityEntryIn, ck channelKeysMap) [
 	return out
 }
 
-func laddersOut(key, referenceModel string, caps domain.Capabilities) (user, official []kernel.ThinkingLevel) {
-	official = domain.OfficialThinkingForModel(key, referenceModel, caps)
+func laddersOut(bundle domain.ModelBundle, key, referenceModel string, caps domain.Capabilities) (user, official []kernel.ThinkingLevel) {
+	official = bundle.OfficialThinkingForModel(key, referenceModel, caps)
 	if !caps.Thinking.FollowsFamily() {
 		user = slices.Clone(caps.Thinking.Levels)
 	}
 	return user, official
 }
 
-func modelWithMeta(v app.ModelView, pos int, ck channelKeysMap) modelJSON {
+func modelWithMeta(bundle domain.ModelBundle, v app.ModelView, pos int, ck channelKeysMap) modelJSON {
 	bs := make([]bindingJSON, len(v.Bindings))
 	for i, b := range v.Bindings {
 		bs[i] = bindingJSON{Channel: b.Channel, Upstream: b.Upstream, Formats: b.Formats.Formats()}
 	}
-	eff := domain.EffectiveCapabilities(v.Key, v.Caps)
-	userLadder, officialLadder := laddersOut(v.Key, v.ReferenceModel, eff)
+	eff := bundle.EffectiveCapabilities(v.Key, v.Caps)
+	userLadder, officialLadder := laddersOut(bundle, v.Key, v.ReferenceModel, eff)
 	mode := domain.NormalizedCompactionMode(v.CompactionMode, v.CompactionThreshold)
-	sweetThreshold, fullThreshold, effectiveThreshold := domain.CompactionThresholds(
+	sweetThreshold, fullThreshold, effectiveThreshold := bundle.CompactionThresholds(
 		v.Key, v.ReferenceModel, mode, v.CompactionThreshold, v.ContextWindow, v.MaxOutput,
 	)
 	var tpl string
 	if !eff.IsPureImage() {
-		tpl, _ = domain.OfficialInstructionsTemplateFor(v.Key, v.ReferenceModel)
+		tpl, _ = bundle.OfficialInstructionsTemplateFor(v.Key, v.ReferenceModel)
 	}
 	return modelJSON{
 		ID: v.ID, Scope: scopeName(v.Scope), Name: v.Name, Description: v.Description,

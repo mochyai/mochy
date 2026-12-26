@@ -33,7 +33,7 @@ const geminiOK = `{"candidates":[{"content":{"role":"model","parts":[{"text":"th
 
 // geminiCfg is the client of catalog model id at level, sent as upstream.
 func geminiCfg(id string, level kernel.ThinkingLevel, custom bool) app.ModelConfig {
-	fam, _ := domain.FamilyOf(id)
+	fam, _ := domain.EmbeddedModelBundle().FamilyOf(id)
 	return app.ModelConfig{Upstream: id, Thinking: level, Family: fam, CustomThinking: custom}
 }
 

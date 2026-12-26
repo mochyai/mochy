@@ -41,16 +41,17 @@ func NewRouter(routes RouteSource, states RouteRepo, sender egress.Sender, model
 // when defaults are configured; the model resolved is returned. search picks
 // each binding's first allowed format that has a built-in web search.
 func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain.ModelID, branch kernel.BranchID,
-	want kernel.ThinkingLevel, search bool) (domain.Route, RouteInputs, domain.ModelID, error) {
+	want kernel.ThinkingLevel, search bool) (domain.Route, RouteInputs, domain.ModelID, domain.ModelBundle, error) {
+	bundle := r.opts.bundle()
 	if model == "" && r.opts.defaults != nil {
 		var err error
 		if model, err = r.opts.defaults.DefaultModel(ctx, owner); err != nil {
-			return domain.Route{}, RouteInputs{}, model, err
+			return domain.Route{}, RouteInputs{}, model, bundle, err
 		}
 	}
 	in, err := r.routes.Load(ctx, owner, model, branch)
 	if err != nil {
-		return domain.Route{}, in, model, err
+		return domain.Route{}, in, model, bundle, err
 	}
 	system, chans := r.opts.system.bindings(in.Model.ClientKey())
 	if len(chans) > 0 && in.Channels == nil {
@@ -71,17 +72,17 @@ func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain
 			continue
 		}
 		if ready[loc], err = r.readiness(ctx, owner, loc); err != nil {
-			return domain.Route{}, in, model, err
+			return domain.Route{}, in, model, bundle, err
 		}
 	}
-	groups := r.opts.system.resolveGroups(in.Model, system, ready, owner, want, search)
+	groups := r.opts.system.resolveGroups(bundle, in.Model, system, ready, owner, want, search)
 	var route domain.Route
 	if search {
-		route, err = domain.ResolveSearchWithGroups(in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
+		route, err = domain.ResolveSearchWithGroups(bundle, in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
 	} else {
-		route, err = domain.ResolveWithGroups(in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
+		route, err = domain.ResolveWithGroups(bundle, in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
 	}
-	return route, in, model, err
+	return route, in, model, bundle, err
 }
 
 // readiness is the location's verdict for both previews and calls. A client
@@ -194,10 +195,10 @@ func promotePreview(p *Preview, at int, sticky bool, stickyRemaining time.Durati
 // skipped list, not ErrNoReadyCandidate.
 func (r *Router) Preview(ctx context.Context, owner kernel.OwnerID, model domain.ModelID,
 	branch kernel.BranchID, thinking kernel.ThinkingLevel) (Preview, error) {
-	route, in, resolvedModel, err := r.resolve(ctx, owner, model, branch, thinking, false)
+	route, in, resolvedModel, bundle, err := r.resolve(ctx, owner, model, branch, thinking, false)
 	var nr *domain.NoReadyError
 	if errors.As(err, &nr) {
-		t := domain.ResolveThinking(thinking, in.Model.Thinking())
+		t := domain.ResolveThinking(thinking, in.Model.Thinking(bundle))
 		return Preview{Skipped: nr.Skipped, Hops: hopsOf(nr.Hops), Thinking: t}, nil
 	}
 	if err != nil {

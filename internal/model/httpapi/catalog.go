@@ -52,7 +52,7 @@ func (h catalogRoutes) modelResult(ctx context.Context, c caller, status int, v 
 			return 0, nil, err
 		}
 	}
-	return status, modelWithMeta(v, 0, ck), nil
+	return status, modelWithMeta(h.svc.Bundle(), v, 0, ck), nil
 }
 
 type createModelJSON struct {

@@ -188,8 +188,8 @@ func TestResponsesReplaysItsItemsThroughHistory(t *testing.T) {
 // encrypted state are asked for whenever the model reasons.
 func TestResponsesReasoningFields(t *testing.T) {
 	t.Parallel()
-	luna, _ := domain.FamilyOf("gpt-6-luna")
-	astra, _ := domain.FamilyOf("gpt-6-astra")
+	luna, _ := domain.EmbeddedModelBundle().FamilyOf("gpt-6-luna")
+	astra, _ := domain.EmbeddedModelBundle().FamilyOf("gpt-6-astra")
 	cases := []struct {
 		name    string
 		cfg     app.ModelConfig
@@ -336,7 +336,7 @@ func TestResponsesEmptyBaseUsesOfficialAPI(t *testing.T) {
 // then the other sources, once each.
 func TestResponsesSearch(t *testing.T) {
 	t.Parallel()
-	luna, _ := domain.FamilyOf("gpt-6-luna")
+	luna, _ := domain.EmbeddedModelBundle().FamilyOf("gpt-6-luna")
 	cfg := app.ModelConfig{Upstream: "gpt-6-luna", Family: luna, Thinking: kernel.ThinkingOff,
 		Search: &app.SearchRequest{AllowedDomains: []string{"cloudwego.io"}, BlockedDomains: []string{"spam.example"}}}
 	ws := func(status, sources string) string {

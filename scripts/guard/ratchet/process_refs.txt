@@ -68,7 +68,7 @@ internal/host/domain/plan_test.go 1
 internal/host/domain/timings.go 3
 internal/host/wire/assembler.go 1
 internal/host/wire/options.go 1
-internal/host/wire/stack.go 2
+internal/host/wire/stack.go 1
 internal/identity/local/local.go 2
 internal/identity/local/local_test.go 1
 internal/inbox/app/facts.go 1
@@ -113,7 +113,6 @@ internal/model/domain/baseurl_test.go 1
 internal/model/domain/channel_compat_test.go 1
 internal/model/domain/order_test.go 3
 internal/model/domain/reset_test.go 1
-internal/model/domain/route.go 1
 internal/run/app/attempt.go 1
 internal/run/app/deletebranch.go 2
 internal/run/app/listing.go 1

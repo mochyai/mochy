@@ -24,13 +24,13 @@ type DeploymentDefaults struct {
 	ChannelModels []string       // unique model IDs served by deployment channels
 }
 
-// EffectiveCatalog returns the effective default catalog: the live built-in
-// catalog when UseBuiltins is set, else Catalog, followed by any
+// EffectiveCatalog returns the effective default catalog: the built-in
+// catalog from b when UseBuiltins is set, else Catalog, followed by any
 // deployment-channel models absent from it.
-func (c DeploymentDefaults) EffectiveCatalog() []DefaultModel {
+func (c DeploymentDefaults) EffectiveCatalog(b domain.ModelBundle) []DefaultModel {
 	var out []DefaultModel
 	if c.UseBuiltins {
-		out = builtinCatalog()
+		out = builtinCatalog(b)
 	} else {
 		out = slices.Clone(c.Catalog)
 	}
@@ -73,13 +73,14 @@ type DefaultsRepo interface {
 type Defaults struct {
 	cfg  DeploymentDefaults
 	repo DefaultsRepo
+	opts options
 	// done holds the owners whose marker was seen; the marker is never
 	// removed, so they need no further read.
 	done sync.Map
 }
 
-func NewDefaults(cfg DeploymentDefaults, repo DefaultsRepo) *Defaults {
-	return &Defaults{cfg: cfg, repo: repo}
+func NewDefaults(cfg DeploymentDefaults, repo DefaultsRepo, opts ...Option) *Defaults {
+	return &Defaults{cfg: cfg, repo: repo, opts: collect(opts)}
 }
 
 // Ensure materialises the owner's defaults unless done before. Concurrent
@@ -150,7 +151,7 @@ func newProvider(scope domain.Scope, dp DefaultProvider) (*domain.Channel, error
 }
 
 func (d *Defaults) catalog() []DefaultModel {
-	return d.cfg.EffectiveCatalog()
+	return d.cfg.EffectiveCatalog(d.opts.bundle())
 }
 
 // models are the default catalog models of scope, unbound.

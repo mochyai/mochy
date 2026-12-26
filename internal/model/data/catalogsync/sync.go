@@ -39,12 +39,13 @@ func ResolveURL(raw string) string {
 }
 
 // Syncer periodically and on-demand fetches models.json from a remote URL
-// and atomically updates domain's active model bundle. All errors are logged
-// and leave the current bundle intact.
+// and atomically updates its BundleStore. All errors are logged and leave
+// the current bundle intact.
 type Syncer struct {
 	url          string
 	sender       egress.Sender
 	clk          kernel.Clock
+	bundles      *domain.BundleStore
 	minInterval  time.Duration
 	pollInterval time.Duration
 	timeout      time.Duration
@@ -56,17 +57,39 @@ type Syncer struct {
 	etag        string
 }
 
-// New creates a Syncer that fetches rawURL through sender.
-func New(rawURL string, sender egress.Sender, clk kernel.Clock) *Syncer {
-	return &Syncer{
+// Option configures a Syncer constructed by New.
+type Option func(*Syncer)
+
+// WithStore directs the Syncer to publish validated bundles into bundles.
+// When omitted or nil, the Syncer uses a private local BundleStore.
+func WithStore(bundles *domain.BundleStore) Option {
+	return func(s *Syncer) {
+		if bundles != nil {
+			s.bundles = bundles
+		}
+	}
+}
+
+// New creates a Syncer that fetches rawURL through sender and publishes
+// validated bundles into its BundleStore (configured via WithStore or a local
+// store by default).
+func New(rawURL string, sender egress.Sender, clk kernel.Clock, opts ...Option) *Syncer {
+	s := &Syncer{
 		url:          strings.TrimSpace(rawURL),
 		sender:       sender,
 		clk:          clk,
+		bundles:      domain.NewBundleStore(),
 		minInterval:  defaultMinInterval,
 		pollInterval: defaultPollInterval,
 		timeout:      defaultTimeout,
 		maxBytes:     defaultMaxBytes,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 // Refresh fetches the remote models.json if not already in flight and past the
@@ -103,7 +126,7 @@ func (s *Syncer) Refresh(ctx context.Context) {
 		s.mu.Unlock()
 	}
 	if changed {
-		slog.InfoContext(ctx, "model: catalog bundle refreshed", "url", s.url, "models", len(domain.BuiltinModels()))
+		slog.InfoContext(ctx, "model: catalog bundle refreshed", "url", s.url, "models", len(s.bundles.Current().BuiltinModels()))
 	}
 }
 
@@ -153,7 +176,7 @@ func (s *Syncer) fetchOnce(ctx context.Context, etag string) (string, bool, erro
 		if err != nil {
 			return "", false, err
 		}
-		if err := domain.ApplyModelBundle(body); err != nil {
+		if err := s.bundles.Apply(body); err != nil {
 			return "", false, err
 		}
 		return resp.Header.Get("ETag"), true, nil

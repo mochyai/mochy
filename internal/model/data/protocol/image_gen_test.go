@@ -246,7 +246,7 @@ func TestOpenRouterPureImageEndpointContract(t *testing.T) {
 	cfg := app.ModelConfig{
 		BaseURL:     srv.URL + "/api/v1",
 		Upstream:    "openai/gpt-image-2.6-sunburst",
-		Caps:        domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{}),
+		Caps:        domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{}),
 		ImageParams: domain.ImageParams{AspectRatio: "16:9", Resolution: "2K", Quality: "high", Background: "transparent", N: 2},
 		FetchImage: func(_ context.Context, rawURL string) ([]byte, string, error) {
 			if rawURL != "https://cdn.example.com/or.webp" {
@@ -347,7 +347,7 @@ func TestPureImageGenerationsJSONContract(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			eff := domain.EffectiveCapabilities(tc.modelKey, domain.Capabilities{
+			eff := domain.EmbeddedModelBundle().EffectiveCapabilities(tc.modelKey, domain.Capabilities{
 				Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 			})
 			cfg := app.ModelConfig{
@@ -428,7 +428,7 @@ func TestPureImageEditsMultipartContract(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+	eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
 	cfg := app.ModelConfig{
@@ -466,7 +466,7 @@ func TestPureImageEditsMultipartContract(t *testing.T) {
 
 func TestPureImageRejectsEndpointFullAndTextOnlyRefs(t *testing.T) {
 	t.Parallel()
-	eff := domain.EffectiveCapabilities("glm-image", domain.Capabilities{
+	eff := domain.EmbeddedModelBundle().EffectiveCapabilities("glm-image", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
 	// EndpointFull is refused on pure-image models.
@@ -765,7 +765,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -789,7 +789,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -810,7 +810,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("qwen-image-3.0-pro", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("qwen-image-3.0-pro", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -908,7 +908,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -934,7 +934,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 	})
 
 	t.Run("batch count cap, cumulative 32 MiB cap, strict upstream MIME, and nil FetchImage", func(t *testing.T) {
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		// 1) Excess items in response rejected BEFORE calling FetchImage.
@@ -1023,7 +1023,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -1083,7 +1083,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 
 	t.Run("P1 google generateContent fixture", func(t *testing.T) {
 		fx := loadFixture("p1_google_generate_content.json")
-		eff := domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		n := newNative(t, geminiJSON(string(fx["ok_response"])))
@@ -1115,7 +1115,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 
 	t.Run("P2 openrouter multimodal and pure-image fixtures", func(t *testing.T) {
 		fx := loadFixture("p2_openrouter_image.json")
-		mmEff := domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
+		mmEff := domain.EmbeddedModelBundle().EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		n := newNative(t, wireReply{Type: "application/json", Body: string(fx["multimodal_response"])})
@@ -1136,7 +1136,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 			_, _ = w.Write(fx["pure_image_response"])
 		}))
 		defer srv.Close()
-		pureEff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		pureEff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenRouter, app.ModelConfig{
@@ -1161,7 +1161,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 	t.Run("P3 openai generations and edits multipart fixtures", func(t *testing.T) {
 		fxGen := loadFixture("p3_openai_generations.json")
 		fxEdit := loadFixture("p3_openai_edits_multipart.json")
-		pureEff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		pureEff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 

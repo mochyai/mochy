@@ -110,7 +110,7 @@ func (s *Catalog) CreateModel(ctx context.Context, in CreateModelInput) (ModelVi
 	if err := s.models.Save(ctx, m); err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m), nil
+	return modelViewOf(m, s.opts.bundle()), nil
 }
 
 // UpdateModelInput changes only the fields that are set. ContextWindow 0

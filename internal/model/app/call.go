@@ -94,7 +94,7 @@ type call struct {
 // cannot start, unavailable when the branch's channel is gone with nothing
 // else to call.
 func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
-	route, in, model, err := r.resolve(ctx, spec.Owner, spec.Model, spec.Branch, spec.Thinking, spec.Search != nil)
+	route, in, model, bundle, err := r.resolve(ctx, spec.Owner, spec.Model, spec.Branch, spec.Thinking, spec.Search != nil)
 	err = searchRouteErr(spec, in, err)
 	if err != nil && !errors.Is(err, domain.ErrNoCandidate) && !errors.Is(err, domain.ErrNoReadyCandidate) {
 		return Bound{}, err
@@ -105,7 +105,7 @@ func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
 	var effCaps domain.Capabilities
 	var modelKey string
 	if in.Model != nil {
-		effCaps = in.Model.EffectiveCapabilities()
+		effCaps = in.Model.EffectiveCapabilities(bundle)
 		modelKey = in.Model.ClientKey()
 		if verr := domain.ValidateImageParams(spec.ImageParams, effCaps.Image); verr != nil {
 			return Bound{}, verr
@@ -243,7 +243,7 @@ func (c *call) nextOuter(ctx context.Context) (domain.Candidate, error) {
 // channel disabled meanwhile applies at once (D-model-app-28), and places
 // the round on the chain.
 func (c *call) reload(ctx context.Context) error {
-	route, in, _, err := c.r.resolve(ctx, c.spec.Owner, c.model, "", c.spec.Thinking, c.spec.Search != nil)
+	route, in, _, bundle, err := c.r.resolve(ctx, c.spec.Owner, c.model, "", c.spec.Thinking, c.spec.Search != nil)
 	err = searchRouteErr(c.spec, in, err)
 	if errors.Is(err, domain.ErrNoCandidate) || errors.Is(err, domain.ErrNoReadyCandidate) {
 		return noChannel(err)
@@ -253,7 +253,7 @@ func (c *call) reload(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	if in.Model != nil {
-		c.caps = in.Model.EffectiveCapabilities()
+		c.caps = in.Model.EffectiveCapabilities(bundle)
 		c.modelKey = in.Model.ClientKey()
 	}
 	prev := c.Candidates[c.At]

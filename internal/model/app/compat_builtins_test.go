@@ -206,12 +206,8 @@ type fakeRefresher struct {
 func (f fakeRefresher) Refresh(ctx context.Context) { f.fn(ctx) }
 
 func TestDynamicBuiltinRefreshOnReset(t *testing.T) {
-	t.Cleanup(func() {
-		if err := domain.ApplyModelBundle([]byte(domain.EmbeddedModelsJSON)); err != nil {
-			t.Fatal(err)
-		}
-	})
-
+	t.Parallel()
+	bundles := domain.NewBundleStore()
 	refreshed := false
 	dep := app.NewDeployment("", nil, nil, []app.SystemChannel{{
 		ID: "c", Name: "C", BaseURL: "https://example.com", Format: domain.FormatOpenAI,
@@ -219,31 +215,33 @@ func TestDynamicBuiltinRefreshOnReset(t *testing.T) {
 	}})
 	ref := fakeRefresher{fn: func(context.Context) {
 		refreshed = true
-		if err := domain.ApplyModelBundle([]byte(`{
+		if err := bundles.Apply([]byte(`{
 			"version": 1,
 			"catalog": [{"id": "fresh-model", "name": "Fresh Model", "description": "Live", "context_window": 256000}]
 		}`)); err != nil {
-			t.Errorf("ApplyModelBundle: %v", err)
+			t.Errorf("bundles.Apply: %v", err)
 		}
 	}}
 	runCompat(t, deployCfg{defaults: dep.Defaults, system: dep.Channels}, func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
-		defs := app.NewDefaults(dep.Defaults, modelsql.NewSettings(e.db))
-		settings := app.NewSettings(modelsql.NewSettings(e.db), app.WithDefaults(defs), app.WithBundleRefresher(ref))
+		defs := app.NewDefaults(dep.Defaults, modelsql.NewSettings(e.db), app.WithBundleStore(bundles))
+		cat := app.NewCatalog(modelsql.NewCatalog(e.db), modelsql.NewChannels(e.db), modelsql.NewRoutes(e.db),
+			app.WithDefaults(defs), app.WithBundleStore(bundles))
+		settings := app.NewSettings(modelsql.NewSettings(e.db), app.WithDefaults(defs), app.WithBundleRefresher(ref), app.WithBundleStore(bundles))
 		if err := settings.ResetCatalog(ctx, o); err != nil {
 			t.Fatalf("ResetCatalog: %v", err)
 		}
 		if !refreshed {
 			t.Fatal("ResetCatalog did not invoke BundleRefresher")
 		}
-		got, err := e.catalog.List(ctx, o)
+		got, err := cat.List(ctx, o)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(got) != 2 || got[0].Key != "fresh-model" || got[1].Key != "chan-only" {
 			t.Fatalf("catalog after dynamic reset = %+v", got)
 		}
-		presets := e.catalog.Presets()
+		presets := cat.Presets()
 		if len(presets) != 2 || presets[0].ID != "fresh-model" || presets[1].ID != "chan-only" {
 			t.Fatalf("presets after dynamic reset = %+v", presets)
 		}
@@ -264,7 +262,7 @@ func TestNewDeployment(t *testing.T) {
 	if d.Defaults.DefaultModel != "deepseek-v4-pro" || len(d.Defaults.Providers) != 0 || len(d.Channels) != 1 {
 		t.Fatalf("deployment %+v", d)
 	}
-	if got := d.Defaults.EffectiveCatalog(); len(got) != len(builtin)+1 || got[len(got)-1].ID != "only-here" || got[len(got)-1].Name != "only-here" {
+	if got := d.Defaults.EffectiveCatalog(domain.EmbeddedModelBundle()); len(got) != len(builtin)+1 || got[len(got)-1].ID != "only-here" || got[len(got)-1].Name != "only-here" {
 		t.Fatalf("catalog %+v", got)
 	}
 	if !slices.Equal(d.OfficialModels, []string{"only-here"}) {

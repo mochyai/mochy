@@ -99,7 +99,7 @@ func (s *Settings) ModelByKey(ctx context.Context, owner kernel.OwnerID, key str
 	if err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m), nil
+	return modelViewOf(m, s.opts.bundle()), nil
 }
 
 func (s *Settings) ChannelByKey(ctx context.Context, owner kernel.OwnerID, key string) (ChannelView, error) {

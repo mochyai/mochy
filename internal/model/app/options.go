@@ -27,6 +27,7 @@ type options struct {
 	defaults  *Defaults
 	system    *SystemChannels
 	refresher BundleRefresher
+	bundles   *domain.BundleStore
 	catalog   *Catalog
 	site      string
 	clock     kernel.Clock
@@ -35,6 +36,8 @@ type options struct {
 	metrics   *obs.Metrics
 	tracer    *obs.Tracer
 }
+
+func (o options) bundle() domain.ModelBundle { return o.bundles.Current() }
 
 func collect(opts []Option) options {
 	o := options{clock: wallclock.Clock{}, policy: domain.DefaultRetryPolicy(), system: &SystemChannels{}}
@@ -67,6 +70,12 @@ type BundleRefresher interface {
 // WithBundleRefresher attaches an on-demand model bundle refresher.
 func WithBundleRefresher(r BundleRefresher) Option {
 	return func(o *options) { o.refresher = r }
+}
+
+// WithBundleStore attaches the stack's live ModelBundle store. When unset or
+// nil, callers read domain.EmbeddedModelBundle().
+func WithBundleStore(s *domain.BundleStore) Option {
+	return func(o *options) { o.bundles = s }
 }
 
 // WithSystem serves the deployment's channels to every owner: routing

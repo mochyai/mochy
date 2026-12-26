@@ -13,6 +13,7 @@ import (
 	"github.com/mochyai/mochy/internal/model/data/probe"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
+	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/obs"
 	"github.com/mochyai/mochy/internal/store"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
@@ -97,13 +98,14 @@ func buildModel(db store.DB, keys Keys, server egress.Sender, clk kernel.Clock, 
 	m.Ledger = newLedger(db, clk)
 	sender := record(egressapp.ByLocation(map[egress.Location]egress.Sender{
 		egress.LocationServer: server, egress.LocationMachine: fromMachine}))
-	opts := []modelapp.Option{modelapp.WithSystem(system)}
+	bundles := modeldomain.NewBundleStore()
+	opts := []modelapp.Option{modelapp.WithSystem(system), modelapp.WithBundleStore(bundles)}
 	if deploy != nil {
-		m.Defaults = modelapp.NewDefaults(dep.Defaults, settings)
+		m.Defaults = modelapp.NewDefaults(dep.Defaults, settings, modelapp.WithBundleStore(bundles))
 		opts, m.OfficialModels = append(opts, modelapp.WithDefaults(m.Defaults)), dep.OfficialModels
 	}
 	if modelCatalogURL != "" {
-		m.CatalogSync = catalogsync.New(modelCatalogURL, server, clk)
+		m.CatalogSync = catalogsync.New(modelCatalogURL, server, clk, catalogsync.WithStore(bundles))
 		opts = append(opts, modelapp.WithBundleRefresher(m.CatalogSync))
 	}
 	creds := modelapp.NewCredentials(sealed, credenv.New(credenv.Allow{Prefixes: []string{CredEnvPrefix}}), system, sealed)

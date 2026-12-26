@@ -88,7 +88,7 @@ func requestBody(t *testing.T, cfg app.ModelConfig, stream bool, tools []*schema
 }
 
 // luna is a family whose levels go as reasoning_effort unchanged.
-var luna, _ = domain.FamilyOf("gpt-6-luna")
+var luna, _ = domain.EmbeddedModelBundle().FamilyOf("gpt-6-luna")
 
 func TestGoldenRequests(t *testing.T) {
 	t.Parallel()

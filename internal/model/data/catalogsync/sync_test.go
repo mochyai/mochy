@@ -34,6 +34,7 @@ func bodyOf(b []byte) func(func([]byte, error) bool) {
 }
 
 func TestResolveURL(t *testing.T) {
+	t.Parallel()
 	if got := ResolveURL(""); got != DefaultURL {
 		t.Fatalf("empty -> %q, want DefaultURL", got)
 	}
@@ -48,11 +49,10 @@ func TestResolveURL(t *testing.T) {
 }
 
 func TestSyncerRefreshETagCooldownAndFallback(t *testing.T) {
-	t.Cleanup(func() {
-		if err := domain.ApplyModelBundle([]byte(domain.EmbeddedModelsJSON)); err != nil {
-			t.Fatal(err)
-		}
-	})
+	t.Parallel()
+	bundles := domain.NewBundleStore()
+	other := domain.NewBundleStore()
+	origCount := len(other.Current().BuiltinModels())
 
 	clk := logicalclock.New(time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC))
 	var calls atomic.Int32
@@ -80,14 +80,17 @@ func TestSyncerRefreshETagCooldownAndFallback(t *testing.T) {
 		}
 	}}
 
-	s := New("https://example.com/models.json", sender, clk)
+	s := New("https://example.com/models.json", sender, clk, WithStore(bundles))
 	s.minInterval = 30 * time.Second
 	s.pollInterval = time.Hour
 
-	// First refresh loads the remote bundle.
+	// First refresh loads the remote bundle into this Syncer's store only.
 	s.Refresh(t.Context())
-	if got := domain.BuiltinModels(); len(got) != 1 || got[0].ID != "remote-1" {
+	if got := bundles.Current().BuiltinModels(); len(got) != 1 || got[0].ID != "remote-1" {
 		t.Fatalf("after 1st refresh: %+v", got)
+	}
+	if len(other.Current().BuiltinModels()) != origCount {
+		t.Fatalf("refresh leaked into unrelated BundleStore")
 	}
 
 	// Within cooldown, second refresh is skipped.
@@ -109,18 +112,13 @@ func TestSyncerRefreshETagCooldownAndFallback(t *testing.T) {
 	s.Refresh(t.Context())
 	clk.AdvanceTo(clk.Now().Add(31 * time.Second))
 	s.Refresh(t.Context())
-	if got := domain.BuiltinModels(); len(got) != 1 || got[0].ID != "remote-1" {
+	if got := bundles.Current().BuiltinModels(); len(got) != 1 || got[0].ID != "remote-1" {
 		t.Fatalf("after failed refreshes: %+v", got)
 	}
 }
 
 func TestSyncerRunStopsOnCancel(t *testing.T) {
-	t.Cleanup(func() {
-		if err := domain.ApplyModelBundle([]byte(domain.EmbeddedModelsJSON)); err != nil {
-			t.Fatal(err)
-		}
-	})
-
+	t.Parallel()
 	clk := logicalclock.New(time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC))
 	called := make(chan struct{}, 1)
 	sender := fakeSender{fn: func(context.Context, egress.Request) (*egress.Response, error) {

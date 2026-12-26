@@ -189,8 +189,8 @@ func (m *CatalogModel) CompactionMode() CompactionMode {
 func (m *CatalogModel) ReferenceModel() string { return m.referenceModel }
 func (m *CatalogModel) Instructions() string   { return m.instructions }
 
-func (m *CatalogModel) EffectiveCompactionThreshold() int {
-	_, _, eff := CompactionThresholds(m.clientKey, m.referenceModel, m.compactionMode, m.compaction, m.caps.Limits.ContextWindow, m.caps.Limits.MaxOutput)
+func (m *CatalogModel) EffectiveCompactionThreshold(b ModelBundle) int {
+	_, _, eff := b.CompactionThresholds(m.clientKey, m.referenceModel, m.compactionMode, m.compaction, m.caps.Limits.ContextWindow, m.caps.Limits.MaxOutput)
 	return eff
 }
 func (m *CatalogModel) Bindings() []ModelBinding { return slices.Clone(m.bindings) }

@@ -98,7 +98,7 @@ func TestRouterBindValidatesImageParamsAndForwardsConfig(t *testing.T) {
 	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-	e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+	e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
 
@@ -129,7 +129,7 @@ func TestRouterNonIdempotentZeroAutoRetryAfterSentOrFiltered(t *testing.T) {
 	t.Run("post-sent 502 ends immediately with 1 upstream request", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.sender.script["a"] = failing(10, 502, `{"error":{"message":"bad gateway"}}`)
@@ -147,7 +147,7 @@ func TestRouterNonIdempotentZeroAutoRetryAfterSentOrFiltered(t *testing.T) {
 	t.Run("content filtered protocol error ends immediately with 1 upstream request", func(t *testing.T) {
 		e := newBindEnvAt(t, "", domain.FormatGoogle, "a", "b")
 		e.routes.model.ClientKey = "gemini-nano-banana-2.1"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.chats.genErr = &ProtocolError{Class: domain.FailContentFiltered, Message: "image generation blocked (IMAGE_SAFETY)"}
@@ -166,7 +166,7 @@ func TestRouterNonIdempotentZeroAutoRetryAfterSentOrFiltered(t *testing.T) {
 	t.Run("unbilled 429 still retries and fails over to channel b", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.sender.script["a"] = failing(11, 429, `{"error":{"type":"rate_limit_error"}}`)
@@ -187,7 +187,7 @@ func TestRouterImageResponseTimeoutFloor180s(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.setPolicy(domain.RoutingPolicy{
@@ -270,7 +270,7 @@ func TestRouterImageLimitsCoverStalledReply(t *testing.T) {
 				e := newBindEnv(t, "a")
 				if tc.image {
 					e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-					e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+					e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 						Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 					})
 				}
@@ -323,7 +323,7 @@ func TestRouterGenerateUnderDefaultPolicies(t *testing.T) {
 				e := newBindEnv(t, "a")
 				if tc.image {
 					e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-					e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+					e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 						Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 					})
 				}
@@ -499,7 +499,7 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 	t.Run("post-sent 502 with rate_limit_error body still ends immediately", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.sender.script["a"] = failing(10, 502, `{"error":{"type":"rate_limit_error","message":"insufficient_quota"}}`)
@@ -518,7 +518,7 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 		synctest.Test(t, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
 			e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-			e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+			e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 				Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 			})
 			e.sender.script["a"] = []reply{{hang: true}}
@@ -554,7 +554,7 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 	t.Run("inner group Stop on unbilled 429 fails over to backup public channel", func(t *testing.T) {
 		e := newBindEnv(t, "backup")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		list := []SystemListing{{Model: "gpt-image-2.6-sunburst"}}
@@ -595,7 +595,7 @@ func TestRouterImageDownloadAfterReplyOutlastsLimits(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e := newBindEnv(t, "a")
 				e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-				e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+				e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 					Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 				})
 				// Every limit grants the 180s floor; the reply takes 170s of
@@ -663,7 +663,7 @@ func TestRouterMachineLocationDisablesServerFetchImageAndNoToolsOnMultimodal(t *
 	t.Parallel()
 	e := newBindEnvAt(t, "", domain.FormatOpenAI, "mch")
 	e.routes.model.ClientKey = "gemini-nano-banana-2.1"
-	e.routes.model.Caps = domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
+	e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
 	ch := e.routes.chans["mch"]

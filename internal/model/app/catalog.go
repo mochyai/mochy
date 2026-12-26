@@ -28,13 +28,13 @@ type ModelView struct {
 	Version             int
 }
 
-func modelViewOf(m *domain.CatalogModel) ModelView {
+func modelViewOf(m *domain.CatalogModel, b domain.ModelBundle) ModelView {
 	return ModelView{ID: m.ID(), Key: m.ClientKey(), Scope: m.Scope(), Name: m.Name(),
 		Description: m.Description(), ContextWindow: m.ContextWindow(), MaxOutput: m.MaxOutput(),
 		CompactionThreshold: m.CompactionThreshold(), CompactionMode: m.CompactionMode(),
 		ReferenceModel: m.ReferenceModel(), Instructions: m.Instructions(),
 		Bindings: m.Bindings(), Priority: m.Priority(),
-		Caps: m.EffectiveCapabilities(), Version: m.Version()}
+		Caps: m.EffectiveCapabilities(b), Version: m.Version()}
 }
 
 // Catalog holds the catalog model commands and queries.
@@ -49,6 +49,9 @@ func NewCatalog(models CatalogRepo, channels ChannelRepo, listing ListingQuery, 
 	return &Catalog{models: models, channels: channels, listing: listing, opts: collect(opts)}
 }
 
+// Bundle returns the currently active immutable ModelBundle snapshot for this catalog.
+func (s *Catalog) Bundle() domain.ModelBundle { return s.opts.bundle() }
+
 func (s *Catalog) Get(ctx context.Context, scope domain.Scope, id domain.ModelID) (ModelView, error) {
 	if !scope.IsSystem() {
 		if err := s.opts.ensure(ctx, scope.Owner()); err != nil {
@@ -59,7 +62,7 @@ func (s *Catalog) Get(ctx context.Context, scope domain.Scope, id domain.ModelID
 	if err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m), nil
+	return modelViewOf(m, s.opts.bundle()), nil
 }
 
 func (s *Catalog) Create(ctx context.Context, scope domain.Scope, name string, caps domain.Capabilities) (ModelView, error) {
@@ -70,7 +73,7 @@ func (s *Catalog) Create(ctx context.Context, scope domain.Scope, name string, c
 	if err := s.models.Save(ctx, m); err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m), nil
+	return modelViewOf(m, s.opts.bundle()), nil
 }
 
 func (s *Catalog) apply(ctx context.Context, scope domain.Scope, id domain.ModelID, version int,
@@ -88,7 +91,7 @@ func (s *Catalog) apply(ctx context.Context, scope domain.Scope, id domain.Model
 	if err := s.models.Save(ctx, m); err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m), nil
+	return modelViewOf(m, s.opts.bundle()), nil
 }
 
 func (s *Catalog) UpdateCapabilities(ctx context.Context, scope domain.Scope, id domain.ModelID, version int,
@@ -135,10 +138,11 @@ func (s *Catalog) List(ctx context.Context, owner kernel.OwnerID) ([]ModelEntry,
 	if err := s.opts.ensure(ctx, owner); err != nil {
 		return nil, err
 	}
+	b := s.opts.bundle()
 	es, err := s.listing.Models(ctx, owner)
 	for i, e := range es {
 		es[i].Available = e.Available || s.opts.system.serves(e.Key)
-		es[i].Caps = domain.EffectiveCapabilities(e.Key, e.Caps)
+		es[i].Caps = b.EffectiveCapabilities(e.Key, e.Caps)
 	}
 	return es, err
 }
@@ -183,14 +187,15 @@ func (s *Catalog) Capabilities(ctx context.Context, owner kernel.OwnerID, id dom
 	if err != nil {
 		return Capabilities{}, err
 	}
-	c := m.EffectiveCapabilities()
+	b := s.opts.bundle()
+	c := m.EffectiveCapabilities(b)
 	out := Capabilities{Key: m.ClientKey(), Name: m.Name(),
 		In: c.Modalities.In, Out: c.Modalities.Out,
 		ContextWindow: m.ContextWindow(), MaxOutput: m.MaxOutput(),
-		CompactionThreshold: m.EffectiveCompactionThreshold(),
+		CompactionThreshold: m.EffectiveCompactionThreshold(b),
 		SupportsTools:       c.ToolsSupported(), Image: c.Image,
 		Instructions: m.Instructions()}
-	t := m.Thinking()
+	t := m.Thinking(b)
 	out.Thinking.Levels, out.Thinking.Default = t.Levels, t.Default
 	return out, nil
 }
