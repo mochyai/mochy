@@ -17,7 +17,7 @@ var table = map[string]int{
 	"kernel": 0, "runevent": 0, "tool": 0, "llm": 0, "msg": 0, "toolrt": 0,
 	"store": 0, "blob": 0, "execenv": 0, "resourceuri": 0, "httpkit": 0, "obs": 0, "netguard": 0, "egress": 0, "identity": 0,
 	"work": 1, "activity": 1,
-	"execution": 2, "files": 2, "usage": 2, "machine": 2,
+	"execution": 2, "files": 2, "usage": 2, "machine": 2, "clientexec": 2,
 	"conversation": 3, "inbox": 3,
 	"environment": 4, "model": 4,
 	"tools":  5,

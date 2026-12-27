@@ -103,6 +103,7 @@ type stack struct {
 	AgentCfg           agentStack
 	Model              *modelStack
 	Machine            *machineStack
+	ClientExec         *clientExecStack
 	Worlds             execenv.Registry
 	Tools              *toolsapp.Catalog
 	// Web is the web settings use cases and each call's resolution of who
@@ -243,9 +244,12 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	if s.Machine, err = buildMachine(db, keys, s.Clock, opt.Machines, opt.SiteURL, opt.TrustedProxies); err != nil {
 		return nil, err
 	}
+	if s.ClientExec, err = buildClientExec(db, keys, s.Clock, opt.ClientExecutor); err != nil {
+		return nil, err
+	}
 	server := serverSender(plan, s.Clock)
 	if s.Model, err = buildModel(db, keys, server, s.Clock, opt.Deploy, opt.SiteURL, opt.ModelCatalogURL, s.Machine.Service, s.Machine.sender(s.Clock),
-		s.Files.Keys, s.Files.Keys.ModelURLReachable(), opt.RetryBackoff, metrics, tracer); err != nil {
+		s.ClientExec.sender(s.Clock), s.Files.Keys, s.Files.Keys.ModelURLReachable(), opt.RetryBackoff, metrics, tracer); err != nil {
 		return nil, err
 	}
 	if build := opt.Extension.Build; build != nil {

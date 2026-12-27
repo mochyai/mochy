@@ -695,6 +695,7 @@ func TestStickyClientChannelDoesNotMakeNextNonPrimary(t *testing.T) {
 	clock := logicalclock.New(t0)
 	e := newBindEnv(t, "tc", "srv")
 	e.router.opts.Clock = clock
+	e.sender.notOK = map[egress.Location]bool{egress.LocationBrowser: true}
 	s := e.routes.chans["tc"]
 	s.Location = domain.Location{Kind: egress.LocationBrowser}
 	e.routes.chans["tc"] = s

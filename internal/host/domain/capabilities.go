@@ -10,6 +10,7 @@ type Optional struct {
 	Memory             bool
 	Pairing            bool
 	MachinesEnabled    bool
+	ClientExecutor     bool
 	IsolationAvailable bool
 	StrongIsolation    bool
 }
@@ -32,6 +33,7 @@ type Capabilities struct {
 	Memory             bool // the memory service runs, so its sections and readiness are served
 	Pairing            bool // other computers may pair, regardless of which ones are online
 	MachinesEnabled    bool // local host or paired machines are enabled on this deployment
+	ClientExecutor     bool // browser direct-send executor is enabled on this deployment
 }
 
 // DeriveCapabilities is pure; the sandboxes and policy come from plan.
@@ -68,5 +70,6 @@ func DeriveCapabilities(plan DeploymentPlan, opt Optional) Capabilities {
 		Memory:             opt.Memory,
 		Pairing:            opt.Pairing,
 		MachinesEnabled:    opt.MachinesEnabled || opt.Pairing,
+		ClientExecutor:     opt.ClientExecutor,
 	}
 }

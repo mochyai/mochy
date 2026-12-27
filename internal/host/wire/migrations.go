@@ -3,6 +3,7 @@ package wire
 import (
 	activitydata "github.com/mochyai/mochy/internal/activity/data"
 	agentsql "github.com/mochyai/mochy/internal/agent/data/sql"
+	clientsql "github.com/mochyai/mochy/internal/clientexec/data/sql"
 	conversationdata "github.com/mochyai/mochy/internal/conversation/data"
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	executiondata "github.com/mochyai/mochy/internal/execution/data"
@@ -26,6 +27,7 @@ func Migrations() []store.Migrations {
 		workdata.Migrations(),
 		identitydata.Migrations(),
 		machinesql.Migrations(),
+		clientsql.Migrations(),
 		modelsql.Migrations(),
 		usagedata.Migrations(),
 		conversationdata.Migrations(),

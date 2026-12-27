@@ -9,6 +9,7 @@ import (
 	actsse "github.com/mochyai/mochy/internal/activity/sse"
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agenthttp "github.com/mochyai/mochy/internal/agent/httpapi"
+	clientws "github.com/mochyai/mochy/internal/clientexec/ws"
 	convhttp "github.com/mochyai/mochy/internal/conversation/httpapi"
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envhttp "github.com/mochyai/mochy/internal/environment/httpapi"
@@ -50,6 +51,7 @@ func (s *stack) nativeMuxes() (rest, stream *http.ServeMux) {
 	s.registerInbox(rest)
 	s.registerEnvironment(rest)
 	s.registerMachine(rest)
+	s.registerClientExecRest(rest)
 	fileshttp.Register(rest, s.filesConfig())
 	hosthttp.RegisterHostUI(rest, s.screen, slog.Default())
 	s.registerMemory(rest)
@@ -62,6 +64,7 @@ func (s *stack) nativeMuxes() (rest, stream *http.ServeMux) {
 
 	s.registerRunEvents(stream)
 	s.registerEnvironmentTerminal(stream)
+	s.registerClientExecStream(stream)
 	actsse.Register(stream, s.Feed)
 
 	return rest, stream
@@ -162,6 +165,30 @@ func (s *stack) registerEnvironmentTerminal(mux *http.ServeMux) {
 	})
 }
 
+func (s *stack) registerClientExecRest(mux *http.ServeMux) {
+	if s.ClientExec == nil || s.ClientExec.cfg == nil {
+		return
+	}
+	clientws.RegisterRest(mux, clientws.Config{
+		Service:        s.ClientExec.Service,
+		AllowedOrigins: s.ClientExec.cfg.AllowedOrigins,
+		Clock:          s.Clock,
+		Log:            slog.Default(),
+	})
+}
+
+func (s *stack) registerClientExecStream(mux *http.ServeMux) {
+	if s.ClientExec == nil || s.ClientExec.cfg == nil {
+		return
+	}
+	clientws.RegisterStream(mux, clientws.Config{
+		Service:        s.ClientExec.Service,
+		AllowedOrigins: s.ClientExec.cfg.AllowedOrigins,
+		Clock:          s.Clock,
+		Log:            slog.Default(),
+	})
+}
+
 func (s *stack) registerMachine(mux *http.ServeMux) {
 	switch {
 	case s.Machine.Daemon != nil:
@@ -236,19 +263,20 @@ func (s *stack) registerAgent(mux *http.ServeMux) {
 func (s *stack) registerModel(mux *http.ServeMux) {
 	m := s.Model
 	modelhttp.Register(mux, modelhttp.Services{
-		Credit:         modelapp.ManualCredit{DB: s.DB, Channels: m.Metered, Ledger: m.Ledger.Credit},
-		Channels:       m.ChannelOps,
-		Catalog:        m.Models,
-		Router:         m.Router,
-		Remote:         m.Probe,
-		Keyring:        m.Keyring,
-		Settings:       m.Settings,
-		Balance:        m.Ledger.Balance,
-		OfficialModels: m.OfficialModels,
-		SiteStats:      usageapp.NewSiteStats(m.Usage),
-		Directory:      identityapp.NewDirectory(identitydata.NewAccounts(s.DB)),
-		Clock:          s.Clock,
-		Log:            slog.Default(),
+		Credit:                modelapp.ManualCredit{DB: s.DB, Channels: m.Metered, Ledger: m.Ledger.Credit},
+		Channels:              m.ChannelOps,
+		Catalog:               m.Models,
+		Router:                m.Router,
+		Remote:                m.Probe,
+		Keyring:               m.Keyring,
+		Settings:              m.Settings,
+		Balance:               m.Ledger.Balance,
+		OfficialModels:        m.OfficialModels,
+		SiteStats:             usageapp.NewSiteStats(m.Usage),
+		Directory:             identityapp.NewDirectory(identitydata.NewAccounts(s.DB)),
+		ClientExecutorEnabled: s.ClientExec != nil && s.ClientExec.cfg != nil,
+		Clock:                 s.Clock,
+		Log:                   slog.Default(),
 	})
 }
 

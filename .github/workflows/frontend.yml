@@ -286,7 +286,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           platforms: linux/amd64
-          # Keep the Dockerfile default off while cmd/server lacks the browser executor WebSocket.
+          # Browser executor activates dynamically from /api/capabilities (client_executor).
           build-args: |
             VITE_COMMIT_HASH=${{ github.sha }}
           cache-from: ${{ steps.buildx.outputs.has_remote != 'true' && 'type=gha,scope=web' || '' }}

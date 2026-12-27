@@ -22,19 +22,20 @@ import (
 
 // Services are the use cases the handlers call.
 type Services struct {
-	Credit         app.ManualCredit
-	Channels       *app.Channels
-	Catalog        *app.Catalog
-	Router         *app.Router
-	Remote         *app.Probe
-	Keyring        *app.KeyringCheck
-	Settings       *app.Settings
-	Balance        *usageapp.Balance
-	OfficialModels []string
-	SiteStats      *usageapp.SiteStats
-	Directory      *identityapp.Directory
-	Clock          kernel.Clock
-	Log            *slog.Logger
+	Credit                app.ManualCredit
+	Channels              *app.Channels
+	Catalog               *app.Catalog
+	Router                *app.Router
+	Remote                *app.Probe
+	Keyring               *app.KeyringCheck
+	Settings              *app.Settings
+	Balance               *usageapp.Balance
+	OfficialModels        []string
+	SiteStats             *usageapp.SiteStats
+	Directory             *identityapp.Directory
+	ClientExecutorEnabled bool
+	Clock                 kernel.Clock
+	Log                   *slog.Logger
 }
 
 // caller is the authenticated principal and the scope a route acts on.
@@ -119,12 +120,13 @@ func Register(mux *http.ServeMux, s Services) {
 	models.register(mux)
 	if s.Remote != nil {
 		probe := probeRoutes{
-			catalog:  s.Catalog,
-			official: official,
-			remote:   s.Remote,
-			channels: s.Channels,
-			settings: s.Settings,
-			log:      log,
+			catalog:        s.Catalog,
+			official:       official,
+			remote:         s.Remote,
+			channels:       s.Channels,
+			settings:       s.Settings,
+			browserEnabled: s.ClientExecutorEnabled,
+			log:            log,
 		}
 		probe.register(mux)
 	}

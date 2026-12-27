@@ -120,6 +120,9 @@ type config struct {
 	// Machines is the old machines section when it is on; nil serves no
 	// user machines.
 	Machines *wire.Machines
+	// ClientExecutor is the client_executor section when enabled; nil leaves
+	// browser direct-send disabled.
+	ClientExecutor *wire.ClientExecutor
 	// TrustedProxies is the deduplicated union of server.trusted_proxies and
 	// machines.trusted_proxies.
 	TrustedProxies httpkit.TrustedProxies
@@ -424,6 +427,7 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 		}
 		c.Disabled = disabled(file)
 		c.Machines = machinesOf(file)
+		c.ClientExecutor = clientExecutorOf(file)
 		var err error
 		if dsn, err = poolDSN(dsn, file.Database); err != nil {
 			return config{}, err

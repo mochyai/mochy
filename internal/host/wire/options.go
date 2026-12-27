@@ -82,6 +82,8 @@ type Options struct {
 	RetryBackoff func(attempt int) time.Duration
 	// Machines turns user machines on; nil leaves them off.
 	Machines *Machines
+	// ClientExecutor turns the browser direct-send executor on; nil leaves it off.
+	ClientExecutor *ClientExecutor
 	// TrustedProxies are the reverse-proxy CIDRs whose forwarded client-IP
 	// headers (X-Forwarded-For, X-Real-IP, CF-Connecting-IP) are trusted.
 	TrustedProxies httpkit.TrustedProxies

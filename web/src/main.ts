@@ -53,7 +53,8 @@ registerMachineMountHooks(createMachineMountHooks())
 installStaleBuildRecovery(router)
 // What the server's own host can do for this page; links to other sites never replace it.
 void loadHostUi()
-void useCapabilitiesStore(pinia).load()
+const capabilities = useCapabilitiesStore(pinia)
+void capabilities.load()
 installExternalLinks(document, () => prefStore.openLinksInNewTab)
 // Keep the notification cutoff at page startup, including time spent awaiting login.
 const loadedAt = Date.now()
@@ -85,7 +86,10 @@ void router.isReady().then(() => {
   // and stop it whenever authentication is lost or disabled on a switched origin.
   watch(
     () =>
-      isClientExecutorAllowed(auth.isAuthEnabled.value) &&
+      isClientExecutorAllowed(
+        auth.isAuthEnabled.value,
+        capabilities.clientExecutor || import.meta.env.VITE_ENABLE_CLIENT_EXECUTOR === 'true'
+      ) &&
       (!auth.isAuthEnabled.value || auth.isAuthenticated.value),
     (active) => {
       if (active) startClientExecutor()
