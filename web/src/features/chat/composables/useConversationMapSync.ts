@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { useEventListener } from '@/shared/composables/useEventListener'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { fetchActivityTree } from '../api/activityApi'
@@ -25,7 +26,15 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
   const chatStore = useChatStore()
   const preferences = usePreferenceStore()
   const tree = shallowRef<ConversationTree>({ nodes: [], targets: {} })
-  const mapError = ref('')
+  const mapSyncFailed = ref(false)
+  const mapErrorOverride = ref<string | null>(null)
+  const mapError = computed({
+    get: () => mapErrorOverride.value ?? (mapSyncFailed.value ? t('chat.error.mapSyncFailed') : ''),
+    set: (value: string) => {
+      mapErrorOverride.value = value || null
+      if (!value) mapSyncFailed.value = false
+    },
+  })
   let persistedTree: ConversationTree | undefined
   let mapHoldTimer: ReturnType<typeof setTimeout> | undefined
   const mapTreeId = computed(
@@ -137,14 +146,16 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
         if (!snapshot[id]) loadedRevision = ''
       }
       if (opening || loadedRevision !== revision.value) await readMessages(conversationId, signal)
-      mapError.value = ''
+      mapErrorOverride.value = null
+      mapSyncFailed.value = false
       retryDelay = 0
       return true
     } catch {
       if (opening || signal.aborted) return false
       // A pending message read cannot stand in for a missed run transition.
       if (checking) checkPending = true
-      mapError.value = '地图同步失败，将自动重试'
+      mapErrorOverride.value = null
+      mapSyncFailed.value = true
       retryDelay = Math.min(30000, retryDelay ? retryDelay * 2 : 1000)
       return false
     } finally {
@@ -163,7 +174,8 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
     request = undefined
     checkPending = false
     retryDelay = 0
-    mapError.value = ''
+    mapErrorOverride.value = null
+    mapSyncFailed.value = false
   }
 
   function reconcile() {

@@ -1,6 +1,7 @@
 import { onScopeDispose, watch } from 'vue'
 import type { ActivityRun } from '@/features/chat/wire'
 import type { AguiEvent } from '@/shared/types/agui'
+import { t } from '@/shared/i18n'
 import { mochyName } from '@/shared/api/sse/mochyProfile'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { showSystemNotification } from '@/shared/services/systemNotification'
@@ -10,6 +11,7 @@ import type { StreamHandler } from './composables/streamHandlerContract'
 import { parseAskUserEvent, parseAskUserQuestions } from './mappers/displayMetadata'
 import { useChatStore } from './stores/chatStore'
 import { conversationTitle } from './utils/conversationPreview'
+import { localizeRunFailure } from './utils/localizeRunFailure'
 
 // A run hands the turn back to the user: it ended (not by a stop), or a question
 // started waiting on them (a model question or a server confirmation such as
@@ -38,11 +40,15 @@ const clip = (text: string) => {
 const bodyOf = (attention: Attention) => {
   switch (attention.kind) {
     case 'finished':
-      return attention.reply?.trim() ? clip(attention.reply) : '已完成'
-    case 'failed':
-      return attention.error?.trim() ? `运行失败：${clip(attention.error)}` : '运行失败'
+      return attention.reply?.trim() ? clip(attention.reply) : t('chat.notify.finished')
+    case 'failed': {
+      const reason = attention.error?.trim() ? localizeRunFailure(attention.error) : ''
+      return reason
+        ? t('chat.notify.failedWithError', { error: clip(reason) })
+        : t('chat.notify.failed')
+    }
     case 'question':
-      return attention.question?.trim() ? clip(attention.question) : '正在等待你的回复'
+      return attention.question?.trim() ? clip(attention.question) : t('chat.notify.waitingReply')
   }
 }
 
@@ -50,7 +56,7 @@ const notify = (conversationId: string, attention: Attention) => {
   if (!usePreferenceStore().systemNotifications || watching(conversationId)) return
   const conversation = useChatStore().conversations.find((c) => c.id === conversationId)
   void showSystemNotification({
-    title: conversation ? conversationTitle(conversation) : '新对话',
+    title: conversation ? conversationTitle(conversation) : t('chat.untitled'),
     body: bodyOf(attention),
     // A question keeps its own notice; a run's end replaces the conversation's last one.
     tag: attention.kind === 'question' ? `question:${attention.toolCallId}` : conversationId,

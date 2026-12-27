@@ -9,6 +9,7 @@ import {
   type Ref,
 } from 'vue'
 import { defineStore } from 'pinia'
+import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import type {
   Conversation,
@@ -452,7 +453,7 @@ export const useChatStore = defineStore('chat', () => {
         ...Object.keys(composerRestores.value),
         ...Object.keys(inboxComposerDrafts.value),
       ])) {
-        inboxErrors.value[id] = '本机暂存空间不足，刷新前请确认排队状态'
+        inboxErrors.value[id] = t('chat.error.storageFullInbox')
       }
     }
   }

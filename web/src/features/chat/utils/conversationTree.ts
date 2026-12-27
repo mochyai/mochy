@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { collapseConversationTools } from './collapseConversationTools'
 import type { Message, ToolCallState } from '@/features/chat/types'
 import type {
@@ -80,7 +81,7 @@ export function addLiveRunPlaceholders(
     nodes.push({
       id,
       parentId: tailId,
-      summary: run.status === 'running' ? '生成中' : '没有新的回复',
+      summary: run.status === 'running' ? t('chat.map.generating') : t('chat.map.noNewReply'),
       message: {
         id,
         conversationId,
@@ -188,8 +189,8 @@ export function buildConversationTree(
         summary:
           message.content ||
           message.errorText ||
-          message.tool_calls?.map((t) => t.name).join(' · ') ||
-          '消息',
+          message.tool_calls?.map((tool) => tool.name).join(' · ') ||
+          t('chat.messageFallback'),
         message,
       })
       if (anchor !== undefined) anchors.set(message.id, anchor)
@@ -471,8 +472,8 @@ export function buildConversationTreeFromMap(
         summary:
           message.content ||
           message.errorText ||
-          message.tool_calls?.map((t) => t.name).join(' · ') ||
-          '消息',
+          message.tool_calls?.map((tool) => tool.name).join(' · ') ||
+          t('chat.messageFallback'),
         hasText,
         hasImages,
         hasToolImages,

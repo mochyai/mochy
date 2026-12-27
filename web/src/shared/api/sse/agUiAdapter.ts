@@ -1,12 +1,13 @@
 import type { AguiEvent } from '@/shared/types'
 import { ApiClientError } from '@/shared/api/errors'
+import { t } from '@/shared/i18n'
 import type { SseMessage } from '@/shared/api/sse/types'
 import { parseAgUiEventPayload } from '@/shared/api/sse/guards'
 import { createWireReader, mochyName } from '@/shared/api/sse/mochyProfile'
 
 export const CHAT_STREAM_RESET_CODE = 'STREAM_RESET'
 export const CHAT_STREAM_INCOMPLETE_CODE = 'STREAM_INCOMPLETE'
-export const CHAT_STREAM_INTERRUPTED_MESSAGE = '流式连接中断，请重新发送。'
+export const CHAT_STREAM_INTERRUPTED_MESSAGE = '流式连接中断，请重新发送。' // i18n-match
 
 interface AgUiStreamCallbacks {
   /** One AG-UI 1.0 event; `id` is the SSE event id (the server stream offset), when present. */
@@ -70,7 +71,7 @@ export const createAgUiStreamAdapter = (callbacks: AgUiStreamCallbacks) => {
     throw new ApiClientError({
       kind: 'network',
       code: streamReset ? CHAT_STREAM_RESET_CODE : CHAT_STREAM_INCOMPLETE_CODE,
-      message: CHAT_STREAM_INTERRUPTED_MESSAGE,
+      message: t('chat.error.streamInterrupted'),
       retryable: true,
     })
   }

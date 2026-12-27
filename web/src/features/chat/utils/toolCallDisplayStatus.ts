@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { ToolCallState } from '@/features/chat/types'
 
 export function toolCallDisplayStatus(tool: ToolCallState): ToolCallState['status'] {
@@ -35,5 +36,5 @@ function hasUnfinishedArgs(tool: ToolCallState): boolean {
 /** Label for a call whose model round was discarded before execution, or '' if executed. */
 export function toolUnexecutedLabel(tool: ToolCallState): string {
   if (!tool.notExecuted) return ''
-  return hasUnfinishedArgs(tool) ? '未执行 · 参数未完成' : '未执行'
+  return hasUnfinishedArgs(tool) ? t('tools.unexecutedIncompleteArgs') : t('tools.unexecuted')
 }

@@ -1,4 +1,5 @@
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { useTreeList } from './treeList'
 
 export type MonitorStatus =
@@ -44,14 +45,30 @@ export interface Monitor {
 
 /** Why a monitor ended, by its status. */
 export const monitorEndLabels: Record<Exclude<MonitorStatus, 'active'>, string> = {
-  done: '已完成',
-  expired: '已过期',
-  cancelled: '已取消',
-  check_failing: '检查连续失败',
-  environment_gone: '环境已不可用',
-  exited: '命令已退出',
-  branch_deleted: '对话已删除',
-  failed: '失败',
+  get done() {
+    return t('session.monitor.end.done')
+  },
+  get expired() {
+    return t('session.monitor.end.expired')
+  },
+  get cancelled() {
+    return t('session.monitor.end.cancelled')
+  },
+  get check_failing() {
+    return t('session.monitor.end.check_failing')
+  },
+  get environment_gone() {
+    return t('session.monitor.end.environment_gone')
+  },
+  get exited() {
+    return t('session.monitor.end.exited')
+  },
+  get branch_deleted() {
+    return t('session.monitor.end.branch_deleted')
+  },
+  get failed() {
+    return t('session.monitor.end.failed')
+  },
 }
 
 // The displayed next check moves with the clock while the list is read.

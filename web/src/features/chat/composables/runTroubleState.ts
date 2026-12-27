@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { ProviderFallbackInfo, RunStop } from '@/features/chat/wire'
 import type { Message, RunTrouble } from '@/features/chat/types'
 import { hasMessageBody } from '@/features/chat/messageIdentity'
@@ -38,14 +39,23 @@ export const isProviderFallbackInfo = (value: unknown): value is ProviderFallbac
   )
 }
 
-export const fallbackLabel = (name?: string, id?: string, model?: string, fallback = '默认渠道') =>
-  name || id || model || fallback
+export const fallbackLabel = (
+  name?: string,
+  id?: string,
+  model?: string,
+  fallback = t('chat.trouble.defaultChannel')
+) => name || id || model || fallback
 
 export const formatRetryHint = (info: RetryInfo): string => {
-  if (info.reason === 'machine_disconnected') return '连接中断，正在重试'
-  if (info.reason === 'slow_ttft') return '等待首字响应较慢'
-  const count = info.attempt && info.max_retries ? `（${info.attempt}/${info.max_retries}）` : ''
-  return `请求失败，正在重试${count}...`
+  if (info.reason === 'machine_disconnected') return t('chat.trouble.retryMachineDisconnected')
+  if (info.reason === 'slow_ttft') return t('chat.trouble.retrySlowTtft')
+  if (info.attempt && info.max_retries) {
+    return t('chat.trouble.retryRequestFailedCount', {
+      attempt: info.attempt,
+      max: info.max_retries,
+    })
+  }
+  return t('chat.trouble.retryRequestFailed')
 }
 
 /**
@@ -259,7 +269,7 @@ export const nextFallbackTrouble = (
     info.from_provider_name,
     info.from_provider_id,
     info.from_model,
-    '原渠道'
+    t('chat.trouble.previousChannel')
   )
   if (info.error) attempts.push({ at: now, channel: from, error: info.error })
   const switchReason =

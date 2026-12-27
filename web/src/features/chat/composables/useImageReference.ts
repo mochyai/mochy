@@ -1,4 +1,5 @@
 import { inject, provide, type InjectionKey } from 'vue'
+import { t } from '@/shared/i18n'
 import type { ImageAttachment } from '@/features/chat/types'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
 import { canonicalAttachmentRef } from '../utils/imageQuote'
@@ -62,7 +63,7 @@ export function toReferenceAttachment(
     mimeType: original?.mimeType || item.mimeType || 'image/png',
     data: '',
     url: preview.startsWith('blob:') ? '' : preview,
-    name: item.alt || '参考图',
+    name: item.alt || t('session.imageRef.defaultAlt'),
     quotedRef,
   }
 }
@@ -88,15 +89,15 @@ export function useImageReference(options: {
       if (notifyError) options.onNotice?.(notice, 'error')
       return { ok: false, notice }
     }
-    if (options.maxImages() <= 0) return refuse('当前模型不支持参考图，请先切换到支持图生图的模型')
+    if (options.maxImages() <= 0) return refuse(t('session.imageRef.modelUnsupported'))
     const attachment = toReferenceAttachment(item, options.previewByRef)
-    if (!attachment) return refuse('这张图片没有保存在对话里，无法引用')
+    if (!attachment) return refuse(t('session.imageRef.notSaved'))
     const composer = options.target()
-    if (!composer) return refuse('输入框暂不可用')
+    if (!composer) return refuse(t('session.imageRef.composerUnavailable'))
     const result = composer.addReferenceImage(attachment)
     if (result.ok) {
       composer.focus()
-      options.onNotice?.('已引作参考图', 'success')
+      options.onNotice?.(t('session.imageRef.added'), 'success')
     } else if (result.notice && notifyError) {
       options.onNotice?.(result.notice, 'error')
     }

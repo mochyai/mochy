@@ -1,16 +1,17 @@
+import { t } from '@/shared/i18n'
 import type { Conversation, Message } from '../types'
 
-// 'New Chat' is the stored placeholder title (useChat swaps it for a generated one); show it in Chinese.
-const UNTITLED = '新对话'
+// 'New Chat' is the stored placeholder title (useChat swaps it for a generated one).
+const untitled = () => t('chat.untitled')
 
 /** The name a conversation shows by: its title, else its last message. */
 export const conversationTitle = (conversation: Conversation) => {
   const rawTitle = conversation.title?.trim()
-  if (rawTitle === 'New Chat') return UNTITLED
+  if (rawTitle === 'New Chat') return untitled()
   if (rawTitle) return rawTitle
 
   const fallback = conversation.lastMessage?.content?.trim() || ''
-  if (!fallback) return UNTITLED
+  if (!fallback) return untitled()
   return fallback.length > 28 ? `${fallback.slice(0, 28)}...` : fallback
 }
 

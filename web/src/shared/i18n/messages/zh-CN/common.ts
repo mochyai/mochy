@@ -17,4 +17,8 @@ export const zhCommon = {
   'accent.berry': '莓红',
   'accent.iris': '鸢尾',
   'accent.graphite': '石墨',
+  'common.vendor.doubao': '豆包',
+  'common.imageBackground.opaque': '不透明',
+  'common.imageBackground.transparent': '透明',
+  'common.imageCount': '{count}张',
 } as const

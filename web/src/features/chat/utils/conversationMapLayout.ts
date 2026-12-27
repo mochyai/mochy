@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { Message } from '../types'
 
 export type LiveRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
@@ -7,11 +8,21 @@ export interface LiveRun {
   status: LiveRunStatus
 }
 export const liveStatusLabel: Record<LiveRunStatus, string> = {
-  running: '进行中',
-  succeeded: '已完成',
-  failed: '失败',
-  cancelled: '已终止',
-  interrupted: '已终止',
+  get running() {
+    return t('chat.map.status.running')
+  },
+  get succeeded() {
+    return t('chat.map.status.succeeded')
+  },
+  get failed() {
+    return t('chat.map.status.failed')
+  },
+  get cancelled() {
+    return t('chat.map.status.cancelled')
+  },
+  get interrupted() {
+    return t('chat.map.status.interrupted')
+  },
 }
 /** A run's stable display-only node, until its reply is persisted. */
 export const liveNodeId = (run: Pick<LiveRun, 'sessionId' | 'runId'>) =>

@@ -3,7 +3,8 @@ import { useAgentManagement } from './useAgentManagement'
 import { useAgentStore } from '../stores/agentStore'
 import type { Agent, CreateAgentRequest } from '../types'
 import type { DraftConfig, PresetOverride, SaveTargetSnapshot, WorkMode } from '../sessionTypes'
-import { toolLabels } from '../sessionTypes'
+import { t } from '@/shared/i18n'
+import { getToolLabel } from '../sessionTypes'
 import {
   SESSION_OVERRIDE_KEYS,
   applyOverrideToCreateRequest,
@@ -193,23 +194,23 @@ export function useAgentSession(
   const status = (id: string) =>
     id === TEMPORARY_ID
       ? isModified(id)
-        ? '已修改'
-        : '默认配置'
+        ? t('chat.agent.statusModified')
+        : t('chat.agent.statusDefault')
       : isModified(id)
-        ? '有未保存修改'
-        : '已保存'
+        ? t('chat.agent.statusUnsaved')
+        : t('chat.agent.statusSaved')
 
   const tools = computed(() =>
     store.registryTools.map((id) => ({
       id,
-      ...(toolLabels[id] || { name: id, description: '允许 Agent 按需使用' }),
+      ...getToolLabel(id),
     }))
   )
 
   const instances = computed(() => [
     {
       id: TEMPORARY_ID,
-      name: '临时 Agent',
+      name: t('chat.agent.temporaryName'),
       status: status(TEMPORARY_ID),
       model: temporaryModel.value,
     },
@@ -849,14 +850,14 @@ export function useAgentSession(
 
     if (update) {
       if (!snap.targetId || snap.baseVersion === null) {
-        throw new Error('当前不是已保存的 Agent，无法更新。')
+        throw new Error(t('chat.agent.notSavedCannotUpdate'))
       }
       if (!findSaved(snap.targetId)) {
-        throw new Error('该 Agent 已被删除，无法更新。')
+        throw new Error(t('chat.agent.deletedCannotUpdate'))
       }
       const nextName = trimmedName !== snap.initialName ? trimmedName : undefined
       if (nextName === undefined && isOverrideEmpty(snap.overrideSnapshot)) {
-        throw new Error('没有需要保存的修改。')
+        throw new Error(t('chat.agent.noChangesToSave'))
       }
       const patchReq = buildPatchRequest(snap.baseVersion, snap.overrideSnapshot, nextName)
       const patch = { id: snap.targetId, edits: new Map<SessionOverrideKey, unknown>() }
@@ -978,7 +979,7 @@ export function useAgentSession(
     const results = await Promise.all([management.loadAgents(), management.loadRegistry()])
     ready.value = results.every(Boolean)
     loading.value = false
-    if (!ready.value) loadError.value = '配置加载失败，请重试。'
+    if (!ready.value) loadError.value = t('chat.agent.configLoadFailed')
   }
 
   return {
@@ -1011,7 +1012,7 @@ export function useAgentSession(
     beginCommit,
     commitAccepted,
     settings,
-    currentName: computed(() => activeSaved.value?.name || '临时 Agent'),
+    currentName: computed(() => activeSaved.value?.name || t('chat.agent.temporaryName')),
     skills: computed(() => store.registrySkills),
     load,
   }

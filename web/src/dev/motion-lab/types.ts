@@ -117,7 +117,7 @@ export interface SnapshotExchange {
 // such as has_api_key and counters such as max_tokens stay intact.
 const SECRET_KEY =
   /^(api[_-]?key|.*[_-]?token|access[_-]?key|secret|.*[_-]secret|client[_-]secret|password|passwd|authorization|cookie|set-cookie|credentials?)$/i
-export const REDACTED = '[已脱敏]'
+export const REDACTED = '[已脱敏]' // i18n-match
 
 /** Deep copy with credential values masked. */
 export function redactSecrets(value: unknown): unknown {

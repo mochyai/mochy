@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { hostUi } from '@/shared/services/hostUi'
 import { saveOnHost } from '@/shared/api/hostUiApi'
 import { embeddedFontCss } from './embeddedFonts'
@@ -18,12 +19,12 @@ export type ConversationImageDownloadMethod = 'download' | 'file-share'
 export const downloadErrorMessage = (error: ConversationImageDownloadError): string => {
   switch (error) {
     case 'file-share-unsupported':
-      return '当前环境不支持直接下载，请使用复制或在浏览器中打开后保存'
+      return t('chat.share.downloadUnsupported')
     case 'download-failed':
-      return '保存到下载文件夹失败，请使用复制'
+      return t('chat.share.downloadFailed')
     case 'file-share-failed':
     default:
-      return '保存面板打开失败，请使用复制或在浏览器中打开后保存'
+      return t('chat.share.shareSheetFailed')
   }
 }
 

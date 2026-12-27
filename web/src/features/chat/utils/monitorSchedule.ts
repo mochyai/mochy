@@ -1,3 +1,4 @@
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import { browserTimeZone, canonicalTimeZone } from '@/shared/utils/timeZone'
 import type { Monitor } from '../composables/monitors'
 
@@ -26,7 +27,8 @@ const pad = (n: number) => String(n).padStart(2, '0')
 const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
 // The day in characters, not 12-06: in the UI font the space before the time is too
 // narrow to part two runs of digits.
-const day = (d: Date) => `${d.getMonth() + 1}月${d.getDate()}日`
+const day = (d: Date) =>
+  t('session.monitor.schedule.day', { month: d.getMonth() + 1, day: d.getDate() })
 
 /** Local day and time: 12月6日 14:32. */
 export function formatMonitorDateTime(ms: number): string {
@@ -42,13 +44,16 @@ export function formatMonitorTime(ms: number, now: number): string {
 
 /** An interval in the largest whole unit: 10 分钟, 2 小时, 1 天. */
 export function formatMonitorInterval(ms: number): string {
-  const units: [size: number, name: string][] = [
-    [86_400_000, '天'],
-    [3_600_000, '小时'],
-    [60_000, '分钟'],
+  const units: [size: number, key: PlainMessageKey][] = [
+    [86_400_000, 'session.monitor.schedule.unitDay'],
+    [3_600_000, 'session.monitor.schedule.unitHour'],
+    [60_000, 'session.monitor.schedule.unitMinute'],
   ]
-  const [size, name] = units.find(([size]) => ms % size === 0) ?? [1000, '秒']
-  return `${Math.round(ms / size)} ${name}`
+  const [size, key] = units.find(([size]) => ms % size === 0) ?? [
+    1000,
+    'session.monitor.schedule.unitSecond' as PlainMessageKey,
+  ]
+  return t('session.monitor.schedule.interval', { count: Math.round(ms / size), unit: t(key) })
 }
 
 // A complete RFC 3339 date-time with its offset, the only form the server accepts. Its
@@ -56,7 +61,10 @@ export function formatMonitorInterval(ms: number): string {
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i
 
 // The day fields a rule is read out for: every day, and Monday to Friday.
-const CRON_DAYS: Record<string, string> = { '* * *': '每天', '* * 1-5': '工作日' }
+const CRON_DAY_KEYS: Record<string, PlainMessageKey> = {
+  '* * *': 'session.monitor.schedule.cronDaily',
+  '* * 1-5': 'session.monitor.schedule.cronWeekdays',
+}
 // One number within its field: a minute up to 59, an hour up to 23.
 const within = (field: string, max: number) => /^\d{1,2}$/.test(field) && Number(field) <= max
 
@@ -64,26 +72,31 @@ const within = (field: string, max: number) => /^\d{1,2}$/.test(field) && Number
  * rule as written; its zone follows when it is not the browser's. */
 export function cronCadence(rule: string, timeZone = ''): string {
   const [minute = '', hour = '', ...days] = rule.trim().split(/\s+/)
-  const named = CRON_DAYS[days.join(' ')]
+  const namedKey = CRON_DAY_KEYS[days.join(' ')]
   const text =
-    named && within(minute, 59) && within(hour, 23)
-      ? `${named} ${pad(Number(hour))}:${pad(Number(minute))}`
+    namedKey && within(minute, 59) && within(hour, 23)
+      ? `${t(namedKey)} ${pad(Number(hour))}:${pad(Number(minute))}`
       : rule.trim()
   const zone = canonicalTimeZone(timeZone)
-  return zone && zone !== browserTimeZone() ? `${text}（${timeZone}）` : text
+  return zone && zone !== browserTimeZone()
+    ? t('session.monitor.schedule.withZone', { text, zone: timeZone })
+    : text
 }
 
 /** The cadence alone: 每 10 分钟, 每天 09:00, 定时 12月5日 09:00 (a one-time time always
  * carries its day), or 持续运行 for a stream, which follows its command's output on no
  * schedule. */
 export function monitorCadence(m: Cadence): string {
-  if (m.stream) return '持续运行'
-  if (m.interval_ms) return `每 ${formatMonitorInterval(m.interval_ms)}`
+  if (m.stream) return t('session.monitor.schedule.stream')
+  if (m.interval_ms)
+    return t('session.monitor.schedule.every', { interval: formatMonitorInterval(m.interval_ms) })
   if (m.cron) return cronCadence(m.cron, m.time_zone)
   // A time still streaming in, or one that does not parse, names no time.
   const text = m.at ?? ''
   const at = RFC3339.test(text) ? Date.parse(text) : NaN
-  return Number.isNaN(at) ? '' : `定时 ${formatMonitorDateTime(at)}`
+  return Number.isNaN(at)
+    ? ''
+    : t('session.monitor.schedule.at', { datetime: formatMonitorDateTime(at) })
 }
 
 /** The cadence with the next check: 每 10 分钟 · 下次 14:32, 每天 09:00 · 下次 12月6日 09:00,
@@ -93,8 +106,8 @@ export function monitorSchedule(m: Schedule, now: number): string {
   if (m.stream) return monitorCadence(m)
   const next = monitorNextFire(m, now)
   let tail = ''
-  if (next === 'checking') tail = '检查中'
+  if (next === 'checking') tail = t('session.monitor.schedule.checking')
   else if (m.interval_ms || next !== Date.parse(m.at ?? ''))
-    tail = `下次 ${formatMonitorTime(next, now)}`
+    tail = t('session.monitor.schedule.next', { time: formatMonitorTime(next, now) })
   return [monitorCadence(m), tail].filter(Boolean).join(' · ')
 }

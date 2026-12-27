@@ -1,4 +1,5 @@
 // 模型图标匹配工具
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import type { BrandArt } from '@/shared/ui/BrandMark.vue'
 import logoGPT from '../../assets/logo_GPT.svg?raw'
 import logoClaude from '../../assets/logo_claude2.svg?raw'
@@ -50,18 +51,18 @@ const iconKeywords = {
     icon: { svg: logoDeepseek, ink: 'var(--brand-deepseek-fg)' },
   },
   doubao: {
-    label: '豆包',
-    keywords: ['doubao', '豆包', 'bytedance', '字节', 'skylark', '云雀'],
+    labelKey: 'common.vendor.doubao',
+    keywords: ['doubao', '豆包', 'bytedance', '字节', 'skylark', '云雀'], // i18n-match
     icon: { svg: logoDoubao },
   },
   kimi: {
     label: 'Kimi',
-    keywords: ['kimi', 'moonshot', '月之暗面', 'mooncake'],
+    keywords: ['kimi', 'moonshot', '月之暗面', 'mooncake'], // i18n-match
     icon: { svg: logoKimi, ground: 'var(--brand-kimi-ground)', ink: 'var(--brand-kimi-fg)' },
   },
   xiaomi: {
     label: 'MiMo',
-    keywords: ['mimo', 'xiaomi', '小米'],
+    keywords: ['mimo', 'xiaomi', '小米'], // i18n-match
     icon: { svg: logoXiaomi, ground: 'var(--brand-xiaomi-ground)', ink: 'var(--brand-xiaomi-fg)' },
   },
   minimax: {
@@ -71,15 +72,18 @@ const iconKeywords = {
   },
   qwen: {
     label: 'Qwen',
-    keywords: ['qwen', '千问', '通义', 'alibaba', '阿里', 'tongyi'],
+    keywords: ['qwen', '千问', '通义', 'alibaba', '阿里', 'tongyi'], // i18n-match
     icon: { svg: logoQwen, ink: 'var(--brand-qwen-fg)' },
   },
   zhipu: {
     label: 'GLM',
-    keywords: ['zhipu', 'zai', 'glm', 'chatglm', '智谱', 'cogview', 'codegeex'],
+    keywords: ['zhipu', 'zai', 'glm', 'chatglm', '智谱', 'cogview', 'codegeex'], // i18n-match
     icon: { svg: logoZhipu, ground: 'var(--brand-zhipu-ground)', ink: 'var(--brand-zhipu-fg)' },
   },
-} satisfies Record<string, { keywords: string[]; icon: ModelIcon; label: string }>
+} satisfies Record<
+  string,
+  { keywords: string[]; icon: ModelIcon; label?: string; labelKey?: PlainMessageKey }
+>
 
 /** 厂商的稳定标识（claude、gpt、gemini…），规则按它取值，不按显示名。 */
 export type ModelVendor = keyof typeof iconKeywords
@@ -114,7 +118,10 @@ export function getModelIcon(modelNameOrId: string): ModelIcon | null {
 
 /** 模型所属厂商的名称（Claude、DeepSeek…），与图标同一套匹配；未识别时返回 null。 */
 export function getModelVendor(modelNameOrId: string): string | null {
-  return vendorOf(modelNameOrId)?.label ?? null
+  const vendor = vendorOf(modelNameOrId)
+  if (!vendor) return null
+  if ('labelKey' in vendor && vendor.labelKey) return t(vendor.labelKey)
+  return 'label' in vendor ? (vendor.label ?? null) : null
 }
 
 /** 模型所属厂商的稳定标识（claude、deepseek…），与图标同一套匹配；未识别时返回 null。 */

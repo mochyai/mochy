@@ -1,4 +1,5 @@
 import { computed, inject, provide, type InjectionKey, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import type { BackgroundTaskStatus, ToolCallState } from '../types'
 import { parseBackgroundTaskMeta } from '../mappers/displayMetadata'
 import { useTreeList } from './treeList'
@@ -29,12 +30,24 @@ export interface BackgroundTask {
 }
 
 export const backgroundTaskLabels: Record<BackgroundTask['status'], string> = {
-  running: '后台运行中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  timed_out: '已超时',
-  interrupted: '已中断',
+  get running() {
+    return t('session.bgTask.running')
+  },
+  get completed() {
+    return t('session.bgTask.completed')
+  },
+  get failed() {
+    return t('session.bgTask.failed')
+  },
+  get cancelled() {
+    return t('session.bgTask.cancelled')
+  },
+  get timed_out() {
+    return t('session.bgTask.timed_out')
+  },
+  get interrupted() {
+    return t('session.bgTask.interrupted')
+  },
 }
 
 export function backgroundTaskId(call: ToolCallState): string | undefined {
