@@ -1,0 +1,19 @@
+# Generated Xcode project and workspaces (built from project.yml via XcodeGen)
+Mochy.xcodeproj/
+App/Info.plist
+LiveActivity/Info.plist
+ShareExtension/Info.plist
+UITests/Info.plist
+*.xcworkspace/
+xcuserdata/
+
+# Build and SwiftPM artifacts
+DerivedData/
+.build/
+.swiftpm/
+*.ipa
+*.app
+*.dSYM.zip
+
+# macOS metadata
+.DS_Store
