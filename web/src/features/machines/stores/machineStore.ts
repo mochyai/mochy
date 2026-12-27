@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { t } from '@/shared/i18n'
+import { localizeApiErrorCode } from '@/shared/api/errorMessage'
 import { isApiClientError, normalizeApiError } from '@/shared/api/errors'
 import {
   confirmPair as apiConfirmPair,
@@ -80,10 +81,14 @@ const pairErrorMessage = (error: unknown, viaLink = false): string => {
   return e.message || t('devices.errRequestFailed')
 }
 
-const actionErrorMessage = (error: unknown, fallback: string): string =>
-  isApiClientError(error) && error.message
-    ? t('common.errorWithReason', { action: fallback, reason: error.message })
-    : fallback
+const actionErrorMessage = (error: unknown, fallback: string): string => {
+  if (!isApiClientError(error)) return fallback
+  if (error.kind === 'network' || error.kind === 'timeout') {
+    return t('common.networkErrorRetry', { action: fallback })
+  }
+  const reason = localizeApiErrorCode(error.code) || error.message
+  return reason ? t('common.errorWithReason', { action: fallback, reason }) : fallback
+}
 
 const payloadErrorCode = (error: unknown): string => {
   const cause = normalizeApiError(error).cause

@@ -4,10 +4,14 @@ import { en } from './messages/en'
 import { zhCN, type MessageKey, type ZhMessages } from './messages/zh-CN'
 import type { AppLocale, ExtractParams, LocalePreference, TranslationParams } from './types'
 
-export type { AppLocale, LocalePreference, MessageKey, TranslationParams }
+export type { AppLocale, LocalePreference, MessageKey, TranslationParams, ZhMessages }
 
 export type PlainMessageKey = {
   [K in MessageKey]: [ExtractParams<ZhMessages[K]>] extends [never] ? K : never
+}[MessageKey]
+
+export type NamedMessageKey = {
+  [K in MessageKey]: 'name' extends ExtractParams<ZhMessages[K]> ? K : never
 }[MessageKey]
 
 interface DesktopLocaleSeed {

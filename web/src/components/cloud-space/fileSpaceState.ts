@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { locale } from '@/shared/i18n'
 import type { CloudFile } from '@/features/cloud-space'
 
 export const HOME_FOLDER_ORDER = ['Documents', 'Pictures', 'Projects', 'Downloads', 'Uploads']
@@ -74,6 +75,6 @@ export const sortSpaceEntries = (entries: readonly CloudFile[], isRoot: boolean)
         return ai - bi
       }
     }
-    return a.name.localeCompare(b.name, 'zh-CN')
+    return a.name.localeCompare(b.name, locale.value)
   })
 }

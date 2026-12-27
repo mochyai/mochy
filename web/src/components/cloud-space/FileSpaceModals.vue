@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { Loader2 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import type { CloudFile, DeleteImpact } from '@/features/cloud-space'
 
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   confirmDelete: [entry: CloudFile]
 }>()
 
+const { t } = useI18n()
 const folderName = ref('')
 const folderInput = ref<HTMLInputElement | null>(null)
 const moveValue = ref('')
@@ -105,37 +107,40 @@ const deleteDescription = computed(() => {
   const impact = props.deleteImpact
   if (impact && impact.total_refs > 0) {
     if (target.is_dir) {
-      return `该目录内有 ${impact.affected_files} 个文件被历史会话引用（共 ${impact.total_refs} 处引用），删除后这些对话将无法再查看，仍要删除？`
+      return t('files.deleteDirRefsBody', {
+        files: impact.affected_files,
+        refs: impact.total_refs,
+      })
     }
-    return `有 ${impact.session_count} 个会话引用了此文件，删除后这些对话将无法再查看，仍要删除？`
+    return t('files.deleteFileRefsBody', { sessions: impact.session_count })
   }
-  return target.is_dir ? '将删除该文件夹及其中的全部内容，无法恢复。' : '删除后无法恢复。'
+  return target.is_dir ? t('files.deleteDirEmptyBody') : t('files.deleteFileBody')
 })
 </script>
 
 <template>
   <BaseDialog :is-open="newFolderOpen" max-width="md:max-w-sm" @close="emit('closeNewFolder')">
     <form class="space-y-4 px-5 pt-4 pb-5" @submit.prevent="submitNewFolder">
-      <h3 class="text-base font-medium text-ink">新建文件夹</h3>
+      <h3 class="text-base font-medium text-ink">{{ t('files.newFolder') }}</h3>
       <input
         ref="folderInput"
         v-model="folderName"
         type="text"
         maxlength="128"
-        placeholder="输入文件夹名称"
-        aria-label="文件夹名称"
+        :placeholder="t('files.folderNamePlaceholder')"
+        :aria-label="t('files.folderNameAria')"
         class="surface-input min-h-11 md:min-h-9 w-full rounded-lg px-3 py-2 text-sm text-ink placeholder:text-ink-3"
       />
       <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
         <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeNewFolder')">
-          取消
+          {{ t('devices.cancel') }}
         </button>
         <button
           type="submit"
           class="ms-btn ms-btn-primary"
           :disabled="!folderName.trim() || creatingFolder"
         >
-          {{ creatingFolder ? '创建中…' : '创建' }}
+          {{ creatingFolder ? t('env.modalCreating') : t('files.create') }}
         </button>
       </div>
     </form>
@@ -144,7 +149,11 @@ const deleteDescription = computed(() => {
   <BaseDialog :is-open="!!moveTarget" max-width="md:max-w-sm" @close="!moving && emit('closeMove')">
     <form v-if="moveTarget" class="space-y-4 px-5 pt-4 pb-5" @submit.prevent="submitMove">
       <h3 class="text-base font-medium text-ink">
-        {{ moveMode === 'rename' ? '重命名' : '移动到' }}「{{ moveTarget.name }}」
+        {{
+          moveMode === 'rename'
+            ? t('files.renameTitle', { name: moveTarget.name })
+            : t('files.moveTitle', { name: moveTarget.name })
+        }}
       </h3>
       <div class="space-y-2">
         <input
@@ -153,9 +162,9 @@ const deleteDescription = computed(() => {
           type="text"
           maxlength="256"
           :placeholder="
-            moveMode === 'rename' ? '输入新名称' : '输入目标路径，如 Documents/report.md'
+            moveMode === 'rename' ? t('env.modalNamePlaceholder') : t('files.destPathPlaceholder')
           "
-          :aria-label="moveMode === 'rename' ? '新名称' : '目标路径'"
+          :aria-label="moveMode === 'rename' ? t('files.newNameAria') : t('files.destPathAria')"
           data-testid="file-move-input"
           class="surface-input min-h-11 md:min-h-9 w-full rounded-lg px-3 py-2 text-sm text-ink placeholder:text-ink-3"
         />
@@ -179,7 +188,7 @@ const deleteDescription = computed(() => {
           :disabled="moving"
           @click="emit('closeMove')"
         >
-          取消
+          {{ t('devices.cancel') }}
         </button>
         <button
           type="submit"
@@ -188,7 +197,7 @@ const deleteDescription = computed(() => {
           :disabled="!canSubmitMove"
         >
           <Loader2 v-if="moving" :size="14" class="animate-spin" aria-hidden="true" />
-          <span>{{ moveMode === 'rename' ? '保存' : '移动' }}</span>
+          <span>{{ moveMode === 'rename' ? t('env.modalSave') : t('files.moveAction') }}</span>
         </button>
       </div>
     </form>
@@ -202,11 +211,15 @@ const deleteDescription = computed(() => {
   >
     <div v-if="deleteTarget" class="space-y-4 px-5 pt-4 pb-5" data-testid="file-delete-dialog">
       <h3 class="text-base font-medium text-ink">
-        {{ deleteTarget.is_dir ? '删除文件夹' : '删除文件' }}「{{ deleteTarget.name }}」？
+        {{
+          deleteTarget.is_dir
+            ? t('files.deleteFolderTitle', { name: deleteTarget.name })
+            : t('files.deleteFileTitle', { name: deleteTarget.name })
+        }}
       </h3>
       <div v-if="impactLoading" class="flex items-center gap-2 text-xs text-ink-3" role="status">
         <Loader2 :size="14" class="animate-spin" aria-hidden="true" />
-        <span>正在检查会话引用…</span>
+        <span>{{ t('files.checkingRefs') }}</span>
       </div>
       <div v-else class="space-y-2">
         <p data-testid="file-delete-impact-copy" class="text-sm leading-6 text-ink-2">
@@ -220,14 +233,14 @@ const deleteDescription = computed(() => {
           "
           class="text-xs text-ink-3"
         >
-          共 {{ deleteImpact.total_refs }} 处引用。
+          {{ t('files.totalRefsNote', { count: deleteImpact.total_refs }) }}
         </p>
         <p
           v-if="deleteImpact && deleteImpact.sibling_copies > 0"
           data-testid="file-delete-sibling-note"
           class="rounded-md bg-fill-1 px-2.5 py-1.5 text-xs text-ink-2"
         >
-          另有 {{ deleteImpact.sibling_copies }} 份副本使用相同内容，删除此项不会影响其他副本。
+          {{ t('files.siblingCopiesNote', { count: deleteImpact.sibling_copies }) }}
         </p>
         <p
           v-if="impactDrifted"
@@ -235,7 +248,7 @@ const deleteDescription = computed(() => {
           role="status"
           class="rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-warn-ink"
         >
-          引用状态已更新，请核对上方提示后重新确认删除。
+          {{ t('files.refsDriftedNote') }}
         </p>
         <p v-if="impactError" role="alert" class="text-xs text-danger-ink">{{ impactError }}</p>
       </div>
@@ -246,7 +259,7 @@ const deleteDescription = computed(() => {
           :disabled="deleting"
           @click="emit('closeDelete')"
         >
-          取消
+          {{ t('devices.cancel') }}
         </button>
         <button
           type="button"
@@ -256,7 +269,11 @@ const deleteDescription = computed(() => {
           @click="emit('confirmDelete', deleteTarget)"
         >
           <Loader2 v-if="deleting" :size="14" class="animate-spin" aria-hidden="true" />
-          <span>{{ deleteImpact && deleteImpact.total_refs > 0 ? '仍要删除' : '删除' }}</span>
+          <span>{{
+            deleteImpact && deleteImpact.total_refs > 0
+              ? t('files.deleteAnyway')
+              : t('files.delete')
+          }}</span>
         </button>
       </div>
     </div>

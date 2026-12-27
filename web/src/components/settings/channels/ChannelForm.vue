@@ -7,12 +7,7 @@
         <ChannelKeyField
           v-model="draft.apiKey"
           :has-key="false"
-          :placeholder="
-            named(
-              t('settings.channels.pasteKeyPlaceholder', { name: '{name}' }),
-              presetDisplayName(preset)
-            )
-          "
+          :placeholder="tNamed('settings.channels.pasteKeyPlaceholder', presetDisplayName(preset))"
           :link="link"
           :note="keyNote"
           autofocus
@@ -56,10 +51,7 @@
       <template #base>
         <p v-if="baseMatch" class="ms-hint flex flex-wrap items-center gap-x-2">
           <span>{{
-            named(
-              t('settings.channels.addressMatchHint', { name: '{name}' }),
-              presetDisplayName(baseMatch)
-            )
+            tNamed('settings.channels.addressMatchHint', presetDisplayName(baseMatch))
           }}</span>
           <button type="button" class="ms-link" @click="usePreset(baseMatch, false)">
             {{ t('settings.channels.useRecommended') }}
@@ -93,8 +85,8 @@ import {
   keyHint,
   keyLink,
   matchPreset,
-  named,
   SAMPLE_GEMINI_MODEL,
+  tNamed,
   urlHost,
   type ChannelDraft,
 } from '@/features/settings/channels/channelRules'
@@ -135,14 +127,14 @@ const keyNote = computed(() => {
     const other = h.other
     const otherName = presetDisplayName(other)
     return {
-      text: named(t('settings.channels.keyLooksLikeOther', { name: '{name}' }), otherName),
+      text: tNamed('settings.channels.keyLooksLikeOther', otherName),
       action: props.preset
         ? {
-            label: named(t('settings.channels.switchToPreset', { name: '{name}' }), otherName),
+            label: tNamed('settings.channels.switchToPreset', otherName),
             run: () => emit('switchPreset', other),
           }
         : {
-            label: named(t('settings.channels.fillAsPreset', { name: '{name}' }), otherName),
+            label: tNamed('settings.channels.fillAsPreset', otherName),
             run: () => usePreset(other, true),
           },
     }

@@ -201,10 +201,10 @@ import {
   hostName,
   keptEndpoints,
   keptRoutingPolicy,
-  named,
   preferredMachine,
   presetChannelName,
   probeLine,
+  tNamed,
   urlHost,
   type Attachment,
   type ChannelDraft,
@@ -552,11 +552,8 @@ const create = async () => {
   markAdded(
     id,
     linked
-      ? named(
-          t('settings.channels.addedWithModels', { name: '{name}', count: linked }),
-          created.value.name
-        )
-      : named(t('settings.channels.addedSimple', { name: '{name}' }), created.value.name)
+      ? tNamed('settings.channels.addedWithModels', created.value.name, { count: linked })
+      : tNamed('settings.channels.addedSimple', created.value.name)
   )
   // The channel's page in this one's place: going back from it reaches the list.
   void router.replace(settingsLocation('channels', id))

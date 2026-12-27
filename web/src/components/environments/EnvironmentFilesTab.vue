@@ -20,6 +20,7 @@ import {
   Search,
   Upload,
 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import {
   environmentTargetId,
   isRunningState,
@@ -55,6 +56,7 @@ const emit = defineEmits<{
   shrink: []
 }>()
 
+const { t, locale } = useI18n()
 const { store, loadFiles, navigateToPath, loadMoreFiles, closeFiles } = useContainerInspector()
 const preview = defineModel<PreviewFile | null>('preview')
 const filePreview = useInspectorPreviewStore()
@@ -156,7 +158,7 @@ const filteredEntries = computed(() => {
   const matched = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list
   return [...matched].sort((a, b) => {
     if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1
-    return a.name.localeCompare(b.name, 'zh-CN')
+    return a.name.localeCompare(b.name, locale.value)
   })
 })
 
@@ -170,7 +172,7 @@ const formatDate = (iso: string): string => {
   if (!iso) return ''
   const ts = Date.parse(iso)
   if (Number.isNaN(ts)) return ''
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(ts).toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
 }
 
 const entryIcon = (entry: ContainerFileEntry) => {
@@ -265,7 +267,7 @@ const handleUploadInput = async (e: Event) => {
     }
   } catch (error) {
     if (targetId.value === envId) {
-      uploadError.value = error instanceof Error ? error.message : '上传失败'
+      uploadError.value = error instanceof Error ? error.message : t('env.uploadFailed')
     }
   } finally {
     uploadingName.value = ''
@@ -296,7 +298,7 @@ const handleRowDownload = async (entry: ContainerFileEntry) => {
       previewable: entry.previewable ?? previewKind !== 'unsupported',
     })
   } catch (error) {
-    uploadError.value = error instanceof Error ? error.message : '下载失败'
+    uploadError.value = error instanceof Error ? error.message : t('env.downloadFailed')
   }
 }
 
@@ -321,11 +323,11 @@ onBeforeUnmount(() => {
     <div class="grid h-11 w-11 place-items-center rounded-xl bg-fill-1 text-ink-2">
       <Moon :size="20" aria-hidden="true" />
     </div>
-    <p class="text-sm font-medium text-ink">环境已休眠</p>
+    <p class="text-sm font-medium text-ink">{{ t('env.sleepingTitle') }}</p>
     <button type="button" class="ms-btn ms-btn-primary mt-1" :disabled="busy" @click="emit('wake')">
       <Loader2 v-if="busy" :size="15" class="animate-spin" aria-hidden="true" />
       <Play v-else :size="15" aria-hidden="true" />
-      <span>唤醒并浏览文件</span>
+      <span>{{ t('env.wakeAndBrowse') }}</span>
     </button>
   </div>
 
@@ -333,10 +335,10 @@ onBeforeUnmount(() => {
     <section
       :inert="(previewOpen && isOverlay) || undefined"
       class="explorer-pane-dir split-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-      aria-label="环境文件列表"
+      :aria-label="t('env.filesListAria')"
     >
       <div class="explorer-toolbar flex shrink-0 items-center justify-between gap-2.5">
-        <PathBreadcrumbs :path="store.currentPath || '/'" label="当前目录路径">
+        <PathBreadcrumbs :path="store.currentPath || '/'" :label="t('env.currentPathAria')">
           <button
             :key="-1"
             type="button"
@@ -373,8 +375,12 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="ml-0.5 grid h-6 w-6 shrink-0 place-items-center rounded text-ink-3 hover:bg-fill-1 hover:text-ink"
-              :title="pathCopied ? '已复制路径' : `复制路径 ${store.currentPath || '/'}`"
-              aria-label="复制当前路径"
+              :title="
+                pathCopied
+                  ? t('env.pathCopied')
+                  : t('env.copyPathTitle', { path: store.currentPath || '/' })
+              "
+              :aria-label="t('env.copyCurrentPathAria')"
               @click="copyPath(store.currentPath || '/')"
             >
               <Check v-if="pathCopied" :size="12" class="text-ok-ink" aria-hidden="true" />
@@ -393,24 +399,29 @@ onBeforeUnmount(() => {
             <input
               v-model="searchQuery"
               type="text"
-              placeholder="筛选文件…"
-              aria-label="筛选文件"
+              :placeholder="t('env.filterFilesPlaceholder')"
+              :aria-label="t('env.filterFilesAria')"
               class="surface-input h-7 w-full rounded-md pl-7 pr-2 text-xs text-ink placeholder:text-ink-3"
             />
           </div>
           <label
             class="toolbar-btn inline-flex h-11 md:h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-fill-1 px-2.5 text-xs font-medium text-ink-2 hover:bg-fill-2 hover:text-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-ink"
-            title="上传文件"
+            :title="t('env.uploadFile')"
           >
             <Upload :size="14" aria-hidden="true" />
-            <span>上传</span>
-            <input type="file" class="sr-only" aria-label="上传文件" @change="handleUploadInput" />
+            <span>{{ t('env.upload') }}</span>
+            <input
+              type="file"
+              class="sr-only"
+              :aria-label="t('env.uploadFile')"
+              @change="handleUploadInput"
+            />
           </label>
           <button
             type="button"
             class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md bg-fill-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
-            title="刷新"
-            aria-label="刷新文件列表"
+            :title="t('env.refresh')"
+            :aria-label="t('env.refreshFilesAria')"
             @click="loadFiles(targetId, store.currentPath || rootDir)"
           >
             <RefreshCw
@@ -428,7 +439,7 @@ onBeforeUnmount(() => {
         role="status"
       >
         <Loader2 :size="13" class="animate-spin text-accent-ink" aria-hidden="true" />
-        <span class="truncate">正在上传 {{ uploadingName }}…</span>
+        <span class="truncate">{{ t('env.uploadingFile', { name: uploadingName }) }}</span>
       </div>
       <p
         v-if="uploadError || store.filesError"
@@ -440,9 +451,9 @@ onBeforeUnmount(() => {
 
       <div class="file-list-pane min-h-0 flex-1 overflow-y-auto">
         <div class="file-table-head grid items-center px-2.5 pb-1.5 text-meta text-ink-3">
-          <span>名称</span>
-          <span class="file-size text-right">大小</span>
-          <span class="file-date">修改时间</span>
+          <span>{{ t('env.colName') }}</span>
+          <span class="file-size text-right">{{ t('env.colSize') }}</span>
+          <span class="file-date">{{ t('env.colModified') }}</span>
           <span />
         </div>
 
@@ -452,7 +463,7 @@ onBeforeUnmount(() => {
           role="status"
         >
           <Loader2 :size="20" class="animate-spin text-ink-3" aria-hidden="true" />
-          <span class="sr-only">正在加载文件…</span>
+          <span class="sr-only">{{ t('env.loadingFilesSr') }}</span>
         </div>
 
         <div
@@ -460,7 +471,9 @@ onBeforeUnmount(() => {
           class="flex flex-col items-center justify-center gap-2 py-12 text-center text-ink-3"
         >
           <FolderOpen :size="24" aria-hidden="true" />
-          <p class="text-sm text-ink-2">{{ searchQuery ? '没有匹配的文件' : '当前目录为空' }}</p>
+          <p class="text-sm text-ink-2">
+            {{ searchQuery ? t('env.noMatchingFiles') : t('env.emptyDir') }}
+          </p>
         </div>
 
         <MotionList
@@ -482,7 +495,11 @@ onBeforeUnmount(() => {
               :ref="(el) => setEntryButtonRef(entry.path, el)"
               type="button"
               class="flex min-w-0 w-full items-center gap-2.5 text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mark"
-              :aria-label="`${entry.is_dir ? '打开目录' : '预览文件'} ${entry.name}`"
+              :aria-label="
+                entry.is_dir
+                  ? t('env.openDirAria', { name: entry.name })
+                  : t('env.previewFileAria', { name: entry.name })
+              "
             >
               <component
                 :is="entryIcon(entry)"
@@ -505,7 +522,7 @@ onBeforeUnmount(() => {
                 :ref="(el) => setMenuTriggerRef(entry.path, el)"
                 type="button"
                 class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-fill-2 hover:text-ink"
-                :aria-label="`操作 ${entry.name}`"
+                :aria-label="t('env.entryActionsAria', { name: entry.name })"
                 aria-haspopup="menu"
                 :aria-expanded="menuEntryPath === entry.path"
                 @click="menuEntryPath = menuEntryPath === entry.path ? null : entry.path"
@@ -526,7 +543,7 @@ onBeforeUnmount(() => {
                   class="flex min-h-11 md:min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs text-ink hover:bg-fill-1"
                   @click="openEntry(entry)"
                 >
-                  <span>{{ entry.is_dir ? '打开目录' : '预览' }}</span>
+                  <span>{{ entry.is_dir ? t('env.openDir') : t('env.preview') }}</span>
                 </button>
                 <button
                   type="button"
@@ -534,7 +551,7 @@ onBeforeUnmount(() => {
                   class="flex min-h-11 md:min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs text-ink hover:bg-fill-1"
                   @click="handleRowCopyPath(entry.path)"
                 >
-                  <span>复制路径</span>
+                  <span>{{ t('env.copyPath') }}</span>
                 </button>
                 <button
                   v-if="!entry.is_dir"
@@ -543,7 +560,7 @@ onBeforeUnmount(() => {
                   class="flex min-h-11 md:min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs text-ink hover:bg-fill-1"
                   @click="handleRowDownload(entry)"
                 >
-                  <span>下载</span>
+                  <span>{{ t('env.download') }}</span>
                 </button>
               </div>
             </div>
@@ -558,17 +575,17 @@ onBeforeUnmount(() => {
             :disabled="store.isFilesLoading"
             @click="loadMoreFiles"
           >
-            {{ store.isFilesLoading ? '加载中…' : '加载更多' }}
+            {{ store.isFilesLoading ? t('common.loading') : t('env.loadMore') }}
           </button>
-          <p v-else class="text-meta text-ink-3">列表已截断</p>
+          <p v-else class="text-meta text-ink-3">{{ t('env.listTruncated') }}</p>
         </div>
       </div>
 
       <footer class="explorer-footer flex shrink-0 items-center px-2.5 text-meta text-ink-3">
         <span>{{
           searchQuery.trim()
-            ? `匹配 ${filteredEntries.length} 项`
-            : `共 ${filteredEntries.length} 项`
+            ? t('env.matchedCount', { count: filteredEntries.length })
+            : t('env.totalCount', { count: filteredEntries.length })
         }}</span>
       </footer>
     </section>

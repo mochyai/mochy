@@ -16,6 +16,7 @@ vi.mock('@/shared/experience/recorder', () => ({
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { locale } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import type { UserPreferences } from '@/shared/api/preferencesApi'
 import { readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
@@ -749,7 +750,7 @@ describe('first-paint theme script in index.html', () => {
         localStorage,
         () => ({ matches: false })
       )
-      expect(store.locale).toBe(expected)
+      expect(locale.value).toBe(expected)
       expect(root.lang).toBe(expected)
     }
   )

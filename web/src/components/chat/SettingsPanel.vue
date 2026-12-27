@@ -102,7 +102,7 @@
                   :aria-label="t('settings.display.language')"
                   :model-value="localePreference"
                   :options="languageOptions"
-                  @update:model-value="preferenceStore.setLocale($event as LocalePreference)"
+                  @update:model-value="setLocalePreference($event as LocalePreference)"
                 />
               </div>
               <div v-if="group.id === 'appearance'" class="display-row">
@@ -321,7 +321,7 @@ const emit = defineEmits<{
   (e: 'back'): void
 }>()
 
-const { t, localePreference } = useI18n()
+const { t, localePreference, setLocalePreference } = useI18n()
 const ui = useDeploymentUI()
 const extSection = computed(() =>
   !resolveStandalonePage(ui.value) && ui.value?.settingsSection?.section === props.section

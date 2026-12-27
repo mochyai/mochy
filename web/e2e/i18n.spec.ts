@@ -181,4 +181,234 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '消息' }).click()
     await expect(page.getByText('读取文件')).toBeVisible()
   })
+
+  test('renders English Settings subpages, Environments, and File Space without CJK leakage or mobile overflow', async ({
+    page,
+  }) => {
+    await installAgentApi(page)
+    await page.route(isApiRequest, async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/channels/presets' || url.pathname === '/api/models/presets') {
+        await route.fulfill({ json: [] })
+        return
+      }
+      if (url.pathname === '/api/environments') {
+        await route.fulfill({ json: [] })
+        return
+      }
+      if (url.pathname === '/api/cloud-space/files') {
+        await route.fulfill({ json: { files: [], total: 0 } })
+        return
+      }
+      await route.fallback()
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/chat')
+
+    const expectNoHorizontalOverflow = async (label: string) => {
+      const ok = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth + 1
+      )
+      expect(ok, `horizontal overflow on ${label}`).toBe(true)
+    }
+
+    const nav = page.getByRole('navigation', { name: 'Primary navigation' })
+    await expectNoHorizontalOverflow('Chats mobile')
+
+    // Settings subpages: Channels, Models, Agents, Features
+    await nav.getByRole('button', { name: 'Settings' }).click()
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+    await expectNoHorizontalOverflow('Settings root mobile')
+
+    for (const section of ['Channels', 'Models', 'Agents', 'Features']) {
+      await page.getByRole('button', { name: section, exact: true }).click()
+      await expect(page.getByRole('heading', { name: section })).toBeVisible()
+      await expectNoHorizontalOverflow(`Settings -> ${section} mobile`)
+      await page.getByRole('button', { name: 'Back', exact: true }).click()
+    }
+
+    // Environments workspace
+    await nav.getByRole('button', { name: 'Environments' }).click()
+    await expect(page.getByRole('heading', { name: 'Environments' })).toBeVisible()
+    await expectNoHorizontalOverflow('Environments mobile')
+
+    // File Space workspace
+    await nav.getByRole('button', { name: 'Files' }).click()
+    await expect(page.getByRole('heading', { name: 'File Space' })).toBeVisible()
+    await expect(page.getByText('Memories & Skills')).toBeVisible()
+    await expect(page.getByText('Show hidden files')).toBeVisible()
+    await expectNoHorizontalOverflow('File Space mobile')
+  })
+
+  test('fits English labels inside desktop narrow sidebar, PillToggle groups, tool status bar, and mobile top bars without clipping or overflow', async ({
+    page,
+  }) => {
+    const ts = '2026-09-24T00:00:00Z'
+    const api = await installAgentApi(page)
+    api.histories.set('tree-a', [
+      nativeUserRow('tree-a', 1, 'Inspect README.md', { parentNo: 0, createdAt: ts }),
+      nativeAssistantRow('tree-a', 2, '', {
+        parentNo: 1,
+        id: 'a1',
+        createdAt: ts,
+        model: 'model-a',
+        mode: 'agent',
+        parts: [
+          {
+            t: 'tool_call',
+            call: 'call-read-1',
+            name: 'Read',
+            args: JSON.stringify({ file_path: 'README.md' }),
+          },
+        ],
+      }),
+      nativeToolRow('tree-a', 3, 'call-read-1', '1\t# Mochy\n', {
+        parentNo: 2,
+        createdAt: ts,
+      }),
+      nativeAssistantRow('tree-a', 4, 'Done reading.', {
+        parentNo: 3,
+        id: 'a2',
+        createdAt: ts,
+        model: 'model-a',
+        mode: 'agent',
+      }),
+    ])
+    await page.route(isApiRequest, async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/environments') {
+        await route.fulfill({ json: [] })
+        return
+      }
+      if (url.pathname === '/api/cloud-space/files') {
+        await route.fulfill({ json: { files: [], total: 0 } })
+        return
+      }
+      await route.fallback()
+    })
+
+    const assertNoElementOverflow = async (
+      selector: string,
+      contextLabel: string,
+      options: { checkScrollWidth?: boolean } = {}
+    ) => {
+      const checkScroll = options.checkScrollWidth ?? true
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(
+              ({ sel, checkScrollWidth }) => {
+                const vw = window.innerWidth
+                const bad: string[] = []
+                for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+                  if (el.closest('[inert], [aria-hidden="true"]')) continue
+                  const rect = el.getBoundingClientRect()
+                  if (rect.width === 0 || rect.height === 0) continue
+                  const style = window.getComputedStyle(el)
+                  if (style.visibility === 'hidden' || style.display === 'none') continue
+                  if (rect.left < -1 || rect.right > vw + 1) {
+                    bad.push(
+                      `viewport overflow (${Math.round(rect.left)}..${Math.round(rect.right)} vs ${vw}): ${(el.innerText || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 40)}`
+                    )
+                  }
+                  if (checkScrollWidth && el.scrollWidth > el.clientWidth + 2) {
+                    bad.push(
+                      `content clipped (${el.scrollWidth} > ${el.clientWidth}): ${(el.innerText || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 40)}`
+                    )
+                  }
+                }
+                return bad
+              },
+              { sel: selector, checkScrollWidth: checkScroll }
+            ),
+          { message: `${contextLabel} layout violations`, timeout: 3000 }
+        )
+        .toEqual([])
+    }
+
+    // 1. Desktop narrow viewport (1024x768): sidebar, tool status bar, and Settings -> Display PillToggles
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await page.goto('/chat')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+
+    // Desktop narrow sidebar buttons
+    await assertNoElementOverflow('nav[aria-label="Primary navigation"] button', 'desktop nav rail')
+    const newChatBtn = page.getByRole('button', { name: 'New Chat' })
+    await expect(newChatBtn).toBeVisible()
+    const newChatFits = await newChatBtn.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+    expect(newChatFits, 'desktop New Chat button clipped').toBe(true)
+
+    // Tool call header / status bar on Conversation A
+    await page.getByText('Conversation A').click()
+    const toolToggle = page.getByRole('button', { name: 'Expand tool details' })
+    await expect(toolToggle).toBeVisible()
+    const toolHeaderOk = await toolToggle.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.left >= 0 && rect.right <= window.innerWidth + 1 && el.scrollWidth <= el.clientWidth + 2
+    })
+    expect(toolHeaderOk, 'desktop tool call header overflowed').toBe(true)
+
+    // Settings -> Display PillToggle groups on desktop
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('button', { name: 'Display' }).click()
+    await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
+    await assertNoElementOverflow(
+      '.settings-display [role="radiogroup"]',
+      'desktop Settings -> Display PillToggle track',
+      { checkScrollWidth: false }
+    )
+    await assertNoElementOverflow(
+      '.settings-display [role="radio"]',
+      'desktop Settings -> Display PillToggle options'
+    )
+
+    // 2. Mobile 390x844: top bars across Chat thread, Chats list, Settings -> Display, Environments, File Space, plus PillToggles & tool status bar
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/chat')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+
+    // Conversation A is already open on mobile; inspect its top bar and tool status bar
+    await expect(page.getByRole('button', { name: 'Expand tool details' })).toBeVisible()
+    await assertNoElementOverflow('header', 'mobile Chat thread top bar')
+    const mobileToolOk = await page
+      .getByRole('button', { name: 'Expand tool details' })
+      .evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        return (
+          rect.left >= 0 &&
+          rect.right <= window.innerWidth + 1 &&
+          el.scrollWidth <= el.clientWidth + 2
+        )
+      })
+    expect(mobileToolOk, 'mobile tool call header overflowed').toBe(true)
+
+    // Return to mobile Chats list and bottom navigation
+    await page.getByRole('button', { name: 'Open conversation list' }).click()
+    const nav = page.getByRole('navigation', { name: 'Primary navigation' })
+    await expect(nav).toBeVisible()
+    await assertNoElementOverflow('header', 'mobile Chats list top bar')
+
+    await nav.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('button', { name: 'Display' }).click()
+    await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
+    await assertNoElementOverflow('header', 'mobile Settings -> Display top bar')
+    await assertNoElementOverflow(
+      '.settings-display [role="radiogroup"]',
+      'mobile Settings -> Display PillToggle track',
+      { checkScrollWidth: false }
+    )
+    await assertNoElementOverflow(
+      '.settings-display [role="radio"]',
+      'mobile Settings -> Display PillToggle options'
+    )
+
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await nav.getByRole('button', { name: 'Environments' }).click()
+    await expect(page.getByRole('heading', { name: 'Environments' })).toBeVisible()
+    await assertNoElementOverflow('header', 'mobile Environments top bar')
+
+    await nav.getByRole('button', { name: 'Files' }).click()
+    await expect(page.getByRole('heading', { name: 'File Space' })).toBeVisible()
+    await assertNoElementOverflow('header', 'mobile File Space top bar')
+  })
 })

@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
-import { normalizeApiError } from '@/shared/api/errors'
+import { t } from '@/shared/i18n'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import {
   cloudEntryKey,
   useCloudSpace,
@@ -40,7 +41,7 @@ export function useFileSpaceActions(options: {
       bumpFileSpaceTree()
       newFolderOpen.value = false
     } catch (error) {
-      actionError.value = normalizeApiError(error, '新建文件夹失败').message
+      actionError.value = localizeApiErrorMessage(error, t('files.errCreateFolder'))
     } finally {
       creatingFolder.value = false
     }
@@ -77,7 +78,7 @@ export function useFileSpaceActions(options: {
       bumpFileSpaceTree()
       moveTarget.value = null
     } catch (error) {
-      moveError.value = normalizeApiError(error, '移动失败').message
+      moveError.value = localizeApiErrorMessage(error, t('files.errMove'))
     } finally {
       moving.value = false
     }
@@ -95,7 +96,7 @@ export function useFileSpaceActions(options: {
       if (deleteTarget.value?.id === entry.id) deleteImpact.value = impact
     } catch (error) {
       if (deleteTarget.value?.id === entry.id) {
-        impactError.value = normalizeApiError(error, '无法读取引用信息').message
+        impactError.value = localizeApiErrorMessage(error, t('files.errLoadRefs'))
       }
     } finally {
       if (deleteTarget.value?.id === entry.id) impactLoading.value = false
@@ -128,7 +129,7 @@ export function useFileSpaceActions(options: {
       else if (options.activeFileId.value === target.id) options.closeInspector()
       closeDeleteModal()
     } catch (error) {
-      impactError.value = normalizeApiError(error, '删除失败').message
+      impactError.value = localizeApiErrorMessage(error, t('files.errDelete'))
     } finally {
       deleting.value = false
     }
@@ -140,7 +141,7 @@ export function useFileSpaceActions(options: {
     try {
       await download(cloudEntryKey(entry))
     } catch (error) {
-      actionError.value = normalizeApiError(error, '下载失败').message
+      actionError.value = localizeApiErrorMessage(error, t('env.downloadFailed'))
     }
   }
 

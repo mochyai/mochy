@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { useCloudSpaceStore } from '../stores/cloudSpaceStore'
 import {
   fetchCloudFiles,
@@ -47,7 +48,7 @@ export function useCloudSpace() {
       if (!store.isFilesGenerationCurrent(gen)) return
       store.setFiles([])
       store.setTotal(0)
-      store.setLoadError(normalizeApiError(error, '目录加载失败').message)
+      store.setLoadError(normalizeApiError(error, t('files.errLoadDir')).message)
     } finally {
       if (store.isFilesGenerationCurrent(gen)) {
         store.setLoading(false)

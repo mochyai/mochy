@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import { BookOpenText, Folder, Home, Loader2, Zap } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { fetchCloudFiles, type CloudFile } from '@/features/cloud-space'
 import { springDriver } from '@/shared/motion/springAnimate'
 import FileSpaceTreeBranch from './FileSpaceTreeBranch.vue'
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   select: [path: string]
 }>()
 
+const { t } = useI18n()
 const normalizedActivePath = computed(() => normalizeSpacePath(props.activePath))
 const activeAgentKind = computed(() => getAgentSpaceKind(normalizedActivePath.value))
 
@@ -218,7 +220,7 @@ const hiddenRootFolders = computed(() =>
       :style="fullBleed ? { paddingTop: 'env(safe-area-inset-top)' } : undefined"
     >
       <div class="flex h-[52px] items-center justify-between px-3 md:px-2">
-        <h1 v-if="!collapsed" class="text-lg font-medium text-ink">文件空间</h1>
+        <h1 v-if="!collapsed" class="text-lg font-medium text-ink">{{ t('files.title') }}</h1>
         <Folder v-else :size="18" class="mx-auto text-ink-2" aria-hidden="true" />
       </div>
     </div>
@@ -235,9 +237,9 @@ const hiddenRootFolders = computed(() =>
         aria-hidden="true"
       />
       <!-- Section 1: Unix-home root directory tree -->
-      <section class="master-section" aria-label="文件空间位置">
+      <section class="master-section" :aria-label="t('files.locationsAria')">
         <div v-if="!collapsed" class="master-section-head">
-          <span class="master-section-title">位置</span>
+          <span class="master-section-title">{{ t('files.locationsTitle') }}</span>
           <span class="font-mono text-meta text-ink-3">space:/</span>
         </div>
 
@@ -256,7 +258,9 @@ const hiddenRootFolders = computed(() =>
               @click="emit('select', '')"
             >
               <Home :size="17" class="nav-icon shrink-0 text-ink-3" aria-hidden="true" />
-              <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm">主目录</span>
+              <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm">{{
+                t('files.homeDir')
+              }}</span>
               <span v-if="!collapsed" class="font-mono text-meta text-ink-3">/</span>
             </button>
           </div>
@@ -286,14 +290,14 @@ const hiddenRootFolders = computed(() =>
         </div>
       </section>
 
-      <!-- Section 2: Dedicated 记忆与技能 shortcuts (always visible, orthogonal to hidden-files toggle) -->
+      <!-- Section 2: Dedicated Memories & Skills shortcuts (always visible, orthogonal to hidden-files toggle) -->
       <section
         class="master-section"
-        aria-label="记忆与技能"
+        :aria-label="t('files.memoriesAndSkills')"
         data-testid="file-space-agent-shortcuts"
       >
         <div v-if="!collapsed" class="master-section-head">
-          <span class="master-section-title">记忆与技能</span>
+          <span class="master-section-title">{{ t('files.memoriesAndSkills') }}</span>
           <span class="font-mono text-meta text-ink-3">/.agents</span>
         </div>
 
@@ -316,7 +320,9 @@ const hiddenRootFolders = computed(() =>
               :class="activeAgentKind === 'memories' ? 'text-accent-ink' : 'text-ink-2'"
               aria-hidden="true"
             />
-            <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm text-ink">记忆</span>
+            <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm text-ink">{{
+              t('files.memories')
+            }}</span>
           </button>
 
           <button
@@ -337,20 +343,22 @@ const hiddenRootFolders = computed(() =>
               :class="activeAgentKind === 'skills' ? 'text-accent-ink' : 'text-ink-2'"
               aria-hidden="true"
             />
-            <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm text-ink">技能</span>
+            <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm text-ink">{{
+              t('files.skills')
+            }}</span>
           </button>
         </div>
       </section>
 
-      <!-- Section 3: Hidden root directories (shown only when 显示隐藏文件 is ON) -->
+      <!-- Section 3: Hidden root directories (shown only when show hidden files is ON) -->
       <section
         v-if="!collapsed && hiddenRootFolders.length > 0"
         class="master-section"
-        aria-label="隐藏目录"
+        :aria-label="t('files.hiddenDirs')"
         data-testid="file-space-hidden-dirs"
       >
         <div class="master-section-head">
-          <span class="master-section-title">隐藏目录</span>
+          <span class="master-section-title">{{ t('files.hiddenDirs') }}</span>
           <span class="font-mono text-meta text-ink-3">dot-prefix</span>
         </div>
 
@@ -371,7 +379,7 @@ const hiddenRootFolders = computed(() =>
       </section>
     </div>
 
-    <!-- Bottom footer: 显示隐藏文件 (⌘⇧.) switch -->
+    <!-- Bottom footer: Show hidden files (⌘⇧.) switch -->
     <div
       v-if="!collapsed"
       class="cloud-sidebar-footer shrink-0 px-2 md:px-0 pb-[calc(env(safe-area-inset-bottom)+var(--mobile-nav-footer-clearance))] md:pb-2"
@@ -382,13 +390,13 @@ const hiddenRootFolders = computed(() =>
         role="switch"
         class="flex min-h-11 md:min-h-9 w-full items-center justify-between gap-2 rounded-md px-2.5 text-left hover:bg-fill-1 transition-colors duration-150"
         :aria-checked="fileSpaceShowHidden"
-        aria-label="显示隐藏文件"
-        title="快捷键 ⌘⇧. 切换是否显示以 . 开头的隐藏文件与目录"
+        :aria-label="t('files.showHidden')"
+        :title="t('files.showHiddenTitle')"
         data-testid="toggle-hidden-files"
         @click="toggleFileSpaceHidden"
       >
         <span class="flex min-w-0 items-center gap-1.5">
-          <span class="truncate text-xs text-ink-2">显示隐藏文件</span>
+          <span class="truncate text-xs text-ink-2">{{ t('files.showHidden') }}</span>
           <kbd class="kbd-hint hidden md:inline-flex">⌘⇧.</kbd>
         </span>
         <span class="ui-switch ui-switch--sm" aria-hidden="true" />

@@ -15,6 +15,7 @@ import {
   Trash2,
   Upload,
 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import type { CloudFile } from '@/features/cloud-space'
 import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
 import { useUploadTitle } from './useUploadTitle'
@@ -38,6 +39,7 @@ const emit = defineEmits<{
   delete: [entry: CloudFile]
 }>()
 
+const { t, locale } = useI18n()
 const menuTriggerId = useId()
 const menuTriggerRef = ref<HTMLButtonElement | null>(null)
 const menuRef = ref<HTMLElement | null>(null)
@@ -90,7 +92,7 @@ const formattedDate = computed(() => {
   if (!props.entry.created_at) return ''
   const ts = Date.parse(props.entry.created_at)
   if (Number.isNaN(ts)) return ''
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(ts).toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
 })
 </script>
 
@@ -107,7 +109,15 @@ const formattedDate = computed(() => {
     <button
       type="button"
       class="flex min-w-0 w-full items-center gap-2.5 text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mark"
-      :aria-label="`${entry.is_dir ? '打开目录' : '预览文件'} ${showSubtitle ? `${sessionTitle} (${entry.name})` : entry.name}`"
+      :aria-label="
+        entry.is_dir
+          ? t('env.openDirAria', {
+              name: showSubtitle ? `${sessionTitle} (${entry.name})` : entry.name,
+            })
+          : t('env.previewFileAria', {
+              name: showSubtitle ? `${sessionTitle} (${entry.name})` : entry.name,
+            })
+      "
     >
       <component :is="icon" :size="17" class="shrink-0" :class="iconClass" aria-hidden="true" />
       <span v-if="showSubtitle" class="block min-w-0 flex-1 py-0.5">
@@ -131,7 +141,7 @@ const formattedDate = computed(() => {
         <span class="truncate text-sm text-ink" :class="isDot ? 'font-mono text-code' : ''">
           {{ entry.name }}
         </span>
-        <span v-if="isDot" class="ms-chip">隐藏</span>
+        <span v-if="isDot" class="ms-chip">{{ t('files.hiddenBadge') }}</span>
       </span>
     </button>
 
@@ -152,7 +162,7 @@ const formattedDate = computed(() => {
         ref="menuTriggerRef"
         type="button"
         class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-fill-2 hover:text-ink"
-        :aria-label="`更多操作 ${sessionTitle || entry.name}`"
+        :aria-label="t('files.moreActionsAria', { name: sessionTitle || entry.name })"
         aria-haspopup="menu"
         :aria-expanded="menuOpen"
         @click="emit('toggleMenu', entry.id)"
@@ -174,7 +184,7 @@ const formattedDate = computed(() => {
           class="flex min-h-11 md:min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs text-ink hover:bg-fill-1"
           @click="emit('open', entry)"
         >
-          <span>{{ entry.is_dir ? '打开目录' : '预览' }}</span>
+          <span>{{ entry.is_dir ? t('env.openDir') : t('env.preview') }}</span>
         </button>
         <button
           v-if="!entry.is_dir"
@@ -184,7 +194,7 @@ const formattedDate = computed(() => {
           @click="emit('download', entry)"
         >
           <Download :size="14" aria-hidden="true" />
-          <span>下载</span>
+          <span>{{ t('env.download') }}</span>
         </button>
         <button
           type="button"
@@ -193,7 +203,7 @@ const formattedDate = computed(() => {
           @click="emit('copyPath', entry)"
         >
           <Copy :size="14" aria-hidden="true" />
-          <span>复制真实路径</span>
+          <span>{{ t('files.copyRealPath') }}</span>
         </button>
         <button
           v-if="!entry.is_dir"
@@ -203,7 +213,7 @@ const formattedDate = computed(() => {
           @click="emit('quote', entry)"
         >
           <MessageSquare :size="14" aria-hidden="true" />
-          <span>引用到当前对话</span>
+          <span>{{ t('files.quoteToChat') }}</span>
         </button>
         <button
           type="button"
@@ -212,7 +222,7 @@ const formattedDate = computed(() => {
           @click="emit('rename', entry)"
         >
           <Pencil :size="14" aria-hidden="true" />
-          <span>重命名</span>
+          <span>{{ t('env.rename') }}</span>
         </button>
         <button
           type="button"
@@ -221,7 +231,7 @@ const formattedDate = computed(() => {
           @click="emit('move', entry)"
         >
           <FolderOpen :size="14" aria-hidden="true" />
-          <span>移动到…</span>
+          <span>{{ t('files.moveTo') }}</span>
         </button>
         <div class="my-1 h-px bg-line" />
         <button
@@ -231,7 +241,7 @@ const formattedDate = computed(() => {
           @click="emit('delete', entry)"
         >
           <Trash2 :size="14" aria-hidden="true" />
-          <span>删除</span>
+          <span>{{ t('files.delete') }}</span>
         </button>
       </div>
     </div>
