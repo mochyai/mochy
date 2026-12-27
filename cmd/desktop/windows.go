@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -60,6 +61,7 @@ type windows struct {
 	webReady          bool
 	webURL            string // ModeWeb validated normalized server origin (or "")
 	card              cardRenderState
+	oneTime           oneTimeHostPage
 	windowTitle       string
 	pendingHardReload bool
 	framed            bool
@@ -86,6 +88,9 @@ func newWindows(ctx context.Context, stop context.CancelFunc, stateDir, logFile 
 		DisableDefaultSignalHandler: true,
 		ShouldQuit:                  w.shouldQuit,
 		RawMessageHandler:           w.handleRawMessage,
+		Assets: application.AssetOptions{
+			Handler: http.HandlerFunc(w.serveHostPage),
+		},
 	}
 	configureAppOptions(&opts, stateDir)
 	w.app = application.New(opts)
@@ -149,7 +154,7 @@ func (w *windows) serving(base string, ticket func() string, runs func(context.C
 	w.mu.Lock()
 	w.mode = modeLocal
 	w.base, w.ticket, w.runs = base, ticket, runs
-	w.card = cardRenderState{}
+	w.clearHostPagesLocked()
 	w.pendingHardReload = false
 	w.windowTitle = windowTitleFor(modeLocal, "", "", false, "")
 	w.mu.Unlock()
@@ -309,11 +314,10 @@ func (w *windows) newWindow() application.Window {
 	title := w.windowTitle
 	w.mu.Unlock()
 	if card.active && (!card.single || card.target == nil) {
-		win := w.createWindow(title, "", card.html)
-		if card.script != "" {
-			win.ExecJS(card.script)
+		if card.url == "" {
+			return nil
 		}
-		w.injectFrameScript(win)
+		win := w.createWindow(title, card.url)
 		if card.single {
 			w.mu.Lock()
 			if w.card.active && w.card.single && w.card.target == nil {
@@ -327,16 +331,16 @@ func (w *windows) newWindow() application.Window {
 	if u == "" {
 		return nil
 	}
-	return w.createWindow(title, u, "")
+	return w.createWindow(title, u)
 }
 
-func (w *windows) createWindow(title, u, html string) application.Window {
+func (w *windows) createWindow(title, u string) application.Window {
 	frameToken := newCardNonce()
 	dark := w.app != nil && w.app.Env != nil && w.app.Env.IsDarkMode()
-	opts := w.buildWindowOptions(runtime.GOOS, dark, title, u, html)
+	opts := w.buildWindowOptions(runtime.GOOS, dark, title, u)
 	win := w.app.Window.NewWithOptions(opts)
 	w.registerFrameToken(win, frameToken)
-	if runtime.GOOS == "windows" && html == "" && u != "" {
+	if runtime.GOOS == "windows" && u != "" {
 		w.setPendingInitialURL(win, u)
 	}
 	w.setWindowNavGuardCleanup(win, installLoginNavigationGuard(win, func(method, rawURL string, isMain bool) bool {

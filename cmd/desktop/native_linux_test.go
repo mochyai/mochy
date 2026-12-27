@@ -77,3 +77,27 @@ func TestLinuxFrameRoundTripAndScreenClamp(t *testing.T) {
 		t.Fatal("off-screen frame reported visible")
 	}
 }
+
+func TestLinuxIsMainFrameDecision(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		frameName string
+		dest      string
+		want      bool
+	}{
+		{"main frame document", "", "document", true},
+		{"_self main frame document", "_self", "document", true},
+		{"_top main frame document", "_top", "document", true},
+		{"iframe sec-fetch-dest rejected", "", "iframe", false},
+		{"named target frame rejected", "popup", "document", false},
+		{"missing sec-fetch-dest on main frame allowed", "", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := linuxIsMainFrameDecision(tt.frameName, tt.dest); got != tt.want {
+				t.Fatalf("linuxIsMainFrameDecision(%q, %q) = %v, want %v", tt.frameName, tt.dest, got, tt.want)
+			}
+		})
+	}
+}

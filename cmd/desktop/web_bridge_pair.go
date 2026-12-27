@@ -5,7 +5,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -16,21 +19,24 @@ import (
 
 const defaultAutoConfirmTTL = 10 * time.Minute
 
-// windowsDocStartAuthGuardJS is registered via WebView2's
+// windowsNavGuardJS is registered via WebView2's
 // AddScriptToExecuteOnDocumentCreated (and re-injected idempotently after
 // navigation so WebView2 crash rebuilds stay guarded) so main-frame in-page GET
 // navigations to /api/auth/login (including subpath deployments) are
-// intercepted before any cached or Service Worker page script runs. Embedder
-// win.SetURL calls bypass NavigateEvent; if the host does not ack within
-// 1500ms (e.g. ModeLocal or non-matching subpath), the one-shot bypassHref lets
-// navigation proceed.
-const windowsDocStartAuthGuardJS = `(function() {
+// intercepted before any page script or cached Service Worker leaves WebView2.
+// If the Go host decides not to intercept (ModeLocal, non-matching subpath, or
+// permitted fallback), it immediately invokes __mochyAllowLoginNav(url).
+const windowsNavGuardJS = `(function() {
   if (window !== window.top || window.__mochyWinAuthGuard) return;
   if (!window.navigation || typeof window.navigation.addEventListener !== 'function') return;
   if (!window.chrome || !window.chrome.webview || typeof window.chrome.webview.postMessage !== 'function') return;
   window.__mochyWinAuthGuard = true;
   var bypassHref = '';
-  var pendingTimer = 0;
+  window.__mochyAllowLoginNav = function(url) {
+    if (!url) return;
+    bypassHref = String(url);
+    window.location.replace(bypassHref);
+  };
   window.navigation.addEventListener('navigate', function(event) {
     if (!event || !event.cancelable || event.hashChange || event.downloadRequest != null || event.formData) return;
     var destUrl = event.destination && event.destination.url;
@@ -49,27 +55,53 @@ const windowsDocStartAuthGuardJS = `(function() {
       return;
     }
     event.preventDefault();
-    if (pendingTimer) return;
-    var ret = resolved.searchParams.get('return_to') || window.location.href;
-    pendingTimer = setTimeout(function() {
-      pendingTimer = 0;
-      delete window.__mochyDesktopAuthAck;
-      bypassHref = resolved.href;
-      window.location.replace(resolved.href);
-    }, 1500);
-    window.__mochyDesktopAuthAck = function() {
-      if (!pendingTimer) return;
-      clearTimeout(pendingTimer);
-      pendingTimer = 0;
-      delete window.__mochyDesktopAuthAck;
-    };
     window.chrome.webview.postMessage(JSON.stringify({
       type: 'mochy:auth-login',
-      url: resolved.href,
-      returnTo: ret
+      url: resolved.href
     }));
   });
 })();`
+
+// parseLoginNavMessage validates a mochy:auth-login raw message (emitted by
+// windowsNavGuardJS on Windows) from a main-frame http(s) document and returns
+// the normalized same-origin /api/auth/login URL.
+func parseLoginNavMessage(goos, message string, info *application.OriginInfo) (string, bool) {
+	if !isMainFrameOriginInfo(goos, info) {
+		return "", false
+	}
+	var msg bridgeMessage
+	if err := json.Unmarshal([]byte(message), &msg); err != nil || msg.Type != bridgeMsgAuthLogin {
+		return "", false
+	}
+	raw := strings.TrimSpace(msg.URL)
+	if raw == "" {
+		return "", false
+	}
+	base, err := url.Parse(strings.TrimSpace(info.Origin))
+	if err != nil || base.Host == "" {
+		return "", false
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return "", false
+	}
+	resolved := base.ResolveReference(ref)
+	if (resolved.Scheme != "http" && resolved.Scheme != "https") || resolved.Host == "" || resolved.User != nil {
+		return "", false
+	}
+	if !sameOrigin(resolved.String(), info.Origin) || !strings.HasSuffix(resolved.Path, "/api/auth/login") {
+		return "", false
+	}
+	return resolved.String(), true
+}
+
+func allowLoginNavScript(allowedURL string) (string, error) {
+	urlJSON, err := json.Marshal(allowedURL)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("window.__mochyAllowLoginNav && window.__mochyAllowLoginNav(%s);", urlJSON), nil
+}
 
 func windowsBootstrapHTML(dark bool) string {
 	bg := "#ededf1"
@@ -200,14 +232,17 @@ func machinesChangedScript(expectedOrigin string) (string, error) {
 }
 
 func (w *windows) registerNavigationHook(win application.Window) {
-	onNav := func(*application.WindowEvent) { w.onNavigationFinished(win) }
+	onCommit := func(*application.WindowEvent) { w.onNavigationCommitted(win) }
+	onFinish := func(*application.WindowEvent) { w.onNavigationFinished(win) }
 	switch runtime.GOOS {
 	case "darwin":
-		win.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, onNav)
+		win.OnWindowEvent(events.Mac.WebViewDidCommitNavigation, onCommit)
+		win.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, onFinish)
 	case "windows":
-		win.OnWindowEvent(events.Windows.WebViewNavigationCompleted, onNav)
+		win.OnWindowEvent(events.Windows.WebViewNavigationCompleted, onFinish)
 	case "linux":
-		win.OnWindowEvent(events.Linux.WindowLoadFinished, onNav)
+		win.OnWindowEvent(events.Linux.WindowLoadCommitted, onCommit)
+		win.OnWindowEvent(events.Linux.WindowLoadFinished, onFinish)
 	}
 }
 
@@ -275,17 +310,6 @@ func (w *windows) takePendingInitialURL(win application.Window) string {
 	return ""
 }
 
-func (w *windows) clearPendingInitialURL(win application.Window) {
-	if win == nil {
-		return
-	}
-	w.mu.Lock()
-	if st := w.frames[win.ID()]; st != nil {
-		st.pendingInitialURL = ""
-	}
-	w.mu.Unlock()
-}
-
 // navigateWindowURL calls win.SetURL(u), or updates the deferred Windows
 // bootstrap URL if win has not yet finished its initial bootstrap load.
 func (w *windows) navigateWindowURL(win application.Window, u string) {
@@ -302,6 +326,11 @@ func (w *windows) navigateWindowURL(win application.Window, u string) {
 	win.SetURL(u)
 }
 
+func (w *windows) onNavigationCommitted(win application.Window) {
+	w.ensureWindowRuntimeReady(win)
+	w.injectFrameScript(win)
+}
+
 func (w *windows) onNavigationFinished(win application.Window) {
 	if initURL := w.takePendingInitialURL(win); initURL != "" {
 		win.SetURL(initURL)
@@ -314,7 +343,7 @@ func (w *windows) onNavigationFinished(win application.Window) {
 		win.ExecJS(script)
 	}
 	if runtime.GOOS == "windows" && len(scripts) > 0 {
-		win.ExecJS(windowsDocStartAuthGuardJS)
+		win.ExecJS(windowsNavGuardJS)
 	}
 }
 
@@ -335,15 +364,27 @@ func (w *windows) handleRawMessage(win application.Window, message string, origi
 		}
 		return
 	}
-	var onAuthLogin func(win application.Window, returnTo, loginURL string, ack func())
+	if w.handleLoginNavMessageForOS(runtime.GOOS, win, message, originInfo) {
+		return
+	}
 	var onPairConfirmed func(pairID string)
 	if w.ctrl != nil {
-		onAuthLogin = func(src application.Window, returnTo, loginURL string, ack func()) {
-			go w.ctrl.beginBrowserAuth(src, returnTo, loginURL, ack)
-		}
 		onPairConfirmed = func(pairID string) {
 			w.ctrl.handlePairConfirmed(pairID)
 		}
 	}
-	handleWebBridgeMessage(w.ctx, mode, false, webURL, w.ui, win, message, originInfo, onAuthLogin, onPairConfirmed)
+	handleWebBridgeMessage(w.ctx, mode, webURL, w.ui, win, message, originInfo, onPairConfirmed)
+}
+
+func (w *windows) handleLoginNavMessageForOS(goos string, win application.Window, message string, originInfo *application.OriginInfo) bool {
+	loginURL, ok := parseLoginNavMessage(goos, message, originInfo)
+	if !ok {
+		return false
+	}
+	if !w.interceptLoginNavigation(win, http.MethodGet, loginURL, true) && goos == "windows" && win != nil {
+		if script, err := allowLoginNavScript(loginURL); err == nil {
+			win.ExecJS(script)
+		}
+	}
+	return true
 }

@@ -53,7 +53,7 @@ func windowBackgroundColor(dark bool) application.RGBA {
 	return application.NewRGB(237, 237, 241)
 }
 
-func (w *windows) buildWindowOptions(goos string, dark bool, title, u, html string) application.WebviewWindowOptions {
+func (w *windows) buildWindowOptions(goos string, dark bool, title, u string) application.WebviewWindowOptions {
 	if title == "" {
 		title = "Mochy"
 	}
@@ -67,7 +67,6 @@ func (w *windows) buildWindowOptions(goos string, dark bool, title, u, html stri
 		Frameless:          goos != "darwin",
 		BackgroundColour:   windowBackgroundColor(dark),
 		URL:                u,
-		HTML:               html,
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBarHidden,
 		},
@@ -77,8 +76,8 @@ func (w *windows) buildWindowOptions(goos string, dark bool, title, u, html stri
 		},
 	}
 	if goos == "windows" {
-		opts.JS = windowsDocStartAuthGuardJS
-		if html == "" && u != "" {
+		opts.JS = windowsNavGuardJS
+		if u != "" {
 			opts.HTML = windowsBootstrapHTML(dark)
 			opts.URL = ""
 		}
@@ -128,6 +127,9 @@ func (w *windows) deleteFrameToken(win application.Window) {
 	w.mu.Unlock()
 	if cleanup != nil {
 		cleanup()
+	}
+	if w.ctrl != nil {
+		w.ctrl.deleteWindowNavPermit(win)
 	}
 }
 
@@ -273,14 +275,7 @@ func parseFrameAction(message, expectedToken string, originInfo *application.Ori
 }
 
 func parseFrameActionForOS(goos, message, expectedToken string, originInfo *application.OriginInfo) (frameAction, bool) {
-	if expectedToken == "" {
-		return frameAction{}, false
-	}
-	if goos == "darwin" && originInfo != nil && !originInfo.IsMainFrame {
-		return frameAction{}, false
-	}
-	if goos == "windows" && originInfo != nil && originInfo.TopOrigin != "" && originInfo.Origin != "" &&
-		originInfo.Origin != originInfo.TopOrigin && !sameOrigin(originInfo.Origin, originInfo.TopOrigin) {
+	if expectedToken == "" || !isNotSubframeOrigin(goos, originInfo) {
 		return frameAction{}, false
 	}
 	var act frameAction

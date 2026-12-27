@@ -142,7 +142,7 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 func TestRenderAuthCompleteForm(t *testing.T) {
 	t.Parallel()
 	const action = "https://mochy.example.com/api/auth/desktop/complete"
-	html, script, err := renderAuthCompleteForm(action, `hf"<&1`, `ver"<&2`)
+	html, err := renderAuthCompleteForm(action, `hf"<&1`, `ver"<&2`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,10 +150,10 @@ func TestRenderAuthCompleteForm(t *testing.T) {
 		`method="POST"`,
 		`action="` + action + `"`,
 		`id="auth-complete-form"`,
-		`data-submit-id="`,
 		`name="handoff" value="hf&#34;&lt;&amp;1"`,
 		`name="verifier" value="ver&#34;&lt;&amp;2"`,
 		`<noscript><button type="submit">`,
+		`document.getElementById('auth-complete-form').submit();`,
 		`正在完成登录…`,
 	} {
 		if !strings.Contains(html, want) {
@@ -162,17 +162,6 @@ func TestRenderAuthCompleteForm(t *testing.T) {
 	}
 	if strings.Contains(html, action+"?") {
 		t.Fatal("action URL must not carry query parameters")
-	}
-	for _, want := range []string{
-		`if (window.__mochyAuthSubmit === ID) return;`,
-		`var f = document.getElementById('auth-complete-form');`,
-		`if (!f || f.getAttribute('data-submit-id') !== ID) return;`,
-		`window.__mochyAuthSubmit = ID;`,
-		`f.submit();`,
-	} {
-		if !strings.Contains(script, want) {
-			t.Errorf("auth complete submit script missing %q", want)
-		}
 	}
 }
 
@@ -235,24 +224,19 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 		return nil
 	}
 
-	// Before entering ModeWeb, beginBrowserAuth must NOT invoke ack().
-	acked := false
-	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
-	if acked {
-		t.Fatal("beginBrowserAuth invoked ack when not in ModeWeb")
+	// Before entering ModeWeb, interceptLoginNavigation must NOT intercept.
+	if c.interceptLoginNavigation(nil, srv.URL+"/api/auth/login?return_to=%2Fchat") {
+		t.Fatal("interceptLoginNavigation intercepted when not in ModeWeb")
 	}
 
 	c.enterMode(modeWeb, srv.URL, true)
 
-	// 1. Start browser auth invokes ack, shows cardModeAuth; reopen-auth mints fresh attempt.
-	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
-	if !acked {
-		t.Fatal("beginBrowserAuth did not invoke ack on valid ModeWeb takeover")
-	}
+	// 1. Start browser auth shows cardModeAuth via host page URL; reopen-auth mints fresh attempt.
+	c.startBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
 	w.mu.Lock()
-	if !w.card.active || w.card.mode != cardModeAuth {
+	if !w.card.active || w.card.mode != cardModeAuth || !strings.Contains(w.card.url, hostPagePathPrefix) {
 		w.mu.Unlock()
-		t.Fatalf("expected cardModeAuth, got %+v", w.card)
+		t.Fatalf("expected cardModeAuth with host page URL, got %+v", w.card)
 	}
 	w.mu.Unlock()
 
@@ -273,35 +257,43 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 	}
 	w.mu.Unlock()
 
-	// 3. Switching to in-window auth sets controller.allowInWindowAuth; next beginBrowserAuth
-	// consumes it without calling /api/auth/desktop/start.
-	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
+	// 3. Per-window one-shot permit is granted on macOS/Linux (not Windows,
+	// where win.SetURL natively bypasses JS NavigateEvent) and is NOT cleared
+	// by an earlier page's async onNavigationFinished firing beforehand.
+	win := &fakeAppWindow{id: 11}
+	c.startBrowserAuth(win, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
 	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
+	c.permitInWindowNavForOS("windows", win, srv.URL)
 	c.mu.Lock()
-	allowInWin := c.allowInWindowAuth
+	winPermits := len(c.inWindowNavPermits)
 	c.mu.Unlock()
-	if !allowInWin {
-		t.Fatal("in-window-auth must set controller.allowInWindowAuth")
+	if winPermits != 0 {
+		t.Fatalf("windows permitInWindowNavForOS stored %d permits, want 0", winPermits)
 	}
-	ackInWin := false
-	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { ackInWin = true })
-	if !ackInWin {
-		t.Fatal("beginBrowserAuth must ack when handling in-window fallback")
-	}
-	c.mu.Lock()
-	allowAfter := c.allowInWindowAuth
-	c.mu.Unlock()
-	if allowAfter {
-		t.Fatal("allowInWindowAuth must be cleared after single use")
+	c.permitInWindowNavForOS("darwin", win, srv.URL)
+	// Stale navigation finish from a previous page/card must not wipe the permit.
+	w.onNavigationFinished(win)
+	if c.interceptLoginNavigation(win, srv.URL+"/api/auth/login?return_to=%2Fchat") {
+		t.Fatal("permitted in-window login navigation must not be intercepted")
 	}
 	mu.Lock()
 	afterBypass := starts
 	mu.Unlock()
 	if afterBypass != 3 {
-		t.Fatalf("allowInWindowAuth bypass should skip /api/auth/desktop/start; starts=%d, want 3", afterBypass)
+		t.Fatalf("in-window permit should skip /api/auth/desktop/start; starts=%d, want 3", afterBypass)
 	}
 
-	// 4. Active pending pairing keeps return_to on the normal chat route
+	// 4. Closing a window drops any unconsumed permit for that window ID.
+	c.permitInWindowNavForOS("darwin", win, srv.URL)
+	w.deleteFrameToken(win)
+	c.mu.Lock()
+	leakedPermits := len(c.inWindowNavPermits)
+	c.mu.Unlock()
+	if leakedPermits != 0 {
+		t.Fatalf("deleteFrameToken left %d unconsumed in-window permits", leakedPermits)
+	}
+
+	// 5. Active pending pairing keeps return_to on the normal chat route
 	// (silent auto-confirm completes inside the same-origin window after login).
 	pairGate := make(chan struct{})
 	defer close(pairGate)
@@ -318,12 +310,12 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 		}
 	}
 	c.remote.beginPairing(t.Context(), srv.URL, nil, nil)
-	c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", nil)
+	c.startBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
 	mu.Lock()
 	lastRT := returnTos[len(returnTos)-1]
 	mu.Unlock()
 	if lastRT != srv.URL+"/chat" {
-		t.Fatalf("beginBrowserAuth return_to = %q, want %q", lastRT, srv.URL+"/chat")
+		t.Fatalf("startBrowserAuth return_to = %q, want %q", lastRT, srv.URL+"/chat")
 	}
 
 	c.shutdown()
@@ -364,11 +356,7 @@ func TestControllerBeginBrowserAuthStartErrorFallsBackInWindow(t *testing.T) {
 	c.enterMode(modeWeb, srvURL, true)
 
 	c.auth.listen = func() (net.Listener, error) { return nil, errors.New("listen failed") }
-	acked := false
-	c.beginBrowserAuth(nil, srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", func() { acked = true })
-	if !acked {
-		t.Fatal("expected ack before fallback")
-	}
+	c.startBrowserAuth(nil, srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
 	w.mu.Lock()
 	cardActive := w.card.active
 	w.mu.Unlock()
@@ -378,51 +366,7 @@ func TestControllerBeginBrowserAuthStartErrorFallsBackInWindow(t *testing.T) {
 	c.shutdown()
 }
 
-func TestControllerBeginBrowserAuthAcksWhileOpMuHeld(t *testing.T) {
-	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/auth/desktop/start" {
-			if err := json.NewEncoder(w).Encode(map[string]string{"authorize_url": "https://idp.example.com/auth"}); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-			}
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	st := &shellState{Mode: modeWeb, WebURL: srv.URL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srv.URL: true}}
-	c, w := newTestController(t, st, srv.URL)
-	c.auth.openBrowser = func(context.Context, string) error { return nil }
-	c.enterMode(modeWeb, srv.URL, true)
-
-	// Hold opMu to simulate an in-flight transition; ack must still fire immediately.
-	c.opMu.Lock()
-	acked := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		c.beginBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login", func() { close(acked) })
-	}()
-	select {
-	case <-acked:
-	case <-time.After(500 * time.Millisecond):
-		c.opMu.Unlock()
-		t.Fatal("beginBrowserAuth did not invoke ack while opMu was held")
-	}
-	c.opMu.Unlock()
-	<-done
-
-	w.mu.Lock()
-	gotCard := w.card.active && w.card.mode == cardModeAuth
-	w.mu.Unlock()
-	if !gotCard {
-		t.Fatal("expected cardModeAuth after opMu released")
-	}
-	c.shutdown()
-}
-
-func TestRawAuthLoginBeforeNavigationSignalsRuntimeReadyBeforeAck(t *testing.T) {
+func TestControllerRawLoginNavHandlingPerOS(t *testing.T) {
 	t.Parallel()
 	openedCh := make(chan string, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -447,26 +391,54 @@ func TestRawAuthLoginBeforeNavigationSignalsRuntimeReadyBeforeAck(t *testing.T) 
 	win := &fakeAppWindow{id: 19}
 	w.registerFrameToken(win, "tok-19")
 	msg, err := json.Marshal(bridgeMessage{
-		Type:     bridgeMsgAuthLogin,
-		URL:      srv.URL + "/api/auth/login?return_to=%2Fchat",
-		ReturnTo: srv.URL + "/chat",
+		Type: bridgeMsgAuthLogin,
+		URL:  srv.URL + "/api/auth/login?return_to=%2Fchat",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Deliver mochy:auth-login before onNavigationFinished has fired.
+
+	// Hold opMu to simulate an in-flight transition; handleRawMessage must still
+	// unlock runtimeReady without blocking on opMu and never emit legacy ack JS.
+	c.opMu.Lock()
 	w.handleRawMessage(win, string(msg), &application.OriginInfo{Origin: srv.URL, IsMainFrame: true})
+	if len(win.messages) != 1 || win.messages[0] != "wails:runtime:ready" {
+		c.opMu.Unlock()
+		t.Fatalf("runtime ready messages = %v, want [wails:runtime:ready]", win.messages)
+	}
+	if len(win.scripts) != 0 {
+		c.opMu.Unlock()
+		t.Fatalf("intercepted login nav must not emit legacy ack JS, got %v", win.scripts)
+	}
+	c.opMu.Unlock()
 
 	select {
 	case <-openedCh:
 	case <-time.After(2 * time.Second):
-		t.Fatal("raw mochy:auth-login did not trigger browser auth")
+		t.Fatal("raw mochy:auth-login did not trigger browser auth after opMu released")
 	}
-	if len(win.messages) != 1 || win.messages[0] != "wails:runtime:ready" {
-		t.Fatalf("runtime ready messages = %v, want [wails:runtime:ready]", win.messages)
+
+	// Non-matching subpath/origin raw mochy:auth-login receives
+	// __mochyAllowLoginNav ONLY on Windows (where windowsNavGuardJS runs).
+	otherWin := &fakeAppWindow{id: 20}
+	otherMsg, err := json.Marshal(bridgeMessage{
+		Type: bridgeMsgAuthLogin,
+		URL:  "https://other.example/api/auth/login",
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(win.scripts) == 0 || !strings.Contains(win.scripts[0], "__mochyDesktopAuthAck") {
-		t.Fatalf("expected __mochyDesktopAuthAck ExecJS, got %v", win.scripts)
+	if !w.handleLoginNavMessageForOS("darwin", otherWin, string(otherMsg), &application.OriginInfo{Origin: "https://other.example", IsMainFrame: true}) {
+		t.Fatal("expected darwin parseLoginNavMessage to handle message")
+	}
+	if len(otherWin.scripts) != 0 {
+		t.Fatalf("darwin must not emit Windows-only __mochyAllowLoginNav, got %v", otherWin.scripts)
+	}
+	if !w.handleLoginNavMessageForOS("windows", otherWin, string(otherMsg), &application.OriginInfo{Origin: "https://other.example", TopOrigin: "https://other.example"}) {
+		t.Fatal("expected windows parseLoginNavMessage to handle message")
+	}
+	if len(otherWin.scripts) != 1 || !strings.Contains(otherWin.scripts[0], "__mochyAllowLoginNav") || !strings.Contains(otherWin.scripts[0], "https://other.example/api/auth/login") {
+		t.Fatalf("expected immediate __mochyAllowLoginNav on windows for non-matching origin, got %v", otherWin.scripts)
 	}
 	c.shutdown()
 }
@@ -607,14 +579,10 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 		t.Fatal("intercepted login navigation did not start browser auth")
 	}
 
-	// Duplicate automatic beginBrowserAuth from winB while cardModeAuth is active
+	// Duplicate automatic startBrowserAuth from winB while cardModeAuth is active
 	// must NOT cancel the active loopback listener, open a second browser tab, or
 	// overwrite c.authWin (winA must stay the auth target).
-	ackedDup := false
-	c.beginBrowserAuth(winB, srv.URL+"/chat", loginURL, func() { ackedDup = true })
-	if !ackedDup {
-		t.Fatal("duplicate beginBrowserAuth should still ack immediately")
-	}
+	c.startBrowserAuth(winB, srv.URL+"/chat", loginURL, false)
 	mu.Lock()
 	afterDup := starts
 	mu.Unlock()
@@ -642,10 +610,11 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 		t.Fatalf("reopen-auth starts = %d, want 2", afterReopen)
 	}
 
-	// Switching to in-window auth scopes the one-shot permit to winA:
-	// winB cannot steal winA's permit, winA matches even with uppercase host/scheme,
-	// and consuming winA's permit also clears c.allowInWindowAuth (no leak to next login).
+	// Switching to in-window auth scopes the one-shot permit to winA on
+	// macOS/Linux: winB cannot steal winA's permit, and winA matches even with
+	// uppercase host/scheme.
 	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
+	c.permitInWindowNavForOS("darwin", winA, srv.URL)
 	if !w.interceptLoginNavigation(winB, http.MethodGet, loginURL, true) {
 		t.Fatal("winB must not steal winA's one-shot in-window fallback permit")
 	}
@@ -655,7 +624,7 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 		t.Fatal("winB navigation did not start browser auth")
 	}
 	// Restore clean in-window permit for winA and verify case-insensitive URL match
-	// consumes both the nav permit and allowInWindowAuth.
+	// consumes the one-shot permit cleanly.
 	c.cancelAuthAndReload()
 	if !w.interceptLoginNavigation(winA, http.MethodGet, loginURL, true) {
 		t.Fatal("expected winA login interception")
@@ -666,15 +635,10 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 		t.Fatal("winA login did not start browser auth")
 	}
 	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
+	c.permitInWindowNavForOS("darwin", winA, srv.URL)
 	upperLoginURL := strings.Replace(loginURL, "http://", "HTTP://", 1)
 	if w.interceptLoginNavigation(winA, http.MethodGet, upperLoginURL, true) {
 		t.Fatal("permitted one-shot fallback URL on winA must be allowed through regardless of URL case")
-	}
-	c.mu.Lock()
-	leakedAllow := c.allowInWindowAuth
-	c.mu.Unlock()
-	if leakedAllow {
-		t.Fatal("consuming native in-window permit must also clear controller.allowInWindowAuth")
 	}
 
 	// Subsequent login navigation on winA after consumed permit triggers browser auth again.
