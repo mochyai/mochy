@@ -3,6 +3,7 @@
 // (thinking.Ladder): 2 to 10 levels, lowercase words, none repeated, off only first,
 // auto reserved.
 import { AUTO, LEVEL_WORD, OFF, thinkingLevels } from '@/features/agent/thinking'
+import { t } from '@/shared/i18n'
 
 export { AUTO, OFF }
 /** What a model added by hand starts with: every word gateways take, weakest first. */
@@ -13,22 +14,22 @@ export const MAX_LEVELS = 10
 
 /** Why the word cannot stand at index in the ladder; '' when it can. */
 export const levelProblem = (ladder: readonly string[], word: string, index: number) => {
-  if (word === AUTO) return '「auto」为保留值，用于自动思考'
+  if (word === AUTO) return t('settings.models.ladderAutoReserved')
   const elsewhere = ladder.some((w, i) => w === word && i !== index)
   if (word === OFF) {
-    if (elsewhere) return '「off」只能出现一次'
-    return index === 0 ? '' : '「off」须位于最左侧'
+    if (elsewhere) return t('settings.models.ladderOffOnce')
+    return index === 0 ? '' : t('settings.models.ladderOffFirst')
   }
-  if (!word) return '请填写取值'
-  if (!LEVEL_WORD.test(word)) return '仅限小写字母、数字、- 与 _，最多 20 个字符'
-  return elsewhere ? '与其他档位重复' : ''
+  if (!word) return t('settings.models.ladderValueRequired')
+  if (!LEVEL_WORD.test(word)) return t('settings.models.ladderWordFormat')
+  return elsewhere ? t('settings.models.ladderDuplicate') : ''
 }
 
 /** Why the ladder cannot be saved; '' when it can (none at all is no ladder to save). */
 export const ladderProblem = (ladder: readonly string[]) => {
   if (!ladder.length) return ''
-  if (ladder.length < MIN_LEVELS) return `至少 ${MIN_LEVELS} 档`
-  if (ladder.length > MAX_LEVELS) return `最多 ${MAX_LEVELS} 档`
+  if (ladder.length < MIN_LEVELS) return t('settings.models.ladderMinLevels', { min: MIN_LEVELS })
+  if (ladder.length > MAX_LEVELS) return t('settings.models.ladderMaxLevels', { max: MAX_LEVELS })
   return ladder.map((w, i) => levelProblem(ladder, w, i)).find(Boolean) ?? ''
 }
 

@@ -5,10 +5,10 @@
     <label class="ms-label" :for="keyId">API Key</label>
     <div v-if="hasKey && !replacingKey" class="flex items-center gap-2">
       <span class="ms-input surface-input flex items-center gap-2 text-ink-2">
-        <ShieldCheck :size="14" class="text-ink-2" />已保存
+        <ShieldCheck :size="14" class="text-ink-2" />{{ t('settings.channels.keySaved') }}
       </span>
       <button type="button" class="ms-btn ms-btn-quiet shrink-0 !min-h-9" @click="replaceKey">
-        更换
+        {{ t('settings.channels.keyReplace') }}
       </button>
     </div>
     <div v-else class="relative">
@@ -22,12 +22,12 @@
         autocorrect="off"
         autocapitalize="off"
         spellcheck="false"
-        :placeholder="hasKey ? '输入新的 Key' : placeholder"
+        :placeholder="hasKey ? t('settings.channels.keyNewPlaceholder') : placeholder"
       />
       <button
         type="button"
         class="absolute right-1 top-1/2 -translate-y-1/2 grid place-items-center w-8 h-8 rounded-md text-ink-2 hover:text-ink hover:bg-fill-1"
-        :aria-label="showKey ? '隐藏 Key' : '显示 Key'"
+        :aria-label="showKey ? t('settings.channels.keyHide') : t('settings.channels.keyShow')"
         @click="showKey = !showKey"
       >
         <Eye v-if="showKey" :size="14" />
@@ -58,6 +58,7 @@
 
 <script setup lang="ts">
 import { nextTick, onMounted, ref, useId } from 'vue'
+import { t } from '@/shared/i18n'
 import { Eye, EyeOff, ShieldCheck } from '@/shared/icons'
 
 const key = defineModel<string>({ required: true })

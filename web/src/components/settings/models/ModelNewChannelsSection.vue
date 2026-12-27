@@ -5,7 +5,12 @@
   <section class="ms-group" aria-labelledby="model-new-channels">
     <div class="ms-group-head">
       <h3 id="model-new-channels" class="ms-group-title tabular-nums">
-        渠道 · 已选 {{ Object.keys(picks).length }}/{{ owned.length }}
+        {{
+          t('settings.models.newChannelsTitle', {
+            selected: Object.keys(picks).length,
+            total: owned.length,
+          })
+        }}
       </h3>
     </div>
     <div class="ms-rows" role="group" aria-labelledby="model-new-channels">
@@ -29,11 +34,13 @@
           <span class="ms-row-main">
             <span class="ms-row-title">
               <span>{{ p.name }}</span>
-              <span v-if="!p.enabled" class="text-xs text-ink-2">未启用</span>
+              <span v-if="!p.enabled" class="text-xs text-ink-2">{{
+                t('settings.models.channelDisabled')
+              }}</span>
             </span>
             <template v-if="p.id in picks">
               <span v-if="apiIdOf(p)" class="ms-row-sub">
-                <span class="shrink-0">渠道内 ID</span>
+                <span class="shrink-0">{{ t('settings.models.channelModelId') }}</span>
                 <AgentAvatar :model-id="apiIdOf(p)" size="xs" :mark="false" class="shrink-0" />
                 <span class="font-mono text-ink-2">{{ apiIdOf(p) }}</span>
               </span>
@@ -50,15 +57,15 @@
           type="button"
           class="ms-btn ms-btn-quiet pick-change"
           aria-haspopup="dialog"
-          :aria-label="`更改 ${p.name} 的渠道内 ID`"
+          :aria-label="t('settings.models.changeChannelIdAria', { name: p.name })"
           @click="openSheet(p)"
         >
-          更改
+          {{ t('settings.models.change') }}
         </button>
       </div>
     </div>
     <p class="ms-group-note">
-      勾选的渠道与模型一并添加；渠道内 ID 默认取渠道中与模型 ID 对应的一个，可点「更改」修改。
+      {{ t('settings.models.newChannelsNote') }}
     </p>
     <ChannelIdSheet
       v-if="changing"
@@ -77,6 +84,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { AlertCircle, Check } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { channelIdProblem, type Provider } from '@/features/provider'
 import type { Named } from '@/features/settings/channels/modelMatch'
@@ -97,6 +105,7 @@ const emit = defineEmits<{
   (e: 'retryList', provider: Provider): void
 }>()
 
+const { t } = useI18n()
 // The channel whose ID the sheet changes; kept once it closes, so it can close as it opened.
 const changing = ref<Provider | null>(null)
 const sheetOpen = ref(false)

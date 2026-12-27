@@ -13,7 +13,9 @@
         {{ request.body }}
       </p>
       <div class="mt-5 flex flex-col-reverse gap-2 md:flex-row md:justify-end">
-        <button type="button" class="ms-btn ms-btn-quiet" @click="answer(false)">取消</button>
+        <button type="button" class="ms-btn ms-btn-quiet" @click="answer(false)">
+          {{ t('settings.ui.cancel') }}
+        </button>
         <button
           type="button"
           class="ms-btn"
@@ -29,6 +31,7 @@
 
 <script setup lang="ts">
 import { useId } from 'vue'
+import { t } from '@/shared/i18n'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import { answer, request } from './confirm'
 

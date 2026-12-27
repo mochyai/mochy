@@ -4,9 +4,11 @@
   <BaseDialog :is-open="open" max-width="md:max-w-md" :labelledby="titleId" @close="close">
     <div class="flex max-h-[80vh] flex-col">
       <div class="px-5 pt-3 pb-3">
-        <h3 :id="titleId" class="text-base font-medium text-ink">从我的模型中选择</h3>
+        <h3 :id="titleId" class="text-base font-medium text-ink">
+          {{ t('settings.channels.pickFromMyModels') }}
+        </h3>
         <p class="mt-1 text-xs text-ink-3">
-          以模型 ID 作为渠道内 ID 添加到「{{ channel.name }}」。
+          {{ t('settings.channels.ownModelsDesc', { name: channel.name }) }}
         </p>
         <div class="relative mt-3">
           <Search
@@ -17,13 +19,13 @@
             v-model="query"
             class="ms-input surface-input !pl-9"
             type="search"
-            placeholder="搜索模型"
-            aria-label="搜索模型"
+            :placeholder="t('settings.channels.searchModels')"
+            :aria-label="t('settings.channels.searchModels')"
           />
         </div>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-2">
-        <div class="ms-rows" role="group" aria-label="我的模型">
+        <div class="ms-rows" role="group" :aria-label="t('settings.channels.myModelsAria')">
           <button
             v-for="m in matches"
             :key="m.id"
@@ -47,21 +49,29 @@
                 ><span class="font-mono">{{ m.id }}</span></span
               >
             </span>
-            <span v-if="m.added" class="ms-chip">已添加</span>
+            <span v-if="m.added" class="ms-chip">{{ t('settings.channels.addedBadge') }}</span>
           </button>
         </div>
         <p v-if="!matches.length" class="px-3 py-8 text-center text-xs text-ink-3">
-          {{ query.trim() ? '没有匹配的模型' : '还没有模型。' }}
+          {{
+            query.trim()
+              ? t('settings.channels.noMatchingModels')
+              : t('settings.channels.noModelsYet')
+          }}
         </p>
       </div>
       <div class="flex items-center gap-2 border-t border-line px-5 py-3">
         <span class="text-xs tabular-nums text-ink-3" aria-live="polite">
-          <template v-if="picked.size">已选 {{ picked.size }}</template>
+          <template v-if="picked.size">{{
+            t('settings.channels.pickedCount', { count: picked.size })
+          }}</template>
         </span>
         <span class="flex-1" />
-        <button type="button" class="ms-btn ms-btn-ghost" @click="close">取消</button>
+        <button type="button" class="ms-btn ms-btn-ghost" @click="close">
+          {{ t('settings.ui.cancel') }}
+        </button>
         <button type="button" class="ms-btn ms-btn-primary" :disabled="!picked.size" @click="add">
-          添加
+          {{ t('settings.channels.add') }}
         </button>
       </div>
     </div>
@@ -70,6 +80,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, useId, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { Check, Search } from '@/shared/icons'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'

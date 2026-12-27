@@ -3,37 +3,47 @@
   <section class="ms-group" aria-labelledby="cf-routing">
     <div class="ms-group-head">
       <h3 id="cf-routing" class="ms-group-title flex items-center gap-2">
-        <span>路由策略</span>
-        <span v-if="overrideCount" class="ms-badge">已覆盖 {{ overrideCount }} 项</span>
+        <span>{{ t('settings.channels.routingTitle') }}</span>
+        <span v-if="overrideCount" class="ms-badge">{{
+          t('settings.channels.overrideCount', { count: overrideCount })
+        }}</span>
       </h3>
       <button v-if="overrideCount" type="button" class="ms-link" @click="resetAll">
-        恢复跟随默认
+        {{ t('settings.channels.resetFollowDefault') }}
       </button>
     </div>
 
     <button type="button" class="ms-row ms-row-single" :aria-expanded="open" @click="open = !open">
       <span class="ms-row-main min-w-0">
         <span class="block truncate text-sm text-ink-2">{{ overrideSummary }}</span>
-        <span class="ms-hint block truncate">全局默认：{{ defaultSummary }}</span>
+        <span class="ms-hint block truncate">{{
+          t('settings.channels.globalDefaultLine', { summary: defaultSummary })
+        }}</span>
       </span>
-      <span class="ms-link shrink-0">{{ open ? '收起' : '自定义' }}</span>
+      <span class="ms-link shrink-0">{{
+        open ? t('settings.channels.collapse') : t('settings.routing.custom')
+      }}</span>
     </button>
 
     <Collapse :open="open">
       <div class="ms-fields pt-2">
         <!-- 缓存粘性窗口 -->
         <div class="ms-field">
-          <span class="ms-label">缓存粘性窗口</span>
+          <span class="ms-label">{{ t('settings.routing.stickyLabel') }}</span>
           <div class="space-y-2">
             <div class="flex flex-wrap items-center gap-2">
               <PillToggle
-                aria-label="单渠道缓存粘性窗口模式"
+                :aria-label="t('settings.channels.channelStickyModeAria')"
                 :model-value="override.stickyTtlSec !== undefined"
                 :options="inheritOptions"
                 @update:model-value="toggleField('stickyTtlSec', $event as boolean)"
               />
               <span v-if="override.stickyTtlSec === undefined" class="ms-hint">
-                跟随默认（{{ formatStickySec(defaults.stickyTtlSec) }}）
+                {{
+                  t('settings.channels.followDefaultValue', {
+                    value: formatStickySec(defaults.stickyTtlSec),
+                  })
+                }}
               </span>
             </div>
             <RoutingDurationField
@@ -44,9 +54,9 @@
               :custom-fallback="defaults.stickyTtlSec || 300"
               allow-minutes
               compact-labels
-              group-label="单渠道缓存粘性窗口"
-              input-label="单渠道自定义缓存粘性窗口"
-              unit-label="单渠道缓存粘性窗口单位"
+              :group-label="t('settings.channels.channelStickyGroupAria')"
+              :input-label="t('settings.channels.channelStickyInputAria')"
+              :unit-label="t('settings.channels.channelStickyUnitAria')"
               @update:model-value="setField('stickyTtlSec', $event)"
             />
           </div>
@@ -54,17 +64,21 @@
 
         <!-- 慢首字响应阈值 -->
         <div class="ms-field">
-          <span class="ms-label">慢首字响应阈值</span>
+          <span class="ms-label">{{ t('settings.routing.slowTtftLabel') }}</span>
           <div class="space-y-2">
             <div class="flex flex-wrap items-center gap-2">
               <PillToggle
-                aria-label="单渠道慢首字响应阈值模式"
+                :aria-label="t('settings.channels.channelSlowModeAria')"
                 :model-value="override.slowTtftSec !== undefined"
                 :options="inheritOptions"
                 @update:model-value="toggleField('slowTtftSec', $event as boolean)"
               />
               <span v-if="override.slowTtftSec === undefined" class="ms-hint">
-                跟随默认（{{ formatTimeoutSec(defaults.slowTtftSec) }}）
+                {{
+                  t('settings.channels.followDefaultValue', {
+                    value: formatTimeoutSec(defaults.slowTtftSec),
+                  })
+                }}
               </span>
             </div>
             <RoutingDurationField
@@ -74,8 +88,8 @@
               :bounds="ROUTING_POLICY_BOUNDS.slowTtftSec"
               :custom-fallback="defaults.slowTtftSec || 60"
               compact-labels
-              group-label="单渠道慢首字响应阈值"
-              input-label="单渠道自定义慢首字响应阈值"
+              :group-label="t('settings.channels.channelSlowGroupAria')"
+              :input-label="t('settings.channels.channelSlowInputAria')"
               @update:model-value="setField('slowTtftSec', $event)"
             />
           </div>
@@ -83,17 +97,23 @@
 
         <!-- 慢首字处理方式 -->
         <div class="ms-field">
-          <span class="ms-label">慢首字处理方式</span>
+          <span class="ms-label">{{ t('settings.routing.slowActionLabel') }}</span>
           <div class="space-y-2">
             <div class="flex flex-wrap items-center gap-2">
               <PillToggle
-                aria-label="单渠道慢首字处理方式模式"
+                :aria-label="t('settings.channels.channelSlowActionModeAria')"
                 :model-value="override.slowTtftAuto !== undefined"
                 :options="inheritOptions"
                 @update:model-value="toggleSlowAuto($event as boolean)"
               />
               <span v-if="override.slowTtftAuto === undefined" class="ms-hint">
-                跟随默认（{{ defaults.slowTtftAuto ? '自动切换' : '提示手动切换' }}）
+                {{
+                  t('settings.channels.followDefaultValue', {
+                    value: defaults.slowTtftAuto
+                      ? t('settings.routing.autoSwitch')
+                      : t('settings.routing.manualPrompt'),
+                  })
+                }}
               </span>
             </div>
             <div
@@ -103,7 +123,7 @@
             >
               <PillToggle
                 class="self-start inline-flex"
-                aria-label="单渠道慢首字处理方式"
+                :aria-label="t('settings.channels.channelSlowActionAria')"
                 :model-value="override.slowTtftAuto"
                 :options="slowActionOptions"
                 :disabled="slowAutoVeiled"
@@ -116,17 +136,21 @@
 
         <!-- 首字超时红线 -->
         <div class="ms-field">
-          <span class="ms-label">首字超时红线</span>
+          <span class="ms-label">{{ t('settings.routing.firstFrameLabel') }}</span>
           <div class="space-y-2">
             <div class="flex flex-wrap items-center gap-2">
               <PillToggle
-                aria-label="单渠道首字超时红线模式"
+                :aria-label="t('settings.channels.channelHardModeAria')"
                 :model-value="override.firstFrameTimeoutSec !== undefined"
                 :options="inheritOptions"
                 @update:model-value="toggleField('firstFrameTimeoutSec', $event as boolean)"
               />
               <span v-if="override.firstFrameTimeoutSec === undefined" class="ms-hint">
-                跟随默认（{{ formatTimeoutSec(defaults.firstFrameTimeoutSec) }}）
+                {{
+                  t('settings.channels.followDefaultValue', {
+                    value: formatTimeoutSec(defaults.firstFrameTimeoutSec),
+                  })
+                }}
               </span>
             </div>
             <RoutingDurationField
@@ -136,8 +160,8 @@
               :bounds="ROUTING_POLICY_BOUNDS.firstFrameTimeoutSec"
               :custom-fallback="defaults.firstFrameTimeoutSec || 300"
               compact-labels
-              group-label="单渠道首字超时红线"
-              input-label="单渠道自定义首字超时红线"
+              :group-label="t('settings.channels.channelHardGroupAria')"
+              :input-label="t('settings.channels.channelHardInputAria')"
               @update:model-value="setField('firstFrameTimeoutSec', $event)"
             />
           </div>
@@ -166,6 +190,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import { t } from '@/shared/i18n'
 import { AlertCircle } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
@@ -199,14 +224,14 @@ const preferenceStore = usePreferenceStore()
 const { routingPolicy: defaults } = storeToRefs(providerStore)
 const { manualChannelSwitch } = storeToRefs(preferenceStore)
 
-const inheritOptions: PillOption[] = [
-  { value: false, label: '跟随默认' },
-  { value: true, label: '自定义' },
-]
-const slowActionOptions: PillOption[] = [
-  { value: false, label: '提示手动切换' },
-  { value: true, label: '自动切换' },
-]
+const inheritOptions = computed<PillOption[]>(() => [
+  { value: false, label: t('settings.channels.followDefault') },
+  { value: true, label: t('settings.routing.custom') },
+])
+const slowActionOptions = computed<PillOption[]>(() => [
+  { value: false, label: t('settings.routing.manualPrompt') },
+  { value: true, label: t('settings.routing.autoSwitch') },
+])
 
 const overrideCount = computed(() => countRoutingOverrides(override.value))
 const effective = computed(() =>
@@ -222,8 +247,8 @@ const slowAutoVeiled = computed(
   () => effective.value.slowTtftSec === 0 || manualChannelSwitch.value
 )
 const slowAutoReason = computed(() => {
-  if (effective.value.slowTtftSec === 0) return '当前生效的慢首字阈值为关闭，此项暂不生效。'
-  if (manualChannelSwitch.value) return '全局手动模式下仅提示不自动切换。'
+  if (effective.value.slowTtftSec === 0) return t('settings.channels.channelSlowActionOffReason')
+  if (manualChannelSwitch.value) return t('settings.channels.channelSlowActionManualReason')
   return ''
 })
 
@@ -231,32 +256,40 @@ const overrideSummary = computed(() => {
   const ov = override.value
   const parts: string[] = []
   if (ov.stickyTtlSec !== undefined) {
-    const label =
+    const value =
       typeof ov.stickyTtlSec === 'number' &&
       validDuration(ov.stickyTtlSec, ROUTING_POLICY_BOUNDS.stickyTtlSec)
         ? formatStickySec(ov.stickyTtlSec)
-        : '待修正'
-    parts.push(`粘性 ${label}`)
+        : t('settings.channels.needsFix')
+    parts.push(t('settings.channels.ovSticky', { value }))
   }
   if (ov.slowTtftSec !== undefined) {
-    const label =
+    const value =
       typeof ov.slowTtftSec === 'number' &&
       validDuration(ov.slowTtftSec, ROUTING_POLICY_BOUNDS.slowTtftSec)
         ? formatTimeoutSec(ov.slowTtftSec)
-        : '待修正'
-    parts.push(`慢首字 ${label}`)
+        : t('settings.channels.needsFix')
+    parts.push(t('settings.channels.ovSlow', { value }))
   }
   if (ov.slowTtftAuto !== undefined)
-    parts.push(`慢首字处理 ${ov.slowTtftAuto ? '自动切换' : '提示手动切换'}`)
+    parts.push(
+      t('settings.channels.ovSlowAction', {
+        value: ov.slowTtftAuto
+          ? t('settings.routing.autoSwitch')
+          : t('settings.routing.manualPrompt'),
+      })
+    )
   if (ov.firstFrameTimeoutSec !== undefined) {
-    const label =
+    const value =
       typeof ov.firstFrameTimeoutSec === 'number' &&
       validDuration(ov.firstFrameTimeoutSec, ROUTING_POLICY_BOUNDS.firstFrameTimeoutSec)
         ? formatTimeoutSec(ov.firstFrameTimeoutSec)
-        : '待修正'
-    parts.push(`超时红线 ${label}`)
+        : t('settings.channels.needsFix')
+    parts.push(t('settings.channels.ovHard', { value }))
   }
-  return parts.length ? `已自定义：${parts.join(' · ')}` : '全部跟随全局默认'
+  return parts.length
+    ? t('settings.channels.customizedSummary', { items: parts.join(' · ') })
+    : t('settings.channels.allFollowDefault')
 })
 
 const open = ref(!!routingPolicyProblem(override.value))

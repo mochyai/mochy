@@ -4,11 +4,13 @@
        custom threshold controls with sunken groove slider and magnetic sweet-spot snap. -->
   <section class="ms-group" aria-labelledby="model-compaction">
     <div class="ms-group-head">
-      <h3 id="model-compaction" class="ms-group-title">上下文与压缩</h3>
+      <h3 id="model-compaction" class="ms-group-title">
+        {{ t('settings.models.compactionSectionTitle') }}
+      </h3>
     </div>
     <div class="ms-fields">
       <div v-if="!directPreset" class="ms-field">
-        <span class="ms-label">参照规格</span>
+        <span class="ms-label">{{ t('settings.models.referenceSpec') }}</span>
         <div>
           <button
             type="button"
@@ -25,7 +27,7 @@
             />
             <span v-else class="ref-empty-avatar" aria-hidden="true">—</span>
             <span class="min-w-0 flex-1 truncate">{{
-              selectedPreset ? selectedPreset.name : '未指定 · 手动设置窗口与档位'
+              selectedPreset ? selectedPreset.name : t('settings.models.referenceUnspecified')
             }}</span>
             <span
               v-if="selectedPreset?.contextWindow"
@@ -35,7 +37,7 @@
             <ChevronRight :size="16" class="ms-chevron" aria-hidden="true" />
           </button>
           <p class="ms-hint mt-1.5">
-            若此模型是知名模型的中转改名，点此套用其上下文窗口、甜点压缩线与默认思考档位。
+            {{ t('settings.models.referenceHint') }}
           </p>
         </div>
       </div>
@@ -49,18 +51,18 @@
         :can-probe="canProbe"
         :probing="probingLimits"
         :probe-status="probeStatus"
-        probe-label="从已选渠道探测填充"
+        :probe-label="t('settings.models.probeFromSelectedFill')"
         @probe="emit('probe')"
       />
 
       <div class="ms-field">
-        <span class="ms-label">压缩阈值</span>
+        <span class="ms-label">{{ t('settings.models.compactionThreshold') }}</span>
         <div>
           <PillToggle
             class="w-fit"
             :model-value="compactionMode"
             :options="modeOptions"
-            aria-label="压缩阈值策略"
+            :aria-label="t('settings.models.compactionModeAria')"
             @update:model-value="onModeChange"
           />
 
@@ -73,8 +75,8 @@
                       v-if="!editingVal"
                       type="button"
                       class="compact-val-btn"
-                      title="点击输入精确数值"
-                      aria-label="编辑自定义压缩阈值"
+                      :title="t('settings.models.customThresholdTitle')"
+                      :aria-label="t('settings.models.customThresholdEditAria')"
                       @click="startValEdit"
                     >
                       <span>{{ customDisplayLabel }}</span>
@@ -86,7 +88,7 @@
                       v-model="valDraft"
                       type="text"
                       class="compact-val-input surface-input"
-                      aria-label="精确压缩阈值"
+                      :aria-label="t('settings.models.customThresholdInputAria')"
                       autocomplete="off"
                       @keydown.enter.prevent="commitValEdit"
                       @keydown.esc.prevent="cancelValEdit"
@@ -98,7 +100,7 @@
                       class="ms-badge compact-sweet-tag"
                       :class="{ 'is-shown': isSnappedSweet }"
                       :aria-hidden="!isSnappedSweet || undefined"
-                      >推荐甜点</span
+                      >{{ t('settings.models.compactionSweet') }}</span
                     >
                     <span v-if="sliderMeta" class="ms-hint font-mono tabular-nums">{{
                       sliderMeta
@@ -111,7 +113,7 @@
                   class="compact-track"
                   role="slider"
                   tabindex="0"
-                  aria-label="自定义压缩阈值滑条"
+                  :aria-label="t('settings.models.customThresholdSliderAria')"
                   :aria-valuemin="sliderMin"
                   :aria-valuemax="sliderMax"
                   :aria-valuenow="effectiveCustom"
@@ -129,7 +131,7 @@
                     class="compact-tick"
                     :class="{ 'is-snapped': isSnappedSweet }"
                     :style="{ left: tickLeft }"
-                    title="推荐甜点"
+                    :title="t('settings.models.compactionSweet')"
                   />
                   <div class="compact-thumb glass-thumb" :style="{ left: thumbLeft }" />
                 </div>
@@ -143,7 +145,7 @@
                     :style="{ left: snapBtnLeft }"
                     @click="snapToSweet"
                   >
-                    甜点 {{ tokensLabel(sweetTokens) }}
+                    {{ t('settings.models.sweetSpotLabel', { tokens: tokensLabel(sweetTokens) }) }}
                   </button>
                   <span class="compact-scale-max">{{ tokensLabel(sliderMax) }}</span>
                 </div>
@@ -171,6 +173,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { ChevronRight, PencilLine } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import Collapse from '@/shared/ui/Collapse.vue'
@@ -209,6 +212,7 @@ const emit = defineEmits<{
   (e: 'update:customThreshold', value: number): void
 }>()
 
+const { t } = useI18n()
 const windowText = defineModel<string>('windowText', { required: true })
 const refDialogOpen = ref(false)
 
@@ -220,11 +224,11 @@ const selectedPreset = computed(
 )
 
 // --- Compaction mode & custom slider ---
-const modeOptions: PillOption[] = [
-  { value: 'sweet', label: '推荐甜点' },
-  { value: 'full', label: '跑满窗口' },
-  { value: 'custom', label: '自定义' },
-]
+const modeOptions = computed<PillOption[]>(() => [
+  { value: 'sweet', label: t('settings.models.compactionSweet') },
+  { value: 'full', label: t('settings.models.compactionFull') },
+  { value: 'custom', label: t('settings.models.compactionCustom') },
+])
 
 const onModeChange = (value: string | number | boolean) => {
   emit('update:compactionMode', value as CompactionMode)
@@ -282,11 +286,17 @@ const snapBtnLeft = computed(
 
 const compressHint = computed(() => {
   if (props.compactionMode === 'custom') return ''
-  if (!props.windowTokens) return '请先填写上下文窗口或选择参照规格，以便计算压缩阈值。'
+  if (!props.windowTokens) return t('settings.models.compactionNeedWindow')
   if (props.compactionMode === 'sweet') {
-    return `达到 ${tokensLabel(props.sweetTokens)} tokens 时自动总结压缩（窗口 ${tokensLabel(props.windowTokens)}），兼顾长对话专注度与缓存开销。`
+    return t('settings.models.compactionSweetHint', {
+      sweet: tokensLabel(props.sweetTokens),
+      window: tokensLabel(props.windowTokens),
+    })
   }
-  return `接近 ${tokensLabel(props.windowTokens)} 窗口上限（预留输出余量，约 ${tokensLabel(props.fullTokens)} tokens）时才压缩，单轮耗时与费用更高。`
+  return t('settings.models.compactionFullHint', {
+    window: tokensLabel(props.windowTokens),
+    full: tokensLabel(props.fullTokens),
+  })
 })
 
 // Pointer & keyboard slider interaction with ±3% magnetic snap to sweet spot.

@@ -7,30 +7,39 @@
           <span>{{ official.name }}</span
           ><span v-if="official.label" class="ms-badge">{{ official.label }}</span>
         </div>
-        <p class="ms-hint">由本站提供，不可编辑或删除；可在渠道列表中调整顺序。</p>
+        <p class="ms-hint">{{ t('settings.channels.officialReadOnlyHint') }}</p>
       </div>
     </div>
 
-    <nav v-if="ui?.channelLinks" class="ms-links" aria-label="渠道链接">
+    <nav v-if="ui?.channelLinks" class="ms-links" :aria-label="t('settings.channels.linksAria')">
       <component :is="ui.channelLinks" :channel-id="official.id" />
     </nav>
 
     <section v-if="official.balance !== null" class="ms-group">
-      <BalanceCard title="渠道余额" :value="formatOfficialBalance(official)" :low="exhausted">
+      <BalanceCard
+        :title="t('settings.channels.channelBalance')"
+        :value="formatOfficialBalance(official)"
+        :low="exhausted"
+      >
         <template v-if="ui?.balanceActions" #action>
           <component :is="ui.balanceActions" :channel-id="official.id" />
         </template>
         <p v-if="exhausted" class="ms-hint !text-warn-ink">
-          余额已用尽，经此渠道的请求将被拒绝。可
-          <button type="button" class="ms-link" @click="addOwn">添加自有渠道</button>。
+          {{ t('settings.channels.officialExhaustedPrefix') }}
+          <button type="button" class="ms-link" @click="addOwn">
+            {{ t('settings.channels.addOwnChannel') }}
+          </button>
+          {{ t('settings.channels.officialExhaustedSuffix') }}
         </p>
-        <p v-else class="ms-hint">仅限本渠道的模型使用，按实际用量扣费。</p>
+        <p v-else class="ms-hint">{{ t('settings.channels.officialBalanceHint') }}</p>
       </BalanceCard>
     </section>
 
     <section class="ms-group" aria-labelledby="official-models">
       <div class="ms-group-head">
-        <h3 id="official-models" class="ms-group-title">模型 · {{ official.models.length }}</h3>
+        <h3 id="official-models" class="ms-group-title">
+          {{ t('settings.channels.modelsCountTitle', { count: official.models.length }) }}
+        </h3>
       </div>
       <!-- A model in the list opens its page; one that is not is only named. -->
       <div class="ms-rows">
@@ -71,7 +80,14 @@
       <div class="min-w-0 flex-1">
         <div class="ms-row-title">
           <span>{{ provider.name }}</span
-          ><span v-if="preset" class="ms-badge" :title="`${preset.name} 官方地址`">官方</span>
+          ><span
+            v-if="preset"
+            class="ms-badge"
+            :title="
+              t('settings.channels.officialAddressTitle', { name: presetDisplayName(preset) })
+            "
+            >{{ t('settings.channels.officialBadge') }}</span
+          >
         </div>
         <div class="ms-row-sub" :class="blocked && provider.enabled && 'ms-warn'">
           <span
@@ -87,7 +103,7 @@
         role="switch"
         class="ui-switch"
         :aria-checked="provider.enabled"
-        aria-label="启用此渠道"
+        :aria-label="t('settings.channels.enableChannelAria')"
         :disabled="switching"
         @click="toggle('enabled')"
       />
@@ -98,7 +114,7 @@
     </p>
 
     <!-- A known channel's own pages: where its keys, its console and its docs are. -->
-    <nav v-if="links.length" class="ms-links" aria-label="渠道链接">
+    <nav v-if="links.length" class="ms-links" :aria-label="t('settings.channels.linksAria')">
       <template v-for="(l, i) in links" :key="l.url">
         <span v-if="i" aria-hidden="true">·</span>
         <a class="ms-link" :href="l.url" target="_blank" rel="noopener noreferrer"
@@ -107,7 +123,7 @@
       </template>
     </nav>
 
-    <section v-if="balanceShown" class="ms-group" aria-label="余额">
+    <section v-if="balanceShown" class="ms-group" :aria-label="t('settings.channels.balanceAria')">
       <BalanceCard
         :title="balanceTitle(preset?.balance ?? provider.balanceAdapter, balance)"
         :value="balance ? money(balance.amount, balance.currency) : ''"
@@ -119,27 +135,31 @@
             type="button"
             class="ms-btn ms-btn-ghost !min-h-7 !px-1.5"
             :disabled="balanceEntry?.loading"
-            aria-label="刷新余额"
-            title="刷新余额"
+            :aria-label="t('settings.channels.refreshBalance')"
+            :title="t('settings.channels.refreshBalance')"
             @click="store.loadBalance(provider, true)"
           >
             <RefreshCw :size="14" :class="balanceEntry?.loading && 'animate-spin'" />
           </button>
         </template>
         <p v-if="balanceEntry?.failed && !balance" class="ms-hint flex items-center gap-2">
-          <span>暂时读不到余额</span>
+          <span>{{ t('settings.channels.balanceLoadFailed') }}</span>
           <button type="button" class="ms-link" @click="store.loadBalance(provider, true)">
-            重试
+            {{ t('settings.channels.retry') }}
           </button>
         </p>
         <template v-else-if="balance">
           <p class="ms-hint" :class="balanceLow(balance) && '!text-warn-ink'">
             {{
-              balanceNote(balance, preset?.name ?? provider.name, now - (balanceEntry?.at ?? now))
+              balanceNote(
+                balance,
+                preset ? presetDisplayName(preset) : provider.name,
+                now - (balanceEntry?.at ?? now)
+              )
             }}
           </p>
           <p v-if="balance.freeRequestsLeft !== undefined" class="ms-hint">
-            今天的免费模型请求还剩 {{ balance.freeRequestsLeft }} 次
+            {{ t('settings.channels.freeRequestsLeft', { count: balance.freeRequestsLeft }) }}
           </p>
         </template>
       </BalanceCard>
@@ -147,14 +167,16 @@
 
     <section class="ms-group" aria-labelledby="ch-models">
       <div class="ms-group-head">
-        <h3 id="ch-models" class="ms-group-title">模型 · {{ provider.bindings.length }}</h3>
+        <h3 id="ch-models" class="ms-group-title">
+          {{ t('settings.channels.modelsCountTitle', { count: provider.bindings.length }) }}
+        </h3>
         <button
           v-if="provider.bindings.length"
           type="button"
           class="ms-link"
           @click="nav.open([provider.id, 'models'])"
         >
-          添加或移除
+          {{ t('settings.channels.addOrRemove') }}
         </button>
       </div>
       <MotionList class="ms-rows">
@@ -171,7 +193,9 @@
               ><span>{{ bindingKey(b) }}</span></span
             >
             <span v-if="!b.modelId" class="ms-row-sub ms-warn">
-              <AlertCircle :size="12" class="shrink-0" /><span>未关联模型，聊天中不可选</span>
+              <AlertCircle :size="12" class="shrink-0" /><span>{{
+                t('settings.channels.unlinkedNotSelectable')
+              }}</span>
             </span>
             <LinkedModel v-else :name="modelName(b.modelId)" />
           </span>
@@ -189,7 +213,7 @@
           class="ms-row ms-action ms-action-add"
           @click="nav.open([provider.id, 'models'])"
         >
-          <Plus :size="16" />选择此渠道提供的模型
+          <Plus :size="16" />{{ t('settings.channels.chooseChannelModels') }}
         </button>
       </div>
     </section>
@@ -197,26 +221,32 @@
     <ChannelForm v-model="draft" :has-key="provider.hasApiKey" :sample-model="sampleModel">
       <!-- The connection is the user's once created; put back the known channel's on request. -->
       <template v-if="preset && differsFromPreset(draft, preset)" #conn-action>
-        <button type="button" class="ms-link" @click="restorePreset">恢复推荐设置</button>
+        <button type="button" class="ms-link" @click="restorePreset">
+          {{ t('settings.channels.restoreRecommended') }}
+        </button>
       </template>
     </ChannelForm>
 
     <section class="ms-group" aria-labelledby="ch-compat">
-      <div class="ms-group-head"><h3 id="ch-compat" class="ms-group-title">兼容</h3></div>
+      <div class="ms-group-head">
+        <h3 id="ch-compat" class="ms-group-title">{{ t('settings.channels.compatGroup') }}</h3>
+      </div>
       <div class="ms-rows">
         <div class="ms-row">
           <span class="ms-row-main">
-            <span class="ms-row-title"><span>图片内联发送</span></span>
-            <span :id="inlineHintId" class="ms-hint block"
-              >模型无法读取图片时开启：图片以 base64 内联在请求中，请求体积会增大。</span
+            <span class="ms-row-title"
+              ><span>{{ t('settings.channels.inlineImages') }}</span></span
             >
+            <span :id="inlineHintId" class="ms-hint block">{{
+              t('settings.channels.inlineImagesHint')
+            }}</span>
           </span>
           <button
             type="button"
             role="switch"
             class="ui-switch"
             :aria-checked="provider.inlineImages"
-            aria-label="图片内联发送"
+            :aria-label="t('settings.channels.inlineImages')"
             :aria-describedby="inlineHintId"
             :disabled="switching"
             @click="toggle('inlineImages')"
@@ -227,15 +257,15 @@
 
     <section class="ms-group">
       <button type="button" class="ms-btn ms-btn-lg ms-btn-danger" @click="remove">
-        <Trash2 :size="16" />删除渠道
+        <Trash2 :size="16" />{{ t('settings.channels.deleteChannel') }}
       </button>
     </section>
 
     <!-- The switches and the model list apply at once; the bar holds the form's fields. -->
     <SaveBar
       :shown="dirty"
-      label="未保存的修改"
-      message="连接、发送位置或路由策略有未保存的修改"
+      :label="t('settings.ui.unsavedChanges')"
+      :message="t('settings.channels.unsavedDetailMessage')"
       :error="saveError || routingProblem"
       :disabled="saving || !!routingProblem"
       @save="save"
@@ -252,6 +282,7 @@ import { useDeploymentUI } from '@/extensions/ui'
 import { computed, onMounted, onScopeDispose, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertCircle, Check, ChevronRight, Plus, RefreshCw, Trash2 } from '@/shared/icons'
+import { t } from '@/shared/i18n'
 import MotionList from '@/shared/ui/MotionList.vue'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import {
@@ -298,6 +329,7 @@ import {
   SAMPLE_GEMINI_MODEL,
   type ChannelDraft,
 } from '@/features/settings/channels/channelRules'
+import { presetDisplayName } from '@/features/settings/channels/presetDisplay'
 
 const props = defineProps<{ id: string }>()
 
@@ -333,11 +365,13 @@ const blocked = computed(() =>
 const heroStatus = computed(() => {
   const p = provider.value
   if (!p) return ''
-  if (!p.enabled) return '未启用'
-  if (blocked.value) return `${blocked.value} · 将被跳过`
-  if (p.executionMode === 'server') return '已启用 · 由服务器发送'
-  if (p.executionMode === 'client') return '已启用 · 由当前浏览器发送'
-  return `已启用 · 由 ${executionLabel(p, machineStore.machines)} 发送`
+  if (!p.enabled) return t('settings.channels.statusDisabled')
+  if (blocked.value) return t('settings.channels.statusBlockedSkipped', { reason: blocked.value })
+  if (p.executionMode === 'server') return t('settings.channels.statusEnabledServer')
+  if (p.executionMode === 'client') return t('settings.channels.statusEnabledClient')
+  return t('settings.channels.statusEnabledMachine', {
+    name: executionLabel(p, machineStore.machines),
+  })
 })
 
 // --- What a known channel adds: its links, its balance, its recommended settings ---
@@ -379,9 +413,9 @@ const restorePreset = async () => {
   const p = preset.value
   if (!p) return
   const ok = await confirmAction({
-    title: '恢复推荐设置？',
-    body: named('将接口格式和请求地址恢复为{name}的推荐值，名称、Key 和已选模型不变。', p.name),
-    confirm: '恢复',
+    title: t('settings.channels.restorePresetTitle'),
+    body: named(t('settings.channels.restorePresetBody', { name: '{name}' }), presetDisplayName(p)),
+    confirm: t('settings.channels.restoreConfirm'),
   })
   if (!ok) return
   const d = draftOf(p, draft.value.name)
@@ -458,7 +492,7 @@ const save = async () => {
     // comes back with its bindings as stored.
     reset()
   } catch (err) {
-    saveError.value = errorText('未能保存', err)
+    saveError.value = errorText(t('settings.channels.saveFailed'), err)
   } finally {
     saving.value = false
   }
@@ -476,7 +510,7 @@ const toggle = async (field: 'enabled' | 'inlineImages') => {
     if (field === 'enabled') await store.setProviderEnabled(p.id, !p.enabled)
     else await store.setProviderInlineImages(p.id, !p.inlineImages)
   } catch (err) {
-    actionError.value = errorText('未能保存', err)
+    actionError.value = errorText(t('settings.channels.saveFailed'), err)
   } finally {
     switching.value = false
   }
@@ -486,9 +520,9 @@ const remove = async () => {
   const p = provider.value
   if (!p) return
   const ok = await confirmAction({
-    title: `删除「${p.name}」？`,
-    body: `将同时删除其 API Key 及 ${p.bindings.length} 个模型配置，模型本身不受影响。`,
-    confirm: '删除渠道',
+    title: t('settings.channels.deleteConfirmTitle', { name: p.name }),
+    body: t('settings.channels.deleteConfirmBody', { count: p.bindings.length }),
+    confirm: t('settings.channels.deleteChannel'),
     danger: true,
   })
   if (!ok) return
@@ -499,7 +533,7 @@ const remove = async () => {
     nav.up()
   } catch (err) {
     gone.value = false
-    actionError.value = errorText('未能删除渠道', err)
+    actionError.value = errorText(t('settings.channels.deleteFailed'), err)
   }
 }
 

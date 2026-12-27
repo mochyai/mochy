@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
+import { t } from '@/shared/i18n'
 import { debounce } from '@/shared/lib/debounce'
 import { onRuntimeApiOriginChange } from '@/shared/api/base'
 import { onTimeZoneSaved } from '@/shared/api/timeZoneApi'
@@ -99,7 +100,7 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
 
   // Errors reach the caller, which says so where the action was taken.
   const addModel = async (id: string, fields: ModelFields): Promise<CatalogModel> => {
-    if (models.value.some((m) => m.id === id)) throw new Error('该模型 ID 已存在')
+    if (models.value.some((m) => m.id === id)) throw new Error(t('settings.models.idExists'))
     const created = await createModel({
       id,
       name: fields.name,
@@ -140,7 +141,7 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     }
   ): Promise<CatalogModel> => {
     const model = models.value.find((m) => m.id === id)
-    if (!model) throw new Error('模型不存在')
+    if (!model) throw new Error(t('settings.models.notFound'))
     const updated = await apiUpdateModel(model.catalogId ?? id, {
       ...(model.version !== undefined ? { version: model.version } : {}),
       name: updates.name,
@@ -170,7 +171,7 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     enabled = !!priority
   ) => {
     const model = models.value.find((m) => m.id === id)
-    if (!model) return Promise.reject(new Error('模型不存在'))
+    if (!model) return Promise.reject(new Error(t('settings.models.notFound')))
     model.providerPriorityEnabled = enabled
     model.providerPriority = priority ?? undefined
     // The server's copy is not written back: a later drag may already stand locally.

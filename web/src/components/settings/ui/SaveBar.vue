@@ -5,10 +5,10 @@
     <Transition name="ms-savebar">
       <div v-if="shown" class="ms-savebar workspace-popover" role="region" :aria-label="label">
         <span class="ms-savebar-msg" :class="error && 'is-error'"
-          ><slot name="message">{{ error || message }}</slot></span
+          ><slot name="message">{{ error || resolvedMessage }}</slot></span
         >
         <button type="button" class="ms-btn ms-btn-ghost" @click="$emit('cancel')">
-          {{ cancelLabel }}
+          {{ resolvedCancelLabel }}
         </button>
         <button
           type="button"
@@ -16,7 +16,7 @@
           :disabled="disabled"
           @click="$emit('save')"
         >
-          {{ saveLabel }}
+          {{ resolvedSaveLabel }}
         </button>
       </div>
     </Transition>
@@ -24,10 +24,13 @@
 </template>
 
 <script setup lang="ts">
-withDefaults(
+import { computed } from 'vue'
+import { t } from '@/shared/i18n'
+
+const props = withDefaults(
   defineProps<{
     shown: boolean
-    /** What the bar is for, named to assistive tech: 未保存的修改, or a create page's 添加渠道. */
+    /** What the bar is for, named to assistive tech. */
     label: string
     message?: string
     error?: string
@@ -35,8 +38,11 @@ withDefaults(
     cancelLabel?: string
     disabled?: boolean
   }>(),
-  { message: '有未保存的修改', error: '', saveLabel: '保存', cancelLabel: '放弃', disabled: false }
+  { message: undefined, error: '', saveLabel: undefined, cancelLabel: undefined, disabled: false }
 )
+const resolvedMessage = computed(() => props.message ?? t('settings.ui.unsavedChanges'))
+const resolvedSaveLabel = computed(() => props.saveLabel ?? t('settings.ui.save'))
+const resolvedCancelLabel = computed(() => props.cancelLabel ?? t('settings.ui.discard'))
 defineEmits<{ (e: 'save'): void; (e: 'cancel'): void }>()
 </script>
 

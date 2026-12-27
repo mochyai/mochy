@@ -1,7 +1,7 @@
 <template>
   <div class="ms-body">
     <p class="ms-lead">
-      请求按以下顺序尝试渠道；当前渠道不可用（如电脑离线、余额用尽）时依次改用下一个。单个模型可在模型设置中单独排序。
+      {{ t('settings.channels.listLead') }}
     </p>
     <p v-if="error" role="alert" class="ms-error mx-2 -mt-2 mb-4">{{ error }}</p>
 
@@ -14,8 +14,8 @@
         v-model="query"
         class="ms-input surface-input !pl-9"
         type="search"
-        placeholder="搜索渠道"
-        aria-label="搜索渠道"
+        :placeholder="t('settings.channels.searchChannels')"
+        :aria-label="t('settings.channels.searchChannels')"
       />
     </div>
 
@@ -23,7 +23,7 @@
          warning under the name are controls of their own above it. -->
     <section class="ms-group" aria-labelledby="ch-enabled">
       <div class="ms-group-head">
-        <h3 id="ch-enabled" class="ms-group-title">已启用 · 按顺序尝试</h3>
+        <h3 id="ch-enabled" class="ms-group-title">{{ t('settings.channels.enabledInOrder') }}</h3>
       </div>
       <MotionList class="ms-rows" data-reorder-list>
         <div
@@ -39,7 +39,9 @@
             type="button"
             class="ms-handle"
             data-reorder-handle
-            :aria-label="`调整 ${nameOf(entry)} 的顺序，当前第 ${index + 1} 位`"
+            :aria-label="
+              t('settings.channels.reorderAria', { name: nameOf(entry), index: index + 1 })
+            "
             @pointerdown="reorder.onPointerDown($event, index)"
             @keydown="reorder.onHandleKey($event, index)"
           >
@@ -67,7 +69,7 @@
                 v-else-if="officialOf(entry.provider)"
                 class="ms-badge"
                 :title="officialOf(entry.provider)"
-                >官方</span
+                >{{ t('settings.channels.officialBadge') }}</span
               >
             </span>
             <span class="ms-row-sub" :class="status(entry).warn && 'ms-warn'">
@@ -75,7 +77,7 @@
                 v-if="entry.provider && unlinked(entry.provider)"
                 @click="openUnlinked(entry.provider)"
               >
-                {{ unlinked(entry.provider) }} 个未关联
+                {{ t('settings.channels.unlinkedCount', { count: unlinked(entry.provider) }) }}
               </RowWarn>
               <span v-if="status(entry).lamp" class="ms-lamp" :class="status(entry).lamp" />
               <span>{{ status(entry).text }}</span>
@@ -96,7 +98,7 @@
             role="switch"
             class="ui-switch"
             :aria-checked="true"
-            :aria-label="`启用 ${entry.provider.name}`"
+            :aria-label="t('settings.channels.enableNamedAria', { name: entry.provider.name })"
             :disabled="switching.has(entry.id)"
             @click="setEnabled(entry.provider, false)"
           />
@@ -109,18 +111,18 @@
 
     <section v-if="!providers.length" class="ms-group" aria-labelledby="ch-own-empty">
       <p id="ch-own-empty" class="ms-group-note !mt-0 mb-1">
-        还没有自有渠道。添加一个渠道，粘贴它的 API Key 就能用。
+        {{ t('settings.channels.ownEmptyNote') }}
       </p>
       <div class="ms-rows">
         <button type="button" class="ms-row ms-action ms-action-add" @click="nav.open(['new'])">
-          <Plus :size="16" />添加渠道
+          <Plus :size="16" />{{ t('settings.channels.addChannel') }}
         </button>
       </div>
     </section>
 
     <section v-if="disabled.length" class="ms-group" aria-labelledby="ch-disabled">
       <div class="ms-group-head">
-        <h3 id="ch-disabled" class="ms-group-title">未启用</h3>
+        <h3 id="ch-disabled" class="ms-group-title">{{ t('settings.channels.statusDisabled') }}</h3>
       </div>
       <MotionList class="ms-rows">
         <div
@@ -146,13 +148,13 @@
                 >
                   {{ provider.name }}
                 </button></span
-              ><span v-if="officialOf(provider)" class="ms-badge" :title="officialOf(provider)"
-                >官方</span
-              ></span
+              ><span v-if="officialOf(provider)" class="ms-badge" :title="officialOf(provider)">{{
+                t('settings.channels.officialBadge')
+              }}</span></span
             >
             <span class="ms-row-sub">
               <RowWarn v-if="unlinked(provider)" @click="openUnlinked(provider)">
-                {{ unlinked(provider) }} 个未关联
+                {{ t('settings.channels.unlinkedCount', { count: unlinked(provider) }) }}
               </RowWarn>
               <span>{{ status({ id: provider.id, provider }).text }}</span>
             </span>
@@ -162,7 +164,7 @@
             role="switch"
             class="ui-switch"
             :aria-checked="false"
-            :aria-label="`启用 ${provider.name}`"
+            :aria-label="t('settings.channels.enableNamedAria', { name: provider.name })"
             :disabled="switching.has(provider.id)"
             @click="setEnabled(provider, true)"
           />
@@ -174,14 +176,14 @@
       v-if="q && !enabled.length && !disabled.length"
       class="px-3 py-8 text-center text-xs text-ink-3"
     >
-      没有匹配的渠道
+      {{ t('settings.channels.noMatchingChannels') }}
     </p>
 
     <section class="ms-group">
       <button type="button" class="ms-btn ms-btn-lg ms-btn-danger" @click="reset">
-        <RotateCcw :size="16" />重置渠道
+        <RotateCcw :size="16" />{{ t('settings.channels.resetChannels') }}
       </button>
-      <p class="ms-group-note">删除你添加的所有渠道及其 API Key，服务端配置的渠道不受影响。</p>
+      <p class="ms-group-note">{{ t('settings.channels.resetChannelsNote') }}</p>
     </section>
   </div>
 </template>
@@ -190,6 +192,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDeploymentUI } from '@/extensions/ui'
+import { t } from '@/shared/i18n'
 import { ChevronRight, GripVertical, Plus, RotateCcw, Search } from '@/shared/icons'
 import MotionList from '@/shared/ui/MotionList.vue'
 import {
@@ -218,6 +221,7 @@ import {
   rowBalance,
   type RowBalance,
 } from '@/features/settings/channels/channelRules'
+import { presetDisplayName } from '@/features/settings/channels/presetDisplay'
 
 const nav = useSettingsNav()
 const ui = useDeploymentUI()
@@ -274,16 +278,23 @@ const status = (
       }
     }
     return balance?.low
-      ? { text: '渠道余额已用尽 · 将被跳过', warn: true, balance }
-      : { text: `${e.official.models.length} 个模型`, balance }
+      ? { text: t('settings.channels.officialExhaustedSkipped'), warn: true, balance }
+      : {
+          text: t('settings.channels.modelCountLabel', { count: e.official.models.length }),
+          balance,
+        }
   }
   const p = e.provider
   const blocked = channelBlocked(p, machineStore.machines, machineStore.loaded)
   if (blocked && p.enabled)
-    return { text: `${blocked} · 将被跳过`, lamp: 'ms-lamp-off', warn: true }
+    return {
+      text: t('settings.channels.statusBlockedSkipped', { reason: blocked }),
+      lamp: 'ms-lamp-off',
+      warn: true,
+    }
   const parts = [
     hostName(p.baseUrl),
-    `${p.bindings.length} 个模型`,
+    t('settings.channels.modelCountLabel', { count: p.bindings.length }),
     p.supportedFormats[0] ? formatLabel(p.supportedFormats[0]) : '',
   ].filter(Boolean)
   const balance = balanceOf(p)
@@ -306,7 +317,9 @@ watch(
 // another address (a proxy of the user's) is a plain channel, and unmarked.
 const officialOf = (p: Provider | undefined) => {
   const known = p && providerStore.presetOf(p.presetId)
-  return known ? `${known.name} 官方地址` : ''
+  return known
+    ? t('settings.channels.officialAddressTitle', { name: presetDisplayName(known) })
+    : ''
 }
 const balanceOf = (p: Provider) => {
   const b = p.enabled && providerStore.balances[p.id]?.value
@@ -334,7 +347,12 @@ const setEnabled = async (p: Provider, on: boolean) => {
   try {
     await providerStore.setProviderEnabled(p.id, on)
   } catch (err) {
-    error.value = errorText(on ? `未能启用「${p.name}」` : `未能停用「${p.name}」`, err)
+    error.value = errorText(
+      on
+        ? t('settings.channels.enableFailed', { name: p.name })
+        : t('settings.channels.disableFailed', { name: p.name }),
+      err
+    )
   } finally {
     switching.delete(p.id)
   }
@@ -343,11 +361,13 @@ const setEnabled = async (p: Provider, on: boolean) => {
 const reset = async () => {
   const n = providers.value.length
   const ok = await confirmAction({
-    title: '删除全部自有渠道和 Key？',
+    title: t('settings.channels.resetConfirmTitle'),
     body: n
-      ? `将删除你添加的 ${n} 个渠道，此操作无法撤销。服务端配置的渠道不受影响。`
-      : '服务端配置的渠道不受影响。',
-    confirm: n ? `删除 ${n} 个渠道` : '重置',
+      ? t('settings.channels.resetConfirmBodyCount', { count: n })
+      : t('settings.channels.resetConfirmBodyEmpty'),
+    confirm: n
+      ? t('settings.channels.resetConfirmCountBtn', { count: n })
+      : t('settings.channels.resetConfirmBtn'),
     danger: true,
   })
   if (!ok) return
@@ -355,7 +375,7 @@ const reset = async () => {
   try {
     await providerStore.resetToDefaults()
   } catch (err) {
-    error.value = errorText('未能重置渠道', err)
+    error.value = errorText(t('settings.channels.resetFailed'), err)
   }
 }
 </script>

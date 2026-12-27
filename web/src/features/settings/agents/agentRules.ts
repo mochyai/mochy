@@ -9,6 +9,7 @@ import type {
 } from '@/features/agent'
 import { readThinking, thinkingSummary, thinkingWithin } from '@/features/agent/thinking'
 import { ladderOf } from '@/features/provider'
+import { t } from '@/shared/i18n'
 import { firstUsableModel, sendProblem, type ModelWorld } from '../models/modelRules'
 
 /** An agent as its page edits it: every field the server keeps, the model always named. */
@@ -90,8 +91,10 @@ export const memoryRowsOf = (
 /** Why the name cannot be saved; '' when it can. Names are unique among the user's agents. */
 export const nameProblem = (name: string, agents: Pick<Agent, 'id' | 'name'>[], self?: string) => {
   const n = name.trim()
-  if (!n) return '请填写名称'
-  return agents.some((a) => a.id !== self && a.name.trim() === n) ? '已有同名 Agent' : ''
+  if (!n) return t('settings.agents.nameRequired')
+  return agents.some((a) => a.id !== self && a.name.trim() === n)
+    ? t('settings.agents.nameTaken')
+    : ''
 }
 
 /** The model's name, or its ID while the list does not have it. */
@@ -119,7 +122,7 @@ export const agentSummary = (
   const parts = [modelNameOf(world, a.model)]
   const level = thinkingOn(world, a.model, a.thinking)
   if (level) parts.push(thinkingSummary(level))
-  if (a.tools.length) parts.push(`${a.tools.length} 个工具`)
+  if (a.tools.length) parts.push(t('settings.agents.toolCount', { count: a.tools.length }))
   return parts.join(' · ')
 }
 
@@ -128,7 +131,7 @@ export const agentSummary = (
  * is still listed, after its name. '' when it can send.
  */
 export const agentWarning = (world: ModelWorld, model: string) => {
-  if (!model) return '未选择模型，请选择'
+  if (!model) return t('settings.agents.noModelSelected')
   const problem = sendProblem(world, model)
   if (!problem) return ''
   return world.catalog.some((m) => m.id === model)
