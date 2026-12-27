@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/usage/app"
 	usagedata "github.com/mochyai/mochy/internal/usage/data"
@@ -61,7 +62,24 @@ func testDebit(t *testing.T, db store.DB) {
 		return usagedata.Bind(tx).Balances().Charge(ctx, "debit", channel, 2)
 	}))
 	must(t, "overdrawn", take(1))
-	if total.Load() != 35 || balance(t, db, "debit", channel, 0) != 0 {
-		t.Fatal("overdrawn balance did not settle at zero", total.Load())
+	if total.Load() != 35 || balance(t, db, "debit", channel, 0) != -2 {
+		t.Fatalf("overdrawn debt was altered: total=%d balance=%d, want 35 and -2", total.Load(), balance(t, db, "debit", channel, 0))
 	}
+	credit := app.NewCredit(usagedata.Bind, wallclock.Clock{})
+	must(t, "repay", db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
+		res, err := credit.In(ctx, tx, domain.CreditSpec{
+			ID:        "repay-1",
+			Owner:     "debit",
+			ChannelID: channel,
+			Amount:    5,
+			Reason:    "top-up",
+		})
+		if err != nil {
+			return err
+		}
+		if !res.Applied || res.Balance != 3 {
+			t.Fatalf("credit after overdraft = %+v, want applied=true balance=3", res)
+		}
+		return nil
+	}))
 }
