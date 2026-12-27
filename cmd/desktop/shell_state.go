@@ -32,6 +32,7 @@ const (
 // wsclient pairing directories (no mirror is kept in shell.json).
 type shellState struct {
 	Mode             shellMode       `json:"mode"`
+	Locale           string          `json:"locale,omitempty"`
 	WebURL           string          `json:"web_url,omitempty"`
 	ExecutorEnabled  bool            `json:"executor_enabled"`
 	AutoPairPrompted map[string]bool `json:"auto_pair_prompted,omitempty"`
@@ -70,6 +71,11 @@ func loadOrInitShellState(stateDir, initialWebURL string) (*shellState, error) {
 		}
 		if st.Mode != modeWeb && st.Mode != modeLocal {
 			st.Mode = modeWeb
+		}
+		if loc, ok := parseStoredLocale(st.Locale); ok {
+			st.Locale = string(loc)
+		} else {
+			st.Locale = ""
 		}
 		if st.WebURL != "" {
 			if norm, err := wsclient.NormalizeServer(st.WebURL); err == nil {

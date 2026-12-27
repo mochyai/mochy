@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import logoMochy from '@/assets/logo_mochy.svg?raw'
 import { useAuth } from '@/features/auth'
 import { isApiClientError } from '@/shared/api/errors'
+import { useI18n, type AppLocale, type PlainMessageKey } from '@/shared/i18n'
 import { AlertCircle, Eye, EyeOff, Loader2 } from '@/shared/icons'
 import { consumeSpaLoginReturn } from '@/shared/lib/loginReturn'
 import BrandMark, { type BrandArt } from '@/shared/ui/BrandMark.vue'
@@ -11,6 +12,7 @@ import BrandMark, { type BrandArt } from '@/shared/ui/BrandMark.vue'
 const route = useRoute()
 const router = useRouter()
 const { loginWithPassword } = useAuth()
+const { t, locale, setLocalePreference } = useI18n()
 
 const siteMark: BrandArt = {
   svg: logoMochy,
@@ -21,39 +23,45 @@ const siteMark: BrandArt = {
 const password = ref('')
 const showPassword = ref(false)
 const submitting = ref(false)
-const errorMessage = ref('')
+const errorKey = ref<PlainMessageKey | null>(null)
 const passwordInputRef = ref<HTMLInputElement | null>(null)
+
+const switchLanguage = (target: AppLocale) => {
+  if (locale.value !== target) {
+    setLocalePreference(target)
+  }
+}
 
 onMounted(() => {
   passwordInputRef.value?.focus()
 })
 
 const clearInlineError = () => {
-  if (errorMessage.value) errorMessage.value = ''
+  if (errorKey.value) errorKey.value = null
 }
 
-const resolveErrorMessage = (err: unknown): string => {
+const resolveErrorKey = (err: unknown): PlainMessageKey => {
   if (isApiClientError(err)) {
     if (err.status === 401 || err.kind === 'unauthorized') {
-      return '密码不正确，请重试'
+      return 'login.errorWrongPassword'
     }
     if (err.status === 429) {
-      return '尝试过于频繁，请稍后再试'
+      return 'login.errorRateLimited'
     }
     if (err.status === 503) {
-      return '认证服务暂不可用，请稍后再试'
+      return 'login.errorServiceUnavailable'
     }
     if (err.kind === 'network' || err.kind === 'timeout') {
-      return '网络连接异常，请检查后重试'
+      return 'login.errorNetwork'
     }
   }
-  return '登录失败，请稍后重试'
+  return 'login.errorGeneric'
 }
 
 const handleSubmit = async () => {
   if (submitting.value || !password.value.trim()) return
   submitting.value = true
-  errorMessage.value = ''
+  errorKey.value = null
   try {
     await loginWithPassword(password.value)
     const dest = consumeSpaLoginReturn(
@@ -61,7 +69,7 @@ const handleSubmit = async () => {
     )
     await router.replace(dest)
   } catch (err) {
-    errorMessage.value = resolveErrorMessage(err)
+    errorKey.value = resolveErrorKey(err)
     await nextTick()
     passwordInputRef.value?.focus()
     passwordInputRef.value?.select()
@@ -78,16 +86,46 @@ const handleSubmit = async () => {
       aria-labelledby="mochy-login-title"
     >
       <div class="flex flex-col items-start">
-        <div class="h-12 w-12 overflow-hidden rounded-xl shadow-0">
-          <BrandMark :art="siteMark" context="tile" />
+        <div class="flex w-full items-start justify-between gap-3">
+          <div class="h-12 w-12 overflow-hidden rounded-xl shadow-0">
+            <BrandMark :art="siteMark" context="tile" />
+          </div>
+          <div
+            role="group"
+            :aria-label="t('login.languageSwitch')"
+            data-testid="login-language-switch"
+            class="inline-flex items-center gap-1 text-xs"
+          >
+            <button
+              type="button"
+              class="login-lang-btn rounded-md px-1.5 py-1 transition-colors"
+              :class="locale === 'zh-CN' ? 'font-medium text-ink' : 'text-ink-3 hover:text-ink-2'"
+              :aria-pressed="locale === 'zh-CN'"
+              @click="switchLanguage('zh-CN')"
+            >
+              {{ t('login.langZh') }}
+            </button>
+            <span class="text-ink-3 select-none" aria-hidden="true">/</span>
+            <button
+              type="button"
+              class="login-lang-btn rounded-md px-1.5 py-1 transition-colors"
+              :class="locale === 'en' ? 'font-medium text-ink' : 'text-ink-3 hover:text-ink-2'"
+              :aria-pressed="locale === 'en'"
+              @click="switchLanguage('en')"
+            >
+              {{ t('login.langEn') }}
+            </button>
+          </div>
         </div>
-        <h1 id="mochy-login-title" class="mt-4 text-base font-medium text-ink">登录 Mochy</h1>
-        <p class="mt-1 text-sm text-ink-2">输入访问密码以继续</p>
+        <h1 id="mochy-login-title" class="mt-4 text-base font-medium text-ink">
+          {{ t('login.title') }}
+        </h1>
+        <p class="mt-1 text-sm text-ink-2">{{ t('login.subtitle') }}</p>
       </div>
 
       <form class="mt-6 flex flex-col gap-4" @submit.prevent="handleSubmit">
         <div class="flex flex-col gap-2">
-          <label for="mochy-login-password" class="sr-only">访问密码</label>
+          <label for="mochy-login-password" class="sr-only">{{ t('login.passwordLabel') }}</label>
           <div class="relative flex items-center">
             <input
               id="mochy-login-password"
@@ -97,9 +135,9 @@ const handleSubmit = async () => {
               name="password"
               autocomplete="current-password"
               :disabled="submitting"
-              :aria-invalid="errorMessage ? 'true' : undefined"
-              :aria-describedby="errorMessage ? 'mochy-login-error' : undefined"
-              placeholder="访问密码"
+              :aria-invalid="errorKey ? 'true' : undefined"
+              :aria-describedby="errorKey ? 'mochy-login-error' : undefined"
+              :placeholder="t('login.passwordPlaceholder')"
               class="login-input surface-input h-10 w-full rounded-md pl-3 pr-11 text-sm text-ink placeholder:text-ink-3"
               @input="clearInlineError"
             />
@@ -107,7 +145,7 @@ const handleSubmit = async () => {
               type="button"
               class="login-reveal-btn absolute right-0 inline-flex h-10 w-10 items-center justify-center rounded-md text-ink-3 transition-colors hover:text-ink-2"
               :disabled="submitting"
-              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+              :aria-label="showPassword ? t('login.hidePassword') : t('login.showPassword')"
               :aria-pressed="showPassword"
               @click="showPassword = !showPassword"
             >
@@ -117,13 +155,13 @@ const handleSubmit = async () => {
           </div>
 
           <p
-            v-if="errorMessage"
+            v-if="errorKey"
             id="mochy-login-error"
             role="alert"
             class="flex items-center gap-2 text-xs text-danger-ink"
           >
             <AlertCircle :size="14" class="shrink-0" />
-            <span>{{ errorMessage }}</span>
+            <span>{{ t(errorKey) }}</span>
           </p>
         </div>
 
@@ -133,7 +171,7 @@ const handleSubmit = async () => {
           :disabled="submitting || !password.trim()"
         >
           <Loader2 v-if="submitting" :size="16" class="animate-spin" />
-          <span>{{ submitting ? '正在登录…' : '登录' }}</span>
+          <span>{{ submitting ? t('login.submitting') : t('login.submit') }}</span>
         </button>
       </form>
     </section>
@@ -158,7 +196,8 @@ const handleSubmit = async () => {
   cursor: not-allowed;
 }
 
-.login-reveal-btn:focus-visible {
+.login-reveal-btn:focus-visible,
+.login-lang-btn:focus-visible {
   outline: 2px solid var(--mark);
   outline-offset: -2px;
 }

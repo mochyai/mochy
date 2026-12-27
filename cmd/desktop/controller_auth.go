@@ -63,7 +63,7 @@ func (c *controller) initAuthHandoff() {
 		}
 		return hostui.NewScreen(c.w.ui).OpenURL(ctx, rawURL)
 	}
-	c.auth = newAuthHandoffManager(openBrowser, c.handleAuthComplete)
+	c.auth = newAuthHandoffManager(c.w.currentLocale, openBrowser, c.handleAuthComplete)
 }
 
 // interceptLoginNavigation decides whether a main-frame GET navigation to
@@ -138,12 +138,13 @@ func (c *controller) handleAuthComplete(webURL, handoff, verifier string) {
 	if !stillTarget {
 		return
 	}
-	html, err := renderAuthCompleteForm(wsclient.APIURL(webURL, "/auth/desktop/complete"), handoff, verifier)
+	loc := c.w.currentLocale()
+	html, err := renderAuthCompleteFormForLocale(loc, wsclient.APIURL(webURL, "/auth/desktop/complete"), handoff, verifier)
 	if err != nil {
 		slog.Error("desktop: render auth complete form", "err", err)
 		return
 	}
-	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
+	title := windowTitleForLocale(loc, modeWeb, webURL, c.defaultWebURL, false, "")
 	c.w.openAuthCompletePost(targetWin, html, title, c.remoteRuns())
 	c.syncMenus()
 }
@@ -160,7 +161,7 @@ func (c *controller) handleAuthFallbackInWindowLocked(targetWin application.Wind
 	if !stillTarget {
 		return
 	}
-	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
+	title := windowTitleForLocale(c.w.currentLocale(), modeWeb, webURL, c.defaultWebURL, false, "")
 	c.w.openAuthResultURL(targetWin, fallbackURL, title, c.remoteRuns(), func(win application.Window) {
 		c.permitInWindowNavForOS(runtime.GOOS, win, webURL)
 	})
@@ -217,7 +218,7 @@ func (c *controller) cancelAuthAndReload() {
 	if mode != modeWeb || webURL == "" {
 		return
 	}
-	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
+	title := windowTitleForLocale(c.w.currentLocale(), modeWeb, webURL, c.defaultWebURL, false, "")
 	c.w.openAuthResultURL(targetWin, webURL, title, c.remoteRuns(), nil)
 	c.syncMenus()
 }

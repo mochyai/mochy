@@ -4,6 +4,7 @@ const STORAGE_VERSION_KEY = `${STORAGE_NAMESPACE}:storage_version`
 
 const KEY_MAP = {
   theme: 'theme',
+  locale: 'locale',
   apiBaseUrl: 'api_base_url',
   chatModels: 'chat_models',
   providerData: 'provider_data',
@@ -39,6 +40,7 @@ const KEY_MAP = {
 
 const LEGACY_KEY_MAP: Record<keyof typeof KEY_MAP, string[]> = {
   theme: ['theme'],
+  locale: [],
   apiBaseUrl: ['devops_api_base_url'],
   chatModels: ['chat_models'],
   providerData: [],
@@ -146,8 +148,7 @@ const safeRemoveItem = (storage: Storage, key: string): void => {
 let migrated = false
 
 const migrateLegacyKeys = (storage: Storage): void => {
-  const storedVersion = safeGetItem(storage, STORAGE_VERSION_KEY)
-  if (storedVersion === String(STORAGE_VERSION)) {
+  if (safeGetItem(storage, STORAGE_VERSION_KEY) === String(STORAGE_VERSION)) {
     return
   }
 
@@ -172,16 +173,24 @@ const migrateLegacyKeys = (storage: Storage): void => {
 }
 
 const ensureMigration = (storage: Storage): void => {
-  if (migrated) {
+  if (migrated && safeGetItem(storage, STORAGE_VERSION_KEY) === String(STORAGE_VERSION)) {
     return
   }
   migrateLegacyKeys(storage)
   migrated = true
 }
 
+const isStorageEmpty = (storage: Storage): boolean => {
+  try {
+    return storage.length === 0
+  } catch {
+    return false
+  }
+}
+
 export const readAppStorage = (key: AppStorageKey): string | null => {
   const storage = getStorage(key, 'read')
-  if (!storage) {
+  if (!storage || isStorageEmpty(storage)) {
     return null
   }
   ensureMigration(storage)
@@ -199,7 +208,7 @@ export const writeAppStorage = (key: AppStorageKey, value: string): void => {
 
 export const removeAppStorage = (key: AppStorageKey): void => {
   const storage = getStorage(key, 'remove')
-  if (!storage) {
+  if (!storage || isStorageEmpty(storage)) {
     return
   }
   ensureMigration(storage)

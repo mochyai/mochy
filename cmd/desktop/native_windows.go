@@ -25,10 +25,11 @@ import (
 )
 
 var (
-	kernel32DLL            = syswindows.NewLazySystemDLL("kernel32.dll")
-	procPowerCreateRequest = kernel32DLL.NewProc("PowerCreateRequest")
-	procPowerSetRequest    = kernel32DLL.NewProc("PowerSetRequest")
-	procPowerClearRequest  = kernel32DLL.NewProc("PowerClearRequest")
+	kernel32DLL              = syswindows.NewLazySystemDLL("kernel32.dll")
+	procPowerCreateRequest   = kernel32DLL.NewProc("PowerCreateRequest")
+	procPowerSetRequest      = kernel32DLL.NewProc("PowerSetRequest")
+	procPowerClearRequest    = kernel32DLL.NewProc("PowerClearRequest")
+	procGetUserDefaultUILang = kernel32DLL.NewProc("GetUserDefaultUILanguage")
 )
 
 const (
@@ -264,4 +265,17 @@ func decodePlacement(b []byte) (w32.WINDOWPLACEMENT, bool) {
 // (windowsNavGuardJS) with deferred initial-URL navigation instead.
 func installLoginNavigationGuard(application.Window, loginNavigationGuard) func() {
 	return nil
+}
+
+// osPreferredLanguage maps the Windows user UI LANGID primary language to a
+// BCP 47 tag ("zh-CN" for LANG_CHINESE 0x04, "en" otherwise).
+func osPreferredLanguage() string {
+	r1, _, _ := procGetUserDefaultUILang.Call()
+	if r1 == 0 {
+		return ""
+	}
+	if (uint16(r1) & 0x03ff) == 0x0004 {
+		return string(localeZhCN)
+	}
+	return string(localeEn)
 }

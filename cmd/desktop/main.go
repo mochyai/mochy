@@ -149,32 +149,33 @@ func runWindowed(cfg config, args []string) error {
 	inst, err := claim(context.Background(), cfg, args)
 	if err != nil {
 		if code := exitCode(err); code != 0 {
-			msg := reason(cfg, err)
-			fmt.Fprintf(stderr, "desktop: %s\n", msg)
-			failAlone(msg, logs, code)
+			loc := resolveDesktopLocale("", os.Getenv, osPreferredLanguage)
+			fmt.Fprintf(stderr, "desktop: %s\n", reason(cfg, err))
+			failAlone(dialogReason(loc, cfg, err), logs, code, loc)
 		}
 		return err
 	}
 	st, cliDir, defURL, err := bootstrapShell(stateDir, cfg, os.Getenv)
 	if err != nil {
 		inst.Release()
-		msg := reason(cfg, err)
-		fmt.Fprintf(stderr, "desktop: %s\n", msg)
-		failAlone(msg, logs, 1)
+		loc := resolveDesktopLocale("", os.Getenv, osPreferredLanguage)
+		fmt.Fprintf(stderr, "desktop: %s\n", reason(cfg, err))
+		failAlone(dialogReason(loc, cfg, err), logs, 1, loc)
 		return err
 	}
+	loc := resolveDesktopLocale(st.Locale, os.Getenv, osPreferredLanguage)
 	onMetrics, stopPprof, err := startPprof(cfg.PprofAddr)
 	if err != nil {
 		inst.Release()
 		fmt.Fprintln(stderr, err)
-		failAlone(err.Error(), logs, 1)
+		failAlone(err.Error(), logs, 1, loc)
 		return err
 	}
 	defer stopPprof()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newWindows(ctx, cancel, stateDir, logs)
+	w := newWindows(ctx, cancel, stateDir, logs, loc, st.Locale)
 	ctrl := newController(ctx, cfg, stateDir, cliDir, defURL, st, loginEnv(ctx), w, onMetrics)
 	var serveErr error
 	served := make(chan struct{})
@@ -189,7 +190,7 @@ func runWindowed(cfg config, args []string) error {
 		serveErr = exitErr
 		if showDialog {
 			close(w.stopped)
-			w.fail(reason(cfg, err))
+			w.fail(dialogReason(w.currentLocale(), cfg, err))
 			os.Exit(code)
 		}
 		if exitErr != nil && !w.over() && runtime.GOOS == "darwin" {

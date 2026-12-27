@@ -10,6 +10,7 @@ import {
   normalizeApiError,
   type ApiErrorKind,
 } from '@/shared/api/errors'
+import { getActiveLocale } from '@/shared/i18n'
 
 export { touchRequestProgress }
 
@@ -217,10 +218,15 @@ export const fetchWithPolicy = async (
   init: RequestInit,
   policy?: FetchPolicy
 ): Promise<Response> => {
+  const headers = new Headers(init.headers)
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', getActiveLocale())
+  }
   return runWithPolicy(
     async (signal) => {
       const response = await transportFetch(input, {
         ...init,
+        headers,
         signal,
       })
 

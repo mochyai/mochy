@@ -71,6 +71,13 @@ type controller struct {
 
 func newController(parent context.Context, cfg config, stateDir, cliDir, defWebURL string, st *shellState, env func() localExecEnv, w *windows, onMetrics func(http.Handler)) *controller {
 	ctx, cancel := context.WithCancel(parent)
+	initLoc := w.currentLocale()
+	initPref := "system"
+	if savedLoc, ok := parseStoredLocale(st.Locale); ok {
+		initLoc = savedLoc
+		initPref = string(savedLoc)
+	}
+	w.setLocale(initLoc, initPref)
 	c := &controller{
 		ctx:           ctx,
 		cancel:        cancel,
@@ -94,6 +101,40 @@ func newController(parent context.Context, cfg config, stateDir, cliDir, defWebU
 	c.initAuthHandoff()
 	c.bootLocal = c.runLocalServer
 	return c
+}
+
+func (c *controller) syncWebLocale(loc desktopLocale, pref string) {
+	wantedPref, ok := normalizeLocalePref(pref)
+	if !ok {
+		wantedPref = "system"
+	}
+	wantedStored := ""
+	if wantedPref != "system" {
+		wantedStored = wantedPref
+	}
+
+	c.mu.Lock()
+	prevLoc := c.w.currentLocale()
+	changedState := c.state.Locale != wantedStored
+	if changedState {
+		c.state.Locale = wantedStored
+		if err := saveShellState(c.stateDir, c.state); err != nil {
+			slog.Warn("desktop: save locale", "err", err)
+		}
+	}
+	c.w.setLocale(loc, wantedPref)
+	mode := c.activeMode
+	onCard := c.curCard.active
+	c.mu.Unlock()
+
+	if prevLoc != loc {
+		if mode == modeLocal && !onCard {
+			c.w.updateWindowTitle(windowTitleForLocale(loc, modeLocal, "", "", false, ""))
+		}
+		c.syncMenus()
+	} else if changedState {
+		c.w.pushAllFrameSnapshots()
+	}
 }
 
 // run serves the single-instance control channel for the entire process
@@ -173,7 +214,7 @@ func (c *controller) enterLocalLocked() {
 	c.authWin = nil
 	c.clearInWindowAuthLocked()
 	c.mu.Unlock()
-	c.w.enterLocalPending(windowTitleFor(modeLocal, "", "", false, ""))
+	c.w.enterLocalPending(windowTitleForLocale(c.w.currentLocale(), modeLocal, "", "", false, ""))
 	c.syncMenus()
 
 	localCtx, cancel := context.WithCancel(c.ctx)
@@ -291,15 +332,17 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 		c.remote.beginPairing(c.ctx, webURL, c.pushPendingPairScript, c.handlePaired)
 	}
 
-	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
+	title := windowTitleForLocale(c.w.currentLocale(), modeWeb, webURL, c.defaultWebURL, false, "")
 	c.w.setWebMode(webURL, title, c.remoteRuns(), ensureWindow)
 	c.syncMenus()
 }
 
 func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg string, runs func(context.Context) (int, error)) {
+	loc := c.w.currentLocale()
 	nonce := newCardNonce()
 	html, err := renderConnectCard(connectCardData{
 		Mode:         cm,
+		Locale:       loc,
 		CurrentURL:   serverURL,
 		DefaultURL:   c.defaultWebURL,
 		ErrorMessage: errMsg,
@@ -312,15 +355,17 @@ func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg str
 	c.mu.Lock()
 	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg, nonce: nonce}
 	c.mu.Unlock()
-	title := windowTitleFor(modeWeb, serverURL, c.defaultWebURL, true, cm)
+	title := windowTitleForLocale(loc, modeWeb, serverURL, c.defaultWebURL, true, cm)
 	c.w.setWebCard(serverURL, cm, html, nonce, title, runs)
 	c.syncMenus()
 }
 
 func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL, errMsg string, single bool, target application.Window) {
+	loc := c.w.currentLocale()
 	nonce := newCardNonce()
 	html, err := renderConnectCard(connectCardData{
 		Mode:         cm,
+		Locale:       loc,
 		CurrentURL:   draftURL,
 		DefaultURL:   c.defaultWebURL,
 		ErrorMessage: errMsg,
@@ -334,7 +379,7 @@ func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL
 	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg, nonce: nonce}
 	activeURL := c.activeWebURL
 	c.mu.Unlock()
-	title := windowTitleFor(mode, activeURL, c.defaultWebURL, true, cm)
+	title := windowTitleForLocale(loc, mode, activeURL, c.defaultWebURL, true, cm)
 	c.w.showCardOverlay(cm, html, nonce, title, single, target)
 	c.syncMenus()
 }
@@ -350,6 +395,7 @@ func (c *controller) menuState() menuSnapshot {
 	onCard := c.curCard.active
 	cliDir := c.cliDir
 	c.mu.Unlock()
+	loc := c.w.currentLocale()
 	paired := hasServerPairing(c.stateDir, cliDir, webURL)
 	canOpen := false
 	if mode == modeWeb {
@@ -358,6 +404,7 @@ func (c *controller) menuState() menuSnapshot {
 		canOpen = c.w.localServing()
 	}
 	return menuSnapshot{
+		Locale:          loc,
 		Mode:            mode,
 		WebURL:          webURL,
 		ExecutorEnabled: enabled,

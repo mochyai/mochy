@@ -2,6 +2,7 @@ import { ReadableStream } from 'node:stream/web'
 import { config } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, vi } from 'vitest'
+import { initLocale } from '@/shared/i18n'
 
 // jsdom has no web streams, and the vmThreads pool does not leak Node's in.
 globalThis.ReadableStream ??= ReadableStream as typeof globalThis.ReadableStream
@@ -18,6 +19,16 @@ config.global.stubs = {
 // test — leaving e.g. matchMedia() returning undefined and crashing any
 // component that reads matchMedia(q).matches (useMediaQuery).
 const installBrowserApiMocks = () => {
+  if (typeof navigator !== 'undefined') {
+    Object.defineProperty(navigator, 'language', {
+      configurable: true,
+      value: 'zh-CN',
+    })
+    Object.defineProperty(navigator, 'languages', {
+      configurable: true,
+      value: ['zh-CN', 'zh'],
+    })
+  }
   if (typeof window !== 'undefined') {
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
@@ -76,14 +87,23 @@ const installLayoutMocks = () => {
   })
 }
 
+const resetTestLocale = () => {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem('eino_flow_ui:v1:locale')
+  }
+  initLocale()
+}
+
 // Reset Pinia + reinstall browser API mocks before each test.
 beforeEach(() => {
   if (typeof sessionStorage !== 'undefined') sessionStorage.clear()
   setActivePinia(createPinia())
   installBrowserApiMocks()
+  resetTestLocale()
   installLayoutMocks()
 })
 
 // Install once up-front too, for module-load-time access.
 installBrowserApiMocks()
+resetTestLocale()
 installLayoutMocks()

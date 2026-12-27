@@ -24,6 +24,9 @@ const frameActionMessageType = "mochy:frame-action"
 // chrome overlay via window.__mochyUpdateDesktopFrame(snap).
 type frameSnapshot struct {
 	OS              string          `json:"os"`
+	Locale          desktopLocale   `json:"locale,omitempty"`
+	LocalePref      string          `json:"localePref,omitempty"`
+	ExpectedOrigin  string          `json:"expectedOrigin,omitempty"`
 	Mode            shellMode       `json:"mode"`
 	WebURL          string          `json:"webURL"`
 	Host            string          `json:"host"`
@@ -37,13 +40,15 @@ type frameSnapshot struct {
 }
 
 // frameAction is a validated control action posted from the closed Shadow Root
-// chrome overlay or double-click/theme listeners.
+// chrome overlay or double-click/theme/locale listeners.
 type frameAction struct {
-	Type   string `json:"type"`
-	Token  string `json:"token"`
-	Action string `json:"action"`
-	Mode   string `json:"mode,omitempty"`
-	Dark   bool   `json:"dark,omitempty"`
+	Type       string `json:"type"`
+	Token      string `json:"token"`
+	Action     string `json:"action"`
+	Mode       string `json:"mode,omitempty"`
+	Dark       bool   `json:"dark,omitempty"`
+	Locale     string `json:"locale,omitempty"`
+	LocalePref string `json:"localePref,omitempty"`
 }
 
 func windowBackgroundColor(dark bool) application.RGBA {
@@ -189,18 +194,40 @@ func (w *windows) frameSnapshotFor(win application.Window, maximised, fullscreen
 	if mode == "" {
 		mode = modeLocal
 	}
+	loc := localeEn
+	if w.locale == localeZhCN {
+		loc = localeZhCN
+	}
+	localePref := w.localePref
+	if localePref == "" {
+		localePref = "system"
+	}
 	last := w.lastMenu
 	webURL := w.webURL
+	base := w.base
 	onCard := w.card.matchesWindow(win)
+	oneTime := w.oneTime.id != ""
 	hasMenu := w.hasMenu
-	canOpen := w.base != ""
+	canOpen := base != ""
 	if mode == modeWeb {
 		canOpen = webURL != ""
 	}
 	w.mu.Unlock()
 
+	expectedOrigin := ""
+	if !onCard && !oneTime {
+		if mode == modeWeb {
+			expectedOrigin = webOriginOf(webURL)
+		} else {
+			expectedOrigin = webOriginOf(base)
+		}
+	}
+
 	snap := frameSnapshot{
 		OS:             runtime.GOOS,
+		Locale:         loc,
+		LocalePref:     localePref,
+		ExpectedOrigin: expectedOrigin,
 		Mode:           mode,
 		WebURL:         webURL,
 		Host:           hostOf(webURL),
@@ -255,6 +282,13 @@ func (w *windows) pushFrameSnapshotAllOnMain() {
 	}
 }
 
+func (w *windows) pushAllFrameSnapshots() {
+	if w.app == nil {
+		return
+	}
+	w.post(w.pushFrameSnapshotAllOnMain)
+}
+
 func (w *windows) registerFrameHooks(win application.Window) {
 	push := func(*application.WindowEvent) { w.pushFrameSnapshotTo(win) }
 	for _, ev := range []events.WindowEventType{
@@ -290,6 +324,12 @@ func parseFrameActionForOS(goos, message, expectedToken string, originInfo *appl
 		"sync-bg", "edit-server", "toggle-executor", "pair-executor",
 		"reload", "new-window", "open-browser", "show-log":
 		return act, true
+	case "sync-locale":
+		if _, ok := parseStoredLocale(act.Locale); ok {
+			if _, pok := normalizeLocalePref(act.LocalePref); pok {
+				return act, true
+			}
+		}
 	case "switch-mode":
 		if act.Mode == string(modeWeb) || act.Mode == string(modeLocal) {
 			return act, true
@@ -298,7 +338,7 @@ func parseFrameActionForOS(goos, message, expectedToken string, originInfo *appl
 	return frameAction{}, false
 }
 
-func (w *windows) handleFrameAction(win application.Window, act frameAction) {
+func (w *windows) handleFrameAction(win application.Window, act frameAction, originInfo *application.OriginInfo) {
 	switch act.Action {
 	case "win-minimise":
 		if win != nil {
@@ -326,6 +366,17 @@ func (w *windows) handleFrameAction(win application.Window, act frameAction) {
 		if win != nil {
 			dark := act.Dark
 			w.post(func() { win.SetBackgroundColour(windowBackgroundColor(dark)) })
+		}
+	case "sync-locale":
+		loc, ok := parseStoredLocale(act.Locale)
+		expectedOrigin := w.activeAppOriginForWindow(win)
+		if !ok || expectedOrigin == "" || !mainFrameMatchesOrigin(runtime.GOOS, originInfo, expectedOrigin) {
+			return
+		}
+		if w.ctrl != nil {
+			w.ctrl.syncWebLocale(loc, act.LocalePref)
+		} else {
+			w.setLocale(loc, act.LocalePref)
 		}
 	case "switch-mode":
 		w.onMenuSwitchMode(shellMode(act.Mode))

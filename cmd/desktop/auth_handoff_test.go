@@ -61,6 +61,7 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 	defer srv.Close()
 
 	mgr := newAuthHandoffManager(
+		func() desktopLocale { return localeZhCN },
 		func(_ context.Context, rawURL string) error {
 			mu.Lock()
 			openedBrowser = rawURL
@@ -142,7 +143,7 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 func TestRenderAuthCompleteForm(t *testing.T) {
 	t.Parallel()
 	const action = "https://mochy.example.com/api/auth/desktop/complete"
-	html, err := renderAuthCompleteForm(action, `hf"<&1`, `ver"<&2`)
+	html, err := renderAuthCompleteFormForLocale(localeZhCN, action, `hf"<&1`, `ver"<&2`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +172,7 @@ func TestAuthHandoffOldServerReturnsErrorAndClosesListener(t *testing.T) {
 	defer srv.Close()
 
 	mgr := newAuthHandoffManager(
+		func() desktopLocale { return localeZhCN },
 		func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
 		func(string, string, string) { t.Error("must not complete on 404") },
 	)
