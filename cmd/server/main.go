@@ -135,7 +135,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	opt := wire.Options{Extension: cfg.Extension, Version: version, Deploy: cfg.Deploy, SkillsDirs: cfg.SkillsDirs,
 		SiteURL: cfg.SiteURL, BaseURL: cfg.BaseURL, ModelAttachmentKey: cfg.ModelAttachmentKey, ModelEdge: cfg.ModelEdge,
 		Web: webDefault, Memory: cfg.Memory, Titles: cfg.Titles, Machines: cfg.Machines, TrustedProxies: cfg.TrustedProxies,
-		ModelCatalogURL: catalogsync.ResolveURL(cfg.ModelCatalogURL), OTLP: cfg.OTLP}
+		ModelCatalogURL: catalogsync.ResolveURL(cfg.ModelCatalogURL), OTLP: cfg.OTLP, Push: cfg.Push}
 	if cfg.FrontendDir != "" {
 		opt.Frontend = os.DirFS(cfg.FrontendDir)
 	}
@@ -159,7 +159,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		logger.Info("server: serving", "addr", r.RT.Addr(), "version", version, "form", plan.Form,
 			"engine", plan.Engine, "hints", plan.Hints, "blob", plan.Blob, "blob_public_url", r.Caps.BlobPublicURL,
 			"identity", r.Caps.Identity, "sandbox", plan.Sandbox, "web_search", r.Caps.WebSearch,
-			"memory", r.Caps.Memory, "pairing", r.Caps.Pairing,
+			"memory", r.Caps.Memory, "pairing", r.Caps.Pairing, "push", r.Caps.Push,
 			"default_model", cfg.Deploy.DefaultModel, "deploy_channels", len(cfg.Deploy.Channels), "skills_dirs", cfg.SkillsDirs,
 			"frontend", cfg.FrontendDir, "log_file", logFile.Path, "pprof", pprofAddr, "metrics", metricsAddr, "otlp", cfg.OTLP.RedactedEndpoint())
 		a := announcement{Addr: r.RT.Addr()}
@@ -194,7 +194,7 @@ func builtinProvider(cfg config, clk kernel.Clock, log *slog.Logger) func(domain
 		return nil
 	}
 	return func(_ domain.RawConfig, d identity.BuiltinDeps) (app.IdentityProvider, error) {
-		p, err := builtin.New(*cfg.Builtin, builtin.Deps{Sessions: d.Sessions, Clock: clk, Log: log})
+		p, err := builtin.New(*cfg.Builtin, builtin.Deps{Sessions: d.Sessions, States: d.LoginStates, Clock: clk, Log: log})
 		if err != nil {
 			return app.IdentityProvider{}, err
 		}

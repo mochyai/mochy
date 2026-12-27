@@ -36,6 +36,9 @@ func (l *loops) Start(ctx context.Context) {
 	if l.stack.ResolveWorld != nil {
 		bgRuns = append(bgRuns, l.stack.ResolveWorld.WatchHints)
 	}
+	if l.stack.Push != nil {
+		bgRuns = append(bgRuns, l.stack.Push.WatchRevocations)
+	}
 	for _, run := range bgRuns {
 		l.bg.Add(1)
 		go func() {

@@ -98,11 +98,17 @@ func TestSharedApprovalAnswerClearsActivityAwaitingInput(t *testing.T) {
 		}
 		act := actapp.Binder(activitydata.New(db).Bind)
 		mem := newFakeDB()
+		var opened []domain.QuestionID
 		qs := NewQuestions(QuestionDeps{
 			Tx: db, Process: db.Process(), Clock: clk, Activity: act, Exec: exec, Work: wq,
 			Bind: func(_ store.Tx, s FactSink) Repos {
 				return Repos{Items: fakeItems{mem}, Questions: fakeQuestions{mem}, Presence: fakePresence{mem}, Facts: s}
 			},
+			OnOpened: []OnQuestionOpened{func(_ context.Context, tx store.Tx, q domain.Question) error {
+				id := q.ID()
+				tx.OnCommit(func() { opened = append(opened, id) })
+				return nil
+			}},
 		})
 
 		// Open the branch entry and mark run r1 active in activity, and start r1's root execution.
@@ -156,6 +162,10 @@ func TestSharedApprovalAnswerClearsActivityAwaitingInput(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+		}
+
+		if len(opened) != 1 || opened[0] != firstID {
+			t.Fatalf("OnOpened fired for %v, want only [%s]", opened, firstID)
 		}
 
 		v := domain.Approve(domain.ScopeSession)

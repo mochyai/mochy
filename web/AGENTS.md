@@ -56,7 +56,7 @@ bun run test:coverage                                        # 全量测试及�
 | 要做的事 | 先读 |
 |---|---|
 | 改某个功能的行为（流式、滚动、输入框、导航、会话树、工具卡、运行与停止、会话列表、设置） | `docs/behavior/README.md` 里对应的一篇：已定的行为、为什么、代码在哪、哪些测试守着 |
-| 任何视觉改动、新组件 | `docs/design-system.md` |
+| 任何视觉改动、新组件 | `docs/design-system.md`（与 iOS/Android 跨端一致规则见 `../docs/mobile-design-system.md`） |
 | 动效、过渡、流式呈现 | `docs/motion.md` |
 | 放在哪个目录、能依赖什么 | `docs/conventions/COMPONENT_CONVENTIONS.md`、`src/test/architecture.test.ts` |
 | 测试、门禁、性能、差分 | `docs/verification.md` |

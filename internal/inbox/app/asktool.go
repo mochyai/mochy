@@ -162,5 +162,13 @@ func (q *Questions) startQuestion(ctx context.Context, tx store.Tx, ref AskRef, 
 	}
 	_, _, err = q.d.Work.EnqueueTx(ctx, tx, workapp.EnqueueReq{Kind: KindQuestionTimeout,
 		Key: workdomain.DedupeKey(id), Payload: []byte(id), Due: w.Question.Deadline(w.Presence)})
-	return err
+	if err != nil {
+		return err
+	}
+	for _, fn := range q.d.OnOpened {
+		if err := fn(ctx, tx, w.Question); err != nil {
+			return err
+		}
+	}
+	return nil
 }

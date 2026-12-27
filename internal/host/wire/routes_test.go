@@ -2,6 +2,12 @@ package wire
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +18,9 @@ import (
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/host/httpapi"
 	"github.com/mochyai/mochy/internal/identity"
+	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/push/apns"
+	"github.com/mochyai/mochy/internal/push/relay"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
@@ -38,6 +47,26 @@ func tag(name string) func(http.Handler) http.Handler {
 	}
 }
 
+func testPushConfig(t *testing.T) *PushConfig {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &PushConfig{
+		APNs: &apns.Config{
+			KeyID:         "TESTKEY123",
+			TeamID:        "TESTTEAM12",
+			BundleID:      "ai.mochy.ios",
+			PrivateKeyPEM: kernel.NewSecret(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))),
+		},
+	}
+}
+
 func buildFullStack(t *testing.T) *stack {
 	t.Helper()
 	db, err := sqlite.Open(t.Context(), matrix.Storage(t, store.EngineSQLite, Migrations()), Migrations())
@@ -54,6 +83,7 @@ func buildFullStack(t *testing.T) *stack {
 	plan.Sandbox = hostdomain.SandboxDocker
 	opt := memoryOn()
 	opt.Machines = &Machines{}
+	opt.Push = testPushConfig(t)
 	s, err := buildStack(t.Context(), db, testKeys(t), plan, cat, opt, "", nil, nil)
 	if err != nil {
 		t.Fatalf("buildStack: %v", err)
@@ -184,6 +214,9 @@ func TestNativeMuxRouting(t *testing.T) {
 		{"GET", "/api/memory/readiness", "rest"},
 		{"GET", "/api/memory/sections", "rest"},
 		{"DELETE", "/api/memory", "rest"},
+		{"PUT", "/api/push/devices/d1", "rest"},
+		{"DELETE", "/api/push/devices/d1", "rest"},
+		{"PUT", "/api/push/branches/b1/live-activity", "rest"},
 		{"GET", "/api/agents", "rest"},
 		{"POST", "/api/agents", "rest"},
 		{"GET", "/api/agents/a1", "rest"},
@@ -281,6 +314,7 @@ func TestDisabledOptionalSlicesReturnJSONNotFound(t *testing.T) {
 	t.Parallel()
 	s := buildFullStack(t)
 	s.Memory = nil
+	s.Push = nil
 	s.Capture.Upload = nil
 	s.Environments = nil
 	s.Machine.Daemon = nil
@@ -298,6 +332,9 @@ func TestDisabledOptionalSlicesReturnJSONNotFound(t *testing.T) {
 		{"GET", "/api/memory/readiness", true},
 		{"GET", "/api/memory/sections", true},
 		{"DELETE", "/api/memory", true},
+		{"PUT", "/api/push/devices/d1", true},
+		{"DELETE", "/api/push/devices/d1", true},
+		{"PUT", "/api/push/branches/b1/live-activity", true},
 		{"GET", "/api/experience/consent", false},
 		{"PUT", "/api/experience/turns/t1", true},
 		{"GET", "/api/experience/recordings", true},
@@ -336,4 +373,70 @@ func TestDisabledOptionalSlicesReturnJSONNotFound(t *testing.T) {
 				c.method, c.path, rec.Code, rec.Header().Get("Middleware"), rec.Body.String())
 		}
 	}
+}
+
+func TestPushRelayRouteAndModes(t *testing.T) {
+	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
+		plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
+
+		// 1. Direct APNs without ServeRelay: push enabled, /api/push/relay disabled (hits session auth).
+		apnsOnly := testPushConfig(t)
+		rt, err := New(catalog(nil), nil, &keyStore{}, Options{Push: apnsOnly}).Assemble(t.Context(), plan, db, booting)
+		if err != nil {
+			t.Fatalf("Assemble(apns only): %v", err)
+		}
+		rec := httptest.NewRecorder()
+		rt.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, relay.Path, strings.NewReader(`{}`)))
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid or expired token") {
+			t.Fatalf("disabled %s = %d %s, want session 401 behind Rest", relay.Path, rec.Code, rec.Body.String())
+		}
+
+		// 2. Direct APNs + ServeRelay: /api/push/relay mounted publicly with its own bearer check.
+		apnsServe := testPushConfig(t)
+		apnsServe.ServeRelay = &relay.ServerConfig{BearerToken: kernel.NewSecret("relay-tok")}
+		rtServe, err := New(catalog(nil), nil, &keyStore{}, Options{Push: apnsServe}).Assemble(t.Context(), plan, db, booting)
+		if err != nil {
+			t.Fatalf("Assemble(apns+serve): %v", err)
+		}
+		rec = httptest.NewRecorder()
+		rtServe.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, relay.Path, strings.NewReader(`{}`)))
+		if rec.Code != http.StatusUnauthorized || strings.TrimSpace(rec.Body.String()) != `{"error":"unauthorized"}` {
+			t.Fatalf("mounted %s without bearer = %d %s, want relay 401", relay.Path, rec.Code, rec.Body.String())
+		}
+		req := httptest.NewRequest(http.MethodPost, relay.Path, strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer relay-tok")
+		rec = httptest.NewRecorder()
+		rtServe.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("mounted %s with bearer and empty body = %d %s, want 400", relay.Path, rec.Code, rec.Body.String())
+		}
+
+		// 3. Relay client mode: capabilities reports push=true and /api/push/relay is not mounted.
+		relayOpt := Options{Push: &PushConfig{Relay: &relay.ClientConfig{EndpointURL: "https://relay.example.com"}}}
+		rtRelay, err := New(catalog(nil), nil, &keyStore{}, relayOpt).Assemble(t.Context(), plan, db, booting)
+		if err != nil {
+			t.Fatalf("Assemble(relay client): %v", err)
+		}
+		capRec := httptest.NewRecorder()
+		rtRelay.Handler().ServeHTTP(capRec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+		if !strings.Contains(capRec.Body.String(), `"push":true`) {
+			t.Fatalf("relay client capabilities = %s, want push:true", capRec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		rtRelay.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, relay.Path, strings.NewReader(`{}`)))
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid or expired token") {
+			t.Fatalf("relay client %s = %d %s, want session 401 (relay route disabled)", relay.Path, rec.Code, rec.Body.String())
+		}
+
+		// 4. Invalid combinations rejected with ErrInvalidConfig.
+		both := testPushConfig(t)
+		both.Relay = &relay.ClientConfig{EndpointURL: "https://relay.example.com"}
+		if _, err := New(catalog(nil), nil, &keyStore{}, Options{Push: both}).Assemble(t.Context(), plan, db, booting); !errors.Is(err, hostdomain.ErrInvalidConfig) {
+			t.Fatalf("APNs+Relay err = %v, want ErrInvalidConfig", err)
+		}
+		serveNoAPNs := &PushConfig{ServeRelay: &relay.ServerConfig{}}
+		if _, err := New(catalog(nil), nil, &keyStore{}, Options{Push: serveNoAPNs}).Assemble(t.Context(), plan, db, booting); !errors.Is(err, hostdomain.ErrInvalidConfig) {
+			t.Fatalf("ServeRelay without APNs err = %v, want ErrInvalidConfig", err)
+		}
+	})
 }

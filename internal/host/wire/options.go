@@ -2,18 +2,22 @@ package wire
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"time"
 
 	filesapp "github.com/mochyai/mochy/internal/files/app"
+	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/hostui"
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/obs/otlp"
+	"github.com/mochyai/mochy/internal/push/apns"
+	"github.com/mochyai/mochy/internal/push/relay"
 	titlesdomain "github.com/mochyai/mochy/internal/titles/domain"
 	toolsapp "github.com/mochyai/mochy/internal/tools/app"
 )
@@ -94,4 +98,43 @@ type Options struct {
 	// spans. Nil keeps tracing local-only (W3C traceparent propagation and
 	// trace_id/span_id log correlation with zero outbound export).
 	OTLP *otlp.Config
+	// Push, when non-nil, enables native iOS APNs device push and Live Activity
+	// delivery (direct APNs or via a self-hosted wake relay). Nil leaves push
+	// completely off (+0 SQL statements per round).
+	Push *PushConfig
+}
+
+// PushConfig configures push delivery for a deployment: either direct APNs
+// credentials (optionally also hosting the stateless wake relay endpoint) or an
+// outbound stateless wake relay client. APNs and Relay are mutually exclusive,
+// and ServeRelay requires APNs.
+type PushConfig struct {
+	APNs       *apns.Config
+	Relay      *relay.ClientConfig
+	ServeRelay *relay.ServerConfig
+}
+
+// Validate checks that the push delivery configuration is internally
+// consistent and that its selected sub-configuration is valid.
+func (c *PushConfig) Validate() error {
+	if c == nil || (c.APNs == nil && c.Relay == nil && c.ServeRelay == nil) {
+		return nil
+	}
+	if c.APNs != nil && c.Relay != nil {
+		return fmt.Errorf("%w: push cannot enable both APNs and relay client", hostdomain.ErrInvalidConfig)
+	}
+	if c.ServeRelay != nil && c.APNs == nil {
+		return fmt.Errorf("%w: push relay server requires APNs credentials", hostdomain.ErrInvalidConfig)
+	}
+	if c.APNs != nil {
+		if err := apns.Check(*c.APNs); err != nil {
+			return fmt.Errorf("%w: push: %w", hostdomain.ErrInvalidConfig, err)
+		}
+	}
+	if c.Relay != nil {
+		if err := relay.CheckClientConfig(*c.Relay); err != nil {
+			return fmt.Errorf("%w: push: %w", hostdomain.ErrInvalidConfig, err)
+		}
+	}
+	return nil
 }

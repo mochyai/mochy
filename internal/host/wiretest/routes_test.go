@@ -34,6 +34,7 @@ import (
 	identitydomain "github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
+	"github.com/mochyai/mochy/internal/push/relay"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
@@ -329,7 +330,11 @@ func assembleInteractiveAdmin(t *testing.T, db store.DB) app.Runtime {
 	}
 	mem := memorydomain.DefaultConfig()
 	mem.Enabled = true
-	rt, err := wire.New(cat, nil, nil, wire.Options{Memory: mem, Machines: &wire.Machines{}}).
+	rt, err := wire.New(cat, nil, nil, wire.Options{
+		Memory:   mem,
+		Machines: &wire.Machines{},
+		Push:     &wire.PushConfig{Relay: &relay.ClientConfig{EndpointURL: "https://relay.example.com"}},
+	}).
 		Assemble(t.Context(), plan, db, func() app.Readiness { return app.Readiness{Ready: true, State: string(domain.StateServing)} })
 	if err != nil {
 		t.Fatal(err)

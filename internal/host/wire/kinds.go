@@ -6,6 +6,8 @@ import (
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	memoryworker "github.com/mochyai/mochy/internal/memory/worker"
 	monitorworker "github.com/mochyai/mochy/internal/monitor/worker"
+	pushapp "github.com/mochyai/mochy/internal/push/app"
+	pushworker "github.com/mochyai/mochy/internal/push/worker"
 	titlesapp "github.com/mochyai/mochy/internal/titles/app"
 	titlesworker "github.com/mochyai/mochy/internal/titles/worker"
 	"log/slog"
@@ -52,6 +54,8 @@ type Jobs struct {
 	// monitor.stream, one attempt following a stream monitor, and
 	// monitor.purge.
 	Monitor monitorworker.Monitors
+	// Push runs push.deliver; nil registers none.
+	Push *pushapp.Service
 	// Titles runs titles.summarize; nil registers none.
 	Titles *titlesapp.Service
 	// Machine is machine.sweep, when user machines are on.
@@ -74,11 +78,15 @@ func (j Jobs) kinds(reg *workapp.Registry) []workapp.KindReg {
 	if j.Titles != nil {
 		titles = titlesworker.Kinds(j.Titles)
 	}
+	var push []workapp.KindReg
+	if j.Push != nil {
+		push = pushworker.Kinds(j.Push)
+	}
 	var envSweep []workapp.KindReg
 	if j.EnvSweep != nil {
 		envSweep = envworker.Kinds(j.EnvSweep, j.Clock, j.EnvPreSweep)
 	}
-	return slices.Concat(memory, titles, j.Machine, envSweep,
+	return slices.Concat(memory, titles, push, j.Machine, envSweep,
 		runworker.Kinds(j.Attempts, j.Wakes, j.Await, j.Clock),
 		runworker.PurgeKinds(j.Purge, j.Clock),
 		inboxworker.Kinds(j.Questions),

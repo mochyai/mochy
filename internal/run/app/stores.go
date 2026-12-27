@@ -67,6 +67,8 @@ type Stores struct {
 	RunEnded []OnRunEnded
 	// RunStarted are the reactions host registers on run's "run started" point.
 	RunStarted []OnRunStarted
+	// QuestionOpened are the reactions host registers on inbox's "question opened" point.
+	QuestionOpened []inboxapp.OnQuestionOpened
 	// Metrics records run lifecycle counters and histograms; nil disables recording.
 	Metrics *obs.Metrics
 }
@@ -98,7 +100,7 @@ type Binder func(tx store.Tx) RunRepos
 // message makes.
 func (s Stores) Questions() *inboxapp.Questions {
 	return inboxapp.NewQuestions(inboxapp.QuestionDeps{Tx: s.Tx, Process: s.Process, Clock: s.Clock, Bind: s.Inbox.Bind,
-		Activity: s.Activity, Exec: s.Exec, Work: s.Work})
+		Activity: s.Activity, Exec: s.Exec, Work: s.Work, OnOpened: s.QuestionOpened})
 }
 
 // Loop are s's stores as the attempt's writes take them: run's own Txs

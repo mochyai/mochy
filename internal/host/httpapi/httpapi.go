@@ -55,6 +55,10 @@ type Config struct {
 	// /api/machine/ with /api stripped and without Rest: a daemon has no
 	// account, it signs with its key. nil serves none.
 	Daemon http.Handler
+	// PushRelay is the stateless push wake relay endpoint served at
+	// POST /api/push/relay without session authentication (it enforces its own
+	// optional bearer token and per-IP rate limit). nil omits the route.
+	PushRelay http.Handler
 	// Preview serves isolated web preview origins when PreviewHost(r.Host) is
 	// true. Dispatched before cors(), /api/, and the SPA frontend so preview
 	// hosts never fall through to the main app.
@@ -143,6 +147,7 @@ type caps struct {
 	CloudSpace         bool     `json:"cloud_space"`
 	Memory             bool     `json:"memory"`
 	MachinesEnabled    bool     `json:"machines_enabled"`
+	Push               bool     `json:"push"`
 	Extensions         []string `json:"extensions,omitempty"`
 }
 
@@ -180,6 +185,7 @@ func capsView(c domain.Capabilities) caps {
 		CloudSpace:         c.CloudSpace,
 		Memory:             c.Memory,
 		MachinesEnabled:    c.MachinesEnabled,
+		Push:               c.Push,
 		Extensions:         c.Extensions,
 	}
 }

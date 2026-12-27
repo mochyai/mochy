@@ -4,10 +4,12 @@ import (
 	"context"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	monitorapp "github.com/mochyai/mochy/internal/monitor/app"
+	pushapp "github.com/mochyai/mochy/internal/push/app"
 	titlesapp "github.com/mochyai/mochy/internal/titles/app"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"strconv"
 	"sync"
 
@@ -120,6 +122,8 @@ type stack struct {
 	// Memory is nil where the deployment has memory off.
 	Memory    *memoryapp.Service
 	Monitor   *monitorapp.Service
+	Push      *pushapp.Service
+	PushRelay http.Handler
 	Titles    *titlesapp.Service
 	memoryDir string
 
@@ -274,6 +278,13 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	if opt.Titles.Enabled {
 		tx.RunStarted = append(tx.RunStarted, s.Titles.OnRunStarted)
 		tx.RunEnded = append(tx.RunEnded, s.Titles.OnRunEnded)
+	}
+	if err = s.buildPush(opt.Push); err != nil {
+		return nil, err
+	}
+	if s.Push != nil {
+		tx.RunEnded = append(tx.RunEnded, s.Push.OnRunEnded)
+		tx.QuestionOpened = append(tx.QuestionOpened, s.Push.OnQuestionOpened)
 	}
 	if err = s.buildUseCases(ctx, tx, plan, opt, terminal); err != nil {
 		return nil, err

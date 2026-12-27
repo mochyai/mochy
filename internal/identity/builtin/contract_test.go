@@ -104,10 +104,41 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
+type fakeStates struct {
+	mu   sync.Mutex
+	rows map[string]identity.LoginState
+	down bool
+}
+
+func (s *fakeStates) Put(_ context.Context, state string, st identity.LoginState, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.down {
+		return fmt.Errorf("states: %w", identity.ErrUndetermined)
+	}
+	s.rows[state] = st
+	return nil
+}
+
+func (s *fakeStates) Take(_ context.Context, state string, now time.Time) (identity.LoginState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.down {
+		return identity.LoginState{}, fmt.Errorf("states: %w", identity.ErrUndetermined)
+	}
+	st, ok := s.rows[state]
+	delete(s.rows, state)
+	if !ok || !now.Before(st.ExpiresAt) {
+		return identity.LoginState{}, identity.ErrRejected
+	}
+	return st, nil
+}
+
 type rig struct {
 	t        *testing.T
 	clock    *logicalclock.Clock
 	sessions *fakeSessions
+	states   *fakeStates
 	logs     *syncBuffer
 	p        *builtin.Provider
 }
@@ -119,6 +150,7 @@ func newRig(t *testing.T, edit ...func(*builtin.Config)) *rig {
 		t:        t,
 		clock:    clk,
 		sessions: &fakeSessions{clock: clk, rows: map[string]sessionRow{}},
+		states:   &fakeStates{rows: map[string]identity.LoginState{}},
 		logs:     &syncBuffer{},
 	}
 	g.p = g.provider(edit...)
@@ -133,6 +165,7 @@ func (g *rig) provider(edit ...func(*builtin.Config)) *builtin.Provider {
 	}
 	p, err := builtin.New(cfg, builtin.Deps{
 		Sessions: g.sessions,
+		States:   g.states,
 		Clock:    g.clock,
 		Log:      slog.New(slog.NewTextHandler(g.logs, nil)),
 	})

@@ -71,3 +71,39 @@ func TestIdleKeysAreForgotten(t *testing.T) {
 		t.Fatalf("%d keys kept, want only the fresh one", len(l.keys))
 	}
 }
+
+func TestTrackedKeysStrictlyBoundedUnderFlood(t *testing.T) {
+	c := &clock{now: time.Unix(1_000, 0)}
+	l := New(c, 1, time.Minute)
+
+	const total = maxTrackedKeys + 500
+	for i := range total {
+		c.now = c.now.Add(time.Millisecond)
+		if !l.Allow("ip-" + strconv.Itoa(i)) {
+			t.Fatalf("first request for distinct key %d was rejected", i)
+		}
+		if len(l.keys) > maxTrackedKeys {
+			t.Fatalf("after %d keys, map size = %d > maxTrackedKeys (%d)", i+1, len(l.keys), maxTrackedKeys)
+		}
+	}
+	if len(l.keys) != maxTrackedKeys {
+		t.Fatalf("map size = %d, want %d", len(l.keys), maxTrackedKeys)
+	}
+	// Oldest keys were evicted while the newest keys remain tracked with spent budgets.
+	if _, ok := l.keys["ip-0"]; ok {
+		t.Fatal("oldest key ip-0 should have been evicted")
+	}
+	newest := "ip-" + strconv.Itoa(total-1)
+	if l.Allow(newest) {
+		t.Fatalf("newest key %s should still be tracked and rate-limited", newest)
+	}
+
+	// Advancing past two windows sweeps idle keys before evicting active ones.
+	c.now = c.now.Add(2 * time.Minute)
+	if !l.Allow("after-idle") {
+		t.Fatal("fresh key after idle window rejected")
+	}
+	if len(l.keys) != 1 {
+		t.Fatalf("after idle sweep, map size = %d, want 1", len(l.keys))
+	}
+}

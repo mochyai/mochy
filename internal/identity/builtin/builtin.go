@@ -30,6 +30,9 @@ const ID = "builtin"
 // browser sessions across restarts.
 const SessionCookie = "mochy_session"
 
+// StateTTL is how long a native PKCE authorize request stays valid for login.
+const StateTTL = 10 * time.Minute
+
 // Issuer and Subject match identity/local's sole owner so data ownership
 // stays continuous when toggling MOCHY_PASSWORD on a single-user deployment;
 // DisplayName is the initial profile name filled on first login.
@@ -59,6 +62,7 @@ type Config struct {
 // Deps are the provider's collaborators.
 type Deps struct {
 	Sessions identity.Sessions
+	States   identity.LoginStates
 	Clock    kernel.Clock
 	Log      *slog.Logger
 }
@@ -71,6 +75,7 @@ type Provider struct {
 	site         string
 	cookieSecure bool
 	sessions     identity.Sessions
+	states       identity.LoginStates
 	clock        kernel.Clock
 	log          *slog.Logger
 	limiter      failureLimiter
@@ -86,13 +91,13 @@ func Check(cfg Config) error {
 	return nil
 }
 
-// New builds a Provider; Password, Sessions, and Clock are required.
+// New builds a Provider; Password, Sessions, States, and Clock are required.
 func New(cfg Config, d Deps) (*Provider, error) {
 	if err := Check(cfg); err != nil {
 		return nil, err
 	}
-	if d.Sessions == nil || d.Clock == nil {
-		return nil, fmt.Errorf("%w: sessions and clock are required", ErrConfig)
+	if d.Sessions == nil || d.States == nil || d.Clock == nil {
+		return nil, fmt.Errorf("%w: sessions, login states, and clock are required", ErrConfig)
 	}
 	log := d.Log
 	if log == nil {
@@ -108,6 +113,7 @@ func New(cfg Config, d Deps) (*Provider, error) {
 		site:         identity.SiteOrigin(cfg.SiteURL),
 		cookieSecure: cfg.CookieSecure,
 		sessions:     d.Sessions,
+		states:       d.States,
 		clock:        d.Clock,
 		log:          log,
 		limiter:      newFailureLimiter(d.Clock.Now()),

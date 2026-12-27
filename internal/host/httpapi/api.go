@@ -79,6 +79,9 @@ func apiMux(c Config) (http.Handler, *http.ServeMux) {
 	if c.Daemon != nil {
 		mux.Handle("/api/machine/", http.StripPrefix("/api", c.Daemon))
 	}
+	if c.PushRelay != nil {
+		mux.Handle("POST /api/push/relay", c.PushRelay)
+	}
 	var streamH, stream405, restH http.Handler
 	if c.NativeStream != nil {
 		stripped := http.StripPrefix("/api", c.NativeStream)
