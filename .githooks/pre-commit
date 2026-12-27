@@ -14,7 +14,9 @@ bash "$root/scripts/guard/shape.sh"
 # Only the grep rules: deadcode and single_impl type-check the whole module (seconds, gigabytes,
 # a network fetch on first use); archtest's TestGuard and CI run them.
 bash "$root/scripts/guard/ratchet.sh" --quick
-# The frontend in web/ runs its own guards.
-if [ -x "$root/web/.githooks/pre-commit" ]; then
-  "$root/web/.githooks/pre-commit"
-fi
+# Sub-modules (e.g. web/, mobile clients) run their own hooks when present.
+for hook in "$root"/*/.githooks/pre-commit; do
+  if [ -x "$hook" ]; then
+    "$hook"
+  fi
+done

@@ -6,6 +6,8 @@ import subprocess
 import sys
 
 WEB_WORKFLOWS = {".github/workflows/web.yml", ".github/workflows/frontend.yml"}
+MOBILE_PREFIXES = ("ios/", "android/")
+MOBILE_WORKFLOWS = {".github/workflows/ios.yml", ".github/workflows/android.yml"}
 WEB_FIXTURES = {
     "internal/agent/domain/testdata/run-overrides.json",
     "internal/run/httpapi/testdata/web-messages.json",
@@ -23,12 +25,17 @@ def prose(path):
     if path in {"README.md", "CONTRIBUTING.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md"}:
         return True
     parent, _, name = path.rpartition("/")
-    return (parent in {"docs", "docs/architecture", "docs/knowledge"}
+    return (parent in {"docs", "docs/architecture", "docs/knowledge",
+                       "docs/ios-ui-spec", "docs/android-ui-spec"}
             and name.endswith(".md") and path != "docs/verification.md")
 
 
+def mobile_only(path):
+    return path.startswith(MOBILE_PREFIXES) or path in MOBILE_WORKFLOWS
+
+
 def scope(paths):
-    regular = set(paths) - CATALOG
+    regular = {p for p in set(paths) - CATALOG if not mobile_only(p)}
     web = {p for p in regular if p.startswith("web/") or p in WEB_WORKFLOWS}
     return {
         "backend": bool(regular - web),
@@ -40,10 +47,11 @@ def scope(paths):
 
 def automatic(paths, deferred=False):
     docs = {p for p in paths if prose(p)}
-    result = scope(set(paths) - docs)
+    mobile = {p for p in set(paths) - docs if mobile_only(p)}
+    result = scope(set(paths) - docs - mobile)
     # Each suite checks its own commits. Cover the same ranges here when
-    # a suite is deferred or root docs accompany only web/catalog changes.
-    result["root_commits"] = deferred if result["backend"] else bool(docs)
+    # a suite is deferred or root docs/mobile paths skip the backend suite.
+    result["root_commits"] = deferred if result["backend"] else bool(docs or mobile)
     result["web_commits"] = deferred and result["web"]
     result["defer"] = deferred
     return result
@@ -94,17 +102,27 @@ if __name__ == "__main__":
             event = json.load(f)
         if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
             pr = event["pull_request"]
-            paths = changes(pr["base"]["sha"] + "..." + pr["head"]["sha"])
+            base = pr["base"]["sha"]
+            paths = changes(base + "..." + pr["head"]["sha"])
             result = automatic(paths, defer(event, os.getenv("CI_MAIN_ONLY_USER_ID"), paths))
+            result["base"] = base
         elif os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
             release = os.environ["GITHUB_REF"] == "refs/heads/main" and os.environ["FLAKE"] != "true"
             result = manual(os.environ["TARGET"], release)
+        elif os.environ.get("GITHUB_REF") == "refs/heads/dev":
+            base = subprocess.check_output(["git", "merge-base", "origin/main", "HEAD"], text=True).strip()
+            result = automatic(changes(base + "..HEAD"))
+            result["base"] = base
         else:
             before = event["before"]
             if subprocess.run(["git", "cat-file", "-e", before + "^{commit}"]).returncode:
                 # Branch creation or a force push whose old tip is unreachable.
-                result = dict(backend=True, web=True, live=True, catalog=True)
+                result = dict(backend=True, web=True, live=True, catalog=True, base="")
             else:
                 result = automatic(changes(before + "..HEAD", history=not event.get("forced")))
+                result["base"] = before
     for key, value in result.items():
-        print(f"{key}={str(value).lower()}")
+        if isinstance(value, bool):
+            print(f"{key}={str(value).lower()}")
+        else:
+            print(f"{key}={value}")

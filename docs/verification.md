@@ -519,9 +519,9 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 
 所有 go 命令都带 `GOWORK=off`。`make verify TEST_DATABASE_DSN=...` 会把 DSN 传给测试并设 `MOCHY_REQUIRE_PG=1`，PG 一侧跳过即失败（2.2 节）。不带 DSN 时 PG 一侧跳过，结果只说明 SQLite 一侧。`go mod tidy -diff` 不改文件，但它看的是工作区，工作区里改过的 `go.sum` 会让这一步失败（6.4 节）。
 
-后端 CI 的自动检查面向 main 的 PR 和 main 推送，其他分支可手动触发。同一 PR 新推送会取消旧运行。
+后端 CI 的自动检查面向 `main` 的 PR 以及 `main` / `dev` 的推送，其他分支可手动触发。同一 PR 新推送会取消旧运行。`dev` 推送（含重拼强推）固定以 `merge-base(origin/main, HEAD)..HEAD` 计算变动范围、提交卫生和回滚基线，且不触发正式镜像发布或缓存回写；`ios/`、`android/` 与对应移动工作流只跑各自的移动端检查与根仓库提交卫生，不触发后端、网页与浏览器联调。
 
-自动检查中，根目录的 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`AGENTS.md`、`CLAUDE.md` 和直接放在 `docs/`、`docs/architecture/`、`docs/knowledge/` 下的 Markdown 按说明文档处理。例外是本文，测试名引用由 `TestVerificationDocTestsExist` 核对，仍走后端检查。测试清单、部署配置、嵌入程序的提示词和 `web/` 下的文件也保留原检查。
+自动检查中，根目录的 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`AGENTS.md`、`CLAUDE.md` 和直接放在 `docs/`、`docs/architecture/`、`docs/knowledge/`、`docs/ios-ui-spec/`、`docs/android-ui-spec/` 下的 Markdown 按说明文档处理。例外是本文，测试名引用由 `TestVerificationDocTestsExist` 核对，仍走后端检查。测试清单、部署配置、嵌入程序的提示词和 `web/` 下的文件也保留原检查。
 
 只改说明文档时，PR 和 main 都检查提交格式、敏感信息、文件大小和编译产物，跳过后端、前端、浏览器和镜像发布。混合提交按其余路径选择检查，同时保留文档的提交检查。发布前判断是否已有更新版本时也忽略说明文档，避免挡住先前的镜像。
 
