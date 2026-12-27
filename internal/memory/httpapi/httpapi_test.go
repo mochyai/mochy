@@ -2,12 +2,16 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,12 +25,134 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
+	"github.com/mochyai/mochy/internal/toolrt"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 )
 
+type fakeFileTree struct {
+	mu    sync.Mutex
+	files map[kernel.OwnerID]map[string][]byte
+	db    store.DB
+	bind  memoryapp.Binder
+}
+
+func newFakeFileTree(db store.DB, bind memoryapp.Binder) *fakeFileTree {
+	return &fakeFileTree{files: map[kernel.OwnerID]map[string][]byte{}, db: db, bind: bind}
+}
+
+func (f *fakeFileTree) tok(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func (f *fakeFileTree) Root() memoryapp.RootSpec {
+	return memoryapp.RootSpec{DisplayRoot: "space:/.agents/memories", Space: toolrt.PathSpaceCloud, Prefix: memorydomain.CloudRoot}
+}
+
+func (f *fakeFileTree) List(ctx context.Context, o kernel.OwnerID) (map[string]memorydomain.ListedFile, error) {
+	if err := f.db.Read(ctx, func(context.Context, store.Snapshot) error { return nil }); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]memorydomain.ListedFile{}
+	for p, b := range f.files[o] {
+		out[p] = memorydomain.ListedFile{Token: f.tok(b)}
+	}
+	return out, nil
+}
+
+func (f *fakeFileTree) Read(_ context.Context, o kernel.OwnerID, relPath string) ([]byte, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.files[o][relPath]
+	if !ok {
+		return nil, "", fs.ErrNotExist
+	}
+	return append([]byte(nil), b...), f.tok(b), nil
+}
+
+func (f *fakeFileTree) ReadMeta(ctx context.Context, o kernel.OwnerID, relPath string) (memoryapp.ReadResult, error) {
+	b, tok, err := f.Read(ctx, o, relPath)
+	if err != nil {
+		return memoryapp.ReadResult{}, err
+	}
+	return memoryapp.ReadResult{Data: b, Token: tok}, nil
+}
+
+func (f *fakeFileTree) ReadForEpoch(ctx context.Context, o kernel.OwnerID, _ string, _ int64, fn func(context.Context, memoryapp.EpochReader) error) error {
+	return fn(ctx, f)
+}
+
+func (f *fakeFileTree) Write(_ context.Context, o kernel.OwnerID, relPath string, data []byte, _ string, _ memoryapp.WriteFence) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.files[o] == nil {
+		f.files[o] = map[string][]byte{}
+	}
+	f.files[o][relPath] = append([]byte(nil), data...)
+	return f.tok(data), nil
+}
+
+func (f *fakeFileTree) Delete(_ context.Context, o kernel.OwnerID, relPath, _ string, _ memoryapp.WriteFence) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.files[o], relPath)
+	return nil
+}
+
+func (f *fakeFileTree) PublishSummary(ctx context.Context, req memoryapp.SummaryPublishReq) (string, error) {
+	tok, err := f.Write(ctx, req.Owner, req.RelPath, []byte(req.NewText), req.FileExpected, memoryapp.WriteFence{})
+	return tok, err
+}
+
+func (f *fakeFileTree) RemoveSectionSummary(ctx context.Context, req memoryapp.SummaryRemoveReq) error {
+	return f.Delete(ctx, req.Owner, req.RelPath, req.ExpectedFile, memoryapp.WriteFence{})
+}
+
+func (f *fakeFileTree) RecoverPendingSummary(context.Context, kernel.OwnerID, string, string, int64, memorydomain.PendingSummaryPublish, memorydomain.SummaryPublishMeta, bool) (memoryapp.SummaryRecoveryOutcome, error) {
+	return memoryapp.SummaryRecoveryNone, nil
+}
+
+func (f *fakeFileTree) BeginReset(ctx context.Context, o kernel.OwnerID, scopeID string, commitInTx func(context.Context, store.Tx, string, []memorydomain.ResetVictim) (int64, bool, error)) error {
+	f.mu.Lock()
+	var victims []memorydomain.ResetVictim
+	for p, b := range f.files[o] {
+		victims = append(victims, memorydomain.ResetVictim{RelPath: p, Token: f.tok(b)})
+	}
+	f.mu.Unlock()
+	return f.db.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
+		if err := f.bind(tx).V2.LockScope(o, scopeID); err != nil {
+			return err
+		}
+		_, _, err := commitInTx(txCtx, tx, "", victims)
+		return err
+	})
+}
+
+func (f *fakeFileTree) ReconcileResetVictim(ctx context.Context, _ *kernel.LeaseRef, o kernel.OwnerID, scopeID string, _ int64, v memorydomain.ResetVictim, settleInTx func(store.Tx) (bool, error)) error {
+	f.mu.Lock()
+	if b, ok := f.files[o][v.RelPath]; ok && f.tok(b) == v.Token {
+		delete(f.files[o], v.RelPath)
+	}
+	f.mu.Unlock()
+	return f.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		if err := f.bind(tx).V2.LockScope(o, scopeID); err != nil {
+			return err
+		}
+		_, err := settleInTx(tx)
+		return err
+	})
+}
+
+func (f *fakeFileTree) WithDispatchBarrier(ctx context.Context, fn func(context.Context, memoryapp.EpochReader) error) error {
+	return fn(ctx, f)
+}
+
 type env struct {
 	db       store.DB
+	tree     *fakeFileTree
 	settings *memoryapp.SettingsService
 	svc      *memoryapp.Service
 	queue    *workapp.Queue
@@ -45,6 +171,7 @@ func newEnv(t *testing.T, withService bool) (*env, http.Handler) {
 	bind := memorydata.Binder(db)
 	e := &env{
 		db:       db,
+		tree:     newFakeFileTree(db, bind),
 		settings: memoryapp.NewSettingsService(db, bind),
 		clock:    clk,
 	}
@@ -62,6 +189,7 @@ func newEnv(t *testing.T, withService bool) (*env, http.Handler) {
 			DB:       db,
 			Bind:     bind,
 			BindRead: memorydata.ReadBinder(db),
+			Tree:     e.tree,
 			Work:     e.queue,
 			Clock:    clk,
 		})
@@ -73,6 +201,7 @@ func newEnv(t *testing.T, withService bool) (*env, http.Handler) {
 		for k, hook := range memoryworker.Terminal(e.svc) {
 			workStore.RegisterTerminal(k, hook)
 		}
+		workStore.Seal()
 		s.Service = e.svc
 	}
 	mux := http.NewServeMux()
@@ -93,24 +222,23 @@ func seedCard(t *testing.T, e *env, o kernel.OwnerID, relPath, id, title, summar
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.InTx(t.Context(), func(_ context.Context, tx store.Tx) error {
-		v2 := memorydata.NewV2Store(tx, e.db.Engine())
-		_, err := v2.PutCard(memorydomain.CardRecord{
-			Owner:       o,
-			ScopeID:     memorydomain.DefaultScopeID,
-			RelPath:     relPath,
-			Section:     memorydomain.SectionOfRelPath(relPath),
-			CardID:      id,
-			Title:       title,
-			Summary:     summary,
-			Body:        body,
-			RawMarkdown: string(raw),
-			ContentHash: memorydomain.CardContentHash(raw),
-			CreatedAt:   e.clock.Now().UTC(),
-			UpdatedAt:   e.clock.Now().UTC(),
-		}, "")
-		return err
-	}); err != nil {
+	if _, err := e.tree.Write(t.Context(), o, relPath, raw, "", memoryapp.WriteFence{}); err != nil {
+		t.Fatal(err)
+	}
+	sec := memorydomain.SectionOfRelPath(relPath)
+	sumPath := memorydomain.SummaryRelPathOfSection(sec)
+	rendered := memorydomain.RenderSummary([]memorydomain.CardEntry{{
+		RelPath: relPath,
+		Card: memorydomain.Card{
+			ID:        id,
+			Title:     title,
+			Summary:   summary,
+			Origin:    memorydomain.OriginBackground,
+			UpdatedAt: e.clock.Now().UTC(),
+			Body:      body,
+		},
+	}}, memorydomain.SummaryMaxTokens, memorydomain.SummaryMaxLines)
+	if _, err := e.tree.Write(t.Context(), o, sumPath, []byte(rendered), "", memoryapp.WriteFence{}); err != nil {
 		t.Fatal(err)
 	}
 }

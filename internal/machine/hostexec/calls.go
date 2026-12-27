@@ -100,6 +100,7 @@ func (e *Executor) run(ctx context.Context, c proto.Call) {
 			ctx = withWalkSoftCtx(ctx, softCtx)
 		}
 	}
+	ctx = withCallID(ctx, c.ID)
 	res, isRaw, err := e.dispatch(ctx, c.Kind, c.Payload)
 	var body []byte
 	end := proto.End{Outcome: proto.OutcomeCompleted}

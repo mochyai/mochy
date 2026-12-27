@@ -394,9 +394,9 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 		}
 	})
 
-	// Case 2: Pre-existing legacy file is seeded once into DB; Reset clears DB
-	// without deleting unmanaged legacy files or resurrecting them.
-	t.Run("seed_and_reset", func(t *testing.T) {
+	// Case 2: Pre-existing legacy file is read directly from disk; Reset clears
+	// managed memory files and leaves the directory empty.
+	t.Run("read_and_reset", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
@@ -459,18 +459,9 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 			}
 			return body.Ready, body.ValidSummary, body.MaxThreadCount
 		}
-		// While memory is disabled (default), readiness never seeds legacy files.
-		if ready, valid, count := readiness(); ready || valid || count != 0 {
-			t.Fatalf("disabled readiness = (%v, %v, %d), want all zero", ready, valid, count)
-		}
-		// Enabling memory allows one-time seeding into DB.
-		enResp := doAuth(http.MethodPut, "/api/memory/settings", `{"enabled":true}`)
-		enResp.Body.Close()
-		if enResp.StatusCode != http.StatusOK {
-			t.Fatalf("PUT /api/memory/settings = %d, want 200", enResp.StatusCode)
-		}
-		if ready, valid, count := readiness(); !ready || !valid || count != 1 {
-			t.Fatalf("seeded readiness = (%v, %v, %d), want (true, true, 1)", ready, valid, count)
+		// Readiness reads the file directly from ~/.agents/memories.
+		if _, valid, _ := readiness(); !valid {
+			t.Fatalf("readiness valid_summary = false, want true for existing legacy summary")
 		}
 		resp := doAuth(http.MethodDelete, "/api/memory", "")
 		resp.Body.Close()
@@ -478,15 +469,13 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 			t.Fatalf("DELETE /api/memory = %d, want 204", resp.StatusCode)
 		}
 		if ready, valid, count := readiness(); ready || valid || count != 0 {
-			t.Fatalf("readiness after reset = (%v, %v, %d), want all zero (no resurrection)", ready, valid, count)
-		}
-		if _, err := os.Stat(summaryPath); err != nil {
-			t.Fatalf("unmanaged legacy file %s was unexpectedly removed: %v", summaryPath, err)
+			t.Fatalf("readiness after reset = (%v, %v, %d), want all zero", ready, valid, count)
 		}
 	})
 
 	// Case 3: Explicit --memories-dir="" or MOCHY_MEMORIES_DIR=off disables
-	// local mirror/seed without backfilling ~/.agents/memories.
+	// local memory without backfilling ~/.agents/memories and reports
+	// capabilities.memory == false.
 	t.Run("explicit_disable", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
@@ -505,6 +494,20 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 		}
 		if d.in.Cfg.MemoryDir != "" {
 			t.Fatalf("MemoryDir = %q, want empty when explicitly disabled", d.in.Cfg.MemoryDir)
+		}
+		parsedFlag.Listen = "127.0.0.1:0"
+		parsedFlag.Timings = domain.DesktopTimings()
+		d2, err := newDesktop(parsedFlag, procEnv, nil, nil)
+		if err != nil {
+			t.Fatalf("newDesktop(explicit disable boot): %v", err)
+		}
+		r2, err := d2.boot.Run(t.Context(), d2.in)
+		if err != nil {
+			t.Fatalf("Boot(explicit disable): %v", err)
+		}
+		defer drain(t, d2)
+		if r2.RT.Capabilities().Memory {
+			t.Fatalf("capabilities.memory = true with --memories-dir=, want false")
 		}
 
 		parsedEnv, err := parseConfig([]string{"--state-dir", migratedTempDir(t)}, func(k string) string {

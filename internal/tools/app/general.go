@@ -3,6 +3,7 @@ package app
 import (
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app/fstool"
 	"github.com/mochyai/mochy/internal/tools/app/shelltool"
@@ -20,17 +21,18 @@ import (
 // tools that TaskStop reaches by the form of their id, and is nil when there
 // are none; Clock times the shell tools.
 type GeneralDeps struct {
-	Images       ImageStore
-	CloudSpace   CloudSpace
-	Conversation ConversationImages
-	Sessions     Sessions
-	Reads        Reads
-	Notices      Notices
-	Worlds       Worlds
-	Resolve      *envapp.ResolveWorld
-	TaskStopper  toolrt.TaskStopper
-	Clock        kernel.Clock
-	MaxFileSize  int64
+	Images          ImageStore
+	CloudSpace      CloudSpace
+	Conversation    ConversationImages
+	Sessions        Sessions
+	Reads           Reads
+	Notices         Notices
+	Worlds          Worlds
+	Resolve         *envapp.ResolveWorld
+	TaskStopper     toolrt.TaskStopper
+	Clock           kernel.Clock
+	MaxFileSize     int64
+	LocalMemoryRoot *localroot.Root
 }
 
 // GeneralTools returns the tools written once over execenv and cloud space:
@@ -40,11 +42,12 @@ type GeneralDeps struct {
 // RegisterTools.
 func GeneralTools(d GeneralDeps) []toolrt.Tool {
 	fsDeps := fstool.Deps{
-		Images:       d.Images,
-		CloudSpace:   d.CloudSpace,
-		Conversation: d.Conversation,
-		Clock:        d.Clock,
-		MaxFileSize:  d.MaxFileSize,
+		Images:          d.Images,
+		CloudSpace:      d.CloudSpace,
+		Conversation:    d.Conversation,
+		Clock:           d.Clock,
+		MaxFileSize:     d.MaxFileSize,
+		LocalMemoryRoot: d.LocalMemoryRoot,
 	}
 	var tools []toolrt.Tool
 	tools = append(tools, fstool.CoreTools(fsDeps)...)

@@ -109,6 +109,11 @@ func (s *Space) PutExpected(ctx context.Context, owner kernel.OwnerID, p domain.
 // removes the entry.
 func (s *Space) Delete(ctx context.Context, owner kernel.OwnerID, p domain.Path,
 	check func(context.Context, store.Tx) error) error {
+	var err error
+	ctx, _, err = s.cfg.preBindGateFence(ctx, s.tx, owner, p)
+	if err != nil {
+		return err
+	}
 	for try := 1; ; try++ {
 		cur, err := s.stat.Do(ctx, userOf(owner), p)
 		if err != nil {
@@ -119,6 +124,158 @@ func (s *Space) Delete(ctx context.Context, owner kernel.OwnerID, p domain.Path,
 			return err
 		}
 	}
+}
+
+// EntriesBelowLockedInTx locks owner's namespace and returns all entries under
+// dir inside the caller's transaction (callers must have already locked any
+// NamespaceGates overlapping dir).
+func (s *Space) EntriesBelowLockedInTx(ctx context.Context, tx store.Tx, owner kernel.OwnerID, dir domain.Path) ([]domain.EntryView, error) {
+	if dir.IsRoot() {
+		return nil, domain.ErrInvalidPath
+	}
+	st := s.tx.b.Bind(ctx, tx)
+	if err := st.LockOwnerNamespace(owner); err != nil {
+		return nil, err
+	}
+	return st.EntriesBelow(owner, dir)
+}
+
+// DeleteEntryByFileIDInTx removes the exact entry matching id and expected
+// token inside the caller's locked transaction (callers must hold any
+// overlapping NamespaceGate and LockOwnerNamespace). Missing or mismatched
+// entries return (false, nil).
+func (s *Space) DeleteEntryByFileIDInTx(ctx context.Context, tx store.Tx, owner kernel.OwnerID, id domain.FileID, expected domain.EntryToken, root domain.Path) (bool, error) {
+	if !domain.IsFileID(string(id)) {
+		return false, nil
+	}
+	if gates := s.cfg.matchingGates(root); len(gates) > 0 {
+		if _, err := s.cfg.checkAndLockGates(ctx, tx, owner, false, nil, gates); err != nil {
+			return false, err
+		}
+	}
+	st := s.tx.b.Bind(ctx, tx)
+	if err := st.LockOwnerNamespace(owner); err != nil {
+		return false, err
+	}
+	cur, err := st.EntryByFileID(owner, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !cur.View().Path.Within(root) || !domain.TokenMatches(expected, &cur) {
+		return false, nil
+	}
+	v := cur.View()
+	now := s.clock.Now()
+	if err := st.Apply(Changes{Entries: []EntryWrite{{
+		Owner:          owner,
+		Path:           v.Path,
+		Expected:       cur.Token(),
+		ExpectedFileID: id,
+		Delete:         true,
+	}}}); err != nil {
+		if errors.Is(err, domain.ErrVersionConflict) || errors.Is(err, domain.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if v.FileID != "" {
+		if err := st.RevokeReferencesByFiles(owner, []domain.FileID{v.FileID}, now); err != nil {
+			return false, err
+		}
+		tx.OnCommit(func() { s.cfg.invalidateOwnerURLs(owner) })
+	}
+	if err := s.cfg.releaseCandidates(tx, st, owner, []domain.ObjectID{v.ObjectID}, now); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// DropEmptyFoldersBelowInTx removes empty folders strictly under root (and root
+// itself when empty) inside an already-locked transaction holding
+// LockOwnerNamespace.
+func (s *Space) DropEmptyFoldersBelowInTx(ctx context.Context, tx store.Tx, owner kernel.OwnerID, root domain.Path) error {
+	if root.IsRoot() {
+		return domain.ErrInvalidPath
+	}
+	st := s.tx.b.Bind(ctx, tx)
+	entries, err := st.EntriesBelow(owner, root)
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return nil
+	}
+	if err := st.DropFolders(owner, root); err != nil {
+		return err
+	}
+	return st.DropSessionFolders(owner, root)
+}
+
+// AbortPendingEntryUploadsOverlapping releases any uncommitted pending
+// UseEntry objects whose target overlaps prefix in forward lock order
+// (matching NamespaceGates -> LockOwnerNamespace) for drain-freeze cleanup.
+func (s *Space) AbortPendingEntryUploadsOverlapping(ctx context.Context, owner kernel.OwnerID, prefix domain.Path) (int, error) {
+	if prefix.IsRoot() {
+		return 0, domain.ErrInvalidPath
+	}
+	gates := s.cfg.matchingGates(prefix)
+	var aborted int
+	err := s.tx.t.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
+		if len(gates) > 0 {
+			if _, err := s.cfg.checkAndLockGates(txCtx, tx, owner, false, nil, gates); err != nil {
+				return err
+			}
+		}
+		if err := s.tx.b.Bind(txCtx, tx).LockOwnerNamespace(owner); err != nil {
+			return err
+		}
+		n, err := s.AbortPendingEntryUploadsOverlappingInTx(txCtx, tx, owner, prefix)
+		if err != nil {
+			return err
+		}
+		tx.OnCommit(func() { aborted = n })
+		return nil
+	})
+	return aborted, err
+}
+
+// AbortPendingEntryUploadsOverlappingInTx releases any uncommitted pending
+// UseEntry objects whose target overlaps prefix inside a transaction that
+// already holds LockOwnerNamespace, scheduling files.reclaim for cleanup.
+func (s *Space) AbortPendingEntryUploadsOverlappingInTx(ctx context.Context, tx store.Tx, owner kernel.OwnerID, prefix domain.Path) (int, error) {
+	if prefix.IsRoot() {
+		return 0, domain.ErrInvalidPath
+	}
+	st := s.tx.b.Bind(ctx, tx)
+	objs, vers, err := st.PendingEntryObjects(owner)
+	if err != nil {
+		return 0, err
+	}
+	now := s.clock.Now()
+	var ch Changes
+	for i, o := range objs {
+		if !pathOverlapsPrefix(o.Target(), prefix) {
+			continue
+		}
+		o.Release()
+		ch.Objects = append(ch.Objects, ObjectWrite{Obj: o, Expected: vers[i]})
+		ch.Reclaim = append(ch.Reclaim, ReclaimAt{
+			Owner: owner,
+			ID:    o.ID(),
+			Stage: StageReleased,
+			At:    now,
+		})
+	}
+	if len(ch.Objects) == 0 {
+		return 0, nil
+	}
+	if err := st.Apply(ch); err != nil {
+		return 0, err
+	}
+	return len(ch.Objects), nil
 }
 
 // DeleteTree removes everything below dir.
@@ -153,12 +310,23 @@ func (s *Space) PutGranted(ctx context.Context, token, mediaType string, body io
 // kept every upload. The attachment comes first: a retry of a failed
 // space write finds it already there.
 func (s *Space) Upload(ctx context.Context, r UploadRequest) (ObjectMeta, error) {
+	targetPath, perr := domain.ParsePath(domain.NamedPath(r.Dir, r.Filename))
+	if perr == nil {
+		if err := s.cfg.grants.CanWrite(r.Actor, r.Actor.Owner, targetPath); err != nil {
+			return ObjectMeta{}, err
+		}
+		var err error
+		ctx, _, err = s.cfg.preBindGateFence(ctx, s.tx, r.Actor.Owner, targetPath)
+		if err != nil {
+			return ObjectMeta{}, err
+		}
+	}
 	m, err := s.attach.Do(ctx, r)
 	if err != nil {
 		return m, err
 	}
-	if p, perr := domain.ParsePath(domain.NamedPath(r.Dir, r.Filename)); perr == nil {
-		_, err = s.put.Do(ctx, WriteRequest{Actor: r.Actor, Path: p, Data: r.Data, Body: r.Body, MediaType: m.MediaType})
+	if perr == nil {
+		_, err = s.put.Do(ctx, WriteRequest{Actor: r.Actor, Path: targetPath, Data: r.Data, Body: r.Body, MediaType: m.MediaType})
 	}
 	return m, err
 }

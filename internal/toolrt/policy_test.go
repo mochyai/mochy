@@ -173,3 +173,111 @@ func TestPathPolicyWorldWindowsNormalization(t *testing.T) {
 		t.Errorf("Windows DenyWrite blocked unrelated file: %v", err)
 	}
 }
+
+func TestPathPolicyAllowOnlySubtreeAndIntersection(t *testing.T) {
+	jail := &toolrt.PathPolicy{
+		AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"}},
+		DenyWrite: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories/sections/*/summary.md", FoldCase: true}},
+		DenySubtreeWrite: []toolrt.PathRule{
+			{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"},
+		},
+	}
+	if !jail.AllowsSpace(toolrt.PathSpaceCloud) {
+		t.Fatal("expected cloud space allowed")
+	}
+	if jail.AllowsSpace(toolrt.PathSpaceWorld) || jail.AllowsSpace(toolrt.PathSpaceAttachment) {
+		t.Fatal("expected world and attachment spaces disallowed")
+	}
+	if err := jail.Check(toolrt.PathSpaceCloud, toolrt.PathRead, ".agents/memories/global/summary.md"); err != nil {
+		t.Fatalf("allowed read failed: %v", err)
+	}
+	if err := jail.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, ".agents/memories/global/cards/a.md"); err != nil {
+		t.Fatalf("allowed card write failed: %v", err)
+	}
+	if err := jail.Check(toolrt.PathSpaceCloud, toolrt.PathRead, "docs/secret.md"); !errors.Is(err, toolrt.ErrPathDenied) {
+		t.Fatalf("outside read err = %v, want ErrPathDenied", err)
+	}
+	if err := jail.Check(toolrt.PathSpaceAttachment, toolrt.PathRead, "u/o/k"); !errors.Is(err, toolrt.ErrPathDenied) {
+		t.Fatalf("attachment read err = %v, want ErrPathDenied", err)
+	}
+	// Bidirectional subtree write checks: target under prefix AND prefix under target.
+	for _, target := range []string{".agents", ".agents/memories", ".agents/memories/global", ".agents/memories/global/cards"} {
+		if err := jail.CheckSubtreeWrite(toolrt.PathSpaceCloud, target); !errors.Is(err, toolrt.ErrPathDenied) {
+			t.Errorf("CheckSubtreeWrite(%q) err = %v, want ErrPathDenied", target, err)
+		}
+	}
+	if err := jail.CheckSubtreeWrite(toolrt.PathSpaceCloud, "docs/sandbox"); err != nil {
+		t.Errorf("CheckSubtreeWrite unrelated path denied: %v", err)
+	}
+
+	// Intersecting two disjoint non-empty AllowOnly policies MUST fail closed (DenyAll),
+	// never collapse to an empty allow-all slice.
+	disjoint := toolrt.IntersectPathPolicies(
+		&toolrt.PathPolicy{AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: "docs"}}},
+		&toolrt.PathPolicy{AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"}}},
+	)
+	if !disjoint.DenyAll {
+		t.Fatal("disjoint AllowOnly intersection did not set DenyAll")
+	}
+	if disjoint.AllowsSpace(toolrt.PathSpaceCloud) {
+		t.Fatal("disjoint AllowOnly allowed cloud space")
+	}
+	if err := disjoint.Check(toolrt.PathSpaceCloud, toolrt.PathRead, "docs/a.md"); !errors.Is(err, toolrt.ErrPathDenied) {
+		t.Fatalf("disjoint AllowOnly read err = %v, want ErrPathDenied", err)
+	}
+
+	// Ordering: outer BeginWrite / Commit always execute before inner's.
+	var order []string
+	type ctxKey struct{}
+	outer := &toolrt.PathPolicy{
+		BeginWrite: func(ctx context.Context, _ toolrt.WriteValidation) (context.Context, toolrt.WriteFenceToken, error) {
+			order = append(order, "begin-outer")
+			return context.WithValue(ctx, ctxKey{}, "outer"), toolrt.WriteFenceToken{Valid: true, Epoch: 1}, nil
+		},
+		Commit: func(context.Context, store.Tx, toolrt.WriteCommit) error {
+			order = append(order, "commit-outer")
+			return nil
+		},
+		ValidateWrite: func(context.Context, toolrt.WriteValidation) (string, error) {
+			return "warn-outer", nil
+		},
+	}
+	inner := &toolrt.PathPolicy{
+		BeginWrite: func(ctx context.Context, _ toolrt.WriteValidation) (context.Context, toolrt.WriteFenceToken, error) {
+			if ctx.Value(ctxKey{}) != "outer" {
+				t.Error("inner BeginWrite did not observe outer ctx value")
+			}
+			order = append(order, "begin-inner")
+			return ctx, toolrt.WriteFenceToken{Valid: true, Epoch: 2, SlotHolder: "run-1"}, nil
+		},
+		Commit: func(context.Context, store.Tx, toolrt.WriteCommit) error {
+			order = append(order, "commit-inner")
+			return nil
+		},
+		ValidateWrite: func(context.Context, toolrt.WriteValidation) (string, error) {
+			return "warn-inner", nil
+		},
+	}
+	merged := toolrt.IntersectPathPolicies(outer, inner)
+	if _, tok, err := merged.BeginWriteFence(t.Context(), toolrt.WriteValidation{}); err != nil || !tok.Valid || tok.Epoch != 2 || tok.SlotHolder != "run-1" {
+		t.Fatalf("BeginWriteFence = (%+v, %v)", tok, err)
+	}
+	if err := merged.CheckCommitFunc(toolrt.WriteCommit{})(t.Context(), nil); err != nil {
+		t.Fatalf("CheckCommitFunc: %v", err)
+	}
+	if warn, err := merged.CheckWriteContent(t.Context(), toolrt.WriteValidation{}); err != nil || warn != "warn-outer\nwarn-inner" {
+		t.Fatalf("CheckWriteContent = (%q, %v)", warn, err)
+	}
+	wantOrder := []string{"begin-outer", "begin-inner", "commit-outer", "commit-inner"}
+	for i := range wantOrder {
+		if i >= len(order) || order[i] != wantOrder[i] {
+			t.Fatalf("order = %v, want %v", order, wantOrder)
+		}
+	}
+
+	// RelUnderRoot with case folding.
+	rel, ok := toolrt.RelUnderRoot(toolrt.PathSpaceWorld, `/tmp/A/.Agents/Memories/global/cards/x.md`, `/tmp/a/.agents/memories`, true)
+	if !ok || rel != "global/cards/x.md" {
+		t.Fatalf("RelUnderRoot = (%q, %v), want (global/cards/x.md, true)", rel, ok)
+	}
+}

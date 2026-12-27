@@ -1,10 +1,12 @@
 # Mochy Memory v2 架构设计（RFC）
 
-> 状态：历史设计基线（**已被主库统一真相源演进取代**）。当前现行架构请以代码与 `docs/decisions.md`“记忆统一以主库为唯一真相源，退掉文件态分支与 L0 隐式接缝”为准：
-> - **唯一权威真相源**：桌面（SQLite）、单机（SQLite）和云端（PostgreSQL）统一将主库表 `memory_cards`（含 SQLite FTS5 / PG GIN 全文检索）、`memory_garden_state`、`memory_state`、`memory_cursors` 作为唯一真相源（迁移 `0008_memory_db_truth.sql`），零 `LocalRoot() != ""` 业务分叉。
-> - **专用数据库工具**：提供 `MemoryList`、`MemorySearch`、`MemoryRead`、`MemoryWrite`、`MemoryDelete`（归属 `tool.GroupMemory = "memory"`，兼容 `"memories"` 别名），严格 `expected_hash` CAS、事务内 `LockScope` 串行与内联园丁对账（取代 `memory.refresh` 与通用文件工具直写记忆）。
-> - **一次性导入与单向桌面镜像**：首次访问按 `memory_state.seeded` 从旧目录或云空间只读导入一次；桌面 `MemoryDir` 仅在事务提交后经 `memory.mirror` 单向异步导出，并通过 `.mochy-mirror.json` 保护未纳管及用户手改文件（桌面盘上手改不回写数据库）。
-> - **退掉隐式接缝**：`internal/inject`、`toolrt.PathPolicyResolver`、`execenv.WithCommitCheck`、受限根文件系统适配与 `SetAdmission` 已退役；`host/wire` 两阶段装配 `CardService` -> 工具 -> `Admission` -> `Service`，`EpochContributor` 移入消费端 `run/app/loop/epoch_contrib.go`。
+> 状态：现行架构已收敛为**纯文件化统一底座**。请以代码与 `docs/decisions.md`“记忆统一以文件为唯一真相源，双适配器收敛形态差异并保留零重放安全保障”为准：
+> - **唯一权威真相源**：记忆以真实 Markdown 文件为唯一真相源（云端/单机使用云空间 `space:/.agents/memories/`，桌面使用宿主机 `~/.agents/memories/` 或 `--memories-dir`）；业务层统一经 `FileTree` 接口操作，由 `memory/data.SpaceTree` 与 `memory/data.LocalTree` 对称吸收存储与锁序差异。
+> - **通用文件工具与受限写路径**：不设专用 `Memory*` 工具，`memory` / `memories` 作为历史预设别名展开为空（不提权到 `fs`）；前台与后台维护统一复用通用 `Read / Write / Edit / Delete / Glob`（图书管理员外加 `ListSessions / ReadSession`），经 `toolrt.PathPolicy` 与 `RunScopeContributor` 施加 `AllowOnly`、`DenyWrite`、`DenySubtreeWrite`、`ValidateWrite` 与代次围栏。
+> - **受限目录根与命名空间门禁**：桌面端通过 `internal/machine/app/localroot`（延迟打开、按规范物理根键控的外部跨进程锁目录、单一 `RWMutex`、`os.Root` 禁软链、新建原子 `Link` 与全链目录 `fsync`）和 `internal/environment/app/dirworld` 实现受限 FS-only 世界，并通过 `hostexec` 对重叠 `<mem_root>` 的 `OpFSPut`/`OpFSRename`/祖先或递归 `OpFSRemove` 返回拒绝；云端通过 `files/app.NamespaceGate`、`files_objects.bound_epoch`（迁移 `0007_object_bound_epoch.sql`）与 `ExpectedFileID` 令牌双重校验守卫 `.agents/memories` 前缀。宿主机授权 Shell 子进程与根外硬链接别名视为非受管外部写入者。
+> - **纯扩展状态表与重置核销**（迁移 `0008_memory_v2_state.sql`，不改动 `memory_state` 既有 JSON 列与 `msg/wire` 协议）：新增 `memory_scope_roots`、`memory_garden_state`（含 `reset_epoch` 与 `mirrored_key`，与 `sys:garden:*` 双向两步退役式单行镜像同步）、`memory_reset_sweeps`（含 `root_dir`）、`memory_reset_victims`（含 `root_dir`）、`memory_summary_publish_state`（含 `root_dir` 与 `expected_node_id`）及 `memory_epoch_anchors`。重置仅入队 `memory.reset_sweep` 按 `(root_dir, FileID, Token)` 逐条核销，旧 `memory.reset` 仅做无盲删告警排空。
+> - **摘要三步发布与零重放三分支恢复**：桌面端首次新建采用原子 `Link`（防覆盖外部并发新建文件），更新/清理双验内容令牌与 `NodeID`；崩溃恢复按“内容已等于目标提交基线 / 未生效或意外删除损坏则清 pending 交 `Refresh` 重建 / 有效语义手改经 `WithDispatchBarrier(rd)` 锁内非递归复读后交图书管理员”三分支收敛。
+> - **回滚排空收敛与 Epoch 锚定**：`CommitBoundary` 在 `CutTx` 内调用 `AnchorEpochTx` 锚定或原地剥离旧摘要；所有 `CompileContext` 路径（新开 Epoch、Delta/Notice/Snapshot、稳态轮次与压缩摘要）在编译前通过独立 `DB.Read` 复核 `EpochEnabled` 并比对 `HostScope` / `SpaceID`。计划内回滚 `N -> N-1` 前启用排空冻结态并确认全部 `N` 进程退出，复核活跃 `memory_reset_sweeps`、非终态 `memory.reset`/`memory.reset_sweep`、`memory_state.active_run_id`/`pending_publish_json`、`memory_garden_state.active_run_id` 以及指向 `.agents/memories` 的暂存 `files_objects`（`use='entry' AND state='pending'`）全部为 `0`。
 >
 > 下文保留为 Memory v2 演进期间的原始设计记录；§10–§11 保留为实现期的拆分与装配记录，不再随代码更新。
 > 设计基线提交：`main @ e20ac8a7`

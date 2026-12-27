@@ -65,7 +65,11 @@ func (x *transfer) copySpaceToWorld(rawSrc string, srcRef resourceuri.Parsed, de
 			return CopyOutput{}, fmt.Errorf("stat dest %q: %w", dest, serr)
 		}
 		if errors.Is(serr, fs.ErrNotExist) || !st.IsDir {
-			if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, root.Path); err != nil {
+			wKey := toolbase.WorldKey(x.sc.World)
+			if err := x.sc.PathPolicy.CheckWorld(wKey, toolrt.PathWrite, root.Path); err != nil {
+				return CopyOutput{}, err
+			}
+			if err := x.sc.PathPolicy.CheckWorldSubtreeWrite(wKey, root.Path); err != nil {
 				return CopyOutput{}, err
 			}
 			it := remotes[0]
@@ -73,7 +77,6 @@ func (x *transfer) copySpaceToWorld(rawSrc string, srcRef resourceuri.Parsed, de
 				return CopyOutput{}, domain.FileTooLargeTransfer(rawSrc, it.entry.Size, x.d.MaxFileSize)
 			}
 			existed := serr == nil
-			wKey := toolbase.WorldKey(x.sc.World)
 			carry := func(dstVer execenv.Version) {
 				sw := spaceWorldKey(x.ctx, x.d.CloudSpace, x.sc.Owner)
 				x.file = carryWitness(x.sc.Owner, x.sc.Files, sw, it.entry.Path.String(), string(it.entry.Token), root.Path, func() (string, string) {
@@ -101,11 +104,15 @@ func (x *transfer) copySpaceToWorld(rawSrc string, srcRef resourceuri.Parsed, de
 		}
 	}
 
-	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, root.Path); err != nil {
+	wKey := toolbase.WorldKey(x.sc.World)
+	if err := x.sc.PathPolicy.CheckWorld(wKey, toolrt.PathWrite, root.Path); err != nil {
+		return CopyOutput{}, err
+	}
+	if err := x.sc.PathPolicy.CheckWorldSubtreeWrite(wKey, root.Path); err != nil {
 		return CopyOutput{}, err
 	}
 	for _, r := range remotes {
-		if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, child(root, r.rel).Path); err != nil {
+		if err := x.sc.PathPolicy.CheckWorld(wKey, toolrt.PathWrite, child(root, r.rel).Path); err != nil {
 			return CopyOutput{}, err
 		}
 	}

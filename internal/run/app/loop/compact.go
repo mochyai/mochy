@@ -159,19 +159,24 @@ func (a *attempt) summarize(ctx context.Context, cut int) (string, error) {
 	}
 	a.mu.Lock()
 	toolNames := slices.Sorted(maps.Keys(a.activeTraits))
+	foldedNow := domain.FoldContext(a.timeline())
 	a.mu.Unlock()
-	activeContrib, readOnly, gateErr := a.activeEpochContributors(ctx, nil, toolNames)
+	liveSpace, spaceErr := a.liveCloudSpace(ctx)
+	_, memState, gateErr := a.activeEpochContributors(ctx, nil, toolNames, foldedNow)
+	if gateErr == nil && spaceErr != nil {
+		gateErr = spaceErr
+	}
 	a.mu.Lock()
 	entries := a.timeline()
 	folded := domain.FoldContext(entries)
-	wantMem := domain.ResolveMemoryScope(a.spec.Config.Mode, folded, len(activeContrib) > 0, a.spec.Config.MemorySections, readOnly)
+	wantMem := domain.ResolveMemoryScope(a.spec.Config.Mode, folded, memState.Enabled, a.spec.Config.MemorySections, memState.ReadOnly)
 	plan, err := domain.CompileContext(domain.CompileInput{
 		Entries:               entries,
 		Segment:               a.segment,
 		Snapshots:             a.snapshots,
 		Cut:                   cut,
 		Mode:                  a.spec.Config.Mode,
-		HideMemory:            a.shouldHideMemory(folded, wantMem, gateErr),
+		HideMemory:            a.shouldHideMemory(folded, wantMem, liveSpace, memState.ResetBusy, memState.StaleFoldedEpoch, gateErr),
 		LiveModelInstructions: &a.spec.Config.ModelInstructions,
 	})
 	a.mu.Unlock()

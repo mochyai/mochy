@@ -43,6 +43,10 @@ func (s *sectionMemory) ContributeEpoch(_ context.Context, r app.EpochReq) ([]st
 	return []string{pinnedMemory}, nil
 }
 
+func (s *sectionMemory) AnchorEpochTx(context.Context, store.Tx, app.EpochAnchorReq) (bool, error) {
+	return true, nil
+}
+
 func (s *sectionMemory) epochs() [][]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -316,6 +320,10 @@ func (g *gatedMemory) ContributeEpoch(_ context.Context, r app.EpochReq) ([]stri
 		return nil, nil
 	}
 	return []string{pinnedMemory}, nil
+}
+
+func (g *gatedMemory) AnchorEpochTx(context.Context, store.Tx, app.EpochAnchorReq) (bool, error) {
+	return true, nil
 }
 
 func (g *gatedMemory) setEnabled(on bool) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -81,6 +82,9 @@ func worldPath(path string) (string, error) {
 }
 
 func worldFS(sc toolrt.Scope) (execenv.FS, error) {
+	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
+		return nil, fmt.Errorf("%w: environment path access denied by run policy", toolrt.ErrPathDenied)
+	}
 	if !toolbase.HasWorld(sc.World) {
 		return nil, domain.ErrNeedsWorld
 	}
@@ -89,11 +93,13 @@ func worldFS(sc toolrt.Scope) (execenv.FS, error) {
 
 // worldFile is a resolved path of the call's World and the world's key.
 type worldFile struct {
-	owner  kernel.OwnerID
-	fs     execenv.FS
-	t      execenv.Target
-	world  string
-	policy *toolrt.PathPolicy
+	owner      kernel.OwnerID
+	fs         execenv.FS
+	t          execenv.Target
+	world      string
+	policy     *toolrt.PathPolicy
+	memRoot    *localroot.Root
+	writeFence toolrt.WriteFenceToken
 }
 
 // openWorldFile resolves path, checks the run's PathPolicy for opKind, and
@@ -108,10 +114,10 @@ func openWorldFile(ctx context.Context, sc toolrt.Scope, path string, opKind too
 	if err != nil {
 		return worldFile{}, nil, err
 	}
-	if err := sc.PathPolicy.Check(toolrt.PathSpaceWorld, opKind, t.Path); err != nil {
+	world := toolbase.WorldKey(sc.World)
+	if err := sc.PathPolicy.CheckWorld(world, opKind, t.Path); err != nil {
 		return worldFile{}, nil, err
 	}
-	world := toolbase.WorldKey(sc.World)
 	f := worldFile{owner: sc.Owner, fs: fsys, t: t, world: world, policy: sc.PathPolicy}
 	return f, lockFile(f.world, t.Path), nil
 }

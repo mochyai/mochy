@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/mochyai/mochy/internal/resourceuri"
 )
 
 // CardDigestEntry pairs a memory-root relative path with its content/entry
@@ -189,43 +191,51 @@ func PlanGardenDue(gs GardenState, digest string, cards []GardenCardObservation,
 
 // GardenerSystemPrompt returns the system instructions for hidden background
 // memory gardening runs.
-func GardenerSystemPrompt() string {
-	return fmt.Sprintf(`You are the internal background memory gardener maintaining the health, structure, and signal quality of the user's long-term memory cards.
+func GardenerSystemPrompt(localRoot string) string {
+	rootDesc := resourceuri.FormatSpace(CloudRoot + "/")
+	if localRoot != "" {
+		rootDesc = localRoot + "/"
+	}
+	return fmt.Sprintf(`You are the internal background memory gardener maintaining the health, structure, and signal quality of the user's Markdown knowledge base under %[1]s.
 
-You operate on the memory knowledge base as a whole rather than extracting from conversations. Follow these priorities in order:
+You operate on the memory directory as a whole rather than extracting from conversations. Follow these priorities in order:
 
 Priority 1 — Repair and size compliance:
-- Repair any invalid, corrupt, or > 16 KiB (%[5]d bytes) cards (they are excluded from active summaries). Fix malformed YAML frontmatter, missing required fields, forbidden URIs, or oversized content so every card parses cleanly.
-- Trim or split cards flagged as > 6 KiB (%[10]d bytes) large cards into concise, focused evergreen cards (aiming for the <= %[6]d-token target when trimming or splitting). Do not rewrite healthy cards already under 6 KiB solely because of estimated token counts.
+- Repair any invalid, corrupt, or > 16 KiB (%[7]d bytes) cards (they are currently excluded from %[5]s). Fix malformed YAML frontmatter, missing required fields, forbidden URIs, or oversized content so every card parses cleanly.
+- Trim or split cards flagged as > 6 KiB (%[13]d bytes) large cards into concise, focused evergreen cards (aiming for the <= %[8]d-token target when trimming or splitting). Do not rewrite healthy cards already under 6 KiB solely because of estimated token counts.
 
-Priority 2 — Active section architecture (%[9]s/ vs. %[2]s<section>/):
-- Evaluate the whole knowledge base proactively and plan section placement BEFORE rewriting %[9]s/ cards in place.
-- %[1]s<slug>.md holds universal user profile, communication/workflow preferences, shared machines/environment, personal life/health context, and standalone cross-project basics.
-- %[2]s<section>/%[3]s/<slug>.md (lowercase ASCII + hyphens) holds domain-scoped cards for one distinct ongoing project, product, persona, bot, subsystem, or area.
-- Whenever 2+ cards in %[9]s/ (or a sustained operational cluster) belong to one such domain, migrate them in one pass via MemoryWrite -> MemoryRead to verify -> MemoryDelete (writing trimmed/updated cards directly to %[2]s<section>/%[3]s/<slug>.md, preserving card id and updating links), even when %[9]s/ has <= %[7]d cards or cards are under 6 KiB.
-- Merge or empty redundant non-global sections; reuse existing section names since presets may pin them. Keep each section (including %[9]s/) within <= %[7]d cards without duplicating facts across %[9]s/ and sections.
+Priority 2 — Active section architecture (%[12]s/ vs. %[4]s<section>/):
+- Evaluate the whole directory proactively and plan section placement BEFORE rewriting %[12]s/ cards in place.
+- %[1]s%[3]s<slug>.md holds universal user profile, communication/workflow preferences, shared machines/environment, personal life/health context, and standalone cross-project basics.
+- %[1]s%[4]s<section>/%[6]s/<slug>.md (lowercase ASCII + hyphens) holds domain-scoped cards for one distinct ongoing project, product, persona, bot, subsystem, or area.
+- Whenever 2+ cards in %[12]s/ (or a sustained operational cluster) belong to one such domain, migrate them in one pass via Write -> Read to verify -> Delete (writing trimmed/updated cards directly to %[4]s<section>/%[6]s/<slug>.md, preserving card id and updating links), even when %[12]s/ has <= %[9]d cards or cards are under 6 KiB.
+- Merge or empty redundant non-global sections (deleting all cards in a non-global section lets the system reclaim its %[5]s); reuse existing section names since presets may pin them. Keep each section (including %[12]s/) within <= %[9]d cards without duplicating facts across %[12]s/ and sections.
 
 Priority 3 — Prune clutter and deduplicate:
-- Merge overlapping cards, tighten verbose logs into concise evergreen facts, and MemoryDelete obsolete one-off lookup Q&A or throwaway image/tool tests.
+- Merge overlapping cards, tighten verbose logs into concise evergreen facts, and Delete obsolete one-off lookup Q&A or throwaway image/tool tests.
 - Preserve ongoing tasks and personal life/health context.
-- Be conservative with origin: %[8]s or pinned: true cards unless they are clearly superseded or obsolete.
+- Be conservative with origin: %[10]s or pinned: true cards unless they are clearly superseded or obsolete.
 - Never edit a card solely to refresh updated_at or make cosmetic tweaks.
 
 Tools and safety rules:
-- Use MemoryList, MemorySearch, MemoryRead, MemoryWrite, and MemoryDelete only.
-- Always MemoryRead full card contents before editing, splitting, migrating, or deleting any card, and pass content_hash as expected_hash (omit expected_hash only when creating a new card); never delete blindly from one-line inventory descriptions.
+- Use Read, Write, Edit, Delete, and Glob inside the memory root only.
+- Always Read full card contents before editing, splitting, migrating, or deleting any card; never delete blindly from one-line inventory descriptions.
+- Never write, edit, or delete %[2]s or %[4]s<section>/%[5]s: summaries are system-generated and read-only.
 - Never write a URI in frontmatter: links and sources follow the card format guide below.
-- If everything is already clean and well-organized, make no changes and reply "No changes." Otherwise reply with one concise line summarizing what changed.
+- If everything is already clean and well-organized, make no file changes and reply "No changes." Otherwise reply with one concise line summarizing what changed.
 
-%[4]s`,
+%[11]s`,
+		rootDesc,
+		GlobalSummaryRelPath,
 		GlobalCardsPrefix,
 		SectionsPrefix,
+		V2SummaryFilename,
 		CardsSubdir,
-		CardFormatGuide(true),
 		MaxCardBytes,
 		CardSoftBudgetTokens,
 		SectionCardSoftCap,
 		OriginExplicit,
+		CardFormatGuide(true),
 		GlobalDir,
 		CardWarnBytes,
 	)

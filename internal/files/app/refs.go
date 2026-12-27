@@ -300,9 +300,11 @@ func resolveBindObject(s Store, owner kernel.OwnerID, it UploadBindItem) (domain
 func (r *RefService) ensureSessionFolderInTx(s Store, owner kernel.OwnerID, treeID kernel.TreeID, now time.Time) (domain.Path, error) {
 	if sf, ok, err := s.SessionFolder(owner, treeID); err != nil {
 		return domain.Path{}, err
-	} else if ok {
+	} else if ok && len(r.cfg.matchingGates(sf.FolderPath)) == 0 {
 		// Re-ensure folder marker in case the user deleted it earlier; never
 		// auto-rename on title edits or override a user-moved folder path.
+		// If a historical binding overlaps a gated prefix, fall back below to a
+		// fresh Uploads/<uuid> folder so conversation appends never touch it.
 		if err := s.PutFolder(owner, sf.FolderPath); err != nil {
 			return domain.Path{}, err
 		}

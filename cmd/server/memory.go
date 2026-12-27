@@ -16,6 +16,7 @@ type memoriesSection struct {
 	MaxRolloutAgeDays  *int    `yaml:"max_rollout_age_days"`
 	ExtractModel       *string `yaml:"extract_model"`
 	ConsolidationModel *string `yaml:"consolidation_model"`
+	DrainFreeze        *bool   `yaml:"drain_freeze"`
 
 	Other map[string]any `yaml:",inline"`
 }
@@ -34,6 +35,7 @@ func memoryOf(f *deployFile) memorydomain.Config {
 	set(&cfg.MaxRolloutAgeDays, m.MaxRolloutAgeDays)
 	set(&cfg.ExtractModel, m.ExtractModel)
 	set(&cfg.ConsolidationModel, m.ConsolidationModel)
+	set(&cfg.DrainFreeze, m.DrainFreeze)
 	cfg.Normalize()
 	return cfg
 }

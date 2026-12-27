@@ -26,7 +26,7 @@ func (f statErrorFS) Stat(context.Context, execenv.Target) (execenv.Info, error)
 func TestGlobPathStatFailure(t *testing.T) {
 	t.Parallel()
 	want := &fs.PathError{Op: "stat", Path: "blocked", Err: fs.ErrPermission}
-	_, _, err := glob(t.Context(), statErrorFS{err: want}, nil, domain.GlobArgs{Pattern: "*", Path: "blocked"})
+	_, _, err := glob(t.Context(), statErrorFS{err: want}, "", nil, domain.GlobArgs{Pattern: "*", Path: "blocked"})
 	if !errors.Is(err, want) || err.Error() != want.Error() {
 		t.Fatalf("error = %v, want unchanged %v", err, want)
 	}

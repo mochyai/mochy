@@ -38,6 +38,7 @@ type Config struct {
 	model    modelURLs
 	edge     modelEdge
 	urlCache *urlCache
+	gates    []NamespaceGate
 }
 
 // NewConfig checks the policy against the limits and the blob signing

@@ -16,7 +16,6 @@ import (
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 
 // Drive runs one attempt (D-int-65): read history once, open the stream,
@@ -76,10 +75,15 @@ func (d *Driver) Drive(ctx context.Context, in DriveInput) (res DriveResult, err
 	if err := a.announceAdmitted(ctx); err != nil {
 		return DriveResult{}, err
 	}
+	if err := a.resolveRunScope(ctx); err != nil {
+		return a.end(ctx, err)
+	}
 	if a.spec.Hidden {
-		if toolsdomain.HasGroup(a.spec.Config.Selection, toolsdomain.GroupFS) ||
-			!toolsdomain.HasGroup(a.spec.Config.Selection, tool.GroupMemory) {
-			return a.finish(domain.AttemptOutcome{Kind: domain.OutcomeFailed, Failure: runevent.FailureUnavailable, Reason: "hidden run refused: requires memory tool group without legacy file tools"}), nil
+		if !a.runScope.TrustedHidden || len(a.runScope.AllowedTools) == 0 || a.runScope.PathPolicy == nil {
+			return a.finish(domain.AttemptOutcome{Kind: domain.OutcomeFailed, Failure: runevent.FailureUnavailable, Reason: "hidden run refused: untrusted or missing run scope policy"}), nil
+		}
+		if len(tool.ExpandGroups(a.spec.Config.Selection.Groups)) == 0 {
+			return a.finish(domain.AttemptOutcome{Kind: domain.OutcomeFailed, Failure: runevent.FailureUnavailable, Reason: "hidden run refused: no active tool groups selected"}), nil
 		}
 	}
 	_, a.activeTraits = a.selectTools()

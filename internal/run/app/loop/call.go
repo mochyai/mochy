@@ -120,6 +120,9 @@ func (a *attempt) callSetup(k domain.CallKey) (c callInfo, ok bool, rawTraits to
 	if a.declared != nil && !a.declared[c.Name] {
 		active = false
 	}
+	if len(a.allowedSet) > 0 && !a.allowedSet[c.Name] {
+		active = false
+	}
 	rawTraits = toolsdomain.CallTraits(c.Name, c.Args, rawTraits)
 	if !active {
 		preAdopted = a.preAdopted[k]
@@ -241,10 +244,14 @@ func (a *attempt) endImageGen(k domain.CallKey) {
 	a.mu.Unlock()
 }
 
-// resolvePathPolicy returns the live env_locked PathPolicy for the branch,
-// independent of whether the run is hidden.
+// resolvePathPolicy intersects the live branch env_locked PathPolicy (outer,
+// preserving environment_branches lock ordering) with any RunScopeContributor
+// PathPolicy (inner), independent of whether the run is hidden.
 func (a *attempt) resolvePathPolicy() *toolrt.PathPolicy {
-	return EnvLockPathPolicy(a.spec.Branch, a.d.p.EnvBranches, a.d.p.EnvBinder, a.spec.Isolated)
+	return toolrt.IntersectPathPolicies(
+		EnvLockPathPolicy(a.spec.Branch, a.d.p.EnvBranches, a.d.p.EnvBinder, a.spec.Isolated),
+		a.runScope.PathPolicy,
+	)
 }
 
 // EnvLockPathPolicy builds the live fenced PathPolicy for branch environment

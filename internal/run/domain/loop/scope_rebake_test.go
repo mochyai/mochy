@@ -8,8 +8,8 @@ import (
 
 const scopeChanged = "memory_scope_changed"
 
-// A memory scope change or a mounted cloud SpaceID switch forces an Epoch
-// re-bake; unchanged state and legacy HostScope values leave the Epoch alone.
+// A memory scope is the host-local scope plus the mounted cloud space, plus
+// the memory reset epoch on non-chat runs: a change of any forces a re-bake.
 func TestScopeRebakePolicyDecidesOnScopeChangeOnly(t *testing.T) {
 	cs := func(avail bool, space, last, host string) wire.CloudSpaceState {
 		return wire.CloudSpaceState{Available: avail, SpaceID: space, LastSpaceID: last, HostScope: host}
@@ -23,7 +23,9 @@ func TestScopeRebakePolicyDecidesOnScopeChangeOnly(t *testing.T) {
 		{"unchanged space", cs(true, "A", "A", ""), cs(true, "A", "", ""), false},
 		{"unchanged space and host scope", cs(true, "A", "A", "h1"), cs(true, "A", "", "h1"), false},
 		{"nothing tracked", cs(false, "", "", ""), cs(false, "", "", ""), false},
-		{"historical host scope cleared", cs(true, "A", "A", "h1"), cs(true, "A", "", ""), false},
+		{"host scope appears", cs(false, "", "", ""), cs(false, "", "", "h1"), true},
+		{"host scope switches", cs(false, "", "", "h1"), cs(false, "", "", "h2"), true},
+		{"host scope disappears", cs(true, "A", "A", "h1"), cs(true, "A", "", ""), true},
 		{"space switches", cs(true, "A", "A", ""), cs(true, "B", "", ""), true},
 		{"space switches after offline", cs(false, "", "A", ""), cs(true, "B", "", ""), true},
 		{"first space mounted", cs(false, "", "", ""), cs(true, "A", "", ""), false},
@@ -49,19 +51,18 @@ func TestScopeRebakePolicyDecidesOnScopeChangeOnly(t *testing.T) {
 	}
 }
 
-// Pre-upgrade Agent epochs (MemoryGuideVersion == 0) rebake once to stamp
-// CurrentMemoryGuideVersion; Chat runs never rebake for memory guide version.
-func TestScopeRebakePolicyUpgradesMemoryGuideVersionOnce(t *testing.T) {
+// Fast completed Reset between turns marks the folded epoch anchor stale; Agent
+// mode rebakes once while Chat mode preserves its folded epoch.
+func TestScopeRebakePolicyDetectsStaleMemoryEpoch(t *testing.T) {
 	snaps := map[string]wire.ToolSnapshot{}
 	oldEpoch := wire.ContextEpochEntry{
 		ContextEpoch: wire.ContextEpoch{
 			Reason:          wire.EpochReasonInitial,
 			Layout:          snapshotLayout,
-			MemoryFragments: []string{"legacy file-path memory guide"},
+			MemoryFragments: []string{"stale summary from epoch 1"},
 			Env: wire.EnvState{
-				MemoryEnabled:      true,
-				MemorySections:     []string{"work"},
-				MemoryGuideVersion: 0,
+				MemoryEnabled:  true,
+				MemorySections: []string{"work"},
 			},
 		},
 	}
@@ -70,48 +71,47 @@ func TestScopeRebakePolicyUpgradesMemoryGuideVersionOnce(t *testing.T) {
 	es = push(es, wAsst("a1", "hello"), wUser("u2", "next"))
 
 	folded := FoldContext(es)
-	if folded.Memory.GuideVersion != 0 || !folded.Memory.Enabled {
-		t.Fatalf("folded memory = %+v, want enabled with GuideVersion=0", folded.Memory)
+	if !folded.Memory.Enabled {
+		t.Fatalf("folded memory = %+v, want enabled", folded.Memory)
 	}
 
-	// Chat mode inherits folded GuideVersion and does NOT rebake.
+	// Chat mode ignores stale memory epoch and does NOT rebake.
 	chatEnv := wire.EnvState{}
 	ResolveMemoryScope(wire.ModeChat, folded, true, []string{"work"}, false).ApplyTo(&chatEnv)
-	if reason, ok := ScopeRebakePolicy(RebakeInput{Folded: folded, Mode: wire.ModeChat, Env: chatEnv}); ok {
+	if reason, ok := ScopeRebakePolicy(RebakeInput{Folded: folded, Mode: wire.ModeChat, Env: chatEnv, StaleMemoryEpoch: true}); ok {
 		t.Fatalf("chat run rebaked unexpectedly: %q", reason)
 	}
 
-	// Agent mode rebakes once to CurrentMemoryGuideVersion.
+	// Agent mode rebakes once when StaleMemoryEpoch is true.
 	agentEnv := wire.EnvState{}
 	ResolveMemoryScope(wire.ModeAgent, folded, true, []string{"work"}, false).ApplyTo(&agentEnv)
 	res := reconcile(ReconcileInput{
-		Entries:         es,
-		Snapshots:       snaps,
-		Mode:            wire.ModeAgent,
-		Env:             agentEnv,
-		MemoryFragments: []string{"new tool-based memory guide"},
-		Policy:          ScopeRebakePolicy,
+		Entries:          es,
+		Snapshots:        snaps,
+		Mode:             wire.ModeAgent,
+		Env:              agentEnv,
+		StaleMemoryEpoch: true,
+		MemoryFragments:  []string{"fresh summary from epoch 2"},
+		Policy:           ScopeRebakePolicy,
 	})
 	if res.Kind != ReconcileEpoch || res.Reason != scopeChanged {
-		t.Fatalf("upgrade turn = (%v, %q), want ReconcileEpoch %q", res.Kind, res.Reason, scopeChanged)
+		t.Fatalf("post-reset turn = (%v, %q), want ReconcileEpoch %q", res.Kind, res.Reason, scopeChanged)
 	}
 	ep, ok := wire.ContextEpochOf(res.Entry)
-	if !ok || ep.Env.MemoryGuideVersion != CurrentMemoryGuideVersion {
-		t.Fatalf("upgraded epoch guide version = (%d, %v), want %d", ep.Env.MemoryGuideVersion, ok, CurrentMemoryGuideVersion)
-	}
-	if len(ep.MemoryFragments) != 1 || ep.MemoryFragments[0] != "new tool-based memory guide" {
-		t.Fatalf("upgraded epoch MemoryFragments = %q, want [\"new tool-based memory guide\"]", ep.MemoryFragments)
+	if !ok || len(ep.MemoryFragments) != 1 || ep.MemoryFragments[0] != "fresh summary from epoch 2" {
+		t.Fatalf("rebaked epoch MemoryFragments = (%q, %v)", ep.MemoryFragments, ok)
 	}
 	es = commitReconcile(t, es, snaps, res)
 	es = push(es, wAsst("a2", "ok"), wUser("u3", "third"))
 
-	// Subsequent Agent turn stays inside the upgraded epoch (no rebake).
+	// Subsequent Agent turn stays inside the new anchored epoch (no rebake).
 	if next := reconcile(ReconcileInput{
-		Entries:   es,
-		Snapshots: snaps,
-		Mode:      wire.ModeAgent,
-		Env:       agentEnv,
-		Policy:    ScopeRebakePolicy,
+		Entries:          es,
+		Snapshots:        snaps,
+		Mode:             wire.ModeAgent,
+		Env:              agentEnv,
+		StaleMemoryEpoch: false,
+		Policy:           ScopeRebakePolicy,
 	}); next.Kind == ReconcileEpoch {
 		t.Fatalf("post-upgrade turn rebaked again: %q", next.Reason)
 	}
@@ -156,5 +156,44 @@ func TestScopeRebakePolicyOpensEpochOnCloudSpaceSwitch(t *testing.T) {
 
 	if settled := reconcile(in(es, envOf("space-B"))); settled.Kind == ReconcileEpoch {
 		t.Fatalf("turn after re-bake in the same space re-baked again with reason %q", settled.Reason)
+	}
+}
+
+// A host-local scope is tracked even when no cloud tool is active, so a
+// pure chat re-bakes when it changes and never re-bakes while it holds.
+func TestScopeRebakePolicyOpensEpochOnHostScopeChange(t *testing.T) {
+	snaps := map[string]wire.ToolSnapshot{}
+	envOf := func(host string) wire.EnvState {
+		return wire.EnvState{CloudSpace: wire.CloudSpaceState{HostScope: host}}
+	}
+	in := func(es []wire.PathEntry, env wire.EnvState) ReconcileInput {
+		return ReconcileInput{Entries: es, Snapshots: snaps, Env: env, Policy: ScopeRebakePolicy}
+	}
+
+	es := timeline(wUser("u1", "hello"))
+	first := reconcile(in(es, envOf("host-1")))
+	if first.Kind != ReconcileEpoch {
+		t.Fatalf("first turn = kind %v, want Epoch", first.Kind)
+	}
+	ep, ok := wire.ContextEpochOf(first.Entry)
+	if !ok || ep.Env.CloudSpace.HostScope != "host-1" {
+		t.Fatalf("Epoch host scope = (%q, %v), want host-1", ep.Env.CloudSpace.HostScope, ok)
+	}
+	es = commitReconcile(t, es, snaps, first)
+	es = push(es, wAsst("a1", "hi"), wUser("u2", "more"))
+
+	if same := reconcile(in(es, envOf("host-1"))); same.Kind == ReconcileEpoch {
+		t.Fatalf("unchanged host scope re-baked with reason %q", same.Reason)
+	}
+
+	changed := reconcile(in(es, envOf("host-2")))
+	if changed.Kind != ReconcileEpoch || changed.Reason != scopeChanged {
+		t.Fatalf("host scope change = kind %v reason %q, want Epoch %q", changed.Kind, changed.Reason, scopeChanged)
+	}
+	es = commitReconcile(t, es, snaps, changed)
+	es = push(es, wAsst("a2", "hi"), wUser("u3", "more"))
+
+	if settled := reconcile(in(es, envOf("host-2"))); settled.Kind == ReconcileEpoch {
+		t.Fatalf("turn after re-bake in the same host scope re-baked again with reason %q", settled.Reason)
 	}
 }

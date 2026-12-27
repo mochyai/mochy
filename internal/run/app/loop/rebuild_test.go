@@ -196,6 +196,10 @@ func (e epochMemories) ContributeEpoch(context.Context, app.EpochReq) ([]string,
 	return []string{"memory one", "memory two"}, nil
 }
 
+func (e epochMemories) AnchorEpochTx(context.Context, store.Tx, app.EpochAnchorReq) (bool, error) {
+	return true, nil
+}
+
 // An EpochContributor's fragments are frozen into the ContextEpoch once when
 // the Epoch opens, rendered in the context snapshot right after the run's
 // instructions on every request (including rebuilt attempts), with the

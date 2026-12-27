@@ -11,6 +11,7 @@ import (
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -20,6 +21,12 @@ import (
 	"github.com/mochyai/mochy/internal/toolrt"
 	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
+
+type staticScopeContrib app.RunScope
+
+func (s staticScopeContrib) ContributeRunScope(_ context.Context, _ app.RunScopeReq) (app.RunScope, bool, error) {
+	return app.RunScope(s), true, nil
+}
 
 type sourceAwareEpochContrib struct {
 	seen  []app.EpochScopeReq
@@ -39,65 +46,65 @@ func (c *sourceAwareEpochContrib) ContributeEpoch(_ context.Context, _ app.Epoch
 	return []string{"foreground memory summary"}, nil
 }
 
-func registerMaintenanceToolUniverse(h *harness, onDisallowed func(name string), onMemoryRead func(toolrt.Invocation)) {
-	memReadTrait := tool.Traits{Idempotent: tool.Yes, ConcurrentSafe: tool.Yes, Group: tool.GroupMemory, Modes: []string{"agent"}, NoSpill: true}
-	memWriteTrait := tool.Traits{Idempotent: tool.No, ConcurrentSafe: tool.No, Group: tool.GroupMemory, Modes: []string{"agent"}, NoSpill: true}
+func (c *sourceAwareEpochContrib) AnchorEpochTx(context.Context, store.Tx, app.EpochAnchorReq) (bool, error) {
+	return true, nil
+}
+
+func registerMaintenanceToolUniverse(h *harness, onDisallowed func(name string), onRead func(toolrt.Invocation)) {
+	fsReadTrait := tool.Traits{Idempotent: tool.Yes, ConcurrentSafe: tool.Yes, Group: toolsdomain.GroupFS, Modes: []string{"agent"}, NoSpill: true}
+	fsWriteTrait := tool.Traits{Idempotent: tool.No, ConcurrentSafe: tool.No, Group: toolsdomain.GroupFS, Modes: []string{"agent"}, NoSpill: true}
 	sessTrait := tool.Traits{Idempotent: tool.Yes, ConcurrentSafe: tool.Yes, Group: tool.GroupSessions, Modes: []string{"agent"}}
 
-	h.tool("MemoryList", memReadTrait, reply(`{"cards":[]}`))
-	h.tool("MemorySearch", memReadTrait, reply(`{"hits":[]}`))
-	h.tool("MemoryRead", memReadTrait, func(_ context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
-		if onMemoryRead != nil {
-			onMemoryRead(inv)
+	h.tool("Read", fsReadTrait, func(_ context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
+		if onRead != nil {
+			onRead(inv)
 		}
 		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "ok"}}}}, nil
 	})
-	h.tool("MemoryWrite", memWriteTrait, reply(`{"ok":true}`))
-	h.tool("MemoryDelete", memWriteTrait, reply(`{"deleted":true}`))
+	h.tool("Write", fsWriteTrait, reply(`{"ok":true}`))
+	h.tool("Edit", fsWriteTrait, reply(`{"ok":true}`))
+	h.tool("Delete", fsWriteTrait, reply(`{"deleted":true}`))
+	h.tool("Glob", fsReadTrait, reply(`[]`))
 	h.tool("ListSessions", sessTrait, reply(`[]`))
 	h.tool("ReadSession", sessTrait, reply(`{}`))
 
-	// Negative controls: ordinary non-EveryRun extra tool inside GroupMemory,
-	// implicit attachment reader (Read in GroupFS), EveryRun tool, and World tool.
-	h.tool("MemoryDebugDump", memReadTrait, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
-		onDisallowed("MemoryDebugDump")
+	// Negative controls: non-allowlisted FS tool, EveryRun tool, and World tool.
+	h.tool("Copy", fsWriteTrait, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
+		onDisallowed("Copy")
 		return reply("leak")(context.Background(), toolrt.Invocation{})
 	})
-	h.tool("Read", tool.Traits{Idempotent: tool.Yes, ConcurrentSafe: tool.Yes, Group: toolsdomain.GroupFS}, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
-		onDisallowed("Read")
-		return reply("leak")(context.Background(), toolrt.Invocation{})
-	})
-	h.tool("AskUserQuestion", tool.Traits{Idempotent: tool.No, Yieldable: tool.No, ConcurrentSafe: tool.No, EveryRun: true, Group: tool.GroupMemory}, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
+	h.tool("AskUserQuestion", tool.Traits{Idempotent: tool.No, Yieldable: tool.No, ConcurrentSafe: tool.No, EveryRun: true, Group: toolsdomain.GroupFS}, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
 		onDisallowed("AskUserQuestion")
 		return reply("leak")(context.Background(), toolrt.Invocation{})
 	})
-	h.tool("Bash", tool.Traits{Idempotent: tool.No, Yieldable: tool.No, ConcurrentSafe: tool.No, Group: tool.GroupMemory, Needs: tool.Needs{World: true}}, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
+	h.tool("Bash", tool.Traits{Idempotent: tool.No, Yieldable: tool.No, ConcurrentSafe: tool.No, Group: toolsdomain.GroupFS, Needs: tool.Needs{World: true}}, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
 		onDisallowed("Bash")
 		return reply("leak")(context.Background(), toolrt.Invocation{})
 	})
 }
 
-// Hidden maintenance runs enforce a hardcoded exact-tool-name allowlist AFTER
-// Select (5 exact tools for Gardener, 7 exact tools for Librarian) even with an
-// image-capable model and even when an ordinary non-EveryRun extra tool is
-// registered in GroupMemory; direct invocation of any disallowed tool is
-// refused without executing its handler, and the branch world is never resolved.
+// Hidden maintenance runs enforce RunScopeContributor's exact-tool-name
+// allowlist AFTER Select (5 exact general FS tools for Gardener, 7 tools for
+// Librarian) even with an image-capable model and extra tools in GroupFS.
 func TestLoopHiddenMaintenanceEnforcesExactToolAllowlist(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name   string
-		groups []string
-		want   []string
+		name    string
+		groups  []string
+		allowed []tool.ToolName
+		want    []string
 	}{
 		{
-			name:   "gardener_exact_5",
-			groups: []string{tool.GroupMemory},
-			want:   []string{"MemoryDelete", "MemoryList", "MemoryRead", "MemorySearch", "MemoryWrite"},
+			name:    "gardener_exact_5",
+			groups:  []string{toolsdomain.GroupFS},
+			allowed: []tool.ToolName{"Read", "Write", "Edit", "Delete", "Glob"},
+			want:    []string{"Delete", "Edit", "Glob", "Read", "Write"},
 		},
 		{
-			name:   "librarian_exact_7",
-			groups: []string{tool.GroupMemory, tool.GroupSessions},
-			want:   []string{"ListSessions", "MemoryDelete", "MemoryList", "MemoryRead", "MemorySearch", "MemoryWrite", "ReadSession"},
+			name:    "librarian_exact_7",
+			groups:  []string{toolsdomain.GroupFS, tool.GroupSessions},
+			allowed: []tool.ToolName{"Read", "Write", "Edit", "Delete", "Glob", "ListSessions", "ReadSession"},
+			want:    []string{"Delete", "Edit", "Glob", "ListSessions", "Read", "ReadSession", "Write"},
 		},
 	}
 	for _, tc := range cases {
@@ -105,14 +112,21 @@ func TestLoopHiddenMaintenanceEnforcesExactToolAllowlist(t *testing.T) {
 			t.Parallel()
 			h := newMemHarness(t,
 				turn{calls: []schema.ToolCall{
-					call("c1", "MemoryRead", "{}"),
-					call("c2", "MemoryDebugDump", "{}"),
-					call("c3", "Read", "{}"),
+					call("c1", "Read", "{}"),
+					call("c2", "Copy", "{}"),
+					call("c3", "Bash", "{}"),
 				}, stop: "tool_calls"},
 				turn{text: "updated", stop: "stop"},
 			)
 			ec := &sourceAwareEpochContrib{}
 			h.epochContrib = []app.EpochContributor{ec}
+			h.runScopeContrib = []app.RunScopeContributor{
+				staticScopeContrib(app.RunScope{
+					TrustedHidden: true,
+					PathPolicy:    &toolrt.PathPolicy{AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"}}},
+					AllowedTools:  tc.allowed,
+				}),
+			}
 			h.worldErr = errors.New("branch world resolver must not be called")
 			h.spec = func(sp *app.AttemptSpec) {
 				sp.Hidden = true
@@ -166,19 +180,19 @@ func TestLoopHiddenMaintenanceEnforcesExactToolAllowlist(t *testing.T) {
 	}
 }
 
-// Pre-upgrade persisted hidden maintenance runs carrying legacy GroupFS OR
-// lacking GroupMemory fail closed on resume without calling the model or
-// resolving any branch world.
-func TestLoopHiddenMaintenanceRejectsInvalidToolGroupsOnResume(t *testing.T) {
+// Hidden runs without a trusted RunScopeContributor policy or whose legacy
+// persisted groups collapse to empty (e.g. retired "memory" group) fail closed
+// on resume without calling the model or resolving any branch world.
+func TestLoopHiddenMaintenanceRejectsUntrustedOrEmptyGroups(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		groups []string
+		name    string
+		groups  []string
+		trusted bool
 	}{
-		{"legacy_group_fs", []string{toolsdomain.GroupFS, tool.GroupSessions}},
-		{"both_memory_and_group_fs", []string{tool.GroupMemory, toolsdomain.GroupFS}},
-		{"missing_group_memory", []string{tool.GroupSessions}},
-		{"empty_groups", nil},
+		{"untrusted_group_fs", []string{toolsdomain.GroupFS, tool.GroupSessions}, false},
+		{"legacy_memory_group_empty_after_expand", []string{"memory", "memories"}, true},
+		{"empty_groups", nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -186,6 +200,15 @@ func TestLoopHiddenMaintenanceRejectsInvalidToolGroupsOnResume(t *testing.T) {
 			h.worldErr = errors.New("branch world resolver must not be called")
 			h.tool("Read", tool.Traits{Idempotent: tool.Yes, ConcurrentSafe: tool.Yes, Group: toolsdomain.GroupFS}, reply("boom"))
 			h.tool("ListSessions", tool.Traits{Idempotent: tool.Yes, ConcurrentSafe: tool.Yes, Group: tool.GroupSessions}, reply("[]"))
+			if tc.trusted {
+				h.runScopeContrib = []app.RunScopeContributor{
+					staticScopeContrib(app.RunScope{
+						TrustedHidden: true,
+						PathPolicy:    &toolrt.PathPolicy{AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"}}},
+						AllowedTools:  []tool.ToolName{"Read", "Write", "Edit", "Delete", "Glob"},
+					}),
+				}
+			}
 			h.spec = func(sp *app.AttemptSpec) {
 				sp.Hidden = true
 				sp.SourceKind = string(agentdomain.RefBuiltin)
@@ -210,5 +233,56 @@ func TestLoopHiddenMaintenanceRejectsInvalidToolGroupsOnResume(t *testing.T) {
 				t.Fatalf("world resolves = %d, want 0 on rejected maintenance run", h.worldResolves())
 			}
 		})
+	}
+}
+
+type racingEpochContrib struct {
+	anchored bool
+}
+
+func (c *racingEpochContrib) EpochEnabled(_ context.Context, _ store.Snapshot, _ app.EpochScopeReq) (app.EpochScopeState, error) {
+	return app.EpochScopeState{Enabled: true, ExpectedResetEpoch: 1}, nil
+}
+
+func (c *racingEpochContrib) ContributeEpoch(_ context.Context, _ app.EpochReq) ([]string, error) {
+	return []string{"PRE-RESET STALE SUMMARY"}, nil
+}
+
+func (c *racingEpochContrib) AnchorEpochTx(_ context.Context, _ store.Tx, _ app.EpochAnchorReq) (bool, error) {
+	c.anchored = true
+	// Simulate Reset committing between ContributeEpoch and CommitBoundary CutTx.
+	return false, nil
+}
+
+// If a Reset completes after ContributeEpoch returns and before CommitBoundary
+// appends ContextEpochEntry, AnchorEpochTx strips MemoryFragments and
+// MemoryEnabled inside CutTx so stale text is neither persisted nor sent.
+func TestLoopPrepareCallDegradesOnConcurrentResetBeforeEpochPersist(t *testing.T) {
+	t.Parallel()
+	h := newMemHarness(t, turn{text: "ok", stop: "stop"})
+	rc := &racingEpochContrib{}
+	h.epochContrib = []app.EpochContributor{rc}
+	res := h.mustDrive(app.Ended)
+	if res.Outcome.Kind != domain.OutcomeDone {
+		t.Fatalf("outcome = %+v, want done", res.Outcome)
+	}
+	if !rc.anchored {
+		t.Fatal("expected AnchorEpochTx to be called inside CommitBoundary CutTx")
+	}
+	for _, m := range h.model.input(0) {
+		if m.Content == "PRE-RESET STALE SUMMARY" {
+			t.Fatal("stale pre-reset memory fragment leaked into model request")
+		}
+	}
+	hist, err := h.mem.d.Stores.Conversation.ReadMessages(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pe := range hist.View.Entries {
+		if ep, ok := wire.ContextEpochOf(pe.Entry); ok {
+			if ep.Env.MemoryEnabled || len(ep.MemoryFragments) != 0 {
+				t.Fatalf("persisted epoch did not strip memory cleanly: %+v", ep)
+			}
+		}
 	}
 }

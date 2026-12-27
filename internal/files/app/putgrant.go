@@ -43,10 +43,11 @@ func NewPutGrants(key []byte, ttl time.Duration, t store.Transactor, bind Binder
 
 // grant is a put grant's signed body.
 type grant struct {
-	Owner     kernel.OwnerID `json:"o"`
-	Path      string         `json:"p,omitempty"`
-	MediaType string         `json:"m"`
-	Expires   int64          `json:"e"`
+	Owner      kernel.OwnerID `json:"o"`
+	Path       string         `json:"p,omitempty"`
+	MediaType  string         `json:"m"`
+	Expires    int64          `json:"e"`
+	BoundEpoch *int64         `json:"be,omitempty"`
 }
 
 // TTL is how long a minted grant lives.
@@ -54,8 +55,14 @@ func (g *PutGrants) TTL() time.Duration { return g.ttl }
 
 // Mint signs a grant to write p as owner with mediaType.
 func (g *PutGrants) Mint(owner kernel.OwnerID, p domain.Path, mediaType string) (string, error) {
+	return g.MintWithEpoch(owner, p, mediaType, nil)
+}
+
+// MintWithEpoch signs a grant to write p as owner with mediaType stamped with
+// an optional namespace gate epoch.
+func (g *PutGrants) MintWithEpoch(owner kernel.OwnerID, p domain.Path, mediaType string, boundEpoch *int64) (string, error) {
 	return g.sign(grant{Owner: owner, Path: p.String(), MediaType: mediaType,
-		Expires: g.clock.Now().Add(g.ttl).Unix()})
+		Expires: g.clock.Now().Add(g.ttl).Unix(), BoundEpoch: boundEpoch})
 }
 
 func (g *PutGrants) sign(gr grant) (string, error) {
@@ -104,6 +111,17 @@ func (g *PutGrants) Put(ctx context.Context, token, mediaType string, body io.Re
 	if mediaType != gr.MediaType {
 		return domain.EntryView{}, ErrBadGrant
 	}
+	var req WriteRequest
+	if len(g.cfg.matchingGates(p)) > 0 {
+		if gr.BoundEpoch == nil {
+			return domain.EntryView{}, ErrStaleGateCredential
+		}
+		fence, _ := gateFenceFromContext(ctx)
+		fence.BoundEpoch = gr.BoundEpoch
+		ctx = WithGateFence(ctx, fence)
+		req.HasBoundEpoch = true
+		req.BoundEpoch = *gr.BoundEpoch
+	}
 	limit := g.cfg.limits.MaxSize(domain.UseEntry)
 	stream, err := spoolBounded(body, limit)
 	if err != nil {
@@ -114,7 +132,11 @@ func (g *PutGrants) Put(ctx context.Context, token, mediaType string, body io.Re
 	if err != nil {
 		return domain.EntryView{}, err
 	}
-	return g.put.Do(ctx, WriteRequest{Actor: domain.Actor{Owner: gr.Owner}, Path: p, Body: rd, MediaType: gr.MediaType})
+	req.Actor = domain.Actor{Owner: gr.Owner}
+	req.Path = p
+	req.Body = rd
+	req.MediaType = gr.MediaType
+	return g.put.Do(ctx, req)
 }
 
 // ServerPlan is the decision for one item of a server upload plan. When the
@@ -145,14 +167,37 @@ func (g *PutGrants) PlanServerUpload(ctx context.Context, a domain.Actor, items 
 		}
 	}
 	current := map[domain.Path]domain.EntryView{}
-	if len(paths) > 0 {
-		err := g.tx.read(ctx, func(s Store) (err error) {
+	var boundEpoch *int64
+	gates := g.cfg.matchingGates(paths...)
+	if len(paths) > 0 || len(gates) > 0 {
+		var (
+			snapEp   int64
+			snapBusy bool
+		)
+		err := g.tx.readSnapshot(ctx, func(rCtx context.Context, sn store.Snapshot, s Store) error {
 			current = nil
-			current, err = s.Entries(a.Owner, paths)
-			return err
+			if len(gates) > 0 {
+				var gerr error
+				snapEp, snapBusy, gerr = snapshotGateEpoch(rCtx, sn, a.Owner, gates)
+				if gerr != nil {
+					return gerr
+				}
+			}
+			var rerr error
+			current, rerr = s.Entries(a.Owner, paths)
+			return rerr
 		})
 		if err != nil {
 			return nil, err
+		}
+		if len(gates) > 0 {
+			if snapBusy {
+				return nil, fmt.Errorf("%w: reset in progress", domain.ErrVersionConflict)
+			}
+			boundEpoch = &snapEp
+			fence, _ := gateFenceFromContext(ctx)
+			fence.BoundEpoch = boundEpoch
+			ctx = WithGateFence(ctx, fence)
 		}
 	}
 	now := g.clock.Now()
@@ -165,22 +210,29 @@ func (g *PutGrants) PlanServerUpload(ctx context.Context, a domain.Actor, items 
 		if pi.Verdict != domain.Upload {
 			continue
 		}
+		var itemEpoch *int64
+		if len(g.cfg.matchingGates(pi.Target)) > 0 {
+			itemEpoch = boundEpoch
+		}
 		if direct && !pi.Declared.Hash.IsZero() {
 			o, err := domain.NewPending(a.Owner, domain.UseEntry, pi.Declared, pi.Target, now, g.cfg.limits)
 			if err != nil {
 				return nil, err
 			}
+			if itemEpoch != nil {
+				o = o.WithBoundEpoch(*itemEpoch)
+			}
 			pending = append(pending, o)
 			idx = append(idx, i)
 			continue
 		}
-		tok, err := g.Mint(a.Owner, pi.Target, pi.Declared.MediaType)
+		tok, err := g.MintWithEpoch(a.Owner, pi.Target, pi.Declared.MediaType, itemEpoch)
 		if err != nil {
 			return nil, err
 		}
 		out[i].Grant = tok
 	}
-	uploads, err := stagePendingUploads(ctx, g.tx, g.blobs, g.cfg, now, pending)
+	uploads, err := stagePendingUploads(ctx, g.tx, g.blobs, g.cfg, a.Owner, now, pending)
 	if err != nil {
 		return nil, err
 	}

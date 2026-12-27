@@ -25,7 +25,8 @@ func (x *transfer) copyWorldToSpace(rawSrc, rawDest string, dstRef resourceuri.P
 	if err != nil {
 		return CopyOutput{}, err
 	}
-	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, t.Path); err != nil {
+	wKey := toolbase.WorldKey(x.sc.World)
+	if err := x.sc.PathPolicy.CheckWorld(wKey, toolrt.PathRead, t.Path); err != nil {
 		return CopyOutput{}, err
 	}
 	st, err := x.fs.Stat(x.ctx, t)
@@ -45,6 +46,9 @@ func (x *transfer) copyWorldToSpace(rawSrc, rawDest string, dstRef resourceuri.P
 		return CopyOutput{}, fmt.Errorf("%w: a file needs a space:/ path", filesdomain.ErrInvalidPath)
 	}
 	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, destDir.String()); err != nil {
+		return CopyOutput{}, err
+	}
+	if err := x.sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, destDir.String()); err != nil {
 		return CopyOutput{}, err
 	}
 	cloudDest := destDir.String()
@@ -156,7 +160,7 @@ func (x *transfer) streamPush(tr execenv.TreeArchiver, t execenv.Target, st exec
 				continue
 			}
 			if st.IsDir {
-				if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, child(t, rel).Path); err != nil {
+				if err := x.sc.PathPolicy.CheckWorld(toolbase.WorldKey(x.sc.World), toolrt.PathRead, child(t, rel).Path); err != nil {
 					return err
 				}
 			}

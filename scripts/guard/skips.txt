@@ -66,7 +66,6 @@ skip internal/activity/data TestFeedHearsCommitsMadeWhileItsListenerWasDown/sqli
 skip internal/activity/data TestPagedFollowersOnEveryInstanceConverge/sqlite always PG only: concurrent commits on two instances need a second writer and cross-process NOTIFY
 skip internal/activity/data TestPagedJoinBringsEarlierFollowersUpToDate/sqlite always PG only: the SQLite bus is in-process, so no instance can miss a write
 skip internal/work/data TestClaimAndVoidLockOrder/sqlite always row-lock order requires PostgreSQL
-skip internal/memory/data TestTwoConnPGLockOrderNoDeadlock/sqlite always PG only: concurrent 2-connection lock-order check requires PostgreSQL
 
 # Child process: the test is the other half of one that starts it.
 skip internal/store/sqlite TestLockChild always only runs as the child of TestSecondOpenLocked

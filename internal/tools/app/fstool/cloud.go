@@ -13,6 +13,7 @@ import (
 
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -22,20 +23,21 @@ import (
 
 // Deps are the ports the filesystem and cloud-space tools use.
 type Deps struct {
-	Images       toolbase.ImageStore
-	CloudSpace   toolbase.CloudSpace
-	Conversation toolbase.ConversationImages
-	Clock        kernel.Clock
-	MaxFileSize  int64
+	Images          toolbase.ImageStore
+	CloudSpace      toolbase.CloudSpace
+	Conversation    toolbase.ConversationImages
+	Clock           kernel.Clock
+	MaxFileSize     int64
+	LocalMemoryRoot *localroot.Root
 }
 
 // CoreTools returns Read, Write, Delete, Edit, Glob, Tree, Grep, Copy, and Move.
 func CoreTools(d Deps) []toolrt.Tool {
 	return []toolrt.Tool{
 		readFile(d.Images, d.CloudSpace, d.Conversation),
-		writeFile(d.CloudSpace),
-		deleteFile(d.CloudSpace),
-		editFile(d.CloudSpace),
+		writeFile(d.CloudSpace, d.LocalMemoryRoot),
+		deleteFile(d.CloudSpace, d.LocalMemoryRoot),
+		editFile(d.CloudSpace, d.LocalMemoryRoot),
 		globFiles(d.CloudSpace),
 		treeTool(d.CloudSpace),
 		grepFiles(d.Images, d.Conversation, d.CloudSpace),

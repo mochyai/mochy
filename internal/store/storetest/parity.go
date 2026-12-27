@@ -23,14 +23,6 @@ type TableSchema struct {
 	PrimaryKey  []string
 	Indexes     []IndexSchema
 	ForeignKeys []FKSchema
-	FullText    []FullTextSchema
-}
-
-// FullTextSchema describes one full-text search index bound to a table's
-// columns (a SQLite external-content FTS5 virtual table with sync triggers,
-// or a PostgreSQL GIN to_tsvector expression index).
-type FullTextSchema struct {
-	Columns []string
 }
 
 // ColumnSchema describes one column's normalized type and nullability.
@@ -132,15 +124,6 @@ func CompareAppliedSchemas(pg, sq AppliedSchema) []string {
 				diffs = append(diffs, fmt.Sprintf("table %s: foreign key mismatch %s (pg=%d sqlite=%d)", tbl, sig, pgFK[sig], sqFK[sig]))
 			}
 		}
-
-		// Full-text indexes (structural column parity across FTS5 and PG GIN tsvector)
-		pgFT := fullTextSignatureCounts(pt.FullText)
-		sqFT := fullTextSignatureCounts(st.FullText)
-		for _, sig := range unionKeys(pgFT, sqFT) {
-			if pgFT[sig] != sqFT[sig] {
-				diffs = append(diffs, fmt.Sprintf("table %s: full-text index mismatch %s (pg=%d sqlite=%d)", tbl, sig, pgFT[sig], sqFT[sig]))
-			}
-		}
 	}
 	for _, seq := range slices.Sorted(maps.Keys(pg.Sequences)) {
 		if !matchedSeq[seq] {
@@ -164,17 +147,6 @@ func fkSignatureCounts(fks []FKSchema) map[string]int {
 	for _, fk := range fks {
 		sig := fmt.Sprintf("(%s)->%s(%s) on_delete=%s",
 			strings.Join(fk.Columns, ","), fk.RefTable, strings.Join(fk.RefColumns, ","), fk.OnDelete)
-		m[sig]++
-	}
-	return m
-}
-
-func fullTextSignatureCounts(fts []FullTextSchema) map[string]int {
-	m := map[string]int{}
-	for _, ft := range fts {
-		cols := slices.Clone(ft.Columns)
-		slices.Sort(cols)
-		sig := fmt.Sprintf("cols=(%s)", strings.Join(cols, ","))
 		m[sig]++
 	}
 	return m

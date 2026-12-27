@@ -88,38 +88,39 @@ func (s txStore) UpsertSessionFolder(f domain.SessionFolder) error {
 
 // MoveSessionFolders updates any session folder matching srcDir or below it
 // and marks user_moved = true so future uploads follow the user's new location.
-func (s txStore) MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) error {
+// It returns the number of moved session folder bindings.
+func (s txStore) MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) (int, error) {
 	rows, err := query.Of(s.q).Query(`SELECT `+sessionFolderCols+` FROM files_session_folders
 		WHERE owner = ? AND (folder_path = ? OR (folder_path >= ? AND folder_path < ?)) ORDER BY folder_path`,
 		string(owner), srcDir.String(), srcDir.String()+"/", srcDir.String()+"0")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var matches []domain.SessionFolder
 	for rows.Next() {
 		sf, err := scanSessionFolder(rows)
 		if err != nil {
 			rows.Close()
-			return err
+			return 0, err
 		}
 		matches = append(matches, sf)
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return 0, err
 	}
 	prefix := srcDir.String()
 	for _, sf := range matches {
 		moved := dstDir.String() + strings.TrimPrefix(sf.FolderPath.String(), prefix)
 		p, err := domain.ParsePath(moved)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := query.Of(s.q).Exec(`UPDATE files_session_folders SET folder_path = ?, user_moved = ? WHERE owner = ? AND tree_id = ?`,
 			p.String(), true, string(owner), string(sf.TreeID)); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return len(matches), nil
 }
 
 // DropSessionFolders removes any session folder binding at dir or below it so

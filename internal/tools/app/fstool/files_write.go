@@ -9,6 +9,8 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -45,10 +47,31 @@ func conflict(err error) bool {
 // have landed but was not confirmed returns a NotConfirmedError with an
 // Invalid state, which voids every earlier baseline of the file.
 func (f worldFile) put(ctx context.Context, data []byte, g execenv.Guard, create bool) (*tool.FileState, error) {
+	if f.memRoot != nil && f.writeFence.LocalPermit {
+		rel, inside, overlaps := f.memRoot.MatchesHostPath(f.t.Path)
+		if overlaps {
+			if !inside {
+				return nil, fmt.Errorf("%w: cannot write managed root or ancestor", toolrt.ErrPathDenied)
+			}
+			permit, err := f.memRoot.OpenPermit(ctx, localroot.PermitWrite, rel, localroot.FenceCheck{
+				Owner:         f.owner,
+				ScopeID:       f.writeFence.ScopeID,
+				ExpectedEpoch: f.writeFence.Epoch,
+				RunID:         kernel.RunID(f.writeFence.SlotHolder),
+				Gardener:      f.writeFence.Gardener,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", toolrt.ErrPathDenied, err)
+			}
+			defer permit.Close()
+			ctx = localroot.WithPermit(ctx, permit.ID())
+		}
+	}
 	v, err := f.fs.Write(ctx, f.t, data, g)
 	switch {
 	case err == nil:
 		f.saw(v, domain.NormalizeText(string(data)))
+		f.policy.NotifyWrite(ctx, toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: f.world, Target: f.t.Path})
 		return f.state(v), nil
 	case conflict(err), errors.Is(err, toolrt.ErrPathDenied):
 		// A definite refusal: nothing landed, earlier baselines stand.
@@ -78,7 +101,7 @@ Usage:
 // the version observed during execution, replaying an adopted Write after a
 // crash whose result was not recorded could overwrite a later external edit, so
 // Write is not idempotent.
-func writeFile(cloud toolbase.CloudSpace) toolrt.Tool {
+func writeFile(cloud toolbase.CloudSpace, memRoot *localroot.Root) toolrt.Tool {
 	hasSpace := cloud != nil
 	filePathDesc := "Absolute path in the active environment to the file to write."
 	if hasSpace {
@@ -115,7 +138,7 @@ func writeFile(cloud toolbase.CloudSpace) toolrt.Tool {
 			if !perms.AllowNativeFS {
 				return "", nil, errNativeFSDenied
 			}
-			f, info, exists, unlock, err := openWritable(ctx, sc, ref.Path)
+			f, ctx, info, exists, unlock, err := openWritable(ctx, sc, ref.Path, memRoot)
 			if err != nil {
 				return "", nil, err
 			}
@@ -125,25 +148,38 @@ func writeFile(cloud toolbase.CloudSpace) toolrt.Tool {
 	}
 }
 
-// openWritable resolves a World path for Write or Edit, refuses a
-// directory and returns what Stat found.
-func openWritable(ctx context.Context, sc toolrt.Scope, filePath string) (worldFile, execenv.Info, bool, func(), error) {
+// openWritable resolves a World path for Write, Edit, or Delete, refuses a
+// directory, binds any initiation-time write fence BEFORE Stat, and returns
+// what Stat found.
+func openWritable(ctx context.Context, sc toolrt.Scope, filePath string, memRoot *localroot.Root) (worldFile, context.Context, execenv.Info, bool, func(), error) {
 	if filePath == "" {
-		return worldFile{}, execenv.Info{}, false, nil, domain.ErrNoFilePath
+		return worldFile{}, ctx, execenv.Info{}, false, nil, domain.ErrNoFilePath
 	}
 	f, unlock, err := openWorldFile(ctx, sc, filePath, toolrt.PathWrite)
 	if err != nil {
-		return worldFile{}, execenv.Info{}, false, nil, err
+		return worldFile{}, ctx, execenv.Info{}, false, nil, err
 	}
+	f.memRoot = memRoot
+	var wf toolrt.WriteFenceToken
+	ctx, wf, err = f.policy.BeginWriteFence(ctx, toolrt.WriteValidation{
+		Space:    toolrt.PathSpaceWorld,
+		WorldKey: f.world,
+		Target:   f.t.Path,
+	})
+	if err != nil {
+		unlock()
+		return worldFile{}, ctx, execenv.Info{}, false, nil, err
+	}
+	f.writeFence = wf
 	info, exists, err := f.stat(ctx)
 	if err == nil && exists && info.IsDir {
 		err = domain.DirError(f.t.DisplayPath)
 	}
 	if err != nil {
 		unlock()
-		return worldFile{}, execenv.Info{}, false, nil, err
+		return worldFile{}, ctx, execenv.Info{}, false, nil, err
 	}
-	return f, info, exists, unlock, nil
+	return f, ctx, info, exists, unlock, nil
 }
 
 // errModified refuses a write whose file moved past the model's baseline.

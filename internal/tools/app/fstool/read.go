@@ -124,7 +124,7 @@ type readSource struct {
 // DiffInputLimit, streaming line pagination, and FileState witness gating at
 // MaxFileBytes.
 func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope, src readSource, offset, limit int) (
-	fileOutput, *tool.FileState, error) {
+	fileOutput, *tool.FileState, bool, error) {
 	defer src.body.Close()
 	if src.version != "" {
 		if w, err := domain.Witness(sc.Files, src.world, src.path); err == nil && domain.RepeatRead(w, offset, limit, src.version) {
@@ -136,11 +136,11 @@ func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope
 					StartLine: offset,
 					Unchanged: true,
 				}),
-			}, nil, nil
+			}, nil, false, nil
 		}
 	}
 	if src.size > domain.MaxFileBytes && toolbase.IsImagePath(src.path, nil) {
-		return fileOutput{}, nil, domain.FileTooLargeError(src.size)
+		return fileOutput{}, nil, false, domain.FileTooLargeError(src.size)
 	}
 	bufSize := 512
 	if src.size <= domain.DiffInputLimit {
@@ -149,24 +149,24 @@ func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope
 	br := bufio.NewReaderSize(src.body, bufSize)
 	head, peekErr := br.Peek(512)
 	if peekErr != nil && !errors.Is(peekErr, io.EOF) {
-		return fileOutput{}, nil, peekErr
+		return fileOutput{}, nil, false, peekErr
 	}
 	if toolbase.IsImagePath(src.path, head) {
 		if src.size > domain.MaxFileBytes {
-			return fileOutput{}, nil, domain.FileTooLargeError(src.size)
+			return fileOutput{}, nil, false, domain.FileTooLargeError(src.size)
 		}
 		raw, err := toolbase.ReadBounded(br, domain.MaxFileBytes, domain.FileTooLargeError(0))
 		if err != nil {
-			return fileOutput{}, nil, err
+			return fileOutput{}, nil, false, err
 		}
 		out, err := fitAndStoreImage(ctx, images, sc.Owner, src.display, raw)
 		if err != nil {
-			return fileOutput{}, nil, err
+			return fileOutput{}, nil, false, err
 		}
-		return out, &tool.FileState{World: src.world, Path: src.path, Version: src.version}, nil
+		return out, &tool.FileState{World: src.world, Path: src.path, Version: src.version}, false, nil
 	}
 	if domain.IsBinary(head) {
-		return fileOutput{}, nil, domain.ReadBinaryError(src.display)
+		return fileOutput{}, nil, false, domain.ReadBinaryError(src.display)
 	}
 	var full []byte
 	haveFull := false
@@ -175,7 +175,7 @@ func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope
 	} else if src.size <= domain.DiffInputLimit {
 		p, err := br.Peek(domain.DiffInputLimit + 1)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return fileOutput{}, nil, err
+			return fileOutput{}, nil, false, err
 		}
 		if errors.Is(err, io.EOF) {
 			full, haveFull = p, true
@@ -186,7 +186,7 @@ func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope
 	}
 	pg, err := domain.ReadPage(br, src.display, offset, limit)
 	if err != nil {
-		return fileOutput{}, nil, err
+		return fileOutput{}, nil, false, err
 	}
 	readDisp := toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
 		Kind:       domain.DisplayKindRead,
@@ -197,10 +197,11 @@ func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope
 		Truncated:  pg.Cut,
 	})
 	if pg.PastEnd {
-		return fileOutput{text: pg.Text, display: readDisp}, nil, nil
+		return fileOutput{text: pg.Text, display: readDisp}, nil, false, nil
 	}
+	delivered := pg.Text != ""
 	if !haveFull && (src.size <= 0 || src.size > domain.MaxFileBytes) {
-		return fileOutput{text: pg.Text, display: readDisp}, nil, nil
+		return fileOutput{text: pg.Text, display: readDisp}, nil, delivered, nil
 	}
 	return fileOutput{text: pg.Text, display: readDisp}, &tool.FileState{
 		World:      src.world,
@@ -209,7 +210,7 @@ func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope
 		ReadOffset: offset,
 		ReadLimit:  limit,
 		Truncated:  pg.Cut,
-	}, nil
+	}, delivered, nil
 }
 
 // readWorldFile opens a World file and streams it through readOpened. Repeat
@@ -220,18 +221,22 @@ func readWorldFile(ctx context.Context, images toolbase.ImageStore, sc toolrt.Sc
 	if err != nil {
 		return fileOutput{}, nil, err
 	}
-	defer unlock()
 	info, exists, err := f.stat(ctx)
 	switch {
 	case err != nil:
+		unlock()
 		return fileOutput{}, nil, err
 	case !exists:
-		return fileOutput{}, nil, f.notExist(ctx)
+		err = f.notExist(ctx)
+		unlock()
+		return fileOutput{}, nil, err
 	case info.IsDir:
+		unlock()
 		return fileOutput{}, nil, domain.ReadDirError(f.t.DisplayPath)
 	}
 	if info.Version != "" {
 		if w, err := f.witness(sc); err == nil && domain.RepeatRead(w, offset, limit, string(info.Version)) {
+			unlock()
 			return fileOutput{
 				text: domain.RepeatReadText,
 				display: toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
@@ -244,20 +249,24 @@ func readWorldFile(ctx context.Context, images toolbase.ImageStore, sc toolrt.Sc
 		}
 	}
 	if info.Size > domain.MaxFileBytes && toolbase.IsImagePath(f.t.Path, nil) {
+		unlock()
 		return fileOutput{}, nil, domain.FileTooLargeError(info.Size)
 	}
 	r, v, err := execenv.NewReader(ctx, f.fs, f.t)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return fileOutput{}, nil, f.notExist(ctx)
+		err = f.notExist(ctx)
+		unlock()
+		return fileOutput{}, nil, err
 	case err != nil:
+		unlock()
 		return fileOutput{}, nil, err
 	}
 	size := info.Size
 	if v != info.Version {
 		size = 0
 	}
-	return readOpened(ctx, images, sc, readSource{
+	out, st, deliveredText, err := readOpened(ctx, images, sc, readSource{
 		world:   f.world,
 		path:    domain.CleanPath(f.t.Path),
 		display: f.t.DisplayPath,
@@ -265,4 +274,13 @@ func readWorldFile(ctx context.Context, images toolbase.ImageStore, sc toolrt.Sc
 		size:    size,
 		body:    io.NopCloser(r),
 	}, offset, limit)
+	unlock()
+	if err == nil && deliveredText {
+		sc.PathPolicy.NotifyRead(ctx, toolrt.ReadEvent{
+			Space:    toolrt.PathSpaceWorld,
+			WorldKey: f.world,
+			Target:   domain.CleanPath(f.t.Path),
+		})
+	}
+	return out, st, err
 }

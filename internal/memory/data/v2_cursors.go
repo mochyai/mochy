@@ -256,8 +256,8 @@ WHERE owner = ? AND scope_id = ? AND due_at IS NOT NULL AND due_at <= ? AND clos
 	return out, wrap("list due cursors", rows.Err())
 }
 
-// DeleteBranchCursors removes memory_cursors and legacy memory_threads rows
-// across all scopes for permanently purged branches of owner.
+// DeleteBranchCursors removes memory_cursors rows across all scopes for
+// permanently purged branches of owner.
 func (s *V2Store) DeleteBranchCursors(o kernel.OwnerID, branches []kernel.BranchID) error {
 	if len(branches) == 0 {
 		return nil
@@ -269,16 +269,9 @@ func (s *V2Store) DeleteBranchCursors(o kernel.OwnerID, branches []kernel.Branch
 		marks[i] = "?"
 		args = append(args, string(b))
 	}
-	inClause := strings.Join(marks, ",")
-	if _, err := s.q().Exec(
-		`DELETE FROM memory_cursors WHERE owner = ? AND branch_id IN (`+inClause+`)`,
-		args...,
-	); err != nil {
-		return wrap("delete branch cursors", err)
-	}
 	_, err := s.q().Exec(
-		`DELETE FROM memory_threads WHERE owner = ? AND branch IN (`+inClause+`)`,
+		`DELETE FROM memory_cursors WHERE owner = ? AND branch_id IN (`+strings.Join(marks, ",")+`)`,
 		args...,
 	)
-	return wrap("delete legacy branch threads", err)
+	return wrap("delete branch cursors", err)
 }

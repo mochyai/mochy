@@ -9,6 +9,8 @@ import (
 
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -34,7 +36,7 @@ Usage:
 - For a single file, a Read, Edit, or Write of the file must remain in the current context. If the file changed since then, Delete fails; Read it again first.` + dirRule
 }
 
-func deleteFile(cloud toolbase.CloudSpace) toolrt.Tool {
+func deleteFile(cloud toolbase.CloudSpace, memRoot *localroot.Root) toolrt.Tool {
 	hasSpace := cloud != nil
 	filePathDesc := "Absolute path in the active environment."
 	params := map[string]*schema.ParameterInfo{
@@ -93,7 +95,7 @@ func deleteFile(cloud toolbase.CloudSpace) toolrt.Tool {
 				}
 				return fileOutput{}, nil, errors.New("recursive Delete is only supported for space:/ directories; in the active environment delete a single file or use exec_command")
 			}
-			f, _, exists, unlock, err := openWritable(ctx, sc, ref.Path)
+			f, ctx, _, exists, unlock, err := openWritable(ctx, sc, ref.Path, memRoot)
 			if err != nil {
 				return fileOutput{}, nil, err
 			}
@@ -111,9 +113,29 @@ func (f worldFile) remove(ctx context.Context, sc toolrt.Scope, exists bool) (fi
 	if err != nil {
 		return fileOutput{}, nil, err
 	}
+	if f.memRoot != nil && f.writeFence.LocalPermit {
+		if rel, inside, overlaps := f.memRoot.MatchesHostPath(f.t.Path); overlaps {
+			if !inside {
+				return fileOutput{}, nil, fmt.Errorf("%w: cannot remove managed root or ancestor", toolrt.ErrPathDenied)
+			}
+			permit, perr := f.memRoot.OpenPermit(ctx, localroot.PermitRemove, rel, localroot.FenceCheck{
+				Owner:         f.owner,
+				ScopeID:       f.writeFence.ScopeID,
+				ExpectedEpoch: f.writeFence.Epoch,
+				RunID:         kernel.RunID(f.writeFence.SlotHolder),
+				Gardener:      f.writeFence.Gardener,
+			})
+			if perr != nil {
+				return fileOutput{}, nil, fmt.Errorf("%w: %v", toolrt.ErrPathDenied, perr)
+			}
+			defer permit.Close()
+			ctx = localroot.WithPermit(ctx, permit.ID())
+		}
+	}
 	err = f.fs.Remove(ctx, f.t, execenv.IfVersion(execenv.Version(w.Version)))
 	switch {
 	case err == nil:
+		f.policy.NotifyWrite(ctx, toolrt.WriteCommit{Space: toolrt.PathSpaceWorld, WorldKey: f.world, Target: f.t.Path})
 		s := f.state("")
 		s.Invalid = true
 		return fileOutput{
@@ -132,6 +154,10 @@ func (f worldFile) remove(ctx context.Context, sc toolrt.Scope, exists bool) (fi
 }
 
 func deleteCloud(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope, display string, ref resourceuri.Parsed) (fileOutput, *tool.FileState, error) {
+	ctx, err := beginCloudWriteFence(ctx, sc, display, ref)
+	if err != nil {
+		return fileOutput{}, nil, err
+	}
 	f, unlock, err := openCloudFile(ctx, space, sc, display, ref, false)
 	if err != nil {
 		return fileOutput{}, nil, err
@@ -189,6 +215,9 @@ func deleteCloudDir(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Sc
 		return fileOutput{}, nil, fmt.Errorf("%w: recursive deletion under space:/.agents/ is not permitted", toolrt.ErrPathDenied)
 	}
 	if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, dir.String()); err != nil {
+		return fileOutput{}, nil, err
+	}
+	if err := sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, dir.String()); err != nil {
 		return fileOutput{}, nil, err
 	}
 	// Verify every descendant path passes PathPolicy before deleting.

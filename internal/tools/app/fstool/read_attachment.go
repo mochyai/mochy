@@ -57,6 +57,9 @@ func openStoredAttachment(
 	op, display string,
 	at resourceuri.AttachmentRef,
 ) (*openedAttachment, error) {
+	if err := sc.PathPolicy.Check(toolrt.PathSpaceAttachment, toolrt.PathRead, display); err != nil {
+		return nil, err
+	}
 	if conv == nil || images == nil {
 		return nil, toolbase.ErrNoImageStore
 	}

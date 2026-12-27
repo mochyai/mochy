@@ -359,6 +359,9 @@ func (x *transfer) copySpaceToSpace(rawSrc string, srcRef resourceuri.Parsed, ra
 			if err := x.sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, dstPath.String()); err != nil {
 				return CopyOutput{}, err
 			}
+			if err := x.sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, dstPath.String()); err != nil {
+				return CopyOutput{}, err
+			}
 			destURI := resourceuri.FormatSpace(dstPath.String())
 			carry := func(tok filesdomain.EntryToken) {
 				sw := spaceWorldKey(x.ctx, x.d.CloudSpace, x.sc.Owner)
@@ -394,6 +397,9 @@ func (x *transfer) copySpaceToSpace(rawSrc string, srcRef resourceuri.Parsed, ra
 		return CopyOutput{}, err
 	}
 	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, dstDir.String()); err != nil {
+		return CopyOutput{}, err
+	}
+	if err := x.sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, dstDir.String()); err != nil {
 		return CopyOutput{}, err
 	}
 	if !srcDir.IsRoot() && (dstDir.String() == srcDir.String() || strings.HasPrefix(dstDir.String(), srcDir.String()+"/")) {
@@ -473,7 +479,8 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 	if err != nil {
 		return CopyOutput{}, err
 	}
-	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, srcT.Path); err != nil {
+	wKey := toolbase.WorldKey(x.sc.World)
+	if err := x.sc.PathPolicy.CheckWorld(wKey, toolrt.PathRead, srcT.Path); err != nil {
 		return CopyOutput{}, err
 	}
 	srcInfo, err := x.fs.Stat(x.ctx, srcT)
@@ -492,10 +499,12 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 		} else if derr != nil && !errors.Is(derr, fs.ErrNotExist) {
 			return CopyOutput{}, fmt.Errorf("stat %s: %w", rawDest, derr)
 		}
-		if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, dstT.Path); err != nil {
+		if err := x.sc.PathPolicy.CheckWorld(wKey, toolrt.PathWrite, dstT.Path); err != nil {
 			return CopyOutput{}, err
 		}
-		wKey := toolbase.WorldKey(x.sc.World)
+		if err := x.sc.PathPolicy.CheckWorldSubtreeWrite(wKey, dstT.Path); err != nil {
+			return CopyOutput{}, err
+		}
 		if path.Clean(srcT.Path) == path.Clean(dstT.Path) {
 			x.stats.same()
 			x.file = carryWitness(x.sc.Owner, x.sc.Files, wKey, srcT.Path, string(srcInfo.Version), dstT.Path, func() (string, string) {
@@ -535,7 +544,10 @@ func (x *transfer) copyWorldToWorld(rawSrc, rawDest string) (CopyOutput, error) 
 	}
 
 	// Directory copy within World.
-	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, dstT.Path); err != nil {
+	if err := x.sc.PathPolicy.CheckWorld(wKey, toolrt.PathWrite, dstT.Path); err != nil {
+		return CopyOutput{}, err
+	}
+	if err := x.sc.PathPolicy.CheckWorldSubtreeWrite(wKey, dstT.Path); err != nil {
 		return CopyOutput{}, err
 	}
 	cleanSrc, cleanDst := path.Clean(srcT.Path), path.Clean(dstT.Path)

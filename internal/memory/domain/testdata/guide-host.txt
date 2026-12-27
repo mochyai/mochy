@@ -1,0 +1,21 @@
+Memory root: `/home/u/.agents/memories`. Layout:
+- `global/summary.md` (read-only) and `global/cards/*.md`: global summary and cards
+- `sections/<name>/summary.md` (read-only) and `sections/<name>/cards/*.md`: section summary and cards
+Use Read, Write, Edit, Delete, Glob, and Grep directly on host paths (switch to the host environment first if focused remotely).
+Card file (memory record, not docs/README): Markdown with YAML frontmatter, at most 16384 bytes. Write title, summary, and body in the user's language. Example:
+---
+id: "c-3f9a1b2c4d5e"
+title: "Editor & Git"
+summary: "Uses Neovim with Go/TS LSP and Vim keybindings everywhere. Open for plugin list and shortcuts when setting up a machine."
+links:
+  - "global/cards/dev-setup.md"
+origin: "explicit"
+updated_at: "2026-12-04T09:30:00Z"
+---
+Required: id (unique), title, summary; card body goes below ---. Optional: dimensions (topic list, kind: event|feedback|preference|project|reference|user, period: YYYY-MM), links (paths relative to memory root), origin (background|explicit; default background), updated_at (RFC3339).
+sources: {tree_id, branch_id, from_seq, to_seq, at} (keep ~5 recent, merge ranges).
+Summary: 1 line, 2-3 sentences of directly usable facts; add a tail pointer only if details live in body (no meta-descriptions like "Records preferences.").
+Body (BLUF evergreen): current truth first, optional details if needed; no "## YYYY-MM-DD Update" logs; minimal-diff Edit, overwrite stale facts.
+Switches: pinned: true sparingly for core rules/preferences (<=6-8/section, never temporary tasks/transient status); frontpage_hidden is user-only.
+Read relevant section summaries/cards when a topic arises.
+Background maintenance extracts memories after turns; do not pause tasks to take notes. Write cards (never summary.md) directly only when asked to remember/forget/correct or needed next session (origin: explicit).

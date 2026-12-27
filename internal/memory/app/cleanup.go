@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -12,8 +13,70 @@ import (
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// Cleanup deletes the ephemeral hidden maintenance branch after a librarian or
-// gardener run completes.
+// Refresh is the single durable work handler (KindRefresh) that refreshes
+// card-only summaries under reset_epoch fencing after foreground card writes,
+// maintenance completion, migration, missing-summary detection, or stale-slot
+// release. If any summary carries an unhanded owner edit, Refresh leaves it
+// untouched and schedules KindMaintain so the edit is absorbed on the next pass.
+func (s *Service) Refresh(ctx context.Context, in workapp.AttemptInput) workdomain.Outcome {
+	t, err := ParseTask(in.Payload)
+	if err != nil {
+		return invalidOutcome
+	}
+	if err := s.EnsureScopeRoot(ctx, t.Owner); err != nil {
+		return s.failed(ctx, err)
+	}
+	if _, err := s.ResumeActiveSweep(ctx, t.Owner); err != nil {
+		return s.failed(ctx, err)
+	}
+	if err := s.verifyEpoch(ctx, t.Owner, t.ScopeID, t.Epoch); errors.Is(err, domain.ErrEpochMismatch) {
+		return succeededOutcome
+	} else if err != nil {
+		return s.failed(ctx, err)
+	}
+	if err := s.settleGlobalDir(ctx, t.Owner, t.ScopeID, t.Epoch); errors.Is(err, domain.ErrEpochMismatch) {
+		return succeededOutcome
+	} else if err != nil {
+		return s.failed(ctx, err)
+	}
+	if err := s.ensureLegacyMigrated(ctx, t.Owner, t.ScopeID, t.Epoch); errors.Is(err, domain.ErrEpochMismatch) {
+		return succeededOutcome
+	} else if err != nil {
+		return s.failed(ctx, err)
+	}
+	skippedOwnerEdit, anchoredGS, listed, obs, err := s.refreshSummaries(ctx, t.Owner, t.ScopeID, t.Epoch)
+	if errors.Is(err, domain.ErrEpochMismatch) {
+		return succeededOutcome
+	}
+	if err != nil {
+		return s.failed(ctx, err)
+	}
+	if skippedOwnerEdit {
+		now := s.d.Clock.Now()
+		if err := s.inEpoch(ctx, t.Owner, t.ScopeID, t.Epoch, func(ctx context.Context, tx store.Tx, _ Repos, st domain.MemoryState) error {
+			due := now
+			if st.BackoffUntil != nil && st.BackoffUntil.After(now) {
+				due = later(due, *st.BackoffUntil)
+			}
+			return s.scheduleMaintainTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, due)
+		}); err != nil {
+			return s.failed(ctx, err)
+		}
+	}
+	if s.d.Admission != nil {
+		if err := s.syncGardenScheduleAfterRefresh(ctx, t.Owner, t.ScopeID, t.Epoch, anchoredGS, listed, obs); errors.Is(err, domain.ErrEpochMismatch) {
+			return succeededOutcome
+		} else if err != nil {
+			return s.failed(ctx, err)
+		}
+	}
+	return succeededOutcome
+}
+
+// Cleanup deletes the ephemeral hidden maintenance branch after a librarian
+// run completes, settles any legacy global directory layout, and hands off
+// successful legacy tasks. New tasks already scheduled the durable refresh
+// in the same transaction as cleanup, even if another worker finished it.
 func (s *Service) Cleanup(ctx context.Context, in workapp.AttemptInput) workdomain.Outcome {
 	t, err := ParseTask(in.Payload)
 	if err != nil {
@@ -24,100 +87,57 @@ func (s *Service) Cleanup(ctx context.Context, in workapp.AttemptInput) workdoma
 			return s.failed(ctx, err)
 		}
 	}
-	return succeededOutcome
-}
-
-// Mirror executes best-effort one-way export of authoritative database cards to
-// an optional desktop directory (KindMirror). It never holds any DB write lock.
-func (s *Service) Mirror(ctx context.Context, in workapp.AttemptInput) workdomain.Outcome {
-	t, err := ParseTask(in.Payload)
-	if err != nil {
-		return invalidOutcome
-	}
-	if s.d.MirrorSync == nil {
+	if err := s.verifyEpoch(ctx, t.Owner, t.ScopeID, t.Epoch); errors.Is(err, domain.ErrEpochMismatch) {
 		return succeededOutcome
-	}
-	if err := s.d.MirrorSync(ctx, t.Owner, t.ScopeID); err != nil {
+	} else if err != nil {
 		return s.failed(ctx, err)
 	}
-	return succeededOutcome
-}
-
-// DrainRefresh is the rolling-upgrade drain handler for pre-upgrade
-// KindRefresh items. Summaries and Garden state are now derived and reconciled
-// inline from memory_cards.
-func (s *Service) DrainRefresh(_ context.Context, in workapp.AttemptInput) workdomain.Outcome {
-	if _, err := ParseTask(in.Payload); err != nil {
-		return invalidOutcome
-	}
-	return succeededOutcome
-}
-
-// DrainPostRun is the rolling-upgrade drain handler for pre-upgrade KindPostRun
-// items. If FirstEnable was set, it preserves the durable cold-start backfill
-// marker and schedules KindMaintain.
-func (s *Service) DrainPostRun(ctx context.Context, in workapp.AttemptInput) workdomain.Outcome {
-	t, err := ParseTask(in.Payload)
-	if err != nil {
-		return invalidOutcome
-	}
-	if !t.FirstEnable {
+	if err := s.settleGlobalDir(ctx, t.Owner, t.ScopeID, t.Epoch); errors.Is(err, domain.ErrEpochMismatch) {
 		return succeededOutcome
-	}
-	now := s.d.Clock.Now()
-	if err := s.d.DB.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
-		r := s.d.Bind(tx)
-		if err := r.V2.LockScope(t.Owner, t.ScopeID); err != nil {
-			return err
-		}
-		on, err := r.V2.SettingsEnabled(txCtx, t.Owner)
-		if err != nil || !on {
-			return err
-		}
-		st, _, err := r.V2.GetState(t.Owner, t.ScopeID)
-		if err != nil || st.ResetEpoch != t.Epoch {
-			return err
-		}
-		if _, err := r.V2.MarkMigrated(t.Owner, t.ScopeID, pendingBackfillKey, now); err != nil {
-			return err
-		}
-		return s.scheduleMaintainTx(txCtx, tx, t.Owner, t.ScopeID, t.Epoch, now)
-	}); err != nil {
+	} else if err != nil {
 		return s.failed(ctx, err)
+	}
+	if t.Succeeded && !t.RefreshScheduled && s.d.Work != nil {
+		now := s.d.Clock.Now()
+		if err := s.inEpoch(ctx, t.Owner, t.ScopeID, t.Epoch, func(ctx context.Context, tx store.Tx, _ Repos, _ domain.MemoryState) error {
+			return s.scheduleRefreshTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, now)
+		}); err != nil {
+			return s.failed(ctx, err)
+		}
 	}
 	return succeededOutcome
 }
 
 // WorkDead runs in the Terminal hook transaction when a KindMaintain item
-// exhausts its work retries and transitions to Dead. Because work.End already
-// holds a FOR UPDATE lock on work_items inside tx, WorkDead NEVER acquires
-// LockScope or touches memory_state (preventing work_items -> memory_state
-// lock-order inversion against business transactions that lock memory_state ->
-// work_items). It only re-enqueues KindMaintain at now + ProbePeriod; bounded
-// exponential failure backoff is recorded separately by Maintain in its own
-// fresh transaction.
+// exhausts its retries and transitions to Dead. It strictly avoids acquiring
+// LockScope or touching memory_* tables to preserve the global lock DAG.
 func (s *Service) WorkDead(ctx context.Context, tx store.Tx, kind workdomain.KindName, payload []byte) error {
-	if kind != KindMaintain {
-		return nil
-	}
 	t, err := ParseTask(payload)
 	if err != nil {
 		return nil
 	}
-	now := s.d.Clock.Now()
-	return s.scheduleMaintainTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, now.Add(domain.ProbePeriod))
+	now := s.d.Clock.Now().UTC()
+	retryAt := now.Add(domain.ProbePeriod)
+	switch kind {
+	case KindMaintain:
+		return s.scheduleMaintainTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, retryAt)
+	case KindRefresh:
+		return s.scheduleRefreshTx(ctx, tx, t.Owner, t.ScopeID, t.Epoch, retryAt)
+	default:
+		return nil
+	}
 }
 
-// DrainLegacy hands off any queued historical work items (memory.generate,
-// memory.stage1, memory.consolidate) into memory_cursors + KindMaintain before
-// completing them cleanly.
+// DrainLegacy hands off any queued legacy v1 work items (memory.generate,
+// memory.stage1, memory.consolidate) into v2 memory_cursors + KindMaintain
+// before completing them cleanly (zero lost backlog on upgrade).
 func (s *Service) DrainLegacy(ctx context.Context, in workapp.AttemptInput) workdomain.Outcome {
 	t, err := ParseTask(in.Payload)
 	if err != nil {
 		return invalidOutcome
 	}
 	now := s.d.Clock.Now()
-	if err := s.d.DB.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
+	if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		repos := s.d.Bind(tx)
 		if err := repos.V2.LockScope(t.Owner, t.ScopeID); err != nil {
 			return err
@@ -128,18 +148,27 @@ func (s *Service) DrainLegacy(ctx context.Context, in workapp.AttemptInput) work
 		}
 		var minDue *time.Time
 		if t.Branch != "" {
-			if err := s.ensureCursorIn(txCtx, tx, repos, t.Owner, t.ScopeID, t.Branch); err != nil {
+			if err := s.ensureCursorIn(ctx, tx, repos, t.Owner, t.ScopeID, t.Branch); err != nil {
 				return err
 			}
-			minDue, err = repos.V2.ScheduleBranchDue(t.Owner, t.ScopeID, t.Branch, now)
-			if err != nil {
+			if th, ok, err := repos.Threads.Get(t.Owner, t.Branch); err != nil {
 				return err
+			} else if ok && legacyClosed(th) {
+				minDue, err = repos.V2.MarkCursorClosed(t.Owner, t.ScopeID, t.Branch)
+				if err != nil {
+					return err
+				}
+			} else {
+				minDue, err = repos.V2.ScheduleBranchDue(t.Owner, t.ScopeID, t.Branch, now)
+				if err != nil {
+					return err
+				}
 			}
 		} else {
 			minDue = &now
 		}
 		if minDue != nil {
-			return s.scheduleMaintainTx(txCtx, tx, t.Owner, t.ScopeID, st.ResetEpoch, *minDue)
+			return s.scheduleMaintainTx(ctx, tx, t.Owner, t.ScopeID, st.ResetEpoch, *minDue)
 		}
 		return nil
 	}); err != nil {
@@ -171,6 +200,12 @@ func PurgeBranches(bind Binder) func(ctx context.Context, tx store.Tx, byOwner m
 			slices.Sort(bs)
 			bs = slices.Compact(bs)
 			if err := r.V2.DeleteBranchCursors(o, bs); err != nil {
+				return err
+			}
+			if err := r.V2.DeleteBranchEpochAnchors(o, bs); err != nil {
+				return err
+			}
+			if err := r.Threads.DeleteBranches(o, bs); err != nil {
 				return err
 			}
 		}

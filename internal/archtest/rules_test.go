@@ -161,7 +161,7 @@ var einoPkgs = []string{
 	"tools/app", "tools/app/toolbase", "tools/app/webtool", "tools/app/envtool",
 	"tools/app/shelltool", "tools/app/fstool", "tools/app/imagetool",
 	"inbox/tool", "agent/skilltool", "run/delegatetool",
-	"memory/tool", "monitor/tool", "titles/app", "titles/tool",
+	"monitor/tool", "titles/app", "titles/tool",
 }
 
 // thirdParty are the other third-party packages production code imports,
@@ -210,7 +210,8 @@ var thirdParty = map[string][]string{
 	"machine/transport/wsclient": {"github.com/gorilla/websocket", "golang.org/x/sys/windows", "github.com/Microsoft/go-winio"},
 	"cmd/mochy":                  {"golang.org/x/sys/windows", "github.com/lmittmann/tint", "golang.org/x/term"},
 	// The executor's job objects, pseudoconsoles and named pipes on Windows.
-	"machine/hostexec": {"golang.org/x/sys/windows"},
+	"machine/hostexec":      {"golang.org/x/sys/windows"},
+	"machine/app/localroot": {"golang.org/x/sys/windows"},
 	// State-directory instance locking and per-user named-pipe control channel on Windows.
 	"host/data": {"golang.org/x/sys/windows", "github.com/Microsoft/go-winio"},
 	// The desktop's windows, tray and quit run on Wails, and so does its host

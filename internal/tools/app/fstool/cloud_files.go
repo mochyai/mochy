@@ -185,6 +185,24 @@ func (f cloudFile) putExpected(ctx context.Context, data []byte, expected filesd
 	return s, &domain.NotConfirmedError{Create: create, Path: f.display, Err: err}
 }
 
+// beginCloudWriteFence validates the cloud path and runs PathPolicy.BeginWriteFence
+// before the first Stat/Read, attaching any returned GateFence onto ctx.
+func beginCloudWriteFence(ctx context.Context, sc toolrt.Scope, display string, ref resourceuri.Parsed) (context.Context, error) {
+	p, err := spaceFilePath(sc, display, ref, toolrt.PathWrite)
+	if err != nil {
+		return ctx, err
+	}
+	ctx, wf, err := sc.PathPolicy.BeginWriteFence(ctx, toolrt.WriteValidation{Space: toolrt.PathSpaceCloud, Target: p.String()})
+	if err != nil {
+		return ctx, err
+	}
+	if wf.Valid {
+		ep := wf.Epoch
+		ctx = filesapp.WithGateFence(ctx, filesapp.GateFence{BoundEpoch: &ep, SlotHolder: wf.SlotHolder})
+	}
+	return ctx, nil
+}
+
 // readCloudSpace opens a cloud-space file and streams it through readOpened.
 func readCloudSpace(ctx context.Context, images toolbase.ImageStore, space toolbase.CloudSpace, sc toolrt.Scope, display string, ref resourceuri.Parsed, offset, limit int) (
 	fileOutput, *tool.FileState, error) {
@@ -192,15 +210,16 @@ func readCloudSpace(ctx context.Context, images toolbase.ImageStore, space toolb
 	if err != nil {
 		return fileOutput{}, nil, err
 	}
-	defer unlock()
 	v, rc, err := f.space.Read(ctx, f.owner, f.path, 0, filesapp.WholeFile)
 	if errors.Is(err, filesdomain.ErrNotFound) {
+		unlock()
 		return fileOutput{}, nil, f.notExist()
 	}
 	if err != nil {
+		unlock()
 		return fileOutput{}, nil, err
 	}
-	return readOpened(ctx, images, sc, readSource{
+	out, st, deliveredText, err := readOpened(ctx, images, sc, readSource{
 		world:   f.world,
 		path:    f.path.String(),
 		display: f.display,
@@ -208,11 +227,24 @@ func readCloudSpace(ctx context.Context, images toolbase.ImageStore, space toolb
 		size:    v.Size,
 		body:    rc,
 	}, offset, limit)
+	unlock()
+	if err == nil && deliveredText {
+		sc.PathPolicy.NotifyRead(ctx, toolrt.ReadEvent{
+			Space:    toolrt.PathSpaceCloud,
+			WorldKey: f.world,
+			Target:   f.path.String(),
+		})
+	}
+	return out, st, err
 }
 
 // writeCloud creates a new cloud file (Expected == "") or replaces an existing
 // one guarded strictly by its current EntryToken, preserving CRLF endings.
 func writeCloud(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope, display string, ref resourceuri.Parsed, content string) (string, *tool.FileState, error) {
+	ctx, err := beginCloudWriteFence(ctx, sc, display, ref)
+	if err != nil {
+		return "", nil, err
+	}
 	f, unlock, err := openCloudFile(ctx, space, sc, display, ref, false)
 	if err != nil {
 		return "", nil, err
@@ -297,6 +329,10 @@ func writeCloud(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope,
 // world Edit's semantics: on external change it re-matches against the latest
 // content, reports the external diff, and commits with Expected = latest token.
 func editCloud(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope, a editArgs, ref resourceuri.Parsed) (string, *tool.FileState, error) {
+	ctx, err := beginCloudWriteFence(ctx, sc, a.FilePath, ref)
+	if err != nil {
+		return "", nil, err
+	}
 	f, unlock, err := openCloudFile(ctx, space, sc, a.FilePath, ref, false)
 	if err != nil {
 		return "", nil, err

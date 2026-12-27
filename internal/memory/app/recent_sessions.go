@@ -27,45 +27,6 @@ type branchAncestry struct {
 	gone      bool
 }
 
-// physicalAncestors returns b and every physical conv_branches.parent ancestor
-// in its tree (caching TreeMap per tree). Walking physical parents rather than
-// the message timeline ensures a branch forked from an inherited message still
-// sees any intermediate closed parent branch.
-func physicalAncestors(ctx context.Context, br convapp.BranchRepo, tree kernel.TreeID, b kernel.BranchID, cache map[kernel.TreeID]convdomain.TreeMap) ([]kernel.BranchID, error) {
-	if tree == "" || b == "" {
-		return nil, nil
-	}
-	var (
-		tm convdomain.TreeMap
-		ok bool
-	)
-	if cache != nil {
-		tm, ok = cache[tree]
-	}
-	if !ok {
-		var err error
-		tm, _, err = br.Map(ctx, tree)
-		if err != nil {
-			return nil, err
-		}
-		if cache != nil {
-			cache[tree] = tm
-		}
-	}
-	out := make([]kernel.BranchID, 0, 4)
-	seen := map[kernel.BranchID]bool{}
-	for cur := b; cur != "" && !seen[cur]; {
-		seen[cur] = true
-		out = append(out, cur)
-		row, exists := tm.Rows[cur]
-		if !exists {
-			break
-		}
-		cur = row.Parent
-	}
-	return out, nil
-}
-
 // collectBranchAncestry reads b's view, fork parent, delegate flag, and the
 // union of its physical ancestors and message-path branches. Shared by cursor
 // initialization and read-only recent-session eligibility checks.
@@ -167,14 +128,12 @@ func (s *Service) recentUncoveredSessions(ctx context.Context, o kernel.OwnerID,
 			if e.HeadSeq < fromSeq {
 				continue
 			}
-			if !hasCursor {
-				ok, err := s.branchEligibleRead(ctx, sn, v2, o, e.Branch, treeCache)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					continue
-				}
+			ok, err := s.branchEligibleRead(ctx, sn, v2, o, e.Branch, treeCache)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
 			}
 			probe, err := s.d.Sessions.ProbeRangeIn(ctx, sn, o, e.Branch, fromSeq, 0)
 			if isGone(err) {
@@ -208,7 +167,7 @@ func (s *Service) recentUncoveredSessions(ctx context.Context, o kernel.OwnerID,
 
 // branchEligibleRead checks in a read-only snapshot whether a cursorless
 // branch is eligible for memory learning (not delegated and neither the branch
-// nor any physical/message-path ancestor has a closed cursor).
+// nor any physical/message-path ancestor carries a legacy disabled mark).
 func (s *Service) branchEligibleRead(ctx context.Context, sn store.Snapshot, v2 V2ReadRepo, o kernel.OwnerID, b kernel.BranchID, treeCache map[kernel.TreeID]convdomain.TreeMap) (bool, error) {
 	var br convapp.BranchRepo
 	if s.d.Conv != nil {
@@ -221,14 +180,9 @@ func (s *Service) branchEligibleRead(ctx context.Context, sn store.Snapshot, v2 
 	if anc.gone || anc.delegate {
 		return false, nil
 	}
-	cursors, err := v2.GetCursors(o, domain.DefaultScopeID, anc.ancestors)
+	disabled, err := v2.LegacyDisabledBranches(o, anc.ancestors)
 	if err != nil {
 		return false, err
 	}
-	for _, cur := range cursors {
-		if cur.Closed {
-			return false, nil
-		}
-	}
-	return true, nil
+	return len(disabled) == 0, nil
 }

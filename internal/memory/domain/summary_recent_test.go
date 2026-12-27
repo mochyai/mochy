@@ -49,7 +49,7 @@ func TestAssembleEpochSummaryWithRecentPreservesGlobalBudget(t *testing.T) {
 	}
 
 	hugeGlobal := strings.Repeat("- Fact line with enough words to fill the entire epoch budget quickly.\n", 260)
-	guide, _ := ForegroundAccessGuide(true)
+	guide, _ := ForegroundAccessGuide("", true, true)
 	got := AssembleEpochSummary(hugeGlobal, []SectionInfo{{Name: "qqbot", Description: "QQ group bot"}}, nil, guide, true, recent)
 
 	if EstimateTokens(got) > EpochMaxTokens || lineTokens(got) > EpochMaxTokens || countLines(got) > EpochMaxLines {
@@ -58,7 +58,7 @@ func TestAssembleEpochSummaryWithRecentPreservesGlobalBudget(t *testing.T) {
 	if !strings.Contains(got, RecentSessionsHeading) || !strings.Contains(got, `ReadSession(session_id: "b1", from_seq: 2, to_seq: 30)`) {
 		t.Fatalf("recent sessions tail missing or truncated:\n%s", got)
 	}
-	if strings.Index(got, "Memory card paths:") > strings.Index(got, RecentSessionsHeading) {
+	if strings.Index(got, "Memory root:") > strings.Index(got, RecentSessionsHeading) {
 		t.Fatalf("expected recent sessions block after access guide:\n%s", got)
 	}
 }

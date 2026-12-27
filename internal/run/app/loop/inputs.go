@@ -14,6 +14,8 @@ import (
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/tool"
+	"github.com/mochyai/mochy/internal/toolrt"
 )
 
 // pending reads the inbox items claimable at a round boundary; what
@@ -177,37 +179,114 @@ func (a *attempt) loadCompactedSkills(ctx context.Context, timeline []wire.PathE
 
 func (a *attempt) liveCloudSpace(ctx context.Context) (wire.CloudSpaceState, error) {
 	if a.d.p.CloudSpace == nil {
-		return wire.CloudSpaceState{Available: false}, nil
+		return wire.CloudSpaceState{Available: false, HostScope: a.d.hostScope}, nil
 	}
 	id, err := a.d.p.CloudSpace.SpaceID(ctx, a.spec.Owner)
 	if err != nil {
 		return wire.CloudSpaceState{}, fmt.Errorf("file space id: %w", err)
 	}
-	return wire.CloudSpaceState{Available: true, SpaceID: id}, nil
+	return wire.CloudSpaceState{Available: true, SpaceID: id, HostScope: a.d.hostScope}, nil
+}
+
+// resolveRunScope evaluates registered RunScopeContributors once per attempt,
+// combining their PathPolicies (intersected), WorldOverride, TrustedHidden, and
+// AllowedTools.
+func (a *attempt) resolveRunScope(ctx context.Context) error {
+	if len(a.d.runScopeContrib) == 0 {
+		return nil
+	}
+	req := RunScopeReq{
+		Owner:      a.spec.Owner,
+		Tree:       a.spec.Tree,
+		Branch:     a.spec.Branch,
+		Run:        a.spec.Run,
+		Hidden:     a.spec.Hidden,
+		SourceKind: a.spec.SourceKind,
+		SourceID:   a.spec.SourceID,
+		Selection:  a.spec.Config.Selection,
+	}
+	var merged RunScope
+	for _, rc := range a.d.runScopeContrib {
+		sc, ok, err := rc.ContributeRunScope(ctx, req)
+		if err != nil {
+			return fmt.Errorf("run scope contributor: %w", err)
+		}
+		if !ok {
+			continue
+		}
+		if sc.TrustedHidden {
+			merged.TrustedHidden = true
+		}
+		if sc.WorldOverride != nil && merged.WorldOverride == nil {
+			merged.WorldOverride = sc.WorldOverride
+		}
+		if sc.PathPolicy != nil {
+			merged.PathPolicy = toolrt.IntersectPathPolicies(merged.PathPolicy, sc.PathPolicy)
+		}
+		if len(sc.AllowedTools) > 0 {
+			if len(merged.AllowedTools) == 0 {
+				merged.AllowedTools = slices.Clone(sc.AllowedTools)
+			} else {
+				var inter []tool.ToolName
+				for _, name := range merged.AllowedTools {
+					if slices.Contains(sc.AllowedTools, name) {
+						inter = append(inter, name)
+					}
+				}
+				merged.AllowedTools = inter
+			}
+		}
+	}
+	a.runScope = merged
+	if len(merged.AllowedTools) > 0 {
+		set := make(map[string]bool, len(merged.AllowedTools))
+		for _, name := range merged.AllowedTools {
+			set[string(name)] = true
+		}
+		a.allowedSet = set
+	} else {
+		a.allowedSet = nil
+	}
+	return nil
 }
 
 // activeEpochContributors evaluates every registered EpochContributor inside sn
-// (when non-nil) and returns those enabled for this run alongside whether the
-// contributor considers the run read-only. A transient error logs a warning
-// and returns (nil, false, err) so the caller keeps the current epoch without
-// rebaking while hiding unverified memory.
-func (a *attempt) activeEpochContributors(ctx context.Context, sn store.Snapshot, tools []string) ([]EpochContributor, bool, error) {
+// (when non-nil) and returns those enabled for this run alongside aggregated
+// read-only, stale-anchor, expected reset epoch, and reset-busy state. A
+// transient error logs a warning and returns (nil, EpochScopeState{}, err) so
+// the caller keeps the current epoch without rebaking while hiding unverified
+// memory.
+func (a *attempt) activeEpochContributors(ctx context.Context, sn store.Snapshot, tools []string, folded domain.FoldedState) ([]EpochContributor, EpochScopeState, error) {
 	if len(a.d.epochContrib) == 0 {
-		return nil, false, nil
+		return nil, EpochScopeState{}, nil
 	}
 	req := EpochScopeReq{
-		Owner:      a.spec.Owner,
-		SourceKind: a.spec.SourceKind,
-		SourceID:   a.spec.SourceID,
-		Tools:      tools,
+		Owner:           a.spec.Owner,
+		SourceKind:      a.spec.SourceKind,
+		SourceID:        a.spec.SourceID,
+		Tools:           tools,
+		FoldedEpoch:     folded.EpochID,
+		FoldedHasMemory: folded.EpochHasMemory,
 	}
-	var active []EpochContributor
+	var (
+		active []EpochContributor
+		agg    EpochScopeState
+	)
 	readOnly := true
 	for _, ec := range a.d.epochContrib {
 		st, err := ec.EpochEnabled(ctx, sn, req)
 		if err != nil {
 			a.d.log.WarnContext(ctx, "epoch gate check failed; keeping current epoch state", "run", a.spec.Run, "err", err)
-			return nil, false, err
+			return nil, EpochScopeState{}, err
+		}
+		if st.ResetBusy {
+			agg.ResetBusy = true
+		}
+		if st.StaleFoldedEpoch {
+			agg.StaleFoldedEpoch = true
+		}
+		if st.ExpectedResetEpoch > agg.ExpectedResetEpoch {
+			agg.ExpectedResetEpoch = st.ExpectedResetEpoch
 		}
 		if st.Enabled {
 			active = append(active, ec)
@@ -216,18 +295,25 @@ func (a *attempt) activeEpochContributors(ctx context.Context, sn store.Snapshot
 			}
 		}
 	}
-	if len(active) == 0 {
-		readOnly = false
+	if len(active) > 0 {
+		agg.Enabled = true
+		agg.ReadOnly = readOnly
 	}
-	return active, readOnly, nil
+	return active, agg, nil
 }
 
 // shouldHideMemory reports whether memory fragments on folded must be omitted
-// from the compiled request: chat mode, gate read error, memory disabled, or a
-// memory scope mismatch (sections, guide tier, or guide version changed while
-// a rebake is deferred or before compaction opens a new Epoch).
-func (a *attempt) shouldHideMemory(folded domain.FoldedState, want domain.MemoryScope, gateErr error) bool {
-	if a.spec.Config.Mode == wire.ModeChat || gateErr != nil || !want.Enabled {
+// from the compiled request: chat mode, gate read error, memory disabled, reset
+// sweep busy, stale epoch anchor (when rebake was deferred or before compaction
+// opens a new Epoch), cloud space/host scope drift, or a memory scope mismatch.
+func (a *attempt) shouldHideMemory(folded domain.FoldedState, want domain.MemoryScope, liveSpace wire.CloudSpaceState, resetBusy, staleEpoch bool, gateErr error) bool {
+	if a.spec.Config.Mode == wire.ModeChat || gateErr != nil || !want.Enabled || resetBusy || staleEpoch {
+		return true
+	}
+	if folded.CloudSpace.HostScope != liveSpace.HostScope {
+		return true
+	}
+	if folded.CloudSpace.SpaceID != "" && liveSpace.Available && folded.CloudSpace.SpaceID != liveSpace.SpaceID {
 		return true
 	}
 	return !folded.Memory.Equal(want)
@@ -238,21 +324,22 @@ func (a *attempt) shouldHideMemory(folded domain.FoldedState, want domain.Memory
 // GateVerified=true so each contributor skips re-querying settings. failed
 // reports that a contributor errored so the caller clears persisted memory
 // scope and avoids rebaking during a sustained outage.
-func (a *attempt) epochFragments(ctx context.Context, tools []string, env wire.EnvState, active []EpochContributor) (frags []string, failed bool) {
+func (a *attempt) epochFragments(ctx context.Context, tools []string, env wire.EnvState, expectedResetEpoch int64, active []EpochContributor) (frags []string, failed bool) {
 	if len(active) == 0 {
 		return nil, false
 	}
 	req := EpochReq{
-		Owner:          a.spec.Owner,
-		Tree:           a.spec.Tree,
-		Branch:         a.spec.Branch,
-		Run:            a.spec.Run,
-		SourceKind:     a.spec.SourceKind,
-		SourceID:       a.spec.SourceID,
-		Tools:          tools,
-		MemorySections: env.MemorySections,
-		MemoryReadOnly: env.MemoryReadOnly,
-		GateVerified:   true,
+		Owner:              a.spec.Owner,
+		Tree:               a.spec.Tree,
+		Branch:             a.spec.Branch,
+		Run:                a.spec.Run,
+		SourceKind:         a.spec.SourceKind,
+		SourceID:           a.spec.SourceID,
+		Tools:              tools,
+		MemorySections:     env.MemorySections,
+		MemoryReadOnly:     env.MemoryReadOnly,
+		ExpectedResetEpoch: expectedResetEpoch,
+		GateVerified:       true,
 	}
 	for _, ec := range active {
 		got, err := ec.ContributeEpoch(ctx, req)

@@ -95,6 +95,9 @@ func runTree(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope, ar
 	if !perms.AllowNativeFS {
 		return "", nil, errNativeFSDenied
 	}
+	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
+		return "", nil, fmt.Errorf("%w: environment path access denied by run policy", toolrt.ErrPathDenied)
+	}
 	if !toolbase.HasWorld(sc.World) {
 		return "", nil, domain.ErrNeedsWorld
 	}
@@ -107,7 +110,8 @@ func treeWorld(ctx context.Context, sc toolrt.Scope, rawPath string, depth int) 
 	if err != nil {
 		return "", nil, err
 	}
-	if err := sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, root.Path); err != nil {
+	wKey := toolbase.WorldKey(sc.World)
+	if err := sc.PathPolicy.CheckWorld(wKey, toolrt.PathRead, root.Path); err != nil {
 		return "", nil, err
 	}
 	tree := &domain.TreeNode{IsDir: true}
@@ -130,7 +134,7 @@ func treeWorld(ctx context.Context, sc toolrt.Scope, rawPath string, depth int) 
 		})
 		for _, e := range entries {
 			childPath := path.Join(dir.Path, e.Name)
-			if sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, childPath) != nil {
+			if sc.PathPolicy.CheckWorld(wKey, toolrt.PathRead, childPath) != nil {
 				continue
 			}
 			if count >= domain.TreeMaxEntries {

@@ -31,8 +31,8 @@ func (s *SettingsService) Get(ctx context.Context, p kernel.Principal) (domain.M
 }
 
 // Set stores whichever of the switch and the memory model are given, in one
-// Tx serialized on memory_state (LockScope): both land or neither. A model
-// name is trimmed and "" clears it; an unchanged value writes nothing.
+// Tx: both land or neither. A model name is trimmed and "" clears it; an
+// unchanged value writes nothing.
 func (s *SettingsService) Set(ctx context.Context, p kernel.Principal, enabled *bool, model *string) (domain.MemorySettings, error) {
 	return setSettings(ctx, s.tx, p, enabled, model)
 }
@@ -44,8 +44,7 @@ var ErrUnfitModel = errors.New("memory: the model is not in the catalog or write
 // SetSettings is a client's change of the switch and the memory model: a
 // model must be one the owner's catalog has that writes text, and once the
 // change is saved with memory on, maintenance stops waiting out an earlier
-// backoff. Disabling memory serializes under LockScope so concurrent card
-// mutations and maintenance admissions observe the new state atomically.
+// backoff.
 func (s *Service) SetSettings(ctx context.Context, p kernel.Principal, enabled *bool, model *string) (domain.MemorySettings, error) {
 	if model != nil && *model != "" {
 		fits, err := s.FitsMemory(ctx, p.Owner, *model)
@@ -68,11 +67,6 @@ func (s *Service) SetSettings(ctx context.Context, p kernel.Principal, enabled *
 
 func setSettings(ctx context.Context, tx txRepos, p kernel.Principal, enabled *bool, model *string) (domain.MemorySettings, error) {
 	return retrySet(ctx, tx, func(r Repos) (domain.MemorySettings, error) {
-		if r.V2 != nil {
-			if err := r.V2.LockScope(p.Owner, domain.DefaultScopeID); err != nil {
-				return domain.MemorySettings{}, err
-			}
-		}
 		return change(ctx, r, p.Owner, func(st domain.MemorySettings) (domain.MemorySettings, bool) {
 			var a, b bool
 			if enabled != nil {

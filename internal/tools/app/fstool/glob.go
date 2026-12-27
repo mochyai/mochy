@@ -93,7 +93,7 @@ func runGlob(ctx context.Context, cloud toolbase.CloudSpace, sc toolrt.Scope, ar
 	if err != nil {
 		return "", nil, err
 	}
-	files, truncated, err := glob(ctx, fsys, sc.PathPolicy, a)
+	files, truncated, err := glob(ctx, fsys, toolbase.WorldKey(sc.World), sc.PathPolicy, a)
 	if err != nil {
 		return "", nil, err
 	}
@@ -111,7 +111,7 @@ type globHit struct {
 // glob lists the regular files under the search directory that match,
 // newest first (mtime descending), at most GlobMaxResults. It reads the World's
 // file system only: no ignore files, hidden files included, symlinks not followed.
-func glob(ctx context.Context, fsys execenv.FS, policy *toolrt.PathPolicy, a domain.GlobArgs) ([]string, bool, error) {
+func glob(ctx context.Context, fsys execenv.FS, worldKey string, policy *toolrt.PathPolicy, a domain.GlobArgs) ([]string, bool, error) {
 	dir, pattern := a.Path, a.Pattern
 	if base, rel, ok := domain.AbsGlob(pattern); ok {
 		// The pattern names its own search root; an explicit path must
@@ -134,7 +134,7 @@ func glob(ctx context.Context, fsys execenv.FS, policy *toolrt.PathPolicy, a dom
 	if err != nil {
 		return nil, false, err
 	}
-	if err := policy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, root.Path); err != nil {
+	if err := policy.CheckWorld(worldKey, toolrt.PathRead, root.Path); err != nil {
 		return nil, false, err
 	}
 	// Empty compiled expressions (e.g. "/" or "{,}") match no regular files;
@@ -155,7 +155,7 @@ func glob(ctx context.Context, fsys execenv.FS, policy *toolrt.PathPolicy, a dom
 	}
 	hits := make([]globHit, 0, len(res.Entries))
 	for _, e := range res.Entries {
-		if policy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, path.Join(root.Path, e.Rel)) != nil {
+		if policy.CheckWorld(worldKey, toolrt.PathRead, path.Join(root.Path, e.Rel)) != nil {
 			continue
 		}
 		hits = append(hits, globHit{rel: e.Rel, mtime: e.ModTime})

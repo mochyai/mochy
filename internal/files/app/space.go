@@ -114,14 +114,23 @@ func (u *MakeFolder) Do(ctx context.Context, a domain.Actor, p domain.Path) erro
 	if err := u.cfg.grants.CanWrite(a, a.Owner, p); err != nil {
 		return err
 	}
-	return u.tx.do(ctx, func(s Store) error {
+	gates := u.cfg.matchingGates(p)
+	return u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
+		if len(gates) > 0 {
+			if _, err := u.cfg.checkAndLockGates(ctx, tx, a.Owner, false, nil, gates); err != nil {
+				return err
+			}
+		}
 		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
 		}
 		if err := s.PutFolder(a.Owner, p); err != nil {
 			return err
 		}
-		return s.MarkDefaultFoldersSeeded(a.Owner, domain.NewSpaceID(), time.Time{})
+		if err := s.MarkDefaultFoldersSeeded(a.Owner, domain.NewSpaceID(), time.Time{}); err != nil {
+			return err
+		}
+		return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)
 	})
 }
 
@@ -146,7 +155,13 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 		return err
 	}
 	now := u.clock.Now()
+	gates := u.cfg.matchingGates(dir)
 	return u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
+		if len(gates) > 0 {
+			if _, err := u.cfg.checkAndLockGates(ctx, tx, a.Owner, false, nil, gates); err != nil {
+				return err
+			}
+		}
 		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
 		}
@@ -190,7 +205,10 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 		if err := s.DropFolders(a.Owner, dir); err != nil {
 			return err
 		}
-		return s.DropSessionFolders(a.Owner, dir)
+		if err := s.DropSessionFolders(a.Owner, dir); err != nil {
+			return err
+		}
+		return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)
 	})
 }
 
@@ -211,6 +229,19 @@ func NewPutEntry(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) 
 }
 
 func (u *PutEntry) Do(ctx context.Context, r WriteRequest) (domain.EntryView, error) {
+	if r.HasBoundEpoch {
+		ep := r.BoundEpoch
+		fence, _ := gateFenceFromContext(ctx)
+		if fence.BoundEpoch == nil {
+			fence.BoundEpoch = &ep
+			ctx = WithGateFence(ctx, fence)
+		}
+	}
+	var err error
+	ctx, _, err = u.write.cfg.preBindGateFence(ctx, u.write.tx, r.Actor.Owner, r.Path)
+	if err != nil {
+		return domain.EntryView{}, err
+	}
 	for try := 1; ; try++ {
 		cur, err := u.stat.Do(ctx, r.Actor, r.Path)
 		switch {

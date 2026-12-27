@@ -2,6 +2,7 @@ package data_test
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -17,23 +18,18 @@ import (
 	workdata "github.com/mochyai/mochy/internal/work/data"
 )
 
-// seedSections writes a global card and three sections into memory_cards.
+// seedSections writes a global summary and four sections: two with a
+// summary, one with a card only, and one under a reserved name.
 func seedSections(f *fx) {
-	f.putCard(domain.GlobalCardsPrefix+"global.md", domain.Card{
-		ID: "c-global", Title: "Global", Summary: "global fact", Origin: domain.OriginBackground, UpdatedAt: start, Body: "global fact",
-	})
-	f.putCard("sections/work/cards/work.md", domain.Card{
-		ID: "c-work", Title: "Work notes", Summary: "work fact", Origin: domain.OriginBackground, UpdatedAt: start, Body: "work fact",
-	})
-	f.putCard("sections/home/cards/home.md", domain.Card{
-		ID: "c-home", Title: "Home notes", Summary: "home fact", Origin: domain.OriginBackground, UpdatedAt: start, Body: "home fact",
-	})
-	f.putCard("sections/cards-only/cards/c.md", domain.Card{
-		ID: "c-c", Title: "C", Summary: "c fact", Origin: domain.OriginExplicit, UpdatedAt: start, Body: "c fact",
-	})
+	f.putFile(domain.GlobalSummaryRelPath, []byte("- global fact\n"))
+	f.putFile("sections/work/summary.md", []byte("# Work notes\n- work fact\n"))
+	f.putFile("sections/home/summary.md", []byte("Home notes\n- home fact\n"))
+	f.putCard("sections/cards-only/cards/c.md", domain.Card{ID: "c-c", Title: "C", Summary: "c", Origin: "explicit"})
+	f.putFile("sections/_reserved/summary.md", []byte("- reserved fact\n"))
 }
 
-// The sections are listed by name, sorted deterministically, with derived summaries.
+// The sections are listed by name, each with its summary's first line;
+// a name with a leading underscore is no section.
 func TestSectionsListedByName(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, []store.Migrations{memorydata.Migrations(), workdata.Migrations()}, func(t *testing.T, db store.DB) {
@@ -48,14 +44,15 @@ func TestSectionsListedByName(t *testing.T) {
 		if !slices.Equal(names, []string{"cards-only", "home", "work"}) {
 			t.Fatalf("sections = %v", names)
 		}
-		if !strings.Contains(got[2].Summary, "work fact") {
-			t.Fatalf("work section summary = %+v", got[2])
+		if got[0].Summary != "" || got[1].Description != "Home notes" || got[2].Description != "Work notes" ||
+			!strings.Contains(got[2].Summary, "- work fact") {
+			t.Fatalf("sections = %+v", got)
 		}
 	})
 }
 
-// The agent's pinned sections that exist load their derived summaries; unknown
-// or reserved section names are ignored; a loaded section leaves the list.
+// The agent's sections that exist load their summaries; the others are
+// ignored. A loaded section leaves the list, one without a summary stays.
 func TestEpochLoadsTheAgentsSections(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, []store.Migrations{memorydata.Migrations(), workdata.Migrations()}, func(t *testing.T, db store.DB) {
@@ -64,11 +61,7 @@ func TestEpochLoadsTheAgentsSections(t *testing.T) {
 		seedSections(f)
 		epoch := func(sections ...string) string {
 			t.Helper()
-			frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{
-				Owner:          f.owner,
-				Tools:          []string{app.ToolMemoryWrite},
-				MemorySections: sections,
-			})
+			frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemorySections: sections})
 			must(t, "contribute epoch", err)
 			if len(frags) != 1 {
 				t.Fatalf("fragments = %q", frags)
@@ -76,7 +69,7 @@ func TestEpochLoadsTheAgentsSections(t *testing.T) {
 			return frags[0]
 		}
 		plain := epoch()
-		if strings.Contains(plain, "### Section:") {
+		if strings.Contains(plain, "### Section:") || strings.Contains(plain, "_reserved") {
 			t.Fatalf("epoch without sections =\n%s", plain)
 		}
 		for _, n := range []string{"cards-only", "home", "work"} {
@@ -84,12 +77,15 @@ func TestEpochLoadsTheAgentsSections(t *testing.T) {
 				t.Fatalf("section %s not listed:\n%s", n, plain)
 			}
 		}
-		pinned := epoch("work", "gone", "_reserved")
-		if !strings.Contains(pinned, "### Section: work\n") || !strings.Contains(pinned, "work fact") {
+		pinned := epoch("work", "gone", "cards-only", "_reserved")
+		if !strings.Contains(pinned, "### Section: work\n# Work notes\n- work fact") {
 			t.Fatalf("work summary not loaded:\n%s", pinned)
 		}
 		if strings.Contains(pinned, "sections/work/summary.md") {
 			t.Fatalf("loaded section still listed:\n%s", pinned)
+		}
+		if strings.Contains(pinned, "### Section: cards-only") || !strings.Contains(pinned, "sections/cards-only/summary.md") {
+			t.Fatalf("section without a summary loaded or unlisted:\n%s", pinned)
 		}
 		if strings.Contains(pinned, "gone") || strings.Contains(pinned, "reserved") {
 			t.Fatalf("missing or reserved section shown:\n%s", pinned)
@@ -100,9 +96,10 @@ func TestEpochLoadsTheAgentsSections(t *testing.T) {
 	})
 }
 
-// The epoch tells an agent with MemoryWrite/MemoryDelete how to use Memory*
-// tools and shows the sections; one without gets the summaries and a read-only
-// sentence without the section list.
+// The epoch tells an agent that can write files where its memory lives and
+// shows it the sections; one that cannot gets the summaries and a sentence,
+// no list of files it could not open. The default is writable, so an epoch
+// from before the tier was kept reads as it did.
 func TestEpochGuideFollowsTheReadOnlyTier(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, []store.Migrations{memorydata.Migrations(), workdata.Migrations()}, func(t *testing.T, db store.DB) {
@@ -110,47 +107,37 @@ func TestEpochGuideFollowsTheReadOnlyTier(t *testing.T) {
 		f.enable(true)
 		seedSections(f)
 		for _, tc := range []struct {
-			tools  []string
-			want   string
-			listed bool
+			readOnly bool
+			want     string
+			listed   bool
 		}{
-			{[]string{app.ToolMemoryWrite}, "Memory card paths:", true},
-			{nil, "read-only access to memory summaries", false},
+			{false, "Memory root:", true},
+			{true, "cannot open memory files", false},
 		} {
-			frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{
-				Owner: f.owner,
-				Tools: tc.tools,
-			})
+			frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemoryReadOnly: tc.readOnly})
 			must(t, "contribute epoch", err)
-			if len(frags) != 1 || !strings.Contains(frags[0], tc.want) || !strings.Contains(frags[0], "global fact") {
-				t.Fatalf("tools %v: epoch = %q, want %q", tc.tools, frags, tc.want)
+			if len(frags) != 1 || !strings.Contains(frags[0], tc.want) || !strings.Contains(frags[0], "- global fact") {
+				t.Fatalf("read-only %v: epoch = %q, want %q", tc.readOnly, frags, tc.want)
 			}
 			if got := strings.Contains(frags[0], "sections/work/summary.md"); got != tc.listed {
-				t.Fatalf("tools %v: sections listed %v, want %v:\n%s", tc.tools, got, tc.listed, frags[0])
+				t.Fatalf("read-only %v: sections listed %v, want %v:\n%s", tc.readOnly, got, tc.listed, frags[0])
 			}
 		}
 	})
 }
 
 // An empty memory still opens every epoch with its block while the user's
-// switch and the deployment's UseMemories are both on: a run with MemoryWrite
-// gets the unified guide and empty section list; one without gets the read-only
-// sentence alone. Either switch off, no block.
+// switch and the deployment's UseMemories are both on: a run that can write
+// gets the guide and a list saying there is no section yet, one that cannot
+// gets the sentence alone. Either switch off, no block.
 func TestColdStartEpochCarriesTheGuide(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, []store.Migrations{memorydata.Migrations(), workdata.Migrations()}, func(t *testing.T, db store.DB) {
 		for _, tc := range []struct{ user, deployment bool }{{true, true}, {true, false}, {false, true}, {false, false}} {
 			f := newFx(t, db, func(c *domain.Config) { c.UseMemories = tc.deployment })
 			f.enable(tc.user)
-			for _, writable := range []bool{true, false} {
-				var tools []string
-				if writable {
-					tools = []string{app.ToolMemoryWrite}
-				}
-				frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{
-					Owner: f.owner,
-					Tools: tools,
-				})
+			for _, readOnly := range []bool{false, true} {
+				frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemoryReadOnly: readOnly})
 				must(t, "contribute epoch", err)
 				on := tc.user && tc.deployment
 				if !on {
@@ -160,15 +147,16 @@ func TestColdStartEpochCarriesTheGuide(t *testing.T) {
 					continue
 				}
 				if len(frags) != 1 {
-					t.Fatalf("writable %v: fragments = %q", writable, frags)
+					t.Fatalf("read-only %v: fragments = %q", readOnly, frags)
 				}
-				guide, opens := domain.ForegroundAccessGuide(writable)
-				want := guide
-				if opens {
-					want = "## Available Sections\nNo sections yet; background maintenance creates them as topics emerge.\n\n" + guide
+				want := "Long-term memory is on, but this run cannot open memory files with its file tools."
+				if !readOnly {
+					guide, err := os.ReadFile("../domain/testdata/guide-cloud.txt")
+					must(t, "read the pinned guide", err)
+					want = "## Available Sections\nNo sections yet; background maintenance creates them as topics emerge.\n\n" + strings.TrimSuffix(string(guide), "\n")
 				}
 				if frags[0] != want {
-					t.Fatalf("writable %v: epoch =\n%s\nwant\n%s", writable, frags[0], want)
+					t.Fatalf("read-only %v: epoch =\n%s\nwant\n%s", readOnly, frags[0], want)
 				}
 			}
 		}
@@ -183,7 +171,7 @@ func TestChatRunHasNoPreRecallAndIsLearned(t *testing.T) {
 		f := newFx(t, db)
 		f.enable(true)
 
-		if _, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemoryReadOnly: true, GateVerified: true}); err != nil {
+		if _, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemoryReadOnly: true}); err != nil {
 			t.Fatalf("ContributeEpoch: %v", err)
 		}
 		b := kernel.BranchID("b-chat-" + uniq())
@@ -197,21 +185,47 @@ func TestChatRunHasNoPreRecallAndIsLearned(t *testing.T) {
 	})
 }
 
-// Writing under a reserved section name such as sections/_global/cards/... is
-// rejected by CardService.Write so reserved names can never enter memory_cards.
-func TestReservedSectionCardsRejected(t *testing.T) {
+// A card under a reserved name is no global card: refreshing the summaries
+// leaves it out of the global summary and writes no summary for the name.
+func TestReservedSectionCardsStayOutOfTheGlobalSummary(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, []store.Migrations{memorydata.Migrations(), workdata.Migrations()}, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
+		editPutCards(f, domain.GlobalCardsPrefix, "own")
+		editPutCards(f, editSectionCardsPrefix("_global"), "stray")
+		refreshAll(f)
+		global, ok := f.file(domain.GlobalSummaryRelPath)
+		if !ok || !strings.Contains(global, "Title c-own") || strings.Contains(global, "Title c-stray") {
+			t.Fatalf("global summary =\n%s", global)
+		}
+		if _, ok := f.file("sections/_global/summary.md"); ok {
+			t.Fatalf("summary written for a reserved name")
+		}
+	})
+}
+
+// When the sections cannot be listed, the epoch still opens with the global
+// summary and the guide, but without a list: an empty one would tell the
+// model there is no section.
+func TestEpochOmitsTheMapWhenSectionsCannotBeListed(t *testing.T) {
+	t.Parallel()
+	runMatrix(t, func(t *testing.T, db store.DB) {
+		f := newFx(t, db)
 		f.enable(true)
-		raw, err := domain.FormatCard(domain.Card{ID: "c-stray", Title: "Stray", Summary: "stray", Origin: domain.OriginExplicit, UpdatedAt: start, Body: "stray"})
-		must(t, "format", err)
-		if _, err := f.cards.Write(f.ctx(), app.WriteCardReq{
-			Owner:   f.owner,
-			RelPath: "sections/_global/cards/stray.md",
-			Content: string(raw),
-		}); err == nil {
-			t.Fatal("expected reserved section path to be rejected")
+		f.putFile(domain.GlobalSummaryRelPath, []byte("- Likes tea\n"))
+		f.cloud.mu.Lock()
+		f.cloud.fail = func(op, _ string) error {
+			if op == "list" {
+				return errMoveInjected
+			}
+			return nil
+		}
+		f.cloud.mu.Unlock()
+		frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner})
+		must(t, "contribute epoch", err)
+		if len(frags) != 1 || !strings.HasPrefix(frags[0], "- Likes tea\n\nMemory root:") ||
+			strings.Contains(frags[0], domain.AvailableSectionsHeading) || strings.Contains(frags[0], domain.NoSectionsLine) {
+			t.Fatalf("epoch = %q, want the summary and the guide without a list", frags)
 		}
 	})
 }

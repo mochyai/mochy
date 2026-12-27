@@ -67,6 +67,8 @@ type attempt struct {
 	execLeases map[kernel.ExecID]kernel.LeaseRef
 	delegs     []tool.Deferred
 	world      execenv.World
+	runScope   RunScope
+	allowedSet map[string]bool
 	lastStop   domain.StopReason
 	lastFinish string
 	// emptyTurn: the last response held nothing and was not committed.
@@ -286,28 +288,6 @@ func (a *attempt) traits(c callInfo) domain.ToolTraits {
 	return domain.ToolTraits{}
 }
 
-var (
-	// Hardcoded exact-name allowlists for hidden background runs. Enforced
-	// AFTER Select so adding any extra tool to GroupMemory or GroupSessions, or
-	// exposing EveryRun/attachment readers, never leaks into hidden runs.
-	hiddenMemoryTools = map[string]bool{
-		"MemoryList":   true,
-		"MemorySearch": true,
-		"MemoryRead":   true,
-		"MemoryWrite":  true,
-		"MemoryDelete": true,
-	}
-	hiddenMemoryAndSessionTools = map[string]bool{
-		"MemoryList":   true,
-		"MemorySearch": true,
-		"MemoryRead":   true,
-		"MemoryWrite":  true,
-		"MemoryDelete": true,
-		"ListSessions": true,
-		"ReadSession":  true,
-	}
-)
-
 func (a *attempt) selectTools() ([]wire.ToolSnapshot, map[string]tool.Traits) {
 	if !a.spec.Config.Caps.ToolsSupported() || a.d.p.Tools == nil {
 		return nil, map[string]tool.Traits{}
@@ -317,23 +297,19 @@ func (a *attempt) selectTools() ([]wire.ToolSnapshot, map[string]tool.Traits) {
 		traits = map[string]tool.Traits{}
 	}
 	dropMainOnly := a.spec.ParentRun != "" || a.branchKind == wire.BranchDelegate
-	if !a.spec.Hidden && !dropMainOnly {
+	hasAllow := len(a.allowedSet) > 0
+	if !a.spec.Hidden && !hasAllow && !dropMainOnly {
 		return snaps, traits
-	}
-	var allowedNames map[string]bool
-	if a.spec.Hidden {
-		allowedNames = hiddenMemoryTools
-		if toolsdomain.HasGroup(a.spec.Config.Selection, tool.GroupSessions) {
-			allowedNames = hiddenMemoryAndSessionTools
-		}
 	}
 	kept, keptTraits := make([]wire.ToolSnapshot, 0, len(snaps)), make(map[string]tool.Traits, len(traits))
 	for _, snap := range snaps {
 		tr := traits[snap.Name]
 		if a.spec.Hidden {
-			if tr.EveryRun || tr.Needs.World || !allowedNames[snap.Name] {
+			if tr.EveryRun || tr.Needs.World || !a.allowedSet[snap.Name] {
 				continue
 			}
+		} else if hasAllow && !a.allowedSet[snap.Name] {
+			continue
 		}
 		if dropMainOnly && tr.MainSessionOnly {
 			continue

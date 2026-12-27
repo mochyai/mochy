@@ -19,6 +19,14 @@ type WriteRequest struct {
 	MediaType string
 	// Expected is the entry's present token; "" requires the path empty.
 	Expected domain.EntryToken
+	// ExpectedFileID, when set alongside Expected, additionally pins the
+	// existing entry's immutable FileID so a deleted-and-copied sibling sharing
+	// the same ObjectID cannot be clobbered.
+	ExpectedFileID domain.FileID
+	// HasBoundEpoch and BoundEpoch optionally pin an initiation-time namespace
+	// epoch across multi-step writes and retries.
+	HasBoundEpoch bool
+	BoundEpoch    int64
 	// Check, when set, runs in the transaction that publishes the entry,
 	// before LockOwnerNamespace and before publication; an error leaves the
 	// entry unpublished.
@@ -43,6 +51,8 @@ func NewWriteEntry(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config
 type PreparedEntry struct {
 	bind       Binder
 	owner      kernel.OwnerID
+	path       domain.Path
+	boundEpoch *int64
 	changes    Changes
 	candidates []domain.ObjectID
 	cfg        Config
@@ -54,6 +64,12 @@ type PreparedEntry struct {
 func (w *PreparedEntry) View() domain.EntryView { return w.view }
 
 func (w *PreparedEntry) ApplyIn(ctx context.Context, tx store.Tx) error {
+	gates := w.cfg.matchingGates(w.path)
+	if len(gates) > 0 {
+		if _, err := w.cfg.checkAndLockGates(ctx, tx, w.owner, true, w.boundEpoch, gates); err != nil {
+			return err
+		}
+	}
 	s := w.bind.Bind(ctx, tx)
 	if err := s.LockOwnerNamespace(w.owner); err != nil {
 		return err
@@ -61,7 +77,10 @@ func (w *PreparedEntry) ApplyIn(ctx context.Context, tx store.Tx) error {
 	if err := s.Apply(w.changes); err != nil {
 		return err
 	}
-	return w.cfg.releaseCandidates(tx, s, w.owner, w.candidates, w.clock.Now())
+	if err := w.cfg.releaseCandidates(tx, s, w.owner, w.candidates, w.clock.Now()); err != nil {
+		return err
+	}
+	return w.cfg.afterMutateGates(ctx, tx, w.owner, gates)
 }
 
 func (u *WriteEntry) Do(ctx context.Context, r WriteRequest) (domain.EntryView, error) {
@@ -98,9 +117,29 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	if err != nil {
 		return nil, err
 	}
-	var cur slot
-	err = u.tx.do(ctx, func(s Store) (err error) {
+	var (
+		cur        slot
+		boundEpoch *int64
+	)
+	if r.HasBoundEpoch {
+		ep := r.BoundEpoch
+		boundEpoch = &ep
+	}
+	gates := u.cfg.matchingGates(r.Path)
+	err = u.tx.doTx(ctx, func(tx store.Tx, s Store) (err error) {
 		cur = slot{}
+		if len(gates) > 0 {
+			epochs, gerr := u.cfg.checkAndLockGates(ctx, tx, r.Actor.Owner, false, boundEpoch, gates)
+			if gerr != nil {
+				return gerr
+			}
+			if err := s.LockOwnerNamespace(r.Actor.Owner); err != nil {
+				return err
+			}
+			ep := epochs[gates[0].Prefix()]
+			boundEpoch = &ep
+			o = o.WithBoundEpoch(ep)
+		}
 		if cur, err = readSlot(s, r.Actor.Owner, r.Path); err != nil {
 			return err
 		}
@@ -114,15 +153,27 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 		return nil, err
 	}
 	now := u.clock.Now()
+	if r.Expected != "" && r.ExpectedFileID != "" && (cur.entry == nil || cur.entry.FileID() != r.ExpectedFileID) {
+		return nil, domain.ErrVersionConflict
+	}
 	pl, err := domain.PlaceEntry(r.Actor, r.Path, cur.entry, cur.obj, o, obs, r.Expected, u.cfg.grants, now)
 	if err != nil {
 		return nil, err
 	}
 	versions := map[domain.ObjectID]Version{o.ID(): firstVersion}
 	ch := u.cfg.placementChanges(pl, versions, now)
+	if r.Expected != "" && r.ExpectedFileID != "" {
+		for i := range ch.Entries {
+			if !ch.Entries[i].Delete {
+				ch.Entries[i].ExpectedFileID = r.ExpectedFileID
+			}
+		}
+	}
 	return &PreparedEntry{
 		bind:       u.tx.b,
 		owner:      r.Actor.Owner,
+		path:       r.Path,
+		boundEpoch: boundEpoch,
 		changes:    ch,
 		candidates: pl.CandidateRelease,
 		cfg:        u.cfg,
@@ -156,6 +207,18 @@ func (u *DeleteEntry) Do(ctx context.Context, a domain.Actor, p domain.Path, exp
 // DeleteIn removes an entry and releases its object inside the caller's
 // transaction.
 func (u *DeleteEntry) DeleteIn(ctx context.Context, tx store.Tx, a domain.Actor, p domain.Path, expected domain.EntryToken) error {
+	return u.DeleteInWithFileID(ctx, tx, a, p, expected, "")
+}
+
+// DeleteInWithFileID removes an entry matching both expected token and (when
+// non-empty) expectedFileID inside the caller's transaction.
+func (u *DeleteEntry) DeleteInWithFileID(ctx context.Context, tx store.Tx, a domain.Actor, p domain.Path, expected domain.EntryToken, expectedFileID domain.FileID) error {
+	gates := u.cfg.matchingGates(p)
+	if len(gates) > 0 {
+		if _, err := u.cfg.checkAndLockGates(ctx, tx, a.Owner, false, nil, gates); err != nil {
+			return err
+		}
+	}
 	s := u.tx.b.Bind(ctx, tx)
 	if err := s.LockOwnerNamespace(a.Owner); err != nil {
 		return err
@@ -167,12 +230,23 @@ func (u *DeleteEntry) DeleteIn(ctx context.Context, tx store.Tx, a domain.Actor,
 	if cur.entry == nil {
 		return domain.ErrNotFound
 	}
+	if expectedFileID != "" && cur.entry.FileID() != expectedFileID {
+		return domain.ErrVersionConflict
+	}
 	pl, err := domain.RemoveEntry(a, *cur.entry, *cur.obj, expected, u.cfg.grants)
 	if err != nil {
 		return err
 	}
 	now := u.clock.Now()
-	if err := s.Apply(u.cfg.placementChanges(pl, nil, now)); err != nil {
+	ch := u.cfg.placementChanges(pl, nil, now)
+	if expectedFileID != "" {
+		for i := range ch.Entries {
+			if ch.Entries[i].Delete {
+				ch.Entries[i].ExpectedFileID = expectedFileID
+			}
+		}
+	}
+	if err := s.Apply(ch); err != nil {
 		return err
 	}
 	if fid := cur.entry.FileID(); fid != "" {
@@ -182,5 +256,8 @@ func (u *DeleteEntry) DeleteIn(ctx context.Context, tx store.Tx, a domain.Actor,
 		owner := a.Owner
 		tx.OnCommit(func() { u.cfg.invalidateOwnerURLs(owner) })
 	}
-	return u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now)
+	if err := u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now); err != nil {
+		return err
+	}
+	return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)
 }

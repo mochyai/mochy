@@ -2,10 +2,12 @@ package data_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/store"
@@ -36,7 +38,7 @@ func TestFenceSlotAdmitsOneRacer(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		for round := range 3 {
-			f := fenceFx(t, db)
+			f, _ := fenceFx(t, db)
 			const n = 8
 			runs := make([]kernel.RunID, n)
 			won := make([]bool, n)
@@ -46,7 +48,7 @@ func TestFenceSlotAdmitsOneRacer(t *testing.T) {
 				fns[i] = func() error {
 					return db.InTx(f.ctx(), func(_ context.Context, tx store.Tx) (err error) {
 						v2 := memorydata.Binder(db)(tx).V2
-						won[i], err = v2.TryAcquireActiveRun(f.owner, fenceScope, runs[i], domain.ActiveTarget{Branch: "b-src", ToSeq: 3}, 0)
+						won[i], err = v2.TryAcquireActiveRun(f.owner, fenceScope, runs[i], domain.ActiveTarget{Branch: "b-src", ToSeq: 3}, nil, 0)
 						return err
 					})
 				}
@@ -75,7 +77,7 @@ func TestFenceResetRacingHolderEnd(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		for round := range 6 {
-			f := fenceFx(t, db)
+			f, _ := fenceFx(t, db)
 			src := fenceBranch("src")
 			fenceForeground(f, src)
 			run := fenceRun("lib")
@@ -101,7 +103,7 @@ func TestFenceResetRacingHolderEnd(t *testing.T) {
 }
 
 // Reset succeeds with memory off and with nothing to reset; each completed
-// reset advances the epoch atomically.
+// reset advances the epoch.
 func TestFenceResetOffOrEmpty(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
@@ -113,7 +115,7 @@ func TestFenceResetOffOrEmpty(t *testing.T) {
 			t.Fatalf("untouched owner: epoch %d after one reset, state %+v after two; want each reset to advance it by one", first, st)
 		}
 
-		f := fenceFx(t, db)
+		f, _ := fenceFx(t, db)
 		src := fenceBranch("src")
 		fenceForeground(f, src)
 		if !fenceAcquire(f, fenceRun("lib"), domain.ActiveTarget{Branch: src, ToSeq: 2}, 0) {
@@ -122,11 +124,11 @@ func TestFenceResetOffOrEmpty(t *testing.T) {
 		f.putCard(domain.GlobalCardsPrefix+"a.md", domain.Card{ID: "c-a", Title: "A", Summary: "a", Origin: domain.OriginBackground, UpdatedAt: start, Body: "a"})
 		f.enable(false)
 		must(t, "reset with memory off", f.svc.Reset(f.ctx(), f.owner))
-		if st := f.state(); st.ResetEpoch <= 0 || st.ActiveRunID != "" || !st.Seeded {
+		if st := f.state(); st.ResetEpoch <= 0 || st.ActiveRunID != "" {
 			t.Fatalf("after reset with memory off: %+v", st)
 		}
-		if _, ok := f.getCard(domain.GlobalCardsPrefix + "a.md"); ok {
-			t.Fatal("memory_cards not emptied")
+		if _, ok := f.file(domain.GlobalCardsPrefix + "a.md"); ok {
+			t.Fatal("memory root not emptied")
 		}
 		if _, ok := fenceCursor(f, src); ok {
 			t.Fatal("cursor survived the reset")
@@ -134,24 +136,42 @@ func TestFenceResetOffOrEmpty(t *testing.T) {
 	})
 }
 
-// Concurrent Reset calls serialize cleanly under LockScope and each advances
-// reset_epoch without errors or lost updates.
-func TestFenceConcurrentResetsSerialize(t *testing.T) {
+// A reset requested while another reset of the owner is still emptying the
+// root is refused with ErrBusy and changes nothing; once the first finishes,
+// a reset runs again.
+func TestFenceConcurrentResetIsBusy(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f := fenceFx(t, db)
-		f.putCard(domain.GlobalCardsPrefix+"a.md", domain.Card{ID: "c-a", Title: "A", Summary: "a", Origin: domain.OriginBackground, UpdatedAt: start, Body: "a"})
-		errs := fenceRace(
-			func() error { return f.svc.Reset(f.ctx(), f.owner) },
-			func() error { return f.svc.Reset(f.ctx(), f.owner) },
-			func() error { return f.svc.Reset(f.ctx(), f.owner) },
-		)
-		for i, err := range errs {
-			must(t, "concurrent reset", err)
-			_ = i
+		f, fc := fenceFx(t, db)
+		f.putCard(domain.GlobalCardsPrefix+"busy.md", domain.Card{ID: "c-busy", Title: "Busy", Summary: "b", Origin: domain.OriginBackground, UpdatedAt: start, Body: "b"})
+		entered, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		fc.onReconcile = func() {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
 		}
-		if st := f.state(); st.ResetEpoch != 3 || !st.Seeded {
-			t.Fatalf("after 3 concurrent resets: epoch=%d seeded=%v, want 3 and true", st.ResetEpoch, st.Seeded)
+		free := sync.OnceFunc(func() { close(release) })
+		defer free()
+		first := make(chan error, 1)
+		go func() { first <- f.svc.Reset(f.ctx(), f.owner) }()
+		<-entered
+
+		during := f.state().ResetEpoch
+		if err := f.svc.Reset(f.ctx(), f.owner); !errors.Is(err, app.ErrBusy) {
+			t.Fatalf("second reset = %v, want ErrBusy", err)
+		}
+		if st := f.state(); during <= 0 || st.ResetEpoch != during {
+			t.Fatalf("busy reset moved the epoch from %d to %d", during, st.ResetEpoch)
+		}
+		free()
+		must(t, "first reset", <-first)
+
+		done := f.state().ResetEpoch
+		must(t, "reset after the first finished", f.svc.Reset(f.ctx(), f.owner))
+		if st := f.state(); st.ResetEpoch <= done {
+			t.Fatalf("epoch %d after a completed reset, was %d", st.ResetEpoch, done)
 		}
 	})
 }

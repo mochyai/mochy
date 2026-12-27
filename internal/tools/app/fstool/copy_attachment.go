@@ -23,6 +23,9 @@ import (
 )
 
 func (x *transfer) resolveAttachmentMeta(rawURI string, ref resourceuri.AttachmentRef) (convapp.StoredAttachment, int64, filesdomain.ContentHash, string, string, error) {
+	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceAttachment, toolrt.PathRead, rawURI); err != nil {
+		return convapp.StoredAttachment{}, 0, filesdomain.ContentHash{}, "", "", err
+	}
 	if x.d.Conversation == nil || x.d.Images == nil {
 		return convapp.StoredAttachment{}, 0, filesdomain.ContentHash{}, "", "", toolbase.ErrNoImageStore
 	}
@@ -84,7 +87,11 @@ func (x *transfer) copyAttachmentToWorld(rawURI string, ref resourceuri.Attachme
 		fileName = path.Base(target.Path)
 		parentDir = execenv.Target{Path: path.Dir(target.Path), DisplayPath: path.Dir(target.DisplayPath)}
 	}
-	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, dst.Path); err != nil {
+	wKey := toolbase.WorldKey(x.sc.World)
+	if err := x.sc.PathPolicy.CheckWorld(wKey, toolrt.PathWrite, dst.Path); err != nil {
+		return CopyOutput{}, err
+	}
+	if err := x.sc.PathPolicy.CheckWorldSubtreeWrite(wKey, dst.Path); err != nil {
 		return CopyOutput{}, err
 	}
 	if st, serr := x.fs.Stat(x.ctx, dst); serr == nil && st.IsDir {
@@ -170,6 +177,9 @@ func (x *transfer) copyAttachmentToSpace(rawURI string, ref resourceuri.Attachme
 		return CopyOutput{}, err
 	}
 	if err := x.sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, dstPath.String()); err != nil {
+		return CopyOutput{}, err
+	}
+	if err := x.sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, dstPath.String()); err != nil {
 		return CopyOutput{}, err
 	}
 	destURI := resourceuri.FormatSpace(dstPath.String())

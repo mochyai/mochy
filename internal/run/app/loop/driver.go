@@ -178,6 +178,12 @@ type Options struct {
 	// EpochContributors provide static system fragments frozen into each newly
 	// opened ContextEpoch (such as memory summaries), in order.
 	EpochContributors []EpochContributor
+	// RunScopeContributors provide per-attempt world overrides, path policies,
+	// and tool allowlists when assembling an attempt's execution scope.
+	RunScopeContributors []RunScopeContributor
+	// HostScope identifies this process's local directory scope for
+	// CloudSpaceState.HostScope rebake detection.
+	HostScope string
 	// RebakePolicy decides whether a non-mandatory Epoch re-bake should open.
 	// Defaults to domain.NoRebake when nil.
 	RebakePolicy domain.RebakePolicy
@@ -192,25 +198,28 @@ type Options struct {
 
 // Driver runs attempts. Exec is the tool executor.
 type Driver struct {
-	p             Ports
-	w             *Writes
-	exec          toolrt.Exec
-	newNode       func() kernel.NodeID
-	registry      *wire.Registry
-	log           *slog.Logger
-	clock         kernel.Clock
-	batches       *Batches
-	epochContrib  []EpochContributor
-	rebake        domain.RebakePolicy
-	onPrefixDrift func(PrefixDrift)
-	tracer        *obs.Tracer
-	metrics       *obs.Metrics
+	p               Ports
+	w               *Writes
+	exec            toolrt.Exec
+	newNode         func() kernel.NodeID
+	registry        *wire.Registry
+	log             *slog.Logger
+	clock           kernel.Clock
+	batches         *Batches
+	epochContrib    []EpochContributor
+	runScopeContrib []RunScopeContributor
+	hostScope       string
+	rebake          domain.RebakePolicy
+	onPrefixDrift   func(PrefixDrift)
+	tracer          *obs.Tracer
+	metrics         *obs.Metrics
 }
 
 func NewDriver(p Ports, s Stores, exec toolrt.Exec, opt Options) *Driver {
 	d := &Driver{p: p, w: NewWrites(s), exec: exec, newNode: opt.NewNodeID,
 		registry: opt.Registry, log: opt.Log, clock: opt.Clock, batches: opt.Batches,
-		epochContrib: opt.EpochContributors, rebake: opt.RebakePolicy, onPrefixDrift: opt.OnPrefixDrift,
+		epochContrib: opt.EpochContributors, runScopeContrib: opt.RunScopeContributors,
+		hostScope: opt.HostScope, rebake: opt.RebakePolicy, onPrefixDrift: opt.OnPrefixDrift,
 		tracer: opt.Tracer, metrics: opt.Metrics}
 	if d.newNode == nil {
 		d.newNode = randomNodeID

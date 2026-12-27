@@ -35,6 +35,13 @@ func (a txRepos) read(ctx context.Context, fn func(s Store) error) error {
 	return a.do(ctx, fn)
 }
 
+func (a txRepos) readSnapshot(ctx context.Context, fn func(ctx context.Context, sn store.Snapshot, s Store) error) error {
+	if r, ok := a.t.(store.SnapshotReader); ok {
+		return r.Read(ctx, func(rCtx context.Context, sn store.Snapshot) error { return fn(rCtx, sn, a.b.Rows(sn)) })
+	}
+	return a.t.InTx(ctx, func(tCtx context.Context, tx store.Tx) error { return fn(tCtx, tx, a.b.Bind(tCtx, tx)) })
+}
+
 // Version is the CAS version of an object row. A new row is written with
 // Expected 0 and starts at 1; each write adds 1.
 type Version int64
@@ -118,9 +125,12 @@ type Store interface {
 	SessionFolder(owner kernel.OwnerID, treeID kernel.TreeID) (domain.SessionFolder, bool, error)
 	UploadTrees(owner kernel.OwnerID, dirs []domain.Path) (map[domain.Path]kernel.TreeID, error)
 	UpsertSessionFolder(f domain.SessionFolder) error
-	MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) error
+	MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) (int, error)
 	DropSessionFolders(owner kernel.OwnerID, dir domain.Path) error
 	DeleteSessionFoldersByTrees(owner kernel.OwnerID, trees []kernel.TreeID) error
+	// PendingEntryObjects returns uncommitted UseEntry objects in Pending state
+	// for owner so callers holding LockOwnerNamespace can expire overlapping ones.
+	PendingEntryObjects(owner kernel.OwnerID) ([]domain.Object, []Version, error)
 
 	BackfillState(name string) (cursor string, completed bool, err error)
 	SaveBackfillState(name, cursor string, completedAt *time.Time) error

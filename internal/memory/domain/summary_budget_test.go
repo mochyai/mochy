@@ -24,18 +24,30 @@ func TestTailTextBudgetUnder800Tokens(t *testing.T) {
 	if mapToks := lineTokens(fullMap); mapToks > SectionsListMaxToks {
 		t.Fatalf("sectionMap exceeded SectionsListMaxToks: %d > %d", mapToks, SectionsListMaxToks)
 	}
-	guide, opens := ForegroundAccessGuide(true)
-	if !opens {
-		t.Fatal("writable guide opens = false")
-	}
-	tail := joinBlocks(fullMap, strings.TrimSpace(guide))
-	if toks := EstimateTokens(tail); toks > 800 {
-		t.Fatalf("tailText = %d estimated tokens, want <= 800:\n%s", toks, tail)
-	}
-	if ltoks := lineTokens(tail); ltoks > 800 {
-		t.Fatalf("tailText lineTokens = %d, want <= 800", ltoks)
+	for name, root := range map[string]string{
+		"cloud": "",
+		"host":  "/home/user/.agents/memories",
+	} {
+		guide, opens := ForegroundAccessGuide(root, true, true)
+		if !opens {
+			t.Fatalf("%s guide opens = false", name)
+		}
+		tail := joinBlocks(fullMap, strings.TrimSpace(guide))
+		if toks := EstimateTokens(tail); toks > 800 {
+			t.Fatalf("%s tailText = %d estimated tokens, want <= 800:\n%s", name, toks, tail)
+		}
+		if ltoks := lineTokens(tail); ltoks > 800 {
+			t.Fatalf("%s tailText lineTokens = %d, want <= 800", name, ltoks)
+		}
 	}
 
+	// Very long CJK host root + saturated sections directory must still keep
+	// tailText <= 800 tokens inside AssembleEpochSummary without starving pinned sections.
+	longCJKRoot := "/home/u/" + strings.Repeat("长", 60) + "/.agents/memories"
+	longGuide, opens := ForegroundAccessGuide(longCJKRoot, true, true)
+	if !opens {
+		t.Fatal("long CJK host guide opens = false")
+	}
 	pinnedSec := SectionInfo{
 		Name:        "core-work",
 		Description: "Core work rules",
@@ -43,15 +55,15 @@ func TestTailTextBudgetUnder800Tokens(t *testing.T) {
 	}
 	allSecs := append([]SectionInfo{pinnedSec}, secs...)
 	globalMax := ActiveCardsHeading + "\n" + strings.Repeat("- [Global](global/cards/g.md) — Primary editor is Neovim with Go LSP and Conventional Commits in English.\n", 30)
-	assembled := AssembleEpochSummary(globalMax, allSecs, []string{"core-work"}, guide, true, RecentSessions{})
+	assembled := AssembleEpochSummary(globalMax, allSecs, []string{"core-work"}, longGuide, true, RecentSessions{})
 	if toks := EstimateTokens(assembled); toks > EpochMaxTokens {
-		t.Fatalf("assembled epoch = %d tokens > EpochMaxTokens=%d", toks, EpochMaxTokens)
+		t.Fatalf("long CJK root assembled epoch = %d tokens > EpochMaxTokens=%d", toks, EpochMaxTokens)
 	}
 	if !strings.Contains(assembled, "### Section: core-work") {
 		t.Fatalf("long CJK root starved pinned section:\n%s", assembled)
 	}
 	// Verify dynamic mapBudget caps tailText to <= 800 tokens.
-	trimmedGuide := strings.TrimSpace(guide)
+	trimmedGuide := strings.TrimSpace(longGuide)
 	dynBudget := min(SectionsListMaxToks, max(800-lineTokens(trimmedGuide), 0))
 	dynTail := joinBlocks(sectionMap(allSecs, allSecs, true, dynBudget, EpochMaxLines), trimmedGuide)
 	if ltoks := lineTokens(dynTail); ltoks > 800 {
@@ -203,7 +215,7 @@ func TestFullLineBudgetForHybridSummariesAndPinnedSections(t *testing.T) {
 		{Name: "work", Description: "Work rules", Summary: pinnedBody},
 		{Name: "personal", Description: "Personal notes", Summary: ActiveCardsHeading + "\n- [P](sections/personal/cards/a.md) — Note.\n"},
 	}
-	guide, _ := ForegroundAccessGuide(true)
+	guide, _ := ForegroundAccessGuide("", true, true)
 	assembled := AssembleEpochSummary(rendered, secs, []string{"work"}, guide, true, RecentSessions{})
 	if toks := EstimateTokens(assembled); toks > EpochMaxTokens {
 		t.Fatalf("assembled epoch = %d tokens > EpochMaxTokens=%d", toks, EpochMaxTokens)
@@ -413,7 +425,7 @@ func TestSectionDescription(t *testing.T) {
 				Summary:     sumBody,
 			})
 		}
-		guide, _ := ForegroundAccessGuide(true)
+		guide, _ := ForegroundAccessGuide("", true, true)
 		global := ActiveCardsHeading + "\n- [Profile](global/cards/p.md) — Prefers concise technical responses.\n"
 		assembled := AssembleEpochSummary(global, secs, []string{"area-00"}, guide, true, RecentSessions{})
 		if toks := EstimateTokens(assembled); toks > EpochMaxTokens {

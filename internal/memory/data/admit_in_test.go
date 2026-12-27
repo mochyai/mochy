@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -15,24 +16,32 @@ import (
 	activitydata "github.com/mochyai/mochy/internal/activity/data"
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
+	"github.com/mochyai/mochy/internal/blob/localfs"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdata "github.com/mochyai/mochy/internal/conversation/data"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdata "github.com/mochyai/mochy/internal/execution/data"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
+	filesdata "github.com/mochyai/mochy/internal/files/data"
+	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	filesworker "github.com/mochyai/mochy/internal/files/worker"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdata "github.com/mochyai/mochy/internal/inbox/data"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
+	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	runapp "github.com/mochyai/mochy/internal/run/app"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/toolrt"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -43,14 +52,14 @@ type v2AcquireHook struct {
 	hits        *atomic.Int64
 }
 
-func (v v2AcquireHook) TryAcquireActiveRun(o kernel.OwnerID, scopeID string, runID kernel.RunID, target domain.ActiveTarget, expectedEpoch int64) (bool, error) {
+func (v v2AcquireHook) TryAcquireActiveRun(o kernel.OwnerID, scopeID string, runID kernel.RunID, target domain.ActiveTarget, handed map[string]domain.HandedEdit, expectedEpoch int64) (bool, error) {
 	if v.hits != nil {
 		v.hits.Add(1)
 	}
 	if v.failAcquire != nil && v.failAcquire.Load() {
 		return false, nil
 	}
-	return v.V2Repo.TryAcquireActiveRun(o, scopeID, runID, target, expectedEpoch)
+	return v.V2Repo.TryAcquireActiveRun(o, scopeID, runID, target, handed, expectedEpoch)
 }
 
 func countTableRows(t *testing.T, db store.DB, table string) int64 {
@@ -301,7 +310,13 @@ func TestOnRunEndedUnreadableConfigSlotRelease(t *testing.T) {
 		f.enable(true)
 		l := &libFx{fx: f, conv: conv, cs: cs, runs: runs, inbox: inbSvc, act: act}
 
-		// Seed a source branch so we can assert cursor does not advance on unreadable config.
+		// Seed a source branch and a manual summary edit so we can assert
+		// neither cursor nor handed edits advance on unreadable config.
+		editPutCards(f, domain.GlobalCardsPrefix, "alpha")
+		editRefresh(f, domain.GlobalSectionID)
+		baseTok := f.state().LastTokens[domain.GlobalSummaryRelPath]
+		f.putFile(domain.GlobalSummaryRelPath, []byte("- manual note\n\n"+editSummary(f, domain.GlobalSummaryRelPath)))
+
 		br, _ := l.seedBranch("unreadable-src", []wire.Entry{uNode("Prefer short commits."), aNode("Noted.")})
 		req, ok := l.scheduleAndMaintain(br)
 		if !ok {
@@ -335,6 +350,9 @@ func TestOnRunEndedUnreadableConfigSlotRelease(t *testing.T) {
 		if cur, _ := fenceCursor(f, br); cur.BranchUpToSeq != 0 {
 			t.Fatalf("unreadable holder advanced cursor to %d, want 0", cur.BranchUpToSeq)
 		}
+		if st.LastTokens[domain.GlobalSummaryRelPath] != baseTok {
+			t.Fatalf("unreadable holder adopted handed edit token %q (want %q)", st.LastTokens[domain.GlobalSummaryRelPath], baseTok)
+		}
 		if _, ok := f.claim(app.KindCleanup); !ok {
 			t.Fatal("expected KindCleanup enqueued for unreadable holder")
 		}
@@ -361,9 +379,12 @@ func isAllowedLockRaceErr(err error) bool {
 	}
 	for _, target := range []error{
 		domain.ErrEpochMismatch,
-		domain.ErrCardConflict,
-		domain.ErrCardNotFound,
+		app.ErrConflict,
 		app.ErrBusy,
+		toolrt.ErrPathDenied,
+		fs.ErrNotExist,
+		filesdomain.ErrVersionConflict,
+		filesdomain.ErrNotFound,
 		store.ErrVersionConflict,
 		store.ErrLeaseLost,
 		workapp.ErrNotFound,
@@ -406,7 +427,14 @@ func (h maintainLog) Handle(ctx context.Context, r slog.Record) error {
 //     (memory_state -> files) racing with Reset (memory_state -> files DeleteIn).
 func TestLockOrderChainsConcurrent(t *testing.T) {
 	t.Parallel()
-	matrix.Run(t, libAllMigs, func(t *testing.T, db store.DB) {
+	migs := append(append([]store.Migrations(nil), libAllMigs...), filesdata.Migrations())
+	matrix.Run(t, migs, func(t *testing.T, db store.DB) {
+		blobs, err := localfs.New(localfs.Config{Root: t.TempDir()})
+		must(t, "localfs.New", err)
+		t.Cleanup(func() { _ = blobs.Close() })
+		fcfg, err := filesapp.DeploymentConfig(1<<20, time.Minute)
+		must(t, "filesapp.DeploymentConfig", err)
+
 		conv := convdata.New(db, wire.NewRegistry())
 		cs := convapp.NewService(conv.Bind, conv)
 		es, err := execdata.New(db, execdata.BatchOptions{})
@@ -416,11 +444,13 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 		act := activitydata.New(db)
 
 		var (
-			stores   runapp.Stores
-			runs     *runapp.Runs
-			sessions *runapp.SessionReads
-			memBind  app.Binder
-			svcRef   *app.Service
+			stores    runapp.Stores
+			runs      *runapp.Runs
+			sessions  *runapp.SessionReads
+			writer    *filesapp.WriteEntry
+			realCloud app.FileTree
+			memBind   app.Binder
+			svcRef    *app.Service
 		)
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
 			execSvc, eerr := execapp.New(execapp.Deps{
@@ -446,6 +476,19 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 					return svcRef.OnRunEnded(ctx, tx, e)
 				}},
 			}
+			fbind := filesapp.Binder{Rows: filesdata.Bind, Work: d.Work}
+			writer = filesapp.NewWriteEntry(db, fbind, blobs, d.Clock, fcfg)
+			realCloud = &memorydata.SpaceTree{
+				DB:      db,
+				Bind:    memorydata.Binder(db),
+				ReadB:   memorydata.ReadBinder(db),
+				Space:   filesapp.NewSpace(db, fbind, blobs, d.Clock, fcfg, nil, time.Minute),
+				Lister:  filesapp.NewListSpace(db, fbind, fcfg),
+				Reader:  filesapp.NewReadEntry(db, fbind, blobs, fcfg),
+				Writer:  writer,
+				Deleter: filesapp.NewDeleteEntry(db, fbind, d.Clock, fcfg),
+			}
+			d.Tree = realCloud
 			d.Log = slog.New(maintainLog{slog.Default().Handler()})
 			memBind = d.Bind
 			d.Conv = cs
@@ -455,6 +498,9 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 			return d
 		}, func(c *domain.Config) { c.ConsolidationModel = "test-model" })
 		svcRef = f.svc
+		for _, k := range filesworker.Kinds(nil) {
+			must(t, "register files kind", f.reg.Register(k))
+		}
 		must(t, "register run.attempt", f.reg.Register(workapp.KindReg{
 			Name: runapp.KindAttempt,
 			Handler: workapp.HandlerFunc(func(context.Context, workapp.AttemptInput) workdomain.Outcome {
@@ -511,14 +557,10 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 			}))
 		}
 
-		// Seed a card so Reset exercises real memory_cards deletion under LockScope.
-		alphaRaw, err := domain.FormatCard(domain.Card{
-			ID: "c-alpha", Title: "Alpha", Summary: "alpha", Origin: domain.OriginBackground, UpdatedAt: start, Body: "alpha",
-		})
+		// Seed a card so Reset exercises real files DeleteIn.
+		alphaRaw, err := domain.FormatCard(editCard("c-alpha"))
 		must(t, "format alpha", err)
-		f.putCard(domain.GlobalCardsPrefix+"alpha.md", domain.Card{
-			ID: "c-alpha", Title: "Alpha", Summary: "alpha", Origin: domain.OriginBackground, UpdatedAt: start, Body: "alpha",
-		})
+		must(t, "write alpha", treeWrite(l.ctx(), realCloud, f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
 
 		ctx, cancel := context.WithTimeout(l.ctx(), 20*time.Second)
 		defer cancel()
@@ -700,27 +742,39 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 				}
 			}
 		}()
-		// Chain 3a: Real CardService.Write with Hidden slot fencing (memory_state -> memory_cards).
+		// Chain 3a: Real files.WriteEntry with PathPolicy.Commit slotCheck.
 		go func() {
 			defer wg.Done()
-			relPath := domain.GlobalCardsPrefix + "race.md"
+			cardPath, perr := filesdomain.ParsePath(domain.CloudRoot + "/" + domain.GlobalCardsPrefix + "race.md")
+			if perr != nil {
+				recordErr("parse-path", perr)
+				return
+			}
 			for range 4 {
 				st := f.state()
 				runID := st.ActiveRunID
 				if runID == "" {
 					runID = "r-stale"
 				}
-				_, werr := f.cards.Write(ctx, app.WriteCardReq{
-					Owner:   f.owner,
-					RunID:   runID,
-					Hidden:  true,
-					RelPath: relPath,
-					Content: string(alphaRaw),
+				pol, rerr := resolvePolicy(ctx, f.svc, loopapp.RunScopeReq{
+					Owner: f.owner, Run: runID, Hidden: true,
+					SourceKind: string(agentdomain.RefBuiltin), SourceID: rundomain.MaintenancePresetID,
 				})
-				recordErr("card-write-slotcheck", werr)
+				if rerr != nil {
+					recordErr("resolve-policy", rerr)
+					continue
+				}
+				_, werr := writer.Do(ctx, filesapp.WriteRequest{
+					Actor:     filesdomain.Actor{Owner: f.owner},
+					Path:      cardPath,
+					Data:      alphaRaw,
+					MediaType: "text/markdown; charset=utf-8",
+					Check:     pol.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: cardPath.String()}),
+				})
+				recordErr("files-write-slotcheck", werr)
 			}
 		}()
-		// Chain 3b: Real Reset (memory_state -> memory_cards).
+		// Chain 3b: Real Reset (memory_state -> files DeleteIn).
 		go func() {
 			defer wg.Done()
 			for range 2 {

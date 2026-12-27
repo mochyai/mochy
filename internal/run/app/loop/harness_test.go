@@ -55,14 +55,15 @@ type harness struct {
 	ports      func(*app.Ports)
 	// db wraps the store the loop writes through, to fail or observe its
 	// Txs.
-	db            func(store.Transactor) store.Transactor
-	epochContrib  []app.EpochContributor
-	rebake        domain.RebakePolicy
-	onPrefixDrift func(app.PrefixDrift)
-	catalog       app.LiveCatalog
-	cloudSpace    app.CloudSpace
-	system        string
-	clock         kernel.Clock
+	db              func(store.Transactor) store.Transactor
+	epochContrib    []app.EpochContributor
+	runScopeContrib []app.RunScopeContributor
+	rebake          domain.RebakePolicy
+	onPrefixDrift   func(app.PrefixDrift)
+	catalog         app.LiveCatalog
+	cloudSpace      app.CloudSpace
+	system          string
+	clock           kernel.Clock
 	// log, when set, receives the driver's log; the default logger otherwise.
 	log *slog.Logger
 	// spec, when set, adjusts each attempt's spec.
@@ -283,7 +284,8 @@ func (h *harness) driver() *app.Driver {
 	}
 	next := func() kernel.NodeID { return kernel.NodeID(fmt.Sprintf("n%d", h.ids.Add(1))) }
 	return app.NewDriver(p, h.stores(), h.exec, app.Options{NewNodeID: next, Clock: h.clock, Registry: h.mem.d.Registry,
-		Batches: h.batches, EpochContributors: h.epochContrib, RebakePolicy: h.rebake, OnPrefixDrift: onDrift, Log: h.log,
+		Batches: h.batches, EpochContributors: h.epochContrib, RunScopeContributors: h.runScopeContrib,
+		RebakePolicy: h.rebake, OnPrefixDrift: onDrift, Log: h.log,
 		Tracer: h.tracer, Metrics: h.metrics})
 }
 

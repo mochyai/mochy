@@ -131,3 +131,21 @@ type SessionFolder struct {
 func FormatConvRefID(branch kernel.BranchID, node kernel.NodeID, partIdx int) string {
 	return fmt.Sprintf("%s:%s:%d", branch, node, partIdx)
 }
+
+// WrapImpactTokenEpoch prefixes token with "<epoch>:" for gated namespaces.
+func WrapImpactTokenEpoch(epoch int64, token string) string {
+	return strconv.FormatInt(epoch, 10) + ":" + token
+}
+
+// UnwrapImpactTokenEpoch parses an optional "<epoch>:" prefix from token.
+func UnwrapImpactTokenEpoch(raw string) (epoch int64, inner string, hasEpoch bool) {
+	prefix, rest, ok := strings.Cut(raw, ":")
+	if !ok || prefix == "" || rest == "" {
+		return 0, raw, false
+	}
+	ep, err := strconv.ParseInt(prefix, 10, 64)
+	if err != nil || ep < 0 {
+		return 0, raw, false
+	}
+	return ep, rest, true
+}

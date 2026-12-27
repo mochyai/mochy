@@ -193,6 +193,20 @@ func SelectActiveCards(cards []CardEntry, stats map[string]CardStats, now time.T
 	return out
 }
 
+// CardOnlySummary strips any legacy N-1 inline prose above "## Active Cards",
+// returning only the card-list portion of a summary. For card-only summaries
+// produced by RenderSummary, CardOnlySummary returns the input unchanged.
+func CardOnlySummary(content string) string {
+	norm := strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) == ActiveCardsHeading {
+			return strings.Join(lines[i:], "\n")
+		}
+	}
+	return ""
+}
+
 // RenderSummary deterministically renders a card-only markerless summary.md
 // (zero HTML comments, pinned cards first as ordered by SelectActiveCards)
 // under maxTokens and maxLines.

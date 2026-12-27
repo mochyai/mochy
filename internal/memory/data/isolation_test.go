@@ -21,17 +21,16 @@ type isoOwner struct {
 	summary string
 	cards   int
 	due     time.Time // the shared branch's cursor
-	used    time.Time // the shared card's last_used_at
+	used    time.Time // the shared card's stats
 	run     kernel.RunID
-	docID   int64
-	hash    string
 }
 
 // Memory is the owner's own. Two owners share one store, work queue and
 // service, the scope, a branch id, a card path and a migration mark; each
-// reads only its own state, settings, cursors, cards, marks, readiness and
-// summary, schedules its own maintenance, holds its own librarian slot, and
-// what one closes, turns off or resets touches nothing of the other's.
+// reads only its own state, settings, cursors, card stats, marks, readiness
+// and summary, schedules its own maintenance, holds its own librarian slot,
+// and what one drops, closes, turns off or resets, even a reset left
+// pending, touches nothing of the other's.
 func TestMemoryIsolatedPerOwner(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
@@ -43,32 +42,32 @@ func TestMemoryIsolatedPerOwner(t *testing.T) {
 		for i, o := range []*isoOwner{alpha, beta} {
 			f := o.f
 			f.enable(true)
+			f.putFile(domain.GlobalSummaryRelPath, []byte(o.summary+"\n"))
 			for n := range o.cards {
 				rel := card
 				if n > 0 {
 					rel = domain.GlobalCardsPrefix + "own.md"
 				}
-				rec := f.putCard(rel, domain.Card{ID: "c-" + uniq(), Title: o.summary, Summary: o.summary, Origin: domain.OriginBackground, UpdatedAt: start, Body: o.summary})
-				if n == 0 {
-					o.docID = rec.DocID
-					o.hash = rec.ContentHash
-				}
+				f.putCard(rel, domain.Card{ID: "c-" + uniq(), Title: o.summary, Summary: o.summary, Origin: domain.OriginBackground, UpdatedAt: start, Body: o.summary})
 			}
+			// The owners end a run on the same branch id a minute apart, so
+			// each cursor is due at its own time.
 			f.advance(time.Duration(i) * time.Minute)
 			o.due = f.clock.Now().Add(domain.IdleDelay)
 			must(t, "run ended", db.InTx(f.ctx(), func(ctx context.Context, tx store.Tx) error {
 				return f.svc.OnRunEnded(ctx, tx, rundomain.RunEnded{Run: kernel.RunID("r-" + uniq()), Owner: f.owner, Branch: shared,
 					Kind: rundomain.KindUser, Succeeded: true})
 			}))
-			o.used = f.clock.Now().UTC()
+			o.used = f.clock.Now()
 			f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-				if err := r.V2.TouchCardUsed(f.owner, scope, o.docID, o.hash, o.used); err != nil {
+				if err := r.V2.TouchCardUsed(f.owner, scope, card, o.used, o.used); err != nil {
 					return err
 				}
 				if _, err := r.V2.MarkMigrated(f.owner, scope, isoMark, o.used); err != nil {
 					return err
 				}
-				ok, err := r.V2.TryAcquireActiveRun(f.owner, scope, o.run, domain.ActiveTarget{Branch: shared, ToSeq: 1}, 0)
+				// One owner's slot never holds the other's back.
+				ok, err := r.V2.TryAcquireActiveRun(f.owner, scope, o.run, domain.ActiveTarget{Branch: shared, ToSeq: 1}, nil, 0)
 				if err == nil && !ok {
 					err = errors.New("the slot is taken by the other owner")
 				}
@@ -78,9 +77,13 @@ func TestMemoryIsolatedPerOwner(t *testing.T) {
 		isoCheckHolds(t, alpha, beta, shared, card)
 		isoCheckHolds(t, beta, alpha, shared, card)
 
-		// Alpha closes its cursor on the branch and turns memory off; beta keeps both.
+		// Alpha drops its stats of the card, closes its cursor on the branch
+		// and turns memory off; beta keeps all three.
 		a := alpha.f
 		a.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
+			if err := r.V2.DeleteCardStatsForPaths(a.owner, scope, []string{card}, time.Time{}); err != nil {
+				return err
+			}
 			_, err := r.V2.MarkCursorClosed(a.owner, scope, shared)
 			return err
 		})
@@ -92,22 +95,31 @@ func TestMemoryIsolatedPerOwner(t *testing.T) {
 			if c, found, err := r.V2.GetCursor(a.owner, scope, shared); err != nil || !found || !c.Closed || c.DueAt != nil {
 				t.Fatalf("alpha's closed cursor = %+v, found %v, %v", c, found, err)
 			}
-			return nil
+			if stats, err := r.V2.ListCardStats(a.owner, scope); err != nil || len(stats) != 0 {
+				t.Fatalf("alpha's card stats after deletion = %+v, %v", stats, err)
+			}
+			// Leave a fresh row for ResetScope to remove.
+			return r.V2.TouchCardUsed(a.owner, scope, card, a.clock.Now(), a.clock.Now())
 		})
 		isoCheckHolds(t, beta, alpha, shared, card)
 		a.enable(true)
 
 		must(t, "reset alpha", alpha.f.svc.Reset(alpha.f.ctx(), alpha.f.owner))
-		if st := a.state(); st.ResetEpoch != 1 || st.ActiveRunID != "" || !st.Seeded {
-			t.Fatalf("alpha's state after its reset = %+v, want epoch 1, seeded=true, no active run", st)
+		if files, err := alpha.f.cloud.List(alpha.f.ctx(), alpha.f.owner); err != nil || len(files) != 0 {
+			t.Fatalf("alpha's root after its reset = %v, %v; want empty", files, err)
+		}
+		if st := a.state(); st.ResetEpoch != 1 || st.ActiveRunID != "" {
+			t.Fatalf("alpha's state after its reset = %+v, want epoch 1 and no active run", st)
 		}
 		a.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-			if n, err := r.V2.CountCards(a.owner, scope); err != nil || n != 0 {
-				t.Fatalf("alpha's cards after reset = %d, %v; want 0", n, err)
+			if _, found, err := r.V2.GetCursor(a.owner, scope, shared); err != nil || found {
+				t.Fatalf("alpha's cursor after its reset: found %v, %v", found, err)
 			}
-			// Closed cursor is preserved across Reset (closed=true).
-			if c, found, err := r.V2.GetCursor(a.owner, scope, shared); err != nil || !found || !c.Closed {
-				t.Fatalf("alpha's closed cursor after reset = %+v, found=%v, %v", c, found, err)
+			if cursors, err := r.V2.GetCursors(a.owner, scope, []kernel.BranchID{shared}); err != nil || len(cursors) != 0 {
+				t.Fatalf("alpha's batch lookup after reset = %+v, %v", cursors, err)
+			}
+			if stats, err := r.V2.ListCardStats(a.owner, scope); err != nil || len(stats) != 0 {
+				t.Fatalf("alpha's card stats after its reset = %+v, %v", stats, err)
 			}
 			if marked, err := r.V2.Migrated(a.owner, scope, isoMark); err != nil || marked {
 				t.Fatalf("alpha's mark after its reset = %v, %v", marked, err)
@@ -121,11 +133,39 @@ func TestMemoryIsolatedPerOwner(t *testing.T) {
 			t.Fatalf("alpha's epoch after its reset shows %q", got)
 		}
 		isoCheckHolds(t, beta, alpha, shared, card)
+
+		// A reset beta's sweep left pending, its root not yet emptied,
+		// does not hold alpha's next reset back, and alpha's does not
+		// settle beta's.
+		errRoot := errors.New("root unreachable")
+		beta.f.cloud.fail = func(op, _ string) error {
+			if op == "delete" {
+				return errRoot
+			}
+			return nil
+		}
+		must(t, "reset beta leaves sweep pending", beta.f.svc.Reset(beta.f.ctx(), beta.f.owner))
+		if live := beta.f.live(app.KindResetSweep); len(live) != 1 {
+			t.Fatalf("beta's pending reset sweep items = %+v, want its own one", live)
+		}
+		beta.f.cloud.fail = nil
+		must(t, "reset alpha beside beta's pending reset", alpha.f.svc.Reset(alpha.f.ctx(), alpha.f.owner))
+		if live := beta.f.live(app.KindResetSweep); len(live) != 1 {
+			t.Fatalf("beta's pending reset sweep items = %+v, want its own one", live)
+		}
+		if live := alpha.f.live(app.KindResetSweep); len(live) != 0 {
+			t.Fatalf("alpha's reset sweep items = %+v, want none left", live)
+		}
 	})
 }
 
+// isoMark is the migration mark both owners set.
 const isoMark = "iso-mark"
 
+// isoCheckHolds fails t unless o reads exactly what it wrote: its active run,
+// memory on, its open cursor on shared, its due time, its stats of card, its
+// mark, its cards, its summary and not other's, and one maintain item of its
+// own.
 func isoCheckHolds(t *testing.T, o, other *isoOwner, shared kernel.BranchID, card string) {
 	t.Helper()
 	const scope = domain.DefaultScopeID
@@ -158,9 +198,9 @@ func isoCheckHolds(t *testing.T, o, other *isoOwner, shared kernel.BranchID, car
 		if err != nil || len(due) != 1 || due[0].Owner != f.owner || due[0].DueAt == nil || !due[0].DueAt.Equal(o.due) {
 			t.Fatalf("%s's due cursors = %+v, %v; want its one", o.summary, due, err)
 		}
-		rec, found, err := r.V2.GetCard(f.owner, scope, card)
-		if err != nil || !found || rec.Owner != f.owner || rec.LastUsedAt == nil || !rec.LastUsedAt.Equal(o.used) {
-			t.Fatalf("%s's card = %+v, found=%v, %v; want used at %v", o.summary, rec, found, err, o.used)
+		stats, err := r.V2.ListCardStats(f.owner, scope)
+		if err != nil || len(stats) != 1 || stats[0].Owner != f.owner || stats[0].RelPath != card || stats[0].LastUsedAt == nil || !stats[0].LastUsedAt.Equal(o.used) {
+			t.Fatalf("%s's card stats = %+v, %v; want %s used at %v", o.summary, stats, err, card, o.used)
 		}
 		return nil
 	})
@@ -179,12 +219,10 @@ func isoCheckHolds(t *testing.T, o, other *isoOwner, shared kernel.BranchID, car
 	}
 }
 
+// isoEpochText is the memory a new run of f's owner is shown.
 func isoEpochText(t *testing.T, f *fx) string {
 	t.Helper()
-	frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{
-		Owner: f.owner,
-		Tools: []string{app.ToolMemoryWrite},
-	})
+	frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner})
 	must(t, "contribute epoch", err)
 	return strings.Join(frags, "\n")
 }

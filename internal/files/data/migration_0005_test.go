@@ -365,6 +365,7 @@ func TestMigration0006SharedReleaseGuardFullRowAndRollback(t *testing.T) {
 	t.Parallel()
 	full := filesdata.Migrations()
 	v5 := migrationsUpTo(t, full, 5)
+	v6 := migrationsUpTo(t, full, 6)
 
 	runUpgrade0005(t, func(t *testing.T, open func([]store.Migrations) store.DB) {
 		ctx := t.Context()
@@ -439,7 +440,7 @@ func TestMigration0006SharedReleaseGuardFullRowAndRollback(t *testing.T) {
 		must(t, "close 0005 db", db5.Close())
 
 		// Stage 2: Upgrade to 0001..0006.
-		db6 := open([]store.Migrations{full})
+		db6 := open([]store.Migrations{v6})
 		closed := false
 		t.Cleanup(func() {
 			if !closed {
@@ -633,6 +634,78 @@ func TestMigration0006SharedReleaseGuardFullRowAndRollback(t *testing.T) {
 		}))
 		if backAffected != 1 || backGot != wantShared {
 			t.Fatalf("rollback guarded release = (affected=%d row=%+v), want (1, %+v)", backAffected, backGot, wantShared)
+		}
+	})
+}
+
+// TestMigration0007ObjectBoundEpochTriggerAndRollback verifies:
+//  1. 0007 adds nullable bound_epoch on both PG and SQLite with parity.
+//  2. SQLite files_objects_guard_shared_release preserves bound_epoch on guarded release.
+//  3. Pre-0007 INSERT omitting bound_epoch succeeds with NULL (rollback safety).
+func TestMigration0007ObjectBoundEpochTriggerAndRollback(t *testing.T) {
+	t.Parallel()
+	full := filesdata.Migrations()
+	v6 := migrationsUpTo(t, full, 6)
+
+	runUpgrade0005(t, func(t *testing.T, open func([]store.Migrations) store.DB) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		db := open([]store.Migrations{full})
+		defer db.Close()
+
+		var be int64 = 7
+		must(t, "seed bound_epoch object and sibling entries", db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			q := query.Of(tx)
+			if _, err := q.Exec(`INSERT INTO files_objects
+				(owner, id, use, size, hash, md5, media_type, name, target, state, expires_at, idem_key, blob_key, version, bound_epoch)
+				VALUES ('o1', 'obj_be', 'entry', 10, 'aaaa', '', 'text/plain', 'a.md', '.agents/memories/a.md', 'bound', ?, NULL, NULL, 1, ?)`,
+				now, be); err != nil {
+				return err
+			}
+			for _, ent := range []struct{ p, fid string }{
+				{".agents/memories/a.md", "f_be1"},
+				{".agents/memories/b.md", "f_be2"},
+			} {
+				if _, err := q.Exec(`INSERT INTO files_entries
+					(owner, path, file_id, object_id, version, size, hash, md5, media_type, created_at, modified_at)
+					VALUES ('o1', ?, ?, 'obj_be', 1, 10, 'aaaa', '', 'text/plain', ?, ?)`,
+					ent.p, ent.fid, now.UnixMilli(), now.UnixMilli()); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+
+		// Attempt to overwrite bound_epoch alongside state='released'; trigger must restore 7.
+		var gotBE sql.NullInt64
+		var gotState string
+		must(t, "guarded release preserves bound_epoch", db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			q := query.Of(tx)
+			if _, err := q.Exec(`UPDATE files_objects SET state = 'released', bound_epoch = 99, version = version + 1 WHERE owner = 'o1' AND id = 'obj_be'`); err != nil {
+				return err
+			}
+			return q.QueryRow(`SELECT state, bound_epoch FROM files_objects WHERE owner = 'o1' AND id = 'obj_be'`).Scan(&gotState, &gotBE)
+		}))
+		if gotState != "bound" || !gotBE.Valid || gotBE.Int64 != be {
+			t.Fatalf("after guarded release: state=%q bound_epoch=%+v, want (bound, 7)", gotState, gotBE)
+		}
+
+		// Reopen with v6 catalog and perform legacy INSERT omitting bound_epoch.
+		must(t, "close db", db.Close())
+		dbBack := open([]store.Migrations{v6})
+		defer dbBack.Close()
+		var legacyBE sql.NullInt64
+		must(t, "v6 insert omitting bound_epoch", dbBack.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			q := query.Of(tx)
+			if _, err := q.Exec(`INSERT INTO files_objects
+				(owner, id, use, size, hash, md5, media_type, name, target, state, expires_at, idem_key, blob_key, version)
+				VALUES ('o1', 'obj_legacy', 'entry', 5, 'bbbb', '', 'text/plain', 'l.md', 'l.md', 'bound', ?, NULL, NULL, 1)`, now); err != nil {
+				return err
+			}
+			return q.QueryRow(`SELECT bound_epoch FROM files_objects WHERE owner = 'o1' AND id = 'obj_legacy'`).Scan(&legacyBE)
+		}))
+		if legacyBE.Valid {
+			t.Fatalf("legacy insert bound_epoch = %+v, want NULL", legacyBE)
 		}
 	})
 }

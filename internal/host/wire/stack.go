@@ -40,6 +40,7 @@ import (
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	msgwire "github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
@@ -117,12 +118,14 @@ type stack struct {
 	// time zone, which monitor reads too.
 	Profiles *identityapp.Profiles
 	Capture  *captureStack
-	// MemoryCards and Memory are nil where the deployment has memory off.
-	MemoryCards  *memoryapp.CardService
-	Memory       *memoryapp.Service
-	memoryMirror *memorydata.DirMirror
-	Monitor      *monitorapp.Service
-	Titles       *titlesapp.Service
+	// Memory is nil where the deployment has memory off or has neither a local
+	// memory directory nor a cloud space. memRoot is set only when MemoryDir
+	// is configured.
+	memRoot   *localroot.Root
+	memoryDir string
+	Memory    *memoryapp.Service
+	Monitor   *monitorapp.Service
+	Titles    *titlesapp.Service
 
 	Admission *runapp.Admission
 	Configs   *runapp.Configs
@@ -213,6 +216,18 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	s.Agents = agentsql.New(db, s.Clock)
 	s.Activity = activitydata.New(db)
 	s.Feed = actapp.NewFollowFeed(s.Activity, s.Activity, s.Clock, actapp.DefaultCoalesce)
+	defer func() {
+		if err != nil {
+			s.releaseBlob()
+		}
+	}()
+	if opt.Memory.Enabled && plan.Cfg.MemoryDir != "" {
+		gate := memoryapp.NewLocalFenceGate(db, memorydata.ReadBinder(db))
+		if s.memRoot, err = localroot.Open(plan.Cfg.MemoryDir, opt.MemoryLockDir, gate); err != nil {
+			return nil, err
+		}
+		s.memoryDir = s.memRoot.CanonicalDir()
+	}
 	fs, err := buildFiles(db, plan, cat, s.Queue, s.Clock, keys.FilesPut, opt)
 	if err != nil {
 		return nil, err
@@ -221,11 +236,6 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	s.Conv.WithFiles(s.Files.Keys.Refs(), opt.DisableCloudSpace)
 	s.Profiles = identityapp.NewProfiles(identitydata.NewAccounts(db), identitydata.NewAvatars(fs.Blob.Store), slog.Default())
 	s.Capture = buildCapture(db, plan, cat, s.Clock, s.Conv)
-	defer func() {
-		if err != nil {
-			s.releaseBlob()
-		}
-	}()
 	s.disableCloudSpace = opt.DisableCloudSpace
 	var userSkills agentapp.UserSkills
 	if !opt.DisableCloudSpace {
@@ -297,12 +307,18 @@ func (s *stack) releaseBlob() {
 // closers are what the stack releases, in order: the recorder writes its
 // last calls before the blob providers it writes to close.
 func (s *stack) closers() []io.Closer {
-	out := []io.Closer{s.Capture.Recorder}
-	if c := s.Files.Blob.Closer; c != nil {
-		out = append(out, c)
+	var out []io.Closer
+	if s.Capture != nil && s.Capture.Recorder != nil {
+		out = append(out, s.Capture.Recorder)
 	}
-	if c := s.Capture.closer; c != nil {
-		out = append(out, c)
+	if s.Files != nil && s.Files.Blob.Closer != nil {
+		out = append(out, s.Files.Blob.Closer)
+	}
+	if s.Capture != nil && s.Capture.closer != nil {
+		out = append(out, s.Capture.closer)
+	}
+	if s.memRoot != nil {
+		out = append(out, s.memRoot)
 	}
 	return out
 }

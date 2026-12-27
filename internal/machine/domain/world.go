@@ -20,3 +20,9 @@ func WorldHandle(owner kernel.OwnerID, machine kernel.MachineID, key, inc string
 	}
 	return strings.Join(parts, "/")
 }
+
+// WorldKeyPrefix returns the "<provider>:<escaped-owner>/<escaped-machine>/"
+// prefix shared by every WorldKey served by machine for owner.
+func WorldKeyPrefix(owner kernel.OwnerID, machine kernel.MachineID) string {
+	return WorldProvider + ":" + url.PathEscape(string(owner)) + "/" + url.PathEscape(string(machine)) + "/"
+}

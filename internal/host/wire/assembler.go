@@ -183,6 +183,20 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 	if desktop {
 		steps = append(steps, a.localMachineStep(l, s, ids, *idp.Local, install))
 	}
+	if idp.Local != nil && s.Memory != nil && s.memRoot != nil {
+		localSubj := *idp.Local
+		steps = append(steps, func(ctx context.Context) error {
+			p, err := ids.Resolve(ctx, localSubj)
+			if err != nil {
+				return err
+			}
+			if err := s.Memory.EnsureScopeRoot(ctx, p.Owner); err != nil {
+				return err
+			}
+			_, err = s.Memory.ResumeActiveSweep(ctx, p.Owner)
+			return err
+		})
+	}
 	metricsHandler := metrics.Handler()
 	rt := NewRuntime(plan.Cfg.Listen, nil, l, steps...)
 	rt.metricsListen = plan.Cfg.MetricsAddr
@@ -392,7 +406,7 @@ func (a *Assembler) localMachineStep(l *loops, s *stack, ids *identityapp.Servic
 			if err != nil {
 				return nil, err
 			}
-			return a.opt.LocalMachine(ctx, s.Machine.Service, p.Owner, install)
+			return a.opt.LocalMachine(ctx, s.Machine.Service, p.Owner, install, s.memRoot)
 		})
 	}
 }

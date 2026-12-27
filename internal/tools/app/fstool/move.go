@@ -146,7 +146,11 @@ func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Cl
 	if err != nil {
 		return MoveOutput{}, nil, err
 	}
-	if err := sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, srcT.Path); err != nil {
+	wKey := toolbase.WorldKey(sc.World)
+	if err := sc.PathPolicy.CheckWorld(wKey, toolrt.PathWrite, srcT.Path); err != nil {
+		return MoveOutput{}, nil, err
+	}
+	if err := sc.PathPolicy.CheckWorldSubtreeWrite(wKey, srcT.Path); err != nil {
 		return MoveOutput{}, nil, err
 	}
 	srcInfo, err := fsys.Stat(ctx, srcT)
@@ -166,10 +170,12 @@ func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Cl
 			return MoveOutput{}, nil, fmt.Errorf("stat %s: %w", a.Dest, derr)
 		}
 	}
-	if err := sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, dstT.Path); err != nil {
+	if err := sc.PathPolicy.CheckWorld(wKey, toolrt.PathWrite, dstT.Path); err != nil {
 		return MoveOutput{}, nil, err
 	}
-	wKey := toolbase.WorldKey(sc.World)
+	if err := sc.PathPolicy.CheckWorldSubtreeWrite(wKey, dstT.Path); err != nil {
+		return MoveOutput{}, nil, err
+	}
 	finish := func(srcVer execenv.Version, resolveDstVer func() string) (MoveOutput, *tool.FileState, error) {
 		out := MoveOutput{Source: srcT.DisplayPath, Dest: dstT.DisplayPath, MovedFiles: 1, IsDir: srcInfo.IsDir}
 		populateMoveCreated(sc.World, &out)
@@ -281,6 +287,9 @@ func moveSpace(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope, 
 			if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, srcPath.String()); err != nil {
 				return MoveOutput{}, nil, err
 			}
+			if err := sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, srcPath.String()); err != nil {
+				return MoveOutput{}, nil, err
+			}
 			var dstPath filesdomain.Path
 			if dstRef.Dir {
 				dstPath, err = filesdomain.ParsePath(domain.JoinCloud(dstRef.Path, srcPath.Base()))
@@ -294,6 +303,9 @@ func moveSpace(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope, 
 				return MoveOutput{}, nil, fmt.Errorf("%w: moving into space:/.agents/ is not permitted", toolrt.ErrPathDenied)
 			}
 			if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, dstPath.String()); err != nil {
+				return MoveOutput{}, nil, err
+			}
+			if err := sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, dstPath.String()); err != nil {
 				return MoveOutput{}, nil, err
 			}
 			srcURI := resourceuri.FormatSpace(srcPath.String())
@@ -361,7 +373,13 @@ func moveSpace(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope, 
 	if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, srcDir.String()); err != nil {
 		return MoveOutput{}, nil, err
 	}
+	if err := sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, srcDir.String()); err != nil {
+		return MoveOutput{}, nil, err
+	}
 	if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, dstDir.String()); err != nil {
+		return MoveOutput{}, nil, err
+	}
+	if err := sc.PathPolicy.CheckSubtreeWrite(toolrt.PathSpaceCloud, dstDir.String()); err != nil {
 		return MoveOutput{}, nil, err
 	}
 

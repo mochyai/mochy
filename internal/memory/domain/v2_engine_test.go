@@ -112,7 +112,28 @@ func TestSummarySelectionMarkerlessDiffAndBudgets(t *testing.T) {
 		t.Fatalf("summary must be markerless (zero HTML comments): %s", baseline)
 	}
 
-	// Epoch assembly enforces <= 5200 tokens and <= 200 lines.
+	// Manual edit 1: delete one link from ## Active Cards -> UnifiedDiff reports the removal.
+	lines := strings.Split(baseline, "\n")
+	var removedHot []string
+	for _, l := range lines {
+		if strings.Contains(l, "global/cards/hot.md") {
+			continue
+		}
+		removedHot = append(removedHot, l)
+	}
+	diff1 := UnifiedDiff(GlobalSummaryRelPath, baseline, strings.Join(removedHot, "\n"))
+	if !strings.Contains(diff1, "--- a/"+GlobalSummaryRelPath) || !strings.Contains(diff1, "global/cards/hot.md") {
+		t.Fatalf("link removal UnifiedDiff = %q", diff1)
+	}
+
+	// Manual edit 2: edit a summary line -> UnifiedDiff reports old and new lines.
+	editedLine := strings.Replace(baseline, "pinned card", "updated pinned card", 1)
+	udiff := UnifiedDiff(GlobalSummaryRelPath, baseline, editedLine)
+	if !strings.Contains(udiff, "-"+formatActiveCardLine(selected[0])) || !strings.Contains(udiff, "updated pinned card") {
+		t.Fatalf("UnifiedDiff = %q", udiff)
+	}
+
+	// Epoch assembly enforces <= 4000 tokens and <= 200 lines.
 	hugeGlobal := strings.Repeat("- core fact line\n", 150)
 	assembled := AssembleEpochSummary(hugeGlobal, []SectionInfo{{Name: "work", Description: "Mochy backend"}}, nil, writableGuide(), true, RecentSessions{})
 	if EstimateTokens(assembled) > EpochMaxTokens || countLines(assembled) > EpochMaxLines {
@@ -129,6 +150,51 @@ func TestSchedulingCoarseningAndPreRecallHelpers(t *testing.T) {
 	}
 	if PickBatchOrder(1) || PickBatchOrder(2) || PickBatchOrder(3) || !PickBatchOrder(4) {
 		t.Fatal("PickBatchOrder anti-starvation cadence mismatch")
+	}
+}
+
+func TestTruncateUTF8LinesSingleLineAndCJK(t *testing.T) {
+	// Single-line >24KB mixed ASCII + 3-byte CJK + 4-byte emoji must truncate
+	// cleanly on a UTF-8 rune boundary within MaxManualDiffPageBytes.
+	unit := "你好世界🚀alpha-"
+	singleLine := strings.Repeat(unit, 2600)
+	if len(singleLine) <= MaxManualDiffPageBytes {
+		t.Fatalf("fixture too small: %d", len(singleLine))
+	}
+	chunk := TruncateUTF8Lines(singleLine, MaxManualDiffPageBytes)
+	if len(chunk) == 0 || len(chunk) > MaxManualDiffPageBytes || !strings.HasPrefix(singleLine, chunk) {
+		t.Fatalf("single-line truncate invalid bounds: len=%d", len(chunk))
+	}
+	if strings.ToValidUTF8(chunk, "") != chunk {
+		t.Fatalf("single-line truncate split mid-rune")
+	}
+
+	// Multi-line text prefers breaking cleanly after a newline.
+	line := strings.Repeat("x", 199) + "\n"
+	multi := strings.Repeat(line, 200) // 40,000 B
+	chunk1 := TruncateUTF8Lines(multi, MaxManualDiffPageBytes)
+	if !strings.HasSuffix(chunk1, "\n") || len(chunk1) > MaxManualDiffPageBytes || len(chunk1) < MaxManualDiffPageBytes/2 {
+		t.Fatalf("multi-line truncate did not break cleanly on newline: len=%d", len(chunk1))
+	}
+}
+
+// Deleting the Active Cards heading or editing prose in a rendered summary
+// produces a uniform unified diff against the rendered card-only baseline.
+func TestCardOnlySummaryUnifiedDiff(t *testing.T) {
+	cards := []CardEntry{
+		{RelPath: GlobalCardsPrefix + "a.md", Card: Card{ID: "c-a", Title: "A", Summary: "a"}},
+		{RelPath: GlobalCardsPrefix + "b.md", Card: Card{ID: "c-b", Title: "B", Summary: "b"}},
+	}
+	base := RenderSummary(cards, SummaryMaxTokens, SummaryMaxLines)
+	if diff := UnifiedDiff(GlobalSummaryRelPath, base, base); diff != "" {
+		t.Fatalf("identical summary produced diff:\n%s", diff)
+	}
+	noHeading := strings.Replace(base, ActiveCardsHeading+"\n", "", 1)
+	if diff := UnifiedDiff(GlobalSummaryRelPath, base, noHeading); !strings.Contains(diff, "-"+ActiveCardsHeading) {
+		t.Fatalf("heading removal diff = %q", diff)
+	}
+	if diff := UnifiedDiff(GlobalSummaryRelPath, base, "- Fact one\n"); !strings.Contains(diff, "+- Fact one") {
+		t.Fatalf("prose replacement diff = %q", diff)
 	}
 }
 

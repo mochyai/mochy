@@ -101,6 +101,9 @@ func runGrep(ctx context.Context, images toolbase.ImageStore, conv toolbase.Conv
 	if !domain.FSPermissions(sc.Selection, false).AllowNativeFS && !domain.HasGroup(sc.Selection, toolbase.GroupWeb) {
 		return "", nil, errNativeFSDenied
 	}
+	if !sc.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld) {
+		return "", nil, fmt.Errorf("%w: environment path access denied by run policy", toolrt.ErrPathDenied)
+	}
 	if !toolbase.HasWorld(sc.World) {
 		return "", nil, domain.ErrNeedsWorld
 	}
@@ -111,6 +114,9 @@ func runGrep(ctx context.Context, images toolbase.ImageStore, conv toolbase.Conv
 	out, cut, err := grep(ctx, sc, a, dir)
 	if err != nil {
 		return "", nil, err
+	}
+	if sc.PathPolicy != nil && len(sc.PathPolicy.AllowOnly) > 0 && !isFile {
+		out = filterGrepByPathPolicy(ctx, sc, a.OutputMode, out)
 	}
 	defaultFile := ""
 	if isFile {
@@ -150,21 +156,143 @@ func searchDir(ctx context.Context, sc toolrt.Scope, p string) (string, bool, er
 		return "", false, err
 	}
 	if p == "" {
-		return ".", false, nil
+		p = "."
 	}
 	t, err := sc.World.FS().Resolve(ctx, p)
 	if err != nil {
 		return "", false, err
 	}
-	if err := sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathRead, t.Path); err != nil {
+	if err := sc.PathPolicy.CheckWorld(toolbase.WorldKey(sc.World), toolrt.PathRead, t.Path); err != nil {
 		return "", false, err
 	}
 	info, serr := sc.World.FS().Stat(ctx, t)
 	isFile := serr == nil && !info.IsDir
+	if p == "." && (t.DisplayPath == "" || t.DisplayPath == ".") {
+		return ".", isFile, nil
+	}
 	if t.DisplayPath == "" {
 		return ".", isFile, nil
 	}
 	return t.DisplayPath, isFile, nil
+}
+
+// filterGrepByPathPolicy drops lines from directory-level Grep output whose
+// matched file violates sc.PathPolicy (fail-closed if Resolve/Stat fails or
+// if any ambiguous existing-file candidate on the line is disallowed).
+func filterGrepByPathPolicy(ctx context.Context, sc toolrt.Scope, mode, out string) string {
+	if out == "" {
+		return ""
+	}
+	type fileVerdict struct {
+		existsFile bool
+		allowed    bool
+	}
+	cache := map[string]fileVerdict{}
+	checkFile := func(rel string) fileVerdict {
+		if v, seen := cache[rel]; seen {
+			return v
+		}
+		var v fileVerdict
+		if t, err := sc.World.FS().Resolve(ctx, rel); err == nil {
+			if info, serr := sc.World.FS().Stat(ctx, t); serr == nil && !info.IsDir {
+				v.existsFile = true
+				v.allowed = sc.PathPolicy.CheckWorld(toolbase.WorldKey(sc.World), toolrt.PathRead, t.Path) == nil
+			}
+		}
+		cache[rel] = v
+		return v
+	}
+	lineAllowed := func(line string) bool {
+		cands := grepLineCandidates(mode, line)
+		if len(cands) == 0 {
+			return false
+		}
+		matchedFile := false
+		for _, rel := range cands {
+			v := checkFile(rel)
+			if !v.existsFile {
+				continue
+			}
+			matchedFile = true
+			if !v.allowed {
+				return false
+			}
+		}
+		return matchedFile
+	}
+	var kept []string
+	pendingSep := false
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimRight(raw, "\r")
+		trimmed := strings.TrimPrefix(line, "./")
+		if strings.TrimSpace(trimmed) == "" {
+			continue
+		}
+		if mode == domain.GrepContent && trimmed == "--" {
+			if len(kept) > 0 {
+				pendingSep = true
+			}
+			continue
+		}
+		if !lineAllowed(trimmed) {
+			continue
+		}
+		if pendingSep {
+			kept = append(kept, "--")
+			pendingSep = false
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+// grepLineCandidates returns all candidate file-path prefixes for one line of
+// directory Grep output across files_with_matches, count, and content modes.
+func grepLineCandidates(mode, line string) []string {
+	switch mode {
+	case "", domain.GrepFiles:
+		return []string{line}
+	case domain.GrepCount:
+		i := strings.LastIndexByte(line, ':')
+		if i <= 0 {
+			return nil
+		}
+		return []string{line[:i]}
+	case domain.GrepContent:
+		var out []string
+		add := func(p string) {
+			if p == "" {
+				return
+			}
+			for _, prev := range out {
+				if prev == p {
+					return
+				}
+			}
+			out = append(out, p)
+		}
+		for i := 1; i < len(line); i++ {
+			sep := line[i]
+			if sep != ':' && sep != '-' {
+				continue
+			}
+			if sep == ':' {
+				add(line[:i])
+			}
+			if i+2 < len(line) && line[i+1] >= '0' && line[i+1] <= '9' {
+				j := i + 1
+				for j < len(line) && line[j] >= '0' && line[j] <= '9' {
+					j++
+				}
+				if j < len(line) && line[j] == sep {
+					add(line[:i])
+				}
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 // grep searches where the World's files are. A World that implements

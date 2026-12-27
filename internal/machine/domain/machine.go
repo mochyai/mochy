@@ -50,7 +50,7 @@ func NewLocalMachine(owner kernel.OwnerID, install InstallID, meta Metadata) *Ma
 		name = "This computer"
 	}
 	return &Machine{
-		id: localMachineID(owner, install), owner: owner, origin: OriginLocal,
+		id: LocalMachineID(owner, install), owner: owner, origin: OriginLocal,
 		install: install, name: name, meta: meta,
 	}
 }

@@ -195,16 +195,15 @@ func sanitizeContextDelta(d *ContextDelta) *ContextDelta {
 // the stored one, so a NUL in a live value is not a change.
 func SanitizedEnv(e EnvState) EnvState {
 	return EnvState{
-		Skills:             sanitizeSkillSummaries(e.Skills),
-		SavedAgents:        sanitizePresetSummaries(e.SavedAgents),
-		ImageModels:        sanitizeImageModelSummaries(e.ImageModels),
-		CloudSpace:         sanitizeCloudSpace(e.CloudSpace),
-		ExecEnv:            sanitizeExecEnv(e.ExecEnv),
-		WebMonth:           kernel.SanitizeText(e.WebMonth),
-		MemoryEnabled:      e.MemoryEnabled,
-		MemorySections:     sanitizeStrings(e.MemorySections),
-		MemoryReadOnly:     e.MemoryReadOnly,
-		MemoryGuideVersion: e.MemoryGuideVersion,
+		Skills:         sanitizeSkillSummaries(e.Skills),
+		SavedAgents:    sanitizePresetSummaries(e.SavedAgents),
+		ImageModels:    sanitizeImageModelSummaries(e.ImageModels),
+		CloudSpace:     sanitizeCloudSpace(e.CloudSpace),
+		ExecEnv:        sanitizeExecEnv(e.ExecEnv),
+		WebMonth:       kernel.SanitizeText(e.WebMonth),
+		MemoryEnabled:  e.MemoryEnabled,
+		MemorySections: sanitizeStrings(e.MemorySections),
+		MemoryReadOnly: e.MemoryReadOnly,
 	}
 }
 

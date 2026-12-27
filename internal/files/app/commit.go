@@ -124,28 +124,49 @@ func (u *CommitUpload) commitAttachment(ctx context.Context, o domain.Object, v 
 
 func (u *CommitUpload) commitEntry(ctx context.Context, a domain.Actor, o domain.Object, v Version,
 	cur slot, obs *domain.Observed, expected domain.EntryToken) (Committed, error) {
+	gates := u.cfg.matchingGates(o.Target())
+	if len(gates) > 0 && o.BoundEpoch() == nil {
+		return Committed{}, ErrStaleGateCredential
+	}
 	now := u.clock.Now()
 	pl, err := domain.PlaceEntry(a, o.Target(), cur.entry, cur.obj, o, obs, expected, u.cfg.grants, now)
 	if err != nil {
 		return Committed{}, err
 	}
 	view := pl.Entry.View()
-	if pl.Noop {
+	if pl.Noop && len(gates) == 0 {
 		return Committed{Object: metaOf(o), Entry: &view}, nil
 	}
-	versions := map[domain.ObjectID]Version{o.ID(): v}
-	ch := u.cfg.placementChanges(pl, versions, now)
+	var ch Changes
+	if !pl.Noop {
+		versions := map[domain.ObjectID]Version{o.ID(): v}
+		ch = u.cfg.placementChanges(pl, versions, now)
+	}
 	err = u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
+		if len(gates) > 0 {
+			if _, err := u.cfg.checkAndLockGates(ctx, tx, a.Owner, true, o.BoundEpoch(), gates); err != nil {
+				return err
+			}
+		}
 		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
+		}
+		if pl.Noop {
+			return nil
 		}
 		if err := s.Apply(ch); err != nil {
 			return err
 		}
-		return u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now)
+		if err := u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now); err != nil {
+			return err
+		}
+		return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)
 	})
 	if err != nil {
 		return Committed{}, err
+	}
+	if pl.Noop {
+		return Committed{Object: metaOf(o), Entry: &view}, nil
 	}
 	return Committed{Object: metaOf(pl.Objects[0]), Entry: &view}, nil
 }
@@ -228,19 +249,36 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 			return Committed{}, false, err
 		}
 	}
-	var entry *PreparedEntry
+	var (
+		entry   *PreparedEntry
+		prepCtx = ctx
+	)
 	if !o.Target().IsRoot() {
-		var expected domain.EntryToken
+		wReq := WriteRequest{
+			Actor:     userOf(o.Owner()),
+			Path:      o.Target(),
+			MediaType: o.Declared().MediaType,
+		}
+		gates := u.cfg.matchingGates(o.Target())
+		if len(gates) > 0 {
+			if o.BoundEpoch() == nil {
+				return Committed{}, false, ErrStaleGateCredential
+			}
+			fence, _ := gateFenceFromContext(prepCtx)
+			fence.BoundEpoch = o.BoundEpoch()
+			prepCtx = WithGateFence(prepCtx, fence)
+			wReq.HasBoundEpoch = true
+			wReq.BoundEpoch = *o.BoundEpoch()
+		}
 		if cur.entry != nil {
-			expected = cur.entry.Token()
+			wReq.Expected = cur.entry.Token()
 		}
 		rd, rerr := stream.Reader()
 		if rerr != nil {
 			return Committed{}, false, rerr
 		}
-		entry, err = NewWriteEntry(u.tx.t, u.tx.b, u.blobs, u.clock, u.cfg).Prepare(ctx, WriteRequest{
-			Actor: userOf(o.Owner()), Path: o.Target(), Body: rd, MediaType: o.Declared().MediaType, Expected: expected,
-		})
+		wReq.Body = rd
+		entry, err = NewWriteEntry(u.tx.t, u.tx.b, u.blobs, u.clock, u.cfg).Prepare(prepCtx, wReq)
 		if errors.Is(err, domain.ErrVersionConflict) {
 			return Committed{}, true, err
 		}
@@ -248,7 +286,7 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 			return Committed{}, false, err
 		}
 	}
-	err = u.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+	err = u.tx.t.InTx(prepCtx, func(ctx context.Context, tx store.Tx) error {
 		if entry != nil {
 			if err := entry.ApplyIn(ctx, tx); err != nil {
 				return err

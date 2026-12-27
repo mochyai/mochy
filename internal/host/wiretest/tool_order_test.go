@@ -144,10 +144,10 @@ func TestModeSwitchDisablesAndReenablesEveryRunTools(t *testing.T) {
 	})
 }
 
-// A run whose preset names either the canonical "memory" group or the legacy
-// "memories" alias selects the five database-backed memory tools, while
-// GET /api/tools advertises the canonical "memory" group (not "memories").
-func TestLegacyMemoriesAliasSelectsMemoryTools(t *testing.T) {
+// Legacy "memory" and "memories" group names expand to empty without
+// escalating to "fs" and without registering dedicated Memory* tools;
+// GET /api/tools advertises neither group.
+func TestLegacyMemoriesAliasSelectsNoEscalatedTools(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		mem := memorydomain.DefaultConfig()
@@ -158,17 +158,16 @@ func TestLegacyMemoriesAliasSelectsMemoryTools(t *testing.T) {
 			Groups []string `json:"groups"`
 		}
 		p.call(http.MethodGet, "/api/tools", nil, http.StatusOK, &registry)
-		if !slices.Contains(registry.Groups, tool.GroupMemory) || slices.Contains(registry.Groups, "memories") {
-			t.Fatalf("GET /api/tools groups = %v, want %q and not \"memories\"", registry.Groups, tool.GroupMemory)
+		if slices.Contains(registry.Groups, "memory") || slices.Contains(registry.Groups, "memories") {
+			t.Fatalf("GET /api/tools groups = %v, want neither \"memory\" nor \"memories\"", registry.Groups)
 		}
 
 		want := []string{
 			"WebSearch", "WebFetch", "Read", "Grep", "activate_skill",
 			"TaskStop", "write_stdin", "AskUserQuestion",
-			"MemoryDelete", "MemoryList", "MemoryRead", "MemorySearch", "MemoryWrite",
 			"MonitorList", "SetSessionTitle",
 		}
-		for i, grp := range []string{"memories", tool.GroupMemory} {
+		for i, grp := range []string{"memories", "memory"} {
 			p.send("", toolSelectionChat(fmt.Sprintf("memory-tools-%d", i), tool.Selection{Mode: "agent", Groups: []string{"web", grp}, Skills: []string{"pdf"}}))
 			var got []string
 			for _, tl := range upRequests(t, up)[i].Tools {

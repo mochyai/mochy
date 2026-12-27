@@ -1,6 +1,6 @@
-// Package worker registers Memory's live work kinds (maintain, cleanup, mirror)
-// along with rolling-upgrade drain handlers for historical work kinds so
-// in-flight items from earlier binaries complete cleanly.
+// Package worker registers Memory's work kinds (maintain, refresh, post_run,
+// cleanup, reset_sweep) along with rolling-upgrade drain handlers for legacy
+// work kinds so in-flight items from earlier binaries complete cleanly.
 package worker
 
 import (
@@ -17,11 +17,15 @@ import (
 const week = 7 * 24 * time.Hour
 
 var (
+	postRunSpec = workdomain.KindSpec{MaxAttempts: 5, Timeout: 2 * time.Minute, Retention: week,
+		Backoff: workdomain.BackoffPolicy{Base: 2 * time.Second, Cap: time.Minute}}
+	refreshSpec = workdomain.KindSpec{MaxAttempts: 5, Timeout: 2 * time.Minute, Retention: week,
+		Backoff: workdomain.BackoffPolicy{Base: 2 * time.Second, Cap: time.Minute}}
 	maintainSpec = workdomain.KindSpec{MaxAttempts: 3, Timeout: 5 * time.Minute, Retention: week,
 		Backoff: workdomain.BackoffPolicy{Base: 5 * time.Second, Cap: time.Minute}}
 	cleanupSpec = workdomain.KindSpec{MaxAttempts: 3, Timeout: 2 * time.Minute, Retention: week,
 		Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}}
-	mirrorSpec = workdomain.KindSpec{MaxAttempts: 5, Timeout: 2 * time.Minute, Retention: week,
+	resetSweepSpec = workdomain.KindSpec{MaxAttempts: 5, Timeout: 5 * time.Minute, Retention: week,
 		Backoff: workdomain.BackoffPolicy{Base: 2 * time.Second, Cap: time.Minute}}
 	drainSpec = workdomain.KindSpec{MaxAttempts: 2, Timeout: 2 * time.Minute, Retention: week,
 		Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}}
@@ -30,12 +34,13 @@ var (
 // Kinds returns Memory's live work kinds plus rolling-upgrade drain handlers.
 func Kinds(svc *app.Service) []workapp.KindReg {
 	return []workapp.KindReg{
+		{Name: app.KindPostRun, Spec: postRunSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.PostRun)},
+		{Name: app.KindRefresh, Spec: refreshSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.Refresh)},
 		{Name: app.KindMaintain, Spec: maintainSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.Maintain)},
 		{Name: app.KindCleanup, Spec: cleanupSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.Cleanup)},
-		{Name: app.KindMirror, Spec: mirrorSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.Mirror)},
-		// Rolling-upgrade drain handlers for historical work kinds.
-		{Name: app.KindPostRun, Spec: drainSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.DrainPostRun)},
-		{Name: app.KindRefresh, Spec: drainSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.DrainRefresh)},
+		{Name: app.KindResetSweep, Spec: resetSweepSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.ResetSweep)},
+		// Safe rolling-upgrade drain handler for pre-upgrade KindReset items
+		// (preserves all files and logs a warning).
 		{Name: app.KindReset, Spec: drainSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.ResetItem)},
 		{Name: app.KindGenerate, Spec: drainSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.DrainLegacy)},
 		{Name: app.KindStage1, Spec: drainSpec, MaxConcurrent: workapp.Unbounded, Handler: workapp.HandlerFunc(svc.DrainLegacy)},
@@ -43,8 +48,8 @@ func Kinds(svc *app.Service) []workapp.KindReg {
 	}
 }
 
-// Terminal returns memory's work terminal hooks. KindMirror intentionally has
-// NO terminal hook so mirror failures never acquire LockScope or spin retries.
+// Terminal returns memory's lock-free terminal hooks. None of these hooks ever
+// acquire LockScope or touch memory_* tables.
 func Terminal(svc *app.Service) map[workdomain.KindName]func(context.Context, store.Tx, workdomain.Item, workdomain.ItemTerminated, kernel.LeaseRef) error {
 	return map[workdomain.KindName]func(context.Context, store.Tx, workdomain.Item, workdomain.ItemTerminated, kernel.LeaseRef) error{
 		app.KindMaintain: func(ctx context.Context, tx store.Tx, it workdomain.Item, ev workdomain.ItemTerminated, _ kernel.LeaseRef) error {
@@ -52,6 +57,12 @@ func Terminal(svc *app.Service) map[workdomain.KindName]func(context.Context, st
 				return nil
 			}
 			return svc.WorkDead(ctx, tx, ev.Kind, it.Payload())
+		},
+		app.KindResetSweep: func(ctx context.Context, tx store.Tx, it workdomain.Item, ev workdomain.ItemTerminated, _ kernel.LeaseRef) error {
+			if ev.State != workdomain.Dead {
+				return nil
+			}
+			return svc.ResetSweepDead(ctx, tx, it.Payload())
 		},
 		app.KindReset: func(ctx context.Context, tx store.Tx, it workdomain.Item, _ workdomain.ItemTerminated, _ kernel.LeaseRef) error {
 			return svc.ResetEnded(ctx, tx, it.Payload())

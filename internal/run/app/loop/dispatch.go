@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 	"maps"
 	"sync"
 
@@ -19,6 +18,8 @@ import (
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
+	"github.com/mochyai/mochy/internal/toolrt"
+	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 
 // segment is one schedulable unit of a tool batch: either a maximal run of
@@ -111,7 +112,11 @@ func (a *attempt) prepare(ctx context.Context, keys []domain.CallKey, declared m
 	}
 	switch {
 	case !hasOrdinary:
+	case a.runScope.WorldOverride != nil:
+		a.world = a.runScope.WorldOverride
 	case a.spec.Hidden:
+		a.world = nil
+	case a.runScope.PathPolicy != nil && !a.runScope.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld):
 		a.world = nil
 	default:
 		w, err := resolveWorld(ctx, a.d.p.Worlds, a.spec.Branch)

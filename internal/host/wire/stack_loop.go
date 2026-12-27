@@ -13,7 +13,6 @@ import (
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxtool "github.com/mochyai/mochy/internal/inbox/tool"
-	memorytool "github.com/mochyai/mochy/internal/memory/tool"
 	monitortool "github.com/mochyai/mochy/internal/monitor/tool"
 	"github.com/mochyai/mochy/internal/netguard"
 	runapp "github.com/mochyai/mochy/internal/run/app"
@@ -58,6 +57,7 @@ func (s *stack) buildTools(ctx context.Context, plan hostdomain.DeploymentPlan, 
 		Images: s.Files.Keys, CloudSpace: cloudSpace, Conversation: s.Conv,
 		Sessions: bg, Reads: bg, Notices: inboxapp.NewPendingNotice(s.Inbox), Worlds: s.Worlds, Resolve: world, Clock: s.Clock,
 		TaskStopper: monitortool.Stopper{Svc: s.Monitor}, MaxFileSize: plan.Cfg.MaxFileSize,
+		LocalMemoryRoot: s.memRoot,
 	})
 	tools = append(tools, toolsapp.NewWebTools(s.Web)...)
 	reads := s.sessionReads()
@@ -74,7 +74,6 @@ func (s *stack) buildTools(ctx context.Context, plan hostdomain.DeploymentPlan, 
 		Clock:         s.Clock,
 	})...)
 	tools = append(tools, monitortool.Tools(s.Monitor)...)
-	tools = append(tools, memorytool.Tools(s.MemoryCards)...)
 	tools = append(tools, titlestool.New(s.Titles))
 	s.Tools, err = toolsapp.RegisterTools(ctx, toolsapp.Deps{Clock: s.Clock, Worlds: s.Worlds, Deferrer: s.Worlds, Resolve: world, Images: s.Files.Keys, YieldAfter: toolsdomain.ExecYieldDefault}, tools)
 	return err
@@ -118,12 +117,14 @@ func (s *stack) buildDriver(tx runapp.Stores, world *envapp.ResolveWorld) *loopa
 		EnvResolver: world,
 	}
 	opts := loopapp.Options{
-		Registry:          s.Registry,
-		Clock:             s.Clock,
-		Batches:           s.Batches,
-		EpochContributors: s.epochContributors(),
-		Metrics:           s.metrics,
-		Tracer:            s.tracer,
+		Registry:             s.Registry,
+		Clock:                s.Clock,
+		Batches:              s.Batches,
+		EpochContributors:    s.epochContributors(),
+		RunScopeContributors: s.runScopeContributors(),
+		HostScope:            s.memoryDir,
+		Metrics:              s.metrics,
+		Tracer:               s.tracer,
 	}
 	if s.Memory != nil {
 		opts.RebakePolicy = loopdomain.ScopeRebakePolicy
@@ -137,6 +138,15 @@ func (s *stack) epochContributors() []loopapp.EpochContributor {
 		return nil
 	}
 	return []loopapp.EpochContributor{s.Memory}
+}
+
+// runScopeContributors are memory's per-attempt world override, path policy,
+// and maintenance allowlist contributors where memory is on.
+func (s *stack) runScopeContributors() []loopapp.RunScopeContributor {
+	if s.Memory == nil {
+		return nil
+	}
+	return []loopapp.RunScopeContributor{s.Memory}
 }
 
 // envDialer freezes the environment at assembly and applies NO_PROXY to

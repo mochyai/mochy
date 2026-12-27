@@ -72,6 +72,7 @@ var (
 	_ loopapp.CloudSpace          = (*filesapp.Space)(nil)
 	_ toolsapp.CloudSpace         = (*filesapp.Space)(nil)
 	_ loopapp.EpochContributor    = (*memoryapp.Service)(nil)
+	_ loopapp.RunScopeContributor = (*memoryapp.Service)(nil)
 	_ toolrt.TaskStopper          = monitortool.Stopper{}
 	_ monitorapp.Notifier         = runapp.Stores{}
 	_ monitorapp.Roots            = (*runapp.Runs)(nil)

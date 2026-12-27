@@ -26,8 +26,12 @@ type World interface {
 // returns ErrUnsupported from every method.
 type Capabilities struct{ FS, Process bool }
 
-// FS writes in place, on the file itself: a symlink is followed, a hard
-// link keeps sharing the content, and the file keeps its mode and owner.
+// FS describes file operations on an opened World. Ordinary host and sandbox
+// worlds write in place (following symlinks, keeping hard links, mode, and
+// owner). Confined directory-root worlds (Capabilities{FS: true, Process: false})
+// and explicitly configured atomic confined subtrees enforce os.Root path
+// containment, reject symlinks, and publish via temporary file plus atomic
+// link/rename.
 // A relative path starts at the root; an absolute path is used as given.
 //
 // A missing file is an error matching fs.ErrNotExist, distinct from

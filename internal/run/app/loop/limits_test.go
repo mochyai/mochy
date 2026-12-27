@@ -44,7 +44,7 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 			turns := make([]turn, 0, rounds+1)
 			for i := range rounds {
 				turns = append(turns, turn{
-					calls: []schema.ToolCall{call(fmt.Sprintf("r%d", i), "MemoryRead", "{}")},
+					calls: []schema.ToolCall{call(fmt.Sprintf("r%d", i), "Read", "{}")},
 					stop:  "tool_calls",
 				})
 			}
@@ -52,14 +52,23 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 			h := newMemHarness(t, turns...)
 			h.spec = func(s *app.AttemptSpec) {
 				s.Hidden = hidden
-				s.Config.Selection = tool.Selection{Mode: "agent", Groups: []string{tool.GroupMemory}}
+				s.Config.Selection = tool.Selection{Mode: "agent", Groups: []string{"fs"}}
+			}
+			if hidden {
+				h.runScopeContrib = []app.RunScopeContributor{
+					staticScopeContrib(app.RunScope{
+						TrustedHidden: true,
+						PathPolicy:    &toolrt.PathPolicy{AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"}}},
+						AllowedTools:  []tool.ToolName{"Read", "Write", "Edit", "Delete", "Glob"},
+					}),
+				}
 			}
 			tr := idem
-			tr.Group = tool.GroupMemory
-			h.tool("MemoryRead", tr, reply("file"))
+			tr.Group = "fs"
+			h.tool("Read", tr, reply("file"))
 			res := h.mustDrive(app.Ended)
-			if res.Outcome.Kind != domain.OutcomeDone || h.model.calls() != rounds+1 || h.execCount("MemoryRead") != rounds {
-				t.Fatalf("outcome = %+v, model calls = %d, read = %d", res.Outcome, h.model.calls(), h.execCount("MemoryRead"))
+			if res.Outcome.Kind != domain.OutcomeDone || h.model.calls() != rounds+1 || h.execCount("Read") != rounds {
+				t.Fatalf("outcome = %+v, model calls = %d, read = %d", res.Outcome, h.model.calls(), h.execCount("Read"))
 			}
 		})
 	}

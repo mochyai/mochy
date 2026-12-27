@@ -8,6 +8,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -39,7 +40,7 @@ type editArgs struct {
 // replay after a write whose commit was lost would apply the replacement a
 // second time whenever new_string still contains old_string, so it is not
 // idempotent.
-func editFile(cloud toolbase.CloudSpace) toolrt.Tool {
+func editFile(cloud toolbase.CloudSpace, memRoot *localroot.Root) toolrt.Tool {
 	hasSpace := cloud != nil
 	filePathDesc := "Absolute path in the active environment to the file to modify."
 	if hasSpace {
@@ -81,7 +82,7 @@ func editFile(cloud toolbase.CloudSpace) toolrt.Tool {
 			if !perms.AllowNativeFS {
 				return "", nil, errNativeFSDenied
 			}
-			f, info, exists, unlock, err := openWritable(ctx, sc, ref.Path)
+			f, ctx, info, exists, unlock, err := openWritable(ctx, sc, ref.Path, memRoot)
 			if err != nil {
 				return "", nil, err
 			}

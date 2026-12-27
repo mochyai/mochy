@@ -3,32 +3,42 @@ package app
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
+	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/toolrt"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 )
 
-// Deps are what the Memory orchestration service runs on. Cross-context
-// dependencies are concrete exported app types (Red Line 5 & single_impl
-// compliance).
+// Deps are what the Memory v2 use cases run on. Cross-context dependencies are
+// concrete exported app types (Red Line 5 & single_impl compliance).
 type Deps struct {
-	DB            store.DB
-	Bind          Binder
-	BindRead      ReadBinder
-	Work          *workapp.Queue
-	Cards         *CardService
-	MirrorSync    func(ctx context.Context, o kernel.OwnerID, scopeID string) error
+	DB       store.DB
+	Bind     Binder
+	BindRead ReadBinder
+	Work     *workapp.Queue
+	Tree     FileTree
+	// BindDirWorld constructs a per-run confined FS-only execenv.World for
+	// desktop maintenance runs; nil on cloud/server deployments.
+	BindDirWorld func(owner kernel.OwnerID, scopeID string, runID kernel.RunID, expectedEpoch int64, gardener bool) execenv.World
+	// LocalInstall is the install id of the host the local memory
+	// directory lives on (desktop); its worlds are the owner's local
+	// machine's. Empty, only the unprefixed local world is that host.
+	LocalInstall  machinedomain.InstallID
 	Conv          *convapp.Service
 	Models        *modelapp.Catalog
 	ModelDefaults *modelapp.Defaults
@@ -41,40 +51,117 @@ type Deps struct {
 	Log           *slog.Logger
 }
 
-// Service is the Memory orchestration service in one process. Every durable
-// transition lives in the shared database, so desktop, single-node, and cloud
-// instances run the exact same code path.
+// Service is the Memory v2 service in one process. Every durable transition
+// lives in the shared database, so any instance can serve any owner.
 type Service struct {
-	cfg      domain.Config
-	d        Deps
-	tx       txRepos
-	batchSeq atomic.Int64
+	cfg         domain.Config
+	d           Deps
+	tx          txRepos
+	batchSeq    atomic.Int64
+	drainFreeze atomic.Bool
+	boundRoots  sync.Map
 }
 
-// New constructs the Memory orchestration service for cfg.
+// SetDrainFreeze enables or disables the pre-rollback drain-freeze mode: new
+// ordinary librarian/gardener dispatches stop while active reset sweeps,
+// in-flight run settlements, and pending summary-publish records continue to
+// converge cleanly.
+func (s *Service) SetDrainFreeze(on bool) {
+	s.drainFreeze.Store(on)
+}
+
+func (s *Service) isDrainFrozen() bool {
+	return s.drainFreeze.Load()
+}
+
+func (s *Service) sweepRootDir() string {
+	if s.d.Tree == nil {
+		return ""
+	}
+	return s.d.Tree.Root().SweepRootDir
+}
+
+// EnsureScopeRoot reconciles the desktop canonical root_dir recorded in
+// memory_scope_roots for o's default scope. When switching --memories-dir under
+// the same stateDir, it clears old-root slots, summary baselines, handed edits,
+// and pending summary-publish records while preserving per-root_dir reset
+// sweeps/victims, and cancels any previously active maintenance runs outside
+// LockScope. Cloud deployments (empty SweepRootDir) are zero-SQL no-ops.
+func (s *Service) EnsureScopeRoot(ctx context.Context, o kernel.OwnerID) error {
+	curRoot := s.sweepRootDir()
+	if curRoot == "" {
+		return nil
+	}
+	if v, ok := s.boundRoots.Load(o); ok && v == curRoot {
+		return nil
+	}
+	const scope = domain.DefaultScopeID
+	if s.d.BindRead != nil {
+		var (
+			prev  string
+			found bool
+		)
+		if err := s.d.DB.Read(ctx, func(_ context.Context, sn store.Snapshot) error {
+			var rerr error
+			prev, found, rerr = s.d.BindRead(sn).GetScopeRoot(o, scope)
+			return rerr
+		}); err != nil {
+			return err
+		}
+		if found && prev == curRoot {
+			s.boundRoots.Store(o, curRoot)
+			return nil
+		}
+	}
+	var (
+		prevLib    kernel.RunID
+		prevGarden kernel.RunID
+	)
+	if err := s.d.DB.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		prevLib, prevGarden = "", ""
+		v2 := s.d.Bind(tx).V2
+		if err := v2.LockScope(o, scope); err != nil {
+			return err
+		}
+		prev, found, err := v2.GetScopeRoot(o, scope)
+		if err != nil {
+			return err
+		}
+		if found && prev != "" && prev != curRoot {
+			prevLib, prevGarden, err = v2.ClearScopeRootState(o, scope, s.d.Clock.Now().UTC())
+			if err != nil {
+				return err
+			}
+		}
+		if !found || prev != curRoot {
+			if err := v2.SetScopeRoot(o, scope, curRoot); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.cancelRun(ctx, o, prevLib)
+	s.cancelRun(ctx, o, prevGarden)
+	s.boundRoots.Store(o, curRoot)
+	return nil
+}
+
+// New constructs the Memory v2 service for cfg.
 func New(cfg domain.Config, d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	if d.Cards == nil && d.DB != nil && d.Bind != nil {
-		d.Cards = NewCardService(CardServiceDeps{
-			DB:            d.DB,
-			Bind:          d.Bind,
-			BindRead:      d.BindRead,
-			Work:          d.Work,
-			MirrorEnabled: d.MirrorSync != nil,
-			Clock:         d.Clock,
-			Log:           d.Log,
-		})
+	s := &Service{cfg: cfg, d: d, tx: txRepos{d.DB, d.Bind}}
+	if cfg.DrainFreeze {
+		s.drainFreeze.Store(true)
 	}
-	return &Service{cfg: cfg, d: d, tx: txRepos{d.DB, d.Bind}}
+	return s
 }
 
 // Config is the deployment's memory configuration.
 func (s *Service) Config() domain.Config { return s.cfg }
-
-// Cards returns the Stage-1 card service backing this orchestration service.
-func (s *Service) Cards() *CardService { return s.d.Cards }
 
 // DefaultModel returns the deployment-level default memory model
 // (DefaultMemoryModel()) when configured and text-capable, or "" otherwise (in
@@ -151,7 +238,7 @@ func (s *Service) Wake(ctx context.Context, o kernel.OwnerID) error {
 		if err := v2.RecordRunSuccess(o, scope, now); err != nil {
 			return err
 		}
-		gs, err := v2.GetGardenState(o, scope)
+		gs, err := v2.GetGardenState(o, scope, st.ResetEpoch)
 		if err != nil {
 			return err
 		}
@@ -159,7 +246,7 @@ func (s *Service) Wake(ctx context.Context, o kernel.OwnerID) error {
 			tNow := now.UTC()
 			gs.Failed = false
 			gs.NextDueAt = &tNow
-			if err := v2.SaveGardenState(o, scope, gs); err != nil {
+			if err := v2.SaveGardenState(o, scope, st.ResetEpoch, gs, now.UTC()); err != nil {
 				return err
 			}
 		}
@@ -191,23 +278,64 @@ func (s *Service) RetryAt(ctx context.Context, o kernel.OwnerID) (*time.Time, er
 	return st.BackoffUntil, nil
 }
 
-// Sections lists every non-global memory section with its derived summary.
-func (s *Service) Sections(ctx context.Context, o kernel.OwnerID) ([]domain.SectionInfo, error) {
-	if s.d.Cards == nil {
-		return nil, nil
+func (s *Service) displayRootForPrompt() string {
+	rs := s.d.Tree.Root()
+	if rs.Space == toolrt.PathSpaceWorld {
+		return rs.DisplayRoot
 	}
-	return s.d.Cards.Sections(ctx, o)
+	return ""
 }
 
-// Readiness reports whether the owner has a valid summary derived from
-// authoritative DB cards and at least minimum cards.
+// Readiness reports whether the owner has a valid summary (v2 global/summary.md
+// or legacy memory_summary.md) and at least minimum learned sources/cards.
 func (s *Service) Readiness(ctx context.Context, o kernel.OwnerID, minimum int) (domain.Readiness, error) {
-	if s.d.Cards == nil {
-		return domain.Readiness{}, nil
+	var out domain.Readiness
+	summary, _, err := s.d.Tree.Read(ctx, o, domain.GlobalSummaryRelPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		summary, _, err = s.d.Tree.Read(ctx, o, domain.SummaryFile)
 	}
-	return s.d.Cards.Readiness(ctx, o, minimum)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return out, err
+	}
+	out.ValidSummary = domain.ValidV2Summary(string(summary))
+
+	listed, err := s.d.Tree.List(ctx, o)
+	if err != nil {
+		return out, err
+	}
+	cardCount := 0
+	for p := range listed {
+		if domain.IsCardRelPath(p) {
+			cardCount++
+		}
+	}
+	var legacyMax int
+	if err := s.tx.do(ctx, func(r Repos) error {
+		legacyMax = 0
+		st, _, err := r.V2.GetState(o, domain.DefaultScopeID)
+		if err != nil {
+			return err
+		}
+		if st.ResetEpoch > 0 {
+			// After any reset, ignore legacy consolidation counts so rolling
+			// back from a release that stops clearing legacy tables cannot
+			// resurrect pre-reset readiness counts.
+			return nil
+		}
+		legacyMax, err = r.State.MaxThreadCount(o)
+		return err
+	}); err != nil {
+		return out, err
+	}
+	out.MaxThreadCount = max(cardCount, legacyMax)
+	out.Ready = out.ValidSummary && out.MaxThreadCount >= minimum
+	return out, nil
 }
 
+// writeFenced publishes bytes to relPath fenced by memory_state.reset_epoch ==
+// expectedEpoch. On cloud deployments PrepareWrite + ApplyIn verifies the epoch
+// inside the same metadata commit transaction so a concurrent Reset blocks even
+// empty-Expected creates.
 // inEpoch runs fn in a Tx holding o's scope lock, only while the reset epoch
 // is still epoch: what a reset overtook is dropped, not written into the
 // emptied scope.
@@ -223,6 +351,40 @@ func (s *Service) inEpoch(ctx context.Context, o kernel.OwnerID, scopeID string,
 		}
 		return fn(ctx, tx, r, st)
 	})
+}
+
+// inActiveScope runs fn inside a LockScope transaction after verifying that
+// reset_epoch still matches expectedEpoch and no KindReset item is live.
+// A different epoch returns ErrEpochMismatch; a live Reset at the same epoch
+// returns retryable ErrBusy.
+func (s *Service) inActiveScope(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64, fn func(context.Context, store.Tx, Repos, domain.MemoryState) error) error {
+	return s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		repos := s.d.Bind(tx)
+		if err := repos.V2.LockScope(o, scopeID); err != nil {
+			return err
+		}
+		st, _, err := repos.V2.GetState(o, scopeID)
+		if err != nil {
+			return err
+		}
+		if st.ResetEpoch != expectedEpoch {
+			return domain.ErrEpochMismatch
+		}
+		if busy, err := s.resetBusy(ctx, tx, o); err != nil {
+			return err
+		} else if busy {
+			return ErrBusy
+		}
+		return fn(ctx, tx, repos, st)
+	})
+}
+
+func (s *Service) writeFenced(ctx context.Context, o kernel.OwnerID, scopeID, relPath string, data []byte, expected string, expectedEpoch int64) error {
+	_, err := s.d.Tree.Write(ctx, o, relPath, data, expected, WriteFence{
+		ScopeID:       scopeID,
+		ExpectedEpoch: expectedEpoch,
+	})
+	return err
 }
 
 func capsWriteText(caps modelapp.Capabilities) bool {
