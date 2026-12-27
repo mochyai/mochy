@@ -3,6 +3,7 @@ import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.v
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronRight, Laptop, Loader2, Plus, Server } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import Collapse from '@/shared/ui/Collapse.vue'
 import { takeLoginPair } from '@/shared/lib/loginReturn'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
@@ -39,6 +40,7 @@ const emit = defineEmits<{
   select: [id: string]
 }>()
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const capabilities = useCapabilitiesStore()
@@ -162,7 +164,7 @@ const closePairModal = () => {
       :style="fullBleed ? { paddingTop: 'env(safe-area-inset-top)' } : undefined"
     >
       <div class="flex h-[52px] items-center justify-between px-3 md:px-2">
-        <h1 v-if="!collapsed" class="text-lg font-medium text-ink">环境</h1>
+        <h1 v-if="!collapsed" class="text-lg font-medium text-ink">{{ t('env.title') }}</h1>
         <Server v-else :size="18" class="mx-auto text-ink-2" aria-hidden="true" />
       </div>
     </div>
@@ -189,10 +191,12 @@ const closePairModal = () => {
         <section
           v-if="computers.length > 0"
           class="master-section"
-          aria-label="我的电脑"
+          :aria-label="t('env.sectionComputers')"
           data-testid="env-section-computers"
         >
-          <div v-if="!collapsed" class="px-2.5 pb-1.5 text-xs text-ink-3">我的电脑</div>
+          <div v-if="!collapsed" class="px-2.5 pb-1.5 text-xs text-ink-3">
+            {{ t('env.sectionComputers') }}
+          </div>
           <div class="flex flex-col gap-0.5">
             <EnvironmentMasterRow
               v-for="item in computers"
@@ -201,9 +205,9 @@ const closePairModal = () => {
               :name="item.machine.name || item.machine.hostname"
               :chip="
                 item.isHost
-                  ? '本机'
+                  ? t('devices.thisDevice')
                   : machineStore.defaultMachineId === item.machine.id
-                    ? '默认'
+                    ? t('env.defaultChip')
                     : undefined
               "
               :lamp-class="item.machine.online ? 'ms-lamp-ok' : 'ms-lamp-off'"
@@ -224,19 +228,21 @@ const closePairModal = () => {
               @click="openPairModal"
             >
               <Plus :size="15" aria-hidden="true" />
-              <span>添加设备</span>
+              <span>{{ t('devices.addDevice') }}</span>
             </button>
           </div>
         </section>
 
-        <!-- Section 2: 虚拟环境 (no top + 新建; 0-VM smooth invite; 1-VM no 默认 badge) -->
+        <!-- Section 2: Virtual environments (no top + New; 0-VM smooth invite; 1-VM no Default badge) -->
         <section
           v-if="showVirtualSection"
           class="master-section"
-          aria-label="虚拟环境"
+          :aria-label="t('env.sectionVirtual')"
           data-testid="env-section-workspaces"
         >
-          <div v-if="!collapsed" class="px-2.5 pb-1.5 text-xs text-ink-3">虚拟环境</div>
+          <div v-if="!collapsed" class="px-2.5 pb-1.5 text-xs text-ink-3">
+            {{ t('env.sectionVirtual') }}
+          </div>
           <div class="flex flex-col gap-0.5">
             <button
               v-if="workspaces.length === 0"
@@ -249,9 +255,9 @@ const closePairModal = () => {
               <span class="grid h-5 w-5 shrink-0 place-items-center text-accent-ink">
                 <Plus :size="16" aria-hidden="true" />
               </span>
-              <span v-if="!collapsed" class="truncate text-sm font-medium text-ink"
-                >新建工作区</span
-              >
+              <span v-if="!collapsed" class="truncate text-sm font-medium text-ink">{{
+                t('env.newWorkspace')
+              }}</span>
             </button>
 
             <EnvironmentMasterRow
@@ -260,7 +266,7 @@ const closePairModal = () => {
               :key="environmentTargetId(env)"
               :icon="Server"
               :name="environmentDisplayName(env)"
-              :chip="workspaces.length > 1 && env.is_default ? '默认' : undefined"
+              :chip="workspaces.length > 1 && env.is_default ? t('env.defaultChip') : undefined"
               :lamp-class="environmentStatus(env, nowMs).lamp"
               :subline="environmentStatus(env, nowMs).text"
               :selected="isSelected(environmentTargetId(env))"
@@ -270,11 +276,11 @@ const closePairModal = () => {
           </div>
         </section>
 
-        <!-- Section 3: ▸ 临时环境 (N) (hidden when 0; collapsed by default via Collapse.vue) -->
+        <!-- Section 3: Temporary environments (hidden when 0; collapsed by default via Collapse.vue) -->
         <section
           v-if="ephemerals.length > 0 && !collapsed"
           class="temp-collapse-wrap"
-          aria-label="临时环境"
+          :aria-label="t('env.sectionEphemeral')"
           data-testid="env-section-ephemeral"
         >
           <button
@@ -287,7 +293,7 @@ const closePairModal = () => {
             <span class="temp-collapse-chevron" :class="{ 'is-open': tempExpanded }">
               <ChevronRight :size="14" aria-hidden="true" />
             </span>
-            <span>临时环境 ({{ ephemerals.length }})</span>
+            <span>{{ t('env.ephemeralCount', { count: ephemerals.length }) }}</span>
           </button>
 
           <Collapse :open="tempExpanded">
@@ -320,7 +326,7 @@ const closePairModal = () => {
         @click="openPairModal"
       >
         <Plus :size="15" aria-hidden="true" />
-        <span>添加设备</span>
+        <span>{{ t('devices.addDevice') }}</span>
       </button>
     </div>
 

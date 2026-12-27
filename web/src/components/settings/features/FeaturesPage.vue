@@ -140,7 +140,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ChevronRight } from '@/shared/icons'
 import { useI18n } from '@/shared/i18n'
@@ -158,7 +158,7 @@ import TitleModelSetting from '../TitleModelSetting.vue'
 import ImageModelSetting from '../ImageModelSetting.vue'
 import { useSettingsNav } from '../useSettingsNav'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const nav = useSettingsNav()
 const preferenceStore = usePreferenceStore()
 const {
@@ -250,9 +250,6 @@ const setNotifications = async (value: boolean) => {
 
 const externalLinksRef = ref<{ refreshRefs: () => void } | null>(null)
 onMounted(() => {
-  void nextTick(() => externalLinksRef.value?.refreshRefs())
-})
-watch(locale, () => {
   void nextTick(() => externalLinksRef.value?.refreshRefs())
 })
 </script>

@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import SettingsPanel from './SettingsPanel.vue'
+import { locale, localePreference, setLocalePreference } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { hostUi } from '@/shared/services/hostUi'
 import { useModelCatalogStore } from '@/features/provider'
@@ -141,8 +142,8 @@ it('switches UI language live from the display appearance section', async () => 
 
     await options[2]?.trigger('click')
     await flushPromises()
-    expect(store.localePreference).toBe('en')
-    expect(store.locale).toBe('en')
+    expect(localePreference.value).toBe('en')
+    expect(locale.value).toBe('en')
     expect(document.documentElement.lang).toBe('en')
     const enGroup = wrapper.get('[role="radiogroup"][aria-label="Language"]')
     expect(enGroup.findAll('[role="radio"]').map((o) => o.text())).toEqual([
@@ -154,12 +155,12 @@ it('switches UI language live from the display appearance section', async () => 
 
     await enGroup.findAll('[role="radio"]')[0]?.trigger('click')
     await flushPromises()
-    expect(store.localePreference).toBe('system')
-    expect(store.locale).toBe('zh-CN')
+    expect(localePreference.value).toBe('system')
+    expect(locale.value).toBe('zh-CN')
     expect(document.documentElement.lang).toBe('zh-CN')
   } finally {
     wrapper.unmount()
-    store.setLocale('system')
+    setLocalePreference('system')
   }
 })
 

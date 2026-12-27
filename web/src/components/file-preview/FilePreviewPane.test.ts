@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { setLocalePreference } from '@/shared/i18n'
 import FilePreviewPane from './FilePreviewPane.vue'
 import { useFilePreviewStore } from '@/features/file-preview'
 
@@ -150,5 +151,17 @@ describe('FilePreviewPane', () => {
     expect(store.isEditing).toBe(false)
     expect(guardedClose).toHaveBeenCalledTimes(1)
     wrapper.unmount()
+  })
+
+  it('renders localized English labels and PDF title in English locale', () => {
+    setLocalePreference('en')
+    const store = setFile('pdf')
+    store.contentUrl = '/api/cloud-space/files/file-1/content'
+    const wrapper = mount(FilePreviewPane)
+
+    expect(wrapper.find('[aria-label="File preview"]').exists()).toBe(true)
+    expect(wrapper.find('iframe[title="PDF preview: report.pdf"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="Download file"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="Close preview"]').exists()).toBe(true)
   })
 })

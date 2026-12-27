@@ -324,9 +324,9 @@ import {
   keptEndpoints,
   keptRoutingPolicy,
   money,
-  named,
   presetLinks,
   SAMPLE_GEMINI_MODEL,
+  tNamed,
   type ChannelDraft,
 } from '@/features/settings/channels/channelRules'
 import { presetDisplayName } from '@/features/settings/channels/presetDisplay'
@@ -414,7 +414,7 @@ const restorePreset = async () => {
   if (!p) return
   const ok = await confirmAction({
     title: t('settings.channels.restorePresetTitle'),
-    body: named(t('settings.channels.restorePresetBody', { name: '{name}' }), presetDisplayName(p)),
+    body: tNamed('settings.channels.restorePresetBody', presetDisplayName(p)),
     confirm: t('settings.channels.restoreConfirm'),
   })
   if (!ok) return

@@ -21,7 +21,14 @@ import {
 import type { BindingRef } from '@/features/provider/bindings'
 import type { UserMachine } from '@/features/machines/types'
 import { modelRequestState } from '@/features/machines/utils/modelRequests'
-import { t, type PlainMessageKey } from '@/shared/i18n'
+import {
+  t,
+  type NamedMessageKey,
+  type PlainMessageKey,
+  type TranslationParams,
+  type ZhMessages,
+} from '@/shared/i18n'
+import type { ExtractParams } from '@/shared/i18n/types'
 import type { Named } from './modelMatch'
 import { agoText, balanceLow, balanceSegment, money } from './channelBalance'
 import { localizePresetKeyHint, presetDisplayName } from './presetDisplay'
@@ -346,14 +353,13 @@ export const hasModel = (channel: { bindings: readonly BindingRef[] }, modelId: 
 
 // --- Known channels --------------------------------------------------------------
 
+const CJK = /[\u4e00-\u9fff]/
 const LATIN = /[A-Za-z0-9]/
-const TIGHT = /[\s，。、：；？！…（）·“”]/
 const gap = (a = '', b = '') =>
-  a && b && !TIGHT.test(a) && !TIGHT.test(b) && LATIN.test(a) !== LATIN.test(b) ? ' ' : ''
-
+  (CJK.test(a) && LATIN.test(b)) || (LATIN.test(a) && CJK.test(b)) ? ' ' : ''
 /**
  * Words with a channel's name put in at {name}: a space where Latin meets Chinese
- * ("连接 DeepSeek"), none between Chinese ("连接智谱").
+ * ("连接 DeepSeek"), none between Chinese ("连接智谱") or beside English punctuation.
  */
 export const named = (text: string, name: string) =>
   text
@@ -362,6 +368,19 @@ export const named = (text: string, name: string) =>
       (out, part) => `${out}${gap(out.at(-1), name[0])}${name}${gap(name.at(-1), part[0])}${part}`
     )
 
+type ExtraNamedParams<K extends NamedMessageKey> = Exclude<ExtractParams<ZhMessages[K]>, 'name'>
+
+/** Formats a localized message containing `{name}`, applying CJK/Latin spacing around the name. */
+export function tNamed<K extends NamedMessageKey>(
+  key: K,
+  name: string,
+  ...rest: [ExtraNamedParams<K>] extends [never]
+    ? []
+    : [params: { [P in ExtraNamedParams<K>]: string | number }]
+): string {
+  const params: TranslationParams = { ...(rest[0] ?? {}), name: '{name}' }
+  return named((t as (k: NamedMessageKey, p: TranslationParams) => string)(key, params), name)
+}
 // The server says which known channel a saved one is (presetId); a draft is matched
 // here, by the same rule: its address's host, whole.
 
@@ -449,12 +468,12 @@ export const keyLink = (p: ChannelPreset) => {
   return p.links.apiKey
     ? {
         url: p.links.apiKey,
-        label: named(t('settings.channels.keyLinkGet', { name: '{name}' }), displayName),
+        label: tNamed('settings.channels.keyLinkGet', displayName),
       }
     : p.links.console
       ? {
           url: p.links.console,
-          label: named(t('settings.channels.keyLinkConsole', { name: '{name}' }), displayName),
+          label: tNamed('settings.channels.keyLinkConsole', displayName),
         }
       : null
 }
@@ -475,7 +494,7 @@ export const presetLinks = (p: ChannelPreset) => {
 
 /** The line under a balance: where it is from and when, or what it is out of. */
 export const balanceNote = (b: ChannelBalance, channel: string, agoMs: number) => {
-  const updated = `${named(t('settings.channels.balanceUpdatedFrom', { name: '{name}' }), channel)} · ${t('settings.channels.balanceUpdatedAgo', { ago: agoText(agoMs) })}`
+  const updated = `${tNamed('settings.channels.balanceUpdatedFrom', channel)} · ${t('settings.channels.balanceUpdatedAgo', { ago: agoText(agoMs) })}`
   if (b.kind === 'account') return balanceLow(b) ? t('settings.channels.balanceLow') : updated
   if (b.kind === 'key_remaining') {
     const parts: string[] = []
@@ -532,7 +551,7 @@ export const probeLine = (s: {
   if (s.loading)
     return {
       tone: 'busy',
-      text: named(t('settings.channels.probeConnecting', { name: '{name}' }), displayName),
+      text: tNamed('settings.channels.probeConnecting', displayName),
     }
   if (s.failed || !result)
     return {
@@ -548,7 +567,7 @@ export const probeLine = (s: {
       return {
         tone: 'warn',
         text: preset
-          ? named(t('settings.channels.probeRejected', { name: '{name}' }), displayName)
+          ? tNamed('settings.channels.probeRejected', displayName)
           : named('{name}拒绝了这个 Key，请检查是否复制完整。', displayName),
       }
     case 'quota':
@@ -569,12 +588,12 @@ export const probeLine = (s: {
     case 'region':
       return {
         tone: 'warn',
-        text: named(t('settings.channels.probeRegionBlocked', { name: '{name}' }), displayName),
+        text: tNamed('settings.channels.probeRegionBlocked', displayName),
         action: toMachine,
       }
     case 'http': {
       if (detected) break
-      const base = named(t('settings.channels.probeHttpError', { name: '{name}' }), displayName)
+      const base = tNamed('settings.channels.probeHttpError', displayName)
       return {
         tone: 'warn',
         text: result.error.status
@@ -626,7 +645,7 @@ export const probeLine = (s: {
   if (preset?.modelList === 'none')
     return {
       tone: 'ok',
-      text: named(t('settings.channels.probeNoList', { name: '{name}' }), displayName),
+      text: tNamed('settings.channels.probeNoList', displayName),
     }
   if (!s.hasKey) {
     return { tone: 'ok', text: `已连接 · 渠道有 ${result.models.length} 个模型` }

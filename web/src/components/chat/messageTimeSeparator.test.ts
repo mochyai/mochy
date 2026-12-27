@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { locale, setLocalePreference } from '@/shared/i18n'
 import MessageTimeSeparator from './MessageTimeSeparator.vue'
 import {
   TIME_SEPARATOR_GAP_MS,
@@ -8,8 +9,8 @@ import {
 } from './messageTimeSeparator'
 
 const at = (iso: string) => ({ timestamp: new Date(iso).getTime() })
-const clock = (ts: number) =>
-  new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const clock = (ts: number, loc = locale.value) =>
+  new Date(ts).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' })
 
 describe('shouldShowTimeSeparator', () => {
   it('shows before the first message', () => {
@@ -56,7 +57,7 @@ describe('formatTimeSeparatorLabel', () => {
   it('prefixes the date for another day, even under 24 hours ago', () => {
     const ts = new Date('2026-10-09T23:30:00').getTime()
     const label = formatTimeSeparatorLabel(ts, now)
-    const day = new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })
+    const day = new Date(ts).toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
     expect(label).toBe(`${day} ${clock(ts)}`)
   })
 
@@ -65,6 +66,13 @@ describe('formatTimeSeparatorLabel', () => {
     const label = formatTimeSeparatorLabel(ts, now)
     expect(label).toContain('2025')
     expect(label.endsWith(clock(ts))).toBe(true)
+  })
+
+  it('formats dates and clock times using active English locale', () => {
+    setLocalePreference('en')
+    const ts = new Date('2026-10-09T23:30:00').getTime()
+    const day = new Date(ts).toLocaleDateString('en', { month: 'short', day: 'numeric' })
+    expect(formatTimeSeparatorLabel(ts, now)).toBe(`${day} ${clock(ts, 'en')}`)
   })
 })
 

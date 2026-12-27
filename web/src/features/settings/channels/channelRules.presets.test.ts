@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setLocalePreference } from '@/shared/i18n'
 import type { ChannelPreset, OfficialChannel, ProbeResult } from '@/features/provider'
 import type { UserMachine } from '@/features/machines'
 import {
@@ -21,6 +22,7 @@ import {
   presetLinks,
   probeLine,
   rowBalance,
+  tNamed,
   unreadReason,
 } from './channelRules'
 
@@ -759,7 +761,11 @@ describe('probeLine: the line under a new channel’s key', () => {
   })
 })
 
-describe('named: a channel’s name in Chinese words', () => {
+describe('named & tNamed: channel names in Chinese and English sentences', () => {
+  afterEach(() => {
+    setLocalePreference('zh-CN')
+  })
+
   it('a space where Latin meets Chinese, none between Chinese or beside punctuation', () => {
     expect(named('正在连接{name}…', 'DeepSeek')).toBe('正在连接 DeepSeek…')
     expect(named('正在连接{name}…', '智谱')).toBe('正在连接智谱…')
@@ -771,5 +777,25 @@ describe('named: a channel’s name in Chinese words', () => {
       '这个 Key 看起来是 Google Gemini 的。'
     )
     expect(named('{name}', 'DeepSeek 2')).toBe('DeepSeek 2')
+  })
+
+  it('never inserts stray spaces before English punctuation and formats extra params cleanly', () => {
+    expect(named('Restore {name}. Your key stays.', 'OpenAI')).toBe(
+      'Restore OpenAI. Your key stays.'
+    )
+    expect(named('Connecting to {name}…', 'OpenAI')).toBe('Connecting to OpenAI…')
+
+    setLocalePreference('zh-CN')
+    expect(tNamed('settings.channels.addedWithModels', 'OpenRouter', { count: 3 })).toBe(
+      'OpenRouter 已添加，3 个模型现在可以在对话里用了'
+    )
+
+    setLocalePreference('en')
+    expect(tNamed('settings.channels.restorePresetBody', 'OpenAI')).toBe(
+      'Restores API formats and endpoints to recommended values for OpenAI. Your name, API key, and selected models stay unchanged.'
+    )
+    expect(tNamed('settings.channels.addedWithModels', 'OpenRouter', { count: 3 })).toBe(
+      'OpenRouter added; 3 model(s) are now ready to use'
+    )
   })
 })

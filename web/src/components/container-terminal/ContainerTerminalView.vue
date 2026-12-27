@@ -3,10 +3,13 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
+import { localizeApiErrorCode } from '@/shared/api/errorMessage'
+import { useI18n } from '@/shared/i18n'
 import { buildTerminalWebSocketUrl, useContainerTerminalStore } from '@/features/container-terminal'
 import type { TerminalServerMessage } from '@/features/container-terminal'
 
 const props = defineProps<{ containerId: string }>()
+const { t } = useI18n()
 const store = useContainerTerminalStore()
 const host = ref<HTMLElement | null>(null)
 let terminal: Terminal | null = null
@@ -50,7 +53,7 @@ const handleServerMessage = (raw: string) => {
   try {
     message = JSON.parse(raw) as TerminalServerMessage
   } catch {
-    store.update(props.containerId, 'error', { error: 'The terminal sent an invalid response.' })
+    store.update(props.containerId, 'error', { error: t('env.termInvalidResponse') })
     return
   }
   if (message.type === 'ready') {
@@ -60,11 +63,13 @@ const handleServerMessage = (raw: string) => {
   }
   if (message.type === 'exit') {
     store.update(props.containerId, 'exited', { exitCode: message.exitCode ?? null })
-    terminal?.writeln(`\r\n[Process exited with code ${message.exitCode ?? 'unknown'}]`)
+    terminal?.writeln(
+      `\r\n${t('env.termProcessExited', { code: message.exitCode ?? t('env.termExitCodeUnknown') })}`
+    )
     return
   }
   store.update(props.containerId, 'error', {
-    error: message.message || 'The terminal session ended unexpectedly.',
+    error: localizeApiErrorCode(message.code) || message.message || t('env.termUnexpectedEnd'),
   })
 }
 
@@ -119,14 +124,14 @@ const connect = (fitAddon: FitAddon) => {
   }
   const onError = () => {
     if (!active || socket !== current) return
-    store.update(props.containerId, 'error', { error: 'Could not connect to the terminal.' })
+    store.update(props.containerId, 'error', { error: t('env.termSocketError') })
   }
   const onClose = () => {
     if (!active || socket !== current) return
     const tab = store.tabs.find((item) => item.containerId === props.containerId)
     if (tab && tab.status !== 'exited' && tab.status !== 'error') {
       store.update(props.containerId, 'disconnected', {
-        error: 'The terminal connection closed. Retry starts a new shell.',
+        error: t('env.termSocketClosed'),
       })
     }
   }
@@ -200,7 +205,7 @@ onBeforeUnmount(() => {
     ref="host"
     class="container-terminal-host h-full min-h-0 w-full overflow-hidden"
     role="application"
-    :aria-label="`Interactive terminal for container ${containerId.slice(0, 8)}`"
+    :aria-label="t('env.termHostAria', { id: containerId.slice(0, 8) })"
     @pointerdown="focusTerminal"
   />
 </template>

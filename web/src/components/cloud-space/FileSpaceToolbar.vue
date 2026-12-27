@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import PathBreadcrumbs from '@/shared/ui/PathBreadcrumbs.vue'
 import { Check, ChevronLeft, Copy, FolderPlus, Search, Upload } from '@/shared/icons'
 
@@ -22,6 +23,7 @@ const emit = defineEmits<{
   uploadFiles: [files: FileList]
 }>()
 
+const { t } = useI18n()
 const actionClass = computed(() =>
   props.mobile
     ? 'grid size-11 place-items-center rounded-full text-ink-2 active:bg-fill-2 active:text-ink'
@@ -44,13 +46,13 @@ const onFileChange = (e: Event) => {
         v-if="mobile"
         type="button"
         class="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-fill-1 hover:text-ink"
-        aria-label="返回文件空间目录"
+        :aria-label="t('files.backToDirAria')"
         @click="emit('back')"
       >
         <ChevronLeft :size="20" aria-hidden="true" />
       </button>
 
-      <PathBreadcrumbs :path="currentUri" label="文件空间路径">
+      <PathBreadcrumbs :path="currentUri" :label="t('files.pathAria')">
         <button
           :key="-1"
           type="button"
@@ -87,8 +89,8 @@ const onFileChange = (e: Event) => {
           <button
             type="button"
             class="ml-0.5 grid h-11 w-11 md:h-6 md:w-6 shrink-0 place-items-center rounded text-ink-3 hover:bg-fill-1 hover:text-ink"
-            :title="pathCopied ? '已复制路径' : `复制路径 ${currentUri}`"
-            aria-label="复制当前路径"
+            :title="pathCopied ? t('env.pathCopied') : t('env.copyPathTitle', { path: currentUri })"
+            :aria-label="t('env.copyCurrentPathAria')"
             data-testid="copy-current-path-btn"
             @click="emit('copyPath')"
           >
@@ -99,9 +101,9 @@ const onFileChange = (e: Event) => {
       </PathBreadcrumbs>
 
       <span v-if="agentKind" class="ms-badge shrink-0">
-        {{ agentKind === 'memories' ? '记忆' : '技能' }}
+        {{ agentKind === 'memories' ? t('files.memories') : t('files.skills') }}
       </span>
-      <span v-else-if="inHiddenPath" class="ms-chip shrink-0">隐藏</span>
+      <span v-else-if="inHiddenPath" class="ms-chip shrink-0">{{ t('files.hiddenBadge') }}</span>
     </div>
 
     <div class="flex shrink-0 items-center" :class="{ 'toolbar-actions gap-1.5': !mobile }">
@@ -117,12 +119,12 @@ const onFileChange = (e: Event) => {
           role="searchbox"
           :placeholder="
             agentKind === 'memories'
-              ? '搜索记忆…'
+              ? t('files.searchMemoriesPlaceholder')
               : agentKind === 'skills'
-                ? '搜索技能…'
-                : '筛选文件…'
+                ? t('files.searchSkillsPlaceholder')
+                : t('env.filterFilesPlaceholder')
           "
-          aria-label="筛选文件"
+          :aria-label="t('env.filterFilesAria')"
           class="surface-input h-7 w-full rounded-md pl-7 pr-2 text-xs text-ink placeholder:text-ink-3"
           @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
         />
@@ -130,22 +132,28 @@ const onFileChange = (e: Event) => {
       <button
         type="button"
         :class="actionClass"
-        title="新建文件夹"
-        aria-label="新建文件夹"
+        :title="t('files.newFolder')"
+        :aria-label="t('files.newFolder')"
         data-testid="new-folder-btn"
         @click="emit('newFolder')"
       >
         <FolderPlus :size="mobile ? 18 : 14" aria-hidden="true" />
-        <span v-if="!mobile">新建</span>
+        <span v-if="!mobile">{{ t('files.newShort') }}</span>
       </button>
       <label
         class="cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-ink"
         :class="actionClass"
-        title="上传文件"
+        :title="t('env.uploadFile')"
       >
         <Upload :size="mobile ? 18 : 14" aria-hidden="true" />
-        <span v-if="!mobile">上传</span>
-        <input type="file" class="sr-only" aria-label="上传文件" multiple @change="onFileChange" />
+        <span v-if="!mobile">{{ t('env.upload') }}</span>
+        <input
+          type="file"
+          class="sr-only"
+          :aria-label="t('env.uploadFile')"
+          multiple
+          @change="onFileChange"
+        />
       </label>
     </div>
   </div>

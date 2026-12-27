@@ -37,14 +37,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import RoutingPolicySection from '../RoutingPolicySection.vue'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const preferenceStore = usePreferenceStore()
 const { manualChannelSwitch } = storeToRefs(preferenceStore)
 
@@ -63,9 +63,6 @@ const setManualChannelSwitch = (value: boolean) => {
 
 const channelSwitchRef = ref<{ refreshRefs: () => void } | null>(null)
 onMounted(() => {
-  void nextTick(() => channelSwitchRef.value?.refreshRefs())
-})
-watch(locale, () => {
   void nextTick(() => channelSwitchRef.value?.refreshRefs())
 })
 </script>

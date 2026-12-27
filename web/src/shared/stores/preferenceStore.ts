@@ -12,13 +12,7 @@ import {
   type LightStyle,
 } from '@/shared/theme/palette'
 import { readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
-import {
-  initLocale,
-  locale,
-  localePreference,
-  setLocalePreference,
-  type LocalePreference,
-} from '@/shared/i18n'
+import { initLocale } from '@/shared/i18n'
 import {
   getPreferences,
   updatePreferences,
@@ -202,10 +196,6 @@ export const usePreferenceStore = defineStore('preference', () => {
       readAppStorage('fileInspectorStyle') === 'tapered' ? 'tapered' : 'inset'
     systemNotifications.value = readAppStorage('systemNotifications') === 'true'
     openLinksInNewTab.value = readAppStorage('openLinksInNewTab') !== 'false'
-  }
-
-  const setLocale = (nextLocale: LocalePreference): void => {
-    setLocalePreference(nextLocale)
   }
 
   const setTheme = (nextTheme: ThemeMode): void => {
@@ -476,8 +466,6 @@ export const usePreferenceStore = defineStore('preference', () => {
     resetServerPreferences,
     reloadPreferenceTopic,
     theme,
-    locale,
-    localePreference,
     accentPreset,
     lightStyle,
     isDark,
@@ -507,7 +495,6 @@ export const usePreferenceStore = defineStore('preference', () => {
     titleSummaryModel,
     initTheme,
     loadServerPreferences,
-    setLocale,
     setTheme,
     setAccentPreset,
     setLightStyle,

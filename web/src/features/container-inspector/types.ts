@@ -1,3 +1,6 @@
+import { t } from '@/shared/i18n'
+import { formatWorldDisplayName } from '@/shared/utils/worldName'
+
 export type EnvironmentKind = 'container' | 'user_machine'
 export type EnvironmentTrust = 'personal' | 'isolated'
 export type EnvironmentTier = 'primary' | 'persistent' | 'isolated' | (string & {})
@@ -109,13 +112,15 @@ export const environmentDisplayName = (
   >
 ): string => {
   const named = env.name?.trim()
-  if (named) return named
+  if (named) return formatWorldDisplayName(named)
   if (isUserMachine(env)) return env.hostname?.trim() || env.id.slice(0, 8)
   if (isEphemeralSandbox(env)) {
     const title = env.source_title?.trim()
-    return title ? `临时沙箱 · ${title}` : '临时沙箱'
+    return title ? t('env.ephemeralSandboxNamed', { title }) : t('env.ephemeralSandboxName')
   }
-  return env.is_default ? '工作区' : `工作区 · ${env.id.slice(0, 6)}`
+  return env.is_default
+    ? t('env.workspaceDefaultName')
+    : t('env.workspaceShortName', { id: env.id.slice(0, 6) })
 }
 
 export const isRunningState = (state: string | undefined): boolean => state === 'running'
@@ -210,18 +215,32 @@ export interface ContainerFileListResponse {
 }
 
 export const HOLD_KIND_LABELS: Record<string, string> = {
-  run: '对话运行中',
-  bg_exec: '后台命令',
-  monitor_stream: '流式监控',
-  monitor_clock: '定时监控',
-  terminal: '终端会话',
-  preview_ws: '预览连接',
-  io: '文件/网络传输',
+  get run() {
+    return t('env.holdRun')
+  },
+  get bg_exec() {
+    return t('env.holdBgExec')
+  },
+  get monitor_stream() {
+    return t('env.holdMonitorStream')
+  },
+  get monitor_clock() {
+    return t('env.holdMonitorClock')
+  },
+  get terminal() {
+    return t('env.holdTerminal')
+  },
+  get preview_ws() {
+    return t('env.holdPreviewWs')
+  },
+  get io() {
+    return t('env.holdIo')
+  },
 }
 
 export const formatHoldReason = (hold: string): string => HOLD_KIND_LABELS[hold] ?? hold
 
 export const formatHoldReasons = (holds: readonly string[] | undefined): string => {
   if (!holds?.length) return ''
-  return [...new Set(holds)].map(formatHoldReason).join('、')
+  return [...new Set(holds)].map(formatHoldReason).join(t('common.listSep'))
 }

@@ -11,21 +11,20 @@ import {
   Loader2,
   RefreshCw,
 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import {
   renderSafeMarkdown,
   type useFilePreviewStore,
   type useInspectorPreviewStore,
 } from '@/features/file-preview'
 
-const props = withDefaults(
-  defineProps<{
-    store: ReturnType<typeof useFilePreviewStore | typeof useInspectorPreviewStore>
-    pdfTitlePrefix?: string
-  }>(),
-  {
-    pdfTitlePrefix: 'PDF 预览：',
-  }
-)
+const props = defineProps<{
+  store: ReturnType<typeof useFilePreviewStore | typeof useInspectorPreviewStore>
+  pdfTitlePrefix?: string
+}>()
+
+const { t } = useI18n()
+const effectivePdfTitlePrefix = computed(() => props.pdfTitlePrefix ?? t('preview.pdfTitlePrefix'))
 
 const emit = defineEmits<{
   save: []
@@ -72,7 +71,7 @@ const handleDownload = async () => {
   try {
     await store.download()
   } catch (error) {
-    downloadError.value = error instanceof Error ? error.message : '下载失败'
+    downloadError.value = error instanceof Error ? error.message : t('env.downloadFailed')
   }
 }
 
@@ -157,7 +156,7 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
       role="status"
     >
       <Loader2 class="h-5 w-5 animate-spin text-ink-3" aria-hidden="true" />
-      <span class="sr-only">加载预览中</span>
+      <span class="sr-only">{{ t('preview.loadingSr') }}</span>
     </div>
 
     <div
@@ -167,12 +166,12 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
     >
       <AlertCircle class="h-7 w-7 text-danger-ink" aria-hidden="true" />
       <div>
-        <p class="text-sm font-medium text-ink">无法预览</p>
+        <p class="text-sm font-medium text-ink">{{ t('preview.cannotPreview') }}</p>
         <p class="mt-1 max-w-xs text-xs text-ink-2">{{ errorMessage }}</p>
       </div>
       <button type="button" class="ms-btn ms-btn-quiet ms-btn-sm" @click="store.reload">
         <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-        <span>重试</span>
+        <span>{{ t('files.retry') }}</span>
       </button>
     </div>
 
@@ -181,10 +180,10 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
       class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
     >
       <FileQuestion class="h-8 w-8 text-ink-3" aria-hidden="true" />
-      <p class="text-sm font-medium text-ink">暂不支持在线预览此文件</p>
+      <p class="text-sm font-medium text-ink">{{ t('preview.unsupported') }}</p>
       <button type="button" class="ms-btn ms-btn-primary ms-btn-sm" @click="handleDownload">
         <Download class="h-3.5 w-3.5" aria-hidden="true" />
-        <span>下载文件</span>
+        <span>{{ t('preview.downloadFile') }}</span>
       </button>
     </div>
 
@@ -251,7 +250,7 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
       v-else-if="currentFile.previewKind === 'pdf' && contentUrl"
       class="min-h-0 flex-1 border-0"
       :src="contentUrl"
-      :title="`${props.pdfTitlePrefix}${currentFile.name}`"
+      :title="`${effectivePdfTitlePrefix}${currentFile.name}`"
     />
 
     <div
@@ -259,7 +258,7 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
       class="flex shrink-0 items-center justify-between gap-2 px-4 py-1.5 text-meta text-ink-3"
     >
       <span>{{ formatSize(loadedBytes) }} / {{ formatSize(totalBytes) }}</span>
-      <span v-if="isTruncated">已达预览上限</span>
+      <span v-if="isTruncated">{{ t('preview.truncated') }}</span>
       <button
         v-else-if="hasMore"
         type="button"
@@ -267,7 +266,7 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
         :disabled="isLoading"
         @click="store.loadMore"
       >
-        {{ isLoading ? '加载中…' : '加载更多' }}
+        {{ isLoading ? t('common.loading') : t('env.loadMore') }}
       </button>
     </div>
   </div>

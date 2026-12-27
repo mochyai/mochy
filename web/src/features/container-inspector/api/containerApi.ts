@@ -9,6 +9,7 @@ import type {
   UpgradeEnvironmentSpecRequest,
   UploadEnvironmentFileResponse,
 } from '../types'
+import { t } from '@/shared/i18n'
 import { chatApiClient } from '@/shared/api/base'
 import { normalizeApiError } from '@/shared/api/errors'
 import { requestWithPolicy } from '@/shared/api/request'
@@ -30,7 +31,8 @@ export const parseWorldBusyError = (error: unknown): WorldBusyDetails | null => 
     ? body.active_holds.filter((item): item is string => typeof item === 'string')
     : []
   return {
-    message: typeof body.message === 'string' && body.message ? body.message : '环境有活跃任务',
+    message:
+      typeof body.message === 'string' && body.message ? body.message : t('env.busyActiveTasks'),
     activeHolds,
   }
 }

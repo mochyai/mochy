@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -295,15 +296,68 @@ func (h *Handler) serveAuthenticatedPreview(w http.ResponseWriter, r *http.Reque
 
 	if err := h.previews.CheckAccess(r.Context(), grant); err != nil {
 		if errors.Is(err, app.ErrSandboxLocked) {
-			http.Error(w, app.ErrSandboxLocked.Error(), http.StatusForbidden)
+			http.Error(w, previewAccessErrorMessage(r, true), http.StatusForbidden)
 			return
 		}
 		h.log.WarnContext(r.Context(), "previewproxy: sandbox access check failed", "err", err)
-		http.Error(w, "暂时无法检查沙箱访问权限", http.StatusServiceUnavailable)
+		http.Error(w, previewAccessErrorMessage(r, false), http.StatusServiceUnavailable)
 		return
 	}
 	h.maybeTouchActive(r.Context(), cg, grant, now)
 	h.proxyRequest(w, r, grant, cg, claims, expectedOrigin)
+}
+
+func previewAccessErrorMessage(r *http.Request, locked bool) string {
+	if prefersChinese(r.Header.Get("Accept-Language")) {
+		if locked {
+			return app.ErrSandboxLocked.Error()
+		}
+		return "暂时无法检查沙箱访问权限"
+	}
+	if locked {
+		return "Cloud sandboxes are currently unavailable for this account"
+	}
+	return "Unable to check sandbox access right now"
+}
+
+// prefersChinese returns true only when Accept-Language's highest-priority
+// language tag (with q > 0) has primary subtag "zh". Empty headers and all
+// non-zh languages default to English, matching the frontend and desktop rule.
+func prefersChinese(header string) bool {
+	bestLang := ""
+	bestQ := -1.0
+	for part := range strings.SplitSeq(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		tag, params, _ := strings.Cut(part, ";")
+		tag = strings.ToLower(strings.TrimSpace(tag))
+		if tag == "" {
+			continue
+		}
+		q := 1.0
+		if params != "" {
+			for param := range strings.SplitSeq(params, ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+				if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
+					continue
+				}
+				if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+					q = parsed
+				}
+			}
+		}
+		if q <= 0 {
+			continue
+		}
+		primary, _, _ := strings.Cut(tag, "-")
+		if primary != "" && q > bestQ {
+			bestQ = q
+			bestLang = primary
+		}
+	}
+	return bestLang == "zh"
 }
 
 func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID string, boundPort uint16) {
