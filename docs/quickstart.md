@@ -1,7 +1,5 @@
 **English** · [简体中文](quickstart.zh-CN.md)
 
-<a id="快速开始"></a>
-
 # Quick Start
 
 No need to install Go, Bun, or Node to build from scratch — pick the form that matches how you want to run Mochy. To develop locally or compile from source, see [Building from Source](#building-from-source) below.
@@ -13,8 +11,6 @@ No need to install Go, Bun, or Node to build from scratch — pick the form that
 | Multi-user deployment with PostgreSQL, S3, and an OIDC identity provider | [Cloud Deployment](#oidc-setup) | OIDC, PostgreSQL, S3 |
 
 You do not need to configure model keys before starting. Once the app opens, go to **Settings → Channels → Add Channel**, choose a provider, enter your API key, and enable the models you want to use.
-
-<a id="桌面版"></a>
 
 ## Desktop
 
@@ -37,9 +33,7 @@ irm https://raw.githubusercontent.com/mochyai/mochy/main/scripts/desktop/install
 
 You can also manually download packages from [GitHub Releases](https://github.com/mochyai/mochy/releases/latest) (`Mochy-Desktop-macos-arm64.zip`, `Mochy-Desktop-windows-x64.zip`, or `Mochy-Desktop-linux-x64.tar.gz`).
 
-The desktop app bundles both the web UI and the local server — no separate process is required. To open Mochy in your browser, click **Open in Browser** in the top-right desktop menu, macOS menu bar, or system tray.
-
-<a id="卸载与保留数据"></a>
+The desktop app bundles both the web UI and the local server — no separate process is required. To open Mochy in your browser, click **Browser** in the top-right desktop menu, or choose **Open in Browser** from the macOS menu bar or system tray.
 
 ### Uninstall & Data Retention
 
@@ -63,8 +57,6 @@ Default data directories (if overridden with `--state-dir` or `MOCHY_STATE_DIR`,
 - **Restore**: Move the existing data directory aside first, then copy the backup cleanly into the original path without merging or overwriting. Launch Mochy and verify your conversations and attachments.
 
 Do not move or delete the parent `mochy` directory, which may store pairing state for the standalone computer client (`mochy`). By default, backups do not include local skills (`~/.agents/skills`), memories (`~/.agents/memories`), or working files elsewhere on disk — back those up separately if needed.
-
-<a id="单机版"></a>
 
 ## Single-Node
 
@@ -90,8 +82,6 @@ Open `http://<your-host>:52538` (change the port by adding `MOCHY_PORT=<port>` t
   - Self-hosted Single-Node without a domain (LAN / bare IP): configure a dedicated preview port pool `MOCHY_PREVIEW_LISTEN=:52540-52549` in `.env` (or a single port like `:52539` if you only need 1 preview open at a time) and publish the corresponding port range. Each active preview claims its own port origin `http://<host>:<port>` and port-scoped cookie (`mochy_preview_<port>`), keeping concurrent tabs isolated while automatically stripping main-site session cookies.
   - When a remote Single-Node configures neither option, previews stay disabled by default (`preview_mode: disabled`); multi-instance Cloud (`--form=cloud`) strictly requires a separate apex domain (`eTLD+1`) for `MOCHY_PREVIEW_DOMAIN`.
 
-<a id="接入-oidc"></a>
-
 ## OIDC Setup
 
 Start here for multi-user deployments (single-node with OIDC or multi-instance cloud). The example below serves both the web UI and API from a single HTTPS origin — replace the example domains and client ID with your own values.
@@ -111,8 +101,6 @@ auth:
 ```
 
 > Note: OIDC (`auth.enabled: true`) and built-in password mode (`MOCHY_PASSWORD`) are mutually exclusive — do not enable both. The frontend detects the active login mode automatically via `/api/capabilities` without rebuilding.
-
-<a id="云端部署"></a>
 
 ## Cloud Deployment
 
@@ -140,8 +128,6 @@ Stop the stack with `docker compose -p mochy -f docs/compose.yaml down` (the nam
 
 Multiple instances share PostgreSQL, S3, the root key, and OIDC configuration, while each instance keeps its own local volume and listen port.
 
-<a id="通过反向代理直传-s3"></a>
-
 ### Direct S3 Transfers Behind a Reverse Proxy
 
 When single-node or cloud deployments use S3, you can expose a dedicated HTTPS origin for browsers and model providers. The bucket stays private while clients upload and download via short-lived signed URLs without routing file bytes through the application server. No proxy is needed by default. For the complete L0–L3 tiered architecture (including Caddy/Nginx, Cloudflare Worker, AWS CloudFront OAC/Lambda@Edge templates, and the 10-second `--check-delivery` self-check), see the [Tiered File Delivery Guide](file-delivery.md).
@@ -153,8 +139,6 @@ By default, the SDK signs against `blob_url`. `presign_endpoint` selects a diffe
 - Use only a trusted dedicated reverse proxy with a fixed upstream and verified upstream TLS. Restore the exact `Host` header signed by the SDK (including non-default ports): path-style buckets keep the bucket name in the path, while virtual-hosted buckets place it in `Host` (e.g., `bucket.s3.example.com`). Never pick the upstream from a client-supplied `Host`.
 - Forward `GET`/`PUT` paths (preserving percent-encoding), full query strings, bodies, and signed headers (including length, content type, and checksum headers) verbatim, and preserve download response headers. Never rewrite paths, re-sign, or redirect. Configure CORS for your app origin allowing preflight and required upload headers.
 - Let object storage verify every signature. Disable proxy caching so expired signatures cannot keep serving files. Treat full signed URLs as temporary bearer tokens and strip query strings, auth headers, and bodies from proxy, upstream, and monitoring logs.
-
-<a id="检查服务"></a>
 
 ## Verifying the Service
 
@@ -174,13 +158,9 @@ The first endpoint should return `"ready":true`. The second returns `form` and `
 
 When using OIDC, verify `identity` is `"oidc"`, then proxy the full site over HTTPS to `http://127.0.0.1:52538` preserving paths, streaming responses, and WebSockets (if you also configure a wildcard `preview_domain` for sandbox previews, point that wildcard proxy directly to port `52538` on the `mochy` container). Open the site, verify redirect to your IdP and login back into Mochy, then upload and download a test file.
 
-<a id="从源码构建"></a>
-
 ## Building from Source
 
 To modify Mochy or build from source, clone a clean working tree and install Go 1.26+, Bun 1.3.14, and Node.js 22.12+. Run all commands below from the repository root.
-
-<a id="源码构建桌面版"></a>
 
 ### Build the Desktop App from Source
 
@@ -202,8 +182,6 @@ scripts/desktop/build.sh dev dist/desktop linux/amd64
 ```sh
 scripts/desktop/build.sh dev dist/desktop windows/amd64
 ```
-
-<a id="源码启动单机服务"></a>
 
 ### Run the Single-Node Server from Source
 

@@ -50,9 +50,10 @@ type controller struct {
 	onMetrics     func(http.Handler)
 
 	// Injectable hooks for deterministic tests.
-	probeFn   func(context.Context, string) error
-	confirmFn func(title, action, msgOne, msgMany, msgUnknown string, onConfirm func())
-	bootLocal func(ctx context.Context, onReady func(base string, ticket func() string, runs func(context.Context) (int, error))) (domain.StopReason, error)
+	probeFn      func(context.Context, string) error
+	confirmFn    func(title, action, msgOne, msgMany, msgUnknown string, onConfirm func())
+	bootLocal    func(ctx context.Context, onReady func(base string, ticket func() string, runs func(context.Context) (int, error))) (domain.StopReason, error)
+	systemLocale func() desktopLocale
 
 	opMu sync.Mutex // serializes mode/server transitions and shutdown
 
@@ -100,17 +101,29 @@ func newController(parent context.Context, cfg config, stateDir, cliDir, defWebU
 	}
 	c.initAuthHandoff()
 	c.bootLocal = c.runLocalServer
+	c.systemLocale = func() desktopLocale {
+		return resolveDesktopLocale("", os.Getenv, osPreferredLanguage)
+	}
 	return c
 }
 
-func (c *controller) syncWebLocale(loc desktopLocale, pref string) {
+func (c *controller) resolveSystemLocale() desktopLocale {
+	if c.systemLocale != nil {
+		return c.systemLocale()
+	}
+	return resolveDesktopLocale("", os.Getenv, osPreferredLanguage)
+}
+
+func (c *controller) syncWebLocale(_ desktopLocale, pref string) {
 	wantedPref, ok := normalizeLocalePref(pref)
 	if !ok {
 		wantedPref = "system"
 	}
 	wantedStored := ""
+	effectiveLoc := c.resolveSystemLocale()
 	if wantedPref != "system" {
 		wantedStored = wantedPref
+		effectiveLoc = desktopLocale(wantedPref)
 	}
 
 	c.mu.Lock()
@@ -122,17 +135,17 @@ func (c *controller) syncWebLocale(loc desktopLocale, pref string) {
 			slog.Warn("desktop: save locale", "err", err)
 		}
 	}
-	c.w.setLocale(loc, wantedPref)
+	c.w.setLocale(effectiveLoc, wantedPref)
 	mode := c.activeMode
 	onCard := c.curCard.active
 	c.mu.Unlock()
 
-	if prevLoc != loc {
+	if prevLoc != effectiveLoc {
 		if mode == modeLocal && !onCard {
-			c.w.updateWindowTitle(windowTitleForLocale(loc, modeLocal, "", "", false, ""))
+			c.w.updateWindowTitle(windowTitleForLocale(effectiveLoc, modeLocal, "", "", false, ""))
 		}
 		c.syncMenus()
-	} else if changedState {
+	} else {
 		c.w.pushAllFrameSnapshots()
 	}
 }

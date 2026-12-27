@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { clearAccountCaches, readAppStorage } from '@/shared/lib/storage/appStorage'
+import {
+  clearAccountCaches,
+  getAppStorageKey,
+  readAppStorage,
+} from '@/shared/lib/storage/appStorage'
 import { en } from './messages/en'
 import { zhCN, type MessageKey } from './messages/zh-CN'
 import {
@@ -120,10 +124,11 @@ describe('shared i18n foundation', () => {
     window.addEventListener('mochy:set-locale', echoSpy)
     try {
       // Simulate another tab updating localStorage
-      localStorage.setItem('eino_flow_ui:v1:locale', 'en')
+      const scopedLocaleKey = getAppStorageKey('locale')
+      localStorage.setItem(scopedLocaleKey, 'en')
       window.dispatchEvent(
         new StorageEvent('storage', {
-          key: 'eino_flow_ui:v1:locale',
+          key: scopedLocaleKey,
           newValue: 'en',
         })
       )
@@ -145,6 +150,35 @@ describe('shared i18n foundation', () => {
       expect(echoSpy).not.toHaveBeenCalled()
     } finally {
       window.removeEventListener('mochy:set-locale', echoSpy)
+    }
+  })
+
+  it('treats desktop host shell.json and OS locale as authoritative regardless of localStorage or navigator.languages', () => {
+    const win = window as Window & {
+      __mochyDesktopLocale?: { locale?: string; localePref?: string }
+    }
+    try {
+      Object.defineProperty(navigator, 'languages', {
+        configurable: true,
+        value: ['en-US'],
+      })
+      localStorage.setItem(getAppStorageKey('locale'), 'en')
+      win.__mochyDesktopLocale = { locale: 'zh-CN', localePref: 'system' }
+
+      initLocale()
+      expect(localePreference.value).toBe('system')
+      expect(locale.value).toBe('zh-CN')
+      expect(readAppStorage('locale')).toBe('system')
+
+      setLocalePreference('en')
+      expect(locale.value).toBe('en')
+
+      // Switching back to system in desktop mode uses the host OS locale rather than navigator.languages
+      setLocalePreference('system')
+      expect(locale.value).toBe('zh-CN')
+    } finally {
+      delete win.__mochyDesktopLocale
+      initLocale()
     }
   })
 

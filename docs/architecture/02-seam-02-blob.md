@@ -202,7 +202,7 @@ host 拒绝 `form=cloud` 搭配 `localfs`，原因是多台机器之间不共享
 
 - 只有一个 aws-sdk-go-v2 原生 client，不用 gocloud（D-mp43-1）。blob URL 带 `prefix=` 时，所有调用（Put、分段上传、Get、Stat、Delete、List、签名 GET 和 PUT）都经同一个 `key()` 拼上前缀，List 返回的 key 去掉前缀（code:platform#55）。
 - 配了 `presign_endpoint` 时，签名用的 client 由主 client 的 Options 克隆，只换 BaseEndpoint；Put、Get、签名 GET 前的 Stat 都走内网端点（commits-1#17）。
-- 配了 `presign_public_origin` 时，SDK 签完才替换交付给客户端的协议、主机和端口，代理回源时恢复签名用的 Host。任一选项非空都声明 `PublicURLReachable` 为真。见[反向代理配置](../quickstart.md#通过反向代理直传-s3)。
+- 配了 `presign_public_origin` 时，SDK 签完才替换交付给客户端的协议、主机和端口，代理回源时恢复签名用的 Host。任一选项非空都声明 `PublicURLReachable` 为真。见[反向代理配置](../quickstart.zh-CN.md#通过反向代理直传-s3)。
 - blob URL 接受的参数和旧 gocloud 的对照见 D-mp43-2，其余参数打开时报错。凭据只走 AWS 默认链。
 - 写入省略 `If-None-Match:*`，校验不符（`BadDigest` / `XAmzContentChecksumMismatch` / `InvalidDigest`）映射为 `ErrMismatch`，其余交由 SDK 默认重试策略处理。
 - 不超过 20MB 的对象先在内存里校验再发；更大的分段上传，每段 8MiB（D-mp43-4）。

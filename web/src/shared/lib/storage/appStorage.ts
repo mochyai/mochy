@@ -121,6 +121,8 @@ export const clearAccountCaches = () => {
 const toScopedKey = (key: AppStorageKey): string =>
   `${STORAGE_NAMESPACE}:v${STORAGE_VERSION}:${KEY_MAP[key]}`
 
+export const getAppStorageKey = (key: AppStorageKey): string => toScopedKey(key)
+
 const safeGetItem = (storage: Storage, key: string): string | null => {
   try {
     return storage.getItem(key)

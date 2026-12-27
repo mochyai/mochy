@@ -10,17 +10,26 @@
       ;(function () {
         var dark = matchMedia('(prefers-color-scheme: dark)').matches
         var lang = ''
+        if (typeof window !== 'undefined' && window.__mochyDesktopLocale) {
+          var hostSeed = window.__mochyDesktopLocale
+          if (hostSeed.localePref === 'zh-CN' || hostSeed.localePref === 'en') {
+            lang = hostSeed.localePref
+          } else if (
+            hostSeed.localePref === 'system' &&
+            (hostSeed.locale === 'zh-CN' || hostSeed.locale === 'en')
+          ) {
+            lang = hostSeed.locale
+          }
+        }
         try {
           var stored = localStorage.getItem('eino_flow_ui:v1:theme')
           if (stored === 'light' || stored === 'dark') dark = stored === 'dark'
-          var storedLocale = localStorage.getItem('eino_flow_ui:v1:locale')
-          if (storedLocale === 'zh-CN' || storedLocale === 'en') lang = storedLocale
+          if (!lang) {
+            var storedLocale = localStorage.getItem('eino_flow_ui:v1:locale')
+            if (storedLocale === 'zh-CN' || storedLocale === 'en') lang = storedLocale
+          }
         } catch (e) {
           // No storage: follow the system, as the store does.
-        }
-        if (!lang && typeof window !== 'undefined' && window.__mochyDesktopLocale) {
-          var hostPref = window.__mochyDesktopLocale.localePref
-          if (hostPref === 'zh-CN' || hostPref === 'en') lang = hostPref
         }
         if (!lang) {
           var list = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]) || []

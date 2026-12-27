@@ -1,5 +1,5 @@
 import { computed, readonly, ref } from 'vue'
-import { readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
+import { getAppStorageKey, readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
 import { en } from './messages/en'
 import { zhCN, type MessageKey, type ZhMessages } from './messages/zh-CN'
 import type { AppLocale, ExtractParams, LocalePreference, TranslationParams } from './types'
@@ -23,7 +23,7 @@ type WindowWithDesktopLocale = Window & {
   __mochyDesktopLocale?: DesktopLocaleSeed
 }
 
-const LOCALE_STORAGE_SCOPED_KEY = 'eino_flow_ui:v1:locale'
+const LOCALE_STORAGE_SCOPED_KEY = getAppStorageKey('locale')
 
 const CATALOGS: Record<AppLocale, Record<MessageKey, string>> = {
   'zh-CN': zhCN,
@@ -61,10 +61,6 @@ export const resolveSystemLocale = (
     const resolved = resolveLocaleTag(candidate)
     if (resolved) return resolved
   }
-  if (typeof window !== 'undefined') {
-    const hostLoc = (window as WindowWithDesktopLocale).__mochyDesktopLocale?.locale
-    if (isAppLocale(hostLoc)) return hostLoc
-  }
   return 'en'
 }
 
@@ -73,15 +69,25 @@ const readDesktopLocaleSeed = (): DesktopLocaleSeed | undefined =>
     ? (window as WindowWithDesktopLocale).__mochyDesktopLocale
     : undefined
 
+// Authoritative desktop host snapshot (shell.json + OS language). When present,
+// desktop shell state takes precedence over localStorage and navigator.languages.
+let desktopHostSeed: DesktopLocaleSeed | null = null
+
+const resolveEffectiveSystemLocale = (): AppLocale => {
+  const hostLoc = desktopHostSeed?.locale ?? readDesktopLocaleSeed()?.locale
+  if (isAppLocale(hostLoc)) return hostLoc
+  return resolveSystemLocale()
+}
+
 const readStoredPreference = (): LocalePreference => {
+  const hostPref = desktopHostSeed?.localePref ?? readDesktopLocaleSeed()?.localePref
+  if (isLocalePreference(hostPref)) return hostPref
   const saved = readAppStorage('locale')
-  if (isLocalePreference(saved)) return saved
-  const hostPref = readDesktopLocaleSeed()?.localePref
-  return isLocalePreference(hostPref) ? hostPref : 'system'
+  return isLocalePreference(saved) ? saved : 'system'
 }
 
 const localePreferenceRef = ref<LocalePreference>('system')
-const systemLocaleRef = ref<AppLocale>(resolveSystemLocale())
+const systemLocaleRef = ref<AppLocale>(resolveEffectiveSystemLocale())
 
 export const localePreference = readonly(localePreferenceRef)
 export const locale = computed<AppLocale>(() =>
@@ -99,7 +105,7 @@ const applyDocumentLocale = (nextLocale: AppLocale = locale.value): void => {
 let listenersInstalled = false
 
 const handleSystemLanguageChange = (): void => {
-  systemLocaleRef.value = resolveSystemLocale()
+  systemLocaleRef.value = resolveEffectiveSystemLocale()
   if (localePreferenceRef.value === 'system') {
     applyDocumentLocale()
   }
@@ -110,13 +116,14 @@ const handleCrossTabStorage = (event: StorageEvent): void => {
   localePreferenceRef.value = isLocalePreference(event.newValue)
     ? event.newValue
     : readStoredPreference()
-  systemLocaleRef.value = resolveSystemLocale()
+  systemLocaleRef.value = resolveEffectiveSystemLocale()
   applyDocumentLocale()
 }
 
 const handleDesktopHostLocale = (event: Event): void => {
   const detail = (event as CustomEvent<DesktopLocaleSeed>).detail
   if (!detail) return
+  desktopHostSeed = detail
   if (isLocalePreference(detail.localePref)) {
     const saved = readAppStorage('locale')
     if (saved === null || saved !== detail.localePref) {
@@ -124,10 +131,7 @@ const handleDesktopHostLocale = (event: Event): void => {
     }
     localePreferenceRef.value = detail.localePref
   }
-  systemLocaleRef.value =
-    localePreferenceRef.value === 'system' && isAppLocale(detail.locale)
-      ? detail.locale
-      : resolveSystemLocale()
+  systemLocaleRef.value = resolveEffectiveSystemLocale()
   applyDocumentLocale()
 }
 
@@ -140,12 +144,15 @@ const ensureListeners = (): void => {
 }
 
 export const initLocale = (): void => {
+  desktopHostSeed = readDesktopLocaleSeed() ?? null
   localePreferenceRef.value = readStoredPreference()
-  const seed = readDesktopLocaleSeed()
-  systemLocaleRef.value =
-    localePreferenceRef.value === 'system' && isAppLocale(seed?.locale)
-      ? seed.locale
-      : resolveSystemLocale()
+  if (isLocalePreference(desktopHostSeed?.localePref)) {
+    const saved = readAppStorage('locale')
+    if (saved !== desktopHostSeed.localePref) {
+      writeAppStorage('locale', desktopHostSeed.localePref)
+    }
+  }
+  systemLocaleRef.value = resolveEffectiveSystemLocale()
   ensureListeners()
   applyDocumentLocale()
 }
@@ -154,7 +161,7 @@ export const setLocalePreference = (next: LocalePreference): void => {
   localePreferenceRef.value = next
   writeAppStorage('locale', next)
   if (next === 'system') {
-    systemLocaleRef.value = resolveSystemLocale()
+    systemLocaleRef.value = resolveEffectiveSystemLocale()
   }
   applyDocumentLocale()
   if (typeof window !== 'undefined') {

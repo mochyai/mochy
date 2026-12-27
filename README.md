@@ -126,7 +126,7 @@ No model keys are needed before launching. Once Mochy opens, go to **Settings â†
 
 ### 1. Desktop (Local, Out of the Box)
 
-No development toolchain required. Includes embedded SQLite storage and local execution out of the box (to open in your regular browser, choose **Open in Browser** from the top-right desktop menu, macOS menu bar, or system tray).
+No development toolchain required. Includes embedded SQLite storage and local execution out of the box (to open in your regular browser, choose **Browser** from the top-right desktop menu, or **Open in Browser** from the macOS menu bar or system tray).
 
 - **macOS / Linux** (detects OS/architecture, verifies `SHA256SUMS`, installs, and launches):
 

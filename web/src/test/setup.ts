@@ -3,6 +3,7 @@ import { config } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, vi } from 'vitest'
 import { initLocale, setLocalePreference } from '@/shared/i18n'
+import { removeAppStorage } from '@/shared/lib/storage/appStorage'
 
 // jsdom has no web streams, and the vmThreads pool does not leak Node's in.
 globalThis.ReadableStream ??= ReadableStream as typeof globalThis.ReadableStream
@@ -88,9 +89,7 @@ const installLayoutMocks = () => {
 }
 
 const resetTestLocale = () => {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem('eino_flow_ui:v1:locale')
-  }
+  removeAppStorage('locale')
   initLocale()
   if (typeof navigator === 'undefined') {
     setLocalePreference('zh-CN')

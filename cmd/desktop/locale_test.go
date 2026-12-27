@@ -169,6 +169,7 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 	t.Parallel()
 	st := &shellState{Mode: modeLocal, ExecutorEnabled: true}
 	c, w := newTestController(t, st, "")
+	c.systemLocale = func() desktopLocale { return localeZhCN }
 	w.postMain = func(fn func()) { fn() }
 	w.base = "http://127.0.0.1:23456"
 	c.activeMode = modeLocal
@@ -201,11 +202,13 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 
 	// Untrusted / non-app origins (wails:// host page, external OIDC IdP, or while
 	// oneTime auth post / connection card is active) must NEVER overwrite shell.json.
+	// Send Locale:"en" with LocalePref:"system" so the valid call below also proves
+	// "system" resolves from the OS (localeZhCN) instead of trusting the WebView guess.
 	revertMsg, err := json.Marshal(frameAction{
 		Type:       frameActionMessageType,
 		Token:      tok,
 		Action:     "sync-locale",
-		Locale:     "zh-CN",
+		Locale:     "en",
 		LocalePref: "system",
 	})
 	if err != nil {
@@ -234,10 +237,14 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 	}
 
 	// Valid main-frame switch back to "system" clears persisted override in shell.json
-	// while keeping the active runtime locale reported by the WebView.
+	// and resolves the active locale from the OS rather than the WebView guess.
 	w.handleRawMessage(win, string(revertMsg), &application.OriginInfo{Origin: "http://127.0.0.1:23456", IsMainFrame: true})
 	loaded, err = loadOrInitShellState(c.stateDir, "")
 	if err != nil || loaded.Locale != "" || w.currentLocale() != localeZhCN {
 		t.Fatalf("system reset failed: err=%v state.Locale=%q current=%q", err, loaded.Locale, w.currentLocale())
+	}
+	snap = w.frameSnapshotFor(win, false, false)
+	if snap.Locale != localeZhCN || snap.LocalePref != "system" {
+		t.Fatalf("frameSnapshot after system reset = %+v", snap)
 	}
 }

@@ -33,11 +33,11 @@ irm https://raw.githubusercontent.com/mochyai/mochy/main/scripts/desktop/install
 
 也可以前往 [GitHub Releases](https://github.com/mochyai/mochy/releases/latest) 手动下载对应系统的安装包（`Mochy-Desktop-macos-arm64.zip`、`Mochy-Desktop-windows-x64.zip` 或 `Mochy-Desktop-linux-x64.tar.gz`）。
 
-桌面应用已内嵌前端页面与本机服务，无需另起进程。需要在浏览器中打开时，点击右上角桌面控制菜单里的「浏览器」，或在菜单栏（macOS）/ 系统托盘里选择「Open in Browser」。
+桌面应用已内嵌前端页面与本机服务，无需另起进程。需要在浏览器中打开时，点击右上角桌面控制菜单里的「浏览器」，或在菜单栏（macOS）/ 系统托盘里选择「在浏览器中打开」。
 
 ### 卸载与保留数据
 
-**关窗不会自动退出后台服务。** 卸载、备份或恢复前，等任务完成，从菜单栏（macOS）或系统托盘选择「Quit Mochy」（或按 `Cmd+Q` / `Ctrl+Q`），等应用完全退出。
+**关窗不会自动退出后台服务。** 卸载、备份或恢复前，等任务完成，从菜单栏（macOS）或系统托盘选择「退出 Mochy」（或按 `Cmd+Q` / `Ctrl+Q`），等应用完全退出。
 
 卸载时，只删除应用本身，本地对话和附件会保留，重装后沿用原数据目录即可：
 

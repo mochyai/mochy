@@ -16,6 +16,8 @@ const ASSETS = resolve(ROOT, 'docs/assets')
 const FONT =
   "&#39;Plus Jakarta Sans&#39;, -apple-system, BlinkMacSystemFont, &#39;PingFang SC&#39;, &#39;Hiragino Sans GB&#39;, &#39;Noto Sans CJK SC&#39;, &#39;Microsoft YaHei&#39;, sans-serif"
 const TABULAR = 'font-variant-numeric="tabular-nums" style="font-variant-numeric:tabular-nums"'
+const esc = (s) =>
+  String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const THEMES = {
   light: {
@@ -193,39 +195,39 @@ function renderBenchmark(theme, locale) {
           : `<rect x="${item.x}" y="101.5" width="10" height="10" rx="3" fill="${item.kind === 'pass' ? t.pass : t.otherOnly}"/>`
       const fill = item.kind === 'none' ? t.ink3 : t.ink2
       const weight = item.kind === 'none' ? '400' : '500'
-      return `${box}<text x="${item.x + 14}" y="111" text-anchor="start" fill="${fill}" font-family="${FONT}" font-size="12" font-weight="${weight}">${item.label}</text>`
+      return `${box}<text x="${item.x + 14}" y="111" text-anchor="start" fill="${fill}" font-family="${FONT}" font-size="12" font-weight="${weight}">${esc(item.label)}</text>`
     })
     .join('')
 
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 458" width="960" height="458" role="img" aria-label="${copy.aria}">` +
-    `<title>${copy.title}</title>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 458" width="960" height="458" role="img" aria-label="${esc(copy.aria)}">` +
+    `<title>${esc(copy.title)}</title>` +
     (t.cardRim ? `<defs>${cardRimDef(id)}</defs>` : '') +
     `<rect x="0" y="0" width="960" height="458" rx="20" fill="${t.bg}"/>` +
-    `<text x="36" y="58" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="26" font-weight="600" letter-spacing="-0.025em">${copy.title}</text>` +
+    `<text x="36" y="58" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="26" font-weight="600" letter-spacing="-0.025em">${esc(copy.title)}</text>` +
     `<line x1="464" y1="100" x2="464" y2="400" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
-    `<text x="36" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${copy.overall}<tspan fill="${t.ink3}" font-size="13" font-weight="400">${copy.tasks81}</tspan></text>` +
+    `<text x="36" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.overall)}<tspan fill="${t.ink3}" font-size="13" font-weight="400">${esc(copy.tasks81)}</tspan></text>` +
     `<text x="36" y="142" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13" font-weight="600" ${TABULAR}>Mochy<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.accentText}" font-size="14" font-weight="600">47</tspan><tspan fill="${t.ink3}" font-size="12.5" font-weight="400">/81</tspan></text>` +
     `<text x="36" y="182" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="36" font-weight="600" letter-spacing="-0.025em" ${TABULAR}>58.0<tspan dx="2" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink2}">%</tspan></text>` +
     `<text x="180" y="177" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="14" font-weight="400">vs</text>` +
     `<text x="220" y="142" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>Claude Code<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.ink2}" font-size="14" font-weight="600">46</tspan><tspan fill="${t.ink3}" font-size="12.5" font-weight="400">/81</tspan></text>` +
     `<text x="220" y="182" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="36" font-weight="600" letter-spacing="-0.025em" ${TABULAR}>56.8<tspan dx="2" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink3}">%</tspan></text>` +
     `<line x1="36" y1="206" x2="428" y2="206" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
-    `<text x="36" y="234" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">SWE-bench Verified<tspan fill="${t.ink3}" font-size="13" font-weight="400">${copy.tasks20}</tspan></text>` +
+    `<text x="36" y="234" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">SWE-bench Verified<tspan fill="${t.ink3}" font-size="13" font-weight="400">${esc(copy.tasks20)}</tspan></text>` +
     `<text x="36" y="263.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">Mochy</text>` +
     `<rect x="132" y="248" width="158.1" height="22" rx="4" fill="${t.accent}"/>` +
     `<text x="300.1" y="263.5" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>85.0%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">17/20</tspan></text>` +
     `<text x="36" y="295.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400">Claude Code</text>` +
     `<rect x="132" y="280" width="148.8" height="22" rx="4" fill="${t.barMuted}" fill-opacity="${t.barMutedOp}"/>` +
     `<text x="290.8" y="295.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>80.0%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">16/20</tspan></text>` +
-    `<text x="36" y="330" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">Terminal-Bench 4.1<tspan fill="${t.ink3}" font-size="13" font-weight="400">${copy.tasks61}</tspan></text>` +
+    `<text x="36" y="330" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">Terminal-Bench 4.1<tspan fill="${t.ink3}" font-size="13" font-weight="400">${esc(copy.tasks61)}</tspan></text>` +
     `<text x="36" y="359.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">Mochy</text>` +
     `<rect x="132" y="344" width="91.48" height="22" rx="4" fill="${t.accent}"/>` +
     `<text x="233.48" y="359.5" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>49.2%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">30/61</tspan></text>` +
     `<text x="36" y="391.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400">Claude Code</text>` +
     `<rect x="132" y="376" width="91.48" height="22" rx="4" fill="${t.barMuted}" fill-opacity="${t.barMutedOp}"/>` +
     `<text x="233.48" y="391.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>49.2%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">30/61</tspan></text>` +
-    `<text x="500" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${copy.matrixTitle}</text>` +
+    `<text x="500" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.matrixTitle)}</text>` +
     legendSvg +
     `<text x="500" y="146" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">Mochy</text>` +
     `<text x="696" y="146" text-anchor="end" fill="${t.accentText}" font-family="${FONT}" font-size="13" font-weight="600" ${TABULAR}>47/81</text>` +
@@ -234,7 +236,7 @@ function renderBenchmark(theme, locale) {
     renderMatrix(MOCHY_MATRIX, 500, t) +
     renderMatrix(CLAUDE_MATRIX, 728, t) +
     `<text x="500" y="392" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12.5" font-weight="400" ${TABULAR}>${copy.summary(t)}</text>` +
-    `<text x="36" y="434" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${copy.footer}</text>` +
+    `<text x="36" y="434" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${esc(copy.footer)}</text>` +
     cardBorder(t, id, 960, 458) +
     `</svg>`
   )
@@ -272,26 +274,26 @@ function renderCloudResilience(theme, locale) {
   const cardsSvg = copy.cards
     .map(
       (c) =>
-        `<text x="${c.x}" y="176" text-anchor="start" fill="${c.accent ? t.accentText : t.ink}" font-family="${FONT}" font-size="40" font-weight="600" letter-spacing="-0.03em" ${TABULAR}>${c.val}<tspan dx="${c.dx}" font-size="18" font-weight="500" letter-spacing="0" fill="${t.ink2}">${c.unit}</tspan></text>` +
-        `<text x="${c.x}" y="208" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="500">${c.title}</text>` +
-        `<text x="${c.x}" y="230" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>${c.desc}</text>`
+        `<text x="${c.x}" y="176" text-anchor="start" fill="${c.accent ? t.accentText : t.ink}" font-family="${FONT}" font-size="40" font-weight="600" letter-spacing="-0.03em" ${TABULAR}>${esc(c.val)}<tspan dx="${c.dx}" font-size="18" font-weight="500" letter-spacing="0" fill="${t.ink2}">${esc(c.unit)}</tspan></text>` +
+        `<text x="${c.x}" y="208" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="500">${esc(c.title)}</text>` +
+        `<text x="${c.x}" y="230" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>${esc(c.desc)}</text>`
     )
     .join('')
 
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 312" width="960" height="312" role="img" aria-label="${copy.title} — ${copy.subtitle}">` +
-    `<title>${copy.title}</title><desc>${copy.subtitle}</desc>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 312" width="960" height="312" role="img" aria-label="${esc(`${copy.title} — ${copy.subtitle}`)}">` +
+    `<title>${esc(copy.title)}</title><desc>${esc(copy.subtitle)}</desc>` +
     (t.cardRim ? `<defs>${cardRimDef(id)}</defs>` : '') +
     `<rect x="0" y="0" width="960" height="312" rx="20" fill="${t.bg}"/>` +
-    `<text x="36" y="54" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="22" font-weight="600" letter-spacing="-0.02em">${copy.title}</text>` +
-    `<text x="36" y="78" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="14" font-weight="400" ${TABULAR}>${copy.subtitle}</text>` +
+    `<text x="36" y="54" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="22" font-weight="600" letter-spacing="-0.02em">${esc(copy.title)}</text>` +
+    `<text x="36" y="78" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="14" font-weight="400" ${TABULAR}>${esc(copy.subtitle)}</text>` +
     `<line x1="36" y1="98" x2="924" y2="98" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
     `<line x1="249" y1="130" x2="249" y2="236" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
     `<line x1="480" y1="130" x2="480" y2="236" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
     `<line x1="711" y1="130" x2="711" y2="236" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
     cardsSvg +
     `<line x1="36" y1="262" x2="924" y2="262" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
-    `<text x="36" y="286" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${copy.footer}</text>` +
+    `<text x="36" y="286" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${esc(copy.footer)}</text>` +
     cardBorder(t, id, 960, 312) +
     `</svg>`
   )
@@ -353,24 +355,24 @@ function renderContextAndFork(theme, locale) {
     (t.cardRim ? cardRimDef(id) : '')
 
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-label="${copy.title}">` +
-    `<title>${copy.title}</title><defs>${defs}</defs>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-label="${esc(copy.title)}">` +
+    `<title>${esc(copy.title)}</title><defs>${defs}</defs>` +
     `<rect x="0" y="0" width="960" height="420" rx="20" fill="${t.bg}"/>` +
-    `<text x="36" y="58" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="26" font-weight="600" letter-spacing="-0.025em">${copy.title}</text>` +
+    `<text x="36" y="58" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="26" font-weight="600" letter-spacing="-0.025em">${esc(copy.title)}</text>` +
     `<line x1="496" y1="100" x2="496" y2="355" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
-    `<text x="36" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${copy.leftTitle}</text>` +
+    `<text x="36" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.leftTitle)}</text>` +
     `<rect x="${copy.key1X}" y="101" width="9.5" height="9.5" rx="2" fill="${t.s1Fill}" fill-opacity="${t.s1FillOp}"/>` +
     `<g clip-path="url(#${id}-key-s1-clip)"><rect x="${copy.key1X}" y="101" width="9.5" height="9.5" fill="${t.hatchWash}" fill-opacity="${t.hatchWashOp}"/><rect x="${copy.key1X}" y="101" width="9.5" height="9.5" fill="url(#${id}-ctx-hatch)"/></g>` +
     `<rect x="${copy.key1X}" y="101" width="9.5" height="9.5" rx="2" fill="none" stroke="${t.s1Fill}" stroke-opacity="${t.s1StrokeOp}" stroke-width="0.8"/>` +
-    `<text x="${copy.key1X + 14}" y="110.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="12" font-weight="500">${copy.key1Label}</text>` +
+    `<text x="${copy.key1X + 14}" y="110.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="12" font-weight="500">${esc(copy.key1Label)}</text>` +
     `<rect x="${copy.key2X}" y="101" width="9.5" height="9.5" rx="2" fill="${t.s2Fill}" fill-opacity="${t.s2KeyOp}" stroke="${t.s2Stroke}" stroke-opacity="0.45" stroke-width="1"/>` +
-    `<text x="${copy.key2X + 13.5}" y="110.5" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400">${copy.key2Label}</text>` +
+    `<text x="${copy.key2X + 13.5}" y="110.5" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400">${esc(copy.key2Label)}</text>` +
     `<line x1="243.06" y1="133" x2="243.06" y2="155" stroke="${t.ink3}" stroke-opacity="0.72" stroke-width="1.1" stroke-dasharray="3 2.5"/>` +
     `<line x1="172.31" y1="141" x2="238.06" y2="141" stroke="${t.ink2}" stroke-opacity="0.78" stroke-width="1.2"/>` +
     `<polygon points="167.31,141 173.81,137.8 173.81,144.2" fill="${t.ink2}" fill-opacity="0.82"/>` +
     `<polygon points="243.06,141 236.56,137.8 236.56,144.2" fill="${t.ink2}" fill-opacity="0.82"/>` +
     `<rect x="${copy.badgeX}" y="132" width="${copy.badgeW}" height="18" fill="${t.bg}"/>` +
-    `<text x="205.19" y="145.5" text-anchor="middle" fill="${t.ink}" font-family="${FONT}" font-size="12.5" font-weight="600" ${TABULAR}>${copy.badgeLabel}</text>` +
+    `<text x="205.19" y="145.5" text-anchor="middle" fill="${t.ink}" font-family="${FONT}" font-size="12.5" font-weight="600" ${TABULAR}>${esc(copy.badgeLabel)}</text>` +
     `<line x1="158" y1="327" x2="397.35" y2="327" stroke="${t.line}" stroke-opacity="${t.axisOp}" stroke-width="1"/>` +
     `<line x1="158" y1="327" x2="158" y2="332" stroke="${t.line}" stroke-opacity="${t.axisOp}" stroke-width="1.25" stroke-linecap="round"/>` +
     `<text x="158" y="351" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>0</text>` +
@@ -388,20 +390,20 @@ function renderContextAndFork(theme, locale) {
     `<g clip-path="url(#${id}-s1clip-1)"><rect x="158" y="202" width="122.57" height="22" fill="${t.hatchWash}" fill-opacity="${t.hatchWashOp}"/><rect x="158" y="202" width="122.57" height="22" fill="url(#${id}-ctx-hatch)"/></g>` +
     `<path d="M 284.07 202 L 391.72 202 Q 395.72 202 395.72 206 L 395.72 220 Q 395.72 224 391.72 224 L 284.07 224 Q 282.57 224 282.57 222.5 L 282.57 203.5 Q 282.57 202 284.07 202 Z" fill="${t.s2Fill}" fill-opacity="${t.s2FillOp}" stroke="${t.s2Stroke}" stroke-opacity="${t.s2StrokeOp}" stroke-width="1"/>` +
     `<text x="405.72" y="217.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>9,932</text>` +
-    `<text x="36" y="261.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">${copy.mochyCoding}</text>` +
+    `<text x="36" y="261.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">${esc(copy.mochyCoding)}</text>` +
     `<path d="M 162 246 L 165.81 246 Q 167.31 246 167.31 247.5 L 167.31 266.5 Q 167.31 268 165.81 268 L 162 268 Q 158 268 158 264 L 158 250 Q 158 246 162 246 Z" fill="${t.accent}"/>` +
     `<path d="M 170.81 246 L 320.13 246 Q 324.13 246 324.13 250 L 324.13 264 Q 324.13 268 320.13 268 L 170.81 268 Q 169.31 268 169.31 266.5 L 169.31 247.5 Q 169.31 246 170.81 246 Z" fill="${t.accent}" fill-opacity="${t.mochyToolOp}" stroke="${t.accent}" stroke-opacity="${t.mochyToolStrokeOp}" stroke-width="1"/>` +
     `<text x="334.13" y="261.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>6,941</text>` +
     `<line x1="386.54" y1="251.5" x2="386.54" y2="261.2" stroke="${t.accentText}" stroke-width="1.65" stroke-linecap="round"/>` +
     `<path d="M 382.94 257.8 L 386.54 261.6 L 390.14 257.8" fill="none" stroke="${t.accentText}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>` +
-    `<text x="395.04" y="261.5" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>${copy.savedPct}</text>` +
-    `<text x="36" y="305.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">${copy.mochyChat}</text>` +
+    `<text x="395.04" y="261.5" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>${esc(copy.savedPct)}</text>` +
+    `<text x="36" y="305.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">${esc(copy.mochyChat)}</text>` +
     `<rect x="158" y="290" width="4" height="22" rx="2" fill="${t.accent}"/>` +
-    `<text x="171" y="306" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="17" font-weight="600" ${TABULAR}>0<tspan dx="3.5" font-size="13" font-weight="600" fill="${t.accentText}">${copy.zeroUnit}</tspan></text>` +
+    `<text x="171" y="306" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="17" font-weight="600" ${TABULAR}>0<tspan dx="3.5" font-size="13" font-weight="600" fill="${t.accentText}">${esc(copy.zeroUnit)}</tspan></text>` +
     `<line x1="167.31" y1="133" x2="167.31" y2="243" stroke="${t.accent}" stroke-width="1.35" stroke-dasharray="5 3.5"/>` +
-    `<text x="532" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${copy.rightTitle}</text>` +
+    `<text x="532" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.rightTitle)}</text>` +
     `<text x="532" y="224" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="48" font-weight="600" letter-spacing="-0.03em" ${TABULAR}>46.6<tspan dx="2" font-size="23" font-weight="500" letter-spacing="0" fill="${t.ink2}">×</tspan></text>` +
-    `<text x="532" y="254" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${copy.diskLabel}</text>` +
+    `<text x="532" y="254" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.diskLabel)}</text>` +
     `<path d="M 741 158 L 787 158 Q 792 158 792 163 L 792 327 L 736 327 L 736 163 Q 736 158 741 158 Z" fill="${t.barMuted}" fill-opacity="${t.barMutedOp}"/>` +
     `<g clip-path="url(#${id}-vcol-clip)"><rect x="736" y="158" width="56" height="164.5" fill="${t.hatchWash}" fill-opacity="${t.hatchWashOp}"/><rect x="736" y="158" width="56" height="164.5" fill="url(#${id}-ctx-hatch)"/></g>` +
     `<line x1="736" y1="322.5" x2="850" y2="322.5" stroke="${t.accent}" stroke-width="1.35" stroke-dasharray="5 3.5"/>` +
@@ -409,9 +411,9 @@ function renderContextAndFork(theme, locale) {
     `<line x1="728" y1="327" x2="914" y2="327" stroke="${t.line}" stroke-opacity="${t.axisOp}" stroke-width="1"/>` +
     `<text x="764" y="145" text-anchor="middle" fill="${t.ink2}" font-family="${FONT}" font-size="13.5" font-weight="500" ${TABULAR}>+26.6 MB</text>` +
     `<text x="878" y="309.5" text-anchor="middle" fill="${t.accentText}" font-family="${FONT}" font-size="14" font-weight="600" ${TABULAR}>+584 KB</text>` +
-    `<text x="764" y="351" text-anchor="middle" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400">${copy.tradFork}</text>` +
-    `<text x="878" y="351" text-anchor="middle" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">${copy.mochyFork}</text>` +
-    `<text x="36" y="392" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${copy.footer}</text>` +
+    `<text x="764" y="351" text-anchor="middle" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400">${esc(copy.tradFork)}</text>` +
+    `<text x="878" y="351" text-anchor="middle" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">${esc(copy.mochyFork)}</text>` +
+    `<text x="36" y="392" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${esc(copy.footer)}</text>` +
     cardBorder(t, id, 960, 420) +
     `</svg>`
   )
@@ -463,18 +465,18 @@ function renderMemoryScaling(theme, locale) {
 
   const sessionDx = isZh ? 2 : 0
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 456" width="960" height="456" role="img" aria-label="${copy.title}">` +
-    `<title>${copy.title}</title><defs>${defs}</defs>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 456" width="960" height="456" role="img" aria-label="${esc(copy.title)}">` +
+    `<title>${esc(copy.title)}</title><defs>${defs}</defs>` +
     `<rect x="0" y="0" width="960" height="456" rx="20" fill="${t.bg}"/>` +
-    `<text x="36" y="58" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="26" font-weight="600" letter-spacing="-0.025em">${copy.title}</text>` +
-    `<text x="36" y="114" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${copy.leftTitle}</text>` +
+    `<text x="36" y="58" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="26" font-weight="600" letter-spacing="-0.025em">${esc(copy.title)}</text>` +
+    `<text x="36" y="114" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.leftTitle)}</text>` +
     `<line x1="422" y1="104" x2="422" y2="392" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
     `<line x1="328" y1="134" x2="328" y2="157" stroke="${t.ink3}" stroke-opacity="0.72" stroke-width="1.1" stroke-dasharray="3 2.5"/>` +
     `<line x1="199.91" y1="142" x2="323" y2="142" stroke="${t.ink2}" stroke-opacity="0.78" stroke-width="1.2"/>` +
     `<polygon points="194.91,142 201.41,138.8 201.41,145.2" fill="${t.ink2}" fill-opacity="0.82"/>` +
     `<polygon points="328,142 321.5,138.8 321.5,145.2" fill="${t.ink2}" fill-opacity="0.82"/>` +
     `<rect x="${copy.badgeX}" y="133" width="${copy.badgeW}" height="18" fill="${t.bg}"/>` +
-    `<text x="261.46" y="146.5" text-anchor="middle" fill="${t.ink}" font-family="${FONT}" font-size="12.5" font-weight="600" ${TABULAR}>${copy.badgeLabel}</text>` +
+    `<text x="261.46" y="146.5" text-anchor="middle" fill="${t.ink}" font-family="${FONT}" font-size="12.5" font-weight="600" ${TABULAR}>${esc(copy.badgeLabel)}</text>` +
     `<text x="36" y="175.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400">Claude Code</text>` +
     `<rect x="130" y="160" width="198" height="22" rx="4" fill="${t.barMuted}" fill-opacity="${t.barMutedOp}"/>` +
     `<g clip-path="url(#${id}-sclip-0)"><rect x="194.91" y="160" width="133.09" height="22" fill="${t.hatchWash}" fill-opacity="${t.hatchWashOp}"/><rect x="194.91" y="160" width="133.09" height="22" fill="url(#${id}-single-hatch)"/></g>` +
@@ -488,24 +490,24 @@ function renderMemoryScaling(theme, locale) {
     `<line x1="194.91" y1="134" x2="194.91" y2="251" stroke="${t.accent}" stroke-width="1.35" stroke-dasharray="5 3.5"/>` +
     `<circle cx="194.91" cy="251" r="4" fill="${t.bg}" stroke="${t.accent}" stroke-width="2"/>` +
     `<line x1="36" y1="286" x2="386" y2="286" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
-    `<text x="36" y="322" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="12.5" font-weight="500" ${TABULAR}>Mochy<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.accentText}" font-size="15" font-weight="600">50</tspan><tspan dx="${sessionDx}" fill="${t.ink2}" font-size="12.5" font-weight="500">${copy.sessions50Unit}</tspan></text>` +
+    `<text x="36" y="322" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="12.5" font-weight="500" ${TABULAR}>Mochy<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.accentText}" font-size="15" font-weight="600">50</tspan><tspan dx="${sessionDx}" fill="${t.ink2}" font-size="12.5" font-weight="500">${esc(copy.sessions50Unit)}</tspan></text>` +
     `<text x="36" y="360" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="34" font-weight="600" letter-spacing="-0.025em" ${TABULAR}>121<tspan dx="4" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink2}">MB</tspan></text>` +
     `<text x="169" y="356" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="14" font-weight="400">vs</text>` +
-    `<text x="212" y="322" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12.5" font-weight="400" ${TABULAR}>Claude Code<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.ink}" font-size="15" font-weight="600">1</tspan><tspan dx="${sessionDx}" fill="${t.ink3}" font-size="12.5" font-weight="400">${copy.sessions1Unit}</tspan></text>` +
+    `<text x="212" y="322" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12.5" font-weight="400" ${TABULAR}>Claude Code<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.ink}" font-size="15" font-weight="600">1</tspan><tspan dx="${sessionDx}" fill="${t.ink3}" font-size="12.5" font-weight="400">${esc(copy.sessions1Unit)}</tspan></text>` +
     `<text x="212" y="360" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="34" font-weight="600" letter-spacing="-0.025em" ${TABULAR}>188<tspan dx="4" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink3}">MB</tspan></text>` +
     `<line x1="41" y1="379" x2="41" y2="389.5" stroke="${t.accentText}" stroke-width="1.65" stroke-linecap="round"/>` +
     `<path d="M 37.2 386 L 41 390 L 44.8 386" fill="none" stroke="${t.accentText}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>` +
-    `<text x="52" y="390" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13" font-weight="600" ${TABULAR}>${copy.saved50}</text>` +
-    `<text x="458" y="114" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${copy.rightTitle}</text>` +
+    `<text x="52" y="390" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13" font-weight="600" ${TABULAR}>${esc(copy.saved50)}</text>` +
+    `<text x="458" y="114" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.rightTitle)}</text>` +
     `<line x1="474" y1="366" x2="768" y2="366" stroke="${t.line}" stroke-opacity="${t.axisOp}" stroke-width="1"/>` +
     `<line x1="474" y1="366" x2="474" y2="371" stroke="${t.line}" stroke-opacity="${t.axisOp}" stroke-width="1.25" stroke-linecap="round"/>` +
-    `<text x="474" y="390" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${copy.ticks[0]}</text>` +
+    `<text x="474" y="390" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${esc(copy.ticks[0])}</text>` +
     `<line x1="535.89" y1="366" x2="535.89" y2="371" stroke="${t.line}" stroke-opacity="${t.axisOp}" stroke-width="1.25" stroke-linecap="round"/>` +
-    `<text x="535.89" y="390" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${copy.ticks[1]}</text>` +
+    `<text x="535.89" y="390" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${esc(copy.ticks[1])}</text>` +
     `<line x1="613.26" y1="366" x2="613.26" y2="371" stroke="${t.line}" stroke-opacity="${t.axisOp}" stroke-width="1.25" stroke-linecap="round"/>` +
-    `<text x="613.26" y="390" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${copy.ticks[2]}</text>` +
+    `<text x="613.26" y="390" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${esc(copy.ticks[2])}</text>` +
     `<line x1="768" y1="366" x2="768" y2="371" stroke="${t.accent}" stroke-width="1.4" stroke-linecap="round"/>` +
-    `<text x="768" y="390" text-anchor="middle" fill="${t.ink}" font-family="${FONT}" font-size="12" font-weight="600" ${TABULAR}>${copy.ticks[3]}</text>` +
+    `<text x="768" y="390" text-anchor="middle" fill="${t.ink}" font-family="${FONT}" font-size="12" font-weight="600" ${TABULAR}>${esc(copy.ticks[3])}</text>` +
     `<path d="M 474 353.69 C 494.63 337.54, 515.26 321.17, 535.89 305.23 C 561.68 285.3, 587.47 264.79, 613.26 246.27 C 664.84 209.24, 716.42 177.18, 768 142.63" fill="none" stroke="${t.claudeLine}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>` +
     `<path d="M 474 358.34 C 494.63 347.21, 515.26 335.14, 535.89 324.96 C 561.68 312.23, 587.47 301.79, 613.26 289.96 C 664.84 266.3, 716.42 241.79, 768 217.71" fill="none" stroke="${t.codexLine}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4"/>` +
     `<path d="M 474 361.96 C 494.63 361.74, 515.26 361.45, 535.89 361.3 C 561.68 361.11, 587.47 361, 613.26 360.87 C 664.84 360.61, 716.42 360.39, 768 360.15 L 768 366 L 474 366 Z" fill="url(#${id}-split-area-0)"/>` +
@@ -524,9 +526,9 @@ function renderMemoryScaling(theme, locale) {
     `<text x="782" y="364.65" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>Mochy<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.accentText}" font-weight="600">89 MB</tspan></text>` +
     `<text x="782" y="152.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>Claude Code<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.ink2}" font-weight="500">3.4 GB</tspan></text>` +
     `<text x="782" y="222.21" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>Codex CLI<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.ink2}" font-weight="500">2.3 GB</tspan></text>` +
-    `<text x="458" y="172" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="48" font-weight="600" letter-spacing="-0.03em" ${TABULAR}>38<tspan dx="2" font-size="23" font-weight="500" letter-spacing="0" fill="${t.ink2}">×</tspan><tspan dx="10" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink}">${copy.lessMem}</tspan></text>` +
-    `<text x="458" y="198" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>${copy.vsClaude}</text>` +
-    `<text x="36" y="432" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${copy.footer}</text>` +
+    `<text x="458" y="172" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="48" font-weight="600" letter-spacing="-0.03em" ${TABULAR}>38<tspan dx="2" font-size="23" font-weight="500" letter-spacing="0" fill="${t.ink2}">×</tspan><tspan dx="10" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink}">${esc(copy.lessMem)}</tspan></text>` +
+    `<text x="458" y="198" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>${esc(copy.vsClaude)}</text>` +
+    `<text x="36" y="432" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12" font-weight="400" ${TABULAR}>${esc(copy.footer)}</text>` +
     cardBorder(t, id, 960, 456) +
     `</svg>`
   )
