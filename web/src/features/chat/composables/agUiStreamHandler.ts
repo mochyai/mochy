@@ -13,6 +13,7 @@ import * as imageEvents from './agUiImageEvents'
 import { normalizeRunStartedImageParams } from '@/shared/models/imageCapabilities'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
 import { toRaw } from 'vue'
+import { t } from '@/shared/i18n'
 import type { AguiEvent } from '@/shared/types'
 import type { InboxEntry, RunStop } from '@/features/chat/wire'
 import type {
@@ -937,7 +938,8 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
         const errored = activeMsg
         errored.status = 'error'
         const errorMessage =
-          event.message || (event.code === 'image_undeliverable' ? '图片无法发送给模型' : '')
+          event.message ||
+          (event.code === 'image_undeliverable' ? t('chat.error.imageUndeliverable') : '')
         // The reply's line already says the request failed: the error as the server wrote it.
         errored.errorText = errorMessage
         // A run that ends in error shows it as its trouble's last attempt, on the

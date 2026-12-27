@@ -1,4 +1,5 @@
 import { inject, shallowRef, type App, type InjectionKey, type ShallowRef } from 'vue'
+import { t } from '@/shared/i18n'
 import type { AskUserAnswerPayload } from '@/features/chat/composables/askUserQuestion'
 import type { NativeAgentSelection } from '@/shared/types'
 import { findAskUserCard } from '@/features/chat/composables/useAskUserCard'
@@ -114,7 +115,7 @@ export function recordChatActions(source: ShellActions): ChatActions {
   // ids keep it stable). A turn that is not there is a difference, not a no-op.
   const queuedExists = (conversationId: string, localId: string) => {
     if (!store.findQueuedInput(conversationId, localId))
-      throw new Error(`回放找不到排队消息：${localId}`)
+      throw new Error(t('lab.replay.missingQueuedMessage', { id: localId }))
   }
   const actions: ChatActions = {
     sendMessage: turn(

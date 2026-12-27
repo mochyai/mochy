@@ -18,6 +18,7 @@ import type {
   SessionMessageInputPart,
   SessionMessagesResponse,
 } from '@/features/chat/wire'
+import { t } from '@/shared/i18n'
 import {
   chatApiClient,
   getRuntimeApiUrl,
@@ -163,12 +164,12 @@ const ADMISSION_CONFLICTS: Record<string, (threadId: string) => AguiEvent> = {
   RUN_ACTIVE: () => ({
     type: 'RUN_ERROR',
     code: 'RUN_ACTIVE',
-    message: '该会话正在运行，请等待完成或停止后再发送',
+    message: t('chat.error.runActive'),
   }),
   not_continuable: () => ({
     type: 'RUN_ERROR',
     code: 'nothing_to_continue',
-    message: '没有可继续的内容',
+    message: t('chat.error.nothingToContinue'),
   }),
   run_cancelled: (threadId) => ({
     type: 'RUN_FINISHED',

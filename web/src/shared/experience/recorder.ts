@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { ref } from 'vue'
 import { getRuntimeApiOrigin, getRuntimeApiUrl, isAuthEnabled } from '@/shared/api/base'
+import { t } from '@/shared/i18n'
 import { decorateTransport, transportFetch, type Transport } from '@/shared/api/transport'
 import { SseParser } from '@/shared/api/sse/parser'
 import type { SseMessage } from '@/shared/api/sse/types'
@@ -345,7 +346,7 @@ function persist(row: TurnRow) {
       if (!sealed.has(row.id)) return forget(row.id)
     })
     .catch((error: unknown) => {
-      recordingError.value = `录制暂存失败：${String(error)}`
+      recordingError.value = t('lab.recorder.stageFailed', { reason: String(error) })
     })
 }
 async function forget(id: string) {
@@ -362,7 +363,7 @@ let retryDelay = 0
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 function retryLater(reason: string) {
   retryDelay = Math.min(RETRY_MAX_MS, Math.max(1000, retryDelay * 2))
-  recordingError.value = `录制等待重传：${reason}`
+  recordingError.value = t('lab.recorder.retryWaiting', { reason })
   clearTimeout(retryTimer)
   retryTimer = setTimeout(() => void flushRecordings(), retryDelay)
 }
@@ -370,7 +371,7 @@ function retryLater(reason: string) {
 const retryable = (status: number) =>
   status === 401 || status === 408 || status === 429 || status >= 500
 const retryReason = (status: number) =>
-  status === 401 ? '登录已失效，重新登录后继续上传' : `HTTP ${status}`
+  status === 401 ? t('lab.recorder.authExpired') : `HTTP ${status}`
 
 let uploading = false
 // A trigger during an upload (a turn sealed meanwhile) runs once more after it.
@@ -420,7 +421,7 @@ export async function flushRecordings() {
       await forget(id)
       if (!response.ok) {
         refused = true
-        recordingError.value = `录制上传被服务端拒绝（HTTP ${response.status}）`
+        recordingError.value = t('lab.recorder.uploadRejected', { status: response.status })
       }
     }
     retryDelay = 0

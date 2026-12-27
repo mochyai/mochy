@@ -1,3 +1,5 @@
+import { t } from '@/shared/i18n'
+
 /**
  * How hard a model thinks before it answers: a word of the model's ladder, sent as it is,
  * or auto, which lets the model decide. A ladder may hold words of the user's own; these
@@ -23,7 +25,8 @@ export const AUTO = 'auto'
 export const defaultThinking: ThinkingLevel = 'high'
 
 /** A level in a few words, by the word that is sent: "思考 high", "思考 auto". */
-export const thinkingSummary = (level: ThinkingLevel): string => `思考 ${level}`
+export const thinkingSummary = (level: ThinkingLevel): string =>
+  t('chat.thinking.summary', { level })
 
 /** A word a ladder may name, as the server takes it. */
 export const LEVEL_WORD = /^[a-z0-9_-]{1,20}$/

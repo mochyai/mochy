@@ -1,4 +1,5 @@
 import { computed, reactive, ref, watch, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import type { AskUserAnswer, AskUserMeta } from '@/features/chat/types'
 import type { AskUserAnswerPayload } from '../api/chatApi'
 import { injectAskUserQuestion } from './askUserQuestion'
@@ -75,8 +76,9 @@ function registerAskUserCard(
 /** The mounted card that can take an answer now. Throws when there is none. */
 export function findAskUserCard(conversationId: string, toolCallId: string): AskUserCardAnswerer {
   const card = mountedCards.get(cardKey(conversationId, toolCallId))
-  if (!card) throw new Error(`回放找不到问答卡片：${toolCallId}`)
-  if (!card.answerable()) throw new Error(`回放时问答卡片不可作答：${toolCallId}`)
+  if (!card) throw new Error(t('lab.replay.missingAskUserCard', { id: toolCallId }))
+  if (!card.answerable())
+    throw new Error(t('lab.replay.unanswerableAskUserCard', { id: toolCallId }))
   return card
 }
 

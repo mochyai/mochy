@@ -20,6 +20,10 @@ const raw = {
   'accent.berry': 'Berry',
   'accent.iris': 'Iris',
   'accent.graphite': 'Graphite',
+  'common.vendor.doubao': 'Doubao',
+  'common.imageBackground.opaque': 'Opaque',
+  'common.imageBackground.transparent': 'Transparent',
+  'common.imageCount': '{count} images',
 } as const
 
 export const enCommon: ExactLocaleShape<typeof zhCommon, typeof raw> = raw

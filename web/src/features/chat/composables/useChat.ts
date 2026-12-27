@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { useAgentStore } from '@/features/agent/stores/agentStore'
 import { useModelCatalogStore } from '@/features/provider/stores/modelCatalogStore'
 import {
@@ -369,7 +370,7 @@ export function useChat() {
             conversationId,
             role: 'assistant',
             content: '',
-            errorText: '无权访问该会话',
+            errorText: t('chat.error.noConversationAccess'),
             timestamp: Date.now(),
             status: 'error',
           },
@@ -1132,7 +1133,7 @@ export function useChat() {
         if (detachedStreams.has(abortController.signal)) return
         if (result.error) {
           const reason = normalizeApiError(result.error).message
-          failAssistant('停止尚未确认：' + reason)
+          failAssistant(t('chat.error.stopUnconfirmed', { reason }))
           handler.forceClose()
         } else {
           handler.closeStopped()
@@ -1192,10 +1193,10 @@ export function useChat() {
       } else if (msgList && !raced) {
         const isForbidden = isApiClientError(error) && error.kind === 'forbidden'
         const errorText = isForbidden
-          ? '无权执行此操作'
+          ? t('chat.error.forbiddenAction')
           : isApiClientError(error) && error.message
             ? error.message
-            : '未知错误'
+            : t('chat.error.unknown')
 
         let handledAssistant = assistantFailureHandled
         for (const m of msgList) {

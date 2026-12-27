@@ -4,7 +4,7 @@ import { normalizeApiError } from '@/shared/api/errors'
 import { randomUUID } from '@/shared/utils/randomUUID'
 import { MAX_IMAGE_COUNT } from '@/shared/models/imageCapabilities'
 import {
-  CHAT_IMAGE_REFUSAL,
+  chatImageRefusal,
   isChatImageAttachment,
   normalizeComposerFile,
 } from '@/features/chat/utils/chatImages'
@@ -196,7 +196,7 @@ export function useComposerAttachments(options: {
       }
       const file = normalizeComposerFile(original, acceptsAnyFile.value)
       if (!file) {
-        selectionError.value = `${original.name}：${CHAT_IMAGE_REFUSAL}`
+        selectionError.value = `${original.name}：${chatImageRefusal()}`
         continue
       }
       const isImage = isChatImageAttachment({ mimeType: file.type })

@@ -9,6 +9,7 @@ import { extractUserAttachments } from '@/features/chat/mappers/sessionMappers'
 import { nodeView } from '@/features/chat/mappers/nodeView'
 import { isSameAttachment } from '@/features/chat/utils/imageQuote'
 import type { ImageAttachment, Message, QueuedInput } from '@/features/chat/types'
+import { t } from '@/shared/i18n'
 import { isApiClientError } from '@/shared/api/errors'
 import { recordedValue } from '@/shared/experience/recorder'
 import { legacyToSelection } from '@/shared/lib/legacyAgentSelection'
@@ -173,7 +174,7 @@ export function useSessionInbox() {
       const unreachable =
         isApiClientError(error) && (error.kind === 'network' || error.kind === 'timeout')
       if (valid(id, generation) && !unreachable)
-        store.inboxErrors[id] = '暂时无法确认排队状态，请重试'
+        store.inboxErrors[id] = t('chat.inbox.cannotConfirmQueue')
       return false
     }
   }
@@ -214,11 +215,11 @@ export function useSessionInbox() {
       ) {
         store.removeQueuedInput(id, item.localId)
         store.restoreToComposer(id, item.text, item.attachments)
-        store.inboxErrors[id] = '排队未成功，内容已退回输入框'
+        store.inboxErrors[id] = t('chat.inbox.queueRejectedRestored')
         return
       }
       current.status = 'uncertain'
-      current.error = '发送结果待确认，请重试；不会重复发送'
+      current.error = t('chat.inbox.sendUncertain')
       await reconcile(id, item.submissionId)
     }
   }
@@ -239,7 +240,7 @@ export function useSessionInbox() {
     if (store.deletedConversationIds.has(id)) return
     if ((store.queuedInputs[id]?.length ?? 0) >= MAX_PENDING) {
       store.restoreToComposer(id, text, attachments)
-      store.inboxErrors[id] = '排队消息过多，请等候送达或先撤回'
+      store.inboxErrors[id] = t('chat.inbox.tooManyQueued')
       return
     }
     // Recorded: a replayed queue keys its item and request as the recording did.
@@ -299,7 +300,7 @@ export function useSessionInbox() {
       const current = store.findQueuedInput(id, localId)
       if (current) {
         current.status = 'uncertain'
-        current.error = '撤回结果待确认，请刷新排队状态'
+        current.error = t('chat.inbox.withdrawUncertain')
       }
       await reconcile(id)
     }
@@ -324,7 +325,7 @@ export function useSessionInbox() {
       }
     } catch {
       if (!valid(id, generation)) return
-      store.inboxErrors[id] = '送达时机未确认，请刷新排队状态'
+      store.inboxErrors[id] = t('chat.inbox.deliveryUncertain')
       await reconcile(id)
     } finally {
       if (valid(id, generation)) {

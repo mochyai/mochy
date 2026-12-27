@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { redactSecrets } from '@/shared/experience/types'
 import type { JsonValue } from '@/shared/types'
 import { readThinking } from '@/features/agent/thinking'
@@ -120,8 +121,9 @@ const valueAt = (value: JsonValue, path: string) =>
 export function mismatch(actual: JsonValue, expected: JsonValue): string | undefined {
   const path = firstDifference(actual, expected, '')
   if (!path) return undefined
-  const show = (value: JsonValue) => JSON.stringify(valueAt(value, path)) ?? '无'
-  return `${path}：发送 ${show(actual)}，录制 ${show(expected)}`
+  const show = (value: JsonValue) =>
+    JSON.stringify(valueAt(value, path)) ?? t('lab.replay.valueNone')
+  return t('lab.replay.bodyDiffDetail', { path, actual: show(actual), expected: show(expected) })
 }
 
 const RUN_PATH =
