@@ -63,9 +63,6 @@ type controller struct {
 	curCard            cardSnapshot
 	preEditCard        *cardSnapshot
 	authWin            application.Window
-	allowInWindowAuth  bool
-	allowInWindowWin   application.Window
-	allowInWindowUntil time.Time
 	inWindowNavPermits map[uint]string
 	localCancel        context.CancelFunc
 	localResult        chan localStopOutcome
@@ -301,7 +298,7 @@ func (c *controller) enterWebLocked(webURL string, ensureWindow bool) {
 
 func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg string, runs func(context.Context) (int, error)) {
 	nonce := newCardNonce()
-	html, script, err := renderConnectCard(connectCardData{
+	html, err := renderConnectCard(connectCardData{
 		Mode:         cm,
 		CurrentURL:   serverURL,
 		DefaultURL:   c.defaultWebURL,
@@ -316,13 +313,13 @@ func (c *controller) showWebCardLocked(serverURL string, cm cardMode, errMsg str
 	c.curCard = cardSnapshot{active: true, mode: cm, errMsg: errMsg, nonce: nonce}
 	c.mu.Unlock()
 	title := windowTitleFor(modeWeb, serverURL, c.defaultWebURL, true, cm)
-	c.w.setWebCard(serverURL, cm, html, script, nonce, title, runs)
+	c.w.setWebCard(serverURL, cm, html, nonce, title, runs)
 	c.syncMenus()
 }
 
 func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL, errMsg string, single bool, target application.Window) {
 	nonce := newCardNonce()
-	html, script, err := renderConnectCard(connectCardData{
+	html, err := renderConnectCard(connectCardData{
 		Mode:         cm,
 		CurrentURL:   draftURL,
 		DefaultURL:   c.defaultWebURL,
@@ -338,7 +335,7 @@ func (c *controller) showCardOverlayLocked(mode shellMode, cm cardMode, draftURL
 	activeURL := c.activeWebURL
 	c.mu.Unlock()
 	title := windowTitleFor(mode, activeURL, c.defaultWebURL, true, cm)
-	c.w.showCardOverlay(cm, html, script, nonce, title, single, target)
+	c.w.showCardOverlay(cm, html, nonce, title, single, target)
 	c.syncMenus()
 }
 

@@ -234,16 +234,7 @@ func objcString(s objc.ID) string {
 	if s == 0 {
 		return ""
 	}
-	p := objc.Send[uintptr](s, selUTF8String)
-	if p == 0 {
-		return ""
-	}
-	buf := (*[1 << 20]byte)(*(*unsafe.Pointer)(unsafe.Pointer(&p)))
-	n := 0
-	for n < len(buf) && buf[n] != 0 {
-		n++
-	}
-	return string(buf[:n])
+	return objc.Send[string](s, selUTF8String)
 }
 
 func invokeDecisionBlock(block objc.ID, policy uintptr) {

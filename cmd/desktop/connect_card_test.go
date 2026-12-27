@@ -14,21 +14,16 @@ func TestRenderConnectCardModes(t *testing.T) {
 	t.Parallel()
 
 	t.Run("setup", func(t *testing.T) {
-		html, script, err := renderConnectCard(connectCardData{
+		html, err := renderConnectCard(connectCardData{
 			Mode:  cardModeSetup,
 			Nonce: "0123456789abcdef0123456789abcdef",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"连接到 Mochy 服务端", "切换到本地独立模式", "0123456789abcdef0123456789abcdef", "prefers-color-scheme: dark"} {
+		for _, want := range []string{"连接到 Mochy 服务端", "切换到本地独立模式", "0123456789abcdef0123456789abcdef", "prefers-color-scheme: dark", "mochy:card-action"} {
 			if !strings.Contains(html, want) {
 				t.Errorf("setup card missing %q", want)
-			}
-		}
-		for _, want := range []string{"if (window.__mochyCardInit === NONCE) return;", "window.__mochyCardInit = NONCE;", "0123456789abcdef0123456789abcdef"} {
-			if !strings.Contains(script, want) {
-				t.Errorf("card init script missing %q", want)
 			}
 		}
 		if strings.Contains(html, `id="btn-cancel"`) || strings.Contains(html, `id="btn-restore"`) {
@@ -37,7 +32,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	})
 
 	t.Run("edit with restore default", func(t *testing.T) {
-		html, _, err := renderConnectCard(connectCardData{
+		html, err := renderConnectCard(connectCardData{
 			Mode:       cardModeEdit,
 			CurrentURL: "https://custom.example.com",
 			DefaultURL: "https://default.example.com",
@@ -57,7 +52,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	})
 
 	t.Run("edit hides restore when already default", func(t *testing.T) {
-		html, _, err := renderConnectCard(connectCardData{
+		html, err := renderConnectCard(connectCardData{
 			Mode:       cardModeEdit,
 			CurrentURL: "https://default.example.com",
 			DefaultURL: "https://default.example.com",
@@ -72,7 +67,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	})
 
 	t.Run("auth waiting card", func(t *testing.T) {
-		html, script, err := renderConnectCard(connectCardData{
+		html, err := renderConnectCard(connectCardData{
 			Mode:       cardModeAuth,
 			CurrentURL: "https://mochy.example.com",
 			Nonce:      "nonce-auth",
@@ -87,14 +82,13 @@ func TestRenderConnectCardModes(t *testing.T) {
 			`id="btn-in-window-auth"`,
 			`id="btn-edit-server"`,
 			`id="btn-local"`,
+			"reopen-auth",
+			"in-window-auth",
+			"edit-server",
+			"switch_local",
 		} {
 			if !strings.Contains(html, want) {
 				t.Errorf("auth card missing %q", want)
-			}
-		}
-		for _, want := range []string{"reopen-auth", "in-window-auth", "edit-server", "switch_local"} {
-			if !strings.Contains(script, want) {
-				t.Errorf("auth card script missing %q", want)
 			}
 		}
 		if strings.Contains(html, `id="connect-form"`) {
@@ -103,7 +97,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	})
 
 	t.Run("error escapes html", func(t *testing.T) {
-		html, _, err := renderConnectCard(connectCardData{
+		html, err := renderConnectCard(connectCardData{
 			Mode:         cardModeError,
 			CurrentURL:   "https://down.example.com",
 			ErrorMessage: "<script>alert(1)</script> connection refused",
@@ -136,42 +130,57 @@ func TestParseCardActionValidation(t *testing.T) {
 	}
 
 	valid := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: "connect", URL: "https://example.com"})
-	if act, ok := parseCardActionForOS("darwin", valid, nonce, nil); !ok || act.Action != "connect" || act.URL != "https://example.com" {
-		t.Fatalf("darwin nil originInfo should be accepted: got (%+v, %v)", act, ok)
+	if _, ok := parseCardActionForOS("darwin", valid, nonce, nil); ok {
+		t.Fatal("nil originInfo must be rejected (fail-closed)")
 	}
-	if act, ok := parseCardActionForOS("darwin", valid, nonce, &application.OriginInfo{IsMainFrame: true, Origin: "null"}); !ok || act.Action != "connect" {
-		t.Fatalf("darwin main-frame originInfo should be accepted: got (%+v, %v)", act, ok)
+	darwinHost := &application.OriginInfo{IsMainFrame: true, Origin: "wails://localhost/_host/card-1"}
+	if act, ok := parseCardActionForOS("darwin", valid, nonce, darwinHost); !ok || act.Action != "connect" || act.URL != "https://example.com" {
+		t.Fatalf("darwin host-page originInfo should be accepted: got (%+v, %v)", act, ok)
 	}
-	if _, ok := parseCardActionForOS("darwin", valid, nonce, &application.OriginInfo{IsMainFrame: false, Origin: "https://evil.example"}); ok {
+	if _, ok := parseCardActionForOS("darwin", valid, nonce, &application.OriginInfo{IsMainFrame: true, Origin: "https://evil.example"}); ok {
+		t.Fatal("darwin remote https origin must be rejected")
+	}
+	if _, ok := parseCardActionForOS("darwin", valid, nonce, &application.OriginInfo{IsMainFrame: false, Origin: "wails://localhost/_host/card-1"}); ok {
 		t.Fatal("darwin subframe originInfo must be rejected")
 	}
-	// On Windows and Linux Wails v3.1.0 leaves IsMainFrame false; valid 16-byte nonce is authoritative.
-	for _, goos := range []string{"windows", "linux"} {
-		if act, ok := parseCardActionForOS(goos, valid, nonce, &application.OriginInfo{IsMainFrame: false, Origin: "null"}); !ok || act.Action != "connect" {
-			t.Fatalf("%s valid nonce with IsMainFrame=false should be accepted: got (%+v, %v)", goos, act, ok)
-		}
-		if _, ok := parseCardActionForOS(goos, valid, "wrong-nonce", &application.OriginInfo{IsMainFrame: false, Origin: "null"}); ok {
-			t.Fatalf("%s wrong nonce must be rejected", goos)
-		}
+	winHost := &application.OriginInfo{IsMainFrame: false, Origin: "http://wails.localhost/_host/card-1", TopOrigin: "http://wails.localhost/_host/card-1"}
+	if act, ok := parseCardActionForOS("windows", valid, nonce, winHost); !ok || act.Action != "connect" {
+		t.Fatalf("windows host-page originInfo should be accepted: got (%+v, %v)", act, ok)
 	}
-	if _, ok := parseCardActionForOS("darwin", valid, "wrong-nonce", &application.OriginInfo{IsMainFrame: true}); ok {
-		t.Fatal("wrong nonce must be rejected")
+	if _, ok := parseCardActionForOS("windows", valid, nonce, &application.OriginInfo{Origin: "https://evil.example", TopOrigin: "https://evil.example"}); ok {
+		t.Fatal("windows remote https origin must be rejected")
 	}
-	if _, ok := parseCardAction(valid, "", &application.OriginInfo{IsMainFrame: true}); ok {
+	if _, ok := parseCardActionForOS("windows", valid, "wrong-nonce", winHost); ok {
+		t.Fatal("windows wrong nonce must be rejected")
+	}
+	linuxHost := &application.OriginInfo{IsMainFrame: false, Origin: "wails://localhost/_host/card-1"}
+	if act, ok := parseCardActionForOS("linux", valid, nonce, linuxHost); !ok || act.Action != "connect" {
+		t.Fatalf("linux host-page originInfo should be accepted: got (%+v, %v)", act, ok)
+	}
+	if _, ok := parseCardActionForOS("linux", valid, nonce, &application.OriginInfo{Origin: "https://evil.example"}); ok {
+		t.Fatal("linux remote https origin must be rejected")
+	}
+	if _, ok := parseCardActionForOS("linux", valid, "wrong-nonce", linuxHost); ok {
+		t.Fatal("linux wrong nonce must be rejected")
+	}
+	if _, ok := parseCardActionForOS("darwin", valid, "wrong-nonce", darwinHost); ok {
+		t.Fatal("darwin wrong nonce must be rejected")
+	}
+	if _, ok := parseCardActionForOS("darwin", valid, "", darwinHost); ok {
 		t.Fatal("empty expected nonce must be rejected")
 	}
 	for _, action := range []string{"reopen-auth", "in-window-auth", "edit-server"} {
 		msg := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: action})
-		if act, ok := parseCardActionForOS("darwin", msg, nonce, &application.OriginInfo{IsMainFrame: true}); !ok || act.Action != action {
+		if act, ok := parseCardActionForOS("darwin", msg, nonce, darwinHost); !ok || act.Action != action {
 			t.Fatalf("auth card action %q rejected: (%+v, %v)", action, act, ok)
 		}
 	}
 	badAction := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: "exec"})
-	if _, ok := parseCardAction(badAction, nonce, nil); ok {
+	if _, ok := parseCardActionForOS("darwin", badAction, nonce, darwinHost); ok {
 		t.Fatal("unknown action must be rejected")
 	}
 	wrongType := marshal(cardAction{Type: "mochy:host-open", Nonce: nonce, Action: "connect"})
-	if _, ok := parseCardAction(wrongType, nonce, nil); ok {
+	if _, ok := parseCardActionForOS("darwin", wrongType, nonce, darwinHost); ok {
 		t.Fatal("non-card message type must be rejected")
 	}
 }

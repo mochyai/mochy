@@ -351,49 +351,31 @@ var authCompleteFormTmpl = template.Must(template.New("auth-complete-form").Pars
   <main class="card">
     <h1>正在完成登录…</h1>
     <p>正在安全建立桌面会话，请稍候。</p>
-    <form id="auth-complete-form" data-submit-id="{{.SubmitID}}" method="POST" action="{{.ActionURL}}">
+    <form id="auth-complete-form" method="POST" action="{{.ActionURL}}">
       <input type="hidden" name="handoff" value="{{.Handoff}}">
       <input type="hidden" name="verifier" value="{{.Verifier}}">
       <noscript><button type="submit">继续</button></noscript>
     </form>
   </main>
-  <script>{{.InitScript}}</script>
+  <script>document.getElementById('auth-complete-form').submit();</script>
 </body>
 </html>`))
 
-// renderAuthCompleteForm renders a minimal auto-submitting POST form that
-// sends handoff and verifier strictly in the request body, paired with an
-// idempotent submit script safe across async SetHTML, Windows innerHTML, and
-// direct createWindow loads.
-func renderAuthCompleteForm(actionURL, handoff, verifier string) (string, string, error) {
-	submitID := newCardNonce()
-	idJSON, err := json.Marshal(submitID)
-	if err != nil {
-		return "", "", err
-	}
-	script := fmt.Sprintf(`(function(ID) {
-  if (window.__mochyAuthSubmit === ID) return;
-  var f = document.getElementById('auth-complete-form');
-  if (!f || f.getAttribute('data-submit-id') !== ID) return;
-  window.__mochyAuthSubmit = ID;
-  f.submit();
-})(%s);`, idJSON)
+// renderAuthCompleteForm renders a minimal one-time auto-submitting POST form
+// that sends handoff and verifier strictly in the request body.
+func renderAuthCompleteForm(actionURL, handoff, verifier string) (string, error) {
 	var b strings.Builder
-	err = authCompleteFormTmpl.Execute(&b, struct {
-		SubmitID   string
-		ActionURL  string
-		Handoff    string
-		Verifier   string
-		InitScript template.JS
+	err := authCompleteFormTmpl.Execute(&b, struct {
+		ActionURL string
+		Handoff   string
+		Verifier  string
 	}{
-		SubmitID:   submitID,
-		ActionURL:  actionURL,
-		Handoff:    handoff,
-		Verifier:   verifier,
-		InitScript: template.JS(script),
+		ActionURL: actionURL,
+		Handoff:   handoff,
+		Verifier:  verifier,
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("render auth complete form: %w", err)
+		return "", fmt.Errorf("render auth complete form: %w", err)
 	}
-	return b.String(), script, nil
+	return b.String(), nil
 }
