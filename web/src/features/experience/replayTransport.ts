@@ -10,6 +10,7 @@ import {
   type RecordingEvent,
   type SnapshotExchange,
 } from '@/shared/experience/types'
+import { locale, t } from '@/shared/i18n'
 import { bodyMismatch } from './requestBody'
 
 // Replay serves what a bundle recorded: api_* exchanges, streams and the
@@ -92,7 +93,7 @@ interface InitialState {
 }
 
 // Every request after playback stopped at a difference.
-const STOPPED = '回放已停止'
+const stoppedError = () => t('lab.replay.stopped')
 const pathOf = (key: string) => key.split('?')[0] ?? key
 const latest = <T extends Entry>(entries: T[], now: number) =>
   entries.filter((entry) => entry.at <= now).at(-1) ?? entries[0]
@@ -293,12 +294,13 @@ export function createReplayTransport(
     const path = pathOf(key)
     const same = list.filter((entry) => entry.key === key)
     const nearby = [...new Set(list.filter((e) => e.path === path).map((e) => e.key))]
+    const sep = locale.value === 'zh-CN' ? '，' : ', '
     const detail = same.length
-      ? `录制里只有 ${same.length} 次，已用完`
+      ? t('lab.replay.exhausted', { count: same.length })
       : nearby.length
-        ? `录制里只有：${nearby.slice(0, 3).join('，')}`
-        : '录制里没有这个请求'
-    return `回放与录制不一致：${key}（${detail}）`
+        ? t('lab.replay.onlyNearby', { items: nearby.slice(0, 3).join(sep) })
+        : t('lab.replay.missingRequest')
+    return t('lab.replay.mismatch', { key, detail })
   }
   /** The latest recorded answer of a read already used up: same key, else same path. */
   const answered = <T extends Entry>(list: T[], key: string) => {
@@ -345,15 +347,15 @@ export function createReplayTransport(
     if (method === 'GET' || entry.repeat || entry.body === undefined) return
     const found = bodyMismatch(entry.path.slice(entry.path.indexOf(' ') + 1), sent, entry.body)
     if (!found) return
-    if (lenient) noteUnrecorded(`${entry.key}（请求体 ${found}）`)
-    else fail(`回放与录制不一致：${entry.key} 请求体 ${found}`)
+    if (lenient) noteUnrecorded(t('lab.replay.bodyDiffNote', { key: entry.key, diff: found }))
+    else fail(t('lab.replay.bodyMismatch', { key: entry.key, diff: found }))
   }
   // Serialized as the recorder serializes it (axios has already run transformRequest).
   const sentData = (data: unknown) =>
     typeof data === 'string' ? data : JSON.stringify(data ?? null)
 
   const adapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
-    if (halted) throw new Error(STOPPED)
+    if (halted) throw new Error(stoppedError())
     const method = config.method?.toUpperCase() ?? 'GET'
     const key = requestKey(method, config.url ?? '', config.params)
     const exchange =
@@ -399,11 +401,11 @@ export function createReplayTransport(
         if (signal?.aborted) return cancel()
         signal?.addEventListener('abort', cancel, { once: true })
       })
-    return fail(`回放缺少响应：${key}（录制在响应到达前结束）`)
+    return fail(t('lab.replay.missingResponse', { key }))
   }
 
   const fetchReplay: typeof fetch = async (input, init) => {
-    if (halted) throw new Error(STOPPED)
+    if (halted) throw new Error(stoppedError())
     const url = input instanceof Request ? input.url : String(input)
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
     const key = requestKey(method, url)
@@ -479,7 +481,12 @@ export function createReplayTransport(
     )
     if (!element)
       return report(
-        `回放找不到界面元素：${target.selector}${target.value === undefined ? '' : `（${target.value}）`}`
+        target.value === undefined
+          ? t('lab.replay.elementNotFound', { selector: String(target.selector) })
+          : t('lab.replay.elementValueNotFound', {
+              selector: String(target.selector),
+              value: target.value,
+            })
       )
     element.click()
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import { MessageSquare, Cloud, Server, Settings } from '@/shared/icons'
 
 const props = withDefaults(
@@ -18,14 +19,16 @@ const emit = defineEmits<{
   (e: 'settings'): void
 }>()
 
-const allItems = [
-  { view: 'conversations' as const, icon: MessageSquare, label: '消息' },
-  { view: 'cloud-space' as const, icon: Cloud, label: '文件空间' },
-  { view: 'containers' as const, icon: Server, label: '环境' },
-]
+const { t } = useI18n()
+
+const allItems = computed(() => [
+  { view: 'conversations' as const, icon: MessageSquare, label: t('nav.messages') },
+  { view: 'cloud-space' as const, icon: Cloud, label: t('nav.fileSpace') },
+  { view: 'containers' as const, icon: Server, label: t('nav.environments') },
+])
 
 const items = computed(() =>
-  allItems.filter((item) => {
+  allItems.value.filter((item) => {
     if (item.view === 'cloud-space') return props.showCloudSpace
     if (item.view === 'containers') return props.showContainers
     return true
@@ -42,7 +45,7 @@ const itemOffset = 44
 // Mobile bottom tab bar: visible section switches + settings in one row.
 const tabs = computed(() => [
   ...items.value,
-  { view: 'settings' as const, icon: Settings, label: '设置' },
+  { view: 'settings' as const, icon: Settings, label: t('nav.settings') },
 ])
 const isTabActive = (view: string) =>
   view === 'settings' ? !!props.settingsActive : !props.settingsActive && props.activeView === view
@@ -128,8 +131,8 @@ const isTabActive = (view: string) =>
           ? 'text-accent-ink bg-(--selected-surface)'
           : 'text-ink-2 hover:text-ink hover:bg-fill-1'
       "
-      title="设置"
-      aria-label="设置"
+      :title="t('nav.settings')"
+      :aria-label="t('nav.settings')"
       :aria-current="settingsActive ? 'page' : undefined"
       @click="emit('settings')"
     >

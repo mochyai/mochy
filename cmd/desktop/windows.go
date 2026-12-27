@@ -54,6 +54,8 @@ type windows struct {
 	ctrl         *controller
 
 	mu                sync.Mutex
+	locale            desktopLocale
+	localePref        string
 	mode              shellMode // "" behaves as modeLocal for backward compatibility
 	base              string    // ModeLocal loopback origin
 	ticket            func() string
@@ -73,14 +75,24 @@ type windows struct {
 	hasMenu           bool
 }
 
-func newWindows(ctx context.Context, stop context.CancelFunc, stateDir, logFile string) *windows {
+func newWindows(ctx context.Context, stop context.CancelFunc, stateDir, logFile string, loc desktopLocale, localePref string) *windows {
+	if loc != localeZhCN {
+		loc = localeEn
+	}
+	if normalized, ok := normalizeLocalePref(localePref); ok {
+		localePref = normalized
+	} else {
+		localePref = "system"
+	}
 	w := &windows{
-		ctx:     ctx,
-		stop:    stop,
-		logFile: logFile,
-		started: make(chan struct{}),
-		ended:   make(chan struct{}),
-		stopped: make(chan struct{}),
+		ctx:        ctx,
+		stop:       stop,
+		logFile:    logFile,
+		locale:     loc,
+		localePref: localePref,
+		started:    make(chan struct{}),
+		ended:      make(chan struct{}),
+		stopped:    make(chan struct{}),
 	}
 	opts := application.Options{
 		Name: "Mochy",
@@ -149,6 +161,62 @@ func (w *windows) over() bool {
 	}
 }
 
+func (w *windows) currentLocale() desktopLocale {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.locale == localeZhCN {
+		return localeZhCN
+	}
+	return localeEn
+}
+
+func (w *windows) setLocale(loc desktopLocale, pref string) {
+	if loc != localeZhCN {
+		loc = localeEn
+	}
+	if normalized, ok := normalizeLocalePref(pref); ok {
+		pref = normalized
+	} else {
+		pref = "system"
+	}
+	w.mu.Lock()
+	w.locale = loc
+	w.localePref = pref
+	if w.hasMenu {
+		w.lastMenu.Locale = loc
+	}
+	w.mu.Unlock()
+}
+
+func (w *windows) activeAppOriginForWindow(win application.Window) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.card.matchesWindow(win) || w.oneTime.id != "" {
+		return ""
+	}
+	if w.mode == modeWeb {
+		return webOriginOf(w.webURL)
+	}
+	return webOriginOf(w.base)
+}
+
+func (w *windows) updateWindowTitle(title string) {
+	w.mu.Lock()
+	w.windowTitle = title
+	w.mu.Unlock()
+	if w.app == nil {
+		return
+	}
+	w.post(func() {
+		if !w.ready() {
+			return
+		}
+		for _, win := range w.app.Window.GetAll() {
+			win.SetTitle(title)
+		}
+	})
+}
+
 // serving sets ModeLocal's loopback endpoint and opens the first window.
 func (w *windows) serving(base string, ticket func() string, runs func(context.Context) (int, error)) {
 	w.mu.Lock()
@@ -156,7 +224,11 @@ func (w *windows) serving(base string, ticket func() string, runs func(context.C
 	w.base, w.ticket, w.runs = base, ticket, runs
 	w.clearHostPagesLocked()
 	w.pendingHardReload = false
-	w.windowTitle = windowTitleFor(modeLocal, "", "", false, "")
+	loc := localeEn
+	if w.locale == localeZhCN {
+		loc = localeZhCN
+	}
+	w.windowTitle = windowTitleForLocale(loc, modeLocal, "", "", false, "")
 	w.mu.Unlock()
 	w.post(w.firstWindow)
 	w.startKeepAwake()

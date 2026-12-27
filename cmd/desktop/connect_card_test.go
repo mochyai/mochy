@@ -15,8 +15,9 @@ func TestRenderConnectCardModes(t *testing.T) {
 
 	t.Run("setup", func(t *testing.T) {
 		html, err := renderConnectCard(connectCardData{
-			Mode:  cardModeSetup,
-			Nonce: "0123456789abcdef0123456789abcdef",
+			Mode:   cardModeSetup,
+			Locale: localeZhCN,
+			Nonce:  "0123456789abcdef0123456789abcdef",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -34,6 +35,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	t.Run("edit with restore default", func(t *testing.T) {
 		html, err := renderConnectCard(connectCardData{
 			Mode:       cardModeEdit,
+			Locale:     localeZhCN,
 			CurrentURL: "https://custom.example.com",
 			DefaultURL: "https://default.example.com",
 			Nonce:      "nonce-edit",
@@ -54,6 +56,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	t.Run("edit hides restore when already default", func(t *testing.T) {
 		html, err := renderConnectCard(connectCardData{
 			Mode:       cardModeEdit,
+			Locale:     localeZhCN,
 			CurrentURL: "https://default.example.com",
 			DefaultURL: "https://default.example.com",
 			Nonce:      "nonce-edit-same",
@@ -69,6 +72,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	t.Run("auth waiting card", func(t *testing.T) {
 		html, err := renderConnectCard(connectCardData{
 			Mode:       cardModeAuth,
+			Locale:     localeZhCN,
 			CurrentURL: "https://mochy.example.com",
 			Nonce:      "nonce-auth",
 		})
@@ -99,6 +103,7 @@ func TestRenderConnectCardModes(t *testing.T) {
 	t.Run("error escapes html", func(t *testing.T) {
 		html, err := renderConnectCard(connectCardData{
 			Mode:         cardModeError,
+			Locale:       localeZhCN,
 			CurrentURL:   "https://down.example.com",
 			ErrorMessage: "<script>alert(1)</script> connection refused",
 			Nonce:        "nonce-err",

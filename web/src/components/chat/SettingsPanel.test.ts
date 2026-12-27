@@ -31,8 +31,8 @@ it('refreshes grouped display toggles on entry and re-entry without runtime erro
   })
   try {
     await flushPromises()
-    // Theme plus the two-mode choices stay segmented; yes/no items are switches.
-    expect(wrapper.findAll('.settings-toggle')).toHaveLength(10)
+    // Theme, language and the two-mode choices stay segmented; yes/no items are switches.
+    expect(wrapper.findAll('.settings-toggle')).toHaveLength(11)
     expect(wrapper.findAll('[role="switch"]')).toHaveLength(5)
     expect(errorHandler).not.toHaveBeenCalled()
     await wrapper.setProps({ section: 'features' })
@@ -120,6 +120,46 @@ it('keeps two named modes as a segmented choice', async () => {
     expect(wrapper.find('[role="switch"][aria-label="会话列表"]').exists()).toBe(false)
   } finally {
     wrapper.unmount()
+  }
+})
+
+it('switches UI language live from the display appearance section', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = usePreferenceStore()
+  store.initTheme()
+  const wrapper = mount(SettingsPanel, {
+    props: { section: 'display' },
+    global: { plugins: [pinia] },
+  })
+  try {
+    await flushPromises()
+    const langGroup = wrapper.get('[role="radiogroup"][aria-label="语言"]')
+    const options = langGroup.findAll('[role="radio"]')
+    expect(options.map((o) => o.text())).toEqual(['跟随系统', '简体中文', 'English'])
+    expect(options[0]?.attributes('aria-checked')).toBe('true')
+
+    await options[2]?.trigger('click')
+    await flushPromises()
+    expect(store.localePreference).toBe('en')
+    expect(store.locale).toBe('en')
+    expect(document.documentElement.lang).toBe('en')
+    const enGroup = wrapper.get('[role="radiogroup"][aria-label="Language"]')
+    expect(enGroup.findAll('[role="radio"]').map((o) => o.text())).toEqual([
+      'System',
+      '简体中文',
+      'English',
+    ])
+    expect(wrapper.find('[role="radiogroup"][aria-label="Theme"]').exists()).toBe(true)
+
+    await enGroup.findAll('[role="radio"]')[0]?.trigger('click')
+    await flushPromises()
+    expect(store.localePreference).toBe('system')
+    expect(store.locale).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
+  } finally {
+    wrapper.unmount()
+    store.setLocale('system')
   }
 })
 

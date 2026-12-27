@@ -1,5 +1,6 @@
 import { SseParser } from '@/shared/api/sse/parser'
 import { decodeBytes, type RecordingEvent, type RecordingKind } from '@/shared/experience/types'
+import { locale, t, type PlainMessageKey } from '@/shared/i18n'
 
 // A merged analysis timeline over several recordings ("lanes"): one client turn
 // and the server model calls of its run. Each lane keeps its own monotonic clock (offset_ms). Wall clocks of the two
@@ -81,24 +82,24 @@ export function appendEvents(lane: Lane, page: RecordingEvent[]) {
   else lane.events = [...lane.events, ...fresh].sort(byClock)
 }
 
-const kindLabel: Partial<Record<RecordingKind, string>> = {
-  llm_request: 'LLM 请求',
-  llm_request_body: 'LLM 请求正文',
-  llm_request_body_end: 'LLM 请求正文结束',
-  llm_response: 'LLM 响应头',
-  llm_response_body: 'LLM 响应分片',
-  llm_response_body_end: 'LLM 响应结束',
-  llm_error: 'LLM 错误',
-  provider_config: '渠道配置',
-  stream_open: 'chat 流打开',
-  stream_response: 'chat 流响应头',
-  stream_identity: 'chat 流身份',
-  stream_end: 'chat 流结束',
-  api_request: 'API 请求',
-  api_response: 'API 响应',
-  client_snapshot: '客户端初始状态',
-  recording_paused: '录制暂停',
-  recording_error: '录制错误',
+const kindLabelKey: Partial<Record<RecordingKind, PlainMessageKey>> = {
+  llm_request: 'lab.kind.llmRequest',
+  llm_request_body: 'lab.kind.llmRequestBody',
+  llm_request_body_end: 'lab.kind.llmRequestBodyEnd',
+  llm_response: 'lab.kind.llmResponse',
+  llm_response_body: 'lab.kind.llmResponseBody',
+  llm_response_body_end: 'lab.kind.llmResponseBodyEnd',
+  llm_error: 'lab.kind.llmError',
+  provider_config: 'lab.kind.providerConfig',
+  stream_open: 'lab.kind.streamOpen',
+  stream_response: 'lab.kind.streamResponse',
+  stream_identity: 'lab.kind.streamIdentity',
+  stream_end: 'lab.kind.streamEnd',
+  api_request: 'lab.kind.apiRequest',
+  api_response: 'lab.kind.apiResponse',
+  client_snapshot: 'lab.kind.clientSnapshot',
+  recording_paused: 'lab.kind.recordingPaused',
+  recording_error: 'lab.kind.recordingError',
 }
 
 /** Decode one SSE fragment through a per-connection parser; returns AG-UI ids and types. */
@@ -142,10 +143,11 @@ function describe(
   event: RecordingEvent,
   parsers: Map<string, { parser: SseParser; decoder: TextDecoder }>
 ): Described {
-  const base = kindLabel[event.kind] ?? event.kind
+  const key = kindLabelKey[event.kind]
+  const base = key ? t(key) : event.kind
   if (event.kind === 'stream_chunk') {
     const parsed = parseChunk(event, parsers)
-    return { ...parsed, label: parsed.label ?? 'chat 流分片' }
+    return { ...parsed, label: parsed.label ?? t('lab.kind.streamChunk') }
   }
   const meta = event.meta ?? {}
   let detail = ''
@@ -216,9 +218,15 @@ type Described = Parsed & { label: string }
  * each loaded page costs the new events plus a sort.
  */
 export function createTimelineBuilder() {
-  const parsers = new Map<string, { parser: SseParser; decoder: TextDecoder }>()
-  const cache = new WeakMap<RecordingEvent, Described>()
+  let parsers = new Map<string, { parser: SseParser; decoder: TextDecoder }>()
+  let cache = new WeakMap<RecordingEvent, Described>()
+  let cachedLocale = locale.value
   return (lanes: Lane[], primary: string): Timeline => {
+    if (cachedLocale !== locale.value) {
+      cachedLocale = locale.value
+      parsers = new Map()
+      cache = new WeakMap()
+    }
     const shifts = alignLanes(lanes, primary)
     const rows: TimelineRow[] = []
     const unaligned: string[] = []
@@ -271,6 +279,7 @@ export function createTimelineBuilder() {
 
 function summarize(calls: Map<string, CallSummary>, lane: Lane, event: RecordingEvent, at: number) {
   if (!event.call_id || lane.source !== 'server' || !event.kind.startsWith('llm_')) return
+  const inProgress = t('lab.status.inProgress')
   let call = calls.get(event.call_id)
   if (!call) {
     call = {
@@ -278,7 +287,7 @@ function summarize(calls: Map<string, CallSummary>, lane: Lane, event: Recording
       lane: lane.id,
       runId: event.run_id,
       name: '',
-      status: '进行中',
+      status: inProgress,
       at,
     }
     calls.set(event.call_id, call)
@@ -286,10 +295,12 @@ function summarize(calls: Map<string, CallSummary>, lane: Lane, event: Recording
   const meta = event.meta ?? {}
   if (event.kind === 'llm_request_body' && !call.name) call.name = modelOf(event) ?? ''
   if (event.kind === 'llm_response') call.status = `HTTP ${String(meta.status ?? '')}`
-  if (event.kind === 'llm_error') call.status = '错误'
+  if (event.kind === 'llm_error') call.status = t('lab.status.error')
   if (event.kind === 'llm_response_body_end')
     call.status =
-      meta.reason && meta.reason !== 'EOF' ? '中断' : call.status.replace('进行中', '完成')
+      meta.reason && meta.reason !== 'EOF'
+        ? t('lab.status.interrupted')
+        : call.status.replace(inProgress, t('lab.status.completed'))
 }
 
 // The model call that produced a message: AG-UI ids never appear in provider

@@ -23,8 +23,97 @@
   var S = INIT;
   var popOpen = false;
   var lastDark = null;
+  var lastPushedLocaleKey = '';
   var rafPos = 0;
   var dragStart = null;
+
+  var I18N = {
+    'zh-CN': {
+      ctrlTitle: 'Mochy 控制',
+      dialogLabel: 'Mochy 桌面控制',
+      min: '最小化',
+      max: '最大化',
+      restore: '还原',
+      close: '关闭',
+      modeWeb: '在线模式',
+      editServer: '修改服务端地址…',
+      modeLocal: '本地独立模式',
+      execPrefix: '本机执行器 · ',
+      unpaired: '未配对',
+      paused: '已暂停',
+      connected: '已连接',
+      cliActive: '终端运行中',
+      reconnecting: '重连中…',
+      connecting: '连接中…',
+      disconnected: '已断开',
+      toggleExecTitle: '启用或暂停本机执行器',
+      rePair: '重新配对本机…',
+      connectExec: '连接本机执行器…',
+      reload: '刷新',
+      newWindow: '新窗口',
+      browser: '浏览器',
+      logs: '日志',
+    },
+    en: {
+      ctrlTitle: 'Mochy Controls',
+      dialogLabel: 'Mochy Desktop Controls',
+      min: 'Minimize',
+      max: 'Maximize',
+      restore: 'Restore',
+      close: 'Close',
+      modeWeb: 'Online Mode',
+      editServer: 'Change Server URL…',
+      modeLocal: 'Standalone Mode',
+      execPrefix: 'Local Executor · ',
+      unpaired: 'Unpaired',
+      paused: 'Paused',
+      connected: 'Connected',
+      cliActive: 'CLI Active',
+      reconnecting: 'Reconnecting…',
+      connecting: 'Connecting…',
+      disconnected: 'Disconnected',
+      toggleExecTitle: 'Enable or pause local executor',
+      rePair: 'Re-pair This Computer…',
+      connectExec: 'Connect Local Executor…',
+      reload: 'Reload',
+      newWindow: 'New Window',
+      browser: 'Browser',
+      logs: 'Logs',
+    },
+  };
+
+  function resolveLangTag(tag) {
+    var s = String(tag || '').trim();
+    if (!s) return '';
+    if (/^zh(?:[-_]|$)/i.test(s)) return 'zh-CN';
+    if (/^[a-z]{2,3}(?:[-_]|$)/i.test(s)) return 'en';
+    return '';
+  }
+
+  function currentLocale() {
+    if (!S.onCard && document.getElementById('first-paint-theme')) {
+      var docLang = document.documentElement && document.documentElement.getAttribute('lang');
+      var fromDoc = resolveLangTag(docLang);
+      if (fromDoc) return fromDoc;
+    }
+    if (S.locale === 'en' || S.locale === 'zh-CN') return S.locale;
+    return 'en';
+  }
+
+  function pushDesktopLocaleToPage() {
+    if (S.onCard || !S.expectedOrigin || window.location.origin !== S.expectedOrigin) return;
+    var loc = S.locale === 'zh-CN' ? 'zh-CN' : 'en';
+    var pref = S.localePref === 'zh-CN' || S.localePref === 'en' ? S.localePref : 'system';
+    var detail = { locale: loc, localePref: pref };
+    window.__mochyDesktopLocale = detail;
+    var key = loc + ':' + pref;
+    if (key !== lastPushedLocaleKey) {
+      lastPushedLocaleKey = key;
+      try {
+        window.dispatchEvent(new CustomEvent('mochy:desktop-locale', { detail: detail }));
+      } catch (_) {}
+    }
+  }
 
   var GLOBAL_CSS =
     'html[data-mochy-desktop="true"]:not([data-mochy-fullscreen="true"]){--desktop-top-strip:28px}' +
@@ -105,14 +194,14 @@
     }
   }
 
-  function execInfo() {
-    if (!S.paired) return { text: '未配对', cls: '' };
-    if (!S.executorEnabled) return { text: '已暂停', cls: '' };
-    if (S.execState === 'connected') return { text: '已连接', cls: 'ok' };
-    if (S.execState === 'cli_active') return { text: '终端运行中', cls: 'warn' };
-    if (S.execState === 'reconnecting') return { text: '重连中…', cls: 'warn' };
-    if (S.execState === 'connecting') return { text: '连接中…', cls: 'warn' };
-    return { text: '已断开', cls: '' };
+  function execInfo(L) {
+    if (!S.paired) return { text: L.unpaired, cls: '' };
+    if (!S.executorEnabled) return { text: L.paused, cls: '' };
+    if (S.execState === 'connected') return { text: L.connected, cls: 'ok' };
+    if (S.execState === 'cli_active') return { text: L.cliActive, cls: 'warn' };
+    if (S.execState === 'reconnecting') return { text: L.reconnecting, cls: 'warn' };
+    if (S.execState === 'connecting') return { text: L.connecting, cls: 'warn' };
+    return { text: L.disconnected, cls: '' };
   }
 
   function closePop() {
@@ -149,6 +238,8 @@
     if (!host) return;
     if (!host.isConnected && de) de.appendChild(host);
     syncTheme();
+    pushDesktopLocaleToPage();
+    var L = I18N[currentLocale()] || I18N.en;
 
     els.stripBg.style.display = stripOn ? 'block' : 'none';
     els.stripDrag.style.display = stripOn ? 'flex' : 'none';
@@ -161,9 +252,21 @@
     }
     els.icoMax.style.display = S.maximised ? 'none' : 'inline-flex';
     els.icoRes.style.display = S.maximised ? 'inline-flex' : 'none';
-    els.max.title = S.maximised ? '还原' : '最大化';
+    els.ctrl.title = L.ctrlTitle;
+    els.pop.setAttribute('aria-label', L.dialogLabel);
+    els.min.title = L.min;
+    els.max.title = S.maximised ? L.restore : L.max;
+    els.cls.title = L.close;
+    els.mWebTxt.textContent = L.modeWeb;
+    els.mEditTxt.textContent = L.editServer;
+    els.mLocTxt.textContent = L.modeLocal;
+    els.exSw.title = L.toggleExecTitle;
+    els.uRel.textContent = L.reload;
+    els.uNew.textContent = L.newWindow;
+    els.uBrw.textContent = L.browser;
+    els.uLog.textContent = L.logs;
 
-    var ex = execInfo();
+    var ex = execInfo(L);
     els.dot.className = 'dot' + (S.mode === 'web' && ex.cls ? ' ' + ex.cls : '');
     els.mWebChk.textContent = S.mode === 'web' ? '✓' : '';
     els.mLocChk.textContent = S.mode === 'local' ? '✓' : '';
@@ -172,10 +275,10 @@
     els.exSec.style.display = S.mode === 'web' ? 'block' : 'none';
     els.exSep.style.display = S.mode === 'web' ? 'block' : 'none';
     els.exLamp.className = 'lamp' + (ex.cls ? ' ' + ex.cls : '');
-    els.exTxt.textContent = '本机执行器 · ' + ex.text;
+    els.exTxt.textContent = L.execPrefix + ex.text;
     els.exSw.style.display = S.paired ? 'inline-block' : 'none';
     els.exSw.classList.toggle('on', !!S.executorEnabled);
-    els.exAct.textContent = S.paired ? '重新配对本机…' : '连接本机执行器…';
+    els.exAct.textContent = S.paired ? L.rePair : L.connectExec;
     els.exAct.disabled = !(S.mode === 'web' && S.webURL && !S.onCard && S.execState !== 'cli_active');
     els.uBrw.disabled = !S.canOpenBrowser;
   }
@@ -220,12 +323,12 @@
       '</div>' +
       '<div class="pop" role="dialog" aria-label="Mochy 桌面控制">' +
       '<div class="sec">' +
-      '<button type="button" class="item" data-act="web"><span><span>在线模式</span><span class="sub"></span></span><span class="chk"></span></button>' +
-      '<button type="button" class="item" data-act="edit"><span>修改服务端地址…</span></button>' +
-      '<button type="button" class="item" data-act="local"><span>本地独立模式</span><span class="chk"></span></button>' +
+      '<button type="button" class="item" data-act="web"><span><span class="m-web-txt">在线模式</span><span class="sub"></span></span><span class="chk"></span></button>' +
+      '<button type="button" class="item" data-act="edit"><span class="m-edit-txt">修改服务端地址…</span></button>' +
+      '<button type="button" class="item" data-act="local"><span class="m-loc-txt">本地独立模式</span><span class="chk"></span></button>' +
       '</div><div class="sep ex-sep"></div>' +
       '<div class="sec ex-sec">' +
-      '<div class="ex-row"><span class="ex-lbl"><span class="lamp"></span><span class="ex-txt"></span></span><button type="button" class="sw" title="启用或暂停本机执行器"></button></div>' +
+      '<div class="ex-row"><span class="ex-lbl"><span class="lamp"></span><span class="ex-txt"></span></span><button type="button" class="sw"></button></div>' +
       '<button type="button" class="item ex-act"></button>' +
       '</div><div class="sep"></div>' +
       '<div class="utils"><button type="button" data-u="reload">刷新</button><button type="button" data-u="new-window">新窗口</button><button type="button" data-u="open-browser">浏览器</button><button type="button" data-u="show-log">日志</button></div>' +
@@ -247,10 +350,13 @@
       icoMax: q('.i-max'),
       icoRes: q('.i-res'),
       mWeb: q('[data-act="web"]'),
+      mWebTxt: q('.m-web-txt'),
       mHost: q('.sub'),
       mWebChk: q('[data-act="web"] .chk'),
       mEdit: q('[data-act="edit"]'),
+      mEditTxt: q('.m-edit-txt'),
       mLoc: q('[data-act="local"]'),
+      mLocTxt: q('.m-loc-txt'),
       mLocChk: q('[data-act="local"] .chk'),
       exSep: q('.ex-sep'),
       exSec: q('.ex-sec'),
@@ -258,7 +364,10 @@
       exTxt: q('.ex-txt'),
       exSw: q('.sw'),
       exAct: q('.ex-act'),
+      uRel: q('[data-u="reload"]'),
+      uNew: q('[data-u="new-window"]'),
       uBrw: q('[data-u="open-browser"]'),
+      uLog: q('[data-u="show-log"]'),
     };
 
     els.pop.addEventListener('mousedown', function (e) {
@@ -403,11 +512,18 @@
     document.addEventListener('DOMContentLoaded', mount, { once: true });
   }
   mount();
+  window.addEventListener('mochy:set-locale', function (e) {
+    if (S.onCard || !S.expectedOrigin || window.location.origin !== S.expectedOrigin) return;
+    var d = (e && e.detail) || {};
+    if (d.locale !== 'zh-CN' && d.locale !== 'en') return;
+    var pref = d.localePref === 'zh-CN' || d.localePref === 'en' ? d.localePref : 'system';
+    postAction({ action: 'sync-locale', locale: d.locale, localePref: pref });
+  });
   try {
     new MutationObserver(function () {
       syncTheme();
       scheduleRender();
-    }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'lang'] });
     if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme);
   } catch (_) {}
 })

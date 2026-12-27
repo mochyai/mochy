@@ -4,12 +4,20 @@ import { getRuntimeApiOrigin, getRuntimeApiUrl } from '@/shared/api/base'
 import { UPLOAD_IDLE_MS } from '@/shared/api/fileUploadApi'
 import { requestWithPolicy, touchRequestProgress } from '@/shared/api/request'
 import { getNavigation } from '@/shared/composables/useNavigation'
+import { getActiveLocale } from '@/shared/i18n'
 
 const authClient: AxiosInstance = axios.create({
   withCredentials: true, // 关键：发送 httpOnly cookies
   headers: {
     'Content-Type': 'application/json',
   },
+})
+
+authClient.interceptors.request.use((config) => {
+  if (!config.headers.has('Accept-Language')) {
+    config.headers.set('Accept-Language', getActiveLocale())
+  }
+  return config
 })
 
 /**

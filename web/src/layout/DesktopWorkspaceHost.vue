@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useI18n } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { viewportHeight, viewportOffsetTop } from '@/shared/composables/useVisualViewport'
 import type { Message } from '@/features/chat/types'
@@ -43,15 +44,16 @@ const emit = defineEmits<{
   shrink: []
 }>()
 
+const { t } = useI18n()
 const preferenceStore = usePreferenceStore()
 const { fileInspectorStyle } = storeToRefs(preferenceStore)
 
 const mobileSheetRef = ref<HTMLElement | null>(null)
 const mobileSheetLabel = computed(() => {
-  if (props.activeWorkspace === 'file') return '文件预览'
-  if (props.activeWorkspace === 'tool') return '工具详情'
-  if (props.activeWorkspace === 'terminal') return '终端'
-  return '工作区'
+  if (props.activeWorkspace === 'file') return t('workspace.filePreview')
+  if (props.activeWorkspace === 'tool') return t('workspace.toolDetails')
+  if (props.activeWorkspace === 'terminal') return t('workspace.terminal')
+  return t('workspace.default')
 })
 
 let mobileOpener: HTMLElement | null = null
@@ -163,7 +165,7 @@ const mobileStyle = computed(() => {
       class="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:inset-y-0 focus-visible:-left-1 focus-visible:z-40 focus-visible:w-2 focus-visible:rounded-full focus-visible:bg-mark focus-visible:outline-none"
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整预览宽度"
+      :aria-label="t('workspace.resizePreview')"
       :aria-valuenow="Math.round(inspectorWidth)"
       :aria-valuemin="Math.round(minWidth)"
       :aria-valuemax="Math.round(maxWidth)"

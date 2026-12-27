@@ -126,6 +126,25 @@ func configureAppOptions(opts *application.Options, stateDir string) {
 	}
 }
 
+// osPreferredLanguage returns macOS's top preferred UI language tag (for
+// example "zh-Hans-CN" or "en-US"), which remains populated even when the app
+// is launched from Finder, Dock, or Spotlight without POSIX locale variables.
+func osPreferredLanguage() string {
+	var tag string
+	withAutoreleasePool(func() {
+		cls := objc.ID(objc.GetClass("NSLocale"))
+		if cls == 0 {
+			return
+		}
+		langs := cls.Send(objc.RegisterName("preferredLanguages"))
+		if langs == 0 || objc.Send[uint](langs, selCount) == 0 {
+			return
+		}
+		tag = objcString(langs.Send(selObjectAtIndex, uint(0)))
+	})
+	return tag
+}
+
 func nsString(s string) objc.ID {
 	return objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), s)
 }

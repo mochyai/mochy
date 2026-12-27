@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useI18n, type PlainMessageKey } from '@/shared/i18n'
 import {
   annotateRecording,
   listRecordings,
@@ -30,6 +31,8 @@ import {
   type TimelineRow,
 } from '@/features/experience/lab/timeline'
 import ExperienceTimeline from './experience/ExperienceTimeline.vue'
+
+const { t, locale } = useI18n()
 
 // `remote`: the app's own Lab, with a backend. It opens on the recording list
 // (client turns, newest first); the local dev Lab opens on constructed scenarios.
@@ -93,16 +96,61 @@ const unrecorded = ref<string[]>([])
 const unrecordedText = computed(() => {
   const keys = unrecorded.value
   if (!keys.length) return ''
-  const more = keys.length > 3 ? ` 等 ${keys.length} 个` : ''
-  return `录制里没有这些请求（读取按接口不存在应答${mode.value === 'recording' ? '，写入按成功应答，请求体不同照常继续' : ''}）：${keys.slice(0, 3).join('，')}${more}`
+  const sep = locale.value === 'zh-CN' ? '，' : ', '
+  const items = keys.slice(0, 3).join(sep)
+  if (mode.value === 'recording') {
+    return keys.length > 3
+      ? t('lab.unrecordedRecordingMore', { items, total: keys.length })
+      : t('lab.unrecordedRecording', { items })
+  }
+  return keys.length > 3
+    ? t('lab.unrecordedFixtureMore', { items, total: keys.length })
+    : t('lab.unrecordedFixture', { items })
 })
-const source = (value: string) => (value === 'server' ? '服务端' : '客户端')
+const SCENARIO_LABEL_KEYS: Record<string, PlainMessageKey> = {
+  text: 'lab.scenario.text',
+  reasoning: 'lab.scenario.reasoning',
+  markdown: 'lab.scenario.markdown',
+  tools: 'lab.scenario.tools',
+  files: 'lab.scenario.files',
+  web: 'lab.scenario.web',
+  outputs: 'lab.scenario.outputs',
+  background: 'lab.scenario.background',
+  automatic: 'lab.scenario.automatic',
+  interactive: 'lab.scenario.interactive',
+  ask_answer: 'lab.scenario.ask_answer',
+  ask_timeout: 'lab.scenario.ask_timeout',
+  ask_engaged: 'lab.scenario.ask_engaged',
+  failed: 'lab.scenario.failed',
+  cancelled: 'lab.scenario.cancelled',
+  timed_out: 'lab.scenario.timed_out',
+  interrupted: 'lab.scenario.interrupted',
+  queue: 'lab.scenario.queue',
+  retry: 'lab.scenario.retry',
+  error: 'lab.scenario.error',
+  stop: 'lab.scenario.stop',
+  images: 'lab.scenario.images',
+  history: 'lab.scenario.history',
+  scroll: 'lab.scenario.scroll',
+  branch: 'lab.scenario.branch',
+  raw: 'lab.scenario.raw',
+}
+const scenarioLabel = (id: string, fallback: string) => {
+  const key = SCENARIO_LABEL_KEYS[id]
+  return key ? t(key) : fallback
+}
+const source = (value: string) =>
+  value === 'server' ? t('lab.sourceServer') : t('lab.sourceClient')
+const wallTimeLabel = (value: string) =>
+  value === 'server' ? t('lab.serverWallTime') : t('lab.clientWallTime')
 const short = (id: string) => (id.length > 12 ? `${id.slice(0, 8)}…` : id)
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`
 const rowTitle = (row: RecordingSummary) =>
   row.name ||
   row.title ||
-  (row.source === 'server' ? `服务端调用 · ${short(row.run_id)}` : '未命名会话')
+  (row.source === 'server'
+    ? t('lab.serverCallRowTitle', { id: short(row.run_id) })
+    : t('lab.untitledSession'))
 
 const duration = computed(
   () => Math.max(timeline.value.rows.at(-1)?.at ?? 0, stages.value.at(-1)?.at ?? 0) + 1200
@@ -192,7 +240,7 @@ async function search(more = false) {
     rows.value = more ? [...rows.value, ...page.items] : page.items
     cursor.value = page.next_cursor
   } catch (e) {
-    error.value = `录制查询失败：${String(e)}`
+    error.value = t('lab.queryFailed', { reason: String(e) })
   } finally {
     busy.value = false
   }
@@ -233,10 +281,10 @@ async function importFile(event: Event) {
   try {
     const value = JSON.parse(await file.text()) as RecordingBundle
     if (value.schema_version !== SCHEMA_VERSION || !Array.isArray(value.events))
-      throw new Error('不支持的录制格式')
+      throw new Error(t('lab.unsupportedFormat'))
     for (const item of value.events)
       if (!item.id || !Number.isFinite(item.offset_ms) || !item.kind)
-        throw new Error('录制事件缺少必要字段')
+        throw new Error(t('lab.missingEventFields'))
     selected.value = undefined
     selectedKey.value = undefined
     seekTarget.value = undefined
@@ -260,9 +308,9 @@ async function openCase(id: string) {
   try {
     const [row] = (await listRecordings({ id })).items
     if (row) await load(row)
-    else error.value = `找不到录制：${id}`
+    else error.value = t('lab.recordingNotFound', { id })
   } catch (e) {
-    error.value = `录制查询失败：${String(e)}`
+    error.value = t('lab.queryFailed', { reason: String(e) })
   }
 }
 async function annotate() {
@@ -274,7 +322,7 @@ async function annotate() {
       regression: regression.value,
     })
   } catch (e) {
-    error.value = `保存标注失败：${String(e)}`
+    error.value = t('lab.saveAnnotationFailed', { reason: String(e) })
   }
 }
 /** Seek to an absolute position on the session timeline. */
@@ -321,10 +369,11 @@ function reveal(index: number, missing: string, locate = true) {
   selectRow(row, locate)
   timelineView.value?.scrollToIndex(index)
 }
-const locateCall = (id: string) => reveal(rowForCall(timeline.value.rows, id), '时间线里没有该调用')
+const locateCall = (id: string) =>
+  reveal(rowForCall(timeline.value.rows, id), t('lab.callNotInTimeline'))
 // A click in the frame already shows the message; only the timeline follows.
 const locateMessage = (id: string) =>
-  reveal(rowForMessage(timeline.value.rows, id), '时间线里没有该消息的事件', false)
+  reveal(rowForMessage(timeline.value.rows, id), t('lab.messageNotInTimeline'), false)
 
 function initMessage() {
   if (mode.value === 'fixture')
@@ -354,7 +403,7 @@ function receive(message: MessageEvent<Record<string, unknown>>) {
     unrecorded.value = [...unrecorded.value, String(data.key)]
   if (data.type === 'experience:message') locateMessage(String(data.id))
   if (data.type === 'experience:located' && data.found === false)
-    notice.value = '回放画面里还没有这条消息（播放到对应时间后再定位）'
+    notice.value = t('lab.messageNotYetRendered')
   if (data.type === 'experience:position') elapsed.value = Number(data.elapsed)
   if (data.type === 'experience:stages') stages.value = data.stages as typeof stages.value
   if (data.type === 'experience:error') {
@@ -386,38 +435,44 @@ onBeforeUnmount(() => {
   <main class="experience-lab">
     <header>
       <div>
-        <h1>Motion Lab · 会话开发分析</h1>
-        <p>真实聊天组件与处理链路 · 一轮一份录制 · 两端合并时间线</p>
+        <h1>{{ t('lab.title') }}</h1>
+        <p>{{ t('lab.subtitle') }}</p>
       </div>
-      <a href="/chat">返回聊天</a>
+      <a href="/chat">{{ t('lab.backToChat') }}</a>
     </header>
     <div class="lab-toolbar">
-      <select v-model="mode" aria-label="回放模式" @change="changeMode">
-        <option value="fixture">构造场景</option>
-        <option value="recording">真实录制</option>
+      <select v-model="mode" :aria-label="t('lab.replayMode')" @change="changeMode">
+        <option value="fixture">{{ t('lab.modeFixture') }}</option>
+        <option value="recording">{{ t('lab.modeRecording') }}</option>
       </select>
       <select
         v-if="mode === 'fixture'"
         id="scenario"
         v-model="scenario"
-        aria-label="构造场景"
+        :aria-label="t('lab.modeFixture')"
         @change="restart"
       >
-        <option v-for="item in scenarios" :key="item.id" :value="item.id">{{ item.label }}</option>
+        <option v-for="item in scenarios" :key="item.id" :value="item.id">
+          {{ scenarioLabel(item.id, item.label) }}
+        </option>
       </select>
       <label class="file-input"
-        >导入录制<input type="file" accept=".json" @change="importFile" /></label
-      ><button type="button" :disabled="!selected" @click="exportFile">导出</button>
+        >{{ t('lab.importRecording') }}<input type="file" accept=".json" @change="importFile"
+      /></label>
+      <button type="button" :disabled="!selected" @click="exportFile">{{ t('lab.export') }}</button>
       <button type="button" :disabled="!ready" @click="togglePlayback">
-        {{ paused ? '播放' : '暂停' }}</button
-      ><button type="button" @click="restart">重播</button
-      ><button type="button" :disabled="!ready" @click="control({ action: 'frame' })">逐帧</button
-      ><button type="button" :disabled="!ready" @click="control({ action: 'step' })">
-        下一事件
+        {{ paused ? t('lab.play') : t('lab.pause') }}
+      </button>
+      <button type="button" @click="restart">{{ t('lab.replay') }}</button>
+      <button type="button" :disabled="!ready" @click="control({ action: 'frame' })">
+        {{ t('lab.stepFrame') }}
+      </button>
+      <button type="button" :disabled="!ready" @click="control({ action: 'step' })">
+        {{ t('lab.nextEvent') }}
       </button>
       <select
         :value="speed"
-        aria-label="播放速度"
+        :aria-label="t('lab.playbackSpeed')"
         @change="changeSpeed(Number(($event.target as HTMLSelectElement).value))"
       >
         <option v-for="rate in SPEEDS" :key="rate" :value="rate">{{ rate }}×</option>
@@ -431,26 +486,48 @@ onBeforeUnmount(() => {
     <div class="lab-grid">
       <aside>
         <details :open="mode !== 'fixture'">
-          <summary>录制库</summary>
+          <summary>{{ t('lab.library') }}</summary>
           <form class="filters" @submit.prevent="search()">
-            <select v-model="filters.source" aria-label="录制端">
-              <option value="client">客户端（一轮一行）</option>
-              <option value="server">服务端（一次调用一行）</option>
-              <option value="">两端</option>
+            <select v-model="filters.source" :aria-label="t('lab.sourceLabel')">
+              <option value="client">{{ t('lab.sourceClientPerTurn') }}</option>
+              <option value="server">{{ t('lab.sourceServerPerCall') }}</option>
+              <option value="">{{ t('lab.sourceBoth') }}</option>
             </select>
-            <input v-model="filters.user" placeholder="账号 ID" aria-label="账号 ID" />
-            <input v-model="filters.thread" placeholder="会话 ID" aria-label="会话 ID" />
-            <input v-model="filters.run" placeholder="Run ID" aria-label="Run ID" />
-            <input v-model="filters.model" placeholder="模型" aria-label="模型" />
-            <input v-model="filters.from" type="datetime-local" aria-label="起始时间" />
-            <input v-model="filters.to" type="datetime-local" aria-label="结束时间" />
-            <select v-model="filters.regression" aria-label="回归集">
-              <option value="">全部</option>
-              <option value="true">仅回归集</option>
-              <option value="false">非回归集</option>
+            <input
+              v-model="filters.user"
+              :placeholder="t('lab.accountId')"
+              :aria-label="t('lab.accountId')"
+            />
+            <input
+              v-model="filters.thread"
+              :placeholder="t('lab.threadId')"
+              :aria-label="t('lab.threadId')"
+            />
+            <input
+              v-model="filters.run"
+              :placeholder="t('lab.runId')"
+              :aria-label="t('lab.runId')"
+            />
+            <input
+              v-model="filters.model"
+              :placeholder="t('lab.model')"
+              :aria-label="t('lab.model')"
+            />
+            <input v-model="filters.from" type="datetime-local" :aria-label="t('lab.startTime')" />
+            <input v-model="filters.to" type="datetime-local" :aria-label="t('lab.endTime')" />
+            <select v-model="filters.regression" :aria-label="t('lab.regressionSet')">
+              <option value="">{{ t('lab.regressionAll') }}</option>
+              <option value="true">{{ t('lab.regressionOnly') }}</option>
+              <option value="false">{{ t('lab.regressionExcluded') }}</option>
             </select>
-            <label><input v-model="filters.errorsOnly" type="checkbox" />仅有错误</label>
-            <button type="submit" :disabled="busy">{{ busy ? '加载中…' : '查询录制' }}</button>
+            <label
+              ><input v-model="filters.errorsOnly" type="checkbox" />{{
+                t('lab.errorsOnly')
+              }}</label
+            >
+            <button type="submit" :disabled="busy">
+              {{ busy ? t('common.loading') : t('lab.searchRecordings') }}
+            </button>
           </form>
           <button
             v-for="row in rows"
@@ -463,36 +540,43 @@ onBeforeUnmount(() => {
             <strong>{{ rowTitle(row) }}</strong
             ><small v-if="row.preview">{{ row.preview }}</small
             ><small
-              >{{ new Date(row.started_at).toLocaleString()
+              >{{ new Date(row.started_at).toLocaleString(locale)
               }}<template v-if="row.model"> · {{ row.model }}</template> ·
               {{ seconds(row.duration_ms)
               }}<template v-if="row.has_error">
-                · <span class="lab-error">出错</span></template
+                · <span class="lab-error">{{ t('lab.hasError') }}</span></template
               ></small
-            ><small v-if="row.incomplete.length" class="lab-gap"
-              >不完整：{{ row.incomplete.join('、') }}</small
-            >
+            ><small v-if="row.incomplete.length" class="lab-gap">{{
+              t('lab.incomplete', {
+                items: row.incomplete.join(locale === 'zh-CN' ? '、' : ', '),
+              })
+            }}</small>
           </button>
           <button v-if="cursor" type="button" class="more" :disabled="busy" @click="search(true)">
-            加载更多录制
+            {{ t('lab.loadMore') }}
           </button>
         </details>
         <div v-if="selected" class="annotation">
-          <input v-model="name" placeholder="案例名称" aria-label="案例名称" /><textarea
+          <input
+            v-model="name"
+            :placeholder="t('lab.caseName')"
+            :aria-label="t('lab.caseName')"
+          /><textarea
             v-model="note"
-            placeholder="问题与分析记录"
-            aria-label="问题与分析记录"
-          /><label><input v-model="regression" type="checkbox" />加入回归集</label
-          ><button type="button" @click="annotate">保存标注</button>
+            :placeholder="t('lab.caseNotes')"
+            :aria-label="t('lab.caseNotes')"
+          /><label
+            ><input v-model="regression" type="checkbox" />{{ t('lab.addToRegression') }}</label
+          ><button type="button" @click="annotate">{{ t('lab.saveAnnotation') }}</button>
         </div>
-        <h2>事件时间线</h2>
+        <h2>{{ t('lab.eventTimeline') }}</h2>
         <input
           type="range"
           :value="shown"
           min="0"
           :max="duration || 1"
           step="16.67"
-          aria-label="定位时间"
+          :aria-label="t('lab.seekTime')"
           @change="seek(Number(($event.target as HTMLInputElement).value))"
         />
         <ExperienceTimeline
@@ -512,25 +596,25 @@ onBeforeUnmount(() => {
           ref="frame"
           :src="frameURL"
           :style="{ width: mobile ? '390px' : '100%' }"
-          title="真实聊天回放"
+          :title="t('lab.replayFrameTitle')"
           sandbox="allow-scripts allow-same-origin allow-downloads"
         />
         <p v-else-if="legacyClient" class="placeholder" role="status">
-          此客户端录制采集自旧版接口（<code>/api/v1/*</code>），当前回放画布已切换至原生接口；仍可在左侧时间线和右侧原始数据栏查看完整事件与服务端
-          LLM 调用。
+          {{ t('lab.legacyClientNoticePrefix') }}<code>/api/v1/*</code
+          >{{ t('lab.legacyClientNoticeSuffix') }}
         </p>
         <p v-else class="placeholder">
           {{
             primaryLane
-              ? '服务端调用没有画面：在时间线和原始数据里查看'
+              ? t('lab.serverOnlyPlaceholder')
               : busy
-                ? '加载中…'
-                : '在左侧录制库选一轮，从发送那一刻开始播放'
+                ? t('common.loading')
+                : t('lab.emptyPlaceholder')
           }}
         </p>
       </section>
       <section class="raw-data">
-        <div v-if="lanes.length" class="lanes" aria-label="录制端">
+        <div v-if="lanes.length" class="lanes" :aria-label="t('lab.sourceLabel')">
           <button
             v-for="lane in lanes"
             :key="lane.id"
@@ -539,19 +623,27 @@ onBeforeUnmount(() => {
             :aria-pressed="lane.id === primary"
             :disabled="lane.source !== 'client'"
             :title="
-              lane.id === primary ? '正在回放的一端' : lane.source === 'client' ? '设为回放端' : ''
+              lane.id === primary
+                ? t('lab.activeReplayEnd')
+                : lane.source === 'client'
+                  ? t('lab.setAsReplayEnd')
+                  : ''
             "
             @click="choose(lane)"
           >
-            {{ source(lane.source) }} {{ short(lane.id) }} · {{ lane.events.length }} 条<template
-              v-if="timeline.unaligned.includes(lane.id)"
-            >
-              · 未对齐</template
+            {{
+              t('lab.laneSummary', {
+                source: source(lane.source),
+                id: short(lane.id),
+                count: lane.events.length,
+              })
+            }}<template v-if="timeline.unaligned.includes(lane.id)">
+              · {{ t('lab.unaligned') }}</template
             >
           </button>
         </div>
         <details v-if="timeline.calls.length" open class="calls">
-          <summary>模型调用（{{ timeline.calls.length }}）</summary>
+          <summary>{{ t('lab.modelCalls', { count: timeline.calls.length }) }}</summary>
           <button
             v-for="call in timeline.calls"
             :key="call.id"
@@ -560,33 +652,35 @@ onBeforeUnmount(() => {
             :aria-pressed="call.id === focus?.callId"
             @click="locateCall(call.id)"
           >
-            <span>模型 · {{ call.name || short(call.id) }}</span
+            <span>{{ t('lab.modelCallItem', { name: call.name || short(call.id) }) }}</span
             ><small>{{ call.status }} · {{ (call.at / 1000).toFixed(3) }}s</small>
           </button>
         </details>
-        <h2>原始数据</h2>
+        <h2>{{ t('lab.rawData') }}</h2>
         <template v-if="focusedRow">
           <dl class="times">
-            <dt>{{ source(focusedRow.event.source) }}真实时间</dt>
+            <dt>{{ wallTimeLabel(focusedRow.event.source) }}</dt>
             <dd data-testid="own-time">{{ focusedRow.event.at }}</dd>
             <template v-if="counterpart">
-              <dt>{{ source(counterpart.event.source) }}真实时间</dt>
+              <dt>{{ wallTimeLabel(counterpart.event.source) }}</dt>
               <dd data-testid="other-time">{{ counterpart.event.at }}</dd>
             </template>
-            <dt>本端单调时钟</dt>
+            <dt>{{ t('lab.monotonicClock') }}</dt>
             <dd>{{ focusedRow.event.offset_ms }} ms</dd>
-            <dt>回放轴</dt>
+            <dt>{{ t('lab.playbackAxis') }}</dt>
             <dd>{{ (focusedRow.at / 1000).toFixed(3) }} s</dd>
           </dl>
           <p>
-            会话 {{ focusedRow.event.thread_id || '待关联' }}<br />Run
-            {{ focusedRow.event.run_id || '待关联'
-            }}<template v-if="focus?.callId"><br />调用 {{ focus.callId }}</template>
+            {{ t('lab.threadLabel', { id: focusedRow.event.thread_id || t('lab.pendingLink') })
+            }}<br />Run {{ focusedRow.event.run_id || t('lab.pendingLink')
+            }}<template v-if="focus?.callId"
+              ><br />{{ t('lab.callLabel', { id: focus.callId }) }}</template
+            >
           </p>
           <pre>{{ focusedRow.event.meta }}</pre>
           <pre>{{ raw }}</pre>
         </template>
-        <p v-else>点击事件查看原文并定位消息；双击定位回放。</p>
+        <p v-else>{{ t('lab.rawDataHint') }}</p>
       </section>
     </div>
   </main>

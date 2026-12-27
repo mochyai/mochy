@@ -2,6 +2,7 @@ import { computed, readonly, ref } from 'vue'
 import axios, { type AxiosInstance } from 'axios'
 import { transportAdapter } from '@/shared/api/transport'
 import { ApiClientError } from '@/shared/api/errors'
+import { getActiveLocale } from '@/shared/i18n'
 
 // The former DevOps server's path; base URLs saved before it was removed may
 // still end with it.
@@ -77,6 +78,9 @@ export const chatApiClient: AxiosInstance = axios.create({
 chatApiClient.interceptors.request.use((config) => {
   if (config.withCredentials === undefined) {
     config.withCredentials = isAuthEnabled
+  }
+  if (!config.headers.has('Accept-Language')) {
+    config.headers.set('Accept-Language', getActiveLocale())
   }
   return config
 })

@@ -6,6 +6,7 @@ import {
   type RecordingEvent,
   type RecordingSummary,
 } from '@/shared/experience/types'
+import { locale, t } from '@/shared/i18n'
 import { appendEvents, createTimelineBuilder, type Lane, type Source } from './timeline'
 
 export interface RecordingFilters {
@@ -109,7 +110,10 @@ export function createLabSession(api: LabApi, onError: (message: string) => void
   const primary = shallowRef('')
   // Parse caches follow lane contents; a new session gets a fresh builder.
   let build = createTimelineBuilder()
-  const timeline = computed(() => build(lanes.value, primary.value))
+  const timeline = computed(() => {
+    void locale.value
+    return build(lanes.value, primary.value)
+  })
   const primaryLane = computed(() => lanes.value.find((lane) => lane.id === primary.value))
   let generation = 0
 
@@ -141,7 +145,8 @@ export function createLabSession(api: LabApi, onError: (message: string) => void
       if (current !== generation) return
       lanes.value = [...lanes.value, serverLane(row.run_id, bundles)]
     } catch (error) {
-      if (current === generation) onError(`服务端调用加载失败：${String(error)}`)
+      if (current === generation)
+        onError(t('lab.session.serverCallsLoadFailed', { reason: String(error) }))
     }
   }
 
@@ -156,7 +161,8 @@ export function createLabSession(api: LabApi, onError: (message: string) => void
     try {
       bundle = await api.bundle(row.id)
     } catch (error) {
-      if (current === generation) onError(`录制加载失败：${String(error)}`)
+      if (current === generation)
+        onError(t('lab.session.recordingLoadFailed', { reason: String(error) }))
       throw error
     }
     if (current !== generation) return

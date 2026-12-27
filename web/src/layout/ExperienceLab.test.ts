@@ -182,7 +182,7 @@ describe('opening the Lab', () => {
     const [first, second] = w.findAll('.recording-row')
     expect(first!.get('strong').text()).toBe('修复登录')
     expect(first!.text()).toContain('登录页报错怎么办')
-    expect(first!.text()).toContain(new Date('2026-10-07T10:00:00Z').toLocaleString())
+    expect(first!.text()).toContain(new Date('2026-10-07T10:00:00Z').toLocaleString('zh-CN'))
     expect(first!.text()).toContain('glm-5')
     expect(first!.text()).toContain('12.3s')
     expect(first!.text()).toContain('出错')

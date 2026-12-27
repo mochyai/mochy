@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
+import { useI18n } from '@/shared/i18n'
 import {
   inFocus,
   type Focus,
@@ -10,6 +11,8 @@ import {
 
 // Virtualized merged timeline: only rows near the viewport are mounted, so a
 // recording of any length scrolls at the cost of one screen.
+
+const { t } = useI18n()
 
 const ROW = 34
 
@@ -113,7 +116,7 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="scroller" class="timeline" role="list" aria-label="合并事件时间线">
+  <div ref="scroller" class="timeline" role="list" :aria-label="t('lab.mergedEventTimeline')">
     <div :style="{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }">
       <template v-for="{ entry, start } in items">
         <div
@@ -151,7 +154,7 @@ defineExpose({
           >
             <time class="axis">{{ (entry.row.at / 1000).toFixed(3) }}</time>
             <span class="source">{{
-              entry.row.event.source === 'server' ? '服务端' : '客户端'
+              entry.row.event.source === 'server' ? t('lab.sourceServer') : t('lab.sourceClient')
             }}</span>
             <time class="wall" :datetime="entry.row.event.at">{{ wall(entry.row) }}</time>
             <span class="label">{{ entry.row.label }}</span>

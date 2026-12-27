@@ -1581,6 +1581,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
           >
             <button
               type="button"
+              data-mobile-list-trigger
               class="chat-list-toggle chat-island-back grid place-items-center w-11 h-11 rounded-full text-ink-2 hover:text-ink transition-colors duration-150 shrink-0"
               aria-label="打开对话列表"
               @click="emit('back')"
@@ -1607,6 +1608,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
           <button
             v-else
             type="button"
+            data-mobile-list-trigger
             class="chat-list-toggle workspace-island header-island-btn header-island-btn-icon shrink-0"
             aria-label="打开对话列表"
             @click="emit('back')"

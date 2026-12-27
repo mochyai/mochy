@@ -17,12 +17,12 @@
           v-if="!embedded"
           type="button"
           class="header-chip grid place-items-center w-11 h-11 rounded-full text-ink-2 hover:text-ink hover:bg-fill-1 transition-colors duration-150 shrink-0"
-          aria-label="返回"
+          :aria-label="t('common.back')"
           @click="emit('close')"
         >
           <ChevronLeft class="w-5 h-5" />
         </button>
-        <h1 class="text-lg font-medium text-ink px-2">设置</h1>
+        <h1 class="text-lg font-medium text-ink px-2">{{ t('settings.title') }}</h1>
       </div>
     </div>
 
@@ -57,12 +57,12 @@
           </div>
           <div class="min-w-0 flex-1">
             <div class="text-sm text-ink truncate">
-              {{ user ? userDisplayName : '未登录' }}
+              {{ user ? userDisplayName : t('settings.notLoggedIn') }}
             </div>
             <div v-if="user?.email" class="text-xs text-ink-2 truncate">
               {{ user.email }}
             </div>
-            <div v-else-if="!user" class="text-xs text-ink-2">点击登录</div>
+            <div v-else-if="!user" class="text-xs text-ink-2">{{ t('settings.clickToLogin') }}</div>
           </div>
           <ChevronRight class="w-4 h-4 text-ink-3 shrink-0" />
         </button>
@@ -75,8 +75,8 @@
             <User :size="20" />
           </div>
           <div class="min-w-0 flex-1">
-            <div class="text-sm text-ink">本地用户</div>
-            <div class="text-xs text-ink-2">多用户认证未启用</div>
+            <div class="text-sm text-ink">{{ t('settings.localUser') }}</div>
+            <div class="text-xs text-ink-2">{{ t('settings.multiUserAuthDisabled') }}</div>
           </div>
         </div>
 
@@ -146,8 +146,8 @@
         type="button"
         class="ml-1.5 grid place-items-center w-6 h-6 rounded-full text-ink-2 hover:text-ink hover:bg-fill-1 transition-colors duration-150 disabled:opacity-50"
         :disabled="refreshing"
-        aria-label="强制刷新到最新版本"
-        title="强制刷新到最新版本"
+        :aria-label="t('settings.forceRefresh')"
+        :title="t('settings.forceRefresh')"
         @click="forceRefresh"
       >
         <Loader2 v-if="refreshing" :size="12" class="animate-spin" />
@@ -160,6 +160,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, type Component } from 'vue'
 import { RouterLink } from 'vue-router'
+import { useI18n } from '@/shared/i18n'
 import {
   ArrowUpRight,
   ChevronLeft,
@@ -237,24 +238,30 @@ interface SectionItem {
 }
 
 // An official channel out of balance skips requests: said on 渠道 before it is opened.
+const { t } = useI18n()
 const ui = useDeploymentUI()
 const officialChannels = useOfficialChannelStore()
 const channelsNote = computed(() =>
-  officialChannels.channels.some(officialChannelExhausted) ? '余额用尽' : ''
+  officialChannels.channels.some(officialChannelExhausted) ? t('settings.channelsExhausted') : ''
 )
 
 const sectionItems = computed<SectionItem[]>(() => {
   const items: SectionItem[] = [
-    { section: 'features', label: '功能', icon: SlidersHorizontal },
-    { section: 'display', label: '显示', icon: Palette },
-    { section: 'channels', label: '渠道', icon: Server, note: channelsNote.value },
-    { section: 'models', label: '模型', icon: Boxes },
-    { section: 'agents', label: 'Agent', icon: AgentSymbol },
-    { section: 'search', label: '网页搜索', icon: Globe },
+    { section: 'features', label: t('settings.section.features'), icon: SlidersHorizontal },
+    { section: 'display', label: t('settings.section.display'), icon: Palette },
+    {
+      section: 'channels',
+      label: t('settings.section.channels'),
+      icon: Server,
+      note: channelsNote.value,
+    },
+    { section: 'models', label: t('settings.section.models'), icon: Boxes },
+    { section: 'agents', label: t('settings.section.agents'), icon: AgentSymbol },
+    { section: 'search', label: t('settings.section.search'), icon: Globe },
   ]
   // Usage statistics is admin-only (backend enforces 403; this just hides the entry).
   if (isAdmin.value) {
-    items.push({ section: 'usage', label: '用量统计', icon: BarChart3 })
+    items.push({ section: 'usage', label: t('settings.section.usage'), icon: BarChart3 })
   }
   const ext = !resolveStandalonePage(ui.value) ? ui.value?.settingsSection : undefined
   if (ext) {
