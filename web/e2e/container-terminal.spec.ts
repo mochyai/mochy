@@ -152,7 +152,7 @@ test('connects a live terminal and previews files in the desktop environments wo
   await expect(terminalRows).toContainText('terminal-e2e')
 
   await detail.getByRole('radio', { name: '文件', exact: true }).click()
-  await page.getByRole('button', { name: /hello\.txt/ }).click()
+  await page.getByRole('button', { name: '预览文件 hello.txt', exact: true }).click()
   const filePane = page.getByRole('complementary', { name: '文件预览' })
   await expect(filePane).toBeVisible()
   const paneBox = await filePane.boundingBox()

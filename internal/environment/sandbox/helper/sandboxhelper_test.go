@@ -13,7 +13,7 @@ import (
 func TestFramedConnCloseDoesNotDeadlockWithStalledWrite(t *testing.T) {
 	outR, outW := io.Pipe()
 	done := make(chan struct{})
-	writeStarted := make(chan struct{})
+	writeStarted := make(chan struct{}, 1)
 	writeUnblock := make(chan struct{})
 
 	fc := NewFramedConn(Transport{
@@ -163,7 +163,7 @@ func TestNormalizeArchStrictAllowlist(t *testing.T) {
 func TestFramedConnSetWriteDeadlineWakesInFlightWrite(t *testing.T) {
 	outR, outW := io.Pipe()
 	done := make(chan struct{})
-	writeStarted := make(chan struct{})
+	writeStarted := make(chan struct{}, 1)
 	var closeOnce sync.Once
 	fc := NewFramedConn(Transport{
 		ReadOut: outR,

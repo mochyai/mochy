@@ -235,6 +235,16 @@ func TestCapsCacheServesLockFreeAndRefreshesInBackground(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for background capabilities refresh")
 	}
+	storeDeadline := time.Now().Add(5 * time.Second)
+	for {
+		if dl, ok := clk.NextDeadline(); ok && dl.After(nextDL) {
+			break
+		}
+		if time.Now().After(storeDeadline) {
+			t.Fatal("timed out waiting for capsCache.Run to store refreshed snapshot and re-arm timer")
+		}
+		runtime.Gosched()
+	}
 	if got := cache.Load(); !got.IsolationAvailable {
 		t.Fatalf("refreshed caps = %+v, want IsolationAvailable=true", got)
 	}

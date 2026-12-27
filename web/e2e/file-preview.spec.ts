@@ -21,6 +21,20 @@ const installApiMocks = async (page: Page) => {
     updated_at: '2026-08-04T00:00:00Z',
   })
   await installConversationApi(page, snapshot, async (route, pathname, respond) => {
+    if (pathname === '/api/cloud-space/files/cloud-preview/download-url') {
+      await route.fulfill({
+        json: { url: '/api/cloud-space/files/cloud-preview/content', mode: 'proxy' },
+      })
+      return
+    }
+
+    if (pathname === '/api/cloud-space/files/cloud-pdf/download-url') {
+      await route.fulfill({
+        json: { url: '/api/cloud-space/files/cloud-pdf/content', mode: 'proxy' },
+      })
+      return
+    }
+
     if (pathname === '/api/cloud-space/files/cloud-preview/content') {
       const bytes = Buffer.from(previewText)
       const range = route.request().headers().range
@@ -222,7 +236,7 @@ test('uses a full-screen preview below 768px and returns to the cloud directory'
   await page.getByRole('button', { name: '文件空间', exact: true }).click()
   await expect(page.getByRole('heading', { name: '文件空间' })).toBeVisible()
   await page.getByRole('button', { name: /主目录/ }).click()
-  await page.getByRole('button', { name: /preview\.txt/ }).click()
+  await page.getByRole('button', { name: '预览文件 preview.txt', exact: true }).click()
 
   const previewPane = page.getByRole('complementary', { name: '文件预览' })
   await expect(previewPane).toBeVisible()
@@ -237,7 +251,9 @@ test('uses a full-screen preview below 768px and returns to the cloud directory'
 
   await page.getByRole('button', { name: '关闭预览', exact: true }).click()
   await expect(previewPane).toBeHidden()
-  await expect(page.getByRole('button', { name: /preview\.txt/ })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: '预览文件 preview.txt', exact: true })
+  ).toBeVisible()
   await page.getByRole('button', { name: '返回文件空间目录', exact: true }).click()
   await expect(page.getByRole('heading', { name: '文件空间' })).toBeVisible()
 })
@@ -253,7 +269,7 @@ test('opens a Cloud Space PDF without sandboxing the browser PDF viewer', async 
       response.url().endsWith('/api/cloud-space/files/cloud-pdf/content') &&
       response.status() === 206
   )
-  await page.getByRole('button', { name: /preview\.pdf/ }).click()
+  await page.getByRole('button', { name: '预览文件 preview.pdf', exact: true }).click()
   await pdfProbe
 
   const iframe = page.locator('iframe[title="PDF 预览：preview.pdf"]')
