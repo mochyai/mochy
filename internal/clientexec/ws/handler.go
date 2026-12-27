@@ -214,7 +214,9 @@ func (h *handler) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		cancel()
-		h.svc.Detach(r.Context(), p.Owner, lease.ExecutorID)
+		cleanCtx, cleanCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		defer cleanCancel()
+		h.svc.Detach(cleanCtx, p.Owner, lease.ExecutorID)
 		conn.Close()
 	}()
 

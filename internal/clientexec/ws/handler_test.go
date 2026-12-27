@@ -10,12 +10,12 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/mochyai/mochy/internal/clientexec/app"
-	"github.com/mochyai/mochy/internal/clientexec/data/sealbox"
 	clientsql "github.com/mochyai/mochy/internal/clientexec/data/sql"
 	"github.com/mochyai/mochy/internal/clientexec/domain"
 	"github.com/mochyai/mochy/internal/clientexec/ws"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"

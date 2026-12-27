@@ -53,6 +53,8 @@ type Jobs struct {
 	Titles *titlesapp.Service
 	// Machine is machine.sweep, when user machines are on.
 	Machine []workapp.KindReg
+	// ClientExec is clientexec.sweep, when browser direct-send executor is on.
+	ClientExec []workapp.KindReg
 	// EnvSweep runs env.sweep for world holds, fences, idle sleep, reclaim, and preview purge.
 	EnvSweep envworker.Sweeper
 	// EnvPreSweep optionally runs startup sandbox reconciliation before each
@@ -75,7 +77,7 @@ func (j Jobs) kinds(reg *workapp.Registry) []workapp.KindReg {
 	if j.EnvSweep != nil {
 		envSweep = envworker.Kinds(j.EnvSweep, j.Clock, j.EnvPreSweep)
 	}
-	return slices.Concat(memory, titles, j.Machine, envSweep,
+	return slices.Concat(memory, titles, j.Machine, j.ClientExec, envSweep,
 		runworker.Kinds(j.Attempts, j.Wakes, j.Await, j.Clock),
 		runworker.PurgeKinds(j.Purge, j.Clock),
 		inboxworker.Kinds(j.Questions),
@@ -129,6 +131,9 @@ func (s *stack) JoinPurges(ctx context.Context) {
 			return err
 		}
 		if err := s.Machine.joinSweep(ctx, tx, s.Queue); err != nil {
+			return err
+		}
+		if err := s.ClientExec.joinSweep(ctx, tx, s.Queue); err != nil {
 			return err
 		}
 		if s.Lifecycle != nil {

@@ -187,13 +187,11 @@ func (h *handler) originAllowed(r *http.Request) bool {
 		reqScheme = "https"
 	}
 	if s, hasSecFetch := r.Header["Sec-Fetch-Site"]; hasSecFetch {
-		if len(s) != 1 || s[0] != "same-origin" {
-			return false
-		}
-		if h.origins[canonical] {
+		if len(s) == 1 && s[0] == "same-origin" &&
+			(h.origins[canonical] || (strings.EqualFold(u.Host, r.Host) && (u.Scheme == reqScheme || (r.TLS == nil && u.Scheme == "https")))) {
 			return true
 		}
-		return strings.EqualFold(u.Host, r.Host) && (u.Scheme == reqScheme || (r.TLS == nil && u.Scheme == "https"))
+		return h.origins[canonical]
 	}
 	return (u.Scheme == reqScheme && strings.EqualFold(u.Host, r.Host)) || h.origins[canonical]
 }

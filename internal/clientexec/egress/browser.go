@@ -131,7 +131,7 @@ func browserFailure(ctx context.Context, err error) error {
 		case !re.Sent:
 			return domain.Refuse(domain.ReasonInvalidRequest, re.Message)
 		case re.ExecutorLost:
-			return wrap(domain.Refuse(domain.ReasonExecutorLost, re.Message), err)
+			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Reason: domain.ReasonExecutorLost, Err: err}
 		case re.Timeout:
 			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Reason: domain.ReasonDispatchTimeout, Err: err}
 		case ctx.Err() != nil:
@@ -144,11 +144,6 @@ func browserFailure(ctx context.Context, err error) error {
 		return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
 	}
 	return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
-}
-
-func wrap(e *domain.Error, cause error) *domain.Error {
-	e.Err = errors.Join(e.Err, cause)
-	return e
 }
 
 func relayBody(ctx context.Context, body iter.Seq2[[]byte, error]) iter.Seq2[[]byte, error] {

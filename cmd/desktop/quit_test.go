@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"runtime"
 	"sync/atomic"
 	"testing"
 
@@ -71,9 +70,6 @@ func TestConfirmIfBusyIdleClearsAskingAndRunsAction(t *testing.T) {
 }
 
 func TestConfirmIfBusyResetsAskingOnDismissWithoutCallback(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("linux GTK Show dispatches asynchronously and does not reset on Show return")
-	}
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -85,7 +81,7 @@ func TestConfirmIfBusyResetsAskingOnDismissWithoutCallback(t *testing.T) {
 		runs:     func(context.Context) (int, error) { return 2, nil },
 		postMain: func(fn func()) { fn() },
 		showConfirm: func(_, _, _ string, _, _ func()) {
-			// Simulate synchronous modal dismissal without firing confirm/cancel callback.
+			// Simulate modal dismissal without firing confirm/cancel callback.
 			shown.Store(true)
 		},
 	}

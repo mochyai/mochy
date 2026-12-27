@@ -103,6 +103,7 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		Monitor:     s.Monitor,
 		Titles:      s.Titles,
 		Machine:     s.Machine.kinds(s.Clock),
+		ClientExec:  s.ClientExec.kinds(s.Clock),
 		EnvSweep:    s.Lifecycle,
 		EnvPreSweep: s.reconcileSandbox,
 	}

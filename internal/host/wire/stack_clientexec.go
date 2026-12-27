@@ -1,21 +1,23 @@
 package wire
 
 import (
+	"context"
 	"log/slog"
 
 	clientapp "github.com/mochyai/mochy/internal/clientexec/app"
-	clientseal "github.com/mochyai/mochy/internal/clientexec/data/sealbox"
 	clientsql "github.com/mochyai/mochy/internal/clientexec/data/sql"
 	clientegress "github.com/mochyai/mochy/internal/clientexec/egress"
+	clientworker "github.com/mochyai/mochy/internal/clientexec/worker"
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/store"
+	workapp "github.com/mochyai/mochy/internal/work/app"
 )
 
 // ClientExecutor configures the browser direct-send executor when enabled.
 type ClientExecutor struct {
 	AllowedOrigins []string
-	MaxConcurrency int
 }
 
 type clientExecStack struct {
@@ -28,7 +30,7 @@ func buildClientExec(db store.DB, keys Keys, clk kernel.Clock, cfg *ClientExecut
 	if cfg == nil {
 		return nil, nil
 	}
-	box, err := clientseal.New(keys.EgressRelay)
+	box, err := sealbox.New(keys.EgressRelay)
 	if err != nil {
 		return nil, err
 	}
@@ -38,12 +40,11 @@ func buildClientExec(db store.DB, keys Keys, clk kernel.Clock, cfg *ClientExecut
 		holder = db.Process().Holder()
 	}
 	svc, err := clientapp.New(clientapp.Config{
-		Store:          st,
-		Sealer:         box,
-		Clock:          clk,
-		Holder:         holder,
-		MaxConcurrency: cfg.MaxConcurrency,
-		Log:            slog.Default(),
+		Store:  st,
+		Sealer: box,
+		Clock:  clk,
+		Holder: holder,
+		Log:    slog.Default(),
 	})
 	if err != nil {
 		return nil, err
@@ -56,4 +57,18 @@ func (c *clientExecStack) sender(clk kernel.Clock) egress.Sender {
 		return nil
 	}
 	return clientegress.NewBrowserSender(c.Service, clk)
+}
+
+func (c *clientExecStack) kinds(clock kernel.Clock) []workapp.KindReg {
+	if c == nil || c.Service == nil {
+		return nil
+	}
+	return clientworker.Kinds(c.Service.PurgeExpired, clock)
+}
+
+func (c *clientExecStack) joinSweep(ctx context.Context, tx store.Tx, q clientworker.Enqueuer) error {
+	if c == nil || c.Service == nil {
+		return nil
+	}
+	return clientworker.JoinSweep(ctx, tx, q)
 }

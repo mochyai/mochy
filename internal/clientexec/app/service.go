@@ -14,14 +14,16 @@ import (
 
 	"github.com/mochyai/mochy/internal/clientexec/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 )
 
 const (
 	// remotePollInterval is the fallback wakeup cadence for cross-replica relay
 	// in case a best-effort hint is dropped or coalesced.
-	remotePollInterval = 250 * time.Millisecond
-	// localChunkBuffer bounds queued in-memory response chunks per active call.
-	localChunkBuffer = 32
+	remotePollInterval = 5 * time.Second
+	// maxLocalQueueBytes caps buffered unread bytes per local stream so a single
+	// stalled consumer fails only its own call instead of blocking readLoop.
+	maxLocalQueueBytes = 2 * domain.MaxRequestBodyBytes
 )
 
 // Store persists executor leases and cross-replica relay state.
@@ -32,6 +34,7 @@ type Store interface {
 	ActiveLeases(ctx context.Context, owner kernel.OwnerID, now time.Time) ([]domain.Lease, error)
 	EnqueueCall(ctx context.Context, call domain.StoredCall) error
 	ClaimPendingCalls(ctx context.Context, id domain.ExecutorID, limit int, now time.Time) ([]domain.StoredCall, error)
+	CanceledCalls(ctx context.Context, ids []domain.CallID) ([]domain.CallID, error)
 	WriteResponseHead(ctx context.Context, id domain.CallID, status int, header http.Header, now time.Time) error
 	AppendChunk(ctx context.Context, id domain.CallID, seq int64, data []byte) error
 	FinishCall(ctx context.Context, id domain.CallID, execID domain.ExecutorID, state domain.CallState, errCode, errMsg string, now time.Time) error
@@ -39,12 +42,6 @@ type Store interface {
 	PurgeExpired(ctx context.Context, now, callCutoff time.Time) error
 	WatchExec(ctx context.Context, id domain.ExecutorID) (<-chan struct{}, func())
 	WatchCall(ctx context.Context, id domain.CallID) (<-chan struct{}, func())
-}
-
-// Sealer encrypts and authenticates relayed request headers at rest.
-type Sealer interface {
-	Seal(id domain.CallID, h http.Header) (domain.SealedHeaders, error)
-	Open(id domain.CallID, s domain.SealedHeaders) (http.Header, error)
 }
 
 // LocalConn is one live browser WebSocket transport attached to this process.
@@ -64,7 +61,7 @@ type Relayed struct {
 // Config configures a Service.
 type Config struct {
 	Store          Store
-	Sealer         Sealer
+	Sealer         *sealbox.Box
 	Clock          kernel.Clock
 	Holder         string
 	MaxConcurrency int
@@ -74,7 +71,7 @@ type Config struct {
 // Service manages browser executor leases and request relaying.
 type Service struct {
 	store   Store
-	sealer  Sealer
+	sealer  *sealbox.Box
 	clock   kernel.Clock
 	holder  string
 	maxConc int
@@ -204,10 +201,8 @@ func (s *Service) Detach(ctx context.Context, owner kernel.OwnerID, id domain.Ex
 		}
 	}
 
-	if ctx.Err() == nil {
-		if _, err := s.store.RevokeLease(ctx, owner, id, ""); err != nil {
-			s.log.WarnContext(ctx, "clientexec: revoke lease on detach", "executor_id", id, "err", err)
-		}
+	if _, err := s.store.RevokeLease(ctx, owner, id, ""); err != nil {
+		s.log.WarnContext(ctx, "clientexec: revoke lease on detach", "executor_id", id, "err", err)
 	}
 }
 
@@ -254,8 +249,34 @@ func (s *Service) drainRemoteFor(ctx context.Context, owner kernel.OwnerID, id d
 	}
 
 	sess.mu.Lock()
-	avail := sess.maxConc - len(sess.active)
 	closed := sess.closed
+	var activeRemote []domain.CallID
+	for cid, sink := range sess.active {
+		if sink.remote {
+			activeRemote = append(activeRemote, cid)
+		}
+	}
+	sess.mu.Unlock()
+	if closed {
+		return
+	}
+	if len(activeRemote) > 0 {
+		canceled, cerr := s.store.CanceledCalls(ctx, activeRemote)
+		if cerr != nil {
+			s.log.WarnContext(ctx, "clientexec: check canceled calls", "executor_id", id, "err", cerr)
+		} else {
+			for _, cid := range canceled {
+				if sink := s.takeCall(id, cid); sink != nil {
+					sink.finishDone()
+					sess.conn.CancelCall(cid)
+				}
+			}
+		}
+	}
+
+	sess.mu.Lock()
+	avail := sess.maxConc - len(sess.active)
+	closed = sess.closed
 	sess.mu.Unlock()
 	if closed || avail <= 0 {
 		return
@@ -267,7 +288,7 @@ func (s *Service) drainRemoteFor(ctx context.Context, owner kernel.OwnerID, id d
 		return
 	}
 	for _, stored := range calls {
-		hdr, err := s.sealer.Open(stored.ID, stored.SealedHeaders)
+		hdr, err := s.sealer.Open(string(stored.ID), []byte(stored.SealedHeaders))
 		if err != nil {
 			if ferr := s.store.FinishCall(ctx, stored.ID, id, domain.CallFailed, "decrypt_failed", "failed to open request headers", s.clock.Now()); ferr != nil {
 				s.log.WarnContext(ctx, "clientexec: finish unseal error", "call_id", stored.ID, "err", ferr)

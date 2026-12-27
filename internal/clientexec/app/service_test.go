@@ -3,7 +3,6 @@ package app_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -14,17 +13,16 @@ import (
 	"github.com/mochyai/mochy/internal/clientexec/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 )
 
-type plainSealer struct{}
-
-func (plainSealer) Seal(_ domain.CallID, h http.Header) (domain.SealedHeaders, error) {
-	return json.Marshal(h)
-}
-
-func (plainSealer) Open(_ domain.CallID, s domain.SealedHeaders) (http.Header, error) {
-	var h http.Header
-	return h, json.Unmarshal(s, &h)
+func testBox(t *testing.T) *sealbox.Box {
+	t.Helper()
+	box, err := sealbox.New(bytes.Repeat([]byte{0x33}, sealbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
 }
 
 type memStore struct {
@@ -117,6 +115,18 @@ func (m *memStore) ClaimPendingCalls(_ context.Context, id domain.ExecutorID, li
 			if len(out) >= limit {
 				break
 			}
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) CanceledCalls(_ context.Context, ids []domain.CallID) ([]domain.CallID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.CallID
+	for _, id := range ids {
+		if c, ok := m.calls[id]; ok && c.State == domain.CallCanceled {
+			out = append(out, id)
 		}
 	}
 	return out, nil
@@ -238,11 +248,12 @@ func TestLocalFastPathAndCrossReplicaRelay(t *testing.T) {
 	clk := logicalclock.New(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 
 	// Two services sharing one store represent two cloud replicas.
-	svcA, err := app.New(app.Config{Store: st, Sealer: plainSealer{}, Clock: clk, Holder: "replica-a"})
+	box := testBox(t)
+	svcA, err := app.New(app.Config{Store: st, Sealer: box, Clock: clk, Holder: "replica-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svcB, err := app.New(app.Config{Store: st, Sealer: plainSealer{}, Clock: clk, Holder: "replica-b"})
+	svcB, err := app.New(app.Config{Store: st, Sealer: box, Clock: clk, Holder: "replica-b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,5 +334,135 @@ func TestLocalFastPathAndCrossReplicaRelay(t *testing.T) {
 	var re *domain.RelayError
 	if !errors.As(err, &re) || !re.NoExecutor {
 		t.Fatalf("missing executor err = %v, want RelayError{NoExecutor: true}", err)
+	}
+}
+
+func TestDetachOnCanceledContextRevokesLease(t *testing.T) {
+	t.Parallel()
+	st := newMemStore()
+	clk := logicalclock.New(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	svc, err := app.New(app.Config{Store: st, Sealer: testBox(t), Clock: clk, Holder: "replica-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := kernel.OwnerID("owner-detach")
+	lease, err := svc.Attach(t.Context(), owner, "tab-detach", newFakeConn(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	svc.Detach(canceledCtx, owner, lease.ExecutorID)
+
+	has, err := svc.HasActiveLease(t.Context(), owner)
+	if err != nil || has {
+		t.Fatalf("HasActiveLease after Detach(canceledCtx) = %v, %v; want false, nil", has, err)
+	}
+}
+
+func TestCrossReplicaCancelForwardsCancelToBrowser(t *testing.T) {
+	t.Parallel()
+	st := newMemStore()
+	clk := logicalclock.New(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	box := testBox(t)
+	svcA, err := app.New(app.Config{Store: st, Sealer: box, Clock: clk, Holder: "replica-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcB, err := app.New(app.Config{Store: st, Sealer: box, Clock: clk, Holder: "replica-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := kernel.OwnerID("owner-cancel")
+	dispatched := make(chan domain.CallID, 1)
+	conn := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) error {
+		dispatched <- callID
+		return nil
+	})
+	lease, err := svcA.Attach(t.Context(), owner, "tab-cancel", conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svcA.Detach(t.Context(), owner, lease.ExecutorID)
+
+	pumpCtx, cancelPump := context.WithCancel(t.Context())
+	defer cancelPump()
+	go svcA.PumpRemote(pumpCtx, owner, lease.ExecutorID)
+
+	callCtx, cancelCall := context.WithCancel(t.Context())
+	relayErr := make(chan error, 1)
+	go func() {
+		_, err := svcB.Relay(callCtx, owner, domain.CallSpec{
+			Method: http.MethodPost, URL: "https://api.example.com/v1/chat", AllowedBaseURL: "https://api.example.com/v1",
+		})
+		relayErr <- err
+	}()
+
+	gotCallID := <-dispatched
+	cancelCall()
+	if err := <-relayErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Relay err = %v, want context.Canceled", err)
+	}
+	select {
+	case canceledID := <-conn.canceled:
+		if canceledID != gotCallID {
+			t.Fatalf("canceled call = %s, want %s", canceledID, gotCallID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cross-replica CancelCall")
+	}
+}
+
+func TestLocalSlowConsumerDoesNotBlockDeliverChunk(t *testing.T) {
+	t.Parallel()
+	st := newMemStore()
+	clk := logicalclock.New(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	svc, err := app.New(app.Config{Store: st, Sealer: testBox(t), Clock: clk, Holder: "replica-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := kernel.OwnerID("owner-burst")
+	var execID domain.ExecutorID
+	deliveredAll := make(chan struct{})
+	conn := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) error {
+		go func() {
+			svc.OnResponseHead(execID, callID, domain.ResponseHead{Status: http.StatusOK})
+			// Deliver far more than 32 chunks before the consumer starts reading.
+			for range 128 {
+				svc.OnResponseChunk(execID, callID, []byte("x"))
+			}
+			svc.OnResponseEnd(execID, callID)
+			close(deliveredAll)
+		}()
+		return nil
+	})
+	lease, err := svc.Attach(t.Context(), owner, "tab-burst", conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execID = lease.ExecutorID
+	defer svc.Detach(t.Context(), owner, execID)
+
+	relayed, err := svc.Relay(t.Context(), owner, domain.CallSpec{
+		Method: http.MethodGet, URL: "https://api.example.com/v1/stream", AllowedBaseURL: "https://api.example.com/v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// All 128 chunks + end must complete without consumer reading yet.
+	select {
+	case <-deliveredAll:
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnResponseChunk blocked on unread local stream")
+	}
+	var got bytes.Buffer
+	for ch, cerr := range relayed.Body {
+		if cerr != nil {
+			t.Fatal(cerr)
+		}
+		got.Write(ch)
+	}
+	if got.Len() != 128 {
+		t.Fatalf("read %d bytes, want 128", got.Len())
 	}
 }

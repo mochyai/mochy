@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/clientexec/app"
@@ -53,6 +54,17 @@ func New(db store.DB) *Store {
 func execTopic(id domain.ExecutorID) string { return "clientexec/exec/" + string(id) }
 func callTopic(id domain.CallID) string     { return "clientexec/call/" + string(id) }
 
+const cleanupTimeout = 5 * time.Second
+
+// cleanupCtx bounds post-disconnect/post-cancel durable writes when the caller's
+// request context has already been canceled.
+func cleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Err() == nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+}
+
 func (s *Store) RegisterLease(ctx context.Context, lease domain.Lease) error {
 	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
@@ -95,6 +107,8 @@ func (s *Store) RenewLease(ctx context.Context, owner kernel.OwnerID, id domain.
 }
 
 func (s *Store) RevokeLease(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID) (bool, error) {
+	ctx, cancel := cleanupCtx(ctx)
+	defer cancel()
 	var ok bool
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
@@ -135,6 +149,7 @@ func (s *Store) RevokeLease(ctx context.Context, owner kernel.OwnerID, id domain
 func (s *Store) ActiveLeases(ctx context.Context, owner kernel.OwnerID, now time.Time) ([]domain.Lease, error) {
 	var out []domain.Lease
 	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
+		out = nil
 		rows, err := query.Of(snap).Query(`
 			SELECT executor_id, owner_id, instance_id, holder_id, expires_at_ms, created_at_ms
 			FROM client_executor_leases
@@ -254,6 +269,38 @@ func (s *Store) ClaimPendingCalls(ctx context.Context, id domain.ExecutorID, lim
 	return claimed, err
 }
 
+func (s *Store) CanceledCalls(ctx context.Context, ids []domain.CallID) ([]domain.CallID, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, string(domain.CallCanceled))
+	placeholders := make([]string, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args = append(args, string(id))
+	}
+	sqlText := `SELECT call_id FROM client_executor_calls WHERE state = ? AND call_id IN (` + strings.Join(placeholders, ",") + `)`
+	var out []domain.CallID
+	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
+		out = nil
+		rows, err := query.Of(snap).Query(sqlText, args...)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }() // read-only cursor close
+		for rows.Next() {
+			var cid string
+			if err := rows.Scan(&cid); err != nil {
+				return err
+			}
+			out = append(out, domain.CallID(cid))
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 func (s *Store) WriteResponseHead(ctx context.Context, id domain.CallID, status int, header http.Header, now time.Time) error {
 	raw, err := json.Marshal(header)
 	if err != nil {
@@ -288,6 +335,11 @@ func (s *Store) AppendChunk(ctx context.Context, id domain.CallID, seq int64, da
 }
 
 func (s *Store) FinishCall(ctx context.Context, id domain.CallID, execID domain.ExecutorID, state domain.CallState, errCode, errMsg string, now time.Time) error {
+	if state == domain.CallCanceled {
+		var cancel context.CancelFunc
+		ctx, cancel = cleanupCtx(ctx)
+		defer cancel()
+	}
 	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		res, err := query.Of(tx).Exec(`
 			UPDATE client_executor_calls
@@ -321,6 +373,7 @@ func (s *Store) ReadCall(ctx context.Context, id domain.CallID, afterSeq int64) 
 		chunks []domain.ResponseChunk
 	)
 	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
+		chunks = nil
 		q := query.Of(snap)
 		row := q.QueryRow(`
 			SELECT call_id, executor_id, owner_id, method, url, allowed_base_url,

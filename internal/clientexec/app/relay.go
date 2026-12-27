@@ -17,12 +17,17 @@ type chunkEvent struct {
 }
 
 type callSink struct {
-	// local fast path channels (nil for store-backed remote calls)
-	headOnce sync.Once
-	headCh   chan headResult
-	chunkCh  chan chunkEvent
-	done     chan struct{}
-	doneOnce sync.Once
+	// local fast path state (unused for store-backed remote calls)
+	headOnce    sync.Once
+	headCh      chan headResult
+	qMu         sync.Mutex
+	queue       []chunkEvent
+	queuedBytes int
+	qClosed     bool
+	wake        chan struct{}
+	done        chan struct{}
+	doneOnce    sync.Once
+	cancelConn  func()
 
 	// store-backed remote relay sink
 	remote   bool
@@ -40,8 +45,67 @@ type headResult struct {
 	err  error
 }
 
+func (c *callSink) signalWake() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *callSink) pushLocal(ev chunkEvent) {
+	var cancelFn func()
+	c.qMu.Lock()
+	if c.qClosed {
+		c.qMu.Unlock()
+		return
+	}
+	if len(ev.data) > 0 {
+		if c.queuedBytes+len(ev.data) > maxLocalQueueBytes {
+			c.queue = append(c.queue, chunkEvent{err: &domain.RelayError{
+				Code:    "buffer_overflow",
+				Message: "local response stream buffer exceeded",
+				Sent:    true,
+			}})
+			c.qClosed = true
+			cancelFn = c.cancelConn
+			c.qMu.Unlock()
+			c.signalWake()
+			if cancelFn != nil {
+				cancelFn()
+			}
+			return
+		}
+		c.queuedBytes += len(ev.data)
+	}
+	c.queue = append(c.queue, ev)
+	if ev.eof || ev.err != nil {
+		c.qClosed = true
+	}
+	c.qMu.Unlock()
+	c.signalWake()
+}
+
+func (c *callSink) popLocal() (chunkEvent, bool) {
+	c.qMu.Lock()
+	defer c.qMu.Unlock()
+	if len(c.queue) == 0 {
+		return chunkEvent{}, false
+	}
+	ev := c.queue[0]
+	c.queue[0] = chunkEvent{}
+	c.queue = c.queue[1:]
+	if len(c.queue) == 0 {
+		c.queue = nil
+	}
+	c.queuedBytes -= len(ev.data)
+	return ev, true
+}
+
 func (c *callSink) finishDone() {
 	c.doneOnce.Do(func() {
+		c.qMu.Lock()
+		c.qClosed = true
+		c.qMu.Unlock()
 		if c.done != nil {
 			close(c.done)
 		}
@@ -69,18 +133,15 @@ func (c *callSink) deliverChunk(data []byte) {
 	cp := append([]byte(nil), data...)
 	if c.remote {
 		c.remoteMu.Lock()
+		defer c.remoteMu.Unlock()
 		c.nextSeq++
 		seq := c.nextSeq
-		c.remoteMu.Unlock()
 		if err := c.svc.store.AppendChunk(c.callCtx, c.callID, seq, cp); err != nil {
 			c.svc.log.WarnContext(c.callCtx, "clientexec: append remote chunk", "call_id", c.callID, "err", err)
 		}
 		return
 	}
-	select {
-	case c.chunkCh <- chunkEvent{data: cp}:
-	case <-c.done:
-	}
+	c.pushLocal(chunkEvent{data: cp})
 }
 
 func (c *callSink) deliverEnd() {
@@ -100,10 +161,7 @@ func (c *callSink) deliverEnd() {
 			Sent:    true,
 		}}
 	})
-	select {
-	case c.chunkCh <- chunkEvent{eof: true}:
-	case <-c.done:
-	}
+	c.pushLocal(chunkEvent{eof: true})
 	c.finishDone()
 }
 
@@ -128,10 +186,7 @@ func (c *callSink) deliverError(err error) {
 		deliveredHead = true
 	})
 	if !deliveredHead {
-		select {
-		case c.chunkCh <- chunkEvent{err: err}:
-		case <-c.done:
-		}
+		c.pushLocal(chunkEvent{err: err})
 	}
 	c.finishDone()
 }
@@ -196,9 +251,10 @@ func (s *Service) pickLocalSession(owner kernel.OwnerID) (picked *localSession, 
 
 func (s *Service) relayLocal(ctx context.Context, sess *localSession, callID domain.CallID, spec domain.CallSpec) (*Relayed, error) {
 	sink := &callSink{
-		headCh:  make(chan headResult, 1),
-		chunkCh: make(chan chunkEvent, localChunkBuffer),
-		done:    make(chan struct{}),
+		headCh:     make(chan headResult, 1),
+		wake:       make(chan struct{}, 1),
+		done:       make(chan struct{}),
+		cancelConn: func() { sess.conn.CancelCall(callID) },
 	}
 	sess.mu.Lock()
 	if sess.closed {
@@ -240,8 +296,7 @@ func (s *Service) relayLocal(ctx context.Context, sess *localSession, callID dom
 			sink.finishDone()
 		}()
 		for {
-			select {
-			case ev := <-sink.chunkCh:
+			if ev, ok := sink.popLocal(); ok {
 				if ev.eof {
 					return
 				}
@@ -253,6 +308,20 @@ func (s *Service) relayLocal(ctx context.Context, sess *localSession, callID dom
 					sess.conn.CancelCall(callID)
 					return
 				}
+				continue
+			}
+			select {
+			case <-sink.wake:
+			case <-sink.done:
+				// Drain any final error/EOF queued before finishDone closed done.
+				if ev, ok := sink.popLocal(); ok {
+					if ev.err != nil {
+						yield(nil, ev.err)
+					} else if !ev.eof {
+						yield(ev.data, nil)
+					}
+				}
+				return
 			case <-ctx.Done():
 				sess.conn.CancelCall(callID)
 				yield(nil, ctx.Err())
@@ -273,7 +342,7 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 		return nil, &domain.RelayError{Code: "no_executor", Message: "no active browser executor", NoExecutor: true}
 	}
 	execID := leases[0].ExecutorID
-	sealed, err := s.sealer.Seal(callID, spec.Header)
+	sealed, err := s.sealer.Seal(string(callID), spec.Header)
 	if err != nil {
 		return nil, fmt.Errorf("clientexec/app: seal headers: %w", err)
 	}
@@ -284,7 +353,7 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 		Method:         spec.Method,
 		URL:            spec.URL,
 		AllowedBaseURL: spec.AllowedBaseURL,
-		SealedHeaders:  sealed,
+		SealedHeaders:  domain.SealedHeaders(sealed),
 		Body:           spec.Body,
 		TimeoutMs:      spec.Timeout.Milliseconds(),
 		State:          domain.CallPending,
@@ -333,6 +402,9 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 		case <-ctx.Done():
 			timer.Stop()
 			unsub()
+			if ferr := s.store.FinishCall(ctx, callID, execID, domain.CallCanceled, "canceled", "", s.clock.Now()); ferr != nil {
+				s.log.WarnContext(ctx, "clientexec: cancel remote call", "call_id", callID, "err", ferr)
+			}
 			return nil, ctx.Err()
 		case <-wake:
 			timer.Stop()
@@ -342,15 +414,16 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 
 	body := func(yield func([]byte, error) bool) {
 		defer unsub()
+		cancelRemote := func() {
+			if err := s.store.FinishCall(ctx, callID, execID, domain.CallCanceled, "canceled", "", s.clock.Now()); err != nil {
+				s.log.WarnContext(ctx, "clientexec: cancel remote call", "call_id", callID, "err", err)
+			}
+		}
 		var lastSeq int64
 		for _, ch := range preChunks {
 			lastSeq = ch.Seq
 			if !yield(ch.Data, nil) {
-				if ctx.Err() == nil {
-					if err := s.store.FinishCall(ctx, callID, execID, domain.CallCanceled, "canceled", "", s.clock.Now()); err != nil {
-						s.log.WarnContext(ctx, "clientexec: cancel remote call", "call_id", callID, "err", err)
-					}
-				}
+				cancelRemote()
 				return
 			}
 		}
@@ -369,11 +442,7 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 			for _, ch := range chunks {
 				lastSeq = ch.Seq
 				if !yield(ch.Data, nil) {
-					if ctx.Err() == nil {
-						if err := s.store.FinishCall(ctx, callID, execID, domain.CallCanceled, "canceled", "", s.clock.Now()); err != nil {
-							s.log.WarnContext(ctx, "clientexec: cancel remote call", "call_id", callID, "err", err)
-						}
-					}
+					cancelRemote()
 					return
 				}
 			}
@@ -389,6 +458,7 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 			select {
 			case <-ctx.Done():
 				timer.Stop()
+				cancelRemote()
 				yield(nil, ctx.Err())
 				return
 			case <-wake:

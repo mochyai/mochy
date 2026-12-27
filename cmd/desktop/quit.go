@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"sync/atomic"
 	"time"
 )
@@ -103,16 +102,15 @@ func (w *windows) confirmIfBusy(title, actionLabel, msgOne, msgMany, msgUnknown 
 			what = fmt.Sprintf(msgMany, n)
 		}
 		show := func() {
+			w.resyncMenus()
 			var answered atomic.Bool
 			confirm := func() {
 				if answered.CompareAndSwap(false, true) {
-					w.asking.Store(false)
 					go onConfirm()
 				}
 			}
 			cancel := func() {
 				if answered.CompareAndSwap(false, true) {
-					w.asking.Store(false)
 					w.resyncMenus()
 				}
 			}
@@ -126,14 +124,11 @@ func (w *windows) confirmIfBusy(title, actionLabel, msgOne, msgMany, msgUnknown 
 				d.SetCancelButton(stay)
 				d.Show()
 			}
-			// On macOS and Windows, Dialog.Show blocks until the modal closes;
-			// if the OS dismissed it without invoking a button callback (e.g.
-			// NSModalResponseAbort or TaskDialog error), clear asking now.
-			// On Linux, GTK dispatches asynchronously so Show returns immediately.
-			if runtime.GOOS != "linux" && !answered.Load() {
-				w.asking.Store(false)
-				w.resyncMenus()
-			}
+			// Release asking once the modal has been dispatched: Wails v3 returns
+			// asynchronously on macOS/Linux and drops Esc/window-close dismissals
+			// without invoking any button callback, so holding asking past Show
+			// would permanently block subsequent quit attempts.
+			w.asking.Store(false)
 		}
 		w.post(show)
 	}()
