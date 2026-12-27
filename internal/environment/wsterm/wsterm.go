@@ -167,8 +167,10 @@ func hasProtocol(header, protocol string) bool {
 	return false
 }
 
-// originAllowed requires an http(s) Origin header whose host matches r.Host
-// case-insensitively or matches one of the configured deployment origins.
+// originAllowed validates the WebSocket Origin header: Fetch Metadata
+// (Sec-Fetch-Site) is checked first when present; without it (e.g. older
+// browsers), it falls back to matching the request's own scheme+host or one of
+// the configured public deployment origins.
 func (h *handler) originAllowed(r *http.Request) bool {
 	origin := strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/")
 	if origin == "" {
@@ -179,7 +181,21 @@ func (h *handler) originAllowed(r *http.Request) bool {
 		u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host) || h.origins[strings.ToLower(u.Scheme+"://"+u.Host)]
+	canonical := strings.ToLower(u.Scheme + "://" + u.Host)
+	reqScheme := "http"
+	if r.TLS != nil {
+		reqScheme = "https"
+	}
+	if s, hasSecFetch := r.Header["Sec-Fetch-Site"]; hasSecFetch {
+		if len(s) != 1 || s[0] != "same-origin" {
+			return false
+		}
+		if h.origins[canonical] {
+			return true
+		}
+		return strings.EqualFold(u.Host, r.Host) && (u.Scheme == reqScheme || (r.TLS == nil && u.Scheme == "https"))
+	}
+	return (u.Scheme == reqScheme && strings.EqualFold(u.Host, r.Host)) || h.origins[canonical]
 }
 
 func (h *handler) terminalError(w http.ResponseWriter, r *http.Request, err error) {
