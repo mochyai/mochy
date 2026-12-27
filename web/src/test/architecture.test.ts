@@ -134,8 +134,8 @@ describe('component domain boundaries and cycles', () => {
     expect(findCycles(domainGraph)).toEqual(allowedDomainCycles)
   })
 
-  it('keeps the two chat compatibility shims as pure wrappers over shared/ui', () => {
-    const shims = ['components/chat/PillToggle.vue', 'components/chat/agent/AgentAvatar.vue']
+  it('keeps the remaining chat compatibility shim as a pure wrapper over shared/ui', () => {
+    const shims = ['components/chat/agent/AgentAvatar.vue']
     const violations: string[] = []
     for (const shim of shims) {
       for (const dependency of extractImports(root, resolve(root, shim))) {
