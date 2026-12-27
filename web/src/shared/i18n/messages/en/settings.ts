@@ -77,6 +77,92 @@ const raw = {
   'settings.display.autoExpandStreamingTools': 'Auto-expand active tools',
   'settings.display.autoExpandStreamingToolsDesc':
     'Expand trailing active tool calls while running and collapse them once completed',
+
+  // Features & Routing subpage
+  'settings.features.pageTitle': 'Features',
+  'settings.features.routingPageTitle': 'Channel Switching & Routing',
+  'settings.features.groupAi': 'Intelligence & Capabilities',
+  'settings.features.agentMemory': 'Agent Memory',
+  'settings.features.agentMemoryDesc': 'Remember your preferences and key context across chats.',
+  'settings.features.titleSummary': 'Auto Title Summary',
+  'settings.features.titleSummaryDesc':
+    'Generate a title after the first turn and update it as the topic evolves.',
+  'settings.features.groupRouting': 'Channels & Routing',
+  'settings.features.routingEntryTitle': 'Channel Switching & Routing',
+  'settings.features.routingEntryDesc':
+    'Failover mode, cache stickiness, and first-token timeout defaults',
+  'settings.features.manualSwitch': 'Manual',
+  'settings.features.autoSwitch': 'Automatic',
+  'settings.features.groupDevice': 'This Device',
+  'settings.features.systemNotifications': 'System notifications',
+  'settings.features.systemNotificationsDesc':
+    'Notify when a task finishes, asks a question, or needs approval (muted while viewing that chat). Applies to this device while the page stays open.',
+  'settings.features.externalLinks': 'External links',
+  'settings.features.externalLinksDesc':
+    'Whether links to other sites open in a new tab or replace this page. Applies to this device only.',
+  'settings.features.externalLinksDesktopVeil':
+    'In this app window, external links always open in your default browser.',
+  'settings.features.newTab': 'New tab',
+  'settings.features.currentTab': 'Current tab',
+  'settings.features.groupPrivacy': 'Privacy & Diagnostics',
+  'settings.features.experienceImprovement': 'Experience Improvement Program',
+  'settings.features.experienceImprovementDesc':
+    'Retain full model requests, responses, and stream transcripts for troubleshooting and quality improvements.',
+  'settings.features.motionLab': 'Motion Lab Diagnostics',
+  'settings.features.open': 'Open',
+  'settings.features.saveFailed': 'Failed to save setting. Please try again.',
+  'settings.features.notifPermissionFailed':
+    'Failed to request notification permission. Please try again.',
+  'settings.features.notifUnsupportedDesktop':
+    'System notifications are not supported on this computer',
+  'settings.features.notifUnsupportedBrowser':
+    'Notifications are not supported in this browser; on iPhone, add Mochy to your Home Screen first',
+  'settings.features.notifDeniedDesktop':
+    'Notifications are blocked by the OS. Allow Mochy in System Settings → Notifications',
+  'settings.features.notifDeniedBrowser':
+    'Notifications are blocked by your browser. Allow them in site settings',
+  'settings.features.failoverGroup': 'Failover',
+  'settings.features.channelSwitch': 'Channel switching',
+  'settings.features.channelSwitchDesc':
+    'Retry on the current channel first, then switch to the next channel once retries are exhausted.',
+  'settings.features.auto': 'Auto',
+  'settings.features.manual': 'Manual',
+
+  // Web search & fetch settings
+  'settings.search.loading': 'Loading',
+  'settings.search.methodTitle': 'Search method',
+  'settings.search.methodAuto': 'Auto',
+  'settings.search.methodAutoHint':
+    'Use the deployment search provider, or fall back to built-in model search',
+  'settings.search.methodModel': 'Model search',
+  'settings.search.methodModelHint': 'Search using a specific model’s built-in web search',
+  'settings.search.methodProvider': 'Search provider',
+  'settings.search.methodProviderHint': 'Use a hosted search provider with your own API key',
+  'settings.search.modelTitle': 'Search model',
+  'settings.search.currentChatModel': 'Current chat model',
+  'settings.search.modelDeleted': 'Selected model was deleted. Please choose another.',
+  'settings.search.providerTitle': 'Search provider',
+  'settings.search.fetchMethodTitle': 'Fetch method',
+  'settings.search.fetchAutoHint':
+    'Use the deployment fetch provider, or fetch pages directly from the server',
+  'settings.search.fetchDirect': 'Direct fetch',
+  'settings.search.fetchDirectHint': 'Always fetch web pages directly from the server',
+  'settings.search.fetchProvider': 'Fetch provider',
+  'settings.search.fetchProviderHint': 'Use a hosted fetch provider with your own API key',
+  'settings.search.deploymentDefault': 'Deployment default: {provider}',
+  'settings.search.deploymentSearchNone':
+    'No default provider configured; Auto will use the current chat model’s built-in search',
+  'settings.search.deploymentFetchNone':
+    'No fetch provider configured; Auto will fetch directly from the server',
+  'settings.search.keySaved': 'Saved',
+  'settings.search.keyReplacePlaceholder': 'Enter a new key to replace',
+  'settings.search.keyPastePlaceholder': 'Paste API key',
+  'settings.search.save': 'Save',
+  'settings.search.clear': 'Clear',
+  'settings.search.keyMissing': 'No API key saved for {provider}',
+  'settings.search.chooseProviderFirst': 'Select a provider first',
+  'settings.search.saveFailed': 'Failed to save',
+  'settings.search.loadFailed': 'Failed to load search settings',
 } as const
 
 export const enSettings: ExactLocaleShape<typeof zhSettings, typeof raw> = raw

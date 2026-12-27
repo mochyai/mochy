@@ -3,20 +3,24 @@
     <!-- Group 1: AI & Capabilities -->
     <section class="ms-group" aria-labelledby="features-ai-group">
       <div class="ms-group-head">
-        <h3 id="features-ai-group" class="ms-group-title">智能与能力</h3>
+        <h3 id="features-ai-group" class="ms-group-title">
+          {{ t('settings.features.groupAi') }}
+        </h3>
       </div>
       <div class="ms-rows">
         <div class="ms-row justify-between gap-4">
           <div class="min-w-0">
-            <span class="text-sm text-ink">Agent 记忆</span>
-            <p class="mt-1 max-w-md text-xs text-ink-2">跨对话记住你的偏好与重要上下文。</p>
+            <span class="text-sm text-ink">{{ t('settings.features.agentMemory') }}</span>
+            <p class="mt-1 max-w-md text-xs text-ink-2">
+              {{ t('settings.features.agentMemoryDesc') }}
+            </p>
           </div>
           <button
             type="button"
             role="switch"
             class="ui-switch"
             :aria-checked="memoryEnabled"
-            aria-label="Agent 记忆"
+            :aria-label="t('settings.features.agentMemory')"
             @click="saveFeature(preferenceStore.setMemoryEnabled(!memoryEnabled))"
           />
         </div>
@@ -25,9 +29,9 @@
         </div>
         <div class="ms-row justify-between gap-4">
           <div class="min-w-0">
-            <span class="text-sm text-ink">会话标题总结</span>
+            <span class="text-sm text-ink">{{ t('settings.features.titleSummary') }}</span>
             <p class="mt-1 max-w-md text-xs text-ink-2">
-              首轮对话自动生成标题，后续随话题演进自动更新。
+              {{ t('settings.features.titleSummaryDesc') }}
             </p>
           </div>
           <button
@@ -35,7 +39,7 @@
             role="switch"
             class="ui-switch"
             :aria-checked="titleSummaryEnabled"
-            aria-label="会话标题总结"
+            :aria-label="t('settings.features.titleSummary')"
             @click="saveFeature(preferenceStore.setTitleSummaryEnabled(!titleSummaryEnabled))"
           />
         </div>
@@ -51,7 +55,9 @@
     <!-- Group 2: Channel & Routing (Level 3 entry) -->
     <section class="ms-group" aria-labelledby="features-routing-group">
       <div class="ms-group-head">
-        <h3 id="features-routing-group" class="ms-group-title">渠道与路由</h3>
+        <h3 id="features-routing-group" class="ms-group-title">
+          {{ t('settings.features.groupRouting') }}
+        </h3>
       </div>
       <div class="ms-rows">
         <button
@@ -61,11 +67,17 @@
           @click="nav.open(['routing'])"
         >
           <div class="min-w-0">
-            <span class="text-sm text-ink">渠道切换与路由策略</span>
-            <p class="mt-1 max-w-md text-xs text-ink-2">失败切换方式、缓存粘性与首字超时默认策略</p>
+            <span class="text-sm text-ink">{{ t('settings.features.routingEntryTitle') }}</span>
+            <p class="mt-1 max-w-md text-xs text-ink-2">
+              {{ t('settings.features.routingEntryDesc') }}
+            </p>
           </div>
           <span class="flex shrink-0 items-center gap-1 text-sm text-ink-2">
-            <span>{{ manualChannelSwitch ? '手动切换' : '自动切换' }}</span>
+            <span>{{
+              manualChannelSwitch
+                ? t('settings.features.manualSwitch')
+                : t('settings.features.autoSwitch')
+            }}</span>
             <ChevronRight :size="16" class="shrink-0 text-ink-3" aria-hidden="true" />
           </span>
         </button>
@@ -75,18 +87,20 @@
     <!-- Group 3: This Device -->
     <section class="ms-group" aria-labelledby="features-device-group">
       <div class="ms-group-head">
-        <h3 id="features-device-group" class="ms-group-title">本设备</h3>
+        <h3 id="features-device-group" class="ms-group-title">
+          {{ t('settings.features.groupDevice') }}
+        </h3>
       </div>
       <div class="ms-rows">
         <div class="ms-row justify-between gap-4">
           <div class="min-w-0">
-            <span class="text-sm text-ink">系统通知</span>
+            <span class="text-sm text-ink">{{ t('settings.features.systemNotifications') }}</span>
             <p class="mt-1 max-w-md text-xs text-ink-2">
-              任务完成、提问或请求授权时通知你；正在看这个会话时不通知。只对这台设备生效，页面需保持打开。
+              {{ t('settings.features.systemNotificationsDesc') }}
             </p>
           </div>
           <NotificationSwitch
-            label="系统通知"
+            :label="t('settings.features.systemNotifications')"
             :checked="notificationsOn"
             :prompt="notificationPrompt"
             @toggle="(v) => void setNotifications(v)"
@@ -95,20 +109,20 @@
         </div>
         <div class="ms-row justify-between gap-4">
           <div class="min-w-0">
-            <span class="text-sm" :class="externalLinksVeil ? 'text-ink-3' : 'text-ink'"
-              >外部链接</span
-            >
+            <span class="text-sm" :class="externalLinksVeil ? 'text-ink-3' : 'text-ink'">{{
+              t('settings.features.externalLinks')
+            }}</span>
             <p v-if="externalLinksVeil" class="mt-1 max-w-md text-xs text-ink-3">
               {{ externalLinksVeil }}
             </p>
             <p v-else class="mt-1 max-w-md text-xs text-ink-2">
-              点开指向其他网站的链接时，在新标签页打开还是替换当前页面。只对这台设备生效。
+              {{ t('settings.features.externalLinksDesc') }}
             </p>
           </div>
           <PillToggle
             ref="externalLinksRef"
             class="settings-toggle"
-            aria-label="外部链接"
+            :aria-label="t('settings.features.externalLinks')"
             :model-value="openLinksInNewTab"
             :options="externalLinksOptions"
             :disabled="!!externalLinksVeil"
@@ -126,8 +140,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { ChevronRight } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { useEventListener } from '@/shared/composables/useEventListener'
 import { hostUi, loadHostUi } from '@/shared/services/hostUi'
@@ -142,6 +158,7 @@ import TitleModelSetting from '../TitleModelSetting.vue'
 import ImageModelSetting from '../ImageModelSetting.vue'
 import { useSettingsNav } from '../useSettingsNav'
 
+const { t, locale } = useI18n()
 const nav = useSettingsNav()
 const preferenceStore = usePreferenceStore()
 const {
@@ -152,19 +169,19 @@ const {
   openLinksInNewTab,
 } = storeToRefs(preferenceStore)
 
-const externalLinksOptions: PillOption[] = [
-  { value: true, label: '新标签页' },
-  { value: false, label: '当前页' },
-]
+const externalLinksOptions = computed<PillOption[]>(() => [
+  { value: true, label: t('settings.features.newTab') },
+  { value: false, label: t('settings.features.currentTab') },
+])
 const externalLinksVeil = computed(() =>
-  hostUi.available ? '这个窗口里，其他网站的链接都用电脑的默认浏览器打开。' : undefined
+  hostUi.available ? t('settings.features.externalLinksDesktopVeil') : undefined
 )
 
 const featureError = ref('')
 const saveFeature = (save: Promise<void>) => {
   featureError.value = ''
   void save.catch(() => {
-    featureError.value = '设置保存失败，请重试'
+    featureError.value = t('settings.features.saveFailed')
   })
 }
 
@@ -220,19 +237,22 @@ const setNotifications = async (value: boolean) => {
     return
   }
   notificationPrompt.value = null
-  if (access === null) featureError.value = '请求通知权限失败，请重试'
+  if (access === null) featureError.value = t('settings.features.notifPermissionFailed')
   else if (access === 'unsupported')
     featureError.value = hostUi.available
-      ? '这台电脑发不了系统通知'
-      : '这个浏览器不支持通知；iPhone 上需先添加到主屏幕'
+      ? t('settings.features.notifUnsupportedDesktop')
+      : t('settings.features.notifUnsupportedBrowser')
   else if (access === 'denied')
     featureError.value = hostUi.available
-      ? '系统未允许通知，请在系统设置的“通知”里允许 Mochy'
-      : '浏览器未允许通知，请在浏览器的网站设置里允许'
+      ? t('settings.features.notifDeniedDesktop')
+      : t('settings.features.notifDeniedBrowser')
 }
 
 const externalLinksRef = ref<{ refreshRefs: () => void } | null>(null)
 onMounted(() => {
+  void nextTick(() => externalLinksRef.value?.refreshRefs())
+})
+watch(locale, () => {
   void nextTick(() => externalLinksRef.value?.refreshRefs())
 })
 </script>

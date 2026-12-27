@@ -11,6 +11,7 @@ import { enSettingsAgents } from './settingsAgents'
 import { enSettingsChannels } from './settingsChannels'
 import { enSettingsModels } from './settingsModels'
 import { enTools } from './tools'
+import { enWorkspaces } from './workspaces'
 
 export const en: Record<MessageKey, string> = {
   ...enCommon,
@@ -25,4 +26,5 @@ export const en: Record<MessageKey, string> = {
   ...enChatSession,
   ...enChatUi,
   ...enTools,
+  ...enWorkspaces,
 }

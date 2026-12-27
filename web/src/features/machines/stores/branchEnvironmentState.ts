@@ -1,4 +1,5 @@
 import { ref, type ComputedRef, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { normalizeApiError } from '@/shared/api/errors'
 import {
   fetchSessionMachine,
@@ -197,7 +198,7 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
       setMountError(threadId, '')
     } catch (e) {
       if (!isLatest(threadId, version)) return
-      setMountError(threadId, deps.actionErrorMessage(e, '挂载状态读取失败'))
+      setMountError(threadId, deps.actionErrorMessage(e, t('devices.errLoadMountFailed')))
     }
   }
 
@@ -290,7 +291,7 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
     } catch (e) {
       if (isLatest(conversationId, version)) {
         if (mountSucceeded) {
-          const focusErr = deps.actionErrorMessage(e, '设备已挂载，但切换焦点失败')
+          const focusErr = deps.actionErrorMessage(e, t('devices.errMountedFocusFailed'))
           branchEnvs.value[conversationId] = { ...prev, mountedMachineIds: nextIds }
           mounts.value[conversationId] = {
             selected: prev.focusMachineId,
@@ -356,7 +357,10 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
           selected: prev.focusMachineId,
           synced: prev.focusMachineId,
         }
-        setMountError(conversationId, deps.actionErrorMessage(e, '移除设备失败'))
+        setMountError(
+          conversationId,
+          deps.actionErrorMessage(e, t('devices.errUnmountMachineFailed'))
+        )
       }
       return false
     }
@@ -397,7 +401,10 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
         } else {
           branchEnvs.value[conversationId] = prev
           if (normalizeApiError(e).code === 'sandbox_locked') deps.sandboxDenied()
-          setMountError(conversationId, deps.actionErrorMessage(e, '挂载环境失败'))
+          setMountError(
+            conversationId,
+            deps.actionErrorMessage(e, t('devices.errMountWorldFailed'))
+          )
         }
       }
       return false
@@ -425,7 +432,10 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
     } catch (e) {
       if (isLatest(conversationId, version)) {
         branchEnvs.value[conversationId] = prev
-        setMountError(conversationId, deps.actionErrorMessage(e, '移除环境失败'))
+        setMountError(
+          conversationId,
+          deps.actionErrorMessage(e, t('devices.errUnmountWorldFailed'))
+        )
       }
       return false
     }
@@ -466,7 +476,10 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
           synced: prev.focusMachineId,
         }
         if (normalizeApiError(e).code === 'sandbox_locked') deps.sandboxDenied()
-        setMountError(conversationId, deps.actionErrorMessage(e, '切换焦点环境失败'))
+        setMountError(
+          conversationId,
+          deps.actionErrorMessage(e, t('devices.errSwitchFocusFailed'))
+        )
       }
       return false
     }
@@ -510,7 +523,10 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
       if (isLatest(conversationId, version)) {
         branchEnvs.value[conversationId] = prev
         branchTrust.value[conversationId] = prev.envLocked ? 'isolated' : 'personal'
-        setMountError(conversationId, deps.actionErrorMessage(e, '切换环境锁定失败'))
+        setMountError(
+          conversationId,
+          deps.actionErrorMessage(e, t('devices.errToggleEnvLockFailed'))
+        )
       }
       return false
     }
