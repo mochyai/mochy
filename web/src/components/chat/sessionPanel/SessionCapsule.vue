@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { Laptop, Lock, PanelRight } from '@/shared/icons'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
 import { useConversationMount } from './conversationMount'
@@ -40,12 +41,14 @@ const mounted = computed(() =>
 const focusName = conversationMount.focusLabel
 const label = computed(() =>
   [
-    '会话面板',
-    isLocked.value ? `已锁定环境 · ${focusName.value}` : undefined,
+    t('session.panel.capsuleTitle'),
+    isLocked.value ? t('session.panel.lockedEnvFocus', { name: focusName.value }) : undefined,
     !isLocked.value &&
       mounted.value &&
-      `已挂载 ${mounted.value.name}${mounted.value.online ? '' : '（离线）'}`,
-    props.running && `${props.running} 个运行中`,
+      (mounted.value.online
+        ? t('session.panel.mountedMachine', { name: mounted.value.name })
+        : t('session.panel.mountedMachineOffline', { name: mounted.value.name })),
+    props.running && t('session.panel.runningCount', { count: props.running }),
   ]
     .filter(Boolean)
     .join('，')

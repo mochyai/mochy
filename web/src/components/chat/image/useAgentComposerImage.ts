@@ -1,4 +1,5 @@
 import { computed, ref, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import {
   getImageCapabilities,
   hasImageParamOptions,
@@ -37,7 +38,9 @@ export function useAgentComposerImage<
 
   const placeholder = computed(() => {
     if (!pureImage.value) return undefined
-    return attachmentCount.value > 0 ? '描述如何修改或参考这些图片' : '描述想画的画面'
+    return attachmentCount.value > 0
+      ? t('session.image.composerPlaceholderWithRef')
+      : t('session.image.composerPlaceholderEmpty')
   })
 
   return {

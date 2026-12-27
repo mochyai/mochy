@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
+import { t } from '@/shared/i18n'
+import { markdownLanguage } from '@/shared/lib/markdownLanguage'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -103,7 +105,7 @@ let overviewView:
 const scopeTitle = computed(() =>
   shortText(
     liveNodes.value.find((node) => node.id === scope.value?.work?.entryId)?.message.content ??
-      '工作过程'
+      t('chatUi.map.workProcess')
   )
 )
 const owners = computed(
@@ -346,7 +348,9 @@ function cachePlainPreviewText() {
     if (next.has(node.id) || isLivePlaceholder(node.id)) continue
     next.set(
       node.id,
-      shortText(node.message.content || node.summary || (node.work ? '查看本轮工作过程' : ''))
+      shortText(
+        node.message.content || node.summary || (node.work ? t('chatUi.map.viewWorkProcess') : '')
+      )
     )
   }
   if (next.size !== cached.size) plainPreviewText.value = next
@@ -498,7 +502,7 @@ function capture(withClones: boolean) {
     }
   }
   if (withClones) {
-    const chromeSelector = '[data-message-chrome], [data-share-ui], [aria-label="回到底部"]'
+    const chromeSelector = '[data-message-chrome], [data-share-ui], [data-keyboard-bottom-button]'
     for (const element of source.querySelectorAll<HTMLElement>(
       `.chat-main-content > :first-child :is(${chromeSelector})`
     )) {
@@ -856,7 +860,7 @@ async function close(id = activeId.value, navigate = false, action?: Conversatio
         prepareController = undefined
         setTarget(true)
         finishMap()
-        if (rejected) emit('error', '加载目标分支失败，请重试')
+        if (rejected) emit('error', t('chatUi.map.branchLoadFailed'))
         return
       }
     } else {
@@ -1107,7 +1111,7 @@ defineExpose({ open, close, toggle })
       '--map-edge-draw': `${EDGE_DRAW_MS}ms`,
       '--map-card-delay': `${CARD_DELAY_MS}ms`,
     }"
-    aria-label="会话地图"
+    :aria-label="t('chatUi.map.title')"
     @keydown="handleEscape"
   >
     <div
@@ -1131,20 +1135,24 @@ defineExpose({ open, close, toggle })
           data-map-back
           class="map-back workspace-island"
           :disabled="busy"
-          aria-label="返回会话总览"
+          :aria-label="t('chatUi.map.backToOverview')"
           @click="leaveWork"
         >
-          <ArrowLeft class="h-3.5 w-3.5" /> 会话总览
+          <ArrowLeft class="h-3.5 w-3.5" /> {{ t('chatUi.map.overview') }}
         </button>
-        <span v-else class="map-overview-label"><Layers class="h-3.5 w-3.5" /> 会话总览</span>
+        <span v-else class="map-overview-label"
+          ><Layers class="h-3.5 w-3.5" /> {{ t('chatUi.map.overview') }}</span
+        >
         <template v-if="scope"
           ><ChevronRight class="h-3 w-3 shrink-0 text-ink-3" /><span class="map-scope-title">{{
             scopeTitle
           }}</span></template
         >
-        <span v-else class="map-overview-count"
-          >{{ overview.filter((node) => node.message.role === 'assistant').length }} 轮工作</span
-        >
+        <span v-else class="map-overview-count">{{
+          t('chatUi.map.workRounds', {
+            count: overview.filter((node) => node.message.role === 'assistant').length,
+          })
+        }}</span>
       </div>
       <svg class="map-grid" aria-hidden="true">
         <defs>
@@ -1301,10 +1309,10 @@ defineExpose({ open, close, toggle })
                 <span v-else class="map-error-dot" />
                 {{
                   node.work.status === 'running'
-                    ? '进行中'
+                    ? t('chatUi.map.workRunning')
                     : node.work.status === 'error'
-                      ? '有异常记录'
-                      : '已完成'
+                      ? t('chatUi.map.workError')
+                      : t('chatUi.map.workDone')
                 }}
               </span>
               <span v-if="node.work.branchCount" class="map-work-branches"
@@ -1319,10 +1327,12 @@ defineExpose({ open, close, toggle })
               <template v-if="previewIds.has(node.id)">
                 <MdPreview
                   :editor-id="`${gridId}-work-${editorIdPart(node.id.slice(5))}`"
-                  :model-value="node.message.content || node.summary || '查看本轮工作过程'"
+                  :model-value="
+                    node.message.content || node.summary || t('chatUi.map.viewWorkProcess')
+                  "
                   :sanitize="sanitizeMarkdownHtml"
                   :theme="isDark ? 'dark' : 'light'"
-                  language="zh-CN"
+                  :language="markdownLanguage"
                   :show-code-row-number="true"
                   code-theme="github"
                   preview-theme="default"
@@ -1336,8 +1346,9 @@ defineExpose({ open, close, toggle })
             </div>
             <div class="map-work-footer">
               <span
-                >{{ node.work.messageCount }} 条消息<span v-if="node.work.toolCount">
-                  · {{ node.work.toolCount }} 次工具</span
+                >{{ t('chatUi.map.messageCount', { count: node.work.messageCount })
+                }}<span v-if="node.work.toolCount">
+                  {{ ' ' }}{{ t('chatUi.map.toolCount', { count: node.work.toolCount }) }}</span
                 ></span
               >
               <ArrowUpRight class="h-3.5 w-3.5 shrink-0" />
@@ -1374,7 +1385,7 @@ defineExpose({ open, close, toggle })
                   :model-value="node.message.content || node.summary"
                   :sanitize="sanitizeMarkdownHtml"
                   :theme="isDark ? 'dark' : 'light'"
-                  language="zh-CN"
+                  :language="markdownLanguage"
                   :show-code-row-number="true"
                   code-theme="github"
                   preview-theme="default"
@@ -1406,14 +1417,18 @@ defineExpose({ open, close, toggle })
             :data-map-retry="node.message.role === 'assistant' && !node.work ? node.id : undefined"
             :data-map-read="node.work ? node.id : undefined"
             :aria-label="
-              node.work ? '阅读本轮回复' : node.message.role === 'user' ? '修改后另开一枝' : '重试'
+              node.work
+                ? t('chatUi.map.readReply')
+                : node.message.role === 'user'
+                  ? t('chatUi.map.forkFromEdit')
+                  : t('chatUi.map.retry')
             "
             :title="
               node.work
-                ? '阅读本轮回复'
+                ? t('chatUi.map.readReply')
                 : node.message.role === 'user'
-                  ? '修改后另开一枝 (Fork)'
-                  : '重试'
+                  ? t('chatUi.map.forkFromEditShort')
+                  : t('chatUi.map.retry')
             "
             :disabled="busy || (retryDisabled && node.message.role === 'assistant')"
             @click.stop="actOnNode(node.id)"
@@ -1453,7 +1468,7 @@ defineExpose({ open, close, toggle })
         <button
           type="button"
           class="map-icon-button"
-          aria-label="缩小地图"
+          :aria-label="t('chatUi.map.zoomOut')"
           :disabled="busy"
           @click="zoomBy(0.85, true)"
         >
@@ -1462,7 +1477,7 @@ defineExpose({ open, close, toggle })
         <button
           type="button"
           class="map-icon-button"
-          aria-label="居中当前分支"
+          :aria-label="t('chatUi.map.centerBranch')"
           :disabled="busy"
           @click="recenter"
         >
@@ -1471,7 +1486,7 @@ defineExpose({ open, close, toggle })
         <button
           type="button"
           class="map-icon-button"
-          aria-label="放大地图"
+          :aria-label="t('chatUi.map.zoomIn')"
           :disabled="busy"
           @click="zoomBy(1.18, true)"
         >
@@ -1489,9 +1504,7 @@ defineExpose({ open, close, toggle })
         @fit="recenter"
       />
       <span class="map-help" :style="{ opacity: progress }">{{
-        scope
-          ? '单击选中 · 再次点击阅读原消息 · Esc 返回总览'
-          : '单击选中 · 再次点击工作卡片查看过程'
+        scope ? t('chatUi.map.hintDetail') : t('chatUi.map.hintOverview')
       }}</span>
     </div>
   </section>

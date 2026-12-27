@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
+import { t } from '@/shared/i18n'
 import { Pin, PinOff, SquareUnread, Trash2 } from '@/shared/icons'
 import { springValue } from '@/shared/motion/springValue'
 
@@ -230,7 +231,7 @@ const closeOnEscape = (event: KeyboardEvent) => {
             class="h-4 w-4 shrink-0"
             aria-hidden="true"
           />
-          {{ pinned ? '取消置顶' : '置顶' }}
+          {{ pinned ? t('chatUi.sidebar.unpin') : t('chatUi.sidebar.pin') }}
         </button>
         <button
           type="button"
@@ -239,7 +240,7 @@ const closeOnEscape = (event: KeyboardEvent) => {
           @click.stop="action('read')"
         >
           <SquareUnread class="h-4 w-4 shrink-0" aria-hidden="true" />
-          {{ unread ? '标为已读' : '标为未读' }}
+          {{ unread ? t('chatUi.sidebar.markRead') : t('chatUi.sidebar.markUnread') }}
         </button>
         <button
           type="button"
@@ -247,7 +248,7 @@ const closeOnEscape = (event: KeyboardEvent) => {
           :disabled="busy"
           @click.stop="action('delete')"
         >
-          <Trash2 class="h-4 w-4 shrink-0" aria-hidden="true" />删除
+          <Trash2 class="h-4 w-4 shrink-0" aria-hidden="true" />{{ t('chatUi.sidebar.delete') }}
         </button>
       </div>
     </div>

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { LocalRunTiming } from '@/features/chat/types'
 import type { ActivityRun } from '@/features/chat/wire'
+import { t } from '@/shared/i18n'
 import { springDriver, type SpringDriver } from '@/shared/motion/springAnimate'
 import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import { runStatusState, type AgentState } from './agentState'
@@ -24,7 +25,7 @@ const props = defineProps<{
   waiting?: boolean
 }>()
 // A question parks the run on the reader: the row says so instead of what the run does.
-const WAITING_COPY = '正在等待你的回复'
+const waitingCopy = computed(() => t('chatUi.activity.waitingCopy'))
 const { running, visible, compacting, actorName, verb, label, elapsed } = useRunActivity(
   () => props.timing,
   () => props.retryHint
@@ -52,6 +53,7 @@ watch(
     verb,
     label,
     elapsed,
+    waitingCopy,
     () => props.notice,
     () => props.retryHint,
     () => props.runStatus,
@@ -73,7 +75,7 @@ watch(
         compacting: compacting.value,
         actorName: actorName.value,
         verb: verb.value,
-        label: props.waiting ? WAITING_COPY : label.value,
+        label: props.waiting ? waitingCopy.value : label.value,
         elapsed: elapsed.value,
       }
     }
@@ -181,12 +183,12 @@ onBeforeUnmount(() => widthDriver?.stop())
       </span>
       <span class="sr-only">{{
         presentation.compacting
-          ? '正在压缩上下文'
+          ? t('chatUi.activity.compactingSr')
           : presentation.symbol === 'waiting'
-            ? WAITING_COPY
+            ? waitingCopy
             : presentation.running
-              ? '工作仍在继续'
-              : '本轮已结束'
+              ? t('chatUi.activity.workingSr')
+              : t('chatUi.activity.finishedSr')
       }}</span>
       <span class="sr-only" role="status">{{ presentation.notice || presentation.retryHint }}</span>
       <span ref="labels" class="run-activity-labels" aria-hidden="true">
@@ -205,7 +207,7 @@ onBeforeUnmount(() => widthDriver?.stop())
             <span v-else class="run-activity-copy">
               <template v-if="phase === 'running'">
                 <RunActivityName :value="presentation.actorName" :paused="hidden || !visible" />
-                <span class="run-activity-verb">&nbsp;正在</span>
+                <span class="run-activity-verb">{{ t('chatUi.activity.runningPrefix') }}</span>
                 <RunActivityVerb :key="timing?.runId" :value="presentation.verb" />
                 <span class="run-activity-verb">...</span>
               </template>
@@ -217,7 +219,7 @@ onBeforeUnmount(() => widthDriver?.stop())
       <span
         ref="timer"
         class="run-activity-elapsed"
-        :aria-label="`本轮用时 ${presentation.elapsed}`"
+        :aria-label="t('chatUi.activity.elapsedAria', { elapsed: presentation.elapsed })"
         ><span>{{ presentation.elapsed }}</span></span
       >
     </div>

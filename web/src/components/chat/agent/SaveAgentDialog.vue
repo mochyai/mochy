@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId } from 'vue'
+import { t } from '@/shared/i18n'
 import { X } from '@/shared/icons'
 import type { SaveTargetSnapshot, ToolOption } from '@/features/agent/sessionTypes'
 import { isOverrideEmpty } from '@/features/agent/overrideSchema'
@@ -43,17 +44,13 @@ const submitDisabled = computed(
 )
 const subtitle = computed(() =>
   !isSaved.value
-    ? '保存当前模型、思考选项与能力配置，下次可以直接选用。'
-    : `${
-        isUpdate.value
-          ? '未保存修改会继续保留，保存后将写回预设并同步到其他设备'
-          : '以当前配置另存为新的 Agent，不会改动原预设'
-      }；提示词与描述请在设置页编辑。`
+    ? t('chatUi.saveAgent.tempSubtitle')
+    : isUpdate.value
+      ? t('chatUi.saveAgent.updateSubtitle')
+      : t('chatUi.saveAgent.newSubtitle')
 )
 const displayError = computed(() =>
-  updateBlockedByDelete.value
-    ? '该 Agent 已被删除，无法更新；可改为「另存为新 Agent」。'
-    : props.error
+  updateBlockedByDelete.value ? t('chatUi.saveAgent.deletedNotice') : props.error
 )
 const modelName = computed(() => {
   const id = activeConfig.value?.model ?? ''
@@ -98,13 +95,20 @@ defineExpose({ open, close })
   >
     <form @submit.prevent="submit">
       <div class="dialog-title">
-        <h2 :id="titleId">{{ isSaved ? '保存 Agent' : '给这个 Agent 起个名字' }}</h2>
-        <button type="button" aria-label="关闭保存" :disabled="saving" @click="dismiss">
+        <h2 :id="titleId">
+          {{ isSaved ? t('chatUi.saveAgent.titleSaved') : t('chatUi.saveAgent.titleTemp') }}
+        </h2>
+        <button
+          type="button"
+          :aria-label="t('chatUi.saveAgent.closeAria')"
+          :disabled="saving"
+          @click="dismiss"
+        >
           <X :size="17" aria-hidden="true" />
         </button>
       </div>
       <p class="dialog-subtitle">{{ subtitle }}</p>
-      <label :for="nameInputId">名称</label
+      <label :for="nameInputId">{{ t('chatUi.saveAgent.nameLabel') }}</label
       ><input
         :id="nameInputId"
         v-model="name"
@@ -112,7 +116,7 @@ defineExpose({ open, close })
         autofocus
         required
         maxlength="40"
-        placeholder="例如：我的资料助手"
+        :placeholder="t('chatUi.saveAgent.namePlaceholder')"
       />
       <div v-if="activeConfig" class="config-summary">
         <div>
@@ -127,18 +131,22 @@ defineExpose({ open, close })
           {{
             props.tools
               .filter((t) => activeConfig!.tools.includes(t.id))
-              .map((t) => t.name)
-              .join(' · ') || '未启用工具'
+              .map((tool) => tool.name)
+              .join(' · ') || t('chatUi.saveAgent.noTools')
           }}
         </p>
         <p v-if="locked?.instructionPreview">{{ locked.instructionPreview }}</p>
       </div>
       <div v-if="isSaved" class="save-actions">
         <label
-          ><input v-model="action" type="radio" :name="actionRadioName" value="update" />更新当前
+          ><input v-model="action" type="radio" :name="actionRadioName" value="update" />{{
+            t('chatUi.saveAgent.actionUpdate')
+          }}
           Agent</label
         ><label
-          ><input v-model="action" type="radio" :name="actionRadioName" value="new" />另存为新
+          ><input v-model="action" type="radio" :name="actionRadioName" value="new" />{{
+            t('chatUi.saveAgent.actionNew')
+          }}
           Agent</label
         >
       </div>
@@ -146,14 +154,21 @@ defineExpose({ open, close })
         {{ displayError }}
       </p>
       <div class="dialog-footer">
-        <button type="button" :disabled="saving" @click="dismiss">取消</button
+        <button type="button" :disabled="saving" @click="dismiss">
+          {{ t('chatUi.saveAgent.cancel') }}</button
         ><button
           type="submit"
           class="save-confirm"
           data-testid="confirm-save"
           :disabled="submitDisabled"
         >
-          {{ saving ? '保存中…' : action === 'update' ? '保存修改' : '保存 Agent' }}
+          {{
+            saving
+              ? t('chatUi.saveAgent.saving')
+              : action === 'update'
+                ? t('chatUi.saveAgent.submitUpdate')
+                : t('chatUi.saveAgent.submitNew')
+          }}
         </button>
       </div>
     </form>

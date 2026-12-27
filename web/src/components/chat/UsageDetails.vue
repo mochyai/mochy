@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { formatPercent, formatTokens, type ConversationUsage } from '@/features/chat/usage'
 import { Layers, Loader2 } from '@/shared/icons'
 
@@ -14,7 +15,10 @@ const emit = defineEmits<{ compact: [] }>()
 const thresholdHint = computed(() => {
   const u = props.usage
   if (u.threshold && u.window && u.threshold < u.window) {
-    return `模型窗口 ${formatTokens(u.window)} · 达到 ${formatTokens(u.threshold)} 时自动压缩`
+    return t('chatUi.usage.windowWithAutoCompact', {
+      window: formatTokens(u.window),
+      threshold: formatTokens(u.threshold),
+    })
   }
   return ''
 })
@@ -23,7 +27,7 @@ const thresholdHint = computed(() => {
 <template>
   <div class="usage-details" :class="{ 'is-warn': usage.warn }">
     <div v-if="usage.context !== undefined" class="usage-context">
-      <span>上下文</span>
+      <span>{{ t('chatUi.usage.context') }}</span>
       <strong
         >{{ formatTokens(usage.context)
         }}<span v-if="usage.limit" class="of"> / {{ formatTokens(usage.limit) }}</span
@@ -35,30 +39,30 @@ const thresholdHint = computed(() => {
     <div v-if="usage.share !== undefined" class="usage-bar" aria-hidden="true">
       <span :style="{ width: `${usage.share * 100}%` }" />
     </div>
-    <p v-if="usage.warn" class="usage-note">接近上限，超出时会压缩较早的对话。</p>
+    <p v-if="usage.warn" class="usage-note">{{ t('chatUi.usage.nearLimitNote') }}</p>
     <p v-if="thresholdHint" class="usage-meta">{{ thresholdHint }}</p>
     <p
       v-else-if="!usage.warn && usage.context !== undefined && usage.share === undefined"
       class="usage-note"
     >
-      这个模型没有登记上下文窗口，可在模型管理里填写。
+      {{ t('chatUi.usage.noWindowNote') }}
     </p>
     <dl class="usage-stats">
       <div>
-        <dt>缓存命中</dt>
+        <dt>{{ t('chatUi.usage.cacheHit') }}</dt>
         <dd>{{ usage.cacheRate !== undefined ? formatPercent(usage.cacheRate) : '—' }}</dd>
       </div>
       <div>
-        <dt>输入</dt>
+        <dt>{{ t('chatUi.usage.input') }}</dt>
         <dd>{{ formatTokens(usage.input) }}</dd>
       </div>
       <div>
-        <dt>输出</dt>
+        <dt>{{ t('chatUi.usage.output') }}</dt>
         <dd>{{ formatTokens(usage.output) }}</dd>
       </div>
       <div>
-        <dt>模型调用</dt>
-        <dd>{{ usage.rounds }} 次</dd>
+        <dt>{{ t('chatUi.usage.modelCalls') }}</dt>
+        <dd>{{ t('chatUi.usage.roundsCount', { count: usage.rounds }) }}</dd>
       </div>
     </dl>
     <div v-if="showCompact" class="usage-actions">
@@ -71,7 +75,7 @@ const thresholdHint = computed(() => {
       >
         <Loader2 v-if="compacting" :size="14" class="animate-spin" />
         <Layers v-else :size="14" />
-        {{ compacting ? '正在压缩上下文…' : '压缩上下文' }}
+        {{ compacting ? t('chatUi.usage.compacting') : t('chatUi.usage.compact') }}
       </button>
     </div>
   </div>

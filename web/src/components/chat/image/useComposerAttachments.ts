@@ -1,4 +1,5 @@
 import { computed, ref, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { uploadFileToS3 } from '@/shared/composables/useFileUpload'
 import { normalizeApiError } from '@/shared/api/errors'
 import { randomUUID } from '@/shared/utils/randomUUID'
@@ -22,10 +23,10 @@ export const formatImageSize = (size: number) => {
 }
 
 export const uploadLabel = (image: SelectedImage) => {
-  if (!image.file) return '正在读取…'
-  if (image.uploadProgress === 100) return '正在确认…'
-  if (image.uploadProgress == null) return '正在上传…'
-  return `上传 ${image.uploadProgress}%`
+  if (!image.file) return t('session.image.uploadReading')
+  if (image.uploadProgress === 100) return t('session.image.uploadConfirming')
+  if (image.uploadProgress == null) return t('session.image.uploadUploading')
+  return t('session.image.uploadPercent', { percent: image.uploadProgress })
 }
 
 // A quote is sent by what it quotes, so it needs neither bytes nor a stored key.
@@ -40,8 +41,8 @@ export const toSelectedImage = (image: ImageAttachment, id: string): SelectedIma
   uploadError:
     needsUpload(image) && (!image.url || image.url.startsWith('blob:'))
       ? isChatImageAttachment(image)
-        ? '原始图片不可用，请重新选择'
-        : '原始文件不可用，请重新选择'
+        ? t('session.image.sourceImageUnavailable')
+        : t('session.image.sourceFileUnavailable')
       : undefined,
 })
 
@@ -90,17 +91,17 @@ export function useComposerAttachments(options: {
   )
 
   const unsupportedFileError = computed(() =>
-    hasUnsupportedFiles.value ? '当前模式仅支持图片附件，请移除非图片文件或切换回 Agent 模式' : ''
+    hasUnsupportedFiles.value ? t('session.image.onlyImagesMode') : ''
   )
 
   const imageLimitError = computed(() => {
     const count = selectedImages.value.length
     if (count === 0) return ''
     if (effectiveMaxImages.value === 0) {
-      return '当前模型不支持图片输入，请移除图片或切换支持图片的模型'
+      return t('session.image.modelNoImageInput')
     }
     if (count > effectiveMaxImages.value) {
-      return `当前模型最多支持 ${effectiveMaxImages.value} 张参考图，请先移除多余图片`
+      return t('session.image.tooManyRefImages', { max: effectiveMaxImages.value })
     }
     return ''
   })
@@ -120,7 +121,7 @@ export function useComposerAttachments(options: {
     for (const image of selectedImages.value) {
       if (!image.uploading) continue
       image.uploading = false
-      image.uploadError = '上传已中断，请重试'
+      image.uploadError = t('session.image.uploadInterrupted')
     }
     for (const controller of uploads.values()) controller.abort()
     uploads.clear()
@@ -140,7 +141,8 @@ export function useComposerAttachments(options: {
       if (!image.file) {
         if (!image.url) return
         const response = await fetch(image.url, { signal: controller.signal })
-        if (!response.ok) throw new Error(`读取原图失败（HTTP ${response.status}）`)
+        if (!response.ok)
+          throw new Error(t('session.image.readOriginalFailedHttp', { status: response.status }))
         const blob = await response.blob()
         if (controller.signal.aborted) return
         image.file = new File([blob], image.name || 'image', { type: image.mimeType })
@@ -161,8 +163,15 @@ export function useComposerAttachments(options: {
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        const label = image.name || (isChatImageAttachment(image) ? '图片' : '文件')
-        image.uploadError = `${label}：${normalizeApiError(error, '上传失败').message}`
+        const label =
+          image.name ||
+          (isChatImageAttachment(image)
+            ? t('chat.error.imageFileFallback')
+            : t('session.image.fileFallback'))
+        image.uploadError = t('chat.error.imageFileRefusal', {
+          name: label,
+          reason: normalizeApiError(error, t('session.image.uploadFailed')).message,
+        })
       }
     } finally {
       if (uploads.get(imageId) === controller) {
@@ -183,20 +192,23 @@ export function useComposerAttachments(options: {
     selectionError.value = ''
     if (effectiveMaxImages.value === 0) {
       selectionError.value = acceptsAnyFile.value
-        ? '当前模型不支持上传附件'
-        : '当前模型不支持上传图片'
+        ? t('session.image.modelNoAttachments')
+        : t('chatUi.card.modelNoImageUpload')
       return
     }
     for (const original of files) {
       if (!canUploadImages()) {
         selectionError.value = acceptsAnyFile.value
-          ? `最多添加 ${effectiveMaxImages.value} 个附件`
-          : `最多添加 ${effectiveMaxImages.value} 张图片`
+          ? t('session.image.maxAttachments', { max: effectiveMaxImages.value })
+          : t('session.image.maxImages', { max: effectiveMaxImages.value })
         break
       }
       const file = normalizeComposerFile(original, acceptsAnyFile.value)
       if (!file) {
-        selectionError.value = `${original.name}：${chatImageRefusal()}`
+        selectionError.value = t('chat.error.imageFileRefusal', {
+          name: original.name,
+          reason: chatImageRefusal(),
+        })
         continue
       }
       const isImage = isChatImageAttachment({ mimeType: file.type })
@@ -217,10 +229,13 @@ export function useComposerAttachments(options: {
   const addReferenceImage = (attachment: ImageAttachment): ImageReferenceResult => {
     selectionError.value = ''
     if (effectiveMaxImages.value === 0) {
-      return { ok: false, notice: '当前模型不支持参考图，请先切换到支持图生图的模型' }
+      return { ok: false, notice: t('session.imageRef.modelUnsupported') }
     }
     if (selectedImages.value.length >= effectiveMaxImages.value) {
-      return { ok: false, notice: `最多添加 ${effectiveMaxImages.value} 张图片` }
+      return {
+        ok: false,
+        notice: t('session.image.maxImages', { max: effectiveMaxImages.value }),
+      }
     }
     const next = toSelectedImage(attachment, `ref-${referenceSeq++}`)
     selectedImages.value.push(next)

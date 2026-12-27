@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import { Code2, File, FileQuestion, FileText, Image, Loader2, RefreshCw } from '@/shared/icons'
 import type { SessionFileRow } from './sessionFiles'
 
@@ -30,7 +31,7 @@ const fileIcon = (row: SessionFileRow) => {
       role="status"
     >
       <Loader2 :size="14" class="animate-spin" aria-hidden="true" />
-      <span>正在加载文件…</span>
+      <span>{{ t('session.panel.loadingFiles') }}</span>
     </div>
     <div
       v-else-if="error && !files.length"
@@ -46,10 +47,10 @@ const fileIcon = (row: SessionFileRow) => {
         @click="emit('retry')"
       >
         <RefreshCw :size="12" aria-hidden="true" />
-        <span>重试</span>
+        <span>{{ t('session.image.retry') }}</span>
       </button>
     </div>
-    <p v-else-if="!files.length" class="note">本会话还没有相关文件。</p>
+    <p v-else-if="!files.length" class="note">{{ t('session.panel.noFiles') }}</p>
     <button
       v-for="file in files"
       :key="file.key"
@@ -62,7 +63,9 @@ const fileIcon = (row: SessionFileRow) => {
     >
       <component :is="fileIcon(file)" :size="15" class="row-icon" aria-hidden="true" />
       <span class="row-main">
-        <strong>{{ file.deleted ? `[附件已删除] ${file.name}` : file.name }}</strong>
+        <strong>{{
+          file.deleted ? `${t('session.image.deletedBadge')} ${file.name}` : file.name
+        }}</strong>
         <small>{{ file.detail }}</small>
       </span>
     </button>

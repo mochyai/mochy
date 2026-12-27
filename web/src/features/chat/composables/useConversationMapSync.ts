@@ -27,14 +27,28 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
   const preferences = usePreferenceStore()
   const tree = shallowRef<ConversationTree>({ nodes: [], targets: {} })
   const mapSyncFailed = ref(false)
+  const mapLoadFailed = ref(false)
   const mapErrorOverride = ref<string | null>(null)
   const mapError = computed({
-    get: () => mapErrorOverride.value ?? (mapSyncFailed.value ? t('chat.error.mapSyncFailed') : ''),
+    get: () =>
+      mapErrorOverride.value ??
+      (mapLoadFailed.value
+        ? t('chatUi.map.loadFailed')
+        : mapSyncFailed.value
+          ? t('chat.error.mapSyncFailed')
+          : ''),
     set: (value: string) => {
       mapErrorOverride.value = value || null
-      if (!value) mapSyncFailed.value = false
+      if (!value) {
+        mapSyncFailed.value = false
+        mapLoadFailed.value = false
+      }
     },
   })
+  const setMapLoadFailed = (failed: boolean) => {
+    mapErrorOverride.value = null
+    mapLoadFailed.value = failed
+  }
   let persistedTree: ConversationTree | undefined
   let mapHoldTimer: ReturnType<typeof setTimeout> | undefined
   const mapTreeId = computed(
@@ -148,6 +162,7 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
       if (opening || loadedRevision !== revision.value) await readMessages(conversationId, signal)
       mapErrorOverride.value = null
       mapSyncFailed.value = false
+      mapLoadFailed.value = false
       retryDelay = 0
       return true
     } catch {
@@ -176,6 +191,7 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
     retryDelay = 0
     mapErrorOverride.value = null
     mapSyncFailed.value = false
+    mapLoadFailed.value = false
   }
 
   function reconcile() {
@@ -220,5 +236,5 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
     }
   )
   onBeforeUnmount(stop)
-  return { tree, mapError, loadMap }
+  return { tree, mapError, setMapLoadFailed, loadMap }
 }

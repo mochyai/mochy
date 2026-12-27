@@ -5,11 +5,11 @@
   <div class="py-5 md:py-6 space-y-4">
     <!-- Dimension switch -->
     <div class="flex items-center justify-between">
-      <span class="text-sm text-ink">按维度</span>
+      <span class="text-sm text-ink">{{ t('chatUi.stats.byDimension') }}</span>
       <PillToggle
         :model-value="dimension"
         :options="dimensionOptions"
-        aria-label="按维度"
+        :aria-label="t('chatUi.stats.byDimension')"
         @update:model-value="setDimension"
       />
     </div>
@@ -24,7 +24,7 @@
 
     <!-- Empty -->
     <p v-else-if="!report?.byUser.length" class="py-8 text-center text-xs text-ink-3">
-      暂无用量数据
+      {{ t('chatUi.stats.empty') }}
     </p>
 
     <!-- Table: the one ruled list in settings. Its dense rows of figures need a line to read
@@ -35,14 +35,16 @@
         <thead>
           <tr class="text-left text-xs text-ink-3 border-b border-line">
             <th class="px-3 py-2 font-normal">
-              {{ dimension === 'user' ? '用户 / 模型' : '模型' }}
+              {{
+                dimension === 'user' ? t('chatUi.stats.colUserModel') : t('chatUi.stats.colModel')
+              }}
             </th>
-            <th class="px-2 py-2 font-normal text-right">调用</th>
-            <th class="px-2 py-2 font-normal text-right">输入</th>
-            <th class="px-2 py-2 font-normal text-right">输出</th>
-            <th class="px-2 py-2 font-normal text-right">总 token</th>
-            <th class="px-2 py-2 font-normal text-right">约成本</th>
-            <th class="px-2 py-2 font-normal text-right">失败</th>
+            <th class="px-2 py-2 font-normal text-right">{{ t('chatUi.stats.colCalls') }}</th>
+            <th class="px-2 py-2 font-normal text-right">{{ t('chatUi.stats.colInput') }}</th>
+            <th class="px-2 py-2 font-normal text-right">{{ t('chatUi.stats.colOutput') }}</th>
+            <th class="px-2 py-2 font-normal text-right">{{ t('chatUi.stats.colTotalTokens') }}</th>
+            <th class="px-2 py-2 font-normal text-right">{{ t('chatUi.stats.colEstCost') }}</th>
+            <th class="px-2 py-2 font-normal text-right">{{ t('chatUi.stats.colErrors') }}</th>
           </tr>
         </thead>
 
@@ -144,7 +146,7 @@
 
         <tfoot>
           <tr class="h-9 text-xs font-medium border-t border-edge bg-fill-1">
-            <td class="px-3 py-1">合计</td>
+            <td class="px-3 py-1">{{ t('chatUi.stats.total') }}</td>
             <td class="px-2 py-1 text-right tabular-nums">{{ fmt(report.totals.calls) }}</td>
             <td class="px-2 py-1 text-right tabular-nums">
               {{ fmt(report.totals.prompt_tokens) }}
@@ -163,13 +165,14 @@
     </div>
 
     <p class="text-xs text-ink-3 leading-relaxed">
-      成本由后端按 token 粗略估算（固定单价表，仅供量级参考，非账单）。
+      {{ t('chatUi.stats.costDisclaimer') }}
     </p>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, onMounted } from 'vue'
+import { computed, ref, shallowRef, onMounted } from 'vue'
+import { t } from '@/shared/i18n'
 import { Loader2 } from '@/shared/icons'
 import { getUsageSummary } from '@/shared/api/usageApi'
 import type { usageStats } from '@/components/settings/usageStats'
@@ -183,10 +186,10 @@ const report = shallowRef<ReturnType<typeof usageStats>>()
 const loading = ref(true)
 const error = ref('')
 
-const dimensionOptions = [
-  { value: 'user', label: '用户' },
-  { value: 'model', label: '模型' },
-]
+const dimensionOptions = computed(() => [
+  { value: 'user', label: t('chatUi.stats.dimUser') },
+  { value: 'model', label: t('chatUi.stats.dimModel') },
+])
 
 const fmt = (n: number): string => new Intl.NumberFormat('en-US').format(n)
 
@@ -203,7 +206,7 @@ onMounted(async () => {
     ])
     report.value = usageStats(cells)
   } catch {
-    error.value = '加载用量数据失败'
+    error.value = t('chatUi.stats.loadFailed')
   } finally {
     loading.value = false
   }

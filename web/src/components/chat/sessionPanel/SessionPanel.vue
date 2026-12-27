@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import {
   Activity,
   ArrowLeft,
@@ -116,10 +117,12 @@ const envTileNote = computed(() => {
     machines.sandboxLocked
   )
     return undefined
-  if (machines.hostId) return '仅本机'
-  if (machines.machines.length) return '仅一台设备'
+  if (machines.hostId) return t('session.panel.hostOnly')
+  if (machines.machines.length) return t('session.panel.singleDevice')
   // The server's workspace is the one place to work, not an absence of places.
-  return machines.sandbox || capabilities.sandboxes.length > 0 ? '仅工作区' : '没有设备'
+  return machines.sandbox || capabilities.sandboxes.length > 0
+    ? t('session.panel.workspaceOnly')
+    : t('session.panel.noDevices')
 })
 
 const envTileValue = computed(() => {
@@ -134,7 +137,7 @@ const activeFileCount = computed(() => sessionFiles.value.filter((file) => !file
 const tiles = computed(() => ({
   machine: {
     icon: Laptop,
-    label: '环境',
+    label: t('session.panel.rowEnv'),
     value: envTileValue.value,
     note: envTileNote.value,
     on: !!mounted.value || mountedCount.value > 0,
@@ -142,41 +145,50 @@ const tiles = computed(() => ({
   },
   lock: {
     icon: Lock,
-    label: '锁定环境',
-    value: envLocked.value ? '已锁定 · 只读' : '未锁定',
+    label: t('session.panel.rowLockEnv'),
+    value: envLocked.value ? t('session.panel.lockReadOnly') : t('session.panel.unlocked'),
     on: envLocked.value,
   },
   tools: {
     icon: SlidersHorizontal,
-    label: '能力',
-    value: `${props.draft.tools.length} 项已开`,
+    label: t('session.panel.rowTools'),
+    value: t('session.panel.toolsEnabledCount', { count: props.draft.tools.length }),
     on: props.draft.tools.length > 0,
   },
   skills: {
     icon: Layers,
-    label: '技能',
-    value: props.draft.skills.length ? `${props.draft.skills.length} 个已开` : '未开启',
+    label: t('session.panel.rowSkills'),
+    value: props.draft.skills.length
+      ? t('session.panel.skillsEnabledCount', { count: props.draft.skills.length })
+      : t('session.panel.notEnabled'),
     on: props.draft.skills.length > 0,
   },
   running: {
     icon: Activity,
-    label: '运行中',
+    label: t('session.panel.rowRunning'),
     value: props.running[0]
-      ? `${props.running[0].title}${props.running.length > 1 ? ` 等 ${props.running.length} 个` : ''}`
-      : '无',
+      ? props.running.length > 1
+        ? t('session.panel.runningMore', {
+            title: props.running[0].title,
+            count: props.running.length,
+          })
+        : props.running[0].title
+      : t('session.panel.none'),
     on: props.running.length > 0,
     lamp: props.running.length ? ('run' as const) : undefined,
   },
   monitor: {
     icon: Eye,
-    label: '监控',
-    value: props.monitors.active.length ? `${props.monitors.active.length} 个运行中` : '无',
+    label: t('session.panel.rowMonitors'),
+    value: props.monitors.active.length
+      ? t('session.panel.runningCount', { count: props.monitors.active.length })
+      : t('session.panel.none'),
     on: props.monitors.active.length > 0,
     lamp: props.monitors.active.length ? ('run' as const) : undefined,
   },
   usage: {
     icon: BarChart3,
-    label: '上下文',
+    label: t('session.panel.rowContext'),
     value:
       props.usage?.context === undefined
         ? '—'
@@ -187,8 +199,10 @@ const tiles = computed(() => ({
   },
   files: {
     icon: Folder,
-    label: '文件',
-    value: activeFileCount.value ? `${activeFileCount.value} 个` : '无',
+    label: t('session.panel.rowFiles'),
+    value: activeFileCount.value
+      ? t('session.panel.filesCount', { count: activeFileCount.value })
+      : t('session.panel.none'),
     on: activeFileCount.value > 0,
   },
 }))
@@ -208,17 +222,33 @@ const sectionProps = computed(() => ({
   filesError: props.filesError || '',
   envLocked: envLocked.value,
 }))
-const quickIdleNote = 'Chat 模式只对话，环境、能力和技能不生效。'
+const quickIdleNote = computed(() => t('session.panel.chatIdleNote'))
 
 const sectionTitle: Record<PanelSection, string> = {
-  machine: '环境与电脑',
-  tools: '能力',
-  imageModel: '默认画图模型',
-  skills: '技能',
-  running: '运行中',
-  files: '文件',
-  monitor: '监控',
-  usage: '用量',
+  get machine() {
+    return t('session.panel.pageMachine')
+  },
+  get tools() {
+    return t('session.panel.rowTools')
+  },
+  get imageModel() {
+    return t('session.panel.pageImageModel')
+  },
+  get skills() {
+    return t('session.panel.rowSkills')
+  },
+  get running() {
+    return t('session.panel.rowRunning')
+  },
+  get files() {
+    return t('session.panel.rowFiles')
+  },
+  get monitor() {
+    return t('session.panel.rowMonitors')
+  },
+  get usage() {
+    return t('session.panel.pageUsage')
+  },
 }
 
 // Which sub-page is drilled into inside the tile popover.
@@ -301,7 +331,7 @@ useEventListener(
       v-if="open"
       class="session-panel session-tiles workspace-popover"
       role="dialog"
-      aria-label="会话"
+      :aria-label="t('session.panel.dialogAria')"
     >
       <div ref="tilesBox" class="tiles-box">
         <div ref="tilesStage" class="tiles-stage">
@@ -313,7 +343,7 @@ useEventListener(
                 class="lock-unavailable-note"
                 data-testid="lock-unavailable-notice"
               >
-                默认锁定环境需要沙箱部署
+                {{ t('chatUi.card.lockedEnvNeedsSandbox') }}
               </p>
               <div class="tile-grid" data-testid="session-tile-grid">
                 <SessionTile
@@ -333,8 +363,8 @@ useEventListener(
                 <SessionTile v-bind="tiles.skills" :disabled="quickIdle" @click="page = 'skills'" />
                 <SessionTile
                   :icon="Share2"
-                  label="截图"
-                  value="分享对话"
+                  :label="t('session.panel.shareLabel')"
+                  :value="t('session.panel.shareValue')"
                   :disabled="!canShare"
                   @click="emit('share')"
                 />
@@ -355,7 +385,7 @@ useEventListener(
                   class="link-btn"
                   @click="emit('save')"
                 >
-                  存为 Agent
+                  {{ t('session.panel.saveAsAgent') }}
                 </button>
                 <button type="button" class="link-btn" @click="emit('manage')">
                   {{ manageLabel }}
@@ -364,7 +394,12 @@ useEventListener(
             </div>
             <div v-else :key="page" class="tiles-view">
               <header class="page-head">
-                <button type="button" class="icon-btn" aria-label="返回" @click="backPage">
+                <button
+                  type="button"
+                  class="icon-btn"
+                  :aria-label="t('common.back')"
+                  @click="backPage"
+                >
                   <ArrowLeft :size="16" />
                 </button>
                 <h2>{{ sectionTitle[page] }}</h2>

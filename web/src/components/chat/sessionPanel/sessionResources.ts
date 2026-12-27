@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { Conversation, Message, ToolCallState } from '@/features/chat'
 import type { ConversationActivity } from '@/features/chat/wire'
 import {
@@ -56,8 +57,10 @@ function taskResource(
     kind: 'task',
     title,
     detail: running
-      ? ['后台任务', started && `${started} 开始`].filter(Boolean).join(' · ')
-      : `后台任务 · ${backgroundTaskLabels[status]}`,
+      ? [t('session.panel.bgTask'), started && t('session.panel.startedAt', { time: started })]
+          .filter(Boolean)
+          .join(' · ')
+      : t('session.panel.bgTaskStatus', { status: backgroundTaskLabels[status] }),
     running,
     taskId: id,
   }
@@ -103,12 +106,16 @@ function agentResource(
     : task?.status === 'running' && !activity?.active_run
       ? task
       : undefined
-  const ending = activity?.latest_run ? liveStatusLabel[activity.latest_run.status] : '已结束'
+  const ending = activity?.latest_run
+    ? liveStatusLabel[activity.latest_run.status]
+    : t('session.panel.ended')
   return {
     key: sessionId ? `agent:${sessionId}` : `call:${call.id}`,
     kind: 'agent',
-    title: child?.title?.trim() || view.description || '子 Agent',
-    detail: running ? '子 Agent · 运行中' : `子 Agent · ${ending}`,
+    title: child?.title?.trim() || view.description || t('session.panel.subagent'),
+    detail: running
+      ? t('session.panel.subagentRunning')
+      : t('session.panel.subagentEnded', { status: ending }),
     running,
     activeId: active,
     taskId: running ? current?.id : task?.id,
@@ -228,7 +235,7 @@ export function sessionResources(input: {
     const failed = resource.running && !!input.failed?.has(target)
     out.push({
       ...resource,
-      detail: failed ? '停止失败，请重试' : resource.detail,
+      detail: failed ? t('session.panel.stopFailed') : resource.detail,
       stopping:
         resource.running &&
         ((!!resource.taskId && !!tasks.get(resource.taskId)?.cancel_requested_at) ||

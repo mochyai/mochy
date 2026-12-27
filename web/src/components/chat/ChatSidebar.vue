@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
+import { t } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { PanelLeft, Search, Plus, Loader2 } from '@/shared/icons'
@@ -179,9 +180,9 @@ const { pulling: pullActive } = usePullToRefresh(listElement, async () => {
 const feedStatus = computed(() => {
   if (manualSyncing.value) return undefined
   return props.feedState === 'offline'
-    ? { kind: 'offline', label: '未连接' }
+    ? { kind: 'offline', label: t('chatUi.sidebar.offline') }
     : props.feedState !== 'live'
-      ? { kind: 'syncing', label: '收取中' }
+      ? { kind: 'syncing', label: t('chatUi.sidebar.syncing') }
       : undefined
 })
 // A reordered row glides from where it was on the layout spring. A reorder during a
@@ -482,7 +483,7 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
           class="sidebar-heading absolute flex items-baseline gap-2"
           :aria-hidden="collapsed || undefined"
         >
-          消息
+          {{ t('chatUi.sidebar.title') }}
           <span
             v-if="feedStatus"
             class="sidebar-feed-status"
@@ -501,8 +502,8 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
           v-if="collapsible && !collapsed"
           type="button"
           class="sidebar-toggle absolute"
-          title="隐藏列表"
-          aria-label="隐藏列表"
+          :title="t('chatUi.sidebar.hideList')"
+          :aria-label="t('chatUi.sidebar.hideList')"
           @click="emit('hide')"
         >
           <PanelLeft aria-hidden="true" />
@@ -510,8 +511,8 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
         <button
           type="button"
           class="sidebar-create absolute"
-          title="新建对话"
-          aria-label="新建对话"
+          :title="t('chatUi.sidebar.newChat')"
+          :aria-label="t('chatUi.sidebar.newChat')"
           @click="emit('create')"
         >
           <Plus aria-hidden="true" />
@@ -521,8 +522,8 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="搜索对话"
-          aria-label="搜索对话"
+          :placeholder="t('chatUi.sidebar.searchPlaceholder')"
+          :aria-label="t('chatUi.sidebar.searchPlaceholder')"
           :aria-hidden="collapsed || undefined"
           :tabindex="collapsed ? -1 : 0"
           :inert="collapsed || undefined"
@@ -532,8 +533,8 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
           v-if="collapsed"
           type="button"
           class="absolute inset-0 rounded-md hover:bg-fill-1"
-          title="搜索"
-          aria-label="搜索"
+          :title="t('chatUi.sidebar.search')"
+          :aria-label="t('chatUi.sidebar.search')"
         />
         <Search
           class="sidebar-search-icon absolute top-1/2 -translate-y-1/2 w-4 h-4 text-ink-3 pointer-events-none"
@@ -560,7 +561,9 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
         aria-live="polite"
       >
         <Loader2 class="manual-refresh-spinner" aria-hidden="true" />
-        <span class="sr-only">{{ manualSyncing ? '正在刷新' : '下拉刷新' }}</span>
+        <span class="sr-only">{{
+          manualSyncing ? t('chatUi.sidebar.refreshing') : t('chatUi.sidebar.pullToRefresh')
+        }}</span>
       </div>
     </transition>
 
@@ -654,9 +657,15 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
                   class="line-toggle"
                   :aria-expanded="item.place.line.expanded"
                   :aria-label="
-                    item.place.line.expanded ? '收起分支' : `展开 ${item.place.line.count} 条分支`
+                    item.place.line.expanded
+                      ? t('chatUi.sidebar.collapseBranches')
+                      : t('chatUi.sidebar.expandBranchesCount', { count: item.place.line.count })
                   "
-                  :title="item.place.line.expanded ? '收起分支' : '展开分支'"
+                  :title="
+                    item.place.line.expanded
+                      ? t('chatUi.sidebar.collapseBranches')
+                      : t('chatUi.sidebar.expandBranches')
+                  "
                   @click.stop="toggleLine(item.place.line.key)"
                 >
                   <LineToggleChip
@@ -678,7 +687,7 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
         aria-live="polite"
       >
         <Loader2 class="sidebar-feed-spinner" aria-hidden="true" />
-        <span class="sr-only">正在加载更多对话</span>
+        <span class="sr-only">{{ t('chatUi.sidebar.loadingMore') }}</span>
       </div>
 
       <div
@@ -688,7 +697,7 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
         role="status"
       >
         <Loader2 class="sidebar-feed-spinner" aria-hidden="true" />
-        <span>正在搜索</span>
+        <span>{{ t('chatUi.sidebar.searching') }}</span>
       </div>
       <div
         v-else-if="!collapsed && searching && search.error.value"
@@ -697,14 +706,16 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
         role="status"
       >
         {{
-          search.error.value === 'offline' ? '当前未连接，无法搜索历史对话' : '搜索失败，请稍后重试'
+          search.error.value === 'offline'
+            ? t('chatUi.sidebar.searchOffline')
+            : t('chatUi.sidebar.searchFailed')
         }}
       </div>
       <div
         v-else-if="!collapsed && displayedConversations.length === 0"
         class="p-4 text-center text-ink-3 text-xs"
       >
-        没有找到对话
+        {{ t('chatUi.sidebar.noConversations') }}
       </div>
     </div>
   </div>

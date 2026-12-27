@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch, onBeforeUnmount } from 'vue'
+import { t } from '@/shared/i18n'
 import { Check, ImagePlus, Play, Send, Square, X } from '@/shared/icons'
 import { cn } from '@/shared/lib/utils'
 import { useChatStore } from '@/features/chat/stores/chatStore'
@@ -57,7 +58,9 @@ const emit = defineEmits<{
 const input = ref('')
 // Rows above and below the text open and close on the layout spring, like a turn.
 const flow = useFlowEnterMotion({ clip: true })
-const uploadLabel = computed(() => (props.allowAnyFile ? '上传文件或图片' : '上传图片'))
+const uploadLabel = computed(() =>
+  props.allowAnyFile ? t('chatUi.card.uploadFileOrImage') : t('chatUi.card.uploadImage')
+)
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 // iOS pans even a fixed app while revealing a natively focused input, before
@@ -575,7 +578,7 @@ defineExpose({
     >
       <div v-if="pendingRestoredImages" class="flow-root">
         <p class="mb-2 text-xs text-ink-2" role="status">
-          还有 {{ pendingRestoredImages }} 张退回的图片已保留，发送当前内容后继续恢复。
+          {{ t('chatUi.input.restoredImagesHint', { count: pendingRestoredImages }) }}
         </p>
       </div>
     </Transition>
@@ -636,12 +639,12 @@ defineExpose({
       <textarea
         ref="textareaRef"
         v-model="input"
-        :aria-label="editing ? '编辑消息内容' : '消息'"
+        :aria-label="editing ? t('chatUi.input.ariaEdit') : t('chatUi.input.ariaMessage')"
         :rows="editing ? 4 : 1"
         :enterkeyhint="editing ? 'enter' : 'send'"
         class="flex-1 rounded-md px-3 py-2 text-sm text-ink placeholder:text-ink-3 resize-none max-h-40 min-h-[36px] leading-relaxed scrollbar-hide"
         :class="!integrated ? 'surface-input' : ''"
-        :placeholder="placeholder || '输入消息'"
+        :placeholder="placeholder || t('chatUi.input.placeholder')"
         @touchstart="handleTouchStart"
         @touchmove="handleTouchMove"
         @touchcancel="cancelFocusTap"
@@ -661,8 +664,8 @@ defineExpose({
           v-if="editing"
           type="button"
           class="chat-input-button text-ink-2 hover:bg-fill-1"
-          aria-label="取消编辑"
-          title="取消编辑"
+          :aria-label="t('chatUi.input.cancelEdit')"
+          :title="t('chatUi.input.cancelEdit')"
           @click="emit('cancel')"
         >
           <X class="w-4 h-4" />
@@ -671,8 +674,8 @@ defineExpose({
           v-if="canStop && !hasContent"
           type="button"
           class="chat-input-button bg-destructive text-destructive-foreground hover:bg-destructive/90"
-          aria-label="停止生成"
-          title="停止生成（双击 Esc）"
+          :aria-label="t('chatUi.input.stop')"
+          :title="t('chatUi.input.stopTitle')"
           @click="handleStop"
         >
           <Square class="chat-input-stop-icon w-4 h-4" />
@@ -682,8 +685,8 @@ defineExpose({
           type="button"
           class="chat-input-button bg-ok text-on-ok hover:bg-ok-hover"
           data-testid="continue-run"
-          aria-label="继续运行"
-          title="从中断处接着运行"
+          :aria-label="t('chatUi.input.continue')"
+          :title="t('chatUi.input.continueTitle')"
           @click="emit('continue')"
         >
           <Play class="chat-input-play-icon w-4 h-4" />
@@ -694,7 +697,7 @@ defineExpose({
         <button
           v-else
           type="button"
-          :aria-label="editing ? '确认编辑' : '发送消息'"
+          :aria-label="editing ? t('chatUi.input.confirmEdit') : t('chatUi.input.send')"
           :disabled="!canSend"
           :class="
             cn(
@@ -706,10 +709,10 @@ defineExpose({
           "
           :title="
             editing
-              ? '确认编辑（Ctrl/⌘ + Enter）'
+              ? t('chatUi.input.confirmEditTitle')
               : isStreaming
-                ? '排队发送，下一步送达'
-                : '发送消息'
+                ? t('chatUi.input.queueSendTitle')
+                : t('chatUi.input.send')
           "
           @mousedown.prevent
           @click="handleSend"
@@ -730,7 +733,9 @@ defineExpose({
         <div
           class="mt-2 rounded-md border border-dashed border-accent-color/40 bg-accent-fill-1 px-2 py-1 text-center text-xs text-accent-ink"
         >
-          {{ allowAnyFile ? '松开即可上传文件' : '松开即可上传图片' }}
+          {{
+            allowAnyFile ? t('chatUi.card.dropToUploadFile') : t('chatUi.card.dropToUploadImage')
+          }}
         </div>
       </div>
     </Transition>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
+import { t } from '@/shared/i18n'
 import {
   Check,
   Code2,
@@ -72,7 +73,7 @@ const canSaveToSpace = (item: ImageAttachment): boolean =>
   Boolean(capabilities.cloudSpace && item.ref && branchId.value)
 
 function handlePreview(item: ImageAttachment) {
-  const name = item.name || '附件'
+  const name = item.name || t('session.image.attachmentFallback')
   const previewKind = normalizePreviewKind(undefined, name, item.mimeType)
   if (item.fileId && capabilities.cloudSpace) {
     void filePreview.open({
@@ -118,7 +119,8 @@ async function handleDownload(item: ImageAttachment, index: number) {
         deletedKeys.add(key)
         return
       }
-      if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}）`)
+      if (!response.ok)
+        throw new Error(t('session.image.downloadFailedHttp', { status: response.status }))
       blob = await response.blob()
     } else {
       return
@@ -140,7 +142,7 @@ async function handleDownload(item: ImageAttachment, index: number) {
     if (isDeletedError(error)) {
       deletedKeys.add(key)
     } else {
-      errorByKey.set(key, normalizeApiError(error, '下载失败').message)
+      errorByKey.set(key, normalizeApiError(error, t('session.image.downloadFailed')).message)
     }
   } finally {
     busyAction.delete(key)
@@ -164,7 +166,7 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
     if (isDeletedError(error)) {
       deletedKeys.add(key)
     } else {
-      errorByKey.set(key, normalizeApiError(error, '保存失败').message)
+      errorByKey.set(key, normalizeApiError(error, t('session.image.saveFileFailed')).message)
     }
   } finally {
     busyAction.delete(key)
@@ -178,7 +180,7 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
     data-testid="chat-file-attachments"
     class="chat-file-list"
     :class="{ 'is-end': align === 'end' }"
-    aria-label="文件附件"
+    :aria-label="t('session.image.fileAttachmentsAria')"
   >
     <li v-for="(item, index) in attachments" :key="itemKey(item, index)">
       <div
@@ -189,7 +191,7 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
       >
         <FileQuestion :size="16" class="shrink-0 text-ink-3" aria-hidden="true" />
         <div class="min-w-0 flex-1">
-          <p class="truncate text-xs text-ink-3">[附件已删除]</p>
+          <p class="truncate text-xs text-ink-3">{{ t('session.image.deletedBadge') }}</p>
           <p v-if="item.name" class="truncate text-meta text-ink-3">{{ item.name }}</p>
         </div>
       </div>
@@ -197,8 +199,11 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
       <div v-else data-testid="chat-file-card" class="chat-file-card">
         <component :is="iconOf(item)" :size="18" class="shrink-0 text-ink-2" aria-hidden="true" />
         <div class="min-w-0 flex-1">
-          <p class="truncate text-xs font-medium text-ink" :title="item.name || '文件'">
-            {{ item.name || '文件' }}
+          <p
+            class="truncate text-xs font-medium text-ink"
+            :title="item.name || t('session.image.fileFallback')"
+          >
+            {{ item.name || t('session.image.fileFallback') }}
           </p>
           <p class="truncate text-meta tabular-nums text-ink-3">
             {{ item.size ? formatImageSize(item.size) : item.mimeType }}
@@ -213,8 +218,12 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
             type="button"
             data-testid="chat-file-preview"
             class="chat-file-action-btn"
-            :aria-label="`预览 ${item.name || '文件'}`"
-            title="预览"
+            :aria-label="
+              t('session.image.previewItemAria', {
+                name: item.name || t('session.image.fileFallback'),
+              })
+            "
+            :title="t('session.image.preview')"
             @click.stop="handlePreview(item)"
           >
             <Eye :size="14" aria-hidden="true" />
@@ -225,8 +234,12 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
             data-testid="chat-file-download"
             class="chat-file-action-btn"
             :disabled="busyAction.get(itemKey(item, index)) === 'download'"
-            :aria-label="`下载 ${item.name || '文件'}`"
-            title="下载"
+            :aria-label="
+              t('session.image.downloadItemAria', {
+                name: item.name || t('session.image.fileFallback'),
+              })
+            "
+            :title="t('session.image.download')"
             @click.stop="handleDownload(item, index)"
           >
             <Loader2
@@ -247,10 +260,18 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
             "
             :aria-label="
               savedKeys.has(itemKey(item, index))
-                ? `${item.name || '文件'} 已保存到文件空间`
-                : `保存 ${item.name || '文件'} 到文件空间`
+                ? t('session.image.savedToSpaceAria', {
+                    name: item.name || t('session.image.fileFallback'),
+                  })
+                : t('session.image.saveToSpaceAria', {
+                    name: item.name || t('session.image.fileFallback'),
+                  })
             "
-            :title="savedKeys.has(itemKey(item, index)) ? '已保存到文件空间' : '保存到文件空间'"
+            :title="
+              savedKeys.has(itemKey(item, index))
+                ? t('session.image.savedToSpace')
+                : t('session.image.saveToSpace')
+            "
             @click.stop="handleSaveToSpace(item, index)"
           >
             <Loader2
