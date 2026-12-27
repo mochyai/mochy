@@ -68,8 +68,7 @@ eino:
 		"model-edge-origin":         {"https://edge-a.example.com", "https://edge-b.example.com"},
 		"model-edge-key-id":         {"k-a", "k-b"},
 		"model-edge-time-bucket":    {"2h", "4h"},
-		"experience-blob-url":       {"file:///a", "file:///b"},
-		"experience-retention-days": {"7", "8"}, "listen": {"127.0.0.1:1234", "127.0.0.1:1235"},
+		"listen": {"127.0.0.1:1234", "127.0.0.1:1235"},
 		"frontend-dir": {"/front-a", "/front-b"}, "skills-dirs": {"/skills-a", "/skills-b"},
 		"pprof-addr": {"127.0.0.1:3333", "127.0.0.1:3334"}, "metrics-addr": {"127.0.0.1:9090", "127.0.0.1:9091"},
 		"site-url":           {"https://a.example.com", "https://b.example.com"},
@@ -116,7 +115,6 @@ eino:
 	t.Run("old names", func(t *testing.T) {
 		for _, old := range []struct{ env, flag string }{
 			{"DATABASE_DSN", "dsn"}, {"STORAGE_PRESIGN_ENDPOINT", "presign-endpoint"},
-			{"EXPERIENCE_BLOB_URL", "experience-blob-url"}, {"EXPERIENCE_RETENTION_DAYS", "experience-retention-days"},
 			{"SKILLS_DIRS", "skills-dirs"}, {"OIDC_FRONTEND_URL", "site-url"}, {"SERVER_BASE_URL", "base-url"},
 			{"WEB_PROVIDER", "search-backend"}, {"WEB_BASE_URL", "search-base-url"},
 			{"SERVER_SHUTDOWN_BUDGET", "drain-grace"}, {"LOG_LEVEL", "log-level"}, {"LOG_FILE", "log-file"},

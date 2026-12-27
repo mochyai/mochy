@@ -9,7 +9,6 @@ import (
 	actsse "github.com/mochyai/mochy/internal/activity/sse"
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agenthttp "github.com/mochyai/mochy/internal/agent/httpapi"
-	capturehttp "github.com/mochyai/mochy/internal/capture/httpapi"
 	convhttp "github.com/mochyai/mochy/internal/conversation/httpapi"
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envhttp "github.com/mochyai/mochy/internal/environment/httpapi"
@@ -53,7 +52,6 @@ func (s *stack) nativeMuxes() (rest, stream *http.ServeMux) {
 	s.registerMachine(rest)
 	fileshttp.Register(rest, s.filesConfig())
 	hosthttp.RegisterHostUI(rest, s.screen, slog.Default())
-	s.registerCapture(rest)
 	s.registerMemory(rest)
 	monitorhttp.Register(rest, s.Monitor)
 	s.registerAgent(rest)
@@ -197,16 +195,6 @@ func (s *stack) filesConfig() fileshttp.Config {
 
 func (s *stack) filesSigned() http.Handler {
 	return fileshttp.SignedHandler(s.filesConfig())
-}
-
-func (s *stack) registerCapture(mux *http.ServeMux) {
-	capturehttp.Register(mux, capturehttp.Services{
-		Consent:    s.Capture.Consent,
-		Upload:     s.Capture.Upload,
-		Recordings: s.Capture.Recordings,
-		Clock:      s.Clock,
-		Log:        slog.Default(),
-	})
 }
 
 func (s *stack) registerMemory(mux *http.ServeMux) {

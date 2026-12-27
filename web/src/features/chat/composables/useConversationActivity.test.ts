@@ -458,7 +458,7 @@ describe('feed state, silence and manual sync', () => {
 
     // Reconnecting supersedes connection 0: late events from the old stream are dropped.
     void feed.sync()
-    connections[0]!.prefChanged('capture')
+    connections[0]!.prefChanged('model')
     expect(reload).toHaveBeenCalledTimes(1)
 
     // Active connection 1 dispatches, then unmounting blocks subsequent events.

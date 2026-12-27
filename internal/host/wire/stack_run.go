@@ -97,7 +97,6 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		Purger:      s.Exec,
 		Items:       s.Work,
 		Reclaim:     s.Files.reclaim,
-		Sweep:       s.Capture.Retention,
 		Purge:       runapp.NewPurgeDeleted(tx.DeleteDeps()),
 		Clock:       s.Clock,
 		Memory:      s.Memory,

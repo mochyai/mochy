@@ -134,7 +134,6 @@ func newDesktop(cfg config, env func() localExecEnv, ui hostui.UI, onMetrics fun
 			Cfg: domain.RawConfig{
 				DSN:               "sqlite:" + stateDir,
 				BlobDir:           filepath.Join(stateDir, "blob"),
-				ExperienceBlobDir: filepath.Join(stateDir, "experience-blobs"),
 				Listen:            listen,
 				MetricsAddr:       cfg.MetricsAddr,
 				Timings:           cfg.Timings,

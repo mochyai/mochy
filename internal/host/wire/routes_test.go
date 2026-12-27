@@ -173,12 +173,6 @@ func TestNativeMuxRouting(t *testing.T) {
 		{"POST", "/api/host-ui/notifications/access", "rest"},
 		{"POST", "/api/host-ui/reveal", "rest"},
 		{"POST", "/api/host-ui/open-path", "rest"},
-		{"GET", "/api/experience/consent", "rest"},
-		{"PUT", "/api/experience/consent", "rest"},
-		{"PUT", "/api/experience/turns/t1", "rest"},
-		{"GET", "/api/experience/recordings", "rest"},
-		{"GET", "/api/experience/recordings/r1/bundle", "rest"},
-		{"PATCH", "/api/experience/recordings/r1", "rest"},
 		{"GET", "/api/memory/settings", "rest"},
 		{"PUT", "/api/memory/settings", "rest"},
 		{"GET", "/api/memory/readiness", "rest"},
@@ -281,7 +275,6 @@ func TestDisabledOptionalSlicesReturnJSONNotFound(t *testing.T) {
 	t.Parallel()
 	s := buildFullStack(t)
 	s.Memory = nil
-	s.Capture.Upload = nil
 	s.Environments = nil
 	s.Machine.Daemon = nil
 	s.ownHost = true
@@ -298,9 +291,6 @@ func TestDisabledOptionalSlicesReturnJSONNotFound(t *testing.T) {
 		{"GET", "/api/memory/readiness", true},
 		{"GET", "/api/memory/sections", true},
 		{"DELETE", "/api/memory", true},
-		{"GET", "/api/experience/consent", false},
-		{"PUT", "/api/experience/turns/t1", true},
-		{"GET", "/api/experience/recordings", true},
 		{"GET", "/api/machines", false},
 		{"GET", "/api/machines/host", false},
 		{"GET", "/api/machines/install", true},

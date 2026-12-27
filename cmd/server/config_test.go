@@ -166,26 +166,6 @@ func TestParseConfig(t *testing.T) {
 		{name: "bad bool env", env: map[string]string{"MOCHY_WEBFETCH_ALLOW_PRIVATE": "maybe"}, anyErr: true},
 		{name: "unknown flag", args: []string{"--nope"}, anyErr: true},
 		{name: "positional argument", args: []string{"--state-dir", "/s", "extra"}, anyErr: true},
-		{
-			name: "recordings from the old env names",
-			env:  map[string]string{"MOCHY_STATE_DIR": "/s", "EXPERIENCE_BLOB_URL": "s3://rec?region=r", "EXPERIENCE_RETENTION_DAYS": "7"},
-			want: config{StateDir: "/s", Raw: domain.RawConfig{Form: domain.FormSingle, Timings: def, BlobDir: filepath.Join("/s", "blob"),
-				Listen: DefaultListen, ExperienceBlobURL: "s3://rec?region=r", ExperienceRetention: 7 * 24 * time.Hour}},
-		},
-		{
-			name: "recordings in a file URL",
-			args: []string{"--state-dir", "/s", "--experience-blob-url", "file:///rec"},
-			want: config{StateDir: "/s", Raw: domain.RawConfig{Form: domain.FormSingle, Timings: def, BlobDir: filepath.Join("/s", "blob"),
-				Listen: DefaultListen, ExperienceBlobDir: filepath.FromSlash("/rec")}},
-		},
-		{
-			name: "recordings URL not linked",
-			args: []string{"--state-dir", "/s", "--experience-blob-url", "gs://rec"},
-			want: config{StateDir: "/s", Disabled: []string{"experience-blob-url gs://rec: only s3:// and file:// are linked; recordings stay in " +
-				filepath.Join("/s", "experience-blobs")}, Raw: domain.RawConfig{Form: domain.FormSingle, Timings: def,
-				BlobDir: filepath.Join("/s", "blob"), Listen: DefaultListen}},
-		},
-		{name: "retention not whole days", args: []string{"--state-dir", "/s", "--experience-retention-days", "1.5"}, wantErr: domain.ErrInvalidConfig},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -204,14 +184,6 @@ func TestParseConfig(t *testing.T) {
 				return
 			case err != nil:
 				t.Fatalf("err = %v", err)
-			}
-			// Every case keeps its recordings in the default root and for the
-			// default time unless it says otherwise.
-			if tt.want.Raw.ExperienceBlobDir == "" && tt.want.Raw.ExperienceBlobURL == "" {
-				tt.want.Raw.ExperienceBlobDir = filepath.Join(tt.want.StateDir, "experience-blobs")
-			}
-			if tt.want.Raw.ExperienceRetention == 0 {
-				tt.want.Raw.ExperienceRetention = 30 * 24 * time.Hour
 			}
 			if tt.want.BaseURL == "" {
 				tt.want.BaseURL = DefaultBaseURL

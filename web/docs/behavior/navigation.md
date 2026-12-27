@@ -172,14 +172,6 @@
 - 代码：`index.html` 的 `<script id="stale-build-recovery">`；`src/shared/lib/staleBuildRecovery.ts` 的 `installStaleBuildRecovery`、`isChunkLoadError`
 - 测试：`src/shared/lib/staleBuildRecovery.test.ts`「reload 后仍失败（SW 预缓存的 HTML 本身就是旧的）：注销 SW 再 reload」「窗口内第三次失败放弃，避免源站故障时无限刷新」「离线（探测请求失败）：不刷新、不消耗预算，恢复联网后照常从第一级开始」「标了 data-optional 的构建产物失败不触发（可有可无的资源，如 Windows 中文字体）」
 
-### 体验回放的 frame 不能加载应用入口 chunk
-
-构建开 `preserveEntrySignatures: 'strict'`，入口 chunk 只装 `main.ts` 本身；`isolateExperienceFrame` 插件在 frame 的静态加动态 import 图碰到应用入口 chunk 时让构建失败。改入口或分包配置、加第二个 HTML 入口时，要在生产构建产物上验证 frame。
-
-- 为什么：frame 一旦执行 `main.ts`，就会在 frame 里启动整个应用，鉴权初始化对不上账号就清空正在回放的聊天，回放一直空白。dev server 不打包，开发时看不出来。
-- 代码：`vite.config.ts` 的 `isolateExperienceFrame`、`build.rollupOptions.preserveEntrySignatures`
-- 测试：无测试（构建期断言）
-
 ### 主屏 web app 的根盒高度用 `100lvh`
 
 `display-mode: standalone` 下 `html, body` 高 `100lvh`；浏览器标签页里保持 `100%`。顶部 `black-translucent` 状态栏下的系统模糊带保留现状，列表标题不下移。

@@ -374,7 +374,7 @@ try {
   }
   const replayAsRecording = (scenario, drop) =>
     evaluatePromise(`(async()=>{
-      const { buildScenario } = await import('/src/features/experience/lab/scenarios.ts')
+      const { buildScenario } = await import('/src/dev/motion-lab/scenarios.ts')
       const bundle = buildScenario(${JSON.stringify(scenario)}).bundle
       if (${JSON.stringify(drop)}) {
         const snapshot = bundle.events[0]

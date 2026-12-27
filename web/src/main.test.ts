@@ -22,7 +22,7 @@ vi.mock('@/shared/api/hostUiApi', () => ({ getHostUi: async () => ({}) }))
 vi.mock('@/shared/api/capabilitiesApi', () => ({
   fetchCapabilities: () => fetchCapabilities(),
 }))
-vi.mock('@/features/experience/preferencesSync', () => ({ startPreferencesSync: vi.fn() }))
+vi.mock('@/features/auth/preferencesSync', () => ({ startPreferencesSync: vi.fn() }))
 vi.mock('@/layout/LoginLayout.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/layout/ChatLayout.vue', async () => {
   const { useDraftStore: currentDraftStore } = await import('@/features/chat/stores/draftStore')

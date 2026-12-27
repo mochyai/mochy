@@ -10,8 +10,6 @@ var clockDebt = []string{
 	"blob/localfs/handler.go time.Now",
 	"blob/localfs/sign.go time.Now",
 	"blob/s3/sign.go time.Now",
-	"capture/app/consentcache.go context.WithTimeout",
-	"capture/app/recorder.go context.WithTimeout",
 	"environment/sandbox/docker/wait.go time.After",
 	"environment/sandbox/docker/wait.go time.AfterFunc",
 	"environment/sandbox/docker/wait.go time.Now",

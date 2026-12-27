@@ -28,9 +28,9 @@ src/dev/ScreenshotLab.vue 13
 src/dev/ToolViewsDemo.vue 5
 src/dev/cursor-blink/CursorBlinkCompare.vue 12
 src/dev/cursor-exit/CursorExitPreview.vue 15
+src/dev/motion-lab/MotionLab.vue 9
+src/dev/motion-lab/MotionTimeline.vue 1
+src/dev/motion-lab/scenarios.ts 2
 src/features/chat/share/exportConversationImage.ts 2
 src/features/chat/share/useShareImageExport.ts 1
-src/features/experience/lab/scenarios.ts 2
-src/layout/ExperienceLab.vue 11
-src/layout/experience/ExperienceTimeline.vue 1
 src/shared/icons/SendIcon.vue 1

@@ -225,9 +225,6 @@ func TestBlobPublicURL(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg := p.ExperienceBlobConfig(); cfg.PresignEndpoint != "" || cfg.PresignPublicOrigin != "" {
-				t.Fatal("recordings inherited public URL settings")
-			}
 			if got := DeriveCapabilities(p, Optional{}).BlobPublicURL; got != tt.want {
 				t.Fatalf("BlobPublicURL = %v, want %v", got, tt.want)
 			}
@@ -380,8 +377,6 @@ func TestPlanCloud(t *testing.T) {
 		{"docker sandbox", edit(func(c *RawConfig) { c.Sandbox = SandboxDocker }), nil},
 		{"e2b sandbox", edit(func(c *RawConfig) { c.Sandbox = SandboxE2B }), nil},
 		{"redis hint bus", edit(func(c *RawConfig) { c.HintBusURL = "redis://r:6379" }), nil},
-		{"recordings in a localfs root", edit(func(c *RawConfig) { c.ExperienceBlobDir = "/rec" }), nil},
-		{"recordings in s3", edit(func(c *RawConfig) { c.ExperienceBlobURL = "s3://rec" }), nil},
 		{"sqlite", edit(func(c *RawConfig) { c.DSN = "sqlite:/s/db" }), ErrFormEngineMismatch},
 		{"localfs blobs", edit(func(c *RawConfig) { c.BlobURL, c.BlobDir = "", "/b" }), ErrAxisProviderNotAllowed},
 		{"local identity", edit(func(c *RawConfig) { c.Identity = "" }), ErrAxisProviderNotAllowed},

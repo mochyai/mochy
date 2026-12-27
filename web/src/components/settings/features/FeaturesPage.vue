@@ -119,48 +119,8 @@
       </div>
     </section>
 
-    <!-- Group 4: Privacy & Diagnostics -->
-    <section class="ms-group" aria-labelledby="features-privacy-group">
-      <div class="ms-group-head">
-        <h3 id="features-privacy-group" class="ms-group-title">隐私与诊断</h3>
-      </div>
-      <div class="ms-rows">
-        <div class="ms-row justify-between gap-4">
-          <div class="min-w-0">
-            <span class="text-sm text-ink">参与体验改进计划</span>
-            <p class="mt-1 max-w-md text-xs text-ink-2">
-              开启后，将长期保存会话的模型请求、响应和聊天流原文，用于问题分析与体验改进。
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            class="ui-switch"
-            :aria-checked="experienceImprovementEnabled"
-            aria-label="参与体验改进计划"
-            @click="
-              saveFeature(
-                preferenceStore.setExperienceImprovementEnabled(!experienceImprovementEnabled)
-              )
-            "
-          />
-        </div>
-        <div v-if="isAdmin" class="ms-row ms-row-single justify-between gap-4">
-          <span class="min-w-0 text-sm text-ink">Motion Lab 开发分析工具</span>
-          <RouterLink
-            to="/chat/experience"
-            class="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-fill-1 px-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-fill-2"
-            >打开<ChevronRight class="h-3.5 w-3.5"
-          /></RouterLink>
-        </div>
-      </div>
-    </section>
-
     <p v-if="featureError" role="alert" class="mt-3 px-2 text-sm text-danger-ink">
       {{ featureError }}
-    </p>
-    <p v-if="recordingError" role="alert" class="mt-3 px-2 text-sm text-danger-ink">
-      {{ recordingError }}
     </p>
   </div>
 </template>
@@ -168,8 +128,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ChevronRight } from '@/shared/icons'
-import { recordingError } from '@/shared/experience/recorder'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { useEventListener } from '@/shared/composables/useEventListener'
 import { hostUi, loadHostUi } from '@/shared/services/hostUi'
@@ -177,7 +135,6 @@ import {
   requestSystemNotificationAccess,
   systemNotificationAccess,
 } from '@/shared/services/systemNotification'
-import { useAuth } from '@/features/auth/composables/useAuth'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import NotificationSwitch from '../ui/NotificationSwitch.vue'
 import MemoryModelSetting from '../MemoryModelSetting.vue'
@@ -190,12 +147,10 @@ const preferenceStore = usePreferenceStore()
 const {
   memoryEnabled,
   titleSummaryEnabled,
-  experienceImprovementEnabled,
   manualChannelSwitch,
   systemNotifications,
   openLinksInNewTab,
 } = storeToRefs(preferenceStore)
-const { isAdmin } = useAuth()
 
 const externalLinksOptions: PillOption[] = [
   { value: true, label: '新标签页' },

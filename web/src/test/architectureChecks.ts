@@ -178,7 +178,7 @@ function collectActiveWebDocs(webRoot: string): string[] {
 }
 
 const FRONTEND_REPO_PATH_RE =
-  /^(?:web\/)?(?:(?:src\/|e2e\/|scripts\/)[A-Za-z0-9_./-]+\.(?:ts|tsx|vue|css|js|mjs|cjs|json)|docs\/[A-Za-z0-9_./-]+\.md|(?:vite|vitest|playwright(?:\.[a-z]+)?|eslint)\.config\.(?:ts|js)|(?:package\.json|bunfig\.toml|nginx\.conf|Dockerfile|index\.html|experience-frame\.html))$/
+  /^(?:web\/)?(?:(?:src\/|e2e\/|scripts\/)[A-Za-z0-9_./-]+\.(?:ts|tsx|vue|css|js|mjs|cjs|json)|docs\/[A-Za-z0-9_./-]+\.md|(?:vite|vitest|playwright(?:\.[a-z]+)?|eslint)\.config\.(?:ts|js)|(?:package\.json|bunfig\.toml|nginx\.conf|Dockerfile|index\.html|chat-motion-lab(?:-frame)?\.html))$/
 
 function isIgnoredDocRef(ref: string): boolean {
   return (

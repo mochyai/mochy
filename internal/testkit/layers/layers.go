@@ -22,8 +22,8 @@ var table = map[string]int{
 	"environment": 4, "model": 4,
 	"tools":   5,
 	"agent":   6,
-	"run":     7,
-	"capture": 8, "memory": 8, "monitor": 8, "titles": 8,
+	"run":    7,
+	"memory": 8, "monitor": 8, "titles": 8,
 	"host": 9, "cmd": 9,
 }
 

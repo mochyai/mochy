@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	captureworker "github.com/mochyai/mochy/internal/capture/worker"
 	envworker "github.com/mochyai/mochy/internal/environment/worker"
 	"github.com/mochyai/mochy/internal/execution/job"
 	execworker "github.com/mochyai/mochy/internal/execution/worker"
@@ -40,8 +39,6 @@ type Jobs struct {
 	Items workapp.Items
 	// Reclaim runs one files.reclaim item.
 	Reclaim filesworker.Reclaims
-	// Sweep deletes the expired recordings.
-	Sweep captureworker.Sweeps
 	// Purge purges the deleted branches past their retention.
 	Purge runworker.Purges
 	// Clock dates the rerun of a call whose world is offline and the purges.
@@ -86,7 +83,6 @@ func (j Jobs) kinds(reg *workapp.Registry) []workapp.KindReg {
 		execworker.Kinds(j.Purger, j.Clock),
 		workworker.Kinds(j.Items, reg, j.Clock),
 		filesworker.Kinds(j.Reclaim),
-		captureworker.Kinds(j.Sweep, j.Clock),
 		monitorworker.Kinds(j.Monitor, j.Clock),
 	)
 }
@@ -115,15 +111,12 @@ func excluded(name string, exclude []string) bool {
 }
 
 // JoinPurges queues work.purge, the current minute's execution.purge link,
-// capture.sweep, conversation.purge, inbox.purge and monitor.purge, keeping
+// conversation.purge, inbox.purge and monitor.purge, keeping
 // the ones already queued (old execution_repo.go:53-58). A failure is only
 // logged, as before: cleanup waits for the next boot.
 func (s *stack) JoinPurges(ctx context.Context) {
 	err := s.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		if err := workworker.JoinPurge(ctx, tx, s.Queue); err != nil {
-			return err
-		}
-		if err := captureworker.JoinSweep(ctx, tx, s.Queue); err != nil {
 			return err
 		}
 		if err := runworker.JoinPurge(ctx, tx, s.Queue); err != nil {

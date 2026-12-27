@@ -104,7 +104,7 @@ Markdown 标题（`src/components/chat/messageBubble/styles/md-editor.css`）：
 
 字体：正文用自托管的 Plus Jakarta Sans Variable（正体和斜体）；等宽字体只用一个系统栈 `--font-mono`，不加载网络字体。为什么：离线可用；斜体用字体自己的斜体，不让浏览器把正体压斜；只有一套等宽栈，行内代码和代码块在 Safari 下才一致。
 
-中文按 `--font-sans` 的顺序取：装了的 PingFang、Noto Sans CJK、思源黑体（Source Han Sans）优先；Windows 上两个入口（`main.ts`、体验回放的 `experience-frame.ts`）都调用 `loadCjkWebFont()`（`shared/lib/cjkWebFont.ts`），另外加载 `@fontsource-variable/noto-sans-sc`，雅黑只在它的切片下载完之前顶上。为什么：Windows 没有接近 PingFang 的中文字体，雅黑只有 400 和 700，界面的 500、600 会落成 400 或 700；苹果设备和多数 Linux、Android 自带 PingFang 或 Noto Sans CJK，不该为它们下载。它用标了 `data-optional` 的样式表链接加载，不用 `import()`：`index.html` 的失效构建自救跳过标了 `data-optional` 的资源，加载失败时文字留在雅黑，不会被当成旧版本而刷新整个应用；`import()` 失败派发的 `vite:preloadError` 分不出是哪个资源。
+中文按 `--font-sans` 的顺序取：装了的 PingFang、Noto Sans CJK、思源黑体（Source Han Sans）优先；Windows 上入口 `main.ts`（及本地开发实验室 `src/dev/motion-lab/frame.ts`）调用 `loadCjkWebFont()`（`shared/lib/cjkWebFont.ts`），另外加载 `@fontsource-variable/noto-sans-sc`，雅黑只在它的切片下载完之前顶上。为什么：Windows 没有接近 PingFang 的中文字体，雅黑只有 400 和 700，界面的 500、600 会落成 400 或 700；苹果设备和多数 Linux、Android 自带 PingFang 或 Noto Sans CJK，不该为它们下载。它用标了 `data-optional` 的样式表链接加载，不用 `import()`：`index.html` 的失效构建自救跳过标了 `data-optional` 的资源，加载失败时文字留在雅黑，不会被当成旧版本而刷新整个应用；`import()` 失败派发的 `vite:preloadError` 分不出是哪个资源。
 
 字体文件的下载：Noto Sans SC 按 101 个 unicode-range 切片按需下载，一页中文首次约 0.5 MB，之后走缓存。字体一律不内联进样式表（`vite.config.ts` 的 `assetsInlineLimit`），否则小切片会随样式表发给所有人。Noto Sans SC 的切片和 Jakarta 的斜体不进 PWA 预缓存（`globIgnores`），用到一次后由单独的 `fonts` 运行时缓存留住，不挤占懒加载代码块的 `lazy-assets`。分享图只嵌入 unicode-range 覆盖到图中文字的字体，图里有斜体时才带斜体（`features/chat/share/embeddedFonts.ts`）；下载失败的字体略过，那些字落到系统字体，图照样导出。为什么：modern-screenshot 默认按字体族嵌入全部 `@font-face`，不看 unicode-range，Windows 上一张图就会带上全部切片。
 

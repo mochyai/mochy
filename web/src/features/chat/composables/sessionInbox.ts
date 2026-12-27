@@ -10,7 +10,7 @@ import { nodeView } from '@/features/chat/mappers/nodeView'
 import { isSameAttachment } from '@/features/chat/utils/imageQuote'
 import type { ImageAttachment, Message, QueuedInput } from '@/features/chat/types'
 import { isApiClientError } from '@/shared/api/errors'
-import { recordedValue } from '@/shared/experience/recorder'
+import { drawId } from '@/shared/lib/idSource'
 import { legacyToSelection } from '@/shared/lib/legacyAgentSelection'
 import type { NativeAgentSelection } from '@/shared/types'
 import type {
@@ -243,7 +243,7 @@ export function useSessionInbox() {
       return
     }
     // Recorded: a replayed queue keys its item and request as the recording did.
-    const submissionId = recordedValue('inbox_submission_id', () =>
+    const submissionId = drawId('inbox_submission_id', () =>
       Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
         byte.toString(16).padStart(2, '0')
       ).join('')

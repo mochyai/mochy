@@ -107,7 +107,6 @@ const baseApiResponses: Record<string, unknown> = {
   '/api/channels/official': { channels: [] },
   '/api/request-formats': { formats: [] },
   '/api/memory/settings': { enabled: false, model: '' },
-  '/api/experience/consent': { enabled: false },
   '/api/model/settings': { manual_channel_switch: false },
   '/api/machines': { machines: [] },
   '/api/machines/host': { pairing: true, host: null },

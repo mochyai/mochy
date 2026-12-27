@@ -157,7 +157,7 @@ FLAKE_PKGS := ./internal/tools/app ./internal/execenv/fake ./internal/environmen
 	./internal/run/app ./internal/run/app/loop ./internal/run/sse ./internal/host/wire \
 	./internal/work/app ./internal/machine/app ./internal/machine/execenv \
 	./internal/execution/data ./internal/activity/data ./internal/conversation/data \
-	./internal/capture/app ./internal/identity/app ./internal/memory/data \
+	./internal/identity/app ./internal/memory/data \
 	./internal/model/data/protocol ./internal/egress/egresstest \
 	./internal/store/storetest/... ./cmd/server
 # Every Fuzz target runs for FUZZ_TIME. The plain test run only replays the

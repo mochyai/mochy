@@ -51,8 +51,8 @@ interface Handlers extends ShellActions, QueueActions {
 // Keyed by the list, so every recorded name has a handler.
 export type ChatActions = { [K in RecordedChatAction]: Handlers[K] }
 
-// App-level observer hook (registered by the application shell with experience's recorder)
-// so chat never imports features/experience directly.
+// App-level observer hook (registered by the dev motion-lab replay frame)
+// so chat never imports src/dev/ directly.
 export type ChatActionsObserver = (source: ShellActions) => ChatActions
 
 let observer: ChatActionsObserver | undefined

@@ -71,11 +71,10 @@ type modelStack struct {
 
 // buildModel builds the model stack; deploy, when set, gives every owner
 // its defaults and serves its channels, machines checks machine channels
-// on create and update, fromMachine sends them, and record wraps the
-// sender the calls go through.
+// on create and update, and fromMachine sends them.
 func buildModel(db store.DB, keys Keys, server egress.Sender, clk kernel.Clock, deploy *DeployConfig,
 	siteURL, modelCatalogURL string, machines modelapp.Machines, fromMachine egress.Sender, images modelapp.Images, publicURLs bool,
-	retryBackoff func(int) time.Duration, record func(egress.Sender) egress.Sender, metrics *obs.Metrics, tracer *obs.Tracer) (*modelStack, error) {
+	retryBackoff func(int) time.Duration, metrics *obs.Metrics, tracer *obs.Tracer) (*modelStack, error) {
 	sealed, err := credsealed.New(keys.KeyID, map[string][]byte{keys.KeyID: keys.ChannelCred})
 	if err != nil {
 		return nil, err
@@ -96,8 +95,8 @@ func buildModel(db store.DB, keys Keys, server egress.Sender, clk kernel.Clock, 
 	}
 	m.Metered = system.Metered
 	m.Ledger = newLedger(db, clk)
-	sender := record(egressapp.ByLocation(map[egress.Location]egress.Sender{
-		egress.LocationServer: server, egress.LocationMachine: fromMachine}))
+	sender := egressapp.ByLocation(map[egress.Location]egress.Sender{
+		egress.LocationServer: server, egress.LocationMachine: fromMachine})
 	bundles := modeldomain.NewBundleStore()
 	opts := []modelapp.Option{modelapp.WithSystem(system), modelapp.WithBundleStore(bundles)}
 	if deploy != nil {

@@ -136,7 +136,7 @@
   - 请求体上限。旧系统有上限的接口，新上限不低于它；旧系统不设上限的接口，取一个远大于合法内容的值，只防请求体撑爆进程内存：
     - 发送 20MiB（`run/httpapi/httpapi.go` 的 `maxBody`）。旧系统的聊天接口不限读取大小（`internal/api/chat.go` 直接解码请求体），只限图片：最多 4 张、单张 5MiB、合计 10MiB（旧 `maxInputBinaryParts`、`maxInputBinaryBytes`、`maxInputTotalBytes`，新 `run/domain/images.go` 同值）。10MiB 的二进制转 base64 约 13.3MiB，再加 JSON 和文字，所以上限取 20MiB，给文字留约 6.7MiB。证据：`host/wiretest/body_test.go` 的 `TestChatBodyBoundariesThroughHost` 钉住恰好 20MiB 收下、超限回 400，`run/httpapi/body_limit_test.go` 守住原生消息路由上限。代价：图片占满时，留给文字的只有约 6.7MiB；旧系统不限的纯文字请求，超过 20MiB 现在回 400。
     - 智能体、模型、渠道的写接口 16MiB（`agent/httpapi/httpapi.go`、`model/httpapi/errors.go` 的 `maxBody`）。旧系统这几个接口不设上限，系统提示词的列也不限长，没有现成的合法上界可抄。最大的模型窗口约一百万 token，对应几 MiB 文字，16MiB 留足余量。原来的 1MiB 是新系统自己加的，比旧系统能存的内容小，属于回退，已去掉。
-    - 小的修改类接口 1～4KiB（例如记忆设置与录制同意均为 4096 字节，`memory/httpapi/httpapi.go` 的 `maxSettingsBytes`、`capture/httpapi/httpapi.go` 的 `maxConsentBytes`）。其余各接口的上限是各自路由文件里的常量。
+    - 小的修改类接口 1～4KiB（例如记忆设置为 4096 字节，`memory/httpapi/httpapi.go` 的 `maxSettingsBytes`）。其余各接口的上限是各自路由文件里的常量。
   - 已送达或撤回的排队消息，保留 7 天后删除（`inbox/app/jobs.go` 的 `DefaultRetention`）。
   - 每个进程的并发上限：各类后台工作按种类限 1～16 个（如 `run.wake` 与 `run.question_timeout` 16、`monitor.fire` 8、`files.reclaim` 4、各类清理与巡检 1）。
   - 发图片而模型不收图片时，在准入时就拒。
@@ -145,12 +145,12 @@
 - **为什么**：前几条防的是真实会发生的资源耗尽，代价可控。代理运行上，父运行与子代理共用 `run.attempt`：虽然停靠的父运行已释放槽位，但前台超时窗口到期后父运行必须重新认领 `run.attempt` 才能把慢子代理切到后台（`backgroundDue`），设小上限会让占满槽位的长时子代理饿死父运行的超时切换。等待命令结果只占一个轻量协程、不占 CPU，设上限会让超出上限的已完成命令队头饥饿，并导致本机进程交接（`tools.await_local`）在 `ClaimLocal.In` 撞上 `ErrNoLocalSlot` 时回滚 `RecordResults` 反复让出。
 - **何时重新考虑**：线上出现因上限导致的拒绝或排队投诉时，按实测调。
 
-### 3.5 体验录制只录，不做服务端回放
+### 3.5 移除体验录制，保留纯本地开发动效演练场
 
-- **选了什么**：录制只做四件事：同意开关；出网层上录上游的原始响应；写入客户端聊天流的原始字节；保留期。记忆提取和整合同样录制，渠道探测不录。保留期默认 30 天，到期删除（`capture/domain/capture.go` 的 `DefaultRetention`）。删会话不删录制，录制只按保留期过期。
-- **没选什么**：服务端回放，以及只为回放存在的录制事件和接缝。
-- **为什么**：回放要求所有接缝都能在录像上重演，牵动面很大，用处只在调试。删掉以后接缝少了一批，录制本身更简单。
-- **何时重新考虑**：调试确实离不开回放时，在客户端或离线工具里做，不进服务端。
+- **选了什么**：彻底移除后端 `capture` 上下文、录制存储/清理任务、体验改进同意开关与录制上传/查看接口，并从生产前端路由与构建入口中移除 `/chat/experience` 和回放 iframe。仅在 `web/src/dev/motion-lab/` 保留纯本地开发态的构造场景慢放实验室（`chat-motion-lab.html` 与 `vite.motion-lab.config.ts`），不进生产包。
+- **没选什么**：在线体验录制、服务端回放、以及面向生产环境的录制分析页面。
+- **为什么**：体验录制横跨出网层、偏好设置、后台清理和前端构建入口，维护与隐私负担远大于实际收益；本地合成场景演练场已经满足交互与动效回归验证。
+- **何时重新考虑**：确有可度量的线上诊断诉求时，再以独立可观测能力评估，不回退到会话全量录制。
 
 ### 3.6 被替换的输出留在历史里
 

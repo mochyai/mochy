@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/blob"
-	capturedomain "github.com/mochyai/mochy/internal/capture/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
@@ -189,17 +188,8 @@ type RawConfig struct {
 	PresignExpiry time.Duration
 	// HintBusURL, a redis:// or rediss:// URL, picks the Redis hint bus
 	// instead of the engine's own transport; empty keeps the engine's.
-	HintBusURL string
-	// ExperienceBlobDir is the localfs root of the recordings, which never
-	// share the application's object store; ExperienceBlobURL, an s3://
-	// blob URL, picks blob/s3 for them instead. Neither set keeps no
-	// recording bytes.
-	ExperienceBlobDir string
-	ExperienceBlobURL string
-	// ExperienceRetention is how long a recording is kept; zero is
-	// capture's default.
-	ExperienceRetention  time.Duration
-	ImportsPerMinute     int          // each owner's import requests; 0 is the default
+	HintBusURL       string
+	ImportsPerMinute int // each owner's import requests; 0 is the default
 	Listen               string       // host:port
 	MetricsAddr          string       // optional Prometheus /metrics host:port; empty disables
 	Identity             IdentityKind // empty is local
@@ -224,13 +214,10 @@ type RawConfig struct {
 // DeploymentPlan is the form plus the provider chosen on every axis. Only
 // Plan builds one; Boot rejects any other value with ErrPlanNotBuilt.
 type DeploymentPlan struct {
-	Form   Form
-	Engine EngineKind
-	Blob   BlobKind
-	// ExperienceBlob is the recordings' blob provider; empty when the
-	// config names none.
-	ExperienceBlob BlobKind
-	Identity       IdentityKind
+	Form     Form
+	Engine   EngineKind
+	Blob     BlobKind
+	Identity IdentityKind
 	// Sandbox is the provider new environments are created on; empty is
 	// none.
 	Sandbox       SandboxProviderID
@@ -295,12 +282,7 @@ type formRule struct {
 	sandboxes  []SandboxProviderID
 	// buses are the hint transports an engine may take instead of its own;
 	// only an engine more than one process can open has a use for one.
-	buses map[EngineKind][]HintTransport
-	// recordings are the blob providers the recordings may use. They are
-	// their own axis: recordings never share the application's object
-	// store, and a localfs root admits one process (its lock), so a second
-	// process on the same root fails at boot rather than splitting them.
-	recordings      []BlobKind
+	buses           map[EngineKind][]HintTransport
 	listen          ListenScope
 	egress          EgressPolicy
 	allowedTiers    []string
@@ -320,12 +302,11 @@ type formRule struct {
 var forms = map[Form]formRule{
 	FormDesktop: {binary: BinaryDesktop, engines: []EngineKind{EngineSQLite},
 		blobs: []BlobKind{BlobLocalFS}, identities: []IdentityKind{IdentityLocal},
-		recordings: []BlobKind{BlobLocalFS}, listen: ListenLoopback},
+		listen: ListenLoopback},
 	FormSingle: {binary: BinaryServer, engines: []EngineKind{EngineSQLite, EnginePG},
 		blobs: []BlobKind{BlobLocalFS, BlobS3}, identities: []IdentityKind{IdentityLocal, IdentityBuiltin, IdentityOIDC},
 		sandboxes:       []SandboxProviderID{SandboxDocker, SandboxE2B},
 		buses:           map[EngineKind][]HintTransport{EnginePG: {HintRedis}},
-		recordings:      []BlobKind{BlobLocalFS, BlobS3},
 		listen:          ListenLoopback,
 		allowedTiers:    []string{"standard"},
 		allowElevated:   true,
@@ -336,7 +317,6 @@ var forms = map[Form]formRule{
 		blobs: []BlobKind{BlobS3}, identities: []IdentityKind{IdentityOIDC},
 		sandboxes:       []SandboxProviderID{SandboxDocker, SandboxE2B},
 		buses:           map[EngineKind][]HintTransport{EnginePG: {HintRedis}},
-		recordings:      []BlobKind{BlobLocalFS, BlobS3},
 		listen:          ListenAny,
 		egress:          EgressPolicy{BlockPrivateNetworks: true},
 		allowedTiers:    []string{"standard"},
@@ -372,13 +352,6 @@ func Plan(bin Binary, cfg RawConfig) (DeploymentPlan, error) {
 	}
 	if !slices.Contains(rule.blobs, blob) {
 		return DeploymentPlan{}, fmt.Errorf("%w: %s with blob %s", ErrAxisProviderNotAllowed, cfg.Form, blob)
-	}
-	expBlob, err := planExperience(&cfg)
-	if err != nil {
-		return DeploymentPlan{}, err
-	}
-	if expBlob != "" && !slices.Contains(rule.recordings, expBlob) {
-		return DeploymentPlan{}, fmt.Errorf("%w: %s with recording blob %s", ErrAxisProviderNotAllowed, cfg.Form, expBlob)
 	}
 	id := cfg.Identity
 	if id == "" {
@@ -421,20 +394,19 @@ func Plan(bin Binary, cfg RawConfig) (DeploymentPlan, error) {
 		return DeploymentPlan{}, err
 	}
 	return DeploymentPlan{
-		Form:           cfg.Form,
-		Engine:         engine,
-		Blob:           blob,
-		ExperienceBlob: expBlob,
-		Identity:       id,
-		Sandbox:        cfg.Sandbox,
-		SandboxPolicy:  sbPolicy,
-		Hints:          hints,
-		Listen:         listen,
-		Egress:         rule.egress,
-		SingleProcess:  engine == EngineSQLite || blob == BlobLocalFS,
-		Flush:          streamFlush(engine),
-		Cfg:            cfg,
-		built:          true,
+		Form:          cfg.Form,
+		Engine:        engine,
+		Blob:          blob,
+		Identity:      id,
+		Sandbox:       cfg.Sandbox,
+		SandboxPolicy: sbPolicy,
+		Hints:         hints,
+		Listen:        listen,
+		Egress:        rule.egress,
+		SingleProcess: engine == EngineSQLite || blob == BlobLocalFS,
+		Flush:         streamFlush(engine),
+		Cfg:           cfg,
+		built:         true,
 	}, nil
 }
 
@@ -544,37 +516,6 @@ func planBlob(cfg *RawConfig) (BlobKind, error) {
 		return "", fmt.Errorf("%w: blob dir", ErrMissingConfig)
 	}
 	return BlobLocalFS, nil
-}
-
-// planExperience picks the recordings' blob provider from cfg and fills in
-// the default retention.
-func planExperience(cfg *RawConfig) (BlobKind, error) {
-	if cfg.ExperienceRetention < 0 {
-		return "", fmt.Errorf("%w: recording retention %v", ErrInvalidConfig, cfg.ExperienceRetention)
-	}
-	if cfg.ExperienceRetention == 0 {
-		cfg.ExperienceRetention = capturedomain.DefaultRetention
-	}
-	switch {
-	case cfg.ExperienceBlobURL != "":
-		if !strings.HasPrefix(cfg.ExperienceBlobURL, "s3://") {
-			return "", fmt.Errorf("%w: recording blob URL scheme: only s3:// is linked", ErrInvalidConfig)
-		}
-		return BlobS3, nil
-	case cfg.ExperienceBlobDir != "":
-		return BlobLocalFS, nil
-	}
-	return "", nil
-}
-
-// ExperienceBlobConfig is the config the recordings' blob provider opens
-// with: the plan's, pointed at the recordings' own root or bucket, signing
-// nothing for the public.
-func (p DeploymentPlan) ExperienceBlobConfig() RawConfig {
-	cfg := p.Cfg
-	cfg.BlobDir, cfg.BlobURL = cfg.ExperienceBlobDir, cfg.ExperienceBlobURL
-	cfg.PresignEndpoint, cfg.PresignPublicOrigin = "", ""
-	return cfg
 }
 
 // checkListen requires listen to be host:port, on a loopback host unless

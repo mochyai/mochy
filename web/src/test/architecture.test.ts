@@ -24,6 +24,8 @@ describe('dependency boundaries', () => {
         const target = relative(root, dependency).split(sep).join('/')
         // Static assets carry no dependency on application behavior.
         if (target.startsWith('assets/')) continue
+        if (!source.startsWith('dev/') && target.startsWith('dev/'))
+          violations.push(`${source} -> ${target}`)
         if (source.startsWith('shared/') && !target.startsWith('shared/'))
           violations.push(`${source} -> ${target}`)
         if (source.startsWith('features/') && !/^(features|shared)\//.test(target))
@@ -51,9 +53,6 @@ describe('feature dependencies', () => {
     'chat -> agent',
     'chat -> provider',
     'container-terminal -> container-inspector',
-    'experience -> agent',
-    'experience -> auth',
-    'experience -> chat',
     'settings -> agent',
     'settings -> machines',
     'settings -> provider',

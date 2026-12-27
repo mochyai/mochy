@@ -99,7 +99,7 @@ work 队列按 `Due` 触发一拍。检查命令的输出就是事件：没有�
 
 ### 4.1 归属与分层
 
-新建上下文 `monitor`，放在 L8，和 memory、capture 同层。它要调 run（L7），而 tools 只能被它调用（`testkit/layers/layers.go:15`）。
+新建上下文 `monitor`，放在 L8，和 `memory` 同层。它要调 run（L7），而 tools 只能被它调用（`testkit/layers/layers.go:15`）。
 
 ```
 monitor/domain   Monitor 聚合、节拍、准入、检查结论
@@ -195,7 +195,7 @@ type TaskStopper interface {
 - 过了这个窗口，再没有谁读它：列表不再显示，`monitor.fire` 条目已经终结，创建它的那次工具调用也早已不会重放。对它调 `TaskStop` 会得到“找不到”，而不是“已结束”。
 - 对话被删除后，它的 Monitor 在下一拍就会结束为 `branch_deleted`，行在大约一天后删除，远早于对话 30 天后的永久删除。例外是下一拍排在删除 29 天以后的 Monitor（`at`，或间隔接近 30 天的间隔型）：它的行最多比对话多留约 25 小时。即使在这段时间里，所有读取都按主人加会话树或唯一 id 限定，那棵树已经没有对话，agent 读不到它。
 - 不按“对话已被永久删除”来删：那要 conversation 新增一个区分软删除和已清除的查询，每小时还得把对话还在的已结束行全扫一遍；在永久删除的事务里回调 monitor 则要从 run（L7）向上调 L8，加一个登记点。
-- kind 规格与 `capture.sweep`、`conversation.purge` 相同：一个固定 key 的条目，进程启动时 `JoinPurges` 一起入队；每小时一次，每个事务最多删 500 行、删满就再来一轮；失败只记日志，下一小时再试，条目永不结束。
+- kind 规格与 `conversation.purge` 相同：一个固定 key 的条目，进程启动时 `JoinPurges` 一起入队；每小时一次，每个事务最多删 500 行、删满就再来一轮；失败只记日志，下一小时再试，条目永不结束。
 
 ### 4.3 一拍检查（`monitor.fire`）
 

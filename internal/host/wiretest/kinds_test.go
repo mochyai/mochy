@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	captureworker "github.com/mochyai/mochy/internal/capture/worker"
 	"github.com/mochyai/mochy/internal/execution/job"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/host/wire"
@@ -26,7 +25,7 @@ func TestRegisterKindsRegistersEveryKind(t *testing.T) {
 	reg := registry(t, (&jobsFake{}).jobs())
 	want := []workdomain.KindName{inboxapp.KindQuestionTimeout, inboxworker.KindPurge,
 		runapp.KindAttempt, runapp.KindWake, toolsapp.KindAwait, toolsapp.KindAwaitLocal, workapp.PurgeKind, job.PurgeKind, filesapp.KindReclaim,
-		captureworker.SweepKind, runworker.PurgeKind, monitordomain.KindFire, monitordomain.KindStream, monitorworker.PurgeKind}
+		runworker.PurgeKind, monitordomain.KindFire, monitordomain.KindStream, monitorworker.PurgeKind}
 	slices.Sort(want)
 	if got := reg.Names(); !slices.Equal(got, want) {
 		t.Fatalf("kinds = %v, want %v", got, want)
@@ -46,7 +45,6 @@ func TestRegisterKindsExclude(t *testing.T) {
 		{[]string{string(inboxapp.KindQuestionTimeout)}, []workdomain.KindName{inboxapp.KindQuestionTimeout}},
 		{[]string{"run.*"}, []workdomain.KindName{runapp.KindAttempt, runapp.KindWake, inboxapp.KindQuestionTimeout}},
 		{[]string{"memory.*"}, nil},
-		{[]string{"capture.*"}, []workdomain.KindName{captureworker.SweepKind}},
 		{[]string{"inbox.*"}, []workdomain.KindName{inboxworker.KindPurge}},
 		{[]string{"monitor.*"}, []workdomain.KindName{monitordomain.KindFire, monitordomain.KindStream, monitorworker.PurgeKind}},
 	} {

@@ -100,7 +100,7 @@ interface NativeSearchJSON {
 const BUILTIN_AGENT_PREFIX = 'builtin:'
 
 const isPreferenceTopic = (value: unknown): value is PreferenceTopic =>
-  value === 'memory' || value === 'capture' || value === 'model' || value === '*'
+  value === 'memory' || value === 'model' || value === '*'
 
 const mapResponder = (responder: NativeResponderJSON): Responder => {
   const agentId =

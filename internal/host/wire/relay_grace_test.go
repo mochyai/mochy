@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/egress"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -138,7 +137,7 @@ func TestRealGraceTimingAndQueuedCancel(t *testing.T) {
 			}
 			hourBackoff := func(int) time.Duration { return time.Hour }
 			mds, err := buildModel(db, keys, serverSender(plan, clk), clk, nil, "", "", ms.Service, ms.sender(clk),
-				nil, false, hourBackoff, func(s egress.Sender) egress.Sender { return s }, nil, nil)
+				nil, false, hourBackoff, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

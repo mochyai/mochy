@@ -94,38 +94,6 @@ function collectBootAssets(): Plugin {
   }
 }
 
-// The experience frame must never load the app's entry chunk: running it boots the whole
-// app inside the frame (main router, auth check), whose sign-in reset clears the chat being
-// replayed. The dev server never bundles, so only a build can show this.
-function isolateExperienceFrame(): Plugin {
-  return {
-    name: 'isolate-experience-frame',
-    apply: 'build',
-    generateBundle(_, bundle) {
-      const chunks = chunksOf(bundle)
-      const entry = (page: string) =>
-        chunks.find((c) => c.isEntry && c.facadeModuleId?.endsWith(page))
-      const app = entry('/index.html')
-      const frame = entry('/experience-frame.html')
-      if (!app || !frame) throw new Error('[isolate-experience-frame] missing app or frame entry')
-      const reached = new Set<string>()
-      const visit = (chunk: Rollup.OutputChunk): void => {
-        if (reached.has(chunk.fileName)) return
-        reached.add(chunk.fileName)
-        for (const dep of [...chunk.imports, ...chunk.dynamicImports]) {
-          const next = bundle[dep]
-          if (next?.type === 'chunk') visit(next)
-        }
-      }
-      visit(frame)
-      if (reached.has(app.fileName))
-        throw new Error(
-          `[isolate-experience-frame] the frame reaches the app entry ${app.fileName}`
-        )
-    },
-  }
-}
-
 // The app's first screen is the boot route, so index.html preloads its chunks next to
 // the entry's: they are fetched and compiled while the entry runs, and the router's
 // import finds them in hand.
@@ -272,11 +240,7 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       input: {
         app: fileURLToPath(new URL('./index.html', import.meta.url)),
-        experienceFrame: fileURLToPath(new URL('./experience-frame.html', import.meta.url)),
       },
-      // Keeps each entry chunk to its own module, so modules both pages share land in
-      // shared chunks instead of the app's entry (see isolateExperienceFrame).
-      preserveEntrySignatures: 'strict',
     },
   },
   plugins: [
@@ -286,7 +250,6 @@ export default defineConfig(({ mode }) => ({
     devRoutesPlugin(),
     collectBootAssets(),
     preloadBootRoute(),
-    isolateExperienceFrame(),
     bundleBudget(),
     // Precache the built shell so an iOS home-screen app that the OS evicted from
     // memory cold-starts from disk cache instead of re-downloading over the network.

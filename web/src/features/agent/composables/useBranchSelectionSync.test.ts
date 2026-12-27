@@ -5,10 +5,7 @@ import { readAppStorage, removeAppStorage, writeAppStorage } from '@/shared/lib/
 import { writeJsonCache } from '@/shared/lib/storage/jsonCache'
 import { useAgentStore } from '../stores/agentStore'
 import { useAgentSession } from './useAgentSession'
-import {
-  getBranchAgentSelection,
-  type BranchSelectionResponse,
-} from '../api/branchSelectionApi'
+import { getBranchAgentSelection, type BranchSelectionResponse } from '../api/branchSelectionApi'
 import { patchAgentOverrides } from '../api/agentApi'
 import type { Agent } from '../types'
 
