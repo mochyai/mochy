@@ -4,10 +4,7 @@ export interface Identity {
   session_id?: string
   run_id?: string
 }
-// Event kinds, word for word the backend's kind table (devops-backend
-// internal/ports/experience/kind.go, the only vocabulary): ClientKind is its
-// Client kinds (the only kinds an upload may carry), ServerKind its Server
-// kinds. Adding, renaming or removing a kind changes both files.
+// Synthetic replay event vocabulary used by the local dev Motion Lab.
 export type ClientKind =
   | 'client_snapshot'
   | 'ui_action'

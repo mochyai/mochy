@@ -1,7 +1,7 @@
 import { config } from 'md-editor-v3'
 
 // Inert head placeholders using the exact ids md-editor-v3 6.2.1 checks in appendHandler.
-// Putting them in <head> before any MdPreview mounts stops md-editor from injecting unpkg.com
+// Putting them in <head> before any MdPreview mounts stops md-editor from injecting external CDN
 // tags while the lazy self-hosted chunks are still loading; dispatching a synthetic `load`
 // event once the chunks resolve wakes any already-mounted preview to re-render immediately.
 const GUARD_IDS = {

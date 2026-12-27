@@ -86,10 +86,7 @@ void router.isReady().then(() => {
   // and stop it whenever authentication is lost or disabled on a switched origin.
   watch(
     () =>
-      isClientExecutorAllowed(
-        auth.isAuthEnabled.value,
-        capabilities.clientExecutor || import.meta.env.VITE_ENABLE_CLIENT_EXECUTOR === 'true'
-      ) &&
+      isClientExecutorAllowed(auth.isAuthEnabled.value, capabilities.clientExecutor) &&
       (!auth.isAuthEnabled.value || auth.isAuthenticated.value),
     (active) => {
       if (active) startClientExecutor()
@@ -104,10 +101,9 @@ void router.isReady().then(() =>
     mermaid.preload().catch(() => {
       // Offline or stale chunk: the next diagram render retries the load.
     })
-    // md-editor would fetch these on the first preview anyway; ahead of it, every
-    // preview mounts with them and renders once.
+    // Preload self-hosted highlight.js and KaTeX chunks ahead of first markdown render.
     preloadMarkdownAssets().catch(() => {
-      // Offline: md-editor injects the same tags on the next mount and retries.
+      // Offline or stale chunk: the next markdown preload retry will recover.
     })
   })
 )

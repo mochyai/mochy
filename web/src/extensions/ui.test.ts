@@ -14,7 +14,7 @@ describe('extensions/ui standalone page seam', () => {
     expect(normalizeStandalonePath('')).toBe('')
     expect(normalizeStandalonePath('   ')).toBe('')
     expect(normalizeStandalonePath('settings')).toBe('')
-    expect(normalizeStandalonePath('experience')).toBe('')
+    expect(normalizeStandalonePath('models')).toBe('')
     expect(normalizeStandalonePath('forbidden')).toBe('')
     expect(normalizeStandalonePath('environments')).toBe('')
     expect(normalizeStandalonePath('a/b')).toBe('')

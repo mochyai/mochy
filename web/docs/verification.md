@@ -122,7 +122,7 @@ CI 的单测步骤跑 `bun run test:coverage`。`vitest.config.ts` 不再使用�
 
 - 流式传输与 AG-UI 状态机：`src/shared/api/sse/**`（90 / 90 / 85 / 90）、`src/features/chat/composables/agUiStreamHandler.ts`（90 / 90 / 88 / 90）；
 - Feature 领域逻辑：`src/features/*/{stores,composables,mappers,utils,lib}/**`（90 / 85 / 82 / 90）、`src/features/*/api/**`（90 / 90 / 50 / 90）、`src/features/**/*.ts`（90 / 85 / 80 / 90）；
-- 共享底座：`src/shared/{api,stores,composables,motion,theme,uri,services,lib,utils,models,experience}/**`（90 / 85 / 78 / 90）；
+- 共享底座：`src/shared/{api,stores,composables,motion,theme,uri,services,lib,utils,models}/**`（90 / 85 / 78 / 90）；
 - 组件与布局纯 TypeScript 逻辑：`src/{components,layout}/**/*.ts`（95 / 93 / 84 / 95）；
 - 路由：`src/router/**`（90 / 35 / 85 / 90，懒加载箭头拉低函数率）。
 
@@ -138,7 +138,7 @@ UI 类脚本只用内置演示会话，不发消息、不保存配置，结束�
 |---|---|---|
 | `verify-mobile-list-sheet.cjs` | 窄屏下列表面板的边距、宽度、圆角，背后卡片 inert，返回不重播动画，reduced-motion 下时长为 0 | 手动 CDP 脚本，选择器仍在，使用前需在当前 UI 上核对断言数值 |
 | `verify-settings-back.cjs` | 逐帧采样设置页离场：过程中不变成聊天页、标题不变、路径不变；reduced-motion 下立即落定 | 手动 CDP 脚本，选择器仍在，需配合真实 dev server 手动验证 |
-| `verify-experience-lab.mjs` | 所有本地构造场景都在开发态 Motion Lab 的 frame 里播完、终态断言成立、没有真实 API 请求逃逸、构造场景遇到未录制的写请求时报差异并停住 | 可用；`verify-motion-lab.mjs` 是它的别名 |
+| `verify-motion-lab.mjs` | 所有本地构造场景都在开发态 Motion Lab 的 frame 里播完、终态断言成立、没有真实 API 请求逃逸、构造场景遇到未录制的写请求时报差异并停住 | 可用 |
 
 `local-ui-cdp.cjs` 是 CDP 辅助库，不是测试。原先已失效的旧脚本已移除；保留的手动脚本均不计作 CI 门禁。
 

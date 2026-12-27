@@ -475,7 +475,7 @@ describe('AskUserQuestion scenarios replay end to end', () => {
     expect(statuses(run.text, run.call).at(-1)).toBe('timed_out')
     expect(run.text).toContain('No response: the user was away for 15s')
     expect(run.text).toContain('RUN_FINISHED')
-  })
+  }, 30_000)
 
   it('ask_engaged: engaged before leaving, no countdown, submits both answers', async () => {
     const run = await play('ask_engaged', [

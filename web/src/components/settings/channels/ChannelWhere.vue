@@ -82,10 +82,7 @@ const machineStore = useMachineStore()
 const capabilitiesStore = useCapabilitiesStore()
 const { isAuthEnabled } = useAuth()
 const clientSendingAvailable = computed(() =>
-  isClientExecutorAllowed(
-    isAuthEnabled.value,
-    capabilitiesStore.clientExecutor || import.meta.env.VITE_ENABLE_CLIENT_EXECUTOR === 'true'
-  )
+  isClientExecutorAllowed(isAuthEnabled.value, capabilitiesStore.clientExecutor)
 )
 useRefreshOnOpen()
 

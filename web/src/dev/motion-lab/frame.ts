@@ -91,20 +91,20 @@ async function startLocal(recorded: RecordingBundle, scenario?: string) {
   const { createReplayTransport } = await import('./replayTransport')
   const error = (message: string) => {
     clock.paused.value = true
-    post({ type: 'experience:error', message })
+    post({ type: 'motion-lab:error', message })
   }
   const transport = createReplayTransport(bundle, () => clock.now(), error, {
     lenient: !built,
-    unrecorded: (key) => post({ type: 'experience:unrecorded', key }),
+    unrecorded: (key) => post({ type: 'motion-lab:unrecorded', key }),
   })
   transport.install()
   if (built)
-    for (const event of built.bundle.events) post({ type: 'experience:fixture-event', event })
+    for (const event of built.bundle.events) post({ type: 'motion-lab:fixture-event', event })
   const { actions, nextTick } = await mountChat(
     transport.initial?.path ?? `/chat/c/${encodeURIComponent(transport.tree)}`,
     transport.initial?.preferences as Record<string, unknown> | undefined
   )
-  if (built) post({ type: 'experience:stages', stages: built.stages })
+  if (built) post({ type: 'motion-lab:stages', stages: built.stages })
   const { replayChatAction } = await import('./replayAction')
   transport.inputs({ action: (name, args) => replayChatAction(actions, name, args) })
   controls = {
@@ -121,11 +121,11 @@ async function startLocal(recorded: RecordingBundle, scenario?: string) {
       }
       if (typeof data.seek === 'number') {
         const played = await clock.seek(data.seek, { exact: data.exact === true })
-        post({ type: 'experience:seeked', ...played })
+        post({ type: 'motion-lab:seeked', ...played })
       }
     },
   }
-  nativeInterval(() => post({ type: 'experience:position', elapsed: clock.elapsed.value }), 100)
+  nativeInterval(() => post({ type: 'motion-lab:position', elapsed: clock.elapsed.value }), 100)
 }
 
 /** Scroll the first message matching a timeline selection into view and mark it. */
@@ -156,7 +156,7 @@ async function locate(messageIds: string[], toolCallIds: string[]) {
       found.style.outlineOffset = ''
     }, 1600)
   }
-  post({ type: 'experience:located', found: Boolean(found) })
+  post({ type: 'motion-lab:located', found: Boolean(found) })
 }
 
 async function start(data: Record<string, unknown>) {
@@ -167,27 +167,27 @@ async function start(data: Record<string, unknown>) {
       if (!event.isTrusted) return
       const row = (event.target as Element).closest('[data-message-id]')
       const id = row?.getAttribute('data-message-id')
-      if (id) post({ type: 'experience:message', id })
+      if (id) post({ type: 'motion-lab:message', id })
     },
     true
   )
-  post({ type: 'experience:ready' })
+  post({ type: 'motion-lab:ready' })
 }
 
 window.addEventListener('message', (message: MessageEvent<Record<string, unknown>>) => {
   if (message.source !== parent || message.origin !== location.origin) return
   const data = message.data
-  if (data.type === 'experience:init' && !initialized) {
+  if (data.type === 'motion-lab:init' && !initialized) {
     initialized = true
     void start(data).catch((error: unknown) =>
-      post({ type: 'experience:error', message: String(error) })
+      post({ type: 'motion-lab:error', message: String(error) })
     )
   }
-  if (data.type === 'experience:locate')
+  if (data.type === 'motion-lab:locate')
     void locate(data.messageIds as string[], data.toolCallIds as string[])
-  if (data.type === 'experience:control')
+  if (data.type === 'motion-lab:control')
     void controls
       ?.control(data)
-      .catch((error: unknown) => post({ type: 'experience:error', message: String(error) }))
+      .catch((error: unknown) => post({ type: 'motion-lab:error', message: String(error) }))
 })
-post({ type: 'experience:loaded' })
+post({ type: 'motion-lab:loaded' })

@@ -61,13 +61,13 @@ function control(input: Control) {
     case 'play':
     case 'pause':
       paused.value = input.action === 'pause'
-      return post({ type: 'experience:control', paused: paused.value, speed: speed.value })
+      return post({ type: 'motion-lab:control', paused: paused.value, speed: speed.value })
     case 'speed':
       speed.value = input.speed
-      return post({ type: 'experience:control', paused: paused.value, speed: speed.value })
+      return post({ type: 'motion-lab:control', paused: paused.value, speed: speed.value })
     case 'frame':
       paused.value = true
-      return post({ type: 'experience:control', paused: true, speed: speed.value, step: FRAME_MS })
+      return post({ type: 'motion-lab:control', paused: true, speed: speed.value, step: FRAME_MS })
     case 'step': {
       let at = Infinity
       for (const item of stages.value) {
@@ -78,7 +78,7 @@ function control(input: Control) {
       }
       paused.value = true
       const step = Number.isFinite(at) ? at - elapsed.value + 0.01 : FRAME_MS
-      return post({ type: 'experience:control', paused: true, speed: speed.value, step })
+      return post({ type: 'motion-lab:control', paused: true, speed: speed.value, step })
     }
     case 'seek':
       seekTarget.value = input.seek_ms
@@ -152,7 +152,7 @@ function selectRow(row: TimelineRow, locate = true) {
   const target = focusOf(row, timeline.value)
   if (locate && (target.messageIds.length || target.toolCallIds.length))
     post({
-      type: 'experience:locate',
+      type: 'motion-lab:locate',
       messageIds: target.messageIds,
       toolCallIds: target.toolCallIds,
     })
@@ -182,27 +182,27 @@ function initMessage() {
 function receive(message: MessageEvent<Record<string, unknown>>) {
   if (message.source !== frame.value?.contentWindow || message.origin !== location.origin) return
   const data = message.data
-  if (data.type === 'experience:loaded') post({ type: 'experience:init', ...initMessage() })
-  if (data.type === 'experience:ready') {
+  if (data.type === 'motion-lab:loaded') post({ type: 'motion-lab:init', ...initMessage() })
+  if (data.type === 'motion-lab:ready') {
     ready.value = true
     if (seekTarget.value !== undefined) {
-      post({ type: 'experience:control', paused: true, speed: speed.value, seek: seekTarget.value })
+      post({ type: 'motion-lab:control', paused: true, speed: speed.value, seek: seekTarget.value })
       seekTarget.value = undefined
     } else if (mode.value === 'import') control({ action: 'play' })
   }
-  if (data.type === 'experience:fixture-event' && mode.value === 'fixture')
+  if (data.type === 'motion-lab:fixture-event' && mode.value === 'fixture')
     session.pushLocal([data.event as RecordingEvent])
-  if (data.type === 'experience:unrecorded')
+  if (data.type === 'motion-lab:unrecorded')
     unrecorded.value = [...unrecorded.value, String(data.key)]
-  if (data.type === 'experience:message') locateMessage(String(data.id))
-  if (data.type === 'experience:located' && data.found === false)
+  if (data.type === 'motion-lab:message') locateMessage(String(data.id))
+  if (data.type === 'motion-lab:located' && data.found === false)
     notice.value = '回放画面里还没有这条消息（播放到对应时间后再定位）'
-  if (data.type === 'experience:position') elapsed.value = Number(data.elapsed)
-  if (data.type === 'experience:stages') stages.value = data.stages as typeof stages.value
-  if (data.type === 'experience:error') {
+  if (data.type === 'motion-lab:position') elapsed.value = Number(data.elapsed)
+  if (data.type === 'motion-lab:stages') stages.value = data.stages as typeof stages.value
+  if (data.type === 'motion-lab:error') {
     error.value = String(data.message)
     paused.value = true
-    post({ type: 'experience:control', paused: true, speed: speed.value })
+    post({ type: 'motion-lab:control', paused: true, speed: speed.value })
   }
 }
 const shown = computed(() => Math.min(elapsed.value, duration.value))

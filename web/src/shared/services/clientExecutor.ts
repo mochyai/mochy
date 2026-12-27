@@ -29,11 +29,16 @@ export const setRuntimeClientExecutorEnabled = (enabled: boolean): void => {
 
 export const isClientExecutorAllowed = (
   authEnabled: boolean = isAuthEnabled,
-  serverEnabled: boolean = runtimeClientExecutorEnabled ||
+  capabilitiesEnabled?: boolean
+): boolean => {
+  const serverEnabled =
+    (capabilitiesEnabled ?? runtimeClientExecutorEnabled) ||
     import.meta.env.VITE_ENABLE_CLIENT_EXECUTOR === 'true'
-): boolean =>
-  serverEnabled &&
-  (authEnabled || import.meta.env.VITE_ALLOW_UNAUTHENTICATED_CLIENT_EXECUTOR === 'true')
+  return (
+    serverEnabled &&
+    (authEnabled || import.meta.env.VITE_ALLOW_UNAUTHENTICATED_CLIENT_EXECUTOR === 'true')
+  )
+}
 
 export const isClientExecutorEnabled = isClientExecutorAllowed()
 
