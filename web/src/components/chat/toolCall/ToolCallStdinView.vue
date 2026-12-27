@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import type { FriendlyStdinView } from './toolCallFriendly'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
 import ToolCallDivider from './toolShell/ToolCallDivider.vue'
@@ -27,7 +28,9 @@ const outputCollapsible = computed(() => {
   return outputLineCount.value > 3 || props.stdin.output.length > 300
 })
 const outputExpandText = computed(() =>
-  outputLineCount.value > 3 ? `展开（共 ${outputLineCount.value} 行）` : '展开'
+  outputLineCount.value > 3
+    ? t('tools.cmd.expandLines', { count: outputLineCount.value })
+    : t('tools.cmd.expand')
 )
 const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
 </script>
@@ -42,7 +45,7 @@ const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
     >
       <div class="flex min-w-0 items-start gap-1.5">
         <span class="shrink-0 text-ink-3" aria-hidden="true">›</span>
-        <span class="sr-only">输入</span>
+        <span class="sr-only">{{ t('tools.cmd.stdinSr') }}</span>
         <span class="min-w-0 flex-1 whitespace-pre-wrap pr-[var(--fold-reserve,0px)]"
           ><ToolStreamText
             :text="stdin.input"
@@ -58,27 +61,31 @@ const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
       :folded-height="CODE_FOLDED_HEIGHT"
       toggle="below"
       pin="bottom"
-      expand-label="展开完整输出"
-      collapse-label="收起命令输出"
+      :expand-label="t('tools.cmd.expandFullOutput')"
+      :collapse-label="t('tools.cmd.collapseOutput')"
       :expand-text="outputExpandText"
     >
       <pre
-        aria-label="命令输出"
+        :aria-label="t('tools.cmd.outputAria')"
         class="shrink-0 whitespace-pre-wrap text-ink-soft"
       ><ToolStreamText :text="stdin.output" :pace="false"
         /></pre>
     </ToolInnerFold>
-    <div v-if="stdin.aborted" class="mt-1 text-meta text-ink-2">命令已中止</div>
-    <div v-else-if="stdin.lost" class="mt-1 text-meta text-ink-2">命令会话已丢失</div>
+    <div v-if="stdin.aborted" class="mt-1 text-meta text-ink-2">{{ t('tools.cmd.aborted') }}</div>
+    <div v-else-if="stdin.lost" class="mt-1 text-meta text-ink-2">{{ t('tools.cmd.lost') }}</div>
     <div v-else-if="stdin.exited" class="mt-1 text-meta text-ink-2">
-      已退出 · 退出码 {{ stdin.exitCode }}
+      {{ t('tools.cmd.exitedCode', { code: stdin.exitCode ?? '' }) }}
     </div>
-    <div v-else-if="isRunning && !stdin.output" class="text-meta text-ink-2">等待输出...</div>
-    <div v-else-if="!stdin.output && !stdin.hasInput" class="text-meta text-ink-3">暂无新输出</div>
+    <div v-else-if="isRunning && !stdin.output" class="text-meta text-ink-2">
+      {{ t('tools.cmd.waitingOutput') }}
+    </div>
+    <div v-else-if="!stdin.output && !stdin.hasInput" class="text-meta text-ink-3">
+      {{ t('tools.cmd.noNewOutput') }}
+    </div>
     <div
       v-if="stdin.savedPath"
       class="mt-1 whitespace-pre-wrap text-ink-3 [overflow-wrap:anywhere]"
-      v-text="`完整输出已保存：${stdin.savedPath}`"
+      v-text="t('tools.cmd.savedOutput', { path: stdin.savedPath })"
     />
   </ToolCallPanel>
 </template>

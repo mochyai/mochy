@@ -1,3 +1,5 @@
+import { t } from '@/shared/i18n'
+import { formatWorldDisplayName } from '@/shared/utils/worldName'
 import { getStringField, isPlainObject } from '../toolCallFormat'
 import { buildPreviewToolView, type FriendlyPreviewView } from './previewToolView'
 export { buildPreviewToolView, type FriendlyPreviewView } from './previewToolView'
@@ -22,7 +24,7 @@ export interface FriendlyEnvironmentInfo {
 
 export interface FriendlyEnvironmentView {
   kind: 'environment'
-  displayName: '切换环境' | '新建临时环境'
+  displayName: string
   // A switch names its target; a create learns its id from the result.
   environmentId: string
   isMachine: boolean
@@ -31,7 +33,7 @@ export interface FriendlyEnvironmentView {
 
 export interface FriendlyEnvironmentListView {
   kind: 'environment-list'
-  displayName: '查看环境'
+  displayName: string
   environmentId: string
   currentId?: string
   allSessions: boolean
@@ -54,10 +56,11 @@ function buildEnvironmentInfo(info: Record<string, unknown>): FriendlyEnvironmen
   let state: FriendlyEnvironmentState = ''
   if (isMachine && getStringField(rawMeta, ['status']) === 'offline') state = 'offline'
   else if (isMachine && mounted) state = mounted === 'true' ? 'mounted' : 'unmounted'
+  const rawName = getStringField(rawMeta, ['name'])
   return {
     id: getStringField(info, ['id', 'ID']),
     isMachine,
-    name: getStringField(rawMeta, ['name']),
+    name: isMachine ? rawName : formatWorldDisplayName(rawName),
     platform: isMachine
       ? [getStringField(rawMeta, ['os']), getStringField(rawMeta, ['arch'])]
           .filter(Boolean)
@@ -80,7 +83,7 @@ export function buildEnvironmentView(
     getStringField(result, ['environment_id']) || getStringField(args, ['environment_id'])
   return {
     kind: 'environment',
-    displayName: args.action === 'create' ? '新建临时环境' : '切换环境',
+    displayName: args.action === 'create' ? t('tools.name.envCreate') : t('tools.name.envSwitch'),
     environmentId,
     isMachine: info ? info.isMachine : environmentId.startsWith(MACHINE_ID_PREFIX),
     info,
@@ -99,7 +102,7 @@ export function buildEnvironmentListView(
       : null
   return {
     kind: 'environment-list',
-    displayName: '查看环境',
+    displayName: t('tools.name.envList'),
     environmentId: getStringField(args, ['environment_id']),
     ...(isPlainObject(parsedResult) && isPlainObject(parsedResult.current)
       ? { currentId: getStringField(parsedResult.current, ['id', 'ID']) }

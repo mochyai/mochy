@@ -1,4 +1,5 @@
 import { computed, inject, provide, type ComputedRef, type InjectionKey, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import type { ToolCallState } from '@/features/chat/types'
 import { toolUnexecutedLabel } from '@/features/chat/utils/toolCallDisplayStatus'
 
@@ -22,6 +23,7 @@ export function useUnexecutedLabel(tools: () => ToolCallState[]): ComputedRef<st
   return computed(() => {
     const labels = tools().map(toolUnexecutedLabel).filter(Boolean)
     if (!labels.length) return undefined
-    return labels.includes('未执行 · 参数未完成') ? '未执行 · 参数未完成' : '未执行'
+    const incomplete = t('tools.unexecutedIncompleteArgs')
+    return labels.includes(incomplete) ? incomplete : t('tools.unexecuted')
   })
 }

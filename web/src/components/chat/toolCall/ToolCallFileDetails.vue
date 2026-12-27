@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import ToolCallDetailsTransition from './ToolCallDetailsTransition.vue'
 import ToolCallEditDiff from './ToolCallEditDiff.vue'
 import ToolCallFileLines from './ToolCallFileLines.vue'
@@ -83,7 +84,9 @@ const collapsible = computed(() => {
 // dissolves along an S-curve into the lineless recess shadow before reaching the clip edge.
 const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
 const expandText = computed(() =>
-  lines.value.length > 3 ? `展开（共 ${lines.value.length} 行）` : '展开'
+  lines.value.length > 3
+    ? t('tools.cmd.expandLines', { count: lines.value.length })
+    : t('tools.cmd.expand')
 )
 </script>
 

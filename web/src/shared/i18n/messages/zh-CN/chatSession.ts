@@ -276,4 +276,9 @@ export const zhChatSession = {
   'session.panel.subagentRunning': '子 Agent · 运行中',
   'session.panel.subagentEnded': '子 Agent · {status}',
   'session.panel.stopFailed': '停止失败，请重试',
+  'session.panel.workspaceNumbered': '工作区 {n}',
+  'session.panel.ephemeralSandbox': '临时沙箱',
+  'session.panel.ephemeralSandboxNamed': '临时沙箱 · {title}',
+  'session.panel.sandboxLocked': '当前账号暂不可用云端沙箱',
+  'session.panel.pairMyComputer': '配对我的电脑',
 } as const

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import ToolCallFavicon from './ToolCallFavicon.vue'
 import ToolCallDivider from './toolShell/ToolCallDivider.vue'
 import ToolCallPanel from './toolShell/ToolCallPanel.vue'
@@ -16,7 +17,8 @@ const hasPageName = computed(
   () => !!(props.webFetch.title || props.webFetch.host || props.webFetch.url)
 )
 const pageName = computed(
-  () => props.webFetch.title || props.webFetch.host || props.webFetch.url || '正在读取网页...'
+  () =>
+    props.webFetch.title || props.webFetch.host || props.webFetch.url || t('tools.webFetch.reading')
 )
 </script>
 
@@ -52,7 +54,9 @@ const pageName = computed(
 
     <ToolCallDivider v-if="webFetch.noContent || webFetch.excerpt" />
 
-    <div v-if="webFetch.noContent" class="text-meta text-ink-3">这个网页没有可显示的返回内容。</div>
+    <div v-if="webFetch.noContent" class="text-meta text-ink-3">
+      {{ t('tools.webFetch.noContent') }}
+    </div>
 
     <p
       v-else-if="webFetch.excerpt"

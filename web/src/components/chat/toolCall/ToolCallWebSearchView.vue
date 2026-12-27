@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
 import ToolCallFavicon from './ToolCallFavicon.vue'
@@ -49,12 +50,12 @@ const resultListAnimation = useToolCallFileListAnimation({
 })
 
 const resultSummary = computed(() => {
-  if (props.isRunning && !props.webSearch.query) return '正在读取搜索词...'
-  if (props.isRunning && props.webSearch.results.length === 0) return '正在搜索...'
-  if (props.webSearch.noResults) return '没有找到结果'
+  if (props.isRunning && !props.webSearch.query) return t('tools.webSearch.readingQuery')
+  if (props.isRunning && props.webSearch.results.length === 0) return t('tools.grep.searching')
+  if (props.webSearch.noResults) return t('tools.webSearch.noResults')
   // No result data, nothing to summarize.
   if (props.webSearch.resultCount === 0) return ''
-  return `找到 ${props.webSearch.resultCount} 条结果`
+  return t('tools.webSearch.foundCount', { count: props.webSearch.resultCount })
 })
 
 const hasHeaderMeta = computed(
@@ -108,7 +109,9 @@ function escapeDomainPattern(domain: string): string {
       tight
     />
 
-    <div v-if="webSearch.noResults" class="text-meta text-ink-3">没有可显示的搜索结果。</div>
+    <div v-if="webSearch.noResults" class="text-meta text-ink-3">
+      {{ t('tools.webSearch.noResultsDetail') }}
+    </div>
 
     <ToolInnerFold
       v-else

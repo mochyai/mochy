@@ -29,7 +29,6 @@ import { isApiClientError, normalizeApiError, type ApiClientError } from '@/shar
 import { requestWithPolicy } from '@/shared/api/request'
 import {
   CHAT_STREAM_INCOMPLETE_CODE,
-  CHAT_STREAM_INTERRUPTED_MESSAGE,
   CHAT_STREAM_RESET_CODE,
   createAgUiStreamAdapter,
   streamSse,
@@ -436,7 +435,7 @@ export const streamChatMessage = async (
         streamSignal
       )
     } catch (error) {
-      const apiError = normalizeApiError(error, CHAT_STREAM_INTERRUPTED_MESSAGE)
+      const apiError = normalizeApiError(error, t('chat.error.streamInterrupted'))
       const conflict =
         apiError.status === 409 ? ADMISSION_CONFLICTS[errorCodeOf(apiError) ?? ''] : undefined
       if (conflict) {
@@ -521,7 +520,7 @@ export const streamChatMessage = async (
       streamSignal
     )
   } catch (error) {
-    const apiError = normalizeApiError(error, CHAT_STREAM_INTERRUPTED_MESSAGE)
+    const apiError = normalizeApiError(error, t('chat.error.streamInterrupted'))
     console.error('Error streaming chat message:', apiError)
     callbacks.onError?.(apiError.message)
     throw apiError
@@ -575,7 +574,7 @@ export const streamSessionEvents = async (
     )
     adapter.ensureCompleted()
   } catch (error) {
-    const apiError = normalizeApiError(error, CHAT_STREAM_INTERRUPTED_MESSAGE)
+    const apiError = normalizeApiError(error, t('chat.error.streamInterrupted'))
     callbacks.onError?.(apiError.message)
     throw apiError
   }

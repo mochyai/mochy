@@ -2,6 +2,7 @@
 // The images a tool result shows the model (a Read of an image, or of an attachment's scaled copy),
 // clickable to open the unified lightbox with clear scaled-preview metadata.
 import { reactive } from 'vue'
+import { t } from '@/shared/i18n'
 import { useImageSources } from '../image/useImageSources'
 import { Image } from '@/shared/icons'
 import { resolveImageItems } from '@/features/chat/mappers/displayMetadata'
@@ -56,14 +57,16 @@ function openPreview(index: number) {
       type="button"
       class="generated-image-frame cursor-zoom-in"
       :class="{ 'is-small': smallSrcs.has(item.src) }"
-      :aria-label="`查看 ${label || '图片'} 预览`"
+      :aria-label="
+        t('tools.images.viewPreviewAria', { label: label || t('chat.error.imageFileFallback') })
+      "
       @click.stop="openPreview(index)"
     >
       <img
         v-if="!unavailable(item)"
         :key="revision(item)"
         :src="item.src"
-        :alt="`${label || '图片'} 预览`"
+        :alt="t('tools.images.previewAlt', { label: label || t('chat.error.imageFileFallback') })"
         loading="lazy"
         decoding="async"
         class="generated-image"
@@ -76,7 +79,7 @@ function openPreview(index: number) {
         class="flex h-20 w-20 flex-col items-center justify-center gap-1 bg-fill-1 px-2 text-meta text-ink-3"
       >
         <Image :size="16" aria-hidden="true" />
-        <span>加载失败</span>
+        <span>{{ t('tools.images.loadFailed') }}</span>
       </span>
     </button>
     <span
@@ -85,7 +88,7 @@ function openPreview(index: number) {
       class="inline-flex items-center gap-1.5 text-xs text-ink-3"
     >
       <Image :size="13" class="shrink-0 opacity-75" aria-hidden="true" />
-      <span>图片已在上方显示</span>
+      <span>{{ t('tools.images.shownAbove') }}</span>
     </span>
   </ToolCallPanel>
 </template>

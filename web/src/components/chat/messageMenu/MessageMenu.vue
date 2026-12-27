@@ -3,6 +3,7 @@
 // cursor for a right click or the menu key. One for the whole list; it moves with its
 // bubble's row while the list moves under it and closes when the row goes.
 import { computed, h, nextTick, onBeforeUnmount, ref, watch, type FunctionalComponent } from 'vue'
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import { CheckSquare, Code2, Copy, Pencil, RotateCcw, TextSelect } from '@/shared/icons'
 import { useToolSourceStore } from '@/features/chat/stores/toolSourceStore'
 import { CHECK_SQUARE_CLOSURE, CHECK_SQUARE_MARK } from '@/shared/icons/checkSquareMarks'
@@ -35,14 +36,14 @@ const Multiselect: FunctionalComponent = (_, { attrs }) =>
 // whatever can be copied can be selected from here, in place. 工具原文 is too: what it
 // shows is the cards the menu was asked for on.
 type Item = MessageMenuAction | 'select' | 'source'
-const ITEMS = {
-  copy: { label: '复制', icon: Copy },
-  select: { label: '选择文本', icon: TextSelect },
-  source: { label: '工具原文', icon: Code2 },
-  retry: { label: '重试', icon: RotateCcw },
-  edit: { label: '编辑', icon: Pencil },
-  share: { label: '多选', icon: Multiselect },
-} satisfies Record<Item, { label: string; icon: unknown }>
+const ITEM_DEFS: Record<Item, { labelKey: PlainMessageKey; icon: unknown }> = {
+  copy: { labelKey: 'tools.menu.copy', icon: Copy },
+  select: { labelKey: 'tools.menu.select', icon: TextSelect },
+  source: { labelKey: 'tools.menu.source', icon: Code2 },
+  retry: { labelKey: 'tools.menu.retry', icon: RotateCcw },
+  edit: { labelKey: 'tools.menu.edit', icon: Pencil },
+  share: { labelKey: 'tools.menu.share', icon: Multiselect },
+}
 
 const touch = computed(() => props.request?.mode === 'touch')
 const items = computed(() => {
@@ -52,7 +53,11 @@ const items = computed(() => {
   // After copying and selecting, before what acts on the message.
   if (props.request?.toolIds.length)
     own.splice(own.filter((a) => a === 'copy' || a === 'select').length, 0, 'source')
-  return own.map((action) => ({ action, ...ITEMS[action] }))
+  return own.map((action) => ({
+    action,
+    label: t(ITEM_DEFS[action].labelKey),
+    icon: ITEM_DEFS[action].icon,
+  }))
 })
 
 const backdrop = ref<HTMLElement | null>(null)
@@ -292,7 +297,7 @@ const arrowStyle = computed(() => {
           class="message-menu workspace-popover"
           :class="touch ? 'message-menu--touch' : 'message-menu--pointer'"
           role="menu"
-          aria-label="消息操作"
+          :aria-label="t('tools.menu.aria')"
           :aria-orientation="touch ? 'horizontal' : 'vertical'"
           tabindex="-1"
           :style="panelStyle"

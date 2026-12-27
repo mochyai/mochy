@@ -1,9 +1,40 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { LocalRunTiming } from '@/features/chat/types'
 import { t } from '@/shared/i18n'
-import { localizeWaitingPhrase, WAITING_PHRASES } from '@/shared/i18n/waitingPhrases'
+import { zhChatUi } from '@/shared/i18n/messages/zh-CN/chatUi'
 
-export { WAITING_PHRASES }
+const WAITING_PHRASE_KEYS = [
+  'chatUi.waiting.0',
+  'chatUi.waiting.1',
+  'chatUi.waiting.2',
+  'chatUi.waiting.3',
+  'chatUi.waiting.4',
+  'chatUi.waiting.5',
+  'chatUi.waiting.6',
+  'chatUi.waiting.7',
+  'chatUi.waiting.8',
+  'chatUi.waiting.9',
+  'chatUi.waiting.10',
+  'chatUi.waiting.11',
+  'chatUi.waiting.12',
+  'chatUi.waiting.13',
+  'chatUi.waiting.14',
+  'chatUi.waiting.15',
+  'chatUi.waiting.16',
+  'chatUi.waiting.17',
+  'chatUi.waiting.18',
+  'chatUi.waiting.19',
+  'chatUi.waiting.20',
+  'chatUi.waiting.21',
+  'chatUi.waiting.22',
+  'chatUi.waiting.23',
+  'chatUi.waiting.24',
+  'chatUi.waiting.25',
+] as const
+
+type WaitingPhraseKey = (typeof WAITING_PHRASE_KEYS)[number]
+
+export const WAITING_PHRASES: string[] = WAITING_PHRASE_KEYS.map((key) => zhChatUi[key])
 
 export function formatRunElapsed(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000))
@@ -37,8 +68,8 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
 
   const visible = computed(() => !!timing())
   const actorName = computed(() => timing()?.actorName || 'AI')
-  const waitingPhrase = ref('')
-  let remaining: string[] = []
+  const waitingPhraseKey = ref<WaitingPhraseKey>(WAITING_PHRASE_KEYS[0])
+  let remaining: WaitingPhraseKey[] = []
   watch(
     [
       () => timing()?.runId,
@@ -54,7 +85,7 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
       if (step === null) return
       if (runId !== previousId || conversationId !== previousConversation) remaining = []
       if (!remaining.length) {
-        remaining = [...WAITING_PHRASES]
+        remaining = [...WAITING_PHRASE_KEYS]
         for (let i = remaining.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1))
           const a = remaining[i]
@@ -68,12 +99,12 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
         const last = remaining.length - 1
         const firstVal = remaining[0]
         const lastVal = remaining[last]
-        if (lastVal === waitingPhrase.value && firstVal !== undefined && lastVal !== undefined) {
+        if (lastVal === waitingPhraseKey.value && firstVal !== undefined && lastVal !== undefined) {
           remaining[0] = lastVal
           remaining[last] = firstVal
         }
       }
-      waitingPhrase.value = remaining.pop() ?? waitingPhrase.value
+      waitingPhraseKey.value = remaining.pop() ?? waitingPhraseKey.value
     },
     { immediate: true }
   )
@@ -85,7 +116,7 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
     if (retryHint()) return t('chatUi.activity.verbReconnecting')
     if (compacting.value) return t('chatUi.activity.verbCompacting')
     if (run.activityKind === 'image') return t('chatUi.activity.verbDrawing')
-    return localizeWaitingPhrase(waitingPhrase.value)
+    return t(waitingPhraseKey.value)
   })
   const label = computed(() =>
     running.value

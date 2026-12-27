@@ -1,12 +1,13 @@
 import { monitorEndLabels, type MonitorStatus } from '@/features/chat/composables/monitors'
 import { formatMonitorDateTime, monitorCadence } from '@/features/chat/utils/monitorSchedule'
+import { t } from '@/shared/i18n'
 import { canonicalTimeZone } from '@/shared/utils/timeZone'
 import { isPlainObject } from '../toolCallFormat'
 
 export interface MonitorToolView {
   kind: 'monitor'
   tool: 'Monitor' | 'MonitorList' | 'MonitorOutput'
-  displayName: '创建 Monitor' | '查看 Monitor' | '查看 Monitor 输出'
+  displayName: string
   /** Monitor: its description. */
   context: string
   /** Monitor: its cadence; MonitorList: how many it listed; MonitorOutput: the bytes read. */
@@ -21,7 +22,7 @@ const time = (v: unknown) => {
 }
 const statusLabel = (status: string) =>
   status === 'active'
-    ? '运行中'
+    ? t('tools.header.running')
     : (monitorEndLabels[status as Exclude<MonitorStatus, 'active'>] ?? status)
 
 /**
@@ -47,14 +48,16 @@ export function buildMonitorToolView(
     return {
       kind: 'monitor',
       tool,
-      displayName: '查看 Monitor',
+      displayName: t('tools.name.monitorList'),
       context: '',
-      outcome: Array.isArray(result.monitors) ? `${entries.length} 个` : '',
+      outcome: Array.isArray(result.monitors)
+        ? t('tools.monitor.count', { count: entries.length })
+        : '',
       rows: entries.map((e) => ({
         label: text(e.description) || text(e.task_id),
         value: [
           statusLabel(text(e.status)),
-          typeof e.fires === 'number' ? `已触发 ${e.fires} 次` : '',
+          typeof e.fires === 'number' ? t('tools.monitor.firesCount', { count: e.fires }) : '',
           text(e.last_error),
         ]
           .filter(Boolean)
@@ -86,19 +89,29 @@ export function buildMonitorToolView(
         })
   const repeats = interval !== undefined || cron !== undefined || stream
   const rows: MonitorToolView['rows'] = [
-    { label: '任务', value: text(args.prompt), field: 'prompt' as const },
-    { label: stream ? '命令' : '检查命令', value: text(args.command), field: 'command' as const },
+    { label: t('tools.monitor.rowTask'), value: text(args.prompt), field: 'prompt' as const },
+    {
+      label: stream ? t('tools.monitor.rowCmd') : t('tools.monitor.rowCheckCmd'),
+      value: text(args.command),
+      field: 'command' as const,
+    },
     // A one-time monitor checks once, at its time.
-    { label: repeats ? '首次' : '定时', value: time(result.next_fire_at) },
-    { label: '到期', value: time(result.expires_at) },
+    {
+      label: repeats ? t('tools.monitor.rowFirst') : t('tools.monitor.rowAt'),
+      value: time(result.next_fire_at),
+    },
+    { label: t('tools.monitor.rowExpires'), value: time(result.expires_at) },
   ].filter((row) => row.value.trim())
   return {
     kind: 'monitor',
     tool,
-    displayName: '创建 Monitor',
+    displayName: t('tools.name.monitorCreate'),
     context: text(args.description),
     // An interval, cron or stream monitor told to stop after its first notice says so.
-    outcome: cadence && repeats && args.recurring === false ? `${cadence} · 一次` : cadence,
+    outcome:
+      cadence && repeats && args.recurring === false
+        ? t('tools.monitor.once', { cadence })
+        : cadence,
     rows,
   }
 }
@@ -115,12 +128,20 @@ function outputView(result: Record<string, unknown>, settled: boolean): MonitorT
   return {
     kind: 'monitor',
     tool: 'MonitorOutput',
-    displayName: '查看 Monitor 输出',
+    displayName: t('tools.name.monitorOutput'),
     context: '',
-    outcome: from !== undefined && to !== undefined ? `字节 ${from}–${to}` : '',
+    outcome:
+      from !== undefined && to !== undefined ? t('tools.monitor.bytesRange', { from, to }) : '',
     rows: [
-      ...(rotated ? [{ label: '已轮转', value: `更早的 ${rotated} 字节已丢弃` }] : []),
-      { label: '输出', value: text(result.text), field: 'output' as const },
+      ...(rotated
+        ? [
+            {
+              label: t('tools.monitor.rotatedLabel'),
+              value: t('tools.monitor.rotatedValue', { count: rotated }),
+            },
+          ]
+        : []),
+      { label: t('tools.monitor.outputLabel'), value: text(result.text), field: 'output' as const },
     ].filter((row) => row.value.trim()),
   }
 }

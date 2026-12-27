@@ -1,5 +1,6 @@
 import { t } from '@/shared/i18n'
 import { collapseConversationTools } from './collapseConversationTools'
+import { localizeRunFailure } from './localizeRunFailure'
 import type { Message, ToolCallState } from '@/features/chat/types'
 import type {
   BranchActivity,
@@ -188,7 +189,7 @@ export function buildConversationTree(
         parentId: visible[i - 1]?.id ?? null,
         summary:
           message.content ||
-          message.errorText ||
+          (message.errorText ? localizeRunFailure(message.errorText) : '') ||
           message.tool_calls?.map((tool) => tool.name).join(' · ') ||
           t('chat.messageFallback'),
         message,
@@ -471,7 +472,7 @@ export function buildConversationTreeFromMap(
         parentId: visible[i - 1]?.id ?? null,
         summary:
           message.content ||
-          message.errorText ||
+          (message.errorText ? localizeRunFailure(message.errorText) : '') ||
           message.tool_calls?.map((tool) => tool.name).join(' · ') ||
           t('chat.messageFallback'),
         hasText,

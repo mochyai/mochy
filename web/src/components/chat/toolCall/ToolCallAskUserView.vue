@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import {
   ASK_USER_WARN_SECONDS,
   type AskUserCard,
@@ -58,8 +59,8 @@ const showCountdown = counting
 // Announce only at the warning threshold and on expiry, not every second.
 const announcement = computed(() => {
   if (!pending.value || engaged.value) return ''
-  if (expired.value) return '无人作答，问题已跳过'
-  return warning.value ? `${ASK_USER_WARN_SECONDS} 秒内无人查看将跳过此问题` : ''
+  if (expired.value) return t('tools.ask.expiredSkipped')
+  return warning.value ? t('tools.ask.warnSkip', { seconds: ASK_USER_WARN_SECONDS }) : ''
 })
 
 const payload = () =>
@@ -152,17 +153,18 @@ const previewFor = (qi: number) => {
   return q.options.find((o) => o.label === picked)?.preview
 }
 
-const STATUS_TEXT: Record<AskUserLifecycle, string> = {
-  open: '',
-  expiring: '无人作答，正在跳过…',
-  awaiting: '正在提交…',
-  answered: '已回答',
-  timed_out: '无人作答，模型已自行判断继续',
-  cancelled: '已取消',
-  superseded: '你发送了新消息，此问题已关闭',
-  unknown: '',
+const STATUS_TEXT_KEYS: Partial<Record<AskUserLifecycle, PlainMessageKey>> = {
+  expiring: 'tools.ask.expiring',
+  awaiting: 'tools.ask.awaiting',
+  answered: 'tools.ask.answered',
+  timed_out: 'tools.ask.timedOut',
+  cancelled: 'tools.ask.cancelled',
+  superseded: 'tools.ask.superseded',
 }
-const statusText = computed(() => STATUS_TEXT[lifecycle.value])
+const statusText = computed(() => {
+  const key = STATUS_TEXT_KEYS[lifecycle.value]
+  return key ? t(key) : ''
+})
 </script>
 
 <template>
@@ -177,7 +179,7 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
       <ToolCallDetailsTransition flow>
         <div v-if="showCountdown" class="ask-user-reveal">
           <AskUserCountdown :seconds="seconds" :progress="progress" :warning="warning">
-            无人查看，到时将不作答继续
+            {{ t('tools.ask.countdownHint') }}
           </AskUserCountdown>
         </div>
       </ToolCallDetailsTransition>
@@ -210,7 +212,7 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
         <span class="ask-user-text"
           ><ToolStreamText :text="q.question" :streaming="argsStreaming"
         /></span>
-        <span v-if="q.multiSelect" class="ask-user-hint">可多选</span>
+        <span v-if="q.multiSelect" class="ask-user-hint">{{ t('tools.ask.multiSelect') }}</span>
       </legend>
       <div class="ask-user-options">
         <label
@@ -253,7 +255,7 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
             :name="`${groupId}-${qi}`"
             value="__other__"
             :checked="otherSelected(qi)"
-            aria-label="其他"
+            :aria-label="t('tools.ask.other')"
             @change="setOther(qi, ($event.target as HTMLInputElement).checked)"
             @keydown.enter.prevent="submit"
           />
@@ -269,15 +271,15 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
             class="ask-user-input"
             type="text"
             maxlength="2000"
-            :aria-label="`${q.question} 的其他回答`"
-            placeholder="其他，输入你的回答"
+            :aria-label="t('tools.ask.otherAnswerAria', { question: q.question })"
+            :placeholder="t('tools.ask.otherPlaceholder')"
             @input="setOther(qi, true)"
             @keydown="onOtherKeydown"
             @compositionstart="onOtherCompositionStart"
             @compositionend="onOtherCompositionEnd"
           />
           <span v-else class="min-w-0 flex-1">
-            <span class="ask-user-label">其他</span>
+            <span class="ask-user-label">{{ t('tools.ask.other') }}</span>
             <span v-if="settled" class="ask-user-desc">{{ settled[qi]?.other }}</span>
           </span>
         </label>
@@ -291,10 +293,10 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
 
     <div v-if="interactive" class="ask-user-actions">
       <button type="button" class="ask-user-submit" :disabled="!complete" @click="submit">
-        提交
+        {{ t('tools.ask.submit') }}
       </button>
     </div>
-    <p v-if="failed" role="alert" class="ask-user-error">提交失败，请重试</p>
+    <p v-if="failed" role="alert" class="ask-user-error">{{ t('tools.ask.submitFailed') }}</p>
   </ToolCallPanel>
 </template>
 

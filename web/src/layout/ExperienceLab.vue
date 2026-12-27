@@ -96,8 +96,7 @@ const unrecorded = ref<string[]>([])
 const unrecordedText = computed(() => {
   const keys = unrecorded.value
   if (!keys.length) return ''
-  const sep = locale.value === 'zh-CN' ? '，' : ', '
-  const items = keys.slice(0, 3).join(sep)
+  const items = keys.slice(0, 3).join(t('common.commaSep'))
   if (mode.value === 'recording') {
     return keys.length > 3
       ? t('lab.unrecordedRecordingMore', { items, total: keys.length })
@@ -548,7 +547,7 @@ onBeforeUnmount(() => {
               ></small
             ><small v-if="row.incomplete.length" class="lab-gap">{{
               t('lab.incomplete', {
-                items: row.incomplete.join(locale === 'zh-CN' ? '、' : ', '),
+                items: row.incomplete.join(t('common.listSep')),
               })
             }}</small>
           </button>

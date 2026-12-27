@@ -26,28 +26,19 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
   const chatStore = useChatStore()
   const preferences = usePreferenceStore()
   const tree = shallowRef<ConversationTree>({ nodes: [], targets: {} })
-  const mapSyncFailed = ref(false)
-  const mapLoadFailed = ref(false)
-  const mapErrorOverride = ref<string | null>(null)
-  const mapError = computed({
-    get: () =>
-      mapErrorOverride.value ??
-      (mapLoadFailed.value
-        ? t('chatUi.map.loadFailed')
-        : mapSyncFailed.value
-          ? t('chat.error.mapSyncFailed')
-          : ''),
-    set: (value: string) => {
-      mapErrorOverride.value = value || null
-      if (!value) {
-        mapSyncFailed.value = false
-        mapLoadFailed.value = false
-      }
-    },
-  })
-  const setMapLoadFailed = (failed: boolean) => {
-    mapErrorOverride.value = null
-    mapLoadFailed.value = failed
+  const mapErrorKind = ref<'load' | 'sync' | null>(null)
+  const mapError = computed(() =>
+    mapErrorKind.value === 'load'
+      ? t('chatUi.map.loadFailed')
+      : mapErrorKind.value === 'sync'
+        ? t('chat.error.mapSyncFailed')
+        : ''
+  )
+  const clearMapError = () => {
+    mapErrorKind.value = null
+  }
+  const setMapLoadFailed = () => {
+    mapErrorKind.value = 'load'
   }
   let persistedTree: ConversationTree | undefined
   let mapHoldTimer: ReturnType<typeof setTimeout> | undefined
@@ -160,17 +151,14 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
         if (!snapshot[id]) loadedRevision = ''
       }
       if (opening || loadedRevision !== revision.value) await readMessages(conversationId, signal)
-      mapErrorOverride.value = null
-      mapSyncFailed.value = false
-      mapLoadFailed.value = false
+      mapErrorKind.value = null
       retryDelay = 0
       return true
     } catch {
       if (opening || signal.aborted) return false
       // A pending message read cannot stand in for a missed run transition.
       if (checking) checkPending = true
-      mapErrorOverride.value = null
-      mapSyncFailed.value = true
+      mapErrorKind.value = 'sync'
       retryDelay = Math.min(30000, retryDelay ? retryDelay * 2 : 1000)
       return false
     } finally {
@@ -189,9 +177,7 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
     request = undefined
     checkPending = false
     retryDelay = 0
-    mapErrorOverride.value = null
-    mapSyncFailed.value = false
-    mapLoadFailed.value = false
+    mapErrorKind.value = null
   }
 
   function reconcile() {
@@ -236,5 +222,5 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
     }
   )
   onBeforeUnmount(stop)
-  return { tree, mapError, setMapLoadFailed, loadMap }
+  return { tree, mapError, clearMapError, setMapLoadFailed, loadMap }
 }

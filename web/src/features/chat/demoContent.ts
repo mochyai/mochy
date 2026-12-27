@@ -1,4 +1,4 @@
-import { locale } from './index'
+import { locale } from '@/shared/i18n'
 
 const DEMO_MARKDOWN_ZH = `# 前端展示能力综合演示
 

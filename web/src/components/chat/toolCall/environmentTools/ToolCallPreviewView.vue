@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { ArrowUpRight, Globe, Loader2, Trash2 } from '@/shared/icons'
 import { useContainerInspectorStore } from '@/features/container-inspector/stores/containerInspectorStore'
 import ToolCallPanel from '../toolShell/ToolCallPanel.vue'
@@ -40,7 +41,11 @@ const opening = computed(() => store.openingPreviewId === props.preview.previewI
 const revoking = computed(() => store.revokingPreviewId === props.preview.previewId)
 
 const titleText = computed(
-  () => props.preview.title || (props.preview.port ? `端口 :${props.preview.port}` : '应用预览')
+  () =>
+    props.preview.title ||
+    (props.preview.port
+      ? t('tools.preview.portTitle', { port: props.preview.port })
+      : t('tools.preview.defaultTitle'))
 )
 
 const portLabel = computed(() => {
@@ -55,18 +60,20 @@ const expiryLabel = computed(() => {
   const ts = Date.parse(props.preview.expiresAt)
   if (!Number.isFinite(ts)) return ''
   const diffMs = ts - now.value
-  if (diffMs <= 0) return '已过期'
+  if (diffMs <= 0) return t('tools.preview.expired')
   const diffMin = Math.ceil(diffMs / 60000)
-  if (diffMin < 60) return `${diffMin} 分钟后过期`
+  if (diffMin < 60) return t('tools.preview.expiresMin', { minutes: diffMin })
   const hours = Math.floor(diffMin / 60)
   const mins = diffMin % 60
-  return mins ? `${hours} 小时 ${mins} 分后过期` : `${hours} 小时后过期`
+  return mins
+    ? t('tools.preview.expiresHourMin', { hours, minutes: mins })
+    : t('tools.preview.expiresHour', { hours })
 })
 
 const openTitle = computed(() => {
-  if (revoked.value) return '预览已吊销'
-  if (expired.value) return '预览已过期'
-  return '打开应用预览'
+  if (revoked.value) return t('tools.preview.revokedTitle')
+  if (expired.value) return t('tools.preview.expiredTitle')
+  return t('tools.preview.openTitle')
 })
 
 const handleOpen = async () => {
@@ -104,14 +111,14 @@ const handleRevoke = async () => {
         data-testid="preview-revoked-badge"
         data-state="revoked"
         class="shrink-0 rounded-sm bg-fill-2 px-2 py-1 text-meta text-ink-3"
-        >已吊销</span
+        >{{ t('tools.preview.revoked') }}</span
       >
       <span
         v-else-if="expired"
         data-testid="preview-expired-badge"
         data-state="expired"
         class="shrink-0 rounded-sm bg-warn-soft px-2 py-1 text-meta font-medium text-warn-ink"
-        >已过期</span
+        >{{ t('tools.preview.expired') }}</span
       >
       <span v-else-if="expiryLabel" class="shrink-0 text-meta text-ink-3">{{ expiryLabel }}</span>
       <div class="flex shrink-0 items-center gap-1">
@@ -125,19 +132,19 @@ const handleRevoke = async () => {
         >
           <Loader2 v-if="opening" class="h-3 w-3 animate-spin" aria-hidden="true" />
           <ArrowUpRight v-else class="h-3 w-3" aria-hidden="true" />
-          <span>打开预览</span>
+          <span>{{ t('tools.preview.open') }}</span>
         </button>
         <button
           type="button"
           data-testid="preview-revoke-btn"
           :disabled="revoked || opening || revoking"
-          :title="revoked ? '预览已吊销' : '吊销此预览'"
+          :title="revoked ? t('tools.preview.revokedTitle') : t('tools.preview.revokeTitle')"
           class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-2 hover:bg-danger-soft hover:text-danger-ink disabled:opacity-50"
           @click.stop="handleRevoke"
         >
           <Loader2 v-if="revoking" class="h-3 w-3 animate-spin" aria-hidden="true" />
           <Trash2 v-else class="h-3 w-3" aria-hidden="true" />
-          <span>吊销</span>
+          <span>{{ t('tools.preview.revoke') }}</span>
         </button>
       </div>
     </div>

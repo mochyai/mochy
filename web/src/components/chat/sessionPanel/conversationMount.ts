@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import { t } from '@/shared/i18n'
-import { formatWorldDisplayName } from '@/shared/i18n/worldName'
+import { formatWorldDisplayName } from '@/shared/utils/worldName'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
 import type { BranchFocusTarget } from '@/features/machines/types'
 import { isEphemeralConversationId } from '@/shared/utils/conversationId'
@@ -54,7 +54,7 @@ export function useConversationMount(
 
   const focusLabel = computed(() => {
     if (mounted.value) return mounted.value.name
-    if (branchEnv.value?.focusName) return branchEnv.value.focusName
+    if (branchEnv.value?.focusName) return formatWorldDisplayName(branchEnv.value.focusName)
     const focusedWorld = mountedWorlds.value.find((w) => w.world_id === focusWorldId.value)
     if (focusedWorld?.name) return formatWorldDisplayName(focusedWorld.name)
     if (envLocked.value && machines.sandbox) return t('session.panel.isolatedSandbox')

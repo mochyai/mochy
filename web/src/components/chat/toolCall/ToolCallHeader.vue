@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { MOTION } from '@/shared/motion/tokens'
 import { ChevronRight } from '@/shared/icons'
 import type { ToolCallIndicatorStatus } from '@/features/chat/utils/toolCallDisplayStatus'
@@ -27,8 +28,13 @@ const statusLabel = computed(
   () =>
     props.unexecutedLabel ??
     (showAborted.value
-      ? '已中止'
-      : { done: '已完成', running: '运行中', error: '失败', waiting: '等待你回应' }[props.status])
+      ? t('tools.header.aborted')
+      : {
+          done: t('tools.header.done'),
+          running: t('tools.header.running'),
+          error: t('tools.header.error'),
+          waiting: t('tools.header.waiting'),
+        }[props.status])
 )
 
 // A running tick's glow breathes; when the call ends the breath stops wherever it is. Ease
@@ -64,7 +70,9 @@ watch(
       <span
         class="tool-status-slot"
         :class="{ 'tool-status-slot--background': background }"
-        :aria-label="background ? `后台${statusLabel}` : undefined"
+        :aria-label="
+          background ? t('tools.header.backgroundStatus', { status: statusLabel }) : undefined
+        "
         :role="background ? 'img' : undefined"
       >
         <Transition name="tool-status-mode">
@@ -94,8 +102,8 @@ watch(
         type="button"
         class="tool-header-action tool-disclosure"
         data-share-ui="true"
-        :aria-label="expanded ? '收起工具详情' : '展开工具详情'"
-        :title="expanded ? '收起工具详情' : '展开工具详情'"
+        :aria-label="expanded ? t('tools.header.collapseDetails') : t('tools.header.expandDetails')"
+        :title="expanded ? t('tools.header.collapseDetails') : t('tools.header.expandDetails')"
         :aria-expanded="!!expanded"
         :aria-controls="detailsId"
         @click="emit('toggleDetails')"

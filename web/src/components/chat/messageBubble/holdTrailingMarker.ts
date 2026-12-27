@@ -9,9 +9,9 @@ const TRAILING_MARKER = /(\n[ \t>]*)(?:`+|~+|-+|=+)[ \t]*$/
 // collapses to its text once ")" closes it: a source list grows lines of URL that
 // vanish. Until then it shows as its text; an image, as nothing.
 const OPEN_LINK = /(!?)\[([^[\]\n]*)\]\([^)\s]*$/
-// An image by reference whose label is still arriving (`![图][ref`), and an image that
-// has its alt and waits for the "(" or "[" naming it (`![图]`): both show as nothing. An
-// open `![图` is left alone, so text like `Great![1` is not held either.
+// An image by reference whose label is still arriving (`![img][ref`), and an image that
+// has its alt and waits for the "(" or "[" naming it (`![img]`): both show as nothing. An
+// open `![img` is left alone, so text like `Great![1` is not held either.
 const OPEN_REF_IMAGE = /!\[([^[\]\n]*)\]\[[^\]\n]*$/
 const PENDING_IMAGE_ALT = /!\[([^[\]\n]*)\]$/
 const FENCE = /^[ \t>]*(?:```|~~~)/gm

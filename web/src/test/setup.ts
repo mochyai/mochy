@@ -2,7 +2,7 @@ import { ReadableStream } from 'node:stream/web'
 import { config } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, vi } from 'vitest'
-import { initLocale } from '@/shared/i18n'
+import { initLocale, setLocalePreference } from '@/shared/i18n'
 
 // jsdom has no web streams, and the vmThreads pool does not leak Node's in.
 globalThis.ReadableStream ??= ReadableStream as typeof globalThis.ReadableStream
@@ -92,6 +92,9 @@ const resetTestLocale = () => {
     localStorage.removeItem('eino_flow_ui:v1:locale')
   }
   initLocale()
+  if (typeof navigator === 'undefined') {
+    setLocalePreference('zh-CN')
+  }
 }
 
 // Reset Pinia + reinstall browser API mocks before each test.

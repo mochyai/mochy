@@ -1,5 +1,5 @@
 import { t } from '@/shared/i18n'
-import { getDemoMarkdown } from '@/shared/i18n/demoContent'
+import { getDemoMarkdown } from './demoContent'
 import { DEMO_CONVERSATION_ID } from '@/shared/utils/conversationId'
 import type { Conversation, Message, ToolCallState } from './types'
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { ArrowRight } from '@/shared/icons'
 import type { FriendlyFileMoveView } from './fileTransferToolView'
 import ToolCallPanel from '../toolShell/ToolCallPanel.vue'
@@ -12,12 +13,12 @@ const props = defineProps<{
 }>()
 
 const summary = computed(() => {
-  if (props.isRunning) return '正在移动…'
+  if (props.isRunning) return t('tools.move.moving')
   if (!props.move.hasResult) return ''
   if (props.move.isDir || props.move.movedFiles > 1) {
-    return `已移动 ${props.move.movedFiles} 个文件`
+    return t('tools.move.movedFiles', { count: props.move.movedFiles })
   }
-  return props.move.overwrite ? '已覆盖目标并完成移动' : '已完成移动'
+  return props.move.overwrite ? t('tools.move.overwritten') : t('tools.move.done')
 })
 </script>
 
@@ -26,7 +27,7 @@ const summary = computed(() => {
     <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-ink-3">
       <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]" :title="move.source">
         <ToolStreamText v-if="move.source" :text="move.source" :streaming="argsStreaming" />
-        <template v-else>正在读取路径…</template>
+        <template v-else>{{ t('tools.sync.readingPathEllipsis') }}</template>
       </span>
       <ArrowRight class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
       <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]" :title="move.target">

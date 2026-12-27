@@ -1,3 +1,4 @@
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import { splitEditStrings, type FriendlyEditItem, type FriendlyEditLine } from './editDiff/editDiff'
 import {
   extractToolResultError,
@@ -82,13 +83,13 @@ export interface FriendlyTodoItem {
 
 export interface FriendlyTodoWriteView {
   kind: 'todo-write'
-  displayName: '更新计划'
+  displayName: string
   todos: FriendlyTodoItem[]
 }
 
 export interface FriendlyCommandView {
   kind: 'command'
-  displayName: '运行命令'
+  displayName: string
   // The model's short label for the command, used as the card title when set.
   description: string
   command: string
@@ -112,7 +113,7 @@ export interface FriendlyReadLine {
 
 export interface FriendlyReadView {
   kind: 'read'
-  displayName: '读取文件'
+  displayName: string
   filePath: string
   offset: string
   limit: string
@@ -133,7 +134,7 @@ export interface FriendlyWriteLine {
 
 export interface FriendlyWriteView {
   kind: 'write'
-  displayName: '写入文件'
+  displayName: string
   filePath: string
   fileName: string
   content: string
@@ -147,7 +148,7 @@ export type { FriendlyEditItem, FriendlyEditLine }
 
 export interface FriendlyEditView {
   kind: 'edit'
-  displayName: '编辑文件'
+  displayName: string
   filePath: string
   fileName: string
   editCount: number
@@ -162,7 +163,7 @@ export interface FriendlyGlobFile {
 
 export interface FriendlyGlobView {
   kind: 'glob'
-  displayName: '查找文件'
+  displayName: string
   pattern: string
   path: string
   files: FriendlyGlobFile[]
@@ -183,7 +184,7 @@ export interface FriendlyListEntry {
 
 export interface FriendlyListView {
   kind: 'list'
-  displayName: '列出目录' | '查看云端文件'
+  displayName: string
   path: string
   ignore: string[]
   entries: FriendlyListEntry[]
@@ -197,7 +198,7 @@ export interface FriendlyListView {
 
 export interface FriendlyWebFetchView {
   kind: 'web-fetch'
-  displayName: '访问网页'
+  displayName: string
   url: string
   host: string
   prompt: string
@@ -210,7 +211,7 @@ export interface FriendlyWebFetchView {
 
 export interface FriendlyWebSearchView {
   kind: 'web-search'
-  displayName: '搜索网页'
+  displayName: string
   query: string
   allowedDomains: string[]
   blockedDomains: string[]
@@ -238,7 +239,7 @@ export type FriendlyStdinAction = 'write' | 'poll' | 'stop'
 
 export interface FriendlySkillView {
   kind: 'skill'
-  displayName: '启用技能'
+  displayName: string
   name: string
   directory: string
   resources: string[]
@@ -249,7 +250,7 @@ export interface FriendlySkillView {
 
 export interface FriendlyTaskStopView {
   kind: 'task-stop'
-  displayName: '停止后台任务'
+  displayName: string
   taskId: string
   shortId: string
   tool: string
@@ -261,7 +262,7 @@ export interface FriendlyTaskStopView {
 export interface FriendlyStdinView {
   kind: 'stdin'
   action: FriendlyStdinAction
-  displayName: '向后台命令输入' | '查看后台命令输出' | '停止后台命令'
+  displayName: string
   sessionId: string
   shortId: string
   // Input made visible: newline as ⏎, control bytes in caret notation.
@@ -285,7 +286,7 @@ export type FriendlyAgentStatus =
 
 export interface FriendlyAgentView {
   kind: 'agent'
-  displayName: '子 Agent' | '发消息'
+  displayName: string
   description: string
   prompt: string
   agentId: string
@@ -355,13 +356,10 @@ const CLOUD_OBJECT_ACTIONS = new Map<string, FriendlyCloudObjectAction>([
   ['get_object_info', 'info'],
   ['delete_object', 'delete'],
 ])
-const CLOUD_OBJECT_DISPLAY_NAMES: Record<
-  FriendlyCloudObjectAction,
-  FriendlyCloudObjectView['displayName']
-> = {
-  link: '生成下载链接',
-  info: '查看云端文件信息',
-  delete: '删除云端文件',
+const CLOUD_OBJECT_DISPLAY_NAME_KEYS: Record<FriendlyCloudObjectAction, PlainMessageKey> = {
+  link: 'tools.name.downloadLink',
+  info: 'tools.name.cloudInfo',
+  delete: 'tools.name.cloudDelete',
 }
 const SKILL_TOOL_NAME = 'activate_skill'
 
@@ -515,7 +513,7 @@ function buildTodoWriteView(parsedArgs: unknown, todoMeta?: TodoMeta): FriendlyT
 
   return {
     kind: 'todo-write',
-    displayName: '更新计划',
+    displayName: t('tools.name.todoWrite'),
     todos,
   }
 }
@@ -534,7 +532,7 @@ function buildGlobView(
     }))
     return {
       kind: 'glob',
-      displayName: '查找文件',
+      displayName: t('tools.name.glob'),
       pattern: getStringField(args, ['pattern', 'glob']).trim(),
       path: getStringField(args, ['path']).trim(),
       files,
@@ -553,7 +551,7 @@ function buildGlobView(
 
   return {
     kind: 'glob',
-    displayName: '查找文件',
+    displayName: t('tools.name.glob'),
     pattern: getStringField(args, ['pattern', 'glob']).trim(),
     path: getStringField(args, ['path']).trim(),
     files: files.map((path, index) => ({
@@ -570,12 +568,15 @@ function formatListPath(
   forceCloud: boolean
 ): { displayName: FriendlyListView['displayName']; path: string } {
   if (rawPath.startsWith('space:/')) {
-    return { displayName: '查看云端文件', path: cloudLabel(rawPath.slice('space:/'.length)) }
+    return {
+      displayName: t('tools.name.cloudList'),
+      path: cloudLabel(rawPath.slice('space:/'.length)),
+    }
   }
   if (forceCloud) {
-    return { displayName: '查看云端文件', path: cloudLabel(rawPath) }
+    return { displayName: t('tools.name.cloudList'), path: cloudLabel(rawPath) }
   }
-  return { displayName: '列出目录', path: rawPath }
+  return { displayName: t('tools.name.list'), path: rawPath }
 }
 
 function buildListView(
@@ -661,7 +662,7 @@ function buildCloudTreeView(
   const legacy = parseLegacyCloudTreeResult(parsedResult)
   return {
     kind: 'list',
-    displayName: '查看云端文件',
+    displayName: t('tools.name.cloudList'),
     path: cloudLabel(getStringField(args, ['path'])),
     ignore: [],
     entries: legacy?.entries ?? [],
@@ -746,7 +747,7 @@ function buildWebSearchView(
     const results = getWebSearchResultsFromObject({ results: toolDisplay.results ?? [] })
     return {
       kind: 'web-search',
-      displayName: '搜索网页',
+      displayName: t('tools.name.webSearch'),
       query: toolDisplay.query || getStringField(args, ['query']).trim(),
       allowedDomains: getFlexibleStringArrayField(args, ['allowed_domains', 'allowedDomains']),
       blockedDomains: getFlexibleStringArrayField(args, ['blocked_domains', 'blockedDomains']),
@@ -770,7 +771,7 @@ function buildWebSearchView(
 
   return {
     kind: 'web-search',
-    displayName: '搜索网页',
+    displayName: t('tools.name.webSearch'),
     query: getWebSearchQuery(parsedArgs, parsedResult),
     allowedDomains: getFlexibleStringArrayField(args, ['allowed_domains', 'allowedDomains']),
     blockedDomains: getFlexibleStringArrayField(args, ['blocked_domains', 'blockedDomains']),
@@ -834,7 +835,7 @@ function buildWebFetchView(
 
   return {
     kind: 'web-fetch',
-    displayName: '访问网页',
+    displayName: t('tools.name.webFetch'),
     url,
     host: meta?.host?.trim() || getUrlHost(url),
     prompt: getStringField(args, ['prompt', 'query', 'instruction', 'instructions']).trim(),
@@ -895,7 +896,7 @@ function buildCommandView(
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
   return {
     kind: 'command',
-    displayName: '运行命令',
+    displayName: t('tools.name.command'),
     description: getStringField(args, ['description']).trim(),
     command: getStringField(args, ['cmd', 'command']).trim(),
     workdir: getStringField(args, ['workdir']).trim(),
@@ -920,10 +921,10 @@ export function escapeStdin(chars: string): string {
   return out
 }
 
-const STDIN_DISPLAY_NAMES: Record<FriendlyStdinAction, FriendlyStdinView['displayName']> = {
-  write: '向后台命令输入',
-  poll: '查看后台命令输出',
-  stop: '停止后台命令',
+const STDIN_DISPLAY_NAME_KEYS: Record<FriendlyStdinAction, PlainMessageKey> = {
+  write: 'tools.name.stdinWrite',
+  poll: 'tools.name.stdinPoll',
+  stop: 'tools.name.stdinStop',
 }
 
 function buildSessionView(
@@ -935,7 +936,7 @@ function buildSessionView(
   return {
     kind: 'stdin',
     action,
-    displayName: STDIN_DISPLAY_NAMES[action],
+    displayName: t(STDIN_DISPLAY_NAME_KEYS[action]),
     sessionId,
     shortId: sessionId.slice(0, 8),
     input: escapeStdin(chars),
@@ -1041,7 +1042,7 @@ function buildReadView(
     const lines = unchanged ? [] : parseStructuredReadLines(rawContent, startLine, numLines)
     return {
       kind: 'read',
-      displayName: '读取文件',
+      displayName: t('tools.name.read'),
       filePath:
         toolDisplay.target || getStringField(args, ['file_path', 'filePath', 'path']).trim(),
       offset: getStringField(args, ['offset']).trim(),
@@ -1069,7 +1070,7 @@ function buildReadView(
 
   return {
     kind: 'read',
-    displayName: '读取文件',
+    displayName: t('tools.name.read'),
     filePath:
       (result ? getStringField(result, ['file_path', 'filePath']).trim() : '') ||
       getStringField(args, ['file_path', 'filePath', 'path']).trim(),
@@ -1119,7 +1120,7 @@ function buildWriteView(parsedArgs: unknown, parsedResult: unknown): FriendlyWri
 
   return {
     kind: 'write',
-    displayName: '写入文件',
+    displayName: t('tools.name.write'),
     filePath,
     fileName: getFileName(filePath),
     content,
@@ -1150,11 +1151,13 @@ function compactEditSnippet(value: string): string {
 
 function buildEditSummary(oldLines: number, newLines: number): string {
   if (oldLines > 0 && newLines > 0) {
-    return oldLines === newLines ? `${oldLines} 行替换` : `${oldLines} 行改为 ${newLines} 行`
+    return oldLines === newLines
+      ? t('tools.edit.replaceSameLines', { count: oldLines })
+      : t('tools.edit.replaceDiffLines', { old: oldLines, next: newLines })
   }
-  if (newLines > 0) return `插入 ${newLines} 行`
-  if (oldLines > 0) return `删除 ${oldLines} 行`
-  return '修改内容'
+  if (newLines > 0) return t('tools.edit.insertLines', { count: newLines })
+  if (oldLines > 0) return t('tools.edit.deleteLines', { count: oldLines })
+  return t('tools.edit.modifyContent')
 }
 
 export function toEditLines(lines: string[], start: number, prefix: string): FriendlyEditLine[] {
@@ -1210,7 +1213,7 @@ function buildEditView(parsedArgs: unknown, parsedResult: unknown): FriendlyEdit
 
   return {
     kind: 'edit',
-    displayName: '编辑文件',
+    displayName: t('tools.name.edit'),
     filePath,
     fileName: getFileName(filePath),
     editCount: edits.length,
@@ -1224,7 +1227,11 @@ export function isAskUserTool(name: string): boolean {
 }
 
 function buildAskUserView(parsedArgs: unknown): FriendlyAskUserView {
-  return { kind: 'ask-user', displayName: '提问', questions: parseAskUserQuestions(parsedArgs) }
+  return {
+    kind: 'ask-user',
+    displayName: t('tools.name.askUser'),
+    questions: parseAskUserQuestions(parsedArgs),
+  }
 }
 
 // Bytes track real transfer time better than file counts (one large file vs many small ones).
@@ -1248,7 +1255,7 @@ function getCloudSyncDirection(name: string): FriendlyCloudSyncDirection | null 
 
 function cloudLabel(path: string): string {
   const trimmed = path.trim().replace(/^\/+/, '')
-  return trimmed ? `云端/${trimmed}` : '云端'
+  return trimmed ? t('tools.name.cloudPath', { path: trimmed }) : t('tools.name.cloudRoot')
 }
 
 // Mirrors doCloudPush: paths under /cloud/ map to the same cloud path, others to their base name.
@@ -1292,7 +1299,7 @@ function buildCloudSyncView(
 
   return {
     kind: 'cloud-sync',
-    displayName: direction === 'pull' ? '拉取云端文件' : '推送到云端',
+    displayName: direction === 'pull' ? t('tools.name.cloudPull') : t('tools.name.cloudPush'),
     direction,
     source,
     target,
@@ -1320,7 +1327,7 @@ function buildSkillView(
     const resources = toolDisplay.resources ? [...toolDisplay.resources] : []
     return {
       kind: 'skill',
-      displayName: '启用技能',
+      displayName: t('tools.name.skill'),
       name: toolDisplay.target || getStringField(args, ['name']),
       directory,
       resources,
@@ -1331,7 +1338,7 @@ function buildSkillView(
 
   const view: FriendlySkillView = {
     kind: 'skill',
-    displayName: '启用技能',
+    displayName: t('tools.name.skill'),
     name: getStringField(args, ['name']),
     directory: '',
     resources: [],
@@ -1381,7 +1388,7 @@ function buildCloudObjectView(
         : result.success === true
   return {
     kind: 'cloud-object',
-    displayName: CLOUD_OBJECT_DISPLAY_NAMES[action],
+    displayName: t(CLOUD_OBJECT_DISPLAY_NAME_KEYS[action]),
     action,
     path: key ? cloudLabel(stripUserS3Prefix(key)) : '',
     url,
@@ -1401,7 +1408,7 @@ function buildTaskStopView(parsedArgs: unknown, parsedResult: unknown): Friendly
   const taskId = getStringField(result, ['id']) || getStringField(args, ['task_id'])
   return {
     kind: 'task-stop',
-    displayName: '停止后台任务',
+    displayName: t('tools.name.taskStop'),
     taskId,
     shortId: taskId.slice(0, 8),
     tool: getStringField(result, ['tool']),
@@ -1448,7 +1455,7 @@ function buildAgentView(
   const session = getStringField(args, ['session_id']).trim()
   return {
     kind: 'agent',
-    displayName: session ? '发消息' : '子 Agent',
+    displayName: session ? t('tools.name.sendMessage') : t('tools.name.agent'),
     description: getStringField(args, ['description']).trim(),
     prompt: getStringField(args, ['prompt']).trim(),
     agentId: getStringField(args, ['agent_id']).trim(),

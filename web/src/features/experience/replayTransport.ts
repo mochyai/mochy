@@ -10,7 +10,7 @@ import {
   type RecordingEvent,
   type SnapshotExchange,
 } from '@/shared/experience/types'
-import { locale, t } from '@/shared/i18n'
+import { t } from '@/shared/i18n'
 import { bodyMismatch } from './requestBody'
 
 // Replay serves what a bundle recorded: api_* exchanges, streams and the
@@ -294,11 +294,10 @@ export function createReplayTransport(
     const path = pathOf(key)
     const same = list.filter((entry) => entry.key === key)
     const nearby = [...new Set(list.filter((e) => e.path === path).map((e) => e.key))]
-    const sep = locale.value === 'zh-CN' ? '，' : ', '
     const detail = same.length
       ? t('lab.replay.exhausted', { count: same.length })
       : nearby.length
-        ? t('lab.replay.onlyNearby', { items: nearby.slice(0, 3).join(sep) })
+        ? t('lab.replay.onlyNearby', { items: nearby.slice(0, 3).join(t('common.commaSep')) })
         : t('lab.replay.missingRequest')
     return t('lab.replay.mismatch', { key, detail })
   }

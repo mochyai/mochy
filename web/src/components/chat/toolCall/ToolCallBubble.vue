@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.vue'
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import {
   toolCallDisplayStatus,
   toolCallIndicatorStatus,
@@ -270,9 +271,9 @@ const taskStopLabel = computed(() => {
 function taskStopStatus(stop: { tool: string; status: string; cancelRequested: boolean }) {
   if (stop.tool === 'Monitor') {
     const reason = (monitorEndLabels as Record<string, string>)[stop.status] ?? stop.status
-    return stop.status === 'cancelled' ? reason : `已结束（${reason}）`
+    return stop.status === 'cancelled' ? reason : t('tools.call.endedWithReason', { reason })
   }
-  if (stop.status === 'running' && stop.cancelRequested) return '正在停止'
+  if (stop.status === 'running' && stop.cancelRequested) return t('tools.bg.stopping')
   return (backgroundTaskLabels as Record<string, string>)[stop.status] ?? stop.status
 }
 // Never for a server prompt: its wording renders only in the gate.
@@ -323,9 +324,9 @@ const toolOutputBadge = computed(() => {
   const output = props.toolCall.meta?.toolOutput
   if (!output) return null
   if (output.path && output.environment_id && !output.error) {
-    return { label: '已转存', warn: false }
+    return { label: t('tools.call.saved'), warn: false }
   }
-  return { label: '转存失败', warn: true }
+  return { label: t('tools.call.saveFailed'), warn: true }
 })
 const detailsId = useId()
 // A backgrounded search has only its query, already in the header, unless it limits domains.
@@ -438,7 +439,7 @@ const headerInlineQuery = computed(
     fileDeleteView.value?.displayPath ||
     environmentLabel.value ||
     environmentListView.value?.environmentId ||
-    (environmentListView.value?.allSessions ? '全部会话' : '') ||
+    (environmentListView.value?.allSessions ? t('tools.call.allSessions') : '') ||
     (previewView.value
       ? previewView.value.title || (previewView.value.port ? `:${previewView.value.port}` : '')
       : '') ||
@@ -527,16 +528,16 @@ const headerDeleteCount = computed(() => {
   ) {
     return ''
   }
-  return del.deletedCount > 0 ? `${del.deletedCount} 个文件` : ''
+  return del.deletedCount > 0 ? t('tools.call.fileCount', { count: del.deletedCount }) : ''
 })
 const headerProgress = computed(() => {
   if (displayStatus.value !== 'running') return null
   return cloudSyncPercent(cloudSyncView.value?.progress)
 })
-const AGENT_ENDINGS: Record<string, string> = {
-  max_iterations: '达到步数上限',
-  cancelled: '已取消',
-  error: '出错',
+const AGENT_ENDING_KEYS: Record<string, PlainMessageKey> = {
+  max_iterations: 'tools.agent.endedMaxIterations',
+  cancelled: 'tools.agent.endedCancelled',
+  error: 'tools.agent.endedError',
 }
 // While running: the step in progress, one past the rounds ended. In the background
 // they come from its task, the call's own progress having stopped at the handoff.
@@ -546,12 +547,15 @@ const headerAgentRound = computed(() => {
   if (!agent) return ''
   if (taskId.value)
     return backgroundTask.running.value
-      ? `第 ${(backgroundTask.task.value?.rounds ?? 0) + 1} 步`
+      ? t('tools.agent.step', { step: (backgroundTask.task.value?.rounds ?? 0) + 1 })
       : ''
-  if (displayStatus.value === 'running') return `第 ${agent.round + 1} 步`
-  return AGENT_ENDINGS[agent.status] ?? ''
+  if (displayStatus.value === 'running') return t('tools.agent.step', { step: agent.round + 1 })
+  const endKey = AGENT_ENDING_KEYS[agent.status]
+  return endKey ? t(endKey) : ''
 })
-const headerAgentWarn = computed(() => !!agentView.value && agentView.value.status in AGENT_ENDINGS)
+const headerAgentWarn = computed(
+  () => !!agentView.value && agentView.value.status in AGENT_ENDING_KEYS
+)
 const router = useRouter()
 const { conversations, activeConversationId, activities } = storeToRefs(useChatStore())
 const agentChild = computed(() => {
@@ -569,10 +573,11 @@ const agentContinuation = computed(() => {
   const current = backgroundTask.context?.tasks.value.find(
     (task) => task.session_id === child && task.tool === 'Agent' && task.status === 'running'
   )
-  if (current && current.id !== taskId.value) return '子代理继续运行中'
+  if (current && current.id !== taskId.value) return t('tools.agent.subagentStillRunning')
   const activity = activities.value[child]
-  if (activity?.running && !backgroundTask.running.value) return '子代理继续运行中'
-  return agentView.value?.backgroundWorkPending ? '本轮结束时仍有后台工作' : ''
+  if (activity?.running && !backgroundTask.running.value)
+    return t('tools.agent.subagentStillRunning')
+  return agentView.value?.backgroundWorkPending ? t('tools.agent.bgWorkPending') : ''
 })
 const openAgentChild = () => {
   if (agentChild.value) void router.push({ name: 'conversation', params: { id: agentChild.value } })
@@ -656,8 +661,8 @@ const openAgentChild = () => {
             data-open-subagent
             class="tool-header-action shrink-0"
             data-share-ui="true"
-            aria-label="打开子会话"
-            title="打开子会话"
+            :aria-label="t('tools.agent.openChildSession')"
+            :title="t('tools.agent.openChildSession')"
             @click.stop="openAgentChild"
           >
             <ArrowUpRight class="h-3 w-3" />
@@ -853,7 +858,7 @@ const openAgentChild = () => {
             :generating-params="imageGenView.params"
             :image-gen="toolCall.meta?.imageGen"
             :conversation-id="activeConversationId"
-            :label="imageGenView.modelName || '生成图片'"
+            :label="imageGenView.modelName || t('tools.imageGen.name')"
           />
         </div>
       </div>
