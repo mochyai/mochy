@@ -1,20 +1,20 @@
 <template>
   <div class="ms-body">
     <p class="ms-lead">
-      聊天中的模型菜单按此顺序排列。每行显示当前可发送的渠道；没有时模型无法发送。
+      {{ t('settings.models.lead') }}
     </p>
     <p v-if="error" role="alert" class="ms-error mx-2 -mt-2 mb-4">{{ error }}</p>
 
     <div v-if="hasBothBuckets" class="mb-3 px-2">
       <div
         role="tablist"
-        aria-label="模型类别"
+        :aria-label="t('settings.models.categoryLabel')"
         class="inline-flex items-center gap-1 rounded-md bg-fill-1 p-1"
         :class="q && 'opacity-50'"
         @keydown="onTabKey"
       >
         <button
-          v-for="tab in TABS"
+          v-for="tab in tabs"
           :id="`models-tab-${tab.id}`"
           :key="tab.id"
           :ref="(el) => setTabRef(tab.id, el as HTMLButtonElement | null)"
@@ -50,8 +50,8 @@
         v-model="query"
         class="ms-input surface-input !pl-9"
         type="search"
-        placeholder="搜索模型"
-        aria-label="搜索模型"
+        :placeholder="t('settings.models.searchPlaceholder')"
+        :aria-label="t('settings.models.searchPlaceholder')"
       />
     </div>
 
@@ -81,7 +81,9 @@
             type="button"
             class="ms-handle"
             data-reorder-handle
-            :aria-label="`调整 ${model.name} 的顺序，当前第 ${index + 1} 位`"
+            :aria-label="
+              t('settings.models.reorderAria', { name: model.name, position: index + 1 })
+            "
             @pointerdown="reorder.onPointerDown($event, index)"
             @keydown="reorder.onHandleKey($event, index)"
           >
@@ -112,16 +114,16 @@
         </div>
       </MotionList>
       <p v-if="!shown.length" class="px-3 py-8 text-center text-xs text-ink-3">
-        {{ q ? '没有匹配的模型' : '还没有模型。' }}
+        {{ q ? t('settings.models.noMatchingModels') : t('settings.models.emptyModels') }}
       </p>
     </div>
 
     <section class="ms-group">
       <button type="button" class="ms-btn ms-btn-lg ms-btn-danger" @click="restore">
-        <RotateCcw :size="16" />重置模型列表
+        <RotateCcw :size="16" />{{ t('settings.models.resetButton') }}
       </button>
       <p class="ms-group-note">
-        恢复本站提供的初始模型及其名称、描述、上下文窗口、思考档位与顺序；你添加且未配置渠道的模型将被删除，已配置渠道的保留在末尾。
+        {{ t('settings.models.resetNote') }}
       </p>
     </section>
   </div>
@@ -131,6 +133,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { AlertCircle, ChevronRight, GripVertical, RotateCcw, Search } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { outputsImage } from '@/shared/models/imageCapabilities'
 import MotionList from '@/shared/ui/MotionList.vue'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
@@ -149,10 +152,11 @@ import { errorText } from '../errorText'
 import { useFreshModelWorld } from './useFreshModelWorld'
 
 type ModelTab = 'chat' | 'image'
-const TABS: readonly { id: ModelTab; label: string }[] = [
-  { id: 'chat', label: '对话' },
-  { id: 'image', label: '画图' },
-]
+const { t } = useI18n()
+const tabs = computed<readonly { id: ModelTab; label: string }[]>(() => [
+  { id: 'chat', label: t('settings.models.tabChat') },
+  { id: 'image', label: t('settings.models.tabImage') },
+])
 
 const nav = useSettingsNav()
 const catalog = useModelCatalogStore()
@@ -192,14 +196,15 @@ const selectTab = (id: ModelTab) => {
 }
 const onTabKey = (e: KeyboardEvent) => {
   if (q.value) return
-  const idx = TABS.findIndex((t) => t.id === activeTab.value)
+  const list = tabs.value
+  const idx = list.findIndex((t) => t.id === activeTab.value)
   let nextIdx: number | undefined
-  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length
-  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length
+  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % list.length
+  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + list.length) % list.length
   else if (e.key === 'Home') nextIdx = 0
-  else if (e.key === 'End') nextIdx = TABS.length - 1
+  else if (e.key === 'End') nextIdx = list.length - 1
   if (nextIdx === undefined) return
-  const next = TABS[nextIdx]
+  const next = list[nextIdx]
   if (!next) return
   e.preventDefault()
   activeTab.value = next.id
@@ -220,7 +225,7 @@ const shown = computed(() => {
 
 const chipOf = (model: CatalogModel): string => {
   if (outputsImage(model)) {
-    return q.value ? '画图' : ''
+    return q.value ? t('settings.models.tabImage') : ''
   }
   return model.contextWindow ? tokensLabel(model.contextWindow) : ''
 }
@@ -252,11 +257,16 @@ const restore = async () => {
   const builtIn = new Set(catalog.presets.map((p) => p.id))
   const dropped = models.value.filter((m) => !builtIn.has(m.id) && !routed(m.id))
   const ok = await confirmAction({
-    title: '重置模型列表？',
+    title: t('settings.models.resetConfirmTitle'),
     body: dropped.length
-      ? `将删除 ${dropped.length} 个你添加且未配置渠道的模型（${dropped.map((m) => m.name).join('、')}）；其余模型恢复初始的名称、描述、上下文窗口、思考档位与顺序。`
-      : '模型将恢复初始的名称、描述、上下文窗口、思考档位与顺序，不会删除模型。',
-    confirm: dropped.length ? `重置并删除 ${dropped.length} 个` : '重置',
+      ? t('settings.models.resetConfirmBodyDrop', {
+          count: dropped.length,
+          names: dropped.map((m) => m.name).join(t('common.listSep')),
+        })
+      : t('settings.models.resetConfirmBodyKeep'),
+    confirm: dropped.length
+      ? t('settings.models.resetConfirmActionDrop', { count: dropped.length })
+      : t('settings.models.resetConfirmAction'),
     danger: dropped.length > 0,
   })
   if (!ok) return
@@ -264,7 +274,7 @@ const restore = async () => {
   try {
     await catalog.resetToDefaults()
   } catch (err) {
-    error.value = errorText('未能重置模型列表', err)
+    error.value = errorText(t('settings.models.resetFailed'), err)
   }
 }
 </script>

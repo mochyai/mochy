@@ -1,11 +1,13 @@
 <template>
   <!-- Where a channel sends from: the server, this browser, or a paired computer. -->
   <section class="ms-group" aria-labelledby="cf-where">
-    <div class="ms-group-head"><h3 id="cf-where" class="ms-group-title">发送位置</h3></div>
+    <div class="ms-group-head">
+      <h3 id="cf-where" class="ms-group-title">{{ t('settings.channels.whereTitle') }}</h3>
+    </div>
     <div class="ms-fields">
       <PillToggle
         class="self-start"
-        aria-label="发送位置"
+        :aria-label="t('settings.channels.whereTitle')"
         :model-value="draft.executionMode"
         :options="modeOptions"
         @update:model-value="chooseMode($event as ProviderExecutionMode)"
@@ -17,7 +19,7 @@
         v-if="machineStore.machines.length"
         class="ms-rows pt-2"
         role="radiogroup"
-        aria-label="发送请求的电脑"
+        :aria-label="t('settings.channels.whereMachineAria')"
         @keydown="rovingKey"
       >
         <button
@@ -45,9 +47,11 @@
           />
         </button>
       </div>
-      <p v-if="machineGone" class="ms-error mx-2 pt-2">绑定的电脑已移除，请重新选择。</p>
+      <p v-if="machineGone" class="ms-error mx-2 pt-2">
+        {{ t('settings.channels.whereMachineRemoved') }}
+      </p>
       <p v-else-if="!machineStore.machines.length && machineStore.loaded" class="ms-hint mx-2 pt-2">
-        尚未配对电脑，请先在「设置 · 我的设备」中配对。
+        {{ t('settings.channels.whereNoMachine') }}
       </p>
     </Collapse>
   </section>
@@ -55,6 +59,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import { Check, Laptop } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
 import PillToggle from '@/shared/ui/PillToggle.vue'
@@ -90,17 +95,15 @@ const modeOptions = computed(() => {
   if (machineStore.machines.length || draft.value.executionMode === 'machine') modes.push('machine')
   return modes.map((value) => ({ value, label: executionModeLabel[value] }))
 })
-const modeHints: Record<ProviderExecutionMode, string> = {
-  server: '由本站服务器发送。',
-  client:
-    '由当前浏览器直接发送，目标需允许跨域访问（CORS）。Key 仅在页面内存中用于转发，请在可信设备上使用。',
-  machine:
-    '由所选电脑上的 mochy 发送，可访问其本机及局域网内的模型服务。电脑离线时改用下一个渠道，不会转由服务器发送。',
+const MODE_HINT_KEYS: Record<ProviderExecutionMode, PlainMessageKey> = {
+  server: 'settings.channels.whereHintServer',
+  client: 'settings.channels.whereHintClient',
+  machine: 'settings.channels.whereHintMachine',
 }
 const modeHint = computed(() =>
   draft.value.executionMode === 'client' && !clientSendingAvailable.value
-    ? '本站未启用浏览器发送，服务器将拒绝此方式；可保留原配置或改为服务器发送。'
-    : modeHints[draft.value.executionMode]
+    ? t('settings.channels.whereHintClientDisabled')
+    : t(MODE_HINT_KEYS[draft.value.executionMode])
 )
 const ready = (m: UserMachine) => modelRequestState(m) === 'ready'
 const chooseMode = (mode: ProviderExecutionMode) => {

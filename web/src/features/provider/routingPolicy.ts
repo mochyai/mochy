@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { RoutingPolicy, RoutingPolicyOverride } from './types'
 
 export interface ApiRoutingPolicy {
@@ -86,27 +87,138 @@ export const sameDurationDraft = (
 }
 
 export const STICKY_TTL_PRESETS = [
-  { value: 0, label: '关闭' },
-  { value: 300, label: '5 分钟（默认）', shortLabel: '5 分钟' },
-  { value: 900, label: '15 分钟', shortLabel: '15 分钟' },
-  { value: 1800, label: '30 分钟', shortLabel: '30 分钟' },
-  { value: 3600, label: '1 小时', shortLabel: '1 小时' },
+  {
+    value: 0,
+    get label() {
+      return t('settings.routing.off')
+    },
+  },
+  {
+    value: 300,
+    get label() {
+      return t('settings.routing.min5Default')
+    },
+    get shortLabel() {
+      return t('settings.routing.min5')
+    },
+  },
+  {
+    value: 900,
+    get label() {
+      return t('settings.routing.min15')
+    },
+    get shortLabel() {
+      return t('settings.routing.min15')
+    },
+  },
+  {
+    value: 1800,
+    get label() {
+      return t('settings.routing.min30')
+    },
+    get shortLabel() {
+      return t('settings.routing.min30')
+    },
+  },
+  {
+    value: 3600,
+    get label() {
+      return t('settings.routing.hour1')
+    },
+    get shortLabel() {
+      return t('settings.routing.hour1')
+    },
+  },
 ] as const
 
 export const SLOW_TTFT_PRESETS = [
-  { value: 0, label: '关闭' },
-  { value: 10, label: '10 秒', shortLabel: '10 秒' },
-  { value: 20, label: '20 秒（默认）', shortLabel: '20 秒' },
-  { value: 30, label: '30 秒', shortLabel: '30 秒' },
-  { value: 60, label: '60 秒', shortLabel: '60 秒' },
+  {
+    value: 0,
+    get label() {
+      return t('settings.routing.off')
+    },
+  },
+  {
+    value: 10,
+    get label() {
+      return t('settings.routing.sec10')
+    },
+    get shortLabel() {
+      return t('settings.routing.sec10')
+    },
+  },
+  {
+    value: 20,
+    get label() {
+      return t('settings.routing.sec20Default')
+    },
+    get shortLabel() {
+      return t('settings.routing.sec20')
+    },
+  },
+  {
+    value: 30,
+    get label() {
+      return t('settings.routing.sec30')
+    },
+    get shortLabel() {
+      return t('settings.routing.sec30')
+    },
+  },
+  {
+    value: 60,
+    get label() {
+      return t('settings.routing.sec60')
+    },
+    get shortLabel() {
+      return t('settings.routing.sec60')
+    },
+  },
 ] as const
 
 export const FIRST_FRAME_TIMEOUT_PRESETS = [
-  { value: 0, label: '关闭' },
-  { value: 60, label: '60 秒', shortLabel: '60 秒' },
-  { value: 120, label: '120 秒（默认）', shortLabel: '120 秒' },
-  { value: 180, label: '180 秒', shortLabel: '180 秒' },
-  { value: 300, label: '300 秒', shortLabel: '300 秒' },
+  {
+    value: 0,
+    get label() {
+      return t('settings.routing.off')
+    },
+  },
+  {
+    value: 60,
+    get label() {
+      return t('settings.routing.sec60')
+    },
+    get shortLabel() {
+      return t('settings.routing.sec60')
+    },
+  },
+  {
+    value: 120,
+    get label() {
+      return t('settings.routing.sec120Default')
+    },
+    get shortLabel() {
+      return t('settings.routing.sec120')
+    },
+  },
+  {
+    value: 180,
+    get label() {
+      return t('settings.routing.sec180')
+    },
+    get shortLabel() {
+      return t('settings.routing.sec180')
+    },
+  },
+  {
+    value: 300,
+    get label() {
+      return t('settings.routing.sec300')
+    },
+    get shortLabel() {
+      return t('settings.routing.sec300')
+    },
+  },
 ] as const
 
 const cloneDurationDraft = (v: DurationDraftValue): DurationDraftValue =>
@@ -236,15 +348,17 @@ const durationDraftProblem = (
   if (typeof value === 'number') {
     return validDuration(value, bounds)
       ? ''
-      : `${label}需为关闭（0）或 ${bounds.min}–${bounds.max} 秒`
+      : t('settings.routing.boundsError', { label, min: bounds.min, max: bounds.max })
   }
   const num = parseStrictInt(value.raw)
   if (Number.isNaN(num)) {
-    return allowMinutes ? '请输入有效的整数时长' : '请输入有效的整数秒数'
+    return allowMinutes
+      ? t('settings.routing.invalidIntDuration')
+      : t('settings.routing.invalidIntSeconds')
   }
   const sec = allowMinutes && value.unit === 'min' ? num * 60 : num
   if (!validDuration(sec, bounds)) {
-    return `${label}需为关闭（0）或 ${bounds.min}–${bounds.max} 秒`
+    return t('settings.routing.boundsError', { label, min: bounds.min, max: bounds.max })
   }
   return ''
 }
@@ -253,21 +367,21 @@ const durationDraftProblem = (
 export const routingPolicyProblem = (policy: RoutingPolicyDraft): string => {
   const stickyProblem = durationDraftProblem(
     policy.stickyTtlSec,
-    '缓存粘性窗口',
+    t('settings.routing.stickyLabel'),
     ROUTING_POLICY_BOUNDS.stickyTtlSec,
     true
   )
   if (stickyProblem) return stickyProblem
   const slowProblem = durationDraftProblem(
     policy.slowTtftSec,
-    '慢首字响应阈值',
+    t('settings.routing.slowTtftLabel'),
     ROUTING_POLICY_BOUNDS.slowTtftSec,
     false
   )
   if (slowProblem) return slowProblem
   const hardProblem = durationDraftProblem(
     policy.firstFrameTimeoutSec,
-    '首字超时红线',
+    t('settings.routing.firstFrameLabel'),
     ROUTING_POLICY_BOUNDS.firstFrameTimeoutSec,
     false
   )
@@ -279,26 +393,36 @@ export const routingPolicyProblem = (policy: RoutingPolicyDraft): string => {
     false
   )
   if (slow !== null && slow > 0 && hard !== null && hard > 0 && hard <= slow) {
-    return '首字超时红线须大于慢首字响应阈值'
+    return t('settings.routing.hardMustExceedSlow')
   }
   return ''
 }
 
 export const formatStickySec = (sec: number): string => {
-  if (sec === 0) return '关闭'
-  if (sec % 3600 === 0) return `${sec / 3600} 小时`
-  if (sec % 60 === 0) return `${sec / 60} 分钟`
-  return `${sec} 秒`
+  if (sec === 0) return t('settings.routing.off')
+  if (sec % 3600 === 0) return t('settings.routing.formatHours', { count: sec / 3600 })
+  if (sec % 60 === 0) return t('settings.routing.formatMinutes', { count: sec / 60 })
+  return t('settings.routing.formatSeconds', { count: sec })
 }
 
-export const formatTimeoutSec = (sec: number): string => (sec === 0 ? '关闭' : `${sec} 秒`)
+export const formatTimeoutSec = (sec: number): string =>
+  sec === 0 ? t('settings.routing.off') : t('settings.routing.formatSeconds', { count: sec })
 
 export const summarizeRoutingPolicy = (policy: RoutingPolicy): string => {
   const slow =
     policy.slowTtftSec === 0
-      ? '关闭'
-      : `${formatTimeoutSec(policy.slowTtftSec)}（${policy.slowTtftAuto ? '自动切换' : '提示手动切换'}）`
-  return `粘性 ${formatStickySec(policy.stickyTtlSec)} · 慢首字 ${slow} · 超时红线 ${formatTimeoutSec(policy.firstFrameTimeoutSec)}`
+      ? t('settings.routing.off')
+      : t('settings.routing.slowSummary', {
+          sec: formatTimeoutSec(policy.slowTtftSec),
+          action: policy.slowTtftAuto
+            ? t('settings.routing.autoSwitch')
+            : t('settings.routing.manualPrompt'),
+        })
+  return t('settings.routing.summary', {
+    sticky: formatStickySec(policy.stickyTtlSec),
+    slow,
+    hard: formatTimeoutSec(policy.firstFrameTimeoutSec),
+  })
 }
 
 /**
@@ -322,16 +446,22 @@ export const channelRoutingWarnings = (
   ) {
     if (valid.slowTtftSec !== undefined) {
       warnings.push(
-        `慢首字阈值（${formatTimeoutSec(eff.slowTtftSec)}）不小于继承的首字超时红线（${formatTimeoutSec(eff.firstFrameTimeoutSec)}），慢首字提示将不会生效，建议同时调大红线。`
+        t('settings.routing.warnSlowGeHard', {
+          slow: formatTimeoutSec(eff.slowTtftSec),
+          hard: formatTimeoutSec(eff.firstFrameTimeoutSec),
+        })
       )
     } else if (valid.firstFrameTimeoutSec !== undefined) {
       warnings.push(
-        `首字超时红线（${formatTimeoutSec(eff.firstFrameTimeoutSec)}）不大于继承的慢首字阈值（${formatTimeoutSec(eff.slowTtftSec)}），慢首字提示将不会生效，建议同时调小慢首字阈值或关闭。`
+        t('settings.routing.warnHardLeSlow', {
+          hard: formatTimeoutSec(eff.firstFrameTimeoutSec),
+          slow: formatTimeoutSec(eff.slowTtftSec),
+        })
       )
     }
   }
   if (manualChannelSwitch && ov.slowTtftAuto === true && eff.slowTtftSec > 0) {
-    warnings.push('全局「渠道切换」为手动模式，慢首字时仍仅提示手动切换，不会自动切换。')
+    warnings.push(t('settings.routing.warnManualMode'))
   }
   return warnings
 }

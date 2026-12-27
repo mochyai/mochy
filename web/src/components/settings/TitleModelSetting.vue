@@ -2,17 +2,17 @@
   <!-- The model used for background session title summarization. With title
        summarization off the row stays in place, veiled. -->
   <div class="min-w-0">
-    <span id="title-model-label" class="text-sm" :class="veiled ? 'text-ink-3' : 'text-ink'"
-      >标题总结模型</span
-    >
+    <span id="title-model-label" class="text-sm" :class="veiled ? 'text-ink-3' : 'text-ink'">{{
+      t('settings.titleModel.title')
+    }}</span>
     <!-- Both lines share one cell so toggling the switch never shifts rows below. -->
     <p class="mt-1 grid max-w-md text-xs">
-      <span class="col-start-1 row-start-1 text-ink-2" :style="veiled ? hidden : undefined"
-        >不选时默认跟随当前对话使用的模型。</span
-      >
-      <span class="col-start-1 row-start-1 text-ink-3" :style="veiled ? undefined : hidden"
-        >开启会话标题总结后可选</span
-      >
+      <span class="col-start-1 row-start-1 text-ink-2" :style="veiled ? hidden : undefined">{{
+        t('settings.titleModel.desc')
+      }}</span>
+      <span class="col-start-1 row-start-1 text-ink-3" :style="veiled ? undefined : hidden">{{
+        t('settings.titleModel.needEnabled')
+      }}</span>
     </p>
     <p v-if="problem" class="mt-1 flex items-center gap-1 text-xs ms-warn">
       <AlertCircle :size="12" class="shrink-0" aria-hidden="true" />
@@ -36,8 +36,8 @@
     :model-value="titleSummaryModel"
     :open="picking"
     :world="world"
-    title="选择标题总结模型"
-    empty-label="默认（跟随对话模型）"
+    :title="t('settings.titleModel.pickerTitle')"
+    :empty-label="t('settings.memoryModel.emptyFollowChat')"
     :filter="outputsText"
     @update:model-value="pick"
     @close="picking = false"
@@ -48,6 +48,7 @@
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { AlertCircle, ChevronRight } from '@/shared/icons'
+import { t } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { modelNameOf } from '@/features/settings/agents/agentRules'
 import { useModelWorld } from '@/features/settings/models/useModelWorld'
@@ -69,11 +70,13 @@ const problem = computed(() => {
     return ''
   }
   const entry = world.value.catalog.find((m) => m.id === titleSummaryModel.value)
-  if (entry && !outputsText(entry)) return '该模型不支持文本生成，请重新选择'
+  if (entry && !outputsText(entry)) return t('settings.titleModel.notSupported')
   return sendProblem(world.value, titleSummaryModel.value)
 })
 const shown = computed(() =>
-  titleSummaryModel.value ? modelNameOf(world.value, titleSummaryModel.value) : '默认'
+  titleSummaryModel.value
+    ? modelNameOf(world.value, titleSummaryModel.value)
+    : t('settings.memoryModel.default')
 )
 
 const picking = ref(false)

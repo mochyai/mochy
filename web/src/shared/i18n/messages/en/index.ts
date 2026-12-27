@@ -7,6 +7,9 @@ import { enCommon } from './common'
 import { enExperience } from './experience'
 import { enLayout } from './layout'
 import { enSettings } from './settings'
+import { enSettingsAgents } from './settingsAgents'
+import { enSettingsChannels } from './settingsChannels'
+import { enSettingsModels } from './settingsModels'
 import { enTools } from './tools'
 
 export const en: Record<MessageKey, string> = {
@@ -15,6 +18,9 @@ export const en: Record<MessageKey, string> = {
   ...enLayout,
   ...enExperience,
   ...enSettings,
+  ...enSettingsChannels,
+  ...enSettingsModels,
+  ...enSettingsAgents,
   ...enChat,
   ...enChatSession,
   ...enChatUi,

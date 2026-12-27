@@ -31,7 +31,7 @@
         :class="customOpen && 'is-active'"
         @click="openCustom"
       >
-        自定义
+        {{ t('settings.routing.custom') }}
       </button>
     </div>
 
@@ -51,13 +51,13 @@
       />
       <PillToggle
         v-if="allowMinutes"
-        :aria-label="unitLabel"
+        :aria-label="resolvedUnitLabel"
         :model-value="unit"
         :options="unitChoices"
         :disabled="busy"
         @update:model-value="changeUnit($event as DurationUnit)"
       />
-      <span v-else class="text-xs text-ink-2">秒</span>
+      <span v-else class="text-xs text-ink-2">{{ t('settings.routing.unitSec') }}</span>
       <button
         v-if="applyMode"
         type="button"
@@ -65,15 +65,18 @@
         :disabled="busy"
         @click="applyCustom"
       >
-        应用
+        {{ t('settings.routing.apply') }}
       </button>
-      <span class="text-xs text-ink-3">{{ bounds.min }}–{{ bounds.max }} 秒</span>
+      <span class="text-xs text-ink-3">{{
+        t('settings.routing.rangeSeconds', { min: bounds.min, max: bounds.max })
+      }}</span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import {
   isRawDurationDraft,
@@ -116,19 +119,16 @@ const props = withDefaults(
     allowMinutes: false,
     applyMode: false,
     customFallback: undefined,
-    unitLabel: '时长单位',
+    unitLabel: undefined,
     busy: false,
   }
 )
 
+const resolvedUnitLabel = computed(() => props.unitLabel ?? t('settings.routing.unitLabel'))
+
 const emit = defineEmits<{
   (e: 'update:modelValue', value: DurationDraftValue): void
 }>()
-
-const unitOptions: PillOption[] = [
-  { value: 'sec', label: '秒' },
-  { value: 'min', label: '分钟' },
-]
 
 const fallbackSeconds = computed(() => props.customFallback ?? props.bounds.min)
 
@@ -137,7 +137,7 @@ const unit = ref<DurationUnit>('sec')
 const inputText = ref('')
 const applyInvalid = ref(false)
 // Minutes hold positive whole numbers only, so nonempty seconds inputs that
-// cannot convert cleanly to positive whole minutes stay in 秒.
+// cannot convert cleanly to positive whole minutes stay in sec.
 const minutesUnavailable = computed(() => {
   if (unit.value !== 'sec') return false
   const raw = inputText.value.trim()
@@ -145,9 +145,10 @@ const minutesUnavailable = computed(() => {
   const sec = parseStrictInt(raw)
   return Number.isNaN(sec) || sec <= 0 || sec % 60 !== 0
 })
-const unitChoices = computed<PillOption[]>(() =>
-  unitOptions.map((o) => (o.value === 'min' ? { ...o, disabled: minutesUnavailable.value } : o))
-)
+const unitChoices = computed<PillOption[]>(() => [
+  { value: 'sec', label: t('settings.routing.unitSec') },
+  { value: 'min', label: t('settings.routing.unitMin'), disabled: minutesUnavailable.value },
+])
 
 const isPreset = (value: DurationDraftValue): value is number =>
   typeof value === 'number' && props.presets.some((p) => p.value === value)

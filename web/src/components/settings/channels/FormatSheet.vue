@@ -5,13 +5,16 @@
   <BaseDialog :is-open="open" max-width="md:max-w-lg" @close="$emit('close')">
     <div class="flex max-h-[85vh] flex-col">
       <div class="px-5 pt-3 pb-2">
-        <h3 class="text-base font-medium text-ink">接口格式</h3>
+        <h3 class="text-base font-medium text-ink">{{ t('settings.channels.apiFormat') }}</h3>
         <p class="mt-1 text-xs leading-5 text-ink-3">
-          选择渠道支持的请求格式。多数中转站与官方 API 选择 OpenAI
-          兼容即可；选择多个时，各模型可分别指定。若中转站某格式的路径与官方不同，点击其地址单独设置。
+          {{ t('settings.channels.formatSheetDesc') }}
         </p>
       </div>
-      <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-2" role="group" aria-label="接口格式">
+      <div
+        class="min-h-0 flex-1 overflow-y-auto px-3 pb-2"
+        role="group"
+        :aria-label="t('settings.channels.apiFormat')"
+      >
         <div v-for="f in choices" :key="f" class="format" :class="model.includes(f) && 'is-on'">
           <div class="ms-row">
             <button
@@ -33,14 +36,16 @@
                 >
               </span>
             </button>
-            <span v-if="model[0] === f" class="ms-chip">默认</span>
+            <span v-if="model[0] === f" class="ms-chip">{{
+              t('settings.channels.defaultChip')
+            }}</span>
             <button
               v-else-if="model.includes(f)"
               type="button"
               class="ms-link shrink-0 px-1"
               @click="makeDefault(f)"
             >
-              设为默认
+              {{ t('settings.channels.setAsDefault') }}
             </button>
           </div>
 
@@ -51,13 +56,17 @@
               class="format-url"
               :class="statusOf(f)"
               :aria-expanded="expanded === f"
-              :aria-label="`${formatLabel(f)} 的请求地址`"
+              :aria-label="t('settings.channels.formatRequestUrlAria', { format: formatLabel(f) })"
               @click="expanded = expanded === f ? null : f"
             >
               <AlertCircle v-if="statusOf(f)" :size="12" class="shrink-0" />
-              <span class="format-url-text">{{ addressOf(f) || '请先填写 Base URL' }}</span>
+              <span class="format-url-text">{{
+                addressOf(f) || t('settings.channels.epFillBaseFirst')
+              }}</span>
               <span v-if="endpoints[f]" class="ms-chip !text-label-sm">{{
-                endpoints[f]!.mode === 'full' ? '完整端点' : '自定义 Base URL'
+                endpoints[f]!.mode === 'full'
+                  ? t('settings.channels.epModeFull')
+                  : t('settings.channels.epModeBase')
               }}</span>
               <ChevronDown
                 :size="14"
@@ -80,7 +89,9 @@
         </div>
       </div>
       <div class="flex justify-end border-t border-line px-5 py-3">
-        <button type="button" class="ms-btn ms-btn-primary" @click="$emit('close')">完成</button>
+        <button type="button" class="ms-btn ms-btn-primary" @click="$emit('close')">
+          {{ t('settings.channels.done') }}
+        </button>
       </div>
     </div>
   </BaseDialog>
@@ -88,6 +99,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { AlertCircle, Check, ChevronDown } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'

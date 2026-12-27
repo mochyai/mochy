@@ -11,8 +11,8 @@
         :value="query"
         class="ms-input surface-input !pl-9"
         type="search"
-        placeholder="搜索模型"
-        aria-label="搜索模型"
+        :placeholder="t('settings.channels.searchModels')"
+        :aria-label="t('settings.channels.searchModels')"
         @input="$emit('update:query', ($event.target as HTMLInputElement).value)"
       />
     </div>
@@ -20,7 +20,7 @@
       ref="list"
       class="ms-rows relative max-h-60 overflow-y-auto"
       role="radiogroup"
-      aria-label="关联模型"
+      :aria-label="t('settings.channels.linkedModelGroup')"
       @keydown="rovingKey"
     >
       <template v-if="create">
@@ -34,14 +34,18 @@
         >
           <span class="create-slot" aria-hidden="true"><Plus :size="14" /></span>
           <span class="ms-row-main">
-            <span class="ms-row-title"><span class="create-title">新建模型</span></span>
+            <span class="ms-row-title"
+              ><span class="create-title">{{ t('settings.channels.createModel') }}</span></span
+            >
             <span class="ms-row-sub"
-              ><span>以 {{ create }} 为 ID</span></span
+              ><span>{{ t('settings.channels.createModelWithId', { id: create }) }}</span></span
             >
           </span>
           <Check v-if="model === NEW" :size="16" class="text-primary" />
         </button>
-        <div v-if="matches.length" class="ms-group-title px-2 pt-2 pb-1">已有模型</div>
+        <div v-if="matches.length" class="ms-group-title px-2 pt-2 pb-1">
+          {{ t('settings.channels.existingModels') }}
+        </div>
       </template>
       <button
         v-for="m in matches"
@@ -68,6 +72,7 @@ export const NEW = '\0new'
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { Check, Plus, Search } from '@/shared/icons'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useModelCatalogStore } from '@/features/provider'

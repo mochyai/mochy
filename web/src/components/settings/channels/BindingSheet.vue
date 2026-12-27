@@ -20,21 +20,31 @@
               autocomplete="off"
               spellcheck="false"
               enterkeyhint="done"
-              aria-label="渠道内 ID"
+              :aria-label="t('settings.channels.channelIdAria')"
               @keydown.enter.prevent="commitRename"
               @keydown.esc.prevent.stop="renaming = false"
               @blur="commitRename"
             />
-            <button v-else type="button" class="name" title="修改渠道内 ID" @click="startRename">
+            <button
+              v-else
+              type="button"
+              class="name"
+              :title="t('settings.channels.editChannelIdTitle')"
+              @click="startRename"
+            >
               <span class="truncate">{{ id }}</span>
               <PencilLine :size="13" class="shrink-0 text-ink-3" aria-hidden="true" />
             </button>
           </h3>
           <p class="truncate text-xs text-ink-3">
             {{ provider.name }} ·
-            <template v-if="target === NEW">新建模型 {{ modelName(id) }}</template>
-            <template v-else-if="target">关联 {{ modelName(target) }}</template>
-            <span v-else class="text-warn-ink">未关联模型</span>
+            <template v-if="target === NEW">{{
+              t('settings.channels.newModelNamed', { name: modelName(id) })
+            }}</template>
+            <template v-else-if="target">{{
+              t('settings.channels.linkedModelNamed', { name: modelName(target) })
+            }}</template>
+            <span v-else class="text-warn-ink">{{ t('settings.channels.unlinkedModel') }}</span>
           </p>
         </div>
       </div>
@@ -45,10 +55,13 @@
           v-if="!target"
           class="mx-2 mb-3 flex items-start gap-2 rounded-lg bg-[color-mix(in_oklch,var(--warn)_10%,transparent)] px-3 py-2 text-xs leading-5 text-warn-ink"
         >
-          <AlertCircle :size="14" class="mt-0.5 shrink-0" />未关联模型的 ID
-          在聊天中不可选。请关联已有模型或新建。
+          <AlertCircle :size="14" class="mt-0.5 shrink-0" />{{
+            t('settings.channels.unlinkedBanner')
+          }}
         </p>
-        <div class="ms-group-head"><span class="ms-group-title">关联模型</span></div>
+        <div class="ms-group-head">
+          <span class="ms-group-title">{{ t('settings.channels.linkedModelGroup') }}</span>
+        </div>
         <ModelChoice
           v-model="target"
           :query="query"
@@ -58,10 +71,12 @@
         />
 
         <template v-if="provider.supportedFormats.length > 1">
-          <div class="ms-group-head mt-4"><span class="ms-group-title">接口格式</span></div>
+          <div class="ms-group-head mt-4">
+            <span class="ms-group-title">{{ t('settings.channels.apiFormat') }}</span>
+          </div>
           <div class="px-2">
             <PillToggle
-              aria-label="接口格式"
+              :aria-label="t('settings.channels.apiFormat')"
               :model-value="format"
               :options="formatOptions"
               @update:model-value="pickedFormat = String($event)"
@@ -73,17 +88,19 @@
       <p v-if="error" role="alert" class="ms-error px-5 pb-2">{{ error }}</p>
       <div class="flex items-center gap-2 border-t border-line px-5 py-3">
         <button type="button" class="ms-btn ms-btn-ghost-danger" :disabled="busy" @click="remove">
-          从渠道移除
+          {{ t('settings.channels.removeFromChannel') }}
         </button>
         <span class="flex-1" />
-        <button type="button" class="ms-btn ms-btn-ghost" @click="$emit('close')">取消</button>
+        <button type="button" class="ms-btn ms-btn-ghost" @click="$emit('close')">
+          {{ t('settings.ui.cancel') }}
+        </button>
         <button
           type="button"
           class="ms-btn ms-btn-primary"
           :disabled="!!idProblem || busy"
           @click="save"
         >
-          保存
+          {{ t('settings.ui.save') }}
         </button>
       </div>
     </div>
@@ -92,6 +109,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { AlertCircle, PencilLine } from '@/shared/icons'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import PillToggle from '@/shared/ui/PillToggle.vue'
@@ -205,7 +223,7 @@ const save = async () => {
     })
     emit('close')
   } catch (err) {
-    error.value = errorText('未能保存', err)
+    error.value = errorText(t('settings.channels.saveFailed'), err)
   } finally {
     busy.value = false
   }
@@ -217,15 +235,20 @@ const remove = async () => {
   const key = bindingKey(b)
   const parts = [
     b.modelId
-      ? `${modelName(b.modelId)} 将不再通过 ${props.provider.name} 发送`
-      : `${props.provider.name} 将不再提供此 ID`,
+      ? t('settings.channels.removeBindingBodyLinked', {
+          model: modelName(b.modelId),
+          channel: props.provider.name,
+        })
+      : t('settings.channels.removeBindingBodyUnlinked', { channel: props.provider.name }),
   ]
   if (b.overrideApiId && b.modelId)
-    parts.push(`自定义的渠道内 ID ${key} 不会保留，重新添加时需再次填写`)
+    parts.push(t('settings.channels.removeBindingOverrideNote', { key }))
   const ok = await confirmAction({
-    title: `从渠道移除 ${key}？`,
-    body: `${parts.join('；')}。模型本身不受影响。`,
-    confirm: '移除',
+    title: t('settings.channels.removeBindingTitle', { key }),
+    body: t('settings.channels.removeBindingBody', {
+      detail: parts.join(t('common.commaSep')),
+    }),
+    confirm: t('settings.channels.removeConfirm'),
     danger: true,
   })
   if (!ok || props.binding !== b) return
@@ -235,7 +258,7 @@ const remove = async () => {
     await providerStore.removeBinding(props.provider.id, key)
     emit('close')
   } catch (err) {
-    error.value = errorText('未能移除', err)
+    error.value = errorText(t('settings.channels.removeFailed'), err)
   } finally {
     busy.value = false
   }

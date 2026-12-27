@@ -9,7 +9,7 @@
     <span
       v-if="loading && !value"
       class="ms-skeleton my-1 h-6 w-24 rounded-md"
-      aria-label="正在读取"
+      :aria-label="t('settings.ui.reading')"
     />
     <span v-else class="ms-balance-value tabular-nums">{{ value || '—' }}</span>
     <slot />
@@ -17,6 +17,8 @@
 </template>
 
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
+
 defineProps<{
   title: string
   /** The amount as shown (¥79.37); '' when it could not be read. */

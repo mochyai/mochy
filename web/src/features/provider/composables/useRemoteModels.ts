@@ -2,34 +2,36 @@ import { computed, ref, onScopeDispose } from 'vue'
 import { ChannelReadError, listedModels } from '../api/fetchProviderModels'
 import { probeChannel } from '../api/providerApi'
 import { normalizeApiError } from '@/shared/api/errors'
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import type { ChannelModel, ProbeError, ProbeResult, ProbeTarget } from '../types'
 
-const probeErrorText: Record<ProbeError['kind'], string> = {
-  auth: '渠道拒绝了 Key，请检查或更换 Key',
-  network: '连不上渠道的服务器',
-  region: '渠道不接受来自服务器所在地区的请求',
-  quota: 'Key 有效，但余额不足',
-  http: '渠道返回了错误',
+const PROBE_ERROR_KEYS: Record<ProbeError['kind'], PlainMessageKey> = {
+  auth: 'settings.provider.probeAuth',
+  network: 'settings.provider.probeNetwork',
+  region: 'settings.provider.probeRegion',
+  quota: 'settings.provider.probeQuota',
+  http: 'settings.provider.probeHttp',
 }
 
 /** What a failed read of a channel's model list says to the user. */
 export function remoteModelsError(error: unknown): string {
   if (error instanceof ChannelReadError) {
     const { kind, status } = error.probe
+    const base = t(PROBE_ERROR_KEYS[kind])
     return kind === 'http' && status
-      ? `${probeErrorText.http}（HTTP ${status}）`
-      : probeErrorText[kind]
+      ? t('settings.provider.probeHttpStatus', { base, status })
+      : base
   }
   const normalized = normalizeApiError(error)
   switch (normalized.kind) {
     case 'network':
-      return '网络连接失败，请稍后再试'
+      return t('settings.provider.remoteNetwork')
     case 'timeout':
-      return '请求超时，请稍后再试'
+      return t('settings.provider.remoteTimeout')
     case 'forbidden':
-      return '没有访问权限'
+      return t('settings.provider.remoteForbidden')
     default:
-      return normalized.message || '获取模型列表失败'
+      return normalized.message || t('settings.provider.remoteFetchFailed')
   }
 }
 

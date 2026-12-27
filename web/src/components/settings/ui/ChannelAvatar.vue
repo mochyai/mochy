@@ -77,8 +77,8 @@ const vendors: [RegExp, string][] = [
   [/gemini|googleapis|google/, 'gemini'],
   [/moonshot|kimi/, 'kimi'],
   [/minimax/, 'minimax'],
-  [/dashscope|aliyun|qwen|通义|百炼/, 'qwen'],
-  [/bigmodel|zhipu|智谱/, 'glm'],
+  [/dashscope|aliyun|qwen|通义|百炼/, 'qwen'], // i18n-match
+  [/bigmodel|zhipu|智谱/, 'glm'], // i18n-match
   [/x\.ai|grok/, 'grok'],
 ]
 const art = computed(() => {

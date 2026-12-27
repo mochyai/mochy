@@ -4,7 +4,9 @@
   <BaseDialog :is-open="open" max-width="md:max-w-sm" :labelledby="titleId" @close="$emit('close')">
     <div class="flex max-h-[80vh] flex-col">
       <div class="px-5 pt-3 pb-3">
-        <h3 :id="titleId" class="text-base font-medium text-ink">{{ title || '选择模型' }}</h3>
+        <h3 :id="titleId" class="text-base font-medium text-ink">
+          {{ title || t('settings.agents.pickModelTitle') }}
+        </h3>
         <div class="relative mt-3">
           <Search
             :size="14"
@@ -14,15 +16,15 @@
             v-model="query"
             class="ms-input surface-input !pl-9"
             type="search"
-            placeholder="搜索模型"
-            aria-label="搜索模型"
+            :placeholder="t('settings.agents.searchModelsPlaceholder')"
+            :aria-label="t('settings.agents.searchModelsPlaceholder')"
           />
         </div>
       </div>
       <div
         class="min-h-0 flex-1 overflow-y-auto px-3 pb-4"
         role="listbox"
-        aria-label="模型"
+        :aria-label="t('settings.agents.modelsListAria')"
         @keydown="rovingKey"
       >
         <div class="ms-rows">
@@ -69,7 +71,7 @@
           </button>
         </div>
         <p v-if="!matches.length && !showEmpty" class="px-3 py-8 text-center text-xs text-ink-3">
-          {{ query.trim() ? '没有匹配的模型' : '还没有模型。' }}
+          {{ query.trim() ? t('settings.agents.noMatchingModels') : t('settings.agents.noModels') }}
         </p>
       </div>
     </div>
@@ -79,6 +81,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { AlertCircle, Check, Search } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import type { CatalogModel } from '@/features/provider'
@@ -99,6 +102,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'update:modelValue', id: string): void }>()
 
+const { t } = useI18n()
 const titleId = useId()
 const query = ref('')
 watch(

@@ -6,6 +6,9 @@ import { zhCommon } from './common'
 import { zhExperience } from './experience'
 import { zhLayout } from './layout'
 import { zhSettings } from './settings'
+import { zhSettingsAgents } from './settingsAgents'
+import { zhSettingsChannels } from './settingsChannels'
+import { zhSettingsModels } from './settingsModels'
 import { zhTools } from './tools'
 
 type AssertDisjoint<
@@ -27,6 +30,9 @@ const _assertUniqueKeys: AssertDisjoint<
     typeof zhLayout,
     typeof zhExperience,
     typeof zhSettings,
+    typeof zhSettingsChannels,
+    typeof zhSettingsModels,
+    typeof zhSettingsAgents,
     typeof zhChat,
     typeof zhChatSession,
     typeof zhChatUi,
@@ -41,6 +47,9 @@ export const zhCN = {
   ...zhLayout,
   ...zhExperience,
   ...zhSettings,
+  ...zhSettingsChannels,
+  ...zhSettingsModels,
+  ...zhSettingsAgents,
   ...zhChat,
   ...zhChatSession,
   ...zhChatUi,

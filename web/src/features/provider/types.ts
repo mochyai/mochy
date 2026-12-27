@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { ImageCapabilities, ModelModalities } from '@/shared/models/imageCapabilities'
 
 export interface ProviderPriorityEntry {
@@ -81,9 +82,15 @@ export interface ProviderModelBinding {
 export type ProviderExecutionMode = 'server' | 'client' | 'machine'
 
 export const executionModeLabel: Record<ProviderExecutionMode, string> = {
-  server: '服务端',
-  client: '当前浏览器',
-  machine: '我的电脑',
+  get server() {
+    return t('settings.provider.execServer')
+  },
+  get client() {
+    return t('settings.provider.execClient')
+  },
+  get machine() {
+    return t('settings.provider.execMachine')
+  },
 }
 
 // How a provider's requests are sent: from where, and whether stored images
@@ -212,8 +219,12 @@ export const officialChannelExhausted = (ch: OfficialChannel): boolean =>
 export type RouteHopReason = 'machine_unavailable' | 'client_executor_unavailable'
 
 export const routeHopReasonLabel: Record<RouteHopReason, string> = {
-  machine_unavailable: '电脑离线或客户端过旧',
-  client_executor_unavailable: '当前浏览器未连接',
+  get machine_unavailable() {
+    return t('settings.provider.hopMachineUnavailable')
+  },
+  get client_executor_unavailable() {
+    return t('settings.provider.hopClientUnavailable')
+  },
 }
 
 /** One channel the next request for a model would try, in order. */

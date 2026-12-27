@@ -4,7 +4,9 @@
   <BaseDialog :is-open="open" max-width="md:max-w-md" :labelledby="titleId" @close="close">
     <div class="flex max-h-[80vh] flex-col">
       <div class="px-5 pt-3 pb-3">
-        <h3 :id="titleId" class="text-base font-medium text-ink">{{ channel.name }} 的渠道内 ID</h3>
+        <h3 :id="titleId" class="text-base font-medium text-ink">
+          {{ t('settings.models.channelIdSheetTitle', { name: channel.name }) }}
+        </h3>
         <!-- Search and free entry in one: led by the glass while empty, then by the typed ID's icon,
              outside the field as other model ID fields are. -->
         <div class="mt-3 flex items-center gap-2">
@@ -20,8 +22,12 @@
             autocomplete="off"
             spellcheck="false"
             enterkeyhint="done"
-            :placeholder="unread ? '输入渠道内 ID' : '搜索或输入渠道内 ID'"
-            aria-label="搜索或输入渠道内 ID"
+            :placeholder="
+              unread
+                ? t('settings.models.channelIdInputPlaceholder')
+                : t('settings.models.channelIdSearchPlaceholder')
+            "
+            :aria-label="t('settings.models.channelIdSearchPlaceholder')"
             @keydown.enter.prevent="typed && !typed.heldBy && pick(typed.id)"
             @keydown.down.prevent="focusList"
           />
@@ -33,25 +39,25 @@
           <span class="ms-unread-icon" aria-hidden="true"><AlertCircle :size="18" /></span>
           <p class="text-sm font-medium text-ink">{{ unread.title }}</p>
           <p v-if="unread.detail" class="ms-hint">{{ unread.detail }}</p>
-          <p class="ms-hint">可在上方直接输入渠道内 ID。</p>
+          <p class="ms-hint">{{ t('settings.models.channelIdDirectHint') }}</p>
           <button
             v-if="unread.retry"
             type="button"
             class="ms-btn ms-btn-quiet mt-2"
             @click="$emit('retry')"
           >
-            <RefreshCw :size="14" />重试
+            <RefreshCw :size="14" />{{ t('settings.models.retry') }}
           </button>
         </div>
         <p v-else-if="list?.loading" class="ms-group-title px-2 pb-1" aria-live="polite">
-          正在读取 {{ hostName(channel.baseUrl) }} 的模型…
+          {{ t('settings.models.loadingChannelModels', { host: hostName(channel.baseUrl) }) }}
         </p>
 
         <div
           ref="listEl"
           class="ms-rows"
           role="listbox"
-          :aria-label="`${channel.name} 的渠道内 ID`"
+          :aria-label="t('settings.models.channelIdSheetTitle', { name: channel.name })"
           @keydown="rovingKey"
         >
           <button
@@ -71,13 +77,16 @@
             <span class="ms-row-main">
               <span class="ms-row-title">
                 <span v-if="o.typed"
-                  >使用「<span class="font-mono">{{ o.id }}</span
-                  >」</span
+                  >{{ t('settings.models.useTypedIdPrefix')
+                  }}<span class="font-mono">{{ o.id }}</span
+                  >{{ t('settings.models.useTypedIdSuffix') }}</span
                 >
                 <span v-else class="font-mono !text-code">{{ o.id }}</span>
               </span>
               <span v-if="o.heldBy" class="ms-row-sub"
-                ><span>已用于 {{ modelName(o.heldBy) }}</span></span
+                ><span>{{
+                  t('settings.models.usedByModel', { name: modelName(o.heldBy) })
+                }}</span></span
               >
             </span>
             <Check v-if="!o.typed && o.id === modelValue" :size="16" class="text-primary" />
@@ -87,7 +96,7 @@
           v-if="!shown.length && !unread && !list?.loading"
           class="px-3 py-8 text-center text-xs text-ink-3"
         >
-          此渠道未列出模型，可在上方直接输入。
+          {{ t('settings.models.channelListedNone') }}
         </p>
       </div>
     </div>
@@ -107,6 +116,7 @@ export interface ChannelList {
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { AlertCircle, Check, RefreshCw, Search } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useModelCatalogStore, type Provider } from '@/features/provider'
@@ -130,6 +140,7 @@ const emit = defineEmits<{
   (e: 'retry'): void
 }>()
 
+const { t } = useI18n()
 const titleId = useId()
 const modelName = useModelCatalogStore().modelName
 const query = ref('')

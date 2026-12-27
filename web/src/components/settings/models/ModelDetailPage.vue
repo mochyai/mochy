@@ -70,7 +70,9 @@
       :can-probe="probeableChannels.length > 0"
       :probing-limits="probingLimits"
       :probe-status="probeStatus"
-      :probe-label="creating ? '从已选渠道探测' : '从已绑定渠道探测'"
+      :probe-label="
+        creating ? t('settings.models.probeFromSelected') : t('settings.models.probeFromBound')
+      "
       :official-template="officialTemplate"
       @probe="probeFromChannels"
     />
@@ -78,7 +80,7 @@
     <section v-if="model" class="ms-group">
       <p v-if="removeError" role="alert" class="ms-error mx-2 mb-2">{{ removeError }}</p>
       <button type="button" class="ms-btn ms-btn-lg ms-btn-danger" @click="remove">
-        <Trash2 :size="16" />删除模型
+        <Trash2 :size="16" />{{ t('settings.models.deleteButton') }}
       </button>
     </section>
 
@@ -86,11 +88,13 @@
          the bar holds compaction, reference spec, window, thinking ladder, and instructions. -->
     <SaveBar
       :shown="creating || dirty"
-      :label="creating ? '添加模型' : '未保存的修改'"
-      :message="blocker || (creating ? '添加模型' : '有未保存的修改')"
+      :label="creating ? t('settings.models.addModel') : t('settings.models.unsavedLabel')"
+      :message="
+        blocker || (creating ? t('settings.models.addModel') : t('settings.models.unsavedMessage'))
+      "
       :error="error"
-      :save-label="creating ? '添加' : '保存'"
-      :cancel-label="creating ? '取消' : '放弃'"
+      :save-label="creating ? t('settings.models.addAction') : t('settings.models.save')"
+      :cancel-label="creating ? t('settings.models.cancel') : t('settings.models.discard')"
       :disabled="!!blocker || saving"
       @save="save"
       @cancel="creating ? cancel() : reset()"
@@ -99,7 +103,7 @@
 
   <div v-else class="ms-body">
     <p class="px-3 py-8 text-center text-sm text-ink-3">
-      {{ catalog.syncing ? '正在加载…' : '此模型不存在或已删除。' }}
+      {{ catalog.syncing ? t('settings.models.loading') : t('settings.models.notFoundOrDeleted') }}
     </p>
   </div>
 </template>
@@ -108,6 +112,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Trash2 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { isPureImageModel } from '@/shared/models/imageCapabilities'
 import {
   channelIdProblem,
@@ -145,6 +150,7 @@ import { useModelChannelTools } from './useModelChannelTools'
 const props = defineProps<{ id?: string }>()
 const creating = computed(() => !props.id)
 
+const { t } = useI18n()
 const nav = useSettingsNav()
 const catalog = useModelCatalogStore()
 const providerStore = useProviderStore()
@@ -314,7 +320,7 @@ const onSaveCard = async (payload: { name: string; description: string }) => {
     saved.value = JSON.stringify(snapshot)
     cardHeaderRef.value?.finishEdit()
   } catch (err) {
-    cardSaveError.value = errorText('未能保存', err)
+    cardSaveError.value = errorText(t('settings.models.saveFailed'), err)
   } finally {
     cardSaving.value = false
   }
@@ -417,17 +423,17 @@ const idProblem = computed(() =>
 )
 const advSectionRef = ref<InstanceType<typeof ModelAdvancedSection> | null>(null)
 const blocker = computed(() => {
-  if (creating.value && !draft.value.id) return '填写模型 ID 后可添加'
-  if (windowPromoted.value && !validWindow.value) return '请填写上下文窗口'
+  if (creating.value && !draft.value.id) return t('settings.models.blockerNeedId')
+  if (windowPromoted.value && !validWindow.value) return t('settings.models.blockerNeedWindow')
   if (
     idProblem.value ||
     windowInvalid.value ||
     customProblem.value ||
     !(advSectionRef.value?.valid() ?? true)
   )
-    return '请修正上方标红的项'
+    return t('settings.models.blockerFixHighlighted')
   if (pickedChannels.value.some((p) => channelIdProblem(p, apiIdOf(p))))
-    return '请修正所选渠道的渠道内 ID'
+    return t('settings.models.blockerFixChannelIds')
   return ''
 })
 
@@ -461,7 +467,7 @@ const update = async () => {
     })
     reset()
   } catch (err) {
-    error.value = errorText('未能保存', err)
+    error.value = errorText(t('settings.models.saveFailed'), err)
   } finally {
     saving.value = false
   }
@@ -494,7 +500,7 @@ const create = async () => {
     }
   } catch (err) {
     saving.value = false
-    return (error.value = errorText('未能添加模型', err))
+    return (error.value = errorText(t('settings.models.addFailed'), err))
   }
   const failed: string[] = []
   for (const p of pickedChannels.value) {
@@ -508,7 +514,9 @@ const create = async () => {
   }
   saving.value = false
   if (failed.length) {
-    error.value = `模型已添加，未能添加到 ${failed.join('、')}，可重试`
+    error.value = t('settings.models.addedPartialFailed', {
+      names: failed.join(t('common.listSep')),
+    })
     return
   }
   done.value = true
@@ -526,13 +534,22 @@ const remove = async () => {
   const channels = providerStore.providers.filter((p) => p.bindings.some((b) => b.modelId === m.id))
   const users = agents.value.filter((a) => a.model === m.id)
   const parts: string[] = []
-  if (channels.length) parts.push(`${channels.length} 个渠道中关联此模型的 ID 将保留为未关联`)
+  if (channels.length)
+    parts.push(t('settings.models.deleteDetailChannels', { count: channels.length }))
   if (users.length)
-    parts.push(`${users.map((a) => a.name).join('、')} 使用此模型，删除后需重新选择`)
+    parts.push(
+      t('settings.models.deleteDetailAgents', {
+        names: users.map((a) => a.name).join(t('common.listSep')),
+      })
+    )
   const ok = await confirmAction({
-    title: `删除「${m.name}」？`,
-    body: parts.length ? `${parts.join('；')}。` : '此模型未配置渠道，也未被 Agent 使用。',
-    confirm: '删除模型',
+    title: t('settings.models.deleteConfirmTitle', { name: m.name }),
+    body: parts.length
+      ? t('settings.models.deleteDetailSuffix', {
+          details: parts.join(t('settings.models.deleteJoinSep')),
+        })
+      : t('settings.models.deleteDetailUnused'),
+    confirm: t('settings.models.deleteButton'),
     danger: true,
   })
   if (!ok) return
@@ -544,7 +561,7 @@ const remove = async () => {
     nav.up()
   } catch (err) {
     done.value = false
-    removeError.value = errorText('未能删除模型', err)
+    removeError.value = errorText(t('settings.models.deleteFailed'), err)
   }
 }
 </script>

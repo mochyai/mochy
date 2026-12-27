@@ -2,9 +2,11 @@
   <!-- Global fallback image model for Agent generate_image calls when the tool call
        does not specify one. -->
   <div class="min-w-0">
-    <span id="image-model-label" class="text-sm text-ink">默认画图模型</span>
+    <span id="image-model-label" class="text-sm text-ink">{{
+      t('settings.imageModel.title')
+    }}</span>
     <p class="mt-1 max-w-md text-xs text-ink-2">
-      Agent 画图时默认使用的模型；留空则自动选用首个可用模型。
+      {{ t('settings.imageModel.desc') }}
     </p>
     <p v-if="problem" class="mt-1 flex items-center gap-1 text-xs ms-warn">
       <AlertCircle :size="12" class="shrink-0" aria-hidden="true" />
@@ -27,9 +29,9 @@
     :model-value="defaultImageModel"
     :open="picking"
     :world="world"
-    title="选择默认画图模型"
-    empty-label="自动"
-    empty-hint="自动选用首个可用的画图模型"
+    :title="t('settings.imageModel.pickerTitle')"
+    :empty-label="t('settings.imageModel.auto')"
+    :empty-hint="t('settings.imageModel.autoHint')"
     :filter="outputsImage"
     @update:model-value="pick"
     @close="picking = false"
@@ -40,6 +42,7 @@
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { AlertCircle, ChevronRight } from '@/shared/icons'
+import { t } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { modelNameOf } from '@/features/settings/agents/agentRules'
 import { useModelWorld } from '@/features/settings/models/useModelWorld'
@@ -57,11 +60,13 @@ const world = useModelWorld()
 const problem = computed(() => {
   if (!defaultImageModel.value || !world.value.catalog.length) return ''
   const entry = world.value.catalog.find((m) => m.id === defaultImageModel.value)
-  if (entry && !outputsImage(entry)) return '该模型不支持画图，请重新选择'
+  if (entry && !outputsImage(entry)) return t('settings.imageModel.notSupported')
   return sendProblem(world.value, defaultImageModel.value)
 })
 const shown = computed(() =>
-  defaultImageModel.value ? modelNameOf(world.value, defaultImageModel.value) : '自动'
+  defaultImageModel.value
+    ? modelNameOf(world.value, defaultImageModel.value)
+    : t('settings.imageModel.auto')
 )
 
 const picking = ref(false)

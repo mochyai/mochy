@@ -5,15 +5,15 @@
   <section class="ms-group" aria-labelledby="model-routes">
     <div class="ms-group-head flex-wrap">
       <h3 id="model-routes" class="ms-group-title inline-flex items-center gap-2">
-        <span>渠道</span>
-        <span v-if="isOverride" class="ms-badge">已单独排序</span>
+        <span>{{ t('settings.models.routesTitle') }}</span>
+        <span v-if="isOverride" class="ms-badge">{{ t('settings.models.customOrderBadge') }}</span>
       </h3>
       <div class="flex items-center gap-3">
         <PillToggle
           v-if="sortable"
           :model-value="orderMode"
           :options="orderOptions"
-          aria-label="渠道排序方式"
+          :aria-label="t('settings.models.orderModeAria')"
           @update:model-value="onOrderModeChange"
         />
         <button
@@ -22,7 +22,7 @@
           class="ms-link"
           @click="picking = true"
         >
-          添加到渠道
+          {{ t('settings.models.addToChannel') }}
         </button>
       </div>
     </div>
@@ -47,8 +47,10 @@
           type="button"
           class="ms-handle"
           data-reorder-handle
-          title="拖动或 Alt+方向键调整顺序"
-          :aria-label="`调整 ${r.channelName} 的顺序，当前第 ${index + 1} 位`"
+          :title="t('settings.models.dragHint')"
+          :aria-label="
+            t('settings.models.reorderAria', { name: r.channelName, position: index + 1 })
+          "
           @pointerdown="reorder.onPointerDown($event, index)"
           @keydown="reorder.onHandleKey($event, index)"
         >
@@ -71,7 +73,9 @@
               }}</span>
             </span>
             <span class="ms-row-sub" :class="r.blocked && 'ms-warn'">
-              <span v-if="r.blocked">{{ r.blocked }} · 将被跳过</span>
+              <span v-if="r.blocked">{{
+                t('settings.models.blockedSkipped', { reason: r.blocked })
+              }}</span>
               <span v-else
                 ><span class="font-mono">{{ r.apiModelId }}</span
                 ><template v-if="r.format"> · {{ formatLabel(r.format) }}</template></span
@@ -96,7 +100,7 @@
           <ChannelAvatar :name="p.name" :base-url="p.baseUrl" :preset-id="p.presetId" size="sm" />
           <span class="ms-row-main">
             <span class="ms-row-title"
-              ><span>{{ p.name }}（未启用）</span></span
+              ><span>{{ t('settings.models.channelDisabledSuffix', { name: p.name }) }}</span></span
             >
             <span class="ms-row-sub"
               ><span
@@ -113,7 +117,7 @@
           role="switch"
           class="ui-switch"
           :aria-checked="false"
-          :aria-label="`启用 ${p.name}`"
+          :aria-label="t('settings.models.enableChannelAria', { name: p.name })"
           :disabled="switching.has(p.id)"
           @click="enable(p)"
         />
@@ -122,11 +126,7 @@
     </MotionList>
 
     <p v-if="sortable" class="ms-group-note">
-      {{
-        isOverride
-          ? '此模型单独排序，可拖动左侧手柄调整优先顺序；切回「跟随全局」恢复渠道列表顺序。'
-          : '跟随渠道列表的全局顺序（不可直接拖动）；切到「单独排序」可为此模型调整优先级。'
-      }}
+      {{ isOverride ? t('settings.models.orderNoteCustom') : t('settings.models.orderNoteGlobal') }}
     </p>
     <!-- Nothing tried: the way to add one, under any IDs on disabled channels. -->
     <div v-else-if="!routes.length" class="ms-rows">
@@ -136,7 +136,7 @@
         class="ms-row ms-action ms-action-add"
         @click="picking = true"
       >
-        <Plus :size="16" />选择提供此模型的渠道
+        <Plus :size="16" />{{ t('settings.models.pickChannelForModel') }}
       </button>
       <button
         v-else-if="!providers.length"
@@ -144,7 +144,7 @@
         class="ms-row ms-action ms-action-add"
         @click="openChannel('new')"
       >
-        <Plus :size="16" />请先添加渠道
+        <Plus :size="16" />{{ t('settings.models.addChannelFirst') }}
       </button>
     </div>
 
@@ -155,9 +155,11 @@
       @close="picking = false"
     >
       <div class="px-3 pt-3 pb-4">
-        <h3 :id="pickTitle" class="px-2 text-base font-medium text-ink">添加到渠道</h3>
+        <h3 :id="pickTitle" class="px-2 text-base font-medium text-ink">
+          {{ t('settings.models.addToChannel') }}
+        </h3>
         <p class="mt-1 mb-3 px-2 text-xs leading-5 text-ink-3">
-          以此模型的 ID 添加到渠道，可在渠道详情中修改。
+          {{ t('settings.models.addToChannelHint') }}
         </p>
         <p v-if="pickError" role="alert" class="ms-error mx-2 mb-2">{{ pickError }}</p>
         <div class="ms-rows">
@@ -175,7 +177,9 @@
               <span class="ms-row-title"
                 ><span>{{ p.name }}</span></span
               >
-              <span v-if="!p.enabled" class="ms-row-sub"><span>未启用</span></span>
+              <span v-if="!p.enabled" class="ms-row-sub"
+                ><span>{{ t('settings.models.channelDisabled') }}</span></span
+              >
             </span>
             <Plus :size="16" class="text-ink-3" />
           </button>
@@ -190,6 +194,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, useId } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { ChevronRight, GripVertical, Plus } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import MotionList from '@/shared/ui/MotionList.vue'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
@@ -216,6 +221,7 @@ import { errorText } from '../errorText'
 
 const props = defineProps<{ model: CatalogModel; world: ModelWorld }>()
 
+const { t } = useI18n()
 const router = useRouter()
 const catalog = useModelCatalogStore()
 const providerStore = useProviderStore()
@@ -248,10 +254,10 @@ const error = ref('')
 const sortable = computed(() => routes.value.length > 1)
 const isOverride = computed(() => sortable.value && props.model.providerPriorityEnabled)
 const orderMode = computed(() => (props.model.providerPriorityEnabled ? 'custom' : 'global'))
-const orderOptions: PillOption[] = [
-  { value: 'global', label: '跟随全局' },
-  { value: 'custom', label: '单独排序' },
-]
+const orderOptions = computed<PillOption[]>(() => [
+  { value: 'global', label: t('settings.models.orderGlobal') },
+  { value: 'custom', label: t('settings.models.orderCustom') },
+])
 
 // Synchronous staggered row entrance on mode toggle while keeping stable row keys
 // so MotionList glide and drag pointer capture stay intact.
@@ -300,7 +306,7 @@ const saveOrder = async (priority: ReturnType<typeof priorityOf> | null): Promis
     await catalog.setChannelOrder(props.model.id, priority)
     return true
   } catch (err) {
-    error.value = errorText('未能保存顺序', err)
+    error.value = errorText(t('settings.models.saveOrderFailed'), err)
     return false
   }
 }
@@ -320,7 +326,7 @@ const enable = async (p: Provider) => {
   try {
     await providerStore.setProviderEnabled(p.id, true)
   } catch (err) {
-    error.value = errorText(`未能启用「${p.name}」`, err)
+    error.value = errorText(t('settings.models.enableChannelFailed', { name: p.name }), err)
   } finally {
     switching.delete(p.id)
   }
@@ -344,7 +350,7 @@ const addTo = async (p: Provider) => {
     await providerStore.attach(p.id, props.model.id, props.model.id)
     picking.value = false
   } catch (err) {
-    pickError.value = errorText(`未能添加到「${p.name}」`, err)
+    pickError.value = errorText(t('settings.models.addToChannelFailed', { name: p.name }), err)
   } finally {
     adding.value = false
   }
