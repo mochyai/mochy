@@ -261,9 +261,9 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			}
 		}
 		for route := range map[string]string{
-			"GET /machines/pair/{code}":       "pairing preview is shared by the code before approval",
-			"GET /skills/{name}":              "skill names resolve in the caller's catalog, with shared global skills",
-			"GET /user/{id}/avatar":           "avatars are readable by authenticated users",
+			"GET /machines/pair/{code}": "pairing preview is shared by the code before approval",
+			"GET /skills/{name}":        "skill names resolve in the caller's catalog, with shared global skills",
+			"GET /user/{id}/avatar":     "avatars are readable by authenticated users",
 		} {
 			covered[route] = true
 		}

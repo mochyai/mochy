@@ -132,12 +132,12 @@ func newDesktop(cfg config, env func() localExecEnv, ui hostui.UI, onMetrics fun
 		in: app.BootInput{
 			Bin: domain.BinaryDesktop,
 			Cfg: domain.RawConfig{
-				DSN:               "sqlite:" + stateDir,
-				BlobDir:           filepath.Join(stateDir, "blob"),
-				Listen:            listen,
-				MetricsAddr:       cfg.MetricsAddr,
-				Timings:           cfg.Timings,
-				MemoryDir:         memoriesDir,
+				DSN:         "sqlite:" + stateDir,
+				BlobDir:     filepath.Join(stateDir, "blob"),
+				Listen:      listen,
+				MetricsAddr: cfg.MetricsAddr,
+				Timings:     cfg.Timings,
+				MemoryDir:   memoriesDir,
 			},
 			LaunchToken: p.LaunchToken(),
 		},

@@ -68,7 +68,7 @@ TEST_DATABASE_DSN=postgres://... scripts/rollback-check.sh <上一版提交>  # 
 scripts/desktop/build.sh [版本] [输出目录] [os/arch ...]  # 桌面应用：前端嵌进二进制，macOS 出 .app（只做 ad-hoc 签名）与 tar.gz，Linux 出 tar.gz，Windows 出 .zip
 ```
 
-`cmd/desktop` 链接 Wails，用它的免 cgo 后端（`purego` 标签）。`make` 经 `GOFLAGS=-tags=purego` 统一带上；不经 `make` 直接跑会编到 `cmd/desktop` 的 go 命令时也要带上，否则会编 cgo 后端，Linux 上要装 GTK 和 WebKitGTK 的开发包。
+`cmd/desktop` 链接 Wails 的原生后端（macOS 和 Linux 走 `CGO_ENABLED=1`，Windows 走 `CGO_ENABLED=0`），所有真实构建和测试都不再带 `-tags=purego`，让标准库硬件加密汇编全程生效；服务端、沙箱助手和终端客户端照旧 `CGO_ENABLED=0`。在 Linux 上编译或测试含 `cmd/desktop` 的目标前需安装 `libgtk-4-dev` 与 `libwebkitgtk-6.0-dev`。`-tags=purego` 只保留给单机跨系统静态类型检查（`make verify-static` 与 `internal/archtest` 中 `GOOS` 异于本机的那一步）。
 
 PG 测试没设 `TEST_DATABASE_DSN` 时跳过；设了 `MOCHY_REQUIRE_PG=1` 时改为失败。`make verify` 带 DSN 时自动设它，CI 一律设它，所以那两种跑法里“PG 没跑”不会被报成通过。不经 `make` 手跑时，跳过照旧，要自己确认。怎样才算过、每层查什么、已知缺口，见 `docs/verification.md`。
 

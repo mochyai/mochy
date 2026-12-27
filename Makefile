@@ -28,12 +28,6 @@
 
 export GOWORK := off
 
-# The desktop's window library (Wails) on its cgo-free backend, for the go
-# commands here that compile cmd/desktop: no GUI headers to type-check or
-# test it. Builds of the binary (e2e, scripts/desktop/build.sh) name the
-# tag themselves.
-export GOFLAGS := -tags=purego
-
 # staticcheck 2026.2.2. Releases before it (2025.1.1, 2026.1) cannot read the
 # export data of go1.27 and fail on every package.
 STATICCHECK_PACKAGE := honnef.co/go/tools/cmd/staticcheck@v0.8.2
@@ -97,8 +91,11 @@ verify-static:
 	$(SKIPCHECKMOD) vet ./...
 	@tool=$$(mktemp -d); trap 'rm -rf "$$tool"' EXIT; \
 	GOBIN=$$tool go install $(STATICCHECK_PACKAGE) || exit $$?; \
+	host_os=$$(go env GOOS); \
 	for target in $(CHECK_GOOS); do \
-		GOOS=$$target go vet ./... && GOOS=$$target "$$tool/staticcheck" ./... || exit $$?; \
+		tags=""; \
+		if [ "$$target" != "$$host_os" ]; then tags="-tags=purego"; fi; \
+		GOOS=$$target go vet $$tags ./... && GOOS=$$target "$$tool/staticcheck" $$tags ./... || exit $$?; \
 	done; \
 	go vet -tags "e2e race" ./internal/e2e/... && \
 	"$$tool/staticcheck" -tags "e2e race" ./internal/e2e/...

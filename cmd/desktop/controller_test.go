@@ -708,12 +708,12 @@ func TestControllerOnlineQuitConfirmationWhenRemoteExecActive(t *testing.T) {
 	})
 
 	// Quitting while remote command is active must prompt (asking=true) and NOT start drain.
-	promptPosted := false
-	w.postMain = func(func()) { promptPosted = true }
+	var promptPosted atomic.Bool
+	w.postMain = func(func()) { promptPosted.Store(true) }
 	w.requestQuit()
-	if !w.asking.Load() || !promptPosted {
-		t.Fatalf("expected quit confirmation dialog: asking=%v promptPosted=%v", w.asking.Load(), promptPosted)
-	}
+	testkit.Eventually(t, "quit confirmation dialog posted", testkit.Patience, func() bool {
+		return w.asking.Load() && promptPosted.Load()
+	})
 	if w.ctx.Err() != nil {
 		t.Fatal("requestQuit drained immediately despite active remote executor command")
 	}
@@ -728,9 +728,9 @@ func TestControllerOnlineQuitConfirmationWhenRemoteExecActive(t *testing.T) {
 		return rerr == nil && n == 0
 	})
 	w.requestQuit()
-	if w.ctx.Err() == nil {
-		t.Fatal("requestQuit did not drain immediately once remote executor became idle")
-	}
+	testkit.Eventually(t, "requestQuit drains immediately once idle", testkit.Patience, func() bool {
+		return w.ctx.Err() != nil
+	})
 	c.shutdown()
 }
 

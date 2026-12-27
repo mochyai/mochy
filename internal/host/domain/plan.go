@@ -188,8 +188,8 @@ type RawConfig struct {
 	PresignExpiry time.Duration
 	// HintBusURL, a redis:// or rediss:// URL, picks the Redis hint bus
 	// instead of the engine's own transport; empty keeps the engine's.
-	HintBusURL       string
-	ImportsPerMinute int // each owner's import requests; 0 is the default
+	HintBusURL           string
+	ImportsPerMinute     int          // each owner's import requests; 0 is the default
 	Listen               string       // host:port
 	MetricsAddr          string       // optional Prometheus /metrics host:port; empty disables
 	Identity             IdentityKind // empty is local

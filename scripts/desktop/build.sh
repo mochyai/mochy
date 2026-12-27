@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds the desktop app: the frontend into cmd/desktop/frontend for
-# go:embed, then the desktop binary for each target, cgo-free (Wails'
-# purego backend), so any host builds every target. A darwin target
+# go:embed, then the desktop binary for each target on Wails' official backend
+# (native cgo on macOS and Linux; CGO_ENABLED=0 on Windows — never -tags=purego,
+# so hardware crypto assembly stays enabled). A darwin target
 # becomes Mochy-<arch>.app, ad-hoc signed (codesign is on macOS only), and
 # Mochy-Desktop-macos-<pkg_arch>.zip holding it as Mochy.app for install.sh; a
 # windows target embeds its PE icon/manifest resources into a GUI-subsystem
@@ -9,12 +10,13 @@
 # linux target becomes Mochy-Desktop-linux-<pkg_arch>.tar.gz with a .desktop
 # entry and icon. The out-dir also gets SHA256SUMS of the packages and
 # install-desktop.sh / install-desktop.ps1 for local folder installs; a release
-# publishes the 3 desktop packages merged with the 4 mochy-cli binaries and
+# publishes the 6 desktop packages merged with the 4 mochy-cli binaries and
 # combined SHA256SUMS (.github/workflows/release.yml). Nothing is notarized or
 # Authenticode-signed.
 # Usage: scripts/desktop/build.sh [version] [out-dir] [os/arch ...]
-# The default targets are darwin/arm64, linux/amd64 and windows/amd64; out-dir
-# defaults to dist/desktop under the module root.
+# Without explicit targets, builds the native host target (or darwin/arm64,
+# darwin/amd64, windows/amd64, windows/arm64 on macOS). out-dir defaults to
+# dist/desktop under the module root.
 set -euo pipefail
 
 VERSION="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
@@ -22,8 +24,17 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${2:-$ROOT/dist/desktop}"
 [[ "$OUT" = /* ]] || OUT="$PWD/$OUT"
 shift $(( $# < 2 ? $# : 2 ))
+HOST_OS="$(go env GOOS)"
+HOST_ARCH="$(go env GOARCH)"
 TARGETS=("$@")
-[[ ${#TARGETS[@]} -gt 0 ]] || TARGETS=(darwin/arm64 linux/amd64 windows/amd64)
+if [[ ${#TARGETS[@]} -eq 0 ]]; then
+  case "$HOST_OS" in
+  darwin) TARGETS=(darwin/arm64 darwin/amd64 windows/amd64 windows/arm64) ;;
+  linux)  TARGETS=("linux/$HOST_ARCH") ;;
+  windows) TARGETS=(windows/amd64 windows/arm64) ;;
+  *) TARGETS=("$HOST_OS/$HOST_ARCH") ;;
+  esac
+fi
 BUNDLE_ID="${BUNDLE_ID:-io.github.mochyai.mochy}"
 LINUX_APP_ID=io.github.mochyai.mochy
 GO_WINRES="${GO_WINRES:-github.com/tc-hib/go-winres@v0.3.3}"
@@ -64,8 +75,36 @@ for target in "${TARGETS[@]}"; do
     ldflags="$ldflags -X main.defaultWebURL=${MOCHY_DEFAULT_WEB_URL}"
   fi
   echo "building $bin ($VERSION)"
-  GOWORK=off CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-    go build -tags purego -trimpath -ldflags "$ldflags" -o "$bin" ./cmd/desktop
+  case "$os" in
+  darwin)
+    if [[ "$HOST_OS" != "darwin" ]]; then
+      echo "darwin targets require a macOS host (CGO_ENABLED=1)" >&2
+      exit 1
+    fi
+    cgo_arch="$arch"
+    [[ "$arch" == "amd64" ]] && cgo_arch=x86_64
+    GOWORK=off CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" \
+      CGO_CFLAGS="-arch $cgo_arch ${CGO_CFLAGS:-}" \
+      CGO_LDFLAGS="-arch $cgo_arch ${CGO_LDFLAGS:-}" \
+      go build -trimpath -ldflags "$ldflags" -o "$bin" ./cmd/desktop
+    ;;
+  linux)
+    if [[ "$HOST_OS" != "linux" || "$HOST_ARCH" != "$arch" ]]; then
+      echo "linux/$arch requires a native linux/$arch host with libgtk-4-dev and libwebkitgtk-6.0-dev (CGO_ENABLED=1)" >&2
+      exit 1
+    fi
+    GOWORK=off CGO_ENABLED=1 GOOS=linux GOARCH="$arch" \
+      go build -trimpath -ldflags "$ldflags" -o "$bin" ./cmd/desktop
+    ;;
+  windows)
+    GOWORK=off CGO_ENABLED=0 GOOS=windows GOARCH="$arch" \
+      go build -trimpath -ldflags "$ldflags" -o "$bin" ./cmd/desktop
+    ;;
+  *)
+    echo "$os: no desktop package yet (cmd/desktop builds for darwin, linux and windows)" >&2
+    exit 1
+    ;;
+  esac
   case "$os" in
   darwin)
     app="$OUT/Mochy-$arch.app"

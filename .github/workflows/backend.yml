@@ -52,6 +52,10 @@ jobs:
           mod-scope: static
           include-staticcheck: 'true'
 
+      - name: Install Linux desktop headers
+        if: runner.os == 'Linux'
+        run: bash scripts/ci/prepare-runner.sh --gtk
+
       - name: Static checks
         run: make verify-static
 
@@ -122,7 +126,7 @@ jobs:
       # environment/sandbox/docker Defaults, Redis contract image, and S3 contract image)
       # so slow registry pulls stay out of Go's 30s test budgets, and
       # installing pinned ripgrep for native search comparison tests.
-      - name: Start PostgreSQL, pull test images, and install ripgrep
+      - name: Start PostgreSQL, pull test images, install ripgrep and Linux desktop headers
         env:
           RG_VERSION: 14.1.1
           RG_SHA256: 4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e
@@ -130,6 +134,7 @@ jobs:
           bash scripts/ci/prepare-runner.sh \
             --pg \
             --rg \
+            --gtk \
             --pull debian:bookworm-slim \
             --pull redis:8.10.2-alpine \
             --pull pgsty/silo:RELEASE.2026-10-18T00-00-00Z
@@ -188,10 +193,11 @@ jobs:
       # Overlap PostgreSQL startup with pre-pulling the default sandbox image
       # (e2e S41) and the MinIO-compatible S3 image (cloud form and PG workers)
       # so slow pulls stay out of e2e test budgets.
-      - name: Start PostgreSQL and pull test images
+      - name: Start PostgreSQL, pull test images, and install Linux desktop headers
         run: |
           bash scripts/ci/prepare-runner.sh \
             --pg \
+            --gtk \
             --pull debian:bookworm-slim \
             --pull pgsty/silo:RELEASE.2026-10-18T00-00-00Z
 
@@ -300,8 +306,8 @@ jobs:
 
       - name: Build and vet
         run: |
-          go build -tags purego ./...
-          go vet -tags purego ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/host/hostui/... ./internal/host/httpapi/...
+          go build ./...
+          go vet ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/host/hostui/... ./internal/host/httpapi/...
 
       # The same pinned release as the Linux jobs; the chocolatey feed does
       # not carry 14.1.1.
@@ -320,7 +326,7 @@ jobs:
           GOTRACEBACK: all
         run: |
           export PATH="/c/Program Files/Git/usr/bin:$PATH"
-          go -C scripts/guard/skipcheck run . -root ../../.. -env no-pg,no-machine-soak go test -tags purego -count=1 -timeout 15m ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/host/hostui/... ./internal/host/httpapi/...
+          go -C scripts/guard/skipcheck run . -root ../../.. -env no-pg,no-machine-soak go test -count=1 -timeout 15m ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/host/hostui/... ./internal/host/httpapi/...
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
