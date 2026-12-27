@@ -12,6 +12,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/kernel/netdeadline"
 )
 
 type clientMessage struct {
@@ -41,8 +42,8 @@ func (h *handler) serve(parent context.Context, conn *websocket.Conn, term *app.
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	conn.SetReadLimit(maxInputBytes)
-	h.deadline(conn.SetReadDeadline(h.clk.Now().Add(pongTimeout)))
-	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(h.clk.Now().Add(pongTimeout)) })
+	h.deadline(netdeadline.SetReadTimeout(conn, pongTimeout))
+	conn.SetPongHandler(func(string) error { return netdeadline.SetReadTimeout(conn, pongTimeout) })
 
 	output := make(chan []byte, outputQueueFrames)
 	events := make(chan event, terminalEventsQueue)
@@ -56,7 +57,7 @@ func (h *handler) serve(parent context.Context, conn *websocket.Conn, term *app.
 		h.log.ErrorContext(ctx, "wsterm: marshal ready failed", "err", err)
 		return
 	}
-	h.deadline(conn.SetWriteDeadline(h.clk.Now().Add(writeTimeout)))
+	h.deadline(netdeadline.SetWriteTimeout(conn, writeTimeout))
 	if err := conn.WriteMessage(websocket.TextMessage, ready); err != nil {
 		return
 	}
@@ -69,7 +70,7 @@ func (h *handler) serve(parent context.Context, conn *websocket.Conn, term *app.
 		case <-ctx.Done():
 			return
 		case data := <-output:
-			h.deadline(conn.SetWriteDeadline(h.clk.Now().Add(writeTimeout)))
+			h.deadline(netdeadline.SetWriteTimeout(conn, writeTimeout))
 			if err := conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
 				return
 			}
@@ -88,7 +89,7 @@ func (h *handler) serve(parent context.Context, conn *websocket.Conn, term *app.
 				}
 				return
 			}
-			if err := conn.WriteControl(websocket.PingMessage, nil, h.clk.Now().Add(pingWriteDeadline)); err != nil {
+			if err := netdeadline.WriteControlTimeout(conn, websocket.PingMessage, nil, pingWriteDeadline); err != nil {
 				return
 			}
 		case <-idle.C:
@@ -107,7 +108,7 @@ func (h *handler) drainOutput(conn *websocket.Conn, output <-chan []byte) bool {
 	for {
 		select {
 		case data := <-output:
-			h.deadline(conn.SetWriteDeadline(h.clk.Now().Add(writeTimeout)))
+			h.deadline(netdeadline.SetWriteTimeout(conn, writeTimeout))
 			if err := conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
 				return false
 			}
@@ -248,11 +249,11 @@ func (h *handler) writeEvent(conn *websocket.Conn, e event) {
 		h.log.Error("wsterm: marshal server event failed", "err", err)
 		return
 	}
-	h.deadline(conn.SetWriteDeadline(h.clk.Now().Add(writeTimeout)))
+	h.deadline(netdeadline.SetWriteTimeout(conn, writeTimeout))
 	if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
 		return
 	}
-	if err := conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), h.clk.Now().Add(closeFrameWait)); err != nil {
+	if err := netdeadline.WriteControlTimeout(conn, websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), closeFrameWait); err != nil {
 		h.log.Debug("wsterm: terminal close frame", "err", err)
 	}
 }

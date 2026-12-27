@@ -331,7 +331,7 @@ type writer struct {
 }
 
 func newWriter(ctx context.Context, w http.ResponseWriter, clk kernel.Clock, p profile) *writer {
-	return &writer{SSE: httpkit.StartSSE(ctx, w, clk), clk: clk, profile: p}
+	return &writer{SSE: httpkit.StartSSE(ctx, w), clk: clk, profile: p}
 }
 
 // terminal writes the event an execution's outcome ends the stream with. In

@@ -10,7 +10,7 @@ internal/machine/hostexec/job_windows.go 5
 internal/machine/hostexec/shim_windows.go 1
 internal/machine/hostexec/shutdown.go 2
 internal/machine/hostexec/spawn.go 2
-internal/machine/ws/conn.go 2
+internal/machine/ws/conn.go 1
 internal/store/sqlite/open.go 1
 internal/store/storetest/cancel_cases.go 1
 internal/store/storetest/fence_cases.go 1

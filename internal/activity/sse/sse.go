@@ -49,16 +49,15 @@ type streamRequestJSON struct {
 	Known map[kernel.TreeID]kernel.Seq `json:"known"`
 }
 
-// Register adds the GET and POST stream routes to mux; clk times each
-// frame's write deadline. A nil w, a deployment without a Hint
-// subscription, answers 503.
-func Register(mux *http.ServeMux, w Watcher, clk kernel.Clock) {
+// Register adds the GET and POST stream routes to mux. A nil w, a
+// deployment without a Hint subscription, answers 503.
+func Register(mux *http.ServeMux, w Watcher) {
 	mux.HandleFunc("GET /activity/stream", func(rw http.ResponseWriter, r *http.Request) {
 		p, ok := authStream(rw, r, w)
 		if !ok {
 			return
 		}
-		serveStream(rw, r, w, clk, p, app.WatchOptions{}, nil)
+		serveStream(rw, r, w, p, app.WatchOptions{}, nil)
 	})
 	mux.HandleFunc("POST /activity/stream", func(rw http.ResponseWriter, r *http.Request) {
 		p, ok := authStream(rw, r, w)
@@ -70,7 +69,7 @@ func Register(mux *http.ServeMux, w Watcher, clk kernel.Clock) {
 			http.Error(rw, err.Error(), http.StatusBadRequest)
 			return
 		}
-		serveStream(rw, r, w, clk, p, opts, known)
+		serveStream(rw, r, w, p, opts, known)
 	})
 }
 
@@ -116,10 +115,10 @@ func decodeStreamRequest(rw http.ResponseWriter, r *http.Request) (app.WatchOpti
 	return app.WatchOptions{Limit: limit}, req.Known, nil
 }
 
-func serveStream(rw http.ResponseWriter, r *http.Request, w Watcher, clk kernel.Clock, p kernel.Principal, opts app.WatchOptions, known map[kernel.TreeID]kernel.Seq) {
+func serveStream(rw http.ResponseWriter, r *http.Request, w Watcher, p kernel.Principal, opts app.WatchOptions, known map[kernel.TreeID]kernel.Seq) {
 	// The headers go out before the feed is read, so the client sees the
 	// stream open while the snapshot is built.
-	out := httpkit.StartSSE(r.Context(), rw, clk)
+	out := httpkit.StartSSE(r.Context(), rw)
 	ctx := out.Context()
 	frames := w.WatchWith(ctx, p, opts)
 	stop := out.Keepalive(httpkit.Keepalive)

@@ -230,7 +230,7 @@ func (r *canaryRun) chat() {
 	sender, usage, notices := r.sender(), &canaryUsage{}, &canaryNotices{}
 	routes := modelsql.NewRoutes(r.e.db)
 	router := app.NewRouter(routes, routes, sender, protocol.Models{}, r.creds, nil,
-		app.UsageLog{Begin: r.e.usage, Finish: usage}, true, app.WithBackoff(func(int) time.Duration { return 0 }))
+		app.UsageLog{Begin: r.e.usage, Finish: usage}, true, app.WithClock(wallclock.Clock{}), app.WithBackoff(func(int) time.Duration { return 0 }))
 	bound, err := router.Bind(ctx, app.CallSpec{Owner: r.owner, Branch: "branch", Run: "run", Root: "run", Model: r.model.ID,
 		Purpose: "chat", Lease: kernel.LeaseRef{Key: "branch:branch", Gen: 1}, Notices: notices})
 	if err != nil {

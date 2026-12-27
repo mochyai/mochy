@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/app/credtest"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
@@ -78,8 +79,8 @@ func TestModelSettingsAndLargeBody(t *testing.T) {
 		h := newTestMux(Services{
 			Channels: app.NewChannels(chans, creds, nil),
 			Catalog:  catalogSvc,
-			Router:   app.NewRouter(routes, routes, readySender{}, nil, creds, nil, app.UsageLog{}, true),
-			Settings: app.NewSettings(settingsRepo, app.WithCatalog(catalogSvc)),
+			Router:   app.NewRouter(routes, routes, readySender{}, nil, creds, nil, app.UsageLog{}, true, app.WithClock(wallclock.Clock{})),
+			Settings: app.NewSettings(settingsRepo, app.WithCatalog(catalogSvc), app.WithClock(wallclock.Clock{})),
 		})
 
 		w := do(t, h, nil, "GET", "/model/settings", "")
@@ -188,6 +189,7 @@ func TestCatalogChannelsBindingsAndOfficialFlow(t *testing.T) {
 		opts := []app.Option{
 			app.WithDefaults(app.NewDefaults(deploy.Defaults, settingsRepo)),
 			app.WithSystem(sysChans),
+			app.WithClock(wallclock.Clock{}),
 		}
 		reader := &customReader{
 			probeRes: domain.ProbeResult{

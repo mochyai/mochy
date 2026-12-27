@@ -37,10 +37,11 @@ var mechanismTempo = map[string]string{
 }
 
 // clockLayer is "strict" for domain and app, "data" for data and entry
-// packages, or "" for files the rule does not cover: the wallclock provider,
-// store, and the binaries, which construct the real clock and hand it in.
+// packages, or "" for files the rule does not cover: the wallclock and
+// netdeadline providers, store, and the binaries, which construct the real
+// clock or set OS socket deadlines.
 func clockLayer(p string) string {
-	if !layered(p) || p == "kernel/wallclock" || top(p) == "store" || top(p) == "cmd" {
+	if !layered(p) || p == "kernel/wallclock" || p == "kernel/netdeadline" || top(p) == "store" || top(p) == "cmd" {
 		return ""
 	}
 	segs := strings.Split(p, "/")
@@ -48,6 +49,47 @@ func clockLayer(p string) string {
 		return "strict"
 	}
 	return "data"
+}
+
+const (
+	wallclockImport   = "github.com/mochyai/mochy/internal/kernel/wallclock"
+	netdeadlineImport = "github.com/mochyai/mochy/internal/kernel/netdeadline"
+)
+
+// netdeadlineAllowed reports whether logical package p is a network, transport,
+// data, or entry package permitted to import kernel/netdeadline. Domain, app,
+// and ordinary httpapi business handlers must not import it.
+func netdeadlineAllowed(p string) bool {
+	segs := strings.Split(p, "/")
+	if slices.Contains(segs, "domain") || slices.Contains(segs, "app") {
+		return false
+	}
+	if p == "httpkit" || top(p) == "host" || top(p) == "cmd" || p == "machine/hostexec" {
+		return true
+	}
+	for _, s := range segs {
+		switch s {
+		case "sse", "ws", "wsterm", "transport", "data":
+			return true
+		}
+	}
+	return false
+}
+
+// clockImportError checks whether package p violates the wallclock or
+// netdeadline import boundaries for a single import path.
+func clockImportError(p, imp string) string {
+	switch imp {
+	case wallclockImport:
+		if clockLayer(p) == "strict" {
+			return "kernel/wallclock is banned in domain/app; accept kernel.Clock"
+		}
+	case netdeadlineImport:
+		if !netdeadlineAllowed(p) {
+			return "kernel/netdeadline is restricted to network, transport, data, and entry packages"
+		}
+	}
+	return ""
 }
 
 func banned(layer, ref string) bool {
@@ -143,6 +185,17 @@ func TestClockLayering(t *testing.T) {
 			t.Errorf("clockDebt entry %q matches no call; remove it", key)
 		}
 	}
+	for _, pf := range files {
+		for _, imp := range pf.f.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				continue
+			}
+			if msg := clockImportError(pf.pkg, path); msg != "" {
+				t.Errorf("%s: %s", pf.fset.Position(imp.Pos()), msg)
+			}
+		}
+	}
 }
 
 func TestClockRules(t *testing.T) {
@@ -190,6 +243,7 @@ func g() { _ = Now; _ = Background }
 		{"host/app", "context.WithDeadline", true},
 		{"work/app", "time.Duration", false},
 		{"kernel/wallclock", "time.Now", false},
+		{"kernel/netdeadline", "time.Now", false},
 		{"store/pg", "time.After", false},
 		{"run/sse", "time.NewTicker", false},
 		{"run/sse", "time.Now", true},
@@ -211,6 +265,35 @@ func g() { _ = Now; _ = Background }
 		layer := clockLayer(c.pkg)
 		if got := layer != "" && banned(layer, c.ref); got != c.banned {
 			t.Errorf("%s %s: banned=%v, want %v", c.pkg, c.ref, got, c.banned)
+		}
+	}
+	importCases := []struct {
+		pkg, imp string
+		wantErr  bool
+	}{
+		{"model/app", wallclockImport, true},
+		{"model/app/control", wallclockImport, true},
+		{"run/app/loop", wallclockImport, true},
+		{"run/domain", wallclockImport, true},
+		{"host/wire", wallclockImport, false},
+		{"cmd/server", wallclockImport, false},
+		{"run/sse", wallclockImport, false},
+		{"model/app", netdeadlineImport, true},
+		{"run/domain", netdeadlineImport, true},
+		{"model/httpapi", netdeadlineImport, true},
+		{"httpkit", netdeadlineImport, false},
+		{"run/sse", netdeadlineImport, false},
+		{"machine/ws", netdeadlineImport, false},
+		{"environment/wsterm", netdeadlineImport, false},
+		{"machine/transport/wsclient", netdeadlineImport, false},
+		{"machine/hostexec", netdeadlineImport, false},
+		{"execution/data", netdeadlineImport, false},
+		{"host/httpapi", netdeadlineImport, false},
+		{"cmd/mochy", netdeadlineImport, false},
+	}
+	for _, c := range importCases {
+		if got := clockImportError(c.pkg, c.imp) != ""; got != c.wantErr {
+			t.Errorf("clockImportError(%q, %q) err=%v, want %v", c.pkg, c.imp, got, c.wantErr)
 		}
 	}
 }

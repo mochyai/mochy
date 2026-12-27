@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/netdeadline"
 )
 
 // Keepalive is the comment-frame interval of the streams the client
@@ -34,7 +34,6 @@ type SSE struct {
 	mu     sync.Mutex
 	w      io.Writer
 	rc     *http.ResponseController
-	clk    kernel.Clock
 	err    error
 	ctx    context.Context
 	cancel context.CancelCauseFunc
@@ -44,14 +43,14 @@ type SSE struct {
 // client sees the stream open before the first frame. The flush is an empty
 // first frame, under the same deadline: a client that stalls from the start
 // ends the stream too. The stream lives in ctx, the request's.
-func StartSSE(ctx context.Context, w http.ResponseWriter, clk kernel.Clock) *SSE {
+func StartSSE(ctx context.Context, w http.ResponseWriter) *SSE {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("Connection", "keep-alive")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	s := &SSE{w: w, rc: http.NewResponseController(w), clk: clk}
+	s := &SSE{w: w, rc: http.NewResponseController(w)}
 	s.ctx, s.cancel = context.WithCancelCause(ctx)
 	s.Frame(nil) // a failure ends Context and every later frame returns it
 	return s
@@ -65,7 +64,7 @@ func (s *SSE) Frame(b []byte) error {
 	if s.err != nil {
 		return s.err
 	}
-	if err := s.rc.SetWriteDeadline(s.clk.Now().Add(WriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+	if err := netdeadline.SetWriteTimeout(s.rc, WriteTimeout); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return s.fail(err)
 	}
 	if len(b) > 0 {

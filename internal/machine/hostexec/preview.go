@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mochyai/mochy/internal/kernel/netdeadline"
 	"github.com/mochyai/mochy/internal/machine/proto"
 )
 
@@ -151,7 +152,7 @@ func (e *Executor) preview(ctx context.Context, r proto.PreviewRequest) (any, er
 		if r.Size <= 0 {
 			return nil, errors.New("preview: invalid read size")
 		}
-		if err := c.SetReadDeadline(e.clock.Now().Add(12 * time.Second)); err != nil {
+		if err := netdeadline.SetReadTimeout(c, 12*time.Second); err != nil {
 			return nil, err
 		}
 		data := make([]byte, min(64<<10, r.Size))
@@ -162,7 +163,7 @@ func (e *Executor) preview(ctx context.Context, r proto.PreviewRequest) (any, er
 		}
 		return proto.PreviewReadResult{Data: data[:n], EOF: errors.Is(err, io.EOF)}, nil
 	case "write":
-		if err := c.SetWriteDeadline(e.clock.Now().Add(12 * time.Second)); err != nil {
+		if err := netdeadline.SetWriteTimeout(c, 12*time.Second); err != nil {
 			return nil, err
 		}
 		n, err := c.Write(r.Data)

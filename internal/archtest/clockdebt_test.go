@@ -34,7 +34,6 @@ var clockDebt = []string{
 	"machine/hostexec/sys_windows.go time.Now",
 	"machine/transport/inproc/conn.go time.After",
 	"machine/transport/inproc/conn.go time.Now",
-	"machine/ws/conn.go time.Now",
 	"model/app/chainstate.go context.WithTimeout",
 	"model/app/control/probe.go context.WithTimeout",
 	"run/app/await.go context.WithTimeout",

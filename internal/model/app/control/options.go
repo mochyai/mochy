@@ -9,7 +9,6 @@ import (
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/obs"
 )
@@ -60,7 +59,7 @@ func (c Config) ensure(ctx context.Context, owner kernel.OwnerID) error {
 
 // Collect applies opts onto defaults and returns the resulting Config.
 func Collect(opts ...Option) Config {
-	c := Config{Clock: wallclock.Clock{}, Policy: domain.DefaultRetryPolicy(), System: &SystemChannels{}}
+	c := Config{Policy: domain.DefaultRetryPolicy(), System: &SystemChannels{}}
 	for _, f := range opts {
 		f(&c)
 	}
@@ -68,7 +67,7 @@ func Collect(opts ...Option) Config {
 }
 
 // WithClock is the clock the Router waits out retries and judges channel
-// health and cache warmth by; the wall clock by default.
+// health and cache warmth by; callers must supply one.
 func WithClock(c kernel.Clock) Option { return func(o *Config) { o.Clock = c } }
 
 // WithBackoff replaces the wait before each retry of a model call

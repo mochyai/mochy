@@ -45,7 +45,7 @@ func TestHistoryReadKeepsFailing(t *testing.T) {
 			t.Fatal(err)
 		}
 		history := new(brokenHistory)
-		driver := loop.NewDriver(loop.Ports{History: history, Tools: noTools{}}, d.Loop(), nil, loop.Options{})
+		driver := loop.NewDriver(loop.Ports{History: history, Tools: noTools{}}, d.Loop(), nil, loop.Options{Clock: d.Clock})
 		deps := r.attemptDeps()
 		deps.Drive = driver.Drive
 		attempts := runapp.NewAttempts(deps)

@@ -152,7 +152,7 @@ func TestPagedFollowersOnEveryInstanceConverge(t *testing.T) {
 		// Reconnect the first client to the other instance. Only the
 		// changed tree should carry its branches in the new snapshot.
 		mux := http.NewServeMux()
-		sse.Register(mux, feedB, realClock{})
+		sse.Register(mux, feedB)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mux.ServeHTTP(w, r.WithContext(identity.WithPrincipal(r.Context(), alice)))
 		}))

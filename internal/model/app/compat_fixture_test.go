@@ -15,6 +15,7 @@ import (
 	"github.com/mochyai/mochy/internal/egress/direct"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/app/credtest"
@@ -69,7 +70,7 @@ func newCompatEnv(t *testing.T, db store.DB, cfg deployCfg) *compatEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := []app.Option{app.WithSystem(system), app.WithDefaults(app.NewDefaults(cfg.defaults, e.repo))}
+	opts := []app.Option{app.WithSystem(system), app.WithDefaults(app.NewDefaults(cfg.defaults, e.repo)), app.WithClock(wallclock.Clock{})}
 	chans, routes := modelsql.NewChannels(db), modelsql.NewRoutes(db)
 	e.settings = app.NewSettings(e.repo, opts...)
 	e.catalog = app.NewCatalog(modelsql.NewCatalog(db), chans, routes, opts...)
@@ -89,7 +90,7 @@ func (e *compatEnv) realRouter(t *testing.T, states app.RouteRepo, usage app.Usa
 	tr := egressdata.New()
 	t.Cleanup(tr.CloseIdleConnections)
 	return app.NewRouter(modelsql.NewRoutes(e.db), states, direct.New(tr, egressdomain.NetPolicy{}), protocol.Models{}, creds, e.images, usage, true,
-		append([]app.Option{app.WithBackoff(func(int) time.Duration { return 0 })}, opts...)...)
+		append([]app.Option{app.WithClock(wallclock.Clock{}), app.WithBackoff(func(int) time.Duration { return 0 })}, opts...)...)
 }
 
 // runCompat runs fn on a fresh migrated instance of each engine.

@@ -14,7 +14,9 @@ import (
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/llm"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -143,8 +145,13 @@ func (e *bindEnv) warm(id string) {
 	e.states.mu.Unlock()
 }
 
-// noBackoff retries at once.
-var noBackoff = WithBackoff(func(int) time.Duration { return 0 })
+// noBackoff retries at once and defaults to wallclock.Clock when tests omit WithClock.
+var noBackoff Option = func(o *control.Config) {
+	o.Backoff = func(int) time.Duration { return 0 }
+	if o.Clock == nil {
+		o.Clock = wallclock.Clock{}
+	}
+}
 
 // agentRun runs one bound model turn on b, counting Failover.Next
 // calls, and returns the final assistant content or the error.

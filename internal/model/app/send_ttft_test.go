@@ -12,7 +12,9 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/llm"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -446,7 +448,7 @@ func TestAggregateChannelSendShiftAndSendTimeout(t *testing.T) {
 			}
 			e.setPolicy(domain.RoutingPolicy{SlowTTFT: 10 * time.Second, SlowTTFTAuto: true, FirstFrameTimeout: 60 * time.Second})
 			e.router = NewRouter(e.routes, e.states, sender, e.chats, e.creds, e.images, e.usage.log(), true,
-				WithSystem(sys), WithBackoff(func(int) time.Duration { return 15 * time.Second }))
+				WithSystem(sys), WithClock(wallclock.Clock{}), WithBackoff(func(int) time.Duration { return 15 * time.Second }))
 
 			got, err := runFailover(t, e, nil, true)
 			if err != nil || got != "ok" {
@@ -740,7 +742,12 @@ func TestStage1SendTimeoutExecutorLostReconnectAndGraceExpiry(t *testing.T) {
 	lostErr := &egress.Error{Kind: egress.KindInterrupted, MaybeSent: true, Reason: egress.ReasonExecutorLost}
 	offlineErr := &egress.Error{Kind: egress.KindNotReady, MaybeSent: false, Reason: egress.ReasonMachineOffline}
 	policy := domain.RoutingPolicy{SlowTTFT: 20 * time.Second, FirstFrameTimeout: 60 * time.Second}
-	hourBackoff := WithBackoff(func(int) time.Duration { return time.Hour })
+	hourBackoff := Option(func(o *control.Config) {
+		o.Backoff = func(int) time.Duration { return time.Hour }
+		if o.Clock == nil {
+			o.Clock = wallclock.Clock{}
+		}
+	})
 
 	t.Run("recovers on reconnect within grace without touching backup", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

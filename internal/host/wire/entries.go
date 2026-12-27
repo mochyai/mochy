@@ -62,7 +62,7 @@ func (s *stack) nativeMuxes() (rest, stream *http.ServeMux) {
 
 	s.registerRunEvents(stream)
 	s.registerEnvironmentTerminal(stream)
-	actsse.Register(stream, s.Feed, s.Clock)
+	actsse.Register(stream, s.Feed)
 
 	return rest, stream
 }
