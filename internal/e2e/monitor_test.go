@@ -130,13 +130,6 @@ func TestMonitorMissedWhileClosedFiresAfterRestart(t *testing.T) {
 		"version": cur.Version,
 		"spec":    cur.Spec,
 	}, http.StatusOK, nil)
-	// An uncommitted composer draft switching to builtin:chat must not strip tools from the wake.
-	d.call(http.MethodPut, "/api/branches/"+adm.Branch+"/agent-selection", map[string]any{
-		"expected_version": 0, "selection": map[string]any{
-			"preset_id": "builtin:chat",
-			"model":     cur.Spec["model"],
-		},
-	}, http.StatusOK, nil)
 
 	d.terminate()
 	if !time.Now().Before(at) {

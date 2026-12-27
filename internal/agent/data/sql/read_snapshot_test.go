@@ -55,9 +55,8 @@ func TestAgentPureReadsUseSnapshotNotInTx(t *testing.T) {
 
 		owner := kernel.OwnerID("alice")
 		tree := kernel.TreeID("t-snap")
-		branch := kernel.BranchID("b-snap")
 
-		// Seed a draft and a branch selection using write transactions.
+		// Seed a draft using a write transaction.
 		draftSpec := domain.Spec{Name: "Draft", Mode: domain.ModeAgent, Model: "m1"}
 		dr, _, err := domain.StartDraft(owner, tree, domain.PresetRef{Kind: domain.RefBuiltin, ID: "builtin:agent"}, draftSpec)
 		if err != nil {
@@ -70,12 +69,8 @@ func TestAgentPureReadsUseSnapshotNotInTx(t *testing.T) {
 		}
 
 		resolve := app.NewResolveRunConfig(st, cdb, st.Bind, testModelCatalog{}, testToolGroups{}, nil, nil, app.WithReadBinder(st.BindRead))
-		selections := app.NewBranchSelectionService(resolve, cdb, st.Bind, clk)
-		if _, err := selections.Put(ctx, owner, branch, app.RunSelection{UseDraft: tree}, 0); err != nil {
-			t.Fatal(err)
-		}
 
-		// Reset counters before exercising all three pure-read paths.
+		// Reset counters before exercising both pure-read paths.
 		cdb.txCount.Store(0)
 		cdb.readCount.Store(0)
 
@@ -86,13 +81,7 @@ func TestAgentPureReadsUseSnapshotNotInTx(t *testing.T) {
 			t.Fatalf("GetDraft = (%+v, %v)", gotDraft, err)
 		}
 
-		// 2. BranchSelectionService.Get (auto-inherits ReadBinder from resolve).
-		gotSel, err := selections.Get(ctx, owner, branch)
-		if err != nil || gotSel == nil || gotSel.Selection.UseDraft != tree {
-			t.Fatalf("BranchSelectionService.Get = (%+v, %v)", gotSel, err)
-		}
-
-		// 3. ResolveRunConfig.Do with UseDraft (uses WithReadBinder).
+		// 2. ResolveRunConfig.Do with UseDraft (uses WithReadBinder).
 		if _, err := resolve.Do(ctx, owner, domain.AgentChoice{UseDraft: tree}, domain.RunOverrides{}); err != nil {
 			t.Fatalf("ResolveRunConfig.Do = %v", err)
 		}
@@ -100,8 +89,8 @@ func TestAgentPureReadsUseSnapshotNotInTx(t *testing.T) {
 		if got := cdb.txCount.Load(); got != 0 {
 			t.Fatalf("pure reads opened %d write InTx transactions, want 0", got)
 		}
-		if got := cdb.readCount.Load(); got < 3 {
-			t.Fatalf("pure reads executed %d db.Read snapshots, want >= 3", got)
+		if got := cdb.readCount.Load(); got < 2 {
+			t.Fatalf("pure reads executed %d db.Read snapshots, want >= 2", got)
 		}
 	})
 }

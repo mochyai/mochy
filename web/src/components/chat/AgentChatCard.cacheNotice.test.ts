@@ -30,10 +30,6 @@ vi.mock('@/features/agent/api/agentApi', async (importOriginal) => ({
 
 vi.mock('@/features/agent/api/branchSelectionApi', () => ({
   getBranchAgentSelection: vi.fn(async () => ({ from: 'legacy', version: 0 })),
-  putBranchAgentSelection: vi.fn(async (_id: string, _sel: unknown, version: number) => ({
-    from: 'branch',
-    version: version + 1,
-  })),
 }))
 
 vi.mock('@/features/settings/models/useModelWorld', async () => {

@@ -27,25 +27,17 @@ type draftKey struct {
 	tree  kernel.TreeID
 }
 
-type branchKey struct {
-	owner  kernel.OwnerID
-	branch kernel.BranchID
-}
-
-// world is one in-memory store behind every fake port.
 type world struct {
-	presets          map[presetKey]domain.PresetSnapshot
-	pos              map[presetKey]int64
-	drafts           map[draftKey]domain.DraftSnapshot
-	branchSelections map[branchKey]BranchSelection
+	presets map[presetKey]domain.PresetSnapshot
+	pos     map[presetKey]int64
+	drafts  map[draftKey]domain.DraftSnapshot
 }
 
 func newWorld() *world {
 	return &world{
-		presets:          map[presetKey]domain.PresetSnapshot{},
-		pos:              map[presetKey]int64{},
-		drafts:           map[draftKey]domain.DraftSnapshot{},
-		branchSelections: map[branchKey]BranchSelection{},
+		presets: map[presetKey]domain.PresetSnapshot{},
+		pos:     map[presetKey]int64{},
+		drafts:  map[draftKey]domain.DraftSnapshot{},
 	}
 }
 
@@ -244,42 +236,8 @@ func (fakeTx) Done() <-chan struct{} { return nil }
 
 type inTx struct{}
 
-type fakeBranchSelections struct{ w *world }
-
-func (f fakeBranchSelections) Get(o kernel.OwnerID, b kernel.BranchID) (*BranchSelection, error) {
-	s, ok := f.w.branchSelections[branchKey{o, b}]
-	if !ok {
-		return nil, nil
-	}
-	cp := s
-	cp.Selection = s.Selection.Clone()
-	return &cp, nil
-}
-
-func (f fakeBranchSelections) Save(s BranchSelection, expected int64) error {
-	k := branchKey{s.Owner, s.Branch}
-	cur, ok := f.w.branchSelections[k]
-	switch {
-	case expected == 0 && ok:
-		return domain.ErrConflict
-	case expected != 0 && (!ok || cur.Version != expected):
-		return domain.ErrConflict
-	}
-	cp := s
-	cp.Selection = s.Selection.Clone()
-	f.w.branchSelections[k] = cp
-	return nil
-}
-
-func (f fakeBranchSelections) DeleteBranches(o kernel.OwnerID, branches []kernel.BranchID) error {
-	for _, b := range branches {
-		delete(f.w.branchSelections, branchKey{o, b})
-	}
-	return nil
-}
-
 func (a fakeAtomic) bind(store.Tx) Repos {
-	return Repos{Drafts: fakeDrafts(a), BranchSelections: fakeBranchSelections(a)}
+	return Repos{Drafts: fakeDrafts(a)}
 }
 
 func (a fakeAtomic) InTx(ctx context.Context, fn func(context.Context, store.Tx) error, _ ...store.TxOption) error {
@@ -291,9 +249,9 @@ func (a fakeAtomic) InTx(ctx context.Context, fn func(context.Context, store.Tx)
 
 // atomically undoes every write fn made to the world when it fails.
 func (w *world) atomically(fn func() error) error {
-	presets, pos, drafts, sels := maps(w.presets), maps(w.pos), maps(w.drafts), maps(w.branchSelections)
+	presets, pos, drafts := maps(w.presets), maps(w.pos), maps(w.drafts)
 	if err := fn(); err != nil {
-		w.presets, w.pos, w.drafts, w.branchSelections = presets, pos, drafts, sels
+		w.presets, w.pos, w.drafts = presets, pos, drafts
 		return err
 	}
 	return nil

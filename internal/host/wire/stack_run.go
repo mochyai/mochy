@@ -65,9 +65,8 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 	resolve := agentapp.NewResolveRunConfig(s.Agents, s.DB, s.Agents.Bind, s.Model.Models,
 		s.Tools, s.AgentCfg.Global, s.AgentCfg.User,
 		slices.Concat(s.AgentCfg.opts, []agentapp.Option{agentapp.WithReadBinder(s.Agents.BindRead)})...)
-	selections := agentapp.NewBranchSelectionService(resolve, s.DB, s.Agents.Bind, s.Clock)
 	branches := s.Conv
-	cfg := runapp.Configs{Agents: resolve, Selections: selections, Runs: s.Runs, FgWindow: opt.FgWindow}
+	cfg := runapp.Configs{Agents: resolve, Runs: s.Runs, FgWindow: opt.FgWindow}
 	s.Configs = &cfg
 	access := s.branchAccess()
 	s.Admission = runapp.NewAdmission(s.Runs, branches, cfg, tx, s.Files.Keys, s.Model.Models,

@@ -230,7 +230,6 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			{"DELETE", "/api/branches/" + branch, "", 404},
 			{"PATCH", "/api/inbox/1/delivery", `{"deliver":"next_call"}`, 404},
 			{"GET", "/api/branches/" + branch + "/agent-selection", "", 404},
-			{"PUT", "/api/branches/" + branch + "/agent-selection", `{"selection":{"chat":true},"expected_version":0}`, 404},
 
 			// Usage
 			{"GET", "/api/usage/trees/" + tree, "", 404},

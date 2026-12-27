@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"testing"
 
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
@@ -48,14 +47,6 @@ func TestBranchAgentSelectionHTTPAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mvImg, err := catalog.CreateModel(ctx, modelapp.CreateModelInput{
-			Scope: modeldomain.OwnerScope("o1"),
-			Key:   "img-key",
-			Name:  "Image Model",
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
 
 		toolCat, err := toolsapp.RegisterTools(ctx, toolsapp.Deps{}, []toolrt.Tool{
 			stubTool{name: "web_search", group: "web"},
@@ -80,8 +71,7 @@ func TestBranchAgentSelectionHTTPAPI(t *testing.T) {
 		}
 
 		resolve := agentapp.NewResolveRunConfig(agentSt, db, agentSt.Bind, catalog, toolCat, skilldir.Open(""), nil)
-		sels := agentapp.NewBranchSelectionService(resolve, db, agentSt.Bind, clk)
-		cfgs := &app.Configs{Agents: resolve, Selections: sels, Runs: w.runs}
+		cfgs := &app.Configs{Agents: resolve, Runs: w.runs}
 		admission := app.NewAdmission(w.runs, w.Stores.Conversation, cfgs, w.Stores, images{}, catalog)
 
 		mux := http.NewServeMux()
@@ -112,62 +102,31 @@ func TestBranchAgentSelectionHTTPAPI(t *testing.T) {
 		}
 		br := started.Body["branch"].(string)
 
-		// Foreign owner and missing branch get 404.
+		// Foreign owner and missing branch get 404; retired PUT gets 405.
 		if r := s.do(t, "GET", "/branches/"+br+"/agent-selection", "o2", ""); r.Code != http.StatusNotFound {
 			t.Fatalf("foreign GET = %d, want 404", r.Code)
 		}
 		if r := s.do(t, "GET", "/branches/missing-branch/agent-selection", "o1", ""); r.Code != http.StatusNotFound {
 			t.Fatalf("missing GET = %d, want 404", r.Code)
 		}
-		if r := s.do(t, "PUT", "/branches/"+br+"/agent-selection", "o2", `{"expected_version":0,"selection":{"preset_id":"p1"}}`); r.Code != http.StatusNotFound {
-			t.Fatalf("foreign PUT = %d, want 404", r.Code)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.URL+"/branches/"+br+"/agent-selection", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Owner", "o1")
+		putResp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = putResp.Body.Close()
+		if putResp.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("retired PUT = %d, want 405", putResp.StatusCode)
 		}
 
 		// Initial GET returns from="run", version=0, and recorded selection.
 		r := s.do(t, "GET", "/branches/"+br+"/agent-selection", "o1", "")
-		if r.Code != http.StatusOK || r.Body["from"] != "run" || r.Body["version"] != float64(0) {
-			t.Fatalf("initial GET = %d %v", r.Code, r.Body)
-		}
-
-		// PUT missing selection -> 400.
-		if r := s.do(t, "PUT", "/branches/"+br+"/agent-selection", "o1", `{"expected_version":0}`); r.Code != http.StatusBadRequest {
-			t.Fatalf("missing selection PUT = %d, want 400", r.Code)
-		}
-
-		// PUT invalid preset -> 404; invalid inline+tools -> 400.
-		if r := s.do(t, "PUT", "/branches/"+br+"/agent-selection", "o1", `{"expected_version":0,"selection":{"preset_id":"nope"}}`); r.Code != http.StatusNotFound {
-			t.Fatalf("missing preset PUT = %d, want 404", r.Code)
-		}
-		if r := s.do(t, "PUT", "/branches/"+br+"/agent-selection", "o1", `{"expected_version":0,"selection":{"inline":{"instructions":"x"},"model":"main-key","tools":["web"]}}`); r.Code != http.StatusBadRequest {
-			t.Fatalf("inline+tools PUT = %d, want 400", r.Code)
-		}
-
-		// Valid PUT normalizes client keys via prepareAgent and saves version 1.
-		r = s.do(t, "PUT", "/branches/"+br+"/agent-selection", "o1",
-			`{"expected_version":0,"selection":{"preset_id":"p1","model":"main-key","tools":["web","image"],"image_model":"img-key"}}`)
-		if r.Code != http.StatusOK || r.Body["version"] != float64(1) || r.Body["from"] != "branch" {
-			t.Fatalf("valid PUT = %d %v", r.Code, r.Body)
-		}
-		rawSel, _ := json.Marshal(r.Body["selection"])
-		var gotSel app.AgentSelection
-		if err := json.Unmarshal(rawSel, &gotSel); err != nil {
-			t.Fatal(err)
-		}
-		if gotSel.Model != string(mvMain.ID) || gotSel.ImageModel == nil || *gotSel.ImageModel != string(mvImg.ID) ||
-			gotSel.Tools == nil || !slices.Equal(*gotSel.Tools, []string{"web", "image"}) {
-			t.Fatalf("normalized PUT selection = %+v", gotSel)
-		}
-
-		// Stale expected_version -> 409 conflict.
-		if r := s.do(t, "PUT", "/branches/"+br+"/agent-selection", "o1",
-			`{"expected_version":0,"selection":{"preset_id":"p1","chat":true}}`); r.Code != http.StatusConflict {
-			t.Fatalf("stale CAS PUT = %d, want 409", r.Code)
-		}
-
-		// GET still returns committed from="run", version=0 (uncommitted PUT does not override it).
-		r = s.do(t, "GET", "/branches/"+br+"/agent-selection", "o1", "")
 		if r.Code != http.StatusOK || r.Body["from"] != "run" || r.Body["version"] != float64(0) || r.Body["run_id"] != started.Body["run"] {
-			t.Fatalf("GET after PUT = %d %v", r.Code, r.Body)
+			t.Fatalf("initial GET = %d %v", r.Code, r.Body)
 		}
 
 		// Finish initial agent run and commit a Chat turn: GET returns selection=chat + inactive_agent=p1.
@@ -251,8 +210,7 @@ func TestPostTreesExplicitLockEnvOverridesPreset(t *testing.T) {
 		}
 
 		resolve := agentapp.NewResolveRunConfig(agentSt, db, agentSt.Bind, catalog, toolCat, skilldir.Open(""), nil)
-		sels := agentapp.NewBranchSelectionService(resolve, db, agentSt.Bind, clk)
-		cfgs := &app.Configs{Agents: resolve, Selections: sels, Runs: w.runs}
+		cfgs := &app.Configs{Agents: resolve, Runs: w.runs}
 		admission := app.NewAdmission(w.runs, w.Stores.Conversation, cfgs, w.Stores, images{}, catalog)
 
 		mux := http.NewServeMux()
