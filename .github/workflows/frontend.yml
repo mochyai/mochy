@@ -5,6 +5,10 @@ name: frontend
 
 on:
   workflow_call:
+    inputs:
+      base:
+        type: string
+        default: ''
     outputs:
       digest:
         value: ${{ jobs.security-scan.outputs.digest }}
@@ -45,10 +49,8 @@ jobs:
       - name: Commit hygiene
         if: ${{ !cancelled() }}
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || (github.ref == 'refs/heads/main' && 'HEAD^') }}
+          BASE: ${{ inputs.base || (github.ref == 'refs/heads/main' && 'HEAD^') || '' }}
         run: |
-          # A manual run has no "before" and a force push's is gone; then check
-          # the branch since it forked from main.
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=$(git merge-base origin/main HEAD); fi
           bash scripts/guard/hygiene.sh --range "$BASE..HEAD"
 

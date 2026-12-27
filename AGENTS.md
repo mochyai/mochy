@@ -42,7 +42,10 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用：在网页或手机上
 4. **实现。** 守红线，过三问自检（最简、必要、忠实，见 `docs/principles.md` 3.1–3.3）。
 5. **验证。** 推送和交付前，按[验证指南第 8 节](docs/verification.md)对最终候选一次跑齐本次改动能等价执行的 CI 检查。遇到规模提示，交付前必须按第 6 节检查项目卫生。交付时分三栏写清实现、应跑检查和实跑结果，列明缺项及原因。
 6. **审查。** 准备合并前做隔离审查：需求、设计各一个独立只读审查者，质量由自己审。做法和快照命令见 `docs/principles.md` 3.6。
-7. **合并。** 只推分支、走 PR，不直推主线。分支上的提交和推送不用先问；开 PR 和合并之前要先得到项目负责人确认。同步更新受影响的文档和例外清单。
+7. **分支与合并（`main` / `feat/*` / `dev`）。** 只推分支、走 PR，不直推 `main`。分支上的提交和推送不用先问；开 PR 和合并进 `main` 之前要先得到项目负责人确认。同步更新受影响的文档和例外清单。
+   - **`main`** 只接收达到公开交付标准的 Squash PR，独占 `:latest` 镜像与 `v*` Release 发布；线上修复与已成熟小改动直接提 PR 进 `main`。
+   - **`feat/*`（或 `chore/*`）** 是唯一写新功能与修 bug 的源分支：每个独立功能各自保留一条紧贴 `main` 的分支（仅在确有无法拆开的强底座依赖时允许挂一层底座分支，最多两层），未毕业进 `main` 前不删；内测修 bug 一律回源分支提交，平时随 `main` 推进做 `rebase` 保持最小纯净增量。
+   - **`dev`** 是只合不写的预发布联调线，严禁直接在 `dev` 上改业务代码。由 `scripts/dev-sync.sh` 从最新 `origin/main` 出发按当前合并记录重拼而成（零清单文件，支持 `+分支` 加入、`-分支` 撤出、`--list` 查看、`--push` 同步）；某个功能达标毕业时，直接从它自己的 `feat/*` 提 PR 进 `main`（绝不把整条 `dev` 合进 `main`），合完删源分支再跑一次 `scripts/dev-sync.sh` 自动清理。
 
 ## 4. 命令
 
@@ -65,6 +68,7 @@ scripts/guard/hygiene.sh --staged                    # 提交前（要装 gitlea
 make -C difftest load                                # 压测与每轮往返数
 make -C difftest budget                              # 每轮语句数、事务数、往返数对 difftest/load/budget.json，超预算失败
 TEST_DATABASE_DSN=postgres://... scripts/rollback-check.sh <上一版提交>  # 上一版 server 在本版迁移后的库上读写
+scripts/dev-sync.sh [--list | +feat/... | -feat/... | --push]  # 从最新 origin/main 重拼预发布 dev 联调分支（零清单文件，只合不写）
 scripts/desktop/build.sh [版本] [输出目录] [os/arch ...]  # 桌面应用：前端嵌进二进制，macOS 出 .app（只做 ad-hoc 签名）与 tar.gz，Linux 出 tar.gz，Windows 出 .zip
 ```
 

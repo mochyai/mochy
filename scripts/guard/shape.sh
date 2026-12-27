@@ -5,9 +5,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 script=scripts/guard/shape.sh
-if [ "${1:-}" = --web ]; then
-  script=web/$script
-  here="$here/../../web/scripts/guard"
+if [[ "${1:-}" =~ ^--([a-z0-9][a-z0-9._-]*)$ ]] && [ -f "$here/../../${BASH_REMATCH[1]}/scripts/guard/shape.conf" ]; then
+  sub="${BASH_REMATCH[1]}"
+  script="$sub/$script"
+  here="$here/../../$sub/scripts/guard"
   shift
 fi
 # shellcheck source=/dev/null

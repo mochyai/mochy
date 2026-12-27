@@ -74,12 +74,74 @@ class ScopeTest(unittest.TestCase):
 
     def test_prose_keeps_commit_checks_without_selecting_an_image(self):
         for path in ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md",
-                     "docs/quickstart.md", "docs/architecture/00-overview.md", "docs/knowledge/go-runtime.md"]:
+                     "docs/quickstart.md", "docs/architecture/00-overview.md", "docs/knowledge/go-runtime.md",
+                     "docs/ios-ui-spec/01-navigation-and-sidebar.md",
+                     "docs/android-ui-spec/01-navigation-and-sidebar.md"]:
             for deferred in (False, True):
                 with self.subTest(path=path, deferred=deferred):
                     self.assertEqual(automatic({path}, deferred), dict(
                         backend=False, web=False, live=False, catalog=False,
                         defer=deferred, root_commits=True, web_commits=False))
+
+    def test_mobile_paths_check_root_commits_without_running_backend_or_live(self):
+        mobile_paths = [
+            "ios/App/Main.swift",
+            "ios/Packages/MochyCore/Sources/MochyCore/Foo.swift",
+            "android/app/build.gradle.kts",
+            ".github/workflows/ios.yml",
+            ".github/workflows/android.yml",
+        ]
+        for path in mobile_paths:
+            with self.subTest(path=path):
+                self.assertEqual({k for k, v in scope([path]).items() if v}, set())
+                self.assertEqual(automatic({path}), dict(
+                    backend=False, web=False, live=False, catalog=False,
+                    defer=False, root_commits=True, web_commits=False))
+
+        # Mixed mobile + backend still triggers backend and live.
+        mixed = automatic({"ios/App/Main.swift", "internal/push/app/service.go"})
+        self.assertTrue(mixed["backend"])
+        self.assertTrue(mixed["live"])
+        self.assertFalse(mixed["web"])
+        self.assertFalse(mixed["root_commits"])
+
+    def test_dev_push_scopes_against_origin_main_merge_base(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git = init_repo(repo)
+            Path(repo, "main.go").write_text("package main\n")
+            git("add", "main.go")
+            git("commit", "-qm", "base")
+            main_sha = git("rev-parse", "HEAD").stdout.strip()
+            git("update-ref", "refs/remotes/origin/main", main_sha)
+
+            git("checkout", "-qb", "dev")
+            Path(repo, "ios", "App").mkdir(parents=True)
+            Path(repo, "ios", "App", "View.swift").write_text("// ios\n")
+            git("add", "ios/App/View.swift")
+            git("commit", "-qm", "feat(ios): mobile only")
+
+            event_file = Path(repo, "event.json")
+            event_file.write_text(json.dumps({"before": "0" * 40, "forced": True}))
+            env = {
+                **os.environ,
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/dev",
+                "GITHUB_EVENT_PATH": str(event_file),
+            }
+            proc = subprocess.run(
+                [sys.executable, "-I", str(SCOPE_SCRIPT)],
+                cwd=repo,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            out = parse_outputs(proc.stdout)
+            self.assertEqual(out["backend"], "false")
+            self.assertEqual(out["web"], "false")
+            self.assertEqual(out["live"], "false")
+            self.assertEqual(out["root_commits"], "true")
+            self.assertEqual(out["base"], main_sha)
 
     def test_all_shared_web_fixtures_exist_and_trigger_both_suites(self):
         self.assertGreaterEqual(len(WEB_FIXTURES), 6)
