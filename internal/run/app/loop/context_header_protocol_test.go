@@ -11,10 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -56,21 +55,21 @@ func checkHeaderGolden(t *testing.T, name string, got []byte) {
 //     against silent cross-release drift.
 func TestLegacyLayout1OutboundHeaderInvariantAcrossProtocols(t *testing.T) {
 	t.Parallel()
-	oldSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
+	oldSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{
 		Name: "Monitor",
 		Desc: "old monitor description",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"command": {Type: schema.String, Desc: "Command to run", Required: true},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"command": {Type: llm.String, Desc: "Command to run", Required: true},
 		}),
 	}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
+	newSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{
 		Name: "Monitor",
 		Desc: "updated monitor description after release",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"command": {Type: schema.String, Desc: "Command to run", Required: true},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"command": {Type: llm.String, Desc: "Command to run", Required: true},
 		}),
 	}, 1)
 	if err != nil {
@@ -128,7 +127,7 @@ func TestLegacyLayout1OutboundHeaderInvariantAcrossProtocols(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tools := make([]*schema.ToolInfo, len(plan.Tools))
+		tools := make([]*llm.ToolInfo, len(plan.Tools))
 		for i, s := range plan.Tools {
 			ti, err := toolrt.ToolInfoOf(s)
 			if err != nil {
@@ -249,11 +248,11 @@ func TestLegacyLayout1OutboundHeaderInvariantAcrossProtocols(t *testing.T) {
 // items remain intact.
 func TestHeaderBoundStripsStaleThinkingBeforeHeaderCut(t *testing.T) {
 	t.Parallel()
-	readSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{Name: "Read", Desc: "read"}, 1)
+	readSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{Name: "Read", Desc: "read"}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	grepSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{Name: "Grep", Desc: "grep"}, 1)
+	grepSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{Name: "Grep", Desc: "grep"}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +450,7 @@ func TestHeaderBoundStripsStaleThinkingBeforeHeaderCut(t *testing.T) {
 		}
 		found := false
 		for _, m := range msgs {
-			if m.Role == schema.Assistant && m.Extra["openai_responses_items"] != nil {
+			if m.Role == llm.Assistant && m.Extra["openai_responses_items"] != nil {
 				found = true
 			}
 		}

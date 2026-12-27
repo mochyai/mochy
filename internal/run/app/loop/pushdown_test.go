@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/tool"
@@ -54,7 +53,7 @@ func TestToolScopeCarriesRootRun(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "probe", Arguments: "{}"}}}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "probe", Arguments: "{}"}}}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"})
 		var got toolrt.Scope
 		h.tool("probe", tool.Traits{ConcurrentSafe: tool.Yes}, func(_ context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {

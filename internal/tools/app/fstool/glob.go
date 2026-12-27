@@ -11,11 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -48,7 +47,7 @@ func globFiles(cloud toolbase.CloudSpace) toolrt.Tool {
 	}
 	pathDesc := dirLead + ` Omit to use the current working directory (do not pass "null" or "undefined").`
 	return toolbase.NewOutcomeTool(
-		toolbase.Info(ToolGlob, globDesc(hasSpace), map[string]*schema.ParameterInfo{
+		toolbase.Info(ToolGlob, globDesc(hasSpace), map[string]*llm.ParameterInfo{
 			"pattern": toolbase.Str("The glob pattern to match files against"),
 			"path":    toolbase.Str(pathDesc),
 		}, "pattern"),
@@ -56,9 +55,9 @@ func globFiles(cloud toolbase.CloudSpace) toolrt.Tool {
 		func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
 			text, disp, err := runGlob(ctx, cloud, sc, args)
 			if disp == nil {
-				return toolbase.DisplayOutcome(ctx, text, nil, err)
+				return toolbase.DisplayOutcome(ctx, text, domain.DisplayKeyGlob, nil, err)
 			}
-			return toolbase.DisplayOutcome(ctx, text, *disp, err)
+			return toolbase.DisplayOutcome(ctx, text, domain.DisplayKeyGlob, *disp, err)
 		},
 	)
 }

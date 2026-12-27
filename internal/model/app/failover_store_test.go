@@ -6,10 +6,8 @@ import (
 	"testing"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -171,16 +169,16 @@ func generateWithFailover(t *testing.T, ctx context.Context, b app.Bound) string
 // the bound failover whether to go on and for the model to go on with. It
 // returns an error instead of failing the test so goroutines can use it.
 func failoverChain(ctx context.Context, b app.Bound) (string, error) {
-	var model einomodel.BaseChatModel = b.Model
+	var model llm.BaseChatModel = b.Model
 	for range 40 {
-		msg, err := model.Generate(ctx, []*schema.Message{schema.UserMessage("next")})
+		msg, err := model.Generate(ctx, []*llm.Message{llm.UserMessage("next")})
 		if err == nil {
 			return msg.Content, nil
 		}
 		if !b.Failover.ShouldFailover(ctx, nil, err) {
 			return "", err
 		}
-		if model, _, err = b.Failover.GetFailoverModel(ctx, nil); err != nil {
+		if model, err = b.Failover.Next(ctx, 1, err); err != nil {
 			return "", err
 		}
 	}

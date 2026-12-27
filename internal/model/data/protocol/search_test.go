@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -35,9 +35,9 @@ func searchCfg(f domain.Format, s app.SearchRequest) app.ModelConfig {
 	return cfg
 }
 
-func searchMessages() []*schema.Message {
-	return []*schema.Message{schema.SystemMessage("Search the web for the user's query with your web search tool and answer in one brief sentence."),
-		schema.UserMessage("eino releases")}
+func searchMessages() []*llm.Message {
+	return []*llm.Message{llm.SystemMessage("Search the web for the user's query with your web search tool and answer in one brief sentence."),
+		llm.UserMessage("eino releases")}
 }
 
 // searchRequest is the request one search call of f sends, streamed or not.
@@ -145,7 +145,7 @@ func TestSearchClientOnlyForSearchFormats(t *testing.T) {
 
 // searchReply runs one search of f against reply and returns what the
 // reply reports it found.
-func searchReply(t *testing.T, f domain.Format, stream bool, reply wireReply) (*schema.Message, app.SearchFound) {
+func searchReply(t *testing.T, f domain.Format, stream bool, reply wireReply) (*llm.Message, app.SearchFound) {
 	t.Helper()
 	n := newNative(t, reply)
 	msg, err := call(t, n.attempt(f, searchCfg(f, app.SearchRequest{})), stream, searchMessages())

@@ -7,9 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
@@ -60,7 +59,7 @@ func TestUnresolvedImageErrorsOrFallsBackToLink(t *testing.T) {
 					t.Fatalf("historical image: linked=%v signs=%d err=%v", linked, img.signs, err)
 				}
 				parts := history[0].UserInputMultiContent
-				if len(parts) != 3 || parts[1].Type != schema.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, "[image omitted: exceeds 32.0 MiB") || strings.Contains(parts[1].Text, "img1") {
+				if len(parts) != 3 || parts[1].Type != llm.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, "[image omitted: exceeds 32.0 MiB") || strings.Contains(parts[1].Text, "img1") {
 					t.Fatal("missing or unsafe historical image explanation")
 				}
 				// An internal notice does not start a new user turn. The same
@@ -94,7 +93,7 @@ func TestUnresolvedImageErrorsOrFallsBackToLink(t *testing.T) {
 			if p.Base64Data != nil || p.URL == nil || !strings.HasPrefix(*p.URL, "https://files.example/") {
 				t.Fatalf("part = %+v, want signed URL only", p.MessagePartCommon)
 			}
-			if q := out[1]; q.Role != schema.User {
+			if q := out[1]; q.Role != llm.User {
 				t.Fatal("the rest of the input changed")
 			}
 		})

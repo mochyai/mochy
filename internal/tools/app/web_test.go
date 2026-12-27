@@ -10,8 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -104,14 +103,14 @@ func TestWebSearch(t *testing.T) {
 		t.Fatalf("result %q display %s", text(o), o.Display)
 	}
 	var disp struct {
-		ToolDisplay *domain.WebSearchDisplay `json:"tool_display"`
+		WebSearch *domain.WebSearchDisplay `json:"web_search"`
 	}
-	if err := json.Unmarshal(o.Display, &disp); err != nil || disp.ToolDisplay == nil {
-		t.Fatalf("expected structured web_search tool_display, got %s (err=%v)", o.Display, err)
+	if err := json.Unmarshal(o.Display, &disp); err != nil || disp.WebSearch == nil {
+		t.Fatalf("expected structured web_search display, got %s (err=%v)", o.Display, err)
 	}
-	if disp.ToolDisplay.Kind != domain.DisplayKindWebSearch || disp.ToolDisplay.Query != "golang generics" ||
-		disp.ToolDisplay.ResultCount != 10 || len(disp.ToolDisplay.Results) != 10 {
-		t.Fatalf("unexpected web_search tool_display: %+v", disp.ToolDisplay)
+	if disp.WebSearch.Query != "golang generics" ||
+		disp.WebSearch.ResultCount != 10 || len(disp.WebSearch.Results) != 10 {
+		t.Fatalf("unexpected web_search display: %+v", disp.WebSearch)
 	}
 	if !slices.Equal(o.Sources, []wire.SourceID{wire.SourceID("web:" + inv.Exec)}) {
 		t.Fatalf("sources %v", o.Sources)
@@ -207,7 +206,7 @@ func TestWebFetchIgnoresPrompt(t *testing.T) {
 	}
 }
 
-func webInfo(t *testing.T, e *env, name string) *schema.ToolInfo {
+func webInfo(t *testing.T, e *env, name string) *llm.ToolInfo {
 	t.Helper()
 	snaps, _ := e.cat.Select(owner, tool.Selection{Groups: []string{app.GroupWeb}})
 	for _, s := range snaps {

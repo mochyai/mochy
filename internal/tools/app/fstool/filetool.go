@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app/toolbase"
@@ -18,7 +16,7 @@ import (
 // observed or wrote, which the result carries as Outcome.File. A state
 // that comes with an error (an unconfirmed write) is kept too.
 type fileTool struct {
-	info   *schema.ToolInfo
+	info   *llm.ToolInfo
 	traits tool.Traits
 	run    func(ctx context.Context, sc toolrt.Scope, args string) (fileOutput, *tool.FileState, error)
 }
@@ -27,7 +25,7 @@ type fileTool struct {
 // and optional display-only metadata.
 type fileOutput struct {
 	text    string
-	image   *schema.ToolOutputPart
+	image   *llm.ToolOutputPart
 	display json.RawMessage
 }
 
@@ -40,12 +38,12 @@ func textOnly(run func(ctx context.Context, sc toolrt.Scope, args string) (strin
 	}
 }
 
-func (f fileTool) Info(context.Context) (*schema.ToolInfo, error) { return f.info, nil }
+func (f fileTool) Info(context.Context) (*llm.ToolInfo, error) { return f.info, nil }
 
 func (f fileTool) Traits() tool.Traits { return f.traits }
 
 // InvokableRun runs only with a Scope; without one it does nothing.
-func (f fileTool) InvokableRun(ctx context.Context, args string, opts ...einotool.Option) (string, error) {
+func (f fileTool) InvokableRun(ctx context.Context, args string, opts ...llm.ToolOption) (string, error) {
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {
 		return "", toolbase.ErrNoScope
@@ -80,6 +78,6 @@ func (f fileTool) RunSettled(ctx context.Context, sc toolrt.Scope, args string) 
 }
 
 var (
-	_ einotool.InvokableTool = fileTool{}
+	_ llm.InvokableTool      = fileTool{}
 	_ toolbase.SettledRunner = fileTool{}
 )

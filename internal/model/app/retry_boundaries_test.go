@@ -75,7 +75,7 @@ func TestStopDuringBackoffEndsAsStop(t *testing.T) {
 		if !b.Failover.ShouldFailover(ctx, nil, err) {
 			t.Fatalf("first failure=%v", err)
 		}
-		next, _, err := b.Failover.GetFailoverModel(ctx, nil)
+		next, err := b.Failover.Next(ctx, 1, err)
 		if err != nil {
 			t.Fatal(err)
 		}

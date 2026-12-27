@@ -5,13 +5,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
@@ -225,13 +224,13 @@ func (b *AwaitBackground) Await(ctx context.Context, p AwaitPayload, lease kerne
 	return c, true, nil
 }
 
-func resultFiles(r *schema.ToolResult) []wire.File {
+func resultFiles(r *llm.ToolResult) []wire.File {
 	if r == nil {
 		return nil
 	}
 	var out []wire.File
 	for _, p := range r.Parts {
-		if p.Type != schema.ToolPartTypeFile || p.File == nil {
+		if p.Type != llm.ToolPartTypeFile || p.File == nil {
 			continue
 		}
 		f, ok := msg.ToolFileMeta(p)

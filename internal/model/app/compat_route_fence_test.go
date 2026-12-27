@@ -3,10 +3,8 @@ package app_test
 import (
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -64,20 +62,20 @@ func TestStaleAttemptRouteWriteRefused(t *testing.T) {
 	})
 }
 
-// failChain runs b's chain as eino's failover does until it stops: every
+// failChain runs b's chain through failover until it stops: every
 // client build fails, so the chain ends on its last channel.
 func failChain(t *testing.T, b app.Bound) {
 	t.Helper()
 	ctx := t.Context()
-	var model einomodel.BaseChatModel = b.Model
+	var model llm.BaseChatModel = b.Model
 	for range 40 {
-		if _, err := model.Generate(ctx, []*schema.Message{schema.UserMessage("hi")}); err == nil {
+		if _, err := model.Generate(ctx, []*llm.Message{llm.UserMessage("hi")}); err == nil {
 			t.Fatal("generate succeeded through a failing client factory")
 		} else if !b.Failover.ShouldFailover(ctx, nil, err) {
 			return
 		}
 		var err error
-		if model, _, err = b.Failover.GetFailoverModel(ctx, nil); err != nil {
+		if model, err = b.Failover.Next(ctx, 1, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

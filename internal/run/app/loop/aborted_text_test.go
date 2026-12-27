@@ -3,9 +3,8 @@ package loop
 import (
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 )
@@ -18,8 +17,8 @@ import (
 // would see were one ever there.
 func TestUnansweredCallIsShownTheAbortedText(t *testing.T) {
 	t.Parallel()
-	call := func(id string) schema.ToolCall {
-		return schema.ToolCall{ID: id, Function: schema.FunctionCall{Name: "read", Arguments: "{}"}}
+	call := func(id string) llm.ToolCall {
+		return llm.ToolCall{ID: id, Function: llm.FunctionCall{Name: "read", Arguments: "{}"}}
 	}
 	ref := func(seq kernel.Seq) wire.NodeRef { return wire.NodeRef{Branch: "b", Seq: seq} }
 	a := &attempt{entries: []wire.PathEntry{
@@ -32,11 +31,11 @@ func TestUnansweredCallIsShownTheAbortedText(t *testing.T) {
 			wire.ToolResult{CallID: "done", Name: "read", Status: wire.ToolOK, Content: "file"},
 		}}},
 		{Ref: ref(5), Entry: wire.Node{ID: "u2", Role: wire.RoleUser, Parts: wire.Parts{wire.Text{Text: "next"}}}},
-	}, entryMessages: []*schema.Message{
-		schema.UserMessage("go"),
-		schema.AssistantMessage("", []schema.ToolCall{call("done"), call("lost")}),
-		schema.ToolMessage("file", "done", schema.WithToolName("read")),
-		schema.UserMessage("next"),
+	}, entryMessages: []*llm.Message{
+		llm.UserMessage("go"),
+		llm.AssistantMessage("", []llm.ToolCall{call("done"), call("lost")}),
+		llm.ToolMessage("file", "done", llm.WithToolName("read")),
+		llm.UserMessage("next"),
 	}}
 	shown, _, err := a.materializeWith(&domain.CompiledPlan{Body: a.context(len(a.entries)).Body}, false, false)
 	if err != nil {
@@ -45,10 +44,10 @@ func TestUnansweredCallIsShownTheAbortedText(t *testing.T) {
 	if len(shown) != 5 {
 		t.Fatalf("%d messages shown, want the user turn, the round, two results and the next turn", len(shown))
 	}
-	if r := shown[2]; r.Role != schema.Tool || r.Content != "file" || r.ToolCallID != "done" {
+	if r := shown[2]; r.Role != llm.Tool || r.Content != "file" || r.ToolCallID != "done" {
 		t.Fatalf("the answered call is shown as %+v", r)
 	}
-	if r := shown[3]; r.Role != schema.Tool || r.Content != domain.TextAborted || r.ToolCallID != "lost" || r.ToolName != "read" {
+	if r := shown[3]; r.Role != llm.Tool || r.Content != domain.TextAborted || r.ToolCallID != "lost" || r.ToolName != "read" {
 		t.Fatalf("the unanswered call is shown as %+v", r)
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mochyai/mochy/internal/tool"
 )
 
 // FormatPollWithDisplay must keep LLM-facing text byte-identical to FormatPoll
@@ -81,7 +83,7 @@ func TestFormatPollWithDisplayByteIdentical(t *testing.T) {
 			if !strings.Contains(text, fmt.Sprintf("Wall time: %.4f seconds\n", tc.poll.Wall.Seconds())) {
 				t.Fatalf("missing Wall time header in %q", text)
 			}
-			if disp.Kind != DisplayKindCommand || disp.Action != tc.action || disp.Exited != tc.wantExited ||
+			if disp.Action != tc.action || disp.Exited != tc.wantExited ||
 				disp.Aborted != tc.wantAborted || disp.Lost != tc.wantLost || disp.SavedPath != tc.wantSaved {
 				t.Fatalf("unexpected display: %+v", disp)
 			}
@@ -117,7 +119,7 @@ func TestParseCommandNoticeDisplay(t *testing.T) {
 	if !ok {
 		t.Fatalf("ParseCommandNoticeDisplay failed on %q", text)
 	}
-	if disp.Kind != DisplayKindCommand || disp.Action != "stop" || disp.SessionID != "sess-9" ||
+	if disp.Action != "stop" || disp.SessionID != "sess-9" ||
 		!disp.Exited || disp.ExitCode == nil || *disp.ExitCode != 143 || disp.SavedPath != "/tmp/stopped.log" ||
 		!slices.Equal(disp.Notes, []string{"Stopped by user."}) {
 		t.Fatalf("unexpected display: %+v", disp)
@@ -159,7 +161,7 @@ func TestGrepTextWithDisplayByteIdenticalAndHonest(t *testing.T) {
 		if got != want {
 			t.Fatalf("text drift:\ngot:  %q\nwant: %q", got, want)
 		}
-		if disp == nil || disp.Kind != DisplayKindGrep || disp.Mode != GrepFiles ||
+		if disp == nil || disp.Mode != GrepFiles ||
 			disp.NumFiles != 2 || disp.NumMatches != 0 || !slices.Equal(disp.Filenames, []string{"a.go", "b.go"}) {
 			t.Fatalf("unexpected display: %+v", disp)
 		}
@@ -212,7 +214,7 @@ func TestGrepTextWithDisplayByteIdenticalAndHonest(t *testing.T) {
 	})
 
 	t.Run("oversized single match line is skipped while subsequent matches fit, and all-oversized omits display", func(t *testing.T) {
-		huge := strings.Repeat("x", MaxToolDisplayBytes+512)
+		huge := strings.Repeat("x", tool.MaxDisplayBytes+512)
 		in := fmt.Sprintf("a.go:1:%s\na.go:2:small match\n", huge)
 		q := GrepArgs{OutputMode: GrepContent, HeadLimit: intPtr(0)}
 		_, disp := GrepTextWithDisplay(q, in, false, "")
@@ -239,8 +241,8 @@ func TestGrepTextWithDisplayByteIdenticalAndHonest(t *testing.T) {
 			t.Fatalf("expected display_limited with num_matches=5, got %+v", disp)
 		}
 		raw, err := json.Marshal(disp)
-		if err != nil || len(raw) > MaxToolDisplayBytes {
-			t.Fatalf("encoded len = %d (err=%v), want <= %d", len(raw), err, MaxToolDisplayBytes)
+		if err != nil || len(raw) > tool.MaxDisplayBytes {
+			t.Fatalf("encoded len = %d (err=%v), want <= %d", len(raw), err, tool.MaxDisplayBytes)
 		}
 		matchCount := 0
 		for _, m := range disp.Matches {
@@ -290,7 +292,7 @@ func TestFormatTreeWithDisplayByteIdentical(t *testing.T) {
 	if gotText != wantText {
 		t.Fatalf("FormatTreeWithDisplay text drifted:\ngot:\n%s\nwant:\n%s", gotText, wantText)
 	}
-	if disp.Kind != DisplayKindTree || disp.Target != "space:/" || disp.Total != 6 || len(disp.Entries) != 6 || disp.Truncated {
+	if disp.Target != "space:/" || disp.Total != 6 || len(disp.Entries) != 6 || disp.Truncated {
 		t.Fatalf("unexpected tree display: %+v", disp)
 	}
 	wantPaths := []string{"docs/", "docs/drafts/", "docs/drafts/v1.md", "docs/plan.md", "empty/", "root.txt"}
@@ -338,8 +340,8 @@ func TestDisplay32KiBBudgetCaps(t *testing.T) {
 		if d.Total != 1500 || !d.DisplayLimited || len(d.Files) >= 1500 || len(d.Files) == 0 {
 			t.Fatalf("unexpected capped glob: total=%d kept=%d limited=%v", d.Total, len(d.Files), d.DisplayLimited)
 		}
-		if b, _ := json.Marshal(d); len(b) > MaxToolDisplayBytes {
-			t.Fatalf("GlobDisplay encoded to %d bytes > %d", len(b), MaxToolDisplayBytes)
+		if b, _ := json.Marshal(d); len(b) > tool.MaxDisplayBytes {
+			t.Fatalf("GlobDisplay encoded to %d bytes > %d", len(b), tool.MaxDisplayBytes)
 		}
 	})
 
@@ -348,12 +350,12 @@ func TestDisplay32KiBBudgetCaps(t *testing.T) {
 		for i := range entries {
 			entries[i] = TreeEntry{Name: fmt.Sprintf("entry_%04d.txt", i), Path: fmt.Sprintf("dir/sub/entry_%04d.txt", i), Size: "1.2 KB"}
 		}
-		d := CapTreeDisplay(TreeDisplay{Kind: DisplayKindTree, Target: ".", Entries: entries, Total: len(entries)})
+		d := CapTreeDisplay(TreeDisplay{Target: ".", Entries: entries, Total: len(entries)})
 		if d.Total != 800 || !d.DisplayLimited || len(d.Entries) >= 800 || len(d.Entries) == 0 {
 			t.Fatalf("unexpected capped tree: total=%d kept=%d limited=%v", d.Total, len(d.Entries), d.DisplayLimited)
 		}
-		if b, _ := json.Marshal(d); len(b) > MaxToolDisplayBytes {
-			t.Fatalf("TreeDisplay encoded to %d bytes > %d", len(b), MaxToolDisplayBytes)
+		if b, _ := json.Marshal(d); len(b) > tool.MaxDisplayBytes {
+			t.Fatalf("TreeDisplay encoded to %d bytes > %d", len(b), tool.MaxDisplayBytes)
 		}
 	})
 
@@ -370,8 +372,8 @@ func TestDisplay32KiBBudgetCaps(t *testing.T) {
 		if d.ResultCount != 200 || !d.DisplayLimited || len(d.Results) >= 200 || len(d.Results) == 0 {
 			t.Fatalf("unexpected capped web_search: count=%d kept=%d limited=%v", d.ResultCount, len(d.Results), d.DisplayLimited)
 		}
-		if b, _ := json.Marshal(d); len(b) > MaxToolDisplayBytes {
-			t.Fatalf("WebSearchDisplay encoded to %d bytes > %d", len(b), MaxToolDisplayBytes)
+		if b, _ := json.Marshal(d); len(b) > tool.MaxDisplayBytes {
+			t.Fatalf("WebSearchDisplay encoded to %d bytes > %d", len(b), tool.MaxDisplayBytes)
 		}
 	})
 
@@ -380,9 +382,9 @@ func TestDisplay32KiBBudgetCaps(t *testing.T) {
 		for i := range notes {
 			notes[i] = strings.Repeat("n", 600)
 		}
-		d := CapCommandDisplay(CommandDisplay{Kind: DisplayKindCommand, Exited: true, Notes: notes})
-		if b, _ := json.Marshal(d); len(b) > MaxToolDisplayBytes {
-			t.Fatalf("CommandDisplay encoded to %d bytes > %d", len(b), MaxToolDisplayBytes)
+		d := CapCommandDisplay(CommandDisplay{Exited: true, Notes: notes})
+		if b, _ := json.Marshal(d); len(b) > tool.MaxDisplayBytes {
+			t.Fatalf("CommandDisplay encoded to %d bytes > %d", len(b), tool.MaxDisplayBytes)
 		}
 	})
 }

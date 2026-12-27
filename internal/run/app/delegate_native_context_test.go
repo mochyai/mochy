@@ -9,13 +9,11 @@ import (
 	"testing"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -31,36 +29,36 @@ import (
 type recordingReplyModel struct {
 	mu    sync.Mutex
 	reply string
-	seen  [][]*schema.Message
+	seen  [][]*llm.Message
 }
 
 func (m *recordingReplyModel) Bind(context.Context, modelapp.CallSpec) (modelapp.Bound, error) {
 	return modelapp.Bound{Model: m}, nil
 }
 
-func (m *recordingReplyModel) Generate(_ context.Context, in []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+func (m *recordingReplyModel) Generate(_ context.Context, in []*llm.Message, _ ...llm.ModelOption) (*llm.Message, error) {
 	m.mu.Lock()
-	m.seen = append(m.seen, append([]*schema.Message(nil), in...))
+	m.seen = append(m.seen, append([]*llm.Message(nil), in...))
 	reply := m.reply
 	m.mu.Unlock()
-	out := schema.AssistantMessage(reply, nil)
-	out.ResponseMeta = &schema.ResponseMeta{FinishReason: "stop"}
+	out := llm.AssistantMessage(reply, nil)
+	out.ResponseMeta = &llm.ResponseMeta{FinishReason: "stop"}
 	return out, nil
 }
 
-func (m *recordingReplyModel) Stream(_ context.Context, in []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (m *recordingReplyModel) Stream(_ context.Context, in []*llm.Message, _ ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	m.mu.Lock()
-	m.seen = append(m.seen, append([]*schema.Message(nil), in...))
+	m.seen = append(m.seen, append([]*llm.Message(nil), in...))
 	reply := m.reply
 	m.mu.Unlock()
-	frames := []*schema.Message{
-		{Role: schema.Assistant, Content: reply},
-		{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "stop"}},
+	frames := []*llm.Message{
+		{Role: llm.Assistant, Content: reply},
+		{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{FinishReason: "stop"}},
 	}
-	return schema.StreamReaderFromArray(frames), nil
+	return llm.StreamReaderFromArray(frames), nil
 }
 
-func (m *recordingReplyModel) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *recordingReplyModel) WithTools([]*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return m, nil
 }
 
@@ -76,7 +74,7 @@ func TestDelegateForkFromNativeContextEntry(t *testing.T) {
 	baseTime := time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC)
 	nextTime := time.Date(2026, time.December, 15, 12, 0, 0, 0, time.UTC)
 
-	webSearchSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
+	webSearchSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{
 		Name: toolsdomain.ToolWebSearch,
 		Desc: "Search the web",
 	}, 1)
@@ -230,7 +228,7 @@ func TestDelegateForkFromNativeContextEntry(t *testing.T) {
 				if len(model.seen) != 1 || len(model.seen[0]) == 0 {
 					t.Fatalf("model calls = %d, want 1", len(model.seen))
 				}
-				if gotSys := model.seen[0][0]; gotSys.Role != schema.System || gotSys.Content != tc.instructions {
+				if gotSys := model.seen[0][0]; gotSys.Role != llm.System || gotSys.Content != tc.instructions {
 					t.Fatalf("first system message = %+v, want instructions %q", gotSys, tc.instructions)
 				}
 

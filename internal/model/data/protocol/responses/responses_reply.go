@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/openai/openai-go/v3/responses"
 
 	"github.com/mochyai/mochy/internal/model/app"
@@ -123,8 +123,8 @@ func (s *responsesStream) itemDone(index int64, u responses.ResponseOutputItemUn
 		}
 		s.startCall(it)
 		if announced && late {
-			s.send(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: &it.call, Type: "function",
-				Function: schema.FunctionCall{Name: it.name}}}})
+			s.send(&llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{Index: &it.call, Type: "function",
+				Function: llm.FunctionCall{Name: it.name}}}})
 		}
 		s.argsFinal(index, u.Arguments.OfString)
 	case itemWebSearch:
@@ -172,14 +172,14 @@ func (s *responsesStream) terminal(r responses.Response, status string) error {
 		it.done = true
 	}
 	s.flush()
-	var usage *schema.TokenUsage
+	var usage *llm.TokenUsage
 	if r.JSON.Usage.Valid() {
 		var err error
 		if usage, err = responsesUsage(r.Usage); err != nil {
 			return err
 		}
 	}
-	end := &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: usage}}
+	end := &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: usage}}
 	var err error
 	var split *app.StreamSplit
 	switch status {
@@ -249,9 +249,9 @@ func (s *responsesStream) onAbort() bool {
 		s.release()
 		if !s.terminalSent {
 			s.terminalSent = true
-			s.send(&schema.Message{
-				Role:         schema.Assistant,
-				ResponseMeta: &schema.ResponseMeta{FinishReason: "refusal"},
+			s.send(&llm.Message{
+				Role:         llm.Assistant,
+				ResponseMeta: &llm.ResponseMeta{FinishReason: "refusal"},
 			})
 		}
 		return true
@@ -329,7 +329,7 @@ func (s *responsesStream) buildSplit(stop string) *app.StreamSplit {
 		return nil
 	}
 	var keepText, keepReason strings.Builder
-	var keepCalls []schema.ToolCall
+	var keepCalls []llm.ToolCall
 	var skeletonItems []responsesItem
 	canSkeleton := true
 	for idx := int64(0); idx <= prefixEnd; idx++ {
@@ -360,11 +360,11 @@ func (s *responsesStream) buildSplit(stop string) *app.StreamSplit {
 		case itemFunctionCall:
 			liveIdx := it.call
 			newOrd := len(keepCalls)
-			keepCalls = append(keepCalls, schema.ToolCall{
+			keepCalls = append(keepCalls, llm.ToolCall{
 				Index:    &liveIdx,
 				ID:       it.callID,
 				Type:     "function",
-				Function: schema.FunctionCall{Name: it.name, Arguments: it.args.String()},
+				Function: llm.FunctionCall{Name: it.name, Arguments: it.args.String()},
 			})
 			if !it.settled {
 				canSkeleton = false
@@ -376,8 +376,8 @@ func (s *responsesStream) buildSplit(stop string) *app.StreamSplit {
 			}
 		}
 	}
-	keep := &schema.Message{
-		Role:             schema.Assistant,
+	keep := &llm.Message{
+		Role:             llm.Assistant,
 		Content:          keepText.String(),
 		ReasoningContent: keepReason.String(),
 		ToolCalls:        keepCalls,
@@ -392,7 +392,7 @@ func (s *responsesStream) buildSplit(stop string) *app.StreamSplit {
 		}
 	}
 	var remText, remReason strings.Builder
-	var remCalls []schema.ToolCall
+	var remCalls []llm.ToolCall
 	for _, it := range ordered {
 		if it.index <= prefixEnd {
 			continue
@@ -411,24 +411,24 @@ func (s *responsesStream) buildSplit(stop string) *app.StreamSplit {
 		}
 		if it.item.Type == itemFunctionCall && it.call >= 0 {
 			liveIdx := it.call
-			remCalls = append(remCalls, schema.ToolCall{
+			remCalls = append(remCalls, llm.ToolCall{
 				Index:    &liveIdx,
 				ID:       it.callID,
 				Type:     "function",
-				Function: schema.FunctionCall{Name: it.name, Arguments: it.args.String()},
+				Function: llm.FunctionCall{Name: it.name, Arguments: it.args.String()},
 			})
 		}
 	}
-	var rem *schema.Message
+	var rem *llm.Message
 	if remText.Len() > 0 || remReason.Len() > 0 || len(remCalls) > 0 {
-		rem = &schema.Message{
-			Role:             schema.Assistant,
+		rem = &llm.Message{
+			Role:             llm.Assistant,
 			Content:          remText.String(),
 			ReasoningContent: remReason.String(),
 			ToolCalls:        remCalls,
 		}
 		if stop != "" {
-			rem.ResponseMeta = &schema.ResponseMeta{FinishReason: stop}
+			rem.ResponseMeta = &llm.ResponseMeta{FinishReason: stop}
 		}
 	}
 	return &app.StreamSplit{Keep: keep, Remnant: rem}
@@ -476,15 +476,15 @@ func (s *responsesStream) skeleton() ([]responsesItem, bool) {
 }
 
 // responsesUsage is a reply's usage, its counts read by usageCounts.
-func responsesUsage(u responses.ResponseUsage) (*schema.TokenUsage, error) {
+func responsesUsage(u responses.ResponseUsage) (*llm.TokenUsage, error) {
 	var c codec.UsageCounts
-	out := &schema.TokenUsage{
+	out := &llm.TokenUsage{
 		PromptTokens: c.Count(u.JSON.InputTokens.Raw()),
-		PromptTokenDetails: schema.PromptTokenDetails{
+		PromptTokenDetails: llm.PromptTokenDetails{
 			CachedTokens:     c.Count(u.InputTokensDetails.JSON.CachedTokens.Raw()),
 			CacheWriteTokens: c.Count(u.InputTokensDetails.JSON.CacheWriteTokens.Raw())},
 		CompletionTokens: c.Count(u.JSON.OutputTokens.Raw()),
-		CompletionTokensDetails: schema.CompletionTokensDetails{
+		CompletionTokensDetails: llm.CompletionTokensDetails{
 			ReasoningTokens: c.Count(u.OutputTokensDetails.JSON.ReasoningTokens.Raw())},
 		TotalTokens: c.Count(u.JSON.TotalTokens.Raw()),
 	}
@@ -499,9 +499,9 @@ func responsesUsage(u responses.ResponseUsage) (*schema.TokenUsage, error) {
 // usage with the error, for the attempt to settle once. When replaced is true
 // (invalid UTF-8 was scrubbed from the raw JSON), reasoning encrypted_content
 // is tainted and stripped from the stored skeleton.
-func responseMessage(r *responses.Response, searching, replaced bool) (*schema.Message, error) {
-	var chunks []*schema.Message
-	s := newResponsesStream(func(m *schema.Message) { chunks = append(chunks, m) }, searching)
+func responseMessage(r *responses.Response, searching, replaced bool) (*llm.Message, error) {
+	var chunks []*llm.Message
+	s := newResponsesStream(func(m *llm.Message) { chunks = append(chunks, m) }, searching)
 	if replaced {
 		for i, u := range r.Output {
 			if u.Type == itemReasoning {
@@ -512,12 +512,12 @@ func responseMessage(r *responses.Response, searching, replaced bool) (*schema.M
 		}
 	}
 	err := s.terminal(*r, string(r.Status))
-	out, cerr := schema.ConcatMessages(chunks)
+	out, cerr := llm.ConcatMessages(chunks)
 	if cerr != nil {
 		return nil, fmt.Errorf("protocol: responses reply does not join: %w", cerr)
 	}
 	if err != nil {
-		u := schema.TokenUsage{}
+		u := llm.TokenUsage{}
 		if out.ResponseMeta != nil && out.ResponseMeta.Usage != nil {
 			u = *out.ResponseMeta.Usage
 		}

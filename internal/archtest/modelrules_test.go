@@ -15,15 +15,12 @@ import (
 	"testing"
 )
 
-// Three model rules no code breaks today (03-context model; v1-gaps
-// code:model#60, code:model#3, memory-1#48):
+// Two model rules no code breaks today (03-context model; v1-gaps
+// code:model#60, memory-1#48):
 //   - http.DefaultTransport is never used or replaced, only cloned: a
 //     process-wide transport swapped by one caller changes every other
 //     client's proxy and limits, and a type assertion on it panics once
 //     someone wraps it.
-//   - model does not use eino's ModelRetryConfig or ShouldRetry: model's own
-//     channel switch retries, and the two retry loops stacked deadlock a
-//     call that holds its channel.
 //   - no code branches on a channel's name or host outside the preset table
 //     and its model-list readers: a channel is configured by its format and
 //     preset data, not special-cased (red line 12). A format name is not a
@@ -74,13 +71,6 @@ func modelRules(pf prodFile, channels map[string]bool) []string {
 			if isPkgSel(x, "net/http", "DefaultTransport") && !cloned[x] {
 				out = append(out, pos(x)+": http.DefaultTransport is only cloned, never used or replaced")
 			}
-			if unit(pf.pkg) == "model" && retryName(x.Sel.Name) {
-				out = append(out, pos(x)+": model does not stack eino's "+x.Sel.Name+" on its own channel switch")
-			}
-		case *ast.KeyValueExpr:
-			if k, ok := x.Key.(*ast.Ident); ok && unit(pf.pkg) == "model" && retryName(k.Name) {
-				out = append(out, pos(k)+": model does not stack eino's "+k.Name+" on its own channel switch")
-			}
 		case *ast.BinaryExpr:
 			if x.Op == token.EQL || x.Op == token.NEQ {
 				out = append(out, channelLit(pf, x.X, channels)...)
@@ -116,8 +106,6 @@ func channelLit(pf prodFile, e ast.Expr, channels map[string]bool) []string {
 	}
 	return []string{pf.fset.Position(lit.Pos()).String() + ": branches on the channel " + strconv.Quote(s) + "; configure it in the preset table (red line 12)"}
 }
-
-func retryName(n string) bool { return n == "ModelRetryConfig" || n == "ShouldRetry" }
 
 // channelNames are the preset table's channel ids and hosts, lower-cased,
 // less every format name (a format is a protocol, not a channel).
@@ -282,12 +270,10 @@ func TestModelRuleCases(t *testing.T) {
 import (
 	nh "net/http"
 	"strings"
-	"github.com/cloudwego/eino/adk"
 )
 var keep = nh.DefaultTransport.(*nh.Transport).Clone() // allowed
 var swap = nh.DefaultTransport                         // banned
 func f(host, format string) {
-	_ = adk.ModelRetryConfig{ShouldRetry: nil} // banned twice in model
 	if host == "openrouter.ai" {}             // banned
 	switch format { case "openrouter": }      // allowed: a format name
 	_ = strings.HasSuffix(host, "aihubmix")    // banned
@@ -310,8 +296,6 @@ func f(host, format string) {
 			switch {
 			case strings.Contains(v, "DefaultTransport"):
 				n["transport"]++
-			case strings.Contains(v, "stack eino"):
-				n["retry"]++
 			case strings.Contains(v, "branches on the channel"):
 				n["channel"]++
 			}
@@ -322,9 +306,9 @@ func f(host, format string) {
 		pkg, rel string
 		want     map[string]int
 	}{
-		{"model/app", "model/app/x.go", map[string]int{"transport": 1, "retry": 2, "channel": 2}},
+		{"model/app", "model/app/x.go", map[string]int{"transport": 1, "channel": 2}},
 		{"run/app", "run/app/x.go", map[string]int{"transport": 1, "channel": 2}},
-		{"model/domain", "model/domain/preset.go", map[string]int{"transport": 1, "retry": 2}},
+		{"model/domain", "model/domain/preset.go", map[string]int{"transport": 1}},
 	} {
 		if got := count(c.pkg, c.rel); !maps.Equal(got, c.want) {
 			t.Errorf("%s: got %v, want %v", c.rel, got, c.want)

@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -32,7 +31,7 @@ type imageDeliveryError struct{ err error }
 func (e *imageDeliveryError) Error() string { return e.err.Error() }
 func (e *imageDeliveryError) Unwrap() error { return e.err }
 
-func hasOutputImages(m *schema.Message) bool {
+func hasOutputImages(m *llm.Message) bool {
 	if m == nil {
 		return false
 	}
@@ -44,7 +43,7 @@ func hasOutputImages(m *schema.Message) bool {
 	return false
 }
 
-func shapeOf(m *schema.Message) domain.RoundShape {
+func shapeOf(m *llm.Message) domain.RoundShape {
 	var s domain.RoundShape
 	s.Stop = domain.StopEndTurn
 	if rm := m.ResponseMeta; rm != nil {
@@ -63,7 +62,7 @@ func shapeOf(m *schema.Message) domain.RoundShape {
 // usageOf is the round's usage as model reported it (merged over the
 // stream's frames), including generated image count; nil when the upstream
 // reported neither token usage nor generated images.
-func usageOf(m *schema.Message) *wire.TokenUsage {
+func usageOf(m *llm.Message) *wire.TokenUsage {
 	meta := modelapp.ImageReplyOf(m)
 	if (m.ResponseMeta == nil || m.ResponseMeta.Usage == nil) && meta.GeneratedImages == 0 {
 		return nil
@@ -80,7 +79,7 @@ func usageOf(m *schema.Message) *wire.TokenUsage {
 }
 
 // finishOf is the finish reason model reported, "" when it gave none.
-func finishOf(m *schema.Message) string {
+func finishOf(m *llm.Message) string {
 	if m.ResponseMeta == nil {
 		return ""
 	}
@@ -96,7 +95,7 @@ func sealUsage(u *wire.TokenUsage) domain.TokenUsage {
 
 // rekey puts the calls under their normalised ids; each keeps the stream
 // index the provider gave it. It returns a copy; m is eino's.
-func rekey(m *schema.Message, f domain.RoundFacts) *schema.Message {
+func rekey(m *llm.Message, f domain.RoundFacts) *llm.Message {
 	c := *m
 	c.ToolCalls = nil
 	for i, tc := range m.ToolCalls {
@@ -110,7 +109,7 @@ func rekey(m *schema.Message, f domain.RoundFacts) *schema.Message {
 // trim is rekey that also stores a named call with no arguments as {}, its
 // canonical form: a stream may turn {} into "", and a protocol that omits
 // an empty arguments field would then send a call with none.
-func trim(m *schema.Message, f domain.RoundFacts) *schema.Message {
+func trim(m *llm.Message, f domain.RoundFacts) *llm.Message {
 	c := rekey(m, f)
 	for i := range c.ToolCalls {
 		if fn := &c.ToolCalls[i].Function; fn.Name != "" && fn.Arguments == "" {
@@ -122,7 +121,7 @@ func trim(m *schema.Message, f domain.RoundFacts) *schema.Message {
 
 // empty reports a response with nothing in it, which is never committed
 // (code:chat#84); a response with calls only is not empty.
-func empty(m *schema.Message) bool {
+func empty(m *llm.Message) bool {
 	return m.Content == "" && m.ReasoningContent == "" && len(m.AssistantGenMultiContent) == 0 && len(m.ToolCalls) == 0
 }
 
@@ -137,7 +136,7 @@ const (
 
 // roundCommit is the structured result of commitRound.
 type roundCommit struct {
-	out  *schema.Message
+	out  *llm.Message
 	fb   *modelapp.Fallback
 	kind roundCommitKind
 }
@@ -151,7 +150,7 @@ type roundCommit struct {
 // commitSalvagedRebind so the caller releases and re-binds on NextRoute after
 // executing Keep; any other round cut short commits incomplete and returns
 // commitCut, so none of its calls is dispatched.
-func (a *attempt) commitRound(ctx context.Context, m *schema.Message,
+func (a *attempt) commitRound(ctx context.Context, m *llm.Message,
 	takeSalvage func() *modelapp.Salvage, takeRouteClear func() *modeldomain.RouteState) (roundCommit, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -205,12 +204,12 @@ func (a *attempt) commitRound(ctx context.Context, m *schema.Message,
 // shown as image_content. For paid image replies, storeMedia and CommitRound
 // retry finitely in-memory and settle as imageDeliveryError on persistent
 // failure so work never re-runs the paid upstream call. Caller holds mu.
-func (a *attempt) commitMessage(ctx context.Context, f domain.RoundFacts, m *schema.Message, usage *wire.TokenUsage) (*schema.Message, error) {
+func (a *attempt) commitMessage(ctx context.Context, f domain.RoundFacts, m *llm.Message, usage *wire.TokenUsage) (*llm.Message, error) {
 	return a.commitMessageRoute(ctx, f, m, usage, nil)
 }
 
-func (a *attempt) commitMessageRoute(ctx context.Context, f domain.RoundFacts, m *schema.Message, usage *wire.TokenUsage,
-	nextRoute *modeldomain.RouteState) (*schema.Message, error) {
+func (a *attempt) commitMessageRoute(ctx context.Context, f domain.RoundFacts, m *llm.Message, usage *wire.TokenUsage,
+	nextRoute *modeldomain.RouteState) (*llm.Message, error) {
 	out := trim(m, f)
 	paid := a.outputsImage() || hasOutputImages(m)
 	if !paid {
@@ -240,7 +239,7 @@ func (a *attempt) deliveryErr(ctx context.Context, err error) error {
 	return &imageDeliveryError{err: err}
 }
 
-func (a *attempt) nodeOfWithRetry(ctx context.Context, f domain.RoundFacts, m, out *schema.Message, usage *wire.TokenUsage) (wire.Node, error) {
+func (a *attempt) nodeOfWithRetry(ctx context.Context, f domain.RoundFacts, m, out *llm.Message, usage *wire.TokenUsage) (wire.Node, error) {
 	oneBody(out)
 	var err error
 	for range imageDeliveryAttempts {
@@ -257,7 +256,7 @@ func (a *attempt) nodeOfWithRetry(ctx context.Context, f domain.RoundFacts, m, o
 	return a.finishNodeOf(f, m, out, usage)
 }
 
-func (a *attempt) commitWithRetry(ctx context.Context, f domain.RoundFacts, n wire.Node, shown *schema.Message,
+func (a *attempt) commitWithRetry(ctx context.Context, f domain.RoundFacts, n wire.Node, shown *llm.Message,
 	nextRoute *modeldomain.RouteState) error {
 	var err error
 	for range imageDeliveryAttempts {
@@ -277,7 +276,7 @@ func (a *attempt) commitWithRetry(ctx context.Context, f domain.RoundFacts, n wi
 // and thinking time are sent before the commit, which carries the reset
 // that replaces the message on the stream. The caller opens the next round.
 // Caller holds mu.
-func (a *attempt) archive(ctx context.Context, f domain.RoundFacts, m *schema.Message) error {
+func (a *attempt) archive(ctx context.Context, f domain.RoundFacts, m *llm.Message) error {
 	out := rekey(m, f)
 	n, err := a.nodeOf(ctx, f, m, out, usageOf(m))
 	if err != nil {
@@ -299,7 +298,7 @@ func (a *attempt) archive(ctx context.Context, f domain.RoundFacts, m *schema.Me
 // nodeOf stores the images of out (m trimmed for history) and returns the
 // round's assistant node: usage, finish reason, thinking time and display on
 // the node. CommitRound shows its images as image_content. Caller holds mu.
-func (a *attempt) nodeOf(ctx context.Context, f domain.RoundFacts, m, out *schema.Message, usage *wire.TokenUsage) (wire.Node, error) {
+func (a *attempt) nodeOf(ctx context.Context, f domain.RoundFacts, m, out *llm.Message, usage *wire.TokenUsage) (wire.Node, error) {
 	oneBody(out)
 	if err := a.storeMedia(ctx, a.messageID(), out); err != nil {
 		return wire.Node{}, err
@@ -307,7 +306,7 @@ func (a *attempt) nodeOf(ctx context.Context, f domain.RoundFacts, m, out *schem
 	return a.finishNodeOf(f, m, out, usage)
 }
 
-func (a *attempt) finishNodeOf(f domain.RoundFacts, m, out *schema.Message, usage *wire.TokenUsage) (wire.Node, error) {
+func (a *attempt) finishNodeOf(f domain.RoundFacts, m, out *llm.Message, usage *wire.TokenUsage) (wire.Node, error) {
 	a.recordImageTiming(out)
 	a.endThinking()
 	n, err := msg.ToWire(a.d.registry, msg.Node{ID: f.Node, Meta: msg.NodeMeta{Kind: wire.RoleAssistant,
@@ -322,7 +321,7 @@ func (a *attempt) finishNodeOf(f domain.RoundFacts, m, out *schema.Message, usag
 // recordImageTiming records substantive content timing for stored assistant
 // images before CommitRound stages their image_content events atomically.
 // Caller holds mu.
-func (a *attempt) recordImageTiming(m *schema.Message) {
+func (a *attempt) recordImageTiming(m *llm.Message) {
 	hasStored := false
 	for _, p := range m.AssistantGenMultiContent {
 		if _, ok := msg.OutputBlobKey(p); ok && p.Image != nil {
@@ -346,7 +345,7 @@ func (a *attempt) recordImageTiming(m *schema.Message) {
 // responderOrigin is the Origin of assistant node m of this attempt: the
 // run, who answered (code:conversation#17) and the upstream model that
 // served it (code:chat#96).
-func (a *attempt) responderOrigin(m *schema.Message) wire.Origin {
+func (a *attempt) responderOrigin(m *llm.Message) wire.Origin {
 	o := a.origin()
 	o.Upstream = modelapp.ServedUpstream(m)
 	return o
@@ -376,14 +375,14 @@ func (a *attempt) commitPartial(ctx context.Context, stop domain.StopReason) err
 }
 
 // shown is what the open round showed, as one message.
-func (a *attempt) shown() *schema.Message {
+func (a *attempt) shown() *llm.Message {
 	if len(a.got) == 0 {
 		return nil
 	}
-	m, err := schema.ConcatMessages(a.got)
+	m, err := llm.ConcatMessages(a.got)
 	if err != nil {
 		a.d.log.Warn("shown chunks do not concat; keeping the shown text only", "run", a.spec.Run, "err", err)
-		return schema.AssistantMessage(a.partial, nil)
+		return llm.AssistantMessage(a.partial, nil)
 	}
 	return m
 }
@@ -391,7 +390,7 @@ func (a *attempt) shown() *schema.Message {
 // commit writes round node n, the reply shown, and folds it in. Caller
 // holds mu. A round that committed under a recorded stop is folded in
 // before execdomain.ErrStopped is returned.
-func (a *attempt) commit(ctx context.Context, f domain.RoundFacts, n wire.Node, shown *schema.Message, nextRoute *modeldomain.RouteState) error {
+func (a *attempt) commit(ctx context.Context, f domain.RoundFacts, n wire.Node, shown *llm.Message, nextRoute *modeldomain.RouteState) error {
 	at, no, err := a.land(ctx, f, n, nextRoute)
 	if !landed(err) {
 		return err
@@ -428,7 +427,7 @@ func landed(err error) bool { return err == nil || errors.Is(err, execdomain.Err
 
 // fold ends the open round and folds its node, committed at ref, into the
 // attempt.
-func (a *attempt) fold(ref wire.NodeRef, no int64, n wire.Node, shown *schema.Message) error {
+func (a *attempt) fold(ref wire.NodeRef, no int64, n wire.Node, shown *llm.Message) error {
 	a.round, a.partial, a.got = nil, "", nil
 	return a.apply(ref, no, n, shown)
 }

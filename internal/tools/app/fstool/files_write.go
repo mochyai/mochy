@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
@@ -108,7 +107,7 @@ func writeFile(cloud toolbase.CloudSpace, memRoot *localroot.Root) toolrt.Tool {
 		filePathDesc = "Absolute path in the active environment or a space:/ path to the file to write."
 	}
 	return fileTool{
-		info: toolbase.Info(ToolWriteFile, writeDesc(hasSpace), map[string]*schema.ParameterInfo{
+		info: toolbase.Info(ToolWriteFile, writeDesc(hasSpace), map[string]*llm.ParameterInfo{
 			"file_path": toolbase.Str(filePathDesc),
 			"content":   toolbase.Str("The content to write to the file"),
 		}, "file_path", "content"),

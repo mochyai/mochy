@@ -8,8 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -18,18 +17,18 @@ import (
 
 // Format is one registered wire protocol row.
 type Format struct {
-	NewClient func(ctx context.Context, cfg app.ModelConfig, hc *http.Client) (einomodel.ToolCallingChatModel, error)
+	NewClient func(ctx context.Context, cfg app.ModelConfig, hc *http.Client) (llm.ToolCallingChatModel, error)
 	Slot      egress.AuthSlot
 	// ToolImages: tool messages carry images; without it they move to a
 	// user message (hoistModel).
 	ToolImages bool
 	// Found reads what a reply's search found, for a format with a
 	// built-in search (domain.FormatTraits.Search); nil for one without.
-	Found func(*schema.Message) app.SearchFound
+	Found func(*llm.Message) app.SearchFound
 	// PreserveAssistantImages reports whether an assistant message from origin
 	// should keep its native generated image parts rather than hoisting them
 	// into the subsequent user turn.
-	PreserveAssistantImages func(origin string, m *schema.Message) bool
+	PreserveAssistantImages func(origin string, m *llm.Message) bool
 }
 
 // ExtraCodec pairs a provider Extra key with its wire codec for registration.
@@ -61,13 +60,13 @@ const OpenRouterDefaultBase = "https://openrouter.ai/api/v1"
 
 // AssistantReasoning returns m's plaintext reasoning: ReasoningContent when
 // set, else non-empty reasoning parts from AssistantGenMultiContent joined.
-func AssistantReasoning(m *schema.Message) string {
+func AssistantReasoning(m *llm.Message) string {
 	if m.ReasoningContent != "" {
 		return m.ReasoningContent
 	}
 	var parts []string
 	for _, p := range m.AssistantGenMultiContent {
-		if p.Type == schema.ChatMessagePartTypeReasoning && p.Reasoning != nil && p.Reasoning.Text != "" {
+		if p.Type == llm.ChatMessagePartTypeReasoning && p.Reasoning != nil && p.Reasoning.Text != "" {
 			parts = append(parts, p.Reasoning.Text)
 		}
 	}
@@ -89,7 +88,7 @@ type AssistantPart struct {
 // InterleavedParts extracts non-thinking text and tool-call order from a
 // scrubbed foreign order so cross-origin and cross-protocol replays preserve
 // alternating text and tool-call order uniformly.
-func InterleavedParts(m *schema.Message) ([]AssistantPart, bool) {
+func InterleavedParts(m *llm.Message) ([]AssistantPart, bool) {
 	if len(m.AssistantGenMultiContent) > 0 {
 		return nil, false
 	}

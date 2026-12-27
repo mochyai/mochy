@@ -9,11 +9,9 @@ import (
 	"sync"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -29,17 +27,13 @@ import (
 const maxFailureMessage = 512
 
 // candidateModel is the wrapper of one Bound: every instance shares the
-// round state, so which instance ADK calls does not matter.
+// round state, so which instance a caller invokes does not matter.
 type candidateModel struct {
 	c     *call
-	tools []*schema.ToolInfo
+	tools []*llm.ToolInfo
 }
 
-// The chosen SDK emits callbacks for each HTTP attempt. ADK must not add
-// a second set around the routing wrapper.
-func (*candidateModel) IsCallbacksEnabled() bool { return true }
-
-func (m *candidateModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *candidateModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	m.c.mu.Lock()
 	m.c.tools = tools
 	m.c.mu.Unlock()
@@ -62,8 +56,8 @@ type attempt struct {
 	id     kernel.RequestID
 	key    kernel.Secret
 	obs    *egress.Observation
-	client einomodel.ToolCallingChatModel
-	input  []*schema.Message
+	client llm.ToolCallingChatModel
+	input  []*llm.Message
 	linked media.LinkKinds // attachment links projected into this request
 	// maxOutput is the output budget an OutputTooLong named; zero is the
 	// format's own.
@@ -88,7 +82,7 @@ type attempt struct {
 // retry waits out its backoff), request id, credential, slot, usage Begin,
 // media, transport and client. A failure before Begin is judged without a
 // usage row, and so is Begin's own (beginFailed).
-func (m *candidateModel) open(ctx context.Context, input []*schema.Message, streaming bool) (*attempt, error) {
+func (m *candidateModel) open(ctx context.Context, input []*llm.Message, streaming bool) (*attempt, error) {
 	m.c.clearSalvage()
 	cand, err := m.c.next(ctx, streaming)
 	if errors.Is(err, errFirstFrameTimeout) {
@@ -115,7 +109,7 @@ func (m *candidateModel) open(ctx context.Context, input []*schema.Message, stre
 
 // start is open for a chosen candidate, asking for maxOutput (zero: the
 // format's own budget).
-func (m *candidateModel) start(ctx context.Context, cand domain.Candidate, input []*schema.Message, maxOutput int, mode string) (opened *attempt, startErr error) {
+func (m *candidateModel) start(ctx context.Context, cand domain.Candidate, input []*llm.Message, maxOutput int, mode string) (opened *attempt, startErr error) {
 	c := m.c
 	r := c.r
 	c.mu.Lock()
@@ -325,18 +319,19 @@ func originOf(c domain.Candidate) string { return string(c.Channel) + "/" + c.Up
 // ServedUpstream is the upstream model name of the channel that produced
 // m, from the origin a call records on its output; "" when m records none.
 // Channel ids hold no '/', so the name is what follows the first.
-func ServedUpstream(m *schema.Message) string {
+func ServedUpstream(m *llm.Message) string {
 	_, up, _ := strings.Cut(msg.OriginOf(m), "/")
 	return up
 }
 
-func (m *candidateModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (m *candidateModel) Generate(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	a, err := m.open(ctx, input, false)
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
 		if a != nil {
+			a.ended()
 			a.endSpan("canceled", string(domain.FailCanceled), a.obs.Status, usagedomain.TokenUsage{}, nil)
 		}
 	}()
@@ -368,7 +363,7 @@ func (m *candidateModel) Generate(ctx context.Context, input []*schema.Message, 
 			domain.Failure{}, false, usageOf(out))
 	}
 	ended := a.ended()
-	var keepUsage *schema.TokenUsage
+	var keepUsage *llm.TokenUsage
 	if out != nil && out.ResponseMeta != nil && out.ResponseMeta.Usage != nil {
 		keepUsage = out.ResponseMeta.Usage
 	}
@@ -380,7 +375,7 @@ func (m *candidateModel) Generate(ctx context.Context, input []*schema.Message, 
 	return out, nil
 }
 
-func usageOf(m *schema.Message) usagedomain.TokenUsage {
+func usageOf(m *llm.Message) usagedomain.TokenUsage {
 	if m == nil || m.ResponseMeta == nil {
 		return usagedomain.TokenUsage{}
 	}
@@ -391,12 +386,13 @@ func usageOf(m *schema.Message) usagedomain.TokenUsage {
 // image-output reply is its first frame, so the channel's hard first-frame
 // timeout bounds it too, as it bounds a streamed one, until the result is in
 // hand; a tie between the two resolves as in begin.
-func (a *attempt) generate(ctx context.Context, opts []einomodel.Option) (*schema.Message, error) {
+func (a *attempt) generate(ctx context.Context, opts []llm.ModelOption) (*llm.Message, error) {
 	a.beginInflight("generate")
 	defer a.endInflight()
 	a.startedAt = a.c.r.opts.Clock.Now()
 	image := a.c.caps.OutputsImage()
 	_, stop := a.startWaitTimers(image)
+	defer stop()
 	a.untilResult(stop)
 	out, err := a.client.Generate(a.watched, a.input, opts...)
 	stop()

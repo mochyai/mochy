@@ -72,10 +72,15 @@ func TestRules(t *testing.T) {
 			graph("files/app -> execution/app", "execution/data -> files/domain"),
 			[]string{"context cycle: execution -> files -> execution",
 				"rule 1: execution/data -> files/domain", "rule 1: files/app -> execution/app"}},
-		{"domain reaches eino through a language package",
-			graph("run/domain -> runevent", "runevent -> "+eino+"/schema"),
-			[]string{"rule 2: run/domain reaches", "rule 2: runevent reaches", "rule 3: runevent imports"}},
-		{"eino in a named package", graph("msg -> " + eino + "/schema"), nil},
+		{"domain reaches banned eino through a language package",
+			graph("run/domain -> runevent", "runevent -> github.com/cloudwego/eino/schema"),
+			[]string{"rule 2: run/domain reaches", "rule 2: runevent reaches", "rule 3: runevent imports banned github.com/cloudwego/eino/schema"}},
+		{"llm is a pure language package",
+			graph("llm -> github.com/x/y"),
+			[]string{"rule 2: llm reaches github.com/x/y", "rule 3: llm imports github.com/x/y"}},
+		{"banned eino in msg",
+			graph("msg -> github.com/cloudwego/eino/schema"),
+			[]string{"rule 3: msg imports banned github.com/cloudwego/eino/schema"}},
 		{"a standalone package uses the standard library and its own directory",
 			graph("run/agui/aguitest -> run/agui", "run/agui -> std:encoding/json"), nil},
 		{"a standalone package imports the kernel, sibling, or prefix-colliding package",
@@ -83,9 +88,12 @@ func TestRules(t *testing.T) {
 			[]string{"rule 6: run/agui imports run/agui2",
 				"rule 6: run/agui imports run/domain",
 				"rule 6: run/agui/aguitest imports kernel"}},
-		{"eino elsewhere", graph("run/app -> " + eino + "/schema"), []string{"rule 3: run/app imports"}},
-		{"eino-ext is no eino", graph("model/data/protocol -> " + eino + "-ext/components/model/gemini"),
-			[]string{"rule 3: model/data/protocol imports " + eino + "-ext/components/model/gemini"}},
+		{"banned eino-contrib in toolrt",
+			graph("toolrt -> github.com/eino-contrib/jsonschema"),
+			[]string{"rule 3: toolrt imports banned github.com/eino-contrib/jsonschema"}},
+		{"eino-ext is unnamed third party",
+			graph("model/data/protocol -> github.com/cloudwego/eino-ext/components/model/gemini"),
+			[]string{"rule 3: model/data/protocol imports github.com/cloudwego/eino-ext/components/model/gemini"}},
 		{"unnamed third party", graph("run/app -> github.com/x/y"), []string{"rule 3: run/app imports github.com/x/y"}},
 		{"provider picked outside cmd", graph("host/wire -> store/pg"), []string{"rule 4: host/wire imports store/pg"}},
 		{"localfs provider picked outside cmd", graph("host/wire -> blob/localfs"), []string{"rule 4: host/wire imports blob/localfs"}},
@@ -166,12 +174,13 @@ func TestRules(t *testing.T) {
 	}
 }
 
-// Test files may use eino and their package's drivers, never an assertion
-// or mocking library.
+// Test files may use their package's drivers, never banned dependencies, an
+// assertion library, or a mocking library.
 func TestTestImports(t *testing.T) {
 	t.Parallel()
 	m := graph()
-	m.pkg("conversation/domain").test[ext(eino+"/schema")] = true
+	m.pkg("conversation/domain").test[ext("github.com/cloudwego/eino/schema")] = true
+	m.pkg("toolrt").test[ext("github.com/eino-contrib/jsonschema")] = true
 	m.pkg("store/pg").test[ext(pgx)] = true
 	m.pkg("run/app").test[ext("github.com/stretchr/testify/assert")] = true
 	m.pkg(redisBus).test[ext(miniredis)] = true
@@ -179,9 +188,14 @@ func TestTestImports(t *testing.T) {
 	m.pkg("store/pg").test[ext(miniredis)] = true
 	got := rule3(m)
 	slices.Sort(got)
-	if len(got) != 2 || !strings.HasPrefix(got[0], "rule 3: run/app (test) imports github.com/stretchr/testify") ||
-		!strings.HasPrefix(got[1], "rule 3: store/pg (test) imports "+miniredis) {
-		t.Fatalf("rule3 = %q, want the assertion library and miniredis outside the bus's tests refused", got)
+	want := []string{
+		"rule 3: conversation/domain (test) imports banned github.com/cloudwego/eino/schema",
+		"rule 3: run/app (test) imports github.com/stretchr/testify/assert",
+		"rule 3: store/pg (test) imports " + miniredis,
+		"rule 3: toolrt (test) imports banned github.com/eino-contrib/jsonschema",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rule3 = %q, want %q", got, want)
 	}
 
 	// L0 identity test files may not import L1+ layered contexts (such as

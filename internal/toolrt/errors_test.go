@@ -7,14 +7,11 @@ import (
 	"fmt"
 	"testing"
 
-	toolutils "github.com/cloudwego/eino/components/tool/utils"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
 
-// The result of a failed call is the old envelope {"error": msg}, byte for
-// byte (old biz.ToolErrorText).
+// The result of a failed call is the envelope {"error": msg}, byte for byte.
 func TestErrorText(t *testing.T) {
 	// A parser's error whose text is itself a JSON-quoted string, built
 	// here so the test does not depend on a parser.
@@ -42,7 +39,7 @@ func TestErrorText(t *testing.T) {
 		{"a lone quote stays", errors.New(`"`), `{"error":"\""}`},
 		{"empty", errors.New(""), `{"error":""}`},
 		{"markup is escaped as json.Marshal does", errors.New("<a> & b"), `{"error":"\u003ca\u003e \u0026 b"}`},
-		{"other eino wrappers stay",
+		{"other wrappers stay",
 			fmt.Errorf("[LocalFunc] failed to unmarshal arguments, toolName=Glob, err=%w", errors.New("bad json")),
 			`{"error":"[LocalFunc] failed to unmarshal arguments, toolName=Glob, err=bad json"}`},
 		{"an invoke line that wraps nothing stays",
@@ -57,32 +54,6 @@ func TestErrorText(t *testing.T) {
 	}
 }
 
-// eino's inferred tools wrap the tool's error in a line naming the
-// framework and the tool; the model reads the tool's own error, its
-// context kept.
-func TestErrorTextDropsEinoInvokeLine(t *testing.T) {
-	toolErr := fmt.Errorf("glob search failed: %w", errors.New("stat /w/x: no such file or directory"))
-	plain, err := toolutils.InferTool("Glob", "", func(context.Context, struct{}) (string, error) { return "", toolErr })
-	if err != nil {
-		t.Fatal(err)
-	}
-	enhanced, err := toolutils.InferEnhancedTool("Read", "", func(context.Context, struct{}) (*schema.ToolResult, error) { return nil, toolErr })
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, plainErr := plain.InvokableRun(t.Context(), "{}")
-	_, enhancedErr := enhanced.InvokableRun(t.Context(), &schema.ToolArgument{Text: "{}"})
-	const want = `{"error":"glob search failed: stat /w/x: no such file or directory"}`
-	for name, e := range map[string]error{"invokable": plainErr, "enhanced": enhancedErr} {
-		if e == nil || e.Error() == toolErr.Error() {
-			t.Fatalf("%s: eino returned %v, want its invoke line around the tool's error", name, e)
-		}
-		if got := toolrt.ErrorText(e); got != want {
-			t.Fatalf("%s: ErrorText = %s, want %s", name, got, want)
-		}
-	}
-}
-
 // ErrorOutcome is an error result with ErrorText as its only text part and
 // err kept whole, so how the execution ends is read from it.
 func TestErrorOutcome(t *testing.T) {
@@ -91,7 +62,7 @@ func TestErrorOutcome(t *testing.T) {
 	if !o.IsError || !errors.Is(o.Err, context.DeadlineExceeded) || o.Failed || o.Deferred != nil {
 		t.Fatalf("outcome %+v", o)
 	}
-	if o.Result == nil || len(o.Result.Parts) != 1 || o.Result.Parts[0].Type != schema.ToolPartTypeText ||
+	if o.Result == nil || len(o.Result.Parts) != 1 || o.Result.Parts[0].Type != llm.ToolPartTypeText ||
 		o.Result.Parts[0].Text != `{"error":"fetch: context deadline exceeded"}` {
 		t.Fatalf("result %+v", o.Result)
 	}

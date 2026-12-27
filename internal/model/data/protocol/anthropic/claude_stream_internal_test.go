@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -15,10 +15,10 @@ import (
 // claudeRun feeds events to a stream as the pump would: until one ends
 // the reply or fails, then the body's end. It returns the joined reply,
 // the error that ended it, and whether the reply was whole.
-func claudeRun(t *testing.T, searching bool, events ...string) (*schema.Message, error, bool) {
+func claudeRun(t *testing.T, searching bool, events ...string) (*llm.Message, error, bool) {
 	t.Helper()
-	var chunks []*schema.Message
-	s := newClaudeStream(func(m *schema.Message) { chunks = append(chunks, m) }, searching, "")
+	var chunks []*llm.Message
+	s := newClaudeStream(func(m *llm.Message) { chunks = append(chunks, m) }, searching, "")
 	var err error
 	for _, e := range events {
 		var end bool
@@ -27,9 +27,9 @@ func claudeRun(t *testing.T, searching bool, events ...string) (*schema.Message,
 		}
 	}
 	if len(chunks) == 0 {
-		return &schema.Message{}, err, s.whole()
+		return &llm.Message{}, err, s.whole()
 	}
-	out, cerr := schema.ConcatMessages(chunks)
+	out, cerr := llm.ConcatMessages(chunks)
 	if cerr != nil {
 		t.Fatalf("chunks do not join: %v", cerr)
 	}
@@ -319,14 +319,14 @@ func TestClaudeStreamEnd(t *testing.T) {
 		{"late delta revises output down", []string{cStart, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":50}}`, `{"type":"message_delta","delta":{},"usage":{"output_tokens":20}}`}, 5, 20, 25},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var chunks []*schema.Message
-			s := newClaudeStream(func(m *schema.Message) { chunks = append(chunks, m) }, false, "")
+			var chunks []*llm.Message
+			s := newClaudeStream(func(m *llm.Message) { chunks = append(chunks, m) }, false, "")
 			for _, e := range tt.events {
 				if _, err := s.handle([]byte(e)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			var u schema.TokenUsage
+			var u llm.TokenUsage
 			text := ""
 			for _, c := range chunks {
 				text += c.Content
@@ -375,7 +375,7 @@ func TestClaudeStreamErrorClasses(t *testing.T) {
 // object is no error.
 func TestClaudeStreamErrorShape(t *testing.T) {
 	t.Parallel()
-	s := newClaudeStream(func(*schema.Message) {}, false, "req_7")
+	s := newClaudeStream(func(*llm.Message) {}, false, "req_7")
 	if _, err := s.handle([]byte(`{"type":"error","error":{"type":"api_error","message":"x"}}`)); err == nil ||
 		!strings.Contains(err.Error(), "req_7") {
 		t.Fatalf("err = %v", err)
@@ -393,53 +393,53 @@ func TestClaudeStreamHostileEvents(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		event string
-		check func(t *testing.T, out *schema.Message, err error)
+		check func(t *testing.T, out *llm.Message, err error)
 	}{
-		{"empty heartbeat data", "  ", func(t *testing.T, out *schema.Message, err error) {
+		{"empty heartbeat data", "  ", func(t *testing.T, out *llm.Message, err error) {
 			if err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"not JSON", "not json", func(t *testing.T, _ *schema.Message, err error) {
+		{"not JSON", "not json", func(t *testing.T, _ *llm.Message, err error) {
 			if err == nil || !strings.Contains(err.Error(), "not json") {
 				t.Fatalf("err=%v", err)
 			}
 		}},
-		{"long not JSON", strings.Repeat("界", 700), func(t *testing.T, _ *schema.Message, err error) {
+		{"long not JSON", strings.Repeat("界", 700), func(t *testing.T, _ *llm.Message, err error) {
 			if err == nil || len(err.Error()) > 700 {
 				t.Fatalf("err of %d bytes", len(err.Error()))
 			}
 		}},
 		{"count written with an exponent", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1e2}}`,
-			func(t *testing.T, _ *schema.Message, err error) {
+			func(t *testing.T, _ *llm.Message, err error) {
 				if err != nil {
 					t.Fatal(err)
 				}
 			}},
 		{"negative usage", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":-5,"output_tokens":2}}`,
-			func(t *testing.T, out *schema.Message, err error) {
+			func(t *testing.T, out *llm.Message, err error) {
 				if err != nil || out.ResponseMeta.Usage.PromptTokens < 0 {
 					t.Fatalf("err=%v meta %+v", err, out.ResponseMeta)
 				}
 			}},
 		{"usage beyond the integer range", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":9223372036854775808}}`,
-			func(t *testing.T, _ *schema.Message, err error) {
+			func(t *testing.T, _ *llm.Message, err error) {
 				if !errors.Is(err, codec.ErrUsageRange) {
 					t.Fatalf("err=%v", err)
 				}
 			}},
 		{"usage sum beyond the range", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":9223372036854775807,"cache_read_input_tokens":1}}`,
-			func(t *testing.T, _ *schema.Message, err error) {
+			func(t *testing.T, _ *llm.Message, err error) {
 				if !errors.Is(err, codec.ErrUsageRange) {
 					t.Fatalf("err=%v", err)
 				}
 			}},
-		{"invalid UTF-8", cBlock("0", `{"type":"text","text":"a`+"\xff"+`b"}`), func(t *testing.T, out *schema.Message, err error) {
+		{"invalid UTF-8", cBlock("0", `{"type":"text","text":"a`+"\xff"+`b"}`), func(t *testing.T, out *llm.Message, err error) {
 			if err != nil || out.Content != "a�b" {
 				t.Fatalf("err=%v content %q", err, out.Content)
 			}
 		}},
-		{"one 20 MiB event", cBlock("0", `{"type":"text","text":"`+big+`"}`), func(t *testing.T, out *schema.Message, err error) {
+		{"one 20 MiB event", cBlock("0", `{"type":"text","text":"`+big+`"}`), func(t *testing.T, out *llm.Message, err error) {
 			if err != nil || len(out.Content) != len(big) {
 				t.Fatalf("err=%v, %d bytes", err, len(out.Content))
 			}

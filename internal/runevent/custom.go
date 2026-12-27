@@ -237,7 +237,14 @@ type ToolResultMetadata struct {
 	ToolOutput      json.RawMessage `json:"tool_output,omitempty"`
 	ImageGen        json.RawMessage `json:"image_gen,omitempty"`
 	Todo            json.RawMessage `json:"todo,omitempty"`
-	ToolDisplay     json.RawMessage `json:"tool_display,omitempty"`
+	Command         json.RawMessage `json:"command,omitempty"`
+	Grep            json.RawMessage `json:"grep,omitempty"`
+	Glob            json.RawMessage `json:"glob,omitempty"`
+	Tree            json.RawMessage `json:"tree,omitempty"`
+	Delete          json.RawMessage `json:"delete,omitempty"`
+	Read            json.RawMessage `json:"read,omitempty"`
+	WebSearch       json.RawMessage `json:"web_search,omitempty"`
+	Skill           json.RawMessage `json:"skill,omitempty"`
 	SandboxLocked   bool            `json:"sandbox_locked,omitempty"`
 }
 

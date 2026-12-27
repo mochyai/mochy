@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
@@ -18,15 +18,15 @@ import (
 // thinkingFrom without creating a mid-history gap, including across a revert.
 func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 	t.Parallel()
-	toolA := &schema.ToolInfo{Name: "alpha", Desc: "first tool"}
-	toolB := &schema.ToolInfo{Name: "beta", Desc: "second tool"}
+	toolA := &llm.ToolInfo{Name: "alpha", Desc: "first tool"}
+	toolB := &llm.ToolInfo{Name: "beta", Desc: "second tool"}
 
 	t.Run("tool reordering keeps thinking while adding tool or changing system/message drops it", func(t *testing.T) {
 		n := newNative(t, claudeSigned("t1", "s1", "r1"), claudeText("ok1"), claudeText("ok2"), claudeText("ok3"), claudeText("ok4"))
 		cfg := claudeCfg("claude-sonnet-5-5", "", false)
 		cfg.Origin = "ch-1/claude-sonnet-5-5"
 
-		withTools := func(cfg app.ModelConfig, tools []*schema.ToolInfo) *attempt {
+		withTools := func(cfg app.ModelConfig, tools []*llm.ToolInfo) *attempt {
 			t.Helper()
 			a := n.attempt(domain.FormatAnthropic, cfg)
 			var err error
@@ -37,8 +37,8 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 			return a
 		}
 
-		hist := []*schema.Message{schema.SystemMessage("sys-1"), schema.UserMessage("u1")}
-		r1, err := call(t, withTools(cfg, []*schema.ToolInfo{toolA, toolB}), true, hist)
+		hist := []*llm.Message{llm.SystemMessage("sys-1"), llm.UserMessage("u1")}
+		r1, err := call(t, withTools(cfg, []*llm.ToolInfo{toolA, toolB}), true, hist)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,10 +46,10 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 		if c1.Extra["claude_prefix"] == nil {
 			t.Fatalf("thinking reply missing claude_prefix: %+v", c1.Extra)
 		}
-		nextHist := []*schema.Message{schema.SystemMessage("sys-1"), schema.UserMessage("u1"), c1, schema.UserMessage("u2")}
+		nextHist := []*llm.Message{llm.SystemMessage("sys-1"), llm.UserMessage("u1"), c1, llm.UserMessage("u2")}
 
 		// 1. Reordering tools alone must keep thinking.
-		if _, err := call(t, withTools(cfg, []*schema.ToolInfo{toolB, toolA}), true, nextHist); err != nil {
+		if _, err := call(t, withTools(cfg, []*llm.ToolInfo{toolB, toolA}), true, nextHist); err != nil {
 			t.Fatal(err)
 		}
 		if got := sentBlocks(t, n, 1, 1)[0]["type"]; got != "thinking" {
@@ -57,8 +57,8 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 		}
 
 		// 2. Changing system must drop stale thinking.
-		sysChanged := []*schema.Message{schema.SystemMessage("sys-2"), schema.UserMessage("u1"), c1, schema.UserMessage("u2")}
-		if _, err := call(t, withTools(cfg, []*schema.ToolInfo{toolA, toolB}), true, sysChanged); err != nil {
+		sysChanged := []*llm.Message{llm.SystemMessage("sys-2"), llm.UserMessage("u1"), c1, llm.UserMessage("u2")}
+		if _, err := call(t, withTools(cfg, []*llm.ToolInfo{toolA, toolB}), true, sysChanged); err != nil {
 			t.Fatal(err)
 		}
 		if got := sentBlocks(t, n, 2, 1)[0]["type"]; got == "thinking" {
@@ -66,8 +66,8 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 		}
 
 		// 3. Changing an earlier user message (e.g. snapshot memory toggle) must drop stale thinking.
-		snapChanged := []*schema.Message{schema.SystemMessage("sys-1"), schema.UserMessage("u1-without-memory"), c1, schema.UserMessage("u2")}
-		if _, err := call(t, withTools(cfg, []*schema.ToolInfo{toolA, toolB}), true, snapChanged); err != nil {
+		snapChanged := []*llm.Message{llm.SystemMessage("sys-1"), llm.UserMessage("u1-without-memory"), c1, llm.UserMessage("u2")}
+		if _, err := call(t, withTools(cfg, []*llm.ToolInfo{toolA, toolB}), true, snapChanged); err != nil {
 			t.Fatal(err)
 		}
 		if got := sentBlocks(t, n, 3, 1)[0]["type"]; got == "thinking" {
@@ -90,14 +90,14 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 		cfg.Origin = "ch-1/claude-sonnet-5-5"
 
 		// Turn 1 under sys-1 -> r1 (prefix=sys-1).
-		r1, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*schema.Message{schema.SystemMessage("sys-1"), schema.UserMessage("1")})
+		r1, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*llm.Message{llm.SystemMessage("sys-1"), llm.UserMessage("1")})
 		if err != nil {
 			t.Fatal(err)
 		}
 		c1 := committed(t, r1)
 
 		// Turn 2 under sys-2 -> r1 drops thinking, r2 signed under sys-2.
-		r2, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*schema.Message{schema.SystemMessage("sys-2"), schema.UserMessage("1"), c1, schema.UserMessage("2")})
+		r2, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*llm.Message{llm.SystemMessage("sys-2"), llm.UserMessage("1"), c1, llm.UserMessage("2")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,8 +108,8 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 
 		// Turn 3 reverts back to sys-1: r2 mismatches sys-1, advancing thinkingFrom
 		// past both r1 and r2 so neither replays thinking (no mid-history gap).
-		if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*schema.Message{
-			schema.SystemMessage("sys-1"), schema.UserMessage("1"), c1, schema.UserMessage("2"), c2, schema.UserMessage("3"),
+		if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*llm.Message{
+			llm.SystemMessage("sys-1"), llm.UserMessage("1"), c1, llm.UserMessage("2"), c2, llm.UserMessage("3"),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -150,17 +150,17 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 		cfg.Origin = "ch-1/claude-sonnet-5-5"
 
 		// Turn 1 -> r1 (interleaved).
-		r1, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*schema.Message{schema.UserMessage("u1")})
+		r1, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*llm.Message{llm.UserMessage("u1")})
 		if err != nil {
 			t.Fatal(err)
 		}
 		c1 := committed(t, r1)
 
 		// Turn 2 -> r2 (lost thinking).
-		hist2 := []*schema.Message{
-			schema.UserMessage("u1"),
+		hist2 := []*llm.Message{
+			llm.UserMessage("u1"),
 			c1,
-			{Role: schema.Tool, ToolCallID: "c1", Content: "18C"},
+			{Role: llm.Tool, ToolCallID: "c1", Content: "18C"},
 		}
 		r2, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, hist2)
 		if err != nil {
@@ -170,7 +170,7 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 
 		// Turn 3 -> r2 forces from > idx(c1), so c1 goes out in plain order
 		// (text then tool_use), and r3 is signed against that exact wire prefix.
-		hist3 := append(append([]*schema.Message(nil), hist2...), c2, schema.UserMessage("u3"))
+		hist3 := append(append([]*llm.Message(nil), hist2...), c2, llm.UserMessage("u3"))
 		r3, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, hist3)
 		if err != nil {
 			t.Fatal(err)
@@ -178,7 +178,7 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 		c3 := committed(t, r3)
 
 		// Turn 4 replays hist4 with c1 still carrying claude_blocks -> r3 keeps thinking.
-		hist4 := append(append([]*schema.Message(nil), hist3...), c3, schema.UserMessage("u4"))
+		hist4 := append(append([]*llm.Message(nil), hist3...), c3, llm.UserMessage("u4"))
 		if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, hist4); err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +190,7 @@ func TestClaudePrefixBindingInvalidatesStaleThinking(t *testing.T) {
 		// r3's claude_prefix must still match and keep thinking intact.
 		c1Plain := *c1
 		c1Plain.Extra = nil
-		hist5 := append([]*schema.Message(nil), hist4...)
+		hist5 := append([]*llm.Message(nil), hist4...)
 		hist5[1] = &c1Plain
 		if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, hist5); err != nil {
 			t.Fatal(err)
@@ -214,17 +214,17 @@ func TestClaudeInterleavedCallIDRewriteDropsThinking(t *testing.T) {
 	n := newNative(t, interleaved, claudeText("ok"))
 	cfg := claudeCfg("claude-sonnet-5-5", "", false)
 	cfg.Origin = "ch-1/claude-sonnet-5-5"
-	r, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*schema.Message{schema.UserMessage("1")})
+	r, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*llm.Message{llm.UserMessage("1")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rewritten := committed(t, r)
 	rewritten.ToolCalls[0].ID = "norm_1"
-	if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*schema.Message{
-		schema.UserMessage("1"),
+	if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, []*llm.Message{
+		llm.UserMessage("1"),
 		rewritten,
-		{Role: schema.Tool, ToolCallID: "norm_1", Content: "18C"},
-		{Role: schema.Tool, ToolCallID: "orig_2", Content: "22C"},
+		{Role: llm.Tool, ToolCallID: "norm_1", Content: "18C"},
+		{Role: llm.Tool, ToolCallID: "orig_2", Content: "22C"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestClaudeCrossChannelReasoningOnlyReplySkippedWithoutEmptyText(t *testing.
 	cfgB.Origin = "ch-b/claude-sonnet-5-5"
 
 	// Turn 1 on channel A produces signed thinking + tool_use.
-	rA, err := call(t, n.attempt(domain.FormatAnthropic, cfgA), true, []*schema.Message{schema.UserMessage("start")})
+	rA, err := call(t, n.attempt(domain.FormatAnthropic, cfgA), true, []*llm.Message{llm.UserMessage("start")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,10 +263,10 @@ func TestClaudeCrossChannelReasoningOnlyReplySkippedWithoutEmptyText(t *testing.
 
 	// Turn 2 fails over to channel B: channel A's signature must not be sent to B;
 	// channel B returns a reasoning-only reply.
-	histB := []*schema.Message{
-		schema.UserMessage("start"),
+	histB := []*llm.Message{
+		llm.UserMessage("start"),
 		cA,
-		{Role: schema.Tool, ToolCallID: "call_1", ToolName: "exec_command", Content: "done"},
+		{Role: llm.Tool, ToolCallID: "call_1", ToolName: "exec_command", Content: "done"},
 	}
 	rB, err := call(t, n.attempt(domain.FormatAnthropic, cfgB), true, histB)
 	if err != nil {
@@ -280,7 +280,7 @@ func TestClaudeCrossChannelReasoningOnlyReplySkippedWithoutEmptyText(t *testing.
 	// Turn 3 returns to channel A with a new user message after channel B's
 	// reasoning-only reply. cB must be skipped (no empty text block!), leaving:
 	// [user("start"), assistant(cA with sig-a), user(tool_result), user("next")].
-	histA := append(append([]*schema.Message(nil), histB...), cB, schema.UserMessage("next"))
+	histA := append(append([]*llm.Message(nil), histB...), cB, llm.UserMessage("next"))
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, cfgA), true, histA); err != nil {
 		t.Fatal(err)
 	}
@@ -315,17 +315,17 @@ func TestClaudeFiltersZeroLengthTextParts(t *testing.T) {
 	t.Parallel()
 	n := newNative(t, claudeText("ok"))
 	imgURL := "https://example.invalid/pic.png"
-	msgs := []*schema.Message{
-		schema.SystemMessage(""),
-		schema.SystemMessage("real sys"),
-		{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: ""},
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{URL: &imgURL}}},
+	msgs := []*llm.Message{
+		llm.SystemMessage(""),
+		llm.SystemMessage("real sys"),
+		{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: ""},
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{URL: &imgURL}}},
 		}},
-		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "t", Arguments: "{}"}}},
-			AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeText, Text: ""}}},
-		{Role: schema.Tool, ToolCallID: "c1", UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: ""},
+		{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "t", Arguments: "{}"}}},
+			AssistantGenMultiContent: []llm.MessageOutputPart{{Type: llm.ChatMessagePartTypeText, Text: ""}}},
+		{Role: llm.Tool, ToolCallID: "c1", UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: ""},
 		}},
 	}
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, claudeCfg("claude-sonnet-5-5", "", false)), false, msgs); err != nil {
@@ -346,12 +346,12 @@ func TestGeminiSkipsMultipartReasoningOnlyAssistant(t *testing.T) {
 	t.Parallel()
 	n := newNative(t, geminiJSON(geminiReply(`{"text":"ok"}`)))
 	cfg := app.ModelConfig{Upstream: "gemini-4-neon", Origin: "ch-g/gemini-4-neon"}
-	msgs := []*schema.Message{
-		schema.UserMessage("first"),
-		{Role: schema.Assistant, AssistantGenMultiContent: []schema.MessageOutputPart{
-			{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "hidden"}},
+	msgs := []*llm.Message{
+		llm.UserMessage("first"),
+		{Role: llm.Assistant, AssistantGenMultiContent: []llm.MessageOutputPart{
+			{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "hidden"}},
 		}},
-		schema.UserMessage("second"),
+		llm.UserMessage("second"),
 	}
 	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, msgs); err != nil {
 		t.Fatal(err)

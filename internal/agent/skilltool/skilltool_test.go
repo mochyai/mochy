@@ -255,24 +255,29 @@ func TestOutcomeRunnerStructuredDisplayAndBudget(t *testing.T) {
 	if err != nil || out.IsError {
 		t.Fatalf("Run bundled = (%+v, %v)", out, err)
 	}
-	var env struct {
-		ToolDisplay struct {
-			Kind      string   `json:"kind"`
-			Target    string   `json:"target"`
-			Directory string   `json:"directory"`
-			HasBundle bool     `json:"has_bundle"`
-			Resources []string `json:"resources"`
-			Truncated bool     `json:"truncated"`
-		} `json:"tool_display"`
-	}
-	if err := json.Unmarshal(out.Display, &env); err != nil {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(out.Display, &top); err != nil {
 		t.Fatalf("unmarshal display %s: %v", out.Display, err)
 	}
-	if env.ToolDisplay.Kind != "skill" || env.ToolDisplay.Target != "global-only" ||
-		env.ToolDisplay.Directory != "/skills/global-only" || !env.ToolDisplay.HasBundle ||
-		!slices.Equal(env.ToolDisplay.Resources, []string{"scripts/run.sh", "assets/a<b>.txt"}) ||
-		env.ToolDisplay.Truncated {
-		t.Fatalf("unexpected bundled skill display: %+v", env.ToolDisplay)
+	if _, has := top["tool_display"]; has {
+		t.Fatalf("unexpected tool_display wrapper in %s", out.Display)
+	}
+	var skillMap map[string]json.RawMessage
+	if err := json.Unmarshal(top["skill"], &skillMap); err != nil {
+		t.Fatalf("unmarshal skill object %s: %v", out.Display, err)
+	}
+	if _, has := skillMap["kind"]; has {
+		t.Fatalf("unexpected kind field in %s", top["skill"])
+	}
+	var skill skillDisplay
+	if err := json.Unmarshal(top["skill"], &skill); err != nil {
+		t.Fatalf("unmarshal skill display %s: %v", out.Display, err)
+	}
+	if skill.Target != "global-only" ||
+		skill.Directory != "/skills/global-only" || !skill.HasBundle ||
+		!slices.Equal(skill.Resources, []string{"scripts/run.sh", "assets/a<b>.txt"}) ||
+		skill.Truncated {
+		t.Fatalf("unexpected bundled skill display: %+v", skill)
 	}
 
 	// Instruction-only skill has has_bundle=false and no directory/resources.
@@ -280,22 +285,15 @@ func TestOutcomeRunnerStructuredDisplayAndBudget(t *testing.T) {
 	if err != nil || out2.IsError {
 		t.Fatalf("Run plain = (%+v, %v)", out2, err)
 	}
-	env = struct {
-		ToolDisplay struct {
-			Kind      string   `json:"kind"`
-			Target    string   `json:"target"`
-			Directory string   `json:"directory"`
-			HasBundle bool     `json:"has_bundle"`
-			Resources []string `json:"resources"`
-			Truncated bool     `json:"truncated"`
-		} `json:"tool_display"`
-	}{}
-	if err := json.Unmarshal(out2.Display, &env); err != nil {
+	var env2 struct {
+		Skill skillDisplay `json:"skill"`
+	}
+	if err := json.Unmarshal(out2.Display, &env2); err != nil {
 		t.Fatalf("unmarshal display %s: %v", out2.Display, err)
 	}
-	if env.ToolDisplay.Kind != "skill" || env.ToolDisplay.Target != "shared" ||
-		env.ToolDisplay.HasBundle || env.ToolDisplay.Directory != "" || len(env.ToolDisplay.Resources) != 0 {
-		t.Fatalf("unexpected plain skill display: %+v", env.ToolDisplay)
+	if env2.Skill.Target != "shared" ||
+		env2.Skill.HasBundle || env2.Skill.Directory != "" || len(env2.Skill.Resources) != 0 {
+		t.Fatalf("unexpected plain skill display: %+v", env2.Skill)
 	}
 
 	// Validation/not-found errors return ErrorOutcome (err==nil, IsError==true, Display==nil).
@@ -332,19 +330,19 @@ func TestOutcomeRunnerStructuredDisplayAndBudget(t *testing.T) {
 		t.Fatalf("big Run = (%+v, %v)", bigOut, err)
 	}
 	var raw struct {
-		ToolDisplay json.RawMessage `json:"tool_display"`
+		Skill json.RawMessage `json:"skill"`
 	}
-	if err := json.Unmarshal(bigOut.Display, &raw); err != nil || len(raw.ToolDisplay) > maxSkillDisplayBytes {
-		t.Fatalf("big skill tool_display len = %d (err=%v), want <= %d", len(raw.ToolDisplay), err, maxSkillDisplayBytes)
+	if err := json.Unmarshal(bigOut.Display, &raw); err != nil || len(raw.Skill) == 0 || len(raw.Skill) > tool.MaxDisplayBytes {
+		t.Fatalf("big skill display len = %d (err=%v), want 1..%d", len(raw.Skill), err, tool.MaxDisplayBytes)
 	}
-	if !strings.Contains(string(raw.ToolDisplay), `"truncated":true`) {
-		t.Fatalf("expected truncated:true in %s", raw.ToolDisplay)
+	if !strings.Contains(string(raw.Skill), `"truncated":true`) {
+		t.Fatalf("expected truncated:true in %s", raw.Skill)
 	}
 
-	// Fixed fields alone exceeding 32 KiB omit tool_display cleanly while keeping LLM content intact.
+	// Fixed fields alone exceeding 32 KiB omit the skill display cleanly while keeping LLM content intact.
 	hugeDirOut := encodeSkillDisplay(app.Activation{
 		Name:     "huge",
-		BasePath: "/" + strings.Repeat("d", maxSkillDisplayBytes+64),
+		BasePath: "/" + strings.Repeat("d", tool.MaxDisplayBytes+64),
 	})
 	if hugeDirOut != nil {
 		t.Fatalf("expected nil display when BasePath exceeds 32 KiB, got %d bytes", len(hugeDirOut))

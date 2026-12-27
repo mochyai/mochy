@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -20,7 +18,7 @@ import (
 // attempt while the compiled tool set remains unchanged.
 type roundSession struct {
 	bound     modelapp.Bound
-	cur       einomodel.BaseChatModel
+	cur       llm.BaseChatModel
 	toolsHash [32]byte
 }
 
@@ -124,14 +122,13 @@ func (a *attempt) runRound(ctx context.Context, sess *roundSession, plan *domain
 func (a *attempt) callModelStream(
 	ctx context.Context,
 	b modelapp.Bound,
-	cur einomodel.BaseChatModel,
-	msgs []*schema.Message,
+	cur llm.BaseChatModel,
+	msgs []*llm.Message,
 	show bool,
-) (*schema.Message, einomodel.BaseChatModel, streamErrKind, error) {
-	curMsgs := msgs
+) (*llm.Message, llm.BaseChatModel, streamErrKind, error) {
 	var failovers uint
 	for {
-		out, partial, kind, err := a.streamOnce(ctx, cur, curMsgs, show)
+		out, partial, kind, err := a.streamOnce(ctx, cur, msgs, show)
 		if err == nil {
 			return out, cur, streamErrNone, nil
 		}
@@ -139,20 +136,11 @@ func (a *attempt) callModelStream(
 			return nil, cur, kind, err
 		}
 		f := b.Failover
-		if f == nil || f.ShouldFailover == nil || f.GetFailoverModel == nil || f.MaxRetries == 0 || failovers >= f.MaxRetries {
-			return nil, cur, streamErrModel, err
-		}
-		if !f.ShouldFailover(ctx, partial, err) {
+		if f == nil || f.ShouldFailover == nil || f.Next == nil || !f.ShouldFailover(ctx, partial, err) {
 			return nil, cur, streamErrModel, err
 		}
 		failovers++
-		fc := &modelapp.FailoverContext{
-			FailoverAttempt:   failovers,
-			InputMessages:     msgs,
-			LastOutputMessage: partial,
-			LastErr:           err,
-		}
-		next, nextMsgs, ferr := f.GetFailoverModel(ctx, fc)
+		next, ferr := f.Next(ctx, failovers, err)
 		if ferr != nil {
 			return nil, cur, streamErrLocal, ferr
 		}
@@ -160,9 +148,6 @@ func (a *attempt) callModelStream(
 			return nil, cur, streamErrLocal, fmt.Errorf("loop: failover returned nil model at attempt %d", failovers)
 		}
 		cur = next
-		if nextMsgs != nil {
-			curMsgs = nextMsgs
-		}
 	}
 }
 
@@ -172,10 +157,10 @@ func (a *attempt) callModelStream(
 // streamErrLocal so they never trigger failover or salvage.
 func (a *attempt) streamOnce(
 	ctx context.Context,
-	cur einomodel.BaseChatModel,
-	msgs []*schema.Message,
+	cur llm.BaseChatModel,
+	msgs []*llm.Message,
 	show bool,
-) (*schema.Message, *schema.Message, streamErrKind, error) {
+) (*llm.Message, *llm.Message, streamErrKind, error) {
 	if show {
 		a.holdThought()
 	}
@@ -189,16 +174,16 @@ func (a *attempt) streamOnce(
 			return nil, nil, streamErrLocal, err
 		}
 	}
-	var chunks []*schema.Message
+	var chunks []*llm.Message
 	for {
 		c, err := sr.Recv()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			var partial *schema.Message
+			var partial *llm.Message
 			if len(chunks) > 0 {
-				p, cerr := schema.ConcatMessages(chunks)
+				p, cerr := llm.ConcatMessages(chunks)
 				if cerr != nil {
 					return nil, nil, streamErrLocal, cerr
 				}
@@ -215,9 +200,9 @@ func (a *attempt) streamOnce(
 		chunks = append(chunks, c)
 	}
 	if len(chunks) == 0 {
-		return &schema.Message{}, nil, streamErrNone, nil
+		return &llm.Message{}, nil, streamErrNone, nil
 	}
-	out, err := schema.ConcatMessages(chunks)
+	out, err := llm.ConcatMessages(chunks)
 	if err != nil {
 		return nil, nil, streamErrLocal, err
 	}

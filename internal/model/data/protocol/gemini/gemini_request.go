@@ -12,10 +12,9 @@ import (
 	"slices"
 	"strings"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 	"google.golang.org/genai"
 
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -40,20 +39,14 @@ type geminiGenerationConfig struct {
 	ImageConfig *genai.ImageConfig `json:"imageConfig,omitempty"`
 }
 
-// request is the body for in. The callback input comes back even when the
-// body cannot be built, so the failure is reported as the call's.
-func (m *geminiModel) request(in []*schema.Message, opts []einomodel.Option) ([]byte, *einomodel.CallbackInput, error) {
-	o := einomodel.GetCommonOptions(&einomodel.Options{Tools: m.tools}, opts...)
-	// The model is the candidate's: its origin stamps the reply, and the
-	// signatures go back only to it.
-	conf := &einomodel.Config{Model: m.cfg.Upstream}
-	cb := &einomodel.CallbackInput{Messages: in, Tools: o.Tools, ToolChoice: o.ToolChoice, Config: conf}
-	r, err := m.build(in, o, conf)
+// request is the encoded request body for in.
+func (m *geminiModel) request(in []*llm.Message, opts []llm.ModelOption) ([]byte, error) {
+	o := llm.GetCommonOptions(&llm.Options{Tools: m.tools}, opts...)
+	r, err := m.build(in, o)
 	if err != nil {
-		return nil, cb, err
+		return nil, err
 	}
-	body, err := geminiBody(r, m.cfg.Params)
-	return body, cb, err
+	return geminiBody(r, m.cfg.Params)
 }
 
 // geminiManaged are the top-level request fields the Gemini row owns.
@@ -70,24 +63,24 @@ func checkGeminiParams(params domain.DialectParams) error {
 	return nil
 }
 
-func (m *geminiModel) build(in []*schema.Message, o *einomodel.Options, conf *einomodel.Config) (*geminiRequest, error) {
+func (m *geminiModel) build(in []*llm.Message, o *llm.Options) (*geminiRequest, error) {
 	gc := &genai.GenerationConfig{ThinkingConfig: m.thinking}
 	switch {
 	case m.cfg.MaxOutput > 0:
-		conf.MaxTokens, gc.MaxOutputTokens = m.cfg.MaxOutput, int32(m.cfg.MaxOutput)
+		gc.MaxOutputTokens = int32(m.cfg.MaxOutput)
 	case o.MaxTokens != nil:
-		conf.MaxTokens, gc.MaxOutputTokens = *o.MaxTokens, int32(*o.MaxTokens)
+		gc.MaxOutputTokens = int32(*o.MaxTokens)
 	}
 	if o.Temperature != nil {
 		t := *o.Temperature
-		conf.Temperature, gc.Temperature = t, &t
+		gc.Temperature = &t
 	}
 	if o.TopP != nil {
 		p := *o.TopP
-		conf.TopP, gc.TopP = p, &p
+		gc.TopP = &p
 	}
 	if len(o.Stop) > 0 {
-		conf.Stop, gc.StopSequences = o.Stop, o.Stop
+		gc.StopSequences = o.Stop
 	}
 	if m.schema != nil {
 		gc.ResponseMIMEType, gc.ResponseJsonSchema = "application/json", m.schema
@@ -98,7 +91,7 @@ func (m *geminiModel) build(in []*schema.Message, o *einomodel.Options, conf *ei
 	}
 	// A leading system message is the system instruction when more
 	// follows; any other stays a system content where it is.
-	if len(in) > 1 && in[0] != nil && in[0].Role == schema.System {
+	if len(in) > 1 && in[0] != nil && in[0].Role == llm.System {
 		sys, err := geminiContent(in[0])
 		if err != nil {
 			return nil, err
@@ -163,7 +156,7 @@ func geminiBody(r *geminiRequest, params domain.DialectParams) ([]byte, error) {
 // geminiContents is the request's contents for in: a nil message is
 // skipped, and the results of parallel calls, adjacent, go as one content,
 // as Gemini takes them.
-func geminiContents(in []*schema.Message) ([]*genai.Content, error) {
+func geminiContents(in []*llm.Message) ([]*genai.Content, error) {
 	var out []*genai.Content
 	for i, msg := range in {
 		if msg == nil {
@@ -202,25 +195,25 @@ func functionResponses(c *genai.Content) bool {
 
 // geminiContent is one message as a content; nil for a user message
 // whose every part was skipped.
-func geminiContent(msg *schema.Message) (*genai.Content, error) {
-	if msg.Role == schema.Tool {
+func geminiContent(msg *llm.Message) (*genai.Content, error) {
+	if msg.Role == llm.Tool {
 		return geminiToolResult(msg)
 	}
 	if len(msg.UserInputMultiContent) > 0 && len(msg.AssistantGenMultiContent) > 0 {
 		return nil, errors.New("a message carries both input and output parts")
 	}
 	switch msg.Role {
-	case schema.Assistant:
+	case llm.Assistant:
 		if len(msg.UserInputMultiContent) > 0 {
 			return nil, errors.New("input parts on an assistant message")
 		}
 		return geminiAssistant(msg)
-	case schema.User, codec.RoleDeveloper, schema.System:
+	case llm.User, codec.RoleDeveloper, llm.System:
 		if len(msg.AssistantGenMultiContent) > 0 {
 			return nil, fmt.Errorf("output parts on a %s message", msg.Role)
 		}
 		role := "user"
-		if msg.Role == schema.System {
+		if msg.Role == llm.System {
 			// Not documented, but Gemini takes it, with a system's weight.
 			role = "system"
 		}
@@ -231,7 +224,7 @@ func geminiContent(msg *schema.Message) (*genai.Content, error) {
 			}
 			return c, nil
 		}
-		if msg.Role != schema.User && msg.Role != codec.RoleDeveloper {
+		if msg.Role != llm.User && msg.Role != codec.RoleDeveloper {
 			return nil, fmt.Errorf("input parts on a %s message", msg.Role)
 		}
 		for _, p := range msg.UserInputMultiContent {
@@ -254,8 +247,8 @@ func geminiContent(msg *schema.Message) (*genai.Content, error) {
 // geminiInputPart is a user part. An image part without data or an address
 // fails the request so an incomplete image turn is never sent upstream; a part
 // of an unknown type is skipped for forward compatibility.
-func geminiInputPart(p schema.MessageInputPart) (*genai.Part, error) {
-	if p.Type == schema.ChatMessagePartTypeText {
+func geminiInputPart(p llm.MessageInputPart) (*genai.Part, error) {
+	if p.Type == llm.ChatMessagePartTypeText {
 		return &genai.Part{Text: p.Text}, nil
 	}
 	common, known := inputCommon(p)
@@ -265,7 +258,7 @@ func geminiInputPart(p schema.MessageInputPart) (*genai.Part, error) {
 	}
 	part, err := geminiMediaPart(common, p.Type)
 	if err == nil && part == nil {
-		if p.Type == schema.ChatMessagePartTypeImageURL {
+		if p.Type == llm.ChatMessagePartTypeImageURL {
 			return nil, fmt.Errorf("user %s part has neither data nor an address", p.Type)
 		}
 		slog.Warn("protocol: gemini skips a user media part with neither data nor an address", "type", p.Type)
@@ -275,7 +268,7 @@ func geminiInputPart(p schema.MessageInputPart) (*genai.Part, error) {
 
 // geminiMediaPart is media inline when it has non-empty data, else by its
 // non-empty address; nil with neither.
-func geminiMediaPart(c *schema.MessagePartCommon, kind schema.ChatMessagePartType) (*genai.Part, error) {
+func geminiMediaPart(c *llm.MessagePartCommon, kind llm.ChatMessagePartType) (*genai.Part, error) {
 	switch {
 	case c == nil:
 		return nil, nil
@@ -304,21 +297,21 @@ func geminiMediaData(s string) ([]byte, error) {
 
 // inputCommon is the media of an input part; nil when the part of a media
 // type has none, and known false for a part of no media type.
-func inputCommon(p schema.MessageInputPart) (common *schema.MessagePartCommon, known bool) {
+func inputCommon(p llm.MessageInputPart) (common *llm.MessagePartCommon, known bool) {
 	switch p.Type {
-	case schema.ChatMessagePartTypeImageURL:
+	case llm.ChatMessagePartTypeImageURL:
 		if p.Image != nil {
 			common = &p.Image.MessagePartCommon
 		}
-	case schema.ChatMessagePartTypeAudioURL:
+	case llm.ChatMessagePartTypeAudioURL:
 		if p.Audio != nil {
 			common = &p.Audio.MessagePartCommon
 		}
-	case schema.ChatMessagePartTypeVideoURL:
+	case llm.ChatMessagePartTypeVideoURL:
 		if p.Video != nil {
 			common = &p.Video.MessagePartCommon
 		}
-	case schema.ChatMessagePartTypeFileURL:
+	case llm.ChatMessagePartTypeFileURL:
 		if p.File != nil {
 			common = &p.File.MessagePartCommon
 		}
@@ -335,7 +328,7 @@ func inputCommon(p schema.MessageInputPart) (common *schema.MessagePartCommon, k
 // parts or calls. Each signature goes back to the part it came on, as the
 // reply kept it (geminiSignature); a first call without one goes with
 // geminiSkipSignature, and the calls after it keep what they have.
-func geminiAssistant(msg *schema.Message) (*genai.Content, error) {
+func geminiAssistant(msg *llm.Message) (*genai.Content, error) {
 	body, err := geminiAssistantBody(msg)
 	if err != nil {
 		return nil, err
@@ -357,7 +350,7 @@ func geminiAssistant(msg *schema.Message) (*genai.Content, error) {
 	return &genai.Content{Role: "model", Parts: parts}, nil
 }
 
-func geminiAssistantBody(msg *schema.Message) ([]*genai.Part, error) {
+func geminiAssistantBody(msg *llm.Message) ([]*genai.Part, error) {
 	sigList, hasList := msg.Extra[geminiCallSigList].([][]byte)
 	callSigs, _ := msg.Extra[geminiCallSignatures].(map[string][]byte)
 	hasCallSigs := (hasList && len(sigList) > 0) || len(callSigs) > 0
@@ -411,7 +404,7 @@ func geminiAssistantBody(msg *schema.Message) ([]*genai.Part, error) {
 	return out, nil
 }
 
-func geminiCallPart(tc schema.ToolCall, idx int, sigList [][]byte, hasList bool, callSigs map[string][]byte) (*genai.Part, error) {
+func geminiCallPart(tc llm.ToolCall, idx int, sigList [][]byte, hasList bool, callSigs map[string][]byte) (*genai.Part, error) {
 	args, err := geminiArgs(tc.Function.Arguments)
 	if err != nil {
 		return nil, fmt.Errorf("call %s arguments: %w", tc.Function.Name, err)
@@ -442,22 +435,22 @@ const geminiSkipSignature = "skip_thought_signature_validator"
 
 // geminiOutputPart is a reply's part; nil for reasoning, which went first
 // as the reply's thought, and for a part of an unknown type.
-func geminiOutputPart(p schema.MessageOutputPart) (*genai.Part, error) {
-	var common *schema.MessagePartCommon
+func geminiOutputPart(p llm.MessageOutputPart) (*genai.Part, error) {
+	var common *llm.MessagePartCommon
 	switch p.Type {
-	case schema.ChatMessagePartTypeText:
+	case llm.ChatMessagePartTypeText:
 		return &genai.Part{Text: p.Text}, nil
-	case schema.ChatMessagePartTypeReasoning:
+	case llm.ChatMessagePartTypeReasoning:
 		return nil, nil
-	case schema.ChatMessagePartTypeImageURL:
+	case llm.ChatMessagePartTypeImageURL:
 		if p.Image != nil {
 			common = &p.Image.MessagePartCommon
 		}
-	case schema.ChatMessagePartTypeAudioURL:
+	case llm.ChatMessagePartTypeAudioURL:
 		if p.Audio != nil {
 			common = &p.Audio.MessagePartCommon
 		}
-	case schema.ChatMessagePartTypeVideoURL:
+	case llm.ChatMessagePartTypeVideoURL:
 		if p.Video != nil {
 			common = &p.Video.MessagePartCommon
 		}
@@ -476,13 +469,13 @@ func geminiOutputPart(p schema.MessageOutputPart) (*genai.Part, error) {
 // the reply kept (geminiPartSignatures), matched from the last part back,
 // reasoning skipped, since history may add a text part before the parts,
 // never after.
-func geminiPartSigs(msg *schema.Message) [][]byte {
+func geminiPartSigs(msg *llm.Message) [][]byte {
 	parts := msg.AssistantGenMultiContent
 	out := make([][]byte, len(parts))
 	kept, _ := msg.Extra[geminiPartSignatures].([][]byte)
 	k := len(kept) - 1
 	for i := len(parts) - 1; i >= 0 && k >= 0; i-- {
-		if parts[i].Type == schema.ChatMessagePartTypeReasoning {
+		if parts[i].Type == llm.ChatMessagePartTypeReasoning {
 			continue
 		}
 		out[i] = nonEmpty(kept[k])
@@ -493,7 +486,7 @@ func geminiPartSigs(msg *schema.Message) [][]byte {
 
 // geminiFlatSig is the signature of a reply that history gives back as
 // plain text: the last of its parts' signatures, else the one it kept.
-func geminiFlatSig(msg *schema.Message) []byte {
+func geminiFlatSig(msg *llm.Message) []byte {
 	kept, _ := msg.Extra[geminiPartSignatures].([][]byte)
 	for i := len(kept) - 1; i >= 0; i-- {
 		if len(kept[i]) > 0 {
@@ -540,7 +533,7 @@ func geminiObject(text string) (map[string]any, error) {
 // name and order). Its text is the response: a JSON object as it is, null
 // or an empty object as none, anything else as {"output": text}. Media go
 // in the response's own parts.
-func geminiToolResult(msg *schema.Message) (*genai.Content, error) {
+func geminiToolResult(msg *llm.Message) (*genai.Content, error) {
 	name := msg.ToolName
 	if name == "" {
 		name = msg.ToolCallID
@@ -551,7 +544,7 @@ func geminiToolResult(msg *schema.Message) (*genai.Content, error) {
 	} else {
 		var text *string
 		for _, p := range msg.UserInputMultiContent {
-			if p.Type == schema.ChatMessagePartTypeText {
+			if p.Type == llm.ChatMessagePartTypeText {
 				t := p.Text
 				if text != nil {
 					t = *text + t
@@ -581,7 +574,7 @@ func geminiResponse(text string) map[string]any {
 
 // geminiResultPart is a tool result's media part, its display name the
 // one the part names (gemini_display_name).
-func geminiResultPart(p schema.MessageInputPart) (*genai.FunctionResponsePart, error) {
+func geminiResultPart(p llm.MessageInputPart) (*genai.FunctionResponsePart, error) {
 	common, known := inputCommon(p)
 	if !known {
 		return nil, fmt.Errorf("tool result part of type %q", p.Type)
@@ -607,7 +600,7 @@ func geminiResultPart(p schema.MessageInputPart) (*genai.FunctionResponsePart, e
 
 // geminiDeclarations are the function declarations of tools, each with its
 // whole JSON schema (a tool without parameters sends null).
-func geminiDeclarations(tools []*schema.ToolInfo) ([]*genai.FunctionDeclaration, error) {
+func geminiDeclarations(tools []*llm.ToolInfo) ([]*genai.FunctionDeclaration, error) {
 	out := make([]*genai.FunctionDeclaration, 0, len(tools))
 	for _, t := range tools {
 		if t == nil {
@@ -625,8 +618,8 @@ func geminiDeclarations(tools []*schema.ToolInfo) ([]*genai.FunctionDeclaration,
 // geminiToolConfig maps a call's tool choice: forbidden is none, whatever
 // names it gives; allowed is auto, or validated to the names given; forced
 // is any, of the names given. Those names must be the request's tools'.
-func geminiToolConfig(c schema.ToolChoice, allowed []string, decls []*genai.FunctionDeclaration) (*genai.ToolConfig, error) {
-	if c == schema.ToolChoiceForbidden {
+func geminiToolConfig(c llm.ToolChoice, allowed []string, decls []*genai.FunctionDeclaration) (*genai.ToolConfig, error) {
+	if c == llm.ToolChoiceForbidden {
 		return &genai.ToolConfig{FunctionCallingConfig: &genai.FunctionCallingConfig{Mode: genai.FunctionCallingConfigModeNone}}, nil
 	}
 	for _, n := range allowed {
@@ -636,12 +629,12 @@ func geminiToolConfig(c schema.ToolChoice, allowed []string, decls []*genai.Func
 	}
 	fc := &genai.FunctionCallingConfig{}
 	switch c {
-	case schema.ToolChoiceAllowed:
+	case llm.ToolChoiceAllowed:
 		fc.Mode = genai.FunctionCallingConfigModeAuto
 		if len(allowed) > 0 {
 			fc.Mode, fc.AllowedFunctionNames = genai.FunctionCallingConfigModeValidated, allowed
 		}
-	case schema.ToolChoiceForced:
+	case llm.ToolChoiceForced:
 		fc.Mode, fc.AllowedFunctionNames = genai.FunctionCallingConfigModeAny, allowed
 	default:
 		return nil, fmt.Errorf("protocol: unknown tool choice %q", c)

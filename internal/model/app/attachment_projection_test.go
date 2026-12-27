@@ -18,13 +18,11 @@ import (
 	"testing"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/blob/blobtest"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -82,10 +80,10 @@ func (s *attachmentUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, `{"id":"r","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
 }
 
-func generateAttachments(t *testing.T, bound app.Bound, history []*schema.Message) error {
+func generateAttachments(t *testing.T, bound app.Bound, history []*llm.Message) error {
 	t.Helper()
 	ctx := t.Context()
-	var model einomodel.BaseChatModel = bound.Model
+	var model llm.BaseChatModel = bound.Model
 	for range 4 {
 		out, err := model.Generate(ctx, history)
 		if err == nil {
@@ -97,7 +95,7 @@ func generateAttachments(t *testing.T, bound app.Bound, history []*schema.Messag
 		if !bound.Failover.ShouldFailover(ctx, nil, err) {
 			return err
 		}
-		model, _, err = bound.Failover.GetFailoverModel(ctx, nil)
+		model, err = bound.Failover.Next(ctx, 1, err)
 		if err != nil {
 			return err
 		}
@@ -169,24 +167,24 @@ func TestMixedAttachmentProjectionOnWire(t *testing.T) {
 					t.Fatal(err)
 				}
 				keys := filesapp.NewKeys(db, filesapp.Binder{Rows: filesdata.Bind, Work: attachmentJobs{}}, blobtest.NewMem(t), false, clock, cfg)
-				var pictures [2]schema.MessageInputPart
+				var pictures [2]llm.MessageInputPart
 				var imageKeys [2]string
 				for i := range images {
 					imageKeys[i], err = keys.PutImage(ctx, owner, "image/png", bytes.NewReader(picturesData[i]))
 					if err != nil {
 						t.Fatal(err)
 					}
-					pictures[i] = schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}}}
+					pictures[i] = llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}}}
 					msg.SetInputBlobKey(&pictures[i], imageKeys[i])
 				}
 				fileKey, err := keys.Put(ctx, owner, "doc", "application/pdf", bytes.NewReader(tc.file))
 				if err != nil {
 					t.Fatal(err)
 				}
-				file := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{Name: "doc.pdf"}}
+				file := llm.MessageInputPart{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{Name: "doc.pdf"}}
 				msg.SetInputBlobKey(&file, fileKey)
-				history := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-					{Type: schema.ChatMessagePartTypeText, Text: "compare"}, pictures[0], file, pictures[1],
+				history := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+					{Type: llm.ChatMessagePartTypeText, Text: "compare"}, pictures[0], file, pictures[1],
 				}}}
 				up := &attachmentUpstream{refuse: tc.refuse}
 				upstream := httptest.NewServer(up)

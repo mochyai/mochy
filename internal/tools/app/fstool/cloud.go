@@ -9,10 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
@@ -135,7 +134,7 @@ type pathArgs struct {
 
 func fileInfoTool(space toolbase.CloudSpace) toolrt.Tool {
 	return toolbase.NewFn(
-		toolbase.Info(domain.ToolFileInfo, "Get a file's size in bytes and content type, plus its ID and modification time when available. Use Tree or Glob for directories.", map[string]*schema.ParameterInfo{
+		toolbase.Info(domain.ToolFileInfo, "Get a file's size in bytes and content type, plus its ID and modification time when available. Use Tree or Glob for directories.", map[string]*llm.ParameterInfo{
 			"path": toolbase.Str("Path of the file in space:/ (e.g. space:/docs/report.pdf)."),
 		}, "path"),
 		spaceInfoTraits(),
@@ -184,7 +183,7 @@ func fileInfoTool(space toolbase.CloudSpace) toolrt.Tool {
 
 func fileDownloadLinkTool(space toolbase.CloudSpace, clock kernel.Clock) toolrt.Tool {
 	return toolbase.NewFn(
-		toolbase.Info(domain.ToolFileDownloadLink, "Generate a temporary download URL for a file in space:/. Returns url and expires_in (lifetime in seconds).", map[string]*schema.ParameterInfo{
+		toolbase.Info(domain.ToolFileDownloadLink, "Generate a temporary download URL for a file in space:/. Returns url and expires_in (lifetime in seconds).", map[string]*llm.ParameterInfo{
 			"path": toolbase.Str("Path of the file in space:/ (e.g. space:/docs/report.pdf)."),
 		}, "path"),
 		spaceInfoTraits(),

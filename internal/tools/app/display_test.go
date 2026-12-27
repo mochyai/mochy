@@ -19,15 +19,24 @@ import (
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
-func unmarshalToolDisplay[T any](t *testing.T, raw json.RawMessage) T {
+func unmarshalToolDisplay[T any](t *testing.T, raw json.RawMessage, key string) T {
 	t.Helper()
-	var env struct {
-		ToolDisplay *T `json:"tool_display"`
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("expected JSON object display in %s (err=%v)", raw, err)
 	}
-	if err := json.Unmarshal(raw, &env); err != nil || env.ToolDisplay == nil {
-		t.Fatalf("expected tool_display in %s (err=%v)", raw, err)
+	if _, hasLegacy := env["tool_display"]; hasLegacy {
+		t.Fatalf("unexpected legacy tool_display wrapper in %s", raw)
 	}
-	return *env.ToolDisplay
+	val, ok := env[key]
+	if !ok || len(val) == 0 || string(val) == "null" {
+		t.Fatalf("expected %q display in %s", key, raw)
+	}
+	var out T
+	if err := json.Unmarshal(val, &out); err != nil {
+		t.Fatalf("unmarshal %q display from %s: %v", key, raw, err)
+	}
+	return out
 }
 
 func TestReadDisplayBothRepeatReadPathsAndEOF(t *testing.T) {
@@ -41,35 +50,35 @@ func TestReadDisplayBothRepeatReadPathsAndEOF(t *testing.T) {
 	if o.IsError {
 		t.Fatalf("Read local.txt error: %s", text(o))
 	}
-	rd := unmarshalToolDisplay[domain.ReadDisplay](t, o.Display)
-	if rd.Kind != domain.DisplayKindRead || rd.Target != "local.txt" || rd.StartLine != 1 || rd.NumLines != 3 || rd.TotalLines != 3 || rd.Unchanged {
+	rd := unmarshalToolDisplay[domain.ReadDisplay](t, o.Display, domain.DisplayKeyRead)
+	if rd.Target != "local.txt" || rd.StartLine != 1 || rd.NumLines != 3 || rd.TotalLines != 3 || rd.Unchanged {
 		t.Fatalf("full read display = %+v", rd)
 	}
 
 	// Repeat world read fast path (readWorldFile) -> Unchanged=true.
 	oRepeat := s.call(t, app.ToolReadFile, args("file_path", "local.txt"))
-	rdRepeat := unmarshalToolDisplay[domain.ReadDisplay](t, oRepeat.Display)
+	rdRepeat := unmarshalToolDisplay[domain.ReadDisplay](t, oRepeat.Display, domain.DisplayKeyRead)
 	if !rdRepeat.Unchanged || rdRepeat.Target != "local.txt" {
 		t.Fatalf("repeat world read display = %+v, want Unchanged=true", rdRepeat)
 	}
 
 	// Ranged read hitting limit before EOF -> TotalLines omitted (0).
 	oRange := s.call(t, app.ToolReadFile, args("file_path", "local.txt", "offset", 1, "limit", 2))
-	rdRange := unmarshalToolDisplay[domain.ReadDisplay](t, oRange.Display)
+	rdRange := unmarshalToolDisplay[domain.ReadDisplay](t, oRange.Display, domain.DisplayKeyRead)
 	if rdRange.StartLine != 1 || rdRange.NumLines != 2 || rdRange.TotalLines != 0 {
 		t.Fatalf("ranged read display = %+v, want StartLine=1 NumLines=2 TotalLines=0", rdRange)
 	}
 
 	// Empty file -> NumLines == 0.
 	oEmpty := s.call(t, app.ToolReadFile, args("file_path", "empty.txt"))
-	rdEmpty := unmarshalToolDisplay[domain.ReadDisplay](t, oEmpty.Display)
+	rdEmpty := unmarshalToolDisplay[domain.ReadDisplay](t, oEmpty.Display, domain.DisplayKeyRead)
 	if rdEmpty.NumLines != 0 || rdEmpty.TotalLines != 0 || rdEmpty.Unchanged {
 		t.Fatalf("empty read display = %+v", rdEmpty)
 	}
 
 	// PastEnd read -> NumLines == 0 and TotalLines == 3.
 	oPast := s.call(t, app.ToolReadFile, args("file_path", "local.txt", "offset", 10))
-	rdPast := unmarshalToolDisplay[domain.ReadDisplay](t, oPast.Display)
+	rdPast := unmarshalToolDisplay[domain.ReadDisplay](t, oPast.Display, domain.DisplayKeyRead)
 	if rdPast.NumLines != 0 || rdPast.TotalLines != 3 || rdPast.StartLine != 10 {
 		t.Fatalf("past-end read display = %+v, want StartLine=10 NumLines=0 TotalLines=3", rdPast)
 	}
@@ -82,12 +91,12 @@ func TestReadDisplayBothRepeatReadPathsAndEOF(t *testing.T) {
 	if oCloud.IsError {
 		t.Fatalf("Read cloud error: %s", text(oCloud))
 	}
-	rdCloud := unmarshalToolDisplay[domain.ReadDisplay](t, oCloud.Display)
+	rdCloud := unmarshalToolDisplay[domain.ReadDisplay](t, oCloud.Display, domain.DisplayKeyRead)
 	if rdCloud.Target != "space:/notes.txt" || rdCloud.NumLines != 3 || rdCloud.TotalLines != 3 || rdCloud.Unchanged {
 		t.Fatalf("cloud read display = %+v", rdCloud)
 	}
 	oCloudRepeat := cs.callNoWorld(t, app.ToolReadFile, args("file_path", "space:/notes.txt"))
-	rdCloudRepeat := unmarshalToolDisplay[domain.ReadDisplay](t, oCloudRepeat.Display)
+	rdCloudRepeat := unmarshalToolDisplay[domain.ReadDisplay](t, oCloudRepeat.Display, domain.DisplayKeyRead)
 	if !rdCloudRepeat.Unchanged || rdCloudRepeat.Target != "space:/notes.txt" {
 		t.Fatalf("repeat cloud read display = %+v, want Unchanged=true", rdCloudRepeat)
 	}
@@ -105,8 +114,8 @@ func TestDeleteDisplayFileEmptyDirAndNonEmptyDir(t *testing.T) {
 	if oFile.IsError {
 		t.Fatalf("Delete single.txt: %s", text(oFile))
 	}
-	ddFile := unmarshalToolDisplay[domain.DeleteDisplay](t, oFile.Display)
-	if ddFile.Kind != domain.DisplayKindDelete || ddFile.IsDir || ddFile.DeletedCount == nil || *ddFile.DeletedCount != 1 {
+	ddFile := unmarshalToolDisplay[domain.DeleteDisplay](t, oFile.Display, domain.DisplayKeyDelete)
+	if ddFile.IsDir || ddFile.DeletedCount == nil || *ddFile.DeletedCount != 1 {
 		t.Fatalf("file delete display = %+v", ddFile)
 	}
 
@@ -121,7 +130,7 @@ func TestDeleteDisplayFileEmptyDirAndNonEmptyDir(t *testing.T) {
 	if oDir.IsError {
 		t.Fatalf("Delete dir: %s", text(oDir))
 	}
-	ddDir := unmarshalToolDisplay[domain.DeleteDisplay](t, oDir.Display)
+	ddDir := unmarshalToolDisplay[domain.DeleteDisplay](t, oDir.Display, domain.DisplayKeyDelete)
 	if !ddDir.IsDir || ddDir.DeletedCount == nil || *ddDir.DeletedCount != 2 {
 		t.Fatalf("non-empty dir delete display = %+v, want is_dir=true deleted_count=2", ddDir)
 	}
@@ -141,15 +150,15 @@ func TestGlobAndTreeDisplayLocalAndCloud(t *testing.T) {
 
 	// Local Glob
 	oGlob := s.call(t, app.ToolGlob, args("pattern", "**/*.go"))
-	gd := unmarshalToolDisplay[domain.GlobDisplay](t, oGlob.Display)
-	if gd.Kind != domain.DisplayKindGlob || gd.Total != 2 || len(gd.Files) != 2 || gd.NoMatches || gd.Truncated {
+	gd := unmarshalToolDisplay[domain.GlobDisplay](t, oGlob.Display, domain.DisplayKeyGlob)
+	if gd.Total != 2 || len(gd.Files) != 2 || gd.NoMatches || gd.Truncated {
 		t.Fatalf("local glob display = %+v", gd)
 	}
 
 	// Local Tree with default path.
 	oLocalTree := s.call(t, app.ToolTree, map[string]any{})
-	tdLocal := unmarshalToolDisplay[domain.TreeDisplay](t, oLocalTree.Display)
-	if tdLocal.Kind != domain.DisplayKindTree || tdLocal.Target != "." || len(tdLocal.Entries) == 0 {
+	tdLocal := unmarshalToolDisplay[domain.TreeDisplay](t, oLocalTree.Display, domain.DisplayKeyTree)
+	if tdLocal.Target != "." || len(tdLocal.Entries) == 0 {
 		t.Fatalf("local tree display = %+v", tdLocal)
 	}
 
@@ -160,15 +169,15 @@ func TestGlobAndTreeDisplayLocalAndCloud(t *testing.T) {
 
 	// Cloud Glob
 	oCloudGlob := cs.callNoWorld(t, app.ToolGlob, args("path", "space:/docs", "pattern", "**/*.md"))
-	gdCloud := unmarshalToolDisplay[domain.GlobDisplay](t, oCloudGlob.Display)
+	gdCloud := unmarshalToolDisplay[domain.GlobDisplay](t, oCloudGlob.Display, domain.DisplayKeyGlob)
 	if gdCloud.Total != 2 || len(gdCloud.Files) != 2 || gdCloud.NoMatches {
 		t.Fatalf("cloud glob display = %+v", gdCloud)
 	}
 
 	// Cloud Tree preserves space:/ target.
 	oCloudTree := cs.callNoWorld(t, app.ToolTree, args("path", "space:/docs"))
-	tdCloud := unmarshalToolDisplay[domain.TreeDisplay](t, oCloudTree.Display)
-	if tdCloud.Kind != domain.DisplayKindTree || !strings.HasPrefix(tdCloud.Target, "space:/docs") || tdCloud.Total == 0 || len(tdCloud.Entries) == 0 {
+	tdCloud := unmarshalToolDisplay[domain.TreeDisplay](t, oCloudTree.Display, domain.DisplayKeyTree)
+	if !strings.HasPrefix(tdCloud.Target, "space:/docs") || tdCloud.Total == 0 || len(tdCloud.Entries) == 0 {
 		t.Fatalf("cloud tree display = %+v", tdCloud)
 	}
 }
@@ -228,7 +237,7 @@ func TestWriteStdinAbortedAndLostOmitExitCode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("write_stdin %s execute err: %v", tc.name, err)
 			}
-			cd := unmarshalToolDisplay[domain.CommandDisplay](t, o.Display)
+			cd := unmarshalToolDisplay[domain.CommandDisplay](t, o.Display, domain.DisplayKeyCommand)
 			if cd.Exited || cd.ExitCode != nil || cd.Aborted != tc.exit.Aborted || cd.Lost != tc.exit.Lost {
 				t.Fatalf("write_stdin %s display = %+v, want Exited=false ExitCode=nil Aborted=%v Lost=%v",
 					tc.name, cd, tc.exit.Aborted, tc.exit.Lost)
@@ -244,8 +253,8 @@ func TestExecCommandStdinAndCreatedNoteSyncDisplay(t *testing.T) {
 	if o.IsError {
 		t.Fatalf("exec_command failed: %s", text(o))
 	}
-	cd := unmarshalToolDisplay[domain.CommandDisplay](t, o.Display)
-	if cd.Kind != domain.DisplayKindCommand || !cd.Exited || cd.ExitCode == nil || *cd.ExitCode != 0 || cd.HeaderLines <= 0 {
+	cd := unmarshalToolDisplay[domain.CommandDisplay](t, o.Display, domain.DisplayKeyCommand)
+	if !cd.Exited || cd.ExitCode == nil || *cd.ExitCode != 0 || cd.HeaderLines <= 0 {
 		t.Fatalf("unexpected exec display: %+v", cd)
 	}
 	// Verify HeaderLines slices exact stdout.
@@ -263,12 +272,12 @@ func TestExecCommandStdinAndCreatedNoteSyncDisplay(t *testing.T) {
 
 	// Start a background session, poll with write_stdin, and stop via TaskStop.
 	invBg, oStart := se.backgroundAt(t, "ready", "echo ready; sleep 30")
-	cdStart := unmarshalToolDisplay[domain.CommandDisplay](t, oStart.Display)
+	cdStart := unmarshalToolDisplay[domain.CommandDisplay](t, oStart.Display, domain.DisplayKeyCommand)
 	if cdStart.Exited || cdStart.SessionID == "" {
 		t.Fatalf("expected running session_id, got %+v", cdStart)
 	}
 	oPoll := se.stdin(t, invBg.Exec, "", "yield_time_ms", 20)
-	cdPoll := unmarshalToolDisplay[domain.CommandDisplay](t, oPoll.Display)
+	cdPoll := unmarshalToolDisplay[domain.CommandDisplay](t, oPoll.Display, domain.DisplayKeyCommand)
 	if cdPoll.Action != "poll" || cdPoll.SessionID != string(invBg.Exec) {
 		t.Fatalf("unexpected write_stdin poll display: %+v", cdPoll)
 	}
@@ -277,7 +286,7 @@ func TestExecCommandStdinAndCreatedNoteSyncDisplay(t *testing.T) {
 		return text, nil
 	}
 	oStop := se.exec(t, se.inv(domain.ToolTaskStop, jsonArgs(map[string]any{"task_id": string(invBg.Exec)})))
-	cdStop := unmarshalToolDisplay[domain.CommandDisplay](t, oStop.Display)
+	cdStop := unmarshalToolDisplay[domain.CommandDisplay](t, oStop.Display, domain.DisplayKeyCommand)
 	if cdStop.Action != "stop" || cdStop.SessionID != string(invBg.Exec) || !cdStop.Exited || cdStop.ExitCode == nil || *cdStop.ExitCode != 143 {
 		t.Fatalf("unexpected TaskStop display: %+v", cdStop)
 	}
@@ -295,7 +304,7 @@ func TestCloudGlobScanLimitDisplayNotNoMatches(t *testing.T) {
 	if o.IsError {
 		t.Fatalf("cloud glob scan limit failed: %s", text(o))
 	}
-	gd := unmarshalToolDisplay[domain.GlobDisplay](t, o.Display)
+	gd := unmarshalToolDisplay[domain.GlobDisplay](t, o.Display, domain.DisplayKeyGlob)
 	if !gd.Truncated || gd.NoMatches || len(gd.Files) != 0 || gd.Total != 0 {
 		t.Fatalf("scan-limited 0-hit cloud glob display = %+v, want truncated=true no_matches=false", gd)
 	}

@@ -14,10 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
@@ -121,8 +120,8 @@ func TestGroupAttemptLimits(t *testing.T) {
 				if tc.stall {
 					sc := newScriptedStreamChats()
 					stall := []streamStep{
-						{after: 100 * time.Millisecond, msg: &schema.Message{Role: schema.Assistant, Content: "partial"}},
-						{after: time.Minute, msg: &schema.Message{Role: schema.Assistant, Content: "late"}},
+						{after: 100 * time.Millisecond, msg: &llm.Message{Role: llm.Assistant, Content: "partial"}},
+						{after: time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "late"}},
 					}
 					sc.scripts["https://one.example"] = stall
 					sc.scripts["https://two.example"] = stall
@@ -152,7 +151,7 @@ func TestLongHealthyStreamNotCutByTotalDuration(t *testing.T) {
 	for i := range steps {
 		steps[i] = streamStep{
 			after: gap,
-			msg:   &schema.Message{Role: schema.Assistant, Content: "x"},
+			msg:   &llm.Message{Role: llm.Assistant, Content: "x"},
 		}
 	}
 	want := strings.Repeat("x", chunks)
@@ -909,7 +908,7 @@ func TestGroupSpecialFailuresLogRealCauseAndMaskPublic(t *testing.T) {
 			e.setPolicy(domain.RoutingPolicy{FirstFrameTimeout: 25 * time.Second})
 			chats := newScriptedStreamChats()
 			chats.scripts["https://one.example"] = []streamStep{
-				{after: time.Minute, msg: &schema.Message{Role: schema.Assistant, Content: "too-late"}},
+				{after: time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "too-late"}},
 			}
 			e.router.models = chats
 
@@ -945,7 +944,7 @@ func TestGroupSpecialFailuresLogRealCauseAndMaskPublic(t *testing.T) {
 			e.setPolicy(domain.RoutingPolicy{SlowTTFT: 15 * time.Second, SlowTTFTAuto: true, FirstFrameTimeout: 60 * time.Second})
 			chats := newScriptedStreamChats()
 			chats.scripts["https://one.example"] = []streamStep{
-				{after: time.Minute, msg: &schema.Message{Role: schema.Assistant, Content: "too-late"}},
+				{after: time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "too-late"}},
 			}
 			e.router.models = chats
 

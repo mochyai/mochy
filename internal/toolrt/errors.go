@@ -3,24 +3,16 @@ package toolrt
 import (
 	"encoding/json"
 	"errors"
-	"regexp"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
-// einoInvokeWrap is the line eino's inferred tools put around the tool's
-// own error; it names only the framework and the tool.
-var einoInvokeWrap = regexp.MustCompile(`^\[(Enhanced)?LocalFunc\] failed to invoke tool, toolName=[^,]*, err=`)
-
-// ErrorText is the result the model reads, and the old client recognises
-// as a failure, for a tool call that err ended: {"error": msg}. msg is the
-// whole chain's text, so recovery hints the tool added survive, without
-// eino's invoke line; when the innermost error's text is one JSON-quoted
-// string (a parser's error) it is that string decoded instead.
+// ErrorText is the result the model reads, and clients recognise as a failure,
+// for a tool call that err ended: {"error": msg}. msg is the whole chain's
+// text, so recovery hints the tool added survive; when the innermost error's
+// text is one JSON-quoted string (a parser's error) it is that string decoded
+// instead.
 func ErrorText(err error) string {
-	if inner := errors.Unwrap(err); inner != nil && einoInvokeWrap.MatchString(err.Error()) {
-		err = inner
-	}
 	msg := err.Error()
 	root := err
 	for inner := errors.Unwrap(root); inner != nil; inner = errors.Unwrap(root) {
@@ -45,6 +37,6 @@ func MessageFailure(err error) string {
 // its text, err as the error that decides how its execution ends. Every
 // producer of a result from an error builds it here.
 func ErrorOutcome(err error) Outcome {
-	return Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: ErrorText(err)}}},
+	return Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: ErrorText(err)}}},
 		IsError: true, Err: err}
 }

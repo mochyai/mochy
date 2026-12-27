@@ -11,14 +11,11 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/cloudwego/eino/callbacks"
-	"github.com/cloudwego/eino/components"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 	"google.golang.org/genai"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -53,7 +50,7 @@ func Extras() []codec.ExtraCodec {
 	}
 }
 
-func preserveSignedAssistant(origin string, m *schema.Message) bool {
+func preserveSignedAssistant(origin string, m *llm.Message) bool {
 	if origin == "" || m == nil || m.Extra == nil {
 		return false
 	}
@@ -101,7 +98,7 @@ type geminiModel struct {
 	// schema is the reply's structured output schema, read when the
 	// client is built so a bad one fails over, its numbers as written.
 	schema map[string]any
-	tools  []*schema.ToolInfo
+	tools  []*llm.ToolInfo
 	// generateOnly: the model must be asked with generateContent, so a
 	// stream is its whole reply cut into frames. noTools: the model has no
 	// function calling.
@@ -116,7 +113,7 @@ type geminiModel struct {
 // output includes images is asked with generateContent, and non-streaming
 // image replies are bounded to maxImageResponseBytes while SSE streams keep
 // their per-event maxSSEEvent cap without a whole-stream 24 MiB ceiling.
-func newGemini(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomodel.ToolCallingChatModel, error) {
+func newGemini(_ context.Context, cfg app.ModelConfig, hc *http.Client) (llm.ToolCallingChatModel, error) {
 	resource, err := geminiResource(cfg.Upstream)
 	if err != nil {
 		return nil, err
@@ -192,7 +189,7 @@ func geminiThinking(cfg app.ModelConfig) *genai.ThinkingConfig {
 	return c
 }
 
-func (m *geminiModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *geminiModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	if _, err := geminiDeclarations(tools); err != nil {
 		return nil, err
 	}
@@ -201,24 +198,11 @@ func (m *geminiModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCalling
 	return &c, nil
 }
 
-// IsCallbacksEnabled: the client reports its own start and end, once per
-// call, as the SDK clients of the other rows do.
-func (m *geminiModel) IsCallbacksEnabled() bool { return true }
-
-func (m *geminiModel) GetType() string { return "Gemini" }
-
 // Generate asks generateContent and reads the reply's first JSON value as
 // one response object. A reply that fails after billing reports its usage
 // with the error, for the attempt to settle once.
-func (m *geminiModel) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (out *schema.Message, err error) {
-	ctx = callbacks.EnsureRunInfo(ctx, m.GetType(), components.ComponentOfChatModel)
-	body, cbIn, err := m.request(in, opts)
-	ctx = callbacks.OnStart(ctx, cbIn)
-	defer func() {
-		if err != nil {
-			callbacks.OnError(ctx, err)
-		}
-	}()
+func (m *geminiModel) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
+	body, err := m.request(in, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -239,34 +223,21 @@ func (m *geminiModel) Generate(ctx context.Context, in []*schema.Message, opts .
 			return nil, err
 		}
 	}
-	if out, err = m.reply(data, &top); err != nil {
-		return nil, err
-	}
-	callbacks.OnEnd(ctx, codec.CallbackOutput(out, cbIn.Config))
-	return out, nil
+	return m.reply(data, &top)
 }
 
 // Stream asks streamGenerateContent and frames the reply itself, so every
 // event reaches the row (geminiStream). A model that only generates is
-// streamed by cutting its whole reply into frames, its one call reporting
-// its own start and end.
-func (m *geminiModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (
-	_ *schema.StreamReader[*schema.Message], err error) {
+// streamed by cutting its whole reply into frames.
+func (m *geminiModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	if m.generateOnly {
 		out, err := m.Generate(ctx, in, opts...)
 		if err != nil {
 			return nil, err
 		}
-		return schema.StreamReaderFromArray(codec.SimulatedChunks(out)), nil
+		return llm.StreamReaderFromArray(codec.SimulatedChunks(out)), nil
 	}
-	ctx = callbacks.EnsureRunInfo(ctx, m.GetType(), components.ComponentOfChatModel)
-	body, cbIn, err := m.request(in, opts)
-	ctx = callbacks.OnStart(ctx, cbIn)
-	defer func() {
-		if err != nil {
-			callbacks.OnError(ctx, err)
-		}
-	}()
+	body, err := m.request(in, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +246,7 @@ func (m *geminiModel) Stream(ctx context.Context, in []*schema.Message, opts ...
 		return nil, err
 	}
 	searching := m.cfg.Search != nil
-	return codec.OpenStream(ctx, raw, cbIn.Config, "gemini", func(emit func(*schema.Message)) codec.EventRow {
+	return codec.OpenStream(raw, "gemini", func(emit func(*llm.Message)) codec.EventRow {
 		s := &geminiStream{emit: emit, searching: searching}
 		return codec.EventRow{Handle: s.handle, EOF: s.eof, OnAbort: s.onAbort}
 	})

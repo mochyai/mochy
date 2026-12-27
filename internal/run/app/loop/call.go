@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -463,7 +462,7 @@ func (a *attempt) settleAsk(ctx context.Context, act domain.Action) error {
 // recordLocked ensures two identical activate_skill calls in the same round
 // serialize so the second observes the first's committed result and elides it.
 func (a *attempt) elideSkillResultLocked(k domain.CallKey, o toolrt.Outcome, text string) string {
-	if o.IsError || o.Result == nil || len(o.Result.Parts) != 1 || o.Result.Parts[0].Type != schema.ToolPartTypeText {
+	if o.IsError || o.Result == nil || len(o.Result.Parts) != 1 || o.Result.Parts[0].Type != llm.ToolPartTypeText {
 		return text
 	}
 	c := a.calls[k]

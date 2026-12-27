@@ -5,8 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 )
@@ -26,32 +25,32 @@ func newRegistry(t *testing.T) *wire.Registry {
 
 func ptr(s string) *string { return &s }
 
-func imgPart(key string) schema.MessageInputPart {
-	p := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
-		Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}}}
+func imgPart(key string) llm.MessageInputPart {
+	p := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL,
+		Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}}}
 	SetInputBlobKey(&p, key)
 	return p
 }
 
-func filePart(key, name, mime string) schema.MessageInputPart {
-	p := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL,
-		File: &schema.MessageInputFile{Name: name, MessagePartCommon: schema.MessagePartCommon{MIMEType: mime}}}
+func filePart(key, name, mime string) llm.MessageInputPart {
+	p := llm.MessageInputPart{Type: llm.ChatMessagePartTypeFileURL,
+		File: &llm.MessageInputFile{Name: name, MessagePartCommon: llm.MessagePartCommon{MIMEType: mime}}}
 	SetInputBlobKey(&p, key)
 	return p
 }
 
-func outImgPart(key, mime string) schema.MessageOutputPart {
-	p := schema.MessageOutputPart{Type: schema.ChatMessagePartTypeImageURL,
-		Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: mime}}}
+func outImgPart(key, mime string) llm.MessageOutputPart {
+	p := llm.MessageOutputPart{Type: llm.ChatMessagePartTypeImageURL,
+		Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: mime}}}
 	SetOutputBlobKey(&p, key)
 	return p
 }
 
-func call(id, name, args string) schema.ToolCall {
-	return schema.ToolCall{ID: id, Type: "function", Function: schema.FunctionCall{Name: name, Arguments: args}}
+func call(id, name, args string) llm.ToolCall {
+	return llm.ToolCall{ID: id, Type: "function", Function: llm.FunctionCall{Name: name, Arguments: args}}
 }
 
-func indexed(c schema.ToolCall, i int) schema.ToolCall {
+func indexed(c llm.ToolCall, i int) llm.ToolCall {
 	c.Index = &i
 	return c
 }
@@ -62,61 +61,61 @@ var roundTrips = []struct {
 	n    Node
 }{
 	{"user text", Node{ID: "u1", Meta: NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r"}},
-		Msg: &schema.Message{Role: schema.User, Content: "hello"}}},
+		Msg: &llm.Message{Role: llm.User, Content: "hello"}}},
 	{"user with client id", Node{ID: "u3", Meta: NodeMeta{Kind: wire.RoleUser, ClientID: "1791459865651"},
-		Msg: &schema.Message{Role: schema.User, Content: "hi"}}},
+		Msg: &llm.Message{Role: llm.User, Content: "hi"}}},
 	{"assistant incomplete with usage and display", Node{ID: "a4", Meta: NodeMeta{Kind: wire.RoleAssistant, Incomplete: true,
 		Usage:   &wire.TokenUsage{Input: 10, CacheRead: 4, Output: 3, Total: 13},
-		Display: json.RawMessage(`{"k":1}`)}, Msg: &schema.Message{Role: schema.Assistant, Content: "par"}}},
+		Display: json.RawMessage(`{"k":1}`)}, Msg: &llm.Message{Role: llm.Assistant, Content: "par"}}},
 	{"assistant finish reason", Node{ID: "a5", Meta: NodeMeta{Kind: wire.RoleAssistant, FinishReason: "stop"},
-		Msg: &schema.Message{Role: schema.Assistant, Content: "done"}}},
+		Msg: &llm.Message{Role: llm.Assistant, Content: "done"}}},
 	{"assistant reasoning time", Node{ID: "a6", Meta: NodeMeta{Kind: wire.RoleAssistant, ReasoningMs: 2300},
-		Msg: &schema.Message{Role: schema.Assistant, ReasoningContent: "hmm", Content: "done"}}},
-	{"user empty", Node{ID: "u0", Meta: NodeMeta{Kind: wire.RoleUser}, Msg: &schema.Message{Role: schema.User}}},
-	{"user multimodal", Node{ID: "u2", Meta: NodeMeta{Kind: wire.RoleUser}, Msg: &schema.Message{Role: schema.User,
-		UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "look"},
+		Msg: &llm.Message{Role: llm.Assistant, ReasoningContent: "hmm", Content: "done"}}},
+	{"user empty", Node{ID: "u0", Meta: NodeMeta{Kind: wire.RoleUser}, Msg: &llm.Message{Role: llm.User}}},
+	{"user multimodal", Node{ID: "u2", Meta: NodeMeta{Kind: wire.RoleUser}, Msg: &llm.Message{Role: llm.User,
+		UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "look"},
 			imgPart("o/img1"),
 			filePart("o/f1", "a.pdf", "application/pdf"),
 		}}}},
 	// An image whose store failed is kept inline as base64 (old
 	// UploadForStorage), beside a stored one.
-	{"user inline image", Node{ID: "u4", Meta: NodeMeta{Kind: wire.RoleUser}, Msg: &schema.Message{Role: schema.User,
-		UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: ptr("aGk="), MIMEType: "image/png"}}},
+	{"user inline image", Node{ID: "u4", Meta: NodeMeta{Kind: wire.RoleUser}, Msg: &llm.Message{Role: llm.User,
+		UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: ptr("aGk="), MIMEType: "image/png"}}},
 			imgPart("o/img2"),
 		}}}},
 	{"injection", Node{ID: "i1", Meta: NodeMeta{Kind: wire.RoleInjection,
 		Annotations: wire.Annotations{Sources: []wire.SourceID{"mem:1"}}},
-		Msg: &schema.Message{Role: RoleDeveloper, Content: "remember"}}},
+		Msg: &llm.Message{Role: RoleDeveloper, Content: "remember"}}},
 	{"assistant simple", Node{ID: "a1", Meta: NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r"}},
-		Msg: &schema.Message{Role: schema.Assistant, ReasoningContent: "hmm", Content: "done",
-			ToolCalls: []schema.ToolCall{call("c1", "Read", `{"p":"a"}`), call("c2", "Grep", `{}`)},
+		Msg: &llm.Message{Role: llm.Assistant, ReasoningContent: "hmm", Content: "done",
+			ToolCalls: []llm.ToolCall{call("c1", "Read", `{"p":"a"}`), call("c2", "Grep", `{}`)},
 			Extra:     map[string]any{OriginKey: "anthropic:ch1", "thought": thought{"s1"}}}}},
 	{"assistant calls only", Node{ID: "a2", Meta: NodeMeta{Kind: wire.RoleAssistant},
-		Msg: &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{call("c3", "Bash", `{"cmd":"ls"}`)}}}},
+		Msg: &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{call("c3", "Bash", `{"cmd":"ls"}`)}}}},
 	// The stream index is the provider's, kept as sent: 0 stays 0, a number
 	// other than the call's place stays, and a call the provider gave none
 	// stays without one.
 	{"assistant calls with stream index", Node{ID: "a7", Meta: NodeMeta{Kind: wire.RoleAssistant},
-		Msg: &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
+		Msg: &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{
 			indexed(call("c4", "Read", `{}`), 0), indexed(call("c5", "Grep", `{}`), 3), call("c6", "Bash", `{}`)}}}},
-	{"assistant multi", Node{ID: "a3", Meta: NodeMeta{Kind: wire.RoleAssistant}, Msg: &schema.Message{Role: schema.Assistant,
-		AssistantGenMultiContent: []schema.MessageOutputPart{
-			{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "t", Signature: "sig"}},
-			{Type: schema.ChatMessagePartTypeText, Text: "here"},
+	{"assistant multi", Node{ID: "a3", Meta: NodeMeta{Kind: wire.RoleAssistant}, Msg: &llm.Message{Role: llm.Assistant,
+		AssistantGenMultiContent: []llm.MessageOutputPart{
+			{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "t", Signature: "sig"}},
+			{Type: llm.ChatMessagePartTypeText, Text: "here"},
 			outImgPart("o/gen1", "image/webp"),
 		}}}},
 	{"tool ok spilled", Node{ID: "t1", Meta: NodeMeta{Kind: wire.RoleTool, Spill: &tool.SpillRef{Path: "/s/e", Bytes: 70000}},
-		Msg: &schema.Message{Role: schema.Tool, Content: "preview", ToolCallID: "c1", ToolName: "Read"}}},
+		Msg: &llm.Message{Role: llm.Tool, Content: "preview", ToolCallID: "c1", ToolName: "Read"}}},
 	{"tool error with image", Node{ID: "t2", Meta: NodeMeta{Kind: wire.RoleTool, IsError: true},
-		Msg: &schema.Message{Role: schema.Tool, Content: "partial", ToolCallID: "c2", ToolName: "Read",
-			UserInputMultiContent: []schema.MessageInputPart{imgPart("o/shot")}}}},
+		Msg: &llm.Message{Role: llm.Tool, Content: "partial", ToolCallID: "c2", ToolName: "Read",
+			UserInputMultiContent: []llm.MessageInputPart{imgPart("o/shot")}}}},
 	{"assistant generated images usage", Node{ID: "a8", Meta: NodeMeta{Kind: wire.RoleAssistant,
 		Usage: &wire.TokenUsage{Input: 20, Output: 0, Total: 20, GeneratedImages: 2}},
-		Msg: &schema.Message{Role: schema.Assistant,
-			AssistantGenMultiContent: []schema.MessageOutputPart{outImgPart("o/gen2", "image/webp")}}}},
+		Msg: &llm.Message{Role: llm.Assistant,
+			AssistantGenMultiContent: []llm.MessageOutputPart{outImgPart("o/gen2", "image/webp")}}}},
 }
 
 func TestRoundTrip(t *testing.T) {
@@ -186,13 +185,13 @@ func TestRoundTripThroughStorage(t *testing.T) {
 // whose stored form is the same again, through the stored bytes too.
 func TestReasoningBeforeGeneratedParts(t *testing.T) {
 	r := newRegistry(t)
-	n := Node{ID: "a7", Meta: NodeMeta{Kind: wire.RoleAssistant}, Msg: &schema.Message{Role: schema.Assistant,
+	n := Node{ID: "a7", Meta: NodeMeta{Kind: wire.RoleAssistant}, Msg: &llm.Message{Role: llm.Assistant,
 		ReasoningContent: "plan the picture",
-		AssistantGenMultiContent: []schema.MessageOutputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "a red circle"},
+		AssistantGenMultiContent: []llm.MessageOutputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "a red circle"},
 			outImgPart("o/gen2", "image/png"),
 		},
-		ToolCalls: []schema.ToolCall{call("c9", "Save", `{}`)}}}
+		ToolCalls: []llm.ToolCall{call("c9", "Save", `{}`)}}}
 	w, err := ToWire(r, n)
 	if err != nil {
 		t.Fatal(err)

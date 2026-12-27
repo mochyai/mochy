@@ -3,7 +3,7 @@ package anthropic
 import (
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 )
@@ -11,8 +11,8 @@ import (
 func TestClaudeStreamSalvageAndSafety(t *testing.T) {
 	t.Parallel()
 	t.Run("inline message_start bad UTF-8 taints inline tool_use", func(t *testing.T) {
-		var emitted []*schema.Message
-		s := newClaudeStream(func(m *schema.Message) { emitted = append(emitted, m) }, false, "req-1")
+		var emitted []*llm.Message
+		s := newClaudeStream(func(m *llm.Message) { emitted = append(emitted, m) }, false, "req-1")
 		raw := append([]byte(`{"type":"message_start","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Write","input":{"path":"`), 0xff)
 		raw = append(raw, []byte(`"}}]}}`)...)
 		if _, err := s.handle(raw); err != nil {
@@ -28,7 +28,7 @@ func TestClaudeStreamSalvageAndSafety(t *testing.T) {
 
 	t.Run("Remnant bad UTF-8 does not taint clean Keep prefix", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newClaudeStream(func(m *schema.Message) {
+		s := newClaudeStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -56,7 +56,7 @@ func TestClaudeStreamSalvageAndSafety(t *testing.T) {
 
 	t.Run("transport cut with thinking only in Remnant marks Keep claudeBlocks Lost=true", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newClaudeStream(func(m *schema.Message) {
+		s := newClaudeStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -91,7 +91,7 @@ func TestClaudeStreamSalvageAndSafety(t *testing.T) {
 
 	t.Run("max_tokens with thinking in Keep and only text in Remnant preserves signature", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newClaudeStream(func(m *schema.Message) {
+		s := newClaudeStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -128,7 +128,7 @@ func TestClaudeStreamSalvageAndSafety(t *testing.T) {
 
 	t.Run("refusal vetoes salvage", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newClaudeStream(func(m *schema.Message) {
+		s := newClaudeStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -149,7 +149,7 @@ func TestClaudeStreamSalvageAndSafety(t *testing.T) {
 
 	t.Run("out-of-order block indices cut at first unstopped canonical index", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newClaudeStream(func(m *schema.Message) {
+		s := newClaudeStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -175,7 +175,7 @@ func TestClaudeSalvageReviewRegressions(t *testing.T) {
 	t.Parallel()
 	t.Run("claude citations_delta on tool_use vetoes salvage and refusal+readErr is terminal", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newClaudeStream(func(m *schema.Message) {
+		s := newClaudeStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -197,7 +197,7 @@ func TestClaudeSalvageReviewRegressions(t *testing.T) {
 			t.Fatalf("citations_delta on tool_use must veto salvage, got %+v", split)
 		}
 		// Refusal followed by onAbort returns true so pumpEvents suppresses retryable read error.
-		s2 := newClaudeStream(func(*schema.Message) {}, false, "req-ref")
+		s2 := newClaudeStream(func(*llm.Message) {}, false, "req-ref")
 		if _, err := s2.handle([]byte(`{"type":"message_delta","delta":{"stop_reason":"refusal"}}`)); err != nil {
 			t.Fatal(err)
 		}

@@ -110,7 +110,7 @@ monitor/tool     Monitor、MonitorList，以及 toolrt.TaskStopper 的实现；�
 monitor/httpapi  列表、取消
 ```
 
-依赖全部向下：monitor → run/app、environment/app、conversation/app、activity/app、work/app、execenv。host 只做组装：迁移、kind 和钩子、工具、路由，以及把 `monitor/tool` 的停止实现交给 `GeneralDeps`。archtest 要改两处：层号表加 `monitor: 8`，`einoPkgs` 加 `monitor/tool`。登记点名单不变。
+依赖全部向下：monitor → run/app、environment/app、conversation/app、activity/app、work/app、execenv。host 只做组装：迁移、kind 和钩子、工具、路由，以及把 `monitor/tool` 的停止实现交给 `GeneralDeps`。archtest 只需在层号表加 `monitor: 8`（已移除 eino 与 `einoPkgs`）。登记点名单不变。
 
 **run 新增一个导出用例**，签名接受调用方的 Listing：
 
@@ -476,7 +476,7 @@ TaskStop      { task_id }                    // 已有工具，签名不变；�
 | `internal/run/app` | `NotifyIn`；`session_items.go` 识别 monitor 类型 |
 | `internal/inbox/domain/notice.go`、`inbox/app/stream.go` | `MonitorNotice`、两种前言、转义、显示 |
 | `internal/host/wire` | 迁移、kind 和 Terminal 钩子、工具、路由、`GeneralDeps` 里的 `TaskStopper` |
-| `internal/testkit/layers`、`internal/archtest` | 层号表、`einoPkgs` |
+| `internal/testkit/layers`、`internal/archtest` | 层号表 |
 | `internal/host/wiretest/{tool_order,kinds}_test.go` | 加入新工具、新 kind |
 | `web/src` | 面板段与 `PanelSection`、下一拍显示函数、通知类型与标签、工具卡（先拆 `toolCallFriendly.ts`）、API；`SessionPanel.test.ts` 跟着改 |
 | `docs/decisions.md`、`internal/testkit/layers/layers.go`、`03-context-02-work.md`、`02-seam-08-kernel.Clock.md`、`docs/knowledge/agent-tools-reference.md` | 决策、层号表、等待上限决策的补充（两处）、与 Claude Code 的对照 |
@@ -496,7 +496,7 @@ TaskStop      { task_id }                    // 已有工具，签名不变；�
 | activity | 子代理的 Monitor 创建、触发、停止时，父对话的版本前进 |
 | e2e（真二进制） | 用假模型：两个 `at = now+2s` 的 Monitor，命令分别输出空和输出 `failed`。前者结束为 `done` 且不唤醒；后者唤醒并带输出和退出码；重启 server 后补触发；`TaskStop` 之后不再唤醒。间隔型的节拍由 fakeclock 用例覆盖 |
 | work | ClaimLoop 的等待上限：fakeclock 下单次等待不超过 60 秒 |
-| archtest、wiretest | 层号、`einoPkgs`、组合根不持有适配器、工具顺序、kind 列表 |
+| archtest、wiretest | 层号、组合根不持有适配器、工具顺序、kind 列表 |
 | 前端 | 解析与标签、面板段（两种布局）、下一拍显示函数（未来、已过去、过期截断、`at`）、取消、工具卡，按本机测试安排跑 |
 | 回滚 | 跑 `scripts/rollback-check.sh`，再手动验一次：库里留着未投递的 Monitor 通知和 `monitor.fire` 条目时，上一版 server 加旧前端能正常读写，回到新版后恢复触发 |
 | 桌面睡眠 | 手动：设一个 5 分钟后的 `at`，合盖 10 分钟再打开，确认在有空槽时触发不晚于醒来后 60 秒 |

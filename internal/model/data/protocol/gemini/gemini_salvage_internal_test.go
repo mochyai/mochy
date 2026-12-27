@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -23,11 +23,11 @@ func TestGeminiSalvageSignaturesAndTailImage(t *testing.T) {
 			}
 		}
 		sigA, sigB := []byte("sig-a"), []byte("sig-b")
-		m := &schema.Message{
-			Role: schema.Assistant,
-			ToolCalls: []schema.ToolCall{
-				{ID: "dup", Function: schema.FunctionCall{Name: "Read", Arguments: `{"p":"1"}`}},
-				{ID: "dup", Function: schema.FunctionCall{Name: "Read", Arguments: `{"p":"2"}`}},
+		m := &llm.Message{
+			Role: llm.Assistant,
+			ToolCalls: []llm.ToolCall{
+				{ID: "dup", Function: llm.FunctionCall{Name: "Read", Arguments: `{"p":"1"}`}},
+				{ID: "dup", Function: llm.FunctionCall{Name: "Read", Arguments: `{"p":"2"}`}},
 			},
 			Extra: map[string]any{
 				codec.OriginKey:   "ch/gem",
@@ -76,15 +76,15 @@ func TestGeminiSalvageSignaturesAndTailImage(t *testing.T) {
 		idx0, idx1 := 0, 1
 		var st geminiSplitState
 		st.observeChunk(geminiChunk{
-			parts: []schema.MessageOutputPart{
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"},
+			parts: []llm.MessageOutputPart{
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageOutputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"},
 				}},
 			},
 			partSigs: [][]byte{nil},
-			calls: []schema.ToolCall{
-				{Index: &idx0, ID: "c0", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
-				{Index: &idx1, ID: "c1", Function: schema.FunctionCall{Name: "Write", Arguments: `{"x`}},
+			calls: []llm.ToolCall{
+				{Index: &idx0, ID: "c0", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
+				{Index: &idx1, ID: "c1", Function: llm.FunctionCall{Name: "Write", Arguments: `{"x`}},
 			},
 			callSigList: [][]byte{nil, nil},
 		})
@@ -102,8 +102,8 @@ func TestGeminiSalvageSignaturesAndTailImage(t *testing.T) {
 
 	t.Run("filtered finish reasons block salvage and suppress trailing read error", func(t *testing.T) {
 		for _, reason := range []string{"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"} {
-			var emitted []*schema.Message
-			s := &geminiStream{emit: func(m *schema.Message) { emitted = append(emitted, m) }}
+			var emitted []*llm.Message
+			s := &geminiStream{emit: func(m *llm.Message) { emitted = append(emitted, m) }}
 			chunk := `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"Write","args":{}}}]},"finishReason":"` + reason + `"}]}`
 			if _, err := s.handle([]byte(chunk)); err != nil {
 				t.Fatalf("%s: handle err: %v", reason, err)
@@ -130,8 +130,8 @@ func TestGeminiSalvageSignaturesAndTailImage(t *testing.T) {
 func TestGeminiSalvageReviewRegressions(t *testing.T) {
 	t.Parallel()
 	t.Run("gemini cross-frame calls assign monotonic Index and empty sig slot does not borrow legacy map", func(t *testing.T) {
-		var emitted []*schema.Message
-		gs := &geminiStream{emit: func(m *schema.Message) { emitted = append(emitted, m) }}
+		var emitted []*llm.Message
+		gs := &geminiStream{emit: func(m *llm.Message) { emitted = append(emitted, m) }}
 		for _, ev := range []string{
 			`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"Read","args":{"p":"1"}},"thoughtSignature":"c2lnMA=="}]}}]}`,
 			`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"Read","args":{"p":"2"}}}]}}]}`,
@@ -166,7 +166,7 @@ func TestGeminiSalvageReviewRegressions(t *testing.T) {
 		}
 		// Even with duplicate IDs and a populated legacy map, slot 1 (nil in sigList) must NOT borrow sig0!
 		dupKeep := *sp.Keep
-		dupKeep.ToolCalls = []schema.ToolCall{
+		dupKeep.ToolCalls = []llm.ToolCall{
 			{ID: "dup", Function: sp.Keep.ToolCalls[0].Function},
 			{ID: "dup", Function: sp.Keep.ToolCalls[1].Function},
 		}

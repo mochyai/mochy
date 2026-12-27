@@ -6,10 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/llm"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -59,7 +58,7 @@ func registerMaintenanceToolUniverse(h *harness, onDisallowed func(name string),
 		if onRead != nil {
 			onRead(inv)
 		}
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "ok"}}}}, nil
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "ok"}}}}, nil
 	})
 	h.tool("Write", fsWriteTrait, reply(`{"ok":true}`))
 	h.tool("Edit", fsWriteTrait, reply(`{"ok":true}`))
@@ -111,7 +110,7 @@ func TestLoopHiddenMaintenanceEnforcesExactToolAllowlist(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newMemHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("c1", "Read", "{}"),
 					call("c2", "Copy", "{}"),
 					call("c3", "Bash", "{}"),

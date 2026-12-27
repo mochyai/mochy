@@ -12,9 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
-
-	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
@@ -127,7 +126,7 @@ func harnessOnMem(t *testing.T, m *mem, turns ...turn) *harness {
 		traits:    map[string]tool.Traits{},
 		allTraits: map[string]tool.Traits{},
 		run:       map[string]toolFunc{}, clock: logicalclock.New(time.Unix(1000, 0))}
-	h.mem.Seed(msg.Node{ID: "u0", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("hello")})
+	h.mem.Seed(msg.Node{ID: "u0", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("hello")})
 	return h
 }
 
@@ -140,7 +139,7 @@ func (h *harness) toolWithDesc(name, desc string, tr tool.Traits, fn toolFunc) {
 	if tr.ConcurrentSafe == tool.Unset {
 		h.t.Fatalf("tool %s registered without ConcurrentSafe", name)
 	}
-	snap, err := toolrt.SnapshotOf(&schema.ToolInfo{Name: name, Desc: desc}, tr.CompatVersion)
+	snap, err := toolrt.SnapshotOf(&llm.ToolInfo{Name: name, Desc: desc}, tr.CompatVersion)
 	if err != nil {
 		h.t.Fatalf("SnapshotOf(%s): %v", name, err)
 	}
@@ -166,7 +165,7 @@ func (h *harness) removeTool(name string) {
 
 func reply(text string) toolFunc {
 	return func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: text}}}}, nil
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: text}}}}, nil
 	}
 }
 

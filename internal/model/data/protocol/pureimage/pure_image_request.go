@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -29,10 +29,10 @@ type pendingRef struct {
 // extractPureImageInput extracts the verbatim prompt and explicit reference
 // images, validating count, per-image size, and total frame budget BEFORE
 // decoding base64 payloads into memory.
-func extractPureImageInput(cfg app.ModelConfig, mode pureImageMode, input []*schema.Message) (string, []refImage, error) {
-	var user *schema.Message
+func extractPureImageInput(cfg app.ModelConfig, mode pureImageMode, input []*llm.Message) (string, []refImage, error) {
+	var user *llm.Message
 	for i := len(input) - 1; i >= 0; i-- {
-		if input[i] != nil && input[i].Role == schema.User {
+		if input[i] != nil && input[i].Role == llm.User {
 			user = input[i]
 			break
 		}
@@ -47,7 +47,7 @@ func extractPureImageInput(cfg app.ModelConfig, mode pureImageMode, input []*sch
 	}
 	for _, p := range user.UserInputMultiContent {
 		switch {
-		case p.Type == schema.ChatMessagePartTypeText:
+		case p.Type == llm.ChatMessagePartTypeText:
 			text.WriteString(p.Text)
 		case p.Image != nil:
 			pr, err := inspectInputRef(p.Image.MessagePartCommon)
@@ -78,7 +78,7 @@ func extractPureImageInput(cfg app.ModelConfig, mode pureImageMode, input []*sch
 	return prompt, refs, nil
 }
 
-func inspectInputRef(p schema.MessagePartCommon) (pendingRef, error) {
+func inspectInputRef(p llm.MessagePartCommon) (pendingRef, error) {
 	if p.Base64Data != nil && *p.Base64Data != "" {
 		return pendingRef{b64: strings.TrimSpace(*p.Base64Data)}, nil
 	}

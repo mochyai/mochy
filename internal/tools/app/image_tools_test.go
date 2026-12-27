@@ -16,12 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -221,17 +220,17 @@ func (c fakeImageCatalog) List(context.Context, kernel.OwnerID) ([]modelapp.Mode
 }
 
 type recordedImageCall struct {
-	messages []*schema.Message
+	messages []*llm.Message
 	run      modelapp.InternalRun
 }
 
 type fakeImageRunner struct {
 	mu    sync.Mutex
 	calls []recordedImageCall
-	fn    func(ctx context.Context, messages []*schema.Message, r modelapp.InternalRun) ([]*schema.Message, error)
+	fn    func(ctx context.Context, messages []*llm.Message, r modelapp.InternalRun) ([]*llm.Message, error)
 }
 
-func (r *fakeImageRunner) RunInternal(ctx context.Context, messages []*schema.Message, ir modelapp.InternalRun) ([]*schema.Message, error) {
+func (r *fakeImageRunner) RunInternal(ctx context.Context, messages []*llm.Message, ir modelapp.InternalRun) ([]*llm.Message, error) {
 	r.mu.Lock()
 	r.calls = append(r.calls, recordedImageCall{messages: messages, run: ir})
 	fn := r.fn
@@ -316,13 +315,13 @@ func TestGenerateImageSchemaTraitsAndHappyPath(t *testing.T) {
 	outPNG := makePNGBytes(t, 64, 64)
 	outB64 := base64.StdEncoding.EncodeToString(outPNG)
 	runner := &fakeImageRunner{
-		fn: func(_ context.Context, _ []*schema.Message, _ modelapp.InternalRun) ([]*schema.Message, error) {
+		fn: func(_ context.Context, _ []*llm.Message, _ modelapp.InternalRun) ([]*llm.Message, error) {
 			b64 := outB64
-			return []*schema.Message{{
-				Role: schema.Assistant,
-				AssistantGenMultiContent: []schema.MessageOutputPart{{
-					Type:  schema.ChatMessagePartTypeImageURL,
-					Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
+			return []*llm.Message{{
+				Role: llm.Assistant,
+				AssistantGenMultiContent: []llm.MessageOutputPart{{
+					Type:  llm.ChatMessagePartTypeImageURL,
+					Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
 				}},
 				Extra: map[string]any{
 					modelapp.ImageReplyExtra: modelapp.ImageReplyMeta{GeneratedImages: 1, RevisedPrompt: "a bright red fox in snow"},
@@ -458,13 +457,13 @@ func TestGenerateImageValidationAuthStatAndCallCap(t *testing.T) {
 	}
 	outB64 := base64.StdEncoding.EncodeToString(refPNG)
 	runner := &fakeImageRunner{
-		fn: func(_ context.Context, _ []*schema.Message, _ modelapp.InternalRun) ([]*schema.Message, error) {
+		fn: func(_ context.Context, _ []*llm.Message, _ modelapp.InternalRun) ([]*llm.Message, error) {
 			b64 := outB64
-			return []*schema.Message{{
-				Role: schema.Assistant,
-				AssistantGenMultiContent: []schema.MessageOutputPart{{
-					Type:  schema.ChatMessagePartTypeImageURL,
-					Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
+			return []*llm.Message{{
+				Role: llm.Assistant,
+				AssistantGenMultiContent: []llm.MessageOutputPart{{
+					Type:  llm.ChatMessagePartTypeImageURL,
+					Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
 				}},
 			}}, nil
 		},
@@ -582,8 +581,8 @@ func TestGenerateImageValidationAuthStatAndCallCap(t *testing.T) {
 
 	// Upstream returning text with zero images produces a clear tool error.
 	noImgRunner := &fakeImageRunner{
-		fn: func(_ context.Context, _ []*schema.Message, _ modelapp.InternalRun) ([]*schema.Message, error) {
-			return []*schema.Message{{Role: schema.Assistant, Content: "policy refused request"}}, nil
+		fn: func(_ context.Context, _ []*llm.Message, _ modelapp.InternalRun) ([]*llm.Message, error) {
+			return []*llm.Message{{Role: llm.Assistant, Content: "policy refused request"}}, nil
 		},
 	}
 	noImgCat, err := app.RegisterTools(context.Background(), app.Deps{}, app.ImageTools(app.ImageDeps{
@@ -611,13 +610,13 @@ func TestGenerateImageStoresModelImageAndRetriesPut(t *testing.T) {
 	makeCat := func(t *testing.T, blobs *fakeImageBlobs, clk kernel.Clock, b64, declaredMime string) *app.Catalog {
 		t.Helper()
 		runner := &fakeImageRunner{
-			fn: func(_ context.Context, _ []*schema.Message, _ modelapp.InternalRun) ([]*schema.Message, error) {
+			fn: func(_ context.Context, _ []*llm.Message, _ modelapp.InternalRun) ([]*llm.Message, error) {
 				payload := b64
-				return []*schema.Message{{
-					Role: schema.Assistant,
-					AssistantGenMultiContent: []schema.MessageOutputPart{{
-						Type:  schema.ChatMessagePartTypeImageURL,
-						Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &payload, MIMEType: declaredMime}},
+				return []*llm.Message{{
+					Role: llm.Assistant,
+					AssistantGenMultiContent: []llm.MessageOutputPart{{
+						Type:  llm.ChatMessagePartTypeImageURL,
+						Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &payload, MIMEType: declaredMime}},
 					}},
 				}}, nil
 			},
@@ -712,7 +711,7 @@ func TestGenerateImageStoresModelImageAndRetriesPut(t *testing.T) {
 func TestGenerateImageFailureSaysWhenAnotherModelFixesIt(t *testing.T) {
 	t.Parallel()
 	var runErr error
-	runner := &fakeImageRunner{fn: func(context.Context, []*schema.Message, modelapp.InternalRun) ([]*schema.Message, error) {
+	runner := &fakeImageRunner{fn: func(context.Context, []*llm.Message, modelapp.InternalRun) ([]*llm.Message, error) {
 		return nil, runErr
 	}}
 	cat, err := app.RegisterTools(context.Background(), app.Deps{}, app.ImageTools(app.ImageDeps{
@@ -777,13 +776,13 @@ func TestGenerateImageReferenceBoundedByFitSourceLimit(t *testing.T) {
 	}}
 	outB64 := base64.StdEncoding.EncodeToString(refPNG)
 	runner := &fakeImageRunner{
-		fn: func(_ context.Context, _ []*schema.Message, _ modelapp.InternalRun) ([]*schema.Message, error) {
+		fn: func(_ context.Context, _ []*llm.Message, _ modelapp.InternalRun) ([]*llm.Message, error) {
 			b64 := outB64
-			return []*schema.Message{{
-				Role: schema.Assistant,
-				AssistantGenMultiContent: []schema.MessageOutputPart{{
-					Type:  schema.ChatMessagePartTypeImageURL,
-					Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
+			return []*llm.Message{{
+				Role: llm.Assistant,
+				AssistantGenMultiContent: []llm.MessageOutputPart{{
+					Type:  llm.ChatMessagePartTypeImageURL,
+					Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
 				}},
 			}}, nil
 		},
@@ -850,13 +849,13 @@ func TestGenerateImageModelSelectionAndFallback(t *testing.T) {
 	b64 := base64.StdEncoding.EncodeToString(outPNG)
 	var calledModels []modeldomain.ModelID
 	runner := &fakeImageRunner{
-		fn: func(_ context.Context, _ []*schema.Message, r modelapp.InternalRun) ([]*schema.Message, error) {
+		fn: func(_ context.Context, _ []*llm.Message, r modelapp.InternalRun) ([]*llm.Message, error) {
 			calledModels = append(calledModels, r.Spec.Model)
-			return []*schema.Message{{
-				Role: schema.Assistant,
-				AssistantGenMultiContent: []schema.MessageOutputPart{{
-					Type:  schema.ChatMessagePartTypeImageURL,
-					Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
+			return []*llm.Message{{
+				Role: llm.Assistant,
+				AssistantGenMultiContent: []llm.MessageOutputPart{{
+					Type:  llm.ChatMessagePartTypeImageURL,
+					Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
 				}},
 			}}, nil
 		},

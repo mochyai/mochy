@@ -15,10 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/run/app"
 	"github.com/mochyai/mochy/internal/run/domain"
@@ -132,18 +131,18 @@ func TestImageRetryAcrossReleaseBoundaries(t *testing.T) {
 	// The previous release took the web client's text and image as
 	// user_input_multi_content beside an empty content: the message the
 	// parts above make.
-	look := schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: "look"}
+	look := llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: "look"}
 	storedMsg := func(key string) *msg.Message {
-		part := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"},
+		part := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"},
 		}}
 		msg.SetInputBlobKey(&part, key)
-		return &msg.Message{Role: "user", UserInputMultiContent: []schema.MessageInputPart{look, part}}
+		return &msg.Message{Role: "user", UserInputMultiContent: []llm.MessageInputPart{look, part}}
 	}
 	inlineMsg := func(data string) *msg.Message {
-		return &msg.Message{Role: "user", UserInputMultiContent: []schema.MessageInputPart{look,
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"},
+		return &msg.Message{Role: "user", UserInputMultiContent: []llm.MessageInputPart{look,
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"},
 			}},
 		}}
 	}

@@ -7,8 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -255,7 +254,7 @@ func withCallStop(err error, f domain.Failure, kind domain.StopKind, cand domain
 	return &CallError{Class: f.Class, Kind: pathKind(f), Err: err, Stop: stop}
 }
 
-func hasOutput(m *schema.Message) bool {
+func hasOutput(m *llm.Message) bool {
 	return m != nil && (m.Content != "" || m.ReasoningContent != "" || len(m.ToolCalls) > 0 ||
 		len(m.AssistantGenMultiContent) > 0)
 }

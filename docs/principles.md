@@ -215,7 +215,7 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用。用户在网页或手
 - **规则**：正确性不依赖进程死前收尾。进程死了就停，别的进程接管时只凭已提交的历史恢复。进程内存里没有必须抢救的状态：新的一次执行把已提交的历史折叠一遍就是起点，从最后一个已提交的轮次之后接着跑。正常发版和崩溃走同一条路；排空（drain）只是让交接落在已提交的边界上，少重放一点。
 - **为什么**：进程随时可能死：发版、被 kill、笔记本合盖、连不上库。模型厂商和工具环境都没有可以回头查询的记录，没法事后对账。“死前收尾”的代码在真正崩溃时恰好跑不到。
 - **落点**：
-  - 不用 eino 的检查点。
+  - 不另建框架检查点。
   - 已发起、还没结果的工具调用，按工具声明的幂等性决定：能重跑的重跑，其余记为“已中断”（`tool/traits.go` 的 `Idempotent`）。跑到一半的模型请求，用量先记成“已中断”，真实用量晚到时再升级。
   - 接管后客户端收到一次“这一轮重来”，按轮次替换已显示的内容。
   - 连不上库、续期累计失败超过存活时长的 2/3，进程就自己停下不再写。这比存活记录过期早，接管方开始跑时旧协程已经停了。
@@ -228,12 +228,12 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用。用户在网页或手
 - **落点**：现有接缝列在 `docs/architecture/02-seams.md`：store、blob、identity、execenv、`egress.Sender`、`kernel.Clock`，外加两个使用方自持的接口 `model.CredentialSource`、`tools.Web`。store 里的唤醒传输 `store/hintbus` 有生产上的第二种实现 `store/hintbus/redisbus`（负责人定的可选项，D-redis-1）。组织方式见[第 6 节](#6-接缝的三个角色)。
 - **怎么检查**：靠评审。按形态选的提供方只由 `cmd/` 引用，由 `go test ./internal/archtest` 检查。
 
-### 4.11 eino 当稳定依赖
+### 4.11 纯标准库 `internal/llm`，禁止 eino 依赖
 
-- **规则**：eino（`github.com/cloudwego/eino`）是主要依赖，直接用，不包一层接缝；模型调用、agent 循环、工具都用 eino 的组件。只在两处保持解耦：持久历史的格式，以及发 HTTP 请求的出网层（egress）。版本写死在 `go.mod`，升级单独提交。
-- **为什么**：为了“少依赖”而绕开 eino，结果是自己造一套 eino 已有的模型适配、循环和工具分发，对 eino 的使用处处受限，还多维护一套重复代码。历史格式自己定，是为了升级或换掉 eino 之后旧历史还能读。
-- **落点**：持久历史用带版本号的 JSON 格式（`msg/wire`），每种记录带类型和版本，旧版本经逐级升级函数转成当前版本；转换只在数据边界做。
-- **怎么检查**：`go test ./internal/archtest` 检查 `domain` 包和纯语言包（`kernel`、`runevent`、`tool`、`msg/wire`、`resourceuri`、`obs`、`obs/otlp`、`obs/pprof`）的传递依赖里没有 eino 和任何第三方，eino 只出现在点名的几个包里；`go test ./internal/msg/wire/` 的 `TestGolden`、`TestUpcastChain` 钉住已存历史的可读性；升级 eino 时必须过 `go test -run TestGoldenRequests ./internal/model/data/protocol/`，保证发给上游的请求不变。
+- **规则**：消息、工具定义、流式管道与模型接口统一收敛在纯标准库 L0 包 `internal/llm`（零内部依赖、零第三方依赖）。`github.com/cloudwego/eino` 与 `github.com/eino-contrib` 在仓库生产代码和测试代码中一律禁止引入；运行循环、内部多轮调用与故障切换都由本仓自己实现。持久历史格式（`msg/wire`）与出网层（`egress`）保持解耦。
+- **为什么**：模型调用与工具往返所需的抽象面很窄，此前依赖 eino 的 ADK 与回调机制反而带来重试死锁、检查点绕开与升级包袱。收口到纯标准库 `internal/llm` 后，核心类型与纯语言包同级、无额外传递依赖，升级各家官方协议 SDK 互不牵连，同时保留 `msg/wire` 保证历史格式稳定可读。
+- **落点**：核心契约在 `internal/llm`；持久历史用带版本号的 JSON 格式（`msg/wire`），每种记录带类型和版本，旧版本经逐级升级函数转成当前版本；转换只在数据边界做。
+- **怎么检查**：`go test ./internal/archtest` 检查 `domain` 包和纯语言包（`kernel`、`runevent`、`tool`、`llm`、`msg/wire`、`resourceuri`、`obs`、`obs/otlp`、`obs/pprof`）的传递依赖里没有任何第三方，并硬禁止生产与测试代码 import `github.com/cloudwego/eino` 或 `github.com/eino-contrib`；`go test ./internal/msg/wire/` 的 `TestGolden`、`TestUpcastChain` 钉住已存历史的可读性；修改协议行时必须过 `go test -run TestGoldenRequests ./internal/model/data/protocol/`，保证发给上游的请求不变。
 
 ### 4.12 通用 harness，不写应用特判
 
@@ -326,7 +326,7 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用。用户在网页或手
 | 组合根（`host`、`cmd`）只组装，不写业务规则、错误映射、默认值规则；`main` 手写组装，不用 DI 框架；配置由 `main` 读了传下去，`app` 不读环境变量 | 规则长回组合根就没人测 | `go test -run TestWireHoldsNoAdapters ./internal/archtest` |
 | 桌面二进制不链接用不到的客户端（PG、Redis、S3、OIDC、docker）；为此分成 `cmd/server`、`cmd/desktop` 两个二进制，不用 build tag | 二进制链接什么只由 `main` 的 import 闭包决定；build tag 的两种结果没法在一次测试里同时测 | `go test ./internal/archtest`（`desktopBanned`） |
 | 只在测试里用的包（`testkit/*`、`execenv/fake`、`e2e` 等）不进生产代码 | 假实现不能被链接进二进制 | `go test ./internal/archtest` |
-| 测试按层选手段：`domain` 纯内存；`app` 和入口用手写假实现；`data` 连真库；每条接缝一套共享契约测试，所有提供方都跑。只用标准库写测试，不用断言库，不为 mock 专门造接口 | 替身和真实现必须跑同一套契约，否则测试和线上行为会分叉 | `go test ./internal/archtest`（测试文件只许额外用 eino 和本包的驱动，所以用不了断言库和 mock 库）；其余靠评审 |
+| 测试按层选手段：`domain` 纯内存；`app` 和入口用手写假实现；`data` 连真库；每条接缝一套共享契约测试，所有提供方都跑。只用标准库写测试，不用断言库，不为 mock 专门造接口 | 替身和真实现必须跑同一套契约，否则测试和线上行为会分叉 | `go test ./internal/archtest`（测试文件只许额外用本包的驱动，且禁止 eino，所以用不了断言库和 mock 库）；其余靠评审 |
 | 日志、指标、追踪只在入口、`app` 用例生命周期边界和 `data` 里打点，`domain` 不打点、不打日志 | 规则层保持纯 | 靠评审 |
 
 ## 6. 接缝的三个角色

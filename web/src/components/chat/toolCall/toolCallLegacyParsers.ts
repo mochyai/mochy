@@ -1,5 +1,5 @@
-// Legacy text/regex fallback parsers for historical tool results persisted before
-// backend structured display.tool_display metadata was introduced.
+// Legacy text/regex fallback parsers for historical tool results (or results whose
+// flat structured display key was omitted when over the size cap).
 // Keep this module strictly leaf-level (no circular imports from toolCallFriendly.ts).
 import { getBooleanField, getNumberField, getStringField, isPlainObject } from './toolCallFormat'
 

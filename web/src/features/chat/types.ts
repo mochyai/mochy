@@ -275,7 +275,8 @@ export interface SkillToolDisplayMeta {
   truncated?: boolean
 }
 
-// Backend-authored structured tool display metadata persisted under display.tool_display.
+// Internal union constructed from flat top-level structured display keys
+// (command, grep, glob, tree, delete, read, web_search, skill).
 export type ToolDisplayMeta =
   | CommandToolDisplayMeta
   | GrepToolDisplayMeta

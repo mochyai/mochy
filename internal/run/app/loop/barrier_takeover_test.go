@@ -8,14 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -39,7 +38,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("r0", "Read", `{"file_path":"/a.go"}`),
 					call("e1", "Edit", `{"file_path":"/a.go"}`),
 					call("sh2", "exec_command", `{"cmd":"test"}`),
@@ -95,7 +94,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("r0", "Read", `{"file_path":"/a.go"}`),
 					call("e1", "Edit", `{"file_path":"/a.go"}`),
 					call("sh2", "exec_command", `{"cmd":"test"}`),
@@ -124,7 +123,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 			}
 			byCall := map[string]string{}
 			for _, n := range h.mem.Nodes() {
-				if n.Msg.Role == schema.Tool {
+				if n.Msg.Role == llm.Tool {
 					byCall[n.Msg.ToolCallID] = n.Msg.Content
 				}
 			}
@@ -141,7 +140,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 					call("ag", "Agent", `{"description":"sub","prompt":"work"}`),
 				}, stop: "tool_calls"},
@@ -198,7 +197,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("ag", "Agent", `{"description":"sub","prompt":"work"}`),
 					call("sm", "SendMessage", `{"to":"b2","message":"hi"}`),
 				}, stop: "tool_calls"},
@@ -214,9 +213,9 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 			h.mem.Seed(msg.Node{
 				ID:   "a1",
 				Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-				Msg: &schema.Message{
-					Role: schema.Assistant,
-					ToolCalls: []schema.ToolCall{
+				Msg: &llm.Message{
+					Role: llm.Assistant,
+					ToolCalls: []llm.ToolCall{
 						call("ag", "Agent", `{"description":"sub","prompt":"work"}`),
 						call("sm", "SendMessage", `{"to":"b2","message":"hi"}`),
 					},
@@ -240,7 +239,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("r0", "Read", `{"file_path":"/a.go"}`),
 					call("sh1", "exec_command", `{"cmd":"echo hi"}`),
 				}, stop: "tool_calls"},
@@ -270,7 +269,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 			}
 			byCall := map[string]string{}
 			for _, n := range h.mem.Nodes() {
-				if n.Msg.Role == schema.Tool {
+				if n.Msg.Role == llm.Tool {
 					byCall[n.Msg.ToolCallID] = n.Msg.Content
 				}
 			}
@@ -286,7 +285,7 @@ func TestBarrierTakeoverMatrix(t *testing.T) {
 		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("ag", "Agent", `{"description":"sub","prompt":"work"}`)}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("ag", "Agent", `{"description":"sub","prompt":"work"}`)}, stop: "tool_calls"},
 				turn{text: "done", stop: "stop"})
 			h.tool("Agent", safeAgent, deferring(tool.DeferDelegation))
 			h.mustDrive(app.Parked)
@@ -314,7 +313,7 @@ func TestBarrierDisabledRunningAgentDeliversRealResult(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("ag", "Agent", `{"description":"sub","prompt":"work"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("ag", "Agent", `{"description":"sub","prompt":"work"}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"})
 		h.ports = func(p *app.Ports) {
 			p.Settlements = app.Settlements{Inbox: h.mem.d.Stores.Inbox, Exec: h.mem.d.Exec}
@@ -381,9 +380,9 @@ func TestBarrierTakeoverStepDispatchSendNow(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "a1",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg: &schema.Message{
-				Role: schema.Assistant,
-				ToolCalls: []schema.ToolCall{
+			Msg: &llm.Message{
+				Role: llm.Assistant,
+				ToolCalls: []llm.ToolCall{
 					call("s1", "Slow", `{}`),
 					call("s2", "Slow", `{}`),
 				},
@@ -424,9 +423,9 @@ func TestBarrierCrossVersionTakeover(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "a1",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg: &schema.Message{
-				Role: schema.Assistant,
-				ToolCalls: []schema.ToolCall{
+			Msg: &llm.Message{
+				Role: llm.Assistant,
+				ToolCalls: []llm.ToolCall{
 					call("r0", "Read", `{}`),
 					call("e1", "Edit", `{}`),
 					call("sh2", "exec_command", `{}`),
@@ -436,7 +435,7 @@ func TestBarrierCrossVersionTakeover(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "t0",
 			Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r1"}},
-			Msg:  schema.ToolMessage("v1", "r0", schema.WithToolName("Read")),
+			Msg:  llm.ToolMessage("v1", "r0", llm.WithToolName("Read")),
 		})
 		startToolExec(t, h.mem.d, domain.ExecOf("r1", domain.CallKey{Node: "a1", Ordinal: 1}), "Edit", "e1")
 		startToolExec(t, h.mem.d, domain.ExecOf("r1", domain.CallKey{Node: "a1", Ordinal: 2}), "exec_command", "sh2")
@@ -477,9 +476,9 @@ func TestBarrierCrossVersionTakeover(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "a1",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg: &schema.Message{
-				Role: schema.Assistant,
-				ToolCalls: []schema.ToolCall{
+			Msg: &llm.Message{
+				Role: llm.Assistant,
+				ToolCalls: []llm.ToolCall{
 					call("r0", "Read", `{}`),
 					call("e1", "Edit", `{}`),
 					call("sh2", "exec_command", `{}`),
@@ -584,9 +583,9 @@ func TestBarrierUpgradeTakeoverClosedDeniedEnvSwitch(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "a1",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg: &schema.Message{
-				Role: schema.Assistant,
-				ToolCalls: []schema.ToolCall{
+			Msg: &llm.Message{
+				Role: llm.Assistant,
+				ToolCalls: []llm.ToolCall{
 					call("env", toolName, args),
 					call("w1", "Write", `{"file_path":"/x.txt","content":"v"}`),
 				},
@@ -595,7 +594,7 @@ func TestBarrierUpgradeTakeoverClosedDeniedEnvSwitch(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "t0",
 			Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r1"}, IsError: true},
-			Msg:  schema.ToolMessage("switch did not complete", "env", schema.WithToolName(toolName)),
+			Msg:  llm.ToolMessage("switch did not complete", "env", llm.WithToolName(toolName)),
 		})
 		envKey := domain.CallKey{Node: "a1", Ordinal: 0}
 		wKey := domain.CallKey{Node: "a1", Ordinal: 1}
@@ -625,7 +624,7 @@ func TestBarrierUpgradeTakeoverClosedDeniedEnvSwitch(t *testing.T) {
 				}
 				var gotWrite string
 				for _, n := range h.mem.Nodes() {
-					if n.Msg.Role == schema.Tool && n.Msg.ToolCallID == "w1" {
+					if n.Msg.Role == llm.Tool && n.Msg.ToolCallID == "w1" {
 						gotWrite = n.Msg.Content
 					}
 				}

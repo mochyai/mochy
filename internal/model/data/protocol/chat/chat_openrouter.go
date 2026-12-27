@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -89,7 +89,7 @@ func joinDetails(items []json.RawMessage) json.RawMessage {
 
 // chatImages are OpenRouter's generated images as output parts, a data URL
 // as base64 data of its type; history stores them by their part type.
-func chatImages(raw string) ([]schema.MessageOutputPart, error) {
+func chatImages(raw string) ([]llm.MessageOutputPart, error) {
 	if raw == "" || raw == "null" {
 		return nil, nil
 	}
@@ -101,20 +101,20 @@ func chatImages(raw string) ([]schema.MessageOutputPart, error) {
 	if err := json.Unmarshal([]byte(raw), &images); err != nil {
 		return nil, fmt.Errorf("protocol: openrouter images do not decode: %w", err)
 	}
-	var out []schema.MessageOutputPart
+	var out []llm.MessageOutputPart
 	for _, im := range images {
 		if im.ImageURL.URL == "" {
 			continue
 		}
-		var c schema.MessagePartCommon
+		var c llm.MessagePartCommon
 		if mime, data, ok := parseDataURL(im.ImageURL.URL); ok {
 			c.MIMEType, c.Base64Data = mime, &data
 		} else {
 			url := im.ImageURL.URL
 			c.URL = &url
 		}
-		out = append(out, schema.MessageOutputPart{Type: schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageOutputImage{MessagePartCommon: c}})
+		out = append(out, llm.MessageOutputPart{Type: llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageOutputImage{MessagePartCommon: c}})
 	}
 	return out, nil
 }
@@ -141,7 +141,7 @@ func parseDataURL(u string) (mime, data string, ok bool) {
 // openRouterFound is what a reply's web search found: the pages its
 // url_citation annotations cite, the cited text as the snippet. Annotations
 // of another shape are ignored, and the reply stays.
-func openRouterFound(m *schema.Message) app.SearchFound {
+func openRouterFound(m *llm.Message) app.SearchFound {
 	var found app.SearchFound
 	raw, ok := m.Extra[chatSearchKey].(string)
 	if !ok || raw == "" || raw == "null" {

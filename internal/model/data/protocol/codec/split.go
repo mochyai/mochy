@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 )
@@ -32,12 +32,12 @@ func HasCorruptRune(s string) bool {
 }
 
 // SplitOnlyFrame wraps sp in an assistant frame carrying only app.StreamSplitKey.
-func SplitOnlyFrame(sp *app.StreamSplit) *schema.Message {
+func SplitOnlyFrame(sp *app.StreamSplit) *llm.Message {
 	if sp == nil || sp.Keep == nil || len(sp.Keep.ToolCalls) == 0 {
 		return nil
 	}
-	return &schema.Message{
-		Role:  schema.Assistant,
+	return &llm.Message{
+		Role:  llm.Assistant,
 		Extra: map[string]any{app.StreamSplitKey: sp},
 	}
 }

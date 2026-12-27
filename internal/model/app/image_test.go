@@ -8,21 +8,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
 
-func (c *call) prepareMedia(ctx context.Context, cand domain.Candidate, input []*schema.Message) ([]*schema.Message, media.LinkKinds, error) {
+func (c *call) prepareMedia(ctx context.Context, cand domain.Candidate, input []*llm.Message) ([]*llm.Message, media.LinkKinds, error) {
 	return c.media.Prepare(ctx, c.mediaCtx(), cand, input)
 }
 
 // The image fixtures compare the presence of a link across attempts.
-func (c *call) prepare(ctx context.Context, cand domain.Candidate, input []*schema.Message) ([]*schema.Message, bool, error) {
+func (c *call) prepare(ctx context.Context, cand domain.Candidate, input []*llm.Message) ([]*llm.Message, bool, error) {
 	out, links, err := c.prepareMedia(ctx, cand, input)
 	return out, links != 0, err
 }
@@ -30,7 +29,7 @@ func (c *call) prepare(ctx context.Context, cand domain.Candidate, input []*sche
 func TestFileProjectionRequiresUsableRepresentation(t *testing.T) {
 	t.Parallel()
 	const key = "private-file.pdf"
-	file := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{}}
+	file := llm.MessageInputPart{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{}}
 	msg.SetInputBlobKey(&file, key)
 	for _, tc := range []struct {
 		name       string
@@ -48,7 +47,7 @@ func TestFileProjectionRequiresUsableRepresentation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			img := &fakeImages{signErr: errors.New(key)}
 			c := &call{r: &Router{images: img, publicURL: tc.public}, spec: CallSpec{Owner: owner}}
-			in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{file}}}
+			in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{file}}}
 			out, linked, err := c.prepareMedia(t.Context(), domain.Candidate{Format: tc.format}, in)
 			if img.signs != tc.wantSigns || linked != 0 {
 				t.Fatalf("links=%d signs=%d", linked, img.signs)
@@ -70,12 +69,12 @@ func TestFileProjectionRequiresUsableRepresentation(t *testing.T) {
 	}
 	img := &fakeImages{signErr: errors.New(key), readErr: errors.New(key)}
 	c := &call{r: &Router{publicURL: true, images: img}, spec: CallSpec{Owner: owner}}
-	for _, m := range []*schema.Message{
-		{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{}}}},
-		{Role: schema.Tool, UserInputMultiContent: []schema.MessageInputPart{file}},
-		{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{file}},
+	for _, m := range []*llm.Message{
+		{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{}}}},
+		{Role: llm.Tool, UserInputMultiContent: []llm.MessageInputPart{file}},
+		{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{file}},
 	} {
-		out, _, err := c.prepareMedia(t.Context(), domain.Candidate{Format: domain.FormatOpenAIResponses}, []*schema.Message{m})
+		out, _, err := c.prepareMedia(t.Context(), domain.Candidate{Format: domain.FormatOpenAIResponses}, []*llm.Message{m})
 		if !errors.Is(err, ErrFileUndeliverable) || strings.Contains(err.Error(), key) || out != nil {
 			t.Fatalf("unrepresentable file on %s: %v", m.Role, err)
 		}
@@ -111,16 +110,16 @@ func TestFileProjectionSwitchesOnlyForCandidateLimit(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer bound.Release()
-			file := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{Name: "doc.pdf"}}
+			file := llm.MessageInputPart{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{Name: "doc.pdf"}}
 			msg.SetInputBlobKey(&file, "private-doc-key")
-			history := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("read"), file}}}
+			history := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("read"), file}}}
 			_, err = bound.Model.Generate(t.Context(), history)
 			if !errors.Is(err, ErrFileUndeliverable) || strings.Contains(err.Error(), "private-doc-key") || bound.Failover.ShouldFailover(t.Context(), nil, err) != tc.switchable {
 				t.Fatalf("first candidate error: %v", err)
 			}
 			wantUsage := []string{"begin:a", "finish:a:failed"}
 			if tc.switchable {
-				next, _, err := bound.Failover.GetFailoverModel(t.Context(), nil)
+				next, err := bound.Failover.Next(t.Context(), 1, err)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -147,10 +146,10 @@ func TestFileProjectionSwitchesOnlyForCandidateLimit(t *testing.T) {
 
 func TestHistoricalFileProjectionPreservesOrExplains(t *testing.T) {
 	t.Parallel()
-	file := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{Name: "private.pdf"}}
+	file := llm.MessageInputPart{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{Name: "private.pdf"}}
 	msg.SetInputBlobKey(&file, "private-doc-key")
-	original := &schema.Message{Role: schema.User, Content: "beforeafter", UserInputMultiContent: []schema.MessageInputPart{textPart("before"), file, textPart("after")}}
-	history := []*schema.Message{original, schema.AssistantMessage("ok", nil), schema.UserMessage("continue")}
+	original := &llm.Message{Role: llm.User, Content: "beforeafter", UserInputMultiContent: []llm.MessageInputPart{textPart("before"), file, textPart("after")}}
+	history := []*llm.Message{original, llm.AssistantMessage("ok", nil), llm.UserMessage("continue")}
 	for _, tc := range []struct {
 		name    string
 		format  domain.Format
@@ -174,11 +173,11 @@ func TestHistoricalFileProjectionPreservesOrExplains(t *testing.T) {
 				if linked != 0 || !strings.HasPrefix(out[0].Content, "before[historical file omitted:") || !strings.HasSuffix(out[0].Content, "]after") || strings.Contains(out[0].Content, "private") {
 					t.Fatalf("missing, misplaced or unsafe omission: %q", out[0].Content)
 				}
-				current := []*schema.Message{original, msg.MarkInputNotice(schema.UserMessage("notice"))}
+				current := []*llm.Message{original, msg.MarkInputNotice(llm.UserMessage("notice"))}
 				if _, _, err := c.prepareMedia(t.Context(), cand, current); !errors.Is(err, ErrFileUndeliverable) {
 					t.Fatalf("current file lost: %v", err)
 				}
-				currentInj := []*schema.Message{original, msg.DeveloperMessage("inj")}
+				currentInj := []*llm.Message{original, msg.DeveloperMessage("inj")}
 				if _, _, err := c.prepareMedia(t.Context(), cand, currentInj); !errors.Is(err, ErrFileUndeliverable) {
 					t.Fatalf("current file after injection lost: %v", err)
 				}
@@ -203,13 +202,13 @@ func TestHistoricalFileProjectionPreservesOrExplains(t *testing.T) {
 	}
 }
 
-func textPart(s string) schema.MessageInputPart {
-	return schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: s}
+func textPart(s string) llm.MessageInputPart {
+	return llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: s}
 }
 
-func blobImage(key string) schema.MessageInputPart {
-	p := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-		MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}}}
+func blobImage(key string) llm.MessageInputPart {
+	p := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+		MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}}}
 	msg.SetInputBlobKey(&p, key)
 	return p
 }
@@ -223,15 +222,15 @@ func b64(key string) string { return base64.StdEncoding.EncodeToString([]byte("i
 // keeps its parts. Stored messages are never mutated.
 func TestShapeForModel(t *testing.T) {
 	t.Parallel()
-	mixed := &schema.Message{Role: schema.User, Content: "look", UserInputMultiContent: []schema.MessageInputPart{
+	mixed := &llm.Message{Role: llm.User, Content: "look", UserInputMultiContent: []llm.MessageInputPart{
 		textPart("look"), blobImage("k")}}
-	texts := &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+	texts := &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 		textPart("a"), textPart("b")}}
-	gen := &schema.Message{Role: schema.Assistant, Content: "drawn", AssistantGenMultiContent: []schema.MessageOutputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "drawn"},
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{}}}}
-	plain := schema.UserMessage("hi")
-	in := []*schema.Message{mixed, texts, gen, plain}
+	gen := &llm.Message{Role: llm.Assistant, Content: "drawn", AssistantGenMultiContent: []llm.MessageOutputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "drawn"},
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageOutputImage{}}}}
+	plain := llm.UserMessage("hi")
+	in := []*llm.Message{mixed, texts, gen, plain}
 	out := media.ShapeForModel(in)
 	if out[0].Content != "" || len(out[0].UserInputMultiContent) != 2 {
 		t.Fatalf("user [text, image] = %+v", out[0])
@@ -261,13 +260,13 @@ func TestInlineImagesReadOncePerCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	history := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+	history := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 		textPart("color?"), blobImage("a.png"), blobImage("b.png")}}}
 	for round := 0; round < 3; round++ {
 		if _, err := b.Model.Generate(context.Background(), history); err != nil {
 			t.Fatal(err)
 		}
-		history = append(history, schema.AssistantMessage("…", nil))
+		history = append(history, llm.AssistantMessage("…", nil))
 	}
 	if e.images.reads != 2 || e.images.signs != 0 {
 		t.Fatalf("reads=%d signs=%d, want 2 and 0", e.images.reads, e.images.signs)
@@ -297,13 +296,13 @@ func TestToolImagesAlwaysInline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := &schema.Message{Role: schema.Tool, ToolCallID: "c", Content: "Read image: /a.png",
-		UserInputMultiContent: []schema.MessageInputPart{blobImage("a.png")}}
-	gone := &schema.Message{Role: schema.Tool, ToolCallID: "d", Content: "Read image: /b.png",
-		UserInputMultiContent: []schema.MessageInputPart{blobImage("missing")}}
+	result := &llm.Message{Role: llm.Tool, ToolCallID: "c", Content: "Read image: /a.png",
+		UserInputMultiContent: []llm.MessageInputPart{blobImage("a.png")}}
+	gone := &llm.Message{Role: llm.Tool, ToolCallID: "d", Content: "Read image: /b.png",
+		UserInputMultiContent: []llm.MessageInputPart{blobImage("missing")}}
 	e.images.missing = map[string]bool{"missing": true}
 	for range 2 {
-		if _, err := b.Model.Generate(context.Background(), []*schema.Message{result, gone}); err != nil {
+		if _, err := b.Model.Generate(context.Background(), []*llm.Message{result, gone}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -351,16 +350,16 @@ func TestSignFailureInlines(t *testing.T) {
 // blob key is stripped from the copy without mutating the input.
 func TestRewriteAssistantOutputClearsBlobKey(t *testing.T) {
 	t.Parallel()
-	makeMsg := func(key string) *schema.Message {
-		part := schema.MessageOutputPart{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+	makeMsg := func(key string) *llm.Message {
+		part := llm.MessageOutputPart{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 			Extra: map[string]any{"keep": "ok"},
 		}
 		msg.SetOutputBlobKey(&part, key)
-		return &schema.Message{
-			Role:                     schema.Assistant,
-			AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeText, Text: "drawn"}, part},
+		return &llm.Message{
+			Role:                     llm.Assistant,
+			AssistantGenMultiContent: []llm.MessageOutputPart{{Type: llm.ChatMessagePartTypeText, Text: "drawn"}, part},
 		}
 	}
 
@@ -384,8 +383,8 @@ func TestRewriteAssistantOutputClearsBlobKey(t *testing.T) {
 			}
 			cl := &call{r: &Router{images: &fakeImages{}, publicURL: tc.canLink}, spec: CallSpec{Owner: tc.owner}}
 			cand := domain.Candidate{Format: domain.FormatOpenAI, InlineImages: tc.inline}
-			outs, _, err := cl.prepareMedia(context.Background(), cand, []*schema.Message{in})
-			var out *schema.Message
+			outs, _, err := cl.prepareMedia(context.Background(), cand, []*llm.Message{in})
+			var out *llm.Message
 			if len(outs) > 0 {
 				out = outs[0]
 			}

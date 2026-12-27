@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 	"github.com/openai/openai-go/v3/responses"
 )
@@ -20,7 +20,7 @@ import (
 // segments of one field are joined by a blank line, in output order: a
 // segment that starts while an earlier item's is still open waits for it.
 type responsesStream struct {
-	emit func(*schema.Message)
+	emit func(*llm.Message)
 	// searching: the request attached the web search, so its calls are
 	// expected output; elsewhere they are output nobody asked for.
 	searching bool
@@ -86,7 +86,7 @@ type streamPart struct {
 	pending strings.Builder
 }
 
-func newResponsesStream(emit func(*schema.Message), searching bool) *responsesStream {
+func newResponsesStream(emit func(*llm.Message), searching bool) *responsesStream {
 	return &responsesStream{emit: emit, searching: searching, byIndex: map[int64]*streamItem{}, byID: map[string]int64{}}
 }
 
@@ -245,7 +245,7 @@ func (s *responsesStream) usageSnapshot(r responses.Response) error {
 	if err != nil || u.TotalTokens == 0 && u.PromptTokens == 0 && u.CompletionTokens == 0 {
 		return err
 	}
-	s.send(&schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: u}})
+	s.send(&llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: u}})
 	return nil
 }
 
@@ -302,8 +302,8 @@ func (s *responsesStream) startCall(it *streamItem) {
 	call := it.call
 	it.item.Call = &call
 	s.calls++
-	s.send(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: &it.call, ID: it.callID,
-		Type: "function", Function: schema.FunctionCall{Name: it.name}}}})
+	s.send(&llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{Index: &it.call, ID: it.callID,
+		Type: "function", Function: llm.FunctionCall{Name: it.name}}}})
 }
 
 func (s *responsesStream) argsDelta(index int64, delta string) {
@@ -341,8 +341,8 @@ func (s *responsesStream) argsFinal(index int64, full string) {
 }
 
 func (s *responsesStream) sendArgs(it *streamItem, part string) {
-	s.send(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: &it.call, Type: "function",
-		Function: schema.FunctionCall{Arguments: part}}}})
+	s.send(&llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{Index: &it.call, Type: "function",
+		Function: llm.FunctionCall{Arguments: part}}}})
 }
 
 // text takes a delta of the segment key of the item at index.
@@ -399,7 +399,7 @@ func (s *responsesStream) flush() {
 			f.any, f.lastSeg = true, seg
 			p.sent.WriteString(p.pending.String())
 			p.pending.Reset()
-			m := &schema.Message{Role: schema.Assistant}
+			m := &llm.Message{Role: llm.Assistant}
 			if p.field == fieldContent {
 				m.Content = text
 			} else {
@@ -434,7 +434,7 @@ func (s *responsesStream) earlierOpen(it *streamItem, field int) bool {
 	return false
 }
 
-func (s *responsesStream) send(m *schema.Message) {
+func (s *responsesStream) send(m *llm.Message) {
 	if !s.idSent && s.reqID != "" {
 		s.idSent = true
 		if m.Extra == nil {

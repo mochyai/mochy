@@ -8,10 +8,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
 )
@@ -54,7 +53,7 @@ func TestAggregateChannelTTFTAnchoredToInnerStarted(t *testing.T) {
 			e.sender.script["a"] = []reply{{hang: true}}
 			chats := newScriptedStreamChats()
 			chats.scripts["https://one.example"] = []streamStep{
-				{after: 25 * time.Second, msg: &schema.Message{Role: schema.Assistant, Content: "from-group"}},
+				{after: 25 * time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "from-group"}},
 			}
 			e.router.models = chats
 
@@ -274,10 +273,10 @@ func TestDeployFirstFrameLimitEndsAtFirstFrame(t *testing.T) {
 	deploy := domain.RetryPolicy{
 		AttemptLimits: domain.AttemptLimits{FirstFrameTimeout: 8 * time.Second, IdleTimeout: 20 * time.Second},
 	}
-	usage := func() *schema.Message {
-		return &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: tokens(100, 0, 0, 0)}}
+	usage := func() *llm.Message {
+		return &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: tokens(100, 0, 0, 0)}}
 	}
-	content := &schema.Message{Role: schema.Assistant, Content: "from-a"}
+	content := &llm.Message{Role: llm.Assistant, Content: "from-a"}
 	type result struct {
 		got       string
 		err       error
@@ -330,7 +329,7 @@ func TestDeployFirstFrameLimitEndsAtFirstFrame(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			steps := []streamStep{{after: time.Second, msg: usage()}}
 			for range 8 {
-				steps = append(steps, streamStep{after: 5 * time.Second, msg: &schema.Message{Role: schema.Assistant}})
+				steps = append(steps, streamStep{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant}})
 			}
 			steps = append(steps, streamStep{after: 5 * time.Second, msg: content})
 			r := run(t, domain.RoutingPolicy{FirstFrameTimeout: 30 * time.Second}, steps)
@@ -400,8 +399,8 @@ func TestFirstFrameTimeoutArbitration(t *testing.T) {
 			e.setPolicy(domain.RoutingPolicy{FirstFrameTimeout: 15 * time.Second})
 			chats := newScriptedStreamChats()
 			chats.scripts["a"] = []streamStep{
-				{after: 5 * time.Second, msg: &schema.Message{Role: schema.Assistant}},
-				{after: time.Minute, msg: &schema.Message{Role: schema.Assistant, Content: "late"}},
+				{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant}},
+				{after: time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "late"}},
 			}
 			rp := domain.RetryPolicy{AttemptLimits: domain.AttemptLimits{IdleTimeout: 10 * time.Second}, MaxRetries: 2}
 			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, WithRetryPolicy(rp), noBackoff)

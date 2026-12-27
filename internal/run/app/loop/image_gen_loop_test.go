@@ -13,10 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -87,22 +86,22 @@ func pureImageCaps(acceptsImage bool) modeldomain.Capabilities {
 	}
 }
 
-func imgReplyMessage(count int, revised string) *schema.Message {
+func imgReplyMessage(count int, revised string) *llm.Message {
 	raw := base64.StdEncoding.EncodeToString([]byte("png-bytes"))
-	parts := make([]schema.MessageOutputPart, 0, count)
+	parts := make([]llm.MessageOutputPart, 0, count)
 	for range count {
 		b64 := raw
-		parts = append(parts, schema.MessageOutputPart{
-			Type: schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageOutputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"},
+		parts = append(parts, llm.MessageOutputPart{
+			Type: llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageOutputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"},
 			},
 		})
 	}
-	return &schema.Message{
-		Role:                     schema.Assistant,
+	return &llm.Message{
+		Role:                     llm.Assistant,
 		AssistantGenMultiContent: parts,
-		ResponseMeta:             &schema.ResponseMeta{FinishReason: "stop"},
+		ResponseMeta:             &llm.ResponseMeta{FinishReason: "stop"},
 		Extra: map[string]any{
 			modelapp.ImageReplyExtra: modelapp.ImageReplyMeta{
 				GeneratedImages: count,
@@ -114,11 +113,11 @@ func imgReplyMessage(count int, revised string) *schema.Message {
 
 func TestPureImageRunSkipsToolsHistoryAndBoundaryInbox(t *testing.T) {
 	t.Parallel()
-	h := newMemHarness(t, turn{raw: []*schema.Message{imgReplyMessage(1, "cinematic lighthouse")}})
+	h := newMemHarness(t, turn{raw: []*llm.Message{imgReplyMessage(1, "cinematic lighthouse")}})
 	h.system = "system prompt must be omitted for pure image"
 	h.mem.Seed(
-		msg.Node{ID: "a0", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: schema.AssistantMessage("prior reply", nil)},
-		msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: schema.UserMessage("draw a lighthouse")},
+		msg.Node{ID: "a0", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: llm.AssistantMessage("prior reply", nil)},
+		msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: llm.UserMessage("draw a lighthouse")},
 	)
 	h.tool("AskUserQuestion", tool.Traits{EveryRun: true, ConcurrentSafe: tool.No}, reply("asked"))
 	h.mem.AddInput("queued follow-up", 1)
@@ -141,7 +140,7 @@ func TestPureImageRunSkipsToolsHistoryAndBoundaryInbox(t *testing.T) {
 		t.Fatalf("pure image run passed %d tool(s), want 0", len(gotTools))
 	}
 	inMsgs := h.model.input(0)
-	if len(inMsgs) != 1 || inMsgs[0].Role != schema.User || inMsgs[0].Content != "draw a lighthouse" {
+	if len(inMsgs) != 1 || inMsgs[0].Role != llm.User || inMsgs[0].Content != "draw a lighthouse" {
 		t.Fatalf("pure image model input = %+v, want single user turn only", inMsgs)
 	}
 	// Pending inbox item must NOT be claimed at RoundBoundary on pure-image run.
@@ -240,15 +239,15 @@ func TestImageTakeoverAntiDoubleSpend(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			h := newMemHarness(t, turn{raw: []*schema.Message{imgReplyMessage(1, "")}})
+			h := newMemHarness(t, turn{raw: []*llm.Message{imgReplyMessage(1, "")}})
 			h.ports = func(p *app.Ports) { p.Usage = runRequests(c.requests) }
 			h.spec = func(s *app.AttemptSpec) { s.Config.Caps = c.caps }
-			h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: schema.UserMessage("paint")})
+			h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: llm.UserMessage("paint")})
 			if c.roundOne {
 				h.mem.Seed(msg.Node{ID: "a1", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-					Msg: &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{call("c1", "Read", `{}`)}}})
+					Msg: &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{call("c1", "Read", `{}`)}}})
 				h.mem.Seed(msg.Node{ID: "t1", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r1"}},
-					Msg: schema.ToolMessage("read", "c1", schema.WithToolName("Read"))})
+					Msg: llm.ToolMessage("read", "c1", llm.WithToolName("Read"))})
 			}
 			res := h.mustDrive(app.Ended)
 			if !c.wantCalled {
@@ -268,8 +267,8 @@ func TestImageDeliveryRetriesFinitelyAndNeverRequeues(t *testing.T) {
 	t.Parallel()
 	t.Run("transient store failure recovers in memory", func(t *testing.T) {
 		t.Parallel()
-		h := newMemHarness(t, turn{raw: []*schema.Message{imgReplyMessage(1, "")}})
-		h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: schema.UserMessage("paint")})
+		h := newMemHarness(t, turn{raw: []*llm.Message{imgReplyMessage(1, "")}})
+		h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: llm.UserMessage("paint")})
 		att := &failingAttachments{base: h.mem}
 		att.failPutN.Store(2) // fails twice, succeeds on 3rd attempt
 		h.ports = func(p *app.Ports) { p.Attachments = att }
@@ -286,8 +285,8 @@ func TestImageDeliveryRetriesFinitelyAndNeverRequeues(t *testing.T) {
 
 	t.Run("persistent store failure settles as OutcomeFailed without returning error to work", func(t *testing.T) {
 		t.Parallel()
-		h := newMemHarness(t, turn{raw: []*schema.Message{imgReplyMessage(1, "")}})
-		h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: schema.UserMessage("paint")})
+		h := newMemHarness(t, turn{raw: []*llm.Message{imgReplyMessage(1, "")}})
+		h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: llm.UserMessage("paint")})
 		att := &failingAttachments{base: h.mem}
 		att.failPutN.Store(10) // fails all 3 retries
 		h.ports = func(p *app.Ports) { p.Attachments = att }
@@ -313,15 +312,15 @@ func TestImageDeliveryRetriesFinitelyAndNeverRequeues(t *testing.T) {
 func TestGenerateImageToolPendingRefResolutionAndLazyRead(t *testing.T) {
 	t.Parallel()
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{call("c1", toolsdomain.ToolGenerateImage, `{"prompt":"red fox"}`)}, stop: "tool_calls"},
+		turn{calls: []llm.ToolCall{call("c1", toolsdomain.ToolGenerateImage, `{"prompt":"red fox"}`)}, stop: "tool_calls"},
 		turn{text: "done", stop: "stop"},
 	)
 	h.tool(toolsdomain.ToolRead, tool.Traits{Group: toolsdomain.GroupFS, ConcurrentSafe: tool.Yes}, reply("ok"))
 	h.tool(toolsdomain.ToolGenerateImage, tool.Traits{Group: toolsdomain.GroupImage, NoSpill: true, ConcurrentSafe: tool.Yes}, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
 		return toolrt.Outcome{
-			Result: &schema.ToolResult{
-				Parts: []schema.ToolOutputPart{
-					{Type: schema.ToolPartTypeText, Text: "Generated 1 image: " + wire.PendingAttachmentRef(0)},
+			Result: &llm.ToolResult{
+				Parts: []llm.ToolOutputPart{
+					{Type: llm.ToolPartTypeText, Text: "Generated 1 image: " + wire.PendingAttachmentRef(0)},
 					msg.ToolImagePart("u/o1/gen0.png", "image/png"),
 				},
 			},
@@ -387,7 +386,7 @@ func TestGenerateImageToolPendingRefResolutionAndLazyRead(t *testing.T) {
 	round2 := h.model.input(1)
 	foundTool := false
 	for _, m := range round2 {
-		if m.Role == schema.Tool && m.ToolCallID == "c1" {
+		if m.Role == llm.Tool && m.ToolCallID == "c1" {
 			foundTool = true
 			if len(m.UserInputMultiContent) != 0 {
 				t.Fatalf("main LLM round 2 received %d display-only image part(s), want 0", len(m.UserInputMultiContent))
@@ -434,9 +433,9 @@ func TestVisionChatOversizedHistoricalImageNotice(t *testing.T) {
 			if res.Outcome.Kind != domain.OutcomeDone {
 				t.Fatalf("outcome = %+v, want done", res.Outcome)
 			}
-			var hist *schema.Message
+			var hist *llm.Message
 			for _, m := range h.model.input(0) {
-				if m.Role == schema.Assistant {
+				if m.Role == llm.Assistant {
 					hist = m
 					break
 				}
@@ -449,7 +448,7 @@ func TestVisionChatOversizedHistoricalImageNotice(t *testing.T) {
 				if p.Image != nil {
 					images++
 				}
-				if p.Type == schema.ChatMessagePartTypeText && strings.Contains(p.Text, "attachment:/a_huge/0") &&
+				if p.Type == llm.ChatMessagePartTypeText && strings.Contains(p.Text, "attachment:/a_huge/0") &&
 					strings.Contains(p.Text, "exceeds 32 MiB") {
 					oversizedNote = true
 				}
@@ -504,9 +503,9 @@ func TestOversizedCountSurvivesAReplacedTry(t *testing.T) {
 // over the inline limit (attachment:/a_huge/0) and a small one; the
 // returned attachments report their sizes.
 func oversizedHistory(h *harness) *failingAttachments {
-	stored := func(key string) schema.MessageOutputPart {
-		p := schema.MessageOutputPart{Type: schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}}}
+	stored := func(key string) llm.MessageOutputPart {
+		p := llm.MessageOutputPart{Type: llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}}}
 		msg.SetOutputBlobKey(&p, key)
 		return p
 	}
@@ -514,10 +513,10 @@ func oversizedHistory(h *harness) *failingAttachments {
 		msg.Node{
 			ID:   "a_huge",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r_prev"}},
-			Msg: &schema.Message{Role: schema.Assistant, AssistantGenMultiContent: []schema.MessageOutputPart{
+			Msg: &llm.Message{Role: llm.Assistant, AssistantGenMultiContent: []llm.MessageOutputPart{
 				stored("u/o1/huge.png"), stored("u/o1/small.png")}},
 		},
-		msg.Node{ID: "u_now", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: schema.UserMessage("describe")},
+		msg.Node{ID: "u_now", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: llm.UserMessage("describe")},
 	)
 	h.spec = func(s *app.AttemptSpec) {
 		s.Config.Mode = "chat"
@@ -535,8 +534,8 @@ func TestPureImageContextOverflowSkipsCompaction(t *testing.T) {
 	}
 	h := newMemHarness(t, turn{err: overflowErr})
 	h.mem.Seed(
-		msg.Node{ID: "a_prev", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: schema.AssistantMessage("old answer", nil)},
-		msg.Node{ID: "u_cur", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: schema.UserMessage("very long prompt")},
+		msg.Node{ID: "a_prev", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: llm.AssistantMessage("old answer", nil)},
+		msg.Node{ID: "u_cur", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: llm.UserMessage("very long prompt")},
 	)
 	h.spec = func(s *app.AttemptSpec) { s.Config.Caps = pureImageCaps(false) }
 
@@ -579,7 +578,7 @@ func TestImageGenUsedTracksConcurrentAndCommittedCallsAndScopesPendingRef(t *tes
 	t.Parallel()
 	h := newMemHarness(t,
 		turn{
-			calls: []schema.ToolCall{
+			calls: []llm.ToolCall{
 				call("c1", toolsdomain.ToolGenerateImage, `{"prompt":"one"}`),
 				call("c2", toolsdomain.ToolGenerateImage, `{"prompt":"two"}`),
 				call("c3", "read_file", `{"path":"doc.md"}`),
@@ -587,7 +586,7 @@ func TestImageGenUsedTracksConcurrentAndCommittedCallsAndScopesPendingRef(t *tes
 			stop: "tool_calls",
 		},
 		turn{
-			calls: []schema.ToolCall{
+			calls: []llm.ToolCall{
 				call("c4", toolsdomain.ToolGenerateImage, `{"prompt":"three"}`),
 			},
 			stop: "tool_calls",
@@ -609,14 +608,14 @@ func TestImageGenUsedTracksConcurrentAndCommittedCallsAndScopesPendingRef(t *tes
 			}
 			<-release
 		}
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{
-			{Type: schema.ToolPartTypeText, Text: "Generated " + wire.PendingAttachmentRef(0)},
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{
+			{Type: llm.ToolPartTypeText, Text: "Generated " + wire.PendingAttachmentRef(0)},
 		}}}, nil
 	})
 	literalPending := "documentation mentions " + wire.PendingAttachmentRef(0) + " verbatim"
 	h.tool("read_file", idem, func(_ context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{
-			{Type: schema.ToolPartTypeText, Text: literalPending},
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{
+			{Type: llm.ToolPartTypeText, Text: literalPending},
 		}}}, nil
 	})
 	st := true

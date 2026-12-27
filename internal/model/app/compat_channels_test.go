@@ -9,11 +9,9 @@ import (
 	"testing"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -149,18 +147,18 @@ func TestPreviewMatchesResolution(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer b.Release()
-		// The chain runs as eino's failover does: the computer is retried,
+		// The chain runs the failover loop: the computer is retried,
 		// then given up, and the server channel is tried.
-		var model einomodel.BaseChatModel = b.Model
+		var model llm.BaseChatModel = b.Model
 		for range 20 {
-			_, err := model.Generate(ctx, []*schema.Message{schema.UserMessage("hi")})
+			_, err := model.Generate(ctx, []*llm.Message{llm.UserMessage("hi")})
 			if err == nil {
 				t.Fatal("generate succeeded through a failing client factory")
 			}
 			if !b.Failover.ShouldFailover(ctx, nil, err) {
 				break
 			}
-			if model, _, err = b.Failover.GetFailoverModel(ctx, nil); err != nil {
+			if model, err = b.Failover.Next(ctx, 1, err); err != nil {
 				t.Fatal(err)
 			}
 		}

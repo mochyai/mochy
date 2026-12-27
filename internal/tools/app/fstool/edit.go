@@ -5,9 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
@@ -47,7 +46,7 @@ func editFile(cloud toolbase.CloudSpace, memRoot *localroot.Root) toolrt.Tool {
 		filePathDesc = "Absolute path in the active environment or a space:/ path to the file to modify."
 	}
 	return fileTool{
-		info: toolbase.Info(ToolEditFile, editDesc(hasSpace), map[string]*schema.ParameterInfo{
+		info: toolbase.Info(ToolEditFile, editDesc(hasSpace), map[string]*llm.ParameterInfo{
 			"file_path":   toolbase.Str(filePathDesc),
 			"old_string":  toolbase.Str("The text to replace"),
 			"new_string":  toolbase.Str("The replacement text (must differ from old_string)"),

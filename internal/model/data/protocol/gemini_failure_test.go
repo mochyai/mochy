@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -21,10 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/callbacks"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -107,7 +103,7 @@ func TestGeminiProbeCases(t *testing.T) {
 		got, err := call(t, newNative(t, geminiJSON(`{"candidates":[{"content":{"parts":[{"text":"one","thought":true},`+
 			`{"text":"two","thought":true},{"text":"a"},{"text":"b"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,`+
 			`"toolUsePromptTokenCount":7,"candidatesTokenCount":3,"thoughtsTokenCount":2,"totalTokenCount":22}}`)).attempt(domain.FormatGoogle, cfg), false, hi())
-		if err != nil || got.ReasoningContent != "onetwo" || got.Content != "ab" || len(got.MultiContent) != 0 ||
+		if err != nil || got.ReasoningContent != "onetwo" || got.Content != "ab" ||
 			got.ResponseMeta.Usage.PromptTokens != 17 || got.ResponseMeta.Usage.CompletionTokens != 5 {
 			t.Fatalf("%v %+v %+v", err, got, got.ResponseMeta.Usage)
 		}
@@ -331,14 +327,14 @@ func TestGeminiBodyClosedOnce(t *testing.T) {
 		name   string
 		tr     *bodyTransport
 		stream bool
-		run    func(t *testing.T, sr *schema.StreamReader[*schema.Message], cancel context.CancelFunc)
+		run    func(t *testing.T, sr *llm.StreamReader[*llm.Message], cancel context.CancelFunc)
 	}{
 		{"HTTP failure", &bodyTransport{status: 500, typ: "application/json", read: func(*http.Request) io.Reader { return strings.NewReader(`{}`) }}, true, nil},
 		{"not an event stream", &bodyTransport{status: 200, typ: "application/json", read: ok}, true, nil},
 		{"broken after it opened", &bodyTransport{status: 200, typ: "text/event-stream",
 			read: func(*http.Request) io.Reader { return strings.NewReader("data: {\"error\":{\"code\":1}}\n\n") }}, true, nil},
 		{"cancelled", &bodyTransport{status: 200, typ: "text/event-stream", read: endless}, true,
-			func(t *testing.T, sr *schema.StreamReader[*schema.Message], cancel context.CancelFunc) {
+			func(t *testing.T, sr *llm.StreamReader[*llm.Message], cancel context.CancelFunc) {
 				if _, err := sr.Recv(); err != nil {
 					t.Fatal(err)
 				}
@@ -353,7 +349,7 @@ func TestGeminiBodyClosedOnce(t *testing.T) {
 				}
 			}},
 		{"reader left", &bodyTransport{status: 200, typ: "text/event-stream", read: endless}, true,
-			func(t *testing.T, sr *schema.StreamReader[*schema.Message], _ context.CancelFunc) {
+			func(t *testing.T, sr *llm.StreamReader[*llm.Message], _ context.CancelFunc) {
 				if _, err := sr.Recv(); err != nil {
 					t.Fatal(err)
 				}
@@ -411,146 +407,110 @@ func waitFor(cond func() bool, d time.Duration) bool {
 	return cond()
 }
 
-// Each failure reaches the callbacks once: a request that cannot be built
-// and a reply that cannot open or be read as OnError after OnStart, on
-// either entry; a stream that breaks after it opened through the stream
-// it handed over.
-func TestGeminiCallbacksOnFailure(t *testing.T) {
-	bad := []*schema.Message{schema.UserMessage("go"), {Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "c",
-		Function: schema.FunctionCall{Name: "f", Arguments: "[1]"}}}}}
+// Each failure case fails the call cleanly at its expected stage on both
+// entries: a request that cannot be built (issuing zero HTTP requests), an HTTP
+// error, a non-SSE stream reply, an error reply, or a stream that breaks after
+// it opened.
+func TestGeminiFailures(t *testing.T) {
+	bad := []*llm.Message{llm.UserMessage("go"), {Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "c",
+		Function: llm.FunctionCall{Name: "f", Arguments: "[1]"}}}}}
 	failed := wireReply{Status: 500, Type: "application/json", Body: `{"error":{"code":500}}`}
 	for _, tt := range []struct {
-		name   string
-		reply  wireReply
-		input  []*schema.Message
-		stream bool
-		errors int32
+		name      string
+		reply     wireReply
+		input     []*llm.Message
+		stream    bool
+		afterOpen bool
+		noReq     bool
 	}{
-		{"request not built", geminiSSE(geminiOK), bad, true, 1},
-		{"HTTP failure", failed, hi(), true, 1},
-		{"not an event stream", geminiJSON(geminiOK), hi(), true, 1},
-		{"broken after it opened", geminiSSE(`{"error":{"code":500}}`), hi(), true, 0},
-		{"request not built, generated", geminiJSON(geminiOK), bad, false, 1},
-		{"HTTP failure, generated", failed, hi(), false, 1},
-		{"an error reply, generated", geminiJSON(`{"error":{"code":500}}`), hi(), false, 1},
+		{"request not built", geminiSSE(geminiOK), bad, true, false, true},
+		{"HTTP failure", failed, hi(), true, false, false},
+		{"not an event stream", geminiJSON(geminiOK), hi(), true, false, false},
+		{"broken after it opened", geminiSSE(`{"error":{"code":500}}`), hi(), true, true, false},
+		{"request not built, generated", geminiJSON(geminiOK), bad, false, false, true},
+		{"HTTP failure, generated", failed, hi(), false, false, false},
+		{"an error reply, generated", geminiJSON(`{"error":{"code":500}}`), hi(), false, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a := newNative(t, tt.reply).attempt(domain.FormatGoogle, geminiCfg("gemini-3.8-flash", "", false))
-			var starts, ends, errs atomic.Int32
-			var order []string
-			var mu sync.Mutex
-			note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
-			handler := callbacks.NewHandlerBuilder().
-				OnStartFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackInput) context.Context {
-					starts.Add(1)
-					note("start")
-					return ctx
-				}).
-				OnErrorFn(func(ctx context.Context, _ *callbacks.RunInfo, _ error) context.Context {
-					errs.Add(1)
-					note("error")
-					return ctx
-				}).
-				OnEndFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackOutput) context.Context {
-					ends.Add(1)
-					return ctx
-				}).
-				OnEndWithStreamOutputFn(func(ctx context.Context, _ *callbacks.RunInfo, out *schema.StreamReader[callbacks.CallbackOutput]) context.Context {
-					out.Close()
-					ends.Add(1)
-					return ctx
-				}).Build()
-			ctx := callbacks.InitCallbacks(t.Context(), nil, handler)
-			var err error
+			n := newNative(t, tt.reply)
+			a := n.attempt(domain.FormatGoogle, geminiCfg("gemini-3.8-flash", "", false))
 			if tt.stream {
-				var sr *schema.StreamReader[*schema.Message]
-				if sr, err = a.client.Stream(ctx, tt.input); err == nil {
-					_, err = concat(sr)
+				sr, err := a.client.Stream(t.Context(), tt.input)
+				if tt.afterOpen {
+					if err != nil {
+						t.Fatalf("Stream open failed unexpectedly: %v", err)
+					}
+					if _, rerr := concat(sr); rerr == nil {
+						t.Fatal("expected stream read error after open, got nil")
+					}
+				} else if err == nil {
+					sr.Close()
+					t.Fatal("expected Stream open error, got nil")
 				}
-			} else {
-				_, err = a.client.Generate(ctx, tt.input)
-			}
-			if err == nil {
+			} else if _, err := a.client.Generate(t.Context(), tt.input); err == nil {
 				t.Fatal("the call passed")
 			}
-			if starts.Load() != 1 || errs.Load() != tt.errors || ends.Load() != 1-tt.errors {
-				t.Fatalf("starts=%d errors=%d ends=%d", starts.Load(), errs.Load(), ends.Load())
-			}
-			if tt.errors == 1 && (order[0] != "start" || order[1] != "error") {
-				t.Fatalf("order %v", order)
+			if tt.noReq && len(n.requests()) != 0 {
+				t.Fatalf("sent %d upstream requests, want 0", len(n.requests()))
 			}
 		})
 	}
 }
 
-// The callbacks see each call's config, the candidate's model and the
-// options' limit and sampling, and the usage each output reports: a whole
-// reply's, and in a stream each frame's, a chunk of only usage too.
-func TestGeminiCallbacksReportConfigAndUsage(t *testing.T) {
+// Each call sends the candidate's model in the URL and the options' limit and
+// sampling in generationConfig, and reports usage on every billed output: a
+// whole reply's, and in a stream each frame's, a chunk of only usage too.
+func TestGeminiConfigAndUsage(t *testing.T) {
 	early := `{"usageMetadata":{"promptTokenCount":4,"totalTokenCount":4}}`
 	last := `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],` +
 		`"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":2,"totalTokenCount":6}}`
-	want := einomodel.Config{Model: "gemini-3.8-flash", MaxTokens: 100, Temperature: 0.5, TopP: 0.25}
-	opts := []einomodel.Option{einomodel.WithMaxTokens(100), einomodel.WithTemperature(0.5), einomodel.WithTopP(0.25)}
+	opts := []llm.ModelOption{withMaxTokens(100), withTemperature(0.5), withTopP(0.25)}
 	for _, tt := range []struct {
-		stream bool
-		reply  wireReply
-		totals []int
-	}{{false, geminiJSON(last), []int{6}}, {true, geminiSSE(early, last), []int{4, 6}}} {
-		a := newNative(t, tt.reply).attempt(domain.FormatGoogle, geminiCfg("gemini-3.8-flash", "", false))
-		var mu sync.Mutex
-		var in *einomodel.CallbackInput
-		var outs []*einomodel.CallbackOutput
-		var read sync.WaitGroup
-		keep := func(o callbacks.CallbackOutput) {
-			mu.Lock()
-			outs = append(outs, einomodel.ConvCallbackOutput(o))
-			mu.Unlock()
-		}
-		handler := callbacks.NewHandlerBuilder().
-			OnStartFn(func(ctx context.Context, _ *callbacks.RunInfo, i callbacks.CallbackInput) context.Context {
-				in = einomodel.ConvCallbackInput(i)
-				return ctx
-			}).
-			OnEndFn(func(ctx context.Context, _ *callbacks.RunInfo, o callbacks.CallbackOutput) context.Context {
-				keep(o)
-				return ctx
-			}).
-			OnEndWithStreamOutputFn(func(ctx context.Context, _ *callbacks.RunInfo, sr *schema.StreamReader[callbacks.CallbackOutput]) context.Context {
-				read.Go(func() {
-					defer sr.Close()
-					for {
-						o, err := sr.Recv()
-						if err != nil {
-							return
-						}
-						keep(o)
-					}
-				})
-				return ctx
-			}).Build()
-		ctx := callbacks.InitCallbacks(t.Context(), nil, handler)
-		var err error
+		stream   bool
+		reply    wireReply
+		wantPath string
+		totals   []int
+	}{
+		{false, geminiJSON(last), "/v1beta/models/gemini-3.8-flash:generateContent", []int{6}},
+		{true, geminiSSE(early, last), "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse", []int{4, 6}},
+	} {
+		n := newNative(t, tt.reply)
+		a := n.attempt(domain.FormatGoogle, geminiCfg("gemini-3.8-flash", "", false))
+		var totals []int
 		if tt.stream {
-			var sr *schema.StreamReader[*schema.Message]
-			if sr, err = a.client.Stream(ctx, hi(), opts...); err == nil {
-				_, err = concat(sr)
+			sr, err := a.client.Stream(t.Context(), hi(), opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sr.Close()
+			for {
+				m, err := sr.Recv()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if m != nil && m.ResponseMeta != nil && m.ResponseMeta.Usage != nil {
+					totals = append(totals, m.ResponseMeta.Usage.TotalTokens)
+				}
 			}
 		} else {
-			_, err = a.client.Generate(ctx, hi(), opts...)
-		}
-		read.Wait()
-		if err != nil || in == nil || !reflect.DeepEqual(*in.Config, want) {
-			t.Fatalf("stream=%t: err %v, start config %+v", tt.stream, err, in)
-		}
-		var totals []int
-		for _, o := range outs {
-			if !reflect.DeepEqual(*o.Config, want) {
-				t.Fatalf("stream=%t: output config %+v", tt.stream, o.Config)
+			m, err := a.client.Generate(t.Context(), hi(), opts...)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if o.TokenUsage != nil {
-				totals = append(totals, o.TokenUsage.TotalTokens)
+			if m != nil && m.ResponseMeta != nil && m.ResponseMeta.Usage != nil {
+				totals = append(totals, m.ResponseMeta.Usage.TotalTokens)
 			}
+		}
+		reqs := n.requests()
+		if len(reqs) != 1 || reqs[0].Path != tt.wantPath {
+			t.Fatalf("stream=%t: requests=%d path=%v, want %q", tt.stream, len(reqs), reqs, tt.wantPath)
+		}
+		gc, _ := reqs[0].Body["generationConfig"].(map[string]any)
+		if gc["maxOutputTokens"] != float64(100) || gc["temperature"] != float64(0.5) || gc["topP"] != float64(0.25) {
+			t.Fatalf("stream=%t: generationConfig=%v", tt.stream, gc)
 		}
 		if fmt.Sprint(totals) != fmt.Sprint(tt.totals) {
 			t.Fatalf("stream=%t: usage totals %v, want %v", tt.stream, totals, tt.totals)
@@ -558,28 +518,13 @@ func TestGeminiCallbacksReportConfigAndUsage(t *testing.T) {
 	}
 }
 
-// A model that only generates streams through one Generate: one start
-// and one end, the usage on its first frame.
-func TestGeminiSimulatedStreamCallbacks(t *testing.T) {
+// A model that only generates streams through one Generate request, with the
+// usage on its first frame.
+func TestGeminiSimulatedStreamUsage(t *testing.T) {
 	n := newNative(t, geminiJSON(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],`+
 		`"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":2,"totalTokenCount":6}}`))
 	a := n.attempt(domain.FormatGoogle, geminiCfg("gemini-nano-banana-2.1", "", false))
-	var starts, ends atomic.Int32
-	handler := callbacks.NewHandlerBuilder().
-		OnStartFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackInput) context.Context {
-			starts.Add(1)
-			return ctx
-		}).
-		OnEndFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackOutput) context.Context {
-			ends.Add(1)
-			return ctx
-		}).
-		OnEndWithStreamOutputFn(func(ctx context.Context, _ *callbacks.RunInfo, out *schema.StreamReader[callbacks.CallbackOutput]) context.Context {
-			out.Close()
-			ends.Add(1)
-			return ctx
-		}).Build()
-	sr, err := a.client.Stream(callbacks.InitCallbacks(t.Context(), nil, handler), hi())
+	sr, err := a.client.Stream(t.Context(), hi())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,8 +533,8 @@ func TestGeminiSimulatedStreamCallbacks(t *testing.T) {
 		t.Fatalf("first frame %+v err %v", first, err)
 	}
 	sr.Close()
-	if starts.Load() != 1 || ends.Load() != 1 {
-		t.Fatalf("starts=%d ends=%d", starts.Load(), ends.Load())
+	if len(n.requests()) != 1 {
+		t.Fatalf("requests=%d, want 1", len(n.requests()))
 	}
 }
 
@@ -663,14 +608,14 @@ func TestGeminiConcurrentCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bound, err := c.WithTools([]*schema.ToolInfo{weatherTool})
+	bound, err := c.WithTools([]*llm.ToolInfo{weatherTool})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
-			opts := []einomodel.Option{einomodel.WithTemperature(float32(i))}
+			opts := []llm.ModelOption{withTemperature(float32(i))}
 			var err error
 			if i%2 == 0 {
 				_, err = bound.Generate(context.Background(), hi(), opts...)

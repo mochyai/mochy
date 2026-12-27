@@ -8,9 +8,8 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -49,7 +48,7 @@ func readFile(images toolbase.ImageStore, space toolbase.CloudSpace, conv toolba
 		filePathDesc = "Absolute path in the active environment, a space:/ path, or an attachment:/<node_id>/<n> reference from conversation history."
 	}
 	return fileTool{
-		info: toolbase.Info(ToolReadFile, readDesc(hasSpace), map[string]*schema.ParameterInfo{
+		info: toolbase.Info(ToolReadFile, readDesc(hasSpace), map[string]*llm.ParameterInfo{
 			"file_path": toolbase.Str(filePathDesc),
 			"offset":    toolbase.Integer("The line number to start reading from. Only provide if the file is too large to read at once."),
 			"limit":     toolbase.Integer("The number of lines to read. Only provide if the file is too large to read at once."),
@@ -130,12 +129,11 @@ func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope
 		if w, err := domain.Witness(sc.Files, src.world, src.path); err == nil && domain.RepeatRead(w, offset, limit, src.version) {
 			return fileOutput{
 				text: domain.RepeatReadText,
-				display: toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
-					Kind:      domain.DisplayKindRead,
+				display: tool.EncodeDisplay(domain.DisplayKeyRead, domain.ReadDisplay{
 					Target:    src.display,
 					StartLine: offset,
 					Unchanged: true,
-				}),
+				}, tool.MaxDisplayBytes),
 			}, nil, false, nil
 		}
 	}
@@ -188,14 +186,13 @@ func readOpened(ctx context.Context, images toolbase.ImageStore, sc toolrt.Scope
 	if err != nil {
 		return fileOutput{}, nil, false, err
 	}
-	readDisp := toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
-		Kind:       domain.DisplayKindRead,
+	readDisp := tool.EncodeDisplay(domain.DisplayKeyRead, domain.ReadDisplay{
 		Target:     src.display,
 		StartLine:  pg.StartLine,
 		NumLines:   pg.NumLines,
 		TotalLines: pg.TotalLines,
 		Truncated:  pg.Cut,
-	})
+	}, tool.MaxDisplayBytes)
 	if pg.PastEnd {
 		return fileOutput{text: pg.Text, display: readDisp}, nil, false, nil
 	}
@@ -239,12 +236,11 @@ func readWorldFile(ctx context.Context, images toolbase.ImageStore, sc toolrt.Sc
 			unlock()
 			return fileOutput{
 				text: domain.RepeatReadText,
-				display: toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
-					Kind:      domain.DisplayKindRead,
+				display: tool.EncodeDisplay(domain.DisplayKeyRead, domain.ReadDisplay{
 					Target:    f.t.DisplayPath,
 					StartLine: offset,
 					Unchanged: true,
-				}),
+				}, tool.MaxDisplayBytes),
 			}, nil, nil
 		}
 	}

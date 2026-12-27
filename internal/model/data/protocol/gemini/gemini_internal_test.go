@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 // A Nano Banana 2.1 reply: thought summary, a draft image, the final image
@@ -41,7 +41,7 @@ func TestGeminiDraftImageDropped(t *testing.T) {
 		t.Fatalf("reasoning %q content %q parts %+v", c.reasoning, c.content, c.parts)
 	}
 	img := c.parts[0]
-	if img.Type != schema.ChatMessagePartTypeImageURL || *img.Image.Base64Data != "iVBORw0KGgoAAAANSUhEUg==" || string(c.partSigs[0]) != "sig" ||
+	if img.Type != llm.ChatMessagePartTypeImageURL || *img.Image.Base64Data != "iVBORw0KGgoAAAANSUhEUg==" || string(c.partSigs[0]) != "sig" ||
 		c.partSigs[1] != nil {
 		t.Fatalf("image %+v signatures %q", img, c.partSigs)
 	}

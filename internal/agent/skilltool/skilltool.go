@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/agent/app"
 	"github.com/mochyai/mochy/internal/agent/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -20,12 +18,9 @@ import (
 // Name is the tool's model-facing name.
 const Name = "activate_skill"
 
-const maxSkillDisplayBytes = 32 << 10
-
 var errNoScope = errors.New("skilltool: called without a scope")
 
 type skillDisplay struct {
-	Kind      string   `json:"kind"`
 	Target    string   `json:"target"`
 	Directory string   `json:"directory,omitempty"`
 	HasBundle bool     `json:"has_bundle,omitempty"`
@@ -41,7 +36,7 @@ type Tool struct {
 
 var _ toolrt.Tool = Tool{}
 var _ toolrt.OutcomeRunner = Tool{}
-var _ einotool.InvokableTool = Tool{}
+var _ llm.InvokableTool = Tool{}
 
 func New(a *app.ActivateSkill) Tool { return Tool{activate: a} }
 
@@ -49,12 +44,12 @@ func (Tool) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: tool.GroupSkills}
 }
 
-func (Tool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{
+func (Tool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{
 		Name: Name,
 		Desc: "Load the full instructions for a skill by name. See the available skills listed in the conversation context.",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"name": {Type: schema.String, Desc: "The name of the skill to activate", Required: true},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"name": {Type: llm.String, Desc: "The name of the skill to activate", Required: true},
 		}),
 	}, nil
 }
@@ -79,8 +74,8 @@ func (t Tool) load(ctx context.Context, sc toolrt.Scope, args string) (app.Activ
 	return a, nil
 }
 
-// Run activates the named skill and attaches structured tool_display metadata
-// without importing internal/tools/domain.
+// Run activates the named skill and attaches structured "skill" display
+// metadata without importing internal/tools/domain.
 func (t Tool) Run(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
 	if ctx.Err() != nil {
 		return toolrt.Outcome{}, context.Cause(ctx)
@@ -93,14 +88,14 @@ func (t Tool) Run(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Out
 		return toolrt.ErrorOutcome(err), nil
 	}
 	return toolrt.Outcome{
-		Result:  &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: Content(a)}}},
+		Result:  &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: Content(a)}}},
 		Display: encodeSkillDisplay(a),
 	}, nil
 }
 
 // InvokableRun activates the named skill for the Scope's owner. Every
 // failure is an error, which the dispatch layer turns into an error result.
-func (t Tool) InvokableRun(ctx context.Context, args string, opts ...einotool.Option) (string, error) {
+func (t Tool) InvokableRun(ctx context.Context, args string, opts ...llm.ToolOption) (string, error) {
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {
 		return "", errNoScope
@@ -114,42 +109,22 @@ func (t Tool) InvokableRun(ctx context.Context, args string, opts ...einotool.Op
 
 func encodeSkillDisplay(a app.Activation) json.RawMessage {
 	d := skillDisplay{
-		Kind:      "skill",
 		Target:    string(a.Name),
 		Directory: a.BasePath,
 		HasBundle: a.BasePath != "" || len(a.Resources) > 0,
 		Resources: a.Resources,
 	}
-	b, err := json.Marshal(d)
-	if err != nil {
-		return nil
-	}
-	if len(b) > maxSkillDisplayBytes && len(a.Resources) > 0 {
-		lo, hi := 0, len(a.Resources)
-		for lo < hi {
-			mid := lo + (hi-lo+1)/2
+	if len(a.Resources) > 0 {
+		n := tool.FitDisplayPrefix(len(a.Resources), tool.MaxDisplayBytes, func(n int) any {
 			cp := d
-			cp.Resources = a.Resources[:mid]
-			cp.Truncated = mid < len(a.Resources)
-			cb, cerr := json.Marshal(cp)
-			if cerr == nil && len(cb) <= maxSkillDisplayBytes {
-				lo = mid
-			} else {
-				hi = mid - 1
-			}
-		}
-		d.Resources = a.Resources[:lo]
-		d.Truncated = lo < len(a.Resources)
+			cp.Resources = a.Resources[:n]
+			cp.Truncated = n < len(a.Resources)
+			return cp
+		})
+		d.Resources = a.Resources[:n]
+		d.Truncated = n < len(a.Resources)
 	}
-	final, err := json.Marshal(d)
-	if err != nil || len(final) > maxSkillDisplayBytes {
-		return nil
-	}
-	out, err := json.Marshal(map[string]json.RawMessage{"tool_display": final})
-	if err != nil {
-		return nil
-	}
-	return out
+	return tool.EncodeDisplay("skill", d, tool.MaxDisplayBytes)
 }
 
 // Content wraps an activated skill for the model.

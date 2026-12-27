@@ -10,10 +10,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -305,7 +304,7 @@ func TestImageOutputResultInHandStopsUnifiedLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer b.Release()
-		out, err := b.Model.Generate(t.Context(), []*schema.Message{schema.UserMessage("draw")})
+		out, err := b.Model.Generate(t.Context(), []*llm.Message{llm.UserMessage("draw")})
 		if err != nil || out == nil || time.Since(start) != 200*time.Second {
 			t.Fatalf("out=%v err=%v elapsed=%v, want success at 200s", out, err, time.Since(start))
 		}

@@ -3,8 +3,7 @@ package loop
 import (
 	"context"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -63,7 +62,7 @@ func (a *attempt) messageID() string { return string(a.round.Node()) }
 func (a *attempt) reasoningID() string { return a.messageID() + ":reasoning" }
 
 // chunk shows frame c and returns it as the round keeps it.
-func (a *attempt) chunk(c *schema.Message) *schema.Message {
+func (a *attempt) chunk(c *llm.Message) *llm.Message {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.round != nil && c != nil {
@@ -74,7 +73,7 @@ func (a *attempt) chunk(c *schema.Message) *schema.Message {
 	return c
 }
 
-func indexOf(i int, tc schema.ToolCall) int {
+func indexOf(i int, tc llm.ToolCall) int {
 	if tc.Index != nil {
 		return *tc.Index
 	}
@@ -84,7 +83,7 @@ func indexOf(i int, tc schema.ToolCall) int {
 // show emits the events of chunk c. Reasoning closes before text, a call
 // or a generated part starts; the thought's time follows the chunk's
 // events. Caller holds mu.
-func (a *attempt) show(c *schema.Message) {
+func (a *attempt) show(c *llm.Message) {
 	s, id := &a.stream, a.messageID()
 	thought := a.tickThinking(c)
 	defer a.emitThinking(id, thought)
@@ -151,7 +150,7 @@ func (a *attempt) closeStream() {
 
 // replyText is a chunk's text: Content, or its text parts when Content is
 // empty, so text a provider sends both ways is shown once (chat row 48).
-func replyText(c *schema.Message) string {
+func replyText(c *llm.Message) string {
 	if c.Content != "" {
 		return c.Content
 	}

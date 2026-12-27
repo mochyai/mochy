@@ -10,9 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -40,7 +38,7 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 				summaries: []turn{{text: "<summary>manual summary body</summary>", stop: "stop"}},
 			}
 			h.bindFn = func(_ context.Context, _ modelapp.CallSpec) (modelapp.Bound, error) {
-				var cm einomodel.ToolCallingChatModel = m
+				var cm llm.ToolCallingChatModel = m
 				return modelapp.Bound{Model: cm}, nil
 			}
 			res := h.mustDrive(app.Ended)
@@ -100,12 +98,12 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
 			turn{
-				raw: []*schema.Message{{
-					Role:      schema.Assistant,
-					ToolCalls: []schema.ToolCall{call("c1", "bulk", `{}`)},
-					ResponseMeta: &schema.ResponseMeta{
+				raw: []*llm.Message{{
+					Role:      llm.Assistant,
+					ToolCalls: []llm.ToolCall{call("c1", "bulk", `{}`)},
+					ResponseMeta: &llm.ResponseMeta{
 						FinishReason: "tool_calls",
-						Usage:        &schema.TokenUsage{PromptTokens: 49_000, CompletionTokens: 1_500, TotalTokens: 50_500},
+						Usage:        &llm.TokenUsage{PromptTokens: 49_000, CompletionTokens: 1_500, TotalTokens: 50_500},
 					},
 				}},
 			},
@@ -170,17 +168,17 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 		}
 		const unnamedID = wire.UnnamedReplyPrefix + "99"
 		h.mem.Seed(
-			msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("first")},
-			msg.Node{ID: "a1", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: schema.AssistantMessage("reply 1", nil)},
-			msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("second")},
-			msg.Node{ID: unnamedID, Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: schema.AssistantMessage("legacy reply", nil)},
+			msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("first")},
+			msg.Node{ID: "a1", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: llm.AssistantMessage("reply 1", nil)},
+			msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("second")},
+			msg.Node{ID: unnamedID, Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: llm.AssistantMessage("legacy reply", nil)},
 		)
 		m := &windowModel{
 			window:    1_000_000,
 			summaries: []turn{{text: "<summary>legacy summary</summary>", stop: "stop"}},
 		}
 		h.bindFn = func(_ context.Context, _ modelapp.CallSpec) (modelapp.Bound, error) {
-			var cm einomodel.ToolCallingChatModel = m
+			var cm llm.ToolCallingChatModel = m
 			return modelapp.Bound{Model: cm}, nil
 		}
 		res := h.mustDrive(app.Ended)
@@ -214,7 +212,7 @@ func TestCompactionStartedAndSummaryEvents(t *testing.T) {
 
 	t.Run("backoff partial commit then final failure emits no activity snapshot", func(t *testing.T) {
 		t.Parallel()
-		h, _ := refusing(t, func(n int, _ []*schema.Message) turn {
+		h, _ := refusing(t, func(n int, _ []*llm.Message) turn {
 			switch n {
 			case 1:
 				return turn{err: overflow()}
@@ -257,7 +255,7 @@ func TestLiveSkillUpdateEmitsContextNotice(t *testing.T) {
 			{Name: "beta", Description: "beta v1"},
 		}}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 			turn{text: "run done", stop: "stop"},
 		)
 		h.catalog = cat
@@ -334,7 +332,7 @@ func TestLiveSkillUpdateEmitsContextNotice(t *testing.T) {
 
 		// Second run changes only system instructions (non-skill ContextDeltaEntry).
 		h.system = "instructions v2"
-		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("follow up")})
+		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("follow up")})
 		h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 		if _, err := h.driveRun(t.Context(), "r2", false); err != nil {
 			t.Fatalf("driveRun r2: %v", err)
@@ -370,7 +368,7 @@ func TestLiveSkillUpdateEmitsContextNotice(t *testing.T) {
 		}
 		h.tool("activate_skill", idem, reply("ok"))
 		h.mem.Seed(
-			msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("earlier")},
+			msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("earlier")},
 			msg.Node{
 				ID: "a1",
 				Meta: msg.NodeMeta{
@@ -378,9 +376,9 @@ func TestLiveSkillUpdateEmitsContextNotice(t *testing.T) {
 					Origin: wire.Origin{Run: "r0"},
 					Usage:  &wire.TokenUsage{Input: 48_000, Output: 2_500},
 				},
-				Msg: schema.AssistantMessage("earlier reply", nil),
+				Msg: llm.AssistantMessage("earlier reply", nil),
 			},
-			msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage(strings.Repeat("x", 2400))},
+			msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage(strings.Repeat("x", 2400))},
 		)
 		m := &windowModel{
 			window: 1_000_000,

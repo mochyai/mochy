@@ -5,8 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
@@ -35,11 +34,11 @@ func TestImageEndsThinking(t *testing.T) {
 	clk := logicalclock.New(time.Unix(1000, 0))
 	a, lines := timedAttempt(t, clk)
 	data := "AAAA"
-	a.chunk(&schema.Message{Role: schema.Assistant, ReasoningContent: "drawing"})
+	a.chunk(&llm.Message{Role: llm.Assistant, ReasoningContent: "drawing"})
 	clk.AdvanceTo(clk.Now().Add(700 * time.Millisecond))
-	a.chunk(&schema.Message{Role: schema.Assistant, AssistantGenMultiContent: []schema.MessageOutputPart{
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{
-			MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}}})
+	a.chunk(&llm.Message{Role: llm.Assistant, AssistantGenMultiContent: []llm.MessageOutputPart{
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageOutputImage{
+			MessagePartCommon: llm.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}}})
 	want := []string{"REASONING_START", "REASONING_MESSAGE_START", "REASONING_MESSAGE_CONTENT",
 		"REASONING_MESSAGE_END", "REASONING_END", `CUSTOM reasoning_duration {"message_id":"n1","duration_ms":700}`}
 	if got := lines(); !slices.Equal(got, want) {

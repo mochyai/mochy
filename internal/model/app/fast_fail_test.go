@@ -7,10 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
@@ -301,16 +300,16 @@ func TestSalvageTakeoverPreservesWarmth(t *testing.T) {
 	e := newBindEnv(t, "a", "b")
 	callNum := 0
 	sc := &scriptedChats{
-		onStream: func(_ context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
+		onStream: func(_ context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
 			callNum++
-			r, w := schema.Pipe[*schema.Message](2)
+			r, w := llm.Pipe[*llm.Message](2)
 			switch callNum {
 			case 1:
 				// Round 1 serves cleanly on primary a -> warms a.
-				w.Send(&schema.Message{Role: schema.Assistant, Content: "ok"}, nil)
+				w.Send(&llm.Message{Role: llm.Assistant, Content: "ok"}, nil)
 			case 2:
 				// Round 2 cuts mid-stream with salvageable tool calls -> salvage Retry, Calls=1, WarmAt=t0.
-				w.Send(&schema.Message{Role: schema.Assistant, Content: "p", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
+				w.Send(&llm.Message{Role: llm.Assistant, Content: "p", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
 				w.Send(nil, errors.New("connection reset by peer"))
 			default:
 				// Takeover keeps failing on a; once it switches to b, succeed.
@@ -330,7 +329,7 @@ func TestSalvageTakeoverPreservesWarmth(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Round 1: serve cleanly.
-	sr1, err := b1.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+	sr1, err := b1.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +342,7 @@ func TestSalvageTakeoverPreservesWarmth(t *testing.T) {
 
 	// Round 2: salvageable cut at t0+30s.
 	clock.AdvanceTo(t0.Add(30 * time.Second))
-	sr2, err := b1.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+	sr2, err := b1.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,12 +366,12 @@ func TestSalvageTakeoverPreservesWarmth(t *testing.T) {
 	clock.AdvanceTo(t0.Add(time.Minute))
 	var log noticeLog
 	e.spec.Notices = &log
-	sc.onStream = func(_ context.Context, cfg ModelConfig) (*schema.StreamReader[*schema.Message], error) {
-		r, w := schema.Pipe[*schema.Message](2)
+	sc.onStream = func(_ context.Context, cfg ModelConfig) (*llm.StreamReader[*llm.Message], error) {
+		r, w := llm.Pipe[*llm.Message](2)
 		if cfg.Upstream == "up-a" {
 			w.Send(nil, errors.New("connection reset by peer"))
 		} else {
-			w.Send(&schema.Message{Role: schema.Assistant, Content: "from-b"}, nil)
+			w.Send(&llm.Message{Role: llm.Assistant, Content: "from-b"}, nil)
 		}
 		w.Close()
 		return r, nil

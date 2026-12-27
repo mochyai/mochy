@@ -11,11 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/resourceuri"
@@ -102,7 +101,7 @@ func imageErrorOutcome(err error) (toolrt.Outcome, error) {
 	return o, nil
 }
 
-func resolveReferenceImages(ctx context.Context, d ImageDeps, sc toolrt.Scope, entry *modelapp.ModelEntry, refs []string) ([]schema.MessageInputPart, error) {
+func resolveReferenceImages(ctx context.Context, d ImageDeps, sc toolrt.Scope, entry *modelapp.ModelEntry, refs []string) ([]llm.MessageInputPart, error) {
 	if len(refs) == 0 {
 		return nil, nil
 	}
@@ -121,7 +120,7 @@ func resolveReferenceImages(ctx context.Context, d ImageDeps, sc toolrt.Scope, e
 	// inlining.
 	maxBytes := int64(filesdomain.MaxFitSourceBytes)
 	perms := fstool.FSPerms(sc, d.CloudSpace)
-	parts := make([]schema.MessageInputPart, 0, len(refs))
+	parts := make([]llm.MessageInputPart, 0, len(refs))
 	for _, rawRef := range refs {
 		ref := strings.TrimSpace(rawRef)
 		if ref == "" {
@@ -151,9 +150,9 @@ func resolveReferenceImages(ctx context.Context, d ImageDeps, sc toolrt.Scope, e
 		if err != nil {
 			return nil, err
 		}
-		part := schema.MessageInputPart{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: mime}},
+		part := llm.MessageInputPart{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: mime}},
 		}
 		msg.SetInputBlobKey(&part, blobKey)
 		parts = append(parts, part)
@@ -220,7 +219,7 @@ func resolveFilesystemRefImage(ctx context.Context, d ImageDeps, sc toolrt.Scope
 // storeGeneratedImages stores each image of reply under the MIME the model
 // layer set: the model layer checks an image's bytes where they enter, so
 // a paid image is not refused here a second time.
-func storeGeneratedImages(ctx context.Context, store toolbase.ImageStore, clock kernel.Clock, owner kernel.OwnerID, reply *schema.Message) ([]storedGeneratedImage, error) {
+func storeGeneratedImages(ctx context.Context, store toolbase.ImageStore, clock kernel.Clock, owner kernel.OwnerID, reply *llm.Message) ([]storedGeneratedImage, error) {
 	if reply == nil {
 		return nil, nil
 	}
@@ -300,7 +299,7 @@ func waitBackoff(ctx context.Context, clock kernel.Clock, d time.Duration) error
 	}
 }
 
-func noImagesGeneratedError(entry *modelapp.ModelEntry, reply *schema.Message) error {
+func noImagesGeneratedError(entry *modelapp.ModelEntry, reply *llm.Message) error {
 	note := strings.TrimSpace(replyText(reply))
 	if note != "" {
 		return fmt.Errorf("image model %q returned no images: %s", modelapp.ModelDisplayKey(entry), note)
@@ -308,7 +307,7 @@ func noImagesGeneratedError(entry *modelapp.ModelEntry, reply *schema.Message) e
 	return fmt.Errorf("image model %q returned no images", modelapp.ModelDisplayKey(entry))
 }
 
-func replyText(reply *schema.Message) string {
+func replyText(reply *llm.Message) string {
 	if reply == nil {
 		return ""
 	}
@@ -317,7 +316,7 @@ func replyText(reply *schema.Message) string {
 	}
 	var b strings.Builder
 	for _, p := range reply.AssistantGenMultiContent {
-		if p.Type == schema.ChatMessagePartTypeText && p.Text != "" {
+		if p.Type == llm.ChatMessagePartTypeText && p.Text != "" {
 			if b.Len() > 0 {
 				b.WriteByte('\n')
 			}

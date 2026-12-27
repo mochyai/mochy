@@ -12,11 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app"
@@ -41,11 +40,11 @@ func TestExecCommandToolContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"cmd", "workdir", "shell", "tty", "yield_time_ms", "max_output_tokens", "description"} {
-		if _, ok := info.Properties.Get(name); !ok {
+		if info.Properties.Value(name) == nil {
 			t.Errorf("missing parameter %s", name)
 		}
 	}
-	if _, ok := info.Properties.Get("run_in_background"); ok {
+	if info.Properties.Value("run_in_background") != nil {
 		t.Error("exec_command offers run_in_background")
 	}
 	if len(info.Required) != 1 || info.Required[0] != "cmd" {
@@ -1011,5 +1010,5 @@ func writeWorldFile(t *testing.T, e *env, path, content string) {
 // toolEntryInfo is the part of a tool's info the tests read.
 type toolEntryInfo struct {
 	Desc        string
-	ParamsOneOf *schema.ParamsOneOf
+	ParamsOneOf *llm.ParamsOneOf
 }

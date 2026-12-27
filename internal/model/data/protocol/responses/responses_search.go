@@ -1,7 +1,7 @@
 package responses
 
 import (
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/responses"
 
@@ -67,7 +67,7 @@ func (s *responsesStream) citations(c responses.ResponseOutputMessageContentUnio
 // search, or whose every search failed, reports it as the failure; the
 // API gives a failed search no error code, so the failure has no class
 // for the router to retry on.
-func responsesFound(m *schema.Message) app.SearchFound {
+func responsesFound(m *llm.Message) app.SearchFound {
 	v, _ := m.Extra[responsesSearchKey].(responsesSearch)
 	switch {
 	case v.Calls == 0:

@@ -10,9 +10,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -48,21 +47,21 @@ func (c *captureRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 // protocol adapters.
 func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
 	t.Parallel()
-	readSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
+	readSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{
 		Name: "Read",
 		Desc: "Read a file.",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"path": {Type: schema.String, Desc: "File path", Required: true},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"path": {Type: llm.String, Desc: "File path", Required: true},
 		}),
 	}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	grepSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
+	grepSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{
 		Name: "Grep",
 		Desc: "Search files.",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"pattern": {Type: schema.String, Desc: "Pattern", Required: true},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"pattern": {Type: llm.String, Desc: "Pattern", Required: true},
 		}),
 	}, 1)
 	if err != nil {
@@ -151,8 +150,8 @@ func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
 
 	type compiled struct {
 		plan  domain.CompiledPlan
-		msgs  []*schema.Message
-		tools []*schema.ToolInfo
+		msgs  []*llm.Message
+		tools []*llm.ToolInfo
 	}
 	results := make(map[string]compiled, len(variants))
 	reg := wire.NewRegistry()
@@ -374,10 +373,10 @@ func TestLegacyMultiPartAndEmptyTextInjectionPreserved(t *testing.T) {
 
 func TestPlanReplayPreservesCachedHistory(t *testing.T) {
 	t.Parallel()
-	call := schema.ToolCall{ID: "old", Function: schema.FunctionCall{Name: "TodoWrite", Arguments: `{"todos":[]}`}}
-	assistant := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{call, {ID: "keep", Function: schema.FunctionCall{Name: "Read"}}, call}}
-	result := &schema.Message{Role: schema.Tool, ToolCallID: "old", ToolName: "TodoWrite"}
-	history := []*schema.Message{assistant, result}
+	call := llm.ToolCall{ID: "old", Function: llm.FunctionCall{Name: "TodoWrite", Arguments: `{"todos":[]}`}}
+	assistant := &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{call, {ID: "keep", Function: llm.FunctionCall{Name: "Read"}}, call}}
+	result := &llm.Message{Role: llm.Tool, ToolCallID: "old", ToolName: "TodoWrite"}
+	history := []*llm.Message{assistant, result}
 	projectPlanNames(history)
 	if history[0].ToolCalls[0].Function.Name != "update_plan" || history[0].ToolCalls[2].Function.Name != "update_plan" || history[0].ToolCalls[1].Function.Name != "Read" || history[1].ToolName != "update_plan" {
 		t.Fatalf("replayed names: %+v, %s", history[0].ToolCalls, history[1].ToolName)

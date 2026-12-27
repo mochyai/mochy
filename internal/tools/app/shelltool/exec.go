@@ -8,11 +8,9 @@ import (
 	"strings"
 	"time"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app/toolbase"
@@ -87,8 +85,8 @@ type execCommand struct {
 	clock kernel.Clock
 }
 
-func (execCommand) Info(context.Context) (*schema.ToolInfo, error) {
-	return toolbase.Info(ToolExecCommand, execCommandDescription, map[string]*schema.ParameterInfo{
+func (execCommand) Info(context.Context) (*llm.ToolInfo, error) {
+	return toolbase.Info(ToolExecCommand, execCommandDescription, map[string]*llm.ParameterInfo{
 		"cmd":     toolbase.Str("Shell command to execute."),
 		"workdir": toolbase.Str("Working directory; relative paths resolve against the environment's working directory, which is also the default."),
 		"shell":   toolbase.Str("Shell to run cmd with, a path or a name on PATH such as bash, zsh, pwsh or cmd. Defaults to the environment's default shell."),
@@ -106,9 +104,9 @@ func (execCommand) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.Yes, ConcurrentSafe: tool.No, Group: toolbase.GroupShell, Needs: tool.Needs{World: true}, NoSpill: true}
 }
 
-// InvokableRun exists only to satisfy eino's tool interface; Execute runs
+// InvokableRun exists only to satisfy llm.InvokableTool; Execute runs
 // exec_command through Start and Await.
-func (execCommand) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (execCommand) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	return "", errors.New("tools: exec_command runs only through the agent loop")
 }
 
@@ -200,7 +198,7 @@ func (x execCommand) running(ctx context.Context, sc toolrt.Scope, tl *domain.Ta
 	text, disp := domain.FormatPollWithDisplay("", string(sc.Exec), "You will be notified when this command exits.\n", p, maxTokens, savedPath, savedLine, false, false)
 	return toolrt.Outcome{
 		Result:  toolbase.TextResult(text),
-		Display: toolbase.WithDisplay(nil, domain.ToolDisplayKey, disp),
+		Display: tool.EncodeDisplay(domain.DisplayKeyCommand, disp, tool.MaxDisplayBytes),
 		Running: true,
 		Read:    &tool.ProcessRead{Session: sc.Exec, Offset: end},
 	}
@@ -230,7 +228,7 @@ func (x execCommand) exited(ctx context.Context, sc toolrt.Scope, tl *domain.Tai
 		prefix = "The command vanished without an exit status.\n"
 	}
 	text, disp := domain.FormatPollWithDisplay("", string(sc.Exec), prefix, p, maxTokens, savedPath, savedLine, e.Aborted, e.Lost)
-	display := toolbase.WithDisplay(nil, domain.ToolDisplayKey, disp)
+	display := tool.EncodeDisplay(domain.DisplayKeyCommand, disp, tool.MaxDisplayBytes)
 	if e.Aborted || e.Lost {
 		return toolrt.Outcome{Result: toolbase.TextResult(text), Display: display, IsError: true}, nil
 	}

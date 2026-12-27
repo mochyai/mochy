@@ -5,8 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -25,7 +24,7 @@ func TestLargestUnspilledResultEndsItsCall(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}},
 			turn{text: "done", stop: "stop"})
 		h.tool("Read", tool.Traits{NoSpill: true, ConcurrentSafe: tool.Yes}, bulk(toolsdomain.MaxReadContent))
 		res := h.mustDrive(app.Ended)
@@ -50,17 +49,17 @@ func TestSavedResultReachesLaterCalls(t *testing.T) {
 	const saved = "/tmp/tool-results/e_fetch.txt"
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "WebFetch", `{}`)}},
-			turn{calls: []schema.ToolCall{call("c2", "Read", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c1", "WebFetch", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c2", "Read", `{}`)}},
 			turn{text: "done", stop: "stop"})
 		h.tool("WebFetch", tool.Traits{NoSpill: true, ConcurrentSafe: tool.Yes}, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
-			return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "preview"}}},
+			return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "preview"}}},
 				Spill: &tool.SpillRef{Path: saved, Bytes: 9}}, nil
 		})
 		var seen tool.ToolName
 		h.tool("Read", tool.Traits{NoSpill: true, ConcurrentSafe: tool.Yes}, func(_ context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
 			seen = inv.Files.SavedBy(saved)
-			return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "ok"}}}}, nil
+			return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "ok"}}}}, nil
 		})
 		h.mustDrive(app.Ended)
 		if seen != "WebFetch" {
@@ -77,13 +76,13 @@ func TestSpilledAttachmentResolvedAndExcludedFromModelContext(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "WebFetch", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c1", "WebFetch", `{}`)}},
 			turn{text: "done", stop: "stop"})
 		pending := wire.PendingAttachmentRef(0)
 		h.tool("WebFetch", tool.Traits{NoSpill: true, ConcurrentSafe: tool.Yes}, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
 			return toolrt.Outcome{
-				Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{
-					{Type: schema.ToolPartTypeText, Text: "Output too large; saved to: " + pending},
+				Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{
+					{Type: llm.ToolPartTypeText, Text: "Output too large; saved to: " + pending},
 					msg.ToolFilePart("u/o1/spill1", "tool-result.txt", "text/plain; charset=utf-8", 40000),
 				}},
 				Spill: &tool.SpillRef{Path: pending, Bytes: 40000},
@@ -129,16 +128,16 @@ func TestSpilledAttachmentResolvedAndExcludedFromModelContext(t *testing.T) {
 		}
 		var sawToolMsg bool
 		for _, m := range h.model.input(1) {
-			if m.Role != schema.Tool {
+			if m.Role != llm.Tool {
 				continue
 			}
 			sawToolMsg = true
 			if !strings.Contains(m.Content, wantRef) {
 				t.Fatalf("model tool message content = %q, want %q", m.Content, wantRef)
 			}
-			if len(m.UserInputMultiContent) != 0 || len(m.MultiContent) != 0 {
-				t.Fatalf("spilled wire.File leaked into model context: UserInputMultiContent=%+v MultiContent=%+v",
-					m.UserInputMultiContent, m.MultiContent)
+			if len(m.UserInputMultiContent) != 0 {
+				t.Fatalf("spilled wire.File leaked into model context: UserInputMultiContent=%+v",
+					m.UserInputMultiContent)
 			}
 		}
 		if !sawToolMsg {

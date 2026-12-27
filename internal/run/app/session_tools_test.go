@@ -9,9 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	activitydata "github.com/mochyai/mochy/internal/activity/data"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
@@ -20,6 +17,7 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	runapp "github.com/mochyai/mochy/internal/run/app"
@@ -267,12 +265,12 @@ func TestConcurrentSendMessageLandsInCallOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		idx0, idx1 := 0, 1
-		calls := []schema.ToolCall{
-			{Index: &idx0, ID: "c0", Function: schema.FunctionCall{Name: "SendMessage", Arguments: string(firstArgs)}},
-			{Index: &idx1, ID: "c1", Function: schema.FunctionCall{Name: "SendMessage", Arguments: string(secondArgs)}},
+		calls := []llm.ToolCall{
+			{Index: &idx0, ID: "c0", Function: llm.FunctionCall{Name: "SendMessage", Arguments: string(firstArgs)}},
+			{Index: &idx1, ID: "c1", Function: llm.FunctionCall{Name: "SendMessage", Arguments: string(secondArgs)}},
 		}
 
-		snap, err := toolrt.SnapshotOf(&schema.ToolInfo{Name: "SendMessage", Desc: "send peer message"}, 0)
+		snap, err := toolrt.SnapshotOf(&llm.ToolInfo{Name: "SendMessage", Desc: "send peer message"}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -353,31 +351,31 @@ type nilWorldResolver struct{}
 
 func (nilWorldResolver) Do(context.Context, kernel.BranchID) (execenv.World, error) { return nil, nil }
 
-type oneTurnModel struct{ calls []schema.ToolCall }
+type oneTurnModel struct{ calls []llm.ToolCall }
 
 func (m oneTurnModel) Bind(context.Context, modelapp.CallSpec) (modelapp.Bound, error) {
 	return modelapp.Bound{Model: m}, nil
 }
 
-func (m oneTurnModel) Generate(context.Context, []*schema.Message, ...einomodel.Option) (*schema.Message, error) {
-	out := schema.AssistantMessage("", m.calls)
-	out.ResponseMeta = &schema.ResponseMeta{FinishReason: "tool_calls"}
+func (m oneTurnModel) Generate(context.Context, []*llm.Message, ...llm.ModelOption) (*llm.Message, error) {
+	out := llm.AssistantMessage("", m.calls)
+	out.ResponseMeta = &llm.ResponseMeta{FinishReason: "tool_calls"}
 	return out, nil
 }
-func (m oneTurnModel) Stream(context.Context, []*schema.Message, ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
-	frames := make([]*schema.Message, 0, len(m.calls)+1)
+func (m oneTurnModel) Stream(context.Context, []*llm.Message, ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
+	frames := make([]*llm.Message, 0, len(m.calls)+1)
 	for _, c := range m.calls {
-		frames = append(frames, &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{c}})
+		frames = append(frames, &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{c}})
 	}
-	frames = append(frames, &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"}})
-	return schema.StreamReaderFromArray(frames), nil
+	frames = append(frames, &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{FinishReason: "tool_calls"}})
+	return llm.StreamReaderFromArray(frames), nil
 }
 
 type noopSessionFacts struct{}
 
 func (noopSessionFacts) Publish(context.Context, ...wire.Fact) error { return nil }
 
-func (m oneTurnModel) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m oneTurnModel) WithTools([]*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return m, nil
 }
 

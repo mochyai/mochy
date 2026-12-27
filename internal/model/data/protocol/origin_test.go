@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/data/protocol/anthropic"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -13,28 +12,28 @@ import (
 )
 
 type echo struct {
-	got []*schema.Message
+	got []*llm.Message
 }
 
-func (e *echo) Generate(_ context.Context, in []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+func (e *echo) Generate(_ context.Context, in []*llm.Message, _ ...llm.ModelOption) (*llm.Message, error) {
 	e.got = in
-	return &schema.Message{Role: schema.Assistant, Content: "x"}, nil
+	return &llm.Message{Role: llm.Assistant, Content: "x"}, nil
 }
 
-func (e *echo) Stream(_ context.Context, in []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (e *echo) Stream(_ context.Context, in []*llm.Message, _ ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	e.got = in
-	return schema.StreamReaderFromArray([]*schema.Message(nil)), nil
+	return llm.StreamReaderFromArray([]*llm.Message(nil)), nil
 }
 
-func (e *echo) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (e *echo) WithTools([]*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return &echo{}, nil
 }
 
 func TestStripForeignPreservesPublicSkeletons(t *testing.T) {
 	t.Parallel()
 	callIdx := 0
-	foreignResp := &schema.Message{
-		Role:    schema.Assistant,
+	foreignResp := &llm.Message{
+		Role:    llm.Assistant,
 		Content: "checking\n\nfinal",
 		Extra: map[string]any{
 			codec.OriginKey:   "ch-2/m",
@@ -49,15 +48,15 @@ func TestStripForeignPreservesPublicSkeletons(t *testing.T) {
 			}},
 		},
 	}
-	reasoningOnly := &schema.Message{
-		Role: schema.Assistant,
+	reasoningOnly := &llm.Message{
+		Role: llm.Assistant,
 		Extra: map[string]any{
 			codec.OriginKey:    "ch-2/m",
 			responses.ItemsKey: responses.Items{Items: []responses.Item{{Type: responses.ItemReasoning, ID: "rs_only", Encrypted: "ENC2"}}},
 		},
 	}
-	foreignClaude := &schema.Message{
-		Role:    schema.Assistant,
+	foreignClaude := &llm.Message{
+		Role:    llm.Assistant,
 		Content: "step 1\n\nstep 2",
 		Extra: map[string]any{
 			codec.OriginKey:     "ch-2/claude",
@@ -71,8 +70,8 @@ func TestStripForeignPreservesPublicSkeletons(t *testing.T) {
 			}},
 		},
 	}
-	lostClaude := &schema.Message{
-		Role: schema.Assistant,
+	lostClaude := &llm.Message{
+		Role: llm.Assistant,
 		Extra: map[string]any{
 			codec.OriginKey:     "ch-2/claude",
 			anthropic.BlocksKey: anthropic.Blocks{Lost: true},
@@ -81,7 +80,7 @@ func TestStripForeignPreservesPublicSkeletons(t *testing.T) {
 
 	e := &echo{}
 	m := codec.NewOriginModel(e, "ch-1/m", "p1", publicExtraScrubbers, redundantExtras)
-	if _, err := m.Generate(context.Background(), []*schema.Message{foreignResp, reasoningOnly, foreignClaude, lostClaude}); err != nil {
+	if _, err := m.Generate(context.Background(), []*llm.Message{foreignResp, reasoningOnly, foreignClaude, lostClaude}); err != nil {
 		t.Fatal(err)
 	}
 

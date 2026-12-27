@@ -3,7 +3,7 @@ package anthropic
 import (
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 func TestClaudeDefaultMaxOutput(t *testing.T) {
@@ -30,15 +30,15 @@ func TestClaudeDefaultMaxOutput(t *testing.T) {
 
 func TestClaudeRequestNilGuards(t *testing.T) {
 	t.Parallel()
-	if _, err := claudeTools([]*schema.ToolInfo{nil}); err == nil {
+	if _, err := claudeTools([]*llm.ToolInfo{nil}); err == nil {
 		t.Fatal("nil tool did not return an error")
 	}
 	// Leading nil messages before system/user must not panic.
-	sys, msgs, _, err := claudeMessages([]*schema.Message{nil, schema.SystemMessage("s"), nil, schema.UserMessage("hi")}, nil, nil)
+	sys, msgs, _, err := claudeMessages([]*llm.Message{nil, llm.SystemMessage("s"), nil, llm.UserMessage("hi")}, nil, nil)
 	if err != nil || len(sys) != 1 || len(msgs) != 1 {
 		t.Fatalf("claudeMessages with nils = sys:%d msgs:%d err:%v", len(sys), len(msgs), err)
 	}
-	if _, _, _, err := claudeMessages([]*schema.Message{nil, nil}, nil, nil); err == nil {
+	if _, _, _, err := claudeMessages([]*llm.Message{nil, nil}, nil, nil); err == nil {
 		t.Fatal("all-nil input did not return an error")
 	}
 }

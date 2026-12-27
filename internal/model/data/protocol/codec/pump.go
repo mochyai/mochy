@@ -2,7 +2,6 @@ package codec
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,9 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cloudwego/eino/callbacks"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 // UntimedStreamKey must equal msg.UntimedStreamKey, which the loop reads;
@@ -37,18 +34,15 @@ type EventRow struct {
 // OpenStream hands a row's streamed reply to its pump: the body must be an
 // event stream, then the pump reads it in its own goroutine, and the call
 // ends when the stream does.
-func OpenStream(ctx context.Context, raw *http.Response, conf *einomodel.Config, row string,
-	start func(emit func(*schema.Message)) EventRow) (*schema.StreamReader[*schema.Message], error) {
+func OpenStream(raw *http.Response, row string,
+	start func(emit func(*llm.Message)) EventRow) (*llm.StreamReader[*llm.Message], error) {
 	if err := eventStream(raw); err != nil {
 		raw.Body.Close()
 		return nil, err
 	}
-	sr, sw := schema.Pipe[*einomodel.CallbackOutput](8)
-	go pumpEvents(raw.Body, sw, conf, row, start)
-	_, sr = callbacks.OnEndWithStreamOutput(ctx, sr)
-	return schema.StreamReaderWithConvert(sr, func(o *einomodel.CallbackOutput) (*schema.Message, error) {
-		return o.Message, nil
-	}), nil
+	sr, sw := llm.Pipe[*llm.Message](8)
+	go pumpEvents(raw.Body, sw, row, start)
+	return sr, nil
 }
 
 // pumpEvents reads body's events into sw until the row ends the reply, the
@@ -58,8 +52,8 @@ func OpenStream(ctx context.Context, raw *http.Response, conf *einomodel.Config,
 // row around the emit the pump gives it; once the reader has left, emit
 // sends nothing, and the pump stops at the row's next output (or when the
 // call's context ends the body). row names the row in errors.
-func pumpEvents(body io.ReadCloser, sw *schema.StreamWriter[*einomodel.CallbackOutput], conf *einomodel.Config,
-	row string, start func(emit func(*schema.Message)) EventRow) {
+func pumpEvents(body io.ReadCloser, sw *llm.StreamWriter[*llm.Message],
+	row string, start func(emit func(*llm.Message)) EventRow) {
 	defer body.Close()
 	defer sw.Close()
 	defer func() {
@@ -68,9 +62,9 @@ func pumpEvents(body io.ReadCloser, sw *schema.StreamWriter[*einomodel.CallbackO
 		}
 	}()
 	closed := false
-	r := start(func(m *schema.Message) {
+	r := start(func(m *llm.Message) {
 		if !closed {
-			closed = sw.Send(CallbackOutput(m, conf), nil)
+			closed = sw.Send(m, nil)
 		}
 	})
 	events := newSSEReader(body)
@@ -107,20 +101,6 @@ func pumpEvents(body io.ReadCloser, sw *schema.StreamWriter[*einomodel.CallbackO
 			return
 		}
 	}
-}
-
-// CallbackOutput wraps m and conf into an eino CallbackOutput with token usage.
-func CallbackOutput(m *schema.Message, conf *einomodel.Config) *einomodel.CallbackOutput {
-	out := &einomodel.CallbackOutput{Message: m, Config: conf}
-	if m.ResponseMeta != nil && m.ResponseMeta.Usage != nil {
-		u := m.ResponseMeta.Usage
-		out.TokenUsage = &einomodel.TokenUsage{PromptTokens: u.PromptTokens,
-			PromptTokenDetails: einomodel.PromptTokenDetails{CachedTokens: u.PromptTokenDetails.CachedTokens,
-				CacheWriteTokens: u.PromptTokenDetails.CacheWriteTokens},
-			CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens,
-			CompletionTokensDetails: einomodel.CompletionTokensDetails{ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens}}
-	}
-	return out
 }
 
 // StreamEvent decodes one event's data into v. Data that is only white
@@ -207,7 +187,7 @@ func (c *UsageCounts) Err() error {
 // time no thinking) and carries the reply's usage, so a reader that stops
 // early still reports what was billed; the finish reason rides the last.
 // resp itself is not changed.
-func SimulatedChunks(resp *schema.Message) []*schema.Message {
+func SimulatedChunks(resp *llm.Message) []*llm.Message {
 	chunks := splitResponseToChunks(resp)
 	first := maps.Clone(chunks[0].Extra)
 	if first == nil {
@@ -218,12 +198,12 @@ func SimulatedChunks(resp *schema.Message) []*schema.Message {
 	if meta := resp.ResponseMeta; meta != nil {
 		if meta.Usage != nil {
 			u := *meta.Usage
-			chunks[0].ResponseMeta = &schema.ResponseMeta{Usage: &u}
+			chunks[0].ResponseMeta = &llm.ResponseMeta{Usage: &u}
 		}
 		if meta.FinishReason != "" {
 			last := chunks[len(chunks)-1]
 			if last.ResponseMeta == nil {
-				last.ResponseMeta = &schema.ResponseMeta{}
+				last.ResponseMeta = &llm.ResponseMeta{}
 			}
 			last.ResponseMeta.FinishReason = meta.FinishReason
 		}
@@ -236,8 +216,8 @@ func SimulatedChunks(resp *schema.Message) []*schema.Message {
 // as in a real stream, since the encoder sends a part's text only when its
 // frame has no Content; the calls in a frame of their own; the Extra on
 // the last frame; an empty reply is one empty frame.
-func splitResponseToChunks(resp *schema.Message) []*schema.Message {
-	var chunks []*schema.Message
+func splitResponseToChunks(resp *llm.Message) []*llm.Message {
+	var chunks []*llm.Message
 	if resp.ReasoningContent != "" {
 		paras := strings.Split(resp.ReasoningContent, "\n\n")
 		if len(paras) <= 1 {
@@ -245,19 +225,19 @@ func splitResponseToChunks(resp *schema.Message) []*schema.Message {
 		}
 		for _, p := range paras {
 			if p = strings.TrimSpace(p); p != "" {
-				chunks = append(chunks, &schema.Message{Role: schema.Assistant, ReasoningContent: p + "\n"})
+				chunks = append(chunks, &llm.Message{Role: llm.Assistant, ReasoningContent: p + "\n"})
 			}
 		}
 	}
 	if resp.Content != "" || len(resp.AssistantGenMultiContent) > 0 {
-		chunks = append(chunks, &schema.Message{Role: schema.Assistant, Content: resp.Content,
+		chunks = append(chunks, &llm.Message{Role: llm.Assistant, Content: resp.Content,
 			AssistantGenMultiContent: resp.AssistantGenMultiContent})
 	}
 	if len(resp.ToolCalls) > 0 {
-		chunks = append(chunks, &schema.Message{Role: schema.Assistant, ToolCalls: resp.ToolCalls})
+		chunks = append(chunks, &llm.Message{Role: llm.Assistant, ToolCalls: resp.ToolCalls})
 	}
 	if len(chunks) == 0 {
-		chunks = []*schema.Message{{Role: schema.Assistant}}
+		chunks = []*llm.Message{{Role: llm.Assistant}}
 	}
 	if len(resp.Extra) > 0 {
 		chunks[len(chunks)-1].Extra = resp.Extra

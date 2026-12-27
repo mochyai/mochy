@@ -6,9 +6,7 @@ import (
 	"io"
 	"maps"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/obs"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
@@ -18,8 +16,8 @@ import (
 // FinishReason) collected before the first output token arrives.
 const maxLeadFrames = 16
 
-func (m *candidateModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (
-	*schema.StreamReader[*schema.Message], error) {
+func (m *candidateModel) Stream(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (
+	*llm.StreamReader[*llm.Message], error) {
 	a, err := m.open(ctx, input, true)
 	if err != nil {
 		return nil, err
@@ -40,7 +38,7 @@ func (m *candidateModel) Stream(ctx context.Context, input []*schema.Message, op
 	if err != nil {
 		return nil, a.failWithUsage(ctx, err, false, partialUsage(h.usage))
 	}
-	out, w := schema.Pipe[*schema.Message](1)
+	out, w := llm.Pipe[*llm.Message](1)
 	handedOff = true
 	go a.pump(ctx, in, h, w)
 	return out, nil
@@ -50,15 +48,15 @@ func (m *candidateModel) Stream(ctx context.Context, input []*schema.Message, op
 // bounded non-empty metadata frames to replay, and the first output chunk (or
 // io.EOF).
 type head struct {
-	lead     []*schema.Message
-	usage    schema.TokenUsage
+	lead     []*llm.Message
+	usage    llm.TokenUsage
 	reported bool
-	msg      *schema.Message
+	msg      *llm.Message
 	split    *StreamSplit
 	err      error
 }
 
-func extractStreamSplit(m *schema.Message) (*schema.Message, *StreamSplit) {
+func extractStreamSplit(m *llm.Message) (*llm.Message, *StreamSplit) {
 	if m == nil || len(m.Extra) == 0 {
 		return m, nil
 	}
@@ -76,7 +74,7 @@ func extractStreamSplit(m *schema.Message) (*schema.Message, *StreamSplit) {
 	return &cp, sp
 }
 
-func attachKeepUsage(split *StreamSplit, u schema.TokenUsage) *StreamSplit {
+func attachKeepUsage(split *StreamSplit, u llm.TokenUsage) *StreamSplit {
 	if split == nil || split.Keep == nil {
 		return split
 	}
@@ -85,7 +83,7 @@ func attachKeepUsage(split *StreamSplit, u schema.TokenUsage) *StreamSplit {
 	}
 	cp := *split
 	keep := *split.Keep
-	var rm schema.ResponseMeta
+	var rm llm.ResponseMeta
 	if keep.ResponseMeta != nil {
 		rm = *keep.ResponseMeta
 	}
@@ -96,7 +94,7 @@ func attachKeepUsage(split *StreamSplit, u schema.TokenUsage) *StreamSplit {
 	return &cp
 }
 
-func hasLeadMeta(m *schema.Message) bool {
+func hasLeadMeta(m *llm.Message) bool {
 	if m == nil {
 		return false
 	}
@@ -113,7 +111,7 @@ func hasLeadMeta(m *schema.Message) bool {
 // hand (untilResult). Only a failure is returned as err; an empty stream is a
 // head of io.EOF. A stream ends at io.EOF itself: an error that wraps one is
 // a failure (a dropped connection).
-func (a *attempt) begin(ctx context.Context, opts []einomodel.Option) (*schema.StreamReader[*schema.Message], head, error) {
+func (a *attempt) begin(ctx context.Context, opts []llm.ModelOption) (*llm.StreamReader[*llm.Message], head, error) {
 	a.beginInflight("stream")
 	handedOff := false
 	defer func() {
@@ -199,8 +197,8 @@ func (a *attempt) begin(ctx context.Context, opts []einomodel.Option) (*schema.S
 // ShouldFailover sees this attempt's decision. A consumer that closes early
 // ends the attempt as Canceled. ctx is the call's, not the attempt's watched
 // one: a switch the user makes mid-stream fails the attempt as a skip.
-func (a *attempt) pump(ctx context.Context, in *schema.StreamReader[*schema.Message], h head,
-	w *schema.StreamWriter[*schema.Message]) {
+func (a *attempt) pump(ctx context.Context, in *llm.StreamReader[*llm.Message], h head,
+	w *llm.StreamWriter[*llm.Message]) {
 	defer in.Close()
 	defer w.Close()
 	defer func() {
@@ -279,7 +277,7 @@ func (a *attempt) pump(ctx context.Context, in *schema.StreamReader[*schema.Mess
 		if err == io.EOF {
 			ended := a.ended()
 			u = billable(u)
-			var keepUsage *schema.TokenUsage
+			var keepUsage *llm.TokenUsage
 			if reported {
 				keepUsage = &u
 			}
@@ -312,7 +310,7 @@ func (a *attempt) pump(ctx context.Context, in *schema.StreamReader[*schema.Mess
 	}
 }
 
-func (a *attempt) cancelStream(ctx context.Context, u schema.TokenUsage) {
+func (a *attempt) cancelStream(ctx context.Context, u llm.TokenUsage) {
 	a.ended()
 	a.endInflight()
 	f := Failure{Class: domain.FailCanceled, Message: "consumer closed the stream"}

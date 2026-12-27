@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/mochyai/mochy/internal/tool"
 )
 
 // GrepTruncatedNote follows output cut at the search's size limit.
@@ -59,7 +61,6 @@ func GrepTextWithDisplay(a GrepArgs, out string, cut bool, defaultFile string) (
 		total, files, items, ok := writeCountItems(&b, rows, info)
 		if ok {
 			d := capGrepCountDisplay(GrepDisplay{
-				Kind:       DisplayKindGrep,
 				Mode:       GrepCount,
 				Counts:     items,
 				NumFiles:   files,
@@ -72,7 +73,6 @@ func GrepTextWithDisplay(a GrepArgs, out string, cut bool, defaultFile string) (
 	default:
 		writeFiles(&b, rows, info)
 		d := capGrepFilesDisplay(GrepDisplay{
-			Kind:      DisplayKindGrep,
 			Mode:      GrepFiles,
 			Filenames: rows,
 			NumFiles:  len(rows),
@@ -117,11 +117,11 @@ func writeCountItems(b *strings.Builder, rows []string, info string) (int, int, 
 }
 
 func capGrepFilesDisplay(d GrepDisplay) GrepDisplay {
-	if len(d.Filenames) == 0 || encodedLen(d) <= MaxToolDisplayBytes {
+	if len(d.Filenames) == 0 {
 		return d
 	}
 	all := d.Filenames
-	kept := fitPrefix(len(all), func(n int) any {
+	kept := tool.FitDisplayPrefix(len(all), tool.MaxDisplayBytes, func(n int) any {
 		cp := d
 		cp.Filenames = all[:n]
 		cp.DisplayLimited = n < len(all)
@@ -133,11 +133,11 @@ func capGrepFilesDisplay(d GrepDisplay) GrepDisplay {
 }
 
 func capGrepCountDisplay(d GrepDisplay) GrepDisplay {
-	if len(d.Counts) == 0 || encodedLen(d) <= MaxToolDisplayBytes {
+	if len(d.Counts) == 0 {
 		return d
 	}
 	all := d.Counts
-	kept := fitPrefix(len(all), func(n int) any {
+	kept := tool.FitDisplayPrefix(len(all), tool.MaxDisplayBytes, func(n int) any {
 		cp := d
 		cp.Counts = all[:n]
 		cp.DisplayLimited = n < len(all)
@@ -154,7 +154,6 @@ func capGrepCountDisplay(d GrepDisplay) GrepDisplay {
 func buildGrepContentDisplay(a GrepArgs, rows []string, cut bool, defaultFile string) *GrepDisplay {
 	if len(rows) == 0 {
 		return &GrepDisplay{
-			Kind:      DisplayKindGrep,
 			Mode:      GrepContent,
 			Truncated: cut,
 			NoMatches: !cut,
@@ -263,7 +262,6 @@ func buildGrepContentDisplayFromItems(items []GrepLineItem, cut bool) *GrepDispl
 
 func capGrepContentItems(numFiles, numMatches int, items []GrepLineItem, cut, preLimited bool) *GrepDisplay {
 	d := GrepDisplay{
-		Kind:           DisplayKindGrep,
 		Mode:           GrepContent,
 		NumFiles:       numFiles,
 		NumMatches:     numMatches,
@@ -279,11 +277,11 @@ func capGrepContentItems(numFiles, numMatches int, items []GrepLineItem, cut, pr
 	}
 	if !preLimited && len(items) <= maxGrepDisplayMatches {
 		d.Matches = items
-		if encodedLen(d) <= MaxToolDisplayBytes {
+		if n, ok := tool.EncodedLen(d); ok && n <= tool.MaxDisplayBytes {
 			return &d
 		}
 	}
-	// Fit individual lines within MaxToolDisplayBytes, prioritizing match lines
+	// Fit individual lines within tool.MaxDisplayBytes, prioritizing match lines
 	// over context lines and skipping oversized lines so one huge line never
 	// blocks subsequent matches.
 	chosen := make([]bool, len(items))
@@ -293,13 +291,21 @@ func capGrepContentItems(numFiles, numMatches int, items []GrepLineItem, cut, pr
 	base := d
 	base.DisplayLimited = true
 	base.Matches = nil
-	budget := MaxToolDisplayBytes - encodedLen(base) - len(`,"matches":[]`)
+	baseLen, ok := tool.EncodedLen(base)
+	if !ok {
+		return nil
+	}
+	budget := tool.MaxDisplayBytes - baseLen - len(`,"matches":[]`)
 	used := 0
 	tryPick := func(i int) bool {
 		if chosen[i] || keptCount >= maxGrepDisplayMatches {
 			return false
 		}
-		itemBytes := encodedLen(items[i]) + 1 // +1 for comma separator
+		itemLen, ok := tool.EncodedLen(items[i])
+		if !ok {
+			return false
+		}
+		itemBytes := itemLen + 1 // +1 for comma separator
 		if used+itemBytes > budget {
 			return false
 		}
@@ -333,7 +339,10 @@ func capGrepContentItems(numFiles, numMatches int, items []GrepLineItem, cut, pr
 	d.DisplayLimited = preLimited || len(selected) < len(items)
 	d.Matches = selected
 	// Final exact serialized size verification (dropping trailing non-matches, then matches if needed).
-	for len(d.Matches) > 0 && encodedLen(d) > MaxToolDisplayBytes {
+	for len(d.Matches) > 0 {
+		if n, ok := tool.EncodedLen(d); ok && n <= tool.MaxDisplayBytes {
+			break
+		}
 		d.Matches = d.Matches[:len(d.Matches)-1]
 		d.DisplayLimited = true
 	}
@@ -349,7 +358,7 @@ func capGrepContentItems(numFiles, numMatches int, items []GrepLineItem, cut, pr
 			return nil
 		}
 	}
-	if encodedLen(d) > MaxToolDisplayBytes {
+	if n, ok := tool.EncodedLen(d); !ok || n > tool.MaxDisplayBytes {
 		return nil
 	}
 	return &d
@@ -731,7 +740,7 @@ func formatGrepContent(a GrepArgs, display string, lines []string, matched []boo
 		}
 	}
 	if !any {
-		return "", &GrepDisplay{Kind: DisplayKindGrep, Mode: GrepContent, Truncated: cut, NoMatches: !cut}
+		return "", &GrepDisplay{Mode: GrepContent, Truncated: cut, NoMatches: !cut}
 	}
 	var b strings.Builder
 	collector := newAttachmentDisplayCollector(a)

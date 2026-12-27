@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -84,8 +83,8 @@ func (rt *Router) Search(ctx context.Context, c SearchCall, q SearchQuery) ([]do
 	spec := CallSpec{Owner: c.Owner, Model: c.Model, Thinking: kernel.ThinkingOff, Lease: c.Lease,
 		Tree: c.Tree, Run: c.Run, Root: c.Root, Parent: c.Parent,
 		Purpose: PurposeWebSearch, Search: &SearchRequest{AllowedDomains: q.AllowedDomains, BlockedDomains: q.BlockedDomains}}
-	out, err := rt.RunInternal(ctx, []*schema.Message{schema.UserMessage(q.Text)},
-		InternalRun{Spec: spec, Name: PurposeWebSearch, Instruction: searchInstruction, Direct: true})
+	out, err := rt.RunInternal(ctx, []*llm.Message{llm.UserMessage(q.Text)},
+		InternalRun{Spec: spec, Instruction: searchInstruction, Direct: true})
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +101,7 @@ func (rt *Router) Search(ctx context.Context, c SearchCall, q SearchQuery) ([]do
 // retryableSearchFailure reports a transient upstream search failure
 // carried inside a 200 reply so candidateModel.Generate fails the attempt
 // (keeping its token usage) and triggers retry and channel failover.
-func retryableSearchFailure(spec CallSpec, out *schema.Message) (domain.FailureClass, error) {
+func retryableSearchFailure(spec CallSpec, out *llm.Message) (domain.FailureClass, error) {
 	if spec.Search == nil || out == nil {
 		return "", nil
 	}

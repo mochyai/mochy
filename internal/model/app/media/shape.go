@@ -4,8 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 )
 
@@ -17,7 +16,7 @@ import (
 // protocol adapter handles same-origin preservation vs hoisting. A message
 // never carries both Content and parts. Changed messages are copies; input is
 // not modified.
-func ShapeForModel(input []*schema.Message) []*schema.Message {
+func ShapeForModel(input []*llm.Message) []*llm.Message {
 	out := input
 	copied := false
 	for i, m := range input {
@@ -33,12 +32,12 @@ func ShapeForModel(input []*schema.Message) []*schema.Message {
 	return out
 }
 
-func shapeMessage(m *schema.Message) (*schema.Message, bool) {
+func shapeMessage(m *llm.Message) (*llm.Message, bool) {
 	if m == nil {
 		return m, false
 	}
 	switch {
-	case m.Role == schema.Tool:
+	case m.Role == llm.Tool:
 		return m, false
 	case isInputRole(m.Role) && len(m.UserInputMultiContent) > 0:
 		c := *m
@@ -52,17 +51,17 @@ func shapeMessage(m *schema.Message) (*schema.Message, bool) {
 		c := *m
 		c.Content, c.UserInputMultiContent = joinInput(m), nil
 		return &c, true
-	case m.Role == schema.Assistant && slices.ContainsFunc(m.AssistantGenMultiContent, func(p schema.MessageOutputPart) bool { return p.Image != nil }):
+	case m.Role == llm.Assistant && slices.ContainsFunc(m.AssistantGenMultiContent, func(p llm.MessageOutputPart) bool { return p.Image != nil }):
 		if m.Content == "" {
 			return m, false
 		}
 		c := *m
-		hasText := slices.ContainsFunc(m.AssistantGenMultiContent, func(p schema.MessageOutputPart) bool {
-			return p.Type == schema.ChatMessagePartTypeText && p.Text != ""
+		hasText := slices.ContainsFunc(m.AssistantGenMultiContent, func(p llm.MessageOutputPart) bool {
+			return p.Type == llm.ChatMessagePartTypeText && p.Text != ""
 		})
 		if !hasText {
-			c.AssistantGenMultiContent = append([]schema.MessageOutputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: m.Content},
+			c.AssistantGenMultiContent = append([]llm.MessageOutputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: m.Content},
 			}, m.AssistantGenMultiContent...)
 		}
 		c.Content = ""
@@ -71,22 +70,22 @@ func shapeMessage(m *schema.Message) (*schema.Message, bool) {
 	return m, false
 }
 
-func hasNonText(ps []schema.MessageInputPart) bool {
-	return slices.ContainsFunc(ps, func(p schema.MessageInputPart) bool { return p.Type != schema.ChatMessagePartTypeText })
+func hasNonText(ps []llm.MessageInputPart) bool {
+	return slices.ContainsFunc(ps, func(p llm.MessageInputPart) bool { return p.Type != llm.ChatMessagePartTypeText })
 }
 
-func isInputRole(r schema.RoleType) bool {
-	return r == schema.User || r == msg.RoleDeveloper
+func isInputRole(r llm.RoleType) bool {
+	return r == llm.User || r == msg.RoleDeveloper
 }
 
 // joinInput is Content when set, else the text parts joined.
-func joinInput(m *schema.Message) string {
+func joinInput(m *llm.Message) string {
 	if m.Content != "" {
 		return m.Content
 	}
 	var b strings.Builder
 	for _, p := range m.UserInputMultiContent {
-		if p.Type == schema.ChatMessagePartTypeText {
+		if p.Type == llm.ChatMessagePartTypeText {
 			b.WriteString(p.Text)
 		}
 	}

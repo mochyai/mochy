@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"strings"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -91,7 +89,7 @@ func useResultText(info environmentInfo) string {
 
 // envTool is a tool that either answers or parks on a question.
 type envTool struct {
-	info   *schema.ToolInfo
+	info   *llm.ToolInfo
 	traits tool.Traits
 	run    func(ctx context.Context, sc toolrt.Scope, args string) (envOut, error)
 }
@@ -104,12 +102,12 @@ type envOut struct {
 	events []runevent.Event
 }
 
-func (t envTool) Info(context.Context) (*schema.ToolInfo, error) { return t.info, nil }
-func (t envTool) Traits() tool.Traits                            { return t.traits }
+func (t envTool) Info(context.Context) (*llm.ToolInfo, error) { return t.info, nil }
+func (t envTool) Traits() tool.Traits                         { return t.traits }
 
 // InvokableRun runs only with a Scope; a parked call's text is empty, as
 // the loop rebuilds the messages from history.
-func (t envTool) InvokableRun(ctx context.Context, args string, opts ...einotool.Option) (string, error) {
+func (t envTool) InvokableRun(ctx context.Context, args string, opts ...llm.ToolOption) (string, error) {
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {
 		return "", toolbase.ErrNoScope
@@ -119,7 +117,7 @@ func (t envTool) InvokableRun(ctx context.Context, args string, opts ...einotool
 }
 
 var (
-	_ einotool.InvokableTool = envTool{}
+	_ llm.InvokableTool      = envTool{}
 	_ toolbase.SettledRunner = envTool{}
 )
 
@@ -189,17 +187,17 @@ type environmentArgs struct {
 	Scope         string `json:"scope"`
 }
 
-func environmentToolInfo(hasSandbox bool) *schema.ToolInfo {
+func environmentToolInfo(hasSandbox bool) *llm.ToolInfo {
 	if !hasSandbox {
-		return toolbase.Info(domain.ToolEnvironment, "List paired user machines or switch the active execution environment. Reuse the current environment unless the user asks for another.", map[string]*schema.ParameterInfo{
-			"action":         {Type: schema.String, Enum: []string{"list", "switch"}, Desc: "list inspects the current (or predicted default) target and paired user machines. switch selects a user_machine (may ask the user for approval)."},
+		return toolbase.Info(domain.ToolEnvironment, "List paired user machines or switch the active execution environment. Reuse the current environment unless the user asks for another.", map[string]*llm.ParameterInfo{
+			"action":         {Type: llm.String, Enum: []string{"list", "switch"}, Desc: "list inspects the current (or predicted default) target and paired user machines. switch selects a user_machine (may ask the user for approval)."},
 			"environment_id": toolbase.Str("Environment ID from list. Required for switch; optional for list to inspect one environment."),
 		}, "action")
 	}
-	return toolbase.Info(domain.ToolEnvironment, "List execution environments, switch to an existing one, or create a temporary sandbox. Reuse the current environment unless the user asks for another or the task requires isolation.", map[string]*schema.ParameterInfo{
-		"action":         {Type: schema.String, Enum: []string{"list", "switch", "create"}, Desc: "list inspects the current (or predicted default) target and discoverable environments without starting a machine. switch selects an environment (user_machine may ask the user for approval). create starts and selects a new temporary sandbox only for isolation or when requested."},
+	return toolbase.Info(domain.ToolEnvironment, "List execution environments, switch to an existing one, or create a temporary sandbox. Reuse the current environment unless the user asks for another or the task requires isolation.", map[string]*llm.ParameterInfo{
+		"action":         {Type: llm.String, Enum: []string{"list", "switch", "create"}, Desc: "list inspects the current (or predicted default) target and discoverable environments without starting a machine. switch selects an environment (user_machine may ask the user for approval). create starts and selects a new temporary sandbox only for isolation or when requested."},
 		"environment_id": toolbase.Str("Environment ID from list. Required for switch; optional for list to inspect one environment."),
-		"scope":          {Type: schema.String, Enum: []string{"session", "all"}, Desc: `For list without environment_id: "session" (default) lists this session's environments, shared workspaces, and paired user machines; "all" also includes environments from your other sessions.`},
+		"scope":          {Type: llm.String, Enum: []string{"session", "all"}, Desc: `For list without environment_id: "session" (default) lists this session's environments, shared workspaces, and paired user machines; "all" also includes environments from your other sessions.`},
 	}, "action")
 }
 

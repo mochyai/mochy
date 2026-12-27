@@ -266,7 +266,7 @@ func TestMidStreamFailureIsRetried(t *testing.T) {
 	}
 }
 
-// failoverPaths runs a call through each of eino's failover paths: a chat
+// failoverPaths runs a call through each failover path: a chat
 // run streams, an internal one generates.
 var failoverPaths = []struct {
 	name   string

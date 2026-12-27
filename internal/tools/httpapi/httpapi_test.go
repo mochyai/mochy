@@ -8,11 +8,9 @@ import (
 	"slices"
 	"testing"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app"
@@ -103,15 +101,15 @@ type stubTool struct {
 	name, group string
 }
 
-func (s stubTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: s.name, Desc: s.name}, nil
+func (s stubTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: s.name, Desc: s.name}, nil
 }
 
 func (s stubTool) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: s.group}
 }
 
-func (stubTool) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (stubTool) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	return "", nil
 }
 

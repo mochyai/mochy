@@ -13,12 +13,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cloudwego/eino/schema"
 	"golang.org/x/sync/errgroup"
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -63,7 +63,7 @@ func copyTool(d Deps) toolrt.Tool {
 		dstDesc = "Destination path in the active environment or space:/<path>."
 	}
 	return toolbase.NewOutcomeTool(
-		toolbase.Info(domain.ToolCopy, copyDesc(hasSpace), map[string]*schema.ParameterInfo{
+		toolbase.Info(domain.ToolCopy, copyDesc(hasSpace), map[string]*llm.ParameterInfo{
 			"source":               toolbase.Str(srcDesc),
 			"dest":                 toolbase.Str(dstDesc),
 			domain.RunInBackground: toolbase.Boolean("Start in the background immediately. Use for large transfers."),

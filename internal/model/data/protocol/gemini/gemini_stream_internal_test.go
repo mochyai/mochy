@@ -13,8 +13,7 @@ import (
 	"testing/iotest"
 	"unicode/utf8"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"google.golang.org/genai"
 
 	"github.com/mochyai/mochy/internal/model/app"
@@ -25,10 +24,10 @@ import (
 // geminiRun feeds events to a stream as the pump would: each until one
 // fails, then the body's clean end. It returns the frames, their join, the
 // error that ended the stream, and whether the reply was whole.
-func geminiRun(t *testing.T, searching bool, events ...string) ([]*schema.Message, *schema.Message, error, bool) {
+func geminiRun(t *testing.T, searching bool, events ...string) ([]*llm.Message, *llm.Message, error, bool) {
 	t.Helper()
-	var frames []*schema.Message
-	s := &geminiStream{emit: func(m *schema.Message) { frames = append(frames, m) }, searching: searching}
+	var frames []*llm.Message
+	s := &geminiStream{emit: func(m *llm.Message) { frames = append(frames, m) }, searching: searching}
 	var err error
 	for _, e := range events {
 		if _, err = s.handle([]byte(e)); err != nil {
@@ -39,10 +38,10 @@ func geminiRun(t *testing.T, searching bool, events ...string) ([]*schema.Messag
 	if err == nil {
 		whole = s.eof()
 	}
-	out := &schema.Message{}
+	out := &llm.Message{}
 	if len(frames) > 0 {
 		var cerr error
-		if out, cerr = schema.ConcatMessages(frames); cerr != nil {
+		if out, cerr = llm.ConcatMessages(frames); cerr != nil {
 			t.Fatalf("frames do not join: %v", cerr)
 		}
 	}
@@ -50,7 +49,7 @@ func geminiRun(t *testing.T, searching bool, events ...string) ([]*schema.Messag
 }
 
 // geminiWhole reads body as a whole reply of a client that searches or not.
-func geminiWhole(t *testing.T, searching bool, body string) (*schema.Message, error) {
+func geminiWhole(t *testing.T, searching bool, body string) (*llm.Message, error) {
 	t.Helper()
 	var top geminiTop
 	if err := json.Unmarshal([]byte(body), &top); err != nil {
@@ -457,11 +456,11 @@ func TestGeminiGroundingSpellings(t *testing.T) {
 func TestGeminiReasoningJoins(t *testing.T) {
 	_, out, err, _ := geminiRun(t, false, gParts("", gThought("Hel", "")), gParts("", gThought("lo", ""), gThought(" there", "")),
 		gParts("STOP", gText("a", ""), gText("b", "")))
-	if err != nil || out.ReasoningContent != "Hello there" || out.Content != "ab" || len(out.MultiContent) != 0 {
+	if err != nil || out.ReasoningContent != "Hello there" || out.Content != "ab" {
 		t.Fatalf("%v %+v", err, out)
 	}
 	got, err := geminiWhole(t, false, gParts("STOP", gThought("one", ""), gThought("two", ""), gText("a", ""), gText("b", "")))
-	if err != nil || got.ReasoningContent != "onetwo" || got.Content != "ab" || len(got.MultiContent) != 0 {
+	if err != nil || got.ReasoningContent != "onetwo" || got.Content != "ab" {
 		t.Fatalf("whole: %v %+v", err, got)
 	}
 }
@@ -481,14 +480,14 @@ func TestGeminiStreamInput(t *testing.T) {
 
 // geminiPump reads body through the pump as a stream does, returning the
 // frames and the error that ended the stream (nil at a whole reply).
-func geminiPump(t *testing.T, body io.Reader) ([]*schema.Message, error) {
+func geminiPump(t *testing.T, body io.Reader) ([]*llm.Message, error) {
 	t.Helper()
 	raw := &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": {"text/event-stream"}},
 		Body:       io.NopCloser(body),
 	}
-	sr, err := codec.OpenStream(t.Context(), raw, &einomodel.Config{}, "gemini", func(emit func(*schema.Message)) codec.EventRow {
+	sr, err := codec.OpenStream(raw, "gemini", func(emit func(*llm.Message)) codec.EventRow {
 		s := &geminiStream{emit: emit}
 		return codec.EventRow{Handle: s.handle, EOF: s.eof}
 	})
@@ -496,7 +495,7 @@ func geminiPump(t *testing.T, body io.Reader) ([]*schema.Message, error) {
 		return nil, err
 	}
 	defer sr.Close()
-	var frames []*schema.Message
+	var frames []*llm.Message
 	for {
 		m, err := sr.Recv()
 		if err == io.EOF {
@@ -525,7 +524,7 @@ func TestGeminiStreamFraming(t *testing.T) {
 	if err != nil || len(frames) != 3 {
 		t.Fatalf("a byte order mark first: %v %+v", err, frames)
 	}
-	out, cerr := schema.ConcatMessages(frames)
+	out, cerr := llm.ConcatMessages(frames)
 	if cerr != nil || out.Content != "end" || out.ResponseMeta.Usage == nil || out.ResponseMeta.Usage.PromptTokens != 7 {
 		t.Fatalf("a byte order mark first: %v %+v", cerr, out)
 	}

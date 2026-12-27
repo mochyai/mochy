@@ -8,9 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -33,7 +32,7 @@ const defaultMaxRefImages = 4
 // ImageModelRunner invokes an image-capable model through model routing.
 // model/app.Router satisfies it.
 type ImageModelRunner interface {
-	RunInternal(ctx context.Context, messages []*schema.Message, r modelapp.InternalRun) ([]*schema.Message, error)
+	RunInternal(ctx context.Context, messages []*llm.Message, r modelapp.InternalRun) ([]*llm.Message, error)
 }
 
 // ImageModelSettings reads the owner's global default image model key.
@@ -133,7 +132,7 @@ func generateImageTool(d ImageDeps) toolrt.Tool {
 		refDesc = "Optional reference image handles (attachment:/<node_id>/<n>, or active-environment/space:/ paths when file tools are enabled)"
 	}
 	return toolbase.NewOutcomeTool(
-		toolbase.Info(ToolGenerateImage, generateImageDesc(hasSpace), map[string]*schema.ParameterInfo{
+		toolbase.Info(ToolGenerateImage, generateImageDesc(hasSpace), map[string]*llm.ParameterInfo{
 			"prompt":           toolbase.Str("Detailed prompt describing the image to generate or edit"),
 			"model":            toolbase.Str("Optional image model ID or name from the available image models listed in context; omit to use the default"),
 			"reference_images": toolbase.Strs(refDesc),
@@ -214,9 +213,8 @@ func runGenerateImage(ctx context.Context, d ImageDeps, maxCalls int, sc toolrt.
 		Model:       entry.ID,
 		ImageParams: params,
 	}
-	replies, err := d.Runner.RunInternal(ctx, []*schema.Message{userMsg}, modelapp.InternalRun{
+	replies, err := d.Runner.RunInternal(ctx, []*llm.Message{userMsg}, modelapp.InternalRun{
 		Spec:   spec,
-		Name:   modelapp.PurposeImageTool,
 		Direct: true,
 	})
 	if err != nil {
@@ -286,14 +284,14 @@ func formatImageGenRunError(entry *modelapp.ModelEntry, available []modelapp.Mod
 	return fmt.Errorf("image generation failed (%s): %w", modelapp.ModelDisplayKey(entry), err)
 }
 
-func buildImageGenPromptMessage(prompt string, refParts []schema.MessageInputPart) *schema.Message {
+func buildImageGenPromptMessage(prompt string, refParts []llm.MessageInputPart) *llm.Message {
 	if len(refParts) == 0 {
-		return schema.UserMessage(prompt)
+		return llm.UserMessage(prompt)
 	}
-	parts := make([]schema.MessageInputPart, 0, 1+len(refParts))
-	parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: prompt})
+	parts := make([]llm.MessageInputPart, 0, 1+len(refParts))
+	parts = append(parts, llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: prompt})
 	parts = append(parts, refParts...)
-	return &schema.Message{Role: schema.User, UserInputMultiContent: parts}
+	return &llm.Message{Role: llm.User, UserInputMultiContent: parts}
 }
 
 func buildImageGenOutcome(
@@ -301,7 +299,7 @@ func buildImageGenOutcome(
 	prompt string,
 	params modeldomain.ImageParams,
 	refs []string,
-	reply *schema.Message,
+	reply *llm.Message,
 	generated []storedGeneratedImage,
 ) (toolrt.Outcome, error) {
 	meta := modelapp.ImageReplyOf(reply)
@@ -322,8 +320,8 @@ func buildImageGenOutcome(
 		fmt.Fprintf(&b, "\nModel note: %s", text)
 	}
 	b.WriteString("\nImages:")
-	parts := make([]schema.ToolOutputPart, 0, 1+len(generated))
-	parts = append(parts, schema.ToolOutputPart{Type: schema.ToolPartTypeText})
+	parts := make([]llm.ToolOutputPart, 0, 1+len(generated))
+	parts = append(parts, llm.ToolOutputPart{Type: llm.ToolPartTypeText})
 	for i, g := range generated {
 		fmt.Fprintf(&b, "\n- %s (%s)", wire.PendingAttachmentRef(i), g.mime)
 		parts = append(parts, msg.ToolImagePart(g.key, g.mime))
@@ -341,7 +339,7 @@ func buildImageGenOutcome(
 		return toolrt.Outcome{}, fmt.Errorf("encode image_gen display: %w", err)
 	}
 	return toolrt.Outcome{
-		Result:  &schema.ToolResult{Parts: parts},
+		Result:  &llm.ToolResult{Parts: parts},
 		Display: displayBytes,
 	}, nil
 }

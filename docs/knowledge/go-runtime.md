@@ -47,7 +47,7 @@ net/http、transport、panic、测试环境相关的事实。路径相对仓库�
 
 - 事实：sonic 的解析器放在 `sync.Pool` 里，每个约 2MB，靠 GC 的 victim 缓存多活一轮，看起来像一次性涨了 20MB。sonic 只在 `!go1.27` 的构建条件下编译。另外，进程 RSS 里约 40MB 是二进制本身的文件页。
 - 后果：拿 RSS 或者一次 heap profile 判断内存增长，会把这两项误判成泄漏。
-- 我们的处理：没有代码处理。sonic 是 eino 带进来的间接依赖（`go.mod`）。判断内存增长时排除这两项。
+- 我们的处理：没有代码处理。sonic 曾是 eino 带进来的间接依赖，改用纯标准库 `internal/llm` 后已从 `go.mod` 移除；若排查历史 profile 或重新引入时，判断内存增长须排除这两项。
 - 适用：sonic v1.15，2026-10 heap profile 实测。
 
 ### 小文件密集的存储先耗尽 inode

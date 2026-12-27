@@ -9,47 +9,37 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
 // claudeRequest is the request for in and the canonical prefix digest to stamp
-// on any thinking reply it produces. The callback input comes back even when
-// the request cannot be built, so the failure is reported as the call's.
-func (m *claudeModel) claudeRequest(in []*schema.Message, opts []einomodel.Option) (anthropic.MessageNewParams, *einomodel.CallbackInput, string, error) {
-	o := einomodel.GetCommonOptions(&einomodel.Options{Tools: m.tools}, opts...)
+// on any thinking reply it produces.
+func (m *claudeModel) claudeRequest(in []*llm.Message, opts []llm.ModelOption) (anthropic.MessageNewParams, string, error) {
+	o := llm.GetCommonOptions(&llm.Options{Tools: m.tools}, opts...)
 	// The model is the candidate's: its origin stamps the reply, and the
 	// thinking goes back only to it.
-	conf := &einomodel.Config{Model: m.cfg.Upstream}
-	cb := &einomodel.CallbackInput{Messages: in, Tools: o.Tools, ToolChoice: o.ToolChoice, Config: conf}
-	p, prefix, err := m.build(in, o, conf)
-	return p, cb, prefix, err
-}
-
-func (m *claudeModel) build(in []*schema.Message, o *einomodel.Options, conf *einomodel.Config) (anthropic.MessageNewParams, string, error) {
-	p := anthropic.MessageNewParams{Model: anthropic.Model(conf.Model)}
+	p := anthropic.MessageNewParams{Model: anthropic.Model(m.cfg.Upstream)}
 	// The router's budget wins: a window rejection retries with a smaller
 	// MaxOutput (claudeFit), which a call's own option must not undo.
 	switch {
 	case m.cfg.MaxOutput > 0:
-		conf.MaxTokens = m.cfg.MaxOutput
+		p.MaxTokens = int64(m.cfg.MaxOutput)
 	case o.MaxTokens != nil:
-		conf.MaxTokens = *o.MaxTokens
+		p.MaxTokens = int64(*o.MaxTokens)
 	default:
-		conf.MaxTokens = claudeDefaultMaxOutput(m.cfg.Caps.Limits.MaxOutput)
+		p.MaxTokens = int64(claudeDefaultMaxOutput(m.cfg.Caps.Limits.MaxOutput))
 	}
-	p.MaxTokens = int64(conf.MaxTokens)
 	if o.Temperature != nil {
-		p.Temperature, conf.Temperature = param.NewOpt(float64(*o.Temperature)), *o.Temperature
+		p.Temperature = param.NewOpt(float64(*o.Temperature))
 	}
 	if o.TopP != nil {
-		p.TopP, conf.TopP = param.NewOpt(float64(*o.TopP)), *o.TopP
+		p.TopP = param.NewOpt(float64(*o.TopP))
 	}
 	if len(o.Stop) > 0 {
-		p.StopSequences, conf.Stop = o.Stop, o.Stop
+		p.StopSequences = o.Stop
 	}
 	var err error
 	if p.Tools, err = claudeTools(o.Tools); err != nil {
@@ -141,9 +131,10 @@ func claudeMarkLast(blocks []anthropic.ContentBlockParamUnion) {
 }
 
 // claudeTools is the request's client tools, built fresh for each request:
-// input_schema carries the top level's properties and required, as the
-// old system did, and is an empty object for a tool without parameters.
-func claudeTools(tools []*schema.ToolInfo) ([]anthropic.ToolUnionParam, error) {
+// input_schema carries the top level's properties (as *llm.OrderedSchemas to
+// preserve property order) and required, as the old system did, and is an
+// empty object for a tool without parameters.
+func claudeTools(tools []*llm.ToolInfo) ([]anthropic.ToolUnionParam, error) {
 	var out []anthropic.ToolUnionParam
 	for _, t := range tools {
 		if t == nil {
@@ -166,17 +157,17 @@ func claudeTools(tools []*schema.ToolInfo) ([]anthropic.ToolUnionParam, error) {
 // claudeToolChoice maps a call's tool choice: forbidden is none, allowed
 // is auto (the API has no allowed list), forced is the one tool named or
 // the only tool, else any.
-func claudeToolChoice(c schema.ToolChoice, allowed []string, tools []anthropic.ToolUnionParam) (anthropic.ToolChoiceUnionParam, error) {
+func claudeToolChoice(c llm.ToolChoice, allowed []string, tools []anthropic.ToolUnionParam) (anthropic.ToolChoiceUnionParam, error) {
 	switch c {
-	case schema.ToolChoiceForbidden:
+	case llm.ToolChoiceForbidden:
 		none := anthropic.NewToolChoiceNoneParam()
 		return anthropic.ToolChoiceUnionParam{OfNone: &none}, nil
-	case schema.ToolChoiceAllowed:
+	case llm.ToolChoiceAllowed:
 		if len(allowed) > 0 {
 			return anthropic.ToolChoiceUnionParam{}, errors.New("protocol: the Messages API takes no allowed tool names")
 		}
 		return anthropic.ToolChoiceUnionParam{OfAuto: &anthropic.ToolChoiceAutoParam{}}, nil
-	case schema.ToolChoiceForced:
+	case llm.ToolChoiceForced:
 		name := ""
 		switch {
 		case len(allowed) > 1:
@@ -212,14 +203,14 @@ func claudeHasTool(tools []anthropic.ToolUnionParam, name string) bool {
 // system messages into one; empty messages (zero content blocks after stripping
 // foreign/invalidated thinking or zero-length text) are skipped without merging
 // ordinary adjacent user messages.
-func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, params domain.DialectParams) (
+func claudeMessages(in []*llm.Message, tools []anthropic.ToolUnionParam, params domain.DialectParams) (
 	[]anthropic.TextBlockParam, []anthropic.MessageParam, string, error) {
 	if len(in) == 0 {
 		return nil, nil, "", errors.New("input is empty")
 	}
 	sawSystem := false
 	first := 0
-	for first < len(in) && (in[first] == nil || in[first].Role == schema.System) {
+	for first < len(in) && (in[first] == nil || in[first].Role == llm.System) {
 		if in[first] != nil {
 			sawSystem = true
 		}
@@ -231,7 +222,7 @@ func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, para
 		}
 		return nil, nil, "", errors.New("input is empty")
 	}
-	if in[first].Role != schema.User && in[first].Role != codec.RoleDeveloper {
+	if in[first].Role != llm.User && in[first].Role != codec.RoleDeveloper {
 		return nil, nil, "", errors.New("first non-system message should be user message")
 	}
 	var system []anthropic.TextBlockParam
@@ -244,7 +235,7 @@ func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, para
 	// Prepare each non-nil message once so Pass 1 (prefix verification) and
 	// Pass 2 (wire assembly) share the exact same converted blocks.
 	type preparedMsg struct {
-		msg         *schema.Message
+		msg         *llm.Message
 		plain       []anthropic.ContentBlockParamUnion
 		skeleton    []anthropic.ContentBlockParamUnion
 		hasSkeleton bool
@@ -263,7 +254,7 @@ func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, para
 			msg:   m,
 			plain: append(content, claudeCalls(m.ToolCalls)...),
 		}
-		if m.Role == schema.Assistant {
+		if m.Role == llm.Assistant {
 			if ordered, ok := claudeOrderedParts(m); ok {
 				pm.plain = ordered
 			}
@@ -285,7 +276,7 @@ func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, para
 			pending = nil
 		}
 	}
-	appendToHasher := func(role schema.RoleType, blocks []anthropic.ContentBlockParamUnion) {
+	appendToHasher := func(role llm.RoleType, blocks []anthropic.ContentBlockParamUnion) {
 		if len(blocks) == 0 {
 			return
 		}
@@ -300,7 +291,7 @@ func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, para
 	}
 	for i, pm := range prep {
 		m := pm.msg
-		if m.Role == schema.Assistant {
+		if m.Role == llm.Assistant {
 			stored, _ := m.Extra[claudePrefixKey].(string)
 			lost := claudeLost(m)
 			if stored != "" || lost {
@@ -323,7 +314,7 @@ func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, para
 			}
 		}
 		blocks := pm.plain
-		if m.Role == schema.Assistant && i >= from && pm.hasSkeleton {
+		if m.Role == llm.Assistant && i >= from && pm.hasSkeleton {
 			blocks = pm.skeleton
 			usedSkeletonBefore = true
 		}
@@ -338,7 +329,7 @@ func claudeMessages(in []*schema.Message, tools []anthropic.ToolUnionParam, para
 	for i, pm := range prep {
 		m := pm.msg
 		blocks := pm.plain
-		if m.Role == schema.Assistant && i >= from {
+		if m.Role == llm.Assistant && i >= from {
 			if pm.hasSkeleton {
 				blocks = pm.skeleton
 			} else if sig, _ := m.Extra[claudeSignature].(string); sig != "" && m.ReasoningContent != "" {
@@ -372,11 +363,11 @@ func canMergeClaude(mp, prev anthropic.MessageParam) bool {
 		(mp.Role == anthropic.MessageParamRoleSystem && prev.Role == anthropic.MessageParamRoleSystem)
 }
 
-func claudeMessageParam(role schema.RoleType, blocks []anthropic.ContentBlockParamUnion) anthropic.MessageParam {
+func claudeMessageParam(role llm.RoleType, blocks []anthropic.ContentBlockParamUnion) anthropic.MessageParam {
 	switch role {
-	case schema.Assistant:
+	case llm.Assistant:
 		return anthropic.NewAssistantMessage(blocks...)
-	case schema.System:
+	case llm.System:
 		return anthropic.MessageParam{Role: anthropic.MessageParamRoleSystem, Content: blocks}
 	}
 	return anthropic.NewUserMessage(blocks...)
@@ -398,29 +389,29 @@ func claudeResults(mp anthropic.MessageParam) bool {
 // claudeContent is a message's content blocks: its input parts, its
 // output parts (reasoning parts skipped: their signatures are bound to no
 // origin or endpoint, and the API takes only its own), or its text.
-func claudeContent(m *schema.Message) ([]anthropic.ContentBlockParamUnion, error) {
+func claudeContent(m *llm.Message) ([]anthropic.ContentBlockParamUnion, error) {
 	switch {
 	case len(m.UserInputMultiContent) > 0 && len(m.AssistantGenMultiContent) > 0:
 		return nil, errors.New("a message cannot contain both UserInputMultiContent and AssistantGenMultiContent")
 	case len(m.UserInputMultiContent) > 0:
 		switch m.Role {
-		case schema.Tool:
+		case llm.Tool:
 			return claudeToolResult(m.ToolCallID, m.UserInputMultiContent)
-		case schema.User, codec.RoleDeveloper:
+		case llm.User, codec.RoleDeveloper:
 			return claudeInputParts(m.UserInputMultiContent)
 		}
 		return nil, fmt.Errorf("user input multi content only support user role, got %s", m.Role)
 	case len(m.AssistantGenMultiContent) > 0:
-		if m.Role != schema.Assistant {
+		if m.Role != llm.Assistant {
 			return nil, fmt.Errorf("assistant gen multi content only support assistant role, got %s", m.Role)
 		}
 		return claudeOutputParts(m.AssistantGenMultiContent)
-	case m.Role == schema.Tool && m.Content == "":
+	case m.Role == llm.Tool && m.Content == "":
 		// A result with no output still answers its call; the API takes a
 		// result without content, never an empty text block.
 		return []anthropic.ContentBlockParamUnion{{OfToolResult: &anthropic.ToolResultBlockParam{
 			ToolUseID: m.ToolCallID, IsError: param.NewOpt(false)}}}, nil
-	case m.Role == schema.Tool:
+	case m.Role == llm.Tool:
 		return []anthropic.ContentBlockParamUnion{anthropic.NewToolResultBlock(m.ToolCallID, m.Content, false)}, nil
 	case m.Content != "":
 		return []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(m.Content)}, nil
@@ -428,16 +419,16 @@ func claudeContent(m *schema.Message) ([]anthropic.ContentBlockParamUnion, error
 	return nil, nil
 }
 
-func claudeInputParts(parts []schema.MessageInputPart) ([]anthropic.ContentBlockParamUnion, error) {
+func claudeInputParts(parts []llm.MessageInputPart) ([]anthropic.ContentBlockParamUnion, error) {
 	var out []anthropic.ContentBlockParamUnion
 	for _, p := range parts {
 		switch p.Type {
-		case schema.ChatMessagePartTypeText:
+		case llm.ChatMessagePartTypeText:
 			if p.Text == "" {
 				continue
 			}
 			out = append(out, anthropic.NewTextBlock(p.Text))
-		case schema.ChatMessagePartTypeImageURL:
+		case llm.ChatMessagePartTypeImageURL:
 			if p.Image == nil {
 				return nil, errors.New("image field must not be nil when Type is ChatMessagePartTypeImageURL in user message")
 			}
@@ -453,16 +444,16 @@ func claudeInputParts(parts []schema.MessageInputPart) ([]anthropic.ContentBlock
 	return out, nil
 }
 
-func claudeOutputParts(parts []schema.MessageOutputPart) ([]anthropic.ContentBlockParamUnion, error) {
+func claudeOutputParts(parts []llm.MessageOutputPart) ([]anthropic.ContentBlockParamUnion, error) {
 	var out []anthropic.ContentBlockParamUnion
 	for _, p := range parts {
 		switch p.Type {
-		case schema.ChatMessagePartTypeText:
+		case llm.ChatMessagePartTypeText:
 			if p.Text == "" {
 				continue
 			}
 			out = append(out, anthropic.NewTextBlock(p.Text))
-		case schema.ChatMessagePartTypeImageURL:
+		case llm.ChatMessagePartTypeImageURL:
 			if p.Image == nil {
 				return nil, errors.New("image field must not be nil when Type is ChatMessagePartTypeImageURL in assistant message")
 			}
@@ -471,7 +462,7 @@ func claudeOutputParts(parts []schema.MessageOutputPart) ([]anthropic.ContentBlo
 				return nil, err
 			}
 			out = append(out, b)
-		case schema.ChatMessagePartTypeReasoning:
+		case llm.ChatMessagePartTypeReasoning:
 		default:
 			return nil, fmt.Errorf("anthropic message type not supported: %s", p.Type)
 		}
@@ -480,16 +471,16 @@ func claudeOutputParts(parts []schema.MessageOutputPart) ([]anthropic.ContentBlo
 }
 
 // claudeToolResult is one result with its text and images.
-func claudeToolResult(callID string, parts []schema.MessageInputPart) ([]anthropic.ContentBlockParamUnion, error) {
+func claudeToolResult(callID string, parts []llm.MessageInputPart) ([]anthropic.ContentBlockParamUnion, error) {
 	r := &anthropic.ToolResultBlockParam{ToolUseID: callID}
 	for _, p := range parts {
 		switch p.Type {
-		case schema.ChatMessagePartTypeText:
+		case llm.ChatMessagePartTypeText:
 			if p.Text == "" {
 				continue
 			}
 			r.Content = append(r.Content, anthropic.ToolResultBlockParamContentUnion{OfText: &anthropic.TextBlockParam{Text: p.Text}})
-		case schema.ChatMessagePartTypeImageURL:
+		case llm.ChatMessagePartTypeImageURL:
 			if p.Image == nil {
 				return nil, errors.New("image field must not be nil when Type is ChatMessagePartTypeImageURL in tool message")
 			}
@@ -506,7 +497,7 @@ func claudeToolResult(callID string, parts []schema.MessageInputPart) ([]anthrop
 }
 
 // claudeImage is an image by URL, or as raw base64 with its MIME type.
-func claudeImage(c schema.MessagePartCommon) (anthropic.ContentBlockParamUnion, error) {
+func claudeImage(c llm.MessagePartCommon) (anthropic.ContentBlockParamUnion, error) {
 	switch {
 	case c.URL != nil && *c.URL != "":
 		return anthropic.NewImageBlock(anthropic.URLImageSourceParam{URL: *c.URL}), nil
@@ -524,7 +515,7 @@ func claudeImage(c schema.MessagePartCommon) (anthropic.ContentBlockParamUnion, 
 
 // claudeCalls is a reply's tool calls, their arguments sent as they are
 // ({} for none).
-func claudeCalls(calls []schema.ToolCall) []anthropic.ContentBlockParamUnion {
+func claudeCalls(calls []llm.ToolCall) []anthropic.ContentBlockParamUnion {
 	var out []anthropic.ContentBlockParamUnion
 	for _, c := range calls {
 		out = append(out, claudeCall(c))
@@ -532,7 +523,7 @@ func claudeCalls(calls []schema.ToolCall) []anthropic.ContentBlockParamUnion {
 	return out
 }
 
-func claudeCall(c schema.ToolCall) anthropic.ContentBlockParamUnion {
+func claudeCall(c llm.ToolCall) anthropic.ContentBlockParamUnion {
 	args := c.Function.Arguments
 	if args == "" {
 		args = "{}"

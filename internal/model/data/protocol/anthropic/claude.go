@@ -15,13 +15,10 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
-	"github.com/cloudwego/eino/callbacks"
-	"github.com/cloudwego/eino/components"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 )
@@ -77,14 +74,14 @@ type claudeModel struct {
 	// schema is the reply's structured output schema, read when the
 	// client is built so a bad one fails over.
 	schema map[string]any
-	tools  []*schema.ToolInfo
+	tools  []*llm.ToolInfo
 }
 
 // newClaude builds the client. The service is built directly, not through
 // the SDK's client, which reads the environment; the SDK does not retry
 // (the call does), and the base is always given. Thinking, effort and the
 // channel's params are fields of every request, Generate's and Stream's.
-func newClaude(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomodel.ToolCallingChatModel, error) {
+func newClaude(_ context.Context, cfg app.ModelConfig, hc *http.Client) (llm.ToolCallingChatModel, error) {
 	if cfg.Upstream == "" {
 		return nil, errors.New("protocol: the Messages API needs a model")
 	}
@@ -113,22 +110,16 @@ func newClaude(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomod
 	return m, nil
 }
 
-func (m *claudeModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *claudeModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	c := *m
 	c.tools = tools
 	return &c, nil
 }
 
-// IsCallbacksEnabled: the client reports its own start and end, once per
-// call, as the SDK clients of the other rows do.
-func (m *claudeModel) IsCallbacksEnabled() bool { return true }
-
-func (m *claudeModel) GetType() string { return "Claude" }
-
 // Generate is a collected Stream: the SDK refuses a non-streamed request
 // whose output budget may take over ten minutes, which every current
 // model's is, and the stream reports the same reply and usage.
-func (m *claudeModel) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (m *claudeModel) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	sr, err := m.Stream(ctx, in, opts...)
 	if err != nil {
 		return nil, err
@@ -138,11 +129,11 @@ func (m *claudeModel) Generate(ctx context.Context, in []*schema.Message, opts .
 
 // collectStream joins a reply's chunks. A reply that fails after billing
 // reports its usage with the error, for the attempt to settle once.
-func collectStream(sr *schema.StreamReader[*schema.Message]) (*schema.Message, error) {
+func collectStream(sr *llm.StreamReader[*llm.Message]) (*llm.Message, error) {
 	defer sr.Close()
 	var (
-		chunks   []*schema.Message
-		usage    schema.TokenUsage
+		chunks   []*llm.Message
+		usage    llm.TokenUsage
 		reported bool
 	)
 	for {
@@ -160,13 +151,13 @@ func collectStream(sr *schema.StreamReader[*schema.Message]) (*schema.Message, e
 		}
 		chunks = append(chunks, c)
 	}
-	out, err := schema.ConcatMessages(chunks)
+	out, err := llm.ConcatMessages(chunks)
 	if err != nil {
 		return nil, &app.UsageError{Usage: usage, Err: err}
 	}
 	if reported && out != nil {
 		if out.ResponseMeta == nil {
-			out.ResponseMeta = &schema.ResponseMeta{}
+			out.ResponseMeta = &llm.ResponseMeta{}
 		}
 		u := usage
 		out.ResponseMeta.Usage = &u
@@ -177,16 +168,8 @@ func collectStream(sr *schema.StreamReader[*schema.Message]) (*schema.Message, e
 // Stream sends the request through the SDK and frames the reply itself
 // (claudeStream). An error before the stream opens is the call's, as the
 // SDK reports it.
-func (m *claudeModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (
-	_ *schema.StreamReader[*schema.Message], err error) {
-	ctx = callbacks.EnsureRunInfo(ctx, m.GetType(), components.ComponentOfChatModel)
-	req, cbIn, prefix, err := m.claudeRequest(in, opts)
-	ctx = callbacks.OnStart(ctx, cbIn)
-	defer func() {
-		if err != nil {
-			callbacks.OnError(ctx, err)
-		}
-	}()
+func (m *claudeModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
+	req, prefix, err := m.claudeRequest(in, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +179,7 @@ func (m *claudeModel) Stream(ctx context.Context, in []*schema.Message, opts ...
 		return nil, claudeFit(fmt.Errorf("create new streaming message fail: %w", err))
 	}
 	searching, reqID := m.cfg.Search != nil, raw.Header.Get("request-id")
-	return codec.OpenStream(ctx, raw, cbIn.Config, "claude", func(emit func(*schema.Message)) codec.EventRow {
+	return codec.OpenStream(raw, "claude", func(emit func(*llm.Message)) codec.EventRow {
 		s := newClaudeStream(emit, searching, reqID)
 		s.prefix = prefix
 		return codec.EventRow{Handle: s.handle, EOF: s.whole, OnAbort: s.onAbort}

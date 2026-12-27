@@ -19,13 +19,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fake"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	msgwire "github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
@@ -165,9 +164,9 @@ func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if oImg.IsError || !slices.ContainsFunc(oImg.Result.Parts, func(pt schema.ToolOutputPart) bool {
+		if oImg.IsError || !slices.ContainsFunc(oImg.Result.Parts, func(pt llm.ToolOutputPart) bool {
 			key, ok := msg.ToolBlobKey(pt)
-			return pt.Type == schema.ToolPartTypeImage && pt.Image != nil && pt.Image.URL == nil && ok && key != ""
+			return pt.Type == llm.ToolPartTypeImage && pt.Image != nil && pt.Image.URL == nil && ok && key != ""
 		}) {
 			t.Fatalf("Read(pic.png) with DisableCloudSpace = %+v (isErr=%v), want stored image part", oImg.Result, oImg.IsError)
 		}

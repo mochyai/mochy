@@ -7,10 +7,8 @@ import (
 	"testing"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
@@ -50,7 +48,7 @@ type advancingChats struct {
 	releaseTail <-chan struct{}
 }
 
-func (a *advancingChats) New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (einomodel.ToolCallingChatModel, error) {
+func (a *advancingChats) New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (llm.ToolCallingChatModel, error) {
 	inner, err := a.fakeChats.New(ctx, f, cfg, rt)
 	if err != nil {
 		return nil, err
@@ -59,14 +57,14 @@ func (a *advancingChats) New(ctx context.Context, f domain.Format, cfg ModelConf
 }
 
 type advancingClient struct {
-	inner       einomodel.ToolCallingChatModel
+	inner       llm.ToolCallingChatModel
 	clock       *logicalclock.Clock
 	genAdvance  time.Duration
 	ttftStep    time.Duration
 	releaseTail <-chan struct{}
 }
 
-func (c *advancingClient) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (c *advancingClient) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	w, err := c.inner.WithTools(tools)
 	if err != nil {
 		return nil, err
@@ -74,19 +72,19 @@ func (c *advancingClient) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCal
 	return &advancingClient{inner: w, clock: c.clock, genAdvance: c.genAdvance, ttftStep: c.ttftStep, releaseTail: c.releaseTail}, nil
 }
 
-func (c *advancingClient) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (c *advancingClient) Generate(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	if c.genAdvance > 0 {
 		c.clock.AdvanceTo(c.clock.Now().Add(c.genAdvance))
 	}
 	return c.inner.Generate(ctx, input, opts...)
 }
 
-func (c *advancingClient) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (c *advancingClient) Stream(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	in, err := c.inner.Stream(ctx, input, opts...)
 	if err != nil {
 		return nil, err
 	}
-	out, w := schema.Pipe[*schema.Message](0)
+	out, w := llm.Pipe[*llm.Message](0)
 	go func() {
 		defer in.Close()
 		defer w.Close()
@@ -139,7 +137,7 @@ func TestRouterTelemetryStreamAndGenerate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sr, err := b.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+	sr, err := b.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +357,7 @@ func TestRouterTelemetryFailureClassesAndExclusions(t *testing.T) {
 		}
 		cctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := b.Model.Generate(cctx, []*schema.Message{schema.UserMessage("hi")}); err == nil {
+		if _, err := b.Model.Generate(cctx, []*llm.Message{llm.UserMessage("hi")}); err == nil {
 			t.Fatal("expected cancel error")
 		}
 		b.Release()

@@ -9,13 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
@@ -212,7 +211,7 @@ func TestResultMetadataFollowsItsResult(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		logs := &lockedLog{}
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "Fetch", `{}`), call("c2", "Plain", `{}`), call("c3", "Odd", `{}`)}},
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "Fetch", `{}`), call("c2", "Plain", `{}`), call("c3", "Odd", `{}`)}},
 			turn{text: "done"})
 		h.log = slog.New(slog.NewTextHandler(logs, nil))
 		h.tool("Fetch", idem, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
@@ -261,20 +260,20 @@ func TestResultMetadataFollowsItsResult(t *testing.T) {
 }
 
 // Duplicate activate_skill elision replaces the model-facing content with a
-// short pointer while preserving tool_display so the frontend card still shows
-// the skill metadata.
-func TestDuplicateSkillElisionPreservesToolDisplay(t *testing.T) {
+// short pointer while preserving skill display metadata so the frontend card
+// still shows it.
+func TestDuplicateSkillElisionPreservesSkillDisplay(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "activate_skill", `{"name":"pdf"}`)}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{call("c2", "activate_skill", `{"name":"pdf"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "activate_skill", `{"name":"pdf"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c2", "activate_skill", `{"name":"pdf"}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		h.tool("activate_skill", idem, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
 			return toolrt.Outcome{
-				Result:  &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "<skill_content name=\"pdf\">\nfull body\n</skill_content>"}}},
-				Display: json.RawMessage(`{"tool_display":{"kind":"skill","target":"pdf","directory":"/skills/pdf","has_bundle":true,"resources":["a.py"]}}`),
+				Result:  &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "<skill_content name=\"pdf\">\nfull body\n</skill_content>"}}},
+				Display: json.RawMessage(`{"skill":{"target":"pdf","directory":"/skills/pdf","has_bundle":true,"resources":["a.py"]}}`),
 			}, nil
 		})
 		h.mustDrive(loopapp.Ended)
@@ -293,8 +292,11 @@ func TestDuplicateSkillElisionPreservesToolDisplay(t *testing.T) {
 				}
 				if m.ToolCallID == "c2" {
 					foundMetadata = true
-					if !strings.Contains(string(m.ToolDisplay), `"kind":"skill"`) {
-						t.Fatalf("c2 tool_display lost on elision: %s", m.ToolDisplay)
+					if !strings.Contains(string(m.Skill), `"target":"pdf"`) {
+						t.Fatalf("c2 skill display lost on elision: %s", m.Skill)
+					}
+					if strings.Contains(string(c.Event.Value), `"tool_display"`) || strings.Contains(string(c.Event.Value), `"kind"`) {
+						t.Fatalf("c2 metadata emitted legacy wrapper or wire kind: %s", c.Event.Value)
 					}
 				}
 			}
@@ -310,12 +312,12 @@ func TestDuplicateSkillElisionPreservesToolDisplay(t *testing.T) {
 
 // When a real enqueued TaskNotice is already withdrawn before the tool result
 // commits, the NoticeWithdraw fallback must construct a fresh display without
-// leaking stale tool_display from the superseded outcome.
-func TestNoticeWithdrawFailureDoesNotLeakStaleToolDisplay(t *testing.T) {
+// leaking stale command display metadata from the superseded outcome.
+func TestNoticeWithdrawFailureDoesNotLeakStaleCommandDisplay(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "RunCmd", `{}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "RunCmd", `{}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		h.tool("RunCmd", idem, func(ctx context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
@@ -350,8 +352,8 @@ func TestNoticeWithdrawFailureDoesNotLeakStaleToolDisplay(t *testing.T) {
 				return toolrt.Outcome{}, err
 			}
 			return toolrt.Outcome{
-				Result:  &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "stale output"}}},
-				Display: json.RawMessage(`{"tool_display":{"kind":"command","exited":true,"exit_code":0}}`),
+				Result:  &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "stale output"}}},
+				Display: json.RawMessage(`{"command":{"exited":true,"exit_code":0}}`),
 				WithdrawNotice: &toolrt.NoticeWithdraw{
 					Item:     string(noticeID),
 					Fallback: `{"error":"backgrounded fallback"}`,
@@ -366,14 +368,14 @@ func TestNoticeWithdrawFailureDoesNotLeakStaleToolDisplay(t *testing.T) {
 				if err := json.Unmarshal(c.Event.Value, &m); err != nil {
 					t.Fatal(err)
 				}
-				if m.ToolCallID == "c1" && len(m.ToolDisplay) != 0 {
-					t.Fatalf("stale tool_display leaked onto WithdrawNotice fallback: %s", m.ToolDisplay)
+				if m.ToolCallID == "c1" && len(m.Command) != 0 {
+					t.Fatalf("stale command display leaked onto WithdrawNotice fallback: %s", m.Command)
 				}
 			}
 		}
 		for _, e := range h.mem.RawEntries() {
-			if n, ok := e.Entry.(wire.Node); ok && n.Role == wire.RoleTool && strings.Contains(string(n.Display), "tool_display") {
-				t.Fatalf("persisted fallback tool node leaked stale tool_display: %s", n.Display)
+			if n, ok := e.Entry.(wire.Node); ok && n.Role == wire.RoleTool && (strings.Contains(string(n.Display), `"command"`) || strings.Contains(string(n.Display), "tool_display")) {
+				t.Fatalf("persisted fallback tool node leaked stale command display: %s", n.Display)
 			}
 		}
 		if res := h.results(); len(res) != 1 || !strings.Contains(res[0], "backgrounded fallback") {

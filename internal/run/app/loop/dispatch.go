@@ -8,11 +8,10 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/cloudwego/eino/schema"
-
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -381,13 +380,13 @@ func closedQuestion(questionID, wire string) (display, status json.RawMessage) {
 	return display, status                                                                                                           // fixed shapes, always marshal
 }
 
-func textOf(r *schema.ToolResult) string {
+func textOf(r *llm.ToolResult) string {
 	if r == nil {
 		return ""
 	}
 	var s string
 	for _, p := range r.Parts {
-		if p.Type == schema.ToolPartTypeText {
+		if p.Type == llm.ToolPartTypeText {
 			s += p.Text
 		}
 	}

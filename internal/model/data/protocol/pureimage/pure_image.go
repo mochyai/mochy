@@ -11,8 +11,7 @@ import (
 	"net/http"
 	"strings"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -39,7 +38,7 @@ type pureImageModel struct {
 
 // New builds the image API client of a pure image-generation model:
 // OpenRouter's /images when openRouter is true, else the OpenAI image API.
-func New(cfg app.ModelConfig, hc *http.Client, openRouter bool) (einomodel.ToolCallingChatModel, error) {
+func New(cfg app.ModelConfig, hc *http.Client, openRouter bool) (llm.ToolCallingChatModel, error) {
 	if cfg.Endpoint != "" {
 		return nil, errors.New("protocol: pure-image generation does not support a full endpoint path; use a base URL")
 	}
@@ -49,16 +48,16 @@ func New(cfg app.ModelConfig, hc *http.Client, openRouter bool) (einomodel.ToolC
 	return &pureImageModel{mode: pureModeOpenAI, cfg: cfg, hc: hc, defaultURL: codec.OpenAIDefaultBase}, nil
 }
 
-func (m *pureImageModel) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *pureImageModel) WithTools([]*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return m, nil
 }
 
-func (m *pureImageModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (m *pureImageModel) Stream(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	out, err := m.Generate(ctx, input, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return schema.StreamReaderFromArray(codec.SimulatedChunks(out)), nil
+	return llm.StreamReaderFromArray(codec.SimulatedChunks(out)), nil
 }
 
 type refImage struct {
@@ -67,7 +66,7 @@ type refImage struct {
 	mime string
 }
 
-func (m *pureImageModel) Generate(ctx context.Context, input []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+func (m *pureImageModel) Generate(ctx context.Context, input []*llm.Message, _ ...llm.ModelOption) (*llm.Message, error) {
 	prompt, refs, err := extractPureImageInput(m.cfg, m.mode, input)
 	if err != nil {
 		return nil, err
@@ -135,7 +134,7 @@ type pureImageResponseEnvelope struct {
 	} `json:"usage"`
 }
 
-func (env pureImageResponseEnvelope) tokenUsage() *schema.TokenUsage {
+func (env pureImageResponseEnvelope) tokenUsage() *llm.TokenUsage {
 	u := env.Usage
 	if u == nil {
 		return nil
@@ -153,17 +152,17 @@ func (env pureImageResponseEnvelope) tokenUsage() *schema.TokenUsage {
 	if inTok == 0 && outTok == 0 && totTok == 0 && cached == 0 {
 		return nil
 	}
-	return &schema.TokenUsage{
+	return &llm.TokenUsage{
 		PromptTokens:     inTok,
 		CompletionTokens: outTok,
 		TotalTokens:      totTok,
-		PromptTokenDetails: schema.PromptTokenDetails{
+		PromptTokenDetails: llm.PromptTokenDetails{
 			CachedTokens: cached,
 		},
 	}
 }
 
-func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.Context, string) ([]byte, string, error), maxImages int) (*schema.Message, error) {
+func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.Context, string) ([]byte, string, error), maxImages int) (*llm.Message, error) {
 	var env pureImageResponseEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, &app.ProtocolError{Class: domain.FailUnavailable, Message: fmt.Sprintf("protocol: invalid image response JSON: %v", err)}
@@ -192,7 +191,7 @@ func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.
 	}
 
 	var (
-		parts         []schema.MessageOutputPart
+		parts         []llm.MessageOutputPart
 		revisedPrompt string
 		totalBytes    int64
 	)
@@ -210,10 +209,10 @@ func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.
 			if totalBytes > codec.MaxBatchImageBytes {
 				return nil, codec.WithUsageError(usage, &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream images exceed 32 MiB batch limit"})
 			}
-			parts = append(parts, schema.MessageOutputPart{
-				Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageOutputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &clean, MIMEType: mime},
+			parts = append(parts, llm.MessageOutputPart{
+				Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageOutputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &clean, MIMEType: mime},
 				},
 			})
 		case item.URL != "":
@@ -226,10 +225,10 @@ func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.
 				return nil, codec.WithUsageError(usage, &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream images exceed 32 MiB batch limit"})
 			}
 			b64 := base64.StdEncoding.EncodeToString(data)
-			parts = append(parts, schema.MessageOutputPart{
-				Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageOutputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: mime},
+			parts = append(parts, llm.MessageOutputPart{
+				Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageOutputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: mime},
 				},
 			})
 		}
@@ -237,10 +236,10 @@ func parsePureImageResponse(ctx context.Context, raw []byte, fetch func(context.
 	if len(parts) == 0 {
 		return nil, codec.WithUsageError(usage, &app.ProtocolError{Class: domain.FailContentFiltered, Message: "upstream returned no usable images"})
 	}
-	return &schema.Message{
-		Role:                     schema.Assistant,
+	return &llm.Message{
+		Role:                     llm.Assistant,
 		AssistantGenMultiContent: parts,
-		ResponseMeta:             &schema.ResponseMeta{FinishReason: "stop", Usage: usage},
+		ResponseMeta:             &llm.ResponseMeta{FinishReason: "stop", Usage: usage},
 		Extra: map[string]any{
 			app.ImageReplyExtra: app.ImageReplyMeta{
 				// Always report actual delivered image count, never trusting

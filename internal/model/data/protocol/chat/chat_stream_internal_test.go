@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -16,15 +16,15 @@ var errChatInterrupted = errors.New("interrupted")
 
 // chatRun feeds events to a Chat Completions stream as the pump does and
 // joins what it sent; a clean end without a whole reply is an interruption.
-func chatRun(t *testing.T, openRouter bool, events ...string) (*schema.Message, error) {
+func chatRun(t *testing.T, openRouter bool, events ...string) (*llm.Message, error) {
 	t.Helper()
-	var got []*schema.Message
-	s := &chatStream{emit: func(m *schema.Message) { got = append(got, m) }, dialect: chatDialect{row: "chat", openRouter: openRouter}}
+	var got []*llm.Message
+	s := &chatStream{emit: func(m *llm.Message) { got = append(got, m) }, dialect: chatDialect{row: "chat", openRouter: openRouter}}
 	ended := false
 	for _, e := range events {
 		end, err := s.handle([]byte(e))
 		if err != nil {
-			out, _ := schema.ConcatMessages(got)
+			out, _ := llm.ConcatMessages(got)
 			return out, err
 		}
 		if end {
@@ -33,13 +33,13 @@ func chatRun(t *testing.T, openRouter bool, events ...string) (*schema.Message, 
 		}
 	}
 	if !ended && !s.eof() {
-		out, _ := schema.ConcatMessages(got)
+		out, _ := llm.ConcatMessages(got)
 		return out, errChatInterrupted
 	}
 	if len(got) == 0 {
-		return &schema.Message{}, nil
+		return &llm.Message{}, nil
 	}
-	out, err := schema.ConcatMessages(got)
+	out, err := llm.ConcatMessages(got)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,8 +219,8 @@ func TestChatUsageCacheMerged(t *testing.T) {
 		{"output alone last", `{"prompt_tokens":100,"prompt_cache_hit_tokens":80,"completion_tokens":1}`,
 			`{"prompt_tokens":0,"completion_tokens":5}`, 80, 5},
 	} {
-		var got schema.TokenUsage
-		s := &chatStream{dialect: chatDialect{row: "chat"}, emit: func(m *schema.Message) {
+		var got llm.TokenUsage
+		s := &chatStream{dialect: chatDialect{row: "chat"}, emit: func(m *llm.Message) {
 			if m.ResponseMeta != nil {
 				app.MergeUsage(&got, m.ResponseMeta.Usage)
 			}
@@ -301,8 +301,8 @@ func TestOpenRouterStreamImages(t *testing.T) {
 		t.Fatalf("content %q parts %+v", out.Content, out.AssistantGenMultiContent)
 	}
 	a, b := out.AssistantGenMultiContent[0], out.AssistantGenMultiContent[1]
-	if a.Type != schema.ChatMessagePartTypeImageURL || a.Image.MIMEType != "image/png" || *a.Image.Base64Data != "QUJD" ||
-		b.Type != schema.ChatMessagePartTypeImageURL || *b.Image.URL != "https://img.example/a.png" {
+	if a.Type != llm.ChatMessagePartTypeImageURL || a.Image.MIMEType != "image/png" || *a.Image.Base64Data != "QUJD" ||
+		b.Type != llm.ChatMessagePartTypeImageURL || *b.Image.URL != "https://img.example/a.png" {
 		t.Fatalf("parts %+v %+v", a, b)
 	}
 }

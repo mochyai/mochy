@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -118,7 +117,7 @@ func resizedImageNote(v inlined, pullHint string) string {
 // also returns an optional resize note or degrades fit-limit failures into an
 // explanatory omission note when pullHint is set or a historical image
 // exceeds source byte or pixel limits, so it cannot lock a branch.
-func (u *userMedia) resolveImage(ctx context.Context, p *schema.MessagePartCommon, key, fileID string, index int, allowUserNotes bool) (note string, omitted bool, err error) {
+func (u *userMedia) resolveImage(ctx context.Context, p *llm.MessagePartCommon, key, fileID string, index int, allowUserNotes bool) (note string, omitted bool, err error) {
 	if err := checkAttachmentLive(ctx, u.cc, fileID, key); errors.Is(err, filesdomain.ErrObjectDeleted) {
 		return deletedAttachmentNote("image"), true, nil
 	} else if err != nil {
@@ -238,7 +237,7 @@ func isStdBase64(s string) bool {
 // resolveBareBase64 validates and fits an inline base64 image that has no blob
 // key so it cannot bypass fitting or pixel/format validation. Because bare
 // base64 images have no attachment URI, any resize note omits pullHint.
-func (u *userMedia) resolveBareBase64(ctx context.Context, p *schema.MessagePartCommon, index int, allowUserNotes bool) (string, error) {
+func (u *userMedia) resolveBareBase64(ctx context.Context, p *llm.MessagePartCommon, index int, allowUserNotes bool) (string, error) {
 	rawIn := ""
 	if p.Base64Data != nil {
 		rawIn = *p.Base64Data
@@ -257,7 +256,7 @@ func (u *userMedia) resolveBareBase64(ctx context.Context, p *schema.MessagePart
 	return "", nil
 }
 
-func (u *userMedia) inlineImagePart(ctx context.Context, p *schema.MessagePartCommon, key string) (inlined, error) {
+func (u *userMedia) inlineImagePart(ctx context.Context, p *llm.MessagePartCommon, key string) (inlined, error) {
 	v, err := u.s.readImage(ctx, u.cc, key, u.maxBytes, u.pureImage)
 	if err == nil {
 		b64 := v.b64
@@ -266,7 +265,7 @@ func (u *userMedia) inlineImagePart(ctx context.Context, p *schema.MessagePartCo
 	return v, err
 }
 
-func (u *userMedia) inlineFilePart(ctx context.Context, p *schema.MessagePartCommon, key string) error {
+func (u *userMedia) inlineFilePart(ctx context.Context, p *llm.MessagePartCommon, key string) error {
 	v, err := u.s.readFile(ctx, u.cc, key)
 	if err == nil {
 		mime := p.MIMEType

@@ -3,7 +3,7 @@ package responses
 import (
 	"slices"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/openai/openai-go/v3/packages/param"
@@ -159,7 +159,7 @@ func publicResponsesItems(v any) (responsesItems, bool) {
 // storedItems is the skeleton an assistant message carries, if any. The
 // value is what the row set on a fresh reply or what history decoded; a
 // message from another endpoint arrives without reasoning items or upstream IDs.
-func storedItems(m *schema.Message) ([]responsesItem, bool) {
+func storedItems(m *llm.Message) ([]responsesItem, bool) {
 	v, ok := m.Extra[responsesItemsKey].(responsesItems)
 	return v.Items, ok && len(v.Items) > 0
 }
@@ -170,7 +170,7 @@ func storedItems(m *schema.Message) ([]responsesItem, bool) {
 // the skeleton does not name follow. Without one, only what was shown goes
 // back: the text as an assistant message and the calls; reasoning, which
 // cannot be replayed without its encrypted state, is left out.
-func assistantItems(m *schema.Message) []responses.ResponseInputItemUnionParam {
+func assistantItems(m *llm.Message) []responses.ResponseInputItemUnionParam {
 	var out []responses.ResponseInputItemUnionParam
 	used := make([]bool, len(m.ToolCalls))
 	if items, ok := storedItems(m); ok {
@@ -249,7 +249,7 @@ func messageItem(it responsesItem) responses.ResponseInputItemUnionParam {
 
 // callItem replays a function call. A call that streamed no arguments sends
 // an empty object, the form the API accepts.
-func callItem(tc schema.ToolCall, id string) responses.ResponseInputItemUnionParam {
+func callItem(tc llm.ToolCall, id string) responses.ResponseInputItemUnionParam {
 	args := tc.Function.Arguments
 	if args == "" {
 		args = "{}"

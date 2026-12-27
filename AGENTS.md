@@ -6,7 +6,7 @@
 
 Mochy 是一个自己部署的 AI 聊天加 agent 应用：在网页或手机上和模型对话；agent 能读写文件、跑命令、上网；对话是一棵树，任意消息都能分叉并行；可以把自己的电脑接进来执行工具；一个模型可以挂多个渠道，失败自动切换。
 
-本目录是后端 Go 模块 `github.com/mochyai/mochy`，建在 eino 上。一份代码支持三种部署形态：桌面应用、单机服务器、多实例云端。
+本目录是后端 Go 模块 `github.com/mochyai/mochy`。一份代码支持三种部署形态：桌面应用、单机服务器、多实例云端。
 
 除了 `cmd/`（服务端 `cmd/server`、桌面端 `cmd/desktop`、客户端 `cmd/mochy` 以及沙箱辅助二进制 `cmd/sandbox-helper`），所有包都在本目录的 `internal/` 下：模块要公开，只有二进制是它的对外部分。文档和 archtest 写包路径时省掉这个前缀，`run/app` 指 `internal/run/app`。
 
@@ -80,7 +80,7 @@ PG 测试没设 `TEST_DATABASE_DSN` 时跳过；设了 `MOCHY_REQUIRE_PG=1` 时�
 | 加包、改依赖、跨上下文调用 | `internal/testkit/layers/layers.go`、`docs/principles.md`、`internal/archtest/` |
 | 某个上下文的功能 | `docs/architecture/03-context-*.md`（重构期的设计，和代码、`docs/decisions.md` 不一致时以后者为准）；记忆读 `docs/architecture/memory-v2.md`，Monitor 读 `docs/monitor.md`、`docs/monitor-sources.md`；以及旧系统对应功能的行为约定 |
 | 存储、事务、迁移 | `docs/knowledge/postgres.md`、`docs/knowledge/sqlite.md`、`store/storetest/` |
-| 模型、渠道、协议、思考参数 | `docs/knowledge/model-protocols.md`、`docs/knowledge/eino.md` |
+| 模型、渠道、协议、思考参数 | `docs/knowledge/model-protocols.md` |
 | 工具、执行环境、Docker | `docs/knowledge/docker-and-exec.md`、`docs/knowledge/agent-tools-reference.md`（对齐 Claude Code / Codex 原版语义） |
 | 加、删、移测试 | `docs/verification.md` 第 0 节 |
 | 测试、门禁、性能、差分 | `docs/verification.md` |

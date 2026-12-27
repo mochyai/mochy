@@ -12,11 +12,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
@@ -64,7 +62,7 @@ func (s *customSender) Send(ctx context.Context, t egress.Target, r egress.Reque
 
 type streamStep struct {
 	after time.Duration
-	msg   *schema.Message
+	msg   *llm.Message
 	err   error
 }
 
@@ -85,7 +83,7 @@ func newScriptedStreamChats() *scriptedStreamChats {
 }
 
 func (s *scriptedStreamChats) New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (
-	einomodel.ToolCallingChatModel, error) {
+	llm.ToolCallingChatModel, error) {
 	base, err := s.fakeChats.New(ctx, f, cfg, rt)
 	if err != nil {
 		return nil, err
@@ -107,7 +105,7 @@ type scriptedStreamClient struct {
 	ch   string
 }
 
-func (c *scriptedStreamClient) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (c *scriptedStreamClient) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	next, err := c.base.WithTools(tools)
 	if err != nil {
 		return nil, err
@@ -115,8 +113,8 @@ func (c *scriptedStreamClient) WithTools(tools []*schema.ToolInfo) (einomodel.To
 	return &scriptedStreamClient{base: next.(*fakeClient), s: c.s, ch: c.ch}, nil
 }
 
-func (c *scriptedStreamClient) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (
-	*schema.Message, error) {
+func (c *scriptedStreamClient) Generate(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (
+	*llm.Message, error) {
 	c.s.mu.Lock()
 	d := c.s.genWait[c.ch]
 	c.s.mu.Unlock()
@@ -126,8 +124,8 @@ func (c *scriptedStreamClient) Generate(ctx context.Context, input []*schema.Mes
 	return c.base.Generate(ctx, input, opts...)
 }
 
-func (c *scriptedStreamClient) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (
-	*schema.StreamReader[*schema.Message], error) {
+func (c *scriptedStreamClient) Stream(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (
+	*llm.StreamReader[*llm.Message], error) {
 	c.s.mu.Lock()
 	steps, ok := c.s.scripts[c.ch]
 	c.s.mu.Unlock()
@@ -138,7 +136,7 @@ func (c *scriptedStreamClient) Stream(ctx context.Context, input []*schema.Messa
 	if err != nil {
 		return nil, err
 	}
-	out, w := schema.Pipe[*schema.Message](1)
+	out, w := llm.Pipe[*llm.Message](1)
 	go func() {
 		defer w.Close()
 		defer resp.Body.Close()
@@ -166,8 +164,8 @@ func (e *bindEnv) setPolicy(p domain.RoutingPolicy) {
 }
 
 // runFailover drives Bound directly through Stream/Generate and its Failover
-// hooks without adk.Runner's SetAutomaticClose finalizers (which would close
-// synctest channels from runtime.runFinalizers outside the bubble).
+// hooks without finalizers (which would close synctest channels from
+// runtime.runFinalizers outside the bubble).
 func runFailover(t *testing.T, e *bindEnv, notices Notices, stream bool) (string, error) {
 	t.Helper()
 	e.spec.Notices = notices
@@ -177,8 +175,8 @@ func runFailover(t *testing.T, e *bindEnv, notices Notices, stream bool) (string
 		return "", err
 	}
 	defer b.Release()
-	in := []*schema.Message{schema.UserMessage("hi")}
-	var cur einomodel.BaseChatModel = b.Model
+	in := []*llm.Message{llm.UserMessage("hi")}
+	var cur llm.BaseChatModel = b.Model
 	for {
 		if !stream {
 			m, err := cur.Generate(ctx, in)
@@ -188,7 +186,7 @@ func runFailover(t *testing.T, e *bindEnv, notices Notices, stream bool) (string
 			if !b.Failover.ShouldFailover(ctx, nil, err) {
 				return "", err
 			}
-			next, _, ferr := b.Failover.GetFailoverModel(ctx, nil)
+			next, ferr := b.Failover.Next(ctx, 1, err)
 			if ferr != nil {
 				return "", ferr
 			}
@@ -217,7 +215,7 @@ func runFailover(t *testing.T, e *bindEnv, notices Notices, stream bool) (string
 		if !b.Failover.ShouldFailover(ctx, nil, err) {
 			return "", err
 		}
-		next, _, ferr := b.Failover.GetFailoverModel(ctx, nil)
+		next, ferr := b.Failover.Next(ctx, 1, err)
 		if ferr != nil {
 			return "", ferr
 		}
@@ -239,7 +237,7 @@ func TestSlowTTFTManualNoticeAndFirstTokenRecovery(t *testing.T) {
 		})
 		chats := newScriptedStreamChats()
 		chats.scripts["a"] = []streamStep{
-			{after: 30 * time.Second, msg: &schema.Message{Role: schema.Assistant, Content: "late-hello"}},
+			{after: 30 * time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "late-hello"}},
 		}
 		e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, noBackoff)
 
@@ -378,7 +376,7 @@ func TestSlowTTFTAutoDegradesToNoticeWhenManualOrLastChannel(t *testing.T) {
 				})
 				chats := newScriptedStreamChats()
 				chats.scripts["a"] = []streamStep{
-					{after: 30 * time.Second, msg: &schema.Message{Role: schema.Assistant, Content: "eventually"}},
+					{after: 30 * time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "eventually"}},
 				}
 				e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, noBackoff)
 
@@ -416,16 +414,16 @@ func TestLeadingHeartbeatsDoNotResetTTFTAndPreserveUsageAndMeta(t *testing.T) {
 			u := &usageInputs{}
 			chats := newScriptedStreamChats()
 			chats.scripts["a"] = []streamStep{
-				{after: 5 * time.Second, msg: &schema.Message{Role: schema.Assistant}},
-				{after: 5 * time.Second, msg: &schema.Message{Role: schema.Assistant,
-					ResponseMeta: &schema.ResponseMeta{Usage: tokens(100, 60, 10, 0)}}},
-				{after: 5 * time.Second, msg: &schema.Message{Role: schema.Assistant,
+				{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant}},
+				{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant,
+					ResponseMeta: &llm.ResponseMeta{Usage: tokens(100, 60, 10, 0)}}},
+				{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant,
 					Extra:        map[string]any{"lead_key": "keep"},
-					ResponseMeta: &schema.ResponseMeta{Usage: tokens(100, 60, 10, 0)}}},
-				{after: 5 * time.Second, msg: &schema.Message{Role: schema.Assistant}},
-				{after: 5 * time.Second, msg: &schema.Message{Role: schema.Assistant, Content: "hello"}},
-				{after: time.Second, msg: &schema.Message{Role: schema.Assistant,
-					ResponseMeta: &schema.ResponseMeta{Usage: tokens(100, 60, 10, 8)}}},
+					ResponseMeta: &llm.ResponseMeta{Usage: tokens(100, 60, 10, 0)}}},
+				{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant}},
+				{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "hello"}},
+				{after: time.Second, msg: &llm.Message{Role: llm.Assistant,
+					ResponseMeta: &llm.ResponseMeta{Usage: tokens(100, 60, 10, 8)}}},
 			}
 			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, u.log(), true, noBackoff)
 
@@ -436,13 +434,13 @@ func TestLeadingHeartbeatsDoNotResetTTFTAndPreserveUsageAndMeta(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer b.Release()
-			sr, err := b.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+			sr, err := b.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer sr.Close()
 
-			var frames []*schema.Message
+			var frames []*llm.Message
 			for {
 				m, err := sr.Recv()
 				if errors.Is(err, io.EOF) {
@@ -491,11 +489,11 @@ func TestLeadingHeartbeatsDoNotResetTTFTAndPreserveUsageAndMeta(t *testing.T) {
 			u := &usageInputs{}
 			chats := newScriptedStreamChats()
 			steps := []streamStep{
-				{after: time.Second, msg: &schema.Message{Role: schema.Assistant,
-					ResponseMeta: &schema.ResponseMeta{Usage: tokens(250, 100, 20, 0)}}},
+				{after: time.Second, msg: &llm.Message{Role: llm.Assistant,
+					ResponseMeta: &llm.ResponseMeta{Usage: tokens(250, 100, 20, 0)}}},
 			}
 			for range 10 {
-				steps = append(steps, streamStep{after: 5 * time.Second, msg: &schema.Message{Role: schema.Assistant}})
+				steps = append(steps, streamStep{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant}})
 			}
 			chats.scripts["a"] = steps
 			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, u.log(), true, noBackoff)
@@ -524,8 +522,8 @@ func TestLeadingHeartbeatsDoNotResetTTFTAndPreserveUsageAndMeta(t *testing.T) {
 			e := newBindEnv(t, "a")
 			chats := newScriptedStreamChats()
 			chats.scripts["a"] = []streamStep{
-				{after: time.Second, msg: &schema.Message{Role: schema.Assistant,
-					ResponseMeta: &schema.ResponseMeta{FinishReason: "content_filter", Usage: tokens(40, 0, 0, 0)}}},
+				{after: time.Second, msg: &llm.Message{Role: llm.Assistant,
+					ResponseMeta: &llm.ResponseMeta{FinishReason: "content_filter", Usage: tokens(40, 0, 0, 0)}}},
 			}
 			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, noBackoff)
 			b, err := e.router.Bind(t.Context(), e.spec)
@@ -533,13 +531,13 @@ func TestLeadingHeartbeatsDoNotResetTTFTAndPreserveUsageAndMeta(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer b.Release()
-			sr, err := b.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+			sr, err := b.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer sr.Close()
 			var gotFinish string
-			var gotUsage *schema.TokenUsage
+			var gotUsage *llm.TokenUsage
 			for {
 				m, err := sr.Recv()
 				if errors.Is(err, io.EOF) {
@@ -759,7 +757,7 @@ func TestUserCancelNotMaskedByTTFTOrRedline(t *testing.T) {
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := b.Model.Stream(ctx, []*schema.Message{schema.UserMessage("hi")})
+			_, err := b.Model.Stream(ctx, []*llm.Message{llm.UserMessage("hi")})
 			done <- err
 		}()
 		if err := waitVirtual(t.Context(), 10*time.Second); err != nil {
@@ -827,9 +825,9 @@ func TestBeginLeadingMetadataStallTriggersIdleTimeout(t *testing.T) {
 			u := &usageInputs{}
 			chats := newScriptedStreamChats()
 			chats.scripts["a"] = []streamStep{
-				{after: time.Second, msg: &schema.Message{Role: schema.Assistant,
-					ResponseMeta: &schema.ResponseMeta{Usage: tokens(120, 40, 0, 0)}}},
-				{after: 5 * time.Minute, msg: &schema.Message{Role: schema.Assistant, Content: "too-late"}},
+				{after: time.Second, msg: &llm.Message{Role: llm.Assistant,
+					ResponseMeta: &llm.ResponseMeta{Usage: tokens(120, 40, 0, 0)}}},
+				{after: 5 * time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "too-late"}},
 			}
 			rp := domain.RetryPolicy{
 				AttemptLimits: domain.AttemptLimits{IdleTimeout: 10 * time.Second},
@@ -868,8 +866,8 @@ func TestBeginLeadingMetadataStallTriggersIdleTimeout(t *testing.T) {
 			})
 			chats := newScriptedStreamChats()
 			chats.scripts["a"] = []streamStep{
-				{after: 2 * time.Second, msg: &schema.Message{Role: schema.Assistant}},
-				{after: 2 * time.Minute, msg: &schema.Message{Role: schema.Assistant, Content: "too-late"}},
+				{after: 2 * time.Second, msg: &llm.Message{Role: llm.Assistant}},
+				{after: 2 * time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "too-late"}},
 			}
 			rp := domain.RetryPolicy{
 				AttemptLimits: domain.AttemptLimits{IdleTimeout: 10 * time.Second},

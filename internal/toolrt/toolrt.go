@@ -6,11 +6,9 @@ import (
 	"errors"
 	"time"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
@@ -20,9 +18,9 @@ import (
 // background continuation.
 var ErrNotAwaitable = errors.New("toolrt: deferred is not awaitable")
 
-// Tool is an eino tool with its static traits.
+// Tool is a tool with its static traits.
 type Tool interface {
-	einotool.BaseTool
+	llm.BaseTool
 	Traits() tool.Traits
 }
 
@@ -146,7 +144,7 @@ type NoticeWithdraw struct {
 // model never sees; Sources name the external content the result
 // carries. Both are persisted on the result.
 type Outcome struct {
-	Result   *schema.ToolResult
+	Result   *llm.ToolResult
 	IsError  bool
 	Failed   bool
 	Err      error

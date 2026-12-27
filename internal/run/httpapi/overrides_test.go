@@ -9,14 +9,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agentsql "github.com/mochyai/mochy/internal/agent/data/sql"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -66,8 +65,8 @@ func (s stubTool) Traits() tool.Traits {
 		Modes:          []string{"agent"},
 	}
 }
-func (s stubTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: string(s.name), Desc: "stub"}, nil
+func (s stubTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: string(s.name), Desc: "stub"}, nil
 }
 func (s stubTool) Execute(context.Context, toolrt.Scope, json.RawMessage) (toolrt.Outcome, error) {
 	return toolrt.Outcome{}, nil

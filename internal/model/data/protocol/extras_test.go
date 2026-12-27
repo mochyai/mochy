@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
@@ -113,8 +113,8 @@ func TestOpenRouterExtrasThroughHistory(t *testing.T) {
 			}
 		}
 		n := len(up.requests())
-		prior := &schema.Message{Role: schema.Assistant, Content: "a", Extra: back}
-		next := []*schema.Message{schema.UserMessage("q"), prior, schema.UserMessage("next")}
+		prior := &llm.Message{Role: llm.Assistant, Content: "a", Extra: back}
+		next := []*llm.Message{llm.UserMessage("q"), prior, llm.UserMessage("next")}
 		if _, err := call(t, up.attempt(domain.FormatOpenRouter, cfg), false, next); err != nil {
 			t.Fatal(err)
 		}

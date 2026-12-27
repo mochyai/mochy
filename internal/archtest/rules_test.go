@@ -128,8 +128,8 @@ func edge(from, to string) string {
 	return ""
 }
 
-// rule2: domain packages and the pure language packages reach no eino and
-// no third-party package, transitively.
+// rule2: domain packages and the pure language packages reach no third-party
+// package, transitively.
 func rule2(m *module) []string {
 	var out []string
 	for p := range m.pkgs {
@@ -145,26 +145,10 @@ func rule2(m *module) []string {
 
 // pureLanguage are the L0 packages written in plain Go.
 func pureLanguage(p string) bool {
-	return slices.Contains([]string{"kernel", "runevent", "tool", "msg/wire", "resourceuri", "obs", "obs/otlp", "obs/pprof"}, p)
+	return slices.Contains([]string{"kernel", "runevent", "tool", "llm", "msg/wire", "resourceuri", "obs", "obs/otlp", "obs/pprof"}, p)
 }
 
-// einoPkgs are the packages that import eino in production code (rule 3):
-// the language that is written over eino, model's calls, run's loop over
-// eino's model/schema types, and the tools implemented as eino tools. memory's
-// and monitor's tools are eino's too.
-var einoPkgs = []string{
-	"msg", "toolrt", "model/app", "model/app/media",
-	"model/data/protocol", "model/data/protocol/codec", "model/data/protocol/pureimage",
-	"model/data/protocol/chat", "model/data/protocol/responses",
-	"model/data/protocol/anthropic", "model/data/protocol/gemini",
-	"run/app/loop",
-	"tools/app", "tools/app/toolbase", "tools/app/webtool", "tools/app/envtool",
-	"tools/app/shelltool", "tools/app/fstool", "tools/app/imagetool",
-	"inbox/tool", "agent/skilltool", "run/delegatetool",
-	"monitor/tool", "titles/app", "titles/tool",
-}
-
-// thirdParty are the other third-party packages production code imports,
+// thirdParty are the third-party packages production code imports,
 // and where (rule 3).
 var thirdParty = map[string][]string{
 	"host/wire":    {"golang.org/x/net/http/httpproxy"},
@@ -188,8 +172,6 @@ var thirdParty = map[string][]string{
 	"model/data/protocol/responses":  {"github.com/openai/openai-go/v3"},
 	"model/data/protocol/anthropic":  {"github.com/anthropics/anthropic-sdk-go"},
 	"model/data/protocol/gemini":     {"google.golang.org/genai"},
-	// Tool parameters close their objects on eino's JSON Schema type.
-	"toolrt": {"github.com/eino-contrib/jsonschema"},
 	// The Redis hint bus is written on go-redis.
 	redisBus: {goRedis},
 	// The OIDC provider and its fake issuer sign and verify JWTs; the
@@ -228,24 +210,42 @@ var thirdParty = map[string][]string{
 var testThirdParty = map[string][]string{redisBus: {miniredis}, "cmd/server": {miniredis}, "e2e": {miniredis},
 	"machine/hostexec": {"golang.org/x/sys/unix"}, "cmd/mochy": {"github.com/gorilla/websocket"}}
 
-const eino = "github.com/cloudwego/eino"
+// bannedThirdParty are removed dependencies that neither production nor test
+// code in the root Go module may import (nested modules with their own go.mod
+// are skipped by load_test.go).
+var bannedThirdParty = []string{
+	"github.com/cloudwego/eino",
+	"github.com/eino-contrib",
+}
 
-// isEino: eino itself; eino-ext, which nothing uses, is any third party.
-func isEino(p string) bool { return hasPrefixPath(p, eino) }
+func isBannedThirdParty(p string) bool {
+	return slices.ContainsFunc(bannedThirdParty, func(b string) bool { return hasPrefixPath(p, b) })
+}
 
-// rule3: eino only in einoPkgs, other third-party code only where
-// thirdParty names it. Tests may also use eino and the drivers their
-// package uses; no assertion or mocking library.
+// rule3: bannedThirdParty imports are forbidden across the root Go module
+// (production and tests); other third-party code appears only where thirdParty
+// names it. Tests may also use the drivers their package uses; no assertion or
+// mocking library.
 func rule3(m *module) []string {
 	var out []string
 	for p, pk := range m.pkgs {
 		for im := range pk.prod {
-			if !im.internal && !isStdlib(im.path) && !thirdPartyOK(p, im.path) {
+			if im.internal {
+				continue
+			}
+			if isBannedThirdParty(im.path) {
+				out = append(out, fmt.Sprintf("rule 3: %s imports banned %s", show(p), im.path))
+			} else if !isStdlib(im.path) && !thirdPartyOK(p, im.path) {
 				out = append(out, fmt.Sprintf("rule 3: %s imports %s", show(p), im.path))
 			}
 		}
 		for im := range pk.test {
-			if !im.internal && !isStdlib(im.path) && !isEino(im.path) && !thirdPartyOK(p, im.path) &&
+			if im.internal {
+				continue
+			}
+			if isBannedThirdParty(im.path) {
+				out = append(out, fmt.Sprintf("rule 3: %s (test) imports banned %s", show(p), im.path))
+			} else if !isStdlib(im.path) && !thirdPartyOK(p, im.path) &&
 				!slices.ContainsFunc(testThirdParty[p], func(x string) bool { return hasPrefixPath(im.path, x) }) {
 				out = append(out, fmt.Sprintf("rule 3: %s (test) imports %s", show(p), im.path))
 			}
@@ -255,9 +255,6 @@ func rule3(m *module) []string {
 }
 
 func thirdPartyOK(p, ext string) bool {
-	if isEino(ext) {
-		return slices.Contains(einoPkgs, p) || testOnly(p)
-	}
 	ok := func(prefix string) bool { return hasPrefixPath(ext, prefix) }
 	if slices.ContainsFunc(thirdParty[p], ok) {
 		return true

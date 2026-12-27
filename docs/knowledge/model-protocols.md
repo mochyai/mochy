@@ -92,6 +92,13 @@
 - 我们的处理：`model/app.MergeUsage` 对输入侧与输出侧对称按最新报告整组替换——`PromptTokens > 0` 时整组替换输入、缓存明细和 `TotalTokens`，`CompletionTokens > 0` 或 `ReasoningTokens > 0` 时整组替换输出与思考明细；空帧或单侧帧保留另一侧。仅带输出且不带输入的帧在发生输出或思考向下修订时丢弃陈旧 `TotalTokens`（否则保留高于 `prompt + output` 的总计），最后统一保证 `TotalTokens >= prompt + output`。
 - 适用：2026-11 观察，全部五条协议行（`model/app/usage.go`）。
 
+### 流式用量已返回，下一帧读取失败
+
+- 事实：Chat Completions 的最后一个用量帧可以只有 token 数。若下一帧损坏，客户端必须先交付已收到的用量再返回读错误，否则失败尝试会漏扣余额。
+- 后果：把只有用量的帧缓存起来、遇到读错误时丢弃，会导致失败尝试漏计费。
+- 我们的处理：Chat 行自己分帧，每帧的用量先单独发出，再判错误（`model/data/protocol/chat/chat_stream.go`）。
+- 适用：Chat Completions 协议行。
+
 ### Chat Completions 的工具消息只能带文字
 
 - 事实：Chat Completions 协议里 role=tool 的消息只收文本，不能带图片。

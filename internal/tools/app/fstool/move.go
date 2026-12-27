@@ -10,13 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -64,7 +63,7 @@ func moveTool(cloud toolbase.CloudSpace, clock kernel.Clock) toolrt.Tool {
 		dstDesc = "Destination path in the same target (active environment or space:/<path>) as source."
 	}
 	return fileTool{
-		info: toolbase.Info(domain.ToolMove, moveDesc(hasSpace), map[string]*schema.ParameterInfo{
+		info: toolbase.Info(domain.ToolMove, moveDesc(hasSpace), map[string]*llm.ParameterInfo{
 			"source":    toolbase.Str(srcDesc),
 			"dest":      toolbase.Str(dstDesc),
 			"overwrite": toolbase.Boolean("Allow replacing a regular file (default false)."),

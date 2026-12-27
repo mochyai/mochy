@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"net/http"
 
-	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -61,7 +61,7 @@ var _ app.ChatModels = Models{}
 // message. With cfg.Search the format's search goes on every request and
 // each reply reports what it found (searchModel); a format without one
 // refuses.
-func (Models) New(ctx context.Context, f domain.Format, cfg app.ModelConfig, rt http.RoundTripper) (einomodel.ToolCallingChatModel, error) {
+func (Models) New(ctx context.Context, f domain.Format, cfg app.ModelConfig, rt http.RoundTripper) (llm.ToolCallingChatModel, error) {
 	row, err := lookup(f)
 	if err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func (Models) New(ctx context.Context, f domain.Format, cfg app.ModelConfig, rt 
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("protocol: upstream redirect refused") },
 	}
 	wire := domain.TraitsOf(f).Wire
-	var inner einomodel.ToolCallingChatModel
+	var inner llm.ToolCallingChatModel
 	if cfg.Caps.IsPureImage() && (wire == domain.WireChatCompletions || wire == domain.WireChatOpenRouter) {
 		if cfg.Upstream == "" {
 			return nil, errors.New("protocol: a chat completions model needs its upstream name")

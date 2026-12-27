@@ -4,9 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 )
@@ -20,7 +19,7 @@ import (
 func TestParallelCallsCloseInArrivalOrder(t *testing.T) {
 	t.Parallel()
 	arrival := []string{"zeta", "alpha", "mid"}
-	frames := []*schema.Message{
+	frames := []*llm.Message{
 		callChunk(1, "zeta", "read", `{}`), callChunk(0, "alpha", "read", `{}`), callChunk(2, "mid", "read", `{}`)}
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("round finished", func(t *testing.T) {

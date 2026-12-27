@@ -5,8 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -27,7 +26,7 @@ func TestEnvLockPathPolicyAppliesIndependentOfHidden(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newMemHarness(t,
-				turn{calls: []schema.ToolCall{call("c1", "Read", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c1", "Read", "{}")}, stop: "tool_calls"},
 				turn{text: "done", stop: "stop"},
 			)
 			h.spec = func(sp *loop.AttemptSpec) {
@@ -53,7 +52,7 @@ func TestEnvLockPathPolicyAppliesIndependentOfHidden(t *testing.T) {
 				gotPolicy = inv.PathPolicy
 				gotHidden = inv.Hidden
 				return toolrt.Outcome{
-					Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "ok"}}},
+					Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "ok"}}},
 				}, nil
 			})
 

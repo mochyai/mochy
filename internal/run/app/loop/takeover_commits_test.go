@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -56,9 +56,9 @@ func TestTakeoverAtEveryLoopCommit(t *testing.T) {
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 		run := func(t *testing.T, crashAt int32) ([]string, int32) {
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("read", "read", "{}")}},
-				turn{calls: []schema.ToolCall{call("ask", "ask", "{}")}},
-				turn{calls: []schema.ToolCall{call("bg", "background", "{}"), call("child", "delegate", `{"task":"x"}`)}},
+				turn{calls: []llm.ToolCall{call("read", "read", "{}")}},
+				turn{calls: []llm.ToolCall{call("ask", "ask", "{}")}},
+				turn{calls: []llm.ToolCall{call("bg", "background", "{}"), call("child", "delegate", `{"task":"x"}`)}},
 				turn{text: "done"})
 			h.tool("read", idem, reply("file"))
 			h.tool("ask", asker, deferring(tool.DeferQuestion))
@@ -93,7 +93,7 @@ func TestTakeoverAtEveryLoopCommit(t *testing.T) {
 				case app.Ended:
 					counts := map[string]int{}
 					for _, n := range h.mem.Nodes() {
-						if n.Msg.Role == schema.Tool {
+						if n.Msg.Role == llm.Tool {
 							counts[n.Msg.ToolCallID]++
 						}
 					}
@@ -130,7 +130,7 @@ func TestTakeoverAtEveryLoopCommit(t *testing.T) {
 func writeResults(h *harness) []string {
 	var out []string
 	for _, n := range h.mem.Nodes() {
-		if n.Msg.Role == schema.Tool && n.Msg.ToolCallID == "write" {
+		if n.Msg.Role == llm.Tool && n.Msg.ToolCallID == "write" {
 			out = append(out, n.Msg.Content)
 		}
 	}
@@ -141,7 +141,7 @@ func TestUnsafeCallTakeoverAtEveryCommit(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 		run := func(t *testing.T, crashAt int32, before bool) (int32, bool) {
-			turns := []turn{{calls: []schema.ToolCall{call("write", "write", "{}")}}, {text: "done"}}
+			turns := []turn{{calls: []llm.ToolCall{call("write", "write", "{}")}}, {text: "done"}}
 			if before {
 				// A lost round commit makes the model answer once more.
 				turns = append(turns, turn{text: "done"})

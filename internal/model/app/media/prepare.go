@@ -8,9 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
@@ -97,7 +96,7 @@ func LinksImages(publicURLs bool, cand domain.Candidate) bool {
 // fitted in-place. An undeliverable user or assistant image fails immediately
 // with *ImageUndeliverable so incomplete image turns are never sent upstream.
 // Changed messages are copies; input is never mutated.
-func (s *State) Prepare(ctx context.Context, cc CallContext, cand domain.Candidate, input []*schema.Message) ([]*schema.Message, LinkKinds, error) {
+func (s *State) Prepare(ctx context.Context, cc CallContext, cand domain.Candidate, input []*llm.Message) ([]*llm.Message, LinkKinds, error) {
 	refused := s.RefusedBy(cand.Channel)
 	out, linked, err := s.projectMedia(ctx, cc, cand, input, refused)
 	if refused != ImageLinks|MixedRefusal || !filesdomain.IsFitLimitError(err) || ctx.Err() != nil {
@@ -117,8 +116,8 @@ func (s *State) Prepare(ctx context.Context, cc CallContext, cand domain.Candida
 	return out, linked, err
 }
 
-func (s *State) projectMedia(ctx context.Context, cc CallContext, cand domain.Candidate, input []*schema.Message, refused LinkKinds) (
-	out []*schema.Message, linked LinkKinds, err error) {
+func (s *State) projectMedia(ctx context.Context, cc CallContext, cand domain.Candidate, input []*llm.Message, refused LinkKinds) (
+	out []*llm.Message, linked LinkKinds, err error) {
 	traits := domain.TraitsOf(cand.Format)
 	canLink := LinksImages(cc.PublicURLs, cand)
 	pureImage := cc.Caps.IsPureImage()
@@ -127,7 +126,7 @@ func (s *State) projectMedia(ctx context.Context, cc CallContext, cand domain.Ca
 	maxBytes := inlineImageBudget(cc.Caps)
 	lastUserIdx := -1
 	for i := len(input) - 1; i >= 0; i-- {
-		if input[i].Role == schema.User && !msg.IsInputNotice(input[i]) {
+		if input[i].Role == llm.User && !msg.IsInputNotice(input[i]) {
 			lastUserIdx = i
 			break
 		}
@@ -166,7 +165,7 @@ func (s *State) projectMedia(ctx context.Context, cc CallContext, cand domain.Ca
 		if notice {
 			m = msg.ClearInputNotice(m)
 		}
-		if m.Role == schema.Tool {
+		if m.Role == llm.Tool {
 			out[i] = s.toolShape(ctx, cc, m, maxBytes)
 			continue
 		}
@@ -182,13 +181,13 @@ func (s *State) projectMedia(ctx context.Context, cc CallContext, cand domain.Ca
 // text then its images, each base64 (using ReadForInline's actual MIME) and
 // nothing else, so every round sends the same bytes. An image that cannot be
 // read is said in the text instead.
-func (s *State) toolShape(ctx context.Context, cc CallContext, m *schema.Message, maxBytes int64) *schema.Message {
+func (s *State) toolShape(ctx context.Context, cc CallContext, m *llm.Message, maxBytes int64) *llm.Message {
 	var text strings.Builder
 	text.WriteString(m.Content)
-	var images []schema.MessageInputPart
+	var images []llm.MessageInputPart
 	for _, p := range m.UserInputMultiContent {
 		switch {
-		case p.Type == schema.ChatMessagePartTypeText:
+		case p.Type == llm.ChatMessagePartTypeText:
 			text.WriteString(p.Text)
 		case p.Image == nil:
 			continue
@@ -202,8 +201,8 @@ func (s *State) toolShape(ctx context.Context, cc CallContext, m *schema.Message
 						continue
 					}
 					b64 := v.b64
-					images = append(images, schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
-						Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{
+					images = append(images, llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL,
+						Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{
 							Base64Data: &b64, MIMEType: v.mime}}})
 					continue
 				}
@@ -224,20 +223,20 @@ func (s *State) toolShape(ctx context.Context, cc CallContext, m *schema.Message
 				fmt.Fprintf(&text, "\n[image omitted: %s]", classifyImage(0, maxBytes, err).omitted())
 				continue
 			}
-			images = append(images, schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{
+			images = append(images, llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{
 					Base64Data: &v.b64, MIMEType: v.mime}}})
 		}
 	}
 	out := *m
 	out.Content = ""
-	out.UserInputMultiContent = append([]schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: text.String()}}, images...)
+	out.UserInputMultiContent = append([]llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: text.String()}}, images...)
 	return &out
 }
 
 // HasBlob reports whether m carries any internal blob key on input or output parts.
-func HasBlob(m *schema.Message) bool {
+func HasBlob(m *llm.Message) bool {
 	for _, p := range m.UserInputMultiContent {
 		if _, ok := msg.InputBlobKey(p); ok {
 			return true
@@ -251,7 +250,7 @@ func HasBlob(m *schema.Message) bool {
 	return false
 }
 
-func needsMedia(m *schema.Message) bool {
+func needsMedia(m *llm.Message) bool {
 	if HasBlob(m) {
 		return true
 	}
@@ -273,11 +272,11 @@ func needsMedia(m *schema.Message) bool {
 // can never leak to an upstream model. For user input messages, a fresh parts
 // slice is built so downscale notes or pullable omissions preserve part order
 // without mutating m across retries.
-func rewrite(ctx context.Context, m *schema.Message, u *userMedia) (*schema.Message, error) {
+func rewrite(ctx context.Context, m *llm.Message, u *userMedia) (*llm.Message, error) {
 	c := *m
 	if len(m.UserInputMultiContent) > 0 {
 		allowUserNotes := isInputRole(m.Role)
-		parts := make([]schema.MessageInputPart, 0, len(m.UserInputMultiContent))
+		parts := make([]llm.MessageInputPart, 0, len(m.UserInputMultiContent))
 		imgIdx := 0
 		for _, orig := range m.UserInputMultiContent {
 			p := orig
@@ -296,13 +295,13 @@ func rewrite(ctx context.Context, m *schema.Message, u *userMedia) (*schema.Mess
 						return nil, err
 					}
 					if omitted {
-						parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: note})
+						parts = append(parts, llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: note})
 						continue
 					}
 					p.Image = &img
 					parts = append(parts, p)
 					if note != "" {
-						parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: note})
+						parts = append(parts, llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: note})
 					}
 					continue
 				}
@@ -318,7 +317,7 @@ func rewrite(ctx context.Context, m *schema.Message, u *userMedia) (*schema.Mess
 				p.Image = &img
 				parts = append(parts, p)
 				if note != "" {
-					parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: note})
+					parts = append(parts, llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: note})
 				}
 				continue
 			}
@@ -346,7 +345,7 @@ func rewrite(ctx context.Context, m *schema.Message, u *userMedia) (*schema.Mess
 						return nil, err
 					}
 					if omitted {
-						*p = schema.MessageOutputPart{Type: schema.ChatMessagePartTypeText, Text: note}
+						*p = llm.MessageOutputPart{Type: llm.ChatMessagePartTypeText, Text: note}
 						continue
 					}
 					p.Image = &img

@@ -7,14 +7,11 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/cloudwego/eino/callbacks"
-	"github.com/cloudwego/eino/components"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 
 	"github.com/mochyai/mochy/internal/egress"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 	"github.com/mochyai/mochy/internal/model/data/protocol/openaihttp"
@@ -28,14 +25,14 @@ import (
 // neither the request's extra fields nor the reply's annotations and
 // images, so its dialect is this one's (decisions).
 var ChatCompletions = codec.Format{
-	NewClient: newChat(chatDialect{name: "OpenAI", row: "chat", base: codec.OpenAIDefaultBase}),
+	NewClient: newChat(chatDialect{row: "chat", base: codec.OpenAIDefaultBase}),
 	Slot:      egress.AuthSlot{Header: "Authorization", Prefix: "Bearer "},
 }
 
 // OpenRouter is the OpenRouter row (old formatFactories "openrouter"): its
 // Chat Completions dialect with one reasoning field for every model.
 var OpenRouter = codec.Format{
-	NewClient: newChat(chatDialect{name: "OpenRouter", row: "openrouter", base: codec.OpenRouterDefaultBase, openRouter: true}),
+	NewClient: newChat(chatDialect{row: "openrouter", base: codec.OpenRouterDefaultBase, openRouter: true}),
 	Slot:      egress.AuthSlot{Header: "Authorization", Prefix: "Bearer "},
 	Found:     openRouterFound,
 }
@@ -44,15 +41,14 @@ var OpenRouter = codec.Format{
 // be stripped before replies leave protocol.
 func RedundantExtras() []string { return []string{chatSearchKey} }
 
-// chatDialect is what differs between the Chat Completions rows. name is
-// the client's type in callbacks, row its name in errors, base the API a
-// channel without one sends to. openRouter is OpenRouter's dialect: one
-// reasoning object for every model in place of the effort and the
-// family's switch, the reply's reasoning_details sent back on the next
-// request, and its generated images.
+// chatDialect is what differs between the Chat Completions rows. row is its
+// name in errors, base the API a channel without one sends to. openRouter is
+// OpenRouter's dialect: one reasoning object for every model in place of the
+// effort and the family's switch, the reply's reasoning_details sent back on
+// the next request, and its generated images.
 type chatDialect struct {
-	name, row, base string
-	openRouter      bool
+	row, base  string
+	openRouter bool
 }
 
 // chatModel is one attempt's Chat Completions client.
@@ -66,14 +62,14 @@ type chatModel struct {
 	// reasoning and web plugin, later ones winning (chatExtras).
 	extras map[string]any
 	// tools are the ones WithTools bound; a call's own replace them.
-	tools []*schema.ToolInfo
+	tools []*llm.ToolInfo
 }
 
 // newChat builds a Chat Completions client; an OpenRouter model whose output
 // includes images is asked whole (chatImageModel). Pure-image models are
 // routed directly to protocol/pureimage by the parent protocol factory.
-func newChat(d chatDialect) func(context.Context, app.ModelConfig, *http.Client) (einomodel.ToolCallingChatModel, error) {
-	return func(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomodel.ToolCallingChatModel, error) {
+func newChat(d chatDialect) func(context.Context, app.ModelConfig, *http.Client) (llm.ToolCallingChatModel, error) {
+	return func(_ context.Context, cfg app.ModelConfig, hc *http.Client) (llm.ToolCallingChatModel, error) {
 		if cfg.Upstream == "" {
 			return nil, errors.New("protocol: a chat completions model needs its upstream name")
 		}
@@ -167,7 +163,7 @@ func responseFormat(cfg app.ModelConfig) (map[string]any, error) {
 }
 
 // WithTools binds tools, failing at once on one the API cannot take.
-func (m *chatModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *chatModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	if _, _, err := chatTools(tools); err != nil {
 		return nil, err
 	}
@@ -176,21 +172,8 @@ func (m *chatModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingCh
 	return &c, nil
 }
 
-// IsCallbacksEnabled: the client reports its own start and end, once per
-// call, as the SDK clients of the other rows do.
-func (m *chatModel) IsCallbacksEnabled() bool { return true }
-
-func (m *chatModel) GetType() string { return m.dialect.name }
-
-func (m *chatModel) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (out *schema.Message, err error) {
-	ctx = callbacks.EnsureRunInfo(ctx, m.GetType(), components.ComponentOfChatModel)
-	req, cbIn, err := m.chatRequest(in, opts, false)
-	ctx = callbacks.OnStart(ctx, cbIn)
-	defer func() {
-		if err != nil {
-			callbacks.OnError(ctx, err)
-		}
-	}()
+func (m *chatModel) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
+	req, err := m.chatRequest(in, opts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -203,26 +186,14 @@ func (m *chatModel) Generate(ctx context.Context, in []*schema.Message, opts ...
 	if err != nil {
 		return nil, err
 	}
-	if out, err = m.chatMessage(body, &reply, replaced); err != nil {
-		return nil, err
-	}
-	callbacks.OnEnd(ctx, codec.CallbackOutput(out, cbIn.Config))
-	return out, nil
+	return m.chatMessage(body, &reply, replaced)
 }
 
 // Stream sends the request with stream set and frames the reply itself, so
 // every event reaches the state machine (chatStream), whatever the
 // upstream's framing quirks.
-func (m *chatModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (
-	_ *schema.StreamReader[*schema.Message], err error) {
-	ctx = callbacks.EnsureRunInfo(ctx, m.GetType(), components.ComponentOfChatModel)
-	req, cbIn, err := m.chatRequest(in, opts, true)
-	ctx = callbacks.OnStart(ctx, cbIn)
-	defer func() {
-		if err != nil {
-			callbacks.OnError(ctx, err)
-		}
-	}()
+func (m *chatModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
+	req, err := m.chatRequest(in, opts, true)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +201,7 @@ func (m *chatModel) Stream(ctx context.Context, in []*schema.Message, opts ...ei
 	if _, err = m.svc.New(ctx, req, openaihttp.StreamOptions(&raw)...); err != nil {
 		return nil, openaihttp.Failure(raw, err)
 	}
-	return codec.OpenStream(ctx, raw, cbIn.Config, m.dialect.row, func(emit func(*schema.Message)) codec.EventRow {
+	return codec.OpenStream(raw, m.dialect.row, func(emit func(*llm.Message)) codec.EventRow {
 		s := &chatStream{emit: emit, dialect: m.dialect}
 		return codec.EventRow{Handle: s.handle, EOF: s.eof, OnAbort: s.onAbort}
 	})

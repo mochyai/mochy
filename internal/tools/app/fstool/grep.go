@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -32,19 +31,19 @@ const grepDesc = `A powerful search tool built on ripgrep
   - Multiline matching: By default patterns match within single lines only. For cross-line patterns like ` + "`struct \\{[\\s\\S]*?field`" + `, use ` + "`multiline: true`" + `
 `
 
-func grepParams(hasSpace bool) map[string]*schema.ParameterInfo {
+func grepParams(hasSpace bool) map[string]*llm.ParameterInfo {
 	needsContent := " Requires output_mode: \"content\", ignored otherwise."
 	pathDesc := "File or directory in the active environment (rg PATH), or a text attachment:/<node_id>/<n> handle (such as an uploaded log/table/text file or a saved tool result). Defaults to the current working directory."
 	if hasSpace {
 		pathDesc += " Does not accept space:/ paths."
 	}
-	return map[string]*schema.ParameterInfo{
+	return map[string]*llm.ParameterInfo{
 		"pattern": toolbase.Str("The regular expression pattern to search for in file contents"),
 		"path":    toolbase.Str(pathDesc),
 		"glob":    toolbase.Str(`Glob pattern to filter files (e.g. "*.js", "*.{ts,tsx}") - maps to rg --glob`),
 		"type": toolbase.Str("File type to search (rg --type). Common types: js, py, rust, go, java, etc. " +
 			"More efficient than include for standard file types."),
-		"output_mode": {Type: schema.String, Enum: []string{domain.GrepContent, domain.GrepFiles, domain.GrepCount},
+		"output_mode": {Type: llm.String, Enum: []string{domain.GrepContent, domain.GrepFiles, domain.GrepCount},
 			Desc: `Output mode: "content" shows matching lines (supports -A/-B/-C context, -n line numbers, head_limit), ` +
 				`"files_with_matches" shows file paths (supports head_limit), "count" shows match counts (supports head_limit). ` +
 				`Defaults to "files_with_matches".`},
@@ -71,9 +70,9 @@ func grepFiles(images toolbase.ImageStore, conv toolbase.ConversationImages, spa
 		func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
 			text, disp, err := runGrep(ctx, images, conv, space, sc, args)
 			if disp == nil {
-				return toolbase.DisplayOutcome(ctx, text, nil, err)
+				return toolbase.DisplayOutcome(ctx, text, domain.DisplayKeyGrep, nil, err)
 			}
-			return toolbase.DisplayOutcome(ctx, text, *disp, err)
+			return toolbase.DisplayOutcome(ctx, text, domain.DisplayKeyGrep, *disp, err)
 		},
 	)
 }

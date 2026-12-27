@@ -4,13 +4,12 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	loop "github.com/mochyai/mochy/internal/run/app/loop"
@@ -171,17 +170,17 @@ func TestSendNowBusyBranchParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			fileKey := "u/" + string(p1.Owner) + "/o/doc.pdf"
-			filePart := schema.MessageInputPart{
-				Type: schema.ChatMessagePartTypeFileURL,
-				File: &schema.MessageInputFile{
-					MessagePartCommon: schema.MessagePartCommon{MIMEType: "application/pdf"},
+			filePart := llm.MessageInputPart{
+				Type: llm.ChatMessagePartTypeFileURL,
+				File: &llm.MessageInputFile{
+					MessagePartCommon: llm.MessagePartCommon{MIMEType: "application/pdf"},
 				},
 			}
 			msg.SetInputBlobKey(&filePart, fileKey)
 			fileMsg := &msg.Message{
-				Role: schema.User,
-				UserInputMultiContent: []schema.MessageInputPart{
-					{Type: schema.ChatMessagePartTypeText, Text: "read this"},
+				Role: llm.User,
+				UserInputMultiContent: []llm.MessageInputPart{
+					{Type: llm.ChatMessagePartTypeText, Text: "read this"},
 					filePart,
 				},
 			}

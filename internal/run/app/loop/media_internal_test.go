@@ -105,23 +105,26 @@ func TestResultMetadataNullDisplayRejectedAndMergeDisplayNullSafe(t *testing.T) 
 		t.Fatalf("resultMetadata(null) = (%v, %v), want (nil, error)", ev, err)
 	}
 
-	// tool_display and sandbox_locked pass through resultMetadata intact.
+	// Flat display keys (e.g. glob) and sandbox_locked pass through resultMetadata intact.
 	nDisplay := wire.Node{
 		ID:      "t3",
 		Role:    wire.RoleTool,
-		Display: json.RawMessage(`{"tool_display":{"kind":"glob","files":["a.go"],"total":1},"sandbox_locked":true}`),
+		Display: json.RawMessage(`{"glob":{"files":["a.go"],"total":1},"sandbox_locked":true}`),
 		Parts:   wire.Parts{wire.ToolResult{CallID: "c3", Name: "Glob", Status: wire.ToolOK, Content: "a.go"}},
 	}
 	ev, err := resultMetadata(nDisplay, nil)
 	if err != nil || ev == nil {
-		t.Fatalf("resultMetadata(tool_display) = (%v, %v)", ev, err)
+		t.Fatalf("resultMetadata(glob) = (%v, %v)", ev, err)
 	}
 	var meta runevent.ToolResultMetadata
 	if err := json.Unmarshal(ev.Value, &meta); err != nil {
 		t.Fatal(err)
 	}
-	if meta.ToolCallID != "c3" || !meta.SandboxLocked || string(meta.ToolDisplay) != `{"kind":"glob","files":["a.go"],"total":1}` {
+	if meta.ToolCallID != "c3" || !meta.SandboxLocked || string(meta.Glob) != `{"files":["a.go"],"total":1}` {
 		t.Fatalf("meta = %+v", meta)
+	}
+	if strings.Contains(string(ev.Value), `"tool_display"`) || strings.Contains(string(ev.Value), `"kind"`) {
+		t.Fatalf("resultMetadata emitted legacy wrapper or wire kind: %s", ev.Value)
 	}
 
 	// mergeDisplay on JSON null must not panic on nil map assignment and preserves non-object d for reporting.
@@ -129,8 +132,8 @@ func TestResultMetadataNullDisplayRejectedAndMergeDisplayNullSafe(t *testing.T) 
 		t.Fatalf("mergeDisplay(null) = %s, want null", got)
 	}
 	// mergeDisplay on a valid JSON object merges extra keys cleanly.
-	merged := mergeDisplay(json.RawMessage(`{"tool_display":{"kind":"glob","total":1}}`), json.RawMessage(`{"sandbox_locked":true}`))
-	if !strings.Contains(string(merged), `"sandbox_locked":true`) || !strings.Contains(string(merged), `"kind":"glob"`) {
+	merged := mergeDisplay(json.RawMessage(`{"glob":{"total":1}}`), json.RawMessage(`{"sandbox_locked":true}`))
+	if !strings.Contains(string(merged), `"sandbox_locked":true`) || !strings.Contains(string(merged), `"glob":{"total":1}`) {
 		t.Fatalf("mergeDisplay(obj, extra) = %s", merged)
 	}
 }

@@ -5,13 +5,12 @@ import (
 	"fmt"
 	"strings"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 // NewHoistModel wraps inner so tool-result images move into a user message
 // following their run of tool results.
-func NewHoistModel(inner einomodel.ToolCallingChatModel) einomodel.ToolCallingChatModel {
+func NewHoistModel(inner llm.ToolCallingChatModel) llm.ToolCallingChatModel {
 	return &hoistModel{inner: inner}
 }
 
@@ -21,19 +20,19 @@ func NewHoistModel(inner einomodel.ToolCallingChatModel) einomodel.ToolCallingCh
 // results still directly follow their call (old
 // internal/data/provider/tool_images.go).
 type hoistModel struct {
-	inner einomodel.ToolCallingChatModel
+	inner llm.ToolCallingChatModel
 }
 
-func (m *hoistModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (m *hoistModel) Generate(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	return m.inner.Generate(ctx, hoistToolImages(input), opts...)
 }
 
-func (m *hoistModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (
-	*schema.StreamReader[*schema.Message], error) {
+func (m *hoistModel) Stream(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (
+	*llm.StreamReader[*llm.Message], error) {
 	return m.inner.Stream(ctx, hoistToolImages(input), opts...)
 }
 
-func (m *hoistModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *hoistModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	inner, err := m.inner.WithTools(tools)
 	if err != nil {
 		return nil, err
@@ -43,20 +42,20 @@ func (m *hoistModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingC
 
 // hoistToolImages returns input unchanged when no tool result has an image;
 // otherwise a new slice whose changed messages are copies.
-func hoistToolImages(input []*schema.Message) []*schema.Message {
+func hoistToolImages(input []*llm.Message) []*llm.Message {
 	if !hasToolImages(input) {
 		return input
 	}
-	out := make([]*schema.Message, 0, len(input)+1)
-	var pending []schema.MessageInputPart
+	out := make([]*llm.Message, 0, len(input)+1)
+	var pending []llm.MessageInputPart
 	flush := func() {
 		if len(pending) > 0 {
-			out = append(out, &schema.Message{Role: schema.User, UserInputMultiContent: pending})
+			out = append(out, &llm.Message{Role: llm.User, UserInputMultiContent: pending})
 			pending = nil
 		}
 	}
 	for _, m := range input {
-		if m == nil || m.Role != schema.Tool {
+		if m == nil || m.Role != llm.Tool {
 			flush()
 			out = append(out, m)
 			continue
@@ -69,7 +68,7 @@ func hoistToolImages(input []*schema.Message) []*schema.Message {
 		moved := *m
 		moved.Content, moved.UserInputMultiContent = text, nil
 		out = append(out, &moved)
-		pending = append(pending, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText,
+		pending = append(pending, llm.MessageInputPart{Type: llm.ChatMessagePartTypeText,
 			Text: fmt.Sprintf("[Image from tool result %s]", m.ToolCallID)})
 		pending = append(pending, images...)
 	}
@@ -77,13 +76,13 @@ func hoistToolImages(input []*schema.Message) []*schema.Message {
 	return out
 }
 
-func hasToolImages(input []*schema.Message) bool {
+func hasToolImages(input []*llm.Message) bool {
 	for _, m := range input {
-		if m == nil || m.Role != schema.Tool {
+		if m == nil || m.Role != llm.Tool {
 			continue
 		}
 		for _, p := range m.UserInputMultiContent {
-			if p.Type == schema.ChatMessagePartTypeImageURL {
+			if p.Type == llm.ChatMessagePartTypeImageURL {
 				return true
 			}
 		}
@@ -93,15 +92,15 @@ func hasToolImages(input []*schema.Message) bool {
 
 // splitToolImages returns a tool result's text, Content then its text
 // parts, and its image parts.
-func splitToolImages(m *schema.Message) (string, []schema.MessageInputPart) {
+func splitToolImages(m *llm.Message) (string, []llm.MessageInputPart) {
 	var text strings.Builder
 	text.WriteString(m.Content)
-	var images []schema.MessageInputPart
+	var images []llm.MessageInputPart
 	for _, p := range m.UserInputMultiContent {
 		switch p.Type {
-		case schema.ChatMessagePartTypeText:
+		case llm.ChatMessagePartTypeText:
 			text.WriteString(p.Text)
-		case schema.ChatMessagePartTypeImageURL:
+		case llm.ChatMessagePartTypeImageURL:
 			images = append(images, p)
 		}
 	}

@@ -5,8 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 )
@@ -19,7 +18,7 @@ const OriginKey = "mochy.origin"
 // RoleDeveloper is the vendor-neutral role for harness-authored context and
 // reminder messages; it must equal msg.RoleDeveloper (protocol may not import
 // msg, 05-layout).
-const RoleDeveloper schema.RoleType = "developer"
+const RoleDeveloper llm.RoleType = "developer"
 
 // EndpointKey is the Extra key holding the endpoint print of the address a
 // reply came from (EndpointPrint). Origin names the channel and model, not
@@ -43,8 +42,8 @@ func EndpointPrint(f string, base, endpoint string) string {
 // NewOriginModel wraps inner so provider Extras stay with the endpoint that
 // produced them. scrubbers extract public skeletons from foreign Extras;
 // redundant lists Extra keys dropped from every reply.
-func NewOriginModel(inner einomodel.ToolCallingChatModel, origin, endpoint string,
-	scrubbers []ExtraScrubber, redundant []string) einomodel.ToolCallingChatModel {
+func NewOriginModel(inner llm.ToolCallingChatModel, origin, endpoint string,
+	scrubbers []ExtraScrubber, redundant []string) llm.ToolCallingChatModel {
 	return &originModel{
 		inner:     inner,
 		origin:    origin,
@@ -60,14 +59,14 @@ func NewOriginModel(inner einomodel.ToolCallingChatModel, origin, endpoint strin
 // lose the Extras that only repeat a field (redundant). A message without a
 // print (written before prints existed) is judged by origin alone.
 type originModel struct {
-	inner     einomodel.ToolCallingChatModel
+	inner     llm.ToolCallingChatModel
 	origin    string
 	endpoint  string
 	scrubbers []ExtraScrubber
 	redundant []string
 }
 
-func (m *originModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (m *originModel) Generate(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	out, err := m.inner.Generate(ctx, m.strip(input), opts...)
 	if err != nil {
 		return nil, err
@@ -80,14 +79,14 @@ func (m *originModel) Generate(ctx context.Context, input []*schema.Message, opt
 
 // Stream records origin on the first chunk only: concatenating chunks
 // joins string Extras, so marking every chunk would repeat the value.
-func (m *originModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (
-	*schema.StreamReader[*schema.Message], error) {
+func (m *originModel) Stream(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (
+	*llm.StreamReader[*llm.Message], error) {
 	in, err := m.inner.Stream(ctx, m.strip(input), opts...)
 	if err != nil {
 		return nil, err
 	}
 	first := true
-	return schema.StreamReaderWithConvert(in, func(c *schema.Message) (*schema.Message, error) {
+	return llm.StreamReaderWithConvert(in, func(c *llm.Message) (*llm.Message, error) {
 		if c != nil {
 			m.markSplit(c)
 			if first {
@@ -100,7 +99,7 @@ func (m *originModel) Stream(ctx context.Context, input []*schema.Message, opts 
 	}), nil
 }
 
-func (m *originModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *originModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	inner, err := m.inner.WithTools(tools)
 	if err != nil {
 		return nil, err
@@ -114,7 +113,7 @@ func (m *originModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCalling
 	}, nil
 }
 
-func (m *originModel) mark(out *schema.Message) {
+func (m *originModel) mark(out *llm.Message) {
 	if out.Extra == nil {
 		out.Extra = map[string]any{}
 	}
@@ -122,7 +121,7 @@ func (m *originModel) mark(out *schema.Message) {
 	out.Extra[EndpointKey] = m.endpoint
 }
 
-func (m *originModel) markSplit(out *schema.Message) {
+func (m *originModel) markSplit(out *llm.Message) {
 	if out == nil || len(out.Extra) == 0 {
 		return
 	}
@@ -148,14 +147,14 @@ func (m *originModel) markSplit(out *schema.Message) {
 // Public message/tool-call skeletons (stripped of upstream IDs, status,
 // thinking signatures, and encrypted reasoning) survive cross-origin and
 // cross-endpoint switches.
-func (m *originModel) strip(input []*schema.Message) []*schema.Message {
-	var out []*schema.Message
+func (m *originModel) strip(input []*llm.Message) []*llm.Message {
+	var out []*llm.Message
 	for i, msg := range input {
 		if msg == nil || len(msg.Extra) == 0 || m.own(msg.Extra) {
 			continue
 		}
 		if out == nil {
-			out = append([]*schema.Message(nil), input...)
+			out = append([]*llm.Message(nil), input...)
 		}
 		c := *msg
 		c.Extra = m.publicExtra(msg.Extra)
@@ -191,7 +190,7 @@ func (m *originModel) own(extra map[string]any) bool {
 	return !ok || print == m.endpoint
 }
 
-func (m *originModel) dropRedundant(msg *schema.Message) {
+func (m *originModel) dropRedundant(msg *llm.Message) {
 	if msg == nil || len(msg.Extra) == 0 {
 		return
 	}

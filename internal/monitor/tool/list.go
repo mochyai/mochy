@@ -3,9 +3,7 @@ package tool
 import (
 	"context"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/monitor/app"
 	"github.com/mochyai/mochy/internal/monitor/domain"
 	"github.com/mochyai/mochy/internal/tool"
@@ -30,12 +28,12 @@ func (listTool) Traits() tool.Traits {
 		Group: toolsapp.GroupShell, NoSpill: true, EveryRun: true}
 }
 
-func (listTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: toolsdomain.ToolMonitorList, Desc: listDescription,
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{})}, nil
+func (listTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: toolsdomain.ToolMonitorList, Desc: listDescription,
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{})}, nil
 }
 
-func (t listTool) InvokableRun(ctx context.Context, _ string, opts ...einotool.Option) (string, error) {
+func (t listTool) InvokableRun(ctx context.Context, _ string, opts ...llm.ToolOption) (string, error) {
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {
 		return "", errNoScope

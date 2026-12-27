@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"google.golang.org/genai"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -49,15 +49,15 @@ type geminiCandidate struct {
 // geminiChunk is what one response object carries, a stream's chunk or a
 // whole reply, read by one set of rules.
 type geminiChunk struct {
-	usage *schema.TokenUsage
+	usage *llm.TokenUsage
 	// candidate: the object had a first candidate.
 	candidate          bool
 	reasoning, content string
 	// parts are the output parts, text and images; partSigs their
 	// signatures, by index.
-	parts       []schema.MessageOutputPart
+	parts       []llm.MessageOutputPart
 	partSigs    [][]byte
-	calls       []schema.ToolCall
+	calls       []llm.ToolCall
 	callSigs    map[string][]byte
 	callSigList [][]byte
 	// lastSig is the last signature on a part that is no call.
@@ -185,7 +185,7 @@ func (c *geminiChunk) part(raw json.RawMessage, calls *int) error {
 		}
 		idx, id := *calls, kernel.NewUUID()
 		*calls++
-		c.calls = append(c.calls, schema.ToolCall{Index: &idx, ID: id, Function: schema.FunctionCall{Name: call.Name, Arguments: args}})
+		c.calls = append(c.calls, llm.ToolCall{Index: &idx, ID: id, Function: llm.FunctionCall{Name: call.Name, Arguments: args}})
 		c.callSigList = append(c.callSigList, nonEmpty(sig))
 		if len(sig) > 0 {
 			if c.callSigs == nil {
@@ -207,7 +207,7 @@ func (c *geminiChunk) part(raw json.RawMessage, calls *int) error {
 		}
 	case text != nil && *text != "":
 		c.content += *text
-		c.parts = append(c.parts, schema.MessageOutputPart{Type: schema.ChatMessagePartTypeText, Text: *text})
+		c.parts = append(c.parts, llm.MessageOutputPart{Type: llm.ChatMessagePartTypeText, Text: *text})
 		c.partSigs = append(c.partSigs, nonEmpty(sig))
 	case text == nil && len(sig) == 0:
 		slog.Warn("protocol: gemini skips a reply part of another kind", "fields", partFields(raw))
@@ -266,8 +266,8 @@ func (c *geminiChunk) inline(raw json.RawMessage, sig []byte) error {
 		return &app.ProtocolError{Class: domain.FailUnavailable, Message: "upstream returned non-image payload"}
 	}
 	b64 := base64.StdEncoding.EncodeToString(data)
-	c.parts = append(c.parts, schema.MessageOutputPart{Type: schema.ChatMessagePartTypeImageURL,
-		Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: mime}}})
+	c.parts = append(c.parts, llm.MessageOutputPart{Type: llm.ChatMessagePartTypeImageURL,
+		Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: mime}}})
 	c.partSigs = append(c.partSigs, sig)
 	return nil
 }
@@ -293,7 +293,7 @@ func geminiCallArgs(raw json.RawMessage) (string, error) {
 // geminiUsage is a usage snapshot from its counts as raw JSON, nil without
 // one. The prompt counts the tool use prompt (a search's results) too, and
 // the output the thoughts, which Gemini reports beside it.
-func geminiUsage(raw json.RawMessage) (*schema.TokenUsage, error) {
+func geminiUsage(raw json.RawMessage) (*llm.TokenUsage, error) {
 	if raw = bytes.TrimSpace(raw); len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -310,12 +310,12 @@ func geminiUsage(raw json.RawMessage) (*schema.TokenUsage, error) {
 	}
 	var c codec.UsageCounts
 	thoughts := c.Count(string(u.Thoughts))
-	out := &schema.TokenUsage{
+	out := &llm.TokenUsage{
 		PromptTokens:            c.Sum(c.Count(string(u.Prompt)), c.Count(string(u.ToolUse))),
-		PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: c.Count(string(u.Cached))},
+		PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: c.Count(string(u.Cached))},
 		CompletionTokens:        c.Sum(c.Count(string(u.Candidates)), thoughts),
 		TotalTokens:             c.Count(string(u.Total)),
-		CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: thoughts},
+		CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: thoughts},
 	}
 	if err := c.Err(); err != nil {
 		return nil, err
@@ -331,7 +331,7 @@ func geminiUsage(raw json.RawMessage) (*schema.TokenUsage, error) {
 // reply is whole there once a chunk gave a finish reason, which goes, with
 // a search's pages, on the last chunk.
 type geminiStream struct {
-	emit           func(*schema.Message)
+	emit           func(*llm.Message)
 	searching      bool
 	calls          int
 	signed         bool
@@ -351,13 +351,13 @@ func (s *geminiStream) handle(data []byte) (end bool, err error) {
 	}
 	c, err := readGeminiChunk(data, &top, &s.calls)
 	if c.usage != nil {
-		s.emit(&schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: c.usage}})
+		s.emit(&llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: c.usage}})
 	}
 	if err != nil {
 		return false, err
 	}
 	s.split.observeChunk(c)
-	out := &schema.Message{Role: schema.Assistant, ReasoningContent: c.reasoning, Content: c.content,
+	out := &llm.Message{Role: llm.Assistant, ReasoningContent: c.reasoning, Content: c.content,
 		AssistantGenMultiContent: c.parts, ToolCalls: c.calls}
 	extra := map[string]any{}
 	if len(c.callSigs) > 0 {
@@ -394,7 +394,7 @@ func (s *geminiStream) eof() bool {
 	if s.filtered {
 		finish = s.filteredReason
 	}
-	out := &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: finish}}
+	out := &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{FinishReason: finish}}
 	extra := map[string]any{}
 	if s.searching {
 		extra[geminiSearchKey] = s.pages
@@ -418,7 +418,7 @@ func (s *geminiStream) onAbort() bool {
 	if s.filtered {
 		if !s.settled {
 			s.settled = true
-			out := &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: s.filteredReason}}
+			out := &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{FinishReason: s.filteredReason}}
 			if s.searching {
 				out.Extra = map[string]any{geminiSearchKey: s.pages}
 			}
@@ -456,7 +456,7 @@ func (c *geminiChunk) streamSig() []byte {
 // (geminiPartSignatures), or, with no output parts, on the message.
 // A reply that fails after its usage was read reports that usage with the
 // error.
-func (m *geminiModel) reply(data []byte, top *geminiTop) (*schema.Message, error) {
+func (m *geminiModel) reply(data []byte, top *geminiTop) (*llm.Message, error) {
 	var calls int
 	c, err := readGeminiChunk(data, top, &calls)
 	fail := func(err error) error {
@@ -471,9 +471,9 @@ func (m *geminiModel) reply(data []byte, top *geminiTop) (*schema.Message, error
 	if !c.candidate {
 		return nil, fail(fmt.Errorf("protocol: gemini reply is empty: %s", codec.ReplyExcerpt(data)))
 	}
-	out := &schema.Message{Role: schema.Assistant, ReasoningContent: c.reasoning, Content: c.content,
+	out := &llm.Message{Role: llm.Assistant, ReasoningContent: c.reasoning, Content: c.content,
 		AssistantGenMultiContent: c.parts, ToolCalls: c.calls,
-		ResponseMeta: &schema.ResponseMeta{FinishReason: c.finish, Usage: c.usage}}
+		ResponseMeta: &llm.ResponseMeta{FinishReason: c.finish, Usage: c.usage}}
 	extra := map[string]any{}
 	if len(c.callSigs) > 0 {
 		extra[geminiCallSignatures] = c.callSigs
@@ -505,7 +505,7 @@ func (m *geminiModel) reply(data []byte, top *geminiTop) (*schema.Message, error
 // grounding cites. Their URIs are Google's redirect links, so Site is the
 // page's domain where Google reports it (Vertex AI), else the title when
 // it is a bare host name, as the Gemini API's titles usually are.
-func geminiFound(m *schema.Message) app.SearchFound {
+func geminiFound(m *llm.Message) app.SearchFound {
 	var found app.SearchFound
 	pages, _ := m.Extra[geminiSearchKey].([]genai.GroundingChunkWeb)
 	for _, w := range pages {

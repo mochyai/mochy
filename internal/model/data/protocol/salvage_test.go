@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -44,7 +44,7 @@ func sseResp(body io.ReadCloser) *http.Response {
 	}
 }
 
-func collectRawStream(t *testing.T, sr *schema.StreamReader[*schema.Message]) (chunks []*schema.Message, split *app.StreamSplit, finish string, streamErr error) {
+func collectRawStream(t *testing.T, sr *llm.StreamReader[*llm.Message]) (chunks []*llm.Message, split *app.StreamSplit, finish string, streamErr error) {
 	t.Helper()
 	defer sr.Close()
 	for {
@@ -84,7 +84,7 @@ func TestChatStreamSalvageAndSafety(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := m.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +120,7 @@ func TestChatStreamSalvageAndSafety(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := m.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +147,7 @@ func TestChatStreamSalvageAndSafety(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := m.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +178,7 @@ func TestChatStreamSalvageAndSafety(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := m.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,7 +219,7 @@ func TestChatStreamSalvageAndSafety(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+			sr, err := m.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,7 +247,7 @@ func TestChatStreamSalvageAndSafety(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := m.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +282,7 @@ func TestProtocolSalvageReviewRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := m.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -5,26 +5,15 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
-	"math"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
-
-// failoverAttempts bounds eino's failover far above any call's retries and
-// switches: a user may switch back to a spent channel, so no count of the
-// channels bounds a chain; Decide ends it when no channel is left. Retries
-// and switches both go through GetFailoverModel: the same candidate again
-// is a retry, another one a switch.
-const failoverAttempts = math.MaxInt
 
 // stateWrite bounds a health or route write, which outlives the call.
 const stateWrite = 5 * time.Second
@@ -36,8 +25,8 @@ var (
 )
 
 // call is the channel chain of one Bound: every wrapper and the failover
-// config share it. ADK calls the wrapper to start a round and again after
-// GetFailoverModel for each retry and switch; pending tells them apart.
+// hooks share it. Callers invoke the wrapper to start a round and again
+// after Failover.Next for each retry and switch; pending tells them apart.
 type call struct {
 	r        *Router
 	spec     CallSpec
@@ -76,7 +65,7 @@ type call struct {
 	machineRetry        bool // a computer path failed and the next retry announces its reconnect phases
 	machineRecovering   bool
 	awaitingReconnect   bool // true only for the immediate retry attempt following ExecutorLost
-	tools               []*schema.ToolInfo
+	tools               []*llm.ToolInfo
 	salvage             *Salvage
 	hadPersistedCalls   bool
 	pendingRouteClear   *domain.RouteState
@@ -179,8 +168,7 @@ func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
 	return Bound{Model: &candidateModel{c: c}, Release: r.live.add(spec, c),
 		TakeSalvage: c.takeSalvage, TakeRouteClear: c.takeRouteClear,
 		LinksImages: !slices.ContainsFunc(c.Candidates, func(cand domain.Candidate) bool { return !media.LinksImages(r.publicURL, cand) }),
-		Failover: &adk.ModelFailoverConfig[*schema.Message]{MaxRetries: failoverAttempts,
-			ShouldFailover: c.shouldFailover, GetFailoverModel: c.failoverModel}}, nil
+		Failover:    &ModelFailover{ShouldFailover: c.shouldFailover, Next: c.failoverModel}}, nil
 }
 
 func (c *call) failed(ctx context.Context, cand domain.Candidate, f domain.Failure, err error) error {
@@ -188,8 +176,7 @@ func (c *call) failed(ctx context.Context, cand domain.Candidate, f domain.Failu
 }
 
 // failedSplit judges a failed attempt on cand once (domain.Decide) and keeps
-// the decision for ShouldFailover and GetFailoverModel, which never judge
-// it apart. When AllowSalvage is set and split holds at least one complete
+// the decision for ShouldFailover and Next, which never judge it apart. When AllowSalvage is set and split holds at least one complete
 // tool call under a Retry/Switch/Stop verdict, the decision is recorded on
 // c.salvage so CommitRound persists both Keep and NextRoute atomically.
 func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.Failure, err error, split *StreamSplit, logAttrs []any) error {
@@ -386,7 +373,7 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 }
 
 // shouldFailover follows the failed attempt's decision.
-func (c *call) shouldFailover(ctx context.Context, _ *schema.Message, _ error) bool {
+func (c *call) shouldFailover(ctx context.Context, _ *llm.Message, _ error) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.salvage != nil {
@@ -402,18 +389,17 @@ func (c *call) shouldFailover(ctx context.Context, _ *schema.Message, _ error) b
 // failoverModel is the same candidate again for a retry, the next one for a
 // switch (announced and recorded). It takes the decision: it is for the
 // failure that produced it, not for a later error.
-func (c *call) failoverModel(ctx context.Context, _ *adk.FailoverContext[*schema.Message]) (
-	einomodel.BaseChatModel, []*schema.Message, error) {
+func (c *call) failoverModel(ctx context.Context, _ uint, _ error) (llm.BaseChatModel, error) {
 	c.mu.Lock()
 	if c.innerPending {
 		tools := c.tools
 		c.mu.Unlock()
-		return &candidateModel{c: c, tools: tools}, nil, nil
+		return &candidateModel{c: c, tools: tools}, nil
 	}
 	d := c.verdict
 	if d.Verdict != domain.Retry && d.Verdict != domain.Switch {
 		c.mu.Unlock()
-		return nil, nil, errNoNextCandidate
+		return nil, errNoNextCandidate
 	}
 	c.verdict = domain.Decision{}
 	var fb *Fallback
@@ -429,7 +415,7 @@ func (c *call) failoverModel(ctx context.Context, _ *adk.FailoverContext[*schema
 		c.notifySwitch(*fb)
 		c.saveRoute(ctx, save)
 	}
-	return &candidateModel{c: c, tools: tools}, nil, nil
+	return &candidateModel{c: c, tools: tools}, nil
 }
 
 // advanceLocked moves the call to its destination after giving a channel
@@ -458,7 +444,7 @@ func (c *call) advanceLocked(d domain.Decision) Fallback {
 // window where SwitchNow arriving between a skip check and served() could be
 // swallowed by skip.take("").
 func (c *call) servedOrSkipped(ctx context.Context, cand, public domain.Candidate, attemptStart time.Time,
-	split *StreamSplit, keepUsage *schema.TokenUsage, ended bool) bool {
+	split *StreamSplit, keepUsage *llm.TokenUsage, ended bool) bool {
 	c.mu.Lock()
 	hasSalvageSplit := c.spec.AllowSalvage && split != nil && split.Keep != nil && len(split.Keep.ToolCalls) > 0
 	if hasSalvageSplit && (ended || c.skip.take(public.Key)) {

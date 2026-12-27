@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -120,7 +120,7 @@ func TestGeminiReplyUsageAndToolCallIDs(t *testing.T) {
 		{"functionCall":{"name":"Read","args":{"path":"b"}}}]},"finishReason":"STOP"}],
 		"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":5,"thoughtsTokenCount":20,"totalTokenCount":125}}`))
 	resp, err := call(t, n.attempt(domain.FormatGoogle, geminiCfg("gemini-3.8-flash", "", false)), false,
-		[]*schema.Message{schema.UserMessage("read a and b")})
+		[]*llm.Message{llm.UserMessage("read a and b")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestGeminiReplyUsageAndToolCallIDs(t *testing.T) {
 }
 
 // storedAgain is m through history and back, as the next round reads it.
-func storedAgain(t *testing.T, m *schema.Message) *schema.Message {
+func storedAgain(t *testing.T, m *llm.Message) *llm.Message {
 	t.Helper()
 	r := msgwire.NewRegistry()
 	if err := protocol.RegisterExtras(r); err != nil {
@@ -184,8 +184,8 @@ func TestGeminiToolSignatureRoundTrips(t *testing.T) {
 					reply = storedAgain(t, reply)
 				}
 				next := append(hi(), reply,
-					&schema.Message{Role: schema.Tool, ToolCallID: reply.ToolCalls[0].ID, ToolName: "Read", Content: "A"},
-					&schema.Message{Role: schema.Tool, ToolCallID: reply.ToolCalls[1].ID, ToolName: "Read", Content: "B"})
+					&llm.Message{Role: llm.Tool, ToolCallID: reply.ToolCalls[0].ID, ToolName: "Read", Content: "A"},
+					&llm.Message{Role: llm.Tool, ToolCallID: reply.ToolCalls[1].ID, ToolName: "Read", Content: "B"})
 				if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, next); err != nil {
 					t.Fatal(err)
 				}
@@ -219,7 +219,7 @@ func TestGeminiTextSignatureKept(t *testing.T) {
 	// History keeps one body (the loop's oneBody): the text as Content.
 	reply.AssistantGenMultiContent = nil
 	back := storedAgain(t, reply)
-	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), back, schema.UserMessage("more"))); err != nil {
+	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), back, llm.UserMessage("more"))); err != nil {
 		t.Fatal(err)
 	}
 	contents, _ := n.requests()[1].Body["contents"].([]any)
@@ -243,8 +243,8 @@ func TestGeminiImageModelSimulatedStream(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		n := newNative(t, geminiJSON(reply))
 		a := n.attempt(domain.FormatGoogle, geminiCfg("gemini-nano-banana-2.1", "", false))
-		var frames []*schema.Message
-		var got *schema.Message
+		var frames []*llm.Message
+		var got *llm.Message
 		if stream {
 			sr, err := a.client.Stream(t.Context(), hi())
 			if err != nil {
@@ -257,7 +257,7 @@ func TestGeminiImageModelSimulatedStream(t *testing.T) {
 				}
 				frames = append(frames, f)
 			}
-			if got, err = schema.ConcatMessages(frames); err != nil {
+			if got, err = llm.ConcatMessages(frames); err != nil {
 				t.Fatal(err)
 			}
 		} else {
@@ -271,7 +271,7 @@ func TestGeminiImageModelSimulatedStream(t *testing.T) {
 		}
 		images := 0
 		for _, p := range got.AssistantGenMultiContent {
-			if p.Type == schema.ChatMessagePartTypeImageURL {
+			if p.Type == llm.ChatMessagePartTypeImageURL {
 				images++
 			}
 		}
@@ -305,7 +305,7 @@ func TestGeminiImageModelSkipsTools(t *testing.T) {
 	}{{"gemini-2.5-flash-image", false}, {"gemini-3.8-flash", true}} {
 		n := newNative(t, geminiJSON(geminiOK))
 		a := n.attempt(domain.FormatGoogle, geminiCfg(tt.id, "", false))
-		bound, err := a.client.WithTools([]*schema.ToolInfo{weatherTool})
+		bound, err := a.client.WithTools([]*llm.ToolInfo{weatherTool})
 		if err != nil {
 			t.Fatal(err)
 		}

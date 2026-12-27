@@ -8,9 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -86,10 +85,10 @@ func epochCount(h *harness) int {
 }
 
 func userTurn(h *harness, id, text string) {
-	h.mem.Seed(msg.Node{ID: kernel.NodeID(id), Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage(text)})
+	h.mem.Seed(msg.Node{ID: kernel.NodeID(id), Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage(text)})
 }
 
-func lastRequest(t *testing.T, m *windowModel) []*schema.Message {
+func lastRequest(t *testing.T, m *windowModel) []*llm.Message {
 	t.Helper()
 	all := m.requests()
 	if len(all) == 0 {
@@ -244,7 +243,7 @@ func TestChatSummaryRequestsCarryNoMemory(t *testing.T) {
 					t.Fatal(err)
 				}
 				h.mem.Seed(msg.Node{ID: "a-used", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"},
-					Usage: &wire.TokenUsage{Input: 1000, Output: 100}}, Msg: schema.AssistantMessage("earlier answer", nil)})
+					Usage: &wire.TokenUsage{Input: 1000, Output: 100}}, Msg: llm.AssistantMessage("earlier answer", nil)})
 				userTurn(h, "u2", "turn two "+strings.Repeat("q", 400))
 				mode, sections = wire.ModeChat, nil
 				h.spec = func(s *app.AttemptSpec) {
@@ -437,7 +436,7 @@ func TestEpochGateDetectsMidRunToggleWithinSameAttempt(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		gate := &gatedMemory{enabled: true}
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "toggle", `{}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "toggle", `{}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		h.system = "SYS"
@@ -544,13 +543,13 @@ func TestMemoryDisableOnCompactedBranchHidesMemoryAndPreservesSkillsDuringSkillL
 		// Turn 1: activate a skill with memory on.
 		h.mem.AddInput("activate deploy", 1)
 		h.mem.Seed(
-			msg.Node{ID: "u-pre", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("run deploy")},
+			msg.Node{ID: "u-pre", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("run deploy")},
 			msg.Node{ID: "a-pre", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}},
-				Msg: schema.AssistantMessage("", []schema.ToolCall{call("sk1", toolsdomain.ToolActivateSkill, `{"name":"deploy"}`)})},
+				Msg: llm.AssistantMessage("", []llm.ToolCall{call("sk1", toolsdomain.ToolActivateSkill, `{"name":"deploy"}`)})},
 			msg.Node{ID: "t-pre", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r0"}},
-				Msg: schema.ToolMessage("<skill_content name=\"deploy\">\nstep 1\n</skill_content>", "sk1", schema.WithToolName(toolsdomain.ToolActivateSkill))},
+				Msg: llm.ToolMessage("<skill_content name=\"deploy\">\nstep 1\n</skill_content>", "sk1", llm.WithToolName(toolsdomain.ToolActivateSkill))},
 			msg.Node{ID: "a-used", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"},
-				Usage: &wire.TokenUsage{Input: 1000, Output: 100}}, Msg: schema.AssistantMessage("deployed", nil)},
+				Usage: &wire.TokenUsage{Input: 1000, Output: 100}}, Msg: llm.AssistantMessage("deployed", nil)},
 		)
 		if _, err := h.driveRun(t.Context(), "r1", false); err != nil {
 			t.Fatal(err)
@@ -789,7 +788,7 @@ func TestEpochEnabledErrorHidesMemoryAndSkipsUnverifiedContribute(t *testing.T) 
 
 			h.mem.AddInput("turn 1", 1)
 			h.mem.Seed(msg.Node{ID: "a-used", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"},
-				Usage: &wire.TokenUsage{Input: 1000, Output: 100}}, Msg: schema.AssistantMessage("earlier", nil)})
+				Usage: &wire.TokenUsage{Input: 1000, Output: 100}}, Msg: llm.AssistantMessage("earlier", nil)})
 			if _, err := h.driveRun(t.Context(), "r1", false); err != nil {
 				t.Fatal(err)
 			}
@@ -870,9 +869,9 @@ func TestSummaryRequestsRespectDisabledMemoryAndTailModelInstructions(t *testing
 					t.Fatal(err)
 				}
 				h.mem.Seed(
-					msg.Node{ID: "u-mid", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("mid " + strings.Repeat("a", 300))},
+					msg.Node{ID: "u-mid", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("mid " + strings.Repeat("a", 300))},
 					msg.Node{ID: "a-mid", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"},
-						Usage: &wire.TokenUsage{Input: 1000, Output: 100}}, Msg: schema.AssistantMessage("mid answer", nil)},
+						Usage: &wire.TokenUsage{Input: 1000, Output: 100}}, Msg: llm.AssistantMessage("mid answer", nil)},
 				)
 
 				modelInstr = ""

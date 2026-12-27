@@ -6,14 +6,11 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/cloudwego/eino/callbacks"
-	"github.com/cloudwego/eino/components"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/responses"
 
 	"github.com/mochyai/mochy/internal/egress"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 	"github.com/mochyai/mochy/internal/model/data/protocol/openaihttp"
@@ -40,13 +37,13 @@ type responsesModel struct {
 	svc    responses.ResponseService
 	cfg    app.ModelConfig
 	params []option.RequestOption
-	tools  []*schema.ToolInfo
+	tools  []*llm.ToolInfo
 }
 
 // newResponses builds the client. The service is built directly, not
 // through the SDK's client, which reads the environment; the SDK does not
 // retry, and the base is always given.
-func newResponses(_ context.Context, cfg app.ModelConfig, hc *http.Client) (einomodel.ToolCallingChatModel, error) {
+func newResponses(_ context.Context, cfg app.ModelConfig, hc *http.Client) (llm.ToolCallingChatModel, error) {
 	params, err := responsesParams(cfg)
 	if err != nil {
 		return nil, err
@@ -60,27 +57,14 @@ func newResponses(_ context.Context, cfg app.ModelConfig, hc *http.Client) (eino
 	return &responsesModel{svc: svc, cfg: cfg, params: params}, nil
 }
 
-func (m *responsesModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *responsesModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	c := *m
 	c.tools = tools
 	return &c, nil
 }
 
-// IsCallbacksEnabled: the client reports its own start and end, once per
-// call, as the SDK clients of the other rows do.
-func (m *responsesModel) IsCallbacksEnabled() bool { return true }
-
-func (m *responsesModel) GetType() string { return "OpenAIResponses" }
-
-func (m *responsesModel) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (out *schema.Message, err error) {
-	ctx = callbacks.EnsureRunInfo(ctx, m.GetType(), components.ComponentOfChatModel)
-	req, cbIn, err := m.responsesRequest(in, opts)
-	ctx = callbacks.OnStart(ctx, cbIn)
-	defer func() {
-		if err != nil {
-			callbacks.OnError(ctx, err)
-		}
-	}()
+func (m *responsesModel) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
+	req, err := m.responsesRequest(in, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -112,26 +96,14 @@ func (m *responsesModel) Generate(ctx context.Context, in []*schema.Message, opt
 		}
 		return nil, uerr
 	}
-	if out, err = responseMessage(&resp, m.cfg.Search != nil, replaced); err != nil {
-		return nil, err
-	}
-	callbacks.OnEnd(ctx, codec.CallbackOutput(out, cbIn.Config))
-	return out, nil
+	return responseMessage(&resp, m.cfg.Search != nil, replaced)
 }
 
 // Stream sends the request with stream set and frames the reply itself, so
 // every event reaches the state machine (responsesStream), whatever the
 // upstream's framing quirks.
-func (m *responsesModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (
-	_ *schema.StreamReader[*schema.Message], err error) {
-	ctx = callbacks.EnsureRunInfo(ctx, m.GetType(), components.ComponentOfChatModel)
-	req, cbIn, err := m.responsesRequest(in, opts)
-	ctx = callbacks.OnStart(ctx, cbIn)
-	defer func() {
-		if err != nil {
-			callbacks.OnError(ctx, err)
-		}
-	}()
+func (m *responsesModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
+	req, err := m.responsesRequest(in, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +113,7 @@ func (m *responsesModel) Stream(ctx context.Context, in []*schema.Message, opts 
 		return nil, openaihttp.Failure(raw, err)
 	}
 	searching := m.cfg.Search != nil
-	return codec.OpenStream(ctx, raw, cbIn.Config, "responses", func(emit func(*schema.Message)) codec.EventRow {
+	return codec.OpenStream(raw, "responses", func(emit func(*llm.Message)) codec.EventRow {
 		rs := newResponsesStream(emit, searching)
 		return codec.EventRow{Handle: rs.handle, OnAbort: rs.onAbort}
 	})

@@ -9,10 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -32,12 +31,12 @@ func treeDesc(hasSpace bool) string {
 		"Prefer this over Glob or shell ls/find when inspecting folder layout at a specific depth."
 }
 
-func treeParams(hasSpace bool) map[string]*schema.ParameterInfo {
+func treeParams(hasSpace bool) map[string]*llm.ParameterInfo {
 	pathDesc := "Directory path in the active environment. Defaults to the current working directory."
 	if hasSpace {
 		pathDesc = `Directory path in the active environment, or a space:/ directory path in File Space (use "space:/" for the root). Defaults to the current working directory.`
 	}
-	return map[string]*schema.ParameterInfo{
+	return map[string]*llm.ParameterInfo{
 		"path":  toolbase.Str(pathDesc),
 		"depth": toolbase.Integer("Maximum directory depth to expand (1-5, default 2). Use 1 for a single-level directory listing."),
 	}
@@ -56,9 +55,9 @@ func treeTool(space toolbase.CloudSpace) toolrt.Tool {
 		func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
 			text, disp, err := runTree(ctx, space, sc, args)
 			if disp == nil {
-				return toolbase.DisplayOutcome(ctx, text, nil, err)
+				return toolbase.DisplayOutcome(ctx, text, domain.DisplayKeyTree, nil, err)
 			}
-			return toolbase.DisplayOutcome(ctx, text, *disp, err)
+			return toolbase.DisplayOutcome(ctx, text, domain.DisplayKeyTree, *disp, err)
 		},
 	)
 }

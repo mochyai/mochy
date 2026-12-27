@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -39,7 +39,7 @@ func syncGeminiCallSignatures(v any, callIDs []string, values map[string]any) {
 }
 
 type geminiStreamCall struct {
-	tc       schema.ToolCall
+	tc       llm.ToolCall
 	sig      []byte
 	complete bool
 }
@@ -47,7 +47,7 @@ type geminiStreamCall struct {
 type geminiStreamFrame struct {
 	text      string
 	reasoning string
-	parts     []schema.MessageOutputPart
+	parts     []llm.MessageOutputPart
 	partSigs  [][]byte
 	hasImage  bool
 	topSig    []byte
@@ -71,7 +71,7 @@ func (s *geminiSplitState) observeChunk(c geminiChunk) {
 		topSig:    c.streamSig(),
 	}
 	for _, p := range c.parts {
-		if p.Type == schema.ChatMessagePartTypeImageURL || p.Image != nil {
+		if p.Type == llm.ChatMessagePartTypeImageURL || p.Image != nil {
 			f.hasImage = true
 			break
 		}
@@ -110,14 +110,14 @@ func (s *geminiSplitState) buildSplit(stop string) *app.StreamSplit {
 		return nil
 	}
 	var keepText, keepReason strings.Builder
-	var keepParts []schema.MessageOutputPart
+	var keepParts []llm.MessageOutputPart
 	var keepPartSigs [][]byte
-	var keepCalls []schema.ToolCall
+	var keepCalls []llm.ToolCall
 	var keepCallSigs [][]byte
 	var keepTopSig []byte
 	var remText, remReason strings.Builder
-	var remParts []schema.MessageOutputPart
-	var remCalls []schema.ToolCall
+	var remParts []llm.MessageOutputPart
+	var remCalls []llm.ToolCall
 
 	cut := false
 	for _, f := range s.frames {
@@ -176,31 +176,31 @@ func (s *geminiSplitState) buildSplit(stop string) *app.StreamSplit {
 	if len(keepCalls) == 0 {
 		return nil
 	}
-	keep := &schema.Message{
-		Role:                     schema.Assistant,
+	keep := &llm.Message{
+		Role:                     llm.Assistant,
 		Content:                  keepText.String(),
 		ReasoningContent:         keepReason.String(),
 		AssistantGenMultiContent: keepParts,
 		ToolCalls:                keepCalls,
 	}
 	attachGeminiKeepSigs(keep, keepCallSigs, keepPartSigs, keepTopSig)
-	var rem *schema.Message
+	var rem *llm.Message
 	if remText.Len() > 0 || remReason.Len() > 0 || len(remParts) > 0 || len(remCalls) > 0 {
-		rem = &schema.Message{
-			Role:                     schema.Assistant,
+		rem = &llm.Message{
+			Role:                     llm.Assistant,
 			Content:                  remText.String(),
 			ReasoningContent:         remReason.String(),
 			AssistantGenMultiContent: remParts,
 			ToolCalls:                remCalls,
 		}
 		if stop != "" {
-			rem.ResponseMeta = &schema.ResponseMeta{FinishReason: stop}
+			rem.ResponseMeta = &llm.ResponseMeta{FinishReason: stop}
 		}
 	}
 	return &app.StreamSplit{Keep: keep, Remnant: rem}
 }
 
-func attachGeminiKeepSigs(keep *schema.Message, callSigs, partSigs [][]byte, topSig []byte) {
+func attachGeminiKeepSigs(keep *llm.Message, callSigs, partSigs [][]byte, topSig []byte) {
 	if slices.ContainsFunc(callSigs, func(b []byte) bool { return len(b) > 0 }) {
 		if keep.Extra == nil {
 			keep.Extra = map[string]any{}

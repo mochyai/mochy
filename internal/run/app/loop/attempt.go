@@ -9,11 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -42,7 +41,7 @@ type attempt struct {
 	// apply appends both slices together. Plans index the committed path
 	// directly, and renderOne reads the corresponding model message.
 	entries       []wire.PathEntry
-	entryMessages []*schema.Message
+	entryMessages []*llm.Message
 	view          domain.AttemptView
 	head          kernel.Seq
 	cursor        kernel.Cursor
@@ -100,7 +99,7 @@ type attempt struct {
 	round   *domain.Round
 	stream  streamState
 	partial string
-	got     []*schema.Message
+	got     []*llm.Message
 
 	// oversized counts the history images the open round's request left
 	// out as too large to inline (materialize); every reply to that request
@@ -146,7 +145,7 @@ func (d *Driver) newAttempt(in DriveInput) *attempt {
 // node; nil for every other entry, whose message is converted from it, as a
 // later attempt reading it from history converts it. Caller holds mu, or owns
 // the attempt alone.
-func (a *attempt) apply(ref wire.NodeRef, no int64, e wire.Entry, shown *schema.Message) error {
+func (a *attempt) apply(ref wire.NodeRef, no int64, e wire.Entry, shown *llm.Message) error {
 	n, isNode := e.(wire.Node)
 	if shown == nil && isNode {
 		m, err := msg.FromWire(a.d.registry, n)
@@ -346,12 +345,12 @@ func (a *attempt) exec(k domain.CallKey) kernel.ExecID { return domain.ExecOf(a.
 // model's LinksImages. It also returns how many history images the request
 // leaves out as too large to inline. Pure-image runs emit only the admitted
 // user message with zero system prompt. Caller holds mu.
-func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint bool) ([]*schema.Message, int, error) {
+func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint bool) ([]*llm.Message, int, error) {
 	msgs, oversized, _, err := a.materializeProjected(p, links, disableReadHint)
 	return msgs, oversized, err
 }
 
-func (a *attempt) materializeProjected(p *domain.CompiledPlan, links, disableReadHint bool) ([]*schema.Message, int, []domain.ProjectedEntry, error) {
+func (a *attempt) materializeProjected(p *domain.CompiledPlan, links, disableReadHint bool) ([]*llm.Message, int, []domain.ProjectedEntry, error) {
 	mode := a.projectionMode()
 	proj := domain.ProjectContextImages(domain.ImageProjectionInput{
 		Mode:                  mode,
@@ -373,9 +372,9 @@ func (a *attempt) materializeProjected(p *domain.CompiledPlan, links, disableRea
 	if mode == domain.ProjectPureImage {
 		return a.renderProjected(proj.Entries, -1), 0, proj.Entries, nil
 	}
-	var out []*schema.Message
+	var out []*llm.Message
 	if p.Instructions != "" {
-		out = append(out, schema.SystemMessage(p.Instructions))
+		out = append(out, llm.SystemMessage(p.Instructions))
 	}
 	if p.ModelInstructions != "" {
 		out = append(out, msg.DeveloperMessage(p.ModelInstructions))
@@ -393,7 +392,7 @@ func (a *attempt) materializeProjected(p *domain.CompiledPlan, links, disableRea
 		out = append(out, m)
 	}
 	if p.Segment != nil {
-		out = append(out, schema.UserMessage(domain.Handoff(p.Segment.Summary)))
+		out = append(out, llm.UserMessage(domain.Handoff(p.Segment.Summary)))
 	}
 	out = append(out, a.renderProjected(body, p.HeaderCutIndex)...)
 	for _, snap := range p.Tools {
@@ -408,7 +407,7 @@ func (a *attempt) materializeProjected(p *domain.CompiledPlan, links, disableRea
 // snapshotMessage is the user message of s; own is the projection of the
 // snapshot's own parts when it has them. The tail goes after the projected
 // parts, so the Extras bound to them stay valid unless the parts changed.
-func (a *attempt) snapshotMessage(s *domain.Snapshot, own *domain.ProjectedEntry) (*schema.Message, error) {
+func (a *attempt) snapshotMessage(s *domain.Snapshot, own *domain.ProjectedEntry) (*llm.Message, error) {
 	n := s.Node
 	switch {
 	case own != nil && own.Modified:
@@ -495,11 +494,11 @@ func (a *attempt) load(ctx context.Context) error {
 
 // compiledToolInfos decodes frozen CAS tool snapshots into *schema.ToolInfo
 // declarations passed directly to model calls via einomodel.WithTools.
-func compiledToolInfos(snaps []wire.ToolSnapshot) ([]*schema.ToolInfo, error) {
+func compiledToolInfos(snaps []wire.ToolSnapshot) ([]*llm.ToolInfo, error) {
 	if len(snaps) == 0 {
 		return nil, nil
 	}
-	out := make([]*schema.ToolInfo, len(snaps))
+	out := make([]*llm.ToolInfo, len(snaps))
 	for i, snap := range snaps {
 		info, err := toolrt.ToolInfoOf(snap)
 		if err != nil {

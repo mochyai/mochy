@@ -12,11 +12,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -43,7 +42,7 @@ type Deps struct {
 // once in main and read-only afterwards, so it is safe for concurrent use;
 // the in-process calls gone to the background have their own lock.
 type Catalog struct {
-	reg      *domain.Registry[*schema.ToolInfo]
+	reg      *domain.Registry[*llm.ToolInfo]
 	tools    map[tool.ToolName]toolrt.Tool
 	snaps    map[tool.ToolName]wire.ToolSnapshot
 	allow    func(owner kernel.OwnerID, name tool.ToolName) bool
@@ -63,7 +62,7 @@ type Catalog struct {
 // fail startup.
 func RegisterTools(ctx context.Context, d Deps, tools []toolrt.Tool) (*Catalog, error) {
 	c := &Catalog{
-		reg:      domain.NewRegistry[*schema.ToolInfo](),
+		reg:      domain.NewRegistry[*llm.ToolInfo](),
 		tools:    make(map[tool.ToolName]toolrt.Tool, len(tools)),
 		snaps:    make(map[tool.ToolName]wire.ToolSnapshot, len(tools)),
 		allow:    d.AllowTool,

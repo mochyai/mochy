@@ -6,11 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -69,15 +68,15 @@ func visible(files *tool.FileContext, path string) bool {
 	return false
 }
 
-func textOut(s string) *schema.ToolResult {
-	return &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: s}}}
+func textOut(s string) *llm.ToolResult {
+	return &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: s}}}
 }
 
 // toolNodes are the committed tool results, by tool name.
 func (h *harness) toolNodes() map[string]msg.Node {
 	out := map[string]msg.Node{}
 	for _, n := range h.mem.Nodes() {
-		if n.Msg.Role == schema.Tool {
+		if n.Msg.Role == llm.Tool {
 			out[n.Msg.ToolName] = n
 		}
 	}
@@ -90,9 +89,9 @@ func TestReadWitnessFollowsRetainedContext(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}},
-			turn{calls: []schema.ToolCall{call("c2", "Other", `{}`)}},
-			turn{calls: []schema.ToolCall{call("c3", "Edit", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c2", "Other", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c3", "Edit", `{}`)}},
 			turn{text: "done"})
 		newFileFakes(h)
 		h.mustDrive(app.Ended)
@@ -137,16 +136,16 @@ func TestReadWitnessExpiresBehindSegment(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t, turn{calls: []schema.ToolCall{call("c3", "Edit", `{}`)}}, turn{text: "done"})
+				h := newHarness(t, turn{calls: []llm.ToolCall{call("c3", "Edit", `{}`)}}, turn{text: "done"})
 				s := readState
 				h.mem.Seed(
 					msg.Node{ID: "a0", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}},
-						Msg: schema.AssistantMessage("", []schema.ToolCall{call("c1", "Read", `{}`)})},
+						Msg: llm.AssistantMessage("", []llm.ToolCall{call("c1", "Read", `{}`)})},
 					msg.Node{ID: "t0", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r0"}, File: &s},
-						Msg: schema.ToolMessage("1\tline", "c1", schema.WithToolName("Read"))},
+						Msg: llm.ToolMessage("1\tline", "c1", llm.WithToolName("Read"))},
 					msg.Node{ID: "a1", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}},
-						Msg: schema.AssistantMessage("read", nil)},
-					msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("now edit")})
+						Msg: llm.AssistantMessage("read", nil)},
+					msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("now edit")})
 				newFileFakes(h)
 				h.ports = func(p *app.Ports) { p.History = segmented{HistoryReader: h.mem.d.Stores.Conversation, upTo: c.upTo} }
 				h.mustDrive(app.Ended)
@@ -188,8 +187,8 @@ func TestChangeNoticeReachesModelOnce(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}},
-			turn{calls: []schema.ToolCall{call("c2", "Other", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c2", "Other", `{}`)}},
 			turn{text: "done"})
 		newFileFakes(h)
 		changes := &fakeChanges{}
@@ -227,13 +226,13 @@ func TestChangeNoticeNotRepeatedByLaterAttempt(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}},
 			turn{text: "done"})
 		newFileFakes(h)
 		changes := &fakeChanges{}
 		h.ports = func(p *app.Ports) { p.Files = changes }
 		h.mustDrive(app.Ended)
-		h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("again")})
+		h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("again")})
 		h.model.turns = []turn{{text: "second"}}
 		h.mustDrive(app.Ended)
 		injections := 0
@@ -254,7 +253,7 @@ func TestChangeNoticeNotRepeatedByLaterAttempt(t *testing.T) {
 func TestChangeNoticeEscapesSystemReminderTags(t *testing.T) {
 	t.Parallel()
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}},
+		turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}},
 		turn{text: "done"})
 	newFileFakes(h)
 	h.ports = func(p *app.Ports) {

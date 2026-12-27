@@ -8,8 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -37,8 +36,10 @@ func TestGeminiEffortOffNoneStopAndMaxOutput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Effort=%q: %v", eff, err)
 		}
-		if _, err := m.Generate(t.Context(), []*schema.Message{schema.UserMessage("hi")},
-			einomodel.WithMaxTokens(999), einomodel.WithStop([]string{"END", "STOP"})); err != nil {
+		maxTok := 999
+		if _, err := m.Generate(t.Context(), []*llm.Message{llm.UserMessage("hi")},
+			func(o *llm.Options) { o.MaxTokens = &maxTok },
+			func(o *llm.Options) { o.Stop = []string{"END", "STOP"} }); err != nil {
 			t.Fatalf("Effort=%q Generate: %v", eff, err)
 		}
 		gc, _ := captured["generationConfig"].(map[string]any)
@@ -86,7 +87,7 @@ func TestGeminiStreamAllowsOver24MiBTotalBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sr, err := m.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+	sr, err := m.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestResponsesGenerateErrorShapes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = m.Generate(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		_, err = m.Generate(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err == nil || !strings.Contains(err.Error(), "response failed") {
 			t.Fatalf("Generate(%s) err = %v, want response failed", body, err)
 		}

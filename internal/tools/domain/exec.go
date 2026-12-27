@@ -112,7 +112,6 @@ func FormatPollWithDisplay(action, id, prefix string, p Poll, maxTokens int, sav
 		notes = append(notes, savedLine)
 	}
 	disp := CommandDisplay{
-		Kind:        DisplayKindCommand,
 		Action:      action,
 		SessionID:   id,
 		Exited:      p.Exited && !aborted && !lost,
@@ -143,7 +142,7 @@ var (
 // ParseCommandNoticeDisplay extracts CommandDisplay from a stored poll-layout
 // notice (e.g. write_stdin endedNotice or TaskStop of a stopped exec_command
 // session). Returns false if text does not conform to the exact poll header
-// layout, so callers omit tool_display cleanly rather than guessing.
+// layout, so callers omit display.command cleanly rather than guessing.
 func ParseCommandNoticeDisplay(action, sessionID, text string) (CommandDisplay, bool) {
 	const marker = "Output:\n"
 	idx := strings.Index(text, marker)
@@ -224,7 +223,6 @@ func ParseCommandNoticeDisplay(action, sessionID, text string) (CommandDisplay, 
 		exitCode = nil
 	}
 	disp := CommandDisplay{
-		Kind:        DisplayKindCommand,
 		Action:      action,
 		SessionID:   foundSess,
 		Exited:      exited,

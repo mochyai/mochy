@@ -9,12 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -211,12 +210,12 @@ func TestEnvToolArguments(t *testing.T) {
 	}
 }
 
-// eino's tool node takes only invokable tools: an environment tool that is
+// The tool loop takes only invokable tools: an environment tool that is
 // not one fails the agent's assembly before any model call.
 func TestEnvToolsAreInvokable(t *testing.T) {
 	t.Parallel()
 	for _, tl := range EnvTools(EnvDeps{}) {
-		if _, ok := tl.(einotool.InvokableTool); !ok {
+		if _, ok := tl.(llm.InvokableTool); !ok {
 			info, _ := tl.Info(context.Background())
 			t.Fatalf("%s is not an InvokableTool", info.Name)
 		}

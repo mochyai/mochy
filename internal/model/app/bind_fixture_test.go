@@ -2,20 +2,19 @@ package app
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -147,53 +146,84 @@ func (e *bindEnv) warm(id string) {
 // noBackoff retries at once.
 var noBackoff = WithBackoff(func(int) time.Duration { return 0 })
 
-// agentRun runs one ChatModelAgent turn on b, counting GetFailoverModel
+// agentRun runs one bound model turn on b, counting Failover.Next
 // calls, and returns the final assistant content or the error.
 func agentRun(t *testing.T, b Bound, stream bool, switches *int) (string, error) {
 	t.Helper()
-	return agentRunWith(t, b, stream, switches, []*schema.Message{schema.UserMessage("hi")})
+	return agentRunWith(t, b, stream, switches, []*llm.Message{llm.UserMessage("hi")})
 }
 
-// agentRunWith is agentRun over the messages in, with handlers wrapping the
-// model as the loop's does.
-func agentRunWith(t *testing.T, b Bound, stream bool, switches *int, in []*schema.Message,
-	handlers ...adk.ChatModelAgentMiddleware) (string, error) {
+// agentRunWith is agentRun over the messages in, with optional model wrappers
+// applied to the initial and every failover model.
+func agentRunWith(t *testing.T, b Bound, stream bool, switches *int, in []*llm.Message,
+	wrappers ...func(llm.BaseChatModel) llm.BaseChatModel) (string, error) {
 	t.Helper()
-	ctx := context.Background()
-	cfg := *b.Failover
-	inner := cfg.GetFailoverModel
-	cfg.GetFailoverModel = func(ctx context.Context, fc *adk.FailoverContext[*schema.Message]) (
-		einomodel.BaseChatModel, []*schema.Message, error) {
-		*switches++
-		return inner(ctx, fc)
+	return runBound(t, context.Background(), b, stream, switches, in, wrappers...)
+}
+
+// runBound drives b directly through Generate or Stream and b.Failover.
+func runBound(t *testing.T, ctx context.Context, b Bound, stream bool, switches *int,
+	in []*llm.Message, wrappers ...func(llm.BaseChatModel) llm.BaseChatModel) (string, error) {
+	t.Helper()
+	wrap := func(m llm.BaseChatModel) llm.BaseChatModel {
+		for _, w := range wrappers {
+			m = w(m)
+		}
+		return m
 	}
-	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{Name: "a", Description: "d",
-		Model: b.Model, ModelFailoverConfig: &cfg, Handlers: handlers})
-	if err != nil {
-		t.Fatal(err)
-	}
-	it := adk.NewRunner(ctx, adk.RunnerConfig{Agent: agent, EnableStreaming: stream}).Run(ctx, in)
-	var content string
+	cur := wrap(b.Model)
+	var failovers uint
 	for {
-		ev, ok := it.Next()
-		if !ok {
+		var content string
+		var err error
+		if !stream {
+			var m *llm.Message
+			m, err = cur.Generate(ctx, in)
+			if err == nil && m != nil {
+				content = m.Content
+			}
+		} else {
+			var sr *llm.StreamReader[*llm.Message]
+			sr, err = cur.Stream(ctx, in)
+			if err == nil {
+				var sb strings.Builder
+				for {
+					var chunk *llm.Message
+					chunk, err = sr.Recv()
+					if err == io.EOF {
+						err = nil
+						break
+					}
+					if err != nil {
+						break
+					}
+					if chunk != nil {
+						sb.WriteString(chunk.Content)
+					}
+				}
+				sr.Close()
+				content = sb.String()
+			}
+		}
+		if err == nil {
 			return content, nil
 		}
-		if ev.Err != nil {
-			return content, ev.Err
+		f := b.Failover
+		if ctx.Err() != nil || f == nil || f.ShouldFailover == nil || f.Next == nil || !f.ShouldFailover(ctx, nil, err) {
+			return content, err
 		}
-		if ev.Output != nil && ev.Output.MessageOutput != nil {
-			m, err := ev.Output.MessageOutput.GetMessage()
-			var again *adk.WillRetryError
-			if errors.As(err, &again) {
-				// A failed try the call makes again, as the loop drains it.
-				continue
-			}
-			if err != nil {
-				return content, err
-			}
-			content = m.Content
+		failovers++
+		if switches != nil {
+			*switches++
 		}
+		next, ferr := f.Next(ctx, failovers, err)
+		if ferr != nil {
+			return content, ferr
+		}
+		if next == nil {
+			return content, fmt.Errorf("runBound: failover returned nil model at attempt %d", failovers)
+		}
+		cur = wrap(next)
 	}
 }
 

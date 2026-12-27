@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app/toolbase"
@@ -85,7 +84,7 @@ func (c *Catalog) run(ctx context.Context, t toolrt.Tool, tr tool.Traits, inv to
 			return toolrt.Outcome{}, err
 		}
 		return o, nil
-	case einotool.InvokableTool:
+	case llm.InvokableTool:
 		out, err := t.InvokableRun(ctx, inv.Args, toolrt.WithScope(inv.Scope))
 		if err != nil {
 			return toolbase.Settle(ctx, err)

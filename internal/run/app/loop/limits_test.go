@@ -7,10 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -25,8 +24,8 @@ func seedRounds(h *harness, n int) {
 	var ns []msg.Node
 	for i := range n {
 		ns = append(ns, msg.Node{ID: kernel.NodeID(fmt.Sprintf("sa%d", i)), Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg: schema.AssistantMessage("old", nil)},
-			msg.Node{ID: kernel.NodeID(fmt.Sprintf("su%d", i)), Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("more")})
+			Msg: llm.AssistantMessage("old", nil)},
+			msg.Node{ID: kernel.NodeID(fmt.Sprintf("su%d", i)), Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("more")})
 	}
 	h.mem.Seed(ns...)
 }
@@ -44,7 +43,7 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 			turns := make([]turn, 0, rounds+1)
 			for i := range rounds {
 				turns = append(turns, turn{
-					calls: []schema.ToolCall{call(fmt.Sprintf("r%d", i), "Read", "{}")},
+					calls: []llm.ToolCall{call(fmt.Sprintf("r%d", i), "Read", "{}")},
 					stop:  "tool_calls",
 				})
 			}
@@ -76,7 +75,7 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 		t.Run("continues and claims pending input past 205 committed rounds", func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"},
 				turn{text: "done", stop: "stop"},
 			)
 			h.tool("read", idem, reply("file"))
@@ -98,7 +97,7 @@ func TestOptionalMaxRoundsCap(t *testing.T) {
 		turns := make([]turn, 0, capRounds+5)
 		for i := range capRounds + 5 {
 			turns = append(turns, turn{
-				calls: []schema.ToolCall{call(fmt.Sprintf("c%d", i), "read", "{}")},
+				calls: []llm.ToolCall{call(fmt.Sprintf("c%d", i), "read", "{}")},
 				stop:  "tool_calls",
 			})
 		}
@@ -117,8 +116,8 @@ func TestOptionalMaxRoundsCap(t *testing.T) {
 		t.Run("subtracts committed rounds across takeover", func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("r1", "read", "{}")}, stop: "tool_calls"},
-				turn{calls: []schema.ToolCall{call("r2", "read", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("r1", "read", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("r2", "read", "{}")}, stop: "tool_calls"},
 				turn{text: "too late", stop: "stop"},
 			)
 			h.spec = func(s *app.AttemptSpec) { s.MaxRounds = capRounds }
@@ -189,7 +188,7 @@ func TestInputDuringLastCallWaitsForWakeRun(t *testing.T) {
 func TestNormalizedCallIDs(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("", "read", "{}"), call("", "read", "{}")}, stop: "tool_calls"}, turn{text: "ok", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("", "read", "{}"), call("", "read", "{}")}, stop: "tool_calls"}, turn{text: "ok", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)
 		ns := h.mem.Nodes()
@@ -208,7 +207,7 @@ func TestNormalizedCallIDs(t *testing.T) {
 func TestUnknownToolGetsErrorResult(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("x", "nope", "{}")}, stop: "tool_calls"}, turn{text: "sorry", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("x", "nope", "{}")}, stop: "tool_calls"}, turn{text: "sorry", stop: "stop"})
 		h.mustDrive(app.Ended)
 		if got := h.roles(); got[2] != "tool:"+app.TextUnknownTool || !h.mem.Nodes()[2].Meta.IsError {
 			t.Fatalf("history = %v", got)
@@ -236,7 +235,7 @@ func TestDrainYieldsAtBoundary(t *testing.T) {
 func TestYieldKeepsResultShownAfterCommit(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"})
 		drain := make(chan struct{})
 		h.tool("read", idem, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
 			close(drain)

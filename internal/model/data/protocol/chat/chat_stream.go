@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/respjson"
 
@@ -24,7 +24,7 @@ import (
 // it (readChatPiece); a whole reply's annotations are kept for a search.
 type chatPiece struct {
 	content, refusal, reasoning string
-	calls                       []schema.ToolCall
+	calls                       []llm.ToolCall
 	images, details             string
 	finish, id                  string
 	usage                       *openai.CompletionUsage
@@ -39,7 +39,7 @@ type chatPiece struct {
 // content after its finish reason. The finish reason, the response id and
 // OpenRouter's reasoning details go once, on the last chunk.
 type chatStream struct {
-	emit    func(*schema.Message)
+	emit    func(*llm.Message)
 	dialect chatDialect
 	finish  string
 	id      string
@@ -113,7 +113,7 @@ func (s *chatStream) onAbort() bool {
 func (s *chatStream) apply(data []byte, p chatPiece) error {
 	r, err := readChatPiece(s.dialect, "stream chunk", data, p)
 	if r.usage != nil {
-		s.emit(&schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: r.usage}})
+		s.emit(&llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: r.usage}})
 	}
 	if err != nil {
 		return err
@@ -141,13 +141,13 @@ func (s *chatStream) apply(data []byte, p chatPiece) error {
 // its end, so it runs once.
 func (s *chatStream) settle() {
 	s.settled = true
-	out := &schema.Message{Role: schema.Assistant}
+	out := &llm.Message{Role: llm.Assistant}
 	finish := s.finish
 	if s.filtered {
 		finish = s.filteredReason
 	}
 	if finish != "" {
-		out.ResponseMeta = &schema.ResponseMeta{FinishReason: finish}
+		out.ResponseMeta = &llm.ResponseMeta{FinishReason: finish}
 	}
 	extra := replyExtra(s.id, s.details, s.lost)
 	if !s.filtered && domain.ClassifyFinish(finish).CutAtLength() {
@@ -193,7 +193,7 @@ func chunkPiece(c *openai.ChatCompletionChunk) chatPiece {
 		p.reasoning = reasoningText(d.JSON.ExtraFields)
 		p.images, p.details = d.JSON.ExtraFields["images"].Raw(), d.JSON.ExtraFields["reasoning_details"].Raw()
 		for _, tc := range d.ToolCalls {
-			call := schema.ToolCall{ID: tc.ID, Type: tc.Type, Function: schema.FunctionCall{Name: tc.Function.Name, Arguments: tc.Function.Arguments}}
+			call := llm.ToolCall{ID: tc.ID, Type: tc.Type, Function: llm.FunctionCall{Name: tc.Function.Name, Arguments: tc.Function.Arguments}}
 			// A call without its index is not merged with others: the
 			// concatenation joins pieces by index only.
 			if tc.JSON.Index.Valid() {
@@ -232,7 +232,7 @@ func replyPiece(r *openai.ChatCompletion) (chatPiece, bool) {
 	p.annotations = msg.JSON.Annotations.Raw()
 	for _, tc := range msg.ToolCalls {
 		fn := tc.AsFunction()
-		call := schema.ToolCall{ID: tc.ID, Type: tc.Type, Function: schema.FunctionCall{Name: fn.Function.Name, Arguments: fn.Function.Arguments}}
+		call := llm.ToolCall{ID: tc.ID, Type: tc.Type, Function: llm.FunctionCall{Name: fn.Function.Name, Arguments: fn.Function.Arguments}}
 		var idx *int
 		if f, ok := fn.JSON.ExtraFields["index"]; ok && json.Unmarshal([]byte(f.Raw()), &idx) == nil {
 			call.Index = idx
@@ -247,8 +247,8 @@ func replyPiece(r *openai.ChatCompletion) (chatPiece, bool) {
 // OpenRouter, its reasoning details and whether history would replace NUL
 // in them or in the text it stores of the piece.
 type chatRead struct {
-	usage   *schema.TokenUsage
-	msg     *schema.Message
+	usage   *llm.TokenUsage
+	msg     *llm.Message
 	details []json.RawMessage
 	nul     bool
 }
@@ -284,11 +284,11 @@ func readChatPiece(d chatDialect, what string, data []byte, p chatPiece) (r chat
 // storedNUL reports NUL in the text of m that history stores with NUL
 // replaced (msg.ToWire): its content, its reasoning, and its calls' names
 // and arguments.
-func storedNUL(m *schema.Message) bool {
+func storedNUL(m *llm.Message) bool {
 	if strings.ContainsRune(m.Content, 0) || strings.ContainsRune(m.ReasoningContent, 0) {
 		return true
 	}
-	return slices.ContainsFunc(m.ToolCalls, func(tc schema.ToolCall) bool {
+	return slices.ContainsFunc(m.ToolCalls, func(tc llm.ToolCall) bool {
 		return strings.ContainsRune(tc.Function.Name, 0) || strings.ContainsRune(tc.Function.Arguments, 0)
 	})
 }
@@ -309,8 +309,8 @@ func reasoningText(extra map[string]respjson.Field) string {
 // Content is read by its JSON shape: a string, or the text of a list of
 // parts; missing or null is none, and any other shape fails the reply. A
 // refusal is text too, after the content.
-func chatContent(p chatPiece) (*schema.Message, error) {
-	out := &schema.Message{Role: schema.Assistant, ReasoningContent: p.reasoning, ToolCalls: p.calls}
+func chatContent(p chatPiece) (*llm.Message, error) {
+	out := &llm.Message{Role: llm.Assistant, ReasoningContent: p.reasoning, ToolCalls: p.calls}
 	text, err := chatText(p.content)
 	if err != nil {
 		return nil, err
@@ -372,18 +372,18 @@ func chatError(row string, data []byte, finish string) error {
 // DeepSeek's prompt_cache_hit_tokens: a relay that rewrites the usage can
 // write a zero standard field beside DeepSeek's real count, and no upstream
 // reports a hit there while reporting none in the standard field.
-func chatUsage(u *openai.CompletionUsage) (*schema.TokenUsage, error) {
+func chatUsage(u *openai.CompletionUsage) (*llm.TokenUsage, error) {
 	var c codec.UsageCounts
 	cached := c.Count(u.PromptTokensDetails.JSON.CachedTokens.Raw())
 	if cached == 0 {
 		cached = c.Count(u.JSON.ExtraFields["prompt_cache_hit_tokens"].Raw())
 	}
-	out := &schema.TokenUsage{
+	out := &llm.TokenUsage{
 		PromptTokens:            c.Count(u.JSON.PromptTokens.Raw()),
-		PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: cached},
+		PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: cached},
 		CompletionTokens:        c.Count(u.JSON.CompletionTokens.Raw()),
 		TotalTokens:             c.Count(u.JSON.TotalTokens.Raw()),
-		CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: c.Count(u.CompletionTokensDetails.JSON.ReasoningTokens.Raw())},
+		CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: c.Count(u.CompletionTokensDetails.JSON.ReasoningTokens.Raw())},
 	}
 	if err := c.Err(); err != nil {
 		return nil, err
@@ -395,7 +395,7 @@ func chatUsage(u *openai.CompletionUsage) (*schema.TokenUsage, error) {
 // rules as a stream's chunks. A reply that fails after its usage was read
 // reports that usage with the error, for the attempt to settle once; one
 // without usage still has a usage, of zero.
-func (m *chatModel) chatMessage(body []byte, reply *openai.ChatCompletion, replaced bool) (*schema.Message, error) {
+func (m *chatModel) chatMessage(body []byte, reply *openai.ChatCompletion, replaced bool) (*llm.Message, error) {
 	p, first := replyPiece(reply)
 	r, err := readChatPiece(m.dialect, "reply", body, p)
 	fail := func(err error) error {
@@ -412,9 +412,9 @@ func (m *chatModel) chatMessage(body []byte, reply *openai.ChatCompletion, repla
 	}
 	out, usage := r.msg, r.usage
 	if usage == nil {
-		usage = &schema.TokenUsage{}
+		usage = &llm.TokenUsage{}
 	}
-	out.ResponseMeta = &schema.ResponseMeta{FinishReason: p.finish, Usage: usage}
+	out.ResponseMeta = &llm.ResponseMeta{FinishReason: p.finish, Usage: usage}
 	extra := replyExtra(p.id, r.details, replaced || r.nul)
 	if m.cfg.Search != nil {
 		extra[chatSearchKey] = p.annotations

@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/titles/app"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -47,13 +45,13 @@ func (Tool) Traits() tool.Traits {
 	}
 }
 
-func (Tool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{
+func (Tool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{
 		Name: Name,
 		Desc: description,
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
 			"title": {
-				Type:     schema.String,
+				Type:     llm.String,
 				Required: true,
 				Desc:     "Short noun-phrase title for this conversation in the user's predominant language (no trailing period or quotes).",
 			},
@@ -61,7 +59,7 @@ func (Tool) Info(context.Context) (*schema.ToolInfo, error) {
 	}, nil
 }
 
-func (t Tool) InvokableRun(ctx context.Context, raw string, opts ...einotool.Option) (string, error) {
+func (t Tool) InvokableRun(ctx context.Context, raw string, opts ...llm.ToolOption) (string, error) {
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok || sc.Owner == "" || sc.Branch == "" {
 		return "", errNoScope

@@ -1,6 +1,6 @@
 // Package app holds the model use cases: channel, catalog and policy
-// administration, route preview, and Bind, which turns a CallSpec into an
-// eino ChatModel with a failover config. It declares the ports its data
+// administration, route preview, and Bind, which turns a CallSpec into a
+// chat model with a failover config. It declares the ports its data
 // adapters and the host implement.
 package control
 

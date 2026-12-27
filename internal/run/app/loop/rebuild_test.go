@@ -10,9 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -23,7 +22,7 @@ import (
 var errGiveUp = errors.New("process gave the attempt up")
 
 // render is a request as role:text tokens, calls as +id.
-func render(in []*schema.Message) []string {
+func render(in []*llm.Message) []string {
 	out := make([]string, len(in))
 	for i, m := range in {
 		s := string(m.Role) + ":" + m.Content
@@ -44,9 +43,9 @@ func TestRebuildSendsTheSameRequest(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		ctx, cancel := context.WithCancelCause(context.Background())
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}},
-			turn{calls: []schema.ToolCall{call("c2", "Other", `{}`)}},
-			turn{calls: []schema.ToolCall{call("c3", "Other", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c2", "Other", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c3", "Other", `{}`)}},
 			turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
 		h.system = "be brief"
 		h.mem.AddInput("go", 1)
@@ -86,7 +85,7 @@ func TestRebuildSendsTheSameRequest(t *testing.T) {
 func TestSkipsTrailingEmptyAssistant(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "read", "{}")}}, turn{stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "read", "{}")}}, turn{stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		res := h.mustDrive(app.Ended)
 		want := []string{"user:hello", "assistant:", "tool:file"}
@@ -100,7 +99,7 @@ func TestSkipsTrailingEmptyAssistant(t *testing.T) {
 func TestKeepsToolCallOnlyAssistant(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "read", "{}")}}, turn{text: "ok", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "read", "{}")}}, turn{text: "ok", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)
 		if a := h.assistant(1); a.Msg.Content != "" || len(a.Msg.ToolCalls) != 1 || a.Meta.Incomplete {
@@ -115,10 +114,10 @@ func TestContinueRegeneratesTruncatedRound(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		cut := msg.Node{ID: "a1", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}, Incomplete: true},
-			Msg: schema.AssistantMessage("half", []schema.ToolCall{call("c1", "read", `{"pa`)})}
+			Msg: llm.AssistantMessage("half", []llm.ToolCall{call("c1", "read", `{"pa`)})}
 		cut.Msg.ReasoningContent = "a thought"
 		end := msg.Node{ID: "t1", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r1"}, IsError: true},
-			Msg: schema.ToolMessage(domain.TextInterrupted, "c1", schema.WithToolName("read"))}
+			Msg: llm.ToolMessage(domain.TextInterrupted, "c1", llm.WithToolName("read"))}
 		for _, tt := range []struct {
 			name  string
 			input string
@@ -142,7 +141,7 @@ func TestContinueRegeneratesTruncatedRound(t *testing.T) {
 					t.Fatalf("request %v, want %v", got, tt.want)
 				}
 				for _, m := range in {
-					if m.Role == schema.Assistant && (m.ReasoningContent != "" || len(m.ToolCalls) > 0) {
+					if m.Role == llm.Assistant && (m.ReasoningContent != "" || len(m.ToolCalls) > 0) {
 						t.Fatalf("the cut round kept more than its text: %+v", m)
 					}
 				}
@@ -154,8 +153,8 @@ func TestContinueRegeneratesTruncatedRound(t *testing.T) {
 // withoutEinoIDs drops the message id eino's agent stamps on the messages
 // it keeps in its state: history stores no Extra it has no codec for, so
 // a rebuilt request never carries it, and no provider sends it upstream.
-func withoutEinoIDs(ms []*schema.Message) []*schema.Message {
-	out := make([]*schema.Message, len(ms))
+func withoutEinoIDs(ms []*llm.Message) []*llm.Message {
+	out := make([]*llm.Message, len(ms))
 	for i, m := range ms {
 		c := *m
 		if len(c.Extra) > 0 {
@@ -209,7 +208,7 @@ func TestEpochFragmentsLeadEveryRequestPinned(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		ctx, cancel := context.WithCancelCause(context.Background())
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "Other", `{}`)}}, turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "Other", `{}`)}}, turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
 		var calls atomic.Int32
 		h.system, h.epochContrib = "be brief", []app.EpochContributor{epochMemories{&calls}}
 		h.mem.AddInput("go", 1)

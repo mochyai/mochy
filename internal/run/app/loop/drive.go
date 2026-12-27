@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"slices"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
@@ -146,7 +145,7 @@ func (d *Driver) Drive(ctx context.Context, in DriveInput) (res DriveResult, err
 			if err != nil {
 				return a.end(ctx, fmt.Errorf("bind model: %w", err))
 			}
-			var cur einomodel.BaseChatModel = b.Model
+			var cur llm.BaseChatModel = b.Model
 			if len(toolInfos) > 0 {
 				boundCur, werr := b.Model.WithTools(toolInfos)
 				if werr != nil {

@@ -9,13 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/blob/localfs"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/store"
@@ -106,23 +105,23 @@ func TestMediaRevocationDeletedALiveSiblingBAcrossWarmCache(t *testing.T) {
 		}
 		cand := domain.Candidate{Channel: "ch1", Format: domain.FormatOpenAI, InlineImages: true}
 
-		partA := schema.MessageInputPart{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+		partA := llm.MessageInputPart{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 		}
 		msg.SetInputBlobKey(&partA, meta.Key)
 		msg.SetInputFileID(&partA, string(vA.FileID))
 
-		partB := schema.MessageInputPart{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+		partB := llm.MessageInputPart{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 		}
 		msg.SetInputBlobKey(&partB, meta.Key)
 		msg.SetInputFileID(&partB, string(vB.FileID))
 
-		input := []*schema.Message{{
-			Role:                  schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{partA, partB},
+		input := []*llm.Message{{
+			Role:                  llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{partA, partB},
 		}}
 
 		// Round 1: warms both c.media.data AND keys.fitCache for meta.Key!
@@ -158,7 +157,7 @@ func TestMediaRevocationDeletedALiveSiblingBAcrossWarmCache(t *testing.T) {
 		var sawDeleted bool
 		var liveImgs int
 		for _, p := range out2[0].UserInputMultiContent {
-			if p.Type == schema.ChatMessagePartTypeText && strings.Contains(p.Text, "[attachment deleted by user:") {
+			if p.Type == llm.ChatMessagePartTypeText && strings.Contains(p.Text, "[attachment deleted by user:") {
 				sawDeleted = true
 			}
 			if p.Image != nil && p.Image.Base64Data != nil && *p.Image.Base64Data != "" {
@@ -170,19 +169,19 @@ func TestMediaRevocationDeletedALiveSiblingBAcrossWarmCache(t *testing.T) {
 		}
 
 		// Bonus: Agent-mode file part degradation when channel lacks FileData.
-		filePart := schema.MessageInputPart{
-			Type: schema.ChatMessagePartTypeFileURL,
-			File: &schema.MessageInputFile{
-				MessagePartCommon: schema.MessagePartCommon{MIMEType: "application/vnd.ms-excel"},
+		filePart := llm.MessageInputPart{
+			Type: llm.ChatMessagePartTypeFileURL,
+			File: &llm.MessageInputFile{
+				MessagePartCommon: llm.MessagePartCommon{MIMEType: "application/vnd.ms-excel"},
 				Name:              "budget.xlsx",
 			},
 		}
 		msg.SetInputBlobKey(&filePart, meta.Key)
 		msg.SetInputFileID(&filePart, string(vB.FileID))
 		msg.SetInputFileSize(&filePart, 4096)
-		fileOut, _, err := c.prepareMedia(ctx, domain.Candidate{Channel: "ch2", Format: domain.FormatOpenAI}, []*schema.Message{{
-			Role:                  schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{filePart},
+		fileOut, _, err := c.prepareMedia(ctx, domain.Candidate{Channel: "ch2", Format: domain.FormatOpenAI}, []*llm.Message{{
+			Role:                  llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{filePart},
 		}})
 		if err != nil {
 			t.Fatalf("agent-mode file degradation failed: %v", err)
@@ -248,21 +247,21 @@ func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
 			},
 		}
 
-		imgPart := schema.MessageInputPart{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+		imgPart := llm.MessageInputPart{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 		}
 		msg.SetInputBlobKey(&imgPart, meta.Key)
 		msg.SetInputFileID(&imgPart, string(vA.FileID))
-		toolMsg := &schema.Message{
-			Role:                  schema.Tool,
+		toolMsg := &llm.Message{
+			Role:                  llm.Tool,
 			Content:               "screenshot taken",
-			UserInputMultiContent: []schema.MessageInputPart{imgPart},
+			UserInputMultiContent: []llm.MessageInputPart{imgPart},
 		}
 
 		candTool := domain.Candidate{Channel: "ch1", Format: domain.FormatOpenAI}
 		// Round 1: warms both c.media.data and keys.fitCache with the live image.
-		outsLive, _, err := c.prepareMedia(ctx, candTool, []*schema.Message{toolMsg})
+		outsLive, _, err := c.prepareMedia(ctx, candTool, []*llm.Message{toolMsg})
 		if err != nil {
 			t.Fatalf("live toolShape: %v", err)
 		}
@@ -275,7 +274,7 @@ func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
 		// fail closed and omit the image instead of leaking warm-cached bytes.
 		cancelledCtx, cancel := context.WithCancel(ctx)
 		cancel()
-		outsErr, _, err := c.prepareMedia(cancelledCtx, candTool, []*schema.Message{toolMsg})
+		outsErr, _, err := c.prepareMedia(cancelledCtx, candTool, []*llm.Message{toolMsg})
 		if err != nil {
 			t.Fatalf("cancelled toolShape: %v", err)
 		}
@@ -295,7 +294,7 @@ func TestToolShapeAttachmentCheckFailClosed(t *testing.T) {
 		if err := space.DeleteEntryWithImpact(ctx, owner, pA, "", true, imp.ImpactToken, nil); err != nil {
 			t.Fatal(err)
 		}
-		outsDel, _, err := c.prepareMedia(ctx, candTool, []*schema.Message{toolMsg})
+		outsDel, _, err := c.prepareMedia(ctx, candTool, []*llm.Message{toolMsg})
 		if err != nil {
 			t.Fatalf("deleted toolShape: %v", err)
 		}

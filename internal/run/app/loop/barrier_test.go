@@ -12,14 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -63,7 +62,7 @@ func latestFileVersion(files *tool.FileContext, path string) (string, bool) {
 func TestBarrierPureReadConcurrency(t *testing.T) {
 	t.Parallel()
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("r0", "Read", `{"file_path":"/a.go"}`),
 			call("r1", "Read", `{"file_path":"/b.go"}`),
 			call("g2", "Grep", `{"pattern":"foo"}`),
@@ -103,7 +102,7 @@ func TestBarrierPureReadConcurrency(t *testing.T) {
 func TestBarrierSegmentsWitnessAndLaterLease(t *testing.T) {
 	t.Parallel()
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("r0", "Read", `{"file_path":"/f.go"}`),
 			call("r1", "Read", `{"file_path":"/g.go"}`),
 			call("e2", "Edit", `{"file_path":"/f.go"}`),
@@ -195,7 +194,7 @@ func TestBarrierChainedWritesAndQueryEnvironmentsSerial(t *testing.T) {
 	t.Run("chained writes", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{"file_path":"/x.go"}`),
 				call("e1", "Edit", `{"file_path":"/x.go"}`),
 				call("sh2", "exec_command", `{"cmd":"go test"}`),
@@ -238,7 +237,7 @@ func TestBarrierChainedWritesAndQueryEnvironmentsSerial(t *testing.T) {
 	t.Run("Environment serializes cross-session grant", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("q0", "Environment", `{"action":"list","scope":"all"}`),
 				call("q1", "Environment", `{"action":"list","environment_id":"other-sb"}`),
 			}, stop: "tool_calls"},
@@ -327,7 +326,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 				call("wr", "Write", `{"file_path":"/tmp/x.txt","content":"bad"}`),
 				call("rd_local", toolsdomain.ToolRead, `{"file_path":"/src/a.go"}`),
@@ -374,7 +373,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		}
 		byCall := map[string]string{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				byCall[n.Msg.ToolCallID] = n.Msg.Content
 			}
 		}
@@ -398,7 +397,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 				call("wf", "WebFetch", `{"url":"https://example.com"}`),
 			}, stop: "tool_calls"},
@@ -457,7 +456,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			h := withApprovals(newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 					call("wr", "Write", `{"file_path":"/tmp/x.txt","content":"bad"}`),
 				}, stop: "tool_calls"},
@@ -490,7 +489,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := withApprovals(newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 					call("wr", "Write", `{"file_path":"/tmp/x.txt","content":"bad"}`),
 				}, stop: "tool_calls"},
@@ -530,7 +529,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e1", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 				call("e2", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"C"}`),
 				call("wf", "WebFetch", `{"url":"https://example.com"}`),
@@ -558,7 +557,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 				call("wr", "Write", `{"file_path":"/tmp/x.txt","content":"bad"}`),
 				call("rd_local", toolsdomain.ToolRead, `{"file_path":"/src/a.go"}`),
@@ -609,7 +608,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		}
 		byCall := map[string]string{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				byCall[n.Msg.ToolCallID] = n.Msg.Content
 			}
 		}
@@ -633,7 +632,7 @@ func TestBarrierSyncEnvSwitchErrorPreservesWorldForLocalRead(t *testing.T) {
 	t.Parallel()
 	worldA := &trackingWorld{id: "A"}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"offline_B"}`),
 			call("rd", toolsdomain.ToolRead, `{"file_path":"/src/a.go"}`),
 		}, stop: "tool_calls"},
@@ -681,7 +680,7 @@ func TestBarrierMonitorAfterFailedEnvSwitchUsesCurrentFocus(t *testing.T) {
 	t.Parallel()
 	worldA := &trackingWorld{id: "A"}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"offline_B"}`),
 			call("mon", toolsdomain.ToolMonitor, monitorWithCommand),
 		}, stop: "tool_calls"},
@@ -710,7 +709,7 @@ func TestBarrierEnvSwitchAskClosesMonitorWithCommand(t *testing.T) {
 	t.Parallel()
 	worldA := &trackingWorld{id: "A"}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 			call("mon_cmd", toolsdomain.ToolMonitor, monitorWithCommand),
 			call("mon_plain", toolsdomain.ToolMonitor, monitorNoCommand),
@@ -736,7 +735,7 @@ func TestBarrierEnvSwitchAskClosesMonitorWithCommand(t *testing.T) {
 	}
 	byCall := map[string]string{}
 	for _, n := range h.mem.Nodes() {
-		if n.Msg.Role == schema.Tool {
+		if n.Msg.Role == llm.Tool {
 			byCall[n.Msg.ToolCallID] = n.Msg.Content
 		}
 	}
@@ -761,7 +760,7 @@ func TestBarrierEnvSwitchAskClosesMonitorWithCommand(t *testing.T) {
 func TestBarrierParallelDelegationsDeterministicOrder(t *testing.T) {
 	t.Parallel()
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("m0", "SendMessage", `{"to":"b2","message":"first"}`),
 			call("m1", "SendMessage", `{"to":"b2","message":"second"}`),
 			call("m2", "SendMessage", `{"to":"b2","message":"third"}`),
@@ -815,7 +814,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("all undeclared calls handled without panic", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{call("u0", "UnknownTool", `{}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("u0", "UnknownTool", `{}`)}, stop: "tool_calls"},
 			turn{text: "recovered", stop: "stop"})
 		h.tool("Read", safeRead, reply("ok"))
 		h.mustDrive(app.Ended)
@@ -827,7 +826,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("undeclared tool between declared tools does not deadlock", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{}`),
 				call("u1", "Ghost", `{}`),
 				call("e2", "Edit", `{}`),
@@ -846,7 +845,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("upstream error blocks downstream via batchErr", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{}`),
 				call("r1", "Read", `{}`),
 			}, stop: "tool_calls"})
@@ -869,7 +868,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("release panic isolated and final guard respected", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{}`),
 				call("r1", "Read", `{}`),
 			}, stop: "tool_calls"},
@@ -886,7 +885,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 		}
 
 		// final(err) == false (ErrFenced on settle) must NOT call o.Release.
-		h2 := newMemHarness(t, turn{calls: []schema.ToolCall{call("e0", "Edit", `{}`)}, stop: "tool_calls"})
+		h2 := newMemHarness(t, turn{calls: []llm.ToolCall{call("e0", "Edit", `{}`)}, stop: "tool_calls"})
 		var released atomic.Bool
 		var writes atomic.Int32
 		h2.tool("Edit", serialWrite, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
@@ -921,7 +920,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "a1",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg:  &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{call("r0", "Read", `{}`)}},
+			Msg:  &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{call("r0", "Read", `{}`)}},
 		})
 		if _, err := h.drive(ctx, false); !errors.Is(err, wantCause) {
 			t.Fatalf("Drive err = %v, want %v", err, wantCause)
@@ -934,7 +933,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("cancel concurrent with barrier release prevents downstream start", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{}`),
 				call("r1", "Read", `{}`),
 			}, stop: "tool_calls"},
@@ -967,9 +966,9 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "a1",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg: &schema.Message{
-				Role: schema.Assistant,
-				ToolCalls: []schema.ToolCall{
+			Msg: &llm.Message{
+				Role: llm.Assistant,
+				ToolCalls: []llm.ToolCall{
 					call("u0", "Ghost", `{}`),
 					call("e1", "Edit", `{}`),
 				},
@@ -1069,8 +1068,8 @@ func (f stubWebFetcher) Fetch(_ context.Context, r web.FetchRequest) (web.FetchR
 
 type stubAskEnvTool struct{}
 
-func (stubAskEnvTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: toolsdomain.ToolEnvironment, Desc: "switch environment"}, nil
+func (stubAskEnvTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: toolsdomain.ToolEnvironment, Desc: "switch environment"}, nil
 }
 
 func (stubAskEnvTool) Traits() tool.Traits {

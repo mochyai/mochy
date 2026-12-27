@@ -7,29 +7,28 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
 // TextResult wraps s into a single-part text ToolResult.
-func TextResult(s string) *schema.ToolResult {
-	return &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: s}}}
+func TextResult(s string) *llm.ToolResult {
+	return &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: s}}}
 }
 
 // ResultText joins the text parts of r.
-func ResultText(r *schema.ToolResult) string {
+func ResultText(r *llm.ToolResult) string {
 	if r == nil {
 		return ""
 	}
 	var b strings.Builder
 	for _, p := range r.Parts {
-		if p.Type == schema.ToolPartTypeText {
+		if p.Type == llm.ToolPartTypeText {
 			b.WriteString(p.Text)
 		}
 	}
@@ -144,30 +143,4 @@ func Spill(ctx context.Context, w execenv.World, path, text string) error {
 	}
 	_, err = w.FS().Write(ctx, t, []byte(text), execenv.Any())
 	return err
-}
-
-// WithDisplay is display with key set to v. A display that is not a JSON
-// object (including JSON null) is replaced: every tool writes an object.
-// Any tool_display payload that still exceeds MaxToolDisplayBytes after
-// per-tool trimming is omitted cleanly so rows and SSE streams stay bounded.
-func WithDisplay(display json.RawMessage, key string, v any) json.RawMessage {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return display
-	}
-	if key == domain.ToolDisplayKey && len(b) > domain.MaxToolDisplayBytes {
-		return display
-	}
-	m := map[string]json.RawMessage{}
-	if len(display) > 0 {
-		if json.Unmarshal(display, &m) != nil || m == nil {
-			m = map[string]json.RawMessage{}
-		}
-	}
-	m[key] = b
-	out, err := json.Marshal(m)
-	if err != nil {
-		return display
-	}
-	return out
 }

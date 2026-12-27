@@ -5,11 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
@@ -39,7 +38,7 @@ Usage:
 func deleteFile(cloud toolbase.CloudSpace, memRoot *localroot.Root) toolrt.Tool {
 	hasSpace := cloud != nil
 	filePathDesc := "Absolute path in the active environment."
-	params := map[string]*schema.ParameterInfo{
+	params := map[string]*llm.ParameterInfo{
 		"file_path": toolbase.Str(filePathDesc),
 	}
 	if hasSpace {
@@ -140,7 +139,7 @@ func (f worldFile) remove(ctx context.Context, sc toolrt.Scope, exists bool) (fi
 		s.Invalid = true
 		return fileOutput{
 			text:    "File deleted successfully: " + f.t.DisplayPath,
-			display: toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.NewDeleteDisplay(f.t.DisplayPath, false, 1)),
+			display: tool.EncodeDisplay(domain.DisplayKeyDelete, domain.NewDeleteDisplay(f.t.DisplayPath, false, 1), tool.MaxDisplayBytes),
 		}, s, nil
 	case conflict(err):
 		return fileOutput{}, nil, errModified
@@ -185,7 +184,7 @@ func deleteCloud(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Scope
 		s.Invalid = true
 		return fileOutput{
 			text:    "File deleted successfully: " + f.display,
-			display: toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.NewDeleteDisplay(f.display, false, 1)),
+			display: tool.EncodeDisplay(domain.DisplayKeyDelete, domain.NewDeleteDisplay(f.display, false, 1), tool.MaxDisplayBytes),
 		}, s, nil
 	case isDeleteConfirmErr(err):
 		return fileOutput{}, nil, fmt.Errorf("cannot delete %s: file is actively referenced by conversation history; ask the user to confirm deletion in File Space (%w)", f.display, err)
@@ -237,6 +236,6 @@ func deleteCloudDir(ctx context.Context, space toolbase.CloudSpace, sc toolrt.Sc
 	target := resourceuri.FormatSpace(dir.String() + "/")
 	return fileOutput{
 		text:    fmt.Sprintf("Directory deleted successfully: %s (%d files)", target, n),
-		display: toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.NewDeleteDisplay(target, true, n)),
+		display: tool.EncodeDisplay(domain.DisplayKeyDelete, domain.NewDeleteDisplay(target, true, n), tool.MaxDisplayBytes),
 	}, nil, nil
 }

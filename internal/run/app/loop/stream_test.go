@@ -5,8 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -16,14 +15,14 @@ import (
 func ptr[T any](v T) *T { return &v }
 
 // callChunk is one streamed fragment of call index.
-func callChunk(index int, id, name, args string) *schema.Message {
-	return schema.AssistantMessage("", []schema.ToolCall{{Index: ptr(index), ID: id, Type: "function",
-		Function: schema.FunctionCall{Name: name, Arguments: args}}})
+func callChunk(index int, id, name, args string) *llm.Message {
+	return llm.AssistantMessage("", []llm.ToolCall{{Index: ptr(index), ID: id, Type: "function",
+		Function: llm.FunctionCall{Name: name, Arguments: args}}})
 }
 
-func finish(reason string) *schema.Message {
-	m := schema.AssistantMessage("", nil)
-	m.ResponseMeta = &schema.ResponseMeta{FinishReason: reason}
+func finish(reason string) *llm.Message {
+	m := llm.AssistantMessage("", nil)
+	m.ResponseMeta = &llm.ResponseMeta{FinishReason: reason}
 	return m
 }
 
@@ -57,7 +56,7 @@ func TestStreamCallIDIsTheCommittedID(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{raw: []*schema.Message{callChunk(0, "toolu_1", "read", `{"p":`), callChunk(0, "", "", `1}`), finish("tool_calls")}},
+			turn{raw: []*llm.Message{callChunk(0, "toolu_1", "read", `{"p":`), callChunk(0, "", "", `1}`), finish("tool_calls")}},
 			turn{text: "done", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)
@@ -80,7 +79,7 @@ func TestStreamDerivedCallIDs(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{raw: []*schema.Message{callChunk(0, "", "read", `{}`), callChunk(1, "", "write", `{"x`), callChunk(2, "", "read", `{}`), finish("length")}},
+			turn{raw: []*llm.Message{callChunk(0, "", "read", `{}`), callChunk(1, "", "write", `{"x`), callChunk(2, "", "read", `{}`), finish("length")}},
 			turn{text: "done", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.tool("write", idem, reply("w"))
@@ -104,18 +103,18 @@ func TestStreamDerivedCallIDs(t *testing.T) {
 			t.Parallel()
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
-					Keep: schema.AssistantMessage("", []schema.ToolCall{
-						{Index: ptr(0), Type: "function", Function: schema.FunctionCall{Name: "read", Arguments: `{}`}},
+					Keep: llm.AssistantMessage("", []llm.ToolCall{
+						{Index: ptr(0), Type: "function", Function: llm.FunctionCall{Name: "read", Arguments: `{}`}},
 					}),
-					Remnant: schema.AssistantMessage("", []schema.ToolCall{
-						{Index: ptr(1), Type: "function", Function: schema.FunctionCall{Name: "write", Arguments: `{"x`}},
-						{Index: ptr(2), Type: "function", Function: schema.FunctionCall{Name: "read", Arguments: `{}`}},
+					Remnant: llm.AssistantMessage("", []llm.ToolCall{
+						{Index: ptr(1), Type: "function", Function: llm.FunctionCall{Name: "write", Arguments: `{"x`}},
+						{Index: ptr(2), Type: "function", Function: llm.FunctionCall{Name: "read", Arguments: `{}`}},
 					}),
 				},
 			}
 			hs := newHarness(t,
 				turn{
-					raw:     []*schema.Message{callChunk(0, "", "read", `{}`), callChunk(1, "", "write", `{"x`), callChunk(2, "", "read", `{}`), finish("length")},
+					raw:     []*llm.Message{callChunk(0, "", "read", `{}`), callChunk(1, "", "write", `{"x`), callChunk(2, "", "read", `{}`), finish("length")},
 					salvage: sal,
 				},
 				turn{text: "done", stop: "stop"})
@@ -150,7 +149,7 @@ func TestStreamTextEndsAfterCalls(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{text: "let me look", calls: []schema.ToolCall{call("c1", "read", "{}"), call("c2", "read", "{}")}, stop: "tool_calls"},
+			turn{text: "let me look", calls: []llm.ToolCall{call("c1", "read", "{}"), call("c2", "read", "{}")}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)
@@ -177,8 +176,8 @@ func TestStreamTextEndsAfterCalls(t *testing.T) {
 func TestStreamReasoningClosesFirst(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		think := &schema.Message{Role: schema.Assistant, ReasoningContent: "hmm"}
-		h := newHarness(t, turn{raw: []*schema.Message{think, schema.AssistantMessage("hi", nil), finish("stop")}})
+		think := &llm.Message{Role: llm.Assistant, ReasoningContent: "hmm"}
+		h := newHarness(t, turn{raw: []*llm.Message{think, llm.AssistantMessage("hi", nil), finish("stop")}})
 		h.mustDrive(app.Ended)
 		m := string(h.mem.Nodes()[1].ID)
 		r := m + ":reasoning"
@@ -201,7 +200,7 @@ func TestStreamReasoningClosesFirst(t *testing.T) {
 func TestEachRoundOpensAfterTheLastAssistant(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"}, turn{text: "done", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"}, turn{text: "done", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)
 		first := string(h.mem.Nodes()[1].ID)

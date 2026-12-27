@@ -3,10 +3,9 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/mochyai/mochy/internal/llm"
 	"io"
 	"testing"
-
-	"github.com/cloudwego/eino/schema"
 )
 
 // A stream stopped while its upstream still delivers chunks shows none of
@@ -22,7 +21,7 @@ func TestStreamStoppedDropsLateChunks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sr, err := b.Model.Stream(ctx, []*schema.Message{schema.UserMessage("hi")})
+	sr, err := b.Model.Stream(ctx, []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Stream err = %v, want context.Canceled", err)

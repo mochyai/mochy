@@ -341,7 +341,7 @@ export interface FriendlyToolBuildOptions {
   gated?: boolean
   imageGenMeta?: ImageGenMeta
   todoMeta?: TodoMeta
-  // Structured backend tool display metadata (display.tool_display).
+  // Structured backend tool display metadata (flat display keys such as display.command / display.skill).
   toolDisplay?: ToolDisplayMeta
 }
 

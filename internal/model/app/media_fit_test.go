@@ -14,11 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app/media"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -134,7 +133,7 @@ func TestInlineOnlyWideImageFitsInPlaceWithZeroSwitches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+	in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 		textPart("inspect"), blobImage("wide.png"),
 	}}}
 	if _, err := b.Model.Generate(context.Background(), in); err != nil {
@@ -181,7 +180,7 @@ func TestInlineOnlyOverBudgetNoisyPNGFitsToJPEGWithZeroSwitches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+	in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 		textPart("inspect"), blobImage("noisy.png"),
 	}}}
 	if _, err := b.Model.Generate(context.Background(), in); err != nil {
@@ -230,7 +229,7 @@ func TestMixedGoodAndBadImagesSendZeroRequestsAndEndLocally(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+	in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 		textPart("compare"), blobImage("good.png"), blobImage("corrupt.png"),
 	}}}
 	_, err = b.Model.Generate(context.Background(), in)
@@ -285,7 +284,7 @@ func TestAggregateChannelImageFitAndUndeliverable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("see"), blobImage("wide.png")}}}
+		in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("see"), blobImage("wide.png")}}}
 		if _, err := b.Model.Generate(context.Background(), in); err != nil {
 			t.Fatalf("aggregate Generate = %v, want in-place fit success", err)
 		}
@@ -301,7 +300,7 @@ func TestAggregateChannelImageFitAndUndeliverable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("see"), blobImage("huge.png")}}}
+		in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("see"), blobImage("huge.png")}}}
 		_, err = b.Model.Generate(context.Background(), in)
 		var ce *CallError
 		if !errors.As(err, &ce) || ce.FailureKind() != runevent.FailureImageUndeliverable {
@@ -330,7 +329,7 @@ func TestActualFittedMIMEUsedOverStoredMIME(t *testing.T) {
 	img := &fakeImages{inlineMIME: map[string]string{"photo.png": "image/jpeg"}}
 	cl := &call{r: &Router{images: img, publicURL: false}, spec: CallSpec{Owner: owner}}
 
-	userIn := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+	userIn := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 		textPart("see"), blobImage("photo.png"),
 	}}}
 	out, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatOpenAI}, userIn)
@@ -341,8 +340,8 @@ func TestActualFittedMIMEUsedOverStoredMIME(t *testing.T) {
 		t.Fatalf("user image MIME = %q, want image/jpeg", got)
 	}
 
-	toolIn := []*schema.Message{{Role: schema.Tool, ToolCallID: "c1", Content: "Read image",
-		UserInputMultiContent: []schema.MessageInputPart{blobImage("photo.png")}}}
+	toolIn := []*llm.Message{{Role: llm.Tool, ToolCallID: "c1", Content: "Read image",
+		UserInputMultiContent: []llm.MessageInputPart{blobImage("photo.png")}}}
 	toolOut, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatOpenAI}, toolIn)
 	if err != nil {
 		t.Fatal(err)
@@ -358,12 +357,12 @@ func TestNonImageFileAttachmentUsesReadNotReadForInline(t *testing.T) {
 	t.Parallel()
 	fi := &fittingImages{blobs: map[string][]byte{"doc.pdf": []byte("%PDF-1.7 hello")}}
 	cl := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner}}
-	p := schema.MessageInputPart{
-		Type: schema.ChatMessagePartTypeFileURL,
-		File: &schema.MessageInputFile{MessagePartCommon: schema.MessagePartCommon{MIMEType: "application/pdf"}},
+	p := llm.MessageInputPart{
+		Type: llm.ChatMessagePartTypeFileURL,
+		File: &llm.MessageInputFile{MessagePartCommon: llm.MessagePartCommon{MIMEType: "application/pdf"}},
 	}
 	msg.SetInputBlobKey(&p, "doc.pdf")
-	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("read"), p}}}
+	in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("read"), p}}}
 	out, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatOpenAIResponses}, in)
 	if err != nil {
 		t.Fatalf("prepare PDF file = %v", err)
@@ -383,9 +382,9 @@ func TestBareBase64ImagesValidatedAndFitted(t *testing.T) {
 	cl := &call{r: &Router{images: &fakeImages{}, publicURL: false}, spec: CallSpec{Owner: owner}}
 
 	bad := base64.StdEncoding.EncodeToString([]byte("not an image"))
-	badMsg := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{Base64Data: &bad, MIMEType: "image/png"},
+	badMsg := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{Base64Data: &bad, MIMEType: "image/png"},
 		}},
 	}}}
 	_, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatOpenAI}, badMsg)
@@ -395,9 +394,9 @@ func TestBareBase64ImagesValidatedAndFitted(t *testing.T) {
 	}
 
 	wide := base64.StdEncoding.EncodeToString(makeModelTestPNG(t, 8200, 100, false, 255))
-	wideMsg := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{Base64Data: &wide, MIMEType: "image/png"},
+	wideMsg := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{Base64Data: &wide, MIMEType: "image/png"},
 		}},
 	}}}
 	out, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatOpenAI}, wideMsg)
@@ -467,11 +466,11 @@ func TestBareBase64CanonicalizesURLSafeAndRejectsOversizedBeforeDecode(t *testin
 	pngBytes := makeModelTestPNG(t, 16, 16, false, 255)
 	urlSafe := base64.RawURLEncoding.EncodeToString(pngBytes)
 	cl := &call{r: &Router{images: &fakeImages{}}, spec: CallSpec{Owner: owner}}
-	in := []*schema.Message{{
-		Role: schema.User,
-		UserInputMultiContent: []schema.MessageInputPart{{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &urlSafe, MIMEType: "image/png"}},
+	in := []*llm.Message{{
+		Role: llm.User,
+		UserInputMultiContent: []llm.MessageInputPart{{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &urlSafe, MIMEType: "image/png"}},
 		}},
 	}}
 	out, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, in)
@@ -489,11 +488,11 @@ func TestBareBase64CanonicalizesURLSafeAndRejectsOversizedBeforeDecode(t *testin
 
 	// Tool result bare base64 that is corrupt degrades to "[image omitted: could not be decoded]" instead of passing through raw.
 	corrupt := base64.StdEncoding.EncodeToString([]byte("not-an-image"))
-	toolIn := []*schema.Message{{
-		Role: schema.Tool,
-		UserInputMultiContent: []schema.MessageInputPart{{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &corrupt, MIMEType: "image/png"}},
+	toolIn := []*llm.Message{{
+		Role: llm.Tool,
+		UserInputMultiContent: []llm.MessageInputPart{{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &corrupt, MIMEType: "image/png"}},
 		}},
 	}}
 	toolOut, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, toolIn)
@@ -514,11 +513,11 @@ func TestPureImageReferencePassesThroughWideBannerWithinByteCap(t *testing.T) {
 		Image:      &domain.ImageCapabilities{MaxInputImageBytes: 10 << 20},
 	}
 	cl := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner}, caps: caps}
-	in := []*schema.Message{{
-		Role: schema.User,
-		UserInputMultiContent: []schema.MessageInputPart{{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+	in := []*llm.Message{{
+		Role: llm.User,
+		UserInputMultiContent: []llm.MessageInputPart{{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 			Extra: map[string]any{"mochy.blob_key": "ref"},
 		}},
 	}}
@@ -563,7 +562,7 @@ func TestAggregatePrepareTimeExcludedFromFirstFrameBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+	in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 		textPart("inspect"), blobImage("img.png"),
 	}}}
 	sr, err := b.Model.Stream(context.Background(), in)
@@ -590,7 +589,7 @@ func TestHistoricalImageByteLimitAfterLinkRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bound.Release()
-	history := append(imageHistory(), schema.AssistantMessage("ok", nil), schema.UserMessage("continue"))
+	history := append(imageHistory(), llm.AssistantMessage("ok", nil), llm.UserMessage("continue"))
 	var retries int
 	if _, err := agentRunWith(t, bound, false, &retries, history); err != nil {
 		t.Fatal(err)
@@ -600,7 +599,7 @@ func TestHistoricalImageByteLimitAfterLinkRefusal(t *testing.T) {
 	}
 	retry := e.chats.inputs[1]
 	parts := retry[0].UserInputMultiContent
-	if len(parts) != 2 || parts[1].Type != schema.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, "[image omitted: exceeds 32.0 MiB") || retry[len(retry)-1].Content != "continue" {
+	if len(parts) != 2 || parts[1].Type != llm.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, "[image omitted: exceeds 32.0 MiB") || retry[len(retry)-1].Content != "continue" {
 		t.Fatalf("missing historical omission or current turn: %+v", retry)
 	}
 	if key, ok := msg.InputBlobKey(history[0].UserInputMultiContent[1]); !ok || key != "a.png" {
@@ -635,7 +634,7 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fi := &fittingImages{blobs: map[string][]byte{"wide": wide, "small": small}}
 			cl := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner, AttachmentPullHint: tc.pullHint}}
-			in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+			in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 				textPart("read"), blobImage("wide"), blobImage("small"),
 			}}}
 			out, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, in)
@@ -644,7 +643,7 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 			}
 			// Parts: [text("read"), image(wide), text(resized note), image(small)]
 			parts := out[0].UserInputMultiContent
-			if len(parts) != 4 || parts[2].Type != schema.ChatMessagePartTypeText {
+			if len(parts) != 4 || parts[2].Type != llm.ChatMessagePartTypeText {
 				t.Fatalf("parts = %+v, want 4 parts with resize note after wide image only", parts)
 			}
 			if !strings.Contains(parts[2].Text, "original 8200x200 ->") {
@@ -660,8 +659,8 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 	t.Run("bare base64 omits pull hint", func(t *testing.T) {
 		rawB64 := base64.StdEncoding.EncodeToString(wide)
 		cl := &call{r: &Router{images: &fakeImages{}}, spec: CallSpec{Owner: owner, AttachmentPullHint: hint}}
-		in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &rawB64, MIMEType: "image/png"}}},
+		in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &rawB64, MIMEType: "image/png"}}},
 		}}}
 		out, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, in)
 		if err != nil {
@@ -682,7 +681,7 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 			Image:      &domain.ImageCapabilities{MaxInputImageBytes: 1 << 10}, // force fit
 		}
 		clPure := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner, AttachmentPullHint: hint}, caps: pureCaps}
-		in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("draw"), blobImage("wide")}}}
+		in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("draw"), blobImage("wide")}}}
 		outPure, _, err := clPure.prepare(context.Background(), domain.Candidate{Format: domain.FormatOpenAI}, in)
 		if err != nil || len(outPure[0].UserInputMultiContent) != 2 {
 			t.Fatalf("pure-image prepare = (len=%d, err=%v), want 2 parts untouched", len(outPure[0].UserInputMultiContent), err)
@@ -697,9 +696,9 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 
 		// AssistantGenMultiContent is never rewritten with text parts.
 		clAssist := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner, AttachmentPullHint: hint}}
-		asstIn := []*schema.Message{{Role: schema.Assistant, AssistantGenMultiContent: []schema.MessageOutputPart{{
-			Type:  schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+		asstIn := []*llm.Message{{Role: llm.Assistant, AssistantGenMultiContent: []llm.MessageOutputPart{{
+			Type:  llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 			Extra: map[string]any{"mochy.blob_key": "wide"},
 		}}}}
 		outAssist, _, err := clAssist.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, asstIn)
@@ -715,13 +714,13 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 		fi := &fittingImages{blobs: map[string][]byte{"huge": oversized}}
 		cl := &call{r: &Router{images: fi, publicURL: true}, spec: CallSpec{Owner: owner, AttachmentPullHint: hint}}
 		cl.media.Refuse("ch-1")
-		in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("check"), blobImage("huge")}}}
+		in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("check"), blobImage("huge")}}}
 		out, _, err := cl.prepare(context.Background(), domain.Candidate{Channel: "ch-1", Format: domain.FormatOpenAI}, in)
 		if err != nil {
 			t.Fatalf("prepare >32 MiB with pullHint = %v, want graceful degradation", err)
 		}
 		parts := out[0].UserInputMultiContent
-		if len(parts) != 2 || parts[1].Type != schema.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, hint) {
+		if len(parts) != 2 || parts[1].Type != llm.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, hint) {
 			t.Fatalf("degraded parts = %+v, want omission text carrying pullHint", parts)
 		}
 	})
@@ -733,21 +732,21 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 		pixErr := &filesdomain.ImagePixelsError{Width: 9000, Height: 9000, Limit: filesdomain.MaxDecodePixels}
 		fi := &fakeImages{readErr: pixErr}
 		cl := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner}}
-		histAndCur := []*schema.Message{
-			{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("turn1"), blobImage("bomb")}},
-			{Role: schema.Assistant, Content: "ok"},
-			{Role: schema.User, Content: "turn2 text only"},
+		histAndCur := []*llm.Message{
+			{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("turn1"), blobImage("bomb")}},
+			{Role: llm.Assistant, Content: "ok"},
+			{Role: llm.User, Content: "turn2 text only"},
 		}
 		out, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, histAndCur)
 		if err != nil {
 			t.Fatalf("historical pixel-bomb without pullHint = %v, want omission", err)
 		}
-		if parts := out[0].UserInputMultiContent; len(parts) != 2 || parts[1].Type != schema.ChatMessagePartTypeText || strings.Contains(parts[1].Text, "cloud_pull") {
+		if parts := out[0].UserInputMultiContent; len(parts) != 2 || parts[1].Type != llm.ChatMessagePartTypeText || strings.Contains(parts[1].Text, "cloud_pull") {
 			t.Fatalf("historical degraded parts = %+v", parts)
 		}
 
 		// Same error on the current (last) user turn without pullHint fails fast.
-		curOnly := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("turn1"), blobImage("bomb")}}}
+		curOnly := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("turn1"), blobImage("bomb")}}}
 		var imgErr *ImageUndeliverable
 		if _, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, curOnly); !errors.As(err, &imgErr) || imgErr.Reason != ImageReasonPixelsTooLarge {
 			t.Fatalf("current-turn pixel-bomb without pullHint = %v, want ImageReasonPixelsTooLarge", err)
@@ -755,14 +754,14 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 
 		// Trailing system/task notice message must NOT make the real current user
 		// turn count as historical, and its internal notice marker must be stripped.
-		withNotice := []*schema.Message{
-			{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("turn1"), blobImage("bomb")}},
-			msg.MarkInputNotice(&schema.Message{Role: schema.User, Content: "[task notice]"}),
+		withNotice := []*llm.Message{
+			{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("turn1"), blobImage("bomb")}},
+			msg.MarkInputNotice(&llm.Message{Role: llm.User, Content: "[task notice]"}),
 		}
 		if _, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, withNotice); !errors.As(err, &imgErr) || imgErr.Reason != ImageReasonPixelsTooLarge {
 			t.Fatalf("current turn followed by notice = %v, want ImageReasonPixelsTooLarge", err)
 		}
-		noticeOnly := []*schema.Message{msg.MarkInputNotice(&schema.Message{Role: schema.User, Content: "[task notice]"})}
+		noticeOnly := []*llm.Message{msg.MarkInputNotice(&llm.Message{Role: llm.User, Content: "[task notice]"})}
 		outNotice, _, err := cl.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, noticeOnly)
 		if err != nil || msg.IsInputNotice(outNotice[0]) {
 			t.Fatalf("notice marker leaked to upstream: err=%v extra=%+v", err, outNotice[0].Extra)
@@ -775,9 +774,9 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 		fi := &fittingImages{blobs: map[string][]byte{"wide": wide}}
 		clCompact := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner, AttachmentPullHint: hint, SuppressImageNotes: true}}
 		rawB64 := base64.StdEncoding.EncodeToString(wide)
-		in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+		in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 			blobImage("wide"),
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &rawB64, MIMEType: "image/png"}}},
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &rawB64, MIMEType: "image/png"}}},
 		}}}
 		out, _, err := clCompact.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, in)
 		if err != nil || len(out[0].UserInputMultiContent) != 2 {
@@ -786,7 +785,7 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 
 		noToolCaps := domain.Capabilities{SupportsTools: new(false)}
 		clNoTools := &call{r: &Router{images: fi, publicURL: false}, spec: CallSpec{Owner: owner, AttachmentPullHint: hint}, caps: noToolCaps}
-		outNoTools, _, err := clNoTools.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{blobImage("wide")}}})
+		outNoTools, _, err := clNoTools.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{blobImage("wide")}}})
 		if err != nil || len(outNoTools[0].UserInputMultiContent) != 2 || strings.Contains(outNoTools[0].UserInputMultiContent[1].Text, hint) {
 			t.Fatalf("tool-less model prepare = (%+v, %v), must omit pullHint", outNoTools[0].UserInputMultiContent, err)
 		}
@@ -799,7 +798,7 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 		pixErr := &filesdomain.ImagePixelsError{Width: 9000, Height: 9000, Limit: filesdomain.MaxDecodePixels}
 		fiPix := &fakeImages{readErr: pixErr}
 		clLinkInline := &call{r: &Router{images: fiPix, publicURL: true}, spec: CallSpec{Owner: owner, AttachmentPullHint: hint}}
-		in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("check"), blobImage("bomb")}}}
+		in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("check"), blobImage("bomb")}}}
 		out, linked, err := clLinkInline.prepare(context.Background(), domain.Candidate{Channel: "ch-1", Format: domain.FormatOpenAI, InlineImages: true}, in)
 		if err != nil || linked || len(out[0].UserInputMultiContent) != 2 || !strings.Contains(out[0].UserInputMultiContent[1].Text, hint) {
 			t.Fatalf("LinksImages+InlineImages pixel bomb = (linked=%v, parts=%+v, err=%v), want pullHint omission", linked, out[0].UserInputMultiContent, err)
@@ -807,13 +806,13 @@ func TestResizedImageHintsAndPullableDegradation(t *testing.T) {
 
 		clChat := &call{r: &Router{images: fiPix, publicURL: true}, spec: CallSpec{Owner: owner}}
 		clChat.media.Refuse("ch-1")
-		histPix := []*schema.Message{
-			{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{textPart("turn1"), blobImage("bomb")}},
-			{Role: schema.Assistant, Content: "ok"},
-			{Role: schema.User, Content: "turn2 chat"},
+		histPix := []*llm.Message{
+			{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{textPart("turn1"), blobImage("bomb")}},
+			{Role: llm.Assistant, Content: "ok"},
+			{Role: llm.User, Content: "turn2 chat"},
 		}
 		outChat, _, err := clChat.prepare(context.Background(), domain.Candidate{Channel: "ch-1", Format: domain.FormatOpenAI}, histPix)
-		if err != nil || len(outChat[0].UserInputMultiContent) != 2 || outChat[0].UserInputMultiContent[1].Type != schema.ChatMessagePartTypeText {
+		if err != nil || len(outChat[0].UserInputMultiContent) != 2 || outChat[0].UserInputMultiContent[1].Type != llm.ChatMessagePartTypeText {
 			t.Fatalf("historical >64M pixel bomb in Chat after refusedBy = (%+v, %v), want omission", outChat, err)
 		}
 	})

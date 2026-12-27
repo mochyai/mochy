@@ -10,12 +10,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app/toolbase"
@@ -54,7 +53,7 @@ func writeStdin(s Sessions, worlds toolbase.Worlds, resolve *envapp.ResolveWorld
 	return toolbase.NewOutcomeTool(
 		toolbase.Info(ToolWriteStdin, "Writes characters to an existing exec_command session and returns recent output. "+
 			"Prefer automatic completion notifications over routine polling; use write_stdin only when you need intermediate output or must answer a prompt.",
-			map[string]*schema.ParameterInfo{
+			map[string]*llm.ParameterInfo{
 				"session_id": toolbase.Str("Session ID returned by exec_command for a process that is still running."),
 				"chars":      toolbase.Str("Bytes to write to stdin. Defaults to empty, which polls without writing."),
 				"yield_time_ms": toolbase.Integer("Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; " +
@@ -113,7 +112,7 @@ func (x stdin) interact(ctx context.Context, sc toolrt.Scope, a stdinArgs) (tool
 					},
 				}
 				if disp, ok := domain.ParseCommandNoticeDisplay("poll", id, text); ok {
-					o.Display = toolbase.WithDisplay(nil, domain.ToolDisplayKey, disp)
+					o.Display = tool.EncodeDisplay(domain.DisplayKeyCommand, disp, tool.MaxDisplayBytes)
 				}
 				return o, nil
 			}
@@ -190,7 +189,7 @@ func (x stdin) interact(ctx context.Context, sc toolrt.Scope, a stdinArgs) (tool
 	text, disp := domain.FormatPollWithDisplay(action, id, "", p, a.MaxOutputTokens, savedPath, savedLine, aborted, lost)
 	return toolrt.Outcome{
 		Result:  toolbase.TextResult(text),
-		Display: toolbase.WithDisplay(nil, domain.ToolDisplayKey, disp),
+		Display: tool.EncodeDisplay(domain.DisplayKeyCommand, disp, tool.MaxDisplayBytes),
 		Read:    &tool.ProcessRead{Session: sess.View.ID, Offset: end, Exit: exit != nil},
 	}, nil
 }
@@ -321,7 +320,7 @@ func taskStop(s Sessions, stopper toolrt.TaskStopper) toolrt.Tool {
 			"(on Windows, killed at once), and the result is its final output and exit code. "+
 			"For another task the returned status is final only after execution has exited. "+
 			"It also stops a Monitor: pass the task_id Monitor returned. Repeating is safe.",
-			map[string]*schema.ParameterInfo{"task_id": toolbase.Str("Session ID from exec_command, or background task ID from a receipt")}, "task_id"),
+			map[string]*llm.ParameterInfo{"task_id": toolbase.Str("Session ID from exec_command, or background task ID from a receipt")}, "task_id"),
 		tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.No, Group: toolbase.GroupShell, NoSpill: true, EveryRun: true},
 		func(ctx context.Context, sc toolrt.Scope, args string) (toolrt.Outcome, error) {
 			var a struct {
@@ -350,7 +349,7 @@ func taskStop(s Sessions, stopper toolrt.TaskStopper) toolrt.Tool {
 			case out.View.Tool == ToolExecCommand && out.Stopped:
 				o := toolbase.TextOutcome(out.Result)
 				if disp, ok := domain.ParseCommandNoticeDisplay("stop", string(id), out.Result); ok {
-					o.Display = toolbase.WithDisplay(nil, domain.ToolDisplayKey, disp)
+					o.Display = tool.EncodeDisplay(domain.DisplayKeyCommand, disp, tool.MaxDisplayBytes)
 				}
 				return o, nil
 			}

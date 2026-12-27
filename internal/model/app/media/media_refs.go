@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 )
 
@@ -89,7 +88,7 @@ func formatFileSize(n int64) string {
 	}
 }
 
-func clearInputFileMeta(p *schema.MessageInputPart) {
+func clearInputFileMeta(p *llm.MessageInputPart) {
 	if p.Extra == nil {
 		return
 	}
@@ -107,7 +106,7 @@ func clearInputFileMeta(p *schema.MessageInputPart) {
 	p.Extra = out
 }
 
-func clearOutputFileMeta(p *schema.MessageOutputPart) {
+func clearOutputFileMeta(p *llm.MessageOutputPart) {
 	if p.Extra == nil {
 		return
 	}

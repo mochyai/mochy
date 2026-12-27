@@ -4,8 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -17,18 +16,18 @@ import (
 // Its committed call and result are the list's only durable record: the loop
 // and TodoReminder fold them back from history.
 func updatePlan() toolrt.Tool {
-	item := &schema.ParameterInfo{Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{
-		"content": {Type: schema.String, Required: true,
+	item := &llm.ParameterInfo{Type: llm.Object, SubParams: map[string]*llm.ParameterInfo{
+		"content": {Type: llm.String, Required: true,
 			Desc: "Short step description (at most ~7 words, no leading numbering)"},
-		"status": {Type: schema.String, Required: true, Desc: "Current step state",
+		"status": {Type: llm.String, Required: true, Desc: "Current step state",
 			Enum: []string{"pending", "in_progress", "completed"}},
 	}}
 	return toolbase.NewOutcomeTool(
-		toolbase.Info(domain.ToolUpdatePlan, todoPrompt, map[string]*schema.ParameterInfo{
-			"todos": {Type: schema.Array, ElemInfo: item,
+		toolbase.Info(domain.ToolUpdatePlan, todoPrompt, map[string]*llm.ParameterInfo{
+			"todos": {Type: llm.Array, ElemInfo: item,
 				Desc: "Full task list to initialize, replace, or clear (pass [] to clear). Mutually exclusive with advance, done, and start."},
 			"advance": toolbase.Boolean("Complete the current in_progress step and start the next pending step. Mutually exclusive with todos, done, and start."),
-			"done": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Integer},
+			"done": {Type: llm.Array, ElemInfo: &llm.ParameterInfo{Type: llm.Integer},
 				Desc: "1-based step numbers to mark completed. Mutually exclusive with todos and advance."},
 			"start": toolbase.Integer("1-based step number to mark in_progress, suspending any other active step. Mutually exclusive with todos and advance."),
 		}),
@@ -49,7 +48,7 @@ func updatePlan() toolrt.Tool {
 				return toolbase.Settle(ctx, err)
 			}
 			o := toolbase.TextOutcome(domain.FormatTodoResult(tr))
-			o.Display = toolbase.WithDisplay(nil, domain.TodoDisplayKey, tr.Display())
+			o.Display = tool.EncodeDisplay(domain.TodoDisplayKey, tr.Display(), 0)
 			return o, nil
 		},
 	)

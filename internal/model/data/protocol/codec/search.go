@@ -3,8 +3,7 @@ package codec
 import (
 	"context"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -12,7 +11,7 @@ import (
 
 // NewSearchModel wraps inner so every reply reports structured search hits
 // under app.SearchFoundExtra.
-func NewSearchModel(inner einomodel.ToolCallingChatModel, found func(*schema.Message) app.SearchFound) einomodel.ToolCallingChatModel {
+func NewSearchModel(inner llm.ToolCallingChatModel, found func(*llm.Message) app.SearchFound) llm.ToolCallingChatModel {
 	return &searchModel{inner: inner, found: found}
 }
 
@@ -21,11 +20,11 @@ func NewSearchModel(inner einomodel.ToolCallingChatModel, found func(*schema.Mes
 // reports under app.SearchFoundExtra what found reads from its structured
 // results, never from its text. A page found twice is one hit.
 type searchModel struct {
-	inner einomodel.ToolCallingChatModel
-	found func(*schema.Message) app.SearchFound
+	inner llm.ToolCallingChatModel
+	found func(*llm.Message) app.SearchFound
 }
 
-func (m *searchModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (m *searchModel) Generate(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	out, err := m.inner.Generate(ctx, input, opts...)
 	if err != nil {
 		return nil, err
@@ -42,16 +41,16 @@ func (m *searchModel) Generate(ctx context.Context, input []*schema.Message, opt
 // Stream is the whole reply in one frame: what a search found is known
 // only once its reply has ended, and nobody reads a search reply as it
 // arrives.
-func (m *searchModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (
-	*schema.StreamReader[*schema.Message], error) {
+func (m *searchModel) Stream(ctx context.Context, input []*llm.Message, opts ...llm.ModelOption) (
+	*llm.StreamReader[*llm.Message], error) {
 	out, err := m.Generate(ctx, input, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return schema.StreamReaderFromArray([]*schema.Message{out}), nil
+	return llm.StreamReaderFromArray([]*llm.Message{out}), nil
 }
 
-func (m *searchModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *searchModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	inner, err := m.inner.WithTools(tools)
 	if err != nil {
 		return nil, err

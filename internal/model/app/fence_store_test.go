@@ -2,12 +2,8 @@ package app_test
 
 import (
 	"errors"
-	"reflect"
-	"testing"
-	"time"
-
-	"github.com/cloudwego/eino/schema"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -18,6 +14,9 @@ import (
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	usagedata "github.com/mochyai/mochy/internal/usage/data"
+	"reflect"
+	"testing"
+	"time"
 )
 
 // An attempt whose holder was taken over while it waited is fenced: its next
@@ -51,11 +50,11 @@ func TestStaleGenerationAttemptFencedEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer old.Release()
-		_, err = old.Model.Generate(ctx, []*schema.Message{schema.UserMessage("hi")})
+		_, err = old.Model.Generate(ctx, []*llm.Message{llm.UserMessage("hi")})
 		if !old.Failover.ShouldFailover(ctx, nil, err) {
 			t.Fatalf("first failure=%v", err)
 		}
-		next, _, err := old.Failover.GetFailoverModel(ctx, nil)
+		next, err := old.Failover.Next(ctx, 1, err)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,7 +63,7 @@ func TestStaleGenerationAttemptFencedEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		spec.Lease = storetest.TakeOver(t, db, key, false)
-		if _, err := next.Generate(ctx, []*schema.Message{schema.UserMessage("hi")}); !errors.Is(err, store.ErrLeaseLost) {
+		if _, err := next.Generate(ctx, []*llm.Message{llm.UserMessage("hi")}); !errors.Is(err, store.ErrLeaseLost) {
 			t.Fatalf("stale attempt=%v", err)
 		}
 		after, err := routes.Load(ctx, owner, m.ID, spec.Branch)

@@ -9,11 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/callbacks"
-	"github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -70,14 +67,14 @@ func TestResponsesRequestIsStateless(t *testing.T) {
 	t.Parallel()
 	up := newNative(t, respText("ok"))
 	a := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{})
-	tool := schema.ToolCall{ID: "call_1", Type: "function", Function: schema.FunctionCall{Name: "read", Arguments: `{"p":1}`}}
-	history := []*schema.Message{
-		schema.SystemMessage("be brief"), schema.SystemMessage("be kind"),
-		schema.UserMessage("hi"),
-		{Role: schema.Assistant, Content: "let me look", ToolCalls: []schema.ToolCall{tool}},
-		schema.ToolMessage("file body", "call_1"),
-		schema.SystemMessage("later note"),
-		schema.UserMessage("thanks"),
+	tool := llm.ToolCall{ID: "call_1", Type: "function", Function: llm.FunctionCall{Name: "read", Arguments: `{"p":1}`}}
+	history := []*llm.Message{
+		llm.SystemMessage("be brief"), llm.SystemMessage("be kind"),
+		llm.UserMessage("hi"),
+		{Role: llm.Assistant, Content: "let me look", ToolCalls: []llm.ToolCall{tool}},
+		llm.ToolMessage("file body", "call_1"),
+		llm.SystemMessage("later note"),
+		llm.UserMessage("thanks"),
 	}
 	out, err := call(t, a, true, history)
 	if err != nil || out.Content != "ok" {
@@ -139,7 +136,7 @@ func TestResponsesReplaysItsItemsThroughHistory(t *testing.T) {
 			t.Fatalf("stream=%v first %+v err %v", stream, first, err)
 		}
 		stored := storedAgain(t, first)
-		next := []*schema.Message{schema.UserMessage("hi"), stored, schema.ToolMessage("{}", "call_9"), schema.UserMessage("go on")}
+		next := []*llm.Message{llm.UserMessage("hi"), stored, llm.ToolMessage("{}", "call_9"), llm.UserMessage("go on")}
 		again := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{Origin: "ch/gpt"})
 		if _, err := call(t, again, stream, next); err != nil {
 			t.Fatal(err)
@@ -248,14 +245,14 @@ func TestResponsesToolsAndOptions(t *testing.T) {
 	up := newNative(t, respText("ok"))
 	a := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{MaxOutput: 900,
 		Output: &app.OutputSchema{Name: "reply", Schema: json.RawMessage(`{"type":"object"}`)}})
-	tools := []*schema.ToolInfo{{Name: "read", Desc: "Read a file", ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-		"path": {Type: schema.String, Required: true}, "limit": {Type: schema.Integer}})}, {Name: "ping"}}
-	forced := schema.ToolChoiceForced
+	tools := []*llm.ToolInfo{{Name: "read", Desc: "Read a file", ParamsOneOf: llm.NewParamsOneOfByParams(map[string]*llm.ParameterInfo{
+		"path": {Type: llm.String, Required: true}, "limit": {Type: llm.Integer}})}, {Name: "ping"}}
+	forced := llm.ToolChoiceForced
 	client, err := a.client.WithTools(tools)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sr, err := client.Stream(context.Background(), hi(), model.WithToolChoice(forced, "read"), model.WithTemperature(0.5))
+	sr, err := client.Stream(context.Background(), hi(), withToolChoice(forced, "read"), withTemperature(0.5))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,8 +277,35 @@ func TestResponsesToolsAndOptions(t *testing.T) {
 	if f := body["text"].(map[string]any)["format"].(map[string]any); f["type"] != "json_schema" || f["name"] != "reply" || f["strict"] != true {
 		t.Fatalf("output format %v", f)
 	}
-	if _, err := a.client.Generate(context.Background(), hi(), model.WithStop([]string{"x"})); err == nil {
+	if _, err := a.client.Generate(context.Background(), hi(), withStop([]string{"x"})); err == nil {
 		t.Fatal("stop sequences were accepted")
+	}
+}
+
+// A non-streamed Responses reply with zero input tokens and reasoning beside
+// output preserves the reported total_tokens so billing counts reasoning.
+func TestResponsesNonStreamingZeroPromptReasoningTotal(t *testing.T) {
+	t.Parallel()
+	reply := wireReply{
+		Type: "application/json",
+		Body: `{"id":"resp_z","status":"completed","output":[` + respMessage("ok") + `],"usage":{"input_tokens":0,"output_tokens":10,"output_tokens_details":{"reasoning_tokens":4},"total_tokens":14}}`,
+	}
+	up := newNative(t, reply)
+	out, err := call(t, up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{}), false, hi())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.ResponseMeta == nil || out.ResponseMeta.Usage == nil {
+		t.Fatalf("missing usage on reply: %+v", out)
+	}
+	want := llm.TokenUsage{
+		PromptTokens:            0,
+		CompletionTokens:        10,
+		TotalTokens:             14,
+		CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 4},
+	}
+	if *out.ResponseMeta.Usage != want {
+		t.Fatalf("usage = %+v, want %+v", *out.ResponseMeta.Usage, want)
 	}
 }
 
@@ -404,7 +428,7 @@ func TestResponsesReplyReplaysOnOtherFormats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	history := []*schema.Message{schema.UserMessage("hi"), storedAgain(t, first), schema.ToolMessage("{}", "call_9"), schema.UserMessage("go on")}
+	history := []*llm.Message{llm.UserMessage("hi"), storedAgain(t, first), llm.ToolMessage("{}", "call_9"), llm.UserMessage("go on")}
 	check := func(t *testing.T, raw []byte) {
 		t.Helper()
 		for _, leak := range []string{"ENC-SECRET", "openai_responses_items", "protocol_endpoint", "rs_1"} {
@@ -445,12 +469,12 @@ func TestResponsesReplyReplaysOnOtherFormats(t *testing.T) {
 func TestResponsesReplaysPartsWithoutSkeleton(t *testing.T) {
 	t.Parallel()
 	up := newNative(t, respText("ok"))
-	parts := &schema.Message{Role: schema.Assistant, AssistantGenMultiContent: []schema.MessageOutputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "a"},
-		{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "why"}},
-		{Type: schema.ChatMessagePartTypeText, Text: "b"}}}
+	parts := &llm.Message{Role: llm.Assistant, AssistantGenMultiContent: []llm.MessageOutputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "a"},
+		{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "why"}},
+		{Type: llm.ChatMessagePartTypeText, Text: "b"}}}
 	if _, err := call(t, up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{}), true,
-		[]*schema.Message{schema.UserMessage("hi"), parts, schema.UserMessage("more")}); err != nil {
+		[]*llm.Message{llm.UserMessage("hi"), parts, llm.UserMessage("more")}); err != nil {
 		t.Fatal(err)
 	}
 	in := inputOf(t, up.requests()[0])
@@ -511,15 +535,15 @@ func TestResponsesMediaOnTheWire(t *testing.T) {
 	up := newNative(t, respText("ok"))
 	png, pdf := "aW1n", "cGRm"
 	url := "https://img.example/a.png"
-	user := &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "look"},
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}},
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{URL: &url}}},
-		{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{MessagePartCommon: schema.MessagePartCommon{Base64Data: &pdf, MIMEType: "application/pdf"}, Name: "a.pdf"}}}}
-	asked := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: "{}"}}}}
-	tool := &schema.Message{Role: schema.Tool, ToolCallID: "c1", Content: "image read", UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}}}}
-	if _, err := call(t, up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{}), true, []*schema.Message{user, asked, tool}); err != nil {
+	user := &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "look"},
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}},
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{URL: &url}}},
+		{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{MessagePartCommon: llm.MessagePartCommon{Base64Data: &pdf, MIMEType: "application/pdf"}, Name: "a.pdf"}}}}
+	asked := &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: "{}"}}}}
+	tool := &llm.Message{Role: llm.Tool, ToolCallID: "c1", Content: "image read", UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}}}}
+	if _, err := call(t, up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{}), true, []*llm.Message{user, asked, tool}); err != nil {
 		t.Fatal(err)
 	}
 	in := inputOf(t, up.requests()[0])
@@ -545,22 +569,22 @@ func TestResponsesMediaOnTheWire(t *testing.T) {
 
 func TestResponsesAllowedToolsAndKeys(t *testing.T) {
 	t.Parallel()
-	tools := []*schema.ToolInfo{{Name: "read"}, {Name: "write"}, {Name: "grep"}}
+	tools := []*llm.ToolInfo{{Name: "read"}, {Name: "write"}, {Name: "grep"}}
 	cases := []struct {
 		name   string
-		choice schema.ToolChoice
+		choice llm.ToolChoice
 		names  []string
 		want   string
 	}{
-		{"allowed among some", schema.ToolChoiceAllowed, []string{"read", "grep"}, `{"mode":"auto","tools":[{"name":"read","type":"function"},{"name":"grep","type":"function"}],"type":"allowed_tools"}`},
-		{"forced among some", schema.ToolChoiceForced, []string{"read", "grep"}, `{"mode":"required","tools":[{"name":"read","type":"function"},{"name":"grep","type":"function"}],"type":"allowed_tools"}`},
-		{"forced one", schema.ToolChoiceForced, []string{"write"}, `{"name":"write","type":"function"}`},
+		{"allowed among some", llm.ToolChoiceAllowed, []string{"read", "grep"}, `{"mode":"auto","tools":[{"name":"read","type":"function"},{"name":"grep","type":"function"}],"type":"allowed_tools"}`},
+		{"forced among some", llm.ToolChoiceForced, []string{"read", "grep"}, `{"mode":"required","tools":[{"name":"read","type":"function"},{"name":"grep","type":"function"}],"type":"allowed_tools"}`},
+		{"forced one", llm.ToolChoiceForced, []string{"write"}, `{"name":"write","type":"function"}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			up := newNative(t, respText("ok"))
 			bound, _ := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{}).client.WithTools(tools)
-			sr, err := bound.Stream(context.Background(), hi(), model.WithToolChoice(c.choice, c.names...))
+			sr, err := bound.Stream(context.Background(), hi(), withToolChoice(c.choice, c.names...))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -574,7 +598,7 @@ func TestResponsesAllowedToolsAndKeys(t *testing.T) {
 	}
 	up := newNative(t, respText("ok"))
 	bound, _ := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{}).client.WithTools(tools)
-	if _, err := bound.Generate(context.Background(), hi(), model.WithToolChoice(schema.ToolChoiceForced, "nope")); err == nil {
+	if _, err := bound.Generate(context.Background(), hi(), withToolChoice(llm.ToolChoiceForced, "nope")); err == nil {
 		t.Fatal("an allowed tool the request does not declare passed")
 	}
 	for _, k := range []string{`s\tore`, "tools*", "a..b", ".x", "x|y"} {
@@ -591,13 +615,13 @@ func TestResponsesSystemAndToolContentShapes(t *testing.T) {
 	t.Parallel()
 	up := newNative(t, respText("ok"))
 	png := "aW1n"
-	diagram := &schema.Message{Role: schema.System, UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "diagram"},
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}}}}
-	asked := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: "{}"}}}}
-	texts := &schema.Message{Role: schema.Tool, ToolCallID: "c1", UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "one"}, {Type: schema.ChatMessagePartTypeText, Text: "two"}}}
-	msgs := []*schema.Message{schema.SystemMessage("A"), diagram, schema.SystemMessage("B"), schema.UserMessage("hi"), asked, texts}
+	diagram := &llm.Message{Role: llm.System, UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "diagram"},
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}}}}
+	asked := &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: "{}"}}}}
+	texts := &llm.Message{Role: llm.Tool, ToolCallID: "c1", UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "one"}, {Type: llm.ChatMessagePartTypeText, Text: "two"}}}
+	msgs := []*llm.Message{llm.SystemMessage("A"), diagram, llm.SystemMessage("B"), llm.UserMessage("hi"), asked, texts}
 	if _, err := call(t, up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{}), true, msgs); err != nil {
 		t.Fatal(err)
 	}
@@ -614,28 +638,23 @@ func TestResponsesSystemAndToolContentShapes(t *testing.T) {
 	}
 }
 
-// Every call reports one start and one end or error, also one whose
-// request cannot be built.
-func TestResponsesCallbacksOnBuildFailure(t *testing.T) {
+// A build failure rejects both entries before issuing any upstream request.
+func TestResponsesBuildFailure(t *testing.T) {
 	t.Parallel()
 	for _, stream := range []bool{false, true} {
-		var starts, errs int
-		h := callbacks.NewHandlerBuilder().
-			OnStartFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackInput) context.Context {
-				starts++
-				return ctx
-			}).
-			OnErrorFn(func(ctx context.Context, _ *callbacks.RunInfo, _ error) context.Context { errs++; return ctx }).Build()
-		ctx := callbacks.InitCallbacks(context.Background(), nil, h)
-		a := newNative(t, respText("ok")).attempt(domain.FormatOpenAIResponses, app.ModelConfig{})
+		up := newNative(t, respText("ok"))
+		a := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{})
 		var err error
 		if stream {
-			_, err = a.client.Stream(ctx, hi(), model.WithStop([]string{"x"}))
+			_, err = a.client.Stream(t.Context(), hi(), withStop([]string{"x"}))
 		} else {
-			_, err = a.client.Generate(ctx, hi(), model.WithStop([]string{"x"}))
+			_, err = a.client.Generate(t.Context(), hi(), withStop([]string{"x"}))
 		}
-		if err == nil || starts != 1 || errs != 1 {
-			t.Fatalf("stream=%v: err %v starts %d errors %d", stream, err, starts, errs)
+		if err == nil {
+			t.Fatalf("stream=%v: expected build error", stream)
+		}
+		if got := len(up.requests()); got != 0 {
+			t.Fatalf("stream=%v: sent %d upstream requests, want 0", stream, got)
 		}
 	}
 }
@@ -762,30 +781,30 @@ func TestResponsesFailoverPreservesPhaseAndInjectionDeveloper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := call(t, up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{Origin: "ch-a/gpt"}), true, []*schema.Message{schema.UserMessage("hi"), storedAgain(t, first), schema.ToolMessage("ok", "call_1")})
+	second, err := call(t, up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{Origin: "ch-a/gpt"}), true, []*llm.Message{llm.UserMessage("hi"), storedAgain(t, first), llm.ToolMessage("ok", "call_1")})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	png := "aW1n"
-	injText := &schema.Message{Role: "developer", Content: "<system-reminder>env</system-reminder>"}
-	injMulti := &schema.Message{
+	injText := &llm.Message{Role: "developer", Content: "<system-reminder>env</system-reminder>"}
+	injMulti := &llm.Message{
 		Role: "developer",
-		UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "snap"},
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}},
+		UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "snap"},
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}},
 		},
 	}
 	failover := up.attempt(domain.FormatOpenAIResponses, app.ModelConfig{Origin: "ch-b/gpt"})
-	history := []*schema.Message{
-		schema.SystemMessage("be fast"),
+	history := []*llm.Message{
+		llm.SystemMessage("be fast"),
 		injText,
-		schema.UserMessage("hi"),
+		llm.UserMessage("hi"),
 		storedAgain(t, first),
-		schema.ToolMessage("ok", "call_1"),
+		llm.ToolMessage("ok", "call_1"),
 		storedAgain(t, second),
 		injMulti,
-		schema.UserMessage("next"),
+		llm.UserMessage("next"),
 	}
 	if _, err := call(t, failover, true, history); err != nil {
 		t.Fatal(err)
@@ -842,12 +861,12 @@ func TestResponsesPreservesClaudeInterleavedOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	respUp := newNative(t, respText("ok"))
-	history := []*schema.Message{
-		schema.UserMessage("hi"),
+	history := []*llm.Message{
+		llm.UserMessage("hi"),
 		storedAgain(t, claudeOut),
-		schema.ToolMessage("A", "t1"),
-		schema.ToolMessage("B", "t2"),
-		schema.UserMessage("go"),
+		llm.ToolMessage("A", "t1"),
+		llm.ToolMessage("B", "t2"),
+		llm.UserMessage("go"),
 	}
 	if _, err := call(t, respUp.attempt(domain.FormatOpenAIResponses, app.ModelConfig{Origin: "ch-r/gpt"}), true, history); err != nil {
 		t.Fatal(err)

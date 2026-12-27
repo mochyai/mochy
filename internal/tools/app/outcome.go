@@ -5,10 +5,9 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
@@ -49,7 +48,7 @@ func shape(ctx context.Context, name tool.ToolName, images ImageStore, owner ker
 	var (
 		out      string
 		card     domain.Output
-		filePart *schema.ToolOutputPart
+		filePart *llm.ToolOutputPart
 	)
 	switch {
 	case images == nil:
@@ -57,7 +56,7 @@ func shape(ctx context.Context, name tool.ToolName, images ImageStore, owner ker
 	default:
 		attachIdx := 0
 		for _, p := range o.Result.Parts {
-			if p.Type == schema.ToolPartTypeImage || p.Type == schema.ToolPartTypeFile {
+			if p.Type == llm.ToolPartTypeImage || p.Type == llm.ToolPartTypeFile {
 				attachIdx++
 			}
 		}
@@ -72,16 +71,16 @@ func shape(ctx context.Context, name tool.ToolName, images ImageStore, owner ker
 			filePart = &fp
 		}
 	}
-	o.Display = toolbase.WithDisplay(o.Display, domain.OutputKey, card)
-	parts := []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: out}}
+	o.Display = tool.SetDisplay(o.Display, domain.OutputKey, card, 0)
+	parts := []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: out}}
 	for _, p := range o.Result.Parts {
-		if p.Type != schema.ToolPartTypeText {
+		if p.Type != llm.ToolPartTypeText {
 			parts = append(parts, p)
 		}
 	}
 	if filePart != nil {
 		parts = append(parts, *filePart)
 	}
-	o.Result = &schema.ToolResult{Parts: parts}
+	o.Result = &llm.ToolResult{Parts: parts}
 	return o
 }

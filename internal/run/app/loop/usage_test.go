@@ -4,8 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -13,15 +12,15 @@ import (
 
 // withUsage is the last frame of a stream as model reports it: the
 // round's merged usage, and the finish reason.
-func withUsage(reason string, u schema.TokenUsage) *schema.Message {
+func withUsage(reason string, u llm.TokenUsage) *llm.Message {
 	m := finish(reason)
 	m.ResponseMeta.Usage = &u
 	return m
 }
 
-var roundTokens = schema.TokenUsage{PromptTokens: 350, CompletionTokens: 12, TotalTokens: 362,
-	PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: 300, CacheWriteTokens: 40},
-	CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 5}}
+var roundTokens = llm.TokenUsage{PromptTokens: 350, CompletionTokens: 12, TotalTokens: 362,
+	PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: 300, CacheWriteTokens: 40},
+	CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 5}}
 
 var roundUsage = wire.TokenUsage{Input: 350, CacheRead: 300, CacheWrite: 40, Output: 12, Reasoning: 5, Total: 362}
 
@@ -61,14 +60,14 @@ func TestRoundUsage(t *testing.T) {
 			want []*wire.TokenUsage
 		}{
 			{name: "text round",
-				turns: []turn{{raw: []*schema.Message{schema.AssistantMessage("hi", nil), withUsage("stop", roundTokens)}}},
+				turns: []turn{{raw: []*llm.Message{llm.AssistantMessage("hi", nil), withUsage("stop", roundTokens)}}},
 				want:  []*wire.TokenUsage{&roundUsage}},
 			{name: "tools-only round",
-				turns: []turn{{raw: []*schema.Message{callChunk(0, "c1", "read", `{}`), withUsage("tool_calls", roundTokens)}},
-					{raw: []*schema.Message{schema.AssistantMessage("done", nil), finish("stop")}}},
+				turns: []turn{{raw: []*llm.Message{callChunk(0, "c1", "read", `{}`), withUsage("tool_calls", roundTokens)}},
+					{raw: []*llm.Message{llm.AssistantMessage("done", nil), finish("stop")}}},
 				tools: true, want: []*wire.TokenUsage{&roundUsage, nil}},
 			{name: "empty round",
-				turns: []turn{{raw: []*schema.Message{withUsage("stop", roundTokens)}}}},
+				turns: []turn{{raw: []*llm.Message{withUsage("stop", roundTokens)}}}},
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
@@ -117,8 +116,8 @@ func TestRoundFinishReason(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{raw: []*schema.Message{callChunk(0, "c1", "read", `{}`), finish("tool_calls")}},
-			turn{raw: []*schema.Message{schema.AssistantMessage("done", nil), finish("stop")}})
+			turn{raw: []*llm.Message{callChunk(0, "c1", "read", `{}`), finish("tool_calls")}},
+			turn{raw: []*llm.Message{llm.AssistantMessage("done", nil), finish("stop")}})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)
 		var got []string

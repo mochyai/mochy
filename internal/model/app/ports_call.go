@@ -7,12 +7,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -20,12 +17,11 @@ import (
 // client per call with SDK retries off, egress.PlaceholderKey as the key
 // and rt as the transport; it strips the Extra of an input message whose
 // origin is not cfg.Origin or that records another endpoint print, and
-// records cfg.Origin and the endpoint print on outputs. The returned client
-// owns its eino callbacks. Slot is a pure table.
+// records cfg.Origin and the endpoint print on outputs. Slot is a pure table.
 // Model lists are read by Probe through ChannelReader, not here. Stateless
 // and safe for concurrent use.
 type ChatModels interface {
-	New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (einomodel.ToolCallingChatModel, error)
+	New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (llm.ToolCallingChatModel, error)
 	Slot(f domain.Format, loc egress.Location) (egress.AuthSlot, http.Header)
 }
 
@@ -81,7 +77,7 @@ type ImageReplyMeta struct {
 // ImageReplyOf reads generated image count and revised prompt from a model
 // reply, covering both pure-image responses carrying ImageReplyExtra and
 // multimodal replies carrying image parts in AssistantGenMultiContent.
-func ImageReplyOf(m *schema.Message) ImageReplyMeta {
+func ImageReplyOf(m *llm.Message) ImageReplyMeta {
 	if m == nil {
 		return ImageReplyMeta{}
 	}
@@ -142,7 +138,7 @@ func (e *OutputTooLong) Unwrap() error { return e.Err }
 // failed, such as a non-streamed Responses reply whose status is failed:
 // the attempt settles Usage once, as it does for a stream's partial usage.
 type UsageError struct {
-	Usage schema.TokenUsage
+	Usage llm.TokenUsage
 	Err   error
 }
 
@@ -262,8 +258,8 @@ const StreamSplitKey = "_mochy_stream_split"
 // canonical execution order with each ToolCall.Index preserving its live stream
 // index) and an optional un-reusable tail (Remnant) for folded display.
 type StreamSplit struct {
-	Keep    *schema.Message
-	Remnant *schema.Message
+	Keep    *llm.Message
+	Remnant *llm.Message
 }
 
 // Salvage is the model layer's single-owner decision for a round whose stream
@@ -275,15 +271,18 @@ type Salvage struct {
 	StopErr   *CallError
 }
 
-// FailoverContext is the per-attempt context passed to Bound.Failover.GetFailoverModel.
-type FailoverContext = adk.FailoverContext[*schema.Message]
+// ModelFailover drives retries and channel switches after a failed model call.
+type ModelFailover struct {
+	ShouldFailover func(ctx context.Context, partial *llm.Message, err error) bool
+	Next           func(ctx context.Context, attempt uint, lastErr error) (llm.BaseChatModel, error)
+}
 
 // Bound is used sequentially by one attempt's direct model loop. Release,
 // when set, is called once the round session is done with it: the call stops
 // taking SwitchNow.
 type Bound struct {
-	Model          einomodel.ToolCallingChatModel
-	Failover       *adk.ModelFailoverConfig[*schema.Message]
+	Model          llm.ToolCallingChatModel
+	Failover       *ModelFailover
 	Release        func()
 	TakeSalvage    func() *Salvage
 	TakeRouteClear func() *domain.RouteState

@@ -176,14 +176,13 @@ func readAttachment(
 				Truncated:  pg.Cut,
 			}
 		}
-		readDisp := toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.ReadDisplay{
-			Kind:       domain.DisplayKindRead,
+		readDisp := tool.EncodeDisplay(domain.DisplayKeyRead, domain.ReadDisplay{
 			Target:     display,
 			StartLine:  pg.StartLine,
 			NumLines:   pg.NumLines,
 			TotalLines: pg.TotalLines,
 			Truncated:  pg.Cut,
-		})
+		}, tool.MaxDisplayBytes)
 		return fileOutput{text: pg.Text, display: readDisp}, state, nil
 	}
 

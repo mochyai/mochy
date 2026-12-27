@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -23,7 +23,7 @@ import (
 // what its thinking needs to go back (claudeReplay); reading goes on to
 // the stream's end, for later usage or an error.
 type claudeStream struct {
-	emit func(*schema.Message)
+	emit func(*llm.Message)
 	// searching: the request attached the web search, so its blocks are
 	// expected output; elsewhere they are output nobody asked for.
 	searching bool
@@ -66,7 +66,7 @@ type claudeBlockState struct {
 	sawEmptyObj bool
 }
 
-func newClaudeStream(emit func(*schema.Message), searching bool, reqID string) *claudeStream {
+func newClaudeStream(emit func(*llm.Message), searching bool, reqID string) *claudeStream {
 	return &claudeStream{emit: emit, searching: searching, reqID: reqID, blocks: map[int64]*claudeBlockState{}}
 }
 
@@ -185,7 +185,7 @@ func (s *claudeStream) start(m anthropic.Message, badUTF8 bool) error {
 		}
 	}
 	if m.StopReason != "" {
-		s.settle(&schema.Message{Role: schema.Assistant}, string(m.StopReason))
+		s.settle(&llm.Message{Role: llm.Assistant}, string(m.StopReason))
 	}
 	return nil
 }
@@ -199,7 +199,7 @@ func (s *claudeStream) startUsage(m anthropic.Message) error {
 		if err != nil {
 			return err
 		}
-		s.emit(&schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: u}})
+		s.emit(&llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: u}})
 	}
 	return nil
 }
@@ -207,7 +207,7 @@ func (s *claudeStream) startUsage(m anthropic.Message) error {
 // messageDelta applies message_delta: its usage, and the first stop
 // reason, which settles the reply.
 func (s *claudeStream) messageDelta(ev anthropic.MessageStreamEventUnion) error {
-	out := &schema.Message{Role: schema.Assistant}
+	out := &llm.Message{Role: llm.Assistant}
 	if ev.JSON.Usage.Valid() {
 		u := ev.Usage
 		usage, err := claudeUsage(u.JSON.InputTokens.Raw(), u.JSON.CacheReadInputTokens.Raw(),
@@ -216,7 +216,7 @@ func (s *claudeStream) messageDelta(ev anthropic.MessageStreamEventUnion) error 
 		if err != nil {
 			return err
 		}
-		out.ResponseMeta = &schema.ResponseMeta{Usage: usage}
+		out.ResponseMeta = &llm.ResponseMeta{Usage: usage}
 	}
 	if stop := string(ev.Delta.StopReason); stop != "" && !s.settled {
 		s.settle(out, stop)
@@ -230,13 +230,13 @@ func (s *claudeStream) messageDelta(ev anthropic.MessageStreamEventUnion) error 
 
 // settle sends the reply's finish reason with what its thinking and its
 // searches leave, once.
-func (s *claudeStream) settle(out *schema.Message, stop string) {
+func (s *claudeStream) settle(out *llm.Message, stop string) {
 	s.settled = true
 	if domain.ClassifyFinish(stop) == domain.FinishStoppedEarly {
 		s.refused = true
 	}
 	if out.ResponseMeta == nil {
-		out.ResponseMeta = &schema.ResponseMeta{}
+		out.ResponseMeta = &llm.ResponseMeta{}
 	}
 	out.ResponseMeta.FinishReason = stop
 	if extra := claudeReplay(s.blocks, s.lost, s.thought, s.prefix); extra != nil {
@@ -337,8 +337,8 @@ func (s *claudeStream) open(index int64, b claudeStartBlock, closed bool) {
 			s.lost, st.lost, st.corrupt = true, true, true
 		}
 		idx := st.call
-		s.emit(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: &idx, ID: b.id,
-			Function: schema.FunctionCall{Name: b.name}}}})
+		s.emit(&llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{Index: &idx, ID: b.id,
+			Function: llm.FunctionCall{Name: b.name}}}})
 		if in := string(b.input); in != "null" {
 			if strings.TrimSpace(in) == "{}" {
 				st.sawEmptyObj = true
@@ -443,7 +443,7 @@ func (s *claudeStream) text(st *claudeBlockState, t string) {
 		return
 	}
 	st.text.WriteString(t)
-	s.emit(&schema.Message{Role: schema.Assistant, Content: t})
+	s.emit(&llm.Message{Role: llm.Assistant, Content: t})
 }
 
 // thinking sends a thinking block's text, a blank line before a block
@@ -458,7 +458,7 @@ func (s *claudeStream) thinking(st *claudeBlockState, t string) {
 	}
 	st.text.WriteString(t)
 	s.shown = true
-	s.emit(&schema.Message{Role: schema.Assistant, ReasoningContent: shown})
+	s.emit(&llm.Message{Role: llm.Assistant, ReasoningContent: shown})
 }
 
 // args sends a call's arguments. A call without parameters may repeat an
@@ -481,24 +481,24 @@ func (s *claudeStream) args(st *claudeBlockState, a string) {
 	st.sent = true
 	st.args.WriteString(a)
 	idx := st.call
-	s.emit(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: &idx,
-		Function: schema.FunctionCall{Arguments: a}}}})
+	s.emit(&llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{Index: &idx,
+		Function: llm.FunctionCall{Arguments: a}}}})
 }
 
 // claudeUsage is a usage snapshot from its counts as raw JSON: input,
 // cache reads, cache writes, output, thinking. The prompt counts all three
 // inputs.
-func claudeUsage(rawIn, rawRead, rawWrite, rawOut, rawThink string) (*schema.TokenUsage, error) {
+func claudeUsage(rawIn, rawRead, rawWrite, rawOut, rawThink string) (*llm.TokenUsage, error) {
 	var c codec.UsageCounts
 	i, r, w := c.Count(rawIn), c.Count(rawRead), c.Count(rawWrite)
 	o := c.Count(rawOut)
 	prompt := c.Sum(i, r, w)
-	u := &schema.TokenUsage{
+	u := &llm.TokenUsage{
 		PromptTokens:            prompt,
-		PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: r, CacheWriteTokens: w},
+		PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: r, CacheWriteTokens: w},
 		CompletionTokens:        o,
 		TotalTokens:             c.Sum(prompt, o),
-		CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: c.Count(rawThink)},
+		CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: c.Count(rawThink)},
 	}
 	if err := c.Err(); err != nil {
 		return nil, err

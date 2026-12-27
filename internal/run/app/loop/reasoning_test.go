@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -26,18 +25,18 @@ func paceBy(gaps ...time.Duration) (*logicalclock.Clock, func(int)) {
 	}
 }
 
-func thinking(text string) *schema.Message {
-	return &schema.Message{Role: schema.Assistant, ReasoningContent: text}
+func thinking(text string) *llm.Message {
+	return &llm.Message{Role: llm.Assistant, ReasoningContent: text}
 }
 
-func calling(id string) *schema.Message {
-	return schema.AssistantMessage("", []schema.ToolCall{{Index: ptr(0), ID: id, Type: "function",
-		Function: schema.FunctionCall{Name: "read", Arguments: "{}"}}})
+func calling(id string) *llm.Message {
+	return llm.AssistantMessage("", []llm.ToolCall{{Index: ptr(0), ID: id, Type: "function",
+		Function: llm.FunctionCall{Name: "read", Arguments: "{}"}}})
 }
 
 // thoughtRun drives one round of frames, each delivered after its gap,
 // on a harness of newHarness, and returns it.
-func thoughtRun(t *testing.T, newHarness harnessFactory, frames []*schema.Message, gaps ...time.Duration) *harness {
+func thoughtRun(t *testing.T, newHarness harnessFactory, frames []*llm.Message, gaps ...time.Duration) *harness {
 	t.Helper()
 	clk, pace := paceBy(gaps...)
 	h := newHarness(t, turn{raw: frames, pace: pace})
@@ -71,7 +70,7 @@ func TestReplacedAttemptThoughtExcludesTheRetryWait(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		clk, pace := paceBy(0, 1200*time.Millisecond)
 		h := newHarness(t,
-			turn{raw: []*schema.Message{thinking("a"), thinking("b")}, streamErr: errReset, pace: pace},
+			turn{raw: []*llm.Message{thinking("a"), thinking("b")}, streamErr: errReset, pace: pace},
 			turn{text: "whole", hook: func() { clk.AdvanceTo(clk.Now().Add(10 * time.Second)) }})
 		h.clock = clk
 		retrying(h)
@@ -95,8 +94,8 @@ func TestReasoningDuration(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		t.Run("thought then answer", func(t *testing.T) {
-			h := thoughtRun(t, newHarness, []*schema.Message{thinking("a"), thinking("b"), schema.AssistantMessage("answer", nil),
-				schema.AssistantMessage(" more", nil), finish("stop")},
+			h := thoughtRun(t, newHarness, []*llm.Message{thinking("a"), thinking("b"), llm.AssistantMessage("answer", nil),
+				llm.AssistantMessage(" more", nil), finish("stop")},
 				0, 1200*time.Millisecond, 800*time.Millisecond, 5*time.Second, time.Second)
 			node := h.mem.Nodes()[1]
 			if got := durations(t, h); !slices.Equal(got, []runevent.ReasoningDuration{{MessageID: string(node.ID), DurationMS: 2000}}) {
@@ -110,7 +109,7 @@ func TestReasoningDuration(t *testing.T) {
 		t.Run("a thought that resumes adds up", func(t *testing.T) {
 			t.Parallel()
 			clk, pace := paceBy(0, time.Second, 10*time.Second, 500*time.Millisecond)
-			h := newHarness(t, turn{raw: []*schema.Message{thinking("a"), schema.AssistantMessage("x", nil), thinking("b"),
+			h := newHarness(t, turn{raw: []*llm.Message{thinking("a"), llm.AssistantMessage("x", nil), thinking("b"),
 				calling("c1"), finish("tool_calls")}, pace: pace}, turn{text: "done", stop: "stop"})
 			h.clock = clk
 			h.tool("read", idem, reply("file"))
@@ -125,7 +124,7 @@ func TestReasoningDuration(t *testing.T) {
 		})
 
 		t.Run("a round that only thinks ends at round end", func(t *testing.T) {
-			h := thoughtRun(t, newHarness, []*schema.Message{thinking("a"), finish("stop")}, 0, 3*time.Second)
+			h := thoughtRun(t, newHarness, []*llm.Message{thinking("a"), finish("stop")}, 0, 3*time.Second)
 			if got := durations(t, h); len(got) != 1 || got[0].DurationMS != 3000 {
 				t.Fatalf("round end closes it at 3000ms, got %v", got)
 			}
@@ -135,8 +134,8 @@ func TestReasoningDuration(t *testing.T) {
 		})
 
 		t.Run("a thought delivered in one frame records nothing", func(t *testing.T) {
-			all := &schema.Message{Role: schema.Assistant, ReasoningContent: "all", Content: "at once"}
-			h := thoughtRun(t, newHarness, []*schema.Message{all, finish("stop")}, time.Second, time.Second)
+			all := &llm.Message{Role: llm.Assistant, ReasoningContent: "all", Content: "at once"}
+			h := thoughtRun(t, newHarness, []*llm.Message{all, finish("stop")}, time.Second, time.Second)
 			if got := durations(t, h); len(got) != 0 || ms(h) != 0 {
 				t.Fatalf("got %v, persisted %d", got, ms(h))
 			}
@@ -144,9 +143,9 @@ func TestReasoningDuration(t *testing.T) {
 
 		t.Run("a simulated stream records nothing, however long its frames take", func(t *testing.T) {
 			mark := map[string]any{msg.UntimedStreamKey: true}
-			first := &schema.Message{Role: schema.Assistant, ReasoningContent: "first\n", Extra: mark}
-			answer := &schema.Message{Role: schema.Assistant, Content: "answer", Extra: map[string]any{"sig": "s"}}
-			h := thoughtRun(t, newHarness, []*schema.Message{first, thinking("second\n"), answer, finish("stop")},
+			first := &llm.Message{Role: llm.Assistant, ReasoningContent: "first\n", Extra: mark}
+			answer := &llm.Message{Role: llm.Assistant, Content: "answer", Extra: map[string]any{"sig": "s"}}
+			h := thoughtRun(t, newHarness, []*llm.Message{first, thinking("second\n"), answer, finish("stop")},
 				0, time.Second, time.Second)
 			if got := durations(t, h); len(got) != 0 || ms(h) != 0 {
 				t.Fatalf("a simulated stream reported time %v, persisted %d", got, ms(h))
@@ -164,7 +163,7 @@ func TestReasoningDuration(t *testing.T) {
 		})
 
 		t.Run("no thought, no time", func(t *testing.T) {
-			h := thoughtRun(t, newHarness, []*schema.Message{schema.AssistantMessage("hi", nil), finish("stop")}, time.Second, time.Second)
+			h := thoughtRun(t, newHarness, []*llm.Message{llm.AssistantMessage("hi", nil), finish("stop")}, time.Second, time.Second)
 			if got := durations(t, h); len(got) != 0 || ms(h) != 0 {
 				t.Fatalf("unexpected reasoning time %v, persisted %d", got, ms(h))
 			}
@@ -192,7 +191,7 @@ func kinds(h *harness) []string {
 func TestReasoningDurationAfterReasoningEnd(t *testing.T) {
 	t.Parallel()
 	run := func() *harness {
-		return thoughtRun(t, newMemHarness, []*schema.Message{thinking("thinking"), schema.AssistantMessage("answer", nil), finish("stop")},
+		return thoughtRun(t, newMemHarness, []*llm.Message{thinking("thinking"), llm.AssistantMessage("answer", nil), finish("stop")},
 			0, 2300*time.Millisecond)
 	}
 	h := run()
@@ -218,7 +217,7 @@ func TestReasoningDurationAfterReasoningEnd(t *testing.T) {
 // streams.
 func TestReasoningDurationAtRoundEnd(t *testing.T) {
 	t.Parallel()
-	h := thoughtRun(t, newMemHarness, []*schema.Message{thinking("only thinking"), withUsage("stop", roundTokens)}, 0, 900*time.Millisecond)
+	h := thoughtRun(t, newMemHarness, []*llm.Message{thinking("only thinking"), withUsage("stop", roundTokens)}, 0, 900*time.Millisecond)
 	ev := kinds(h)
 	want := []string{"CUSTOM " + runevent.MessageUsageName, string(runevent.ReasoningMessageEnd), string(runevent.ReasoningEnd),
 		"CUSTOM " + runevent.ReasoningDurationName}
@@ -237,7 +236,7 @@ func TestReasoningDurationOnFailedRound(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		clk, pace := paceBy(0, 1500*time.Millisecond)
-		h := newHarness(t, turn{raw: []*schema.Message{thinking("a"), thinking("b")}, pace: pace,
+		h := newHarness(t, turn{raw: []*llm.Message{thinking("a"), thinking("b")}, pace: pace,
 			streamErr: modelFailure{kind: runevent.FailureUnavailable}})
 		h.clock = clk
 		h.mustDrive(app.Ended)

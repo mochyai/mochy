@@ -8,10 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app"
@@ -23,15 +21,15 @@ type waitTool struct {
 	run     func(ctx context.Context) (string, error)
 }
 
-func (waitTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: "wait", Desc: "waits"}, nil
+func (waitTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: "wait", Desc: "waits"}, nil
 }
 
 func (waitTool) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.No, Yieldable: tool.No, ConcurrentSafe: tool.No, Group: app.GroupWeb}
 }
 
-func (w waitTool) InvokableRun(ctx context.Context, _ string, _ ...einotool.Option) (string, error) {
+func (w waitTool) InvokableRun(ctx context.Context, _ string, _ ...llm.ToolOption) (string, error) {
 	close(w.started)
 	return w.run(ctx)
 }

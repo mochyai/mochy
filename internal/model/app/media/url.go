@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
@@ -31,7 +30,7 @@ type userMedia struct {
 
 // Only the outgoing copy receives the projection. Record its kind so a
 // refusal can switch representations without losing other attachments.
-func (u *userMedia) link(ctx context.Context, p *schema.MessagePartCommon, key, fileID string, kind LinkKinds) error {
+func (u *userMedia) link(ctx context.Context, p *llm.MessagePartCommon, key, fileID string, kind LinkKinds) error {
 	if err := checkAttachmentLive(ctx, u.cc, fileID, key); err != nil {
 		return err
 	}
@@ -61,13 +60,13 @@ func (u *userMedia) link(ctx context.Context, p *schema.MessagePartCommon, key, 
 // Resolve files before shaping can flatten or discard their parts. Preserve
 // every deliverable file, including old ones. An unavailable historical file
 // leaves a note in its original position without changing stored history.
-func (u *userMedia) projectFiles(ctx context.Context, input []*schema.Message, traits domain.FormatTraits, lastUser int) ([]*schema.Message, error) {
+func (u *userMedia) projectFiles(ctx context.Context, input []*llm.Message, traits domain.FormatTraits, lastUser int) ([]*llm.Message, error) {
 	out := input
 	copied := false
 	for i, m := range input {
-		var parts []schema.MessageInputPart
+		var parts []llm.MessageInputPart
 		for j, p := range m.UserInputMultiContent {
-			if p.Type != schema.ChatMessagePartTypeFileURL && p.File == nil {
+			if p.Type != llm.ChatMessagePartTypeFileURL && p.File == nil {
 				continue
 			}
 			part, err := u.filePart(ctx, m.Role, p, traits)
@@ -75,7 +74,7 @@ func (u *userMedia) projectFiles(ctx context.Context, input []*schema.Message, t
 				if i >= lastUser || !errors.Is(err, ErrFileUndeliverable) || ctx.Err() != nil {
 					return nil, err
 				}
-				part = schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: "[historical file omitted: unavailable or unsupported in this request]"}
+				part = llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: "[historical file omitted: unavailable or unsupported in this request]"}
 			}
 			if parts == nil {
 				parts = slices.Clone(m.UserInputMultiContent)
@@ -100,8 +99,8 @@ func (u *userMedia) projectFiles(ctx context.Context, input []*schema.Message, t
 	return out, nil
 }
 
-func (u *userMedia) filePart(ctx context.Context, role schema.RoleType, p schema.MessageInputPart, traits domain.FormatTraits) (schema.MessageInputPart, error) {
-	if !isInputRole(role) || p.Type != schema.ChatMessagePartTypeFileURL || p.File == nil || p.Image != nil {
+func (u *userMedia) filePart(ctx context.Context, role llm.RoleType, p llm.MessageInputPart, traits domain.FormatTraits) (llm.MessageInputPart, error) {
+	if !isInputRole(role) || p.Type != llm.ChatMessagePartTypeFileURL || p.File == nil || p.Image != nil {
 		return p, ErrFileUndeliverable
 	}
 	key, stored := msg.InputBlobKey(p)
@@ -112,8 +111,8 @@ func (u *userMedia) filePart(ctx context.Context, role schema.RoleType, p schema
 	}
 	if stored {
 		if err := checkAttachmentLive(ctx, u.cc, fileID, key); errors.Is(err, filesdomain.ErrObjectDeleted) {
-			return schema.MessageInputPart{
-				Type: schema.ChatMessagePartTypeText,
+			return llm.MessageInputPart{
+				Type: llm.ChatMessagePartTypeText,
 				Text: deletedAttachmentNote(p.File.Name),
 			}, nil
 		} else if err != nil {
@@ -122,8 +121,8 @@ func (u *userMedia) filePart(ctx context.Context, role schema.RoleType, p schema
 	}
 	if !traits.FileData {
 		if u.pullHint != "" && stored {
-			return schema.MessageInputPart{
-				Type: schema.ChatMessagePartTypeText,
+			return llm.MessageInputPart{
+				Type: llm.ChatMessagePartTypeText,
 				Text: degradedFileNote(p.File.Name, fileSize, p.File.MIMEType, u.pullHint),
 			}, nil
 		}
@@ -135,14 +134,14 @@ func (u *userMedia) filePart(ctx context.Context, role schema.RoleType, p schema
 		file := *p.File
 		if err := u.resolveFile(ctx, &file.MessagePartCommon, key, fileID); err != nil {
 			if errors.Is(err, filesdomain.ErrObjectDeleted) {
-				return schema.MessageInputPart{
-					Type: schema.ChatMessagePartTypeText,
+				return llm.MessageInputPart{
+					Type: llm.ChatMessagePartTypeText,
 					Text: deletedAttachmentNote(file.Name),
 				}, nil
 			}
 			if u.pullHint != "" && errors.Is(err, ErrFileUndeliverable) {
-				return schema.MessageInputPart{
-					Type: schema.ChatMessagePartTypeText,
+				return llm.MessageInputPart{
+					Type: llm.ChatMessagePartTypeText,
 					Text: degradedFileNote(file.Name, fileSize, file.MIMEType, u.pullHint),
 				}, nil
 			}
@@ -156,7 +155,7 @@ func (u *userMedia) filePart(ctx context.Context, role schema.RoleType, p schema
 // File delivery is independent of image preferences and fitting. Use the
 // original bytes when a file link is unavailable or was refused, except when
 // revocation failed (never fall back to cached bytes for a revoked attachment).
-func (u *userMedia) resolveFile(ctx context.Context, p *schema.MessagePartCommon, key, fileID string) error {
+func (u *userMedia) resolveFile(ctx context.Context, p *llm.MessagePartCommon, key, fileID string) error {
 	if u.fileURL {
 		err := u.link(ctx, p, key, fileID, FileLinks)
 		if err == nil {

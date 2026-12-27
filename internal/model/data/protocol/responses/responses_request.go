@@ -9,14 +9,13 @@ import (
 	"slices"
 	"strings"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
 )
@@ -57,17 +56,9 @@ func responsesParams(cfg app.ModelConfig) ([]option.RequestOption, error) {
 var errResponsesStop = errors.New("protocol: the Responses API takes no stop sequences")
 
 // responsesRequest is the stateless request for in: the whole history every
-// turn, nothing stored upstream. The callback input comes back even when
-// the request cannot be built, so the failure is reported as the call's.
-func (m *responsesModel) responsesRequest(in []*schema.Message, opts []einomodel.Option) (responses.ResponseNewParams, *einomodel.CallbackInput, error) {
-	o := einomodel.GetCommonOptions(&einomodel.Options{Tools: m.tools}, opts...)
-	conf := &einomodel.Config{Model: m.cfg.Upstream}
-	cb := &einomodel.CallbackInput{Messages: in, Tools: o.Tools, ToolChoice: o.ToolChoice, Config: conf}
-	p, err := m.build(in, o, conf)
-	return p, cb, err
-}
-
-func (m *responsesModel) build(in []*schema.Message, o *einomodel.Options, conf *einomodel.Config) (responses.ResponseNewParams, error) {
+// turn, nothing stored upstream.
+func (m *responsesModel) responsesRequest(in []*llm.Message, opts []llm.ModelOption) (responses.ResponseNewParams, error) {
+	o := llm.GetCommonOptions(&llm.Options{Tools: m.tools}, opts...)
 	if len(o.Stop) > 0 {
 		return responses.ResponseNewParams{}, errResponsesStop
 	}
@@ -98,15 +89,15 @@ func (m *responsesModel) build(in []*schema.Message, o *einomodel.Options, conf 
 	}
 	switch {
 	case m.cfg.MaxOutput > 0:
-		p.MaxOutputTokens, conf.MaxTokens = param.NewOpt(int64(m.cfg.MaxOutput)), m.cfg.MaxOutput
+		p.MaxOutputTokens = param.NewOpt(int64(m.cfg.MaxOutput))
 	case o.MaxTokens != nil:
-		p.MaxOutputTokens, conf.MaxTokens = param.NewOpt(int64(*o.MaxTokens)), *o.MaxTokens
+		p.MaxOutputTokens = param.NewOpt(int64(*o.MaxTokens))
 	}
 	if o.Temperature != nil {
-		p.Temperature, conf.Temperature = param.NewOpt(float64(*o.Temperature)), *o.Temperature
+		p.Temperature = param.NewOpt(float64(*o.Temperature))
 	}
 	if o.TopP != nil {
-		p.TopP, conf.TopP = param.NewOpt(float64(*o.TopP)), *o.TopP
+		p.TopP = param.NewOpt(float64(*o.TopP))
 	}
 	return p, nil
 }
@@ -169,7 +160,7 @@ func responsesOutput(cfg app.ModelConfig, p *responses.ResponseNewParams) error 
 // responsesTools declares tools as flat functions, never strict: a strict
 // function makes every property required, and the tools have optional
 // parameters. A tool without parameters declares an empty object.
-func responsesTools(tools []*schema.ToolInfo) ([]responses.ToolUnionParam, error) {
+func responsesTools(tools []*llm.ToolInfo) ([]responses.ToolUnionParam, error) {
 	var out []responses.ToolUnionParam
 	for _, t := range tools {
 		if t == nil {
@@ -201,12 +192,12 @@ func responsesTools(tools []*schema.ToolInfo) ([]responses.ToolUnionParam, error
 	return out, nil
 }
 
-// responsesToolChoice maps eino's choice as the Chat Completions row does:
+// responsesToolChoice maps tool choice as the Chat Completions row does:
 // forbidden is none; allowed is auto, over the allowed tools when names are
 // given; forced is required, one allowed name forcing that function and
 // several limiting the choice to them. An allowed name the request does
 // not declare fails the request.
-func responsesToolChoice(c *schema.ToolChoice, allowed []string, tools []*schema.ToolInfo) (responses.ResponseNewParamsToolChoiceUnion, error) {
+func responsesToolChoice(c *llm.ToolChoice, allowed []string, tools []*llm.ToolInfo) (responses.ResponseNewParamsToolChoiceUnion, error) {
 	mode := func(o responses.ToolChoiceOptions) responses.ResponseNewParamsToolChoiceUnion {
 		return responses.ResponseNewParamsToolChoiceUnion{OfToolChoiceMode: param.NewOpt(o)}
 	}
@@ -214,7 +205,7 @@ func responsesToolChoice(c *schema.ToolChoice, allowed []string, tools []*schema
 		return responses.ResponseNewParamsToolChoiceUnion{}, nil
 	}
 	for _, n := range allowed {
-		if !slices.ContainsFunc(tools, func(t *schema.ToolInfo) bool { return t != nil && t.Name == n }) {
+		if !slices.ContainsFunc(tools, func(t *llm.ToolInfo) bool { return t != nil && t.Name == n }) {
 			return responses.ResponseNewParamsToolChoiceUnion{}, fmt.Errorf("protocol: allowed tool %q is not among the request's tools", n)
 		}
 	}
@@ -226,13 +217,13 @@ func responsesToolChoice(c *schema.ToolChoice, allowed []string, tools []*schema
 		return responses.ResponseNewParamsToolChoiceUnion{OfAllowedTools: &responses.ToolChoiceAllowedParam{Mode: m, Tools: list}}
 	}
 	switch {
-	case *c == schema.ToolChoiceForbidden:
+	case *c == llm.ToolChoiceForbidden:
 		return mode(responses.ToolChoiceOptionsNone), nil
-	case *c == schema.ToolChoiceForced && len(allowed) == 1:
+	case *c == llm.ToolChoiceForced && len(allowed) == 1:
 		return responses.ResponseNewParamsToolChoiceUnion{OfFunctionTool: &responses.ToolChoiceFunctionParam{Name: allowed[0]}}, nil
-	case *c == schema.ToolChoiceForced && len(allowed) > 1:
+	case *c == llm.ToolChoiceForced && len(allowed) > 1:
 		return only(responses.ToolChoiceAllowedModeRequired), nil
-	case *c == schema.ToolChoiceForced:
+	case *c == llm.ToolChoiceForced:
 		return mode(responses.ToolChoiceOptionsRequired), nil
 	case len(allowed) > 0:
 		return only(responses.ToolChoiceAllowedModeAuto), nil

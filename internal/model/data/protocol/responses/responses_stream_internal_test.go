@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/openai/openai-go/v3/responses"
 
 	"github.com/mochyai/mochy/internal/model/app"
@@ -15,10 +15,10 @@ import (
 )
 
 // feed runs events through a fresh stream and joins the chunks it emitted.
-func feed(t *testing.T, events ...string) (*schema.Message, []*schema.Message, error) {
+func feed(t *testing.T, events ...string) (*llm.Message, []*llm.Message, error) {
 	t.Helper()
-	var chunks []*schema.Message
-	s := newResponsesStream(func(m *schema.Message) { chunks = append(chunks, m) }, false)
+	var chunks []*llm.Message
+	s := newResponsesStream(func(m *llm.Message) { chunks = append(chunks, m) }, false)
 	var err error
 	for _, ev := range events {
 		var end bool
@@ -29,7 +29,7 @@ func feed(t *testing.T, events ...string) (*schema.Message, []*schema.Message, e
 	if len(chunks) == 0 {
 		return nil, nil, err
 	}
-	out, cerr := schema.ConcatMessages(chunks)
+	out, cerr := llm.ConcatMessages(chunks)
 	if cerr != nil {
 		t.Fatalf("chunks do not join: %v", cerr)
 	}
@@ -45,7 +45,7 @@ func completed(output string) string {
 	return `{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[` + output + `],` + usageJSON + `}}`
 }
 
-func items(t *testing.T, m *schema.Message) []responsesItem {
+func items(t *testing.T, m *llm.Message) []responsesItem {
 	t.Helper()
 	v, ok := m.Extra[responsesItemsKey].(responsesItems)
 	if !ok {
@@ -392,7 +392,7 @@ func TestResponsesUnrequestedSearchAndItemIDs(t *testing.T) {
 func TestResponsesRequestOmitsEmptyLists(t *testing.T) {
 	t.Parallel()
 	m := &responsesModel{cfg: app.ModelConfig{Upstream: "m", Search: &app.SearchRequest{AllowedDomains: []string{}}}}
-	p, _, err := m.responsesRequest([]*schema.Message{schema.UserMessage("hi")}, nil)
+	p, err := m.responsesRequest([]*llm.Message{llm.UserMessage("hi")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +401,10 @@ func TestResponsesRequestOmitsEmptyLists(t *testing.T) {
 		t.Fatalf("request %s", b)
 	}
 	m.cfg.Search = nil
-	p, _, _ = m.responsesRequest([]*schema.Message{schema.UserMessage("hi")}, nil)
+	p, err = m.responsesRequest([]*llm.Message{llm.UserMessage("hi")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if b, _ := json.Marshal(p); strings.Contains(string(b), `"tools"`) {
 		t.Fatalf("a request without tools sent a tools list: %s", b)
 	}
@@ -480,7 +483,7 @@ func TestResponsesErrorShapesRefusalAbortAndTaintedEncrypted(t *testing.T) {
 			`{"error":{"code":"rate_limit_exceeded","message":"slow down"}}`,
 			`{"error":"gateway overload"}`,
 		} {
-			s := newResponsesStream(func(*schema.Message) {}, false)
+			s := newResponsesStream(func(*llm.Message) {}, false)
 			end, err := s.handle([]byte(raw))
 			if !end || err == nil {
 				t.Fatalf("handle(%s) = (%v, %v), want (true, error)", raw, end, err)
@@ -491,7 +494,7 @@ func TestResponsesErrorShapesRefusalAbortAndTaintedEncrypted(t *testing.T) {
 	t.Run("refusal abort flushes pending refusal text", func(t *testing.T) {
 		var got strings.Builder
 		var finish string
-		s := newResponsesStream(func(m *schema.Message) {
+		s := newResponsesStream(func(m *llm.Message) {
 			got.WriteString(m.Content)
 			if m.ResponseMeta != nil && m.ResponseMeta.FinishReason != "" {
 				finish = m.ResponseMeta.FinishReason
@@ -514,7 +517,7 @@ func TestResponsesErrorShapesRefusalAbortAndTaintedEncrypted(t *testing.T) {
 
 	t.Run("errored split strips reasoning encrypted_content", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newResponsesStream(func(m *schema.Message) {
+		s := newResponsesStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -538,8 +541,8 @@ func TestResponsesErrorShapesRefusalAbortAndTaintedEncrypted(t *testing.T) {
 	})
 
 	t.Run("bad UTF-8 on reasoning strips encrypted_content from completed skeleton", func(t *testing.T) {
-		var last *schema.Message
-		s := newResponsesStream(func(m *schema.Message) { last = m }, false)
+		var last *llm.Message
+		s := newResponsesStream(func(m *llm.Message) { last = m }, false)
 		raw := append(append([]byte(`{"type":"response.output_item.done","output_index":0,"item":{"id":"rs0","type":"reasoning","status":"completed","summary":[{"type":"summary_text","text":"bad`), 0xff), []byte(`"}],"encrypted_content":"ENC-BAD"}}`)...)
 		if _, err := s.handle(raw); err != nil {
 			t.Fatal(err)

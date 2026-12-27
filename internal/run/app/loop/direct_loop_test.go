@@ -13,11 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -63,11 +60,11 @@ func TestLengthSalvageRebindsWithoutFallback(t *testing.T) {
 		var binds, releases atomic.Int32
 		sal := &modelapp.Salvage{
 			Split: &modelapp.StreamSplit{
-				Keep: schema.AssistantMessage("ok", []schema.ToolCall{
-					{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+				Keep: llm.AssistantMessage("ok", []llm.ToolCall{
+					{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
 				}),
-				Remnant: schema.AssistantMessage("", []schema.ToolCall{
-					{Index: ptr(1), ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{"cut":`}},
+				Remnant: llm.AssistantMessage("", []llm.ToolCall{
+					{Index: ptr(1), ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{"cut":`}},
 				}),
 			},
 			NextRoute: &modeldomain.RouteState{
@@ -79,11 +76,11 @@ func TestLengthSalvageRebindsWithoutFallback(t *testing.T) {
 		}
 		h := newHarness(t,
 			turn{
-				raw: []*schema.Message{
-					schema.AssistantMessage("ok", nil),
+				raw: []*llm.Message{
+					llm.AssistantMessage("ok", nil),
 					callChunk(0, "c0", "Read", `{}`),
 					callChunk(1, "c1", "Read", `{"cut":`),
-					{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "length"}},
+					{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{FinishReason: "length"}},
 				},
 				salvage: sal,
 			},
@@ -118,7 +115,7 @@ func TestUndeclaredToolInActiveTraitsNeverExecutes(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "SecretTool", `{}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "SecretTool", `{}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		h.tool("VisibleTool", idem, reply("visible"))
@@ -156,7 +153,7 @@ func TestToolsHashChangeRebindsBetweenRounds(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		var binds, releases atomic.Int32
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Flip", `{}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "Flip", `{}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		h.tool("Flip", idem, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
@@ -190,7 +187,7 @@ func TestLocalRestartErrorNeverTriggersFailoverOrSalvage(t *testing.T) {
 		var salvageCalls, shouldFailoverCalls atomic.Int32
 		h := newHarness(t,
 			turn{
-				raw:       []*schema.Message{schema.AssistantMessage("hi", nil)},
+				raw:       []*llm.Message{llm.AssistantMessage("hi", nil)},
 				streamErr: modelFailure{kind: runevent.FailureUnavailable},
 			},
 			turn{text: "second attempt cut by restartRound fence", stop: "stop"},
@@ -203,16 +200,15 @@ func TestLocalRestartErrorNeverTriggersFailoverOrSalvage(t *testing.T) {
 					salvageCalls.Add(1)
 					return nil
 				},
-				Failover: &adk.ModelFailoverConfig[*schema.Message]{
-					MaxRetries: 2,
-					ShouldFailover: func(ctx context.Context, partial *schema.Message, err error) bool {
+				Failover: &modelapp.ModelFailover{
+					ShouldFailover: func(ctx context.Context, partial *llm.Message, err error) bool {
 						shouldFailoverCalls.Add(1)
 						// Supersede the branch lease right before restartRound runs so restartRound returns ErrFenced.
 						h.mem.TakeLease()
 						return true
 					},
-					GetFailoverModel: func(ctx context.Context, fc *adk.FailoverContext[*schema.Message]) (einomodel.BaseModel[*schema.Message], []*schema.Message, error) {
-						return h.model, nil, nil
+					Next: func(ctx context.Context, attempt uint, lastErr error) (llm.BaseChatModel, error) {
+						return h.model, nil
 					},
 				},
 			}, nil
@@ -239,7 +235,7 @@ func TestLocalRestartErrorNeverTriggersFailoverOrSalvage(t *testing.T) {
 func TestEmptyModelStreamHandledAsEmptyTurn(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{raw: []*schema.Message{}})
+		h := newHarness(t, turn{raw: []*llm.Message{}})
 		res := h.mustDrive(app.Ended)
 		if res.Outcome.Kind != domain.OutcomeDone {
 			t.Fatalf("empty stream outcome = %+v, want OutcomeDone", res.Outcome)
@@ -250,33 +246,34 @@ func TestEmptyModelStreamHandledAsEmptyTurn(t *testing.T) {
 	})
 }
 
-// Failover passes the partial concatenated message and a populated
-// FailoverContext to ShouldFailover/GetFailoverModel and swaps to the failover
-// model on the next try.
+// Failover passes the partial concatenated message to ShouldFailover, passes
+// the attempt number and last error to Next, and swaps to the failover model
+// on the next try.
 func TestDirectFailoverPassesPartialMessageAndSwapsModel(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		var sawPartial string
-		var sawFC *modelapp.FailoverContext
+		var sawAttempt uint
+		var sawErr error
 		backup := &fakeModel{turns: []turn{{text: "recovered", stop: "stop"}}}
 		h := newHarness(t, turn{
-			raw:       []*schema.Message{schema.AssistantMessage("partial-text", nil)},
+			raw:       []*llm.Message{llm.AssistantMessage("partial-text", nil)},
 			streamErr: errors.New("upstream reset"),
 		})
 		h.bindFn = func(ctx context.Context, spec modelapp.CallSpec) (modelapp.Bound, error) {
 			return modelapp.Bound{
 				Model: h.model,
-				Failover: &adk.ModelFailoverConfig[*schema.Message]{
-					MaxRetries: 1,
-					ShouldFailover: func(ctx context.Context, partial *schema.Message, err error) bool {
+				Failover: &modelapp.ModelFailover{
+					ShouldFailover: func(ctx context.Context, partial *llm.Message, err error) bool {
 						if partial != nil {
 							sawPartial = partial.Content
 						}
 						return true
 					},
-					GetFailoverModel: func(ctx context.Context, fc *adk.FailoverContext[*schema.Message]) (einomodel.BaseModel[*schema.Message], []*schema.Message, error) {
-						sawFC = fc
-						return backup, nil, nil
+					Next: func(ctx context.Context, attempt uint, lastErr error) (llm.BaseChatModel, error) {
+						sawAttempt = attempt
+						sawErr = lastErr
+						return backup, nil
 					},
 				},
 			}, nil
@@ -289,9 +286,8 @@ func TestDirectFailoverPassesPartialMessageAndSwapsModel(t *testing.T) {
 		if sawPartial != "partial-text" {
 			t.Fatalf("ShouldFailover partial = %q, want %q", sawPartial, "partial-text")
 		}
-		if sawFC == nil || sawFC.FailoverAttempt != 1 || len(sawFC.InputMessages) == 0 ||
-			sawFC.LastOutputMessage == nil || sawFC.LastOutputMessage.Content != "partial-text" || sawFC.LastErr == nil {
-			t.Fatalf("unexpected FailoverContext = %+v", sawFC)
+		if sawAttempt != 1 || sawErr == nil {
+			t.Fatalf("unexpected failover Next args: attempt=%d err=%v", sawAttempt, sawErr)
 		}
 		if backup.calls() != 1 {
 			t.Fatalf("backup model calls = %d, want 1", backup.calls())
@@ -300,23 +296,23 @@ func TestDirectFailoverPassesPartialMessageAndSwapsModel(t *testing.T) {
 }
 
 type spyToolsModel struct {
-	inner          einomodel.ToolCallingChatModel
+	inner          llm.ToolCallingChatModel
 	withToolsCalls *atomic.Int32
 	streamWithOpts *atomic.Int32
 }
 
-func (s *spyToolsModel) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (s *spyToolsModel) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	return s.inner.Generate(ctx, in, opts...)
 }
 
-func (s *spyToolsModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (s *spyToolsModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	if len(opts) > 0 {
 		s.streamWithOpts.Add(1)
 	}
 	return s.inner.Stream(ctx, in, opts...)
 }
 
-func (s *spyToolsModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (s *spyToolsModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	s.withToolsCalls.Add(1)
 	bound, err := s.inner.WithTools(tools)
 	if err != nil {
@@ -333,7 +329,7 @@ func TestWithToolsCalledOnBoundModelZeroStreamCallOptions(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		var withToolsCalls, streamOpts atomic.Int32
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		h.tool("Read", safeRead, reply("ok"))
@@ -367,9 +363,9 @@ func TestConcatErrorOnStreamInterruptionNeverTriggersFailoverOrSalvage(t *testin
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		var failoverCalls, salvageCalls atomic.Int32
 		h := newHarness(t, turn{
-			raw: []*schema.Message{
-				{Role: schema.Assistant, Content: "a"},
-				{Role: schema.User, Content: "conflicting role forces ConcatMessages error"},
+			raw: []*llm.Message{
+				{Role: llm.Assistant, Content: "a"},
+				{Role: llm.User, Content: "conflicting role forces ConcatMessages error"},
 			},
 			streamErr: errors.New("upstream reset"),
 		})
@@ -380,14 +376,13 @@ func TestConcatErrorOnStreamInterruptionNeverTriggersFailoverOrSalvage(t *testin
 					salvageCalls.Add(1)
 					return nil
 				},
-				Failover: &adk.ModelFailoverConfig[*schema.Message]{
-					MaxRetries: 1,
-					ShouldFailover: func(ctx context.Context, partial *schema.Message, err error) bool {
+				Failover: &modelapp.ModelFailover{
+					ShouldFailover: func(ctx context.Context, partial *llm.Message, err error) bool {
 						failoverCalls.Add(1)
 						return true
 					},
-					GetFailoverModel: func(ctx context.Context, fc *adk.FailoverContext[*schema.Message]) (einomodel.BaseModel[*schema.Message], []*schema.Message, error) {
-						return h.model, nil, nil
+					Next: func(ctx context.Context, attempt uint, lastErr error) (llm.BaseChatModel, error) {
+						return h.model, nil
 					},
 				},
 			}, nil
@@ -411,20 +406,19 @@ func TestWrappedEOFEntersStreamErrModel(t *testing.T) {
 		var failoverCalls atomic.Int32
 		backup := &fakeModel{turns: []turn{{text: "recovered", stop: "stop"}}}
 		h := newHarness(t, turn{
-			raw:       []*schema.Message{schema.AssistantMessage("cut", nil)},
+			raw:       []*llm.Message{llm.AssistantMessage("cut", nil)},
 			streamErr: fmt.Errorf("upstream truncated body: %w", io.EOF),
 		})
 		h.bindFn = func(ctx context.Context, spec modelapp.CallSpec) (modelapp.Bound, error) {
 			return modelapp.Bound{
 				Model: h.model,
-				Failover: &adk.ModelFailoverConfig[*schema.Message]{
-					MaxRetries: 1,
-					ShouldFailover: func(ctx context.Context, partial *schema.Message, err error) bool {
+				Failover: &modelapp.ModelFailover{
+					ShouldFailover: func(ctx context.Context, partial *llm.Message, err error) bool {
 						failoverCalls.Add(1)
 						return true
 					},
-					GetFailoverModel: func(ctx context.Context, fc *adk.FailoverContext[*schema.Message]) (einomodel.BaseModel[*schema.Message], []*schema.Message, error) {
-						return backup, nil, nil
+					Next: func(ctx context.Context, attempt uint, lastErr error) (llm.BaseChatModel, error) {
+						return backup, nil
 					},
 				},
 			}, nil
@@ -451,9 +445,9 @@ func TestCanceledContextAtLengthEOFSkipsSalvage(t *testing.T) {
 
 		var salvageCalls atomic.Int32
 		h := newHarness(t, turn{
-			raw: []*schema.Message{
-				schema.AssistantMessage("partial", nil),
-				{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "length"}},
+			raw: []*llm.Message{
+				llm.AssistantMessage("partial", nil),
+				{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{FinishReason: "length"}},
 			},
 			pace: func(i int) {
 				if i == 1 {
@@ -466,7 +460,7 @@ func TestCanceledContextAtLengthEOFSkipsSalvage(t *testing.T) {
 				Model: h.model,
 				TakeSalvage: func() *modelapp.Salvage {
 					salvageCalls.Add(1)
-					return &modelapp.Salvage{Split: &modelapp.StreamSplit{Keep: schema.AssistantMessage("partial", nil)}}
+					return &modelapp.Salvage{Split: &modelapp.StreamSplit{Keep: llm.AssistantMessage("partial", nil)}}
 				},
 			}, nil
 		}

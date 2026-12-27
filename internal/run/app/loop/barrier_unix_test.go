@@ -10,13 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fake"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/store"
@@ -157,7 +156,7 @@ func TestBarrierRealResolveWorldEnvSwitch(t *testing.T) {
 
 	crw := &countingResolve{ResolveWorld: rw}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("sw", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"mB"}`),
 			call("rd", toolsdomain.ToolRead, `{"file_path":"hello.txt"}`),
 		}, stop: "tool_calls"},
@@ -261,7 +260,7 @@ func TestBarrierSandboxCreateCrashIdempotent(t *testing.T) {
 	}
 
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{call("mk", toolsdomain.ToolEnvironment, `{"action":"create"}`)}, stop: "tool_calls"},
+		turn{calls: []llm.ToolCall{call("mk", toolsdomain.ToolEnvironment, `{"action":"create"}`)}, stop: "tool_calls"},
 		turn{text: "done", stop: "stop"})
 	var runs atomic.Int32
 	h.tool(toolsdomain.ToolEnvironment, serialEnv, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {

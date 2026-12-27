@@ -6,7 +6,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -51,7 +51,7 @@ func claudeWebSearch(s *app.SearchRequest) *anthropic.WebSearchTool20250305Param
 // block at all never ran a search (distinct from an empty result block,
 // which searched and found nothing); when every search failed, transient
 // error codes are classified so the router retries and fails over.
-func claudeFound(m *schema.Message) app.SearchFound {
+func claudeFound(m *llm.Message) app.SearchFound {
 	results, _ := m.Extra[claudeSearchKey].([]claudeSearchResult)
 	if len(results) == 0 {
 		return app.SearchFound{Failure: "model did not run web search"}

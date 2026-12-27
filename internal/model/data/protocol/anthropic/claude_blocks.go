@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -187,7 +187,7 @@ func claudePlain(order []int64, blocks map[int64]*claudeBlockState) (string, boo
 // to the whole sequence, so a skeleton that does not match the reply's
 // calls, or holds a block that cannot be sent, is not sent at all
 // (claudeLost).
-func assistantBlocks(m *schema.Message) ([]anthropic.ContentBlockParamUnion, bool) {
+func assistantBlocks(m *llm.Message) ([]anthropic.ContentBlockParamUnion, bool) {
 	b, ok := m.Extra[claudeBlocksKey].(claudeBlocks)
 	if !ok || !claudeIntact(b, m) {
 		return nil, false
@@ -211,7 +211,7 @@ func assistantBlocks(m *schema.Message) ([]anthropic.ContentBlockParamUnion, boo
 // claudeIntact reports a skeleton that can go back as it is: it thought,
 // every block is one the API takes whole, and its calls are the reply's
 // calls, each once.
-func claudeIntact(b claudeBlocks, m *schema.Message) bool {
+func claudeIntact(b claudeBlocks, m *llm.Message) bool {
 	if b.Lost || len(b.Blocks) == 0 || len(m.AssistantGenMultiContent) > 0 {
 		return false
 	}
@@ -275,7 +275,7 @@ func publicInterleavedOrder(v any) ([]codec.AssistantPart, bool) {
 // claudeOrderedParts builds non-thinking content blocks preserving interleaved
 // text and tool_use order via interleavedParts. Same-origin replies stay in
 // plain text-then-calls order on thinking fallback so prefix hashes stay exact.
-func claudeOrderedParts(m *schema.Message) ([]anthropic.ContentBlockParamUnion, bool) {
+func claudeOrderedParts(m *llm.Message) ([]anthropic.ContentBlockParamUnion, bool) {
 	parts, ok := codec.InterleavedParts(m)
 	if !ok {
 		return nil, false
@@ -294,7 +294,7 @@ func claudeOrderedParts(m *schema.Message) ([]anthropic.ContentBlockParamUnion, 
 // claudeLost reports a reply of this endpoint that thought but cannot send
 // its thinking back: marked so when it was written, or with a skeleton
 // that no longer holds.
-func claudeLost(m *schema.Message) bool {
+func claudeLost(m *llm.Message) bool {
 	b, ok := m.Extra[claudeBlocksKey].(claudeBlocks)
 	return ok && !claudeIntact(b, m)
 }
@@ -346,7 +346,7 @@ func (s *claudeStream) buildSplit(settled bool, stop string) *app.StreamSplit {
 		return nil
 	}
 	var keepText, keepReason strings.Builder
-	var keepCalls []schema.ToolCall
+	var keepCalls []llm.ToolCall
 	keepBlocks := map[int64]*claudeBlockState{}
 	prefixLost := false
 	for idx := int64(0); idx <= prefixEnd; idx++ {
@@ -372,23 +372,23 @@ func (s *claudeStream) buildSplit(settled bool, stop string) *app.StreamSplit {
 			}
 			liveIdx := st.call
 			cp.call = len(keepCalls)
-			keepCalls = append(keepCalls, schema.ToolCall{
+			keepCalls = append(keepCalls, llm.ToolCall{
 				Index:    &liveIdx,
 				ID:       st.id,
-				Function: schema.FunctionCall{Name: st.name, Arguments: args},
+				Function: llm.FunctionCall{Name: st.name, Arguments: args},
 			})
 		}
 		keepBlocks[idx] = cp
 	}
-	keep := &schema.Message{
-		Role:             schema.Assistant,
+	keep := &llm.Message{
+		Role:             llm.Assistant,
 		Content:          keepText.String(),
 		ReasoningContent: keepReason.String(),
 		ToolCalls:        keepCalls,
 	}
 	remnantHasThought := false
 	var remText, remReason strings.Builder
-	var remCalls []schema.ToolCall
+	var remCalls []llm.ToolCall
 	for _, idx := range order {
 		if idx <= prefixEnd {
 			continue
@@ -409,10 +409,10 @@ func (s *claudeStream) buildSplit(settled bool, stop string) *app.StreamSplit {
 			remnantHasThought = true
 		case claudeKindToolUse:
 			liveIdx := st.call
-			remCalls = append(remCalls, schema.ToolCall{
+			remCalls = append(remCalls, llm.ToolCall{
 				Index:    &liveIdx,
 				ID:       st.id,
-				Function: schema.FunctionCall{Name: st.name, Arguments: st.args.String()},
+				Function: llm.FunctionCall{Name: st.name, Arguments: st.args.String()},
 			})
 		}
 	}
@@ -423,16 +423,16 @@ func (s *claudeStream) buildSplit(settled bool, stop string) *app.StreamSplit {
 			keep.Extra = extra
 		}
 	}
-	var rem *schema.Message
+	var rem *llm.Message
 	if remText.Len() > 0 || remReason.Len() > 0 || len(remCalls) > 0 {
-		rem = &schema.Message{
-			Role:             schema.Assistant,
+		rem = &llm.Message{
+			Role:             llm.Assistant,
 			Content:          remText.String(),
 			ReasoningContent: remReason.String(),
 			ToolCalls:        remCalls,
 		}
 		if stop != "" {
-			rem.ResponseMeta = &schema.ResponseMeta{FinishReason: stop}
+			rem.ResponseMeta = &llm.ResponseMeta{FinishReason: stop}
 		}
 	}
 	return &app.StreamSplit{Keep: keep, Remnant: rem}

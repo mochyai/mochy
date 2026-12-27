@@ -8,11 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app/toolbase"
@@ -54,8 +53,8 @@ type previewArgs struct {
 
 func previewTool(previews *envapp.Previews, cur *envapp.ResolveWorld) toolrt.Tool {
 	return toolbase.NewOutcomeTool(
-		toolbase.Info(ToolPreview, previewDesc, map[string]*schema.ParameterInfo{
-			"action":      {Type: schema.String, Enum: []string{"open", "list", "close"}, Desc: "open creates or reuses a preview for the same port and path. list shows active previews. close revokes access without stopping the service (closed=false if already inactive)."},
+		toolbase.Info(ToolPreview, previewDesc, map[string]*llm.ParameterInfo{
+			"action":      {Type: llm.String, Enum: []string{"open", "list", "close"}, Desc: "open creates or reuses a preview for the same port and path. list shows active previews. close revokes access without stopping the service (closed=false if already inactive)."},
 			"port":        toolbase.Integer("TCP port (1–65535), required for open."),
 			"path":        toolbase.Str("Initial URL path for open, starting with / (default /)."),
 			"ttl_minutes": toolbase.Integer("Set only if requested. Lifetime in minutes for a new preview (default 120, maximum 1440)."),

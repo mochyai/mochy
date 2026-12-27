@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -44,7 +44,7 @@ func mergeAtomicField(dst *string, val string) bool {
 	return *dst == val
 }
 
-func (s *chatSplitState) observe(m *schema.Message, finish string) {
+func (s *chatSplitState) observe(m *llm.Message, finish string) {
 	if domain.ClassifyFinish(finish) == domain.FinishStoppedEarly {
 		s.filtered = true
 	}
@@ -128,7 +128,7 @@ func (s *chatSplitState) buildSplit(reqID string, interrupted bool, finish strin
 	if s.filtered || s.nilIndex || len(s.calls) == 0 {
 		return nil
 	}
-	var keepCalls, remCalls []schema.ToolCall
+	var keepCalls, remCalls []llm.ToolCall
 	cutoff := 0
 	for {
 		cs, ok := s.calls[cutoff]
@@ -136,11 +136,11 @@ func (s *chatSplitState) buildSplit(reqID string, interrupted bool, finish strin
 			break
 		}
 		idx := cs.index
-		keepCalls = append(keepCalls, schema.ToolCall{
+		keepCalls = append(keepCalls, llm.ToolCall{
 			Index:    &idx,
 			ID:       cs.id,
 			Type:     cs.typ,
-			Function: schema.FunctionCall{Name: cs.name, Arguments: cs.args.String()},
+			Function: llm.FunctionCall{Name: cs.name, Arguments: cs.args.String()},
 		})
 		cutoff++
 	}
@@ -157,15 +157,15 @@ func (s *chatSplitState) buildSplit(reqID string, interrupted bool, finish strin
 	for _, idx := range remKeys {
 		cs := s.calls[idx]
 		i := cs.index
-		remCalls = append(remCalls, schema.ToolCall{
+		remCalls = append(remCalls, llm.ToolCall{
 			Index:    &i,
 			ID:       cs.id,
 			Type:     cs.typ,
-			Function: schema.FunctionCall{Name: cs.name, Arguments: cs.args.String()},
+			Function: llm.FunctionCall{Name: cs.name, Arguments: cs.args.String()},
 		})
 	}
-	keep := &schema.Message{
-		Role:             schema.Assistant,
+	keep := &llm.Message{
+		Role:             llm.Assistant,
 		Content:          s.text.String(),
 		ReasoningContent: s.reasoning.String(),
 		ToolCalls:        keepCalls,
@@ -175,20 +175,20 @@ func (s *chatSplitState) buildSplit(reqID string, interrupted bool, finish strin
 	if reqID != "" {
 		keep.Extra = map[string]any{codec.ExtraRequestID: reqID}
 	}
-	var rem *schema.Message
+	var rem *llm.Message
 	if len(remCalls) > 0 {
-		rem = &schema.Message{
-			Role:      schema.Assistant,
+		rem = &llm.Message{
+			Role:      llm.Assistant,
 			ToolCalls: remCalls,
 		}
 		if !interrupted && finish != "" {
-			rem.ResponseMeta = &schema.ResponseMeta{FinishReason: finish}
+			rem.ResponseMeta = &llm.ResponseMeta{FinishReason: finish}
 		}
 	}
 	return &app.StreamSplit{Keep: keep, Remnant: rem}
 }
 
-func chatSplitFromMessage(m *schema.Message, reqID, finish string) *app.StreamSplit {
+func chatSplitFromMessage(m *llm.Message, reqID, finish string) *app.StreamSplit {
 	if m == nil || len(m.ToolCalls) == 0 {
 		return nil
 	}

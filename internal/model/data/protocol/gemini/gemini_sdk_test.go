@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"google.golang.org/genai"
 
 	"github.com/mochyai/mochy/internal/model/app"
@@ -49,7 +49,7 @@ func TestGeminiSDKTypesOnWire(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		in := []*schema.Message{schema.UserMessage("hi")}
+		in := []*llm.Message{llm.UserMessage("hi")}
 		if !stream {
 			_, err = m.Generate(t.Context(), in)
 			return err
@@ -153,20 +153,20 @@ func TestGeminiSDKTypesOnWire(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply := &schema.Message{
-			Role:    schema.Assistant,
+		reply := &llm.Message{
+			Role:    llm.Assistant,
 			Content: "text",
 			Extra:   map[string]any{"gemini_call_signatures": map[string][]byte{"c2": []byte("s")}},
-			ToolCalls: []schema.ToolCall{
-				{ID: "c1", Function: schema.FunctionCall{Name: "Read", Arguments: "{}"}},
-				{ID: "c2", Function: schema.FunctionCall{Name: "Read", Arguments: "{}"}},
+			ToolCalls: []llm.ToolCall{
+				{ID: "c1", Function: llm.FunctionCall{Name: "Read", Arguments: "{}"}},
+				{ID: "c2", Function: llm.FunctionCall{Name: "Read", Arguments: "{}"}},
 			},
 		}
-		in := []*schema.Message{
-			schema.UserMessage("hi"),
+		in := []*llm.Message{
+			llm.UserMessage("hi"),
 			reply,
-			{Role: schema.Tool, ToolCallID: "c1", ToolName: "Read", Content: "A"},
-			{Role: schema.Tool, ToolCallID: "c2", ToolName: "Read", Content: "B"},
+			{Role: llm.Tool, ToolCallID: "c1", ToolName: "Read", Content: "A"},
+			{Role: llm.Tool, ToolCallID: "c2", ToolName: "Read", Content: "B"},
 		}
 		if _, err := m.Generate(t.Context(), in); err != nil {
 			t.Fatal(err)

@@ -3,7 +3,7 @@ package responses
 import (
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 )
@@ -12,7 +12,7 @@ func TestResponsesStreamSalvageAndSafety(t *testing.T) {
 	t.Parallel()
 	t.Run("output_item.done(incomplete) vetoes prior arguments.done", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newResponsesStream(func(m *schema.Message) {
+		s := newResponsesStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -34,7 +34,7 @@ func TestResponsesStreamSalvageAndSafety(t *testing.T) {
 
 	t.Run("terminal snapshot overriding prior done item as incomplete vetoes salvage", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newResponsesStream(func(m *schema.Message) {
+		s := newResponsesStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -55,7 +55,7 @@ func TestResponsesStreamSalvageAndSafety(t *testing.T) {
 
 	t.Run("tool_done then text_done then tool_partial keeps both tool_done and text_done, and drops skeleton when reasoning lacks encrypted_content", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newResponsesStream(func(m *schema.Message) {
+		s := newResponsesStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -89,7 +89,7 @@ func TestResponsesStreamSalvageAndSafety(t *testing.T) {
 
 	t.Run("response.refusal.done blocks salvage on abort", func(t *testing.T) {
 		var split *app.StreamSplit
-		s := newResponsesStream(func(m *schema.Message) {
+		s := newResponsesStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}
@@ -113,8 +113,8 @@ func TestResponsesSalvageReviewRegressions(t *testing.T) {
 	t.Parallel()
 	t.Run("responses refusal precedence, terminal snapshot empty args/type change, and U+FFFD", func(t *testing.T) {
 		// 1) Empty refusal.done + completed with tool_call -> finishReason is "refusal" (not tool_calls).
-		var last *schema.Message
-		s := newResponsesStream(func(m *schema.Message) { last = m }, false)
+		var last *llm.Message
+		s := newResponsesStream(func(m *llm.Message) { last = m }, false)
 		for _, ev := range []string{
 			`{"type":"response.output_item.done","output_index":0,"item":{"id":"fc0","type":"function_call","call_id":"c0","name":"Write","arguments":"{}","status":"completed"}}`,
 			`{"type":"response.refusal.done","output_index":1,"refusal":""}`,
@@ -130,7 +130,7 @@ func TestResponsesSalvageReviewRegressions(t *testing.T) {
 
 		// 2) Terminal response.incomplete explicitly clearing arguments:"" vetoes prior output_item.done.
 		var split *app.StreamSplit
-		s2 := newResponsesStream(func(m *schema.Message) {
+		s2 := newResponsesStream(func(m *llm.Message) {
 			if sp, ok := m.Extra[app.StreamSplitKey].(*app.StreamSplit); ok {
 				split = sp
 			}

@@ -6,11 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
@@ -133,11 +132,11 @@ func TestRevocationDuringURLSigningNeverFallsBackToCachedInline(t *testing.T) {
 		// Seed media.State cache via inline path while live.
 		ccInline := CallContext{Images: img, PublicURLs: false, Owner: owner}
 		cand := domain.Candidate{Channel: "ch1", Format: domain.FormatOpenAI}
-		in := []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{{
-				Type:  schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+		in := []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{{
+				Type:  llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 				Extra: map[string]any{msg.BlobKeyExtra: blob, msg.FileIDExtra: fileID},
 			}},
 		}}
@@ -161,7 +160,7 @@ func TestRevocationDuringURLSigningNeverFallsBackToCachedInline(t *testing.T) {
 			t.Fatalf("Prepare on revoked image returned err %v, want deleted note", err)
 		}
 		parts := out[0].UserInputMultiContent
-		if len(parts) != 1 || parts[0].Type != schema.ChatMessagePartTypeText || !strings.Contains(parts[0].Text, "deleted by user") {
+		if len(parts) != 1 || parts[0].Type != llm.ChatMessagePartTypeText || !strings.Contains(parts[0].Text, "deleted by user") {
 			t.Fatalf("revoked image delivered wrong parts (must not leak cached bytes): %+v", parts)
 		}
 	})
@@ -170,11 +169,11 @@ func TestRevocationDuringURLSigningNeverFallsBackToCachedInline(t *testing.T) {
 		img := &revokingImages{readData: []byte("cached-img-bytes"), readMIME: "image/png"}
 		st := &State{}
 		cand := domain.Candidate{Channel: "ch1", Format: domain.FormatOpenAI}
-		in := []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{{
-				Type:  schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+		in := []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{{
+				Type:  llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 				Extra: map[string]any{msg.BlobKeyExtra: blob, msg.FileIDExtra: fileID},
 			}},
 		}}
@@ -193,11 +192,11 @@ func TestRevocationDuringURLSigningNeverFallsBackToCachedInline(t *testing.T) {
 		img := &revokingImages{readData: []byte("secret-pdf"), readMIME: "application/pdf"}
 		st := &State{}
 		cand := domain.Candidate{Channel: "ch1", Format: domain.FormatOpenAIResponses}
-		in := []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{{
-				Type:  schema.ChatMessagePartTypeFileURL,
-				File:  &schema.MessageInputFile{Name: "secret.pdf", MessagePartCommon: schema.MessagePartCommon{MIMEType: "application/pdf"}},
+		in := []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{{
+				Type:  llm.ChatMessagePartTypeFileURL,
+				File:  &llm.MessageInputFile{Name: "secret.pdf", MessagePartCommon: llm.MessagePartCommon{MIMEType: "application/pdf"}},
 				Extra: map[string]any{msg.BlobKeyExtra: blob, msg.FileIDExtra: fileID},
 			}},
 		}}
@@ -220,11 +219,11 @@ func TestRevocationDuringURLSigningNeverFallsBackToCachedInline(t *testing.T) {
 		img := &revokingImages{readData: []byte("cached-secret"), readMIME: "image/png"}
 		st := &State{}
 		cand := domain.Candidate{Channel: "ch1", Format: domain.FormatOpenAI}
-		in := []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{{
-				Type:  schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}},
+		in := []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{{
+				Type:  llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}},
 				Extra: map[string]any{msg.BlobKeyExtra: blob, msg.FileIDExtra: fileID},
 			}},
 		}}

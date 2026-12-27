@@ -11,11 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -126,7 +125,7 @@ func layoutOf(t *testing.T, f modeldomain.Format, raw []byte) wireLayout {
 }
 
 // sendThrough is the body of the request ad sends for msgs.
-func sendThrough(t *testing.T, ad protocolAdapter, msgs []*schema.Message) []byte {
+func sendThrough(t *testing.T, ad protocolAdapter, msgs []*llm.Message) []byte {
 	t.Helper()
 	rt := &captureRoundTripper{contentType: ad.contentType, replyBody: ad.reply}
 	client, err := (protocol.Models{}).New(context.Background(), ad.format, ad.cfg, rt)
@@ -438,7 +437,7 @@ func TestLegacyImageSnapshotIsProjectedWithBody(t *testing.T) {
 	if len(parts) != 3 || parts[0].Text != "env" || parts[2].Text != domain.WrapSystemReminder("m1\n\n"+ambientNote) {
 		t.Fatalf("snapshot parts = %+v, want env, the image note, then the memory", parts)
 	}
-	if parts[1].Type != schema.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, "attachment:/e1/0") {
+	if parts[1].Type != llm.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, "attachment:/e1/0") {
 		t.Fatalf("snapshot image not folded to a note naming it: %+v", parts[1])
 	}
 }

@@ -6,38 +6,37 @@ import (
 	"strings"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 // echo records the input it is given and replies with fixed chunks.
 type echo struct {
-	got    []*schema.Message
-	chunks []*schema.Message
-	tools  []*schema.ToolInfo
+	got    []*llm.Message
+	chunks []*llm.Message
+	tools  []*llm.ToolInfo
 }
 
-func (e *echo) Generate(_ context.Context, in []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+func (e *echo) Generate(_ context.Context, in []*llm.Message, _ ...llm.ModelOption) (*llm.Message, error) {
 	e.got = in
-	return &schema.Message{Role: schema.Assistant, Content: "x"}, nil
+	return &llm.Message{Role: llm.Assistant, Content: "x"}, nil
 }
 
-func (e *echo) Stream(_ context.Context, in []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (e *echo) Stream(_ context.Context, in []*llm.Message, _ ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	e.got = in
-	return schema.StreamReaderFromArray(e.chunks), nil
+	return llm.StreamReaderFromArray(e.chunks), nil
 }
 
-func (e *echo) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (e *echo) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return &echo{chunks: e.chunks, tools: tools}, nil
 }
 
 func TestStripForeignExtras(t *testing.T) {
 	t.Parallel()
-	own := &schema.Message{Role: schema.Assistant, Content: "a", Extra: map[string]any{OriginKey: "ch-1/m", "sig": "s1"}}
-	foreign := &schema.Message{Role: schema.Assistant, Content: "b", Extra: map[string]any{OriginKey: "ch-2/m", "sig": "s2"}}
-	unmarked := &schema.Message{Role: schema.User, Content: "c", Extra: map[string]any{"sig": "s3"}}
-	plain := schema.UserMessage("d")
-	input := []*schema.Message{own, foreign, unmarked, plain}
+	own := &llm.Message{Role: llm.Assistant, Content: "a", Extra: map[string]any{OriginKey: "ch-1/m", "sig": "s1"}}
+	foreign := &llm.Message{Role: llm.Assistant, Content: "b", Extra: map[string]any{OriginKey: "ch-2/m", "sig": "s2"}}
+	unmarked := &llm.Message{Role: llm.User, Content: "c", Extra: map[string]any{"sig": "s3"}}
+	plain := llm.UserMessage("d")
+	input := []*llm.Message{own, foreign, unmarked, plain}
 	before := maps.Clone(foreign.Extra)
 
 	e := &echo{}
@@ -54,7 +53,7 @@ func TestStripForeignExtras(t *testing.T) {
 	if input[1] != foreign || !maps.Equal(foreign.Extra, before) {
 		t.Fatal("caller's input was modified")
 	}
-	clean := []*schema.Message{own, plain}
+	clean := []*llm.Message{own, plain}
 	if _, err := m.Generate(context.Background(), clean); err != nil || &e.got[0] != &clean[0] {
 		t.Fatal("input without foreign Extras was not passed through as is")
 	}
@@ -62,9 +61,9 @@ func TestStripForeignExtras(t *testing.T) {
 
 func TestOriginOnFirstChunk(t *testing.T) {
 	t.Parallel()
-	e := &echo{chunks: []*schema.Message{{Role: schema.Assistant, Content: "a"},
-		{Role: schema.Assistant, Content: "b", Extra: map[string]any{"k": "v"}}}}
-	m, err := (&originModel{inner: e, origin: "ch-1/m"}).WithTools([]*schema.ToolInfo{{Name: "t"}})
+	e := &echo{chunks: []*llm.Message{{Role: llm.Assistant, Content: "a"},
+		{Role: llm.Assistant, Content: "b", Extra: map[string]any{"k": "v"}}}}
+	m, err := (&originModel{inner: e, origin: "ch-1/m"}).WithTools([]*llm.ToolInfo{{Name: "t"}})
 	if err != nil || len(m.(*originModel).inner.(*echo).tools) != 1 {
 		t.Fatalf("WithTools: %v", err)
 	}
@@ -72,7 +71,7 @@ func TestOriginOnFirstChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var chunks []*schema.Message
+	var chunks []*llm.Message
 	for {
 		c, err := sr.Recv()
 		if err != nil {
@@ -83,7 +82,7 @@ func TestOriginOnFirstChunk(t *testing.T) {
 	if chunks[0].Extra[OriginKey] != "ch-1/m" || chunks[1].Extra[OriginKey] != nil {
 		t.Fatalf("origins %v %v", chunks[0].Extra, chunks[1].Extra)
 	}
-	full, err := schema.ConcatMessages(chunks)
+	full, err := llm.ConcatMessages(chunks)
 	if err != nil || full.Extra[OriginKey] != "ch-1/m" || full.Extra["k"] != "v" {
 		t.Fatalf("concat = %+v, %v", full, err)
 	}
@@ -94,7 +93,7 @@ func TestOriginOnFirstChunk(t *testing.T) {
 // and one written before prints existed is judged by origin alone.
 func TestEndpointPrintGuardsReplay(t *testing.T) {
 	t.Parallel()
-	e := &echo{chunks: []*schema.Message{{Role: schema.Assistant, Content: "a"}, {Role: schema.Assistant, Content: "b"}}}
+	e := &echo{chunks: []*llm.Message{{Role: llm.Assistant, Content: "a"}, {Role: llm.Assistant, Content: "b"}}}
 	m := &originModel{inner: e, origin: "ch-1/m", endpoint: "p1"}
 	out, err := m.Generate(context.Background(), nil)
 	if err != nil || out.Extra[EndpointKey] != "p1" || out.Extra[OriginKey] != "ch-1/m" {
@@ -118,10 +117,10 @@ func TestEndpointPrintGuardsReplay(t *testing.T) {
 		t.Fatalf("stream marked the print on %d chunks, want 1", marked)
 	}
 
-	same := &schema.Message{Role: schema.Assistant, Extra: map[string]any{OriginKey: "ch-1/m", EndpointKey: "p1", "sig": "s1"}}
-	moved := &schema.Message{Role: schema.Assistant, Extra: map[string]any{OriginKey: "ch-1/m", EndpointKey: "p0", "sig": "s2"}}
-	older := &schema.Message{Role: schema.Assistant, Extra: map[string]any{OriginKey: "ch-1/m", "sig": "s3"}}
-	if _, err := m.Generate(context.Background(), []*schema.Message{same, moved, older}); err != nil {
+	same := &llm.Message{Role: llm.Assistant, Extra: map[string]any{OriginKey: "ch-1/m", EndpointKey: "p1", "sig": "s1"}}
+	moved := &llm.Message{Role: llm.Assistant, Extra: map[string]any{OriginKey: "ch-1/m", EndpointKey: "p0", "sig": "s2"}}
+	older := &llm.Message{Role: llm.Assistant, Extra: map[string]any{OriginKey: "ch-1/m", "sig": "s3"}}
+	if _, err := m.Generate(context.Background(), []*llm.Message{same, moved, older}); err != nil {
 		t.Fatal(err)
 	}
 	if e.got[0] != same || e.got[2] != older {

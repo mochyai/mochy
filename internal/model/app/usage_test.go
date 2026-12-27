@@ -7,117 +7,115 @@ import (
 	"net/http"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
-func tokens(prompt, cached, written, completion int) *schema.TokenUsage {
-	return &schema.TokenUsage{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: prompt + completion,
-		PromptTokenDetails: schema.PromptTokenDetails{CachedTokens: cached, CacheWriteTokens: written}}
+func tokens(prompt, cached, written, completion int) *llm.TokenUsage {
+	return &llm.TokenUsage{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: prompt + completion,
+		PromptTokenDetails: llm.PromptTokenDetails{CachedTokens: cached, CacheWriteTokens: written}}
 }
 
 // usageCases are stream frames as upstreams send them: snapshots, not
 // deltas, not always consistent with each other.
 var usageCases = []struct {
 	name   string
-	frames []*schema.TokenUsage
-	want   schema.TokenUsage
+	frames []*llm.TokenUsage
+	want   llm.TokenUsage
 }{
 	{"same split on start and delta",
-		[]*schema.TokenUsage{tokens(4213, 4206, 0, 1), tokens(4213, 4206, 0, 10)},
+		[]*llm.TokenUsage{tokens(4213, 4206, 0, 1), tokens(4213, 4206, 0, 10)},
 		*tokens(4213, 4206, 0, 10)},
 	{"later frame revises the prompt side", // an early estimate, then the real split
-		[]*schema.TokenUsage{tokens(7219, 0, 0, 1), tokens(5211, 5178, 0, 64)},
+		[]*llm.TokenUsage{tokens(7219, 0, 0, 1), tokens(5211, 5178, 0, 64)},
 		*tokens(5211, 5178, 0, 64)},
 	{"usage only on the last frame",
-		[]*schema.TokenUsage{{}, tokens(8179, 7808, 0, 64)},
+		[]*llm.TokenUsage{{}, tokens(8179, 7808, 0, 64)},
 		*tokens(8179, 7808, 0, 64)},
 	{"last frame reports output only", // keeps the earlier prompt side
-		[]*schema.TokenUsage{tokens(350, 300, 40, 0), {CompletionTokens: 12, TotalTokens: 350}},
+		[]*llm.TokenUsage{tokens(350, 300, 40, 0), {CompletionTokens: 12, TotalTokens: 350}},
 		*tokens(350, 300, 40, 12)},
 	{"a total above prompt plus output is kept",
-		[]*schema.TokenUsage{{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 150}},
-		schema.TokenUsage{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 150}},
+		[]*llm.TokenUsage{{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 150}},
+		llm.TokenUsage{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 150}},
 	{"a negative prompt report is not taken", // it would fail the whole Finish
-		[]*schema.TokenUsage{tokens(40, 30, 0, 2), tokens(-5, 0, 0, 3)},
+		[]*llm.TokenUsage{tokens(40, 30, 0, 2), tokens(-5, 0, 0, 3)},
 		*tokens(40, 30, 0, 3)},
 	{"later frame revises reasoning down",
-		[]*schema.TokenUsage{
-			{CompletionTokens: 5, CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 4}},
-			{PromptTokens: 10, CompletionTokens: 9, TotalTokens: 19, CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 3}}},
-		schema.TokenUsage{PromptTokens: 10, CompletionTokens: 9, TotalTokens: 19,
-			CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 3}}},
+		[]*llm.TokenUsage{
+			{CompletionTokens: 5, CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 4}},
+			{PromptTokens: 10, CompletionTokens: 9, TotalTokens: 19, CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 3}}},
+		llm.TokenUsage{PromptTokens: 10, CompletionTokens: 9, TotalTokens: 19,
+			CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 3}}},
 	{"later frame revises output and reasoning down",
-		[]*schema.TokenUsage{
+		[]*llm.TokenUsage{
 			{PromptTokens: 8, TotalTokens: 8},
 			{PromptTokens: 8, CompletionTokens: 1120, TotalTokens: 1128,
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 1120}},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 1120}},
 			{PromptTokens: 8, CompletionTokens: 1947, TotalTokens: 1955,
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 1626}},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 1626}},
 			{PromptTokens: 8, CompletionTokens: 768, TotalTokens: 776,
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 447}}},
-		schema.TokenUsage{PromptTokens: 8, CompletionTokens: 768, TotalTokens: 776,
-			CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 447}}},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 447}}},
+		llm.TokenUsage{PromptTokens: 8, CompletionTokens: 768, TotalTokens: 776,
+			CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 447}}},
 	{"later frame clears reasoning to zero",
-		[]*schema.TokenUsage{
+		[]*llm.TokenUsage{
 			{PromptTokens: 8, CompletionTokens: 1120, TotalTokens: 1128,
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 1120}},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 1120}},
 			{PromptTokens: 8, CompletionTokens: 321, TotalTokens: 329}},
-		schema.TokenUsage{PromptTokens: 8, CompletionTokens: 321, TotalTokens: 329}},
+		llm.TokenUsage{PromptTokens: 8, CompletionTokens: 321, TotalTokens: 329}},
 	{"output-only downward revision drops stale total",
-		[]*schema.TokenUsage{
+		[]*llm.TokenUsage{
 			{PromptTokens: 100, CompletionTokens: 1000, TotalTokens: 1100,
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 800}},
-			{CompletionTokens: 400, CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 200}}},
-		schema.TokenUsage{PromptTokens: 100, CompletionTokens: 400, TotalTokens: 500,
-			CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 200}}},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 800}},
+			{CompletionTokens: 400, CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 200}}},
+		llm.TokenUsage{PromptTokens: 100, CompletionTokens: 400, TotalTokens: 500,
+			CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 200}}},
 	{"output-only downward revision ignores repeated stale total",
-		[]*schema.TokenUsage{
+		[]*llm.TokenUsage{
 			{PromptTokens: 100, CompletionTokens: 1000, TotalTokens: 1100,
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 800}},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 800}},
 			{CompletionTokens: 400, TotalTokens: 1100,
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 200}}},
-		schema.TokenUsage{PromptTokens: 100, CompletionTokens: 400, TotalTokens: 500,
-			CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 200}}},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 200}}},
+		llm.TokenUsage{PromptTokens: 100, CompletionTokens: 400, TotalTokens: 500,
+			CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 200}}},
 	{"trailing empty frame keeps merged usage",
-		[]*schema.TokenUsage{
+		[]*llm.TokenUsage{
 			{PromptTokens: 100, CompletionTokens: 25, TotalTokens: 125,
-				PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: 80},
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 10}},
+				PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: 80},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 10}},
 			{}},
-		schema.TokenUsage{PromptTokens: 100, CompletionTokens: 25, TotalTokens: 125,
-			PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: 80},
-			CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 10}}},
+		llm.TokenUsage{PromptTokens: 100, CompletionTokens: 25, TotalTokens: 125,
+			PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: 80},
+			CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 10}}},
 	{"trailing prompt-only cache revision keeps output",
-		[]*schema.TokenUsage{
+		[]*llm.TokenUsage{
 			{PromptTokens: 100, CompletionTokens: 25, TotalTokens: 125,
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 10}},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 10}},
 			{PromptTokens: 100, TotalTokens: 100,
-				PromptTokenDetails: schema.PromptTokenDetails{CachedTokens: 80}}},
-		schema.TokenUsage{PromptTokens: 100, CompletionTokens: 25, TotalTokens: 125,
-			PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: 80},
-			CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 10}}},
+				PromptTokenDetails: llm.PromptTokenDetails{CachedTokens: 80}}},
+		llm.TokenUsage{PromptTokens: 100, CompletionTokens: 25, TotalTokens: 125,
+			PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: 80},
+			CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 10}}},
 	{"a negative output report is not taken",
-		[]*schema.TokenUsage{
+		[]*llm.TokenUsage{
 			{PromptTokens: 40, CompletionTokens: 2, TotalTokens: 42,
-				PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: 30},
-				CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 1}},
+				PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: 30},
+				CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 1}},
 			{PromptTokens: 40, CompletionTokens: -3, TotalTokens: 37,
-				PromptTokenDetails: schema.PromptTokenDetails{CachedTokens: 30}}},
-		schema.TokenUsage{PromptTokens: 40, CompletionTokens: 2, TotalTokens: 42,
-			PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: 30},
-			CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 1}}},
+				PromptTokenDetails: llm.PromptTokenDetails{CachedTokens: 30}}},
+		llm.TokenUsage{PromptTokens: 40, CompletionTokens: 2, TotalTokens: 42,
+			PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: 30},
+			CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 1}}},
 }
 
 func TestMergeUsage(t *testing.T) {
 	t.Parallel()
 	for _, c := range usageCases {
 		t.Run(c.name, func(t *testing.T) {
-			var got schema.TokenUsage
+			var got llm.TokenUsage
 			for _, f := range c.frames {
 				MergeUsage(&got, f)
 			}
@@ -169,18 +167,18 @@ func TestStreamWithoutUsage(t *testing.T) {
 	}
 }
 
-func streamAll(t *testing.T, e *bindEnv) (*schema.Message, error) {
+func streamAll(t *testing.T, e *bindEnv) (*llm.Message, error) {
 	t.Helper()
 	b, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sr, err := b.Model.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+	sr, err := b.Model.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		return nil, err
 	}
 	defer sr.Close()
-	var chunks []*schema.Message
+	var chunks []*llm.Message
 	for {
 		m, err := sr.Recv()
 		if errors.Is(err, io.EOF) {
@@ -191,12 +189,12 @@ func streamAll(t *testing.T, e *bindEnv) (*schema.Message, error) {
 		}
 		chunks = append(chunks, m)
 	}
-	return schema.ConcatMessages(chunks)
+	return llm.ConcatMessages(chunks)
 }
 
-func reasoned(prompt, completion, total, reasoning int) schema.TokenUsage {
-	return schema.TokenUsage{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total,
-		CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: reasoning}}
+func reasoned(prompt, completion, total, reasoning int) llm.TokenUsage {
+	return llm.TokenUsage{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total,
+		CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: reasoning}}
 }
 
 // billableCases are usage reports of thinking models as each protocol's
@@ -204,8 +202,8 @@ func reasoned(prompt, completion, total, reasoning int) schema.TokenUsage {
 // output, once.
 var billableCases = []struct {
 	name     string
-	reported schema.TokenUsage
-	want     schema.TokenUsage
+	reported llm.TokenUsage
+	want     llm.TokenUsage
 }{
 	// completion_tokens includes reasoning_tokens; total is prompt + completion.
 	{"chat completions, reasoning inside", reasoned(75, 1186, 1261, 1024), reasoned(75, 1186, 1261, 1024)},
@@ -220,7 +218,7 @@ var billableCases = []struct {
 	{"gemini, thoughts added by the client", reasoned(100, 25, 125, 20), reasoned(100, 25, 125, 20)},
 	{"no reasoning, total above prompt plus output", reasoned(100, 20, 150, 0), reasoned(100, 20, 150, 0)},
 	{"no reasoning", reasoned(5, 1, 6, 0), reasoned(5, 1, 6, 0)},
-	{"nothing reported", schema.TokenUsage{}, schema.TokenUsage{}},
+	{"nothing reported", llm.TokenUsage{}, llm.TokenUsage{}},
 }
 
 func TestBillable(t *testing.T) {
@@ -233,7 +231,7 @@ func TestBillable(t *testing.T) {
 }
 
 // recorded is the usage a successful call hands usage for reported u.
-func recorded(u schema.TokenUsage) usagedomain.TokenUsage {
+func recorded(u llm.TokenUsage) usagedomain.TokenUsage {
 	return usagedomain.TokenUsage{Known: true, Input: int64(u.PromptTokens), CachedInput: int64(u.PromptTokenDetails.CachedTokens),
 		CacheWrite: int64(u.PromptTokenDetails.CacheWriteTokens), Output: int64(u.CompletionTokens),
 		Reasoning: int64(u.CompletionTokensDetails.ReasoningTokens)}
@@ -248,9 +246,9 @@ func TestCallsRecordBillableUsage(t *testing.T) {
 			for _, stream := range []bool{true, false} {
 				e := newBindEnv(t, "a")
 				r := c.reported
-				e.chats.frames = []*schema.TokenUsage{
-					{CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: r.CompletionTokensDetails.ReasoningTokens}}, &r}
-				var got *schema.Message
+				e.chats.frames = []*llm.TokenUsage{
+					{CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: r.CompletionTokensDetails.ReasoningTokens}}, &r}
+				var got *llm.Message
 				var err error
 				if stream {
 					got, err = streamAll(t, e)
@@ -271,34 +269,34 @@ func TestCallsRecordBillableUsage(t *testing.T) {
 	}
 }
 
-func generate(t *testing.T, e *bindEnv) (*schema.Message, error) {
+func generate(t *testing.T, e *bindEnv) (*llm.Message, error) {
 	t.Helper()
 	b, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+	return b.Model.Generate(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 }
 
 type blockingStreamChats struct {
 	fakeChats
-	first *schema.Message
+	first *llm.Message
 	ready chan struct{}
 }
 
 func (b *blockingStreamChats) New(_ context.Context, _ domain.Format, _ ModelConfig, _ http.RoundTripper) (
-	einomodel.ToolCallingChatModel, error) {
+	llm.ToolCallingChatModel, error) {
 	return &blockingStreamClient{b: b}, nil
 }
 
 type blockingStreamClient struct {
-	einomodel.ToolCallingChatModel
+	llm.ToolCallingChatModel
 	b *blockingStreamChats
 }
 
-func (c *blockingStreamClient) Stream(ctx context.Context, _ []*schema.Message, _ ...einomodel.Option) (
-	*schema.StreamReader[*schema.Message], error) {
-	sr, sw := schema.Pipe[*schema.Message](2)
+func (c *blockingStreamClient) Stream(ctx context.Context, _ []*llm.Message, _ ...llm.ModelOption) (
+	*llm.StreamReader[*llm.Message], error) {
+	sr, sw := llm.Pipe[*llm.Message](2)
 	sw.Send(c.b.first, nil)
 	go func() {
 		defer sw.Close()
@@ -316,7 +314,7 @@ func TestStreamFailureAndCancelSettleReportedUsage(t *testing.T) {
 		u := &usageInputs{}
 		e.router.usage = u.log()
 		r := reasoned(663, 50, 837, 124)
-		e.chats.frames = []*schema.TokenUsage{tokens(350, 300, 40, 12), &r}
+		e.chats.frames = []*llm.TokenUsage{tokens(350, 300, 40, 12), &r}
 		e.chats.streamErr = errors.New("upstream stream disconnected")
 		if _, err := streamAll(t, e); err == nil {
 			t.Fatal("expected stream error")
@@ -335,12 +333,12 @@ func TestStreamFailureAndCancelSettleReportedUsage(t *testing.T) {
 		defer cancel()
 		u := &usageInputs{}
 		a := &attempt{id: "req-cancel", obs: &egress.Observation{}, c: &call{r: &Router{usage: u.log()}}}
-		in, iw := schema.Pipe[*schema.Message](1)
-		out, ow := schema.Pipe[*schema.Message](1)
+		in, iw := llm.Pipe[*llm.Message](1)
+		out, ow := llm.Pipe[*llm.Message](1)
 		defer out.Close()
 		firstUsage := tokens(350, 300, 40, 12)
-		first := &schema.Message{Role: schema.Assistant, Content: "partial",
-			ResponseMeta: &schema.ResponseMeta{Usage: firstUsage}}
+		first := &llm.Message{Role: llm.Assistant, Content: "partial",
+			ResponseMeta: &llm.ResponseMeta{Usage: firstUsage}}
 		go a.pump(ctx, in, head{msg: first, usage: *firstUsage, reported: true}, ow)
 		if _, err := out.Recv(); err != nil {
 			t.Fatal(err)
@@ -364,7 +362,7 @@ func TestStreamFailureAndCancelSettleReportedUsage(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		u := &usageInputs{}
 		chats := &blockingStreamChats{
-			first: &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: tokens(120, 80, 10, 15)}},
+			first: &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: tokens(120, 80, 10, 15)}},
 			ready: make(chan struct{}),
 		}
 		e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, u.log(), true, noBackoff)
@@ -378,7 +376,7 @@ func TestStreamFailureAndCancelSettleReportedUsage(t *testing.T) {
 			<-chats.ready
 			switched <- e.router.SwitchNow(t.Context(), owner, e.spec.Branch, e.spec.Model, "", "")
 		}()
-		sr, err := b.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := b.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if serr := <-switched; serr != nil {
 			t.Fatal(serr)
 		}
@@ -419,11 +417,11 @@ func TestStreamFailureAndCancelSettleReportedUsage(t *testing.T) {
 
 		u2 := &usageInputs{}
 		a := &attempt{id: "req-close", obs: &egress.Observation{}, c: &call{r: &Router{usage: u2.log()}}}
-		in, iw := schema.Pipe[*schema.Message](1)
+		in, iw := llm.Pipe[*llm.Message](1)
 		defer iw.Close()
-		out, ow := schema.Pipe[*schema.Message](1)
+		out, ow := llm.Pipe[*llm.Message](1)
 		out.Close()
-		a.pump(t.Context(), in, head{msg: &schema.Message{Role: schema.Assistant, Content: "hi"}}, ow)
+		a.pump(t.Context(), in, head{msg: &llm.Message{Role: llm.Assistant, Content: "hi"}}, ow)
 		if len(u2.finishes) != 1 || u2.finishes[0].Usage.Known || u2.finishes[0].Usage != (usagedomain.TokenUsage{}) {
 			t.Fatalf("early-close finishes = %+v", u2.finishes)
 		}
@@ -435,7 +433,7 @@ func TestStreamFailureAndCancelSettleReportedUsage(t *testing.T) {
 		e.router.usage = u.log()
 		peak := reasoned(8, 1947, 1955, 1626)
 		revised := reasoned(8, 768, 776, 447)
-		e.chats.frames = []*schema.TokenUsage{&peak, &revised}
+		e.chats.frames = []*llm.TokenUsage{&peak, &revised}
 		e.chats.streamErr = errors.New("upstream stream disconnected")
 		if _, err := streamAll(t, e); err == nil {
 			t.Fatal("expected stream error")
@@ -459,60 +457,65 @@ func TestMergeUsageAndBillableFalling(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name   string
-		frames []*schema.TokenUsage
-		merged schema.TokenUsage
-		billed schema.TokenUsage
+		frames []*llm.TokenUsage
+		merged llm.TokenUsage
+		billed llm.TokenUsage
 	}{
 		{"reasoning beside output keeps total on non-falling output-only frame without total",
-			[]*schema.TokenUsage{
+			[]*llm.TokenUsage{
 				{PromptTokens: 100, CompletionTokens: 50, TotalTokens: 170,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 20}},
-				{CompletionTokens: 50, CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 20}}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 20}},
+				{CompletionTokens: 50, CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 20}}},
 			reasoned(100, 50, 170, 20), reasoned(100, 70, 170, 20)},
 		{"reasoning beside output keeps total on non-falling output-only frame with subtotal",
-			[]*schema.TokenUsage{
+			[]*llm.TokenUsage{
 				{PromptTokens: 100, CompletionTokens: 50, TotalTokens: 170,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 20}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 20}},
 				{CompletionTokens: 50, TotalTokens: 70,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 20}}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 20}}},
 			reasoned(100, 50, 170, 20), reasoned(100, 70, 170, 20)},
 		{"reasoning beside output keeps total on non-falling output subtotal",
-			[]*schema.TokenUsage{
+			[]*llm.TokenUsage{
 				{PromptTokens: 663, CompletionTokens: 200, TotalTokens: 987,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 124}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 124}},
 				{CompletionTokens: 200, TotalTokens: 324,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 124}}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 124}}},
 			reasoned(663, 200, 987, 124), reasoned(663, 324, 987, 124)},
 		{"reasoning-only phase revises down",
-			[]*schema.TokenUsage{
+			[]*llm.TokenUsage{
 				{PromptTokens: 100, TotalTokens: 200,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 100}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 100}},
 				{PromptTokens: 100, TotalTokens: 160,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 60}}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 60}}},
 			reasoned(100, 0, 160, 60), reasoned(100, 60, 160, 60)},
 		{"reasoning beside output revises down",
-			[]*schema.TokenUsage{
+			[]*llm.TokenUsage{
 				{PromptTokens: 663, CompletionTokens: 50, TotalTokens: 837,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 124}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 124}},
 				{PromptTokens: 663, CompletionTokens: 40, TotalTokens: 783,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 80}}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 80}}},
 			reasoned(663, 40, 783, 80), reasoned(663, 120, 783, 80)},
 		{"reasoning-only frame replaces output side whole",
-			[]*schema.TokenUsage{
+			[]*llm.TokenUsage{
 				{PromptTokens: 100, CompletionTokens: 50, TotalTokens: 150,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 20}},
-				{CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 60}}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 20}},
+				{CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 60}}},
 			reasoned(100, 0, 100, 60), reasoned(100, 60, 160, 60)},
 		{"output-only reasoning drop clears prior total",
-			[]*schema.TokenUsage{
+			[]*llm.TokenUsage{
 				{PromptTokens: 100, CompletionTokens: 50, TotalTokens: 170,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 20}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 20}},
 				{CompletionTokens: 50,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 10}}},
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 10}}},
 			reasoned(100, 50, 150, 10), reasoned(100, 50, 150, 10)},
+		{"zero-prompt reasoning beside output keeps total and bills reasoning",
+			[]*llm.TokenUsage{
+				{PromptTokens: 0, CompletionTokens: 10, TotalTokens: 14,
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 4}}},
+			reasoned(0, 10, 14, 4), reasoned(0, 14, 14, 4)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			var got schema.TokenUsage
+			var got llm.TokenUsage
 			for _, f := range c.frames {
 				MergeUsage(&got, f)
 			}

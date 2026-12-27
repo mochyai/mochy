@@ -224,33 +224,58 @@ func TestImageFieldsAdditiveJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(emptyMeta, []byte("image_gen")) || bytes.Contains(emptyMeta, []byte(`"todo"`)) ||
-		bytes.Contains(emptyMeta, []byte(`"tool_display"`)) || bytes.Contains(emptyMeta, []byte(`"sandbox_locked"`)) {
-		t.Fatalf("empty metadata fields were not omitted: %s", emptyMeta)
+	for _, omitted := range []string{
+		"image_gen", `"todo"`, `"tool_display"`, `"sandbox_locked"`,
+		`"command"`, `"grep"`, `"glob"`, `"tree"`, `"delete"`, `"read"`, `"web_search"`, `"skill"`,
+	} {
+		if bytes.Contains(emptyMeta, []byte(omitted)) {
+			t.Fatalf("empty metadata field %s was not omitted: %s", omitted, emptyMeta)
+		}
 	}
 }
 
 func TestToolResultMetadataDisplayAndSandboxLockedJSON(t *testing.T) {
 	meta := ToolResultMetadata{
-		ToolCallID:    "c2",
-		ToolDisplay:   json.RawMessage(`{"kind":"glob","files":["a.go"],"total":1}`),
-		SandboxLocked: true,
+		ToolCallID:     "c2",
+		BackgroundTask: json.RawMessage(`{"task_id":"ex_7","status":"running"}`),
+		Command:        json.RawMessage(`{"exited":true,"exit_code":0}`),
+		Grep:           json.RawMessage(`{"mode":"files_with_matches","num_files":1}`),
+		Glob:           json.RawMessage(`{"files":["a.go"],"total":1}`),
+		Tree:           json.RawMessage(`{"target":".","total":1}`),
+		Delete:         json.RawMessage(`{"target":"tmp.txt"}`),
+		Read:           json.RawMessage(`{"target":"a.go","start_line":1}`),
+		WebSearch:      json.RawMessage(`{"query":"go","result_count":1}`),
+		Skill:          json.RawMessage(`{"target":"pdf"}`),
+		SandboxLocked:  true,
 	}
 	b, err := json.Marshal(meta)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(b, []byte(`"tool_display":{"kind":"glob","files":["a.go"],"total":1}`)) {
-		t.Fatalf("missing tool_display in %s", b)
+	if bytes.Contains(b, []byte(`"tool_display"`)) {
+		t.Fatalf("unexpected tool_display wrapper in %s", b)
 	}
-	if !bytes.Contains(b, []byte(`"sandbox_locked":true`)) {
-		t.Fatalf("missing sandbox_locked in %s", b)
+	for _, want := range []string{
+		`"background_task":{"task_id":"ex_7","status":"running"}`,
+		`"command":{"exited":true,"exit_code":0}`,
+		`"grep":{"mode":"files_with_matches","num_files":1}`,
+		`"glob":{"files":["a.go"],"total":1}`,
+		`"tree":{"target":".","total":1}`,
+		`"delete":{"target":"tmp.txt"}`,
+		`"read":{"target":"a.go","start_line":1}`,
+		`"web_search":{"query":"go","result_count":1}`,
+		`"skill":{"target":"pdf"}`,
+		`"sandbox_locked":true`,
+	} {
+		if !bytes.Contains(b, []byte(want)) {
+			t.Fatalf("missing %s in %s", want, b)
+		}
 	}
 	var got ToolResultMetadata
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if string(got.ToolDisplay) != string(meta.ToolDisplay) || !got.SandboxLocked {
+	if !reflect.DeepEqual(got, meta) {
 		t.Fatalf("round-trip = %+v, want %+v", got, meta)
 	}
 }

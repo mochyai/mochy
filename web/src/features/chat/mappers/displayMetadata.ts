@@ -756,29 +756,32 @@ function parseSkillDisplay(meta: Record<string, unknown>): SkillToolDisplayMeta 
   }
 }
 
+const TOOL_DISPLAY_PARSERS: readonly [
+  ToolDisplayMeta['kind'],
+  (meta: Record<string, unknown>) => ToolDisplayMeta | undefined,
+][] = [
+  ['command', parseCommandDisplay],
+  ['grep', parseGrepDisplay],
+  ['glob', parseGlobDisplay],
+  ['tree', parseTreeDisplay],
+  ['delete', parseDeleteDisplay],
+  ['read', parseReadDisplay],
+  ['web_search', parseWebSearchDisplay],
+  ['skill', parseSkillDisplay],
+]
+
+// Parses the first valid structured tool display sibling key from a flat
+// display object, attaching its internal kind locally.
 export function parseToolDisplayMeta(value: unknown): ToolDisplayMeta | undefined {
-  const meta = displayRecord(value)
-  if (!meta || typeof meta.kind !== 'string') return undefined
-  switch (meta.kind) {
-    case 'command':
-      return parseCommandDisplay(meta)
-    case 'grep':
-      return parseGrepDisplay(meta)
-    case 'glob':
-      return parseGlobDisplay(meta)
-    case 'tree':
-      return parseTreeDisplay(meta)
-    case 'delete':
-      return parseDeleteDisplay(meta)
-    case 'read':
-      return parseReadDisplay(meta)
-    case 'web_search':
-      return parseWebSearchDisplay(meta)
-    case 'skill':
-      return parseSkillDisplay(meta)
-    default:
-      return undefined
+  const display = displayRecord(value)
+  if (!display) return undefined
+  for (const [key, parse] of TOOL_DISPLAY_PARSERS) {
+    const raw = displayRecord(display[key])
+    if (!raw) continue
+    const parsed = parse(raw)
+    if (parsed) return parsed
   }
+  return undefined
 }
 
 // A tool result's display metadata as what it adds to its call's meta; undefined when it
@@ -793,7 +796,7 @@ export function displayMeta(display: unknown): ToolCallState['meta'] {
   const subagent = displayRecord(value?.subagent) as SubagentMeta | undefined
   const imageGen = parseImageGenMeta(value?.image_gen)
   const todo = parseTodoMeta(value?.todo)
-  const toolDisplay = parseToolDisplayMeta(value?.tool_display)
+  const toolDisplay = parseToolDisplayMeta(value)
   const sandboxLocked = value?.sandbox_locked === true
   if (
     !sandboxLocked &&

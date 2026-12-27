@@ -52,7 +52,6 @@ func FormatTreeWithDisplay(rootLabel string, root *TreeNode, maxEntries int, tru
 	var b strings.Builder
 	b.WriteString(rootLabel)
 	disp := TreeDisplay{
-		Kind:      DisplayKindTree,
 		Target:    rootLabel,
 		Truncated: truncated,
 	}

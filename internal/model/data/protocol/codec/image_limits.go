@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -149,7 +149,7 @@ func BatchImageLimit(cfg app.ModelConfig) int {
 
 // WithUsageError wraps err with usage when usage is non-nil and err does
 // not already carry an app.UsageError.
-func WithUsageError(usage *schema.TokenUsage, err error) error {
+func WithUsageError(usage *llm.TokenUsage, err error) error {
 	if err == nil || usage == nil {
 		return err
 	}

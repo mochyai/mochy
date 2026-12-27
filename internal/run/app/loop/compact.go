@@ -7,10 +7,8 @@ import (
 	"maps"
 	"slices"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -185,8 +183,8 @@ func (a *attempt) summarize(ctx context.Context, cut int) (string, error) {
 	}
 	a.warmImageSizes(ctx, &plan)
 	a.mu.Lock()
-	var msgs []*schema.Message
-	var base []*schema.Message
+	var msgs []*llm.Message
+	var base []*llm.Message
 	base, _, err = a.materializeWith(&plan, b.LinksImages, true)
 	if err == nil {
 		if plan.TailModelInstructions != nil {
@@ -202,7 +200,7 @@ func (a *attempt) summarize(ctx context.Context, cut int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("compile summary tools: %w", err)
 	}
-	var cur einomodel.BaseChatModel = b.Model
+	var cur llm.BaseChatModel = b.Model
 	if len(toolInfos) > 0 {
 		boundCur, werr := b.Model.WithTools(toolInfos)
 		if werr != nil {
@@ -222,7 +220,7 @@ func (a *attempt) summarize(ctx context.Context, cut int) (string, error) {
 
 // summaryOf is the handoff a summary reply holds; a reply cut short by its
 // finish reason fails as such a round would.
-func summaryOf(reply *schema.Message) (string, error) {
+func summaryOf(reply *llm.Message) (string, error) {
 	if reply == nil {
 		return "", &compactionFailure{Kind: runevent.FailureContextOverflow, Cause: "summary is empty"}
 	}

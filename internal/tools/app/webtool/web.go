@@ -11,10 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -43,16 +41,16 @@ func NewWebTools(s *Web) []toolrt.Tool {
 // returns carries the source web:<exec> as an external provenance marker, and
 // may carry display metadata.
 type webTool struct {
-	info   *schema.ToolInfo
+	info   *llm.ToolInfo
 	traits tool.Traits
 	run    func(ctx context.Context, sc toolrt.Scope, args string) (text string, display json.RawMessage, err error)
 }
 
-func (t webTool) Info(context.Context) (*schema.ToolInfo, error) { return t.info, nil }
-func (t webTool) Traits() tool.Traits                            { return t.traits }
+func (t webTool) Info(context.Context) (*llm.ToolInfo, error) { return t.info, nil }
+func (t webTool) Traits() tool.Traits                         { return t.traits }
 
 // InvokableRun runs only with a Scope; without one it does nothing.
-func (t webTool) InvokableRun(ctx context.Context, args string, opts ...einotool.Option) (string, error) {
+func (t webTool) InvokableRun(ctx context.Context, args string, opts ...llm.ToolOption) (string, error) {
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {
 		return "", toolbase.ErrNoScope
@@ -62,7 +60,7 @@ func (t webTool) InvokableRun(ctx context.Context, args string, opts ...einotool
 }
 
 var (
-	_ einotool.InvokableTool = webTool{}
+	_ llm.InvokableTool      = webTool{}
 	_ toolbase.SettledRunner = webTool{}
 )
 
@@ -123,7 +121,7 @@ type searchArgs struct {
 
 func webSearch(s *Web) toolrt.Tool {
 	return webTool{
-		info: toolbase.Info(ToolWebSearch, webSearchDesc, map[string]*schema.ParameterInfo{
+		info: toolbase.Info(ToolWebSearch, webSearchDesc, map[string]*llm.ParameterInfo{
 			"query":           toolbase.Str("The search query to use"),
 			"allowed_domains": toolbase.Strs("Only include search results from these domains"),
 			"blocked_domains": toolbase.Strs("Never include search results from these domains"),
@@ -158,7 +156,7 @@ func webSearch(s *Web) toolrt.Tool {
 			for i, h := range hits {
 				out[i] = domain.SearchHit{Title: h.Title, URL: h.URL, Snippet: h.Snippet}
 			}
-			disp := toolbase.WithDisplay(nil, domain.ToolDisplayKey, domain.NewWebSearchDisplay(a.Query, out))
+			disp := tool.EncodeDisplay(domain.DisplayKeyWebSearch, domain.NewWebSearchDisplay(a.Query, out), tool.MaxDisplayBytes)
 			return domain.SearchText(a.Query, out), disp, nil
 		},
 	}
@@ -174,7 +172,7 @@ type fetchArgs struct {
 
 func webFetch(s *Web) toolrt.Tool {
 	return webTool{
-		info:   toolbase.Info(ToolWebFetch, webFetchDesc, map[string]*schema.ParameterInfo{"url": toolbase.Str("The URL to fetch content from")}, "url"),
+		info:   toolbase.Info(ToolWebFetch, webFetchDesc, map[string]*llm.ParameterInfo{"url": toolbase.Str("The URL to fetch content from")}, "url"),
 		traits: webTraits(),
 		run: func(ctx context.Context, sc toolrt.Scope, args string) (string, json.RawMessage, error) {
 			var a fetchArgs

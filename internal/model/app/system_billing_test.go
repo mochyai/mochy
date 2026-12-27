@@ -8,9 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -196,7 +195,7 @@ func TestOfficialChargedUntilExhausted(t *testing.T) {
 	if got := l.balance("managed:ds"); got != 30-22 {
 		t.Fatalf("balance %d", got)
 	}
-	e.chats.frames = []*schema.TokenUsage{{PromptTokens: 3, CompletionTokens: 2}}
+	e.chats.frames = []*llm.TokenUsage{{PromptTokens: 3, CompletionTokens: 2}}
 	if _, err := e.run(t, nil, true); err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +319,7 @@ func TestListingPriceIncludesCatalogModel(t *testing.T) {
 	l := newFakeLedger()
 	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, NewCredentials(e.creds, nil, s, nil), e.images,
 		l.log(), true, WithSystem(s), noBackoff)
-	e.chats.frames = []*schema.TokenUsage{{PromptTokens: 100}}
+	e.chats.frames = []*llm.TokenUsage{{PromptTokens: 100}}
 	wantBalance := int64(1_000_000)
 	for i, listing := range listings {
 		e.routes.model.ID = domain.ModelID("catalog-" + listing.Model)
@@ -331,7 +330,7 @@ func TestListingPriceIncludesCatalogModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer bound.Release()
-		if _, err := bound.Model.Generate(t.Context(), []*schema.Message{schema.UserMessage("hi")}); err != nil {
+		if _, err := bound.Model.Generate(t.Context(), []*llm.Message{llm.UserMessage("hi")}); err != nil {
 			t.Fatal(err)
 		}
 		b := l.begins()[i]
@@ -358,11 +357,11 @@ func TestOfficialChargesCancelledStreamsAndBoundTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Release()
-	m, err := b.Model.WithTools([]*schema.ToolInfo{{Name: "t"}})
+	m, err := b.Model.WithTools([]*llm.ToolInfo{{Name: "t"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+	sr, err := m.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
