@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Structured visual reference for ToolSourcePane: explains how every formatted cue maps
 // back to exact raw characters, using styled specimens that match ToolSourceText.
+import { t } from '@/shared/i18n'
 </script>
 
 <template>
@@ -8,46 +9,46 @@
     <dl class="grid grid-cols-1 gap-y-2 text-ink-2">
       <div class="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-3">
         <dt class="legend-sample justify-self-start font-mono text-ink-3" aria-hidden="true">
-          1 / 空
+          {{ t('tools.source.legendLineNumSample') }}
         </dt>
-        <dd class="min-w-0">左侧数字为真实行号，无数字为软换行续行</dd>
+        <dd class="min-w-0">{{ t('tools.source.legendLineNumDesc') }}</dd>
       </div>
       <div class="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-3">
         <dt class="legend-sample justify-self-start font-mono text-ink-3" aria-hidden="true">
           Read / –
         </dt>
-        <dd class="min-w-0">Read 编号行原文为编号 + 制表符 + 正文；– 为无编号行</dd>
+        <dd class="min-w-0">{{ t('tools.source.legendReadDesc') }}</dd>
       </div>
       <div class="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-3">
         <dt
           class="legend-sample legend-rail justify-self-start font-mono text-ink-2"
           aria-hidden="true"
         >
-          文本
+          {{ t('tools.source.text') }}
         </dt>
-        <dd class="min-w-0">JSON 多行字符串解码值，原文为其 JSON.stringify</dd>
+        <dd class="min-w-0">{{ t('tools.source.legendTextDesc') }}</dd>
       </div>
       <div class="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-3">
         <dt class="legend-sample justify-self-start font-mono text-ink-2" aria-hidden="true">
-          JSON / · 空格
+          {{ t('tools.source.legendJsonSample') }}
         </dt>
-        <dd class="min-w-0">紧凑单行或冒号逗号后各一空格；复制始终取精确原文</dd>
+        <dd class="min-w-0">{{ t('tools.source.legendJsonDesc') }}</dd>
       </div>
       <div class="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-3">
         <dt class="legend-sample justify-self-start font-mono text-ink-3" aria-hidden="true">
           → / ·
         </dt>
-        <dd class="min-w-0">制表符与真实行尾空格（原字符均保留）</dd>
+        <dd class="min-w-0">{{ t('tools.source.legendWhitespaceDesc') }}</dd>
       </div>
       <div class="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-3">
         <dt class="legend-pill justify-self-start font-mono" aria-hidden="true">␍ / ‹U+200B›</dt>
-        <dd class="min-w-0">控制字符与零宽、方向或特殊空白字符</dd>
+        <dd class="min-w-0">{{ t('tools.source.legendControlDesc') }}</dd>
       </div>
       <div class="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-3">
         <dt class="legend-sample justify-self-start font-mono text-ink-2" aria-hidden="true">
           &#xFFFD;
         </dt>
-        <dd class="min-w-0">服务端替换掉的无效字节（原字节不可恢复）</dd>
+        <dd class="min-w-0">{{ t('tools.source.legendInvalidDesc') }}</dd>
       </div>
     </dl>
   </div>

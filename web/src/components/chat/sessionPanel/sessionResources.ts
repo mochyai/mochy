@@ -1,4 +1,4 @@
-import { t } from '@/shared/i18n'
+import { locale, t } from '@/shared/i18n'
 import type { Conversation, Message, ToolCallState } from '@/features/chat'
 import type { ConversationActivity } from '@/features/chat/wire'
 import {
@@ -35,7 +35,11 @@ export interface SessionResource {
 
 const clock = (iso: string | undefined) =>
   iso
-    ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    ? new Date(iso).toLocaleTimeString(locale.value, {
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })
     : ''
 
 function taskResource(

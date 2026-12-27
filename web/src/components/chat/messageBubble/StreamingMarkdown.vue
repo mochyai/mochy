@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue'
 import { MdPreview } from 'md-editor-v3'
 import { markdownIcons } from '@/shared/icons/markdownIcons'
+import { markdownLanguage } from '@/shared/lib/markdownLanguage'
 import { createMarkdownBlockSplitter, type FrozenMarkdownBlock } from './splitMarkdownBlocks'
 
 const props = withDefaults(
@@ -92,7 +93,7 @@ watch(
 
 const previewProps = computed(() => ({
   theme: props.theme,
-  language: 'zh-CN',
+  language: markdownLanguage.value,
   showCodeRowNumber: props.showCodeRowNumber,
   codeTheme: 'github',
   previewTheme: 'default',

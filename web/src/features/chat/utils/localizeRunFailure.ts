@@ -20,9 +20,6 @@ const FIXED_FAILURE_KEYS = new Map<string, PlainMessageKey>([
   ['文件附件无法发送给模型', 'chat.serverFailure.fileUndeliverable'], // i18n-match
   ['文件附件无法发送给模型，当前渠道不支持此文件的发送方式', 'chat.serverFailure.fileUnsupported'], // i18n-match
   ['文件附件无法发送给模型，上游无法读取附件链接', 'chat.serverFailure.fileUpstreamUnreadable'], // i18n-match
-  ['流式连接中断，请重新发送。', 'chat.error.streamInterrupted'], // i18n-match
-  ['该会话正在运行，请等待完成或停止后再发送', 'chat.error.runActive'], // i18n-match
-  ['没有可继续的内容', 'chat.error.nothingToContinue'], // i18n-match
 ])
 
 const CONTENT_FILTERED_RE = /^输出被提前终止（(.+)）$/ // i18n-match
@@ -73,14 +70,9 @@ const localizeImageDetail = (prefix: string, detail: string): string | null => {
 }
 
 /** Localizes deterministic backend run failure texts at the presentation boundary. */
-export function localizeRunFailure(message: string, code?: string): string {
+export function localizeRunFailure(message: string): string {
   const raw = message.trim()
-  if (!raw) {
-    if (code === 'image_undeliverable') return t('chat.error.imageUndeliverable')
-    if (code === 'nothing_to_continue') return t('chat.error.nothingToContinue')
-    return ''
-  }
-  if (locale.value === 'zh-CN') return raw
+  if (!raw || locale.value === 'zh-CN') return raw
 
   const fixedKey = FIXED_FAILURE_KEYS.get(raw)
   if (fixedKey) return t(fixedKey)

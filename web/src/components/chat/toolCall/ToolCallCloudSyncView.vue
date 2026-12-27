@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { ArrowRight, FileText } from '@/shared/icons'
 import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
@@ -28,7 +29,10 @@ const percent = computed(() => cloudSyncPercent(progress.value))
 const progressLabel = computed(() => {
   const p = progress.value
   if (!p) return ''
-  const files = p.total > 0 ? `${p.done} / ${p.total} 个文件` : `${p.done} 个文件`
+  const files =
+    p.total > 0
+      ? t('tools.sync.filesProgress', { done: p.done, total: p.total })
+      : t('tools.call.fileCount', { count: p.done })
   const bytes =
     p.total_bytes > 0 ? ` · ${formatBytes(p.bytes)} / ${formatBytes(p.total_bytes)}` : ''
   return files + bytes
@@ -87,20 +91,22 @@ const transferredCount = computed(() => props.sync.newCount + props.sync.updated
 const summary = computed(() => {
   if (props.isRunning) {
     if (progress.value) {
-      if (props.sync.direction === 'copy') return '正在复制...'
-      return props.sync.direction === 'pull' ? '正在拉取...' : '正在推送...'
+      if (props.sync.direction === 'copy') return t('tools.sync.copying')
+      return props.sync.direction === 'pull' ? t('tools.sync.pulling') : t('tools.sync.pushing')
     }
-    return '正在比对文件...'
+    return t('tools.sync.comparing')
   }
   if (!props.sync.hasResult) return ''
   const parts: string[] = []
-  if (props.sync.newCount) parts.push(`新增 ${props.sync.newCount}`)
-  if (props.sync.updatedCount) parts.push(`更新 ${props.sync.updatedCount}`)
-  if (props.sync.unchangedCount) parts.push(`未变 ${props.sync.unchangedCount}`)
-  if (props.sync.errorCount) parts.push(`失败 ${props.sync.errorCount}`)
-  if (parts.length === 0) return '没有需要同步的文件'
+  if (props.sync.newCount) parts.push(t('tools.sync.added', { count: props.sync.newCount }))
+  if (props.sync.updatedCount)
+    parts.push(t('tools.sync.updated', { count: props.sync.updatedCount }))
+  if (props.sync.unchangedCount)
+    parts.push(t('tools.sync.unchanged', { count: props.sync.unchangedCount }))
+  if (props.sync.errorCount) parts.push(t('tools.sync.failed', { count: props.sync.errorCount }))
+  if (parts.length === 0) return t('tools.sync.nothingToSync')
   if (transferredCount.value === 0 && !props.sync.errorCount)
-    return `全部已是最新 · 未变 ${props.sync.unchangedCount}`
+    return t('tools.sync.allUpToDate', { count: props.sync.unchangedCount })
   return parts.join(' · ')
 })
 
@@ -118,7 +124,7 @@ const serverOmittedCount = computed(() =>
     <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-ink-3">
       <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]" :title="sync.source">
         <ToolStreamText v-if="sync.source" :text="sync.source" :streaming="argsStreaming" />
-        <template v-else>正在读取路径...</template>
+        <template v-else>{{ t('tools.sync.readingPath') }}</template>
       </span>
       <ArrowRight class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
       <span class="min-w-0 text-ink-soft [overflow-wrap:anywhere]" :title="sync.target">
@@ -152,7 +158,9 @@ const serverOmittedCount = computed(() =>
       :class="!isRunning && sync.errorCount > 0 ? 'text-danger-ink' : 'text-ink-3'"
     >
       {{ summary }}
-      <span v-if="sync.createdEnvironment" class="text-ink-3">· 已自动创建环境</span>
+      <span v-if="sync.createdEnvironment" class="text-ink-3">{{
+        t('tools.sync.createdEnv')
+      }}</span>
       <span
         v-if="!isRunning && foldable && !open && !forceOpen && hiddenFileCount > 0"
         class="text-ink-3"
@@ -184,7 +192,7 @@ const serverOmittedCount = computed(() =>
           v-if="serverOmittedCount > 0 && (!foldable || open || forceOpen)"
           class="text-meta text-ink-3"
         >
-          还有 {{ serverOmittedCount }} 个文件
+          {{ t('tools.sync.moreFiles', { count: serverOmittedCount }) }}
         </li>
       </ul>
     </ToolInnerFold>

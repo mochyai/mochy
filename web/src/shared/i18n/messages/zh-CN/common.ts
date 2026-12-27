@@ -21,4 +21,7 @@ export const zhCommon = {
   'common.imageBackground.opaque': '不透明',
   'common.imageBackground.transparent': '透明',
   'common.imageCount': '{count}张',
+  'common.commaSep': '，',
+  'common.listSep': '、',
+  'common.colonSep': '：',
 } as const

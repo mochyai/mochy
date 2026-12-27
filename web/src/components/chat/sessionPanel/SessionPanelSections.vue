@@ -3,7 +3,7 @@ import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.v
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { t } from '@/shared/i18n'
-import { formatWorldDisplayName } from '@/shared/i18n/worldName'
+import { formatWorldDisplayName } from '@/shared/utils/worldName'
 import {
   AlertCircle,
   Check,

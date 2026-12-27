@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import {
   computed,
   effectScope,
@@ -449,7 +450,7 @@ function segmentSlices(band: DiffBand, lineIdx: number, segments: InlineSegment[
           data-diff-replace-all
           class="inline-flex items-center rounded-sm bg-fill-1 px-1 text-meta leading-4 text-ink-3"
         >
-          全部替换
+          {{ t('tools.diff.replaceAll') }}
         </span>
       </div>
 
@@ -473,7 +474,7 @@ function segmentSlices(band: DiffBand, lineIdx: number, segments: InlineSegment[
               data-diff-replace-all
               class="inline-flex items-center rounded-sm bg-fill-1 px-1 text-meta leading-4 text-ink-3"
             >
-              全部替换
+              {{ t('tools.diff.replaceAll') }}
             </span>
           </div>
 
@@ -569,12 +570,20 @@ function segmentSlices(band: DiffBand, lineIdx: number, segments: InlineSegment[
         class="mt-1 flex w-full cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-left text-xs transition-colors hover:bg-fill-1"
         :class="open ? 'text-ink-3 hover:text-ink-soft' : 'text-ink-2 hover:text-ink'"
         :aria-expanded="open"
-        :aria-label="open ? '收起更改' : `展开全部更改（共 ${foldPlan.totalLines} 行）`"
+        :aria-label="
+          open
+            ? t('tools.diff.collapseChanges')
+            : t('tools.diff.expandAllChanges', { count: foldPlan.totalLines })
+        "
         @click="toggleFold"
       >
         <ChevronDown v-if="!open" class="h-3.5 w-3.5" aria-hidden="true" />
         <ChevronUp v-else class="h-3.5 w-3.5" aria-hidden="true" />
-        {{ open ? '收起' : `展开（共 ${foldPlan.totalLines} 行）` }}
+        {{
+          open
+            ? t('tools.bubble.collapse')
+            : t('tools.cmd.expandLines', { count: foldPlan.totalLines })
+        }}
       </button>
     </ToolCallPanel>
   </div>

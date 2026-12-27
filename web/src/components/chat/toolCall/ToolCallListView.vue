@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { FileText, FolderOpen } from '@/shared/icons'
 import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
@@ -39,17 +40,20 @@ const fileListAnimation = useToolCallFileListAnimation({
 })
 
 const resultSummary = computed(() => {
-  if (props.isRunning && !props.list.path) return '正在读取目录...'
-  if (props.isRunning && props.list.entries.length === 0) return '正在列出目录...'
-  if (props.list.noEntries) return '目录为空'
-  if (props.list.entries.length === 0 && props.list.truncated) return '目录扫描已截断'
+  if (props.isRunning && !props.list.path) return t('tools.list.readingDir')
+  if (props.isRunning && props.list.entries.length === 0) return t('tools.list.listingDir')
+  if (props.list.noEntries) return t('tools.list.empty')
+  if (props.list.entries.length === 0 && props.list.truncated) return t('tools.list.truncatedEmpty')
   return ''
 })
 const listFooterSummary = computed(() => {
-  const total = props.list.summary || `共 ${totalEntryCount.value} 项`
-  const base = hiddenEntryCount.value > 0 ? `...+${hiddenEntryCount.value}，${total}` : total
-  if (props.list.truncated) return `${base} · 结果已截断`
-  if (props.list.displayLimited) return `${base} · 仅展示部分结果`
+  const total = props.list.summary || t('tools.list.totalItems', { count: totalEntryCount.value })
+  const base =
+    hiddenEntryCount.value > 0
+      ? t('tools.list.hiddenPrefix', { hidden: hiddenEntryCount.value, total })
+      : total
+  if (props.list.truncated) return `${base} · ${t('tools.glob.truncated')}`
+  if (props.list.displayLimited) return `${base} · ${t('tools.glob.displayLimited')}`
   return base
 })
 
@@ -63,7 +67,7 @@ function entryIndent(depth: number): string {
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
       <span class="font-mono text-ink-soft [overflow-wrap:anywhere]">
         <ToolStreamText v-if="list.path" :text="list.path" :streaming="argsStreaming" />
-        <template v-else>正在读取 path...</template>
+        <template v-else>{{ t('tools.list.readingPath') }}</template>
       </span>
     </div>
 
@@ -71,7 +75,7 @@ function entryIndent(depth: number): string {
       v-if="list.ignore.length"
       class="flex min-w-0 flex-wrap items-center gap-1 text-meta text-ink-3"
     >
-      <span>忽略</span>
+      <span>{{ t('tools.list.ignore') }}</span>
       <span
         v-for="item in list.ignore"
         :key="item"
@@ -87,7 +91,9 @@ function entryIndent(depth: number): string {
 
     <ToolCallDivider v-if="list.noEntries || list.entries.length > 0" tight />
 
-    <div v-if="list.noEntries" class="text-meta text-ink-3">这个目录没有可显示的条目。</div>
+    <div v-if="list.noEntries" class="text-meta text-ink-3">
+      {{ t('tools.list.noEntries') }}
+    </div>
 
     <ToolInnerFold
       v-else

@@ -141,7 +141,10 @@ const mapOpen = ref(false),
   composerVisible = ref(true)
 const mapLoading = ref(false)
 const mapVersion = ref(0)
-const { tree, mapError, setMapLoadFailed, loadMap } = useConversationMapSync(props, mapOpen)
+const { tree, mapError, clearMapError, setMapLoadFailed, loadMap } = useConversationMapSync(
+  props,
+  mapOpen
+)
 let pendingRetryTarget:
   | { id: string; target: ConversationTreeTarget; signal: AbortSignal }
   | undefined
@@ -211,13 +214,13 @@ async function toggleMap() {
   if (mapLoading.value || !props.conversationId) return
   const version = mapVersion.value
   mapLoading.value = true
-  mapError.value = ''
+  clearMapError()
   clearTopNotice()
   const [loaded, ready] = await Promise.all([mapView.load().then(Boolean, () => false), loadMap()])
   if (version !== mapVersion.value) return
   mapLoading.value = false
   if (!loaded || !ready) {
-    setMapLoadFailed(true)
+    setMapLoadFailed()
     showTopNotice(mapError.value, 'error')
     return
   }

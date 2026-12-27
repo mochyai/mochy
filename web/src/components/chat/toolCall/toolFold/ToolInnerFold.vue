@@ -9,9 +9,12 @@
 // (--fold-reserve); a list has it below, as the long-content toggle.
 import { computed, ref } from 'vue'
 import { ChevronDown, ChevronUp } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { useHeightFold } from '../useHeightFold'
 import { useToolInnerFoldForceOpen } from '../useToolAutoDisclosure'
 import { foldMaskStyle, foldPocketStyle } from './foldVisual'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -29,13 +32,14 @@ const props = withDefaults(
   {
     toggle: 'corner',
     pin: 'top',
-    expandLabel: '展开全部内容',
-    collapseLabel: '收起内容',
-    expandText: '展开',
-    collapseText: '收起',
     toggleClass: '',
   }
 )
+
+const resolvedExpandLabel = computed(() => props.expandLabel ?? t('tools.fold.expandAll'))
+const resolvedCollapseLabel = computed(() => props.collapseLabel ?? t('tools.fold.collapse'))
+const resolvedExpandText = computed(() => props.expandText ?? t('tools.cmd.expand'))
+const resolvedCollapseText = computed(() => props.collapseText ?? t('tools.bubble.collapse'))
 
 const open = defineModel<boolean>('open', { required: true })
 const forceOpen = useToolInnerFoldForceOpen()
@@ -111,8 +115,8 @@ const toggleFold = () => fold.toggle(() => (open.value = !open.value))
             ]
       "
       :aria-expanded="open"
-      :aria-label="open ? collapseLabel : expandLabel"
-      :title="open ? collapseLabel : expandLabel"
+      :aria-label="open ? resolvedCollapseLabel : resolvedExpandLabel"
+      :title="open ? resolvedCollapseLabel : resolvedExpandLabel"
       @click="toggleFold"
     >
       <template v-if="corner && pin === 'bottom'">
@@ -123,7 +127,7 @@ const toggleFold = () => fold.toggle(() => (open.value = !open.value))
         <ChevronDown v-if="!open" class="h-3.5 w-3.5" />
         <ChevronUp v-else class="h-3.5 w-3.5" />
       </template>
-      {{ open ? collapseText : expandText }}
+      {{ open ? resolvedCollapseText : resolvedExpandText }}
     </button>
   </div>
 </template>

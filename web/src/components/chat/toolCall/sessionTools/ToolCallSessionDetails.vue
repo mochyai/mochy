@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
+import { t } from '@/shared/i18n'
 import { ChevronRight, Pin, User } from '@/shared/icons'
 import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import ToolCallDetailsTransition from '../ToolCallDetailsTransition.vue'
@@ -26,7 +27,11 @@ const isLongBody = (text: string) => text.split(/\r?\n/).length > 3 || text.leng
           <span class="min-w-0 flex-1 truncate text-ink-soft" :title="row.value">{{
             row.value
           }}</span>
-          <Pin v-if="row.pinned" class="h-2.5 w-2.5 shrink-0 text-ink-3" aria-label="置顶" />
+          <Pin
+            v-if="row.pinned"
+            class="h-2.5 w-2.5 shrink-0 text-ink-3"
+            :aria-label="t('tools.session.pinAria')"
+          />
         </div>
         <template v-else-if="row.field === 'message' && hasSummary">
           <button
@@ -41,7 +46,7 @@ const isLongBody = (text: string) => text.split(/\r?\n/).length > 3 || text.leng
               :class="bodyOpen && 'rotate-90'"
               aria-hidden="true"
             />
-            <span>正文</span>
+            <span>{{ t('tools.session.body') }}</span>
           </button>
           <ToolCallDetailsTransition flow>
             <div v-show="bodyOpen" :id="bodyId" class="flow-root">
@@ -74,7 +79,7 @@ const isLongBody = (text: string) => text.split(/\r?\n/).length > 3 || text.leng
             <span class="flex shrink-0 items-center text-ink-3" :aria-label="row.label">
               <AgentSymbol v-if="row.role === 'assistant'" :size="12" paused aria-hidden="true" />
               <User v-else class="h-3 w-3" :stroke-width="1.8" aria-hidden="true" />
-              ：
+              {{ t('common.colonSep') }}
             </span>
           </template>
           <span

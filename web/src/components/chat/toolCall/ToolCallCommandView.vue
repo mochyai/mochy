@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import type { FriendlyCommandView } from './toolCallFriendly'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
 import ToolCallDivider from './toolShell/ToolCallDivider.vue'
@@ -35,7 +36,9 @@ const outputCollapsible = computed(() => {
 })
 
 const outputExpandText = computed(() =>
-  outputLineCount.value > 3 ? `展开（共 ${outputLineCount.value} 行）` : '展开'
+  outputLineCount.value > 3
+    ? t('tools.cmd.expandLines', { count: outputLineCount.value })
+    : t('tools.cmd.expand')
 )
 
 const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
@@ -55,8 +58,8 @@ const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
       :folded-height="CODE_FOLDED_HEIGHT"
       toggle="corner"
       pin="top"
-      expand-label="展开完整命令"
-      collapse-label="收起命令"
+      :expand-label="t('tools.cmd.expandFullCmd')"
+      :collapse-label="t('tools.cmd.collapseCmd')"
     >
       <div class="flex min-w-0 items-start gap-1.5">
         <span class="shrink-0 text-ink-3" aria-hidden="true">$</span>
@@ -67,7 +70,7 @@ const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
             :text="command.command"
             :streaming="argsStreaming && !command.output && !command.exited"
         /></span>
-        <span v-else class="text-meta text-ink-2">正在读取命令...</span>
+        <span v-else class="text-meta text-ink-2">{{ t('tools.cmd.readingCmd') }}</span>
       </div>
     </ToolInnerFold>
     <ToolCallDivider v-if="command.output" />
@@ -78,8 +81,8 @@ const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
         :folded-height="CODE_FOLDED_HEIGHT"
         toggle="below"
         pin="bottom"
-        expand-label="展开完整输出"
-        collapse-label="收起命令输出"
+        :expand-label="t('tools.cmd.expandFullOutput')"
+        :collapse-label="t('tools.cmd.collapseOutput')"
         :expand-text="outputExpandText"
       >
         <pre class="shrink-0 whitespace-pre-wrap text-ink-soft"><ToolStreamText
@@ -88,16 +91,22 @@ const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
           /></pre>
       </ToolInnerFold>
     </div>
-    <div v-else-if="isRunning" class="mt-1 text-meta text-ink-2">等待输出...</div>
-    <div v-if="command.aborted" class="mt-1 text-meta text-ink-2">命令已中止</div>
-    <div v-else-if="command.lost" class="mt-1 text-meta text-ink-2">命令会话已丢失</div>
+    <div v-else-if="isRunning" class="mt-1 text-meta text-ink-2">
+      {{ t('tools.cmd.waitingOutput') }}
+    </div>
+    <div v-if="command.aborted" class="mt-1 text-meta text-ink-2">
+      {{ t('tools.cmd.aborted') }}
+    </div>
+    <div v-else-if="command.lost" class="mt-1 text-meta text-ink-2">
+      {{ t('tools.cmd.lost') }}
+    </div>
     <div v-else-if="failedExitCode" class="mt-1 text-meta text-ink-2">
-      已退出 · 退出码 {{ failedExitCode }}
+      {{ t('tools.cmd.exitedCode', { code: failedExitCode }) }}
     </div>
     <div
       v-if="command.savedPath"
       class="mt-1 whitespace-pre-wrap text-ink-3 [overflow-wrap:anywhere]"
-      v-text="`完整输出已保存：${command.savedPath}`"
+      v-text="t('tools.cmd.savedOutput', { path: command.savedPath })"
     />
     <div
       v-for="(note, index) in command.notes"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, toRef, useId, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { ChevronDown, ChevronRight, ChevronUp, Lightbulb } from '@/shared/icons'
 import { sanitizeMarkdownHtml } from '@/shared/lib/markdownSanitizer'
 import { MOTION, layoutDuration } from '@/shared/motion/tokens'
@@ -136,7 +137,7 @@ defineExpose({
             aria-hidden="true"
           />
           <span class="text-xs text-ink-3">
-            {{ isThinking ? '思考中' : reasoningTitle }}
+            {{ isThinking ? t('tools.bubble.thinking') : reasoningTitle }}
           </span>
           <component
             :is="collapsed ? ChevronRight : ChevronDown"
@@ -229,7 +230,7 @@ defineExpose({
           ref="collapseBtn"
           type="button"
           class="reasoning-collapse-btn focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mark"
-          aria-label="收起思考过程"
+          :aria-label="t('tools.bubble.collapseReasoning')"
           @click.stop="collapseFromBody"
         >
           <ChevronUp class="w-3.5 h-3.5" aria-hidden="true" />

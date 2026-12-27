@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { locale, t } from '@/shared/i18n'
 import { ArrowUpRight, Link } from '@/shared/icons'
 import type { FriendlyCloudObjectView } from './toolCallFriendly'
 import { formatBytes, formatDuration } from './toolCallFormat'
@@ -11,15 +12,17 @@ const props = defineProps<{
 
 const expiry = computed(() => {
   if (props.object.expiresInSeconds > 0) {
-    return `${formatDuration(props.object.expiresInSeconds * 1000)}内有效`
+    return t('tools.call.validWithin', {
+      duration: formatDuration(props.object.expiresInSeconds * 1000),
+    })
   }
-  return props.object.permanent ? '长期有效' : ''
+  return props.object.permanent ? t('tools.call.permanent') : ''
 })
 
 function formatModTime(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  return date.toLocaleString(locale.value, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 const infoLine = computed(() =>
@@ -45,7 +48,7 @@ const infoLine = computed(() =>
         <Link class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
         <span class="min-w-0 truncate font-mono">{{ object.host }}</span>
         <ArrowUpRight class="h-3 w-3 shrink-0 text-ink-3" aria-hidden="true" />
-        <span class="sr-only">（在新标签页打开）</span>
+        <span class="sr-only">{{ t('tools.call.opensNewTab') }}</span>
       </a>
       <span v-if="expiry" class="shrink-0 text-ink-3">· {{ expiry }}</span>
     </div>

@@ -289,6 +289,11 @@ const raw = {
   'session.panel.subagentRunning': 'Sub-agent · Running',
   'session.panel.subagentEnded': 'Sub-agent · {status}',
   'session.panel.stopFailed': 'Stop failed. Please try again.',
+  'session.panel.workspaceNumbered': 'Workspace {n}',
+  'session.panel.ephemeralSandbox': 'Ephemeral Sandbox',
+  'session.panel.ephemeralSandboxNamed': 'Ephemeral Sandbox · {title}',
+  'session.panel.sandboxLocked': 'Cloud sandbox is not available for this account',
+  'session.panel.pairMyComputer': 'Pair my computer',
 } as const
 
 export const enChatSession: ExactLocaleShape<typeof zhChatSession, typeof raw> = raw

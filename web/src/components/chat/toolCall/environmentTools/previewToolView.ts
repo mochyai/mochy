@@ -1,8 +1,9 @@
+import { t } from '@/shared/i18n'
 import { getNumberField, getStringField, isPlainObject } from '../toolCallFormat'
 
 export interface FriendlyPreviewView {
   kind: 'preview'
-  displayName: '创建预览' | '打开预览' | '查看预览' | '关闭预览'
+  displayName: string
   previews?: FriendlyPreviewView[]
   closedId?: string
   previewId: string
@@ -55,14 +56,14 @@ export function buildPreviewToolView(
       : []
     return {
       kind: 'preview',
-      displayName: list ? '查看预览' : '关闭预览',
+      displayName: list ? t('tools.name.previewList') : t('tools.name.previewClose'),
       previewId: '',
       title: hasResult
         ? list
-          ? `${previews.length} 个有效预览`
+          ? t('tools.preview.activeCount', { count: previews.length })
           : result?.closed
-            ? '已关闭'
-            : '已失效'
+            ? t('tools.preview.closed')
+            : t('tools.preview.invalid')
         : '',
       port: 0,
       initialPath: '',
@@ -88,7 +89,7 @@ export function buildPreviewToolView(
 
   return {
     kind: 'preview',
-    displayName: action === 'open' ? '打开预览' : '创建预览',
+    displayName: action === 'open' ? t('tools.name.previewOpen') : t('tools.name.previewCreate'),
     previewId,
     title,
     port,

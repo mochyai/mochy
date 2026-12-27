@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type {
   DeleteToolDisplayMeta,
   ToolDisplayMeta,
@@ -11,11 +12,11 @@ export type FriendlyCloudSyncDirection = 'pull' | 'push' | 'copy'
 
 export interface FriendlyCloudSyncView {
   kind: 'cloud-sync'
-  displayName: '拉取云端文件' | '推送到云端' | '复制文件'
+  displayName: string
   direction: FriendlyCloudSyncDirection
   source: string
   target: string
-  scopeBadge?: '文件空间' | '会话附件' | ''
+  scopeBadge?: string
   hasResult: boolean
   newCount: number
   updatedCount: number
@@ -30,10 +31,10 @@ export type FriendlyCloudObjectAction = 'link' | 'info' | 'delete'
 
 export interface FriendlyCloudObjectView {
   kind: 'cloud-object'
-  displayName: '生成下载链接' | '查看云端文件信息' | '查看文件信息' | '删除云端文件'
+  displayName: string
   action: FriendlyCloudObjectAction
   path: string
-  scopeBadge?: '文件空间' | '会话附件' | ''
+  scopeBadge?: string
   fileId?: string
   // Only http(s) or app-relative /api links; anything else is not rendered as a link.
   url: string
@@ -48,10 +49,10 @@ export interface FriendlyCloudObjectView {
 
 export interface FriendlyFileMoveView {
   kind: 'file-move'
-  displayName: '移动文件' | '移动目录'
+  displayName: string
   source: string
   target: string
-  scopeBadge: '文件空间' | '会话附件' | ''
+  scopeBadge: string
   overwrite: boolean
   movedFiles: number
   isDir: boolean
@@ -60,10 +61,10 @@ export interface FriendlyFileMoveView {
 
 export interface FriendlyFileDeleteView {
   kind: 'file-delete'
-  displayName: '删除文件' | '删除目录'
+  displayName: string
   filePath: string
   displayPath: string
-  scopeBadge: '文件空间' | '会话附件' | ''
+  scopeBadge: string
   recursive: boolean
   isDir: boolean
   deletedCount?: number
@@ -90,7 +91,9 @@ function safeDownloadUrl(value: string): { url: string; host: string } {
   if (!trimmed) return { url: '', host: '' }
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     const host =
-      typeof window !== 'undefined' && window.location?.host ? window.location.host : '下载链接'
+      typeof window !== 'undefined' && window.location?.host
+        ? window.location.host
+        : t('tools.name.downloadLinkHost')
     return { url: trimmed, host }
   }
   try {
@@ -126,7 +129,7 @@ function buildCopyView(
 
   return {
     kind: 'cloud-sync',
-    displayName: '复制文件',
+    displayName: t('tools.name.fileCopy'),
     direction: 'copy',
     source: rawSource ? displayFilePath(rawSource) : '',
     target: rawDest ? displayFilePath(rawDest) : '',
@@ -156,7 +159,7 @@ function buildMoveView(parsedArgs: unknown, parsedResult: unknown): FriendlyFile
 
   return {
     kind: 'file-move',
-    displayName: isDir ? '移动目录' : '移动文件',
+    displayName: isDir ? t('tools.name.dirMove') : t('tools.name.fileMove'),
     source: rawSource ? displayFilePath(rawSource) : '',
     target: rawDest ? displayFilePath(rawDest) : '',
     scopeBadge: resourcePathBadge(rawSource) || resourcePathBadge(rawDest),
@@ -181,7 +184,7 @@ function buildDeleteView(
     const isDir = toolDisplay.is_dir === true
     return {
       kind: 'file-delete',
-      displayName: isDir ? '删除目录' : '删除文件',
+      displayName: isDir ? t('tools.name.dirDelete') : t('tools.name.fileDelete'),
       filePath: rawPath,
       displayPath: rawPath ? displayFilePath(rawPath) : '',
       scopeBadge: resourcePathBadge(rawPath),
@@ -201,7 +204,7 @@ function buildDeleteView(
 
   return {
     kind: 'file-delete',
-    displayName: isDir ? '删除目录' : '删除文件',
+    displayName: isDir ? t('tools.name.dirDelete') : t('tools.name.fileDelete'),
     filePath: rawPath,
     displayPath: rawPath ? displayFilePath(rawPath) : '',
     scopeBadge: resourcePathBadge(rawPath),
@@ -220,7 +223,7 @@ function buildFileInfoView(parsedArgs: unknown, parsedResult: unknown): Friendly
 
   return {
     kind: 'cloud-object',
-    displayName: '查看文件信息',
+    displayName: t('tools.name.fileInfo'),
     action: 'info',
     path: rawPath ? displayFilePath(rawPath) : '',
     scopeBadge: resourcePathBadge(rawPath),
@@ -247,7 +250,7 @@ function buildFileDownloadLinkView(
 
   return {
     kind: 'cloud-object',
-    displayName: '生成下载链接',
+    displayName: t('tools.name.downloadLink'),
     action: 'link',
     path: rawPath ? displayFilePath(rawPath) : '',
     scopeBadge: resourcePathBadge(rawPath),

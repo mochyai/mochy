@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import { Check, Coffee, Loader2 } from '@/shared/icons'
 import type { FriendlyTodoItem } from './toolCallFriendly'
 import ToolCallPanel from './toolShell/ToolCallPanel.vue'
@@ -15,7 +16,7 @@ defineProps<{
     <div v-if="todos.length === 0" class="flex items-center gap-1.5 text-meta text-ink-3">
       <Loader2 v-if="isStreaming" class="h-3 w-3 animate-spin" />
       <Coffee v-else class="h-3 w-3" />
-      <span>{{ isStreaming ? '正在读取计划...' : '暂无计划项' }}</span>
+      <span>{{ isStreaming ? t('tools.todo.reading') : t('tools.todo.empty') }}</span>
     </div>
 
     <TransitionGroup v-else tag="ul" name="tool-todo-item" class="relative space-y-1">

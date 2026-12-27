@@ -1,4 +1,4 @@
-import { locale } from './index'
+import { locale, t } from '@/shared/i18n'
 
 const WORKSPACE_NUM_RE = /^工作区 (\d+)$/ // i18n-match
 const EPHEMERAL_TITLE_RE = /^临时沙箱 · (.+)$/ // i18n-match
@@ -9,11 +9,11 @@ const EPHEMERAL_TITLE_RE = /^临时沙箱 · (.+)$/ // i18n-match
  */
 export function formatWorldDisplayName(name: string): string {
   if (locale.value === 'zh-CN' || !name) return name
-  if (name === '工作区') return 'Workspace' // i18n-match
+  if (name === '工作区') return t('session.panel.workspace') // i18n-match
   const wsMatch = WORKSPACE_NUM_RE.exec(name)
-  if (wsMatch?.[1]) return `Workspace ${wsMatch[1]}`
-  if (name === '临时沙箱') return 'Ephemeral Sandbox' // i18n-match
+  if (wsMatch?.[1]) return t('session.panel.workspaceNumbered', { n: wsMatch[1] })
+  if (name === '临时沙箱') return t('session.panel.ephemeralSandbox') // i18n-match
   const ephMatch = EPHEMERAL_TITLE_RE.exec(name)
-  if (ephMatch?.[1]) return `Ephemeral Sandbox · ${ephMatch[1]}`
+  if (ephMatch?.[1]) return t('session.panel.ephemeralSandboxNamed', { title: ephMatch[1] })
   return name
 }

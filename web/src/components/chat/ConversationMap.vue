@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
-import { t } from '@/shared/i18n'
+import { locale, t } from '@/shared/i18n'
 import { markdownLanguage } from '@/shared/lib/markdownLanguage'
 import {
   ArrowLeft,
@@ -355,6 +355,10 @@ function cachePlainPreviewText() {
   }
   if (next.size !== cached.size) plainPreviewText.value = next
 }
+watch(locale, () => {
+  plainPreviewText.value = new Map()
+  cachePlainPreviewText()
+})
 const renderedEdges = computed(() =>
   visibleNodes.value.filter((node) => {
     const a = node.parentId ? positions.value[node.parentId] : undefined,

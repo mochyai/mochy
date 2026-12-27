@@ -27,7 +27,7 @@ const label = computed(() => {
   if (u.cacheRate !== undefined) {
     parts.push(t('chatUi.context.cacheRate', { rate: formatPercent(u.cacheRate) }))
   }
-  return parts.join(t('chatUi.notice.srPrefix'))
+  return parts.join(t('common.commaSep'))
 })
 const R = 4.75
 const C = 2 * Math.PI * R

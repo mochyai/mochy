@@ -3,6 +3,7 @@
 // in the workspace (beside the chat on desktop, full-screen over it on mobile). It holds
 // the resolved call objects, which streaming and history reconciling mutate in place, so
 // the view stays live without auto-scrolling.
+import { t } from '@/shared/i18n'
 import { computed, nextTick, onUnmounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { Info, X } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
@@ -204,7 +205,9 @@ function onKeydown(event: KeyboardEvent) {
       class="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line pl-4 pr-2 md:pr-3"
     >
       <div class="flex min-w-0 items-baseline gap-2">
-        <h2 id="tool-source-title" class="truncate text-base font-medium text-ink">工具原文</h2>
+        <h2 id="tool-source-title" class="truncate text-base font-medium text-ink">
+          {{ t('tools.menu.source') }}
+        </h2>
         <span
           v-if="calls.length > 1"
           class="shrink-0 text-xs text-ink-3 tabular-nums"
@@ -218,8 +221,8 @@ function onKeydown(event: KeyboardEvent) {
           type="button"
           class="header-chip grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors duration-(--motion-fade-duration) ease-fade md:h-8 md:w-8"
           :class="legendOpen ? 'bg-fill-2 text-ink' : 'text-ink-2 hover:bg-fill-1 hover:text-ink'"
-          title="显示约定"
-          aria-label="显示约定"
+          :title="t('tools.source.legendTitle')"
+          :aria-label="t('tools.source.legendTitle')"
           :aria-expanded="legendOpen"
           aria-controls="tool-source-legend"
           @click="legendOpen = !legendOpen"
@@ -229,8 +232,8 @@ function onKeydown(event: KeyboardEvent) {
         <button
           type="button"
           class="header-chip grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-2 transition-colors duration-(--motion-fade-duration) ease-fade hover:bg-fill-1 hover:text-ink md:h-8 md:w-8"
-          title="关闭"
-          aria-label="关闭工具原文"
+          :title="t('tools.source.close')"
+          :aria-label="t('tools.source.closePane')"
           @click="emit('close')"
         >
           <X class="h-5 w-5 md:h-4 md:w-4" aria-hidden="true" />
@@ -247,7 +250,7 @@ function onKeydown(event: KeyboardEvent) {
     <div
       v-if="calls.length > 1"
       role="tablist"
-      aria-label="工具调用列表"
+      :aria-label="t('tools.source.callListAria')"
       class="tool-source-tabs flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line px-4 py-2"
       @keydown="onTablistKeydown"
     >
@@ -300,7 +303,7 @@ function onKeydown(event: KeyboardEvent) {
       </div>
 
       <div v-else class="flex h-full min-h-40 items-center justify-center p-6 text-xs text-ink-3">
-        未找到对应的工具调用
+        {{ t('tools.source.notFound') }}
       </div>
     </div>
   </aside>

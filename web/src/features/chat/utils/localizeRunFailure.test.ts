@@ -7,10 +7,10 @@ describe('localizeRunFailure', () => {
     setLocalePreference('zh-CN')
   })
 
-  it('keeps Chinese wire text untouched in zh-CN and fills code fallback', () => {
+  it('keeps Chinese wire text untouched in zh-CN', () => {
     setLocalePreference('zh-CN')
     expect(localizeRunFailure('该渠道余额已用完')).toBe('该渠道余额已用完')
-    expect(localizeRunFailure('', 'image_undeliverable')).toBe('图片无法发送给模型')
+    expect(localizeRunFailure('')).toBe('')
   })
 
   it('localizes fixed backend failure texts in en', () => {
@@ -41,7 +41,6 @@ describe('localizeRunFailure', () => {
       'Internal server error: exceeds max iterations'
     )
     expect(localizeRunFailure('输出被提前终止（refusal）')).toBe('Output stopped early (refusal)')
-    expect(localizeRunFailure('', 'image_undeliverable')).toBe('Unable to send image to the model')
   })
 
   it('localizes image and file undeliverable templates in en', () => {

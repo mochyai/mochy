@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import { Laptop, Server } from '@/shared/icons'
 import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
@@ -19,10 +20,10 @@ const FOLDED_HEIGHT = 'calc(4 * 1.25rem + 0.625rem)'
 const open = useInnerFold('env-list')
 const forceOpen = useToolInnerFoldForceOpen()
 
-const STATE_LABELS: Record<Exclude<FriendlyEnvironmentState, ''>, string> = {
-  offline: '离线',
-  mounted: '已挂载',
-  unmounted: '未挂载',
+const STATE_LABEL_KEYS: Record<Exclude<FriendlyEnvironmentState, ''>, PlainMessageKey> = {
+  offline: 'tools.env.stateOffline',
+  mounted: 'tools.env.stateMounted',
+  unmounted: 'tools.env.stateUnmounted',
 }
 
 // Keep the active environment in the first four rows so a folded list never hides it.
@@ -49,13 +50,12 @@ const hiddenCount = computed(() =>
 <template>
   <ToolCallPanel class="space-y-1">
     <div v-if="list.environments.length === 0" class="text-ink-3">
-      {{ list.allSessions ? '还没有任何环境' : '这个会话还没有环境' }}
+      {{ list.allSessions ? t('tools.env.emptyAll') : t('tools.env.emptySession') }}
     </div>
     <template v-else>
       <div class="text-meta text-ink-3">
-        共 {{ list.environments.length }} 个<template v-if="hiddenCount > 0">
-          · +{{ hiddenCount }}</template
-        >
+        {{ t('tools.env.totalCount', { count: list.environments.length })
+        }}<template v-if="hiddenCount > 0"> · +{{ hiddenCount }}</template>
       </div>
       <ToolCallDivider tight />
       <ToolInnerFold
@@ -82,7 +82,7 @@ const hiddenCount = computed(() =>
             <span
               v-if="list.currentId && list.currentId === env.id"
               class="shrink-0 text-accent-ink"
-              >当前</span
+              >{{ t('tools.env.current') }}</span
             >
             <span v-if="env.platform" class="min-w-0 truncate font-mono" :title="env.platform">
               {{ env.platform }}
@@ -92,7 +92,7 @@ const hiddenCount = computed(() =>
               class="ml-auto shrink-0 rounded-sm bg-fill-1 px-1 py-0.5 text-xs leading-none"
               :class="env.state === 'mounted' ? 'text-ink-soft' : 'text-ink-2'"
             >
-              {{ STATE_LABELS[env.state] }}
+              {{ t(STATE_LABEL_KEYS[env.state]) }}
             </span>
           </li>
         </ul>

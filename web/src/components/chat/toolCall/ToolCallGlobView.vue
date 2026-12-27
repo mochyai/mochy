@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { FileText } from '@/shared/icons'
 import { useInnerFold, useToolInnerFoldForceOpen } from './useToolAutoDisclosure'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
@@ -41,11 +42,11 @@ const fileListAnimation = useToolCallFileListAnimation({
 })
 
 const resultSummary = computed(() => {
-  if (props.isRunning && !props.glob.pattern) return '正在读取匹配条件...'
-  if (props.isRunning && props.glob.files.length === 0) return '正在查找...'
-  if (props.glob.noMatches) return '没有找到文件'
-  if (props.glob.files.length === 0 && props.glob.truncated) return '扫描达到上限，未找到匹配'
-  return `找到 ${props.glob.fileCount} 个文件`
+  if (props.isRunning && !props.glob.pattern) return t('tools.glob.readingPattern')
+  if (props.isRunning && props.glob.files.length === 0) return t('tools.glob.searching')
+  if (props.glob.noMatches) return t('tools.glob.noMatches')
+  if (props.glob.files.length === 0 && props.glob.truncated) return t('tools.glob.truncatedEmpty')
+  return t('tools.glob.foundFiles', { count: props.glob.fileCount })
 })
 </script>
 
@@ -54,25 +55,31 @@ const resultSummary = computed(() => {
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
       <span class="font-mono text-ink-soft [overflow-wrap:anywhere]">
         <ToolStreamText v-if="glob.pattern" :text="glob.pattern" :streaming="argsStreaming" />
-        <template v-else>正在读取 pattern...</template>
+        <template v-else>{{ t('tools.glob.readingPatternRaw') }}</template>
       </span>
       <span class="text-ink-3">in</span>
       <span class="font-mono text-ink-2 [overflow-wrap:anywhere]">
         <ToolStreamText v-if="glob.path" :text="glob.path" :streaming="argsStreaming" />
-        <template v-else>当前工作目录</template>
+        <template v-else>{{ t('tools.glob.cwd') }}</template>
       </span>
     </div>
 
     <div class="flex min-w-0 items-center gap-1 text-meta text-ink-3">
       <span>{{ resultSummary }}</span>
       <span v-if="hiddenFileCount > 0" class="text-ink-3"> · +{{ hiddenFileCount }} </span>
-      <span v-if="glob.truncated && glob.files.length > 0" class="text-ink-3"> · 结果已截断 </span>
-      <span v-else-if="glob.displayLimited" class="text-ink-3"> · 仅展示部分结果 </span>
+      <span v-if="glob.truncated && glob.files.length > 0" class="text-ink-3">
+        · {{ t('tools.glob.truncated') }}
+      </span>
+      <span v-else-if="glob.displayLimited" class="text-ink-3">
+        · {{ t('tools.glob.displayLimited') }}
+      </span>
     </div>
 
     <ToolCallDivider v-if="glob.noMatches || glob.files.length > 0" tight />
 
-    <div v-if="glob.noMatches" class="text-meta text-ink-3">没有匹配的文件。</div>
+    <div v-if="glob.noMatches" class="text-meta text-ink-3">
+      {{ t('tools.glob.noMatchingFiles') }}
+    </div>
 
     <ToolInnerFold
       v-else

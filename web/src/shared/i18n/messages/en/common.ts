@@ -24,6 +24,9 @@ const raw = {
   'common.imageBackground.opaque': 'Opaque',
   'common.imageBackground.transparent': 'Transparent',
   'common.imageCount': '{count} images',
+  'common.commaSep': ', ',
+  'common.listSep': ', ',
+  'common.colonSep': ': ',
 } as const
 
 export const enCommon: ExactLocaleShape<typeof zhCommon, typeof raw> = raw

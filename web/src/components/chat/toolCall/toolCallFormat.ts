@@ -1,5 +1,6 @@
 import { toRaw } from 'vue'
 import { parse as parsePartialJson } from 'partial-json'
+import { t } from '@/shared/i18n'
 import type { ToolCallState } from '@/features/chat/types'
 
 const formatCache = new WeakMap<object, string>()
@@ -132,10 +133,10 @@ export function formatDuration(value: string | number): string {
   }
 
   const units = [
-    { label: '天', value: 24 * 60 * 60 * 1000 },
-    { label: '小时', value: 60 * 60 * 1000 },
-    { label: '分钟', value: 60 * 1000 },
-    { label: '秒', value: 1000 },
+    { label: t('tools.format.day'), value: 24 * 60 * 60 * 1000 },
+    { label: t('tools.format.hour'), value: 60 * 60 * 1000 },
+    { label: t('tools.format.minute'), value: 60 * 1000 },
+    { label: t('tools.format.second'), value: 1000 },
   ]
   const unit = units.find((entry) => milliseconds >= entry.value)
   if (!unit) {

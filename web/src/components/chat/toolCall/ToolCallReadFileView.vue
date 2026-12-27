@@ -2,6 +2,7 @@
 import ToolCallPreviewTransition from './ToolCallPreviewTransition.vue'
 import ToolCallFileLines from './ToolCallFileLines.vue'
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { FileText } from '@/shared/icons'
 import type { FriendlyReadView } from './toolCallFriendly'
 import { useToolCallFloatingPreview } from './useToolCallFloatingPreview'
@@ -53,7 +54,7 @@ const isPathStreaming = computed(() => props.argsStreaming ?? !!props.isRunning)
 
 const displayFileName = computed(() => {
   const path = props.read.filePath.trim()
-  if (!path) return '正在读取文件路径...'
+  if (!path) return t('tools.read.readingPath')
   const ref = parseResourceUri(path)
   if (ref.kind === 'space') return ref.path.split('/').at(-1) || path
   // An attachment's segments are a node and an index; only the whole reference names it.
@@ -64,12 +65,14 @@ const displayFileName = computed(() => {
 
 const displayPath = computed(() => {
   const path = props.read.filePath.trim()
-  if (!path) return '正在读取文件路径...'
+  if (!path) return t('tools.read.readingPath')
 
   return displayFilePath(path)
 })
 
-const previewLabel = computed(() => `${props.read.filePath || '读取内容'} 预览`)
+const previewLabel = computed(() =>
+  t('tools.images.previewAlt', { label: props.read.filePath || t('tools.read.fallback') })
+)
 
 // A Read of an image shows its image in the card; its text only names the file.
 const previewable = computed(
@@ -121,7 +124,7 @@ function showPreview() {
           :style="previewStyle"
         >
           <span class="block truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
-            {{ read.filePath || '读取内容' }}
+            {{ read.filePath || t('tools.read.fallback') }}
           </span>
           <span
             :ref="setPreviewBodyRef"
@@ -182,7 +185,7 @@ function showPreview() {
           :style="previewStyle"
         >
           <span class="block truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
-            {{ read.filePath || '读取内容' }}
+            {{ read.filePath || t('tools.read.fallback') }}
           </span>
           <span
             :ref="setPreviewBodyRef"

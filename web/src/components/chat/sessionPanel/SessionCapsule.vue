@@ -53,7 +53,7 @@ const label = computed(() =>
     props.running && t('session.panel.runningCount', { count: props.running }),
   ]
     .filter(Boolean)
-    .join('，')
+    .join(t('common.commaSep'))
 )
 </script>
 

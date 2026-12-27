@@ -1,5 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setLocalePreference } from '@/shared/i18n'
 import RunTrouble from './RunTrouble.vue'
 import TroubleAttempts from './TroubleAttempts.vue'
 import type { RunTrouble as Trouble, RunTroubleAttempt } from '@/features/chat/types'
@@ -373,5 +374,30 @@ describe('the channel list', () => {
     const b = options().find((o) => o.textContent?.startsWith('B')) as HTMLElement
     b.click()
     expect(w.emitted('action')).toEqual([['switch-continue', 'pb']])
+  })
+})
+
+describe('English locale rendering', () => {
+  afterEach(() => {
+    setLocalePreference('zh-CN')
+  })
+
+  it('renders localized English trouble status and server failure text', () => {
+    setLocalePreference('en')
+    const w = mountLine(
+      trouble({
+        state: 'stopped',
+        stop: 'all_channels_failed',
+        attempts: [
+          {
+            at: T0,
+            channel: 'A',
+            error: '该渠道余额已用完',
+          },
+        ],
+      })
+    )
+    expect(title(w)).toContain('All channels failed for this model; turn stopped')
+    expect(shownErrors(w)).toEqual(['Channel balance exhausted'])
   })
 })
