@@ -291,6 +291,7 @@ func concurrentCatalogChannelLockOrder(t *testing.T, db store.DB) {
 	if err := chs.Save(t.Context(), baseCh); err != nil {
 		t.Fatal(err)
 	}
+	baseSnap := baseCh.Snapshot()
 	m2 := newModel(t, scope2, "m2")
 	if err := m2.SetClientKey("m2"); err != nil {
 		t.Fatal(err)
@@ -322,7 +323,7 @@ func concurrentCatalogChannelLockOrder(t *testing.T, db store.DB) {
 			}
 			return err
 		default:
-			err := chs.Save(t.Context(), baseCh)
+			err := chs.Save(t.Context(), domain.RestoreChannel(baseSnap))
 			if errors.Is(err, app.ErrNotFound) || errors.Is(err, app.ErrConflict) {
 				return nil
 			}

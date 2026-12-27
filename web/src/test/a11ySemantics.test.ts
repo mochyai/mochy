@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -14,6 +14,16 @@ import { useModelCatalogStore } from '@/features/provider'
 import type { SaveTargetSnapshot } from '@/features/agent/sessionTypes'
 import type { CloudFile } from '@/features/cloud-space'
 import type { UserMachine } from '@/features/machines/types'
+
+vi.mock('@/components/file-preview/FilePreviewPane.vue', () => ({
+  default: { name: 'FilePreviewPane', template: '<div />' },
+}))
+vi.mock('@/components/tool-source/ToolSourcePane.vue', () => ({
+  default: { name: 'ToolSourcePane', template: '<div />' },
+}))
+vi.mock('@/components/container-terminal/ContainerTerminalPane.vue', () => ({
+  default: { name: 'ContainerTerminalPane', template: '<div />' },
+}))
 
 const mdPreviewStub = {
   props: ['modelValue'],
@@ -330,6 +340,7 @@ describe('accessibility semantics sweep', () => {
         },
       },
     })
+    await flushPromises()
     await nextTick()
 
     const sheet = wrapper.get('[data-testid="workspace-mobile-sheet"]')
@@ -342,6 +353,7 @@ describe('accessibility semantics sweep', () => {
     expect(wrapper.emitted('closeFile')).toHaveLength(1)
 
     await wrapper.setProps({ activeWorkspace: 'terminal' })
+    await flushPromises()
     // VTU's Teleport stub remounts its subtree on parent re-render, so re-query the active sheet node.
     const terminalSheet = wrapper.get('[data-testid="workspace-mobile-sheet"]')
     expect(terminalSheet.attributes('aria-label')).toBe('终端')
