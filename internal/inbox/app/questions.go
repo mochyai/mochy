@@ -30,6 +30,13 @@ type Process interface {
 
 var _ Process = store.Process(nil)
 
+// OnQuestionOpened is the "question opened" registration point. A context above
+// inbox implements it and host registers it; AskIn calls each hook in
+// registration order inside the ask Tx whenever a new non-sharing question or
+// mount approval is inserted. Hooks write only their own tables or enqueue work
+// through tx, open no Tx, and do no I/O; an error rolls the ask back.
+type OnQuestionOpened func(ctx context.Context, tx store.Tx, q domain.Question) error
+
 // QuestionDeps are what the question use cases open their Tx with and
 // write through: a question row is inbox's, its conclusion its question
 // execution's result slot, so each Tx reads and writes both.
@@ -41,6 +48,7 @@ type QuestionDeps struct {
 	Activity actapp.Binder
 	Exec     *execapp.Service
 	Work     Work
+	OnOpened []OnQuestionOpened
 }
 
 // Questions are the question use cases: the answer, presence, the timeout

@@ -11,6 +11,8 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
+const maxTrackedKeys = 4096
+
 // Limiter allows limit units per key in each window.
 type Limiter struct {
 	clock  kernel.Clock
@@ -51,7 +53,10 @@ func (l *Limiter) AllowN(key string, n int64) bool {
 	now := l.clock.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	u := l.keys[key]
+	u, exists := l.keys[key]
+	if !exists && len(l.keys) >= maxTrackedKeys {
+		l.evictForInsert(now)
+	}
 	if u.started.IsZero() || now.Sub(u.started) >= l.window {
 		u.started, u.used = now, 0
 	}
@@ -63,6 +68,29 @@ func (l *Limiter) AllowN(key string, n int64) bool {
 	l.keys[key] = u
 	l.sweep(now)
 	return ok
+}
+
+// evictForInsert bounds l.keys to maxTrackedKeys before inserting a new key:
+// it first sweeps keys idle for two windows, and if the map is still full it
+// evicts the entry with the oldest lastSeen timestamp.
+func (l *Limiter) evictForInsert(now time.Time) {
+	var oldestKey string
+	var oldestSeen time.Time
+	hasOldest := false
+	for k, u := range l.keys {
+		if now.Sub(u.lastSeen) >= 2*l.window {
+			delete(l.keys, k)
+			continue
+		}
+		if !hasOldest || u.lastSeen.Before(oldestSeen) {
+			oldestKey = k
+			oldestSeen = u.lastSeen
+			hasOldest = true
+		}
+	}
+	if len(l.keys) >= maxTrackedKeys && hasOldest {
+		delete(l.keys, oldestKey)
+	}
 }
 
 // sweep forgets keys idle for two windows, every 256 accesses.

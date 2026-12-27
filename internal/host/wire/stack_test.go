@@ -61,7 +61,8 @@ func TestBuildStack(t *testing.T) {
 		plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
 		plan.Sandbox = hostdomain.SandboxDocker
 		opt := memoryOn()
-		opt.Machines = &Machines{} // machine.sweep is a job only with user machines
+		opt.Machines = &Machines{}   // machine.sweep is a job only with user machines
+		opt.Push = testPushConfig(t) // push.deliver is a job only when push is configured
 		s, err := buildStack(ctx, db, testKeys(t), plan, cat, opt, "", nil, nil)
 		if err != nil {
 			t.Fatalf("buildStack: %v", err)

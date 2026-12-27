@@ -22,14 +22,18 @@ func TestConfigValidation(t *testing.T) {
 	t.Parallel()
 	clk := logicalclock.New(start)
 	sess := &fakeSessions{clock: clk, rows: map[string]sessionRow{}}
+	st := &fakeStates{rows: map[string]identity.LoginState{}}
 	for _, pw := range []string{"", "   ", "\t\n"} {
-		_, err := builtin.New(builtin.Config{Password: kernel.NewSecret(pw)}, builtin.Deps{Sessions: sess, Clock: clk})
+		_, err := builtin.New(builtin.Config{Password: kernel.NewSecret(pw)}, builtin.Deps{Sessions: sess, States: st, Clock: clk})
 		if !errors.Is(err, builtin.ErrConfig) {
 			t.Fatalf("password %q: err = %v, want ErrConfig", pw, err)
 		}
 	}
-	if _, err := builtin.New(builtin.Config{Password: kernel.NewSecret("ok")}, builtin.Deps{Clock: clk}); !errors.Is(err, builtin.ErrConfig) {
+	if _, err := builtin.New(builtin.Config{Password: kernel.NewSecret("ok")}, builtin.Deps{States: st, Clock: clk}); !errors.Is(err, builtin.ErrConfig) {
 		t.Fatalf("nil sessions: err = %v, want ErrConfig", err)
+	}
+	if _, err := builtin.New(builtin.Config{Password: kernel.NewSecret("ok")}, builtin.Deps{Sessions: sess, Clock: clk}); !errors.Is(err, builtin.ErrConfig) {
+		t.Fatalf("nil states: err = %v, want ErrConfig", err)
 	}
 }
 

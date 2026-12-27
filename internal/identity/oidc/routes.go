@@ -15,6 +15,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
+	"github.com/mochyai/mochy/internal/identity/pkce"
 )
 
 // retryAfter is the Retry-After of a login the IdP or store cannot serve.
@@ -26,7 +27,9 @@ const retryAfter = "5"
 func (p *Provider) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /auth/login", p.login)
+	mux.HandleFunc("GET /auth/authorize", p.authorize)
 	mux.HandleFunc("GET /auth/callback", p.callback)
+	mux.HandleFunc("POST /auth/token", p.token)
 	mux.HandleFunc("POST /auth/logout", p.logout)
 	mux.HandleFunc("POST /auth/desktop/start", p.desktopStart)
 	mux.HandleFunc("POST /auth/desktop/complete", p.desktopComplete)
@@ -78,6 +81,55 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, md.oauth(p.cfg).AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)), http.StatusFound)
 }
 
+// authorize starts an OAuth2 Authorization Code + PKCE (S256) flow for native
+// clients by delegating authentication to the configured OIDC IdP and reusing
+// the existing /auth/callback endpoint.
+func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	req, err := pkce.ParseAuthRequest(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	md, err := p.issuer.metadata(r.Context())
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	state := pkce.ReqKey(oauth2.GenerateVerifier())
+	verifier := oauth2.GenerateVerifier()
+	now := p.clock.Now()
+	st, err := pkce.EncodeReq(verifier, pkce.ReqPayload{
+		ClientID:      req.ClientID,
+		RedirectURI:   req.RedirectURI,
+		CodeChallenge: req.CodeChallenge,
+		ClientState:   req.State,
+	}, now.Add(StateTTL))
+	if err != nil {
+		p.log.WarnContext(r.Context(), "oidc: encode pkce login state", "err", err)
+		unavailable(w)
+		return
+	}
+	if err := p.states.Put(r.Context(), state, st, now); err != nil {
+		p.log.WarnContext(r.Context(), "oidc: store pkce login state", "err", err)
+		unavailable(w)
+		return
+	}
+	p.setCookie(w, &http.Cookie{Name: stateCookie(state), Value: state, Path: "/", MaxAge: int(StateTTL / time.Second),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.Redirect(w, r, md.oauth(p.cfg).AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+}
+
+func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
+	pkce.ServeToken(w, r, pkce.TokenConfig{
+		States:   p.states,
+		Sessions: p.sessions,
+		Clock:    p.clock,
+		Issuer:   p.cfg.Issuer,
+		Log:      p.log,
+	})
+}
+
 // returnTo picks where login lands: the requested page when it is on the
 // frontend's origin, so a deep link survives the login, and the frontend
 // otherwise, so login cannot be used to redirect anywhere else.
@@ -116,9 +168,13 @@ func (p *Provider) setCookie(w http.ResponseWriter, c *http.Cookie) {
 // token verified and userinfo read once, and a deployment session begins.
 func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
+	if state == "" || pkce.IsCodeKey(state) {
+		http.Error(w, "invalid state parameter", http.StatusBadRequest)
+		return
+	}
 	name := stateCookie(state)
 	c, err := r.Cookie(name)
-	if state == "" || err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
+	if err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
 		http.Error(w, "invalid state parameter", http.StatusBadRequest)
 		return
 	}
@@ -132,6 +188,21 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		p.log.WarnContext(r.Context(), "oidc: take login state", "err", err)
 		unavailable(w)
 		return
+	}
+	var (
+		pkceReq   pkce.ReqPayload
+		isPKCEReq bool
+	)
+	if pkce.IsReqKey(state) || pkce.IsState(st) {
+		if !pkce.IsReqKey(state) {
+			http.Error(w, "invalid state parameter", http.StatusBadRequest)
+			return
+		}
+		pkceReq, isPKCEReq = pkce.DecodeReq(st)
+		if !isPKCEReq {
+			http.Error(w, "invalid state parameter", http.StatusBadRequest)
+			return
+		}
 	}
 	code := r.URL.Query().Get("code")
 	if code == "" {
@@ -165,6 +236,15 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ext := p.external(r.Context(), md, cl, tok.AccessToken)
+	if isPKCEReq {
+		pkce.IssueCode(w, r, pkce.IssueConfig{
+			States:   p.states,
+			Clock:    p.clock,
+			Log:      p.log,
+			Provider: "oidc",
+		}, ext, pkceReq)
+		return
+	}
 	now := p.clock.Now()
 	if cb, ok, err := decodeDesktopCallback(st.ReturnTo); ok {
 		if err != nil {

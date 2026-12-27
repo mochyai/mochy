@@ -204,6 +204,7 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 		NativeRest:   rest,
 		NativeStream: stream,
 		Daemon:       s.Machine.Daemon,
+		PushRelay:    s.PushRelay,
 		Blob:         s.Files.Blob.Handler,
 		Signed:       s.filesSigned(),
 		Preview:      s.PreviewHandler,
@@ -315,6 +316,7 @@ func (s *stack) capabilities(plan hostdomain.DeploymentPlan, opt Options) hostdo
 		Memory:             s.Memory != nil,
 		Pairing:            s.Machine.Daemon != nil,
 		MachinesEnabled:    s.Machine.Daemon != nil || s.ownHost,
+		Push:               s.Push != nil,
 		IsolationAvailable: isoAvail,
 		StrongIsolation:    strongIso,
 	})

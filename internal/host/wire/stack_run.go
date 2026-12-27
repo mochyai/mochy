@@ -96,6 +96,7 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		Clock:       s.Clock,
 		Memory:      s.Memory,
 		Monitor:     s.Monitor,
+		Push:        s.Push,
 		Titles:      s.Titles,
 		Machine:     s.Machine.kinds(s.Clock),
 		EnvSweep:    s.Lifecycle,

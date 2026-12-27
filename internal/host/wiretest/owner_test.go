@@ -72,6 +72,11 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 
 		machine := pairMachine(t, c)
 		file, folder, key := privateFile(t, c)
+		c.call(http.MethodPut, "/api/push/devices/dev-owner", map[string]string{
+			"platform":     "ios",
+			"environment":  "production",
+			"device_token": strings.Repeat("a", 64),
+		}, http.StatusNoContent, nil)
 		var exec string
 		if err := db.Read(t.Context(), func(_ context.Context, s store.Snapshot) error {
 			return query.Of(s).QueryRow(`SELECT id FROM execution_executions WHERE branch = ? AND kind = 'run'`, branch).Scan(&exec)
@@ -231,6 +236,10 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			{"GET", "/api/branches/" + branch + "/agent-selection", "", 404},
 			{"PUT", "/api/branches/" + branch + "/agent-selection", `{"selection":{"chat":true},"expected_version":0}`, 404},
 
+			// Push
+			{"DELETE", "/api/push/devices/dev-owner", "", 204},
+			{"PUT", "/api/push/branches/" + branch + "/live-activity", `{"device_id":"dev-owner","environment":"production","activity_token":"` + strings.Repeat("b", 64) + `"}`, 404},
+
 			// Usage
 			{"GET", "/api/usage/trees/" + tree, "", 404},
 			{"GET", "/api/usage/runs/" + runID, "", 404},
@@ -268,6 +277,7 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			"GET /machines/pair/{code}":       "pairing preview is shared by the code before approval",
 			"GET /skills/{name}":              "skill names resolve in the caller's catalog, with shared global skills",
 			"PUT /experience/turns/{turn_id}": "turn ids are scoped to the authenticated caller",
+			"PUT /push/devices/{id}":          "device ids are scoped to the authenticated caller",
 			"GET /user/{id}/avatar":           "avatars are readable by authenticated users",
 		} {
 			covered[route] = true
@@ -364,7 +374,7 @@ func TestAnotherOwnersChatIsRefused(t *testing.T) {
 
 func protectedRows(t *testing.T, db store.DB) []int {
 	t.Helper()
-	tables := []string{"conv_branches", "conv_log", "inbox_items", "execution_runs", "execution_executions", "model_routes", "agent_drafts", "machine_machines"}
+	tables := []string{"conv_branches", "conv_log", "inbox_items", "execution_runs", "execution_executions", "model_routes", "agent_drafts", "machine_machines", "push_devices", "push_live_activities"}
 	rows := make([]int, len(tables))
 	err := db.Read(t.Context(), func(_ context.Context, s store.Snapshot) error {
 		for i, table := range tables {

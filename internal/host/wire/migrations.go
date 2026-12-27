@@ -14,6 +14,7 @@ import (
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	monitordata "github.com/mochyai/mochy/internal/monitor/data"
+	pushdata "github.com/mochyai/mochy/internal/push/data"
 	"github.com/mochyai/mochy/internal/store"
 	toolsdata "github.com/mochyai/mochy/internal/tools/data"
 	usagedata "github.com/mochyai/mochy/internal/usage/data"
@@ -40,5 +41,6 @@ func Migrations() []store.Migrations {
 		activitydata.Migrations(),
 		filesdata.Migrations(),
 		toolsdata.Migrations(),
+		pushdata.Migrations(),
 	}
 }

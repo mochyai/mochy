@@ -72,6 +72,8 @@ type config struct {
 	Memory memorydomain.Config
 	// Titles is the background session title summarization config.
 	Titles titlesdomain.Config
+	// Push is the optional APNs or push wake relay config; nil disables push completely.
+	Push *wire.PushConfig
 	// LaunchToken is MOCHY_LAUNCH_TOKEN: the local identity token every
 	// process of one deployment shares; empty generates one per process.
 	// It is read from the environment only, so it stays out of argv.
@@ -454,6 +456,9 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 	}
 	c.Memory = memoryOf(file)
 	if c.Titles, err = titlesOf(file, titleSummary); err != nil {
+		return config{}, err
+	}
+	if c.Push, err = pushConfig(getenv); err != nil {
 		return config{}, err
 	}
 	c.Search.APIKey = searchAPIKey(getenv, file)

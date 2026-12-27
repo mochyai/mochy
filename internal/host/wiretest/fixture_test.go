@@ -14,6 +14,7 @@ import (
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
+	"github.com/mochyai/mochy/internal/push/relay"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
@@ -61,7 +62,11 @@ func sqliteDB(t *testing.T) store.DB {
 func assemble(t *testing.T, db store.DB, tune ...func(*domain.RawConfig)) app.Runtime {
 	memory := memorydomain.DefaultConfig()
 	memory.Enabled = true
-	return assembleWith(t, db, wire.Options{Memory: memory, Machines: &wire.Machines{}}, tune...)
+	return assembleWith(t, db, wire.Options{
+		Memory:   memory,
+		Machines: &wire.Machines{},
+		Push:     &wire.PushConfig{Relay: &relay.ClientConfig{EndpointURL: "https://relay.example.com"}},
+	}, tune...)
 }
 
 // assembleWith assembles the stack; tune edits the raw configuration first,
@@ -90,6 +95,7 @@ func assembleWith(t *testing.T, db store.DB, opt wire.Options, tune ...func(*dom
 	var inst app.InstallIDSource
 	if raw.Form == domain.FormDesktop {
 		bin, local, inst = domain.BinaryDesktop, &identity.External{Issuer: "test", Subject: "owner"}, fixedInstall("desktop-test")
+		opt.Push = nil
 	}
 	cat := app.ProviderCatalog{
 		Blob: map[domain.BlobKind]func(domain.RawConfig) (app.BlobProvider, error){domain.BlobLocalFS: func(domain.RawConfig) (app.BlobProvider, error) {

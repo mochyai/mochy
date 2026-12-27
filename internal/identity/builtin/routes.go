@@ -26,6 +26,9 @@ func (p *Provider) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /auth/login", p.loginRedirect)
 	mux.HandleFunc("POST /auth/login", p.login)
+	mux.HandleFunc("GET /auth/authorize", p.authorizeForm)
+	mux.HandleFunc("POST /auth/authorize", p.authorizeSubmit)
+	mux.HandleFunc("POST /auth/token", p.token)
 	mux.HandleFunc("POST /auth/logout", p.logout)
 	return mux
 }

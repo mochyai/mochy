@@ -1,0 +1,44 @@
+[
+  {
+    "name": "waiting_question",
+    "event": "update",
+    "timestamp": 1764590460,
+    "content_state": {
+      "branchId": "br-01",
+      "title": "重构部署流水线",
+      "phase": "waitingQuestion",
+      "statusText": "正在等待你的回复",
+      "startedAt": 1764590400,
+      "updatedAt": 1764590460,
+      "hasPendingQuestion": true
+    }
+  },
+  {
+    "name": "run_succeeded",
+    "event": "end",
+    "timestamp": 1764590520,
+    "content_state": {
+      "branchId": "br-01",
+      "title": "重构部署流水线",
+      "phase": "succeeded",
+      "statusText": "已完成",
+      "startedAt": 1764590400,
+      "updatedAt": 1764590520,
+      "hasPendingQuestion": false
+    }
+  },
+  {
+    "name": "run_failed",
+    "event": "end",
+    "timestamp": 1764590580,
+    "content_state": {
+      "branchId": "br-02",
+      "title": "分析日志报错",
+      "phase": "failed",
+      "statusText": "运行失败：upstream timeout",
+      "startedAt": 1764590400,
+      "updatedAt": 1764590580,
+      "hasPendingQuestion": false
+    }
+  }
+]
