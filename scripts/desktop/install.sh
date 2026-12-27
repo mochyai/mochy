@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the Mochy desktop app on macOS or Linux:
-#   curl -fsSL <download-url>/install-desktop.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/mochyai/mochy/main/scripts/desktop/install.sh | sh
 # It downloads the app for this machine's OS and CPU, checks it against
 # SHA256SUMS, and installs it:
 #   - macOS: Mochy.app in /Applications (or ~/Applications when not writable).
@@ -78,7 +78,13 @@ EOF
 install_darwin() { # tmp file
 	tmp="$1"
 	file="$2"
-	tar -xzf "$tmp/$file" -C "$tmp"
+	if command -v ditto >/dev/null 2>&1; then
+		ditto -x -k "$tmp/$file" "$tmp"
+	elif command -v unzip >/dev/null 2>&1; then
+		unzip -q "$tmp/$file" -d "$tmp"
+	else
+		fail "need ditto or unzip to extract $file"
+	fi
 	[ -d "$tmp/Mochy.app" ] || fail "$file holds no Mochy.app"
 	apps="${MOCHY_APPS:-/Applications}"
 	if [ -z "${MOCHY_APPS:-}" ] && [ ! -w /Applications ]; then
@@ -167,28 +173,28 @@ main() {
 	base="${base%/}"
 
 	case "$(uname -s)" in
-	Darwin) os=darwin ;;
-	Linux) os=linux ;;
-	*) fail "install-desktop.sh is for macOS and Linux; on Windows use install-desktop.ps1" ;;
+	Darwin) os=macos; ext=zip ;;
+	Linux) os=linux; ext=tar.gz ;;
+	*) fail "install.sh is for macOS and Linux; on Windows use install.ps1" ;;
 	esac
 	case "$(uname -m)" in
-	x86_64 | amd64) arch=amd64 ;;
+	x86_64 | amd64) arch=x64 ;;
 	arm64 | aarch64) arch=arm64 ;;
 	*) fail "unsupported CPU $(uname -m)" ;;
 	esac
-	file="Mochy-$os-$arch.tar.gz"
+	file="Mochy-Desktop-$os-$arch.$ext"
 
 	tmp="$(mktemp -d)"
 	trap 'rm -rf "$tmp"' EXIT
-	echo "Downloading $file from $base"
-	fetch "$base" "$file" "$tmp/$file"
 	fetch "$base" SHA256SUMS "$tmp/SHA256SUMS"
 	want="$(awk -v f="$file" '$2 == f || $2 == "*" f { print $1 }' "$tmp/SHA256SUMS")"
-	[ -n "$want" ] || fail "$file is not listed in SHA256SUMS"
+	[ -n "$want" ] || fail "$file is not available in $base; for headless or terminal control use mochy-cli, or build from source"
+	echo "Downloading $file from $base"
+	fetch "$base" "$file" "$tmp/$file"
 	[ "$(sha256 "$tmp/$file")" = "$want" ] || fail "checksum mismatch for $file"
 
 	case "$os" in
-	darwin) install_darwin "$tmp" "$file" ;;
+	macos) install_darwin "$tmp" "$file" ;;
 	linux) install_linux "$tmp" "$file" ;;
 	esac
 }

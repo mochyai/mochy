@@ -1105,9 +1105,9 @@ func TestControllerZeroClickAutoConfirmNudgeWakesPollImmediately(t *testing.T) {
 		t.Fatal(err)
 	}
 	ok := handleWebBridgeMessageForOS(
-		t.Context(), "darwin", modeWeb, false, srv.URL, nil, nil, string(msg),
+		t.Context(), "darwin", modeWeb, srv.URL, nil, nil, string(msg),
 		&application.OriginInfo{Origin: srv.URL, IsMainFrame: true},
-		nil, c.handlePairConfirmed,
+		c.handlePairConfirmed,
 	)
 	if !ok {
 		t.Fatal("mochy:pair-confirmed bridge message was not accepted")

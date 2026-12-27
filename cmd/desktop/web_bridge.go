@@ -40,14 +40,13 @@ const desktopPostHelperJS = `function post(payload) {
 }`
 
 type bridgeMessage struct {
-	Type     string `json:"type"`
-	ID       string `json:"id,omitempty"`
-	URL      string `json:"url,omitempty"`
-	ReturnTo string `json:"returnTo,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Body     string `json:"body,omitempty"`
-	Tag      string `json:"tag,omitempty"`
-	Path     string `json:"path,omitempty"`
+	Type  string `json:"type"`
+	ID    string `json:"id,omitempty"`
+	URL   string `json:"url,omitempty"`
+	Title string `json:"title,omitempty"`
+	Body  string `json:"body,omitempty"`
+	Tag   string `json:"tag,omitempty"`
+	Path  string `json:"path,omitempty"`
 }
 
 // sameOrigin reports whether originA and originB resolve to the same
@@ -221,24 +220,41 @@ func webBridgeScript(expectedOrigin string, notifAccess hostui.Access) (string, 
 })(%s, %s);`, originJSON, permJSON), nil
 }
 
-// mainFrameMatchesOrigin validates that a raw WebView message originated from
-// the expected server's main frame, accounting for Wails v3.1.0 per-OS
-// OriginInfo fields (only macOS sets IsMainFrame; Windows sets Origin and
-// TopOrigin; Linux sets Origin with its child-frame guard).
-func mainFrameMatchesOrigin(goos string, info *application.OriginInfo, expectedOrigin string) bool {
-	if info == nil || !sameOrigin(info.Origin, expectedOrigin) {
-		return false
+// isNotSubframeOrigin enforces Wails v3's per-OS main-frame signals when info
+// is present (only macOS populates IsMainFrame; Windows populates Origin and
+// TopOrigin; Linux uses Wails' child-frame guard).
+func isNotSubframeOrigin(goos string, info *application.OriginInfo) bool {
+	if info == nil {
+		return true
 	}
 	switch goos {
 	case "darwin":
 		return info.IsMainFrame
 	case "windows":
-		return info.TopOrigin == "" || sameOrigin(info.TopOrigin, expectedOrigin)
+		return info.TopOrigin == "" || info.Origin == "" || info.Origin == info.TopOrigin || sameOrigin(info.Origin, info.TopOrigin)
 	case "linux":
 		return true
 	default:
 		return info.IsMainFrame
 	}
+}
+
+// isMainFrameOriginInfo reports whether info identifies a main-frame http(s)
+// page according to Wails v3's per-OS OriginInfo fields.
+func isMainFrameOriginInfo(goos string, info *application.OriginInfo) bool {
+	if info == nil {
+		return false
+	}
+	if _, ok := canonicalOrigin(info.Origin); !ok {
+		return false
+	}
+	return isNotSubframeOrigin(goos, info)
+}
+
+// mainFrameMatchesOrigin validates that a raw WebView message originated from
+// the expected server's main frame.
+func mainFrameMatchesOrigin(goos string, info *application.OriginInfo, expectedOrigin string) bool {
+	return isMainFrameOriginInfo(goos, info) && sameOrigin(info.Origin, expectedOrigin)
 }
 
 // hardReloadScript unregisters Service Workers and clears Cache Storage, then
@@ -290,20 +306,18 @@ func resolveNotifPermScript(reqID string, acc hostui.Access) (string, error) {
 }
 
 // handleWebBridgeMessage validates origin and frame requirements for ModeWeb
-// host bridge messages and delegates through hostui.NewScreen(ui), onAuthLogin,
-// or onPairConfirmed.
-func handleWebBridgeMessage(ctx context.Context, mode shellMode, onCard bool, webURL string,
+// host bridge messages and delegates through hostui.NewScreen(ui) or
+// onPairConfirmed.
+func handleWebBridgeMessage(ctx context.Context, mode shellMode, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
-	onAuthLogin func(win application.Window, returnTo, loginURL string, ack func()),
 	onPairConfirmed func(pairID string)) bool {
-	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, onCard, webURL, ui, win, message, originInfo, onAuthLogin, onPairConfirmed)
+	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, webURL, ui, win, message, originInfo, onPairConfirmed)
 }
 
-func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMode, onCard bool, webURL string,
+func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMode, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
-	onAuthLogin func(win application.Window, returnTo, loginURL string, ack func()),
 	onPairConfirmed func(pairID string)) bool {
-	if mode != modeWeb || onCard || webURL == "" {
+	if mode != modeWeb || webURL == "" {
 		return false
 	}
 	if !mainFrameMatchesOrigin(goos, originInfo, webURL) {
@@ -314,17 +328,6 @@ func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMod
 		return false
 	}
 	switch msg.Type {
-	case bridgeMsgAuthLogin:
-		if onAuthLogin == nil {
-			return false
-		}
-		ack := func() {
-			if win != nil {
-				win.ExecJS("window.__mochyDesktopAuthAck && window.__mochyDesktopAuthAck();")
-			}
-		}
-		onAuthLogin(win, msg.ReturnTo, msg.URL, ack)
-		return true
 	case bridgeMsgPairConfirmed:
 		if onPairConfirmed == nil {
 			return false

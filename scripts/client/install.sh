@@ -13,13 +13,26 @@ fail() {
 }
 
 fetch() { # url dest
-	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL "$1" -o "$2"
-	elif command -v wget >/dev/null 2>&1; then
-		wget -q "$1" -O "$2"
-	else
-		fail "need curl or wget"
-	fi
+	case "$1" in
+	http://* | https://*)
+		if command -v curl >/dev/null 2>&1; then
+			curl -fsSL "$1" -o "$2"
+		elif command -v wget >/dev/null 2>&1; then
+			wget -q "$1" -O "$2"
+		else
+			fail "need curl or wget"
+		fi
+		;;
+	file://*)
+		src="${1#file://}"
+		[ -f "$src" ] || fail "$src not found"
+		cp "$src" "$2"
+		;;
+	*)
+		[ -f "$1" ] || fail "$1 not found"
+		cp "$1" "$2"
+		;;
+	esac
 }
 
 sha256() {
@@ -65,25 +78,25 @@ main() {
 	[ -n "$base" ] || fail "--download-url is required; copy the command from Settings → Devices"
 
 	case "$(uname -s)" in
-	Darwin) os=darwin ;;
+	Darwin) os=macos ;;
 	Linux) os=linux ;;
 	*) fail "unsupported system $(uname -s); on Windows use the PowerShell command from Settings → Devices" ;;
 	esac
 	case "$(uname -m)" in
-	x86_64 | amd64) arch=amd64 ;;
+	x86_64 | amd64) arch=x64 ;;
 	arm64 | aarch64) arch=arm64 ;;
 	*) fail "unsupported CPU $(uname -m)" ;;
 	esac
-	file="mochy-$os-$arch"
+	file="mochy-cli-$os-$arch"
 	bindir="${MOCHY_BIN:-$HOME/.local/bin}"
 
 	tmp="$(mktemp -d)"
 	trap 'rm -rf "$tmp"' EXIT
-	echo "Downloading $file from $base"
-	fetch "$base/$file" "$tmp/$file"
 	fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
 	want="$(awk -v f="$file" '$2 == f || $2 == "*" f { print $1 }' "$tmp/SHA256SUMS")"
-	[ -n "$want" ] || fail "$file is not listed in SHA256SUMS"
+	[ -n "$want" ] || fail "$file is not available in $base"
+	echo "Downloading $file from $base"
+	fetch "$base/$file" "$tmp/$file"
 	[ "$(sha256 "$tmp/$file")" = "$want" ] || fail "checksum mismatch for $file"
 
 	mkdir -p "$bindir"

@@ -15,7 +15,7 @@
 - **macOS / Linux**：在终端执行下面一行命令，自动识别系统与芯片架构、校验 `SHA256SUMS` 并完成安装启动：
 
 ```sh
-curl -fsSL https://github.com/mochyai/mochy/releases/latest/download/install-desktop.sh | sh
+curl -fsSL https://raw.githubusercontent.com/mochyai/mochy/main/scripts/desktop/install.sh | sh
 ```
 
   - macOS 自动清理隔离标记（免 Gatekeeper 拦截弹窗），将 `Mochy.app` 装入 `/Applications`（无写权限时退回 `~/Applications`）。
@@ -24,18 +24,18 @@ curl -fsSL https://github.com/mochyai/mochy/releases/latest/download/install-des
 - **Windows**（PowerShell，Windows 11 自带 WebView2 Runtime；Windows 10 如未安装需先装 Evergreen WebView2 Runtime）：
 
 ```powershell
-irm https://github.com/mochyai/mochy/releases/latest/download/install-desktop.ps1 | iex
+irm https://raw.githubusercontent.com/mochyai/mochy/main/scripts/desktop/install.ps1 | iex
 ```
 
-  自动识别 `amd64` / `arm64`、校验 `SHA256SUMS`，免 `Zone.Identifier` 拦截标记装入 `%LOCALAPPDATA%\Programs\Mochy\Mochy.exe`、创建开始菜单快捷方式并启动。
+  校验 `SHA256SUMS`（Windows 11 ARM64 自动兼容 x64 包），免 `Zone.Identifier` 拦截标记装入 `%LOCALAPPDATA%\Programs\Mochy\Mochy.exe`、创建开始菜单快捷方式并启动。
 
-也可以前往 [GitHub Releases](https://github.com/mochyai/mochy/releases/latest) 手动下载对应系统与芯片架构的安装包（`Mochy-darwin-*.tar.gz`、`Mochy-linux-*.tar.gz` 或 `Mochy-windows-*.zip`）。
+也可以前往 [GitHub Releases](https://github.com/mochyai/mochy/releases/latest) 手动下载对应系统的安装包（`Mochy-Desktop-macos-arm64.zip`、`Mochy-Desktop-windows-x64.zip` 或 `Mochy-Desktop-linux-x64.tar.gz`）。
 
-桌面应用已内嵌前端页面与本机服务，无需另起进程。需要在浏览器中打开时，点击菜单栏（macOS）、系统托盘或窗口 `File` 菜单（Windows / Linux）里的「Open in Browser」。
+桌面应用已内嵌前端页面与本机服务，无需另起进程。需要在浏览器中打开时，点击右上角桌面控制菜单里的「浏览器」，或在菜单栏（macOS）/ 系统托盘里选择「Open in Browser」。
 
 ### 卸载与保留数据
 
-**关窗只会隐藏窗口。** 卸载、备份或恢复前，等任务完成，从菜单栏（macOS）、系统托盘或窗口 `File` 菜单（Windows / Linux）选择「Quit Mochy」，等应用完全退出。
+**关窗不会自动退出后台服务。** 卸载、备份或恢复前，等任务完成，从菜单栏（macOS）或系统托盘选择「Quit Mochy」（或按 `Cmd+Q` / `Ctrl+Q`），等应用完全退出。
 
 卸载时，只删除应用本身，本地对话和附件会保留，重装后沿用原数据目录即可：
 
@@ -163,13 +163,13 @@ scripts/desktop/build.sh dev dist/desktop darwin/arm64
 open dist/desktop/Mochy-arm64.app
 ```
 
-- **Linux**（ARM64 将 `amd64` 换成 `arm64`；输出 `dist/desktop/Mochy-linux-amd64.tar.gz`，可用 `dist/desktop/install-desktop.sh --download-url dist/desktop` 安装到本地用户目录）：
+- **Linux**（ARM64 将 `amd64` 换成 `arm64`；输出 `dist/desktop/Mochy-Desktop-linux-x64.tar.gz`，可用 `dist/desktop/install-desktop.sh --download-url dist/desktop` 安装到本地用户目录）：
 
 ```sh
 scripts/desktop/build.sh dev dist/desktop linux/amd64
 ```
 
-- **Windows**（可在 macOS / Linux 下交叉编译，ARM64 将 `amd64` 换成 `arm64`；输出 `dist/desktop/Mochy-windows-amd64.zip`，可直接解压运行 `Mochy.exe`，或用 `.\dist\desktop\install-desktop.ps1 -DownloadUrl dist\desktop` 安装本地构建产物）：
+- **Windows**（可在 macOS / Linux 下交叉编译，ARM64 将 `amd64` 换成 `arm64`；输出 `dist/desktop/Mochy-Desktop-windows-x64.zip`，可直接解压运行 `Mochy.exe`，或用 `.\dist\desktop\install-desktop.ps1 -DownloadUrl dist\desktop` 安装本地构建产物）：
 
 ```sh
 scripts/desktop/build.sh dev dist/desktop windows/amd64

@@ -30,8 +30,9 @@ const cardActionMessageType = "mochy:card-action"
 type cardRenderState struct {
 	active bool
 	mode   cardMode
+	pageID string
+	url    string
 	html   string
-	script string
 	nonce  string
 	single bool
 	target application.Window
@@ -78,7 +79,8 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f6f7f9;
+    --bg: #ededf1;
+    --canvas: var(--bg);
     --card: #ffffff;
     --fg: #111827;
     --muted: #6b7280;
@@ -97,7 +99,8 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0f1115;
+      --bg: #0d0d0e;
+      --canvas: var(--bg);
       --card: #171a21;
       --fg: #f3f4f6;
       --muted: #9ca3af;
@@ -128,7 +131,7 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 24px;
+    padding: calc(24px + var(--desktop-top-strip, 0px)) 24px 24px;
   }
   .card {
     width: 100%;
@@ -237,18 +240,14 @@ type connectCardView struct {
 	InitScript      template.JS
 }
 
-// connectCardScript builds the idempotent initialization script for the
-// connection card. Calling it via ExecJS after SetHTML is required on Windows
-// (where Wails v3.1.0 SetHTML uses innerHTML and skips <script> tags), while
-// the per-nonce guard prevents double-binding when inline <script> also runs.
+// connectCardScript builds the initialization script embedded in the built-in
+// connection card HTML served via Wails' in-memory host page handler.
 func connectCardScript(nonce string) (string, error) {
 	nonceJSON, err := json.Marshal(nonce)
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf(`(function(NONCE) {
-  if (window.__mochyCardInit === NONCE) return;
-  window.__mochyCardInit = NONCE;
   `+desktopPostHelperJS+`
   var form = document.getElementById('connect-form');
   if (form) {
@@ -281,12 +280,12 @@ func connectCardScript(nonce string) (string, error) {
 })(%s);`, nonceJSON), nil
 }
 
-// renderConnectCard renders the self-contained HTML and matching idempotent
-// init script for the built-in connection card.
-func renderConnectCard(d connectCardData) (string, string, error) {
+// renderConnectCard renders the self-contained HTML for the built-in
+// connection card.
+func renderConnectCard(d connectCardData) (string, error) {
 	script, err := connectCardScript(d.Nonce)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	v := connectCardView{
 		Title:        "Mochy",
@@ -319,15 +318,13 @@ func renderConnectCard(d connectCardData) (string, string, error) {
 	}
 	var b strings.Builder
 	if err := connectCardTmpl.Execute(&b, v); err != nil {
-		return "", "", fmt.Errorf("render connect card: %w", err)
+		return "", fmt.Errorf("render connect card: %w", err)
 	}
-	return b.String(), script, nil
+	return b.String(), nil
 }
 
 // parseCardAction parses and validates a connection-card message against the
-// active per-render nonce. In Wails v3.1.0 only macOS populates
-// OriginInfo.IsMainFrame, so Windows and Linux rely on the constant-time
-// 16-byte cryptographic nonce while macOS also checks IsMainFrame.
+// isolated host-page origin and active per-render nonce.
 func parseCardAction(message, expectedNonce string, originInfo *application.OriginInfo) (cardAction, bool) {
 	return parseCardActionForOS(runtime.GOOS, message, expectedNonce, originInfo)
 }
@@ -336,7 +333,7 @@ func parseCardActionForOS(goos, message, expectedNonce string, originInfo *appli
 	if expectedNonce == "" {
 		return cardAction{}, false
 	}
-	if goos == "darwin" && originInfo != nil && !originInfo.IsMainFrame {
+	if !isHostPageOrigin(goos, originInfo) {
 		return cardAction{}, false
 	}
 	var act cardAction

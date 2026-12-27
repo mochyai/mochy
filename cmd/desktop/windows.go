@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 
@@ -20,6 +22,13 @@ import (
 	hostuiwails "github.com/mochyai/mochy/internal/host/hostui/wails"
 	"github.com/mochyai/mochy/internal/identity/local"
 )
+
+type windowFrameState struct {
+	token             string
+	readyOnce         sync.Once
+	cleanupNavGuard   func()
+	pendingInitialURL string
+}
 
 // windows is the window layer of a windowed launch: it renders either the
 // local loopback server (ModeLocal) or a remote server / built-in connection
@@ -52,10 +61,12 @@ type windows struct {
 	webReady          bool
 	webURL            string // ModeWeb validated normalized server origin (or "")
 	card              cardRenderState
+	oneTime           oneTimeHostPage
 	windowTitle       string
 	pendingHardReload bool
 	framed            bool
 	saveFrame         func()
+	frames            map[uint]*windowFrameState
 	appMenu           *menuHandles
 	trayMenu          *menuHandles
 	lastMenu          menuSnapshot
@@ -77,11 +88,16 @@ func newWindows(ctx context.Context, stop context.CancelFunc, stateDir, logFile 
 		DisableDefaultSignalHandler: true,
 		ShouldQuit:                  w.shouldQuit,
 		RawMessageHandler:           w.handleRawMessage,
+		Assets: application.AssetOptions{
+			Handler: http.HandlerFunc(w.serveHostPage),
+		},
 	}
 	configureAppOptions(&opts, stateDir)
 	w.app = application.New(opts)
 	w.ui = hostuiwails.New(w.app, downloadsDir(), w.front, slog.Default())
-	w.app.Menu.Set(w.menu())
+	if runtime.GOOS == "darwin" {
+		w.app.Menu.Set(w.menu())
+	}
 	w.app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { w.front() })
 	markStarted := sync.OnceFunc(func() { close(w.started) })
 	w.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { markStarted() })
@@ -138,7 +154,7 @@ func (w *windows) serving(base string, ticket func() string, runs func(context.C
 	w.mu.Lock()
 	w.mode = modeLocal
 	w.base, w.ticket, w.runs = base, ticket, runs
-	w.card = cardRenderState{}
+	w.clearHostPagesLocked()
 	w.pendingHardReload = false
 	w.windowTitle = windowTitleFor(modeLocal, "", "", false, "")
 	w.mu.Unlock()
@@ -248,7 +264,7 @@ func (w *windows) reloadOnMain() {
 	}
 	if win := w.frontOnMain(); win != nil && had {
 		if u := w.pageURL(); u != "" {
-			win.SetURL(u)
+			w.navigateWindowURL(win, u)
 		}
 	}
 }
@@ -298,10 +314,10 @@ func (w *windows) newWindow() application.Window {
 	title := w.windowTitle
 	w.mu.Unlock()
 	if card.active && (!card.single || card.target == nil) {
-		win := w.createWindow(title, "", card.html)
-		if card.script != "" {
-			win.ExecJS(card.script)
+		if card.url == "" {
+			return nil
 		}
+		win := w.createWindow(title, card.url)
 		if card.single {
 			w.mu.Lock()
 			if w.card.active && w.card.single && w.card.target == nil {
@@ -315,22 +331,21 @@ func (w *windows) newWindow() application.Window {
 	if u == "" {
 		return nil
 	}
-	return w.createWindow(title, u, "")
+	return w.createWindow(title, u)
 }
 
-func (w *windows) createWindow(title, u, html string) application.Window {
-	if title == "" {
-		title = "Mochy"
-	}
-	opts := application.WebviewWindowOptions{
-		Title:              title,
-		Width:              1200,
-		Height:             800,
-		UseApplicationMenu: true,
-		URL:                u,
-		HTML:               html,
-	}
+func (w *windows) createWindow(title, u string) application.Window {
+	frameToken := newCardNonce()
+	dark := w.app != nil && w.app.Env != nil && w.app.Env.IsDarkMode()
+	opts := w.buildWindowOptions(runtime.GOOS, dark, title, u)
 	win := w.app.Window.NewWithOptions(opts)
+	w.registerFrameToken(win, frameToken)
+	if runtime.GOOS == "windows" && u != "" {
+		w.setPendingInitialURL(win, u)
+	}
+	w.setWindowNavGuardCleanup(win, installLoginNavigationGuard(win, func(method, rawURL string, isMain bool) bool {
+		return w.interceptLoginNavigation(win, method, rawURL, isMain)
+	}))
 	w.mu.Lock()
 	first := !w.framed
 	w.framed = true
@@ -342,6 +357,7 @@ func (w *windows) createWindow(title, u, html string) application.Window {
 		w.mu.Unlock()
 	}
 	w.registerNavigationHook(win)
+	w.registerFrameHooks(win)
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		w.handleWindowClosing(win, first, len(w.app.Window.GetAll()), e.Cancel, func() { win.Hide() })
 	})
@@ -366,6 +382,7 @@ func (w *windows) handleWindowClosing(win application.Window, first bool, openCo
 		go w.ctrl.cancelAuthOnWindowClose(cancelAuthNonce)
 	}
 	if inWeb {
+		w.deleteFrameToken(win)
 		if first && save != nil {
 			save()
 		}
@@ -382,6 +399,7 @@ func (w *windows) handleWindowClosing(win application.Window, first bool, openCo
 		hideWin()
 		return
 	}
+	w.deleteFrameToken(win)
 	if first {
 		w.mu.Lock()
 		w.saveFrame = nil

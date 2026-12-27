@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ebitengine/purego"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -34,29 +33,21 @@ var (
 
 func loadGTKInhibit() {
 	gtkInhibitOnce.Do(func() {
-		gio, err := purego.Dlopen("libgio-2.0.so.0", purego.RTLD_LAZY)
+		gio, err := dlopenAny("libgio-2.0.so.0", "libgio-2.0.so")
 		if err != nil {
 			return
 		}
-		gtk, err := purego.Dlopen("libgtk-4.so.1", purego.RTLD_LAZY)
+		gtk, err := dlopenAny("libgtk-4.so.1", "libgtk-4.so")
 		if err != nil {
 			return
 		}
-		symDefault, err := purego.Dlsym(gio, "g_application_get_default")
-		if err != nil || symDefault == 0 {
-			return
+		if bindLinuxSym(gio, "g_application_get_default", &gtkAppGetDefault) != nil ||
+			bindLinuxSym(gtk, "gtk_application_inhibit", &gtkAppInhibit) != nil ||
+			bindLinuxSym(gtk, "gtk_application_uninhibit", &gtkAppUninhibit) != nil {
+			gtkAppGetDefault = nil
+			gtkAppInhibit = nil
+			gtkAppUninhibit = nil
 		}
-		symInhibit, err := purego.Dlsym(gtk, "gtk_application_inhibit")
-		if err != nil || symInhibit == 0 {
-			return
-		}
-		symUninhibit, err := purego.Dlsym(gtk, "gtk_application_uninhibit")
-		if err != nil || symUninhibit == 0 {
-			return
-		}
-		purego.RegisterFunc(&gtkAppGetDefault, symDefault)
-		purego.RegisterFunc(&gtkAppInhibit, symInhibit)
-		purego.RegisterFunc(&gtkAppUninhibit, symUninhibit)
 	})
 }
 

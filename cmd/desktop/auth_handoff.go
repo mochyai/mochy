@@ -34,9 +34,9 @@ const authStatusCardHead = `<!doctype html>
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mochy</title>
 <style>
-  :root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb}
-  @media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--fg:#f3f4f6;--muted:#9ca3af;--border:#2a2f3a}}
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:24px}
+  :root{color-scheme:light dark;--bg:#ededf1;--canvas:var(--bg);--card:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb}
+  @media(prefers-color-scheme:dark){:root{--bg:#0d0d0e;--canvas:var(--bg);--card:#171a21;--fg:#f3f4f6;--muted:#9ca3af;--border:#2a2f3a}}
+  body{margin:0;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:calc(24px + var(--desktop-top-strip, 0px)) 24px 24px}
   .card{max-width:360px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px;text-align:center}
   h1{margin:0 0 8px;font-size:18px}p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
 </style>
@@ -107,6 +107,54 @@ func generatePKCE() (verifier, challenge string, err error) {
 	sum := sha256.Sum256([]byte(verifier))
 	challenge = base64.RawURLEncoding.EncodeToString(sum[:])
 	return verifier, challenge, nil
+}
+
+// loginNavigationGuard decides whether a WebView navigation request to
+// (method, rawURL, isMainFrame) should be cancelled by the host and handed off
+// to system-browser OIDC login.
+type loginNavigationGuard func(method, rawURL string, isMainFrame bool) bool
+
+// matchLoginNavigationURL reports whether rawNavURL (absolute or relative to
+// webURL) targets webURL's /api/auth/login endpoint (including subpath
+// deployments) without desktop_attempt, returning the extracted return_to (or
+// webURL) and normalized absolute login URL.
+func matchLoginNavigationURL(webURL, rawNavURL string) (returnTo, loginURL string, ok bool) {
+	if webURL == "" {
+		return "", "", false
+	}
+	raw := strings.TrimSpace(rawNavURL)
+	if raw == "" {
+		return "", "", false
+	}
+	base, err := url.Parse(webURL)
+	if err != nil || base.Host == "" {
+		return "", "", false
+	}
+	expected := wsclient.APIURL(webURL, "/auth/login")
+	expU, err := url.Parse(expected)
+	if err != nil || expU.Host == "" {
+		return "", "", false
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return "", "", false
+	}
+	navU := base.ResolveReference(ref)
+	if (navU.Scheme != "http" && navU.Scheme != "https") || navU.Host == "" || navU.User != nil {
+		return "", "", false
+	}
+	if !sameOrigin(navU.String(), expected) || (navU.Path != expU.Path && navU.Path != "/api/auth/login") {
+		return "", "", false
+	}
+	q := navU.Query()
+	if q.Get("desktop_attempt") != "" {
+		return "", "", false
+	}
+	ret := q.Get("return_to")
+	if ret == "" {
+		ret = webURL
+	}
+	return ret, navU.String(), true
 }
 
 func defaultFallbackLoginURL(webURL, returnTo string) string {
@@ -303,49 +351,31 @@ var authCompleteFormTmpl = template.Must(template.New("auth-complete-form").Pars
   <main class="card">
     <h1>正在完成登录…</h1>
     <p>正在安全建立桌面会话，请稍候。</p>
-    <form id="auth-complete-form" data-submit-id="{{.SubmitID}}" method="POST" action="{{.ActionURL}}">
+    <form id="auth-complete-form" method="POST" action="{{.ActionURL}}">
       <input type="hidden" name="handoff" value="{{.Handoff}}">
       <input type="hidden" name="verifier" value="{{.Verifier}}">
       <noscript><button type="submit">继续</button></noscript>
     </form>
   </main>
-  <script>{{.InitScript}}</script>
+  <script>document.getElementById('auth-complete-form').submit();</script>
 </body>
 </html>`))
 
-// renderAuthCompleteForm renders a minimal auto-submitting POST form that
-// sends handoff and verifier strictly in the request body, paired with an
-// idempotent submit script safe across async SetHTML, Windows innerHTML, and
-// direct createWindow loads.
-func renderAuthCompleteForm(actionURL, handoff, verifier string) (string, string, error) {
-	submitID := newCardNonce()
-	idJSON, err := json.Marshal(submitID)
-	if err != nil {
-		return "", "", err
-	}
-	script := fmt.Sprintf(`(function(ID) {
-  if (window.__mochyAuthSubmit === ID) return;
-  var f = document.getElementById('auth-complete-form');
-  if (!f || f.getAttribute('data-submit-id') !== ID) return;
-  window.__mochyAuthSubmit = ID;
-  f.submit();
-})(%s);`, idJSON)
+// renderAuthCompleteForm renders a minimal one-time auto-submitting POST form
+// that sends handoff and verifier strictly in the request body.
+func renderAuthCompleteForm(actionURL, handoff, verifier string) (string, error) {
 	var b strings.Builder
-	err = authCompleteFormTmpl.Execute(&b, struct {
-		SubmitID   string
-		ActionURL  string
-		Handoff    string
-		Verifier   string
-		InitScript template.JS
+	err := authCompleteFormTmpl.Execute(&b, struct {
+		ActionURL string
+		Handoff   string
+		Verifier  string
 	}{
-		SubmitID:   submitID,
-		ActionURL:  actionURL,
-		Handoff:    handoff,
-		Verifier:   verifier,
-		InitScript: template.JS(script),
+		ActionURL: actionURL,
+		Handoff:   handoff,
+		Verifier:  verifier,
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("render auth complete form: %w", err)
+		return "", fmt.Errorf("render auth complete form: %w", err)
 	}
-	return b.String(), script, nil
+	return b.String(), nil
 }

@@ -39,6 +39,28 @@ export function quotePowerShell(value: string): string {
 }
 
 /**
+ * Resolves the base URL hosting install.sh / install.ps1.
+ * GitHub Releases only publish release binaries and SHA256SUMS, so install
+ * scripts are fetched from the matching repository branch/tag on raw.githubusercontent.com,
+ * while custom or intranet mirrors continue serving scripts beside binaries.
+ */
+export function resolveClientScriptBaseUrl(dl: string): string {
+  const latestMatch = dl.match(
+    /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/releases\/latest\/download$/i
+  )
+  if (latestMatch) {
+    return `https://raw.githubusercontent.com/${latestMatch[1]}/main/scripts/client`
+  }
+  const tagMatch = dl.match(
+    /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/releases\/download\/([A-Za-z0-9_.-]+)$/i
+  )
+  if (tagMatch) {
+    return `https://raw.githubusercontent.com/${tagMatch[1]}/${tagMatch[2]}/scripts/client`
+  }
+  return dl
+}
+
+/**
  * Builds the POSIX sh or PowerShell pairing install command with validated URLs
  * and safe single-quoting. Returns null when either URL fails validation.
  */
@@ -50,10 +72,11 @@ export function buildInstallCommand(
   const dl = normalizePairingUrl(downloadUrl)
   const server = normalizePairingUrl(serverUrl)
   if (!dl || !server) return null
+  const scriptBase = resolveClientScriptBaseUrl(dl)
   if (windows) {
-    const scriptUrl = quotePowerShell(`${dl}/install.ps1`)
+    const scriptUrl = quotePowerShell(`${scriptBase}/install.ps1`)
     return `& ([scriptblock]::Create((irm ${scriptUrl}))) -Server ${quotePowerShell(server)} -DownloadUrl ${quotePowerShell(dl)}`
   }
-  const scriptUrl = quotePosixShell(`${dl}/install.sh`)
+  const scriptUrl = quotePosixShell(`${scriptBase}/install.sh`)
   return `curl -fsSL ${scriptUrl} | sh -s -- --server ${quotePosixShell(server)} --download-url ${quotePosixShell(dl)}`
 }

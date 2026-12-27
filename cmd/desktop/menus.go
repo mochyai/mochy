@@ -224,6 +224,7 @@ func (w *windows) syncMenus(snap menuSnapshot) {
 		w.mu.Unlock()
 		am.apply(s)
 		tm.apply(s)
+		w.pushFrameSnapshotAllOnMain()
 	})
 }
 

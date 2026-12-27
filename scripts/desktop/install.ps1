@@ -1,7 +1,7 @@
 # Installs the Mochy desktop app on Windows:
-#   irm https://github.com/mochyai/mochy/releases/latest/download/install-desktop.ps1 | iex
+#   irm https://raw.githubusercontent.com/mochyai/mochy/main/scripts/desktop/install.ps1 | iex
 # To pass a custom download folder or release URL:
-#   & ([scriptblock]::Create((irm <download-url>/install-desktop.ps1))) -DownloadUrl <download-url>
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mochyai/mochy/main/scripts/desktop/install.ps1))) -DownloadUrl <download-url>
 # It downloads the zip for this PC's CPU, checks it against SHA256SUMS, puts
 # Mochy.exe in %LOCALAPPDATA%\Programs\Mochy, and creates a Start Menu shortcut.
 # Files downloaded via PowerShell carry no Mark of the Web (Zone.Identifier),
@@ -25,11 +25,11 @@ $base = $base.TrimEnd('/', '\')
 # A 32-bit PowerShell on 64-bit Windows reports x86 here; the WOW64 variable has the real one.
 $cpu = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $arch = switch ($cpu) {
-    'AMD64' { 'amd64' }
+    'AMD64' { 'x64' }
     'ARM64' { 'arm64' }
     default { throw "mochy install: unsupported CPU $cpu" }
 }
-$file = "Mochy-windows-$arch.zip"
+$file = "Mochy-Desktop-windows-$arch.zip"
 $apps = if ($env:MOCHY_APPS) { $env:MOCHY_APPS } else { Join-Path $env:LOCALAPPDATA 'Programs\Mochy' }
 $exe = Join-Path $apps 'Mochy.exe'
 
@@ -71,16 +71,27 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $running = @()
 try {
+    $sumsPath = Join-Path $tmp 'SHA256SUMS'
+    Fetch-Asset -Base $base -Name 'SHA256SUMS' -Dest $sumsPath
+    $sums = Get-Content -LiteralPath $sumsPath
+
+    $findHash = {
+        param([string]$target)
+        $sums |
+            ForEach-Object { $f = -split $_; if ($f.Count -eq 2 -and $f[1].TrimStart('*') -eq $target) { $f[0] } } |
+            Select-Object -First 1
+    }
+    $want = & $findHash $file
+    if (-not $want -and $arch -eq 'arm64') {
+        $fallback = 'Mochy-Desktop-windows-x64.zip'
+        $want = & $findHash $fallback
+        if ($want) { $file = $fallback }
+    }
+    if (-not $want) { throw "mochy install: $file is not available in $base" }
+
     Write-Host "Downloading $file from $base"
     $zipPath = Join-Path $tmp $file
-    $sumsPath = Join-Path $tmp 'SHA256SUMS'
     Fetch-Asset -Base $base -Name $file -Dest $zipPath
-    Fetch-Asset -Base $base -Name 'SHA256SUMS' -Dest $sumsPath
-
-    $want = Get-Content -LiteralPath $sumsPath |
-        ForEach-Object { $f = -split $_; if ($f.Count -eq 2 -and $f[1].TrimStart('*') -eq $file) { $f[0] } } |
-        Select-Object -First 1
-    if (-not $want) { throw "mochy install: $file is not listed in SHA256SUMS" }
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash
     if ($got -ne $want) { throw "mochy install: checksum mismatch for $file" }
 

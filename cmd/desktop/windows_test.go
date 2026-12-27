@@ -340,9 +340,9 @@ func TestWebModeReadyAndBrowserURL(t *testing.T) {
 		t.Fatalf("pageURL() mutated: got %q", got)
 	}
 	// Reload on edit or setup card is a no-op (never panics or clobbers card).
-	w.card = cardRenderState{active: true, mode: cardModeEdit, html: "<form>"}
+	w.card = cardRenderState{active: true, mode: cardModeEdit, url: hostPageURL("edit")}
 	w.reloadOnMain()
-	w.card = cardRenderState{active: true, mode: cardModeSetup, html: "<form>"}
+	w.card = cardRenderState{active: true, mode: cardModeSetup, url: hostPageURL("setup")}
 	w.reloadOnMain()
 
 	stop()
@@ -400,20 +400,39 @@ func TestPageURLMintsDistinctTicketsPerCall(t *testing.T) {
 
 type fakeAppWindow struct {
 	application.Window
-	title   string
-	url     string
-	html    string
-	scripts []string
-	shown   int
-	focused int
+	id         uint
+	title      string
+	url        string
+	html       string
+	scripts    []string
+	shown      int
+	focused    int
+	minimised  int
+	toggledMax int
+	closed     int
+	maximised  bool
+	fullscreen bool
+	messages   []string
+	bg         application.RGBA
 }
 
+func (f *fakeAppWindow) ID() uint                                 { return f.id }
+func (f *fakeAppWindow) IsMaximised() bool                        { return f.maximised }
+func (f *fakeAppWindow) IsFullscreen() bool                       { return f.fullscreen }
 func (f *fakeAppWindow) SetTitle(title string) application.Window { f.title = title; return f }
 func (f *fakeAppWindow) SetURL(u string) application.Window       { f.url = u; return f }
 func (f *fakeAppWindow) SetHTML(html string) application.Window   { f.html = html; return f }
 func (f *fakeAppWindow) ExecJS(js string)                         { f.scripts = append(f.scripts, js) }
 func (f *fakeAppWindow) Show() application.Window                 { f.shown++; return f }
 func (f *fakeAppWindow) Focus()                                   { f.focused++ }
+func (f *fakeAppWindow) Minimise() application.Window             { f.minimised++; return f }
+func (f *fakeAppWindow) ToggleMaximise()                          { f.toggledMax++ }
+func (f *fakeAppWindow) Close()                                   { f.closed++ }
+func (f *fakeAppWindow) HandleMessage(msg string)                 { f.messages = append(f.messages, msg) }
+func (f *fakeAppWindow) SetBackgroundColour(c application.RGBA) application.Window {
+	f.bg = c
+	return f
+}
 
 func TestEnterLocalPendingResetsWebAndAllowsEditCardDuringBoot(t *testing.T) {
 	t.Parallel()
@@ -432,22 +451,25 @@ func TestEnterLocalPendingResetsWebAndAllowsEditCardDuringBoot(t *testing.T) {
 	}
 
 	// Opening edit card before local server finishes booting makes ready()==true
-	// and renders the edit card onto a window instead of dropping it.
-	w.showCardOverlay(cardModeEdit, "<form>edit</form>", "init();", "nonce-1", "Mochy · 本地独立", false, nil)
+	// and renders the edit card via its host-page URL instead of SetHTML.
+	w.showCardOverlay(cardModeEdit, "<form>edit</form>", "nonce-1", "Mochy · 本地独立", false, nil)
 	if !w.ready() || w.localServing() {
 		t.Fatalf("during local boot edit card: ready=%v localServing=%v, want true/false", w.ready(), w.localServing())
 	}
+	cardURL := w.card.url
+	if !strings.Contains(cardURL, hostPagePathPrefix) {
+		t.Fatalf("edit card URL = %q, want host page URL", cardURL)
+	}
 	var created *fakeAppWindow
-	w.applyWindowSpecTo(nil, func(title, u, html string) application.Window {
-		created = &fakeAppWindow{title: title, url: u, html: html}
+	w.applyWindowSpecTo(nil, func(title, u string) application.Window {
+		created = &fakeAppWindow{title: title, url: u}
 		return created
 	}, windowContentSpec{
 		title:        "Mochy · 本地独立",
-		html:         "<form>edit</form>",
-		script:       "init();",
+		pageURL:      func() string { return cardURL },
 		ensureWindow: true,
 	})
-	if created == nil || created.html != "<form>edit</form>" || len(created.scripts) != 1 || created.focused != 1 {
+	if created == nil || created.url != cardURL || created.focused != 1 {
 		t.Fatalf("edit card during local boot not rendered: %+v", created)
 	}
 }
@@ -468,22 +490,22 @@ func TestMultiWindowSingleTargetAuthCardScoping(t *testing.T) {
 	win1 := &fakeAppWindow{}
 	all := []application.Window{win0, win1}
 
-	// Showing a single-target auth card on win1 renders ONLY on win1.
-	w.showCardOverlay(cardModeAuth, "<main>auth</main>", "authInit();", "nonce-auth", "Mochy", true, win1)
+	// Showing a single-target auth card on win1 navigates ONLY win1 to its host page URL.
+	w.showCardOverlay(cardModeAuth, "<main>auth</main>", "nonce-auth", "Mochy", true, win1)
+	authCardURL := w.card.url
 	w.applyWindowSpecTo(all, nil, windowContentSpec{
 		title:        "Mochy",
-		html:         "<main>auth</main>",
-		script:       "authInit();",
+		pageURL:      func() string { return authCardURL },
 		singleTarget: true,
 		target:       win1,
 		ensureWindow: true,
 		bindCardWin:  true,
 	})
-	if win0.html != "" || win0.shown != 0 || win0.focused != 0 {
+	if win0.url != "" || win0.shown != 0 || win0.focused != 0 {
 		t.Fatalf("win0 must remain untouched by single-target auth card: %+v", win0)
 	}
-	if win1.html != "<main>auth</main>" || len(win1.scripts) != 1 || win1.shown != 1 || win1.focused != 1 {
-		t.Fatalf("win1 did not render auth card: %+v", win1)
+	if win1.url != authCardURL || win1.shown != 1 || win1.focused != 1 {
+		t.Fatalf("win1 did not render auth card URL: %+v", win1)
 	}
 	if got := w.pageURL(); got != webURL {
 		t.Fatalf("pageURL() during single-target auth card = %q, want %q", got, webURL)
@@ -497,49 +519,306 @@ func TestMultiWindowSingleTargetAuthCardScoping(t *testing.T) {
 		t.Fatalf("navigationScripts(win1) = %v, want nil while showing auth card", scripts)
 	}
 
-	// win0 raw bridge messages remain unblocked while win1 shows auth card.
+	// win1 (showing auth card) blocks web bridge messages while win0 stays unblocked.
 	openMsg, err := json.Marshal(bridgeMessage{Type: bridgeMsgOpen, URL: "https://docs.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.handleRawMessage(win1, string(openMsg), &application.OriginInfo{Origin: webURL, IsMainFrame: true})
 	w.handleRawMessage(win0, string(openMsg), &application.OriginInfo{Origin: webURL, IsMainFrame: true})
 	ui.mu.Lock()
 	opened := append([]string(nil), ui.opened...)
 	ui.mu.Unlock()
 	if len(opened) != 1 || opened[0] != "https://docs.example.com" {
-		t.Fatalf("win0 raw bridge message blocked during win1 auth card: opened=%v", opened)
+		t.Fatalf("expected only win0 raw bridge message handled during win1 auth card: opened=%v", opened)
 	}
 
-	// Completing auth (POST form and fallback URL) targets ONLY win1.
+	// Completing auth (one-time POST form URL and fallback URL) targets ONLY win1,
+	// and beforeNavigate runs immediately before SetURL on the concrete window.
+	completeURL := w.registerOneTimePage("<form id='auth-complete-form'></form>")
 	w.applyWindowSpecTo(all, nil, windowContentSpec{
 		title:        "Mochy",
-		html:         "<form id='auth-complete-form'></form>",
-		script:       "submit();",
+		pageURL:      func() string { return completeURL },
 		singleTarget: true,
 		target:       win1,
 		ensureWindow: true,
 	})
-	if win0.html != "" || win1.html != "<form id='auth-complete-form'></form>" {
-		t.Fatalf("openAuthCompletePost disturbed win0 or missed win1: win0=%q win1=%q", win0.html, win1.html)
+	if win0.url != "" || win1.url != completeURL {
+		t.Fatalf("openAuthCompletePost disturbed win0 or missed win1: win0=%q win1=%q", win0.url, win1.url)
 	}
+	var beforeNavWin application.Window
+	var urlAtBeforeNav string
 	w.applyWindowSpecTo(all, nil, windowContentSpec{
 		title:        "Mochy",
 		pageURL:      func() string { return webURL + "/api/auth/login" },
 		singleTarget: true,
 		target:       win1,
 		ensureWindow: true,
+		beforeNavigate: func(target application.Window) {
+			beforeNavWin = target
+			urlAtBeforeNav = target.(*fakeAppWindow).url
+		},
 	})
 	if win0.url != "" || win1.url != webURL+"/api/auth/login" {
 		t.Fatalf("openAuthResultURL disturbed win0 or missed win1: win0=%q win1=%q", win0.url, win1.url)
 	}
+	if beforeNavWin != win1 || urlAtBeforeNav != completeURL {
+		t.Fatalf("beforeNavigate ran on %v with url %q, want win1 before SetURL (%q)", beforeNavWin, urlAtBeforeNav, completeURL)
+	}
 
 	// Closing win1 while win0 is still open (openCount==2) clears w.card.
-	w.showCardOverlay(cardModeAuth, "<main>auth</main>", "", "nonce-close", "Mochy", true, win1)
+	w.showCardOverlay(cardModeAuth, "<main>auth</main>", "nonce-close", "Mochy", true, win1)
 	w.handleWindowClosing(win1, false, 2, func() {}, func() {})
 	w.mu.Lock()
 	cardAfterClose := w.card
 	w.mu.Unlock()
 	if cardAfterClose.active {
 		t.Fatalf("closing auth target window with openCount==2 left w.card active: %+v", cardAfterClose)
+	}
+}
+
+func TestBuildWindowOptionsPerOS(t *testing.T) {
+	t.Parallel()
+	w := &windows{ctx: t.Context()}
+
+	macLight := w.buildWindowOptions("darwin", false, "Mochy", "https://mochy.example.com")
+	if !macLight.UseApplicationMenu || macLight.Frameless {
+		t.Fatalf("darwin opts: UseApplicationMenu=%v Frameless=%v, want true/false", macLight.UseApplicationMenu, macLight.Frameless)
+	}
+	if macLight.JS != "" {
+		t.Fatalf("darwin opts.JS = %q, want empty (frame script must be injected live on navigation)", macLight.JS)
+	}
+	if macLight.MinWidth != 420 || macLight.MinHeight != 520 {
+		t.Fatalf("darwin min size = %dx%d, want 420x520", macLight.MinWidth, macLight.MinHeight)
+	}
+	if macLight.Mac.TitleBar != application.MacTitleBarHidden {
+		t.Fatalf("darwin TitleBar = %+v, want MacTitleBarHidden", macLight.Mac.TitleBar)
+	}
+	if macLight.BackgroundColour != application.NewRGB(237, 237, 241) {
+		t.Fatalf("darwin light bg = %+v, want (237,237,241)", macLight.BackgroundColour)
+	}
+	if len(macLight.KeyBindings) != 0 {
+		t.Fatalf("darwin should not install non-darwin KeyBindings, got %d", len(macLight.KeyBindings))
+	}
+
+	for _, goos := range []string{"windows", "linux"} {
+		opts := w.buildWindowOptions(goos, true, "", "https://mochy.example.com")
+		if opts.UseApplicationMenu || !opts.Frameless {
+			t.Fatalf("%s opts: UseApplicationMenu=%v Frameless=%v, want false/true", goos, opts.UseApplicationMenu, opts.Frameless)
+		}
+		if goos == "linux" && opts.JS != "" {
+			t.Fatalf("linux opts.JS = %q, want empty", opts.JS)
+		}
+		if goos == "windows" {
+			if !strings.Contains(opts.JS, "window.navigation") || !strings.Contains(opts.JS, "__mochyAllowLoginNav") || strings.Contains(opts.JS, "setTimeout") {
+				t.Fatalf("windows opts.JS must be timer-free doc-start nav guard: %q", opts.JS)
+			}
+			if opts.URL != "" || !strings.Contains(opts.HTML, "#0d0d0e") || opts.JS != windowsNavGuardJS {
+				t.Fatalf("windows URL bootstrap opts = (URL=%q HTML=%q JS=%v)", opts.URL, opts.HTML, opts.JS != "")
+			}
+		}
+		if opts.BackgroundColour != application.NewRGB(13, 13, 14) {
+			t.Fatalf("%s dark bg = %+v, want (13,13,14)", goos, opts.BackgroundColour)
+		}
+		if !opts.Windows.DisableMenu || opts.Windows.DisableFramelessWindowDecorations {
+			t.Fatalf("%s Windows opts = %+v, want DisableMenu=true DisableFramelessWindowDecorations=false", goos, opts.Windows)
+		}
+		for _, k := range []string{"cmdorctrl+n", "cmdorctrl+r", "f5", "cmdorctrl+q", "cmdorctrl+w"} {
+			if opts.KeyBindings[k] == nil {
+				t.Errorf("%s missing KeyBindings[%q]", goos, k)
+			}
+		}
+	}
+}
+
+func TestHandleFrameActionAndNavigationInjection(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:      t.Context(),
+		mode:     modeWeb,
+		webReady: true,
+		webURL:   "https://mochy.example.com",
+		postMain: func(fn func()) { fn() },
+	}
+	win := &fakeAppWindow{id: 42}
+	const tok = "frame-token-42"
+	w.registerFrameToken(win, tok)
+
+	// Window control & background sync frame actions work even while on a card.
+	w.card = cardRenderState{active: true, mode: cardModeEdit, nonce: "card-nonce"}
+	send := func(a frameAction) {
+		a.Type = frameActionMessageType
+		a.Token = tok
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.handleRawMessage(win, string(b), &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: true})
+	}
+	send(frameAction{Action: "win-minimise"})
+	send(frameAction{Action: "win-toggle-maximise"})
+	send(frameAction{Action: "win-close"})
+	send(frameAction{Action: "sync-bg", Dark: true})
+	if win.minimised != 1 || win.toggledMax != 1 || win.closed != 1 || win.bg != application.NewRGB(13, 13, 14) {
+		t.Fatalf("window control dispatch = (min=%d max=%d close=%d bg=%+v)", win.minimised, win.toggledMax, win.closed, win.bg)
+	}
+
+	// Navigation finish injects the live frame snapshot from lastMenu.
+	w.syncMenus(menuSnapshot{
+		Mode:            modeWeb,
+		WebURL:          "https://mochy.example.com",
+		ExecutorEnabled: true,
+		Paired:          true,
+		ExecState:       execStateConnected,
+		CanOpenBrowser:  true,
+	})
+	win.scripts = nil
+	w.card = cardRenderState{}
+	w.onNavigationFinished(win)
+	if len(win.scripts) == 0 || !strings.Contains(win.scripts[0], `"execState":"connected"`) {
+		t.Fatalf("onNavigationFinished did not inject live snapshot: %v", win.scripts)
+	}
+
+	// Closing last window in ModeLocal hides without deleting frameToken or
+	// invoking nav-guard cleanup; closing in ModeWeb deletes frameToken and runs cleanup.
+	cleanupCalled := 0
+	w.setWindowNavGuardCleanup(win, func() { cleanupCalled++ })
+	w.mode = modeLocal
+	w.handleWindowClosing(win, false, 1, func() {}, func() {})
+	if w.windowFrameToken(win) != tok || cleanupCalled != 0 {
+		t.Fatalf("local-mode hide-on-last-close must preserve frameToken and nav guard (tok=%q cleanup=%d)", w.windowFrameToken(win), cleanupCalled)
+	}
+	w.mode = modeWeb
+	w.handleWindowClosing(win, false, 1, func() {}, func() {})
+	if w.windowFrameToken(win) != "" || cleanupCalled != 1 {
+		t.Fatalf("web-mode destroy must remove frameToken and invoke cleanup once (tok=%q cleanup=%d)", w.windowFrameToken(win), cleanupCalled)
+	}
+}
+
+func TestWindowRuntimeReadySignaledOnceAcrossRawMessageAndNavigation(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:      t.Context(),
+		mode:     modeWeb,
+		webReady: true,
+		webURL:   "https://mochy.example.com",
+		postMain: func(fn func()) { fn() },
+	}
+
+	// Case 1: A raw message arriving before onNavigationFinished (e.g. cold-start
+	// mochy:auth-login while subresources are still loading) unlocks runtimeReady
+	// immediately and subsequent navigation finish does not signal a second time.
+	win1 := &fakeAppWindow{id: 7}
+	w.registerFrameToken(win1, "frame-token-7")
+	w.handleRawMessage(win1, `{"type":"mochy:auth-login"}`, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: true})
+	if len(win1.messages) != 1 || win1.messages[0] != "wails:runtime:ready" {
+		t.Fatalf("raw message before navigation did not signal runtime ready: %v", win1.messages)
+	}
+	w.onNavigationFinished(win1)
+	w.onNavigationFinished(win1)
+	if len(win1.messages) != 1 {
+		t.Fatalf("runtime ready signaled more than once across raw message + navigations: %v", win1.messages)
+	}
+
+	// Case 2: Without a prior raw message, onNavigationFinished signals runtime
+	// ready once before injecting frame and bridge scripts.
+	win2 := &fakeAppWindow{id: 8}
+	w.registerFrameToken(win2, "frame-token-8")
+	w.onNavigationFinished(win2)
+	w.onNavigationFinished(win2)
+	if len(win2.messages) != 1 || win2.messages[0] != "wails:runtime:ready" {
+		t.Fatalf("onNavigationFinished runtime ready messages = %v, want single [wails:runtime:ready]", win2.messages)
+	}
+	if len(win2.scripts) < 2 {
+		t.Fatalf("expected frame + bridge scripts injected after runtime ready, got %d", len(win2.scripts))
+	}
+}
+
+func TestWindowsDeferredInitialURLBootstrap(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:               t.Context(),
+		mode:              modeWeb,
+		webReady:          true,
+		webURL:            "https://mochy.example.com",
+		pendingHardReload: true,
+		postMain:          func(fn func()) { fn() },
+	}
+	win := &fakeAppWindow{id: 51}
+	w.registerFrameToken(win, "tok-51")
+	w.setPendingInitialURL(win, "https://mochy.example.com")
+
+	// Updating URL before bootstrap finishes updates pendingInitialURL without
+	// calling win.SetURL prematurely (so WebView2 runs chromium.Init first).
+	w.navigateWindowURL(win, "https://mochy.example.com/updated")
+	if win.url != "" {
+		t.Fatalf("navigateWindowURL called SetURL prematurely during bootstrap: %q", win.url)
+	}
+
+	// First onNavigationFinished consumes pendingInitialURL, navigates once,
+	// and does NOT consume pendingHardReload or inject scripts into the blank bootstrap page.
+	w.onNavigationFinished(win)
+	if win.url != "https://mochy.example.com/updated" {
+		t.Fatalf("bootstrap onNavigationFinished url = %q, want updated URL", win.url)
+	}
+	if len(win.scripts) != 0 {
+		t.Fatalf("bootstrap onNavigationFinished must not inject scripts, got %d", len(win.scripts))
+	}
+	w.mu.Lock()
+	stillPendingReload := w.pendingHardReload
+	w.mu.Unlock()
+	if !stillPendingReload {
+		t.Fatal("bootstrap onNavigationFinished prematurely consumed pendingHardReload")
+	}
+
+	// Second onNavigationFinished (real page) injects scripts and consumes pendingHardReload.
+	w.onNavigationFinished(win)
+	if len(win.scripts) < 2 {
+		t.Fatalf("real page onNavigationFinished injected %d scripts, want >= 2", len(win.scripts))
+	}
+	w.mu.Lock()
+	stillPendingReload = w.pendingHardReload
+	w.mu.Unlock()
+	if stillPendingReload {
+		t.Fatal("real page onNavigationFinished did not consume pendingHardReload")
+	}
+}
+
+func TestOnNavigationCommittedInjectsChromeWithoutConsumingHardReload(t *testing.T) {
+	t.Parallel()
+	w := &windows{
+		ctx:               t.Context(),
+		mode:              modeWeb,
+		webReady:          true,
+		webURL:            "https://mochy.example.com",
+		pendingHardReload: true,
+		postMain:          func(fn func()) { fn() },
+	}
+	win := &fakeAppWindow{id: 61}
+	w.registerFrameToken(win, "tok-61")
+
+	w.onNavigationCommitted(win)
+	if len(win.messages) != 1 || win.messages[0] != "wails:runtime:ready" {
+		t.Fatalf("commit runtime ready messages = %v, want [wails:runtime:ready]", win.messages)
+	}
+	if len(win.scripts) != 1 || !strings.Contains(win.scripts[0], "__mochyUpdateDesktopFrame") {
+		t.Fatalf("commit injected scripts = %v, want [windowFrameScript]", win.scripts)
+	}
+	w.mu.Lock()
+	stillPending := w.pendingHardReload
+	w.mu.Unlock()
+	if !stillPending {
+		t.Fatal("onNavigationCommitted must not consume pendingHardReload")
+	}
+
+	w.onNavigationFinished(win)
+	if len(win.messages) != 1 {
+		t.Fatalf("runtime ready signaled again on finish: %v", win.messages)
+	}
+	w.mu.Lock()
+	stillPending = w.pendingHardReload
+	w.mu.Unlock()
+	if stillPending {
+		t.Fatal("onNavigationFinished did not consume pendingHardReload")
 	}
 }

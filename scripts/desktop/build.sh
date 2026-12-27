@@ -3,18 +3,18 @@
 # go:embed, then the desktop binary for each target, cgo-free (Wails'
 # purego backend), so any host builds every target. A darwin target
 # becomes Mochy-<arch>.app, ad-hoc signed (codesign is on macOS only), and
-# Mochy-darwin-<arch>.tar.gz holding it as Mochy.app for install.sh; a
+# Mochy-Desktop-macos-<pkg_arch>.zip holding it as Mochy.app for install.sh; a
 # windows target embeds its PE icon/manifest resources into a GUI-subsystem
-# Mochy.exe packaged as Mochy-windows-<arch>.zip for install.ps1; a linux
-# target becomes Mochy-linux-<arch>.tar.gz with a .desktop entry and icon.
-# The out-dir also gets SHA256SUMS of the packages and
-# install-desktop.sh / install-desktop.ps1; a release publishes them merged
-# with the client's (.github/workflows/release.yml). Nothing is notarized or
+# Mochy.exe packaged as Mochy-Desktop-windows-<pkg_arch>.zip for install.ps1; a
+# linux target becomes Mochy-Desktop-linux-<pkg_arch>.tar.gz with a .desktop
+# entry and icon. The out-dir also gets SHA256SUMS of the packages and
+# install-desktop.sh / install-desktop.ps1 for local folder installs; a release
+# publishes the 3 desktop packages merged with the 4 mochy-cli binaries and
+# combined SHA256SUMS (.github/workflows/release.yml). Nothing is notarized or
 # Authenticode-signed.
 # Usage: scripts/desktop/build.sh [version] [out-dir] [os/arch ...]
-# The default targets are darwin/arm64, darwin/amd64, linux/amd64,
-# linux/arm64, windows/amd64 and windows/arm64; out-dir defaults to
-# dist/desktop under the module root.
+# The default targets are darwin/arm64, linux/amd64 and windows/amd64; out-dir
+# defaults to dist/desktop under the module root.
 set -euo pipefail
 
 VERSION="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
@@ -23,7 +23,7 @@ OUT="${2:-$ROOT/dist/desktop}"
 [[ "$OUT" = /* ]] || OUT="$PWD/$OUT"
 shift $(( $# < 2 ? $# : 2 ))
 TARGETS=("$@")
-[[ ${#TARGETS[@]} -gt 0 ]] || TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64)
+[[ ${#TARGETS[@]} -gt 0 ]] || TARGETS=(darwin/arm64 linux/amd64 windows/amd64)
 BUNDLE_ID="${BUNDLE_ID:-io.github.mochyai.mochy}"
 LINUX_APP_ID=io.github.mochyai.mochy
 GO_WINRES="${GO_WINRES:-github.com/tc-hib/go-winres@v0.3.3}"
@@ -50,6 +50,8 @@ ICON="$EMBED/icon-512.png"
 for target in "${TARGETS[@]}"; do
   os="${target%/*}"
   arch="${target#*/}"
+  pkg_arch="$arch"
+  [[ "$arch" == "amd64" ]] && pkg_arch=x64
   bin="$OUT/mochy-desktop-$os-$arch"
   ldflags="-s -w -X main.version=$VERSION"
   if [[ "$os" == "windows" ]]; then
@@ -89,14 +91,20 @@ for target in "${TARGETS[@]}"; do
     fi
     stage="$(mktemp -d)"
     cp -R "$app" "$stage/Mochy.app"
-    COPYFILE_DISABLE=1 tar -C "$stage" -czf "$OUT/Mochy-darwin-$arch.tar.gz" Mochy.app
+    zip_out="$OUT/Mochy-Desktop-macos-$pkg_arch.zip"
+    rm -f "$zip_out"
+    if command -v ditto >/dev/null 2>&1; then
+      COPYFILE_DISABLE=1 ditto -c -k --keepParent "$stage/Mochy.app" "$zip_out"
+    else
+      (cd "$stage" && zip -qry "$zip_out" Mochy.app)
+    fi
     rm -rf "$stage"
     ;;
   windows)
     stage="$(mktemp -d)"
     mv "$bin" "$stage/Mochy.exe"
-    rm -f "$OUT/Mochy-windows-$arch.zip"
-    (cd "$stage" && zip -q "$OUT/Mochy-windows-$arch.zip" Mochy.exe)
+    rm -f "$OUT/Mochy-Desktop-windows-$pkg_arch.zip"
+    (cd "$stage" && zip -q "$OUT/Mochy-Desktop-windows-$pkg_arch.zip" Mochy.exe)
     rm -rf "$stage"
     ;;
   linux)
@@ -105,7 +113,7 @@ for target in "${TARGETS[@]}"; do
     mv "$bin" "$stage/mochy-desktop"
     cp scripts/desktop/mochy.desktop "$stage/$LINUX_APP_ID.desktop"
     cp "$ICON" "$stage/$LINUX_APP_ID.png"
-    COPYFILE_DISABLE=1 tar --format=ustar -C "$(dirname "$stage")" -czf "$OUT/Mochy-linux-$arch.tar.gz" mochy-desktop
+    COPYFILE_DISABLE=1 tar --format=ustar -C "$(dirname "$stage")" -czf "$OUT/Mochy-Desktop-linux-$pkg_arch.tar.gz" mochy-desktop
     rm -rf "$(dirname "$stage")"
     ;;
   *)
@@ -119,7 +127,7 @@ cp scripts/desktop/install.ps1 "$OUT/install-desktop.ps1"
 (
   cd "$OUT"
   shopt -s nullglob
-  pkgs=(*.tar.gz *.zip)
+  pkgs=(Mochy-Desktop-*.zip Mochy-Desktop-*.tar.gz)
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "${pkgs[@]}" > SHA256SUMS
   else

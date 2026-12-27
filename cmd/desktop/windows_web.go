@@ -4,19 +4,20 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type windowContentSpec struct {
-	title        string
-	pageURL      func() string // per-window URL (mints per-window local ticket or returns fixed URL)
-	html         string
-	script       string
-	singleTarget bool
-	target       application.Window
-	ensureWindow bool
-	bindCardWin  bool
+	title          string
+	pageURL        func() string // per-window URL (local ticket, remote URL, or in-memory host page)
+	beforeNavigate func(application.Window)
+	singleTarget   bool
+	target         application.Window
+	ensureWindow   bool
+	bindCardWin    bool
 }
 
 // enterLocalPending atomically transitions windows into pending ModeLocal
@@ -30,7 +31,7 @@ func (w *windows) enterLocalPending(title string) {
 	w.runs = nil
 	w.webReady = false
 	w.webURL = ""
-	w.card = cardRenderState{}
+	w.clearHostPagesLocked()
 	w.pendingHardReload = false
 	w.windowTitle = title
 	w.mu.Unlock()
@@ -57,7 +58,7 @@ func (w *windows) clearLocalTarget() {
 func (w *windows) restoreLocalView(title string) {
 	w.mu.Lock()
 	w.mode = modeLocal
-	w.card = cardRenderState{}
+	w.clearHostPagesLocked()
 	w.windowTitle = title
 	w.mu.Unlock()
 	w.post(w.firstWindow)
@@ -71,28 +72,25 @@ func (w *windows) applyOnMain(spec windowContentSpec) {
 	w.applyWindowSpecTo(w.app.Window.GetAll(), w.createWindow, spec)
 }
 
-func (w *windows) applyWindowSpecTo(all []application.Window, create func(title, u, html string) application.Window, spec windowContentSpec) {
+func (w *windows) applyWindowSpecTo(all []application.Window, create func(title, u string) application.Window, spec windowContentSpec) {
 	title := spec.title
 	if title == "" {
 		title = "Mochy"
 	}
 	if len(all) == 0 {
-		if !spec.ensureWindow {
+		if !spec.ensureWindow || spec.pageURL == nil {
 			return
 		}
-		u := ""
-		if spec.html == "" && spec.pageURL != nil {
-			u = spec.pageURL()
-		}
-		if spec.html == "" && u == "" {
+		u := spec.pageURL()
+		if u == "" {
 			return
 		}
-		win := create(title, u, spec.html)
+		win := create(title, u)
 		if win == nil {
 			return
 		}
-		if spec.html != "" && spec.script != "" {
-			win.ExecJS(spec.script)
+		if spec.beforeNavigate != nil {
+			spec.beforeNavigate(win)
 		}
 		if spec.bindCardWin {
 			w.mu.Lock()
@@ -106,18 +104,9 @@ func (w *windows) applyWindowSpecTo(all []application.Window, create func(title,
 	}
 	applyOne := func(win application.Window) {
 		win.SetTitle(title)
-		if spec.html != "" {
-			win.SetHTML(spec.html)
-			if spec.script != "" {
-				// Windows Wails v3.1.0 SetHTML uses innerHTML, which skips
-				// inline <script> tags; ExecJS runs the idempotent init script.
-				win.ExecJS(spec.script)
-			}
-			return
-		}
 		if spec.pageURL != nil {
 			if u := spec.pageURL(); u != "" {
-				win.SetURL(u)
+				w.navigateWindowURL(win, u)
 			}
 		}
 	}
@@ -137,6 +126,9 @@ func (w *windows) applyWindowSpecTo(all []application.Window, create func(title,
 				w.card.target = win
 			}
 			w.mu.Unlock()
+		}
+		if spec.beforeNavigate != nil {
+			spec.beforeNavigate(win)
 		}
 		applyOne(win)
 		win.Show()
@@ -158,7 +150,7 @@ func (w *windows) setWebMode(serverURL, title string, runs func(context.Context)
 	w.mode = modeWeb
 	w.webReady = true
 	w.webURL = serverURL
-	w.card = cardRenderState{}
+	w.clearHostPagesLocked()
 	w.pendingHardReload = false
 	w.windowTitle = title
 	w.runs = runs
@@ -176,7 +168,9 @@ func (w *windows) setWebMode(serverURL, title string, runs func(context.Context)
 	})
 }
 
-func (w *windows) finishAuthWindow(target application.Window, targetURL, html, script, title string, runs func(context.Context) (int, error)) {
+// openAuthResultURL clears any active card and navigates ONLY the targeted
+// window (or creates one focused window) to targetURL without mutating w.webURL.
+func (w *windows) openAuthResultURL(target application.Window, targetURL, title string, runs func(context.Context) (int, error), beforeNavigate func(application.Window)) {
 	w.mu.Lock()
 	if target == nil {
 		target = w.card.target
@@ -188,37 +182,42 @@ func (w *windows) finishAuthWindow(target application.Window, targetURL, html, s
 	}
 	w.mu.Unlock()
 	w.startKeepAwake()
-	if (html == "" && targetURL == "") || w.app == nil {
+	if targetURL == "" || w.app == nil {
 		return
-	}
-	var urlFn func() string
-	if targetURL != "" {
-		urlFn = func() string { return targetURL }
 	}
 	w.post(func() {
 		w.applyOnMain(windowContentSpec{
-			title:        title,
-			pageURL:      urlFn,
-			html:         html,
-			script:       script,
-			singleTarget: true,
-			target:       target,
-			ensureWindow: true,
+			title:          title,
+			pageURL:        func() string { return targetURL },
+			beforeNavigate: beforeNavigate,
+			singleTarget:   true,
+			target:         target,
+			ensureWindow:   true,
 		})
 	})
 }
 
-// openAuthResultURL clears any active card and navigates ONLY the targeted
-// window (or creates one focused window) to targetURL without mutating w.webURL.
-func (w *windows) openAuthResultURL(target application.Window, targetURL, title string, runs func(context.Context) (int, error)) {
-	w.finishAuthWindow(target, targetURL, "", "", title, runs)
+// openAuthCompletePost registers a one-time in-memory host page for the
+// auto-submitting POST form and navigates ONLY the targeted window to it so
+// handoff and verifier stay strictly in the POST body.
+func (w *windows) openAuthCompletePost(target application.Window, html, title string, runs func(context.Context) (int, error)) {
+	if html == "" {
+		return
+	}
+	w.openAuthResultURL(target, w.registerOneTimePage(html), title, runs, nil)
 }
 
-// openAuthCompletePost clears any active card and loads an auto-submitting
-// POST form into ONLY the targeted window so handoff and verifier stay in the
-// POST body without mutating w.webURL or disturbing secondary windows.
-func (w *windows) openAuthCompletePost(target application.Window, html, script, title string, runs func(context.Context) (int, error)) {
-	w.finishAuthWindow(target, "", html, script, title, runs)
+// interceptLoginNavigation filters non-main-frame and non-GET requests at the
+// WebView navigation policy boundary and delegates auth policy to controller.
+func (w *windows) interceptLoginNavigation(win application.Window, method, rawURL string, isMainFrame bool) bool {
+	if !isMainFrame || (method != "" && !strings.EqualFold(method, http.MethodGet)) {
+		return false
+	}
+	ctrl := w.ctrl
+	if ctrl == nil {
+		return false
+	}
+	return ctrl.interceptLoginNavigation(win, rawURL)
 }
 
 // ensureWebWindow opens a focused web window only when none is open, leaving
@@ -270,12 +269,14 @@ func (w *windows) execOnWebWindows(script string) {
 
 // setWebCard enters ModeWeb displaying a setup or error connection card for
 // the validated serverURL (which may be "" on setup).
-func (w *windows) setWebCard(serverURL string, cm cardMode, html, script, nonce, title string, runs func(context.Context) (int, error)) {
+func (w *windows) setWebCard(serverURL string, cm cardMode, html, nonce, title string, runs func(context.Context) (int, error)) {
 	w.mu.Lock()
 	w.mode = modeWeb
 	w.webReady = true
 	w.webURL = serverURL
-	w.card = cardRenderState{active: true, mode: cm, html: html, script: script, nonce: nonce}
+	w.oneTime = oneTimeHostPage{}
+	w.card = newCardRenderState(cm, html, nonce, false, nil)
+	cardURL := w.card.url
 	w.pendingHardReload = false
 	w.windowTitle = title
 	if runs != nil {
@@ -289,8 +290,7 @@ func (w *windows) setWebCard(serverURL string, cm cardMode, html, script, nonce,
 	w.post(func() {
 		w.applyOnMain(windowContentSpec{
 			title:        title,
-			html:         html,
-			script:       script,
+			pageURL:      func() string { return cardURL },
 			ensureWindow: true,
 		})
 	})
@@ -298,17 +298,10 @@ func (w *windows) setWebCard(serverURL string, cm cardMode, html, script, nonce,
 
 // showCardOverlay displays or updates a connection card without modifying
 // w.mode or w.webURL (so unvalidated draft URLs never overwrite w.webURL).
-func (w *windows) showCardOverlay(cm cardMode, html, script, nonce, title string, single bool, target application.Window) {
+func (w *windows) showCardOverlay(cm cardMode, html, nonce, title string, single bool, target application.Window) {
 	w.mu.Lock()
-	w.card = cardRenderState{
-		active: true,
-		mode:   cm,
-		html:   html,
-		script: script,
-		nonce:  nonce,
-		single: single,
-		target: target,
-	}
+	w.card = newCardRenderState(cm, html, nonce, single, target)
+	cardURL := w.card.url
 	w.windowTitle = title
 	w.mu.Unlock()
 	if w.app == nil {
@@ -317,8 +310,7 @@ func (w *windows) showCardOverlay(cm cardMode, html, script, nonce, title string
 	w.post(func() {
 		w.applyOnMain(windowContentSpec{
 			title:        title,
-			html:         html,
-			script:       script,
+			pageURL:      func() string { return cardURL },
 			singleTarget: single,
 			target:       target,
 			ensureWindow: true,

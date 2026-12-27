@@ -8,8 +8,8 @@ import (
 )
 
 // DefaultMachineDownloadURL is the machines.download_url default: the
-// project's latest release, whose folder holds the client binaries,
-// SHA256SUMS and install scripts (.github/workflows/release.yml).
+// project's latest release, whose folder holds the client binaries and
+// SHA256SUMS (.github/workflows/release.yml).
 const DefaultMachineDownloadURL = "https://github.com/mochyai/mochy/releases/latest/download"
 
 // machinesOf is the old machines section as user machines' options; nil
