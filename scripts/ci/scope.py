@@ -36,7 +36,16 @@ def living_doc(path):
 def prose(path):
     # The verification guide is checked by TestVerificationDocTestsExist.
     # Markdown elsewhere can be an embedded prompt or a protocol fixture.
-    if path in {"README.md", "CONTRIBUTING.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md"}:
+    if path in {
+        "README.md",
+        "README.zh-CN.md",
+        "CONTRIBUTING.md",
+        "CONTRIBUTING.zh-CN.md",
+        "SECURITY.md",
+        "SECURITY.zh-CN.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+    }:
         return True
     parent, _, name = path.rpartition("/")
     return (parent in {"docs", "docs/architecture", "docs/knowledge"}

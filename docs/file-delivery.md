@@ -1,31 +1,33 @@
-# 文件交付分级部署指南
+**English** · [简体中文](file-delivery.zh-CN.md)
 
-Mochy 把文件存储和文件交付分开配置：底层对象桶始终保持**私有**，按你的部署规模和流量需求，在四个层级里逐级升级即可，不需要数据库迁移，也不改变桌面版和单机版的本地文件逻辑。
+# Tiered File Delivery Deployment Guide
 
-| 层级 | 适用场景 | 浏览器上传/下载 | 外部模型读取附件 | 所需额外组件 |
+Mochy decouples object storage from file delivery: your underlying bucket always remains **private**, and you can step up through four delivery tiers as your traffic grows — with zero database migrations and no changes to local file handling in Desktop or Single-Node deployments.
+
+| Tier | Best For | Browser Uploads / Downloads | Upstream Model Attachment Reads | Additional Components |
 |---|---|---|---|---|
-| **L0** | 桌面、单机、小规模云端（默认） | 经 Mochy 服务端 | 内联字节（或受限于公网可达性） | 无 |
-| **L1** | 有私有 S3 兼容桶和公网 HTTPS 域名，最快直传落地 | 浏览器直连裸 S3/B2/R2 端点（5 行桶 CORS） | 应用侧 `/api/signed/model-attachment` | 无（5 行桶 CORS + `MOCHY_MODEL_ATTACHMENT_KEY`） |
-| **L2** | 希望隐藏存储厂商域名或收敛入口，使用自有域名直传 | 经自有域名可信反代直连 S3（`MOCHY_PRESIGN_PUBLIC_ORIGIN`） | 应用侧 `/api/signed/model-attachment` | Caddy / Nginx（见 `deploy/file-delivery/{caddy,nginx}`） |
-| **L3-A** | AWS S3 私有桶，希望**零边缘函数**实现永久模型直连 | 搭配 L1 或 L2 | CloudFront RSA + Trusted Key Group + S3 OAC | `deploy/file-delivery/aws-cloudfront-oac/` |
-| **L3-B** | 任意 S3 兼容私有桶，同一边缘入口承载上传下载与永久模型直连 | 边缘验签并重签回源 | `/model?token=` 无状态 EdgeHMAC（60s 回源重签） | `deploy/file-delivery/{cloudflare-worker,aws-cloudfront-edge}/` |
+| **L0** | Desktop, Single-Node, small Cloud (default) | Via Mochy server | Inline bytes (or limited by public reachability) | None |
+| **L1** | Private S3-compatible bucket + public HTTPS app origin; fastest direct transfer | Direct to raw S3/B2/R2 endpoint (5-line bucket CORS) | App-side `/api/signed/model-attachment` | None (5-line bucket CORS + `MOCHY_MODEL_ATTACHMENT_KEY`) |
+| **L2** | Hide storage vendor domains behind your own HTTPS origin | Direct to S3 via trusted custom-domain reverse proxy (`MOCHY_PRESIGN_PUBLIC_ORIGIN`) | App-side `/api/signed/model-attachment` | Caddy / Nginx (`deploy/file-delivery/{caddy,nginx}`) |
+| **L3-A** | Private AWS S3 bucket with **zero edge code** for permanent model reads | Pairs with L1 or L2 | CloudFront RSA + Trusted Key Group + S3 OAC | `deploy/file-delivery/aws-cloudfront-oac/` |
+| **L3-B** | Any S3-compatible private bucket; single edge origin for uploads, downloads & model reads | Edge signature verification + re-signed origin fetch | Stateless `/model?token=` EdgeHMAC (60s origin re-sign) | `deploy/file-delivery/{cloudflare-worker,aws-cloudfront-edge}/` |
 
-> 所有模板都在仓库的 [`deploy/file-delivery/`](../deploy/file-delivery/) 目录下，且全部支持通过 `mochy-server --check-delivery` 在 10 秒内做端到端自检。
+> Every template lives in [`deploy/file-delivery/`](../deploy/file-delivery/) and supports a 10-second end-to-end self-check via `mochy-server --check-delivery`.
 
 ---
 
-## 层级详解与配置
+## Tier Details & Configuration
 
-### L0：默认模式（零配置）
+### L0: Default Mode (Zero Config)
 
-桌面版、单机版和未配置公网交付地址的云端实例默认处于 L0。浏览器通过应用接口读写文件，模型调用时由服务端读取附件并按模型支持的方式内联提交。无需任何额外配置。
+Desktop, Single-Node, and Cloud instances without a public delivery origin start at L0. Browsers transfer files through the Mochy API, and the server reads attachments and inlines them when calling upstream models. No extra configuration is required.
 
-### L1：裸 S3 / B2 / R2 直传 + 应用侧稳定模型链接
+### L1: Direct S3 / B2 / R2 Transfers + Stable App-Side Model URLs
 
-当你的 Mochy 服务端已有公网 HTTPS 地址（`MOCHY_BASE_URL`）和私有 S3 兼容桶时，只需两步即可把浏览器上传下载分流到对象存储，同时给外部模型提供稳定的多轮附件链接：
+When your Mochy server already has a public HTTPS origin (`MOCHY_BASE_URL`) and a private S3-compatible bucket, two steps offload browser transfers to object storage while giving upstream models stable multi-turn attachment links:
 
-1. 在私有桶上配置 5 行 CORS 规则，允许你的前端来源（`https://chat.example.com`）发起 `GET`、`HEAD`、`PUT`、`OPTIONS` 以及 `Content-Type`、`Content-Length`、`x-amz-checksum-sha256`、`x-amz-meta-sha256`、`Range`、`If-Range`、`If-None-Match`、`If-Modified-Since`。
-2. 配置 `MOCHY_BLOB_URL` 与至少 32 字节的 `MOCHY_MODEL_ATTACHMENT_KEY`：
+1. Add a 5-line CORS policy on your private bucket allowing your frontend origin (`https://chat.example.com`) to send `GET`, `HEAD`, `PUT`, `OPTIONS` with headers `Content-Type`, `Content-Length`, `x-amz-checksum-sha256`, `x-amz-meta-sha256`, `Range`, `If-Range`, `If-None-Match`, and `If-Modified-Since`.
+2. Configure `MOCHY_BLOB_URL` and a `MOCHY_MODEL_ATTACHMENT_KEY` of at least 32 bytes:
 
 ```dotenv
 MOCHY_BASE_URL=https://chat.example.com
@@ -33,13 +35,13 @@ MOCHY_BLOB_URL=s3://YOUR_BUCKET?endpoint=https://s3.example.com&region=us-east-1
 MOCHY_MODEL_ATTACHMENT_KEY=<openssl rand -hex 32>
 ```
 
-开启后，浏览器直接凭短期预签名 URL 与 S3 端点交互，模型通过 `/api/signed/model-attachment?token=...` 拉取附件（支持 `HEAD`/`GET`/`Range`，查库校验对象存活与单 `file_id` 撤销状态，强制附带 `Content-Security-Policy: sandbox`、`X-Content-Type-Options: nosniff`、`Cache-Control: private, no-store`）。
+Browsers then talk directly to the S3 endpoint via short-lived presigned URLs, while models fetch attachments from `/api/signed/model-attachment?token=...` (supporting `HEAD`/`GET`/`Range`, checking database liveness and per-`file_id` revocation, and enforcing `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`, and `Cache-Control: private, no-store`).
 
-> 即使后续升级到 L3，也建议**保留** `MOCHY_MODEL_ATTACHMENT_KEY`：超过 2000px 需要动态缩放的图片、历史附件路径以及非不可变路径的文件（`NamedKey`），会自动回落到应用侧 `/api/signed/model-attachment` 安全交付，不会暴露到边缘。
+> Even after upgrading to L3, **keep** `MOCHY_MODEL_ATTACHMENT_KEY` configured: images over 2000px that require dynamic resizing, legacy attachment keys, and non-immutable paths (`NamedKey`) automatically fall back to app-side `/api/signed/model-attachment` instead of being exposed at the edge.
 
-### L2：自有域名反向代理直传 S3 + 应用侧稳定模型链接
+### L2: Custom-Domain Reverse Proxy to S3 + App-Side Model URLs
 
-在 L1 的基础上，如果你想给浏览器提供统一的自有 HTTPS 域名（不暴露底层 S3/B2/R2 端点），挂一层专用 HTTPS 反代并设置 `MOCHY_PRESIGN_PUBLIC_ORIGIN`（模型读链仍走 `/api/signed/model-attachment`）：
+Building on L1, put a dedicated HTTPS reverse proxy in front of your bucket and set `MOCHY_PRESIGN_PUBLIC_ORIGIN` to give browsers a clean custom domain without exposing vendor endpoints (model reads continue through `/api/signed/model-attachment`):
 
 ```dotenv
 MOCHY_BASE_URL=https://chat.example.com
@@ -48,22 +50,22 @@ MOCHY_PRESIGN_PUBLIC_ORIGIN=https://files.example.com
 MOCHY_MODEL_ATTACHMENT_KEY=<openssl rand -hex 32>
 ```
 
-直接使用仓库里的最小模板：
+Ready-to-use minimal templates:
 
-- **Caddy**：[`deploy/file-delivery/caddy/Caddyfile`](../deploy/file-delivery/caddy/Caddyfile)
-- **Nginx**：[`deploy/file-delivery/nginx/files.conf`](../deploy/file-delivery/nginx/files.conf)
+- **Caddy**: [`deploy/file-delivery/caddy/Caddyfile`](../deploy/file-delivery/caddy/Caddyfile)
+- **Nginx**: [`deploy/file-delivery/nginx/files.conf`](../deploy/file-delivery/nginx/files.conf)
 
-关键护栏（模板已内置）：
+Built-in safety guardrails in both templates:
 
-1. 固定上游地址并校验上游 TLS，回源时恢复 SDK 实际签名的 `Host`（路径式为 `s3.example.com`，虚拟主机式为 `bucket.s3.example.com`），绝不用客户端 `Host` 选上游。
-2. 禁用缓冲与缓存，剥离 `Cookie`/`Authorization`，原样保留路径转义、查询串与 `Range` 头。
-3. 响应统一加 `Content-Security-Policy: sandbox` 和 `X-Content-Type-Options: nosniff`，访问日志过滤完整 URI 与认证头（避免记录签名令牌）。
+1. Fixed upstream with verified TLS, restoring the exact `Host` signed by the SDK (`s3.example.com` for path-style, `bucket.s3.example.com` for virtual-hosted) — never routing by client `Host`.
+2. Buffering and caching disabled, `Cookie`/`Authorization` stripped, percent-encoded paths, query strings, and `Range` headers forwarded untouched.
+3. Responses include `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`, and access logs exclude full URIs and auth headers so signed tokens are never logged.
 
-### L3-A：零函数边缘交付（CloudFront RSA + S3 OAC）
+### L3-A: Zero-Code Edge Delivery (CloudFront RSA + S3 OAC)
 
-如果你的对象存储在 Amazon S3（或支持 CloudFront OAC 的私有桶），并且不想维护任何边缘代码，使用 CloudFront 原生签名 URL + OAC：
+If your files live in Amazon S3 (or a private bucket compatible with CloudFront OAC) and you prefer zero custom edge code, use native CloudFront signed URLs with OAC:
 
-1. 生成一对**恰好 2048 位**的 RSA 密钥（AWS CloudFront 及 Mochy `WithModelEdge` 均要求精确 2048-bit RSA）：
+1. Generate an **exact 2048-bit** RSA key pair (required by both AWS CloudFront and Mochy `WithModelEdge`):
 
    ```sh
    openssl genrsa -out model-edge-private.pem 2048
@@ -71,41 +73,41 @@ MOCHY_MODEL_ATTACHMENT_KEY=<openssl rand -hex 32>
    chmod 0600 model-edge-private.pem
    ```
 
-2. 用 [`deploy/file-delivery/aws-cloudfront-oac/template.yaml`](../deploy/file-delivery/aws-cloudfront-oac/template.yaml) 部署 CloudFormation 栈（需在 `us-east-1` 准备好 ACM 证书），并按模板末尾注释为私有 S3 桶同时授予该分发 `s3:GetObject`（`${BucketArn}/${KeyPrefix}u/*`）和 `s3:ListBucket`（`${BucketArn}`，确保已删除对象返回 `404` 而非 `403`）。
-   - 该模板使用自定义 `OriginRequestPolicy`（仅放行 `response-content-type`、`response-content-disposition`）和自定义 `ResponseHeadersPolicy`（附加 `CSP: sandbox` 与 `nosniff`），适用于标准按量计费 CloudFront（不兼容 CloudFront Free 固定套餐）。
-3. 在 Mochy 服务端配置栈输出的 `PublicKeyId` 与私钥文件：
+2. Deploy [`deploy/file-delivery/aws-cloudfront-oac/template.yaml`](../deploy/file-delivery/aws-cloudfront-oac/template.yaml) via CloudFormation (requires an ACM certificate in `us-east-1`), and grant the distribution both `s3:GetObject` (`${BucketArn}/${KeyPrefix}u/*`) and `s3:ListBucket` (`${BucketArn}`, so deleted objects return `404` instead of `403`) per the template's comments.
+   - This template uses custom `OriginRequestPolicy` (forwarding only `response-content-type` and `response-content-disposition`) and `ResponseHeadersPolicy` (`CSP: sandbox` and `nosniff`), targeting standard PAYG CloudFront (not compatible with CloudFront Free flat-rate plans).
+3. Configure the stack's `PublicKeyId` and private key file on Mochy:
 
    ```dotenv
    MOCHY_MODEL_EDGE_MODE=cloudfront_rsa
    MOCHY_MODEL_EDGE_ORIGIN=https://model-files.example.com
    MOCHY_MODEL_EDGE_KEY_ID=<Stack Output PublicKeyId>
    MOCHY_MODEL_EDGE_KEY_FILE=/etc/mochy/model-edge-private.pem
-   # 可选：签名时间桶（环境变量用 Go duration，默认 168h，最小 2h）
+   # Optional: signature time bucket (Go duration in env, default 168h, min 2h)
    MOCHY_MODEL_EDGE_TIME_BUCKET=168h
    ```
 
-### L3-B：无状态 EdgeHMAC 边缘交付（任意 S3 兼容私有桶）
+### L3-B: Stateless EdgeHMAC Delivery (Any S3-Compatible Private Bucket)
 
-如果你使用任意 S3 兼容服务（R2、AWS S3、自建 MinIO/RustFS 等），希望用同一个自定义域名同时承载短期预签名上传下载（`/<bucket>/*`）与永久模型读链（`/model?token=`），选用 `L3-B`：
+For any S3-compatible service (R2, AWS S3, self-hosted MinIO/RustFS, etc.) when you want a single custom domain serving both short-lived presigned uploads/downloads (`/<bucket>/*`) and permanent model reads (`/model?token=`):
 
-- **Cloudflare Worker**：[`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/)（含 `worker.js`、`wrangler.toml.example`、`worker.test.mjs`）
-- **AWS CloudFront + Lambda@Edge**（支持 Free 套餐与 PAYG，参数化任意 `s3Endpoint`，通过 `--write-handler` 导出函数包并经 `S3Bucket`/`S3Key` 部署以避开 CloudFormation 4 KiB 内联限制）：[`deploy/file-delivery/aws-cloudfront-edge/`](../deploy/file-delivery/aws-cloudfront-edge/)
+- **Cloudflare Worker**: [`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/) (`worker.js`, `wrangler.toml.example`, `worker.test.mjs`)
+- **AWS CloudFront + Lambda@Edge** (supports both Free and PAYG plans with any parameterized `s3Endpoint`; exports the handler bundle via `--write-handler` and deploys via `S3Bucket`/`S3Key` to avoid CloudFormation's 4 KiB inline limit): [`deploy/file-delivery/aws-cloudfront-edge/`](../deploy/file-delivery/aws-cloudfront-edge/)
 
-**前提条件：** `L3-B` 要求使用**静态** S3 `AccessKey`/`SecretKey`（不支持 STS 临时会话令牌 `SessionToken`）且 `MOCHY_BLOB_URL` 启用路径式访问（`use_path_style=true`）。
+**Prerequisites:** `L3-B` requires **static** S3 `AccessKey`/`SecretKey` credentials (no STS `SessionToken`) and path-style addressing (`use_path_style=true`) in `MOCHY_BLOB_URL`.
 
-配置 Mochy 服务端环境变量（非敏感项也可写入配置文件 `storage:` 段）：
+Configure Mochy via environment variables (non-secret values can also go under `storage:` in YAML):
 
 ```dotenv
 MOCHY_BLOB_URL=s3://mochy-bucket?endpoint=https://s3.example.com&region=us-east-1&use_path_style=true
-# 如需对象前缀，使用查询参数 prefix=prod/（不要写成 s3://mochy-bucket/prod）
+# For an object prefix, pass ?prefix=prod/ (do not write s3://mochy-bucket/prod)
 MOCHY_PRESIGN_ENDPOINT=https://files.example.com
 MOCHY_MODEL_EDGE_MODE=hmac
 MOCHY_MODEL_EDGE_ORIGIN=https://files.example.com
 MOCHY_MODEL_EDGE_KEY_ID=k1
-MOCHY_MODEL_EDGE_KEY=<与边缘 modelReadKeys.k1 相同的 >=32 字节随机密钥>
+MOCHY_MODEL_EDGE_KEY=<same >=32-byte random secret as edge modelReadKeys.k1>
 ```
 
-对应 YAML `storage:` 非敏感字段：
+Equivalent non-secret YAML `storage:` fields:
 
 ```yaml
 storage:
@@ -114,68 +116,68 @@ storage:
   model_edge_mode: "hmac"          # "" | "off" | "hmac" | "cloudfront_rsa"
   model_edge_origin: "https://files.example.com"
   model_edge_key_id: "k1"
-  model_edge_time_bucket: 604800   # 仅 cloudfront_rsa 使用，YAML 单位为秒；环境变量用 Go duration（如 168h）
+  model_edge_time_bucket: 604800   # cloudfront_rsa only; seconds in YAML, Go duration (e.g. 168h) in env
 ```
 
-> 密钥 `MOCHY_MODEL_EDGE_KEY`（或路径 `MOCHY_MODEL_EDGE_KEY_FILE`）只从环境变量读取，不写入 YAML 配置文件，也不出现在命令行参数中。若使用本地文件存储（非 `s3://`）时设置了 `model_edge_mode`，服务端会拒绝启动。
+> Secrets (`MOCHY_MODEL_EDGE_KEY` or `MOCHY_MODEL_EDGE_KEY_FILE`) are read exclusively from environment variables — never YAML config or CLI flags. Setting `model_edge_mode` with local file storage (non-`s3://`) refuses startup.
 >
-> **Docker Compose 透传提示：** 仓库示例 [`docs/compose.yaml`](compose.yaml) 已通过 `env_file: ../configs/cloud.env` 自动导入整份环境文件；若你使用自定义 `docker-compose.yml` 且仅以 `environment:` 白名单透传变量，请同步在 `services.mochy.environment`（或 `docker-compose.override.yml`）中透传 `MOCHY_MODEL_ATTACHMENT_KEY` 及 `MOCHY_MODEL_EDGE_{MODE,ORIGIN,KEY_ID,KEY,KEY_FILE,TIME_BUCKET}`。
+> **Docker Compose note:** [`docs/compose.yaml`](compose.yaml) imports the entire `configs/cloud.env` via `env_file`. If your custom `docker-compose.yml` uses an explicit `environment:` allowlist, pass through `MOCHY_MODEL_ATTACHMENT_KEY` and `MOCHY_MODEL_EDGE_{MODE,ORIGIN,KEY_ID,KEY,KEY_FILE,TIME_BUCKET}`.
 
 ---
 
-## Cloudflare R2 特别说明（不要用 R2 Custom Domain）
+## Cloudflare R2 Notes (Do Not Enable R2 Custom Domains)
 
-1. **R2 预签名 URL 只在 S3 API 端点有效：** Cloudflare R2 的 SigV4 预签名链接只能请求 S3 API 端点（`https://<account>.r2.cloudflarestorage.com`，`region=auto`，`use_path_style=true`），**不支持**对 R2 Custom Domain 验证 SigV4 签名。
-2. **不要直接给私有附件桶开启 R2 Custom Domain：** R2 Custom Domain 会把整个桶暴露为公开可读地址，绕过签名校验，破坏私有桶隔离。
-3. **正确用法：** 保持 R2 桶**完全私有**，在 L1 直接对 S3 API 端点配置 CORS，在 L2 用反代指向 S3 API 端点，或在 L3-B 部署 [`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/) 指向 R2 S3 API 端点。
-
----
-
-## 安全不变量与已知权衡
-
-所有 L3 模板与服务端代码共同守住以下边界：
-
-1. **只暴露严格不可变对象键：** 边缘 `/model` 仅放行匹配 `^u/[^/]+/o/[A-Za-z0-9_-]+$` 的路径（如有 `prefix=` 先剥离前缀），拒绝历史 `files/`、`images/uploaded/`、路径穿越（`..`、`\`、控制字符）以及可复用路径（`NamedKey`，如 `u/<owner>/docs/report.pdf`），一律返回 `403`。服务端同时保证 `NamedKey` 永远不会落入 4 段 `u/<owner>/o/<id>` 命名空间。
-2. **禁止 302 跳转：** 边缘直接流式回源并返回 `200`/`206`，避免模型提供商抓取 302 失败。
-3. **沙箱与防嗅探响应头（及 CloudFront Free `>=400` 说明）：** 全部正常对象响应强制带 `Content-Security-Policy: sandbox`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与 `Cache-Control: private, no-store`。
-   - **CloudFront Free 套餐说明：** CloudFront Free 不允许挂载自定义 `ResponseHeadersPolicy`，且 CloudFront 在上游返回 `>=400` 时不执行 `viewer-response` 函数；因此在 Free 套餐下，上游返回的 `>=400` 错误响应带有 AWS 托管策略的 `X-Content-Type-Options: nosniff` 但不含 `Content-Security-Policy: sandbox`（Lambda@Edge 自身生成的 `403`/`405`/`503` 与所有 `<400` 对象响应均带 `CSP: sandbox`）。使用 `aws-cloudfront-edge` 的 `--pricing-plan PAYG` 模式会自动创建自定义 `ResponseHeadersPolicy`，覆盖全部状态码。
-4. **删后即 404 与 `Copy` 共享对象权衡：** 边缘关闭对象缓存（`CachingDisabled`），单副本对象在桶内删除后立刻返回 `404`。需注意无状态撤销的一个权衡：如果用户在 `space:/` 中对文件执行过 `Copy`，使两个逻辑 `file_id` 共享同一个 `object_id`，仅删除其中一个副本时底层对象仍为另一存活副本保留，此前签发给该 `object_id` 的无状态 L3 链接在**全部副本都被删除前**仍可读（精确到单个 `file_id` 的即时撤销需依赖有状态的 L1/L2 `/api/signed/model-attachment`）。
-5. **查询参数严格收敛与日志脱敏：** `/model` 在 `viewer-request` 与 `origin-request` 两层均仅允许单个 `token` 参数，任何 `X-Amz-*` 或 `response-content-*` 注入直接 `403`；服务端日志自动对 `?token=`、`Signature=`、`X-Amz-Signature=` 脱敏。
+1. **R2 presigned URLs work only against the S3 API endpoint:** Cloudflare R2 verifies SigV4 signatures only on `https://<account>.r2.cloudflarestorage.com` (`region=auto`, `use_path_style=true`), **not** on R2 Custom Domains.
+2. **Never attach an R2 Custom Domain to a private attachment bucket:** R2 Custom Domains make the entire bucket publicly readable, bypassing signature checks and breaking tenant isolation.
+3. **Recommended setup:** Keep the R2 bucket **completely private**. Use CORS on the S3 API endpoint for L1, proxy to the S3 API endpoint for L2, or deploy [`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/) targeting the R2 S3 API endpoint for L3-B.
 
 ---
 
-## 双 `kid` 零停机轮换与秒级回退
+## Security Invariants & Known Trade-Offs
 
-### `L3-B` 双 `kid` 轮换
+All L3 templates and server code jointly enforce:
 
-1. **先扩边缘密钥集：** 在边缘配置（Cloudflare Worker `MODEL_READ_KEYS` 或 AWS Secrets Manager `modelReadKeys`）中**保留旧 `k1`，新增 `k2`**，部署并确认边缘生效。
-2. **切换服务端签发密钥：** 将 `MOCHY_MODEL_EDGE_KEY_ID` 改为 `k2`、`MOCHY_MODEL_EDGE_KEY` 改为 `k2` 的值，重启服务端并跑一遍 `mochy-server --check-delivery`。
-3. **到期后移除旧 `k1`：** 过渡窗口内 `k1` 与 `k2` 同时可读；确认历史会话不再需要旧链接后，从边缘密钥集移除 `k1` 并重新部署。
-
-### `L3-A` Trusted Key Group 轮换
-
-1. 生成新的 2048-bit RSA 密钥对，在 CloudFront 新增第二把 `PublicKey` 并加入同一个 `KeyGroup`（两把公钥并行生效）。
-2. 将服务端 `MOCHY_MODEL_EDGE_KEY_ID` 和 `MOCHY_MODEL_EDGE_KEY_FILE` 切换到新密钥并重启，跑 `mochy-server --check-delivery` 验证。
-3. 等待超过 **`TimeBucket + grace`**（默认 `168h` 时间桶 + 1 天缓冲窗口，建议等待 **> 9 天**）让旧链接自然过期后，再从 `KeyGroup` 移除旧公钥。
-
-### 秒级回退到 L2
-
-在环境变量中设置 `MOCHY_MODEL_EDGE_MODE=off`（或 `none`，不区分大小写；可直接覆盖 YAML 中的 `storage.model_edge_mode`，且启动时不会读取 `MOCHY_MODEL_EDGE_KEY_FILE`）并重启服务端，模型附件会立刻切回 L2/L1（保留 `MOCHY_MODEL_ATTACHMENT_KEY`），浏览器上传下载不受影响，无需改动边缘栈或数据库。
+1. **Strictly immutable object keys only:** Edge `/model` accepts only paths matching `^u/[^/]+/o/[A-Za-z0-9_-]+$` (after stripping any `prefix=`). Legacy `files/`, `images/uploaded/`, traversal sequences (`..`, `\`, control chars), and mutable paths (`NamedKey`, e.g., `u/<owner>/docs/report.pdf`) return `403`. The server guarantees `NamedKey` never collides with the 4-segment `u/<owner>/o/<id>` namespace.
+2. **No `302` redirects:** Edge nodes stream directly from origin with `200`/`206` so upstream model fetchers never fail on redirect chains.
+3. **Sandbox & anti-sniffing headers (and CloudFront Free `>=400` caveat):** Normal object responses always include `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: private, no-store`.
+   - **CloudFront Free plan caveat:** CloudFront Free does not permit custom `ResponseHeadersPolicy` and skips `viewer-response` functions when the origin returns `>=400`. On Free plans, origin `>=400` responses carry AWS's managed `X-Content-Type-Options: nosniff` without `Content-Security-Policy: sandbox` (all `<400` object responses and Lambda@Edge-generated `403`/`405`/`503` responses still include `CSP: sandbox`). Deploying `aws-cloudfront-edge` with `--pricing-plan PAYG` attaches a custom `ResponseHeadersPolicy` covering every status code.
+4. **Immediate `404` on delete & `Copy` deduplication trade-off:** Edge caching is disabled (`CachingDisabled`), so deleting a single-reference object immediately returns `404`. Note the trade-off of stateless revocation: if a user copies a file in `space:/` so two logical `file_id`s share one `object_id`, deleting one copy leaves the backing object alive for the other copy, meaning an existing stateless L3 URL for that `object_id` stays readable until **all copies are deleted** (strict per-`file_id` instant revocation requires stateful L1/L2 `/api/signed/model-attachment`).
+5. **Strict query allowlisting & log redaction:** `/model` allows only a single `token` query parameter at both `viewer-request` and `origin-request` (any injected `X-Amz-*` or `response-content-*` returns `403`), and server logs automatically redact `?token=`, `Signature=`, and `X-Amz-Signature=`.
 
 ---
 
-## 10 秒端到端自检（`--check-delivery`）
+## Zero-Downtime Dual-`kid` Rotation & Instant Fallback
 
-配置好 S3 与任意层级的交付地址后，直接用相同的环境变量/配置文件运行（无需连接业务数据库）：
+### `L3-B` Dual-`kid` Rotation
+
+1. **Expand edge keys first:** In your edge config (Cloudflare Worker `MODEL_READ_KEYS` or AWS Secrets Manager `modelReadKeys`), **keep `k1` and add `k2`**, then deploy and verify.
+2. **Switch server signing key:** Point `MOCHY_MODEL_EDGE_KEY_ID` to `k2` and `MOCHY_MODEL_EDGE_KEY` to `k2`'s secret, restart Mochy, and run `mochy-server --check-delivery`.
+3. **Retire `k1` later:** Both `k1` and `k2` validate during the overlap window. Once older sessions no longer need `k1` links, remove `k1` from the edge key map and redeploy.
+
+### `L3-A` Trusted Key Group Rotation
+
+1. Generate a new 2048-bit RSA key pair, register a second CloudFront `PublicKey`, and add it to the same `KeyGroup` so both keys validate concurrently.
+2. Point `MOCHY_MODEL_EDGE_KEY_ID` and `MOCHY_MODEL_EDGE_KEY_FILE` to the new key, restart Mochy, and run `mochy-server --check-delivery`.
+3. Wait longer than **`TimeBucket + grace`** (default `168h` bucket + 1-day grace — wait **> 9 days**) for older links to expire naturally before removing the old public key from the `KeyGroup`.
+
+### Instant Fallback to L2
+
+Set `MOCHY_MODEL_EDGE_MODE=off` (or `none`, case-insensitive — overrides `storage.model_edge_mode` in YAML and skips reading `MOCHY_MODEL_EDGE_KEY_FILE` on startup) and restart Mochy. Model attachments immediately fall back to L2/L1 (via `MOCHY_MODEL_ATTACHMENT_KEY`) while browser transfers keep working untouched.
+
+---
+
+## 10-Second End-to-End Self-Check (`--check-delivery`)
+
+Once S3 and any delivery tier are configured, run with the same environment/config (no application database connection required):
 
 ```sh
 ./server --check-delivery
 ```
 
-自检会在 10 秒内自动完成以下 5 步，并在退出前通过 `defer` 清理探针对象（即使中途失败也会执行清理）：
+The self-check completes 5 checks within 10 seconds and always cleans up its probe object via `defer` (even on failure):
 
-1. 对预签名上传地址发起 `OPTIONS` CORS 预检（校验 `200`/`204`、`Access-Control-Allow-Origin`、`Allow-Methods` 含 `PUT`、`Allow-Headers` 覆盖非简单签名头）；
-2. 带 `Origin` 头用预签名 `PUT` 上传一个 1×1 PNG 探针附件（验证 `200` 与 `Access-Control-Allow-Origin`）；
-3. 验证浏览器预签名 `GET`（`200` 且字节一致 + CORS）、`Range: bytes=0-15`（`206`，16 字节）与越界 `Range`（`416`）；
-4. 启用了 `L3` 边缘交付时，验证边缘模型链接 `HEAD`（`200`、`Content-Type: image/png`、精确 `Content-Length`、`Content-Security-Policy` 含 `sandbox`、零 `3xx` 跳转）与 `GET`（`200` 且字节一致、零 `3xx` 跳转）；未启用 `L3` 时自动跳过并标记 `model_edge_skipped`；
-5. 删除探针对象并验证删后预签名 `GET`（以及 `L3` 模式下的边缘 `HEAD`/`GET`）立即返回 `404`。
+1. Sends an `OPTIONS` CORS preflight to the presigned upload URL (verifies `200`/`204`, `Access-Control-Allow-Origin`, `PUT` in `Allow-Methods`, and non-simple signed headers in `Allow-Headers`);
+2. Uploads a 1×1 PNG probe via presigned `PUT` with an `Origin` header (verifies `200` and `Access-Control-Allow-Origin`);
+3. Verifies browser presigned `GET` (`200`, byte-exact + CORS), `Range: bytes=0-15` (`206`, 16 bytes), and out-of-bounds `Range` (`416`);
+4. When `L3` edge delivery is enabled, verifies edge `HEAD` (`200`, `Content-Type: image/png`, exact `Content-Length`, `Content-Security-Policy` containing `sandbox`, zero `3xx` redirects) and `GET` (`200`, byte-exact, zero `3xx` redirects); otherwise skips cleanly with `model_edge_skipped`;
+5. Deletes the probe object and confirms subsequent presigned `GET` (and edge `HEAD`/`GET` in `L3` mode) immediately return `404`.
