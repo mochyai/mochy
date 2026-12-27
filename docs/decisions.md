@@ -514,6 +514,12 @@
 前端从可选的 `web/src/extensions/deployment/index.ts` 读取布局和各页面独立的操作区。
 仅当能力响应的 `extensions` 包含入口声明的标识时才挂载，内置能力开关不参与匹配。
 
+- **受保护的部署扩展接缝名单**：以下入口属于对外扩展契约，在默认构建未接入任何外部扩展实现时仍须保持导出形态稳定，不得作为单实现或未接线死代码删改或折叠：
+  - `internal/host/wire/extension.go`（`Options.Extension`、`ExtensionDeps` 等服务端装配接缝）
+  - `internal/environment/app/access.go`（`SandboxGate` 沙箱准入接缝）
+  - `internal/usage/app/credit.go`、`internal/usage/app/debit.go`（同事务入账与扣减接缝）
+  - `web/src/extensions/ui.ts`（前端可选部署扩展挂载入口，对接 `web/src/extensions/deployment/index.ts`）
+
 - POST /api/admin/channels/{id}/credits 只允许管理员对配置了初始余额的渠道入账。
   id 是完整渠道键。请求传 credit_id、owner、amount_micro、reason，返回 balance_micro 和 applied。
   同一凭据重试只核对账号、渠道和金额。首次建行加上初始赠额，后续只加实际金额。
@@ -533,8 +539,8 @@
   - 桌面端受管记忆目录采用 `os.Root` 禁软链与原子 `Link`/`Rename` 替换例外，不承诺保留原有硬链接；宿主机整机断电受 SQLite `WAL + synchronous=NORMAL` 与 NTFS 目录句柄 `FlushFileBuffers` 权限限制，保证进程崩溃级精确一致性而不声称硬件级 2PC。
   - 计划内回滚前需经历排空冻结收尾；曾在 `N` 上完成 `Reset` 且尚未在 `N` 上续聊过的旧会话，回滚 `N-1` 期间会沿用 `N-1` 原生冻结行为，升回 `N` 首轮即由 `memory_epoch_anchors` 自动触发 rebake。
 - **何时重新考虑**：若未来桌面与云端需要自动多端文件同步，应单独设计带冲突解决的同步协议，仍保持 `FileTree` 边界与代次围栏契约不变。
-- `wire.ExtensionDeps` 提供同事务的 `Credit.In` 和 `Debit.In`。扣减由调用方保证幂等，锁定已有余额后最多扣到零，
-  余额已透支时归零并返回实扣零。没有余额记录时不创建也不消耗首次赠额。一次扣减最多两条 SQL。
+- `wire.ExtensionDeps` 提供同事务的 `Credit.In` 和 `Debit.In`。扣减由调用方保证幂等，锁定已有余额后最多扣到零；
+  余额为零或已呈负值欠费时不扣减、原样保留负余额欠费并返回实扣零。没有余额记录时不创建也不消耗首次赠额。一次扣减最多两条 SQL。
 - 配有沙箱时，账号未获准不会触发单台电脑自动选择。已有沙箱焦点保持原位并报 sandbox_locked。
   没有焦点时只能使用会话已挂载或用户选定的默认电脑。需要预测执行环境时复用当前读取快照核对准入，纯聊天不查。
   电脑单独执行不查准入，需要展示已挂载工作区时按当前权限过滤。终端随 25 秒心跳、预览随 30 秒授权检查复核沙箱准入。
