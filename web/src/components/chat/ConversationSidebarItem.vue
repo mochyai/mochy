@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { Pin } from '@/shared/icons'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import type { Conversation } from '@/features/chat'
@@ -49,12 +50,15 @@ const rowHeightRem = computed(() =>
 const smallAvatar = computed(() => !!props.compact || !!props.nested)
 // One line of text: a compact row, or a nested one, which shows its preview alone.
 const oneLine = computed(() => !!props.compact || !!props.nested)
-const preview = computed(() => props.conversation.lastMessage?.content || '还没有消息')
+const preview = computed(
+  () => props.conversation.lastMessage?.content || t('chatUi.sidebar.noMessagesYet')
+)
 const formerTitle = computed(() => matchedFormerTitle(props.conversation, props.searchQuery))
 const rowTooltip = computed(() => {
   if (props.nested) return preview.value
   const title = conversationTitle(props.conversation)
-  if (props.compact && formerTitle.value) return `${title}（曾用名：${formerTitle.value}）`
+  if (props.compact && formerTitle.value)
+    return t('chatUi.sidebar.formerTitleInline', { title, former: formerTitle.value })
   return props.collapsed || props.compact ? title : undefined
 })
 const preferences = usePreferenceStore()
@@ -69,7 +73,9 @@ const showStatus = computed(() =>
   props.activity?.running ? !preferences.conversationRunningHalo : !!props.activity?.has_unread
 )
 const subagentLabel = computed(() =>
-  props.starter ? `子任务 · 由「${props.starter}」启动` : '子任务'
+  props.starter
+    ? t('chatUi.sidebar.subagentStarter', { starter: props.starter })
+    : t('chatUi.sidebar.subagent')
 )
 const setItemEnterDelay = (el: Element) => {
   if (props.skipEnterAnimation || !window.matchMedia('(max-width: 767.98px)').matches) return
@@ -108,8 +114,8 @@ const clearTransitionDelay = (el: Element) => {
           v-if="showRunningHalo"
           class="avatar-running-halo"
           role="status"
-          aria-label="运行中"
-          title="运行中"
+          :aria-label="t('chatUi.sidebar.running')"
+          :title="t('chatUi.sidebar.running')"
         />
         <div class="conversation-avatar-icon">
           <ModelAvatar
@@ -127,8 +133,10 @@ const clearTransitionDelay = (el: Element) => {
           <span
             v-if="showStatus"
             class="flex h-3 w-3 items-center justify-center"
-            :title="activity?.running ? '运行中' : '未读'"
-            :aria-label="activity?.running ? '运行中' : '未读'"
+            :title="activity?.running ? t('chatUi.sidebar.running') : t('chatUi.sidebar.unread')"
+            :aria-label="
+              activity?.running ? t('chatUi.sidebar.running') : t('chatUi.sidebar.unread')
+            "
             role="status"
           >
             <svg
@@ -176,18 +184,22 @@ const clearTransitionDelay = (el: Element) => {
                 class="shrink-0 rounded-sm bg-fill-2 px-1 py-0.5 text-meta font-normal leading-none text-ink-2"
                 :title="subagentLabel"
               >
-                子任务
+                {{ t('chatUi.sidebar.subagent') }}
               </span>
               <span class="min-w-0 truncate">{{ conversationTitle(conversation) }}</span>
               <span
                 v-if="compact && formerTitle"
                 class="min-w-0 shrink truncate text-xs font-normal text-ink-3"
               >
-                曾用名：{{ formerTitle }}
+                {{ t('chatUi.sidebar.formerTitlePrefix', { former: formerTitle }) }}
               </span>
             </div>
             <p v-if="!compact" class="truncate text-xs leading-4 text-ink-2">
-              {{ formerTitle ? `曾用名：${formerTitle}` : preview }}
+              {{
+                formerTitle
+                  ? t('chatUi.sidebar.formerTitlePrefix', { former: formerTitle })
+                  : preview
+              }}
             </p>
           </div>
           <div
@@ -206,8 +218,10 @@ const clearTransitionDelay = (el: Element) => {
                 'col-start-2 row-start-2 justify-self-end': !oneLine && !line,
                 'col-start-1 row-start-2 justify-self-end': !oneLine && line,
               }"
-              :title="activity?.running ? '运行中' : '未读'"
-              :aria-label="activity?.running ? '运行中' : '未读'"
+              :title="activity?.running ? t('chatUi.sidebar.running') : t('chatUi.sidebar.unread')"
+              :aria-label="
+                activity?.running ? t('chatUi.sidebar.running') : t('chatUi.sidebar.unread')
+              "
               role="status"
             >
               <svg
@@ -233,7 +247,7 @@ const clearTransitionDelay = (el: Element) => {
                 'pin-insert': pinAnimating,
               }"
               role="img"
-              aria-label="已置顶"
+              :aria-label="t('chatUi.sidebar.pinned')"
             >
               <Pin class="conversation-pin h-3 w-3" />
             </span>

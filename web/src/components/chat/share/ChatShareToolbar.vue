@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import { Copy, Download, Loader2, Moon, Sun } from '@/shared/icons'
 import type { ShareSaveState } from '@/features/chat/share/useShareImageExport'
 import ShareCheckMark from '../ShareCheckMark.vue'
@@ -38,11 +39,13 @@ const emit = defineEmits<{
           class="chat-share-action-button chat-share-check-button flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
           :class="allSelected ? 'chat-share-check-button--selected' : ''"
           :disabled="!hasMessages"
-          :aria-label="allSelected ? '取消全选消息' : '全选消息'"
+          :aria-label="
+            allSelected ? t('chatUi.shareBar.deselectAllAria') : t('chatUi.shareBar.selectAllAria')
+          "
           @click="emit('toggle-all')"
         >
           <ShareCheckMark :checked="allSelected" />
-          {{ allSelected ? '取消全选' : '全选' }}
+          {{ allSelected ? t('chatUi.shareBar.deselectAll') : t('chatUi.shareBar.selectAll') }}
         </button>
         <button
           v-if="hasRetries"
@@ -54,11 +57,11 @@ const emit = defineEmits<{
           @click="emit('toggle-retries')"
         >
           <ShareCheckMark :checked="showRetries" />
-          重试信息
+          {{ t('chatUi.shareBar.retries') }}
         </button>
         <div
           class="chat-share-theme-segment flex h-9 items-center rounded-lg border p-0.5"
-          aria-label="截图主题"
+          :aria-label="t('chatUi.shareBar.themeAria')"
         >
           <button
             type="button"
@@ -66,11 +69,11 @@ const emit = defineEmits<{
             class="chat-share-theme-button flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-ink-2 transition-colors duration-150 hover:text-ink"
             :class="theme === 'light' ? 'chat-share-theme-button--active' : ''"
             :aria-pressed="theme === 'light'"
-            aria-label="截图使用白天模式"
+            :aria-label="t('chatUi.shareBar.lightAria')"
             @click="emit('set-theme', 'light')"
           >
             <Sun class="h-3.5 w-3.5" />
-            白天
+            {{ t('chatUi.shareBar.light') }}
           </button>
           <button
             type="button"
@@ -78,11 +81,11 @@ const emit = defineEmits<{
             class="chat-share-theme-button flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-ink-2 transition-colors duration-150 hover:text-ink"
             :class="theme === 'dark' ? 'chat-share-theme-button--active' : ''"
             :aria-pressed="theme === 'dark'"
-            aria-label="截图使用夜间模式"
+            :aria-label="t('chatUi.shareBar.darkAria')"
             @click="emit('set-theme', 'dark')"
           >
             <Moon class="h-3.5 w-3.5" />
-            夜间
+            {{ t('chatUi.shareBar.dark') }}
           </button>
         </div>
       </div>
@@ -105,7 +108,7 @@ const emit = defineEmits<{
         >
           <Loader2 v-if="exportState === 'rendering'" class="h-4 w-4 animate-spin" />
           <Copy v-else class="h-4 w-4" />
-          复制 JPG
+          {{ t('chatUi.shareBar.copyJpg') }}
         </button>
         <button
           type="button"
@@ -116,7 +119,7 @@ const emit = defineEmits<{
         >
           <Loader2 v-if="exportState === 'rendering'" class="h-4 w-4 animate-spin" />
           <Download v-else class="h-4 w-4" />
-          下载 JPG
+          {{ t('chatUi.shareBar.downloadJpg') }}
         </button>
       </div>
     </div>

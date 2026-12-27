@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import { keyboardInsetStyle } from '@/shared/composables/useVisualViewport'
 </script>
 
@@ -6,8 +7,8 @@ import { keyboardInsetStyle } from '@/shared/composables/useVisualViewport'
   <div class="empty-greeting text-ink-2" :style="keyboardInsetStyle">
     <div class="my-auto">
       <slot>
-        <p>还没有消息</p>
-        <p class="text-sm">输入第一条消息开始</p>
+        <p>{{ t('chatUi.empty.title') }}</p>
+        <p class="text-sm">{{ t('chatUi.empty.subtitle') }}</p>
       </slot>
     </div>
   </div>

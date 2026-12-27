@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { STACK_STEP } from '@/features/chat/utils/conversationStackShape'
 import { conversationStackOffset } from '@/features/chat/utils/collapseConversationTools'
 import {
@@ -8,8 +9,8 @@ import type { ConversationMapRect as Rect } from '@/features/chat/utils/conversa
 
 export const shortText = (text: string) =>
   text
-    .replace(/```[\s\S]*?```/g, '代码')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '图片')
+    .replace(/```[\s\S]*?```/g, () => t('chatUi.map.codePlaceholder'))
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, () => t('chatUi.map.imagePlaceholder'))
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/[#*_>`~]/g, '')
     .replace(/\s+/g, ' ')

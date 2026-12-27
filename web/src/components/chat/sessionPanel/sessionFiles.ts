@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import {
   fetchBranchFiles,
   type BranchFileItem,
@@ -32,10 +33,10 @@ export interface SessionFileRow {
   previewable: boolean
 }
 
-const SOURCE_LABELS: Record<string, string> = {
-  uploaded: '上传',
-  delivered: '交付',
-  referenced: '引用',
+const SOURCE_LABEL_KEYS: Record<string, PlainMessageKey> = {
+  uploaded: 'session.panel.fileSourceUploaded',
+  delivered: 'session.panel.fileSourceDelivered',
+  referenced: 'session.panel.fileSourceReferenced',
 }
 
 function formatSize(bytes: number): string {
@@ -48,18 +49,19 @@ function formatSize(bytes: number): string {
 function locationLabel(item: BranchFileItem): string {
   if (item.path) {
     const clean = item.path.replace(/^\/+/, '')
-    return clean.startsWith('Uploads/') ? 'Uploads' : '文件空间'
+    return clean.startsWith('Uploads/') ? 'Uploads' : t('session.panel.fileSpace')
   }
-  return item.ref ? '会话附件' : ''
+  return item.ref ? t('session.panel.sessionAttachment') : ''
 }
 
 export function sessionFileRows(items: readonly BranchFileItem[]): SessionFileRow[] {
   return items.map((item, index) => {
     const mime = item.mime || item.content_type || 'application/octet-stream'
-    const sourceLabel = SOURCE_LABELS[item.source] ?? '文件'
+    const sourceKey = SOURCE_LABEL_KEYS[item.source]
+    const sourceLabel = sourceKey ? t(sourceKey) : t('session.image.fileFallback')
     const previewKind = normalizePreviewKind(undefined, item.name, mime)
     const detail = item.deleted
-      ? `${sourceLabel} · 已删除`
+      ? t('session.panel.fileDeletedMeta', { source: sourceLabel })
       : [sourceLabel, locationLabel(item), formatSize(item.size)].filter(Boolean).join(' · ')
     return {
       key: item.file_id || item.ref || item.id || `${item.name}-${index}`,
@@ -141,7 +143,7 @@ export function useSessionFiles(input: {
         input.open.value
       ) {
         rawFiles.value = []
-        error.value = normalizeApiError(err, '文件列表加载失败').message
+        error.value = normalizeApiError(err, t('session.panel.filesLoadFailed')).message
       }
     } finally {
       if (version === seq) loading.value = false

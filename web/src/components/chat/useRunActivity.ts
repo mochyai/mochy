@@ -1,34 +1,9 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { LocalRunTiming } from '@/features/chat/types'
+import { t } from '@/shared/i18n'
+import { localizeWaitingPhrase, WAITING_PHRASES } from '@/shared/i18n/waitingPhrases'
 
-export const WAITING_PHRASES = [
-  '吃白饭',
-  '偷吃token',
-  '用1kb大脑思考',
-  '手撕代码',
-  '攻击你的余额',
-  '雷霆大思考',
-  '陷入长考',
-  '梳理思路',
-  '整理上下文',
-  '推敲细节',
-  '组织回答',
-  '检查逻辑',
-  '综合分析',
-  '整理要点',
-  '逐步推演',
-  '理解问题',
-  '分析关键条件',
-  '考虑不同方案',
-  '补充细节',
-  '细化处理步骤',
-  '梳理关联信息',
-  '斟酌表达',
-  '归纳重点',
-  '完善回答',
-  '整理结论',
-  '思考下一步',
-]
+export { WAITING_PHRASES }
 
 export function formatRunElapsed(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000))
@@ -106,14 +81,16 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
   const verb = computed(() => {
     const run = timing()
     if (!run || !running.value) return ''
-    if (run.stopping) return '停止'
-    if (retryHint()) return '重连'
-    if (compacting.value) return '压缩上下文'
-    if (run.activityKind === 'image') return '画图'
-    return waitingPhrase.value
+    if (run.stopping) return t('chatUi.activity.verbStopping')
+    if (retryHint()) return t('chatUi.activity.verbReconnecting')
+    if (compacting.value) return t('chatUi.activity.verbCompacting')
+    if (run.activityKind === 'image') return t('chatUi.activity.verbDrawing')
+    return localizeWaitingPhrase(waitingPhrase.value)
   })
   const label = computed(() =>
-    running.value ? `${actorName.value} 正在${verb.value}...` : '本轮用时'
+    running.value
+      ? t('chatUi.activity.runningLabel', { actor: actorName.value, verb: verb.value })
+      : t('chatUi.activity.elapsedLabel')
   )
   const elapsed = computed(() => {
     const run = timing()

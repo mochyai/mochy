@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, shallowRef, toRef, watch } from 'vue'
 import { ImagePlus, Loader2, MapPinned, MessageSquare, Paperclip } from '@/shared/icons'
 import { useMediaQuery } from '@/shared/composables/useMediaQuery'
+import { t } from '@/shared/i18n'
 import { sha256Hex } from '@/shared/lib/sha256'
 import { lazyComponent } from '@/shared/lib/lazyComponent'
 import SubagentParentLink from './SubagentParentLink.vue'
@@ -140,7 +141,7 @@ const mapOpen = ref(false),
   composerVisible = ref(true)
 const mapLoading = ref(false)
 const mapVersion = ref(0)
-const { tree, mapError, loadMap } = useConversationMapSync(props, mapOpen)
+const { tree, mapError, setMapLoadFailed, loadMap } = useConversationMapSync(props, mapOpen)
 let pendingRetryTarget:
   | { id: string; target: ConversationTreeTarget; signal: AbortSignal }
   | undefined
@@ -216,7 +217,7 @@ async function toggleMap() {
   if (version !== mapVersion.value) return
   mapLoading.value = false
   if (!loaded || !ready) {
-    mapError.value = '地图加载失败，点击重试'
+    setMapLoadFailed(true)
     showTopNotice(mapError.value, 'error')
     return
   }
@@ -285,7 +286,7 @@ async function prepareMap(
   try {
     if (action?.type === 'fork') {
       if (!source) {
-        showTopNotice('加载目标分支失败，请重试', 'error')
+        showTopNotice(t('chatUi.map.branchLoadFailed'), 'error')
         return false
       }
       const hydratedSource = await hydrate(source)
@@ -293,7 +294,7 @@ async function prepareMap(
       const originalIdx = hydratedSource.messages.findIndex((m) => m.id === action.nodeId)
       const original = originalIdx >= 0 ? hydratedSource.messages[originalIdx] : undefined
       if (!original || original.role !== 'user') {
-        showTopNotice('加载目标分支失败，请重试', 'error')
+        showTopNotice(t('chatUi.map.branchLoadFailed'), 'error')
         return false
       }
       emit('map-target', {
@@ -311,7 +312,7 @@ async function prepareMap(
 
     if (action?.type === 'retry') {
       if (!source) {
-        showTopNotice('加载目标分支失败，请重试', 'error')
+        showTopNotice(t('chatUi.map.branchLoadFailed'), 'error')
         return false
       }
       // Fetch only the retried node's branch once; its ancestor path already
@@ -351,11 +352,11 @@ async function prepareMap(
       if (action) card.value?.setComposerText('', [])
       return true
     }
-    showTopNotice('加载目标分支失败，请重试', 'error')
+    showTopNotice(t('chatUi.map.branchLoadFailed'), 'error')
     return false
   } catch {
     if (signal.aborted || conversationId !== props.conversationId) return false
-    showTopNotice('加载目标分支失败，请重试', 'error')
+    showTopNotice(t('chatUi.map.branchLoadFailed'), 'error')
     return false
   }
 }
@@ -501,15 +502,18 @@ provideImageReference(
 function handleModeChange(nextMode: WorkMode) {
   const result = switchMode(nextMode)
   if (result.switchedModel) {
-    showTopNotice(`已切换至 ${result.switchedModel.name} 进入 Agent 模式`, 'success')
+    showTopNotice(
+      t('chatUi.card.switchedAgentModel', { name: result.switchedModel.name }),
+      'success'
+    )
   } else if (!result.ok) {
-    showTopNotice('当前没有支持 Agent 模式的模型', 'error')
+    showTopNotice(t('chatUi.card.noAgentModel'), 'error')
   }
 }
 function handleSelect(id: string) {
   const switched = select(id)
   if (switched) {
-    showTopNotice(`已切换至 ${switched.name} 进入 Agent 模式`, 'success')
+    showTopNotice(t('chatUi.card.switchedAgentModel', { name: switched.name }), 'success')
   }
 }
 // The save dialog loads on its first opening, not with the app.
@@ -603,7 +607,7 @@ const lockUnavailableNotice = computed<HeaderNotice | null>(() =>
   isNewConversation.value &&
   capabilities.loaded &&
   capabilities.sandboxes.length === 0
-    ? { kind: 'warning', message: '默认锁定环境需要沙箱部署' }
+    ? { kind: 'warning', message: t('chatUi.card.lockedEnvNeedsSandbox') }
     : null
 )
 function handleToggleEnvLock(locked: boolean) {
@@ -723,19 +727,19 @@ const compacting = computed(() => {
 const chatActions = injectChatActions()
 async function compactContext(fromPanel = false) {
   if (!props.conversationId) {
-    showTopNotice('新对话暂无可压缩的上下文', 'error')
+    showTopNotice(t('chatUi.card.compactNewChat'), 'error')
     return
   }
   if (props.isRunning || props.isStreaming) {
-    showTopNotice('当前正在回复中，请稍后再压缩上下文', 'error')
+    showTopNotice(t('chatUi.card.compactWhileStreaming'), 'error')
     return
   }
   if (isPureImageModel(activeCatalogModel.value)) {
-    showTopNotice('当前图片生成模型不支持上下文压缩', 'error')
+    showTopNotice(t('chatUi.card.compactImageUnsupported'), 'error')
     return
   }
   if (!hasCompactableTurn.value) {
-    showTopNotice('当前没有可压缩的历史对话', 'error')
+    showTopNotice(t('chatUi.card.compactNoHistory'), 'error')
     return
   }
   if (fromPanel) panelOpen.value = false
@@ -761,9 +765,9 @@ function formatSaveError(err: unknown): string {
   const conflict = agentConflictMessage(err)
   if (conflict) return conflict
   if (isApiClientError(err) && (err.status === 404 || err.code === 'preset_not_found')) {
-    return '该 Agent 已被删除，无法更新。'
+    return t('chat.agent.deletedCannotUpdate')
   }
-  return err instanceof Error ? err.message : '保存失败，请重试。'
+  return err instanceof Error ? err.message : t('chatUi.card.saveFailedRetry')
 }
 async function saveCurrent(name: string, update: boolean) {
   saving.value = true
@@ -875,7 +879,7 @@ function manageFromPanel() {
           ...$attrs,
         }"
         :send-disabled="blocked"
-        :conversation-title="conversationTitle || '新对话'"
+        :conversation-title="conversationTitle || t('chat.untitled')"
         :pending-avatars="pendingAvatars"
         :usage="usage"
         :route="draftRoute"
@@ -906,8 +910,8 @@ function manageFromPanel() {
             :class="mapTarget ? 'header-island-btn-collapse' : 'header-island-btn-icon'"
             :disabled="mapLoading"
             :aria-expanded="mapTarget"
-            :aria-label="mapTarget ? '返回对话' : '会话地图'"
-            :title="mapError || '会话地图'"
+            :aria-label="mapTarget ? t('chatUi.map.backToChat') : t('chatUi.map.title')"
+            :title="mapError || t('chatUi.map.title')"
             @click="toggleMap"
           >
             <Loader2 v-if="mapLoading" :size="18" class="animate-spin" /><MapPinned
@@ -915,7 +919,7 @@ function manageFromPanel() {
               :size="18"
             />
             <!-- Icon only, like the buttons beside it; words only for the way back. -->
-            <span v-if="mapTarget">返回对话</span>
+            <span v-if="mapTarget">{{ t('chatUi.map.backToChat') }}</span>
           </button>
           <SessionCapsule
             :active="configurationActive"
@@ -948,10 +952,16 @@ function manageFromPanel() {
         </template>
         <template #empty-state>
           <p class="text-display text-ink">
-            {{ mode === 'agent' ? '有什么想完成的？' : '和当前模型聊聊' }}
+            {{
+              mode === 'agent' ? t('chatUi.card.emptyAgentTitle') : t('chatUi.card.emptyChatTitle')
+            }}
           </p>
           <p class="mt-3 text-base text-ink-2">
-            {{ mode === 'agent' ? '直接开始，需要时再调整能力。' : '只对话，不调用工具。' }}
+            {{
+              mode === 'agent'
+                ? t('chatUi.card.emptyAgentSubtitle')
+                : t('chatUi.card.emptyChatSubtitle')
+            }}
           </p>
         </template>
         <template #empty-watermark>
@@ -1005,9 +1015,11 @@ function manageFromPanel() {
               type="button"
               data-testid="composer-image-upload-btn"
               class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-fill-1 hover:text-ink disabled:pointer-events-none disabled:opacity-40"
-              aria-label="上传图片"
+              :aria-label="t('chatUi.card.uploadImage')"
               :title="
-                composerImage.maxImages.value === 0 ? '当前模型不支持上传图片' : '上传本地图片'
+                composerImage.maxImages.value === 0
+                  ? t('chatUi.card.modelNoImageUpload')
+                  : t('chatUi.card.uploadImage')
               "
               :disabled="composerControlsDisabled || composerImage.maxImages.value === 0"
               @click="uploadPhotoOnly"

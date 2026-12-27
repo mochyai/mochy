@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import { WAITING_INDICATOR_ATTR } from './streamWaitingIndicator'
 </script>
 
 <template>
-  <div class="typing-dots" :[WAITING_INDICATOR_ATTR]="true" aria-label="正在生成" role="status">
+  <div
+    class="typing-dots"
+    :[WAITING_INDICATOR_ATTR]="true"
+    :aria-label="t('chatUi.activity.waitingDotsAria')"
+    role="status"
+  >
     <span></span>
     <span></span>
     <span></span>

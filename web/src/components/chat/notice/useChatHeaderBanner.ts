@@ -1,4 +1,5 @@
 import { computed, onUnmounted, ref, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import type { ChatHeaderNoticeItem, HeaderNotice } from './ChatHeaderNotice.vue'
 
 /**
@@ -33,7 +34,7 @@ export function useChatHeaderBanner(options: {
       {
         key: result,
         kind: result === 'copied' ? 'success' : 'error',
-        message: result === 'copied' ? '已复制' : '复制失败',
+        message: result === 'copied' ? t('session.banner.copied') : t('session.banner.copyFailed'),
         testId: 'message-copy-result',
       },
       1500
@@ -48,8 +49,8 @@ export function useChatHeaderBanner(options: {
         key: 'connection',
         kind: 'connection',
         message: options.stopHeldUp.value
-          ? '正在等待服务恢复并确认停止…'
-          : '网络已断开，请检查网络连接',
+          ? t('session.banner.waitingReconnectStop')
+          : t('session.banner.offline'),
       }
     }
     if (options.headerNotice.value && !options.showSharePreview.value) {

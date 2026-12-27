@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, useId, watchEffect } from 'vue'
+import { t } from '@/shared/i18n'
 import { FileQuestion, Loader2, Quote } from '@/shared/icons'
 import type { ImageAttachment } from '@/features/chat/types'
 import { isIndirectModelAttachment } from '@/features/chat/utils/chatImages'
@@ -32,9 +33,10 @@ const isDeleted = (item: ImageAttachment, index: number) =>
 const isEnvInactive = (item: ImageAttachment): boolean =>
   Boolean(item.envPath && item.envStatus !== 'online')
 const deletedLabelOf = (item: ImageAttachment): string =>
-  item.missing ? '[文件不存在]' : '[附件已删除]'
+  item.missing ? '[文件不存在]' : t('session.image.deletedBadge')
 const iconOf = (item: ImageAttachment) => filePreviewIcon(item.name || '', item.mimeType)
-const titleOf = (item: ImageAttachment) => item.displayName || item.name || '文件'
+const titleOf = (item: ImageAttachment) =>
+  item.displayName || item.name || t('session.image.fileFallback')
 
 const metaLabelOf = (item: ImageAttachment, index: number): string => {
   const key = itemKey(item, index)
@@ -60,8 +62,8 @@ const canOpenCard = (item: ImageAttachment, index: number): boolean =>
 
 const cardActionLabel = (item: ImageAttachment, index: number): string =>
   actions.canPreview(item, itemKey(item, index))
-    ? `预览 ${item.name || '文件'}`
-    : `下载 ${item.name || '文件'}`
+    ? t('session.image.previewItemAria', { name: item.name || t('session.image.fileFallback') })
+    : t('session.image.downloadItemAria', { name: item.name || t('session.image.fileFallback') })
 
 function handleCardActivate(item: ImageAttachment, index: number) {
   actions.activate(item, itemKey(item, index))
@@ -98,7 +100,7 @@ onBeforeUnmount(clearRegistered)
     data-testid="chat-file-attachments"
     class="chat-file-list"
     :class="{ 'is-end': align === 'end' }"
-    aria-label="文件附件"
+    :aria-label="t('session.image.fileAttachmentsAria')"
   >
     <li v-for="(item, index) in attachments" :key="itemKey(item, index)">
       <div
@@ -133,7 +135,7 @@ onBeforeUnmount(clearRegistered)
           data-testid="chat-file-quote"
           class="chat-file-quote"
           role="img"
-          aria-label="引用"
+          :aria-label="t('session.image.quote')"
         >
           <Quote :size="12" aria-hidden="true" />
         </span>
@@ -168,7 +170,7 @@ onBeforeUnmount(clearRegistered)
             <p
               class="truncate text-sm leading-5 font-medium"
               :class="isEnvInactive(item) ? 'text-ink-3' : 'text-ink'"
-              :title="item.name || '文件'"
+              :title="item.name || t('session.image.fileFallback')"
             >
               {{ titleOf(item) }}
             </p>

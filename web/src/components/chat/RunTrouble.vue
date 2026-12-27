@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useDeploymentUI } from '@/extensions/ui'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { t as tr } from '@/shared/i18n'
 import { ChevronRight } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
 import ChannelPicker from './ChannelPicker.vue'
@@ -54,26 +55,35 @@ const stopped = computed(() => props.trouble.state === 'stopped')
 // ticks beside it without one.
 const title = computed(() => {
   const t = props.trouble
-  if (t.state === 'retrying' && t.machine === 'waiting') return '电脑连接中断，等待重连'
+  if (t.state === 'retrying' && t.machine === 'waiting') return tr('chatUi.trouble.machineWaiting')
   if (t.slowTtftSec !== undefined)
-    return t.slowTtftSec > 0 ? `等待首字响应较慢（已超过 ${t.slowTtftSec}s）` : '等待首字响应较慢'
+    return t.slowTtftSec > 0
+      ? tr('chatUi.trouble.slowTtftSec', { sec: t.slowTtftSec })
+      : tr('chatUi.trouble.slowTtft')
   switch (t.state) {
     case 'retrying':
-      if (t.machine === 'reconnected') return '电脑已重连，正在重试'
-      return `请求失败，重试中 ${t.retry}/${t.maxRetries}`
+      if (t.machine === 'reconnected') return tr('chatUi.trouble.machineReconnected')
+      return tr('chatUi.trouble.retryingCount', {
+        retry: t.retry ?? 0,
+        max: t.maxRetries ?? 0,
+      })
     case 'switched':
-      if (t.switchReason === 'slow_ttft') return `已从 ${t.from} 切换到 ${t.channel}（首字较慢）`
+      if (t.switchReason === 'slow_ttft')
+        return tr('chatUi.trouble.switchedSlowTtft', { from: t.from ?? '', channel: t.channel })
       if (t.switchReason === 'first_frame_timeout')
-        return `已从 ${t.from} 切换到 ${t.channel}（首字超时）`
-      return `已从 ${t.from} 切换到 ${t.channel}`
+        return tr('chatUi.trouble.switchedTimeout', { from: t.from ?? '', channel: t.channel })
+      return tr('chatUi.trouble.switched', { from: t.from ?? '', channel: t.channel })
     case 'recovered':
-      return t.machine && !count.value ? '电脑连接中断后已恢复' : `${count.value} 次重试后恢复`
+      return t.machine && !count.value
+        ? tr('chatUi.trouble.recoveredMachine')
+        : tr('chatUi.trouble.recoveredRetries', { count: count.value })
     default:
       // How the run stopped, as the server said: waiting for the user to switch
       // from the channel that failed, or every channel failed. Else any error.
-      if (t.stop === 'channel_failed') return `${t.channel} 请求失败`
-      if (t.stop === 'all_channels_failed') return '当前模型所有渠道请求失败，本轮已停止'
-      return '请求失败，本轮已停止'
+      if (t.stop === 'channel_failed')
+        return tr('chatUi.trouble.stoppedChannel', { channel: t.channel })
+      if (t.stop === 'all_channels_failed') return tr('chatUi.trouble.stoppedAllChannels')
+      return tr('chatUi.trouble.stoppedGeneric')
   }
 })
 const left = computed(() => {
@@ -102,11 +112,15 @@ const buttons = computed<Buttons | null>(() => {
   if (active.value) return t.switchable ? { next: 'switch-now', pick: true, rest: [] } : null
   if (!stopped.value) return null
   if (t.stop === 'channel_failed')
-    return { next: 'switch-continue', pick: true, rest: [['continue', '重试当前渠道']] }
+    return {
+      next: 'switch-continue',
+      pick: true,
+      rest: [['continue', tr('chatUi.trouble.retryCurrentChannel')]],
+    }
   return {
     rest: [
-      ['continue', '继续'],
-      ['open-channels', '渠道设置'],
+      ['continue', tr('chatUi.trouble.continue')],
+      ['open-channels', tr('chatUi.trouble.openChannels')],
     ],
   }
 })
@@ -145,7 +159,9 @@ const soft = 'bg-fill-1 text-ink hover:bg-fill-2'
         v-if="toggleable"
         type="button"
         class="ml-1 hover:text-ink"
-        :aria-label="expanded ? '收起报错' : '展开报错'"
+        :aria-label="
+          expanded ? tr('chatUi.trouble.collapseErrors') : tr('chatUi.trouble.expandErrors')
+        "
         :aria-expanded="expanded"
         @click="expanded = !expanded"
       >
@@ -167,7 +183,11 @@ const soft = 'bg-fill-1 text-ink hover:bg-fill-2'
             :class="[pill, stopped ? strong : soft]"
             @click="emit('action', held.next)"
           >
-            {{ held.next === 'switch-now' ? '立即切换至下一渠道' : '切换至下一渠道' }}
+            {{
+              held.next === 'switch-now'
+                ? tr('chatUi.trouble.switchNow')
+                : tr('chatUi.trouble.switchNext')
+            }}
           </button>
           <button
             v-for="[id, label] in held.rest"

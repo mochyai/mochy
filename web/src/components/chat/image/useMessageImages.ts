@@ -1,4 +1,5 @@
 import { computed, type ComputedRef } from 'vue'
+import { t } from '@/shared/i18n'
 import { resolveImageItems } from '@/features/chat/mappers/displayMetadata'
 import {
   isPureImageModel,
@@ -30,7 +31,7 @@ export function useMessageImages(options: {
     resolveImageItems(options.message.value.images, options.message.value.imageItems).map(
       (item, index) => ({
         ...item,
-        alt: item.alt || `第 ${index + 1} 张生成图`,
+        alt: item.alt || t('session.image.nthGenerated', { index: index + 1 }),
       })
     )
   )

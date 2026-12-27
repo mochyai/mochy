@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { Conversation } from '@/features/chat'
 import type { ConversationActivity } from '@/features/chat/wire'
 import { SHELL_CHROME } from '@/shared/theme/shell'
@@ -123,11 +124,12 @@ export const conversationDayGroup = (timestamp: number): string | null => {
   today.setHours(0, 0, 0, 0)
   const start = today.getTime()
   if (timestamp >= start - DAY_MS) return null
-  if (timestamp >= start - ((today.getDay() + 6) % 7) * DAY_MS) return '本周'
+  if (timestamp >= start - ((today.getDay() + 6) % 7) * DAY_MS)
+    return t('chatUi.sidebar.groupThisWeek')
   const date = new Date(timestamp)
   if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth())
-    return '本月'
-  return '更早'
+    return t('chatUi.sidebar.groupThisMonth')
+  return t('chatUi.sidebar.groupEarlier')
 }
 
 export interface SidebarRowPlace {

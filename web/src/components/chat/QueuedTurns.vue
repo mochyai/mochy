@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { ArrowDownToLine, Image, ListEnd, Loader2, RefreshCw, Zap } from '@/shared/icons'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { injectChatActions } from '@/features/chat/composables/chatActions'
@@ -28,8 +29,8 @@ const props = defineProps<{
 }>()
 
 const modelCatalog = useModelCatalogStore()
-const ISOLATED_NOTE = '生图消息单独运行，本轮结束后发送'
-const IMAGE_RUN_NOTE = '生图运行中途无法送达，本轮结束后发送'
+const isolatedNote = computed(() => t('chatUi.queue.isolatedNote'))
+const imageRunNote = computed(() => t('chatUi.queue.imageRunNote'))
 const frozenSummary = (item: QueuedInput): string => {
   const params = formatImageParamsSummary(item.imageParams)
   const itemMode: WorkMode | undefined = item.agent
@@ -215,11 +216,13 @@ const leave = (element: Element, done: () => void) => {
 }
 
 const label = (item: QueuedInput) => {
-  if (item.status === 'uncertain') return '发送状态待确认'
-  if (item.status === 'withdrawing') return '撤回中'
-  if (item.status === 'sending') return '发送中'
-  if (item.changing === 'now') return '立即发送中'
-  return item.deliver === 'run_end' ? '本轮结束后发送' : '下一步送达'
+  if (item.status === 'uncertain') return t('chatUi.queue.statusUncertain')
+  if (item.status === 'withdrawing') return t('chatUi.queue.statusWithdrawing')
+  if (item.status === 'sending') return t('chatUi.queue.statusSending')
+  if (item.changing === 'now') return t('chatUi.queue.statusSendingNow')
+  return item.deliver === 'run_end'
+    ? t('chatUi.queue.deliverRunEnd')
+    : t('chatUi.queue.deliverNextCall')
 }
 const settled = (item: QueuedInput) => item.status === 'queued' && !item.changing
 // Pictures the tile would scale up to fill it: shown at their own size instead.
@@ -244,7 +247,11 @@ const withdraw = (item: QueuedInput) =>
   <!-- Everything under the dashed line is not in the conversation yet: the tint
        bleeds through the scroll area's side padding and down to its bottom edge. -->
   <Transition :css="false" @enter="showTint" @leave="hideTint">
-    <section v-show="shown" class="queued-turns -mx-4 flex flex-col px-4" aria-label="排队消息">
+    <section
+      v-show="shown"
+      class="queued-turns -mx-4 flex flex-col px-4"
+      :aria-label="t('chatUi.queue.sectionAria')"
+    >
       <!-- The dashed line and the label open and close like a turn; always mounted, so
            a turn queued while they close turns them back from where they are. -->
       <div ref="header" class="-mx-4 flow-root">
@@ -252,7 +259,7 @@ const withdraw = (item: QueuedInput) =>
           ref="headerContent"
           class="border-t border-dashed border-muted-foreground/35 px-4 pt-2"
         >
-          <p class="text-xs text-ink-2 select-none">还没发出 · 运行中排队</p>
+          <p class="text-xs text-ink-2 select-none">{{ t('chatUi.queue.header') }}</p>
           <div
             v-if="chatStore.inboxErrors[conversationId]"
             class="mt-2 flex items-center gap-2 text-xs"
@@ -264,7 +271,7 @@ const withdraw = (item: QueuedInput) =>
               class="shrink-0 underline"
               @click="actions.reconcileQueue(conversationId)"
             >
-              刷新状态
+              {{ t('chatUi.queue.refreshStatus') }}
             </button>
           </div>
         </div>
@@ -295,7 +302,7 @@ const withdraw = (item: QueuedInput) =>
                 <img
                   v-if="attachmentSrc(image)"
                   :src="attachmentSrc(image)"
-                  :alt="image.name || '排队图片'"
+                  :alt="image.name || t('chatUi.queue.queuedImage')"
                   class="h-12 w-12 rounded-md grayscale-[40%]"
                   :class="smallPreviews.has(attachmentSrc(image)) ? 'object-none' : 'object-cover'"
                   @load="onPreviewLoad(attachmentSrc(image), $event)"
@@ -306,7 +313,7 @@ const withdraw = (item: QueuedInput) =>
                   data-testid="queued-image-missing"
                   class="flex h-12 w-12 items-center justify-center rounded-md bg-fill-1"
                   role="img"
-                  :aria-label="image.name || '排队图片'"
+                  :aria-label="image.name || t('chatUi.queue.queuedImage')"
                 >
                   <Image :size="16" class="text-ink-3" aria-hidden="true" />
                 </span>
@@ -340,8 +347,8 @@ const withdraw = (item: QueuedInput) =>
               <button
                 v-if="item.status === 'uncertain'"
                 type="button"
-                aria-label="确认排队消息状态"
-                title="确认发送状态，未入队时重试"
+                :aria-label="t('chatUi.queue.confirmAria')"
+                :title="t('chatUi.queue.confirmTitle')"
                 class="grid h-7 w-7 place-items-center rounded-full hover:bg-accent-fill-1"
                 @click="actions.retryQueued(conversationId, item.localId)"
               >
@@ -352,13 +359,13 @@ const withdraw = (item: QueuedInput) =>
                    other delivery), and a pure-image run has no step to send a turn at. -->
               <button
                 type="button"
-                aria-label="立即发送排队消息"
+                :aria-label="t('chatUi.queue.sendNowAria')"
                 :title="
                   item.isolated
-                    ? ISOLATED_NOTE
+                    ? isolatedNote
                     : hideSendNow
-                      ? IMAGE_RUN_NOTE
-                      : '立即发送：正在运行的工具转到后台继续跑'
+                      ? imageRunNote
+                      : t('chatUi.queue.sendNowTitle')
                 "
                 class="grid h-7 w-7 place-items-center rounded-full transition-colors hover:bg-accent-fill-1 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                 :disabled="!settled(item) || item.isolated || hideSendNow"
@@ -369,14 +376,14 @@ const withdraw = (item: QueuedInput) =>
               </button>
               <button
                 type="button"
-                aria-label="本轮结束后发送"
+                :aria-label="t('chatUi.queue.deliverRunEnd')"
                 :aria-pressed="item.deliver === 'run_end'"
                 :title="
                   item.isolated
-                    ? ISOLATED_NOTE
+                    ? isolatedNote
                     : item.deliver === 'run_end'
-                      ? '改回下次模型调用前送达'
-                      : '延后到本轮运行结束后发送'
+                      ? t('chatUi.queue.toggleToNextCall')
+                      : t('chatUi.queue.toggleToRunEnd')
                 "
                 class="grid h-7 w-7 place-items-center rounded-full transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                 :class="
@@ -391,8 +398,8 @@ const withdraw = (item: QueuedInput) =>
               </button>
               <button
                 type="button"
-                aria-label="撤回排队消息"
-                title="撤回到输入框"
+                :aria-label="t('chatUi.queue.withdrawAria')"
+                :title="t('chatUi.queue.withdrawTitle')"
                 class="grid h-7 w-7 place-items-center rounded-full transition-colors hover:bg-accent-fill-1 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                 :disabled="item.status !== 'queued'"
                 @click="withdraw(item)"
