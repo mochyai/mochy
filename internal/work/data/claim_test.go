@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -30,7 +31,8 @@ var claimCases = []testCase{
 	{"CandidatesPastKeyHeldItems", testCandidatesPastKeyHeldItems},
 	{"ReleaseHintsReadyAtOnce", testReleaseHintsReadyAtOnce},
 	{"OrphansOrderAndUnbounded", testOrphansOrderAndUnbounded},
-	{"OrphansEqualStartedAtTieBoundary", testOrphansEqualStartedAtTieBoundary},
+	{"OrphansEqualStartedAtOrder", testOrphansEqualStartedAtOrder},
+	{"HookLeaseHeldIsolatedFromOwnFence", testHookLeaseHeldIsolatedFromOwnFence},
 }
 
 func succeeded() domain.Outcome { return domain.Outcome{Kind: domain.OutcomeSucceeded} }
@@ -256,9 +258,8 @@ func testReleaseHintsReadyAtOnce(t *testing.T, f *fx) {
 	f.acquire(t, blocked, "")
 }
 
-// testOrphansOrderAndUnbounded verifies Orphans paginates across more than
-// 256 Running items in deterministic (started_at, id) order with bounded pages
-// and SQL exclusion of healthy in-process items.
+// testOrphansOrderAndUnbounded verifies Orphans returns all >256 Running items
+// in one unpaged read ordered deterministically by (started_at, id).
 func testOrphansOrderAndUnbounded(t *testing.T, f *fx) {
 	const total = 260
 	want := make([]domain.ItemID, 0, total)
@@ -268,27 +269,12 @@ func testOrphansOrderAndUnbounded(t *testing.T, f *fx) {
 		f.acquire(t, id, "")
 		want = append(want, id)
 	}
-	const pageLimit = 100
-	var views []domain.ClaimableView
-	var cursor app.OrphanCursor
-	pages := 0
-	for {
-		page, err := f.st.Orphans(t.Context(), []domain.KindName{"job"}, nil, cursor, pageLimit)
-		if err != nil {
-			t.Fatalf("Orphans page %d: %v", pages, err)
-		}
-		if len(page.Views) > pageLimit {
-			t.Fatalf("Orphans page %d returned %d items, want <= %d", pages, len(page.Views), pageLimit)
-		}
-		views = append(views, page.Views...)
-		pages++
-		if !page.More {
-			break
-		}
-		cursor = page.Next
+	views, err := f.st.Orphans(t.Context(), []domain.KindName{"job"})
+	if err != nil {
+		t.Fatalf("Orphans: %v", err)
 	}
-	if pages < 3 || len(views) < total {
-		t.Fatalf("Orphans returned %d items across %d pages, want at least %d items across >=3 pages", len(views), pages, total)
+	if len(views) < total {
+		t.Fatalf("Orphans returned %d items, want at least %d", len(views), total)
 	}
 	pos := make(map[domain.ItemID]int, len(views))
 	for i, v := range views {
@@ -305,38 +291,13 @@ func testOrphansOrderAndUnbounded(t *testing.T, f *fx) {
 		}
 		prev = p
 	}
-
-	// Excluding the first 258 healthy items in SQL must return the last 2
-	// orphans in a single bounded page.
-	excluded := want[:total-2]
-	page, err := f.st.Orphans(t.Context(), []domain.KindName{"job"}, excluded, app.OrphanCursor{}, 10)
-	if err != nil {
-		t.Fatalf("Orphans with exclude: %v", err)
-	}
-	gotExcluded := make(map[domain.ItemID]bool, len(page.Views))
-	for _, v := range page.Views {
-		gotExcluded[v.ID] = true
-	}
-	for _, id := range excluded {
-		if gotExcluded[id] {
-			t.Fatalf("Orphans returned excluded healthy item %s", id)
-		}
-	}
-	for _, id := range want[total-2:] {
-		if !gotExcluded[id] {
-			t.Fatalf("Orphans with exclude missed trailing orphan %s (got %v)", id, page.Views)
-		}
-	}
 }
 
-// testOrphansEqualStartedAtTieBoundary verifies that an equal-started_at tie
-// group spanning a keyset page boundary paginates deterministically by id
-// with zero duplicates and zero skips on both SQLite and PostgreSQL.
-func testOrphansEqualStartedAtTieBoundary(t *testing.T, f *fx) {
+// testOrphansEqualStartedAtOrder verifies that equal-started_at items sort
+// deterministically by id on both SQLite and PostgreSQL.
+func testOrphansEqualStartedAtOrder(t *testing.T, f *fx) {
 	const tieCount = 5
 	tied := make([]domain.ItemID, 0, tieCount)
-	// Acquire all items at the exact same clock timestamp so their started_at
-	// values are identical and tie-breaking relies purely on id.
 	for i := range tieCount {
 		id := f.enqueue(t, "job", fmt.Sprintf("tie-%d", i))
 		f.acquire(t, id, "")
@@ -347,39 +308,88 @@ func testOrphansEqualStartedAtTieBoundary(t *testing.T, f *fx) {
 	for _, id := range tied {
 		tieSet[id] = true
 	}
-
+	views, err := f.st.Orphans(t.Context(), []domain.KindName{"job"})
+	if err != nil {
+		t.Fatalf("Orphans tie: %v", err)
+	}
 	var got []domain.ItemID
-	seen := make(map[domain.ItemID]bool, tieCount)
-	var cursor app.OrphanCursor
-	pages := 0
-	for {
-		page, err := f.st.Orphans(t.Context(), []domain.KindName{"job"}, nil, cursor, 2)
-		if err != nil {
-			t.Fatalf("Orphans tie page %d: %v", pages, err)
-		}
-		if len(page.Views) > 2 {
-			t.Fatalf("Orphans tie page %d returned %d items, want <= 2", pages, len(page.Views))
-		}
-		pages++
-		for _, v := range page.Views {
-			if !tieSet[v.ID] {
-				continue
-			}
-			if seen[v.ID] {
-				t.Fatalf("Orphans tie pagination duplicated item %s", v.ID)
-			}
-			seen[v.ID] = true
+	for _, v := range views {
+		if tieSet[v.ID] {
 			got = append(got, v.ID)
 		}
-		if !page.More {
-			break
-		}
-		cursor = page.Next
-	}
-	if pages < 3 {
-		t.Fatalf("Orphans tie pagination took %d pages, want >= 3 for %d items at limit 2", pages, tieCount)
 	}
 	if !slices.Equal(got, tied) {
-		t.Fatalf("Orphans tie pagination got %v, want strictly ascending %v", got, tied)
+		t.Fatalf("Orphans tie order got %v, want strictly ascending %v", got, tied)
 	}
+}
+
+// testHookLeaseHeldIsolatedFromOwnFence verifies that store.ErrLeaseHeld
+// returned by an AttemptEnd or Terminal hook (e.g. a descendant execution's
+// lease) is NOT unwrapped as store.ErrLeaseHeld by Acquire so ClaimLoop treats
+// it as a retryable hook error rather than own-fence contention.
+func testHookLeaseHeldIsolatedFromOwnFence(t *testing.T, f *fx) {
+	t.Run("AttemptEndHook", func(t *testing.T) {
+		var hookCalled bool
+		st := workdata.New(f.db, workdata.Options{
+			Kinds: lookup,
+			Hooks: []app.AttemptEndHook{
+				func(context.Context, store.Tx, domain.AttemptEnded, kernel.LeaseRef) error {
+					hookCalled = true
+					return store.ErrLeaseHeld
+				},
+			},
+		})
+		id := f.enqueue(t, "job", "hook-lease-end")
+		f.acquire(t, id, "A")
+		f.kill(t, "A")
+		it, _, err := f.st.Get(t.Context(), app.RefID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, done := f.db.Process().Hold(t.Context(), it.FenceKey())
+		defer done()
+		_, err = st.Acquire(held, id, f.clock.Now(), specs["job"])
+		if !hookCalled {
+			t.Fatal("AttemptEndHook did not run")
+		}
+		if err == nil {
+			t.Fatal("Acquire succeeded despite AttemptEndHook ErrLeaseHeld")
+		}
+		if errors.Is(err, store.ErrLeaseHeld) {
+			t.Fatalf("Acquire leaked AttemptEndHook ErrLeaseHeld as own-fence ErrLeaseHeld: %v", err)
+		}
+	})
+	t.Run("TerminalHook", func(t *testing.T) {
+		var hookCalled bool
+		st := workdata.New(f.db, workdata.Options{
+			Kinds: lookup,
+			Terminal: map[domain.KindName]app.TerminalHook{
+				"once": func(context.Context, store.Tx, domain.Item, domain.ItemTerminated, kernel.LeaseRef) error {
+					hookCalled = true
+					return store.ErrLeaseHeld
+				},
+			},
+		})
+		id := f.enqueue(t, "once", "hook-lease-term")
+		f.acquire(t, id, "A")
+		f.kill(t, "A")
+		f.acquire(t, id, "B")
+		f.kill(t, "B")
+		it, _, err := f.st.Get(t.Context(), app.RefID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, done := f.db.Process().Hold(t.Context(), it.FenceKey())
+		defer done()
+		_, err = st.Acquire(held, id, f.clock.Now(), specs["once"])
+		if !hookCalled {
+			t.Fatal("TerminalHook did not run")
+		}
+		if err == nil {
+			t.Fatal("Acquire succeeded despite TerminalHook ErrLeaseHeld")
+		}
+		if errors.Is(err, store.ErrLeaseHeld) {
+			t.Fatalf("Acquire leaked TerminalHook ErrLeaseHeld as own-fence ErrLeaseHeld: %v", err)
+		}
+	})
 }

@@ -78,57 +78,43 @@ func (f *fakeItems) AcquireTx(ctx context.Context, _ store.Tx, id domain.ItemID,
 	return f.Acquire(ctx, id, now, domain.KindSpec{})
 }
 
-// Orphans lists a bounded keyset-paginated slice of Running items orphanOf
-// holds, ordered by (started_at, id), excluding exclude and starting strictly
-// after after, matching the store's Orphans contract.
-func (f *fakeItems) Orphans(_ context.Context, kinds []domain.KindName, exclude []domain.ItemID, after OrphanCursor, limit int) (OrphanPage, error) {
+// Orphans lists all Running items orphanOf holds of kinds, ordered oldest-first
+// by (started_at, id), matching the store's unpaged Orphans contract.
+func (f *fakeItems) Orphans(_ context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.fault("Orphans"); err != nil {
-		return OrphanPage{}, err
+		return nil, err
 	}
-	if limit <= 0 {
-		limit = 256
+	type entry struct {
+		startedAt time.Time
+		view      domain.ClaimableView
 	}
-	ex := make(map[domain.ItemID]struct{}, len(exclude))
-	for _, id := range exclude {
-		ex[id] = struct{}{}
-	}
-	var all []domain.ClaimableView
+	var all []entry
 	for _, it := range f.items {
 		a, ok := it.Attempt()
 		if !ok || a.Holder != f.orphanOf || !containsKind(kinds, it.Kind()) {
 			continue
 		}
-		if _, skip := ex[it.ID()]; skip {
-			continue
-		}
-		if after.ID != "" {
-			if a.StartedAt.Before(after.StartedAt) || (a.StartedAt.Equal(after.StartedAt) && it.ID() <= after.ID) {
-				continue
-			}
-		}
-		all = append(all, domain.ClaimableView{ID: it.ID(), Kind: it.Kind(), State: domain.Running, FenceKey: it.FenceKey(), StartedAt: a.StartedAt})
+		all = append(all, entry{
+			startedAt: a.StartedAt,
+			view:      domain.ClaimableView{ID: it.ID(), Kind: it.Kind(), State: domain.Running, FenceKey: it.FenceKey()},
+		})
 	}
-	slices.SortFunc(all, func(a, b domain.ClaimableView) int {
-		if !a.StartedAt.Equal(b.StartedAt) {
-			if a.StartedAt.Before(b.StartedAt) {
+	slices.SortFunc(all, func(a, b entry) int {
+		if !a.startedAt.Equal(b.startedAt) {
+			if a.startedAt.Before(b.startedAt) {
 				return -1
 			}
 			return 1
 		}
-		return cmp.Compare(a.ID, b.ID)
+		return cmp.Compare(a.view.ID, b.view.ID)
 	})
-	more := len(all) > limit
-	if more {
-		all = all[:limit]
+	out := make([]domain.ClaimableView, len(all))
+	for i, e := range all {
+		out[i] = e.view
 	}
-	var next OrphanCursor
-	if len(all) > 0 {
-		last := all[len(all)-1]
-		next = OrphanCursor{StartedAt: last.StartedAt, ID: last.ID}
-	}
-	return OrphanPage{Views: all, Next: next, More: more}, nil
+	return out, nil
 }
 
 func (f *fakeItems) End(_ context.Context, no domain.AttemptNo, lease kernel.LeaseRef, out domain.Outcome, now time.Time, _ domain.KindSpec) (domain.ItemState, error) {

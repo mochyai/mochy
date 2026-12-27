@@ -3,9 +3,9 @@ package worktest
 import (
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/work/app"
 	"github.com/mochyai/mochy/internal/work/domain"
 )
 
@@ -18,6 +18,8 @@ var claimCases = []testCase{
 	{"BudgetSpentGoesDead", testDeadBudget},
 	{"TakeoverSpendsBudget", testTakeoverDead},
 	{"Orphans", testOrphans},
+	{"OrphansScope", testOrphansScope},
+	{"OrphansAbove256", testOrphansAbove256},
 }
 
 func testConcurrentClaim(f *fixture) {
@@ -178,13 +180,65 @@ func testOrphans(f *fixture) {
 	id, other := f.enqueue(k, "p"), f.enqueue(k, "p")
 	f.acquire(id, "")
 	f.acquire(other, "")
-	page, err := f.items.Orphans(f.Context(), []domain.KindName{k}, nil, app.OrphanCursor{}, 256)
-	if err != nil || !has(page.Views, id) || !has(page.Views, other) {
-		f.Fatalf("Orphans = %+v, %v; want both Running items", page, err)
+	views, err := f.items.Orphans(f.Context(), []domain.KindName{k})
+	if err != nil || !has(views, id) || !has(views, other) {
+		f.Fatalf("Orphans = %+v, %v; want both Running items", views, err)
 	}
-	for _, v := range page.Views {
+	for _, v := range views {
 		if v.State != domain.Running {
 			f.Fatalf("orphan %+v not Running", v)
 		}
+	}
+}
+
+// testOrphansScope verifies Orphans returns only Running items held by this
+// process's current identity within the requested kinds, and nil for empty kinds.
+func testOrphansScope(f *fixture) {
+	k, otherKind := f.kind("job"), f.kind("job")
+	own1, own2 := f.enqueue(k, "p"), f.enqueue(k, "p")
+	wrongKind, foreign := f.enqueue(otherKind, "p"), f.enqueue(k, "p")
+	f.acquire(own1, "")
+	f.acquire(own2, "")
+	f.acquire(wrongKind, "")
+	f.acquire(foreign, "A")
+
+	views, err := f.items.Orphans(f.Context(), []domain.KindName{k})
+	if err != nil || len(views) != 2 || !has(views, own1) || !has(views, own2) ||
+		has(views, wrongKind) || has(views, foreign) {
+		f.Fatalf("Orphans(%s) = %+v, %v; want only this holder's items of %s", k, views, err, k)
+	}
+	empty, err := f.items.Orphans(f.Context(), nil)
+	if err != nil || len(empty) != 0 {
+		f.Fatalf("Orphans(nil) = %+v, %v; want empty", empty, err)
+	}
+}
+
+// testOrphansAbove256 verifies Orphans has no 256-item read cap and returns
+// every Running item of this holder without duplicates.
+func testOrphansAbove256(f *fixture) {
+	const total = 300
+	k := f.kind("job")
+	want := make(map[domain.ItemID]struct{}, total)
+	for i := range total {
+		if i > 0 {
+			f.clock.AdvanceTo(f.clock.Now().Add(time.Microsecond))
+		}
+		id := f.enqueue(k, "p")
+		f.acquire(id, "")
+		want[id] = struct{}{}
+	}
+	views, err := f.items.Orphans(f.Context(), []domain.KindName{k})
+	if err != nil || len(views) != total {
+		f.Fatalf("Orphans(%d items) = %d items, err %v; want all %d", total, len(views), err, total)
+	}
+	seen := make(map[domain.ItemID]struct{}, total)
+	for _, v := range views {
+		if _, ok := want[v.ID]; !ok {
+			f.Fatalf("unexpected orphan %+v", v)
+		}
+		if _, dup := seen[v.ID]; dup {
+			f.Fatalf("duplicate orphan %s", v.ID)
+		}
+		seen[v.ID] = struct{}{}
 	}
 }

@@ -44,50 +44,40 @@ func (p *Process) take(kind domain.KindName, id domain.ItemID) (context.Context,
 	if _, claiming := p.claiming[id]; claiming {
 		return nil, false
 	}
-	p.claiming[id] = claimEntry{kind: kind}
+	p.claiming[id] = struct{}{}
 	p.free[kind]--
 	p.attempts.Add(1)
 	return p.run, true
 }
 
-// untake gives back a take and wakes the claim loop.
-func (p *Process) untake(kind domain.KindName, id domain.ItemID) {
-	p.giveBack(kind, id, true)
-}
-
-// releaseUncommitted gives back a ClaimLocal take whose Tx ended without
-// running OnCommit (rollback or ErrCommitUnknown). If an orphan pass skipped
-// id while it was still in claiming (Resync racing Tx.Done cleanup), kind is
-// re-armed for an orphan pass so the committed orphan cannot be missed.
-func (p *Process) releaseUncommitted(kind domain.KindName, id domain.ItemID) {
+// cancelClaim undoes a take that never reached RunAttempt.Do (Acquire error
+// or uncommitted ClaimLocal). It clears claiming BEFORE calling done so any
+// subsequent store renewal that observes the released Hold and publishes a
+// Resync happens strictly after id left claiming, while still completing done
+// BEFORE attempts.Done so Process.close's Wait covers the Hold release.
+func (p *Process) cancelClaim(kind domain.KindName, id domain.ItemID, done func(), wake bool) {
 	p.mu.Lock()
-	c := p.claiming[id]
 	delete(p.claiming, id)
 	p.free[kind]++
-	if c.orphanSkipped {
-		p.orphanNotify[kind] = struct{}{}
+	p.mu.Unlock()
+	if done != nil {
+		done()
 	}
-	p.mu.Unlock()
-	p.attempts.Done()
-	p.signal()
-}
-
-// freeForKind reports the current free slot count for kind.
-func (p *Process) freeForKind(kind domain.KindName) int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.free[kind]
-}
-
-func (p *Process) giveBack(kind domain.KindName, id domain.ItemID, wake bool) {
-	p.mu.Lock()
-	delete(p.claiming, id)
-	p.free[kind]++
-	p.mu.Unlock()
 	p.attempts.Done()
 	if wake {
 		p.signal()
 	}
+}
+
+// finishAttempt returns the slot of an attempt that entered RunAttempt.Do
+// (whose p.register already cleared claiming under p.mu) without touching
+// claiming, so an older attempt's teardown can never erase a newer claim mark.
+func (p *Process) finishAttempt(kind domain.KindName) {
+	p.mu.Lock()
+	p.free[kind]++
+	p.mu.Unlock()
+	p.attempts.Done()
+	p.signal()
 }
 
 // hasFree lists the kinds with a free slot and their total.

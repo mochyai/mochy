@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/work/domain"
 )
@@ -536,7 +537,7 @@ type hookItems struct {
 	onCandidates func() (Round, error)
 	onAcquire    func(domain.ItemID)
 	onAcquireErr func(domain.ItemID) error
-	onOrphans    func(kinds []domain.KindName, exclude []domain.ItemID, after OrphanCursor, limit int) (OrphanPage, error)
+	onOrphans    func(kinds []domain.KindName) ([]domain.ClaimableView, error)
 }
 
 func (h *hookItems) Candidates(ctx context.Context, kinds []domain.KindName, now time.Time, limit int) (Round, error) {
@@ -558,109 +559,158 @@ func (h *hookItems) Acquire(ctx context.Context, id domain.ItemID, now time.Time
 	return h.Items.Acquire(ctx, id, now, spec)
 }
 
-func (h *hookItems) Orphans(ctx context.Context, kinds []domain.KindName, exclude []domain.ItemID, after OrphanCursor, limit int) (OrphanPage, error) {
+func (h *hookItems) Orphans(ctx context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error) {
 	if h.onOrphans != nil {
-		return h.onOrphans(kinds, exclude, after, limit)
+		return h.onOrphans(kinds)
 	}
-	return h.Items.Orphans(ctx, kinds, exclude, after, limit)
+	return h.Items.Orphans(ctx, kinds)
 }
 
-// TestOrphansCursorAdvancesPastBlockedPagesWithoutSpinning verifies that when
-// the first pages of an orphan pass contain only ErrLeaseHeld orphans (claimed
-// == 0), ClaimLoop persists its keyset cursor across rounds without requiring
-// another Resync, claims trailing claimable orphans on later pages, and parks
-// cleanly once the full pass finishes (zero busy-spin).
-func TestOrphansCursorAdvancesPastBlockedPagesWithoutSpinning(t *testing.T) {
+// TestOrphansAbove256RecoveredInOnePass verifies that >256 orphans are all
+// recovered in a single unpaged Resync pass without a 256-item cap.
+func TestOrphansAbove256RecoveredInOnePass(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		e := newEnv(t, noop, 4)
-		opts := testOpts()
-		opts.ClaimBatch = 2
-		p := NewProcess(newFakeLive("h1"), opts)
-
-		// Seed 5 orphans: first 4 still hold their lease (Acquire -> ErrLeaseHeld),
-		// 5th has its lease released (claimable!). With ClaimBatch=2, pages 1 & 2
-		// claim 0 items, yet the cursor must advance to page 3 and claim #5, then
-		// stop cleanly without spinning on the 4 ErrLeaseHeld items.
-		var blocked []domain.ItemID
-		for range 4 {
-			e.clock.AdvanceTo(e.clock.Now().Add(time.Millisecond))
+		const total = 300
+		gate := make(chan struct{})
+		releaseGate := sync.OnceFunc(func() { close(gate) })
+		e := newEnv(t, handlerFunc(func(context.Context, AttemptInput) domain.Outcome {
+			<-gate
+			return domain.Outcome{Kind: domain.OutcomeSucceeded}
+		}), total)
+		p := e.process("h1")
+		ids := make([]domain.ItemID, 0, total)
+		for range total {
 			id := e.enqueue(t, "")
-			e.claimAs(t, "h1", id) // lease stays held -> ErrLeaseHeld
-			blocked = append(blocked, id)
+			e.orphan(t, id)
+			ids = append(ids, id)
 		}
-		e.clock.AdvanceTo(e.clock.Now().Add(time.Millisecond))
-		claimable := e.enqueue(t, "")
-		e.orphan(t, claimable) // lease released -> claimable
-
-		var orphanCalls int
-		items := &hookItems{
-			Items: e.items,
-			onOrphans: func(kinds []domain.KindName, exclude []domain.ItemID, after OrphanCursor, limit int) (OrphanPage, error) {
-				orphanCalls++
-				return e.items.Orphans(context.Background(), kinds, exclude, after, limit)
-			},
-		}
-		l := e.loop(p)
-		l.Items = items
-		l.Attempt.Items = items
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan struct{})
-		go func() { defer close(done); l.Run(ctx) }()
-		t.Cleanup(func() { cancel(); <-done })
+		runLoop(t, e, p)
+		t.Cleanup(releaseGate)
 		synctest.Wait()
 
 		e.hints.resync()
 		synctest.Wait()
-
-		if s := e.items.item(claimable).State; s != domain.Succeeded {
-			t.Fatalf("trailing claimable orphan = %v, want Succeeded", s)
-		}
-		for _, id := range blocked {
-			if s := e.items.item(id).State; s != domain.Running {
-				t.Fatalf("held orphan %s = %v, want Running", id, s)
+		for _, id := range ids {
+			if s := e.items.item(id); s.State != domain.Running || s.No != 2 {
+				t.Fatalf("orphan %s = (%v, no=%d), want (Running, no=2) in one pass", id, s.State, s.No)
 			}
 		}
-		// Must have taken 3 bounded pages (2 + 2 + 1) and then parked cleanly.
-		if orphanCalls != 3 {
-			t.Fatalf("Orphans called %d times, want 3 (bounded pass, zero spin)", orphanCalls)
-		}
-		e.idle(time.Minute)
-		if orphanCalls != 3 {
-			t.Fatalf("Orphans spun after pass completed: %d calls", orphanCalls)
+		releaseGate()
+		synctest.Wait()
+		for _, id := range ids {
+			if s := e.items.item(id); s.State != domain.Succeeded {
+				t.Fatalf("orphan %s after release = %v, want Succeeded", id, s.State)
+			}
 		}
 	})
 }
 
-// TestOrphansAdvancesAcrossRoundPageBudget verifies that even when >maxOrphanPagesPerRound
-// pages of active items precede a real orphan (simulated by ignoring exclude in
-// the hook so Go-side activeMask filters them out), ClaimLoop persists its
-// cursor across rounds and still finds the trailing orphan without another Resync.
-func TestOrphansAdvancesAcrossRoundPageBudget(t *testing.T) {
+// TestOrphansActiveBeyond256DoNotHideOrphan verifies that >256 healthy running
+// slots plus >256 in-flight claiming items do not hide a trailing orphan.
+func TestOrphansActiveBeyond256DoNotHideOrphan(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		const (
+			runningCount  = 260
+			claimingCount = 260
+		)
 		gate := make(chan struct{})
 		defer close(gate)
-		const activeCount = maxOrphanPagesPerRound*2 + 3
 		e := newEnv(t, handlerFunc(func(_ context.Context, in AttemptInput) domain.Outcome {
 			if string(in.Payload) == "hold" {
 				<-gate
 			}
 			return domain.Outcome{Kind: domain.OutcomeSucceeded}
-		}), activeCount+2)
+		}), runningCount+claimingCount+2)
 		opts := testOpts()
-		opts.ClaimBatch = 2
+		opts.ClaimBatch = runningCount
 		p := NewProcess(newFakeLive("h1"), opts)
 
-		// Enqueue activeCount healthy items that stay running, then 1 orphan behind them.
-		for range activeCount {
-			e.clock.AdvanceTo(e.clock.Now().Add(time.Millisecond))
-			_, _, _ = e.queue().EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("hold"), Due: e.clock.Now()})
+		runningIDs := make([]domain.ItemID, 0, runningCount)
+		for range runningCount {
+			id, _, _ := e.queue().EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("hold"), Due: e.clock.Now()})
+			runningIDs = append(runningIDs, id)
 		}
-		// Force fakeItems.Orphans to ignore exclude so Go-side filtering must
-		// walk through all active items page by page across >maxOrphanPagesPerRound.
+		runLoop(t, e, p)
+		synctest.Wait()
+
+		claimingIDs := make([]domain.ItemID, 0, claimingCount)
+		for range claimingCount {
+			e.clock.AdvanceTo(e.clock.Now().Add(time.Microsecond))
+			id := e.enqueue(t, "")
+			e.claimAs(t, "h1", id)
+			if _, ok := p.take("k", id); !ok {
+				t.Fatal("take claiming = false")
+			}
+			claimingIDs = append(claimingIDs, id)
+		}
+		defer func() {
+			for _, id := range claimingIDs {
+				p.untake("k", id)
+			}
+		}()
+
+		e.clock.AdvanceTo(e.clock.Now().Add(time.Microsecond))
+		orphanID := e.enqueue(t, "")
+		e.orphan(t, orphanID)
+		if got, failed := e.loop(p).orphans(context.Background(), []domain.KindName{"k"}); failed || len(got) != 1 || got[0].ID != orphanID {
+			t.Fatalf("orphans() = (%v, %v), want single trailing orphan %s", got, failed, orphanID)
+		}
+		e.hints.resync()
+		synctest.Wait()
+
+		if s := e.items.item(orphanID); s.State != domain.Succeeded || s.No != 2 {
+			t.Fatalf("trailing orphan = (%v, no=%d), want (Succeeded, no=2)", s.State, s.No)
+		}
+		for _, id := range runningIDs {
+			if s := e.items.item(id); s.State != domain.Running || s.No != 1 {
+				t.Fatalf("running item %s = (%v, no=%d), want untouched (Running, no=1)", id, s.State, s.No)
+			}
+		}
+		for _, id := range claimingIDs {
+			if s := e.items.item(id); s.State != domain.Running || s.No != 1 {
+				t.Fatalf("claiming item %s = (%v, no=%d), want untouched (Running, no=1)", id, s.State, s.No)
+			}
+		}
+	})
+}
+
+// TestOrphansSharedFenceLeaseHeldRecoversOnReadyWithoutSpinning verifies that:
+//  1. >256 ErrLeaseHeld orphans do not hide a trailing claimable orphan and do
+//     not spin when idle.
+//  2. When a shared-fence orphan hits ErrLeaseHeld because another live item
+//     temporarily holds that FenceKey, releasing that peer item (which only
+//     publishes TopicReady, not Resync) immediately recovers the orphan.
+func TestOrphansSharedFenceLeaseHeldRecoversOnReadyWithoutSpinning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const blockedCount = 260
+		gate := make(chan struct{})
+		releaseGate := sync.OnceFunc(func() { close(gate) })
+		defer releaseGate()
+		e := newEnv(t, handlerFunc(func(_ context.Context, in AttemptInput) domain.Outcome {
+			if string(in.Payload) == "hold" {
+				<-gate
+			}
+			return domain.Outcome{Kind: domain.OutcomeSucceeded}
+		}), 4)
+		p := e.process("h1")
+
+		var blocked []domain.ItemID
+		for range blockedCount {
+			e.clock.AdvanceTo(e.clock.Now().Add(time.Microsecond))
+			id := e.enqueue(t, "")
+			e.claimAs(t, "h1", id) // lease stays held -> ErrLeaseHeld
+			blocked = append(blocked, id)
+		}
+		e.clock.AdvanceTo(e.clock.Now().Add(time.Microsecond))
+		claimable, _, _ := e.queue().EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("hold"), Due: e.clock.Now()})
+		e.orphan(t, claimable)
+
+		var orphanCalls int
 		items := &hookItems{
 			Items: e.items,
-			onOrphans: func(kinds []domain.KindName, _ []domain.ItemID, after OrphanCursor, limit int) (OrphanPage, error) {
-				return e.items.Orphans(context.Background(), kinds, nil, after, limit)
+			onOrphans: func(kinds []domain.KindName) ([]domain.ClaimableView, error) {
+				orphanCalls++
+				return e.items.Orphans(context.Background(), kinds)
 			},
 		}
 		l := e.loop(p)
@@ -669,28 +719,52 @@ func TestOrphansAdvancesAcrossRoundPageBudget(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() { defer close(done); l.Run(ctx) }()
-		t.Cleanup(func() { cancel(); <-done })
+		t.Cleanup(func() { releaseGate(); cancel(); <-done })
 		synctest.Wait()
 
-		e.clock.AdvanceTo(e.clock.Now().Add(time.Millisecond))
-		orphanID := e.enqueue(t, "")
-		e.orphan(t, orphanID)
 		e.hints.resync()
 		synctest.Wait()
 
-		if s := e.items.item(orphanID).State; s != domain.Succeeded {
-			t.Fatalf("trailing orphan behind >maxOrphanPagesPerRound active items = %v, want Succeeded", s)
+		if s := e.items.item(claimable); s.State != domain.Running || s.No != 2 {
+			t.Fatalf("trailing claimable orphan = (%v, no=%d), want (Running, no=2)", s.State, s.No)
+		}
+		if orphanCalls != 1 {
+			t.Fatalf("Orphans called %d times, want 1 (zero spin)", orphanCalls)
+		}
+		// Must park cleanly when idle despite deferred ErrLeaseHeld orphans.
+		e.idle(time.Minute)
+		if orphanCalls != 1 {
+			t.Fatalf("Orphans spun while idle: %d calls", orphanCalls)
+		}
+
+		// Simulate peer releasing the shared FenceKey of blocked[0] via normal
+		// End, which only publishes TopicReady (not Resync).
+		blockedKey := e.items.fence(blocked[0])
+		e.items.mu.Lock()
+		e.items.leases[blockedKey].held = false
+		e.items.mu.Unlock()
+		e.hints.ready(e.clock.Now())
+		synctest.Wait()
+
+		if s := e.items.item(blocked[0]).State; s != domain.Succeeded {
+			t.Fatalf("shared-fence orphan after TopicReady = %v, want Succeeded", s)
+		}
+		releaseGate()
+		synctest.Wait()
+		if s := e.items.item(claimable).State; s != domain.Succeeded {
+			t.Fatalf("claimable after gate release = %v, want Succeeded", s)
 		}
 	})
 }
 
-// TestOrphansBusyKindDoesNotStarveFreeKind verifies that when kind "busy" has
-// zero free slots and pending orphans, kind "free"'s orphans are still scanned
-// and claimed immediately, and "busy"'s orphans are claimed as soon as its slot
-// frees.
+// TestOrphansBusyKindDoesNotStarveFreeKind verifies per-kind orphan tracking:
+// while "busy" is saturated, "free" recovers immediately and subsequent wakes
+// of "free" do not re-query Orphans until "busy" releases its slot, at which
+// point "busy" recovers automatically without another Resync.
 func TestOrphansBusyKindDoesNotStarveFreeKind(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := make(chan struct{})
+		releaseGate := sync.OnceFunc(func() { close(gate) })
 		var blocker domain.ItemID
 		e := &env{clock: logicalclock.New(testStart), kinds: NewRegistry(), hints: newFakeHints()}
 		if err := e.kinds.Register(KindReg{
@@ -717,7 +791,21 @@ func TestOrphansBusyKindDoesNotStarveFreeKind(t *testing.T) {
 		e.orphan(t, freeOrphan)
 		blocker, _, _ = q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "busy", Payload: []byte("p")})
 
-		runLoop(t, e, p)
+		var scanned [][]domain.KindName
+		items := &hookItems{
+			Items: e.items,
+			onOrphans: func(kinds []domain.KindName) ([]domain.ClaimableView, error) {
+				scanned = append(scanned, slices.Clone(kinds))
+				return e.items.Orphans(context.Background(), kinds)
+			},
+		}
+		l := e.loop(p)
+		l.Items = items
+		l.Attempt.Items = items
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); l.Run(ctx) }()
+		t.Cleanup(func() { releaseGate(); cancel(); <-done })
 		synctest.Wait()
 		if s := e.items.item(blocker).State; s != domain.Running {
 			t.Fatalf("blocker = %v, want Running", s)
@@ -731,73 +819,49 @@ func TestOrphansBusyKindDoesNotStarveFreeKind(t *testing.T) {
 		if s := e.items.item(busyOrphan).State; s != domain.Running {
 			t.Fatalf("busy kind orphan = %v while busy kind saturated, want Running", s)
 		}
+		if len(scanned) != 1 || !slices.Equal(scanned[0], []domain.KindName{"free"}) {
+			t.Fatalf("first Orphans scan = %v, want [[free]]", scanned)
+		}
 
-		close(gate)
+		// Waking "free" with normal work while "busy" is still saturated must
+		// NOT trigger any extra Orphans read.
+		normal, _, _ := q.EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "free", Payload: []byte("p")})
+		e.hints.ready(e.clock.Now())
+		synctest.Wait()
+		if s := e.items.item(normal).State; s != domain.Succeeded {
+			t.Fatalf("normal free item = %v, want Succeeded", s)
+		}
+		if len(scanned) != 1 {
+			t.Fatalf("Orphans called again while busy still full: %v", scanned)
+		}
+
+		// Releasing "busy"'s slot recovers busyOrphan automatically with no new Resync.
+		releaseGate()
 		synctest.Wait()
 		if s := e.items.item(busyOrphan).State; s != domain.Succeeded {
 			t.Fatalf("busy kind orphan = %v after slot freed, want Succeeded", s)
 		}
+		if len(scanned) != 2 || !slices.Equal(scanned[1], []domain.KindName{"busy"}) {
+			t.Fatalf("second Orphans scan = %v, want [[free] [busy]]", scanned)
+		}
 	})
 }
 
-// TestOrphansExcludesClaimingItems verifies that items currently in p.claiming
-// (between ClaimLocal/ClaimLoop take and RunAttempt register) are included in
-// activeForKind and activeMask so they are never treated as orphans.
-func TestOrphansExcludesClaimingItems(t *testing.T) {
-	e := newEnv(t, noop, 2)
-	p := e.process("h1")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	p.start(ctx, e.kinds)
-	id := e.enqueue(t, "")
-	if _, ok := p.take("k", id); !ok {
-		t.Fatal("take = false")
-	}
-	defer func() {
-		p.untake("k", id)
-		p.close()
-	}()
-	if got := p.activeForKind("k", 10); !slices.Contains(got, id) {
-		t.Fatalf("activeForKind = %v, want %s", got, id)
-	}
-	mask := p.activeMask([]domain.ClaimableView{{ID: id, Kind: "k", State: domain.Running}})
-	if len(mask) != 1 || !mask[0] {
-		t.Fatalf("activeMask = %v, want [true]", mask)
-	}
-}
-
-// TestOrphansAcquireErrorBacksOffAndAdvancesCursor verifies two invariants when
-// an orphan on page 1 fails Acquire with a non-skippable error:
-//  1. ClaimLoop backs off via ReadRetryDelay instead of tight-looping.
-//  2. The cursor advances past the failing item on the next round so trailing
-//     claimable orphans are never starved, and only after the pass finishes is
-//     the kind re-armed from cursor zero to retry the failed item.
-func TestOrphansAcquireErrorBacksOffAndAdvancesCursor(t *testing.T) {
+// TestOrphansAcquireErrorClaimsSiblingAndEnforcesBackoff verifies two invariants:
+//  1. When orphan #1 fails Acquire with a non-skippable error, orphan #2 of the
+//     same kind is still claimed in the VERY SAME round (no starvation).
+//  2. The retry of orphan #1 strictly waits out ReadRetryDelay even if orphan #2
+//     finishes (signaling p.released) or a TopicReady hint arrives during backoff.
+func TestOrphansAcquireErrorClaimsSiblingAndEnforcesBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		goodStarted := make(chan struct{}, 1)
-		goodGate := make(chan struct{})
-		releaseGood := sync.OnceFunc(func() { close(goodGate) })
-		defer releaseGood()
-		var good domain.ItemID
-		e := newEnv(t, handlerFunc(func(_ context.Context, in AttemptInput) domain.Outcome {
-			if in.ItemID == good {
-				select {
-				case goodStarted <- struct{}{}:
-				default:
-				}
-				<-goodGate
-			}
-			return domain.Outcome{Kind: domain.OutcomeSucceeded}
-		}), 4)
-		opts := testOpts()
-		opts.ClaimBatch = 1
-		p := NewProcess(newFakeLive("h1"), opts)
+		e := newEnv(t, noop, 4)
+		p := e.process("h1")
 
 		e.clock.AdvanceTo(e.clock.Now().Add(time.Millisecond))
 		bad := e.enqueue(t, "")
 		e.orphan(t, bad)
 		e.clock.AdvanceTo(e.clock.Now().Add(time.Millisecond))
-		good = e.enqueue(t, "")
+		good := e.enqueue(t, "")
 		e.orphan(t, good)
 
 		var mu sync.Mutex
@@ -805,11 +869,11 @@ func TestOrphansAcquireErrorBacksOffAndAdvancesCursor(t *testing.T) {
 		badTries, orphanCalls := 0, 0
 		items := &hookItems{
 			Items: e.items,
-			onOrphans: func(kinds []domain.KindName, exclude []domain.ItemID, after OrphanCursor, limit int) (OrphanPage, error) {
+			onOrphans: func(kinds []domain.KindName) ([]domain.ClaimableView, error) {
 				mu.Lock()
 				orphanCalls++
 				mu.Unlock()
-				return e.items.Orphans(context.Background(), kinds, exclude, after, limit)
+				return e.items.Orphans(context.Background(), kinds)
 			},
 			onAcquireErr: func(id domain.ItemID) error {
 				mu.Lock()
@@ -832,60 +896,39 @@ func TestOrphansAcquireErrorBacksOffAndAdvancesCursor(t *testing.T) {
 		t.Cleanup(func() { cancel(); <-done })
 		synctest.Wait()
 
-		// Resync triggers page 1 (bad). Acquire fails -> must back off via
-		// ReadRetryDelay(1), NOT tight-loop.
+		// Resync fails bad, immediately claims & finishes good (which signals
+		// p.released!), and must NOT bypass ReadRetryDelay(1) even if a ready
+		// hint also arrives before the backoff timer fires.
 		e.hints.resync()
+		synctest.Wait()
+		if s := e.items.item(good).State; s != domain.Succeeded {
+			t.Fatalf("good = %v, want Succeeded in the same round as failing bad", s)
+		}
+		e.hints.ready(e.clock.Now())
 		synctest.Wait()
 		mu.Lock()
 		gotBadTries, gotCalls := badTries, orphanCalls
 		mu.Unlock()
 		if gotBadTries != 1 || gotCalls != 1 {
-			t.Fatalf("after first Acquire failure: badTries=%d orphanCalls=%d, want 1, 1 (must back off)", gotBadTries, gotCalls)
-		}
-		select {
-		case <-goodStarted:
-			t.Fatal("good started before ReadRetryDelay(1)")
-		default:
+			t.Fatalf("during backoff after good finished + TopicReady: badTries=%d orphanCalls=%d, want 1, 1", gotBadTries, gotCalls)
 		}
 
-		// After ReadRetryDelay(1), round 2 must advance the cursor past bad and
-		// start good (zero starvation), keeping bad re-armed behind ReadRetryDelay(2).
+		// After ReadRetryDelay(1), round 2 retries bad (still failing -> backoff ReadRetryDelay(2)).
 		e.idle(kernel.ReadRetryDelay(1))
-		select {
-		case <-goodStarted:
-		default:
-			t.Fatal("good did not start after cursor advance (starved by failing bad)")
-		}
-		mu.Lock()
-		gotBadTries = badTries
-		mu.Unlock()
-		if gotBadTries != 1 {
-			t.Fatalf("badTries during page 2 advance = %d, want 1", gotBadTries)
-		}
-
-		// After ReadRetryDelay(2), the fresh pass retries bad (still failing ->
-		// backs off again to ReadRetryDelay(3)).
-		e.idle(kernel.ReadRetryDelay(2))
 		mu.Lock()
 		gotBadTries = badTries
 		mu.Unlock()
 		if gotBadTries != 2 {
-			t.Fatalf("badTries after re-armed pass = %d, want 2", gotBadTries)
+			t.Fatalf("badTries after ReadRetryDelay(1) = %d, want 2", gotBadTries)
 		}
 
-		// Clear the fault and advance ReadRetryDelay(3): bad now succeeds, then
-		// release good and confirm the loop parks cleanly with zero further spin.
+		// Clear fault and advance ReadRetryDelay(2): bad recovers and loop parks.
 		mu.Lock()
 		failBad = false
 		mu.Unlock()
-		e.idle(kernel.ReadRetryDelay(3))
+		e.idle(kernel.ReadRetryDelay(2))
 		if s := e.items.item(bad).State; s != domain.Succeeded {
 			t.Fatalf("bad after recovery = %v, want Succeeded", s)
-		}
-		releaseGood()
-		synctest.Wait()
-		if s := e.items.item(good).State; s != domain.Succeeded {
-			t.Fatalf("good after gate release = %v, want Succeeded", s)
 		}
 		mu.Lock()
 		callsAfterRecovery := orphanCalls
@@ -900,60 +943,335 @@ func TestOrphansAcquireErrorBacksOffAndAdvancesCursor(t *testing.T) {
 	})
 }
 
-// TestActiveForKindMarksClaimingBeyondSlotCap verifies that even when the
-// number of running slots and claiming entries exceeds activeForKind's SQL
-// exclusion cap, every claiming entry of that kind is still marked
-// orphanSkipped so releaseUncommitted re-arms an orphan scan.
-func TestActiveForKindMarksClaimingBeyondSlotCap(t *testing.T) {
-	e := newEnv(t, noop, 8)
+// TestResyncDrainedDuringMultiBatchBurst verifies that a Resync published while
+// ClaimLoop is busy draining a multi-batch r.more candidate burst is consumed
+// between rounds (acquiring the orphan before the 3rd ordinary scheduled item)
+// rather than starved until the burst ends.
+func TestResyncDrainedDuringMultiBatchBurst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		defer close(gate)
+		e := newEnv(t, handlerFunc(func(context.Context, AttemptInput) domain.Outcome {
+			<-gate
+			return domain.Outcome{Kind: domain.OutcomeSucceeded}
+		}), 10)
+		opts := testOpts()
+		opts.ClaimBatch = 2
+		p := NewProcess(newFakeLive("h1"), opts)
+
+		orphanID := e.enqueue(t, "")
+		e.orphan(t, orphanID)
+		for range 5 {
+			e.enqueue(t, "")
+		}
+
+		var mu sync.Mutex
+		var order []domain.ItemID
+		sentResync := false
+		items := &hookItems{
+			Items: e.items,
+			onAcquire: func(id domain.ItemID) {
+				mu.Lock()
+				order = append(order, id)
+				first := !sentResync
+				sentResync = true
+				mu.Unlock()
+				if first {
+					e.hints.resync()
+				}
+			},
+		}
+		l := e.loop(p)
+		l.Items = items
+		l.Attempt.Items = items
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); l.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+		synctest.Wait()
+
+		if s := e.items.item(orphanID); s.State != domain.Running || s.No != 2 {
+			t.Fatalf("orphan during r.more burst = (%v, no=%d), want (Running, no=2)", s.State, s.No)
+		}
+		mu.Lock()
+		idx := slices.Index(order, orphanID)
+		mu.Unlock()
+		// Round 1 acquires 2 scheduled items; drainHints consumes Resync before
+		// round 2, which prepends orphanID ahead of the 3rd scheduled item.
+		if idx < 0 || idx > 2 {
+			t.Fatalf("orphan acquired at index %d of %v, want <= 2 (before 3rd scheduled item)", idx, order)
+		}
+	})
+}
+
+// TestDeferredSharedFenceOrphanNotLostWhenDrainHintsConsumesReady verifies that
+// when an orphan enters deferred (ErrLeaseHeld) during a burst and a peer
+// releases the shared fence (publishing TopicReady) before the next burst round,
+// drainHints promotes deferred so the orphan is recovered instead of stranded.
+func TestDeferredSharedFenceOrphanNotLostWhenDrainHintsConsumesReady(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		releaseGate := sync.OnceFunc(func() { close(gate) })
+		defer releaseGate()
+		e := newEnv(t, handlerFunc(func(_ context.Context, in AttemptInput) domain.Outcome {
+			if string(in.Payload) == "hold" {
+				<-gate
+			}
+			return domain.Outcome{Kind: domain.OutcomeSucceeded}
+		}), 10)
+		opts := testOpts()
+		opts.ClaimBatch = 2
+		p := NewProcess(newFakeLive("h1"), opts)
+
+		var orphanID domain.ItemID
+		var orphanKey string
+		var sched []domain.ItemID
+		released := false
+		items := &hookItems{
+			Items: e.items,
+			onAcquire: func(id domain.ItemID) {
+				// While round 1 is claiming its scheduled batch (after orphanID
+				// already hit ErrLeaseHeld and entered deferred), simulate peer
+				// releasing orphanID's fence and publishing TopicReady.
+				if !released && slices.Contains(sched, id) {
+					released = true
+					e.items.mu.Lock()
+					e.items.leases[orphanKey].held = false
+					e.items.mu.Unlock()
+					e.hints.ready(e.clock.Now())
+				}
+			},
+		}
+		l := e.loop(p)
+		l.Items = items
+		l.Attempt.Items = items
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); l.Run(ctx) }()
+		t.Cleanup(func() { releaseGate(); cancel(); <-done })
+		synctest.Wait()
+
+		// Orphan whose fence is initially held by a peer.
+		orphanID = e.enqueue(t, "")
+		e.claimAs(t, "h1", orphanID)
+		orphanKey = e.items.fence(orphanID)
+		e.items.mu.Lock()
+		e.items.orphanOf = "h1"
+		e.items.mu.Unlock()
+
+		// Enqueue 3 scheduled items so round 1 is a full batch (ClaimBatch=2)
+		// that sets r.more=true and enters round 2 without calling wait().
+		for range 3 {
+			id, _, _ := e.queue().EnqueueTx(context.Background(), nil, EnqueueReq{Kind: "k", Payload: []byte("hold"), Due: e.clock.Now()})
+			sched = append(sched, id)
+		}
+
+		e.hints.resync()
+		synctest.Wait()
+
+		if s := e.items.item(orphanID); s.State != domain.Succeeded || s.No != 2 {
+			t.Fatalf("deferred shared-fence orphan after burst TopicReady = (%v, no=%d), want (Succeeded, no=2)", s.State, s.No)
+		}
+	})
+}
+
+// TestOrphanMixedFailureAndDeferralRespectsBackoff verifies that when one kind
+// hits BOTH a non-skippable Acquire error (orphan A) and ErrLeaseHeld deferral
+// (orphan B) in the same round, failure takes precedence over deferral so a
+// subsequent TopicReady cannot bypass ReadRetryDelay backoff.
+func TestOrphanMixedFailureAndDeferralRespectsBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, noop, 4)
+		p := e.process("h1")
+
+		e.clock.AdvanceTo(e.clock.Now().Add(time.Millisecond))
+		bad := e.enqueue(t, "")
+		e.orphan(t, bad)
+		e.clock.AdvanceTo(e.clock.Now().Add(time.Millisecond))
+		held := e.enqueue(t, "")
+		e.claimAs(t, "h1", held) // stays held -> ErrLeaseHeld -> deferred
+
+		var mu sync.Mutex
+		failBad := true
+		badTries := 0
+		items := &hookItems{
+			Items: e.items,
+			onAcquireErr: func(id domain.ItemID) error {
+				mu.Lock()
+				defer mu.Unlock()
+				if id == bad {
+					badTries++
+					if failBad {
+						return errors.New("transient db error")
+					}
+				}
+				return nil
+			},
+		}
+		l := e.loop(p)
+		l.Items = items
+		l.Attempt.Items = items
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); l.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+		synctest.Wait()
+
+		e.hints.resync()
+		synctest.Wait()
+		// An ordinary TopicReady during cooldown must NOT bypass ReadRetryDelay(1).
+		e.hints.ready(e.clock.Now())
+		synctest.Wait()
+		mu.Lock()
+		got := badTries
+		mu.Unlock()
+		if got != 1 {
+			t.Fatalf("badTries after TopicReady during mixed failure+deferral cooldown = %d, want 1", got)
+		}
+
+		// Once ReadRetryDelay(1) elapses, bad retries and recovers.
+		mu.Lock()
+		failBad = false
+		mu.Unlock()
+		e.idle(kernel.ReadRetryDelay(1))
+		if s := e.items.item(bad).State; s != domain.Succeeded {
+			t.Fatalf("bad after cooldown = %v, want Succeeded", s)
+		}
+	})
+}
+
+// TestRegisterDrainClearsClaimingAndFinishPreservesNewClaim verifies:
+//  1. p.register clears p.claiming[id] even when rejecting due to p.draining.
+//  2. finishAttempt does not delete a newer p.claiming[id] taken after
+//     unregister removed the older attempt's slot.
+func TestRegisterDrainClearsClaimingAndFinishPreservesNewClaim(t *testing.T) {
+	e := newEnv(t, noop, 2)
 	p := e.process("h1")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	p.start(ctx, e.kinds)
 	defer p.close()
 
-	// Fill 3 running slots and 2 in-flight claiming entries.
-	var slotIDs []domain.ItemID
-	var slots []*slot
-	for range 3 {
-		id := e.enqueue(t, "")
-		if _, ok := p.take("k", id); !ok {
-			t.Fatal("take slot = false")
-		}
-		s, ok := p.register(id, "k", kernel.LeaseRef{}, func(error) {})
-		if !ok {
-			t.Fatal("register = false")
-		}
-		slotIDs = append(slotIDs, id)
-		slots = append(slots, s)
-	}
-	c1 := e.enqueue(t, "")
-	c2 := e.enqueue(t, "")
-	if _, ok := p.take("k", c1); !ok {
-		t.Fatal("take c1 = false")
-	}
-	if _, ok := p.take("k", c2); !ok {
-		t.Fatal("take c2 = false")
-	}
+	id := e.enqueue(t, "")
+	taken := 0
 	defer func() {
-		for i, id := range slotIDs {
-			p.unregister(id, slots[i])
-			p.untake("k", id)
+		for range taken {
+			p.finishAttempt("k")
 		}
 	}()
+	if _, ok := p.take("k", id); !ok {
+		t.Fatal("first take = false")
+	}
+	taken++
+	s, ok := p.register(id, "k", kernel.LeaseRef{}, func(error) {})
+	if !ok {
+		t.Fatal("register = false")
+	}
+	// Old attempt unregisters its slot; a newer claim takes id while another
+	// slot is free; then the old attempt's finishAttempt runs.
+	p.unregister(id, s)
+	if _, ok := p.take("k", id); !ok {
+		t.Fatal("second take after unregister = false")
+	}
+	taken++
+	p.finishAttempt("k")
+	taken--
+	if _, stillActive := p.active()[id]; !stillActive {
+		t.Fatal("finishAttempt erased newer claiming marker")
+	}
 
-	// Call activeForKind with cap=1 (smaller than both len(slots)=3 and len(claiming)=2).
-	if got := p.activeForKind("k", 1); len(got) != 1 {
-		t.Fatalf("activeForKind(cap=1) returned %d IDs, want 1", len(got))
+	// Drain rejection inside register must still clear p.claiming[id].
+	p.beginDrain()
+	if _, ok := p.register(id, "k", kernel.LeaseRef{}, func(error) {}); ok {
+		t.Fatal("register while draining = true, want false")
 	}
-	// Both c1 and c2 must have orphanSkipped=true, so releasing either triggers
-	// takeOrphanNotices for kind "k".
-	p.releaseUncommitted("k", c1)
-	if got := p.takeOrphanNotices(); !slices.Equal(got, []domain.KindName{"k"}) {
-		t.Fatalf("takeOrphanNotices after c1 release = %v, want [k]", got)
+	if _, leaked := p.active()[id]; leaked {
+		t.Fatal("register rejection during Drain leaked claiming marker")
 	}
-	p.releaseUncommitted("k", c2)
-	if got := p.takeOrphanNotices(); !slices.Equal(got, []domain.KindName{"k"}) {
-		t.Fatalf("takeOrphanNotices after c2 release = %v, want [k]", got)
-	}
+	p.finishAttempt("k")
+	taken--
+}
+
+// TestOrphansSecondFailureAfterHealthyCandidateUsesSecondBackoff verifies that
+// a healthy Candidates round between two orphan failures does not cause the
+// second orphan failure to wake prematurely at ReadRetryDelay(1).
+func TestOrphansSecondFailureAfterHealthyCandidateUsesSecondBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, noop, 4)
+		p := e.process("h1")
+		bad := e.enqueue(t, "")
+		e.orphan(t, bad)
+
+		var mu sync.Mutex
+		failBad := true
+		badTries := 0
+		items := &hookItems{
+			Items: e.items,
+			onAcquireErr: func(id domain.ItemID) error {
+				mu.Lock()
+				defer mu.Unlock()
+				if id == bad && failBad {
+					badTries++
+					return errors.New("db hiccup")
+				}
+				return nil
+			},
+		}
+		l := e.loop(p)
+		l.Items = items
+		l.Attempt.Items = items
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); l.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+		synctest.Wait()
+
+		// 1st orphan failure arms ReadRetryDelay(1).
+		e.hints.resync()
+		synctest.Wait()
+
+		// Healthy scheduled item runs during cooldown without touching orphan backoff.
+		healthy := e.enqueue(t, "")
+		e.hints.ready(e.clock.Now())
+		synctest.Wait()
+		if s := e.items.item(healthy).State; s != domain.Succeeded {
+			t.Fatalf("healthy item during orphan cooldown = %v, want Succeeded", s)
+		}
+
+		// 2nd orphan failure at ReadRetryDelay(1) must arm ReadRetryDelay(2),
+		// with zero premature wakeup at ReadRetryDelay(1).
+		e.idle(kernel.ReadRetryDelay(1))
+		readsAfterSecondFail := e.reads()
+		e.idle(kernel.ReadRetryDelay(1))
+		if got := e.reads(); got != readsAfterSecondFail {
+			t.Fatalf("Candidates woke prematurely at ReadRetryDelay(1) after 2nd orphan failure: %d -> %d reads", readsAfterSecondFail, got)
+		}
+
+		mu.Lock()
+		failBad = false
+		mu.Unlock()
+		e.idle(kernel.ReadRetryDelay(2) - kernel.ReadRetryDelay(1))
+		if s := e.items.item(bad).State; s != domain.Succeeded {
+			t.Fatalf("bad after ReadRetryDelay(2) = %v, want Succeeded", s)
+		}
+	})
+}
+
+// TestDrainHintsConsumesUnbufferedChannel verifies drainHints handles both a
+// ready sender and a closed unbuffered channel (len == 0).
+func TestDrainHintsConsumesUnbufferedChannel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ch := make(chan store.Hint)
+		go func() { ch <- store.Hint{Topic: store.ResyncTopic} }()
+		synctest.Wait()
+		got, sawReady, sawResync := drainHints(ch)
+		if got == nil || sawReady || !sawResync {
+			t.Fatalf("drainHints(unbuffered resync) = (%v, %v, %v), want (non-nil, false, true)", got != nil, sawReady, sawResync)
+		}
+		close(ch)
+		got, sawReady, sawResync = drainHints(ch)
+		if got != nil || sawReady || sawResync {
+			t.Fatalf("drainHints(closed unbuffered) = (%v, %v, %v), want (nil, false, false)", got != nil, sawReady, sawResync)
+		}
+	})
 }

@@ -107,6 +107,11 @@ func (e *env) process(holder domain.HolderID) *Process {
 	return NewProcess(newFakeLive(holder), testOpts())
 }
 
+// untake is a test helper giving back a pre-register take.
+func (p *Process) untake(kind domain.KindName, id domain.ItemID) {
+	p.cancelClaim(kind, id, nil, true)
+}
+
 func (e *env) loop(p *Process) ClaimLoop {
 	return ClaimLoop{
 		Items: e.items, Hints: e.hints, Clock: e.clock, Kinds: e.kinds, Process: p,

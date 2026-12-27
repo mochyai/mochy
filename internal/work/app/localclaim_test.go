@@ -269,47 +269,68 @@ func TestClaimLocalInGivesBackOnRollback(t *testing.T) {
 	})
 }
 
-// TestClaimLocalUncommittedTriggersOrphanRecovery verifies that when a Resync
-// orphan pass runs while a ClaimLocal.In item is still in p.claiming (racing
-// Tx.Done cleanup after ErrCommitUnknown whose commit landed), releasing
-// claiming on Tx.Done without OnCommit re-arms that kind's orphan pass so
-// ClaimLoop recovers the item without waiting for another Resync.
-func TestClaimLocalUncommittedTriggersOrphanRecovery(t *testing.T) {
+// TestClaimLocalUncommittedClearsClaimingBeforeHoldRelease verifies that when
+// ClaimLocal.In ends without OnCommit (rollback or ErrCommitUnknown whose
+// commit landed), cancelClaim removes the item from p.claiming BEFORE calling
+// Hold's done() — so any subsequent store renewal that observes the released
+// Hold, frees the lease, and publishes Resync sees the item already inactive
+// and recovers it immediately.
+func TestClaimLocalUncommittedClearsClaimingBeforeHoldRelease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t, noop, 2)
-		p := e.process("h1")
+		var id domain.ItemID
+		var p *Process
+		sawActiveOnRelease := false
+		live := &hookHoldLive{
+			Liveness: newFakeLive("h1"),
+			onDone: func() {
+				if _, active := p.active()[id]; active {
+					sawActiveOnRelease = true
+				}
+				// Simulate store.renew() running immediately upon Hold release:
+				// it lets go of the lease and publishes Resync.
+				fenceKey := e.items.fence(id)
+				e.items.mu.Lock()
+				e.items.leases[fenceKey].held = false
+				e.items.orphanOf = "h1"
+				e.items.mu.Unlock()
+				e.hints.resync()
+			},
+		}
+		p = NewProcess(live, testOpts())
 		runLoop(t, e, p)
 		synctest.Wait()
 
-		id := e.enqueue(t, "")
+		id = e.enqueue(t, "")
 		tx := newClaimTx()
 		if err := e.local(p).In(tx, localOf(e, id)); err != nil {
 			t.Fatal(err)
 		}
-		// Simulate ErrCommitUnknown where the commit landed (Running under h1)
-		// and its lease was released, AND Resync's orphan pass ran BEFORE
-		// tx.Done() released p.claiming[id].
-		fenceKey := e.items.fence(id)
-		e.items.mu.Lock()
-		e.items.leases[fenceKey].held = false
-		e.items.orphanOf = "h1"
-		e.items.mu.Unlock()
-
-		e.hints.resync()
-		synctest.Wait()
-		if s := e.items.item(id).State; s != domain.Running {
-			t.Fatalf("item state = %v while still in claiming, want Running", s)
-		}
-
-		// Now tx.Done closes with committed=false (OnCommit never ran):
-		// releaseUncommitted sees orphanSkipped and re-arms the orphan pass.
 		tx.end(false)
 		synctest.Wait()
 
+		if sawActiveOnRelease {
+			t.Fatal("item was still in p.claiming when Hold done() ran")
+		}
 		if s := e.items.item(id).State; s != domain.Succeeded {
-			t.Fatalf("item state = %v after uncommitted ClaimLocal Done, want Succeeded via orphan pass", s)
+			t.Fatalf("item state = %v after uncommitted ClaimLocal Done, want Succeeded via renew Resync", s)
 		}
 	})
+}
+
+type hookHoldLive struct {
+	Liveness
+	onDone func()
+}
+
+func (h *hookHoldLive) Hold(ctx context.Context, key string) (context.Context, func()) {
+	held, done := h.Liveness.Hold(ctx, key)
+	return held, func() {
+		done()
+		if h.onDone != nil {
+			h.onDone()
+		}
+	}
 }
 
 // TestClaimLocalInRefused: a process that drains, or has no free slot,
