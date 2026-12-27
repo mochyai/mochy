@@ -262,9 +262,13 @@ export default defineConfig(({ mode }) => ({
       injectRegister: null, // registration is done explicitly in main.ts
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-        // Fonts only some text or some systems need stay out of every install: Jakarta's italic
-        // and Windows' Noto Sans SC slices (4 MB). The fonts cache below keeps them once fetched.
-        globIgnores: ['**/plus-jakarta-sans-*-italic-*.woff2', '**/noto-sans-sc-*.woff2'],
+        // Fonts only some text or some systems need stay out of every install: Jakarta's italic,
+        // Windows' Noto Sans SC slices (4 MB), and KaTeX math fonts (cached on first math render).
+        globIgnores: [
+          '**/plus-jakarta-sans-*-italic-*.woff2',
+          '**/noto-sans-sc-*.woff2',
+          '**/KaTeX_*.{woff,woff2}',
+        ],
         // SPA fallback: any navigation (e.g. /chat/settings deep link) resolves to
         // the cached index.html shell so the app boots offline / on flaky network.
         navigateFallback: '/index.html',

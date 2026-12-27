@@ -24,11 +24,31 @@
 
    记录 `SECRET_ARN` 与返回的 `SECRET_VERSION_ID`。
 
-## 2. 运行测试并生成 CloudFormation 模板
+## 2. 打包 Lambda@Edge 函数并上传至 `us-east-1` S3 桶
+
+CloudFormation 的 `Code.ZipFile` 有 4 KiB 内联上限，而完整验签处理器超过该上限，因此先生成 `index.js`、打 zip 包并上传到位于 `us-east-1` 的部署制品桶：
 
 ```sh
 node --test deploy/file-delivery/aws-cloudfront-edge/edge.test.js
 
+HANDLER_DIR=$(mktemp -d)
+node deploy/file-delivery/aws-cloudfront-edge/template.js \
+  --write-handler "$HANDLER_DIR" \
+  --secret-arn "$SECRET_ARN" \
+  --secret-version-id "$SECRET_VERSION_ID" \
+  --domain files.example.com \
+  --bucket mochy-bucket \
+  --region us-east-1 \
+  --s3-endpoint s3.us-east-1.amazonaws.com
+
+(cd "$HANDLER_DIR" && zip -q handler.zip index.js)
+aws s3 cp "$HANDLER_DIR/handler.zip" "s3://$CODE_S3_BUCKET/lambda-edge/handler.zip" --region us-east-1
+rm -rf "$HANDLER_DIR"
+```
+
+## 3. 生成 CloudFormation 模板
+
+```sh
 node deploy/file-delivery/aws-cloudfront-edge/template.js \
   --secret-arn "$SECRET_ARN" \
   --certificate-arn "$ACM_CERTIFICATE_ARN" \
@@ -37,15 +57,18 @@ node deploy/file-delivery/aws-cloudfront-edge/template.js \
   --bucket mochy-bucket \
   --region us-east-1 \
   --s3-endpoint s3.us-east-1.amazonaws.com \
+  --code-s3-bucket "$CODE_S3_BUCKET" \
+  --code-s3-key lambda-edge/handler.zip \
   --pricing-plan FREE > /tmp/mochy-edge-stack.json
 ```
 
 可选参数：
 
-- `--key-prefix <prefix>`：若 `MOCHY_BLOB_URL` 带对象前缀（例如 `s3://mochy-bucket?region=us-east-1&use_path_style=true&prefix=prod/`），传入 `prod/`。
+- `--code-s3-version <version-id>`：部署制品桶开启版本控制时，固定 `Code.S3ObjectVersion`。
+- `--key-prefix <prefix>`：若 `MOCHY_BLOB_URL` 带对象前缀（例如 `s3://mochy-bucket?region=us-east-1&use_path_style=true&prefix=prod/`），传入 `prod/`（`--write-handler` 与生成模板两步需保持一致）。
 - `--pricing-plan PAYG`：使用按量计费分发（省略 `Subscription` 与 `WebACL`），并自动生成自定义 `ResponseHeadersPolicy`（对所有响应状态码统一附加 `Content-Security-Policy: sandbox`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与 CORS）；默认 `FREE` 使用 AWS 托管响应头策略并在 `viewer-response` 为 `<400` 响应补充 `CSP: sandbox`。
 
-## 3. 部署并配置 DNS 与 Mochy
+## 4. 部署并配置 DNS 与 Mochy
 
 ```sh
 aws cloudformation deploy \

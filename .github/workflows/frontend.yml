@@ -333,4 +333,4 @@ jobs:
           IMAGE_NAME: ${{ steps.image.outputs.name }}
           IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
         run: |
-          trivy image --format table --severity CRITICAL,HIGH --ignore-unfixed "${REGISTRY}/${IMAGE_NAME}@${IMAGE_DIGEST}"
+          trivy image --exit-code 1 --format table --severity CRITICAL,HIGH --ignore-unfixed "${REGISTRY}/${IMAGE_NAME}@${IMAGE_DIGEST}"

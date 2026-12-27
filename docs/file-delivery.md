@@ -89,7 +89,7 @@ MOCHY_MODEL_ATTACHMENT_KEY=<openssl rand -hex 32>
 如果你使用任意 S3 兼容服务（R2、AWS S3、自建 MinIO/RustFS 等），希望用同一个自定义域名同时承载短期预签名上传下载（`/<bucket>/*`）与永久模型读链（`/model?token=`），选用 `L3-B`：
 
 - **Cloudflare Worker**：[`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/)（含 `worker.js`、`wrangler.toml.example`、`worker.test.mjs`）
-- **AWS CloudFront + Lambda@Edge**（支持 Free 套餐与 PAYG，参数化任意 `s3Endpoint`）：[`deploy/file-delivery/aws-cloudfront-edge/`](../deploy/file-delivery/aws-cloudfront-edge/)
+- **AWS CloudFront + Lambda@Edge**（支持 Free 套餐与 PAYG，参数化任意 `s3Endpoint`，通过 `--write-handler` 导出函数包并经 `S3Bucket`/`S3Key` 部署以避开 CloudFormation 4 KiB 内联限制）：[`deploy/file-delivery/aws-cloudfront-edge/`](../deploy/file-delivery/aws-cloudfront-edge/)
 
 **前提条件：** `L3-B` 要求使用**静态** S3 `AccessKey`/`SecretKey`（不支持 STS 临时会话令牌 `SessionToken`）且 `MOCHY_BLOB_URL` 启用路径式访问（`use_path_style=true`）。
 

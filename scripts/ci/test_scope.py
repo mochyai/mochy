@@ -57,6 +57,7 @@ class ScopeTest(unittest.TestCase):
             ([".github/workflows/publish.yml"], {"backend", "live"}),
             ([".github/workflows/sandbox-image.yml"], {"backend", "live"}),
             (["deploy/sandbox/Dockerfile"], {"backend", "live"}),
+            (["deploy/file-delivery/aws-cloudfront-edge/template.js"], {"backend", "live"}),
             (["scripts/guard/shape.sh"], {"backend", "live"}),
             (["scripts/guard/ratchet.conf"], {"backend", "live"}),
             (["scripts/guard/skips.txt"], {"backend", "live"}),
@@ -234,6 +235,8 @@ class ScopeTest(unittest.TestCase):
             self.assertFalse(manual("web", True)["backend"])
         with patch("scope.changes", return_value={"go.mod"}):
             self.assertEqual(manual("web", True), dict(backend=True, web=True, live=True, catalog=False))
+        self.assertEqual(manual("all", False), dict(backend=True, web=True, live=True, catalog=True))
+        self.assertEqual(manual("all", True), dict(backend=True, web=True, live=True, catalog=True))
 
     def test_cli_manual_dispatch_modes(self):
         with tempfile.TemporaryDirectory() as repo:
@@ -289,6 +292,11 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(
                 run_cli("refs/heads/feature-x", "backend", "false"),
                 {"backend": "true", "web": "false", "live": "false", "catalog": "false"},
+            )
+            # TARGET=all runs every suite (used by release tag verification).
+            self.assertEqual(
+                run_cli("refs/tags/v1.0.0", "all", "false"),
+                {"backend": "true", "web": "true", "live": "true", "catalog": "true"},
             )
 
     def test_cli_newer_supersedes_per_image_and_fails_closed_on_divergence(self):

@@ -82,47 +82,47 @@ describe('ToolCallWebFetchView favicon loading', () => {
     }
   })
 
-  it('shows the frontend-fetched favicon when it loads before backend metadata arrives', async () => {
+  it('renders the local Globe fallback without requesting third-party favicon services when favicon is empty', async () => {
     const wrapper = mount(ToolCallWebFetchView, {
       props: { webFetch: makeWebFetch() },
     })
-
-    imageBySrc('cn.cravatar.com/favicon/api/index.php').triggerLoad(32)
     await nextTick()
 
-    expect(wrapper.get('img').attributes('src')).toContain('cn.cravatar.com/favicon/api/index.php')
+    expect(mockImages).toHaveLength(0)
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.find('svg').exists()).toBe(true)
   })
 
-  it('keeps the larger loaded favicon when backend metadata later provides a smaller one', async () => {
+  it('loads the backend-provided favicon when present and falls back to Globe on error', async () => {
     const wrapper = mount(ToolCallWebFetchView, {
-      props: { webFetch: makeWebFetch() },
+      props: {
+        webFetch: makeWebFetch({
+          favicon: 'https://www.cloudwego.io/favicons/favicon-32x32.png',
+        }),
+      },
     })
 
-    imageBySrc('favicon.im/www.cloudwego.io').triggerLoad(64)
+    imageBySrc('favicon-32x32.png').triggerLoad(32)
     await nextTick()
+    expect(wrapper.get('img').attributes('src')).toContain('favicon-32x32.png')
 
-    const frontendIcon = wrapper.get('img').attributes('src')
-    expect(frontendIcon).toContain('favicon.im/www.cloudwego.io')
+    imageBySrc('favicon-32x32.png').triggerError()
+    await nextTick()
+    expect(wrapper.find('img').exists()).toBe(false)
+  })
 
-    await wrapper.setProps({
-      webFetch: makeWebFetch({
-        favicon: 'https://www.cloudwego.io/favicons/favicon-16x16.png',
-      }),
+  it('replaces the icon when backend metadata provides a new favicon', async () => {
+    const wrapper = mount(ToolCallWebFetchView, {
+      props: {
+        webFetch: makeWebFetch({
+          favicon: 'https://www.cloudwego.io/favicons/favicon-16x16.png',
+        }),
+      },
     })
 
     imageBySrc('favicon-16x16.png').triggerLoad(16)
     await nextTick()
-
-    expect(wrapper.get('img').attributes('src')).toBe(frontendIcon)
-  })
-
-  it('allows a larger backend favicon to replace the frontend-fetched icon', async () => {
-    const wrapper = mount(ToolCallWebFetchView, {
-      props: { webFetch: makeWebFetch() },
-    })
-
-    imageBySrc('icons.duckduckgo.com/ip3/www.cloudwego.io.ico').triggerLoad(32)
-    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toContain('favicon-16x16.png')
 
     await wrapper.setProps({
       webFetch: makeWebFetch({
@@ -136,10 +136,14 @@ describe('ToolCallWebFetchView favicon loading', () => {
     expect(wrapper.get('img').attributes('src')).toContain('favicon-64x64.png')
   })
 
-  it('applies the debug cache-bust key to favicon requests', async () => {
+  it('applies the debug cache-bust key to backend favicon requests', async () => {
     const cacheBust = ref('test-cache-bust')
     const wrapper = mount(ToolCallWebFetchView, {
-      props: { webFetch: makeWebFetch() },
+      props: {
+        webFetch: makeWebFetch({
+          favicon: 'https://www.cloudwego.io/favicons/favicon-32x32.png',
+        }),
+      },
       global: {
         provide: {
           [webFetchIconCacheBustKey as symbol]: cacheBust,
@@ -147,7 +151,7 @@ describe('ToolCallWebFetchView favicon loading', () => {
       },
     })
 
-    imageBySrc('cn.cravatar.com/favicon/api/index.php').triggerLoad(32)
+    imageBySrc('favicon-32x32.png').triggerLoad(32)
     await nextTick()
 
     expect(wrapper.get('img').attributes('src')).toContain(

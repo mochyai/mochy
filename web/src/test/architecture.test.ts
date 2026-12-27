@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -172,5 +173,49 @@ describe('backdrop-filter pairs', () => {
       }
     }
     expect(violations).toEqual([])
+  })
+})
+
+describe('content security policy and self-hosted assets', () => {
+  it('authorizes every inline script in web/index.html by exact SHA-256 hash in web/nginx.conf', () => {
+    const html = readFileSync(resolve(webRoot, 'index.html'), 'utf8')
+    const expectedHashes: string[] = []
+    for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+      if (/\bsrc\s*=/.test(match[1] ?? '')) continue
+      const digest = createHash('sha256')
+        .update(match[2] ?? '', 'utf8')
+        .digest('base64')
+      expectedHashes.push(`'sha256-${digest}'`)
+    }
+    expect(expectedHashes.length).toBeGreaterThan(0)
+
+    const nginx = readFileSync(resolve(webRoot, 'nginx.conf'), 'utf8')
+    const cspLines = [...nginx.matchAll(/add_header\s+Content-Security-Policy\s+"([^"]+)"/g)].map(
+      (m) => m[1] ?? ''
+    )
+    expect(cspLines.length).toBeGreaterThan(0)
+    for (const csp of cspLines) {
+      expect(csp).toContain("default-src 'self'")
+      expect(csp).toContain('connect-src *')
+      expect(csp).not.toContain("'unsafe-eval'")
+      expect(csp).not.toContain('unpkg.com')
+      for (const hash of expectedHashes) {
+        expect(csp).toContain(hash)
+      }
+    }
+  })
+
+  it('keeps production source free of unpkg.com and third-party favicon aggregators', () => {
+    const forbidden = ['unpkg.com', 'cn.cravatar.com', 'favicon.im', 'icons.duckduckgo.com']
+    const hits: string[] = []
+    for (const file of collectFiles(root, (f) => /\.(ts|tsx|js|mjs|vue|css)$/.test(f))) {
+      const rel = relative(root, file).split(sep).join('/')
+      if (rel.includes('.test.') || rel.startsWith('test/')) continue
+      const content = readFileSync(file, 'utf8')
+      for (const host of forbidden) {
+        if (content.includes(host)) hits.push(`${rel}: ${host}`)
+      }
+    }
+    expect(hits).toEqual([])
   })
 })

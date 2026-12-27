@@ -85,6 +85,8 @@ def defer(event, user_id, paths):
 
 
 def manual(target, release):
+    if target == "all":
+        return dict(backend=True, web=True, live=True, catalog=True)
     # main receives one squash commit per PR. Recheck its whole scope before
     # republishing the requested image, even if its original run failed.
     result = scope(changes("HEAD^..HEAD") if release else set())
@@ -109,7 +111,9 @@ if __name__ == "__main__":
     else:
         with open(os.environ["GITHUB_EVENT_PATH"]) as f:
             event = json.load(f)
-        if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+        if os.getenv("TARGET") == "all":
+            result = dict(backend=True, web=True, live=True, catalog=True)
+        elif os.environ["GITHUB_EVENT_NAME"] == "pull_request":
             pr = event["pull_request"]
             paths = changes(pr["base"]["sha"] + "..." + pr["head"]["sha"])
             result = automatic(paths, defer(event, os.getenv("CI_MAIN_ONLY_USER_ID"), paths))

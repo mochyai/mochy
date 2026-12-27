@@ -1,11 +1,16 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { createHash, createHmac } = require('node:crypto');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { runInNewContext } = require('node:vm');
 const test = require('node:test');
 const { createHandler } = require('./index');
 const template = require('./template');
+const { renderHandler } = template;
 
 const secretArn = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:mochy/s3-edge-AbCdEf';
 const certificateArn = 'arn:aws:acm:us-east-1:123456789012:certificate/01234567-89ab-cdef-0123-456789abcdef';
@@ -15,6 +20,8 @@ const viewerHost = 'oss.example.com';
 const s3Endpoint = 's3.us-east-1.example.net';
 const region = 'us-east-1';
 const bucket = 'mochy-bucket';
+const codeS3Bucket = 'mochy-edge-artifacts-us-east-1';
+const codeS3Key = 'lambda-edge/handler.zip';
 const activeKey = { accessKeyId: 'active-access', secretAccessKey: 'active-secret' };
 const previousKey = { accessKeyId: 'previous-access', secretAccessKey: 'previous-secret' };
 const modelKey1 = '0123456789abcdef0123456789abcdef';
@@ -28,6 +35,8 @@ const rendered = template({
   bucket,
   region,
   s3Endpoint,
+  codeS3Bucket,
+  codeS3Key,
 });
 const viewerHandler = runInNewContext(rendered.Resources.Guard.Properties.FunctionCode + '\nhandler');
 
@@ -247,12 +256,31 @@ test('viewer function and CloudFormation template enforce managed FREE vs custom
   assert.equal(cfg.CacheBehaviors[0].ResponseHeadersPolicyId, 'eaab4381-ed33-4a86-88ca-d9558dc6cd63');
   assert.equal(rendered.Resources.Subscription.Properties.PlanTier, 'FREE');
   assert.equal('ResponseHeadersPolicy' in rendered.Resources, false);
+  assert.deepEqual(rendered.Resources.Function.Properties.Code, {
+    S3Bucket: codeS3Bucket,
+    S3Key: codeS3Key,
+  });
+  assert.equal('ZipFile' in rendered.Resources.Function.Properties.Code, false);
+  const expectedVersion = createHash('sha256').update(renderHandler({
+    secretArn, secretVersionId, domain: viewerHost, bucket, region, s3Endpoint,
+  })).digest('hex');
+  assert.equal(rendered.Resources.Version.Properties.Description, expectedVersion);
 
   const payg = template({
     secretArn, certificateArn, secretVersionId,
     domain: viewerHost, bucket, region, s3Endpoint,
+    codeS3Bucket, codeS3Key, codeS3Version: 'v123',
     pricingPlan: 'PAYG',
   });
+  assert.deepEqual(payg.Resources.Function.Properties.Code, {
+    S3Bucket: codeS3Bucket,
+    S3Key: codeS3Key,
+    S3ObjectVersion: 'v123',
+  });
+  assert.throws(() => template({
+    secretArn, certificateArn, secretVersionId,
+    domain: viewerHost, bucket, region, s3Endpoint,
+  }), /codeS3Bucket/);
   assert.equal('Subscription' in payg.Resources, false);
   assert.equal('WebACL' in payg.Resources, false);
   const rhp = payg.Resources.ResponseHeadersPolicy.Properties.ResponseHeadersPolicyConfig;
@@ -311,4 +339,30 @@ test('viewer function and CloudFormation template enforce managed FREE vs custom
   viewerHandler({ response: res });
   assert.equal(res.headers['content-security-policy'].value, 'sandbox');
   assert.equal(res.headers['x-content-type-options'].value, 'nosniff');
+});
+
+test('renderHandler and CLI --write-handler write index.js and report its SHA-256', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mochy-edge-handler-'));
+  try {
+    const out = execFileSync(process.execPath, [
+      join(__dirname, 'template.js'),
+      '--write-handler', dir,
+      '--secret-arn', secretArn,
+      '--secret-version-id', secretVersionId,
+      '--domain', viewerHost,
+      '--bucket', bucket,
+      '--region', region,
+      '--s3-endpoint', s3Endpoint,
+    ], { encoding: 'utf8' }).trim();
+    const written = readFileSync(join(dir, 'index.js'), 'utf8');
+    const expected = renderHandler({
+      secretArn, secretVersionId, domain: viewerHost, bucket, region, s3Endpoint,
+    });
+    assert.equal(written, expected);
+    assert.ok(Buffer.byteLength(written, 'utf8') > 4096, 'handler source exceeds inline ZipFile 4 KiB limit');
+    const sha = createHash('sha256').update(written).digest('hex');
+    assert.equal(out, sha + '  ' + join(dir, 'index.js'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

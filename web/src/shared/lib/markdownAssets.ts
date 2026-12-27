@@ -1,58 +1,72 @@
 import { config } from 'md-editor-v3'
 
-// What md-editor-v3 6.2.1 injects on its first MdPreview mount (useHighlight/useKatex):
-// the same ids, so whichever of us runs first, the tags exist once. Pinned to that
-// version together with patches/md-editor-v3@6.2.1.patch and the diagram id shape the sanitizer
-// trusts (DIAGRAM_ID in markdownSanitizer.ts): an upgrade checks all three. Every preview here
-// uses code-theme="github" with preview-theme="default", which md-editor's
-// codeStyleReverse always styles with the dark sheet, in both app themes.
-const CDN = 'https://unpkg.com'
-const TAGS = {
-  hljs: { id: 'md-editor-hljs', src: `${CDN}/@highlightjs/cdn-assets@11.10.0/highlight.min.js` },
-  hlCss: {
-    id: 'md-editor-hlCss',
-    href: `${CDN}/@highlightjs/cdn-assets@11.10.0/styles/github-dark.min.css`,
-  },
-  katex: { id: 'md-editor-katex', src: `${CDN}/katex@0.16.22/dist/katex.min.js` },
-  katexCss: { id: 'md-editor-katexCss', href: `${CDN}/katex@0.16.22/dist/katex.min.css` },
+// Inert head placeholders using the exact ids md-editor-v3 6.2.1 checks in appendHandler.
+// Putting them in <head> before any MdPreview mounts stops md-editor from injecting unpkg.com
+// tags while the lazy self-hosted chunks are still loading; dispatching a synthetic `load`
+// event once the chunks resolve wakes any already-mounted preview to re-render immediately.
+const GUARD_IDS = {
+  hljs: 'md-editor-hljs',
+  hlCss: 'md-editor-hlCss',
+  katex: 'md-editor-katex',
+  katexCss: 'md-editor-katexCss',
 } as const
 
-type Global = 'hljs' | 'katex'
+let preloadPromise: Promise<void> | null = null
 
-function stylesheet({ id, href }: { id: string; href: string }) {
-  if (document.getElementById(id)) return
-  document.head.append(
-    Object.assign(document.createElement('link'), { id, href, rel: 'stylesheet' })
-  )
-}
-
-/** Resolves with window[name] once its script (ours or md-editor's) has loaded. */
-function script(name: Global, { id, src }: { id: string; src: string }) {
-  return new Promise<unknown>((resolve, reject) => {
-    const ready = () => (window as unknown as Record<Global, unknown>)[name]
-    if (ready()) return resolve(ready())
-    const tag =
-      (document.getElementById(id) as HTMLScriptElement | null) ??
-      document.head.appendChild(Object.assign(document.createElement('script'), { id, src }))
-    tag.addEventListener('load', () => resolve(ready()))
-    tag.addEventListener('error', reject)
-  })
+function ensureGuard(id: string): HTMLElement | null {
+  if (typeof document === 'undefined' || !document.head) return null
+  const existing = document.getElementById(id)
+  if (existing) return existing
+  const meta = document.createElement('meta')
+  meta.id = id
+  document.head.appendChild(meta)
+  return meta
 }
 
 /**
- * Loads highlight.js and KaTeX ahead of the first message and hands them to md-editor,
- * so each MdPreview mounts with both and renders once instead of twice. md-editor then
- * skips its own injection, so this also places the stylesheets it would have.
+ * Installs inert DOM placeholders so md-editor-v3 never falls back to external CDN injection
+ * if an MdPreview mounts before self-hosted highlight.js and KaTeX finish loading.
+ */
+export function installMarkdownAssetGuards(): void {
+  for (const id of Object.values(GUARD_IDS)) ensureGuard(id)
+}
+
+function notifyLoaded(id: string): void {
+  if (typeof document === 'undefined') return
+  document.getElementById(id)?.dispatchEvent(new Event('load'))
+}
+
+/**
+ * Lazily loads self-hosted highlight.js (common languages) and KaTeX chunks plus their
+ * stylesheets, registers them with md-editor-v3, and wakes any mounted previews.
  */
 export function preloadMarkdownAssets(): Promise<void> {
-  // Plain tags like md-editor's own: it adds integrity attributes only when configured to.
-  stylesheet(TAGS.hlCss)
-  stylesheet(TAGS.katexCss)
-  const highlight = script('hljs', TAGS.hljs).then((instance) => {
+  installMarkdownAssetGuards()
+  if (preloadPromise) return preloadPromise
+
+  const highlight = Promise.all([
+    import('highlight.js/lib/common'),
+    import('highlight.js/styles/github-dark.min.css'),
+  ]).then(([mod]) => {
+    const instance = mod.default ?? mod
+    ;(window as unknown as { hljs?: unknown }).hljs = instance
     config({ editorExtensions: { highlight: { instance } } })
+    notifyLoaded(GUARD_IDS.hljs)
   })
-  const katex = script('katex', TAGS.katex).then((instance) => {
+
+  const katex = Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([mod]) => {
+    const instance = mod.default ?? mod
+    ;(window as unknown as { katex?: unknown }).katex = instance
     config({ editorExtensions: { katex: { instance } } })
+    notifyLoaded(GUARD_IDS.katex)
   })
-  return Promise.all([highlight, katex]).then(() => undefined)
+
+  preloadPromise = Promise.all([highlight, katex])
+    .then(() => undefined)
+    .catch((err) => {
+      preloadPromise = null
+      throw err
+    })
+
+  return preloadPromise
 }

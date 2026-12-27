@@ -18,7 +18,7 @@ const props = withDefaults(
   }
 )
 
-type IconSource = 'backend' | 'cravatar' | 'favicon-im' | 'ddg'
+type IconSource = 'backend'
 
 interface IconCandidate {
   src: string
@@ -36,25 +36,11 @@ const loadedIcon = ref<LoadedIcon | null>(null)
 const failedIconSrcs = ref<string[]>([])
 let iconLoadGeneration = 0
 
+// Never forward visited hosts to third-party favicon aggregators; render only
+// backend-provided favicon metadata and fall back to the local Globe icon.
 const rawIconCandidates = computed<IconCandidate[]>(() => {
-  const candidates: IconCandidate[] = []
   const favicon = props.favicon.trim()
-  const host = props.host.trim()
-  const encodedHost = encodeURIComponent(host)
-
-  if (favicon) candidates.push({ src: favicon, source: 'backend' })
-  if (host) {
-    candidates.push({
-      src: `https://cn.cravatar.com/favicon/api/index.php?url=${encodedHost}`,
-      source: 'cravatar',
-    })
-    candidates.push({ src: `https://favicon.im/${encodedHost}?larger=true`, source: 'favicon-im' })
-    candidates.push({ src: `https://icons.duckduckgo.com/ip3/${host}.ico`, source: 'ddg' })
-  }
-
-  return candidates.filter(
-    (candidate, index) => candidates.findIndex((item) => item.src === candidate.src) === index
-  )
+  return favicon ? [{ src: favicon, source: 'backend' }] : []
 })
 
 function withCacheBust(src: string): string {

@@ -20,7 +20,7 @@ on:
         default: false
     outputs:
       digest:
-        value: ${{ jobs.image.outputs.digest }}
+        value: ${{ jobs.security-scan.outputs.digest }}
 
 permissions:
   contents: read
@@ -66,6 +66,14 @@ jobs:
 
       - name: Architecture and guard tests
         run: make verify-guard
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.12.0'
+
+      - name: Test CloudFront Lambda@Edge template
+        run: node --test deploy/file-delivery/aws-cloudfront-edge/edge.test.js
 
       # Only the commits this push or pull request adds; history before the guard is not rescanned.
       - name: Commit hygiene
@@ -397,3 +405,41 @@ jobs:
           build-args: VERSION=${{ github.sha }}
           cache-from: ${{ steps.buildx.outputs.has_remote != 'true' && 'type=gha,scope=backend' || '' }}
           cache-to: ${{ steps.buildx.outputs.has_remote != 'true' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=backend' || '' }}
+
+  security-scan:
+    name: security scan image
+    outputs:
+      digest: ${{ needs.image.outputs.digest }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    needs: image
+    if: ${{ !inputs.flake && github.ref == 'refs/heads/main' }}
+    permissions:
+      packages: read
+    timeout-minutes: 15
+    steps:
+      - name: Set lowercase image name
+        id: image
+        run: echo "name=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Trivy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget
+          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list
+          sudo apt-get update
+          sudo apt-get install -y trivy
+
+      - name: Run Trivy vulnerability scanner
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          trivy image --exit-code 1 --format table --severity CRITICAL,HIGH --ignore-unfixed "ghcr.io/${IMAGE_NAME}@${IMAGE_DIGEST}"
