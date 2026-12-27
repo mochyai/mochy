@@ -1,0 +1,105 @@
+name: ios
+
+# Native iOS client in ios/ (Swift 6, iOS 26.0 deployment target, Xcode 27.1 SDK).
+# Runs on main PRs and main/dev pushes independently from backend/web; root commit hygiene runs in ci.yml.
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: iOS shape, ratchets and privacy manifest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate PrivacyInfo.xcprivacy
+        run: python3 -c 'import pathlib, plistlib; plistlib.loads(pathlib.Path("ios/App/PrivacyInfo.xcprivacy").read_bytes())'
+
+      - name: Shape and ratchets
+        run: |
+          bash ios/scripts/guard/shape.sh
+          bash ios/scripts/guard/ratchet.sh
+
+  build:
+    name: iOS Swift tests and Xcode build
+    needs: guard
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-latest' || vars.IOS_CI_RUNNER || 'macos-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select newest Xcode
+        id: xcode
+        run: |
+          best=$(python3 -c '
+          import glob, pathlib, plistlib
+          cands = []
+          for app in glob.glob("/Applications/Xcode*.app"):
+              plist = pathlib.Path(app) / "Contents/Info.plist"
+              if not plist.is_file():
+                  continue
+              ver = plistlib.loads(plist.read_bytes()).get("CFBundleShortVersionString", "0")
+              nums = tuple(int(p) for p in ver.split(".") if p.isdigit())
+              cands.append((nums, app))
+          if cands:
+              print(max(cands)[1])
+          ')
+          if [ -n "$best" ]; then
+            sudo xcode-select -s "$best/Contents/Developer" || true
+          fi
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0.0")
+          swift_ver=$(xcrun swift --version | sed -n 's/.*Swift version \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
+          macos_ver=$(sw_vers -productVersion)
+          echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
+          echo "swift=${swift_ver:-0.0}" >> "$GITHUB_OUTPUT"
+          echo "macos=$macos_ver" >> "$GITHUB_OUTPUT"
+          echo "Detected iOS SDK $sdk, Swift ${swift_ver:-unknown}, macOS $macos_ver"
+
+      - name: Verify iOS suite
+        env:
+          IOS_SDK: ${{ steps.xcode.outputs.sdk }}
+          SWIFT_VER: ${{ steps.xcode.outputs.swift }}
+          MACOS_VER: ${{ steps.xcode.outputs.macos }}
+          IS_MAIN_GATE: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' }}
+        run: |
+          ver_ge() {
+            python3 -c 'import sys; a=tuple(int(x) for x in sys.argv[1].split(".")[:2]); b=tuple(int(x) for x in sys.argv[2].split(".")[:2]); sys.exit(0 if a >= b else 1)' "$1" "$2"
+          }
+          if ver_ge "$IOS_SDK" "27.1"; then
+            command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+            make -C ios verify-core verify-build-sim verify-build-device
+            exit 0
+          fi
+          if [ "$IS_MAIN_GATE" = "true" ]; then
+            echo "::error::iOS main gate requires Xcode with iOS 27.1+ SDK (runner has iOS SDK $IOS_SDK). Configure IOS_CI_RUNNER or wait for runner upgrade."
+            exit 1
+          fi
+          if ! ver_ge "$SWIFT_VER" "6.2" || ! ver_ge "$MACOS_VER" "26.0"; then
+            echo "::error::iOS runner must provide at least Swift 6.2 on macOS 26.0 to run MochyCore tests (got Swift $SWIFT_VER on macOS $MACOS_VER)."
+            exit 1
+          fi
+          make -C ios verify-core
+          echo "::warning::Runner has iOS SDK $IOS_SDK (< 27.1); verified MochyCore tests and skipped Xcode 27.1 app targets on dev."

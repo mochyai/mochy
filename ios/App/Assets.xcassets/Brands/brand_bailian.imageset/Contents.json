@@ -1,0 +1,29 @@
+{
+  "images": [
+    {
+      "filename": "brand_bailian.svg",
+      "idiom": "universal"
+    },
+    {
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "filename": "brand_bailian_dark.svg",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "preserves-vector-representation": true,
+    "scales": [
+      "single"
+    ],
+    "template-rendering-intent": "original"
+  }
+}

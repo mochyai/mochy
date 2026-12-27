@@ -1,0 +1,19 @@
+{
+  "images": [
+    {
+      "filename": "brand_openrouter.svg",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "preserves-vector-representation": true,
+    "scales": [
+      "single"
+    ],
+    "template-rendering-intent": "template"
+  }
+}
