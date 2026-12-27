@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Pre-commit guards for android/. Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+bash "$root/scripts/guard/shape.sh"
+bash "$root/scripts/guard/ratchet.sh"

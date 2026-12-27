@@ -1,0 +1,55 @@
+name: android
+
+# Native Android client in android/ (Kotlin 2.1+, Jetpack Compose, compileSdk 36).
+# Runs on main PRs and main/dev pushes independently from backend/web; root commit hygiene runs in ci.yml.
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Android guards, unit tests, lint and builds
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Shape and ratchets
+        run: |
+          bash android/scripts/guard/shape.sh
+          bash android/scripts/guard/ratchet.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK when missing
+        if: env.ANDROID_HOME == ''
+        uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Unit tests, lint, Debug and Release builds
+        working-directory: android
+        run: ./gradlew --no-daemon testDebugUnitTest lint assembleDebug assembleRelease

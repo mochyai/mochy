@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutId="new_chat"
+        android:shortcutLongLabel="@string/shortcut_new_chat_long"
+        android:shortcutShortLabel="@string/shortcut_new_chat_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="mochy://chat/new"
+            android:targetClass="com.mochy.android.app.MainActivity"
+            android:targetPackage="com.mochy.android" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <share-target android:targetClass="com.mochy.android.app.MainActivity">
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="*/*" />
+        <category android:name="com.mochy.android.category.SHARE_TARGET" />
+    </share-target>
+</shortcuts>
