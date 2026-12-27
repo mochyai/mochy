@@ -167,7 +167,9 @@ test('connects a live terminal and previews files in the desktop environments wo
   await expect(terminalRows).toContainText('terminal-ready')
 
   await page.getByRole('button', { name: '消息', exact: true }).click()
-  await expect(page.getByText('Chat remains visible beside terminal')).toBeVisible()
+  await expect(
+    page.locator('[data-line]', { hasText: 'Chat remains visible beside terminal' })
+  ).toBeVisible()
 })
 
 test('uses a full-screen terminal on mobile and restores the environment list after back', async ({
@@ -186,8 +188,9 @@ test('uses a full-screen terminal on mobile and restores the environment list af
   await expect(detail.getByText('UTF-8 · connected')).toBeVisible()
   await expect(page.locator('.xterm-rows')).toContainText('terminal-ready')
 
-  const box = await detail.boundingBox()
-  expect(box).toMatchObject({ x: 0, y: 0, width: 767, height: 720 })
+  await expect
+    .poll(async () => detail.boundingBox())
+    .toMatchObject({ x: 0, y: 0, width: 767, height: 720 })
   await expect(page.getByRole('separator', { name: '调整预览宽度' })).toBeHidden()
 
   await page.getByRole('button', { name: '返回环境列表', exact: true }).click()
