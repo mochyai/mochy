@@ -482,6 +482,10 @@ describe('createAgUiStreamHandler', () => {
       const list = messagesMap.value['conv-1'] ?? []
       expect(list.find((m) => m.id === 'r2')?.reasoningStatus).toBe('thinking')
 
+      // Stale REASONING_MESSAGE_END for rm1 must not close r2's active reasoning either.
+      handler.handleEvent({ type: 'REASONING_MESSAGE_END', messageId: 'rm1' })
+      expect(list.find((m) => m.id === 'r2')?.reasoningStatus).toBe('thinking')
+
       handler.handleEvent({ type: 'REASONING_END', messageId: 'r2' })
       expect(list.find((m) => m.id === 'r2')?.reasoningStatus).toBe('done')
     })

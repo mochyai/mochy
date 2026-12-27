@@ -154,7 +154,10 @@ async function open(page: Page) {
     let replacing = false
     const handoff = () => {
       if (replacing) return
-      const dots = bubbleOf('[data-stall-indicator] [data-waiting-indicator]')
+      const dots =
+        document
+          .querySelector('[data-stall-indicator] [data-waiting-indicator]')
+          ?.closest('.stall-pill, .ai-bubble') ?? null
       if (!dots) return
       replacing = true
       const name = w.__toolShownAt === undefined ? 'tool' : 'text'

@@ -707,7 +707,8 @@ describe('AskUserQuestion', () => {
       )
       expect(request).toHaveBeenCalledWith(
         expect.any(Function),
-        expect.objectContaining({ retryCount: Infinity, retryMaxDelayMs: 5000 })
+        expect.objectContaining({ retryCount: Infinity, retryMaxDelayMs: 5000 }),
+        expect.any(AbortSignal)
       )
     })
 

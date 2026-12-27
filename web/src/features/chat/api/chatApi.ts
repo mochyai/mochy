@@ -864,7 +864,13 @@ export const answerQuestion = async (
       },
       // The answer is idempotent. Keep the submitted payload until accepted or
       // explicitly settled, including a server replacement or a lost response.
-      { retryCount: Infinity, retryDelayMs: 1000, retryMaxDelayMs: 5000, timeoutMs: 10000 },
+      {
+        retryCount: Infinity,
+        retryDelayMs: 1000,
+        retryMaxDelayMs: 5000,
+        timeoutMs: 10000,
+        shouldRetry: isServiceRecovering,
+      },
       accountSignal
     )
     return 'accepted'

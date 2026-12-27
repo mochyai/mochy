@@ -16,6 +16,20 @@ export interface StreamSseOptions extends FetchPolicy {
   onResponse?: (response: Response) => Promise<boolean>
 }
 
+const cancelStreamSafely = (
+  target: { cancel?: () => unknown } | null | undefined
+): Promise<void> => {
+  if (typeof target?.cancel !== 'function') return Promise.resolve()
+  try {
+    return Promise.resolve(target.cancel()).then(
+      () => undefined,
+      () => undefined
+    )
+  } catch {
+    return Promise.resolve()
+  }
+}
+
 export const streamSse = async (
   url: string,
   init: RequestInit,
@@ -25,7 +39,7 @@ export const streamSse = async (
   try {
     if (await options?.onResponse?.(response)) return
   } catch (error) {
-    if (!response.body?.locked) void response.body?.cancel().catch(() => {})
+    if (!response.body?.locked) void cancelStreamSafely(response.body)
     throw error
   }
 
@@ -49,14 +63,14 @@ export const streamSse = async (
   const onAbort = () => {
     aborted = true
     clearIdleTimer()
-    void reader.cancel().catch(() => {})
+    void cancelStreamSafely(reader)
   }
   signal?.addEventListener('abort', onAbort, { once: true })
 
   // Handle race: signal may have fired between fetchWithPolicy return and listener registration
   if (signal?.aborted) {
     signal.removeEventListener('abort', onAbort)
-    await reader.cancel()
+    await cancelStreamSafely(reader)
     throw new DOMException('The operation was aborted.', 'AbortError')
   }
 
@@ -67,7 +81,7 @@ export const streamSse = async (
       idleTimer = setTimeout(() => {
         idleTimer = undefined
         idleTimedOut = true
-        void reader.cancel().catch(() => {})
+        void cancelStreamSafely(reader)
         reject(
           new ApiClientError({
             kind: 'timeout',
@@ -125,8 +139,8 @@ export const streamSse = async (
     options?.onComplete?.()
   } catch (error) {
     // A failed callback leaves the underlying HTTP connection reading indefinitely.
-    // A broken stream may reject cancellation too; preserve the original failure.
-    if (!aborted && !idleTimedOut) void reader.cancel().catch(() => {})
+    // A broken stream may reject or omit cancel(); preserve the original failure.
+    if (!aborted && !idleTimedOut) void cancelStreamSafely(reader)
     throw error
   } finally {
     clearIdleTimer()

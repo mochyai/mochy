@@ -641,6 +641,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       }
       case 'REASONING_MESSAGE_CONTENT': {
         if (isPersisted(reasoningOwnerId)) break
+        if (event.messageId) reasoningMessageId = event.messageId
         const msg = ensureBody(reasoningOwnerId, 'reasoning')
         if (msg) {
           outputAgain(msg)
@@ -655,9 +656,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
           event.messageId &&
           (reasoningMessageId
             ? event.messageId !== reasoningMessageId
-            : reasoningOwnerId
-              ? event.messageId !== reasoningOwnerId
-              : !activeMsg || activeMsg.id !== event.messageId)
+            : !reasoningOwnerId && (!activeMsg || activeMsg.id !== event.messageId))
         ) {
           break
         }

@@ -4,7 +4,7 @@ e2e/agent-configuration.spec.ts 18
 e2e/code-highlight-theme.spec.ts 1
 e2e/composer-popover-glass.spec.ts 2
 e2e/composer-toolbar.spec.ts 3
-e2e/container-terminal.spec.ts 4
+e2e/container-terminal.spec.ts 3
 e2e/conversation-map-live-state.spec.ts 10
 e2e/file-preview.spec.ts 4
 e2e/long-conversation.spec.ts 1

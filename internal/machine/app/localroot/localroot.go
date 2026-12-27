@@ -80,18 +80,18 @@ type StagedTemp struct {
 	closed       bool
 }
 
-// Root guards one canonical host directory with lazy os.Root opening, an
-// external cross-process lockfile keyed by canonical directory path inside a
-// caller-supplied lockDir, a single RWMutex, a read-only FenceGate, and
-// one-time CallID->PermitID write capabilities.
+// Root guards one canonical host directory with per-operation os.Root
+// containment, an external cross-process lockfile keyed by canonical directory
+// path inside a caller-supplied lockDir, a single RWMutex, a read-only
+// FenceGate, and one-time CallID->PermitID write capabilities. No *os.Root
+// handle is kept open after an operation returns so external directory removal
+// works on Windows NTFS as well as POSIX.
 type Root struct {
 	dir      string
 	lockPath string
 	gate     FenceGate
 
 	mu            sync.RWMutex
-	root          *os.Root
-	rootInfo      fs.FileInfo
 	lockFile      *os.File
 	nextPermit    uint64
 	permits       map[PermitID]*Permit
@@ -181,27 +181,19 @@ func (r *Root) LockPath() string {
 	return r.lockPath
 }
 
-// Close releases any opened os.Root handle and external lockfile.
+// Close releases the external lockfile, if acquired.
 func (r *Root) Close() error {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var errs []error
-	if r.root != nil {
-		if err := r.root.Close(); err != nil {
-			errs = append(errs, err)
-		}
-		r.root, r.rootInfo = nil, nil
+	if r.lockFile == nil {
+		return nil
 	}
-	if r.lockFile != nil {
-		if err := unlockAndCloseFile(r.lockFile); err != nil {
-			errs = append(errs, err)
-		}
-		r.lockFile = nil
-	}
-	return errors.Join(errs...)
+	err := unlockAndCloseFile(r.lockFile)
+	r.lockFile = nil
+	return err
 }
 
 // ScopedPath validates a slash-separated relative path inside the managed root.
@@ -278,11 +270,43 @@ func evalSymlinksBestEffort(p string) string {
 	}
 }
 
+// exclusiveScope holds an optional *os.Root opened lazily for the duration of
+// one exclusive call (WithExclusive / StageTemp / CommitTemp) and closes it
+// before releasing r.mu so no directory handle remains open while idle.
+type exclusiveScope struct {
+	r  *Root
+	rt *os.Root
+}
+
+func (s *exclusiveScope) open(createDir, acquireLock bool) (*os.Root, bool, error) {
+	if s.rt != nil {
+		if acquireLock {
+			if err := s.r.ensureLockLocked(); err != nil {
+				return nil, false, err
+			}
+		}
+		return s.rt, false, nil
+	}
+	rt, createdRoot, err := s.r.openRootLocked(createDir, acquireLock)
+	if err != nil || rt == nil {
+		return nil, false, err
+	}
+	s.rt = rt
+	return rt, createdRoot, nil
+}
+
+func (s *exclusiveScope) close() {
+	if s.rt != nil {
+		_ = s.rt.Close()
+		s.rt = nil
+	}
+}
+
 // ExclusiveHandle exposes Root operations while r.mu is held exclusively.
 // Callers may open SQLite transactions inside WithExclusive (forward lock
 // order: Root.mu -> SQLite InTx).
 type ExclusiveHandle struct {
-	r *Root
+	s *exclusiveScope
 }
 
 // RLockIfOverlapping acquires r.mu.RLock() once if r is non-nil and any path
@@ -300,23 +324,26 @@ func (r *Root) RLockIfOverlapping(hostPaths ...string) func() {
 	return func() {}
 }
 
-// WithExclusive holds r.mu for writing for the duration of fn.
+// WithExclusive holds r.mu for writing for the duration of fn, closing any
+// *os.Root opened during fn before releasing the lock.
 func (r *Root) WithExclusive(fn func(h ExclusiveHandle) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return fn(ExclusiveHandle{r: r})
+	s := &exclusiveScope{r: r}
+	defer s.close()
+	return fn(ExclusiveHandle{s: s})
 }
 
 // CheckFence verifies fence via r.gate while h holds Root's exclusive lock.
 func (h ExclusiveHandle) CheckFence(ctx context.Context, fence FenceCheck) error {
-	return h.r.checkFenceLocked(ctx, fence)
+	return h.s.r.checkFenceLocked(ctx, fence)
 }
 
 // ReadView returns a lock-free ReadView over the managed root while h holds
 // Root's exclusive lock, never creating the directory if absent.
 func (h ExclusiveHandle) ReadView() ReadView {
-	rt, ok, _, err := h.r.ensureOpenLocked(false, false)
-	if err != nil || !ok {
+	rt, _, err := h.s.open(false, false)
+	if err != nil || rt == nil {
 		return ReadView{}
 	}
 	return ReadView{rt: rt}
@@ -358,77 +385,52 @@ func (r *Root) ReadWithFence(ctx context.Context, fence FenceCheck, fn func(ctx 
 	if err := r.checkFenceLocked(ctx, fence); err != nil {
 		return err
 	}
-	rt, temp, err := r.openReadOnlyTemp()
+	rt, err := r.openExistingRoot()
 	if err != nil {
 		return err
 	}
-	if temp && rt != nil {
+	if rt != nil {
 		defer rt.Close()
 	}
 	return fn(ctx, ReadView{rt: rt})
 }
 
-// ensureOpenLocked verifies any cached os.Root still refers to the live
-// directory on disk, lazily creates dir when createDir is true (returning
-// createdRoot=true when dir itself did not exist before), and acquires
-// the external lockfile whenever acquireLock is true (even when r.root was
-// previously cached by a read-only call). Caller must hold r.mu exclusively.
-func (r *Root) ensureOpenLocked(createDir, acquireLock bool) (*os.Root, bool, bool, error) {
-	if r.root != nil {
-		curInfo, err := os.Lstat(r.dir)
-		if err != nil || !os.SameFile(r.rootInfo, curInfo) {
-			if cerr := r.root.Close(); cerr != nil {
-				_ = cerr // replacing stale/unlinked directory fd
-			}
-			r.root, r.rootInfo = nil, nil
-		}
-	}
-	if r.root != nil {
-		if acquireLock {
-			if err := r.ensureLockLocked(); err != nil {
-				return nil, false, false, err
-			}
-		}
-		return r.root, true, false, nil
-	}
+// openRootLocked opens a fresh *os.Root for the current operation, lazily
+// creating dir when createDir is true (returning createdRoot=true when dir
+// itself did not exist before) and acquiring the external lockfile whenever
+// acquireLock is true. Caller holds r.mu exclusively and must close the
+// returned *os.Root before releasing r.mu.
+func (r *Root) openRootLocked(createDir, acquireLock bool) (*os.Root, bool, error) {
 	createdRoot := false
 	if _, err := os.Lstat(r.dir); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, false, false, err
+			return nil, false, err
 		}
 		if !createDir {
-			return nil, false, false, nil
+			return nil, false, nil
 		}
 		if acquireLock {
 			if err := r.ensureLockLocked(); err != nil {
-				return nil, false, false, err
+				return nil, false, err
 			}
 		}
 		if err := os.MkdirAll(r.dir, 0o700); err != nil {
-			return nil, false, false, err
+			return nil, false, err
 		}
 		createdRoot = true
 	} else if acquireLock {
 		if err := r.ensureLockLocked(); err != nil {
-			return nil, false, false, err
+			return nil, false, err
 		}
 	}
 	rt, err := os.OpenRoot(r.dir)
 	if err != nil {
 		if !createDir && errors.Is(err, fs.ErrNotExist) {
-			return nil, false, false, nil
+			return nil, false, nil
 		}
-		return nil, false, false, err
+		return nil, false, err
 	}
-	info, err := rt.Stat(".")
-	if err != nil {
-		if cerr := rt.Close(); cerr != nil {
-			_ = cerr // cleanup on failed stat
-		}
-		return nil, false, false, err
-	}
-	r.root, r.rootInfo = rt, info
-	return rt, true, createdRoot, nil
+	return rt, createdRoot, nil
 }
 
 func (r *Root) ensureLockLocked() error {
@@ -446,20 +448,18 @@ func (r *Root) ensureLockLocked() error {
 	return nil
 }
 
-func (r *Root) openReadOnlyTemp() (*os.Root, bool, error) {
-	if r.root != nil {
-		if curInfo, err := os.Lstat(r.dir); err == nil && os.SameFile(r.rootInfo, curInfo) {
-			return r.root, false, nil
-		}
-	}
+// openExistingRoot opens a fresh *os.Root without creating r.dir or acquiring
+// the external lockfile. Returns (nil, nil) when r.dir does not exist. Caller
+// must close a non-nil *os.Root before returning.
+func (r *Root) openExistingRoot() (*os.Root, error) {
 	rt, err := os.OpenRoot(r.dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, false, nil
+			return nil, nil
 		}
-		return nil, false, err
+		return nil, err
 	}
-	return rt, true, nil
+	return rt, nil
 }
 
 // checkFenceLocked verifies fence against the authoritative read-only FenceGate

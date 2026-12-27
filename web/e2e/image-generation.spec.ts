@@ -150,6 +150,23 @@ async function installImageFixtures(page: Page, opts: ImageFixtureOptions = {}) 
   const resumeEvents = new Map<string, string>()
   const reconnectHeaders: string[] = []
   const inboxItems: Array<Record<string, unknown>> = []
+  const committedSelections = new Map<
+    string,
+    { run_id: string; selection: Record<string, unknown>; mode: 'agent' | 'chat' }
+  >()
+  const lastAgentSelections = new Map<string, Record<string, unknown>>()
+  const recordCommittedSelection = (
+    branchId: string,
+    runId: string,
+    agent: Record<string, unknown> | undefined
+  ) => {
+    if (!agent || !Object.keys(agent).length) return
+    const isAgent =
+      !!agent.inline || (!!agent.preset_id && agent.preset_id !== 'builtin:chat' && !agent.chat)
+    const mode: 'agent' | 'chat' = isAgent ? 'agent' : 'chat'
+    committedSelections.set(branchId, { run_id: runId, selection: agent, mode })
+    if (mode === 'agent') lastAgentSelections.set(branchId, agent)
+  }
   let inboxSeq = 0
   let droppedOnce = false
   let heldOnce = false
@@ -158,6 +175,22 @@ async function installImageFixtures(page: Page, opts: ImageFixtureOptions = {}) 
     r.fulfill({ json: { tools: [], groups: ['web', 'runner', 'image'] } })
   )
   await page.route('**/api/branches/*/inbox', (r) => r.fulfill({ json: { items: inboxItems } }))
+  await page.route('**/api/branches/*/agent-selection', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const branchId = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3] ?? '')
+    const committed = committedSelections.get(branchId)
+    if (!committed) return route.fallback()
+    const inactive = committed.mode === 'chat' ? lastAgentSelections.get(branchId) : undefined
+    return route.fulfill({
+      json: {
+        from: 'run',
+        version: 0,
+        run_id: committed.run_id,
+        selection: committed.selection,
+        ...(inactive ? { inactive_agent: inactive } : {}),
+      },
+    })
+  })
 
   const imageCountOf = (agent: Record<string, unknown>) => {
     const params = (agent.image_params ?? {}) as Record<string, unknown>
@@ -439,6 +472,7 @@ async function installImageFixtures(page: Page, opts: ImageFixtureOptions = {}) 
     }
 
     if (agent.model === 'gpt-image') {
+      recordCommittedSelection(branchId, runId, agent)
       const { msgId, urls } = handleImageRun(
         branchId,
         treeId,
@@ -449,6 +483,7 @@ async function installImageFixtures(page: Page, opts: ImageFixtureOptions = {}) 
       )
       recordImageTurn(branchId, body, msgId, urls)
     } else {
+      recordCommittedSelection(branchId, runId, agent)
       const msgId = `agent-reply-${sentBodies.length}`
       const tcGenId = `tc-gen-${sentBodies.length}`
       const tcReadId = `tc-read-${sentBodies.length}`
@@ -566,6 +601,7 @@ async function installImageFixtures(page: Page, opts: ImageFixtureOptions = {}) 
     const branchId = `branch-regen-${sentBodies.length}`
     const treeId = typeof body.tree === 'string' && body.tree ? body.tree : 'tree_tree-a'
 
+    recordCommittedSelection(branchId, runId, agent)
     handleImageRun(branchId, treeId, runId, execId, agent, sentBodies.length)
     return route.fulfill({
       status: 202,

@@ -342,8 +342,10 @@ describe('accessibility semantics sweep', () => {
     expect(wrapper.emitted('closeFile')).toHaveLength(1)
 
     await wrapper.setProps({ activeWorkspace: 'terminal' })
-    expect(sheet.attributes('aria-label')).toBe('终端')
-    await sheet.trigger('keydown', { key: 'Escape' })
+    // VTU's Teleport stub remounts its subtree on parent re-render, so re-query the active sheet node.
+    const terminalSheet = wrapper.get('[data-testid="workspace-mobile-sheet"]')
+    expect(terminalSheet.attributes('aria-label')).toBe('终端')
+    await terminalSheet.trigger('keydown', { key: 'Escape' })
     expect(wrapper.emitted('closeTerminal')).toBeUndefined()
 
     await wrapper.setProps({ workspaceOpen: false })

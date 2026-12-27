@@ -36,7 +36,12 @@ const operation = (): TurnInput => ({
   agent: { kind: 'temporary', chat: false, model: 'model-1' },
 })
 const httpStatus = (status: number) =>
-  new ApiClientError({ kind: 'http', status, message: `HTTP ${status}` })
+  new ApiClientError({
+    kind: 'http',
+    status,
+    message: `HTTP ${status}`,
+    retryable: status === 429 || status >= 500,
+  })
 
 describe('run admission retries', () => {
   beforeEach(() => {

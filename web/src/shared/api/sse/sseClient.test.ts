@@ -224,4 +224,34 @@ describe('streamSse', () => {
       vi.useRealTimers()
     }
   })
+
+  it('preserves the original read error when reader.cancel is missing or throws', async () => {
+    const readError = new TypeError('connection reset')
+    vi.mocked(fetchWithPolicy).mockResolvedValueOnce({
+      body: { getReader: () => ({ read: vi.fn().mockRejectedValue(readError) }) },
+    } as unknown as Response)
+    await expect(streamSse('http://localhost/sse', {})).rejects.toBe(readError)
+
+    vi.mocked(fetchWithPolicy).mockResolvedValueOnce({
+      body: {
+        getReader: () => ({
+          read: vi.fn().mockRejectedValue(readError),
+          cancel: vi.fn(() => {
+            throw new Error('cancel exploded')
+          }),
+        }),
+      },
+    } as unknown as Response)
+    await expect(streamSse('http://localhost/sse', {})).rejects.toBe(readError)
+
+    vi.mocked(fetchWithPolicy).mockResolvedValueOnce({
+      body: {
+        getReader: () => ({
+          read: vi.fn().mockRejectedValue(readError),
+          cancel: vi.fn().mockRejectedValue(new Error('cancel rejected')),
+        }),
+      },
+    } as unknown as Response)
+    await expect(streamSse('http://localhost/sse', {})).rejects.toBe(readError)
+  })
 })

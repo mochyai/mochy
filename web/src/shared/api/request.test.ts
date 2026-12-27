@@ -498,4 +498,25 @@ describe('api request policy', () => {
     await assertion
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('rejects immediately with abort when the caller signal is already aborted or aborts during failure', async () => {
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const skippedTask = vi.fn()
+    await expect(
+      requestWithPolicy(skippedTask, { retryCount: Infinity }, preAborted.signal)
+    ).rejects.toMatchObject({ kind: 'abort', retryable: false })
+    expect(skippedTask).not.toHaveBeenCalled()
+
+    const raceController = new AbortController()
+    const onRetry = vi.fn()
+    const racingTask = vi.fn(async () => {
+      raceController.abort()
+      throw new ApiClientError({ kind: 'http', status: 503, message: 'HTTP 503', retryable: true })
+    })
+    await expect(
+      requestWithPolicy(racingTask, { retryCount: Infinity, onRetry }, raceController.signal)
+    ).rejects.toMatchObject({ kind: 'abort', retryable: false })
+    expect(onRetry).not.toHaveBeenCalled()
+  })
 })

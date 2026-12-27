@@ -26,19 +26,17 @@ import (
 func (r *Root) List() (map[string]FileMeta, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	rt, temp, err := r.openReadOnlyTemp()
+	rt, err := r.openExistingRoot()
 	if err != nil || rt == nil {
 		return map[string]FileMeta{}, err
 	}
-	if temp {
-		defer rt.Close()
-	}
+	defer rt.Close()
 	return listInRoot(rt)
 }
 
 func (h ExclusiveHandle) List() (map[string]FileMeta, error) {
-	rt, ok, _, err := h.r.ensureOpenLocked(false, false)
-	if err != nil || !ok {
+	rt, _, err := h.s.open(false, false)
+	if err != nil || rt == nil {
 		return map[string]FileMeta{}, err
 	}
 	return listInRoot(rt)
@@ -47,8 +45,8 @@ func (h ExclusiveHandle) List() (map[string]FileMeta, error) {
 // ListPaths returns relative paths of all regular non-hidden files inside the
 // managed directory without reading or hashing file contents.
 func (h ExclusiveHandle) ListPaths() ([]string, error) {
-	rt, ok, _, err := h.r.ensureOpenLocked(false, false)
-	if err != nil || !ok {
+	rt, _, err := h.s.open(false, false)
+	if err != nil || rt == nil {
 		return nil, err
 	}
 	var paths []string
@@ -141,16 +139,14 @@ func (r *Root) Read(relPath string) ([]byte, FileMeta, error) {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	rt, temp, err := r.openReadOnlyTemp()
+	rt, err := r.openExistingRoot()
 	if err != nil {
 		return nil, FileMeta{}, err
 	}
 	if rt == nil {
 		return nil, FileMeta{}, fs.ErrNotExist
 	}
-	if temp {
-		defer rt.Close()
-	}
+	defer rt.Close()
 	return readRegularInRoot(rt, rel)
 }
 
@@ -162,16 +158,14 @@ func (r *Root) Stat(relPath string) (FileMeta, error) {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	rt, temp, err := r.openReadOnlyTemp()
+	rt, err := r.openExistingRoot()
 	if err != nil {
 		return FileMeta{}, err
 	}
 	if rt == nil {
 		return FileMeta{}, fs.ErrNotExist
 	}
-	if temp {
-		defer rt.Close()
-	}
+	defer rt.Close()
 	return inspectRegularInRoot(rt, rel)
 }
 
@@ -248,10 +242,11 @@ func (r *Root) Write(ctx context.Context, relPath string, data []byte, expectedT
 	if err := r.checkFenceLocked(ctx, fence); err != nil {
 		return "", err
 	}
-	rt, _, createdRoot, err := r.ensureOpenLocked(true, true)
+	rt, createdRoot, err := r.openRootLocked(true, true)
 	if err != nil {
 		return "", err
 	}
+	defer rt.Close()
 	return writeAtomicInRoot(r.dir, rt, rel, data, expectedToken, createdRoot, true)
 }
 
@@ -268,13 +263,14 @@ func (r *Root) Delete(ctx context.Context, relPath string, expectedToken string,
 	if err := r.checkFenceLocked(ctx, fence); err != nil {
 		return err
 	}
-	rt, ok, _, err := r.ensureOpenLocked(false, true)
+	rt, _, err := r.openRootLocked(false, true)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if rt == nil {
 		return fs.ErrNotExist
 	}
+	defer rt.Close()
 	cur, err := inspectRegularInRoot(rt, rel)
 	if err != nil {
 		return err
@@ -295,11 +291,11 @@ func (h ExclusiveHandle) Stat(relPath string) (FileMeta, error) {
 	if err != nil {
 		return FileMeta{}, err
 	}
-	rt, ok, _, err := h.r.ensureOpenLocked(false, false)
+	rt, _, err := h.s.open(false, false)
 	if err != nil {
 		return FileMeta{}, err
 	}
-	if !ok {
+	if rt == nil {
 		return FileMeta{}, fs.ErrNotExist
 	}
 	return inspectRegularInRoot(rt, rel)
@@ -308,12 +304,12 @@ func (h ExclusiveHandle) Stat(relPath string) (FileMeta, error) {
 // StageTemp writes and fsyncs a sibling temporary file while h holds Root's
 // exclusive lock.
 func (h ExclusiveHandle) StageTemp(ctx context.Context, targetRel string, data []byte, fence FenceCheck) (*StagedTemp, error) {
-	return h.r.stageTempLocked(ctx, targetRel, data, fence)
+	return h.s.stageTemp(ctx, targetRel, data, fence)
 }
 
 // CommitTemp commits st onto targetRel while h holds Root's exclusive lock.
 func (h ExclusiveHandle) CommitTemp(ctx context.Context, st *StagedTemp, targetRel, expectedToken, expectedNodeID string, fence FenceCheck, check func(context.Context) error) error {
-	return h.r.commitTempLocked(ctx, st, targetRel, expectedToken, expectedNodeID, fence, check)
+	return h.s.commitTemp(ctx, st, targetRel, expectedToken, expectedNodeID, fence, check)
 }
 
 // SyncParentDir flushes the deepest existing ancestor of relPath while h holds
@@ -323,8 +319,8 @@ func (h ExclusiveHandle) SyncParentDir(relPath string) error {
 	if err != nil {
 		return err
 	}
-	rt, ok, _, err := h.r.ensureOpenLocked(false, true)
-	if err != nil || !ok {
+	rt, _, err := h.s.open(false, true)
+	if err != nil || rt == nil {
 		return err
 	}
 	return fsyncDeepestExistingDir(rt, path.Dir(rel))
@@ -332,13 +328,7 @@ func (h ExclusiveHandle) SyncParentDir(relPath string) error {
 
 // AbortTemp removes st.TempRel best-effort while h holds Root's exclusive lock.
 func (h ExclusiveHandle) AbortTemp(st *StagedTemp) {
-	if st == nil || st.closed {
-		return
-	}
-	st.closed = true
-	if h.r.root != nil {
-		removeBestEffort(h.r.root, st.TempRel)
-	}
+	h.s.abortTemp(st)
 }
 
 // RemoveFile deletes relPath (verifying expectedToken and optional
@@ -349,14 +339,14 @@ func (h ExclusiveHandle) RemoveFile(ctx context.Context, targetRel, expectedToke
 	if err != nil {
 		return err
 	}
-	if err := h.r.checkFenceLocked(ctx, fence); err != nil {
+	if err := h.s.r.checkFenceLocked(ctx, fence); err != nil {
 		return err
 	}
-	rt, ok, _, err := h.r.ensureOpenLocked(false, true)
+	rt, _, err := h.s.open(false, true)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if rt == nil {
 		return fs.ErrNotExist
 	}
 	cur, err := inspectRegularInRoot(rt, rel)
@@ -381,18 +371,20 @@ func (h ExclusiveHandle) RemoveFile(ctx context.Context, targetRel, expectedToke
 func (r *Root) StageTemp(ctx context.Context, targetRel string, data []byte, fence FenceCheck) (*StagedTemp, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.stageTempLocked(ctx, targetRel, data, fence)
+	s := &exclusiveScope{r: r}
+	defer s.close()
+	return s.stageTemp(ctx, targetRel, data, fence)
 }
 
-func (r *Root) stageTempLocked(ctx context.Context, targetRel string, data []byte, fence FenceCheck) (*StagedTemp, error) {
+func (s *exclusiveScope) stageTemp(ctx context.Context, targetRel string, data []byte, fence FenceCheck) (*StagedTemp, error) {
 	rel, err := ScopedPath(targetRel)
 	if err != nil {
 		return nil, err
 	}
-	if err := r.checkFenceLocked(ctx, fence); err != nil {
+	if err := s.r.checkFenceLocked(ctx, fence); err != nil {
 		return nil, err
 	}
-	rt, _, createdRoot, err := r.ensureOpenLocked(true, true)
+	rt, createdRoot, err := s.open(true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +408,7 @@ func (r *Root) stageTempLocked(ctx context.Context, targetRel string, data []byt
 		TargetBytes:  int64(len(data)),
 		CreatedRoot:  createdRoot,
 		CreatedDirs:  created,
-		dir:          r,
+		dir:          s.r,
 	}, nil
 }
 
@@ -430,29 +422,36 @@ func (r *Root) stageTempLocked(ctx context.Context, targetRel string, data []byt
 func (r *Root) CommitTemp(ctx context.Context, st *StagedTemp, targetRel, expectedToken, expectedNodeID string, fence FenceCheck, check func(context.Context) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.commitTempLocked(ctx, st, targetRel, expectedToken, expectedNodeID, fence, check)
+	s := &exclusiveScope{r: r}
+	defer s.close()
+	return s.commitTemp(ctx, st, targetRel, expectedToken, expectedNodeID, fence, check)
 }
 
-func (r *Root) commitTempLocked(ctx context.Context, st *StagedTemp, targetRel, expectedToken, expectedNodeID string, fence FenceCheck, check func(context.Context) error) error {
-	abortTemp := func(rt *os.Root) {
-		if st == nil || st.closed {
-			return
-		}
-		st.closed = true
-		if rt != nil {
-			removeBestEffort(rt, st.TempRel)
-		} else if r.root != nil {
-			removeBestEffort(r.root, st.TempRel)
-		}
+func (s *exclusiveScope) abortTemp(st *StagedTemp) {
+	if st == nil || st.closed {
+		return
 	}
+	st.closed = true
+	if s.rt != nil {
+		removeBestEffort(s.rt, st.TempRel)
+		return
+	}
+	if rt, err := s.r.openExistingRoot(); err == nil && rt != nil {
+		defer rt.Close()
+		removeBestEffort(rt, st.TempRel)
+	}
+}
+
+func (s *exclusiveScope) commitTemp(ctx context.Context, st *StagedTemp, targetRel, expectedToken, expectedNodeID string, fence FenceCheck, check func(context.Context) error) error {
+	r := s.r
 	rel, err := ScopedPath(targetRel)
 	if err != nil {
-		abortTemp(nil)
+		s.abortTemp(st)
 		return err
 	}
 	if check != nil {
 		if err := check(ctx); err != nil {
-			abortTemp(nil)
+			s.abortTemp(st)
 			return err
 		}
 	}
@@ -460,24 +459,24 @@ func (r *Root) commitTempLocked(ctx context.Context, st *StagedTemp, targetRel, 
 		r.afterSyncHook(rel)
 	}
 	if err := ctx.Err(); err != nil {
-		abortTemp(nil)
+		s.abortTemp(st)
 		return err
 	}
 	if err := r.checkFenceLocked(ctx, fence); err != nil {
-		abortTemp(nil)
+		s.abortTemp(st)
 		return err
 	}
-	rt, ok, _, err := r.ensureOpenLocked(false, true)
-	if err != nil || !ok {
-		abortTemp(rt)
+	rt, _, err := s.open(false, true)
+	if err != nil || rt == nil {
+		s.abortTemp(st)
 		return fmt.Errorf("%w: managed root missing for commit", ErrConflict)
 	}
 	if err := verifyTargetLocked(rt, rel, expectedToken, expectedNodeID); err != nil {
-		abortTemp(rt)
+		s.abortTemp(st)
 		return err
 	}
 	if err := linkOrRenameTemp(rt, st.TempRel, rel, expectedToken == ""); err != nil {
-		abortTemp(rt)
+		s.abortTemp(st)
 		return err
 	}
 	st.closed = true
@@ -493,23 +492,28 @@ func (r *Root) SyncParentDir(relPath string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rt, ok, _, err := r.ensureOpenLocked(false, true)
-	if err != nil || !ok {
+	rt, _, err := r.openRootLocked(false, true)
+	if err != nil || rt == nil {
 		return err
 	}
+	defer rt.Close()
 	return fsyncDeepestExistingDir(rt, path.Dir(rel))
 }
 
 // Abort removes an uncommitted staged temp file best-effort.
 func (st *StagedTemp) Abort() {
-	if st == nil || st.closed {
+	if st == nil {
+		return
+	}
+	st.dir.mu.Lock()
+	defer st.dir.mu.Unlock()
+	if st.closed {
 		return
 	}
 	st.closed = true
-	st.dir.mu.Lock()
-	defer st.dir.mu.Unlock()
-	if st.dir.root != nil {
-		removeBestEffort(st.dir.root, st.TempRel)
+	if rt, err := st.dir.openExistingRoot(); err == nil && rt != nil {
+		defer rt.Close()
+		removeBestEffort(rt, st.TempRel)
 	}
 }
 
@@ -586,16 +590,14 @@ func writeAtomicInRoot(rootDir string, rt *os.Root, rel string, data []byte, exp
 func (r *Root) ReadWithRoot(fn func(rt *os.Root, exists bool) error) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	rt, temp, err := r.openReadOnlyTemp()
+	rt, err := r.openExistingRoot()
 	if err != nil {
 		return err
 	}
 	if rt == nil {
 		return fn(nil, false)
 	}
-	if temp {
-		defer rt.Close()
-	}
+	defer rt.Close()
 	return fn(rt, true)
 }
 
@@ -624,10 +626,11 @@ func (r *Root) writeFencedLocked(
 	checkGuard func(rt *os.Root, rel string) (createOnly bool, err error),
 	preCommit func() error,
 ) error {
-	rt, _, createdRoot, err := r.ensureOpenLocked(true, true)
+	rt, createdRoot, err := r.openRootLocked(true, true)
 	if err != nil {
 		return err
 	}
+	defer rt.Close()
 	var createOnly bool
 	if checkGuard != nil {
 		createOnly, err = checkGuard(rt, rel)
@@ -693,13 +696,14 @@ func (r *Root) removeFencedLocked(
 	checkGuard func(rt *os.Root, rel string) error,
 	preCommit func() error,
 ) error {
-	rt, ok, _, err := r.ensureOpenLocked(false, true)
+	rt, _, err := r.openRootLocked(false, true)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if rt == nil {
 		return fs.ErrNotExist
 	}
+	defer rt.Close()
 	if checkGuard != nil {
 		if err := checkGuard(rt, rel); err != nil {
 			return err

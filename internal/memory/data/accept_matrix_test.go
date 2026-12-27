@@ -305,7 +305,14 @@ func TestSummaryRemoveNodeIDMismatchAndCorruptRecovery(t *testing.T) {
 		resA, err := local.ReadMeta(f.ctx(), f.owner, secSum)
 		must(t, "ReadMeta A", err)
 		must(t, "delete sec summary", treeDelete(f.ctx(), local, f.owner, secSum, resA.Token, 0))
+		holder := domain.GlobalCardsPrefix + "inode-holder.md"
+		must(t, "write inode holder", treeWrite(f.ctx(), local, f.owner, holder, []byte("hold\n"), "", 0))
 		must(t, "recreate same content", treeWrite(f.ctx(), local, f.owner, secSum, []byte("same\n"), "", 0))
+		resB, err := local.ReadMeta(f.ctx(), f.owner, secSum)
+		must(t, "ReadMeta B", err)
+		if resB.NodeID == resA.NodeID {
+			t.Fatalf("recreated file unexpectedly reused NodeID %q", resA.NodeID)
+		}
 
 		err = local.RemoveSectionSummary(f.ctx(), app.SummaryRemoveReq{
 			Owner: f.owner, ScopeID: domain.DefaultScopeID, RelPath: secSum,
@@ -318,6 +325,9 @@ func TestSummaryRemoveNodeIDMismatchAndCorruptRecovery(t *testing.T) {
 		if _, _, rerr := local.Read(f.ctx(), f.owner, secSum); rerr != nil {
 			t.Fatalf("recreated file with different NodeID was deleted: %v", rerr)
 		}
+		_, holdTok, err := local.Read(f.ctx(), f.owner, holder)
+		must(t, "read inode holder", err)
+		must(t, "delete inode holder", treeDelete(f.ctx(), local, f.owner, holder, holdTok, 0))
 
 		cardRaw, err := domain.FormatCard(editCard("c-work"))
 		must(t, "format work card", err)

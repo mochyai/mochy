@@ -55,14 +55,15 @@ jobs:
       - name: Static checks
         run: make verify-static
 
-      - name: Architecture and guard tests
-        run: make verify-guard
-
-      # Only the commits this push or pull request adds; history before the guard is not rescanned.
+      # Installed before verify-guard so both archtest's gitleaks check and Commit hygiene find it in $PATH.
       - name: Install gitleaks
         if: ${{ !cancelled() }}
         run: bash scripts/ci/install-gitleaks.sh
 
+      - name: Architecture and guard tests
+        run: make verify-guard
+
+      # Only the commits this push or pull request adds; history before the guard is not rescanned.
       - name: Commit hygiene
         if: ${{ !cancelled() }}
         env:

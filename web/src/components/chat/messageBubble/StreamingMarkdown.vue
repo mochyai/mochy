@@ -105,12 +105,12 @@ const blockKey = (block: FrozenMarkdownBlock) =>
 
 const tailKey = computed(() => `tail:${props.attachmentVersion}`)
 
+// Keep a stable wrapper from frame 0 while freeze is enabled so the first chunk
+// settlement never replaces the root element or remounts the active tail subtree.
 const tailSanitize = computed(() => (props.active ? props.liveSanitize : props.restingSanitize))
 </script>
 
 <template>
-  <!-- Stable wrapper from frame 0 while freeze is enabled so the first chunk settlement
-       never replaces the root element or remounts the active tail subtree. -->
   <div v-if="freeze" class="streaming-md-blocks">
     <MdPreview
       v-for="block in split.settled"

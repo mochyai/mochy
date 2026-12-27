@@ -22,14 +22,14 @@ func (h ExclusiveHandle) DeleteResetVictim(ctx context.Context, fence FenceCheck
 		return false, nil
 	}
 	fence.AllowActiveSweep = true
-	if err := h.r.checkFenceLocked(ctx, fence); err != nil {
+	if err := h.s.r.checkFenceLocked(ctx, fence); err != nil {
 		return false, err
 	}
-	rt, ok, _, err := h.r.ensureOpenLocked(false, true)
-	if err != nil || !ok {
+	rt, _, err := h.s.open(false, true)
+	if err != nil || rt == nil {
 		return false, err
 	}
-	deleted, err = deleteResetVictimOS(h.r.dir, rt, rel, expectedFileID, expectedToken)
+	deleted, err = deleteResetVictimOS(h.s.r.dir, rt, rel, expectedFileID, expectedToken)
 	if err != nil {
 		return deleted, err
 	}

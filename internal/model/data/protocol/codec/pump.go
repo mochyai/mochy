@@ -143,8 +143,8 @@ func (c *UsageCounts) Count(raw string) int {
 	if raw == "" || raw == "null" {
 		return 0
 	}
-	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
-		return int(max(n, 0))
+	if n, err := strconv.Atoi(raw); err == nil {
+		return max(n, 0)
 	}
 	f, err := strconv.ParseFloat(raw, 64)
 	switch {
