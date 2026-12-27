@@ -30,7 +30,10 @@ func (v *view) Capabilities() execenv.Capabilities {
 }
 func (v *view) FS() execenv.FS           { return fsys{v} }
 func (v *view) Process() execenv.Process { return process{v} }
-func (v *view) Ref() execenv.Ref         { return v.ref }
+func (v *view) Browser(context.Context) (execenv.Browser, error) {
+	return nil, nil
+}
+func (v *view) Ref() execenv.Ref { return v.ref }
 
 type fsys struct{ v *view }
 
@@ -296,6 +299,10 @@ var (
 	_ execenv.Searcher = fsys{}
 	_ execenv.Renamer  = fsys{}
 )
+
+func (f fsys) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{Searcher: f, Renamer: f}, nil
+}
 
 func (f fsys) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dstGuard execenv.Guard) error {
 	if err := ctx.Err(); err != nil {

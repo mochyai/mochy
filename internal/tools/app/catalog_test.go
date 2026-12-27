@@ -178,6 +178,7 @@ func (w partialWorld) Process() execenv.Process {
 	}
 	return unsupportedProcess{}
 }
+func (w partialWorld) Browser(context.Context) (execenv.Browser, error) { return nil, nil }
 
 type unsupportedFS struct{ execenv.FS }
 

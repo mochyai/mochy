@@ -23,6 +23,15 @@ var (
 	_ execenv.Renamer = fsys{}
 )
 
+func (f fsys) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{
+		Searcher:  f,
+		Renamer:   f,
+		Archiver:  f,
+		Extractor: f,
+	}, nil
+}
+
 func (f fsys) Resolve(ctx context.Context, p string) (execenv.Target, error) {
 	// Control-plane check ensures an unreachable API or paused/deleted sandbox
 	// fails Resolve consistently with every other FS operation.

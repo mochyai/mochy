@@ -41,7 +41,7 @@ func withEnvHolds(t *testing.T, fn func(t *testing.T, f *fx, worlds *envdata.Wor
 				Worlds:        worldsRepo,
 				ProviderState: psRepo,
 				Previews:      prevRepo,
-				Provider:      sbProv,
+				Driver:        sbProv.Driver(),
 				Clock:         d.Clock,
 			})
 			d.WorldHolds = lc.Bind

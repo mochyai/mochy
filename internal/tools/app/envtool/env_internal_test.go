@@ -358,7 +358,7 @@ func TestQueryEnvironmentsNamesTheMachineMountedWithoutAsking(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := ownerMachines{def: tc.def}
 			repos := envapp.Repos{Branches: f, Defaults: f}
-			cur, err := envapp.NewResolveWorld(repos, envapp.Worlds{envapp.MachineProvider: nil}, envapp.SandboxPlan{}, f, f, nil)
+			cur, err := envapp.NewResolveWorld(repos, envapp.Worlds{envapp.MachineProvider: execenv.Driver{}}, envapp.SandboxPlan{}, f, f, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

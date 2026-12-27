@@ -77,10 +77,10 @@ func TestCreatePreviewStripsOpenTicketPathFromModelText(t *testing.T) {
 		Worlds:        worldsRepo,
 		ProviderState: psRepo,
 		Previews:      prevRepo,
-		Provider:      sbProv,
+		Driver:        sbProv.Driver(),
 		Clock:         clk,
 	})
-	ws := envapp.Worlds{envapp.MachineProvider: fake.NewBackend(t.TempDir()).New(), fake.ProviderID: sbProv}
+	ws := envapp.Worlds{envapp.MachineProvider: fake.NewBackend(t.TempDir()).New().Driver(), fake.ProviderID: sbProv.Driver()}
 	resolve, err := envapp.NewResolveWorld(repos, ws, plan, previewTestMachines{}, previewTestMachines{}, clk)
 	if err != nil {
 		t.Fatal(err)

@@ -34,6 +34,7 @@ var (
 	_ workapp.Hints    = (store.Hints)(nil)
 	_ execapp.Leases   = (store.Leases)(nil)
 	_ toolsapp.Worlds  = (execenv.Provisioner)(nil)
+	_ toolsapp.Worlds  = (execenv.Registry)(nil)
 	_ execenv.Deferrer = (execenv.Registry)(nil)
 )
 

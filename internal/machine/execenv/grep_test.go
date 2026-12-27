@@ -24,11 +24,11 @@ func TestGrepOnMachine(t *testing.T) {
 		defer cancel()
 		s := newSubject(t, db)
 		key, spec := s.NewWorld("grep")
-		ref, err := s.Provisioner.Ensure(ctx, key, spec)
+		ref, err := s.Driver.Provisioner.Ensure(ctx, key, spec)
 		if err != nil {
 			t.Fatal(err)
 		}
-		w, err := s.Provisioner.Open(ctx, ref)
+		w, err := s.Driver.Provisioner.Open(ctx, ref)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,10 +41,11 @@ func TestGrepOnMachine(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		search, ok := w.FS().(execenv.Searcher)
-		if !ok {
-			t.Fatal("a machine world's FS is no Searcher")
+		ext, err := w.FS().Extensions(ctx)
+		if err != nil || ext.Searcher == nil {
+			t.Fatalf("a machine world's FS.Extensions = (%+v, %v), want Searcher", ext, err)
 		}
+		search := ext.Searcher
 		res, err := search.Grep(ctx, execenv.GrepQuery{Path: "b", Pattern: "again", Mode: execenv.GrepContent, LineNumbers: true})
 		if err != nil || res.Output != "b/b.txt:2:Hello again\n" || res.Truncated {
 			t.Fatalf("content = %+v, %v", res, err)

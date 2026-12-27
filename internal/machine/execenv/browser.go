@@ -52,6 +52,13 @@ func browserEntry(p string, i execenv.Info) execenv.BrowseEntry {
 	return execenv.BrowseEntry{Name: path.Base(p), Path: p, IsDir: i.IsDir, IsRegular: i.Mode.IsRegular(), Size: i.Size, ModTime: i.ModTime}
 }
 
+func (w *world) Browser(context.Context) (execenv.Browser, error) {
+	if !w.caps.FS {
+		return nil, nil
+	}
+	return w, nil
+}
+
 func (w *world) ListFiles(ctx context.Context, name string, limit int) ([]execenv.BrowseEntry, bool, error) {
 	target, err := w.browserTarget(ctx, name)
 	if err != nil {

@@ -142,15 +142,11 @@ type Sandboxes struct {
 // NewSandboxes is nil when the deployment has no sandbox or its provider
 // cannot list its worlds.
 func NewSandboxes(plan SandboxPlan, w Worlds, r Repos) *Sandboxes {
-	p, ok := w[plan.Provider]
-	if plan.Provider == "" || !ok {
+	d, ok := w[plan.Provider]
+	if plan.Provider == "" || !ok || d.Provisioner == nil || d.Inventory == nil {
 		return nil
 	}
-	inv, ok := p.(execenv.Inventory)
-	if !ok {
-		return nil
-	}
-	return &Sandboxes{plan: plan, p: p, inv: inv, branches: r.Branches, trees: r.Trees}
+	return &Sandboxes{plan: plan, p: d.Provisioner, inv: d.Inventory, branches: r.Branches, trees: r.Trees}
 }
 
 // WithLifecycle attaches Lifecycle so Create, Switch, Get, and List route

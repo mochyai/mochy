@@ -13,7 +13,10 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 )
 
-var _ execenv.Trees = fsys{}
+var (
+	_ execenv.TreeArchiver  = fsys{}
+	_ execenv.TreeExtractor = fsys{}
+)
 
 // Archive is the daemon's archive of t, rooted at t's base name.
 func (f fsys) Archive(ctx context.Context, t execenv.Target) (io.ReadCloser, error) {

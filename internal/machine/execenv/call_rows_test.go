@@ -35,7 +35,7 @@ func TestBackToBackCommandsLeaveBoundedCallRows(t *testing.T) {
 
 func backToBackCycles(t *testing.T, db store.DB, cycles int) {
 	subject := newSubject(t, db)
-	p := subject.Provisioner
+	p := subject.Driver.Provisioner
 	key, spec := subject.NewWorld("call-rows")
 	ctx := t.Context()
 	ref, err := p.Ensure(ctx, key, spec)

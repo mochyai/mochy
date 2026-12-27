@@ -6,6 +6,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -19,11 +20,10 @@ import (
 // calls are left as they are, as the old tools noted only their own
 // successful output.
 func noteCreated(name tool.ToolName, w execenv.World, o toolrt.Outcome) toolrt.Outcome {
-	cw, ok := w.(toolbase.CreatedWorld)
-	if !ok || o.Result == nil || o.IsError || o.Deferred != nil {
+	if o.Result == nil || o.IsError || o.Deferred != nil {
 		return o
 	}
-	c := cw.Created()
+	c := envapp.CreatedIn(w)
 	if c == nil {
 		return o
 	}

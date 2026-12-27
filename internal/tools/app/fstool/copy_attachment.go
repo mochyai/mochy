@@ -128,9 +128,13 @@ func (x *transfer) copyAttachmentToWorld(rawURI string, ref resourceuri.Attachme
 	x.progress = newProgress(x.sc, x.d.Clock, 1, size)
 	defer x.progress.finish()
 
+	ext, err := x.fs.Extensions(x.ctx)
+	if err != nil {
+		return CopyOutput{}, err
+	}
 	var written int64
-	if tr, ok := x.fs.(execenv.Trees); ok {
-		written, err = x.streamAttachmentTar(tr, parentDir, fileName, size, rc)
+	if ext.Extractor != nil {
+		written, err = x.streamAttachmentTar(ext.Extractor, parentDir, fileName, size, rc)
 	} else {
 		written, err = x.writeAttachmentFile(dst, size, rc)
 	}
@@ -206,7 +210,7 @@ func (x *transfer) copyAttachmentToSpace(rawURI string, ref resourceuri.Attachme
 	return x.copyResult(rawURI, destURI), nil
 }
 
-func (x *transfer) streamAttachmentTar(tr execenv.Trees, dir execenv.Target, fileName string, expectedSize int64, rc io.Reader) (int64, error) {
+func (x *transfer) streamAttachmentTar(tr execenv.TreeExtractor, dir execenv.Target, fileName string, expectedSize int64, rc io.Reader) (int64, error) {
 	if expectedSize < 0 {
 		return 0, fmt.Errorf("attachment size unknown for streaming extraction")
 	}

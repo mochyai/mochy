@@ -89,7 +89,7 @@ func (u *ResolveWorld) openSandbox(ctx context.Context, e *domain.BranchEnv, all
 	if err != nil || !moved {
 		return o, err
 	}
-	c, err := describeCreated(ctx, u.sandbox, w, "")
+	c, err := describeCreated(ctx, u.sandboxInv, w, "")
 	if err != nil {
 		return opening{}, err
 	}
@@ -146,7 +146,7 @@ func (u *ResolveWorld) openSandboxLifecycle(ctx context.Context, e *domain.Branc
 		return o, err
 	}
 	if opened.Created {
-		c, err := describeCreated(ctx, u.sandbox, opened.World, opened.Row.ID)
+		c, err := describeCreated(ctx, u.sandboxInv, opened.World, opened.Row.ID)
 		if err != nil {
 			return opening{}, err
 		}
@@ -272,13 +272,13 @@ func (u *ResolveWorld) refocus(ctx context.Context, b kernel.BranchID, from, to 
 
 // describeCreated is w as the Created note shows it: the work dir is the
 // root its paths resolve against, the image the provider's description.
-func describeCreated(ctx context.Context, p Provisioner, w execenv.World, worldID string) (Created, error) {
+func describeCreated(ctx context.Context, inv execenv.Inventory, w execenv.World, worldID string) (Created, error) {
 	root, err := w.FS().Resolve(ctx, ".")
 	if err != nil {
 		return Created{}, err
 	}
 	c := Created{ID: SandboxID(worldID, ShortID(w.Ref().Handle)), WorkDir: root.Path}
-	if inv, ok := p.(execenv.Inventory); ok {
+	if inv != nil {
 		d, err := inv.Describe(ctx, w.Ref())
 		if err != nil {
 			return Created{}, err
@@ -303,6 +303,16 @@ func (w *lazyWorld) EnvironmentID() string {
 		return string(c.op.machine)
 	}
 	return SandboxID(c.op.worldID, ShortID(c.op.world.Ref().Handle))
+}
+
+// CreatedIn returns the sandbox world the call's first operation auto-created,
+// or nil when it created none or w is not a CallWorld. It never opens w.
+func CreatedIn(w execenv.World) *Created {
+	l, ok := w.(*lazyWorld)
+	if !ok {
+		return nil
+	}
+	return l.Created()
 }
 
 // Created is the sandbox world the call's first operation made, nil when

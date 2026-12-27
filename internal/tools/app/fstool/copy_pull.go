@@ -169,7 +169,7 @@ func (x *transfer) carrySinglePullWitness(singleExactFile bool, remotes []pullIt
 	})
 }
 
-func (x *transfer) listed(root execenv.Target) (map[string]localFile, execenv.Trees, error) {
+func (x *transfer) listed(root execenv.Target) (map[string]localFile, execenv.TreeExtractor, error) {
 	locals, truncated, err := x.walkLocal(root, x.hashLimit(), true)
 	if err != nil {
 		return nil, nil, err
@@ -177,8 +177,11 @@ func (x *transfer) listed(root execenv.Target) (map[string]localFile, execenv.Tr
 	if truncated {
 		return nil, nil, fmt.Errorf("list local files: %w", errListTooLarge)
 	}
-	tr, _ := x.fs.(execenv.Trees)
-	return locals, tr, nil
+	ext, err := x.fs.Extensions(x.ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return locals, ext.Extractor, nil
 }
 
 func (x *transfer) skip(ctx context.Context, it pullItem, size int64, err error) {
@@ -196,7 +199,7 @@ type fetched struct {
 	weight int64
 }
 
-func (x *transfer) streamPull(tr execenv.Trees, root execenv.Target, dest string, items []pullItem) error {
+func (x *transfer) streamPull(tr execenv.TreeExtractor, root execenv.Target, dest string, items []pullItem) error {
 	var written []pullItem
 	err := x.extractArchive(tr, root, "write archive", func(ctx context.Context, tw *tar.Writer) error {
 		var err error

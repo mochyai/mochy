@@ -58,6 +58,19 @@ var (
 	_ execenv.DaemonInfo  = (*Provider)(nil)
 )
 
+// Driver returns the E2B provider descriptor with its supported capabilities.
+// E2B uses native rootfs snapshots rather than named volumes, so VolumeCleaner is nil.
+func (p *Provider) Driver() execenv.Driver {
+	return execenv.Driver{
+		Provisioner: p,
+		Inventory:   p,
+		Suspender:   p,
+		Dialer:      p,
+		DaemonInfo:  p,
+		Deferrer:    p,
+	}
+}
+
 // New builds an E2B provider after validating cfg.
 func New(cfg Config, log *slog.Logger) (*Provider, error) {
 	if err := cfg.Validate(); err != nil {

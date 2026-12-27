@@ -26,7 +26,7 @@ type ProviderCatalog struct {
 	// Identity is called once per process by wire during Assemble; local and
 	// oidc ignore d.
 	Identity map[domain.IdentityKind]func(cfg domain.RawConfig, d identity.BuiltinDeps) (IdentityProvider, error)
-	Exec     map[domain.SandboxProviderID]func(plan domain.DeploymentPlan) (execenv.Provisioner, error)
+	Exec     map[domain.SandboxProviderID]func(plan domain.DeploymentPlan) (execenv.Driver, error)
 }
 
 // Check returns ErrProviderNotLinked when the Store, hint bus, Blob,

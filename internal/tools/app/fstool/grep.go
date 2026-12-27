@@ -173,8 +173,12 @@ func searchDir(ctx context.Context, sc toolrt.Scope, p string) (string, bool, er
 // world runs rg without a shell and returns a clear error when rg is missing
 // (127), never silently degrading to POSIX grep.
 func grep(ctx context.Context, sc toolrt.Scope, a domain.GrepArgs, dir string) (string, bool, error) {
-	if s, ok := sc.World.FS().(execenv.Searcher); ok {
-		res, err := s.Grep(ctx, domain.GrepQuery(a, dir))
+	ext, err := sc.World.FS().Extensions(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("search failed: %w", err)
+	}
+	if ext.Searcher != nil {
+		res, err := ext.Searcher.Grep(ctx, domain.GrepQuery(a, dir))
 		if !errors.Is(err, execenv.ErrUnsupported) {
 			if err != nil {
 				return "", false, fmt.Errorf("search failed: %w", err)

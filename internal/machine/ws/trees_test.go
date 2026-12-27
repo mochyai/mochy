@@ -386,10 +386,11 @@ func TestWSExtractSmallFilesAndHeaderBudget(t *testing.T) {
 		t.Run("500_small/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			env := startWSTreeEnv(t, tc.maxMsg, proto.Current)
-			trees, ok := env.world.FS().(execenv.Trees)
-			if !ok {
-				t.Fatal("1.2 WS world FS does not implement execenv.Trees")
+			ext, err := env.world.FS().Extensions(t.Context())
+			if err != nil || ext.Extractor == nil {
+				t.Fatalf("1.2 WS world FS.Extensions = (%+v, %v), want Extractor", ext, err)
 			}
+			trees := ext.Extractor
 			dir, err := env.world.FS().Resolve(t.Context(), "pull500")
 			if err != nil {
 				t.Fatal(err)
@@ -426,7 +427,11 @@ func TestWSExtractSmallFilesAndHeaderBudget(t *testing.T) {
 	t.Run("2500_escaped_names/1m", func(t *testing.T) {
 		t.Parallel()
 		env := startWSTreeEnv(t, 1<<20, proto.Current)
-		trees := env.world.FS().(execenv.Trees)
+		ext, err := env.world.FS().Extensions(t.Context())
+		if err != nil || ext.Extractor == nil {
+			t.Fatalf("1.2 WS world FS.Extensions = (%+v, %v), want Extractor", ext, err)
+		}
+		trees := ext.Extractor
 		dir, err := env.world.FS().Resolve(t.Context(), "esc")
 		if err != nil {
 			t.Fatal(err)
@@ -489,7 +494,11 @@ func TestWSExtractLargeFiles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			env := startWSTreeEnv(t, tc.maxMsg, proto.Current)
-			trees := env.world.FS().(execenv.Trees)
+			ext, err := env.world.FS().Extensions(t.Context())
+			if err != nil || ext.Extractor == nil {
+				t.Fatalf("1.2 WS world FS.Extensions = (%+v, %v), want Extractor", ext, err)
+			}
+			trees := ext.Extractor
 			dir, err := env.world.FS().Resolve(t.Context(), "large")
 			if err != nil {
 				t.Fatal(err)
@@ -520,10 +529,10 @@ func TestWSExtractLargeFiles(t *testing.T) {
 
 func TestWSProtocol11FallbackAndUnixBackslashParity(t *testing.T) {
 	t.Parallel()
-	// A daemon negotiating 1.1 over real WS must not expose execenv.Trees.
+	// A daemon negotiating 1.1 over real WS must not expose Extractor.
 	env11 := startWSTreeEnv(t, 32<<20, proto.Version{Major: 1, Minor: 1})
-	if _, ok := env11.world.FS().(execenv.Trees); ok {
-		t.Fatal("1.1 WS daemon world FS unexpectedly implements execenv.Trees")
+	if ext11, err := env11.world.FS().Extensions(t.Context()); err != nil || ext11.Extractor != nil {
+		t.Fatalf("1.1 WS daemon world FS.Extensions = (%+v, %v), want nil Extractor", ext11, err)
 	}
 
 	if runtime.GOOS == "windows" {
@@ -531,10 +540,11 @@ func TestWSProtocol11FallbackAndUnixBackslashParity(t *testing.T) {
 	}
 
 	env12 := startWSTreeEnv(t, 1<<20, proto.Current)
-	trees12, ok := env12.world.FS().(execenv.Trees)
-	if !ok {
-		t.Fatal("1.2 WS daemon world FS does not implement execenv.Trees")
+	ext12, err := env12.world.FS().Extensions(t.Context())
+	if err != nil || ext12.Extractor == nil {
+		t.Fatalf("1.2 WS daemon world FS.Extensions = (%+v, %v), want Extractor", ext12, err)
 	}
+	trees12 := ext12.Extractor
 	dir11, err := env11.world.FS().Resolve(t.Context(), "cloud")
 	if err != nil {
 		t.Fatal(err)
@@ -581,13 +591,14 @@ func TestWSProtocol11FallbackAndUnixBackslashParity(t *testing.T) {
 
 func TestWSBulkFSReadFilesAndProtocolGating(t *testing.T) {
 	t.Parallel()
-	// A 1.2 WS daemon exposes Trees but NOT BatchReader.
+	// A 1.2 WS daemon exposes Extractor but NOT BatchReader or Archiver.
 	env12 := startWSTreeEnv(t, 32<<20, proto.Version{Major: 1, Minor: 2})
-	if _, ok := env12.world.FS().(execenv.Trees); !ok {
-		t.Fatal("1.2 WS daemon world FS does not implement execenv.Trees")
+	ext12, err := env12.world.FS().Extensions(t.Context())
+	if err != nil || ext12.Extractor == nil {
+		t.Fatalf("1.2 WS daemon world FS.Extensions = (%+v, %v), want Extractor", ext12, err)
 	}
-	if _, ok := env12.world.FS().(execenv.BatchReader); ok {
-		t.Fatal("1.2 WS daemon world FS unexpectedly implements execenv.BatchReader")
+	if ext12.BatchReader != nil || ext12.Archiver != nil {
+		t.Fatalf("1.2 WS daemon world FS.Extensions = %+v, want nil BatchReader/Archiver", ext12)
 	}
 
 	// Both 1 MiB and 32 MiB MaxMessageBytes pass 500 x 2 KiB small files in <= 2 fs.get RPCs.
@@ -595,10 +606,11 @@ func TestWSBulkFSReadFilesAndProtocolGating(t *testing.T) {
 		t.Run(fmt.Sprintf("maxMsg=%dMiB", maxMsg>>20), func(t *testing.T) {
 			t.Parallel()
 			env := startWSTreeEnv(t, maxMsg, proto.Current)
-			br, ok := env.world.FS().(execenv.BatchReader)
-			if !ok {
-				t.Fatal("1.3 WS daemon world FS does not implement execenv.BatchReader")
+			ext, err := env.world.FS().Extensions(t.Context())
+			if err != nil || ext.BatchReader == nil {
+				t.Fatalf("1.3 WS daemon world FS.Extensions = (%+v, %v), want BatchReader", ext, err)
 			}
+			br := ext.BatchReader
 
 			const n = 500
 			targets := make([]execenv.Target, n)
@@ -640,7 +652,11 @@ func TestWSBulkFSReadFilesAndProtocolGating(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Run("escaped_paths_chunk_under_1MiB_WS", func(t *testing.T) {
 			env := startWSTreeEnv(t, 1<<20, proto.Current)
-			br := env.world.FS().(execenv.BatchReader)
+			ext, err := env.world.FS().Extensions(t.Context())
+			if err != nil || ext.BatchReader == nil {
+				t.Fatalf("1.3 WS daemon world FS.Extensions = (%+v, %v), want BatchReader", ext, err)
+			}
+			br := ext.BatchReader
 			const n = 2000
 			targets := make([]execenv.Target, n)
 			sub := filepath.Join(env.root, "esc")

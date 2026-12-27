@@ -110,6 +110,8 @@ func (t *terminal) Resize(ctx context.Context, rows, cols uint16) error {
 	return setSize(t.master, rows, cols)
 }
 
+func (t *terminal) Waiter() execenv.TerminalWaiter { return nil }
+
 // Close kills the session's process group, then closes the master.
 func (t *terminal) Close() error {
 	var err error

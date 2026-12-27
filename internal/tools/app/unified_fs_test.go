@@ -69,6 +69,14 @@ func (f *nonRenamerFS) ReadDir(ctx context.Context, t execenv.Target) ([]execenv
 func (f *nonRenamerFS) Walk(ctx context.Context, t execenv.Target, spec execenv.WalkSpec) (execenv.WalkResult, error) {
 	return f.base.Walk(ctx, t, spec)
 }
+func (f *nonRenamerFS) Extensions(ctx context.Context) (execenv.FSExtensions, error) {
+	ext, err := f.base.Extensions(ctx)
+	if err != nil {
+		return execenv.FSExtensions{}, err
+	}
+	ext.Renamer = nil
+	return ext, nil
+}
 
 type nonRenamerWorld struct {
 	execenv.World

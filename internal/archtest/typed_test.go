@@ -47,6 +47,9 @@ type typed struct {
 	// strs are the string constants of production code, concatenations and
 	// named constants evaluated, at each expression that has one.
 	strs []strConst
+	// execenvViolations are forbidden runtime interface assertions or
+	// anonymous struct embeddings of execenv interfaces in production code.
+	execenvViolations []string
 }
 
 // strConst is a constant string expression of a package.
@@ -65,13 +68,14 @@ type listed struct {
 // typedSummary merges normalized findings computed independently inside each
 // OS type universe (never mixing types.Object/types.Type across OS universes).
 type typedSummary struct {
-	upward        []string
-	upwardSeen    map[string]bool
-	dataOnly      []string
-	adapters      []string
-	callbacks     []string
-	callbacksSeen map[string]bool
-	uriViolations []string
+	upward            []string
+	upwardSeen        map[string]bool
+	dataOnly          []string
+	adapters          []string
+	callbacks         []string
+	callbacksSeen     map[string]bool
+	uriViolations     []string
+	execenvViolations []string
 }
 
 var moduleTypedSummary = sync.OnceValues(func() (*typedSummary, error) {
@@ -91,6 +95,7 @@ func checkTypedAcrossOS(root string, targets []string, ifacePoints, cbPoints map
 	adSet := map[string][]string{}
 	cbSet := map[string][]string{}
 	uriSet := map[string][]string{}
+	execSet := map[string][]string{}
 	addFinding := func(m map[string][]string, msg, goos string) {
 		if !slices.Contains(m[msg], goos) {
 			m[msg] = append(m[msg], goos)
@@ -138,6 +143,9 @@ func checkTypedAcrossOS(root string, targets []string, ifacePoints, cbPoints map
 		for _, v := range uriConstants(ty) {
 			addFinding(uriSet, v, goos)
 		}
+		for _, v := range ty.execenvViolations {
+			addFinding(execSet, v, goos)
+		}
 	}
 
 	sum.upward = formatFindings(upSet)
@@ -145,6 +153,7 @@ func checkTypedAcrossOS(root string, targets []string, ifacePoints, cbPoints map
 	sum.adapters = formatFindings(adSet)
 	sum.callbacks = formatFindings(cbSet)
 	sum.uriViolations = formatFindings(uriSet)
+	sum.execenvViolations = formatFindings(execSet)
 	return sum, nil
 }
 
@@ -397,6 +406,7 @@ func (c *checker) record(lp string, p *types.Package, files []*ast.File, info *t
 		}
 	}
 	c.out.callbacks = append(c.out.callbacks, c.collectCallbacks(lp, files, info)...)
+	c.out.execenvViolations = append(c.out.execenvViolations, c.collectExecenvViolations(lp, files, info)...)
 	sortNamed := func(s []*types.Named) {
 		slices.SortFunc(s, func(a, b *types.Named) int {
 			return strings.Compare(namedDisplay(a), namedDisplay(b))

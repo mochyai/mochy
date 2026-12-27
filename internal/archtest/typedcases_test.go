@@ -303,3 +303,106 @@ func (Svc) Save() error { return nil }
 		t.Errorf("dataOnly = %q, want %q", sum.dataOnly, wantDataOnly)
 	}
 }
+
+func TestExecenvGuardRules(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module example.com/ex\n\ngo 1.26.0\n",
+		"internal/execenv/seam.go": `package execenv
+
+type World interface{ ID() string }
+type FS interface{ Read() error }
+type Searcher interface{ Grep() error }
+type Terminal interface{ Close() error }
+`,
+		"internal/environment/app/wrap.go": `package app
+
+import "example.com/ex/internal/execenv"
+
+type concreteWorld struct{}
+
+func (*concreteWorld) ID() string { return "ok" }
+
+type otherIface interface{ Extra() }
+
+// Allowed: concrete unwrap and named execenv struct fields.
+type goodWrap struct {
+	fs execenv.FS
+}
+
+func allowedConcrete(w execenv.World) *concreteWorld {
+	cw, _ := w.(*concreteWorld)
+	return cw
+}
+
+// Forbidden: anonymous embedding of execenv interfaces, aliases, or composed interfaces.
+type fsAlias = execenv.FS
+
+type composedSearcher interface {
+	execenv.Searcher
+}
+
+type badEmbedFS struct {
+	execenv.FS
+}
+
+type badEmbedWorld struct {
+	execenv.World
+}
+
+type badEmbedAlias struct {
+	fsAlias
+}
+
+type badEmbedComposed struct {
+	composedSearcher
+}
+
+// Forbidden: runtime assertions to execenv interfaces (including aliases/composed)
+// or from execenv interfaces to any interface.
+func badAsserts(x any, w execenv.World, f execenv.FS) {
+	_, _ = x.(execenv.Searcher)
+	_, _ = f.(execenv.Searcher)
+	_, _ = w.(otherIface)
+	_, _ = x.(fsAlias)
+	_, _ = x.(composedSearcher)
+	switch v := f.(type) {
+	case execenv.Searcher:
+		_ = v
+	case otherIface:
+		_ = v
+	}
+}
+`,
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ty, err := loadTyped(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"execenv assertion: environment/app/wrap.go:47 asserts to execenv.Searcher",
+		"execenv assertion: environment/app/wrap.go:48 asserts to execenv.Searcher",
+		"execenv assertion: environment/app/wrap.go:49 asserts execenv.World to interface app.otherIface",
+		"execenv assertion: environment/app/wrap.go:50 asserts to execenv.FS",
+		"execenv assertion: environment/app/wrap.go:51 asserts to execenv.Searcher",
+		"execenv assertion: environment/app/wrap.go:53 asserts to execenv.Searcher",
+		"execenv assertion: environment/app/wrap.go:55 asserts execenv.FS to interface app.otherIface",
+		"execenv embedding: environment/app/wrap.go:29 anonymously embeds execenv.FS",
+		"execenv embedding: environment/app/wrap.go:33 anonymously embeds execenv.World",
+		"execenv embedding: environment/app/wrap.go:37 anonymously embeds execenv.FS",
+		"execenv embedding: environment/app/wrap.go:41 anonymously embeds execenv.Searcher",
+	}
+	if !slices.Equal(ty.execenvViolations, want) {
+		t.Fatalf("execenvViolations = %q,\nwant %q", ty.execenvViolations, want)
+	}
+}

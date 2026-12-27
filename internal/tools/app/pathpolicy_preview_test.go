@@ -190,6 +190,13 @@ func (f fakeInvProvider) Owned(context.Context, kernel.OwnerID) ([]execenv.Descr
 func (f fakeInvProvider) DeferRelease(context.Context, execenv.Ref, execenv.StartKey) error {
 	return nil
 }
+func (f fakeInvProvider) Driver() execenv.Driver {
+	d := f.Provisioner.Driver()
+	d.Provisioner = f
+	d.Inventory = f
+	d.Deferrer = f
+	return d
+}
 
 func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
 	t.Parallel()
@@ -216,11 +223,11 @@ func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
 	}
 	lc := envapp.NewLifecycle(envapp.LifecycleConfig{
 		DB: db, Worlds: worldsRepo, ProviderState: psRepo, Previews: prevRepo,
-		Provider: sbProv, Plan: plan, Clock: clk,
+		Driver: sbProv.Driver(), Plan: plan, Clock: clk,
 		AllowedProfiles: []envdomain.Profile{envdomain.ProfileDefault, envdomain.ProfileHeavy},
 		AllowedTiers:    []envdomain.CapabilityTier{envdomain.TierStandard},
 	})
-	worldsMap := envapp.Worlds{envapp.MachineProvider: machProv, execfake.ProviderID: sbProv}
+	worldsMap := envapp.Worlds{envapp.MachineProvider: machProv.Driver(), execfake.ProviderID: sbProv.Driver()}
 	resolve, err := envapp.NewResolveWorld(repos, worldsMap, plan, staticMachines{}, staticMachines{}, clk)
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +283,7 @@ func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
 		app.EnvTools(app.EnvDeps{Use: useM, List: listM, Sandboxes: sb, Current: resolve, Previews: previews}),
 		app.GeneralTools(app.GeneralDeps{Sessions: stubSessions{sess: sess}, Worlds: sbProv, Resolve: resolve, Clock: clk})...,
 	)
-	cat, err := app.RegisterTools(ctx, app.Deps{Clock: clk, Worlds: sbProv, Resolve: resolve}, allTools)
+	cat, err := app.RegisterTools(ctx, app.Deps{Clock: clk, Worlds: sbProv, Deferrer: sbProv, Resolve: resolve}, allTools)
 	if err != nil {
 		t.Fatal(err)
 	}

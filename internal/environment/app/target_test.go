@@ -539,6 +539,7 @@ func TestReopenSandboxIsolatedNoWakeSingleDescribe(t *testing.T) {
 	h := newSandboxHarness(t, true)
 	ci := &countingInventory{inventory: h.inv}
 	h.resolve.sandbox = ci
+	h.resolve.sandboxInv = ci
 
 	// Create an isolated branch with boundary "abc" and two sandboxes:
 	// one in "abc" (running) and one in "abcd" (prefix collision trap).

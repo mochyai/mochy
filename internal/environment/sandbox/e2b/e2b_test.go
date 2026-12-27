@@ -78,9 +78,9 @@ func newSubject(t *testing.T, srv *mockE2BServer) execenvtest.Subject {
 	owner := kernel.OwnerID("o-" + randHex(6))
 	peer := func() execenv.Provisioner { return newTestProvider(t, srv, nil) }
 	return execenvtest.Subject{
-		Provisioner: peer(),
-		NewPeer:     peer,
-		Crashing:    func() execenv.Provisioner { return crashingProvider{newTestProvider(t, srv, nil)} },
+		Driver:   newTestProvider(t, srv, nil).Driver(),
+		NewPeer:  peer,
+		Crashing: func() execenv.Provisioner { return crashingProvider{newTestProvider(t, srv, nil)} },
 		NewWorld: func(label execenv.Label) (execenv.WorldKey, execenv.Spec) {
 			return execenv.WorldKey("w-" + randHex(8)), execenv.Spec{Owner: owner, Label: label}
 		},
@@ -243,7 +243,21 @@ func TestE2B_ProtocolPaginationColdResume502AndIsolation(t *testing.T) {
 	if _, err := w.FS().Write(ctx, tg, []byte("package main\nfunc Greeting() {}\n"), execenv.CreateIfAbsent()); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	grepRes, err := w.FS().(execenv.Searcher).Grep(ctx, execenv.GrepQuery{
+	d := p.Driver()
+	if d.Provisioner == nil || d.Inventory == nil || d.Suspender == nil || d.Dialer == nil || d.DaemonInfo == nil || d.Deferrer == nil {
+		t.Fatalf("e2b Driver() missing expected capability: %+v", d)
+	}
+	if d.VolumeCleaner != nil {
+		t.Fatalf("e2b Driver() unexpectedly exposes VolumeCleaner: %+v", d)
+	}
+	ext, err := w.FS().Extensions(ctx)
+	if err != nil {
+		t.Fatalf("FS.Extensions: %v", err)
+	}
+	if ext.Searcher == nil || ext.Renamer == nil || ext.Archiver == nil || ext.Extractor == nil || ext.BatchReader != nil {
+		t.Fatalf("e2b FS.Extensions = %+v", ext)
+	}
+	grepRes, err := ext.Searcher.Grep(ctx, execenv.GrepQuery{
 		Pattern:     "Greeting",
 		Mode:        execenv.GrepContent,
 		LineNumbers: true,
@@ -251,7 +265,10 @@ func TestE2B_ProtocolPaginationColdResume502AndIsolation(t *testing.T) {
 	if err != nil || !strings.Contains(grepRes.Output, "src/hello.go:2:func Greeting() {}") {
 		t.Fatalf("Grep = %+v, %v", grepRes, err)
 	}
-	br := w.(execenv.Browser)
+	br, err := w.Browser(ctx)
+	if err != nil || br == nil {
+		t.Fatalf("Browser = %v, %v", br, err)
+	}
 	if _, _, err := br.ListFiles(ctx, "/proc", 10); !errors.Is(err, execenv.ErrPathRefused) {
 		t.Fatalf("ListFiles(/proc) = %v, want ErrPathRefused", err)
 	}
@@ -270,9 +287,8 @@ func TestE2B_ProtocolPaginationColdResume502AndIsolation(t *testing.T) {
 		t.Fatalf("OpenFile body = %q", body)
 	}
 
-	// Trees Archive + Extract + Walk.
-	trees := w.FS().(execenv.Trees)
-	arc, err := trees.Archive(ctx, srcDir)
+	// Archive + Extract + Walk.
+	arc, err := ext.Archiver.Archive(ctx, srcDir)
 	if err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
@@ -286,7 +302,7 @@ func TestE2B_ProtocolPaginationColdResume502AndIsolation(t *testing.T) {
 		t.Fatalf("Archive tar first entry = %+v, %v", hdr, err)
 	}
 	dstDir, _ := w.FS().Resolve(ctx, "extracted")
-	if err := trees.Extract(ctx, dstDir, bytes.NewReader(arcBytes)); err != nil {
+	if err := ext.Extractor.Extract(ctx, dstDir, bytes.NewReader(arcBytes)); err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
 	walked, err := w.FS().Walk(ctx, dstDir, execenv.WalkSpec{HashUpTo: 1 << 20})

@@ -15,7 +15,10 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 )
 
-var _ execenv.Trees = fsys{}
+var (
+	_ execenv.TreeArchiver  = fsys{}
+	_ execenv.TreeExtractor = fsys{}
+)
 
 // Archive streams t as a tar archive rooted at t's base name.
 func (f fsys) Archive(ctx context.Context, t execenv.Target) (io.ReadCloser, error) {

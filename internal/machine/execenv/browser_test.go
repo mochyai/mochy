@@ -13,9 +13,9 @@ import (
 
 func TestBrowserRefusesSymlinkToVirtualFS(t *testing.T) {
 	h := startInprocTreeEnv(t, 1<<20, nil)
-	br, ok := h.world.(execenv.Browser)
-	if !ok {
-		t.Fatal("machine world does not implement execenv.Browser")
+	br, err := h.world.Browser(t.Context())
+	if err != nil || br == nil {
+		t.Fatalf("machine world Browser = (%v, %v), want non-nil", br, err)
 	}
 	root := h.root
 

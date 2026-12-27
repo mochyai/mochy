@@ -162,10 +162,8 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 	// listens so GET /capabilities serves lock-free without inline Docker RPCs.
 	caps.Refresh(ctx)
 	var capsRun func(context.Context)
-	if plan.Sandbox != "" {
-		if _, ok := s.Worlds[string(plan.Sandbox)].(execenv.DaemonInfo); ok {
-			capsRun = caps.Run
-		}
+	if plan.Sandbox != "" && s.Worlds[string(plan.Sandbox)].DaemonInfo != nil {
+		capsRun = caps.Run
 	}
 	l := &loops{work: s.worker(db), stack: s, watch: ids.WatchRevocations, capsRefresh: capsRun}
 	// A starting process restarts the pending questions' away clocks
@@ -247,9 +245,9 @@ func buildPreviewHandler(s *stack, plan hostdomain.DeploymentPlan, keys Keys, id
 		sessionAlive  func(ctx context.Context, sessionID string) (bool, error)
 	)
 	if plan.Sandbox != "" {
-		sandboxDialer, _ = s.Worlds[string(plan.Sandbox)].(execenv.Dialer)
+		sandboxDialer = s.Worlds[string(plan.Sandbox)].Dialer
 	}
-	localDialer, _ = s.Worlds[envapp.MachineProvider].(execenv.Dialer)
+	localDialer = s.Worlds[envapp.MachineProvider].Dialer
 	if plan.Identity == hostdomain.IdentityLocal {
 		localBootID = idp.BootID
 	} else {
@@ -263,7 +261,7 @@ func buildPreviewHandler(s *stack, plan hostdomain.DeploymentPlan, keys Keys, id
 		Previews:         s.Previews,
 		SandboxDialer:    sandboxDialer,
 		LocalDialer:      localDialer,
-		LocalProvisioner: s.Worlds[envapp.MachineProvider],
+		LocalProvisioner: s.Worlds[envapp.MachineProvider].Provisioner,
 		SigningKey:       keys.PreviewCookie,
 		LocalBootID:      localBootID,
 		WatchSession:     watchSession,
@@ -361,7 +359,7 @@ func (c *capsCache) Run(ctx context.Context) {
 func (s *stack) capabilities(ctx context.Context, plan hostdomain.DeploymentPlan, opt Options) hostdomain.Capabilities {
 	var isoAvail, strongIso bool
 	if plan.Sandbox != "" {
-		if di, ok := s.Worlds[string(plan.Sandbox)].(execenv.DaemonInfo); ok {
+		if di := s.Worlds[string(plan.Sandbox)].DaemonInfo; di != nil {
 			pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			ds, err := di.DaemonStatus(pctx)
 			cancel()

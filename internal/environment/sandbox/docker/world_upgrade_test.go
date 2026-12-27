@@ -550,12 +550,16 @@ func TestWorldSearch_RgFastPathThenHelperFallbackThenError(t *testing.T) {
 		return nil, nil, 0
 	}
 
-	res, err := w.FS().(execenv.Searcher).Grep(t.Context(), execenv.GrepQuery{Pattern: "hello", Mode: execenv.GrepContent, LineNumbers: true})
+	ext, err := w.FS().Extensions(t.Context())
+	if err != nil || ext.Searcher == nil {
+		t.Fatalf("FS.Extensions = %+v, %v", ext, err)
+	}
+	res, err := ext.Searcher.Grep(t.Context(), execenv.GrepQuery{Pattern: "hello", Mode: execenv.GrepContent, LineNumbers: true})
 	if err != nil || res.Output != "a.go:1:hello\n" {
 		t.Fatalf("first Grep = %+v, %v", res, err)
 	}
 	// Second Grep skips rg because hasRg=false was cached per container.
-	if _, err := w.FS().(execenv.Searcher).Grep(t.Context(), execenv.GrepQuery{Pattern: "hello"}); err != nil {
+	if _, err := ext.Searcher.Grep(t.Context(), execenv.GrepQuery{Pattern: "hello"}); err != nil {
 		t.Fatalf("second Grep: %v", err)
 	}
 	if rgCalls != 1 || helperCalls != 2 {
@@ -566,8 +570,21 @@ func TestWorldSearch_RgFastPathThenHelperFallbackThenError(t *testing.T) {
 	pNoHelper := newProvider(api, Config{HelperDir: t.TempDir()}, slog.New(slog.DiscardHandler))
 	delete(api.copiedFiles, sandboxhelper.HelperBinPath)
 	w2 := &world{p: pNoHelper, id: cid, ref: execenv.Ref{Provider: "docker", Handle: cid}}
-	if _, err := w2.FS().(execenv.Searcher).Grep(t.Context(), execenv.GrepQuery{Pattern: "hello"}); err == nil {
+	ext2, err := w2.FS().Extensions(t.Context())
+	if err != nil || ext2.Searcher == nil {
+		t.Fatalf("w2 FS.Extensions = %+v, %v", ext2, err)
+	}
+	if _, err := ext2.Searcher.Grep(t.Context(), execenv.GrepQuery{Pattern: "hello"}); err == nil {
 		t.Fatal("want explicit error when neither rg nor mochy-helper is available")
+	}
+}
+
+func TestDockerDriverCapabilities(t *testing.T) {
+	p := newProvider(newFakeDockerAPI(), Config{}, slog.New(slog.DiscardHandler))
+	d := p.Driver()
+	if d.Provisioner == nil || d.Inventory == nil || d.Suspender == nil || d.VolumeCleaner == nil ||
+		d.Dialer == nil || d.DaemonInfo == nil || d.Deferrer == nil {
+		t.Fatalf("docker Driver() missing expected capability: %+v", d)
 	}
 }
 

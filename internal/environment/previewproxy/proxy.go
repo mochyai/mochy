@@ -113,18 +113,12 @@ func NewHandler(cfg Config) *Handler {
 		log = slog.Default()
 	}
 	secure := cfg.Resolver != nil && cfg.Resolver.SecureCookie()
-	localProv := cfg.LocalProvisioner
-	if localProv == nil {
-		if p, ok := cfg.LocalDialer.(execenv.Provisioner); ok {
-			localProv = p
-		}
-	}
 	return &Handler{
 		resolver:         cfg.Resolver,
 		previews:         cfg.Previews,
 		sandboxDialer:    cfg.SandboxDialer,
 		localDialer:      cfg.LocalDialer,
-		localProvisioner: localProv,
+		localProvisioner: cfg.LocalProvisioner,
 		signer: cookieSigner{
 			key:         append([]byte(nil), cfg.SigningKey...),
 			secure:      secure,

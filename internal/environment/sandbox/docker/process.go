@@ -29,7 +29,10 @@ func (w *world) Capabilities() execenv.Capabilities {
 }
 func (w *world) FS() execenv.FS           { return fsys{w} }
 func (w *world) Process() execenv.Process { return procs{w} }
-func (w *world) Ref() execenv.Ref         { return w.ref }
+func (w *world) Browser(context.Context) (execenv.Browser, error) {
+	return w, nil
+}
+func (w *world) Ref() execenv.Ref { return w.ref }
 
 type procs struct{ w *world }
 

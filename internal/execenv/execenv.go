@@ -93,6 +93,9 @@ type TermSpec struct {
 type Terminal interface {
 	io.ReadWriteCloser
 	Resize(ctx context.Context, rows, cols uint16) error
+	// Waiter returns the optional exit-status waiter for this terminal, or nil
+	// when the provider does not report shell exit codes.
+	Waiter() TerminalWaiter
 }
 
 var (

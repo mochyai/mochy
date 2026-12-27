@@ -16,6 +16,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"golang.org/x/sync/errgroup"
 
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/resourceuri"
@@ -159,20 +160,18 @@ func (x *transfer) copyResult(src, dest string) CopyOutput {
 		Errors:    s.errors,
 		Details:   domain.TransferDetails(s.details, s.added+s.updated),
 	}
-	if cw, ok := x.sc.World.(toolbase.CreatedWorld); ok {
-		if c := cw.Created(); c != nil {
-			out.CreatedEnvID = c.ID
-			out.CreatedEnvInfo = domain.CreatedEnv{ID: c.ID, WorkDir: c.WorkDir, Image: c.Image}.Info()
-		}
+	if c := envapp.CreatedIn(x.sc.World); c != nil {
+		out.CreatedEnvID = c.ID
+		out.CreatedEnvInfo = domain.CreatedEnv{ID: c.ID, WorkDir: c.WorkDir, Image: c.Image}.Info()
 	}
 	return out
 }
 
 // transfer moves files within or across the active World, File Space, and
-// conversation attachments. Worlds supporting execenv.Trees stream bulk
-// directory transfers as tar archives; others run bounded concurrent batches.
-// Every worker goroutine runs through recovered/safeGo so panics fail the
-// transfer rather than the process.
+// conversation attachments. Worlds exposing TreeArchiver / TreeExtractor
+// stream bulk directory transfers as tar archives; others run bounded
+// concurrent batches. Every worker goroutine runs through recovered/safeGo so
+// panics fail the transfer rather than the process.
 type transfer struct {
 	ctx      context.Context
 	d        Deps
@@ -241,7 +240,7 @@ func (x *transfer) resolve(p string) (execenv.Target, error) {
 	if err != nil {
 		return execenv.Target{}, err
 	}
-	x.fs = x.sc.World.FS()
+	x.fs = fsys
 	return t, nil
 }
 

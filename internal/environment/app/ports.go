@@ -189,10 +189,9 @@ type Binder func(tx store.Tx) Repos
 // ReadBinder returns read-only Repos bound to a snapshot; environment/data.ReadBinder is one.
 type ReadBinder func(sn store.Snapshot) Repos
 
-// Worlds is keyed by provider id; the values are the providers' own
-// execenv.Provisioner, used directly: MachineProvider, and the deployment's
-// sandbox provider when it has one.
-type Worlds map[string]execenv.Provisioner
+// Worlds is keyed by provider id; the values are the providers' execenv.Driver
+// descriptors: MachineProvider, and the deployment's sandbox provider when it has one.
+type Worlds = execenv.Registry
 
 // Provisioner is the part of execenv.Provisioner world resolution uses.
 type Provisioner interface {

@@ -111,8 +111,8 @@ func (u *ResolveWorld) reopenSandbox(ctx context.Context, e *domain.BranchEnv, t
 		return u.reopenSandboxLifecycle(ctx, e, t)
 	}
 	if e.IsIsolated() || t.NoWake {
-		if inv, ok := u.sandbox.(execenv.Inventory); ok {
-			desc, err := inv.Describe(ctx, t.Ref)
+		if u.sandboxInv != nil {
+			desc, err := u.sandboxInv.Describe(ctx, t.Ref)
 			if err != nil {
 				return nil, gone(err)
 			}

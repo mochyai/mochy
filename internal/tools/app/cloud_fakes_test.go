@@ -31,8 +31,8 @@ import (
 )
 
 // memWorld is a world whose FS is in memory. With trees it moves whole
-// trees as tar streams as a container does (execenv.Trees); without, it
-// moves files one at a time as a user machine does.
+// trees as tar streams as a container does (TreeArchiver/TreeExtractor);
+// without, it moves files one at a time as a user machine does.
 type memWorld struct{ fs *memFS }
 
 func (w memWorld) Capabilities() execenv.Capabilities {
@@ -44,8 +44,9 @@ func (w memWorld) FS() execenv.FS {
 	}
 	return w.fs
 }
-func (w memWorld) Process() execenv.Process { return nil }
-func (w memWorld) Ref() execenv.Ref         { return execenv.Ref{Provider: "mem", Handle: "w"} }
+func (w memWorld) Process() execenv.Process                         { return nil }
+func (w memWorld) Browser(context.Context) (execenv.Browser, error) { return nil, nil }
+func (w memWorld) Ref() execenv.Ref                                 { return execenv.Ref{Provider: "mem", Handle: "w"} }
 
 // batchReaderWorld exposes batchReaderFS (FS + BatchReader, without Trees) so
 // tests can exercise batchPush's small-file batched read path directly.
@@ -54,9 +55,10 @@ type batchReaderWorld struct{ fs *batchReaderFS }
 func (w batchReaderWorld) Capabilities() execenv.Capabilities {
 	return execenv.Capabilities{FS: true, Process: true}
 }
-func (w batchReaderWorld) FS() execenv.FS           { return w.fs }
-func (w batchReaderWorld) Process() execenv.Process { return nil }
-func (w batchReaderWorld) Ref() execenv.Ref         { return execenv.Ref{Provider: "mem", Handle: "wb"} }
+func (w batchReaderWorld) FS() execenv.FS                                   { return w.fs }
+func (w batchReaderWorld) Process() execenv.Process                         { return nil }
+func (w batchReaderWorld) Browser(context.Context) (execenv.Browser, error) { return nil, nil }
+func (w batchReaderWorld) Ref() execenv.Ref                                 { return execenv.Ref{Provider: "mem", Handle: "wb"} }
 
 type batchReaderFS struct {
 	*memFS
@@ -67,6 +69,10 @@ type batchReaderFS struct {
 }
 
 var _ execenv.BatchReader = (*batchReaderFS)(nil)
+
+func (f *batchReaderFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{BatchReader: f}, nil
+}
 
 func newBatchReaderFS(files map[string]string) *batchReaderFS {
 	return &batchReaderFS{memFS: newMemFS(false, files)}
@@ -303,10 +309,21 @@ func (f *memFS) Walk(_ context.Context, t execenv.Target, spec execenv.WalkSpec)
 	return out, nil
 }
 
-// treesFS adds execenv.Trees to a memFS.
+func (f *memFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{}, nil
+}
+
+// treesFS adds execenv.TreeArchiver and execenv.TreeExtractor to a memFS.
 type treesFS struct{ *memFS }
 
-var _ execenv.Trees = treesFS{}
+var (
+	_ execenv.TreeArchiver  = treesFS{}
+	_ execenv.TreeExtractor = treesFS{}
+)
+
+func (f treesFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{Archiver: f, Extractor: f}, nil
+}
 
 func (f treesFS) Archive(_ context.Context, t execenv.Target) (io.ReadCloser, error) {
 	if f.archiveErr != nil {

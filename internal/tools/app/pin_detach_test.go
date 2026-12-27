@@ -228,7 +228,7 @@ func newPinEnv(t *testing.T) (*pinTestBranches, *envapp.ResolveWorld, *memFS, *m
 	}}
 	rw, err := envapp.NewResolveWorld(
 		envapp.Repos{Branches: branches, Defaults: pinTestDefaults{}},
-		envapp.Worlds{envapp.MachineProvider: prov},
+		envapp.Worlds{envapp.MachineProvider: execenv.Driver{Provisioner: prov}},
 		envapp.SandboxPlan{},
 		pinTestMachines{"mA": "o1", "mB": "o1"},
 		pinTestStatus{},
@@ -458,7 +458,7 @@ func TestCloudPullPinWorldFailureAbortsForeground(t *testing.T) {
 		}}
 		rw, err := envapp.NewResolveWorld(
 			envapp.Repos{Branches: branches, Defaults: pinTestDefaults{def: "mA"}},
-			envapp.Worlds{envapp.MachineProvider: prov},
+			envapp.Worlds{envapp.MachineProvider: execenv.Driver{Provisioner: prov}},
 			envapp.SandboxPlan{},
 			pinTestMachines{"mA": "o1"},
 			pinTestStatus{},

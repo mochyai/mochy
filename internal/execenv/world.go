@@ -12,6 +12,9 @@ type World interface {
 	Capabilities() Capabilities
 	FS() FS
 	Process() Process
+	// Browser returns the world's optional file browser, or (nil, nil) when
+	// unsupported. A lazy World may open the world on ctx before reporting it.
+	Browser(ctx context.Context) (Browser, error)
 	// Ref returns a reference that reopens this world (D-int-24). A lazy
 	// World returns the zero Ref until its first successful Ensure. After any
 	// successful Process.Start, Ref is non-zero and Provisioner.Open(Ref())
@@ -52,6 +55,10 @@ type FS interface {
 	// spec.MaxBytes, or a provider walk deadline stops cleanly and returns
 	// the collected entries with Truncated=true.
 	Walk(ctx context.Context, t Target, spec WalkSpec) (WalkResult, error)
+	// Extensions returns the optional FS capabilities supported by this world
+	// (nil fields mean unsupported). A lazy FS opens the world on ctx first so
+	// negotiated capabilities are reported accurately.
+	Extensions(ctx context.Context) (FSExtensions, error)
 }
 
 // WalkSpec bounds and filters FS.Walk.
@@ -89,18 +96,20 @@ type WalkResult struct {
 	Truncated bool
 }
 
-// Searcher is an FS that searches file contents on its own host, as rg
-// does, without a shell. It is optional: an FS without it, or whose Grep
-// returns ErrUnsupported, leaves the search to a command in the world.
-// A search that cannot run as asked (a bad pattern, glob or type, a
-// missing path) is an error, never an empty result.
+// Searcher is an optional FS capability (exposed via FS.Extensions) that
+// searches file contents on its own host, as rg does, without a shell. An FS
+// without it, or whose Grep returns ErrUnsupported, leaves the search to a
+// command in the world. A search that cannot run as asked (a bad pattern, glob
+// or type, a missing path) is an error, never an empty result.
 type Searcher interface {
 	Grep(ctx context.Context, q GrepQuery) (GrepResult, error)
 }
 
-// Renamer is an FS that renames or moves a file or directory within the same
-// world without copying bytes through the caller. It is optional: an FS without
-// it, or whose Rename returns ErrUnsupported, leaves the move to copy+remove.
+// Renamer is an optional FS capability (exposed via FS.Extensions) that
+// renames or moves a file or directory within the same world without copying
+// bytes through the caller. An FS without it, or whose Rename returns
+// ErrUnsupported (for example a directory rename on an older remote daemon),
+// leaves the move to copy+remove.
 //
 // srcGuard constrains src (a directory rejects any non-Any srcGuard with
 // ErrVersionConflict). dstGuard constrains dst (e.g. CreateIfAbsent refuses

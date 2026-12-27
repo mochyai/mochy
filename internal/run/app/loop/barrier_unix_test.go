@@ -127,7 +127,7 @@ func TestBarrierRealResolveWorldEnvSwitch(t *testing.T) {
 	prov := fake.NewBackend(t.TempDir()).New()
 	rw, err := envapp.NewResolveWorld(
 		envapp.Repos{Branches: branches, Defaults: loopDefaultsMem{}},
-		envapp.Worlds{envapp.MachineProvider: prov},
+		envapp.Worlds{envapp.MachineProvider: prov.Driver()},
 		envapp.SandboxPlan{},
 		loopMachinesMem{"mA": "o1", "mB": "o1"},
 		loopStatusMem{},
@@ -253,7 +253,7 @@ func TestBarrierSandboxCreateCrashIdempotent(t *testing.T) {
 	invProv := &inventoryProvisioner{Provisioner: fake.NewBackend(t.TempDir()).New()}
 	sb := envapp.NewSandboxes(
 		envapp.SandboxPlan{Provider: fake.ProviderID, Auth: true},
-		envapp.Worlds{fake.ProviderID: invProv},
+		envapp.Worlds{fake.ProviderID: execenv.Driver{Provisioner: invProv, Inventory: invProv}},
 		envapp.Repos{Branches: branches, Trees: loopTreesMem{}},
 	)
 	if sb == nil {

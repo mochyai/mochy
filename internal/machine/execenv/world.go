@@ -30,14 +30,7 @@ func (w *world) FS() execenv.FS {
 	if !w.caps.FS {
 		return unsupportedFS{}
 	}
-	f := fsys{w}
-	if w.proto.AtLeast(domain.ProtoGet) {
-		return bulkFS{treeFS{f}}
-	}
-	if w.proto.AtLeast(domain.ProtoPut) {
-		return treeFS{f}
-	}
-	return f
+	return fsys{w}
 }
 
 func (w *world) Process() execenv.Process {
@@ -166,6 +159,17 @@ var (
 	_ execenv.Searcher = fsys{}
 	_ execenv.Renamer  = fsys{}
 )
+
+func (f fsys) Extensions(context.Context) (execenv.FSExtensions, error) {
+	ext := execenv.FSExtensions{Searcher: f, Renamer: f}
+	if f.w.proto.AtLeast(domain.ProtoPut) {
+		ext.Extractor = f
+	}
+	if f.w.proto.AtLeast(domain.ProtoGet) {
+		ext.BatchReader = f
+	}
+	return ext, nil
+}
 
 // maxFallbackRenameBytes caps the file size moved via Read+Write+Remove when
 // connected to a legacy daemon that predates fs.rename.
@@ -304,4 +308,7 @@ func (unsupportedFS) ReadDir(context.Context, execenv.Target) ([]execenv.Info, e
 }
 func (unsupportedFS) Walk(context.Context, execenv.Target, execenv.WalkSpec) (execenv.WalkResult, error) {
 	return execenv.WalkResult{}, execenv.ErrUnsupported
+}
+func (unsupportedFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{}, nil
 }

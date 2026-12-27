@@ -90,6 +90,10 @@ func (p *fakeProvider) lastTerm() *fakeTerm {
 	return p.terms[len(p.terms)-1]
 }
 
+func (p *fakeProvider) driver() execenv.Driver {
+	return execenv.Driver{Provisioner: p, Inventory: p}
+}
+
 type fakeTerm struct {
 	mu     sync.Mutex
 	out    chan []byte
@@ -142,6 +146,7 @@ func (t *fakeTerm) size() (rows, cols uint16) {
 	return t.rows, t.cols
 }
 
+func (t *fakeTerm) Waiter() execenv.TerminalWaiter    { return t }
 func (t *fakeTerm) Wait(context.Context) (int, error) { return 3, nil }
 
 type fakeMachines struct {
@@ -187,7 +192,7 @@ func handlerWithGate(t *testing.T, auth bool, gate app.SandboxGate) (*fakeProvid
 	ms := fakeMachines{list: []machinedomain.StatusView{
 		{ID: "m1", Owner: me, Presence: machinedomain.PresenceOnline},
 	}}
-	sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true, Gate: gate}, app.Worlds{prov: fp}, app.Repos{})
+	sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true, Gate: gate}, app.Worlds{prov: fp.driver()}, app.Repos{})
 	envs := app.NewUserEnvironments(sb, ms)
 	base := http.NewServeMux()
 	wsterm.Register(base, wsterm.Config{
@@ -218,7 +223,7 @@ func TestTerminalAccessFollowsOpenedEnvironment(t *testing.T) {
 	fp := &fakeProvider{worlds: map[string]execenv.Description{
 		"c1": {Ref: execenv.Ref{Provider: plan.Provider, Handle: "c1"}, Owner: me, State: "running"},
 	}}
-	sb := app.NewSandboxes(plan, app.Worlds{plan.Provider: fp}, app.Repos{})
+	sb := app.NewSandboxes(plan, app.Worlds{plan.Provider: fp.driver()}, app.Repos{})
 	ms := fakeMachines{list: []machinedomain.StatusView{{ID: "m1", Owner: me, Presence: machinedomain.PresenceOnline}}}
 	envs := app.NewUserEnvironments(sb, ms).WithMachines(fp)
 	open := func(id string) *app.TerminalSession {
@@ -482,7 +487,7 @@ func TestTerminalOriginValidation(t *testing.T) {
 		fp := &fakeProvider{worlds: map[string]execenv.Description{
 			"c1": {Ref: execenv.Ref{Provider: prov, Handle: "c1"}, Owner: me, State: "running"},
 		}}
-		sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true}, app.Worlds{prov: fp}, app.Repos{})
+		sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true}, app.Worlds{prov: fp.driver()}, app.Repos{})
 		envs := app.NewUserEnvironments(sb, fakeMachines{})
 		mux := http.NewServeMux()
 		wsterm.Register(mux, wsterm.Config{

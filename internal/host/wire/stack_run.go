@@ -44,7 +44,7 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		sandboxes.WithLifecycle(s.Lifecycle)
 	}
 	s.buildMonitor(tx, world)
-	s.Environments = envapp.NewUserEnvironments(sandboxes, s.Machine.Service).WithMachines(s.Worlds[envapp.MachineProvider]).WithLifecycle(s.Lifecycle)
+	s.Environments = envapp.NewUserEnvironments(sandboxes, s.Machine.Service).WithMachines(s.Worlds[envapp.MachineProvider].Provisioner).WithLifecycle(s.Lifecycle)
 	s.upload, s.origins = plan.Cfg.MaxFileSize, terminalOrigins(opt.SiteURL, opt.BaseURL)
 	if opt.HostUI != nil {
 		s.screen = hostui.NewScreen(opt.HostUI)

@@ -128,11 +128,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	cat := catalog(app.IdentityProvider{Provider: idp, BootID: idp.BootID()}, builtinProvider(cfg, clk, logger), oidcProvider(cfg, clk, logger))
 	switch cfg.Raw.Sandbox {
 	case domain.SandboxDocker:
-		cat.Exec = map[domain.SandboxProviderID]func(domain.DeploymentPlan) (execenv.Provisioner, error){
+		cat.Exec = map[domain.SandboxProviderID]func(domain.DeploymentPlan) (execenv.Driver, error){
 			domain.SandboxDocker: dockerSandbox(cfg.Sandbox, logger),
 		}
 	case domain.SandboxE2B:
-		cat.Exec = map[domain.SandboxProviderID]func(domain.DeploymentPlan) (execenv.Provisioner, error){
+		cat.Exec = map[domain.SandboxProviderID]func(domain.DeploymentPlan) (execenv.Driver, error){
 			domain.SandboxE2B: e2bSandbox(cfg.E2B, logger),
 		}
 	}

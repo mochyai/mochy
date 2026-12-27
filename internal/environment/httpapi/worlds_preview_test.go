@@ -86,6 +86,17 @@ func (p *invFake) Owned(_ context.Context, o kernel.OwnerID) ([]execenv.Descript
 	return out, nil
 }
 
+func (p *invFake) driver() execenv.Driver {
+	return execenv.Driver{
+		Provisioner:   p,
+		Inventory:     p,
+		Suspender:     p,
+		VolumeCleaner: p,
+		Dialer:        p,
+		DaemonInfo:    p,
+	}
+}
+
 func TestWorldsAndPreviewsHTTPAPI(t *testing.T) {
 	ctx := t.Context()
 	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
@@ -110,12 +121,12 @@ func TestWorldsAndPreviewsHTTPAPI(t *testing.T) {
 		Worlds:          worldsRepo,
 		ProviderState:   psRepo,
 		Previews:        prevRepo,
-		Provider:        sbProv,
+		Driver:          sbProv.driver(),
 		Clock:           clk,
 		AllowedProfiles: []domain.Profile{domain.ProfileDefault, domain.ProfileHeavy},
 		AllowedTiers:    []domain.CapabilityTier{domain.TierStandard, domain.TierElevated},
 	})
-	ws := app.Worlds{app.MachineProvider: fake.NewBackend(t.TempDir()).New(), fake.ProviderID: sbProv}
+	ws := app.Worlds{app.MachineProvider: fake.NewBackend(t.TempDir()).New().Driver(), fake.ProviderID: sbProv.driver()}
 	sbs := app.NewSandboxes(plan, ws, repos).WithLifecycle(lc)
 	ue := app.NewUserEnvironments(sbs, httpMachines{}).WithLifecycle(lc)
 	prevs := app.NewPreviews(app.PreviewsConfig{

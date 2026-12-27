@@ -93,7 +93,10 @@ func TestBrowser(t *testing.T) {
 	b := newBox(t)
 	b.sh(t, `mkdir -p /tmp/br/sub && printf hello > /tmp/br/a.txt && ln -s /tmp/br/a.txt /tmp/br/link.txt &&
 ln -s /proc /tmp/br/proc-link && ln -s /tmp/br/sub /tmp/br/dirlink && mkfifo /tmp/br/fifo`)
-	br := b.w.(execenv.Browser)
+	br, err := b.w.Browser(ctx)
+	if err != nil || br == nil {
+		t.Fatalf("Browser = %v, %v", br, err)
+	}
 	entries, more, err := br.ListFiles(ctx, "/tmp/br", 100)
 	if err != nil || more {
 		t.Fatalf("ListFiles: %v %v", more, err)
@@ -145,7 +148,11 @@ func TestTerminalWait(t *testing.T) {
 	if _, err := io.Copy(io.Discard, term); err != nil {
 		t.Fatal(err)
 	}
-	code, err := term.(execenv.TerminalWaiter).Wait(ctx)
+	tw := term.Waiter()
+	if tw == nil {
+		t.Fatal("docker terminal Waiter() = nil")
+	}
+	code, err := tw.Wait(ctx)
 	if err != nil || code != 7 {
 		t.Fatalf("Wait = %d %v, want 7", code, err)
 	}

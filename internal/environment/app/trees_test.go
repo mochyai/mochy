@@ -30,21 +30,33 @@ func (w treesWorld) FS() execenv.FS { return treesFS{w.World.FS()} }
 
 type treesFS struct{ execenv.FS }
 
+func (f treesFS) Extensions(ctx context.Context) (execenv.FSExtensions, error) {
+	ext, err := f.FS.Extensions(ctx)
+	if err != nil {
+		return execenv.FSExtensions{}, err
+	}
+	ext.Archiver = f
+	ext.Extractor = f
+	return ext, nil
+}
+
 func (treesFS) Archive(context.Context, execenv.Target) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("tar")), nil
 }
 func (treesFS) Extract(context.Context, execenv.Target, io.Reader) error { return nil }
 
-// Once a call's world is opened (e.g. via Resolve), its FS exposes the
-// underlying world's execenv.Trees capability honestly: present when the
-// opened world streams trees, absent when it moves files one at a time.
+// Calling FS().Extensions(ctx) on an unopened CallWorld opens the underlying
+// world on demand and exposes its Archiver/Extractor extensions honestly:
+// present when the opened world streams trees, nil when it does not.
 func TestCallWorldTrees(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	for _, moves := range []bool{true, false} {
 		h := newSandboxHarness(t, true)
 		if moves {
-			w := Worlds{MachineProvider: h.worlds, fake.ProviderID: treesProvisioner{h.inv}}
+			drv := h.inv.driver()
+			drv.Provisioner = treesProvisioner{h.inv}
+			w := Worlds{MachineProvider: execenv.Driver{Provisioner: h.worlds}, fake.ProviderID: drv}
 			var err error
 			if h.resolve, err = NewResolveWorld(Repos{Branches: h.branches, Trees: &memTrees{granted: map[kernel.TreeID]bool{}}, Defaults: h.defaults},
 				w, h.resolve.plan, h.machines, h.status, h.clock); err != nil {
@@ -56,19 +68,19 @@ func TestCallWorldTrees(t *testing.T) {
 			t.Fatal(err)
 		}
 		cw := CallWorld(w)
-		if _, ok := cw.FS().(execenv.Trees); ok {
-			t.Fatal("unopened lazyFS must not claim execenv.Trees")
+		ext, err := cw.FS().Extensions(ctx)
+		if err != nil {
+			t.Fatalf("Extensions before Resolve: %v", err)
+		}
+		if (ext.Archiver != nil) != moves || (ext.Extractor != nil) != moves {
+			t.Fatalf("Extensions() = (Archiver=%v, Extractor=%v), want %v", ext.Archiver != nil, ext.Extractor != nil, moves)
 		}
 		tg, err := cw.FS().Resolve(ctx, ".")
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
-		tr, hasTrees := cw.FS().(execenv.Trees)
-		if hasTrees != moves {
-			t.Fatalf("opened FS().(Trees) = %v, want %v", hasTrees, moves)
-		}
 		if moves {
-			rc, err := tr.Archive(ctx, tg)
+			rc, err := ext.Archiver.Archive(ctx, tg)
 			if err != nil {
 				t.Fatalf("Archive through a world that moves trees: %v", err)
 			}

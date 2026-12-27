@@ -40,6 +40,15 @@ var (
 	_ execenv.Deferrer    = (*Provider)(nil)
 )
 
+// Driver returns the machine provider descriptor with its supported capabilities.
+func (p *Provider) Driver() execenv.Driver {
+	return execenv.Driver{
+		Provisioner: p,
+		Dialer:      p,
+		Deferrer:    p,
+	}
+}
+
 // DefaultCallTimeout bounds one machine call beyond its own wait.
 const DefaultCallTimeout = 30 * time.Second
 

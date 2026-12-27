@@ -143,9 +143,10 @@ type unreachableWorld struct {
 func (unreachableWorld) Capabilities() execenv.Capabilities {
 	return execenv.Capabilities{FS: true, Process: true}
 }
-func (unreachableWorld) Ref() execenv.Ref           { return execenv.Ref{Provider: "machine", Handle: "m1"} }
-func (unreachableWorld) FS() execenv.FS             { return nil }
-func (w unreachableWorld) Process() execenv.Process { return unreachableProcess{err: w.err} }
+func (unreachableWorld) Ref() execenv.Ref                                   { return execenv.Ref{Provider: "machine", Handle: "m1"} }
+func (unreachableWorld) FS() execenv.FS                                     { return nil }
+func (w unreachableWorld) Process() execenv.Process                         { return unreachableProcess{err: w.err} }
+func (w unreachableWorld) Browser(context.Context) (execenv.Browser, error) { return nil, w.err }
 
 type unreachableProcess struct {
 	execenv.Process

@@ -141,6 +141,8 @@ var (
 	_ execenv.TerminalWaiter = (*terminal)(nil)
 )
 
+func (t *terminal) Waiter() execenv.TerminalWaiter { return t }
+
 // Read ends with io.EOF once the session ends, also when Close ended it.
 func (t *terminal) Read(b []byte) (int, error) {
 	n, err := t.att.Reader.Read(b)

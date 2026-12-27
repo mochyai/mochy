@@ -32,6 +32,8 @@ var (
 	_ execenv.TerminalWaiter = (*terminal)(nil)
 )
 
+func (t *terminal) Waiter() execenv.TerminalWaiter { return t }
+
 func (p *Provider) attachTerminal(ctx context.Context, conn sandboxConn, t execenv.TermSpec) (execenv.Terminal, error) {
 	workDir, shell, err := p.probe(ctx, conn)
 	if err != nil {

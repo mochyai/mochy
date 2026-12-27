@@ -14,13 +14,16 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 )
 
-func trees(t *testing.T, b box) execenv.Trees {
+func trees(t *testing.T, b box) (execenv.TreeArchiver, execenv.TreeExtractor) {
 	t.Helper()
-	tr, ok := b.w.FS().(execenv.Trees)
-	if !ok {
-		t.Fatal("docker FS does not move trees")
+	ext, err := b.w.FS().Extensions(ctxT(t, 30*time.Second))
+	if err != nil {
+		t.Fatalf("FS.Extensions: %v", err)
 	}
-	return tr
+	if ext.Archiver == nil || ext.Extractor == nil {
+		t.Fatalf("docker FS.Extensions = %+v, want Archiver and Extractor", ext)
+	}
+	return ext.Archiver, ext.Extractor
 }
 
 func target(t *testing.T, b box, p string) execenv.Target {
@@ -38,7 +41,7 @@ func target(t *testing.T, b box, p string) execenv.Target {
 // empty.
 func TestTrees(t *testing.T) {
 	b := newBox(t)
-	tr := trees(t, b)
+	arch, extr := trees(t, b)
 	ctx := ctxT(t, time.Minute)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -55,7 +58,7 @@ func TestTrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := target(t, b, "/tmp/trees-test/new/dir")
-	if err := tr.Extract(ctx, dir, &buf); err != nil {
+	if err := extr.Extract(ctx, dir, &buf); err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
 	b.sh(t, "ln -s /etc/passwd /tmp/trees-test/new/dir/link")
@@ -69,7 +72,7 @@ func TestTrees(t *testing.T) {
 			t.Errorf("walked %+v, want %q", f, files[f.Rel])
 		}
 	}
-	rc, err := tr.Archive(ctx, dir)
+	rc, err := arch.Archive(ctx, dir)
 	if err != nil {
 		t.Fatalf("Archive: %v", err)
 	}

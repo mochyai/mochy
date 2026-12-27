@@ -261,7 +261,7 @@ func newHarness(t *testing.T) *harness {
 	h.status = harnessStatus{machines: h.machines, offline: map[kernel.MachineID]bool{}}
 	h.apply = NewApplyMountApproval(h.status, h.machines, memTx{r}, memTx{r}.bind, h.clock)
 	var err error
-	h.resolve, err = NewResolveWorld(r, Worlds{MachineProvider: h.worlds}, SandboxPlan{}, h.machines, h.status, h.clock)
+	h.resolve, err = NewResolveWorld(r, Worlds{MachineProvider: execenv.Driver{Provisioner: h.worlds}}, SandboxPlan{}, h.machines, h.status, h.clock)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -67,6 +67,7 @@ func silent() reply {
 type scripted struct {
 	clock kernel.Clock
 	proto domain.ProtocolVersion
+	noFS  bool
 	mu    sync.Mutex
 	ops   map[domain.OpKind]func(n int) reply
 	reqs  map[domain.OpKind][]app.InvokeRequest
@@ -89,7 +90,32 @@ func (s *scripted) once(kind domain.OpKind, r reply) { s.on(kind, func(int) repl
 func (s *scripted) GetStatus(_ context.Context, owner kernel.OwnerID, id kernel.MachineID) (domain.StatusView, error) {
 	return domain.StatusView{ID: id, Owner: owner, Presence: domain.PresenceOnline,
 		ProtocolVersion: s.proto,
-		Capabilities:    domain.Capabilities{FS: true, Process: true}}, nil
+		Capabilities:    domain.Capabilities{FS: !s.noFS, Process: true}}, nil
+}
+
+func (s *scripted) provider() *machineenv.Provider {
+	return machineenv.New(s, s.clock, 0, 32<<20)
+}
+
+func TestMachineDriverAndNoFSBrowser(t *testing.T) {
+	s := newScripted()
+	d := s.provider().Driver()
+	if d.Provisioner == nil || d.Dialer == nil || d.Deferrer == nil {
+		t.Fatalf("machine Driver() missing expected capability: %+v", d)
+	}
+	if d.Inventory != nil || d.Suspender != nil || d.VolumeCleaner != nil || d.DaemonInfo != nil {
+		t.Fatalf("machine Driver() exposed unexpected capability: %+v", d)
+	}
+	s.noFS = true
+	w := s.world(t)
+	br, err := w.Browser(t.Context())
+	if err != nil || br != nil {
+		t.Fatalf("Browser without FS capability = (%v, %v), want (nil, nil)", br, err)
+	}
+	ext, err := w.FS().Extensions(t.Context())
+	if err != nil || ext != (execenv.FSExtensions{}) {
+		t.Fatalf("unsupportedFS.Extensions = (%+v, %v), want zero", ext, err)
+	}
 }
 
 func (s *scripted) Defer(_ context.Context, _ kernel.OwnerID, _ kernel.MachineID, _ domain.CallID, op domain.Op) error {
@@ -330,7 +356,11 @@ func TestDaemonErrorCodesMapToTheProviderVocabulary(t *testing.T) {
 		m := newScripted()
 		w := m.world(t)
 		m.once("fs.grep", body(`{"err":{"code":"search","msg":"bad pattern: missing )"}}`))
-		_, err := w.FS().(execenv.Searcher).Grep(t.Context(), execenv.GrepQuery{Pattern: "("})
+		ext, err := w.FS().Extensions(t.Context())
+		if err != nil || ext.Searcher == nil {
+			t.Fatalf("Extensions = %+v, %v", ext, err)
+		}
+		_, err = ext.Searcher.Grep(t.Context(), execenv.GrepQuery{Pattern: "("})
 		if err == nil || err.Error() != "bad pattern: missing )" {
 			t.Fatalf("Grep: %v, want the search's own reason alone", err)
 		}

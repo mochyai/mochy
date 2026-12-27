@@ -100,10 +100,10 @@ func (c *Catalog) stopUnopened(ctx context.Context, t toolrt.Resumable, sc toolr
 	w, err := c.openAwaitWorld(octx, sc.Owner, h, ref, true)
 	// Unreachable within the bound (offline, sleeping, or reconnecting) is the same.
 	unreachable := errors.Is(err, execenv.ErrUnavailable) || errors.Is(err, envdomain.ErrWorldSleeping) || err != nil && octx.Err() != nil
-	if d, ok := c.worlds.(execenv.Deferrer); ok && unreachable {
+	if c.deferrer != nil && unreachable {
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
 		defer cancel()
-		if derr := d.DeferRelease(dctx, ref, key); derr != nil {
+		if derr := c.deferrer.DeferRelease(dctx, ref, key); derr != nil {
 			return toolbase.Settle(ctx, errors.Join(err, derr))
 		}
 		return deferredStop(), nil
@@ -261,11 +261,10 @@ func (c *Catalog) ReleaseCancelled(ctx context.Context, payload []byte) error {
 		c.AbortDetached(p.Scope.Exec)
 		return nil
 	}
-	d, ok := c.worlds.(execenv.Deferrer)
-	if !ok {
+	if c.deferrer == nil {
 		return nil
 	}
-	err = d.DeferRelease(ctx, execenv.Ref{Provider: h.Provider, Handle: h.RefHandle}, execenv.StartKey(h.StartKey))
+	err = c.deferrer.DeferRelease(ctx, execenv.Ref{Provider: h.Provider, Handle: h.RefHandle}, execenv.StartKey(h.StartKey))
 	if errors.Is(err, execenv.ErrUnsupported) || errors.Is(err, execenv.ErrNotFound) {
 		return nil
 	}

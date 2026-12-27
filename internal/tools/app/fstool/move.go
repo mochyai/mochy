@@ -12,6 +12,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
@@ -42,11 +43,9 @@ type MoveOutput struct {
 }
 
 func populateMoveCreated(w execenv.World, out *MoveOutput) {
-	if cw, ok := w.(toolbase.CreatedWorld); ok {
-		if c := cw.Created(); c != nil {
-			out.CreatedEnvID = c.ID
-			out.CreatedEnvInfo = domain.CreatedEnv{ID: c.ID, WorkDir: c.WorkDir, Image: c.Image}.Info()
-		}
+	if c := envapp.CreatedIn(w); c != nil {
+		out.CreatedEnvID = c.ID
+		out.CreatedEnvInfo = domain.CreatedEnv{ID: c.ID, WorkDir: c.WorkDir, Image: c.Image}.Info()
 	}
 }
 
@@ -147,7 +146,6 @@ func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Cl
 	if err != nil {
 		return MoveOutput{}, nil, err
 	}
-	fsys = sc.World.FS()
 	if err := sc.PathPolicy.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, srcT.Path); err != nil {
 		return MoveOutput{}, nil, err
 	}
@@ -195,8 +193,12 @@ func moveWorld(ctx context.Context, sc toolrt.Scope, a moveArgs, clock kernel.Cl
 		dstGuard = execenv.Any()
 	}
 
-	if ren, ok := fsys.(execenv.Renamer); ok {
-		err = ren.Rename(ctx, srcT, dstT, srcGuard, dstGuard)
+	ext, err := fsys.Extensions(ctx)
+	if err != nil {
+		return MoveOutput{}, nil, fmt.Errorf("move %s to %s: %w", srcT.DisplayPath, dstT.DisplayPath, err)
+	}
+	if ext.Renamer != nil {
+		err = ext.Renamer.Rename(ctx, srcT, dstT, srcGuard, dstGuard)
 		if err == nil {
 			return finish(srcInfo.Version, func() string {
 				if di, serr := fsys.Stat(ctx, dstT); serr == nil && di.Version != "" {

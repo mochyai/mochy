@@ -30,9 +30,9 @@ func TestContract(t *testing.T) {
 		peer := func() execenv.Provisioner { return docker.Peer(base, gate) }
 		owner := kernel.OwnerID("o-" + randHex(6))
 		return execenvtest.Subject{
-			Provisioner: peer(),
-			NewPeer:     peer,
-			Crashing:    func() execenv.Provisioner { return crashing{docker.Peer(base, gate)} },
+			Driver:   docker.Peer(base, gate).Driver(),
+			NewPeer:  peer,
+			Crashing: func() execenv.Provisioner { return crashing{docker.Peer(base, gate)} },
 			NewWorld: func(label execenv.Label) (execenv.WorldKey, execenv.Spec) {
 				return execenv.WorldKey("w-" + randHex(8)), execenv.Spec{Owner: owner, Label: label}
 			},
@@ -54,8 +54,8 @@ func TestContract(t *testing.T) {
 			peer := func() execenv.Provisioner { return docker.Peer(base, gate) }
 			owner := kernel.OwnerID("o-" + randHex(6))
 			return execenvtest.Subject{
-				Provisioner: peer(),
-				NewPeer:     peer,
+				Driver:  docker.Peer(base, gate).Driver(),
+				NewPeer: peer,
 				NewWorld: func(label execenv.Label) (execenv.WorldKey, execenv.Spec) {
 					return execenv.WorldKey("w-" + randHex(8)), execenv.Spec{Owner: owner, Label: label}
 				},

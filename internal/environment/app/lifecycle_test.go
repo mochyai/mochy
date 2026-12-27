@@ -36,6 +36,17 @@ func newInvProvisioner(p *fake.Provisioner) *invProvisioner {
 	return &invProvisioner{Provisioner: p, descs: make(map[string]execenv.Description)}
 }
 
+func (p *invProvisioner) Driver() execenv.Driver {
+	return execenv.Driver{
+		Provisioner:   p,
+		Inventory:     p,
+		Suspender:     p,
+		VolumeCleaner: p,
+		Dialer:        p,
+		DaemonInfo:    p,
+	}
+}
+
 func (p *invProvisioner) Ensure(ctx context.Context, key execenv.WorldKey, spec execenv.Spec) (execenv.Ref, error) {
 	p.mu.Lock()
 	injected := p.ensureErr
@@ -228,7 +239,7 @@ func newLifecycleRigWithGate(t *testing.T, auth, requireFirewall bool, gate app.
 		ProviderState:              psRepo,
 		Previews:                   prevRepo,
 		BackfillBranch:             environmentdata.BackfillBranchFocusWorldID,
-		Provider:                   sbProv,
+		Driver:                     sbProv.Driver(),
 		Clock:                      clk,
 		DefaultImage:               "debian:bookworm-slim",
 		AllowedProfiles:            []domain.Profile{domain.ProfileDefault, domain.ProfileHeavy},
@@ -239,7 +250,7 @@ func newLifecycleRigWithGate(t *testing.T, auth, requireFirewall bool, gate app.
 		IsolatedReclaimAfter:       7 * 24 * time.Hour,
 	})
 
-	ws := app.Worlds{app.MachineProvider: machProv, fake.ProviderID: sbProv}
+	ws := app.Worlds{app.MachineProvider: machProv.Driver(), fake.ProviderID: sbProv.Driver()}
 	rw, err := app.NewResolveWorld(repos, ws, plan, ms, ms, clk)
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +402,7 @@ func TestLifecyclePrimaryIsolatedAndNoSandboxFailClosed(t *testing.T) {
 	rig.sbBackend.SetDaemonStatus(execenv.DaemonStatus{ID: "daemon-1", IsolationVerified: true, UsesNamedVolumes: true})
 
 	// Desktop / no-sandbox deployment fails closed with ErrIsolationRequiresSandbox.
-	noSB, err := app.NewResolveWorld(rig.repos, app.Worlds{app.MachineProvider: rig.machProvider}, app.SandboxPlan{}, rig.machines, rig.machines, rig.clock)
+	noSB, err := app.NewResolveWorld(rig.repos, app.Worlds{app.MachineProvider: rig.machProvider.Driver()}, app.SandboxPlan{}, rig.machines, rig.machines, rig.clock)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -251,7 +251,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 			return nil, err
 		}
 	}
-	if s.Worlds, err = newExecRegistry(s.Machine.Provider, cat, plan); err != nil {
+	if s.Worlds, err = newExecRegistry(s.Machine.Provider.Driver(), cat, plan); err != nil {
 		return nil, err
 	}
 	if err = s.buildEnvironment(db, plan, opt); err != nil {
@@ -319,9 +319,9 @@ func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, op
 	providerStateRepo := environmentdata.NewProviderStateRepo(db)
 	previewsRepo := environmentdata.NewPreviewsRepo(db)
 
-	var sandboxProv execenv.Provisioner
+	var sandboxDriver execenv.Driver
 	if plan.Sandbox != "" {
-		sandboxProv = s.Worlds[string(plan.Sandbox)]
+		sandboxDriver = s.Worlds[string(plan.Sandbox)]
 	}
 	profiles := make([]envdomain.Profile, 0, len(plan.SandboxPolicy.AllowedProfiles))
 	for _, p := range plan.SandboxPolicy.AllowedProfiles {
@@ -340,7 +340,7 @@ func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, op
 		Previews:                   previewsRepo,
 		BranchAccess:               s.branchAccess(),
 		BackfillBranch:             environmentdata.BackfillBranchFocusWorldID,
-		Provider:                   sandboxProv,
+		Driver:                     sandboxDriver,
 		Clock:                      s.Clock,
 		Log:                        slog.Default(),
 		AllowedProfiles:            profiles,

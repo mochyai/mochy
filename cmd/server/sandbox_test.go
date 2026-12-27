@@ -16,7 +16,6 @@ import (
 	"github.com/mochyai/mochy/internal/environment/sandbox/docker"
 	"github.com/mochyai/mochy/internal/environment/sandbox/docker/dockertest"
 	"github.com/mochyai/mochy/internal/environment/sandbox/e2b"
-	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/host/domain"
 )
 
@@ -395,15 +394,14 @@ func TestE2BSandboxConfigAndBoot(t *testing.T) {
 	defer srv.Close()
 	c2.E2B.APIURL = srv.URL
 	c2.E2B.SandboxURL = srv.URL
-	prov, err := e2bSandbox(c2.E2B, slog.New(slog.DiscardHandler))(domain.DeploymentPlan{Form: domain.FormCloud})
+	drv, err := e2bSandbox(c2.E2B, slog.New(slog.DiscardHandler))(domain.DeploymentPlan{Form: domain.FormCloud})
 	if err != nil {
 		t.Fatalf("e2bSandbox: %v", err)
 	}
-	di, ok := prov.(execenv.DaemonInfo)
-	if !ok {
-		t.Fatal("e2b provider does not implement execenv.DaemonInfo")
+	if drv.DaemonInfo == nil {
+		t.Fatal("e2b driver missing DaemonInfo")
 	}
-	ds, err := di.DaemonStatus(t.Context())
+	ds, err := drv.DaemonInfo.DaemonStatus(t.Context())
 	if err != nil || !ds.IsolationVerified || !ds.StrongIsolation || ds.ActiveRuntime != "firecracker" {
 		t.Fatalf("DaemonStatus = %+v, %v", ds, err)
 	}

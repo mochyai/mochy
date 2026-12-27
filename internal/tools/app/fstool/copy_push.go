@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -59,12 +58,14 @@ func (x *transfer) copyWorldToSpace(rawSrc, rawDest string, dstRef resourceuri.P
 	if err != nil {
 		return CopyOutput{}, fmt.Errorf("list space files: %w", err)
 	}
-	tr, streams := x.fs.(execenv.Trees)
-	if streams {
-		err = x.streamPush(tr, t, st, cloudDest, remotes)
+	ext, err := x.fs.Extensions(x.ctx)
+	if err != nil {
+		return CopyOutput{}, err
 	}
-	if !streams || errors.Is(err, execenv.ErrUnsupported) {
-		err = x.batchPush(t, st, cloudDest, remotes)
+	if ext.Archiver != nil {
+		err = x.streamPush(ext.Archiver, t, st, cloudDest, remotes)
+	} else {
+		err = x.batchPush(ext.BatchReader, t, st, cloudDest, remotes)
 	}
 	if err != nil {
 		return CopyOutput{}, err
@@ -115,12 +116,9 @@ func (x *transfer) pushProgress(t execenv.Target, st execenv.Info) {
 	x.progress = newProgress(x.sc, x.d.Clock, len(locals), totalBytes)
 }
 
-func (x *transfer) streamPush(tr execenv.Trees, t execenv.Target, st execenv.Info, dest string,
+func (x *transfer) streamPush(tr execenv.TreeArchiver, t execenv.Target, st execenv.Info, dest string,
 	remotes map[string]filesdomain.EntryView) error {
 	rc, err := tr.Archive(x.ctx, t)
-	if errors.Is(err, execenv.ErrUnsupported) {
-		return err
-	}
 	if err != nil {
 		return fmt.Errorf("copy from environment: %w", err)
 	}
@@ -252,7 +250,7 @@ type uploadItem struct {
 
 func uploadSize(it uploadItem) int64 { return it.local.size }
 
-func (x *transfer) batchPush(t execenv.Target, st execenv.Info, dest string, remotes map[string]filesdomain.EntryView) error {
+func (x *transfer) batchPush(br execenv.BatchReader, t execenv.Target, st execenv.Info, dest string, remotes map[string]filesdomain.EntryView) error {
 	locals := map[string]localFile{"": {t: t, size: st.Size}}
 	if st.IsDir {
 		hashUpTo := int64(0)
@@ -314,7 +312,7 @@ func (x *transfer) batchPush(t execenv.Target, st execenv.Info, dest string, rem
 		}
 		return x.put(ctx, it.path, path.Base(it.local.t.Path), data, exists)
 	}
-	br, hasBatch := x.fs.(execenv.BatchReader)
+	hasBatch := br != nil
 	return runBatches(x.ctx, domain.SplitBatches(items, uploadSize), uploadSize, func(ctx context.Context, batch []uploadItem) error {
 		var small, rest []uploadItem
 		if hasBatch {

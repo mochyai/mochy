@@ -6,12 +6,54 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/mochyai/mochy/internal/execenv"
 )
+
+func assertNotTypedNil(t *testing.T, label string, v any) {
+	t.Helper()
+	if v == nil {
+		return
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
+		if rv.IsNil() {
+			t.Fatalf("%s holds a typed-nil %T", label, v)
+		}
+	}
+}
+
+func testExtensionsNoTypedNil(t *testing.T, s Subject) {
+	if s.Driver.Provisioner == nil {
+		t.Fatal("Driver.Provisioner is nil")
+	}
+	assertNotTypedNil(t, "Driver.Provisioner", s.Driver.Provisioner)
+	assertNotTypedNil(t, "Driver.Inventory", s.Driver.Inventory)
+	assertNotTypedNil(t, "Driver.Suspender", s.Driver.Suspender)
+	assertNotTypedNil(t, "Driver.VolumeCleaner", s.Driver.VolumeCleaner)
+	assertNotTypedNil(t, "Driver.Dialer", s.Driver.Dialer)
+	assertNotTypedNil(t, "Driver.DaemonInfo", s.Driver.DaemonInfo)
+	assertNotTypedNil(t, "Driver.Deferrer", s.Driver.Deferrer)
+
+	ctx := testCtx(t)
+	wd := ensure(t, s)
+	br, err := wd.w.Browser(ctx)
+	must(t, "World.Browser", err)
+	assertNotTypedNil(t, "World.Browser", br)
+
+	ext, err := wd.w.FS().Extensions(ctx)
+	must(t, "FS.Extensions", err)
+	assertNotTypedNil(t, "FSExtensions.Searcher", ext.Searcher)
+	assertNotTypedNil(t, "FSExtensions.Renamer", ext.Renamer)
+	assertNotTypedNil(t, "FSExtensions.Archiver", ext.Archiver)
+	assertNotTypedNil(t, "FSExtensions.Extractor", ext.Extractor)
+	assertNotTypedNil(t, "FSExtensions.BatchReader", ext.BatchReader)
+}
 
 // TestSuspender verifies the Suspender contract against a provider: Stop
 // transitions a running world to Alive=false idempotently without destroying
@@ -21,9 +63,9 @@ func TestSuspender(t *testing.T, newSubject func(t *testing.T) Subject) {
 	t.Helper()
 	t.Run("StopWakeIdempotent", func(t *testing.T) {
 		s := newSubject(t)
-		susp, ok := s.Provisioner.(execenv.Suspender)
-		if !ok {
-			t.Fatalf("Provisioner %T does not implement execenv.Suspender", s.Provisioner)
+		susp := s.Driver.Suspender
+		if susp == nil {
+			t.Fatalf("Driver %+v does not expose execenv.Suspender", s.Driver)
 		}
 		ctx := testCtx(t)
 		wd := ensure(t, s)
@@ -31,18 +73,18 @@ func TestSuspender(t *testing.T, newSubject func(t *testing.T) Subject) {
 		must(t, "Stop", susp.Stop(ctx, wd.ref, 2*time.Second))
 		must(t, "Stop again", susp.Stop(ctx, wd.ref, 2*time.Second))
 
-		st, err := s.Provisioner.Inspect(ctx, wd.ref)
+		st, err := s.Driver.Provisioner.Inspect(ctx, wd.ref)
 		must(t, "Inspect after Stop", err)
 		if st.Alive {
 			t.Fatalf("Inspect after Stop = %+v, want Alive=false", st)
 		}
 
-		ref2, err := s.Provisioner.Ensure(ctx, wd.key, wd.spec)
+		ref2, err := s.Driver.Provisioner.Ensure(ctx, wd.key, wd.spec)
 		must(t, "Ensure wake", err)
 		if ref2 != wd.ref {
 			t.Fatalf("Ensure wake ref = %v, want %v", ref2, wd.ref)
 		}
-		st, err = s.Provisioner.Inspect(ctx, wd.ref)
+		st, err = s.Driver.Provisioner.Inspect(ctx, wd.ref)
 		must(t, "Inspect after wake", err)
 		if !st.Alive {
 			t.Fatalf("Inspect after wake = %+v, want Alive=true", st)
@@ -54,10 +96,13 @@ func TestSuspender(t *testing.T, newSubject func(t *testing.T) Subject) {
 
 	t.Run("StopUnknownIsNotFound", func(t *testing.T) {
 		s := newSubject(t)
-		susp := s.Provisioner.(execenv.Suspender)
+		susp := s.Driver.Suspender
+		if susp == nil {
+			t.Fatalf("Driver %+v does not expose execenv.Suspender", s.Driver)
+		}
 		ctx := testCtx(t)
 		wd := ensure(t, s)
-		must(t, "Destroy", s.Provisioner.Destroy(ctx, wd.ref))
+		must(t, "Destroy", s.Driver.Provisioner.Destroy(ctx, wd.ref))
 		err := susp.Stop(ctx, wd.ref, time.Second)
 		wantErr(t, "Stop destroyed world", err, execenv.ErrNotFound)
 	})
@@ -69,9 +114,9 @@ func TestDialer(t *testing.T, newSubject func(t *testing.T) Subject) {
 	t.Helper()
 	t.Run("DialIPv4Echo", func(t *testing.T) {
 		s := newSubject(t)
-		dialer, ok := s.Provisioner.(execenv.Dialer)
-		if !ok {
-			t.Fatalf("Provisioner %T does not implement execenv.Dialer", s.Provisioner)
+		dialer := s.Driver.Dialer
+		if dialer == nil {
+			t.Fatalf("Driver %+v does not expose execenv.Dialer", s.Driver)
 		}
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
 		must(t, "listen tcp4", err)
@@ -104,7 +149,10 @@ func TestDialer(t *testing.T, newSubject func(t *testing.T) Subject) {
 
 	t.Run("DialZeroPortRejected", func(t *testing.T) {
 		s := newSubject(t)
-		dialer := s.Provisioner.(execenv.Dialer)
+		dialer := s.Driver.Dialer
+		if dialer == nil {
+			t.Fatalf("Driver %+v does not expose execenv.Dialer", s.Driver)
+		}
 		wd := ensure(t, s)
 		if _, err := dialer.DialLoopback(testCtx(t), wd.ref, 0); err == nil {
 			t.Fatal("DialLoopback(port=0) succeeded, want error")
@@ -113,9 +161,12 @@ func TestDialer(t *testing.T, newSubject func(t *testing.T) Subject) {
 
 	t.Run("DialDestroyedWorldIsNotFound", func(t *testing.T) {
 		s := newSubject(t)
-		dialer := s.Provisioner.(execenv.Dialer)
+		dialer := s.Driver.Dialer
+		if dialer == nil {
+			t.Fatalf("Driver %+v does not expose execenv.Dialer", s.Driver)
+		}
 		wd := ensure(t, s)
-		must(t, "Destroy", s.Provisioner.Destroy(testCtx(t), wd.ref))
+		must(t, "Destroy", s.Driver.Provisioner.Destroy(testCtx(t), wd.ref))
 		_, err := dialer.DialLoopback(testCtx(t), wd.ref, 80)
 		if !errors.Is(err, execenv.ErrNotFound) {
 			t.Fatalf("DialLoopback destroyed = %v, want ErrNotFound", err)
@@ -146,9 +197,11 @@ func TestRenamer(t *testing.T, newSubject func(t *testing.T) Subject) {
 		ctx := testCtx(t)
 		wd := ensure(t, s)
 		fsys := wd.w.FS()
-		ren, ok := fsys.(execenv.Renamer)
-		if !ok {
-			t.Fatalf("FS %T does not implement execenv.Renamer", fsys)
+		ext, err := fsys.Extensions(ctx)
+		must(t, "FS.Extensions", err)
+		ren := ext.Renamer
+		if ren == nil {
+			t.Fatalf("FS %T does not expose execenv.Renamer", fsys)
 		}
 
 		v1 := writeFile(t, wd.w, "src.txt", "hello")
@@ -206,7 +259,12 @@ func TestRenamer(t *testing.T, newSubject func(t *testing.T) Subject) {
 		ctx := testCtx(t)
 		wd := ensure(t, s)
 		fsys := wd.w.FS()
-		ren := fsys.(execenv.Renamer)
+		ext, err := fsys.Extensions(ctx)
+		must(t, "FS.Extensions", err)
+		ren := ext.Renamer
+		if ren == nil {
+			t.Fatalf("FS %T does not expose execenv.Renamer", fsys)
+		}
 
 		writeFile(t, wd.w, "dirA/sub/f.txt", "inside")
 		srcDir, err := fsys.Resolve(ctx, "dirA")

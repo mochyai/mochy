@@ -49,7 +49,7 @@ func (h *handler) serve(parent context.Context, conn *websocket.Conn, term *app.
 	var last atomic.Int64
 	last.Store(h.clk.Now().UnixNano())
 	go h.readSocket(ctx, conn, term, events, &last)
-	go h.readOutput(ctx, term.Terminal, output, events, &last)
+	go h.readOutput(ctx, term, output, events, &last)
 
 	ready, err := json.Marshal(serverMessage{Type: "ready"})
 	if err != nil {
@@ -212,8 +212,8 @@ func (h *handler) readOutput(ctx context.Context, term execenv.Terminal, output 
 
 func exitEvent(ctx context.Context, term execenv.Terminal) event {
 	unknown := event{kind: "error", code: "terminal_exit_unknown", message: "terminal closed before its exit status was available", drain: true}
-	tw, ok := term.(execenv.TerminalWaiter)
-	if !ok {
+	tw := term.Waiter()
+	if tw == nil {
 		return unknown
 	}
 	ctx, cancel := context.WithTimeout(ctx, exitStatusWait)

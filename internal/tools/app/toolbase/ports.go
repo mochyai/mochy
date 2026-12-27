@@ -8,7 +8,6 @@ import (
 	"io"
 
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
-	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
@@ -41,12 +40,6 @@ var ErrNoImageStore = errors.New("images cannot be read here: File Space is unav
 // verbatim. ErrNotFound is final, ErrUnavailable retryable.
 type Worlds interface {
 	Open(ctx context.Context, ref execenv.Ref) (execenv.World, error)
-}
-
-// CreatedWorld is a call's world that knows whether its first operation
-// made it (environment's CallWorld).
-type CreatedWorld interface {
-	Created() *envapp.Created
 }
 
 // ImageStore holds the owner's images by blob key.

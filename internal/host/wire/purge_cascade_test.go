@@ -79,8 +79,10 @@ func TestPhase2WiredReadBindersAndPurgeCascades(t *testing.T) {
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		sb := &recordingSandbox{}
-		cat := catalogWith(map[hostdomain.SandboxProviderID]func(hostdomain.DeploymentPlan) (execenv.Provisioner, error){
-			hostdomain.SandboxDocker: func(hostdomain.DeploymentPlan) (execenv.Provisioner, error) { return sb, nil },
+		cat := catalogWith(map[hostdomain.SandboxProviderID]func(hostdomain.DeploymentPlan) (execenv.Driver, error){
+			hostdomain.SandboxDocker: func(hostdomain.DeploymentPlan) (execenv.Driver, error) {
+				return execenv.Driver{Provisioner: sb}, nil
+			},
 		})
 		plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
 		plan.Sandbox = hostdomain.SandboxDocker

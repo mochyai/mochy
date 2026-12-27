@@ -28,6 +28,15 @@ type fsys struct{ w *world }
 
 var _ execenv.Renamer = fsys{}
 
+func (f fsys) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{
+		Searcher:  f,
+		Renamer:   f,
+		Archiver:  f,
+		Extractor: f,
+	}, nil
+}
+
 func (f fsys) Resolve(ctx context.Context, p string) (execenv.Target, error) {
 	// The inspection makes an unreachable daemon or a removed container
 	// fail here, as every other FS call would.

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 )
 
@@ -28,6 +29,7 @@ func (f *floodTerminal) Read(p []byte) (int, error) {
 
 func (f *floodTerminal) Write(p []byte) (int, error)                  { return len(p), nil }
 func (f *floodTerminal) Resize(context.Context, uint16, uint16) error { return nil }
+func (f *floodTerminal) Waiter() execenv.TerminalWaiter               { return nil }
 func (f *floodTerminal) Close() error {
 	select {
 	case <-f.closed:

@@ -18,7 +18,7 @@ import (
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
-func (x *transfer) extractArchive(tr execenv.Trees, root execenv.Target, action string, write func(context.Context, *tar.Writer) error) error {
+func (x *transfer) extractArchive(tr execenv.TreeExtractor, root execenv.Target, action string, write func(context.Context, *tar.Writer) error) error {
 	ctx, cancel := context.WithCancelCause(x.ctx)
 	defer cancel(nil)
 	pr, pw := io.Pipe()

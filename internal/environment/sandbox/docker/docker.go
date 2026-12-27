@@ -283,13 +283,27 @@ type Provider struct {
 }
 
 var (
-	_ execenv.Provisioner = (*Provider)(nil)
-	_ execenv.Inventory   = (*Provider)(nil)
-	_ execenv.Suspender   = (*Provider)(nil)
-	_ execenv.Dialer      = (*Provider)(nil)
-	_ execenv.Deferrer    = (*Provider)(nil)
-	_ execenv.DaemonInfo  = (*Provider)(nil)
+	_ execenv.Provisioner   = (*Provider)(nil)
+	_ execenv.Inventory     = (*Provider)(nil)
+	_ execenv.Suspender     = (*Provider)(nil)
+	_ execenv.VolumeCleaner = (*Provider)(nil)
+	_ execenv.Dialer        = (*Provider)(nil)
+	_ execenv.Deferrer      = (*Provider)(nil)
+	_ execenv.DaemonInfo    = (*Provider)(nil)
 )
+
+// Driver returns the Docker provider descriptor with all supported capabilities.
+func (p *Provider) Driver() execenv.Driver {
+	return execenv.Driver{
+		Provisioner:   p,
+		Inventory:     p,
+		Suspender:     p,
+		VolumeCleaner: p,
+		Dialer:        p,
+		DaemonInfo:    p,
+		Deferrer:      p,
+	}
+}
 
 // New makes a client of the daemon the environment or the active Docker
 // CLI context names. It does not connect: Ping, or the first call, does

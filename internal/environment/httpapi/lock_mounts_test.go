@@ -48,10 +48,10 @@ func TestBranchLockWorldMountsAndRenameHTTPAPI(t *testing.T) {
 		Worlds:        worldsRepo,
 		ProviderState: psRepo,
 		Previews:      prevRepo,
-		Provider:      sbProv,
+		Driver:        sbProv.driver(),
 		Clock:         clk,
 	})
-	ws := app.Worlds{app.MachineProvider: fake.NewBackend(t.TempDir()).New(), fake.ProviderID: sbProv}
+	ws := app.Worlds{app.MachineProvider: fake.NewBackend(t.TempDir()).New().Driver(), fake.ProviderID: sbProv.driver()}
 	sbs := app.NewSandboxes(plan, ws, repos).WithLifecycle(lc)
 	ue := app.NewUserEnvironments(sbs, httpMachines{}).WithLifecycle(lc)
 

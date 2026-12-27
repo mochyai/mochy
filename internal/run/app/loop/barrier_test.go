@@ -270,9 +270,10 @@ type trackingWorld struct {
 func (w *trackingWorld) Capabilities() execenv.Capabilities {
 	return execenv.Capabilities{FS: true, Process: true}
 }
-func (w *trackingWorld) Ref() execenv.Ref         { return execenv.Ref{Provider: "mem", Handle: w.id} }
-func (w *trackingWorld) FS() execenv.FS           { return trackingFS{w} }
-func (w *trackingWorld) Process() execenv.Process { return nil }
+func (w *trackingWorld) Ref() execenv.Ref                                 { return execenv.Ref{Provider: "mem", Handle: w.id} }
+func (w *trackingWorld) FS() execenv.FS                                   { return trackingFS{w} }
+func (w *trackingWorld) Process() execenv.Process                         { return nil }
+func (w *trackingWorld) Browser(context.Context) (execenv.Browser, error) { return nil, nil }
 
 type trackingFS struct{ w *trackingWorld }
 
@@ -295,6 +296,9 @@ func (f trackingFS) ReadDir(context.Context, execenv.Target) ([]execenv.Info, er
 }
 func (f trackingFS) Walk(context.Context, execenv.Target, execenv.WalkSpec) (execenv.WalkResult, error) {
 	return execenv.WalkResult{}, nil
+}
+func (f trackingFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{}, nil
 }
 
 type staticResolver struct {
