@@ -115,6 +115,8 @@ func (t *fakeTx) Exec(sql string, args ...any) (query.Result, error) {
 	return fakeResult(1), nil
 }
 
+func (t *fakeTx) Engine() store.Engine { return t.e.Engine() }
+
 func (t *fakeTx) Query(sql string, _ ...any) (query.Rows, error) {
 	if sql == "FAIL" {
 		return nil, t.e.failErr()

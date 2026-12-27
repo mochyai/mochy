@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"time"
 
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
@@ -29,16 +30,18 @@ import (
 // attempt of parent deferred, all in one Tx fenced by the attempt's lease
 // with the parent's tree root locked first. A child's id
 // is its call's Deferred.Exec, derived from (parent, call), so its run row
-// is the one edge per call and a takeover that redoes the park
-// admits only the calls it has not. It returns how many it admitted. A
-// concurrent park of the same calls (ErrAdmitKeyTaken) is retried once,
-// which then finds them admitted.
-func (u *Attempts) admitChildren(ctx context.Context, parent domain.Record, lease kernel.LeaseRef, calls []DelegationCall) (int, error) {
-	n, err := u.admitChildrenOnce(ctx, parent, lease, calls)
+// is the one edge per call and a redo or takeover that repeats the park
+// admits only the calls it has not. It returns the earliest persisted
+// foreground deadline (StartedAt + FgWindow) among live foreground child
+// executions, or zero when none remain in the foreground. A concurrent park
+// of the same calls (ErrAdmitKeyTaken) is retried once, which then finds
+// them admitted and still returns their persisted foreground deadline.
+func (u *Attempts) admitChildren(ctx context.Context, parent domain.Record, lease kernel.LeaseRef, calls []DelegationCall) (time.Time, error) {
+	fgAt, err := u.admitChildrenOnce(ctx, parent, lease, calls)
 	if errors.Is(err, ErrAdmitKeyTaken) {
-		n, err = u.admitChildrenOnce(ctx, parent, lease, calls)
+		fgAt, err = u.admitChildrenOnce(ctx, parent, lease, calls)
 	}
-	return n, err
+	return fgAt, err
 }
 
 // childRefusal is step idx's admission refused inside the park Tx: the Tx
@@ -109,15 +112,29 @@ type childStep struct {
 	err  error
 }
 
-func (u *Attempts) admitChildrenOnce(ctx context.Context, parent domain.Record, lease kernel.LeaseRef, calls []DelegationCall) (int, error) {
+func (u *Attempts) admitChildrenOnce(ctx context.Context, parent domain.Record, lease kernel.LeaseRef, calls []DelegationCall) (time.Time, error) {
+	if len(calls) == 0 {
+		return time.Time{}, nil
+	}
+	allIDs := make([]kernel.ExecID, len(calls))
+	for i, c := range calls {
+		allIDs[i] = c.Deferred.Exec
+	}
 	steps, err := u.childPlans(ctx, parent, calls)
-	if err != nil || len(steps) == 0 {
-		return 0, err
+	if err != nil {
+		return time.Time{}, err
+	}
+	if len(steps) == 0 {
+		existing, err := u.stores.Exec.ByIDs(ctx, allIDs)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return earliestForegroundDeadline(existing, parent.Config.FgWindow), nil
 	}
 	for {
-		admitted := 0
+		var fgAt time.Time
 		err = u.stores.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
-			admitted = 0
+			fgAt = time.Time{}
 			es := u.stores.Exec.Unit(tx)
 			root, err := u.stores.lockRun(ctx, es, parent)
 			if err != nil {
@@ -133,17 +150,39 @@ func (u *Attempts) admitChildrenOnce(ctx context.Context, parent domain.Record, 
 			if err := u.lockMessageBranches(ctx, l, parent, steps); err != nil {
 				return err
 			}
-			sent, err := u.stores.sendNowWaits(ctx, l, parent.Branch)
+			existingList, err := u.stores.Exec.ByIDsIn(ctx, es, allIDs)
 			if err != nil {
 				return err
 			}
-			wake := false
+			existingByID := make(map[kernel.ExecID]*execdomain.Execution, len(existingList))
+			for _, e := range existingList {
+				existingByID[e.ID()] = e
+			}
+			hasMissingStep := false
+			for _, st := range steps {
+				if _, exists := existingByID[st.call.Deferred.Exec]; !exists {
+					hasMissingStep = true
+					break
+				}
+			}
+			var sent bool
+			if hasMissingStep {
+				sent, err = u.stores.sendNowWaits(ctx, l, parent.Branch)
+				if err != nil {
+					return err
+				}
+			}
+			fgAt = earliestForegroundDeadline(existingList, parent.Config.FgWindow)
+			newSent, newWake := false, false
 			for i, st := range steps {
+				if _, exists := existingByID[st.call.Deferred.Exec]; exists {
+					continue
+				}
 				if st.err != nil {
 					if err := u.rejectChildIn(ctx, es, parent, st.call, st.err); err != nil {
 						return err
 					}
-					wake = true
+					newWake = true
 					continue
 				}
 				out, err := u.commitStep(ctx, l, st.plan)
@@ -160,19 +199,29 @@ func (u *Attempts) admitChildrenOnce(ctx context.Context, parent domain.Record, 
 					if err := u.queueReceiptIn(ctx, es, parent, st, out.Item); err != nil {
 						return err
 					}
-					wake = true
+					newWake = true
+					continue
 				}
-				admitted++
-				wake = wake || (st.plan.Delegate != nil && st.plan.Delegate.Background)
+				if st.plan.Delegate != nil && st.plan.Delegate.Background {
+					newWake = true
+				} else {
+					newSent = true
+					if !out.StartedAt.IsZero() {
+						if at := out.StartedAt.Add(parent.Config.FgWindow); fgAt.IsZero() || at.Before(fgAt) {
+							fgAt = at
+						}
+					}
+				}
 			}
-			if sent {
+			if newSent && sent {
 				moved, _, err := u.stores.backgroundForeground(ctx, es, root.ID(), everyChild)
 				if err != nil {
 					return err
 				}
-				wake = wake || len(moved) > 0
+				newWake = newWake || len(moved) > 0
+				fgAt = time.Time{}
 			}
-			if !wake {
+			if !newWake {
 				return nil
 			}
 			return u.stores.Exec.WakeIn(ctx, es, root.ID())
@@ -185,8 +234,23 @@ func (u *Attempts) admitChildrenOnce(ctx context.Context, parent domain.Record, 
 			}
 			continue
 		}
-		return admitted, err
+		return fgAt, err
 	}
+}
+
+// earliestForegroundDeadline returns the earliest persisted StartedAt + window
+// across live foreground child run executions, or zero when none exist.
+func earliestForegroundDeadline(execs []*execdomain.Execution, window time.Duration) time.Time {
+	var earliest time.Time
+	for _, e := range execs {
+		if e.Kind() != execdomain.KindRun || e.Delivery() != execdomain.Foreground || e.IsEnded() {
+			continue
+		}
+		if at := e.StartedAt().Add(window); earliest.IsZero() || at.Before(earliest) {
+			earliest = at
+		}
+	}
+	return earliest
 }
 
 func (u *Attempts) rejectChildIn(ctx context.Context, es execapp.Unit, parent domain.Record, call DelegationCall, cause error) error {

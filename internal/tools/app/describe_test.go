@@ -92,7 +92,7 @@ func TestSelect(t *testing.T) {
 	}
 	for name, tr := range traits {
 		wantIdem := tool.Yes
-		if name == app.ToolWriteFile || name == app.ToolEditFile || name == app.ToolDeleteFile || name == app.ToolWriteStdin || name == domain.ToolMove {
+		if name == app.ToolWriteFile || name == app.ToolEditFile || name == app.ToolDeleteFile || name == app.ToolWriteStdin || name == domain.ToolCopy || name == domain.ToolMove {
 			wantIdem = tool.No
 		}
 		if tr.Idempotent != wantIdem {
@@ -120,7 +120,7 @@ func TestKnownGroups(t *testing.T) {
 	}{
 		{"none", nil, false},
 		{"registered", []string{app.GroupFS, app.GroupShell, app.GroupTodo, app.GroupWeb}, false},
-		{"retired", []string{app.GroupFS, "memories"}, false},
+		{"retired memory alias", []string{app.GroupFS, "memories"}, false},
 		{"unknown", []string{app.GroupFS, "nope"}, true},
 		{"empty name", []string{""}, true},
 	} {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -15,22 +15,22 @@ import (
 // oneBody, which keeps the output parts and drops Content once they hold
 // the text, putting the text in front only when they hold none), then
 // through history and back.
-func committed(t *testing.T, reply *schema.Message) *schema.Message {
+func committed(t *testing.T, reply *llm.Message) *llm.Message {
 	t.Helper()
 	c := *reply
 	if len(c.AssistantGenMultiContent) > 0 && c.Content != "" {
 		hasText := false
 		for _, p := range c.AssistantGenMultiContent {
-			hasText = hasText || (p.Type == schema.ChatMessagePartTypeText && p.Text != "")
+			hasText = hasText || (p.Type == llm.ChatMessagePartTypeText && p.Text != "")
 		}
 		if !hasText {
-			c.AssistantGenMultiContent = append([]schema.MessageOutputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: c.Content}}, c.AssistantGenMultiContent...)
+			c.AssistantGenMultiContent = append([]llm.MessageOutputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: c.Content}}, c.AssistantGenMultiContent...)
 		}
 		c.Content = ""
 	}
 	// The loop stores an image's bytes as a blob first (storeMedia).
-	c.AssistantGenMultiContent = append([]schema.MessageOutputPart(nil), c.AssistantGenMultiContent...)
+	c.AssistantGenMultiContent = append([]llm.MessageOutputPart(nil), c.AssistantGenMultiContent...)
 	for i := range c.AssistantGenMultiContent {
 		if img := c.AssistantGenMultiContent[i].Image; img != nil && img.Base64Data != nil {
 			cp := *img
@@ -75,7 +75,7 @@ func TestGeminiPartSignatureKeptThroughHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			back := committed(t, reply)
-			if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), back, schema.UserMessage("more"))); err != nil {
+			if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), back, llm.UserMessage("more"))); err != nil {
 				t.Fatal(err)
 			}
 			parts := sentModelTurn(t, n, 1)
@@ -109,7 +109,7 @@ func TestGeminiImageReplyPartSignatures(t *testing.T) {
 			msg.ClearOutputBlobKey(p)
 		}
 	}
-	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), back, schema.UserMessage("bluer"))); err != nil {
+	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), back, llm.UserMessage("bluer"))); err != nil {
 		t.Fatal(err)
 	}
 	parts := sentModelTurn(t, n, 1)
@@ -153,7 +153,7 @@ func TestOpenRouterReasoningDetailsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	back := committed(t, got)
-	if _, err := call(t, n.attempt(domain.FormatOpenRouter, cfg), false, append(hi(), back, schema.UserMessage("more"))); err != nil {
+	if _, err := call(t, n.attempt(domain.FormatOpenRouter, cfg), false, append(hi(), back, llm.UserMessage("more"))); err != nil {
 		t.Fatal(err)
 	}
 	msgs, _ := n.requests()[1].Body["messages"].([]any)

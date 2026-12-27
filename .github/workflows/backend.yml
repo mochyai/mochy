@@ -40,9 +40,10 @@ jobs:
     env:
       GOWORK: 'off'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - id: go
         uses: ./.github/actions/setup-go-cache
@@ -54,14 +55,15 @@ jobs:
       - name: Static checks
         run: make verify-static
 
-      - name: Architecture and guard tests
-        run: make verify-guard
-
-      # Only the commits this push or pull request adds; history before the guard is not rescanned.
+      # Installed before verify-guard so both archtest's gitleaks check and Commit hygiene find it in $PATH.
       - name: Install gitleaks
         if: ${{ !cancelled() }}
         run: bash scripts/ci/install-gitleaks.sh
 
+      - name: Architecture and guard tests
+        run: make verify-guard
+
+      # Only the commits this push or pull request adds; history before the guard is not rescanned.
       - name: Commit hygiene
         if: ${{ !cancelled() }}
         env:
@@ -76,7 +78,7 @@ jobs:
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.go.outputs.gocache-paths }}
           key: ${{ steps.go.outputs.gobuild-key }}
@@ -104,7 +106,9 @@ jobs:
       # instead of skipping.
       MOCHY_REQUIRE_DOCKER: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - id: go
         uses: ./.github/actions/setup-go-cache
@@ -115,7 +119,7 @@ jobs:
       # Overlap PostgreSQL startup (tmpfs, fsync=off, room for many test
       # databases at once; docs/verification.md 2.2), pre-pulling the container
       # images used by verify/flake (default sandbox image from
-      # execenv/docker Defaults, Redis contract image, and S3 contract image)
+      # environment/sandbox/docker Defaults, Redis contract image, and S3 contract image)
       # so slow registry pulls stay out of Go's 30s test budgets, and
       # installing pinned ripgrep for native search comparison tests.
       - name: Start PostgreSQL, pull test images, and install ripgrep
@@ -147,7 +151,7 @@ jobs:
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.go.outputs.gocache-paths }}
           key: ${{ steps.go.outputs.gobuild-key }}
@@ -171,7 +175,9 @@ jobs:
       MOCHY_REQUIRE_S3: '1'
       MOCHY_REQUIRE_DOCKER: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - id: go
         uses: ./.github/actions/setup-go-cache
@@ -194,7 +200,7 @@ jobs:
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.go.outputs.gocache-paths }}
           key: ${{ steps.go.outputs.gobuild-key }}
@@ -217,9 +223,10 @@ jobs:
       # The module under test is the repository root.
       DIFFTEST_NEW_SRC: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - id: go
         uses: ./.github/actions/setup-go-cache
@@ -259,7 +266,7 @@ jobs:
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.go.outputs.gocache-paths }}
           key: ${{ steps.go.outputs.gobuild-key }}
@@ -281,7 +288,9 @@ jobs:
     env:
       GOWORK: 'off'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - id: go
         uses: ./.github/actions/setup-go-cache
@@ -292,7 +301,7 @@ jobs:
       - name: Build and vet
         run: |
           go build -tags purego ./...
-          go vet -tags purego ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/hostui/...
+          go vet -tags purego ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/host/hostui/... ./internal/host/httpapi/...
 
       # The same pinned release as the Linux jobs; the chocolatey feed does
       # not carry 14.1.1.
@@ -311,11 +320,11 @@ jobs:
           GOTRACEBACK: all
         run: |
           export PATH="/c/Program Files/Git/usr/bin:$PATH"
-          go -C scripts/guard/skipcheck run . -root ../../.. -env no-pg,no-machine-soak go test -tags purego -count=1 -timeout 15m ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/hostui/...
+          go -C scripts/guard/skipcheck run . -root ../../.. -env no-pg,no-machine-soak go test -tags purego -count=1 -timeout 15m ./cmd/mochy/... ./cmd/desktop/... ./internal/machine/... ./internal/host/data/... ./internal/host/hostui/... ./internal/host/httpapi/...
 
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.go.outputs.gocache-paths }}
           key: ${{ steps.go.outputs.gobuild-key }}
@@ -339,7 +348,9 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # Keep a preconfigured remote Buildx builder (for example Namespace's
       # persistent Remote Builder) instead of replacing it with an empty local
@@ -353,10 +364,10 @@ jobs:
             echo "has_remote=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         if: steps.buildx.outputs.has_remote != 'true'
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         if: ${{ github.ref == 'refs/heads/main' }}
         with:
           registry: ghcr.io
@@ -364,13 +375,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ${{ env.IMAGE }}
           tags: ${{ github.ref == 'refs/heads/main' && 'type=sha,prefix=main-' || 'type=sha' }}
 
       - id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: ${{ github.ref == 'refs/heads/main' }}

@@ -26,8 +26,8 @@ func TestServeTreeLogsTheCauseOfA500(t *testing.T) {
 		body   string
 		logged bool
 	}{
-		{"internal", errors.New("db down secret"), 500, `{"error":"Internal Server Error"}`, true},
-		{"not found", fmt.Errorf("monitor m1: %w", store.ErrNotFound), 404, `{"error":"monitor not found"}`, false},
+		{"internal", errors.New("db down secret"), 500, `{"error":"internal_error","message":"Internal Server Error"}`, true},
+		{"not found", fmt.Errorf("monitor m1: %w", store.ErrNotFound), 404, `{"error":"not_found","message":"monitor not found"}`, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			logs := testkit.CaptureLogs(t)

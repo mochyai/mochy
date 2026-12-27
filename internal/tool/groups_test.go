@@ -15,6 +15,8 @@ func TestExpandGroups(t *testing.T) {
 		{[]string{"delegation"}, []string{"delegation", "sessions"}},
 		{[]string{"sessions"}, []string{"sessions"}},
 		{[]string{"memories", "web"}, []string{"web"}},
+		{[]string{"memory", "memories"}, nil},
+		{[]string{"memory"}, nil},
 	}
 	for _, c := range cases {
 		if got := ExpandGroups(c.in); !reflect.DeepEqual(got, c.want) {
@@ -26,7 +28,8 @@ func TestExpandGroups(t *testing.T) {
 func TestSwitchableGroups(t *testing.T) {
 	want := []string{"agent", "image", "runner", "s3", "web"}
 	for _, groups := range [][]string{
-		{"delegation", "fs", "image", "interaction", "s3", "sessions", "shell", "skills", "todo", "web"},
+		{"delegation", "fs", "image", "interaction", "memory", "s3", "sessions", "shell", "skills", "todo", "web"},
+		{"delegation", "fs", "image", "interaction", "memories", "s3", "shell", "skills", "todo", "web"},
 		{"delegation", "fs", "image", "interaction", "s3", "shell", "skills", "todo", "web"},
 	} {
 		got := SwitchableGroups(groups, []string{"interaction"})

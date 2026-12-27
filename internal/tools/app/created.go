@@ -1,20 +1,16 @@
 package app
 
 import (
-	"github.com/cloudwego/eino/schema"
+	"encoding/json"
+	"strings"
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
-
-// createdWorld is a call's world that knows whether its first operation
-// made it (environment's CallWorld).
-type createdWorld interface {
-	Created() *envapp.Created
-}
 
 // noteCreated adds the old "Environment auto-created" note to o when the
 // call's first operation made its sandbox world: above exec_command's
@@ -22,11 +18,10 @@ type createdWorld interface {
 // calls are left as they are, as the old tools noted only their own
 // successful output.
 func noteCreated(name tool.ToolName, w execenv.World, o toolrt.Outcome) toolrt.Outcome {
-	cw, ok := w.(createdWorld)
-	if !ok || o.Result == nil || o.IsError || o.Deferred != nil {
+	if o.Result == nil || o.IsError || o.Deferred != nil {
 		return o
 	}
-	c := cw.Created()
+	c := envapp.CreatedIn(w)
 	if c == nil {
 		return o
 	}
@@ -40,19 +35,49 @@ func noteCreated(name tool.ToolName, w execenv.World, o toolrt.Outcome) toolrt.O
 	default:
 		return o
 	}
-	parts := make([]schema.ToolOutputPart, 0, len(o.Result.Parts))
+	parts := make([]llm.ToolOutputPart, 0, len(o.Result.Parts))
 	noted := false
 	for _, p := range o.Result.Parts {
-		if p.Type == schema.ToolPartTypeText && !noted {
+		if p.Type == llm.ToolPartTypeText && !noted {
 			p.Text, noted = before+p.Text+after, true
 		}
 		parts = append(parts, p)
 	}
 	if !noted {
-		parts = append([]schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: before + after}}, parts...)
+		parts = append([]llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: before + after}}, parts...)
 	}
 	r := *o.Result
 	r.Parts = parts
 	o.Result = &r
+	if before != "" && len(o.Display) > 0 {
+		o.Display = prependCommandCreatedNote(o.Display, before)
+	}
 	return o
+}
+
+// prependCommandCreatedNote updates display.command when noteCreated
+// prepends lines before exec_command's poll header, keeping Notes and
+// HeaderLines synchronized.
+func prependCommandCreatedNote(display json.RawMessage, before string) json.RawMessage {
+	var env map[string]json.RawMessage
+	if json.Unmarshal(display, &env) != nil || env == nil {
+		return display
+	}
+	raw, ok := env[domain.DisplayKeyCommand]
+	if !ok || len(raw) == 0 {
+		return display
+	}
+	var cmd *domain.CommandDisplay
+	if json.Unmarshal(raw, &cmd) != nil || cmd == nil {
+		return display
+	}
+	var added []string
+	for _, line := range strings.Split(before, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			added = append(added, t)
+		}
+	}
+	cmd.Notes = append(added, cmd.Notes...)
+	cmd.HeaderLines += strings.Count(before, "\n")
+	return tool.SetDisplay(display, domain.DisplayKeyCommand, domain.CapCommandDisplay(*cmd), tool.MaxDisplayBytes)
 }

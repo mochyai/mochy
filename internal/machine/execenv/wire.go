@@ -73,7 +73,8 @@ type (
 		Path  string   `json:"path"`
 	}
 	resolveRes struct {
-		Path string `json:"path"`
+		Path     string `json:"path"`
+		RealPath string `json:"real_path,omitempty"`
 	}
 	info struct {
 		Name    string `json:"name"`

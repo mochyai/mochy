@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -51,9 +51,9 @@ func parts(t *testing.T, m wireMessage) []wirePart {
 	return ps
 }
 
-func b64Image(data string) schema.MessageInputPart {
-	return schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-		MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}
+func b64Image(data string) llm.MessageInputPart {
+	return llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+		MessagePartCommon: llm.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}
 }
 
 // An openai-format channel, a DeepSeek model included, sends an inline
@@ -62,8 +62,8 @@ func TestOpenAISendsImageAsDataURL(t *testing.T) {
 	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Text("red"))
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{Upstream: "deepseek-v4.1-flash"})
-	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "color?"}, b64Image("AAAA")}}}
+	in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "color?"}, b64Image("AAAA")}}}
 	if _, err := a.client.Generate(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +80,8 @@ func TestDeepSeekFormatSendsImage(t *testing.T) {
 	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Text("red"))
 	a := newFormatAttempt(t, srv, newUpstream(srv), domain.FormatDeepSeek, app.ModelConfig{Upstream: "deepseek-v4.1-flash"})
-	in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "color?"}, b64Image("AAAA")}}}
+	in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "color?"}, b64Image("AAAA")}}}
 	if _, err := a.client.Generate(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
@@ -99,20 +99,20 @@ func TestOpenAIMovesToolImagesToUserMessage(t *testing.T) {
 	t.Parallel()
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{})
-	call := func(id string) schema.ToolCall {
-		return schema.ToolCall{ID: id, Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: "{}"}}
+	call := func(id string) llm.ToolCall {
+		return llm.ToolCall{ID: id, Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: "{}"}}
 	}
-	text := func(s string) schema.MessageInputPart {
-		return schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: s}
+	text := func(s string) llm.MessageInputPart {
+		return llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: s}
 	}
-	tool := func(id string, ps ...schema.MessageInputPart) *schema.Message {
-		return &schema.Message{Role: schema.Tool, ToolCallID: id, ToolName: "Read", UserInputMultiContent: ps}
+	tool := func(id string, ps ...llm.MessageInputPart) *llm.Message {
+		return &llm.Message{Role: llm.Tool, ToolCallID: id, ToolName: "Read", UserInputMultiContent: ps}
 	}
-	in := []*schema.Message{
-		schema.UserMessage("look"),
-		schema.AssistantMessage("", []schema.ToolCall{call("c1"), call("c2")}),
+	in := []*llm.Message{
+		llm.UserMessage("look"),
+		llm.AssistantMessage("", []llm.ToolCall{call("c1"), call("c2")}),
 		tool("c1", text("Read image: /a.png"), b64Image("AAAA")),
-		schema.ToolMessage("plain", "c2", schema.WithToolName("Read")),
+		llm.ToolMessage("plain", "c2", llm.WithToolName("Read")),
 	}
 	if _, err := a.client.Generate(context.Background(), in); err != nil {
 		t.Fatal(err)

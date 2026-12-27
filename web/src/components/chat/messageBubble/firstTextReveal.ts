@@ -120,7 +120,7 @@ export function createFirstTextReveal(bubble: HTMLElement, content: HTMLElement)
       if (completed) return
       const box = bubble.getBoundingClientRect()
       const body = content.getBoundingClientRect()
-      const scale = box.width / shape.width! || 1
+      const scale = (shape.width ? box.width / shape.width : 1) || 1
       const style = getComputedStyle(bubble)
       left = (body.left - box.left) / scale
       top = (body.top - box.top) / scale - (shape.paddingTop ?? 0)
@@ -199,7 +199,8 @@ export function createFirstTextReveal(bubble: HTMLElement, content: HTMLElement)
           previous.right = Math.max(previous.right, fragment.right)
         } else lines.push({ ...fragment })
       }
-      const first = lines[0]!
+      const first = lines[0]
+      if (!first) return
       const onFirstLine = (rect: DOMRect) =>
         rect.height &&
         (rect.top - body.top) / scale < first.bottom &&
@@ -266,18 +267,21 @@ export function createFirstTextReveal(bubble: HTMLElement, content: HTMLElement)
         .filter(({ count }) => count)
       const text = parts.map(({ node, count }) => node.data.slice(0, count)).join('')
       if (!text) return
+      const lastPart = parts.at(-1)
+      if (!lastPart) return
       const point = (offset: number) => {
         for (const part of parts) {
           if (offset <= part.count) return { node: part.node, offset }
           offset -= part.count
         }
-        return { node: parts.at(-1)!.node, offset: parts.at(-1)!.count }
+        return { node: lastPart.node, offset: lastPart.count }
       }
       const segments = [...segmenter.segment(text)]
       let previousLeft = -Infinity
       let previousRight = -Infinity
       for (let i = 0; i < segments.length; i++) {
-        const segment = segments[i]!
+        const segment = segments[i]
+        if (!segment) continue
         const start = point(segment.index)
         const end = point(segment.index + segment.segment.length)
         range.setStart(start.node, start.offset)
@@ -307,11 +311,12 @@ export function createFirstTextReveal(bubble: HTMLElement, content: HTMLElement)
       if (firstLinePrefix.length) hideAfter(point(0))
     },
     clip(shape) {
-      if (completed || !lines.length) return undefined
-      const right = shape.width! - left - (shape.paddingRight ?? 0) - borderRight
+      const first = lines[0]
+      if (completed || !first || shape.width === undefined || shape.height === undefined)
+        return undefined
+      const right = shape.width - left - (shape.paddingRight ?? 0) - borderRight
       const bottom =
-        shape.height! - top - (shape.paddingTop ?? 0) - (shape.paddingBottom ?? 0) - borderBottom
-      const first = lines[0]!
+        shape.height - top - (shape.paddingTop ?? 0) - (shape.paddingBottom ?? 0) - borderBottom
       if (!shown && first.bottom <= bottom + 0.5 && first.right > right + 0.5) {
         const prefix = firstLinePrefix.findLast((value) => value.right <= right + 0.5)
         if (prefix) {

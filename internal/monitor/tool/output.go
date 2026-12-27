@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/monitor/app"
 	"github.com/mochyai/mochy/internal/monitor/domain"
 	"github.com/mochyai/mochy/internal/store"
@@ -49,18 +47,18 @@ func (outputTool) Traits() tool.Traits {
 		Group: toolsapp.GroupShell, NoSpill: true}
 }
 
-func (outputTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: toolsdomain.ToolMonitorOutput, Desc: outputDescription,
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"task_id": {Type: schema.String, Required: true, Desc: "Stream monitor task_id."},
-			"from": {Type: schema.Integer, Required: true,
+func (outputTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: toolsdomain.ToolMonitorOutput, Desc: outputDescription,
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"task_id": {Type: llm.String, Required: true, Desc: "Stream monitor task_id."},
+			"from": {Type: llm.Integer, Required: true,
 				Desc: "Start byte offset (0, an offset from a notice, or the previous read's to)."},
-			"max_bytes": {Type: schema.Integer,
+			"max_bytes": {Type: llm.Integer,
 				Desc: fmt.Sprintf("Max bytes to read (default %d, max %d).", domain.DefaultOutputRead, domain.MaxOutputRead)},
 		})}, nil
 }
 
-func (t outputTool) InvokableRun(ctx context.Context, raw string, opts ...einotool.Option) (string, error) {
+func (t outputTool) InvokableRun(ctx context.Context, raw string, opts ...llm.ToolOption) (string, error) {
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {
 		return "", errNoScope

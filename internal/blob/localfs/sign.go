@@ -60,7 +60,7 @@ func (s *Store) SignedURL(_ context.Context, key string, o blob.SignOpts) (blob.
 			q.Set("sig", s.mac(o.Method, key, exp, o.Filename))
 		}
 	}
-	sec, _ := strconv.ParseInt(exp, 10, 64)
+	sec, _ := strconv.ParseInt(exp, 10, 64) // exp came from FormatInt above
 	sg.ExpiresAt = time.Unix(sec, 0)
 	sg.URL = s.baseURL + "/" + url.PathEscape(key) + "?" + q.Encode()
 	return sg, nil

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AgentAvatar from './agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import type { AgentState } from './agentState'
 withDefaults(
   defineProps<{

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -131,7 +131,7 @@ func TestHostileUpstreamStreams(t *testing.T) {
 	}
 }
 
-func hostileResult(msg *schema.Message) (out string, tools int, tokens [3]int) {
+func hostileResult(msg *llm.Message) (out string, tools int, tokens [3]int) {
 	if msg != nil {
 		out, tools = msg.Content, len(msg.ToolCalls)
 		if msg.ResponseMeta != nil && msg.ResponseMeta.Usage != nil {

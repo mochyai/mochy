@@ -2,9 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"maps"
 	"strings"
 	"time"
 
@@ -13,77 +10,23 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
-// commitSingleBaselineIn merges one summary path update into st's baseline
-// maps, clears any pending_publish record for relPath, and retires any idle
-// Adopted marker on handed_edits for relPath, committing atomically via
-// V2Repo.SaveSummaryState under reset_epoch fencing.
 func commitSingleBaselineIn(v2 V2Repo, o kernel.OwnerID, scopeID string, st domain.MemoryState, relPath, token, text string) error {
-	return updateSingleBaselineIn(v2, o, scopeID, st, relPath, token, text, false)
-}
-
-// deleteSingleBaselineIn removes relPath's summary baseline entries from st's
-// maps, clears any pending_publish record for relPath, and retires any idle
-// Adopted marker on handed_edits for relPath.
-func deleteSingleBaselineIn(v2 V2Repo, o kernel.OwnerID, scopeID string, st domain.MemoryState, relPath string) error {
-	return updateSingleBaselineIn(v2, o, scopeID, st, relPath, "", "", true)
-}
-
-func updateSingleBaselineIn(v2 V2Repo, o kernel.OwnerID, scopeID string, st domain.MemoryState, relPath, token, text string, remove bool) error {
-	tokens := maps.Clone(st.LastTokens)
-	if tokens == nil {
-		tokens = map[string]string{}
-	}
-	summaries := maps.Clone(st.LastGeneratedSummaries)
-	if summaries == nil {
-		summaries = map[string]string{}
-	}
-	pending := maps.Clone(st.PendingPublish)
-	if pending == nil {
-		pending = map[string]domain.PendingSummaryPublish{}
-	}
-	handed := maps.Clone(st.HandedEdits)
-	if handed == nil {
-		handed = map[string]domain.HandedEdit{}
-	}
-	if remove {
-		delete(tokens, relPath)
-		delete(summaries, relPath)
-	} else {
-		tokens[relPath] = token
-		summaries[relPath] = text
-	}
-	delete(pending, relPath)
-	if h, ok := handed[relPath]; ok {
-		if h.RunID == "" {
-			delete(handed, relPath)
-		} else {
-			h.Adopted = false
-			h.AdoptedToken = ""
-			handed[relPath] = h
-		}
-	}
-	return v2.SaveSummaryState(o, scopeID, st.ResetEpoch, domain.SummaryStatePatch{
-		Tokens:    tokens,
-		Summaries: summaries,
-		Pending:   pending,
-		Handed:    handed,
-	})
+	return v2.SaveSummaryState(o, scopeID, st.ResetEpoch, domain.UpdateSingleSummaryBaseline(st, relPath, token, text, false))
 }
 
 // removeSectionSummary deletes an empty non-global section's summary file (when
-// present, guarded by expectedFile) and clears its summary baselines under
-// LockScope fencing.
-func (s *Service) removeSectionSummary(ctx context.Context, o kernel.OwnerID, scopeID, relPath, expectedFile, observedBase string, fileExists bool, expectedEpoch int64) error {
-	return s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(ctx context.Context, tx store.Tx, r Repos, st domain.MemoryState) error {
-		if st.LastTokens[relPath] != observedBase {
-			return ErrConflict
-		}
-		if fileExists {
-			if err := s.d.Cloud.DeleteIn(ctx, tx, o, relPath, expectedFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-		return deleteSingleBaselineIn(r.V2, o, scopeID, st, relPath)
+// present, guarded by expectedFile and expectedNodeID) and clears its summary
+// baselines atomically via FileTree.RemoveSectionSummary.
+func (s *Service) removeSectionSummary(ctx context.Context, o kernel.OwnerID, scopeID, relPath, expectedFile, expectedNodeID, observedBase string, fileExists bool, expectedEpoch int64) error {
+	return s.d.Tree.RemoveSectionSummary(ctx, SummaryRemoveReq{
+		Owner:          o,
+		ScopeID:        scopeID,
+		RelPath:        relPath,
+		ExpectedEpoch:  expectedEpoch,
+		ObservedBase:   observedBase,
+		ExpectedFile:   expectedFile,
+		ExpectedNodeID: expectedNodeID,
+		FileExists:     fileExists,
 	})
 }
 
@@ -92,146 +35,47 @@ func (s *Service) selfHealBaseline(ctx context.Context, o kernel.OwnerID, scopeI
 		if st.LastTokens[sumPath] != observedBase {
 			return ErrConflict
 		}
+		if err := r.V2.DeleteSummaryPublishMeta(o, scopeID, sumPath); err != nil {
+			return err
+		}
 		return commitSingleBaselineIn(r.V2, o, scopeID, st, sumPath, curTok, rendered)
 	})
 }
 
-func (s *Service) commitPendingPublish(ctx context.Context, o kernel.OwnerID, scopeID, sumPath, targetTok, targetText string, expectedEpoch int64) error {
-	return s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(_ context.Context, _ store.Tx, r Repos, st domain.MemoryState) error {
-		p, ok := st.PendingPublish[sumPath]
-		if !ok {
-			if st.LastTokens[sumPath] == targetTok {
-				// Already committed by a concurrent inspectSummary self-heal.
-				return nil
-			}
-			return ErrConflict
-		}
-		if p.ResetEpoch != expectedEpoch || p.TargetToken != targetTok {
-			return ErrConflict
-		}
-		return commitSingleBaselineIn(r.V2, o, scopeID, st, sumPath, targetTok, targetText)
-	})
-}
-
-func (s *Service) clearPendingPublish(ctx context.Context, o kernel.OwnerID, scopeID, sumPath, targetTok string, expectedEpoch int64) error {
-	return s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(_ context.Context, _ store.Tx, r Repos, st domain.MemoryState) error {
-		p, ok := st.PendingPublish[sumPath]
-		if !ok || p.ResetEpoch != expectedEpoch || p.TargetToken != targetTok {
-			return nil
-		}
-		pending := maps.Clone(st.PendingPublish)
-		delete(pending, sumPath)
-		return r.V2.SaveSummaryState(o, scopeID, expectedEpoch, domain.SummaryStatePatch{Pending: pending})
-	})
-}
-
-// publishSummary is the single system write path for summary.md files.
-//
-// On cloud space (LocalRoot == ""), blob upload runs outside DB transactions
-// and entry placement + baseline commit share a single LockScope transaction
-// fenced by reset_epoch, !resetBusy, and st.LastTokens[relPath] == observedBase.
-//
-// On desktop local disk (LocalRoot != ""), writes follow a 3-step protocol
-// obeying the global lock order (DB write Tx -> Local.mu; never DB.InTx inside
-// Local.mu):
-//  1. Tx1 (LockScope): verify reset_epoch, !resetBusy, and observedBase; record
-//     pending_publish_json[relPath] stamped with ResetEpoch.
-//  2. Disk write (Local.WriteIf): hold Local.mu once, run read-only DB.Read
-//     preCheck verifying reset_epoch and pending target token, then write via
-//     lock-free strict CAS writeRelLocked using expectedFile ("" for 1A rebuild).
-//     If ErrConflict and on-disk token already equals newTok, treat as landed.
-//  3. Tx2 (LockScope): verify reset_epoch, !resetBusy, and pending target
-//     token (or already-committed baseline); atomically commit baseline and
-//     clear pending_publish_json[relPath].
-func (s *Service) publishSummary(ctx context.Context, o kernel.OwnerID, scopeID, relPath string, body []byte, expectedFile, observedBase string, expectedEpoch int64) error {
-	if s.d.Cloud.LocalRoot() != "" {
-		return s.publishSummaryLocal(ctx, o, scopeID, relPath, body, expectedFile, observedBase, expectedEpoch)
-	}
-	publish, newTok, err := s.d.Cloud.PrepareWrite(ctx, o, relPath, body, expectedFile)
-	if err != nil {
-		return err
-	}
+// publishSummary is the single system write path for summary.md files across
+// cloud and desktop deployments via FileTree.PublishSummary.
+func (s *Service) publishSummary(ctx context.Context, o kernel.OwnerID, scopeID, relPath string, body []byte, expectedFile, expectedNodeID, observedBase string, expectedEpoch int64) error {
 	text := string(body)
-	return s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(ctx context.Context, tx store.Tx, r Repos, st domain.MemoryState) error {
-		if st.LastTokens[relPath] != observedBase {
-			return ErrConflict
-		}
-		if err := publish(ctx, tx); err != nil {
-			return err
-		}
-		return commitSingleBaselineIn(r.V2, o, scopeID, st, relPath, newTok, text)
-	})
-}
-
-func (s *Service) publishSummaryLocal(ctx context.Context, o kernel.OwnerID, scopeID, relPath string, body []byte, expectedFile, observedBase string, expectedEpoch int64) error {
-	_, newTok, err := s.d.Cloud.PrepareWrite(ctx, o, relPath, body, expectedFile)
-	if err != nil {
-		return err
-	}
-	text := string(body)
-
-	// Step 1 (Tx1): register pending_publish_json[relPath] under LockScope.
-	if err := s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(_ context.Context, _ store.Tx, r Repos, st domain.MemoryState) error {
-		if st.LastTokens[relPath] != observedBase {
-			return ErrConflict
-		}
-		pending := maps.Clone(st.PendingPublish)
-		if pending == nil {
-			pending = map[string]domain.PendingSummaryPublish{}
-		}
-		pending[relPath] = domain.PendingSummaryPublish{
-			ResetEpoch:   expectedEpoch,
-			FileExpected: expectedFile,
-			TargetToken:  newTok,
-			TargetText:   text,
-		}
-		return r.V2.SaveSummaryState(o, scopeID, expectedEpoch, domain.SummaryStatePatch{Pending: pending})
-	}); err != nil {
-		return err
-	}
-
-	// Step 2: write disk via Local.WriteIf (holds Local.mu once; read-only
-	// DB.Read preCheck verifies reset_epoch and pending target before rename).
-	preCheck := s.localActivePreCheck(o, scopeID, expectedEpoch, func(st domain.MemoryState) error {
-		p, ok := st.PendingPublish[relPath]
-		if !ok || p.ResetEpoch != expectedEpoch || p.TargetToken != newTok {
-			return ErrConflict
-		}
-		return nil
-	})
-	if werr := s.d.Cloud.WriteIf(ctx, o, relPath, body, expectedFile, preCheck); werr != nil {
-		landed := false
-		if errors.Is(werr, ErrConflict) {
-			if _, curTok, rerr := s.d.Cloud.Read(ctx, o, relPath); rerr == nil && curTok == newTok {
-				landed = true
-			} else if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-				s.d.Log.WarnContext(ctx, "memory: probe local summary after conflict", "owner", o, "path", relPath, "err", rerr)
+	_, err := s.d.Tree.PublishSummary(ctx, SummaryPublishReq{
+		Owner:          o,
+		ScopeID:        scopeID,
+		RelPath:        relPath,
+		ExpectedEpoch:  expectedEpoch,
+		ObservedBase:   observedBase,
+		FileExpected:   expectedFile,
+		ExpectedNodeID: expectedNodeID,
+		NewText:        text,
+		Now:            s.d.Clock.Now().UTC(),
+		CommitBaseline: func(_ context.Context, tx store.Tx, newTok string) error {
+			v2 := s.d.Bind(tx).V2
+			st, _, err := v2.GetState(o, scopeID)
+			if err != nil {
+				return err
 			}
-		}
-		if !landed {
-			if !errors.Is(werr, domain.ErrEpochMismatch) && !errors.Is(werr, ErrBusy) {
-				if cerr := s.clearPendingPublish(ctx, o, scopeID, relPath, newTok, expectedEpoch); cerr != nil && !errors.Is(cerr, domain.ErrEpochMismatch) && !errors.Is(cerr, ErrBusy) {
-					s.d.Log.WarnContext(ctx, "memory: clear failed pending summary publish", "owner", o, "path", relPath, "err", cerr)
-				}
+			if st.ResetEpoch != expectedEpoch {
+				return domain.ErrEpochMismatch
 			}
-			return werr
-		}
-	}
-
-	// Step 3 (Tx2): atomically commit baseline and clear pending_publish[relPath].
-	return s.commitPendingPublish(ctx, o, scopeID, relPath, newTok, text, expectedEpoch)
+			return commitSingleBaselineIn(v2, o, scopeID, st, relPath, newTok, text)
+		},
+	})
+	return err
 }
 
 const orphanStatsGraceWindow = time.Hour
 
-// loadAndPruneCardStats loads memory_card_stats under LockScope + reset_epoch
-// fencing and prunes rows whose card is absent from listed and whose latest
-// recorded timestamp is older than orphanStatsGraceWindow (1h). Unread cards
-// are never seeded into memory_card_stats; SelectActiveCards falls back to
-// CardEntry.ModTime from Cloud.List.
 func (s *Service) loadAndPruneCardStats(ctx context.Context, o kernel.OwnerID, scopeID, section string, listed map[string]domain.ListedFile, expectedEpoch int64) (map[string]domain.CardStats, error) {
 	cutoff := s.d.Clock.Now().Add(-orphanStatsGraceWindow)
-	foldCase := s.d.Cloud.LocalRoot() != ""
+	foldCase := s.d.Tree.Root().FoldCase
 	liveExact := map[string]bool{}
 	liveLower := map[string]bool{}
 	for p := range listed {
@@ -297,10 +141,6 @@ func (s *Service) loadAndPruneCardStats(ctx context.Context, o kernel.OwnerID, s
 	return statsMap, nil
 }
 
-// normalizeStatsForCards joins statsMap onto cards' canonical RelPaths. On
-// Desktop (foldCase=true), any stats rows recorded under case-variant paths are
-// folded in memory (max LastUsedAt, earliest non-zero CreatedAt) with zero
-// extra filesystem I/O on the read hot path.
 func normalizeStatsForCards(statsMap map[string]domain.CardStats, cards []domain.CardEntry, foldCase bool) map[string]domain.CardStats {
 	if !foldCase || len(statsMap) == 0 || len(cards) == 0 {
 		return statsMap

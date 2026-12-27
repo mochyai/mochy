@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
+	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	monitorapp "github.com/mochyai/mochy/internal/monitor/app"
 	titlesapp "github.com/mochyai/mochy/internal/titles/app"
 	"io"
@@ -31,7 +32,7 @@ import (
 	execworker "github.com/mochyai/mochy/internal/execution/worker"
 	"github.com/mochyai/mochy/internal/host/app"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/host/hostui"
 	identityapp "github.com/mochyai/mochy/internal/identity/app"
 	identitydata "github.com/mochyai/mochy/internal/identity/data"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
@@ -39,6 +40,7 @@ import (
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	msgwire "github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
@@ -51,7 +53,6 @@ import (
 	usageworker "github.com/mochyai/mochy/internal/usage/worker"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
-	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
 // stack is every native store and use case of one process, built on one DB.
@@ -113,15 +114,18 @@ type stack struct {
 	Activity *activitydata.Store
 	Feed     *actapp.FollowFeed
 	Files    *filesStack
-	// Profiles are the user's own profile: its avatar in the files, its
+	// Profiles are the user's own profile: its avatar in blob storage, its
 	// time zone, which monitor reads too.
 	Profiles *identityapp.Profiles
 	Capture  *captureStack
-	// Memory is nil where the deployment has memory off.
+	// Memory is nil where the deployment has memory off or has neither a local
+	// memory directory nor a cloud space. memRoot is set only when MemoryDir
+	// is configured.
+	memRoot   *localroot.Root
+	memoryDir string
 	Memory    *memoryapp.Service
 	Monitor   *monitorapp.Service
 	Titles    *titlesapp.Service
-	memoryDir string
 
 	Admission *runapp.Admission
 	Configs   *runapp.Configs
@@ -165,9 +169,9 @@ func (s *stack) RunBatcher(ctx context.Context) {
 	}
 }
 
-// buildStack constructs the stores and use cases in dependency order.
-// Work's Terminal map is filled last: its consumers are
-// built on the work store, and work reads the maps only once it runs.
+// buildStack constructs the stores and use cases in dependency order:
+// work (L1) is built first, execution (L2) on work's queue, then higher-layer
+// attempt-end and terminal hooks are registered before sealing work.
 func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.DeploymentPlan, cat app.ProviderCatalog, opt Options, install string, metrics *obs.Metrics, tracer *obs.Tracer) (*stack, error) {
 	s := &stack{DB: db, Clock: wallclock.Clock{},
 		Registry: msgwire.NewRegistry(), Kinds: workapp.NewRegistry(), Batches: loopapp.NewBatches(),
@@ -181,24 +185,28 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		return nil, err
 	}
 	s.ExecStore = es
-	terminal := map[workdomain.KindName]workapp.TerminalHook{}
-	// The attempt-end hooks in list order: execution first, then usage.
-	// run.attempt ends its own attempts (D-r1-5) with the same chain.
-	ends := []workapp.AttemptEndHook{execworker.AttemptEnd(func() *execapp.Service { return s.Exec }, es),
-		usageworker.AttemptEnd}
-	s.Work = workdata.New(db, workdata.Options{Kinds: s.Kinds.Spec, Terminal: terminal,
-		Hooks: append(ends, execworker.PurgeChain(func() *workapp.Queue { return s.Queue })),
-		Own:   map[workdomain.KindName]workapp.AttemptEndHook{runapp.KindAttempt: workapp.Chain(ends...)}})
+	s.Work = workdata.New(db, workdata.Options{Kinds: s.Kinds.Spec})
 	s.Queue = workapp.NewQueue(s.Work, s.Clock)
 	s.Queue.SetMetrics(metrics)
 	wopt := workOptions()
 	wopt.Metrics = metrics
 	wopt.Tracer = tracer
 	s.WorkProc = workapp.NewProcess(db.Process(), wopt)
-	if s.Exec, err = execapp.New(execapp.Deps{Tx: db, Bind: es.Bind, Leases: db.Leases(), Holds: db.Process(), Batcher: es.Batcher(), Tail: es, Hints: db.Hints(),
-		Work: s.Queue, Clock: s.Clock, Runs: es.Runs(), HiddenRunKinds: rundomain.LegacyHiddenRunKinds()}); err != nil {
+	execSvc, err := execapp.New(execapp.Deps{Tx: db, Bind: es.Bind, Leases: db.Leases(), Holds: db.Process(), Batcher: es.Batcher(), Tail: es, Hints: db.Hints(),
+		Work: s.Queue, Clock: s.Clock, Runs: es.Runs(), HiddenRunKinds: rundomain.LegacyHiddenRunKinds()})
+	if err != nil {
 		return nil, err
 	}
+	s.Exec = execSvc
+	// The attempt-end hooks in list order: execution first, then usage.
+	// run.attempt ends its own attempts with the same chain.
+	ends := []workapp.AttemptEndHook{
+		execworker.AttemptEnd(s.Exec, es),
+		usageworker.AttemptEnd,
+	}
+	s.Work.RegisterAttemptEnd(ends...)
+	s.Work.RegisterAttemptEnd(execworker.PurgeChain(s.Queue))
+	s.Work.RegisterOwnAttemptEnd(runapp.KindAttempt, workapp.Chain(ends...))
 	s.Conversation = conversationdata.New(db, s.Registry)
 	s.Conv = convapp.NewService(s.Conversation.Bind, s.Conversation)
 	s.Runs = runapp.NewRuns(s.Exec)
@@ -208,19 +216,26 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	s.Agents = agentsql.New(db, s.Clock)
 	s.Activity = activitydata.New(db)
 	s.Feed = actapp.NewFollowFeed(s.Activity, s.Activity, s.Clock, actapp.DefaultCoalesce)
+	defer func() {
+		if err != nil {
+			s.releaseBlob()
+		}
+	}()
+	if opt.Memory.Enabled && plan.Cfg.MemoryDir != "" {
+		gate := memoryapp.NewLocalFenceGate(db, memorydata.ReadBinder(db))
+		if s.memRoot, err = localroot.Open(plan.Cfg.MemoryDir, opt.MemoryLockDir, gate); err != nil {
+			return nil, err
+		}
+		s.memoryDir = s.memRoot.CanonicalDir()
+	}
 	fs, err := buildFiles(db, plan, cat, s.Queue, s.Clock, keys.FilesPut, opt)
 	if err != nil {
 		return nil, err
 	}
 	s.Files = fs
 	s.Conv.WithFiles(s.Files.Keys.Refs(), opt.DisableCloudSpace)
-	s.Profiles = identityapp.NewProfiles(identitydata.NewAccounts(db), identitydata.Avatars{Space: fs.Space}, slog.Default())
+	s.Profiles = identityapp.NewProfiles(identitydata.NewAccounts(db), identitydata.NewAvatars(fs.Blob.Store), slog.Default())
 	s.Capture = buildCapture(db, plan, cat, s.Clock, s.Conv)
-	defer func() {
-		if err != nil {
-			s.releaseBlob()
-		}
-	}()
 	s.disableCloudSpace = opt.DisableCloudSpace
 	var userSkills agentapp.UserSkills
 	if !opt.DisableCloudSpace {
@@ -246,7 +261,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 			return nil, err
 		}
 	}
-	if s.Worlds, err = newExecRegistry(s.Machine.Provider, cat, plan); err != nil {
+	if s.Worlds, err = newExecRegistry(s.Machine.Provider.Driver(), cat, plan); err != nil {
 		return nil, err
 	}
 	if err = s.buildEnvironment(db, plan, opt); err != nil {
@@ -259,25 +274,18 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		Away: askPolicy(plan.Timings()), Conversation: s.Conv, FileRefs: s.Files.Keys.Refs(),
 		Runs: s.Runs, BindRuns: s.Runs.Bind, Exec: s.Exec, Inbox: s.InboxSvc, Work: s.Queue, Models: s.Model.Router,
 		Claim: s.localClaim(), Env: environmentdata.Binder(db), Agent: s.Agents.Bind,
-		EnvBranches: s.Env.Branches, HasSandbox: s.sandbox.Runs(), WorldHolds: s.Lifecycle.Bind, Activity: s.Activity.Bind,
+		EnvBranches: s.Env.Branches, HasSandbox: s.sandbox.Runs(), WorldHolds: s.Lifecycle.Bind, EnvLifecycle: s.Lifecycle, Activity: s.Activity.Bind,
 		Metrics: metrics}
 	s.deleteBranch = runapp.NewDeleteBranch(tx.DeleteDeps())
-	s.memoryDir = plan.Cfg.MemoryDir
-	if err = s.buildMemory(opt.Memory, plan.Cfg.MemoryDir, install, terminal); err != nil {
-		return nil, err
-	}
-	if s.Memory != nil {
-		tx.RunEnded = append(tx.RunEnded, s.Memory.OnRunEnded)
-	}
 	s.convTx, s.inboxTx = tx.ConvDeps(), tx.InboxDeps()
 	s.buildTitles(opt.Titles)
 	if opt.Titles.Enabled {
 		tx.RunStarted = append(tx.RunStarted, s.Titles.OnRunStarted)
-		tx.RunEnded = append(tx.RunEnded, s.Titles.OnRunEnded)
 	}
-	if err = s.buildUseCases(ctx, tx, plan, opt, terminal); err != nil {
+	if err = s.buildUseCases(ctx, tx, plan, opt, install); err != nil {
 		return nil, err
 	}
+	s.Work.Seal()
 	return s, nil
 }
 
@@ -299,12 +307,18 @@ func (s *stack) releaseBlob() {
 // closers are what the stack releases, in order: the recorder writes its
 // last calls before the blob providers it writes to close.
 func (s *stack) closers() []io.Closer {
-	out := []io.Closer{s.Capture.Recorder}
-	if c := s.Files.Blob.Closer; c != nil {
-		out = append(out, c)
+	var out []io.Closer
+	if s.Capture != nil && s.Capture.Recorder != nil {
+		out = append(out, s.Capture.Recorder)
 	}
-	if c := s.Capture.closer; c != nil {
-		out = append(out, c)
+	if s.Files != nil && s.Files.Blob.Closer != nil {
+		out = append(out, s.Files.Blob.Closer)
+	}
+	if s.Capture != nil && s.Capture.closer != nil {
+		out = append(out, s.Capture.closer)
+	}
+	if s.memRoot != nil {
+		out = append(out, s.memRoot)
 	}
 	return out
 }
@@ -321,9 +335,9 @@ func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, op
 	providerStateRepo := environmentdata.NewProviderStateRepo(db)
 	previewsRepo := environmentdata.NewPreviewsRepo(db)
 
-	var sandboxProv execenv.Provisioner
+	var sandboxDriver execenv.Driver
 	if plan.Sandbox != "" {
-		sandboxProv = s.Worlds[string(plan.Sandbox)]
+		sandboxDriver = s.Worlds[string(plan.Sandbox)]
 	}
 	profiles := make([]envdomain.Profile, 0, len(plan.SandboxPolicy.AllowedProfiles))
 	for _, p := range plan.SandboxPolicy.AllowedProfiles {
@@ -342,7 +356,7 @@ func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, op
 		Previews:                   previewsRepo,
 		BranchAccess:               s.branchAccess(),
 		BackfillBranch:             environmentdata.BackfillBranchFocusWorldID,
-		Provider:                   sandboxProv,
+		Driver:                     sandboxDriver,
 		Clock:                      s.Clock,
 		Log:                        slog.Default(),
 		AllowedProfiles:            profiles,

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { RecordingPage, RecordingQuery } from '@/shared/api/experienceApi'
+import type { RecordingPage, RecordingQuery } from '@/features/experience/api/experienceApi'
 import type { RecordingBundle, RecordingEvent, RecordingSummary } from '@/shared/experience/types'
 import {
   createLabSession,

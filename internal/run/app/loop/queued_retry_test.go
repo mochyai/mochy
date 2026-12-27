@@ -4,8 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 )
 
@@ -24,7 +23,7 @@ func TestModelRetryDoesNotReclaim(t *testing.T) {
 		for i := range 2 {
 			n := 0
 			for _, m := range h.model.input(i) {
-				if m.Role == schema.User && strings.Contains(m.Content, "queued turn") {
+				if m.Role == llm.User && strings.Contains(m.Content, "queued turn") {
 					n++
 				}
 			}
@@ -34,7 +33,7 @@ func TestModelRetryDoesNotReclaim(t *testing.T) {
 		}
 		n := 0
 		for _, m := range h.mem.Nodes() {
-			if m.Msg.Role == schema.User && strings.Contains(m.Msg.Content, "queued turn") {
+			if m.Msg.Role == llm.User && strings.Contains(m.Msg.Content, "queued turn") {
 				n++
 			}
 		}

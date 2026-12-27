@@ -1,3 +1,4 @@
+import type { GrepToolDisplayMeta } from '@/features/chat/types'
 import { getBooleanField, getNumberField, getStringField, isPlainObject } from '../toolCallFormat'
 
 export type FriendlyGrepMode = 'files_with_matches' | 'content' | 'count'
@@ -37,7 +38,7 @@ export interface FriendlyGrepView extends GrepResult {
   offset: string
 }
 
-/** What a finished search found, read from the server's text. */
+/** What a finished search found, read from structured metadata or legacy text. */
 export interface GrepResult {
   numFiles: number
   numMatches: number
@@ -45,6 +46,8 @@ export interface GrepResult {
   contentMatches: FriendlyGrepContentMatch[]
   countEntries: FriendlyGrepCount[]
   noMatches: boolean
+  truncated?: boolean
+  displayLimited?: boolean
 }
 
 const NO_RESULT: GrepResult = {
@@ -108,15 +111,36 @@ function parseGrepContentLines(lines: string[], path: string): ParsedGrepContent
   return entries
 }
 
-function getGrepContextRadius(args: Record<string, unknown>, entries: ParsedGrepContentLine[]) {
-  const context = Math.max(
-    getNumberField(args, ['context']),
-    getNumberField(args, ['-C']),
-    getNumberField(args, ['-B']),
-    getNumberField(args, ['-A'])
-  )
-  if (context > 0) return context
-  return entries.some((entry) => !entry.isMatch) ? 2 : 0
+function getExplicitNonNegativeNumber(
+  args: Record<string, unknown>,
+  keys: string[]
+): number | undefined {
+  for (const key of keys) {
+    if (!(key in args)) continue
+    const raw = args[key]
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw
+    if (typeof raw === 'string' && raw.trim() !== '') {
+      const n = Number(raw)
+      if (Number.isFinite(n) && n >= 0) return n
+    }
+  }
+  return undefined
+}
+
+function getGrepContextWindow(
+  args: Record<string, unknown>,
+  entries: ParsedGrepContentLine[]
+): { before: number; after: number } {
+  const base = Math.max(getNumberField(args, ['context']), getNumberField(args, ['-C']))
+  const beforeArg = getExplicitNonNegativeNumber(args, ['-B'])
+  const afterArg = getExplicitNonNegativeNumber(args, ['-A'])
+  if (base > 0 || beforeArg !== undefined || afterArg !== undefined) {
+    return {
+      before: beforeArg ?? base,
+      after: afterArg ?? base,
+    }
+  }
+  return entries.some((entry) => !entry.isMatch) ? { before: 2, after: 2 } : { before: 0, after: 0 }
 }
 
 // Each match with the lines of its file around it, as far as the call's context reaches.
@@ -124,27 +148,102 @@ function buildGrepContentMatches(
   entries: ParsedGrepContentLine[],
   args: Record<string, unknown>
 ): FriendlyGrepContentMatch[] {
-  const contextRadius = getGrepContextRadius(args, entries)
+  const window = getGrepContextWindow(args, entries)
   return entries
     .filter((entry) => entry.isMatch)
-    .map((match) => ({
-      id: match.id,
-      file: match.file,
-      lineNumber: match.lineNumber,
-      text: match.text,
-      previewLines: entries
-        .filter(
-          (entry) =>
-            entry.file === match.file &&
-            Math.abs(Number(entry.lineNumber) - Number(match.lineNumber)) <= contextRadius
-        )
-        .map((entry) => ({
-          id: entry.id,
-          lineNumber: entry.lineNumber,
-          text: entry.text,
-          isMatch: entry.id === match.id,
-        })),
-    }))
+    .map((match) => {
+      const matchLine = Number(match.lineNumber)
+      return {
+        id: match.id,
+        file: match.file,
+        lineNumber: match.lineNumber,
+        text: match.text,
+        previewLines: entries
+          .filter((entry) => {
+            if (entry.file !== match.file) return false
+            const entryLine = Number(entry.lineNumber)
+            return entryLine >= matchLine - window.before && entryLine <= matchLine + window.after
+          })
+          .map((entry) => ({
+            id: entry.id,
+            lineNumber: entry.lineNumber,
+            text: entry.text,
+            isMatch: entry.isMatch,
+          })),
+      }
+    })
+}
+
+export function buildGrepResultFromDisplay(
+  parsedArgs: unknown,
+  display: GrepToolDisplayMeta
+): GrepResult | null {
+  const args = isPlainObject(parsedArgs) ? parsedArgs : {}
+  const flags = {
+    ...(display.truncated ? { truncated: true } : {}),
+    ...(display.display_limited ? { displayLimited: true } : {}),
+  }
+
+  if (display.no_matches) {
+    if (display.num_files > 0 || display.num_matches > 0) return null
+    return { ...FOUND_NOTHING, ...flags }
+  }
+
+  switch (display.mode) {
+    case 'files_with_matches': {
+      const filenames = display.filenames ? [...display.filenames] : []
+      if (display.num_files > 0 && filenames.length === 0 && !display.display_limited) {
+        return null
+      }
+      return {
+        ...NO_RESULT,
+        numFiles: display.num_files,
+        filenames,
+        ...flags,
+      }
+    }
+    case 'count': {
+      const countEntries = (display.counts ?? []).map((item, index) => ({
+        id: `${index}-${item.file}`,
+        file: item.file,
+        count: item.count,
+      }))
+      if (
+        (display.num_files > 0 || display.num_matches > 0) &&
+        countEntries.length === 0 &&
+        !display.display_limited
+      ) {
+        return null
+      }
+      return {
+        ...NO_RESULT,
+        numFiles: display.num_files,
+        numMatches: display.num_matches,
+        countEntries,
+        ...flags,
+      }
+    }
+    case 'content': {
+      // When the backend omitted ambiguous content lines, return null so callers can fall back.
+      if (!display.matches || display.matches.length === 0) return null
+      const entries: ParsedGrepContentLine[] = display.matches.map((item, index) => ({
+        id: `${index}-${item.file}-${item.line}`,
+        file: item.file,
+        lineNumber: String(item.line),
+        text: item.text,
+        isMatch: item.is_match === true,
+      }))
+      const contentMatches = buildGrepContentMatches(entries, args)
+      if (contentMatches.length === 0 && display.num_matches > 0) return null
+      return {
+        ...NO_RESULT,
+        numFiles: display.num_files,
+        numMatches: display.num_matches,
+        contentMatches,
+        ...flags,
+      }
+    }
+  }
 }
 
 function parseGrepCountLine(line: string, index: number): FriendlyGrepCount {
@@ -223,7 +322,11 @@ export function parseGrepResult(parsedArgs: unknown, text: string): GrepResult |
 }
 
 /** The Grep card's view of a call; result is null until a result arrives, or for a failure. */
-export function buildGrepView(parsedArgs: unknown, result: GrepResult | null): FriendlyGrepView {
+export function buildGrepView(
+  parsedArgs: unknown,
+  result: GrepResult | null,
+  modeOverride?: FriendlyGrepMode
+): FriendlyGrepView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
   return {
     kind: 'grep',
@@ -232,7 +335,7 @@ export function buildGrepView(parsedArgs: unknown, result: GrepResult | null): F
     path: getStringField(args, ['path']).trim(),
     glob: getStringField(args, ['glob']).trim(),
     type: getStringField(args, ['type']).trim(),
-    mode: grepMode(args),
+    mode: modeOverride ?? grepMode(args),
     caseInsensitive: getBooleanField(args, ['-i']),
     multiline: getBooleanField(args, ['multiline']),
     headLimit: getStringField(args, ['head_limit']).trim(),

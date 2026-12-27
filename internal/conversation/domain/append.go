@@ -16,19 +16,35 @@ func (v WriteView) Append(expected kernel.Seq, lease *kernel.LeaseRef, entries [
 	return v.AppendNumbered(expected, lease, entries, points, nil)
 }
 
-// CountNodes is how many message numbers an append of entries takes.
-func CountNodes(entries []wire.Entry) int {
-	n := 0
-	for _, e := range entries {
-		if _, ok := e.(wire.Node); ok {
-			n++
+// StampNos writes store-allocated message numbers onto committed node entries
+// and onto the MessageCommitted fact (if present) in node order.
+func StampNos(committed []wire.Committed, facts []wire.Fact, nos []int64) {
+	if len(nos) == 0 {
+		return
+	}
+	ni := 0
+	for i := range committed {
+		if _, ok := committed[i].Entry.(wire.Node); ok && ni < len(nos) {
+			committed[i].No = nos[ni]
+			ni++
 		}
 	}
-	return n
+	for i := range facts {
+		m, ok := facts[i].(wire.MessageCommitted)
+		if !ok {
+			continue
+		}
+		for j := range m.Nodes {
+			if j < len(nos) {
+				m.Nodes[j].No = nos[j]
+			}
+		}
+		facts[i] = m
+	}
 }
 
 // AppendNumbered is Append with nos, the message numbers the store
-// allocated, given to the nodes in order (CountNodes of them).
+// allocated, given to the nodes in order.
 func (v WriteView) AppendNumbered(expected kernel.Seq, lease *kernel.LeaseRef, entries []wire.Entry, points []PathPoint, nos []int64) (WriteView, []wire.Committed, []wire.Fact, error) {
 	if v.Deleted {
 		return v, nil, nil, ErrBranchDeleted

@@ -276,7 +276,8 @@ func testTaskDelegatedAndIndependentSubagents(t *testing.T, f *runFx) {
 	c2Start := startOf(child2)
 	c2Start.Label = domain.Label{Tool: "Agent", Call: "spawn-2"}
 	if err := f.db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
-		return f.svc.AdmitRunIn(ctx, f.st.Bind(tx), child2, c2Start)
+		_, err := f.svc.AdmitRunIn(ctx, f.st.Bind(tx), child2, c2Start)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +312,8 @@ func testTaskDelegatedAndIndependentSubagents(t *testing.T, f *runFx) {
 	sibStart := startOf(sibChild)
 	sibStart.Label = domain.Label{Tool: "Agent", Call: "spawn-sib"}
 	if err := f.db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
-		return f.svc.AdmitRunIn(ctx, f.st.Bind(tx), sibChild, sibStart)
+		_, err := f.svc.AdmitRunIn(ctx, f.st.Bind(tx), sibChild, sibStart)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

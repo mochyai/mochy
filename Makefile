@@ -22,7 +22,7 @@
 #                          the server's S3 smoke test fail when docker cannot run
 #                          one; without it they skip, and blob/s3's fake-S3 cases
 #                          still run
-#   MOCHY_REQUIRE_DOCKER=1 execenv/docker's contract and process cases fail when
+#   MOCHY_REQUIRE_DOCKER=1 environment/sandbox/docker's contract and process cases fail when
 #                          no Docker daemon answers; without it they skip, and its
 #                          unit cases on a fake client still run
 
@@ -153,7 +153,7 @@ verify-e2e:
 	$(SKIPCHECK) go test -race -count=1 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e ./internal/e2e/...
 
 # Repetition is a check, not a retry: the first failure fails the command.
-FLAKE_PKGS := ./internal/tools/app ./internal/execenv/fake ./internal/execenv/docker \
+FLAKE_PKGS := ./internal/tools/app ./internal/execenv/fake ./internal/environment/sandbox/docker \
 	./internal/run/app ./internal/run/app/loop ./internal/run/sse ./internal/host/wire \
 	./internal/work/app ./internal/machine/app ./internal/machine/execenv \
 	./internal/execution/data ./internal/activity/data ./internal/conversation/data \

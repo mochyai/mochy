@@ -10,8 +10,8 @@ import (
 )
 
 func (c *call) delay(p domain.RetryPolicy, n int) time.Duration {
-	if c.r.opts.backoff != nil {
-		return c.r.opts.backoff(n)
+	if c.r.opts.Backoff != nil {
+		return c.r.opts.Backoff(n)
 	}
 	return p.Delay(n)
 }
@@ -22,7 +22,7 @@ func (c *call) restoreInner(saved *domain.RouteState) error {
 		c.inner = nil
 		return nil
 	}
-	in := &domain.RouteCursor{Candidates: pub.Group.Candidates, Failures: c.Failures, Policy: c.r.opts.system.entry(pub.Channel).group.policy}
+	in := &domain.RouteCursor{Candidates: pub.Group.Candidates, Failures: c.Failures, Policy: c.r.opts.System.GroupPolicy(pub.Channel)}
 	var state *domain.RouteState
 	if saved != nil && !saved.Switch && pub.Matches(saved.Channel) && saved.Inner != nil && saved.Inner.Model == pub.Group.Model {
 		state = &domain.RouteState{Model: saved.Model, Run: saved.Run, Admit: saved.Admit, Channel: saved.Inner.Channel, Failed: saved.Inner.Failed}
@@ -35,7 +35,7 @@ func (c *call) restoreInner(saved *domain.RouteState) error {
 	if state == nil || !in.Candidates[in.At].Matches(state.Channel) {
 		c.claimed = false
 	}
-	now := c.r.opts.clock.Now()
+	now := c.r.opts.Clock.Now()
 	in.Enter(now, false)
 	if c.spec.AllowSalvage && c.spec.Run != "" && saved != nil && saved.Run == c.spec.Run && !saved.Switch && pub.Matches(saved.Channel) &&
 		saved.Inner != nil && saved.Inner.Model == pub.Group.Model &&
@@ -56,7 +56,7 @@ func (c *call) next(ctx context.Context, streaming bool) (domain.Candidate, erro
 		c.slowNotified = false
 		if c.inner != nil {
 			c.logicalID = ""
-			c.innerStarted = c.r.opts.clock.Now()
+			c.innerStarted = c.r.opts.Clock.Now()
 		}
 	}
 	if c.innerPending {
@@ -127,7 +127,7 @@ func (c *call) judgeSource(leaf domain.Candidate, f domain.Failure, now time.Tim
 	// The public channel retains the failure across source changes.
 	c.HadFailure = c.HadFailure || in.HadFailure
 	if d.Inline {
-		c.media.refuse(leaf.Channel)
+		c.media.Refuse(leaf.Channel)
 	}
 	if d.Verdict == domain.End {
 		c.verdict = d
@@ -179,10 +179,5 @@ func (c *call) sourceID(pub, leaf domain.Candidate) string {
 	if leaf.Channel == "" || leaf.Channel == pub.Channel {
 		return ""
 	}
-	if pe := c.r.opts.system.entry(pub.Channel); pe != nil && pe.group != nil {
-		if se := pe.group.sources.entry(leaf.Channel); se != nil {
-			return se.ID
-		}
-	}
-	return string(leaf.Channel)
+	return c.r.opts.System.GroupSourceID(pub.Channel, leaf.Channel)
 }

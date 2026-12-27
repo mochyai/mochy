@@ -2,13 +2,16 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // Profiles holds the account profile use cases. The deployment is the
@@ -61,7 +64,12 @@ func (u *Profiles) SetAvatar(ctx context.Context, p kernel.Principal, contentTyp
 		err = u.accounts.Save(ctx, acc, ver, ev)
 	}
 	if err != nil {
-		u.dropFile(ctx, acc.Owner(), added)
+		// When the commit outcome is unknown the account row may already point
+		// at added, so leave the new blob intact rather than creating a broken
+		// avatar reference.
+		if !errors.Is(err, store.ErrCommitUnknown) {
+			u.dropFile(ctx, acc.Owner(), added)
+		}
 		return fmt.Errorf("identity/app: set avatar: %w", err)
 	}
 	u.dropFile(ctx, acc.Owner(), old)
@@ -106,20 +114,24 @@ func (u *Profiles) Avatar(ctx context.Context, ref domain.SubjectRef) (io.ReadCl
 func (u *Profiles) fill(ctx context.Context, acc domain.Account, ver uint64, c identity.ProfileClaims) {
 	ev, changed := acc.FillName(c.DisplayName)
 	var added domain.AvatarRef
-	if pic := c.Picture; pic != nil && acc.Avatar().Kind == domain.AvatarNone &&
-		domain.CheckAvatar(pic.ContentType, int64(len(pic.Data)), domain.DefaultAvatarPolicy) == nil {
-		a, picEv, err := u.putAvatar(ctx, &acc, pic.ContentType, pic.Data)
-		if err != nil {
-			u.log.WarnContext(ctx, "identity: store the login's avatar", "owner", acc.Owner(), "err", err)
-		} else {
-			added, ev, changed = a, picEv, true
+	if pic := c.Picture; pic != nil && acc.Avatar().Kind == domain.AvatarNone {
+		ct := http.DetectContentType(pic.Data)
+		if domain.CheckAvatar(ct, int64(len(pic.Data)), domain.DefaultAvatarPolicy) == nil {
+			a, picEv, err := u.putAvatar(ctx, &acc, ct, pic.Data)
+			if err != nil {
+				u.log.WarnContext(ctx, "identity: store the login's avatar", "owner", acc.Owner(), "err", err)
+			} else {
+				added, ev, changed = a, picEv, true
+			}
 		}
 	}
 	if !changed {
 		return
 	}
 	if err := u.accounts.Save(ctx, acc, ver, ev); err != nil {
-		u.dropFile(ctx, acc.Owner(), added)
+		if !errors.Is(err, store.ErrCommitUnknown) {
+			u.dropFile(ctx, acc.Owner(), added)
+		}
 		u.log.WarnContext(ctx, "identity: fill the profile at login", "owner", acc.Owner(), "err", err)
 	}
 }

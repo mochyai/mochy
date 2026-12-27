@@ -7,7 +7,11 @@ import type { Conversation, Message } from '@/features/chat/types'
 import type { SessionMessagesResponse, TreeActivity } from '@/features/chat/wire'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { fetchActivityTree } from '@/features/chat/api/activityApi'
-import { fetchConversationTree } from '@/features/chat/api/chatApi'
+import {
+  fetchConversationMap,
+  fetchSessionMessages,
+  type ConversationMapFetchResult,
+} from '@/features/chat/api/chatApi'
 import { nativeRow } from '@/features/chat/__tests__/nativeRowFixture'
 import { mapSessionMessages } from '@/features/chat/mappers/sessionMappers'
 import { useModelCatalogStore } from '@/features/provider/stores/modelCatalogStore'
@@ -22,17 +26,20 @@ vi.mock('./ConversationMap.vue', async (importOriginal) => {
   return importOriginal()
 })
 vi.mock('@/features/chat', () => ({
-  useModelManagement: () => ({ models: ref([]) }),
+  useModelManagement: () => ({ models: ref([{ id: 'test-model', name: 'Test' }]) }),
 }))
 vi.mock('@/features/chat/api/activityApi', () => ({ fetchActivityTree: vi.fn() }))
-vi.mock('@/features/chat/api/chatApi', () => ({ fetchConversationTree: vi.fn() }))
+vi.mock('@/features/chat/api/chatApi', () => ({
+  fetchConversationMap: vi.fn(),
+  fetchSessionMessages: vi.fn(),
+}))
 vi.mock('@/features/agent/composables/useAgentSession', () => ({
   useAgentSession: () => ({
     ready: ref(true),
     loading: ref(false),
     loadError: ref(''),
     mode: ref('agent'),
-    draft: ref({ model: '', tools: [], skills: [], thinking: 'high', imageModel: '' }),
+    draft: ref({ model: 'test-model', tools: [], skills: [], thinking: 'high', imageModel: '' }),
     activeId: ref(''),
     activeSaved: ref(undefined),
     activeInstruction: ref(''),
@@ -58,9 +65,11 @@ vi.mock('@/features/agent/composables/useAgentSession', () => ({
 
 enableAutoUnmount(afterEach)
 const checkActivity = vi.mocked(fetchActivityTree)
-const fetchTree = vi.mocked(fetchConversationTree)
+const fetchTree = vi.mocked(fetchConversationMap)
+const fetchBranch = vi.mocked(fetchSessionMessages)
 const conversation: Conversation = { id: 'child', title: 'Explore', updatedAt: 1, unreadCount: 0 }
-const persisted = (count: number): SessionMessagesResponse => ({
+const persisted = (count: number): ConversationMapFetchResult => ({
+  kind: 'rows',
   messages: Array.from({ length: count }, (_, i) =>
     nativeRow({
       no: i + 1,
@@ -71,6 +80,10 @@ const persisted = (count: number): SessionMessagesResponse => ({
       created_at: `2026-10-21T00:00:0${i}Z`,
     })
   ),
+})
+const persistedRows = (rows: SessionMessagesResponse['messages']): ConversationMapFetchResult => ({
+  kind: 'rows',
+  messages: rows,
 })
 const activity = (version: number, running: boolean): TreeActivity => {
   const run = {
@@ -99,8 +112,8 @@ const activity = (version: number, running: boolean): TreeActivity => {
   }
 }
 const deferred = () => {
-  let resolve!: (value: SessionMessagesResponse) => void
-  const promise = new Promise<SessionMessagesResponse>((done) => (resolve = done))
+  let resolve!: (value: ConversationMapFetchResult) => void
+  const promise = new Promise<ConversationMapFetchResult>((done) => (resolve = done))
   return { promise, resolve }
 }
 
@@ -110,8 +123,9 @@ const MapStub = defineComponent({
     nodes: { type: Array, default: () => [] },
     activeMessageId: { type: String, default: '' },
     liveText: { type: Function, default: undefined },
+    beforeClose: { type: Function, default: undefined },
   },
-  emits: ['visibility'],
+  emits: ['visibility', 'closed', 'error'],
   setup(_, { emit, expose }) {
     expose({
       open: async () => {
@@ -135,10 +149,17 @@ const SaveDialogStub = defineComponent({
 
 const showNotice = vi.fn()
 const clearNotice = vi.fn()
+const setComposerText = vi.fn()
 const ChatCardStub = defineComponent({
   props: { headerNotice: { type: Object, default: null } },
   setup(_, { slots, expose }) {
-    expose({ canShare: () => false, startShare: () => {}, showNotice, clearNotice })
+    expose({
+      canShare: () => false,
+      startShare: () => {},
+      showNotice,
+      clearNotice,
+      setComposerText,
+    })
     return () => h('div', [slots['header-actions']?.(), slots.overlay?.()])
   },
 })
@@ -185,9 +206,11 @@ describe('AgentChatCard conversation map sync', () => {
     vi.useFakeTimers()
     setActivePinia(createPinia())
     fetchTree.mockReset()
+    fetchBranch.mockReset()
     open.mockClear()
     showNotice.mockClear()
     clearNotice.mockClear()
+    setComposerText.mockClear()
   })
   afterEach(() => vi.useRealTimers())
 
@@ -306,12 +329,15 @@ describe('AgentChatCard conversation map sync', () => {
     }
     store.applyActivities({ root: sibling(1, true) })
     checkActivity.mockResolvedValue({ root: sibling(2, false) })
-    fetchTree.mockResolvedValueOnce(persisted(2)).mockResolvedValue({
-      messages: [
-        ...persisted(2).messages,
-        nativeRow({ no: 3, parent_no: 1, role: 'assistant', text: '分叉', branch_id: 'other' }),
-      ],
-    })
+    fetchTree
+      .mockResolvedValueOnce(persisted(2))
+      .mockResolvedValue(
+        persistedRows([
+          ...(persisted(2) as { kind: 'rows'; messages: SessionMessagesResponse['messages'] })
+            .messages,
+          nativeRow({ no: 3, parent_no: 1, role: 'assistant', text: '分叉', branch_id: 'other' }),
+        ])
+      )
     const w = setup({ conversation: { ...conversation, treeId: 'root' } })
     await toggle(w).trigger('click')
     await flush()
@@ -657,7 +683,7 @@ describe('AgentChatCard conversation map sync', () => {
       speakerModel: 'sonnet',
       replyRun: 'run-1',
     }
-    fetchTree.mockResolvedValue({ messages: rows })
+    fetchTree.mockResolvedValue(persistedRows(rows))
     const w = setup({ isRunning: true, messages: [...history, streaming] })
     await toggle(w).trigger('click')
     await flush()
@@ -700,7 +726,7 @@ describe('AgentChatCard conversation map sync', () => {
       speakerModel: 'sonnet',
       replyRun: 'run-1',
     }
-    fetchTree.mockResolvedValue({ messages: rows })
+    fetchTree.mockResolvedValue(persistedRows(rows))
     const w = setup({ isRunning: true, messages: [...history, streaming] })
     await toggle(w).trigger('click')
     await flush()
@@ -757,7 +783,7 @@ describe('AgentChatCard conversation map sync', () => {
       speakerModel: 'sonnet',
       replyRun: 'run-1',
     }
-    fetchTree.mockResolvedValue({ messages: rowsRunning })
+    fetchTree.mockResolvedValue(persistedRows(rowsRunning))
     const w = setup({ isRunning: true, messages: [...history, streaming] })
     await toggle(w).trigger('click')
     await flush()
@@ -776,7 +802,7 @@ describe('AgentChatCard conversation map sync', () => {
         origin: { model: 'mdl_1', run: 'run-1' },
       }),
     ]
-    fetchTree.mockResolvedValue({ messages: rowsFinished })
+    fetchTree.mockResolvedValue(persistedRows(rowsFinished))
     const doneRun = {
       run_id: 'run-1',
       session_id: 'child',
@@ -808,5 +834,358 @@ describe('AgentChatCard conversation map sync', () => {
     })
     await flush(100)
     expect(w.findComponent(MapStub).props('activeMessageId')).toBe('reply-1:tc:c1')
+  })
+
+  it('hydrates compact map targets lazily: zero fetch on leaf click, full branch hydration on mid-branch, fork, and retry', async () => {
+    const fullPrompt = '完整用户输入内容'.repeat(80)
+    fetchTree.mockResolvedValue({
+      kind: 'map',
+      treeId: 'child',
+      nodes: [
+        {
+          no: 1,
+          parent_no: 0,
+          anchor_no: 1,
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:00Z',
+          role: 'user',
+          preview: fullPrompt.slice(0, 400),
+          truncated: true,
+          has_text: true,
+          has_images: true,
+        },
+        {
+          no: 2,
+          parent_no: 1,
+          anchor_no: 2,
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:01Z',
+          role: 'assistant',
+          preview: '回复',
+          has_text: true,
+        },
+      ],
+    })
+    const branchRows: SessionMessagesResponse = {
+      messages: [
+        nativeRow({
+          no: 1,
+          parent_no: 0,
+          role: 'user',
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:00Z',
+          parts: [
+            { t: 'text', text: fullPrompt },
+            { t: 'image', key: 'img-1', mime: 'image/png', url: 'https://img/1' },
+          ],
+        }),
+        nativeRow({
+          no: 2,
+          parent_no: 1,
+          role: 'assistant',
+          text: '回复',
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:01Z',
+        }),
+      ],
+    }
+    fetchBranch.mockResolvedValue(branchRows)
+
+    const w = setup()
+    await toggle(w).trigger('click')
+    await flush()
+    expect(nodeIds(w)).toEqual(['child-1', 'child-2'])
+
+    const beforeClose = w.findComponent(MapStub).props('beforeClose') as (
+      id: string,
+      action: { type: 'fork' | 'retry'; nodeId: string; text?: string } | undefined,
+      signal: AbortSignal
+    ) => Promise<boolean>
+
+    // Leaf click switches branch directly without fetching branch messages.
+    await expect(beforeClose('child-2', undefined, new AbortController().signal)).resolves.toBe(
+      true
+    )
+    expect(fetchBranch).not.toHaveBeenCalled()
+    expect(w.emitted('switch-branch')?.at(-1)).toEqual(['child'])
+
+    // Mid-branch click hydrates single branch and slices to anchor 1.
+    await expect(beforeClose('child-1', undefined, new AbortController().signal)).resolves.toBe(
+      true
+    )
+    expect(fetchBranch).toHaveBeenCalledTimes(1)
+    const midTarget = w.emitted('map-target')?.at(-1)?.[0] as {
+      messages: Message[]
+      anchor?: number
+      branch: boolean
+    }
+    expect(midTarget.anchor).toBe(1)
+    expect(midTarget.branch).toBe(true)
+    expect(midTarget.messages.map((m) => m.dbId)).toEqual([1])
+
+    // Fork hydrates original user message and fills composer with full prompt + attachments.
+    await expect(
+      beforeClose(
+        'child-1',
+        { type: 'fork', nodeId: 'child-1', text: fullPrompt.slice(0, 400) },
+        new AbortController().signal
+      )
+    ).resolves.toBe(true)
+    expect(setComposerText).toHaveBeenCalledWith(
+      fullPrompt,
+      expect.arrayContaining([expect.objectContaining({ url: 'https://img/1' })])
+    )
+
+    // Retry hydrates once in beforeClose and emits regenerate on map close.
+    await expect(
+      beforeClose('child-1', { type: 'retry', nodeId: 'child-2' }, new AbortController().signal)
+    ).resolves.toBe(true)
+    w.findComponent(MapStub).vm.$emit('closed')
+    await flush()
+    expect(w.emitted('regenerate')?.at(-1)?.[0]).toMatchObject({ messageId: 'child-2' })
+
+    // Hydration failure shows notice and returns false so the map stays open.
+    fetchBranch.mockRejectedValueOnce(new Error('network'))
+    await expect(beforeClose('child-1', undefined, new AbortController().signal)).resolves.toBe(
+      false
+    )
+    expect(showNotice).toHaveBeenCalledWith({
+      kind: 'error',
+      message: '加载目标分支失败，请重试',
+    })
+  })
+
+  it('single-fetches cross-branch retry, rejects missing endMessageId, and ignores aborted hydration', async () => {
+    fetchTree.mockResolvedValue({
+      kind: 'map',
+      treeId: 'root',
+      nodes: [
+        {
+          no: 1,
+          parent_no: 0,
+          anchor_no: 1,
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:00Z',
+          role: 'user',
+          preview: '问题',
+          has_text: true,
+        },
+        {
+          no: 2,
+          parent_no: 1,
+          anchor_no: 2,
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:01Z',
+          role: 'assistant',
+          preview: '主分支回复',
+          has_text: true,
+        },
+        {
+          no: 3,
+          parent_no: 1,
+          anchor_no: 3,
+          branch_id: 'fork-branch',
+          created_at: '2026-10-21T00:00:02Z',
+          role: 'assistant',
+          preview: '分叉回复',
+          has_text: true,
+        },
+      ],
+    })
+    fetchBranch.mockResolvedValue({
+      messages: [
+        nativeRow({
+          no: 1,
+          parent_no: 0,
+          role: 'user',
+          text: '问题',
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:00Z',
+        }),
+        nativeRow({
+          no: 3,
+          parent_no: 1,
+          role: 'assistant',
+          text: '分叉回复',
+          branch_id: 'fork-branch',
+          created_at: '2026-10-21T00:00:02Z',
+        }),
+      ],
+    })
+
+    const w = setup()
+    await toggle(w).trigger('click')
+    await flush()
+
+    const beforeClose = w.findComponent(MapStub).props('beforeClose') as (
+      id: string,
+      action: { type: 'fork' | 'retry'; nodeId: string; text?: string } | undefined,
+      signal: AbortSignal
+    ) => Promise<boolean>
+
+    // Cross-branch retry: source lives on 'fork-branch', parent lives on 'child'.
+    // Must fetch ONLY 'fork-branch' once and slice both snapshots from it.
+    await expect(
+      beforeClose('child-1', { type: 'retry', nodeId: 'child-3' }, new AbortController().signal)
+    ).resolves.toBe(true)
+    expect(fetchBranch).toHaveBeenCalledTimes(1)
+    expect(fetchBranch).toHaveBeenCalledWith('fork-branch', { signal: expect.any(AbortSignal) })
+    const parentTarget = w.emitted('map-target')?.at(-1)?.[0] as { messages: Message[] }
+    expect(parentTarget.messages.map((m) => m.dbId)).toEqual([1])
+
+    w.findComponent(MapStub).vm.$emit('closed')
+    await flush()
+    const retryTarget = w.emitted('map-target')?.at(-1)?.[0] as {
+      sessionId: string
+      messages: Message[]
+    }
+    expect(retryTarget.sessionId).toBe('fork-branch')
+    expect(retryTarget.messages.map((m) => m.dbId)).toEqual([1, 3])
+    expect(w.emitted('regenerate')?.at(-1)?.[0]).toMatchObject({ messageId: 'child-3' })
+
+    // Missing endMessageId in fetched branch history must abort cleanly with error notice.
+    showNotice.mockClear()
+    const prevTargets = w.emitted('map-target')?.length ?? 0
+    fetchBranch.mockResolvedValueOnce({ messages: [] })
+    await expect(beforeClose('child-1', undefined, new AbortController().signal)).resolves.toBe(
+      false
+    )
+    expect(w.emitted('map-target')?.length ?? 0).toBe(prevTargets)
+    expect(showNotice).toHaveBeenCalledWith({
+      kind: 'error',
+      message: '加载目标分支失败，请重试',
+    })
+
+    // Cancelled/replaced preparation (aborted signal) returns false silently without side effects.
+    showNotice.mockClear()
+    let resolveInFlight!: (v: SessionMessagesResponse) => void
+    fetchBranch.mockReturnValueOnce(
+      new Promise<SessionMessagesResponse>((resolve) => {
+        resolveInFlight = resolve
+      })
+    )
+    const ctrl = new AbortController()
+    const pending = beforeClose('child-1', undefined, ctrl.signal)
+    ctrl.abort()
+    resolveInFlight({ messages: [] })
+    await expect(pending).resolves.toBe(false)
+    expect(w.emitted('map-target')?.length ?? 0).toBe(prevTargets)
+    expect(showNotice).not.toHaveBeenCalled()
+
+    // Cancelling a prepared retry before close animation completes must NOT emit regenerate.
+    const prevRegen = w.emitted('regenerate')?.length ?? 0
+    const retryCtrl = new AbortController()
+    await expect(
+      beforeClose('child-1', { type: 'retry', nodeId: 'child-3' }, retryCtrl.signal)
+    ).resolves.toBe(true)
+    retryCtrl.abort()
+    w.findComponent(MapStub).vm.$emit('closed')
+    await flush()
+    expect(w.emitted('regenerate')?.length ?? 0).toBe(prevRegen)
+
+    // Unexpected map error event surfaces a user-facing error notice.
+    showNotice.mockClear()
+    w.findComponent(MapStub).vm.$emit('error', '加载目标分支失败，请重试')
+    expect(showNotice).toHaveBeenCalledWith({
+      kind: 'error',
+      message: '加载目标分支失败，请重试',
+    })
+  })
+
+  it('forks the original user turn accurately when a hidden notice follows it', async () => {
+    const userPrompt = '原始提问全文'
+    fetchTree.mockResolvedValue({
+      kind: 'map',
+      treeId: 'child',
+      nodes: [
+        {
+          no: 1,
+          parent_no: 0,
+          anchor_no: 1,
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:00Z',
+          role: 'user',
+          preview: userPrompt,
+          has_text: true,
+        },
+        {
+          no: 2,
+          parent_no: 1,
+          anchor_no: 2,
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:01Z',
+          role: 'user',
+          notice: true,
+          preview: 'task finished',
+          has_text: true,
+        },
+        {
+          no: 3,
+          parent_no: 2,
+          anchor_no: 3,
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:02Z',
+          role: 'assistant',
+          preview: '答复',
+          has_text: true,
+        },
+      ],
+    })
+    fetchBranch.mockResolvedValue({
+      messages: [
+        nativeRow({
+          no: 1,
+          parent_no: 0,
+          role: 'user',
+          text: userPrompt,
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:00Z',
+        }),
+        nativeRow({
+          no: 2,
+          parent_no: 1,
+          role: 'user',
+          text: 'task finished',
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:01Z',
+          view: { notice: true },
+        }),
+        nativeRow({
+          no: 3,
+          parent_no: 2,
+          role: 'assistant',
+          text: '答复',
+          branch_id: 'child',
+          created_at: '2026-10-21T00:00:02Z',
+        }),
+      ],
+    })
+
+    const w = setup()
+    await toggle(w).trigger('click')
+    await flush()
+
+    const beforeClose = w.findComponent(MapStub).props('beforeClose') as (
+      id: string,
+      action: { type: 'fork' | 'retry'; nodeId: string; text?: string } | undefined,
+      signal: AbortSignal
+    ) => Promise<boolean>
+
+    await expect(
+      beforeClose(
+        '',
+        { type: 'fork', nodeId: 'child-1', text: userPrompt },
+        new AbortController().signal
+      )
+    ).resolves.toBe(true)
+    const forkTarget = w.emitted('map-target')?.at(-1)?.[0] as {
+      messages: Message[]
+      anchor?: number
+      branch: boolean
+    }
+    expect(forkTarget.messages).toEqual([])
+    expect(forkTarget.anchor).toBeUndefined()
+    expect(forkTarget.branch).toBe(true)
+    expect(setComposerText).toHaveBeenCalledWith(userPrompt, [])
   })
 })

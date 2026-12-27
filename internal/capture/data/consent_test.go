@@ -14,14 +14,13 @@ import (
 	capturedata "github.com/mochyai/mochy/internal/capture/data"
 	"github.com/mochyai/mochy/internal/capture/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func TestMigrationParity(t *testing.T) {
-	storetest.CheckMigrationParity(t, []store.Migrations{capturedata.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{capturedata.Migrations()})
 }
 
 func TestConsent(t *testing.T) {

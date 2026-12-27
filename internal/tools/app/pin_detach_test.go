@@ -138,6 +138,14 @@ func (m pinTestMachines) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*
 	return out, nil
 }
 
+func (m pinTestMachines) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+
+func (m pinTestMachines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
+}
+
 type pinTestStatus struct{}
 
 func (pinTestStatus) GetStatus(_ context.Context, o kernel.OwnerID, id kernel.MachineID) (machinedomain.StatusView, error) {
@@ -220,7 +228,7 @@ func newPinEnv(t *testing.T) (*pinTestBranches, *envapp.ResolveWorld, *memFS, *m
 	}}
 	rw, err := envapp.NewResolveWorld(
 		envapp.Repos{Branches: branches, Defaults: pinTestDefaults{}},
-		envapp.Worlds{envapp.MachineProvider: prov},
+		envapp.Worlds{envapp.MachineProvider: execenv.Driver{Provisioner: prov}},
 		envapp.SandboxPlan{},
 		pinTestMachines{"mA": "o1", "mB": "o1"},
 		pinTestStatus{},
@@ -450,7 +458,7 @@ func TestCloudPullPinWorldFailureAbortsForeground(t *testing.T) {
 		}}
 		rw, err := envapp.NewResolveWorld(
 			envapp.Repos{Branches: branches, Defaults: pinTestDefaults{def: "mA"}},
-			envapp.Worlds{envapp.MachineProvider: prov},
+			envapp.Worlds{envapp.MachineProvider: execenv.Driver{Provisioner: prov}},
 			envapp.SandboxPlan{},
 			pinTestMachines{"mA": "o1"},
 			pinTestStatus{},

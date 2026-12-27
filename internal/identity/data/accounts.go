@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/identity/app"
 	"github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -46,6 +45,7 @@ func (a *Accounts) get(ctx context.Context, stmt string, args ...any) (domain.Ac
 		ver int64
 	)
 	err := a.db.Read(ctx, func(_ context.Context, rh store.Snapshot) error {
+		s, ver = domain.AccountSnapshot{}, 0
 		q := query.Of(rh)
 
 		return q.QueryRow(stmt, args...).Scan(&s.Ref.Issuer, &s.Ref.Subject, &s.Owner,
@@ -79,6 +79,7 @@ func (a *Accounts) Names(ctx context.Context, owners []kernel.OwnerID) (map[kern
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?, ", len(owners)), ", ")
 	err := a.db.Read(ctx, func(_ context.Context, rh store.Snapshot) error {
+		out = make(map[kernel.OwnerID]app.Entry, len(owners))
 		rows, err := query.Of(rh).Query(`SELECT owner, subject, display_name FROM identity_accounts WHERE owner IN (`+marks+`)`, args...)
 		if err != nil {
 			return err
@@ -143,11 +144,11 @@ func (a *Accounts) Save(ctx context.Context, acc domain.Account, expectedVersion
 			}
 			return err
 		}
-		b, err := actdomain.PrefHint{Owner: s.Owner, Topic: HintTopic}.Encode()
+		b, err := kernel.PrefHint{Owner: s.Owner, Topic: HintTopic}.Encode()
 		if err != nil {
 			return err
 		}
-		return a.db.Hints().Publish(tx, actdomain.PrefTopic, b)
+		return a.db.Hints().Publish(tx, kernel.PrefTopic, b)
 	})
 	if err != nil {
 		return fmt.Errorf("identity/data: save account: %w", err)

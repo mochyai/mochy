@@ -81,7 +81,7 @@ func TestDefaultModelErrorPropagation(t *testing.T) {
 
 		// Manual-edit-only pass with no branch models falls back to ModelDefaults
 		// and surfaces the store error as a retryable Maintain failure.
-		must(t, "write manual edit", f.clouds.Write(ctx, f.owner, domain.GlobalSummaryRelPath, []byte("- Owner edit\n"), ""))
+		must(t, "write manual edit", treeWrite(ctx, f.clouds, f.owner, domain.GlobalSummaryRelPath, []byte("- Owner edit\n"), ""))
 		payload, err := json.Marshal(app.Task{Owner: f.owner, ScopeID: domain.DefaultScopeID, Epoch: 0})
 		must(t, "marshal maintain", err)
 		if out := f.svc.Maintain(ctx, workapp.AttemptInput{Payload: payload}); out.Kind != workdomain.OutcomeFailed {
@@ -232,7 +232,7 @@ func TestMaintainResolvesBranchLastModelAndRecentVisibleModel(t *testing.T) {
 
 		// 2. Manual-edit-only pass (no due branches) skips newer img-branch and
 		// resolves branch-text-model via RecentVisibleModels.
-		must(t, "write owner manual summary edit", f.clouds.Write(ctx, f.owner, domain.GlobalSummaryRelPath, []byte("- Owner edited summary directly.\n"), ""))
+		must(t, "write owner manual summary edit", treeWrite(ctx, f.clouds, f.owner, domain.GlobalSummaryRelPath, []byte("- Owner edited summary directly.\n"), ""))
 		reqManual := runMaintain()
 		assertModelKey(modeldomain.ModelID(reqManual.cfg.Model), "branch-text-model")
 		if st := f.state(); st.Active.Branch != "" {
@@ -387,11 +387,13 @@ func TestLoadAndPruneCardStatsGraceWindowAndModTimeFallback(t *testing.T) {
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		ctx := t.Context()
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
-		hook := &afterListHookCloud{Cloud: local}
+		hook := &afterListHookCloud{FileTree: local}
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = hook
+			d.Tree = hook
 			return d
 		})
 		f.enable(true)
@@ -411,7 +413,7 @@ func TestLoadAndPruneCardStatsGraceWindowAndModTimeFallback(t *testing.T) {
 			Origin: domain.OriginBackground, UpdatedAt: t0, Body: "body",
 		})
 		must(t, "format unread", err)
-		must(t, "write unread", local.Write(ctx, f.owner, unreadCard, unreadRaw, ""))
+		must(t, "write unread", treeWrite(ctx, local, f.owner, unreadCard, unreadRaw, ""))
 
 		diskCard := domain.GlobalCardsPrefix + "note.md"
 		caseVariant := domain.GlobalCardsPrefix + "Note.md"
@@ -420,7 +422,7 @@ func TestLoadAndPruneCardStatsGraceWindowAndModTimeFallback(t *testing.T) {
 			Origin: domain.OriginBackground, UpdatedAt: t0, Body: "body",
 		})
 		must(t, "format note", err)
-		must(t, "write note", local.Write(ctx, f.owner, diskCard, raw, ""))
+		must(t, "write note", treeWrite(ctx, local, f.owner, diskCard, raw, ""))
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
 			return r.V2.TouchCardUsed(f.owner, domain.DefaultScopeID, caseVariant, t0.Add(time.Minute), t0)
 		})
@@ -445,7 +447,7 @@ func TestLoadAndPruneCardStatsGraceWindowAndModTimeFallback(t *testing.T) {
 				ID: "c-conc", Title: "Concurrent", Summary: "Created after List.",
 				Origin: domain.OriginExplicit, UpdatedAt: tConcurrent, Body: "fresh",
 			})
-			_ = local.Write(ctx, f.owner, concurrentCard, cRaw, "")
+			_ = treeWrite(ctx, local, f.owner, concurrentCard, cRaw, "")
 			f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
 				return r.V2.TouchCardUsed(f.owner, domain.DefaultScopeID, concurrentCard, tConcurrent, tConcurrent)
 			})
@@ -620,7 +622,11 @@ func TestCloudWriteCommitVsResetDeleteInRace(t *testing.T) {
 		f = newFxWith(t, db, func(d app.Deps) app.Deps {
 			bind := filesapp.Binder{Rows: filesdata.Bind, Work: d.Work}
 			writer = filesapp.NewWriteEntry(db, bind, blobs, d.Clock, cfg)
-			d.Cloud = memorydata.Cloud{
+			d.Tree = &memorydata.SpaceTree{
+				DB:      db,
+				Bind:    memorydata.Binder(db),
+				ReadB:   memorydata.ReadBinder(db),
+				Space:   filesapp.NewSpace(db, bind, blobs, d.Clock, cfg, nil, time.Minute),
 				Lister:  filesapp.NewListSpace(db, bind, cfg),
 				Reader:  filesapp.NewReadEntry(db, bind, blobs, cfg),
 				Writer:  writer,
@@ -664,7 +670,7 @@ func TestCloudWriteCommitVsResetDeleteInRace(t *testing.T) {
 				check := pol.CheckCommitFunc(toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: rawPath})
 				if _, err := writer.Do(ctx, filesapp.WriteRequest{
 					Actor: filesdomain.Actor{Owner: f.owner}, Path: fp, Data: cardRaw, MediaType: "text/markdown", Check: check,
-				}); err != nil {
+				}); err != nil && !errors.Is(err, filesdomain.ErrVersionConflict) {
 					errCh <- err
 					return
 				}

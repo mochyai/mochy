@@ -12,19 +12,18 @@ import (
 	"testing/synctest"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
 
 func TestCatalogBuiltinImageModelsAndOverlay(t *testing.T) {
 	t.Parallel()
-	presets := DefaultCatalog(nil)
+	presets := control.DefaultCatalog(nil)
 	wantImageKeys := []string{
 		"gemini-nano-banana-3",
 		"gpt-image-2.6-sunburst",
@@ -78,17 +77,19 @@ func TestCatalogBuiltinImageModelsAndOverlay(t *testing.T) {
 	}
 
 	// A text-in pure-image model keeps its declared input: image input is refused.
-	t2i, err := newKeyedModel(domain.OwnerScope(owner), "glm-image", "GLM-Image", 0, 0, 0, "", domain.Capabilities{
-		Modalities: domain.Modalities{In: []domain.Modality{domain.ModalityText}, Out: []domain.Modality{domain.ModalityImage}},
-		Limits:     domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
+	t2i, err := uc.CreateModel(context.Background(), CreateModelInput{
+		Scope: domain.OwnerScope(owner),
+		Key:   "glm-image",
+		Name:  "GLM-Image",
+		Caps: domain.Capabilities{
+			Modalities: domain.Modalities{In: []domain.Modality{domain.ModalityText}, Out: []domain.Modality{domain.ModalityImage}},
+			Limits:     domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cat.Save(context.Background(), t2i); err != nil {
-		t.Fatal(err)
-	}
-	got, err := uc.Capabilities(context.Background(), owner, t2i.ID())
+	got, err := uc.Capabilities(context.Background(), owner, t2i.ID)
 	if err != nil || !slices.Equal(got.In, []domain.Modality{domain.ModalityText}) {
 		t.Fatalf("Capabilities(text-in image model).In = %v (%v), want [text]", got.In, err)
 	}
@@ -98,7 +99,7 @@ func TestRouterBindValidatesImageParamsAndForwardsConfig(t *testing.T) {
 	t.Parallel()
 	e := newBindEnv(t, "a")
 	e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-	e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+	e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
 
@@ -115,7 +116,7 @@ func TestRouterBindValidatesImageParamsAndForwardsConfig(t *testing.T) {
 		t.Fatalf("Bind(good params): %v", err)
 	}
 	defer b.Release()
-	if _, err := b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("draw")}); err != nil {
+	if _, err := b.Model.Generate(context.Background(), []*llm.Message{llm.UserMessage("draw")}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := e.chats.configs[0]
@@ -129,12 +130,12 @@ func TestRouterNonIdempotentZeroAutoRetryAfterSentOrFiltered(t *testing.T) {
 	t.Run("post-sent 502 ends immediately with 1 upstream request", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.sender.script["a"] = failing(10, 502, `{"error":{"message":"bad gateway"}}`)
 
-		_, err := e.router.RunInternal(context.Background(), []*schema.Message{schema.UserMessage("cat")},
+		_, err := e.router.RunInternal(context.Background(), []*llm.Message{llm.UserMessage("cat")},
 			InternalRun{Spec: CallSpec{Owner: owner, Model: e.spec.Model, Lease: e.spec.Lease, Purpose: PurposeImageTool}, Direct: true})
 		if err == nil {
 			t.Fatal("expected failure on post-sent 502")
@@ -147,12 +148,12 @@ func TestRouterNonIdempotentZeroAutoRetryAfterSentOrFiltered(t *testing.T) {
 	t.Run("content filtered protocol error ends immediately with 1 upstream request", func(t *testing.T) {
 		e := newBindEnvAt(t, "", domain.FormatGoogle, "a", "b")
 		e.routes.model.ClientKey = "gemini-nano-banana-2.1"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.chats.genErr = &ProtocolError{Class: domain.FailContentFiltered, Message: "image generation blocked (IMAGE_SAFETY)"}
 
-		_, err := e.router.RunInternal(context.Background(), []*schema.Message{schema.UserMessage("cat")},
+		_, err := e.router.RunInternal(context.Background(), []*llm.Message{llm.UserMessage("cat")},
 			InternalRun{Spec: CallSpec{Owner: owner, Model: e.spec.Model, Lease: e.spec.Lease, Purpose: PurposeImageTool}, Direct: true})
 		var ce *CallError
 		if !errors.As(err, &ce) || ce.Class != domain.FailContentFiltered {
@@ -166,12 +167,12 @@ func TestRouterNonIdempotentZeroAutoRetryAfterSentOrFiltered(t *testing.T) {
 	t.Run("unbilled 429 still retries and fails over to channel b", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.sender.script["a"] = failing(11, 429, `{"error":{"type":"rate_limit_error"}}`)
 
-		got, err := e.router.RunInternal(context.Background(), []*schema.Message{schema.UserMessage("cat")},
+		got, err := e.router.RunInternal(context.Background(), []*llm.Message{llm.UserMessage("cat")},
 			InternalRun{Spec: CallSpec{Owner: owner, Model: e.spec.Model, Lease: e.spec.Lease, Purpose: PurposeImageTool}, Direct: true})
 		if err != nil || len(got) == 0 {
 			t.Fatalf("expected failover to b on unbilled 429, got err=%v", err)
@@ -187,7 +188,7 @@ func TestRouterImageResponseTimeoutFloor180s(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.setPolicy(domain.RoutingPolicy{
@@ -207,7 +208,7 @@ func TestRouterImageResponseTimeoutFloor180s(t *testing.T) {
 		}
 		defer b.Release()
 
-		out, err := b.Model.Generate(t.Context(), []*schema.Message{schema.UserMessage("4k render")})
+		out, err := b.Model.Generate(t.Context(), []*llm.Message{llm.UserMessage("4k render")})
 		if err != nil || out == nil {
 			t.Fatalf("150s image generation failed prematurely under 30s policy: %v", err)
 		}
@@ -216,7 +217,7 @@ func TestRouterImageResponseTimeoutFloor180s(t *testing.T) {
 		}
 
 		// Stream path also honors the 180s floor and suppresses SlowTTFTAuto.
-		sr, err := b.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("4k stream render")})
+		sr, err := b.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("4k stream render")})
 		if err != nil {
 			t.Fatalf("150s image stream failed prematurely under 30s policy: %v", err)
 		}
@@ -270,7 +271,7 @@ func TestRouterImageLimitsCoverStalledReply(t *testing.T) {
 				e := newBindEnv(t, "a")
 				if tc.image {
 					e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-					e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+					e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 						Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 					})
 				}
@@ -323,7 +324,7 @@ func TestRouterGenerateUnderDefaultPolicies(t *testing.T) {
 				e := newBindEnv(t, "a")
 				if tc.image {
 					e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-					e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+					e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 						Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 					})
 				}
@@ -347,8 +348,8 @@ func TestRouterGenerateUnderDefaultPolicies(t *testing.T) {
 
 // callModel asks m to draw, through Stream when stream is set, and answers
 // the reply's content.
-func callModel(ctx context.Context, m einomodel.ToolCallingChatModel, stream bool) (string, error) {
-	in := []*schema.Message{schema.UserMessage("draw")}
+func callModel(ctx context.Context, m llm.ToolCallingChatModel, stream bool) (string, error) {
+	in := []*llm.Message{llm.UserMessage("draw")}
 	if !stream {
 		out, err := m.Generate(ctx, in)
 		if err != nil {
@@ -420,8 +421,8 @@ func TestRouterRunInternalEmptyBranchPreservesMainLiveAndRoutes(t *testing.T) {
 	toolSpec := e.spec
 	toolSpec.Branch = ""
 	toolSpec.Purpose = PurposeImageTool
-	if _, err := e.router.RunInternal(context.Background(), []*schema.Message{schema.UserMessage("draw")},
-		InternalRun{Spec: toolSpec, Name: PurposeImageTool, Direct: true}); err != nil {
+	if _, err := e.router.RunInternal(context.Background(), []*llm.Message{llm.UserMessage("draw")},
+		InternalRun{Spec: toolSpec, Direct: true}); err != nil {
 		t.Fatal(err)
 	}
 	if afterLive := e.router.live.get(e.spec.Branch); afterLive != beforeLive {
@@ -435,21 +436,21 @@ func TestRouterRunInternalEmptyBranchPreservesMainLiveAndRoutes(t *testing.T) {
 func TestMediaResolvesAssistantGenMultiContentAndPureImageInlines(t *testing.T) {
 	t.Parallel()
 	img := &fakeImages{}
-	gen := schema.MessageOutputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{
-		MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"},
+	gen := llm.MessageOutputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageOutputImage{
+		MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"},
 	}}
 	msg.SetOutputBlobKey(&gen, "gen-1.png")
-	assistantMsg := &schema.Message{
-		Role: schema.Assistant,
-		AssistantGenMultiContent: []schema.MessageOutputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "drawn"},
+	assistantMsg := &llm.Message{
+		Role: llm.Assistant,
+		AssistantGenMultiContent: []llm.MessageOutputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "drawn"},
 			gen,
 		},
 	}
 
 	// Google format (ImageURL=false) inlines AssistantGenMultiContent blobs.
 	clGoogle := &call{r: &Router{images: img, publicURL: true}, spec: CallSpec{Owner: owner}}
-	out, linked, err := clGoogle.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, []*schema.Message{assistantMsg})
+	out, linked, err := clGoogle.prepare(context.Background(), domain.Candidate{Format: domain.FormatGoogle}, []*llm.Message{assistantMsg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,12 +500,12 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 	t.Run("post-sent 502 with rate_limit_error body still ends immediately", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		e.sender.script["a"] = failing(10, 502, `{"error":{"type":"rate_limit_error","message":"insufficient_quota"}}`)
 
-		_, err := e.router.RunInternal(context.Background(), []*schema.Message{schema.UserMessage("cat")},
+		_, err := e.router.RunInternal(context.Background(), []*llm.Message{llm.UserMessage("cat")},
 			InternalRun{Spec: CallSpec{Owner: owner, Model: e.spec.Model, Lease: e.spec.Lease, Purpose: PurposeImageTool}, Direct: true})
 		if err == nil {
 			t.Fatal("expected failure on post-sent 502 with rate-limit body")
@@ -518,7 +519,7 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 		synctest.Test(t, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
 			e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-			e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+			e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 				Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 			})
 			e.sender.script["a"] = []reply{{hang: true}}
@@ -530,7 +531,7 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 
 			done := make(chan error, 1)
 			go func() {
-				_, gerr := b.Model.Generate(t.Context(), []*schema.Message{schema.UserMessage("cat")})
+				_, gerr := b.Model.Generate(t.Context(), []*llm.Message{llm.UserMessage("cat")})
 				done <- gerr
 			}()
 			synctest.Wait()
@@ -554,7 +555,7 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 	t.Run("inner group Stop on unbilled 429 fails over to backup public channel", func(t *testing.T) {
 		e := newBindEnv(t, "backup")
 		e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-		e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		list := []SystemListing{{Model: "gpt-image-2.6-sunburst"}}
@@ -566,14 +567,14 @@ func TestRouterNonIdempotent502QuotaBodyAndSwitchAfterSentEndImmediately(t *test
 			t.Fatal(err)
 		}
 		// Put group first, user's backup channel second.
-		e.routes.order = []domain.ChannelID{sys.entries[0].id, "backup"}
-		for _, key := range sys.entries[0].group.sources.Keys() {
+		e.routes.order = []domain.ChannelID{domain.ChannelID(sys.Keys()[0]), "backup"}
+		for _, key := range firstGroupSourceKeys(sys) {
 			e.sender.script[key] = failing(20, 429, `{"error":{"type":"rate_limit_error"}}`)
 		}
 		e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true,
 			noBackoff, WithSystem(sys))
 
-		got, err := e.router.RunInternal(context.Background(), []*schema.Message{schema.UserMessage("cat")},
+		got, err := e.router.RunInternal(context.Background(), []*llm.Message{llm.UserMessage("cat")},
 			InternalRun{Spec: CallSpec{Owner: owner, Model: e.spec.Model, Lease: e.spec.Lease, Purpose: PurposeImageTool}, Direct: true})
 		if err != nil || len(got) == 0 {
 			t.Fatalf("expected outer failover to backup channel after inner unbilled 429 Stop, got err=%v", err)
@@ -595,7 +596,7 @@ func TestRouterImageDownloadAfterReplyOutlastsLimits(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e := newBindEnv(t, "a")
 				e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
-				e.routes.model.Caps = domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+				e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 					Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 				})
 				// Every limit grants the 180s floor; the reply takes 170s of
@@ -625,7 +626,7 @@ func TestRouterImageDownloadAfterReplyOutlastsLimits(t *testing.T) {
 // its MIME type; Stream runs Generate and replays its result as a stream.
 type imageChats struct{ fakeChats }
 
-func (c *imageChats) New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (einomodel.ToolCallingChatModel, error) {
+func (c *imageChats) New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (llm.ToolCallingChatModel, error) {
 	m, err := c.fakeChats.New(ctx, f, cfg, rt)
 	if err != nil {
 		return nil, err
@@ -634,11 +635,11 @@ func (c *imageChats) New(ctx context.Context, f domain.Format, cfg ModelConfig, 
 }
 
 type imageClient struct {
-	einomodel.ToolCallingChatModel
+	llm.ToolCallingChatModel
 	fetch func(context.Context, string) ([]byte, string, error)
 }
 
-func (c imageClient) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (c imageClient) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	out, err := c.ToolCallingChatModel.Generate(ctx, in, opts...)
 	if err != nil {
 		return nil, err
@@ -651,19 +652,19 @@ func (c imageClient) Generate(ctx context.Context, in []*schema.Message, opts ..
 	return out, nil
 }
 
-func (c imageClient) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (c imageClient) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	out, err := c.Generate(ctx, in, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return schema.StreamReaderFromArray([]*schema.Message{out}), nil
+	return llm.StreamReaderFromArray([]*llm.Message{out}), nil
 }
 
 func TestRouterMachineLocationDisablesServerFetchImageAndNoToolsOnMultimodal(t *testing.T) {
 	t.Parallel()
 	e := newBindEnvAt(t, "", domain.FormatOpenAI, "mch")
 	e.routes.model.ClientKey = "gemini-nano-banana-2.1"
-	e.routes.model.Caps = domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
+	e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
 	ch := e.routes.chans["mch"]
@@ -675,11 +676,11 @@ func TestRouterMachineLocationDisablesServerFetchImageAndNoToolsOnMultimodal(t *
 		t.Fatal(err)
 	}
 	defer b.Release()
-	withTools, err := b.Model.WithTools([]*schema.ToolInfo{{Name: "Read", Desc: "read"}})
+	withTools, err := b.Model.WithTools([]*llm.ToolInfo{{Name: "Read", Desc: "read"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := withTools.Generate(context.Background(), []*schema.Message{schema.UserMessage("draw")}); err != nil {
+	if _, err := withTools.Generate(context.Background(), []*llm.Message{llm.UserMessage("draw")}); err != nil {
 		t.Fatal(err)
 	}
 	if e.chats.configs[0].FetchImage != nil {

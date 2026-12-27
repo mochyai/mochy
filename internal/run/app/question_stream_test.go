@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/agui"
-	"github.com/mochyai/mochy/internal/agui/aguitest"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/run/agui"
+	"github.com/mochyai/mochy/internal/run/agui/aguitest"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"

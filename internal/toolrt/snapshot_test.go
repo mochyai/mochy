@@ -6,28 +6,26 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-	"github.com/eino-contrib/jsonschema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 )
 
 func TestSnapshotOfAndToolInfoOfRoundTrip(t *testing.T) {
-	info := &schema.ToolInfo{
+	info := &llm.ToolInfo{
 		Name: "Edit",
 		Desc: "Replace <old> & <new> text in a file.",
-		ParamsOneOf: Params(map[string]*schema.ParameterInfo{
-			"path":        {Type: schema.String, Desc: "File path", Required: true},
-			"replace_all": {Type: schema.Boolean, Desc: "Replace all occurrences"},
-			"mode":        {Type: schema.String, Desc: "Mode", Enum: []string{"strict", "fuzzy"}},
+		ParamsOneOf: Params(map[string]*llm.ParameterInfo{
+			"path":        {Type: llm.String, Desc: "File path", Required: true},
+			"replace_all": {Type: llm.Boolean, Desc: "Replace all occurrences"},
+			"mode":        {Type: llm.String, Desc: "Mode", Enum: []string{"strict", "fuzzy"}},
 			"edits": {
-				Type: schema.Array,
+				Type: llm.Array,
 				Desc: "Nested edits",
-				ElemInfo: &schema.ParameterInfo{
-					Type: schema.Object,
-					SubParams: map[string]*schema.ParameterInfo{
-						"old_text": {Type: schema.String, Required: true},
-						"new_text": {Type: schema.String, Required: true},
+				ElemInfo: &llm.ParameterInfo{
+					Type: llm.Object,
+					SubParams: map[string]*llm.ParameterInfo{
+						"old_text": {Type: llm.String, Required: true},
+						"new_text": {Type: llm.String, Required: true},
 					},
 				},
 			},
@@ -73,7 +71,7 @@ func TestSnapshotOfAndToolInfoOfRoundTrip(t *testing.T) {
 }
 
 func TestSnapshotCanonicalKeyOrderDeterministic(t *testing.T) {
-	// Construct two jsonschema.Schemas with opposite property key insertion orders
+	// Construct two JSONSchemas with opposite property key insertion orders
 	// and different whitespace; canonicalization must yield identical ParamsJSON and Hash.
 	rawForward := []byte(`{"type":"object","properties":{"alpha":{"type":"string","description":"first"},"zeta":{"type":"object","properties":{"a":{"type":"integer"},"z":{"type":"boolean"}},"additionalProperties":false}},"required":["alpha"],"additionalProperties":false}`)
 	rawReverse := []byte(`{
@@ -96,7 +94,7 @@ func TestSnapshotCanonicalKeyOrderDeterministic(t *testing.T) {
 		"type": "object"
 	}`)
 
-	var jsForward, jsReverse jsonschema.Schema
+	var jsForward, jsReverse llm.JSONSchema
 	if err := json.Unmarshal(rawForward, &jsForward); err != nil {
 		t.Fatalf("unmarshal forward: %v", err)
 	}
@@ -104,18 +102,18 @@ func TestSnapshotCanonicalKeyOrderDeterministic(t *testing.T) {
 		t.Fatalf("unmarshal reverse: %v", err)
 	}
 
-	s1, err := SnapshotOf(&schema.ToolInfo{
+	s1, err := SnapshotOf(&llm.ToolInfo{
 		Name:        "Check",
 		Desc:        "Check deterministic canonical JSON",
-		ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&jsForward),
+		ParamsOneOf: llm.NewParamsOneOfByJSONSchema(&jsForward),
 	}, 1)
 	if err != nil {
 		t.Fatalf("SnapshotOf forward: %v", err)
 	}
-	s2, err := SnapshotOf(&schema.ToolInfo{
+	s2, err := SnapshotOf(&llm.ToolInfo{
 		Name:        "Check",
 		Desc:        "Check deterministic canonical JSON",
-		ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&jsReverse),
+		ParamsOneOf: llm.NewParamsOneOfByJSONSchema(&jsReverse),
 	}, 0) // 0 normalizes to 1
 	if err != nil {
 		t.Fatalf("SnapshotOf reverse: %v", err)
@@ -146,10 +144,10 @@ func TestSnapshotCanonicalKeyOrderDeterministic(t *testing.T) {
 }
 
 func TestSnapshotHashSensitivity(t *testing.T) {
-	base := &schema.ToolInfo{
+	base := &llm.ToolInfo{
 		Name:        "Read",
 		Desc:        "Read a file",
-		ParamsOneOf: Params(map[string]*schema.ParameterInfo{"path": {Type: schema.String, Required: true}}),
+		ParamsOneOf: Params(map[string]*llm.ParameterInfo{"path": {Type: llm.String, Required: true}}),
 	}
 	baseSnap, err := SnapshotOf(base, 1)
 	if err != nil {
@@ -158,13 +156,13 @@ func TestSnapshotHashSensitivity(t *testing.T) {
 
 	variants := []struct {
 		name   string
-		info   *schema.ToolInfo
+		info   *llm.ToolInfo
 		compat int
 	}{
-		{"name", &schema.ToolInfo{Name: "Read2", Desc: base.Desc, ParamsOneOf: base.ParamsOneOf}, 1},
-		{"desc", &schema.ToolInfo{Name: base.Name, Desc: "Read a file carefully", ParamsOneOf: base.ParamsOneOf}, 1},
-		{"params", &schema.ToolInfo{Name: base.Name, Desc: base.Desc, ParamsOneOf: Params(map[string]*schema.ParameterInfo{"file": {Type: schema.String, Required: true}})}, 1},
-		{"no_params", &schema.ToolInfo{Name: base.Name, Desc: base.Desc}, 1},
+		{"name", &llm.ToolInfo{Name: "Read2", Desc: base.Desc, ParamsOneOf: base.ParamsOneOf}, 1},
+		{"desc", &llm.ToolInfo{Name: base.Name, Desc: "Read a file carefully", ParamsOneOf: base.ParamsOneOf}, 1},
+		{"params", &llm.ToolInfo{Name: base.Name, Desc: base.Desc, ParamsOneOf: Params(map[string]*llm.ParameterInfo{"file": {Type: llm.String, Required: true}})}, 1},
+		{"no_params", &llm.ToolInfo{Name: base.Name, Desc: base.Desc}, 1},
 		{"compat_version", base, 2},
 	}
 	for _, v := range variants {
@@ -181,7 +179,7 @@ func TestSnapshotHashSensitivity(t *testing.T) {
 }
 
 func TestSnapshotNoParamsAndErrors(t *testing.T) {
-	snap, err := SnapshotOf(&schema.ToolInfo{Name: "NoArgs", Desc: "Takes no args"}, 1)
+	snap, err := SnapshotOf(&llm.ToolInfo{Name: "NoArgs", Desc: "Takes no args"}, 1)
 	if err != nil {
 		t.Fatalf("SnapshotOf no args: %v", err)
 	}
@@ -208,7 +206,7 @@ func TestSnapshotNoParamsAndErrors(t *testing.T) {
 	if _, err := SnapshotOf(nil, 1); !errors.Is(err, ErrInvalidSnapshot) {
 		t.Fatalf("SnapshotOf(nil) err = %v, want ErrInvalidSnapshot", err)
 	}
-	if _, err := SnapshotOf(&schema.ToolInfo{Desc: "nameless"}, 1); !errors.Is(err, ErrInvalidSnapshot) {
+	if _, err := SnapshotOf(&llm.ToolInfo{Desc: "nameless"}, 1); !errors.Is(err, ErrInvalidSnapshot) {
 		t.Fatalf("SnapshotOf(empty name) err = %v, want ErrInvalidSnapshot", err)
 	}
 	if _, err := ToolInfoOf(wire.ToolSnapshot{}); !errors.Is(err, ErrInvalidSnapshot) {

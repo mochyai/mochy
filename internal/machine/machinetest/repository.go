@@ -16,7 +16,7 @@ import (
 type Subject struct {
 	app.Reader
 	app.Wakeups
-	Tx    app.Transactor
+	Tx    store.Transactor
 	Bind  app.Binder
 	Holds app.Holds
 	// Expire makes the process holding ref no longer live.

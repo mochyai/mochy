@@ -65,7 +65,7 @@ func newSelectionRig(t *testing.T, db store.DB) *selectionRig {
 	t.Helper()
 	clk := wallclock.Clock{}
 	ws := data.New(db, data.Options{Kinds: kinds})
-	d := newFx(t, db, clk, ws, nil, executionBatchOff())
+	d := newFx(t, db, clk, ws, executionBatchOff())
 	agentSt := agentsql.New(db, clk)
 	d.Stores.Agent = agentSt.Bind
 

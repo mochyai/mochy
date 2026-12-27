@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/runevent"
+	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -120,15 +122,17 @@ func (r execRepo) Create(_ context.Context, e *domain.Execution, _ domain.Execut
 		string(s.Placement.Owner), string(s.Placement.Branch), string(s.Placement.RootRun), s.FenceKey},
 		mutableArgs(s)...)
 	args = append(args, s.Label.Tool, s.Label.Call)
-	res, err := query.Of(r.u.tx).Exec(`INSERT INTO execution_executions (`+execCols+`, tool, call_id, version, started_at)
+	var startedAt time.Time
+	err := query.Of(r.u.tx).QueryRow(`INSERT INTO execution_executions (`+execCols+`, tool, call_id, version, started_at)
 		VALUES (?`+strings.Repeat(", ?", len(args)-1)+`, 1, `+dbNow(r.u.s.db.Engine())+`)
-		ON CONFLICT DO NOTHING`, args...)
+		ON CONFLICT DO NOTHING RETURNING started_at`, args...).Scan(&startedAt)
+	if errors.Is(err, store.ErrNotFound) {
+		return app.ErrExists
+	}
 	if err != nil {
 		return err
 	}
-	if query.ExpectOne(res) != nil {
-		return app.ErrExists
-	}
+	e.SetStartedAt(startedAt.UTC())
 	return r.u.hint(app.ExecTopic(s.ID))
 }
 
@@ -255,6 +259,10 @@ func (r execRepo) Stopping(_ context.Context, ids []kernel.ExecID) (map[kernel.E
 }
 
 func (r execRepo) ByIDs(_ context.Context, ids []kernel.ExecID) ([]*domain.Execution, error) {
+	return byIDsQuery(query.Of(r.u.tx), ids)
+}
+
+func byIDsQuery(q query.Q, ids []kernel.ExecID) ([]*domain.Execution, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -262,7 +270,20 @@ func (r execRepo) ByIDs(_ context.Context, ids []kernel.ExecID) ([]*domain.Execu
 	for i, id := range ids {
 		args[i] = string(id)
 	}
-	return r.many(`SELECT `+readCols+` FROM execution_executions WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`) ORDER BY id`, args...)
+	rows, err := q.Query(`SELECT `+readCols+` FROM execution_executions WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`) ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*domain.Execution
+	for rows.Next() {
+		e, err := scanExec(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 func (r execRepo) LiveQuestions(_ context.Context) ([]kernel.ExecID, error) {

@@ -107,6 +107,49 @@ func (u ReadBranchTreeRows) Do(ctx context.Context, owner kernel.OwnerID, b kern
 	return treeRows(ctx, u.branches, m)
 }
 
+// ReadTreeMapRows returns an owner's TreeMap and every live user branch's
+// visible messages in one snapshot, resolving id as either a tree id or one
+// of its branch ids. Missing, deleted, or foreign branch fallbacks normalize
+// to ErrTreeNotFound; a deleted tree returns ErrTreeDeleted.
+type ReadTreeMapRows struct {
+	trees    TreeRepo
+	branches BranchRepo
+}
+
+func NewReadTreeMapRows(t TreeRepo, b BranchRepo) ReadTreeMapRows {
+	return ReadTreeMapRows{trees: t, branches: b}
+}
+
+func (u ReadTreeMapRows) Do(ctx context.Context, owner kernel.OwnerID, id kernel.TreeID) (domain.TreeMap, []domain.Row, error) {
+	t, err := u.trees.Get(ctx, id)
+	if err == nil {
+		if err := t.Authorize(owner); err != nil {
+			return domain.TreeMap{}, nil, err
+		}
+		if t.Deleted() {
+			return domain.TreeMap{}, nil, domain.ErrTreeDeleted
+		}
+		m, _, err := u.branches.Map(ctx, t.ID())
+		if err != nil {
+			return domain.TreeMap{}, nil, err
+		}
+		rows, err := treeRows(ctx, u.branches, m)
+		return m, rows, err
+	}
+	if !errors.Is(err, domain.ErrTreeNotFound) {
+		return domain.TreeMap{}, nil, err
+	}
+	m, err := ownedMap(ctx, u.branches, owner, kernel.BranchID(id))
+	if err != nil {
+		if errors.Is(err, domain.ErrBranchNotFound) || errors.Is(err, domain.ErrBranchDeleted) {
+			return domain.TreeMap{}, nil, domain.ErrTreeNotFound
+		}
+		return domain.TreeMap{}, nil, err
+	}
+	rows, err := treeRows(ctx, u.branches, m)
+	return m, rows, err
+}
+
 // treeRows reads only what the live user paths show: each branch of the
 // live cover up to its covered seq, so a deleted tail, or a delegate
 // branch no live user branch forks from, costs no read.

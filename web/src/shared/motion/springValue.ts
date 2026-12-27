@@ -1,4 +1,10 @@
-import { springDuration, springProgress, springVelocity, type Spring } from './spring'
+import {
+  prefersReducedMotion,
+  springDuration,
+  springProgress,
+  springVelocity,
+  type Spring,
+} from './spring'
 import { MOTION, type MotionName } from './tokens'
 
 /**
@@ -91,7 +97,7 @@ export function springValue(
       const position = from ?? now.at
       const speed = velocity ?? now.speed
       const span = target - position
-      if (Math.abs(span) < 0.25) {
+      if (prefersReducedMotion() || Math.abs(span) < 0.25) {
         course = undefined
         cancelFrame()
         at = target

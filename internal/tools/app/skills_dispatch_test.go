@@ -8,9 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/tools/app"
 	"github.com/mochyai/mochy/internal/tools/domain"
@@ -20,13 +18,13 @@ import (
 // declaration independent of the selected skills list.
 type skillTool struct{}
 
-func (skillTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: "activate_skill", Desc: "Load a skill from conversation context."}, nil
+func (skillTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: "activate_skill", Desc: "Load a skill from conversation context."}, nil
 }
 func (skillTool) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: tool.GroupSkills}
 }
-func (skillTool) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (skillTool) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	return "activated", nil
 }
 

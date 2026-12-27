@@ -33,7 +33,7 @@ func (a *attempt) usageBegin(lease kernel.LeaseRef) usageapp.BeginInput {
 	if pub.Channel == "" {
 		pub = a.cand
 	}
-	price, metered := a.c.r.opts.system.terms(pub.Channel, pub.ModelKey, pub.Upstream)
+	price, metered := a.c.r.opts.System.Terms(pub.Channel, pub.ModelKey, pub.Upstream)
 	in := usageapp.BeginInput{RequestID: a.id, Lease: lease, Metered: metered, Attribution: usagedomain.Attribution{
 		Owner: s.Owner, TreeID: s.Tree, BranchID: s.Branch,
 		Lineage: usagedomain.Lineage{RunID: s.Run, RootRunID: s.Root, ParentRunID: s.Parent},
@@ -51,7 +51,7 @@ func (a *attempt) usageBegin(lease kernel.LeaseRef) usageapp.BeginInput {
 // finishUsage closes the attempt's usage row and adds settled token counts to
 // the router's metrics registry.
 func (a *attempt) finishUsage(ctx context.Context, u usagedomain.TokenUsage, f *Failure) {
-	a.c.r.opts.metrics.AddModelTokens(string(a.cand.Format), u.Input, u.Output, u.Reasoning, u.CachedInput)
+	a.c.r.opts.Metrics.AddModelTokens(string(a.cand.Format), u.Input, u.Output, u.Reasoning, u.CachedInput)
 	a.c.r.finishUsage(ctx, a.id, u, f)
 }
 

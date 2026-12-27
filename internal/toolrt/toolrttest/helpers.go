@@ -9,10 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -109,7 +108,7 @@ func text(o toolrt.Outcome) string {
 	}
 	var b strings.Builder
 	for _, p := range o.Result.Parts {
-		if p.Type == schema.ToolPartTypeText {
+		if p.Type == llm.ToolPartTypeText {
 			b.WriteString(p.Text)
 		}
 	}

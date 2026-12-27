@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { AvatarItem } from '@/features/chat/types'
 import BrandMark from '@/shared/ui/BrandMark.vue'
 import AgentIcon from './AgentIcon.vue'
-import AgentSymbol from './AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import ModelAvatar from './ModelAvatar.vue'
 
 const agent = (id: string): AvatarItem => ({ type: 'agent', id, modelId: 'gpt-4o' })

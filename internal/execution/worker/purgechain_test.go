@@ -84,9 +84,8 @@ func runLink(t *testing.T, db store.DB, w *workdata.Store, window time.Time, out
 // their end Tx; joining at boot keeps the one link already queued.
 func TestPurgeChain(t *testing.T) {
 	matrix.Run(t, []store.Migrations{workdata.Migrations()}, func(t *testing.T, db store.DB) {
-		var w *workdata.Store
-		w = workdata.New(db, workdata.Options{Kinds: kinds,
-			Hooks: []workapp.AttemptEndHook{worker.PurgeChain(func() *workapp.Queue { return workapp.NewQueue(w, wallclock.Clock{}) })}})
+		w := workdata.New(db, workdata.Options{Kinds: kinds})
+		w.RegisterAttemptEnd(worker.PurgeChain(workapp.NewQueue(w, wallclock.Clock{})))
 		boot := job.PurgeWindow(time.Now())
 		joinPurge(t, db, w, boot)
 		joinPurge(t, db, w, boot.Add(30*time.Second)) // a second process joining in the same minute

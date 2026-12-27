@@ -6,8 +6,6 @@ import (
 
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
-	app "github.com/mochyai/mochy/internal/run/app/loop"
-
 	"github.com/mochyai/mochy/internal/store"
 )
 
@@ -16,14 +14,14 @@ import (
 // n == 1 is the attempt's OpenStream. A non-nil error from fn fails that
 // Tx before it runs, as a write the store refused.
 type txHook struct {
-	app.Transactor
+	store.Transactor
 	mu sync.Mutex
 	n  int
 	fn func(n int) error
 }
 
-func hookTx(fn func(n int) error) func(app.Transactor) app.Transactor {
-	return func(tx app.Transactor) app.Transactor { return &txHook{Transactor: tx, fn: fn} }
+func hookTx(fn func(n int) error) func(store.Transactor) store.Transactor {
+	return func(tx store.Transactor) store.Transactor { return &txHook{Transactor: tx, fn: fn} }
 }
 
 func (h *txHook) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error {

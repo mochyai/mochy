@@ -16,10 +16,10 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fake"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app"
@@ -38,6 +38,12 @@ func (previewTestMachines) Machine(context.Context, kernel.MachineID) (*machined
 	return nil, store.ErrNotFound
 }
 func (previewTestMachines) OwnedMachines(context.Context, kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return nil, nil
+}
+func (previewTestMachines) MachineAt(context.Context, store.Snapshot, kernel.MachineID) (*machinedomain.Machine, error) {
+	return nil, store.ErrNotFound
+}
+func (previewTestMachines) OwnedMachinesAt(context.Context, store.Snapshot, kernel.OwnerID) ([]*machinedomain.Machine, error) {
 	return nil, nil
 }
 
@@ -71,10 +77,10 @@ func TestCreatePreviewStripsOpenTicketPathFromModelText(t *testing.T) {
 		Worlds:        worldsRepo,
 		ProviderState: psRepo,
 		Previews:      prevRepo,
-		Provider:      sbProv,
+		Driver:        sbProv.Driver(),
 		Clock:         clk,
 	})
-	ws := envapp.Worlds{envapp.MachineProvider: fake.NewBackend(t.TempDir()).New(), fake.ProviderID: sbProv}
+	ws := envapp.Worlds{envapp.MachineProvider: fake.NewBackend(t.TempDir()).New().Driver(), fake.ProviderID: sbProv.Driver()}
 	resolve, err := envapp.NewResolveWorld(repos, ws, plan, previewTestMachines{}, previewTestMachines{}, clk)
 	if err != nil {
 		t.Fatal(err)

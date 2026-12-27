@@ -18,12 +18,13 @@ const snapshotLayout = 1
 
 // RebakeInput is the context passed to a pluggable RebakePolicy.
 type RebakeInput struct {
-	Folded       FoldedState
-	Segment      *convdomain.SegmentView
-	Mode         string
-	DesiredTools []wire.ToolSnapshot
-	Instructions string
-	Env          wire.EnvState
+	Folded           FoldedState
+	Segment          *convdomain.SegmentView
+	Mode             string
+	DesiredTools     []wire.ToolSnapshot
+	Instructions     string
+	Env              wire.EnvState
+	StaleMemoryEpoch bool
 }
 
 // RebakePolicy decides whether a non-mandatory Epoch re-bake should open.
@@ -46,8 +47,9 @@ type ReconcileInput struct {
 	// MemoryFragments are frozen into ContextEpoch.MemoryFragments when a new
 	// Epoch opens. Delta and Noop paths ignore this field, so callers consult
 	// NeedsEpoch before querying Epoch-only contributors.
-	MemoryFragments []string
-	Env             wire.EnvState
+	MemoryFragments  []string
+	Env              wire.EnvState
+	StaleMemoryEpoch bool
 	// ReadCloudOff: Read, when it is among DesiredTools, cannot read space:/
 	// in this run (it lacks the file tools), so no space:/ guidance is given.
 	ReadCloudOff bool
@@ -160,12 +162,13 @@ func needsEpoch(folded FoldedState, activeSeg *convdomain.SegmentView, in Reconc
 	if in.Policy != nil {
 		clean := sanitizeReconcileInput(in)
 		if reason, ok := in.Policy(RebakeInput{
-			Folded:       folded,
-			Segment:      activeSeg,
-			Mode:         clean.Mode,
-			DesiredTools: clean.DesiredTools,
-			Instructions: clean.Instructions,
-			Env:          clean.Env,
+			Folded:           folded,
+			Segment:          activeSeg,
+			Mode:             clean.Mode,
+			DesiredTools:     clean.DesiredTools,
+			Instructions:     clean.Instructions,
+			Env:              clean.Env,
+			StaleMemoryEpoch: in.StaleMemoryEpoch,
 		}); ok {
 			if reason == "" {
 				reason = "policy"

@@ -13,23 +13,23 @@ import (
 
 func TestKindsSpec(t *testing.T) {
 	const week = 7 * 24 * time.Hour
+	drainSpec := workdomain.KindSpec{MaxAttempts: 2, Timeout: 2 * time.Minute, Retention: week,
+		Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}}
 	want := map[workdomain.KindName]workdomain.KindSpec{
+		app.KindPostRun: {MaxAttempts: 5, Timeout: 2 * time.Minute, Retention: week,
+			Backoff: workdomain.BackoffPolicy{Base: 2 * time.Second, Cap: time.Minute}},
+		app.KindRefresh: {MaxAttempts: 5, Timeout: 2 * time.Minute, Retention: week,
+			Backoff: workdomain.BackoffPolicy{Base: 2 * time.Second, Cap: time.Minute}},
 		app.KindMaintain: {MaxAttempts: 3, Timeout: 5 * time.Minute, Retention: week,
 			Backoff: workdomain.BackoffPolicy{Base: 5 * time.Second, Cap: time.Minute}},
-		app.KindPostRun: {MaxAttempts: 3, Timeout: 2 * time.Minute, Retention: week,
-			Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}},
-		app.KindRefresh: {MaxAttempts: 3, Timeout: 2 * time.Minute, Retention: week,
-			Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}},
 		app.KindCleanup: {MaxAttempts: 3, Timeout: 2 * time.Minute, Retention: week,
 			Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}},
-		app.KindReset: {MaxAttempts: 3, Timeout: 10 * time.Minute, Retention: week,
-			Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}},
-		app.KindGenerate: {MaxAttempts: 2, Timeout: 2 * time.Minute, Retention: week,
-			Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}},
-		app.KindStage1: {MaxAttempts: 2, Timeout: 2 * time.Minute, Retention: week,
-			Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}},
-		app.KindConsolidate: {MaxAttempts: 2, Timeout: 2 * time.Minute, Retention: week,
-			Backoff: workdomain.BackoffPolicy{Base: time.Second, Cap: time.Minute}},
+		app.KindResetSweep: {MaxAttempts: 5, Timeout: 5 * time.Minute, Retention: week,
+			Backoff: workdomain.BackoffPolicy{Base: 2 * time.Second, Cap: time.Minute}},
+		app.KindReset:       drainSpec,
+		app.KindGenerate:    drainSpec,
+		app.KindStage1:      drainSpec,
+		app.KindConsolidate: drainSpec,
 	}
 	regs := worker.Kinds(nil)
 	if len(regs) != len(want) {
@@ -64,7 +64,7 @@ func TestTerminalHooks(t *testing.T) {
 		kinds = append(kinds, string(k))
 	}
 	slices.Sort(kinds)
-	want := []string{string(app.KindReset)}
+	want := []string{string(app.KindMaintain), string(app.KindReset), string(app.KindResetSweep)}
 	if !slices.Equal(kinds, want) {
 		t.Fatalf("hooks for %v; want %v", kinds, want)
 	}

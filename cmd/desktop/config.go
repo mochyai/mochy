@@ -75,9 +75,13 @@ type config struct {
 	// SkillsDirs is comma-separated local skill directories; empty defaults
 	// to ~/.agents/skills at boot.
 	SkillsDirs string
-	// MemoriesDir is the local memory directory; empty defaults to
-	// ~/.agents/memories at boot.
+	// MemoriesDir is the local memory mirror/seed directory; empty defaults to
+	// ~/.agents/memories at boot unless MemoriesDirDisabled is true.
 	MemoriesDir string
+	// MemoriesDirDisabled explicitly disables local memory mirroring and
+	// seeding (set via --memories-dir="" or --memories-dir=off /
+	// MOCHY_MEMORIES_DIR=off) while keeping database memory active.
+	MemoriesDirDisabled bool
 	// ModelCatalogURL is the remote models.json URL for live preset updates;
 	// empty disables remote sync (e.g. in tests or when configured as "off").
 	ModelCatalogURL string
@@ -187,23 +191,29 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (c
 		}
 		parsedWebURL = norm
 	}
+	memoriesDirVal := strings.TrimSpace(*memoriesDir)
+	memoriesDirDisabled := (given["memories-dir"] && memoriesDirVal == "") || strings.EqualFold(memoriesDirVal, "off")
+	if memoriesDirDisabled {
+		memoriesDirVal = ""
+	}
 	return config{
-		StateDir:        *stateDir,
-		Listen:          *listen,
-		Timings:         t,
-		LaunchToken:     getenv(LaunchTokenEnv),
-		SkillsDirs:      *skillsDirs,
-		MemoriesDir:     *memoriesDir,
-		ModelCatalogURL: *modelCatalogURL,
-		Titles:          titlesdomain.Config{Enabled: titlesEnabled},
-		PprofAddr:       *pprofAddr,
-		MetricsAddr:     *metricsAddr,
-		LogLevel:        *logLevel,
-		LogFormat:       *logFormat,
-		OTLP:            otlpCfg,
-		Mode:            parsedMode,
-		WebURL:          parsedWebURL,
-		Headless:        *headless,
+		StateDir:            *stateDir,
+		Listen:              *listen,
+		Timings:             t,
+		LaunchToken:         getenv(LaunchTokenEnv),
+		SkillsDirs:          *skillsDirs,
+		MemoriesDir:         memoriesDirVal,
+		MemoriesDirDisabled: memoriesDirDisabled,
+		ModelCatalogURL:     *modelCatalogURL,
+		Titles:              titlesdomain.Config{Enabled: titlesEnabled},
+		PprofAddr:           *pprofAddr,
+		MetricsAddr:         *metricsAddr,
+		LogLevel:            *logLevel,
+		LogFormat:           *logFormat,
+		OTLP:                otlpCfg,
+		Mode:                parsedMode,
+		WebURL:              parsedWebURL,
+		Headless:            *headless,
 	}, nil
 }
 

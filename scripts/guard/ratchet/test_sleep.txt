@@ -13,7 +13,7 @@ internal/e2e/ask_restart_test.go 2
 internal/e2e/firstattempt_test.go 1
 internal/e2e/proc_race_test.go 2
 internal/e2e/transcript_test.go 1
-internal/execenv/docker/wait_test.go 2
+internal/environment/sandbox/docker/wait_test.go 2
 internal/execution/data/batch_cut_test.go 4
 internal/execution/data/batch_retry_test.go 1
 internal/execution/data/degraded_test.go 2

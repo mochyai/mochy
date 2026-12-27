@@ -31,12 +31,12 @@ func StreamEntryContinues(it domain.Item, continues bool) runevent.InboxEntry {
 	if continues {
 		extra["_continues_run"] = true
 	}
-	m, _ := json.Marshal(struct { // strings only, always marshals
+	m, _ := json.Marshal(struct {
 		ID      string         `json:"id"`
 		Role    string         `json:"role"`
 		Content string         `json:"content"`
 		Extra   map[string]any `json:"extra,omitempty"`
-	}{id, "user", resolvedNoticeText(it), extra})
+	}{id, "user", resolvedNoticeText(it), extra}) // strings and valid json.RawMessage only; always marshals
 	return runevent.InboxEntry{Item: string(it.ID()), Seq: int64(it.Seq()), Kind: kind, Key: string(it.Key()),
 		MessageID: id, Message: m, Files: slices.Clone(c.Files), Quoted: slices.Clone(c.Quoted)}
 }
@@ -49,7 +49,7 @@ func StreamMessageID(it domain.Item) string { return wire.InboxClientID(int64(it
 // notice in the client.
 func NoticeDisplay(it domain.Item) json.RawMessage {
 	if p := it.Content().Peer; p != nil {
-		b, _ := json.Marshal(map[string]any{"session_message": map[string]any{"from_session_id": p.Session, "from_run_id": p.Run, "item_id": it.ID(), "sent_at": it.QueuedAt(), "message": it.Content().Text}})
+		b, _ := json.Marshal(map[string]any{"session_message": map[string]any{"from_session_id": p.Session, "from_run_id": p.Run, "item_id": it.ID(), "sent_at": it.QueuedAt(), "message": it.Content().Text}}) // strings and time only; always marshals
 		return b
 	}
 	if it.Kind() != domain.TaskNotice {
@@ -66,13 +66,13 @@ func NoticeDisplay(it domain.Item) json.RawMessage {
 			SystemReminder bool   `json:"system_reminder"`
 			Source         string `json:"source"`
 			Status         string `json:"status"`
-		}{true, n.Source, n.Status})
+		}{true, n.Source, n.Status}) // fixed primitive struct; always marshals
 		return b
 	}
 	if n.Tail != "" {
 		b, _ := json.Marshal(map[string]any{"system_reminder": map[string]any{
 			"type": "background_task_input", "task_id": n.TaskID, "tail": n.Tail,
-		}})
+		}}) // string map; always marshals
 		return b
 	}
 	display := map[string]any{
@@ -82,7 +82,7 @@ func NoticeDisplay(it domain.Item) json.RawMessage {
 	if n.OutputRef != nil {
 		display["output_ref"] = n.OutputRef
 	}
-	b, _ := json.Marshal(map[string]any{"system_reminder": display})
+	b, _ := json.Marshal(map[string]any{"system_reminder": display}) // string and OutputRef struct; always marshals
 	return b
 }
 
@@ -109,7 +109,7 @@ func monitorDisplay(m domain.MonitorNotice) json.RawMessage {
 	if m.Exit != nil {
 		display["exit"] = *m.Exit
 	}
-	b, _ := json.Marshal(map[string]any{"system_reminder": display}) // strings and an int, always marshals
+	b, _ := json.Marshal(map[string]any{"system_reminder": display}) // strings and an int; always marshals
 	return b
 }
 

@@ -19,13 +19,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fake"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	msgwire "github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
@@ -165,9 +164,9 @@ func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if oImg.IsError || !slices.ContainsFunc(oImg.Result.Parts, func(pt schema.ToolOutputPart) bool {
+		if oImg.IsError || !slices.ContainsFunc(oImg.Result.Parts, func(pt llm.ToolOutputPart) bool {
 			key, ok := msg.ToolBlobKey(pt)
-			return pt.Type == schema.ToolPartTypeImage && pt.Image != nil && pt.Image.URL == nil && ok && key != ""
+			return pt.Type == llm.ToolPartTypeImage && pt.Image != nil && pt.Image.URL == nil && ok && key != ""
 		}) {
 			t.Fatalf("Read(pic.png) with DisableCloudSpace = %+v (isErr=%v), want stored image part", oImg.Result, oImg.IsError)
 		}
@@ -348,7 +347,7 @@ func TestNativeChatContextStateAndHistoryInstructionsHash(t *testing.T) {
 }
 
 // TestFileSpaceConvergenceWiring verifies the assembled stack wires WithFiles,
-// convhttp Space routes, BackfillRefs startup, ref-count delete protection, and
+// convhttp Space routes, RefBackfiller startup, ref-count delete protection, and
 // centralized 410 attachment revocation end to end.
 func TestFileSpaceConvergenceWiring(t *testing.T) {
 	t.Parallel()
@@ -700,8 +699,11 @@ func fallback(t *testing.T, p *wireProc, method, path, body string) (int, bool) 
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	var out struct {
-		Code string `json:"code"`
+		Error   string `json:"error"`
+		Message string `json:"message"`
 	}
-	_ = json.Unmarshal(b, &out)
-	return resp.StatusCode, resp.StatusCode == http.StatusNotFound && out.Code == "NOT_FOUND"
+	if err := json.Unmarshal(b, &out); err != nil {
+		return resp.StatusCode, false
+	}
+	return resp.StatusCode, resp.StatusCode == http.StatusNotFound && out.Error == "NOT_FOUND" && out.Message != ""
 }

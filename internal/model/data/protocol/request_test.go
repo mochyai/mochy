@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -56,8 +56,8 @@ func messagesEnd(t *testing.T, body []byte) int {
 func TestAppendOnlyChangesTail(t *testing.T) {
 	t.Parallel()
 	base := history()
-	longer := append(append(history(), &schema.Message{Role: schema.Assistant, Content: "Sunny."}),
-		schema.UserMessage("And Rome?"))
+	longer := append(append(history(), &llm.Message{Role: llm.Assistant, Content: "Sunny."}),
+		llm.UserMessage("And Rome?"))
 	for _, stream := range []bool{false, true} {
 		a := requestBody(t, app.ModelConfig{}, stream, nil, base)
 		b := requestBody(t, app.ModelConfig{}, stream, nil, longer)

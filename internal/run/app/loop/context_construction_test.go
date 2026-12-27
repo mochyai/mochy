@@ -13,13 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	runapp "github.com/mochyai/mochy/internal/run/app"
@@ -236,10 +234,10 @@ func (s *snapshotSpy) readSnapshots() []store.Snapshot {
 	return slices.Clone(s.reads)
 }
 
-// countingTx wraps app.Transactor to count committed writer transactions
+// countingTx wraps store.Transactor to count committed writer transactions
 // (excluding rolled-back CutTx stream-CAS retries).
 type countingTx struct {
-	app.Transactor
+	store.Transactor
 	committed atomic.Int32
 }
 
@@ -251,7 +249,7 @@ func (c *countingTx) InTx(ctx context.Context, fn func(ctx context.Context, tx s
 	return err
 }
 
-func toolNames(infos []*schema.ToolInfo) []string {
+func toolNames(infos []*llm.ToolInfo) []string {
 	out := make([]string, len(infos))
 	for i, info := range infos {
 		out[i] = info.Name
@@ -295,7 +293,7 @@ func TestSingleBoundaryPerRoundAndErrToolsChangedRebuild(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		h.tool("read", idem, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
@@ -401,7 +399,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 			h.system = "be concise"
 			h.tool("read", idem, reply("file"))
 			var counter *countingTx
-			h.db = func(tx app.Transactor) app.Transactor {
+			h.db = func(tx store.Transactor) store.Transactor {
 				counter = &countingTx{Transactor: tx}
 				return counter
 			}
@@ -433,7 +431,7 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 			h.mem.Seed(msg.Node{
 				ID:   "a_open",
 				Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-				Msg:  schema.AssistantMessage("", []schema.ToolCall{call("c1", "read", "{}")}),
+				Msg:  llm.AssistantMessage("", []llm.ToolCall{call("c1", "read", "{}")}),
 			})
 			h.mustDrive(app.Ended)
 			raw := h.mem.RawEntries()
@@ -496,11 +494,11 @@ func TestBoundaryEpochCreationAcrossStartStates(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			var epochCalls atomic.Int32
-			h.epochContrib = []inject.EpochContributor{epochMemories{&epochCalls}}
+			h.epochContrib = []app.EpochContributor{epochMemories{&epochCalls}}
 			h.mem.Seed(msg.Node{
 				ID:   "a_done",
 				Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-				Msg:  schema.AssistantMessage("already answered", nil),
+				Msg:  llm.AssistantMessage("already answered", nil),
 			})
 			h.mustDrive(app.Ended)
 			for _, e := range h.mem.RawEntries() {
@@ -559,7 +557,7 @@ func TestSchemeADisabledToolIsolation(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "shell", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "shell", "{}")}, stop: "tool_calls"},
 			turn{text: "run1 done", stop: "stop"},
 		)
 		h.tool("shell", tool.Traits{Needs: tool.Needs{World: true}, Idempotent: tool.Yes, ConcurrentSafe: tool.No}, reply("ran"))
@@ -572,9 +570,9 @@ func TestSchemeADisabledToolIsolation(t *testing.T) {
 		// Run 2 disables both shell and ask (e.g. Agent -> Chat switch).
 		h.removeTool("shell")
 		h.removeTool("ask")
-		h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("try tools")})
+		h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("try tools")})
 		h.model.turns = []turn{
-			{calls: []schema.ToolCall{
+			{calls: []llm.ToolCall{
 				call("c2", "shell", "{}"),
 				call("c3", "ask", "{}"),
 				call("c4", "ghost", "{}"),
@@ -599,7 +597,7 @@ func TestSchemeADisabledToolIsolation(t *testing.T) {
 		// Verify exact error texts: disabled tools get TextToolDisabled, undeclared gets TextUnknownTool.
 		byCall := map[string]msg.Node{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				byCall[n.Msg.ToolCallID] = n
 			}
 		}
@@ -628,7 +626,7 @@ func TestMidRunEditsInstructionsAndCloudSpaceMigration(t *testing.T) {
 		cs := &fakeCloudSpace{spaceID: "space-A"}
 
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Read", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "Read", "{}")}, stop: "tool_calls"},
 			turn{text: "run1 done", stop: "stop"},
 		)
 		h.system = "sys A"
@@ -668,13 +666,13 @@ func TestMidRunEditsInstructionsAndCloudSpaceMigration(t *testing.T) {
 		// Run 2 switches Instructions only ("sys A" -> "sys B"): Parts must stay
 		// nil (no redundant user text) and context_state must emit the new hash.
 		h.system = "sys B"
-		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("next")})
+		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("next")})
 		h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 		if _, err := h.driveRun(t.Context(), "r2", false); err != nil {
 			t.Fatalf("driveRun r2: %v", err)
 		}
 		r3 := h.model.input(2)
-		if r3[0].Role != schema.System || r3[0].Content != "sys B" {
+		if r3[0].Role != llm.System || r3[0].Content != "sys B" {
 			t.Fatalf("run 2 system = %+v, want sys B", r3[0])
 		}
 		if r3[len(r3)-1].Content != "next" {
@@ -690,7 +688,7 @@ func TestMidRunEditsInstructionsAndCloudSpaceMigration(t *testing.T) {
 		// Run 3 moves to offline desktop (CloudSpace = nil), then Run 4 moves to
 		// cloud B (space-B != space-A): must detect cross-deployment switch!
 		h.cloudSpace = nil
-		h.mem.Seed(msg.Node{ID: "u3", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("offline")})
+		h.mem.Seed(msg.Node{ID: "u3", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("offline")})
 		h.model.turns = []turn{{text: "offline done", stop: "stop"}}
 		if _, err := h.driveRun(t.Context(), "r3", false); err != nil {
 			t.Fatalf("driveRun r3: %v", err)
@@ -702,7 +700,7 @@ func TestMidRunEditsInstructionsAndCloudSpaceMigration(t *testing.T) {
 
 		cs.set("space-B")
 		h.cloudSpace = cs
-		h.mem.Seed(msg.Node{ID: "u4", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("cloud B")})
+		h.mem.Seed(msg.Node{ID: "u4", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("cloud B")})
 		h.model.turns = []turn{{text: "cloud B done", stop: "stop"}}
 		if _, err := h.driveRun(t.Context(), "r4", false); err != nil {
 			t.Fatalf("driveRun r4: %v", err)
@@ -728,7 +726,7 @@ func TestCompactionRebakeAndCrashTakeover(t *testing.T) {
 		seedPath(h, "u:"+big)
 		h.system = "SYS"
 		var epochCalls atomic.Int32
-		h.epochContrib = []inject.EpochContributor{epochMemories{&epochCalls}}
+		h.epochContrib = []app.EpochContributor{epochMemories{&epochCalls}}
 
 		h.tool("zombie", idem, reply("z"))
 		h.tool("bulk", idem, bulk(35000))
@@ -738,7 +736,7 @@ func TestCompactionRebakeAndCrashTakeover(t *testing.T) {
 		m := &windowModel{
 			window: 50000,
 			replies: []turn{
-				{calls: []schema.ToolCall{call("c1", "bulk", "{}")}, hook: func() { h.removeTool("zombie") }},
+				{calls: []llm.ToolCall{call("c1", "bulk", "{}")}, hook: func() { h.removeTool("zombie") }},
 				{text: "after compact", stop: "stop"},
 			},
 			summaries: []turn{{text: "<summary>compact handoff</summary>", stop: "stop", hook: func() { summarized.Store(true) }}},
@@ -801,7 +799,7 @@ func TestCompactionRebakeAndCrashTakeover(t *testing.T) {
 		}
 		// Verify a subsequent run inside E2 does NOT invoke EpochContributor again.
 		callsAfterE2 := epochCalls.Load()
-		h.mem.Seed(msg.Node{ID: "u_post", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("follow up")})
+		h.mem.Seed(msg.Node{ID: "u_post", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("follow up")})
 		m.replies = []turn{{text: "done post", stop: "stop"}}
 		if _, err := h.driveRun(t.Context(), "r2", false); err != nil {
 			t.Fatalf("driveRun r2: %v", err)
@@ -829,7 +827,7 @@ func TestCASImmutabilityAndCompatVersionAndPolicyRebake(t *testing.T) {
 		// Rolling deploy tweaks description without bumping CompatVersion: CAS
 		// keeps the active Epoch byte-identical.
 		h.toolWithDesc("read", "v1 tweaked", tool.Traits{CompatVersion: 1, ConcurrentSafe: tool.Yes}, reply("ok"))
-		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("second")})
+		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("second")})
 		h.model.turns = []turn{{text: "r2", stop: "stop"}}
 		if _, err := h.driveRun(t.Context(), "r2", false); err != nil {
 			t.Fatalf("driveRun r2: %v", err)
@@ -840,7 +838,7 @@ func TestCASImmutabilityAndCompatVersionAndPolicyRebake(t *testing.T) {
 
 		// Breaking schema upgrade bumps CompatVersion -> triggers compat_version Re-bake.
 		h.toolWithDesc("read", "v2 breaking", tool.Traits{CompatVersion: 2, ConcurrentSafe: tool.Yes}, reply("ok"))
-		h.mem.Seed(msg.Node{ID: "u3", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("third")})
+		h.mem.Seed(msg.Node{ID: "u3", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("third")})
 		h.model.turns = []turn{{text: "r3", stop: "stop"}}
 		if _, err := h.driveRun(t.Context(), "r3", false); err != nil {
 			t.Fatalf("driveRun r3: %v", err)
@@ -857,7 +855,7 @@ func TestCASImmutabilityAndCompatVersionAndPolicyRebake(t *testing.T) {
 			}
 			return "", false
 		}
-		h.mem.Seed(msg.Node{ID: "u4", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("fourth")})
+		h.mem.Seed(msg.Node{ID: "u4", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("fourth")})
 		h.model.turns = []turn{{text: "r4", stop: "stop"}}
 		if _, err := h.driveRun(t.Context(), "r4", false); err != nil {
 			t.Fatalf("driveRun r4: %v", err)
@@ -903,7 +901,7 @@ func TestLegacyPreEpochCompactionSummaryRetainsTools(t *testing.T) {
 
 		// Call 1 is the compaction summary request over nodes[:cut].
 		sumIn := h.model.input(1)
-		if sumIn[0].Role != schema.System || sumIn[0].Content != "LEGACY_SYS" {
+		if sumIn[0].Role != llm.System || sumIn[0].Content != "LEGACY_SYS" {
 			t.Fatalf("legacy summary system = %+v, want LEGACY_SYS", sumIn[0])
 		}
 		if got := toolNames(h.model.toolsAt(1)); !slices.Equal(got, []string{"legacy_tool"}) {
@@ -934,20 +932,20 @@ func TestDuplicateSkillActivationDedupInLoop(t *testing.T) {
 
 		h := newHarness(t,
 			// Round 1: two identical activate_skill("deploy") calls in parallel.
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c1", "activate_skill", `{"name":"deploy"}`),
 				call("c2", "activate_skill", `{"name":"deploy"}`),
 			}, stop: "tool_calls"},
 			// Round 2: another activate_skill("deploy") with unchanged body -> elided.
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c3", "activate_skill", `{"name":"deploy"}`),
 			}, stop: "tool_calls", hook: func() {}},
 			// Round 3: body edited externally before this call -> full new body returned.
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c4", "activate_skill", `{"name":"deploy"}`),
 			}, stop: "tool_calls"},
 			// Round 4: repeated call after edit -> elided again.
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c5", "activate_skill", `{"name":"deploy"}`),
 			}, stop: "tool_calls"},
 			turn{text: "all done", stop: "stop"},
@@ -967,7 +965,7 @@ func TestDuplicateSkillActivationDedupInLoop(t *testing.T) {
 
 		byCall := map[string]string{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				byCall[n.Msg.ToolCallID] = n.Msg.Content
 			}
 		}
@@ -1032,11 +1030,11 @@ func TestCompactionSkillRecoveryAndPostCompactionDedupInLoop(t *testing.T) {
 		// Run 1 activates all five skills in distinct rounds so recency order
 		// is deterministic: in-tail (oldest), revoked, deleted, big-skill, deploy (newest).
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c_tail1", "activate_skill", `{"name":"in-tail"}`)}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{call("c_rev", "activate_skill", `{"name":"revoked"}`)}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{call("c_del", "activate_skill", `{"name":"deleted"}`)}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{call("c_big", "activate_skill", `{"name":"big-skill"}`)}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{call("c_dep", "activate_skill", `{"name":"deploy"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c_tail1", "activate_skill", `{"name":"in-tail"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c_rev", "activate_skill", `{"name":"revoked"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c_del", "activate_skill", `{"name":"deleted"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c_big", "activate_skill", `{"name":"big-skill"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c_dep", "activate_skill", `{"name":"deploy"}`)}, stop: "tool_calls"},
 			turn{text: "run1 done", stop: "stop"},
 		)
 		h.catalog = cat
@@ -1074,16 +1072,16 @@ func TestCompactionSkillRecoveryAndPostCompactionDedupInLoop(t *testing.T) {
 		// Round 2 overflows!), Round 2 overflows -> Compaction #1 -> E2 opens ->
 		// Round 3 re-invokes deploy (Match 2) and big-skill (Match 3) ->
 		// Round 4 re-invokes big-skill again (Match 1) -> finishes.
-		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("keep going")})
+		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("keep going")})
 		h.model.turns = []turn{
-			{calls: []schema.ToolCall{call("c_tail2", "activate_skill", `{"name":"in-tail"}`)}, stop: "tool_calls"},
+			{calls: []llm.ToolCall{call("c_tail2", "activate_skill", `{"name":"in-tail"}`)}, stop: "tool_calls"},
 			{err: overflow()},
 			{text: "<summary>summary 1</summary>", stop: "stop"},
-			{calls: []schema.ToolCall{
+			{calls: []llm.ToolCall{
 				call("c_dep2", "activate_skill", `{"name":"deploy"}`),
 				call("c_big2", "activate_skill", `{"name":"big-skill"}`),
 			}, stop: "tool_calls"},
-			{calls: []schema.ToolCall{call("c_big3", "activate_skill", `{"name":"big-skill"}`)}, stop: "tool_calls"},
+			{calls: []llm.ToolCall{call("c_big3", "activate_skill", `{"name":"big-skill"}`)}, stop: "tool_calls"},
 			{text: "run2 done", stop: "stop"},
 		}
 		if _, err := h.driveRun(t.Context(), "r2", false); err != nil {
@@ -1133,7 +1131,7 @@ func TestCompactionSkillRecoveryAndPostCompactionDedupInLoop(t *testing.T) {
 		// Verify post-compaction duplicate activation dedup results!
 		byCall := map[string]string{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				byCall[n.Msg.ToolCallID] = n.Msg.Content
 			}
 		}
@@ -1152,7 +1150,7 @@ func TestCompactionSkillRecoveryAndPostCompactionDedupInLoop(t *testing.T) {
 
 		// Run 3 triggers Compaction #2: skills from before Compaction #1 must
 		// survive into Epoch E3!
-		h.mem.Seed(msg.Node{ID: "u3", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("compact again")})
+		h.mem.Seed(msg.Node{ID: "u3", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("compact again")})
 		h.model.turns = []turn{
 			{err: overflow()},
 			{text: "<summary>summary 2</summary>", stop: "stop"},
@@ -1214,7 +1212,7 @@ func TestSkillListingFailureKeepsFoldedCatalog(t *testing.T) {
 			cat := &fakeLiveCatalog{skills: []wire.SkillSummary{{Name: "deploy", Description: "v1 deploy"}}}
 			logs := &lockedLog{}
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 				turn{text: "run1 done", stop: "stop"},
 			)
 			h.catalog = cat
@@ -1243,7 +1241,7 @@ func TestSkillListingFailureKeepsFoldedCatalog(t *testing.T) {
 			}
 
 			cat.setListErr(nil)
-			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("next")})
+			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("next")})
 			h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 			if _, err := h.driveRun(t.Context(), "r2", false); err != nil {
 				t.Fatalf("driveRun r2: %v", err)
@@ -1266,7 +1264,7 @@ func TestSkillListingFailureKeepsFoldedCatalog(t *testing.T) {
 
 			cat.setListErr(listErr)
 			h.spec = func(s *app.AttemptSpec) { s.Config.Selection.Skills = []string{"deploy"} }
-			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("next")})
+			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("next")})
 			h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 			if _, err := h.driveRun(t.Context(), "r2", false); err != nil {
 				t.Fatalf("driveRun r2: %v", err)
@@ -1319,7 +1317,7 @@ func TestRebakeWaitsForCompactedSkills(t *testing.T) {
 				cat := &fakeLiveCatalog{skills: []wire.SkillSummary{{Name: "deploy", Description: "deploy"}}}
 				cat.setLoadedSkill("deploy", "/skills/deploy", content)
 				h := newHarness(t,
-					turn{calls: []schema.ToolCall{call("c1", "activate_skill", `{"name":"deploy"}`)}, stop: "tool_calls"},
+					turn{calls: []llm.ToolCall{call("c1", "activate_skill", `{"name":"deploy"}`)}, stop: "tool_calls"},
 					turn{text: "run1 done", stop: "stop"},
 				)
 				h.catalog = cat
@@ -1330,7 +1328,7 @@ func TestRebakeWaitsForCompactedSkills(t *testing.T) {
 
 				drive := func(run kernel.RunID, turns ...turn) {
 					t.Helper()
-					h.mem.Seed(msg.Node{ID: kernel.NodeID("u_" + run), Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("go on")})
+					h.mem.Seed(msg.Node{ID: kernel.NodeID("u_" + run), Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("go on")})
 					h.model.turns = turns
 					if _, err := h.driveRun(t.Context(), run, false); err != nil {
 						t.Fatalf("driveRun %s: %v", run, err)

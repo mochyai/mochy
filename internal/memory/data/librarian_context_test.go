@@ -788,7 +788,7 @@ func TestLibrarianMaintainDispatchPayloadAndSettle(t *testing.T) {
 		}
 
 		// 3. Librarian writes a card (verified against its maintenance PathPolicy) and replies.
-		pol, err := l.svc.ResolvePathPolicy(l.ctx(), maintPolicyReq(l.owner, rec.Branch, rec.ID))
+		pol, err := resolvePolicy(l.ctx(), l.svc, maintPolicyReq(l.owner, rec.Branch, rec.ID))
 		must(t, "resolve maintenance policy", err)
 		if err := pol.Check(toolrt.PathSpaceCloud, toolrt.PathWrite, ".agents/memories/global/cards/go-pref.md"); err != nil {
 			t.Fatalf("maintenance policy denied memory card write: %v", err)
@@ -1100,14 +1100,15 @@ func TestControlOnlySettlePreservesConcurrentNewMessage(t *testing.T) {
 		// Arm the one-shot hook to fire right after buildSandwichSlice's Conv.View
 		// read returns (having seen only control delta up to ctrlHead) and before
 		// Maintain's control-only AdvanceCursor commits.
-		// Maintain's DB.Read order: 1) foregroundBusy, 2) planPullRange.
+		// Maintain's DB.Read order: 1) GetGardenState, 2) ResumeActiveSweep,
+		// 3) foregroundBusy, 4) branchEligibleRead, 5) planPullRange.
 		var readCount atomic.Int32
 		hook = nil
 		wrapped.afterRead = func() {
 			if !armed.Load() {
 				return
 			}
-			if readCount.Add(1) == 2 && fired.CompareAndSwap(false, true) {
+			if readCount.Add(1) == 5 && fired.CompareAndSwap(false, true) {
 				l.appendToBranch(br, ctrlHead, []wire.Entry{uNode("concurrent user message during control settle")})
 			}
 		}

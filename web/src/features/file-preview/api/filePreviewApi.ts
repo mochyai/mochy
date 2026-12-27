@@ -3,6 +3,7 @@ import { chatApiClient, getRuntimeApiOrigin } from '@/shared/api/base'
 import { normalizeApiError } from '@/shared/api/errors'
 import { requestWithPolicy } from '@/shared/api/request'
 import { transportAdapter } from '@/shared/api/transport'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import {
   isDirectSignedTarget,
   parseSafeHttpUrl,
@@ -29,6 +30,12 @@ interface CloudPreviewUrlInfo {
 const CLOUD_URL_REFRESH_MARGIN_MS = 30_000
 const PROXY_META_TTL_MS = 60_000
 const cloudPreviewUrlCache = new Map<string, CloudPreviewUrlInfo>()
+let accountEpoch = 0
+
+onAccountReset(() => {
+  accountEpoch++
+  cloudPreviewUrlCache.clear()
+})
 
 const contentPath = (file: PreviewFile): string => {
   if (file.source === 'cloud-space') {
@@ -78,6 +85,7 @@ const resolveCloudPreviewUrl = async (
   const cached = getCachedCloudPreviewUrl(fileId)
   if (cached) return cached
 
+  const epoch = accountEpoch
   let data: CloudDownloadUrlResponse | undefined
   try {
     data = await requestWithPolicy(
@@ -125,7 +133,7 @@ const resolveCloudPreviewUrl = async (
     contentType: typeof data.content_type === 'string' ? data.content_type : undefined,
   }
 
-  if (info.expiresAt - CLOUD_URL_REFRESH_MARGIN_MS > Date.now()) {
+  if (epoch === accountEpoch && info.expiresAt - CLOUD_URL_REFRESH_MARGIN_MS > Date.now()) {
     cloudPreviewUrlCache.set(fileId, info)
   }
   return info

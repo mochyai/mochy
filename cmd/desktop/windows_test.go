@@ -16,8 +16,8 @@ import (
 
 	"github.com/mochyai/mochy/internal/host/app"
 	"github.com/mochyai/mochy/internal/host/domain"
+	"github.com/mochyai/mochy/internal/host/hostui"
 	"github.com/mochyai/mochy/internal/host/signal"
-	"github.com/mochyai/mochy/internal/hostui"
 )
 
 // quitting is the windows of a served page once a quit has started: the

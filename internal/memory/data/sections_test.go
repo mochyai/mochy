@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
@@ -61,7 +61,7 @@ func TestEpochLoadsTheAgentsSections(t *testing.T) {
 		seedSections(f)
 		epoch := func(sections ...string) string {
 			t.Helper()
-			frags, err := f.svc.ContributeEpoch(f.ctx(), inject.EpochReq{Owner: f.owner, HasCloudSpace: true, MemorySections: sections})
+			frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemorySections: sections})
 			must(t, "contribute epoch", err)
 			if len(frags) != 1 {
 				t.Fatalf("fragments = %q", frags)
@@ -114,7 +114,7 @@ func TestEpochGuideFollowsTheReadOnlyTier(t *testing.T) {
 			{false, "Memory root:", true},
 			{true, "cannot open memory files", false},
 		} {
-			frags, err := f.svc.ContributeEpoch(f.ctx(), inject.EpochReq{Owner: f.owner, HasCloudSpace: true, MemoryReadOnly: tc.readOnly})
+			frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemoryReadOnly: tc.readOnly})
 			must(t, "contribute epoch", err)
 			if len(frags) != 1 || !strings.Contains(frags[0], tc.want) || !strings.Contains(frags[0], "- global fact") {
 				t.Fatalf("read-only %v: epoch = %q, want %q", tc.readOnly, frags, tc.want)
@@ -137,7 +137,7 @@ func TestColdStartEpochCarriesTheGuide(t *testing.T) {
 			f := newFx(t, db, func(c *domain.Config) { c.UseMemories = tc.deployment })
 			f.enable(tc.user)
 			for _, readOnly := range []bool{false, true} {
-				frags, err := f.svc.ContributeEpoch(f.ctx(), inject.EpochReq{Owner: f.owner, HasCloudSpace: true, MemoryReadOnly: readOnly})
+				frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemoryReadOnly: readOnly})
 				must(t, "contribute epoch", err)
 				on := tc.user && tc.deployment
 				if !on {
@@ -171,7 +171,7 @@ func TestChatRunHasNoPreRecallAndIsLearned(t *testing.T) {
 		f := newFx(t, db)
 		f.enable(true)
 
-		if _, err := f.svc.ContributeEpoch(f.ctx(), inject.EpochReq{Owner: f.owner, MemoryReadOnly: true}); err != nil {
+		if _, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner, MemoryReadOnly: true}); err != nil {
 			t.Fatalf("ContributeEpoch: %v", err)
 		}
 		b := kernel.BranchID("b-chat-" + uniq())
@@ -221,7 +221,7 @@ func TestEpochOmitsTheMapWhenSectionsCannotBeListed(t *testing.T) {
 			return nil
 		}
 		f.cloud.mu.Unlock()
-		frags, err := f.svc.ContributeEpoch(f.ctx(), inject.EpochReq{Owner: f.owner, HasCloudSpace: true})
+		frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner})
 		must(t, "contribute epoch", err)
 		if len(frags) != 1 || !strings.HasPrefix(frags[0], "- Likes tea\n\nMemory root:") ||
 			strings.Contains(frags[0], domain.AvailableSectionsHeading) || strings.Contains(frags[0], domain.NoSectionsLine) {

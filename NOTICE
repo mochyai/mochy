@@ -16,7 +16,7 @@ This product includes software developed by CloudWeGo Authors:
 
 This product includes test data from the AG-UI protocol
 (https://github.com/ag-ui-protocol/ag-ui, MIT License):
-  internal/agui/testdata/spec, the 1.0 schema and its valid fixtures, copied
+  internal/run/agui/testdata/spec, the 1.0 schema and its valid fixtures, copied
   unchanged (see its UPSTREAM.md; the license is kept beside it).
 
 This product includes software derived from OpenAI Codex

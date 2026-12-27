@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -43,10 +43,10 @@ func TestEndpointAddressPerFormat(t *testing.T) {
 			up := newUpstream(srv)
 			a := newFormatAttempt(t, srv, up, tt.format, app.ModelConfig{BaseURL: fill(tt.base),
 				Endpoint: fill(tt.endpoint), Upstream: tt.model})
-			msgs := []*schema.Message{schema.UserMessage("hi")}
+			msgs := []*llm.Message{llm.UserMessage("hi")}
 			var err error
 			if tt.stream {
-				var sr *schema.StreamReader[*schema.Message]
+				var sr *llm.StreamReader[*llm.Message]
 				if sr, err = a.client.Stream(context.Background(), msgs); err == nil {
 					_, err = concat(sr)
 				}

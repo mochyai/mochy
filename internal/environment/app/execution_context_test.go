@@ -9,6 +9,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
+	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/store"
@@ -208,7 +209,7 @@ func TestExecutionContextDoesNotPromiseFallbackForMissingFocus(t *testing.T) {
 func TestExecutionContextReportsNoSandboxWhenUnconfigured(t *testing.T) {
 	t.Parallel()
 	rig := newLifecycleRig(t, true, true)
-	noSB, err := app.NewResolveWorld(rig.repos, app.Worlds{app.MachineProvider: nil}, app.SandboxPlan{}, rig.machines, rig.machines, nil)
+	noSB, err := app.NewResolveWorld(rig.repos, app.Worlds{app.MachineProvider: execenv.Driver{}}, app.SandboxPlan{}, rig.machines, rig.machines, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

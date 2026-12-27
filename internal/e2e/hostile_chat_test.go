@@ -215,7 +215,7 @@ func TestHostileChatInput(t *testing.T) {
 			t.Run("1000 levels of nesting", func(t *testing.T) {
 				deep := nested(1000)
 				code, _, errBody := s.postRaw("/api/trees", hostileBody(preset, `"deep"`, `,"state":`+deep))
-				if code != http.StatusBadRequest || errBody["code"] != "invalid_request" {
+				if code != http.StatusBadRequest || errBody["error"] != "invalid_request" {
 					t.Fatalf("status %d, body %v, want 400 invalid_request", code, errBody)
 				}
 				r := run(t, hostileBody(preset, `"after deep"`, ""), fakeoai.Text("ok"))
@@ -225,7 +225,7 @@ func TestHostileChatInput(t *testing.T) {
 			t.Run("nesting past the decoder's limit", func(t *testing.T) {
 				raw := []byte(`{"key":` + strconv.Quote(key()) + `,"message":` + nested(20000) + `}`)
 				code, _, errBody := s.postRaw("/api/trees", raw)
-				if code != http.StatusBadRequest || errBody["code"] != "invalid_request" || !strings.Contains(errBody["error"], "exceeded max depth") {
+				if code != http.StatusBadRequest || errBody["error"] != "invalid_request" || !strings.Contains(errBody["message"], "exceeded max depth") {
 					t.Fatalf("status %d, body %v, want 400 invalid_request exceeded max depth", code, errBody)
 				}
 			})

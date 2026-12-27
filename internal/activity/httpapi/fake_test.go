@@ -105,6 +105,30 @@ func (t memTrees) Lock(_ context.Context, _ kernel.OwnerID, tr kernel.TreeID) (b
 	return ok, nil
 }
 
+func (t memTrees) LockForFold(ctx context.Context, o kernel.OwnerID, tr kernel.TreeID, _ bool) (bool, error) {
+	return t.Lock(ctx, o, tr)
+}
+
+func (t memTrees) CommitFold(ctx context.Context, o kernel.OwnerID, tr kernel.TreeID, cs []domain.Change, drop bool) error {
+	er := memEntries(t)
+	for _, c := range cs {
+		if c.Removed {
+			if err := er.Remove(ctx, o, c.Entry.Branch); err != nil {
+				return err
+			}
+		} else {
+			if err := er.Put(ctx, c.Entry); err != nil {
+				return err
+			}
+		}
+	}
+	if drop {
+		return t.Drop(ctx, o, tr)
+	}
+	_, err := t.Bump(ctx, o, tr)
+	return err
+}
+
 func (t memTrees) Drop(_ context.Context, _ kernel.OwnerID, tr kernel.TreeID) error {
 	delete(t.m.versions, tr)
 	return nil

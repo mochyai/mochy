@@ -16,7 +16,7 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用。本目录（`web/`）
 2. **视觉只改被点名的项。** 顺手配套的改动先提议再做。图标不比同行文字小。（评审）
 3. **动效优化只改实现。** 已定的编排意图（谁先动、怎么衔接、何时出现）要改，先问。（评审，见 `docs/motion.md`）
 4. **视觉值只来自 token。** 颜色、字号、圆角、间距（4 的倍数）走 token；图标只用 hugeicons。（`scripts/guard/ratchet.sh` 的 tokens 规则，存量只降不升）
-5. **依赖单向。** `shared` 不依赖 `features`，`features` 不依赖 `components`/`layout`/`pages`；feature 之间新增依赖要先说明，现有的只许减少。（`src/test/architecture.test.ts`）
+5. **依赖单向。** `shared` 不依赖 `features`，`features` 不依赖 `components`/`layout`/`pages`；feature 之间新增依赖要先说明，现有的只许减少；`components/` 禁止文件级循环依赖（Tarjan SCC，含自环），顶层组件域环路仅限已登记的历史 `{chat, settings}` 强连通分量。（`src/test/architecture.test.ts`）
 6. **不擅自改变已有行为。** 新的限制、默认值、拒绝分支，先查现在怎么做、需求里有没有。删掉的线上效果逐条列出。（评审）
 7. **只适配最新一代模型，不写渠道特判。** 前端按后端给的能力描述渲染，不按模型名或渠道名分支。（评审）
 8. **用户看过的原型就是交互基线。** 正式实现与原型的任何差异都要逐条告知。（评审）
@@ -47,6 +47,7 @@ bun run guard                                                # 文件行数、�
 bun run guard:hygiene                                        # 提交前，检查暂存区（要装 gitleaks）
 bunx vitest run <改过的测试文件>                               # 单独验证新增或修改的测试
 bun run test:coverage                                        # 全量测试及覆盖率
+bun run e2e                                                  # Playwright 打桩 E2E（排除 e2e/live/；CI frontend.yml 必跑）
 ```
 
 各层测试查什么、怎样算过、性能与差分规则，见 `docs/verification.md`。
@@ -58,7 +59,7 @@ bun run test:coverage                                        # 全量测试及�
 | 改某个功能的行为（流式、滚动、输入框、导航、会话树、工具卡、运行与停止、会话列表、设置） | `docs/behavior/README.md` 里对应的一篇：已定的行为、为什么、代码在哪、哪些测试守着 |
 | 任何视觉改动、新组件 | `docs/design-system.md` |
 | 动效、过渡、流式呈现 | `docs/motion.md` |
-| 放在哪个目录、能依赖什么 | `docs/conventions/COMPONENT_CONVENTIONS.md`、`src/test/architecture.test.ts` |
+| 放在哪个目录、能依赖什么 | `docs/conventions/COMPONENT_CONVENTIONS.md`、`src/test/architecture.test.ts`（共享原语在 `src/shared/ui/`，演示与实验页在 `src/dev/`） |
 | 测试、门禁、性能、差分 | `docs/verification.md` |
 | iOS、WebKit、Chrome、跨引擎 CSS/DOM、测试工具与第三方库的怪癖 | `docs/knowledge/README.md` |
 | 后端接口与流式协议 | 根目录的 `AGENTS.md`、`docs/` 和各上下文的 `internal/*/httpapi`、`internal/*/sse`；不要从前端代码反推 |
@@ -68,19 +69,19 @@ bun run test:coverage                                        # 全量测试及�
 
 ## 6. 组件方案
 
-token 和视觉完全由我们定义。交互原语（焦点管理、键盘导航、浮层定位、点外部关闭、读屏语义）按需取自 shadcn-vue：组件源码复制进仓库归我们所有，底下是 Reka UI 的无样式原语。
+token、视觉与交互原语均由本仓直接自维护，不依赖外部无样式组件库。
 
-- 新原语一律从 shadcn-vue 起步，再按我们的 token 和材质重写样式。
-- 已有手写组件（对话框、各种 Sheet、消息菜单、开关、roving 焦点）只在被改到、并且 Reka 能补上缺失能力时迁移，不整体重写。
-- 为 iOS 专门调过的交互（长按菜单）保持现状。
-- 进出场用 `forceMount` 交给我们的 spring 动效，不用 Reka 的 `data-state` CSS 动画。
+- 跨功能复用的基础交互与展示原语（如 `BaseDialog`、`Collapse`、`MotionList`、`PillToggle`、`PathBreadcrumbs`、`AgentAvatar`、`AgentSymbol`、`BrandMark`）放在 `src/shared/ui/`，统一使用设计 token 与 `cn()`（`src/shared/lib/utils.ts`）。
+- 视觉验收、流式调试与动效演示页放在 `src/dev/`；产品代码禁止 import `src/dev/`（由 `src/features/experience/replay.test.ts` 守住）。
+- 已有手写组件（对话框、各种 Sheet、消息菜单、开关、roving 焦点）保持自维护，不为迁移而重写；为 iOS 专门调过的交互（长按菜单）保持现状。
+- 进出场动效统一由我们的 spring 动效系统驱动（见 `docs/motion.md`）。
 
 ## 7. 例外和债务
 
 以下存量问题按清单管理，登记现状，只许变少，新增即失败，删到 0 后转为硬禁止。
 
-- `scripts/guard/ratchet/*.txt`：按文件记录的存量计数，规则在 `scripts/guard/ratchet.conf`：散落的颜色、px 字号和非 hugeicons 图标（tokens），测试里按 CSS 类名定位元素（test_class_selectors），注释里的工单或 PR 编号（process_refs，今天为 0，即硬禁止）。
-- `src/test/architecture.test.ts` 的 feature 依赖表。
+- `scripts/guard/ratchet/*.txt`：按文件记录的存量计数，规则在 `scripts/guard/ratchet.conf`：散落的颜色（仅放过真正半透明黑白 `alpha < 1` 及 CSS mask 声明）、px 字号和非 hugeicons 图标（tokens），测试里按 CSS 类名定位元素（test_class_selectors），测试里的 Tailwind 工具类断言（test_utility_class_asserts），`e2e/live/` 禁打桩与零重试（live_e2e_no_stub），注释里的工单或 PR 编号（process_refs，今天为 0，即硬禁止）。
+- `src/test/architecture.test.ts` 的 feature 依赖表、`components/` 顶层域环路名单（`{chat, settings}`）与前端活文档引用守卫（`checkFrontendDocRefs`）。
 - `scripts/guard/hygiene-allow.txt`：卫生规则豁免，每条要能说出理由。
 
 改到一个文件时让它的计数变小是好事；让名单变长需要在 PR 里单独说明为什么不能不加。

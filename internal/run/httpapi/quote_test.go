@@ -119,7 +119,7 @@ func TestUnreachableQuotesAreRefused(t *testing.T) {
 			{"another owner", quote("q1", 0), "o2", http.StatusForbidden, "forbidden"},
 		} {
 			got := s.do(t, "POST", "/branches/bq/messages", c.owner, fmt.Sprintf(`{"key":"bad-%d","message":%s}`, i, quoting(c.part)))
-			if got.Code != c.status || got.Body["code"] != c.code {
+			if got.Code != c.status || got.Body["error"] != c.code {
 				t.Errorf("%s: %d %v, want %d %s", c.name, got.Code, got.Body, c.status, c.code)
 			}
 		}
@@ -149,7 +149,7 @@ func TestQuotePartRules(t *testing.T) {
 		} {
 			puts := s.blobs.puts.Load()
 			got := s.do(t, "POST", "/branches/bq/messages", "o1", fmt.Sprintf(`{"key":"rule-%d","message":%s}`, i, c.message))
-			if got.Code != http.StatusBadRequest || got.Body["code"] != c.code {
+			if got.Code != http.StatusBadRequest || got.Body["error"] != c.code {
 				t.Errorf("%s: %d %v, want 400 %s", c.name, got.Code, got.Body, c.code)
 			}
 			if n := s.blobs.puts.Load() - puts; n != 0 {
@@ -169,7 +169,7 @@ func TestQuotePartRules(t *testing.T) {
 		s.cfg.mode = agentdomain.ModeChat
 		s.cfg.model = pureImageModel
 		refused := s.do(t, "POST", "/branches/bq/messages", "o1", `{"key":"t2i-quote","message":`+quoting(quote("q1", 0))+`,"agent":{"model":"`+pureImageModel+`"}}`)
-		if refused.Code != http.StatusBadRequest || refused.Body["code"] != "model_image_unsupported" {
+		if refused.Code != http.StatusBadRequest || refused.Body["error"] != "model_image_unsupported" {
 			t.Fatalf("quote to a T2I model = %d %v, want 400 model_image_unsupported", refused.Code, refused.Body)
 		}
 	})
@@ -206,8 +206,8 @@ func TestQuotesOnNewTreesAndForks(t *testing.T) {
 				continue
 			}
 			if c.status != http.StatusAccepted {
-				if got.Body["code"] != "unsupported_content" {
-					t.Errorf("%s: code %v, want unsupported_content", c.name, got.Body["code"])
+				if got.Body["error"] != "unsupported_content" {
+					t.Errorf("%s: code %v, want unsupported_content", c.name, got.Body["error"])
 				}
 				continue
 			}

@@ -1,13 +1,33 @@
+import { ApiClientError } from '@/shared/api/errors'
 import { fetchWithPolicy, type FetchPolicy } from '@/shared/api/request'
 import { SseParser } from '@/shared/api/sse/parser'
 import type { SseMessage } from '@/shared/api/sse/types'
 
+// Server emits `: keepalive` comment frames every 2s; 45s aborts half-open TCP
+// connections cleanly without false disconnects on normal runs.
+export const DEFAULT_SSE_IDLE_TIMEOUT_MS = 45_000
+
 export interface StreamSseOptions extends FetchPolicy {
+  idleTimeoutMs?: number
   onChunk?: (chunk: string) => void
   onMessage?: (message: SseMessage) => void
   onComplete?: () => void
   onOpen?: () => void
   onResponse?: (response: Response) => Promise<boolean>
+}
+
+const cancelStreamSafely = (
+  target: { cancel?: () => unknown } | null | undefined
+): Promise<void> => {
+  if (typeof target?.cancel !== 'function') return Promise.resolve()
+  try {
+    return Promise.resolve(target.cancel()).then(
+      () => undefined,
+      () => undefined
+    )
+  } catch {
+    return Promise.resolve()
+  }
 }
 
 export const streamSse = async (
@@ -19,7 +39,7 @@ export const streamSse = async (
   try {
     if (await options?.onResponse?.(response)) return
   } catch (error) {
-    if (!response.body?.locked) void response.body?.cancel().catch(() => {})
+    if (!response.body?.locked) void cancelStreamSafely(response.body)
     throw error
   }
 
@@ -32,17 +52,55 @@ export const streamSse = async (
   // after fetchWithPolicy resolves (its internal listener is already cleaned up).
   const signal = options?.signal
   let aborted = false
+  let idleTimedOut = false
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  const clearIdleTimer = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer)
+      idleTimer = undefined
+    }
+  }
   const onAbort = () => {
     aborted = true
-    void reader.cancel().catch(() => {})
+    clearIdleTimer()
+    void cancelStreamSafely(reader)
   }
   signal?.addEventListener('abort', onAbort, { once: true })
 
   // Handle race: signal may have fired between fetchWithPolicy return and listener registration
   if (signal?.aborted) {
     signal.removeEventListener('abort', onAbort)
-    await reader.cancel()
+    await cancelStreamSafely(reader)
     throw new DOMException('The operation was aborted.', 'AbortError')
+  }
+
+  const idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_SSE_IDLE_TIMEOUT_MS
+  const readNext = () => {
+    if (idleTimeoutMs <= 0) return reader.read()
+    return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+      idleTimer = setTimeout(() => {
+        idleTimer = undefined
+        idleTimedOut = true
+        void cancelStreamSafely(reader)
+        reject(
+          new ApiClientError({
+            kind: 'timeout',
+            message: 'SSE stream idle timeout',
+            retryable: true,
+          })
+        )
+      }, idleTimeoutMs)
+      reader.read().then(
+        (result) => {
+          clearIdleTimer()
+          resolve(result)
+        },
+        (err) => {
+          clearIdleTimer()
+          reject(err)
+        }
+      )
+    })
   }
 
   const parser = new SseParser()
@@ -51,7 +109,7 @@ export const streamSse = async (
   try {
     options?.onOpen?.()
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await readNext()
       if (done) break
       const chunk = decoder.decode(value, { stream: true })
       options?.onChunk?.(chunk)
@@ -81,10 +139,11 @@ export const streamSse = async (
     options?.onComplete?.()
   } catch (error) {
     // A failed callback leaves the underlying HTTP connection reading indefinitely.
-    // A broken stream may reject cancellation too; preserve the original failure.
-    if (!aborted) void reader.cancel().catch(() => {})
+    // A broken stream may reject or omit cancel(); preserve the original failure.
+    if (!aborted && !idleTimedOut) void cancelStreamSafely(reader)
     throw error
   } finally {
+    clearIdleTimer()
     signal?.removeEventListener('abort', onAbort)
   }
 }

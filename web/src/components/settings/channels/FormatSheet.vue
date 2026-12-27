@@ -90,7 +90,7 @@
 import { ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import type { ProviderEndpoint, ProviderEndpoints } from '@/features/provider'
 import {
   endpointCheck,
@@ -142,7 +142,7 @@ const setEndpoint = (f: string, ep: ProviderEndpoint | undefined) => {
 /** The address a chat request takes: Gemini's streaming one. */
 const addressOf = (f: string) => {
   const rows = requestUrls(props.baseUrl, f, endpoints.value[f], props.sampleModel)
-  return rows[rows.length - 1]!.url
+  return rows.at(-1)?.url ?? ''
 }
 const statusOf = (f: string) => {
   const c = endpointCheck(props.baseUrl, f, endpoints.value[f])

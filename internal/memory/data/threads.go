@@ -10,6 +10,22 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
+type threads struct{ tx store.Tx }
+
+var _ app.ThreadsRepo = threads{}
+
+func (t threads) Get(o kernel.OwnerID, b kernel.BranchID) (app.Thread, bool, error) {
+	return state{tx: t.tx}.Thread(o, b)
+}
+
+func (t threads) List(o kernel.OwnerID) ([]app.Thread, error) {
+	return state{tx: t.tx}.ListLegacyThreads(o)
+}
+
+func (t threads) DeleteBranches(o kernel.OwnerID, branches []kernel.BranchID) error {
+	return state{tx: t.tx}.DeleteBranchThreads(o, branches)
+}
+
 const threadCols = `owner, branch, source, mode, delegate, context`
 
 func scanThread(sc interface{ Scan(...any) error }) (app.Thread, error) {
@@ -85,4 +101,24 @@ func (s *V2Store) LegacyDisabledBranches(o kernel.OwnerID, branches []kernel.Bra
 		out[kernel.BranchID(b)] = true
 	}
 	return out, wrap("iterate legacy disabled branches", rows.Err())
+}
+
+// DeleteBranchThreads removes legacy memory_threads rows for permanently purged
+// branches of owner.
+func (r state) DeleteBranchThreads(o kernel.OwnerID, branches []kernel.BranchID) error {
+	if len(branches) == 0 {
+		return nil
+	}
+	args := make([]any, 0, 1+len(branches))
+	args = append(args, string(o))
+	marks := make([]string, len(branches))
+	for i, b := range branches {
+		marks[i] = "?"
+		args = append(args, string(b))
+	}
+	_, err := r.q().Exec(
+		`DELETE FROM memory_threads WHERE owner = ? AND branch IN (`+strings.Join(marks, ",")+`)`,
+		args...,
+	)
+	return wrap("delete branch threads", err)
 }

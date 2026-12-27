@@ -6,9 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -22,7 +21,7 @@ func TestNoArgCallRunsAndStays(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("toolu_empty", "query", ""), call("toolu_bash", "bash", `{"command":"pwd"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("toolu_empty", "query", ""), call("toolu_bash", "bash", `{"command":"pwd"}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"})
 		h.tool("query", idem, reply(`{"count":0}`))
 		h.tool("bash", idem, reply("/workspace"))
@@ -53,7 +52,7 @@ func TestStoppedRunKeepsFinishedSiblingResult(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		ctx, cancel := context.WithCancelCause(context.Background())
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("r", "read", "{}"), call("s", "shell", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("r", "read", "{}"), call("s", "shell", "{}")}, stop: "tool_calls"})
 		h.tool("read", idem, reply("file body"))
 		h.tool("shell", unsafe, func(ctx context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
 			<-ctx.Done()
@@ -69,7 +68,7 @@ func TestStoppedRunKeepsFinishedSiblingResult(t *testing.T) {
 		}
 		results := map[string]string{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				results[n.Msg.ToolCallID] = n.Msg.Content
 			}
 		}
@@ -86,7 +85,7 @@ func TestNoArgCallKeptWhenToolPhaseStops(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		ctx, cancel := context.WithCancelCause(context.Background())
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("toolu_1", "query", "")}, stop: "tool_use"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("toolu_1", "query", "")}, stop: "tool_use"})
 		h.tool("query", unsafe, func(ctx context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
 			cancel(execdomain.ErrStopped)
 			<-ctx.Done()

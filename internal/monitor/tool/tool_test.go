@@ -7,11 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/monitor/domain"
 	monitortool "github.com/mochyai/mochy/internal/monitor/tool"
 	"github.com/mochyai/mochy/internal/tool"
@@ -341,7 +339,7 @@ func TestMonitorWithoutScopeOrLease(t *testing.T) {
 	both(t, func(t *testing.T, f *fx) {
 		f.open("o1", "t1", "b1")
 		const args = `{"description":"d","prompt":"p","interval_ms":600000}`
-		inv := monitortool.Tools(f.svc)[0].(einotool.InvokableTool)
+		inv := monitortool.Tools(f.svc)[0].(llm.InvokableTool)
 		if _, err := inv.InvokableRun(t.Context(), args); err == nil {
 			t.Fatal("a call without a scope ran")
 		}
@@ -406,7 +404,7 @@ func TestMonitorListShowsItsOwnTree(t *testing.T) {
 	})
 }
 
-func infoOf(t *testing.T, name string) *schema.ToolInfo {
+func infoOf(t *testing.T, name string) *llm.ToolInfo {
 	t.Helper()
 	for _, tl := range monitortool.Tools(nil) {
 		info, err := tl.Info(t.Context())

@@ -69,29 +69,30 @@ type RunRepo interface {
 }
 
 // AdmitRunIn writes an admitted run in u: its side row, then its root
-// execution started by c, whose ID must be the row's. The writer slot is
+// execution started by c, whose ID must be the row's, returning the created
+// root execution (with its DB-stamped StartedAt). The writer slot is
 // the root execution's: a branch with another active run returns
 // ErrSlotTaken; a taken key ErrRunKeyTaken. The Tx is then to be rolled
 // back.
-func (s *Service) AdmitRunIn(ctx context.Context, u Unit, r RunRow, c StartCmd) error {
+func (s *Service) AdmitRunIn(ctx context.Context, u Unit, r RunRow, c StartCmd) (*domain.Execution, error) {
 	if c.ID != r.ID || c.Kind != domain.KindRun || c.Branch == "" || c.Owner != r.Owner {
-		return fmt.Errorf("%w: run %s started as %s %s", domain.ErrInvalidExecution, r.ID, c.Kind, c.ID)
+		return nil, fmt.Errorf("%w: run %s started as %s %s", domain.ErrInvalidExecution, r.ID, c.Kind, c.ID)
 	}
 	if err := u.Runs().Insert(ctx, r); err != nil {
-		return err
+		return nil, err
 	}
-	_, _, err := s.StartIn(ctx, u, c)
+	e, _, err := s.StartIn(ctx, u, c)
 	if !errors.Is(err, ErrExists) {
-		return err
+		return e, err
 	}
 	active, aerr := u.Runs().Active(ctx, c.Branch)
 	switch {
 	case aerr != nil:
-		return aerr
+		return nil, aerr
 	case active != nil && active.ID != r.ID:
-		return fmt.Errorf("%w: branch %s runs %s", ErrSlotTaken, c.Branch, active.ID)
+		return nil, fmt.Errorf("%w: branch %s runs %s", ErrSlotTaken, c.Branch, active.ID)
 	}
-	return err
+	return nil, err
 }
 
 // ForegroundRunsIn are the delegations parent still waits for in u: its

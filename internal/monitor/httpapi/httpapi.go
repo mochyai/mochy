@@ -91,5 +91,5 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 	case http.StatusNotFound:
 		msg = "monitor not found"
 	}
-	httpkit.WriteJSON(w, code, map[string]string{"error": msg})
+	httpkit.WriteError(w, code, httpkit.StatusCode(code), msg)
 }

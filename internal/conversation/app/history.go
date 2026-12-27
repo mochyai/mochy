@@ -74,13 +74,31 @@ func (b boundWithFiles) bindUploads(ctx context.Context, req filesapp.BindUpload
 
 // View runs fn on one read snapshot.
 func (s *Service) View(ctx context.Context, fn func(ctx context.Context, r Reads) error) error {
-	return s.view.View(ctx, fn)
+	if s.refs == nil {
+		return s.view.View(ctx, fn)
+	}
+	return s.view.View(ctx, func(ctx context.Context, r Reads) error {
+		return fn(ctx, readsWithFiles{Reads: r, refs: s.refs})
+	})
 }
+
+type readsWithFiles struct {
+	Reads
+	refs *filesapp.RefService
+}
+
+func (r readsWithFiles) fileRefs() *filesapp.RefService { return r.refs }
 
 // ReadBind binds conversation reads to an already-open read snapshot so a
 // caller can read conversation tables atomically alongside its own tables
 // under DB.Read without opening a write transaction.
-func (s *Service) ReadBind(sn store.Snapshot) Reads { return s.view.ReadBind(sn) }
+func (s *Service) ReadBind(sn store.Snapshot) Reads {
+	r := s.view.ReadBind(sn)
+	if s.refs != nil {
+		return readsWithFiles{Reads: r, refs: s.refs}
+	}
+	return r
+}
 
 // HistoryAt reads the visible path from the same snapshot as a caller's other facts.
 func (s *Service) HistoryAt(sn store.Snapshot) ReadHistory {
@@ -92,11 +110,7 @@ func (s *Service) HistoryAt(sn store.Snapshot) ReadHistory {
 func (s *Service) BranchTitle(ctx context.Context, b kernel.BranchID) string {
 	var title string
 	_ = s.View(ctx, func(ctx context.Context, r Reads) error { // best-effort read-only title lookup
-		m, ok := r.(interface{ Metas() MetaRepo })
-		if !ok {
-			return nil
-		}
-		meta, err := m.Metas().Get(ctx, b)
+		meta, err := r.Metas().Get(ctx, b)
 		if err == nil {
 			if t := meta.Title(); t != nil {
 				title = t.Text

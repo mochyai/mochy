@@ -11,15 +11,10 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
-type errorJSON struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
 func principal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bool) {
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, errorJSON{Code: "unauthorized", Message: "no authenticated caller"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "no authenticated caller")
 	}
 	return p, ok
 }
@@ -29,14 +24,14 @@ func principal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bool) 
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, domain.ErrEntryNotFound):
-		writeJSON(w, http.StatusNotFound, errorJSON{Code: "not_found", Message: err.Error()})
+		httpkit.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, domain.ErrVersionConflict):
-		writeJSON(w, http.StatusConflict, errorJSON{Code: "conflict", Message: err.Error()})
+		httpkit.WriteError(w, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, errBadRequest), errors.Is(err, kernel.ErrInvalidPageCursor):
-		writeJSON(w, http.StatusBadRequest, errorJSON{Code: "bad_request", Message: err.Error()})
+		httpkit.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	default:
 		slog.ErrorContext(r.Context(), "activity: request failed", "path", r.URL.Path, "err", err)
-		writeJSON(w, http.StatusInternalServerError, errorJSON{Code: "internal", Message: "internal error"})
+		httpkit.WriteError(w, http.StatusInternalServerError, "internal", "internal error")
 	}
 }
 

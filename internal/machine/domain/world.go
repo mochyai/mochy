@@ -21,8 +21,8 @@ func WorldHandle(owner kernel.OwnerID, machine kernel.MachineID, key, inc string
 	return strings.Join(parts, "/")
 }
 
-// WorldKeyPrefix begins the key ("provider:handle") of every world that
-// machine serves owner, and no other world's key.
+// WorldKeyPrefix returns the "<provider>:<escaped-owner>/<escaped-machine>/"
+// prefix shared by every WorldKey served by machine for owner.
 func WorldKeyPrefix(owner kernel.OwnerID, machine kernel.MachineID) string {
 	return WorldProvider + ":" + url.PathEscape(string(owner)) + "/" + url.PathEscape(string(machine)) + "/"
 }

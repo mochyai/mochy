@@ -132,6 +132,14 @@ const runWithAbortAndTimeout = async <T>(
   }
 }
 
+const createAbortError = (cause?: unknown): ApiClientError =>
+  new ApiClientError({
+    kind: 'abort',
+    message: 'Request aborted',
+    retryable: false,
+    cause,
+  })
+
 const runWithPolicy = async <T>(
   task: (signal: AbortSignal) => Promise<T>,
   policy?: RequestPolicy,
@@ -142,9 +150,16 @@ const runWithPolicy = async <T>(
 
   let attempt = 0
   while (true) {
+    if (signal?.aborted) {
+      throw createAbortError(signal.reason)
+    }
     try {
       return await runWithAbortAndTimeout(task, signal, policy)
     } catch (error) {
+      if (signal?.aborted) {
+        throw createAbortError(signal.reason ?? error)
+      }
+
       const normalized = normalizeApiError(error)
 
       if (normalized.kind === 'unauthorized' && policy?.onUnauthorized) {
@@ -157,7 +172,11 @@ const runWithPolicy = async <T>(
 
       attempt += 1
       policy?.onRetry?.()
-      await sleep(Math.min(retryDelayMs * attempt, policy?.retryMaxDelayMs ?? Infinity), signal)
+      try {
+        await sleep(Math.min(retryDelayMs * attempt, policy?.retryMaxDelayMs ?? Infinity), signal)
+      } catch (sleepError) {
+        throw normalizeApiError(sleepError)
+      }
     }
   }
 }

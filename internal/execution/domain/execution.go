@@ -106,9 +106,12 @@ func (e *Execution) CancelReason() CancelReason { return e.s.CancelReason }
 func (e *Execution) Outcome() Outcome           { return e.s.Outcome }
 func (e *Execution) EndedAt() time.Time         { return e.s.EndedAt }
 func (e *Execution) StartedAt() time.Time       { return e.s.StartedAt }
-func (e *Execution) Route() Route               { return e.s.Route }
-func (e *Execution) Label() Label               { return e.s.Label }
-func (e *Execution) Read() Read                 { return e.s.Read }
+
+// SetStartedAt stamps the DB-assigned creation time returned when the row is inserted.
+func (e *Execution) SetStartedAt(at time.Time) { e.s.StartedAt = at.UTC() }
+func (e *Execution) Route() Route              { return e.s.Route }
+func (e *Execution) Label() Label              { return e.s.Label }
+func (e *Execution) Read() Read                { return e.s.Read }
 func (e *Execution) CancelRequestedAt() time.Time {
 	return e.s.CancelRequestedAt
 }

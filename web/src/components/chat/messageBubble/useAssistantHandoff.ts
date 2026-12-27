@@ -1,4 +1,5 @@
 import { inject, nextTick, onUnmounted, ref, watch, type Ref } from 'vue'
+import { onViewportResize } from '@/shared/composables/useViewportWidth'
 import { createFirstTextReveal, type FirstTextReveal } from './firstTextReveal'
 import { captureBottomAnchorKey } from './useStickToBottom'
 import { sharedSpring, type SpringOwner } from '@/shared/motion/sharedSpring'
@@ -140,6 +141,7 @@ export function useAssistantHandoff(options: {
     releaseHold?.()
     releaseHold = undefined
     if (!driver) {
+      if (!from) return
       const saved = {
         width: bubble.style.width,
         overflow: bubble.style.overflow,
@@ -170,7 +172,7 @@ export function useAssistantHandoff(options: {
           // Text: the streaming motion that follows runs this spring too, so it takes the
           // morph over unbroken. A tool shell has no follower: it opens on the layout spring.
           motion: options.whole.value ? 'layout' : 'stream',
-          from: from!,
+          from,
           onRest: () => stop(true),
         }
       )
@@ -250,12 +252,11 @@ export function useAssistantHandoff(options: {
   const fontsLoaded = () => {
     if (firstText) morphRenderedContent()
   }
-  window.addEventListener('resize', cancelAll)
+  onViewportResize(cancelAll)
   media?.addEventListener('change', cancelAll)
   onUnmounted(() => {
     contentObserver?.disconnect()
     cancelAll()
-    window.removeEventListener('resize', cancelAll)
     media?.removeEventListener('change', cancelAll)
   })
   return { active, releasedShape }

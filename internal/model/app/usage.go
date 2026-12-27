@@ -1,46 +1,14 @@
 package app
 
 import (
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
-// MergeUsage folds one stream frame's usage report into the call's. Frames
-// are snapshots, not deltas, and upstreams do not keep them consistent: a
-// later report may revise either side (relays open with an estimated prompt
-// and send the real cache split at the end; a stream may revise its output
-// and reasoning counts down at the final frame). So each side is taken whole
-// from the latest frame that reports it — prompt with its cache details and
-// total when PromptTokens > 0, output with its reasoning detail when
-// CompletionTokens > 0 or ReasoningTokens > 0 — so a revision replaces an
-// earlier estimate, an empty or one-sided frame keeps the other side, and
-// counts from two frames are never mixed within a side. When an output-only
-// frame revises output or reasoning down, the prior total belongs to the
-// larger output and is dropped; otherwise a total above prompt plus output
-// is kept.
-func MergeUsage(dst, src *schema.TokenUsage) {
-	if src == nil {
-		return
-	}
-	prompt := src.PromptTokens > 0
-	output := src.CompletionTokens > 0 || src.CompletionTokensDetails.ReasoningTokens > 0
-	if !prompt && !output {
-		return
-	}
-	if prompt {
-		dst.PromptTokens = src.PromptTokens
-		dst.PromptTokenDetails = src.PromptTokenDetails
-		dst.TotalTokens = src.TotalTokens
-	} else if src.CompletionTokens < dst.CompletionTokens ||
-		src.CompletionTokensDetails.ReasoningTokens < dst.CompletionTokensDetails.ReasoningTokens {
-		dst.TotalTokens = 0
-	}
-	if output {
-		dst.CompletionTokens = src.CompletionTokens
-		dst.CompletionTokensDetails = src.CompletionTokensDetails
-	}
-	dst.TotalTokens = max(dst.TotalTokens, dst.PromptTokens+dst.CompletionTokens)
+// MergeUsage folds one stream frame's usage report into the call's, delegating
+// to llm.MergeTokenUsage so usage snapshot merging has a single owner.
+func MergeUsage(dst, src *llm.TokenUsage) {
+	llm.MergeTokenUsage(dst, src)
 }
 
 // billable is u with the output a provider bills: reasoning included,
@@ -52,7 +20,7 @@ func MergeUsage(dst, src *schema.TokenUsage) {
 // that leaves room for it beyond prompt plus output, is the second kind,
 // and is added to the output. A Chat Completions channel may front any
 // upstream, so the numbers decide, not the format.
-func billable(u schema.TokenUsage) schema.TokenUsage {
+func billable(u llm.TokenUsage) llm.TokenUsage {
 	p, c, r := u.PromptTokens, u.CompletionTokens, u.CompletionTokensDetails.ReasoningTokens
 	if r > 0 && (r > c || u.TotalTokens >= p+c+r) {
 		u.CompletionTokens = c + r
@@ -62,10 +30,11 @@ func billable(u schema.TokenUsage) schema.TokenUsage {
 }
 
 // withoutUsage is m with its usage report removed. Forwarded frames carry
-// none: eino's ConcatMessages takes each field's maximum, so the merged
-// value travels alone on the stream's last frame. m is upstream's and is
-// not modified.
-func withoutUsage(m *schema.Message) *schema.Message {
+// none so mid-stream consumers never observe intermediate or unbilled
+// estimates before billable runs; the merged billable value travels alone
+// on the stream's last frame (see stream.go). m is upstream's and is not
+// modified.
+func withoutUsage(m *llm.Message) *llm.Message {
 	if m == nil || m.ResponseMeta == nil || m.ResponseMeta.Usage == nil {
 		return m
 	}
@@ -77,7 +46,7 @@ func withoutUsage(m *schema.Message) *schema.Message {
 
 // billed is m with its usage report made billable; m is upstream's and
 // is not modified.
-func billed(m *schema.Message) *schema.Message {
+func billed(m *llm.Message) *llm.Message {
 	if m == nil || m.ResponseMeta == nil || m.ResponseMeta.Usage == nil {
 		return m
 	}
@@ -89,13 +58,13 @@ func billed(m *schema.Message) *schema.Message {
 }
 
 // usageFrame is the stream's last frame: the merged usage, nothing else.
-func usageFrame(u schema.TokenUsage) *schema.Message {
-	return &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: &u}}
+func usageFrame(u llm.TokenUsage) *llm.Message {
+	return &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: &u}}
 }
 
-// usageFrom is the one mapping of eino's token report to usage's counts;
+// usageFrom is the one mapping of a model token report to usage's counts;
 // Known is left to the caller, who knows how the call ended.
-func usageFrom(u *schema.TokenUsage) usagedomain.TokenUsage {
+func usageFrom(u *llm.TokenUsage) usagedomain.TokenUsage {
 	if u == nil {
 		return usagedomain.TokenUsage{}
 	}
@@ -106,8 +75,8 @@ func usageFrom(u *schema.TokenUsage) usagedomain.TokenUsage {
 
 // partialUsage maps the tokens a stream reported before failing or closing;
 // without any usage frame u is zero and so is the result (Known false).
-func partialUsage(u schema.TokenUsage) usagedomain.TokenUsage {
-	if u == (schema.TokenUsage{}) {
+func partialUsage(u llm.TokenUsage) usagedomain.TokenUsage {
+	if u == (llm.TokenUsage{}) {
 		return usagedomain.TokenUsage{}
 	}
 	bu := billable(u)

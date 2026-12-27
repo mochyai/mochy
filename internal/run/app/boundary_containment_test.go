@@ -261,7 +261,7 @@ func TestBgExecHoldAcquireAndReleaseAtomic(t *testing.T) {
 			Worlds:        worldsRepo,
 			ProviderState: psRepo,
 			Previews:      prevRepo,
-			Provider:      sb,
+			Driver:        sb.Driver(),
 			Clock:         d.Clock,
 		})
 		d.Stores.WorldHolds = lc.Bind

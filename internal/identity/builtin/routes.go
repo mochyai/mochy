@@ -40,61 +40,55 @@ func (p *Provider) loginRedirect(w http.ResponseWriter, r *http.Request) {
 }
 
 type loginRequest struct {
+	Account  string `json:"account,omitempty"`
+	Username string `json:"username,omitempty"`
 	Password string `json:"password"`
+}
+
+func (r loginRequest) accountKey() string {
+	if r.Account != "" {
+		return r.Account
+	}
+	return r.Username
 }
 
 func writeRateLimited(w http.ResponseWriter, wait time.Duration) {
 	secs := max(1, int((wait+time.Second-1)/time.Second))
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
-	httpkit.WriteJSON(w, http.StatusTooManyRequests, map[string]string{
-		"code":  "RATE_LIMITED",
-		"error": "too many failed login attempts, please try again shortly",
-	})
+	httpkit.WriteError(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many failed login attempts, please try again shortly")
 }
 
 func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !identity.SameOrigin(r, p.site) {
-		httpkit.WriteJSON(w, http.StatusForbidden, map[string]string{
-			"code":  "FORBIDDEN",
-			"error": "cross-origin login rejected",
-		})
+		httpkit.WriteError(w, http.StatusForbidden, "FORBIDDEN", "cross-origin login rejected")
 		return
 	}
-	if wait := p.limiter.retryAfter(p.clock.Now()); wait > 0 {
-		writeRateLimited(w, wait)
-		return
-	}
-
 	body := http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
 	defer body.Close()
 	var req loginRequest
 	dec := json.NewDecoder(body)
 	if err := dec.Decode(&req); err != nil {
-		httpkit.WriteJSON(w, http.StatusBadRequest, map[string]string{
-			"code":  "INVALID_REQUEST",
-			"error": "invalid login payload",
-		})
+		httpkit.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid login payload")
 		return
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		httpkit.WriteJSON(w, http.StatusBadRequest, map[string]string{
-			"code":  "INVALID_REQUEST",
-			"error": "unexpected trailing data",
-		})
+		httpkit.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "unexpected trailing data")
 		return
 	}
 
-	ok, wait := p.verifyPassword(p.clock.Now(), req.Password)
+	account := req.accountKey()
+	if wait := p.limiter.retryAfter(account, p.clock.Now()); wait > 0 {
+		writeRateLimited(w, wait)
+		return
+	}
+	ok, wait := p.verifyPassword(account, p.clock.Now(), req.Password)
 	if wait > 0 {
 		writeRateLimited(w, wait)
 		return
 	}
 	if !ok {
-		httpkit.WriteJSON(w, http.StatusUnauthorized, map[string]string{
-			"code":  "UNAUTHORIZED",
-			"error": "invalid password",
-		})
+		httpkit.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid password")
 		return
 	}
 
@@ -106,10 +100,7 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		p.log.WarnContext(r.Context(), "builtin: start session", "err", err)
 		w.Header().Set("Retry-After", retryAfterUnavailable)
-		httpkit.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"code":  "UNAVAILABLE",
-			"error": "authentication unavailable",
-		})
+		httpkit.WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "authentication unavailable")
 		return
 	}
 

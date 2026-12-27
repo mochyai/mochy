@@ -302,13 +302,68 @@ func TestConnectHandshakeLimitThenFullLimit(t *testing.T) {
 	}
 }
 
-// A browser's request is refused before the upgrade.
+// A browser's request is refused before the upgrade with a JSON error envelope.
 func TestConnectRejectsBrowserOrigin(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
 	_, resp, err := websocket.DefaultDialer.Dial(s.url+proto.PathConnect, http.Header{"Origin": {"https://evil.example"}})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("browser dial = %v %v", resp, err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("Content-Type = %q, want application/json", ct)
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body.Error == "" {
+		t.Fatalf("invalid JSON error body: %+v err=%v", body, err)
+	}
+}
+
+// Rate-limited upgrade attempts return 429 with Content-Type: application/json.
+func TestConnectRateLimitReturnsJSONEnvelope(t *testing.T) {
+	t.Parallel()
+	db, err := sqlite.Open(t.Context(), "sqlite:"+t.TempDir(), []store.Migrations{machinesql.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	st := machinesql.New(db)
+	v := domain.ProtocolVersion{Major: proto.Current.Major, Minor: proto.Current.Minor}
+	svc, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{},
+		Holds: db.Process(), Clock: wallclock.Clock{}, Supported: domain.Supported{Min: v, Max: v}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := ws.Handler(ws.Config{Service: svc, Clock: wallclock.Clock{}, ConnectsPerMinute: 1, Log: slog.Default()})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	// First attempt consumes the single token (non-WS GET fails upgrade, still consumes limiter).
+	resp1, err := http.Get(srv.URL + proto.PathConnect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp1.Body.Close()
+
+	resp2, err := http.Get(srv.URL + proto.PathConnect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", resp2.StatusCode)
+	}
+	if ct := resp2.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("Content-Type = %q, want application/json", ct)
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp2.Body).Decode(&body); err != nil || body.Error == "" {
+		t.Fatalf("invalid JSON error body: %+v err=%v", body, err)
 	}
 }
 

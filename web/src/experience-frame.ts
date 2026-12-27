@@ -50,7 +50,8 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
     { createRouter, createMemoryHistory, RouterView },
     { chatRoutes },
     { usePreferenceStore },
-    { provideChatActionsSlot },
+    { provideChatActionsSlot, recordChatActions },
+    { registerChatActionsObserver },
     { configureMarkdown },
   ] = await Promise.all([
     import('vue'),
@@ -59,8 +60,10 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
     import('@/router/chatRoutes'),
     import('@/shared/stores/preferenceStore'),
     import('@/features/experience/actions'),
+    import('@/features/chat/composables/chatActions'),
     import('@/shared/lib/configureMarkdown'),
   ])
+  registerChatActionsObserver(recordChatActions)
   const app = createApp({ render: () => h(RouterView) })
   const actions = provideChatActionsSlot(app)
   const pinia = createPinia()

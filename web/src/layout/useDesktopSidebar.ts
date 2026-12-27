@@ -25,6 +25,8 @@ export function useDesktopSidebar(
 
   const {
     sidebarWidth,
+    minWidth: sidebarMinWidth,
+    maxWidth: sidebarMaxWidth,
     autoHidden,
     drawerWidth,
     isDragging: isDraggingHandle,
@@ -111,6 +113,8 @@ export function useDesktopSidebar(
     sidebarStyle,
     sidebarHidden,
     sidebarWidth,
+    sidebarMinWidth,
+    sidebarMaxWidth,
     listHidden,
     listExpanded,
     isDraggingHandle,

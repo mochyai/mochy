@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
@@ -16,14 +15,14 @@ import (
 // heard collects the pref hints delivered before a marker published now:
 // hints reach a subscriber in commit order, so every hint of an earlier
 // commit is in the result, and a change that published nothing is absent.
-func heard(t *testing.T, db store.DB, ch <-chan store.Hint) []actdomain.PrefHint {
+func heard(t *testing.T, db store.DB, ch <-chan store.Hint) []kernel.PrefHint {
 	t.Helper()
-	var got []actdomain.PrefHint
-	for _, h := range storetest.AwaitMarker(t, db, ch, actdomain.PrefTopic) {
-		if h.Topic != actdomain.PrefTopic {
+	var got []kernel.PrefHint
+	for _, h := range storetest.AwaitMarker(t, db, ch, kernel.PrefTopic) {
+		if h.Topic != kernel.PrefTopic {
 			continue
 		}
-		p, err := actdomain.DecodePrefHint(h.Payload)
+		p, err := kernel.DecodePrefHint(h.Payload)
 		if err != nil {
 			t.Fatalf("hint payload %q: %v", h.Payload, err)
 		}
@@ -40,13 +39,13 @@ func testHintOnChangeOnly(t *testing.T, db store.DB) {
 	a := db
 	svc := app.NewSettingsService(db, memorydata.Binder(db))
 	o := newOwner()
-	ch := storetest.Subscribe(t, ctx, db, actdomain.PrefTopic)
+	ch := storetest.Subscribe(t, ctx, db, kernel.PrefTopic)
 
 	on := true
 	_, err := svc.Set(ctx, kernel.Principal{Owner: o}, &on, nil)
 	must(t, "enable", err)
 	got := heard(t, db, ch)
-	if len(got) != 1 || got[0] != (actdomain.PrefHint{Owner: o, Topic: memorydata.HintTopic}) {
+	if len(got) != 1 || got[0] != (kernel.PrefHint{Owner: o, Topic: memorydata.HintTopic}) {
 		t.Fatalf("after enable heard %+v; want one {%s %s}", got, o, memorydata.HintTopic)
 	}
 	_, err = svc.Set(ctx, kernel.Principal{Owner: o}, &on, nil)

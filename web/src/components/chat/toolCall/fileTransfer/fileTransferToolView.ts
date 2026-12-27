@@ -1,8 +1,50 @@
-import type { ToolProgressMeta } from '@/features/chat/types'
+import type {
+  DeleteToolDisplayMeta,
+  ToolDisplayMeta,
+  ToolProgressMeta,
+} from '@/features/chat/types'
 import { getBooleanField, getNumberField, getStringField, isPlainObject } from '../toolCallFormat'
 import { displayFilePath, resourcePathBadge } from '../toolFilePath'
 import { getUrlHost } from '../webSearch/webSearchResults'
-import type { FriendlyCloudObjectView, FriendlyCloudSyncView } from '../toolCallFriendly'
+
+export type FriendlyCloudSyncDirection = 'pull' | 'push' | 'copy'
+
+export interface FriendlyCloudSyncView {
+  kind: 'cloud-sync'
+  displayName: '拉取云端文件' | '推送到云端' | '复制文件'
+  direction: FriendlyCloudSyncDirection
+  source: string
+  target: string
+  scopeBadge?: '文件空间' | '会话附件' | ''
+  hasResult: boolean
+  newCount: number
+  updatedCount: number
+  unchangedCount: number
+  errorCount: number
+  files: string[]
+  createdEnvironment: boolean
+  progress?: ToolProgressMeta
+}
+
+export type FriendlyCloudObjectAction = 'link' | 'info' | 'delete'
+
+export interface FriendlyCloudObjectView {
+  kind: 'cloud-object'
+  displayName: '生成下载链接' | '查看云端文件信息' | '查看文件信息' | '删除云端文件'
+  action: FriendlyCloudObjectAction
+  path: string
+  scopeBadge?: '文件空间' | '会话附件' | ''
+  fileId?: string
+  // Only http(s) or app-relative /api links; anything else is not rendered as a link.
+  url: string
+  host: string
+  expiresInSeconds: number
+  permanent?: boolean
+  size: number
+  contentType: string
+  modTime: string
+  hasResult: boolean
+}
 
 export interface FriendlyFileMoveView {
   kind: 'file-move'
@@ -24,7 +66,7 @@ export interface FriendlyFileDeleteView {
   scopeBadge: '文件空间' | '会话附件' | ''
   recursive: boolean
   isDir: boolean
-  deletedCount: number
+  deletedCount?: number
   hasResult: boolean
 }
 
@@ -125,10 +167,32 @@ function buildMoveView(parsedArgs: unknown, parsedResult: unknown): FriendlyFile
   }
 }
 
-function buildDeleteView(parsedArgs: unknown, parsedResult: unknown): FriendlyFileDeleteView {
+function buildDeleteView(
+  parsedArgs: unknown,
+  parsedResult: unknown,
+  toolDisplay?: DeleteToolDisplayMeta
+): FriendlyFileDeleteView {
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
-  const rawPath = getStringField(args, ['file_path', 'filePath', 'path']).trim()
   const recursive = getBooleanField(args, ['recursive'])
+
+  if (toolDisplay) {
+    const rawPath =
+      toolDisplay.target || getStringField(args, ['file_path', 'filePath', 'path']).trim()
+    const isDir = toolDisplay.is_dir === true
+    return {
+      kind: 'file-delete',
+      displayName: isDir ? '删除目录' : '删除文件',
+      filePath: rawPath,
+      displayPath: rawPath ? displayFilePath(rawPath) : '',
+      scopeBadge: resourcePathBadge(rawPath),
+      recursive,
+      isDir,
+      deletedCount: toolDisplay.deleted_count,
+      hasResult: true,
+    }
+  }
+
+  const rawPath = getStringField(args, ['file_path', 'filePath', 'path']).trim()
   const text = typeof parsedResult === 'string' ? parsedResult.trim() : ''
   const dirMatch = text ? DIR_DELETE_RE.exec(text) : null
   const fileMatch = text ? FILE_DELETE_RE.exec(text) : null
@@ -207,6 +271,7 @@ export function buildUnifiedFileToolView(
     requireComplete: boolean
     settled: boolean
     progress?: ToolProgressMeta
+    toolDisplay?: ToolDisplayMeta
   }
 ): UnifiedFileToolView | null {
   if (COPY_TOOL_NAMES.has(normalizedName)) {
@@ -224,7 +289,8 @@ export function buildUnifiedFileToolView(
   }
 
   if (DELETE_TOOL_NAMES.has(normalizedName)) {
-    const view = buildDeleteView(parsedArgs, parsedResult)
+    const deleteDisplay = options.toolDisplay?.kind === 'delete' ? options.toolDisplay : undefined
+    const view = buildDeleteView(parsedArgs, parsedResult, deleteDisplay)
     if (options.requireComplete && !view.filePath) return null
     if (options.settled && !view.hasResult) return null
     return view

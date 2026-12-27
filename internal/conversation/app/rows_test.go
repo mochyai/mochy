@@ -202,3 +202,34 @@ func TestReadBranchTreeRows(t *testing.T) {
 		t.Errorf("live branch after a sibling's delete: %v", err)
 	}
 }
+
+func TestReadTreeMapRows(t *testing.T) {
+	t.Parallel()
+	f, _ := deleteFixture(t)
+	u := NewReadTreeMapRows(f.read().Trees(), f.read().Branches())
+
+	byTree, treeRowsGot, err := u.Do(context.Background(), "o", "t")
+	if err != nil || byTree.Tree != "t" || len(treeRowsGot) == 0 {
+		t.Fatalf("by tree = %v %d %v", byTree.Tree, len(treeRowsGot), err)
+	}
+	byBranch, branchRowsGot, err := u.Do(context.Background(), "o", "b")
+	if err != nil || byBranch.Tree != "t" || len(branchRowsGot) != len(treeRowsGot) {
+		t.Fatalf("by branch = %v %d %v", byBranch.Tree, len(branchRowsGot), err)
+	}
+	if _, _, err := u.Do(context.Background(), "x", "b"); !errors.Is(err, domain.ErrTreeNotFound) {
+		t.Errorf("foreign branch = %v, want ErrTreeNotFound", err)
+	}
+	if _, _, err := u.Do(context.Background(), "o", "zz"); !errors.Is(err, domain.ErrTreeNotFound) {
+		t.Errorf("unknown id = %v, want ErrTreeNotFound", err)
+	}
+	if _, err := deleteIn(f, running{"a": true}, "o", "b"); err != nil {
+		t.Fatal(err)
+	}
+	u = NewReadTreeMapRows(f.read().Trees(), f.read().Branches())
+	if _, _, err := u.Do(context.Background(), "o", "b"); !errors.Is(err, domain.ErrTreeNotFound) {
+		t.Errorf("deleted branch = %v, want ErrTreeNotFound", err)
+	}
+	if m, _, err := u.Do(context.Background(), "o", "a"); err != nil || m.Tree != "t" {
+		t.Errorf("live branch after sibling delete = %v, %v", m.Tree, err)
+	}
+}

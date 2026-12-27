@@ -2,27 +2,14 @@ package loop_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
-	"github.com/mochyai/mochy/internal/toolrt"
-
-	"github.com/mochyai/mochy/internal/inject"
-	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/tool"
+	"github.com/mochyai/mochy/internal/toolrt"
 )
-
-// lastReq records the request a contributor was asked with.
-type lastReq struct{ got *inject.Req }
-
-func (l lastReq) Contribute(_ context.Context, r inject.Req) ([]wire.Node, error) {
-	*l.got = r
-	return nil, nil
-}
 
 // bindSpy records the CallSpec the attempt binds its model with.
 type bindSpy struct {
@@ -33,23 +20,6 @@ type bindSpy struct {
 func (b bindSpy) Bind(ctx context.Context, s modelapp.CallSpec) (modelapp.Bound, error) {
 	*b.got = s
 	return b.harness.Bind(ctx, s)
-}
-
-// A contributor is told the tools the attempt's selection shows the model,
-// so it never reads the run back for them (arch-round2 3.2).
-func TestContributorSeesAttemptTools(t *testing.T) {
-	t.Parallel()
-	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{text: "done", stop: "stop"})
-		h.tool("update_plan", tool.Traits{ConcurrentSafe: tool.No}, reply("ok"))
-		h.tool("Bash", tool.Traits{ConcurrentSafe: tool.No}, reply("ok"))
-		var req inject.Req
-		h.contrib = []inject.Contributor{lastReq{got: &req}}
-		h.mustDrive(app.Ended)
-		if want := []string{"Bash", "update_plan"}; !slices.Equal(req.Tools, want) || !req.FirstOfRun {
-			t.Fatalf("contributor req = %+v, want first of run with tools %v", req, want)
-		}
-	})
 }
 
 // The model is bound with the run's tree, branch and lineage from the
@@ -83,7 +53,7 @@ func TestToolScopeCarriesRootRun(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "probe", Arguments: "{}"}}}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "probe", Arguments: "{}"}}}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"})
 		var got toolrt.Scope
 		h.tool("probe", tool.Traits{ConcurrentSafe: tool.Yes}, func(_ context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {

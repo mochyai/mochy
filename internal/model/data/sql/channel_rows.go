@@ -31,6 +31,9 @@ func (r *Channels) Save(ctx context.Context, c *domain.Channel) error {
 	})
 	adapterChanged := c.BalanceAdapterDirty()
 	err := write(ctx, r.db, func(tx store.Tx) error {
+		if err := lockOwner(tx, r.db.Engine(), ownerCol(s.Scope)); err != nil {
+			return err
+		}
 		switch {
 		case s.State == domain.StateDeleted:
 			res, err := query.Of(tx).Exec(`DELETE FROM model_channels WHERE id = ? AND version = ?`, string(s.ID), s.Version)

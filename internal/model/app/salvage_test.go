@@ -11,22 +11,20 @@ import (
 	"testing/synctest"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
 type scriptedChats struct {
 	mu       sync.Mutex
-	onStream func(ctx context.Context, cfg ModelConfig) (*schema.StreamReader[*schema.Message], error)
-	onGen    func(ctx context.Context, cfg ModelConfig) (*schema.Message, error)
+	onStream func(ctx context.Context, cfg ModelConfig) (*llm.StreamReader[*llm.Message], error)
+	onGen    func(ctx context.Context, cfg ModelConfig) (*llm.Message, error)
 	calls    []string
 }
 
-func (s *scriptedChats) New(_ context.Context, _ domain.Format, cfg ModelConfig, rt http.RoundTripper) (einomodel.ToolCallingChatModel, error) {
+func (s *scriptedChats) New(_ context.Context, _ domain.Format, cfg ModelConfig, rt http.RoundTripper) (llm.ToolCallingChatModel, error) {
 	return &scriptedClient{s: s, cfg: cfg, rt: rt}, nil
 }
 
@@ -40,7 +38,7 @@ type scriptedClient struct {
 	rt  http.RoundTripper
 }
 
-func (c *scriptedClient) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (c *scriptedClient) WithTools(_ []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return c, nil
 }
 
@@ -58,7 +56,7 @@ func (c *scriptedClient) markSent(ctx context.Context) error {
 	return nil
 }
 
-func (c *scriptedClient) Generate(ctx context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+func (c *scriptedClient) Generate(ctx context.Context, _ []*llm.Message, _ ...llm.ModelOption) (*llm.Message, error) {
 	if err := c.markSent(ctx); err != nil {
 		return nil, err
 	}
@@ -67,12 +65,12 @@ func (c *scriptedClient) Generate(ctx context.Context, _ []*schema.Message, _ ..
 	fn := c.s.onGen
 	c.s.mu.Unlock()
 	if fn == nil {
-		return &schema.Message{Role: schema.Assistant, Content: "ok"}, nil
+		return &llm.Message{Role: llm.Assistant, Content: "ok"}, nil
 	}
 	return fn(ctx, c.cfg)
 }
 
-func (c *scriptedClient) Stream(ctx context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (c *scriptedClient) Stream(ctx context.Context, _ []*llm.Message, _ ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	if err := c.markSent(ctx); err != nil {
 		return nil, err
 	}
@@ -81,8 +79,8 @@ func (c *scriptedClient) Stream(ctx context.Context, _ []*schema.Message, _ ...e
 	fn := c.s.onStream
 	c.s.mu.Unlock()
 	if fn == nil {
-		r, w := schema.Pipe[*schema.Message](1)
-		w.Send(&schema.Message{Role: schema.Assistant, Content: "ok"}, nil)
+		r, w := llm.Pipe[*llm.Message](1)
+		w.Send(&llm.Message{Role: llm.Assistant, Content: "ok"}, nil)
 		w.Close()
 		return r, nil
 	}
@@ -91,17 +89,17 @@ func (c *scriptedClient) Stream(ctx context.Context, _ []*schema.Message, _ ...e
 
 func sampleSplit() *StreamSplit {
 	return &StreamSplit{
-		Keep: &schema.Message{
-			Role:    schema.Assistant,
+		Keep: &llm.Message{
+			Role:    llm.Assistant,
 			Content: "prefix",
-			ToolCalls: []schema.ToolCall{
-				{ID: "c0", Function: schema.FunctionCall{Name: "Read", Arguments: `{"path":"a"}`}},
+			ToolCalls: []llm.ToolCall{
+				{ID: "c0", Function: llm.FunctionCall{Name: "Read", Arguments: `{"path":"a"}`}},
 			},
 		},
-		Remnant: &schema.Message{
-			Role: schema.Assistant,
-			ToolCalls: []schema.ToolCall{
-				{ID: "c1", Function: schema.FunctionCall{Name: "Write", Arguments: `{"path":`}},
+		Remnant: &llm.Message{
+			Role: llm.Assistant,
+			ToolCalls: []llm.ToolCall{
+				{ID: "c1", Function: llm.FunctionCall{Name: "Write", Arguments: `{"path":`}},
 			},
 		},
 	}
@@ -111,21 +109,21 @@ func TestSalvageIdleTimeoutDrainsSplitAndAttachesUsage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name           string
-		sendExtraFrame *schema.Message
+		sendExtraFrame *llm.Message
 		wantSalvage    bool
 	}{
 		{
 			name: "coincides with usage frame salvages with billable usage",
-			sendExtraFrame: &schema.Message{
-				Role:         schema.Assistant,
-				ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{PromptTokens: 40, CompletionTokens: 12, TotalTokens: 52}},
+			sendExtraFrame: &llm.Message{
+				Role:         llm.Assistant,
+				ResponseMeta: &llm.ResponseMeta{Usage: &llm.TokenUsage{PromptTokens: 40, CompletionTokens: 12, TotalTokens: 52}},
 			},
 			wantSalvage: true,
 		},
 		{
 			name: "coincides with unbroadcast output frame vetoes salvage",
-			sendExtraFrame: &schema.Message{
-				Role:    schema.Assistant,
+			sendExtraFrame: &llm.Message{
+				Role:    llm.Assistant,
 				Content: "unbroadcast-tail",
 			},
 			wantSalvage: false,
@@ -136,15 +134,15 @@ func TestSalvageIdleTimeoutDrainsSplitAndAttachesUsage(t *testing.T) {
 				e := newBindEnv(t, "a", "b")
 				keepPtr := sampleSplit()
 				sc := &scriptedChats{
-					onStream: func(ctx context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
-						r, w := schema.Pipe[*schema.Message](4)
+					onStream: func(ctx context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
+						r, w := llm.Pipe[*llm.Message](4)
 						go func() {
 							defer w.Close()
-							w.Send(&schema.Message{
-								Role:    schema.Assistant,
+							w.Send(&llm.Message{
+								Role:    llm.Assistant,
 								Content: "prefix",
-								ResponseMeta: &schema.ResponseMeta{
-									Usage: &schema.TokenUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+								ResponseMeta: &llm.ResponseMeta{
+									Usage: &llm.TokenUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
 								},
 							}, nil)
 							<-ctx.Done()
@@ -152,8 +150,8 @@ func TestSalvageIdleTimeoutDrainsSplitAndAttachesUsage(t *testing.T) {
 							if tc.sendExtraFrame != nil {
 								w.Send(tc.sendExtraFrame, nil)
 							}
-							w.Send(&schema.Message{
-								Role:  schema.Assistant,
+							w.Send(&llm.Message{
+								Role:  llm.Assistant,
 								Extra: map[string]any{StreamSplitKey: keepPtr},
 							}, nil)
 							w.Send(nil, ctx.Err())
@@ -173,7 +171,7 @@ func TestSalvageIdleTimeoutDrainsSplitAndAttachesUsage(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				sr, err := bound.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+				sr, err := bound.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -243,18 +241,18 @@ func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
 			startedA := make(chan struct{})
 			releaseA := make(chan struct{})
 			sc := &scriptedChats{
-				onStream: func(_ context.Context, cfg ModelConfig) (*schema.StreamReader[*schema.Message], error) {
-					r, w := schema.Pipe[*schema.Message](4)
+				onStream: func(_ context.Context, cfg ModelConfig) (*llm.StreamReader[*llm.Message], error) {
+					r, w := llm.Pipe[*llm.Message](4)
 					if strings.HasPrefix(cfg.Origin, "a/") {
 						go func() {
 							defer w.Close()
-							w.Send(&schema.Message{Role: schema.Assistant, Content: "partial"}, nil)
+							w.Send(&llm.Message{Role: llm.Assistant, Content: "partial"}, nil)
 							close(startedA)
 							<-releaseA
 							// Emit a length finish + StreamSplit right at EOF despite skip having fired.
-							w.Send(&schema.Message{
-								Role:         schema.Assistant,
-								ResponseMeta: &schema.ResponseMeta{FinishReason: "length"},
+							w.Send(&llm.Message{
+								Role:         llm.Assistant,
+								ResponseMeta: &llm.ResponseMeta{FinishReason: "length"},
 								Extra:        map[string]any{StreamSplitKey: sampleSplit()},
 							}, nil)
 						}()
@@ -262,7 +260,7 @@ func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
 					}
 					go func() {
 						defer w.Close()
-						w.Send(&schema.Message{Role: schema.Assistant, Content: "from-b"}, nil)
+						w.Send(&llm.Message{Role: llm.Assistant, Content: "from-b"}, nil)
 					}()
 					return r, nil
 				},
@@ -275,7 +273,7 @@ func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sr, err := bound.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+			sr, err := bound.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -305,7 +303,7 @@ func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
 				t.Fatal("manual skip must not salvage")
 			}
 			// Next call must land on channel b.
-			sr2, err := bound.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+			sr2, err := bound.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -335,18 +333,18 @@ func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
 			startedA := make(chan struct{})
 			releaseA := make(chan struct{})
 			sc := &scriptedChats{
-				onGen: func(_ context.Context, cfg ModelConfig) (*schema.Message, error) {
+				onGen: func(_ context.Context, cfg ModelConfig) (*llm.Message, error) {
 					if strings.HasPrefix(cfg.Origin, "a/") {
 						close(startedA)
 						<-releaseA
-						return &schema.Message{
-							Role:         schema.Assistant,
+						return &llm.Message{
+							Role:         llm.Assistant,
 							Content:      "partial",
-							ResponseMeta: &schema.ResponseMeta{FinishReason: "length"},
+							ResponseMeta: &llm.ResponseMeta{FinishReason: "length"},
 							Extra:        map[string]any{StreamSplitKey: sampleSplit()},
 						}, nil
 					}
-					return &schema.Message{Role: schema.Assistant, Content: "from-b"}, nil
+					return &llm.Message{Role: llm.Assistant, Content: "from-b"}, nil
 				},
 			}
 			e.router = NewRouter(e.routes, e.states, e.sender, sc, e.creds, e.images, e.usage.log(), true, noBackoff)
@@ -359,7 +357,7 @@ func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
 			}
 			errCh := make(chan error, 1)
 			go func() {
-				_, gerr := bound.Model.Generate(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+				_, gerr := bound.Model.Generate(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 				errCh <- gerr
 			}()
 			<-startedA
@@ -375,7 +373,7 @@ func TestSalvageManualSkipOverridesLengthAndAbort(t *testing.T) {
 				t.Fatal("manual skip on Generate must not salvage")
 			}
 			// Next attempt must land on channel b.
-			m, err := bound.Model.Generate(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+			m, err := bound.Model.Generate(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 			if err != nil {
 				t.Fatalf("second Generate failed: %v", err)
 			}
@@ -391,9 +389,9 @@ func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
 	t.Run("AllowSalvage=false never salvages", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		sc := &scriptedChats{
-			onStream: func(_ context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
-				r, w := schema.Pipe[*schema.Message](2)
-				w.Send(&schema.Message{Role: schema.Assistant, Content: "x", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
+			onStream: func(_ context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
+				r, w := llm.Pipe[*llm.Message](2)
+				w.Send(&llm.Message{Role: llm.Assistant, Content: "x", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
 				w.Send(nil, errors.New("connection reset by peer"))
 				w.Close()
 				return r, nil
@@ -406,7 +404,7 @@ func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := bound.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := bound.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -424,9 +422,9 @@ func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
 	t.Run("domain.End error never salvages", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		sc := &scriptedChats{
-			onStream: func(_ context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
-				r, w := schema.Pipe[*schema.Message](2)
-				w.Send(&schema.Message{Role: schema.Assistant, Content: "x", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
+			onStream: func(_ context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
+				r, w := llm.Pipe[*llm.Message](2)
+				w.Send(&llm.Message{Role: llm.Assistant, Content: "x", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
 				w.Send(nil, errors.New("context_length_exceeded: maximum context length exceeded"))
 				w.Close()
 				return r, nil
@@ -439,7 +437,7 @@ func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := bound.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := bound.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -458,18 +456,18 @@ func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		callNum := 0
 		sc := &scriptedChats{
-			onStream: func(_ context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
+			onStream: func(_ context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
 				callNum++
-				r, w := schema.Pipe[*schema.Message](2)
+				r, w := llm.Pipe[*llm.Message](2)
 				if callNum == 1 {
-					w.Send(&schema.Message{
-						Role:         schema.Assistant,
+					w.Send(&llm.Message{
+						Role:         llm.Assistant,
 						Content:      "p",
-						ResponseMeta: &schema.ResponseMeta{FinishReason: "length"},
+						ResponseMeta: &llm.ResponseMeta{FinishReason: "length"},
 						Extra:        map[string]any{StreamSplitKey: sampleSplit()},
 					}, nil)
 				} else {
-					w.Send(&schema.Message{Role: schema.Assistant, Content: "clean"}, nil)
+					w.Send(&llm.Message{Role: llm.Assistant, Content: "clean"}, nil)
 				}
 				w.Close()
 				return r, nil
@@ -482,7 +480,7 @@ func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr1, err := bound.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr1, err := bound.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -493,7 +491,7 @@ func TestSalvageBoundariesAndNonSalvageableCases(t *testing.T) {
 		}
 		sr1.Close()
 		// Second call opens fresh attempt -> must clear stale salvage.
-		sr2, err := bound.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr2, err := bound.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -517,23 +515,23 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		p.MaxRetries = 2
 		callNum := 0
 		sc := &scriptedChats{
-			onStream: func(_ context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
+			onStream: func(_ context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
 				callNum++
-				r, w := schema.Pipe[*schema.Message](2)
+				r, w := llm.Pipe[*llm.Message](2)
 				switch callNum {
 				case 1:
 					// Retryable mid-stream cut with split -> salvage Retry, Calls=1.
-					w.Send(&schema.Message{Role: schema.Assistant, Content: "p1", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
+					w.Send(&llm.Message{Role: llm.Assistant, Content: "p1", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
 					w.Send(nil, errors.New("connection reset by peer"))
 				case 2, 3:
 					// Cross-run & same-run clean successes.
-					w.Send(&schema.Message{Role: schema.Assistant, Content: "ok"}, nil)
+					w.Send(&llm.Message{Role: llm.Assistant, Content: "ok"}, nil)
 				case 4:
 					// Length finish while persisted Calls>0 -> TakeSalvage.NextRoute consumes pendingRouteClear with Calls=0.
-					w.Send(&schema.Message{
-						Role:         schema.Assistant,
+					w.Send(&llm.Message{
+						Role:         llm.Assistant,
 						Content:      "p3",
-						ResponseMeta: &schema.ResponseMeta{FinishReason: "length"},
+						ResponseMeta: &llm.ResponseMeta{FinishReason: "length"},
 						Extra:        map[string]any{StreamSplitKey: sampleSplit()},
 					}, nil)
 				}
@@ -550,7 +548,7 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr1, err := b1.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr1, err := b1.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -575,7 +573,7 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		srOther, err := bOther.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		srOther, err := bOther.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -599,7 +597,7 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr2, err := b2.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr2, err := b2.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -622,7 +620,7 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr3, err := b3.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr3, err := b3.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -647,20 +645,20 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		p.MaxRetries = 1
 		attempt := 0
 		sc := &scriptedChats{
-			onStream: func(_ context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
+			onStream: func(_ context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
 				attempt++
-				r, w := schema.Pipe[*schema.Message](2)
+				r, w := llm.Pipe[*llm.Message](2)
 				switch attempt {
 				case 1:
 					// Salvage Retry persists Calls=1 (1 retry remaining for execution).
-					w.Send(&schema.Message{Role: schema.Assistant, Content: "p1", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
+					w.Send(&llm.Message{Role: llm.Assistant, Content: "p1", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
 					w.Send(nil, errors.New("connection reset by peer"))
 				case 2:
 					// Compaction fails once -> must still retry on channel a (fresh budget, NOT exhausted!).
 					w.Send(nil, errors.New("connection reset by peer"))
 				default:
 					// Compaction retry succeeds -> must preserve Calls=1 in model_routes!
-					w.Send(&schema.Message{Role: schema.Assistant, Content: "summary"}, nil)
+					w.Send(&llm.Message{Role: llm.Assistant, Content: "summary"}, nil)
 				}
 				w.Close()
 				return r, nil
@@ -674,7 +672,7 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr1, err := b1.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr1, err := b1.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -701,18 +699,18 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = bc.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("compact")})
+		_, err = bc.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("compact")})
 		if err == nil {
 			t.Fatal("expected first compaction attempt to fail")
 		}
 		if !bc.Failover.ShouldFailover(t.Context(), nil, err) {
 			t.Fatal("compaction should have fresh retry budget instead of inheriting salvaged Calls")
 		}
-		nextM, _, err := bc.Failover.GetFailoverModel(t.Context(), nil)
+		nextM, err := bc.Failover.Next(t.Context(), 1, err)
 		if err != nil {
-			t.Fatalf("GetFailoverModel: %v", err)
+			t.Fatalf("Failover.Next: %v", err)
 		}
-		srC2, err := nextM.Stream(t.Context(), []*schema.Message{schema.UserMessage("compact")})
+		srC2, err := nextM.Stream(t.Context(), []*llm.Message{llm.UserMessage("compact")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -732,9 +730,9 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		p := domain.DefaultRetryPolicy()
 		p.MaxRetries = 0
 		sc := &scriptedChats{
-			onStream: func(_ context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
-				r, w := schema.Pipe[*schema.Message](2)
-				w.Send(&schema.Message{Role: schema.Assistant, Content: "p1", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
+			onStream: func(_ context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
+				r, w := llm.Pipe[*llm.Message](2)
+				w.Send(&llm.Message{Role: llm.Assistant, Content: "p1", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
 				w.Send(nil, errors.New("connection reset by peer"))
 				w.Close()
 				return r, nil
@@ -748,7 +746,7 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := b1.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := b1.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -796,9 +794,9 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		sc := &scriptedChats{
-			onStream: func(_ context.Context, _ ModelConfig) (*schema.StreamReader[*schema.Message], error) {
-				r, w := schema.Pipe[*schema.Message](2)
-				w.Send(&schema.Message{Role: schema.Assistant, Content: "p1", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
+			onStream: func(_ context.Context, _ ModelConfig) (*llm.StreamReader[*llm.Message], error) {
+				r, w := llm.Pipe[*llm.Message](2)
+				w.Send(&llm.Message{Role: llm.Assistant, Content: "p1", Extra: map[string]any{StreamSplitKey: sampleSplit()}}, nil)
 				w.Send(nil, errors.New("connection reset by peer"))
 				w.Close()
 				return r, nil
@@ -814,7 +812,7 @@ func TestSalvageCallsPersistenceAndStopRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sr, err := b.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+		sr, err := b.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 		if err != nil {
 			t.Fatal(err)
 		}

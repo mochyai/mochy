@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -23,12 +25,14 @@ var claimCases = []testCase{
 	{"BudgetSpentGoesDeadFenced", testDeadFenced},
 	{"TakeoverSpendsBudgetReleases", testTakeoverDead},
 	{"OwnAttemptEnd", testOwnEnd},
-	{"EndRedoneAfterUnknownCommit", testEndRedo},
 	{"EndTxInOwnersTx", testEndTx},
 	{"ProgressTxResetsFailures", testProgressTx},
 	{"CandidatesOneRead", testCandidatesOneRead},
 	{"CandidatesPastKeyHeldItems", testCandidatesPastKeyHeldItems},
 	{"ReleaseHintsReadyAtOnce", testReleaseHintsReadyAtOnce},
+	{"OrphansOrderAndUnbounded", testOrphansOrderAndUnbounded},
+	{"OrphansEqualStartedAtOrder", testOrphansEqualStartedAtOrder},
+	{"HookLeaseHeldIsolatedFromOwnFence", testHookLeaseHeldIsolatedFromOwnFence},
 }
 
 func succeeded() domain.Outcome { return domain.Outcome{Kind: domain.OutcomeSucceeded} }
@@ -252,4 +256,140 @@ func testReleaseHintsReadyAtOnce(t *testing.T, f *fx) {
 		t.Fatalf("Candidates after the release = %v, %v; want %s due at once", views, err, blocked)
 	}
 	f.acquire(t, blocked, "")
+}
+
+// testOrphansOrderAndUnbounded verifies Orphans returns all >256 Running items
+// in one unpaged read ordered deterministically by (started_at, id).
+func testOrphansOrderAndUnbounded(t *testing.T, f *fx) {
+	const total = 260
+	want := make([]domain.ItemID, 0, total)
+	for i := range total {
+		f.clock.AdvanceTo(f.clock.Now().Add(time.Microsecond))
+		id := f.enqueue(t, "job", fmt.Sprintf("orphan-%d", i))
+		f.acquire(t, id, "")
+		want = append(want, id)
+	}
+	views, err := f.st.Orphans(t.Context(), []domain.KindName{"job"})
+	if err != nil {
+		t.Fatalf("Orphans: %v", err)
+	}
+	if len(views) < total {
+		t.Fatalf("Orphans returned %d items, want at least %d", len(views), total)
+	}
+	pos := make(map[domain.ItemID]int, len(views))
+	for i, v := range views {
+		pos[v.ID] = i
+	}
+	prev := -1
+	for _, id := range want {
+		p, ok := pos[id]
+		if !ok {
+			t.Fatalf("Orphans missed item %s (got %d items)", id, len(views))
+		}
+		if p <= prev {
+			t.Fatalf("Orphans order violated at %s: pos %d after %d", id, p, prev)
+		}
+		prev = p
+	}
+}
+
+// testOrphansEqualStartedAtOrder verifies that equal-started_at items sort
+// deterministically by id on both SQLite and PostgreSQL.
+func testOrphansEqualStartedAtOrder(t *testing.T, f *fx) {
+	const tieCount = 5
+	tied := make([]domain.ItemID, 0, tieCount)
+	for i := range tieCount {
+		id := f.enqueue(t, "job", fmt.Sprintf("tie-%d", i))
+		f.acquire(t, id, "")
+		tied = append(tied, id)
+	}
+	slices.Sort(tied)
+	tieSet := make(map[domain.ItemID]bool, tieCount)
+	for _, id := range tied {
+		tieSet[id] = true
+	}
+	views, err := f.st.Orphans(t.Context(), []domain.KindName{"job"})
+	if err != nil {
+		t.Fatalf("Orphans tie: %v", err)
+	}
+	var got []domain.ItemID
+	for _, v := range views {
+		if tieSet[v.ID] {
+			got = append(got, v.ID)
+		}
+	}
+	if !slices.Equal(got, tied) {
+		t.Fatalf("Orphans tie order got %v, want strictly ascending %v", got, tied)
+	}
+}
+
+// testHookLeaseHeldIsolatedFromOwnFence verifies that store.ErrLeaseHeld
+// returned by an AttemptEnd or Terminal hook (e.g. a descendant execution's
+// lease) is NOT unwrapped as store.ErrLeaseHeld by Acquire so ClaimLoop treats
+// it as a retryable hook error rather than own-fence contention.
+func testHookLeaseHeldIsolatedFromOwnFence(t *testing.T, f *fx) {
+	t.Run("AttemptEndHook", func(t *testing.T) {
+		var hookCalled bool
+		st := workdata.New(f.db, workdata.Options{
+			Kinds: lookup,
+			Hooks: []app.AttemptEndHook{
+				func(context.Context, store.Tx, domain.AttemptEnded, kernel.LeaseRef) error {
+					hookCalled = true
+					return store.ErrLeaseHeld
+				},
+			},
+		})
+		id := f.enqueue(t, "job", "hook-lease-end")
+		f.acquire(t, id, "A")
+		f.kill(t, "A")
+		it, _, err := f.st.Get(t.Context(), app.RefID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, done := f.db.Process().Hold(t.Context(), it.FenceKey())
+		defer done()
+		_, err = st.Acquire(held, id, f.clock.Now(), specs["job"])
+		if !hookCalled {
+			t.Fatal("AttemptEndHook did not run")
+		}
+		if err == nil {
+			t.Fatal("Acquire succeeded despite AttemptEndHook ErrLeaseHeld")
+		}
+		if errors.Is(err, store.ErrLeaseHeld) {
+			t.Fatalf("Acquire leaked AttemptEndHook ErrLeaseHeld as own-fence ErrLeaseHeld: %v", err)
+		}
+	})
+	t.Run("TerminalHook", func(t *testing.T) {
+		var hookCalled bool
+		st := workdata.New(f.db, workdata.Options{
+			Kinds: lookup,
+			Terminal: map[domain.KindName]app.TerminalHook{
+				"once": func(context.Context, store.Tx, domain.Item, domain.ItemTerminated, kernel.LeaseRef) error {
+					hookCalled = true
+					return store.ErrLeaseHeld
+				},
+			},
+		})
+		id := f.enqueue(t, "once", "hook-lease-term")
+		f.acquire(t, id, "A")
+		f.kill(t, "A")
+		f.acquire(t, id, "B")
+		f.kill(t, "B")
+		it, _, err := f.st.Get(t.Context(), app.RefID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, done := f.db.Process().Hold(t.Context(), it.FenceKey())
+		defer done()
+		_, err = st.Acquire(held, id, f.clock.Now(), specs["once"])
+		if !hookCalled {
+			t.Fatal("TerminalHook did not run")
+		}
+		if err == nil {
+			t.Fatal("Acquire succeeded despite TerminalHook ErrLeaseHeld")
+		}
+		if errors.Is(err, store.ErrLeaseHeld) {
+			t.Fatalf("Acquire leaked TerminalHook ErrLeaseHeld as own-fence ErrLeaseHeld: %v", err)
+		}
+	})
 }

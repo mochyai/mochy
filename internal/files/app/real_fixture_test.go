@@ -181,7 +181,7 @@ func newFx(t *testing.T, db store.DB, fault *storetest.CommitFault) *fx {
 	blobs.Now = c.Now // signed URLs expire by the test's clock
 	f := &fx{t: t, ctx: t.Context(), db: db, blobs: blobs, clock: c, cfg: cfg, lim: lim, work: &testWork{}, fault: fault}
 	f.bind = app.Binder{
-		Rows: func(tx store.Tx) app.Store { return countedStore{Store: filesdata.Bind(tx), f: f} },
+		Rows: func(s store.Snapshot) app.Store { return countedStore{Store: filesdata.Bind(s), f: f} },
 		Work: f.work,
 	}
 	return f

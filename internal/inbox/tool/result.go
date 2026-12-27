@@ -1,10 +1,9 @@
 package tool
 
 import (
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/inbox/app"
 	"github.com/mochyai/mochy/internal/inbox/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
 
@@ -18,7 +17,7 @@ func Result(q domain.Question, o domain.Outcome) (toolrt.Outcome, bool) {
 	}
 	text, isErr := app.Text(q, o)
 	return toolrt.Outcome{
-		Result:  &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: text}}},
+		Result:  &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: text}}},
 		IsError: isErr,
 	}, true
 }

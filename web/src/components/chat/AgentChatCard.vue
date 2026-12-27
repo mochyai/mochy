@@ -6,6 +6,8 @@ import { lazyComponent } from '@/shared/lib/lazyComponent'
 import SubagentParentLink from './SubagentParentLink.vue'
 import ChatCard, { chatHeaderClear } from './ChatCard.vue'
 import type ConversationMap from './ConversationMap.vue'
+import { fetchSessionMessages } from '@/features/chat/api/chatApi'
+import { mapSessionMessages } from '@/features/chat/mappers/sessionMappers'
 import { useConversationMapSync } from '@/features/chat/composables/useConversationMapSync'
 import type { ConversationTreeTarget } from '@/features/chat/utils/conversationTree'
 import { conversationMapOwner } from '@/features/chat/utils/collapseConversationTools'
@@ -25,7 +27,7 @@ import { useChatStore } from '@/features/chat/stores/chatStore'
 import { useCardAgentLifecycle } from './agent/useCardAgentLifecycle'
 import { resolveCacheRebuildNotice } from './agent/cacheRebuildNotice'
 
-import AgentSymbol from './AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import type { HeaderNotice } from './notice/ChatHeaderNotice.vue'
 import ComposerResponder from './agent/ComposerResponder.vue'
 import ThinkingControl from './agent/ThinkingControl.vue'
@@ -132,7 +134,9 @@ const mapOpen = ref(false),
 const mapLoading = ref(false)
 const mapVersion = ref(0)
 const { tree, mapError, loadMap } = useConversationMapSync(props, mapOpen)
-let pendingRetry: string | undefined
+let pendingRetryTarget:
+  | { id: string; target: ConversationTreeTarget; signal: AbortSignal }
+  | undefined
 // The newest message on screen; while its reply streams (including when merged
 // into a persisted tool bubble) or before its node lands in the map, the branch's
 // live placeholder stands in for it.
@@ -186,7 +190,7 @@ watch(
     mapVersion.value++
     mapOpen.value = mapTarget.value = mapLoading.value = false
     composerVisible.value = true
-    pendingRetry = undefined
+    pendingRetryTarget = undefined
   }
 )
 async function toggleMap() {
@@ -211,40 +215,151 @@ async function toggleMap() {
   await nextTick()
   if (surface.value) await map.value?.open(surface.value)
 }
-function prepareMap(id: string, action?: ConversationMapAction) {
-  pendingRetry = action?.type === 'retry' ? action.nodeId : undefined
+function sliceHydratedBranch(
+  rows: Awaited<ReturnType<typeof fetchSessionMessages>>['messages'],
+  conversationId: string,
+  target: ConversationTreeTarget
+): ConversationTreeTarget | null {
+  const anchor = target.anchor
+  const prefixRows = anchor !== undefined ? rows.filter((row) => row.no <= anchor) : rows
+  let messages = mapSessionMessages(prefixRows, conversationId)
+  if (target.endMessageId) {
+    const endIdx = messages.findIndex((m) => m.id === target.endMessageId)
+    if (endIdx < 0) return null
+    messages = messages.slice(0, endIdx + 1)
+  } else if (target.endCount !== undefined && messages.length > target.endCount) {
+    messages = messages.slice(0, target.endCount)
+  }
+  return {
+    sessionId: target.sessionId,
+    messages,
+    anchor: target.anchor,
+    branch: target.branch,
+  }
+}
+
+async function prepareMap(
+  id: string,
+  action: ConversationMapAction | undefined,
+  signal: AbortSignal
+): Promise<boolean> {
+  pendingRetryTarget = undefined
+  const conversationId = props.conversationId
+  if (!conversationId) return false
   const source = action && tree.value.targets[action.nodeId]
   const target = tree.value.targets[id]
-  // A node at a branch's tail opens that branch's entry; any other node, and a
-  // retry or fork from any node, shows the node's path here, and the next run
-  // continues from it as a new branch.
-  if (action?.type === 'fork' && source) {
-    const { messages: sourceMessages, ...sourceTarget } = source
-    const original = sourceMessages.at(-1)
-    if (!original) return
-    emit('map-target', {
-      ...sourceTarget,
-      messages: sourceMessages.slice(0, -1),
-      anchor: original.parentDbId,
-      branch: true,
-    })
-    card.value?.setComposerText(action.text, original.attachments ?? [])
-  } else if (target && !action && !target.branch) {
+
+  // A node at a branch's tail opens that branch's entry directly with zero extra fetch.
+  if (target && !action && !target.branch) {
     emit('switch-branch', target.sessionId)
-  } else if (target) {
-    emit('map-target', target)
-    if (action) card.value?.setComposerText('', [])
+    return true
+  }
+
+  const cache = new Map<string, Awaited<ReturnType<typeof fetchSessionMessages>>['messages']>()
+  const loadBranchRows = async (sessionId: string) => {
+    let rows = cache.get(sessionId)
+    if (!rows) {
+      const res = await fetchSessionMessages(sessionId, { signal })
+      signal.throwIfAborted()
+      rows = res.messages
+      cache.set(sessionId, rows)
+    }
+    return rows
+  }
+  const hydrate = async (t: ConversationTreeTarget): Promise<ConversationTreeTarget> => {
+    if (!t.lazy) return t
+    const rows = await loadBranchRows(t.sessionId)
+    const sliced = sliceHydratedBranch(rows, conversationId, t)
+    if (!sliced) throw new Error('target message not found in branch history')
+    return sliced
+  }
+
+  try {
+    if (action?.type === 'fork') {
+      if (!source) {
+        showTopNotice('加载目标分支失败，请重试', 'error')
+        return false
+      }
+      const hydratedSource = await hydrate(source)
+      if (signal.aborted || conversationId !== props.conversationId) return false
+      const originalIdx = hydratedSource.messages.findIndex((m) => m.id === action.nodeId)
+      const original = originalIdx >= 0 ? hydratedSource.messages[originalIdx] : undefined
+      if (!original || original.role !== 'user') {
+        showTopNotice('加载目标分支失败，请重试', 'error')
+        return false
+      }
+      emit('map-target', {
+        ...hydratedSource,
+        messages: hydratedSource.messages.slice(0, originalIdx),
+        anchor: original.parentDbId,
+        branch: true,
+      })
+      card.value?.setComposerText(
+        original.inputText ?? original.content,
+        original.attachments ?? []
+      )
+      return true
+    }
+
+    if (action?.type === 'retry') {
+      if (!source) {
+        showTopNotice('加载目标分支失败，请重试', 'error')
+        return false
+      }
+      // Fetch only the retried node's branch once; its ancestor path already
+      // contains the parent target snapshot even when parent lives on an ancestor branch.
+      const sourceRows = source.lazy || target?.lazy ? await loadBranchRows(source.sessionId) : []
+      const hydratedSource = source.lazy
+        ? sliceHydratedBranch(sourceRows, conversationId, source)
+        : source
+      if (!hydratedSource) throw new Error('target message not found in branch history')
+      const hydratedTarget = target
+        ? target.lazy
+          ? sliceHydratedBranch(sourceRows, conversationId, target)
+          : target
+        : undefined
+      if (target && !hydratedTarget) throw new Error('parent message not found in branch history')
+      if (signal.aborted || conversationId !== props.conversationId) return false
+      const entry = { id: action.nodeId, target: hydratedSource, signal }
+      pendingRetryTarget = entry
+      signal.addEventListener(
+        'abort',
+        () => {
+          if (pendingRetryTarget === entry) pendingRetryTarget = undefined
+        },
+        { once: true }
+      )
+      if (hydratedTarget) {
+        emit('map-target', hydratedTarget)
+        card.value?.setComposerText('', [])
+      }
+      return true
+    }
+
+    if (target) {
+      const hydrated = await hydrate(target)
+      if (signal.aborted || conversationId !== props.conversationId) return false
+      emit('map-target', hydrated)
+      if (action) card.value?.setComposerText('', [])
+      return true
+    }
+    showTopNotice('加载目标分支失败，请重试', 'error')
+    return false
+  } catch {
+    if (signal.aborted || conversationId !== props.conversationId) return false
+    showTopNotice('加载目标分支失败，请重试', 'error')
+    return false
   }
 }
 function setMapTarget(open: boolean) {
   mapTarget.value = open
-  if (open) pendingRetry = undefined
+  if (open) pendingRetryTarget = undefined
 }
 function mapClosed() {
-  const id = pendingRetry
-  pendingRetry = undefined
-  const target = id && tree.value.targets[id]
-  if (id && target && canSend()) {
+  const pending = pendingRetryTarget
+  pendingRetryTarget = undefined
+  if (pending && !pending.signal.aborted && canSend()) {
+    const { id, target } = pending
     const { messages: targetMessages, ...sourceTarget } = target
     emit('map-target', { ...sourceTarget, messages: targetMessages })
     // A placeholder has no reply to replace: generate one after its persisted prefix.
@@ -322,11 +437,10 @@ const saveDialogLoader = lazyComponent(() => import('./agent/SaveAgentDialog.vue
 const SaveAgentDialog = saveDialogLoader.component
 const saveDialog = ref<InstanceType<typeof SaveAgentDialogType>>()
 const saveSnapshot = shallowRef<SaveTargetSnapshot | null>(null)
-const saveTargetDeleted = computed(
-  () =>
-    !!saveSnapshot.value?.targetId &&
-    !agentStore.agents.some((a) => a.id === saveSnapshot.value!.targetId)
-)
+const saveTargetDeleted = computed(() => {
+  const targetId = saveSnapshot.value?.targetId
+  return !!targetId && !agentStore.agents.some((a) => a.id === targetId)
+})
 const saving = ref(false)
 const saveError = ref('')
 // Where what is being written would go. The default channel is named only once the
@@ -693,6 +807,7 @@ function manageFromPanel() {
           <SubagentParentLink :conversation="conversation" />
           <button
             v-if="conversationId && (messages.length || tree.nodes.length)"
+            type="button"
             data-map-toggle
             class="workspace-island header-island-btn"
             :class="mapTarget ? 'header-island-btn-collapse' : 'header-island-btn-icon'"
@@ -729,11 +844,12 @@ function manageFromPanel() {
             :active-id="mapActiveId"
             :active-message-id="mapActiveMessageId"
             :live-text="mapLiveText"
+            :before-close="prepareMap"
             @visibility="mapOpen = $event"
             @target="setMapTarget"
             @composer="composerVisible = $event"
-            @prepare="prepareMap"
             @closed="mapClosed"
+            @error="showTopNotice($event, 'error')"
           />
         </template>
         <template #empty-state>

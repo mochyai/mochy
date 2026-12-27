@@ -17,8 +17,8 @@ import (
 
 // Subject is one provider backend under test.
 type Subject struct {
-	// Provisioner is the instance under test.
-	Provisioner execenv.Provisioner
+	// Driver is the provider descriptor under test.
+	Driver execenv.Driver
 	// NewPeer returns another instance on the same backend with its own
 	// identity, like a second server process. Dropping an instance and
 	// calling NewPeer is how a restart is simulated.
@@ -111,7 +111,7 @@ type world struct {
 func ensure(t *testing.T, s Subject) world {
 	t.Helper()
 	key, spec := s.NewWorld(execenv.Label(uniq("l-")))
-	return ensureKey(t, s.Provisioner, key, spec)
+	return ensureKey(t, s.Driver.Provisioner, key, spec)
 }
 
 func ensureKey(t *testing.T, p execenv.Provisioner, key execenv.WorldKey, spec execenv.Spec) world {

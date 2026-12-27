@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -83,20 +82,20 @@ func foldedReplyRequest(t *testing.T, format modeldomain.Format, upstream, reply
 	}
 	inline := "iVBORw0KGgo="
 	seed := []msg.Node{
-		msg.Node{ID: "u_prev", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: prev}, Msg: &schema.Message{Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: "draw a cat like"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{
+		msg.Node{ID: "u_prev", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: prev}, Msg: &llm.Message{Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeText, Text: "draw a cat like"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{
 					MIMEType: "image/png", Base64Data: &inline}}}}}},
 		stored,
 	}
 	if call {
 		seed = append(seed, msg.Node{ID: "t_prev", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: prev},
-			Msg: schema.ToolMessage("file a", "c1", schema.WithToolName("Read"))},
+			Msg: llm.ToolMessage("file a", "c1", llm.WithToolName("Read"))},
 			msg.Node{ID: "a_done", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: prev},
-				Msg: &schema.Message{Role: schema.Assistant, Content: "done"}})
+				Msg: &llm.Message{Role: llm.Assistant, Content: "done"}})
 	}
 	h.mem.Seed(append(seed,
-		msg.Node{ID: "u_now", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: schema.UserMessage("bluer")})...)
+		msg.Node{ID: "u_now", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}}, Msg: llm.UserMessage("bluer")})...)
 	h.mustDrive(app.Ended)
 	if len(up.bodies) != 1 {
 		t.Fatalf("%d requests, want 1", len(up.bodies))

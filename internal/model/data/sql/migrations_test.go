@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/storetest"
+	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
 func TestMigrationParity(t *testing.T) {
 	t.Parallel()
-	storetest.CheckMigrationParity(t, []store.Migrations{Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{Migrations()})
 }

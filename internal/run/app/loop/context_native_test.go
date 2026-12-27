@@ -10,13 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	runapp "github.com/mochyai/mochy/internal/run/app"
@@ -146,7 +145,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 				skills: []wire.SkillSummary{{Name: "deploy", Description: "deploy\x00to\x00prod"}},
 			}
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 				turn{text: "run1 done", stop: "stop"},
 			)
 			h.catalog = cat
@@ -171,7 +170,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 			}
 
 			// Second run on the same branch reloads from store and must add no Delta.
-			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("again")})
+			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("again")})
 			h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 			if res, err := h.driveRun(t.Context(), "r2", false); err != nil || res.Kind != app.Ended {
 				t.Fatalf("driveRun r2 = %+v, %v", res, err)
@@ -195,7 +194,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 				},
 			}
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 				turn{text: "run1 done", stop: "stop"},
 			)
 			h.catalog = cat
@@ -223,7 +222,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 			}
 
 			// Fresh load on run 2 must still reconcile to Noop.
-			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("again")})
+			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("again")})
 			h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 			if res, err := h.driveRun(t.Context(), "r2", false); err != nil || res.Kind != app.Ended {
 				t.Fatalf("driveRun r2 = %+v, %v", res, err)
@@ -239,7 +238,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 				presets: []wire.PresetSummary{{ID: "p1", Name: "Code\x00Reviewer", Description: "checks\x00diffs"}},
 			}
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 				turn{text: "run1 done", stop: "stop"},
 			)
 			h.catalog = cat
@@ -259,7 +258,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 				t.Fatalf("epoch saved agents = %+v, want sanitized preset name", ep.Env.SavedAgents)
 			}
 
-			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("again")})
+			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("again")})
 			h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 			if res, err := h.driveRun(t.Context(), "r2", false); err != nil || res.Kind != app.Ended {
 				t.Fatalf("driveRun r2 = %+v, %v", res, err)
@@ -272,7 +271,7 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 		t.Run("instructions", func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 				turn{text: "run1 done", stop: "stop"},
 			)
 			h.system = "be\x00concise"
@@ -292,14 +291,14 @@ func TestReconcilerNULNormalizationNoSpuriousDelta(t *testing.T) {
 			if !ok || ep.Instructions != wantSys || ep.InstructionsHash != wantHash {
 				t.Fatalf("epoch instructions = (%q, %q), want (%q, %q)", ep.Instructions, ep.InstructionsHash, wantSys, wantHash)
 			}
-			if got := h.model.input(0)[0]; got.Role != schema.System || got.Content != wantSys {
+			if got := h.model.input(0)[0]; got.Role != llm.System || got.Content != wantSys {
 				t.Fatalf("round 1 system message = %+v, want %q", got, wantSys)
 			}
 			if hashes := contextStateHashes(t, h); !slices.Equal(hashes, []string{wantHash}) {
 				t.Fatalf("context_state hashes = %v, want [%s]", hashes, wantHash)
 			}
 
-			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("again")})
+			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("again")})
 			h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 			if res, err := h.driveRun(t.Context(), "r2", false); err != nil || res.Kind != app.Ended {
 				t.Fatalf("driveRun r2 = %+v, %v", res, err)
@@ -339,7 +338,7 @@ func TestSeededNativeContextEntriesContinueAndTakeover(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "write", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "write", "{}")}, stop: "tool_calls"},
 			turn{hook: func() { cancel(errGiveUp) }, err: errInfra},
 		)
 		var drifts atomic.Int32
@@ -422,7 +421,7 @@ func TestSeededNativeContextEntriesContinueAndTakeover(t *testing.T) {
 		// Takeover attempt reloads from store and must compile the exact same
 		// request, then run another tool round without prefix drift.
 		h.model.turns = []turn{
-			{calls: []schema.ToolCall{call("c2", "read", "{}")}, stop: "tool_calls"},
+			{calls: []llm.ToolCall{call("c2", "read", "{}")}, stop: "tool_calls"},
 			{text: "done after takeover", stop: "stop"},
 		}
 		h.mustDrive(app.Ended)
@@ -562,7 +561,7 @@ func TestDelegateForkAtNativeLastClosed(t *testing.T) {
 			t.Parallel()
 			harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 				h := newHarness(t, turn{
-					calls: []schema.ToolCall{call("c_agent", "Agent", `{"description":"check","prompt":"inspect","fork":true}`)},
+					calls: []llm.ToolCall{call("c_agent", "Agent", `{"description":"check","prompt":"inspect","fork":true}`)},
 					stop:  "tool_calls",
 				})
 				h.system = "fork sys"
@@ -847,7 +846,7 @@ func TestLoopWritesNativeContextEntriesOnly(t *testing.T) {
 			skills: []wire.SkillSummary{{Name: "deploy", Description: "v1 deploy"}},
 		}
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"},
 			turn{text: "run1 done", stop: "stop"},
 		)
 		h.system = "sys v1"
@@ -863,14 +862,14 @@ func TestLoopWritesNativeContextEntriesOnly(t *testing.T) {
 
 		// Run 2 changes instructions only -> text-free native ContextDeltaEntry.
 		h.system = "sys v2"
-		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("second")})
+		h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("second")})
 		h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 		if res, err := h.driveRun(t.Context(), "r2", false); err != nil || res.Kind != app.Ended {
 			t.Fatalf("driveRun r2 = %+v, %v", res, err)
 		}
 
 		// Run 3 overflows -> compaction Segment + native compaction ContextEpochEntry.
-		h.mem.Seed(msg.Node{ID: "u3", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("compact me")})
+		h.mem.Seed(msg.Node{ID: "u3", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("compact me")})
 		h.model.turns = []turn{
 			{err: overflow()},
 			{text: "<summary>compact summary</summary>", stop: "stop"},

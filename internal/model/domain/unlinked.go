@@ -33,12 +33,12 @@ func NarrowFormats(binding FormatSet, channel []Format) FormatSet {
 	var out FormatSet
 	for _, f := range channel {
 		if binding.Has(f) {
-			s, _ := NewFormatSet([]Format{f})
+			s, _ := NewFormatSet([]Format{f}) // f came from validated channel formats
 			out |= s
 		}
 	}
 	if out == 0 {
-		out, _ = NewFormatSet(channel[:1])
+		out, _ = NewFormatSet(channel[:1]) // channel[:1] is non-empty and validated
 	}
 	return out
 }

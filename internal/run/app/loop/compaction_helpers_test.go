@@ -7,11 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -39,20 +36,20 @@ type windowModel struct {
 	window    int
 	replies   []turn
 	summaries []turn
-	summarize func(n int, in []*schema.Message) turn
+	summarize func(n int, in []*llm.Message) turn
 	fail      error
 	summaried int
 
 	mu     sync.Mutex
-	inputs [][]*schema.Message
+	inputs [][]*llm.Message
 }
 
-func isSummary(in []*schema.Message) bool {
+func isSummary(in []*llm.Message) bool {
 	return len(in) > 0 && in[len(in)-1].Content == domain.CompactionPrompt
 }
 
 // size is the content a request carries besides the compaction prompt.
-func size(in []*schema.Message) int {
+func size(in []*llm.Message) int {
 	n := 0
 	for _, m := range in {
 		if m.Content != domain.CompactionPrompt {
@@ -62,7 +59,7 @@ func size(in []*schema.Message) int {
 	return n
 }
 
-func (m *windowModel) next(in []*schema.Message) (turn, error) {
+func (m *windowModel) next(in []*llm.Message) (turn, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.inputs = append(m.inputs, in)
@@ -94,37 +91,37 @@ func (m *windowModel) next(in []*schema.Message) (turn, error) {
 	return t, t.err
 }
 
-func (m *windowModel) Generate(_ context.Context, in []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+func (m *windowModel) Generate(_ context.Context, in []*llm.Message, _ ...llm.ModelOption) (*llm.Message, error) {
 	t, err := m.next(in)
 	if err != nil {
 		return nil, err
 	}
-	out := schema.AssistantMessage(t.text, t.calls)
-	out.ResponseMeta = &schema.ResponseMeta{FinishReason: t.stop}
+	out := llm.AssistantMessage(t.text, t.calls)
+	out.ResponseMeta = &llm.ResponseMeta{FinishReason: t.stop}
 	return out, nil
 }
 
-func (m *windowModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (m *windowModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	out, err := m.Generate(ctx, in, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return schema.StreamReaderFromArray([]*schema.Message{out}), nil
+	return llm.StreamReaderFromArray([]*llm.Message{out}), nil
 }
 
-func (m *windowModel) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *windowModel) WithTools([]*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return m, nil
 }
 
-func (m *windowModel) requests() [][]*schema.Message {
+func (m *windowModel) requests() [][]*llm.Message {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([][]*schema.Message(nil), m.inputs...)
+	return append([][]*llm.Message(nil), m.inputs...)
 }
 
 // summaryRequests are the summary requests m was sent, in order.
-func (m *windowModel) summaryRequests() [][]*schema.Message {
-	var out [][]*schema.Message
+func (m *windowModel) summaryRequests() [][]*llm.Message {
+	var out [][]*llm.Message
 	for _, in := range m.requests() {
 		if isSummary(in) {
 			out = append(out, in)
@@ -143,15 +140,20 @@ func windowed(h *harness, m, next *windowModel, purposes *[]string) {
 	h.ports = func(p *app.Ports) {
 		p.Models = binderFunc(func(_ context.Context, s modelapp.CallSpec) (modelapp.Bound, error) {
 			*purposes = append(*purposes, s.Purpose)
-			again := func(_ context.Context, _ *schema.Message, err error) bool {
+			retries := 0
+			again := func(_ context.Context, _ *llm.Message, err error) bool {
 				var ce *modelapp.CallError
-				return !errors.As(err, &ce)
+				if errors.As(err, &ce) || retries >= 4 {
+					return false
+				}
+				retries++
+				return true
 			}
-			move := func(context.Context, *adk.FailoverContext[*schema.Message]) (einomodel.BaseChatModel, []*schema.Message, error) {
-				return next, nil, nil
+			move := func(context.Context, uint, error) (llm.BaseChatModel, error) {
+				return next, nil
 			}
-			return modelapp.Bound{Model: m, Failover: &adk.ModelFailoverConfig[*schema.Message]{
-				MaxRetries: 4, ShouldFailover: again, GetFailoverModel: move}}, nil
+			return modelapp.Bound{Model: m, Failover: &modelapp.ModelFailover{
+				ShouldFailover: again, Next: move}}, nil
 		})
 	}
 }
@@ -167,9 +169,9 @@ func seedPath(h *harness, spec ...string) {
 		id := kernel.NodeID(fmt.Sprint("s", i))
 		switch role {
 		case "u":
-			ns = append(ns, msg.Node{ID: id, Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage(text)})
+			ns = append(ns, msg.Node{ID: id, Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage(text)})
 		case "a":
-			var calls []schema.ToolCall
+			var calls []llm.ToolCall
 			if rest, ok := strings.CutPrefix(text, "+"); ok {
 				for _, c := range strings.Split(rest, "+") {
 					calls = append(calls, call(c, "bulk", `{}`))
@@ -177,10 +179,10 @@ func seedPath(h *harness, spec ...string) {
 				text = ""
 			}
 			ns = append(ns, msg.Node{ID: id, Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}},
-				Msg: schema.AssistantMessage(text, calls)})
+				Msg: llm.AssistantMessage(text, calls)})
 		case "t":
 			c, body, _ := strings.Cut(text, ":")
-			ns = append(ns, msg.Node{ID: id, Msg: schema.ToolMessage(body, c, schema.WithToolName("bulk"))})
+			ns = append(ns, msg.Node{ID: id, Msg: llm.ToolMessage(body, c, llm.WithToolName("bulk"))})
 		}
 	}
 	h.mem.Seed(ns...)
@@ -210,10 +212,10 @@ func steps(h *harness) string {
 
 // contents are the texts of in, the system message and the compaction
 // prompt left out.
-func contents(in []*schema.Message) []string {
+func contents(in []*llm.Message) []string {
 	var out []string
 	for _, m := range in {
-		if m.Role != schema.System && m.Content != domain.CompactionPrompt {
+		if m.Role != llm.System && m.Content != domain.CompactionPrompt {
 			out = append(out, m.Content)
 		}
 	}
@@ -221,7 +223,7 @@ func contents(in []*schema.Message) []string {
 }
 
 // short is a request as role:text tokens, each text cut to 40 bytes.
-func short(in []*schema.Message) []string {
+func short(in []*llm.Message) []string {
 	out := render(in)
 	for i, s := range out {
 		if len(s) > 40 {
@@ -231,7 +233,7 @@ func short(in []*schema.Message) []string {
 	return out
 }
 
-func hasContent(in []*schema.Message, sub string) bool {
+func hasContent(in []*llm.Message, sub string) bool {
 	for _, m := range in {
 		if strings.Contains(m.Content, sub) {
 			return true

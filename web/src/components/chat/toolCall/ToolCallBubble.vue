@@ -13,7 +13,7 @@ import { useToolGateReveal } from './useToolGateReveal'
 import { useAskUserCard } from '@/features/chat/composables/useAskUserCard'
 import { storeToRefs } from 'pinia'
 import ToolCallHeader from './ToolCallHeader.vue'
-import AgentSymbol from '../AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -192,6 +192,7 @@ const resolvedFriendlyView = computed(() =>
           gated: !!gatePrompt.value,
           imageGenMeta: props.toolCall.meta?.imageGen,
           todoMeta: props.toolCall.meta?.todo,
+          toolDisplay: props.toolCall.meta?.toolDisplay,
         }
       )
 )
@@ -406,6 +407,7 @@ watch(
   () => props.toolCall.id,
   () => {
     detailsExpanded.value = false
+    lastFriendlyView.value = resolvedFriendlyView.value
   }
 )
 // Leave the answered card open so the settled choices stay in view.
@@ -517,7 +519,14 @@ const headerScopeBadge = computed(
 )
 const headerDeleteCount = computed(() => {
   const del = fileDeleteView.value
-  if (!del || !del.hasResult || (!del.isDir && del.deletedCount <= 1)) return ''
+  if (
+    !del ||
+    !del.hasResult ||
+    del.deletedCount === undefined ||
+    (!del.isDir && del.deletedCount <= 1)
+  ) {
+    return ''
+  }
   return del.deletedCount > 0 ? `${del.deletedCount} 个文件` : ''
 })
 const headerProgress = computed(() => {

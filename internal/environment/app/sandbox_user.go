@@ -223,8 +223,11 @@ func (u *UserEnvironments) Browser(ctx context.Context, p kernel.Principal, id s
 		return nil, err
 	}
 	defer release()
-	b, ok := w.(execenv.Browser)
-	if !ok {
+	b, err := w.Browser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
 		return nil, fmt.Errorf("%w: file browser", execenv.ErrUnsupported)
 	}
 	if u.lifecycle == nil || worldID == "" {
@@ -304,10 +307,18 @@ func (h *heldReadCloser) Close() error {
 // TerminalSession retains the access check for the environment actually
 // opened. A machine session has no sandbox plan.
 type TerminalSession struct {
-	execenv.Terminal
+	term  execenv.Terminal
 	plan  SandboxPlan
 	owner kernel.OwnerID
 }
+
+func (s *TerminalSession) Read(p []byte) (int, error)  { return s.term.Read(p) }
+func (s *TerminalSession) Write(p []byte) (int, error) { return s.term.Write(p) }
+func (s *TerminalSession) Close() error                { return s.term.Close() }
+func (s *TerminalSession) Resize(ctx context.Context, rows, cols uint16) error {
+	return s.term.Resize(ctx, rows, cols)
+}
+func (s *TerminalSession) Waiter() execenv.TerminalWaiter { return s.term.Waiter() }
 
 func (s *TerminalSession) CheckAccess(ctx context.Context) error {
 	return s.plan.require(ctx, s.owner)
@@ -360,7 +371,7 @@ func (u *UserEnvironments) OpenTerminal(ctx context.Context, p kernel.Principal,
 			releaseHold()
 		})
 	}
-	session := &TerminalSession{Terminal: t, owner: p.Owner}
+	session := &TerminalSession{term: t, owner: p.Owner}
 	if env.Sandbox != nil {
 		session.plan = u.sb.plan
 	}

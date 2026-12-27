@@ -560,6 +560,72 @@ func TestWakeTaskNoticeDoesNotTriggerPureImageRun(t *testing.T) {
 	})
 }
 
+// An isolated non-pure-image Turn (e.g. oversized-pixel cloud_pull turn)
+// queued behind a TaskNotice on a pure-image branch must be claimed via
+// planFirstTurn with isolated=true instead of looping on errWakeHeadChanged
+// because the TaskNotice sits at inbox head.
+func TestWakePureImageIsolatedTextTurnBehindTaskNoticeNoLivelock(t *testing.T) {
+	t.Parallel()
+	cat := testCatalog()
+	oneRig(t, func(t *testing.T, r *rig) {
+		r.config.Body = frozen(t, cat, agentdomain.RunConfig{Model: "m-t2i", Mode: agentdomain.ModeChat})
+		r.config.Mode = agentdomain.ModeChat
+		a := r.imageAdmission(ownKeys{}, cat)
+		out, err := a.AdmitRun(ctx, p1, runapp.AdmitRunInput{
+			Target: domain.NewTree(), Key: "pure-seed", Message: text("draw a cat"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.attempt(t, runapp.Attempt{Run: out.Run, Lease: r.lease(t, out.Run)})
+		b := out.Branch
+
+		notice := enqueueTaskNotice(t, r, b, "bg-done-2", "background task finished")
+
+		// Queue an isolated non-pure-image Turn behind the TaskNotice (as an
+		// oversized-pixel turn does): planWakeBatch stops at TaskNotice with
+		// config=nil, ResolveWithLast resolves pure-image m-t2i, and
+		// planFirstTurn picks this Turn with isolated=true.
+		textCfg := domain.ConfigSnapshot{
+			Body:     frozen(t, cat, agentdomain.RunConfig{Model: "m-text", Mode: agentdomain.ModeChat}),
+			Mode:     agentdomain.ModeChat,
+			FgWindow: r.config.FgWindow,
+		}
+		encCfg, err := domain.EncodeTurnConfig(textCfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Stores.Loop().InTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+			_, _, eerr := inboxapp.EnqueueIn(ctx, r.Stores.Inbox.Bind(tx, inboxapp.Listed{List: l}), r.Clock.Now(), inboxapp.NewItem{
+				Owner:   owner,
+				Branch:  b,
+				Kind:    inboxdomain.Turn,
+				Mode:    inboxdomain.Queued,
+				Key:     "text-isolated-behind-notice",
+				Content: inboxdomain.Content{Text: "now summarize", Isolated: true},
+				Config:  encCfg,
+			})
+			return eerr
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		beforeRuns := r.runCount(t)
+		w := runapp.NewWakes(a, r.Stores.Inbox)
+		job := runapp.WakeJob{Kind: runapp.WakeBranch, Owner: owner, Branch: b}
+		if err := w.WakeOnFacts(ctx, job, "wake-isolated-behind-notice"); err != nil {
+			t.Fatalf("WakeOnFacts = %v, want clean admission without errWakeHeadChanged", err)
+		}
+		if r.runCount(t) != beforeRuns+1 {
+			t.Fatalf("runs = %d, want %d", r.runCount(t), beforeRuns+1)
+		}
+		pending, err := r.Inbox.Pending(ctx, b)
+		if err != nil || len(pending) != 1 || pending[0].ID() != notice.ID() {
+			t.Fatalf("remaining pending = %+v, err=%v; want only TaskNotice %s", pending, err, notice.ID())
+		}
+	})
+}
+
 func TestWakeHeadWithdrawalAndEmptyQueueNeverRedraws(t *testing.T) {
 	t.Parallel()
 	cat := testCatalog()

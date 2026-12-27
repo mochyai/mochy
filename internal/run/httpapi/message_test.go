@@ -172,7 +172,7 @@ func TestMessageRefusals(t *testing.T) {
 		} {
 			puts := s.blobs.puts.Load()
 			got := s.do(t, "POST", "/trees", "o1", fmt.Sprintf(`{"key":"refuse-%d","message":%s}`, i, c.message))
-			if got.Code != http.StatusBadRequest || got.Body["code"] != c.code {
+			if got.Code != http.StatusBadRequest || got.Body["error"] != c.code {
 				t.Errorf("%s: %d %v, want 400 %s", c.name, got.Code, got.Body, c.code)
 			}
 			if n := s.blobs.puts.Load() - puts; n != 0 {

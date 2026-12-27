@@ -11,11 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -126,7 +125,7 @@ func layoutOf(t *testing.T, f modeldomain.Format, raw []byte) wireLayout {
 }
 
 // sendThrough is the body of the request ad sends for msgs.
-func sendThrough(t *testing.T, ad protocolAdapter, msgs []*schema.Message) []byte {
+func sendThrough(t *testing.T, ad protocolAdapter, msgs []*llm.Message) []byte {
 	t.Helper()
 	rt := &captureRoundTripper{contentType: ad.contentType, replyBody: ad.reply}
 	client, err := (protocol.Models{}).New(context.Background(), ad.format, ad.cfg, rt)
@@ -189,7 +188,7 @@ func TestSnapshotLeadsTheConversationOnEveryProtocol(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &attempt{d: &Driver{registry: wire.NewRegistry()}, snapshots: map[string]wire.ToolSnapshot{},
-				calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}, segment: tc.seg}
+				calls: map[domain.CallKey]callInfo{}, segment: tc.seg}
 			for i, e := range tc.entries {
 				if err := a.apply(ref(kernel.Seq(i+2)), int64(i+1), e, nil); err != nil {
 					t.Fatal(err)
@@ -199,7 +198,7 @@ func TestSnapshotLeadsTheConversationOnEveryProtocol(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msgs, _, err := a.materialize(&plan, false)
+			msgs, _, err := a.materializeWith(&plan, false, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -273,7 +272,7 @@ func TestDeveloperProjectionAndTrustBoundaryAcrossProtocols(t *testing.T) {
 	}
 
 	a := &attempt{d: &Driver{registry: wire.NewRegistry()}, snapshots: map[string]wire.ToolSnapshot{},
-		calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}, segment: seg}
+		calls: map[domain.CallKey]callInfo{}, segment: seg}
 	for i, e := range entries {
 		if err := a.apply(ref(kernel.Seq(i+2)), int64(i+1), e, nil); err != nil {
 			t.Fatal(err)
@@ -283,7 +282,7 @@ func TestDeveloperProjectionAndTrustBoundaryAcrossProtocols(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, _, err := a.materialize(&plan, false)
+	msgs, _, err := a.materializeWith(&plan, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +353,7 @@ func TestSnapshotInAnotherShellSendsTwoParts(t *testing.T) {
 	t.Parallel()
 	frozen := "<system-reminder>\nframed another way\n</system-reminder>"
 	a := &attempt{d: &Driver{registry: wire.NewRegistry()}, snapshots: map[string]wire.ToolSnapshot{},
-		calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}}
+		calls: map[domain.CallKey]callInfo{}}
 	for i, e := range []wire.Entry{
 		wire.Node{ID: "u1", Role: wire.RoleUser, Parts: wire.Parts{wire.Text{Text: "hello"}}},
 		wire.ContextEpochEntry{ContextEpoch: wire.ContextEpoch{MemoryFragments: []string{"m1"}}, Text: frozen},
@@ -367,7 +366,7 @@ func TestSnapshotInAnotherShellSendsTwoParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, _, err := a.materialize(&plan, false)
+	msgs, _, err := a.materializeWith(&plan, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,6 +390,8 @@ func (s *statCounter) Stat(_ context.Context, _ kernel.OwnerID, key string) (fil
 	return filesapp.ObjectMeta{Key: key, Size: 64}, nil
 }
 
+func (s *statCounter) Refs() *filesapp.RefService { return nil }
+
 // An older epoch node holding an image is the snapshot as stored: its
 // image is sized and projected in the same pass as Body's, and the memory
 // follows the projected parts.
@@ -404,7 +405,7 @@ func TestLegacyImageSnapshotIsProjectedWithBody(t *testing.T) {
 	newAttempt := func(caps modeldomain.Capabilities) *attempt {
 		a := &attempt{d: &Driver{registry: wire.NewRegistry(), log: slog.Default(), p: Ports{Attachments: stats}},
 			snapshots: map[string]wire.ToolSnapshot{}, imageSizes: map[string]int64{},
-			calls: map[domain.CallKey]callInfo{}, byWire: map[string]domain.CallKey{}}
+			calls: map[domain.CallKey]callInfo{}}
 		a.spec.Config.Caps = caps
 		for i, e := range []wire.Entry{user, epoch} {
 			if err := a.apply(wire.NodeRef{Branch: "b1", Seq: kernel.Seq(i + 2)}, int64(i+1), e, nil); err != nil {
@@ -425,7 +426,7 @@ func TestLegacyImageSnapshotIsProjectedWithBody(t *testing.T) {
 	}
 
 	textOnly := newAttempt(modeldomain.Capabilities{Modalities: modeldomain.Modalities{In: []modeldomain.Modality{modeldomain.ModalityText}}})
-	msgs, _, err := textOnly.materialize(&plan, false)
+	msgs, _, err := textOnly.materializeWith(&plan, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +437,7 @@ func TestLegacyImageSnapshotIsProjectedWithBody(t *testing.T) {
 	if len(parts) != 3 || parts[0].Text != "env" || parts[2].Text != domain.WrapSystemReminder("m1\n\n"+ambientNote) {
 		t.Fatalf("snapshot parts = %+v, want env, the image note, then the memory", parts)
 	}
-	if parts[1].Type != schema.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, "attachment:/e1/0") {
+	if parts[1].Type != llm.ChatMessagePartTypeText || !strings.Contains(parts[1].Text, "attachment:/e1/0") {
 		t.Fatalf("snapshot image not folded to a note naming it: %+v", parts[1])
 	}
 }

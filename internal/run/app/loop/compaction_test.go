@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -22,8 +21,8 @@ import (
 
 func bulk(size int) toolFunc {
 	return func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{
-			{Type: schema.ToolPartTypeText, Text: strings.Repeat("r", size)}}}}, nil
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{
+			{Type: llm.ToolPartTypeText, Text: strings.Repeat("r", size)}}}}, nil
 	}
 }
 
@@ -45,8 +44,8 @@ func TestOverflowCompactsAndRetries(t *testing.T) {
 		h.tool("bulk", tool.Traits{ConcurrentSafe: tool.Yes}, bulk(35000))
 		h.tool("small", tool.Traits{ConcurrentSafe: tool.Yes}, reply("ok"))
 		m := &windowModel{window: 50000, replies: []turn{
-			{calls: []schema.ToolCall{call("c1", "bulk", `{}`)}},
-			{calls: []schema.ToolCall{call("c2", "small", `{}`)}},
+			{calls: []llm.ToolCall{call("c1", "bulk", `{}`)}},
+			{calls: []llm.ToolCall{call("c2", "small", `{}`)}},
 			{text: "finished", stop: "stop"},
 		}}
 		var purposes []string
@@ -63,7 +62,7 @@ func TestOverflowCompactsAndRetries(t *testing.T) {
 			t.Fatalf("%d summary requests", len(sums))
 		}
 		s := sums[0]
-		if s[0].Role != schema.System || s[0].Content != "SYS" || !hasContent(s, big) || hasContent(s, "rrrr") ||
+		if s[0].Role != llm.System || s[0].Content != "SYS" || !hasContent(s, big) || hasContent(s, "rrrr") ||
 			s[len(s)-1].Content != domain.CompactionPrompt {
 			t.Fatalf("summary request lost the session prefix: %v", short(s))
 		}
@@ -73,7 +72,7 @@ func TestOverflowCompactsAndRetries(t *testing.T) {
 			t.Fatalf("%d requests", n)
 		}
 		retry, last := all[3], all[4]
-		for _, in := range [][]*schema.Message{retry, last} {
+		for _, in := range [][]*llm.Message{retry, last} {
 			if len(in) < 3 || in[0].Content != "SYS" || in[1].Content != baseEpochText() || in[2].Content != domain.Handoff("goal: big task") || hasContent(in, big) {
 				t.Fatalf("a later request resent the compacted context: %v", short(in))
 			}
@@ -120,7 +119,7 @@ func TestCompactionReportsProgress(t *testing.T) {
 			h := newHarness(t)
 			seedPath(h, "u:"+strings.Repeat("u", 30000))
 			h.tool("bulk", tool.Traits{ConcurrentSafe: tool.Yes}, bulk(35000))
-			m := &windowModel{window: 50000, replies: []turn{{calls: []schema.ToolCall{call("c1", "bulk", `{}`)}}, {text: "finished"}}}
+			m := &windowModel{window: 50000, replies: []turn{{calls: []llm.ToolCall{call("c1", "bulk", `{}`)}}, {text: "finished"}}}
 			var purposes []string
 			windowed(h, m, nil, &purposes)
 			h.mustDrive(app.Ended)
@@ -155,7 +154,7 @@ func TestCompactionReportsProgress(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			seedPath(h, "u:"+strings.Repeat("u", 600), "a:ok", "u:"+strings.Repeat("v", 600))
-			m := &windowModel{window: 1000, summaries: []turn{{calls: []schema.ToolCall{call("s1", "bulk", `{}`)}}}}
+			m := &windowModel{window: 1000, summaries: []turn{{calls: []llm.ToolCall{call("s1", "bulk", `{}`)}}}}
 			h.tool("bulk", tool.Traits{ConcurrentSafe: tool.Yes}, bulk(1))
 			var purposes []string
 			windowed(h, m, nil, &purposes)
@@ -293,9 +292,9 @@ func TestCompactionContextStartUID(t *testing.T) {
 				h := newHarness(t)
 				h.mem = newMemOf(h.t, h.mem.d.DB.Engine())
 				h.mem.Seed(
-					msg.Node{ID: "u0", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage(strings.Repeat("u", 1000))},
-					msg.Node{ID: tc.replyID, Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: schema.AssistantMessage("ok", nil)},
-					msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage(strings.Repeat("v", 500))},
+					msg.Node{ID: "u0", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage(strings.Repeat("u", 1000))},
+					msg.Node{ID: tc.replyID, Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r0"}}, Msg: llm.AssistantMessage("ok", nil)},
+					msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage(strings.Repeat("v", 500))},
 				)
 				m := &windowModel{window: 1200}
 				var purposes []string

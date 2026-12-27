@@ -6,11 +6,9 @@ import (
 	"errors"
 	"time"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
@@ -20,10 +18,20 @@ import (
 // background continuation.
 var ErrNotAwaitable = errors.New("toolrt: deferred is not awaitable")
 
-// Tool is an eino tool with its static traits.
+// Tool is a tool with its static traits.
 type Tool interface {
-	einotool.BaseTool
+	llm.BaseTool
 	Traits() tool.Traits
+}
+
+// OutcomeRunner is a tool that executes directly and returns a full Outcome
+// (such as structured display metadata alongside text). Implementors must
+// follow toolrt.Exec error semantics: validation and domain errors return
+// (ErrorOutcome(err), nil); canceled or infrastructure errors return
+// (Outcome{}, err).
+type OutcomeRunner interface {
+	Tool
+	Run(ctx context.Context, sc Scope, args string) (Outcome, error)
 }
 
 // Intent is a tool that only encodes what its owner should do later (a
@@ -89,8 +97,13 @@ type Scope struct {
 	// committed history and any earlier update_plan call in the same round.
 	Todos []tool.TodoItem
 	// PathPolicy constrains which world or cloud-space paths file tools may
-	// read or write for this run; nil imposes no extra restriction.
+	// write for this run (for example, env_locked space:/ read-only fencing);
+	// nil imposes no extra restriction.
 	PathPolicy *PathPolicy
+	// Hidden marks a background internal run (not a user-visible conversation
+	// turn), allowing tools such as memory writes to enforce maintenance
+	// admission invariants.
+	Hidden bool
 	// Hint reports, in a background continuation, that the command may be
 	// waiting for input, quoting its latest output; nil elsewhere.
 	Hint func(tail string)
@@ -131,7 +144,7 @@ type NoticeWithdraw struct {
 // model never sees; Sources name the external content the result
 // carries. Both are persisted on the result.
 type Outcome struct {
-	Result   *schema.ToolResult
+	Result   *llm.ToolResult
 	IsError  bool
 	Failed   bool
 	Err      error

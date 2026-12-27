@@ -6,10 +6,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -72,7 +71,7 @@ func TestClaimOnlyAtRoundBoundaries(t *testing.T) {
 				name:  "claim after a committed tool round",
 				setup: func(h *harness) { h.tool("read", idem, reply("file")) },
 				turns: func(h *harness) []turn {
-					return []turn{{calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls", hook: func() { h.mem.AddInput("late", 5) }},
+					return []turn{{calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls", hook: func() { h.mem.AddInput("late", 5) }},
 						{text: "second", stop: "stop"}}
 				},
 				wantFound: 1,

@@ -79,7 +79,8 @@ export function isTodoWriteMessage(msg: Message | undefined): boolean {
     !msg.images?.length &&
     !msg.imageItems?.length &&
     msg.tool_calls?.length === 1 &&
-    isTodoWriteToolName(msg.tool_calls[0]!.name)
+    msg.tool_calls[0] !== undefined &&
+    isTodoWriteToolName(msg.tool_calls[0].name)
   )
 }
 
@@ -94,7 +95,9 @@ function hasUnresolvedFailure(innerMessages: readonly DisplayMessage[]): boolean
   const members = innerMessages.flatMap((msg) => displaySources(msg).members)
   if (members.some((m) => m.status === 'error')) return true
   for (let i = members.length - 1; i >= 0; i--) {
-    const relevantTools = (members[i]!.tool_calls ?? []).filter(
+    const member = members[i]
+    if (!member) continue
+    const relevantTools = (member.tool_calls ?? []).filter(
       (tc) => !isTodoWriteToolName(tc.name) || isToolCallFailed(tc)
     )
     if (relevantTools.length > 0) return relevantTools.some(isToolCallFailed)
@@ -314,7 +317,8 @@ export function projectTodoChapters(options: ProjectTodoChaptersOptions): TodoCh
   }
 
   for (let displayIdx = 0; displayIdx < displayMessages.length; displayIdx++) {
-    const msg = displayMessages[displayIdx]!
+    const msg = displayMessages[displayIdx]
+    if (!msg) continue
 
     if (isSupersededMessage(msg, superseded)) {
       flushPendingInFlightIntoStream()
@@ -333,7 +337,8 @@ export function projectTodoChapters(options: ProjectTodoChaptersOptions): TodoCh
     }
 
     if (isTodoWriteMessage(msg)) {
-      const tc = msg.tool_calls![0]!
+      const tc = msg.tool_calls?.[0]
+      if (!tc) continue
       const msgDivider = dividerOf(msg)
       const meta = !tc.notExecuted && !isToolCallFailed(tc) ? tc.meta?.todo : undefined
       const isInFlight =
@@ -365,23 +370,20 @@ export function projectTodoChapters(options: ProjectTodoChaptersOptions): TodoCh
 
       // Reverse-claim buffered orphan leading work rows when the initial tail page cut mid-chapter.
       let boundaryConsumed = false
-      if (
-        !openChapter &&
-        !seenAnyPlanInWindow &&
-        (meta.completed?.length ?? 0) > 0 &&
-        unclaimedWork.length > 0
-      ) {
+      const completedRef = meta.completed?.at(-1)
+      const firstClaimed = unclaimedWork[0]
+      const lastClaimed = unclaimedWork.at(-1)
+      if (!openChapter && !seenAnyPlanInWindow && completedRef && firstClaimed && lastClaimed) {
         const claimed = unclaimedWork
         unclaimedWork = []
-        const completedRef = meta.completed![meta.completed!.length - 1]!
         const partialDraft: OpenChapterDraft = {
           id: `todo-ch-close:${tc.id}`,
           aliases: [],
           isPartialTail: true,
           step: completedRef.step,
           title: completedRef.content,
-          labelSource: claimed[0]!.msg,
-          lastMessageId: claimed[claimed.length - 1]!.msg.id,
+          labelSource: firstClaimed.msg,
+          lastMessageId: lastClaimed.msg.id,
           inner: claimed.map((c) => ({ msg: c.msg, displayIdx: c.displayIdx })),
           hasInteriorDivider: false,
           hasInteriorFork: false,
@@ -396,17 +398,18 @@ export function projectTodoChapters(options: ProjectTodoChaptersOptions): TodoCh
         flushUnclaimedAsMessages()
       }
 
+      const activeMeta = meta.active
       const continuesSameChapter =
         !!openChapter &&
         meta.action !== 'complete' &&
         meta.action !== 'clear' &&
-        !!meta.active &&
-        (meta.active.content === openChapter.title ||
-          (!meta.started && meta.active.step === openChapter.step))
+        !!activeMeta &&
+        (activeMeta.content === openChapter.title ||
+          (!meta.started && activeMeta.step === openChapter.step))
 
-      if (continuesSameChapter && openChapter) {
-        openChapter.step = meta.active!.step
-        openChapter.title = meta.active!.content
+      if (continuesSameChapter && openChapter && activeMeta) {
+        openChapter.step = activeMeta.step
+        openChapter.title = activeMeta.content
         appendToOpenChapter(openChapter, msg, displayIdx, msgDivider)
       } else {
         if (openChapter) {

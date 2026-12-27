@@ -2,6 +2,8 @@ package archtest
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -467,7 +469,7 @@ func TestRatchetQuickRulesOnPlantedSamples(t *testing.T) {
 		f.write(filepath.Join(f.mod, "scripts", "guard", "ratchet", r+".txt"), "# counts\n", 0o644)
 	}
 	w := func(name, body string) { f.write(filepath.Join(f.mod, name), body, 0o644) }
-	w("discard.go", "package m\n\nfunc a() {\n\t_ = remove(\"p\")\n\tn, _ := strconv.Atoi(\"3\")\n\t_ = n\n\tu, _ := url.Parse(\"https://x\")\n}\n")
+	w("discard.go", "package m\n\nfunc a() {\n\t_ = remove(\"p\")\n\tn, _ := strconv.Atoi(\"3\")\n\t_ = n\n\tu, _ := url.Parse(\"https://x\")\n\tfunc() { _ = remove(\"q\") }()\n}\n")
 	w("exempt.go", "package m\n\nfunc b(f *file) {\n"+
 		"\t_ = remove(\"p\") // best effort: the file may be gone already\n"+
 		"\t_ = f.Close()\n\t_ = enc.Encode(v)\n\t_ = tx.Rollback()\n\t_ = c.SetReadDeadline(t)\n}\n")
@@ -479,7 +481,7 @@ func TestRatchetQuickRulesOnPlantedSamples(t *testing.T) {
 	if code != 1 || lines(out, "FAIL ") != 3 {
 		t.Fatalf("exit %d, want 1 and three FAILs:\n%s", code, out)
 	}
-	for _, want := range []string{"FAIL [bare_discard] discard.go: 3 hit(s)", "FAIL [process_refs] process.go: 1 hit(s)",
+	for _, want := range []string{"FAIL [bare_discard] discard.go: 4 hit(s)", "FAIL [process_refs] process.go: 1 hit(s)",
 		"FAIL [test_sleep] sleep_test.go: 1 hit(s)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
@@ -674,4 +676,158 @@ func TestPreCommitHookRunsShapeAndRatchet(t *testing.T) {
 		t.Fatalf("want a successful commit with a size reminder (exit %d):\n%s", code, out)
 	}
 	refused("mark.go", "package m // MARK\n", "[marks]")
+}
+
+// Neither root nor web gitleaks.toml may carry a blanket path allowlist (such
+// as skipping test/ or e2e/ directories), and running gitleaks with each config
+// must catch a synthetic secret placed under test/ and e2e/ paths.
+func TestGitleaksHasNoBlanketPathAllowlist(t *testing.T) {
+	t.Parallel()
+	pathsAttr := regexp.MustCompile(`(?m)^\s*paths\s*=`)
+	gitleaksBin, err := exec.LookPath("gitleaks")
+	if err != nil {
+		t.Fatalf("gitleaks binary required for behavioral secret scan check: %v", err)
+	}
+	// Construct a synthetic high-entropy token at runtime so hygiene.sh does
+	// not flag this test file as a committed secret.
+	syntheticSecret := "ghp_" + strings.Repeat("aB3dE5fG", 4) + "9xYz"
+
+	for _, rel := range []string{
+		filepath.Join("scripts", "guard", "gitleaks.toml"),
+		filepath.Join("web", "scripts", "guard", "gitleaks.toml"),
+	} {
+		cfgPath := filepath.Join(moduleRoot, rel)
+		b, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pathsAttr.Match(b) {
+			t.Errorf("%s sets a blanket paths allowlist; allow specific dummy values by rule/regex instead", rel)
+		}
+
+		for _, sampleRel := range []string{"test/sample.test.ts", "e2e/sample.spec.ts"} {
+			dir := t.TempDir()
+			p := filepath.Join(dir, filepath.FromSlash(sampleRel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			body := "export const token = \"" + syntheticSecret + "\"\n"
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			reportPath := filepath.Join(t.TempDir(), "gitleaks-report.json")
+			cmd := exec.Command(
+				gitleaksBin, "detect", "--no-git",
+				"--config", cfgPath,
+				"--source", dir,
+				"--exit-code", "2",
+				"--report-format", "json",
+				"--report-path", reportPath,
+				"--redact",
+			)
+			out, runErr := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 2 {
+				t.Errorf("%s expected gitleaks exit code 2 (leak detected) on %s, got err=%v:\n%s", rel, sampleRel, runErr, out)
+				continue
+			}
+			reportBytes, err := os.ReadFile(reportPath)
+			if err != nil {
+				t.Errorf("%s failed to read gitleaks JSON report for %s: %v", rel, sampleRel, err)
+				continue
+			}
+			var findings []struct {
+				File string `json:"File"`
+			}
+			if err := json.Unmarshal(reportBytes, &findings); err != nil {
+				t.Errorf("%s invalid gitleaks JSON report for %s: %v\n%s", rel, sampleRel, err, reportBytes)
+				continue
+			}
+			matched := false
+			for _, f := range findings {
+				if strings.HasSuffix(filepath.ToSlash(f.File), sampleRel) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Errorf("%s gitleaks report for %s did not list the planted file: %s", rel, sampleRel, reportBytes)
+			}
+		}
+	}
+}
+
+// TestSupplyChainPinsAreWellFormed verifies that every external GitHub Action
+// referenced under .github/ is pinned to a 40-character lowercase hex commit
+// SHA with a `# v...` version comment, and every Dockerfile FROM base image is
+// pinned to a 64-character lowercase hex @sha256: digest.
+func TestSupplyChainPinsAreWellFormed(t *testing.T) {
+	t.Parallel()
+	usesLineRe := regexp.MustCompile(`^\s*(?:-\s*)?uses:\s*(\S+)(.*)$`)
+	pinnedActionRe := regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$`)
+	versionCommentRe := regexp.MustCompile(`^\s+#\s+v[0-9][^\s]*\s*$`)
+
+	ghDir := filepath.Join(moduleRoot, ".github")
+	err := filepath.WalkDir(ghDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || (!strings.HasSuffix(path, ".yml") && !strings.HasSuffix(path, ".yaml")) {
+			return nil
+		}
+		rel, err := filepath.Rel(moduleRoot, path)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			m := usesLineRe.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			ref, rest := m[1], m[2]
+			if strings.HasPrefix(ref, "./") {
+				continue
+			}
+			if !pinnedActionRe.MatchString(ref) || !versionCommentRe.MatchString(rest) {
+				t.Errorf("%s:%d: external action must be pinned to a 40-char lowercase hex SHA with `# vX.Y.Z` comment, got %q", filepath.ToSlash(rel), i+1, trimmed)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pinnedImageRe := regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+	for _, rel := range []string{"Dockerfile", filepath.Join("web", "Dockerfile"), filepath.Join("deploy", "sandbox", "Dockerfile")} {
+		b, err := os.ReadFile(filepath.Join(moduleRoot, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 || !strings.EqualFold(fields[0], "FROM") {
+				continue
+			}
+			img := ""
+			for _, f := range fields[1:] {
+				if strings.HasPrefix(f, "--") {
+					continue
+				}
+				img = f
+				break
+			}
+			if img == "" || !pinnedImageRe.MatchString(img) {
+				t.Errorf("%s:%d: FROM image must be pinned with a 64-char lowercase hex @sha256: digest, got %q", filepath.ToSlash(rel), i+1, line)
+			}
+		}
+	}
 }

@@ -49,6 +49,13 @@ type Leases interface {
 	// returns ErrUnregistered; a stopped process, or one whose own liveness
 	// row has expired, ErrProcessStopped.
 	Acquire(tx Tx, key string, opts ...AcquireOption) (kernel.LeaseRef, error)
+	// WithTransient acquires a transient single-Tx fence on key when key has no
+	// live holder (requiring key to be Held and this process alive). Inside fn,
+	// tx's fence set treats key as held at prevGen+1 so fenced checks and
+	// writes succeed; if fn returns nil, store_leases advances to prevGen+1
+	// with holder cleared. If fn returns an error, store_leases.gen is never
+	// advanced, tx's fence set is restored, and fn's error is returned unmasked.
+	WithTransient(tx Tx, key string, fn func(kernel.LeaseRef) error) error
 	// Check checks refs against the Tx's fence set (D-r3-4): a key already
 	// in it (declared by Fenced, Acquired or Checked in this Tx) is judged
 	// in memory; the new keys are read FOR SHARE in one statement and join
@@ -71,7 +78,10 @@ type Leases interface {
 	// once. A moved Gen returns the soft ErrLeaseLost.
 	Release(tx Tx, ref kernel.LeaseRef) error
 	// Forget deletes a key with no live holder. A live holder returns the
-	// soft ErrLeaseHeld; a missing row is a no-op.
+	// soft ErrLeaseHeld; a missing row is a no-op. Deleting a row discards
+	// its Gen history (a later Acquire would start at Gen 1 again), so
+	// callers must only Forget keys tied to permanently purged identities
+	// that will never be acquired again.
 	Forget(tx Tx, key string) error
 }
 

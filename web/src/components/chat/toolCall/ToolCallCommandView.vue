@@ -89,7 +89,9 @@ const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
       </ToolInnerFold>
     </div>
     <div v-else-if="isRunning" class="mt-1 text-meta text-ink-2">等待输出...</div>
-    <div v-if="failedExitCode" class="mt-1 text-meta text-ink-2">
+    <div v-if="command.aborted" class="mt-1 text-meta text-ink-2">命令已中止</div>
+    <div v-else-if="command.lost" class="mt-1 text-meta text-ink-2">命令会话已丢失</div>
+    <div v-else-if="failedExitCode" class="mt-1 text-meta text-ink-2">
       已退出 · 退出码 {{ failedExitCode }}
     </div>
     <div

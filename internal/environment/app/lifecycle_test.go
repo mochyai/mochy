@@ -17,10 +17,10 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fake"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type invProvisioner struct {
@@ -34,6 +34,17 @@ type invProvisioner struct {
 
 func newInvProvisioner(p *fake.Provisioner) *invProvisioner {
 	return &invProvisioner{Provisioner: p, descs: make(map[string]execenv.Description)}
+}
+
+func (p *invProvisioner) Driver() execenv.Driver {
+	return execenv.Driver{
+		Provisioner:   p,
+		Inventory:     p,
+		Suspender:     p,
+		VolumeCleaner: p,
+		Dialer:        p,
+		DaemonInfo:    p,
+	}
 }
 
 func (p *invProvisioner) Ensure(ctx context.Context, key execenv.WorldKey, spec execenv.Spec) (execenv.Ref, error) {
@@ -155,6 +166,14 @@ func (m *rigMachines) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*mac
 	return out, nil
 }
 
+func (m *rigMachines) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+
+func (m *rigMachines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
+}
+
 func (m *rigMachines) GetStatus(_ context.Context, o kernel.OwnerID, id kernel.MachineID) (machinedomain.StatusView, error) {
 	v, ok := m.items[id]
 	if !ok || v.Owner() != o {
@@ -220,7 +239,7 @@ func newLifecycleRigWithGate(t *testing.T, auth, requireFirewall bool, gate app.
 		ProviderState:              psRepo,
 		Previews:                   prevRepo,
 		BackfillBranch:             environmentdata.BackfillBranchFocusWorldID,
-		Provider:                   sbProv,
+		Driver:                     sbProv.Driver(),
 		Clock:                      clk,
 		DefaultImage:               "debian:bookworm-slim",
 		AllowedProfiles:            []domain.Profile{domain.ProfileDefault, domain.ProfileHeavy},
@@ -231,7 +250,7 @@ func newLifecycleRigWithGate(t *testing.T, auth, requireFirewall bool, gate app.
 		IsolatedReclaimAfter:       7 * 24 * time.Hour,
 	})
 
-	ws := app.Worlds{app.MachineProvider: machProv, fake.ProviderID: sbProv}
+	ws := app.Worlds{app.MachineProvider: machProv.Driver(), fake.ProviderID: sbProv.Driver()}
 	rw, err := app.NewResolveWorld(repos, ws, plan, ms, ms, clk)
 	if err != nil {
 		t.Fatal(err)
@@ -383,7 +402,7 @@ func TestLifecyclePrimaryIsolatedAndNoSandboxFailClosed(t *testing.T) {
 	rig.sbBackend.SetDaemonStatus(execenv.DaemonStatus{ID: "daemon-1", IsolationVerified: true, UsesNamedVolumes: true})
 
 	// Desktop / no-sandbox deployment fails closed with ErrIsolationRequiresSandbox.
-	noSB, err := app.NewResolveWorld(rig.repos, app.Worlds{app.MachineProvider: rig.machProvider}, app.SandboxPlan{}, rig.machines, rig.machines, rig.clock)
+	noSB, err := app.NewResolveWorld(rig.repos, app.Worlds{app.MachineProvider: rig.machProvider.Driver()}, app.SandboxPlan{}, rig.machines, rig.machines, rig.clock)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -322,8 +322,11 @@ export const useChatStore = defineStore('chat', () => {
   }
   const runs = reactive(new Map<string, EntryRun>())
   const entryRun = (id: string): EntryRun => {
-    if (!runs.has(id)) runs.set(id, { version: 0 })
-    return runs.get(id)!
+    const existing = runs.get(id)
+    if (existing) return existing
+    const created: EntryRun = { version: 0 }
+    runs.set(id, created)
+    return runs.get(id) ?? created
   }
   let lastRequestId = 0
   const getConversationStreamVersion = (id: string) => runs.get(id)?.version ?? 0
@@ -426,7 +429,11 @@ export const useChatStore = defineStore('chat', () => {
     if (!settled) settledInbox.set(conversationId, (settled = new Map()))
     const first = !settled.has(id)
     settled.set(id, status)
-    while (settled.size > 512) settled.delete(settled.keys().next().value!)
+    while (settled.size > 512) {
+      const oldest = settled.keys().next().value
+      if (oldest === undefined) break
+      settled.delete(oldest)
+    }
     inboxRevision.value++
     touchInbox(conversationId)
     return first

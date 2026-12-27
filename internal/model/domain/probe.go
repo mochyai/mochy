@@ -128,24 +128,16 @@ const (
 	BalanceTotalUsed    BalanceKind = "total_used"
 )
 
-// Custom-relay balance adapters cached on a channel.
-const (
-	BalanceAdapterNone          = "none"
-	BalanceAdapterNewAPIToken   = "newapi_token"
-	BalanceAdapterSub2APIUsage  = "sub2api_usage"
-	BalanceAdapterLiteLLMKey    = "litellm_key"
-	BalanceAdapterCRSStats      = "crs_stats"
-	BalanceAdapterUserBalance   = "user_balance"
-	BalanceAdapterBillingCompat = "billing_compat"
-)
+// BalanceAdapterNone records that a custom channel was probed and exposes no
+// recognized balance endpoint.
+const BalanceAdapterNone = "none"
 
-// ParseBalanceAdapter validates a custom-relay balance adapter name; "" clears
+// ParseBalanceAdapter validates a cached balance adapter wire token; "" clears
 // the cached adapter so the next probe detects again.
 func ParseBalanceAdapter(s string) (string, error) {
 	switch s {
-	case "", BalanceAdapterNone, BalanceAdapterNewAPIToken, BalanceAdapterSub2APIUsage,
-		BalanceAdapterLiteLLMKey, BalanceAdapterCRSStats, BalanceAdapterUserBalance,
-		BalanceAdapterBillingCompat:
+	case "", BalanceAdapterNone, "newapi_token", "sub2api_usage",
+		"litellm_key", "crs_stats", "user_balance", "billing_compat":
 		return s, nil
 	}
 	return "", fmt.Errorf("%w: %q", ErrInvalidBalanceAdapter, s)

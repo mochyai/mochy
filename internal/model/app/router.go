@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -24,7 +25,7 @@ type Router struct {
 	images    Images
 	usage     UsageLog
 	publicURL bool
-	opts      options
+	opts      control.Config
 	live      liveCalls
 }
 
@@ -33,7 +34,7 @@ type Router struct {
 func NewRouter(routes RouteSource, states RouteRepo, sender egress.Sender, models ChatModels, creds CredentialSource,
 	images Images, usage UsageLog, publicURLReachable bool, opts ...Option) *Router {
 	return &Router{routes: routes, states: states, sender: sender, models: models, creds: creds, images: images,
-		usage: usage, publicURL: publicURLReachable, opts: collect(opts)}
+		usage: usage, publicURL: publicURLReachable, opts: control.Collect(opts...)}
 }
 
 // resolve loads the route inputs, asks Ready once per distinct location
@@ -41,18 +42,19 @@ func NewRouter(routes RouteSource, states RouteRepo, sender egress.Sender, model
 // when defaults are configured; the model resolved is returned. search picks
 // each binding's first allowed format that has a built-in web search.
 func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain.ModelID, branch kernel.BranchID,
-	want kernel.ThinkingLevel, search bool) (domain.Route, RouteInputs, domain.ModelID, error) {
-	if model == "" && r.opts.defaults != nil {
+	want kernel.ThinkingLevel, search bool) (domain.Route, RouteInputs, domain.ModelID, domain.ModelBundle, error) {
+	bundle := r.opts.Bundle()
+	if model == "" && r.opts.Defaults != nil {
 		var err error
-		if model, err = r.opts.defaults.DefaultModel(ctx, owner); err != nil {
-			return domain.Route{}, RouteInputs{}, model, err
+		if model, err = r.opts.Defaults.DefaultModel(ctx, owner); err != nil {
+			return domain.Route{}, RouteInputs{}, model, bundle, err
 		}
 	}
 	in, err := r.routes.Load(ctx, owner, model, branch)
 	if err != nil {
-		return domain.Route{}, in, model, err
+		return domain.Route{}, in, model, bundle, err
 	}
-	system, chans := r.opts.system.bindings(in.Model.ClientKey())
+	system, chans := r.opts.System.Bindings(in.Model.ClientKey())
 	if len(chans) > 0 && in.Channels == nil {
 		in.Channels = map[domain.ChannelID]*domain.Channel{}
 	}
@@ -64,24 +66,24 @@ func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain
 		loc := domain.Location{Kind: egress.LocationServer}
 		if c := in.Channels[b.Channel]; c != nil {
 			loc = c.Location()
-		} else if r.opts.system.entry(b.Channel) == nil {
+		} else if !r.opts.System.HasChannel(b.Channel) {
 			continue
 		}
 		if _, done := ready[loc]; done {
 			continue
 		}
 		if ready[loc], err = r.readiness(ctx, owner, loc); err != nil {
-			return domain.Route{}, in, model, err
+			return domain.Route{}, in, model, bundle, err
 		}
 	}
-	groups := r.opts.system.resolveGroups(in.Model, system, ready, owner, want, search)
+	groups := r.opts.System.ResolveGroups(bundle, in.Model, system, ready, owner, want, search)
 	var route domain.Route
 	if search {
-		route, err = domain.ResolveSearchWithGroups(in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
+		route, err = domain.ResolveSearchWithGroups(bundle, in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
 	} else {
-		route, err = domain.ResolveWithGroups(in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
+		route, err = domain.ResolveWithGroups(bundle, in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
 	}
-	return route, in, model, err
+	return route, in, model, bundle, err
 }
 
 // readiness is the location's verdict for both previews and calls. A client
@@ -97,7 +99,7 @@ func (r *Router) readiness(ctx context.Context, owner kernel.OwnerID, loc domain
 	case loc.Unbound():
 		return domain.Readiness{Skip: domain.SkipMachineUnavailable}, nil
 	}
-	v := r.sender.Ready(ctx, targetOf(loc, owner, nil))
+	v := r.sender.Ready(ctx, control.TargetOf(loc, owner, nil))
 	if ctx.Err() != nil {
 		return domain.Readiness{}, context.Cause(ctx)
 	}
@@ -194,10 +196,10 @@ func promotePreview(p *Preview, at int, sticky bool, stickyRemaining time.Durati
 // skipped list, not ErrNoReadyCandidate.
 func (r *Router) Preview(ctx context.Context, owner kernel.OwnerID, model domain.ModelID,
 	branch kernel.BranchID, thinking kernel.ThinkingLevel) (Preview, error) {
-	route, in, resolvedModel, err := r.resolve(ctx, owner, model, branch, thinking, false)
+	route, in, resolvedModel, bundle, err := r.resolve(ctx, owner, model, branch, thinking, false)
 	var nr *domain.NoReadyError
 	if errors.As(err, &nr) {
-		t := domain.ResolveThinking(thinking, in.Model.Thinking())
+		t := domain.ResolveThinking(thinking, in.Model.Thinking(bundle))
 		return Preview{Skipped: nr.Skipped, Hops: hopsOf(nr.Hops), Thinking: t}, nil
 	}
 	if err != nil {
@@ -212,7 +214,7 @@ func (r *Router) Preview(ctx context.Context, owner kernel.OwnerID, model domain
 		st, serr := domain.StartChain(route.Candidates, in.Route, domain.Caller{
 			Model:  resolvedModel,
 			Manual: in.Manual,
-			Now:    r.opts.clock.Now(),
+			Now:    r.opts.Clock.Now(),
 		})
 		if serr == nil && st.At > 0 {
 			promotePreview(&p, st.At, st.Sticky, st.StickyRemaining)

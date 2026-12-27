@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
+	sandboxhelper "github.com/mochyai/mochy/internal/environment/sandbox/helper"
 )
 
 func runLS(args []string, stdout io.Writer) error {

@@ -5,10 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/tool"
@@ -67,7 +66,7 @@ func awaitPayloadOf(w loopapp.Write, exec kernel.ExecID) toolsapp.AwaitPayload {
 // returns is a continuation whose call ends with text.
 func returns(text string, isErr bool) toolrt.AwaitFunc {
 	return func(context.Context, toolrt.AwaitScope, tool.Deferred, toolrt.Emitter) (toolrt.Outcome, error) {
-		r := &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: text}}}
+		r := &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: text}}}
 		return toolrt.Outcome{Result: r, IsError: isErr}, nil
 	}
 }

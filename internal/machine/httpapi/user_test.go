@@ -16,13 +16,13 @@ import (
 
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/httpapi"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type userFixture struct {
@@ -277,7 +277,7 @@ func TestUserPairingByLinkMalformedAndLimits(t *testing.T) {
 	next, _ := f.start(t, "box2")
 	var e map[string]string
 	if code := f.do(t, http.MethodPost, "/machines/pair/confirm", "alice", map[string]string{"code": string(next.Code)}, &e); code != http.StatusConflict ||
-		e["error"] != "machine limit reached (1)" {
+		e["error"] != "conflict" || e["message"] != "machine limit reached (1)" {
 		t.Fatalf("limit = %d %v", code, e)
 	}
 
@@ -289,7 +289,7 @@ func TestUserPairingByLinkMalformedAndLimits(t *testing.T) {
 	for _, body := range []map[string]string{{}, {"code": "ABCD-EFGH", "token": strings.Repeat("a", 64)}} {
 		e = nil
 		if code := f.do(t, http.MethodPost, "/machines/pair/confirm", "bob", body, &e); code != http.StatusBadRequest ||
-			e["error"] != "invalid pairing request: give either a code or a token" {
+			e["error"] != "bad_request" || e["message"] != "invalid pairing request: give either a code or a token" {
 			t.Fatalf("confirm %v = %d %v", body, code, e)
 		}
 	}

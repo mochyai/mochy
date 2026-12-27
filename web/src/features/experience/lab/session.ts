@@ -1,5 +1,5 @@
 import { computed, shallowRef, triggerRef } from 'vue'
-import type { RecordingPage, RecordingQuery } from '@/shared/api/experienceApi'
+import type { RecordingPage, RecordingQuery } from '@/features/experience/api/experienceApi'
 import {
   SCHEMA_VERSION,
   type RecordingBundle,

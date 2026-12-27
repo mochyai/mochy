@@ -5,8 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
 )
@@ -96,7 +95,7 @@ func TestCanceledCallIsNotCallError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.sender.onSend = cancel
 	e.sender.script = map[string][]reply{"a": {{sendErr: context.Canceled}}}
-	_, err = b.Model.Generate(ctx, []*schema.Message{schema.UserMessage("hi")})
+	_, err = b.Model.Generate(ctx, []*llm.Message{llm.UserMessage("hi")})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}

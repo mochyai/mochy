@@ -3,25 +3,23 @@ package toolrt
 import (
 	"fmt"
 
-	"github.com/cloudwego/eino/schema"
-	"github.com/eino-contrib/jsonschema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
-// Params is the parameter schema of a tool built from params: eino's own
-// JSON Schema for them, with every object level closed (additionalProperties
-// false), as eino's struct reflection closes them. A strict model then
-// rejects an argument the tool does not declare instead of the tool
-// silently ignoring it. Every tool builds its parameters here.
-func Params(params map[string]*schema.ParameterInfo) *schema.ParamsOneOf {
-	return schema.NewParamsOneOfByJSONSchema(Schema(params))
+// Params is the parameter schema of a tool built from params: the JSON Schema
+// for them with every object level closed (additionalProperties false). A
+// strict model then rejects an argument the tool does not declare instead of
+// the tool silently ignoring it. Every tool builds its parameters here.
+func Params(params map[string]*llm.ParameterInfo) *llm.ParamsOneOf {
+	return llm.NewParamsOneOfByJSONSchema(Schema(params))
 }
 
 // Schema is Params' JSON Schema, for a tool that adds a keyword
 // ParameterInfo cannot express before it wraps the schema itself.
-func Schema(params map[string]*schema.ParameterInfo) *jsonschema.Schema {
-	js, err := schema.NewParamsOneOfByParams(params).ToJSONSchema()
+func Schema(params map[string]*llm.ParameterInfo) *llm.JSONSchema {
+	js, err := llm.NewParamsOneOfByParams(params).ToJSONSchema()
 	if err != nil {
-		// eino converts params without failing; a tool's schema is fixed
+		// Params conversion does not fail; a tool's schema is fixed
 		// at build time, so this is a programming error.
 		panic(fmt.Sprintf("toolrt: tool parameters: %v", err))
 	}
@@ -31,12 +29,12 @@ func Schema(params map[string]*schema.ParameterInfo) *jsonschema.Schema {
 
 // closeObjects closes s and every object below it. Params' schemas nest
 // only through properties and array items.
-func closeObjects(s *jsonschema.Schema) {
+func closeObjects(s *llm.JSONSchema) {
 	if s == nil {
 		return
 	}
-	if s.Type == string(schema.Object) {
-		s.AdditionalProperties = jsonschema.FalseSchema
+	if s.Type == string(llm.Object) {
+		s.AdditionalProperties = llm.FalseSchema
 	}
 	if s.Properties != nil {
 		for p := s.Properties.Oldest(); p != nil; p = p.Next() {

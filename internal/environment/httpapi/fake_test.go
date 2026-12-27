@@ -84,6 +84,14 @@ func (m machines) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*machine
 	return out, nil
 }
 
+func (m machines) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+
+func (m machines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
+}
+
 type defaultsRepo struct {
 	mu   sync.Mutex
 	rows map[kernel.OwnerID]kernel.MachineID

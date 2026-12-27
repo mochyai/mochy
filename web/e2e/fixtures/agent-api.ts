@@ -6,6 +6,7 @@ import {
   isApiRequest,
   nativeAssistantRow,
   nativeUserRow,
+  treeMap,
   treeMessages,
   type NativeMessageRow,
 } from './entries'
@@ -551,6 +552,14 @@ export async function installAgentApi(page: Page, models?: { id: string }[]) {
           histories.get(id) || [],
           state.instructionsHashes[id]
         ),
+      })
+    }
+    const treeMapMatch = path.match(/^\/trees\/([^/]+)\/map$/)
+    if (treeMapMatch) {
+      const rawId = decodeURIComponent(treeMapMatch[1]!)
+      const branchId = rawId.replace(/^tree_/, '')
+      return route.fulfill({
+        json: treeMap(`tree_${branchId}`, branchId, histories.get(branchId) || []),
       })
     }
     const treeMsgs = path.match(/^\/trees\/([^/]+)\/messages$/)

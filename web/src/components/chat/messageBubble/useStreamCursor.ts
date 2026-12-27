@@ -42,13 +42,19 @@ export function useStreamCursor(options: {
   // produces identical HTML (onHtmlChanged would not fire in that case).
   // Preserve its default identity sanitizer and wait for the resulting DOM commit.
   const trackRenderedHtml = (html: string) => {
+    acknowledgeRender()
+    return html
+  }
+
+  // Resolves the current render revision when an input update produces no tail prop change
+  // so MdPreview skips invoking sanitize.
+  const acknowledgeRender = () => {
     const renderedRevision = revision
     void Promise.resolve().then(() =>
       nextTick(() => {
         if (revision === renderedRevision) rendering.value = false
       })
     )
-    return html
   }
 
   const typing = computed(
@@ -112,5 +118,6 @@ export function useStreamCursor(options: {
     stalled,
     typing,
     trackRenderedHtml,
+    acknowledgeRender,
   }
 }

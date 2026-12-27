@@ -46,19 +46,19 @@ export default tseslint.config(
     rules: {
       // TypeScript 规则
       '@typescript-eslint/no-unused-vars': [
-        'warn',
+        'error',
         {
           argsIgnorePattern: '^_',
           varsIgnorePattern: '^_',
         },
       ],
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/explicit-function-return-type': 'off',
-      '@typescript-eslint/no-non-null-assertion': 'warn',
+      '@typescript-eslint/no-non-null-assertion': 'error',
 
       // Vue 规则
       'vue/multi-word-component-names': 'off',
-      'vue/no-v-html': 'warn',
+      'vue/no-v-html': 'error',
       'vue/require-default-prop': 'off',
       'vue/html-self-closing': [
         'warn',
@@ -72,16 +72,57 @@ export default tseslint.config(
       ],
 
       // 通用规则
-      'no-console': ['warn', { allow: ['warn', 'error'] }],
-      'no-debugger': 'warn',
-      'prefer-const': 'warn',
+      'no-console': ['error', { allow: ['warn', 'error'] }],
+      'no-debugger': 'error',
+      'prefer-const': ['error', { ignoreReadBeforeAssign: true }],
       'no-var': 'error',
+    },
+  },
+
+  // 单测与测试辅助模块允许在单文件内定义多个轻量 stub 组件及非空断言
+  {
+    files: ['src/**/*.{test,spec}.ts', 'src/test/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-non-null-assertion': 'off',
+      'vue/one-component-per-file': 'off',
+      'vue/require-prop-types': 'off',
+    },
+  },
+
+  // shared 层依赖方向约束：shared 不得反向依赖 features 或应用壳层
+  {
+    files: ['src/shared/**/*.{ts,tsx,vue}'],
+    ignores: ['**/*.test.ts', '**/*.spec.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '@/features',
+                '@/features/**',
+                '@/components',
+                '@/components/**',
+                '@/layout',
+                '@/layout/**',
+                '@/router',
+                '@/router/**',
+                '@/App.vue',
+                '@/main',
+              ],
+              message: 'shared 层是底层基础设施，不能反向依赖 features 或应用壳层。',
+            },
+          ],
+        },
+      ],
     },
   },
 
   // feature 层依赖方向约束：feature -> shared（禁止反向依赖应用壳层）
   {
     files: ['src/features/**/*.{ts,tsx,vue}'],
+    ignores: ['**/*.test.ts', '**/*.spec.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -90,11 +131,11 @@ export default tseslint.config(
             {
               group: [
                 '@/components',
-                '@/components/*',
+                '@/components/**',
                 '@/layout',
-                '@/layout/*',
+                '@/layout/**',
                 '@/router',
-                '@/router/*',
+                '@/router/**',
                 '@/App.vue',
                 '@/main',
               ],

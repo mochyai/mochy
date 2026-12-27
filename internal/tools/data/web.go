@@ -22,7 +22,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
-	"github.com/mochyai/mochy/internal/tools/app"
+	"github.com/mochyai/mochy/internal/tools/app/webtool"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
@@ -45,7 +45,7 @@ func sub(dir string) fs.FS {
 // KeySize is the length of the web-cred subkey (AES-256).
 const KeySize = 32
 
-// Web implements app.WebRepo. It is read-only after New and safe for
+// Web implements webtool.WebRepo. It is read-only after New and safe for
 // concurrent use.
 type Web struct {
 	db    store.DB
@@ -53,7 +53,7 @@ type Web struct {
 	aead  cipher.AEAD
 }
 
-var _ app.WebRepo = (*Web)(nil)
+var _ webtool.WebRepo = (*Web)(nil)
 
 // New seals keys with key, the web-cred subkey of the root key whose id
 // is keyID; a key sealed under another root key does not open.
@@ -72,9 +72,9 @@ func New(db store.DB, keyID string, key []byte) (*Web, error) {
 	return &Web{db: db, keyID: keyID, aead: aead}, nil
 }
 
-func (s *Web) Choice(ctx context.Context, owner kernel.OwnerID) (domain.WebSettings, map[string]app.StoredKey, error) {
+func (s *Web) Choice(ctx context.Context, owner kernel.OwnerID) (domain.WebSettings, map[string]webtool.StoredKey, error) {
 	set := domain.DefaultWeb
-	keys := map[string]app.StoredKey{}
+	keys := map[string]webtool.StoredKey{}
 	found := false
 	err := s.db.Read(ctx, func(_ context.Context, h store.Snapshot) error {
 		rows, err := query.Of(h).Query(`SELECT s.method, s.model, s.provider, s.fetch_method, s.fetch_provider, k.provider, k.sealed, k.key_id
@@ -137,7 +137,7 @@ func (s *Web) View(ctx context.Context, owner kernel.OwnerID) (domain.WebSetting
 
 // Update writes the settings and then the keys in provider order, so two
 // updates of one owner lock rows in the same order.
-func (s *Web) Update(ctx context.Context, owner kernel.OwnerID, u app.WebUpdate) error {
+func (s *Web) Update(ctx context.Context, owner kernel.OwnerID, u webtool.WebUpdate) error {
 	providers := make([]string, 0, len(u.Keys))
 	sealed := make(map[string][]byte, len(u.Keys))
 	for p, k := range u.Keys {
@@ -185,16 +185,16 @@ func (s *Web) seal(owner kernel.OwnerID, provider string, key kernel.Secret) []b
 
 // open is the key in payload; one sealed under another root key, or for
 // another row, is unreadable. Nothing of the payload is kept.
-func (s *Web) open(owner kernel.OwnerID, provider, keyID string, payload []byte) app.StoredKey {
+func (s *Web) open(owner kernel.OwnerID, provider, keyID string, payload []byte) webtool.StoredKey {
 	n := s.aead.NonceSize()
 	if keyID != s.keyID || len(payload) < n+s.aead.Overhead() {
-		return app.StoredKey{Unreadable: true}
+		return webtool.StoredKey{Unreadable: true}
 	}
 	plain, err := s.aead.Open(nil, payload[:n], payload[n:], associatedData(owner, provider))
 	if err != nil {
-		return app.StoredKey{Unreadable: true}
+		return webtool.StoredKey{Unreadable: true}
 	}
-	return app.StoredKey{Secret: kernel.NewSecret(string(plain))}
+	return webtool.StoredKey{Secret: kernel.NewSecret(string(plain))}
 }
 
 // associatedData encodes the row unambiguously: each field is

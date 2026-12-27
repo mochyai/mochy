@@ -6,11 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
@@ -26,13 +25,13 @@ import (
 func TestBuiltNodesStoreAsTheirMessages(t *testing.T) {
 	t.Parallel()
 	const nul = "a\x00b"
-	img := func(key, mime string) schema.MessageInputPart {
-		p := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: mime}}}
+	img := func(key, mime string) llm.MessageInputPart {
+		p := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: mime}}}
 		msg.SetInputBlobKey(&p, key)
 		return p
 	}
-	user := func(id kernel.NodeID, run kernel.RunID, m *schema.Message) msg.Node {
+	user := func(id kernel.NodeID, run kernel.RunID, m *llm.Message) msg.Node {
 		return msg.Node{ID: id, Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: run}}, Msg: m}
 	}
 	own := func(text string, files ...string) wire.Node {
@@ -65,18 +64,18 @@ func TestBuiltNodesStoreAsTheirMessages(t *testing.T) {
 		got  wire.Node
 		old  msg.Node
 	}{
-		{"own text", own("hi"), user("in-1", "r1", &schema.Message{Role: schema.User, Content: "hi"})},
-		{"own empty", own(""), user("in-1", "r1", &schema.Message{Role: schema.User})},
+		{"own text", own("hi"), user("in-1", "r1", &llm.Message{Role: llm.User, Content: "hi"})},
+		{"own empty", own(""), user("in-1", "r1", &llm.Message{Role: llm.User})},
 		{"own text and images", own("look", "image/png;u/o/k1", "image/jpeg;u/o/k2"),
-			user("in-1", "r1", &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "look"}, img("u/o/k1", "image/png"), img("u/o/k2", "image/jpeg")}})},
+			user("in-1", "r1", &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "look"}, img("u/o/k1", "image/png"), img("u/o/k2", "image/jpeg")}})},
 		{"own image only", own("", "image/png;u/o/k1"),
-			user("in-1", "r1", &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{img("u/o/k1", "image/png")}})},
-		{"own NUL", own(nul), user("in-1", "r1", &schema.Message{Role: schema.User, Content: nul})},
+			user("in-1", "r1", &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{img("u/o/k1", "image/png")}})},
+		{"own NUL", own(nul), user("in-1", "r1", &llm.Message{Role: llm.User, Content: nul})},
 		{"delivered", delivered[0], msg.Node{ID: "in-i1", Meta: msg.NodeMeta{Kind: wire.RoleUser,
 			Origin: wire.Origin{Run: "r1", Model: "m1"}, ClientID: inboxapp.StreamMessageID(it), Display: inboxapp.NoticeDisplay(it)},
-			Msg: &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "later"}, img("u/o/k1", "image/png")}}}},
+			Msg: &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "later"}, img("u/o/k1", "image/png")}}}},
 		{"context", ContextNode("ctx", "parent is b0"),
 			msg.Node{ID: "ctx", Meta: msg.NodeMeta{Kind: wire.RoleInjection}, Msg: msg.DeveloperMessage("parent is b0")}},
 		{"notice", wire.Node{ID: "n1", Role: wire.RoleInjection, Origin: wire.Origin{Run: "r1"}, Notices: notices,
@@ -85,16 +84,16 @@ func TestBuiltNodesStoreAsTheirMessages(t *testing.T) {
 				Msg: msg.DeveloperMessage(domain.WrapSystemReminder(FileNoticeHeading + "\nchanged"))}},
 		{"result", ResultNode("t0", "r1", "c0", "Bash", "ok", false),
 			msg.Node{ID: "t0", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r1"}},
-				Msg: schema.ToolMessage("ok", "c0", schema.WithToolName("Bash"))}},
+				Msg: llm.ToolMessage("ok", "c0", llm.WithToolName("Bash"))}},
 		{"error result", ResultNode("t2", "r1", "c2", "Bash", nul, true),
 			msg.Node{ID: "t2", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r1"}, IsError: true},
-				Msg: schema.ToolMessage(nul, "c2", schema.WithToolName("Bash"))}},
+				Msg: llm.ToolMessage(nul, "c2", llm.WithToolName("Bash"))}},
 		{"result with file, display, sources and image", withFile,
 			msg.Node{ID: "t1", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r1"},
 				Annotations: wire.Annotations{Sources: []wire.SourceID{"web"}}, Spill: spill, File: file,
 				Display: json.RawMessage(`{"diff":"x"}`)},
-				Msg: &schema.Message{Role: schema.Tool, Content: "body", ToolCallID: "c1", ToolName: "Read",
-					UserInputMultiContent: []schema.MessageInputPart{img("u/o/shot", "image/png")}}}},
+				Msg: &llm.Message{Role: llm.Tool, Content: "body", ToolCallID: "c1", ToolName: "Read",
+					UserInputMultiContent: []llm.MessageInputPart{img("u/o/shot", "image/png")}}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := wire.NewRegistry()

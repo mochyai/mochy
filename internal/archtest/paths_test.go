@@ -30,13 +30,42 @@ func unit(p string) string { return layers.Unit(p) }
 
 func layerOf(p string) int { return layers.Of(p) }
 
-// testOnly packages are contract suites, fakes and test kits (D-test-5).
+// testOnlyPrefixes lists the exact package-root prefixes that hold test-only
+// code (contract suites, fakes, test kits, e2e, archtest). Matching explicit
+// prefixes rather than a "*test" suffix ensures a production package such as
+// "latest" or "attest" can never escape layering, clock, or typed rules.
+// Mirror this list in scripts/guard/ratchet.conf (TEST_SUPPORT_RE).
+var testOnlyPrefixes = []string{
+	"agent/contracttest",
+	"archtest",
+	"blob/blobtest",
+	"e2e",
+	"egress/egresstest",
+	"environment/sandbox/docker/dockertest",
+	"execenv/execenvtest",
+	"execenv/fake",
+	"host/wiretest",
+	"identity/identitytest",
+	"identity/oidc/oidctest",
+	"kernel/clocktest",
+	"kernel/logicalclock",
+	"machine/machinetest",
+	"model/app/credtest",
+	"model/data/protocol/prefixtest",
+	"run/agui/aguitest",
+	"store/storetest",
+	"testkit",
+	"toolrt/taskstoptest",
+	"toolrt/toolrttest",
+	"tools/app/apptest",
+	"tools/web/webtest",
+	"work/worktest",
+}
+
+// testOnly reports whether p sits under an explicit test-only package prefix.
 func testOnly(p string) bool {
-	if top(p) == "testkit" || p == "execenv/fake" || p == "e2e" || p == "archtest" {
-		return true
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if len(seg) > len("test") && strings.HasSuffix(seg, "test") {
+	for _, prefix := range testOnlyPrefixes {
+		if hasPrefixPath(p, prefix) {
 			return true
 		}
 	}
@@ -53,15 +82,24 @@ func composition(p string) bool { return unit(p) == "host" }
 
 // role is what a package is to its context: "domain", "app", "data" (the
 // data layer, which alone runs SQL) or "entry" (everything else: workers,
-// HTTP, job handlers, registered tools, run's transactions). An L0 package
-// is "l0".
+// HTTP, job handlers, registered tools, run's transactions). Foundational L0
+// roots/utility packages and the store engine itself are "l0"; structured L0
+// capabilities (identity, egress) keep their subpackage roles so SQL
+// ownership, domain purity, internal layering, hard bans and e2e data bans
+// apply unchanged.
 func role(p string) string {
-	switch {
-	case layerOf(p) == 0:
-		return "l0"
-	case p == "tools/web":
+	if p == "tools/web" {
 		// tools' own Web port (seam 07): an interface package like a domain.
 		return "domain"
+	}
+	if layerOf(p) == 0 {
+		t := top(p)
+		if t == "store" || !strings.Contains(p, "/") {
+			return "l0"
+		}
+		if t != "identity" && t != "egress" {
+			return "l0"
+		}
 	}
 	_, rest, _ := strings.Cut(p, "/")
 	switch seg, _, _ := strings.Cut(rest, "/"); seg {

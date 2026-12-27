@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -52,7 +52,7 @@ func publicDownload(body []byte, downloads *int) func(context.Context, string) (
 // unchanged and named mime; a refused one fails the call, inline as an
 // unavailable upstream, by URL as the download's invalid type without a
 // second download.
-func checkDelivered(t *testing.T, got *schema.Message, err error, body []byte, mime string, byURL bool, downloads int) {
+func checkDelivered(t *testing.T, got *llm.Message, err error, body []byte, mime string, byURL bool, downloads int) {
 	t.Helper()
 	if mime == "" {
 		var pe *app.ProtocolError
@@ -67,7 +67,7 @@ func checkDelivered(t *testing.T, got *schema.Message, err error, body []byte, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	var imgs []*schema.MessageOutputImage
+	var imgs []*llm.MessageOutputImage
 	for _, p := range got.AssistantGenMultiContent {
 		if p.Image != nil {
 			imgs = append(imgs, p.Image)
@@ -168,10 +168,10 @@ func TestPureImageReferenceAcceptsOnlyServerImageFormats(t *testing.T) {
 			n := newNative(t, wireReply{Type: "application/json",
 				Body: `{"data":[{"b64_json":"` + base64.StdEncoding.EncodeToString(samplePNGBytes) + `"}]}`})
 			ref := base64.StdEncoding.EncodeToString(f.body)
-			in := []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "edit"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &ref, MIMEType: "image/png"}}},
+			in := []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "edit"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &ref, MIMEType: "image/png"}}},
 			}}}
 			_, err := call(t, n.attempt(domain.FormatOpenRouter, app.ModelConfig{
 				Upstream: "img",

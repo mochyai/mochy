@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -122,7 +122,7 @@ func presetRequestURL(t *testing.T, c *domain.Channel, f domain.Format) (string,
 	}
 	// The answer is a chat completion, which only Chat Completions clients
 	// read; only the address matters here.
-	_, _ = client.Generate(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+	_, _ = client.Generate(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 	if len(s.urls) == 0 {
 		t.Fatal("nothing sent")
 	}

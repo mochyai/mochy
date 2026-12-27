@@ -110,6 +110,6 @@ func (s Stores) settleQuestions(ctx context.Context, l *actapp.Listing, p RunEnd
 
 // mustJSON encodes a value of a fixed, always-encodable shape.
 func mustJSON(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
+	b, _ := json.Marshal(v) // callers pass fixed always-encodable shapes
 	return b
 }

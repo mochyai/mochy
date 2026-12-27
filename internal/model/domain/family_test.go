@@ -37,9 +37,9 @@ func TestFamilyOf(t *testing.T) {
 		{"gpt-4o", ""},
 		{"", ""},
 	} {
-		f, ok := FamilyOf(c.id)
+		f, ok := EmbeddedModelBundle().FamilyOf(c.id)
 		if got := f.Name; got != c.want || ok != (c.want != "") {
-			t.Errorf("FamilyOf(%q) = %q %v, want %q", c.id, got, ok, c.want)
+			t.Errorf("EmbeddedModelBundle().FamilyOf(%q) = %q %v, want %q", c.id, got, ok, c.want)
 		}
 	}
 }
@@ -75,18 +75,18 @@ func TestFamilyLadders(t *testing.T) {
 		// minimal is a kernel level: official and selectable (main #151).
 		{"muse-wonder", l(kernel.ThinkingMinimal, low, med, high, xhigh, max)},
 	} {
-		f, _ := FamilyOf(c.id)
+		f, _ := EmbeddedModelBundle().FamilyOf(c.id)
 		if !slices.Equal(f.Official(), c.official) {
 			t.Errorf("%s official = %v, want %v", c.id, f.Official(), c.official)
 		}
-		if got := EffectiveThinking(c.id, ThinkingSupport{}).Levels; !slices.Equal(got, c.official) {
+		if got := EmbeddedModelBundle().EffectiveThinking(c.id, ThinkingSupport{}).Levels; !slices.Equal(got, c.official) {
 			t.Errorf("%s effective = %v, want %v", c.id, got, c.official)
 		}
 	}
 }
 
 func TestFamilyProtocolLadders(t *testing.T) {
-	f, _ := FamilyOf("gpt-6-luna")
+	f, _ := EmbeddedModelBundle().FamilyOf("gpt-6-luna")
 	chat := []kernel.ThinkingLevel{kernel.ThinkingOff, kernel.ThinkingLow, kernel.ThinkingMedium,
 		kernel.ThinkingHigh, kernel.ThinkingXhigh}
 	full := append(slices.Clone(chat), kernel.ThinkingMax)
@@ -123,7 +123,7 @@ func TestEffectiveThinking(t *testing.T) {
 		{"user ladder, no family", "ernie-5", ThinkingSupport{Levels: toggle, Default: kernel.ThinkingHigh},
 			ThinkingSupport{Levels: toggle, Default: kernel.ThinkingHigh}, false},
 	} {
-		got := EffectiveThinking(c.id, c.declared)
+		got := EmbeddedModelBundle().EffectiveThinking(c.id, c.declared)
 		if !slices.Equal(got.Levels, c.want.Levels) || got.Default != c.want.Default || c.declared.FollowsFamily() != c.follows {
 			t.Errorf("%s: EffectiveThinking = %+v, want %+v", c.name, got, c.want)
 		}
@@ -158,7 +158,7 @@ func TestCandidateFamily(t *testing.T) {
 		if err := m.Bind(ModelBinding{Channel: "p", Upstream: "gateway-opus"}, alice); err != nil {
 			t.Fatal(err)
 		}
-		r, err := ResolveCandidates(m, map[ChannelID]*Channel{"p": ch}, ready, "alice", "")
+		r, err := resolveCandidates(m, map[ChannelID]*Channel{"p": ch}, ready, "alice", "")
 		if err != nil {
 			t.Fatal(err)
 		}

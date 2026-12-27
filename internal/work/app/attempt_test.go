@@ -97,3 +97,26 @@ func TestCancelCauses(t *testing.T) {
 		})
 	}
 }
+
+// TestForceDrainCancelsBeforeEndingSlot verifies that when Drain forces an
+// attempt, the handler's ctx is already cancelled with ErrDraining before
+// Drain.Do returns, so an immediate Retire/stop cannot race ahead of it.
+func TestForceDrainCancelsBeforeEndingSlot(t *testing.T) {
+	for range 20 {
+		h := newBlocking(domain.Outcome{Kind: domain.OutcomeYielded})
+		e := newEnv(t, h, 1)
+		p := e.process("h1")
+		id := e.enqueue(t, "")
+		_, done := e.start(t, p, id)
+		<-h.started
+		if forced := (Drain{Process: p}).Do(context.Background(), 0); forced != 1 {
+			t.Fatalf("forced = %d, want 1", forced)
+		}
+		// Immediately simulate Retire stopping the process after Drain returns.
+		p.live.(*fakeLive).stop()
+		if got := <-h.cause; !errors.Is(got, ErrDraining) {
+			t.Fatalf("cause = %v, want ErrDraining (Retire preempted cancel)", got)
+		}
+		<-done
+	}
+}

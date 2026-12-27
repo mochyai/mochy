@@ -30,9 +30,14 @@ type screen struct {
 
 func attach(t *testing.T, s Subject, ref execenv.Ref) (execenv.Terminal, *screen) {
 	t.Helper()
-	term, err := s.Provisioner.AttachTerminal(testCtx(t), ref, termSpec)
+	term, err := s.Driver.Provisioner.AttachTerminal(testCtx(t), ref, termSpec)
 	must(t, "AttachTerminal", err)
+	if term == nil {
+		t.Fatal("AttachTerminal returned nil terminal")
+	}
+	assertNotTypedNil(t, "AttachTerminal", term)
 	t.Cleanup(func() { term.Close() })
+	assertNotTypedNil(t, "Terminal.Waiter()", term.Waiter())
 	sc := &screen{done: make(chan error, 1)}
 	go func() {
 		b := make([]byte, 4096)

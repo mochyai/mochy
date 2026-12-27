@@ -12,12 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/llm"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app"
 	"github.com/mochyai/mochy/internal/tools/domain"
@@ -41,11 +40,11 @@ func TestExecCommandToolContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"cmd", "workdir", "shell", "tty", "yield_time_ms", "max_output_tokens", "description"} {
-		if _, ok := info.Properties.Get(name); !ok {
+		if info.Properties.Value(name) == nil {
 			t.Errorf("missing parameter %s", name)
 		}
 	}
-	if _, ok := info.Properties.Get("run_in_background"); ok {
+	if info.Properties.Value("run_in_background") != nil {
 		t.Error("exec_command offers run_in_background")
 	}
 	if len(info.Required) != 1 || info.Required[0] != "cmd" {
@@ -713,6 +712,9 @@ func (f failFS) ReadDir(context.Context, execenv.Target) ([]execenv.Info, error)
 func (f failFS) Walk(context.Context, execenv.Target, execenv.WalkSpec) (execenv.WalkResult, error) {
 	return execenv.WalkResult{}, f.err
 }
+func (f failFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{}, f.err
+}
 
 // TestForegroundToolsReturnErrorResultWhenWorldUnreachable verifies that
 // foreground Read, Edit, Glob, and write_stdin return model-facing error
@@ -1008,5 +1010,5 @@ func writeWorldFile(t *testing.T, e *env, path, content string) {
 // toolEntryInfo is the part of a tool's info the tests read.
 type toolEntryInfo struct {
 	Desc        string
-	ParamsOneOf *schema.ParamsOneOf
+	ParamsOneOf *llm.ParamsOneOf
 }

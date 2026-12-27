@@ -134,7 +134,7 @@ func TestCandidateAddressPerFormat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r, err := ResolveCandidates(m, map[ChannelID]*Channel{c.ID(): c},
+	r, err := resolveCandidates(m, map[ChannelID]*Channel{c.ID(): c},
 		map[Location]Readiness{server: {Ready: true}}, "alice", "")
 	if err != nil || len(r.Candidates) != 2 {
 		t.Fatalf("route %+v %v", r, err)

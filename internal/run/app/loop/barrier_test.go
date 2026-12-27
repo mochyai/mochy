@@ -12,14 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -63,7 +62,7 @@ func latestFileVersion(files *tool.FileContext, path string) (string, bool) {
 func TestBarrierPureReadConcurrency(t *testing.T) {
 	t.Parallel()
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("r0", "Read", `{"file_path":"/a.go"}`),
 			call("r1", "Read", `{"file_path":"/b.go"}`),
 			call("g2", "Grep", `{"pattern":"foo"}`),
@@ -103,7 +102,7 @@ func TestBarrierPureReadConcurrency(t *testing.T) {
 func TestBarrierSegmentsWitnessAndLaterLease(t *testing.T) {
 	t.Parallel()
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("r0", "Read", `{"file_path":"/f.go"}`),
 			call("r1", "Read", `{"file_path":"/g.go"}`),
 			call("e2", "Edit", `{"file_path":"/f.go"}`),
@@ -195,7 +194,7 @@ func TestBarrierChainedWritesAndQueryEnvironmentsSerial(t *testing.T) {
 	t.Run("chained writes", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{"file_path":"/x.go"}`),
 				call("e1", "Edit", `{"file_path":"/x.go"}`),
 				call("sh2", "exec_command", `{"cmd":"go test"}`),
@@ -238,7 +237,7 @@ func TestBarrierChainedWritesAndQueryEnvironmentsSerial(t *testing.T) {
 	t.Run("Environment serializes cross-session grant", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("q0", "Environment", `{"action":"list","scope":"all"}`),
 				call("q1", "Environment", `{"action":"list","environment_id":"other-sb"}`),
 			}, stop: "tool_calls"},
@@ -270,9 +269,10 @@ type trackingWorld struct {
 func (w *trackingWorld) Capabilities() execenv.Capabilities {
 	return execenv.Capabilities{FS: true, Process: true}
 }
-func (w *trackingWorld) Ref() execenv.Ref         { return execenv.Ref{Provider: "mem", Handle: w.id} }
-func (w *trackingWorld) FS() execenv.FS           { return trackingFS{w} }
-func (w *trackingWorld) Process() execenv.Process { return nil }
+func (w *trackingWorld) Ref() execenv.Ref                                 { return execenv.Ref{Provider: "mem", Handle: w.id} }
+func (w *trackingWorld) FS() execenv.FS                                   { return trackingFS{w} }
+func (w *trackingWorld) Process() execenv.Process                         { return nil }
+func (w *trackingWorld) Browser(context.Context) (execenv.Browser, error) { return nil, nil }
 
 type trackingFS struct{ w *trackingWorld }
 
@@ -295,6 +295,9 @@ func (f trackingFS) ReadDir(context.Context, execenv.Target) ([]execenv.Info, er
 }
 func (f trackingFS) Walk(context.Context, execenv.Target, execenv.WalkSpec) (execenv.WalkResult, error) {
 	return execenv.WalkResult{}, nil
+}
+func (f trackingFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{}, nil
 }
 
 type staticResolver struct {
@@ -323,7 +326,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 				call("wr", "Write", `{"file_path":"/tmp/x.txt","content":"bad"}`),
 				call("rd_local", toolsdomain.ToolRead, `{"file_path":"/src/a.go"}`),
@@ -370,7 +373,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		}
 		byCall := map[string]string{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				byCall[n.Msg.ToolCallID] = n.Msg.Content
 			}
 		}
@@ -394,7 +397,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 				call("wf", "WebFetch", `{"url":"https://example.com"}`),
 			}, stop: "tool_calls"},
@@ -453,7 +456,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			h := withApprovals(newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 					call("wr", "Write", `{"file_path":"/tmp/x.txt","content":"bad"}`),
 				}, stop: "tool_calls"},
@@ -467,7 +470,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 				return callOut("wrote", false), nil
 			})
 			var writes atomic.Int32
-			h.db = func(tx app.Transactor) app.Transactor {
+			h.db = func(tx store.Transactor) store.Transactor {
 				return committedCrash{Transactor: tx, count: &writes, at: 1, before: true, ran: func() bool {
 					return h.execCount(toolsdomain.ToolEnvironment) > 0
 				}}
@@ -486,7 +489,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			h := withApprovals(newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 					call("wr", "Write", `{"file_path":"/tmp/x.txt","content":"bad"}`),
 				}, stop: "tool_calls"},
@@ -526,7 +529,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e1", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 				call("e2", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"C"}`),
 				call("wf", "WebFetch", `{"url":"https://example.com"}`),
@@ -554,7 +557,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		t.Parallel()
 		worldA := &trackingWorld{id: "A"}
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 				call("wr", "Write", `{"file_path":"/tmp/x.txt","content":"bad"}`),
 				call("rd_local", toolsdomain.ToolRead, `{"file_path":"/src/a.go"}`),
@@ -579,7 +582,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 			Execs: execapp.NewToolExecs(h.mem.d.Exec), Models: h, Attachments: h.mem, DB: h.mem.d.DB,
 		}
 		var nextID atomic.Int32
-		drv := app.NewDriver(ports, h.stores(), nil, cat.Execute, app.Options{
+		drv := app.NewDriver(ports, h.stores(), cat.Execute, app.Options{
 			NewNodeID: func() kernel.NodeID { return kernel.NodeID("n" + strings.Repeat("c", int(nextID.Add(1)))) },
 			Clock:     h.clock,
 			Registry:  h.mem.d.Registry,
@@ -605,7 +608,7 @@ func TestBarrierEnvSwitchAskAtomicPreCloseAndSpillGuard(t *testing.T) {
 		}
 		byCall := map[string]string{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				byCall[n.Msg.ToolCallID] = n.Msg.Content
 			}
 		}
@@ -629,7 +632,7 @@ func TestBarrierSyncEnvSwitchErrorPreservesWorldForLocalRead(t *testing.T) {
 	t.Parallel()
 	worldA := &trackingWorld{id: "A"}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"offline_B"}`),
 			call("rd", toolsdomain.ToolRead, `{"file_path":"/src/a.go"}`),
 		}, stop: "tool_calls"},
@@ -677,7 +680,7 @@ func TestBarrierMonitorAfterFailedEnvSwitchUsesCurrentFocus(t *testing.T) {
 	t.Parallel()
 	worldA := &trackingWorld{id: "A"}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"offline_B"}`),
 			call("mon", toolsdomain.ToolMonitor, monitorWithCommand),
 		}, stop: "tool_calls"},
@@ -706,7 +709,7 @@ func TestBarrierEnvSwitchAskClosesMonitorWithCommand(t *testing.T) {
 	t.Parallel()
 	worldA := &trackingWorld{id: "A"}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("env", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"B"}`),
 			call("mon_cmd", toolsdomain.ToolMonitor, monitorWithCommand),
 			call("mon_plain", toolsdomain.ToolMonitor, monitorNoCommand),
@@ -732,7 +735,7 @@ func TestBarrierEnvSwitchAskClosesMonitorWithCommand(t *testing.T) {
 	}
 	byCall := map[string]string{}
 	for _, n := range h.mem.Nodes() {
-		if n.Msg.Role == schema.Tool {
+		if n.Msg.Role == llm.Tool {
 			byCall[n.Msg.ToolCallID] = n.Msg.Content
 		}
 	}
@@ -757,7 +760,7 @@ func TestBarrierEnvSwitchAskClosesMonitorWithCommand(t *testing.T) {
 func TestBarrierParallelDelegationsDeterministicOrder(t *testing.T) {
 	t.Parallel()
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("m0", "SendMessage", `{"to":"b2","message":"first"}`),
 			call("m1", "SendMessage", `{"to":"b2","message":"second"}`),
 			call("m2", "SendMessage", `{"to":"b2","message":"third"}`),
@@ -811,7 +814,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("all undeclared calls handled without panic", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{call("u0", "UnknownTool", `{}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("u0", "UnknownTool", `{}`)}, stop: "tool_calls"},
 			turn{text: "recovered", stop: "stop"})
 		h.tool("Read", safeRead, reply("ok"))
 		h.mustDrive(app.Ended)
@@ -823,7 +826,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("undeclared tool between declared tools does not deadlock", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{}`),
 				call("u1", "Ghost", `{}`),
 				call("e2", "Edit", `{}`),
@@ -842,7 +845,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("upstream error blocks downstream via batchErr", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{}`),
 				call("r1", "Read", `{}`),
 			}, stop: "tool_calls"})
@@ -865,7 +868,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("release panic isolated and final guard respected", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{}`),
 				call("r1", "Read", `{}`),
 			}, stop: "tool_calls"},
@@ -882,7 +885,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 		}
 
 		// final(err) == false (ErrFenced on settle) must NOT call o.Release.
-		h2 := newMemHarness(t, turn{calls: []schema.ToolCall{call("e0", "Edit", `{}`)}, stop: "tool_calls"})
+		h2 := newMemHarness(t, turn{calls: []llm.ToolCall{call("e0", "Edit", `{}`)}, stop: "tool_calls"})
 		var released atomic.Bool
 		var writes atomic.Int32
 		h2.tool("Edit", serialWrite, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
@@ -891,7 +894,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 			return o, nil
 		})
 		// Commit count 1 after Edit ran rolls back RecordResults with ErrLeaseLost -> LeaseLost.
-		h2.db = func(tx app.Transactor) app.Transactor {
+		h2.db = func(tx store.Transactor) store.Transactor {
 			return committedCrash{Transactor: tx, count: &writes, at: 1, before: true, ran: func() bool { return h2.execCount("Edit") > 0 }}
 		}
 		h2.mustDrive(app.LeaseLost)
@@ -917,7 +920,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "a1",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg:  &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{call("r0", "Read", `{}`)}},
+			Msg:  &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{call("r0", "Read", `{}`)}},
 		})
 		if _, err := h.drive(ctx, false); !errors.Is(err, wantCause) {
 			t.Fatalf("Drive err = %v, want %v", err, wantCause)
@@ -930,7 +933,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 	t.Run("cancel concurrent with barrier release prevents downstream start", func(t *testing.T) {
 		t.Parallel()
 		h := newMemHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("e0", "Edit", `{}`),
 				call("r1", "Read", `{}`),
 			}, stop: "tool_calls"},
@@ -963,9 +966,9 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 		h.mem.Seed(msg.Node{
 			ID:   "a1",
 			Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg: &schema.Message{
-				Role: schema.Assistant,
-				ToolCalls: []schema.ToolCall{
+			Msg: &llm.Message{
+				Role: llm.Assistant,
+				ToolCalls: []llm.ToolCall{
 					call("u0", "Ghost", `{}`),
 					call("e1", "Edit", `{}`),
 				},
@@ -977,7 +980,7 @@ func TestBarrierEdgeCasesCancelErrorPanicDeclared(t *testing.T) {
 			Settlements: h.mem, Tools: h, Worlds: h,
 			Execs: nil, Models: h, Attachments: h.mem, DB: h.mem.d.DB,
 		}
-		drv := app.NewDriver(ports, h.stores(), nil, h.exec, app.Options{
+		drv := app.NewDriver(ports, h.stores(), h.exec, app.Options{
 			NewNodeID: func() kernel.NodeID { panic("newNode boom") },
 			Clock:     h.clock,
 			Registry:  h.mem.d.Registry,
@@ -1018,14 +1021,38 @@ func (s stubSpace) Read(ctx context.Context, o kernel.OwnerID, p filesdomain.Pat
 	return v, io.NopCloser(strings.NewReader(s[p.String()])), nil
 }
 
+func (stubSpace) URL(context.Context, kernel.OwnerID, filesdomain.Path) (filesapp.Signed, filesdomain.EntryView, error) {
+	return filesapp.Signed{}, filesdomain.EntryView{}, errors.New("read-only space")
+}
+
+func (stubSpace) Put(context.Context, kernel.OwnerID, filesdomain.Path, []byte, string,
+	func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
+	return filesdomain.EntryView{}, errors.New("read-only space")
+}
+
 func (stubSpace) PutExpected(context.Context, kernel.OwnerID, filesdomain.Path, []byte, string, filesdomain.EntryToken,
 	func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
 	return filesdomain.EntryView{}, errors.New("read-only space")
 }
 
-func (stubSpace) DeleteExpected(context.Context, kernel.OwnerID, filesdomain.Path, filesdomain.EntryToken,
+func (stubSpace) CopyEntry(context.Context, kernel.OwnerID, filesdomain.Path, filesdomain.Path,
+	func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
+	return filesdomain.EntryView{}, errors.New("read-only space")
+}
+
+func (stubSpace) CopyAttachment(context.Context, kernel.OwnerID, string, filesdomain.Path,
+	func(context.Context, store.Tx) error) (filesdomain.EntryView, error) {
+	return filesdomain.EntryView{}, errors.New("read-only space")
+}
+
+func (stubSpace) DeleteEntryWithImpact(context.Context, kernel.OwnerID, filesdomain.Path, filesdomain.EntryToken, bool, string,
 	func(context.Context, store.Tx) error) error {
 	return errors.New("read-only space")
+}
+
+func (stubSpace) DeleteTreeWithImpact(context.Context, kernel.OwnerID, filesdomain.Path, bool, string,
+	func(context.Context, store.Tx) error) (int, error) {
+	return 0, errors.New("read-only space")
 }
 
 type stubWebFetcher struct{ body string }
@@ -1041,8 +1068,8 @@ func (f stubWebFetcher) Fetch(_ context.Context, r web.FetchRequest) (web.FetchR
 
 type stubAskEnvTool struct{}
 
-func (stubAskEnvTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: toolsdomain.ToolEnvironment, Desc: "switch environment"}, nil
+func (stubAskEnvTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: toolsdomain.ToolEnvironment, Desc: "switch environment"}, nil
 }
 
 func (stubAskEnvTool) Traits() tool.Traits {

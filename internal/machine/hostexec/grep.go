@@ -55,6 +55,7 @@ func (e *Executor) grep(ctx context.Context, r GrepReq) (GrepRes, error) {
 	if err != nil {
 		return GrepRes{}, err
 	}
+	defer e.managedRoot.RLockIfOverlapping(full)()
 	switch fsearch.Mode(r.Mode) {
 	case fsearch.ModeContent, fsearch.ModeFiles, fsearch.ModeCount:
 	default:

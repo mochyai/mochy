@@ -62,6 +62,7 @@ func NewRecorder(store RecordingStore, ledgers ConsentRepo, consent *ConsentCach
 }
 
 func newRecorder(store RecordingStore, ledgers ConsentRepo, consent *ConsentCache, clock kernel.Clock, limits recorderLimits) *Recorder {
+	clock = clockOrWall(clock)
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Recorder{store: store, ledgers: ledgers, consent: consent, clock: clock, limits: limits,
 		ctx: ctx, cancel: cancel, stop: make(chan struct{})}
@@ -164,7 +165,7 @@ func (r *Recorder) put(c *call) error {
 	if dropped {
 		rec.MarkIncomplete(domain.IncompleteOutsideConsent)
 	}
-	return r.store.Put(ctx, rec, kept)
+	return r.store.Put(ctx, rec, domain.RedactEvents(kept))
 }
 
 // Close stops retries and waits up to closeWait for pending writes; then

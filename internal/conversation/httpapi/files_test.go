@@ -21,9 +21,9 @@ import (
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func makePNGBytes(t *testing.T) []byte {
@@ -180,7 +180,9 @@ func TestBranchFilesReferencesSaveAttachmentAndRevocation(t *testing.T) {
 		if refRec.Code != http.StatusOK {
 			t.Fatalf("GET references = %d %s", refRec.Code, refRec.Body.String())
 		}
-		if !strings.Contains(refRec.Body.String(), `"branch_id":"b1"`) || !strings.Contains(refRec.Body.String(), `"node_id":"n1"`) {
+		if !strings.Contains(refRec.Body.String(), `"branch_id":"b1"`) ||
+			!strings.Contains(refRec.Body.String(), `"node_id":"n1"`) ||
+			!strings.Contains(refRec.Body.String(), `"title":"Quarterly Chart"`) {
 			t.Fatalf("unexpected references body: %s", refRec.Body.String())
 		}
 

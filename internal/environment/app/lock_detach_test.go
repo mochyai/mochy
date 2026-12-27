@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/environment/domain"
@@ -310,5 +311,148 @@ func TestLiveLockFiltersUnmountedMachinesAndPreservesMounted(t *testing.T) {
 	}
 	if len(views) != 2 {
 		t.Fatalf("ListMachines after unlock = %d, want 2", len(views))
+	}
+}
+
+type browserTestProvisioner struct{ execenv.Provisioner }
+
+func (p browserTestProvisioner) Open(ctx context.Context, ref execenv.Ref) (execenv.World, error) {
+	w, err := p.Provisioner.Open(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return browserTestWorld{w}, nil
+}
+
+type browserTestWorld struct{ execenv.World }
+
+func (w browserTestWorld) Browser(context.Context) (execenv.Browser, error) { return w, nil }
+func (browserTestWorld) ListFiles(context.Context, string, int) ([]execenv.BrowseEntry, bool, error) {
+	return nil, false, nil
+}
+func (browserTestWorld) OpenFile(context.Context, string) (execenv.BrowseFile, error) {
+	return execenv.BrowseFile{}, execenv.ErrNotFound
+}
+
+func TestCallWorldExtensionsFailClosedAfterDetachWithSiblingMounted(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newHarness(t)
+	h.resolve.machine = browserTestProvisioner{h.worlds}
+	h.resolve.hintsActive.Store(true)
+	h.branches.onSave = h.resolve.InvalidateBranch
+	const sibling kernel.MachineID = "m2"
+	h.machines[sibling] = domain.MachineInfo{Machine: sibling, Owner: owner}
+
+	mount := NewMountMachine(h.repos(), allowAllAccess(), h.machines, h.clock)
+	focus := NewSetFocus(h.repos(), allowAllAccess())
+	detach := NewDetachMount(h.repos(), allowAllAccess())
+	for _, m := range []kernel.MachineID{laptop, sibling} {
+		if err := mount.Do(ctx, me, root, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := focus.Do(ctx, me, root, domain.Focus{Machine: laptop}); err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := h.resolve.Do(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cw := CallWorld(w)
+	tg, err := cw.FS().Resolve(ctx, "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cw.FS().Write(ctx, tg, []byte("needle"), execenv.Any()); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := cw.FS().Extensions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ext.Searcher == nil || ext.Renamer == nil {
+		t.Fatalf("fake FS extensions missing Searcher/Renamer: %+v", ext)
+	}
+	br, err := cw.Browser(ctx)
+	if err != nil || br == nil {
+		t.Fatalf("Browser() = %v, %v", br, err)
+	}
+	tgDst, err := cw.FS().Resolve(ctx, "b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirTg, err := cw.FS().Resolve(ctx, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Detach laptop while sibling remains mounted (focus shifts to sibling).
+	if err := detach.Do(ctx, me, root, laptop); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.branches.snap(t, root); s.Focus.Machine != sibling {
+		t.Fatalf("branch focus after detach = %+v, want %s", s.Focus, sibling)
+	}
+
+	assertUnmounted := func(op string, err error) {
+		t.Helper()
+		var unmounted *domain.ErrMachineUnmounted
+		if !errors.As(err, &unmounted) || unmounted.Machine != laptop {
+			t.Errorf("%s after detach = %v, want *ErrMachineUnmounted(%s)", op, err, laptop)
+		}
+	}
+
+	// Sequential calls on cw and previously obtained extension handles must
+	// permanently fail closed on laptop and never silently re-target sibling.
+	_, err = cw.FS().Resolve(ctx, "a.txt")
+	assertUnmounted("FS.Resolve", err)
+	_, err = cw.FS().Extensions(ctx)
+	assertUnmounted("FS.Extensions", err)
+	_, err = ext.Searcher.Grep(ctx, execenv.GrepQuery{Path: dirTg.DisplayPath, Pattern: "needle"})
+	assertUnmounted("Searcher.Grep", err)
+	err = ext.Renamer.Rename(ctx, tg, tgDst, execenv.Any(), execenv.Any())
+	assertUnmounted("Renamer.Rename", err)
+	_, err = cw.Browser(ctx)
+	assertUnmounted("World.Browser", err)
+	_, _, err = br.ListFiles(ctx, ".", 10)
+	assertUnmounted("Browser.ListFiles", err)
+	err = cw.Process().Start(ctx, "k-after", execenv.Cmd{Argv: []string{"true"}})
+	assertUnmounted("Process.Start", err)
+
+	// Concurrent calls must all observe the latched revocation without racing.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if _, err := cw.FS().Resolve(ctx, "a.txt"); err == nil {
+				t.Errorf("concurrent FS.Resolve unexpectedly succeeded")
+			}
+			if _, err := ext.Searcher.Grep(ctx, execenv.GrepQuery{Path: dirTg.DisplayPath, Pattern: "needle"}); err == nil {
+				t.Errorf("concurrent Searcher.Grep unexpectedly succeeded")
+			}
+			if err := ext.Renamer.Rename(ctx, tg, tgDst, execenv.Any(), execenv.Any()); err == nil {
+				t.Errorf("concurrent Renamer.Rename unexpectedly succeeded")
+			}
+			if _, _, err := br.ListFiles(ctx, ".", 10); err == nil {
+				t.Errorf("concurrent Browser.ListFiles unexpectedly succeeded")
+			}
+		})
+	}
+	wg.Wait()
+
+	// Confirm sibling machine was never touched (a.txt and b.txt do not exist there).
+	sibWorld, err := h.resolve.Do(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		sibTg, err := sibWorld.FS().Resolve(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sibWorld.FS().Stat(ctx, sibTg); err == nil {
+			t.Fatalf("detached handle unexpectedly wrote %s to sibling %s", name, sibling)
+		}
 	}
 }

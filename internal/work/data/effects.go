@@ -46,6 +46,7 @@ type effects struct {
 }
 
 func (s *Store) apply(ctx context.Context, e effects, evs []domain.Event) error {
+	s.Seal()
 	ready := e.released
 	for _, ev := range evs {
 		var err error
@@ -72,6 +73,15 @@ func (s *Store) apply(ctx context.Context, e effects, evs []domain.Event) error 
 	return nil
 }
 
+func wrapHookErr(prefix string, err error) error {
+	if errors.Is(err, store.ErrLeaseHeld) {
+		// Secondary lease contention inside a hook must retry rather than
+		// masquerade as contention on the work item's own FenceKey.
+		return fmt.Errorf("%s: %v", prefix, err)
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
+}
+
 func (s *Store) attemptEnded(ctx context.Context, e effects, ev domain.AttemptEnded) error {
 	if err := s.appendRecord(e.tx, ev.ItemID, domain.NewAttemptRecord(e.prev, ev)); err != nil {
 		return fmt.Errorf("work: attempt log %s/%d: %w", ev.ItemID, ev.No, err)
@@ -82,7 +92,7 @@ func (s *Store) attemptEnded(ctx context.Context, e effects, ev domain.AttemptEn
 	}
 	for _, h := range hooks {
 		if err := h(ctx, e.tx, ev, e.lease); err != nil {
-			return fmt.Errorf("work: attempt end hook %s/%d: %w", ev.ItemID, ev.No, err)
+			return wrapHookErr(fmt.Sprintf("work: attempt end hook %s/%d", ev.ItemID, ev.No), err)
 		}
 	}
 	return nil
@@ -94,7 +104,7 @@ func (s *Store) terminated(ctx context.Context, e effects, ev domain.ItemTermina
 		return nil
 	}
 	if err := h(ctx, e.tx, *e.r.it, ev, e.lease); err != nil {
-		return fmt.Errorf("work: terminal hook %s: %w", ev.ItemID, err)
+		return wrapHookErr(fmt.Sprintf("work: terminal hook %s", ev.ItemID), err)
 	}
 	return nil
 }

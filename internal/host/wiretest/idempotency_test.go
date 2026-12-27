@@ -133,12 +133,12 @@ func TestRunKeyIdempotency(t *testing.T) {
 			}
 			r := c.request(http.MethodPost, "/api/trees", string(raw), token)
 			var problem struct {
-				Code string `json:"code"`
+				Error string `json:"error"`
 			}
 			if r.Code != http.StatusConflict {
 				t.Fatalf("changed body: %d %.200s", r.Code, r.Body.String())
 			}
-			if err := json.Unmarshal(r.Body.Bytes(), &problem); err != nil || problem.Code != "idempotency_conflict" {
+			if err := json.Unmarshal(r.Body.Bytes(), &problem); err != nil || problem.Error != "idempotency_conflict" {
 				t.Fatalf("changed body: %d %s (%v)", r.Code, r.Body.String(), err)
 			}
 			assertSingle()

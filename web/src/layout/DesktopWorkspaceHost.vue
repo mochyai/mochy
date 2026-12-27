@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { viewportHeight, viewportOffsetTop } from '@/shared/composables/useVisualViewport'
@@ -46,6 +46,52 @@ const emit = defineEmits<{
 const preferenceStore = usePreferenceStore()
 const { fileInspectorStyle } = storeToRefs(preferenceStore)
 
+const mobileSheetRef = ref<HTMLElement | null>(null)
+const mobileSheetLabel = computed(() => {
+  if (props.activeWorkspace === 'file') return '文件预览'
+  if (props.activeWorkspace === 'tool') return '工具详情'
+  if (props.activeWorkspace === 'terminal') return '终端'
+  return '工作区'
+})
+
+let mobileOpener: HTMLElement | null = null
+watch(
+  () => props.mobile && props.workspaceOpen,
+  (open, wasOpen) => {
+    if (open) {
+      // Capture opener synchronously before parent marks the background `inert`.
+      mobileOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      void nextTick(() => {
+        const sheet = mobileSheetRef.value
+        if (sheet && !sheet.contains(document.activeElement)) {
+          sheet.focus({ preventScroll: true })
+        }
+      })
+      return
+    }
+    if (wasOpen) {
+      const target = mobileOpener
+      mobileOpener = null
+      void nextTick(() => {
+        if (target?.isConnected && !target.closest('[inert]')) {
+          target.focus({ preventScroll: true })
+        }
+      })
+    }
+  },
+  { flush: 'sync', immediate: true }
+)
+
+const onMobileSheetKeydown = (event: KeyboardEvent) => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+  // Terminal needs raw Escape (vim, shell editing, readline).
+  if (props.activeWorkspace === 'terminal') return
+  event.preventDefault()
+  event.stopPropagation()
+  if (props.activeWorkspace === 'file') emit('closeFile')
+  else if (props.activeWorkspace === 'tool') emit('closeToolSource')
+}
+
 const mobileStyle = computed(() => {
   if (!props.mobile) return undefined
   return {
@@ -60,9 +106,15 @@ const mobileStyle = computed(() => {
   <Teleport v-if="mobile" to="body">
     <div
       v-if="workspaceOpen"
-      class="inspector-mobile-sheet workspace-mobile-sheet"
+      ref="mobileSheetRef"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="mobileSheetLabel"
+      tabindex="-1"
+      class="inspector-mobile-sheet workspace-mobile-sheet outline-none"
       :style="mobileStyle"
       data-testid="workspace-mobile-sheet"
+      @keydown="onMobileSheetKeydown"
     >
       <FilePreviewPane
         v-if="hasFile && activeWorkspace === 'file'"
@@ -108,7 +160,7 @@ const mobileStyle = computed(() => {
   >
     <div
       v-if="!isOverlay && !closing"
-      class="sr-only"
+      class="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:inset-y-0 focus-visible:-left-1 focus-visible:z-40 focus-visible:w-2 focus-visible:rounded-full focus-visible:bg-mark focus-visible:outline-none"
       role="separator"
       aria-orientation="vertical"
       aria-label="调整预览宽度"

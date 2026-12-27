@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/egress"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // A request that loses the user's computer twice and then gets through is
@@ -60,7 +60,7 @@ func TestStopDuringBackoffEndsAsStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.warm("a")
-		e.router.opts.backoff = func(int) time.Duration { return time.Hour }
+		e.router.opts.Backoff = func(int) time.Duration { return time.Hour }
 		e.sender.script["a"] = failing(1, 503, overloaded)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -75,7 +75,7 @@ func TestStopDuringBackoffEndsAsStop(t *testing.T) {
 		if !b.Failover.ShouldFailover(ctx, nil, err) {
 			t.Fatalf("first failure=%v", err)
 		}
-		next, _, err := b.Failover.GetFailoverModel(ctx, nil)
+		next, err := b.Failover.Next(ctx, 1, err)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +123,7 @@ func TestSuspectWindowUnderClockJumps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
-			e.router.opts.clock = logicalclock.New(failed.Add(tc.shift))
+			e.router.opts.Clock = logicalclock.New(failed.Add(tc.shift))
 			e.warm("a")
 			e.states.failures[hk("a")] = failed
 			e.sender.script["a"] = failing(11, 503, overloaded)

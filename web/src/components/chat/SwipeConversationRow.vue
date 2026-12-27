@@ -220,27 +220,34 @@ const closeOnEscape = (event: KeyboardEvent) => {
         :aria-hidden="!open"
       >
         <button
+          type="button"
           class="swipe-action bg-primary text-primary-foreground"
           :disabled="busy"
           @click.stop="action('pin')"
         >
-          <PinOff v-if="pinned" class="h-4 w-4 shrink-0" /><Pin v-else class="h-4 w-4 shrink-0" />
+          <PinOff v-if="pinned" class="h-4 w-4 shrink-0" aria-hidden="true" /><Pin
+            v-else
+            class="h-4 w-4 shrink-0"
+            aria-hidden="true"
+          />
           {{ pinned ? '取消置顶' : '置顶' }}
         </button>
         <button
+          type="button"
           class="swipe-action bg-warn text-on-warn"
           :disabled="busy"
           @click.stop="action('read')"
         >
-          <SquareUnread class="h-4 w-4 shrink-0" />
+          <SquareUnread class="h-4 w-4 shrink-0" aria-hidden="true" />
           {{ unread ? '标为已读' : '标为未读' }}
         </button>
         <button
+          type="button"
           class="swipe-action bg-destructive text-white"
           :disabled="busy"
           @click.stop="action('delete')"
         >
-          <Trash2 class="h-4 w-4 shrink-0" />删除
+          <Trash2 class="h-4 w-4 shrink-0" aria-hidden="true" />删除
         </button>
       </div>
     </div>

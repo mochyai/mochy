@@ -1,10 +1,8 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 
@@ -53,7 +51,7 @@ type CommitUpload struct {
 	cfg   Config
 }
 
-func NewCommitUpload(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *CommitUpload {
+func NewCommitUpload(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *CommitUpload {
 	return &CommitUpload{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 
@@ -83,8 +81,8 @@ func (u *CommitUpload) load(ctx context.Context, owner kernel.OwnerID, id domain
 	var o domain.Object
 	var v Version
 	var cur slot
-	err := u.tx.do(ctx, func(s Store) (err error) {
-		cur = slot{}
+	err := u.tx.read(ctx, func(s Store) (err error) {
+		o, v, cur = domain.Object{}, 0, slot{}
 		if o, v, err = s.Object(owner, id); err != nil {
 			return err
 		}
@@ -126,28 +124,49 @@ func (u *CommitUpload) commitAttachment(ctx context.Context, o domain.Object, v 
 
 func (u *CommitUpload) commitEntry(ctx context.Context, a domain.Actor, o domain.Object, v Version,
 	cur slot, obs *domain.Observed, expected domain.EntryToken) (Committed, error) {
+	gates := u.cfg.matchingGates(o.Target())
+	if len(gates) > 0 && o.BoundEpoch() == nil {
+		return Committed{}, ErrStaleGateCredential
+	}
 	now := u.clock.Now()
 	pl, err := domain.PlaceEntry(a, o.Target(), cur.entry, cur.obj, o, obs, expected, u.cfg.grants, now)
 	if err != nil {
 		return Committed{}, err
 	}
 	view := pl.Entry.View()
-	if pl.Noop {
+	if pl.Noop && len(gates) == 0 {
 		return Committed{Object: metaOf(o), Entry: &view}, nil
 	}
-	versions := map[domain.ObjectID]Version{o.ID(): v}
-	ch := u.cfg.placementChanges(pl, versions, now)
-	err = u.tx.do(ctx, func(s Store) error {
-		if err := s.LockOwnerNamespace(engineOf(u.tx.t), a.Owner); err != nil {
+	var ch Changes
+	if !pl.Noop {
+		versions := map[domain.ObjectID]Version{o.ID(): v}
+		ch = u.cfg.placementChanges(pl, versions, now)
+	}
+	err = u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
+		if len(gates) > 0 {
+			if _, err := u.cfg.checkAndLockGates(ctx, tx, a.Owner, true, o.BoundEpoch(), gates); err != nil {
+				return err
+			}
+		}
+		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
+		}
+		if pl.Noop {
+			return nil
 		}
 		if err := s.Apply(ch); err != nil {
 			return err
 		}
-		return u.cfg.releaseCandidates(s, a.Owner, pl.CandidateRelease, now)
+		if err := u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now); err != nil {
+			return err
+		}
+		return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)
 	})
 	if err != nil {
 		return Committed{}, err
+	}
+	if pl.Noop {
+		return Committed{Object: metaOf(o), Entry: &view}, nil
 	}
 	return Committed{Object: metaOf(pl.Objects[0]), Entry: &view}, nil
 }
@@ -189,20 +208,18 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 	}
 	defer rc.Close()
 	limit := u.cfg.limits.MaxSize(domain.UseAttachment)
-	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	stream, err := spoolBounded(rc, limit)
 	if err != nil {
 		return Committed{}, false, err
 	}
-	if int64(len(data)) > limit {
-		return Committed{}, false, fmt.Errorf("%w: more than %d bytes", domain.ErrTooLarge, limit)
-	}
-	obs := domain.Observed{Size: int64(len(data)), Hash: domain.HashOf(data)}
+	defer stream.Close()
+	obs := domain.Observed{Size: stream.Size, Hash: stream.Hash}
 	if o.Unmeasured() {
 		mediaType := o.Declared().MediaType
 		if mediaType == "" {
-			mediaType = http.DetectContentType(data)
+			mediaType = http.DetectContentType(stream.Sniff)
 		}
-		if err := o.Measure(obs, domain.MD5Of(data), mediaType, u.cfg.limits, u.clock.Now()); err != nil {
+		if err := o.Measure(obs, stream.MD5, mediaType, u.cfg.limits, u.clock.Now()); err != nil {
 			return Committed{}, false, err
 		}
 		err = u.tx.do(ctx, func(s Store) error {
@@ -220,7 +237,11 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 		return Committed{}, false, err
 	}
 	if !frozen {
-		_, err = u.blobs.Put(ctx, o.Key(), bytes.NewReader(data), blob.PutOpts{ContentType: o.Declared().MediaType, Size: obs.Size, SHA256: sum(obs.Hash)})
+		rd, rerr := stream.Reader()
+		if rerr != nil {
+			return Committed{}, false, rerr
+		}
+		_, err = u.blobs.Put(ctx, o.Key(), io.LimitReader(rd, obs.Size), blob.PutOpts{ContentType: o.Declared().MediaType, Size: obs.Size, SHA256: sum(obs.Hash)})
 		if errors.Is(err, blob.ErrExists) {
 			return Committed{}, true, err
 		}
@@ -228,15 +249,36 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 			return Committed{}, false, err
 		}
 	}
-	var entry *PreparedEntry
+	var (
+		entry   *PreparedEntry
+		prepCtx = ctx
+	)
 	if !o.Target().IsRoot() {
-		var expected domain.EntryToken
-		if cur.entry != nil {
-			expected = cur.entry.Token()
+		wReq := WriteRequest{
+			Actor:     userOf(o.Owner()),
+			Path:      o.Target(),
+			MediaType: o.Declared().MediaType,
 		}
-		entry, err = NewWriteEntry(u.tx.t, u.tx.b, u.blobs, u.clock, u.cfg).Prepare(ctx, WriteRequest{
-			Actor: userOf(o.Owner()), Path: o.Target(), Data: data, MediaType: o.Declared().MediaType, Expected: expected,
-		})
+		gates := u.cfg.matchingGates(o.Target())
+		if len(gates) > 0 {
+			if o.BoundEpoch() == nil {
+				return Committed{}, false, ErrStaleGateCredential
+			}
+			fence, _ := gateFenceFromContext(prepCtx)
+			fence.BoundEpoch = o.BoundEpoch()
+			prepCtx = WithGateFence(prepCtx, fence)
+			wReq.HasBoundEpoch = true
+			wReq.BoundEpoch = *o.BoundEpoch()
+		}
+		if cur.entry != nil {
+			wReq.Expected = cur.entry.Token()
+		}
+		rd, rerr := stream.Reader()
+		if rerr != nil {
+			return Committed{}, false, rerr
+		}
+		wReq.Body = rd
+		entry, err = NewWriteEntry(u.tx.t, u.tx.b, u.blobs, u.clock, u.cfg).Prepare(prepCtx, wReq)
 		if errors.Is(err, domain.ErrVersionConflict) {
 			return Committed{}, true, err
 		}
@@ -244,7 +286,7 @@ func (u *CommitUpload) tryCommitMeasured(ctx context.Context, o domain.Object, v
 			return Committed{}, false, err
 		}
 	}
-	err = u.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+	err = u.tx.t.InTx(prepCtx, func(ctx context.Context, tx store.Tx) error {
 		if entry != nil {
 			if err := entry.ApplyIn(ctx, tx); err != nil {
 				return err

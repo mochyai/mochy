@@ -317,12 +317,12 @@ type officialImageSpec struct {
 	image         ImageCapabilities
 }
 
-func lookupOfficialImage(clientKey string) (officialImageSpec, bool) {
+func (b ModelBundle) lookupOfficialImage(clientKey string) (officialImageSpec, bool) {
 	k := strings.ToLower(strings.TrimSpace(clientKey))
 	if i := strings.LastIndex(k, "/"); i >= 0 {
 		k = k[i+1:]
 	}
-	spec, ok := activeBundle().imageSpecs[k]
+	spec, ok := b.resolved().imageSpecs[k]
 	return spec, ok
 }
 
@@ -342,12 +342,12 @@ func defaultImageCapabilities(caps Capabilities) *ImageCapabilities {
 }
 
 // EffectiveCapabilities overlays official built-in image model capabilities
-// onto stored caps at read time so existing catalogs (for instance legacy
-// multimodal image rows stored with Out=["text"]) gain accurate Modalities,
-// SupportsTools and Image capabilities with zero DB migration.
-func EffectiveCapabilities(clientKey string, caps Capabilities) Capabilities {
+// from b onto stored caps at read time so existing catalogs (for instance
+// legacy multimodal image rows stored with Out=["text"]) gain accurate
+// Modalities, SupportsTools and Image capabilities with zero DB migration.
+func (b ModelBundle) EffectiveCapabilities(clientKey string, caps Capabilities) Capabilities {
 	out := caps.clone()
-	if spec, ok := lookupOfficialImage(clientKey); ok {
+	if spec, ok := b.lookupOfficialImage(clientKey); ok {
 		if !out.OutputsImage() {
 			out.Modalities.Out = slices.Clone(spec.modalities.Out)
 		}

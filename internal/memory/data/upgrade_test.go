@@ -130,7 +130,7 @@ ON CONFLICT (owner, thread_id) DO UPDATE SET
 	}
 	slices.Sort(paths)
 	for _, p := range paths {
-		must(f.t, "write legacy file "+p, f.clouds.Write(f.ctx(), s.Owner, p, s.Files[p], ""))
+		must(f.t, "write legacy file "+p, treeWrite(f.ctx(), f.clouds, s.Owner, p, s.Files[p], ""))
 	}
 }
 
@@ -234,14 +234,14 @@ func TestUpgradeRestoreKeepsLegacyAndClosesDisabled(t *testing.T) {
 				outs[1].ThreadID != "thr-2" || outs[1].RawMemory != "User keeps tabs over spaces" {
 				t.Fatalf("legacy outputs = %+v", outs)
 			}
-			threads, err := r.State.ListLegacyThreads(f.owner)
+			threads, err := r.Threads.List(f.owner)
 			if err != nil {
 				return err
 			}
 			if len(threads) != 3 {
 				t.Fatalf("legacy threads = %+v", threads)
 			}
-			off, ok, err := r.State.Thread(f.owner, "b-off")
+			off, ok, err := r.Threads.Get(f.owner, "b-off")
 			if err != nil || !ok || off.Mode != app.ModeDisabled || !off.Delegate || !slices.Equal(off.Context, []string{"ctx"}) {
 				t.Fatalf("disabled thread = %+v (found %v, err %v)", off, ok, err)
 			}
@@ -537,7 +537,7 @@ func TestUpgradeDeletedMigratedCardStaysDeleted(t *testing.T) {
 		rel := domain.GlobalCardsPrefix + "legacy-memory.md"
 		_, tok, err := f.clouds.Read(f.ctx(), f.owner, rel)
 		must(t, "read migrated card", err)
-		must(t, "owner deletes the card", f.clouds.Delete(f.ctx(), f.owner, rel, tok))
+		must(t, "owner deletes the card", treeDelete(f.ctx(), f.clouds, f.owner, rel, tok))
 		upgradeMigrate(f)
 		if _, ok := f.file(rel); ok {
 			t.Fatal("a migrated card the owner deleted came back")

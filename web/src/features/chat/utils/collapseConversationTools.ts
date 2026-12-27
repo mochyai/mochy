@@ -1,11 +1,13 @@
 import type { ConversationMapNode } from './conversationMapLayout'
 
 const hasToolImages = (node: ConversationMapNode) =>
+  !!node.hasToolImages ||
   !!node.message.tool_calls?.some((tool) => !!tool.images?.length || !!tool.imageItems?.length)
 
 const isToolOnly = (node: ConversationMapNode) =>
   node.message.role === 'assistant' &&
-  !node.message.content.trim() &&
+  !(node.hasText ?? !!node.message.content.trim()) &&
+  !node.hasImages &&
   !node.message.images?.length &&
   !node.message.imageItems?.length &&
   !hasToolImages(node) &&

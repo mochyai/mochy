@@ -103,7 +103,7 @@ export const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Mat
 // gamma sRGB, which is where CSS composites alpha
 const toRgb = ({ L, C, H }: Lch): Rgb => linear(L, C, H).map((x) => encode(clamp01(x))) as Rgb
 const over = (top: Lch, back: Rgb): Rgb =>
-  toRgb(top).map((x, i) => x * top.a + back[i]! * (1 - top.a)) as Rgb
+  toRgb(top).map((x, i) => x * top.a + (back[i] ?? 0) * (1 - top.a)) as Rgb
 function rgbToOklch(c: Rgb): { L: number; C: number; H: number } {
   const [r, g, b] = c.map(decode) as Rgb
   const l = Math.cbrt(0.4122214708 * r + 0.5363015887 * g + 0.0514459929 * b)
@@ -120,7 +120,10 @@ function rgbToOklch(c: Rgb): { L: number; C: number; H: number } {
 }
 /** The translucent layer (at `alpha`) that composites to `target` over `back`. */
 const layer = (target: Rgb, back: Rgb, alpha: number): Rgb =>
-  target.map((t, i) => clamp01(back[i]! + (t - back[i]!) / alpha)) as Rgb
+  target.map((t, i) => {
+    const b = back[i] ?? 0
+    return clamp01(b + (t - b) / alpha)
+  }) as Rgb
 /**
  * A tint of `accent` at lightness `L`: k·A + b per gamma channel, so the channels keep the
  * accent's ratios and the tint keeps its HSL hue exactly; b is found by bisection.
@@ -613,8 +616,11 @@ export function paletteCss(
   )
 }
 
-export const presetById = (id: AccentPresetId): AccentPreset =>
-  ACCENT_PRESETS.find((p) => p.id === id) ?? ACCENT_PRESETS[0]!
+export const presetById = (id: AccentPresetId): AccentPreset => {
+  const found = ACCENT_PRESETS.find((p) => p.id === id) ?? ACCENT_PRESETS[0]
+  if (!found) throw new Error('ACCENT_PRESETS must not be empty')
+  return found
+}
 
 /** Content of src/assets/styles/tokens/palette-default.css (scripts/gen-palette.ts). */
 export const defaultPaletteFile = () =>

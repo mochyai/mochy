@@ -10,13 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fake"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/store"
@@ -74,6 +73,12 @@ func (m loopMachinesMem) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*
 	}
 	return out, nil
 }
+func (m loopMachinesMem) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+func (m loopMachinesMem) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
+}
 
 type loopStatusMem struct{}
 
@@ -121,7 +126,7 @@ func TestBarrierRealResolveWorldEnvSwitch(t *testing.T) {
 	prov := fake.NewBackend(t.TempDir()).New()
 	rw, err := envapp.NewResolveWorld(
 		envapp.Repos{Branches: branches, Defaults: loopDefaultsMem{}},
-		envapp.Worlds{envapp.MachineProvider: prov},
+		envapp.Worlds{envapp.MachineProvider: prov.Driver()},
 		envapp.SandboxPlan{},
 		loopMachinesMem{"mA": "o1", "mB": "o1"},
 		loopStatusMem{},
@@ -151,7 +156,7 @@ func TestBarrierRealResolveWorldEnvSwitch(t *testing.T) {
 
 	crw := &countingResolve{ResolveWorld: rw}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{
+		turn{calls: []llm.ToolCall{
 			call("sw", toolsdomain.ToolEnvironment, `{"action":"switch","environment_id":"mB"}`),
 			call("rd", toolsdomain.ToolRead, `{"file_path":"hello.txt"}`),
 		}, stop: "tool_calls"},
@@ -247,7 +252,7 @@ func TestBarrierSandboxCreateCrashIdempotent(t *testing.T) {
 	invProv := &inventoryProvisioner{Provisioner: fake.NewBackend(t.TempDir()).New()}
 	sb := envapp.NewSandboxes(
 		envapp.SandboxPlan{Provider: fake.ProviderID, Auth: true},
-		envapp.Worlds{fake.ProviderID: invProv},
+		envapp.Worlds{fake.ProviderID: execenv.Driver{Provisioner: invProv, Inventory: invProv}},
 		envapp.Repos{Branches: branches, Trees: loopTreesMem{}},
 	)
 	if sb == nil {
@@ -255,7 +260,7 @@ func TestBarrierSandboxCreateCrashIdempotent(t *testing.T) {
 	}
 
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{call("mk", toolsdomain.ToolEnvironment, `{"action":"create"}`)}, stop: "tool_calls"},
+		turn{calls: []llm.ToolCall{call("mk", toolsdomain.ToolEnvironment, `{"action":"create"}`)}, stop: "tool_calls"},
 		turn{text: "done", stop: "stop"})
 	var runs atomic.Int32
 	h.tool(toolsdomain.ToolEnvironment, serialEnv, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {

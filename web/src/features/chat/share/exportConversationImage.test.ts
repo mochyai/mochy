@@ -200,6 +200,28 @@ describe('exportConversationImage', () => {
     expect(mockedDomToCanvas).toHaveBeenCalledWith(node, expect.objectContaining({ height: 192 }))
   })
 
+  it('caps screenshot pixelRatio on iOS devices to at most min(devicePixelRatio, 2)', async () => {
+    const originalDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)',
+    })
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+    try {
+      const node = document.createElement('div')
+      node.appendChild(document.createElement('span'))
+      vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(makeRect(0, 0, 200, 100))
+
+      const result = await renderConversationImage(node, { pixelRatio: 4 })
+
+      expect(result.ok).toBe(true)
+      expect(mockedDomToCanvas).toHaveBeenCalledWith(node, expect.objectContaining({ scale: 2 }))
+    } finally {
+      if (originalDpr) Object.defineProperty(window, 'devicePixelRatio', originalDpr)
+      else Reflect.deleteProperty(window, 'devicePixelRatio')
+    }
+  })
+
   it('rejects an empty export node before rendering', async () => {
     const node = document.createElement('div')
 
@@ -422,7 +444,8 @@ describe('exportConversationImage', () => {
     expect(downloadErrorMessage('file-share-failed')).toContain('保存面板打开失败')
   })
 
-  it('downloads a blob through an object url', async () => {
+  it('downloads a blob through an object url with deferred revoke for Safari', async () => {
+    vi.useFakeTimers()
     const click = vi.fn()
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
@@ -444,17 +467,22 @@ describe('exportConversationImage', () => {
       return element as HTMLElement
     })
 
-    const blob = new Blob(['image'], { type: 'image/jpeg' })
-    const result = await downloadConversationImage(blob, 'share.jpg')
+    try {
+      const blob = new Blob(['image'], { type: 'image/jpeg' })
+      const result = await downloadConversationImage(blob, 'share.jpg')
 
-    expect(result).toEqual({ ok: true, method: 'download' })
-    expect(createObjectURL).toHaveBeenCalledWith(blob)
-    expect(click).toHaveBeenCalledTimes(1)
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test')
-
-    createElement.mockRestore()
-    createObjectURL.mockRestore()
-    revokeObjectURL.mockRestore()
+      expect(result).toEqual({ ok: true, method: 'download' })
+      expect(createObjectURL).toHaveBeenCalledWith(blob)
+      expect(click).toHaveBeenCalledTimes(1)
+      expect(revokeObjectURL).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:test')
+    } finally {
+      vi.useRealTimers()
+      createElement.mockRestore()
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+    }
   })
 
   it('uses system file share for iOS standalone apps instead of opening an object url', async () => {

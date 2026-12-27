@@ -11,7 +11,6 @@ import (
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxworker "github.com/mochyai/mochy/internal/inbox/worker"
-	"github.com/mochyai/mochy/internal/inject"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/credenv"
@@ -35,6 +34,7 @@ var (
 	_ workapp.Hints    = (store.Hints)(nil)
 	_ execapp.Leases   = (store.Leases)(nil)
 	_ toolsapp.Worlds  = (execenv.Provisioner)(nil)
+	_ toolsapp.Worlds  = (execenv.Registry)(nil)
 	_ execenv.Deferrer = (execenv.Registry)(nil)
 )
 
@@ -71,8 +71,8 @@ var (
 	_ loopapp.ImageModelCatalog   = (*modelapp.Catalog)(nil)
 	_ loopapp.CloudSpace          = (*filesapp.Space)(nil)
 	_ toolsapp.CloudSpace         = (*filesapp.Space)(nil)
-	_ inject.EpochContributor     = (*memoryapp.Service)(nil)
-	_ toolrt.PathPolicyResolver   = (*memoryapp.Service)(nil)
+	_ loopapp.EpochContributor    = (*memoryapp.Service)(nil)
+	_ loopapp.RunScopeContributor = (*memoryapp.Service)(nil)
 	_ toolrt.TaskStopper          = monitortool.Stopper{}
 	_ monitorapp.Notifier         = runapp.Stores{}
 	_ monitorapp.Roots            = (*runapp.Runs)(nil)

@@ -3,8 +3,7 @@ package loop_test
 import (
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 )
 
@@ -17,7 +16,7 @@ func TestStreamedCallsKeepTheirStreamIndex(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{raw: []*schema.Message{callChunk(2, "alpha", "read", `{}`), callChunk(5, "beta", "read", `{}`), finish("tool_calls")}},
+			turn{raw: []*llm.Message{callChunk(2, "alpha", "read", `{}`), callChunk(5, "beta", "read", `{}`), finish("tool_calls")}},
 			turn{text: "done", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)

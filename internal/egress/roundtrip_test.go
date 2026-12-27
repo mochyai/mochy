@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
 )
@@ -283,4 +284,111 @@ func TestNotSent(t *testing.T) {
 			t.Fatalf("case %d: NotSent(%v) = %v", i, tt.err, got)
 		}
 	}
+}
+
+func TestRoundTripWroteContract(t *testing.T) {
+	t.Run("successful RoundTrip with non-instrumented Sender closes pre-registered waiter", func(t *testing.T) {
+		var obs Observation
+		wroteCh := obs.Wrote()
+		f := &fakeSender{status: 200, chunks: [][]byte{[]byte("ok")}}
+		resp, err := RoundTripper(f, Target{Location: LocationServer}, bearer, &obs).RoundTrip(
+			sdkRequest(t, "https://api.example.com/v1/chat", "Bearer "+PlaceholderKey))
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-wroteCh:
+		default:
+			t.Fatal("obs.Wrote() not closed when RoundTrip returned response")
+		}
+		resp.Body.Close()
+		tm := obs.Timing()
+		if !tm.HeadSeen || !tm.WroteUnobserved || !tm.WroteAt.IsZero() {
+			t.Fatalf("timing = %+v, want HeadSeen=true WroteUnobserved=true WroteAt=zero", tm)
+		}
+	})
+
+	t.Run("RoundTrip error before write or head leaves Wrote open", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			auth string
+			s    Sender
+		}{
+			{"request assembly error", "Bearer sk-leaked", &fakeSender{status: 200}},
+			{"send error before write", "Bearer " + PlaceholderKey, &fakeSender{err: errors.New("dial reset")}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var obs Observation
+				wroteCh := obs.Wrote()
+				if _, err := RoundTripper(tc.s, Target{Location: LocationServer}, bearer, &obs).RoundTrip(
+					sdkRequest(t, "https://api.example.com/v1/chat", tc.auth)); err == nil {
+					t.Fatal("expected RoundTrip error")
+				}
+				select {
+				case <-wroteCh:
+					t.Fatal("obs.Wrote() closed on RoundTrip error without write/head signal")
+				default:
+				}
+				if tm := obs.Timing(); tm.WroteUnobserved || tm.HeadSeen || !tm.WroteAt.IsZero() {
+					t.Fatalf("timing = %+v, want zero write/head flags", tm)
+				}
+			})
+		}
+	})
+
+	t.Run("RoundTrip error after write, head, or unobserved signal keeps Wrote closed with timing", func(t *testing.T) {
+		now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+		for _, tc := range []struct {
+			name  string
+			mark  func(*Observation)
+			check func(*testing.T, ObservationTiming)
+		}{
+			{
+				name: "after RecordWrote",
+				mark: func(obs *Observation) { obs.RecordWrote(now) },
+				check: func(t *testing.T, tm ObservationTiming) {
+					if !tm.WroteAt.Equal(now) || tm.WroteUnobserved || tm.HeadSeen {
+						t.Fatalf("timing = %+v, want WroteAt=%v WroteUnobserved=false HeadSeen=false", tm, now)
+					}
+				},
+			},
+			{
+				name: "after RecordHead",
+				mark: func(obs *Observation) { obs.RecordHead(now) },
+				check: func(t *testing.T, tm ObservationTiming) {
+					if !tm.HeadSeen || !tm.HeadAt.Equal(now) || tm.WroteUnobserved || !tm.WroteAt.IsZero() {
+						t.Fatalf("timing = %+v, want HeadSeen=true HeadAt=%v WroteUnobserved=false WroteAt=zero", tm, now)
+					}
+				},
+			},
+			{
+				name: "after MarkWroteUnobserved",
+				mark: func(obs *Observation) { obs.MarkWroteUnobserved() },
+				check: func(t *testing.T, tm ObservationTiming) {
+					if !tm.WroteUnobserved || !tm.WroteAt.IsZero() || tm.HeadSeen {
+						t.Fatalf("timing = %+v, want WroteUnobserved=true WroteAt=zero HeadSeen=false", tm)
+					}
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var obs Observation
+				wroteCh := obs.Wrote()
+				s := senderFunc(func(ctx context.Context, _ Target, _ Request) (*Response, error) {
+					tc.mark(ObservationFrom(ctx))
+					return nil, errors.New("upstream reset")
+				})
+				if _, err := RoundTripper(s, Target{Location: LocationServer}, bearer, &obs).RoundTrip(
+					sdkRequest(t, "https://api.example.com/v1/chat", "Bearer "+PlaceholderKey)); err == nil {
+					t.Fatal("expected RoundTrip error")
+				}
+				select {
+				case <-wroteCh:
+				default:
+					t.Fatal("obs.Wrote() not closed after transport signal")
+				}
+				tc.check(t, obs.Timing())
+			})
+		}
+	})
 }

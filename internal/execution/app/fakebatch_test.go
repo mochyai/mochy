@@ -168,6 +168,10 @@ func (t *fakeTail) SubscribeStream(context.Context, kernel.ExecID) (<-chan struc
 	return wake, own, func() { cw(); co() }
 }
 
+func (t *fakeTail) ByIDsAt(context.Context, store.Snapshot, []kernel.ExecID) ([]*domain.Execution, error) {
+	return nil, ErrInvalidDeps
+}
+
 func (t *fakeTail) add(set map[*chan struct{}]bool) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	t.mu.Lock()

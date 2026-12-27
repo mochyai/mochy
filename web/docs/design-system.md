@@ -4,7 +4,7 @@
 
 规则一律以代码为准。文中的数值都从代码里抄出来；它和代码不一致时，改这篇文档，不要改代码去迁就。每条规则后面写了为什么，以及去哪里看或怎么检查。
 
-`docs/design/README.md` 和 `docs/design/stitch-ui-blueprint.md` 只是早期参考。品牌色 `#6056F0`、`.surface/.glass` 这些工具类都已经被下面的体系取代，不要照着它们写。
+早期原型里的品牌色 `#6056F0` 与 `.surface`/`.glass` 工具类已经被下面的体系取代，不要照着它们写。
 
 ## 1. 颜色：一个色相生成全部颜色
 
@@ -27,7 +27,7 @@
 | 装饰 | `--watermark` | 空首屏的水印，只用在这里：`ink` 加 6% 透明度。它是装饰，不是文字，所以第 2 节"中性 ink 不加 alpha"管不到它 |
 | shadcn 角色 | `background` `foreground` `card` `popover` `primary` `muted` `border` `ring` … | 兼容层 |
 
-shadcn 角色名是兼容层：它们由材质合成成不透明色，再输出成 HSL 三元组，所以 `hsl(var(--x) / a)` 仍然能用。新代码优先用上表前五组。尤其 `text-muted-foreground` 是旧写法（还剩 45 处，都在 `src/pages/` 下的演示和实验页），新代码一律用 `text-ink-2` 或 `text-ink-3`。
+shadcn 角色名是兼容层：它们由材质合成成不透明色，再输出成 HSL 三元组，所以 `hsl(var(--x) / a)` 仍然能用。新代码优先用上表前五组。尤其 `text-muted-foreground` 是旧写法（剩余都集中在 `src/dev/` 下的演示和实验页），新代码一律用 `text-ink-2` 或 `text-ink-3`。
 
 **内容里的线用半透明的 `line`，不用 `--border`。** `--border` 是 `line` 叠在 card 上合成的不透明色，只在 card 上对：浅色下画到窗格、气泡、代码井上几乎和底同色，有的还比底亮。`line` 是半透明的墨色，叠在什么底上都和底拉开差不多一档（浅色压暗，深色提亮）。Markdown 的表格线、`<hr>`（回复、用户消息和思考过程里都一样），上下文压缩的分隔线，会话胶囊里的竖隔，子 agent 结果的竖线，都用它。
 
@@ -177,7 +177,7 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 
 **写法约束：**
 - `-webkit-backdrop-filter` 必须写在 `backdrop-filter` 前面。为什么：生产压缩只保留一对属性里的后一条，顺序反了，Chrome 就读不到。检查：`src/test/architecture.test.ts` 的 "backdrop-filter pairs" 会扫全部 css 和 vue。
-- 不要把 `backdrop-filter` 写进 Tailwind 的 `@utility`，要写在普通规则里（成对写）。为什么：前缀会在构建时丢掉，dev 下看不出来（待核实：以当前 Tailwind 版本的构建产物为准，可以用 `grep -roE "[^-]backdrop-filter:" dist/assets/*.css` 检查）。
+- 不要把 `backdrop-filter` 写进 Tailwind 的 `@utility`，要写在普通规则里（成对写），避免构建管线按工具类去重丢掉非前缀或前缀声明（详见 [docs/knowledge/libraries.md](./knowledge/libraries.md) 与 `src/test/architecture.test.ts` 的 `backdrop-filter pairs` 守卫）。
 - 叠在画布上的透明度要分主题，不要硬编码。弹窗遮罩是 `--dialog-backdrop` / `--dialog-backdrop-op`（浅 0.22，深 0.45）；所有玻璃层的不透明度与滤镜统一由 `palette.ts` 派生（上表四档），亮色下发灰时先调遮罩深浅再动玻璃。
 - 聊天页顶栏不再画通栏底带，而是拆成独立的 `.workspace-island` 悬浮玻璃模块；桌面端（≥768px）静态左标题不带返回键，通过 `.workspace-island-mobile` 剥离硬边胶囊壳与阴影，由 `ChatCard.vue` 自己提供贴合 `y = 34px` 顶栏（40px 胶囊外扩 7px、总高 54px）的余弦羽化胶囊磨砂托底（归入第 1 档无框羽化，降透明度/无 `backdrop-filter`/强制色退回 `--plate-solid` / `Canvas`）。设置、预览、工具原文等平铺窗格顶栏的控件（`header-chip`）仍不自带底。
 - `prefers-reduced-transparency` 下，`.text-glass` 退回它下面聊天框的实色 `--plate-solid`，和聊天框同色；强制色下退回 `Canvas`。
@@ -269,11 +269,9 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 
 **现状**（以代码为准）：
 
-- 只有 shadcn 风格的角色名 token（第 1 节）和 `cn()`（`src/shared/lib/utils.ts`，即 `twMerge(clsx(...))`）。合并 class 统一用 `cn()`。
-- 没有 `components.json`，`package.json` 里没装 `reka-ui`。第一个从 shadcn-vue 引入的原语要一并定下放在哪个目录（待定，建议放 `src/shared/ui/`），并补上 `reka-ui` 依赖。
-- `src/shared/ui/` 现有的是动效容器：`Collapse.vue`（展开/收起）、`MotionList.vue`（列表进出场和移动）、`useFollowHeight.ts`，以及品牌图形 `BrandMark.vue`。
-- 手写的交互组件：
-  - `src/components/chat/BaseDialog.vue`：Teleport 加 `role="dialog"/"alertdialog"`、Tab 焦点陷阱、Esc 关闭，移动端从底部弹出。设置页的各个 Sheet（`ModelPickerSheet`、`ChannelIdSheet`、`OwnModelsSheet`、`BindingSheet`、`FormatSheet`）都建立在它之上。`ConfirmDialog.vue` 加 `confirm.ts` 替代了浏览器的 `confirm()`。
+- 只有语义角色名 token（第 1 节）和 `cn()`（`src/shared/lib/utils.ts`，即 `twMerge(clsx(...))`）。合并 class 统一用 `cn()`。基础原语全部由本仓直接自维护，不依赖外部无样式组件库（见 [web/AGENTS.md](../AGENTS.md) 第 6 节）。
+- `src/shared/ui/` 承载跨功能共享的交互、动效与展示原语：`BaseDialog.vue`（Teleport、`role="dialog"/"alertdialog"`、Tab 焦点陷阱、Esc 关闭、移动端底部抽屉；设置页各类 Sheet 与 `ConfirmDialog.vue` 均建在其上）、`Collapse.vue`（展开/收起）、`MotionList.vue`（列表进出场和移动）、`useFollowHeight.ts`、`PillToggle.vue`、`PathBreadcrumbs.vue`、`AgentAvatar.vue`、`AgentSymbol.vue`、`BrandMark.vue`。
+- 其余手写交互组件：
   - `src/components/chat/messageMenu/`：`MessageMenu`、`MessageMenuHandle`、`useMessageMenuTrigger`（长按、下沉）。
   - 开关：`.ui-switch`（见上表）是纯 CSS，没有 Vue 组件。
   - roving 焦点：`src/components/settings/ui/roving.ts` 的 `rovingKey`，给 radio group / listbox 用（一个 tab stop，方向键移动，Home/End 到两端）。
@@ -301,7 +299,7 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 
 ## 10. 现状偏离（改到时收口，新代码别照抄）
 
-- `text-muted-foreground` 45 处，都在 `src/pages/` 下的演示和实验页，应该换成 `text-ink-2` / `text-ink-3`。
+- `text-muted-foreground` 剩余用法都在 `src/dev/` 下的演示和实验页，应该换成 `text-ink-2` / `text-ink-3`。
 - 不在网格上的圆角：`rounded-[3px]`、`rounded-[14px]` 共 3 处（`grep -rnE "rounded-\[[0-9]+px\]" src`）。`PillToggle` 的 `rounded-[6px]` 不算：它是同心圆角，轨道 8 − 内缩 2（第 8 节，也是 `design-tokens.css` 圆角段写的嵌套规则）。
 - 不是 4 的倍数的间距（见第 4 节）。
 - `text-destructive`（旧的 shadcn 角色）还有约 25 处（`git grep -n "text-destructive" -- src`）。危险文字的出处是 `text-danger-ink`，改到时换过去，淡底 `bg-destructive/10` 换成 `bg-danger-soft`。

@@ -20,25 +20,34 @@ import (
 // AdmitKey the key the run was admitted under: the attempt pushes them down
 // from its spec so no write reads the run back.
 type Write struct {
-	Ref        domain.AttemptRef
-	Owner      kernel.OwnerID
-	Tree       kernel.TreeID
-	Branch     kernel.BranchID
-	Exec       kernel.ExecID
-	RootRun    kernel.RunID
-	RootBranch kernel.BranchID
-	AdmitKey   string
-	Expected   kernel.Seq
-	StreamUpTo kernel.Cursor
-	Model      string
+	Ref         domain.AttemptRef
+	Owner       kernel.OwnerID
+	Tree        kernel.TreeID
+	Branch      kernel.BranchID
+	Exec        kernel.ExecID
+	RootRun     kernel.RunID
+	RootBranch  kernel.BranchID
+	AdmitKey    string
+	Expected    kernel.Seq
+	StreamUpTo  kernel.Cursor
+	Model       string
+	EpochAnchor *EpochBoundaryAnchor
+}
+
+// EpochBoundaryAnchor instructs CommitBoundary to run AnchorEpochTx inside
+// CutTx right before appending a ContextEpoch entry carrying memory fragments.
+type EpochBoundaryAnchor struct {
+	Contributors       []EpochContributor
+	ExpectedResetEpoch int64
 }
 
 // Claimed is what ClaimInputs or CommitBoundary appended: the sanitized
 // committed entries (input nodes made from claimed items followed by
 // contributed/extra entries), each paired with the ref it was committed at.
 type Claimed struct {
-	Head    kernel.Seq
-	Entries []wire.PathEntry
+	Head           kernel.Seq
+	Entries        []wire.PathEntry
+	MemoryStripped bool
 }
 
 // RoundWrite is one RoundCommitted: the facts and the assistant node

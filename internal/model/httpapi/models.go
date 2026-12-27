@@ -60,7 +60,8 @@ func loadChannelKeys(ctx context.Context, channels *app.Channels, scope domain.S
 
 func listModelsJSON(ctx context.Context, c caller, catalog *app.Catalog, channels *app.Channels,
 	official map[string]bool) ([]modelEntryJSON, error) {
-	es, err := catalog.List(ctx, c.owner)
+	bundle := catalog.Bundle()
+	es, err := catalog.WithBundle(bundle).List(ctx, c.owner)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +91,7 @@ func listModelsJSON(ctx context.Context, c caller, catalog *app.Catalog, channel
 			Bindings:     e.Bindings, Priority: e.Priority, Caps: e.Caps, Version: e.Version,
 		}
 		out = append(out, modelEntryJSON{
-			modelJSON:    modelWithMeta(v, i, ck),
+			modelJSON:    modelWithMeta(bundle, v, i, ck),
 			Available:    e.Available,
 			OfficialOnly: official[e.Key],
 		})
@@ -135,12 +136,13 @@ type modelPresetJSON struct {
 }
 
 func (h modelRoutes) presets(*http.Request, caller) (int, any, error) {
+	bundle := h.catalog.Bundle()
 	out := []modelPresetJSON{}
-	for _, m := range h.catalog.Presets() {
+	for _, m := range h.catalog.WithBundle(bundle).Presets() {
 		if h.official[m.ID] {
 			continue
 		}
-		eff := domain.EffectiveCapabilities(m.ID, m.Caps)
+		eff := bundle.EffectiveCapabilities(m.ID, m.Caps)
 		var sweetSpot int
 		var tpl string
 		var tplDefault bool
@@ -148,7 +150,7 @@ func (h modelRoutes) presets(*http.Request, caller) (int, any, error) {
 			if m.ContextWindow > 0 {
 				sweetSpot = domain.SweetCompactionThreshold(m.ContextWindow, 0, m.ContextWindow, m.SweetSpot)
 			}
-			tpl, tplDefault = domain.OfficialInstructionsTemplateFor(m.ID, "")
+			tpl, tplDefault = bundle.OfficialInstructionsTemplateFor(m.ID, "")
 		}
 		p := modelPresetJSON{
 			ID:                                  m.ID,
@@ -156,7 +158,7 @@ func (h modelRoutes) presets(*http.Request, caller) (int, any, error) {
 			Description:                         m.Description,
 			ContextWindow:                       m.ContextWindow,
 			SweetSpot:                           sweetSpot,
-			OfficialThinkingLevels:              domain.OfficialThinkingFor(m.ID, eff),
+			OfficialThinkingLevels:              bundle.OfficialThinkingFor(m.ID, eff),
 			Modalities:                          modalitiesOut(eff.Modalities),
 			SupportsTools:                       eff.ToolsSupported(),
 			OfficialImageCapabilities:           eff.Image,

@@ -28,6 +28,7 @@ type Config struct {
 	MaxRolloutAgeDays  int
 	ExtractModel       string
 	ConsolidationModel string
+	DrainFreeze        bool
 }
 
 // DefaultMemoryModel is the deployment's memory model for owners who chose

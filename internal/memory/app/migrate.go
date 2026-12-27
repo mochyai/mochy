@@ -139,7 +139,7 @@ func (s *Service) closeDisabledPhysicalForks(ctx context.Context, o kernel.Owner
 	if err := s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(_ context.Context, _ store.Tx, r Repos, _ domain.MemoryState) error {
 		legacyThreads, openCursors, hasDisabled = nil, nil, false
 		var err error
-		if legacyThreads, err = r.State.ListLegacyThreads(o); err != nil {
+		if legacyThreads, err = r.Threads.List(o); err != nil {
 			return err
 		}
 		for _, th := range legacyThreads {
@@ -268,7 +268,7 @@ func (s *Service) migrateLegacy(ctx context.Context, o kernel.OwnerID, scopeID s
 	for _, th := range legacyThreads {
 		branchOf[th.Source] = th.Branch
 	}
-	listed, err := s.d.Cloud.List(ctx, o)
+	listed, err := s.d.Tree.List(ctx, o)
 	if err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func (s *Service) migrateLegacy(ctx context.Context, o kernel.OwnerID, scopeID s
 			}
 			listed[rel], wroteAny = domain.ListedFile{Token: "migrated"}, true
 		}
-		return s.tx.do(ctx, func(r Repos) error {
+		return s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(_ context.Context, _ store.Tx, r Repos, _ domain.MemoryState) error {
 			_, err := r.V2.MarkMigrated(o, scopeID, c.ID, s.d.Clock.Now())
 			return err
 		})
@@ -305,7 +305,7 @@ func (s *Service) migrateLegacy(ctx context.Context, o kernel.OwnerID, scopeID s
 
 	// 1. Migrate MEMORY.md if present.
 	if _, ok := listed["MEMORY.md"]; ok {
-		raw, _, err := s.d.Cloud.Read(ctx, o, "MEMORY.md")
+		raw, _, err := s.d.Tree.Read(ctx, o, "MEMORY.md")
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -325,7 +325,7 @@ func (s *Service) migrateLegacy(ctx context.Context, o kernel.OwnerID, scopeID s
 		if !strings.HasPrefix(p, domain.NotesDir+"/") || !strings.HasSuffix(p, ".md") {
 			continue
 		}
-		raw, _, err := s.d.Cloud.Read(ctx, o, p)
+		raw, _, err := s.d.Tree.Read(ctx, o, p)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -382,7 +382,7 @@ func (s *Service) migrateLegacy(ctx context.Context, o kernel.OwnerID, scopeID s
 	needRefresh := wroteAny
 	if _, hasV2 := listed[domain.GlobalSummaryRelPath]; !hasV2 {
 		if _, hasOld := listed[domain.SummaryFile]; hasOld {
-			raw, _, err := s.d.Cloud.Read(ctx, o, domain.SummaryFile)
+			raw, _, err := s.d.Tree.Read(ctx, o, domain.SummaryFile)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}

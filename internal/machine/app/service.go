@@ -13,7 +13,7 @@ import (
 
 // Config wires a Service. Grace defaults when zero.
 type Config struct {
-	Tx      Transactor
+	Tx      store.Transactor
 	Bind    Binder
 	Reader  Reader
 	Wakeups Wakeups
@@ -56,7 +56,7 @@ func GraceOf(configured *time.Duration) time.Duration {
 // Service runs the machine use cases for one process. Its Connections
 // table holds the daemon connections this process owns.
 type Service struct {
-	tx      Transactor
+	tx      store.Transactor
 	bind    Binder
 	read    Reader
 	wake    Wakeups

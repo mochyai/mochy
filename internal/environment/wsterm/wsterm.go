@@ -5,7 +5,6 @@
 package wsterm
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +19,7 @@ import (
 	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
@@ -32,6 +32,7 @@ const (
 	maxInputBytes       = 64 << 10
 	outputFrameBytes    = 32 << 10
 	outputQueueFrames   = 32
+	backpressureTimeout = 30 * time.Second
 	pingInterval        = 25 * time.Second
 	pongTimeout         = 60 * time.Second
 	writeTimeout        = 10 * time.Second
@@ -73,15 +74,22 @@ func Register(mux *http.ServeMux, c Config) {
 			origins[strings.ToLower(trimmed)] = true
 		}
 	}
-	h := &handler{envs: c.Environments, origins: origins, clk: clk, log: log}
+	h := &handler{
+		envs:                c.Environments,
+		origins:             origins,
+		clk:                 clk,
+		log:                 log,
+		backpressureTimeout: backpressureTimeout,
+	}
 	mux.HandleFunc("GET /environments/{id}/terminal", h.terminal)
 }
 
 type handler struct {
-	envs    *app.UserEnvironments
-	origins map[string]bool
-	clk     kernel.Clock
-	log     *slog.Logger
+	envs                *app.UserEnvironments
+	origins             map[string]bool
+	clk                 kernel.Clock
+	log                 *slog.Logger
+	backpressureTimeout time.Duration
 }
 
 func (h *handler) terminal(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +112,7 @@ func (h *handler) terminal(w http.ResponseWriter, r *http.Request) {
 	}
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		apiError(w, http.StatusUnauthorized, "unauthorized", "unauthenticated")
 		return
 	}
 	term, release, err := h.envs.OpenTerminal(r.Context(), p, r.PathValue("id"), uint16(rows), uint16(cols))
@@ -202,11 +210,5 @@ func (h *handler) terminalError(w http.ResponseWriter, r *http.Request, err erro
 }
 
 func apiError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"error": code, "message": message})
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	httpkit.WriteError(w, status, code, message)
 }

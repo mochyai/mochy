@@ -77,8 +77,8 @@ export function reconcileRoundRemnant(raw: unknown, ctx: RoundRemnantContext): b
   if (isPersisted(keepId)) {
     const remnantPersisted = isPersisted(remnantId)
     for (let i = list.length - 1; i >= 0; i--) {
-      const m = list[i]!
-      if (m.dbId !== undefined) continue
+      const m = list[i]
+      if (!m || m.dbId !== undefined) continue
       if (
         (!remnantPersisted && m.sourceMessageId === remnantId) ||
         (m.sourceMessageId === keepId && m.tool_calls?.some((tc) => remCallSet.has(tc.id)))
@@ -94,11 +94,11 @@ export function reconcileRoundRemnant(raw: unknown, ctx: RoundRemnantContext): b
   let existingBody: Message | undefined
   const existingTools = new Map<string, Message>()
   for (let i = 0; i < list.length; i++) {
-    const m = list[i]!
-    if (m.sourceMessageId !== keepId && m.id !== keepId) continue
+    const m = list[i]
+    if (!m || (m.sourceMessageId !== keepId && m.id !== keepId)) continue
     if (firstM1Idx < 0) firstM1Idx = i
-    if (m.tool_calls && m.tool_calls.length > 0) {
-      const tc = m.tool_calls[0]!
+    const tc = m.tool_calls?.[0]
+    if (tc) {
       if (!remCallSet.has(tc.id)) existingTools.set(tc.id, m)
     } else if (!existingBody) {
       existingBody = m
@@ -107,8 +107,8 @@ export function reconcileRoundRemnant(raw: unknown, ctx: RoundRemnantContext): b
   if (firstM1Idx < 0) firstM1Idx = list.length
 
   for (let i = list.length - 1; i >= 0; i--) {
-    const m = list[i]!
-    if (m.sourceMessageId === keepId || m.id === keepId) list.splice(i, 1)
+    const m = list[i]
+    if (m && (m.sourceMessageId === keepId || m.id === keepId)) list.splice(i, 1)
   }
 
   const keepImages = roundImages(v.keep_images)
@@ -230,7 +230,8 @@ export function reconcileRoundRemnant(raw: unknown, ctx: RoundRemnantContext): b
     if (remCalls.length > 0) {
       if (hasRemBody) m2Rows.push(makeRemnantBody())
       for (let i = 0; i < remCalls.length; i++) {
-        const rc = remCalls[i]!
+        const rc = remCalls[i]
+        if (!rc) continue
         const carryReasoning = i === 0 && !hasRemBody && !!remReasoning
         const toolSpan = callSpan(rc)
         m2Rows.push(

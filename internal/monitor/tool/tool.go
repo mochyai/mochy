@@ -10,9 +10,7 @@ import (
 	"errors"
 	"fmt"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/monitor/app"
 	"github.com/mochyai/mochy/internal/monitor/domain"
 	"github.com/mochyai/mochy/internal/tool"
@@ -43,31 +41,31 @@ func (monitorTool) Traits() tool.Traits {
 		Group: toolsapp.GroupShell, NoSpill: true, CompatVersion: 4}
 }
 
-func (monitorTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: toolsdomain.ToolMonitor, Desc: monitorDescription,
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"description": {Type: schema.String, Required: true,
+func (monitorTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: toolsdomain.ToolMonitor, Desc: monitorDescription,
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"description": {Type: llm.String, Required: true,
 				Desc: "Short label shown on notices and in the session panel (at most 80 characters)."},
-			"prompt": {Type: schema.String, Required: true,
+			"prompt": {Type: llm.String, Required: true,
 				Desc: "Self-contained task for when the monitor fires (may arrive days later after compaction). Keep brief: reference active skills by name instead of copying full instructions."},
-			"interval_ms": {Type: schema.Integer,
+			"interval_ms": {Type: llm.Integer,
 				Desc: "Interval in ms: at least 60000 (600000 if recurring without command)."},
-			"at": {Type: schema.String,
+			"at": {Type: llm.String,
 				Desc: "One-time future RFC 3339 time with UTC offset, e.g. 2026-12-04T15:30:00+08:00."},
-			"cron": {Type: schema.String,
+			"cron": {Type: llm.String,
 				Desc: "5-field wall-clock cron (minute hour day-of-month month day-of-week, e.g. \"0 9 * * 1-5\"; no seconds or @daily)."},
-			"timezone": {Type: schema.String,
+			"timezone": {Type: llm.String,
 				Desc: "IANA time zone for cron only (e.g. Asia/Shanghai). Omit unless the user names another zone; defaults to the user's zone, else UTC."},
-			"command": {Type: schema.String,
+			"command": {Type: llm.String,
 				Desc: "Shell command in the current environment: with interval_ms, at, or cron, runs once per tick as a check; alone, starts once as a stream and wakes you on each line until exit."},
-			"recurring": {Type: schema.Boolean,
+			"recurring": {Type: llm.Boolean,
 				Desc: "For interval_ms and cron only (default true). false stops after the first delivered notice (with a check command, keeps checking until one delivers). Omit for at and streams (command alone), which already run once."},
-			"expires_in_ms": {Type: schema.Integer,
+			"expires_in_ms": {Type: llm.Integer,
 				Desc: "Lifetime in ms (max 2592000000 = 30d). Default 604800000 (7d) for scheduled monitors (pass larger if first fire is >7d out), none for streams. Ends quietly on expiry."},
 		})}, nil
 }
 
-func (t monitorTool) InvokableRun(ctx context.Context, raw string, opts ...einotool.Option) (string, error) {
+func (t monitorTool) InvokableRun(ctx context.Context, raw string, opts ...llm.ToolOption) (string, error) {
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {
 		return "", errNoScope

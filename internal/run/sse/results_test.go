@@ -12,11 +12,11 @@ import (
 	"testing"
 
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
-	"github.com/mochyai/mochy/internal/agui"
-	"github.com/mochyai/mochy/internal/agui/aguitest"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/run/agui"
+	"github.com/mochyai/mochy/internal/run/agui/aguitest"
 	"github.com/mochyai/mochy/internal/run/sse"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/store"

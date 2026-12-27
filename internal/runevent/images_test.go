@@ -122,9 +122,12 @@ func TestSignImages(t *testing.T) {
 		t.Fatalf("no signer: %s complete=%v err=%v", out.Value, complete, err)
 	}
 
-	if out, complete, err := SignImages(ev(ImageContentName, `{"messageId":"m1","mime_type":"image/png","url":"legacy-scheme:u/o1/i1"}`), sign); err != nil || complete ||
-		strings.Contains(string(out.Value), "legacy-scheme") {
-		t.Fatalf("legacy unsigned image_content: %s complete=%v err=%v", out.Value, complete, err)
+	for _, bad := range []string{"legacy-scheme:u/o1/i1", "//evil.com/x.png", `/\evil.com/x.png`, "data:text/html,<script>alert(1)</script>", "data:image/svg+xml;base64,AAAA"} {
+		raw, _ := json.Marshal(map[string]any{"messageId": "m1", "mime_type": "image/png", "url": bad})
+		if out, complete, err := SignImages(ev(ImageContentName, string(raw)), sign); err != nil || complete ||
+			strings.Contains(string(out.Value), `"url"`) {
+			t.Fatalf("unsafe keyless url %q: %s complete=%v err=%v", bad, out.Value, complete, err)
+		}
 	}
 	for _, u := range []string{"https://s3.example/a", "http://minio:9000/a", "/api/blob/a?sig=1", "data:image/png;base64,AAAA"} {
 		out, complete, err := SignImages(ev(ImageContentName, `{"messageId":"m1","mime_type":"image/png","url":"`+u+`"}`), sign)

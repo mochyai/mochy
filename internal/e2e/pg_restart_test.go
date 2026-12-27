@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/execenv/docker/dockertest"
+	"github.com/mochyai/mochy/internal/environment/sandbox/docker/dockertest"
 	"github.com/mochyai/mochy/internal/testkit"
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )

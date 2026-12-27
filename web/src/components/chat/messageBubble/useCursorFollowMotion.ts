@@ -15,8 +15,9 @@ export function arcAt(path: readonly CaretPoint[], p: CaretPoint): number {
   let arc = 0
   let walked = 0
   for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1]!
-    const b = path[i]!
+    const a = path[i - 1]
+    const b = path[i]
+    if (!a || !b) continue
     const dx = b.x - a.x
     const dy = b.y - a.y
     const length = Math.hypot(dx, dy)
@@ -54,14 +55,15 @@ export function useCursorFollowMotion(
   let frame: number | undefined
   let last = 0
 
-  const total = () => lengths[lengths.length - 1]!
+  const total = () => lengths[lengths.length - 1] ?? 0
   const pointAt = (s: number): CaretPoint => {
     let i = 1
-    while (i < path.length - 1 && s > lengths[i]!) i++
-    const a = path[i - 1]!
-    const b = path[i]!
-    const span = lengths[i]! - lengths[i - 1]!
-    const t = span ? Math.min(1, Math.max(0, (s - lengths[i - 1]!) / span)) : 1
+    while (i < path.length - 1 && s > (lengths[i] ?? 0)) i++
+    const a = path[i - 1] ?? { x: 0, y: 0 }
+    const b = path[i] ?? a
+    const prevLen = lengths[i - 1] ?? 0
+    const span = (lengths[i] ?? prevLen) - prevLen
+    const t = span ? Math.min(1, Math.max(0, (s - prevLen) / span)) : 1
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
   }
   const paint = () => {
@@ -76,9 +78,11 @@ export function useCursorFollowMotion(
   const settle = () => {
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
-    const end = path[path.length - 1]!
-    x = snap(end.x)
-    y = snap(end.y)
+    const end = path[path.length - 1]
+    if (end) {
+      x = snap(end.x)
+      y = snap(end.y)
+    }
     along = total()
     speed = 0
     moving.value = false
@@ -101,10 +105,12 @@ export function useCursorFollowMotion(
   const place = (nextX: number, nextY: number, instant = false, via: CaretPoint[] = []) => {
     path = [{ x, y }, ...via, { x: nextX, y: nextY }]
     lengths = [0]
-    for (let i = 1; i < path.length; i++)
-      lengths.push(
-        lengths[i - 1]! + Math.hypot(path[i]!.x - path[i - 1]!.x, path[i]!.y - path[i - 1]!.y)
-      )
+    for (let i = 1; i < path.length; i++) {
+      const prev = path[i - 1]
+      const curr = path[i]
+      if (!prev || !curr) continue
+      lengths.push((lengths[i - 1] ?? 0) + Math.hypot(curr.x - prev.x, curr.y - prev.y))
+    }
     along = 0
     if (instant || typeof requestAnimationFrame !== 'function') {
       settle()

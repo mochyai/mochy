@@ -8,10 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -27,15 +24,15 @@ var errReset = errors.New("stream reset")
 func retrying(h *harness) {
 	h.ports = func(p *app.Ports) {
 		p.Models = binderFunc(func(context.Context, modelapp.CallSpec) (modelapp.Bound, error) {
-			again := func(_ context.Context, _ *schema.Message, err error) bool {
+			again := func(_ context.Context, _ *llm.Message, err error) bool {
 				var ce *modelapp.CallError
 				return !errors.As(err, &ce) || ce.Stop == nil
 			}
-			same := func(context.Context, *adk.FailoverContext[*schema.Message]) (einomodel.BaseChatModel, []*schema.Message, error) {
-				return h.model, nil, nil
+			same := func(context.Context, uint, error) (llm.BaseChatModel, error) {
+				return h.model, nil
 			}
-			return modelapp.Bound{Model: h.model, Failover: &adk.ModelFailoverConfig[*schema.Message]{
-				MaxRetries: 1 << 16, ShouldFailover: again, GetFailoverModel: same}}, nil
+			return modelapp.Bound{Model: h.model, Failover: &modelapp.ModelFailover{
+				ShouldFailover: again, Next: same}}, nil
 		})
 	}
 }

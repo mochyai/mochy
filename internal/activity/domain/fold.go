@@ -20,12 +20,13 @@ func Fold(rows []Entry, f Fact) []Change { return FoldAll(rows, []Fact{f}) }
 // FoldAll folds facts, in order, into the Entries of one tree (every row
 // of the tree, listed or not, in any order) and returns the rows that
 // changed, by branch: each routed Entry and every Entry whose Listed
-// flipped or whose line changed. Listed and the lines are recomputed once,
-// over the whole tree after the last fact, with the leaf rule of msg/wire,
-// the one rule the list, the map and deletion share
-// (code:conversation#12-14); neither the fold of a fact nor a fork reads
-// them, so once is the same as after every fact. A fact whose branch has
-// no row, other than BranchForked, changes nothing (D-act-12).
+// flipped or whose line changed. Listed and the lines are recomputed over
+// the whole tree after the last fact with the leaf rule of msg/wire, the
+// one rule the list, the map and deletion share (code:conversation#12-14);
+// TitleSet also runs relist first so line grouping reads current Listed
+// flags when a branch was forked or updated earlier in the same batch. A
+// fact whose branch has no row, other than BranchForked, changes nothing
+// (D-act-12).
 func FoldAll(rows []Entry, facts []Fact) []Change {
 	tree := make(map[kernel.BranchID]Entry, len(rows))
 	for _, r := range rows {
@@ -80,6 +81,7 @@ func foldOne(tree map[kernel.BranchID]Entry, touched map[kernel.BranchID]bool, r
 		if !ok {
 			return
 		}
+		relist(tree, touched)
 		if applyLineTitle(tree, touched, f.Branch, f.Title, f.Source) {
 			return
 		}

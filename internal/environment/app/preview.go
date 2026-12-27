@@ -41,6 +41,7 @@ type PreviewsConfig struct {
 	Machines       Machines
 	SelfListenPort uint16
 	OriginFor      func(previewID string) (string, error)
+	OnRevoke       func(previewID string)
 	Clock          kernel.Clock
 	DefaultTTL     time.Duration
 	TicketTTL      time.Duration
@@ -55,6 +56,7 @@ type Previews struct {
 	machines       Machines
 	selfListenPort atomic.Uint32
 	originFor      func(previewID string) (string, error)
+	onRevoke       atomic.Pointer[func(string)]
 	clock          kernel.Clock
 	defaultTTL     time.Duration
 	ticketTTL      time.Duration
@@ -71,6 +73,9 @@ func NewPreviews(cfg PreviewsConfig) *Previews {
 		clock:      cfg.Clock,
 		defaultTTL: cfg.DefaultTTL,
 		ticketTTL:  cfg.TicketTTL,
+	}
+	if cfg.OnRevoke != nil {
+		p.SetOnRevoke(cfg.OnRevoke)
 	}
 	p.selfListenPort.Store(uint32(cfg.SelfListenPort))
 	if p.defaultTTL <= 0 {
@@ -89,6 +94,26 @@ func (s *Previews) SetSelfListenPort(port uint16) {
 		return
 	}
 	s.selfListenPort.Store(uint32(port))
+}
+
+// SetOnRevoke registers a synchronous same-process revocation callback invoked
+// right after a grant revocation commits so local proxy caches evict before
+// Revoke returns (peer instances invalidate via PreviewHintTopic).
+func (s *Previews) SetOnRevoke(fn func(previewID string)) {
+	if s == nil {
+		return
+	}
+	if fn == nil {
+		s.onRevoke.Store(nil)
+		return
+	}
+	s.onRevoke.Store(&fn)
+}
+
+func (s *Previews) notifyRevoke(id string) {
+	if fn := s.onRevoke.Load(); fn != nil && *fn != nil {
+		(*fn)(id)
+	}
 }
 
 // CreatePreviewReq requests a new preview grant.
@@ -317,7 +342,11 @@ func (s *Previews) ListByWorld(ctx context.Context, p kernel.Principal, idOrHand
 func (s *Previews) Revoke(ctx context.Context, p kernel.Principal, id string) (bool, error) {
 	now := s.clock.Now()
 	if s.db == nil {
-		return s.store.Revoke(ctx, id, p.Owner, now)
+		ok, err := s.store.Revoke(ctx, id, p.Owner, now)
+		if err == nil && ok {
+			s.notifyRevoke(id)
+		}
+		return ok, err
 	}
 	var revoked bool
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
@@ -330,7 +359,12 @@ func (s *Previews) Revoke(ctx context.Context, p kernel.Principal, id string) (b
 				return err
 			}
 		}
-		tx.OnCommit(func() { revoked = ok })
+		tx.OnCommit(func() {
+			revoked = ok
+			if ok {
+				s.notifyRevoke(id)
+			}
+		})
 		return nil
 	})
 	return revoked, err

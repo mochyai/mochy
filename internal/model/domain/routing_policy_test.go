@@ -236,7 +236,7 @@ func TestResolveWithGroupsSetsCandidatePolicy(t *testing.T) {
 		},
 	}
 
-	r, err := ResolveWithGroups(m, map[ChannelID]*Channel{direct.ID(): direct},
+	r, err := ResolveWithGroups(EmbeddedModelBundle(), m, map[ChannelID]*Channel{direct.ID(): direct},
 		[]ChannelID{groupBinding.Channel, direct.ID()}, []ModelBinding{groupBinding},
 		map[Location]Readiness{server: {Ready: true}}, "alice", "", groups, userPolicy)
 	if err != nil {

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -38,26 +38,26 @@ func checkGolden(t *testing.T, name string, got []byte) {
 	}
 }
 
-func history() []*schema.Message {
-	return []*schema.Message{
-		schema.SystemMessage("You are terse."),
-		schema.UserMessage("What is 2+2?"),
-		{Role: schema.Assistant, Content: "4", ReasoningContent: "add"},
-		schema.UserMessage("Weather in Paris?"),
+func history() []*llm.Message {
+	return []*llm.Message{
+		llm.SystemMessage("You are terse."),
+		llm.UserMessage("What is 2+2?"),
+		{Role: llm.Assistant, Content: "4", ReasoningContent: "add"},
+		llm.UserMessage("Weather in Paris?"),
 	}
 }
 
-var weatherTool = &schema.ToolInfo{
+var weatherTool = &llm.ToolInfo{
 	Name: "get_weather",
 	Desc: "Current weather for a city.",
-	ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-		"city": {Type: schema.String, Desc: "City name", Required: true},
+	ParamsOneOf: llm.NewParamsOneOfByParams(map[string]*llm.ParameterInfo{
+		"city": {Type: llm.String, Desc: "City name", Required: true},
 	}),
 }
 
 // requestBody runs one call against a fresh server and returns the body
 // fakeoai received.
-func requestBody(t *testing.T, cfg app.ModelConfig, stream bool, tools []*schema.ToolInfo, msgs []*schema.Message) []byte {
+func requestBody(t *testing.T, cfg app.ModelConfig, stream bool, tools []*llm.ToolInfo, msgs []*llm.Message) []byte {
 	t.Helper()
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	a := newAttempt(t, srv, newUpstream(srv), cfg)
@@ -88,7 +88,7 @@ func requestBody(t *testing.T, cfg app.ModelConfig, stream bool, tools []*schema
 }
 
 // luna is a family whose levels go as reasoning_effort unchanged.
-var luna, _ = domain.FamilyOf("gpt-6-luna")
+var luna, _ = domain.EmbeddedModelBundle().FamilyOf("gpt-6-luna")
 
 func TestGoldenRequests(t *testing.T) {
 	t.Parallel()
@@ -105,9 +105,9 @@ func TestGoldenRequests(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			msgs := history()
-			var tools []*schema.ToolInfo
+			var tools []*llm.ToolInfo
 			if tt.tools {
-				msgs, tools = append(msgs, toolTurn()...), []*schema.ToolInfo{weatherTool}
+				msgs, tools = append(msgs, toolTurn()...), []*llm.ToolInfo{weatherTool}
 			}
 			first := requestBody(t, tt.cfg, tt.stream, tools, msgs)
 			if again := requestBody(t, tt.cfg, tt.stream, tools, msgs); !bytes.Equal(first, again) {
@@ -119,10 +119,10 @@ func TestGoldenRequests(t *testing.T) {
 }
 
 // toolTurn is an assistant tool call and its result.
-func toolTurn() []*schema.Message {
-	return []*schema.Message{
-		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "call_1", Type: "function",
-			Function: schema.FunctionCall{Name: "get_weather", Arguments: `{"city":"Paris"}`}}}},
-		schema.ToolMessage(`{"temp_c":18}`, "call_1"),
+func toolTurn() []*llm.Message {
+	return []*llm.Message{
+		{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "call_1", Type: "function",
+			Function: llm.FunctionCall{Name: "get_weather", Arguments: `{"city":"Paris"}`}}}},
+		llm.ToolMessage(`{"temp_c":18}`, "call_1"),
 	}
 }

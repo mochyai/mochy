@@ -44,7 +44,10 @@ export function conversationLabels(
   superseded?: ReadonlySet<Message>,
   resolveModel?: ModelResolver
 ): ConversationLabel[] {
-  const folded = (m: Message) => superseded?.has(displaySources(m).members[0]!) ?? !!m.superseded
+  const folded = (m: Message) => {
+    const first = displaySources(m).members[0]
+    return (first !== undefined ? superseded?.has(first) : undefined) ?? !!m.superseded
+  }
   let previous: Timed | undefined
   let speaker: Message | undefined
   return messages.map((message) => {

@@ -7,9 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/obs"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -87,7 +86,7 @@ func TestDriveAndToolSpansAndNoArgsLeak(t *testing.T) {
 	)
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "read", `{"token":"`+secretArg+`"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "read", `{"token":"`+secretArg+`"}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		var rec spanRecorder
@@ -155,7 +154,7 @@ func TestToolSpanRecordsErrorOutcomeAndPanic(t *testing.T) {
 	const secretArg = "secret-in-panicking-call"
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c1", "failtool", `{"secret":"`+secretArg+`"}`),
 				call("c2", "panictool", `{"secret":"`+secretArg+`"}`),
 			}, stop: "tool_calls"},
@@ -192,7 +191,7 @@ func TestToolSpanRecordsErrorOutcomeAndPanic(t *testing.T) {
 func TestToolAndDriveSpansRecordInfraAndOutcomeFailures(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "broken", `{}`)}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "broken", `{}`)}, stop: "tool_calls"})
 		var rec spanRecorder
 		h.tracer = rec.tracer(h.clock)
 
@@ -220,6 +219,7 @@ func TestToolAndDriveSpansRecordInfraAndOutcomeFailures(t *testing.T) {
 		h.spec = func(s *app.AttemptSpec) {
 			s.Hidden = true
 			s.SourceKind = "memory"
+			s.Config.Selection = tool.Selection{Mode: "agent", Groups: []string{"fs"}}
 		}
 		res := h.mustDrive(app.Ended)
 		if res.Outcome.Kind != domain.OutcomeFailed {
@@ -241,7 +241,7 @@ func TestDeferredBackgroundPropagatesTraceParent(t *testing.T) {
 	const parentTP = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "bg", `{"cmd":"sleep"}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "bg", `{"cmd":"sleep"}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"},
 		)
 		var rec spanRecorder

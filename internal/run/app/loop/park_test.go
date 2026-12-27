@@ -8,9 +8,8 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/runevent"
-
-	"github.com/cloudwego/eino/schema"
 
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -38,7 +37,7 @@ func deferring(kind tool.DeferKind) toolFunc {
 func TestParkOnQuestionThenResume(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("q", "ask", `{"q":"color?"}`)}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("q", "ask", `{"q":"color?"}`)}, stop: "tool_calls"})
 		h.tool("ask", asker, deferring(tool.DeferQuestion))
 		res := h.mustDrive(app.Parked)
 		key := domain.CallKey{Node: h.mem.Nodes()[1].ID}
@@ -68,7 +67,7 @@ func TestParkOnQuestionThenResume(t *testing.T) {
 func TestParkOnDelegation(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("d", "delegate", `{"task":"x"}`), call("r", "read", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("d", "delegate", `{"task":"x"}`), call("r", "read", "{}")}, stop: "tool_calls"})
 		h.tool("delegate", delegator, deferring(tool.DeferDelegation))
 		h.tool("read", idem, reply("file"))
 		res := h.mustDrive(app.Parked)
@@ -112,7 +111,7 @@ func TestParkedDelegationMovedToBackground(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t, turn{calls: []schema.ToolCall{call("d", "delegate", `{"task":"x"}`)}, stop: "tool_calls"})
+				h := newHarness(t, turn{calls: []llm.ToolCall{call("d", "delegate", `{"task":"x"}`)}, stop: "tool_calls"})
 				h.tool("delegate", delegator, deferring(tool.DeferDelegation))
 				h.mustDrive(app.Parked)
 				exec := domain.ExecOf("r1", domain.CallKey{Node: h.mem.Nodes()[1].ID})
@@ -157,7 +156,7 @@ func TestResumeWritesTheSettledQuestion(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t, turn{calls: []schema.ToolCall{call("q", "ask", `{"q":"color?"}`)}, stop: "tool_calls"})
+				h := newHarness(t, turn{calls: []llm.ToolCall{call("q", "ask", `{"q":"color?"}`)}, stop: "tool_calls"})
 				h.tool("ask", asker, deferring(tool.DeferQuestion))
 				h.mustDrive(app.Parked)
 				key := domain.CallKey{Node: h.mem.Nodes()[1].ID}
@@ -196,7 +195,7 @@ func TestResumeWritesTheSettledQuestion(t *testing.T) {
 func TestToolEventsBeforeResult(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("u", "use", "{}")}, stop: "tool_calls"}, turn{text: "ok", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("u", "use", "{}")}, stop: "tool_calls"}, turn{text: "ok", stop: "stop"})
 		mount, err := runevent.NewCustom(runevent.MachineMountName, runevent.MachineMount{MachineID: "m1"})
 		if err != nil {
 			t.Fatal(err)

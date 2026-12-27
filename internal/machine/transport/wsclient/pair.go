@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -77,7 +78,7 @@ func StartPair(ctx context.Context, hc *http.Client, server, clientVersion strin
 		return nil, err
 	}
 	pub := key.Public().(ed25519.PublicKey)
-	hostname, _ := os.Hostname()
+	hostname, _ := os.Hostname() // best-effort display metadata; empty hostname is accepted
 
 	var resp proto.PairStartResponse
 	if err := postJSON(ctx, httpClientOrDefault(hc), APIURL(server, proto.PathPairStart), proto.PairStartRequest{
@@ -219,11 +220,18 @@ func postJSON(ctx context.Context, hc *http.Client, url string, body, out any) e
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
+		var msg string
 		var e struct {
-			Error string `json:"error"`
+			Error   string `json:"error"`
+			Message string `json:"message"`
 		}
-		_ = json.Unmarshal(raw, &e) // best effort: a body that is not JSON leaves Msg empty and the error reads "HTTP <status>"
-		return &HTTPStatusError{Status: resp.StatusCode, Msg: e.Error}
+		if err := json.Unmarshal(raw, &e); err == nil {
+			msg = strings.TrimSpace(e.Message)
+			if msg == "" {
+				msg = strings.TrimSpace(e.Error)
+			}
+		}
+		return &HTTPStatusError{Status: resp.StatusCode, Msg: msg}
 	}
 	return json.Unmarshal(raw, out)
 }

@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -56,7 +55,7 @@ func TestPartialSkillListingUpdatesReadableSkillsAndKeepsUnresolvedFolded(t *tes
 				{Name: "beta", Description: "beta v1"},
 			}}
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 				turn{text: "run1 done", stop: "stop"},
 			)
 			h.catalog = cat
@@ -79,7 +78,7 @@ func TestPartialSkillListingUpdatesReadableSkillsAndKeepsUnresolvedFolded(t *tes
 			// resolved summaries) while beta stays unreadable: alpha is removed,
 			// beta remains folded.
 			cat.setPartialListErr(nil, []string{"beta"}, listErr)
-			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("next")})
+			h.mem.Seed(msg.Node{ID: "u2", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("next")})
 			h.model.turns = []turn{{text: "run2 done", stop: "stop"}}
 			if _, err := h.driveRun(t.Context(), "r2", false); err != nil {
 				t.Fatalf("driveRun r2: %v", err)
@@ -117,7 +116,7 @@ func TestLiveSkillsPropagatesContextCancellation(t *testing.T) {
 			skills: []wire.SkillSummary{{Name: "alpha", Description: "alpha v1"}},
 		}
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
 			turn{text: "round 2 must not run", stop: "stop"},
 		)
 		h.catalog = cat

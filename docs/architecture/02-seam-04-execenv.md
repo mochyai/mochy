@@ -63,6 +63,21 @@ type Provisioner interface {
 	AttachTerminal(ctx context.Context, ref Ref, t TermSpec) (Terminal, error)
 }
 
+// Driver 把提供方必填的 Provisioner 与可选的提供方级小接口显式打包在一起；
+// 不支持的可选能力留零值 nil，严禁靠运行期类型断言探测。
+type Driver struct {
+	Provisioner   Provisioner
+	Inventory     Inventory
+	Suspender     Suspender
+	VolumeCleaner VolumeCleaner
+	Dialer        Dialer
+	DaemonInfo    DaemonInfo
+	Deferrer      Deferrer
+}
+
+// Registry 按 Ref.Provider 持有各提供方的 Driver，统一提供 Open 与 DeferRelease。
+type Registry map[string]Driver
+
 type WorldKey string
 type Label string
 
@@ -80,6 +95,9 @@ type World interface {
 	Capabilities() Capabilities
 	FS() FS
 	Process() Process
+	// Browser 返回本世界的只读文件浏览扩展；不支持时返回 (nil, nil)。
+	// 带 ctx 使惰性 World 能在首次访问时完成打开与边界校验。
+	Browser(ctx context.Context) (Browser, error)
 	// Ref 返回能重新打开本世界的引用（D-int-24）。惰性 World 在首次 Ensure 成功前返回零值。
 	// 任一次 Process.Start 成功后，Ref 必须非零，且 Provisioner.Open(Ref()) 打开的是同一个世界。
 	// 不可寻址的 World（scratch）始终返回零值。
@@ -101,6 +119,18 @@ type FS interface {
 	Write(ctx context.Context, t Target, data []byte, g Guard) (Version, error)
 	Remove(ctx context.Context, t Target, g Guard) error
 	ReadDir(ctx context.Context, t Target) ([]Info, error)
+	Walk(ctx context.Context, t Target, spec WalkSpec) (WalkResult, error)
+	// Extensions 返回本 FS 支持的可选小接口集合（不支持的字段为 nil）。
+	// 惰性 FS 在此完成按需打开并按已打开世界的真实能力包装返回。
+	Extensions(ctx context.Context) (FSExtensions, error)
+}
+
+type FSExtensions struct {
+	Searcher    Searcher
+	Renamer     Renamer
+	Archiver    TreeArchiver
+	Extractor   TreeExtractor
+	BatchReader BatchReader
 }
 
 // Process 按 StartKey 寻址。进程的生命周期与调用方的 ctx 无关。
@@ -145,9 +175,11 @@ type Exit struct {
 const SealGrace = 2 * time.Second
 
 // Terminal 在对端断开时 Read 返回 io.EOF，Close 结束这个 PTY 会话。
+// Waiter 返回可选的退出码等待接口；不支持时返回 nil。
 type Terminal interface {
 	io.ReadWriteCloser
 	Resize(ctx context.Context, rows, cols uint16) error
+	Waiter() TerminalWaiter
 }
 
 var (
@@ -262,7 +294,7 @@ desktop 在本机执行也走 machine，没有 `execenv/local` 这种直通。�
 
 **environment**
 
-- 持有 `Worlds map[ProviderID]execenv.Provisioner`，按 `Ref.Provider` 挑提供方。
+- 持有 `Worlds`（`execenv.Registry`，即 `map[string]execenv.Driver`），按 `Ref.Provider` 挑提供方并直接读 `Driver` 字段判空（不靠类型断言）。
 - 沙箱和电脑都走这张表。不另设 Sandbox 端口，不另设 Label 版的 Ensure，也没有单独的 Handle 类型。machine 的 Machines 端口只留 Info 和 Paired（D-int-18）。
 - Ensure 时填上 `Spec.Owner` 和编进了 owner 的 Label。只存 (provider id, Ref)。
 - 只对自己 Ensure 出来的世界调 Destroy。
@@ -287,14 +319,15 @@ desktop 在本机执行也走 machine，没有 `execenv/local` 这种直通。�
 **host**（组合根，唯一负责把各部分接起来的地方）
 
 - 按部署形态构造提供方。
-- 维护一张 Provider id 到 `execenv.Provisioner` 的明确注册表，遇到不认识的 id 就报错。这张表就是 environment 的 Worlds map，host 也拿它满足 tools 的 Open 端口。
-- 为每个提供方写一句 `var _ execenv.Provisioner` 断言，再写 `var _ tools.Worlds = (execenv.Provisioner)(nil)`。签名一旦对不上，编译就失败。
+- 维护一张 Provider id 到 `execenv.Driver` 的明确注册表（`execenv.Registry`），遇到不认识的 id 就报错。这张表就是 environment 的 Worlds map，host 也拿它满足 tools 的 Open 和 Deferrer 端口。
+- 为每个提供方写一句 `var _ execenv.Provisioner` 断言，再写 `var _ tools.Worlds = (execenv.Registry)(nil)` 与 `var _ execenv.Deferrer = (execenv.Registry)(nil)`。签名一旦对不上，编译就失败。
 
 ```go
 // host 中的编译期断言
 var _ execenv.Provisioner = (*docker.Provisioner)(nil)
 var _ execenv.Provisioner = (*machine.Provisioner)(nil)
-var _ tools.Worlds = (execenv.Provisioner)(nil)
+var _ tools.Worlds = (execenv.Registry)(nil)
+var _ execenv.Deferrer = (execenv.Registry)(nil)
 ```
 
 ### 契约测试用例
@@ -308,7 +341,7 @@ machine 的工厂返回它对外提供的那个 Provisioner，并且走真实的
 
 **接口与作用域**
 
-- `ConsumerPortConformance`：编译期断言 docker、machine、fake 都满足 `execenv.Provisioner`，并且 `execenv.Provisioner` 满足 `tools.Worlds`。environment 直接持有 `map[ProviderID]execenv.Provisioner`，所以套件测的正是它实际调用的方法。
+- `ConsumerPortConformance`：编译期断言 docker、machine、fake 都满足 `execenv.Provisioner`，并且 `execenv.Registry` 满足 `tools.Worlds` 与 `execenv.Deferrer`。environment 直接持有 `execenv.Registry`（`map[string]execenv.Driver`），所以套件测的正是它实际调用的方法。
 - `EnsureOwnerMismatch`：用不拥有这台电脑或这份资源的 `Spec.Owner` 调 Ensure，返回 ErrNotFound，也不创建世界。
 - `EnsureIdempotentConcurrent`：两个 peer 上的 8 个 goroutine 用同一个 key 调 Ensure，拿到同一个 Ref，`List(label)` 只列出一个世界。
 - `ListScopedByLabel`：不同 owner 的 Label 各自 Ensure 后，List 只返回本 Label 下的 Ref。
