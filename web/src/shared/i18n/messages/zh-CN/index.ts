@@ -10,6 +10,7 @@ import { zhSettingsAgents } from './settingsAgents'
 import { zhSettingsChannels } from './settingsChannels'
 import { zhSettingsModels } from './settingsModels'
 import { zhTools } from './tools'
+import { zhWorkspaces } from './workspaces'
 
 type AssertDisjoint<
   T extends readonly Record<string, string>[],
@@ -37,6 +38,7 @@ const _assertUniqueKeys: AssertDisjoint<
     typeof zhChatSession,
     typeof zhChatUi,
     typeof zhTools,
+    typeof zhWorkspaces,
   ]
 > = true
 void _assertUniqueKeys
@@ -54,6 +56,7 @@ export const zhCN = {
   ...zhChatSession,
   ...zhChatUi,
   ...zhTools,
+  ...zhWorkspaces,
 } as const
 
 export type ZhMessages = typeof zhCN

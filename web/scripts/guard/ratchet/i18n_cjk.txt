@@ -19,17 +19,8 @@ src/components/environments/PairDeviceModal.vue 25
 src/components/environments/WorkspaceHeaderBar.vue 13
 src/components/environments/envDisplay.ts 20
 src/components/file-preview/FilePreviewPane.vue 15
-src/components/settings/features/FeaturesPage.vue 33
-src/components/settings/features/FeaturesRoutingPage.vue 7
-src/components/settings/features/pages.ts 3
-src/components/settings/search/ProviderKeyGroup.vue 6
-src/components/settings/search/WebSearchSettings.vue 20
-src/features/auth/composables/useAuth.ts 5
 src/features/cloud-space/composables/useCloudSpace.ts 1
 src/features/container-inspector/api/containerApi.ts 1
 src/features/container-inspector/stores/containerInspectorStore.ts 14
 src/features/container-inspector/types.ts 9
 src/features/file-preview/components/FileInspectorSheet.vue 12
-src/features/machines/components/DevicesView.vue 56
-src/features/machines/stores/machineStore.ts 22
-src/features/machines/utils/modelRequests.ts 3

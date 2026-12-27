@@ -27,6 +27,8 @@ const raw = {
   'notFound.title': 'Page not found',
   'notFound.body': 'Check the URL or return to the home page to continue.',
   'notFound.backHome': 'Back to Home',
+  'auth.checkStatusFailed': 'Unable to verify authentication status',
+  'auth.confirmLoginFailed': 'Failed to confirm sign-in status',
 } as const
 
 export const enAuth: ExactLocaleShape<typeof zhAuth, typeof raw> = raw

@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
+import { t } from '@/shared/i18n'
 import { isApiClientError, normalizeApiError } from '@/shared/api/errors'
 import {
   confirmPair as apiConfirmPair,
@@ -73,15 +74,16 @@ const emptyBranchEnv = (): BranchEnvState => ({
 
 const pairErrorMessage = (error: unknown, viaLink = false): string => {
   const e = normalizeApiError(error)
-  if (e.status === 404 && viaLink)
-    return '确认链接已失效（已使用或已过期），请在电脑上重新运行 mochy'
-  if (e.status === 404) return '配对码无效或已过期，请在电脑上重新运行 mochy'
-  if (e.status === 429) return '尝试过于频繁，请稍后再试'
-  return e.message || '请求失败，请重试'
+  if (e.status === 404 && viaLink) return t('devices.errLinkExpired')
+  if (e.status === 404) return t('devices.errCodeInvalid')
+  if (e.status === 429) return t('devices.errRateLimited')
+  return e.message || t('devices.errRequestFailed')
 }
 
 const actionErrorMessage = (error: unknown, fallback: string): string =>
-  isApiClientError(error) && error.message ? `${fallback}：${error.message}` : fallback
+  isApiClientError(error) && error.message
+    ? t('common.errorWithReason', { action: fallback, reason: error.message })
+    : fallback
 
 const payloadErrorCode = (error: unknown): string => {
   const cause = normalizeApiError(error).cause
@@ -93,15 +95,15 @@ const payloadErrorCode = (error: unknown): string => {
 const mountErrorMessage = (error: unknown): string => {
   const normalized = normalizeApiError(error)
   if (normalized.status === 403 && payloadErrorCode(error) === 'isolated_boundary_refused') {
-    return '隔离环境不支持挂载个人电脑'
+    return t('devices.errIsolatedRefused')
   }
   if (normalized.status === 403 || normalized.status === 404) {
-    return '无权在本会话使用该设备'
+    return t('devices.errNoPermission')
   }
   if (normalized.status === 409 && payloadErrorCode(error) === 'machine_revoked') {
-    return '该设备已撤销，无法使用'
+    return t('devices.errRevoked')
   }
-  return actionErrorMessage(error, '挂载失败')
+  return actionErrorMessage(error, t('devices.errMountFailed'))
 }
 
 export const useMachineStore = defineStore('machines', () => {
@@ -174,7 +176,8 @@ export const useMachineStore = defineStore('machines', () => {
       machines.value = data
       error.value = ''
     } catch (e) {
-      if (version === accountVersion) error.value = actionErrorMessage(e, '设备列表加载失败')
+      if (version === accountVersion)
+        error.value = actionErrorMessage(e, t('devices.errLoadListFailed'))
     } finally {
       if (version === accountVersion) {
         loading.value = false
@@ -200,7 +203,7 @@ export const useMachineStore = defineStore('machines', () => {
       hostError.value = ''
     } catch (e) {
       if (version !== hostVersion) return
-      hostError.value = actionErrorMessage(e, '本机信息加载失败')
+      hostError.value = actionErrorMessage(e, t('devices.errLoadHostFailed'))
     }
   }
 
@@ -230,7 +233,7 @@ export const useMachineStore = defineStore('machines', () => {
       error.value = ''
       return true
     } catch (e) {
-      error.value = actionErrorMessage(e, '重命名失败')
+      error.value = actionErrorMessage(e, t('devices.errRenameFailed'))
       return false
     }
   }
@@ -244,7 +247,7 @@ export const useMachineStore = defineStore('machines', () => {
       void loadDefault()
       return true
     } catch (e) {
-      error.value = actionErrorMessage(e, '撤销失败')
+      error.value = actionErrorMessage(e, t('devices.errRevokeFailed'))
       return false
     }
   }
@@ -276,7 +279,7 @@ export const useMachineStore = defineStore('machines', () => {
   const previewPair = async (code: string): Promise<boolean> => {
     pairToken.value = ''
     if (!isValidPairCode(code)) {
-      pairError.value = '配对码格式应为 XXXX-XXXX'
+      pairError.value = t('devices.errCodeFormat')
       return false
     }
     pairBusy.value = true
@@ -398,7 +401,7 @@ export const useMachineStore = defineStore('machines', () => {
       setMountError(threadId, '')
     } catch (e) {
       if (!isLatest(threadId, version)) return
-      setMountError(threadId, actionErrorMessage(e, '挂载状态读取失败'))
+      setMountError(threadId, actionErrorMessage(e, t('devices.errLoadMountFailed')))
     }
   }
 
@@ -479,7 +482,7 @@ export const useMachineStore = defineStore('machines', () => {
         if (mountSucceeded) {
           // The computer is already authorized on the server; keep it visible and reload the
           // authoritative branch snapshot while surfacing the separate focus error.
-          const focusErr = actionErrorMessage(e, '设备已挂载，但切换焦点失败')
+          const focusErr = actionErrorMessage(e, t('devices.errMountedFocusFailed'))
           branchEnvs.value[conversationId] = {
             ...prev,
             mountedMachineIds: nextIds,
@@ -529,7 +532,7 @@ export const useMachineStore = defineStore('machines', () => {
         branchEnvs.value[conversationId] = prev
         const last = mounts.value[conversationId]?.synced ?? ''
         mounts.value[conversationId] = { selected: last, synced: last }
-        setMountError(conversationId, actionErrorMessage(e, '移除设备失败'))
+        setMountError(conversationId, actionErrorMessage(e, t('devices.errUnmountMachineFailed')))
       }
       return false
     }
@@ -549,7 +552,7 @@ export const useMachineStore = defineStore('machines', () => {
       if (isLatest(conversationId, version)) {
         branchEnvs.value[conversationId] = prev
         if (normalizeApiError(e).code === 'sandbox_locked') sandboxDenied()
-        setMountError(conversationId, actionErrorMessage(e, '挂载环境失败'))
+        setMountError(conversationId, actionErrorMessage(e, t('devices.errMountWorldFailed')))
       }
       return false
     }
@@ -573,7 +576,7 @@ export const useMachineStore = defineStore('machines', () => {
     } catch (e) {
       if (isLatest(conversationId, version)) {
         branchEnvs.value[conversationId] = prev
-        setMountError(conversationId, actionErrorMessage(e, '移除环境失败'))
+        setMountError(conversationId, actionErrorMessage(e, t('devices.errUnmountWorldFailed')))
       }
       return false
     }
@@ -609,7 +612,7 @@ export const useMachineStore = defineStore('machines', () => {
         const last = mounts.value[conversationId]?.synced ?? ''
         mounts.value[conversationId] = { selected: last, synced: last }
         if (normalizeApiError(e).code === 'sandbox_locked') sandboxDenied()
-        setMountError(conversationId, actionErrorMessage(e, '切换焦点环境失败'))
+        setMountError(conversationId, actionErrorMessage(e, t('devices.errSwitchFocusFailed')))
       }
       return false
     }
@@ -646,7 +649,7 @@ export const useMachineStore = defineStore('machines', () => {
       if (isLatest(conversationId, version)) {
         branchEnvs.value[conversationId] = prev
         branchTrust.value[conversationId] = prev.envLocked ? 'isolated' : 'personal'
-        setMountError(conversationId, actionErrorMessage(e, '切换环境锁定失败'))
+        setMountError(conversationId, actionErrorMessage(e, t('devices.errToggleEnvLockFailed')))
       }
       return false
     }
@@ -720,7 +723,7 @@ export const useMachineStore = defineStore('machines', () => {
         defaultError.value = ''
       } catch (e) {
         if (version === defaultVersion)
-          defaultError.value = actionErrorMessage(e, '默认电脑读取失败')
+          defaultError.value = actionErrorMessage(e, t('devices.errLoadDefaultFailed'))
       } finally {
         if (version === defaultVersion) defaultLoad = null
       }
@@ -781,7 +784,7 @@ export const useMachineStore = defineStore('machines', () => {
   // What a mount control shows for a machine id: a paired device, or this
   // server's own host.
   const machineView = (id: string): { name: string; online: boolean } | undefined => {
-    if (id && id === hostId.value) return { name: '本机', online: true }
+    if (id && id === hostId.value) return { name: t('devices.thisDevice'), online: true }
     const m = machines.value.find((m) => m.id === id)
     return m && { name: m.name || m.hostname, online: m.online }
   }

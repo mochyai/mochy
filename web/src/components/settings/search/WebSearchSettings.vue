@@ -7,16 +7,18 @@
       <p v-if="loadError" role="alert" class="ms-error">{{ loadError }}</p>
       <span v-else role="status">
         <Loader2 :size="24" class="animate-spin text-ink-3" />
-        <span class="sr-only">读取中</span>
+        <span class="sr-only">{{ t('settings.search.loading') }}</span>
       </span>
     </div>
 
     <template v-else>
       <section class="ms-group" aria-labelledby="ws-method">
-        <div class="ms-group-head"><h3 id="ws-method" class="ms-group-title">搜索方式</h3></div>
+        <div class="ms-group-head">
+          <h3 id="ws-method" class="ms-group-title">{{ t('settings.search.methodTitle') }}</h3>
+        </div>
         <div class="ms-rows" role="radiogroup" aria-labelledby="ws-method" @keydown="rovingKey">
           <button
-            v-for="m in METHODS"
+            v-for="m in methods"
             :key="m.value"
             type="button"
             role="radio"
@@ -46,7 +48,9 @@
       </section>
 
       <section class="ms-group" aria-labelledby="ws-model">
-        <div class="ms-group-head"><h3 id="ws-model" class="ms-group-title">搜索模型</h3></div>
+        <div class="ms-group-head">
+          <h3 id="ws-model" class="ms-group-title">{{ t('settings.search.modelTitle') }}</h3>
+        </div>
         <fieldset
           class="min-w-0 transition-opacity"
           :class="method !== 'model' && 'opacity-50'"
@@ -77,12 +81,14 @@
               />
             </button>
           </div>
-          <p v-if="modelGone" class="ms-error mx-2 pt-2">指定的模型已删除，请重新选择。</p>
+          <p v-if="modelGone" class="ms-error mx-2 pt-2">
+            {{ t('settings.search.modelDeleted') }}
+          </p>
         </fieldset>
       </section>
 
       <ProviderKeyGroup
-        title="搜索提供商"
+        :title="t('settings.search.providerTitle')"
         :providers="settings.providers"
         :chosen="settings.provider"
         :keys="settings.keys"
@@ -93,10 +99,12 @@
       />
 
       <section class="ms-group" aria-labelledby="ws-fetch">
-        <div class="ms-group-head"><h3 id="ws-fetch" class="ms-group-title">抓取方式</h3></div>
+        <div class="ms-group-head">
+          <h3 id="ws-fetch" class="ms-group-title">{{ t('settings.search.fetchMethodTitle') }}</h3>
+        </div>
         <div class="ms-rows" role="radiogroup" aria-labelledby="ws-fetch" @keydown="rovingKey">
           <button
-            v-for="m in FETCH_METHODS"
+            v-for="m in fetchMethods"
             :key="m.value"
             type="button"
             role="radio"
@@ -126,7 +134,7 @@
       </section>
 
       <ProviderKeyGroup
-        title="抓取提供商"
+        :title="t('settings.search.fetchProvider')"
         :providers="settings.fetch_providers"
         :chosen="settings.fetch_provider"
         :keys="settings.keys"
@@ -144,6 +152,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Check, Loader2 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { useModelCatalogStore } from '@/features/provider'
 import {
   fetchSearchSettings,
@@ -158,16 +167,42 @@ import ProviderKeyGroup from './ProviderKeyGroup.vue'
 import { providerName } from './providers'
 import '../ui/settings.css'
 
-const METHODS: { value: SearchMethod; label: string; hint: string }[] = [
-  { value: 'auto', label: '自动', hint: '用部署配置的提供商，没有时用当前对话模型自带的搜索' },
-  { value: 'model', label: '模型搜索', hint: '由一个模型用它自带的搜索去搜' },
-  { value: 'provider', label: '搜索提供商', hint: '用你自己的 API Key 调用托管搜索服务' },
-]
-const FETCH_METHODS: { value: FetchMethod; label: string; hint: string }[] = [
-  { value: 'auto', label: '自动', hint: '用部署配置的抓取提供商，没有时由服务端直接抓取' },
-  { value: 'direct', label: '直接抓取', hint: '总由服务端直接抓取网页' },
-  { value: 'provider', label: '抓取提供商', hint: '用你自己的 API Key 调用托管抓取服务' },
-]
+const { t } = useI18n()
+
+const methods = computed<{ value: SearchMethod; label: string; hint: string }[]>(() => [
+  {
+    value: 'auto',
+    label: t('settings.search.methodAuto'),
+    hint: t('settings.search.methodAutoHint'),
+  },
+  {
+    value: 'model',
+    label: t('settings.search.methodModel'),
+    hint: t('settings.search.methodModelHint'),
+  },
+  {
+    value: 'provider',
+    label: t('settings.search.methodProvider'),
+    hint: t('settings.search.methodProviderHint'),
+  },
+])
+const fetchMethods = computed<{ value: FetchMethod; label: string; hint: string }[]>(() => [
+  {
+    value: 'auto',
+    label: t('settings.search.methodAuto'),
+    hint: t('settings.search.fetchAutoHint'),
+  },
+  {
+    value: 'direct',
+    label: t('settings.search.fetchDirect'),
+    hint: t('settings.search.fetchDirectHint'),
+  },
+  {
+    value: 'provider',
+    label: t('settings.search.fetchProvider'),
+    hint: t('settings.search.fetchProviderHint'),
+  },
+])
 
 const catalog = useModelCatalogStore()
 const settings = ref<SearchSettings | null>(null)
@@ -184,7 +219,7 @@ const fetchMethod = computed(() =>
 )
 
 const modelChoices = computed(() => [
-  { id: '', name: '当前对话的模型' },
+  { id: '', name: t('settings.search.currentChatModel') },
   ...catalog.models.map(({ id, name }) => ({ id, name })),
 ])
 const modelTabStop = computed(() =>
@@ -199,13 +234,17 @@ const modelGone = computed(
 )
 const deploymentNote = computed(() =>
   settings.value?.deployment
-    ? `部署默认：${providerName(settings.value.deployment)}`
-    : '部署未配置默认提供商，自动方式将使用当前对话模型自带的搜索'
+    ? t('settings.search.deploymentDefault', {
+        provider: providerName(settings.value.deployment),
+      })
+    : t('settings.search.deploymentSearchNone')
 )
 const fetchDeploymentNote = computed(() =>
   settings.value?.deployment_fetch
-    ? `部署默认：${providerName(settings.value.deployment_fetch)}`
-    : '部署未配置抓取提供商，自动方式将由服务端直接抓取'
+    ? t('settings.search.deploymentDefault', {
+        provider: providerName(settings.value.deployment_fetch),
+      })
+    : t('settings.search.deploymentFetchNone')
 )
 
 // One save at a time, each sending the whole choice: a choice moves once the server
@@ -232,7 +271,7 @@ async function save(
     })
     return true
   } catch (err) {
-    error.value = errorText('未能保存', err)
+    error.value = errorText(t('settings.search.saveFailed'), err)
     return false
   } finally {
     busy.value = false
@@ -267,7 +306,7 @@ onMounted(async () => {
   try {
     settings.value = await fetchSearchSettings()
   } catch (err) {
-    loadError.value = errorText('未能读取搜索设置', err)
+    loadError.value = errorText(t('settings.search.loadFailed'), err)
   }
 })
 </script>

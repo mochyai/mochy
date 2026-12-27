@@ -23,4 +23,6 @@ export const zhAuth = {
   'notFound.title': '页面不存在',
   'notFound.body': '请检查地址，或返回首页继续使用。',
   'notFound.backHome': '返回首页',
+  'auth.checkStatusFailed': '无法检查认证状态',
+  'auth.confirmLoginFailed': '登录状态确认失败',
 } as const
