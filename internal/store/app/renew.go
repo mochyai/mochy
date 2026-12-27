@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -168,10 +169,14 @@ func (p *process) renew() time.Duration {
 			p.livenessMetrics().IncStoreLivenessEvent("peer_expired")
 			slog.Info("store: a live holder expired or was marked dead", "holder", id.holder)
 		}
-		if let > 0 || gone {
+		if let > 0 || gone || p.pendingResync {
+			p.pendingResync = false
 			p.bus.Resync()
 		}
 		return p.next(first)
+	}
+	if let > 0 && errors.Is(err, store.ErrCommitUnknown) {
+		p.pendingResync = true
 	}
 	elapsed := time.Now().Round(0).Sub(p.renewed)
 	if elapsed >= p.ttl*2/3 {
@@ -253,6 +258,7 @@ func (p *process) register(ctx context.Context) (time.Duration, error) {
 		return time.Hour, nil
 	}
 	p.renewed = at
+	p.pendingResync = false
 	if p.see(peers) || prev != "" {
 		p.bus.Resync()
 	}

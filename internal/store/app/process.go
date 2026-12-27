@@ -49,9 +49,13 @@ type process struct {
 	exited chan struct{}
 	once   sync.Once
 	// renewed is the last confirmed renewal; peers the other live holders
-	// it read. Only the timer touches them.
-	renewed time.Time
-	peers   map[string]bool
+	// it read; pendingResync remembers a renewal that attempted Let but
+	// exited with an ambiguous error (e.g. ErrCommitUnknown) so the next
+	// confirmed renewal still publishes Resync even when Owned no longer
+	// lists the key. Only the timer touches them.
+	renewed       time.Time
+	peers         map[string]bool
+	pendingResync bool
 
 	// regMu serializes register and Retire DB transactions so Retire never
 	// returns before an in-flight register finishes (which could otherwise

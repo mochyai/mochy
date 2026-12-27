@@ -247,3 +247,58 @@ func TestRetireVsInFlightRegister(t *testing.T) {
 		}
 	}
 }
+
+// TestRenewPendingResyncAfterAmbiguousLet verifies that when a renewal executes
+// Let (releasing an unused lease) and COMMIT fails with ErrCommitUnknown after
+// landing on the DB, the next successful renewal (which sees let == 0 because
+// Owned no longer lists the released key) still publishes Resync.
+func TestRenewPendingResyncAfterAmbiguousLet(t *testing.T) {
+	f := newFixtureConfig(t, store.EngineSQLite, Config{MaxTxDuration: 5 * time.Second, LivenessTTL: 30 * time.Second})
+	// Seed an unheld lease owned by this process so renew() calls Let.
+	holder := f.db.Process().Holder()
+	_, err := f.leases.Acquire(nil, "orphan-key", holder, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.engine.mu.Lock()
+	f.engine.faults = []commitFault{{err: store.ErrCommitUnknown, apply: true}}
+	f.engine.mu.Unlock()
+	before := f.bus.resynced()
+	// First renew attempts Let (which succeeds in memory) then fails COMMIT.
+	_ = f.db.proc.renew()
+	if f.bus.resynced() != before {
+		t.Fatalf("resync published on failed renew commit: %d -> %d", before, f.bus.resynced())
+	}
+	// Second renew succeeds; Owned is now empty (let == 0), yet pendingResync
+	// must still publish Resync.
+	_ = f.db.proc.renew()
+	if got := f.bus.resynced(); got != before+1 {
+		t.Fatalf("resyncs after recovery renew = %d, want %d", got, before+1)
+	}
+	// Third renew with no new releases publishes no extra Resync.
+	_ = f.db.proc.renew()
+	if got := f.bus.resynced(); got != before+1 {
+		t.Fatalf("spurious resync after pendingResync cleared = %d, want %d", got, before+1)
+	}
+}
+
+// TestRegisterIdempotentAfterUnknownCommit verifies that retrying register()
+// for the same unregistered holder after an ErrCommitUnknown that landed on
+// the database succeeds cleanly without failing on a duplicate primary key.
+func TestRegisterIdempotentAfterUnknownCommit(t *testing.T) {
+	f := newFixtureConfig(t, store.EngineSQLite, Config{MaxTxDuration: 5 * time.Second, LivenessTTL: 30 * time.Second})
+	old := f.db.Process().Holder()
+	f.db.proc.selfStop(f.db.proc.cur, "test self-stop")
+	f.engine.mu.Lock()
+	f.engine.faults = []commitFault{{err: store.ErrCommitUnknown, apply: true}}
+	f.engine.mu.Unlock()
+	if _, err := f.db.proc.register(context.Background()); !errors.Is(err, store.ErrCommitUnknown) {
+		t.Fatalf("first register err = %v, want ErrCommitUnknown", err)
+	}
+	if _, err := f.db.proc.register(context.Background()); err != nil {
+		t.Fatalf("retry register after unknown commit = %v, want nil", err)
+	}
+	if !f.db.Process().Alive() || f.db.Process().Holder() == old {
+		t.Fatalf("process after re-register: alive=%v holder=%q (old=%q)", f.db.Process().Alive(), f.db.Process().Holder(), old)
+	}
+}
