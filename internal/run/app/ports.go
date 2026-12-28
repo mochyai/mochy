@@ -131,6 +131,9 @@ type AdmissionPlan struct {
 	// Mount is the mount change the request carries onto the run's
 	// branch, checked before the Tx; nil keeps the mount.
 	Mount *envapp.SendMount
+	// InitialEnv is the validated multi-mount and focus specification applied
+	// atomically when opening a brand-new conversation tree; nil otherwise.
+	InitialEnv *envapp.InitialBranchEnv
 	// Boundary is the explicit trust boundary to initialize on a new tree or
 	// propagate into a delegated child branch. Zero inherits the parent branch's
 	// boundary (or defaults to personal for a new tree).

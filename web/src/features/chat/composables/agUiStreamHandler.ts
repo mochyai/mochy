@@ -781,6 +781,8 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
           found.tc.awaitingResult = false
           found.tc.result = contentText(event.content)
           if (found.tc.name === 'Preview') recordPreviewClose(found.tc.result)
+          const envFocus = customGuards.parseEnvironmentToolFocus(found.tc.name, found.tc.result)
+          if (envFocus) config.onEnvironmentFocus?.(envFocus)
           found.tc.status = 'done'
         }
         showToolResult(

@@ -15,6 +15,7 @@ import {
 import { useEventListener } from '@/shared/composables/useEventListener'
 import { useFollowHeight } from '@/shared/ui/useFollowHeight'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
+import { useContainerInspectorStore } from '@/features/container-inspector'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { useConversationMount } from './conversationMount'
 import type { DraftConfig, ToolOption, WorkMode } from '@/features/agent/sessionTypes'
@@ -35,6 +36,7 @@ const props = defineProps<{
   compacting?: boolean
   canShare: boolean
   conversationId?: string | null
+  draftKey?: string | null
   mode: WorkMode
   tools: ToolOption[]
   skills: { name: string; description: string }[]
@@ -69,11 +71,22 @@ const emit = defineEmits<{
 }>()
 
 const machines = useMachineStore()
+const containerStore = useContainerInspectorStore()
 const capabilities = useCapabilitiesStore()
 const lockOverride = () => Boolean(props.envLocked ?? props.isolated)
-const { isNew, envLocked, mounted, focusLabel, mountedCount, setLocked } = useConversationMount(
+const {
+  isNew,
+  envLocked,
+  focusedMachine,
+  mounted,
+  mountedWorlds,
+  focusLabel,
+  mountedCount,
+  setLocked,
+} = useConversationMount(
   () => props.conversationId,
-  lockOverride
+  lockOverride,
+  () => props.draftKey
 )
 const presetLockActive = computed(() => Boolean(props.presetLocked ?? props.presetIsolated))
 const lockBusy = ref(false)
@@ -108,11 +121,18 @@ async function handleToggleLock() {
   }
 }
 
+const hasMultipleWorkspaces = computed(
+  () =>
+    !machines.sandboxLocked &&
+    (containerStore.persistentWorkspaces.length > 1 || mountedWorlds.value.length > 1)
+)
+
 const envTileNote = computed(() => {
   if (
     !machines.loaded ||
     machines.sandbox === null ||
     machines.choosesMount ||
+    hasMultipleWorkspaces.value ||
     machines.sandboxLocked
   )
     return undefined
@@ -128,6 +148,10 @@ const envTileValue = computed(() => {
   return base
 })
 
+const tileMachine = computed(
+  () => focusedMachine.value ?? (!machines.sandbox ? mounted.value : undefined)
+)
+
 const sessionFiles = computed(() => props.files ?? [])
 const activeFileCount = computed(() => sessionFiles.value.filter((file) => !file.deleted).length)
 
@@ -138,7 +162,11 @@ const tiles = computed(() => ({
     value: envTileValue.value,
     note: envTileNote.value,
     on: !!mounted.value || mountedCount.value > 0,
-    lamp: mounted.value ? (mounted.value.online ? ('ok' as const) : ('off' as const)) : undefined,
+    lamp: tileMachine.value
+      ? tileMachine.value.online
+        ? ('ok' as const)
+        : ('off' as const)
+      : undefined,
   },
   lock: {
     icon: Lock,
@@ -195,6 +223,7 @@ const tiles = computed(() => ({
 const sectionProps = computed(() => ({
   draft: props.draft,
   conversationId: props.conversationId,
+  draftKey: props.draftKey,
   tools: props.tools,
   skills: props.skills,
   usage: props.usage,
@@ -256,6 +285,23 @@ watch(quickIdle, (idle) => {
     page.value = null
   }
 })
+
+watch(
+  [() => props.open, () => capabilities.sandboxes.length, () => machines.choosesMount],
+  ([open, sandboxCount, choosesMount]) => {
+    if (
+      open &&
+      sandboxCount > 0 &&
+      !choosesMount &&
+      !machines.sandboxLocked &&
+      !containerStore.containers.length &&
+      !containerStore.isLoading
+    ) {
+      void containerStore.loadContainers()
+    }
+  },
+  { immediate: true }
+)
 
 watch(
   () => props.open,

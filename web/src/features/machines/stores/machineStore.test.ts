@@ -15,6 +15,9 @@ const api = vi.hoisted(() => ({
   fetchSessionMachine: vi.fn(),
   lastBranchEnvironment: vi.fn(),
   putSessionMachine: vi.fn(),
+  mountBranchEnvironment: vi.fn(),
+  unmountBranchMachine: vi.fn(),
+  putBranchFocus: vi.fn(),
   fetchDefaultMachine: vi.fn(),
   putDefaultMachine: vi.fn(),
   fetchHostMachine: vi.fn(),
@@ -870,6 +873,153 @@ describe('useMachineStore', () => {
       api.fetchDefaultMachine.mockResolvedValue({ machineId: 'm-2', hostId: 'host-1' })
       await store.ensureDefaultLoaded()
       expect(store.defaultMachineId).toBe('m-2')
+    })
+  })
+
+  describe('multi-mount focus preservation & live server focus sync', () => {
+    it('keeps active focus when mounting a second computer and auto-focuses only when unfocused and online', async () => {
+      api.fetchMachines.mockResolvedValue([
+        machine({ id: 'm-1', name: 'MacBook', online: true }),
+        machine({ id: 'm-2', name: 'Desktop', online: true }),
+        machine({ id: 'm-off', name: 'OfflineBox', online: false }),
+      ])
+      api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: false })
+      api.fetchSessionMachine.mockResolvedValue('')
+      api.mountBranchEnvironment.mockResolvedValue(undefined)
+      api.putBranchFocus.mockResolvedValue(undefined)
+
+      const store = useMachineStore()
+      await store.load()
+      await store.loadDefault()
+      await store.loadMount('b-1')
+
+      // No sandbox and no focus: mounting an offline computer authorizes it without taking focus.
+      await expect(store.mountMachine('b-1', 'm-off')).resolves.toBe(true)
+      expect(api.mountBranchEnvironment).toHaveBeenCalledWith('b-1', { machine_id: 'm-off' })
+      expect(api.putBranchFocus).not.toHaveBeenCalled()
+      expect(store.branchEnvOf('b-1').focusMachineId).toBe('')
+      expect(store.branchEnvOf('b-1').mountedMachineIds).toEqual(['m-off'])
+
+      // Still unfocused: mounting an online computer auto-focuses it.
+      await expect(store.mountMachine('b-1', 'm-1')).resolves.toBe(true)
+      expect(api.putBranchFocus).toHaveBeenCalledWith('b-1', { kind: 'machine', machine_id: 'm-1' })
+      expect(store.branchEnvOf('b-1').focusMachineId).toBe('m-1')
+
+      // Already focused on m-1: mounting m-2 preserves focus on m-1.
+      api.putBranchFocus.mockClear()
+      await expect(store.mountMachine('b-1', 'm-2')).resolves.toBe(true)
+      expect(api.putBranchFocus).not.toHaveBeenCalled()
+      expect(store.branchEnvOf('b-1').focusMachineId).toBe('m-1')
+      expect(store.branchEnvOf('b-1').mountedMachineIds).toEqual(['m-off', 'm-1', 'm-2'])
+    })
+
+    it('never leaks an empty pendingMount while switchFocus to sandbox is in flight', async () => {
+      let resolveFocus!: () => void
+      api.fetchSessionMachine.mockResolvedValue('m-1')
+      api.putBranchFocus.mockReturnValueOnce(
+        new Promise<void>((r) => {
+          resolveFocus = r
+        })
+      )
+      const store = useMachineStore()
+      await store.loadMount('b-focus')
+      const switching = store.switchFocus('b-focus', { kind: 'sandbox' })
+      expect(store.pendingMount('b-focus')).toBeUndefined()
+      resolveFocus()
+      await switching
+      expect(store.pendingMount('b-focus')).toBeUndefined()
+    })
+
+    it('updates live focus immediately on applyServerFocus for machine and workspace hops', async () => {
+      api.fetchSessionMachine.mockResolvedValue('m-1')
+      const store = useMachineStore()
+      await store.loadMount('b-live')
+
+      store.applyServerFocus('b-live', { kind: 'machine', machineId: 'm-2' })
+      expect(store.branchEnvOf('b-live').focusMachineId).toBe('m-2')
+      expect(store.branchEnvOf('b-live').mountedMachineIds).toContain('m-2')
+
+      store.applyServerFocus('b-live', { kind: 'sandbox', worldId: 'w-1', name: '工作区' })
+      expect(store.branchEnvOf('b-live').focusMachineId).toBe('')
+      expect(store.branchEnvOf('b-live').focusWorldId).toBe('w-1')
+      expect(store.branchEnvOf('b-live').focusName).toBe('工作区')
+    })
+
+    it('skips offline computers on draft unmount fallback and auto-focuses first workspace replacing base sandbox', async () => {
+      api.fetchMachines.mockResolvedValue([
+        machine({ id: 'm-1', name: 'MacBook', online: true }),
+        machine({ id: 'm-off', name: 'OfflineBox', online: false }),
+        machine({ id: 'm-2', name: 'Desktop', online: true }),
+      ])
+      api.fetchDefaultMachine.mockResolvedValue({ machineId: 'm-1', hostId: '', sandbox: true })
+
+      const store = useMachineStore()
+      await store.load()
+      await store.loadDefault()
+
+      // Draft A: default m-1 focused; mount offline m-off then online m-2; unmount m-1 -> skips m-off, focuses m-2.
+      store.mountDraftMachine('draft-a', 'm-off')
+      store.mountDraftMachine('draft-a', 'm-2')
+      store.unmountDraftMachine('draft-a', 'm-1')
+      expect(store.draftEnvOf('draft-a').focusMachineId).toBe('m-2')
+      expect(store.draftEnvOf('draft-a').mountedMachineIds).toEqual(['m-off', 'm-2'])
+
+      // Draft B stays isolated from Draft A: unmount m-1 so implicit base_sandbox is active, then mount workspace -> auto-focuses workspace.
+      store.unmountDraftMachine('draft-b', 'm-1')
+      expect(store.draftEnvOf('draft-b').focusMachineId).toBe('')
+      expect(store.draftEnvOf('draft-b').focusWorldId).toBe('')
+      store.mountDraftWorld('draft-b', { world_id: 'w-1', name: 'Proj' })
+      expect(store.draftEnvOf('draft-b').focusWorldId).toBe('w-1')
+      expect(store.draftEnvOf('draft-b').focusName).toBe('Proj')
+      expect(store.draftEnvOf('draft-a').focusMachineId).toBe('m-2')
+
+      // Resetting Draft A does not affect Draft B.
+      store.resetDraftEnv('draft-a')
+      expect(store.draftEnvOf('draft-a').focusMachineId).toBe('m-1')
+      expect(store.draftEnvOf('draft-b').focusWorldId).toBe('w-1')
+    })
+
+    it('keeps offline default mounted without focusing it and clears stale focusName on switchFocus', async () => {
+      api.fetchMachines.mockResolvedValue([
+        machine({ id: 'm-off', name: 'OfflineBox', online: false }),
+        machine({ id: 'm-on', name: 'OnlineBox', online: true }),
+      ])
+      api.fetchDefaultMachine.mockResolvedValue({ machineId: 'm-off', hostId: '', sandbox: false })
+      api.fetchSessionMachine.mockResolvedValue('')
+      api.putBranchFocus.mockResolvedValue(undefined)
+
+      const store = useMachineStore()
+      await store.load()
+      await store.loadDefault()
+
+      // Offline default stays pre-authorized but unfocused so mounting an online computer takes focus.
+      expect(store.draftEnvOf('draft-off').mountedMachineIds).toEqual(['m-off'])
+      expect(store.draftEnvOf('draft-off').focusMachineId).toBe('')
+      expect(store.pendingInitialEnvironment('draft-off', false)).toEqual({
+        machine_ids: ['m-off'],
+        focus: { kind: 'none' },
+      })
+      store.mountDraftMachine('draft-off', 'm-on')
+      expect(store.draftEnvOf('draft-off').focusMachineId).toBe('m-on')
+
+      // Manual workspace switch replaces stale focusName.
+      await store.loadMount('b-name')
+      store.branchEnvs['b-name'] = {
+        envLocked: false,
+        focusKind: 'sandbox',
+        focusMachineId: '',
+        focusEnvironmentId: '',
+        focusWorldId: 'w-1',
+        focusName: 'Workspace A',
+        mountedMachineIds: [],
+        mountedWorlds: [
+          { world_id: 'w-1', name: 'Workspace A' },
+          { world_id: 'w-2', name: 'Workspace B' },
+        ],
+      }
+      await store.switchFocus('b-name', { kind: 'sandbox', world_id: 'w-2' })
+      expect(store.branchEnvOf('b-name').focusWorldId).toBe('w-2')
+      expect(store.branchEnvOf('b-name').focusName).toBe('Workspace B')
     })
   })
 })

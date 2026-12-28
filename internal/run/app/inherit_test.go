@@ -196,3 +196,37 @@ func TestQueuedTurnRetainsMountIntentOnWake(t *testing.T) {
 		}
 	})
 }
+
+func TestNewTreeAppliesInitialMultiMountAndFocus(t *testing.T) {
+	t.Parallel()
+	one(t, func(t *testing.T, d fx) {
+		p := plan(t, "k-init-multi", rundomain.NewTree(), "t-init-multi", "b-init-multi")
+		p.InitialEnv = &envapp.InitialBranchEnv{
+			Machines: []envdomain.MachineInfo{
+				{Machine: "m1", Owner: owner},
+				{Machine: "m2", Owner: owner},
+			},
+			Unmounted:    []kernel.MachineID{"m-default"},
+			FocusMachine: "m1",
+		}
+		if _, err := d.Stores.Admit(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		e := env(t, d, p.Branch)
+		if !e.Mounted("m1") || !e.Mounted("m2") || e.Focus().Machine != "m1" || !e.WasUnmounted("m-default") {
+			t.Fatalf("new tree initial env = %+v, want m1+m2 mounted, focus=m1, unmounted=[m-default]", e.Snapshot())
+		}
+
+		// Locked new tree also preserves explicit manual initial mounts and focus.
+		locked := plan(t, "k-init-locked", rundomain.NewTree(), "t-init-locked", "b-init-locked")
+		locked.Boundary = envdomain.IsolatedBoundary("lock-t-init-locked")
+		locked.InitialEnv = p.InitialEnv
+		if _, err := d.Stores.Admit(ctx, locked); err != nil {
+			t.Fatal(err)
+		}
+		le := env(t, d, locked.Branch)
+		if !le.EnvLocked() || !le.Mounted("m1") || !le.Mounted("m2") || le.Focus().Machine != "m1" {
+			t.Fatalf("locked new tree initial env = %+v", le.Snapshot())
+		}
+	})
+}

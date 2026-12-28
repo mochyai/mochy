@@ -920,6 +920,7 @@ function manageFromPanel() {
           <SessionCapsule
             :active="configurationActive"
             :conversation-id="conversationId"
+            :draft-key="draftKey"
             :running="resources.running.value.length"
             :env-locked="effectiveEnvLocked"
             :open="panelOpen"
@@ -1078,6 +1079,7 @@ function manageFromPanel() {
       :can-share="canShare"
       :open="panelOpen"
       :conversation-id="conversationId"
+      :draft-key="draftKey"
       :mode="mode"
       :tools="tools"
       :skills="skills"

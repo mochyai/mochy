@@ -262,3 +262,25 @@ func TestSetEnvLockedPreservesPersistedIsolatedBoundary(t *testing.T) {
 		t.Fatalf("live unlock on synthetic lock boundary = locked=%v boundary=%+v", pers.EnvLocked(), pers.Boundary())
 	}
 }
+
+func TestRecordUnmountedSuppressesAutoDefaultUntilRemounted(t *testing.T) {
+	e := NewBranchEnv("b-init", "o1", "t1")
+	if !e.AllowsAutoDefault("m1") {
+		t.Fatal("fresh branch should allow auto default")
+	}
+	if !e.RecordUnmounted("m1") {
+		t.Fatal("RecordUnmounted(m1) = false, want true")
+	}
+	if e.RecordUnmounted("m1") {
+		t.Fatal("second RecordUnmounted(m1) = true, want false")
+	}
+	if e.AllowsAutoDefault("m1") {
+		t.Fatal("explicitly unmounted machine must not allow auto default")
+	}
+	if changed, err := e.AttachApproved(mine("m1"), t0); !changed || err != nil {
+		t.Fatalf("AttachApproved(m1) = %v, %v", changed, err)
+	}
+	if e.WasUnmounted("m1") || !e.AllowsAutoDefault("m1") {
+		t.Fatal("AttachApproved must clear WasUnmounted record")
+	}
+}
