@@ -255,10 +255,9 @@ private fun MountedEnvironmentRow(
                 MochyText(text = sub, style = MochyTheme.typography.meta, color = if (row.focused) tokens.ink2 else tokens.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (row.focused) MochyHugeicon(name = MochyIconName.Check, tint = tokens.accentInk, size = 14.dp)
         if (row.removable) {
             MochyIconButton(onClick = onUnmount, contentDescription = "移除挂载", size = MochyIconButtonSize.Sm, enabled = canRemove) {
-                MochyHugeicon(name = MochyIconName.X, tint = tokens.ink2, size = 14.dp)
+                MochyHugeicon(name = MochyIconName.X, tint = tokens.ink3, size = 14.dp)
             }
         }
     }
