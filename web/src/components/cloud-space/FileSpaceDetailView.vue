@@ -36,6 +36,7 @@ import { useFileSpaceActions } from './useFileSpaceActions'
 import {
   bumpFileSpaceTree,
   fileSpaceShowHidden,
+  formatSpaceUploadProgress,
   formatSpaceUri,
   getAgentSpaceKind,
   isHiddenSpacePath,
@@ -143,11 +144,7 @@ const handleUploadComplete = async () => {
 }
 
 const { isUploading, progress, uploadItems } = useFolderUpload(handleUploadComplete)
-const uploadSummary = computed(() => {
-  const done = progress.uploaded + progress.skipped + progress.failed
-  const pct = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0
-  return { done, total: progress.total, pct }
-})
+const uploadSummary = computed(() => formatSpaceUploadProgress(progress))
 
 const goingUp = ref(false)
 watch(
@@ -373,11 +370,19 @@ onBeforeUnmount(() => {
       />
 
       <div v-if="isUploading" class="mb-2 rounded-lg bg-fill-1 px-3 py-2" role="status">
-        <div class="flex items-center justify-between text-xs text-ink">
-          <span>正在上传 {{ uploadSummary.done }}/{{ uploadSummary.total }}</span>
-          <span class="tabular-nums text-ink-2">{{ uploadSummary.pct }}%</span>
+        <div class="flex items-center justify-between gap-2 text-xs text-ink">
+          <span class="min-w-0 truncate tabular-nums">{{ uploadSummary.label }}</span>
+          <span class="shrink-0 tabular-nums text-ink-2">{{ uploadSummary.pct }}%</span>
         </div>
-        <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-fill-2">
+        <div
+          class="mt-1.5 h-1 overflow-hidden rounded-full bg-fill-2"
+          role="progressbar"
+          aria-label="文件上传进度"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="uploadSummary.pct"
+          :aria-valuetext="uploadSummary.label"
+        >
           <div
             class="h-full rounded-full bg-accent-color"
             :style="{ width: `${uploadSummary.pct}%` }"

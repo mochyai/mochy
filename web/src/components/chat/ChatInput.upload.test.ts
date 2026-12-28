@@ -2,8 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatInput from './ChatInput.vue'
 import ChatNotice from './ChatNotice.vue'
-import type { UploadOptions } from '@/shared/api/fileUploadApi'
-import type { UploadResult } from '@/shared/composables/useFileUpload'
+import type { UploadFileOptions, UploadResult } from '@/shared/composables/useFileUpload'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { useDraftStore } from '@/features/chat/stores/draftStore'
 
@@ -12,7 +11,7 @@ vi.mock('@/shared/composables/useFileUpload', () => ({ uploadFileToS3: upload })
 
 interface Attempt {
   file: File
-  options: UploadOptions
+  options: UploadFileOptions
   resolve: (result: UploadResult) => void
   reject: (error: Error) => void
 }
@@ -33,7 +32,7 @@ beforeEach(() => {
     }
   )
   upload.mockImplementation(
-    (file: File, _path: string, _filename: string, options: UploadOptions) =>
+    (file: File, _path: string, _filename: string, options: UploadFileOptions) =>
       new Promise<UploadResult>((resolve, reject) => {
         attempts.push({ file, options, resolve, reject })
         options.signal?.addEventListener('abort', () =>

@@ -15,7 +15,8 @@ export interface UploadResult {
   method: 'direct' | 'proxy'
 }
 
-export interface UploadFileOptions extends UploadOptions {
+export interface UploadFileOptions extends Omit<UploadOptions, 'onProgress'> {
+  onProgress?: (percent: number | null) => void
   /** Compute and declare size + sha256 + idem_key for single-entity attachment uploads. */
   measured?: boolean
 }
@@ -48,6 +49,10 @@ export async function uploadFileToS3(
   const name = filename || file.name
   const contentType = file.type || 'application/octet-stream'
   const idemKey = options.idemKey ?? (options.measured ? randomUUID() : undefined)
+  const onWireProgress: UploadOptions['onProgress'] = options.onProgress
+    ? (loaded, total) =>
+        options.onProgress?.(total ? Math.min(100, Math.floor((loaded / total) * 100)) : null)
+    : undefined
   let stage: 'presign' | 'put' | 'commit' = 'presign'
   options.onProgress?.(0)
   try {
@@ -69,6 +74,7 @@ export async function uploadFileToS3(
       stage = 'put'
       await uploadToPresignedUrl(uploadUrl, file, contentType, {
         ...options,
+        onProgress: onWireProgress,
         headers: signed.headers,
         staged: true,
       })
@@ -98,7 +104,11 @@ export async function uploadFileToS3(
   // PUT response was lost, only return the proxy key and let the stage expire.
   options.onProgress?.(0)
   options.signal?.throwIfAborted()
-  const res = await uploadViaBackendProxy(file, path, name, { ...options, idemKey })
+  const res = await uploadViaBackendProxy(file, path, name, {
+    ...options,
+    onProgress: onWireProgress,
+    idemKey,
+  })
   const s3Key = res.s3_key || res.object_id || ''
   return { s3Key, ...(res.object_id ? { objectId: res.object_id } : {}), method: 'proxy' }
 }

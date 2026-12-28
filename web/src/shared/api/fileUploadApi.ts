@@ -4,7 +4,7 @@ import { requestWithPolicy } from './request'
 import { transportAdapter } from './transport'
 
 export interface UploadOptions {
-  onProgress?: (percent: number | null) => void
+  onProgress?: (loaded: number, total?: number) => void
   signal?: AbortSignal
   headers?: Record<string, string>
   idemKey?: string
@@ -17,10 +17,7 @@ export interface PresignUploadMeta {
 }
 
 const reportProgress = (onProgress: UploadOptions['onProgress']) =>
-  onProgress
-    ? ({ loaded, total }: AxiosProgressEvent) =>
-        onProgress(total ? Math.min(100, Math.floor((loaded / total) * 100)) : null)
-    : undefined
+  onProgress ? ({ loaded, total }: AxiosProgressEvent) => onProgress(loaded, total) : undefined
 
 // Server uploads and the wait for storage to acknowledge the last byte.
 export const UPLOAD_IDLE_MS = 120_000

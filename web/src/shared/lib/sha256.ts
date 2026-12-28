@@ -95,7 +95,7 @@ export function sha256Hex(input: string): string {
 }
 
 // Blob.arrayBuffer is missing from older WebKit and from jsdom; FileReader reads the same bytes.
-function readBuffer(file: Blob): Promise<ArrayBuffer> {
+export function readBlobBuffer(file: Blob): Promise<ArrayBuffer> {
   if (typeof file.arrayBuffer === 'function') return file.arrayBuffer()
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -106,7 +106,7 @@ function readBuffer(file: Blob): Promise<ArrayBuffer> {
 }
 
 export async function sha256File(file: Blob): Promise<string> {
-  const buffer = await readBuffer(file)
+  const buffer = await readBlobBuffer(file)
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     try {
       const digest = await crypto.subtle.digest('SHA-256', buffer)

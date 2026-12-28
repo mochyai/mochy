@@ -15,7 +15,7 @@ import type { CloudFile } from '@/features/cloud-space'
 import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
 import { filePreviewIcon } from '@/features/file-preview'
 import { useUploadTitle } from './useUploadTitle'
-import { isHiddenSegment } from './fileSpaceState'
+import { formatSpaceBytes, isHiddenSegment } from './fileSpaceState'
 
 const props = defineProps<{
   entry: CloudFile
@@ -71,14 +71,9 @@ const iconClass = computed(() => {
   return 'text-ink-2'
 })
 
-const formattedSize = computed(() => {
-  if (props.entry.is_dir) return '—'
-  const bytes = props.entry.size
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
-})
+const formattedSize = computed(() =>
+  props.entry.is_dir ? '—' : formatSpaceBytes(props.entry.size)
+)
 
 const formattedDate = computed(() => {
   if (!props.entry.created_at) return ''
