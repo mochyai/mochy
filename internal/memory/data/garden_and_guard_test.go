@@ -12,13 +12,13 @@ import (
 
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
-	"github.com/mochyai/mochy/internal/inject"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	runapp "github.com/mochyai/mochy/internal/run/app"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
@@ -33,8 +33,11 @@ func gardenStateOf(f *fx) domain.GardenState {
 	f.t.Helper()
 	var gs domain.GardenState
 	f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-		var err error
-		gs, err = r.V2.GetGardenState(f.owner, domain.DefaultScopeID)
+		ep, err := r.V2.GetResetEpoch(f.owner, domain.DefaultScopeID)
+		if err != nil {
+			return err
+		}
+		gs, err = r.V2.GetGardenState(f.owner, domain.DefaultScopeID, ep)
 		return err
 	})
 	return gs
@@ -154,7 +157,7 @@ func TestBackgroundCardWriteGuard(t *testing.T) {
 		// 1. Cloud: background maintenance policy enforces the write guard.
 		cloudCard := domain.CloudRoot + "/" + domain.GlobalCardsPrefix + "big.md"
 		cloudOther := "notes/other.md"
-		bgCloudPol, err := l.svc.ResolvePathPolicy(l.ctx(), toolrt.PathPolicyReq{
+		bgCloudPol, err := resolvePolicy(l.ctx(), l.svc, loopapp.RunScopeReq{
 			Owner: l.owner, Run: "r-bg", Hidden: true,
 			SourceKind: string(agentdomain.RefBuiltin), SourceID: rundomain.MaintenancePresetID,
 		})
@@ -166,12 +169,11 @@ func TestBackgroundCardWriteGuard(t *testing.T) {
 		// WorldKey == "" and matching LocalInstall keys, while ignoring remote
 		// machine keys. Foreground Commit still rejects WorldKey == "" / remote.
 		localRoot := filepath.Join(t.TempDir(), "memories")
-		localCloud, err := memorydata.NewLocal(localRoot)
-		must(t, "NewLocal", err)
+		localCloud := newTestLocalTree(t, db, localRoot)
 		const install = machinedomain.InstallID("inst-guard")
 		localSvc := app.New(l.cfg, func() app.Deps {
 			d := l.deps()
-			d.Cloud = localCloud
+			d.Tree = localCloud
 			d.LocalInstall = install
 			return d
 		}())
@@ -179,7 +181,7 @@ func TestBackgroundCardWriteGuard(t *testing.T) {
 		remoteKey := machinedomain.WorldKeyPrefix(l.owner, "remote-box") + "w/1"
 		localCard := filepath.Join(localRoot, "sections", "work", "cards", "big.md")
 		localOther := filepath.Join(localRoot, "sections", "work", "notes.txt")
-		bgLocalPol, err := localSvc.ResolvePathPolicy(l.ctx(), toolrt.PathPolicyReq{
+		bgLocalPol, err := resolvePolicy(l.ctx(), localSvc, loopapp.RunScopeReq{
 			Owner: l.owner, Run: "r-bg-local", Hidden: true,
 			SourceKind: string(agentdomain.RefBuiltin), SourceID: rundomain.MaintenancePresetID,
 		})
@@ -191,42 +193,43 @@ func TestBackgroundCardWriteGuard(t *testing.T) {
 		}); err != nil || warn != "" {
 			t.Fatalf("remote world bg: got (%q, %v), want empty/nil", warn, err)
 		}
-		fgLocalPol, err := localSvc.ResolvePathPolicy(l.ctx(), toolrt.PathPolicyReq{Owner: l.owner, Run: "r-fg-local"})
+		fgLocalPol, err := resolvePolicy(l.ctx(), localSvc, loopapp.RunScopeReq{Owner: l.owner, Run: "r-fg-local"})
 		must(t, "ResolvePathPolicy local fg", err)
-		if fgLocalPol.ValidateWrite != nil {
-			t.Fatal("desktop foreground ValidateWrite must be nil")
+		if fgLocalPol.ValidateWrite == nil {
+			t.Fatal("desktop foreground ValidateWrite must be non-nil")
 		}
 		for _, nonLocalKey := range []string{"", remoteKey} {
-			must(t, "fg non-local Commit", fgLocalPol.Commit(l.ctx(), nil, toolrt.WriteCommit{
+			fgLocalPol.NotifyWrite(l.ctx(), toolrt.WriteCommit{
 				Space: toolrt.PathSpaceWorld, WorldKey: nonLocalKey, Target: localCard,
-			}, func() error { return nil }))
+			})
 		}
 		if len(l.live(app.KindRefresh)) != 0 {
 			t.Fatalf("desktop foreground empty/remote world key unexpectedly enqueued refresh: %d", len(l.live(app.KindRefresh)))
 		}
 
-		// 3. Foreground policy does NOT block >16 KiB card writes, and
-		// KindRefresh schedules 1h urgent Garden.
-		fgPol, err := l.svc.ResolvePathPolicy(l.ctx(), toolrt.PathPolicyReq{Owner: l.owner, Run: "r-fg"})
+		// 3. Foreground policy validates card writes uniformly, and
+		// KindRefresh schedules 1h urgent Garden for oversized existing cards.
+		fgPol, err := resolvePolicy(l.ctx(), l.svc, loopapp.RunScopeReq{Owner: l.owner, Run: "r-fg"})
 		must(t, "ResolvePathPolicy fg", err)
-		if fgPol.ValidateWrite != nil {
-			t.Fatalf("foreground ValidateWrite must be nil")
+		if fgPol.ValidateWrite == nil {
+			t.Fatalf("foreground ValidateWrite must be non-nil")
 		}
-		if warn, err := fgPol.CheckWriteContent(l.ctx(), toolrt.WriteValidation{
+		if _, err := fgPol.CheckWriteContent(l.ctx(), toolrt.WriteValidation{
 			Space: toolrt.PathSpaceCloud, Target: cloudCard, NewData: card175,
-		}); err != nil || warn != "" {
-			t.Fatalf("foreground >16 KiB check: got (%q, %v), want empty/nil", warn, err)
+		}); err == nil {
+			t.Fatalf("foreground >16 KiB new card write unexpectedly allowed")
 		}
 		tSeed := l.clock.Now()
 		l.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-			return r.V2.SaveGardenState(l.owner, domain.DefaultScopeID, domain.GardenState{
+			return r.V2.SaveGardenState(l.owner, domain.DefaultScopeID, 0, domain.GardenState{
 				LastRunAt:  &tSeed,
 				LastDigest: "prev-digest",
-			})
+			}, tSeed)
 		})
 		l.putFile(domain.GlobalCardsPrefix+"big.md", card175)
+		gate := app.NewNamespaceGate(memorydata.Binder(db), memorydata.ReadBinder(db), l.queue, l.clock)
 		l.inTx(func(ctx context.Context, tx store.Tx, _ app.Repos) error {
-			return fgPol.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: cloudCard}, nil)
+			return gate.AfterMutateInTx(ctx, tx, l.owner, true)
 		})
 		if out, ran := l.run(app.KindRefresh); !ran || out.Kind != workdomain.OutcomeSucceeded {
 			t.Fatalf("KindRefresh after foreground oversized write = (%+v, ran=%v)", out, ran)
@@ -414,11 +417,11 @@ func TestGardenerFailureAntiStarvationAndWake(t *testing.T) {
 			if _, err := r.V2.RecordRunFailure(l.owner, domain.DefaultScopeID, dueNow.Add(15*time.Minute), dueNow); err != nil {
 				return err
 			}
-			return r.V2.SaveGardenState(l.owner, domain.DefaultScopeID, domain.GardenState{
+			return r.V2.SaveGardenState(l.owner, domain.DefaultScopeID, 0, domain.GardenState{
 				LastRunAt:  &failAt,
 				LastDigest: "stale",
 				NextDueAt:  &dueNow,
-			})
+			}, dueNow)
 		})
 		// Drain any existing KindMaintain item so we observe the fresh wake schedule.
 		for _, ran := l.run(app.KindMaintain); ran; _, ran = l.run(app.KindMaintain) {
@@ -517,7 +520,7 @@ func TestStaleRefreshDoesNotOverwriteNewerGardenState(t *testing.T) {
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		fc := &fenceCloud{}
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			fc.Cloud, d.Cloud = d.Cloud, fc
+			fc.FileTree, d.Tree = d.Tree, fc
 			d.Admission = new(runapp.Admission)
 			return d
 		})
@@ -539,11 +542,11 @@ func TestStaleRefreshDoesNotOverwriteNewerGardenState(t *testing.T) {
 			}
 			injected = true
 			f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-				return r.V2.SaveGardenState(f.owner, domain.DefaultScopeID, domain.GardenState{
+				return r.V2.SaveGardenState(f.owner, domain.DefaultScopeID, 0, domain.GardenState{
 					LastRunAt:  &t0,
 					LastDigest: "older-digest",
 					NextDueAt:  &urgentDue,
-				})
+				}, t0)
 			})
 		}
 		refreshAll(f)
@@ -556,11 +559,11 @@ func TestStaleRefreshDoesNotOverwriteNewerGardenState(t *testing.T) {
 		// stale Refresh must NOT stamp pre-Gardener digest and MUST enqueue a
 		// follow-up KindRefresh so a fresh scan stamps LastDigest cleanly.
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-			return r.V2.SaveGardenState(f.owner, domain.DefaultScopeID, domain.GardenState{
+			return r.V2.SaveGardenState(f.owner, domain.DefaultScopeID, 0, domain.GardenState{
 				LastRunAt:   &t0,
 				LastDigest:  "pre-garden",
 				ActiveRunID: "r-garden-1",
-			})
+			}, t0)
 		})
 		t1 := t0.Add(time.Hour)
 		f.clock.AdvanceTo(t1)
@@ -571,11 +574,11 @@ func TestStaleRefreshDoesNotOverwriteNewerGardenState(t *testing.T) {
 			}
 			injected = true
 			f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
-				return r.V2.SaveGardenState(f.owner, domain.DefaultScopeID, domain.GardenState{
+				return r.V2.SaveGardenState(f.owner, domain.DefaultScopeID, 0, domain.GardenState{
 					LastRunAt:     &t1,
 					LastDigest:    "pre-garden",
 					BaselineRunID: "r-garden-1",
-				})
+				}, t1)
 			})
 		}
 		refreshAll(f)
@@ -628,7 +631,7 @@ func TestAvailableSectionsRichDescriptions(t *testing.T) {
 
 		refreshAll(f)
 
-		frags, err := f.svc.ContributeEpoch(f.ctx(), inject.EpochReq{Owner: f.owner, HasCloudSpace: true})
+		frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner})
 		must(t, "ContributeEpoch", err)
 		if len(frags) != 1 {
 			t.Fatalf("fragments = %q", frags)

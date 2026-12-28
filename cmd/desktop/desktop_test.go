@@ -342,31 +342,32 @@ func TestDesktopNoCloudSpaceAndLiveLocalSkills(t *testing.T) {
 }
 
 // Desktop enables memory backed by ~/.agents/memories by default: readiness
-// and reset routes are mounted, the directory is not created while the user's
-// switch stays off, a summary written to ~/.agents/memories/memory_summary.md
-// is observed by readiness, and DELETE /api/memory clears the directory.
+// and reset routes are mounted, the directory is not created while there are
+// zero cards, pre-existing ~/.agents/memories/memory_summary.md is imported
+// once into the database on first access, and DELETE /api/memory clears DB
+// memory without deleting unmanaged legacy files or resurrecting them.
 func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv(SkillsDirsEnv, "")
-	t.Setenv(MemoriesDirEnv, "")
-	cfg := testConfig(migratedTempDir(t))
-	cfg.MemoriesDir = "" // exercise default ~/.agents/memories
-	cfg.LaunchToken = strings.Repeat("t", local.MinTokenLen)
-	d, err := newDesktop(cfg, procEnv, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := d.boot.Run(t.Context(), d.in)
-	if err != nil {
-		t.Fatalf("Boot: %v", err)
-	}
-	defer drain(t, d)
+	// Case 1: Empty-dir invariant — ~/.agents/memories is never created when empty.
+	t.Run("empty_dir_invariant", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv(SkillsDirsEnv, "")
+		t.Setenv(MemoriesDirEnv, "")
+		cfg := testConfig(migratedTempDir(t))
+		cfg.MemoriesDir = ""
+		cfg.LaunchToken = strings.Repeat("t", local.MinTokenLen)
+		d, err := newDesktop(cfg, procEnv, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := d.boot.Run(t.Context(), d.in)
+		if err != nil {
+			t.Fatalf("Boot: %v", err)
+		}
+		defer drain(t, d)
 
-	doAuth := func(method, path string) *http.Response {
-		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+r.RT.Addr()+path, nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.RT.Addr()+"/api/memory/readiness?min_consolidated_threads=1", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -375,17 +376,6 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return resp
-	}
-
-	memDir := filepath.Join(home, ".agents", "memories")
-	if _, err := os.Stat(memDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("~/.agents/memories created before any write: %v", err)
-	}
-
-	readiness := func() (ready, valid bool, count int) {
-		t.Helper()
-		resp := doAuth(http.MethodGet, "/api/memory/readiness?min_consolidated_threads=1")
 		defer resp.Body.Close()
 		var body struct {
 			Ready          bool `json:"ready"`
@@ -395,32 +385,144 @@ func TestDesktopDefaultLocalMemoryDir(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET /api/memory/readiness = %d, %v", resp.StatusCode, err)
 		}
-		return body.Ready, body.ValidSummary, body.MaxThreadCount
-	}
-	if ready, valid, count := readiness(); ready || valid || count != 0 {
-		t.Fatalf("initial readiness = (%v, %v, %d), want all zero", ready, valid, count)
-	}
+		if body.Ready || body.ValidSummary || body.MaxThreadCount != 0 {
+			t.Fatalf("initial readiness = %+v, want all zero", body)
+		}
+		memDir := filepath.Join(home, ".agents", "memories")
+		if _, err := os.Stat(memDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("~/.agents/memories created before any write: %v", err)
+		}
+	})
 
-	if err := os.MkdirAll(memDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	summary := "v1\n\n## User Profile\nDesktop user.\n## User preferences\nTabs.\n## General Tips\nKeep local.\n## What's in Memory\nInitial.\n"
-	summaryPath := filepath.Join(memDir, "memory_summary.md")
-	if err := os.WriteFile(summaryPath, []byte(summary), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, valid, _ := readiness(); !valid {
-		t.Fatal("readiness did not observe ~/.agents/memories/memory_summary.md")
-	}
+	// Case 2: Pre-existing legacy file is read directly from disk; Reset clears
+	// managed memory files and leaves the directory empty.
+	t.Run("read_and_reset", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv(SkillsDirsEnv, "")
+		t.Setenv(MemoriesDirEnv, "")
+		memDir := filepath.Join(home, ".agents", "memories")
+		if err := os.MkdirAll(memDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		summary := "v1\n\n## User Profile\nDesktop user.\n## User preferences\nTabs.\n## General Tips\nKeep local.\n## What's in Memory\nInitial.\n"
+		summaryPath := filepath.Join(memDir, "memory_summary.md")
+		if err := os.WriteFile(summaryPath, []byte(summary), 0o600); err != nil {
+			t.Fatal(err)
+		}
 
-	resp := doAuth(http.MethodDelete, "/api/memory")
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE /api/memory = %d, want 204", resp.StatusCode)
-	}
-	if _, err := os.Stat(summaryPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("summary file %s still exists after reset: %v", summaryPath, err)
-	}
+		cfg := testConfig(migratedTempDir(t))
+		cfg.MemoriesDir = ""
+		cfg.LaunchToken = strings.Repeat("t", local.MinTokenLen)
+		d, err := newDesktop(cfg, procEnv, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := d.boot.Run(t.Context(), d.in)
+		if err != nil {
+			t.Fatalf("Boot: %v", err)
+		}
+		defer drain(t, d)
+
+		doAuth := func(method, path, body string) *http.Response {
+			t.Helper()
+			var rdr io.Reader
+			if body != "" {
+				rdr = strings.NewReader(body)
+			}
+			req, err := http.NewRequestWithContext(t.Context(), method, "http://"+r.RT.Addr()+path, rdr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			req.AddCookie(&http.Cookie{Name: local.CookieName, Value: cfg.LaunchToken})
+			resp, err := testClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resp
+		}
+		readiness := func() (ready, valid bool, count int) {
+			t.Helper()
+			resp := doAuth(http.MethodGet, "/api/memory/readiness?min_consolidated_threads=1", "")
+			defer resp.Body.Close()
+			var body struct {
+				Ready          bool `json:"ready"`
+				ValidSummary   bool `json:"valid_summary"`
+				MaxThreadCount int  `json:"max_thread_count"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET /api/memory/readiness = %d, %v", resp.StatusCode, err)
+			}
+			return body.Ready, body.ValidSummary, body.MaxThreadCount
+		}
+		// Readiness reads the file directly from ~/.agents/memories.
+		if _, valid, _ := readiness(); !valid {
+			t.Fatalf("readiness valid_summary = false, want true for existing legacy summary")
+		}
+		resp := doAuth(http.MethodDelete, "/api/memory", "")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("DELETE /api/memory = %d, want 204", resp.StatusCode)
+		}
+		if ready, valid, count := readiness(); ready || valid || count != 0 {
+			t.Fatalf("readiness after reset = (%v, %v, %d), want all zero", ready, valid, count)
+		}
+	})
+
+	// Case 3: Explicit --memories-dir="" or MOCHY_MEMORIES_DIR=off disables
+	// local memory without backfilling ~/.agents/memories and reports
+	// capabilities.memory == false.
+	t.Run("explicit_disable", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+
+		parsedFlag, err := parseConfig([]string{"--state-dir", migratedTempDir(t), "--memories-dir="}, func(string) string { return "" }, io.Discard)
+		if err != nil {
+			t.Fatalf("parseConfig(--memories-dir=): %v", err)
+		}
+		if !parsedFlag.MemoriesDirDisabled || parsedFlag.MemoriesDir != "" {
+			t.Fatalf("flag disable = (dir=%q disabled=%v), want empty + true", parsedFlag.MemoriesDir, parsedFlag.MemoriesDirDisabled)
+		}
+		d, err := newDesktop(parsedFlag, procEnv, nil, nil)
+		if err != nil {
+			t.Fatalf("newDesktop(explicit disable): %v", err)
+		}
+		if d.in.Cfg.MemoryDir != "" {
+			t.Fatalf("MemoryDir = %q, want empty when explicitly disabled", d.in.Cfg.MemoryDir)
+		}
+		parsedFlag.Listen = "127.0.0.1:0"
+		parsedFlag.Timings = domain.DesktopTimings()
+		d2, err := newDesktop(parsedFlag, procEnv, nil, nil)
+		if err != nil {
+			t.Fatalf("newDesktop(explicit disable boot): %v", err)
+		}
+		r2, err := d2.boot.Run(t.Context(), d2.in)
+		if err != nil {
+			t.Fatalf("Boot(explicit disable): %v", err)
+		}
+		defer drain(t, d2)
+		if r2.RT.Capabilities().Memory {
+			t.Fatalf("capabilities.memory = true with --memories-dir=, want false")
+		}
+
+		parsedEnv, err := parseConfig([]string{"--state-dir", migratedTempDir(t)}, func(k string) string {
+			if k == MemoriesDirEnv {
+				return "off"
+			}
+			return ""
+		}, io.Discard)
+		if err != nil {
+			t.Fatalf("parseConfig(MOCHY_MEMORIES_DIR=off): %v", err)
+		}
+		if !parsedEnv.MemoriesDirDisabled || parsedEnv.MemoriesDir != "" {
+			t.Fatalf("env off = (dir=%q disabled=%v), want empty + true", parsedEnv.MemoriesDir, parsedEnv.MemoriesDirDisabled)
+		}
+	})
 }
 
 // Desktop's launch URL goes through /api/launch so a service worker's SPA

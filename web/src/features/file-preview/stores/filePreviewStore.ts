@@ -1,5 +1,6 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { onAccountReset } from '@/shared/lib/accountReset'
 import {
   fetchCloudDownloadTarget,
   fetchPreviewBlob,
@@ -224,6 +225,7 @@ function createFilePreview() {
     resetContent()
     currentFile.value = null
   }
+  onScopeDispose(onAccountReset(close), true)
 
   const reload = async () => {
     if (!currentFile.value) return

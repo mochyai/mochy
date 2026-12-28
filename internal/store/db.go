@@ -10,8 +10,8 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
-// DB is the one storage handle of a deployment.
-type DB interface {
+// Transactor opens a write transaction; DB is one.
+type Transactor interface {
 	// InTx runs fn in one atomic commit. The ctx fn receives carries the
 	// transaction mark and deadline; fn uses only that ctx. Calling InTx or
 	// Read with a marked ctx returns ErrNestedTx. An error from fn, a panic,
@@ -29,11 +29,21 @@ type DB interface {
 	// fn may run more than once, so it leaves effects only through tx and
 	// OnCommit; an error fn returns itself is never redone.
 	InTx(ctx context.Context, fn func(ctx context.Context, tx Tx) error, opts ...TxOption) error
+}
+
+// SnapshotReader opens a consistent read-only snapshot; DB is one.
+type SnapshotReader interface {
 	// Read gives fn one consistent read-only snapshot without blocking
 	// writers. The ctx fn receives carries the mark and the same deadline
 	// as InTx's; fn uses only that ctx. Past the deadline statements return
 	// ErrTxAborted and Read returns the error.
 	Read(ctx context.Context, fn func(ctx context.Context, s Snapshot) error) error
+}
+
+// DB is the one storage handle of a deployment.
+type DB interface {
+	Transactor
+	SnapshotReader
 	// Isolate derives or attaches the isolated instance named id. One id
 	// always names the same instance and migrations run idempotently.
 	// cleanup destroys all its data. Isolate on an isolated instance returns
@@ -67,7 +77,10 @@ func (confirmCommitOption) txOption() {}
 // still applies. Work before COMMIT and retries remain cancellable.
 func ConfirmCommit() TxOption { return confirmCommitOption{} }
 
-type fencedOption struct{ refs []kernel.LeaseRef }
+type fencedOption struct {
+	refs      []kernel.LeaseRef
+	exclusive bool
+}
 
 func (fencedOption) txOption() {}
 
@@ -75,10 +88,25 @@ func (fencedOption) txOption() {}
 // rows FOR SHARE in one statement when the Tx opens, returns ErrLeaseLost
 // without running fn when a Gen has moved, and applies the ErrCommitUnknown
 // redo rule to them. Several Fenced options add up.
-func Fenced(refs ...kernel.LeaseRef) TxOption { return fencedOption{refs} }
+//
+// On ErrCommitUnknown, InTx recognizes an already-committed attempt without
+// re-running fn only when it advanced a log head under a declared fence
+// (Logs().Append) or released a declared key (Leases().Release). Any other
+// Fenced closure may run again after an unknown commit, so fn must be
+// idempotent by domain key, CAS, or upsert without overwriting newer committed
+// state or assuming an earlier attempt's OnCommit ran.
+func Fenced(refs ...kernel.LeaseRef) TxOption { return fencedOption{refs: refs} }
 
-// FencesOf returns every ref the Fenced options in opts declare; providers
-// call it.
+// FencedRelease is Fenced for a Tx that intends to release one or more of
+// refs in the same Tx: InTx locks their rows FOR NO KEY UPDATE on PG when
+// the Tx opens, avoiding FOR SHARE -> FOR NO KEY UPDATE upgrade deadlocks
+// with concurrent readers of the same lease.
+func FencedRelease(refs ...kernel.LeaseRef) TxOption {
+	return fencedOption{refs: refs, exclusive: true}
+}
+
+// FencesOf returns every ref the Fenced or FencedRelease options in opts
+// declare; providers call it.
 func FencesOf(opts []TxOption) []kernel.LeaseRef {
 	var refs []kernel.LeaseRef
 	for _, o := range opts {
@@ -87,6 +115,17 @@ func FencesOf(opts []TxOption) []kernel.LeaseRef {
 		}
 	}
 	return refs
+}
+
+// FencedExclusive reports whether any fence option in opts requests exclusive
+// row locking (FencedRelease); providers call it.
+func FencedExclusive(opts []TxOption) bool {
+	for _, o := range opts {
+		if f, is := o.(fencedOption); is && f.exclusive {
+			return true
+		}
+	}
+	return false
 }
 
 // Snapshot is the opaque handle of one consistent read. An app holds it and

@@ -61,6 +61,7 @@ const isTabActive = (view: string) =>
     <button
       v-for="tab in tabs"
       :key="tab.view"
+      type="button"
       class="relative z-[1] flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-full py-1 transition-colors duration-200"
       :class="
         isTabActive(tab.view)
@@ -70,7 +71,12 @@ const isTabActive = (view: string) =>
       :aria-current="isTabActive(tab.view) ? 'page' : undefined"
       @click="tab.view === 'settings' ? emit('settings') : emit('navigate', tab.view)"
     >
-      <component :is="tab.icon" :filled="isTabActive(tab.view)" class="h-5 w-5" />
+      <component
+        :is="tab.icon"
+        :filled="isTabActive(tab.view)"
+        class="h-5 w-5"
+        aria-hidden="true"
+      />
       <span class="text-meta leading-3" :class="{ 'font-medium': isTabActive(tab.view) }">{{
         tab.label
       }}</span>
@@ -84,6 +90,7 @@ const isTabActive = (view: string) =>
     <!-- Sliding highlight background -->
     <div
       data-testid="nav-slide"
+      aria-hidden="true"
       class="absolute left-0 w-10 h-10 rounded-xl bg-(--selected-surface) nav-slide"
       :class="{ 'is-away': settingsActive }"
       :style="{ top: '14px', transform: `translateY(${activeIndex * itemOffset}px)` }"
@@ -92,6 +99,7 @@ const isTabActive = (view: string) =>
     <button
       v-for="item in items"
       :key="item.view"
+      type="button"
       class="relative z-[1] w-10 h-10 flex items-center justify-center rounded-xl transition-colors duration-200"
       :class="[
         !settingsActive && activeView === item.view
@@ -99,14 +107,21 @@ const isTabActive = (view: string) =>
           : 'text-ink-2 hover:text-ink hover:bg-fill-1',
       ]"
       :title="item.label"
+      :aria-label="item.label"
       :aria-current="!settingsActive && activeView === item.view ? 'page' : undefined"
       @click="emit('navigate', item.view)"
     >
-      <component :is="item.icon" :filled="isTabActive(item.view)" class="w-5 h-5" />
+      <component
+        :is="item.icon"
+        :filled="isTabActive(item.view)"
+        class="w-5 h-5"
+        aria-hidden="true"
+      />
     </button>
 
     <!-- Settings at bottom -->
     <button
+      type="button"
       class="mt-auto w-10 h-10 flex items-center justify-center rounded-xl transition-colors duration-200"
       :class="
         settingsActive
@@ -114,10 +129,11 @@ const isTabActive = (view: string) =>
           : 'text-ink-2 hover:text-ink hover:bg-fill-1'
       "
       title="设置"
+      aria-label="设置"
       :aria-current="settingsActive ? 'page' : undefined"
       @click="emit('settings')"
     >
-      <Settings :filled="settingsActive" class="w-5 h-5" />
+      <Settings :filled="settingsActive" class="w-5 h-5" aria-hidden="true" />
     </button>
   </nav>
 </template>

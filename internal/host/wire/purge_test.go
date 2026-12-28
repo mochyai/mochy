@@ -10,12 +10,12 @@ import (
 	"github.com/mochyai/mochy/internal/execution/job"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	inboxworker "github.com/mochyai/mochy/internal/inbox/worker"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	monitorworker "github.com/mochyai/mochy/internal/monitor/worker"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/testkit"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )

@@ -77,7 +77,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { AlertCircle, Check } from '@/shared/icons'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { channelIdProblem, type Provider } from '@/features/provider'
 import type { Named } from '@/features/settings/channels/modelMatch'
 import ChannelAvatar from '../ui/ChannelAvatar.vue'

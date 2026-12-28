@@ -39,12 +39,13 @@ func ResolveURL(raw string) string {
 }
 
 // Syncer periodically and on-demand fetches models.json from a remote URL
-// and atomically updates domain's active model bundle. All errors are logged
-// and leave the current bundle intact.
+// and atomically updates its BundleStore. All errors are logged and leave
+// the current bundle intact.
 type Syncer struct {
 	url          string
 	sender       egress.Sender
 	clk          kernel.Clock
+	bundles      *domain.BundleStore
 	minInterval  time.Duration
 	pollInterval time.Duration
 	timeout      time.Duration
@@ -56,17 +57,28 @@ type Syncer struct {
 	etag        string
 }
 
-// New creates a Syncer that fetches rawURL through sender.
+// New creates a Syncer that fetches rawURL through sender and publishes
+// validated bundles into a private local BundleStore.
 func New(rawURL string, sender egress.Sender, clk kernel.Clock) *Syncer {
 	return &Syncer{
 		url:          strings.TrimSpace(rawURL),
 		sender:       sender,
 		clk:          clk,
+		bundles:      domain.NewBundleStore(),
 		minInterval:  defaultMinInterval,
 		pollInterval: defaultPollInterval,
 		timeout:      defaultTimeout,
 		maxBytes:     defaultMaxBytes,
 	}
+}
+
+// WithStore directs s to publish validated bundles into bundles and returns s.
+// Must be called during startup before Refresh or Run.
+func (s *Syncer) WithStore(bundles *domain.BundleStore) *Syncer {
+	if s != nil && bundles != nil {
+		s.bundles = bundles
+	}
+	return s
 }
 
 // Refresh fetches the remote models.json if not already in flight and past the
@@ -103,7 +115,7 @@ func (s *Syncer) Refresh(ctx context.Context) {
 		s.mu.Unlock()
 	}
 	if changed {
-		slog.InfoContext(ctx, "model: catalog bundle refreshed", "url", s.url, "models", len(domain.BuiltinModels()))
+		slog.InfoContext(ctx, "model: catalog bundle refreshed", "url", s.url, "models", len(s.bundles.Current().BuiltinModels()))
 	}
 }
 
@@ -153,7 +165,7 @@ func (s *Syncer) fetchOnce(ctx context.Context, etag string) (string, bool, erro
 		if err != nil {
 			return "", false, err
 		}
-		if err := domain.ApplyModelBundle(body); err != nil {
+		if err := s.bundles.Apply(body); err != nil {
 			return "", false, err
 		}
 		return resp.Header.Get("ETag"), true, nil

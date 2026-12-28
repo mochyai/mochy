@@ -34,7 +34,7 @@ func at(body map[string]any, path ...string) any {
 // the catalog model id at level, its levels the user's when custom.
 func chatBody(t *testing.T, f domain.Format, id string, level kernel.ThinkingLevel, custom bool, params domain.DialectParams) map[string]any {
 	t.Helper()
-	fam, _ := domain.FamilyOf(id)
+	fam, _ := domain.EmbeddedModelBundle().FamilyOf(id)
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	a := newFormatAttempt(t, srv, newUpstream(srv), f, app.ModelConfig{Upstream: "gateway-id", Thinking: level,
 		Family: fam, CustomThinking: custom, Params: params})
@@ -134,7 +134,7 @@ func TestChatFormatsEncodeByFamily(t *testing.T) {
 func TestChatLaddersMatchRequests(t *testing.T) {
 	t.Parallel()
 	effort := []string{"reasoning_effort"}
-	fam, _ := domain.FamilyOf("gpt-6-luna")
+	fam, _ := domain.EmbeddedModelBundle().FamilyOf("gpt-6-luna")
 	for _, f := range []domain.Format{domain.FormatOpenAI, domain.FormatNewAPI, domain.FormatOllama, domain.FormatDeepSeek} {
 		levels := fam.Levels(f)
 		for _, l := range levels {
@@ -191,7 +191,7 @@ func TestAutoThinkingFields(t *testing.T) {
 					declared.Levels = []kernel.ThinkingLevel{kernel.ThinkingOff, "deep"}
 				}
 				for _, want := range []kernel.ThinkingLevel{kernel.ThinkingAuto, ""} {
-					level := domain.ResolveThinking(want, domain.EffectiveThinking(c.model, declared))
+					level := domain.ResolveThinking(want, domain.EmbeddedModelBundle().EffectiveThinking(c.model, declared))
 					body := chatBody(t, c.format, c.model, level, custom, nil)
 					var mode any
 					if want == kernel.ThinkingAuto {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"iter"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -19,6 +20,7 @@ type fakeLeases struct {
 	rows   map[string]domain.LeaseState
 	procs  *fakeProcesses
 	shared [][]string
+	locked [][]string
 }
 
 func newFakeLeases(procs *fakeProcesses) *fakeLeases {
@@ -54,6 +56,43 @@ func (f *fakeLeases) Acquire(_ query.Q, key, me string, steal bool) (kernel.Leas
 	return ref, nil
 }
 
+func (f *fakeLeases) LockFree(_ query.Q, key, me string) (int64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.procs.alive(me) {
+		return 0, false, store.ErrProcessStopped
+	}
+	s, ok := f.rows[key]
+	if !ok {
+		f.rows[key] = domain.LeaseState{Key: key, Gen: 0, Holder: ""}
+		return 0, true, nil
+	}
+	if s.Holder != "" && f.procs.alive(s.Holder) {
+		return 0, false, store.ErrLeaseHeld
+	}
+	return s.Gen, false, nil
+}
+
+func (f *fakeLeases) CommitTransient(_ query.Q, key string, prevGen, nextGen int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.rows[key]
+	if !ok || s.Gen != prevGen {
+		return false, nil
+	}
+	f.rows[key] = domain.LeaseState{Key: key, Gen: nextGen, Holder: ""}
+	return true, nil
+}
+
+func (f *fakeLeases) DiscardTransient(_ query.Q, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s, ok := f.rows[key]; ok && s.Gen == 0 && s.Holder == "" {
+		delete(f.rows, key)
+	}
+	return nil
+}
+
 // set writes a row directly, as another process would.
 func (f *fakeLeases) set(s domain.LeaseState) {
 	f.mu.Lock()
@@ -76,6 +115,19 @@ func (f *fakeLeases) Share(_ query.Q, keys []string) (map[string]domain.LeaseSta
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shared = append(f.shared, keys)
+	out := map[string]domain.LeaseState{}
+	for _, k := range keys {
+		if s, ok := f.rows[k]; ok {
+			out[k] = s
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeLeases) Lock(_ query.Q, keys []string) (map[string]domain.LeaseState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.locked = append(f.locked, keys)
 	out := map[string]domain.LeaseState{}
 	for _, k := range keys {
 		if s, ok := f.rows[k]; ok {
@@ -112,6 +164,17 @@ func (f *fakeLeases) Forget(_ query.Q, key string) error {
 	}
 	delete(f.rows, key)
 	return nil
+}
+
+func (f *fakeLeases) snapshot() func() {
+	f.mu.Lock()
+	snap := maps.Clone(f.rows)
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		f.rows = snap
+		f.mu.Unlock()
+	}
 }
 
 // owned lists the rows holder holds; let releases one of them.
@@ -151,11 +214,12 @@ func newFakeLogs() *fakeLogs {
 	return &fakeLogs{heads: map[string]domain.StreamState{}, lose: map[string]bool{}}
 }
 
-func (f *fakeLogs) CreateHead(_ query.Q, _, key, fenceKey string, head kernel.Seq) (bool, error) {
+func (f *fakeLogs) Create(_ query.Q, _, key, fenceKey string, head kernel.Seq, rows []domain.KeyedEvent) (bool, error) {
 	if _, ok := f.heads[key]; ok {
 		return false, nil
 	}
 	f.heads[key] = domain.StreamState{Key: key, Head: head, FenceKey: fenceKey}
+	f.rows = append(f.rows, rows...)
 	return true, nil
 }
 
@@ -169,16 +233,24 @@ func (f *fakeLogs) Heads(_ query.Q, _ string, keys []string) (map[string]domain.
 	return out, nil
 }
 
-func (f *fakeLogs) Advance(_ query.Q, _ string, adv []domain.Advance) (map[string]bool, error) {
-	moved := map[string]bool{}
+func (f *fakeLogs) AppendFenced(_ query.Q, _ string, adv []domain.Advance, rows []domain.KeyedEvent, ownedFences []string) (map[string]string, error) {
+	moved := map[string]string{}
 	for _, a := range adv {
-		s := f.heads[a.Key]
-		if f.lose[a.Key] || s.Head != a.From {
+		s, ok := f.heads[a.Key]
+		if !ok || f.lose[a.Key] || s.Head != a.From {
+			continue
+		}
+		if s.FenceKey != "" && !slices.Contains(ownedFences, s.FenceKey) {
 			continue
 		}
 		s.Head = a.To
 		f.heads[a.Key] = s
-		moved[a.Key] = true
+		moved[a.Key] = s.FenceKey
+	}
+	for _, r := range rows {
+		if _, ok := moved[r.Key]; ok {
+			f.rows = append(f.rows, r)
+		}
 	}
 	return moved, nil
 }
@@ -187,11 +259,6 @@ func (f *fakeLogs) Advance(_ query.Q, _ string, adv []domain.Advance) (map[strin
 func (f *fakeLogs) snapshot() func() {
 	heads, n := maps.Clone(f.heads), len(f.rows)
 	return func() { f.heads, f.rows = heads, f.rows[:n] }
-}
-
-func (f *fakeLogs) Insert(_ query.Q, _ string, rows []domain.KeyedEvent) error {
-	f.rows = append(f.rows, rows...)
-	return nil
 }
 
 func (f *fakeLogs) Range(query.Q, string, string, kernel.Seq, kernel.Seq) iter.Seq2[store.Record, error] {

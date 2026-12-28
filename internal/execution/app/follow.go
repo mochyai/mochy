@@ -21,6 +21,9 @@ type FollowItem struct {
 	// More: Follow already holds the next item and yields it without waiting
 	// for a write. False says nothing about what comes next.
 	More bool
+	// MoreInBatch: Follow already holds the next item in memory from the same
+	// batch (without another store read or wake).
+	MoreInBatch bool
 }
 
 // Follow streams id's chunks after cursor cur until the Seal, to its owner
@@ -112,8 +115,9 @@ func (s *Service) Follow(ctx context.Context, p kernel.Principal, id kernel.Exec
 			}
 			for i := range cs {
 				c := cs[i]
-				more := i+1 < len(cs) || c.Seq < tail
-				if !yield(FollowItem{Reset: c.Kind == domain.ChunkGenStart, Round: c.Round, Chunk: &c, Live: live, More: more}, nil) {
+				inBatch := i+1 < len(cs)
+				more := inBatch || c.Seq < tail
+				if !yield(FollowItem{Reset: c.Kind == domain.ChunkGenStart, Round: c.Round, Chunk: &c, Live: live, More: more, MoreInBatch: inBatch}, nil) {
 					return
 				}
 				cur = kernel.Cursor{Gen: c.Gen, Offset: c.Seq}

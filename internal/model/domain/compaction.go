@@ -160,22 +160,22 @@ func SweetCompactionThreshold(w, maxOutput, presetWindow, presetSweet int) int {
 	return AutoCompactionThreshold(w, maxOutput)
 }
 
-func resolveBuiltinPreset(key, referenceModel string) (BuiltinModel, bool) {
-	if b, ok := BuiltinModelByID(key); ok {
-		return b, true
+func (b ModelBundle) resolveBuiltinPreset(key, referenceModel string) (BuiltinModel, bool) {
+	if m, ok := b.BuiltinModelByID(key); ok {
+		return m, true
 	}
 	if referenceModel != "" {
-		return BuiltinModelByID(referenceModel)
+		return b.BuiltinModelByID(referenceModel)
 	}
 	return BuiltinModel{}, false
 }
 
 // CompactionThresholds computes the sweet-spot, full-window, and effective
-// proactive compaction thresholds for a model.
-func CompactionThresholds(key, referenceModel string, mode CompactionMode, custom, window, maxOutput int) (sweet, full, effective int) {
+// proactive compaction thresholds for a model using b's built-in presets.
+func (b ModelBundle) CompactionThresholds(key, referenceModel string, mode CompactionMode, custom, window, maxOutput int) (sweet, full, effective int) {
 	var pw, ps int
-	if b, ok := resolveBuiltinPreset(key, referenceModel); ok {
-		pw, ps = b.ContextWindow, b.SweetSpot
+	if m, ok := b.resolveBuiltinPreset(key, referenceModel); ok {
+		pw, ps = m.ContextWindow, m.SweetSpot
 	}
 	sweet = SweetCompactionThreshold(window, maxOutput, pw, ps)
 	full = FullCompactionThreshold(window, maxOutput)

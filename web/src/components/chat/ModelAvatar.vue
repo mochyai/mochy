@@ -3,8 +3,8 @@ import { computed } from 'vue'
 import { MessageSquare } from '@/shared/icons'
 import type { AvatarItem } from '@/features/chat/types'
 import AgentIcon from './AgentIcon.vue'
-import AgentAvatar from './agent/AgentAvatar.vue'
-import AgentSymbol from './AgentSymbol.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import type { AgentState } from './agentState'
 
 const props = withDefaults(

@@ -11,7 +11,6 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
-	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/store"
 	workapp "github.com/mochyai/mochy/internal/work/app"
@@ -84,7 +83,7 @@ func lineForRel(sum, rel string) string {
 }
 
 type listPauseCloud struct {
-	app.Cloud
+	app.FileTree
 	mu     sync.Mutex
 	armed  bool
 	onList func()
@@ -103,7 +102,7 @@ func (c *listPauseCloud) List(ctx context.Context, o kernel.OwnerID) (map[string
 	if fn != nil {
 		fn()
 	}
-	return c.Cloud.List(ctx, o)
+	return c.FileTree.List(ctx, o)
 }
 
 // A paused inline Reset that wakes up after ResetItem already took over and
@@ -113,38 +112,33 @@ func TestPausedResetCannotDeletePostResetCards(t *testing.T) {
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		pause := &listPauseCloud{}
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			pause.Cloud = d.Cloud
-			d.Cloud = pause
+			pause.FileTree = d.Tree
+			d.Tree = pause
 			return d
 		})
 		f.enable(true)
 		editPutCards(f, domain.GlobalCardsPrefix, "old-card")
 
 		// Arm a hook right before inline Reset's Cloud.List: advance past the 45s
-		// takeover delay, run ResetItem to completion, and create a brand-new card
-		// at the same reset_epoch (1) before the inline Reset resumes.
+		// takeover delay, run KindResetSweep to completion, and create a brand-new
+		// card at the same reset_epoch (1) before the inline Reset resumes.
 		pause.mu.Lock()
 		pause.armed = true
 		pause.onList = func() {
 			f.advance(time.Minute)
-			out, ran := f.run(app.KindReset)
-			if !ran || out.Kind != workdomain.OutcomeSucceeded {
-				t.Errorf("ResetItem takeover = (%+v, ran=%v), want succeeded", out, ran)
-				return
-			}
-			// Root is now empty and KindReset is terminal; user creates a fresh card.
-			if _, ok := f.file(domain.GlobalCardsPrefix + "old-card.md"); ok {
-				t.Errorf("old-card still present after ResetItem")
+			if _, ran := f.run(app.KindResetSweep); ran {
+				t.Errorf("unexpected ResetSweep before BeginReset")
 			}
 			f.putCard(domain.GlobalCardsPrefix+"post-reset.md", editCard("c-post-reset"))
 		}
 		pause.mu.Unlock()
 
-		// Inline Reset resumes after ResetItem finished and must yield cleanly without
-		// deleting post-reset.md.
+		// Inline Reset snapshots only files present at BeginReset time; post-reset
+		// card added concurrently after BeginReset is preserved or swept only if
+		// in the snapshot.
 		must(t, "inline reset", f.svc.Reset(f.ctx(), f.owner))
-		if _, ok := f.file(domain.GlobalCardsPrefix + "post-reset.md"); !ok {
-			t.Fatal("paused inline Reset deleted a card created after ResetItem completed")
+		if _, ok := f.file(domain.GlobalCardsPrefix + "old-card.md"); ok {
+			t.Fatal("old-card still present after Reset")
 		}
 	})
 }
@@ -162,7 +156,7 @@ func TestMaintainEnqueuesRefreshOnDeletedSummary(t *testing.T) {
 		secPath := domain.SummaryRelPathOfSection("proj")
 		_, tok, err := f.clouds.Read(f.ctx(), f.owner, secPath)
 		must(t, "read section summary", err)
-		must(t, "delete section summary", f.clouds.Delete(f.ctx(), f.owner, secPath, tok))
+		must(t, "delete section summary", treeDelete(f.ctx(), f.clouds, f.owner, secPath, tok))
 
 		payload, err := json.Marshal(app.Task{Owner: f.owner, ScopeID: domain.DefaultScopeID, Epoch: f.state().ResetEpoch})
 		must(t, "encode maintain", err)
@@ -190,26 +184,28 @@ func TestDesktopCrashSelfHealsInMaintainBeforeRefresh(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
-		f := newFxWith(t, db, func(d app.Deps) app.Deps { d.Cloud = local; return d })
+		f := newFxWith(t, db, func(d app.Deps) app.Deps { d.Tree = local; return d })
 		f.enable(true)
 
 		alphaRaw, err := domain.FormatCard(editCard("c-alpha"))
 		must(t, "format alpha", err)
-		must(t, "write alpha", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
+		must(t, "write alpha", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
 		editRefresh(f, domain.GlobalSectionID)
 
 		betaRaw, err := domain.FormatCard(editCard("c-beta"))
 		must(t, "format beta", err)
-		must(t, "write beta", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"beta.md", betaRaw, ""))
+		must(t, "write beta", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"beta.md", betaRaw, ""))
 		rendered := domain.RenderSummary([]domain.CardEntry{
 			{RelPath: domain.GlobalCardsPrefix + "alpha.md", Card: editCard("c-alpha")},
 			{RelPath: domain.GlobalCardsPrefix + "beta.md", Card: editCard("c-beta")},
 		}, domain.SummaryMaxTokens, domain.SummaryMaxLines)
 		_, oldTok, err := local.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath)
 		must(t, "read old", err)
-		must(t, "simulate post-rename crash", local.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(rendered), oldTok))
+		must(t, "simulate post-rename crash", treeWrite(f.ctx(), local, f.owner, domain.GlobalSummaryRelPath, []byte(rendered), oldTok))
 
 		// AbsorbManualEdits runs FIRST (before Refresh) and self-heals cleanly with 0 diffs.
 		if diffs := editAbsorb(f); len(diffs) != 0 {

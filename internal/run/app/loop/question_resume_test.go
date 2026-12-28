@@ -5,12 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -34,7 +33,7 @@ func TestConcludedQuestionResumesOnce(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t, turn{calls: []schema.ToolCall{call("q", "ask", `{"q":"color?"}`)}, stop: "tool_calls"})
+				h := newHarness(t, turn{calls: []llm.ToolCall{call("q", "ask", `{"q":"color?"}`)}, stop: "tool_calls"})
 				h.tool("ask", asker, deferring(tool.DeferQuestion))
 				h.ports = func(p *app.Ports) { p.Settlements = app.Settlements{Inbox: h.mem.d.Stores.Inbox, Exec: h.mem.d.Exec} }
 				h.mustDrive(app.Parked)

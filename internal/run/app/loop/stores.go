@@ -19,7 +19,7 @@ import (
 // Stores are what the attempt's writes go through (D-r4-17): one store Tx
 // each, calling the lower contexts' in-Tx writes directly.
 type Stores struct {
-	Tx Transactor
+	Tx store.Transactor
 	// Leases checks, in a writer Tx, that an adopted call's lease still
 	// holds.
 	Leases store.Leases
@@ -44,13 +44,8 @@ type Stores struct {
 	WorldHolds func(store.Tx) envapp.TxHolds
 }
 
-// Transactor opens the attempt's writer Txs; store.DB is one.
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
 // InTx runs fn in one Tx of s.Tx with the Tx's Listing, its list changes
-// folded last (D-r3-14).
+// folded last.
 func (s Stores) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx, l *actapp.Listing) error, opts ...store.TxOption) error {
 	return s.Tx.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		l := s.Activity.Begin(tx)

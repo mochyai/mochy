@@ -141,7 +141,7 @@ func TestWiredPureImageEndToEndConsistency(t *testing.T) {
 				"model":     "gpt-image-2.6-sunburst",
 			},
 		}, http.StatusBadRequest, &errBody)
-		if errBody["code"] != "model_agent_unsupported" {
+		if errBody["error"] != "model_agent_unsupported" || errBody["message"] == "" {
 			t.Fatalf("agent mode refusal = %v, want model_agent_unsupported", errBody)
 		}
 
@@ -155,7 +155,7 @@ func TestWiredPureImageEndToEndConsistency(t *testing.T) {
 				"image_params": map[string]any{"aspect_ratio": "99:1"},
 			},
 		}, http.StatusBadRequest, &errBody)
-		if errBody["code"] != "invalid_image_params" {
+		if errBody["error"] != "invalid_image_params" || errBody["message"] == "" {
 			t.Fatalf("bad image_params refusal = %v, want invalid_image_params", errBody)
 		}
 

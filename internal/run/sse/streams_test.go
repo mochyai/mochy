@@ -139,6 +139,29 @@ func TestProfileStreamsForTheWebClient(t *testing.T) {
 	results.endExec(t, se, execdomain.Outcome{Status: execdomain.Cancelled, Reason: "user_stop"})
 	read(results, "tool results", "/branches/b1/events?run=r1", "")
 
+	flat := newFixture(t)
+	se = flat.startRun(t, "o1", "t1", "b1", "r1", "admit-1", agentdomain.ModeAgent, "", "")
+	for _, ev := range []runevent.Event{
+		runevent.NewTextMessageStart("m1"),
+		runevent.NewTextMessageContent("m1", "running"),
+		runevent.NewTextMessageEnd("m1"),
+		runevent.NewToolCallStart("c1", "Bash", "m1"),
+		runevent.NewToolCallArgs("c1", `{}`),
+		runevent.NewToolCallEnd("c1"),
+		runevent.NewToolCallResult("r1", "c1", "Started in the background"),
+		custom(runevent.ToolResultMetadataName, runevent.ToolResultMetadata{
+			ToolCallID:     "c1",
+			Command:        json.RawMessage(`{"session_id":"s1","header_lines":1}`),
+			BackgroundTask: json.RawMessage(`{"task_id":"ex_9","status":"running"}`),
+			SandboxLocked:  true,
+		}),
+	} {
+		flat.emit(t, se, ev)
+	}
+	flat.cut(t, se)
+	flat.endExec(t, se, execdomain.Outcome{Status: execdomain.Completed})
+	read(flat, "flat tool display", "/branches/b1/events?run=r1", "")
+
 	got, err := json.MarshalIndent(streams, "", "  ")
 	if err != nil {
 		t.Fatal(err)

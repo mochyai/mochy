@@ -56,7 +56,7 @@ func TestHealth(t *testing.T) {
 func TestAPIUnknownPathIsTheAPIsAnswer(t *testing.T) {
 	rec := serve(apiEnv{frontend: site}.handler(nil), "GET", "/api/nope", true)
 	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 404 || body["code"] != "NOT_FOUND" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 404 || body["error"] != "NOT_FOUND" || body["message"] != "not found" {
 		t.Fatalf("GET /api/nope = %d %q, want the JSON 404, never index.html", rec.Code, rec.Body.String())
 	}
 }

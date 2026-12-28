@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 var clockStart = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

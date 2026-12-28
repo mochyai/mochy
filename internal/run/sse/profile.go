@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mochyai/mochy/internal/agui"
+	"github.com/mochyai/mochy/internal/run/agui"
 	"github.com/mochyai/mochy/internal/runevent"
 )
 

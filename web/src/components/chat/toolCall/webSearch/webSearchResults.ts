@@ -19,11 +19,22 @@ export function getUrlHost(url: string): string {
   }
 }
 
+function sanitizeWebSearchUrl(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : ''
+  } catch {
+    return ''
+  }
+}
+
 function getWebSearchHitFromObject(
   item: Record<string, unknown>,
   index: number
 ): FriendlyWebSearchResult | null {
-  const url = getStringField(item, ['url', 'href', 'link']).trim()
+  const url = sanitizeWebSearchUrl(getStringField(item, ['url', 'href', 'link']))
   if (!url) return null
 
   const title =
@@ -49,7 +60,7 @@ function getWebSearchHitFromObject(
 function appendWebSearchHitsFromArray(items: unknown[], results: FriendlyWebSearchResult[]): void {
   for (const item of items) {
     if (typeof item === 'string') {
-      const url = item.trim()
+      const url = sanitizeWebSearchUrl(item)
       if (!url) continue
       results.push({
         id: `${results.length}-${url}`,

@@ -293,7 +293,7 @@ func status() error {
 	if err != nil && !errors.Is(err, errNotPaired) {
 		return err
 	}
-	dir, _ := configDir()
+	dir, _ := configDir() // display only; empty dir is shown as blank in status table
 	u := newUI(os.Stdout)
 	id := cfg.MachineID
 	if id == "" {

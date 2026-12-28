@@ -94,10 +94,10 @@ func newSubject(t *testing.T, db store.DB) execenvtest.Subject {
 		d.mu.Unlock()
 		cancel()
 	})
-	provider := func(i int) execenv.Provisioner { return machineenv.New(d.svcs[i], clock{}, 0, 32<<20) }
+	provider := func(i int) *machineenv.Provider { return machineenv.New(d.svcs[i], clock{}, 0, 32<<20) }
 	peers := 0
 	return execenvtest.Subject{
-		Provisioner: provider(0),
+		Driver: provider(0).Driver(),
 		NewPeer: func() execenv.Provisioner {
 			peers++
 			return provider(peers % 2)

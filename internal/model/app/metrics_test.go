@@ -11,14 +11,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/obs"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 )
 
@@ -62,11 +59,11 @@ func TestMetricsStreamSuccess(t *testing.T) {
 	m := obs.NewMetrics(obs.Config{Now: clock.Now})
 	e := newMetricsEnv(t, clock, m, "chan-alpha")
 	e.sender.script["chan-alpha"] = []reply{{status: 200, body: []string{"hel", "lo"}}}
-	e.chats.frames = []*schema.TokenUsage{{
+	e.chats.frames = []*llm.TokenUsage{{
 		PromptTokens:            120,
-		PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: 30},
+		PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: 30},
 		CompletionTokens:        45,
-		CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 15},
+		CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 15},
 		TotalTokens:             165,
 	}}
 
@@ -82,7 +79,7 @@ func TestMetricsStreamSuccess(t *testing.T) {
 	}
 	defer b.Release()
 
-	sr, err := b.Model.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+	sr, err := b.Model.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +124,11 @@ func TestMetricsGenerateSuccess(t *testing.T) {
 	clock := logicalclock.New(t0)
 	m := obs.NewMetrics(obs.Config{Now: clock.Now})
 	e := newMetricsEnv(t, clock, m, "chan-alpha")
-	e.chats.frames = []*schema.TokenUsage{{
+	e.chats.frames = []*llm.TokenUsage{{
 		PromptTokens:            80,
-		PromptTokenDetails:      schema.PromptTokenDetails{CachedTokens: 20},
+		PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: 20},
 		CompletionTokens:        25,
-		CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 5},
+		CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 5},
 		TotalTokens:             105,
 	}}
 
@@ -298,7 +295,7 @@ func TestMetricsFitOutputInflightBalanced(t *testing.T) {
 		clock := logicalclock.New(t0)
 		m := obs.NewMetrics(obs.Config{Now: clock.Now})
 		e := newMetricsEnv(t, clock, m, "a", "b")
-		e.chats.frames = []*schema.TokenUsage{{PromptTokens: 7, CompletionTokens: 1}}
+		e.chats.frames = []*llm.TokenUsage{{PromptTokens: 7, CompletionTokens: 1}}
 		e.chats.streamErr = &OutputTooLong{MaxOutput: 10760, Err: errors.New(fitRejection)}
 		e.sender.script["a"] = []reply{
 			{status: 200, body: nil},
@@ -310,7 +307,7 @@ func TestMetricsFitOutputInflightBalanced(t *testing.T) {
 			sends++
 			if sends == 2 {
 				e.chats.streamErr = nil
-				e.chats.frames = []*schema.TokenUsage{{PromptTokens: 10, CompletionTokens: 4}}
+				e.chats.frames = []*llm.TokenUsage{{PromptTokens: 10, CompletionTokens: 4}}
 			}
 		}
 
@@ -359,7 +356,7 @@ func TestMetricsConsumerCloseRecordsCanceled(t *testing.T) {
 	}
 	defer b.Release()
 
-	sr, err := b.Model.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+	sr, err := b.Model.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,40 +439,7 @@ func assertSpanNoForbiddenValues(t *testing.T, sp obs.SpanData, forbidden ...str
 
 func agentRunContext(t *testing.T, ctx context.Context, b Bound, stream bool, switches *int) (string, error) {
 	t.Helper()
-	cfg := *b.Failover
-	inner := cfg.GetFailoverModel
-	cfg.GetFailoverModel = func(ctx context.Context, fc *adk.FailoverContext[*schema.Message]) (
-		einomodel.BaseChatModel, []*schema.Message, error) {
-		*switches++
-		return inner(ctx, fc)
-	}
-	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{Name: "a", Description: "d",
-		Model: b.Model, ModelFailoverConfig: &cfg})
-	if err != nil {
-		t.Fatal(err)
-	}
-	it := adk.NewRunner(ctx, adk.RunnerConfig{Agent: agent, EnableStreaming: stream}).Run(ctx, []*schema.Message{schema.UserMessage("hi")})
-	var content string
-	for {
-		ev, ok := it.Next()
-		if !ok {
-			return content, nil
-		}
-		if ev.Err != nil {
-			return content, ev.Err
-		}
-		if ev.Output != nil && ev.Output.MessageOutput != nil {
-			m, err := ev.Output.MessageOutput.GetMessage()
-			var again *adk.WillRetryError
-			if errors.As(err, &again) {
-				continue
-			}
-			if err != nil {
-				return content, err
-			}
-			content = m.Content
-		}
-	}
+	return runBound(t, ctx, b, stream, switches, []*llm.Message{llm.UserMessage("hi")})
 }
 
 func TestTraceStreamSuccess(t *testing.T) {
@@ -499,7 +463,7 @@ func TestTraceStreamSuccess(t *testing.T) {
 	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, uLog, true,
 		noBackoff, WithClock(clock), WithTracer(tracer))
 	e.sender.script["chan-alpha"] = []reply{{status: 200, body: []string{"hel", "lo"}}}
-	e.chats.frames = []*schema.TokenUsage{{
+	e.chats.frames = []*llm.TokenUsage{{
 		PromptTokens:     120,
 		CompletionTokens: 45,
 		TotalTokens:      165,
@@ -517,7 +481,7 @@ func TestTraceStreamSuccess(t *testing.T) {
 	parentCtx, parentSpan := tracer.Start(context.Background(), "run.turn", obs.SpanKindInternal)
 	parentSC := obs.SpanContextOf(parentCtx)
 
-	sr, err := b.Model.Stream(parentCtx, []*schema.Message{schema.UserMessage("secret-prompt")})
+	sr, err := b.Model.Stream(parentCtx, []*llm.Message{llm.UserMessage("secret-prompt")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +636,7 @@ func TestTraceStreamConsumerClose(t *testing.T) {
 	parentCtx, parentSpan := tracer.Start(context.Background(), "run.turn", obs.SpanKindInternal)
 	parentSC := obs.SpanContextOf(parentCtx)
 
-	sr, err := b.Model.Stream(parentCtx, []*schema.Message{schema.UserMessage("hi")})
+	sr, err := b.Model.Stream(parentCtx, []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -717,7 +681,7 @@ func TestMetricsAndTraceEmptyStreamEOFSkipsTTFT(t *testing.T) {
 	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true,
 		noBackoff, WithClock(clock), WithMetrics(m), WithTracer(tracer))
 	e.sender.script["chan-alpha"] = []reply{{status: 200, body: nil}}
-	e.chats.frames = []*schema.TokenUsage{{PromptTokens: 10, CompletionTokens: 0, TotalTokens: 10}}
+	e.chats.frames = []*llm.TokenUsage{{PromptTokens: 10, CompletionTokens: 0, TotalTokens: 10}}
 	e.sender.onSend = func() {
 		clock.AdvanceTo(t0.Add(400 * time.Millisecond))
 	}
@@ -728,7 +692,7 @@ func TestMetricsAndTraceEmptyStreamEOFSkipsTTFT(t *testing.T) {
 	}
 	defer b.Release()
 
-	sr, err := b.Model.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+	sr, err := b.Model.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}

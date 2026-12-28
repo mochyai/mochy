@@ -53,8 +53,7 @@ func (u ClaimLocal) In(tx store.Tx, c LocalClaim) error {
 	held, done := u.Process.live.Hold(run, c.FenceKey)
 	in, err := u.Items.AcquireTx(held, tx, c.ItemID, u.Clock.Now())
 	if err != nil {
-		done()
-		u.Process.untake(c.Kind, c.ItemID)
+		u.Process.cancelClaim(c.Kind, c.ItemID, done, true)
 		return err
 	}
 	committed := false
@@ -62,7 +61,7 @@ func (u ClaimLocal) In(tx store.Tx, c LocalClaim) error {
 		committed = true
 		u.Process.opts.Metrics.IncWorkClaim(string(c.Kind), "local")
 		go func() {
-			defer u.Process.untake(c.Kind, c.ItemID)
+			defer u.Process.finishAttempt(c.Kind)
 			defer done()
 			u.Attempt.Do(held, in, reg)
 		}()
@@ -70,8 +69,7 @@ func (u ClaimLocal) In(tx store.Tx, c LocalClaim) error {
 	go func() {
 		<-tx.Done() // after OnCommit, which set committed before it closed
 		if !committed {
-			done()
-			u.Process.untake(c.Kind, c.ItemID)
+			u.Process.cancelClaim(c.Kind, c.ItemID, done, true)
 		}
 	}()
 	return nil

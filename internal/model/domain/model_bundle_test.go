@@ -3,20 +3,21 @@ package domain
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
 func TestModelBundleApplyAndValidation(t *testing.T) {
-	t.Cleanup(func() { liveBundle.Store(embeddedBundle) })
-
-	origCount := len(BuiltinModels())
+	t.Parallel()
+	store := NewBundleStore()
+	origCount := len(store.Current().BuiltinModels())
 	if origCount == 0 {
 		t.Fatal("embedded model bundle is empty")
 	}
 
-	// Invalid bundles are rejected and leave the active bundle unchanged.
+	// Invalid bundles are rejected and leave the store's active bundle unchanged.
 	for _, tc := range []struct {
 		name string
 		raw  string
@@ -36,15 +37,17 @@ func TestModelBundleApplyAndValidation(t *testing.T) {
 		{"instruction empty template", `{"version":1,"catalog":[{"id":"a","name":"A"}],"instruction_templates":[{"name":"d","pattern":".","template":"  "}]}`},
 		{"instruction bad regex", `{"version":1,"catalog":[{"id":"a","name":"A"}],"instruction_templates":[{"name":"d","pattern":"[","template":"x"}]}`},
 	} {
-		if err := ApplyModelBundle([]byte(tc.raw)); err == nil {
+		if err := store.Apply([]byte(tc.raw)); err == nil {
 			t.Errorf("%s: want error, got nil", tc.name)
 		}
-		if len(BuiltinModels()) != origCount {
+		if len(store.Current().BuiltinModels()) != origCount {
 			t.Fatalf("%s: active bundle mutated on error", tc.name)
 		}
 	}
 
-	// Valid bundle atomically swaps catalog, thinking families, and image specs.
+	// Valid bundle atomically swaps catalog, thinking families, and image specs
+	// without affecting the embedded bundle or any other BundleStore instance.
+	other := NewBundleStore()
 	next := `{
 		"version": 1,
 		"catalog": [
@@ -65,30 +68,156 @@ func TestModelBundleApplyAndValidation(t *testing.T) {
 			}
 		}
 	}`
-	if err := ApplyModelBundle([]byte(next)); err != nil {
-		t.Fatalf("ApplyModelBundle valid: %v", err)
+	if err := store.Apply([]byte(next)); err != nil {
+		t.Fatalf("Apply valid: %v", err)
 	}
 
-	models := BuiltinModels()
+	cur := store.Current()
+	models := cur.BuiltinModels()
 	if len(models) != 2 || models[0].ID != "nova-1" || models[0].ContextWindow != 200000 {
 		t.Fatalf("BuiltinModels() = %+v", models)
 	}
-	f, ok := FamilyOf("nova-1")
+	f, ok := cur.FamilyOf("nova-1")
 	if !ok || f.Name != "nova" || !slices.Equal(f.Official(), []kernel.ThinkingLevel{kernel.ThinkingLow, kernel.ThinkingHigh}) {
 		t.Fatalf("FamilyOf(nova-1) = %+v %v", f, ok)
 	}
-	eff := EffectiveCapabilities("nova-img", Capabilities{})
+	eff := cur.EffectiveCapabilities("nova-img", Capabilities{})
 	if !eff.IsPureImage() || eff.Image == nil || eff.Image.MaxN != 2 || eff.ToolsSupported() {
 		t.Fatalf("EffectiveCapabilities(nova-img) = %+v", eff)
 	}
 
-	liveBundle.Store(embeddedBundle)
-	if len(BuiltinModels()) != origCount {
-		t.Fatalf("restoring embedded bundle failed")
+	// Independent store and EmbeddedModelBundle remain untouched.
+	if len(other.Current().BuiltinModels()) != origCount || len(EmbeddedModelBundle().BuiltinModels()) != origCount {
+		t.Fatalf("updating one BundleStore affected another store or embedded bundle")
+	}
+
+	// A nil *BundleStore and zero ModelBundle safely read the embedded bundle.
+	var nilStore *BundleStore
+	if len(nilStore.Current().BuiltinModels()) != origCount {
+		t.Fatalf("nil BundleStore did not fall back to embedded bundle")
+	}
+	var zeroBundle ModelBundle
+	if len(zeroBundle.BuiltinModels()) != origCount {
+		t.Fatalf("zero ModelBundle did not fall back to embedded bundle")
+	}
+
+	// Post-refresh invalid payloads must preserve the previously applied bundle
+	// rather than reverting to the embedded bundle or partially mutating state.
+	for _, bad := range []string{`{`, `{"version":1,"catalog":[]}`, `{"version":2,"catalog":[{"id":"x","name":"X"}]}`} {
+		if err := store.Apply([]byte(bad)); err == nil {
+			t.Fatalf("post-refresh Apply(%s) = nil, want error", bad)
+		}
+		cur := store.Current()
+		if ms := cur.BuiltinModels(); len(ms) != 2 || ms[0].ID != "nova-1" || ms[1].ID != "nova-img" {
+			t.Fatalf("post-refresh invalid Apply clobbered catalog: %+v", ms)
+		}
+		if f, ok := cur.FamilyOf("nova-1"); !ok || f.Name != "nova" {
+			t.Fatalf("post-refresh invalid Apply clobbered family: %+v %v", f, ok)
+		}
 	}
 }
 
+func TestBundleStoreConcurrentIsolation(t *testing.T) {
+	t.Parallel()
+	s1 := NewBundleStore()
+	s2 := NewBundleStore()
+	p1 := []byte(`{"version":1,"catalog":[{"id":"stack-one","name":"Stack One","context_window":100000}]}`)
+	p2 := []byte(`{"version":1,"catalog":[{"id":"stack-two","name":"Stack Two","context_window":200000}]}`)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				if err := s1.Apply(p1); err != nil {
+					t.Errorf("s1.Apply: %v", err)
+				}
+				if got := s1.Current().BuiltinModels(); len(got) != 1 || got[0].ID != "stack-one" {
+					t.Errorf("s1 got %+v", got)
+				}
+			}
+		})
+		wg.Go(func() {
+			for range 20 {
+				if err := s2.Apply(p2); err != nil {
+					t.Errorf("s2.Apply: %v", err)
+				}
+				if got := s2.Current().BuiltinModels(); len(got) != 1 || got[0].ID != "stack-two" {
+					t.Errorf("s2 got %+v", got)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestBundleStoreAlternatingSnapshotConsistency(t *testing.T) {
+	t.Parallel()
+	store := NewBundleStore()
+	bundleA := []byte(`{
+		"version": 1,
+		"catalog": [{"id": "alpha-1", "name": "Alpha", "context_window": 100000}],
+		"thinking_families": [{"name": "alpha", "pattern": "^alpha-", "official": ["low"]}],
+		"image_specs": {"alpha-1": {"modalities": {"in": ["text"], "out": ["image"]}, "max_n": 1}}
+	}`)
+	bundleB := []byte(`{
+		"version": 1,
+		"catalog": [{"id": "beta-1", "name": "Beta", "context_window": 200000}],
+		"thinking_families": [{"name": "beta", "pattern": "^beta-", "official": ["high"]}],
+		"image_specs": {"beta-1": {"modalities": {"in": ["text"], "out": ["image"]}, "max_n": 4}}
+	}`)
+	if err := store.Apply(bundleA); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 80 {
+			p := bundleA
+			if i%2 == 1 {
+				p = bundleB
+			}
+			if err := store.Apply(p); err != nil {
+				t.Errorf("Apply(%d): %v", i, err)
+			}
+		}
+	})
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				snap := store.Current()
+				ms := snap.BuiltinModels()
+				if len(ms) != 1 {
+					t.Errorf("unexpected catalog len %d", len(ms))
+					return
+				}
+				switch ms[0].ID {
+				case "alpha-1":
+					f, ok := snap.FamilyOf("alpha-1")
+					eff := snap.EffectiveCapabilities("alpha-1", Capabilities{})
+					if !ok || f.Name != "alpha" || eff.Image == nil || eff.Image.MaxN != 1 {
+						t.Errorf("mixed snapshot for alpha-1: family=%+v ok=%v eff=%+v", f, ok, eff)
+						return
+					}
+				case "beta-1":
+					f, ok := snap.FamilyOf("beta-1")
+					eff := snap.EffectiveCapabilities("beta-1", Capabilities{})
+					if !ok || f.Name != "beta" || eff.Image == nil || eff.Image.MaxN != 4 {
+						t.Errorf("mixed snapshot for beta-1: family=%+v ok=%v eff=%+v", f, ok, eff)
+						return
+					}
+				default:
+					t.Errorf("unexpected model id %q", ms[0].ID)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestEmbeddedSweetSpotsAndInstructionTemplates(t *testing.T) {
+	t.Parallel()
+	b := EmbeddedModelBundle()
 	// Representative sweet spots across tiered-pricing cliffs and flat-rate 1M windows.
 	for _, tc := range []struct {
 		id         string
@@ -102,17 +231,17 @@ func TestEmbeddedSweetSpotsAndInstructionTemplates(t *testing.T) {
 		{"grok-4.7", 500_000, 192_000},
 		{"deepseek-v4.1-flash", 1_000_000, 400_000},
 	} {
-		b, ok := BuiltinModelByID(tc.id)
-		if !ok || b.ContextWindow != tc.wantWindow || b.SweetSpot != tc.wantSweet {
-			t.Fatalf("BuiltinModelByID(%s) = %+v, %v; want window=%d sweet=%d", tc.id, b, ok, tc.wantWindow, tc.wantSweet)
+		m, ok := b.BuiltinModelByID(tc.id)
+		if !ok || m.ContextWindow != tc.wantWindow || m.SweetSpot != tc.wantSweet {
+			t.Fatalf("BuiltinModelByID(%s) = %+v, %v; want window=%d sweet=%d", tc.id, m, ok, tc.wantWindow, tc.wantSweet)
 		}
 	}
-	if _, ok := BuiltinModelByID("does-not-exist"); ok {
+	if _, ok := b.BuiltinModelByID("does-not-exist"); ok {
 		t.Fatalf("BuiltinModelByID(unknown) = true, want false")
 	}
 
-	for _, m := range BuiltinModels() {
-		eff := EffectiveCapabilities(m.ID, Capabilities{Limits: Limits{ContextWindow: m.ContextWindow}})
+	for _, m := range b.BuiltinModels() {
+		eff := b.EffectiveCapabilities(m.ID, Capabilities{Limits: Limits{ContextWindow: m.ContextWindow}})
 		if eff.IsPureImage() {
 			if m.SweetSpot != 0 {
 				t.Errorf("pure-image builtin %s has non-zero sweet_spot %d", m.ID, m.SweetSpot)
@@ -127,9 +256,9 @@ func TestEmbeddedSweetSpotsAndInstructionTemplates(t *testing.T) {
 		}
 	}
 
-	gptTpl, gptDef := OfficialInstructionsTemplateFor("gpt-6.3-astra", "")
-	refTpl, refDef := OfficialInstructionsTemplateFor("my-custom-alias", "gpt-6.3-astra")
-	fallbackTpl, fallbackDef := OfficialInstructionsTemplateFor("my-custom-alias", "")
+	gptTpl, gptDef := b.OfficialInstructionsTemplateFor("gpt-6.3-astra", "")
+	refTpl, refDef := b.OfficialInstructionsTemplateFor("my-custom-alias", "gpt-6.3-astra")
+	fallbackTpl, fallbackDef := b.OfficialInstructionsTemplateFor("my-custom-alias", "")
 	if gptTpl == "" || fallbackTpl == "" {
 		t.Fatalf("expected non-empty instruction templates, got gpt=%q fallback=%q", gptTpl, fallbackTpl)
 	}

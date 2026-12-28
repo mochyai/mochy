@@ -90,6 +90,10 @@ func (p *fakeProvider) lastTerm() *fakeTerm {
 	return p.terms[len(p.terms)-1]
 }
 
+func (p *fakeProvider) driver() execenv.Driver {
+	return execenv.Driver{Provisioner: p, Inventory: p}
+}
+
 type fakeTerm struct {
 	mu     sync.Mutex
 	out    chan []byte
@@ -142,6 +146,7 @@ func (t *fakeTerm) size() (rows, cols uint16) {
 	return t.rows, t.cols
 }
 
+func (t *fakeTerm) Waiter() execenv.TerminalWaiter    { return t }
 func (t *fakeTerm) Wait(context.Context) (int, error) { return 3, nil }
 
 type fakeMachines struct {
@@ -187,7 +192,7 @@ func handlerWithGate(t *testing.T, auth bool, gate app.SandboxGate) (*fakeProvid
 	ms := fakeMachines{list: []machinedomain.StatusView{
 		{ID: "m1", Owner: me, Presence: machinedomain.PresenceOnline},
 	}}
-	sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true, Gate: gate}, app.Worlds{prov: fp}, app.Repos{})
+	sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true, Gate: gate}, app.Worlds{prov: fp.driver()}, app.Repos{})
 	envs := app.NewUserEnvironments(sb, ms)
 	base := http.NewServeMux()
 	wsterm.Register(base, wsterm.Config{
@@ -218,7 +223,7 @@ func TestTerminalAccessFollowsOpenedEnvironment(t *testing.T) {
 	fp := &fakeProvider{worlds: map[string]execenv.Description{
 		"c1": {Ref: execenv.Ref{Provider: plan.Provider, Handle: "c1"}, Owner: me, State: "running"},
 	}}
-	sb := app.NewSandboxes(plan, app.Worlds{plan.Provider: fp}, app.Repos{})
+	sb := app.NewSandboxes(plan, app.Worlds{plan.Provider: fp.driver()}, app.Repos{})
 	ms := fakeMachines{list: []machinedomain.StatusView{{ID: "m1", Owner: me, Presence: machinedomain.PresenceOnline}}}
 	envs := app.NewUserEnvironments(sb, ms).WithMachines(fp)
 	open := func(id string) *app.TerminalSession {
@@ -482,7 +487,7 @@ func TestTerminalOriginValidation(t *testing.T) {
 		fp := &fakeProvider{worlds: map[string]execenv.Description{
 			"c1": {Ref: execenv.Ref{Provider: prov, Handle: "c1"}, Owner: me, State: "running"},
 		}}
-		sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true}, app.Worlds{prov: fp}, app.Repos{})
+		sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true}, app.Worlds{prov: fp.driver()}, app.Repos{})
 		envs := app.NewUserEnvironments(sb, fakeMachines{})
 		mux := http.NewServeMux()
 		wsterm.Register(mux, wsterm.Config{
@@ -618,5 +623,59 @@ func TestTerminalDrainsFinalOutputBeforeExit(t *testing.T) {
 		if !sawExit || got.String() != strings.Join(want, "") {
 			t.Fatalf("iter %d sawExit=%v output=%q, want %q", iter, sawExit, got.String(), strings.Join(want, ""))
 		}
+	}
+}
+
+func TestTerminalBurstyOutputFlowsWithoutBackpressureKill(t *testing.T) {
+	fp, h := newTestHandler(t, true)
+	// Prefill 96 frames of 32 KiB each (3 MiB total, 3x the 1 MiB output channel
+	// buffer) so a non-blocking channel send would instantly kill the session.
+	const numFrames = 96
+	chunk := []byte(strings.Repeat("A", 32<<10))
+	chunks := make([][]byte, numFrames)
+	for i := range numFrames {
+		chunks[i] = chunk
+	}
+	fp.mu.Lock()
+	fp.prefill = map[string][][]byte{"c1": chunks}
+	fp.mu.Unlock()
+
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	d := websocket.Dialer{Subprotocols: []string{proto}}
+	conn, _, err := d.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/environments/c1/terminal?cols=80&rows=24",
+		http.Header{"Origin": {srv.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if k, msg, err := conn.ReadMessage(); err != nil || k != websocket.TextMessage || string(msg) != `{"type":"ready"}` {
+		t.Fatalf("ready = %d %q %v", k, msg, err)
+	}
+	var totalBytes int
+	var sawExit bool
+	for {
+		k, msg, err := conn.ReadMessage()
+		if err != nil {
+			var ce *websocket.CloseError
+			if errors.As(err, &ce) && ce.Code == websocket.CloseNormalClosure {
+				break
+			}
+			t.Fatalf("read after %d bytes: %v", totalBytes, err)
+		}
+		if k == websocket.BinaryMessage {
+			totalBytes += len(msg)
+			continue
+		}
+		if string(msg) != `{"type":"exit","exitCode":3}` {
+			t.Fatalf("unexpected text frame after %d bytes: %s", totalBytes, msg)
+		}
+		sawExit = true
+	}
+	if !sawExit || totalBytes != numFrames*len(chunk) {
+		t.Fatalf("sawExit=%v totalBytes=%d, want true and %d", sawExit, totalBytes, numFrames*len(chunk))
 	}
 }

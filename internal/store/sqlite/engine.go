@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -27,6 +29,11 @@ var dialect = storedata.Dialect{Engine: store.EngineSQLite, Classify: classify, 
 
 func openEngine(path string, busy time.Duration) (*engine, error) {
 	ms := busy.Milliseconds()
+	if busy > 0 && ms == 0 {
+		ms = 1
+	} else if ms < 0 {
+		ms = 0
+	}
 	w, err := stdsql.Open("sqlite", fileDSN(path, ms, "_txlock=immediate",
 		"journal_mode(WAL)", "synchronous(NORMAL)", "foreign_keys(ON)"))
 	if err != nil {
@@ -47,14 +54,17 @@ func openEngine(path string, busy time.Duration) (*engine, error) {
 	return &engine{w: w, r: r}, nil
 }
 
+var sqliteURIReplacer = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23")
+
 func fileDSN(path string, busyMS int64, extra string, pragmas ...string) string {
 	q := url.Values{}
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyMS))
 	for _, p := range pragmas {
 		q.Add("_pragma", p)
 	}
-	// Without a file: prefix the driver strips the query and opens path as is.
-	s := path + "?" + q.Encode()
+	// Use a file: URI with %, ? and # percent-encoded so literal path
+	// characters never truncate the URI or drop PRAGMAs/_txlock.
+	s := "file:" + sqliteURIReplacer.Replace(filepath.ToSlash(path)) + "?" + q.Encode()
 	if extra != "" {
 		s += "&" + extra
 	}

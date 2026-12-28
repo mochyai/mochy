@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // The cloud space as the user's pages and the agent's cloud tools use it,
@@ -19,7 +20,7 @@ type BrowseSpace struct {
 	list *ListSpace
 }
 
-func NewBrowseSpace(t Transactor, bind Binder, cfg Config) *BrowseSpace {
+func NewBrowseSpace(t store.Transactor, bind Binder, cfg Config) *BrowseSpace {
 	return &BrowseSpace{tx: txRepos{t, bind}, cfg: cfg, list: NewListSpace(t, bind, cfg)}
 }
 
@@ -39,7 +40,8 @@ func (u *BrowseSpace) Do(ctx context.Context, a domain.Actor, dir domain.Path, q
 	}
 	var es []domain.EntryView
 	var dirs []domain.Path
-	err := u.tx.do(ctx, func(s Store) (err error) {
+	err := u.tx.read(ctx, func(s Store) (err error) {
+		es, dirs = nil, nil
 		es, dirs, err = s.Level(a.Owner, dir)
 		return err
 	})
@@ -85,7 +87,7 @@ type StatEntry struct {
 	cfg Config
 }
 
-func NewStatEntry(t Transactor, bind Binder, cfg Config) *StatEntry {
+func NewStatEntry(t store.Transactor, bind Binder, cfg Config) *StatEntry {
 	return &StatEntry{tx: txRepos{t, bind}, cfg: cfg}
 }
 
@@ -101,7 +103,7 @@ type MakeFolder struct {
 	cfg Config
 }
 
-func NewMakeFolder(t Transactor, bind Binder, cfg Config) *MakeFolder {
+func NewMakeFolder(t store.Transactor, bind Binder, cfg Config) *MakeFolder {
 	return &MakeFolder{tx: txRepos{t, bind}, cfg: cfg}
 }
 
@@ -112,15 +114,23 @@ func (u *MakeFolder) Do(ctx context.Context, a domain.Actor, p domain.Path) erro
 	if err := u.cfg.grants.CanWrite(a, a.Owner, p); err != nil {
 		return err
 	}
-	engine := engineOf(u.tx.t)
-	return u.tx.do(ctx, func(s Store) error {
-		if err := s.LockOwnerNamespace(engine, a.Owner); err != nil {
+	gates := u.cfg.matchingGates(p)
+	return u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
+		if len(gates) > 0 {
+			if _, err := u.cfg.checkAndLockGates(ctx, tx, a.Owner, false, nil, gates); err != nil {
+				return err
+			}
+		}
+		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
 		}
 		if err := s.PutFolder(a.Owner, p); err != nil {
 			return err
 		}
-		return s.MarkDefaultFoldersSeeded(a.Owner, domain.NewSpaceID(), time.Time{})
+		if err := s.MarkDefaultFoldersSeeded(a.Owner, domain.NewSpaceID(), time.Time{}); err != nil {
+			return err
+		}
+		return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)
 	})
 }
 
@@ -133,7 +143,7 @@ type DeleteTree struct {
 	cfg   Config
 }
 
-func NewDeleteTree(t Transactor, bind Binder, c Clock, cfg Config) *DeleteTree {
+func NewDeleteTree(t store.Transactor, bind Binder, c Clock, cfg Config) *DeleteTree {
 	return &DeleteTree{tx: txRepos{t, bind}, clock: c, cfg: cfg}
 }
 
@@ -144,10 +154,15 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 	if err := u.cfg.grants.CanWrite(a, a.Owner, dir); err != nil {
 		return err
 	}
-	engine := engineOf(u.tx.t)
 	now := u.clock.Now()
-	return u.tx.do(ctx, func(s Store) error {
-		if err := s.LockOwnerNamespace(engine, a.Owner); err != nil {
+	gates := u.cfg.matchingGates(dir)
+	return u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
+		if len(gates) > 0 {
+			if _, err := u.cfg.checkAndLockGates(ctx, tx, a.Owner, false, nil, gates); err != nil {
+				return err
+			}
+		}
+		if err := s.LockOwnerNamespace(a.Owner); err != nil {
 			return err
 		}
 		entries, err := s.EntriesBelow(a.Owner, dir)
@@ -178,12 +193,22 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 				if err := s.RevokeReferencesByFiles(a.Owner, fids, now); err != nil {
 					return err
 				}
-				if err := u.cfg.releaseCandidates(s, a.Owner, candidates, now); err != nil {
+				if len(fids) > 0 {
+					owner := a.Owner
+					tx.OnCommit(func() { u.cfg.invalidateOwnerURLs(owner) })
+				}
+				if err := u.cfg.releaseCandidates(tx, s, a.Owner, candidates, now); err != nil {
 					return err
 				}
 			}
 		}
-		return s.DropFolders(a.Owner, dir)
+		if err := s.DropFolders(a.Owner, dir); err != nil {
+			return err
+		}
+		if err := s.DropSessionFolders(a.Owner, dir); err != nil {
+			return err
+		}
+		return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)
 	})
 }
 
@@ -199,11 +224,24 @@ type PutEntry struct {
 	stat  *StatEntry
 }
 
-func NewPutEntry(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *PutEntry {
+func NewPutEntry(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *PutEntry {
 	return &PutEntry{write: NewWriteEntry(t, bind, b, c, cfg), stat: NewStatEntry(t, bind, cfg)}
 }
 
 func (u *PutEntry) Do(ctx context.Context, r WriteRequest) (domain.EntryView, error) {
+	if r.HasBoundEpoch {
+		ep := r.BoundEpoch
+		fence, _ := gateFenceFromContext(ctx)
+		if fence.BoundEpoch == nil {
+			fence.BoundEpoch = &ep
+			ctx = WithGateFence(ctx, fence)
+		}
+	}
+	var err error
+	ctx, _, err = u.write.cfg.preBindGateFence(ctx, u.write.tx, r.Actor.Owner, r.Path)
+	if err != nil {
+		return domain.EntryView{}, err
+	}
 	for try := 1; ; try++ {
 		cur, err := u.stat.Do(ctx, r.Actor, r.Path)
 		switch {

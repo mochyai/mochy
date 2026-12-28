@@ -11,25 +11,20 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
-// errYield is the cause that ends an attempt's wait when the call goes to
-// the background; the process keeps running. errForegroundLimit ends the
-// wait of a call that cannot go to the background once it has run for
-// foregroundLimit (910e189 exec_command.go:29-31, :560-575); its process
-// is killed.
-var (
-	errYield           = errors.New("tools: yield to background")
-	errForegroundLimit = errors.New("tools: foreground limit reached")
-)
+// errForegroundLimit ends the wait of a call that cannot go to the background
+// once it has run for foregroundLimit; its process is killed.
+var errForegroundLimit = errors.New("tools: foreground limit reached")
 
-// yielded is the errYield cause that says how the call went, which its
+// yielded is the toolbase.ErrYield cause that says how the call went, which its
 // receipt names.
 type yielded struct{ how domain.BgEntry }
 
-func (yielded) Error() string        { return errYield.Error() }
-func (yielded) Is(target error) bool { return target == errYield }
+func (yielded) Error() string        { return toolbase.ErrYield.Error() }
+func (yielded) Is(target error) bool { return target == toolbase.ErrYield }
 
 // entryOf is how the call whose wait ended with cause went to the
 // background.
@@ -55,7 +50,7 @@ const stopGrace = execenv.SealGrace + 3*time.Second
 
 func (c *Catalog) resume(ctx context.Context, t toolrt.Resumable, tr tool.Traits, inv toolrt.Invocation) (toolrt.Outcome, error) {
 	if inv.World == nil {
-		return errorOutcome(domain.ErrNeedsWorld), nil
+		return toolbase.ErrorOutcome(domain.ErrNeedsWorld), nil
 	}
 	key, err := t.Start(ctx, inv.Scope, inv.Args)
 	if err != nil && key != "" && ctx.Err() == nil && errors.Is(err, execenv.ErrUnavailable) && !errors.Is(err, execenv.ErrOffline) {
@@ -72,15 +67,15 @@ func (c *Catalog) resume(ctx context.Context, t toolrt.Resumable, tr tool.Traits
 		// A start cut off by a stop may still have reached the process's
 		// host: the stop leaves no redispatch to find it, so its key is
 		// killed here. The host fences a key it never started.
-		if key != "" && stopped(ctx) {
+		if key != "" && toolbase.Stopped(ctx) {
 			return releasing(inv.World, key)(stop(ctx, t, inv.Scope, key, inv.Args))
 		}
-		return settle(ctx, err)
+		return toolbase.Settle(ctx, err)
 	}
 	actx, cancel := c.yieldCtx(ctx, t, tr, inv)
 	defer cancel(nil)
 	o, err := t.Await(actx, inv.Scope, key, inv.Args)
-	yield := errors.Is(context.Cause(actx), errYield)
+	yield := errors.Is(context.Cause(actx), toolbase.ErrYield)
 	switch {
 	case o.Running && yield:
 		return c.background(ctx, t, inv, key, entryOf(context.Cause(actx)), o)
@@ -90,12 +85,12 @@ func (c *Catalog) resume(ctx context.Context, t toolrt.Resumable, tr tool.Traits
 		return releasing(inv.World, key)(kill(ctx, t, inv.Scope, key, inv.Args, func(out string) string {
 			return fmt.Sprintf("Killed after running for %g minutes.\n%s", foregroundLimit.Minutes(), out)
 		}))
-	case stopped(ctx):
+	case toolbase.Stopped(ctx):
 		return releasing(inv.World, key)(stop(ctx, t, inv.Scope, key, inv.Args))
 	case yield:
 		return c.background(ctx, t, inv, key, entryOf(context.Cause(actx)), toolrt.Outcome{})
 	}
-	return settle(actx, err)
+	return toolbase.Settle(actx, err)
 }
 
 func abandonUnconfirmedStart(ctx context.Context, t toolrt.Resumable, inv toolrt.Invocation, key execenv.StartKey, err error) toolrt.Outcome {
@@ -112,9 +107,9 @@ func abandonUnconfirmedStart(ctx context.Context, t toolrt.Resumable, inv toolrt
 		slog.WarnContext(ctx, "tools: cancel unconfirmed start failed", "tool", inv.Name, "exec", inv.Exec, "key", key, "err", stopErr)
 		msg = "the environment did not respond in time to start the command and cancellation could not be confirmed; its state is unknown — check before retrying"
 	}
-	o := errorOutcome(&agentError{msg: msg, err: err})
+	o := toolbase.ErrorOutcome(toolbase.NewAgentError(msg, err))
 	if stopErr == nil {
-		o.Release = func(ctx context.Context) { release(ctx, inv.World.Process(), key) }
+		o.Release = func(ctx context.Context) { toolbase.Release(ctx, inv.World.Process(), key) }
 	}
 	return o
 }
@@ -203,8 +198,8 @@ func (c *Catalog) background(ctx context.Context, t toolrt.Resumable, inv toolrt
 	how domain.BgEntry, o toolrt.Outcome) (toolrt.Outcome, error) {
 	ref := inv.World.Ref()
 	if ref == (execenv.Ref{}) {
-		_ = t.Stop(context.WithoutCancel(ctx), inv.Scope, key)
-		return errorOutcome(errors.New("tools: this environment cannot be reopened, so the call cannot go to the background")), nil
+		_ = t.Stop(context.WithoutCancel(ctx), inv.Scope, key) // best-effort stop; world cannot be reopened
+		return toolbase.ErrorOutcome(errors.New("tools: this environment cannot be reopened, so the call cannot go to the background")), nil
 	}
 	h := domain.AwaitHandle{
 		Tool:      inv.Name,
@@ -221,9 +216,9 @@ func (c *Catalog) background(ctx context.Context, t toolrt.Resumable, inv toolrt
 	}
 	d, receipt := domain.BackgroundDeferred(inv.Exec, inv.Pos, h, how)
 	if o.Result != nil {
-		receipt = resultText(o.Result)
+		receipt = toolbase.ResultText(o.Result)
 	}
-	return toolrt.Outcome{Result: textResult(receipt), Deferred: &d, Read: o.Read}, nil
+	return toolrt.Outcome{Result: toolbase.TextResult(receipt), Display: o.Display, Deferred: &d, Read: o.Read}, nil
 }
 
 // releasing gives a final result of the process key in w its Release
@@ -233,7 +228,7 @@ func (c *Catalog) background(ctx context.Context, t toolrt.Resumable, inv toolrt
 func releasing(w execenv.World, key execenv.StartKey) func(toolrt.Outcome, error) (toolrt.Outcome, error) {
 	return func(o toolrt.Outcome, err error) (toolrt.Outcome, error) {
 		if err == nil && o.Deferred == nil && o.Result != nil {
-			o.Release = func(ctx context.Context) { release(ctx, w.Process(), key) }
+			o.Release = func(ctx context.Context) { toolbase.Release(ctx, w.Process(), key) }
 		}
 		return o, err
 	}
@@ -265,19 +260,19 @@ func kill(ctx context.Context, t toolrt.Resumable, sc toolrt.Scope, key execenv.
 	if err := t.Stop(dctx, sc, key); errors.Is(err, execenv.ErrDeferred) {
 		return deferredStop(), nil
 	} else if err != nil {
-		return settle(dctx, err)
+		return toolbase.Settle(dctx, err)
 	}
 	o, err := t.Await(dctx, sc, key, args)
 	if say == nil {
 		if err != nil {
-			return settle(dctx, err)
+			return toolbase.Settle(dctx, err)
 		}
 		o.IsError = true
 		return o, nil
 	}
 	out := ""
 	if err == nil {
-		out = resultText(o.Result)
+		out = toolbase.ResultText(o.Result)
 	}
-	return toolrt.Outcome{Result: textResult(say(out)), IsError: true}, nil
+	return toolrt.Outcome{Result: toolbase.TextResult(say(out)), IsError: true}, nil
 }

@@ -16,6 +16,7 @@ import (
 // that asked nothing omitted. KeyPending reports whether o's item under
 // key is Pending, false when there is none.
 type Snapshot interface {
+	ReadBind(store.Snapshot) Repos
 	KeyPending(ctx context.Context, o kernel.OwnerID, key domain.IdempotencyKey) (bool, error)
 	SessionNotices(store.Snapshot, kernel.OwnerID, []kernel.BranchID, []kernel.RunID) ([]NoticeState, error)
 	Pending(ctx context.Context, b kernel.BranchID) ([]domain.Item, error)
@@ -36,6 +37,15 @@ func NewService(bind Binder, snap Snapshot) *Service { return &Service{bind: bin
 
 // Bind returns inbox's Repos in tx, publishing to facts.
 func (s *Service) Bind(tx store.Tx, facts FactSink) Repos { return s.bind(tx, facts) }
+
+// SnapshotBinder returns the backing snapshot store's ReadBind function, or
+// nil when the service has no Snapshot configured.
+func (s *Service) SnapshotBinder() func(store.Snapshot) Repos {
+	if s.snap == nil {
+		return nil
+	}
+	return s.snap.ReadBind
+}
 
 // Claimable returns the pending items a claim at would take, in Seq order.
 func (s *Service) Claimable(ctx context.Context, b kernel.BranchID, at domain.Boundary) ([]domain.Item, error) {

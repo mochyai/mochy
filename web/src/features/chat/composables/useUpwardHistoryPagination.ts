@@ -73,11 +73,10 @@ export function useUpwardHistoryPagination<Row extends { id: string }>(
         prevAnchor = captureAnchor(rows)
         return
       }
-      if (prevAnchor.anchorId && rows.length > 0) {
+      const anchorId = prevAnchor.anchorId
+      if (anchorId && rows.length > 0) {
         const nextIndex = rows.findIndex(
-          (row) =>
-            row.id === prevAnchor.anchorId ||
-            options.aliasesOf?.(row)?.includes(prevAnchor.anchorId!)
+          (row) => row.id === anchorId || options.aliasesOf?.(row)?.includes(anchorId)
         )
         // Only compensate when new rows actually prepended above the anchor (never on tail appends).
         if (nextIndex > prevAnchor.anchorIndex && !options.atBottom.value) {

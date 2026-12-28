@@ -104,6 +104,15 @@ func TestGrepFallbackCases(t *testing.T) {
 // plainFS hides execenv.Searcher so tests can exercise the process rg path.
 type plainFS struct{ execenv.FS }
 
+func (f plainFS) Extensions(ctx context.Context) (execenv.FSExtensions, error) {
+	ext, err := f.FS.Extensions(ctx)
+	if err != nil {
+		return execenv.FSExtensions{}, err
+	}
+	ext.Searcher = nil
+	return ext, nil
+}
+
 type plainFSWorld struct{ execenv.World }
 
 func (w plainFSWorld) FS() execenv.FS { return plainFS{w.World.FS()} }
@@ -134,6 +143,15 @@ type searchingFS struct {
 	got []execenv.GrepQuery
 	res execenv.GrepResult
 	err error
+}
+
+func (f *searchingFS) Extensions(ctx context.Context) (execenv.FSExtensions, error) {
+	ext, err := f.FS.Extensions(ctx)
+	if err != nil {
+		return execenv.FSExtensions{}, err
+	}
+	ext.Searcher = f
+	return ext, nil
 }
 
 func (f *searchingFS) Grep(_ context.Context, q execenv.GrepQuery) (execenv.GrepResult, error) {

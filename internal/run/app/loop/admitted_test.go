@@ -11,7 +11,6 @@ import (
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -88,23 +87,18 @@ func TestAdmittedItemsDeliveredOnOpen(t *testing.T) {
 	})
 }
 
-// The run's admitted message keeps the run at its first boundary: the
-// injectors still lead it, once.
+// The run's admitted message is included in the first request and not
+// re-announced as a delivered queued input.
 func TestAdmittedMessageStillLeads(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t, turn{text: "done", stop: "stop"})
-		c := &countingReminders{}
-		h.contrib = []inject.Contributor{c}
 		own := wire.Node{ID: "own", Role: wire.RoleUser, Origin: wire.Origin{Run: "r1"},
 			Parts: wire.Parts{wire.Text{Text: "mine"}}}
 		h.mem.admitInputs(&own)
 		h.mustDrive(app.Ended)
-		if n := c.firsts.Load(); n != 1 {
-			t.Fatalf("injectors called %d times, want 1", n)
-		}
-		if got := render(h.model.input(0)); !slices.Contains(got, "developer:reminder r1") || !slices.Contains(got, "user:mine") {
-			t.Fatalf("first request = %v, want the reminder and the own message", got)
+		if got := render(h.model.input(0)); !slices.Contains(got, "user:mine") {
+			t.Fatalf("first request = %v, want the own message", got)
 		}
 		if got := h.delivered(); len(got) != 0 {
 			t.Fatalf("own message shown as delivered: %v", got)

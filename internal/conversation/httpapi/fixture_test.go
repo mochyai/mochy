@@ -23,10 +23,10 @@ import (
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -60,13 +60,14 @@ func (noopFacts) Publish(context.Context, ...wire.Fact) error { return nil }
 // shares the server's time would sign it; localfs signs by the wall clock.
 type hookBlobs struct {
 	*localfs.Store
-	clock    *logicalclock.Clock
-	mu       sync.Mutex
-	failPut  error
-	failGet  map[string]error
-	failSign map[string]error
-	getCount map[string]int
-	putCount int
+	clock     *logicalclock.Clock
+	mu        sync.Mutex
+	failPut   error
+	failGet   map[string]error
+	failSign  map[string]error
+	getCount  map[string]int
+	signCount map[string]int
+	putCount  int
 }
 
 func (b *hookBlobs) Put(ctx context.Context, key string, r io.Reader, opts blob.PutOpts) (blob.Info, error) {
@@ -93,6 +94,10 @@ func (b *hookBlobs) Get(ctx context.Context, key string, opts blob.GetOpts) (io.
 
 func (b *hookBlobs) SignedURL(ctx context.Context, key string, opts blob.SignOpts) (blob.Signed, error) {
 	b.mu.Lock()
+	if b.signCount == nil {
+		b.signCount = map[string]int{}
+	}
+	b.signCount[key]++
 	err := b.failSign[key]
 	b.mu.Unlock()
 	if err != nil {
@@ -103,6 +108,16 @@ func (b *hookBlobs) SignedURL(ctx context.Context, key string, opts blob.SignOpt
 		s.ExpiresAt = b.clock.Now().Add(opts.TTL)
 	}
 	return s, err
+}
+
+func (b *hookBlobs) totalSigns() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	total := 0
+	for _, n := range b.signCount {
+		total += n
+	}
+	return total
 }
 
 func (b *hookBlobs) puts() int {
@@ -144,7 +159,7 @@ func newConvFixture(t *testing.T, db store.DB, publicURLs bool, perMinute int) *
 	}
 	t.Cleanup(func() { _ = lfs.Close() })
 	clk := logicalclock.New(baseTime)
-	hb := &hookBlobs{Store: lfs, clock: clk, failGet: map[string]error{}, failSign: map[string]error{}, getCount: map[string]int{}}
+	hb := &hookBlobs{Store: lfs, clock: clk, failGet: map[string]error{}, failSign: map[string]error{}, getCount: map[string]int{}, signCount: map[string]int{}}
 	fcfg, err := filesapp.DeploymentConfig(20<<20, 15*time.Minute)
 	if err != nil {
 		t.Fatal(err)

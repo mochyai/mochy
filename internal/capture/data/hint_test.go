@@ -2,7 +2,6 @@ package data_test
 
 import (
 	"context"
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	capturedata "github.com/mochyai/mochy/internal/capture/data"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -15,14 +14,14 @@ import (
 // heard collects the pref hints delivered before a marker published now:
 // hints reach a subscriber in commit order, so every hint of an earlier
 // commit is in the result, and a change that published nothing is absent.
-func heard(t *testing.T, db store.DB, ch <-chan store.Hint) []actdomain.PrefHint {
+func heard(t *testing.T, db store.DB, ch <-chan store.Hint) []kernel.PrefHint {
 	t.Helper()
-	var got []actdomain.PrefHint
-	for _, h := range storetest.AwaitMarker(t, db, ch, actdomain.PrefTopic) {
-		if h.Topic != actdomain.PrefTopic {
+	var got []kernel.PrefHint
+	for _, h := range storetest.AwaitMarker(t, db, ch, kernel.PrefTopic) {
+		if h.Topic != kernel.PrefTopic {
 			continue
 		}
-		p, err := actdomain.DecodePrefHint(h.Payload)
+		p, err := kernel.DecodePrefHint(h.Payload)
 		if err != nil {
 			t.Fatalf("hint payload %q: %v", h.Payload, err)
 		}
@@ -58,7 +57,7 @@ func testFailedInsertPublishesNothing(t *testing.T, db store.DB) {
 	defer cancel()
 	c, repo := newConsent(db)
 	alice := newOwner()
-	ch := storetest.Subscribe(t, ctx, db, actdomain.PrefTopic)
+	ch := storetest.Subscribe(t, ctx, db, kernel.PrefTopic)
 
 	lift := rejectPeriods(t, db)
 	if _, err := c.Set(ctx, kernel.Principal{Owner: alice}, true); err == nil {
@@ -70,7 +69,7 @@ func testFailedInsertPublishesNothing(t *testing.T, db store.DB) {
 	}
 	set(t, c, alice, true)
 	got := heard(t, db, ch)
-	if len(got) != 1 || got[0] != (actdomain.PrefHint{Owner: alice, Topic: capturedata.HintTopic}) {
+	if len(got) != 1 || got[0] != (kernel.PrefHint{Owner: alice, Topic: capturedata.HintTopic}) {
 		t.Fatalf("heard %+v; want exactly one {%s %s}", got, alice, capturedata.HintTopic)
 	}
 	if l, _, err := repo.Get(ctx, alice); err != nil {
@@ -87,7 +86,7 @@ func testUnchangedSetWritesNothing(t *testing.T, db store.DB) {
 	c, repo := newConsent(db)
 	o := newOwner()
 	set(t, c, o, true)
-	ch := storetest.Subscribe(t, ctx, db, actdomain.PrefTopic)
+	ch := storetest.Subscribe(t, ctx, db, kernel.PrefTopic)
 	set(t, c, o, true)
 	if got := heard(t, db, ch); len(got) != 0 {
 		t.Fatalf("unchanged set published %+v", got)
@@ -106,9 +105,9 @@ func testPrefHintsYieldCaptureOwners(t *testing.T, db store.DB) {
 	captured, other := newOwner(), newOwner()
 	// Errors are ignored: the loop ends with ctx, which fails its last InTx.
 	publish := func(o kernel.OwnerID, topic string) {
-		b, _ := actdomain.PrefHint{Owner: o, Topic: topic}.Encode()
+		b, _ := kernel.PrefHint{Owner: o, Topic: topic}.Encode()
 		_ = db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-			return db.Hints().Publish(tx, actdomain.PrefTopic, b)
+			return db.Hints().Publish(tx, kernel.PrefTopic, b)
 		})
 	}
 	done := make(chan struct{})

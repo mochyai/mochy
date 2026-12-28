@@ -7,14 +7,19 @@ import (
 	"unicode/utf8"
 )
 
+func formatPoll(id string, p Poll, maxTokens int, saved string) string {
+	text, _ := FormatPollWithDisplay("", id, "", p, maxTokens, "", saved, false, false)
+	return text
+}
+
 // Port of 910e189 TestFormatPollLayout (code:tools#29): the layout the
 // web UI parses.
 func TestFormatPollLayout(t *testing.T) {
-	running := FormatPoll("abc", Poll{Output: "hi\n", Wall: 250 * time.Millisecond}, 0, "")
+	running := formatPoll("abc", Poll{Output: "hi\n", Wall: 250 * time.Millisecond}, 0, "")
 	if running != "Wall time: 0.2500 seconds\nProcess running with session ID abc\nOutput:\nhi\n" {
 		t.Fatalf("running = %q", running)
 	}
-	exited := FormatPoll("abc", Poll{Wall: 1500 * time.Millisecond, Exited: true, ExitCode: 3}, 0, "")
+	exited := formatPoll("abc", Poll{Wall: 1500 * time.Millisecond, Exited: true, ExitCode: 3}, 0, "")
 	if exited != "Wall time: 1.5000 seconds\nProcess exited with code 3\nOutput:\n" {
 		t.Fatalf("exited = %q", exited)
 	}
@@ -23,7 +28,7 @@ func TestFormatPollLayout(t *testing.T) {
 // Port of 910e189 TestFormatPollTruncatesMiddle.
 func TestFormatPollTruncatesMiddle(t *testing.T) {
 	output := "HEAD" + strings.Repeat("x", 1000) + "TAIL"
-	got := FormatPoll("abc", Poll{Output: output}, 50, SavedNote("/f"))
+	got := formatPoll("abc", Poll{Output: output}, 50, SavedNote("/f"))
 	if !strings.Contains(got, "\nOriginal token count: 252\nFull output saved to /f; Read or Grep it for the omitted part.\nOutput:\nHEAD") ||
 		!strings.HasSuffix(got, "TAIL") || !strings.Contains(got, "tokens truncated") {
 		t.Fatalf("truncated = %q", got)
@@ -32,10 +37,10 @@ func TestFormatPollTruncatesMiddle(t *testing.T) {
 	if len(body) > 50*BytesPerToken {
 		t.Fatalf("body %d bytes exceeds budget", len(body))
 	}
-	if within := FormatPoll("abc", Poll{Output: "short"}, 50, SavedNote("/f")); strings.Contains(within, "Original token count") || strings.Contains(within, "saved") {
+	if within := formatPoll("abc", Poll{Output: "short"}, 50, SavedNote("/f")); strings.Contains(within, "Original token count") || strings.Contains(within, "saved") {
 		t.Fatalf("untruncated poll reported truncation: %q", within)
 	}
-	if got := FormatPoll("abc", Poll{Output: output}, 50, UnsavedNote("disk full")); !strings.Contains(got, "\nFull output could not be saved: disk full\nOutput:\n") {
+	if got := formatPoll("abc", Poll{Output: output}, 50, UnsavedNote("disk full")); !strings.Contains(got, "\nFull output could not be saved: disk full\nOutput:\n") {
 		t.Fatalf("unsaved = %q", got)
 	}
 }

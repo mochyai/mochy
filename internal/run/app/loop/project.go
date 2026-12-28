@@ -7,11 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/blob"
-	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -71,10 +69,7 @@ func (a *attempt) warmImageSizes(ctx context.Context, plan *domain.CompiledPlan)
 	if a.d.p.Attachments == nil || plan == nil {
 		return
 	}
-	var refs *filesapp.RefService
-	if rp, ok := a.d.p.Attachments.(interface{ Refs() *filesapp.RefService }); ok {
-		refs = rp.Refs()
-	}
+	refs := a.d.p.Attachments.Refs()
 	type refCheck struct {
 		refURI string
 		refID  string
@@ -221,11 +216,11 @@ func (a *attempt) warmImageSizes(ctx context.Context, plan *domain.CompiledPlan)
 // part-bound Extras, and an entry strictly before headerCut (the latest epoch
 // or header-changing delta) drops header-bound Extras so stale prefix-bound
 // signatures are never replayed. Caller holds mu.
-func (a *attempt) renderProjected(entries []domain.ProjectedEntry, headerCut int) []*schema.Message {
-	out := make([]*schema.Message, 0, len(entries))
+func (a *attempt) renderProjected(entries []domain.ProjectedEntry, headerCut int) []*llm.Message {
+	out := make([]*llm.Message, 0, len(entries))
 	for _, e := range entries {
 		dropHeader := headerCut >= 0 && e.Shown.Index < headerCut
-		var m *schema.Message
+		var m *llm.Message
 		var node wire.Node
 		hasNode := false
 		if !e.Modified {
@@ -268,14 +263,14 @@ func (a *attempt) renderProjected(entries []domain.ProjectedEntry, headerCut int
 	return out
 }
 
-func (a *attempt) renderOne(s domain.Shown) *schema.Message {
+func (a *attempt) renderOne(s domain.Shown) *llm.Message {
 	m := a.entryMessages[s.Index]
 	switch s.Kind {
 	case domain.ShowText:
-		return &schema.Message{Role: schema.Assistant, Content: m.Content, Name: m.Name}
+		return &llm.Message{Role: llm.Assistant, Content: m.Content, Name: m.Name}
 	case domain.ShowAborted:
 		c := m.ToolCalls[s.Call]
-		return schema.ToolMessage(domain.TextAborted, c.ID, schema.WithToolName(c.Function.Name))
+		return llm.ToolMessage(domain.TextAborted, c.ID, llm.WithToolName(c.Function.Name))
 	default:
 		return m
 	}
@@ -293,7 +288,7 @@ type replyImageGen struct {
 // assistantDisplay builds Node.Display metadata for direct image generation
 // replies and for a reply whose request left history images out as too
 // large to inline (their count; the client words it). Caller holds mu.
-func (a *attempt) assistantDisplay(m *schema.Message) json.RawMessage {
+func (a *attempt) assistantDisplay(m *llm.Message) json.RawMessage {
 	meta := modelapp.ImageReplyOf(m)
 	if !a.outputsImage() && meta.GeneratedImages == 0 && a.oversized == 0 {
 		return nil
@@ -319,7 +314,7 @@ func (a *attempt) assistantDisplay(m *schema.Message) json.RawMessage {
 	return raw
 }
 
-func countOutputImages(m *schema.Message) int {
+func countOutputImages(m *llm.Message) int {
 	if m == nil {
 		return 0
 	}
@@ -354,7 +349,7 @@ func (a *attempt) lastUserPromptLocked() string {
 
 // Keep replayed calls and results paired with the declared tool without
 // changing stored history or the cached messages used by subsequent rounds.
-func projectPlanNames(messages []*schema.Message) {
+func projectPlanNames(messages []*llm.Message) {
 	for i, m := range messages {
 		if m.ToolName == toolsdomain.LegacyPlanTool {
 			renamed := *m

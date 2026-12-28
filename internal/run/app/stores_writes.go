@@ -23,18 +23,30 @@ func (s Stores) recordStarted(ctx context.Context, l *actapp.Listing, r domain.R
 	if RecordProps(ctx, nil, r).Hidden {
 		return
 	}
+	l.NoteRoute(r.Branch, r.Owner, r.Tree)
 	l.Add(startedFact(r, s.Clock.Now()))
 }
 
-// recordEnded lists r's end with outcome o and wakes its branch in the
-// Tx: inbox items may still wait there. Hidden runs live on hidden temporary
-// branches and skip both activity projection and branch wakes.
-func (s Stores) recordEnded(ctx context.Context, l *actapp.Listing, r domain.Record, o execdomain.Outcome, stop *wire.RunStop) error {
+// recordEnded lists r's end with outcome o. Hidden runs live on hidden
+// temporary branches and skip activity projection. Branch waking is handled
+// separately by wakeIfPending after any cross-branch locks are taken.
+func (s Stores) recordEnded(ctx context.Context, l *actapp.Listing, r domain.Record, o execdomain.Outcome, stop *wire.RunStop) {
 	if RecordProps(ctx, nil, r).Hidden {
-		return nil
+		return
 	}
+	l.NoteRoute(r.Branch, r.Owner, r.Tree)
 	l.Add(endedFact(r, o, stop))
-	return s.enqueueWake(ctx, l.Tx(), WakeJob{Kind: WakeBranch, Owner: r.Owner, Branch: r.Branch})
+}
+
+// hasPendingInbox reports whether r.Branch has at least one pending inbox
+// item (Turn or TaskNotice). The caller must hold conv_branches(r.Branch)
+// FOR UPDATE (via closeBranch) so concurrent queueInput calls serialize
+// strictly before or after this check.
+func (s Stores) hasPendingInbox(ctx context.Context, l *actapp.Listing, r domain.Record) (bool, error) {
+	if RecordProps(ctx, nil, r).Hidden {
+		return false, nil
+	}
+	return inboxapp.HasPendingIn(ctx, s.inbox(l), r.Branch)
 }
 
 // conv is conversation's Repos of l's Tx, its facts going to l.
@@ -65,14 +77,10 @@ func (s Stores) inbox(l *actapp.Listing) inboxapp.Repos {
 	return s.Inbox.Bind(l.Tx(), inboxapp.Listed{List: l})
 }
 
-// queueInput puts in into the branch inbox in l's Tx and, when it inserted
-// a new item, enqueues run.wake for the branch in the same Tx, under the
-// wake job's dedupe key. A new SendNow Turn
-// supersedes the questions it replaces; their roots
-// are locked before the item is written. A Turn is checked against the
-// branch's pending items under the branch row's lock, so concurrent
-// writers cannot all fit the last slot (the old session lock).
-func (s Stores) queueInput(ctx context.Context, l *actapp.Listing, in inboxapp.NewItem) (inboxdomain.Item, bool, error) {
+// queueInputNoWake puts in into the branch inbox in l's Tx without enqueuing
+// run.wake. Callers that must lock multiple branches before touching
+// work_items call this first and enqueue wakes after all branch locks land.
+func (s Stores) queueInputNoWake(ctx context.Context, l *actapp.Listing, in inboxapp.NewItem) (inboxdomain.Item, bool, error) {
 	qs := s.Questions()
 	var pending []inboxapp.Asked
 	if inboxdomain.Superseding(in.Kind, in.Mode) {
@@ -91,6 +99,21 @@ func (s Stores) queueInput(ctx context.Context, l *actapp.Listing, in inboxapp.N
 		return it, inserted, err
 	}
 	if err := qs.SupersededByIn(ctx, l, it, pending); err != nil {
+		return it, inserted, err
+	}
+	return it, inserted, nil
+}
+
+// queueInput puts in into the branch inbox in l's Tx and, when it inserted
+// a new item, enqueues run.wake for the branch in the same Tx, under the
+// wake job's dedupe key. A new SendNow Turn
+// supersedes the questions it replaces; their roots
+// are locked before the item is written. A Turn is checked against the
+// branch's pending items under the branch row's lock, so concurrent
+// writers cannot all fit the last slot (the old session lock).
+func (s Stores) queueInput(ctx context.Context, l *actapp.Listing, in inboxapp.NewItem) (inboxdomain.Item, bool, error) {
+	it, inserted, err := s.queueInputNoWake(ctx, l, in)
+	if err != nil || !inserted {
 		return it, inserted, err
 	}
 	return it, inserted, s.wakeBranch(ctx, l.Tx(), in.Owner, in.Branch)

@@ -9,7 +9,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/host/hostui"
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 

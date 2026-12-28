@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // globalMovedKey records in the migration ledger that a scope's global part
@@ -40,7 +42,7 @@ func (s *Service) settleGlobalDir(ctx context.Context, o kernel.OwnerID, scopeID
 	if err := s.moveLegacyGlobal(ctx, o, scopeID, epoch); err != nil {
 		return err
 	}
-	return s.tx.do(ctx, func(r Repos) error {
+	return s.inActiveScope(ctx, o, scopeID, epoch, func(_ context.Context, _ store.Tx, r Repos, _ domain.MemoryState) error {
 		_, err := r.V2.MarkMigrated(o, scopeID, globalMovedKey, s.d.Clock.Now())
 		return err
 	})
@@ -65,7 +67,7 @@ func keyedUnderOldGlobal(m map[string]string) bool {
 // pass copied it, or it was written there since. Sources are deleted last,
 // so a pass that fails anywhere leaves them for the next one to finish.
 func (s *Service) moveLegacyGlobal(ctx context.Context, o kernel.OwnerID, scopeID string, epoch int64) error {
-	listed, err := s.d.Cloud.List(ctx, o)
+	listed, err := s.d.Tree.List(ctx, o)
 	if err != nil {
 		return err
 	}
@@ -76,12 +78,13 @@ func (s *Service) moveLegacyGlobal(ctx context.Context, o kernel.OwnerID, scopeI
 		}
 	}
 	slices.Sort(olds)
+	copied := make(map[string][]byte, len(olds))
 	for _, p := range olds {
 		dst, _ := domain.MovedGlobalPath(p)
 		if _, taken := listed[dst]; taken {
 			continue
 		}
-		raw, _, err := s.d.Cloud.Read(ctx, o, p)
+		raw, _, err := s.d.Tree.Read(ctx, o, p)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -92,6 +95,7 @@ func (s *Service) moveLegacyGlobal(ctx context.Context, o kernel.OwnerID, scopeI
 		if err := s.writeFenced(ctx, o, scopeID, dst, raw, "", epoch); err != nil && !errors.Is(err, ErrConflict) {
 			return err
 		}
+		copied[p] = raw
 	}
 	if err := s.tx.do(ctx, func(r Repos) error {
 		return r.V2.MoveGlobalRows(o, scopeID, epoch)
@@ -102,10 +106,23 @@ func (s *Service) moveLegacyGlobal(ctx context.Context, o kernel.OwnerID, scopeI
 		return err
 	}
 	for _, p := range olds {
-		if err := s.verifyEpoch(ctx, o, scopeID, epoch); err != nil {
+		dst, _ := domain.MovedGlobalPath(p)
+		dstRaw, _, err := s.d.Tree.Read(ctx, o, dst)
+		if err != nil {
 			return err
 		}
-		if err := s.d.Cloud.Delete(ctx, o, p, listed[p].Token); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// For files copied in this pass, verify destination bytes match before
+		// deleting the source. When dst already existed before this pass, the
+		// new path wins (matching rollback re-move semantics).
+		if wantRaw, wasCopied := copied[p]; wasCopied && !bytes.Equal(dstRaw, wantRaw) {
+			s.d.Log.WarnContext(ctx, "memory: keeping legacy global file because copied destination differs",
+				"owner", o, "src", p, "dst", dst)
+			continue
+		}
+		if err := s.d.Tree.Delete(ctx, o, p, listed[p].Token, WriteFence{
+			ScopeID:       scopeID,
+			ExpectedEpoch: epoch,
+		}); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -126,7 +143,7 @@ func (s *Service) relinkSections(ctx context.Context, o kernel.OwnerID, scopeID 
 		if !domain.IsCardRelPath(p) && !isSummaryPath(p) {
 			continue
 		}
-		raw, tok, err := s.d.Cloud.Read(ctx, o, p)
+		raw, tok, err := s.d.Tree.Read(ctx, o, p)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

@@ -42,6 +42,7 @@ func (e fakeEngine) Begin(context.Context) (app.EngineTx, error) {
 
 type fakeTx struct{ err error }
 
+func (t fakeTx) Engine() store.Engine                      { return store.EnginePG }
 func (t fakeTx) Exec(string, ...any) (query.Result, error) { return nil, t.err }
 func (t fakeTx) Query(string, ...any) (query.Rows, error)  { return fakeRows(t), nil }
 func (t fakeTx) QueryRow(string, ...any) query.Row         { return fakeRows(t) }

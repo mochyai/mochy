@@ -3,17 +3,16 @@ package data_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
-	actapp "github.com/mochyai/mochy/internal/activity/app"
-	activitydata "github.com/mochyai/mochy/internal/activity/data"
 	"github.com/mochyai/mochy/internal/identity/app"
 	identitydata "github.com/mochyai/mochy/internal/identity/data"
 	"github.com/mochyai/mochy/internal/identity/domain"
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
+	"github.com/mochyai/mochy/internal/store/storetest"
 )
 
 func testAccountRoundTrip(t *testing.T, db store.DB) {
@@ -103,36 +102,47 @@ func testAccountSaveCAS(t *testing.T, db store.DB) {
 	}
 }
 
-// testAccountSaveHint: a profile Save reaches activity's subscriber as a
-// pref signal of the owner with the identity topic. The subscription goes
-// live asynchronously, so Save repeats until one is heard.
+// testAccountSaveHint: a stale CAS Save publishes no pref hint, while a
+// committed profile Save publishes kernel.PrefTopic with the owner and
+// identity topic in the same Tx.
 func testAccountSaveHint(t *testing.T, db store.DB) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	repo := identitydata.NewAccounts(db)
 	acc := newAccount(t, "https://idp.example", "a")
 	must(t, "create", repo.Create(ctx, acc, domain.AccountRegistered{}))
-	sigs := activitydata.New(db).Subscribe(ctx, acc.Owner())
+	hints := storetest.Subscribe(t, ctx, db, kernel.PrefTopic)
 
 	if err := repo.Save(ctx, acc, 7, domain.ProfileChanged{}); !errors.Is(err, app.ErrVersionConflict) {
 		t.Fatalf("stale Save: err = %v; want ErrVersionConflict", err)
 	}
-	for ver := uint64(1); ; ver++ {
-		ev, _, err := acc.SetDisplayName(fmt.Sprint("name ", ver))
-		must(t, "set name", err)
-		must(t, "save", repo.Save(ctx, acc, ver, ev))
-		select {
-		case sig := <-sigs:
-			if sig.Kind == actapp.SignalPref {
-				if sig.Topic != identitydata.HintTopic {
-					t.Fatalf("pref signal topic %q; want %q", sig.Topic, identitydata.HintTopic)
-				}
-				return
-			}
-		case <-time.After(200 * time.Millisecond):
-		case <-ctx.Done():
-			t.Fatal("no pref signal for the owner after a profile Save")
+	for _, h := range storetest.AwaitMarker(t, db, hints, kernel.PrefTopic) {
+		if h.Topic == kernel.PrefTopic {
+			t.Fatalf("stale Save emitted unexpected pref hint: payload=%q", string(h.Payload))
 		}
+	}
+
+	ev, _, err := acc.SetDisplayName("name 1")
+	must(t, "set name", err)
+	must(t, "save", repo.Save(ctx, acc, 1, ev))
+	var matched bool
+	for _, h := range storetest.AwaitMarker(t, db, hints, kernel.PrefTopic) {
+		if h.Topic != kernel.PrefTopic {
+			continue
+		}
+		ph, err := kernel.DecodePrefHint(h.Payload)
+		if err != nil {
+			continue
+		}
+		if ph.Owner == acc.Owner() {
+			if ph.Topic != identitydata.HintTopic {
+				t.Fatalf("pref hint topic %q; want %q", ph.Topic, identitydata.HintTopic)
+			}
+			matched = true
+		}
+	}
+	if !matched {
+		t.Fatal("no pref hint for the owner after a profile Save")
 	}
 }
 

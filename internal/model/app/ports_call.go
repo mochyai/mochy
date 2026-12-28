@@ -3,54 +3,25 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
-	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
-
-// Credential failures. Providers return only these or ctx.Err().
-var (
-	ErrCredentialNotFound      = errors.New("model: credential not found")
-	ErrCredentialUndecryptable = errors.New("model: credential undecryptable")
-	ErrUnsupportedRef          = errors.New("model: unsupported credential reference")
-	ErrKeyringMismatch         = errors.New("model: keyring does not cover stored credentials")
-)
-
-// CredentialSource resolves a channel key once per operation (one model
-// call attempt or one Probe). The Binding is the AEAD
-// associated data; a mismatch fails to decrypt. Providers are stateless,
-// safe for concurrent use and never cache plaintext. An unknown ref.Kind is
-// ErrUnsupportedRef.
-type CredentialSource interface {
-	Resolve(ctx context.Context, b domain.Binding, ref domain.CredentialRef) (kernel.Secret, error)
-}
-
-// CredentialSealer returns a sealed ref carrying its KeyID, sealed with the
-// HKDF-SHA256 channel-cred subkey.
-type CredentialSealer interface {
-	Seal(ctx context.Context, b domain.Binding, plaintext kernel.Secret) (domain.CredentialRef, error)
-}
 
 // ChatModels is the wire protocols (model/data/protocol). New builds a fresh
 // client per call with SDK retries off, egress.PlaceholderKey as the key
 // and rt as the transport; it strips the Extra of an input message whose
 // origin is not cfg.Origin or that records another endpoint print, and
-// records cfg.Origin and the endpoint print on outputs. The returned client
-// owns its eino callbacks. Slot is a pure table.
+// records cfg.Origin and the endpoint print on outputs. Slot is a pure table.
 // Model lists are read by Probe through ChannelReader, not here. Stateless
 // and safe for concurrent use.
 type ChatModels interface {
-	New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (einomodel.ToolCallingChatModel, error)
+	New(ctx context.Context, f domain.Format, cfg ModelConfig, rt http.RoundTripper) (llm.ToolCallingChatModel, error)
 	Slot(f domain.Format, loc egress.Location) (egress.AuthSlot, http.Header)
 }
 
@@ -106,7 +77,7 @@ type ImageReplyMeta struct {
 // ImageReplyOf reads generated image count and revised prompt from a model
 // reply, covering both pure-image responses carrying ImageReplyExtra and
 // multimodal replies carrying image parts in AssistantGenMultiContent.
-func ImageReplyOf(m *schema.Message) ImageReplyMeta {
+func ImageReplyOf(m *llm.Message) ImageReplyMeta {
 	if m == nil {
 		return ImageReplyMeta{}
 	}
@@ -167,31 +138,13 @@ func (e *OutputTooLong) Unwrap() error { return e.Err }
 // failed, such as a non-streamed Responses reply whose status is failed:
 // the attempt settles Usage once, as it does for a stream's partial usage.
 type UsageError struct {
-	Usage schema.TokenUsage
+	Usage llm.TokenUsage
 	Err   error
 }
 
 func (e *UsageError) Error() string { return e.Err.Error() }
 
 func (e *UsageError) Unwrap() error { return e.Err }
-
-type Failure struct {
-	Class   domain.FailureClass
-	Status  int
-	Message string
-}
-
-// Images is files' port. Read reads non-image attachments whole; ReadForInline
-// reads and fits image attachments within maxBytes (preserving transparency as
-// PNG) and returns the actual MIME of the fitted bytes. A key the owner does
-// not own is ErrNotFound / files/domain.ErrForbiddenKey. ModelURL projects
-// a stored key for the outgoing request. History keeps the key.
-type Images interface {
-	Read(ctx context.Context, owner kernel.OwnerID, key string) (data []byte, mime string, err error)
-	ReadForInline(ctx context.Context, owner kernel.OwnerID, key string, maxBytes int64, pureImage bool) (filesapp.FittedImage, error)
-	ModelURL(ctx context.Context, owner kernel.OwnerID, key string) (string, error)
-	ModelImageURL(ctx context.Context, owner kernel.OwnerID, key string) (string, error)
-}
 
 // CallSpec is one model call request. Lease must be non-zero; usage's
 // Begin fence rejects a zero one (D-model-app-25). Admit is the key the run
@@ -305,8 +258,8 @@ const StreamSplitKey = "_mochy_stream_split"
 // canonical execution order with each ToolCall.Index preserving its live stream
 // index) and an optional un-reusable tail (Remnant) for folded display.
 type StreamSplit struct {
-	Keep    *schema.Message
-	Remnant *schema.Message
+	Keep    *llm.Message
+	Remnant *llm.Message
 }
 
 // Salvage is the model layer's single-owner decision for a round whose stream
@@ -318,12 +271,18 @@ type Salvage struct {
 	StopErr   *CallError
 }
 
-// Bound is used sequentially by one attempt's ChatModelAgent. Release,
-// when set, is called once the agent is done with it: the call stops
+// ModelFailover drives retries and channel switches after a failed model call.
+type ModelFailover struct {
+	ShouldFailover func(ctx context.Context, partial *llm.Message, err error) bool
+	Next           func(ctx context.Context, attempt uint, lastErr error) (llm.BaseChatModel, error)
+}
+
+// Bound is used sequentially by one attempt's direct model loop. Release,
+// when set, is called once the round session is done with it: the call stops
 // taking SwitchNow.
 type Bound struct {
-	Model          einomodel.ToolCallingChatModel
-	Failover       *adk.ModelFailoverConfig[*schema.Message]
+	Model          llm.ToolCallingChatModel
+	Failover       *ModelFailover
 	Release        func()
 	TakeSalvage    func() *Salvage
 	TakeRouteClear func() *domain.RouteState
@@ -331,17 +290,4 @@ type Bound struct {
 	// image as a signed link, so one too large to inline still reaches the
 	// model, whichever channel serves it.
 	LinksImages bool
-}
-
-type Capabilities struct {
-	Key, Name                                     string
-	In, Out                                       []domain.Modality
-	ContextWindow, MaxOutput, CompactionThreshold int
-	Thinking                                      struct {
-		Levels  []kernel.ThinkingLevel
-		Default kernel.ThinkingLevel
-	}
-	SupportsTools bool
-	Image         *domain.ImageCapabilities
-	Instructions  string
 }

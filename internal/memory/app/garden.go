@@ -68,7 +68,7 @@ func (s *Service) reconcileGardenState(ctx context.Context, o kernel.OwnerID, sc
 		if err != nil || !enabled {
 			return err
 		}
-		curGS, err := repos.V2.GetGardenState(o, scopeID)
+		curGS, err := repos.V2.GetGardenState(o, scopeID, expectedEpoch)
 		if err != nil {
 			return err
 		}
@@ -79,7 +79,7 @@ func (s *Service) reconcileGardenState(ctx context.Context, o kernel.OwnerID, sc
 		allowStamp := st.ActiveRunID == "" && curGS.ActiveRunID == ""
 		nextGS, changed := domain.PlanGardenDue(curGS, digest, obs, allowStamp, now)
 		if changed {
-			if err := repos.V2.SaveGardenState(o, scopeID, nextGS); err != nil {
+			if err := repos.V2.SaveGardenState(o, scopeID, expectedEpoch, nextGS, now.UTC()); err != nil {
 				return err
 			}
 		}
@@ -108,7 +108,7 @@ func (s *Service) syncGardenScheduleAfterRefresh(ctx context.Context, o kernel.O
 	if err != nil || !stale || curGS.BaselineRunID == "" {
 		return err
 	}
-	return s.inEpoch(ctx, o, scopeID, expectedEpoch, func(txCtx context.Context, tx store.Tx, _ Repos) error {
+	return s.inEpoch(ctx, o, scopeID, expectedEpoch, func(txCtx context.Context, tx store.Tx, _ Repos, _ domain.MemoryState) error {
 		return s.scheduleRefreshTx(txCtx, tx, o, scopeID, expectedEpoch, now)
 	})
 }
@@ -134,7 +134,7 @@ func (s *Service) planGardenPass(ctx context.Context, o kernel.OwnerID, scopeID 
 			}
 			if stale && attempt == 0 {
 				anchoredGS = curGS
-				listed, err = s.d.Cloud.List(ctx, o)
+				listed, err = s.d.Tree.List(ctx, o)
 				if err != nil {
 					return gardenPlan{}, err
 				}
@@ -153,7 +153,7 @@ func (s *Service) planGardenPass(ctx context.Context, o kernel.OwnerID, scopeID 
 		}
 		if stale && attempt == 0 {
 			anchoredGS = nextGS
-			listed, err = s.d.Cloud.List(ctx, o)
+			listed, err = s.d.Tree.List(ctx, o)
 			if err != nil {
 				return gardenPlan{}, err
 			}

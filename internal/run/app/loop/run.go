@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
-	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -15,88 +14,199 @@ import (
 	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 
-// runAgent builds a fresh ChatModelAgent over plan's compiled CAS tool
-// declarations and committed history, running without a checkpoint store:
-// history is the only checkpoint.
-func (a *attempt) runAgent(ctx context.Context, plan *domain.CompiledPlan) error {
-	b, err := a.d.p.Models.Bind(ctx, a.callSpec(PurposeRun))
-	if err != nil {
-		return fmt.Errorf("bind model: %w", err)
+// roundSession holds a bound model route across consecutive rounds of an
+// attempt while the compiled tool set remains unchanged.
+type roundSession struct {
+	bound     modelapp.Bound
+	cur       llm.BaseChatModel
+	toolsHash [32]byte
+}
+
+func (s *roundSession) close() *roundSession {
+	if s != nil && s.bound.Release != nil {
+		s.bound.Release()
 	}
-	if b.Release != nil {
-		defer b.Release()
-	}
-	tools, err := compiledTools(plan.Tools)
-	if err != nil {
-		return fmt.Errorf("compile tools: %w", err)
-	}
-	a.mu.Lock()
-	msgs, _, err := a.materialize(plan, b.LinksImages)
-	rem, bounded := a.view.RemainingRounds()
-	a.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	maxIter := modelapp.ADKMaxIterations(0)
-	if bounded {
-		maxIter = modelapp.ADKMaxIterations(max(rem, 1))
-	}
+	return nil
+}
+
+type streamErrKind int
+
+const (
+	streamErrNone streamErrKind = iota
+	streamErrModel
+	streamErrLocal
+)
+
+// runRound executes one model round and its tool batch directly on sess
+// without any external agent/runner wrapper: materialize once, stream with
+// failover, commit the round barrier, then dispatch committed tool calls
+// under the segmented barrier. It returns rebind=true when the caller must
+// release sess before issuing the next model call (salvage NextRoute or cut
+// round).
+func (a *attempt) runRound(ctx context.Context, sess *roundSession, plan *domain.CompiledPlan) (rebind bool, err error) {
+	defer a.endBatch()
 	declared := make(map[string]bool, len(plan.Tools))
 	for _, snap := range plan.Tools {
 		declared[snap.Name] = true
 	}
-	cfg := &adk.ChatModelAgentConfig{
-		Name:                "loop",
-		Description:         "one attempt of a run",
-		Model:               b.Model,
-		ModelFailoverConfig: b.Failover,
-		MaxIterations:       maxIter,
-		Handlers: []adk.ChatModelAgentMiddleware{&loop{
-			a:              a,
-			initial:        plan,
-			linksImages:    b.LinksImages,
-			toolsHash:      plan.ToolsHash,
-			declared:       declared,
-			takeSalvage:    b.TakeSalvage,
-			takeRouteClear: b.TakeRouteClear,
-		}},
+
+	a.mu.Lock()
+	msgs, oversized, projected, err := a.materializeProjected(plan, sess.bound.LinksImages, false)
+	if err == nil {
+		if !a.isPureImage() {
+			a.checkPrefix(ctx, plan, projected)
+		}
+		a.openRound()
+		a.oversized = oversized
 	}
-	cfg.ToolsConfig.Tools = tools
-	// A call to a tool not declared in plan.Tools stays open here; the next
-	// boundary dispatches it and records TextUnknownTool for it.
-	cfg.ToolsConfig.UnknownToolsHandler = func(context.Context, string, string) (string, error) {
-		return TextUnknownTool, nil
-	}
-	ag, err := adk.NewChatModelAgent(ctx, cfg)
+	a.mu.Unlock()
 	if err != nil {
-		return fmt.Errorf("build agent: %w", err)
+		return false, err
 	}
-	it := adk.NewRunner(ctx, adk.RunnerConfig{Agent: ag, EnableStreaming: true}).Run(ctx, msgs)
-	var last error
-	for {
-		ev, ok := it.Next()
-		if !ok {
-			if last != nil && b.TakeSalvage != nil {
-				if sv := b.TakeSalvage(); sv != nil {
-					fb, cerr := a.commitSalvaged(ctx, sv, nil)
-					if cerr != nil {
-						return cerr
-					}
-					if fb != nil {
-						a.Switched(*fb)
-					}
-					return nil
+
+	reply, nextCur, errKind, serr := a.callModelStream(ctx, sess.bound, sess.cur, msgs, true)
+	sess.cur = nextCur
+	if serr != nil {
+		// Only upstream model failures may commit a salvaged stream prefix;
+		// local persistence/cancel/concat errors must never be masked.
+		if errKind == streamErrModel && ctx.Err() == nil && sess.bound.TakeSalvage != nil {
+			if sv := sess.bound.TakeSalvage(); sv != nil {
+				fb, cerr := a.commitSalvaged(ctx, sv, nil)
+				if fb != nil {
+					a.Switched(*fb)
 				}
+				return true, cerr
 			}
-			return last
 		}
-		if ev.Err != nil {
-			last = ev.Err
+		return false, serr
+	}
+	if ctx.Err() != nil {
+		return false, context.Cause(ctx)
+	}
+
+	committed, err := a.commitRound(ctx, reply, sess.bound.TakeSalvage, sess.bound.TakeRouteClear)
+	if committed.fb != nil {
+		a.Switched(*committed.fb)
+	}
+	if err != nil {
+		return committed.kind == commitSalvagedRebind, err
+	}
+	if committed.kind == commitCut {
+		return true, nil
+	}
+	rebind = committed.kind == commitSalvagedRebind
+	out := committed.out
+	if out == nil || len(out.ToolCalls) == 0 {
+		return rebind, nil
+	}
+
+	a.mu.Lock()
+	// The batch opens before its executions are taken, so a send-now
+	// moves a call still starting too.
+	a.sendNow = a.d.batches.begin(a.spec.Exec, a.spec.Lease.Gen)
+	keys := make([]domain.CallKey, len(out.ToolCalls))
+	for i := range out.ToolCalls {
+		keys[i] = domain.CallKey{Node: a.view.LastNode, Ordinal: i}
+	}
+	err = a.prepare(ctx, keys, declared)
+	a.mu.Unlock()
+	if err != nil {
+		return rebind, err
+	}
+	return rebind, a.runAll(ctx, keys)
+}
+
+// callModelStream streams one model call on cur (which already has tools bound
+// via WithTools), driving b.Failover on model errors while keeping local
+// persistence/cancel errors strictly separate from retry/salvage decisions.
+func (a *attempt) callModelStream(
+	ctx context.Context,
+	b modelapp.Bound,
+	cur llm.BaseChatModel,
+	msgs []*llm.Message,
+	show bool,
+) (*llm.Message, llm.BaseChatModel, streamErrKind, error) {
+	var failovers uint
+	for {
+		out, partial, kind, err := a.streamOnce(ctx, cur, msgs, show)
+		if err == nil {
+			return out, cur, streamErrNone, nil
 		}
-		if ev.Output != nil && ev.Output.MessageOutput != nil {
-			drain(ev.Output.MessageOutput.MessageStream)
+		if kind != streamErrModel || ctx.Err() != nil {
+			return nil, cur, kind, err
+		}
+		f := b.Failover
+		if f == nil || f.ShouldFailover == nil || f.Next == nil || !f.ShouldFailover(ctx, partial, err) {
+			return nil, cur, streamErrModel, err
+		}
+		failovers++
+		next, ferr := f.Next(ctx, failovers, err)
+		if ferr != nil {
+			return nil, cur, streamErrLocal, ferr
+		}
+		if next == nil {
+			return nil, cur, streamErrLocal, fmt.Errorf("loop: failover returned nil model at attempt %d", failovers)
+		}
+		cur = next
+	}
+}
+
+// streamOnce reads one streaming attempt to EOF without extra stream copies.
+// Errors from cur.Stream or sr.Recv are classified as streamErrModel; errors
+// from local restartRound persistence or message concatenation are
+// streamErrLocal so they never trigger failover or salvage.
+func (a *attempt) streamOnce(
+	ctx context.Context,
+	cur llm.BaseChatModel,
+	msgs []*llm.Message,
+	show bool,
+) (*llm.Message, *llm.Message, streamErrKind, error) {
+	if show {
+		a.holdThought()
+	}
+	sr, err := cur.Stream(ctx, msgs)
+	if err != nil {
+		return nil, nil, streamErrModel, err
+	}
+	defer sr.Close()
+	if show {
+		if err := a.restartRound(ctx); err != nil {
+			return nil, nil, streamErrLocal, err
 		}
 	}
+	var chunks []*llm.Message
+	for {
+		c, err := sr.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			var partial *llm.Message
+			if len(chunks) > 0 {
+				p, cerr := llm.ConcatMessages(chunks)
+				if cerr != nil {
+					return nil, nil, streamErrLocal, cerr
+				}
+				partial = p
+			}
+			return nil, partial, streamErrModel, err
+		}
+		if c == nil {
+			continue
+		}
+		if show {
+			c = a.chunk(c)
+		}
+		chunks = append(chunks, c)
+	}
+	if len(chunks) == 0 {
+		return &llm.Message{}, nil, streamErrNone, nil
+	}
+	out, err := llm.ConcatMessages(chunks)
+	if err != nil {
+		return nil, nil, streamErrLocal, err
+	}
+	return out, nil, streamErrNone, nil
 }
 
 // callSpec is a model call of the attempt for purpose: the run's model,
@@ -111,18 +221,6 @@ func (a *attempt) callSpec(purpose string) modelapp.CallSpec {
 		Admit: a.spec.AdmitKey, Purpose: purpose, Model: modeldomain.ModelID(a.spec.Config.Model),
 		Thinking: a.spec.Config.Thinking, AllowSalvage: purpose == PurposeRun, ImageParams: a.spec.Config.ImageParams,
 		AttachmentPullHint: pullHint, SuppressImageNotes: purpose == PurposeCompaction, Notices: a}
-}
-
-func drain(s *schema.StreamReader[*schema.Message]) {
-	if s == nil {
-		return
-	}
-	defer s.Close()
-	for {
-		if _, err := s.Recv(); err != nil {
-			return
-		}
-	}
 }
 
 // isModelFailure reports a model error the model context gave up on.

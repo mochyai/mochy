@@ -61,7 +61,7 @@ func (e *Executor) kill(ctx context.Context, r KillReq) error {
 // cannot race open record handles on Windows.
 func (e *Executor) ended(rec string, l *live) bool {
 	e.pmu.Lock()
-	_, ok, _ := readExit(rec)
+	_, ok, _ := readExit(rec) // unreadable exit record is treated as still running
 	if ok {
 		e.pmu.Unlock()
 		return true
@@ -140,7 +140,7 @@ func (e *Executor) stopRecord(rec string, l *live) {
 		}
 		return
 	}
-	_, _ = e.poll(context.Background(), shimGone, func() (bool, error) { return !m.shimAlive(), nil })
+	_, _ = e.poll(context.Background(), shimGone, func() (bool, error) { return !m.shimAlive(), nil }) // best-effort wait for shim exit
 }
 
 // started returns the record of key and its meta; ok is false when the

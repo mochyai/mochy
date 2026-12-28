@@ -6,11 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/inbox/app"
 	"github.com/mochyai/mochy/internal/inbox/domain"
 	inboxtool "github.com/mochyai/mochy/internal/inbox/tool"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 func asked(t *testing.T, in domain.AskIntent) domain.Question {
@@ -82,7 +81,7 @@ func TestResultText(t *testing.T) {
 				t.Fatalf("settle: %v", err)
 			}
 			o, ok := inboxtool.Result(q, out)
-			if !ok || o.IsError || o.Result == nil || len(o.Result.Parts) != 1 || o.Result.Parts[0].Type != schema.ToolPartTypeText {
+			if !ok || o.IsError || o.Result == nil || len(o.Result.Parts) != 1 || o.Result.Parts[0].Type != llm.ToolPartTypeText {
 				t.Fatalf("Result = %+v, %v", o, ok)
 			}
 			if got := o.Result.Parts[0].Text; got != c.want {

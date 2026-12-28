@@ -22,14 +22,23 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 
 		countGardenRows := func(owner string, sc string) int {
 			t.Helper()
-			var n int
+			var n, legacy int
 			err := db.Read(t.Context(), func(_ context.Context, h store.Snapshot) error {
+				if err := query.Of(h).QueryRow(
+					`SELECT COUNT(*) FROM memory_garden_state WHERE owner = ? AND scope_id = ?`,
+					owner, sc,
+				).Scan(&n); err != nil {
+					return err
+				}
 				return query.Of(h).QueryRow(
 					`SELECT COUNT(*) FROM memory_migrated WHERE owner = ? AND scope_id = ? AND substr(source_key, 1, ?) = ?`,
 					owner, sc, len(prefix), prefix,
-				).Scan(&n)
+				).Scan(&legacy)
 			})
 			must(t, "count garden rows", err)
+			if legacy != n {
+				t.Fatalf("legacy sys:garden:* mirror rows = %d, want %d (matching memory_garden_state)", legacy, n)
+			}
 			return n
 		}
 
@@ -37,7 +46,7 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 		var got domain.GardenState
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
 			var err error
-			got, err = v2.GetGardenState(o, "")
+			got, err = v2.GetGardenState(o, "", 0)
 			return err
 		})
 		if got != (domain.GardenState{}) {
@@ -59,16 +68,16 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 			if err := v2.LockScope(otherOwner, scope); err != nil {
 				return err
 			}
-			return v2.SaveGardenState(otherOwner, scope, domain.GardenState{
+			return v2.SaveGardenState(otherOwner, scope, 0, domain.GardenState{
 				LastRunAt:  &otherRun,
 				LastDigest: "other-digest",
-			})
+			}, otherRun)
 		})
 
 		// Uppercase lookalike key must not be read by GetGardenState.
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
 			var err error
-			got, err = v2.GetGardenState(o, scope)
+			got, err = v2.GetGardenState(o, scope, 0)
 			return err
 		})
 		if got != (domain.GardenState{}) {
@@ -93,15 +102,17 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 			if err := v2.LockScope(o, scope); err != nil {
 				return err
 			}
-			return v2.SaveGardenState(o, "", want)
+			return v2.SaveGardenState(o, "", 0, want, lastRun)
 		})
+		// memory_garden_state mirrors a single sys:garden:* row into
+		// memory_migrated for two-step retirement rollback compatibility.
 		if n := countGardenRows(string(o), scope); n != 1 {
-			t.Fatalf("garden row count after initial save = %d, want 1", n)
+			t.Fatalf("garden mirror row count after initial save = %d, want 1", n)
 		}
 
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
 			var err error
-			got, err = v2.GetGardenState(o, scope)
+			got, err = v2.GetGardenState(o, scope, 0)
 			return err
 		})
 		assertGardenStateEqual(t, got, domain.GardenState{
@@ -124,14 +135,14 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 			if err := v2.LockScope(o, scope); err != nil {
 				return err
 			}
-			return v2.SaveGardenState(o, scope, updated)
+			return v2.SaveGardenState(o, scope, 0, updated, nextDue2)
 		})
 		if n := countGardenRows(string(o), scope); n != 1 {
-			t.Fatalf("garden row count after update = %d, want 1", n)
+			t.Fatalf("garden mirror row count after update = %d, want 1", n)
 		}
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
 			var err error
-			got, err = v2.GetGardenState(o, scope)
+			got, err = v2.GetGardenState(o, scope, 0)
 			return err
 		})
 		assertGardenStateEqual(t, got, updated)
@@ -148,7 +159,7 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 					t.Fatalf("unrelated key %q disappeared after SaveGardenState", key)
 				}
 			}
-			otherGot, err := v2.GetGardenState(otherOwner, scope)
+			otherGot, err := v2.GetGardenState(otherOwner, scope, 0)
 			if err != nil {
 				return err
 			}
@@ -164,14 +175,14 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 			if err := v2.LockScope(o, scope); err != nil {
 				return err
 			}
-			return v2.SaveGardenState(o, scope, domain.GardenState{})
+			return v2.SaveGardenState(o, scope, 0, domain.GardenState{}, nextDue2)
 		})
 		if n := countGardenRows(string(o), scope); n != 0 {
 			t.Fatalf("garden row count after zero save = %d, want 0", n)
 		}
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
 			var err error
-			got, err = v2.GetGardenState(o, scope)
+			got, err = v2.GetGardenState(o, scope, 0)
 			if err != nil {
 				return err
 			}
@@ -202,11 +213,11 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 				if err := v2.LockScope(o, scope); err != nil {
 					return err
 				}
-				return v2.SaveGardenState(o, scope, nonZero)
+				return v2.SaveGardenState(o, scope, 0, nonZero, nextDue2)
 			})
 			v2Tx(t, db, func(v2 *memorydata.V2Store) error {
 				var err error
-				got, err = v2.GetGardenState(o, scope)
+				got, err = v2.GetGardenState(o, scope, 0)
 				return err
 			})
 			assertGardenStateEqual(t, got, nonZero)
@@ -221,7 +232,7 @@ func TestGardenStateRoundTripAndReset(t *testing.T) {
 		}
 		v2Tx(t, db, func(v2 *memorydata.V2Store) error {
 			var err error
-			got, err = v2.GetGardenState(o, scope)
+			got, err = v2.GetGardenState(o, scope, 0)
 			return err
 		})
 		if got != (domain.GardenState{}) {

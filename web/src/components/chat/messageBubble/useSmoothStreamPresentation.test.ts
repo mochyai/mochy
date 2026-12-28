@@ -224,6 +224,42 @@ describe('smooth streamed Markdown', () => {
     ])
     scope.stop()
   })
+
+  it('drops settled prefix blocks without re-fading retained tail blocks or clearing active fades', () => {
+    const { scope, displayed, motion } = setup()
+    motion.syncTailBoundary({ segmentKey: 'lead', settledLength: 0, settledBlockCount: 0 })
+    motion.renderHtml('<p>第一段已定稿</p>\n<p>第二段保留</p>\n')
+    vi.advanceTimersByTime(60)
+    displayed.value += '新增'
+    const mid = parse(motion.renderHtml('<p>第一段已定稿</p>\n<p>第二段保留新增</p>\n'))
+    expect([...mid.querySelectorAll('[data-reveal]')].map((s) => s.textContent)).toEqual(['新增'])
+
+    // First block settles out of the tail while the retained tail grows and a third block starts streaming.
+    motion.syncTailBoundary({ segmentKey: 'lead', settledLength: 20, settledBlockCount: 1 })
+    displayed.value += '再长\n\n第三段'
+    const afterSettle = parse(motion.renderHtml('<p>第二段保留新增再长</p>\n<p>第三段</p>\n'))
+    const spans = [...afterSettle.querySelectorAll('[data-reveal]')].map((s) => s.textContent)
+    // "第二段保留" must NOT re-fade; "新增" preserves its in-flight fade and "再长"/"第三段" fade in.
+    expect(spans).toEqual(['新增', '再长', '第三段'])
+    expect(motion.pending.value).toBe(true)
+    scope.stop()
+  })
+
+  it('aligns settled prefix by block count when repeated identical paragraphs freeze together', () => {
+    const { scope, displayed, motion } = setup()
+    motion.syncTailBoundary({ segmentKey: 'lead', settledLength: 0, settledBlockCount: 0 })
+    motion.renderHtml('<p>重复段</p>\n<p>重复段</p>\n<p>重复段</p>\n')
+    vi.advanceTimersByTime(300)
+
+    // First TWO identical blocks freeze while a fourth identical paragraph streams in.
+    motion.syncTailBoundary({ segmentKey: 'lead', settledLength: 30, settledBlockCount: 2 })
+    displayed.value += '\n\n重复段'
+    const afterSettle = parse(motion.renderHtml('<p>重复段</p>\n<p>重复段</p>\n'))
+    const spans = [...afterSettle.querySelectorAll('[data-reveal]')].map((s) => s.textContent)
+    // Only the newly arrived fourth paragraph fades in; the retained third paragraph stays opaque.
+    expect(spans).toEqual(['重复段'])
+    scope.stop()
+  })
 })
 
 describe('caret placement', () => {

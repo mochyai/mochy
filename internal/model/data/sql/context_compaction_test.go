@@ -70,8 +70,8 @@ func TestCatalogContextLimitsAndCompactionMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.CompactionThreshold() != 0 || got.CompactionMode() != domain.CompactionModeSweet || got.EffectiveCompactionThreshold() != 450_000 {
-				t.Fatalf("loaded auto = (%d, %q, eff=%d)", got.CompactionThreshold(), got.CompactionMode(), got.EffectiveCompactionThreshold())
+			if got.CompactionThreshold() != 0 || got.CompactionMode() != domain.CompactionModeSweet || got.EffectiveCompactionThreshold(domain.EmbeddedModelBundle()) != 450_000 {
+				t.Fatalf("loaded auto = (%d, %q, eff=%d)", got.CompactionThreshold(), got.CompactionMode(), got.EffectiveCompactionThreshold(domain.EmbeddedModelBundle()))
 			}
 
 			// Round-trip compaction_mode=full, reference_model, and instructions.
@@ -89,11 +89,11 @@ func TestCatalogContextLimitsAndCompactionMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got.CompactionMode() != domain.CompactionModeFull || got.CompactionThreshold() != 0 ||
-				got.EffectiveCompactionThreshold() != 850_000 ||
+				got.EffectiveCompactionThreshold(domain.EmbeddedModelBundle()) != 850_000 ||
 				got.ReferenceModel() != "claude-opus-5-5" ||
 				got.Instructions() != "Always verify before finishing." {
 				t.Fatalf("loaded full+ref+instr = (mode=%q, thresh=%d, eff=%d, ref=%q, instr=%q)",
-					got.CompactionMode(), got.CompactionThreshold(), got.EffectiveCompactionThreshold(),
+					got.CompactionMode(), got.CompactionThreshold(), got.EffectiveCompactionThreshold(domain.EmbeddedModelBundle()),
 					got.ReferenceModel(), got.Instructions())
 			}
 			entries, err = routes.Models(ctx, o)

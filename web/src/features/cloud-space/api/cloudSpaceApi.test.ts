@@ -215,4 +215,20 @@ describe('cloudSpaceApi', () => {
       expect.any(Object)
     )
   })
+
+  it('percent-encodes file and folder ids in delete paths', async () => {
+    const del = vi.spyOn(chatApiClient, 'delete').mockResolvedValue({ data: undefined } as never)
+
+    await deleteCloudFile('dir/a b?c#1')
+    expect(del).toHaveBeenCalledWith(
+      '/api/cloud-space/files/dir%2Fa%20b%3Fc%231',
+      expect.any(Object)
+    )
+
+    await deleteCloudFolder('folder/x y?z')
+    expect(del).toHaveBeenLastCalledWith(
+      '/api/cloud-space/folders/folder%2Fx%20y%3Fz',
+      expect.any(Object)
+    )
+  })
 })

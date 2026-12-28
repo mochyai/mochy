@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mochyai/mochy/internal/environment/sandbox/docker"
+	"github.com/mochyai/mochy/internal/environment/sandbox/e2b"
 	"github.com/mochyai/mochy/internal/execenv"
-	"github.com/mochyai/mochy/internal/execenv/docker"
-	"github.com/mochyai/mochy/internal/execenv/e2b"
 	"github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 )
@@ -428,22 +428,22 @@ func e2bConfig(f *deployFile, getenv func(string) string) (e2b.Config, *bool, bo
 // e2bSandbox builds the E2B microVM provider. Like dockerSandbox, an
 // unreachable control plane at boot is logged and non-sandbox chat keeps
 // serving until E2B answers.
-func e2bSandbox(c e2b.Config, log *slog.Logger) func(domain.DeploymentPlan) (execenv.Provisioner, error) {
-	return func(plan domain.DeploymentPlan) (execenv.Provisioner, error) {
+func e2bSandbox(c e2b.Config, log *slog.Logger) func(domain.DeploymentPlan) (execenv.Driver, error) {
+	return func(plan domain.DeploymentPlan) (execenv.Driver, error) {
 		p, err := e2b.New(c, log)
 		if err != nil {
-			return nil, err
+			return execenv.Driver{}, err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if err := p.Ping(ctx); err != nil {
 			log.Warn("server: the E2B control plane does not answer; sandbox operations fail until it does", "err", err)
-			return p, nil
+			return p.Driver(), nil
 		}
 		ds, err := p.DaemonStatus(ctx)
 		if err != nil {
 			log.Warn("server: E2B isolation check failed", "err", err)
-			return p, nil
+			return p.Driver(), nil
 		}
 		if ds.IsolationVerified {
 			log.Info("server: E2B sandbox isolation verified", "daemon_id", ds.ID, "runtime", ds.ActiveRuntime, "strong_isolation", ds.StrongIsolation)
@@ -451,7 +451,7 @@ func e2bSandbox(c e2b.Config, log *slog.Logger) func(domain.DeploymentPlan) (exe
 			log.Error("server: E2B sandbox isolation not verified; isolated sandboxes fail closed until network policy is configured",
 				"form", plan.Form, "daemon_id", ds.ID, "detail", ds.IsolationError)
 		}
-		return p, nil
+		return p.Driver(), nil
 	}
 }
 
@@ -492,20 +492,20 @@ func verifySandboxStartup(ctx context.Context, p sandboxBootVerifier, netMode st
 // policy. A daemon that does not answer now is logged and the server starts:
 // every operation on a world is unavailable until it answers, so non-sandbox
 // chat stays available.
-func dockerSandbox(c docker.Config, log *slog.Logger) func(domain.DeploymentPlan) (execenv.Provisioner, error) {
-	return func(plan domain.DeploymentPlan) (execenv.Provisioner, error) {
+func dockerSandbox(c docker.Config, log *slog.Logger) func(domain.DeploymentPlan) (execenv.Driver, error) {
+	return func(plan domain.DeploymentPlan) (execenv.Driver, error) {
 		resolved := resolveDockerNetworkMode(c)
 		reqFW := plan.SandboxPolicy.RequireFirewall
 		if err := validateSandboxNetworkMode(resolved.NetworkMode, resolved.BridgeName, &reqFW); err != nil {
-			return nil, fmt.Errorf("%w: %v", domain.ErrInvalidConfig, err)
+			return execenv.Driver{}, fmt.Errorf("%w: %v", domain.ErrInvalidConfig, err)
 		}
 		p, err := docker.New(resolved, log)
 		if err != nil {
-			return nil, err
+			return execenv.Driver{}, err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		verifySandboxStartup(ctx, p, resolved.NetworkMode, plan, log)
-		return p, nil
+		return p.Driver(), nil
 	}
 }

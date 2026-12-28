@@ -663,6 +663,18 @@ describe('ChatCard screenshot sharing', () => {
     expect(wrapper.find('.chat-share-shellbar').exists()).toBe(false)
   })
 
+  it('keeps ChatInput mounted across share preview so drafts and uploads survive', async () => {
+    const wrapper = mountCard([makeMessage({ id: 'm-1', content: 'question' })])
+    const before = wrapper.getComponent(ChatInput).element
+
+    await startShare(wrapper)
+    expect(wrapper.getComponent(ChatInput).element).toBe(before)
+
+    await wrapper.get('button[aria-label="退出截图分享"]').trigger('click')
+    expect(wrapper.getComponent(ChatInput).element).toBe(before)
+    wrapper.unmount()
+  })
+
   it('starting again while sharing keeps sharing, and says whether there is anything to share', async () => {
     const wrapper = mountCard([makeMessage({ id: 'm-1', content: 'question' })])
     const vm = wrapper.vm as unknown as { canShare: () => boolean }

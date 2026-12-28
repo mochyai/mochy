@@ -59,7 +59,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { AlertCircle } from '@/shared/icons'
-import PillToggle from '@/components/chat/PillToggle.vue'
+import PillToggle from '@/shared/ui/PillToggle.vue'
 import type { ProviderEndpoint } from '@/features/provider'
 import {
   endpointCheck,
@@ -91,10 +91,10 @@ const setMode = (m: Mode) => {
   }
   const url =
     m === 'full'
-      ? requestUrls(props.baseUrl, props.format, endpoint.value, '{model}')[0]!.url.replace(
+      ? (requestUrls(props.baseUrl, props.format, endpoint.value, '{model}')[0]?.url.replace(
           /generateContent$/,
           '{method}'
-        )
+        ) ?? '')
       : endpoint.value?.mode === 'base'
         ? endpoint.value.url
         : props.baseUrl

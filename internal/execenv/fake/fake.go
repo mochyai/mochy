@@ -97,6 +97,17 @@ var (
 	_ execenv.DaemonInfo    = (*Provisioner)(nil)
 )
 
+// Driver returns the fake provider descriptor with its supported capabilities.
+func (p *Provisioner) Driver() execenv.Driver {
+	return execenv.Driver{
+		Provisioner:   p,
+		Suspender:     p,
+		VolumeCleaner: p,
+		Dialer:        p,
+		DaemonInfo:    p,
+	}
+}
+
 // New returns a fresh instance on b.
 func (b *Backend) New() *Provisioner { return &Provisioner{b: b} }
 

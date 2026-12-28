@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -76,7 +76,7 @@ func TestInternalEffortAndOutputSchema(t *testing.T) {
 // several.
 func TestSystemMessagesStaySystem(t *testing.T) {
 	t.Parallel()
-	msgs := []*schema.Message{schema.SystemMessage("be brief"), schema.SystemMessage("memory one"), schema.SystemMessage("memory two"), schema.UserMessage("hi")}
+	msgs := []*llm.Message{llm.SystemMessage("be brief"), llm.SystemMessage("memory one"), llm.SystemMessage("memory two"), llm.UserMessage("hi")}
 	srv := fakeoai.New(t, fakeoai.Text("ok"))
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{Upstream: "gpt-test"})
 	if _, err := a.client.Generate(t.Context(), msgs); err != nil {

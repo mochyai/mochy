@@ -12,17 +12,15 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
-// Transactor opens the read marks' own transaction; store.DB is one. fn
-// failing or panicking rolls it back, and Hints registered through
-// Repos.Publisher are delivered only after commit. A writer does not use
-// it: it binds its own Tx and calls Apply (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
 // Binder returns the Repos of tx, valid only while tx lives; the data
-// layer's Store.Bind is one (D-r3-3).
+// layer's Store.Bind is one. Read-mark use cases open their own transaction
+// through store.Transactor (Hints registered through Repos.Publisher are
+// delivered only after commit); writers join their own Tx and call Apply.
 type Binder func(tx store.Tx) Repos
+
+// ReadBinder returns read-only Repos bound to a snapshot; the data layer's
+// Store.BindRead is one.
+type ReadBinder func(sn store.Snapshot) Repos
 
 // Repos are bound to one Tx, valid only while it lives (D-int-26).
 type Repos struct {
@@ -58,6 +56,13 @@ type TreeRepo interface {
 	// after the other, and reports whether the row exists. A tree without a
 	// row yet has no committed entries and is only created by Apply.
 	Lock(ctx context.Context, o kernel.OwnerID, t kernel.TreeID) (bool, error)
+	// LockForFold serializes tree folding on PostgreSQL (SELECT ... FOR UPDATE)
+	// and skips the query on SQLite when needExistence is false, since SQLite's
+	// single writer already serializes every writer Tx.
+	LockForFold(ctx context.Context, o kernel.OwnerID, t kernel.TreeID, needExistence bool) (bool, error)
+	// CommitFold applies the fold's entry changes and bumps (or drops) the tree
+	// version row; on PostgreSQL up to one batch executes in a single CTE.
+	CommitFold(ctx context.Context, o kernel.OwnerID, t kernel.TreeID, cs []domain.Change, drop bool) error
 	// Bump adds one to the tree's version with UPDATE … SET v = v + 1,
 	// creating the row at 1; the row lock holds until commit.
 	Bump(ctx context.Context, o kernel.OwnerID, t kernel.TreeID) (kernel.Seq, error)

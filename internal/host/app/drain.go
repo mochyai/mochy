@@ -65,7 +65,7 @@ func (d *Drain) Run(ctx context.Context) (domain.StopReason, error) {
 	select {
 	case err := <-released:
 		errs = append(errs, err)
-		if !d.clk.Now().Before(deadline) {
+		if !d.clk.Now().Before(deadline) || errors.Is(err, context.DeadlineExceeded) {
 			reason = domain.StopDeadline
 		}
 	case <-dctx.Done():

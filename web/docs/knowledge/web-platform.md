@@ -21,7 +21,7 @@
 ### `filter: drop-shadow` 按元素的 alpha 轮廓投影，不能简单替代 `box-shadow`
 - 事实：`drop-shadow` 以元素实际画出来的 alpha 轮廓作为投影源。半透明填充加 1px 半透明边框的元素，边框会被描成一圈直角实线投到下方，投影还会透过半透明的填充渗出来，让整个元素变深。
 - 后果：拿它绕开 WebKit 导出时 box-shadow 的问题（见 [webkit.md](webkit.md#scale--1-栅格化-foreignobject-时第一个-box-shadow-的模糊会丢)），我们的半透明带边框气泡会出现直角硬边，并且整体加深。网上推荐这个修法，是因为他们的元素多数不透明、没有边框。
-- 我们的处理：导出时不用 drop-shadow，用"校准气泡 + 裁切"的方案（`src/features/chat/share/exportConversationImage.ts`，`src/components/chat/ChatCard.vue` 的 `chat-share-crop-dummies`）。完整的排查记录见 `docs/chat-share-safari-shadow-rootcause.md`。
+- 我们的处理：导出时不用 drop-shadow，用"校准气泡 + 裁切"的方案（`src/features/chat/share/exportConversationImage.ts`，`src/components/chat/ChatCard.vue` 的 `chat-share-crop-dummies`）。
 - 观察：Mac Safari 真机，2026-06。
 
 ## 布局

@@ -37,7 +37,12 @@ const entries = computed<Entry[]>(() => {
   const merged: Entry[] = []
   let next = 0
   props.rows.forEach((row, index) => {
-    while (next < marks.length && marks[next]!.at <= row.at) merged.push({ mark: marks[next++]! })
+    while (next < marks.length) {
+      const mark = marks[next]
+      if (!mark || mark.at > row.at) break
+      merged.push({ mark })
+      next++
+    }
     merged.push({ row, index })
   })
   for (const mark of marks.slice(next)) merged.push({ mark })
@@ -131,6 +136,7 @@ defineExpose({
           :style="{ transform: `translateY(${start}px)` }"
         >
           <button
+            type="button"
             class="timeline-row"
             :class="{
               'is-selected': entry.row.key === selected,

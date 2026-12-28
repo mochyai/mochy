@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/environment/domain"
+	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/kernel"
 )
 
 // InvalidatePreview evicts previewID from cache, marks any in-flight lookups
@@ -59,6 +61,44 @@ func (h *Handler) InvalidateSession(sessionID string) {
 			if st.sessionID == sessionID {
 				cancels = append(cancels, st.cancel)
 			}
+		}
+	}
+	h.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for _, tr := range transports {
+		tr.CloseIdleConnections()
+	}
+}
+
+// InvalidateMachine evicts cached local machine refs and grants targeting
+// machineID, cancels their active streams, and closes idle connections.
+func (h *Handler) InvalidateMachine(machineID kernel.MachineID) {
+	if machineID == "" {
+		return
+	}
+	h.mu.Lock()
+	var cancels []context.CancelFunc
+	var transports []*http.Transport
+	for id, cg := range h.grants {
+		if cg.grant.TargetKind != domain.TargetLocalHost || cg.grant.MachineID != machineID {
+			continue
+		}
+		for stale := range h.inFlight[id] {
+			*stale = true
+		}
+		cg.localRef = execenv.Ref{}
+		cg.invalidated = true
+		delete(h.grants, id)
+		if cg.cancel != nil {
+			cancels = append(cancels, cg.cancel)
+		}
+		for st := range cg.streams {
+			cancels = append(cancels, st.cancel)
+		}
+		if cg.transport != nil {
+			transports = append(transports, cg.transport)
 		}
 	}
 	h.mu.Unlock()
@@ -234,6 +274,7 @@ func (h *Handler) lookupGrant(ctx context.Context, previewID string, now time.Ti
 		} else {
 			cg.grant = g
 			cg.fetchedAt = now
+			cg.localRef = execenv.Ref{}
 		}
 		h.mu.Unlock()
 		for _, fn := range evictCancels {

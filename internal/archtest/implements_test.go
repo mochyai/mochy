@@ -8,36 +8,43 @@ import (
 )
 
 // impl is one production type that implements an interface another
-// package declares. Names are "pkg.Name" with logical package paths; a
-// function-local type is named after its function's package.
+// package declares. Names are "pkg.Name" (or "pkg.Name[T]" for instantiated
+// generics) with logical package paths; a function-local type is named after
+// its function's package.
 type impl struct {
 	iface, ifacePkg string
 	typ, typPkg     string
 }
 
 // impls are every implements relation across packages in t: a named
-// non-interface type T in package Q whose value or pointer method set
-// covers an interface declared in package P ≠ Q (types.Implements, so
-// parameter and result types count, and unexported types are included).
-// Test-only packages take no part on either side.
+// non-interface type T (including instantiated generic types) in package Q
+// whose value or pointer method set covers an interface declared in package
+// P ≠ Q (types.Implements, so parameter and result types count, and unexported
+// types are included). Test-only packages take no part on either side.
 func impls(t *typed) []impl {
 	var out []impl
 	for _, p := range sortedKeys(t.ifaces) {
 		if testOnly(p) {
 			continue
 		}
-		for _, itn := range t.ifaces[p] {
-			it := itn.Type().Underlying().(*types.Interface)
+		for _, inamed := range t.ifaces[p] {
+			it := inamed.Underlying().(*types.Interface)
+			ifaceKey := p + "." + namedDisplay(inamed)
 			for _, q := range sortedKeys(t.types) {
 				if q == p || testOnly(q) {
 					continue
 				}
-				for _, tn := range t.types[q] {
-					if !hasMethod(tn.Type(), it.Method(0)) {
+				for _, tnamed := range t.types[q] {
+					if !hasMethod(tnamed, it.Method(0)) {
 						continue
 					}
-					if types.Implements(tn.Type(), it) || types.Implements(types.NewPointer(tn.Type()), it) {
-						out = append(out, impl{iface: p + "." + itn.Name(), ifacePkg: p, typ: q + "." + tn.Name(), typPkg: q})
+					if types.Implements(tnamed, it) || types.Implements(types.NewPointer(tnamed), it) {
+						out = append(out, impl{
+							iface:    ifaceKey,
+							ifacePkg: p,
+							typ:      q + "." + namedDisplay(tnamed),
+							typPkg:   q,
+						})
 					}
 				}
 			}
@@ -70,7 +77,8 @@ func upward(is []impl, points map[string]string) (out []string, seen map[string]
 	seen = map[string]bool{}
 	for _, i := range is {
 		p, q := i.ifacePkg, i.typPkg
-		if !layered(p) || !layered(q) || composition(p) || composition(q) || layerOf(p) == 0 ||
+		if !layered(p) || !layered(q) || composition(p) || composition(q) ||
+			role(p) == "l0" || (layerOf(p) == 0 && role(q) == "l0") ||
 			unit(p) == unit(q) || layerOf(q) < layerOf(p) {
 			continue
 		}
@@ -92,7 +100,7 @@ func dataOnly(is []impl) []string {
 	other := map[string]bool{}
 	for _, i := range is {
 		p, q := i.ifacePkg, i.typPkg
-		if !layered(p) || !layered(q) || composition(p) || composition(q) || layerOf(p) == 0 || unit(p) == unit(q) {
+		if !layered(p) || !layered(q) || composition(p) || composition(q) || role(p) == "l0" || unit(p) == unit(q) {
 			continue
 		}
 		by[i.iface] = append(by[i.iface], i.typ)

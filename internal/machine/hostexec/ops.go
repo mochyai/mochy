@@ -46,6 +46,7 @@ const (
 	CodeConflict    = "conflict"    // a write guard did not hold
 	CodeUnavailable = "unavailable" // a replacement failed; retry later
 	CodeInvalid     = "invalid"     // the request is well-formed but not acceptable
+	CodeDenied      = "denied"      // the request is forbidden by managed-root policy
 	CodeNoStdin     = "no_stdin"    // input to a process without a terminal
 )
 
@@ -93,7 +94,8 @@ type PathReq struct {
 }
 
 type ResolveRes struct {
-	Path string `json:"path"`
+	Path     string `json:"path"`
+	RealPath string `json:"real_path,omitempty"`
 }
 
 type Info struct {

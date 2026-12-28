@@ -40,7 +40,7 @@
 
 ### 1.5 出网是否拦内网地址按形态定
 
-- **选了什么**：desktop 和 selfhost 不拦内网地址；cloud 拦（目标）。link-local 地址（云上元数据服务所在）在所有形态下都拦（`egress/domain/rules.go`）。网页抓取另有 `--webfetch-allow-private` 开关。
+- **选了什么**：desktop 和 single 不拦内网地址；cloud 拦（`host/domain/plan.go` 的 `forms` 表中 `FormCloud` 设 `BlockPrivateNetworks: true`）。`egress` 整体位于 L0（用户电脑发送器在 L2 的 `machine/egress`），直连拨号检查（`egress/domain/rules.go` 的 `CheckDialAddr`）委托给共享 L0 的 `netguard` 策略（`netguard/policy.go`）：link-local、云元数据、多播、广播、保留段及对应 IPv6 过渡封装在所有形态下都拦，回环与私网仅在 desktop 和 single 下放行。网页抓取另有 `--webfetch-allow-private` 开关，同样经 `netguard` 执行。
 - **没选什么**：所有形态一律拦；所有形态一律放。
 - **为什么**：单机用户常连本机或局域网上的上游（比如本地跑的模型服务）；多实例的服务端不该碰得到云上内网。link-local 拦了不会误伤正常使用。
 - **何时重新考虑**：cloud 形态实现时按部署环境细化名单。
@@ -50,7 +50,7 @@
 - **选了什么**：唤醒通知默认走引擎自己的传输（SQLite 进程内，PG 用 NOTIFY），什么都不用配。几个进程共用一个 PG 的部署可以配 `--hint-bus-url redis://...` 改走 Redis pub/sub。SQLite 上配了启动即报错；桌面二进制不链接 Redis 的客户端；服务端二进制链接它，但不配就不连 Redis。Redis 连不上时启动失败，运行中断线靠重连后整份重读补齐，不退回 NOTIFY（`host/domain/plan.go` 的 `forms`，`store/hintbus/redisbus`）。
 - **没选什么**：Redis 只留在测试里；单机默认部署也要 Redis；Redis 连不上时悄悄退回 NOTIFY。
 - **为什么**：负责人的话：“redis 可加，但是暂时给 server 单机的默认部署不想加 redis”。唤醒只是“快来读”的提醒，丢了靠整份重读补，数据和正确性都在 PG 里，所以 Redis 不是第二个存储。悄悄退回会让一个部署的进程分走两种传输，彼此收不到唤醒。
-- **何时重新考虑**：有了单独的多实例形态（cloud）时，把 Redis 的放行从 single+pg 挪到那一行；或者单机默认部署也需要跨进程唤醒时。
+- **何时重新考虑**：单机默认部署也需要跨进程唤醒，或需要收紧 single+pg 对 Redis 的放行范围时（当前 `host/domain/plan.go` 的 `forms` 表对 single+pg 与 cloud+pg 均允许 `HintRedis`）。
 
 ### 1.7 桌面外壳：Wails v3 默认在线壳，支持运行时切换本地独立模式与内嵌本机执行器
 
@@ -65,7 +65,7 @@
 
 ### 1.8 窗口里做不了的事交给服务端，经 hostui 接缝
 
-- **选了什么**：L0 接缝 `hostui` 定义“服务端自己那台电脑的屏幕”能做的事：用默认浏览器打开链接、把文件存进“下载”、发系统通知、查询和申请通知权限、在文件管理器里显示文件、用默认程序打开文件（后两项还没有页面入口）。规则也在这个包里，由 `Screen` 包住提供方：只打开 http(s)，通知只打开本站的页面，文件只认绝对路径。桌面由 `cmd/desktop` 挑提供方 `hostui/wails`，它调 Wails 现成的 Go 接口；其他形态没有提供方，`Screen` 为空。原生入口 `hostui/httpapi` 的 `GET /api/host-ui` 告诉页面有没有这项能力、通知权限如何，页面据此决定自己做还是交给服务端（`web/src/shared/services/hostUi.ts`）。指向别的站点的链接一律不替换当前页面；要求开新窗口的同源链接（例如云对象的签名链接）也交给服务端，因为窗口开不出新窗口（`web/src/shared/services/externalLinks.ts`）。通知服务起不来（没有 bundle identifier、没有会话总线）时通知报不支持，其余照常，应用照常启动。
+- **选了什么**：L9 接缝 `host/hostui` 定义“服务端自己那台电脑的屏幕”能做的事：用默认浏览器打开链接、把文件存进“下载”、发系统通知、查询和申请通知权限、在文件管理器里显示文件、用默认程序打开文件（后两项还没有页面入口）。规则也在这个包里，由 `Screen` 包住提供方：只打开 http(s)，通知只打开本站的页面，文件只认绝对路径。桌面由 `cmd/desktop` 挑提供方 `host/hostui/wails`，它调 Wails 现成的 Go 接口；其他形态没有提供方，`Screen` 为空。原生入口 `host/httpapi/hostui.go` 的 `RegisterHostUI`（`GET /api/host-ui`）告诉页面有没有这项能力、通知权限如何，页面据此决定自己做还是交给服务端（`web/src/shared/services/hostUi.ts`）。指向别的站点的链接一律不替换当前页面；要求开新窗口的同源链接（例如云对象的签名链接）也交给服务端，因为窗口开不出新窗口（`web/src/shared/services/externalLinks.ts`）。通知服务起不来（没有 bundle identifier、没有会话总线）时通知报不支持，其余照常，应用照常启动。
 - **没选什么**：fork Wails 补 WebKit 的导航、新窗口、下载委托；为外链/下载/通知在本地独立模式里给 Wails 委托类注入一套完整策略方法（在线模式仅在导航边界对主帧 `/api/auth/login` 做单一拦截，见 1.7）；换 Tauri；给本地独立模式页面注入一个假的 `Notification`；前端按“是不是桌面”判断；按调用者是不是本机主人再查一遍（只有桌面有提供方，桌面只有一个主人，这道检查在任何形态下都不会失败）。
 - **为什么**：Wails v2、v3 在 macOS 上都没有这些委托，上游的 issue 和 PR 还开着；fork 要一直跟上游的安全更新，注入依赖 Wails 的内部类名和 WebKit 的缓存。桌面上服务端和用户在同一台电脑上，这几件事服务端本来就能做，页面只需要一个能力事实。通知是其中最不稳的一项，不能让它拖垮链接、下载和窗口本身。
 - **何时重新考虑**：Wails 上游提供了导航、新窗口和下载的策略接口时，链接和下载可以改回在 WebView 里处理；`hostui` 和兼容层的接口可以只留通知和文件。
@@ -134,20 +134,20 @@
 
 - **选了什么**：以下限制保留，数字都是设定值：
   - 请求体上限。旧系统有上限的接口，新上限不低于它；旧系统不设上限的接口，取一个远大于合法内容的值，只防请求体撑爆进程内存：
-    - 发送 20MiB（`host/compat/chat/post.go` 的 `maxBody`）。旧系统的聊天接口不限读取大小（`internal/api/chat.go` 直接解码请求体），只限图片：最多 4 张、单张 5MiB、合计 10MiB（旧 `maxInputBinaryParts`、`maxInputBinaryBytes`、`maxInputTotalBytes`，新 `run/domain/images.go` 同值）。10MiB 的二进制转 base64 约 13.3MiB，再加 JSON 和文字，所以上限取 20MiB，给文字留约 6.7MiB。证据：`TestChatBodyAtOldImageMaximumIsAdmitted` 发两张 5MiB 的图，两张都收下并存储；`TestChatBodyBoundariesThroughHost` 钉住恰好 20MiB 收下、多一字节回 400。代价：图片占满时，留给文字的只有约 6.7MiB；旧系统不限的纯文字请求，超过 20MiB 现在回 400。
-    - 智能体、模型、渠道的写接口 16MiB（`host/compat/kit` 的 `MaxWriteBody`）。旧系统这几个接口不设上限，系统提示词的列也不限长，没有现成的合法上界可抄。最大的模型窗口约一百万 token，对应几 MiB 文字，16MiB 留足余量。原来的 1MiB 是新系统自己加的，比旧系统能存的内容小，属于回退，已去掉。
-    - 小的修改类接口 1～4KiB（例如偏好设置 4096 字节，`host/compat/prefs/prefs.go`）。其余各接口的上限是各自路由文件里的常量。
+    - 发送 20MiB（`run/httpapi/httpapi.go` 的 `maxBody`）。旧系统的聊天接口不限读取大小（`internal/api/chat.go` 直接解码请求体），只限图片：最多 4 张、单张 5MiB、合计 10MiB（旧 `maxInputBinaryParts`、`maxInputBinaryBytes`、`maxInputTotalBytes`，新 `run/domain/images.go` 同值）。10MiB 的二进制转 base64 约 13.3MiB，再加 JSON 和文字，所以上限取 20MiB，给文字留约 6.7MiB。证据：`host/wiretest/body_test.go` 的 `TestChatBodyBoundariesThroughHost` 钉住恰好 20MiB 收下、超限回 400，`run/httpapi/body_limit_test.go` 守住原生消息路由上限。代价：图片占满时，留给文字的只有约 6.7MiB；旧系统不限的纯文字请求，超过 20MiB 现在回 400。
+    - 智能体、模型、渠道的写接口 16MiB（`agent/httpapi/httpapi.go`、`model/httpapi/errors.go` 的 `maxBody`）。旧系统这几个接口不设上限，系统提示词的列也不限长，没有现成的合法上界可抄。最大的模型窗口约一百万 token，对应几 MiB 文字，16MiB 留足余量。原来的 1MiB 是新系统自己加的，比旧系统能存的内容小，属于回退，已去掉。
+    - 小的修改类接口 1～4KiB（例如记忆设置与录制同意均为 4096 字节，`memory/httpapi/httpapi.go` 的 `maxSettingsBytes`、`capture/httpapi/httpapi.go` 的 `maxConsentBytes`）。其余各接口的上限是各自路由文件里的常量。
   - 已送达或撤回的排队消息，保留 7 天后删除（`inbox/app/jobs.go` 的 `DefaultRetention`）。
-  - 每个进程的并发上限：运行 64 个（`run/worker/kinds.go`），各类后台工作 4～16 个。
+  - 每个进程的并发上限：各类后台工作按种类限 1～16 个（如 `run.wake` 与 `run.question_timeout` 16、`monitor.fire` 8、`files.reclaim` 4、各类清理与巡检 1）。
   - 发图片而模型不收图片时，在准入时就拒。
   - 客户端给的 runId 和原生接口的 key，最长 256 字节，超过回 400（`run/domain/admit_key.go` 的 `MaxAdmitKeyLen`，两条路由共用一个解析器）。旧系统对 runId 只去空白、不限长，这是新加的拒绝；submission_id 在旧收件箱里本来就限 200 字节，照旧。没有这条，超长的 key 会在 (owner, key) 唯一索引处失败，回 500。
-- **没选什么**：后台命令跟进（等待命令结果）的并发上限。它保持不限（`run/worker/await.go`）。
-- **为什么**：前几条防的是真实会发生的资源耗尽，代价可控。等待命令结果只占一个协程、不占 CPU，设上限反而会让超出上限的那个命令的结果一直拿不到。
+- **没选什么**：代理运行（`run.attempt`，`run/worker/kinds.go`）与后台命令跟进（`tools.await` / `tools.await_local`，`run/worker/await.go`）的小并发上限。它们保持不限（仅由 `workapp.Unbounded` 兜底防失控）。
+- **为什么**：前几条防的是真实会发生的资源耗尽，代价可控。代理运行上，父运行与子代理共用 `run.attempt`：虽然停靠的父运行已释放槽位，但前台超时窗口到期后父运行必须重新认领 `run.attempt` 才能把慢子代理切到后台（`backgroundDue`），设小上限会让占满槽位的长时子代理饿死父运行的超时切换。等待命令结果只占一个轻量协程、不占 CPU，设上限会让超出上限的已完成命令队头饥饿，并导致本机进程交接（`tools.await_local`）在 `ClaimLocal.In` 撞上 `ErrNoLocalSlot` 时回滚 `RecordResults` 反复让出。
 - **何时重新考虑**：线上出现因上限导致的拒绝或排队投诉时，按实测调。
 
 ### 3.5 体验录制只录，不做服务端回放
 
-- **选了什么**：录制只做四件事：同意开关；出网层上录上游的原始响应；写入客户端聊天流的原始字节；保留期。记忆提取和整合同样录制，渠道探测不录。保留期目标 30 天，到期删除（新系统里落在哪个常量待核实）。删会话不删录制，录制只按保留期过期。
+- **选了什么**：录制只做四件事：同意开关；出网层上录上游的原始响应；写入客户端聊天流的原始字节；保留期。记忆提取和整合同样录制，渠道探测不录。保留期默认 30 天，到期删除（`capture/domain/capture.go` 的 `DefaultRetention`）。删会话不删录制，录制只按保留期过期。
 - **没选什么**：服务端回放，以及只为回放存在的录制事件和接缝。
 - **为什么**：回放要求所有接缝都能在录像上重演，牵动面很大，用处只在调试。删掉以后接缝少了一批，录制本身更简单。
 - **何时重新考虑**：调试确实离不开回放时，在客户端或离线工具里做，不进服务端。
@@ -268,7 +268,7 @@
 
 ## 原生事件流按 profile 协商，profile 3 即 AG-UI 1.0
 
-- **选了什么**：`GET /branches/{id}/events?profile=3` 经 `internal/agui` 写出 AG-UI 1.0 的流：RUN_STARTED 声明 `protocolVersion` 为 `1.0`，run 的会话、执行、预设、模型、开始时间和续传游标放进 `mochy.*` metadata，`mochy.profile` 为 3；事件的 `contentAt` 写进标准 `timestamp`，`previousContentAt` 放进 metadata；本服务端自己的 CUSTOM 一律带 `mochy.` 前缀并总带 `value`；用户停止以 `RUN_FINISHED` 的 cancelled outcome 结束。每条连接打开它要接着写的东西、关闭它打开过的东西：续传先补发游标处仍开着的 START，撤回一轮之前先关掉这一轮开着的东西。不带参数仍是 profile 2，编码不变，冻结口径（旧日志逐字节，新日志逐调用、按最终展示）见本条后文。`image_content` 的值在 profile 3 里用 `message_id` 指它的消息，和其他 CUSTOM 一致。工具结果的展示资料（`tool_result_metadata`）在提交结果的同一事务里紧跟它的 TOOL_CALL_RESULT 写入；profile 3 把两者写成一条 TOOL_CALL_RESULT，用资料那一块的游标：图片按节点里的顺序作为签过名的 url 图片分片跟在文字后面，签不出的图片不出分片，其余展示资料整个放在 `mochy.display` 下，和历史接口里这个节点的 `display` 同形。出口只在 Follow 已经拿到下一块时（`FollowItem.More`）才把结果压一下看下一块，不为合并等待写入；下一块不是这个调用的资料（旧日志、停止的 Seal、换代、续传的 live 游标正落在结果上）时，结果用自己的游标照旧写出，资料照旧是 CUSTOM。网页请求 profile 3，每条连接一个读取器（`web/src/shared/api/sse/mochyProfile.ts`）：按 RUN_STARTED 判断 profile，profile 2 的事件经 `upcast` 升级成 1.0，再由不认识 Mochy 的通用层（同目录 `agui.ts`）按 1.0 的必填成员校验；流的处理只收 1.0。`internal/run/sse` 的 `TestProfileStreamsForTheWebClient` 写出几条流在两种 profile 下的帧，网页的测试拿它们钉住 `upcast` 和"两种 profile 得到同样的对话"。存储的事件 JSON（`internal/runevent`）不变；profile 2 和兼容层的旧前端流按这个口径冻结：旧日志逐帧、逐字节一致，新日志逐调用一致、最终展示一致。新日志里唯一的差别是批量结果（接管、停止时关闭多个调用）从先写全部结果、再写全部资料，变成每个结果紧跟自己的资料，也就是旧后端的顺序；各客户端都按 `tool_call_id` 挂资料，画面不变。没有客户端的 `execution/sse` 删除，e2e 改读分支的流。
+- **选了什么**：`GET /branches/{id}/events?profile=3` 经 `internal/run/agui` 写出 AG-UI 1.0 的流：RUN_STARTED 声明 `protocolVersion` 为 `1.0`，run 的会话、执行、预设、模型、开始时间和续传游标放进 `mochy.*` metadata，`mochy.profile` 为 3；事件的 `contentAt` 写进标准 `timestamp`，`previousContentAt` 放进 metadata；本服务端自己的 CUSTOM 一律带 `mochy.` 前缀并总带 `value`；用户停止以 `RUN_FINISHED` 的 cancelled outcome 结束。每条连接打开它要接着写的东西、关闭它打开过的东西：续传先补发游标处仍开着的 START，撤回一轮之前先关掉这一轮开着的东西。不带参数仍是 profile 2，编码不变，冻结口径（旧日志逐字节，新日志逐调用、按最终展示）见本条后文。`image_content` 的值在 profile 3 里用 `message_id` 指它的消息，和其他 CUSTOM 一致。工具结果的展示资料（`tool_result_metadata`）在提交结果的同一事务里紧跟它的 TOOL_CALL_RESULT 写入；profile 3 把两者写成一条 TOOL_CALL_RESULT，用资料那一块的游标：图片按节点里的顺序作为签过名的 url 图片分片跟在文字后面，签不出的图片不出分片，其余展示资料整个放在 `mochy.display` 下，和历史接口里这个节点的 `display` 同形。出口只在 Follow 已经拿到下一块时（`FollowItem.More`）才把结果压一下看下一块，不为合并等待写入；下一块不是这个调用的资料（旧日志、停止的 Seal、换代、续传的 live 游标正落在结果上）时，结果用自己的游标照旧写出，资料照旧是 CUSTOM。网页请求 profile 3，每条连接一个读取器（`web/src/shared/api/sse/mochyProfile.ts`）：按 RUN_STARTED 判断 profile，profile 2 的事件经 `upcast` 升级成 1.0，再由不认识 Mochy 的通用层（同目录 `agui.ts`）按 1.0 的必填成员校验；流的处理只收 1.0。`internal/run/sse` 的 `TestProfileStreamsForTheWebClient` 写出几条流在两种 profile 下的帧，网页的测试拿它们钉住 `upcast` 和"两种 profile 得到同样的对话"。存储的事件 JSON（`internal/runevent`）不变；profile 2 和兼容层的旧前端流按这个口径冻结：旧日志逐帧、逐字节一致，新日志逐调用一致、最终展示一致。新日志里唯一的差别是批量结果（接管、停止时关闭多个调用）从先写全部结果、再写全部资料，变成每个结果紧跟自己的资料，也就是旧后端的顺序；各客户端都按 `tool_call_id` 挂资料，画面不变。没有客户端的 `execution/sse` 删除，e2e 改读分支的流。
 - **没选什么**：先发网页、再整体切换服务端输出；把私有字段留在事件顶层；把逐消息用量、思考耗时、停止原因从 CUSTOM 搬进各结束事件的 metadata；现在开放标准的 POST RunAgentInput 入口；用社区 Go SDK。为合并的工具结果另开 profile 4；把展示资料拆成多个扁平的 `mochy.*` 键；保留提交后补发资料，或在 profile 2 和兼容层的出口缓冲、重排批量结果。
 - **为什么**：网页单独部署，旧标签页只在 chunk 加载失败时才刷新，连到新服务端的旧页面是常态，只有按请求协商才能让它们一直拿到原来的编码，读旧日志时逐字节相同。1.0 是封闭对象，未知顶层字段会被标准客户端剥掉，带前缀的 metadata 和 CUSTOM 是规范给扩展留的位置；停止不是失败，规范给了 cancelled outcome。1.0 的 HTTP-SSE 绑定不做续传，续传是本服务端的扩展，所以续传的连接自己补齐开闭，标准消费者看到的每条连接都完整。资料和结果同一事务写入，进程崩溃、失去 fence 或提交 ack 丢失时流上不会留下有结果没资料的调用，也不多一条语句；1.0 的 TOOL_CALL_RESULT 自己生成 tool 消息、只有它一个写者，展示资料又是一个整体，放在一个键下，实时和历史共用一个解析函数。合并的工具结果不另开 profile 4：网页从 profile 3 的第一版起就同时读合并和拆开两种形式（读取器随 profile 3 一起发布），线上从来没有只认拆开形式的 profile 3 读取器；profile 3 上线以后，形状再有改动就要开新的 profile。
 - **何时重新考虑**：服务端每条 profile 2 连接记一行 `run/sse: profile 2 stream` 日志；不再出现时，删掉 profile 2 的写法和网页的 `upcast`（旧录制回放仍需要时保留 `upcast`）；要给第三方客户端开放标准入口时，另起 POST RunAgentInput 的绑定。
@@ -291,7 +291,7 @@
   - 用量：PromptTokens 计入 `toolUsePromptTokenCount`（负责人 2026-11-29 确认），思考计入输出一次。模拟流第一帧就带用量。
   - 三种形态共用同一条路径，不改表；每次 attempt 多出的语句、事务和往返都是 0。
 - **没选什么**：直接包 genai 的客户端（原先的共识）：流里的错误事件变成空回复、注释行让整个流失败、截断当成功，拿不到原始 body，构造客户端就读环境变量；要截下 body 只能在 transport 里旁路，而 genai 还在迭代一份它看不到的流。用 genai 的回复类型整体解码：`1e2`、`1.0`、非 RFC3339 的 createTime 今天能过，改后会失败，用量卡在 int32，草稿图的坏 base64 会让整条回复失败。照发 `x-server-timeout`、genai 的 UA 和 `x-goog-api-client`：前者生产上从没发过（ctx 没有 deadline），后两者等于冒用 genai 客户端的身份。也不用 Go 的默认 UA：它只说明是某个 Go 程序，和匿名脚本混在一起；这一行发 `User-Agent: Mochy`，如实标出发请求的应用（负责人 2026-11-29 定，其他行以后统一成同一个值）。占位签名不发字面文本（标准 base64 解码器会拒字面文本）、不按 turn 过滤（会破坏前缀字节稳定性）、不按模型名或版本分支（守通用底座原则）。
-- **为什么**：流里的事件和错误要到我们自己的循环里，才能判截断、带着原始错误分类；HTTP 和分帧本来就和其他几行共用。负责人要求尽量用官方 SDK、碍事时再不用：genai 的类型照用，碍事的只是它的客户端。代价：HTTP 和分帧由我们维护。单个事件上限 64 MiB，计的是整个事件。2026-11-29 唯一一次流式出图里，图（按 base64 写）和它的签名在同一个事件里，事件是原图的约 4.2 倍（图 420,181 字节，事件 1,772,395 字节）；比例不变的话，一个事件装得下约 15 MiB 的单张图。这么大的图没测过，签名是否随图按比例变大也不知道。只走 generateContent 的出图模型读整个回复，不受这个上限。有两处新的拒绝：MIME 严格校验，不规范却能用的中转会因此失败；没有终因就断开判中断，不发 finishReason 的中转每次都会失败。占位签名换取恢复由首个调用缺签名引起的 400，代价是官方文档所称的效果下降及可能以 `MALFORMED_FUNCTION_CALL` 结束，且 2.x 与走 google 格式的非 Gemini 模型未实测（若不接受占位则是新的 400 风险）。
+- **为什么**：流里的事件和错误要到我们自己的循环里，才能判截断、带着原始错误分类；HTTP 和分帧本来就和其他几行共用。负责人要求尽量用官方 SDK、碍事时再不用：genai 的类型照用，碍事的只是它的客户端。代价：HTTP 和分帧由我们维护。流式 SSE 的单个事件上限 `maxSSEEvent` 为 64 MiB（`model/data/protocol/codec/sse.go`），计的是整个事件、不套整条流 24 MiB 上限。2026-11-29 唯一一次流式出图里，图（按 base64 写）和它的签名在同一个事件里，事件是原图的约 4.2 倍（图 420,181 字节，事件 1,772,395 字节）；比例不变的话，一个事件装得下约 15 MiB 的单张图。这么大的图没测过，签名是否随图按比例变大也不知道。只走 `generateContent` 的非流式出图回复按 `MaxImageResponseBytes`（24 MiB，`model/data/protocol/codec/image_limits.go`）封顶，普通非流式 JSON 回复按 `MaxJSONReplyBytes`（64 MiB，`model/data/protocol/codec/upstream.go`）封顶（见 `model/data/protocol/gemini/gemini.go`）。有两处新的拒绝：MIME 严格校验，不规范却能用的中转会因此失败；没有终因就断开判中断，不发 finishReason 的中转每次都会失败。占位签名换取恢复由首个调用缺签名引起的 400，代价是官方文档所称的效果下降及可能以 `MALFORMED_FUNCTION_CALL` 结束，且 2.x 与走 google 格式的非 Gemini 模型未实测（若不接受占位则是新的 400 风险）。
 - **照旧保留的已知缺口**：流式时不在调用上的签名会离开它原来的 part，图片的签名回放时落到配文上（Google 的图像文档要求每个 part 原样返回签名，“只影响效果”这一点不保证）；thought 的签名与输出 part 在同一个候选里时可能丢；不使用上游的 `functionCall.id`；搜索的域名过滤不生效；回复里的未知字段被丢弃；按 principles 4.13 只对齐最新一代，2.x 模型照旧收到 thinkingLevel，属于旧模型受影响。
 - **何时重新考虑**：genai 的客户端能交出原始流、不读环境变量时；要换成自己写的最小客户端时（类型也一起换掉）；Google 改变签名或用量的规则时。和旧行为相比的变化逐条列在这一行的 PR 描述里，负责人 2026-11-29 确认。
 
@@ -458,7 +458,7 @@
 
 ## 记忆首页按最近使用排序，向量预召回只留接口，调度与选模收敛
 
-- **选了什么**：向量预召回只保留 `VectorIndex` 接口和值类型，没有任何实现，运行时不装配；`memory_vectors` 表只在 `global/` 路径迁移搬键和重置清表时访问，留到之后的收缩迁移删除。摘要首页的卡片排序：置顶卡先占最多 8 个席位，其余按最近活动时间（卡片更新时间与最近一次被读的较晚者，没有时用创建时间或文件修改时间兜底）降序；读一张非空卡片后单调更新它的最近使用时间，读别的文件不碰数据库，去掉旧的热度、引用计数、读去重和 1 小时冷却。分支调度用固定窗口防抖：前台 run 结束后 60 分钟（设定 `IdleDelay`）触发，窗口内不后推；不再按增量大小分档。维护结束后不再写分支前情提要（`branch_episodes` 只剩空表）。后台记忆选模按固定顺序回落：用户选的记忆模型 → 部署默认记忆模型 → 该分支最近一次回复用的模型 → 部署默认模型，不再记录“上次用的工具模型”这类漂移状态。
+- **选了什么**：向量预召回只保留 `VectorIndex` 接口和值类型，没有任何实现，运行时不装配；`memory_vectors` 表只在 `global/` 路径迁移搬键和重置清表时访问，留到之后的收缩迁移删除。摘要首页的卡片排序：置顶卡先占最多 8 个席位，其余按最近活动时间（卡片更新时间与最近一次被读的较晚者，没有时用创建时间或文件修改时间兜底）降序；读一张非空卡片后单调更新它的最近使用时间，读别的文件不碰数据库，去掉旧的热度、引用计数、读去重和 1 小时冷却。分支调度用固定窗口防抖：前台 run 结束后 60 分钟（设定 `memory/domain/schedule.go` 的 `IdleDelay`）触发，窗口内不后推；不再按增量大小分档。维护结束后不再写分支前情提要（`branch_episodes` 只剩空表）。后台记忆选模按固定顺序回落：用户选的记忆模型 → 部署默认记忆模型 → 该分支最近一次回复用的模型 → 部署默认模型，不再记录“上次用的工具模型”这类漂移状态。
 - **没选什么**：让一个空实现挂在运行路径上（只有一个空壳实现的接口没有行为，还让人以为向量已接线）；为排序另建表或迁移；在读路径上入队刷新；靠历史上漂移的模型决定后台提取模型。
 - **为什么**：真正的语义检索落地之前，空壳实现只是让每次重置和刷新多维护一层无意义的调用。最近使用排序零新表就能让冷卡被再次读到后回到首页，读路径只多一步单调更新。固定防抖、停写前情提要和确定的选模顺序减少了隐式状态，三种形态行为一致、可预期。
 - **何时重新考虑**：确定引入真实的嵌入模型和向量检索后端时，实现 `VectorIndex` 并接入装配。
@@ -518,6 +518,21 @@
   id 是完整渠道键。请求传 credit_id、owner、amount_micro、reason，返回 balance_micro 和 applied。
   同一凭据重试只核对账号、渠道和金额。首次建行加上初始赠额，后续只加实际金额。
   单笔金额和变更后的余额均不得超过 `MaxBalanceMicro`。每笔最多两条 SQL，失败一起回滚。
+
+## 记忆统一以文件为唯一真相源，双适配器收敛形态差异并保留零重放安全保障
+
+- **选了什么**：桌面（宿主机 `~/.agents/memories/` 或 `--memories-dir`）、单机与云端（云空间 `space:/.agents/memories/`）统一以真实 Markdown 文件作为记忆唯一权威真相源，通过 `memory/app.FileTree` 双适配器（`SpaceTree` 与 `LocalTree`）将存储、事务与锁序差异收敛在适配层内部，业务逻辑零形态分叉。
+  - **受限目录根与命名空间门禁**：
+    - 桌面端新增 L2 `internal/machine/app/localroot`（延迟打开不预建空目录、外部跨进程锁目录独立于 `stateDir` 并按规范物理根键控、单一 `RWMutex`、`os.Root` 禁软链、新建原子 `Link` 与全链目录 `fsync` / Windows `tempFile.Sync()` + `FlushFileBuffers`）与 L4 `internal/environment/app/dirworld`（FS-only 受限 `execenv.World`，显式实现 `Extensions` 且零类型断言、零匿名嵌入）；`hostexec` 对重叠 `<mem_root>` 的 `OpFSPut`、`OpFSRename` 与祖先/递归 `OpFSRemove` 统一拒绝，单文件写/删经一次性 `PermitID` 与 `FenceGate`（只读 `DB.Read`）终检后落盘。宿主机用户授权 Shell 子进程与根外硬链接别名视为非受管外部写入者。
+    - 云端通过 `files/0007_object_bound_epoch.sql`（`files_objects.bound_epoch`）、`files/app.NamespaceGate` 与 `ExpectedFileID` 令牌双重校验守卫 `.agents/memories` 前缀，禁止将绑定会话目录 `Uploads/<session>` 移入受门禁前缀并在冲突时自动回落，漂移确认 `DeleteConflictError{Drifted: true}` 与首次冲突同样签发带代次前缀的 `impact_token`。
+  - **消费端双窄接口、工具别名兼容与单遍装配**：保持 `internal/msg/wire` 零新增落盘字段，恢复 `CloudSpaceState.HostScope` rebake；`run/app/loop` 声明 `EpochContributor`（含 `CommitBoundary` 事务内 `AnchorEpochTx`）与 `RunScopeContributor`，`host/wire` 按单遍线性 DAG 装配（`localroot` -> `buildFiles` -> `buildTools` -> `NewAdmission` -> `buildMemory` -> `buildDriver`）。删除 `memory/tool` 与 `GroupMemory`，将 `"memory"` 与 `"memories"` 设为展开为空的历史兼容别名（不静默提权到 `"fs"`）。
+  - **纯扩展迁移 `0008_memory_v2_state.sql` 与安全重置/恢复**：保持 `memory_state` 既有 JSON 列字节一致，仅新增 `memory_scope_roots`、`memory_garden_state`（含 `reset_epoch` 与 `mirrored_key`，与 `sys:garden:*` 双向两步退役式单行镜像同步）、`memory_reset_sweeps`（含 `root_dir`）、`memory_reset_victims`（含 `root_dir`）、`memory_summary_publish_state`（含 `root_dir` 与 `expected_node_id`）及 `memory_epoch_anchors`。重置统一仅入队 `memory.reset_sweep` 按 `(root_dir, FileID, Token)` 逐条核销（清扫代次以本物理根 `sweep(root_dir).reset_epoch` 为准，跨目录切换不互误伤）；遗留无证据 `memory.reset` 仅告警排空不盲删。桌面端摘要发布首建用原子 `Link`，崩溃恢复采用三分支零重放收敛（有效手改经 `WithDispatchBarrier(rd)` 锁内非递归复读）；计划内 `N -> N-1` 回滚须先开排空冻结态、等全部 `N` 进程退出并确认 5 项 SQL 谓词归零。
+  - **禁用分支多级后代闭合**：迁移将 `memory_threads` 中 `mode = 'disabled'` 直接物化进 `memory_cursors (closed = true)`，并在 `OnRunEnded`、`RecentSessions` 与 `Maintain` 全部三处入口经祖先链闭合已存在打开态游标的多级后代。
+- **没选什么**：把数据库 `memory_cards` 作为在线唯一真相源并让桌面盘文件退化为单向只读镜像（会失去本地 Markdown 编辑器直接增删改的体验）；用 `execenv.WithCommitCheck` 或运行期剥壳 `Unwrap()` 绕过安全封装；让 `N` 继续入队旧 `memory.reset`（回滚期会被 `N-1` 误领并触发盲删）。
+- **代价（已确认接受）**：
+  - 桌面端受管记忆目录采用 `os.Root` 禁软链与原子 `Link`/`Rename` 替换例外，不承诺保留原有硬链接；宿主机整机断电受 SQLite `WAL + synchronous=NORMAL` 与 NTFS 目录句柄 `FlushFileBuffers` 权限限制，保证进程崩溃级精确一致性而不声称硬件级 2PC。
+  - 计划内回滚前需经历排空冻结收尾；曾在 `N` 上完成 `Reset` 且尚未在 `N` 上续聊过的旧会话，回滚 `N-1` 期间会沿用 `N-1` 原生冻结行为，升回 `N` 首轮即由 `memory_epoch_anchors` 自动触发 rebake。
+- **何时重新考虑**：若未来桌面与云端需要自动多端文件同步，应单独设计带冲突解决的同步协议，仍保持 `FileTree` 边界与代次围栏契约不变。
 - `wire.ExtensionDeps` 提供同事务的 `Credit.In` 和 `Debit.In`。扣减由调用方保证幂等，锁定已有余额后最多扣到零，
   余额已透支时归零并返回实扣零。没有余额记录时不创建也不消耗首次赠额。一次扣减最多两条 SQL。
 - 配有沙箱时，账号未获准不会触发单台电脑自动选择。已有沙箱焦点保持原位并报 sandbox_locked。
@@ -525,3 +540,10 @@
   电脑单独执行不查准入，需要展示已挂载工作区时按当前权限过滤。终端随 25 秒心跳、预览随 30 秒授权检查复核沙箱准入。
   停止进程仍可清理，监控跳过受限周期。历史工具卡只读当前状态，新拒绝事件由账号状态层统一刷新。
   新增账表在回滚后保留。
+
+## 退出 eino 改用纯标准库 `internal/llm`，工具展示元数据扁平化
+
+- **选了什么**：① 删除 `github.com/cloudwego/eino` 与 `github.com/eino-contrib/jsonschema` 依赖，引入纯标准库 L0 包 `internal/llm`（零内部依赖、零第三方依赖，纳入 `archtest` 的 `pureLanguage`），承载消息、工具契约、有序 JSON Schema、模型接口与泛型流管道。`model/app` 的 `Router.RunInternal` 改为原生循环，`ModelFailover` 为本包原生类型，各协议行删除 eino 回调桩；删除 `docs/knowledge/eino.md`（先将“流式用量已返回、下一帧读取失败”条目迁入 `docs/knowledge/model-protocols.md`），并在 `archtest` 的 `rule3` 中对生产与测试代码硬禁止 `github.com/cloudwego/eino` 和 `github.com/eino-contrib`。② 工具展示元数据取消 `tool_display` 嵌套和线上的 `kind` 字段，改为扁平顶层同级键（`command`、`grep`、`glob`、`tree`、`delete`、`read`、`web_search`、`skill`），Profile 3 的 `metadata["mochy.display"]` 信封结构保持不变；共享编码与预算裁剪收口到 `internal/tool/display.go`（`MaxDisplayBytes`、`EncodedLen`、`FitDisplayPrefix`、`SetDisplay`、`EncodeDisplay`）。
+- **没选什么**：继续保留 eino 仅作类型库或留在 `model/app`、`toolrt` 中；在 `tool_display` 下继续保留嵌套和冗余 `kind`；改写 Profile 3 外层信封格式。
+- **为什么**：各协议行早已迁至各家官方 SDK，运行循环也已自驱，保留 eino 只剩下类型别名、死回调桩与数十个间接依赖（含 sonic 等），而 `eino-contrib/jsonschema` 同样已被 `internal/llm` 的有序 schema 取代。工具展示键扁平化后与 `background_task`、`sandbox_locked` 同级，消除多余嵌套和重复类型判别，前后端共用单一结构契约。
+- **何时重新考虑**：需要引入跨厂商统一编排标准接口，或工具展示元数据需要多态嵌套结构时再单独评估；历史数据与线上协议兼容仍由 `msg/wire` 黄金测试、`internal/host/wire/tool_snapshots_golden_test.go`（30 个工具快照字节级锁）与 `internal/run/sse/streams_test.go` 守住。

@@ -27,11 +27,11 @@ const uriHome = "resourceuri"
 
 func TestResourceURIConstants(t *testing.T) {
 	t.Parallel()
-	ty, err := moduleTyped()
+	sum, err := moduleTypedSummary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	banFound(t, uriConstants(ty))
+	banFound(t, sum.uriViolations)
 }
 
 // uriConstants is one finding per offending constant expression.

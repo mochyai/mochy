@@ -10,9 +10,9 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
-	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -61,9 +61,9 @@ func TestSummaryDenyWriteAndLenientCardRead(t *testing.T) {
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		// 1. Cloud deployment form (maintenance & foreground).
 		f := newFx(t, db)
-		pol, err := f.svc.ResolvePathPolicy(f.ctx(), maintPolicyReq(f.owner, "", "r-maint"))
+		pol, err := resolvePolicy(f.ctx(), f.svc, maintPolicyReq(f.owner, "", "r-maint"))
 		must(t, "resolve policy", err)
-		fgPol, err := f.svc.ResolvePathPolicy(f.ctx(), toolrt.PathPolicyReq{
+		fgPol, err := resolvePolicy(f.ctx(), f.svc, loopapp.RunScopeReq{
 			Owner: f.owner, Run: "r-fg",
 		})
 		must(t, "resolve fg policy", err)
@@ -109,10 +109,10 @@ func TestSummaryDenyWriteAndLenientCardRead(t *testing.T) {
 
 		// 2. Desktop (Local) deployment form enforces the exact same DenyWrite rules.
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
 		must(t, "NewLocal", err)
-		fl := newFxWith(t, db, func(d app.Deps) app.Deps { d.Cloud = local; return d })
-		polWorld, err := fl.svc.ResolvePathPolicy(fl.ctx(), maintPolicyReq(fl.owner, "", "r-local"))
+		fl := newFxWith(t, db, func(d app.Deps) app.Deps { d.Tree = local; return d })
+		polWorld, err := resolvePolicy(fl.ctx(), fl.svc, maintPolicyReq(fl.owner, "", "r-local"))
 		must(t, "world policy", err)
 		for _, rel := range []string{"global/summary.md", "Global/Summary.md", "sections/new/summary.md"} {
 			if err := polWorld.Check(toolrt.PathSpaceWorld, toolrt.PathWrite, filepath.Join(root, rel)); !errors.Is(err, toolrt.ErrPathDenied) {

@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
-import AgentSymbol from './AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import RunActivity from './RunActivity.vue'
 import { WAITING_PHRASES } from './useRunActivity'
 

@@ -3,8 +3,7 @@ package loop
 import (
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 )
 
@@ -14,9 +13,9 @@ import (
 // TestNormalizeEmptyToolCallArguments). Arguments given are kept.
 func TestTrimStoresNoArgumentCallAsEmptyObject(t *testing.T) {
 	t.Parallel()
-	m := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
-		{ID: "tc_empty", Function: schema.FunctionCall{Name: "Environment"}},
-		{ID: "tc_args", Function: schema.FunctionCall{Name: "Bash", Arguments: `{"command":"pwd"}`}},
+	m := &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{
+		{ID: "tc_empty", Function: llm.FunctionCall{Name: "Environment"}},
+		{ID: "tc_args", Function: llm.FunctionCall{Name: "Bash", Arguments: `{"command":"pwd"}`}},
 	}}
 	f := domain.RoundFacts{Calls: []domain.CommittedCall{{WireID: "tc_empty"}, {WireID: "tc_args"}}}
 	got := trim(m, f)

@@ -42,7 +42,7 @@ func systemRoute(t *testing.T, sys []ChannelID, order []ChannelID, priority []Ch
 		}
 		m.SetPriority(p)
 	}
-	r, err := ResolveOrdered(m, chans, order, system, map[Location]Readiness{server: {Ready: true}}, "alice", "")
+	r, err := ResolveOrdered(EmbeddedModelBundle(), m, chans, order, system, map[Location]Readiness{server: {Ready: true}}, "alice", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,13 +107,13 @@ func TestSystemChannelServesWithoutBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := ResolveOrdered(m, map[ChannelID]*Channel{"managed:ds": c}, nil,
+	r, err := ResolveOrdered(EmbeddedModelBundle(), m, map[ChannelID]*Channel{"managed:ds": c}, nil,
 		[]ModelBinding{{Channel: "managed:ds", Upstream: "deepseek-flash"}},
 		map[Location]Readiness{server: {Ready: true}}, "alice", "")
 	if err != nil || len(r.Candidates) != 1 || r.Candidates[0].Upstream != "deepseek-flash" {
 		t.Fatalf("route %+v, %v", r, err)
 	}
-	if _, err := ResolveOrdered(m, nil, nil, nil, nil, "alice", ""); err != ErrNoCandidate {
+	if _, err := ResolveOrdered(EmbeddedModelBundle(), m, nil, nil, nil, nil, "alice", ""); err != ErrNoCandidate {
 		t.Fatalf("no binding at all: %v", err)
 	}
 }

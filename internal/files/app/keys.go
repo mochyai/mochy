@@ -15,7 +15,7 @@ import (
 // key (u/<owner>/...). A presigned attachment is committed the first time its key is
 // used: the old client PUTs and then names the key, with no commit call.
 type Keys struct {
-	tx       Transactor
+	tx       store.Transactor
 	bind     Binder
 	blobs    Blobs
 	public   bool
@@ -30,8 +30,12 @@ type Keys struct {
 
 // NewKeys builds Keys; publicURLs is the blob store's PublicURLReachable:
 // upstreams fetch its signed URLs themselves.
-func NewKeys(t Transactor, bind Binder, b Blobs, publicURLs bool, c Clock, cfg Config) *Keys {
-	return &Keys{tx: t, bind: bind, blobs: b, public: publicURLs, clock: c, cfg: cfg, keyURL: NewKeyURL(t, bind, b, c),
+func NewKeys(t store.Transactor, bind Binder, b Blobs, publicURLs bool, c Clock, cfg Config) *Keys {
+	ku := NewKeyURL(t, bind, b, c)
+	if cfg.urlCache != nil {
+		ku.cache = cfg.urlCache
+	}
+	return &Keys{tx: t, bind: bind, blobs: b, public: publicURLs, clock: c, cfg: cfg, keyURL: ku,
 		bytes: NewReadBytes(t, bind, b, cfg), commit: NewCommitUpload(t, bind, b, c, cfg),
 		attached: NewCreateAttachment(t, bind, b, c, cfg), fitCache: newInlineCache(inlineCacheMaxBytes)}
 }
@@ -78,8 +82,9 @@ func (k *Keys) committed(ctx context.Context, owner kernel.OwnerID, key string, 
 
 func (k *Keys) pendingID(ctx context.Context, owner kernel.OwnerID, key string) (domain.ObjectID, error) {
 	var id domain.ObjectID
-	err := k.tx.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		o, _, err := k.bind.Bind(ctx, tx).ObjectByKey(owner, key)
+	err := txRepos{k.tx, k.bind}.read(ctx, func(s Store) error {
+		id = ""
+		o, _, err := s.ObjectByKey(owner, key)
 		id = o.ID()
 		return err
 	})
@@ -88,6 +93,9 @@ func (k *Keys) pendingID(ctx context.Context, owner kernel.OwnerID, key string) 
 	}
 	if !errors.Is(err, domain.ErrNotFound) {
 		return "", err
+	}
+	if oid, perr := domain.ParseObjectKey(owner, key); perr == nil {
+		return oid, nil
 	}
 	return domain.ParseAttachmentKey(owner, key)
 }
@@ -115,8 +123,9 @@ func (k *Keys) PublicURLReachable() bool { return k.public }
 // CreateAttachment return only the id.
 func (k *Keys) keyOf(ctx context.Context, owner kernel.OwnerID, id domain.ObjectID) (string, error) {
 	var key string
-	err := k.tx.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		o, _, err := k.bind.Bind(ctx, tx).Object(owner, id)
+	err := txRepos{k.tx, k.bind}.read(ctx, func(s Store) error {
+		key = ""
+		o, _, err := s.Object(owner, id)
 		key = o.Key()
 		return err
 	})

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/app"
@@ -299,5 +300,5 @@ func userPrincipal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bo
 }
 
 func writeUserError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	httpkit.WriteError(w, status, httpkit.StatusCode(status), msg)
 }

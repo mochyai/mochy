@@ -144,23 +144,38 @@ func TestModeSwitchDisablesAndReenablesEveryRunTools(t *testing.T) {
 	})
 }
 
-// A run whose preset still names the retired memories group runs: the group
-// selects nothing, and no dedicated memory tool or internal maintenance tool
-// is offered.
-func TestRetiredMemoriesGroupStillRuns(t *testing.T) {
+// Legacy "memory" and "memories" group names expand to empty without
+// escalating to "fs" and without registering dedicated Memory* tools;
+// GET /api/tools advertises neither group.
+func TestLegacyMemoriesAliasSelectsNoEscalatedTools(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		mem := memorydomain.DefaultConfig()
 		mem.Enabled = true
-		p, up := toolOrderRig(t, db, 1, mem)
-		p.send("", toolSelectionChat("memory-tools", tool.Selection{Mode: "agent", Groups: []string{"web", "memories"}, Skills: []string{"pdf"}}))
-		var got []string
-		for _, tool := range upRequests(t, up)[0].Tools {
-			got = append(got, tool.Function.Name)
+		p, up := toolOrderRig(t, db, 2, mem)
+
+		var registry struct {
+			Groups []string `json:"groups"`
 		}
-		want := []string{"WebSearch", "WebFetch", "Read", "Grep", "activate_skill", "TaskStop", "write_stdin", "AskUserQuestion", "MonitorList", "SetSessionTitle"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
+		p.call(http.MethodGet, "/api/tools", nil, http.StatusOK, &registry)
+		if slices.Contains(registry.Groups, "memory") || slices.Contains(registry.Groups, "memories") {
+			t.Fatalf("GET /api/tools groups = %v, want neither \"memory\" nor \"memories\"", registry.Groups)
+		}
+
+		want := []string{
+			"WebSearch", "WebFetch", "Read", "Grep", "activate_skill",
+			"TaskStop", "write_stdin", "AskUserQuestion",
+			"MonitorList", "SetSessionTitle",
+		}
+		for i, grp := range []string{"memories", "memory"} {
+			p.send("", toolSelectionChat(fmt.Sprintf("memory-tools-%d", i), tool.Selection{Mode: "agent", Groups: []string{"web", grp}, Skills: []string{"pdf"}}))
+			var got []string
+			for _, tl := range upRequests(t, up)[i].Tools {
+				got = append(got, tl.Function.Name)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("group %q: got %v, want %v", grp, got, want)
+			}
 		}
 	})
 }

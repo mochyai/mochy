@@ -19,8 +19,8 @@ import (
 	"github.com/mochyai/mochy/internal/host/app"
 	"github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/httpkit"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/obs"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func newTestLogger(level slog.Level) (*slog.Logger, *bytes.Buffer) {
@@ -413,7 +413,7 @@ func TestObservePanicRecoveryAndErrAbortHandlerPassthrough(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
 		t.Fatalf("panic body not json: %v (%s)", err, rec.Body.String())
 	}
-	if errBody["code"] != "INTERNAL_ERROR" {
+	if errBody["error"] != "INTERNAL_ERROR" || errBody["message"] != "internal server error" {
 		t.Fatalf("panic body = %v, want INTERNAL_ERROR", errBody)
 	}
 	out := scrapeMetrics(metrics)

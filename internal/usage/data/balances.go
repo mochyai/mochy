@@ -15,15 +15,33 @@ import (
 
 type balances struct{ q query.Q }
 
-// Admit is one round trip that writes the grant on first use and otherwise
-// rewrites the row unchanged, so it returns the row either way and holds
-// its lock: two concurrent first uses cannot both miss it.
+// Admit reads and locks an existing balance row (FOR NO KEY UPDATE on PG,
+// plain SELECT on SQLite's single writer) without issuing a no-op UPDATE. On
+// first use it inserts grant with ON CONFLICT DO NOTHING RETURNING balance,
+// re-reading under the lock if a concurrent first use won the insert.
 func (b balances) Admit(_ context.Context, owner kernel.OwnerID, channel string, grant int64) (int64, error) {
+	selectSQL := `SELECT balance FROM usage_balances WHERE owner = ? AND channel_id = ?` +
+		query.Pick(b.q.Engine(), " FOR NO KEY UPDATE", "")
 	var balance int64
-	err := b.q.QueryRow(`INSERT INTO usage_balances (owner, channel_id, balance) VALUES (?, ?, ?)
-		ON CONFLICT (owner, channel_id) DO UPDATE SET balance = usage_balances.balance
-		RETURNING balance`, string(owner), channel, grant).Scan(&balance)
-	if err != nil {
+	err := b.q.QueryRow(selectSQL, string(owner), channel).Scan(&balance)
+	if err == nil {
+		return balance, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return 0, fmt.Errorf("usage: balance %s/%s: %w", owner, channel, err)
+	}
+	err = b.q.QueryRow(`INSERT INTO usage_balances (owner, channel_id, balance) VALUES (?, ?, ?)
+		ON CONFLICT (owner, channel_id) DO NOTHING RETURNING balance`,
+		string(owner), channel, grant).Scan(&balance)
+	if err == nil {
+		return balance, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return 0, fmt.Errorf("usage: balance %s/%s: %w", owner, channel, err)
+	}
+	// A concurrent first-use Tx won the INSERT; PG's conflict arbiter waited
+	// for it to commit, so a fresh SELECT observes and locks the committed row.
+	if err := b.q.QueryRow(selectSQL, string(owner), channel).Scan(&balance); err != nil {
 		return 0, fmt.Errorf("usage: balance %s/%s: %w", owner, channel, err)
 	}
 	return balance, nil
@@ -31,12 +49,15 @@ func (b balances) Admit(_ context.Context, owner kernel.OwnerID, channel string,
 
 func (b balances) Lock(_ context.Context, owner kernel.OwnerID, channel string) (int64, error) {
 	var amount int64
-	err := b.q.QueryRow(`UPDATE usage_balances SET balance=balance
-		WHERE owner=? AND channel_id=? RETURNING balance`, string(owner), channel).Scan(&amount)
+	err := b.q.QueryRow(`SELECT balance FROM usage_balances WHERE owner = ? AND channel_id = ?`+
+		query.Pick(b.q.Engine(), " FOR UPDATE", ""), string(owner), channel).Scan(&amount)
 	return amount, err
 }
 
 func (b balances) Charge(_ context.Context, owner kernel.OwnerID, channel string, micro int64) error {
+	if micro == 0 {
+		return nil
+	}
 	if _, err := b.q.Exec(`UPDATE usage_balances SET balance = balance - ? WHERE owner = ? AND channel_id = ?`,
 		micro, string(owner), channel); err != nil {
 		return fmt.Errorf("usage: charge %s/%s: %w", owner, channel, err)

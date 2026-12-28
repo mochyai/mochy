@@ -70,7 +70,7 @@ func TestLoginIgnoresUserinfoOfAnotherSubject(t *testing.T) {
 	g := newRig(t)
 	g.idp.SetUser("victim", oidctest.User{Name: "Victim", Email: "victim@example.com"})
 	g.idp.MintWith(func(string) string {
-		return g.idp.Sign(oidctest.Claims{Subject: "attacker", Profile: oidctest.User{Name: "Attacker", InToken: true}})
+		return g.idp.Sign(oidctest.Claims{Subject: "attacker", Nonce: g.idp.LastNonce(), Profile: oidctest.User{Name: "Attacker", InToken: true}})
 	})
 	g.signIn("victim")
 	ext := g.sessions.lastStarted()

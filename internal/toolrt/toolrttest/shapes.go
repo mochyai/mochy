@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -24,7 +22,7 @@ type intentTool struct {
 	kind tool.DeferKind
 }
 
-func (i intentTool) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (i intentTool) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	i.st.countRun(i.name)
 	return "", errInvokedIntent
 }
@@ -41,7 +39,7 @@ type shellTool struct {
 	st *state
 }
 
-func (s shellTool) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (s shellTool) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	s.st.countRun(s.name)
 	return "", errors.New("toolrttest: a Resumable tool was run directly")
 }
@@ -90,7 +88,7 @@ func (s shellTool) Await(ctx context.Context, sc toolrt.Scope, key execenv.Start
 		}
 		if c.Exit != nil {
 			text := string(out)
-			res := &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: text}}}
+			res := &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: text}}}
 			return toolrt.Outcome{Result: res, IsError: c.Exit.Code != 0}, nil
 		}
 	}
@@ -107,7 +105,7 @@ type noteTool struct {
 
 // InvokableRun stands for a tool writing its own state: the in-memory
 // generation check plays Leases.Check inside the write's Tx.
-func (n noteTool) InvokableRun(_ context.Context, raw string, opts ...einotool.Option) (string, error) {
+func (n noteTool) InvokableRun(_ context.Context, raw string, opts ...llm.ToolOption) (string, error) {
 	n.st.countRun(n.name)
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {

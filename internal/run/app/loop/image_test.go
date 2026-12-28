@@ -6,8 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
@@ -36,10 +35,10 @@ func texts(h *harness) string {
 	return b.String()
 }
 
-func readResult(part schema.ToolOutputPart) toolFunc {
+func readResult(part llm.ToolOutputPart) toolFunc {
 	return func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{
-			{Type: schema.ToolPartTypeText, Text: "Read image: /a.png"},
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{
+			{Type: llm.ToolPartTypeText, Text: "Read image: /a.png"},
 			part,
 		}}}, nil
 	}
@@ -55,16 +54,16 @@ func TestToolResultImageStoredOnNode(t *testing.T) {
 		data := "AAAA"
 		for _, c := range []struct {
 			name    string
-			part    schema.ToolOutputPart
+			part    llm.ToolOutputPart
 			wantKey string
 		}{
 			{"stored by the tool", msg.ToolImagePart("u/o1/images/a", "image/png"), "u/o1/images/a"},
-			{"inline from the tool", schema.ToolOutputPart{Type: schema.ToolPartTypeImage,
-				Image: &schema.ToolOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}, "blob-"},
+			{"inline from the tool", llm.ToolOutputPart{Type: llm.ToolPartTypeImage,
+				Image: &llm.ToolOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}, "blob-"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}}, turn{text: "a dot"})
+				h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}}, turn{text: "a dot"})
 				h.tool("Read", idem, readResult(c.part))
 				h.mustDrive(app.Ended)
 				var res *msg.Node
@@ -87,7 +86,7 @@ func TestToolResultImageStoredOnNode(t *testing.T) {
 				}
 				next := h.model.input(1)
 				last := next[len(next)-1]
-				if last.Role != schema.Tool || len(last.UserInputMultiContent) != 1 {
+				if last.Role != llm.Tool || len(last.UserInputMultiContent) != 1 {
 					t.Fatalf("next call saw %+v", last)
 				}
 				if nextKey, ok := msg.InputBlobKey(last.UserInputMultiContent[0]); !ok || nextKey != key || last.UserInputMultiContent[0].Image.URL != nil {
@@ -125,12 +124,12 @@ func TestToolResultCopyNamesItsOriginal(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			h := newMemHarness(t, turn{calls: []schema.ToolCall{call("c1", "Read", `{}`), call("c2", "Read", `{}`)}}, turn{text: "same picture"})
-			orig := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}}}
+			h := newMemHarness(t, turn{calls: []llm.ToolCall{call("c1", "Read", `{}`), call("c2", "Read", `{}`)}}, turn{text: "same picture"})
+			orig := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}}}
 			msg.SetInputBlobKey(&orig, "u/o1/images/orig")
 			h.mem.Seed(msg.Node{ID: "u1", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}},
-				Msg: &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{orig}}})
+				Msg: &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{orig}}})
 			copyPart := msg.ToolImagePart("u/o1/images/copy", "image/jpeg")
 			msg.SetToolSourceRef(&copyPart, c.ref)
 			h.tool("Read", idem, readResult(copyPart))

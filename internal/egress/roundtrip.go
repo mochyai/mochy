@@ -77,9 +77,12 @@ type Observation struct {
 	timeoutCause atomic.Pointer[error]
 }
 
-// Wrote returns a channel closed once the request body finishes writing to
-// upstream, an early response head arrives, or RoundTrip returns. Safe to call
-// concurrently with RoundTrip on a zero-value Observation.
+// Wrote returns a channel closed when the request write completes,
+// a response head arrives, or single-stage timing is selected.
+// A successful RoundTrip also closes it if still open.
+// A RoundTrip error alone does not close it. Waiters must also
+// observe a separate stop or cancellation signal.
+// Safe to call concurrently with RoundTrip on a zero-value Observation.
 func (o *Observation) Wrote() <-chan struct{} {
 	if o == nil {
 		return closedWrote

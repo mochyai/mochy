@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/mochyai/mochy/internal/memory/app"
-	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/store"
 	workapp "github.com/mochyai/mochy/internal/work/app"
@@ -252,23 +251,25 @@ func TestHardCorruptSummarySelfHealsZeroLLM(t *testing.T) {
 		t.Parallel()
 		runMatrix(t, func(t *testing.T, db store.DB) {
 			root := filepath.Join(t.TempDir(), "memories")
-			local, err := memorydata.NewLocal(root)
+			local := newTestLocalTree(t, db, root)
+			var err error
+			_ = err
 			must(t, "NewLocal", err)
-			f := newFxWith(t, db, func(d app.Deps) app.Deps { d.Cloud = local; return d })
+			f := newFxWith(t, db, func(d app.Deps) app.Deps { d.Tree = local; return d })
 			f.enable(true)
 
 			for _, sc := range sections {
 				rel := sc.prefix + "alpha.md"
 				rawCard, err := domain.FormatCard(editCard("c-alpha"))
 				must(t, "format card", err)
-				must(t, "write card", local.Write(f.ctx(), f.owner, rel, rawCard, ""))
+				must(t, "write card", treeWrite(f.ctx(), local, f.owner, rel, rawCard, ""))
 				editRefresh(f, sc.sec)
 				sumPath := domain.SummaryRelPathOfSection(sc.sec)
 
 				for _, tc := range payloads {
 					_, tok, err := local.Read(f.ctx(), f.owner, sumPath)
 					must(t, "read summary", err)
-					must(t, "corrupt local summary", local.Write(f.ctx(), f.owner, sumPath, tc.raw, tok))
+					must(t, "corrupt local summary", treeWrite(f.ctx(), local, f.owner, sumPath, tc.raw, tok))
 
 					diffs, handed := editAbsorbWithHanded(f)
 					if len(diffs) != 0 || len(handed) != 0 {

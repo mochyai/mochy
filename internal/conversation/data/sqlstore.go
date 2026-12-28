@@ -85,6 +85,7 @@ func (r *repos) Leases() app.WriterLeases    { return leases{r} }
 func (r *repos) Imports() app.ImportRepo     { return imports{r} }
 func (r *repos) Snapshots() app.SnapshotRepo { return snapshots{r} }
 func (r *repos) Facts() app.FactSink         { return r.facts }
+func (r *repos) Snapshot() store.Snapshot    { return r.h }
 func (r *repos) writeTx() (store.Tx, error) {
 	if r.tx == nil {
 		return nil, errReadOnly

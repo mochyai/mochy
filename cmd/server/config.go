@@ -14,8 +14,8 @@ import (
 	"time"
 
 	capturedomain "github.com/mochyai/mochy/internal/capture/domain"
-	"github.com/mochyai/mochy/internal/execenv/docker"
-	"github.com/mochyai/mochy/internal/execenv/e2b"
+	"github.com/mochyai/mochy/internal/environment/sandbox/docker"
+	"github.com/mochyai/mochy/internal/environment/sandbox/e2b"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	hostdata "github.com/mochyai/mochy/internal/host/data"
 	"github.com/mochyai/mochy/internal/host/data/logfile"

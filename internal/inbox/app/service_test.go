@@ -19,6 +19,8 @@ type fakeSnapshot struct {
 	errAt  error
 }
 
+func (s *fakeSnapshot) ReadBind(store.Snapshot) Repos { return s.db.repos() }
+
 func (s *fakeSnapshot) SessionNotices(store.Snapshot, kernel.OwnerID, []kernel.BranchID, []kernel.RunID) ([]NoticeState, error) {
 	return nil, nil
 }

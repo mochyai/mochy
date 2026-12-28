@@ -190,5 +190,5 @@ func (s *subject) driver(t *testing.T, b *fake.Backend, w execenv.World, m upstr
 	p := loopapp.Ports{History: s.d.Stores.Conversation, Inputs: s.d.Stores.Inbox,
 		Settlements: loopapp.Settlements{Inbox: s.d.Stores.Inbox, Exec: s.d.Exec}, Tools: cat,
 		Worlds: oneWorld{w}, Execs: s.ToolExecs, Models: m, Files: cat, DB: s.d.DB}
-	return loopapp.NewDriver(p, s.d.Stores.Loop(), nil, cat.Execute, loopapp.Options{})
+	return loopapp.NewDriver(p, s.d.Stores.Loop(), cat.Execute, loopapp.Options{})
 }

@@ -33,10 +33,11 @@ jobs:
       web: ${{ steps.paths.outputs.web }}
       live: ${{ steps.paths.outputs.live }}
       catalog: ${{ steps.paths.outputs.catalog }}
+      docrefs: ${{ steps.paths.outputs.docrefs }}
       defer: ${{ steps.paths.outputs.defer }}
       base: ${{ steps.paths.outputs.base }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -59,25 +60,54 @@ jobs:
           fi
           python3 -I "$script" >> "$GITHUB_OUTPUT"
 
-      - name: Check commits outside the full suites
-        if: steps.paths.outputs.root_commits == 'true' || steps.paths.outputs.web_commits == 'true'
+      - name: Check commits (external PRs and commits outside full suites)
+        if: env.EXTERNAL_PR == 'true' || steps.paths.outputs.root_commits == 'true' || steps.paths.outputs.web_commits == 'true'
         env:
           BASE: ${{ steps.paths.outputs.base || (github.ref == 'refs/heads/main' && 'HEAD^') || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          ROOT: ${{ steps.paths.outputs.root_commits }}
-          WEB: ${{ steps.paths.outputs.web_commits }}
+          ROOT: ${{ env.EXTERNAL_PR == 'true' || steps.paths.outputs.root_commits == 'true' }}
+          WEB: ${{ env.EXTERNAL_PR == 'true' || steps.paths.outputs.web_commits == 'true' }}
         run: |
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             BASE=$(git merge-base origin/main "$HEAD_SHA")
           fi
-          bash scripts/ci/install-gitleaks.sh
+          guard_root=.
+          if [ "$EXTERNAL_PR" = true ]; then
+            # Run hygiene from the trusted base tree before any suite executes PR code.
+            guard_root="$RUNNER_TEMP/guard-base"
+            rm -rf "$guard_root"
+            trap 'git worktree remove --force "$guard_root" 2>/dev/null || true' EXIT
+            git worktree add --detach "$guard_root" "$BASE"
+          fi
+          bash "$guard_root/scripts/ci/install-gitleaks.sh"
           if [ "$ROOT" = true ]; then
-            bash scripts/guard/hygiene.sh --range "$BASE..$HEAD_SHA"
-            bash scripts/guard/commitmsg.sh --range "$BASE..$HEAD_SHA"
+            bash "$guard_root/scripts/guard/hygiene.sh" --range "$BASE..$HEAD_SHA"
+            bash "$guard_root/scripts/guard/commitmsg.sh" --range "$BASE..$HEAD_SHA"
           fi
           if [ "$WEB" = true ]; then
-            bash web/scripts/guard/hygiene.sh --range "$BASE..HEAD"
+            bash "$guard_root/web/scripts/guard/hygiene.sh" --range "$BASE..$HEAD_SHA"
           fi
+
+  docrefs:
+    needs: scope
+    if: needs.scope.outputs.docrefs == 'true' && needs.scope.outputs.defer != 'true'
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    env:
+      GOWORK: 'off'
+      GOFLAGS: '-tags=purego'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-go-cache
+        with:
+          job-tag: docrefs
+          mod-scope: root
+
+      - name: Verify active documentation references
+        run: go test -count=1 -run '^(TestVerificationDocTestsExist|TestActiveDocsRefsExist)$' ./internal/archtest
 
   backend:
     needs: scope
@@ -113,12 +143,14 @@ jobs:
     uses: ./.github/workflows/model-catalog.yml
 
   gate:
-    needs: [scope, backend, web, live, catalog]
+    needs: [scope, docrefs, backend, web, live, catalog]
     if: always() && github.event_name == 'pull_request'
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     env:
       SCOPE_RESULT: ${{ needs.scope.result }}
+      DOCREFS_EXPECTED: ${{ needs.scope.outputs.docrefs == 'true' && needs.scope.outputs.defer != 'true' && 'success' || 'skipped' }}
+      DOCREFS_RESULT: ${{ needs.docrefs.result }}
       BACKEND_EXPECTED: ${{ needs.scope.outputs.backend == 'true' && needs.scope.outputs.defer != 'true' && 'success' || 'skipped' }}
       BACKEND_RESULT: ${{ needs.backend.result }}
       WEB_EXPECTED: ${{ needs.scope.outputs.web == 'true' && needs.scope.outputs.defer != 'true' && 'success' || 'skipped' }}
@@ -138,6 +170,7 @@ jobs:
             fi
           }
           check scope success "$SCOPE_RESULT"
+          check docrefs "$DOCREFS_EXPECTED" "$DOCREFS_RESULT"
           check backend "$BACKEND_EXPECTED" "$BACKEND_RESULT"
           check web "$WEB_EXPECTED" "$WEB_RESULT"
           check live "$LIVE_EXPECTED" "$LIVE_RESULT"
@@ -145,10 +178,11 @@ jobs:
           exit "$failed"
 
   publish:
-    needs: [scope, backend, web, live, catalog]
+    needs: [scope, docrefs, backend, web, live, catalog]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && !inputs.flake &&
       needs.scope.result == 'success' && needs.scope.outputs.live == 'true' && needs.live.result == 'success' &&
+      needs.docrefs.result == (needs.scope.outputs.docrefs == 'true' && 'success' || 'skipped') &&
       needs.backend.result == (needs.scope.outputs.backend == 'true' && 'success' || 'skipped') &&
       needs.web.result == (needs.scope.outputs.web == 'true' && 'success' || 'skipped') &&
       needs.catalog.result == (needs.scope.outputs.catalog == 'true' && 'success' || 'skipped')

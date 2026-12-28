@@ -14,7 +14,7 @@ import (
 // EnsureSpaceID inserts candidate for owner when absent and returns the
 // stored space_id, so concurrent first reads converge on the winning row.
 func (s txStore) EnsureSpaceID(owner kernel.OwnerID, candidate string, now time.Time) (string, error) {
-	q := query.Of(s.tx)
+	q := query.Of(s.q)
 	if _, err := q.Exec(`INSERT INTO files_spaces (owner, space_id, created_at) VALUES (?, ?, ?) ON CONFLICT (owner) DO NOTHING`,
 		string(owner), candidate, now); err != nil {
 		return "", err
@@ -30,7 +30,7 @@ func (s txStore) EnsureSpaceID(owner kernel.OwnerID, candidate string, now time.
 // not been initialized yet and currently has zero entries and zero folders.
 // Once marked initialized, deleted default folders are never re-created.
 func (s txStore) EnsureDefaultFolders(owner kernel.OwnerID, candidateSpaceID string, defaults []domain.Path, now time.Time) (bool, error) {
-	q := query.Of(s.tx)
+	q := query.Of(s.q)
 	if _, err := q.Exec(`INSERT INTO files_spaces (owner, space_id, created_at) VALUES (?, ?, ?) ON CONFLICT (owner) DO NOTHING`,
 		string(owner), candidateSpaceID, now); err != nil {
 		return false, err
@@ -68,7 +68,7 @@ func (s txStore) EnsureDefaultFolders(owner kernel.OwnerID, candidateSpaceID str
 // MarkDefaultFoldersSeeded marks owner's space as initialized so future root
 // listings do not seed default folders after explicit folder management.
 func (s txStore) MarkDefaultFoldersSeeded(owner kernel.OwnerID, candidateSpaceID string, now time.Time) error {
-	q := query.Of(s.tx)
+	q := query.Of(s.q)
 	if _, err := q.Exec(`INSERT INTO files_spaces (owner, space_id, created_at, default_folders_seeded) VALUES (?, ?, ?, 1) ON CONFLICT (owner) DO UPDATE SET default_folders_seeded = 1`,
 		string(owner), candidateSpaceID, now); err != nil {
 		return err

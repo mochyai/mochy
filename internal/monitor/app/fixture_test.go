@@ -17,7 +17,6 @@ import (
 	inboxdata "github.com/mochyai/mochy/internal/inbox/data"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/monitor/app"
 	monitordata "github.com/mochyai/mochy/internal/monitor/data"
 	"github.com/mochyai/mochy/internal/monitor/domain"
@@ -27,6 +26,7 @@ import (
 	runworker "github.com/mochyai/mochy/internal/run/worker"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
@@ -103,8 +103,7 @@ func newFxWith(t *testing.T, db store.DB, with func(app.Deps) app.Deps) *fx {
 			tree kernel.TreeID
 		}{}}, defers: &deferrer{}, zones: &zones{}, world: newWorld("w1")}
 	f.targets = &targets{worlds: map[execenv.Ref]*memWorld{f.world.ref: f.world}}
-	terminal := map[workdomain.KindName]workapp.TerminalHook{}
-	f.work = workdata.New(db, workdata.Options{Kinds: f.reg.Spec, Terminal: terminal})
+	f.work = workdata.New(db, workdata.Options{Kinds: f.reg.Spec})
 	f.queue = workapp.NewQueue(f.work, f.clock)
 	conv, inbox := conversationdata.New(db, wire.NewRegistry()), inboxdata.New(db)
 	f.conv, f.inbox = convapp.NewService(conv.Bind, conv), inbox
@@ -129,7 +128,7 @@ func newFxWith(t *testing.T, db store.DB, with func(app.Deps) app.Deps) *fx {
 		}
 	}
 	for k, h := range monitorworker.Terminal(f.svc) {
-		terminal[k] = h
+		f.work.RegisterTerminal(k, h)
 	}
 	f.openRoot(tree, branch)
 	f.lease = f.acquireLease("call-lease")

@@ -42,9 +42,10 @@ export function conversationDisplayMessages(
       !!superseded && !!previous && superseded.has(previous) !== superseded.has(message)
     // A compaction divider (completed or in progress) sits above its message, so no group may absorb it.
     // Atomic update_plan calls act as chapter boundaries in both friendly and classic merged modes.
+    const label = labels[index]
     if (
-      labels[index]!.showTime ||
-      (message.role === 'assistant' && !labels[index]!.hideLabel) ||
+      label?.showTime ||
+      (message.role === 'assistant' && !label?.hideLabel) ||
       message.startsBranch ||
       message.compactedAbove ||
       index === compactingIdx ||

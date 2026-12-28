@@ -8,14 +8,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/callbacks"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -57,7 +53,7 @@ func blockTypes(blocks []map[string]any) string {
 
 // reusable is a client of n that takes any number of calls, without the
 // one-request binding an attempt's transport holds.
-func reusable(t *testing.T, n *native, cfg app.ModelConfig) einomodel.ToolCallingChatModel {
+func reusable(t *testing.T, n *native, cfg app.ModelConfig) llm.ToolCallingChatModel {
 	t.Helper()
 	cfg.BaseURL = n.srv.URL
 	c, err := protocol.Models{}.New(context.Background(), domain.FormatAnthropic, cfg, n.srv.Client().Transport)
@@ -90,8 +86,8 @@ func TestClaudeThinkingAroundCallsGoesBackInOrder(t *testing.T) {
 	}
 	back := committed(t, out)
 	next := append(hi(), back,
-		&schema.Message{Role: schema.Tool, ToolCallID: "t1", Content: "18C"},
-		&schema.Message{Role: schema.Tool, ToolCallID: "t2", Content: "21C"})
+		&llm.Message{Role: llm.Tool, ToolCallID: "t1", Content: "18C"},
+		&llm.Message{Role: llm.Tool, ToolCallID: "t2", Content: "21C"})
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, next); err != nil {
 		t.Fatal(err)
 	}
@@ -132,13 +128,13 @@ func TestClaudeLostThinkingLeavesNoGap(t *testing.T) {
 			own.Origin = "ch-1/claude-opus-5-5"
 			other := own
 			other.Origin = tt.bOrigin
-			history := []*schema.Message{schema.UserMessage("1")}
+			history := []*llm.Message{llm.UserMessage("1")}
 			for k, cfg := range []app.ModelConfig{own, other, own} {
 				out, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, history)
 				if err != nil {
 					t.Fatal(err)
 				}
-				history = append(history, committed(t, out), schema.UserMessage(string(rune('2'+k))))
+				history = append(history, committed(t, out), llm.UserMessage(string(rune('2'+k))))
 			}
 			if _, err := call(t, n.attempt(domain.FormatAnthropic, own), true, history); err != nil {
 				t.Fatal(err)
@@ -165,24 +161,24 @@ func TestClaudeBrokenSkeletonIsNotSent(t *testing.T) {
 	n := newNative(t, claudeSigned("a", "sa", "ra"), aroundCalls, claudeSigned("c", "sc", "rc"), claudeText("ok"))
 	cfg := claudeCfg("claude-opus-5-5", "", false)
 	cfg.Origin = "ch-1/claude-opus-5-5"
-	history := []*schema.Message{schema.UserMessage("1")}
+	history := []*llm.Message{llm.UserMessage("1")}
 	r0, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, history)
 	if err != nil {
 		t.Fatal(err)
 	}
-	history = append(history, committed(t, r0), schema.UserMessage("2"))
+	history = append(history, committed(t, r0), llm.UserMessage("2"))
 	r1, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, history)
 	if err != nil {
 		t.Fatal(err)
 	}
 	broken := committed(t, r1)
 	broken.ToolCalls = broken.ToolCalls[:1]
-	history = append(history, broken, &schema.Message{Role: schema.Tool, ToolCallID: "t1", Content: "18C"})
+	history = append(history, broken, &llm.Message{Role: llm.Tool, ToolCallID: "t1", Content: "18C"})
 	r2, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, history)
 	if err != nil {
 		t.Fatal(err)
 	}
-	history = append(history, committed(t, r2), schema.UserMessage("4"))
+	history = append(history, committed(t, r2), llm.UserMessage("4"))
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, history); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +202,7 @@ func TestClaudeNewestLostSendsNoThinking(t *testing.T) {
 	n := newNative(t, claudeSigned("a", "sa", "ra"), unsigned, claudeText("ok"))
 	cfg := claudeCfg("claude-opus-5-5", "", false)
 	cfg.Origin = "ch-1/claude-opus-5-5"
-	var replies []*schema.Message
+	var replies []*llm.Message
 	for range 2 {
 		out, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, hi())
 		if err != nil {
@@ -214,7 +210,7 @@ func TestClaudeNewestLostSendsNoThinking(t *testing.T) {
 		}
 		replies = append(replies, committed(t, out))
 	}
-	history := []*schema.Message{schema.UserMessage("1"), replies[0], schema.UserMessage("2"), replies[1], schema.UserMessage("3")}
+	history := []*llm.Message{llm.UserMessage("1"), replies[0], llm.UserMessage("2"), replies[1], llm.UserMessage("3")}
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, history); err != nil {
 		t.Fatal(err)
 	}
@@ -229,9 +225,9 @@ func TestClaudeNewestLostSendsNoThinking(t *testing.T) {
 // content, never an empty text block in its place.
 func TestClaudeEmptyToolResult(t *testing.T) {
 	n := newNative(t, claudeText("ok"))
-	msgs := []*schema.Message{schema.UserMessage("run"),
-		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "exec_command", Arguments: `{}`}}}},
-		{Role: schema.Tool, ToolCallID: "c1", ToolName: "exec_command"}}
+	msgs := []*llm.Message{llm.UserMessage("run"),
+		{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "exec_command", Arguments: `{}`}}}},
+		{Role: llm.Tool, ToolCallID: "c1", ToolName: "exec_command"}}
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false)), false, msgs); err != nil {
 		t.Fatal(err)
 	}
@@ -250,12 +246,12 @@ func TestClaudeEmptyToolResult(t *testing.T) {
 // Messages API rejects with 400), without merging adjacent user messages.
 func TestClaudeSkipsReasoningParts(t *testing.T) {
 	n := newNative(t, claudeText("ok"))
-	withText := &schema.Message{Role: schema.Assistant, AssistantGenMultiContent: []schema.MessageOutputPart{
-		{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "r", Signature: "foreign"}},
-		{Type: schema.ChatMessagePartTypeText, Text: "visible"}}}
-	onlyReasoning := &schema.Message{Role: schema.Assistant, AssistantGenMultiContent: []schema.MessageOutputPart{
-		{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "r"}}}}
-	msgs := []*schema.Message{schema.UserMessage("1"), withText, schema.UserMessage("2"), onlyReasoning, schema.UserMessage("3")}
+	withText := &llm.Message{Role: llm.Assistant, AssistantGenMultiContent: []llm.MessageOutputPart{
+		{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "r", Signature: "foreign"}},
+		{Type: llm.ChatMessagePartTypeText, Text: "visible"}}}
+	onlyReasoning := &llm.Message{Role: llm.Assistant, AssistantGenMultiContent: []llm.MessageOutputPart{
+		{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "r"}}}}
+	msgs := []*llm.Message{llm.UserMessage("1"), withText, llm.UserMessage("2"), onlyReasoning, llm.UserMessage("3")}
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false)), false, msgs); err != nil {
 		t.Fatal(err)
 	}
@@ -280,19 +276,19 @@ func TestClaudeSkipsReasoningParts(t *testing.T) {
 func TestClaudeToolChoiceOnlyWhenAsked(t *testing.T) {
 	n := newNative(t, claudeText("ok"))
 	client := reusable(t, n, claudeCfg("claude-opus-5-5", "", false))
-	bound, err := client.WithTools([]*schema.ToolInfo{weatherTool})
+	bound, err := client.WithTools([]*llm.ToolInfo{weatherTool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	forced := schema.ToolChoiceForced
+	forced := llm.ToolChoiceForced
 	for i, tt := range []struct {
-		client einomodel.ToolCallingChatModel
-		opts   []einomodel.Option
+		client llm.ToolCallingChatModel
+		opts   []llm.ModelOption
 		want   any
 	}{
-		{client, []einomodel.Option{einomodel.WithTools([]*schema.ToolInfo{weatherTool})}, nil},
+		{client, []llm.ModelOption{withTools([]*llm.ToolInfo{weatherTool})}, nil},
 		{bound, nil, nil},
-		{bound, []einomodel.Option{einomodel.WithToolChoice(forced)}, map[string]any{"type": "tool", "name": "get_weather"}},
+		{bound, []llm.ModelOption{withToolChoice(forced)}, map[string]any{"type": "tool", "name": "get_weather"}},
 	} {
 		if _, err := tt.client.Generate(context.Background(), hi(), tt.opts...); err != nil {
 			t.Fatal(err)
@@ -319,10 +315,10 @@ func TestClaudeRequestOptionsAndParams(t *testing.T) {
 	n := newNative(t, claudeText("ok"))
 	cfg := claudeCfg("claude-opus-5-5", kernel.ThinkingMedium, false)
 	cfg.Params = domain.DialectParams{"output_config.effort": "high", "metadata.user_id": "u", "metadata": `{"user_id":"x"}`}
-	noParams := &schema.ToolInfo{Name: "ping", Desc: "Ping."}
+	noParams := &llm.ToolInfo{Name: "ping", Desc: "Ping."}
 	client := reusable(t, n, cfg)
-	opts := []einomodel.Option{einomodel.WithModel("claude-other"), einomodel.WithTemperature(0), einomodel.WithTopP(0),
-		einomodel.WithStop([]string{"END"}), einomodel.WithMaxTokens(77), einomodel.WithTools([]*schema.ToolInfo{noParams})}
+	opts := []llm.ModelOption{withTemperature(0), withTopP(0),
+		withStop([]string{"END"}), withMaxTokens(77), withTools([]*llm.ToolInfo{noParams})}
 	for range 2 {
 		if _, err := client.Generate(context.Background(), hi(), opts...); err != nil {
 			t.Fatal(err)
@@ -430,7 +426,7 @@ func TestClaudeIgnoresEnvironment(t *testing.T) {
 // tools and breakpoints.
 func TestClaudeConcurrentCalls(t *testing.T) {
 	n := newNative(t, claudeText("ok"))
-	bound, err := reusable(t, n, claudeCfg("claude-opus-5-5", "", false)).WithTools([]*schema.ToolInfo{weatherTool})
+	bound, err := reusable(t, n, claudeCfg("claude-opus-5-5", "", false)).WithTools([]*llm.ToolInfo{weatherTool})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,46 +456,29 @@ func TestClaudeConcurrentCalls(t *testing.T) {
 
 var _ http.RoundTripper = (*urlSeen)(nil)
 
-// Each failure reaches the callbacks once: a request that cannot be built
-// and a reply that cannot open as OnError after OnStart; a stream that
-// breaks after it opened through the stream it handed over, with no
-// second OnError.
-func TestClaudeCallbacksOnFailure(t *testing.T) {
+// Each failure case fails the call cleanly: a request that cannot be built,
+// an HTTP error, a non-SSE reply, or a stream that breaks after it opened.
+func TestClaudeFailures(t *testing.T) {
 	broken := claudeEvents(claudeStart, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`)
 	for _, tt := range []struct {
-		name   string
-		reply  wireReply
-		input  []*schema.Message
-		errors int32
+		name  string
+		reply wireReply
+		input []*llm.Message
+		noReq bool
 	}{
-		{"request not built", claudeText("ok"), []*schema.Message{schema.SystemMessage("only")}, 1},
-		{"HTTP failure", wireReply{Status: 529, Type: "application/json", Body: `{"type":"error","error":{"type":"overloaded_error","message":"x"}}`}, hi(), 1},
-		{"not an event stream", wireReply{Type: "application/json", Body: `{"type":"message"}`}, hi(), 1},
-		{"broken after it opened", broken, hi(), 0},
+		{"request not built", claudeText("ok"), []*llm.Message{llm.SystemMessage("only")}, true},
+		{"HTTP failure", wireReply{Status: 529, Type: "application/json", Body: `{"type":"error","error":{"type":"overloaded_error","message":"x"}}`}, hi(), false},
+		{"not an event stream", wireReply{Type: "application/json", Body: `{"type":"message"}`}, hi(), false},
+		{"broken after it opened", broken, hi(), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a := newNative(t, tt.reply).attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false))
-			var starts, ends, errs atomic.Int32
-			handler := callbacks.NewHandlerBuilder().
-				OnStartFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackInput) context.Context {
-					starts.Add(1)
-					return ctx
-				}).
-				OnErrorFn(func(ctx context.Context, _ *callbacks.RunInfo, _ error) context.Context {
-					errs.Add(1)
-					return ctx
-				}).
-				OnEndWithStreamOutputFn(func(ctx context.Context, _ *callbacks.RunInfo, out *schema.StreamReader[callbacks.CallbackOutput]) context.Context {
-					out.Close()
-					ends.Add(1)
-					return ctx
-				}).Build()
-			ctx := callbacks.InitCallbacks(t.Context(), nil, handler)
-			if _, err := a.client.Generate(ctx, tt.input); err == nil {
+			n := newNative(t, tt.reply)
+			a := n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false))
+			if _, err := a.client.Generate(t.Context(), tt.input); err == nil {
 				t.Fatal("the call passed")
 			}
-			if starts.Load() != 1 || errs.Load() != tt.errors || ends.Load() != 1-tt.errors {
-				t.Fatalf("starts=%d errors=%d ends=%d", starts.Load(), errs.Load(), ends.Load())
+			if tt.noReq && len(n.requests()) != 0 {
+				t.Fatalf("sent %d upstream requests, want 0", len(n.requests()))
 			}
 		})
 	}
@@ -507,25 +486,25 @@ func TestClaudeCallbacksOnFailure(t *testing.T) {
 
 // A call's tool choice maps as the API takes it.
 func TestClaudeToolChoices(t *testing.T) {
-	other := &schema.ToolInfo{Name: "other", Desc: "Other."}
+	other := &llm.ToolInfo{Name: "other", Desc: "Other."}
 	for _, tt := range []struct {
 		name    string
-		choice  schema.ToolChoice
+		choice  llm.ToolChoice
 		allowed []string
-		tools   []*schema.ToolInfo
+		tools   []*llm.ToolInfo
 		want    string // the tool_choice type, or "error"
 	}{
-		{"forbidden", schema.ToolChoiceForbidden, nil, []*schema.ToolInfo{weatherTool}, "none"},
-		{"allowed", schema.ToolChoiceAllowed, nil, []*schema.ToolInfo{weatherTool}, "auto"},
-		{"allowed with names", schema.ToolChoiceAllowed, []string{"get_weather"}, []*schema.ToolInfo{weatherTool}, "error"},
-		{"forced one of many", schema.ToolChoiceForced, nil, []*schema.ToolInfo{weatherTool, other}, "any"},
-		{"forced named", schema.ToolChoiceForced, []string{"other"}, []*schema.ToolInfo{weatherTool, other}, "tool"},
-		{"forced unknown", schema.ToolChoiceForced, []string{"nope"}, []*schema.ToolInfo{weatherTool}, "error"},
-		{"forced two names", schema.ToolChoiceForced, []string{"get_weather", "other"}, []*schema.ToolInfo{weatherTool, other}, "error"},
+		{"forbidden", llm.ToolChoiceForbidden, nil, []*llm.ToolInfo{weatherTool}, "none"},
+		{"allowed", llm.ToolChoiceAllowed, nil, []*llm.ToolInfo{weatherTool}, "auto"},
+		{"allowed with names", llm.ToolChoiceAllowed, []string{"get_weather"}, []*llm.ToolInfo{weatherTool}, "error"},
+		{"forced one of many", llm.ToolChoiceForced, nil, []*llm.ToolInfo{weatherTool, other}, "any"},
+		{"forced named", llm.ToolChoiceForced, []string{"other"}, []*llm.ToolInfo{weatherTool, other}, "tool"},
+		{"forced unknown", llm.ToolChoiceForced, []string{"nope"}, []*llm.ToolInfo{weatherTool}, "error"},
+		{"forced two names", llm.ToolChoiceForced, []string{"get_weather", "other"}, []*llm.ToolInfo{weatherTool, other}, "error"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			n := newNative(t, claudeText("ok"))
-			opts := []einomodel.Option{einomodel.WithTools(tt.tools), einomodel.WithToolChoice(tt.choice, tt.allowed...)}
+			opts := []llm.ModelOption{withTools(tt.tools), withToolChoice(tt.choice, tt.allowed...)}
 			_, err := reusable(t, n, claudeCfg("claude-opus-5-5", "", false)).Generate(context.Background(), hi(), opts...)
 			if tt.want == "error" {
 				if err == nil {
@@ -566,11 +545,11 @@ func TestClaudePreservesInterleavedOrderAcrossChannelsAndResponses(t *testing.T)
 		t.Fatal(err)
 	}
 	backA := committed(t, first)
-	histAB := []*schema.Message{
-		schema.UserMessage("1"),
+	histAB := []*llm.Message{
+		llm.UserMessage("1"),
 		backA,
-		&schema.Message{Role: schema.Tool, ToolCallID: "t1", Content: "18C"},
-		&schema.Message{Role: schema.Tool, ToolCallID: "t2", Content: "21C"},
+		&llm.Message{Role: llm.Tool, ToolCallID: "t1", Content: "18C"},
+		&llm.Message{Role: llm.Tool, ToolCallID: "t2", Content: "21C"},
 	}
 	// Send on cfgB first (interleaved ch-a reply without signatures).
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, cfgB), true, histAB); err != nil {
@@ -590,23 +569,23 @@ func TestClaudePreservesInterleavedOrderAcrossChannelsAndResponses(t *testing.T)
 	// Send A -> B -> A: verify foreign non-thinking skeleton from cfgB neither
 	// invalidates earlier same-origin thinking nor triggers claudeLost.
 	nABA := newNative(t, claudeSigned("early", "s-early", "ok1"), interleaved, claudeSigned("later", "s-later", "done"), claudeText("ok"))
-	signedA1, err := call(t, nABA.attempt(domain.FormatAnthropic, cfgA), true, []*schema.Message{schema.UserMessage("1")})
+	signedA1, err := call(t, nABA.attempt(domain.FormatAnthropic, cfgA), true, []*llm.Message{llm.UserMessage("1")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cA1 := committed(t, signedA1)
-	replyB, err := call(t, nABA.attempt(domain.FormatAnthropic, cfgB), true, []*schema.Message{schema.UserMessage("1"), cA1, schema.UserMessage("2")})
+	replyB, err := call(t, nABA.attempt(domain.FormatAnthropic, cfgB), true, []*llm.Message{llm.UserMessage("1"), cA1, llm.UserMessage("2")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cB := committed(t, replyB)
-	histBackToA := []*schema.Message{
-		schema.UserMessage("1"),
+	histBackToA := []*llm.Message{
+		llm.UserMessage("1"),
 		cA1,
-		schema.UserMessage("2"),
+		llm.UserMessage("2"),
 		cB,
-		&schema.Message{Role: schema.Tool, ToolCallID: "t1", Content: "18C"},
-		&schema.Message{Role: schema.Tool, ToolCallID: "t2", Content: "21C"},
+		&llm.Message{Role: llm.Tool, ToolCallID: "t1", Content: "18C"},
+		&llm.Message{Role: llm.Tool, ToolCallID: "t2", Content: "21C"},
 	}
 	signedA2, err := call(t, nABA.attempt(domain.FormatAnthropic, cfgA), true, histBackToA)
 	if err != nil {
@@ -618,7 +597,7 @@ func TestClaudePreservesInterleavedOrderAcrossChannelsAndResponses(t *testing.T)
 	if got := blockTypes(sentBlocks(t, nABA, 2, 3)); got != "text,tool_use,text,tool_use" {
 		t.Fatalf("foreign skeleton blocks = %s", got)
 	}
-	histFinal := append(append([]*schema.Message(nil), histBackToA...), committed(t, signedA2), schema.UserMessage("final"))
+	histFinal := append(append([]*llm.Message(nil), histBackToA...), committed(t, signedA2), llm.UserMessage("final"))
 	if _, err := call(t, nABA.attempt(domain.FormatAnthropic, cfgA), true, histFinal); err != nil {
 		t.Fatal(err)
 	}
@@ -641,11 +620,11 @@ func TestClaudePreservesInterleavedOrderAcrossChannelsAndResponses(t *testing.T)
 		t.Fatal(err)
 	}
 	nResp := newNative(t, claudeText("ok"))
-	respHist := []*schema.Message{
-		schema.UserMessage("1"),
+	respHist := []*llm.Message{
+		llm.UserMessage("1"),
 		committed(t, respOut),
-		&schema.Message{Role: schema.Tool, ToolCallID: "call_r1", Content: "15C"},
-		&schema.Message{Role: schema.Tool, ToolCallID: "call_r2", Content: "22C"},
+		&llm.Message{Role: llm.Tool, ToolCallID: "call_r1", Content: "15C"},
+		&llm.Message{Role: llm.Tool, ToolCallID: "call_r2", Content: "22C"},
 	}
 	if _, err := call(t, nResp.attempt(domain.FormatAnthropic, cfgA), true, respHist); err != nil {
 		t.Fatal(err)

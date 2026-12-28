@@ -61,6 +61,29 @@
   max-width: 100%;
 }
 
+/* Streaming settled-block freezing: keep one shared flow-root width/BFC container while
+   dissolving each individual MdPreview shell so adjacent top-level Markdown blocks collapse
+   margins identically to a single MdPreview with zero layout jump on stream completion. */
+.markdown-content :deep(.streaming-md-blocks) {
+  display: flow-root;
+  width: max-content;
+  max-width: 100%;
+}
+
+.reasoning-markdown-content :deep(.streaming-md-blocks) {
+  display: flow-root;
+}
+
+:is(.markdown-content, .reasoning-markdown-content) :deep(.streaming-md-blocks > .md-editor),
+:is(.markdown-content, .reasoning-markdown-content)
+  :deep(.streaming-md-blocks > .md-editor > .md-editor-preview-wrapper),
+:is(.markdown-content, .reasoning-markdown-content)
+  :deep(.streaming-md-blocks > .md-editor > .md-editor-preview),
+:is(.markdown-content, .reasoning-markdown-content)
+  :deep(.streaming-md-blocks > .md-editor > .md-editor-preview-wrapper > .md-editor-preview) {
+  display: contents;
+}
+
 .markdown-content :deep(.md-editor-preview) {
   word-break: break-word;
   /* 接入品牌字体，覆盖 md-editor-v3 内置的系统字体栈；code/pre 自带 monospace 不受影响 */
@@ -102,11 +125,54 @@
   font-weight: 600;
 }
 
-.markdown-content :deep(.md-editor-preview > :first-child) {
+.markdown-content > :deep(.md-editor > .md-editor-preview > :first-child),
+.markdown-content
+  > :deep(.md-editor > .md-editor-preview-wrapper > .md-editor-preview > :first-child),
+.markdown-content
+  :deep(:not(.streaming-md-blocks) > .md-editor > .md-editor-preview > :first-child),
+.markdown-content
+  :deep(
+    :not(.streaming-md-blocks)
+      > .md-editor
+      > .md-editor-preview-wrapper
+      > .md-editor-preview
+      > :first-child
+  ),
+.markdown-content
+  :deep(.streaming-md-blocks > .md-editor:first-child > .md-editor-preview > :first-child),
+.markdown-content
+  :deep(
+    .streaming-md-blocks
+      > .md-editor:first-child
+      > .md-editor-preview-wrapper
+      > .md-editor-preview
+      > :first-child
+  ) {
   margin-top: 0 !important;
 }
 
-.markdown-content :deep(.md-editor-preview > :last-child) {
+.markdown-content > :deep(.md-editor > .md-editor-preview > :last-child),
+.markdown-content
+  > :deep(.md-editor > .md-editor-preview-wrapper > .md-editor-preview > :last-child),
+.markdown-content :deep(:not(.streaming-md-blocks) > .md-editor > .md-editor-preview > :last-child),
+.markdown-content
+  :deep(
+    :not(.streaming-md-blocks)
+      > .md-editor
+      > .md-editor-preview-wrapper
+      > .md-editor-preview
+      > :last-child
+  ),
+.markdown-content
+  :deep(.streaming-md-blocks > .md-editor:last-child > .md-editor-preview > :last-child),
+.markdown-content
+  :deep(
+    .streaming-md-blocks
+      > .md-editor:last-child
+      > .md-editor-preview-wrapper
+      > .md-editor-preview
+      > :last-child
+  ) {
   margin-bottom: 0 !important;
 }
 

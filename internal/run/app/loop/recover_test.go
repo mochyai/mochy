@@ -7,10 +7,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -19,7 +18,7 @@ import (
 func TestLeaseLostStopsCommitting(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c", "write", "{}")}, stop: "tool_calls"}, turn{text: "never", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c", "write", "{}")}, stop: "tool_calls"}, turn{text: "never", stop: "stop"})
 		h.tool("write", unsafe, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
 			h.mem.TakeLease() // another process claims the branch mid-call
 			return reply("written")(ctx, inv)
@@ -40,8 +39,8 @@ func TestCrashRecoveryDoesNotRerunCommittedTools(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("w", "write", "{}")}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{call("b", "deploy", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("w", "write", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("b", "deploy", "{}")}, stop: "tool_calls"},
 		)
 		h.tool("write", unsafe, reply("written"))
 		h.tool("deploy", unsafe, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
@@ -65,7 +64,7 @@ func TestCrashRecoveryDoesNotRerunCommittedTools(t *testing.T) {
 func TestCrashRecoveryRerunsIdempotentCall(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"})
 		failed := false
 		h.tool("read", idem, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
 			if !failed {
@@ -91,7 +90,7 @@ func TestCrashRecoveryRerunsIdempotentCall(t *testing.T) {
 func TestCanceledReclaimClosesParkedQuestion(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("q", "ask", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("q", "ask", "{}")}, stop: "tool_calls"})
 		h.tool("ask", asker, deferring("question"))
 		h.mustDrive(app.Parked)
 		res, err := h.drive(context.Background(), true)
@@ -123,7 +122,7 @@ func TestCanceledReclaimClosesParkedQuestion(t *testing.T) {
 func TestCanceledReclaimEndsEarlierGenExec(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("d", "deploy", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("d", "deploy", "{}")}, stop: "tool_calls"})
 		h.tool("deploy", unsafe, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
 			return toolrt.Outcome{}, errInfra
 		})
@@ -146,7 +145,7 @@ func TestStopAfterFailedRoundCommit(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 		ctx, cancel := context.WithCancelCause(context.Background())
-		h := newHarness(t, turn{text: "working", calls: []schema.ToolCall{call("d", "deploy", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{text: "working", calls: []llm.ToolCall{call("d", "deploy", "{}")}, stop: "tool_calls"})
 		// The first round commit (after OpenStream and the initial Epoch
 		// boundary commit) fails after the round sealed, as its Tx does when
 		// the stop cancels the attempt's ctx under it.

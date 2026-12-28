@@ -40,23 +40,60 @@ func TestRules(t *testing.T) {
 		{"SQL outside a data layer", graph("run/app -> store/query"),
 			[]string{"rule 1: run/app -> store/query: only a data layer runs SQL"}},
 		{"binary imported", graph("host/wire -> cmd/server"), []string{"rule 1: host/wire -> cmd/server: binaries"}},
-		{"the identity definition package is no part of the identity context",
-			graph("activity/sse -> identity", "identity/data -> activity/domain"), nil},
+		{"L0 identity is imported by higher contexts and uses L0 store/query in data",
+			graph("activity/sse -> identity", "model/httpapi -> identity/app", "monitor/app -> identity/domain",
+				"identity/data -> store/query", "identity/data -> blob"), nil},
+		{"L0 identity cannot import higher contexts",
+			graph("identity/data -> activity/domain", "identity/data -> files/app"),
+			[]string{"rule 1: identity/data -> activity/domain: L0 imports L1",
+				"rule 1: identity/data -> files/app: L0 imports L2"}},
+		{"L0 identity internal layering and SQL ownership",
+			graph("identity -> identity/app", "identity/domain -> identity/app", "identity/app -> identity/data",
+				"identity/app -> store/query", "run/app -> identity/data", "run/app -> identity/httpapi", "e2e -> identity/data"),
+			[]string{"rule 1: e2e -> identity/data: e2e observes",
+				"rule 1: identity -> identity/app: l0 imports its own app",
+				"rule 1: identity/app -> identity/data: app imports its own data",
+				"rule 1: identity/app -> store/query: only a data layer runs SQL",
+				"rule 1: identity/domain -> identity/app: domain imports its own app",
+				"rule 1: run/app -> identity/data: only another context's app and domain",
+				"rule 1: run/app -> identity/httpapi: only another context's app and domain"}},
+		{"cross-unit L0 packages cannot import another L0 unit's app, data or entry",
+			graph("kernel -> identity/app", "identity/app -> egress/app", "identity/domain -> egress/app",
+				"identity/app -> egress/data", "kernel -> identity/httpapi"),
+			[]string{"rule 1: identity/app -> egress/app: L0 imports another L0 unit's app",
+				"rule 1: identity/app -> egress/data: L0 imports another L0 unit's data",
+				"rule 1: identity/domain -> egress/app: L0 imports another L0 unit's app",
+				"rule 1: kernel -> identity/app: L0 imports another L0 unit's app",
+				"rule 1: kernel -> identity/httpapi: L0 imports another L0 unit's entry"}},
+		{"L0 unit app cannot import another L0 unit's entry",
+			graph("egress/app -> identity/httpapi"),
+			[]string{"rule 1: egress/app -> identity/httpapi: L0 imports another L0 unit's entry"}},
 		{"context cycle through host-free edges",
 			graph("files/app -> execution/app", "execution/data -> files/domain"),
 			[]string{"context cycle: execution -> files -> execution",
 				"rule 1: execution/data -> files/domain", "rule 1: files/app -> execution/app"}},
-		{"domain reaches eino through a language package",
-			graph("run/domain -> runevent", "runevent -> "+eino+"/schema"),
-			[]string{"rule 2: run/domain reaches", "rule 2: runevent reaches", "rule 3: runevent imports"}},
-		{"eino in a named package", graph("msg -> " + eino + "/schema"), nil},
+		{"domain reaches banned eino through a language package",
+			graph("run/domain -> runevent", "runevent -> github.com/cloudwego/eino/schema"),
+			[]string{"rule 2: run/domain reaches", "rule 2: runevent reaches", "rule 3: runevent imports banned github.com/cloudwego/eino/schema"}},
+		{"llm is a pure language package",
+			graph("llm -> github.com/x/y"),
+			[]string{"rule 2: llm reaches github.com/x/y", "rule 3: llm imports github.com/x/y"}},
+		{"banned eino in msg",
+			graph("msg -> github.com/cloudwego/eino/schema"),
+			[]string{"rule 3: msg imports banned github.com/cloudwego/eino/schema"}},
 		{"a standalone package uses the standard library and its own directory",
-			graph("agui/aguitest -> agui", "agui -> std:encoding/json"), nil},
-		{"a standalone package imports the kernel", graph("agui -> kernel"),
-			[]string{"rule 6: agui imports kernel"}},
-		{"eino elsewhere", graph("run/app -> " + eino + "/schema"), []string{"rule 3: run/app imports"}},
-		{"eino-ext is no eino", graph("model/data/protocol -> " + eino + "-ext/components/model/gemini"),
-			[]string{"rule 3: model/data/protocol imports " + eino + "-ext/components/model/gemini"}},
+			graph("run/agui/aguitest -> run/agui", "run/agui -> std:encoding/json"), nil},
+		{"a standalone package imports the kernel, sibling, or prefix-colliding package",
+			graph("run/agui -> run/domain", "run/agui/aguitest -> kernel", "run/agui -> run/agui2"),
+			[]string{"rule 6: run/agui imports run/agui2",
+				"rule 6: run/agui imports run/domain",
+				"rule 6: run/agui/aguitest imports kernel"}},
+		{"banned eino-contrib in toolrt",
+			graph("toolrt -> github.com/eino-contrib/jsonschema"),
+			[]string{"rule 3: toolrt imports banned github.com/eino-contrib/jsonschema"}},
+		{"eino-ext is unnamed third party",
+			graph("model/data/protocol -> github.com/cloudwego/eino-ext/components/model/gemini"),
+			[]string{"rule 3: model/data/protocol imports github.com/cloudwego/eino-ext/components/model/gemini"}},
 		{"unnamed third party", graph("run/app -> github.com/x/y"), []string{"rule 3: run/app imports github.com/x/y"}},
 		{"provider picked outside cmd", graph("host/wire -> store/pg"), []string{"rule 4: host/wire imports store/pg"}},
 		{"localfs provider picked outside cmd", graph("host/wire -> blob/localfs"), []string{"rule 4: host/wire imports blob/localfs"}},
@@ -69,7 +106,9 @@ func TestRules(t *testing.T) {
 			graph("cmd/desktop -> blob/s3", "blob/s3 -> "+awsS3),
 			[]string{"rule 4: cmd/desktop links blob/s3", "rule 4: cmd/desktop links " + awsS3}},
 		{"server may link s3", graph("cmd/server -> blob/s3", "blob/s3 -> "+awsS3), nil},
-		{"test kit in production", graph("run/app -> testkit/fakeoai"), []string{"rule 5: run/app imports test-only testkit/fakeoai"}},
+		{"test kit in production", graph("run/app -> testkit/fakeoai", "run/app -> kernel/logicalclock"),
+			[]string{"rule 5: run/app imports test-only kernel/logicalclock",
+				"rule 5: run/app imports test-only testkit/fakeoai"}},
 		{"test kit uses test kit", graph("store/storetest/matrix -> store/storetest"), nil},
 		{"directory without a layer", graph("billing/app -> run/data/sql", "conversation/app -> billing/app"),
 			[]string{"layers: billing has no layer"}},
@@ -94,10 +133,28 @@ func TestRules(t *testing.T) {
 		{"desktop links the JOSE library",
 			graph("cmd/desktop -> host/wire", "host/wire -> identity/httpmw", "identity/httpmw -> "+goJose),
 			[]string{"rule 3: identity/httpmw imports " + goJose, "rule 4: cmd/desktop links " + goJose}},
-		{"the server picks the Docker sandbox", graph("cmd/server -> execenv/docker", "execenv/docker -> "+dockerSDK+"/client"), nil},
+		{"the server picks the Docker sandbox", graph("cmd/server -> environment/sandbox/docker", "environment/sandbox/docker -> "+dockerSDK+"/client"), nil},
 		{"desktop links the Docker sandbox",
-			graph("cmd/desktop -> execenv/docker", "execenv/docker -> "+dockerSDK+"/client"),
-			[]string{"rule 4: cmd/desktop links execenv/docker", "rule 4: cmd/desktop links " + dockerSDK + "/client"}},
+			graph("cmd/desktop -> environment/sandbox/docker", "environment/sandbox/docker -> "+dockerSDK+"/client"),
+			[]string{"rule 4: cmd/desktop links environment/sandbox/docker", "rule 4: cmd/desktop links " + dockerSDK + "/client"}},
+		{"same-unit non-cmd imports of sandbox providers are refused",
+			graph("environment/httpapi -> environment/sandbox/docker", "environment/sandbox/docker -> environment/sandbox/e2b"),
+			[]string{"rule 4: environment/httpapi imports environment/sandbox/docker; only cmd picks a provider",
+				"rule 4: environment/sandbox/docker imports environment/sandbox/e2b; only cmd picks a provider"}},
+		{"server and host/wire never link Wails hostui provider",
+			graph("cmd/server -> host/hostui/wails", "host/wire -> host/hostui/wails", "host/hostui/wails -> "+wailsSDK+"/pkg/application"),
+			[]string{"rule 4: cmd/server links " + wailsSDK + "/pkg/application",
+				"rule 4: cmd/server links host/hostui/wails",
+				"rule 4: host/wire imports host/hostui/wails; only cmd picks a provider"}},
+		{"server never transitively links Wails hostui provider through host/wire",
+			graph("cmd/server -> host/wire", "host/wire -> host/hostui/wails", "host/hostui/wails -> "+wailsSDK+"/pkg/application"),
+			[]string{"rule 4: cmd/server links " + wailsSDK + "/pkg/application",
+				"rule 4: cmd/server links host/hostui/wails",
+				"rule 4: host/wire imports host/hostui/wails; only cmd picks a provider"}},
+		{"sandbox-helper never links sandbox drivers",
+			graph("cmd/sandbox-helper -> environment/sandbox/docker", "environment/sandbox/docker -> "+dockerSDK+"/client"),
+			[]string{"rule 4: cmd/sandbox-helper links environment/sandbox/docker",
+				"rule 4: cmd/sandbox-helper links " + dockerSDK + "/client"}},
 		{"the Docker client elsewhere", graph("environment/app -> " + dockerSDK + "/client"),
 			[]string{"rule 3: environment/app imports " + dockerSDK + "/client"}},
 	}
@@ -117,12 +174,13 @@ func TestRules(t *testing.T) {
 	}
 }
 
-// Test files may use eino and their package's drivers, never an assertion
-// or mocking library.
+// Test files may use their package's drivers, never banned dependencies, an
+// assertion library, or a mocking library.
 func TestTestImports(t *testing.T) {
 	t.Parallel()
 	m := graph()
-	m.pkg("conversation/domain").test[ext(eino+"/schema")] = true
+	m.pkg("conversation/domain").test[ext("github.com/cloudwego/eino/schema")] = true
+	m.pkg("toolrt").test[ext("github.com/eino-contrib/jsonschema")] = true
 	m.pkg("store/pg").test[ext(pgx)] = true
 	m.pkg("run/app").test[ext("github.com/stretchr/testify/assert")] = true
 	m.pkg(redisBus).test[ext(miniredis)] = true
@@ -130,9 +188,34 @@ func TestTestImports(t *testing.T) {
 	m.pkg("store/pg").test[ext(miniredis)] = true
 	got := rule3(m)
 	slices.Sort(got)
-	if len(got) != 2 || !strings.HasPrefix(got[0], "rule 3: run/app (test) imports github.com/stretchr/testify") ||
-		!strings.HasPrefix(got[1], "rule 3: store/pg (test) imports "+miniredis) {
-		t.Fatalf("rule3 = %q, want the assertion library and miniredis outside the bus's tests refused", got)
+	want := []string{
+		"rule 3: conversation/domain (test) imports banned github.com/cloudwego/eino/schema",
+		"rule 3: run/app (test) imports github.com/stretchr/testify/assert",
+		"rule 3: store/pg (test) imports " + miniredis,
+		"rule 3: toolrt (test) imports banned github.com/eino-contrib/jsonschema",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rule3 = %q, want %q", got, want)
+	}
+
+	// L0 identity test files may not import L1+ layered contexts (such as
+	// activity, files, or L1+ test-only packages like host/wiretest).
+	im := graph()
+	im.pkg("identity/data").test[in("activity/data")] = true
+	im.pkg("identity/data").test[in("files/app")] = true
+	im.pkg("identity/data").test[in("host/wiretest")] = true
+	im.pkg("identity/data").test[in("blob/blobtest")] = true
+	im.pkg("identity/data").test[in("store/storetest")] = true
+	im.pkg("identity/data").test[in("testkit/contract")] = true
+	ig := rule1(im)
+	slices.Sort(ig)
+	wantIG := []string{
+		"rule 1: identity/data (test) -> activity/data: L0 identity tests import L1",
+		"rule 1: identity/data (test) -> files/app: L0 identity tests import L2",
+		"rule 1: identity/data (test) -> host/wiretest: L0 identity tests import L9",
+	}
+	if !slices.Equal(ig, wantIG) {
+		t.Fatalf("rule1(identity tests) = %q, want %q", ig, wantIG)
 	}
 }
 

@@ -73,15 +73,34 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual({k for k, v in scope(paths).items() if v}, expected)
 
     def test_prose_keeps_commit_checks_without_selecting_an_image(self):
-        for path in ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md",
-                     "docs/quickstart.md", "docs/architecture/00-overview.md", "docs/knowledge/go-runtime.md",
-                     "docs/ios-ui-spec/01-navigation-and-sidebar.md",
-                     "docs/android-ui-spec/01-navigation-and-sidebar.md"]:
+        plain_prose = ["README.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md",
+                       "docs/quickstart.md", "docs/architecture/00-overview.md",
+                       "docs/ios-ui-spec/01-navigation-and-sidebar.md",
+                       "docs/android-ui-spec/01-navigation-and-sidebar.md"]
+        living_prose = ["AGENTS.md", "docs/principles.md", "docs/decisions.md",
+                        "docs/knowledge/go-runtime.md"]
+        for path in plain_prose:
             for deferred in (False, True):
                 with self.subTest(path=path, deferred=deferred):
                     self.assertEqual(automatic({path}, deferred), dict(
                         backend=False, web=False, live=False, catalog=False,
-                        defer=deferred, root_commits=True, web_commits=False))
+                        docrefs=False, defer=deferred, root_commits=True, web_commits=False))
+        for path in living_prose:
+            for deferred in (False, True):
+                with self.subTest(path=path, deferred=deferred):
+                    self.assertEqual(automatic({path}, deferred), dict(
+                        backend=False, web=False, live=False, catalog=False,
+                        docrefs=True, defer=deferred, root_commits=True, web_commits=False))
+
+    def test_living_docs_with_backend_change_do_not_duplicate_docrefs_job(self):
+        result = automatic({"AGENTS.md", "go.mod"})
+        self.assertTrue(result["backend"])
+        self.assertFalse(result["docrefs"])
+
+        mixed_web = automatic({"docs/principles.md", "web/src/a.ts"})
+        self.assertFalse(mixed_web["backend"])
+        self.assertTrue(mixed_web["web"])
+        self.assertTrue(mixed_web["docrefs"])
 
     def test_mobile_paths_check_root_commits_without_running_backend_or_live(self):
         mobile_paths = [
@@ -96,7 +115,7 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual({k for k, v in scope([path]).items() if v}, set())
                 self.assertEqual(automatic({path}), dict(
                     backend=False, web=False, live=False, catalog=False,
-                    defer=False, root_commits=True, web_commits=False))
+                    docrefs=False, defer=False, root_commits=True, web_commits=False))
 
         # Mixed mobile + backend still triggers backend and live.
         mixed = automatic({"ios/App/Main.swift", "internal/push/app/service.go"})
@@ -167,7 +186,7 @@ class ScopeTest(unittest.TestCase):
         ]
         for path in ["docs/verification.md", "docs/legacy-tests.tsv", "docs/compose.yaml",
                      "docs/architecture/plan.json", "docs/testdata/case.md", "internal/resourceuri/attachment.go",
-                     "internal/run/domain/loop/compaction_prompt.md", "internal/agui/testdata/spec/UPSTREAM.md",
+                     "internal/run/domain/loop/compaction_prompt.md", "internal/run/agui/testdata/spec/UPSTREAM.md",
                      "Dockerfile", ".github/actions/setup-go-cache/action.yml",
                      "scripts/guard/hygiene-allow.txt", "scripts/guard/shape.sh", "scripts/guard/skips.txt",
                      "scripts/ci/scope.py", "scripts/ci/prepare-runner.sh", ".github/workflows/ci.yml"]:

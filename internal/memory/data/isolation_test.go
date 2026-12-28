@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
 	"github.com/mochyai/mochy/internal/memory/domain"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -134,7 +134,7 @@ func TestMemoryIsolatedPerOwner(t *testing.T) {
 		}
 		isoCheckHolds(t, beta, alpha, shared, card)
 
-		// A reset beta's request left pending, its root not yet emptied,
+		// A reset beta's sweep left pending, its root not yet emptied,
 		// does not hold alpha's next reset back, and alpha's does not
 		// settle beta's.
 		errRoot := errors.New("root unreachable")
@@ -144,16 +144,17 @@ func TestMemoryIsolatedPerOwner(t *testing.T) {
 			}
 			return nil
 		}
-		if err := beta.f.svc.Reset(beta.f.ctx(), beta.f.owner); !errors.Is(err, errRoot) {
-			t.Fatalf("beta reset = %v, want %v", err, errRoot)
+		must(t, "reset beta leaves sweep pending", beta.f.svc.Reset(beta.f.ctx(), beta.f.owner))
+		if live := beta.f.live(app.KindResetSweep); len(live) != 1 {
+			t.Fatalf("beta's pending reset sweep items = %+v, want its own one", live)
 		}
 		beta.f.cloud.fail = nil
 		must(t, "reset alpha beside beta's pending reset", alpha.f.svc.Reset(alpha.f.ctx(), alpha.f.owner))
-		if live := beta.f.live(app.KindReset); len(live) != 1 {
-			t.Fatalf("beta's pending reset items = %+v, want its own one", live)
+		if live := beta.f.live(app.KindResetSweep); len(live) != 1 {
+			t.Fatalf("beta's pending reset sweep items = %+v, want its own one", live)
 		}
-		if live := alpha.f.live(app.KindReset); len(live) != 0 {
-			t.Fatalf("alpha's reset items = %+v, want none left", live)
+		if live := alpha.f.live(app.KindResetSweep); len(live) != 0 {
+			t.Fatalf("alpha's reset sweep items = %+v, want none left", live)
 		}
 	})
 }
@@ -221,7 +222,7 @@ func isoCheckHolds(t *testing.T, o, other *isoOwner, shared kernel.BranchID, car
 // isoEpochText is the memory a new run of f's owner is shown.
 func isoEpochText(t *testing.T, f *fx) string {
 	t.Helper()
-	frags, err := f.svc.ContributeEpoch(f.ctx(), inject.EpochReq{Owner: f.owner, HasCloudSpace: true})
+	frags, err := f.svc.ContributeEpoch(f.ctx(), loopapp.EpochReq{Owner: f.owner})
 	must(t, "contribute epoch", err)
 	return strings.Join(frags, "\n")
 }

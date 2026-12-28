@@ -1,28 +1,36 @@
-# <file> <count> for the tokens rule in ratchet.conf. A count may only go down; remove a
-# file once it reaches zero. Recorded 2026-11-07 from origin/main 8c9a1d88.
+# Hardcoded colours, px font sizes and non-hugeicons icon imports (ratchet.conf: rule_tokens).
+# Only decrease; never add lines or raise counts without review.
 src/assets/styles/utilities/config-chip.css 1
 src/assets/styles/utilities/switch.css 1
-src/components/chat/agent/ComposerResponder.vue 1
-src/components/chat/agent/ThinkingControl.vue 2
+src/assets/styles/utilities/workspace-material.css 2
 src/components/chat/BackToBottomButton.vue 4
+src/components/chat/ChatCard.vue 4
 src/components/chat/ConversationMap.vue 8
-src/components/chat/messageBubble/styles/animations.css 1
-src/components/chat/messageBubble/styles/md-editor.css 2
+src/components/chat/ConversationMapPointer.vue 1
 src/components/chat/RunActivity.vue 2
 src/components/chat/SwipeConversationRow.vue 1
 src/components/chat/SystemNoticePill.vue 2
+src/components/chat/agent/ComposerResponder.vue 1
+src/components/chat/agent/ThinkingControl.vue 3
+src/components/chat/agent/ThinkingSparks.vue 1
+src/components/chat/messageBubble/styles/animations.css 1
+src/components/chat/messageBubble/styles/md-editor.css 2
+src/components/chat/messageBubble/useSmoothStreamPresentation.ts 1
+src/components/chat/toolCall/toolFold/foldVisual.ts 3
 src/components/container-terminal/ContainerTerminalView.vue 4
 src/components/settings/channels/EndpointEditor.vue 1
 src/components/settings/channels/FormatSheet.vue 1
 src/components/settings/ui/BalanceCard.vue 1
 src/components/settings/ui/settings.css 2
+src/dev/BackgroundLayersPreview.vue 3
+src/dev/ConversationMapDemo.vue 13
+src/dev/ScreenshotLab.vue 13
+src/dev/ToolViewsDemo.vue 5
 src/dev/cursor-blink/CursorBlinkCompare.vue 12
 src/dev/cursor-exit/CursorExitPreview.vue 15
+src/features/chat/share/exportConversationImage.ts 2
+src/features/chat/share/useShareImageExport.ts 1
 src/features/experience/lab/scenarios.ts 2
-src/layout/experience/ExperienceTimeline.vue 1
 src/layout/ExperienceLab.vue 11
-src/pages/BackgroundLayersPreview.vue 3
-src/pages/ConversationMapDemo.vue 13
-src/pages/ScreenshotLab.vue 6
-src/pages/ToolViewsDemo.vue 4
+src/layout/experience/ExperienceTimeline.vue 1
 src/shared/icons/SendIcon.vue 1

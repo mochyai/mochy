@@ -87,7 +87,7 @@ WebKit 在渲染、动画、合成上和 Chromium 不同的地方。iOS 特有�
 ### oklch 颜色渐变到 `transparent`，中段发灰
 - 事实：渐变里有 `oklch()` 色标时，WebKit 把它到 `transparent` 的一段当成向“透明黑”插值，中段变灰。例如 `oklch(1 0 0 / 0.88) → transparent` 的中段是 #b6b6b8，Chromium 是 #f4f4f6。终点换成同一颜色的零透明度（`oklch(1 0 0 / 0)`）后两个引擎一致。`rgb()`、`hsl()` 这类旧写法的色标没有这个问题。
 - 后果：大面积的渐隐（窗光、分隔线两端的淡出）在 WebKit 上发灰，把上面的玻璃和文字一起拖暗，浅色下明显。
-- 我们的处理：渐隐的终点写成同一颜色的零透明度副本 `oklch(from var(--x) l c h / 0)`，不写 `transparent`。在 `src/assets/styles/base/base.css` 的 body 窗光和 `src/components/chat/CompactionDivider.vue` 的 `--cd-line-clear`。
+- 我们的处理：渐隐的终点写成同一颜色的零透明度副本 `oklch(from var(--x) l c h / 0)`，不写 `transparent`。在 `src/assets/styles/base/base.css` 的 body 窗光和 `src/components/chat/compaction/CompactionDivider.vue` 的 `--cd-line-clear`。
 - 复现与验证：只放一个 body 渐变的最小页面，两个引擎各截一张图比像素。
 - 观察：Playwright 内置 WebKit 2287，2026-11。正式版 Safari 和 macOS 桌面应用里的表现：待核实。
 

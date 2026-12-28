@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -143,9 +142,10 @@ type unreachableWorld struct {
 func (unreachableWorld) Capabilities() execenv.Capabilities {
 	return execenv.Capabilities{FS: true, Process: true}
 }
-func (unreachableWorld) Ref() execenv.Ref           { return execenv.Ref{Provider: "machine", Handle: "m1"} }
-func (unreachableWorld) FS() execenv.FS             { return nil }
-func (w unreachableWorld) Process() execenv.Process { return unreachableProcess{err: w.err} }
+func (unreachableWorld) Ref() execenv.Ref                                   { return execenv.Ref{Provider: "machine", Handle: "m1"} }
+func (unreachableWorld) FS() execenv.FS                                     { return nil }
+func (w unreachableWorld) Process() execenv.Process                         { return unreachableProcess{err: w.err} }
+func (w unreachableWorld) Browser(context.Context) (execenv.Browser, error) { return nil, w.err }
 
 type unreachableProcess struct {
 	execenv.Process
@@ -176,7 +176,7 @@ func TestForegroundToolOfflineContinuesRun(t *testing.T) {
 	}
 
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{call("c1", toolsapp.ToolExecCommand, `{"cmd":"echo hi"}`)}, stop: "tool_calls"},
+		turn{calls: []llm.ToolCall{call("c1", toolsapp.ToolExecCommand, `{"cmd":"echo hi"}`)}, stop: "tool_calls"},
 		turn{text: "environment is unreachable, please check it", stop: "stop"},
 	)
 	h.spec = func(s *app.AttemptSpec) {

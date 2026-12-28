@@ -10,6 +10,7 @@ import type {
 } from '../types'
 import { chatApiClient } from '@/shared/api/base'
 import { requestWithPolicy } from '@/shared/api/request'
+import { onAccountReset } from '@/shared/lib/accountReset'
 
 const PAIR_CODE_LENGTH = 8
 
@@ -99,6 +100,13 @@ export const confirmPairByToken = async (
 
 const branchTrustByThread = new Map<string, 'personal' | 'isolated'>()
 const branchEnvByThread = new Map<string, BranchEnvironmentResponse>()
+let accountEpoch = 0
+
+onAccountReset(() => {
+  accountEpoch++
+  branchTrustByThread.clear()
+  branchEnvByThread.clear()
+})
 
 export const lastBranchTrust = (threadId: string): 'personal' | 'isolated' | undefined =>
   branchTrustByThread.get(threadId)
@@ -109,18 +117,21 @@ export const lastBranchEnvironment = (threadId: string): BranchEnvironmentRespon
 export const fetchBranchEnvironment = async (
   threadId: string
 ): Promise<BranchEnvironmentResponse> => {
+  const epoch = accountEpoch
   const response = await chatApiClient.get<BranchEnvironmentResponse>(
     `/api/branches/${encodeURIComponent(threadId)}/environment`
   )
   const data = response.data
-  if (data) {
-    branchEnvByThread.set(threadId, data)
-    const trust = data.trust
-    if (trust === 'isolated' || trust === 'personal') branchTrustByThread.set(threadId, trust)
-    else branchTrustByThread.delete(threadId)
-  } else {
-    branchEnvByThread.delete(threadId)
-    branchTrustByThread.delete(threadId)
+  if (epoch === accountEpoch) {
+    if (data) {
+      branchEnvByThread.set(threadId, data)
+      const trust = data.trust
+      if (trust === 'isolated' || trust === 'personal') branchTrustByThread.set(threadId, trust)
+      else branchTrustByThread.delete(threadId)
+    } else {
+      branchEnvByThread.delete(threadId)
+      branchTrustByThread.delete(threadId)
+    }
   }
   return (
     data ?? {
@@ -195,8 +206,9 @@ export const putBranchFocus = async (threadId: string, target: BranchFocusTarget
 export const putBranchEnvLock = async (
   threadId: string,
   locked: boolean
-): Promise<BranchEnvironmentResponse | undefined> =>
-  requestWithPolicy(
+): Promise<BranchEnvironmentResponse | undefined> => {
+  const epoch = accountEpoch
+  return requestWithPolicy(
     async (signal) => {
       const response = await chatApiClient.put<BranchEnvironmentResponse | undefined>(
         `/api/branches/${encodeURIComponent(threadId)}/environment/lock`,
@@ -205,9 +217,11 @@ export const putBranchEnvLock = async (
       )
       const data = response?.data
       if (data && typeof data === 'object' && 'branch_id' in data) {
-        branchEnvByThread.set(threadId, data)
-        if (data.trust === 'isolated' || data.trust === 'personal') {
-          branchTrustByThread.set(threadId, data.trust)
+        if (epoch === accountEpoch) {
+          branchEnvByThread.set(threadId, data)
+          if (data.trust === 'isolated' || data.trust === 'personal') {
+            branchTrustByThread.set(threadId, data.trust)
+          }
         }
         return data
       }
@@ -215,6 +229,7 @@ export const putBranchEnvLock = async (
     },
     { retryCount: 0, timeoutMs: 10000 }
   )
+}
 
 // Mounts (machineId) or unmounts ("") right away, even during a running reply.
 // Native endpoints return 204 No Content; returns the applied machine id.

@@ -51,7 +51,7 @@ func TestAddRefsVsForceDeleteRacePG(t *testing.T) {
 				defer wg.Done()
 				refErr = db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 					s := f.bind.Bind(ctx, tx)
-					if err := s.LockOwnerNamespace(db.Engine(), "o1"); err != nil {
+					if err := s.LockOwnerNamespace("o1"); err != nil {
 						return err
 					}
 					return s.InsertReferences([]domain.FileReference{{
@@ -348,7 +348,7 @@ func TestSharedObjectReRefAfterDeleteRacePG(t *testing.T) {
 			defer wg.Done()
 			addBErr = db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 				s := f.bind.Bind(ctx, tx)
-				if err := s.LockOwnerNamespace(db.Engine(), "o1"); err != nil {
+				if err := s.LockOwnerNamespace("o1"); err != nil {
 					return err
 				}
 				return s.InsertReferences([]domain.FileReference{{

@@ -31,10 +31,11 @@ func sub(dir string) fs.FS {
 	return f
 }
 
-// Bind returns files' rows bound to tx; it is app.Binder's Rows.
-func Bind(tx store.Tx) app.Store { return txStore{tx: tx} }
+// Bind returns files' rows bound to s (a store.Tx or read-only store.Snapshot);
+// it is app.Binder's Rows.
+func Bind(s store.Snapshot) app.Store { return txStore{q: s} }
 
-type txStore struct{ tx store.Tx }
+type txStore struct{ q store.Snapshot }
 
 var _ app.Store = txStore{}
 
@@ -61,11 +62,12 @@ func (s txStore) Apply(ch app.Changes) error {
 
 // LockOwnerNamespace acquires owner's transaction-scoped advisory lock on PG
 // and is a no-op on SQLite (which serializes write transactions via BEGIN IMMEDIATE).
-func (s txStore) LockOwnerNamespace(engine store.Engine, owner kernel.OwnerID) error {
-	if engine != store.EnginePG {
+func (s txStore) LockOwnerNamespace(owner kernel.OwnerID) error {
+	q := query.Of(s.q)
+	if q.Engine() != store.EnginePG {
 		return nil
 	}
-	_, err := query.Of(s.tx).Exec(`SELECT pg_advisory_xact_lock(hashtext('files:' || ?)::bigint)`, string(owner))
+	_, err := q.Exec(`SELECT pg_advisory_xact_lock(hashtext('files:' || ?)::bigint)`, string(owner))
 	return err
 }
 

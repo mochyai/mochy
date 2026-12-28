@@ -82,7 +82,7 @@
 
 - 为什么：停止是用户自己的操作，不算失败；没看到的结束补播会被当成刚发生。只有输入框上方的符号负责展示状态，小角标看不清就不看。动效编排见 [../motion.md](../motion.md) 第 4 节。
 - 代码：`src/components/chat/agentState.ts` 的 `runStatusState`；`src/components/chat/conversationListDisplay.ts` 的 `conversationAgentState`
-- 测试：`src/components/chat/AgentSymbol.test.ts`「rest → done (an ending that just loaded) swaps the glyph and blinks into ^^ at once, without the beat」；`src/components/chat/ChatCard.continue.test.ts`「后台任务仍在运行时不报这一轮已结束」
+- 测试：`src/shared/ui/AgentSymbol.test.ts`「rest → done (an ending that just loaded) swaps the glyph and blinks into ^^ at once, without the beat」；`src/components/chat/ChatCard.continue.test.ts`「后台任务仍在运行时不报这一轮已结束」
 - 暂缓：侧栏条目显示"等待提问"没做，后端列表推送没有这个字段。
 
 ### 用量按最近一轮算上下文

@@ -57,7 +57,7 @@
 import { computed } from 'vue'
 import { Check, Laptop } from '@/shared/icons'
 import Collapse from '@/shared/ui/Collapse.vue'
-import PillToggle from '@/components/chat/PillToggle.vue'
+import PillToggle from '@/shared/ui/PillToggle.vue'
 import { executionModeLabel, type ProviderExecutionMode } from '@/features/provider'
 import {
   modelRequestState,

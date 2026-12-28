@@ -31,8 +31,17 @@ func (f *fixture) purgeAll(t *testing.T, now time.Time) app.Purged {
 			return all
 		}
 		all.Dropped = append(all.Dropped, p.Dropped...)
+		if len(p.DroppedTrees) > 0 {
+			if all.DroppedTrees == nil {
+				all.DroppedTrees = map[kernel.TreeID]kernel.OwnerID{}
+			}
+			for tid, owner := range p.DroppedTrees {
+				all.DroppedTrees[tid] = owner
+			}
+		}
 		all.Entries += p.Entries
 		all.Trees += p.Trees
+		all.Snapshots += p.Snapshots
 	}
 	t.Fatal("the purge never settled")
 	return all

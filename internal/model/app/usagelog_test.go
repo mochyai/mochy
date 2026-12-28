@@ -6,9 +6,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
@@ -84,14 +83,14 @@ func TestFinishUsage(t *testing.T) {
 			e := newBindEnv(t, "a")
 			u := &usageInputs{}
 			e.router.usage = u.log()
-			frame := &schema.TokenUsage{PromptTokens: 10, CompletionTokens: 5}
+			frame := &llm.TokenUsage{PromptTokens: 10, CompletionTokens: 5}
 			frame.PromptTokenDetails.CachedTokens = 3
 			frame.PromptTokenDetails.CacheWriteTokens = 2
 			frame.CompletionTokensDetails.ReasoningTokens = 1
 			if tc.noTokens {
-				frame = &schema.TokenUsage{}
+				frame = &llm.TokenUsage{}
 			}
-			e.chats.frames = []*schema.TokenUsage{frame}
+			e.chats.frames = []*llm.TokenUsage{frame}
 			if tc.failed {
 				if tc.stream {
 					e.chats.streamErr = io.ErrUnexpectedEOF
@@ -114,7 +113,15 @@ func TestFinishUsage(t *testing.T) {
 				sr, streamErr := b.Model.Stream(ctx, nil)
 				err = streamErr
 				if err == nil {
-					_, err = schema.ConcatMessageStream(sr)
+					defer sr.Close()
+					for {
+						if _, err = sr.Recv(); err != nil {
+							if errors.Is(err, io.EOF) {
+								err = nil
+							}
+							break
+						}
+					}
 				}
 			} else {
 				_, err = b.Model.Generate(ctx, nil)
@@ -152,6 +159,10 @@ type staticDefaultModel struct {
 	model *domain.CatalogModel
 }
 
+func (r staticDefaultModel) Materialized(context.Context, kernel.OwnerID) (bool, error) {
+	return true, nil
+}
+
 func (r staticDefaultModel) ModelByKey(context.Context, domain.Scope, string) (*domain.CatalogModel, error) {
 	return r.model, nil
 }
@@ -165,8 +176,7 @@ func TestDefaultModelAttribution(t *testing.T) {
 			e := newBindEnv(t, "a")
 			d := NewDefaults(DeploymentDefaults{DefaultModel: "default"},
 				staticDefaultModel{model: domain.RestoreCatalogModel(e.routes.model)})
-			d.done.Store(owner, struct{}{})
-			e.router.opts.defaults = d
+			e.router.opts.Defaults = d
 			e.spec.Model = ""
 
 			var begins []usageapp.BeginInput
@@ -179,7 +189,7 @@ func TestDefaultModelAttribution(t *testing.T) {
 				return nil
 			})
 
-			msgs := []*schema.Message{schema.UserMessage("hi")}
+			msgs := []*llm.Message{llm.UserMessage("hi")}
 			var err error
 			switch mode {
 			case "generate":
@@ -187,9 +197,9 @@ func TestDefaultModelAttribution(t *testing.T) {
 			case "stream":
 				_, err = streamAll(t, e)
 			case "internal_direct":
-				_, err = e.router.RunInternal(t.Context(), msgs, InternalRun{Spec: e.spec, Name: "mem", Direct: true})
+				_, err = e.router.RunInternal(t.Context(), msgs, InternalRun{Spec: e.spec, Direct: true})
 			case "internal_agent":
-				_, err = e.router.RunInternal(t.Context(), msgs, InternalRun{Spec: e.spec, Name: "mem"})
+				_, err = e.router.RunInternal(t.Context(), msgs, InternalRun{Spec: e.spec})
 			}
 			if err != nil {
 				t.Fatalf("%s rejected: %v", mode, err)

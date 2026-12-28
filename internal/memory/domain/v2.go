@@ -109,17 +109,57 @@ func ForkCursor(parent *Cursor, owner kernel.OwnerID, scopeID string, child, for
 	if parent == nil {
 		return c
 	}
+	if parent.Closed {
+		c.Closed = true
+	}
 	if parent.ResetEpoch == resetEpoch && forkSeq > 0 {
 		c.InheritedUpToSeq = min(parent.BranchUpToSeq, forkSeq)
 	}
 	return c
 }
 
-// ListedFile is one entry returned by Cloud.List: its content/entry token and
-// last modification time (zero when unavailable).
+// ListedFile is one entry returned by FileTree.List: its content/entry token,
+// physical identity (when available), and last modification time.
 type ListedFile struct {
 	Token   string
+	FileID  string
+	NodeID  string
 	ModTime time.Time
+}
+
+// ResetSweep records the latest N-initiated reset epoch and whether its exact
+// victim sweep is still active (resetBusy = Active) for (owner, scope_id, root_dir).
+type ResetSweep struct {
+	Owner      kernel.OwnerID
+	ScopeID    string
+	RootDir    string
+	ResetEpoch int64
+	Active     bool
+	Found      bool
+}
+
+// ResetVictim is one exact file snapshot queued for conditional deletion during
+// a reset sweep.
+type ResetVictim struct {
+	RootDir string
+	RelPath string
+	FileID  string
+	Token   string
+}
+
+// SummaryPublishMeta stores desktop-only physical root/node metadata and
+// crash-window candidate summary text in memory_summary_publish_state so
+// memory_state's pending_publish_json and handed_edits_json stay
+// byte-identical to N-1.
+type SummaryPublishMeta struct {
+	Owner               kernel.OwnerID
+	ScopeID             string
+	RelPath             string
+	ResetEpoch          int64
+	TargetToken         string
+	RootDir             string
+	ExpectedNodeID      string
+	CandidateTargetText string
 }
 
 // CardStats tracks rebuildable usage timestamps for one card relative to the
@@ -142,7 +182,9 @@ type ActiveTarget struct {
 }
 
 // GardenState tracks background gardener scheduling metadata per
-// (owner, scope_id) without schema changes.
+// (owner, scope_id) in memory_garden_state. ResetEpoch and MirroredKey stay in
+// database columns for two-step retirement bidirectional sync with legacy
+// sys:garden:* rows across rollbacks and are excluded from JSON snapshots.
 type GardenState struct {
 	LastRunAt     *time.Time   `json:"last_run_at,omitempty"`
 	LastDigest    string       `json:"last_digest,omitempty"`
@@ -171,6 +213,52 @@ type SummaryStatePatch struct {
 	Summaries map[string]string
 	Pending   map[string]PendingSummaryPublish
 	Handed    map[string]HandedEdit
+}
+
+// UpdateSingleSummaryBaseline returns a SummaryStatePatch updating (or removing)
+// relPath in Tokens and Summaries, clearing Pending[relPath], and retiring any
+// idle Adopted marker on Handed[relPath] so SpaceTree, LocalTree, and app share
+// identical baseline transitions.
+func UpdateSingleSummaryBaseline(st MemoryState, relPath, token, text string, remove bool) SummaryStatePatch {
+	tokens := make(map[string]string, len(st.LastTokens)+1)
+	for k, v := range st.LastTokens {
+		tokens[k] = v
+	}
+	summaries := make(map[string]string, len(st.LastGeneratedSummaries)+1)
+	for k, v := range st.LastGeneratedSummaries {
+		summaries[k] = v
+	}
+	pending := make(map[string]PendingSummaryPublish, len(st.PendingPublish))
+	for k, v := range st.PendingPublish {
+		pending[k] = v
+	}
+	handed := make(map[string]HandedEdit, len(st.HandedEdits))
+	for k, v := range st.HandedEdits {
+		handed[k] = v
+	}
+	if remove {
+		delete(tokens, relPath)
+		delete(summaries, relPath)
+	} else {
+		tokens[relPath] = token
+		summaries[relPath] = text
+	}
+	delete(pending, relPath)
+	if h, ok := handed[relPath]; ok {
+		if h.RunID == "" {
+			delete(handed, relPath)
+		} else {
+			h.Adopted = false
+			h.AdoptedToken = ""
+			handed[relPath] = h
+		}
+	}
+	return SummaryStatePatch{
+		Tokens:    tokens,
+		Summaries: summaries,
+		Pending:   pending,
+		Handed:    handed,
+	}
 }
 
 // HandedEdit records an owner manual summary edit handed to the active

@@ -49,7 +49,7 @@ func TestResolveCandidates(t *testing.T) {
 	chans["c"].Delete()
 	chans["d"] = RestoreChannel(ChannelSnapshot{ID: "d", Scope: OwnerScope("bob"), Location: server, State: StateEnabled})
 	ready := map[Location]Readiness{server: {Ready: true}}
-	r, err := ResolveCandidates(m, chans, ready, "alice", "")
+	r, err := resolveCandidates(m, chans, ready, "alice", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,13 +75,13 @@ func TestResolveCandidates(t *testing.T) {
 
 func TestResolveCandidatesErrors(t *testing.T) {
 	m, chans := routeFixture(t)
-	_, err := ResolveCandidates(m, chans, nil, "alice", "")
+	_, err := resolveCandidates(m, chans, nil, "alice", "")
 	var nr *NoReadyError
 	if !errors.Is(err, ErrNoReadyCandidate) || !errors.As(err, &nr) || len(nr.Skipped) != 7 {
 		t.Fatalf("no ready: %v", err)
 	}
 	empty, _ := NewCatalogModel("e", alice, "n", thinkingCaps)
-	if _, err := ResolveCandidates(empty, chans, nil, "alice", ""); !errors.Is(err, ErrNoCandidate) {
+	if _, err := resolveCandidates(empty, chans, nil, "alice", ""); !errors.Is(err, ErrNoCandidate) {
 		t.Fatalf("no binding: %v", err)
 	}
 }
@@ -112,11 +112,16 @@ func TestCandidateKeepsChannelBaseURL(t *testing.T) {
 	if err := m.Bind(ModelBinding{Channel: "or", Upstream: "up"}, alice); err != nil {
 		t.Fatal(err)
 	}
-	r, err := ResolveCandidates(m, map[ChannelID]*Channel{"or": c}, map[Location]Readiness{server: {Ready: true}}, "alice", "")
+	r, err := resolveCandidates(m, map[ChannelID]*Channel{"or": c}, map[Location]Readiness{server: {Ready: true}}, "alice", "")
 	if err != nil || len(r.Candidates) != 1 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	if got := r.Candidates[0]; got.BaseURL != "https://relay.example.com/v1" || got.ChannelBaseURL != "https://openrouter.ai/api/v1" {
 		t.Fatalf("candidate base %q, channel base %q", got.BaseURL, got.ChannelBaseURL)
 	}
+}
+
+func resolveCandidates(m *CatalogModel, chans map[ChannelID]*Channel, ready map[Location]Readiness,
+	owner kernel.OwnerID, want kernel.ThinkingLevel) (Route, error) {
+	return ResolveOrdered(EmbeddedModelBundle(), m, chans, nil, nil, ready, owner, want)
 }

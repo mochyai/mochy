@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -23,7 +22,7 @@ import (
 func (h *harness) assistant(i int) msg.Node {
 	h.t.Helper()
 	ns := h.mem.Nodes()
-	if i >= len(ns) || ns[i].Msg.Role != schema.Assistant {
+	if i >= len(ns) || ns[i].Msg.Role != llm.Assistant {
 		h.t.Fatalf("node %d is not an assistant; history %v", i, h.roles())
 	}
 	return ns[i]
@@ -58,7 +57,7 @@ func TestFinishReasonDecidesMarker(t *testing.T) {
 		for _, tt := range tests {
 			t.Run("finish "+tt.finish, func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t, turn{text: "x", calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: tt.finish},
+				h := newHarness(t, turn{text: "x", calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: tt.finish},
 					turn{text: "done", stop: "stop"})
 				h.tool("read", idem, reply("file"))
 				res := h.mustDrive(app.Ended)
@@ -84,15 +83,15 @@ func TestFinishReasonDecidesMarker(t *testing.T) {
 					keepCall.Index = &idx0
 					sal := &modelapp.Salvage{
 						Split: &modelapp.StreamSplit{
-							Keep: &schema.Message{
-								Role:      schema.Assistant,
+							Keep: &llm.Message{
+								Role:      llm.Assistant,
 								Content:   "x",
-								ToolCalls: []schema.ToolCall{keepCall},
+								ToolCalls: []llm.ToolCall{keepCall},
 							},
 						},
 					}
 					h := newHarness(t,
-						turn{text: "x", calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: tt.finish, salvage: sal},
+						turn{text: "x", calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: tt.finish, salvage: sal},
 						turn{text: "done", stop: "stop"})
 					h.tool("read", idem, reply("file"))
 					res := h.mustDrive(app.Ended)
@@ -112,7 +111,7 @@ func TestFinishReasonDecidesMarker(t *testing.T) {
 func TestLengthKeepsIncompleteCalls(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{text: "long", calls: []schema.ToolCall{call("c", "read", `{"pa`)}, stop: "length"})
+		h := newHarness(t, turn{text: "long", calls: []llm.ToolCall{call("c", "read", `{"pa`)}, stop: "length"})
 		h.tool("read", idem, reply("file"))
 		res := h.mustDrive(app.Ended)
 		n := h.assistant(1)
@@ -133,7 +132,7 @@ func TestStreamErrorMarksIncompleteAndSkipsTools(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		cut := call("c1", "read", `{"pa`)
-		h := newHarness(t, turn{text: "hello world", calls: []schema.ToolCall{cut},
+		h := newHarness(t, turn{text: "hello world", calls: []llm.ToolCall{cut},
 			streamErr: modelFailure{kind: runevent.FailureUnavailable}})
 		h.tool("read", idem, reply("file"))
 		res := h.mustDrive(app.Ended)
@@ -208,7 +207,7 @@ func TestTakeoverOfCutRoundDispatchesNothing(t *testing.T) {
 		h := newHarness(t)
 		h.tool("read", idem, reply("file"))
 		h.mem.Seed(msg.Node{ID: "a1", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}, Incomplete: true},
-			Msg: schema.AssistantMessage("x", []schema.ToolCall{call("c1", "read", "{}")})})
+			Msg: llm.AssistantMessage("x", []llm.ToolCall{call("c1", "read", "{}")})})
 		res := h.mustDrive(app.Ended)
 		if res.Outcome.Kind != domain.OutcomeFailed || res.Outcome.Failure != runevent.FailureInterrupted || res.Outcome.Anchor != "a1" {
 			t.Fatalf("outcome = %+v", res.Outcome)

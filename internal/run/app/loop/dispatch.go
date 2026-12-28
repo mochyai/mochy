@@ -5,21 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 	"maps"
 	"sync"
-
-	"github.com/cloudwego/eino/schema"
 
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
+	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 
 // segment is one schedulable unit of a tool batch: either a maximal run of
@@ -40,10 +39,11 @@ type gate struct {
 
 // scheduleBatch partitions keys in call order into alternating concurrent-safe
 // segments and single-call serial barriers. Calls absent from declared (when
-// non-nil) are routed to eino's UnknownToolsHandler and get no gate. Caller
-// holds mu.
+// non-nil) or activeTraits are scheduled as non-ordinary inactive calls so
+// they never create execution records or invoke real tools. Caller holds mu.
 func (a *attempt) scheduleBatch(keys []domain.CallKey, declared map[string]bool) []*segment {
 	a.gates = make(map[domain.CallKey]*gate, len(keys))
+	a.declared = declared
 	a.batchKeys = a.batchKeys[:0]
 	a.preClosed = map[domain.CallKey]string{}
 	a.batchErr = nil
@@ -55,11 +55,11 @@ func (a *attempt) scheduleBatch(keys []domain.CallKey, declared map[string]bool)
 	)
 	for _, k := range keys {
 		c := a.calls[k]
-		if declared != nil && !declared[c.Name] {
-			continue
-		}
 		a.batchKeys = append(a.batchKeys, k)
 		t, active := a.activeTraits[c.Name]
+		if declared != nil && !declared[c.Name] {
+			active = false
+		}
 		t = toolsdomain.CallTraits(c.Name, c.Args, t)
 		safe := !active || domain.TraitsOf(t).ConcurrentSafe
 		done := make(chan struct{})
@@ -94,12 +94,10 @@ func (a *attempt) scheduleBatch(keys []domain.CallKey, declared map[string]bool)
 }
 
 // prepare schedules the batch, binds the world once when any segment has an
-// ordinary call (using policy.World when provided, skipping world resolution
-// when policy disallows PathSpaceWorld, else resolving the branch world), and
-// adopts only segment 0 upfront so later segments remain unadopted until prior
-// barriers settle. policy is pre-resolved lock-free by the caller. Caller holds
-// mu.
-func (a *attempt) prepare(ctx context.Context, keys []domain.CallKey, declared map[string]bool, policy *toolrt.PathPolicy) error {
+// ordinary call (skipping world resolution for hidden runs), and adopts only
+// segment 0 upfront so later segments remain unadopted until prior barriers
+// settle. Caller holds mu.
+func (a *attempt) prepare(ctx context.Context, keys []domain.CallKey, declared map[string]bool) error {
 	segs := a.scheduleBatch(keys, declared)
 	if len(segs) == 0 {
 		return nil
@@ -113,11 +111,11 @@ func (a *attempt) prepare(ctx context.Context, keys []domain.CallKey, declared m
 	}
 	switch {
 	case !hasOrdinary:
-	case policy != nil && policy.World != nil:
-		a.world = policy.World
-	case policy != nil && !policy.AllowsSpace(toolrt.PathSpaceWorld):
+	case a.runScope.WorldOverride != nil:
+		a.world = a.runScope.WorldOverride
+	case a.spec.Hidden:
 		a.world = nil
-	case a.spec.Hidden && policy == nil:
+	case a.runScope.PathPolicy != nil && !a.runScope.PathPolicy.AllowsSpace(toolrt.PathSpaceWorld):
 		a.world = nil
 	default:
 		w, err := resolveWorld(ctx, a.d.p.Worlds, a.spec.Branch)
@@ -334,27 +332,30 @@ func (a *attempt) recordLocked(ctx context.Context, rs ...ResultWrite) (Recorded
 // background_task added, as every old receipt carried it; a d that is not
 // an object stays as it is (recordLocked reports it).
 func backgroundDisplay(d json.RawMessage, exec kernel.ExecID) json.RawMessage {
-	// Strings only: the marshal cannot fail.
-	task, _ := json.Marshal(map[string]runevent.BackgroundTask{"background_task": {TaskID: string(exec), Status: runevent.TaskRunning}})
+	task, _ := json.Marshal(map[string]runevent.BackgroundTask{"background_task": {TaskID: string(exec), Status: runevent.TaskRunning}}) // strings only; always marshals
 	return mergeDisplay(d, task)
 }
 
 // mergeDisplay is display d with the keys of extra added over it, as a
 // granted approval's card joins what the call it resumed wrote; a d that
-// is not an object stays as it is (recordLocked reports it), and an extra
-// that is not one adds nothing.
+// is not a JSON object (including JSON null) stays as it is (recordLocked
+// reports it), and an extra that is not an object adds nothing.
 func mergeDisplay(d, extra json.RawMessage) json.RawMessage {
 	m := map[string]json.RawMessage{}
-	if len(d) > 0 && json.Unmarshal(d, &m) != nil {
+	if len(d) > 0 {
+		if json.Unmarshal(d, &m) != nil || m == nil {
+			return d
+		}
+	}
+	if len(extra) == 0 {
 		return d
 	}
 	add := map[string]json.RawMessage{}
-	if json.Unmarshal(extra, &add) != nil {
+	if json.Unmarshal(extra, &add) != nil || add == nil {
 		return d
 	}
 	maps.Copy(m, add)
-	// Raw values that already decoded: marshalling them cannot fail.
-	out, _ := json.Marshal(m)
+	out, _ := json.Marshal(m) // raw values already decoded; always marshals
 	return out
 }
 
@@ -374,18 +375,18 @@ func (a *attempt) settledWrite(act domain.Action, text string, isError bool) Res
 // closedQuestion is the display and status of a question the user's stop
 // closed: a cancelled card, as the inbox settles it.
 func closedQuestion(questionID, wire string) (display, status json.RawMessage) {
-	display, _ = json.Marshal(map[string]map[string]string{runevent.AskUserQuestionName: {"status": runevent.QuestionCancelled}})
-	status, _ = json.Marshal(runevent.AskUserQuestion{QuestionID: questionID, ToolCallID: wire, Status: runevent.QuestionCancelled})
-	return display, status // fixed shapes, always marshal
+	display, _ = json.Marshal(map[string]map[string]string{runevent.AskUserQuestionName: {"status": runevent.QuestionCancelled}})    // fixed shape; always marshals
+	status, _ = json.Marshal(runevent.AskUserQuestion{QuestionID: questionID, ToolCallID: wire, Status: runevent.QuestionCancelled}) // fixed shape; always marshals
+	return display, status                                                                                                           // fixed shapes, always marshal
 }
 
-func textOf(r *schema.ToolResult) string {
+func textOf(r *llm.ToolResult) string {
 	if r == nil {
 		return ""
 	}
 	var s string
 	for _, p := range r.Parts {
-		if p.Type == schema.ToolPartTypeText {
+		if p.Type == llm.ToolPartTypeText {
 			s += p.Text
 		}
 	}

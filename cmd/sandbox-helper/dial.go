@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
+	sandboxhelper "github.com/mochyai/mochy/internal/environment/sandbox/helper"
 )
 
 const (

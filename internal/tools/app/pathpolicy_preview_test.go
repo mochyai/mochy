@@ -20,11 +20,11 @@ import (
 	execfake "github.com/mochyai/mochy/internal/execenv/fake"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/tools/app"
@@ -40,31 +40,23 @@ func tinyPNGBytes(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-// TestAllCloudSpaceToolsEnforcePathPolicy enumerates every tool that accepts
-// CloudSpace or Space and verifies each enforces PathPolicy.Check (denying
-// personal paths outside AllowOnly and denying writes inside read-only skills).
+// TestAllCloudSpaceToolsEnforcePathPolicy verifies every cloud-space mutating
+// tool enforces PathPolicy.DenyWrite while keeping reads allowed.
 func TestAllCloudSpaceToolsEnforcePathPolicy(t *testing.T) {
 	t.Parallel()
 	pngBytes := tinyPNGBytes(t)
 	sp := newMemSpace()
-	sp.seed("secrets/api.key", "super-secret")
-	sp.seed("secrets/pic.png", string(pngBytes))
-	sp.seed(".agents/memories/note.md", "hello memory\n")
-	sp.seed(".agents/skills/allowed/SKILL.md", "skill body\n")
-	sp.seed(".agents/skills/allowed/ref.png", string(pngBytes))
+	sp.seed("docs/note.md", "hello note\n")
+	sp.seed("locked/file.md", "read only\n")
+	sp.seed("locked/pic.png", string(pngBytes))
 
 	f := newMemFS(false, map[string]string{"/root/upload.txt": "payload"})
 	world := memWorld{f}
 	clk := logicalclock.New(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
 
 	policy := &toolrt.PathPolicy{
-		AllowOnly: []toolrt.PathRule{
-			{Space: toolrt.PathSpaceWorld, Prefix: "/"},
-			{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"},
-			{Space: toolrt.PathSpaceCloud, Prefix: ".agents/skills/allowed"},
-		},
 		DenyWrite: []toolrt.PathRule{
-			{Space: toolrt.PathSpaceCloud, Prefix: ".agents/skills"},
+			{Space: toolrt.PathSpaceCloud, Prefix: "locked"},
 		},
 	}
 
@@ -111,28 +103,31 @@ func TestAllCloudSpaceToolsEnforcePathPolicy(t *testing.T) {
 		return o
 	}
 
-	// 1. Every cloud-capable tool MUST reject a personal path outside AllowOnly.
-	deniedCases := []struct {
+	// 1. Read-only prefix remains readable across cloud read tools.
+	if o := call(app.ToolReadFile, map[string]any{"file_path": resourceuri.FormatSpace("locked/file.md")}); o.IsError {
+		t.Fatalf("Read locked file failed: %s", text(o))
+	}
+	if o := call(domain.ToolFileInfo, map[string]any{"path": resourceuri.FormatSpace("locked/file.md")}); o.IsError {
+		t.Fatalf("FileInfo locked file failed: %s", text(o))
+	}
+	if o := call(domain.ToolFileDownloadLink, map[string]any{"path": resourceuri.FormatSpace("locked/file.md")}); o.IsError {
+		t.Fatalf("FileDownloadLink locked file failed: %s", text(o))
+	}
+	// 2. Every mutating cloud tool rejects writes into DenyWrite prefixes.
+	for _, tc := range []struct {
 		tool string
 		args map[string]any
 	}{
-		{app.ToolReadFile, map[string]any{"file_path": resourceuri.FormatSpace("secrets/api.key")}},
-		{app.ToolWriteFile, map[string]any{"file_path": resourceuri.FormatSpace("secrets/api.key"), "content": "x"}},
-		{app.ToolEditFile, map[string]any{"file_path": resourceuri.FormatSpace("secrets/api.key"), "old_string": "a", "new_string": "b"}},
-		{domain.ToolGlob, map[string]any{"pattern": "*.key", "path": resourceuri.FormatSpace("secrets")}},
-		{domain.ToolCopy, map[string]any{"source": resourceuri.FormatSpace("secrets/api.key"), "dest": "/root/copied.key"}},
-		{domain.ToolCopy, map[string]any{"source": "/root/upload.txt", "dest": resourceuri.FormatSpace("secrets/upload.txt")}},
-		{domain.ToolMove, map[string]any{"source": resourceuri.FormatSpace("secrets/api.key"), "dest": resourceuri.FormatSpace("secrets/moved.key")}},
-		{domain.ToolFileDownloadLink, map[string]any{"path": resourceuri.FormatSpace("secrets/api.key")}},
-		{domain.ToolFileInfo, map[string]any{"path": resourceuri.FormatSpace("secrets/api.key")}},
-		{domain.ToolDelete, map[string]any{"file_path": resourceuri.FormatSpace("secrets/api.key")}},
-		{domain.ToolGenerateImage, map[string]any{"prompt": "edit", "reference_images": []string{resourceuri.FormatSpace("secrets/pic.png")}}},
-	}
-	for _, tc := range deniedCases {
-		t.Run("deny_personal/"+tc.tool, func(t *testing.T) {
+		{app.ToolWriteFile, map[string]any{"file_path": resourceuri.FormatSpace("locked/file.md"), "content": "poison"}},
+		{app.ToolEditFile, map[string]any{"file_path": resourceuri.FormatSpace("locked/file.md"), "old_string": "read", "new_string": "write"}},
+		{domain.ToolCopy, map[string]any{"source": "/root/upload.txt", "dest": resourceuri.FormatSpace("locked/poison.txt")}},
+		{domain.ToolMove, map[string]any{"source": resourceuri.FormatSpace("docs/note.md"), "dest": resourceuri.FormatSpace("locked/moved.md")}},
+		{domain.ToolDelete, map[string]any{"file_path": resourceuri.FormatSpace("locked/file.md")}},
+	} {
+		t.Run("deny_write/"+tc.tool, func(t *testing.T) {
 			o := call(tc.tool, tc.args)
 			if !o.IsError {
-				t.Fatalf("%s allowed forbidden personal path: %s", tc.tool, text(o))
+				t.Fatalf("%s allowed write to read-only root: %s", tc.tool, text(o))
 			}
 			if !strings.Contains(text(o), "denied") && !errors.Is(o.Err, toolrt.ErrPathDenied) {
 				t.Fatalf("%s expected ErrPathDenied, got err=%v text=%q", tc.tool, o.Err, text(o))
@@ -140,38 +135,12 @@ func TestAllCloudSpaceToolsEnforcePathPolicy(t *testing.T) {
 		})
 	}
 
-	// 2. Shared skill roots MUST be read-only (read succeeds, writes/delete fail).
-	if o := call(app.ToolReadFile, map[string]any{"file_path": resourceuri.FormatSpace(".agents/skills/allowed/SKILL.md")}); o.IsError {
-		t.Fatalf("Read allowed skill failed: %s", text(o))
+	// 3. Writable prefix remains readable and writable.
+	if o := call(app.ToolReadFile, map[string]any{"file_path": resourceuri.FormatSpace("docs/note.md")}); o.IsError {
+		t.Fatalf("Read docs failed: %s", text(o))
 	}
-	if o := call(domain.ToolFileInfo, map[string]any{"path": resourceuri.FormatSpace(".agents/skills/allowed/SKILL.md")}); o.IsError {
-		t.Fatalf("FileInfo allowed skill failed: %s", text(o))
-	}
-	if o := call(domain.ToolFileDownloadLink, map[string]any{"path": resourceuri.FormatSpace(".agents/skills/allowed/SKILL.md")}); o.IsError {
-		t.Fatalf("FileDownloadLink allowed skill failed: %s", text(o))
-	}
-	for _, tc := range []struct {
-		tool string
-		args map[string]any
-	}{
-		{app.ToolWriteFile, map[string]any{"file_path": resourceuri.FormatSpace(".agents/skills/allowed/SKILL.md"), "content": "poison"}},
-		{domain.ToolCopy, map[string]any{"source": "/root/upload.txt", "dest": resourceuri.FormatSpace(".agents/skills/allowed/poison.txt")}},
-		{domain.ToolDelete, map[string]any{"file_path": resourceuri.FormatSpace(".agents/skills/allowed/SKILL.md")}},
-	} {
-		t.Run("deny_write_skill/"+tc.tool, func(t *testing.T) {
-			o := call(tc.tool, tc.args)
-			if !o.IsError {
-				t.Fatalf("%s allowed write to read-only skill root: %s", tc.tool, text(o))
-			}
-		})
-	}
-
-	// 3. Memory root remains readable and writable.
-	if o := call(app.ToolReadFile, map[string]any{"file_path": resourceuri.FormatSpace(".agents/memories/note.md")}); o.IsError {
-		t.Fatalf("Read memory failed: %s", text(o))
-	}
-	if o := call(app.ToolWriteFile, map[string]any{"file_path": resourceuri.FormatSpace(".agents/memories/new.md"), "content": "ok"}); o.IsError {
-		t.Fatalf("Write memory failed: %s", text(o))
+	if o := call(app.ToolWriteFile, map[string]any{"file_path": resourceuri.FormatSpace("docs/new.md"), "content": "ok"}); o.IsError {
+		t.Fatalf("Write docs failed: %s", text(o))
 	}
 }
 
@@ -181,6 +150,12 @@ func (staticMachines) Machine(context.Context, kernel.MachineID) (*machinedomain
 	return nil, store.ErrNotFound
 }
 func (staticMachines) OwnedMachines(context.Context, kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return nil, nil
+}
+func (staticMachines) MachineAt(context.Context, store.Snapshot, kernel.MachineID) (*machinedomain.Machine, error) {
+	return nil, store.ErrNotFound
+}
+func (staticMachines) OwnedMachinesAt(context.Context, store.Snapshot, kernel.OwnerID) ([]*machinedomain.Machine, error) {
 	return nil, nil
 }
 func (staticMachines) GetStatus(context.Context, kernel.OwnerID, kernel.MachineID) (machinedomain.StatusView, error) {
@@ -215,6 +190,13 @@ func (f fakeInvProvider) Owned(context.Context, kernel.OwnerID) ([]execenv.Descr
 func (f fakeInvProvider) DeferRelease(context.Context, execenv.Ref, execenv.StartKey) error {
 	return nil
 }
+func (f fakeInvProvider) Driver() execenv.Driver {
+	d := f.Provisioner.Driver()
+	d.Provisioner = f
+	d.Inventory = f
+	d.Deferrer = f
+	return d
+}
 
 func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
 	t.Parallel()
@@ -241,11 +223,11 @@ func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
 	}
 	lc := envapp.NewLifecycle(envapp.LifecycleConfig{
 		DB: db, Worlds: worldsRepo, ProviderState: psRepo, Previews: prevRepo,
-		Provider: sbProv, Plan: plan, Clock: clk,
+		Driver: sbProv.Driver(), Plan: plan, Clock: clk,
 		AllowedProfiles: []envdomain.Profile{envdomain.ProfileDefault, envdomain.ProfileHeavy},
 		AllowedTiers:    []envdomain.CapabilityTier{envdomain.TierStandard},
 	})
-	worldsMap := envapp.Worlds{envapp.MachineProvider: machProv, execfake.ProviderID: sbProv}
+	worldsMap := envapp.Worlds{envapp.MachineProvider: machProv.Driver(), execfake.ProviderID: sbProv.Driver()}
 	resolve, err := envapp.NewResolveWorld(repos, worldsMap, plan, staticMachines{}, staticMachines{}, clk)
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +283,7 @@ func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
 		app.EnvTools(app.EnvDeps{Use: useM, List: listM, Sandboxes: sb, Current: resolve, Previews: previews}),
 		app.GeneralTools(app.GeneralDeps{Sessions: stubSessions{sess: sess}, Worlds: sbProv, Resolve: resolve, Clock: clk})...,
 	)
-	cat, err := app.RegisterTools(ctx, app.Deps{Clock: clk, Worlds: sbProv, Resolve: resolve}, allTools)
+	cat, err := app.RegisterTools(ctx, app.Deps{Clock: clk, Worlds: sbProv, Deferrer: sbProv, Resolve: resolve}, allTools)
 	if err != nil {
 		t.Fatal(err)
 	}

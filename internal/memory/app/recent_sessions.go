@@ -128,14 +128,12 @@ func (s *Service) recentUncoveredSessions(ctx context.Context, o kernel.OwnerID,
 			if e.HeadSeq < fromSeq {
 				continue
 			}
-			if !hasCursor {
-				ok, err := s.branchEligibleRead(ctx, sn, v2, o, e.Branch, treeCache)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					continue
-				}
+			ok, err := s.branchEligibleRead(ctx, sn, v2, o, e.Branch, treeCache)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
 			}
 			probe, err := s.d.Sessions.ProbeRangeIn(ctx, sn, o, e.Branch, fromSeq, 0)
 			if isGone(err) {

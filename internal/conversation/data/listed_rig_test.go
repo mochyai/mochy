@@ -9,8 +9,8 @@ import (
 	"github.com/mochyai/mochy/internal/conversation/app"
 	conversationdata "github.com/mochyai/mochy/internal/conversation/data"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // withActivity are the migrations of conversation and of the list it writes

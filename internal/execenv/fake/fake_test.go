@@ -34,9 +34,9 @@ func subject(t *testing.T, givenRoot bool) execenvtest.Subject {
 	dir := t.TempDir()
 	b := fake.NewBackend(filepath.Join(dir, "owned"))
 	return execenvtest.Subject{
-		Provisioner: b.New(),
-		NewPeer:     func() execenv.Provisioner { return b.New() },
-		Crashing:    func() execenv.Provisioner { return b.Crashing() },
+		Driver:   b.New().Driver(),
+		NewPeer:  func() execenv.Provisioner { return b.New() },
+		Crashing: func() execenv.Provisioner { return b.Crashing() },
 		NewWorld: func(label execenv.Label) (execenv.WorldKey, execenv.Spec) {
 			key := "w-" + randHex()
 			spec := execenv.Spec{Owner: "owner-1", Label: label}
@@ -65,7 +65,29 @@ func TestOptionalCapabilities(t *testing.T) {
 
 	b := fake.NewBackend(t.TempDir())
 	p := b.New()
-	st, err := p.DaemonStatus(t.Context())
+	d := p.Driver()
+	if d.Provisioner == nil || d.Suspender == nil || d.VolumeCleaner == nil || d.Dialer == nil || d.DaemonInfo == nil {
+		t.Fatalf("fake Driver() missing expected capability: %+v", d)
+	}
+	if d.Inventory != nil || d.Deferrer != nil {
+		t.Fatalf("fake Driver() exposed unexpected capability: %+v", d)
+	}
+	ref, err := d.Provisioner.Ensure(t.Context(), "ext-check", execenv.Spec{Owner: "owner-1", Label: "l"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := d.Provisioner.Open(t.Context(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext, err := w.FS().Extensions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ext.Searcher == nil || ext.Renamer == nil || ext.Archiver != nil || ext.Extractor != nil || ext.BatchReader != nil {
+		t.Fatalf("fake FS.Extensions = %+v, want Searcher+Renamer only", ext)
+	}
+	st, err := d.DaemonInfo.DaemonStatus(t.Context())
 	if err != nil || st.ID == "" || !st.IsolationVerified {
 		t.Fatalf("DaemonStatus = %+v, %v", st, err)
 	}

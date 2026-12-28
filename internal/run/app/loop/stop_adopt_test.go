@@ -6,9 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/store"
@@ -21,7 +20,7 @@ import (
 func TestStopDuringExecAdoption(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, migrations, func(t *testing.T, db store.DB) {
-		h := newHarnessOn(t, db, turn{calls: []schema.ToolCall{call("r", "read", "{}"), call("s", "shell", "{}")}, stop: "tool_calls"})
+		h := newHarnessOn(t, db, turn{calls: []llm.ToolCall{call("r", "read", "{}"), call("s", "shell", "{}")}, stop: "tool_calls"})
 		h.tool("read", idem, reply("file body"))
 		h.tool("shell", unsafe, reply("unexpected"))
 		bounded, release := context.WithTimeout(t.Context(), 10*time.Second)

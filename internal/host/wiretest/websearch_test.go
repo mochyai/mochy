@@ -15,6 +15,7 @@ import (
 	"github.com/mochyai/mochy/internal/host/wire"
 	"github.com/mochyai/mochy/internal/kernel"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 )
 
 // claudeEvents is an Anthropic event stream of one reply whose content
@@ -127,7 +128,7 @@ func TestDesktopWebSearchUsesTheModelsSearch(t *testing.T) {
 	t.Cleanup(srv.Close)
 	deploy := &wire.DeployConfig{DefaultModel: "claude-test", Channels: []wire.DeployChannel{{ID: "claude", Name: "claude",
 		Format: "anthropic", BaseURL: srv.URL, Key: kernel.NewSecret("sk-up"), Models: []wire.DeployBinding{{ID: "claude-test"}}}}}
-	noMachine := func(context.Context, *machineapp.Service, kernel.OwnerID, string) (io.Closer, error) {
+	noMachine := func(context.Context, *machineapp.Service, kernel.OwnerID, string, *localroot.Root) (io.Closer, error) {
 		return io.NopCloser(nil), nil
 	}
 	rt := assembleWith(t, sqliteDB(t), wire.Options{Deploy: deploy, LocalMachine: noMachine},

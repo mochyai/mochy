@@ -73,14 +73,19 @@ func (p *fakeSandboxProvider) Open(_ context.Context, ref execenv.Ref) (execenv.
 	return fakeWorld{p: p, ref: ref}, nil
 }
 
+func (p *fakeSandboxProvider) driver() execenv.Driver {
+	return execenv.Driver{Provisioner: p, Inventory: p}
+}
+
 type fakeWorld struct {
 	execenv.World
 	p   *fakeSandboxProvider
 	ref execenv.Ref
 }
 
-func (w fakeWorld) Ref() execenv.Ref { return w.ref }
-func (w fakeWorld) FS() execenv.FS   { return fakeFS{p: w.p} }
+func (w fakeWorld) Ref() execenv.Ref                                 { return w.ref }
+func (w fakeWorld) FS() execenv.FS                                   { return fakeFS{p: w.p} }
+func (w fakeWorld) Browser(context.Context) (execenv.Browser, error) { return w, nil }
 
 func (w fakeWorld) ListFiles(_ context.Context, dir string, _ int) ([]execenv.BrowseEntry, bool, error) {
 	if dir == "/proc" {
@@ -128,6 +133,10 @@ func (w fakeWorld) OpenFile(_ context.Context, p string) (execenv.BrowseFile, er
 type fakeFS struct {
 	execenv.FS
 	p *fakeSandboxProvider
+}
+
+func (f fakeFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{}, nil
 }
 
 func (f fakeFS) Resolve(_ context.Context, name string) (execenv.Target, error) {
@@ -200,7 +209,7 @@ func envFixture(t *testing.T) (*fakeSandboxProvider, http.Handler) {
 		{ID: "m-rev", Owner: me, Name: "Old", Presence: machinedomain.PresenceRevoked},
 	}}
 	_, repos := newRepos()
-	sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true}, app.Worlds{prov: fp}, repos)
+	sb := app.NewSandboxes(app.SandboxPlan{Provider: prov, Auth: true}, app.Worlds{prov: fp.driver()}, repos)
 	envs := app.NewUserEnvironments(sb, ms)
 	h := http.NewServeMux()
 	httpapi.Register(h, httpapi.UseCases{

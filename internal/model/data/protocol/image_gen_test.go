@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -185,7 +185,7 @@ func TestOpenRouterMultimodalModalitiesAndExtractImagesFix(t *testing.T) {
 		t.Fatalf("parts = %+v, want single deduplicated image part", got.AssistantGenMultiContent)
 	}
 	p := got.AssistantGenMultiContent[0]
-	if p.Type != schema.ChatMessagePartTypeImageURL || p.Image == nil || p.Image.Base64Data == nil || *p.Image.Base64Data != b64 || p.Image.MIMEType != "image/png" {
+	if p.Type != llm.ChatMessagePartTypeImageURL || p.Image == nil || p.Image.Base64Data == nil || *p.Image.Base64Data != b64 || p.Image.MIMEType != "image/png" {
 		t.Fatalf("image part = %+v", p)
 	}
 }
@@ -219,7 +219,7 @@ func TestOpenRouterStreamOutputsImageNonStreamingAndDownloadsURL(t *testing.T) {
 	if got.Content != "Here is the cat." {
 		t.Fatalf("Content = %q, want full non-duplicated text", got.Content)
 	}
-	if len(got.AssistantGenMultiContent) != 1 || got.AssistantGenMultiContent[0].Type != schema.ChatMessagePartTypeImageURL {
+	if len(got.AssistantGenMultiContent) != 1 || got.AssistantGenMultiContent[0].Type != llm.ChatMessagePartTypeImageURL {
 		t.Fatalf("parts = %+v", got.AssistantGenMultiContent)
 	}
 	img := got.AssistantGenMultiContent[0].Image
@@ -246,7 +246,7 @@ func TestOpenRouterPureImageEndpointContract(t *testing.T) {
 	cfg := app.ModelConfig{
 		BaseURL:     srv.URL + "/api/v1",
 		Upstream:    "openai/gpt-image-2.6-sunburst",
-		Caps:        domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{}),
+		Caps:        domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{}),
 		ImageParams: domain.ImageParams{AspectRatio: "16:9", Resolution: "2K", Quality: "high", Background: "transparent", N: 2},
 		FetchImage: func(_ context.Context, rawURL string) ([]byte, string, error) {
 			if rawURL != "https://cdn.example.com/or.webp" {
@@ -256,12 +256,12 @@ func TestOpenRouterPureImageEndpointContract(t *testing.T) {
 		},
 	}
 	a := newRawAttempt(t, up, domain.FormatOpenRouter, cfg)
-	in := []*schema.Message{{
-		Role: schema.User,
-		UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "cabin in snow"},
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: &refB64, MIMEType: "image/png"},
+	in := []*llm.Message{{
+		Role: llm.User,
+		UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "cabin in snow"},
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: &refB64, MIMEType: "image/png"},
 			}},
 		},
 	}}
@@ -347,7 +347,7 @@ func TestPureImageGenerationsJSONContract(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			eff := domain.EffectiveCapabilities(tc.modelKey, domain.Capabilities{
+			eff := domain.EmbeddedModelBundle().EffectiveCapabilities(tc.modelKey, domain.Capabilities{
 				Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 			})
 			cfg := app.ModelConfig{
@@ -357,7 +357,7 @@ func TestPureImageGenerationsJSONContract(t *testing.T) {
 				ImageParams: tc.params,
 			}
 			a := newRawAttempt(t, &upstream{hc: srv.Client()}, tc.format, cfg)
-			got, err := a.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("a mountain")})
+			got, err := a.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("a mountain")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -428,7 +428,7 @@ func TestPureImageEditsMultipartContract(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+	eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
 	cfg := app.ModelConfig{
@@ -438,15 +438,15 @@ func TestPureImageEditsMultipartContract(t *testing.T) {
 		ImageParams: domain.ImageParams{AspectRatio: "3:2", Resolution: "1K", Quality: "medium"},
 	}
 	a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, cfg)
-	in := []*schema.Message{{
-		Role: schema.User,
-		UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "merge these"},
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: &pngB64, MIMEType: "image/png"},
+	in := []*llm.Message{{
+		Role: llm.User,
+		UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "merge these"},
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: &pngB64, MIMEType: "image/png"},
 			}},
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: &webpB64, MIMEType: "image/webp"},
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: &webpB64, MIMEType: "image/webp"},
 			}},
 		},
 	}}
@@ -466,7 +466,7 @@ func TestPureImageEditsMultipartContract(t *testing.T) {
 
 func TestPureImageRejectsEndpointFullAndTextOnlyRefs(t *testing.T) {
 	t.Parallel()
-	eff := domain.EffectiveCapabilities("glm-image", domain.Capabilities{
+	eff := domain.EmbeddedModelBundle().EffectiveCapabilities("glm-image", domain.Capabilities{
 		Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 	})
 	// EndpointFull is refused on pure-image models.
@@ -491,12 +491,12 @@ func TestPureImageRejectsEndpointFullAndTextOnlyRefs(t *testing.T) {
 		Caps:     eff,
 	})
 	pngB64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
-	_, err := a.client.Generate(t.Context(), []*schema.Message{{
-		Role: schema.User,
-		UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "edit"},
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: &pngB64, MIMEType: "image/png"},
+	_, err := a.client.Generate(t.Context(), []*llm.Message{{
+		Role: llm.User,
+		UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "edit"},
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: &pngB64, MIMEType: "image/png"},
 			}},
 		},
 	}})
@@ -531,7 +531,7 @@ func TestPureImageHTTP200BaseRespAndEmptyDataClassified(t *testing.T) {
 				Caps:     domain.Capabilities{Modalities: domain.Modalities{Out: []domain.Modality{domain.ModalityImage}}},
 			}
 			a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, cfg)
-			_, err := a.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("cat")})
+			_, err := a.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("cat")})
 			var pe *app.ProtocolError
 			if !errors.As(err, &pe) || pe.Class != tc.wantClass {
 				t.Fatalf("err = %v, want ProtocolError(%s)", err, tc.wantClass)
@@ -564,11 +564,11 @@ func TestPureImageTemporaryURLDownloadRetryAndStreamSimulation(t *testing.T) {
 		},
 	}
 	a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, cfg)
-	sr, err := a.client.Stream(t.Context(), []*schema.Message{schema.UserMessage("sun")})
+	sr, err := a.client.Stream(t.Context(), []*llm.Message{llm.UserMessage("sun")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var frames []*schema.Message
+	var frames []*llm.Message
 	for {
 		f, err := sr.Recv()
 		if err == io.EOF {
@@ -585,7 +585,7 @@ func TestPureImageTemporaryURLDownloadRetryAndStreamSimulation(t *testing.T) {
 	if frames[0].Extra[msg.UntimedStreamKey] != true {
 		t.Fatalf("first frame missing untimed mark: %v", frames[0].Extra)
 	}
-	got, err := schema.ConcatMessages(frames)
+	got, err := llm.ConcatMessages(frames)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,7 +600,7 @@ func TestPureImageTemporaryURLDownloadRetryAndStreamSimulation(t *testing.T) {
 		return nil, "", &egress.Error{Kind: egress.KindBlocked, Reason: egress.ReasonPrivateNetwork}
 	}
 	a2 := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, cfgBlocked)
-	if _, err := a2.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("sun")}); err == nil {
+	if _, err := a2.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("sun")}); err == nil {
 		t.Fatal("expected blocked download error")
 	}
 	if blockedCalls != 1 {
@@ -611,7 +611,7 @@ func TestPureImageTemporaryURLDownloadRetryAndStreamSimulation(t *testing.T) {
 func TestAssistantImagesCrossOriginAndOtherFormatHoisting(t *testing.T) {
 	t.Parallel()
 	b64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
-	assistantWithImg := func(origin string, sigs [][]byte, calls []schema.ToolCall) *schema.Message {
+	assistantWithImg := func(origin string, sigs [][]byte, calls []llm.ToolCall) *llm.Message {
 		extra := map[string]any{}
 		if origin != "" {
 			extra[msg.OriginKey] = origin
@@ -622,12 +622,12 @@ func TestAssistantImagesCrossOriginAndOtherFormatHoisting(t *testing.T) {
 		if len(extra) == 0 {
 			extra = nil
 		}
-		return &schema.Message{
-			Role: schema.Assistant,
-			AssistantGenMultiContent: []schema.MessageOutputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "Here is the sketch."},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"},
+		return &llm.Message{
+			Role: llm.Assistant,
+			AssistantGenMultiContent: []llm.MessageOutputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "Here is the sketch."},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageOutputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"},
 				}},
 			},
 			ToolCalls: calls,
@@ -639,10 +639,10 @@ func TestAssistantImagesCrossOriginAndOtherFormatHoisting(t *testing.T) {
 		n := newNative(t, geminiJSON(geminiOK))
 		cfg := geminiCfg("gemini-nano-banana-2.1", "", false)
 		cfg.Origin = "ch-2/gemini-nano-banana-2.1"
-		in := []*schema.Message{
-			schema.UserMessage("draw a cat"),
+		in := []*llm.Message{
+			llm.UserMessage("draw a cat"),
 			assistantWithImg("ch-1/gemini-nano-banana-2.1", [][]byte{[]byte("a"), []byte("b")}, nil),
-			schema.UserMessage("make it blue"),
+			llm.UserMessage("make it blue"),
 		}
 		if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, in); err != nil {
 			t.Fatal(err)
@@ -683,13 +683,13 @@ func TestAssistantImagesCrossOriginAndOtherFormatHoisting(t *testing.T) {
 			BaseURL:  srv.URL + "/v1",
 			Upstream: "gpt-6.2-astra",
 		})
-		in := []*schema.Message{
-			schema.UserMessage("draw and check"),
-			assistantWithImg("ch-1/other", nil, []schema.ToolCall{{
-				ID: "call_1", Type: "function", Function: schema.FunctionCall{Name: "check", Arguments: "{}"},
+		in := []*llm.Message{
+			llm.UserMessage("draw and check"),
+			assistantWithImg("ch-1/other", nil, []llm.ToolCall{{
+				ID: "call_1", Type: "function", Function: llm.FunctionCall{Name: "check", Arguments: "{}"},
 			}}),
-			{Role: schema.Tool, ToolCallID: "call_1", ToolName: "check", Content: "ok"},
-			schema.UserMessage("looks good"),
+			{Role: llm.Tool, ToolCallID: "call_1", ToolName: "check", Content: "ok"},
+			llm.UserMessage("looks good"),
 		}
 		if _, err := a.client.Generate(t.Context(), in); err != nil {
 			t.Fatal(err)
@@ -737,8 +737,8 @@ func TestAssistantImagesCrossOriginAndOtherFormatHoisting(t *testing.T) {
 			BaseURL:  srv.URL + "/v1",
 			Upstream: "gpt-6.2-astra",
 		})
-		in := []*schema.Message{
-			schema.UserMessage("draw a cat"),
+		in := []*llm.Message{
+			llm.UserMessage("draw a cat"),
 			assistantWithImg("ch-1/other", nil, nil),
 		}
 		if _, err := a.client.Generate(t.Context(), in); err != nil {
@@ -765,7 +765,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -773,7 +773,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 			Upstream: "gpt-image-2.6-sunburst",
 			Caps:     eff,
 		})
-		_, err := a.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("giant")})
+		_, err := a.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("giant")})
 		var pe *app.ProtocolError
 		if !errors.As(err, &pe) || !strings.Contains(pe.Message, "24 MiB") {
 			t.Fatalf("err = %v, want 24 MiB ProtocolError", err)
@@ -789,7 +789,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -797,7 +797,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 			Upstream: "gpt-image-2.6-sunburst",
 			Caps:     eff,
 		})
-		_, err := a.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("giant image")})
+		_, err := a.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("giant image")})
 		var pe *app.ProtocolError
 		if !errors.As(err, &pe) || !strings.Contains(pe.Message, "16 MiB") {
 			t.Fatalf("err = %v, want 16 MiB ProtocolError", err)
@@ -810,7 +810,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("qwen-image-3.0-pro", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("qwen-image-3.0-pro", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -820,16 +820,16 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		})
 		smallB64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
 		// 4 refs exceeds MaxInputImages=3.
-		parts := []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: "merge"}}
+		parts := []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeText, Text: "merge"}}
 		for range 4 {
-			parts = append(parts, schema.MessageInputPart{
-				Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &smallB64, MIMEType: "image/png"},
+			parts = append(parts, llm.MessageInputPart{
+				Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &smallB64, MIMEType: "image/png"},
 				},
 			})
 		}
-		_, err := a.client.Generate(t.Context(), []*schema.Message{{Role: schema.User, UserInputMultiContent: parts}})
+		_, err := a.client.Generate(t.Context(), []*llm.Message{{Role: llm.User, UserInputMultiContent: parts}})
 		var pe *app.ProtocolError
 		if !errors.As(err, &pe) || pe.Class != domain.FailBadRequest {
 			t.Fatalf("excess refs err = %v, want FailBadRequest", err)
@@ -837,12 +837,12 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 
 		// 11 MiB ref exceeds MaxInputImageBytes=10 MiB.
 		bigB64 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x02}, 11<<20))
-		_, err = a.client.Generate(t.Context(), []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "edit"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &bigB64, MIMEType: "image/png"},
+		_, err = a.client.Generate(t.Context(), []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "edit"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &bigB64, MIMEType: "image/png"},
 				}},
 			},
 		}})
@@ -851,11 +851,11 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}
 
 		// Empty reference image part must fail pre-flight (never silently drop into T2I).
-		_, err = a.client.Generate(t.Context(), []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "edit"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{}},
+		_, err = a.client.Generate(t.Context(), []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "edit"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{}},
 			},
 		}})
 		if !errors.As(err, &pe) || pe.Class != domain.FailBadRequest {
@@ -864,12 +864,12 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 
 		// Non-image bytes disguised as image/png data URI must be rejected by strict magic-byte sniffing.
 		fakeDataURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("<html>not an image</html>"))
-		_, err = a.client.Generate(t.Context(), []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "edit"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{URL: &fakeDataURI, MIMEType: "image/png"},
+		_, err = a.client.Generate(t.Context(), []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "edit"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{URL: &fakeDataURI, MIMEType: "image/png"},
 				}},
 			},
 		}})
@@ -908,7 +908,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -916,12 +916,12 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 			Upstream: "gpt-image-2.6-sunburst",
 			Caps:     eff,
 		})
-		_, err := a.client.Generate(t.Context(), []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "edit one"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &pngB64, MIMEType: "image/png"},
+		_, err := a.client.Generate(t.Context(), []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "edit one"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &pngB64, MIMEType: "image/png"},
 				}},
 			},
 		}})
@@ -934,7 +934,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 	})
 
 	t.Run("batch count cap, cumulative 32 MiB cap, strict upstream MIME, and nil FetchImage", func(t *testing.T) {
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		// 1) Excess items in response rejected BEFORE calling FetchImage.
@@ -954,7 +954,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 				return samplePNGBytes, "image/png", nil
 			},
 		})
-		if _, err := aExcess.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("cat")}); err == nil || downloads != 0 {
+		if _, err := aExcess.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("cat")}); err == nil || downloads != 0 {
 			t.Fatalf("excess batch: err=%v downloads=%d, want error with 0 downloads", err, downloads)
 		}
 
@@ -974,7 +974,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 				return chunk12M, "image/png", nil
 			},
 		})
-		_, err := aBig.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("cat")})
+		_, err := aBig.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("cat")})
 		var pe *app.ProtocolError
 		if !errors.As(err, &pe) || !strings.Contains(pe.Message, "32 MiB") {
 			t.Fatalf("cumulative batch err = %v, want 32 MiB ProtocolError", err)
@@ -992,7 +992,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 			Upstream: "gpt-image-2.6-sunburst",
 			Caps:     eff,
 		})
-		if _, err := aBad.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("cat")}); !errors.As(err, &pe) || pe.Class != domain.FailUnavailable {
+		if _, err := aBad.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("cat")}); !errors.As(err, &pe) || pe.Class != domain.FailUnavailable {
 			t.Fatalf("non-image b64 err = %v, want FailUnavailable ProtocolError", err)
 		}
 
@@ -1007,7 +1007,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 			Upstream: "gpt-image-2.6-sunburst",
 			Caps:     eff,
 		})
-		if _, err := aNilFetch.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("cat")}); !errors.As(err, &pe) || pe.Class != domain.FailUnavailable {
+		if _, err := aNilFetch.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("cat")}); !errors.As(err, &pe) || pe.Class != domain.FailUnavailable {
 			t.Fatalf("nil FetchImage err = %v, want FailUnavailable ProtocolError", err)
 		}
 	})
@@ -1023,7 +1023,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		eff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenAI, app.ModelConfig{
@@ -1041,7 +1041,7 @@ func TestPureImageEnforcesResponseAndReferenceBounds(t *testing.T) {
 			ImageParams: domain.ImageParams{AspectRatio: "16:9", Resolution: "2K", N: 2},
 		})
 		verbatim := "  keep leading and trailing spaces\n"
-		got, err := a.client.Generate(t.Context(), []*schema.Message{schema.UserMessage(verbatim)})
+		got, err := a.client.Generate(t.Context(), []*llm.Message{llm.UserMessage(verbatim)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1083,7 +1083,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 
 	t.Run("P1 google generateContent fixture", func(t *testing.T) {
 		fx := loadFixture("p1_google_generate_content.json")
-		eff := domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
+		eff := domain.EmbeddedModelBundle().EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		n := newNative(t, geminiJSON(string(fx["ok_response"])))
@@ -1115,7 +1115,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 
 	t.Run("P2 openrouter multimodal and pure-image fixtures", func(t *testing.T) {
 		fx := loadFixture("p2_openrouter_image.json")
-		mmEff := domain.EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
+		mmEff := domain.EmbeddedModelBundle().EffectiveCapabilities("gemini-nano-banana-2.1", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		n := newNative(t, wireReply{Type: "application/json", Body: string(fx["multimodal_response"])})
@@ -1127,7 +1127,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Content != "Painted the requested sunset." || len(got.AssistantGenMultiContent) != 1 || got.AssistantGenMultiContent[0].Type != schema.ChatMessagePartTypeImageURL {
+		if got.Content != "Painted the requested sunset." || len(got.AssistantGenMultiContent) != 1 || got.AssistantGenMultiContent[0].Type != llm.ChatMessagePartTypeImageURL {
 			t.Fatalf("P2 multimodal fixture got = %+v", got)
 		}
 
@@ -1136,7 +1136,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 			_, _ = w.Write(fx["pure_image_response"])
 		}))
 		defer srv.Close()
-		pureEff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		pureEff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 		a := newRawAttempt(t, &upstream{hc: srv.Client()}, domain.FormatOpenRouter, app.ModelConfig{
@@ -1148,7 +1148,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 				return sampleWEBPBytes, "image/webp", nil
 			},
 		})
-		pureGot, err := a.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("cabin")})
+		pureGot, err := a.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("cabin")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1161,7 +1161,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 	t.Run("P3 openai generations and edits multipart fixtures", func(t *testing.T) {
 		fxGen := loadFixture("p3_openai_generations.json")
 		fxEdit := loadFixture("p3_openai_edits_multipart.json")
-		pureEff := domain.EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+		pureEff := domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
 			Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
 		})
 
@@ -1176,7 +1176,7 @@ func TestProtocolContractFixtures(t *testing.T) {
 			Caps:        pureEff,
 			ImageParams: domain.ImageParams{AspectRatio: "16:9", Resolution: "2K"},
 		})
-		gotGen, err := aGen.client.Generate(t.Context(), []*schema.Message{schema.UserMessage("mountain")})
+		gotGen, err := aGen.client.Generate(t.Context(), []*llm.Message{llm.UserMessage("mountain")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1198,12 +1198,12 @@ func TestProtocolContractFixtures(t *testing.T) {
 			Upstream: "gpt-image-2.6-sunburst",
 			Caps:     pureEff,
 		})
-		gotEdit, err := aEdit.client.Generate(t.Context(), []*schema.Message{{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "combine"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &pngB64, MIMEType: "image/png"},
+		gotEdit, err := aEdit.client.Generate(t.Context(), []*llm.Message{{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "combine"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{Base64Data: &pngB64, MIMEType: "image/png"},
 				}},
 			},
 		}})
@@ -1212,6 +1212,86 @@ func TestProtocolContractFixtures(t *testing.T) {
 		}
 		if app.ImageReplyOf(gotEdit).RevisedPrompt != "merged collage with clean edges" {
 			t.Fatalf("P3 edit fixture meta = %+v", app.ImageReplyOf(gotEdit))
+		}
+	})
+}
+
+func TestImageGenerationErrorPreservesUsageError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pure_image empty data preserves usage", func(t *testing.T) {
+		n := newNative(t, wireReply{
+			Type: "application/json",
+			Body: `{"data":[],"usage":{"input_tokens":12,"output_tokens":34,"total_tokens":46}}`,
+		})
+		cfg := app.ModelConfig{
+			Upstream: "gpt-image-2.6",
+			Caps: domain.Capabilities{
+				Modalities: domain.Modalities{Out: []domain.Modality{domain.ModalityImage}},
+			},
+		}
+		_, err := call(t, n.attempt(domain.FormatOpenAI, cfg), false, hi())
+		var pe *app.ProtocolError
+		if !errors.As(err, &pe) || pe.Class != domain.FailContentFiltered {
+			t.Fatalf("err = %v, want ProtocolError(FailContentFiltered)", err)
+		}
+		var ue *app.UsageError
+		if !errors.As(err, &ue) {
+			t.Fatalf("err = %v, want wrapped *app.UsageError", err)
+		}
+		if ue.Usage.PromptTokens != 12 || ue.Usage.CompletionTokens != 34 || ue.Usage.TotalTokens != 46 {
+			t.Fatalf("UsageError.Usage = %+v, want {12, 34, 46}", ue.Usage)
+		}
+	})
+
+	t.Run("chat_image verification error preserves usage", func(t *testing.T) {
+		b64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
+		reply := `{"id":"gen-err","object":"chat.completion","model":"google/gemini-nano-banana-2.1",` +
+			`"choices":[{"index":0,"message":{"role":"assistant","content":"two images",` +
+			`"images":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + b64 + `"}},` +
+			`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + b64 + `"}}]},` +
+			`"finish_reason":"stop"}],` +
+			`"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}`
+		n := newNative(t, wireReply{Type: "application/json", Body: reply})
+		cfg := app.ModelConfig{
+			Upstream: "google/gemini-nano-banana-2.1",
+			Caps: domain.Capabilities{
+				Modalities: domain.Modalities{
+					In:  []domain.Modality{domain.ModalityText},
+					Out: []domain.Modality{domain.ModalityText, domain.ModalityImage},
+				},
+			},
+		}
+		_, err := call(t, n.attempt(domain.FormatOpenRouter, cfg), false, hi())
+		var pe *app.ProtocolError
+		if !errors.As(err, &pe) {
+			t.Fatalf("err = %v, want ProtocolError", err)
+		}
+		var ue *app.UsageError
+		if !errors.As(err, &ue) {
+			t.Fatalf("err = %v, want wrapped *app.UsageError", err)
+		}
+		if ue.Usage.PromptTokens != 10 || ue.Usage.CompletionTokens != 20 || ue.Usage.TotalTokens != 30 {
+			t.Fatalf("UsageError.Usage = %+v, want {10, 20, 30}", ue.Usage)
+		}
+	})
+
+	t.Run("gemini_image content filter preserves usageMetadata", func(t *testing.T) {
+		body := `{"candidates":[{"finishReason":"IMAGE_SAFETY"}],"usageMetadata":{"promptTokenCount":15,"candidatesTokenCount":5,"totalTokenCount":20}}`
+		n := newNative(t, geminiJSON(body))
+		cfg := geminiCfg("gemini-nano-banana-2.1", "", false)
+		cfg.Caps = domain.Capabilities{Modalities: domain.Modalities{Out: []domain.Modality{domain.ModalityText, domain.ModalityImage}}}
+		_, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, hi())
+		var pe *app.ProtocolError
+		if !errors.As(err, &pe) || pe.Class != domain.FailContentFiltered {
+			t.Fatalf("err = %v, want ProtocolError(FailContentFiltered)", err)
+		}
+		var ue *app.UsageError
+		if !errors.As(err, &ue) {
+			t.Fatalf("err = %v, want wrapped *app.UsageError", err)
+		}
+		if ue.Usage.PromptTokens != 15 || ue.Usage.CompletionTokens != 5 || ue.Usage.TotalTokens != 20 {
+			t.Fatalf("UsageError.Usage = %+v, want {15, 5, 20}", ue.Usage)
 		}
 	})
 }

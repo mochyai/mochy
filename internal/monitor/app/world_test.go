@@ -63,10 +63,11 @@ func newWorld(handle string) *memWorld {
 		changed: make(chan struct{}), blocked: make(chan readWait, 256)}
 }
 
-func (w *memWorld) Capabilities() execenv.Capabilities { return execenv.Capabilities{Process: true} }
-func (w *memWorld) FS() execenv.FS                     { return nil }
-func (w *memWorld) Process() execenv.Process           { return w }
-func (w *memWorld) Ref() execenv.Ref                   { return w.ref }
+func (w *memWorld) Capabilities() execenv.Capabilities               { return execenv.Capabilities{Process: true} }
+func (w *memWorld) FS() execenv.FS                                   { return nil }
+func (w *memWorld) Process() execenv.Process                         { return w }
+func (w *memWorld) Browser(context.Context) (execenv.Browser, error) { return nil, nil }
+func (w *memWorld) Ref() execenv.Ref                                 { return w.ref }
 
 // notify wakes the reads waiting for a change; w.mu is held.
 func (w *memWorld) notify() {

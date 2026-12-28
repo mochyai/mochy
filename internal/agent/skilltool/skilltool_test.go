@@ -2,7 +2,9 @@ package skilltool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -140,13 +142,18 @@ func TestStaticInfoAndLiveActivation(t *testing.T) {
 	}
 }
 
-// A selected skill marked disable-model-invocation remains activatable when
-// explicitly requested because it stays in Selection.Skills.
+// A selected skill marked disable-model-invocation is hidden from the
+// model-visible catalog (LiveCatalog.ListSkills) yet remains activatable by
+// name because it stays in Selection.Skills.
 func TestExplicitActivationOfNoModelInvocationSkill(t *testing.T) {
 	g, u := fixture()
 	g["manual"] = []byte("---\nname: manual\ndescription: Manual only\nmetadata:\n  disable-model-invocation: true\n---\nMANUAL_BODY")
 	tl := New(app.NewActivateSkill(g, u))
 	sel := selection(t, g, u, "manual", "shared")
+	listed, missing, err := app.NewLiveCatalog(nil, g, u).ListSkills(context.Background(), "alice", sel.Skills)
+	if err != nil || len(missing) != 0 || len(listed) != 1 || listed[0].Name != "shared" {
+		t.Fatalf("ListSkills = (%+v, %v, %v), want only [shared] (manual hidden)", listed, missing, err)
+	}
 	if out, err := call(t, tl, sel, `{"name":"manual"}`); err != nil || !strings.Contains(out, "MANUAL_BODY") {
 		t.Fatalf("manual = %q %v", out, err)
 	}
@@ -222,4 +229,131 @@ func TestSelectionSkillsAllowlist(t *testing.T) {
 	if !slices.Equal(both.Skills, []string{"global-only", "user-only"}) {
 		t.Fatalf("Skills = %v, want [global-only user-only]", both.Skills)
 	}
+}
+
+type manyResourcesGlobal struct {
+	resources []string
+}
+
+func (g manyResourcesGlobal) List() []app.SkillFile {
+	return []app.SkillFile{{
+		Name:      "big",
+		Content:   md("big", "Big skill", "BODY"),
+		BasePath:  "/skills/big",
+		Resources: g.resources,
+	}}
+}
+
+func TestOutcomeRunnerStructuredDisplayAndBudget(t *testing.T) {
+	g, u := fixture()
+	tl := New(app.NewActivateSkill(g, u))
+	sel := selection(t, g, u, "global-only", "shared")
+	sc := toolrt.Scope{Owner: "alice", Selection: sel}
+
+	// Bundled skill returns structured display with raw (non-XML-escaped) resource names.
+	out, err := tl.Run(context.Background(), sc, `{"name":"global-only"}`)
+	if err != nil || out.IsError {
+		t.Fatalf("Run bundled = (%+v, %v)", out, err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(out.Display, &top); err != nil {
+		t.Fatalf("unmarshal display %s: %v", out.Display, err)
+	}
+	if _, has := top["tool_display"]; has {
+		t.Fatalf("unexpected tool_display wrapper in %s", out.Display)
+	}
+	var skillMap map[string]json.RawMessage
+	if err := json.Unmarshal(top["skill"], &skillMap); err != nil {
+		t.Fatalf("unmarshal skill object %s: %v", out.Display, err)
+	}
+	if _, has := skillMap["kind"]; has {
+		t.Fatalf("unexpected kind field in %s", top["skill"])
+	}
+	var skill skillDisplay
+	if err := json.Unmarshal(top["skill"], &skill); err != nil {
+		t.Fatalf("unmarshal skill display %s: %v", out.Display, err)
+	}
+	if skill.Target != "global-only" ||
+		skill.Directory != "/skills/global-only" || !skill.HasBundle ||
+		!slices.Equal(skill.Resources, []string{"scripts/run.sh", "assets/a<b>.txt"}) ||
+		skill.Truncated {
+		t.Fatalf("unexpected bundled skill display: %+v", skill)
+	}
+
+	// Instruction-only skill has has_bundle=false and no directory/resources.
+	out2, err := tl.Run(context.Background(), sc, `{"name":"shared"}`)
+	if err != nil || out2.IsError {
+		t.Fatalf("Run plain = (%+v, %v)", out2, err)
+	}
+	var env2 struct {
+		Skill skillDisplay `json:"skill"`
+	}
+	if err := json.Unmarshal(out2.Display, &env2); err != nil {
+		t.Fatalf("unmarshal display %s: %v", out2.Display, err)
+	}
+	if env2.Skill.Target != "shared" ||
+		env2.Skill.HasBundle || env2.Skill.Directory != "" || len(env2.Skill.Resources) != 0 {
+		t.Fatalf("unexpected plain skill display: %+v", env2.Skill)
+	}
+
+	// Validation/not-found errors return ErrorOutcome (err==nil, IsError==true, Display==nil).
+	errOut, err := tl.Run(context.Background(), sc, `{"name":"unselected"}`)
+	if err != nil || !errOut.IsError || errOut.Display != nil {
+		t.Fatalf("not found Run = (%+v, %v), want ErrorOutcome with nil error", errOut, err)
+	}
+
+	// Canceled context propagates context error directly.
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := tl.Run(cctx, sc, `{"name":"global-only"}`); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Run err = %v, want context.Canceled", err)
+	}
+
+	// Context canceled during load must propagate cancellation even if load returns err==nil.
+	cancelMidCause := errors.New("canceled mid-load")
+	mctx, mcancel := context.WithCancelCause(context.Background())
+	defer mcancel(nil)
+	midTool := New(app.NewActivateSkill(g, cancelingUsers{cancel: func() { mcancel(cancelMidCause) }}))
+	if _, err := midTool.Run(mctx, sc, `{"name":"global-only"}`); !errors.Is(err, cancelMidCause) {
+		t.Fatalf("mid-load canceled Run err = %v, want %v", err, cancelMidCause)
+	}
+
+	// Resources exceeding 32 KiB are truncated at whole-item boundaries.
+	bigRes := make([]string, 1500)
+	for i := range bigRes {
+		bigRes[i] = fmt.Sprintf("scripts/long_resource_subdir/item_%04d.py", i)
+	}
+	bigGlobal := manyResourcesGlobal{resources: bigRes}
+	bigTool := New(app.NewActivateSkill(bigGlobal, users{}))
+	bigOut, err := bigTool.Run(context.Background(), toolrt.Scope{Owner: "alice", Selection: tool.Selection{Skills: []string{"big"}}}, `{"name":"big"}`)
+	if err != nil || bigOut.IsError {
+		t.Fatalf("big Run = (%+v, %v)", bigOut, err)
+	}
+	var raw struct {
+		Skill json.RawMessage `json:"skill"`
+	}
+	if err := json.Unmarshal(bigOut.Display, &raw); err != nil || len(raw.Skill) == 0 || len(raw.Skill) > tool.MaxDisplayBytes {
+		t.Fatalf("big skill display len = %d (err=%v), want 1..%d", len(raw.Skill), err, tool.MaxDisplayBytes)
+	}
+	if !strings.Contains(string(raw.Skill), `"truncated":true`) {
+		t.Fatalf("expected truncated:true in %s", raw.Skill)
+	}
+
+	// Fixed fields alone exceeding 32 KiB omit the skill display cleanly while keeping LLM content intact.
+	hugeDirOut := encodeSkillDisplay(app.Activation{
+		Name:     "huge",
+		BasePath: "/" + strings.Repeat("d", tool.MaxDisplayBytes+64),
+	})
+	if hugeDirOut != nil {
+		t.Fatalf("expected nil display when BasePath exceeds 32 KiB, got %d bytes", len(hugeDirOut))
+	}
+}
+
+type cancelingUsers struct {
+	cancel func()
+}
+
+func (u cancelingUsers) List(_ context.Context, _ kernel.OwnerID) ([]app.SkillFile, error) {
+	u.cancel()
+	return nil, nil
 }

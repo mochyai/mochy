@@ -56,7 +56,7 @@ type Process struct {
 	slots    map[domain.ItemID]*slot
 
 	free     map[domain.KindName]int
-	claiming map[domain.ItemID]bool
+	claiming map[domain.ItemID]struct{}
 	run      context.Context // nil until ClaimLoop runs and after it closed
 	attempts sync.WaitGroup
 	released chan struct{} // a slot came back; capacity 1
@@ -64,6 +64,7 @@ type Process struct {
 
 // slot is one running attempt.
 type slot struct {
+	kind   domain.KindName
 	lease  kernel.LeaseRef
 	cancel context.CancelCauseFunc
 	force  chan struct{} // closed by Drain when grace runs out
@@ -77,7 +78,7 @@ func NewProcess(live Liveness, opts Options) *Process {
 	return &Process{
 		live: live, opts: opts.withDefaults(),
 		yield: make(chan struct{}), slots: map[domain.ItemID]*slot{},
-		free: map[domain.KindName]int{}, claiming: map[domain.ItemID]bool{},
+		free: map[domain.KindName]int{}, claiming: map[domain.ItemID]struct{}{},
 		released: make(chan struct{}, 1),
 	}
 }
@@ -93,21 +94,23 @@ func (p *Process) Draining() bool {
 }
 
 // register adds a running attempt; it fails once draining. A newer slot
-// for the same item replaces an older one still winding down.
-func (p *Process) register(id domain.ItemID, lease kernel.LeaseRef, cancel context.CancelCauseFunc) (*slot, bool) {
+// for the same item replaces an older one still winding down. The claiming
+// marker is cleared unconditionally on both paths so Drain rejection never
+// leaks an entry in claiming and finishAttempt never has to touch claiming.
+func (p *Process) register(id domain.ItemID, kind domain.KindName, lease kernel.LeaseRef, cancel context.CancelCauseFunc) (*slot, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	delete(p.claiming, id)
 	if p.draining {
 		return nil, false
 	}
 	force, ended := make(chan struct{}), make(chan struct{})
 	s := &slot{
-		lease: lease, cancel: cancel, force: force, ended: ended,
+		kind: kind, lease: lease, cancel: cancel, force: force, ended: ended,
 		stop: sync.OnceFunc(func() { close(force) }),
 		end:  sync.OnceFunc(func() { close(ended) }),
 	}
 	p.slots[id] = s
-	delete(p.claiming, id)
 	return s, true
 }
 
@@ -134,13 +137,16 @@ func (p *Process) beginDrain() []*slot {
 	return out
 }
 
-// running returns the leases of the running attempts by item.
-func (p *Process) running() map[domain.ItemID]kernel.LeaseRef {
+// active returns the items currently running or being claimed in this process.
+func (p *Process) active() map[domain.ItemID]struct{} {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := make(map[domain.ItemID]kernel.LeaseRef, len(p.slots))
-	for id, s := range p.slots {
-		out[id] = s.lease
+	out := make(map[domain.ItemID]struct{}, len(p.slots)+len(p.claiming))
+	for id := range p.slots {
+		out[id] = struct{}{}
+	}
+	for id := range p.claiming {
+		out[id] = struct{}{}
 	}
 	return out
 }

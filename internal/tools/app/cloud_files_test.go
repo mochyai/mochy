@@ -444,7 +444,7 @@ func TestCloudConcurrentEditsSerialize(t *testing.T) {
 }
 
 // Cloud Glob runs without a World via Space.Walk (DB metadata only, zero object
-// GETs), supports path and pattern prefixes, sorts oldest first, and stops early
+// GETs), supports path and pattern prefixes, sorts newest first, and stops early
 // at GlobMaxResults.
 func TestCloudGlobMetadataOnlyAndBounded(t *testing.T) {
 	sp := newMemSpace()
@@ -459,9 +459,9 @@ func TestCloudGlobMetadataOnlyAndBounded(t *testing.T) {
 	// path = space:/... with relative pattern.
 	o := s.callNoWorld(t, app.ToolGlob, args("pattern", "**/*.md", "path", resourceuri.FormatSpace(".agents/memories")))
 	want := strings.Join([]string{
-		resourceuri.FormatSpace(".agents/memories/global/cards/a.md"),
-		resourceuri.FormatSpace(".agents/memories/sections/work/summary.md"),
 		resourceuri.FormatSpace(".agents/memories/global/summary.md"),
+		resourceuri.FormatSpace(".agents/memories/sections/work/summary.md"),
+		resourceuri.FormatSpace(".agents/memories/global/cards/a.md"),
 	}, "\n")
 	wantExact(t, o, false, want)
 
@@ -517,8 +517,8 @@ func TestCloudGlobTruncationStopsWalkEarly(t *testing.T) {
 	}
 	lines := strings.Split(text(o), "\n")
 	if len(lines) != domain.GlobMaxResults+1 ||
-		lines[0] != resourceuri.FormatSpace("dir/f000.md") ||
-		lines[domain.GlobMaxResults-1] != resourceuri.FormatSpace("dir/f099.md") ||
+		lines[0] != resourceuri.FormatSpace("dir/f100.md") ||
+		lines[domain.GlobMaxResults-1] != resourceuri.FormatSpace("dir/f001.md") ||
 		lines[domain.GlobMaxResults] != "(Results are truncated. Consider using a more specific path or pattern.)" {
 		t.Fatalf("got %d lines: first=%q last=%q", len(lines), lines[0], lines[len(lines)-1])
 	}

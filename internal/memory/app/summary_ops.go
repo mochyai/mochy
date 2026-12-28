@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/domain"
@@ -21,17 +23,27 @@ const (
 
 var errHealedReanchor = errors.New("memory: healed pending summary requires re-anchor")
 
+type handedCandidate struct {
+	pending   domain.PendingSummaryPublish
+	exists    bool
+	curTok    string
+	curNodeID string
+}
+
 type summaryObservation struct {
-	exists        bool
-	corrupt       bool
-	curText       string
-	curTok        string
-	baseText      string
-	baseTok       string
-	hasBaseline   bool
-	adopted       bool
-	diff          string
-	healedPending bool
+	exists              bool
+	corrupt             bool
+	curText             string
+	curTok              string
+	curNodeID           string
+	baseText            string
+	baseTok             string
+	hasBaseline         bool
+	adopted             bool
+	diff                string
+	healedPending       bool
+	candidateTargetText string
+	pendingRecord       *domain.PendingSummaryPublish
 }
 
 // sectionCards holds a single refresh's parsed cards, in path order, the
@@ -74,7 +86,7 @@ func (s *Service) readCardPaths(ctx context.Context, o kernel.OwnerID, listed ma
 			out.tokens = append(out.tokens, file.Token)
 			continue
 		}
-		raw, tok, rerr := s.d.Cloud.Read(ctx, o, p)
+		raw, tok, rerr := s.d.Tree.Read(ctx, o, p)
 		if errors.Is(rerr, fs.ErrNotExist) {
 			continue
 		}
@@ -138,19 +150,26 @@ func (s *Service) loadAllSectionCards(ctx context.Context, o kernel.OwnerID, lis
 // did not move while reading (retrying up to maxInspectRetries times).
 //
 // Pending desktop publishes (pending_publish_json[sumPath]) are reconciled
-// atomically inside the same LockScope transaction:
-//   - Stale ResetEpoch (!= expectedEpoch): cleared and ignored.
-//   - On-disk curTok == TargetToken: committed as baseline and cleared
-//     (post-rename crash recovery).
-//   - On-disk matches FileExpected (in-flight write): NEVER cleared here.
-//   - On-disk differs from both FileExpected and TargetToken (external
-//     overwrite): cleared and surfaced as a manual diff.
+// through FileTree.RecoverPendingSummary while keeping LockScope serialization
+// for baseline observations:
+//   - Stale ResetEpoch (!= expectedEpoch): cleared (alongside side-table meta) and ignored.
+//   - SummaryRecoveryCommitted: rename landed (or retried & committed) and cleared.
+//   - SummaryRecoveryHandedToAdmin: external edit preserved on disk; surfaced
+//     as a manual diff alongside CandidateTargetText for the librarian.
 func (s *Service) inspectSummary(ctx context.Context, o kernel.OwnerID, scopeID, section string, expectedEpoch int64, prior sectionCards) (summaryObservation, error) {
 	sumPath := domain.SummaryRelPathOfSection(section)
 	for range maxInspectRetries {
-		var baseTokBefore string
+		var (
+			baseTokBefore string
+			pending       domain.PendingSummaryPublish
+			hasPending    bool
+			pubMeta       domain.SummaryPublishMeta
+			hasMeta       bool
+		)
 		if err := s.tx.do(ctx, func(r Repos) error {
 			baseTokBefore = ""
+			pending, hasPending = domain.PendingSummaryPublish{}, false
+			pubMeta, hasMeta = domain.SummaryPublishMeta{}, false
 			st, _, err := r.V2.GetState(o, scopeID)
 			if err != nil {
 				return err
@@ -159,16 +178,105 @@ func (s *Service) inspectSummary(ctx context.Context, o kernel.OwnerID, scopeID,
 				return domain.ErrEpochMismatch
 			}
 			baseTokBefore = st.LastTokens[sumPath]
+			pending, hasPending = st.PendingPublish[sumPath]
+			if hasPending {
+				pubMeta, hasMeta, err = r.V2.GetSummaryPublishMeta(o, scopeID, sumPath)
+				if err != nil {
+					return err
+				}
+			}
 			return nil
 		}); err != nil {
 			return summaryObservation{}, err
 		}
 
-		curBytes, curTok, rerr := s.d.Cloud.Read(ctx, o, sumPath)
+		var handedPending *domain.PendingSummaryPublish
+		var candidateTargetText string
+		if hasPending {
+			if pending.ResetEpoch != expectedEpoch {
+				stale := false
+				if err := s.d.DB.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
+					stale = false
+					r := s.d.Bind(tx)
+					if err := r.V2.LockScope(o, scopeID); err != nil {
+						return err
+					}
+					st, _, err := r.V2.GetState(o, scopeID)
+					if err != nil {
+						return err
+					}
+					if st.ResetEpoch != expectedEpoch {
+						return domain.ErrEpochMismatch
+					}
+					if st.LastTokens[sumPath] != baseTokBefore {
+						stale = true
+						return nil
+					}
+					cur, ok := st.PendingPublish[sumPath]
+					if !ok || cur != pending {
+						stale = true
+						return nil
+					}
+					if busy, err := s.resetBusy(txCtx, tx, o); err != nil {
+						return err
+					} else if busy {
+						return ErrBusy
+					}
+					nextPending := maps.Clone(st.PendingPublish)
+					delete(nextPending, sumPath)
+					if err := r.V2.DeleteSummaryPublishMeta(o, scopeID, sumPath); err != nil {
+						return err
+					}
+					return r.V2.SaveSummaryState(o, scopeID, expectedEpoch, domain.SummaryStatePatch{Pending: nextPending})
+				}); err != nil {
+					return summaryObservation{}, err
+				}
+				if stale {
+					continue
+				}
+			} else {
+				outcome, rerr := s.d.Tree.RecoverPendingSummary(ctx, o, scopeID, sumPath, expectedEpoch, pending, pubMeta, hasMeta)
+				if errors.Is(rerr, ErrConflict) {
+					continue
+				}
+				if rerr != nil {
+					return summaryObservation{}, rerr
+				}
+				switch outcome {
+				case SummaryRecoveryCommitted:
+					curBytes, curTok, rerr := s.d.Tree.Read(ctx, o, sumPath)
+					if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+						return summaryObservation{}, rerr
+					}
+					return summaryObservation{
+						exists:        rerr == nil,
+						curText:       string(curBytes),
+						curTok:        curTok,
+						baseText:      pending.TargetText,
+						baseTok:       pending.TargetToken,
+						healedPending: true,
+					}, nil
+				case SummaryRecoveryCleared:
+					// Stale cross-root or absent create-only pending record was
+					// cleared without writing disk; loop to observe live state.
+					continue
+				case SummaryRecoveryHandedToAdmin:
+					pCopy := pending
+					handedPending = &pCopy
+					candidateTargetText = pending.TargetText
+					if candidateTargetText == "" && hasMeta {
+						candidateTargetText = pubMeta.CandidateTargetText
+					}
+				}
+			}
+		}
+
+		res, rerr := s.d.Tree.ReadMeta(ctx, o, sumPath)
 		exists := rerr == nil
 		if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 			return summaryObservation{}, rerr
 		}
+		curBytes, curTok, curNodeID := res.Data, res.Token, res.NodeID
 		curText := string(curBytes)
 		hardCorrupt := exists && domain.IsHardCorruptSummary(curBytes)
 
@@ -179,11 +287,9 @@ func (s *Service) inspectSummary(ctx context.Context, o kernel.OwnerID, scopeID,
 			adopted     bool
 			memEnabled  bool
 			stale       bool
-			healed      bool
-			healedText  string
 		)
 		if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-			lastTok, lastText, hasBaseline, adopted, memEnabled, stale, healed, healedText = "", "", false, false, false, false, false, ""
+			lastTok, lastText, hasBaseline, adopted, memEnabled, stale = "", "", false, false, false, false
 			r := s.d.Bind(tx)
 			if err := r.V2.LockScope(o, scopeID); err != nil {
 				return err
@@ -211,44 +317,6 @@ func (s *Service) inspectSummary(ctx context.Context, o kernel.OwnerID, scopeID,
 					return err
 				}
 			}
-
-			if pending, hasPending := st.PendingPublish[sumPath]; hasPending {
-				if pending.ResetEpoch != expectedEpoch {
-					if busy, err := s.resetBusy(ctx, tx, o); err != nil {
-						return err
-					} else if busy {
-						return ErrBusy
-					}
-					nextPending := maps.Clone(st.PendingPublish)
-					delete(nextPending, sumPath)
-					return r.V2.SaveSummaryState(o, scopeID, expectedEpoch, domain.SummaryStatePatch{Pending: nextPending})
-				}
-				switch {
-				case exists && curTok == pending.TargetToken:
-					if busy, err := s.resetBusy(ctx, tx, o); err != nil {
-						return err
-					} else if busy {
-						return ErrBusy
-					}
-					if err := commitSingleBaselineIn(r.V2, o, scopeID, st, sumPath, pending.TargetToken, pending.TargetText); err != nil {
-						return err
-					}
-					healed = true
-					healedText = pending.TargetText
-					return nil
-				case (!exists && pending.FileExpected == "") || (exists && curTok == pending.FileExpected):
-					// In-flight publish managed by single-writer Refresh: never clear it here.
-				default:
-					if busy, err := s.resetBusy(ctx, tx, o); err != nil {
-						return err
-					} else if busy {
-						return ErrBusy
-					}
-					nextPending := maps.Clone(st.PendingPublish)
-					delete(nextPending, sumPath)
-					return r.V2.SaveSummaryState(o, scopeID, expectedEpoch, domain.SummaryStatePatch{Pending: nextPending})
-				}
-			}
 			return nil
 		}); err != nil {
 			return summaryObservation{}, err
@@ -256,28 +324,32 @@ func (s *Service) inspectSummary(ctx context.Context, o kernel.OwnerID, scopeID,
 		if stale {
 			continue
 		}
-		if healed {
-			return summaryObservation{
-				exists:        true,
-				curText:       curText,
-				curTok:        curTok,
-				baseText:      healedText,
-				baseTok:       curTok,
-				healedPending: true,
-			}, nil
-		}
 
 		base := domain.CardOnlySummary(lastText)
 		obs := summaryObservation{
-			exists:      exists,
-			curText:     curText,
-			curTok:      curTok,
-			baseText:    base,
-			baseTok:     lastTok,
-			hasBaseline: hasBaseline,
-			adopted:     adopted,
+			exists:              exists,
+			curText:             curText,
+			curTok:              curTok,
+			curNodeID:           curNodeID,
+			baseText:            base,
+			baseTok:             lastTok,
+			hasBaseline:         hasBaseline,
+			adopted:             adopted,
+			candidateTargetText: candidateTargetText,
+			pendingRecord:       handedPending,
+		}
+		diffBase := base
+		if adopted {
+			diffBase = lastText
+			obs.baseText = diffBase
 		}
 		if !exists {
+			if handedPending != nil {
+				obs.diff = domain.UnifiedDiff(sumPath, diffBase, "")
+				if obs.diff == "" {
+					obs.diff = fmt.Sprintf("--- %s\n+++ %s\n@@ -1 +0,0 @@\n-(deleted during pending publish)\n", sumPath, sumPath)
+				}
+			}
 			return obs, nil
 		}
 		if curTok != "" && curTok == lastTok && (adopted || domain.CanonicalText(lastText) == domain.CanonicalText(base)) {
@@ -293,13 +365,8 @@ func (s *Service) inspectSummary(ctx context.Context, o kernel.OwnerID, scopeID,
 				return obs, nil
 			}
 		}
-		diffBase := base
-		if adopted {
-			diffBase = lastText
-			obs.baseText = diffBase
-		}
 		obs.diff = domain.UnifiedDiff(sumPath, diffBase, curText)
-		if obs.diff != "" {
+		if obs.diff != "" && handedPending == nil {
 			// Legacy/fallback crash-after-rename recovery: if the on-disk file
 			// already equals the deterministic card-only render, self-heal the
 			// baseline so neither Maintain nor Refresh misreports a system write
@@ -324,7 +391,7 @@ func (s *Service) inspectSummary(ctx context.Context, o kernel.OwnerID, scopeID,
 }
 
 func (s *Service) sectionHasValidCard(ctx context.Context, o kernel.OwnerID, section string, prior sectionCards) (bool, error) {
-	listed, err := s.d.Cloud.List(ctx, o)
+	listed, err := s.d.Tree.List(ctx, o)
 	if err != nil {
 		return false, err
 	}
@@ -337,7 +404,7 @@ func (s *Service) sectionHasValidCard(ctx context.Context, o kernel.OwnerID, sec
 		if !domain.IsCardRelPath(p) || domain.SectionOfRelPath(p) != section {
 			continue
 		}
-		raw, _, rerr := s.d.Cloud.Read(ctx, o, p)
+		raw, _, rerr := s.d.Tree.Read(ctx, o, p)
 		if errors.Is(rerr, fs.ErrNotExist) {
 			continue
 		}
@@ -375,7 +442,7 @@ func (s *Service) loadStatsMap(ctx context.Context, o kernel.OwnerID, scopeID st
 }
 
 func (s *Service) renderSectionSummary(ctx context.Context, o kernel.OwnerID, scopeID, section string, expectedEpoch int64, prior sectionCards) (string, error) {
-	listed, err := s.d.Cloud.List(ctx, o)
+	listed, err := s.d.Tree.List(ctx, o)
 	if err != nil {
 		return "", err
 	}
@@ -387,7 +454,7 @@ func (s *Service) renderSectionSummary(ctx context.Context, o kernel.OwnerID, sc
 	if err != nil {
 		return "", err
 	}
-	joinedStats := normalizeStatsForCards(statsMap, cards.entries, s.d.Cloud.LocalRoot() != "")
+	joinedStats := normalizeStatsForCards(statsMap, cards.entries, s.d.Tree.Root().FoldCase)
 	active := domain.SelectActiveCards(cards.entries, joinedStats, s.d.Clock.Now(), defaultActiveCardCap)
 	return domain.RenderSummary(active, domain.SummaryMaxTokens, domain.SummaryMaxLines), nil
 }
@@ -398,14 +465,18 @@ func (s *Service) renderSectionSummary(ctx context.Context, o kernel.OwnerID, sc
 // a line boundary with a one-line Read hint so the maintenance agent can inspect
 // the full file on demand. Pure observation: never writes snapshot files.
 func (s *Service) AbsorbManualEdits(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64) ([]string, map[string]domain.HandedEdit, error) {
-	listed, err := s.d.Cloud.List(ctx, o)
+	if err := s.EnsureScopeRoot(ctx, o); err != nil {
+		return nil, nil, err
+	}
+	listed, err := s.d.Tree.List(ctx, o)
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.absorbManualEditsWithListed(ctx, o, scopeID, expectedEpoch, listed)
+	diffs, handed, _, err := s.absorbManualEditsWithListed(ctx, o, scopeID, expectedEpoch, listed)
+	return diffs, handed, err
 }
 
-func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64, listed map[string]domain.ListedFile) ([]string, map[string]domain.HandedEdit, error) {
+func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64, listed map[string]domain.ListedFile) ([]string, map[string]domain.HandedEdit, map[string]handedCandidate, error) {
 	var st domain.MemoryState
 	if err := s.tx.do(ctx, func(r Repos) error {
 		st = domain.MemoryState{}
@@ -413,10 +484,10 @@ func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.Owne
 		st, _, err = r.V2.GetState(o, scopeID)
 		return err
 	}); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if st.ResetEpoch != expectedEpoch {
-		return nil, nil, domain.ErrEpochMismatch
+		return nil, nil, nil, domain.ErrEpochMismatch
 	}
 	sections := map[string]bool{domain.GlobalSectionID: true}
 	hasCards := map[string]bool{}
@@ -437,6 +508,7 @@ func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.Owne
 	var (
 		explicitDiffs []string
 		handed        map[string]domain.HandedEdit
+		candidates    map[string]handedCandidate
 		usedBytes     int
 		needRefresh   bool
 	)
@@ -444,9 +516,9 @@ func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.Owne
 		sumPath := domain.SummaryRelPathOfSection(sec)
 		obs, err := s.inspectSummary(ctx, o, scopeID, sec, expectedEpoch, sectionCards{})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		if !obs.exists {
+		if !obs.exists && obs.pendingRecord == nil {
 			if hasCards[sec] {
 				needRefresh = true
 			}
@@ -466,6 +538,10 @@ func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.Owne
 			continue
 		}
 		diffPrompt, consumed := formatManualDiff(sumPath, obs.diff)
+		if obs.candidateTargetText != "" {
+			diffPrompt += "\n\n[crash-window candidate system summary]\n" +
+				domain.TruncateUTF8Lines(obs.candidateTargetText, domain.MaxInlineObservedSummaryBytes)
+		}
 		usedBytes += consumed
 		explicitDiffs = append(explicitDiffs, diffPrompt)
 		if handed == nil {
@@ -476,16 +552,27 @@ func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.Owne
 			ObservedToken: obs.curTok,
 			ObservedText:  domain.TruncateUTF8Lines(obs.curText, domain.MaxInlineObservedSummaryBytes),
 		}
+		if obs.pendingRecord != nil {
+			if candidates == nil {
+				candidates = map[string]handedCandidate{}
+			}
+			candidates[sumPath] = handedCandidate{
+				pending:   *obs.pendingRecord,
+				exists:    obs.exists,
+				curTok:    obs.curTok,
+				curNodeID: obs.curNodeID,
+			}
+		}
 	}
 	if needRefresh && s.d.Work != nil {
 		now := s.d.Clock.Now()
-		if err := s.inEpoch(ctx, o, scopeID, expectedEpoch, func(ctx context.Context, tx store.Tx, _ Repos) error {
+		if err := s.inEpoch(ctx, o, scopeID, expectedEpoch, func(ctx context.Context, tx store.Tx, _ Repos, _ domain.MemoryState) error {
 			return s.scheduleRefreshTx(ctx, tx, o, scopeID, expectedEpoch, now)
 		}); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return explicitDiffs, handed, nil
+	return explicitDiffs, handed, candidates, nil
 }
 
 func formatManualDiff(sumPath, diffText string) (string, int) {
@@ -521,12 +608,12 @@ func (s *Service) refreshSummaries(ctx context.Context, o kernel.OwnerID, scopeI
 			statePaths = append(statePaths, p)
 		}
 		var err error
-		anchoredGS, err = repos.V2.GetGardenState(o, scopeID)
+		anchoredGS, err = repos.V2.GetGardenState(o, scopeID, expectedEpoch)
 		return err
 	}); err != nil {
 		return false, domain.GardenState{}, nil, nil, err
 	}
-	listed, err := s.d.Cloud.List(ctx, o)
+	listed, err := s.d.Tree.List(ctx, o)
 	if err != nil {
 		return false, domain.GardenState{}, nil, nil, err
 	}
@@ -598,7 +685,7 @@ func (s *Service) refreshSectionOnce(ctx context.Context, o kernel.OwnerID, scop
 	}); err != nil {
 		return false, err
 	}
-	listed, err := s.d.Cloud.List(ctx, o)
+	listed, err := s.d.Tree.List(ctx, o)
 	if err != nil {
 		return false, err
 	}
@@ -637,13 +724,13 @@ func (s *Service) refreshSectionWithCards(ctx context.Context, o kernel.OwnerID,
 	}
 	if section != domain.GlobalSectionID && !hasCards {
 		if obs.exists || obs.hasBaseline {
-			if err := s.removeSectionSummary(ctx, o, scopeID, sumPath, obs.curTok, obs.baseTok, obs.exists, expectedEpoch); err != nil {
+			if err := s.removeSectionSummary(ctx, o, scopeID, sumPath, obs.curTok, obs.curNodeID, obs.baseTok, obs.exists, expectedEpoch); err != nil {
 				return false, err
 			}
 		}
 		return false, nil
 	}
-	joinedStats := normalizeStatsForCards(statsMap, cards.entries, s.d.Cloud.LocalRoot() != "")
+	joinedStats := normalizeStatsForCards(statsMap, cards.entries, s.d.Tree.Root().FoldCase)
 	active := domain.SelectActiveCards(cards.entries, joinedStats, s.d.Clock.Now(), defaultActiveCardCap)
 	rendered := domain.RenderSummary(active, domain.SummaryMaxTokens, domain.SummaryMaxLines)
 	if obs.exists && (!obs.corrupt || obs.curText == rendered) && domain.CanonicalText(obs.curText) == domain.CanonicalText(rendered) {
@@ -660,10 +747,12 @@ func (s *Service) refreshSectionWithCards(ctx context.Context, o kernel.OwnerID,
 	// Separate DB baseline obs.baseTok from file CAS expectedFile: a 1A
 	// missing-file rebuild uses expectedFile == "" even when obs.baseTok != "".
 	expectedFile := ""
+	expectedNodeID := ""
 	if obs.exists {
 		expectedFile = obs.curTok
+		expectedNodeID = obs.curNodeID
 	}
-	if err := s.publishSummary(ctx, o, scopeID, sumPath, []byte(rendered), expectedFile, obs.baseTok, expectedEpoch); err != nil {
+	if err := s.publishSummary(ctx, o, scopeID, sumPath, []byte(rendered), expectedFile, expectedNodeID, obs.baseTok, expectedEpoch); err != nil {
 		return false, err
 	}
 	return false, nil
@@ -680,4 +769,90 @@ func (s *Service) verifyEpoch(ctx context.Context, o kernel.OwnerID, scopeID str
 		}
 		return nil
 	})
+}
+
+func pendingMapOf(cands map[string]handedCandidate) map[string]domain.PendingSummaryPublish {
+	out := make(map[string]domain.PendingSummaryPublish, len(cands))
+	for k, c := range cands {
+		out[k] = c.pending
+	}
+	return out
+}
+
+// clearPendingForDrainFreeze clears conflicting pending_publish_json rows,
+// handed_edits_json entries, active maintenance slots, and side-table metadata
+// under LockScope while strictly preserving on-disk summary.md and prior
+// LastTokens/LastGeneratedSummaries baselines. Revoked active runs are
+// cancelled after LockScope commits.
+func (s *Service) clearPendingForDrainFreeze(ctx context.Context, o kernel.OwnerID, scopeID string, expectedEpoch int64, targets map[string]domain.PendingSummaryPublish, reason string) error {
+	var (
+		prevLib    kernel.RunID
+		prevGarden kernel.RunID
+	)
+	now := s.d.Clock.Now().UTC()
+	if err := s.inActiveScope(ctx, o, scopeID, expectedEpoch, func(txCtx context.Context, _ store.Tx, r Repos, st domain.MemoryState) error {
+		prevLib, prevGarden = "", ""
+		if len(st.PendingPublish) == 0 && len(st.HandedEdits) == 0 && st.ActiveRunID == "" {
+			return nil
+		}
+		gs, err := r.V2.GetGardenState(o, scopeID, expectedEpoch)
+		if err != nil {
+			return err
+		}
+		prevLib = st.ActiveRunID
+		prevGarden = gs.ActiveRunID
+		return clearPendingInTx(txCtx, r, o, scopeID, st, gs, targets, reason, now, s.d.Log)
+	}); err != nil {
+		return err
+	}
+	s.cancelRun(ctx, o, prevLib)
+	if prevGarden != prevLib {
+		s.cancelRun(ctx, o, prevGarden)
+	}
+	return nil
+}
+
+func clearPendingInTx(txCtx context.Context, r Repos, o kernel.OwnerID, scopeID string, st domain.MemoryState, gs domain.GardenState, targets map[string]domain.PendingSummaryPublish, reason string, now time.Time, log *slog.Logger) error {
+	nextPending := maps.Clone(st.PendingPublish)
+	nextHanded := maps.Clone(st.HandedEdits)
+	cleared := false
+	for rel, expect := range targets {
+		cur, ok := nextPending[rel]
+		if !ok || cur != expect {
+			continue
+		}
+		delete(nextPending, rel)
+		if nextHanded != nil {
+			delete(nextHanded, rel)
+		}
+		if err := r.V2.DeleteSummaryPublishMeta(o, scopeID, rel); err != nil {
+			return err
+		}
+		cleared = true
+		if log != nil {
+			log.WarnContext(txCtx, "memory: cleared conflicting pending summary publish without overwriting disk",
+				"owner", o, "scope", scopeID, "path", rel, "epoch", st.ResetEpoch, "reason", reason)
+		}
+	}
+	if !cleared {
+		return nil
+	}
+	if err := r.V2.SaveSummaryState(o, scopeID, st.ResetEpoch, domain.SummaryStatePatch{
+		Pending: nextPending,
+		Handed:  nextHanded,
+	}); err != nil {
+		return err
+	}
+	if st.ActiveRunID != "" {
+		if _, err := r.V2.ReleaseActiveRun(o, scopeID, st.ActiveRunID, now); err != nil {
+			return err
+		}
+	}
+	if gs.ActiveRunID != "" {
+		gs.ActiveRunID = ""
+		if err := r.V2.SaveGardenState(o, scopeID, st.ResetEpoch, gs, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }

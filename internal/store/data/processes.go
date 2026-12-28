@@ -13,9 +13,12 @@ import (
 // past its expiry, marked dead or deleted counts as dead.
 type Processes struct{ e store.Engine }
 
-// Register inserts the liveness row of a new identity.
+// Register inserts the liveness row of a new identity, idempotently updating
+// expires_at if a prior Register commit succeeded after an ambiguous error
+// (no lease can exist for holder until Register completes and marks it live).
 func (p Processes) Register(tx query.Q, holder string, ttl time.Duration) error {
-	_, err := tx.Exec(`INSERT INTO store_processes (holder, expires_at) VALUES (?, `+plusSQL(p.e)+`)`,
+	_, err := tx.Exec(`INSERT INTO store_processes (holder, expires_at) VALUES (?, `+plusSQL(p.e)+`)
+		ON CONFLICT (holder) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
 		holder, micros(ttl))
 	return err
 }

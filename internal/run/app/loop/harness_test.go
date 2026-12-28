@@ -12,15 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
-
-	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
@@ -29,6 +26,7 @@ import (
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -56,16 +54,15 @@ type harness struct {
 	ports      func(*app.Ports)
 	// db wraps the store the loop writes through, to fail or observe its
 	// Txs.
-	db            func(app.Transactor) app.Transactor
-	contrib       []inject.Contributor
-	epochContrib  []inject.EpochContributor
-	rebake        domain.RebakePolicy
-	onPrefixDrift func(app.PrefixDrift)
-	pathPolicy    toolrt.PathPolicyResolver
-	catalog       app.LiveCatalog
-	cloudSpace    app.CloudSpace
-	system        string
-	clock         kernel.Clock
+	db              func(store.Transactor) store.Transactor
+	epochContrib    []app.EpochContributor
+	runScopeContrib []app.RunScopeContributor
+	rebake          domain.RebakePolicy
+	onPrefixDrift   func(app.PrefixDrift)
+	catalog         app.LiveCatalog
+	cloudSpace      app.CloudSpace
+	system          string
+	clock           kernel.Clock
 	// log, when set, receives the driver's log; the default logger otherwise.
 	log *slog.Logger
 	// spec, when set, adjusts each attempt's spec.
@@ -129,7 +126,7 @@ func harnessOnMem(t *testing.T, m *mem, turns ...turn) *harness {
 		traits:    map[string]tool.Traits{},
 		allTraits: map[string]tool.Traits{},
 		run:       map[string]toolFunc{}, clock: logicalclock.New(time.Unix(1000, 0))}
-	h.mem.Seed(msg.Node{ID: "u0", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("hello")})
+	h.mem.Seed(msg.Node{ID: "u0", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("hello")})
 	return h
 }
 
@@ -142,7 +139,7 @@ func (h *harness) toolWithDesc(name, desc string, tr tool.Traits, fn toolFunc) {
 	if tr.ConcurrentSafe == tool.Unset {
 		h.t.Fatalf("tool %s registered without ConcurrentSafe", name)
 	}
-	snap, err := toolrt.SnapshotOf(&schema.ToolInfo{Name: name, Desc: desc}, tr.CompatVersion)
+	snap, err := toolrt.SnapshotOf(&llm.ToolInfo{Name: name, Desc: desc}, tr.CompatVersion)
 	if err != nil {
 		h.t.Fatalf("SnapshotOf(%s): %v", name, err)
 	}
@@ -168,7 +165,7 @@ func (h *harness) removeTool(name string) {
 
 func reply(text string) toolFunc {
 	return func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: text}}}}, nil
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: text}}}}, nil
 	}
 }
 
@@ -285,9 +282,10 @@ func (h *harness) driver() *app.Driver {
 		}
 	}
 	next := func() kernel.NodeID { return kernel.NodeID(fmt.Sprintf("n%d", h.ids.Add(1))) }
-	return app.NewDriver(p, h.stores(), h.contrib, h.exec, app.Options{NewNodeID: next, Clock: h.clock, Registry: h.mem.d.Registry,
-		Batches: h.batches, EpochContributors: h.epochContrib, RebakePolicy: h.rebake, OnPrefixDrift: onDrift, Log: h.log,
-		PathPolicy: h.pathPolicy, Tracer: h.tracer, Metrics: h.metrics})
+	return app.NewDriver(p, h.stores(), h.exec, app.Options{NewNodeID: next, Clock: h.clock, Registry: h.mem.d.Registry,
+		Batches: h.batches, EpochContributors: h.epochContrib, RunScopeContributors: h.runScopeContrib,
+		RebakePolicy: h.rebake, OnPrefixDrift: onDrift, Log: h.log,
+		Tracer: h.tracer, Metrics: h.metrics})
 }
 
 // drive runs one attempt under a new gen of the branch lease.

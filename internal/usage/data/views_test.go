@@ -1,6 +1,7 @@
 package data_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/usage/app"
+	usagedata "github.com/mochyai/mochy/internal/usage/data"
 	"github.com/mochyai/mochy/internal/usage/domain"
 )
 
@@ -206,5 +208,60 @@ func testSiteHourly(t *testing.T, db store.DB) {
 		if r.Owner == "o-site-a" || r.Owner == "o-site-b" {
 			t.Fatalf("next hour has %+v; want none of these owners", r)
 		}
+	}
+}
+
+type retryTwiceReadDB struct {
+	store.DB
+}
+
+func (d retryTwiceReadDB) Read(ctx context.Context, fn func(context.Context, store.Snapshot) error) error {
+	return d.DB.Read(ctx, func(ctx context.Context, sn store.Snapshot) error {
+		if err := fn(ctx, sn); err != nil {
+			return err
+		}
+		return fn(ctx, sn)
+	})
+}
+
+// Views closures must reset outer slices/structs at the start of every
+// store.DB.Read attempt so a retried read never duplicates rows.
+func testViewsResetOnReadRetry(t *testing.T, db store.DB) {
+	u := wire(db)
+	ctx := t.Context()
+	ref := acquire(t, db, "retry-read/lease")
+	a := runAttr("o-retry-read", ref, "rr-retry-run", "rr-retry-run", "")
+	a.TreeID = "rr-retry-tree"
+	must(t, "begin", u.begin.Do(ctx, app.BeginInput{RequestID: "rr-retry-1", Lease: ref, Attribution: a}))
+	must(t, "finish", u.finish.Do(ctx, app.FinishInput{RequestID: "rr-retry-1", Usage: known(7, 3)}))
+
+	retrying := usagedata.New(retryTwiceReadDB{DB: db})
+	hour := hourly(t, u.st, "o-retry-read")[0].Hour
+
+	hRows, err := retrying.OwnerHourly(ctx, "o-retry-read", hour, hour.Add(time.Hour))
+	must(t, "OwnerHourly", err)
+	if len(hRows) != 1 || hRows[0].Tokens.Input != 7 {
+		t.Fatalf("OwnerHourly on retried read = %+v, want 1 non-duplicated row", hRows)
+	}
+	tRows, err := retrying.Tree(ctx, "o-retry-read", "rr-retry-tree")
+	must(t, "Tree", err)
+	if len(tRows) != 1 || tRows[0].Tokens.Input != 7 {
+		t.Fatalf("Tree on retried read = %+v, want 1 non-duplicated row", tRows)
+	}
+	sRows, err := retrying.SiteHourly(ctx, hour, hour.Add(time.Hour))
+	must(t, "SiteHourly", err)
+	matched := 0
+	for _, r := range sRows {
+		if r.Owner == "o-retry-read" {
+			matched++
+		}
+	}
+	if matched != 1 {
+		t.Fatalf("SiteHourly matched %d rows for o-retry-read, want 1", matched)
+	}
+	reqs, _, err := retrying.Requests(ctx, "o-retry-read", app.Filter{From: t0.Add(-time.Hour), To: t0.Add(time.Hour)}, app.Cursor{}, 10)
+	must(t, "Requests", err)
+	if len(reqs) != 1 || reqs[0].ID != "rr-retry-1" {
+		t.Fatalf("Requests on retried read = %+v, want 1 non-duplicated row", reqs)
 	}
 }

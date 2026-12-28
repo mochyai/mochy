@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
@@ -70,16 +71,10 @@ var statusOf = []struct {
 	{app.ErrInvalid, http.StatusBadRequest, "invalid"},
 }
 
-type errorBody struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
 type probeErrorBody struct {
-	Code    string           `json:"code"`
-	Message string           `json:"message"`
-	Kind    domain.ProbeKind `json:"kind"`
-	Status  int              `json:"status,omitempty"`
+	httpkit.ErrorBody
+	Kind   domain.ProbeKind `json:"kind"`
+	Status int              `json:"status,omitempty"`
 }
 
 // writeError answers err. Mapped errors carry their message; an upstream
@@ -87,20 +82,26 @@ type probeErrorBody struct {
 func writeError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
 	for _, m := range statusOf {
 		if errors.Is(err, m.err) {
-			writeJSON(w, m.status, errorBody{Code: m.code, Message: err.Error()})
+			httpkit.WriteError(w, m.status, m.code, err.Error())
 			return
 		}
 	}
 	if up := (*domain.ProbeError)(nil); errors.As(err, &up) {
+		msg := up.Error()
+		if strings.TrimSpace(msg) == "" {
+			msg = http.StatusText(http.StatusBadGateway)
+		}
 		writeJSON(w, http.StatusBadGateway, probeErrorBody{
-			Code: "upstream_" + string(up.Kind), Message: up.Error(), Kind: up.Kind, Status: up.Status,
+			ErrorBody: httpkit.ErrorBody{Code: "upstream_" + string(up.Kind), Message: msg},
+			Kind:      up.Kind,
+			Status:    up.Status,
 		})
 		return
 	}
 	if log != nil && r != nil {
 		log.ErrorContext(r.Context(), "model: request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 	}
-	writeJSON(w, http.StatusInternalServerError, errorBody{Code: "internal", Message: "internal error"})
+	httpkit.WriteError(w, http.StatusInternalServerError, "internal", "internal error")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

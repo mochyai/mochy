@@ -12,6 +12,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
@@ -191,10 +192,10 @@ func (c *Catalog) detach(ctx context.Context, inv toolrt.Invocation, needsWorld 
 			if ctx.Err() != nil {
 				return toolrt.Outcome{}, context.Cause(ctx)
 			}
-			return settle(ctx, err)
+			return toolbase.Settle(ctx, err)
 		}
 	}
-	bg := startsInBackground(tool.ToolName(inv.Name)) && domain.AsksBackground(inv.Args)
+	bg := toolbase.StartsInBackground(tool.ToolName(inv.Name)) && domain.AsksBackground(inv.Args)
 	sw := &switchEmitter{cur: inv.Emit}
 	var lc *leaseCell
 	if inv.Lease != nil {
@@ -257,7 +258,7 @@ func (c *Catalog) moved(inv toolrt.Invocation, d *detached, how domain.BgEntry) 
 	c.local.put(inv.Exec, d)
 	h := domain.AwaitHandle{Tool: inv.Name, Local: true}
 	def, receipt := domain.BackgroundDeferred(inv.Exec, inv.Pos, h, how)
-	return toolrt.Outcome{Result: textResult(receipt), Deferred: &def}, nil
+	return toolrt.Outcome{Result: toolbase.TextResult(receipt), Deferred: &def}, nil
 }
 
 // awaitLocal waits for the in-process call of sc.Exec. A stop
@@ -282,13 +283,13 @@ func (c *Catalog) awaitLocal(ctx context.Context, sc toolrt.AwaitScope, emit too
 	case <-d.done:
 	case <-ctx.Done():
 		d.cancel(context.Cause(ctx))
-		if !stopped(ctx) {
+		if !toolbase.Stopped(ctx) {
 			return toolrt.Outcome{}, context.Cause(ctx)
 		}
 		<-d.done
 	}
 	if d.err != nil {
-		return errorOutcome(d.err), nil
+		return toolbase.ErrorOutcome(d.err), nil
 	}
 	return d.o, nil
 }

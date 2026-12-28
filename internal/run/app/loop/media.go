@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
@@ -41,14 +40,14 @@ type ContextState struct {
 // as the result node's parts, in order. An image the tool already stored
 // keeps its key; inline bytes go through Attachments, idempotent per exec
 // and part. An image that is neither is dropped: history holds keys only.
-func (a *attempt) resultMedia(ctx context.Context, exec string, r *schema.ToolResult) (wire.Parts, error) {
+func (a *attempt) resultMedia(ctx context.Context, exec string, r *llm.ToolResult) (wire.Parts, error) {
 	if r == nil {
 		return nil, nil
 	}
 	var out wire.Parts
 	for i, p := range r.Parts {
 		switch {
-		case p.Type == schema.ToolPartTypeImage && p.Image != nil:
+		case p.Type == llm.ToolPartTypeImage && p.Image != nil:
 			img := p.Image.MessagePartCommon
 			var key string
 			switch k, ok := msg.ToolBlobKey(p); {
@@ -65,7 +64,7 @@ func (a *attempt) resultMedia(ctx context.Context, exec string, r *schema.ToolRe
 				continue
 			}
 			out = append(out, wire.Image{Key: key, Mime: img.MIMEType, SourceRef: msg.ToolSourceRef(p)})
-		case p.Type == schema.ToolPartTypeFile && p.File != nil:
+		case p.Type == llm.ToolPartTypeFile && p.File != nil:
 			f, ok := msg.ToolFileMeta(p)
 			if !ok {
 				a.d.log.Warn("tool file is not stored; dropped", "run", a.spec.Run, "exec", exec)
@@ -107,7 +106,7 @@ func shownImages(n wire.Node, origin func(resourceuri.AttachmentRef) (string, bo
 // resultMetadata is the tool_result_metadata event of result node n, the
 // display-only data a client shows with the result: n's display with its
 // call's id, and its images (shownImages). A node with neither has none
-// (nil); a display that is not an object is an error.
+// (nil); a display that is not a JSON object (including JSON null) is an error.
 func resultMetadata(n wire.Node, origin func(resourceuri.AttachmentRef) (string, bool)) (*runevent.Event, error) {
 	images := shownImages(n, origin)
 	if len(n.Display) == 0 && len(images) == 0 {
@@ -115,6 +114,10 @@ func resultMetadata(n wire.Node, origin func(resourceuri.AttachmentRef) (string,
 	}
 	var m runevent.ToolResultMetadata
 	if len(n.Display) > 0 {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(n.Display, &obj); err != nil || obj == nil {
+			return nil, fmt.Errorf("tool result display is not an object: %v", err)
+		}
 		if err := json.Unmarshal(n.Display, &m); err != nil {
 			return nil, fmt.Errorf("tool result display is not an object: %w", err)
 		}
@@ -186,22 +189,22 @@ func roundMediaEvents(n wire.Node) ([]runevent.Event, error) {
 // oneBody gives a reply with output parts one body: a provider that sends
 // the text both as Content and as a text part sends it once, as the part;
 // Content without a text part becomes the first part (model row 62).
-func oneBody(m *schema.Message) {
+func oneBody(m *llm.Message) {
 	if len(m.AssistantGenMultiContent) == 0 || m.Content == "" {
 		return
 	}
 	if partText(m) == "" {
-		m.AssistantGenMultiContent = append([]schema.MessageOutputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: m.Content}}, m.AssistantGenMultiContent...)
+		m.AssistantGenMultiContent = append([]llm.MessageOutputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: m.Content}}, m.AssistantGenMultiContent...)
 	}
 	m.Content = ""
 }
 
 // partText joins the text parts of a reply.
-func partText(m *schema.Message) string {
+func partText(m *llm.Message) string {
 	var b strings.Builder
 	for _, p := range m.AssistantGenMultiContent {
-		if p.Type == schema.ChatMessagePartTypeText {
+		if p.Type == llm.ChatMessagePartTypeText {
 			b.WriteString(p.Text)
 		}
 	}
@@ -211,11 +214,11 @@ func partText(m *schema.Message) string {
 // storeMedia replaces inline model images with blob keys using keyPrefix
 // for idempotency keys (e.g. M1, M2, or M1/fallback), outside the Tx and before
 // it so history never stores raw image bytes.
-func (a *attempt) storeMedia(ctx context.Context, keyPrefix string, m *schema.Message) error {
+func (a *attempt) storeMedia(ctx context.Context, keyPrefix string, m *llm.Message) error {
 	if len(m.AssistantGenMultiContent) == 0 {
 		return nil
 	}
-	parts := append([]schema.MessageOutputPart(nil), m.AssistantGenMultiContent...)
+	parts := append([]llm.MessageOutputPart(nil), m.AssistantGenMultiContent...)
 	for i, p := range parts {
 		if p.Image == nil || p.Image.Base64Data == nil {
 			continue
@@ -240,18 +243,18 @@ func (a *attempt) putBase64(ctx context.Context, idem, mime, data string) (strin
 // reuseStoredMedia replaces inline base64 images in dst with blob keys already
 // stored while preparing Keep/Remnant, avoiding duplicate orphan blob uploads
 // for the concurrent-stop fallback node.
-func reuseStoredMedia(dst, keepRaw, keepStored, remRaw, remStored *schema.Message) {
+func reuseStoredMedia(dst, keepRaw, keepStored, remRaw, remStored *llm.Message) {
 	if dst == nil || len(dst.AssistantGenMultiContent) == 0 {
 		return
 	}
 	type imgKey struct{ mime, data string }
 	stored := map[imgKey]string{}
-	collect := func(raw, out *schema.Message) {
+	collect := func(raw, out *llm.Message) {
 		if raw == nil || out == nil {
 			return
 		}
-		var rawImgs []*schema.MessageOutputImage
-		var outParts []schema.MessageOutputPart
+		var rawImgs []*llm.MessageOutputImage
+		var outParts []llm.MessageOutputPart
 		for _, p := range raw.AssistantGenMultiContent {
 			if p.Image != nil {
 				rawImgs = append(rawImgs, p.Image)
@@ -273,7 +276,7 @@ func reuseStoredMedia(dst, keepRaw, keepStored, remRaw, remStored *schema.Messag
 	if len(stored) == 0 {
 		return
 	}
-	parts := append([]schema.MessageOutputPart(nil), dst.AssistantGenMultiContent...)
+	parts := append([]llm.MessageOutputPart(nil), dst.AssistantGenMultiContent...)
 	for i, p := range parts {
 		if p.Image == nil || p.Image.Base64Data == nil {
 			continue

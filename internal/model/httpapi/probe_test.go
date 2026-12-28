@@ -111,14 +111,14 @@ func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
 		probeRes: domain.ProbeResult{
 			Auth:           domain.AuthOK,
 			Models:         []domain.ChannelModel{},
-			BalanceAdapter: domain.BalanceAdapterNewAPIToken,
+			BalanceAdapter: "newapi_token",
 			Balance: &domain.ChannelBalance{
 				Kind:      domain.BalanceKeyRemaining,
 				Amount:    "37.50",
 				Currency:  "USD",
 				Limit:     &lim,
 				UsedTotal: &used,
-				Adapter:   domain.BalanceAdapterNewAPIToken,
+				Adapter:   "newapi_token",
 			},
 		},
 		balance: &domain.ChannelBalance{
@@ -126,7 +126,7 @@ func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
 			Amount:    "12.50",
 			Currency:  "USD",
 			UsedTotal: &used,
-			Adapter:   domain.BalanceAdapterLiteLLMKey,
+			Adapter:   "litellm_key",
 		},
 	}
 	s := f.services
@@ -147,7 +147,7 @@ func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
 		t.Fatalf("create = %d %s", w.Code, w.Body)
 	}
 	created := jsonOf[channelJSON](t, w)
-	if created.BalanceAdapter != domain.BalanceAdapterLiteLLMKey {
+	if created.BalanceAdapter != "litellm_key" {
 		t.Fatalf("created balance_adapter = %q", created.BalanceAdapter)
 	}
 
@@ -170,9 +170,9 @@ func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
 		t.Fatalf("draft probe = %d %s", w.Code, w.Body)
 	}
 	pr := jsonOf[probeResultJSON](t, w)
-	if pr.BalanceAdapter != domain.BalanceAdapterNewAPIToken || pr.Balance == nil ||
+	if pr.BalanceAdapter != "newapi_token" || pr.Balance == nil ||
 		pr.Balance.UsedTotal == nil || *pr.Balance.UsedTotal != 12.5 ||
-		pr.Balance.BalanceAdapter != domain.BalanceAdapterNewAPIToken {
+		pr.Balance.BalanceAdapter != "newapi_token" {
 		t.Fatalf("draft probe result = %+v", pr)
 	}
 
@@ -183,7 +183,7 @@ func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
 		t.Fatalf("saved probe = %d %s", w.Code, w.Body)
 	}
 	stored, err := f.channels.Get(t.Context(), domain.OwnerScope("own_alice"), created.ID)
-	if err != nil || stored.BalanceAdapter() != domain.BalanceAdapterNewAPIToken {
+	if err != nil || stored.BalanceAdapter() != "newapi_token" {
 		t.Fatalf("persisted adapter = %q, err = %v", stored.BalanceAdapter(), err)
 	}
 
@@ -193,7 +193,7 @@ func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
 		t.Fatalf("balance = %d %s", w.Code, w.Body)
 	}
 	bj := jsonOf[balanceJSON](t, w)
-	if bj.Kind != domain.BalanceTotalUsed || bj.UsedTotal == nil || *bj.UsedTotal != 12.5 || bj.BalanceAdapter != domain.BalanceAdapterLiteLLMKey {
+	if bj.Kind != domain.BalanceTotalUsed || bj.UsedTotal == nil || *bj.UsedTotal != 12.5 || bj.BalanceAdapter != "litellm_key" {
 		t.Fatalf("balance json = %+v", bj)
 	}
 }

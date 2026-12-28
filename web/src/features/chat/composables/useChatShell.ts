@@ -1,11 +1,10 @@
-import { recordChatActions } from '@/features/experience/actions'
-import { provideChatActions } from './chatActions'
+import { provideChatActions, wrapChatActions } from './chatActions'
 import { useConversationSync } from './useConversationSync'
 import { useConversationActivity } from './useConversationActivity'
 import { createSessionImageRefresh, provideSessionImageRefresh } from './imageRefreshContext'
 import { provideChatPagination } from './chatPaginationContext'
 import { computed, onMounted, ref, watch } from 'vue'
-import { useNavButton } from '@/shared/composables/useNavButton'
+import { useNavButton } from './useNavButton'
 import { useChat, isEphemeralConversationId } from '@/features/chat/composables/useChat'
 import { writeAppStorage, removeAppStorage } from '@/shared/lib/storage/appStorage'
 import { fetchAttachmentContent, resolveBranchAttachments } from '@/features/chat/api/chatApi'
@@ -17,7 +16,7 @@ export function useChatShell() {
   const chat = useChat()
   // The UI and the replayer share this one recorded instance; the shell's
   // descendants (queue controls, question cards) inject it.
-  const actions = recordChatActions(chat)
+  const actions = wrapChatActions(chat)
   provideChatActions(actions)
   const {
     sendMessage,

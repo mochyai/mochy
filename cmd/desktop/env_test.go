@@ -53,7 +53,7 @@ func openLocalWorld(t *testing.T, env func() localExecEnv) execenv.World {
 		t.Fatal(err)
 	}
 	owner := kernel.OwnerID("local")
-	closer, err := localMachine(filepath.Join(t.TempDir(), "exec"), env)(t.Context(), svc, owner, "install-1")
+	closer, err := localMachine(filepath.Join(t.TempDir(), "exec"), env)(t.Context(), svc, owner, "install-1", nil)
 	if err != nil {
 		t.Fatalf("localMachine: %v", err)
 	}

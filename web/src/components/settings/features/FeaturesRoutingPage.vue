@@ -38,7 +38,7 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
-import PillToggle, { type PillOption } from '@/components/chat/PillToggle.vue'
+import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import RoutingPolicySection from '../RoutingPolicySection.vue'
 
 const preferenceStore = usePreferenceStore()

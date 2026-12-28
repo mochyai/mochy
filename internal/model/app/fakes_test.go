@@ -14,6 +14,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
@@ -33,7 +34,7 @@ type fakeRoutes struct {
 	loads  int
 }
 
-func (f *fakeRoutes) Load(_ context.Context, owner kernel.OwnerID, id domain.ModelID, branch kernel.BranchID) (RouteInputs, error) {
+func (f *fakeRoutes) Load(_ context.Context, owner kernel.OwnerID, id domain.ModelID, branch kernel.BranchID) (control.RouteInputs, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.loads++

@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	memoryworker "github.com/mochyai/mochy/internal/memory/worker"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
@@ -55,17 +56,18 @@ func newFxWith(t *testing.T, db store.DB, with func(app.Deps) app.Deps, edit ...
 	}
 	f := &fx{t: t, db: db, clock: logicalclock.New(start), clouds: newClouds(), reg: workapp.NewRegistry(), cfg: cfg,
 		owner: kernel.OwnerID("o-" + uniq())}
+	f.clouds.attach(db, memorydata.Binder(db))
 	f.cloud = f.clouds.of(f.owner)
-	terminal := map[workdomain.KindName]workapp.TerminalHook{}
-	f.work = workdata.New(db, workdata.Options{Kinds: f.reg.Spec, Terminal: terminal})
+	f.work = workdata.New(db, workdata.Options{Kinds: f.reg.Spec})
 	f.queue = workapp.NewQueue(f.work, f.clock)
 	f.svc = app.New(cfg, with(f.deps()))
 	for _, k := range memoryworker.Kinds(f.svc) {
 		must(t, "register kind", f.reg.Register(k))
 	}
 	for k, h := range memoryworker.Terminal(f.svc) {
-		terminal[k] = h
+		f.work.RegisterTerminal(k, h)
 	}
+	f.work.Seal()
 	return f
 }
 
@@ -80,7 +82,7 @@ func (f *fx) peer() *fx {
 
 // deps are the service's dependencies this fixture provides.
 func (f *fx) deps() app.Deps {
-	return app.Deps{DB: f.db, Bind: memorydata.Binder(f.db), BindRead: memorydata.ReadBinder(f.db), Work: f.queue, Cloud: f.clouds, Clock: f.clock}
+	return app.Deps{DB: f.db, Bind: memorydata.Binder(f.db), BindRead: memorydata.ReadBinder(f.db), Work: f.queue, Tree: f.clouds, Clock: f.clock}
 }
 
 func (f *fx) ctx() context.Context { return context.Background() }
@@ -173,7 +175,8 @@ func (f *fx) putFile(p string, data []byte) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		f.t.Fatal(err)
 	}
-	must(f.t, "put "+p, f.clouds.Write(f.ctx(), f.owner, p, data, tok))
+	_, err = f.clouds.of(f.owner).writeTok(p, data, tok)
+	must(f.t, "put "+p, err)
 }
 
 // putCard writes c at rel in the owner's memory root.
@@ -226,6 +229,39 @@ func refreshAll(f *fx) {
 	must(f.t, "encode refresh", err)
 	if out := f.svc.Refresh(f.ctx(), workapp.AttemptInput{Payload: payload}); out.Kind != workdomain.OutcomeSucceeded {
 		f.t.Fatalf("Refresh outcome = %+v, want succeeded", out)
+	}
+}
+
+func treeWrite(ctx context.Context, tr app.FileTree, o kernel.OwnerID, p string, data []byte, expected string, epoch ...int64) error {
+	var ep int64
+	if len(epoch) > 0 {
+		ep = epoch[0]
+	}
+	_, err := tr.Write(ctx, o, p, data, expected, app.WriteFence{ScopeID: domain.DefaultScopeID, ExpectedEpoch: ep})
+	return err
+}
+
+func treeDelete(ctx context.Context, tr app.FileTree, o kernel.OwnerID, p, expected string, epoch ...int64) error {
+	var ep int64
+	if len(epoch) > 0 {
+		ep = epoch[0]
+	}
+	return tr.Delete(ctx, o, p, expected, app.WriteFence{ScopeID: domain.DefaultScopeID, ExpectedEpoch: ep})
+}
+
+// newTestLocalTree opens a LocalTree backed by localroot.Root over rootDir for
+// testing desktop file-first memory behaviors with SQLite fencing.
+func newTestLocalTree(t *testing.T, db store.DB, rootDir string) *memorydata.LocalTree {
+	t.Helper()
+	gate := app.NewLocalFenceGate(db, memorydata.ReadBinder(db))
+	r, err := localroot.Open(rootDir, "", gate)
+	must(t, "localroot.Open", err)
+	t.Cleanup(func() { _ = r.Close() })
+	return &memorydata.LocalTree{
+		DB:    db,
+		Bind:  memorydata.Binder(db),
+		ReadB: memorydata.ReadBinder(db),
+		RootH: r,
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -32,13 +32,13 @@ func TestWirePrefixMediaProjection(t *testing.T) {
 			if ff.format == domain.FormatOpenAIResponses {
 				field = "input"
 			}
-			send := func(image ...schema.MessageInputPart) string {
+			send := func(image ...llm.MessageInputPart) string {
 				t.Helper()
-				parts := []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: "describe"}}
-				raw := sendWithTools(t, n, ff.format, ff.cfg, nil, []*schema.Message{
-					schema.UserMessage("start"), schema.AssistantMessage("ready", nil),
-					{Role: schema.User, UserInputMultiContent: append(parts, image...)},
-					schema.AssistantMessage("done", nil), schema.UserMessage("continue"),
+				parts := []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeText, Text: "describe"}}
+				raw := sendWithTools(t, n, ff.format, ff.cfg, nil, []*llm.Message{
+					llm.UserMessage("start"), llm.AssistantMessage("ready", nil),
+					{Role: llm.User, UserInputMultiContent: append(parts, image...)},
+					llm.AssistantMessage("done", nil), llm.UserMessage("continue"),
 				})
 				var body map[string]json.RawMessage
 				if err := json.Unmarshal(raw, &body); err != nil {
@@ -46,9 +46,9 @@ func TestWirePrefixMediaProjection(t *testing.T) {
 				}
 				return string(body[field])
 			}
-			remote := func(url string) schema.MessageInputPart {
-				return schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{URL: &url}}}
+			remote := func(url string) llm.MessageInputPart {
+				return llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{URL: &url}}}
 			}
 			const url = "https://example.invalid/chart.png?v=1"
 			const renewed = "https://example.invalid/chart.png?v=2"

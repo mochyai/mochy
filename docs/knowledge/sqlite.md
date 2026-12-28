@@ -6,7 +6,7 @@
 
 - 事实：modernc sqlite v1.40.1 之前，ctx 恰好在某次取行（step）之后结束时，驱动会漏掉一次语句 reset。这条没 reset 的语句让池里那条连接一直停在旧的读快照上，之后这条连接上的读都看不到新提交的行。v1.34.5 上实测 1500 次里 349 次漏读。
 - 后果：表现为偶发的 “store not found”、刚写进去的行读不到。长轮询这类经常取消 ctx 的调用方最先遇到，但所有用 SQLite 的地方都会遇到。
-- 我们的处理：依赖已升到 v1.61.1（`go.mod`），Begin/BeginRead 直接把调用方的 ctx 交给驱动（`store/sqlite/engine.go`）。契约测试里专门有一条用例：ctx 在取行之后取消，后续读仍能看到新提交（`store/storetest/tx_cases.go` 的 `CancelledReadsKeepCommitsVisible`）。去掉修复时 v1.34.5 必挂，v1.40.1 及以上都通过。
+- 我们的处理：依赖已升到 v1.61.1（`go.mod`），Begin/BeginRead 直接把调用方的 ctx 交给驱动（`store/sqlite/engine.go`）。契约测试里专门有一条用例：ctx 在取行之后取消，后续读仍能看到新提交（`store/storetest/cancel_cases.go` 的 `cancelledReadsKeepCommitsVisible`，子测试名 `CancelledReadsKeepCommitsVisible`）。去掉修复时 v1.34.5 必挂，v1.40.1 及以上都通过。
 - 适用：modernc sqlite < v1.40.1。
 
 ## 绕开上面那个缺陷的两种做法都有问题

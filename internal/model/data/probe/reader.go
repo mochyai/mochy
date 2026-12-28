@@ -13,19 +13,23 @@ import (
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
-// catalogTTL is how long AiHubMix's public catalog is reused: it is the
-// same for every user and about 1MB.
+// catalogTTL is how long a preset's public enrichment catalog is reused: it is
+// shared across users and keyed by catalog URL.
 const catalogTTL = 10 * time.Minute
+
+type cachedCatalog struct {
+	entries map[string]catalogEntry
+	at      time.Time
+}
 
 // Reader implements app.ChannelReader over an egress.Sender.
 type Reader struct {
 	sender egress.Sender
 	clock  kernel.Clock
 
-	mu        sync.Mutex
-	catalog   map[string]catalogEntry
-	catalogAt time.Time
-	statuses  map[statusKey]statusEntry
+	mu       sync.Mutex
+	catalogs map[string]cachedCatalog
+	statuses map[statusKey]statusEntry
 }
 
 var _ app.ChannelReader = (*Reader)(nil)
@@ -56,7 +60,7 @@ func (r *Reader) Probe(ctx context.Context, c app.ProbeChannel) domain.ProbeResu
 			chk = r.get(ctx, c, request{url: join(base, c.Preset.Check), auth: bearer(c.Key), bound: base, keyed: true})
 		})
 	}
-	if keyed && c.HasPreset && c.Preset.Balance != "" {
+	if keyed && c.HasPreset && c.Preset.BalancePath != "" && balanceSchemas[c.Preset.BalanceSchema] != nil {
 		hasBal = true
 		wg.Go(func() { balance, bal = r.balance(ctx, c) })
 	}
@@ -85,24 +89,21 @@ func (r *Reader) Probe(ctx context.Context, c app.ProbeChannel) domain.ProbeResu
 }
 
 // listJudgesKey reports whether c's model list tells whether its key
-// works: not when the list is public (OpenRouter), nor when the channel
-// has a check for that because its list answers any key (AiHubMix).
+// works: not when the list is public (openrouter format list), nor when the
+// channel defines an explicit key check path.
 func listJudgesKey(c app.ProbeChannel, kind string) bool {
 	return kind != domain.ListOpenRouter && (!c.HasPreset || c.Preset.Check == "")
 }
 
-// listKind is how c's models are read: its known channel's way, else by
-// its first format.
+// listKind is how c's models are read: its preset's model_list, else its
+// primary format's default list kind.
 func listKind(c app.ProbeChannel) string {
 	if c.HasPreset {
 		return c.Preset.ModelList
 	}
 	if fs := c.Channel.Formats(); len(fs) > 0 {
-		switch fs[0] {
-		case domain.FormatAnthropic:
-			return domain.ListAnthropic
-		case domain.FormatGoogle:
-			return domain.ListGemini
+		if k := domain.TraitsOf(fs[0]).ModelList; k != "" {
+			return k
 		}
 	}
 	return domain.ListOpenAI

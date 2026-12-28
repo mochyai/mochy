@@ -20,6 +20,7 @@ import (
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
@@ -62,7 +63,7 @@ type link struct {
 	closes  int
 }
 
-func (l *link) open(_ context.Context, svc *machineapp.Service, owner kernel.OwnerID, install string) (io.Closer, error) {
+func (l *link) open(_ context.Context, svc *machineapp.Service, owner kernel.OwnerID, install string, _ *localroot.Root) (io.Closer, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if svc == nil {
@@ -225,7 +226,7 @@ func TestAssembleDesktop(t *testing.T) {
 		for _, c := range []struct {
 			name  string
 			local *identity.External
-			open  func(context.Context, *machineapp.Service, kernel.OwnerID, string) (io.Closer, error)
+			open  func(context.Context, *machineapp.Service, kernel.OwnerID, string, *localroot.Root) (io.Closer, error)
 		}{
 			{"no local machine", &ext, nil},
 			{"identity without local subject", nil, l.open},
@@ -271,7 +272,7 @@ func TestDesktopStartInterruptedDuringConnect(t *testing.T) {
 		ctx, drain := context.WithCancel(t.Context())
 		defer drain()
 		entered := make(chan struct{})
-		open := func(ctx context.Context, _ *machineapp.Service, _ kernel.OwnerID, _ string) (io.Closer, error) {
+		open := func(ctx context.Context, _ *machineapp.Service, _ kernel.OwnerID, _ string, _ *localroot.Root) (io.Closer, error) {
 			close(entered)
 			<-ctx.Done()
 			return nil, ctx.Err()

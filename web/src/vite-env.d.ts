@@ -20,3 +20,9 @@ declare module 'markdown-it/lib/rules_inline/image.mjs' {
   const image: RuleInline
   export default image
 }
+
+// Virtual module provided by devRoutesPlugin in vite.config.ts (empty array in production builds).
+declare module 'virtual:dev-routes' {
+  import type { RouteRecordRaw } from 'vue-router'
+  export const devRoutes: RouteRecordRaw[]
+}

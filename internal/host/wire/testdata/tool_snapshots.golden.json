@@ -1,0 +1,983 @@
+[
+  {
+    "hash": "943e3dbad8e70d4c01ea274e1c12861c471bcd3cbd92775bd5e3b6ad4b325a66",
+    "name": "Agent",
+    "desc": "Delegate a self-contained task to a sub-agent. A sub-agent is a full agent running in its own conversation, with your tools. Each run returns its last message when it stops. Use SendMessage to continue an existing session.\n\nWhen to use it:\n- A task with a clear boundary that can be done and checked on its own: exploring or researching part of a codebase, an independent implementation step, reviewing or verifying finished work with fresh eyes.\n- Several independent tasks: call Agent several times in one response and they run in parallel.\n- Keeping your context small: large searches and file dumps stay in the sub-agent's conversation and you receive only its conclusion.\nDo not delegate steps you can finish in one or two tool calls, or work that needs constant back-and-forth with you.\n\nWriting the prompt: unless fork is true, the sub-agent sees nothing of this conversation. State the goal, the background and paths it needs, the constraints, and what its final message must contain.\n\nOptions:\n- agent_id: run as one of the user's saved agents listed in the conversation context. Omit it to run with your own configuration.\n- fork: true continues this conversation on a new branch, up to the turn that delegates, with your configuration (cannot be combined with agent_id). Use it when the task needs context that is costly to restate.\n- run_in_background: true returns at once with a task id and lets you keep working; the sub-agent's result arrives as a notification when it finishes. Without it, a sub-agent still running after 2 minutes moves to the background the same way.\n\nThe result reports the sub-agent's status (completed, max_iterations, cancelled or error), its session_id, its environment_id, and, once both it and you work in an environment, whether they are the same one (same_environment). Sub-agents nest at most 3 levels deep.\n\nForeground waits only for this call's first run: its result is returned once through the tool. Later runs, including automatic wakes and user continuations, report to the original parent session when they stop. Starting a later run updates task status without sending a notification. Use session_id to recognize the same sub-agent across runs; run_id identifies one run. Status describes that run only. When background_work_pending is true, the result may be interim and later reports will follow. Background work continues after a run stops.\n\nA task receipt means running, not success. Continue independent work, or end your turn when nothing else can be done; completion notifications will resume the conversation. Prefer those notifications over polling. Use TaskStop to cancel.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "description": "ID of a saved agent to run as. Omit to use your own configuration.",
+          "type": "string"
+        },
+        "description": {
+          "description": "A short (3-6 word) title for the task, shown as the sub-agent conversation's title. Required for a new sub-agent.",
+          "type": "string"
+        },
+        "fork": {
+          "description": "Continue this conversation on a new branch instead of starting an empty one.",
+          "type": "boolean"
+        },
+        "prompt": {
+          "description": "The complete task for the sub-agent, including any background it needs.",
+          "type": "string"
+        },
+        "run_in_background": {
+          "description": "Start in the background immediately.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "description",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "aa44f38ec49aa40f5835a4a2052620967ee0738ad356f7666997d642c6c655cd",
+    "name": "AskUserQuestion",
+    "desc": "Use this tool when you need to ask the user questions during execution. This allows you to:\n1. Gather user preferences or requirements\n2. Clarify ambiguous instructions\n3. Get decisions on implementation choices as you work\n4. Offer choices to the user about what direction to take.\n\nUsage notes:\n- Users will always be able to select \"Other\" to provide custom text input\n- Use multiSelect: true to allow multiple answers to be selected for a question\n- If you recommend a specific option, make that the first option in the list and add \"(Recommended)\" at the end of the label\n- The question waits as long as the user is looking at it. If they are away for 30s before starting to answer (or 30m after starting), it closes with no answer and you continue on your own judgment",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "questions": {
+          "description": "Questions to ask the user (1-4 questions)",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "header": {
+                "description": "Very short label displayed as a chip/tag (max 12 chars). Examples: \"Auth method\", \"Library\", \"Approach\".",
+                "type": "string"
+              },
+              "multiSelect": {
+                "description": "Set to true to allow the user to select multiple options instead of just one.",
+                "type": "boolean"
+              },
+              "options": {
+                "description": "The available choices for this question. Must have 2-4 options. Each option should be a distinct and mutually exclusive choice (unless multiSelect is enabled). There should be no 'Other' option, that will be provided automatically.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "description": {
+                      "description": "Explanation of what this option means or what will happen if chosen. Useful for providing context about trade-offs or implications.",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "The display text for this option that the user will see and select. Should be concise (1-5 words) and clearly describe the choice.",
+                      "type": "string"
+                    },
+                    "preview": {
+                      "description": "Optional preview content rendered when this option is focused. Use for mockups or code snippets the user needs to compare.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "description",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 4,
+                "minItems": 2,
+                "type": "array"
+              },
+              "question": {
+                "description": "The complete question to ask the user. Should be clear and specific and end with a question mark.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "header",
+              "multiSelect",
+              "options",
+              "question"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "questions"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "fc29aa9148d540bc6fe05796ca3d985674d2e0988f43bd7d62b47bb90b96a770",
+    "name": "Copy",
+    "desc": "Copy files or directories within or between the active environment and File Space (space:/), or copy conversation attachments to either destination. Copying between attachments and space:/ needs no machine.\nSkips files that match in size and SHA-256. Returns counts of new, updated, unchanged and failed files.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "dest": {
+          "description": "Destination path in the active environment or space:/\u003cpath\u003e.",
+          "type": "string"
+        },
+        "run_in_background": {
+          "description": "Start in the background immediately. Use for large transfers.",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "Source path in the active environment, space:/\u003cpath\u003e, or attachment:/\u003cnode_id\u003e/\u003cn\u003e.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dest",
+        "source"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "ce0fa72d088a2e334ef0af3f4d51b2d23005196ea7b10d0c55d014a60347df69",
+    "name": "Delete",
+    "desc": "Deletes a file from the active environment or File Space.\n\nUsage:\n- For a single file, a Read, Edit, or Write of the file must remain in the current context. If the file changed since then, Delete fails; Read it again first.\n- To delete a directory, use recursive: true on a space:/ path. Files referenced by conversations require user confirmation in File Space.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "file_path": {
+          "description": "Absolute path in the active environment or a space:/ path.",
+          "type": "string"
+        },
+        "recursive": {
+          "description": "Delete a space:/ directory and its contents (default false; space:/ only).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "file_path"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "47e05f04bfda5efdd3d708ce6b782998fce64ac318f297c163d95652f7099ce8",
+    "name": "Edit",
+    "desc": "Perform exact string replacements in a file in the active environment or File Space.\n- Prefer reading a file first when you are unsure of its exact text; if you already have a baseline in context and the file changed on disk since then, the edit still applies when old_string matches, and the result shows the external changes.\n- When editing text from Read tool output, ensure you preserve the exact indentation (tabs/spaces) as it appears AFTER the line number prefix. The line number prefix format is: line number + tab. Everything after that is the actual file content to match. Never include any part of the line number prefix in the old_string or new_string.\n- The edit will FAIL if old_string is not unique in the file. Either provide a larger string with more surrounding context to make it unique or use replace_all to change every instance of old_string.\n- Use replace_all for renaming variables or replacing all occurrences of a string.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "file_path": {
+          "description": "Absolute path in the active environment or a space:/ path to the file to modify.",
+          "type": "string"
+        },
+        "new_string": {
+          "description": "The replacement text (must differ from old_string)",
+          "type": "string"
+        },
+        "old_string": {
+          "description": "The text to replace",
+          "type": "string"
+        },
+        "replace_all": {
+          "description": "Replace all occurrences (default false)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "file_path",
+        "new_string",
+        "old_string"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "6117cc8c44dbe903a66bf88401afed007f842828f45f00c1d839989f692396e4",
+    "name": "Environment",
+    "desc": "List paired user machines or switch the active execution environment. Reuse the current environment unless the user asks for another.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "list inspects the current (or predicted default) target and paired user machines. switch selects a user_machine (may ask the user for approval).",
+          "enum": [
+            "list",
+            "switch"
+          ],
+          "type": "string"
+        },
+        "environment_id": {
+          "description": "Environment ID from list. Required for switch; optional for list to inspect one environment.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "c2347dfa9b57b6408c7ad4aa6c80f8d2617bedec336fd09a007189f1e737c7ab",
+    "name": "FileDownloadLink",
+    "desc": "Generate a temporary download URL for a file in space:/. Returns url and expires_in (lifetime in seconds).",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Path of the file in space:/ (e.g. space:/docs/report.pdf).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "4b10feef09ed95122044f3c42a1833454285490deef1003b903686508e4f5a31",
+    "name": "FileInfo",
+    "desc": "Get a file's size in bytes and content type, plus its ID and modification time when available. Use Tree or Glob for directories.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Path of the file in space:/ (e.g. space:/docs/report.pdf).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "8c9e24c25233497fbd0fc7500bb48ea712c02a7f01699d897959418af003d56e",
+    "name": "Glob",
+    "desc": "Fast file pattern matching tool that works with any codebase size.\n- Supports glob patterns like \"**/*.js\" or \"src/**/*.ts\"\n- Supports File Space paths (e.g. path=\"space:/\" or \"space:/folder\") without starting a machine; prefer Tree to inspect folder hierarchy\n- Returns matching file paths sorted by modification time\n- Use this tool when you need to find files by name patterns\n- When you are doing an open ended search that may require multiple rounds of globbing and grepping, use the Agent tool instead",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Directory in the active environment or File Space (space:/) to search in. Omit to use the current working directory (do not pass \"null\" or \"undefined\").",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "The glob pattern to match files against",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "9bab948c7f6f4157facdfc9a7e43c7fecc5b9cfd61674f990f6d19c907f8f580",
+    "name": "Grep",
+    "desc": "A powerful search tool built on ripgrep\n\n  Usage:\n  - Prefer this tool over `grep` or `rg` in the shell for content searches. The Grep tool has been optimized for correct permissions and access.\n  - Supports full regex syntax (e.g., \"log.*Error\", \"function\\s+\\w+\")\n  - Filter files with glob parameter (e.g., \"*.js\", \"**/*.tsx\") or type parameter (e.g., \"js\", \"py\", \"rust\")\n  - Output modes: \"content\" shows matching lines, \"files_with_matches\" shows only file paths (default), \"count\" shows match counts\n  - Pattern syntax: Uses ripgrep (not grep) - literal braces need escaping (use `interface\\{\\}` to find `interface{}` in Go code)\n  - Multiline matching: By default patterns match within single lines only. For cross-line patterns like `struct \\{[\\s\\S]*?field`, use `multiline: true`\n",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "-A": {
+          "description": "Number of lines to show after each match (rg -A). Requires output_mode: \"content\", ignored otherwise.",
+          "type": "integer"
+        },
+        "-B": {
+          "description": "Number of lines to show before each match (rg -B). Requires output_mode: \"content\", ignored otherwise.",
+          "type": "integer"
+        },
+        "-C": {
+          "description": "Alias for context.",
+          "type": "integer"
+        },
+        "-i": {
+          "description": "Case insensitive search (rg -i)",
+          "type": "boolean"
+        },
+        "-n": {
+          "description": "Show line numbers in output (rg -n). Requires output_mode: \"content\", ignored otherwise. Defaults to true.",
+          "type": "boolean"
+        },
+        "context": {
+          "description": "Number of lines to show before and after each match (rg -C). Requires output_mode: \"content\", ignored otherwise.",
+          "type": "integer"
+        },
+        "glob": {
+          "description": "Glob pattern to filter files (e.g. \"*.js\", \"*.{ts,tsx}\") - maps to rg --glob",
+          "type": "string"
+        },
+        "head_limit": {
+          "description": "Limit output to first N lines/entries, equivalent to \"| head -N\". Works across all output modes: content (limits output lines), files_with_matches (limits file paths), count (limits count entries). Defaults to 250 when unspecified. Pass 0 for unlimited (use sparingly -- large result sets waste context).",
+          "type": "integer"
+        },
+        "multiline": {
+          "description": "Enable multiline mode where . matches newlines and patterns can span lines (rg -U --multiline-dotall). Default: false.",
+          "type": "boolean"
+        },
+        "offset": {
+          "description": "Skip first N lines/entries before applying head_limit, equivalent to \"| tail -n +N | head -N\". Works across all output modes. Defaults to 0.",
+          "type": "integer"
+        },
+        "output_mode": {
+          "description": "Output mode: \"content\" shows matching lines (supports -A/-B/-C context, -n line numbers, head_limit), \"files_with_matches\" shows file paths (supports head_limit), \"count\" shows match counts (supports head_limit). Defaults to \"files_with_matches\".",
+          "enum": [
+            "content",
+            "files_with_matches",
+            "count"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "description": "File or directory in the active environment (rg PATH), or a text attachment:/\u003cnode_id\u003e/\u003cn\u003e handle (such as an uploaded log/table/text file or a saved tool result). Defaults to the current working directory. Does not accept space:/ paths.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "The regular expression pattern to search for in file contents",
+          "type": "string"
+        },
+        "type": {
+          "description": "File type to search (rg --type). Common types: js, py, rust, go, java, etc. More efficient than include for standard file types.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "a3805586185bbfcb6a8a94fc775cf71ca39a74fa79f3b88086a8e85598deb4cf",
+    "name": "ListSessions",
+    "desc": "List session summaries. Recent mode returns all pinned sessions and prioritizes active sessions among the remaining recent sessions. Use history mode and its cursor for older sessions. Use ReadSession for messages and progress. Quote session titles as written.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Pagination cursor from history mode.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Number of sessions (1–50, default 10).",
+          "type": "integer"
+        },
+        "mode": {
+          "description": "Defaults to recent.",
+          "enum": [
+            "recent",
+            "history"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "b366f56ca4bf104070dcb5ebe415eaa0ac01dafe4ef0c8e3f988168781dd9810",
+    "name": "Monitor",
+    "desc": "Creates a persistent monitor that wakes this conversation later without user input. Returns task_id; stop with TaskStop(task_id). Monitors survive restarts and context compaction — after compaction or when unsure if one exists, call MonitorList first to avoid duplicates. When it fires, continue the task within what the user already asked for.\n\nScheduled monitors (give at most one of interval_ms, at, cron):\n- Use at for a single time, interval_ms for fixed spacing, or cron for wall-clock times in the user's time zone. Before at, run `date` (you cannot see current time) and pass a future RFC 3339 timestamp with UTC offset, never relative text; for short delays add a few seconds for call latency. Check next_fire_at (and time_zone, time_zone_defaulted for cron).\n- Without command, every tick wakes you, so repeating schedules need \u003e= 10 minutes between ticks (cron matches included).\n- With command (check): runs once per tick in a fresh shell and must exit within 60s (no loop, sleep, or --watch). Empty/whitespace output is quiet regardless of exit code; any output wakes you with output and exit code, except output identical to the last event is skipped until an empty tick comes between (print run/commit IDs, not timestamps). Exit 126/127, 60s timeout, or \u003e1 MiB fail the check; 5 in a row end the monitor and tell you.\n\nStream monitors (command alone, no interval_ms/at/cron):\n- Starts once and runs until exit. Each non-blank line wakes you (lines arriving together or while unread are batched); when the command exits you get a final notice with its exit code, and the monitor ends. Keeps cloud environments awake.\n- Filter in the command so it prints only wake-up lines, and flush every pipe stage (grep --line-buffered, awk with fflush(), sed -u; no final head).\n- Do not leave an unbounded stream (tail -f, while true) running just to wait for one condition — make the command exit once done, or use a scheduled check (at, or interval_ms/cron with recurring=false).\n\nCommands stay in the creation environment (type=user_machine runs on the user's real computer: ask before installing software, deleting files, or changing global config). Stdin is closed and stdout/stderr are merged — silence noise (curl -s, 2\u003e/dev/null) and print failure states too, since silence means quiet.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "One-time future RFC 3339 time with UTC offset, e.g. 2026-12-04T15:30:00+08:00.",
+          "type": "string"
+        },
+        "command": {
+          "description": "Shell command in the current environment: with interval_ms, at, or cron, runs once per tick as a check; alone, starts once as a stream and wakes you on each line until exit.",
+          "type": "string"
+        },
+        "cron": {
+          "description": "5-field wall-clock cron (minute hour day-of-month month day-of-week, e.g. \"0 9 * * 1-5\"; no seconds or @daily).",
+          "type": "string"
+        },
+        "description": {
+          "description": "Short label shown on notices and in the session panel (at most 80 characters).",
+          "type": "string"
+        },
+        "expires_in_ms": {
+          "description": "Lifetime in ms (max 2592000000 = 30d). Default 604800000 (7d) for scheduled monitors (pass larger if first fire is \u003e7d out), none for streams. Ends quietly on expiry.",
+          "type": "integer"
+        },
+        "interval_ms": {
+          "description": "Interval in ms: at least 60000 (600000 if recurring without command).",
+          "type": "integer"
+        },
+        "prompt": {
+          "description": "Self-contained task for when the monitor fires (may arrive days later after compaction). Keep brief: reference active skills by name instead of copying full instructions.",
+          "type": "string"
+        },
+        "recurring": {
+          "description": "For interval_ms and cron only (default true). false stops after the first delivered notice (with a check command, keeps checking until one delivers). Omit for at and streams (command alone), which already run once.",
+          "type": "boolean"
+        },
+        "timezone": {
+          "description": "IANA time zone for cron only (e.g. Asia/Shanghai). Omit unless the user names another zone; defaults to the user's zone, else UTC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "description",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "compat_version": 4
+  },
+  {
+    "hash": "21f4759347c08192b83235f272799d03b105c80a93959dd2251b464b70894037",
+    "name": "MonitorList",
+    "desc": "Lists this conversation's active monitors and those ended in the last 24 hours (task_id for TaskStop, schedule, status, fire count, next/expiry times, and last error).",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "d50a898d634cedf84c42cc40d380082a7ad22ede93ae5fa65817284c091021bf",
+    "name": "MonitorOutput",
+    "desc": "Reads a stream monitor's output from a byte offset (including lines skipped or truncated in a notice), without waiting for new output. Returns {from, to, text}.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "Start byte offset (0, an offset from a notice, or the previous read's to).",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Max bytes to read (default 16384, max 65536).",
+          "type": "integer"
+        },
+        "task_id": {
+          "description": "Stream monitor task_id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "890f3e6d244cd0c5d76dc3cfa7c996e137911541a4a96a41893f64d3b8ebd671",
+    "name": "Move",
+    "desc": "Moves or renames a file or directory within the active environment or within File Space. Moving a space:/ entry preserves its file ID and conversation references.\nTo move between the active environment and File Space, use Copy, verify the destination, then delete the source.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "dest": {
+          "description": "Destination path in the same target (active environment or space:/\u003cpath\u003e) as source.",
+          "type": "string"
+        },
+        "overwrite": {
+          "description": "Allow replacing a regular file (default false).",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "Source file or directory path in the active environment or space:/\u003cpath\u003e.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dest",
+        "source"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "f35d84f23691b8e536c9a9e01630f02f2b51947701be8e47cbc5e768d38d6ebe",
+    "name": "Preview",
+    "desc": "Manage HTTP/WebSocket previews in the current environment. For user-facing services, verify the localhost port is listening, then proactively open a preview. Skip services used only for internal tests.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "open creates or reuses a preview for the same port and path. list shows active previews. close revokes access without stopping the service (closed=false if already inactive).",
+          "enum": [
+            "open",
+            "list",
+            "close"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "description": "Initial URL path for open, starting with / (default /).",
+          "type": "string"
+        },
+        "port": {
+          "description": "TCP port (1–65535), required for open.",
+          "type": "integer"
+        },
+        "preview_id": {
+          "description": "ID from open or list (required for close).",
+          "type": "string"
+        },
+        "title": {
+          "description": "Optional label for a new preview.",
+          "type": "string"
+        },
+        "ttl_minutes": {
+          "description": "Set only if requested. Lifetime in minutes for a new preview (default 120, maximum 1440).",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "bc7729811755e1ebdd0807e8ca30a978d766e8c2d51fa061a342fb565fe7f8e6",
+    "name": "Read",
+    "desc": "Read a file from the active environment, a conversation attachment, or File Space. Returns content using cat -n format, with line numbers starting at 1.\n- The file_path must be an absolute path in the active environment, a File Space reference, or an attachment:/\u003cnode_id\u003e/\u003cn\u003e handle from conversation history.\n- Streams from offset (default 1) up to limit lines (if given) and caps each response at 120KB, stopping cleanly on whole lines with a continuation offset when truncated. A single line over 120KB cannot be read directly; search for specific content instead.\n- Scans at most the first 16MB. Beyond 16MB, use Grep or shell tools in the active environment, or Grep directly on a text attachment (Copy from File Space or attachments first if shell tools are needed).\n- Reads images (PNG, JPG, GIF, WebP) up to 16MB (32MB for attachments) and presents them visually; offset and limit do not apply to images.\n- For binary attachments, returns metadata and a Copy hint; cannot read other binary files or directories.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "file_path": {
+          "description": "Absolute path in the active environment, a space:/ path, or an attachment:/\u003cnode_id\u003e/\u003cn\u003e reference from conversation history.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "The number of lines to read. Only provide if the file is too large to read at once.",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "The line number to start reading from. Only provide if the file is too large to read at once.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file_path"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "9435f350eb282ae9d8ab4e5ad9015ae2b19637c66fba996377700ca421586638",
+    "name": "ReadSession",
+    "desc": "Read a session’s latest state and recent turns without opening it, or read a chronological physical sequence range with from_seq (and optional to_seq / includeContext). Use the returned pagination cursor (or nextFromSeq) to continue.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque pagination cursor returned by a previous ReadSession call (turn mode or sequence-range mode).",
+          "type": "string"
+        },
+        "from_seq": {
+          "description": "Starting physical sequence number (\u003e= 1) for chronological range reading (redacted). Mutually exclusive with cursor and turnLimit.",
+          "type": "integer"
+        },
+        "includeContext": {
+          "description": "Include folded source context (system instructions and leading context, excluding memory fragments) and in-range context_change items (sequence-range mode, default false).",
+          "type": "boolean"
+        },
+        "includeOutputs": {
+          "description": "Include tool and command output bodies (default false).",
+          "type": "boolean"
+        },
+        "maxOutputCharsPerItem": {
+          "description": "Maximum characters of each output or argument preview (0–20000, default 2000).",
+          "type": "integer"
+        },
+        "session_id": {
+          "description": "Session ID to read.",
+          "type": "string"
+        },
+        "to_seq": {
+          "description": "Optional inclusive ending physical sequence number for range reading (0 or omitted reads to session head).",
+          "type": "integer"
+        },
+        "turnLimit": {
+          "description": "Number of turns (1–10, default 1, turn mode).",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "52d79b8b953c72fbbffcb12d7b0624b0d7991a9708add88451ed5d8389ee140f",
+    "name": "SendMessage",
+    "desc": "Send a message to another session. An active session receives it at its next model boundary. An idle session wakes. Success acknowledges storage. To reply, send to the incoming from_session_id.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "description": "Message text.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "A 5-10 word label for your own transcript row (not transmitted — the recipient previews the first line of `message`).",
+          "type": "string"
+        },
+        "to": {
+          "description": "Target session ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message",
+        "to"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "01a6b0e633df0822122cef046cccd869f9bf7d29cbdc186ca545782f80d4ca34",
+    "name": "SetSessionTitle",
+    "desc": "Update the current conversation's title shown in the session list.\n\nWhen to use it:\n- The user explicitly asks to rename this conversation.\n- The conversation has clearly shifted to a new primary subject that the current title no longer represents.\n\nDo not call it routinely on every turn or for brief side questions. Keep the title a short noun phrase (2-5 words in English or ~4-14 characters in CJK) in the user's predominant language, without trailing punctuation or quotes. User-assigned titles are preserved and will not be overwritten.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "description": "Short noun-phrase title for this conversation in the user's predominant language (no trailing period or quotes).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "0af27972e90940ec9a89b2db06b3ef7af427b81894aea41aed71ca4204667795",
+    "name": "TaskStop",
+    "desc": "Stops a running exec_command session or background task in this conversation. A session's whole process tree is asked to stop and killed if still running after a short grace period (on Windows, killed at once), and the result is its final output and exit code. For another task the returned status is final only after execution has exited. It also stops a Monitor: pass the task_id Monitor returned. Repeating is safe.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "description": "Session ID from exec_command, or background task ID from a receipt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "f3f3abd787ebb15e45a58682baa22140aba43bba840ec521846e67b397491ad1",
+    "name": "Tree",
+    "desc": "Render a directory hierarchy tree up to a bounded depth in the active environment or File Space (space:/). Prefer this over Glob or shell ls/find when inspecting folder layout at a specific depth.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "depth": {
+          "description": "Maximum directory depth to expand (1-5, default 2). Use 1 for a single-level directory listing.",
+          "type": "integer"
+        },
+        "path": {
+          "description": "Directory path in the active environment, or a space:/ directory path in File Space (use \"space:/\" for the root). Defaults to the current working directory.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "797b278787a8dac3841375977bbbf69dee7e2f02156d9613068d7836d38b1612",
+    "name": "WebFetch",
+    "desc": "Fetch a public HTTP(S) URL and extract its readable content as Markdown.\n- Fails on private, localhost, or authenticated URLs (cookies, logins, VPNs).\n- The URL must be fully formed; HTTP is automatically upgraded to HTTPS.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "description": "The URL to fetch content from",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "f4ddd4453a88a82450cd24d74719f339f08067ef8dd9aee0a96018cd964732ce",
+    "name": "WebSearch",
+    "desc": "- Allows you to search the web and use the results to inform responses\n- Provides up-to-date information for current events and recent data\n- Returns a title and URL for each result, plus a snippet when available.\n- Use this tool for accessing information beyond your knowledge cutoff\n- Searches are performed automatically within a single API call\n\n## Citations\n\nAfter the punctuation of the sentence you are supporting, cite the page directly as `[short source title](https://example.com/page)`. Use a separate link for each source. Avoid search result pages and bare URLs. Keep citations out of code blocks, off standalone lines, and near the related statements.\n\nCite web sources for factual claims drawn from your search. Prefer primary or authoritative sources. Use sources from different domains when different perspectives would help.\n\nUsage notes:\n  - Domain filtering is supported to include or block specific websites\n  - allowed_domains and blocked_domains are mutually exclusive\n\nIMPORTANT - Use the correct year in search queries:\n  - Use the current year from the conversation context when searching for recent information, documentation, or current events.\n  - Example: If the user asks for \"latest React docs\", search for \"React documentation\" with the current year, NOT last year",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_domains": {
+          "description": "Only include search results from these domains",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "blocked_domains": {
+          "description": "Never include search results from these domains",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "query": {
+          "description": "The search query to use",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "f8a73bf43d8a942ff6f4fc87bf096578bc8c21678e5926a6693323876d3c3f53",
+    "name": "Write",
+    "desc": "Writes a file to the active environment or File Space.\n\nUsage:\n- This tool will overwrite the existing file if there is one at the provided path.\n- If the last Read of an existing file was truncated, or if the file changed on disk since your last baseline in context, Write fails; Read it again (or use Edit) first.\n- Prefer the Edit tool for modifying existing files — it only sends the diff. Only use this tool to create new files or for complete rewrites.\n- NEVER create documentation files (*.md) or README files unless explicitly requested by the User.\n- Only use emojis if the user explicitly requests it. Avoid writing emojis to files unless asked.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "description": "The content to write to the file",
+          "type": "string"
+        },
+        "file_path": {
+          "description": "Absolute path in the active environment or a space:/ path to the file to write.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "file_path"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "5152a149c163bf6d203d71573cf8a608499407211849ee5929244852406f8b57",
+    "name": "activate_skill",
+    "desc": "Load the full instructions for a skill by name. See the available skills listed in the conversation context.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The name of the skill to activate",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "c0462023ad3adb1abfd35e78e94e5da81f4886fadcc80fa1e64a68182dc68833",
+    "name": "exec_command",
+    "desc": "Runs a shell command and returns its output, or a session ID if it is still running when the yield time ends.\n\nEach call starts a fresh shell (the environment's default shell, or the one shell names) in the working directory; shell state such as cd or exported variables does not carry over. Starts or wakes the target environment if needed.\n\nWrite cmd in that shell's language; the environment info names the platform and default shell. On Windows the default is PowerShell, or cmd.exe where PowerShell is missing, and paths look like C:/Users/me.\n\nIf the active environment has type=user_machine, commands run directly on the user's real computer, not in a sandbox. It cannot be reset: ask the user before installing software, deleting files, or changing system or global configuration.\n\nA command still running after yield_time_ms keeps running in the background under the returned session ID, and you are notified when it exits. A session ID means running, not success. Use write_stdin with that session_id to read new output or send input, and TaskStop to stop it. Commands that read from stdin need tty=true; without it stdin is closed.\n\nUnless there is a specific reason, such as an explicit user request, do not rely on detached jobs (tmux, screen, nohup ... \u0026). Their status changes will not wake you to continue the task because the jobs are untracked. In cloud environments, idle sleep or reclamation can also terminate them. If output lines should wake you while the command runs, start it with a streaming Monitor. Configure startup services only when explicitly requested.\n\nIMPORTANT: Avoid using this tool to run `find`, `grep`, `cat`, `head`, `tail`, `sed`, `awk`, or `echo` commands, unless explicitly instructed or after you have verified that a dedicated tool cannot accomplish your task. Instead, use the appropriate dedicated tool as this will provide a much better experience for the user:\n\n - Directory layout \u0026 file search: Use Tree or Glob (NOT ls or find)\n - Content search: Prefer Grep over shell grep or rg\n - Read files: Use Read (NOT cat/head/tail)\n - Edit files: Use Edit (NOT sed/awk)\n - Write files: Use Write (NOT echo \u003e/cat \u003c\u003cEOF)\n\n# Instructions\n - Before creating new directories or files, verify the parent directory exists and is the intended location (e.g. with Tree).\n - Always quote file paths that contain spaces with double quotes in your command (e.g., cd \"path with spaces/file.txt\")\n - Prefer workdir or absolute paths over `cd`.\n - When issuing multiple commands:\n  - Multiple exec_command calls in a single message run sequentially in call order (each waits for the previous call to finish or yield).\n  - If commands depend on each other and should stop on failure, prefer a single call chained with '\u0026\u0026' (Windows PowerShell 5.1 has no '\u0026\u0026': use `cmd1; if ($?) { cmd2 }`).\n  - Use ';' only when you need to run commands sequentially but don't care if earlier commands fail.\n  - For long-running commands that do not need to block later work, pass a smaller yield_time_ms so they yield a background session ID early; wait for their exit notifications before running dependent commands.\n - For git commands:\n  - Prefer to create a new commit rather than amending an existing commit.\n  - Before running destructive operations (e.g., git reset --hard, git push --force, git checkout --), consider whether there is a safer alternative that achieves the same goal. Only use destructive operations when they are truly the best approach.\n  - Never skip hooks (--no-verify) or bypass signing (--no-gpg-sign, -c commit.gpgsign=false) unless the user has explicitly asked for it. If a hook fails, investigate and fix the underlying issue.\n - Avoid unnecessary `sleep` commands:\n  - Do not sleep between commands that can run immediately — just run them.\n  - Do not retry failing commands in a sleep loop — diagnose the root cause.\n  - To wait for a long command, let it yield and continue independent work, or end your turn when nothing else can be done; its exit notification resumes the conversation.\n",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "cmd": {
+          "description": "Shell command to execute.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Clear, concise description of what this command does in 5-10 words, shown to the user.",
+          "type": "string"
+        },
+        "max_output_tokens": {
+          "description": "Output token budget (default 10000).",
+          "type": "integer"
+        },
+        "shell": {
+          "description": "Shell to run cmd with, a path or a name on PATH such as bash, zsh, pwsh or cmd. Defaults to the environment's default shell.",
+          "type": "string"
+        },
+        "tty": {
+          "description": "Run on a pseudo-terminal so write_stdin can send input. Defaults to false: stdin is closed, and stdout and stderr are merged.",
+          "type": "boolean"
+        },
+        "workdir": {
+          "description": "Working directory; relative paths resolve against the environment's working directory, which is also the default.",
+          "type": "string"
+        },
+        "yield_time_ms": {
+          "description": "How long to wait for output before yielding. Defaults to 120000 ms; bounded to 250-600000 ms. Timing has some overhead: to wait for a command to finish, set it a little longer than you expect the command to take.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "887cfa3821d28b3a5cbddba7a4fda32216d07e492da07ffb3f45e64addbac99c",
+    "name": "generate_image",
+    "desc": "Generate or edit images using an image generation model.\n- prompt is required and should clearly describe the desired image or edit.\n- model is optional: omit it to use the default image model, or pass an id or name from the available image models listed in the conversation context.\n- reference_images accepts attachment:/\u003cnode_id\u003e/\u003cn\u003e handles from conversation history for image-to-image editing or fusion; active-environment paths or space:/ paths are accepted only when file tools are enabled.\n- aspect_ratio, resolution, quality, background, and n are optional; omit any parameter to let the image model use its default.\n- Returns a plain-text receipt with an attachment:/\u003cnode_id\u003e/\u003cn\u003e reference for each image. The images show only inside this tool call, not in your reply: to show one to the user, write it on its own line in your reply as Markdown ![](attachment:/\u003cnode_id\u003e/\u003cn\u003e); to examine one visually, Read its attachment:/ reference.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "aspect_ratio": {
+          "description": "Optional aspect ratio such as 1:1, 16:9, 3:4",
+          "type": "string"
+        },
+        "background": {
+          "description": "Optional background setting such as opaque or transparent",
+          "type": "string"
+        },
+        "model": {
+          "description": "Optional image model ID or name from the available image models listed in context; omit to use the default",
+          "type": "string"
+        },
+        "n": {
+          "description": "Optional number of images to generate",
+          "type": "integer"
+        },
+        "prompt": {
+          "description": "Detailed prompt describing the image to generate or edit",
+          "type": "string"
+        },
+        "quality": {
+          "description": "Optional quality tier such as low, medium, high",
+          "type": "string"
+        },
+        "reference_images": {
+          "description": "Optional reference image handles (attachment:/\u003cnode_id\u003e/\u003cn\u003e, or active-environment/space:/ paths when file tools are enabled)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resolution": {
+          "description": "Optional output resolution such as 1K, 2K, 4K",
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "7be71bcd2a44438e52fca2aa7de2a99623a370793c4a669a88128f60a853646b",
+    "name": "update_plan",
+    "desc": "Keep the task list the app shows to structure your work and track progress. Every request that edits files or runs more than one command gets one (implement-and-test, investigate-then-fix, anything the user listed); only a single-command answer or pure conversation does not.\n\nNever spend a message on this tool alone while work remains: send it in the same message as another tool call (in parallel), so it costs no extra round trip.\n\n- First call: pass {\"todos\": [...]} in the same message as the very first tool call of the turn. Keep 1–12 short steps (at most ~7 words each, no leading numbering), with step 1 \"in_progress\" and the rest \"pending\". Start with a look-around step 1 if needed, then refine once you know the codebase.\n- Next step: pass {\"advance\": true} alongside the tool call that starts the next step. This marks the current \"in_progress\" step \"completed\" and starts the next \"pending\" step.\n- Out of order: pass {\"done\": [2], \"start\": 4} (1-based step numbers) to mark specific steps completed and/or switch the active step.\n- Plan changed: if the scope changes or the user interrupts with new instructions mid-task, resend the full updated list via {\"todos\": [...]} (or {\"todos\": []} to clear).\n- Closing: once the final step is verified done and before writing your closing answer, call {\"advance\": true} to check off the last step, then write your answer. If stopped on an error, blocker, or question for the user, leave the unfinished step \"in_progress\".\n\nRules:\n- Keep at most one step \"in_progress\" while working, and none when done.\n- Only mark a step \"completed\" when it is fully accomplished (implementation complete, tests passing, no unresolved errors).\n- Do not restate the plan as a numbered list in your message text.\n",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "advance": {
+          "description": "Complete the current in_progress step and start the next pending step. Mutually exclusive with todos, done, and start.",
+          "type": "boolean"
+        },
+        "done": {
+          "description": "1-based step numbers to mark completed. Mutually exclusive with todos and advance.",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "start": {
+          "description": "1-based step number to mark in_progress, suspending any other active step. Mutually exclusive with todos and advance.",
+          "type": "integer"
+        },
+        "todos": {
+          "description": "Full task list to initialize, replace, or clear (pass [] to clear). Mutually exclusive with advance, done, and start.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "description": "Short step description (at most ~7 words, no leading numbering)",
+                "type": "string"
+              },
+              "status": {
+                "description": "Current step state",
+                "enum": [
+                  "pending",
+                  "in_progress",
+                  "completed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "content",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "compat_version": 1
+  },
+  {
+    "hash": "c41440c5cc5d75576640145cec7e155a273644ee875cfa67537d758b2f1610ca",
+    "name": "write_stdin",
+    "desc": "Writes characters to an existing exec_command session and returns recent output. Prefer automatic completion notifications over routine polling; use write_stdin only when you need intermediate output or must answer a prompt.",
+    "params_json": {
+      "additionalProperties": false,
+      "properties": {
+        "chars": {
+          "description": "Bytes to write to stdin. Defaults to empty, which polls without writing.",
+          "type": "string"
+        },
+        "max_output_tokens": {
+          "description": "Output token budget (default 10000).",
+          "type": "integer"
+        },
+        "session_id": {
+          "description": "Session ID returned by exec_command for a process that is still running.",
+          "type": "string"
+        },
+        "yield_time_ms": {
+          "description": "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms by default. Timing has some overhead: to wait for the session to finish, set it a little longer than you expect it to keep running.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "compat_version": 1
+  }
+]

@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/httpkit"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // conn is a ResponseWriter whose deadline, write and flush can fail; it

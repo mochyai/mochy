@@ -66,7 +66,7 @@ export function useCompactionDividerState(options: {
 
   onUnmounted(reset)
 
-  const firstMember = (msg: Message) => toRaw(displaySources(msg).members[0]!)
+  const firstMember = (msg: Message): Message => toRaw(displaySources(msg).members[0] ?? msg)
 
   const isCompactingBoundary = (msg: Message | undefined): boolean =>
     !!msg && !!pendingStart.value && firstMember(msg) === toRaw(pendingStart.value)

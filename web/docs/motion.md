@@ -124,7 +124,7 @@
 - **工具流式出字**：流式传入的工具参数（卡片头部查询词、文件 `Write`/`Edit`、命令/stdin 输入、待办、提问、会话消息、Monitor、子 Agent、生图提示词、搜索/访问摘要及原始视图）共用聊天流的临界阻尼弹簧节奏与 `STREAM_REVEAL_DURATION = 180`ms 行内字符渐显（`useToolStreamText.ts`、`ToolStreamText.vue`）；已定稿前缀保持纯文本节点，避免整行重建与闪动；命令与 stdin 输出采用 `pace: false` 同步更新文字并对新追加内容做行内渐显。
 - **按压下沉**：只有长按才下沉，轻点和从气泡上起手的滚动都不动它。按住满 `LONG_PRESS_MS = 400` 的那一刻，气泡走 stream 弹簧（最硬的一档，下一帧就看得到）沉下去，菜单同时弹出；手指不离开就一直沉着，抬起或被浏览器接管去滚动时回弹。以手指点为原点缩放，长边最多 8px、不超过 4%（`SINK_DEPTH`、`SINK_SCALE_MIN`，在 `sink.ts`）。回弹走 layout 弹簧，不用 pop，回到原位、不过冲。电脑上右键或 ⋮ 打开菜单时保持下沉，直到菜单关闭（`MessageMenu.vue`）。为什么：按下就开始沉的话，每次轻点、每次滚动起手气泡都会抖一下，误触明显。
 - **会话行左滑**：开合按"位置 + 速度 × 99ms"投射判定，即 iOS 的 0.99/ms 减速（`PROJECTION_MS`，`SwipeConversationRow.vue`）。
-- **AgentSymbol**：关键帧只在 `src/components/chat/agentSymbolMotion.ts` 里改，外部预览页只作设计参考。只动 transform，减少动效时保持静态。换眼一律藏在眨眼里。状态切换顺序是：缓回 `MOTION_SETTLE_MS = 260` → 旧图标拧进螺母 `SWAP_OUT_MS = 140` → 新图标描出 `SWAP_IN_MS = 220`。
+- **AgentSymbol**：关键帧只在 `src/shared/ui/agentSymbolMotion.ts` 里改，外部预览页只作设计参考。只动 transform，减少动效时保持静态。换眼一律藏在眨眼里。状态切换顺序是：缓回 `MOTION_SETTLE_MS = 260` → 旧图标拧进螺母 `SWAP_OUT_MS = 140` → 新图标描出 `SWAP_IN_MS = 220`。
 - **吃力的减速**：需要"吃力感"的循环用速度连续的单调三次样条（Fritsch-Carlson），减速但不停下，不用分段缓动（`compactSymbolMotion.ts`）。为什么：每段末尾速度归零会顿挫。
 - **会话地图的写字指针**：以尖端为轴，只晃箭头（`ROCK` 关键帧，900ms 一轮），两点药丸不动（`ConversationMapPointer.vue`）。
 
@@ -158,7 +158,3 @@
 - 刷新页面、加载历史、虚拟化重新挂载时，会不会重播一次入场？
 - 动的是不是 transform / opacity？如果动了布局属性，有没有用 `followLayout` 或 `layoutSpring(distance)` 控制大位移的观感？
 - 有没有改到第 4 节列出的任何一条编排？改到了就先问。
-
-## 8. 待核实
-
-- 移动中能放下的文字用 `text-overflow: clip` 而不用 `ellipsis`（省略号要等弹簧尾巴贴到目标才消失，字会被藏一段时间）。这条在当前代码里没有搜到对应的写法，待核实它是否仍然适用、落在哪里。

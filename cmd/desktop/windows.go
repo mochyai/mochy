@@ -18,8 +18,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/mochyai/mochy/internal/host/app"
-	"github.com/mochyai/mochy/internal/hostui"
-	hostuiwails "github.com/mochyai/mochy/internal/hostui/wails"
+	"github.com/mochyai/mochy/internal/host/hostui"
+	hostuiwails "github.com/mochyai/mochy/internal/host/hostui/wails"
 	"github.com/mochyai/mochy/internal/identity/local"
 )
 

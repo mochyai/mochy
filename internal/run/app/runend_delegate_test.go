@@ -1,10 +1,13 @@
 package app_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
@@ -13,6 +16,7 @@ import (
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
+	"github.com/mochyai/mochy/internal/store"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 )
 
@@ -124,6 +128,49 @@ func TestRunEndForegroundChildWakesParent(t *testing.T) {
 		}
 		if e := execution(t, d, child.Exec()); e.State() != execdomain.StateEnded {
 			t.Fatalf("child exec %s, want ended for the parent to deliver", e.State())
+		}
+	})
+}
+
+// When subagentReport fails permanently (e.g. ErrIsolatedBoundaryRefused across
+// mismatched parent/child isolation boundaries), EndRun must still commit
+// Exec.EndTree and claim background delivery rather than rolling back and
+// wedging the child's branch writer slot.
+func TestRunEndDegradesPermanentSubagentReportFailure(t *testing.T) {
+	t.Parallel()
+	one(t, func(t *testing.T, d fx) {
+		w, _, child := delegated(t, d)
+		if err := d.Exec.SetDelivery(ctx, execapp.SetDeliveryCmd{ID: child.Exec(), D: execdomain.Background}); err != nil {
+			t.Fatal(err)
+		}
+		// Give child a distinct isolated boundary from parent so subagentReport
+		// fails permanently with envdomain.ErrIsolatedBoundaryRefused.
+		if err := d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			branches := d.Stores.Env(tx).Branches
+			_, ver, err := branches.Get(ctx, child.Branch)
+			if errors.Is(err, store.ErrNotFound) {
+				ver = 0
+			} else if err != nil {
+				return err
+			}
+			bEnv, err := envdomain.NewBranchEnvWithBoundary(child.Branch, child.Owner, child.Tree, envdomain.IsolatedBoundary(string(child.Branch)))
+			if err != nil {
+				return err
+			}
+			_, err = branches.Save(ctx, bEnv, ver)
+			return err
+		}); err != nil {
+			t.Fatalf("save child isolated boundary: %v", err)
+		}
+
+		endChild(t, d, child)
+
+		e := execution(t, d, child.Exec())
+		if e.State() != execdomain.StateDelivered || e.Route() != execdomain.ToInbox {
+			t.Fatalf("child exec = %s via %s, want delivered to inbox", e.State(), e.Route())
+		}
+		if ns := notices(t, d, w.Branch); len(ns) != 0 {
+			t.Fatalf("cross-boundary notice leaked to parent branch: %+v", ns)
 		}
 	})
 }

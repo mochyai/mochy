@@ -202,7 +202,7 @@ func (c DelegationCall) label() (string, string) {
 }
 
 func messageReceipt(branch kernel.BranchID, item string) []byte {
-	b, _ := json.Marshal(map[string]any{"success": true, "message": "Message queued for delivery in the current or next run.", "session_id": branch, "item_id": item})
+	b, _ := json.Marshal(map[string]any{"success": true, "message": "Message queued for delivery in the current or next run.", "session_id": branch, "item_id": item}) // fixed primitives; always marshals
 	return b
 }
 

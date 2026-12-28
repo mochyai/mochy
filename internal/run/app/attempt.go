@@ -202,12 +202,12 @@ func (u *Attempts) driveRun(ctx context.Context, r domain.Record, a Attempt) (At
 // stopped. The run itself stores nothing: the loop folds what it waits for
 // from history.
 func (u *Attempts) park(ctx context.Context, r domain.Record, a Attempt, calls []DelegationCall, next time.Time) (AttemptResult, error) {
-	n, err := u.admitChildren(ctx, r, a.Lease, calls)
+	fgAt, err := u.admitChildren(ctx, r, a.Lease, calls)
 	if err != nil {
 		return AttemptResult{}, err
 	}
-	if at := u.clock.Now().Add(r.Config.FgWindow); n > 0 && (next.IsZero() || at.Before(next)) {
-		next = at
+	if !fgAt.IsZero() && (next.IsZero() || fgAt.Before(next)) {
+		next = fgAt
 	}
 	return AttemptResult{Kind: ResultWait, WaitGen: a.WaitGen, Next: next}, nil
 }

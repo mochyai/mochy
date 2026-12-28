@@ -60,6 +60,9 @@ func (r fakeStream) ReadRange(_ context.Context, id kernel.ExecID, from int64, l
 }
 
 func (r fakeStream) Append(_ context.Context, id kernel.ExecID, expectedSeq int64, lease kernel.LeaseRef, cs []domain.Chunk) error {
+	if r.u.onAppend != nil {
+		r.u.onAppend(id)
+	}
 	s, ok := r.u.st.streams[id]
 	switch {
 	case !ok:

@@ -20,6 +20,7 @@ const installTerminalApiMocks = async (page: Page) => {
         json: [
           {
             id: 'terminal-container',
+            name: 'terminal',
             image: 'sandbox:latest',
             state: 'running',
             status: 'Up',
@@ -29,6 +30,7 @@ const installTerminalApiMocks = async (page: Page) => {
           },
           {
             id: 'stopped-container',
+            name: 'stopped',
             image: 'sandbox:latest',
             state: 'exited',
             status: 'Exited',
@@ -44,6 +46,7 @@ const installTerminalApiMocks = async (page: Page) => {
       await route.fulfill({
         json: {
           id: 'terminal-container',
+          name: 'terminal',
           image: 'sandbox:latest',
           state: 'running',
           status: 'Up',
@@ -52,6 +55,10 @@ const installTerminalApiMocks = async (page: Page) => {
           network_mode: 'none',
         },
       })
+      return
+    }
+    if (pathname === '/api/environments/terminal-container/previews') {
+      await route.fulfill({ json: { previews: [] } })
       return
     }
     if (pathname === '/api/environments/terminal-container/files') {
@@ -123,60 +130,70 @@ const installTerminalApiMocks = async (page: Page) => {
   })
 }
 
-test('keeps a live terminal in the desktop third column while previewing a file', async ({
+test('connects a live terminal and previews files in the desktop environments workspace', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
   await installTerminalApiMocks(page)
   await page.goto('/chat/c/e2e-terminal')
-  await page.getByRole('button', { name: '容器', exact: true }).click()
-  await page.getByRole('button', { name: 'Open terminal for terminal' }).click()
+  await page.getByRole('button', { name: '环境', exact: true }).click()
 
-  const terminalPane = page.getByRole('complementary', { name: 'Container terminal' })
-  await expect(terminalPane).toBeVisible()
-  await expect(page.getByText('Chat remains visible beside terminal')).toBeVisible()
-  await expect(terminalPane.getByText('Connected')).toBeVisible()
-  await expect(page.locator('.xterm-rows')).toContainText('terminal-ready')
-
-  const paneBox = await terminalPane.boundingBox()
-  expect(paneBox?.width).toBeLessThan(1280)
-  await expect(page.getByRole('separator', { name: 'Resize file preview' })).toBeVisible()
+  const detail = page.getByTestId('environment-detail-view')
+  const terminalRows = page.locator('.xterm-rows')
+  await expect(detail).toBeVisible()
+  await detail.getByRole('radio', { name: '终端', exact: true }).click()
+  await expect(detail.getByText('UTF-8 · connected')).toBeVisible()
+  await expect(terminalRows).toContainText('terminal-ready')
 
   const input = page.locator('.xterm-helper-textarea')
   await input.focus()
   await page.keyboard.type('echo terminal-e2e')
   await page.keyboard.press('Enter')
-  await expect(page.locator('.xterm-rows')).toContainText('terminal-e2e')
+  await expect(terminalRows).toContainText('terminal-e2e')
 
-  await page.getByRole('button', { name: /terminal running/i }).click()
-  await page.getByRole('button', { name: /hello\.txt/ }).click()
-  const filePane = page.getByRole('complementary', { name: 'File preview' })
+  await detail.getByRole('radio', { name: '文件', exact: true }).click()
+  await page.getByRole('button', { name: '预览文件 hello.txt', exact: true }).click()
+  const filePane = page.getByRole('complementary', { name: '文件预览' })
   await expect(filePane).toBeVisible()
+  const paneBox = await filePane.boundingBox()
+  expect(paneBox?.width).toBeLessThan(1280)
+  await expect(page.getByRole('separator', { name: '调整预览宽度' })).toBeAttached()
   await expect(filePane.getByText('hello', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Close file preview' }).click()
+  await page.getByRole('button', { name: '关闭预览', exact: true }).click()
+  await expect(filePane).toBeHidden()
 
-  await expect(terminalPane).toBeVisible()
-  await expect(page.locator('.xterm-rows')).toContainText('terminal-e2e')
-  await page.getByRole('button', { name: 'Close terminal', exact: true }).click()
-  await expect(terminalPane).toBeHidden()
+  await detail.getByRole('radio', { name: '终端', exact: true }).click()
+  await expect(detail.getByText('UTF-8 · connected')).toBeVisible()
+  await expect(terminalRows).toContainText('terminal-ready')
+
+  await page.getByRole('button', { name: '消息', exact: true }).click()
+  await expect(
+    page.locator('[data-line]', { hasText: 'Chat remains visible beside terminal' })
+  ).toBeVisible()
 })
 
-test('uses a full-screen terminal on mobile and restores the container list after close', async ({
+test('uses a full-screen terminal on mobile and restores the environment list after back', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 767, height: 720 })
   await installTerminalApiMocks(page)
   await page.goto('/chat')
-  await page.getByRole('button', { name: '容器', exact: true }).click()
-  await page.getByRole('button', { name: 'Open terminal for terminal' }).click()
+  await page.getByRole('button', { name: '环境', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '环境' })).toBeVisible()
+  await page.getByRole('button', { name: /terminal/ }).click()
 
-  const terminalPane = page.getByRole('complementary', { name: 'Container terminal' })
-  await expect(terminalPane).toBeVisible()
-  const box = await terminalPane.boundingBox()
-  expect(box).toMatchObject({ x: 0, y: 0, width: 767, height: 720 })
-  await expect(page.getByRole('separator', { name: 'Resize file preview' })).toBeHidden()
+  const detail = page.getByTestId('environment-detail-view')
+  await expect(detail).toBeVisible()
+  await detail.getByRole('radio', { name: '终端', exact: true }).click()
+  await expect(detail.getByText('UTF-8 · connected')).toBeVisible()
+  await expect(page.locator('.xterm-rows')).toContainText('terminal-ready')
 
-  await page.getByRole('button', { name: 'Close terminal', exact: true }).click()
-  await expect(terminalPane).toBeHidden()
-  await expect(page.getByRole('heading', { name: '容器' })).toBeVisible()
+  await expect
+    .poll(async () => detail.boundingBox())
+    .toMatchObject({ x: 0, y: 0, width: 767, height: 720 })
+  await expect(page.getByRole('separator', { name: '调整预览宽度' })).toBeHidden()
+
+  await page.getByRole('button', { name: '返回环境列表', exact: true }).click()
+  await expect(detail).toBeHidden()
+  await expect(page.getByRole('heading', { name: '环境' })).toBeVisible()
 })

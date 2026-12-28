@@ -5,9 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
@@ -20,12 +19,12 @@ func setInline(e *bindEnv, ch domain.ChannelID) {
 	e.routes.chans[ch] = s
 }
 
-func imageHistory() []*schema.Message {
-	return []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+func imageHistory() []*llm.Message {
+	return []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
 		textPart("color?"), blobImage("a.png")}}}
 }
 
-func sentImage(t *testing.T, in []*schema.Message) *schema.MessageInputImage {
+func sentImage(t *testing.T, in []*llm.Message) *llm.MessageInputImage {
 	t.Helper()
 	return in[0].UserInputMultiContent[1].Image
 }
@@ -90,7 +89,7 @@ func TestMixedRefusalDoesNotCycleBackToImageLinks(t *testing.T) {
 	}
 	defer bound.Release()
 	in := imageHistory()
-	file := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{Name: "small.pdf"}}
+	file := llm.MessageInputPart{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{Name: "small.pdf"}}
 	msg.SetInputBlobKey(&file, "small.pdf")
 	in[0].UserInputMultiContent = append(in[0].UserInputMultiContent, file)
 	_, err = bound.Model.Generate(t.Context(), in)
@@ -98,7 +97,7 @@ func TestMixedRefusalDoesNotCycleBackToImageLinks(t *testing.T) {
 		if err == nil || !bound.Failover.ShouldFailover(t.Context(), nil, err) {
 			t.Fatalf("expected bounded retry: %v", err)
 		}
-		next, _, nextErr := bound.Failover.GetFailoverModel(t.Context(), nil)
+		next, nextErr := bound.Failover.Next(t.Context(), 1, err)
 		if nextErr != nil {
 			t.Fatal(nextErr)
 		}

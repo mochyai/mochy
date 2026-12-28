@@ -56,10 +56,23 @@ type LeaseRepo interface {
 	// Otherwise it returns ErrLeaseHeld, or ErrProcessStopped when me is
 	// not alive.
 	Acquire(tx query.Q, key, me string, steal bool) (kernel.LeaseRef, error)
+	// LockFree locks key when it has no live holder without advancing gen,
+	// inserting a temporary (key, '', 0) row if absent (inserted=true).
+	LockFree(tx query.Q, key, me string) (prevGen int64, inserted bool, err error)
+	// CommitTransient advances a LockFree-locked row from prevGen to nextGen
+	// with holder cleared.
+	CommitTransient(tx query.Q, key string, prevGen, nextGen int64) (ok bool, err error)
+	// DiscardTransient deletes an uncommitted placeholder (gen=0, holder='')
+	// inserted by LockFree when the transient operation is declined.
+	DiscardTransient(tx query.Q, key string) error
 	Release(tx query.Q, ref kernel.LeaseRef) (ok bool, err error)
 	// Share reads the rows of keys FOR SHARE, so a later takeover waits for
 	// this Tx. Absent keys are missing from the map.
 	Share(tx query.Q, keys []string) (map[string]domain.LeaseState, error)
+	// Lock reads the rows of keys FOR NO KEY UPDATE on PG, for a Tx that
+	// intends to release one of those keys in the same Tx. Absent keys are
+	// missing from the map.
+	Lock(tx query.Q, keys []string) (map[string]domain.LeaseState, error)
 	// ShareSkipLocked is Share, but a row another transaction holds is
 	// skipped and named in busy. Absent keys are in neither result.
 	ShareSkipLocked(tx query.Q, keys []string) (rows map[string]domain.LeaseState, busy []string, err error)
@@ -98,12 +111,15 @@ type ProcessRepo interface {
 // <table>_heads(key, head, fence_key). It validates table before splicing
 // it into SQL. A conflict shows as no returned row.
 type LogRepo interface {
-	CreateHead(tx query.Q, table, key, fenceKey string, head kernel.Seq) (created bool, err error)
+	// Create inserts the stream's head row and initial rows atomically;
+	// created is false when key already exists.
+	Create(tx query.Q, table, key, fenceKey string, head kernel.Seq, rows []domain.KeyedEvent) (created bool, err error)
 	// Heads returns the existing streams among keys.
 	Heads(q query.Q, table string, keys []string) (map[string]domain.StreamState, error)
-	// Advance CASes each head From -> To; advanced names the keys that moved.
-	Advance(tx query.Q, table string, adv []domain.Advance) (advanced map[string]bool, err error)
-	Insert(tx query.Q, table string, rows []domain.KeyedEvent) error
+	// AppendFenced CASes each head From -> To conditioned on the stream being
+	// unfenced or fenced by a key in ownedFences, and inserts rows for every
+	// advanced stream. moved maps each advanced key to its fence_key.
+	AppendFenced(tx query.Q, table string, adv []domain.Advance, rows []domain.KeyedEvent, ownedFences []string) (moved map[string]string, err error)
 	Range(q query.Q, table, key string, after, upTo kernel.Seq) iter.Seq2[store.Record, error]
 }
 

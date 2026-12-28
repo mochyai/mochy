@@ -236,6 +236,8 @@ export function useSidebarResize(
 
   return {
     sidebarWidth,
+    minWidth: MIN_VISIBLE,
+    maxWidth: dragMaxWidth,
     autoHidden,
     drawerWidth,
     isDragging,

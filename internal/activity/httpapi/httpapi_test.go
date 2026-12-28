@@ -219,7 +219,7 @@ func TestListPaginatedAndSingleTree(t *testing.T) {
 		"/activity/list?tree=t1&limit=10",
 		"/activity/list?tree=t1&after=" + p1.NextCursor,
 	} {
-		if w := serve(mux, "GET", bad, "", alice); w.Code != 400 || !strings.Contains(w.Body.String(), `"code":"bad_request"`) {
+		if w := serve(mux, "GET", bad, "", alice); w.Code != 400 || !strings.Contains(w.Body.String(), `"error":"bad_request"`) {
 			t.Errorf("%s = %d %s, want 400 bad_request", bad, w.Code, w.Body)
 		}
 	}

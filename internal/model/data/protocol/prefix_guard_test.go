@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -17,7 +17,7 @@ import (
 
 // frozenToolInfo freezes info through toolrt.SnapshotOf -> ToolInfoOf to mirror
 // the production CAS path and guarantee deterministic sorted-key JSON schemas.
-func frozenToolInfo(t *testing.T, info *schema.ToolInfo) *schema.ToolInfo {
+func frozenToolInfo(t *testing.T, info *llm.ToolInfo) *llm.ToolInfo {
 	t.Helper()
 	snap, err := toolrt.SnapshotOf(info, 1)
 	if err != nil {
@@ -30,29 +30,29 @@ func frozenToolInfo(t *testing.T, info *schema.ToolInfo) *schema.ToolInfo {
 	return rebuilt
 }
 
-func standardFrozenTools(t *testing.T) (readTool, bashTool, grepTool *schema.ToolInfo) {
+func standardFrozenTools(t *testing.T) (readTool, bashTool, grepTool *llm.ToolInfo) {
 	t.Helper()
-	readTool = frozenToolInfo(t, &schema.ToolInfo{
+	readTool = frozenToolInfo(t, &llm.ToolInfo{
 		Name: "Read",
 		Desc: "Read a file from the workspace.",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"path":   {Type: schema.String, Desc: "Path to read", Required: true},
-			"offset": {Type: schema.Integer, Desc: "Line offset"},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"path":   {Type: llm.String, Desc: "Path to read", Required: true},
+			"offset": {Type: llm.Integer, Desc: "Line offset"},
 		}),
 	})
-	bashTool = frozenToolInfo(t, &schema.ToolInfo{
+	bashTool = frozenToolInfo(t, &llm.ToolInfo{
 		Name: "Bash",
 		Desc: "Execute a shell command.",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"command": {Type: schema.String, Desc: "Shell command", Required: true},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"command": {Type: llm.String, Desc: "Shell command", Required: true},
 		}),
 	})
-	grepTool = frozenToolInfo(t, &schema.ToolInfo{
+	grepTool = frozenToolInfo(t, &llm.ToolInfo{
 		Name: "Grep",
 		Desc: "Search files by regular expression.",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"pattern": {Type: schema.String, Desc: "Regex pattern", Required: true},
-			"path":    {Type: schema.String, Desc: "Directory or file"},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"pattern": {Type: llm.String, Desc: "Regex pattern", Required: true},
+			"path":    {Type: llm.String, Desc: "Directory or file"},
 		}),
 	})
 	return readTool, bashTool, grepTool
@@ -95,7 +95,7 @@ func formatFixtures() []formatFixture {
 	}
 }
 
-func sendWithTools(t *testing.T, n *native, f domain.Format, cfg app.ModelConfig, tools []*schema.ToolInfo, msgs []*schema.Message) []byte {
+func sendWithTools(t *testing.T, n *native, f domain.Format, cfg app.ModelConfig, tools []*llm.ToolInfo, msgs []*llm.Message) []byte {
 	t.Helper()
 	before := len(n.requests())
 	a := n.attempt(f, cfg)
@@ -134,36 +134,36 @@ func TestWirePrefixStableAcrossAllFormats(t *testing.T) {
 			guard := prefixtest.NewGuard()
 			key := prefixtest.Key{Format: ff.format, Origin: ff.cfg.Origin}
 
-			sys := schema.SystemMessage("You are a careful assistant.")
+			sys := llm.SystemMessage("You are a careful assistant.")
 			// The context snapshot leads the conversation for the whole epoch.
-			snap := schema.UserMessage("<system-reminder>\nSkills and memory.\n</system-reminder>")
-			u1 := schema.UserMessage("Check main.go")
-			a1 := &schema.Message{
-				Role: schema.Assistant,
-				ToolCalls: []schema.ToolCall{{
+			snap := llm.UserMessage("<system-reminder>\nSkills and memory.\n</system-reminder>")
+			u1 := llm.UserMessage("Check main.go")
+			a1 := &llm.Message{
+				Role: llm.Assistant,
+				ToolCalls: []llm.ToolCall{{
 					ID:       "call_1",
 					Type:     "function",
-					Function: schema.FunctionCall{Name: "Read", Arguments: `{"path":"main.go"}`},
+					Function: llm.FunctionCall{Name: "Read", Arguments: `{"path":"main.go"}`},
 				}},
 			}
-			t1 := schema.ToolMessage("package main\n", "call_1", schema.WithToolName("Read"))
-			a2 := schema.AssistantMessage("Checked main.go.", nil)
-			disableDelta := schema.UserMessage("[Context update] Disabled tools: Bash. Do not call them.")
-			u2 := schema.UserMessage("Now find references.")
-			addDelta := schema.UserMessage("[Context update] Added tools: Grep.")
-			a3 := schema.AssistantMessage("Ready to grep.", nil)
-			u3 := schema.UserMessage("Go ahead.")
+			t1 := llm.ToolMessage("package main\n", "call_1", llm.WithToolName("Read"))
+			a2 := llm.AssistantMessage("Checked main.go.", nil)
+			disableDelta := llm.UserMessage("[Context update] Disabled tools: Bash. Do not call them.")
+			u2 := llm.UserMessage("Now find references.")
+			addDelta := llm.UserMessage("[Context update] Added tools: Grep.")
+			a3 := llm.AssistantMessage("Ready to grep.", nil)
+			u3 := llm.UserMessage("Go ahead.")
 
 			// Turn 1: initial request with [Read, Bash].
-			raw1 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool, bashTool},
-				[]*schema.Message{sys, snap, u1})
+			raw1 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool, bashTool},
+				[]*llm.Message{sys, snap, u1})
 			if _, err := guard.Record(key, raw1, prefixtest.Allow{}); err != nil {
 				t.Fatalf("turn 1: %v", err)
 			}
 
 			// Turn 2: after tool call + result -> strict prefix match.
-			raw2 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool, bashTool},
-				[]*schema.Message{sys, snap, u1, a1, t1})
+			raw2 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool, bashTool},
+				[]*llm.Message{sys, snap, u1, a1, t1})
 			if _, err := guard.Record(key, raw2, prefixtest.Allow{}); err != nil {
 				t.Fatalf("turn 2 (tool loop): %v", err)
 			}
@@ -176,50 +176,50 @@ func TestWirePrefixStableAcrossAllFormats(t *testing.T) {
 			}
 
 			// Turn 3: disabled-tool Delta (Bash kept in tools[] per grow-only rule) -> strict prefix match.
-			raw3 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool, bashTool},
-				[]*schema.Message{sys, snap, u1, a1, t1, a2, disableDelta, u2})
+			raw3 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool, bashTool},
+				[]*llm.Message{sys, snap, u1, a1, t1, a2, disableDelta, u2})
 			if _, err := guard.Record(key, raw3, prefixtest.Allow{}); err != nil {
 				t.Fatalf("turn 3 (disabled tool delta): %v", err)
 			}
 
 			// Turn 4: tail tool addition [Read, Bash, Grep] + Delta -> ToolsAdded passes and preserves tools[0..1].
-			raw4 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool, bashTool, grepTool},
-				[]*schema.Message{sys, snap, u1, a1, t1, a2, disableDelta, u2, addDelta})
+			raw4 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool, bashTool, grepTool},
+				[]*llm.Message{sys, snap, u1, a1, t1, a2, disableDelta, u2, addDelta})
 			if _, err := guard.Record(key, raw4, prefixtest.Allow{ToolsAdded: true}); err != nil {
 				t.Fatalf("turn 4 (tail tool add): %v", err)
 			}
 
 			// Turn 5: steady state after tail addition -> strict prefix match.
-			raw5 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool, bashTool, grepTool},
-				[]*schema.Message{sys, snap, u1, a1, t1, a2, disableDelta, u2, addDelta, a3, u3})
+			raw5 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool, bashTool, grepTool},
+				[]*llm.Message{sys, snap, u1, a1, t1, a2, disableDelta, u2, addDelta, a3, u3})
 			if _, err := guard.Record(key, raw5, prefixtest.Allow{}); err != nil {
 				t.Fatalf("turn 5 (post-add steady state): %v", err)
 			}
 
 			// Turn 6: mid-conversation instructions change -> tools[] and messages[] stay byte-identical.
-			sys2 := schema.SystemMessage("You are a terse code reviewer.")
-			raw6 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool, bashTool, grepTool},
-				[]*schema.Message{sys2, snap, u1, a1, t1, a2, disableDelta, u2, addDelta, a3, u3})
+			sys2 := llm.SystemMessage("You are a terse code reviewer.")
+			raw6 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool, bashTool, grepTool},
+				[]*llm.Message{sys2, snap, u1, a1, t1, a2, disableDelta, u2, addDelta, a3, u3})
 			if _, err := guard.Record(key, raw6, prefixtest.Allow{InstructionsChanged: true}); err != nil {
 				t.Fatalf("turn 6 (instructions switch): %v", err)
 			}
 
 			// Turn 7: compaction Re-bake opens new Epoch shrinking zombie Bash tool
 			// cleanly; its snapshot goes ahead of the handoff.
-			snap2 := schema.UserMessage("<system-reminder>\nSkills, memory and recovered skills.\n</system-reminder>")
-			handoff := schema.UserMessage("Summary of earlier turns.")
-			u4 := schema.UserMessage("Continue from summary.")
-			raw7 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool, grepTool},
-				[]*schema.Message{sys2, snap2, handoff, u4})
+			snap2 := llm.UserMessage("<system-reminder>\nSkills, memory and recovered skills.\n</system-reminder>")
+			handoff := llm.UserMessage("Summary of earlier turns.")
+			u4 := llm.UserMessage("Continue from summary.")
+			raw7 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool, grepTool},
+				[]*llm.Message{sys2, snap2, handoff, u4})
 			if _, err := guard.Record(key, raw7, prefixtest.Allow{NewEpoch: true}); err != nil {
 				t.Fatalf("turn 7 (compaction new epoch): %v", err)
 			}
 
 			// Turn 8: steady state in new Epoch -> strict prefix match.
-			a4 := schema.AssistantMessage("Continuing.", nil)
-			u5 := schema.UserMessage("One more step.")
-			raw8 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool, grepTool},
-				[]*schema.Message{sys2, snap2, handoff, u4, a4, u5})
+			a4 := llm.AssistantMessage("Continuing.", nil)
+			u5 := llm.UserMessage("One more step.")
+			raw8 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool, grepTool},
+				[]*llm.Message{sys2, snap2, handoff, u4, a4, u5})
 			if _, err := guard.Record(key, raw8, prefixtest.Allow{}); err != nil {
 				t.Fatalf("turn 8 (new epoch steady state): %v", err)
 			}
@@ -246,24 +246,24 @@ func TestWirePrefixToolImagesAndHoistDeterministic(t *testing.T) {
 			guard := prefixtest.NewGuard()
 			key := prefixtest.Key{Format: ff.format, Origin: ff.cfg.Origin, InlineImages: true}
 
-			sys := schema.SystemMessage("Inspect screenshots accurately.")
-			u1 := schema.UserMessage("Open chart.png")
-			a1 := &schema.Message{
-				Role: schema.Assistant,
-				ToolCalls: []schema.ToolCall{{
+			sys := llm.SystemMessage("Inspect screenshots accurately.")
+			u1 := llm.UserMessage("Open chart.png")
+			a1 := &llm.Message{
+				Role: llm.Assistant,
+				ToolCalls: []llm.ToolCall{{
 					ID:       "call_img_1",
 					Type:     "function",
-					Function: schema.FunctionCall{Name: "Read", Arguments: `{"path":"chart.png"}`},
+					Function: llm.FunctionCall{Name: "Read", Arguments: `{"path":"chart.png"}`},
 				}},
 			}
-			toolImg := &schema.Message{
-				Role:       schema.Tool,
+			toolImg := &llm.Message{
+				Role:       llm.Tool,
 				ToolCallID: "call_img_1",
 				ToolName:   "Read",
-				UserInputMultiContent: []schema.MessageInputPart{
-					{Type: schema.ChatMessagePartTypeText, Text: "Read image chart.png"},
-					{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-						MessagePartCommon: schema.MessagePartCommon{
+				UserInputMultiContent: []llm.MessageInputPart{
+					{Type: llm.ChatMessagePartTypeText, Text: "Read image chart.png"},
+					{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+						MessagePartCommon: llm.MessagePartCommon{
 							Base64Data: &tinyPNG,
 							MIMEType:   "image/png",
 						},
@@ -273,13 +273,13 @@ func TestWirePrefixToolImagesAndHoistDeterministic(t *testing.T) {
 			// Chat Completions / OpenRouter read Image.URL when Base64Data is data URL or inline base64;
 			// supply Base64Data+MIMEType (and URL on chat formats if needed).
 			if ff.format == domain.FormatOpenAI || ff.format == domain.FormatOpenRouter {
-				toolImg.UserInputMultiContent[1].Image = &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{URL: &dataURL, MIMEType: "image/png"},
+				toolImg.UserInputMultiContent[1].Image = &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{URL: &dataURL, MIMEType: "image/png"},
 				}
 			}
 
-			raw1 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool},
-				[]*schema.Message{sys, u1, a1, toolImg})
+			raw1 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool},
+				[]*llm.Message{sys, u1, a1, toolImg})
 			snap1, err := guard.Record(key, raw1, prefixtest.Allow{})
 			if err != nil {
 				t.Fatalf("turn 1: %v", err)
@@ -291,18 +291,18 @@ func TestWirePrefixToolImagesAndHoistDeterministic(t *testing.T) {
 				}
 			}
 
-			a2 := schema.AssistantMessage("It is a bar chart.", nil)
-			u2 := schema.UserMessage("What is the max bar?")
-			raw2 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool},
-				[]*schema.Message{sys, u1, a1, toolImg, a2, u2})
+			a2 := llm.AssistantMessage("It is a bar chart.", nil)
+			u2 := llm.UserMessage("What is the max bar?")
+			raw2 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool},
+				[]*llm.Message{sys, u1, a1, toolImg, a2, u2})
 			if _, err := guard.Record(key, raw2, prefixtest.Allow{}); err != nil {
 				t.Fatalf("turn 2 (historical tool image must not drift): %v", err)
 			}
 
-			a3 := schema.AssistantMessage("The third bar.", nil)
-			u3 := schema.UserMessage("Thanks.")
-			raw3 := sendWithTools(t, n, ff.format, ff.cfg, []*schema.ToolInfo{readTool},
-				[]*schema.Message{sys, u1, a1, toolImg, a2, u2, a3, u3})
+			a3 := llm.AssistantMessage("The third bar.", nil)
+			u3 := llm.UserMessage("Thanks.")
+			raw3 := sendWithTools(t, n, ff.format, ff.cfg, []*llm.ToolInfo{readTool},
+				[]*llm.Message{sys, u1, a1, toolImg, a2, u2, a3, u3})
 			if _, err := guard.Record(key, raw3, prefixtest.Allow{}); err != nil {
 				t.Fatalf("turn 3 (historical tool image must not drift): %v", err)
 			}
@@ -331,7 +331,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 
 		// Two consecutive turns on Origin A must keep thoughtSignature byte-identical.
 		keyA := prefixtest.Key{Format: domain.FormatGoogle, Origin: cfgA.Origin}
-		rawA2 := sendWithTools(t, n, domain.FormatGoogle, cfgA, nil, append(hi(), back, schema.UserMessage("follow up 1")))
+		rawA2 := sendWithTools(t, n, domain.FormatGoogle, cfgA, nil, append(hi(), back, llm.UserMessage("follow up 1")))
 		snapA2, err := guard.Record(keyA, rawA2, prefixtest.Allow{})
 		if err != nil {
 			t.Fatalf("origin A turn 2: %v", err)
@@ -341,7 +341,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 		}
 
 		rawA3 := sendWithTools(t, n, domain.FormatGoogle, cfgA, nil,
-			append(hi(), back, schema.UserMessage("follow up 1"), schema.AssistantMessage("r2", nil), schema.UserMessage("follow up 2")))
+			append(hi(), back, llm.UserMessage("follow up 1"), llm.AssistantMessage("r2", nil), llm.UserMessage("follow up 2")))
 		if _, err := guard.Record(keyA, rawA3, prefixtest.Allow{}); err != nil {
 			t.Fatalf("origin A turn 3: %v", err)
 		}
@@ -353,7 +353,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 		keyB := prefixtest.Key{Format: domain.FormatGoogle, Origin: cfgB.Origin}
 
 		rawB1 := sendWithTools(t, n, domain.FormatGoogle, cfgB, nil,
-			append(hi(), back, schema.UserMessage("follow up 1"), schema.AssistantMessage("r2", nil), schema.UserMessage("follow up 2")))
+			append(hi(), back, llm.UserMessage("follow up 1"), llm.AssistantMessage("r2", nil), llm.UserMessage("follow up 2")))
 		snapB1, err := guard.Record(keyB, rawB1, prefixtest.Allow{})
 		if err != nil {
 			t.Fatalf("origin B turn 1: %v", err)
@@ -363,8 +363,8 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 		}
 
 		rawB2 := sendWithTools(t, n, domain.FormatGoogle, cfgB, nil,
-			append(hi(), back, schema.UserMessage("follow up 1"), schema.AssistantMessage("r2", nil), schema.UserMessage("follow up 2"),
-				schema.AssistantMessage("r3", nil), schema.UserMessage("follow up 3")))
+			append(hi(), back, llm.UserMessage("follow up 1"), llm.AssistantMessage("r2", nil), llm.UserMessage("follow up 2"),
+				llm.AssistantMessage("r3", nil), llm.UserMessage("follow up 3")))
 		if _, err := guard.Record(keyB, rawB2, prefixtest.Allow{}); err != nil {
 			t.Fatalf("origin B turn 2: %v", err)
 		}
@@ -394,7 +394,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 		back := committed(t, reply)
 
 		keyA := prefixtest.Key{Format: domain.FormatAnthropic, Origin: cfgA.Origin}
-		rawA2 := sendWithTools(t, n, domain.FormatAnthropic, cfgA, nil, append(hi(), back, schema.UserMessage("next")))
+		rawA2 := sendWithTools(t, n, domain.FormatAnthropic, cfgA, nil, append(hi(), back, llm.UserMessage("next")))
 		snapA2, err := guard.Record(keyA, rawA2, prefixtest.Allow{})
 		if err != nil {
 			t.Fatalf("origin A turn 2: %v", err)
@@ -404,7 +404,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 		}
 
 		rawA3 := sendWithTools(t, n, domain.FormatAnthropic, cfgA, nil,
-			append(hi(), back, schema.UserMessage("next"), schema.AssistantMessage("ok", nil), schema.UserMessage("again")))
+			append(hi(), back, llm.UserMessage("next"), llm.AssistantMessage("ok", nil), llm.UserMessage("again")))
 		if _, err := guard.Record(keyA, rawA3, prefixtest.Allow{}); err != nil {
 			t.Fatalf("origin A turn 3: %v", err)
 		}
@@ -413,7 +413,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 		cfgB.Origin = "ch-b/claude-sonnet-4-5"
 		keyB := prefixtest.Key{Format: domain.FormatAnthropic, Origin: cfgB.Origin}
 		rawB1 := sendWithTools(t, n, domain.FormatAnthropic, cfgB, nil,
-			append(hi(), back, schema.UserMessage("next"), schema.AssistantMessage("ok", nil), schema.UserMessage("again")))
+			append(hi(), back, llm.UserMessage("next"), llm.AssistantMessage("ok", nil), llm.UserMessage("again")))
 		snapB1, err := guard.Record(keyB, rawB1, prefixtest.Allow{})
 		if err != nil {
 			t.Fatalf("origin B turn 1: %v", err)
@@ -436,7 +436,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 			t.Fatal(err)
 		}
 		back := committed(t, reply)
-		h1 := []*schema.Message{schema.SystemMessage("sys"), schema.UserMessage("hi"), back, schema.ToolMessage("{}", "call_1"), schema.UserMessage("go on")}
+		h1 := []*llm.Message{llm.SystemMessage("sys"), llm.UserMessage("hi"), back, llm.ToolMessage("{}", "call_1"), llm.UserMessage("go on")}
 
 		keyA := prefixtest.Key{Format: domain.FormatOpenAIResponses, Origin: cfgA.Origin}
 		rawA2 := sendWithTools(t, n, domain.FormatOpenAIResponses, cfgA, nil, h1)
@@ -448,14 +448,14 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 			t.Fatalf("expected encrypted_content on origin A: %v", snapA2.Messages)
 		}
 
-		rawA3 := sendWithTools(t, n, domain.FormatOpenAIResponses, cfgA, nil, append(h1, schema.AssistantMessage("ok", nil), schema.UserMessage("more")))
+		rawA3 := sendWithTools(t, n, domain.FormatOpenAIResponses, cfgA, nil, append(h1, llm.AssistantMessage("ok", nil), llm.UserMessage("more")))
 		if _, err := guard.Record(keyA, rawA3, prefixtest.Allow{}); err != nil {
 			t.Fatalf("origin A turn 3: %v", err)
 		}
 
 		cfgB := app.ModelConfig{Upstream: "gpt-test", Origin: "ch-b/gpt-test"}
 		keyB := prefixtest.Key{Format: domain.FormatOpenAIResponses, Origin: cfgB.Origin}
-		hB := append(h1, schema.AssistantMessage("ok", nil), schema.UserMessage("more"))
+		hB := append(h1, llm.AssistantMessage("ok", nil), llm.UserMessage("more"))
 		rawB1 := sendWithTools(t, n, domain.FormatOpenAIResponses, cfgB, nil, hB)
 		snapB1, err := guard.Record(keyB, rawB1, prefixtest.Allow{})
 		if err != nil {
@@ -469,7 +469,7 @@ func TestWirePrefixThinkingSignaturesAndOriginGrouping(t *testing.T) {
 			t.Fatalf("origin B lost commentary phase: %v", snapB1.Messages)
 		}
 
-		rawB2 := sendWithTools(t, n, domain.FormatOpenAIResponses, cfgB, nil, append(hB, schema.AssistantMessage("next", nil), schema.UserMessage("again")))
+		rawB2 := sendWithTools(t, n, domain.FormatOpenAIResponses, cfgB, nil, append(hB, llm.AssistantMessage("next", nil), llm.UserMessage("again")))
 		if _, err := guard.Record(keyB, rawB2, prefixtest.Allow{}); err != nil {
 			t.Fatalf("origin B turn 2: %v", err)
 		}
@@ -489,13 +489,13 @@ func TestWirePrefixInlineImagesModeGrouping(t *testing.T) {
 	remoteURL := "https://example.invalid/pic.png"
 	inlineURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("png"))
 
-	imgMsg := func(u string) *schema.Message {
-		return &schema.Message{
-			Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "describe"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{URL: &u},
+	imgMsg := func(u string) *llm.Message {
+		return &llm.Message{
+			Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "describe"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+					MessagePartCommon: llm.MessagePartCommon{URL: &u},
 				}},
 			},
 		}
@@ -504,20 +504,20 @@ func TestWirePrefixInlineImagesModeGrouping(t *testing.T) {
 	keyURL := prefixtest.Key{Format: domain.FormatOpenAI, Origin: cfg.Origin, InlineImages: false}
 	keyInline := prefixtest.Key{Format: domain.FormatOpenAI, Origin: cfg.Origin, InlineImages: true}
 
-	rawURL := sendWithTools(t, n, domain.FormatOpenAI, cfg, nil, []*schema.Message{imgMsg(remoteURL)})
+	rawURL := sendWithTools(t, n, domain.FormatOpenAI, cfg, nil, []*llm.Message{imgMsg(remoteURL)})
 	if _, err := guard.Record(keyURL, rawURL, prefixtest.Allow{}); err != nil {
 		t.Fatalf("url mode turn 1: %v", err)
 	}
 
 	// Fallback to inline base64 under keyInline starts a fresh baseline.
-	rawInline1 := sendWithTools(t, n, domain.FormatOpenAI, cfg, nil, []*schema.Message{imgMsg(inlineURL)})
+	rawInline1 := sendWithTools(t, n, domain.FormatOpenAI, cfg, nil, []*llm.Message{imgMsg(inlineURL)})
 	if _, err := guard.Record(keyInline, rawInline1, prefixtest.Allow{}); err != nil {
 		t.Fatalf("inline mode turn 1: %v", err)
 	}
 
 	// Subsequent turn in inline mode must preserve exact base64 prefix.
 	rawInline2 := sendWithTools(t, n, domain.FormatOpenAI, cfg, nil,
-		[]*schema.Message{imgMsg(inlineURL), schema.AssistantMessage("a picture", nil), schema.UserMessage("zoom in")})
+		[]*llm.Message{imgMsg(inlineURL), llm.AssistantMessage("a picture", nil), llm.UserMessage("zoom in")})
 	if _, err := guard.Record(keyInline, rawInline2, prefixtest.Allow{}); err != nil {
 		t.Fatalf("inline mode turn 2: %v", err)
 	}

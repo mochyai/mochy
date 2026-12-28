@@ -66,8 +66,8 @@ type Items interface {
 	// NextDue is after now whatever the index: a waiting loop arms its
 	// timer with it. One snapshot meets the whole contract in one read.
 	Candidates(ctx context.Context, kinds []domain.KindName, now time.Time, limit int) (Round, error)
-	// Orphans are the Running items of kinds this process's identity holds:
-	// read on a Resync, the ones no local attempt runs are taken over.
+	// Orphans are the Running items of kinds held by this process's current
+	// identity, ordered oldest-first by (started_at, id).
 	Orphans(ctx context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error)
 	// Acquire takes the FenceKey, Held by the caller, with Leases.Acquire as
 	// this process, for a first claim and a takeover alike, and writes the

@@ -8,8 +8,8 @@ import (
 
 const scopeChanged = "memory_scope_changed"
 
-// A memory scope is the host-local scope plus the mounted cloud space: a
-// change of either forces a re-bake, everything else leaves the Epoch alone.
+// A memory scope is the host-local scope plus the mounted cloud space, plus
+// the memory reset epoch on non-chat runs: a change of any forces a re-bake.
 func TestScopeRebakePolicyDecidesOnScopeChangeOnly(t *testing.T) {
 	cs := func(avail bool, space, last, host string) wire.CloudSpaceState {
 		return wire.CloudSpaceState{Available: avail, SpaceID: space, LastSpaceID: last, HostScope: host}
@@ -48,6 +48,72 @@ func TestScopeRebakePolicyDecidesOnScopeChangeOnly(t *testing.T) {
 				t.Fatalf("no re-bake carries reason %q", reason)
 			}
 		})
+	}
+}
+
+// Fast completed Reset between turns marks the folded epoch anchor stale; Agent
+// mode rebakes once while Chat mode preserves its folded epoch.
+func TestScopeRebakePolicyDetectsStaleMemoryEpoch(t *testing.T) {
+	snaps := map[string]wire.ToolSnapshot{}
+	oldEpoch := wire.ContextEpochEntry{
+		ContextEpoch: wire.ContextEpoch{
+			Reason:          wire.EpochReasonInitial,
+			Layout:          snapshotLayout,
+			MemoryFragments: []string{"stale summary from epoch 1"},
+			Env: wire.EnvState{
+				MemoryEnabled:  true,
+				MemorySections: []string{"work"},
+			},
+		},
+	}
+	es := timeline(wUser("u1", "hi"))
+	es = append(es, wire.PathEntry{Ref: wire.NodeRef{Branch: "b1", Seq: 2}, Entry: oldEpoch})
+	es = push(es, wAsst("a1", "hello"), wUser("u2", "next"))
+
+	folded := FoldContext(es)
+	if !folded.Memory.Enabled {
+		t.Fatalf("folded memory = %+v, want enabled", folded.Memory)
+	}
+
+	// Chat mode ignores stale memory epoch and does NOT rebake.
+	chatEnv := wire.EnvState{}
+	ResolveMemoryScope(wire.ModeChat, folded, true, []string{"work"}, false).ApplyTo(&chatEnv)
+	if reason, ok := ScopeRebakePolicy(RebakeInput{Folded: folded, Mode: wire.ModeChat, Env: chatEnv, StaleMemoryEpoch: true}); ok {
+		t.Fatalf("chat run rebaked unexpectedly: %q", reason)
+	}
+
+	// Agent mode rebakes once when StaleMemoryEpoch is true.
+	agentEnv := wire.EnvState{}
+	ResolveMemoryScope(wire.ModeAgent, folded, true, []string{"work"}, false).ApplyTo(&agentEnv)
+	res := reconcile(ReconcileInput{
+		Entries:          es,
+		Snapshots:        snaps,
+		Mode:             wire.ModeAgent,
+		Env:              agentEnv,
+		StaleMemoryEpoch: true,
+		MemoryFragments:  []string{"fresh summary from epoch 2"},
+		Policy:           ScopeRebakePolicy,
+	})
+	if res.Kind != ReconcileEpoch || res.Reason != scopeChanged {
+		t.Fatalf("post-reset turn = (%v, %q), want ReconcileEpoch %q", res.Kind, res.Reason, scopeChanged)
+	}
+	ep, ok := wire.ContextEpochOf(res.Entry)
+	if !ok || len(ep.MemoryFragments) != 1 || ep.MemoryFragments[0] != "fresh summary from epoch 2" {
+		t.Fatalf("rebaked epoch MemoryFragments = (%q, %v)", ep.MemoryFragments, ok)
+	}
+	es = commitReconcile(t, es, snaps, res)
+	es = push(es, wAsst("a2", "ok"), wUser("u3", "third"))
+
+	// Subsequent Agent turn stays inside the new anchored epoch (no rebake).
+	if next := reconcile(ReconcileInput{
+		Entries:          es,
+		Snapshots:        snaps,
+		Mode:             wire.ModeAgent,
+		Env:              agentEnv,
+		StaleMemoryEpoch: false,
+		Policy:           ScopeRebakePolicy,
+	}); next.Kind == ReconcileEpoch {
+		t.Fatalf("post-upgrade turn rebaked again: %q", next.Reason)
 	}
 }
 

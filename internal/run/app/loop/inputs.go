@@ -8,13 +8,14 @@ import (
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/tool"
+	"github.com/mochyai/mochy/internal/toolrt"
 )
 
 // pending reads the inbox items claimable at a round boundary; what
@@ -187,39 +188,132 @@ func (a *attempt) liveCloudSpace(ctx context.Context) (wire.CloudSpaceState, err
 	return wire.CloudSpaceState{Available: true, SpaceID: id, HostScope: a.d.hostScope}, nil
 }
 
-// activeEpochContributors evaluates every registered EpochContributor inside sn
-// (when non-nil) and returns those enabled for this run. A transient error logs
-// a warning and returns (nil, err) so the caller keeps the current epoch
-// without rebaking while hiding unverified memory.
-func (a *attempt) activeEpochContributors(ctx context.Context, sn store.Snapshot) ([]inject.EpochContributor, error) {
-	if len(a.d.epochContrib) == 0 {
-		return nil, nil
+// resolveRunScope evaluates registered RunScopeContributors once per attempt,
+// combining their PathPolicies (intersected), WorldOverride, TrustedHidden, and
+// AllowedTools.
+func (a *attempt) resolveRunScope(ctx context.Context) error {
+	if len(a.d.runScopeContrib) == 0 {
+		return nil
 	}
-	req := inject.EpochScopeReq{
+	req := RunScopeReq{
 		Owner:      a.spec.Owner,
+		Tree:       a.spec.Tree,
+		Branch:     a.spec.Branch,
+		Run:        a.spec.Run,
+		Hidden:     a.spec.Hidden,
 		SourceKind: a.spec.SourceKind,
 		SourceID:   a.spec.SourceID,
+		Selection:  a.spec.Config.Selection,
 	}
-	var active []inject.EpochContributor
+	var merged RunScope
+	for _, rc := range a.d.runScopeContrib {
+		sc, ok, err := rc.ContributeRunScope(ctx, req)
+		if err != nil {
+			return fmt.Errorf("run scope contributor: %w", err)
+		}
+		if !ok {
+			continue
+		}
+		if sc.TrustedHidden {
+			merged.TrustedHidden = true
+		}
+		if sc.WorldOverride != nil && merged.WorldOverride == nil {
+			merged.WorldOverride = sc.WorldOverride
+		}
+		if sc.PathPolicy != nil {
+			merged.PathPolicy = toolrt.IntersectPathPolicies(merged.PathPolicy, sc.PathPolicy)
+		}
+		if len(sc.AllowedTools) > 0 {
+			if len(merged.AllowedTools) == 0 {
+				merged.AllowedTools = slices.Clone(sc.AllowedTools)
+			} else {
+				var inter []tool.ToolName
+				for _, name := range merged.AllowedTools {
+					if slices.Contains(sc.AllowedTools, name) {
+						inter = append(inter, name)
+					}
+				}
+				merged.AllowedTools = inter
+			}
+		}
+	}
+	a.runScope = merged
+	if len(merged.AllowedTools) > 0 {
+		set := make(map[string]bool, len(merged.AllowedTools))
+		for _, name := range merged.AllowedTools {
+			set[string(name)] = true
+		}
+		a.allowedSet = set
+	} else {
+		a.allowedSet = nil
+	}
+	return nil
+}
+
+// activeEpochContributors evaluates every registered EpochContributor inside sn
+// (when non-nil) and returns those enabled for this run alongside aggregated
+// read-only, stale-anchor, expected reset epoch, and reset-busy state. A
+// transient error logs a warning and returns (nil, EpochScopeState{}, err) so
+// the caller keeps the current epoch without rebaking while hiding unverified
+// memory.
+func (a *attempt) activeEpochContributors(ctx context.Context, sn store.Snapshot, tools []string, folded domain.FoldedState) ([]EpochContributor, EpochScopeState, error) {
+	if len(a.d.epochContrib) == 0 {
+		return nil, EpochScopeState{}, nil
+	}
+	req := EpochScopeReq{
+		Owner:           a.spec.Owner,
+		SourceKind:      a.spec.SourceKind,
+		SourceID:        a.spec.SourceID,
+		Tools:           tools,
+		FoldedEpoch:     folded.EpochID,
+		FoldedHasMemory: folded.EpochHasMemory,
+	}
+	var (
+		active []EpochContributor
+		agg    EpochScopeState
+	)
+	readOnly := true
 	for _, ec := range a.d.epochContrib {
-		on, err := ec.EpochEnabled(ctx, sn, req)
+		st, err := ec.EpochEnabled(ctx, sn, req)
 		if err != nil {
 			a.d.log.WarnContext(ctx, "epoch gate check failed; keeping current epoch state", "run", a.spec.Run, "err", err)
-			return nil, err
+			return nil, EpochScopeState{}, err
 		}
-		if on {
+		if st.ResetBusy {
+			agg.ResetBusy = true
+		}
+		if st.StaleFoldedEpoch {
+			agg.StaleFoldedEpoch = true
+		}
+		if st.ExpectedResetEpoch > agg.ExpectedResetEpoch {
+			agg.ExpectedResetEpoch = st.ExpectedResetEpoch
+		}
+		if st.Enabled {
 			active = append(active, ec)
+			if !st.ReadOnly {
+				readOnly = false
+			}
 		}
 	}
-	return active, nil
+	if len(active) > 0 {
+		agg.Enabled = true
+		agg.ReadOnly = readOnly
+	}
+	return active, agg, nil
 }
 
 // shouldHideMemory reports whether memory fragments on folded must be omitted
-// from the compiled request: chat mode, gate read error, memory disabled, or a
-// memory scope mismatch (sections or guide tier changed while a rebake is
-// deferred or before compaction opens a new Epoch).
-func (a *attempt) shouldHideMemory(folded domain.FoldedState, want domain.MemoryScope, gateErr error) bool {
-	if a.spec.Config.Mode == wire.ModeChat || gateErr != nil || !want.Enabled {
+// from the compiled request: chat mode, gate read error, memory disabled, reset
+// sweep busy, stale epoch anchor (when rebake was deferred or before compaction
+// opens a new Epoch), cloud space/host scope drift, or a memory scope mismatch.
+func (a *attempt) shouldHideMemory(folded domain.FoldedState, want domain.MemoryScope, liveSpace wire.CloudSpaceState, resetBusy, staleEpoch bool, gateErr error) bool {
+	if a.spec.Config.Mode == wire.ModeChat || gateErr != nil || !want.Enabled || resetBusy || staleEpoch {
+		return true
+	}
+	if folded.CloudSpace.HostScope != liveSpace.HostScope {
+		return true
+	}
+	if folded.CloudSpace.SpaceID != "" && liveSpace.Available && folded.CloudSpace.SpaceID != liveSpace.SpaceID {
 		return true
 	}
 	return !folded.Memory.Equal(want)
@@ -230,22 +324,22 @@ func (a *attempt) shouldHideMemory(folded domain.FoldedState, want domain.Memory
 // GateVerified=true so each contributor skips re-querying settings. failed
 // reports that a contributor errored so the caller clears persisted memory
 // scope and avoids rebaking during a sustained outage.
-func (a *attempt) epochFragments(ctx context.Context, hasCloudSpace bool, tools []string, env wire.EnvState, active []inject.EpochContributor) (frags []string, failed bool) {
+func (a *attempt) epochFragments(ctx context.Context, tools []string, env wire.EnvState, expectedResetEpoch int64, active []EpochContributor) (frags []string, failed bool) {
 	if len(active) == 0 {
 		return nil, false
 	}
-	req := inject.EpochReq{
-		Owner:          a.spec.Owner,
-		Tree:           a.spec.Tree,
-		Branch:         a.spec.Branch,
-		Run:            a.spec.Run,
-		SourceKind:     a.spec.SourceKind,
-		SourceID:       a.spec.SourceID,
-		HasCloudSpace:  hasCloudSpace,
-		Tools:          tools,
-		MemorySections: env.MemorySections,
-		MemoryReadOnly: env.MemoryReadOnly,
-		GateVerified:   true,
+	req := EpochReq{
+		Owner:              a.spec.Owner,
+		Tree:               a.spec.Tree,
+		Branch:             a.spec.Branch,
+		Run:                a.spec.Run,
+		SourceKind:         a.spec.SourceKind,
+		SourceID:           a.spec.SourceID,
+		Tools:              tools,
+		MemorySections:     env.MemorySections,
+		MemoryReadOnly:     env.MemoryReadOnly,
+		ExpectedResetEpoch: expectedResetEpoch,
+		GateVerified:       true,
 	}
 	for _, ec := range active {
 		got, err := ec.ContributeEpoch(ctx, req)
@@ -257,6 +351,18 @@ func (a *attempt) epochFragments(ctx context.Context, hasCloudSpace bool, tools 
 		frags = append(frags, got...)
 	}
 	return frags, failed
+}
+
+func snapshotToolNames(snaps []wire.ToolSnapshot) []string {
+	if len(snaps) == 0 {
+		return nil
+	}
+	names := make([]string, len(snaps))
+	for i, s := range snaps {
+		names[i] = s.Name
+	}
+	slices.Sort(names)
+	return names
 }
 
 func hasToolSnapshot(snaps []wire.ToolSnapshot, name string) bool {

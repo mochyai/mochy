@@ -133,14 +133,15 @@ type repos struct {
 	st state
 }
 
-func (r *repos) Trees() TreeRepo         { return trees{r} }
-func (r *repos) Branches() BranchRepo    { return branches{r} }
-func (r *repos) Metas() MetaRepo         { return metas{r} }
-func (r *repos) Leases() WriterLeases    { return leases{r} }
-func (r *repos) Imports() ImportRepo     { return imports{r} }
-func (r *repos) Purges() PurgeRepo       { return nil }
-func (r *repos) Snapshots() SnapshotRepo { return snapshots{r} }
-func (r *repos) Facts() FactSink         { return facts{r} }
+func (r *repos) Trees() TreeRepo          { return trees{r} }
+func (r *repos) Branches() BranchRepo     { return branches{r} }
+func (r *repos) Metas() MetaRepo          { return metas{r} }
+func (r *repos) Leases() WriterLeases     { return leases{r} }
+func (r *repos) Imports() ImportRepo      { return imports{r} }
+func (r *repos) Purges() PurgeRepo        { return nil }
+func (r *repos) Snapshots() SnapshotRepo  { return snapshots{r} }
+func (r *repos) Snapshot() store.Snapshot { return nil }
+func (r *repos) Facts() FactSink          { return facts{r} }
 
 type snapshots struct{ *repos }
 

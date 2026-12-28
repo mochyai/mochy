@@ -6,8 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
 )
@@ -20,14 +19,14 @@ func TestToWireNormalizes(t *testing.T) {
 		in   Node
 		want wire.Parts
 	}{
-		{"kind derived from role", Node{ID: "n", Msg: &schema.Message{Role: schema.User, Content: "x"}},
+		{"kind derived from role", Node{ID: "n", Msg: &llm.Message{Role: llm.User, Content: "x"}},
 			wire.Parts{wire.Text{Text: "x"}}},
-		{"single multi part", Node{ID: "n", Msg: &schema.Message{Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: "x"}}}},
+		{"single multi part", Node{ID: "n", Msg: &llm.Message{Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeText, Text: "x"}}}},
 			wire.Parts{wire.Text{Text: "x"}}},
-		{"transport fields", Node{ID: "n", Msg: &schema.Message{Role: schema.Assistant, Content: "x", Name: "bot",
-			ResponseMeta: &schema.ResponseMeta{FinishReason: "stop"},
-			ToolCalls:    []schema.ToolCall{{ID: "c", Function: schema.FunctionCall{Name: "N"}}}}},
+		{"transport fields", Node{ID: "n", Msg: &llm.Message{Role: llm.Assistant, Content: "x", Name: "bot",
+			ResponseMeta: &llm.ResponseMeta{FinishReason: "stop"},
+			ToolCalls:    []llm.ToolCall{{ID: "c", Function: llm.FunctionCall{Name: "N"}}}}},
 			wire.Parts{wire.Text{Text: "x"}, wire.ToolCall{CallID: "c", Name: "N"}}},
 	}
 	for _, c := range cases {
@@ -51,9 +50,9 @@ func TestUnregisteredExtrasDroppedAndCounted(t *testing.T) {
 	r := newRegistry(t)
 	var reported []string
 	r.OnWriteDrop(func(origin, key string) { reported = append(reported, origin+" "+key) })
-	n := Node{ID: "a", Msg: &schema.Message{Role: schema.Assistant, Content: "x",
+	n := Node{ID: "a", Msg: &llm.Message{Role: llm.Assistant, Content: "x",
 		Extra: map[string]any{OriginKey: "openai:c", "thought": thought{"s"}, "openai-request-id": "req-1", "other": 2},
-		ToolCalls: []schema.ToolCall{{ID: "c", Function: schema.FunctionCall{Name: "N"},
+		ToolCalls: []llm.ToolCall{{ID: "c", Function: llm.FunctionCall{Name: "N"},
 			Extra: map[string]any{"tc": 1}}}}}
 	w, err := ToWire(r, n)
 	if err != nil {
@@ -105,7 +104,7 @@ func TestStatusMapping(t *testing.T) {
 }
 
 func TestStripForeign(t *testing.T) {
-	m := &schema.Message{Role: schema.Assistant, Extra: map[string]any{OriginKey: "a", "k": 1}}
+	m := &llm.Message{Role: llm.Assistant, Extra: map[string]any{OriginKey: "a", "k": 1}}
 	if got := StripForeign(m, "a"); got != m {
 		t.Error("same origin was copied")
 	}
@@ -113,7 +112,7 @@ func TestStripForeign(t *testing.T) {
 	if got == m || got.Extra != nil || m.Extra["k"] != 1 {
 		t.Errorf("foreign origin: got %#v, original %#v", got.Extra, m.Extra)
 	}
-	bare := &schema.Message{Role: schema.User}
+	bare := &llm.Message{Role: llm.User}
 	if StripForeign(bare, "b") != bare {
 		t.Error("message without Extra was copied")
 	}
@@ -121,7 +120,7 @@ func TestStripForeign(t *testing.T) {
 
 func TestBlobKeyHelpers(t *testing.T) {
 	shared := map[string]any{"keep": 1}
-	in := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Extra: shared}
+	in := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Extra: shared}
 	if k, ok := InputBlobKey(in); ok || k != "" {
 		t.Fatalf("empty InputBlobKey = %q, %v", k, ok)
 	}
@@ -141,14 +140,14 @@ func TestBlobKeyHelpers(t *testing.T) {
 		t.Fatalf("ClearInputBlobKey mutated original: %q, %v", k, ok)
 	}
 
-	only := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL}
+	only := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL}
 	SetInputBlobKey(&only, "o/only")
 	ClearInputBlobKey(&only)
 	if only.Extra != nil {
 		t.Fatalf("ClearInputBlobKey left non-nil Extra: %#v", only.Extra)
 	}
 
-	out := schema.MessageOutputPart{Type: schema.ChatMessagePartTypeImageURL, Extra: shared}
+	out := llm.MessageOutputPart{Type: llm.ChatMessagePartTypeImageURL, Extra: shared}
 	SetOutputBlobKey(&out, "o/out")
 	if _, mutated := shared[BlobKeyExtra]; mutated {
 		t.Fatal("SetOutputBlobKey mutated shared Extra map")
@@ -162,13 +161,13 @@ func TestBlobKeyHelpers(t *testing.T) {
 	}
 
 	tp := ToolImagePart("o/tool", "image/png")
-	if tp.Type != schema.ToolPartTypeImage || tp.Image == nil || tp.Image.URL != nil || tp.Image.MIMEType != "image/png" {
+	if tp.Type != llm.ToolPartTypeImage || tp.Image == nil || tp.Image.URL != nil || tp.Image.MIMEType != "image/png" {
 		t.Fatalf("ToolImagePart = %#v", tp)
 	}
 	if k, ok := ToolBlobKey(tp); !ok || k != "o/tool" {
 		t.Fatalf("ToolBlobKey = %q, %v", k, ok)
 	}
-	if k, ok := ToolBlobKey(schema.ToolOutputPart{}); ok || k != "" {
+	if k, ok := ToolBlobKey(llm.ToolOutputPart{}); ok || k != "" {
 		t.Fatalf("empty ToolBlobKey = %q, %v", k, ok)
 	}
 
@@ -185,7 +184,7 @@ func TestBlobKeyHelpers(t *testing.T) {
 	if k, ok := ToolBlobKey(tp); !ok || k != "o/tool" {
 		t.Fatalf("ToolBlobKey after SetToolSourceRef = %q, %v", k, ok)
 	}
-	if got := ToolSourceRef(schema.ToolOutputPart{}); !got.IsZero() {
+	if got := ToolSourceRef(llm.ToolOutputPart{}); !got.IsZero() {
 		t.Fatalf("empty ToolSourceRef = %+v", got)
 	}
 }
@@ -194,7 +193,7 @@ func TestToWireRejectsURLAndDualMedia(t *testing.T) {
 	r := newRegistry(t)
 	u := "https://example.com/a.png"
 	b64 := "aGk="
-	withKey := func(p schema.MessageInputPart) schema.MessageInputPart {
+	withKey := func(p llm.MessageInputPart) llm.MessageInputPart {
 		SetInputBlobKey(&p, "o/k")
 		return p
 	}
@@ -202,24 +201,24 @@ func TestToWireRejectsURLAndDualMedia(t *testing.T) {
 		name string
 		n    Node
 	}{
-		{"input image URL", Node{ID: "n", Msg: &schema.Message{Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{URL: &u, MIMEType: "image/png"}}}}}}},
-		{"input image URL and key", Node{ID: "n", Msg: &schema.Message{Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{withKey(schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{URL: &u, MIMEType: "image/png"}}})}}}},
-		{"input image base64 and key", Node{ID: "n", Msg: &schema.Message{Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{withKey(schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}}})}}}},
-		{"input file URL", Node{ID: "n", Msg: &schema.Message{Role: schema.User,
-			UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeFileURL,
-				File: &schema.MessageInputFile{MessagePartCommon: schema.MessagePartCommon{URL: &u, MIMEType: "application/pdf"}}}}}}},
-		{"output image URL", Node{ID: "n", Msg: &schema.Message{Role: schema.Assistant,
-			AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{URL: &u, MIMEType: "image/png"}}}}}}},
-		{"output image base64", Node{ID: "n", Msg: &schema.Message{Role: schema.Assistant,
-			AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}}}}}}},
+		{"input image URL", Node{ID: "n", Msg: &llm.Message{Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{URL: &u, MIMEType: "image/png"}}}}}}},
+		{"input image URL and key", Node{ID: "n", Msg: &llm.Message{Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{withKey(llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{URL: &u, MIMEType: "image/png"}}})}}}},
+		{"input image base64 and key", Node{ID: "n", Msg: &llm.Message{Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{withKey(llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}}})}}}},
+		{"input file URL", Node{ID: "n", Msg: &llm.Message{Role: llm.User,
+			UserInputMultiContent: []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeFileURL,
+				File: &llm.MessageInputFile{MessagePartCommon: llm.MessagePartCommon{URL: &u, MIMEType: "application/pdf"}}}}}}},
+		{"output image URL", Node{ID: "n", Msg: &llm.Message{Role: llm.Assistant,
+			AssistantGenMultiContent: []llm.MessageOutputPart{{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{URL: &u, MIMEType: "image/png"}}}}}}},
+		{"output image base64", Node{ID: "n", Msg: &llm.Message{Role: llm.Assistant,
+			AssistantGenMultiContent: []llm.MessageOutputPart{{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}}}}}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -250,12 +249,12 @@ func TestUserInputCarriesQuotes(t *testing.T) {
 	if len(in) != 3 || !InputQuotedRef(in[0]).IsZero() || !InputQuotedRef(in[1]).IsZero() || InputQuotedRef(in[2]) != q {
 		t.Fatalf("parts %#v, want only the last quoting %v", in, q)
 	}
-	if _, keyed := InputBlobKey(in[2]); keyed || in[2].Type != schema.ChatMessagePartTypeImageURL {
+	if _, keyed := InputBlobKey(in[2]); keyed || in[2].Type != llm.ChatMessagePartTypeImageURL {
 		t.Fatalf("quote part %#v, want an image part with no key until admission resolves it", in[2])
 	}
 
 	shared := map[string]any{"keep": 1}
-	p := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Extra: shared}
+	p := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Extra: shared}
 	SetInputQuotedRef(&p, q)
 	if _, mutated := shared[inputQuotedRefKey]; mutated || p.Extra["keep"] != 1 {
 		t.Fatalf("SetInputQuotedRef shared %v, own %v", shared, p.Extra)
@@ -289,8 +288,8 @@ func TestDeveloperRoleRoundTripAndNoticeIsolation(t *testing.T) {
 		t.Fatalf("FromWire RoleInjection = %+v, extra=%v", back.Msg, back.Msg.Extra)
 	}
 
-	// Legacy callers writing Meta.Kind=RoleInjection with schema.User still encode to RoleInjection.
-	legacyW, err := ToWire(r, Node{ID: "d2", Meta: NodeMeta{Kind: wire.RoleInjection}, Msg: schema.UserMessage("legacy")})
+	// Legacy callers writing Meta.Kind=RoleInjection with llm.User still encode to RoleInjection.
+	legacyW, err := ToWire(r, Node{ID: "d2", Meta: NodeMeta{Kind: wire.RoleInjection}, Msg: llm.UserMessage("legacy")})
 	if err != nil || legacyW.Role != wire.RoleInjection {
 		t.Fatalf("legacy injection ToWire = %+v, err=%v", legacyW, err)
 	}
@@ -300,7 +299,7 @@ func TestDeveloperRoleRoundTripAndNoticeIsolation(t *testing.T) {
 	}
 
 	// MarkInputNotice / ClearInputNotice are cleanly independent of RoleDeveloper.
-	noticed := MarkInputNotice(schema.UserMessage("task"))
+	noticed := MarkInputNotice(llm.UserMessage("task"))
 	if !IsInputNotice(noticed) || ClearInputNotice(noticed).Extra != nil {
 		t.Fatalf("notice helpers broke: noticed=%v cleared=%v", IsInputNotice(noticed), ClearInputNotice(noticed).Extra)
 	}

@@ -1,5 +1,13 @@
 # 目录、依赖规则与部署矩阵
 
+> **归档说明（历史快照）**：本文是重构期留下的历史设计文档，已冻结、不再随代码同步更新（例如目录树、部分包名、`host/compat` 与部署形态现状均已演进）。
+>
+> 当前的唯一权威出处（Single Source of Truth）：
+> - 分层编号表：[`internal/testkit/layers/layers.go`](../../internal/testkit/layers/layers.go)
+> - 依赖与架构规则：[`internal/archtest/`](../../internal/archtest/)（规则摘要见 [`docs/verification.md`](../verification.md) 第 2.4 节）
+> - 设计原则与产品取舍：[`docs/principles.md`](../principles.md)、[`docs/decisions.md`](../decisions.md)
+> - 形态与提供方组合表：[`internal/host/domain/plan.go`](../../internal/host/domain/plan.go)
+
 这一篇讲三件事：
 
 - 前面划好的各块业务，在一个 Go module 里怎么摆目录。
@@ -13,7 +21,7 @@
 - 提供方：接缝的某一个具体实现，比如 `store/sqlite`。
 - 部署形态：同一份代码的几种部署方式，比如桌面客户端、单台服务器、多实例云端。
 
-分层编号、纯语言包和 eino 绑定包的划分，都沿用前文的决策 D-int-10、D-int-64、D-int-71，这里不再论证。分层编号是 L0 到 L9，以层号表 `testkit/layers` 为准，D-int-10 记的是同一张表：M47 删掉 lab 之后，host 从 L10 移到了 L9；M59 第 4 步把 agentloop 并进 run 之后，L6 空了一阵（D-r4-17）；问题的生命周期归 inbox 之后，inbox 挪到 L3，environment、tools、agent 依次上移一层，agent 用上 L6（D-qin-2）。
+分层编号、纯语言包和 `llm` 绑定包的划分，以层号表 `testkit/layers` 为准。分层编号是 L0 到 L9：M47 删掉 lab 之后，host 从 L10 移到了 L9；M59 第 4 步把 agentloop 并进 run 之后，L6 空了一阵（D-r4-17）；问题的生命周期归 inbox 之后，inbox 挪到 L3，environment、tools、agent 依次上移一层，agent 用上 L6（D-qin-2）。已退出 eino，改用纯标准库 L0 包 `internal/llm`。
 
 ## 1. 目录树
 
@@ -32,7 +40,7 @@ module 是 `github.com/mochyai/mochy`，在仓库根目录。
 
 ```text
 mochy/
-├── go.mod                         # eino 与各家 SDK（openai-go、anthropic-sdk-go、genai）写死精确版本
+├── go.mod                         # 各家官方 SDK（openai-go、anthropic-sdk-go、genai）写死精确版本（已移除 eino）
 ├── cmd/
 │   ├── server/                    # --form=single（新系统只接受这一个值），DSN scheme 选存储
 │   ├── desktop/                   # desktop 形态，不链接 pgx、s3、oidc、execenv/docker
@@ -46,10 +54,10 @@ mochy/
 ├── tool/                          # L0 纯语言包，归 tools 所有：Pos、Selection、Traits 等值类型
 ├── resourceuri/                   # L0 纯语言包：应用资源 URI（space:/、attachment:/）的语法，前后端共用夹具
 ├── httpkit/                       # L0 路由共用的线上形状：唯一的 JSON 错误体 {error, message} 和唯一的 SSE 写出器
-├── msg/                           # L0 eino 绑定包，归 conversation 所有：schema 别名、Node、ToWire/FromWire
+├── llm/                           # L0 纯语言包：消息、工具契约、有序 JSON Schema、模型接口与流管道（纯标准库）
+├── msg/                           # L0 绑定包，归 conversation 所有：llm 别名、Node、ToWire/FromWire
 │   └── wire/                      # L0 纯语言包：版本化 Entry、读模型、事件载荷、哨兵错误
-├── inject/                        # L0 eino 绑定包，归 run 所有：Contributor
-├── toolrt/                        # L0 eino 绑定包，归 tools 所有：工具运行时契约
+├── toolrt/                        # L0 绑定包，归 tools 所有：工具运行时契约
 │   └── toolrttest/
 │
 ├── store/                         # L0 能力包（定义包）：DB、Tx、Lease、Log、Hint、Pick、Migrations
@@ -144,13 +152,13 @@ mochy/
 
 ## 2. 依赖规则（架构测试的输入）
 
-规则以 `archtest` 的代码为准（D-r3-13），这里只说每条在问什么、在哪里查，不再抄名单和层号。名单抄在文档里会和代码各走各的：原来这里抄的 eino 名单列着代码里没有的 `run/delegatetool`、`memory/tool`，又漏了模块根，没人发现。
+规则以 `archtest` 的代码为准（D-r3-13），这里只说每条在问什么、在哪里查，不再抄名单和层号。
 
 | 规则 | 问的是什么 | 代码 |
 |---|---|---|
 | 一 | 上下文之间只能向下 import，而且只能 import 对方的 `app` 和 `domain`；同层互不 import；上下文图无环；只有 data 层能用 `store/query` 跑 SQL | `archtest/rules_test.go` 的 `rule1`、`closure_test.go` 的 `unitCycles`；层号表是 `testkit/layers` 的 `table` |
-| 二 | `*/domain` 和纯语言包的传递依赖里没有 eino，也没有任何第三方模块 | `rule2`、`pureLanguage` |
-| 三 | eino 只出现在点名的几个包里，其他第三方包也只在点名的地方出现 | `rule3`，名单是 `einoPkgs` 和 `thirdParty` |
+| 二 | `*/domain` 和纯语言包（含 `llm`）的传递依赖里没有任何第三方模块 | `rule2`、`pureLanguage` |
+| 三 | `github.com/cloudwego/eino` 和 `github.com/eino-contrib` 在生产和测试代码里一律禁止；其他第三方包只在点名的地方出现 | `rule3`，名单是 `bannedThirdParty` 和 `thirdParty` |
 | 四 | 按形态选择的提供方只由 `cmd/*` import，`cmd/desktop` 不链接服务端驱动 | `rule4`，名单是 `formProviders` 和 `desktopBanned` |
 | 五 | 只在测试里用的包不进生产代码 | `rule5`、`paths_test.go` 的 `testOnly` |
 | host/wire | 组合根里没有实现上下文端口的导出类型（D-r3-11） | `wire_test.go` 的 `TestWireHoldsNoAdapters`；还留着的列在 `wireAdapters`，只许缩小，r4-loop 删掉最后一个 AttemptDriver 后为空（D-r4-17） |
@@ -158,10 +166,10 @@ mochy/
 
 读这些代码前要知道的几条约定：
 
-- “上下文”指一个顶层目录。一个上下文的包分 `domain`、`app`、`data/*` 和入口四种（`paths_test.go` 的 `role`），按路径第二段判，所以 run 的 loop 放在 `run/domain/loop` 和 `run/app/loop`，`run/loop` 会被当成入口包（D-r4-17）。eino 名单 `einoPkgs` 里原来的 `agentloop/app` 改成 `run/app/loop`。
+- “上下文”指一个顶层目录。一个上下文的包分 `domain`、`app`、`data/*` 和入口四种（`paths_test.go` 的 `role`），按路径第二段判，所以 run 的 loop 放在 `run/domain/loop` 和 `run/app/loop`，`run/loop` 会被当成入口包（D-r4-17）。
 - 登记点和向下注册不另算边：接口和登记类型声明在低层，登记方 import 低层，本来就是一条向下的边（D-r3-10）。
 - host 可以 import 所有上下文的所有包（构造 data、收集入口和 worker 的登记），但不 import 按形态选择的提供方。
-- 测试文件也在检查范围内：可以用 eino 和本包用的驱动，不能用断言库和 mock 库（`cases_test.go` 的 `TestTestImports`）。
+- 测试文件也在检查范围内：可以用本包用的驱动，禁止 eino、断言库和 mock 库（`cases_test.go` 的 `TestTestImports`）。
 
 原来的“app 只能 import 白名单”“端口由更低层满足”“`kinds.go` 按种类的策略”和十几条逐包例外都删掉了：它们没管住真正的问题（上下文之间的依赖藏在 host 的适配器里），而且一直在漂移（D-r3-13）。还成立的几条逐包约束（例如 `machine/proto` 只 import stdlib，因为 `cmd/mochy` 也链接它）写在各自上下文的“包与允许的 import”一节，由那个上下文的测试守住。
 
@@ -278,8 +286,8 @@ flowchart TB
   end
   subgraph L0["L0"]
     caps["能力定义包<br/>store blob identity execenv egress"]
-    einolang["eino 绑定语言包<br/>msg inject toolrt"]
-    purelang["纯语言包<br/>msg/wire runevent tool"]
+    llmlang["llm 绑定语言包<br/>msg toolrt"]
+    purelang["纯语言包<br/>msg/wire runevent tool llm"]
     kernel["kernel"]
   end
   providers["形态提供方<br/>store/pg store/sqlite blob/s3 blob/localfs<br/>identity/local builtin oidc execenv/docker"]
@@ -321,7 +329,7 @@ flowchart TB
   machine --> caps
   work --> caps
   caps --> purelang
-  einolang --> purelang
+  llmlang --> purelang
   purelang --> kernel
 ```
 
@@ -330,4 +338,4 @@ flowchart TB
 这张图只用来确认两件事：
 
 - 形态提供方只被 `cmd/*` 引用。组合根 `host/wire` 和任何上下文都不认识具体的提供方。
-- eino 只从两处进入：L0 的绑定语言包，以及 archtest `einoPkgs` 点名的少数 app 或入口包。domain 层和纯语言包都在 eino 之外。
+- 生产与测试代码都禁止引入 `github.com/cloudwego/eino` 与 `github.com/eino-contrib`；`llm`、`domain` 和纯语言包零第三方依赖。

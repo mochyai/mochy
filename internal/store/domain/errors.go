@@ -3,7 +3,10 @@
 // It is pure: time comes in as the DB clock reading, nothing does I/O.
 package domain
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Errors marked soft leave the Tx usable.
 var (
@@ -11,6 +14,10 @@ var (
 	ErrLeaseHeld = errors.New("store: lease held")
 	// ErrLeaseLost is soft: the gen moved on or the key was released.
 	ErrLeaseLost = errors.New("store: lease lost")
+	// ErrLeaseReleased is soft: the key is still at the caller's gen with
+	// holder cleared (already released). It wraps ErrLeaseLost so existing
+	// ErrLeaseLost checks keep matching.
+	ErrLeaseReleased = fmt.Errorf("%w: released", ErrLeaseLost)
 	// ErrUnregistered: Acquire of a key the process did not Hold first.
 	ErrUnregistered = errors.New("store: key not held by the process")
 	// ErrProcessStopped: the process identity ended (self-stop or Retire).

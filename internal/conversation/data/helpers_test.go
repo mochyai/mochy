@@ -11,13 +11,12 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
 func TestMigrationParity(t *testing.T) {
 	t.Parallel()
-	storetest.CheckMigrationParity(t, []store.Migrations{conversationdata.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{conversationdata.Migrations()})
 }
 
 // TestRepository runs every case on both engines; cases share one

@@ -5,11 +5,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -56,7 +55,7 @@ func TestForegroundCallOutcomeStatus(t *testing.T) {
 				t.Parallel()
 				ctx, stop := context.WithCancelCause(context.Background())
 				defer stop(nil)
-				h := newHarness(t, turn{calls: []schema.ToolCall{call("c", "probe", "{}")}, stop: "tool_calls"},
+				h := newHarness(t, turn{calls: []llm.ToolCall{call("c", "probe", "{}")}, stop: "tool_calls"},
 					turn{text: "done", stop: "stop"})
 				var exec kernel.ExecID
 				h.tool("probe", unsafe, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
@@ -76,7 +75,7 @@ func TestForegroundCallOutcomeStatus(t *testing.T) {
 }
 
 func callOut(s string, isError bool) toolrt.Outcome {
-	return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: s}}}, IsError: isError}
+	return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: s}}}, IsError: isError}
 }
 
 // A background-deferred call whose handover fails to commit (for example
@@ -89,7 +88,7 @@ func TestUncommittedBackgroundHandoverAbortsDetached(t *testing.T) {
 		for _, stopBeforeCommit := range []bool{false, true} {
 			t.Run(map[bool]string{false: "committed", true: "stopped_before_commit"}[stopBeforeCommit], func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t, turn{calls: []schema.ToolCall{call("c", "fetch", "{}")}, stop: "tool_calls"},
+				h := newHarness(t, turn{calls: []llm.ToolCall{call("c", "fetch", "{}")}, stop: "tool_calls"},
 					turn{text: "done", stop: "stop"})
 				var exec kernel.ExecID
 				h.tool("fetch", yieldable, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {

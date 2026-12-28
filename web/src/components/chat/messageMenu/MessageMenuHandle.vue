@@ -168,6 +168,7 @@ function open() {
     scale var(--motion-fade-duration) var(--motion-fade);
 }
 .message-menu-handle-leave-active {
+  pointer-events: none;
   transition:
     opacity 120ms ease-in,
     scale 120ms ease-in;

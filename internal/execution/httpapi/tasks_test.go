@@ -13,9 +13,9 @@ import (
 	"github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/execution/httpapi"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/testkit"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 )
 
@@ -77,6 +77,10 @@ func (t taskTail) Subscribe(_ context.Context, keys ...string) (<-chan struct{},
 func (t taskTail) SubscribeStream(_ context.Context, _ kernel.ExecID) (<-chan struct{}, <-chan struct{}, func()) {
 	t.f.subStreamCalled++
 	return make(chan struct{}), nil, func() {}
+}
+
+func (t taskTail) ByIDsAt(context.Context, store.Snapshot, []kernel.ExecID) ([]*domain.Execution, error) {
+	return nil, app.ErrInvalidDeps
 }
 
 func (f *taskFake) Save(_ context.Context, e *domain.Execution, _ app.Version, evs ...domain.Event) error {

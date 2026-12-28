@@ -15,6 +15,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/machine/proto"
 )
 
@@ -48,6 +49,9 @@ type Config struct {
 	HTTP http.RoundTripper
 	// Clock stamps relay transport timings; nil uses the wall clock.
 	Clock kernel.Clock
+	// ManagedRoot, when non-nil, enforces one-time CallID->PermitID fencing
+	// for mutations overlapping the managed directory (refusing rename/put).
+	ManagedRoot *localroot.Root
 }
 
 // Sender delivers one chunk on the attached connection. It is called with
@@ -58,15 +62,16 @@ type Sender func(proto.Chunk)
 // Executor runs calls for one host. A call is deduped on its ID; its body is
 // kept until acked and resent to the next attached connection.
 type Executor struct {
-	previews previewSockets
-	dir      string
-	boot     string
-	root     string
-	shell    string
-	env      []string
-	log      *slog.Logger
-	http     http.RoundTripper
-	clock    kernel.Clock
+	previews    previewSockets
+	dir         string
+	boot        string
+	root        string
+	shell       string
+	env         []string
+	log         *slog.Logger
+	http        http.RoundTripper
+	clock       kernel.Clock
+	managedRoot *localroot.Root
 	// logCalls is Config.LogCalls.
 	logCalls bool
 	ctx      context.Context
@@ -137,7 +142,7 @@ func New(cfg Config) (*Executor, error) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	return &Executor{
-		dir: cfg.Dir, boot: boot, root: cfg.Root, shell: shell, env: cfg.Env, log: cfg.Log, http: cfg.HTTP, clock: cfg.Clock, logCalls: cfg.LogCalls, ctx: ctx, stop: stop,
+		dir: cfg.Dir, boot: boot, root: cfg.Root, shell: shell, env: cfg.Env, log: cfg.Log, http: cfg.HTTP, clock: cfg.Clock, managedRoot: cfg.ManagedRoot, logCalls: cfg.LogCalls, ctx: ctx, stop: stop,
 		calls: map[string]*call{}, changed: make(chan struct{}), live: map[string]*live{},
 	}, nil
 }

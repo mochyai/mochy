@@ -10,10 +10,8 @@ import (
 	"testing"
 	"time"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -34,12 +32,12 @@ type handle struct {
 var errYield = errors.New("ref: yield")
 
 func errorOutcome(err error) toolrt.Outcome {
-	res := &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: err.Error()}}}
+	res := &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: err.Error()}}}
 	return toolrt.Outcome{Result: res, IsError: true}
 }
 
 func textOutcome(s string) toolrt.Outcome {
-	return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: s}}}}
+	return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: s}}}}
 }
 
 func (r *ref) exec(ctx context.Context, inv toolrt.Invocation) (out toolrt.Outcome, err error) {
@@ -67,7 +65,7 @@ func (r *ref) exec(ctx context.Context, inv toolrt.Invocation) (out toolrt.Outco
 		return toolrt.Outcome{Deferred: &d}, nil
 	case toolrt.Resumable:
 		return r.resume(ctx, tl, inv)
-	case einotool.InvokableTool:
+	case llm.InvokableTool:
 		out, err := tl.InvokableRun(ctx, inv.Args, toolrt.WithScope(inv.Scope))
 		if err != nil {
 			return errorOutcome(err), nil
@@ -154,7 +152,7 @@ func TestCheckNeedsScope(t *testing.T) {
 		}
 		t.Run(info.Name, func(t *testing.T) {
 			effects := func() int { return f.st.noteCount() + len(f.st.scopes) }
-			CheckNeedsScope(t, tl.(einotool.InvokableTool), `{"text":"x"}`, effects)
+			CheckNeedsScope(t, tl.(llm.InvokableTool), `{"text":"x"}`, effects)
 		})
 	}
 }

@@ -3,10 +3,9 @@ package loop_test
 import (
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -18,7 +17,7 @@ import (
 func TestTwoQuestionsOneAnswered(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("q1", "ask", "{}"), call("q2", "ask", "{}")}, stop: "tool_calls"},
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("q1", "ask", "{}"), call("q2", "ask", "{}")}, stop: "tool_calls"},
 			turn{text: "both answered", stop: "stop"})
 		h.tool("ask", asker, deferring(tool.DeferQuestion))
 		h.ports = func(p *app.Ports) { p.Settlements = app.Settlements{Inbox: h.mem.d.Stores.Inbox, Exec: h.mem.d.Exec} }
@@ -42,7 +41,7 @@ func TestTwoQuestionsOneAnswered(t *testing.T) {
 		}
 		counts := map[string]int{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				counts[n.Msg.ToolCallID]++
 			}
 		}
@@ -57,7 +56,7 @@ func TestTwoQuestionsOneAnswered(t *testing.T) {
 func TestAskWithImageResultResumes(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("image", "read", "{}"), call("q", "ask", "{}")}}, turn{text: "answer"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("image", "read", "{}"), call("q", "ask", "{}")}}, turn{text: "answer"})
 		const wantKey = "u/o1/images/read"
 		h.tool("read", idem, readResult(msg.ToolImagePart(wantKey, "image/png")))
 		h.tool("ask", asker, deferring(tool.DeferQuestion))
@@ -67,7 +66,7 @@ func TestAskWithImageResultResumes(t *testing.T) {
 		h.mustDrive(app.Ended)
 		images := 0
 		for _, m := range h.model.input(1) {
-			if m.Role != schema.Tool || m.ToolCallID != "image" {
+			if m.Role != llm.Tool || m.ToolCallID != "image" {
 				continue
 			}
 			for _, part := range m.UserInputMultiContent {

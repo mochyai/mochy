@@ -231,7 +231,7 @@ func TestProbePersistsCustomBalanceAdapter(t *testing.T) {
 	seedAt(t, repo, "custom", "https://relay.example.com/v1", "sk-relay", serverLoc)
 	seedAt(t, repo, "preset", "https://api.deepseek.com", "sk-preset", serverLoc)
 
-	detected := domain.BalanceAdapterNewAPIToken
+	detected := "newapi_token"
 	reader := readerFunc(func(_ context.Context, _ ProbeChannel) domain.ProbeResult {
 		return domain.ProbeResult{Auth: domain.AuthOK, BalanceAdapter: detected}
 	})
@@ -263,19 +263,19 @@ func TestProbePersistsCustomBalanceAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _ := repo.Get(ctx, alice, "custom")
-	if c.BalanceAdapter() != domain.BalanceAdapterNewAPIToken || c.Version() != 1 {
+	if c.BalanceAdapter() != "newapi_token" || c.Version() != 1 {
 		t.Fatalf("after first probe: adapter=%q version=%d", c.BalanceAdapter(), c.Version())
 	}
 
 	// Once cached, subsequent Probe or Balance never overwrites existing adapter.
-	detected = domain.BalanceAdapterCRSStats
+	detected = "crs_stats"
 	if _, err := p.Probe(ctx, owner, ProbeTarget{Scope: alice, Channel: "custom"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.Balance(ctx, owner, ProbeTarget{Scope: alice, Channel: "custom"}); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := repo.Get(ctx, alice, "custom"); c.BalanceAdapter() != domain.BalanceAdapterNewAPIToken {
+	if c, _ := repo.Get(ctx, alice, "custom"); c.BalanceAdapter() != "newapi_token" {
 		t.Fatalf("subsequent probe overwrote adapter: %q", c.BalanceAdapter())
 	}
 
@@ -306,7 +306,7 @@ func TestProbePersistsCustomBalanceAdapter(t *testing.T) {
 
 	// Persistence error logs a warning and does not fail Probe.
 	logs.Reset()
-	detected = domain.BalanceAdapterCRSStats
+	detected = "crs_stats"
 	fr := &failAdapterRepo{fakeChannels: repo, setErr: errors.New("db busy")}
 	pWarn := NewProbe(fr, keyring{"k1": true}, reader, ownedMachines{})
 	if _, err := pWarn.Probe(ctx, owner, ProbeTarget{Scope: alice, Channel: "custom3"}); err != nil {

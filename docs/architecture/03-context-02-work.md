@@ -137,7 +137,7 @@ ClaimableView 只用来挑候选，是 Item 表里内嵌的一份投影（专门
 - Scheduled 条目按 `(Kind, Due)` 建索引。
 - Running 条目带一列 `holder`，在 `(state, holder)` 上建索引。holder 只在认领事务里写，和 Acquire 钥匙同一个事务，所以它就是这次 attempt 拿钥匙的进程身份（D-r2-7）。
 - 接管候选是一条有索引的查询：Running、而且 holder 不在 `Process.Live` 返回的活着的持有者里。Live 只读存活表，一个进程一行，很小。
-- 另一类候选是 holder 等于本进程、却不在本进程正在跑的 attempt 里的条目：结束事务的重做用尽后，钥匙由 store 在下一次续期时对账放掉，这类条目随之可被本进程接管。只在收到 Resync 时查一次。
+- 另一类候选是 holder 等于本进程、却不在本进程正在跑或正在认领的条目（孤儿任务）：结束事务的重做用尽后，钥匙由 store 在下一次续期时对账放掉并发送 Resync；收到 Resync 时按当前有空槽的待恢复 kind 一次读出该身份持有的全部 Running 条目（按 `(started_at, id)` 排序、不设 256 上限），在内存用本机 `slots ∪ claiming` 过滤后接管。满槽或遇共享 FenceKey 暂被占用的 kind 保留待恢复标记，待槽位释放或收到下一次唤醒（含共享钥匙释放的 `work.ready`）后再扫。
 - 整个过程不扫 lease 表，也不按前缀扫。所以无关的钥匙挤不掉候选，比如没有对应工作项的陈旧 exec 钥匙。
 - 列出来之后，如果候选已被别人接管，或持有者又活过来了，Acquire 返回 `ErrLeaseHeld`，直接跳过这个候选。
 - 没有到期时间的镜像列。原来的 `lease_due` 列及其索引、心跳里的第二次写、认领时的二次确认都删掉。

@@ -11,6 +11,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/app"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/hostexec"
 	"github.com/mochyai/mochy/internal/machine/proto"
@@ -144,6 +145,9 @@ func (c *conn) SendCall(ctx context.Context, id domain.CallID, op domain.Op, h h
 	}
 	if c.isClosed() {
 		return app.ErrConnClosed
+	}
+	if pid, ok := localroot.PermitFromContext(ctx); ok {
+		c.x.BindCall(string(id), pid)
 	}
 	c.x.Call(proto.Call{ID: string(id), Kind: string(op.Kind), Payload: op.Payload, Headers: h, Epoch: int64(epoch),
 		TimeoutMS: max(timeout.Milliseconds(), 1)})

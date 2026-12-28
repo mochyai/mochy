@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
+	sandboxhelper "github.com/mochyai/mochy/internal/environment/sandbox/helper"
 	"github.com/mochyai/mochy/internal/execenv/fsearch"
-	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
 )
 
 func runGrep(ctx context.Context, stdin io.Reader, stdout io.Writer) error {

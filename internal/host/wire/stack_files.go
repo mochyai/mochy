@@ -10,6 +10,8 @@ import (
 	"github.com/mochyai/mochy/internal/host/app"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	memoryapp "github.com/mochyai/mochy/internal/memory/app"
+	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/store"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 )
@@ -68,6 +70,9 @@ func buildFiles(db store.DB, plan hostdomain.DeploymentPlan, cat app.ProviderCat
 	cfg, err = cfg.WithModelEdge(edge)
 	if err != nil {
 		return closeOnErr(err)
+	}
+	if opt.Memory.Enabled && !opt.DisableCloudSpace {
+		cfg = cfg.WithNamespaceGates(memoryapp.NewNamespaceGate(memorydata.Binder(db), memorydata.ReadBinder(db), work, clk))
 	}
 	bind := filesapp.Binder{Rows: filesdata.Bind, Work: work}
 	b := bp.Store

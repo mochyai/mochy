@@ -20,6 +20,7 @@ import (
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 )
 
 const (
@@ -65,6 +66,9 @@ func Register(mux *http.ServeMux, s Services) {
 	clock := s.Clock
 	if clock == nil && s.Upload != nil {
 		clock = s.Upload.Clock
+	}
+	if clock == nil {
+		clock = wallclock.Clock{}
 	}
 	h := &handler{
 		consent:    s.Consent,
@@ -342,7 +346,7 @@ func decodeStrict(w http.ResponseWriter, body io.ReadCloser, limit int64, dst an
 }
 
 func jsonError(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	httpkit.WriteError(w, status, httpkit.StatusCode(status), err.Error())
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

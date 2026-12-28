@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/blob/blobtest/s3server"
 	"github.com/mochyai/mochy/internal/identity/oidc/oidctest"
+	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
@@ -376,6 +378,110 @@ func TestRollbackCompat(t *testing.T) {
 		}
 	})
 	back.terminate()
+
+	t.Run("memory_file_first_compat", func(t *testing.T) {
+		memDSN := pgEngine.dsn(t)
+		memDir := t.TempDir()
+		conf := filepath.Join(memDir, "deploy.yaml")
+		if err := os.WriteFile(conf, []byte("memories:\n  enabled: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		blobs := s3server.Start(t)
+		blobs.Bucket(t, "memory")
+		opts := []string{"-conf", conf, "--blob-url", blobs.URL("memory", "mochy/")}
+
+		memFact := "rollback-memory-fact-42"
+		cardRaw, err := memorydomain.FormatCard(memorydomain.Card{
+			ID: "c-rb", Title: "RollbackFact", Summary: memFact,
+			Origin: memorydomain.OriginBackground, UpdatedAt: time.Now().UTC(), Body: memFact,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		card2Raw, err := memorydomain.FormatCard(memorydomain.Card{
+			ID: "c-rb-2", Title: "RollbackFact2", Summary: "rollback-memory-fact-secondary",
+			Origin: memorydomain.OriginBackground, UpdatedAt: time.Now().UTC(), Body: "secondary card body",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cardPath := "space:/" + memorydomain.CloudRoot + "/" + memorydomain.GlobalCardsPrefix + "rb_card.md"
+		copyPath := "space:/" + memorydomain.CloudRoot + "/" + memorydomain.GlobalCardsPrefix + "rb_copy.md"
+		writeArgs, err := json.Marshal(map[string]string{"file_path": cardPath, "content": string(cardRaw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write2Args, err := json.Marshal(map[string]string{"file_path": copyPath, "content": string(card2Raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		memUp := fakeoai.New(t,
+			fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "w1", Name: "Write", Arguments: string(writeArgs)}}},
+			fakeoai.Reply{ToolCalls: []fakeoai.ToolCall{{ID: "w2", Name: "Write", Arguments: string(write2Args)}}},
+			fakeoai.Text("saved-and-copied"),
+			fakeoai.Text("baked-old-memory"),
+			fakeoai.Text("back-continued"),
+			fakeoai.Text("back-new-tree"),
+			fakeoai.Text("reupgraded-rebaked"),
+		)
+		memCur := startServer(t, "mem-current", memDSN, filepath.Join(memDir, "cur"), opts...)
+		memModel := configureModel(memCur.client, memUp, "mem-rb")
+		memPreset, _ := createPreset(memCur.client, "rb-mem", memModel, "MemRB", "", "Be brief.", "agent", []string{"fs"}, nil)
+		// Route background maintenance to a held fake upstream so it never consumes memUp's replies.
+		hold := fakeoai.NewGate()
+		defer hold.Release()
+		maintUp := fakeoai.New(t, fakeoai.Reply{Hold: hold})
+		maintModel := configureModel(memCur.client, maintUp, "mem-rb-maint")
+		memCur.call(http.MethodPut, "/api/memory/settings", map[string]any{"enabled": true, "model": maintModel}, http.StatusOK, nil)
+
+		writerTree := memCur.newTree(memPreset, "seed memory")
+		memCur.follow(writerTree, "").requireSuccess(t)
+		eventually(t, "memory summary and cards ready", func() bool {
+			var status struct {
+				Ready bool `json:"ready"`
+				Cards int  `json:"max_thread_count"`
+			}
+			memCur.call(http.MethodGet, "/api/memory/readiness?min_consolidated_threads=1", nil, http.StatusOK, &status)
+			return status.Ready && status.Cards == 2
+		})
+
+		oldSess := memCur.newTree(memPreset, "open before reset")
+		memCur.follow(oldSess, "").requireSuccess(t)
+		assertMemoryInSnapshot(t, requestWith(t, memUp, "open before reset"), memFact)
+
+		memCur.call(http.MethodDelete, "/api/memory", nil, http.StatusNoContent, nil)
+		eventually(t, "reset sweep drained", func() bool {
+			var status struct {
+				Ready bool `json:"ready"`
+				Valid bool `json:"valid_summary"`
+				Cards int  `json:"max_thread_count"`
+			}
+			memCur.call(http.MethodGet, "/api/memory/readiness?min_consolidated_threads=1", nil, http.StatusOK, &status)
+			return !status.Ready && !status.Valid && status.Cards == 0
+		})
+		assertMemoryDrainConverged(t, memDSN)
+		memCur.terminate()
+
+		memBack := startServerBin(t, prev, "mem-back", memDSN, filepath.Join(memDir, "back"), opts...)
+		memBack.follow(memBack.send(oldSess.Branch, memPreset, "continue on prev"), "").requireSuccess(t)
+		newOnBack := memBack.newTree(memPreset, "fresh on prev")
+		memBack.follow(newOnBack, "").requireSuccess(t)
+		if body := string(requestWith(t, memUp, "fresh on prev")); strings.Contains(body, memFact) {
+			t.Fatalf("new session on rolled-back prev saw reset memory %q: %s", memFact, body)
+		}
+		memBack.terminate()
+
+		memAgain := startServer(t, "mem-again", memDSN, filepath.Join(memDir, "again"), opts...)
+		memAgain.follow(memAgain.send(oldSess.Branch, memPreset, "continue after reupgrade"), "").requireSuccess(t)
+		if body := string(requestWith(t, memUp, "continue after reupgrade")); strings.Contains(body, memFact) {
+			t.Fatalf("un-rebaked branch after re-upgrade still sent reset memory %q: %s", memFact, body)
+		}
+		eps := branchEpochs(memAgain.client, oldSess.Branch)
+		if len(eps) < 2 || eps[len(eps)-1].Reason != "memory_scope_changed" {
+			t.Fatalf("epochs after re-upgrade = %+v, want final memory_scope_changed rebake", eps)
+		}
+		memAgain.terminate()
+	})
 }
 
 type rawRef struct {

@@ -62,9 +62,10 @@ func TestMatchOwnBaseURL(t *testing.T) {
 }
 
 var (
-	date  = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	lists = []string{"openai", "openrouter", "aihubmix", "anthropic", "gemini", "none"}
-	bals  = []string{"", "deepseek", "moonshot", "openrouter_key", "siliconflow"}
+	date    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	lists   = []string{ListOpenAI, ListOpenRouter, ListAnthropic, ListGemini, ListNone}
+	bals    = []string{"", "deepseek", "moonshot", "openrouter_key", "siliconflow"}
+	schemas = []string{"", BalanceSchemaWalletInfos, BalanceSchemaAvailableBalance, BalanceSchemaKeyQuota, BalanceSchemaUserInfoTotal}
 )
 
 // The file holds what the channel creation and the readers rely on; every
@@ -99,8 +100,18 @@ func TestChannelsAreWellFormed(t *testing.T) {
 		if err := p.ChannelEndpoints().validate(fs); err != nil {
 			t.Errorf("%s: endpoints: %v", p.ID, err)
 		}
-		if !slices.Contains(lists, p.ModelList) || !slices.Contains(bals, p.Balance) {
-			t.Errorf("%s: model_list %q, balance %q", p.ID, p.ModelList, p.Balance)
+		if !slices.Contains(lists, p.ModelList) || !slices.Contains(bals, p.Balance) || !slices.Contains(schemas, p.BalanceSchema) {
+			t.Errorf("%s: model_list %q, balance %q, balance_schema %q", p.ID, p.ModelList, p.Balance, p.BalanceSchema)
+		}
+		hasBalance := p.Balance != ""
+		if hasBalance != (p.BalancePath != "") || hasBalance != (p.BalanceSchema != "") {
+			t.Errorf("%s: balance=%q, balance_path=%q, balance_schema=%q must be all set or all empty", p.ID, p.Balance, p.BalancePath, p.BalanceSchema)
+		}
+		if p.BalancePath != "" && p.BalancePath[0] != '/' {
+			t.Errorf("%s: balance_path %q must start with /", p.ID, p.BalancePath)
+		}
+		if p.CatalogPath != "" && p.CatalogPath[0] != '/' {
+			t.Errorf("%s: catalog_path %q must start with /", p.ID, p.CatalogPath)
 		}
 		if !date.MatchString(p.VerifiedAt) {
 			t.Errorf("%s: verified_at %q", p.ID, p.VerifiedAt)

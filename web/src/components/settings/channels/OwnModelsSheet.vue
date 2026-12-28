@@ -71,8 +71,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, useId, watch } from 'vue'
 import { Check, Search } from '@/shared/icons'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useModelCatalogStore, type BindingRef } from '@/features/provider'
 import { hasModel } from '@/features/settings/channels/channelRules'
 

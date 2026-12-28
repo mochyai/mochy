@@ -226,7 +226,7 @@ const { entries, moveChannel } = useChannelOrder()
 
 useRefreshOnOpen()
 
-const nameOf = (e: ChannelEntry) => e.official?.name ?? e.provider!.name
+const nameOf = (e: ChannelEntry) => (e.official ? e.official.name : e.provider.name)
 
 // Searchable past 8 channels, as the model list; dragging is off while filtered.
 const searchable = computed(() => entries.value.length > 8)
@@ -245,8 +245,10 @@ const disabled = computed(() =>
 
 // IDs the channel offers that no model is linked to: not selectable in chat until linked.
 const unlinked = (p: Provider) => p.bindings.filter(isUnlinked).length
-const openUnlinked = (p: Provider) =>
-  nav.open([p.id, 'binding', bindingKey(p.bindings.find(isUnlinked)!)])
+const openUnlinked = (p: Provider) => {
+  const first = p.bindings.find(isUnlinked)
+  if (first) nav.open([p.id, 'binding', bindingKey(first)])
+}
 
 // One line under the name: where it is, what it offers, where it sends from, and whether it can now.
 const status = (
