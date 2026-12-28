@@ -215,6 +215,7 @@ extension ChatSessionStore {
         isStreaming = true
         activeRunId = runId
         lastEventID = cursor
+        lastAppliedReducerEnvFocusSeq = 0
         lastStreamActivityAt = Date()
         if runStartedAt == nil { runStartedAt = Date() }
 
@@ -312,6 +313,12 @@ extension ChatSessionStore {
         messages = reducer.messages
         pendingQuestions = reducer.pendingQuestions
         latestTrouble = reducer.latestTrouble
+        if reducer.environmentFocusSeq != lastAppliedReducerEnvFocusSeq,
+           let envFocus = reducer.latestEnvironmentFocus {
+            lastAppliedReducerEnvFocusSeq = reducer.environmentFocusSeq
+            liveEnvironmentFocus = envFocus
+            liveEnvironmentFocusSeq &+= 1
+        }
         if !reducer.deliveredInboxIDs.isEmpty {
             deliveredInboxItemIds.formUnion(reducer.deliveredInboxIDs)
         }

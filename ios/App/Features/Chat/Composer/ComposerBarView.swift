@@ -26,6 +26,7 @@ struct ComposerBarView: View {
 
     @Environment(ChatSessionStore.self) var chat
     @Environment(ResponderStore.self) var responder
+    @Environment(EnvironmentsStore.self) var environmentsStore
     @Environment(SettingsAdminStore.self) var settingsAdminStore
     @Environment(ComposerMediaCoordinator.self) var mediaCoordinator
     @Environment(TactileEngine.self) var tactile
@@ -197,6 +198,9 @@ struct ComposerBarView: View {
         .onChange(of: chat.newDraftEpoch) { _, _ in
             isSubmittingSend = false
             activeSendToken = nil
+            if chat.activeBranchId == nil {
+                coordinator.sessionPanel.resetDraftEnvironment()
+            }
         }
         .onChange(of: currentAccountKey) { oldKey, newKey in
             handleAccountKeyChange(from: oldKey, to: newKey)

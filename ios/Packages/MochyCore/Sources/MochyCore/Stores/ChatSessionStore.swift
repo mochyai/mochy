@@ -21,6 +21,9 @@ public final class ChatSessionStore {
         let draftVersion: UInt64
         let text: String
         let attachments: [MessageAttachment]
+        var initialEnvironment: InitialBranchEnvironmentRequest? = nil
+        var envPolicy: String? = nil
+        var lockEnv: Bool? = nil
     }
 
     struct DraftSlot {
@@ -59,6 +62,8 @@ public final class ChatSessionStore {
     public internal(set) var isStopping: Bool = false
     public internal(set) var runStartedAt: Date?
     public internal(set) var latestTrouble: RunTroubleState?
+    public internal(set) var liveEnvironmentFocus: StreamEnvironmentFocus?
+    public internal(set) var liveEnvironmentFocusSeq: UInt64 = 0
     public internal(set) var errorMessage: String?
 
     /// Coordinator callbacks wired by the host app container (avoids store-to-store back-coupling).
@@ -131,6 +136,7 @@ public final class ChatSessionStore {
     var presenceTask: Task<Void, Never>?
     var presenceSeq: Int64 = 0
     var activeAdmitKey: String?
+    var lastAppliedReducerEnvFocusSeq: UInt64 = 0
     var openGeneration: UInt64 = 0
     private var inFlightOpen: InFlightOpen?
     static let streamStaleThresholdSeconds: TimeInterval = 20
@@ -237,8 +243,7 @@ public final class ChatSessionStore {
             reconciledBranchId = nil
         }
         activeTreeId = lookupBranchTreeId?(branchId)
-        errorMessage = nil
-        latestTrouble = nil
+        errorMessage = nil; latestTrouble = nil; liveEnvironmentFocus = nil; lastAppliedReducerEnvFocusSeq = 0
         isStopping = false
         pendingQuestions = []
         inboxItems = []
@@ -303,7 +308,7 @@ public final class ChatSessionStore {
         visibleQuestionIds.removeAll()
         activeBranchId = nil; loadedBranchId = nil; reconciledBranchId = nil; activeTreeId = nil
         messages = []; pendingQuestions = []; inboxItems = []; inboxItemAddedSeqById = [:]
-        errorMessage = nil; latestTrouble = nil; isStopping = false; runStartedAt = nil
+        errorMessage = nil; latestTrouble = nil; liveEnvironmentFocus = nil; lastAppliedReducerEnvFocusSeq = 0; isStopping = false; runStartedAt = nil
     }
 
     public func switchBranch(to branchId: String) async {
@@ -351,7 +356,7 @@ public final class ChatSessionStore {
         cachedQueuedFileBranchByAdmitKey = [:]; queuedAdmitKeyByItemId = [:]
         cachedQueuedFileMutationSeqByAdmitKey = [:]; cachedQueuedFileMutationSeqByItemId = [:]
         inFlightBranchFileAdmitKeys = []; queuedFileCacheMutationSeq &+= 1
-        errorMessage = nil; latestTrouble = nil
+        errorMessage = nil; latestTrouble = nil; liveEnvironmentFocus = nil; lastAppliedReducerEnvFocusSeq = 0
         isLoadingHistory = false; isStreaming = false; isStopping = false
         runStartedAt = nil; activeAdmitKey = nil
     }

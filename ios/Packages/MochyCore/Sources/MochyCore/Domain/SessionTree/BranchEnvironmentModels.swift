@@ -160,3 +160,98 @@ public enum BranchFocusRequest: Equatable, Hashable, Sendable {
     case machine(String)
     case sandbox(worldId: String)
 }
+
+public struct InitialBranchFocusRequest: Encodable, Equatable, Hashable, Sendable {
+    public var kind: String
+    public var machineId: String?
+    public var worldId: String?
+
+    public init(kind: String, machineId: String? = nil, worldId: String? = nil) {
+        self.kind = kind
+        self.machineId = machineId
+        self.worldId = worldId
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case machineId = "machine_id"
+        case worldId = "world_id"
+    }
+}
+
+public struct InitialBranchEnvironmentRequest: Encodable, Equatable, Hashable, Sendable {
+    public var machineIds: [String]?
+    public var worldIds: [String]?
+    public var unmountedMachineIds: [String]?
+    public var focus: InitialBranchFocusRequest?
+
+    public init(
+        machineIds: [String]? = nil,
+        worldIds: [String]? = nil,
+        unmountedMachineIds: [String]? = nil,
+        focus: InitialBranchFocusRequest? = nil
+    ) {
+        self.machineIds = machineIds
+        self.worldIds = worldIds
+        self.unmountedMachineIds = unmountedMachineIds
+        self.focus = focus
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case machineIds = "machine_ids"
+        case worldIds = "world_ids"
+        case unmountedMachineIds = "unmounted_machine_ids"
+        case focus
+    }
+}
+
+public enum StreamEnvironmentFocus: Equatable, Hashable, Sendable {
+    case machine(String)
+    case sandbox(worldId: String, name: String?)
+
+    public static func parseToolResult(toolName: String, resultText: String) -> StreamEnvironmentFocus? {
+        let normalized = toolName
+            .components(separatedBy: .whitespacesAndNewlines)
+            .joined()
+            .lowercased()
+        guard normalized == "environment" || normalized == "use_environment" else { return nil }
+        let rawObj: Any
+        do {
+            rawObj = try JSONSerialization.jsonObject(with: Data(resultText.utf8))
+        } catch {
+            return nil
+        }
+        guard let dict = rawObj as? [String: Any],
+              dict["error"] == nil,
+              let envId = (dict["environment_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !envId.isEmpty,
+              let info = dict["info"] as? [String: Any] else {
+            return nil
+        }
+        let infoType = info["type"] as? String ?? ""
+        if infoType == "user_machine" {
+            return .machine(envId)
+        }
+        let meta = info["meta"] as? [String: Any]
+        let rawName = (meta?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .sandbox(worldId: envId, name: (rawName?.isEmpty == false) ? rawName : nil)
+    }
+}
+
+public extension BranchEnvironmentFocus {
+    static func hasActiveFocus(
+        mountedMachineIds: [String],
+        mountedWorlds: [BranchWorldMount],
+        focusMachineId: String?,
+        focusWorldId: String?,
+        hasSandbox: Bool
+    ) -> Bool {
+        if let mid = focusMachineId, !mid.isEmpty, mountedMachineIds.contains(mid) {
+            return true
+        }
+        if let wid = focusWorldId, !wid.isEmpty {
+            return true
+        }
+        return hasSandbox && mountedWorlds.isEmpty
+    }
+}

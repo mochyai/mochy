@@ -7,6 +7,8 @@ public struct AGUIStreamReducer: Equatable, Sendable {
     public var deliveredInboxIDs: Set<String>
     public var withdrawnInboxIDs: Set<String>
     public var latestTrouble: RunTroubleState?
+    public var latestEnvironmentFocus: StreamEnvironmentFocus?
+    public var environmentFocusSeq: UInt64 = 0
     public var isRunning: Bool
     public var isReplaying: Bool
     public var needsStreamReset: Bool
@@ -126,7 +128,9 @@ public struct AGUIStreamReducer: Equatable, Sendable {
             let displayJSON = display.flatMap { JSONValue.object($0).toJSONString() }
             let diff = extractDiffCounts(from: display)
             let isError = display?["is_error"]?.boolValue ?? false
+            var resolvedToolName: String?
             updateToolCall(callId: callId) { tool in
+                resolvedToolName = tool.name
                 tool.resultText = text
                 if !images.isEmpty {
                     tool.resultImages = images
@@ -141,6 +145,11 @@ public struct AGUIStreamReducer: Equatable, Sendable {
                     tool.diffRemoved = removed
                 }
                 tool.status = isError ? .failed : .completed
+            }
+            if !isError, let toolName = resolvedToolName,
+               let focus = StreamEnvironmentFocus.parseToolResult(toolName: toolName, resultText: text) {
+                latestEnvironmentFocus = focus
+                environmentFocusSeq &+= 1
             }
             // Settle any pending question bound to this tool call.
             pendingQuestions.removeAll(where: { $0.toolCallId == callId })

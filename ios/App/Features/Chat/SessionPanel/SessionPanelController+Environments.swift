@@ -25,13 +25,18 @@ extension SessionPanelController {
         if branchId != nil, let env = branchEnv {
             return env.mounts.map(\.machineId)
         }
-        let defaultId = envStore.defaultMachineId
-        return defaultId.isEmpty ? [] : [defaultId]
+        return effectiveDraftMachineIds(environments: envStore)
     }
 
-    func mountedWorlds(branchId: String?) -> [BranchWorldMount] {
-        guard branchId != nil else { return [] }
-        return branchEnv?.mountedWorlds ?? []
+    func mountedWorlds(environments envStore: EnvironmentsStore, branchId: String?) -> [BranchWorldMount] {
+        if branchId == nil {
+            return effectiveDraftWorlds(environments: envStore)
+        }
+        return (branchEnv?.mountedWorlds ?? []).map { w in
+            if let name = w.name, !name.isEmpty { return w }
+            let resolved = envStore.persistentWorkspaces.first(where: { $0.targetId == w.worldId })?.displayName
+            return BranchWorldMount(worldId: w.worldId, name: resolved, lifecycle: w.lifecycle)
+        }
     }
 
     func focusMachineId(environments envStore: EnvironmentsStore, branchId: String?) -> String? {
@@ -41,16 +46,37 @@ extension SessionPanelController {
             }
             return nil
         }
-        let def = envStore.defaultMachineId
-        return def.isEmpty ? nil : def
+        if case .machine(let mid) = effectiveDraftFocus(environments: envStore), !mid.isEmpty {
+            return mid
+        }
+        return nil
     }
 
-    func focusWorldId(branchId: String?) -> String? {
-        guard branchId != nil, let env = branchEnv else { return nil }
-        if env.focus?.kind == "sandbox", let wid = env.focus?.worldId, !wid.isEmpty {
+    func focusWorldId(environments envStore: EnvironmentsStore, branchId: String?) -> String? {
+        if branchId != nil, let env = branchEnv {
+            if env.focus?.kind == "sandbox", let wid = env.focus?.worldId, !wid.isEmpty {
+                return wid
+            }
+            return nil
+        }
+        if case .sandbox(let wid) = effectiveDraftFocus(environments: envStore), !wid.isEmpty {
             return wid
         }
         return nil
+    }
+
+    func hasActiveSessionFocus(
+        environments envStore: EnvironmentsStore,
+        capabilities caps: CapabilitiesStore,
+        branchId: String?
+    ) -> Bool {
+        BranchEnvironmentFocus.hasActiveFocus(
+            mountedMachineIds: mountedMachineIds(environments: envStore, branchId: branchId),
+            mountedWorlds: mountedWorlds(environments: envStore, branchId: branchId),
+            focusMachineId: focusMachineId(environments: envStore, branchId: branchId),
+            focusWorldId: focusWorldId(environments: envStore, branchId: branchId),
+            hasSandbox: envStore.sandboxAvailable || !caps.sandboxes.isEmpty
+        )
     }
 
     func mountedComputerBadge(
@@ -59,8 +85,7 @@ extension SessionPanelController {
         branchId: String?
     ) -> SessionMountedBadge? {
         guard choosesMount(environments: environments, capabilities: capabilities) else { return nil }
-        let ids = mountedMachineIds(environments: environments, branchId: branchId)
-        guard let targetId = focusMachineId(environments: environments, branchId: branchId) ?? ids.first else {
+        guard let targetId = focusMachineId(environments: environments, branchId: branchId) else {
             return nil
         }
         let computers = environments.computers
@@ -81,16 +106,15 @@ extension SessionPanelController {
             }
             return mid
         }
-        if let wid = focusWorldId(branchId: branchId) {
-            if let w = mountedWorlds(branchId: branchId).first(where: { $0.worldId == wid }) {
+        if let wid = focusWorldId(environments: environments, branchId: branchId) {
+            if let w = mountedWorlds(environments: environments, branchId: branchId).first(where: { $0.worldId == wid }) {
                 if let name = w.name, !name.isEmpty { return name }
                 return w.lifecycle == "ephemeral_sandbox" ? "独立沙箱" : "工作区"
             }
             if let name = branchEnv?.focus?.name, !name.isEmpty { return name }
-        }
-        if let firstId = mountedMachineIds(environments: environments, branchId: branchId).first,
-           let m = computers.first(where: { $0.id == firstId }) {
-            return m.name.isEmpty ? m.hostname : m.name
+            if let ws = environments.persistentWorkspaces.first(where: { $0.targetId == wid }) {
+                return ws.displayName
+            }
         }
         return locked ? "独立沙箱" : "工作区"
     }
@@ -101,7 +125,7 @@ extension SessionPanelController {
         branchId: String?
     ) -> Int {
         let machinesCount = mountedMachineIds(environments: environments, branchId: branchId).count
-        let worldsCount = mountedWorlds(branchId: branchId).count
+        let worldsCount = mountedWorlds(environments: environments, branchId: branchId).count
         let hasBaseSandbox = (environments.sandboxAvailable || !capabilities.sandboxes.isEmpty)
             && worldsCount == 0
         return machinesCount + worldsCount + (hasBaseSandbox ? 1 : 0)
@@ -155,7 +179,7 @@ extension SessionPanelController {
     ) -> [SessionMountedEnvRow] {
         let locked = isEnvLocked(branchId: branchId)
         let focusMachine = focusMachineId(environments: env, branchId: branchId)
-        let focusWorld = focusWorldId(branchId: branchId)
+        let focusWorld = focusWorldId(environments: env, branchId: branchId)
         var rows: [SessionMountedEnvRow] = []
 
         for id in mountedMachineIds(environments: env, branchId: branchId) {
@@ -186,7 +210,7 @@ extension SessionPanelController {
             )
         }
 
-        let worlds = mountedWorlds(branchId: branchId)
+        let worlds = mountedWorlds(environments: env, branchId: branchId)
         for world in worlds {
             let isEphemeral = world.lifecycle == "ephemeral_sandbox"
             let name = (world.name?.isEmpty == false) ? world.name! : (isEphemeral ? "独立沙箱" : "工作区")
@@ -199,7 +223,7 @@ extension SessionPanelController {
                     subtitle: isEphemeral ? "临时环境" : "虚拟环境",
                     online: nil,
                     focused: focusMachine == nil && focusWorld == world.worldId,
-                    removable: branchId != nil
+                    removable: true
                 )
             )
         }
@@ -224,7 +248,7 @@ extension SessionPanelController {
 
     func addableEnvRows(environments env: EnvironmentsStore, branchId: String?) -> [SessionAddableEnvRow] {
         let mountedMachines = Set(mountedMachineIds(environments: env, branchId: branchId))
-        let mountedWorldSet = Set(mountedWorlds(branchId: branchId).map(\.worldId))
+        let mountedWorldSet = Set(mountedWorlds(environments: env, branchId: branchId).map(\.worldId))
         var rows: [SessionAddableEnvRow] = []
 
         if let host = env.hostMachine, !mountedMachines.contains(host.id) {
@@ -253,139 +277,20 @@ extension SessionPanelController {
                 )
             )
         }
-        if branchId != nil {
-            for ws in env.persistentWorkspaces {
-                let wid = ws.targetId
-                guard !wid.isEmpty, !mountedWorldSet.contains(wid) else { continue }
-                rows.append(
-                    SessionAddableEnvRow(
-                        key: "add:world:\(wid)",
-                        kind: .world,
-                        targetId: wid,
-                        name: ws.displayName,
-                        subtitle: ws.isDefault == true ? "默认虚拟环境" : "虚拟环境",
-                        online: true
-                    )
+        for ws in env.persistentWorkspaces {
+            let wid = ws.targetId
+            guard !wid.isEmpty, !mountedWorldSet.contains(wid) else { continue }
+            rows.append(
+                SessionAddableEnvRow(
+                    key: "add:world:\(wid)",
+                    kind: .world,
+                    targetId: wid,
+                    name: ws.displayName,
+                    subtitle: ws.isDefault == true ? "默认虚拟环境" : "虚拟环境",
+                    online: true
                 )
-            }
+            )
         }
         return rows
-    }
-
-    // MARK: - Environment Mutations
-
-    func toggleLock(
-        chat: ChatSessionStore,
-        responder: ResponderStore,
-        capabilities: CapabilitiesStore,
-        branchId: String?
-    ) async {
-        guard !lockBusy,
-              canToggleLock(responder: responder, capabilities: capabilities, branchId: branchId) else {
-            return
-        }
-        let next = !isEnvLocked(branchId: branchId)
-        if branchId == nil {
-            draftEnvLocked = next
-            return
-        }
-        guard let branchId else { return }
-        lockBusy = true
-        mountError = nil
-        defer { lockBusy = false }
-        do {
-            if let updated = try await chat.setBranchEnvironmentLock(next, branchId: branchId) {
-                branchEnv = updated
-            } else {
-                branchEnv = try await chat.fetchBranchEnvironment(branchId: branchId)
-            }
-        } catch {
-            mountError = error.localizedDescription
-        }
-    }
-
-    func focusRow(
-        _ row: SessionMountedEnvRow,
-        chat: ChatSessionStore,
-        environments: EnvironmentsStore,
-        branchId: String?
-    ) async {
-        guard !mountBusy, !row.focused else { return }
-        if row.kind == .machine && row.online == false { return }
-        mountBusy = true
-        mountError = nil
-        defer { mountBusy = false }
-        do {
-            if let branchId {
-                let req: BranchFocusRequest = switch row.kind {
-                case .machine: .machine(row.targetId)
-                case .world: .sandbox(worldId: row.targetId)
-                case .baseSandbox: .none
-                }
-                branchEnv = try await chat.focusBranchEnvironment(req, branchId: branchId)
-            } else {
-                let target = row.kind == .machine ? row.targetId : ""
-                try await environments.setDefaultMachine(machineId: target)
-                await environments.loadMachinesAndDefault()
-            }
-        } catch {
-            mountError = error.localizedDescription
-        }
-    }
-
-    func removeRow(
-        _ row: SessionMountedEnvRow,
-        chat: ChatSessionStore,
-        environments: EnvironmentsStore,
-        branchId: String?
-    ) async {
-        guard !mountBusy, row.removable else { return }
-        mountBusy = true
-        mountError = nil
-        defer { mountBusy = false }
-        do {
-            if let branchId {
-                switch row.kind {
-                case .machine:
-                    branchEnv = try await chat.unmountMachine(row.targetId, branchId: branchId)
-                case .world:
-                    branchEnv = try await chat.unmountWorld(row.targetId, branchId: branchId)
-                case .baseSandbox:
-                    return
-                }
-            } else {
-                try await environments.setDefaultMachine(machineId: "")
-                await environments.loadMachinesAndDefault()
-            }
-        } catch {
-            mountError = error.localizedDescription
-        }
-    }
-
-    func mountAddable(
-        _ row: SessionAddableEnvRow,
-        chat: ChatSessionStore,
-        environments: EnvironmentsStore,
-        branchId: String?
-    ) async {
-        guard !mountBusy, row.online else { return }
-        mountBusy = true
-        mountError = nil
-        defer { mountBusy = false }
-        do {
-            if let branchId {
-                switch row.kind {
-                case .machine:
-                    branchEnv = try await chat.mountMachine(row.targetId, branchId: branchId)
-                case .world:
-                    branchEnv = try await chat.mountWorld(row.targetId, branchId: branchId)
-                }
-            } else if row.kind == .machine {
-                try await environments.setDefaultMachine(machineId: row.targetId)
-                await environments.loadMachinesAndDefault()
-            }
-        } catch {
-            mountError = error.localizedDescription
-        }
     }
 }

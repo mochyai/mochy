@@ -93,11 +93,16 @@ extension ChatSessionStore {
     }
 
     func cachedAmbiguousAdmitKey(
-        forDraftKey key: String, version: UInt64, text: String, attachments: [MessageAttachment]
+        forDraftKey key: String, version: UInt64, text: String, attachments: [MessageAttachment],
+        initialEnvironment: InitialBranchEnvironmentRequest? = nil, envPolicy: String? = nil, lockEnv: Bool? = nil
     ) -> String? {
         guard let cached = draftSlotsByKey[key]?.pendingAmbiguousAdmit,
               cached.draftVersion == version, cached.text == text,
-              cached.attachments == attachments, !recalledAdmitKeys.contains(cached.admitKey) else { return nil }
+              cached.attachments == attachments,
+              cached.initialEnvironment == initialEnvironment,
+              cached.envPolicy == envPolicy,
+              cached.lockEnv == lockEnv,
+              !recalledAdmitKeys.contains(cached.admitKey) else { return nil }
         return cached.admitKey
     }
 

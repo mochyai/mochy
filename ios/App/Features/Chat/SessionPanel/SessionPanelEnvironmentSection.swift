@@ -78,11 +78,7 @@ struct SessionPanelEnvironmentSection: View {
                     .padding(.top, 2)
             }
 
-            Text(
-                branchId == nil
-                    ? "新会话的选择会保存为默认电脑，以后的新会话也会挂上它。"
-                    : "在已挂载环境间点击即可切换焦点；移出后 Agent 立即失去访问权。"
-            )
+            Text("可同时挂载多台电脑与虚拟环境，点击切换当前焦点；移出后 Agent 立即失去访问权，不会改动全局默认电脑。")
             .font(MochyFont.meta)
             .foregroundStyle(tokens.ink3)
             .padding(.horizontal, 10)
@@ -212,6 +208,7 @@ struct SessionPanelEnvironmentSection: View {
                         row,
                         chat: chatSessionStore,
                         environments: environmentsStore,
+                        capabilities: capabilitiesStore,
                         branchId: branchId
                     )
                 }
@@ -228,8 +225,7 @@ struct SessionPanelEnvironmentSection: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(controller.mountBusy || !row.online)
-            .opacity(row.online ? 1.0 : 0.35)
+            .disabled(controller.mountBusy)
             .accessibilityLabel("挂载 \(row.name)")
         }
         .padding(.horizontal, 10)

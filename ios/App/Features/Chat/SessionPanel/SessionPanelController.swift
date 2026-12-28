@@ -9,10 +9,16 @@ import os
 @Observable
 @MainActor
 final class SessionPanelController {
-    nonisolated private static let logger = Logger(subsystem: "ai.mochy.ios", category: "SessionPanelController")
+    nonisolated static let logger = Logger(subsystem: "ai.mochy.ios", category: "SessionPanelController")
 
     var branchEnv: BranchEnvironmentState?
     var draftEnvLocked: Bool = false
+    var hasUserToggledDraftLock: Bool = false
+    var draftMountedMachineIds: [String] = []
+    var draftMountedWorldIds: [String] = []
+    var draftUnmountedMachineIds: [String] = []
+    var draftFocus: BranchFocusRequest = .none
+    var draftEnvCustomized: Bool = false
     var envLoaded: Bool = false
     var mountBusy: Bool = false
     var lockBusy: Bool = false
@@ -41,7 +47,8 @@ final class SessionPanelController {
     private var activePanelTask: Task<Void, Never>?
     private var monitorClockTask: Task<Void, Never>?
     private var cronRefreshTask: Task<Void, Never>?
-    private var lastLoadedBranchId: String?
+    var lastLoadedBranchId: String?
+    var envStateGeneration: UInt64 = 0
 
     // MARK: - Sync & Lifecycle
 
@@ -62,6 +69,9 @@ final class SessionPanelController {
                 draftSkills = def.skills
             }
         }
+        if !hasUserToggledDraftLock {
+            draftEnvLocked = presetLockActive(responder: responder, admin: admin)
+        }
     }
 
     func loadHeaderMount(
@@ -70,14 +80,19 @@ final class SessionPanelController {
         branchId: String?
     ) async {
         if lastLoadedBranchId != branchId {
+            envStateGeneration &+= 1
             branchEnv = nil
             branchFiles = []
             tasksSnapshot = TreeTasksSnapshot()
             rawMonitors = []
             mountError = nil
+            if branchId == nil {
+                resetDraftEnvironment()
+            }
             lastLoadedBranchId = branchId
         }
-        async let machinesTask: Void = environments.loadMachinesAndDefault()
+        let gen = envStateGeneration
+        async let machinesTask: Void = environments.loadAll()
         async let envTask: BranchEnvironmentState? = {
             guard let branchId else { return nil }
             do {
@@ -90,7 +105,9 @@ final class SessionPanelController {
             }
         }()
         let (_, env) = await (machinesTask, envTask)
-        if let env { branchEnv = env }
+        if let env, gen == envStateGeneration, lastLoadedBranchId == branchId {
+            branchEnv = env
+        }
         envLoaded = true
     }
 
@@ -106,7 +123,6 @@ final class SessionPanelController {
         activePanelTask?.cancel()
         activePanelTask = Task { [weak self] in
             guard let self else { return }
-            async let envLoad: Void = environments.loadAll()
             async let capsLoad: Void = capabilities.load(force: false)
             async let agentsLoad: Void = admin.loadAgentsBundle()
             async let mountLoad: Void = self.loadHeaderMount(
@@ -117,7 +133,6 @@ final class SessionPanelController {
             async let filesLoad: Void = self.refreshFiles(chat: chat, branchId: branchId)
             async let tasksLoad: Void = self.refreshTasks(chat: chat, treeId: treeId ?? branchId)
             async let monitorsLoad: Void = self.refreshMonitors(chat: chat, treeId: treeId ?? branchId)
-            await envLoad
             await capsLoad
             await agentsLoad
             await mountLoad

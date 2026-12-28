@@ -179,6 +179,21 @@ extension ComposerBarView {
         tactile.sendLanding()
         sound.playSendPop()
         let overrides = responder.buildSelectionOverrides()
+        let presetLocked = originBranchId == nil
+            ? coordinator.sessionPanel.presetLockActive(responder: responder, admin: settingsAdminStore)
+            : false
+        let effectiveDraftLocked = coordinator.sessionPanel.hasUserToggledDraftLock
+            ? coordinator.sessionPanel.draftEnvLocked
+            : presetLocked
+        if originBranchId == nil && !coordinator.sessionPanel.hasUserToggledDraftLock {
+            coordinator.sessionPanel.draftEnvLocked = effectiveDraftLocked
+        }
+        let initialEnv = originBranchId == nil
+            ? coordinator.sessionPanel.pendingInitialEnvironment(environments: environmentsStore)
+            : nil
+        let initialLockEnv: Bool? = originBranchId == nil
+            ? (coordinator.sessionPanel.hasUserToggledDraftLock ? coordinator.sessionPanel.draftEnvLocked : (presetLocked ? true : nil))
+            : nil
         if keepKeyboardOpen { isFieldFocused = true }
 
         Task {
@@ -188,9 +203,28 @@ extension ComposerBarView {
                     activeSendToken = nil
                 }
             }
-            let result = await chat.sendMessageDetailed(text: text, attachments: attachments, selection: overrides)
+            let result = await chat.sendMessageDetailed(
+                text: text,
+                attachments: attachments,
+                selection: overrides,
+                initialEnvironment: initialEnv,
+                lockEnv: initialLockEnv
+            )
             let sameNewDraftEpoch = originBranchId != nil || chat.newDraftEpoch == capturedNewDraftEpoch
             if result.admitted {
+                if originBranchId == nil && sameNewDraftEpoch && !result.wasRecalled {
+                    if result.appliedToCurrentView, let adoptedBranch = result.branchId, !adoptedBranch.isEmpty {
+                        coordinator.sessionPanel.commitDraftEnvironment(
+                            branchId: adoptedBranch,
+                            treeId: result.treeId ?? "",
+                            environments: environmentsStore,
+                            initialEnv: initialEnv,
+                            locked: effectiveDraftLocked
+                        )
+                    } else {
+                        coordinator.sessionPanel.resetDraftEnvironment()
+                    }
+                }
                 if sameNewDraftEpoch && !result.wasRecalled {
                     mediaCoordinator.clearDelivered(
                         ids: deliveredIds,

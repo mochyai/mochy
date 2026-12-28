@@ -142,6 +142,12 @@ extension AGUIStreamReducer {
                 }
             }
 
+        case "machine_mount":
+            if let mid = obj["machine_id"]?.stringValue, !mid.isEmpty {
+                latestEnvironmentFocus = .machine(mid)
+                environmentFocusSeq &+= 1
+            }
+
         case "replay_end":
             isReplaying = false
 

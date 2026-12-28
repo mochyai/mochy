@@ -338,6 +338,7 @@ final class ChatViewCoordinator {
         cancelEditing(mediaCoordinator: mediaCoordinator)
         exitSharePreview()
         mapController.resetForBranchSwitch()
+        sessionPanel.resetDraftEnvironment()
         closeSessionPanel()
     }
 
