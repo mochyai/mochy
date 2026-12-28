@@ -47,16 +47,18 @@ export function useConversationMount(
     return machines.mountOf(conversationId())
   })
   const focusWorldId = computed(() => branchEnv.value?.focusWorldId ?? '')
-  const mountedId = focusMachineId
-  const mounted = computed(() => machines.machineView(focusMachineId.value))
+  const focusedMachine = computed(() => machines.machineView(focusMachineId.value))
+  const mountedId = computed(() => focusMachineId.value || mountedMachineIds.value[0] || '')
+  const mounted = computed(() => machines.machineView(mountedId.value))
 
   const focusLabel = computed(() => {
-    if (mounted.value) return mounted.value.name
+    if (focusedMachine.value) return focusedMachine.value.name
     if (branchEnv.value?.focusName) return branchEnv.value.focusName
     const focusedWorld = mountedWorlds.value.find((w) => w.world_id === focusWorldId.value)
     if (focusedWorld?.name) return focusedWorld.name
     if (envLocked.value && machines.sandbox) return '独立沙箱'
     if (machines.sandbox) return '工作区'
+    if (mounted.value) return mounted.value.name
     return '未选择'
   })
 
@@ -144,6 +146,7 @@ export function useConversationMount(
     focusWorldId,
     focusLabel,
     mountedCount,
+    focusedMachine,
     mountedId,
     mounted,
     error,
