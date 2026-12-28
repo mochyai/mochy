@@ -23,6 +23,7 @@ import com.mochy.android.features.chat.header.SessionCapsuleMountInfo
 import com.mochy.android.features.chat.header.SessionCapsuleState
 import com.mochy.android.features.chat.map.ConversationMapOverlay
 import com.mochy.android.features.chat.panel.SaveAgentDialog
+import com.mochy.android.features.chat.panel.SessionEnvironmentCallbacks
 import com.mochy.android.features.chat.panel.SessionPanelSheet
 import com.mochy.android.features.chat.panel.buildSessionPanelConfig
 import com.mochy.android.features.chat.share.ChatShareExportSheet
@@ -95,16 +96,15 @@ internal fun ChatScreenOverlays(
     envState: EnvironmentsUiState = EnvironmentsUiState(),
     lockEnv: Boolean = false,
     defaultImageModelId: String? = null,
-    onSelectEnvironment: (String?) -> Unit = {},
-    onToggleEnvironmentLock: (Boolean) -> Unit = {},
+    envCallbacks: SessionEnvironmentCallbacks = SessionEnvironmentCallbacks(),
     onUpdateSelection: (BranchAgentSelection) -> Unit = {},
     onSelectDefaultImageModel: (String?) -> Unit = {},
     onRequestForkBranch: (String) -> Unit = {},
     onCompactBranch: () -> Unit = {},
     onStartShareSelection: (() -> Unit)? = null,
 ) {
-    val panelConfig = remember(chatState, draftState, catalogState, envState, workMode, lockEnv, defaultImageModelId) {
-        buildSessionPanelConfig(chatState, draftState, catalogState, envState, workMode, lockEnv, defaultImageModelId)
+    val panelConfig = remember(chatState, panelState, draftState, catalogState, envState, workMode, lockEnv, defaultImageModelId) {
+        buildSessionPanelConfig(chatState, draftState, catalogState, envState, workMode, lockEnv, defaultImageModelId, panelState)
     }
     SessionPanelSheet(
         visible = panelState.isOpen,
@@ -123,8 +123,7 @@ internal fun ChatScreenOverlays(
         onDeleteMonitor = onDeleteMonitor,
         onSaveAsAgent = onOpenSaveAgent,
         config = panelConfig,
-        onSelectEnvironment = onSelectEnvironment,
-        onToggleEnvironmentLock = onToggleEnvironmentLock,
+        envCallbacks = envCallbacks,
         onOpenPairing = hostActions.onOpenPairingSheet,
         onUpdateSelection = onUpdateSelection,
         onSelectDefaultImageModel = onSelectDefaultImageModel,
@@ -353,12 +352,22 @@ internal fun deriveChatHeaderMeta(
         else -> SessionCapsuleState.Idle
     }
 
-    val selectedEnvId = draftState.selectedEnvironmentId
-    val selectedMachine = envState.pairedMachines.firstOrNull { it.id == selectedEnvId }
-    val selectedSandbox = envState.sandboxes.firstOrNull { it.id == selectedEnvId }
-    val focusEnvName = selectedMachine?.effectiveDisplayName ?: selectedSandbox?.effectiveDisplayName
-    val mountInfo = selectedMachine?.let {
-        SessionCapsuleMountInfo(label = it.effectiveDisplayName, online = it.online)
+    val effectiveEnv = panelState.effectiveEnvironment(chatState.branchId, lockEnv)
+    val effectiveLockEnv = if (!chatState.branchId.isNullOrBlank()) effectiveEnv.envLocked else lockEnv
+    val focusMachine = effectiveEnv.focusMachineId?.let { mid -> envState.pairedMachines.firstOrNull { it.id == mid } }
+    val focusWorldId = effectiveEnv.focusWorldId
+    val focusSandbox = focusWorldId?.let { wid -> envState.sandboxes.firstOrNull { it.id == wid } }
+    val focusWorldName = focusWorldId?.let { wid ->
+        effectiveEnv.mountedWorlds.firstOrNull { it.worldId == wid }?.name?.takeIf { it.isNotBlank() }
+            ?: (effectiveEnv.focus as? com.mochy.android.domain.workspace.BranchFocusTarget.Sandbox)?.name?.takeIf { it.isNotBlank() }
+            ?: focusSandbox?.effectiveDisplayName
+    }
+    val focusEnvName = focusMachine?.effectiveDisplayName ?: effectiveEnv.focusMachineId ?: focusWorldName
+    val mountInfo = effectiveEnv.focusMachineId?.let { mid ->
+        SessionCapsuleMountInfo(
+            label = focusMachine?.effectiveDisplayName ?: mid,
+            online = focusMachine?.online != false,
+        )
     }
 
     val notices = buildList {
@@ -379,7 +388,7 @@ internal fun deriveChatHeaderMeta(
         agentSymbolState = agentState,
         capsuleState = capsuleState,
         capsuleActiveCount = activePanelCount,
-        focusEnvName = if (lockEnv) focusEnvName else null,
+        focusEnvName = if (effectiveLockEnv) (focusEnvName ?: "独立沙箱") else focusEnvName,
         mountInfo = mountInfo,
         notices = notices,
     )

@@ -200,7 +200,7 @@ fun ComposerEnvironmentControl(
             item(key = "env_tier_none") {
                 EnvironmentOptionRow(
                     title = "不使用执行环境",
-                    subtitle = "仅使用语言与通用工具，不挂载终端或文件系统",
+                    subtitle = "清除当前焦点；若无沙箱且仍挂载电脑，执行时会回退到已挂载设备",
                     icon = MochyIconName.Cloud,
                     lampState = null,
                     selected = selectedEnvironmentId == null,

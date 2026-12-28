@@ -35,6 +35,7 @@ import com.mochy.android.stores.AgentCatalogUiState
 import com.mochy.android.stores.ChatSessionStore
 import com.mochy.android.stores.DraftStore
 import com.mochy.android.stores.DraftUiState
+import com.mochy.android.stores.SessionPanelStore
 import com.mochy.android.stores.state.ChatSessionUiState
 import com.mochy.android.stores.state.EnvironmentsUiState
 import kotlinx.coroutines.launch
@@ -129,6 +130,7 @@ internal fun ChatBottomBarSlot(
     capabilities: DeploymentCapabilities?,
     workMode: WorkMode,
     lockEnv: Boolean,
+    focusedEnvironmentId: String? = draftState.selectedEnvironmentId,
     focusRequester: FocusRequester,
     activeComposerSheet: ActiveComposerSheet,
     onActiveComposerSheetChange: (ActiveComposerSheet) -> Unit,
@@ -207,6 +209,7 @@ internal fun ChatBottomBarSlot(
                 isCompacting = chatState.aguiState.compacting,
                 activeToolLabel = activeToolLabel,
                 contextUsage = latestUsage,
+                focusedEnvironmentId = focusedEnvironmentId,
                 environmentLocked = lockEnv,
                 pairingEnabled = capabilities?.machinesEnabled != false,
                 sendEnabled = draftState.attachments.none { it.isUploading || it.uploadError != null },
@@ -258,8 +261,10 @@ internal fun ChatComposerOverlaySlot(
     capabilities: DeploymentCapabilities?,
     workMode: WorkMode,
     lockEnv: Boolean,
+    focusedEnvironmentId: String? = draftState.selectedEnvironmentId,
     chatSessionStore: ChatSessionStore,
     draftStore: DraftStore,
+    sessionPanelStore: SessionPanelStore,
     agentCatalogStore: AgentCatalogStore,
     hostActions: ChatScreenHostActions,
     onWorkModeChange: (WorkMode) -> Unit,
@@ -300,6 +305,7 @@ internal fun ChatComposerOverlaySlot(
         maxImages = limits.maxImages,
         remainingImages = limits.remainingImages,
         routePlan = catalogState.routePlan,
+        focusedEnvironmentId = focusedEnvironmentId,
         environmentLocked = lockEnv,
         pairingEnabled = capabilities?.machinesEnabled != false,
         cloudSpaceEnabled = capabilities?.showCloudSpaceTab != false,
@@ -322,13 +328,23 @@ internal fun ChatComposerOverlaySlot(
         onSelectAgent = { preset ->
             draftStore.setResponder(modelId = preset.spec.modelId, agentId = preset.id)
             onWorkModeChange(WorkMode.AGENT)
-            onLockEnvChange(preset.spec.locksEnvironmentByDefault)
+            if (chatState.branchId.isNullOrBlank()) {
+                onLockEnvChange(preset.spec.locksEnvironmentByDefault)
+            }
         },
         onSelectThinkingTier = { tier ->
             tactile?.trigger(TactileBoundary.THINKING_DETENT)
             draftStore.setThinkingLevel(tier)
         },
-        onSelectEnvironment = { envId -> draftStore.setEnvironment(envId) },
+        onSelectEnvironment = { envId ->
+            sessionPanelStore.selectQuickEnvironment(
+                branchId = chatState.branchId,
+                envId = envId,
+                machines = envState.pairedMachines,
+                sandboxes = envState.sandboxes,
+                envLocked = lockEnv,
+            )
+        },
         onUpdateImageGenParams = { draftStore.setImageGenParams(it) },
         onRequestPairing = hostActions.onOpenPairingSheet,
         onDismiss = onDismiss,

@@ -75,6 +75,7 @@ internal class AppContainerBridges(
         container.navigationState.openConversation(trimmed)
         container.conversationMapStore.closeMap()
         if (branchChanged) container.sessionPanelStore.dismissAndClear()
+        container.sessionPanelStore.loadBranchEnvironmentAsync(trimmed)
         if (activeScope != null) container.draftStore.loadDraft(activeScope, trimmed)
         scope.launch {
             if (!isSelectionCurrent(selectionGen, activeScope, pinnedEpoch)) return@launch
@@ -105,6 +106,7 @@ internal class AppContainerBridges(
         }
         if (container.chatSessionStore.state.value.branchId == trimmed) return
         container.sessionPanelStore.dismissAndClear()
+        container.sessionPanelStore.loadBranchEnvironmentAsync(trimmed)
         container.conversationMapStore.closeMap()
         scope.launch {
             if (!isSelectionCurrent(selectionGen, activeScope, pinnedEpoch)) return@launch
@@ -131,6 +133,7 @@ internal class AppContainerBridges(
         if (activeScope != null) {
             clearedDeletedBranchId?.let { container.draftStore.clearBranchContinuity(activeScope, it) }
             if (detachedEpoch != null) {
+                container.sessionPanelStore.resetDraftEnvironment()
                 container.draftStore.detachNewDraftSlot(activeScope, inflightNewDraftKey(detachedEpoch))
             } else if (advanceVersion || clearedDeletedBranchId != null || container.draftStore.state.value.activeBranchKey != NEW_CONVERSATION_DRAFT_KEY) {
                 container.draftStore.loadDraft(activeScope, NEW_CONVERSATION_DRAFT_KEY, advanceVersion = advanceVersion)

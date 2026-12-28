@@ -69,8 +69,7 @@ fun SessionPanelSheet(
     onSaveAsAgent: () -> Unit,
     modifier: Modifier = Modifier,
     config: SessionPanelConfig = SessionPanelConfig(),
-    onSelectEnvironment: (String?) -> Unit = {},
-    onToggleEnvironmentLock: (Boolean) -> Unit = {},
+    envCallbacks: SessionEnvironmentCallbacks = SessionEnvironmentCallbacks(),
     onOpenPairing: () -> Unit = {},
     onUpdateSelection: (BranchAgentSelection) -> Unit = {},
     onSelectDefaultImageModel: (String?) -> Unit = {},
@@ -195,7 +194,7 @@ fun SessionPanelSheet(
                     fileCount = panelState.workspaceFiles.size,
                     activeMonitorCount = activeMonitors,
                     onSelectSection = { drilldownSection = it },
-                    onToggleEnvironmentLock = onToggleEnvironmentLock,
+                    onToggleEnvironmentLock = envCallbacks.onToggleEnvironmentLock,
                 )
             } else {
                 val activeSection = if (layout == SessionPanelLayout.TILES) {
@@ -211,8 +210,7 @@ fun SessionPanelSheet(
                     panelState = panelState,
                     taskItems = taskItems,
                     activeBranchId = activeBranchId,
-                    onSelectEnvironment = onSelectEnvironment,
-                    onToggleEnvironmentLock = onToggleEnvironmentLock,
+                    envCallbacks = envCallbacks,
                     onOpenPairing = { onDismiss(); onOpenPairing() },
                     onToggleTool = { toolId, enabled ->
                         updateSelection { sel ->
@@ -311,8 +309,7 @@ private fun SessionPanelSectionBody(
     panelState: SessionPanelUiState,
     taskItems: List<BackgroundTaskRecord>,
     activeBranchId: String?,
-    onSelectEnvironment: (String?) -> Unit,
-    onToggleEnvironmentLock: (Boolean) -> Unit,
+    envCallbacks: SessionEnvironmentCallbacks,
     onOpenPairing: () -> Unit,
     onToggleTool: (String, Boolean) -> Unit,
     onToggleSkill: (String, Boolean) -> Unit,
@@ -331,14 +328,14 @@ private fun SessionPanelSectionBody(
         SessionPanelSection.Environment -> SessionEnvironmentSection(
             sandboxes = config.sandboxes,
             pairedMachines = config.pairedMachines,
-            selectedEnvironmentId = config.selectedEnvironmentId,
+            branchEnv = config.branchEnv,
+            hasSandbox = config.hasSandbox,
             isEnvironmentLocked = config.isEnvironmentLocked,
             workMode = config.workMode,
             pairingEnabled = config.pairingEnabled,
             isMutating = config.isEnvironmentBusy,
             errorMessage = config.environmentError,
-            onSelectEnvironment = onSelectEnvironment,
-            onToggleEnvironmentLock = onToggleEnvironmentLock,
+            envCallbacks = envCallbacks,
             onOpenPairing = onOpenPairing,
         )
         SessionPanelSection.Capabilities -> SessionCapabilitiesSection(

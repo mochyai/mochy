@@ -46,13 +46,22 @@ class ChatBranchClient(
         request: SendTurnRequest,
         authSnapshot: AuthSnapshot? = null,
     ): AdmittedRunResult {
+        val envWire = request.environment?.let { env ->
+            InitialBranchEnvironmentWire(
+                machineIds = env.machineIds.takeIf { it.isNotEmpty() },
+                worldIds = env.worldIds.takeIf { it.isNotEmpty() },
+                unmountedMachineIds = env.unmountedMachineIds.takeIf { it.isNotEmpty() },
+                focus = env.focus?.let { f -> InitialBranchFocusWire(f.kind, f.machineId, f.worldId) },
+            )
+        }
         val body = httpClient.json.encodeToString(
             NewTreeBodyWire(
                 key = request.idempotencyKey,
                 message = buildOutboundMessageWire(request.content, request.parts),
                 clientId = request.clientId,
                 agent = request.agent?.toWire(),
-                mount = request.mount,
+                mount = if (envWire != null) null else request.mount,
+                environment = envWire,
                 envPolicy = request.envPolicy,
                 lockEnv = request.lockEnv,
             ),
