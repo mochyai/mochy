@@ -218,6 +218,12 @@ struct ChatView: View {
         .onChange(of: chat.pendingQuestions.count) { oldCount, newCount in
             if newCount > oldCount { tactile.questionNudge() }
         }
+        .onChange(of: chat.liveEnvironmentFocusSeq) { _, _ in
+            coordinator.sessionPanel.applyLiveEnvironmentFocus(
+                chat.liveEnvironmentFocus, branchId: chat.activeBranchId,
+                chat: chat, environments: environmentsStore
+            )
+        }
     }
 
     // MARK: - Subviews

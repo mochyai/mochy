@@ -6,11 +6,13 @@ extension ChatSessionStore {
     @discardableResult
     public func sendMessage(
         text: String, attachments: [MessageAttachment] = [], selection: RunOverrides? = nil,
-        clearComposerDraft: Bool = true, restoreDraftOnFailure: Bool? = nil, admitKey: String? = nil
+        clearComposerDraft: Bool = true, restoreDraftOnFailure: Bool? = nil, admitKey: String? = nil,
+        initialEnvironment: InitialBranchEnvironmentRequest? = nil, envPolicy: String? = nil, lockEnv: Bool? = nil
     ) async -> Bool {
         await sendMessageDetailed(
             text: text, attachments: attachments, selection: selection,
-            clearComposerDraft: clearComposerDraft, restoreDraftOnFailure: restoreDraftOnFailure, admitKey: admitKey
+            clearComposerDraft: clearComposerDraft, restoreDraftOnFailure: restoreDraftOnFailure, admitKey: admitKey,
+            initialEnvironment: initialEnvironment, envPolicy: envPolicy, lockEnv: lockEnv
         ).admitted
     }
 
@@ -18,7 +20,8 @@ extension ChatSessionStore {
     /// server admission success from whether the originating view generation is still active.
     public func sendMessageDetailed(
         text: String, attachments: [MessageAttachment] = [], selection: RunOverrides? = nil,
-        clearComposerDraft: Bool = true, restoreDraftOnFailure: Bool? = nil, admitKey: String? = nil
+        clearComposerDraft: Bool = true, restoreDraftOnFailure: Bool? = nil, admitKey: String? = nil,
+        initialEnvironment: InitialBranchEnvironmentRequest? = nil, envPolicy: String? = nil, lockEnv: Bool? = nil
     ) async -> SendMessageResult {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else {
@@ -33,7 +36,10 @@ extension ChatSessionStore {
         let capturedDraftVersion = draftSlotsByKey[originDraftKey]?.version ?? 0
         let normalizedAdmitKey = admitKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cachedRetryKey = clearComposerDraft
-            ? cachedAmbiguousAdmitKey(forDraftKey: originDraftKey, version: capturedDraftVersion, text: text, attachments: attachments)
+            ? cachedAmbiguousAdmitKey(
+                forDraftKey: originDraftKey, version: capturedDraftVersion, text: text, attachments: attachments,
+                initialEnvironment: initialEnvironment, envPolicy: envPolicy, lockEnv: lockEnv
+            )
             : nil
         let resolvedAdmitKey = (normalizedAdmitKey?.isEmpty == false)
             ? normalizedAdmitKey!
@@ -99,7 +105,8 @@ extension ChatSessionStore {
                     )
                 } else {
                     admitted = try await api.admitNewTree(
-                        key: resolvedAdmitKey, clientId: clientID, message: messageBody, agent: selection
+                        key: resolvedAdmitKey, clientId: clientID, message: messageBody, agent: selection,
+                        environment: initialEnvironment, envPolicy: envPolicy, lockEnv: lockEnv
                     )
                 }
 
@@ -227,7 +234,8 @@ extension ChatSessionStore {
                             setPendingAmbiguousAdmit(
                                 PendingAmbiguousAdmit(
                                     admitKey: resolvedAdmitKey, draftVersion: capturedDraftVersion,
-                                    text: text, attachments: attachments
+                                    text: text, attachments: attachments,
+                                    initialEnvironment: initialEnvironment, envPolicy: envPolicy, lockEnv: lockEnv
                                 ),
                                 forDraftKey: originDraftKey, expectedVersion: capturedDraftVersion
                             )
