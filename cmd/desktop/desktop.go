@@ -17,13 +17,14 @@ import (
 	"github.com/mochyai/mochy/internal/host/app"
 	hostdata "github.com/mochyai/mochy/internal/host/data"
 	"github.com/mochyai/mochy/internal/host/domain"
+	"github.com/mochyai/mochy/internal/host/hostui"
 	"github.com/mochyai/mochy/internal/host/wire"
-	"github.com/mochyai/mochy/internal/hostui"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/identity/local"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/hostexec"
 	"github.com/mochyai/mochy/internal/machine/transport/inproc"
@@ -88,33 +89,33 @@ func newDesktop(cfg config, env func() localExecEnv, ui hostui.UI, onMetrics fun
 	}
 	skillsDirs := cfg.SkillsDirs
 	memoriesDir := cfg.MemoriesDir
-	if skillsDirs == "" || memoriesDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			if memoriesDir == "" {
-				return nil, fmt.Errorf("desktop: resolve home directory for memories: %w", err)
-			}
-		} else {
+	if cfg.MemoriesDirDisabled {
+		memoriesDir = ""
+	}
+	if skillsDirs == "" || (memoriesDir == "" && !cfg.MemoriesDirDisabled) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			if skillsDirs == "" {
 				skillsDirs = filepath.Join(home, ".agents", "skills")
 			}
-			if memoriesDir == "" {
+			if memoriesDir == "" && !cfg.MemoriesDirDisabled {
 				memoriesDir = filepath.Join(home, ".agents", "memories")
 			}
 		}
 	}
 	memCfg := memorydomain.DefaultConfig()
-	memCfg.Enabled = true
+	memCfg.Enabled = memoriesDir != ""
+	memLockDir := memoryLockDir(memoriesDir)
 	// The deployment config is the server's without a config file: every
 	// owner starts with the built-in model catalog, and no deployment
 	// channel serves it. Cloud space stays disabled until sync is wired;
-	// memory uses local Markdown files at ~/.agents/memories instead.
+	// memory lives directly in ~/.agents/memories when configured.
 	asm := wire.New(cat, sd, sd, wire.Options{
 		LocalMachine:      localMachine(filepath.Join(stateDir, "exec"), env),
 		HostUI:            ui,
 		Deploy:            &wire.DeployConfig{},
 		SkillsDirs:        skillsDirs,
 		Memory:            memCfg,
+		MemoryLockDir:     memLockDir,
 		Titles:            cfg.Titles,
 		DisableCloudSpace: true,
 		ModelCatalogURL:   cfg.ModelCatalogURL,
@@ -194,18 +195,33 @@ func isHostEnv(kv string) bool {
 	return strings.HasPrefix(kv, hostEnvPrefix)
 }
 
+// memoryLockDir returns a user-scoped lock directory outside memoriesDir and
+// independent of stateDir so multiple desktop state directories pointing at
+// the same physical memories directory contend on one lockfile. It never
+// creates either directory.
+func memoryLockDir(memoriesDir string) string {
+	if memoriesDir == "" {
+		return ""
+	}
+	base, err := os.UserCacheDir()
+	if err != nil || base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "mochy", "memory-locks")
+}
+
 // localMachine registers this host as the owner's local machine and links
 // it in-process to hostexec, which keeps its records under dir. A world
 // ensured without a root works in the user's home directory. Commands
 // start from env, less the server's own variables.
-func localMachine(dir string, env func() localExecEnv) func(context.Context, *machineapp.Service, kernel.OwnerID, string) (io.Closer, error) {
-	return func(ctx context.Context, svc *machineapp.Service, owner kernel.OwnerID, install string) (io.Closer, error) {
+func localMachine(dir string, env func() localExecEnv) func(context.Context, *machineapp.Service, kernel.OwnerID, string, *localroot.Root) (io.Closer, error) {
+	return func(ctx context.Context, svc *machineapp.Service, owner kernel.OwnerID, install string, managedRoot *localroot.Root) (io.Closer, error) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return nil, err
 		}
 		le := env()
-		x, err := hostexec.New(hostexec.Config{Dir: dir, Root: home, Shell: le.shell, Env: userEnv(le.env)})
+		x, err := hostexec.New(hostexec.Config{Dir: dir, Root: home, Shell: le.shell, Env: userEnv(le.env), ManagedRoot: managedRoot})
 		if err != nil {
 			return nil, err
 		}

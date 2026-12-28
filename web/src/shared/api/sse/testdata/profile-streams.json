@@ -1316,5 +1316,160 @@
         "type": "RUN_FINISHED"
       }
     ]
+  },
+  {
+    "name": "flat tool display",
+    "p2": [
+      {
+        "execId": "r1",
+        "mode": "agent",
+        "model": "claude-native",
+        "protocolVersion": "2.0",
+        "runId": "admit-1",
+        "runKind": "user",
+        "sessionId": "b1",
+        "startedAt": "2026-11-22T12:00:00Z",
+        "threadId": "t1",
+        "timestamp": 1795348800000,
+        "type": "RUN_STARTED"
+      },
+      {
+        "messageId": "m1",
+        "role": "assistant",
+        "timestamp": 1795348800000,
+        "type": "TEXT_MESSAGE_START"
+      },
+      {
+        "delta": "running",
+        "messageId": "m1",
+        "timestamp": 1795348800000,
+        "type": "TEXT_MESSAGE_CONTENT"
+      },
+      {
+        "messageId": "m1",
+        "timestamp": 1795348800000,
+        "type": "TEXT_MESSAGE_END"
+      },
+      {
+        "parentMessageId": "m1",
+        "timestamp": 1795348800000,
+        "toolCallId": "c1",
+        "toolCallName": "Bash",
+        "type": "TOOL_CALL_START"
+      },
+      {
+        "delta": "{}",
+        "timestamp": 1795348800000,
+        "toolCallId": "c1",
+        "type": "TOOL_CALL_ARGS"
+      },
+      {
+        "timestamp": 1795348800000,
+        "toolCallId": "c1",
+        "type": "TOOL_CALL_END"
+      },
+      {
+        "content": "Started in the background",
+        "messageId": "r1",
+        "role": "tool",
+        "timestamp": 1795348800000,
+        "toolCallId": "c1",
+        "type": "TOOL_CALL_RESULT"
+      },
+      {
+        "name": "tool_result_metadata",
+        "timestamp": 1795348800000,
+        "type": "CUSTOM",
+        "value": {
+          "background_task": {
+            "status": "running",
+            "task_id": "ex_9"
+          },
+          "command": {
+            "header_lines": 1,
+            "session_id": "s1"
+          },
+          "sandbox_locked": true,
+          "tool_call_id": "c1"
+        }
+      },
+      {
+        "runId": "admit-1",
+        "threadId": "t1",
+        "timestamp": 1795348800000,
+        "type": "RUN_FINISHED"
+      }
+    ],
+    "p3": [
+      {
+        "metadata": {
+          "mochy.execId": "r1",
+          "mochy.mode": "agent",
+          "mochy.model": "claude-native",
+          "mochy.profile": 3,
+          "mochy.runKind": "user",
+          "mochy.sessionId": "b1",
+          "mochy.startedAt": "2026-11-22T12:00:00Z"
+        },
+        "protocolVersion": "1.0",
+        "runId": "admit-1",
+        "threadId": "t1",
+        "type": "RUN_STARTED"
+      },
+      {
+        "messageId": "m1",
+        "role": "assistant",
+        "type": "TEXT_MESSAGE_START"
+      },
+      {
+        "delta": "running",
+        "messageId": "m1",
+        "type": "TEXT_MESSAGE_CONTENT"
+      },
+      {
+        "messageId": "m1",
+        "type": "TEXT_MESSAGE_END"
+      },
+      {
+        "parentMessageId": "m1",
+        "toolCallId": "c1",
+        "toolCallName": "Bash",
+        "type": "TOOL_CALL_START"
+      },
+      {
+        "delta": "{}",
+        "toolCallId": "c1",
+        "type": "TOOL_CALL_ARGS"
+      },
+      {
+        "toolCallId": "c1",
+        "type": "TOOL_CALL_END"
+      },
+      {
+        "content": "Started in the background",
+        "messageId": "r1",
+        "metadata": {
+          "mochy.display": {
+            "background_task": {
+              "status": "running",
+              "task_id": "ex_9"
+            },
+            "command": {
+              "header_lines": 1,
+              "session_id": "s1"
+            },
+            "sandbox_locked": true
+          }
+        },
+        "role": "tool",
+        "toolCallId": "c1",
+        "type": "TOOL_CALL_RESULT"
+      },
+      {
+        "runId": "admit-1",
+        "threadId": "t1",
+        "type": "RUN_FINISHED"
+      }
+    ]
   }
 ]

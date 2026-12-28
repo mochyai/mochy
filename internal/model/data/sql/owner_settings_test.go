@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/store"
@@ -25,7 +24,7 @@ func TestOwnerSettingsUpdateAndHint(t *testing.T) {
 			t.Fatalf("initial OwnerSettings = %+v, want defaults with TitleSummaryEnabled=true", st)
 		}
 
-		sub := db.Hints().Subscribe(ctx, actdomain.PrefTopic)
+		sub := db.Hints().Subscribe(ctx, kernel.PrefTopic)
 
 		img := "img-default-a"
 		st, err = s.UpdateOwnerSettings(ctx, owner, app.OwnerSettingsPatch{DefaultImageModel: &img})
@@ -37,7 +36,7 @@ func TestOwnerSettingsUpdateAndHint(t *testing.T) {
 		}
 		select {
 		case raw := <-sub:
-			h, err := actdomain.DecodePrefHint(raw.Payload)
+			h, err := kernel.DecodePrefHint(raw.Payload)
 			if err != nil || h.Owner != owner || h.Topic != HintTopic {
 				t.Fatalf("hint = (%+v, %v)", h, err)
 			}

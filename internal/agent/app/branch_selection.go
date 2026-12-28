@@ -7,6 +7,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // BranchSelection is the declarative agent selection stored on a branch.
@@ -25,15 +26,19 @@ type BranchSelectionService struct {
 	clock   kernel.Clock
 }
 
-func NewBranchSelectionService(resolve *ResolveRunConfig, t Transactor, b Binder, clock kernel.Clock) *BranchSelectionService {
-	return &BranchSelectionService{resolve: resolve, tx: txRepos{t, b}, clock: clock}
+func NewBranchSelectionService(resolve *ResolveRunConfig, t store.Transactor, b Binder, clock kernel.Clock) *BranchSelectionService {
+	var rb ReadBinder
+	if resolve != nil {
+		rb = resolve.tx.rb
+	}
+	return &BranchSelectionService{resolve: resolve, tx: txRepos{t: t, b: b, rb: rb}, clock: clock}
 }
 
 // Get returns the stored selection for (owner, branch), or nil when none has
 // been saved.
 func (s *BranchSelectionService) Get(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID) (*BranchSelection, error) {
 	var got *BranchSelection
-	err := s.tx.do(ctx, func(r Repos) error {
+	err := s.tx.read(ctx, func(r Repos) error {
 		var err error
 		got, err = r.BranchSelections.Get(owner, branch)
 		return err

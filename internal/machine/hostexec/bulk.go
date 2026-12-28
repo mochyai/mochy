@@ -45,6 +45,20 @@ func (e *Executor) putFiles(ctx context.Context, payload []byte) error {
 	if total != rawLen {
 		return refuse(CodeInvalid, "put segment length sum %d does not match payload %d", total, rawLen)
 	}
+	if e.managedRoot != nil {
+		if _, _, overlaps := e.managedRoot.MatchesHostPath(fullRoot); overlaps {
+			return refuse(CodeDenied, "bulk put into managed directory is not permitted")
+		}
+		for _, seg := range head.Segs {
+			_, dst, terr := e.target(head.World, seg.Path)
+			if terr != nil {
+				return terr
+			}
+			if _, _, overlaps := e.managedRoot.MatchesHostPath(dst); overlaps {
+				return refuse(CodeDenied, "bulk put into managed directory is not permitted")
+			}
+		}
+	}
 
 	e.fmu.Lock()
 	defer e.fmu.Unlock()
@@ -107,21 +121,27 @@ func (e *Executor) getFiles(ctx context.Context, r FSGetReq) (rawBody, error) {
 		return nil, refuse(CodeInvalid, "get requires at least one path")
 	}
 
+	fulls := make([]string, len(r.Paths))
+	for i, p := range r.Paths {
+		_, full, err := e.target(r.World, p)
+		if err != nil {
+			return nil, err
+		}
+		fulls[i] = full
+	}
+	defer e.managedRoot.RLockIfOverlapping(fulls...)()
+
 	const budget = int64(maxLargeRead)
 	var (
 		used int64
 		lens = make([]int64, 0, len(r.Paths))
 		raw  []byte
 	)
-	for _, p := range r.Paths {
+	for i, p := range r.Paths {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		_, full, err := e.target(r.World, p)
-		if err != nil {
-			return nil, err
-		}
-		f, fi, err := openRegular(full, p)
+		f, fi, err := openRegular(fulls[i], p)
 		if err != nil {
 			return nil, fsErr(err)
 		}

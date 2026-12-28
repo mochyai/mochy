@@ -8,10 +8,11 @@ import (
 	"iter"
 	"slices"
 
-	"github.com/mochyai/mochy/internal/agui"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/run/agui"
 	ldomain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
 )
@@ -31,6 +32,11 @@ var errUndecodable = errors.New("run/sse: undecodable chunk")
 // errRestarted: Follow restarted from zero because the cursor turned invalid mid-stream.
 var errRestarted = errors.New("run/sse: cursor invalidated")
 
+// maxCoalesceBytes caps the Profile 3 per-batch frame coalescing buffer so
+// bursty replay and live batches merge into fewer flushes without holding an
+// unbounded buffer or delaying frames indefinitely.
+const maxCoalesceBytes = 16 << 10
+
 type emitFn func(id string, ev any) error
 
 type heldEvent struct {
@@ -38,14 +44,22 @@ type heldEvent struct {
 	ev runevent.Event
 }
 
+type progCall struct {
+	name string
+	call string
+}
+
 type encoder struct {
 	write  emitFn
+	frame  func([]byte) error
+	buf    []byte
 	silent bool
 	// more is set while the chunk at hand has a successor Follow yields
 	// without waiting (FollowItem.More): only then may a frame wait for it.
-	more bool
-	sign func(key string) (string, error)
-	prog *progress
+	more        bool
+	sign        func(key string) (string, error)
+	prog        *progress
+	pendingProg []progCall
 
 	asked  []runevent.AskUserQuestion
 	called bool
@@ -77,14 +91,29 @@ func (h *handler) streamRun(
 	plan Plan,
 	remnant bool,
 	follow func(context.Context, kernel.Cursor) iter.Seq2[execapp.FollowItem, error],
-) error {
+) (retErr error) {
 	e := &encoder{
 		write:   out.event,
+		frame:   out.Frame,
 		prog:    newProgress(ctx, h.exec, p, execID, out.event, h.log),
 		p3:      out.profile == profile3,
 		remnant: out.profile == profile3 && remnant,
 	}
-	defer e.prog.stop()
+	if e.p3 {
+		e.write = e.appendFrame3
+	}
+	defer func() {
+		if ferr := e.flushBuf(); ferr != nil {
+			if errors.Is(ferr, httpkit.ErrWrite) {
+				retErr = ferr
+			} else if retErr == nil {
+				retErr = ferr
+			} else {
+				h.log.WarnContext(ctx, "run/sse: flush coalesced frames on exit", "exec", execID, "err", ferr)
+			}
+		}
+		e.prog.stop()
+	}()
 	if h.files != nil {
 		e.sign = func(key string) (string, error) {
 			s, err := h.files.Sign(ctx, p.Owner, key)
@@ -101,6 +130,9 @@ func (h *handler) streamRun(
 		}
 		pending = false
 		if err := e.flush(true); err != nil {
+			return err
+		}
+		if err := e.flushBuf(); err != nil {
 			return err
 		}
 		return out.event("", runevent.Event{Type: runevent.Custom, Name: ReplayEndName})
@@ -122,14 +154,21 @@ func (h *handler) streamRun(
 		e.silent, e.more = c.Seq < plan.ShowFrom, it.More
 		id := FormatCursor(kernel.Cursor{Gen: c.Gen, Offset: c.Seq})
 		if c.Kind == execdomain.ChunkSeal {
+			e.pendingProg = nil
 			if err := e.flush(c.Outcome.Status == execdomain.Completed); err != nil {
 				return err
 			}
 			if err := marker(c.Seq); err != nil {
 				return err
 			}
+			if err := e.flushBuf(); err != nil {
+				return err
+			}
 			e.prog.stop()
 			if err := e.closeAll(); err != nil {
+				return err
+			}
+			if err := e.flushBuf(); err != nil {
 				return err
 			}
 			return out.terminal(id, c.Outcome, meta.Thread, meta.Run)
@@ -139,8 +178,18 @@ func (h *handler) streamRun(
 		} else if err != nil {
 			return err
 		}
+		if !e.silent || (c.Seq >= plan.ShowFrom-1 && !e.more) {
+			if err := e.flushProg(); err != nil {
+				return err
+			}
+		}
 		if !e.silent {
 			if err := marker(c.Seq); err != nil {
+				return err
+			}
+		}
+		if !it.MoreInBatch {
+			if err := e.flushBuf(); err != nil {
 				return err
 			}
 		}
@@ -152,6 +201,9 @@ func (h *handler) streamRun(
 }
 
 func (e *encoder) chunk(c execdomain.Chunk, id string) error {
+	if c.Kind == execdomain.ChunkData {
+		e.round = c.Round
+	}
 	if e.held != nil && e.held.ev.Type == runevent.ToolCallResult && c.Kind == execdomain.ChunkData {
 		return e.afterResult(c.Payload, id)
 	}
@@ -184,7 +236,6 @@ func (e *encoder) chunk(c execdomain.Chunk, id string) error {
 	case execdomain.ChunkRound:
 		e.msg = ""
 	case execdomain.ChunkData:
-		e.round = c.Round
 		return e.data(c.Payload, id)
 	}
 	return nil
@@ -228,6 +279,10 @@ func (e *encoder) event(ev runevent.Event, id string) error {
 		e.settle()
 	case runevent.ToolCallResult:
 		e.settleAsk(ev.ToolCallID)
+		e.pendingProg = slices.DeleteFunc(e.pendingProg, func(pc progCall) bool { return pc.call == ev.ToolCallID })
+		if err := e.flushBuf(); err != nil {
+			return err
+		}
 		e.prog.settle(ev.ToolCallID)
 		if slices.Contains(e.calls, ev.ToolCallID) {
 			// Omit id on the synthetic close so a disconnect before the
@@ -250,7 +305,16 @@ func (e *encoder) event(ev runevent.Event, id string) error {
 		return err
 	}
 	if ev.Type == runevent.ToolCallStart {
-		e.prog.open(ev.ToolName, ev.ToolCallID)
+		if e.silent {
+			if !slices.ContainsFunc(e.pendingProg, func(pc progCall) bool { return pc.call == ev.ToolCallID }) {
+				e.pendingProg = append(e.pendingProg, progCall{name: ev.ToolName, call: ev.ToolCallID})
+			}
+		} else if tracksProgress(ev.ToolName) {
+			if err := e.flushBuf(); err != nil {
+				return err
+			}
+			e.prog.open(ev.ToolName, ev.ToolCallID)
+		}
 	}
 	return nil
 }
@@ -272,6 +336,11 @@ func (e *encoder) custom(ev runevent.Event, id string) error {
 			return fmt.Errorf("%w: round reset: %w", errUndecodable, err)
 		}
 		if reset.Preserved {
+			if err := e.flushBuf(); err != nil {
+				return err
+			}
+			e.pendingProg = nil
+			e.prog.reset()
 			if err := e.closeOpen(); err != nil {
 				return err
 			}
@@ -341,9 +410,13 @@ func (e *encoder) settleAsk(call string) {
 }
 
 func (e *encoder) restart(id string, round int) error {
+	if err := e.flushBuf(); err != nil {
+		return err
+	}
 	// A later round proves the previous one committed, even if its END
 	// did not reach the log. Profile 2 keeps its frozen replay.
 	if e.p3 && round > e.round {
+		e.prog.reset()
 		if err := e.closeOpen(); err != nil {
 			return err
 		}
@@ -371,6 +444,11 @@ func (e *encoder) restart(id string, round int) error {
 }
 
 func (e *encoder) discard(id string) error {
+	if err := e.flushBuf(); err != nil {
+		return err
+	}
+	e.pendingProg = nil
+	e.prog.reset()
 	if err := e.closeOpen(); err != nil {
 		return err
 	}
@@ -381,6 +459,37 @@ func (e *encoder) discard(id string) error {
 
 func (e *encoder) reset() {
 	e.msg, e.reasoning, e.text, e.calls, e.called = "", "", false, nil, false
+	e.pendingProg = nil
+	e.prog.reset()
+}
+
+func (e *encoder) flushProg() error {
+	if len(e.pendingProg) == 0 {
+		return nil
+	}
+	pending := e.pendingProg
+	e.pendingProg = nil
+	var tracked []progCall
+	for _, pc := range pending {
+		if tracksProgress(pc.name) {
+			tracked = append(tracked, pc)
+		}
+	}
+	if len(tracked) == 0 {
+		return nil
+	}
+	if e.p3 && !e.restated {
+		if err := e.restate(); err != nil {
+			return err
+		}
+	}
+	if err := e.flushBuf(); err != nil {
+		return err
+	}
+	for _, pc := range tracked {
+		e.prog.open(pc.name, pc.call)
+	}
+	return nil
 }
 
 func (e *encoder) flush(goesOn bool) error {
@@ -475,11 +584,62 @@ func (e *encoder) closeAll() error {
 
 func (e *encoder) undecodable(out *writer, err error) error {
 	e.silent = false
+	if ferr := e.flushBuf(); ferr != nil {
+		return ferr
+	}
 	e.prog.stop()
 	if cerr := e.closeAll(); cerr != nil {
 		return cerr
 	}
+	if ferr := e.flushBuf(); ferr != nil {
+		return ferr
+	}
 	return out.event("", runevent.NewRunError(runevent.FailureInternal, ldomain.FailureText(runevent.FailureInternal, "", err.Error())))
+}
+
+func (e *encoder) appendFrame3(id string, ev any) error {
+	f, err := appendEvent3(nil, id, ev)
+	if err != nil {
+		return err
+	}
+	if len(f) >= maxCoalesceBytes {
+		if err := e.flushBuf(); err != nil {
+			return err
+		}
+		return e.frame(f)
+	}
+	if len(e.buf) > 0 && len(e.buf)+len(f) > maxCoalesceBytes {
+		if err := e.flushBuf(); err != nil {
+			return err
+		}
+	}
+	if e.buf == nil {
+		e.buf = make([]byte, 0, maxCoalesceBytes)
+	}
+	e.buf = append(e.buf, f...)
+	return nil
+}
+
+func (e *encoder) flushBuf() error {
+	if len(e.buf) == 0 {
+		return nil
+	}
+	err := e.frame(e.buf)
+	e.buf = e.buf[:0]
+	return err
+}
+
+func (e *encoder) restate() error {
+	if !e.p3 || e.restated {
+		return nil
+	}
+	e.restated = true
+	for _, s := range e.opened {
+		if err := e.write("", s); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *encoder) customOut(id, name string, v any) error {
@@ -502,11 +662,8 @@ func (e *encoder) out(id string, ev runevent.Event) error {
 // event.
 func (e *encoder) outAs(id string, ev runevent.Event, f any) error {
 	if e.p3 && !e.silent && !e.restated {
-		e.restated = true
-		for _, s := range e.opened {
-			if err := e.write("", s); err != nil {
-				return err
-			}
+		if err := e.restate(); err != nil {
+			return err
 		}
 	}
 	if e.p3 {

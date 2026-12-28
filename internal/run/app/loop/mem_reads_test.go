@@ -127,6 +127,8 @@ func (m *mem) Stat(_ context.Context, _ kernel.OwnerID, key string) (filesapp.Ob
 	return filesapp.ObjectMeta{Key: key}, nil
 }
 
+func (m *mem) Refs() *filesapp.RefService { return nil }
+
 // Asks counts the inbox questions of call k of run r1.
 func (m *mem) Asks(k domain.CallKey) int {
 	m.t.Helper()

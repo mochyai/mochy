@@ -68,7 +68,9 @@ const CODE_FOLDED_HEIGHT = 'calc(2.6 * 1.25rem)'
       ><ToolStreamText :text="stdin.output" :pace="false"
         /></pre>
     </ToolInnerFold>
-    <div v-if="stdin.exited" class="mt-1 text-meta text-ink-2">
+    <div v-if="stdin.aborted" class="mt-1 text-meta text-ink-2">命令已中止</div>
+    <div v-else-if="stdin.lost" class="mt-1 text-meta text-ink-2">命令会话已丢失</div>
+    <div v-else-if="stdin.exited" class="mt-1 text-meta text-ink-2">
       已退出 · 退出码 {{ stdin.exitCode }}
     </div>
     <div v-else-if="isRunning && !stdin.output" class="text-meta text-ink-2">等待输出...</div>

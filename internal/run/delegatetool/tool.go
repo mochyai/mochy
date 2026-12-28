@@ -9,9 +9,8 @@ import (
 	"fmt"
 	"strings"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	ldomain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/tool"
@@ -64,22 +63,22 @@ func (Tool) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: tool.GroupDelegation, Defers: tool.DeferDelegation}
 }
 
-func (Tool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{
+func (Tool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{
 		Name: Name,
 		Desc: description,
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"description":       {Type: schema.String, Required: true, Desc: "A short (3-6 word) title for the task, shown as the sub-agent conversation's title. Required for a new sub-agent."},
-			"prompt":            {Type: schema.String, Required: true, Desc: "The complete task for the sub-agent, including any background it needs."},
-			"agent_id":          {Type: schema.String, Desc: "ID of a saved agent to run as. Omit to use your own configuration."},
-			"fork":              {Type: schema.Boolean, Desc: "Continue this conversation on a new branch instead of starting an empty one."},
-			"run_in_background": {Type: schema.Boolean, Desc: "Start in the background immediately."},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"description":       {Type: llm.String, Required: true, Desc: "A short (3-6 word) title for the task, shown as the sub-agent conversation's title. Required for a new sub-agent."},
+			"prompt":            {Type: llm.String, Required: true, Desc: "The complete task for the sub-agent, including any background it needs."},
+			"agent_id":          {Type: llm.String, Desc: "ID of a saved agent to run as. Omit to use your own configuration."},
+			"fork":              {Type: llm.Boolean, Desc: "Continue this conversation on a new branch instead of starting an empty one."},
+			"run_in_background": {Type: llm.Boolean, Desc: "Start in the background immediately."},
 		}),
 	}, nil
 }
 
 // InvokableRun refuses: tools/app calls Intent for an Intent tool.
-func (Tool) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (Tool) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	return "", ErrIntentOnly
 }
 

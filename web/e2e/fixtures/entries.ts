@@ -110,6 +110,7 @@ const baseApiResponses: Record<string, unknown> = {
   '/api/experience/consent': { enabled: false },
   '/api/model/settings': { manual_channel_switch: false },
   '/api/machines': { machines: [] },
+  '/api/machines/host': { pairing: true, host: null },
   '/api/host-ui': { available: false },
 }
 
@@ -178,9 +179,13 @@ export function installConversationApi(
   }
   for (const [tree, { branches }] of Object.entries(snapshot.trees)) {
     reads[`/api/trees/${tree}/tasks`] = { tasks: [] }
+    reads[`/api/trees/${tree}/monitors`] = { monitors: [] }
+    reads[`/api/trees/${tree}/map`] = treeMap(tree, branches[0]?.branch_id ?? tree, [])
     for (const { branch_id } of branches) {
       // Before activity identifies the tree, useTreeList queries with the branch ID.
       reads[`/api/trees/${branch_id}/tasks`] = { tasks: [] }
+      reads[`/api/trees/${branch_id}/monitors`] = { monitors: [] }
+      reads[`/api/trees/${branch_id}/map`] = treeMap(tree, branch_id, [])
       const path = `/api/branches/${branch_id}`
       reads[`${path}/agent-selection`] = { from: 'legacy', version: 0 }
       reads[`${path}/environment`] = {
@@ -189,6 +194,7 @@ export function installConversationApi(
         focus: { kind: 'none' },
         mounts: [],
       }
+      reads[`${path}/files`] = { files: [] }
       reads[`${path}/inbox`] = { items: [] }
       reads[`${path}/questions`] = { questions: [] }
     }
@@ -298,3 +304,100 @@ export const treeMessages = (treeId: string, branchId: string, messages: NativeM
   tree_id: treeId,
   branches: [{ branch_id: branchId, messages }],
 })
+
+export const treeMap = (
+  treeId: string,
+  branchId: string,
+  messages: NativeMessageRow[],
+  extraBranches: Array<{ id: string; parent?: string; head?: number; created_at?: string }> = []
+) => {
+  const byNo = new Map(messages.map((row) => [row.no, row]))
+  const reparent = new Map<number, number>()
+  const anchorByNo = new Map<number, number>()
+  const toolResults = new Map<string, { status?: string; has_images?: boolean }>()
+
+  for (const row of messages) {
+    if (row.node.role !== 'tool') continue
+    let ownerNo = row.parent_no
+    while (ownerNo > 0) {
+      const parent = byNo.get(ownerNo)
+      if (!parent || parent.node.role !== 'tool') break
+      ownerNo = parent.parent_no
+    }
+    if (ownerNo > 0) {
+      reparent.set(row.no, ownerNo)
+      anchorByNo.set(ownerNo, Math.max(anchorByNo.get(ownerNo) ?? ownerNo, row.no))
+    }
+    const parts = row.node.parts ?? []
+    const hasImages = parts.some((p) => p.t === 'image')
+    for (const part of parts) {
+      if (part.t === 'tool_result' && part.call) {
+        toolResults.set(part.call, {
+          ...(hasImages ? { has_images: true } : {}),
+        })
+      }
+    }
+  }
+
+  const nodes = messages
+    .filter((row) => row.node.role !== 'tool')
+    .map((row) => {
+      const parts = row.node.parts ?? []
+      const text = parts
+        .filter((p) => p.t === 'text')
+        .map((p) => p.text ?? '')
+        .join('')
+      const hasText = text.trim().length > 0
+      const hasImages = parts.some((p) => p.t === 'image')
+      const hasReasoning = parts.some((p) => p.t === 'reasoning' && (p.text ?? '').length > 0)
+      const tools = parts
+        .filter((p) => p.t === 'tool_call' && p.call)
+        .map((p) => ({
+          id: p.call!,
+          name: p.name ?? '',
+          ...(toolResults.get(p.call!) ?? {}),
+        }))
+      const uid = row.node.view?.uid || row.node.client_id || row.node.id || undefined
+      const anchorNo = anchorByNo.get(row.no)
+      const parentNo = reparent.get(row.parent_no) ?? row.parent_no
+      return {
+        no: row.no,
+        parent_no: parentNo,
+        ...(anchorNo && anchorNo > row.no ? { anchor_no: anchorNo } : {}),
+        branch_id: row.branch_id,
+        created_at: row.created_at,
+        ...(row.starts_branch ? { starts_branch: true } : {}),
+        ...(uid ? { uid } : {}),
+        ...(row.node.view?.notice ? { notice: true } : {}),
+        role: row.node.role,
+        ...(text ? { preview: text } : {}),
+        ...(hasText ? { has_text: true } : {}),
+        ...(hasImages ? { has_images: true } : {}),
+        ...(hasReasoning ? { has_reasoning: true } : {}),
+        ...(row.node.origin ? { origin: row.node.origin } : {}),
+        ...(tools.length ? { tools } : {}),
+      }
+    })
+
+  return {
+    tree: treeId,
+    root: branchId,
+    branches: [
+      {
+        id: branchId,
+        kind: 'user',
+        head: messages.at(-1)?.no ?? 0,
+        created_at: messages[0]?.created_at ?? '2026-09-24T00:00:00Z',
+      },
+      ...extraBranches.map((b) => ({
+        id: b.id,
+        ...(b.parent ? { parent: b.parent } : {}),
+        kind: 'user',
+        head: b.head ?? 0,
+        created_at: b.created_at ?? '2026-09-24T00:00:00Z',
+      })),
+    ],
+    leaves: [branchId, ...extraBranches.map((b) => b.id)],
+    nodes,
+  }
+}

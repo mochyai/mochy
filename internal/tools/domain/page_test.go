@@ -122,9 +122,9 @@ func refReadPage(raw []byte, display string, offset, limit int) (Page, error) {
 	lines := splitLines(NormalizeText(string(raw)))
 	switch {
 	case len(lines) == 0:
-		return Page{Text: ReadEmptyText, Empty: true}, nil
+		return Page{Text: ReadEmptyText, Empty: true, StartLine: offset, NumLines: 0, TotalLines: 0}, nil
 	case offset > len(lines):
-		return Page{Text: ReadPastEndText(offset, len(lines)), PastEnd: true}, nil
+		return Page{Text: ReadPastEndText(offset, len(lines)), PastEnd: true, StartLine: offset, NumLines: 0, TotalLines: len(lines)}, nil
 	}
 	want := len(lines) - (offset - 1)
 	if limit > 0 {
@@ -154,7 +154,15 @@ func refReadPage(raw []byte, display string, offset, limit int) (Page, error) {
 		fmt.Fprintf(&b, "\n[Truncated: PARTIAL view — %s (showing lines %d-%d). Do NOT answer from this page alone if the answer may be further in the file. Call Read with offset=%d to continue.]",
 			display, offset, end, end+1)
 	}
-	return Page{Text: b.String(), Cut: cut}, nil
+	totalLines := 0
+	if !cut {
+		endsNL := len(raw) > 0 && (raw[len(raw)-1] == '\n' || raw[len(raw)-1] == '\r')
+		stoppedAtLimit := limit > 0 && n == limit && (offset-1+n < len(lines) || endsNL)
+		if !stoppedAtLimit {
+			totalLines = len(lines)
+		}
+	}
+	return Page{Text: b.String(), Cut: cut, StartLine: offset, NumLines: n, TotalLines: totalLines}, nil
 }
 
 func TestReadPage50MBCSVHeadAndUnrangedReadTinyBytes(t *testing.T) {

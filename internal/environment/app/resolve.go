@@ -34,17 +34,18 @@ import (
 // offline one is ErrMachineOffline and is not focused. Otherwise no focus
 // is ErrNoFocus.
 type ResolveWorld struct {
-	worlds    execenv.Registry
-	status    MachineStatus
-	branches  BranchEnvRepo
-	defaults  DefaultsRepo
-	readRepos ReadBinder
-	machine   Provisioner
-	sandbox   Provisioner // nil without one
-	lifecycle *Lifecycle  // nil in legacy/unit setups without worlds table
-	plan      SandboxPlan
-	machines  Machines
-	clock     kernel.Clock
+	worlds     execenv.Registry
+	status     MachineStatus
+	branches   BranchEnvRepo
+	defaults   DefaultsRepo
+	readRepos  ReadBinder
+	machine    Provisioner
+	sandbox    Provisioner       // nil without one
+	sandboxInv execenv.Inventory // nil without one
+	lifecycle  *Lifecycle        // nil in legacy/unit setups without worlds table
+	plan       SandboxPlan
+	machines   Machines
+	clock      kernel.Clock
 
 	// Instance-scoped invalidation driven by store.Hints ("environment.branch"
 	// + store.ResyncTopic). Zero package-level mutable state.
@@ -56,15 +57,18 @@ type ResolveWorld struct {
 }
 
 func NewResolveWorld(r Repos, w Worlds, sb SandboxPlan, m Machines, s MachineStatus, c kernel.Clock) (*ResolveWorld, error) {
-	p, ok := w[MachineProvider]
+	md, ok := w[MachineProvider]
 	if !ok {
 		return nil, fmt.Errorf("environment: no %q provisioner in Worlds", MachineProvider)
 	}
-	u := &ResolveWorld{worlds: execenv.Registry(w), status: s, branches: r.Branches, defaults: r.Defaults, machine: p, plan: sb, machines: m, clock: c}
+	u := &ResolveWorld{worlds: w, status: s, branches: r.Branches, defaults: r.Defaults, machine: md.Provisioner, plan: sb, machines: m, clock: c}
 	if sb.Provider != "" {
-		if u.sandbox, ok = w[sb.Provider]; !ok {
+		sd, ok := w[sb.Provider]
+		if !ok {
 			return nil, fmt.Errorf("environment: no %q provisioner in Worlds", sb.Provider)
 		}
+		u.sandbox = sd.Provisioner
+		u.sandboxInv = sd.Inventory
 	}
 	return u, nil
 }

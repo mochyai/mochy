@@ -84,6 +84,24 @@ func ParseAttachmentKey(owner kernel.OwnerID, key string) (ObjectID, error) {
 	return id, nil
 }
 
+// ParseObjectKey returns the object ID of a unified immutable key
+// u/<owner>/o/<id>. Every refusal is ErrForbiddenKey.
+func ParseObjectKey(owner kernel.OwnerID, key string) (ObjectID, error) {
+	rest, ok := strings.CutPrefix(key, OwnerPrefix(owner))
+	if !SafeKey(key) || !ok {
+		return "", ErrForbiddenKey
+	}
+	name, ok := strings.CutPrefix(rest, "o/")
+	if !ok || strings.Contains(name, "/") {
+		return "", ErrForbiddenKey
+	}
+	id, err := ParseObjectID(name)
+	if err != nil {
+		return "", ErrForbiddenKey
+	}
+	return id, nil
+}
+
 // IsImmutableObjectKey reports whether key is an immutable, object-scoped key
 // belonging to (owner, id) in the unified u/<owner>/o/<id> layout. Legacy
 // attachment layouts and reusable named keys return false and stay on

@@ -235,7 +235,11 @@ export function useComposerAttachments(options: {
     const to = from + delta
     if (from < 0 || to < 0 || to >= list.length) return
     const next = [...list]
-    ;[next[from], next[to]] = [next[to]!, next[from]!]
+    const fromItem = next[from]
+    const toItem = next[to]
+    if (!fromItem || !toItem) return
+    next[from] = toItem
+    next[to] = fromItem
     selectedImages.value = next
   }
 

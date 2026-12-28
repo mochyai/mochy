@@ -61,6 +61,8 @@ func (t *engineTx) prepare(query string, args []any) (string, []any, error) {
 	return query, conv, nil
 }
 
+func (t *engineTx) Engine() store.Engine { return t.d.Engine }
+
 func (t *engineTx) Exec(query string, args ...any) (query.Result, error) {
 	q, conv, err := t.prepare(query, args)
 	if err != nil {

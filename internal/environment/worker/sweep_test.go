@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/environment/worker"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )

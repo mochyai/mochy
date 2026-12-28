@@ -32,16 +32,66 @@ type instructionTemplate struct {
 	template string
 }
 
-// ModelBundle is a validated, immutable snapshot of the built-in model catalog,
-// thinking family rules, official image capability registry, and instruction
-// templates.
+// ModelBundle is a validated, immutable value handle to a snapshot of the
+// built-in model catalog, thinking family rules, official image capability
+// registry, and instruction templates. The zero value resolves to
+// EmbeddedModelBundle().
 type ModelBundle struct {
+	data *bundleData
+}
+
+type bundleData struct {
 	catalog                    []BuiltinModel
 	catalogByID                map[string]BuiltinModel
 	families                   []Family
 	imageSpecs                 map[string]officialImageSpec
 	defaultInstructionTemplate string
 	instructionTemplates       []instructionTemplate
+}
+
+// BundleStore holds one stack's active immutable ModelBundle, initialized to
+// EmbeddedModelBundle() and updated atomically by Apply. A nil *BundleStore
+// reads EmbeddedModelBundle().
+type BundleStore struct {
+	cur atomic.Pointer[bundleData]
+}
+
+// NewBundleStore returns a BundleStore initialized to EmbeddedModelBundle().
+func NewBundleStore() *BundleStore {
+	return &BundleStore{}
+}
+
+// Current returns the currently active immutable ModelBundle snapshot.
+func (s *BundleStore) Current() ModelBundle {
+	if s != nil {
+		if d := s.cur.Load(); d != nil {
+			return ModelBundle{data: d}
+		}
+	}
+	return EmbeddedModelBundle()
+}
+
+// Apply parses, validates, and atomically installs a new model bundle into s.
+// Invalid payloads leave the currently active bundle untouched.
+func (s *BundleStore) Apply(raw []byte) error {
+	b, err := ParseModelBundle(raw)
+	if err != nil {
+		return err
+	}
+	s.cur.Store(b.data)
+	return nil
+}
+
+// EmbeddedModelBundle returns the immutable compile-time built-in model bundle.
+func EmbeddedModelBundle() ModelBundle {
+	return ModelBundle{data: embeddedBundle}
+}
+
+func (b ModelBundle) resolved() *bundleData {
+	if b.data != nil {
+		return b.data
+	}
+	return embeddedBundle
 }
 
 type modelBundleJSON struct {
@@ -88,30 +138,27 @@ type imageSpecJSON struct {
 	SizeSpec           *ImageSizeSpec `json:"size_spec,omitempty"`
 }
 
-var (
-	embeddedBundle = mustParseModelBundle([]byte(embeddedModelsJSON))
-	liveBundle     atomic.Pointer[ModelBundle]
-)
+var embeddedBundle = mustParseModelBundle([]byte(embeddedModelsJSON))
 
-func mustParseModelBundle(raw []byte) *ModelBundle {
+func mustParseModelBundle(raw []byte) *bundleData {
 	b, err := ParseModelBundle(raw)
 	if err != nil {
 		panic("model/domain: preset/models.json: " + err.Error())
 	}
-	return b
+	return b.data
 }
 
 // ParseModelBundle decodes and validates a models.json payload.
-func ParseModelBundle(raw []byte) (*ModelBundle, error) {
+func ParseModelBundle(raw []byte) (ModelBundle, error) {
 	var in modelBundleJSON
 	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, fmt.Errorf("decode model bundle: %w", err)
+		return ModelBundle{}, fmt.Errorf("decode model bundle: %w", err)
 	}
 	if in.Version != 1 {
-		return nil, fmt.Errorf("unsupported model bundle version %d", in.Version)
+		return ModelBundle{}, fmt.Errorf("unsupported model bundle version %d", in.Version)
 	}
 	if len(in.Catalog) == 0 {
-		return nil, fmt.Errorf("model bundle catalog is empty")
+		return ModelBundle{}, fmt.Errorf("model bundle catalog is empty")
 	}
 	seen := make(map[string]bool, len(in.Catalog))
 	catalog := make([]BuiltinModel, 0, len(in.Catalog))
@@ -119,19 +166,19 @@ func ParseModelBundle(raw []byte) (*ModelBundle, error) {
 	for i, m := range in.Catalog {
 		id := strings.TrimSpace(m.ID)
 		if id == "" {
-			return nil, fmt.Errorf("catalog[%d]: empty id", i)
+			return ModelBundle{}, fmt.Errorf("catalog[%d]: empty id", i)
 		}
 		if seen[id] {
-			return nil, fmt.Errorf("catalog[%d]: duplicate id %q", i, id)
+			return ModelBundle{}, fmt.Errorf("catalog[%d]: duplicate id %q", i, id)
 		}
 		if m.ContextWindow < 0 {
-			return nil, fmt.Errorf("catalog[%d] (%s): negative context_window %d", i, id, m.ContextWindow)
+			return ModelBundle{}, fmt.Errorf("catalog[%d] (%s): negative context_window %d", i, id, m.ContextWindow)
 		}
 		if m.SweetSpot < 0 {
-			return nil, fmt.Errorf("catalog[%d] (%s): negative sweet_spot %d", i, id, m.SweetSpot)
+			return ModelBundle{}, fmt.Errorf("catalog[%d] (%s): negative sweet_spot %d", i, id, m.SweetSpot)
 		}
 		if m.ContextWindow > 0 && m.SweetSpot > m.ContextWindow {
-			return nil, fmt.Errorf("catalog[%d] (%s): sweet_spot %d exceeds context_window %d", i, id, m.SweetSpot, m.ContextWindow)
+			return ModelBundle{}, fmt.Errorf("catalog[%d] (%s): sweet_spot %d exceeds context_window %d", i, id, m.SweetSpot, m.ContextWindow)
 		}
 		seen[id] = true
 		name := strings.TrimSpace(m.Name)
@@ -151,18 +198,18 @@ func ParseModelBundle(raw []byte) (*ModelBundle, error) {
 	families := make([]Family, 0, len(in.ThinkingFamilies))
 	for i, f := range in.ThinkingFamilies {
 		if strings.TrimSpace(f.Name) == "" {
-			return nil, fmt.Errorf("thinking_families[%d]: empty name", i)
+			return ModelBundle{}, fmt.Errorf("thinking_families[%d]: empty name", i)
 		}
 		re, err := regexp.Compile(f.Pattern)
 		if err != nil {
-			return nil, fmt.Errorf("thinking_families[%d] (%s): invalid pattern %q: %w", i, f.Name, f.Pattern, err)
+			return ModelBundle{}, fmt.Errorf("thinking_families[%d] (%s): invalid pattern %q: %w", i, f.Name, f.Pattern, err)
 		}
 		if err := validateLadder(f.Official); err != nil {
-			return nil, fmt.Errorf("thinking_families[%d] (%s): official: %w", i, f.Name, err)
+			return ModelBundle{}, fmt.Errorf("thinking_families[%d] (%s): official: %w", i, f.Name, err)
 		}
 		if len(f.Chat) > 0 {
 			if err := validateLadder(f.Chat); err != nil {
-				return nil, fmt.Errorf("thinking_families[%d] (%s): chat: %w", i, f.Name, err)
+				return ModelBundle{}, fmt.Errorf("thinking_families[%d] (%s): chat: %w", i, f.Name, err)
 			}
 		}
 		families = append(families, Family{
@@ -176,7 +223,7 @@ func ParseModelBundle(raw []byte) (*ModelBundle, error) {
 	for k, s := range in.ImageSpecs {
 		key := strings.ToLower(strings.TrimSpace(k))
 		if key == "" {
-			return nil, fmt.Errorf("image_specs: empty key")
+			return ModelBundle{}, fmt.Errorf("image_specs: empty key")
 		}
 		img := ImageCapabilities{
 			AspectRatios:       slices.Clone(s.AspectRatios),
@@ -191,7 +238,7 @@ func ParseModelBundle(raw []byte) (*ModelBundle, error) {
 		}
 		mods := Modalities{In: slices.Clone(s.Modalities.In), Out: slices.Clone(s.Modalities.Out)}
 		if err := (Capabilities{Modalities: mods, Image: &img}).validate(); err != nil {
-			return nil, fmt.Errorf("image_specs[%q]: %w", key, err)
+			return ModelBundle{}, fmt.Errorf("image_specs[%q]: %w", key, err)
 		}
 		specs[key] = officialImageSpec{
 			modalities:    mods,
@@ -203,33 +250,33 @@ func ParseModelBundle(raw []byte) (*ModelBundle, error) {
 	for i, tpl := range in.InstructionTemplates {
 		name := strings.TrimSpace(tpl.Name)
 		if name == "" {
-			return nil, fmt.Errorf("instruction_templates[%d]: empty name", i)
+			return ModelBundle{}, fmt.Errorf("instruction_templates[%d]: empty name", i)
 		}
 		pattern := strings.TrimSpace(tpl.Pattern)
 		if pattern == "" {
-			return nil, fmt.Errorf("instruction_templates[%d] (%s): empty pattern", i, name)
+			return ModelBundle{}, fmt.Errorf("instruction_templates[%d] (%s): empty pattern", i, name)
 		}
 		body := strings.TrimSpace(tpl.Template)
 		if body == "" {
-			return nil, fmt.Errorf("instruction_templates[%d] (%s): empty template", i, name)
+			return ModelBundle{}, fmt.Errorf("instruction_templates[%d] (%s): empty template", i, name)
 		}
 		re, err := regexp.Compile(pattern)
 		if err != nil {
-			return nil, fmt.Errorf("instruction_templates[%d] (%s): invalid pattern %q: %w", i, name, pattern, err)
+			return ModelBundle{}, fmt.Errorf("instruction_templates[%d] (%s): invalid pattern %q: %w", i, name, pattern, err)
 		}
 		tpls = append(tpls, instructionTemplate{
 			match:    re,
 			template: body,
 		})
 	}
-	return &ModelBundle{
+	return ModelBundle{data: &bundleData{
 		catalog:                    catalog,
 		catalogByID:                catalogByID,
 		families:                   families,
 		imageSpecs:                 specs,
 		defaultInstructionTemplate: strings.TrimSpace(in.DefaultInstructionTemplate),
 		instructionTemplates:       tpls,
-	}, nil
+	}}, nil
 }
 
 func validateLadder(ls []kernel.ThinkingLevel) error {
@@ -244,37 +291,19 @@ func validateLadder(ls []kernel.ThinkingLevel) error {
 	return nil
 }
 
-func activeBundle() *ModelBundle {
-	if b := liveBundle.Load(); b != nil {
-		return b
-	}
-	return embeddedBundle
+// BuiltinModels returns a copy of the bundle's built-in catalog entries.
+func (b ModelBundle) BuiltinModels() []BuiltinModel {
+	return slices.Clone(b.resolved().catalog)
 }
 
-// ApplyModelBundle parses, validates, and atomically installs a new model bundle.
-// Invalid payloads leave the currently active bundle untouched.
-func ApplyModelBundle(raw []byte) error {
-	b, err := ParseModelBundle(raw)
-	if err != nil {
-		return err
-	}
-	liveBundle.Store(b)
-	return nil
-}
-
-// BuiltinModels returns a copy of the currently active built-in catalog entries.
-func BuiltinModels() []BuiltinModel {
-	return slices.Clone(activeBundle().catalog)
-}
-
-// BuiltinModelByID looks up a built-in catalog entry by id in the active bundle.
-func BuiltinModelByID(id string) (BuiltinModel, bool) {
+// BuiltinModelByID looks up a built-in catalog entry by id in b.
+func (b ModelBundle) BuiltinModelByID(id string) (BuiltinModel, bool) {
 	k := strings.ToLower(strings.TrimSpace(id))
 	if k == "" {
 		return BuiltinModel{}, false
 	}
-	b, ok := activeBundle().catalogByID[k]
-	return b, ok
+	m, ok := b.resolved().catalogByID[k]
+	return m, ok
 }
 
 func normalizeModelMatchKey(modelID string) string {
@@ -285,26 +314,26 @@ func normalizeModelMatchKey(modelID string) string {
 // OfficialInstructionsTemplateFor returns the recommended supplemental
 // instructions template for a model and whether it came from the universal
 // default template rather than a model-specific pattern.
-func OfficialInstructionsTemplateFor(modelID, referenceModel string) (template string, isDefault bool) {
-	b := activeBundle()
+func (b ModelBundle) OfficialInstructionsTemplateFor(modelID, referenceModel string) (template string, isDefault bool) {
+	d := b.resolved()
 	key := normalizeModelMatchKey(modelID)
 	ref := normalizeModelMatchKey(referenceModel)
 	if key != "" {
-		for _, t := range b.instructionTemplates {
+		for _, t := range d.instructionTemplates {
 			if t.match.MatchString(key) {
 				return t.template, false
 			}
 		}
 	}
 	if ref != "" {
-		for _, t := range b.instructionTemplates {
+		for _, t := range d.instructionTemplates {
 			if t.match.MatchString(ref) {
 				return t.template, false
 			}
 		}
 	}
-	if b.defaultInstructionTemplate != "" {
-		return b.defaultInstructionTemplate, true
+	if d.defaultInstructionTemplate != "" {
+		return d.defaultInstructionTemplate, true
 	}
 	return "", false
 }

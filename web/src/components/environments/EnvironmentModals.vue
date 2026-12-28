@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import {
   environmentDisplayName,
   isPersistentWorkspace,

@@ -8,6 +8,7 @@ import (
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/store"
 )
 
@@ -237,6 +238,7 @@ func (u *MountWorld) Do(ctx context.Context, p kernel.Principal, b kernel.Branch
 type DetachMount struct {
 	branches BranchEnvRepo
 	access   *actapp.BranchAccess
+	status   MachineStatus
 	sandbox  bool
 }
 
@@ -251,10 +253,68 @@ func (u *DetachMount) WithSandbox(sb SandboxPlan) *DetachMount {
 	return u
 }
 
+// WithStatus configures live machine presence so removing the focused machine
+// skips offline machines when picking fallback focus.
+func (u *DetachMount) WithStatus(s MachineStatus) *DetachMount {
+	u.status = s
+	return u
+}
+
 func (u *DetachMount) Do(ctx context.Context, p kernel.Principal, b kernel.BranchID, m kernel.MachineID) error {
+	var online map[kernel.MachineID]bool
+	if u.status != nil {
+		online = onlineMachineMap(ctx, u.status, p)
+	}
 	return changeVisibleBranch(ctx, u.branches, u.access, p, b, func(e *domain.BranchEnv) (bool, error) {
-		return true, e.Detach(m, u.sandbox)
+		wasFocused := e.Focus().Machine == m
+		if err := e.Detach(m, u.sandbox); err != nil {
+			return false, err
+		}
+		if wasFocused && online != nil {
+			if err := pickOnlineFallbackFocus(e, online); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
 	})
+}
+
+func onlineMachineMap(ctx context.Context, s MachineStatus, p kernel.Principal) map[kernel.MachineID]bool {
+	views, err := s.ListMachines(ctx, p)
+	if err != nil {
+		return nil
+	}
+	out := make(map[kernel.MachineID]bool, len(views))
+	for _, v := range views {
+		if v.Presence == machinedomain.PresenceOnline {
+			out[v.ID] = true
+		}
+	}
+	return out
+}
+
+// pickOnlineFallbackFocus advances focus off an offline machine chosen by
+// BranchEnv.Detach so fallback focus lands on the first online mount, then
+// first mounted world, then clears focus (base sandbox or none).
+func pickOnlineFallbackFocus(e *domain.BranchEnv, online map[kernel.MachineID]bool) error {
+	if len(e.Mounts()) == 0 && len(e.MountedWorlds()) == 0 {
+		return nil
+	}
+	cur := e.Focus().Machine
+	if cur == "" || online[cur] {
+		return nil
+	}
+	for _, mt := range e.Mounts() {
+		if online[mt.Machine] {
+			return e.FocusMachine(mt.Machine)
+		}
+	}
+	if ws := e.MountedWorlds(); len(ws) > 0 {
+		e.FocusWorld(ws[0], domain.SandboxFocus{})
+		return nil
+	}
+	e.ClearFocus()
+	return nil
 }
 
 // Clear unmounts every machine branch b currently mounts; when none is
@@ -279,10 +339,25 @@ type DetachWorld struct {
 	branches  BranchEnvRepo
 	access    *actapp.BranchAccess
 	lifecycle *Lifecycle
+	status    MachineStatus
+	sandbox   bool
 }
 
 func NewDetachWorld(r Repos, access *actapp.BranchAccess, l *Lifecycle) *DetachWorld {
 	return &DetachWorld{branches: r.Branches, access: access, lifecycle: l}
+}
+
+// WithSandbox configures whether the deployment runs a sandbox.
+func (u *DetachWorld) WithSandbox(sb SandboxPlan) *DetachWorld {
+	u.sandbox = sb.Runs()
+	return u
+}
+
+// WithStatus configures live machine presence so removing the focused world
+// skips offline machines when picking fallback focus.
+func (u *DetachWorld) WithStatus(s MachineStatus) *DetachWorld {
+	u.status = s
+	return u
 }
 
 func (u *DetachWorld) Do(ctx context.Context, p kernel.Principal, b kernel.BranchID, worldID string) error {
@@ -292,8 +367,21 @@ func (u *DetachWorld) Do(ctx context.Context, p kernel.Principal, b kernel.Branc
 			targetID = w.ID
 		}
 	}
+	var online map[kernel.MachineID]bool
+	if u.status != nil {
+		online = onlineMachineMap(ctx, u.status, p)
+	}
 	return changeVisibleBranch(ctx, u.branches, u.access, p, b, func(e *domain.BranchEnv) (bool, error) {
-		return true, e.DetachWorld(targetID)
+		wasFocused := e.FocusWorldID() == targetID
+		if err := e.DetachWorld(targetID); err != nil {
+			return false, err
+		}
+		if wasFocused && online != nil {
+			if err := pickOnlineFallbackFocus(e, online); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
 	})
 }
 
@@ -323,11 +411,12 @@ func (u *SetBranchLock) Do(ctx context.Context, p kernel.Principal, b kernel.Bra
 // reads the change. A branch or machine the caller does not own, an unknown
 // or revoked machine included, is ErrForeignOwner.
 type SessionMachine struct {
-	branches BranchEnvRepo
-	access   *actapp.BranchAccess
-	machines Machines
-	clock    kernel.Clock
-	sandbox  bool
+	branches  BranchEnvRepo
+	access    *actapp.BranchAccess
+	machines  Machines
+	lifecycle *Lifecycle
+	clock     kernel.Clock
+	sandbox   bool
 }
 
 func NewSessionMachine(r Repos, access *actapp.BranchAccess, m Machines, c kernel.Clock) *SessionMachine {
@@ -336,6 +425,11 @@ func NewSessionMachine(r Repos, access *actapp.BranchAccess, m Machines, c kerne
 
 func (u *SessionMachine) WithSandbox(sb SandboxPlan) *SessionMachine {
 	u.sandbox = sb.Runs()
+	return u
+}
+
+func (u *SessionMachine) WithLifecycle(l *Lifecycle) *SessionMachine {
+	u.lifecycle = l
 	return u
 }
 

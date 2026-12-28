@@ -17,7 +17,7 @@ import (
 // range read (default 256). Tail waits are unbounded: a lost wake comes
 // back as a Resync (D-r2-8).
 type Deps struct {
-	Tx      Transactor
+	Tx      store.Transactor
 	Bind    Binder
 	Leases  Leases
 	Holds   Holds
@@ -221,6 +221,20 @@ func parentOf(ctx context.Context, u Unit, e *domain.Execution) (*domain.Executi
 // Unit is execution's repositories bound to tx, for the writes another
 // context composes into its own Tx through the In use cases.
 func (s *Service) Unit(tx store.Tx) Unit { return s.d.Bind(tx) }
+
+// CanReadSnapshot reports whether s can read executions directly from a
+// store.Snapshot via ByIDsAt without opening a write transaction.
+func (s *Service) CanReadSnapshot() bool {
+	return s != nil && s.d.Tail != nil
+}
+
+// ByIDsAt reads those of ids that exist inside a caller's read-only snapshot.
+func (s *Service) ByIDsAt(ctx context.Context, sn store.Snapshot, ids []kernel.ExecID) ([]*domain.Execution, error) {
+	if s == nil || s.d.Tail == nil {
+		return nil, ErrInvalidDeps
+	}
+	return s.d.Tail.ByIDsAt(ctx, sn, ids)
+}
 
 // Settled returns once every stream flush in flight at the call has
 // settled, or with ctx's error.

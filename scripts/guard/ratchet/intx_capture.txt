@@ -3,9 +3,7 @@
 internal/capture/data/consent.go 1
 internal/conversation/app/import.go 1
 internal/execution/data/batchflush.go 4
-internal/files/app/keys.go 2
 internal/inbox/app/commands.go 1
-internal/inbox/app/questions_read.go 2
 internal/run/app/admit_tx.go 1
 internal/run/app/deletebranch.go 1
 internal/run/app/loop/writes.go 2

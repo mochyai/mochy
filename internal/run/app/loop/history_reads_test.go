@@ -5,11 +5,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/tool"
 )
@@ -43,8 +42,8 @@ func TestAttemptReadsHistoryOnce(t *testing.T) {
 		t.Run("fresh attempt over several rounds", func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("a", "read", "{}")}},
-				turn{calls: []schema.ToolCall{call("b", "read", "{}"), call("c", "read", "{}")}},
+				turn{calls: []llm.ToolCall{call("a", "read", "{}")}},
+				turn{calls: []llm.ToolCall{call("b", "read", "{}"), call("c", "read", "{}")}},
 				turn{text: "done"})
 			h.tool("read", idem, reply("file"))
 			reads := counted(h)
@@ -55,7 +54,7 @@ func TestAttemptReadsHistoryOnce(t *testing.T) {
 		})
 		t.Run("answer wake and takeover", func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t, turn{calls: []schema.ToolCall{call("q", "ask", "{}")}}, turn{text: "answered"})
+			h := newHarness(t, turn{calls: []llm.ToolCall{call("q", "ask", "{}")}}, turn{text: "answered"})
 			h.tool("ask", asker, deferring(tool.DeferQuestion))
 			reads := counted(h)
 			h.mustDrive(app.Parked)

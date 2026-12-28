@@ -7,8 +7,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/tool"
@@ -23,13 +22,13 @@ func TestGenerateImageWorkspaceReferenceRequiresFSGroup(t *testing.T) {
 	outB64 := base64.StdEncoding.EncodeToString(refPNG)
 
 	runner := &fakeImageRunner{
-		fn: func(_ context.Context, _ []*schema.Message, _ modelapp.InternalRun) ([]*schema.Message, error) {
+		fn: func(_ context.Context, _ []*llm.Message, _ modelapp.InternalRun) ([]*llm.Message, error) {
 			b64 := outB64
-			return []*schema.Message{{
-				Role: schema.Assistant,
-				AssistantGenMultiContent: []schema.MessageOutputPart{{
-					Type:  schema.ChatMessagePartTypeImageURL,
-					Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
+			return []*llm.Message{{
+				Role: llm.Assistant,
+				AssistantGenMultiContent: []llm.MessageOutputPart{{
+					Type:  llm.ChatMessagePartTypeImageURL,
+					Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"}},
 				}},
 			}}, nil
 		},

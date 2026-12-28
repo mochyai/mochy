@@ -81,10 +81,7 @@ func observe(next http.Handler, c Config, outerMux, apiRoutes *http.ServeMux) ht
 					"stack", string(debug.Stack()),
 				)
 				if !rw.wroteHeader {
-					httpkit.WriteJSON(rw, http.StatusInternalServerError, map[string]string{
-						"code":  "INTERNAL_ERROR",
-						"error": "internal server error",
-					})
+					httpkit.WriteError(rw, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
 				}
 			}
 

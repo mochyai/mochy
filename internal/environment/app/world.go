@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sync"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // opener opens the world an operation runs in; opened is the last world it
@@ -163,6 +165,7 @@ type callOpener struct {
 	mu        sync.Mutex
 	op        opening // zero until an opening succeeded
 	opGen     uint64  // ResolveWorld branchInvalidationGen observed before op was established/revalidated
+	revoked   error   // latched once an established target loses mount/boundary authorization
 	pinned    bool
 	pinnedEnv *domain.BranchEnv
 	pinnedOp  nextOp
@@ -196,30 +199,17 @@ func (c *callOpener) open(ctx context.Context) (execenv.World, error) {
 func (c *callOpener) opening(ctx context.Context) (opening, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.revoked != nil {
+		return opening{}, c.revoked
+	}
 	if c.op.world != nil {
 		gen, active := c.b.u.branchInvalidationGen(c.b.branch)
 		if active && gen == c.opGen {
 			return c.op, nil
 		}
-		cur, _, err := c.b.u.branches.Get(ctx, c.b.branch)
-		if err != nil {
+		if err := c.revalidate(ctx, gen); err != nil {
 			return opening{}, err
 		}
-		if m := c.op.machine; m != "" && !cur.Mounted(m) {
-			c.op = opening{}
-			c.b.clearMachine(m)
-			return opening{}, &domain.ErrMachineUnmounted{Machine: m}
-		}
-		if wid := c.op.worldID; wid != "" && cur.EnvLocked() && !cur.WorldMounted(wid) && cur.FocusWorldID() != wid {
-			if c.b.u.lifecycle != nil {
-				row, rerr := c.b.u.lifecycle.worlds.Get(ctx, wid)
-				if rerr != nil || !row.Boundary().Equal(cur.Boundary()) {
-					c.op = opening{}
-					return opening{}, domain.ErrIsolatedBoundaryRefused
-				}
-			}
-		}
-		c.opGen = gen
 		return c.op, nil
 	}
 	gen, _ := c.b.u.branchInvalidationGen(c.b.branch)
@@ -232,16 +222,54 @@ func (c *callOpener) opening(ctx context.Context) (opening, error) {
 	} else {
 		o, err = c.b.openCreated(ctx)
 	}
-	if err == nil {
-		c.op = o
-		c.opGen = gen
+	if err != nil {
+		return opening{}, err
 	}
-	return o, err
+	c.op = o
+	c.opGen = gen
+	if curGen, active := c.b.u.branchInvalidationGen(c.b.branch); active && curGen != gen {
+		if err := c.revalidate(ctx, curGen); err != nil {
+			return opening{}, err
+		}
+	}
+	return c.op, nil
+}
+
+// revalidate checks that c.op still holds mount/boundary authorization on the
+// branch; c.mu is held. Confirmed detach/boundary refusal latches c.revoked
+// permanently, while transient store errors are returned without latching.
+func (c *callOpener) revalidate(ctx context.Context, gen uint64) error {
+	cur, _, err := c.b.u.branches.Get(ctx, c.b.branch)
+	if err != nil {
+		return err
+	}
+	if m := c.op.machine; m != "" && !cur.Mounted(m) {
+		c.revoked = &domain.ErrMachineUnmounted{Machine: m}
+		c.b.clearMachine(m)
+		return c.revoked
+	}
+	if wid := c.op.worldID; wid != "" && cur.EnvLocked() && !cur.WorldMounted(wid) && cur.FocusWorldID() != wid {
+		if c.b.u.lifecycle != nil {
+			row, rerr := c.b.u.lifecycle.worlds.Get(ctx, wid)
+			if errors.Is(rerr, store.ErrNotFound) || (rerr == nil && !row.Boundary().Equal(cur.Boundary())) {
+				c.revoked = domain.ErrIsolatedBoundaryRefused
+				return c.revoked
+			}
+			if rerr != nil {
+				return rerr
+			}
+		}
+	}
+	c.opGen = gen
+	return nil
 }
 
 func (c *callOpener) opened() execenv.World {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.revoked != nil {
+		return nil
+	}
 	return c.op.world
 }
 
@@ -297,27 +325,52 @@ func (w *lazyWorld) Ref() execenv.Ref {
 	return execenv.Ref{}
 }
 
-func (w *lazyWorld) FS() execenv.FS {
-	base := lazyFS{w.o}
-	x := w.o.opened()
-	if x == nil {
-		return base
-	}
-	raw := x.FS()
-	_, hasTrees := raw.(execenv.Trees)
-	_, hasBatch := raw.(execenv.BatchReader)
-	switch {
-	case hasTrees && hasBatch:
-		return lazyTreesBatchFS{base}
-	case hasTrees:
-		return lazyTreesFS{base}
-	case hasBatch:
-		return lazyBatchFS{base}
-	default:
-		return base
-	}
-}
+func (w *lazyWorld) FS() execenv.FS           { return lazyFS{w.o} }
 func (w *lazyWorld) Process() execenv.Process { return lazyProcess{w.o} }
+
+func (w *lazyWorld) Browser(ctx context.Context) (execenv.Browser, error) {
+	opened, err := w.o.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	br, err := opened.Browser(ctx)
+	if err != nil || br == nil {
+		return nil, err
+	}
+	return lazyBrowser{o: w.o}, nil
+}
+
+type lazyBrowser struct{ o opener }
+
+func (l lazyBrowser) ListFiles(ctx context.Context, path string, scanLimit int) ([]execenv.BrowseEntry, bool, error) {
+	w, err := l.o.open(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	br, err := w.Browser(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if br == nil {
+		return nil, false, execenv.ErrUnsupported
+	}
+	return br.ListFiles(ctx, path, scanLimit)
+}
+
+func (l lazyBrowser) OpenFile(ctx context.Context, path string) (execenv.BrowseFile, error) {
+	w, err := l.o.open(ctx)
+	if err != nil {
+		return execenv.BrowseFile{}, err
+	}
+	br, err := w.Browser(ctx)
+	if err != nil {
+		return execenv.BrowseFile{}, err
+	}
+	if br == nil {
+		return execenv.BrowseFile{}, execenv.ErrUnsupported
+	}
+	return br.OpenFile(ctx, path)
+}
 
 type lazyFS struct{ o opener }
 
@@ -385,96 +438,98 @@ func (f lazyFS) Walk(ctx context.Context, t execenv.Target, spec execenv.WalkSpe
 	return x.Walk(ctx, t, spec)
 }
 
-// Grep is the opened world's search; a world whose FS has none returns
-// ErrUnsupported.
-func (f lazyFS) Grep(ctx context.Context, q execenv.GrepQuery) (execenv.GrepResult, error) {
-	x, err := f.fs(ctx)
+func (f lazyFS) Extensions(ctx context.Context) (execenv.FSExtensions, error) {
+	w, err := f.o.open(ctx)
+	if err != nil {
+		return execenv.FSExtensions{}, err
+	}
+	raw, err := w.FS().Extensions(ctx)
+	if err != nil {
+		return execenv.FSExtensions{}, err
+	}
+	wrap := lazyFSExt(f)
+	var out execenv.FSExtensions
+	if raw.Searcher != nil {
+		out.Searcher = wrap
+	}
+	if raw.Renamer != nil {
+		out.Renamer = wrap
+	}
+	if raw.Archiver != nil {
+		out.Archiver = wrap
+	}
+	if raw.Extractor != nil {
+		out.Extractor = wrap
+	}
+	if raw.BatchReader != nil {
+		out.BatchReader = wrap
+	}
+	return out, nil
+}
+
+type lazyFSExt struct{ o opener }
+
+func (e lazyFSExt) ext(ctx context.Context) (execenv.FSExtensions, error) {
+	w, err := e.o.open(ctx)
+	if err != nil {
+		return execenv.FSExtensions{}, err
+	}
+	return w.FS().Extensions(ctx)
+}
+
+func (e lazyFSExt) Grep(ctx context.Context, q execenv.GrepQuery) (execenv.GrepResult, error) {
+	ext, err := e.ext(ctx)
 	if err != nil {
 		return execenv.GrepResult{}, err
 	}
-	s, ok := x.(execenv.Searcher)
-	if !ok {
+	if ext.Searcher == nil {
 		return execenv.GrepResult{}, execenv.ErrUnsupported
 	}
-	return s.Grep(ctx, q)
+	return ext.Searcher.Grep(ctx, q)
 }
 
-// Rename forwards to the opened world's Renamer; a world whose FS has none
-// returns ErrUnsupported. Every call goes through f.fs(ctx) so detach
-// generation revalidation stays enforced.
-func (f lazyFS) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dstGuard execenv.Guard) error {
-	x, err := f.fs(ctx)
+func (e lazyFSExt) Rename(ctx context.Context, src, dst execenv.Target, srcGuard, dstGuard execenv.Guard) error {
+	ext, err := e.ext(ctx)
 	if err != nil {
 		return err
 	}
-	r, ok := x.(execenv.Renamer)
-	if !ok {
+	if ext.Renamer == nil {
 		return execenv.ErrUnsupported
 	}
-	return r.Rename(ctx, src, dst, srcGuard, dstGuard)
+	return ext.Renamer.Rename(ctx, src, dst, srcGuard, dstGuard)
 }
 
-func (f lazyFS) archive(ctx context.Context, t execenv.Target) (io.ReadCloser, error) {
-	x, err := f.fs(ctx)
+func (e lazyFSExt) Archive(ctx context.Context, t execenv.Target) (io.ReadCloser, error) {
+	ext, err := e.ext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tr, ok := x.(execenv.Trees)
-	if !ok {
+	if ext.Archiver == nil {
 		return nil, execenv.ErrUnsupported
 	}
-	return tr.Archive(ctx, t)
+	return ext.Archiver.Archive(ctx, t)
 }
 
-func (f lazyFS) extract(ctx context.Context, t execenv.Target, r io.Reader) error {
-	x, err := f.fs(ctx)
+func (e lazyFSExt) Extract(ctx context.Context, t execenv.Target, r io.Reader) error {
+	ext, err := e.ext(ctx)
 	if err != nil {
 		return err
 	}
-	tr, ok := x.(execenv.Trees)
-	if !ok {
+	if ext.Extractor == nil {
 		return execenv.ErrUnsupported
 	}
-	return tr.Extract(ctx, t, r)
+	return ext.Extractor.Extract(ctx, t, r)
 }
 
-func (f lazyFS) readFiles(ctx context.Context, ts []execenv.Target) ([][]byte, error) {
-	x, err := f.fs(ctx)
+func (e lazyFSExt) ReadFiles(ctx context.Context, ts []execenv.Target) ([][]byte, error) {
+	ext, err := e.ext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	br, ok := x.(execenv.BatchReader)
-	if !ok {
+	if ext.BatchReader == nil {
 		return nil, execenv.ErrUnsupported
 	}
-	return br.ReadFiles(ctx, ts)
-}
-
-type lazyTreesFS struct{ lazyFS }
-
-func (f lazyTreesFS) Archive(ctx context.Context, t execenv.Target) (io.ReadCloser, error) {
-	return f.archive(ctx, t)
-}
-func (f lazyTreesFS) Extract(ctx context.Context, t execenv.Target, r io.Reader) error {
-	return f.extract(ctx, t, r)
-}
-
-type lazyBatchFS struct{ lazyFS }
-
-func (f lazyBatchFS) ReadFiles(ctx context.Context, ts []execenv.Target) ([][]byte, error) {
-	return f.readFiles(ctx, ts)
-}
-
-type lazyTreesBatchFS struct{ lazyFS }
-
-func (f lazyTreesBatchFS) Archive(ctx context.Context, t execenv.Target) (io.ReadCloser, error) {
-	return f.archive(ctx, t)
-}
-func (f lazyTreesBatchFS) Extract(ctx context.Context, t execenv.Target, r io.Reader) error {
-	return f.extract(ctx, t, r)
-}
-func (f lazyTreesBatchFS) ReadFiles(ctx context.Context, ts []execenv.Target) ([][]byte, error) {
-	return f.readFiles(ctx, ts)
+	return ext.BatchReader.ReadFiles(ctx, ts)
 }
 
 type lazyProcess struct{ o opener }

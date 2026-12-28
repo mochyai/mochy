@@ -4,6 +4,7 @@ import {
   installConversationApi,
   nativeAssistantRow,
   nativeUserRow,
+  treeMap,
   treeMessages,
 } from './fixtures/entries'
 
@@ -92,6 +93,17 @@ async function installScenario(page: Page) {
     },
   }
   await installConversationApi(page, snapshot, async (route, pathname, respond) => {
+    if (pathname === `/api/trees/${treeId}/map` || pathname === `/api/trees/${sessionId}/map`)
+      return route.fulfill({
+        json: treeMap(
+          treeId,
+          sessionId,
+          rows(state.includeReply),
+          state.retrying
+            ? [{ id: retrySession, parent: sessionId, head: 0, created_at: '2026-10-21T00:00:02Z' }]
+            : []
+        ),
+      })
     if (
       pathname === `/api/trees/${treeId}/messages` ||
       pathname === `/api/trees/${sessionId}/messages`

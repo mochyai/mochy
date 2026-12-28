@@ -62,7 +62,7 @@ type LifecycleConfig struct {
 	Previews                   PreviewsStore
 	BranchAccess               *actapp.BranchAccess
 	BackfillBranch             BackfillFocusFunc
-	Provider                   execenv.Provisioner
+	Driver                     execenv.Driver
 	Clock                      kernel.Clock
 	Log                        *slog.Logger
 	DefaultImage               string
@@ -113,7 +113,11 @@ func NewLifecycle(cfg LifecycleConfig) *Lifecycle {
 		previews:        cfg.Previews,
 		branchAccess:    cfg.BranchAccess,
 		backfillBranch:  cfg.BackfillBranch,
-		provider:        cfg.Provider,
+		provider:        cfg.Driver.Provisioner,
+		inv:             cfg.Driver.Inventory,
+		suspender:       cfg.Driver.Suspender,
+		volCleaner:      cfg.Driver.VolumeCleaner,
+		daemonInfo:      cfg.Driver.DaemonInfo,
 		clock:           cfg.Clock,
 		log:             cfg.Log,
 		defaultImage:    cfg.DefaultImage,
@@ -145,20 +149,6 @@ func NewLifecycle(cfg LifecycleConfig) *Lifecycle {
 	}
 	if l.stopGrace <= 0 {
 		l.stopGrace = defaultStopGrace
-	}
-	if cfg.Provider != nil {
-		if inv, ok := cfg.Provider.(execenv.Inventory); ok {
-			l.inv = inv
-		}
-		if susp, ok := cfg.Provider.(execenv.Suspender); ok {
-			l.suspender = susp
-		}
-		if vc, ok := cfg.Provider.(execenv.VolumeCleaner); ok {
-			l.volCleaner = vc
-		}
-		if di, ok := cfg.Provider.(execenv.DaemonInfo); ok {
-			l.daemonInfo = di
-		}
 	}
 	return l
 }

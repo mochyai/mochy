@@ -13,10 +13,9 @@ import (
 
 // The optional capabilities of a sandbox provider, beyond Provisioner: the
 // user's own view of the worlds (their list and details, the file browser
-// and the terminal's exit). A consumer type-asserts the Provisioner
-// (Inventory), an opened World (Browser) or a Terminal (TerminalWaiter);
-// a provider without one is not asked. None of them is part of the
-// contract suite; each provider tests its own.
+// and the terminal's exit). Consumers read explicit fields on Driver,
+// World.Browser(ctx), or Terminal.Waiter() (nil means unsupported); runtime
+// type assertions on execenv interfaces are forbidden.
 
 // Description is one world as the user's environment list shows it.
 type Description struct {

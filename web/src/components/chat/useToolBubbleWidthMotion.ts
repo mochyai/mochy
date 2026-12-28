@@ -188,7 +188,7 @@ export function useToolBubbleWidthMotion(options: {
       // observer saw before this patch laid out.
       const from =
         mine && spring.running
-          ? spring.state().at.width!
+          ? (spring.state().at.width ?? paintedToolWidths.get(bubble) ?? width())
           : (paintedToolWidths.get(bubble) ?? width())
       release()
       // Another owner takes over from here; a running motion carries on until it does.

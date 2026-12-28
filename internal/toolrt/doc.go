@@ -1,7 +1,7 @@
-// Package toolrt is the tool runtime contract bound to eino: the only source
-// of the tool shapes (Tool, Intent, Resumable), the per-call Scope and the
-// execution and continuation functions (Exec, AwaitFunc). It is owned by the
-// tools context; tools/app.Execute is the Exec and tools/app.AwaitCall the
+// Package toolrt is the tool runtime contract over internal/llm: the only
+// source of the tool shapes (Tool, Intent, Resumable), the per-call Scope and
+// the execution and continuation functions (Exec, AwaitFunc). It is owned by
+// the tools context; tools/app.Execute is the Exec and tools/app.AwaitCall the
 // AwaitFunc. Other contexts register tools here downward.
 //
 // Guarantees of every Exec and AwaitFunc, enforced by toolrttest:
@@ -26,8 +26,8 @@
 //
 // Obligations of every tool:
 //
-//   - A plain eino tool gets its Scope only through WithScope; when ScopeOf
-//     reports false it returns an error result and does nothing.
+//   - A plain InvokableTool gets its Scope only through WithScope; when
+//     ScopeOf reports false it returns an error result and does nothing.
 //   - A tool that needs a World and gets a nil one returns an error result.
 //   - A tool that writes state of its own calls Leases.Check(*Scope.Lease) in
 //     the same Tx; a nil Lease returns an error result and writes nothing.

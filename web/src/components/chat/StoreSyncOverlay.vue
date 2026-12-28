@@ -14,9 +14,12 @@ const providerStore = useProviderStore()
   <div
     v-if="catalogStore.syncing || providerStore.syncing"
     data-testid="store-sync-overlay"
+    role="status"
+    aria-live="polite"
     class="absolute inset-x-0 bottom-0 z-40 flex items-center justify-center bg-background/60 backdrop-blur-sm"
     :style="{ top }"
   >
-    <Loader2 class="w-5 h-5 animate-spin text-ink-3" />
+    <Loader2 class="w-5 h-5 animate-spin text-ink-3" aria-hidden="true" />
+    <span class="sr-only">正在同步配置</span>
   </div>
 </template>

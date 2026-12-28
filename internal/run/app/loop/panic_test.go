@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -20,7 +19,7 @@ func TestToolPanicIsTheCallsErrorResult(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "broken", "{}"), call("c2", "read", "{}")}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "broken", "{}"), call("c2", "read", "{}")}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"})
 		h.tool("broken", idem, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
 			panic("broken tool")
@@ -35,7 +34,7 @@ func TestToolPanicIsTheCallsErrorResult(t *testing.T) {
 		}
 		var broken, read bool
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role != schema.Tool {
+			if n.Msg.Role != llm.Tool {
 				continue
 			}
 			switch n.Msg.ToolCallID {
@@ -61,7 +60,7 @@ func TestToolPanicIsTheCallsErrorResult(t *testing.T) {
 func TestRedispatchedToolPanicIsTheCallsErrorResult(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"})
 		first := true
 		h.tool("read", idem, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
 			if first {

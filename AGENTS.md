@@ -6,7 +6,7 @@
 
 Mochy 是一个自己部署的 AI 聊天加 agent 应用：在网页或手机上和模型对话；agent 能读写文件、跑命令、上网；对话是一棵树，任意消息都能分叉并行；可以把自己的电脑接进来执行工具；一个模型可以挂多个渠道，失败自动切换。
 
-本目录是后端 Go 模块 `github.com/mochyai/mochy`，建在 eino 上。一份代码支持三种部署形态：桌面应用、单机服务器、多实例云端。
+本目录是后端 Go 模块 `github.com/mochyai/mochy`。一份代码支持三种部署形态：桌面应用、单机服务器、多实例云端。
 
 除了 `cmd/`（服务端 `cmd/server`、桌面端 `cmd/desktop`、客户端 `cmd/mochy` 以及沙箱辅助二进制 `cmd/sandbox-helper`），所有包都在本目录的 `internal/` 下：模块要公开，只有二进制是它的对外部分。文档和 archtest 写包路径时省掉这个前缀，`run/app` 指 `internal/run/app`。
 
@@ -16,18 +16,18 @@ Mochy 是一个自己部署的 AI 聊天加 agent 应用：在网页或手机上
 
 ## 2. 红线
 
-违反下面任何一条的改动不能合并。每条后面的括号写今天靠什么挡：写了检查名的是机械检查，都在 `make verify` 或 CI 的 `backend` 工作流里；“评审”表示没有机械检查，评审时逐条对照；“规划中”的检查还不存在。理由和展开见 `docs/principles.md`，各检查的现状见 `docs/verification.md`。
+违反下面任何一条的改动不能合并。每条后面的括号写今天靠什么挡：写了检查名的是机械检查，都在 `make verify` 或 CI 的 `backend` 工作流里；“评审”表示没有机械检查，评审时逐条对照。理由和展开见 `docs/principles.md`，各检查的现状见 `docs/verification.md`。
 
 1. **一份代码三种形态。** 形态差异只在按轴划分的适配层和配置里，不许按形态分叉代码路径。新功能的方案要写清它在三种形态下的行为。（archtest 规则 4：只有 `cmd/` 选实现，桌面不链接 PG；其余靠评审）
 2. **一种形态一个存储引擎。** 桌面和单机用 SQLite，多实例用 PostgreSQL；换引擎只改适配层。SQL 方言、驱动错误码只出现在 `store/` 和各上下文的 `data/` 里。（archtest 规则 1、3：只有 data 层跑 SQL，驱动只在 `store/pg`、`store/sqlite`）
 3. **正确性不依赖 SQLite 单写者。** 先读后写一律用 CAS、`ON CONFLICT` 或行锁。存储矩阵是顺序执行的，两个引擎都绿不代表 PG 上没有竞态。（评审；PG 一侧的并发用例：inbox/data 的 `TestSameKeyEnqueueRacePG`、conversation/data 的 `TestForkDeleteInterleavePG` 等）
-4. **依赖方向等于调用方向。** 层号表覆盖每个顶层目录；回调、函数类型注入、登记点同样算依赖边，只能出现在登记点名单里。不许为了绕开 import 环而声明接口。L0 定义包（如 `inject`、`store`、`execenv`）里的接口是接缝：契约写在定义包、由契约测试守，谁实现都不算向上的边，不进登记点名单。（archtest 规则 1 管 import 方向；`ruleLayers`：不在层号表、也不在 `unlayered` 名单里的顶层目录判失败；`TestUpwardOnlyAtRegistrationPoints`：实现了低层上下文声明的接口，只许出现在 `registrationPoints` 名单里；函数类型注入和回调靠评审）
+4. **依赖方向等于调用方向。** 层号表覆盖每个顶层目录；回调、函数类型注入、登记点同样算依赖边，只能出现在登记点名单里。不许为了绕开 import 环而声明接口。L0 定义包（如 `inject`、`store`、`execenv`）里的接口是接缝：契约写在定义包、由契约测试守，谁实现都不算向上的边，不进登记点名单。（archtest 规则 1 管 import 方向；`ruleLayers`：不在层号表、也不在 `unlayered` 名单里的顶层目录判失败；`TestUpwardOnlyAtRegistrationPoints` 跨 `linux`/`darwin`/`windows` 检查具名与已实例化泛型类型对低层接口的实现，只许出现在 `registrationPoints` 名单里；`TestUpwardCallbacksOnlyAtRegistrationPoints` 检查静态可解析的直接向上函数回调注入，只许出现在 `callbackRegistrationPoints` 名单里；动态或间接回调流靠评审）
 5. **跨上下文只经对方导出的 app 用例或 domain 类型。** 不许用结构类型去接别的上下文的 `data` 实现。（archtest 规则 1 管 import；`TestNoDataOnlyPorts`：一个接口在本上下文以外只由别人的 `data` 类型实现，判失败）
 6. **组合根只组装。** `host/`、`cmd/` 里不写业务规则、错误映射、默认值规则。（archtest 的 `TestWireHoldsNoAdapters`：`host/`、`cmd/` 里的类型，导出的和未导出的都算，实现了某个上下文声明的接口就判失败；业务规则、错误映射、默认值靠评审）
 7. **每条业务规则只有一个主人。** HTTP 接口统一由各上下文的 `httpapi` 导出（兼容层 `host/compat/` 已退役）。（评审）
-8. **错误不静默。** 不许 `_ =` 丢弃错误，不许把所有错误当成写冲突吞掉，不许 `x, _ := Parse*`。最佳努力的写入也要记日志。（`bare_discard` 棘轮；错误处理语义靠评审）
+8. **错误不静默。** 不许 `_ =` 丢弃错误，不许把所有错误当成写冲突吞掉，不许 `x, _ := Parse*`。最佳努力的写入也要记日志。（`bare_discard` 棘轮含同行块 `{ _ = ... }`；`bare_discard_typed` 以 0 基线硬禁止多返回值丢弃 `error`；错误处理语义靠评审）
 9. **不可信代码不拖垮进程。** 自己开的 goroutine 里执行工具、handler 等外部代码，必须 recover 并转成失败结果。（评审；`toolrttest` 的 `ToolPanicIsResult` 守工具这一处）
-10. **事务内状态跟着事务走。** 句柄、计数、缓存挂在 `Tx.OnCommit/Done` 上；InTx 闭包会被重做，不许捕获并修改外层变量。（`intx_capture` 棘轮；闭包外写入由 AST 检查）
+10. **事务内状态跟着事务走。** 句柄、计数、缓存挂在 `Tx.OnCommit/Done` 上；InTx 闭包会被重做，不许捕获并修改外层变量或发送/关闭外层通道。（`intx_capture` 棘轮；闭包外写入、通道发送与关闭由 AST + 类型检查）
 11. **不擅自改变已有业务行为。** 新的拒绝、上限、默认值，先查旧系统有没有、需求里有没有；旧系统兜住的边界（panic、坏数据、空参数、取消竞态）迁移时逐条核对。（评审；`docs/legacy-tests.tsv` 由 archtest 的 `TestLegacyTestsHaveOwners` 核对）
 12. **通用底座。** 不写渠道特判、应用特判；provider 适配只对齐最新一代模型；注释、测试名、提交信息只描述规则，不写渠道名。（archtest 的 `TestModelRules` 查生产代码里按渠道名分支，`TestTestNamesNameNoChannel` 查测试函数名；注释和提交信息靠评审）
 13. **迁移能回滚。** 上一版还在读写的列和默认值，本版只停用不删除，下一版再收缩。（`scripts/rollback-check.sh`：CI `backend` 工作流的 `harnesses-and-rollback` 任务用上一版的 server 在本版迁移后的库上读写一遍）
@@ -61,7 +61,7 @@ make verify-test P=1                                 # 依次跑 verify-guard �
 make verify-e2e E2E_PARALLEL=2                       # 真二进制 e2e，带 race 跑一遍；E2E_PARALLEL 默认按核数自适应
 make verify-fuzz                                     # 每个 Fuzz 目标跑 FUZZ_TIME（默认 20s）
 make verify-flake                                    # 手动触发：verify-fuzz，偶发历史包 20 遍，e2e 2 遍，全包 shuffle 3 遍（带机器浸泡和 60s 空闲窗口）
-GOWORK=off go test -count=1 ./internal/archtest               # 依赖规则加防腐脚本；只看规则加 -run 'TestArch|TestUpward|TestNoData|TestWire'，一两秒
+GOWORK=off go test -count=1 ./internal/archtest               # 依赖规则加防腐脚本；只看 import 规则加 -run '^TestArchitecture$'（一两秒），含三平台类型规则加 -run 'TestArch|TestUpward|TestNoData|TestWire'（约 10 秒）
 scripts/guard/shape.sh                               # 文件行数、目录文件数（archtest 的 TestGuard 也跑它）
 scripts/guard/ratchet.sh                             # 只降不升的存量计数（注释里的过程编号；同上）
 scripts/guard/hygiene.sh --staged                    # 提交前（要装 gitleaks）；--range BASE..HEAD 查一段提交
@@ -81,10 +81,10 @@ PG 测试没设 `TEST_DATABASE_DSN` 时跳过；设了 `MOCHY_REQUIRE_PG=1` 时�
 | 要做的事 | 先读 |
 |---|---|
 | 任何设计决策 | `docs/principles.md`、`docs/decisions.md` |
-| 加包、改依赖、跨上下文调用 | `docs/architecture/05-layout.md`、`archtest/` |
+| 加包、改依赖、跨上下文调用 | `internal/testkit/layers/layers.go`、`docs/principles.md`、`internal/archtest/` |
 | 某个上下文的功能 | `docs/architecture/03-context-*.md`（重构期的设计，和代码、`docs/decisions.md` 不一致时以后者为准）；记忆读 `docs/architecture/memory-v2.md`，Monitor 读 `docs/monitor.md`、`docs/monitor-sources.md`；以及旧系统对应功能的行为约定 |
 | 存储、事务、迁移 | `docs/knowledge/postgres.md`、`docs/knowledge/sqlite.md`、`store/storetest/` |
-| 模型、渠道、协议、思考参数 | `docs/knowledge/model-protocols.md`、`docs/knowledge/eino.md` |
+| 模型、渠道、协议、思考参数 | `docs/knowledge/model-protocols.md` |
 | 工具、执行环境、Docker | `docs/knowledge/docker-and-exec.md`、`docs/knowledge/agent-tools-reference.md`（对齐 Claude Code / Codex 原版语义） |
 | 加、删、移测试 | `docs/verification.md` 第 0 节 |
 | 测试、门禁、性能、差分 | `docs/verification.md` |
@@ -101,9 +101,9 @@ PG 测试没设 `TEST_DATABASE_DSN` 时跳过；设了 `MOCHY_REQUIRE_PG=1` 时�
 
 以下存量问题按清单管理，登记现状，只许变少，新增即失败，删到 0 后规则转为硬禁止。
 
-- `scripts/guard/ratchet/*.txt`：按文件记录的存量计数，规则在 `scripts/guard/ratchet.conf`。包括过程编号、未说明理由的错误丢弃、测试 Sleep、不可达函数、单实现接口和事务闭包外写入。
+- `scripts/guard/ratchet/*.txt`：按文件记录的存量计数，规则在 `scripts/guard/ratchet.conf`。包括过程编号、未说明理由的错误丢弃（含 0 基线硬禁止的多返回值类型化检查 `bare_discard_typed.txt`）、测试 Sleep、不可达函数、单实现接口和事务闭包外写入。
 - `scripts/guard/skips.txt`：SKIP 的适用条件和理由；名单外的 SKIP 和已失效的条目都失败。
-- archtest 里的登记点名单（`registrationPoints`）、时钟存量（`clockDebt`）和自建 context 的名单（`backgroundRoots`）。类型级规则的残留名单已经删到 0，转成了硬禁止。
+- archtest 里的登记点名单（`registrationPoints`、`callbackRegistrationPoints`）、测试专用包前缀名单（`testOnlyPrefixes`）、时钟存量（`clockDebt`）、`WithoutCancel` 计数名单（`withoutCancelAllow`）、自建 context 名单（`backgroundRoots`）以及裸 `<-time.After` 测试名单（`bareTimeAfterAllow`）。类型级规则的残留名单已经删到 0，转成了硬禁止。
 - `scripts/guard/hygiene-allow.txt`：卫生规则的豁免，每条要能说出理由。
 
 改代码时让这些名单变短是好事；让它们变长需要在 PR 里单独说明为什么不能不加。

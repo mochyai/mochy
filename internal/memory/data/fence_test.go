@@ -3,16 +3,19 @@ package data_test
 import (
 	"context"
 	"errors"
-	"github.com/mochyai/mochy/internal/toolrt"
 	"testing"
 	"time"
 
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
+	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/toolrt"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -22,34 +25,53 @@ const fenceScope = domain.DefaultScopeID
 // fenceCloud is the fixture's memory root with hooks that let a test act in
 // the gap between a caller's read and its fenced write.
 type fenceCloud struct {
-	app.Cloud
-	onRead    func(p string)
-	afterRead func(p string)
-	onList    func()
+	app.FileTree
+	onRead      func(p string)
+	afterRead   func(p string)
+	onList      func()
+	onReconcile func()
+}
+
+func (c *fenceCloud) ReconcileResetVictim(ctx context.Context, lease *kernel.LeaseRef, o kernel.OwnerID, scopeID string, expectedEpoch int64, v domain.ResetVictim, settleInTx func(store.Tx) (bool, error)) error {
+	if c.onReconcile != nil {
+		c.onReconcile()
+	}
+	return c.FileTree.ReconcileResetVictim(ctx, lease, o, scopeID, expectedEpoch, v, settleInTx)
 }
 
 func (c *fenceCloud) Read(ctx context.Context, o kernel.OwnerID, p string) ([]byte, string, error) {
 	if c.onRead != nil {
 		c.onRead(p)
 	}
-	b, tok, err := c.Cloud.Read(ctx, o, p)
+	b, tok, err := c.FileTree.Read(ctx, o, p)
 	if c.afterRead != nil {
 		c.afterRead(p)
 	}
 	return b, tok, err
 }
 
+func (c *fenceCloud) ReadMeta(ctx context.Context, o kernel.OwnerID, p string) (app.ReadResult, error) {
+	if c.onRead != nil {
+		c.onRead(p)
+	}
+	res, err := c.FileTree.ReadMeta(ctx, o, p)
+	if c.afterRead != nil {
+		c.afterRead(p)
+	}
+	return res, err
+}
+
 func (c *fenceCloud) List(ctx context.Context, o kernel.OwnerID) (map[string]domain.ListedFile, error) {
 	if c.onList != nil {
 		c.onList()
 	}
-	return c.Cloud.List(ctx, o)
+	return c.FileTree.List(ctx, o)
 }
 
 func fenceFx(t *testing.T, db store.DB) (*fx, *fenceCloud) {
 	fc := &fenceCloud{}
 	f := newFxWith(t, db, func(d app.Deps) app.Deps {
-		fc.Cloud, d.Cloud = d.Cloud, fc
+		fc.FileTree, d.Tree = d.Tree, fc
 		return d
 	})
 	f.enable(true)
@@ -75,8 +97,8 @@ func fenceForeground(f *fx, b kernel.BranchID) {
 	}))
 }
 
-func maintPolicyReq(owner kernel.OwnerID, b kernel.BranchID, run kernel.RunID) toolrt.PathPolicyReq {
-	return toolrt.PathPolicyReq{
+func maintPolicyReq(owner kernel.OwnerID, b kernel.BranchID, run kernel.RunID) loopapp.RunScopeReq {
+	return loopapp.RunScopeReq{
 		Owner:      owner,
 		Branch:     b,
 		Run:        run,
@@ -84,6 +106,11 @@ func maintPolicyReq(owner kernel.OwnerID, b kernel.BranchID, run kernel.RunID) t
 		SourceID:   rundomain.MaintenancePresetID,
 		Hidden:     true,
 	}
+}
+
+func resolvePolicy(ctx context.Context, svc *app.Service, req loopapp.RunScopeReq) (*toolrt.PathPolicy, error) {
+	sc, _, err := svc.ContributeRunScope(ctx, req)
+	return sc.PathPolicy, err
 }
 
 func maintEnded(owner kernel.OwnerID, b kernel.BranchID, run kernel.RunID, model string, ok bool) rundomain.RunEnded {
@@ -329,21 +356,26 @@ func TestFenceCommitCheckFollowsTheRunsSlot(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f, _ := fenceFx(t, db)
+		gate := app.NewNamespaceGate(memorydata.Binder(db), memorydata.ReadBinder(db), f.queue, f.clock)
 		check := func(run kernel.RunID, want error) {
 			t.Helper()
-			pol, err := f.svc.ResolvePathPolicy(f.ctx(), maintPolicyReq(f.owner, "", run))
+			pol, err := resolvePolicy(f.ctx(), f.svc, maintPolicyReq(f.owner, "", run))
 			must(t, "resolve policy", err)
-			published := false
-			ev := toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: domain.CloudRoot + "/" + domain.GlobalCardsPrefix + "a.md"}
-			if err := pol.CommitAround(f.ctx(), ev, func() error { published = true; return nil }); !errors.Is(err, want) || published != (want == nil) {
-				t.Fatalf("host commit of %s = %v (published %v), want %v", run, err, published, want)
+			ev := toolrt.WriteValidation{Space: toolrt.PathSpaceCloud, Target: domain.CloudRoot + "/" + domain.GlobalCardsPrefix + "a.md"}
+			_, tok, err := pol.BeginWriteFence(f.ctx(), ev)
+			if err != nil || !tok.Valid || tok.SlotHolder != string(run) {
+				t.Fatalf("BeginWriteFence(%s) = (%+v, %v), want valid slot token", run, tok, err)
 			}
-			must(t, "tx", f.db.InTx(f.ctx(), func(ctx context.Context, tx store.Tx) error {
-				if err := pol.CheckCommitFunc(ev)(ctx, tx); !errors.Is(err, want) {
-					t.Fatalf("in-Tx commit check of %s = %v, want %v", run, err, want)
+			err = f.db.InTx(f.ctx(), func(ctx context.Context, tx store.Tx) error {
+				return gate.VerifyEpochInTx(ctx, tx, f.owner, tok.Epoch, filesapp.GateVerifyOptions{SlotHolder: tok.SlotHolder})
+			})
+			if want == nil {
+				if err != nil {
+					t.Fatalf("VerifyEpochInTx(%s) = %v, want nil", run, err)
 				}
-				return nil
-			}))
+			} else if err == nil {
+				t.Fatalf("VerifyEpochInTx(%s) = nil, want rejection", run)
+			}
 		}
 		src := fenceBranch("src")
 		run, other := fenceRun("lib"), fenceRun("other")

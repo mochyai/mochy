@@ -79,6 +79,7 @@ export function useCardAgentLifecycle(opts: CardAgentLifecycleOptions) {
       !opts.ready.value ||
       !opts.configurationActive() ||
       !last ||
+      !last.mode ||
       !restorePending ||
       !legacyFallbackAllowed
     ) {
@@ -86,7 +87,7 @@ export function useCardAgentLifecycle(opts: CardAgentLifecycleOptions) {
     }
     restorePending = false
     opts.resume({
-      mode: last.mode!,
+      mode: last.mode,
       agent: last.agent,
       model: last.speakerModel ?? last.model,
     })

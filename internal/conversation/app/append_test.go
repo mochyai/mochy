@@ -8,8 +8,8 @@ import (
 
 	"github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg/wire"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 var t0 = time.Unix(1000, 0)

@@ -4,7 +4,7 @@ import "testing"
 
 func TestUnit(t *testing.T) {
 	for p, want := range map[string]string{
-		"identity":      IdentityDef,
+		"identity":      "identity",
 		"identity/data": "identity",
 		"identity/app":  "identity",
 		"egress":        "egress",

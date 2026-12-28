@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/app"
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -51,6 +50,7 @@ var (
 	_ app.PresetOrder = (*Store)(nil)
 	_ app.Promotions  = (*Store)(nil)
 	_ app.Binder      = (*Store)(nil).Bind
+	_ app.ReadBinder  = (*Store)(nil).BindRead
 )
 
 func New(db store.DB, clock kernel.Clock) *Store { return &Store{db: db, clock: clock} }
@@ -58,19 +58,27 @@ func New(db store.DB, clock kernel.Clock) *Store { return &Store{db: db, clock: 
 // Bind returns the Repos of tx; they live no longer than tx.
 func (s *Store) Bind(tx store.Tx) app.Repos {
 	return app.Repos{
-		Drafts:           drafts{tx: tx, hints: s.db.Hints()},
-		BranchSelections: branchSelections{tx: tx, hints: s.db.Hints()},
+		Drafts:           drafts{sn: tx, tx: tx, hints: s.db.Hints()},
+		BranchSelections: branchSelections{sn: tx, tx: tx, hints: s.db.Hints()},
+	}
+}
+
+// BindRead returns read-only Repos bound to snapshot sn; writes fail if called.
+func (s *Store) BindRead(sn store.Snapshot) app.Repos {
+	return app.Repos{
+		Drafts:           drafts{sn: sn},
+		BranchSelections: branchSelections{sn: sn},
 	}
 }
 
 // publish registers the account-pref-changed Hint in tx; it is delivered
 // only after commit.
-func publish(h store.Hints, tx store.Tx, p actdomain.PrefHint) error {
+func publish(h store.Hints, tx store.Tx, p kernel.PrefHint) error {
 	b, err := p.Encode()
 	if err != nil {
 		return err
 	}
-	if err := h.Publish(tx, actdomain.PrefTopic, b); err != nil {
+	if err := h.Publish(tx, kernel.PrefTopic, b); err != nil {
 		return fmt.Errorf("agent: publish %s hint: %w", p.Topic, err)
 	}
 	return nil

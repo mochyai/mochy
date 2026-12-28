@@ -153,14 +153,16 @@ func TestManualEditOver256KiBCapsInlineWithZeroExternalSnapshots(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
 			matrix.Run(t, migs, func(t *testing.T, db store.DB) {
-				var realCloud app.Cloud
+				var realCloud app.FileTree
 				var f *fx
 				if backend == "local" {
-					local, err := memorydata.NewLocal(filepath.Join(t.TempDir(), "memories"))
+					local := newTestLocalTree(t, db, filepath.Join(t.TempDir(), "memories"))
+					var err error
+					_ = err
 					must(t, "NewLocal", err)
 					realCloud = local
 					f = newFxWith(t, db, func(d app.Deps) app.Deps {
-						d.Cloud = realCloud
+						d.Tree = realCloud
 						return d
 					})
 				} else {
@@ -174,14 +176,18 @@ func TestManualEditOver256KiBCapsInlineWithZeroExternalSnapshots(t *testing.T) {
 						must(t, "register files kind", f.reg.Register(k))
 					}
 					bind := filesapp.Binder{Rows: filesdata.Bind, Work: f.queue}
-					realCloud = memorydata.Cloud{
+					realCloud = &memorydata.SpaceTree{
+						DB:      db,
+						Bind:    memorydata.Binder(db),
+						ReadB:   memorydata.ReadBinder(db),
+						Space:   filesapp.NewSpace(db, bind, blobs, f.clock, cfg, nil, time.Minute),
 						Lister:  filesapp.NewListSpace(db, bind, cfg),
 						Reader:  filesapp.NewReadEntry(db, bind, blobs, cfg),
 						Writer:  filesapp.NewWriteEntry(db, bind, blobs, f.clock, cfg),
 						Deleter: filesapp.NewDeleteEntry(db, bind, f.clock, cfg),
 					}
 					f = newFxWith(t, db, func(d app.Deps) app.Deps {
-						d.Cloud = realCloud
+						d.Tree = realCloud
 						return d
 					})
 				}
@@ -196,7 +202,7 @@ func TestManualEditOver256KiBCapsInlineWithZeroExternalSnapshots(t *testing.T) {
 					if errors.Is(rerr, fs.ErrNotExist) {
 						tok = ""
 					}
-					must(t, "write "+rel, realCloud.Write(ctx, f.owner, rel, data, tok))
+					must(t, "write "+rel, treeWrite(ctx, realCloud, f.owner, rel, data, tok))
 				}
 
 				cardRaw, err := domain.FormatCard(editCard("c-alpha"))

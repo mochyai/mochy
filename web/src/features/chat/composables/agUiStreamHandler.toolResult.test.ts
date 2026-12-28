@@ -284,4 +284,76 @@ describe('a tool result in either form', () => {
       expect(follow([result]).meta).toEqual({ progress })
     }
   })
+
+  it('notifies onEnvironmentFocus when an Environment switch or create tool result settles', () => {
+    const events: unknown[] = []
+    const messagesMap = { value: { 'conv-1': [] as Message[] } }
+    const handler = createAgUiStreamHandler({
+      getConversationId: () => 'conv-1',
+      messagesMap,
+      onRunComplete: () => {},
+      onEnvironmentFocus: (focus) => events.push(focus),
+    })
+    handler.handleEvent({
+      type: 'TOOL_CALL_START',
+      toolCallId: 'c-env-1',
+      toolCallName: 'Environment',
+      parentMessageId: 'm1',
+    })
+    handler.handleEvent({
+      type: 'TOOL_CALL_RESULT',
+      messageId: 'm2',
+      toolCallId: 'c-env-1',
+      content: JSON.stringify({
+        environment_id: 'm-desktop',
+        info: { id: 'm-desktop', type: 'user_machine', meta: { name: 'Desktop' } },
+      }),
+    })
+    handler.handleEvent({
+      type: 'TOOL_CALL_START',
+      toolCallId: 'c-env-2',
+      toolCallName: 'Environment',
+      parentMessageId: 'm3',
+    })
+    handler.handleEvent({
+      type: 'TOOL_CALL_RESULT',
+      messageId: 'm4',
+      toolCallId: 'c-env-2',
+      content: JSON.stringify({
+        environment_id: 'w-1',
+        info: { id: 'w-1', type: 'workspace', meta: { name: '工作区' } },
+      }),
+    })
+    expect(events).toEqual([
+      { kind: 'machine', machineId: 'm-desktop' },
+      { kind: 'sandbox', worldId: 'w-1', name: '工作区' },
+    ])
+  })
+
+  it('recognizes legacy PascalCase Kind/Meta payloads from use_environment as user_machine', () => {
+    const events: unknown[] = []
+    const messagesMap = { value: { 'conv-1': [] as Message[] } }
+    const handler = createAgUiStreamHandler({
+      getConversationId: () => 'conv-1',
+      messagesMap,
+      onRunComplete: () => {},
+      onEnvironmentFocus: (focus) => events.push(focus),
+    })
+    handler.handleEvent({
+      type: 'TOOL_CALL_START',
+      toolCallId: 'c-env-legacy',
+      toolCallName: 'use_environment',
+      parentMessageId: 'm1',
+    })
+    handler.handleEvent({
+      type: 'TOOL_CALL_RESULT',
+      messageId: 'm2',
+      toolCallId: 'c-env-legacy',
+      content: JSON.stringify({
+        environment_id: 'm-legacy',
+        info: { ID: 'm-legacy', Kind: 'user_machine', Meta: { Name: 'MacBook' } },
+      }),
+    })
+    expect(events).toEqual([{ kind: 'machine', machineId: 'm-legacy' }])
+  })
 })

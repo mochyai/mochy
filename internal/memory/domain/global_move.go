@@ -65,26 +65,46 @@ func RelinkCard(raw []byte) ([]byte, bool) {
 
 // relinkValues rewrites the values of a links line from byte i on, one
 // scalar or the items of a flow list, that start in the old global directory.
-// A value starts after the key, a list bracket or a comma, past blanks and
-// an opening quote.
+// It tracks single/double quotes and stops before unquoted YAML '#' comments.
 func relinkValues(line string, i int) string {
 	var b strings.Builder
 	b.WriteString(line[:i])
 	atValue := true
+	var quote byte
 	for i < len(line) {
+		c := line[i]
+		if quote == 0 && c == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			b.WriteString(line[i:])
+			break
+		}
 		if atValue && strings.HasPrefix(line[i:], LegacyGlobalPrefix) {
 			b.WriteString(GlobalDir + "/")
 			i += len(LegacyGlobalPrefix)
 			atValue = false
 			continue
 		}
-		c := line[i]
 		b.WriteByte(c)
 		i++
+		if quote != 0 {
+			if c == '\\' && quote == '"' && i < len(line) {
+				b.WriteByte(line[i])
+				i++
+				atValue = false
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			atValue = false
+			continue
+		}
 		switch c {
+		case '"', '\'':
+			quote = c
+			atValue = true
 		case '[', ',':
 			atValue = true
-		case ' ', '\t', '"', '\'':
+		case ' ', '\t':
 		default:
 			atValue = false
 		}

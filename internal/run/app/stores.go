@@ -28,7 +28,7 @@ type Stores struct {
 	// Tx opens run's own Txs and the lower contexts' standalone ones.
 	// Leases, Process and Hints are the store's seams themselves, which
 	// store.DB hands out with Tx.
-	Tx      Transactor
+	Tx      store.Transactor
 	Leases  store.Leases
 	Process Process
 	Hints   store.Hints
@@ -59,6 +59,9 @@ type Stores struct {
 	HasSandbox bool
 	// WorldHolds binds sandbox world hold operations to a run/await Tx.
 	WorldHolds func(store.Tx) envapp.TxHolds
+	// EnvLifecycle reclaims unheld ephemeral sandbox worlds after tree/branch
+	// deletion or purge commits.
+	EnvLifecycle *envapp.Lifecycle
 	// Activity is the list every writer Tx folds its changes into last.
 	Activity actapp.Binder
 	// FileRefs cleans up conversation file references atomically during PurgeDeleted.
@@ -69,6 +72,8 @@ type Stores struct {
 	RunStarted []OnRunStarted
 	// QuestionOpened are the reactions host registers on inbox's "question opened" point.
 	QuestionOpened []inboxapp.OnQuestionOpened
+	// BranchesPurged are the reactions host registers on run's "branches purged" point.
+	BranchesPurged []OnBranchesPurged
 	// Metrics records run lifecycle counters and histograms; nil disables recording.
 	Metrics *obs.Metrics
 }
@@ -99,8 +104,12 @@ type Binder func(tx store.Tx) RunRepos
 // presence, the timeout and the queries, and the in-Tx conclusions a new
 // message makes.
 func (s Stores) Questions() *inboxapp.Questions {
+	var readBind func(store.Snapshot) inboxapp.Repos
+	if s.Inbox != nil {
+		readBind = s.Inbox.SnapshotBinder()
+	}
 	return inboxapp.NewQuestions(inboxapp.QuestionDeps{Tx: s.Tx, Process: s.Process, Clock: s.Clock, Bind: s.Inbox.Bind,
-		Activity: s.Activity, Exec: s.Exec, Work: s.Work, OnOpened: s.QuestionOpened})
+		ReadBind: readBind, Activity: s.Activity, Exec: s.Exec, Work: s.Work, OnOpened: s.QuestionOpened})
 }
 
 // Loop are s's stores as the attempt's writes take them: run's own Txs

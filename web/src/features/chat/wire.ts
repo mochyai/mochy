@@ -26,6 +26,9 @@ export interface TurnInputMessage {
   toolCallId?: string
 }
 
+import type { InitialTreeEnvironment } from '@/shared/types/environment'
+export type { InitialTreeEnvironment }
+
 // What the client sends to start a turn; chatApi turns it into the native admission.
 export interface TurnInput {
   threadId?: string
@@ -35,6 +38,8 @@ export interface TurnInput {
   clientInstanceId?: string
   // User-machine mount: omitted = keep current, "" = unmount, "m-…" = mount.
   machineId?: string
+  // Initial multi-mount + single-focus configuration for new trees (POST /api/trees).
+  initialEnvironment?: InitialTreeEnvironment
   // Execution environment boundary for new trees: 'isolated' pins an untrusted isolated world.
   envPolicy?: 'default' | 'isolated'
   // Explicit per-conversation lock override on tree creation (overrides preset default_lock_env).
@@ -252,7 +257,6 @@ export interface SessionMessageBranchInfo {
 export interface NativeMessagePart {
   t: 'text' | 'reasoning' | 'image' | 'file' | 'tool_call' | 'tool_result' | (string & {})
   text?: string
-  sig?: string
   key?: string
   url?: string
   // An image's own attachment reference; absent for an image without a stored key.
@@ -274,8 +278,6 @@ export interface NativeMessagePart {
   args?: string
   idx?: number
   status?: string
-  spill?: unknown
-  file?: unknown
 }
 
 export interface NativeMessageOrigin {
@@ -303,11 +305,6 @@ export interface NativeTokenUsage {
   reasoning?: number
   total?: number
   generated_images?: number
-}
-
-export interface NativeMessageExtras {
-  origin?: string
-  values?: Record<string, unknown>
 }
 
 // What a history row means, decided by the server. A notice is not shown as a message.
@@ -341,9 +338,6 @@ export interface NativeMessageNode {
   role: 'user' | 'assistant' | 'system' | 'tool' | 'injection'
   parts?: NativeMessagePart[]
   origin?: NativeMessageOrigin
-  annotations?: Record<string, unknown>
-  extras?: NativeMessageExtras
-  notices?: unknown[]
   incomplete?: boolean
   superseded?: boolean
   client_id?: string
@@ -385,6 +379,56 @@ export interface NativeTreeBranchMessages {
 export interface NativeTreeMessagesResponse {
   tree_id: string
   branches: NativeTreeBranchMessages[]
+}
+
+export interface NativeTreeMapTool {
+  id: string
+  name: string
+  status?: string
+  has_images?: boolean
+}
+
+export interface NativeTreeMapNode {
+  no: number
+  parent_no: number
+  anchor_no?: number
+  branch_id: string
+  created_at: string
+  starts_branch?: boolean
+  has_siblings?: boolean
+  uid?: string
+  notice?: boolean
+  role: 'user' | 'assistant' | 'system'
+  preview?: string
+  truncated?: boolean
+  has_text?: boolean
+  has_images?: boolean
+  has_reasoning?: boolean
+  origin?: NativeMessageOrigin
+  incomplete?: boolean
+  superseded?: boolean
+  continues_run?: boolean
+  timing?: NativeMessageTiming
+  tools?: NativeTreeMapTool[]
+}
+
+export interface NativeTreeMapBranch {
+  id: string
+  parent?: string
+  fork_at?: { branch: string; seq: number }
+  kind: string
+  head: number
+  leaf?: string
+  deleted?: boolean
+  created_at: string
+}
+
+export interface NativeTreeMapResponse {
+  tree: string
+  root: string
+  branches: NativeTreeMapBranch[]
+  leaves: string[]
+  nodes?: NativeTreeMapNode[]
 }
 
 export interface UsageBefore {

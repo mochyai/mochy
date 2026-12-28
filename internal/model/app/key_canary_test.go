@@ -6,6 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mochyai/mochy/internal/egress"
+	egressdata "github.com/mochyai/mochy/internal/egress/data"
+	"github.com/mochyai/mochy/internal/egress/direct"
+	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
+	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	"github.com/mochyai/mochy/internal/llm"
+	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/data/probe"
+	"github.com/mochyai/mochy/internal/model/data/protocol"
+	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
+	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -16,23 +31,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-	"github.com/mochyai/mochy/internal/egress"
-	egressdata "github.com/mochyai/mochy/internal/egress/data"
-	"github.com/mochyai/mochy/internal/egress/direct"
-	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
-	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/wallclock"
-	"github.com/mochyai/mochy/internal/model/app"
-	"github.com/mochyai/mochy/internal/model/data/probe"
-	"github.com/mochyai/mochy/internal/model/data/protocol"
-	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
-	"github.com/mochyai/mochy/internal/model/domain"
-	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/storetest/matrix"
-	usageapp "github.com/mochyai/mochy/internal/usage/app"
 )
 
 const canaryKey = "sk-CANARY-not-a-real-credential"
@@ -239,9 +237,9 @@ func (r *canaryRun) chat() {
 		t.Fatal(err)
 	}
 	defer bound.Release()
-	var model einomodel.BaseChatModel = bound.Model
+	var model llm.BaseChatModel = bound.Model
 	for range 30 {
-		_, err = model.Generate(ctx, []*schema.Message{schema.UserMessage("hi")})
+		_, err = model.Generate(ctx, []*llm.Message{llm.UserMessage("hi")})
 		if err == nil {
 			t.Fatal("failed upstream succeeded")
 		}
@@ -251,7 +249,7 @@ func (r *canaryRun) chat() {
 		if !bound.Failover.ShouldFailover(ctx, nil, err) {
 			break
 		}
-		if model, _, err = bound.Failover.GetFailoverModel(ctx, nil); err != nil {
+		if model, err = bound.Failover.Next(ctx, 1, err); err != nil {
 			t.Fatal(err)
 		}
 	}

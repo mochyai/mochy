@@ -52,6 +52,7 @@ func (s *Store) AcquireTx(ctx context.Context, tx store.Tx, id domain.ItemID, no
 // taken before the item row is locked, the same order VoidTx and End take
 // them in.
 func (s *Store) acquireIn(ctx context.Context, tx store.Tx, id domain.ItemID, now time.Time) (in app.AttemptInput, after error, err error) {
+	s.Seal()
 	q := query.Of(tx)
 	r, err := s.load(q, app.RefID(id), false)
 	if err != nil {
@@ -154,7 +155,10 @@ func (s *Store) End(ctx context.Context, no domain.AttemptNo, lease kernel.Lease
 		}
 		state, err = s.endRow(ctx, tx, r, lease, out, now)
 		return err
-	}, store.Fenced(lease))
+	}, store.FencedRelease(lease))
+	if errors.Is(err, store.ErrLeaseReleased) {
+		return 0, fmt.Errorf("%w: no item runs under %s/%d", domain.ErrStaleAttempt, lease.Key, lease.Gen)
+	}
 	return state, err
 }
 
@@ -164,12 +168,19 @@ func (s *Store) End(ctx context.Context, no domain.AttemptNo, lease kernel.Lease
 // business end while the key is still held; the attempt's own End later
 // is superseded. No item Running under lease is a no-op.
 func (s *Store) EndTx(ctx context.Context, tx store.Tx, lease kernel.LeaseRef, out domain.Outcome, now time.Time) error {
+	checkErr := s.db.Leases().Check(tx, lease)
+	if checkErr != nil && !errors.Is(checkErr, store.ErrLeaseLost) {
+		return checkErr
+	}
 	r, err := s.running(tx, lease)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if checkErr != nil {
+		return checkErr
 	}
 	_, err = s.endRow(ctx, tx, r, lease, out, now)
 	return err
@@ -179,6 +190,11 @@ func (s *Store) EndTx(ctx context.Context, tx store.Tx, lease kernel.LeaseRef, o
 // under lease; it writes only when there were any. No item Running under
 // lease is a no-op.
 func (s *Store) ProgressTx(_ context.Context, tx store.Tx, lease kernel.LeaseRef) error {
+	if err := s.db.Leases().Check(tx, lease); errors.Is(err, store.ErrLeaseLost) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	r, err := s.running(tx, lease)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil

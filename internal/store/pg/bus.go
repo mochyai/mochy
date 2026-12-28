@@ -181,7 +181,7 @@ func (b *bus) send(ctx context.Context, hs []store.Hint) error {
 		}
 		msgs = append(msgs, string(m))
 	}
-	arr, _ := json.Marshal(msgs)
+	arr, _ := json.Marshal(msgs) // []string always marshals
 	_, err := b.pool.ExecContext(ctx,
 		"SELECT pg_notify($1, m) FROM jsonb_array_elements_text(CAST($2 AS jsonb)) AS m", b.channel, string(arr))
 	return err

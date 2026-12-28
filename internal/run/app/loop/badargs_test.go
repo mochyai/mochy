@@ -5,8 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -20,7 +19,7 @@ func TestNonJSONArgumentsAreTheToolsError(t *testing.T) {
 	const bad = `{"command":`
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "bash", bad)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "bash", bad)}, stop: "tool_calls"},
 			turn{text: "fixed it", stop: "stop"})
 		var got string
 		h.tool("bash", idem, func(_ context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
@@ -36,7 +35,7 @@ func TestNonJSONArgumentsAreTheToolsError(t *testing.T) {
 		}
 		var result string
 		for _, m := range h.model.input(1) {
-			if m.Role == schema.Tool && m.ToolCallID == "c1" {
+			if m.Role == llm.Tool && m.ToolCallID == "c1" {
 				result = m.Content
 			}
 		}

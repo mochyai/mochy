@@ -130,7 +130,11 @@ export function buildDisplayPlan(
         isToolCallOnly(next) &&
         !isExempt(next) &&
         next.sourceMessageId === m.sourceMessageId
-      for (let j = i + 1; sibling(messages[j]); j++) members.push(messages[j]!)
+      for (let j = i + 1; ; j++) {
+        const next = messages[j]
+        if (!next || !sibling(next)) break
+        members.push(next)
+      }
       members.forEach(pushReasoning)
       pushTools(m, members)
       consumed = i + members.length

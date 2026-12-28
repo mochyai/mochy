@@ -127,9 +127,9 @@ func TestFormatTraitsAndInline(t *testing.T) {
 
 func TestBalanceAdapterLifecycle(t *testing.T) {
 	valid := []string{
-		"", BalanceAdapterNone, BalanceAdapterNewAPIToken, BalanceAdapterSub2APIUsage,
-		BalanceAdapterLiteLLMKey, BalanceAdapterCRSStats, BalanceAdapterUserBalance,
-		BalanceAdapterBillingCompat,
+		"", BalanceAdapterNone, "newapi_token", "sub2api_usage",
+		"litellm_key", "crs_stats", "user_balance",
+		"billing_compat",
 	}
 	for _, a := range valid {
 		if got, err := ParseBalanceAdapter(a); err != nil || got != a {
@@ -147,13 +147,13 @@ func TestBalanceAdapterLifecycle(t *testing.T) {
 	if err := ch.SetBalanceAdapter("bogus"); !errors.Is(err, ErrInvalidBalanceAdapter) {
 		t.Fatalf("invalid adapter: %v", err)
 	}
-	if err := ch.SetBalanceAdapter(BalanceAdapterNewAPIToken); err != nil {
+	if err := ch.SetBalanceAdapter("newapi_token"); err != nil {
 		t.Fatal(err)
 	}
-	if ch.BalanceAdapter() != BalanceAdapterNewAPIToken {
+	if ch.BalanceAdapter() != "newapi_token" {
 		t.Fatalf("BalanceAdapter = %q", ch.BalanceAdapter())
 	}
-	if restored := RestoreChannel(ch.Snapshot()); restored.BalanceAdapter() != BalanceAdapterNewAPIToken {
+	if restored := RestoreChannel(ch.Snapshot()); restored.BalanceAdapter() != "newapi_token" {
 		t.Fatalf("restored BalanceAdapter = %q", restored.BalanceAdapter())
 	}
 
@@ -161,7 +161,7 @@ func TestBalanceAdapterLifecycle(t *testing.T) {
 	if err := ch.SetEndpoint("https://relay.example.com/v1/", FormatOpenAIResponses, DialectParams{"k": "v"}); err != nil {
 		t.Fatal(err)
 	}
-	if ch.BalanceAdapter() != BalanceAdapterNewAPIToken {
+	if ch.BalanceAdapter() != "newapi_token" {
 		t.Fatalf("same base URL cleared BalanceAdapter: %q", ch.BalanceAdapter())
 	}
 
@@ -200,7 +200,7 @@ func TestBalanceAdapterLifecycle(t *testing.T) {
 	if ch.BalanceAdapter() != "" {
 		t.Fatalf("RotateKey kept BalanceAdapter = %q, want empty", ch.BalanceAdapter())
 	}
-	if err := ch.SetBalanceAdapter(BalanceAdapterNewAPIToken); err != nil {
+	if err := ch.SetBalanceAdapter("newapi_token"); err != nil {
 		t.Fatal(err)
 	}
 	if err := ch.ClearKey(); err != nil {

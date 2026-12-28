@@ -14,9 +14,9 @@ import (
 	"github.com/mochyai/mochy/internal/environment/httpapi"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fake"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func TestBranchLockWorldMountsAndRenameHTTPAPI(t *testing.T) {
@@ -48,10 +48,10 @@ func TestBranchLockWorldMountsAndRenameHTTPAPI(t *testing.T) {
 		Worlds:        worldsRepo,
 		ProviderState: psRepo,
 		Previews:      prevRepo,
-		Provider:      sbProv,
+		Driver:        sbProv.driver(),
 		Clock:         clk,
 	})
-	ws := app.Worlds{app.MachineProvider: fake.NewBackend(t.TempDir()).New(), fake.ProviderID: sbProv}
+	ws := app.Worlds{app.MachineProvider: fake.NewBackend(t.TempDir()).New().Driver(), fake.ProviderID: sbProv.driver()}
 	sbs := app.NewSandboxes(plan, ws, repos).WithLifecycle(lc)
 	ue := app.NewUserEnvironments(sbs, httpMachines{}).WithLifecycle(lc)
 

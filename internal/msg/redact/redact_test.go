@@ -78,15 +78,22 @@ func TestTruncatedPreviewRedactsTailPrefixes(t *testing.T) {
 }
 
 func TestEndsWithPotentialSecret(t *testing.T) {
+	longJWT := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9." + strings.Repeat("aB3dEf6hIj9kLm2n", 12) + "." + strings.Repeat("xY9z", 20)
+	veryLongJWT := "eyJhbGciOiJSUzI1NiJ9." + strings.Repeat("aB3dEf6h", 1500)
+	longAPIKey := "sk-proj-" + strings.Repeat("Ab3dEf6h", 25)
 	for _, yes := range []string{
 		"prefix " + "sk-" + "Ab3dEf",
 		"prefix " + "sk-",
 		"Authorization: Bearer ",
+		"Authorization: Bearer " + longJWT,
+		"Authorization: Bearer " + veryLongJWT,
+		"prefix " + longAPIKey,
+		"password=" + strings.Repeat("s", 200),
 		"password=甲乙丙丁",
 		`password="`,
 	} {
 		if !redact.EndsWithPotentialSecret(yes) {
-			t.Errorf("EndsWithPotentialSecret(%q) = false, want true", yes)
+			t.Errorf("EndsWithPotentialSecret(len=%d) = false, want true", len(yes))
 		}
 	}
 	for _, no := range []string{
@@ -95,9 +102,11 @@ func TestEndsWithPotentialSecret(t *testing.T) {
 		"hello world",
 		"prefix " + "sk-" + "Ab3dEf\n",
 		`password="done" trailing`,
+		"Authorization: Bearer " + longJWT + " done",
+		"Authorization: Bearer " + veryLongJWT + " done",
 	} {
 		if redact.EndsWithPotentialSecret(no) {
-			t.Errorf("EndsWithPotentialSecret(%q) = true, want false", no)
+			t.Errorf("EndsWithPotentialSecret(len=%d) = true, want false", len(no))
 		}
 	}
 }

@@ -18,8 +18,8 @@ import (
 	"github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/inbox/httpapi"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type turnsFake struct {
@@ -30,6 +30,8 @@ type turnsFake struct {
 	queueHit bool
 	branches map[kernel.BranchID]kernel.OwnerID
 }
+
+func (f *turnsFake) Engine() store.Engine { return store.EngineSQLite }
 
 func (f *turnsFake) Queue(ctx context.Context, o kernel.OwnerID, b kernel.BranchID) ([]domain.Item, error) {
 	f.queueHit = true
@@ -127,7 +129,7 @@ func TestInboxTurnsSigningFilterAndBranchAccess(t *testing.T) {
 		},
 	}
 
-	keys := filesapp.NewKeys(f, filesapp.Binder{Rows: func(store.Tx) filesapp.Store { return fakeFilesStore{} }},
+	keys := filesapp.NewKeys(f, filesapp.Binder{Rows: func(store.Snapshot) filesapp.Store { return fakeFilesStore{} }},
 		fakeBlobs{failKey: brokenKey}, true, logicalclock.New(t0), filesapp.Config{})
 	sessions := actapp.NewGetSessions(func(_ store.Snapshot, p actapp.SessionPage) ([]actapp.SessionEntry, error) {
 		if f.branches[p.Branch] == p.Owner {

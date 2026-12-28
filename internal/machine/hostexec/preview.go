@@ -5,7 +5,7 @@ package hostexec
 import (
 	"context"
 	"errors"
-	"github.com/mochyai/mochy/internal/machine/proto"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/mochyai/mochy/internal/machine/proto"
 )
 
 type previewSocket struct {
@@ -52,6 +54,7 @@ func (s *previewSockets) closeAll(shutdown bool) {
 
 const maxPreviewSockets = 128
 const previewLease = time.Minute
+const minPreviewPort uint16 = 1024
 
 // wsaeconnrefused is Winsock WSAECONNREFUSED (10061), returned by connectex
 // on Windows instead of syscall.ECONNREFUSED.
@@ -66,6 +69,9 @@ func (e *Executor) openPreview(ctx context.Context, id string, port uint16) erro
 	s := &e.previews
 	if port == 0 {
 		return errors.New("preview: missing port")
+	}
+	if port < minPreviewPort {
+		return fmt.Errorf("preview: privileged port %d denied", port)
 	}
 	d := net.Dialer{Timeout: 5 * time.Second}
 	num := strconv.Itoa(int(port))

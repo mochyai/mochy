@@ -52,12 +52,12 @@ type child struct {
 }
 
 func (c *child) pid() int { return c.proc.Pid }
-func (c *child) kill()    { _ = windows.TerminateJobObject(c.job, killCode) }
+func (c *child) kill()    { _ = windows.TerminateJobObject(c.job, killCode) } // best-effort kill; job may have exited already
 
 // wait waits for the command alone, not for os/exec's copy of its stdin,
 // which a descendant may hold open.
 func (c *child) wait() *os.ProcessState {
-	st, _ := c.proc.Wait()
+	st, _ := c.proc.Wait() // nil ProcessState on wait failure is handled by callers as lost exit
 	return st
 }
 

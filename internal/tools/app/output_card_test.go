@@ -9,10 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
-	einotool "github.com/cloudwego/eino/components/tool"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
@@ -24,15 +21,15 @@ import (
 // long is a tool whose result is n bytes of numbered lines.
 type long struct{ n int }
 
-func (long) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: "Long", Desc: "long"}, nil
+func (long) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: "Long", Desc: "long"}, nil
 }
 
 func (long) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: app.GroupTodo}
 }
 
-func (l long) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (l long) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	var b strings.Builder
 	for i := 0; b.Len() < l.n; i++ {
 		b.WriteString("line ")
@@ -75,7 +72,7 @@ func TestLongResultCard(t *testing.T) {
 		c.OriginalBytes != n || c.SavedBytes != n || !c.Complete || c.Error != "" {
 		t.Fatalf("saved card %+v, spill %+v", c, o.Spill)
 	}
-	if len(o.Result.Parts) != 2 || o.Result.Parts[1].Type != schema.ToolPartTypeFile {
+	if len(o.Result.Parts) != 2 || o.Result.Parts[1].Type != llm.ToolPartTypeFile {
 		t.Fatalf("expected ToolFilePart on spilled outcome, got %+v", o.Result.Parts)
 	}
 	if key, ok := msg.ToolBlobKey(o.Result.Parts[1]); !ok || len(blobs.stored[key]) != n {

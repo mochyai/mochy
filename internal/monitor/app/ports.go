@@ -58,6 +58,10 @@ type Repo interface {
 	// PurgeEnded deletes up to limit closed monitors that ended before
 	// before, and returns how many it deleted.
 	PurgeEnded(before time.Time, limit int) (int, error)
+	// BackfillWorldID fills world_id and/or world_incarnation on an active
+	// monitor when currently empty; already-populated or ended rows are
+	// untouched and report updated=false.
+	BackfillWorldID(id domain.ID, worldID, containerHandle string) (bool, error)
 }
 
 // Binder returns the Repo bound to tx; monitor/data's Bind is one.

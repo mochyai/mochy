@@ -80,7 +80,7 @@ func TestStoreFailuresAreLogged(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			logs := testkit.CaptureLogs(t)
 			code, body := c.send()
-			if code != http.StatusInternalServerError || body != `{"error":"`+c.msg+`"}`+"\n" {
+			if code != http.StatusInternalServerError || body != `{"error":"internal_error","message":"`+c.msg+`"}`+"\n" {
 				t.Fatalf("= %d %s, want 500 %q", code, body, c.msg)
 			}
 			if got := logs.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "identity/httpapi") ||

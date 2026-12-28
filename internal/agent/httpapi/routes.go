@@ -7,6 +7,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/agent/app"
 	"github.com/mochyai/mochy/internal/agent/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 )
@@ -288,7 +289,7 @@ func (h handler) getSkill(w http.ResponseWriter, r *http.Request) {
 	s, err := h.u.ListSkills.Get(r.Context(), p, domain.SkillName(r.PathValue("name")))
 	switch {
 	case errors.Is(err, domain.ErrUnknownSkill), errors.Is(err, domain.ErrSkillManifest):
-		writeJSON(w, http.StatusNotFound, errorJSON{Code: "skill_not_found", Message: "skill not found"})
+		httpkit.WriteError(w, http.StatusNotFound, "skill_not_found", "skill not found")
 	case err != nil:
 		writeErr(w, r, err)
 	default:

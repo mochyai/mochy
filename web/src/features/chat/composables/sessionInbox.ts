@@ -11,6 +11,7 @@ import { isSameAttachment } from '@/features/chat/utils/imageQuote'
 import type { ImageAttachment, Message, QueuedInput } from '@/features/chat/types'
 import { isApiClientError } from '@/shared/api/errors'
 import { recordedValue } from '@/shared/experience/recorder'
+import { legacyToSelection } from '@/shared/lib/legacyAgentSelection'
 import type { NativeAgentSelection } from '@/shared/types'
 import type {
   InboxDeliveryRequest,
@@ -184,7 +185,6 @@ export function useSessionInbox() {
     store.touchInbox(id)
     const legacyItem = item as QueuedInput & { forwardedProps?: unknown }
     if (!item.agent && legacyItem.forwardedProps !== undefined) {
-      const { legacyToSelection } = await import('@/features/experience/replayAction')
       const migrated = legacyToSelection(legacyItem.forwardedProps)
       if (migrated) item.agent = migrated
       delete legacyItem.forwardedProps

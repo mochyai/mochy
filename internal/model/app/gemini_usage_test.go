@@ -3,17 +3,22 @@ package app_test
 import (
 	"context"
 	"io"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
-	"github.com/cloudwego/eino/callbacks"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/egress"
+	egressdata "github.com/mochyai/mochy/internal/egress/data"
+	"github.com/mochyai/mochy/internal/egress/direct"
+	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
@@ -41,12 +46,12 @@ func TestGeminiStreamFallingUsage(t *testing.T) {
 			stream   string
 			wantErr  bool
 			wantLog  usagedomain.TokenUsage
-			wantMeta *schema.TokenUsage
+			wantMeta *llm.TokenUsage
 		}{
 			{"final revision settles lower usage", preFinal + finalEv, false,
 				usagedomain.TokenUsage{Known: true, Input: 8, Output: 768, Reasoning: 447},
-				&schema.TokenUsage{PromptTokens: 8, CompletionTokens: 768, TotalTokens: 776,
-					CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: 447}}},
+				&llm.TokenUsage{PromptTokens: 8, CompletionTokens: 768, TotalTokens: 776,
+					CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: 447}}},
 			{"cut before final revision settles last reported peak", preFinal, true,
 				usagedomain.TokenUsage{Known: true, Input: 8, Output: 1947, Reasoning: 1626}, nil},
 		} {
@@ -62,11 +67,11 @@ func TestGeminiStreamFallingUsage(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer bound.Release()
-				sr, err := bound.Model.Stream(t.Context(), []*schema.Message{schema.UserMessage("hi")})
+				sr, err := bound.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
 				if err != nil {
 					t.Fatal(err)
 				}
-				var chunks []*schema.Message
+				var chunks []*llm.Message
 				var callErr error
 				for {
 					f, err := sr.Recv()
@@ -90,7 +95,7 @@ func TestGeminiStreamFallingUsage(t *testing.T) {
 					t.Fatalf("settled %+v (failure %v), want %+v", f.Usage, f.Failure, tc.wantLog)
 				}
 				if tc.wantMeta != nil {
-					msg, err := schema.ConcatMessages(chunks)
+					msg, err := llm.ConcatMessages(chunks)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -180,17 +185,15 @@ func TestGeminiUsageSettlesOnceAsBilled(t *testing.T) {
 					}
 					srv := httptest.NewServer(up)
 					t.Cleanup(srv.Close)
-					router, usage, m := geminiRouter(t, e, srv.URL, entry.model)
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
+					var onBodyDone func()
 					if outcome == "cancelled" && (!entry.stream || entry.model == "image" || entry.search) {
-						// The whole reply has arrived when its client reports its end.
-						ctx = callbacks.InitCallbacks(ctx, nil, callbacks.NewHandlerBuilder().
-							OnEndFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackOutput) context.Context {
-								cancel()
-								return ctx
-							}).Build())
+						// Cancel deterministically once the full non-streaming reply
+						// body has been read, before attempt.generate checks endedBy.
+						onBodyDone = cancel
 					}
+					router, usage, m := geminiRouterWithHook(t, e, srv.URL, entry.model, onBodyDone)
 					spec := app.CallSpec{Owner: m.owner, Branch: "b", Run: "run", Root: "run", Purpose: "chat", Model: m.id,
 						Lease: kernel.LeaseRef{Key: "branch:b", Gen: 1}}
 					if entry.search {
@@ -203,8 +206,8 @@ func TestGeminiUsageSettlesOnceAsBilled(t *testing.T) {
 					defer bound.Release()
 					var callErr error
 					if !entry.stream {
-						_, callErr = bound.Model.Generate(ctx, []*schema.Message{schema.UserMessage("hi")})
-					} else if sr, err := bound.Model.Stream(ctx, []*schema.Message{schema.UserMessage("hi")}); err != nil {
+						_, callErr = bound.Model.Generate(ctx, []*llm.Message{llm.UserMessage("hi")})
+					} else if sr, err := bound.Model.Stream(ctx, []*llm.Message{llm.UserMessage("hi")}); err != nil {
 						callErr = err
 					} else {
 						for {
@@ -251,7 +254,43 @@ type geminiModel struct {
 // format at base, serving "chat" as gemini-3.8-flash and "image" as a model
 // that only generates, with the settlements it records; key is the model
 // an owner of its own calls.
+type bodyDoneCancelSender struct {
+	base   egress.Sender
+	onDone func()
+	once   sync.Once
+}
+
+func (s *bodyDoneCancelSender) Ready(ctx context.Context, t egress.Target) egress.Readiness {
+	return s.base.Ready(ctx, t)
+}
+
+func (s *bodyDoneCancelSender) Send(ctx context.Context, t egress.Target, r egress.Request) (*egress.Response, error) {
+	resp, err := s.base.Send(ctx, t, r)
+	if err != nil || resp == nil || resp.Body == nil || s.onDone == nil {
+		return resp, err
+	}
+	inner := resp.Body
+	resp.Body = iter.Seq2[[]byte, error](func(yield func([]byte, error) bool) {
+		for chunk, berr := range inner {
+			if berr != nil {
+				yield(nil, berr)
+				return
+			}
+			if !yield(chunk, nil) {
+				return
+			}
+		}
+		s.once.Do(s.onDone)
+	})
+	return resp, nil
+}
+
 func geminiRouter(t *testing.T, e *compatEnv, base, key string) (*app.Router, *canaryUsage, geminiModel) {
+	t.Helper()
+	return geminiRouterWithHook(t, e, base, key, nil)
+}
+
+func geminiRouterWithHook(t *testing.T, e *compatEnv, base, key string, onBodyDone func()) (*app.Router, *canaryUsage, geminiModel) {
 	t.Helper()
 	system, err := app.NewSystemChannels([]app.SystemChannel{{ID: "g", Name: "Gemini", Format: domain.FormatGoogle, BaseURL: base,
 		Key: kernel.NewSecret("sk-g"), Models: []app.SystemListing{{Model: "chat", Upstream: "gemini-3.8-flash"},
@@ -260,8 +299,20 @@ func geminiRouter(t *testing.T, e *compatEnv, base, key string) (*app.Router, *c
 		t.Fatal(err)
 	}
 	usage := &canaryUsage{}
-	router := e.realRouter(t, modelsql.NewRoutes(e.db), app.UsageLog{Begin: e.usage, Finish: usage},
-		app.NewCredentials(e.sealer, nil, system, e.sealer), app.WithSystem(system))
+	var router *app.Router
+	if onBodyDone == nil {
+		router = e.realRouter(t, modelsql.NewRoutes(e.db), app.UsageLog{Begin: e.usage, Finish: usage},
+			app.NewCredentials(e.sealer, nil, system, e.sealer), app.WithSystem(system))
+	} else {
+		tr := egressdata.New()
+		t.Cleanup(tr.CloseIdleConnections)
+		sender := &bodyDoneCancelSender{base: direct.New(tr, egressdomain.NetPolicy{}), onDone: onBodyDone}
+		routes := modelsql.NewRoutes(e.db)
+		router = app.NewRouter(routes, routes, sender, protocol.Models{},
+			app.NewCredentials(e.sealer, nil, system, e.sealer), e.images,
+			app.UsageLog{Begin: e.usage, Finish: usage}, true,
+			app.WithBackoff(func(int) time.Duration { return 0 }), app.WithSystem(system))
+	}
 	owner := newOwner()
 	m, err := e.catalog.CreateModel(t.Context(), app.CreateModelInput{Scope: domain.OwnerScope(owner), Key: key, Name: key})
 	if err != nil {

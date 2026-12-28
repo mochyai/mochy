@@ -42,15 +42,34 @@ type History struct {
 	ContextNotices   []SkillUpdateNotice
 }
 
-// BranchHistory is the history of b. logs[p] holds, for each prefix p of
-// b's path, p's entries from seq 1 through the prefix's UpTo; idx is the
-// node index of the tree. Only the path's bodies are read: the siblings
-// come from the index. A delegate branch reads as part of the tree for
-// itself. A missing or deleted b is ErrBranchDeleted.
-func BranchHistory(m TreeMap, logs map[kernel.BranchID][]LogEntry, idx []IndexNode, b kernel.BranchID) (History, error) {
+// UsageSummary aggregates assistant token usage across visible rows strictly
+// before a bottom-anchored tail window.
+type UsageSummary struct {
+	BeforeNo        int64
+	Input           int64
+	Output          int64
+	CacheRead       int64
+	GeneratedImages int
+	Rounds          int
+}
+
+// AncestorNode is a visible ancestor node fetched by ID for cross-page
+// attachment or origin resolution, carrying its physical Ref for path order
+// and originating-branch revocation checks.
+type AncestorNode struct {
+	Ref  NodeRef
+	Node wire.Node
+}
+
+// BranchPathSkeleton computes b's authorized path and every visible row
+// skeleton on that path (excluding RoleInjection, with No, ParentNo, Ref,
+// Branch, Role, Siblings, and StartsBranch) from the tree map and node index
+// without reading any log body. Direct delegate branch reads add b to live so
+// both BranchHistory and ReadBranchWindow resolve delegate branches identically.
+func BranchPathSkeleton(m TreeMap, idx []IndexNode, b kernel.BranchID) (Path, []Row, error) {
 	r, ok := m.Rows[b]
 	if !ok || r.Deleted {
-		return History{}, ErrBranchDeleted
+		return nil, nil, ErrBranchDeleted
 	}
 	live := m.liveUsers()
 	if !slices.Contains(live, b) {
@@ -59,10 +78,74 @@ func BranchHistory(m TreeMap, logs map[kernel.BranchID][]LogEntry, idx []IndexNo
 	}
 	x, err := newLiveTree(m, live)
 	if err != nil {
-		return History{}, err
+		return nil, nil, err
 	}
 	x.index(idx)
 	path := x.paths[b]
+	var rows []Row
+	for _, row := range x.rows() {
+		if _, on := path.Ord(row.Ref); on {
+			rows = append(rows, row)
+		}
+	}
+	slices.SortFunc(rows, func(a, c Row) int {
+		oa, _ := path.Ord(a.Ref)
+		oc, _ := path.Ord(c.Ref)
+		return oa.Compare(oc)
+	})
+	return path, rows, nil
+}
+
+// ResolveContextStart returns the index in path-ordered rows of the first
+// visible row strictly after seg.UpTo, or (-1, false) when seg is nil, its
+// UpTo is not on path, or no visible row follows it.
+func ResolveContextStart(path Path, rows []Row, seg *wire.Segment) (int, bool) {
+	if seg == nil {
+		return -1, false
+	}
+	upTo, ok := path.Ord(seg.UpTo)
+	if !ok {
+		return -1, false
+	}
+	for i, row := range rows {
+		if o, _ := path.Ord(row.Ref); o.Compare(upTo) > 0 {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+// FillWindow populates Node and At on each row in window from bodies; any
+// indexed row missing from bodies is reported as wire.ErrMalformedEntry.
+func FillWindow(window []Row, bodies map[NodeRef]LogEntry) error {
+	for i := range window {
+		le, ok := bodies[window[i].Ref]
+		if !ok {
+			return fmt.Errorf("%w: indexed node %s:%d is not in its log", wire.ErrMalformedEntry, window[i].Ref.Branch, window[i].Ref.Seq)
+		}
+		e, err := wire.Upcast(le.Raw)
+		if err != nil {
+			return err
+		}
+		n, ok := e.(wire.Node)
+		if !ok {
+			return fmt.Errorf("%w: indexed node %s:%d is %T, not a node", wire.ErrMalformedEntry, window[i].Ref.Branch, window[i].Ref.Seq, e)
+		}
+		window[i].Node, window[i].At = n, le.At
+	}
+	return nil
+}
+
+// BranchHistory is the history of b. logs[p] holds, for each prefix p of
+// b's path, p's entries from seq 1 through the prefix's UpTo; idx is the
+// node index of the tree. Only the path's bodies are read: the siblings
+// come from the index. A delegate branch reads as part of the tree for
+// itself. A missing or deleted b is ErrBranchDeleted.
+func BranchHistory(m TreeMap, logs map[kernel.BranchID][]LogEntry, idx []IndexNode, b kernel.BranchID) (History, error) {
+	path, rows, err := BranchPathSkeleton(m, idx, b)
+	if err != nil {
+		return History{}, err
+	}
 	bodies := map[NodeRef]bodyNode{}
 	var (
 		hasEpoch       bool
@@ -122,36 +205,18 @@ func BranchHistory(m TreeMap, logs map[kernel.BranchID][]LogEntry, idx []IndexNo
 			}
 		}
 	}
-	var h History
-	for _, row := range x.rows() {
-		if _, on := path.Ord(row.Ref); on {
-			h.Rows = append(h.Rows, row)
-		}
+	h := History{
+		Rows:             rows,
+		InstructionsHash: instrHash,
+		EpochHasMemory:   epochHasMemory,
+		ContextNotices:   notices,
 	}
 	if err := fill(h.Rows, bodies); err != nil {
 		return History{}, err
 	}
-	slices.SortFunc(h.Rows, func(a, c Row) int {
-		oa, _ := path.Ord(a.Ref)
-		oc, _ := path.Ord(c.Ref)
-		return oa.Compare(oc)
-	})
-	h.InstructionsHash = instrHash
-	h.EpochHasMemory = epochHasMemory
-	h.ContextNotices = notices
-	if seg == nil {
-		return h, nil
-	}
-	upTo, ok := path.Ord(seg.UpTo)
-	if !ok {
-		return h, nil
-	}
-	for _, row := range h.Rows {
-		if o, _ := path.Ord(row.Ref); o.Compare(upTo) > 0 {
-			h.ContextStart = row.No
-			h.ContextSummary = seg.Summary
-			break
-		}
+	if idx, ok := ResolveContextStart(path, h.Rows, seg); ok {
+		h.ContextStart = h.Rows[idx].No
+		h.ContextSummary = seg.Summary
 	}
 	return h, nil
 }

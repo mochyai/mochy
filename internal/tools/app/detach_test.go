@@ -14,12 +14,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/testkit"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -396,13 +394,13 @@ func TestCallsThatCannotMoveStayInTheForeground(t *testing.T) {
 // sleeper is a plain tool that does not yield.
 type sleeper struct{}
 
-func (sleeper) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: "Sleep"}, nil
+func (sleeper) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: "Sleep"}, nil
 }
 func (sleeper) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: app.GroupWeb}
 }
-func (sleeper) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (sleeper) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	time.Sleep(3 * domain.AutoBackgroundAfter)
 	return "slept", nil
 }
@@ -580,15 +578,15 @@ type chunkTool struct {
 	gate <-chan struct{}
 }
 
-func (chunkTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: "Chunks"}, nil
+func (chunkTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: "Chunks"}, nil
 }
 
 func (chunkTool) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.Yes, ConcurrentSafe: tool.Yes, Group: app.GroupWeb}
 }
 
-func (c chunkTool) InvokableRun(_ context.Context, _ string, opts ...einotool.Option) (string, error) {
+func (c chunkTool) InvokableRun(_ context.Context, _ string, opts ...llm.ToolOption) (string, error) {
 	sc, _ := toolrt.ScopeOf(opts...)
 	_ = sc.Emit.Output(sc.Exec, []byte("before\n"))
 	<-c.gate
@@ -646,15 +644,15 @@ type leaseTool struct {
 	bgSeen chan kernel.LeaseRef
 }
 
-func (leaseTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: "LeaseCheck"}, nil
+func (leaseTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: "LeaseCheck"}, nil
 }
 
 func (leaseTool) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.Yes, ConcurrentSafe: tool.Yes, Group: app.GroupWeb}
 }
 
-func (l leaseTool) InvokableRun(ctx context.Context, _ string, opts ...einotool.Option) (string, error) {
+func (l leaseTool) InvokableRun(ctx context.Context, _ string, opts ...llm.ToolOption) (string, error) {
 	sc, _ := toolrt.ScopeOf(opts...)
 	first, err := sc.LeaseSource.CurrentLease(ctx)
 	if err != nil {

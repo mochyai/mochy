@@ -4,7 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessageSquare, ChevronUp, Loader2, RotateCcw } from '@/shared/icons'
 import type { ModelCapabilityLike } from '@/shared/models/imageCapabilities'
-import AgentSymbol from '../AgentSymbol.vue'
+import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import ModelAvatar from '../ModelAvatar.vue'
 import ComposerResponderMenu from './ComposerResponderMenu.vue'
 import {
@@ -269,22 +269,24 @@ onBeforeUnmount(() => {
       <!-- Under a veil the pill itself is out of reach, keyboard included. -->
       <fieldset class="contents" :disabled="!!state">
         <button
+          type="button"
           class="track-icon track-agent"
           aria-label="切换为 Agent"
           :title="agentAutoSwitch ? '切换为 Agent（将自动切回兼容模型）' : '切换为 Agent'"
           :tabindex="mode === 'chat' ? 0 : -1"
           @click="changeMode('agent')"
         >
-          <AgentSymbol :size="14" />
+          <AgentSymbol :size="14" aria-hidden="true" />
         </button>
         <button
+          type="button"
           class="track-icon track-chat"
           aria-label="切换为 Chat"
           title="切换为 Chat"
           :tabindex="mode === 'agent' ? 0 : -1"
           @click="changeMode('chat')"
         >
-          <MessageSquare :size="13" />
+          <MessageSquare :size="13" aria-hidden="true" />
         </button>
         <div
           class="responder-thumb-wrap glass-thumb"
@@ -294,6 +296,7 @@ onBeforeUnmount(() => {
         >
           <button
             ref="thumb"
+            type="button"
             data-testid="responder"
             class="responder-thumb"
             :aria-expanded="open"

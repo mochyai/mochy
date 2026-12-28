@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 

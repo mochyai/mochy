@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
@@ -130,6 +131,9 @@ type AdmissionPlan struct {
 	// Mount is the mount change the request carries onto the run's
 	// branch, checked before the Tx; nil keeps the mount.
 	Mount *envapp.SendMount
+	// InitialEnv is the validated multi-mount and focus specification applied
+	// atomically when opening a brand-new conversation tree; nil otherwise.
+	InitialEnv *envapp.InitialBranchEnv
 	// Boundary is the explicit trust boundary to initialize on a new tree or
 	// propagate into a delegated child branch. Zero inherits the parent branch's
 	// boundary (or defaults to personal for a new tree).
@@ -176,6 +180,9 @@ type AdmitCommitted struct {
 	Queued   bool
 	Replayed bool
 	Item     string
+	// StartedAt is the DB-stamped creation time of a newly admitted run's
+	// root execution, zero when queued or replayed.
+	StartedAt time.Time
 	// Tree and Branch are those of a replayed receipt's item, set when
 	// they differ from the plan's (a new tree minted again on a retry).
 	Tree   kernel.TreeID

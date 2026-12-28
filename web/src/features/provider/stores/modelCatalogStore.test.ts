@@ -18,9 +18,10 @@ const sampleModel = (id: string) => ({
 })
 
 // vi.hoisted so the mock fn exists when the (hoisted) vi.mock factory runs.
-const { fetchModelsMock, fetchPresetsMock } = vi.hoisted(() => ({
+const { fetchModelsMock, fetchPresetsMock, reorderModelsMock } = vi.hoisted(() => ({
   fetchModelsMock: vi.fn(async (): Promise<ReturnType<typeof sampleModel>[]> => []),
   fetchPresetsMock: vi.fn(async (): Promise<unknown[]> => []),
+  reorderModelsMock: vi.fn(async () => undefined),
 }))
 
 // Mock the model API so tests don't hit a real backend
@@ -56,7 +57,7 @@ vi.mock('@/features/provider/api/modelApi', () => ({
     })
   ),
   deleteModel: vi.fn(async () => undefined),
-  reorderModels: vi.fn(async () => undefined),
+  reorderModels: reorderModelsMock,
   resetModels: vi.fn(async () => []),
   fetchModelPresets: fetchPresetsMock,
 }))
@@ -440,6 +441,26 @@ describe('useModelCatalogStore', () => {
 
       expect(store.models).toEqual([])
       expect(store.loadFailed).toBe(false)
+    })
+
+    it('cancels pending debounced cache and reorder writes on account reset', async () => {
+      vi.useFakeTimers()
+      try {
+        const store = useModelCatalogStore()
+        store.models = [sampleModel('m1'), sampleModel('m2')]
+        store.reorderModel(0, 1)
+        await nextTick()
+
+        notifyAccountReset()
+        localStorage.clear()
+        reorderModelsMock.mockClear()
+
+        await vi.advanceTimersByTimeAsync(500)
+        expect(reorderModelsMock).not.toHaveBeenCalled()
+        expect(readJsonCache('modelCatalog', V)).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 })

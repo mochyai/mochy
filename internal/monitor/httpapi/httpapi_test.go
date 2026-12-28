@@ -16,7 +16,6 @@ import (
 	conversationdata "github.com/mochyai/mochy/internal/conversation/data"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/monitor/app"
 	monitordata "github.com/mochyai/mochy/internal/monitor/data"
 	"github.com/mochyai/mochy/internal/monitor/domain"
@@ -25,6 +24,7 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 )
@@ -232,7 +232,7 @@ func TestCancelStopsWithinTheConversation(t *testing.T) {
 			{"o1", "/trees/t1/monitors/m00000000000000000000000000000000/cancel"},
 		} {
 			rec := f.serve(c.o, http.MethodPost, c.path)
-			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"error":"monitor not found"}` {
+			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"error":"not_found","message":"monitor not found"}` {
 				t.Errorf("%s by %s = %d %s, want 404", c.path, c.o, rec.Code, rec.Body)
 			}
 		}

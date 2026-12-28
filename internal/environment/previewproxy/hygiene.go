@@ -40,17 +40,51 @@ func isMutatingMethod(method string) bool {
 	}
 }
 
-// checkOrigin enforces exact preview origin match on WebSocket upgrades and
-// mutating HTTP methods, rejecting missing, "null", or foreign origins.
+// checkOrigin enforces strict preview-origin isolation via Origin and
+// Sec-Fetch-Site headers:
+//   - Whenever an Origin header is sent (on any method), it must match
+//     expectedOrigin (never "null" or a foreign/sibling origin).
+//   - Whenever Sec-Fetch-Site is sent by a browser, same-site and cross-site
+//     requests are rejected except for top-level GET document navigations
+//     (needed for the 303 redirect immediately following /_mochy_preview_auth),
+//     blocking cross-origin and same-site sibling preview iframes, subresources,
+//     fetches, mutating CSRF, and WebSockets.
+//   - WebSocket upgrades and mutating methods always require a matching Origin
+//     header and may never come from Sec-Fetch-Site: none/same-site/cross-site.
 func checkOrigin(r *http.Request, expectedOrigin string) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" {
+		if strings.EqualFold(origin, "null") || !strings.EqualFold(origin, expectedOrigin) {
+			return false
+		}
+	}
+
+	if sfsValues, ok := r.Header["Sec-Fetch-Site"]; ok {
+		if len(sfsValues) != 1 {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(sfsValues[0])) {
+		case "same-origin":
+		case "none":
+			if isMutatingMethod(r.Method) || isWebSocketUpgrade(r) {
+				return false
+			}
+		case "same-site", "cross-site":
+			if r.Method != http.MethodGet ||
+				isWebSocketUpgrade(r) ||
+				!strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Mode")), "navigate") ||
+				!strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")), "document") {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+
 	if !isWebSocketUpgrade(r) && !isMutatingMethod(r.Method) {
 		return true
 	}
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" || strings.EqualFold(origin, "null") {
-		return false
-	}
-	return strings.EqualFold(origin, expectedOrigin)
+	return origin != "" && !strings.EqualFold(origin, "null") && strings.EqualFold(origin, expectedOrigin)
 }
 
 // sanitizeUpstreamRequest strips Mochy credentials, identity headers, and

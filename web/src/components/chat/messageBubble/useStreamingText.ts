@@ -387,7 +387,7 @@ export function useStreamingText(opts: UseStreamingTextOptions): UseStreamingTex
       ch.display.value = shown + ch.queue.splice(0, hidden).join('')
       ch.released += n + hidden
       ch.position = Math.max(ch.position, ch.released)
-      while (ch.marks.length && ch.marks[0]!.upTo <= ch.released) ch.marks.shift()
+      while (ch.marks[0] && ch.marks[0].upTo <= ch.released) ch.marks.shift()
       setActive(ch)
       if (ch.queue.length > 0) {
         stillPending = true

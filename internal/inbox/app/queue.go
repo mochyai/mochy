@@ -71,6 +71,12 @@ func (r Repos) admitTurn(ctx context.Context, it domain.Item) (domain.Item, bool
 	return domain.Item{}, false, domain.CheckCapacity(it, itemsOf(pending))
 }
 
+// HasPendingIn reports whether branch b currently has any Pending inbox item
+// (Turn or TaskNotice) inside r's transaction.
+func HasPendingIn(ctx context.Context, r Repos, b kernel.BranchID) (bool, error) {
+	return r.Items.HasPending(ctx, b)
+}
+
 // PromoteIn turns a Pending Turn into SendNow; an Item already SendNow is
 // left as is.
 func PromoteIn(ctx context.Context, r Repos, id domain.ItemID) error {

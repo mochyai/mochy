@@ -31,7 +31,9 @@ export const accept = (stream: PendingStream, branch?: string, tree?: string) =>
     tree: tree ?? request.threadId ?? `tree_new_${pendingStreams.length}`,
     branch:
       branch ??
-      (opens ? (admission.next ?? `branch_new_${pendingStreams.length}`) : request.sessionId!),
+      (opens
+        ? (admission.next ?? `branch_new_${pendingStreams.length}`)
+        : (request.sessionId ?? '')),
     queued: false,
   })
 }

@@ -97,8 +97,13 @@ func parseDSN(dsn string) (*pgx.ConnConfig, config, error) {
 		return nil, c, fmt.Errorf("store/pg: dsn: %w", err)
 	}
 	// The client's MaxTxDuration deadline cannot fire in a frozen process;
-	// the server then ends the idle Tx and frees its row locks.
-	pc.RuntimeParams["idle_in_transaction_session_timeout"] = strconv.FormatInt(c.app.MaxTxDuration.Milliseconds(), 10)
+	// the server then ends the idle Tx and frees its row locks. Positive
+	// sub-millisecond durations round up to 1ms because 0 disables the timeout.
+	idleMS := c.app.MaxTxDuration.Milliseconds()
+	if c.app.MaxTxDuration > 0 && idleMS == 0 {
+		idleMS = 1
+	}
+	pc.RuntimeParams["idle_in_transaction_session_timeout"] = strconv.FormatInt(idleMS, 10)
 	return pc, c, nil
 }
 

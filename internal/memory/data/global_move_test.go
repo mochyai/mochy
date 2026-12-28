@@ -15,7 +15,6 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
-	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
@@ -432,16 +431,18 @@ func TestGlobalMoveOnLocalDiskRemovesTheOldDirectory(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "local root", err)
-		f := newFxWith(t, db, func(d app.Deps) app.Deps { d.Cloud = local; return d })
+		f := newFxWith(t, db, func(d app.Deps) app.Deps { d.Tree = local; return d })
 		f.enable(true)
 		card, err := domain.FormatCard(editCard("c-a"))
 		must(t, "format card", err)
-		must(t, "write card", local.Write(f.ctx(), f.owner, moveOld+"cards/a.md", card, ""))
+		must(t, "write card", treeWrite(f.ctx(), local, f.owner, moveOld+"cards/a.md", card, ""))
 		summary := domain.RenderSummary([]domain.CardEntry{{RelPath: moveOld + "cards/a.md", Card: editCard("c-a")}},
 			domain.SummaryMaxTokens, domain.SummaryMaxLines)
-		must(t, "write summary", local.Write(f.ctx(), f.owner, moveOld+"summary.md", []byte(summary), ""))
+		must(t, "write summary", treeWrite(f.ctx(), local, f.owner, moveOld+"summary.md", []byte(summary), ""))
 		_, tok, err := local.Read(f.ctx(), f.owner, moveOld+"summary.md")
 		must(t, "read summary", err)
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {

@@ -3,9 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/mochyai/mochy/internal/llm"
 	"testing"
-
-	"github.com/cloudwego/eino/schema"
 )
 
 // A non-streamed reply cancelled after it billed settles what it billed,
@@ -16,13 +15,13 @@ func TestGenerateCancelledAfterBillingSettlesItsUsage(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	e.chats.beforeErr = cancel
-	e.chats.generateErr = &UsageError{Usage: schema.TokenUsage{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13},
+	e.chats.generateErr = &UsageError{Usage: llm.TokenUsage{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13},
 		Err: context.Canceled}
 	b, err := e.router.Bind(ctx, e.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Model.Generate(ctx, []*schema.Message{schema.UserMessage("hi")}); err == nil {
+	if _, err := b.Model.Generate(ctx, []*llm.Message{llm.UserMessage("hi")}); err == nil {
 		t.Fatal("the cancelled reply passed")
 	}
 	if len(e.usage.canceledUsage) != 1 {
@@ -41,13 +40,13 @@ func TestGenerateCancelledAfterBillingSettlesItsUsage(t *testing.T) {
 func TestGenerateFailureSettlesItsBilledUsage(t *testing.T) {
 	t.Parallel()
 	e := newBindEnv(t, "a")
-	e.chats.generateErr = &UsageError{Usage: schema.TokenUsage{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13},
+	e.chats.generateErr = &UsageError{Usage: llm.TokenUsage{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13},
 		Err: errors.New("protocol: response failed: invalid_prompt: refused")}
 	b, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")}); err == nil {
+	if _, err := b.Model.Generate(context.Background(), []*llm.Message{llm.UserMessage("hi")}); err == nil {
 		t.Fatal("the failed reply passed")
 	}
 	if len(e.usage.failedUsage) == 0 {
@@ -68,13 +67,13 @@ func TestGenerateReplyCancelledBeforeReturnSettlesItsUsage(t *testing.T) {
 	e := newBindEnv(t, "a")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	e.chats.frames = []*schema.TokenUsage{{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13}}
+	e.chats.frames = []*llm.TokenUsage{{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13}}
 	e.chats.afterReply = cancel
 	b, err := e.router.Bind(ctx, e.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Model.Generate(ctx, []*schema.Message{schema.UserMessage("hi")}); !errors.Is(err, context.Canceled) {
+	if _, err := b.Model.Generate(ctx, []*llm.Message{llm.UserMessage("hi")}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancel", err)
 	}
 	if len(e.usage.canceledUsage) != 1 {
@@ -93,13 +92,13 @@ func TestGenerateReplyCancelledBeforeReturnSettlesItsUsage(t *testing.T) {
 func TestStreamBilledBeforeOpenSettlesItsUsage(t *testing.T) {
 	t.Parallel()
 	e := newBindEnv(t, "a")
-	e.chats.streamOpenErr = &UsageError{Usage: schema.TokenUsage{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13},
+	e.chats.streamOpenErr = &UsageError{Usage: llm.TokenUsage{PromptTokens: 9, CompletionTokens: 4, TotalTokens: 13},
 		Err: errors.New("protocol: reply blocked: SAFETY")}
 	b, err := e.router.Bind(context.Background(), e.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Model.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")}); err == nil {
+	if _, err := b.Model.Stream(context.Background(), []*llm.Message{llm.UserMessage("hi")}); err == nil {
 		t.Fatal("the failed stream passed")
 	}
 	if len(e.usage.failedUsage) != 1 {
@@ -129,7 +128,7 @@ func TestGenerateFailsWithAnIncomparableError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")}); err == nil {
+	if _, err := b.Model.Generate(context.Background(), []*llm.Message{llm.UserMessage("hi")}); err == nil {
 		t.Fatal("the failed reply passed")
 	}
 	if !e.usage.paired() {

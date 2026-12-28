@@ -36,7 +36,7 @@ func TestCrossOwnerSwitchNowIgnored(t *testing.T) {
 						ch.Scope = domain.SystemScope()
 						e.routes.chans[id] = ch
 					}
-					e.router.opts.backoff = func(int) time.Duration { return time.Minute }
+					e.router.opts.Backoff = func(int) time.Duration { return time.Minute }
 					e.sender.script["a"] = failing(1, 503, overloaded)
 					caller := e.peer(t)
 					if !remote {

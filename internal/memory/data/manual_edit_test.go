@@ -288,7 +288,7 @@ func TestManualEditWholeFileDeleteRegenerates(t *testing.T) {
 		editRefresh(f, domain.GlobalSectionID)
 		_, tok, err := f.clouds.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath)
 		must(t, "read summary", err)
-		must(t, "delete summary", f.clouds.Delete(f.ctx(), f.owner, domain.GlobalSummaryRelPath, tok))
+		must(t, "delete summary", treeDelete(f.ctx(), f.clouds, f.owner, domain.GlobalSummaryRelPath, tok))
 
 		diffs, handed := editAbsorbWithHanded(f)
 		if len(diffs) != 0 || len(handed) != 0 {
@@ -410,7 +410,7 @@ func TestManualEditSectionSummary(t *testing.T) {
 		// Whole-file delete of the section summary rebuilds cleanly from cards (0 diffs).
 		_, tok, err := f.clouds.Read(f.ctx(), f.owner, secPath)
 		must(t, "read section summary", err)
-		must(t, "delete section summary", f.clouds.Delete(f.ctx(), f.owner, secPath, tok))
+		must(t, "delete section summary", treeDelete(f.ctx(), f.clouds, f.owner, secPath, tok))
 		delDiffs, delHanded := editAbsorbWithHanded(f)
 		if len(delDiffs) != 0 || len(delHanded) != 0 {
 			t.Fatalf("section delete diffs = %q, handed = %+v; want none", delDiffs, delHanded)

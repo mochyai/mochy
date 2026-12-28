@@ -18,6 +18,7 @@ import (
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
@@ -137,11 +138,6 @@ func Register(mux *http.ServeMux, u UseCases) {
 // errBadRequest marks a request that does not parse or validate.
 var errBadRequest = errors.New("bad request")
 
-type errorJSON struct {
-	Error string `json:"error"`
-	Code  string `json:"code,omitempty"`
-}
-
 var imageErrorCodes = []struct {
 	err   error
 	code  string
@@ -187,7 +183,18 @@ func classifyError(err error) (status int, code, msg string) {
 	if c, m, ok := imageErrorInfo(err); ok {
 		return http.StatusBadRequest, c, m
 	}
+	var sbDenied *envapp.ErrSandboxDenied
 	switch {
+	case errors.As(err, &sbDenied):
+		return http.StatusForbidden, "forbidden", http.StatusText(http.StatusForbidden)
+	case errors.Is(err, envapp.ErrSandboxLocked):
+		return http.StatusForbidden, "sandbox_locked", err.Error()
+	case errors.Is(err, envapp.ErrNoSandbox):
+		return http.StatusServiceUnavailable, "sandbox_unavailable", err.Error()
+	case errors.Is(err, envapp.ErrUnknownEnvironment):
+		return http.StatusNotFound, "not_found", http.StatusText(http.StatusNotFound)
+	case errors.Is(err, envapp.ErrInvalidInitialEnv):
+		return http.StatusBadRequest, "invalid_request", err.Error()
 	case errors.Is(err, inboxdomain.ErrInboxFull):
 		return http.StatusTooManyRequests, "inbox_full", err.Error()
 	case errors.Is(err, inboxdomain.ErrItemTooLarge):
@@ -267,7 +274,7 @@ func (h *handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	if status == http.StatusInternalServerError {
 		h.log.ErrorContext(r.Context(), "run/httpapi", "path", r.URL.Path, "err", err)
 	}
-	writeJSON(w, status, errorJSON{Error: msg, Code: code})
+	httpkit.WriteError(w, status, code, msg)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -279,7 +286,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func principal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bool) {
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok || p.Owner == "" {
-		writeJSON(w, http.StatusUnauthorized, errorJSON{Error: http.StatusText(http.StatusUnauthorized), Code: "unauthenticated"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthenticated", http.StatusText(http.StatusUnauthorized))
 		return kernel.Principal{}, false
 	}
 	return p, true

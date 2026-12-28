@@ -1,0 +1,2 @@
+# <file> <count> for the bare_discard_typed rule in ratchet.conf.
+# Empty baseline: any un-justified multi-return error discard fails the ratchet (hard ban).

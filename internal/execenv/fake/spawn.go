@@ -151,7 +151,7 @@ func (x process) Release(ctx context.Context, key execenv.StartKey) error {
 
 // signalGroup ignores ESRCH (the group is gone) and EPERM (macOS answers it
 // for a group of zombies only).
-func signalGroup(pgid int, sig syscall.Signal) { _ = syscall.Kill(-pgid, sig) }
+func signalGroup(pgid int, sig syscall.Signal) { _ = syscall.Kill(-pgid, sig) } // ESRCH/EPERM mean group is already gone
 
 // spawn starts c in its own process group with merged output; b.mu must be
 // held. An error means nothing was started.

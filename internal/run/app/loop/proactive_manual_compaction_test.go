@@ -6,10 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -34,7 +32,7 @@ func TestProactiveCompactionTriggersBeforeCall(t *testing.T) {
 		// Seed a completed turn with real upstream usage (49_500 tokens) plus a
 		// new user turn whose rough byte/4 estimate pushes context >= 50_000.
 		h.mem.Seed(
-			msg.Node{ID: "seed1", Msg: schema.UserMessage("earlier question")},
+			msg.Node{ID: "seed1", Msg: llm.UserMessage("earlier question")},
 			msg.Node{
 				ID: "seed2",
 				Meta: msg.NodeMeta{
@@ -42,12 +40,12 @@ func TestProactiveCompactionTriggersBeforeCall(t *testing.T) {
 					Origin: wire.Origin{Run: "r0"},
 					Usage:  &wire.TokenUsage{Input: 45_000, Output: 4_500},
 				},
-				Msg: schema.AssistantMessage("earlier answer", nil),
+				Msg: llm.AssistantMessage("earlier answer", nil),
 			},
 			msg.Node{
 				ID:   "seed3",
 				Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}},
-				Msg:  schema.UserMessage(strings.Repeat("q", 2400)),
+				Msg:  llm.UserMessage(strings.Repeat("q", 2400)),
 			},
 		)
 
@@ -104,7 +102,7 @@ func TestManualCompactionAndCrashIdempotency(t *testing.T) {
 		var purposes []string
 		h.bindFn = func(_ context.Context, spec modelapp.CallSpec) (modelapp.Bound, error) {
 			purposes = append(purposes, spec.Purpose)
-			var cm einomodel.ToolCallingChatModel = m
+			var cm llm.ToolCallingChatModel = m
 			return modelapp.Bound{Model: cm}, nil
 		}
 

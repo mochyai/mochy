@@ -12,7 +12,7 @@ import (
 	"github.com/mochyai/mochy/internal/environment/httpapi"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 const (

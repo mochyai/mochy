@@ -9,7 +9,7 @@
 # in hygiene.conf that runs its own copy. Only added lines and added or modified files are
 # checked, so existing history never blocks a change.
 #
-# Secrets are gitleaks' job (gitleaks.toml: its default rules minus test fixtures); it must be
+# Secrets are gitleaks' job (gitleaks.toml: its default rules, made-up test keys allowed by rule and value); it must be
 # installed. The rules below cover what gitleaks does not: paths and names from our machines.
 # An untracked hygiene-private.txt beside this script adds the official deployment's hosts and our
 # own network; the list itself exposes the deployment, so it is never committed. hygiene-allow.txt exempts

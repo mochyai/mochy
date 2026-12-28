@@ -30,8 +30,9 @@ const ordered = computed(() => {
   const { environments, currentId } = props.list
   if (!currentId) return environments
   const idx = environments.findIndex((env) => env.id === currentId)
-  if (idx < FOLDED_ROWS) return environments
-  return [environments[idx]!, ...environments.slice(0, idx), ...environments.slice(idx + 1)]
+  const current = environments[idx]
+  if (idx < FOLDED_ROWS || !current) return environments
+  return [current, ...environments.slice(0, idx), ...environments.slice(idx + 1)]
 })
 const foldable = computed(() => ordered.value.length > FOLDED_ROWS)
 const shownRows = (restingFolded: boolean) =>

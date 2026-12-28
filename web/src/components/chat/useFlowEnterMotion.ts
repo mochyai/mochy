@@ -1,4 +1,5 @@
 import { inject, nextTick, onUnmounted, watch, type Ref } from 'vue'
+import { onViewportResize } from '@/shared/composables/useViewportWidth'
 import { captureBottomAnchorKey } from './messageBubble/useStickToBottom'
 import { springDriver, writeLengths, type SpringDriver } from '@/shared/motion/springAnimate'
 import { FLOW_EASING, MOTION, layoutDuration, layoutSpring } from '@/shared/motion/tokens'
@@ -130,7 +131,7 @@ export function useFlowEnterMotion(
       restore?.(false)
     }
     const driver = springDriver(
-      (values) => writePinned({ ...values, height: Math.max(0, values.height! + grown) }),
+      (values) => writePinned({ ...values, height: Math.max(0, (values.height ?? 0) + grown) }),
       {
         motion: layoutSpring,
         from: { height: 0, marginTop: 0, marginBottom: 0 },
@@ -151,7 +152,7 @@ export function useFlowEnterMotion(
       target = height
       if (previous >= 0 && performance.now() >= deadline) {
         grown += height - previous
-        writePinned({ height: Math.max(0, driver.state().at.height! + grown) })
+        writePinned({ height: Math.max(0, (driver.state().at.height ?? 0) + grown) })
         return
       }
       driver.to({ height, ...margins })
@@ -237,11 +238,10 @@ export function useFlowEnterMotion(
     for (const el of [...entries.keys()]) cancel(el)
   }
   media.addEventListener?.('change', cancelAll)
-  window.addEventListener('resize', cancelAll)
+  onViewportResize(cancelAll)
   onUnmounted(() => {
     cancelAll()
     media.removeEventListener?.('change', cancelAll)
-    window.removeEventListener('resize', cancelAll)
   })
   return { beforeEnter, enter, leave, cancel }
 }
@@ -323,7 +323,7 @@ export function useFoldHeight(
           })
         }
         Object.assign(el.style, { gridTemplateRows: '1fr', height: `${from}px` })
-        driver!.to({ height: to }, running ? undefined : { height: from })
+        driver?.to({ height: to }, running ? undefined : { height: from })
       })
     },
     { flush: 'pre' }

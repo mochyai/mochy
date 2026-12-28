@@ -2,9 +2,11 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	activitydata "github.com/mochyai/mochy/internal/activity/data"
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -129,4 +131,58 @@ func treeVersion(t *testing.T, d fx, tree kernel.TreeID) kernel.Seq {
 	}
 	t.Fatalf("no stamp for %s in %+v", tree, ss)
 	return 0
+}
+
+type failingSettlementUnit struct {
+	execapp.Unit
+	err error
+}
+
+func (u failingSettlementUnit) Executions() execapp.ExecutionRepo {
+	return failingSettlementExecs{ExecutionRepo: u.Unit.Executions(), err: u.err}
+}
+
+type failingSettlementExecs struct {
+	execapp.ExecutionRepo
+	err error
+}
+
+func (r failingSettlementExecs) Settlement(context.Context, kernel.ExecID) (execapp.Settlement, error) {
+	return execapp.Settlement{}, r.err
+}
+
+// TestGivenUpPropagatesSettlementError verifies that GivenUpIn propagates
+// non-ErrNotFound errors from Settlement instead of skipping hold release and
+// committing terminal delivery with a leaked sandbox hold.
+func TestGivenUpPropagatesSettlementError(t *testing.T) {
+	t.Parallel()
+	one(t, func(t *testing.T, d fx) {
+		_, _, in := awaiting(t, d)
+		settleErr := errors.New("settlement read failed")
+		execSvc, err := execapp.New(execapp.Deps{
+			Tx:      d.DB,
+			Bind:    func(tx store.Tx) execapp.Unit { return failingSettlementUnit{Unit: d.Exec.Unit(tx), err: settleErr} },
+			Leases:  d.DB.Leases(),
+			Holds:   d.DB.Process(),
+			Batcher: d.ExecStore.Batcher(),
+			Tail:    d.ExecStore,
+			Hints:   d.DB.Hints(),
+			Work:    d.Stores.Work,
+			Clock:   d.Clock,
+			Runs:    d.ExecStore.Runs(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stores := d.Stores
+		stores.Exec = execSvc
+		stores.WorldHolds = func(store.Tx) envapp.TxHolds { return envapp.TxHolds{} }
+		aw := awaitJob(stores, execapp.NewToolExecs(execSvc), nil, execSvc)
+		err = d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			return aw.GivenUpIn(ctx, tx, in.ItemID)
+		})
+		if !errors.Is(err, settleErr) {
+			t.Fatalf("GivenUpIn err = %v, want %v", err, settleErr)
+		}
+	})
 }

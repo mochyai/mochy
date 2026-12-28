@@ -188,6 +188,10 @@ func TestPullReaderPanicStopsOtherReads(t *testing.T) {
 // an extraction bound to the context (a request to a container) does.
 type cancelledExtractFS struct{ treesFS }
 
+func (f cancelledExtractFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{Archiver: f, Extractor: f}, nil
+}
+
 func (f cancelledExtractFS) Extract(ctx context.Context, t execenv.Target, r io.Reader) error {
 	if err := f.treesFS.Extract(ctx, t, r); err != nil {
 		return cmp.Or(ctx.Err(), err)

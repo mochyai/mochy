@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	memoryworker "github.com/mochyai/mochy/internal/memory/worker"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/toolrt"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
@@ -161,7 +161,7 @@ func TestOwnerEditBetweenRefreshReadAndPublishConflictsAndSurvives(t *testing.T)
 		var inject func()
 		wrap := &prepareHookCloud{}
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			wrap.Cloud = d.Cloud
+			wrap.FileTree = d.Tree
 			wrap.onPrepare = func(p string) {
 				mu.Lock()
 				fn := inject
@@ -171,7 +171,7 @@ func TestOwnerEditBetweenRefreshReadAndPublishConflictsAndSurvives(t *testing.T)
 					fn()
 				}
 			}
-			d.Cloud = wrap
+			d.Tree = wrap
 			return d
 		})
 		f.enable(true)
@@ -208,15 +208,15 @@ func TestOwnerEditBetweenRefreshReadAndPublishConflictsAndSurvives(t *testing.T)
 }
 
 type prepareHookCloud struct {
-	app.Cloud
+	app.FileTree
 	onPrepare func(p string)
 }
 
-func (c *prepareHookCloud) PrepareWrite(ctx context.Context, o kernel.OwnerID, p string, data []byte, expected string) (app.CloudWrite, string, error) {
+func (c *prepareHookCloud) PublishSummary(ctx context.Context, req app.SummaryPublishReq) (string, error) {
 	if c.onPrepare != nil {
-		c.onPrepare(p)
+		c.onPrepare(req.RelPath)
 	}
-	return c.Cloud.PrepareWrite(ctx, o, p, data, expected)
+	return c.FileTree.PublishSummary(ctx, req)
 }
 
 // Handed edits are adopted ONLY when the holding librarian run succeeds.
@@ -376,25 +376,26 @@ func TestAbandonedSlotReleasedImmediately(t *testing.T) {
 // while PrepareWrite remains stateless and retry-idempotent across InTx retries.
 func TestLocalWriteRelStrictCAS(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join(t.TempDir(), "memories")
-	local, err := memorydata.NewLocal(root)
-	must(t, "NewLocal", err)
-	ctx := t.Context()
-	owner := kernel.OwnerID("u-cas")
+	runMatrix(t, func(t *testing.T, db store.DB) {
+		root := filepath.Join(t.TempDir(), "memories")
+		local := newTestLocalTree(t, db, root)
+		ctx := t.Context()
+		owner := kernel.OwnerID("u-cas")
 
-	must(t, "initial create", local.Write(ctx, owner, domain.GlobalSummaryRelPath, []byte("same"), ""))
-	if err := local.Write(ctx, owner, domain.GlobalSummaryRelPath, []byte("same"), ""); !errors.Is(err, app.ErrConflict) {
-		t.Fatalf("CreateIfAbsent on identical existing bytes = %v, want ErrConflict", err)
-	}
-	if err := local.Write(ctx, owner, domain.GlobalSummaryRelPath, []byte("same"), "wrong-token"); !errors.Is(err, app.ErrConflict) {
-		t.Fatalf("CAS with wrong expected on identical bytes = %v, want ErrConflict", err)
-	}
-	if err := local.Write(ctx, owner, domain.GlobalSummaryRelPath, []byte("different"), "wrong-token"); !errors.Is(err, app.ErrConflict) {
-		t.Fatalf("CAS with wrong expected on different bytes = %v, want ErrConflict", err)
-	}
-	_, tok, err := local.Read(ctx, owner, domain.GlobalSummaryRelPath)
-	must(t, "read", err)
-	must(t, "CAS with matching expected", local.Write(ctx, owner, domain.GlobalSummaryRelPath, []byte("next"), tok))
+		must(t, "initial create", treeWrite(ctx, local, owner, domain.GlobalSummaryRelPath, []byte("same"), ""))
+		if err := treeWrite(ctx, local, owner, domain.GlobalSummaryRelPath, []byte("same"), ""); !errors.Is(err, app.ErrConflict) {
+			t.Fatalf("CreateIfAbsent on identical existing bytes = %v, want ErrConflict", err)
+		}
+		if err := treeWrite(ctx, local, owner, domain.GlobalSummaryRelPath, []byte("same"), "wrong-token"); !errors.Is(err, app.ErrConflict) {
+			t.Fatalf("CAS with wrong expected on identical bytes = %v, want ErrConflict", err)
+		}
+		if err := treeWrite(ctx, local, owner, domain.GlobalSummaryRelPath, []byte("different"), "wrong-token"); !errors.Is(err, app.ErrConflict) {
+			t.Fatalf("CAS with wrong expected on different bytes = %v, want ErrConflict", err)
+		}
+		_, tok, err := local.Read(ctx, owner, domain.GlobalSummaryRelPath)
+		must(t, "read", err)
+		must(t, "CAS with matching expected", treeWrite(ctx, local, owner, domain.GlobalSummaryRelPath, []byte("next"), tok))
+	})
 }
 
 // Barrier-controlled interleaving (a): AbsorbManualEdits reads old file A, then
@@ -566,27 +567,61 @@ func TestLocalPrepareWriteRetryIdempotencyAndCrashSelfHeal(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
-		f := newFxWith(t, db, func(d app.Deps) app.Deps { d.Cloud = local; return d })
+		f := newFxWith(t, db, func(d app.Deps) app.Deps { d.Tree = local; return d })
 		f.enable(true)
 
-		// 1. Both Create and Replace PrepareWrite enforce 100% strict CAS (no
+		// 1. Both Create and Replace PublishSummary enforce strict CAS (no
 		// same-content bypass when expected != cur).
-		pubCreate, tok1, err := local.PrepareWrite(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte("v1\n"), "")
-		must(t, "PrepareWrite create", err)
-		must(t, "first create publish", pubCreate(f.ctx(), nil))
-		if err := pubCreate(f.ctx(), nil); !errors.Is(err, app.ErrConflict) {
+		tok1, err := local.PublishSummary(f.ctx(), app.SummaryPublishReq{
+			Owner: f.owner, ScopeID: domain.DefaultScopeID, RelPath: domain.GlobalSummaryRelPath,
+			ExpectedEpoch: 0, ObservedBase: "", FileExpected: "", NewText: "v1\n",
+			CommitBaseline: func(_ context.Context, tx store.Tx, newTok string) error {
+				v2 := memorydata.Binder(db)(tx).V2
+				st, _, gerr := v2.GetState(f.owner, domain.DefaultScopeID)
+				if gerr != nil {
+					return gerr
+				}
+				return v2.SaveSummaryState(f.owner, domain.DefaultScopeID, 0, domain.UpdateSingleSummaryBaseline(st, domain.GlobalSummaryRelPath, newTok, "v1\n", false))
+			},
+		})
+		must(t, "PublishSummary create", err)
+		if _, err := local.PublishSummary(f.ctx(), app.SummaryPublishReq{
+			Owner: f.owner, ScopeID: domain.DefaultScopeID, RelPath: domain.GlobalSummaryRelPath,
+			ExpectedEpoch: 0, ObservedBase: tok1, FileExpected: "", NewText: "v1\n",
+		}); !errors.Is(err, app.ErrConflict) {
 			t.Fatalf("retried create err = %v, want ErrConflict", err)
 		}
-		pubReplace, tok2, err := local.PrepareWrite(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte("v2\n"), tok1)
-		must(t, "PrepareWrite replace", err)
-		must(t, "first replace publish", pubReplace(f.ctx(), nil))
-		if err := pubReplace(f.ctx(), nil); !errors.Is(err, app.ErrConflict) {
+		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
+			return r.V2.SaveSummaryState(f.owner, domain.DefaultScopeID, 0, domain.SummaryStatePatch{Pending: map[string]domain.PendingSummaryPublish{}})
+		})
+		tok2, err := local.PublishSummary(f.ctx(), app.SummaryPublishReq{
+			Owner: f.owner, ScopeID: domain.DefaultScopeID, RelPath: domain.GlobalSummaryRelPath,
+			ExpectedEpoch: 0, ObservedBase: tok1, FileExpected: tok1, NewText: "v2\n",
+			CommitBaseline: func(_ context.Context, tx store.Tx, newTok string) error {
+				v2 := memorydata.Binder(db)(tx).V2
+				st, _, gerr := v2.GetState(f.owner, domain.DefaultScopeID)
+				if gerr != nil {
+					return gerr
+				}
+				return v2.SaveSummaryState(f.owner, domain.DefaultScopeID, 0, domain.UpdateSingleSummaryBaseline(st, domain.GlobalSummaryRelPath, newTok, "v2\n", false))
+			},
+		})
+		must(t, "PublishSummary replace", err)
+		if _, err := local.PublishSummary(f.ctx(), app.SummaryPublishReq{
+			Owner: f.owner, ScopeID: domain.DefaultScopeID, RelPath: domain.GlobalSummaryRelPath,
+			ExpectedEpoch: 0, ObservedBase: tok2, FileExpected: tok1, NewText: "v2\n",
+		}); !errors.Is(err, app.ErrConflict) {
 			t.Fatalf("retried replace with stale expected err = %v, want ErrConflict", err)
 		}
-		must(t, "concurrent edit", local.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte("owner\n"), tok2))
-		if err := pubReplace(f.ctx(), nil); !errors.Is(err, app.ErrConflict) {
+		must(t, "concurrent edit", treeWrite(f.ctx(), local, f.owner, domain.GlobalSummaryRelPath, []byte("owner\n"), tok2))
+		if _, err := local.PublishSummary(f.ctx(), app.SummaryPublishReq{
+			Owner: f.owner, ScopeID: domain.DefaultScopeID, RelPath: domain.GlobalSummaryRelPath,
+			ExpectedEpoch: 0, ObservedBase: tok2, FileExpected: tok2, NewText: "v3\n",
+		}); !errors.Is(err, app.ErrConflict) {
 			t.Fatalf("retry after concurrent edit err = %v, want ErrConflict", err)
 		}
 
@@ -596,11 +631,11 @@ func TestLocalPrepareWriteRetryIdempotencyAndCrashSelfHeal(t *testing.T) {
 		ep := f.state().ResetEpoch
 		alphaRaw, err := domain.FormatCard(editCard("c-alpha"))
 		must(t, "format alpha", err)
-		must(t, "write alpha", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
+		must(t, "write alpha", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, "", ep))
 		editRefresh(f, domain.GlobalSectionID)
 		betaRaw, err := domain.FormatCard(editCard("c-beta"))
 		must(t, "format beta", err)
-		must(t, "write beta", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"beta.md", betaRaw, ""))
+		must(t, "write beta", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"beta.md", betaRaw, "", ep))
 		// Simulate disk renamed to new card-only render while DB baseline stayed at alpha-only.
 		rendered := domain.RenderSummary([]domain.CardEntry{
 			{RelPath: domain.GlobalCardsPrefix + "alpha.md", Card: editCard("c-alpha")},
@@ -608,7 +643,7 @@ func TestLocalPrepareWriteRetryIdempotencyAndCrashSelfHeal(t *testing.T) {
 		}, domain.SummaryMaxTokens, domain.SummaryMaxLines)
 		_, oldTok, err := local.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath)
 		must(t, "read old", err)
-		must(t, "simulate post-rename crash", local.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(rendered), oldTok))
+		must(t, "simulate post-rename crash", treeWrite(f.ctx(), local, f.owner, domain.GlobalSummaryRelPath, []byte(rendered), oldTok, ep))
 
 		// RefreshSummary self-heals baseline without flagging an owner edit.
 		must(t, "self-heal refresh", f.svc.RefreshSummary(f.ctx(), f.owner, domain.DefaultScopeID, domain.GlobalSectionID, ep))
@@ -710,7 +745,7 @@ func TestMaintenancePolicyDeniesSummaryWrites(t *testing.T) {
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		// Cloud deployment form.
 		fc := newFx(t, db)
-		polCloud, err := fc.svc.ResolvePathPolicy(fc.ctx(), maintPolicyReq(fc.owner, "", "r1"))
+		polCloud, err := resolvePolicy(fc.ctx(), fc.svc, maintPolicyReq(fc.owner, "", "r1"))
 		must(t, "cloud policy", err)
 		for _, p := range []string{".agents/memories/global/summary.md", ".agents/memories/sections/work/summary.md"} {
 			if err := polCloud.Check(toolrt.PathSpaceCloud, toolrt.PathRead, p); err != nil {
@@ -726,10 +761,9 @@ func TestMaintenancePolicyDeniesSummaryWrites(t *testing.T) {
 
 		// Desktop (Local) deployment form.
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
-		must(t, "NewLocal", err)
-		fl := newFxWith(t, db, func(d app.Deps) app.Deps { d.Cloud = local; return d })
-		polWorld, err := fl.svc.ResolvePathPolicy(fl.ctx(), maintPolicyReq(fl.owner, "", "r2"))
+		local := newTestLocalTree(t, db, root)
+		fl := newFxWith(t, db, func(d app.Deps) app.Deps { d.Tree = local; return d })
+		polWorld, err := resolvePolicy(fl.ctx(), fl.svc, maintPolicyReq(fl.owner, "", "r2"))
 		must(t, "world policy", err)
 		for _, rel := range []string{"global/summary.md", "sections/work/summary.md"} {
 			full := filepath.Join(root, rel)
@@ -834,40 +868,52 @@ func FuzzSummaryAuthorship(f *testing.F) {
 }
 
 type shaCloud struct {
-	*cloud
+	*clouds
 }
 
-func (c *shaCloud) Write(_ context.Context, _ kernel.OwnerID, p string, data []byte, expected string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *shaCloud) writeSHA(p string, o kernel.OwnerID, data []byte, expected string) (string, error) {
+	cl := c.of(o)
+	cl.mu.Lock()
+	defer cl.mu.Unlock()
 	sum := sha256.Sum256(data)
 	tok := hex.EncodeToString(sum[:])
-	if c.tokens[p] == tok {
-		return nil
+	if cl.tokens[p] == tok {
+		return tok, nil
 	}
-	if c.tokens[p] != expected {
-		return app.ErrConflict
+	if cl.tokens[p] != expected {
+		return "", app.ErrConflict
 	}
-	c.files[p], c.tokens[p] = append([]byte(nil), data...), tok
-	return nil
+	cl.files[p], cl.tokens[p] = append([]byte(nil), data...), tok
+	return tok, nil
 }
 
-func (c *shaCloud) PrepareWrite(_ context.Context, _ kernel.OwnerID, p string, data []byte, expected string) (app.CloudWrite, string, error) {
-	sum := sha256.Sum256(data)
-	tok := hex.EncodeToString(sum[:])
-	body := append([]byte(nil), data...)
-	return func(_ context.Context, _ store.Tx) error {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.tokens[p] == tok {
-			return nil
+func (c *shaCloud) Write(_ context.Context, o kernel.OwnerID, p string, data []byte, expected string, _ app.WriteFence) (string, error) {
+	return c.writeSHA(p, o, data, expected)
+}
+
+func (c *shaCloud) PublishSummary(ctx context.Context, req app.SummaryPublishReq) (string, error) {
+	var newTok string
+	err := c.db.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
+		v2 := c.bind(tx).V2
+		if err := v2.LockScope(req.Owner, req.ScopeID); err != nil {
+			return err
 		}
-		if c.tokens[p] != expected {
-			return app.ErrConflict
+		if req.PreCheck != nil {
+			if err := req.PreCheck(txCtx, tx); err != nil {
+				return err
+			}
 		}
-		c.files[p], c.tokens[p] = body, tok
+		tok, err := c.writeSHA(req.RelPath, req.Owner, []byte(req.NewText), req.FileExpected)
+		if err != nil {
+			return err
+		}
+		newTok = tok
+		if req.CommitBaseline != nil {
+			return req.CommitBaseline(txCtx, tx, newTok)
+		}
 		return nil
-	}, tok, nil
+	})
+	return newTok, err
 }
 
 func runAuthorshipTrace(t *testing.T, ops []byte, shaTokens bool) {
@@ -879,10 +925,11 @@ func runAuthorshipTrace(t *testing.T, ops []byte, shaTokens bool) {
 	}
 	defer func() { _ = db.Close() }()
 
-	baseCloud := newCloud()
-	var storeCloud app.Cloud = baseCloud
+	baseCloud := newClouds()
+	baseCloud.attach(db, memorydata.Binder(db))
+	var storeCloud app.FileTree = baseCloud
 	if shaTokens {
-		storeCloud = &shaCloud{cloud: baseCloud}
+		storeCloud = &shaCloud{clouds: baseCloud}
 	}
 	clock := logicalclock.New(start)
 	reg := workapp.NewRegistry()
@@ -890,7 +937,7 @@ func runAuthorshipTrace(t *testing.T, ops []byte, shaTokens bool) {
 	queue := workapp.NewQueue(work, clock)
 	svc := app.New(domain.Config{Enabled: true, UseMemories: true, GenerateMemories: true}, app.Deps{
 		DB: db, Bind: memorydata.Binder(db), BindRead: memorydata.ReadBinder(db),
-		Work: queue, Cloud: storeCloud, Clock: clock,
+		Work: queue, Tree: storeCloud, Clock: clock,
 	})
 	for _, k := range memoryworker.Kinds(svc) {
 		if err := reg.Register(k); err != nil {
@@ -905,7 +952,7 @@ func runAuthorshipTrace(t *testing.T, ops []byte, shaTokens bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := storeCloud.Write(ctx, owner, domain.GlobalCardsPrefix+"seed.md", cardRaw, ""); err != nil {
+	if _, err := storeCloud.Write(ctx, owner, domain.GlobalCardsPrefix+"seed.md", cardRaw, "", app.WriteFence{ScopeID: domain.DefaultScopeID, ExpectedEpoch: 0}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RefreshSummary(ctx, owner, domain.DefaultScopeID, domain.GlobalSectionID, 0); err != nil {
@@ -943,7 +990,7 @@ func runAuthorshipTrace(t *testing.T, ops []byte, shaTokens bool) {
 				cur = nil
 			}
 			body := fmt.Sprintf("- Owner note %d\n\n%s", step, string(cur))
-			if err := storeCloud.Write(ctx, owner, sumPath, []byte(body), tok); err == nil {
+			if _, err := storeCloud.Write(ctx, owner, sumPath, []byte(body), tok, app.WriteFence{ScopeID: domain.DefaultScopeID, ExpectedEpoch: ep}); err == nil {
 				_, newTok, _ := storeCloud.Read(ctx, owner, sumPath)
 				ownerText = body
 				ownerTok = newTok
@@ -1022,7 +1069,7 @@ func runAuthorshipTrace(t *testing.T, ops []byte, shaTokens bool) {
 			ownerText = ""
 			ownerTok = ""
 			authorIsSystem = true
-			if err := storeCloud.Write(ctx, owner, domain.GlobalCardsPrefix+"seed.md", cardRaw, ""); err != nil {
+			if _, err := storeCloud.Write(ctx, owner, domain.GlobalCardsPrefix+"seed.md", cardRaw, "", app.WriteFence{ScopeID: domain.DefaultScopeID, ExpectedEpoch: getEpoch()}); err != nil {
 				t.Fatal(err)
 			}
 			if err := svc.RefreshSummary(ctx, owner, domain.DefaultScopeID, domain.GlobalSectionID, getEpoch()); err != nil {

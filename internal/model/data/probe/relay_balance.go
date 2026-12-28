@@ -40,14 +40,32 @@ type relayTry struct {
 	nonAuth   bool
 }
 
+type relayProbe struct {
+	id              string
+	gatewayPriority bool
+	run             func(r *Reader, ctx context.Context, c app.ProbeChannel, root string, memo *billingMemo) relayTry
+}
+
 var (
-	relayAdapters = []string{
-		domain.BalanceAdapterNewAPIToken,
-		domain.BalanceAdapterSub2APIUsage,
-		domain.BalanceAdapterLiteLLMKey,
-		domain.BalanceAdapterCRSStats,
-		domain.BalanceAdapterUserBalance,
-		domain.BalanceAdapterBillingCompat,
+	relayProbes = []relayProbe{
+		{id: "newapi_token", gatewayPriority: true, run: func(r *Reader, ctx context.Context, c app.ProbeChannel, root string, memo *billingMemo) relayTry {
+			return r.tryNewAPIToken(ctx, c, root, memo)
+		}},
+		{id: "sub2api_usage", run: func(r *Reader, ctx context.Context, c app.ProbeChannel, root string, _ *billingMemo) relayTry {
+			return r.trySub2APIUsage(ctx, c, root)
+		}},
+		{id: "litellm_key", run: func(r *Reader, ctx context.Context, c app.ProbeChannel, root string, _ *billingMemo) relayTry {
+			return r.tryLiteLLMKey(ctx, c, root)
+		}},
+		{id: "crs_stats", run: func(r *Reader, ctx context.Context, c app.ProbeChannel, root string, _ *billingMemo) relayTry {
+			return r.tryCRSStats(ctx, c, root)
+		}},
+		{id: "user_balance", run: func(r *Reader, ctx context.Context, c app.ProbeChannel, root string, _ *billingMemo) relayTry {
+			return r.tryUserBalance(ctx, c, root)
+		}},
+		{id: "billing_compat", gatewayPriority: true, run: func(r *Reader, ctx context.Context, c app.ProbeChannel, root string, memo *billingMemo) relayTry {
+			return r.tryBillingCompat(ctx, c, root, memo)
+		}},
 	}
 	relayProtocolSuffixes = []string{
 		"/openai/v1",
@@ -60,18 +78,31 @@ var (
 	}
 )
 
-func relayOrder(modelsHeader http.Header) []string {
-	if !hasOneAPIHeader(modelsHeader) {
-		return relayAdapters
+func relayOrder(modelsHeader http.Header) []relayProbe {
+	if !hasGatewayRequestHeader(modelsHeader) {
+		return relayProbes
 	}
-	order := make([]string, 0, len(relayAdapters))
-	order = append(order, domain.BalanceAdapterNewAPIToken, domain.BalanceAdapterBillingCompat)
-	for _, a := range relayAdapters {
-		if a != domain.BalanceAdapterNewAPIToken && a != domain.BalanceAdapterBillingCompat {
-			order = append(order, a)
+	order := make([]relayProbe, 0, len(relayProbes))
+	for _, p := range relayProbes {
+		if p.gatewayPriority {
+			order = append(order, p)
+		}
+	}
+	for _, p := range relayProbes {
+		if !p.gatewayPriority {
+			order = append(order, p)
 		}
 	}
 	return order
+}
+
+func findRelayProbe(id string) (relayProbe, bool) {
+	for _, p := range relayProbes {
+		if p.id == id {
+			return p, true
+		}
+	}
+	return relayProbe{}, false
 }
 
 // relayRoot strips at most one known trailing API protocol suffix while
@@ -126,7 +157,10 @@ func (r *Reader) runRelayBalance(ctx context.Context, c app.ProbeChannel, models
 	}
 	var memo billingMemo
 	if pinned != "" {
-		t := r.tryRelayAdapter(ctx, c, root, pinned, &memo)
+		var t relayTry
+		if p, ok := findRelayProbe(pinned); ok {
+			t = p.run(r, ctx, c, root, &memo)
+		}
 		if t.balance != nil {
 			t.balance.Adapter = pinned
 			return t.balance, pinned, nil
@@ -143,11 +177,11 @@ func (r *Reader) runRelayBalance(ctx context.Context, c app.ProbeChannel, models
 		firstTransientErr *domain.ProbeError
 		firstAuthErr      *domain.ProbeError
 	)
-	for _, adapter := range relayOrder(modelsHeader) {
-		t := r.tryRelayAdapter(ctx, c, root, adapter, &memo)
+	for _, probe := range relayOrder(modelsHeader) {
+		t := probe.run(r, ctx, c, root, &memo)
 		if t.balance != nil {
-			t.balance.Adapter = adapter
-			return t.balance, adapter, nil
+			t.balance.Adapter = probe.id
+			return t.balance, probe.id, nil
 		}
 		if t.transient {
 			anyTransient = true
@@ -181,26 +215,8 @@ func (r *Reader) runRelayBalance(ctx context.Context, c app.ProbeChannel, models
 	return nil, "", domain.ErrNoBalance
 }
 
-func hasOneAPIHeader(h http.Header) bool {
+func hasGatewayRequestHeader(h http.Header) bool {
 	return h != nil && (h.Get("X-Oneapi-Request-Id") != "" || h.Get("X-Veloera-Request-Id") != "")
-}
-
-func (r *Reader) tryRelayAdapter(ctx context.Context, c app.ProbeChannel, root, adapter string, memo *billingMemo) relayTry {
-	switch adapter {
-	case domain.BalanceAdapterNewAPIToken:
-		return r.tryNewAPIToken(ctx, c, root, memo)
-	case domain.BalanceAdapterSub2APIUsage:
-		return r.trySub2APIUsage(ctx, c, root)
-	case domain.BalanceAdapterLiteLLMKey:
-		return r.tryLiteLLMKey(ctx, c, root)
-	case domain.BalanceAdapterCRSStats:
-		return r.tryCRSStats(ctx, c, root)
-	case domain.BalanceAdapterUserBalance:
-		return r.tryUserBalance(ctx, c, root)
-	case domain.BalanceAdapterBillingCompat:
-		return r.tryBillingCompat(ctx, c, root, memo)
-	}
-	return relayTry{}
 }
 
 func failTry(res result) relayTry {

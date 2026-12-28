@@ -45,22 +45,27 @@ type TreeNode struct {
 	Children []*TreeNode
 }
 
-// FormatTree renders root deterministically as an ASCII hierarchy capped at
-// maxEntries displayed children. Children are sorted lexically by Name at every
-// level so identical directory layouts always produce identical output.
-func FormatTree(rootLabel string, root *TreeNode, maxEntries int, truncated bool) string {
+// FormatTreeWithDisplay renders root deterministically as an ASCII hierarchy
+// capped at maxEntries displayed children while collecting structured
+// TreeDisplay entries in the same sorted traversal.
+func FormatTreeWithDisplay(rootLabel string, root *TreeNode, maxEntries int, truncated bool) (string, TreeDisplay) {
 	var b strings.Builder
 	b.WriteString(rootLabel)
+	disp := TreeDisplay{
+		Target:    rootLabel,
+		Truncated: truncated,
+	}
 	if root == nil || len(root.Children) == 0 {
 		b.WriteString("\n(empty directory)")
-		return b.String()
+		return b.String(), disp
 	}
 	if maxEntries <= 0 {
 		maxEntries = TreeMaxEntries
 	}
 	printed := 0
-	var render func(nodes []*TreeNode, prefix string)
-	render = func(nodes []*TreeNode, prefix string) {
+	var entries []TreeEntry
+	var render func(nodes []*TreeNode, prefix, relDir string, depth int)
+	render = func(nodes []*TreeNode, prefix, relDir string, depth int) {
 		sorted := slices.Clone(nodes)
 		slices.SortFunc(sorted, func(a, b *TreeNode) int {
 			return cmp.Compare(a.Name, b.Name)
@@ -82,23 +87,44 @@ func FormatTree(rootLabel string, root *TreeNode, maxEntries int, truncated bool
 			b.WriteString(prefix)
 			b.WriteString(connector)
 			b.WriteString(n.Name)
+			rel := n.Name
+			if relDir != "" {
+				rel = relDir + "/" + n.Name
+			}
 			if n.IsDir {
 				b.WriteByte('/')
+				entries = append(entries, TreeEntry{
+					Name:  n.Name,
+					Path:  rel + "/",
+					IsDir: true,
+					Depth: depth,
+				})
 				if len(n.Children) > 0 {
-					render(n.Children, nextPrefix)
+					render(n.Children, nextPrefix, rel, depth+1)
 				}
 			} else {
+				sz := formatTreeSize(n.Size)
 				b.WriteString("  (")
-				b.WriteString(formatTreeSize(n.Size))
+				b.WriteString(sz)
 				b.WriteByte(')')
+				entries = append(entries, TreeEntry{
+					Name:  n.Name,
+					Path:  rel,
+					IsDir: false,
+					Depth: depth,
+					Size:  sz,
+				})
 			}
 		}
 	}
-	render(root.Children, "")
+	render(root.Children, "", "", 0)
 	if truncated {
 		b.WriteString("\n… (truncated; narrow path or lower depth)")
 	}
-	return b.String()
+	disp.Entries = entries
+	disp.Total = printed
+	disp.Truncated = truncated
+	return b.String(), CapTreeDisplay(disp)
 }
 
 func formatTreeSize(n int64) string {

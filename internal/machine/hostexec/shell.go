@@ -67,7 +67,7 @@ func probeShell(sh string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	timer := time.AfterFunc(shellProbeTimeout, func() { _ = cmd.Process.Kill() })
+	timer := time.AfterFunc(shellProbeTimeout, func() { _ = cmd.Process.Kill() }) // best-effort kill if probe hangs
 	defer timer.Stop()
 	return cmd.Wait()
 }

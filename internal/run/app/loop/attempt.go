@@ -9,12 +9,10 @@ import (
 	"sync"
 	"time"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -43,7 +41,7 @@ type attempt struct {
 	// apply appends both slices together. Plans index the committed path
 	// directly, and renderOne reads the corresponding model message.
 	entries       []wire.PathEntry
-	entryMessages []*schema.Message
+	entryMessages []*llm.Message
 	view          domain.AttemptView
 	head          kernel.Seq
 	cursor        kernel.Cursor
@@ -52,10 +50,10 @@ type attempt struct {
 	snapshots     map[string]wire.ToolSnapshot
 	activeTraits  map[string]tool.Traits
 	calls         map[domain.CallKey]callInfo
-	byWire        map[string]domain.CallKey
 	dispatched    map[domain.CallKey]bool
 	// Batch barrier state, reset per batch in scheduleBatch.
 	gates     map[domain.CallKey]*gate
+	declared  map[string]bool
 	batchKeys []domain.CallKey
 	preClosed map[domain.CallKey]string
 	batchErr  error
@@ -68,6 +66,8 @@ type attempt struct {
 	execLeases map[kernel.ExecID]kernel.LeaseRef
 	delegs     []tool.Deferred
 	world      execenv.World
+	runScope   RunScope
+	allowedSet map[string]bool
 	lastStop   domain.StopReason
 	lastFinish string
 	// emptyTurn: the last response held nothing and was not committed.
@@ -81,10 +81,6 @@ type attempt struct {
 	// prevPrefix tracks the previous compiled model request's Layer-1 rolling
 	// prefix state within this attempt for prefix-invariance verification.
 	prevPrefix *domain.PrefixState
-	// nextPlan stashes an already-compiled plan when BeforeModelRewriteState
-	// returns errToolsChanged so Drive rebuilds the agent without reconciling
-	// a second time.
-	nextPlan *domain.CompiledPlan
 	// lastRound is the run's last committed assistant node.
 	lastRound           kernel.NodeID
 	lastContentAt       int64
@@ -103,7 +99,7 @@ type attempt struct {
 	round   *domain.Round
 	stream  streamState
 	partial string
-	got     []*schema.Message
+	got     []*llm.Message
 
 	// oversized counts the history images the open round's request left
 	// out as too large to inline (materialize); every reply to that request
@@ -130,7 +126,6 @@ func (d *Driver) newAttempt(in DriveInput) *attempt {
 		snapshots:          map[string]wire.ToolSnapshot{},
 		activeTraits:       map[string]tool.Traits{},
 		calls:              map[domain.CallKey]callInfo{},
-		byWire:             map[string]domain.CallKey{},
 		dispatched:         map[domain.CallKey]bool{},
 		gates:              map[domain.CallKey]*gate{},
 		preClosed:          map[domain.CallKey]string{},
@@ -150,7 +145,7 @@ func (d *Driver) newAttempt(in DriveInput) *attempt {
 // node; nil for every other entry, whose message is converted from it, as a
 // later attempt reading it from history converts it. Caller holds mu, or owns
 // the attempt alone.
-func (a *attempt) apply(ref wire.NodeRef, no int64, e wire.Entry, shown *schema.Message) error {
+func (a *attempt) apply(ref wire.NodeRef, no int64, e wire.Entry, shown *llm.Message) error {
 	n, isNode := e.(wire.Node)
 	if shown == nil && isNode {
 		m, err := msg.FromWire(a.d.registry, n)
@@ -181,7 +176,6 @@ func (a *attempt) apply(ref wire.NodeRef, no int64, e wire.Entry, shown *schema.
 		for i, c := range shown.ToolCalls {
 			key := domain.CallKey{Node: n.ID, Ordinal: i}
 			a.calls[key] = callInfo{Name: c.Function.Name, Args: c.Function.Arguments, WireID: c.ID}
-			a.byWire[c.ID] = key
 		}
 	}
 	return nil
@@ -293,7 +287,7 @@ func (a *attempt) traits(c callInfo) domain.ToolTraits {
 	return domain.ToolTraits{}
 }
 
-func (a *attempt) selectTools(policy *toolrt.PathPolicy) ([]wire.ToolSnapshot, map[string]tool.Traits) {
+func (a *attempt) selectTools() ([]wire.ToolSnapshot, map[string]tool.Traits) {
 	if !a.spec.Config.Caps.ToolsSupported() || a.d.p.Tools == nil {
 		return nil, map[string]tool.Traits{}
 	}
@@ -301,19 +295,19 @@ func (a *attempt) selectTools(policy *toolrt.PathPolicy) ([]wire.ToolSnapshot, m
 	if traits == nil {
 		traits = map[string]tool.Traits{}
 	}
-	dropEveryRun := a.spec.Hidden
-	dropWorld := (a.spec.Hidden && policy == nil) || (policy != nil && (!policy.AllowsSpace(toolrt.PathSpaceWorld) || (policy.World != nil && !policy.World.Capabilities().Process)))
 	dropMainOnly := a.spec.ParentRun != "" || a.branchKind == wire.BranchDelegate
-	if !dropEveryRun && !dropWorld && !dropMainOnly {
+	hasAllow := len(a.allowedSet) > 0
+	if !a.spec.Hidden && !hasAllow && !dropMainOnly {
 		return snaps, traits
 	}
 	kept, keptTraits := make([]wire.ToolSnapshot, 0, len(snaps)), make(map[string]tool.Traits, len(traits))
 	for _, snap := range snaps {
 		tr := traits[snap.Name]
-		if dropEveryRun && tr.EveryRun {
-			continue
-		}
-		if dropWorld && tr.Needs.World {
+		if a.spec.Hidden {
+			if tr.EveryRun || tr.Needs.World || !a.allowedSet[snap.Name] {
+				continue
+			}
+		} else if hasAllow && !a.allowedSet[snap.Name] {
 			continue
 		}
 		if dropMainOnly && tr.MainSessionOnly {
@@ -343,7 +337,7 @@ func (a *attempt) mergeSnapshots(snaps []wire.ToolSnapshot) {
 
 func (a *attempt) exec(k domain.CallKey) kernel.ExecID { return domain.ExecOf(a.spec.Run, k) }
 
-// materialize builds the model request messages from a pure CompiledPlan:
+// materializeWith builds the model request messages from a pure CompiledPlan:
 // the instructions as system prompt, optional epoch-frozen ModelInstructions
 // as developer prompt, the context snapshot, the summary handoff, then Body.
 // One Stage 1 stateless read-time image projection covers the snapshot's own
@@ -351,11 +345,12 @@ func (a *attempt) exec(k domain.CallKey) kernel.ExecID { return domain.ExecOf(a.
 // model's LinksImages. It also returns how many history images the request
 // leaves out as too large to inline. Pure-image runs emit only the admitted
 // user message with zero system prompt. Caller holds mu.
-func (a *attempt) materialize(p *domain.CompiledPlan, links bool) ([]*schema.Message, int, error) {
-	return a.materializeWith(p, links, false)
+func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint bool) ([]*llm.Message, int, error) {
+	msgs, oversized, _, err := a.materializeProjected(p, links, disableReadHint)
+	return msgs, oversized, err
 }
 
-func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint bool) ([]*schema.Message, int, error) {
+func (a *attempt) materializeProjected(p *domain.CompiledPlan, links, disableReadHint bool) ([]*llm.Message, int, []domain.ProjectedEntry, error) {
 	mode := a.projectionMode()
 	proj := domain.ProjectContextImages(domain.ImageProjectionInput{
 		Mode:                  mode,
@@ -372,14 +367,14 @@ func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint
 		DeletedAttachments:    a.deletedAttachments,
 	})
 	if proj.Err != nil {
-		return nil, 0, proj.Err
+		return nil, 0, nil, proj.Err
 	}
 	if mode == domain.ProjectPureImage {
-		return a.renderProjected(proj.Entries, -1), 0, nil
+		return a.renderProjected(proj.Entries, -1), 0, proj.Entries, nil
 	}
-	var out []*schema.Message
+	var out []*llm.Message
 	if p.Instructions != "" {
-		out = append(out, schema.SystemMessage(p.Instructions))
+		out = append(out, llm.SystemMessage(p.Instructions))
 	}
 	if p.ModelInstructions != "" {
 		out = append(out, msg.DeveloperMessage(p.ModelInstructions))
@@ -392,12 +387,12 @@ func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint
 		}
 		m, err := a.snapshotMessage(s, own)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		out = append(out, m)
 	}
 	if p.Segment != nil {
-		out = append(out, schema.UserMessage(domain.Handoff(p.Segment.Summary)))
+		out = append(out, llm.UserMessage(domain.Handoff(p.Segment.Summary)))
 	}
 	out = append(out, a.renderProjected(body, p.HeaderCutIndex)...)
 	for _, snap := range p.Tools {
@@ -406,13 +401,13 @@ func (a *attempt) materializeWith(p *domain.CompiledPlan, links, disableReadHint
 			break
 		}
 	}
-	return out, proj.OversizedCount, nil
+	return out, proj.OversizedCount, proj.Entries, nil
 }
 
 // snapshotMessage is the user message of s; own is the projection of the
 // snapshot's own parts when it has them. The tail goes after the projected
 // parts, so the Extras bound to them stay valid unless the parts changed.
-func (a *attempt) snapshotMessage(s *domain.Snapshot, own *domain.ProjectedEntry) (*schema.Message, error) {
+func (a *attempt) snapshotMessage(s *domain.Snapshot, own *domain.ProjectedEntry) (*llm.Message, error) {
 	n := s.Node
 	switch {
 	case own != nil && own.Modified:
@@ -430,9 +425,10 @@ func (a *attempt) snapshotMessage(s *domain.Snapshot, own *domain.ProjectedEntry
 }
 
 // checkPrefix verifies Layer-1 rolling prefix invariance against the previous
-// compiled request in this attempt and updates prevPrefix. Caller holds mu.
-func (a *attempt) checkPrefix(ctx context.Context, p *domain.CompiledPlan) {
-	curr := p.PrefixState()
+// compiled request in this attempt (after Stage-1 image projection/eviction)
+// and updates prevPrefix. Caller holds mu.
+func (a *attempt) checkPrefix(ctx context.Context, p *domain.CompiledPlan, projected []domain.ProjectedEntry) {
+	curr := p.ProjectedPrefixState(a.timeline(), projected)
 	if a.prevPrefix != nil {
 		chk := domain.CheckPrefixDrift(*a.prevPrefix, curr)
 		if !chk.Allowed {
@@ -496,29 +492,19 @@ func (a *attempt) load(ctx context.Context) error {
 	return nil
 }
 
-// compiledToolStub wraps a frozen CAS *schema.ToolInfo for adk.ChatModelAgent.
-// It never touches live Catalog; execution always routes through loop's
-// middleware hooks into attempt.runCall.
-type compiledToolStub struct {
-	info *schema.ToolInfo
-}
-
-func (s compiledToolStub) Info(context.Context) (*schema.ToolInfo, error) {
-	return s.info, nil
-}
-
-func (s compiledToolStub) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
-	return "", fmt.Errorf("loop: compiled tool stub %q invoked directly", s.info.Name)
-}
-
-func compiledTools(snaps []wire.ToolSnapshot) ([]einotool.BaseTool, error) {
-	out := make([]einotool.BaseTool, len(snaps))
+// compiledToolInfos decodes frozen CAS tool snapshots into *schema.ToolInfo
+// declarations passed directly to model calls via einomodel.WithTools.
+func compiledToolInfos(snaps []wire.ToolSnapshot) ([]*llm.ToolInfo, error) {
+	if len(snaps) == 0 {
+		return nil, nil
+	}
+	out := make([]*llm.ToolInfo, len(snaps))
 	for i, snap := range snaps {
 		info, err := toolrt.ToolInfoOf(snap)
 		if err != nil {
 			return nil, fmt.Errorf("decode tool snapshot %q (%s): %w", snap.Name, snap.Hash, err)
 		}
-		out[i] = compiledToolStub{info: info}
+		out[i] = info
 	}
 	return out, nil
 }

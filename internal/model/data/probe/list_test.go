@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -88,7 +89,7 @@ func TestProbeOpenRouterList(t *testing.T) {
 // AiHubMix answers its list for any key, so the check judges the key: the
 // real 401 for a bad one, 200 for a good one. The key's own list is filled
 // in from the public catalog; non-LLMs it names are left out.
-func TestProbeAiHubMix(t *testing.T) {
+func TestProbePublicCatalogEnrichment(t *testing.T) {
 	for _, tt := range []struct {
 		name, check string
 		status      int
@@ -126,7 +127,7 @@ func TestProbeAiHubMix(t *testing.T) {
 
 // The public catalog is read once for every reader's probes for ten
 // minutes, on the reader's clock.
-func TestAiHubMixCatalogCached(t *testing.T) {
+func TestPublicCatalogCached(t *testing.T) {
 	u := newUpstream(t, map[string]reply{
 		"/v1/models":     {200, fixture(t, "aihubmix_key_models.json")},
 		"/api/v1/models": {200, fixture(t, "aihubmix_catalog.json")},
@@ -153,5 +154,66 @@ func TestAiHubMixCatalogCached(t *testing.T) {
 	r.Probe(t.Context(), c)
 	if n := catalogHits(); n != 2 {
 		t.Fatalf("catalog read %d times after its ttl", n)
+	}
+}
+
+func TestUnknownBalanceSchemaDoesNotPanic(t *testing.T) {
+	t.Parallel()
+	u := newUpstream(t, map[string]reply{
+		"/v1/models": {200, fixture(t, "ds_models.json")},
+	})
+	c := channel(t, u, "deepseek", "sk-test")
+	c.Preset.BalanceSchema = "unknown_future_schema"
+	c.Preset.BalancePath = "/v1/user/balance"
+
+	r := newReader(&sender{})
+	got := r.Probe(t.Context(), c)
+	if got.Auth != domain.AuthOK || got.Balance != nil || got.Error != nil {
+		t.Fatalf("Probe with unknown balance_schema = %+v, want AuthOK and nil balance", got)
+	}
+	if _, _, err := r.Balance(t.Context(), c); !errors.Is(err, domain.ErrNoBalance) {
+		t.Fatalf("Balance with unknown balance_schema err = %v, want ErrNoBalance", err)
+	}
+}
+
+func TestPublicCatalogCacheIsolatedByOriginAndPath(t *testing.T) {
+	t.Parallel()
+	catA := `{"data":[{"model_id":"m1","model_name":"Origin A","types":"llm","context_length":100000}]}`
+	catB := `{"data":[{"model_id":"m1","model_name":"Origin B","types":"llm","context_length":200000}]}`
+	catPath2 := `{"data":[{"model_id":"m1","model_name":"Alt Path","types":"llm","context_length":300000}]}`
+	keyList := `{"data":[{"id":"m1"}]}`
+
+	uA := newUpstream(t, map[string]reply{
+		"/v1/models":       {200, keyList},
+		"/api/v1/models":   {200, catA},
+		"/api/v2/catalogs": {200, catPath2},
+	})
+	uB := newUpstream(t, map[string]reply{
+		"/v1/models":     {200, keyList},
+		"/api/v1/models": {200, catB},
+	})
+
+	r := newReader(&sender{})
+	const sharedKey = "sk-shared"
+	cA := channel(t, uA, "aihubmix", sharedKey)
+	cA.Preset.Check = ""
+	cB := channel(t, uB, "aihubmix", sharedKey)
+	cB.Preset.Check = ""
+	cA2 := channel(t, uA, "aihubmix", sharedKey)
+	cA2.Preset.Check = ""
+	cA2.Preset.CatalogPath = "/api/v2/catalogs"
+
+	gotA := r.Probe(t.Context(), cA)
+	gotB := r.Probe(t.Context(), cB)
+	gotA2 := r.Probe(t.Context(), cA2)
+
+	if len(gotA.Models) != 1 || gotA.Models[0].Name != "Origin A" || gotA.Models[0].ContextWindow != 100000 {
+		t.Fatalf("origin A models = %+v", gotA.Models)
+	}
+	if len(gotB.Models) != 1 || gotB.Models[0].Name != "Origin B" || gotB.Models[0].ContextWindow != 200000 {
+		t.Fatalf("origin B models = %+v (cache leaked across origin)", gotB.Models)
+	}
+	if len(gotA2.Models) != 1 || gotA2.Models[0].Name != "Alt Path" || gotA2.Models[0].ContextWindow != 300000 {
+		t.Fatalf("alt path models = %+v (cache leaked across catalog path)", gotA2.Models)
 	}
 }

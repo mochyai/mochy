@@ -8,6 +8,7 @@ import (
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // ReclaimObject runs one files.reclaim item: CAS the object to Expired if
@@ -20,7 +21,7 @@ type ReclaimObject struct {
 	cfg   Config
 }
 
-func NewReclaimObject(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *ReclaimObject {
+func NewReclaimObject(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *ReclaimObject {
 	return &ReclaimObject{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 
@@ -29,10 +30,10 @@ func (u *ReclaimObject) Do(ctx context.Context, owner kernel.OwnerID, id domain.
 	var o domain.Object
 	var v Version
 	var act domain.ReclaimAction
-	err := u.tx.do(ctx, func(s Store) (err error) {
+	err := u.tx.doTx(ctx, func(tx store.Tx, s Store) (err error) {
 		o, v, act = domain.Object{}, 0, domain.ReclaimAction{}
 		if stage == StageDraft || stage == StageReleased {
-			if err := s.LockOwnerNamespace(engineOf(u.tx.t), owner); err != nil {
+			if err := s.LockOwnerNamespace(owner); err != nil {
 				return err
 			}
 		}
@@ -45,7 +46,7 @@ func (u *ReclaimObject) Do(ctx context.Context, owner kernel.OwnerID, id domain.
 			return err
 		}
 		if stage == StageDraft {
-			return u.reclaimDraft(s, owner, &o, &v, &act)
+			return u.reclaimDraft(tx, s, owner, &o, &v, &act)
 		}
 		// A released object belongs to its released item, which waits out
 		// ReadGrace; the pending item leaves it alone.
@@ -101,13 +102,14 @@ func (u *ReclaimObject) Do(ctx context.Context, owner kernel.OwnerID, id domain.
 	if err := u.blobs.Delete(ctx, o.Key()); err != nil {
 		return time.Time{}, err
 	}
+	u.cfg.invalidateURL(owner, o.Key())
 	err = u.tx.do(ctx, func(s Store) error {
 		return s.Apply(Changes{DropObjects: []ObjectRef{{Owner: owner, ID: id, Expected: v}}})
 	})
 	return time.Time{}, err
 }
 
-func (u *ReclaimObject) reclaimDraft(s Store, owner kernel.OwnerID, o *domain.Object, v *Version, act *domain.ReclaimAction) error {
+func (u *ReclaimObject) reclaimDraft(tx store.Tx, s Store, owner kernel.OwnerID, o *domain.Object, v *Version, act *domain.ReclaimAction) error {
 	if o.State() != domain.Committed || o.Use() != domain.UseAttachment {
 		*act = domain.ReclaimAction{Kind: domain.Keep}
 		return nil
@@ -147,6 +149,8 @@ func (u *ReclaimObject) reclaimDraft(s Store, owner kernel.OwnerID, o *domain.Ob
 	}); err != nil {
 		return err
 	}
+	key := o.Key()
+	tx.OnCommit(func() { u.cfg.invalidateURL(owner, key) })
 	*act = domain.ReclaimAction{Kind: domain.Keep}
 	return nil
 }

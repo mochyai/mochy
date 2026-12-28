@@ -82,15 +82,23 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
         remaining = [...WAITING_PHRASES]
         for (let i = remaining.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1))
-          ;[remaining[i], remaining[j]] = [remaining[j]!, remaining[i]!]
+          const a = remaining[i]
+          const b = remaining[j]
+          if (a !== undefined && b !== undefined) {
+            remaining[i] = b
+            remaining[j] = a
+          }
         }
         // Keep the boundary between shuffled rounds free of immediate repeats.
         const last = remaining.length - 1
-        if (remaining[last] === waitingPhrase.value) {
-          ;[remaining[0], remaining[last]] = [remaining[last]!, remaining[0]!]
+        const firstVal = remaining[0]
+        const lastVal = remaining[last]
+        if (lastVal === waitingPhrase.value && firstVal !== undefined && lastVal !== undefined) {
+          remaining[0] = lastVal
+          remaining[last] = firstVal
         }
       }
-      waitingPhrase.value = remaining.pop()!
+      waitingPhrase.value = remaining.pop() ?? waitingPhrase.value
     },
     { immediate: true }
   )

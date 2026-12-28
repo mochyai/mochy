@@ -255,6 +255,10 @@ type panicTreesFS struct {
 	treesFS
 }
 
+func (p panicTreesFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{Archiver: p, Extractor: p}, nil
+}
+
 func (p panicTreesFS) Extract(context.Context, execenv.Target, io.Reader) error {
 	panic("boom in extract")
 }
@@ -328,10 +332,11 @@ type panicMemWorld struct {
 	fs panicTreesFS
 }
 
-func (w panicMemWorld) Capabilities() execenv.Capabilities { return execenv.Capabilities{FS: true} }
-func (w panicMemWorld) FS() execenv.FS                     { return w.fs }
-func (w panicMemWorld) Process() execenv.Process           { return nil }
-func (w panicMemWorld) Ref() execenv.Ref                   { return execenv.Ref{} }
+func (w panicMemWorld) Capabilities() execenv.Capabilities               { return execenv.Capabilities{FS: true} }
+func (w panicMemWorld) FS() execenv.FS                                   { return w.fs }
+func (w panicMemWorld) Process() execenv.Process                         { return nil }
+func (w panicMemWorld) Browser(context.Context) (execenv.Browser, error) { return nil, nil }
+func (w panicMemWorld) Ref() execenv.Ref                                 { return execenv.Ref{} }
 
 func TestReadAttachmentSuggestsCloudPullOnlyWhenAvailable(t *testing.T) {
 	t.Parallel()

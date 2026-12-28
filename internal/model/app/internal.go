@@ -4,26 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 
-	"github.com/cloudwego/eino/adk"
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 // InternalMaxIterations bounds an internal agent run's model rounds so
 // background maintenance cannot loop forever.
 const InternalMaxIterations = 200
 
-// ADKMaxIterations maps a round limit (where <= 0 means unbounded) to eino
-// ADK's ChatModelAgentConfig.MaxIterations, which treats <= 0 as a silent 20-round
-// default.
-func ADKMaxIterations(limit int) int {
-	if limit <= 0 {
-		return math.MaxInt
-	}
-	return limit
-}
+// ErrExceedMaxIterations is returned when a non-direct internal run reaches
+// InternalMaxIterations without completing. Its message matches the session
+// loop's budget cause check.
+var ErrExceedMaxIterations = errors.New("exceeds max iterations")
 
 // InternalRun is a model run outside any conversation: the system's own
 // work on an owner's behalf, with exactly the instruction, tools and
@@ -32,9 +24,8 @@ func ADKMaxIterations(limit int) int {
 // names it in usage; Spec.Lease fences its usage rows.
 type InternalRun struct {
 	Spec        CallSpec
-	Name        string
 	Instruction string
-	Tools       []einotool.BaseTool
+	Tools       []llm.BaseTool
 	// Direct makes one model call instead of an agent loop; it takes no
 	// tools.
 	Direct bool
@@ -46,7 +37,7 @@ var ErrDirectWithTools = errors.New("model: a direct internal call takes no tool
 // RunInternal runs r on the owner's model route, with the candidate order,
 // retries, failover and usage of a run's call, and returns the reply
 // messages. When it returns, no tool of the run is still executing.
-func (rt *Router) RunInternal(ctx context.Context, messages []*schema.Message, r InternalRun) ([]*schema.Message, error) {
+func (rt *Router) RunInternal(ctx context.Context, messages []*llm.Message, r InternalRun) ([]*llm.Message, error) {
 	if r.Direct && len(r.Tools) > 0 {
 		return nil, ErrDirectWithTools
 	}
@@ -57,57 +48,131 @@ func (rt *Router) RunInternal(ctx context.Context, messages []*schema.Message, r
 	if b.Release != nil {
 		defer b.Release()
 	}
+
+	// Never mutate the caller's slice.
+	conv := make([]*llm.Message, 0, len(messages)+1)
+	if r.Instruction != "" {
+		conv = append(conv, llm.SystemMessage(r.Instruction))
+	}
+	conv = append(conv, messages...)
+
+	var cur llm.BaseChatModel = b.Model
+	var byName map[string]llm.InvokableTool
+	if !r.Direct && len(r.Tools) > 0 {
+		infos := make([]*llm.ToolInfo, 0, len(r.Tools))
+		byName = make(map[string]llm.InvokableTool, len(r.Tools))
+		for _, t := range r.Tools {
+			if t == nil {
+				return nil, errors.New("model: internal run received nil tool")
+			}
+			info, err := t.Info(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("tool info: %w", err)
+			}
+			if info == nil || info.Name == "" {
+				return nil, errors.New("model: internal run tool has no name")
+			}
+			if _, dup := byName[info.Name]; dup {
+				return nil, fmt.Errorf("model: duplicate internal tool %q", info.Name)
+			}
+			inv, ok := t.(llm.InvokableTool)
+			if !ok {
+				return nil, fmt.Errorf("model: internal tool %q is not invokable", info.Name)
+			}
+			infos = append(infos, info)
+			byName[info.Name] = inv
+		}
+		bound, err := b.Model.WithTools(infos)
+		if err != nil {
+			return nil, fmt.Errorf("bind internal tools: %w", err)
+		}
+		cur = bound
+	}
+
 	limit := InternalMaxIterations
 	if r.Direct {
 		limit = 1
 	}
-	cfg := &adk.ChatModelAgentConfig{Name: r.Name, Description: r.Name, Instruction: r.Instruction, Model: b.Model,
-		ModelFailoverConfig: b.Failover, MaxIterations: ADKMaxIterations(limit)}
-	if !r.Direct {
-		cfg.ToolsConfig.Tools = r.Tools
-	}
-	ag, err := adk.NewChatModelAgent(ctx, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("build internal agent: %w", err)
-	}
-	run, cancel := context.WithCancel(ctx)
-	defer cancel()
-	it := adk.NewRunner(run, adk.RunnerConfig{Agent: ag}).Run(run, messages)
-	var out []*schema.Message
-	var failed error
-	for {
-		ev, ok := it.Next()
-		if !ok {
-			break
+	var out []*llm.Message
+	for iter := 0; ; iter++ {
+		if iter >= limit {
+			return nil, ErrExceedMaxIterations
 		}
-		if failed != nil {
-			continue // drain: the producer exits only once its tools have
-		}
-		if ev.Err != nil {
-			failed = ev.Err
-			cancel()
-			continue
-		}
-		if ev.Output == nil || ev.Output.MessageOutput == nil {
-			continue
-		}
-		m, err := ev.Output.MessageOutput.GetMessage()
-		var again *adk.WillRetryError
-		if errors.As(err, &again) {
-			continue
-		}
+		msg, nextCur, err := generateWithFailover(ctx, cur, b.Failover, conv)
 		if err != nil {
-			failed = err
-			cancel()
-			continue
+			return nil, err
 		}
-		out = append(out, m)
+		cur = nextCur
+		if msg == nil {
+			return nil, errors.New("model: internal run returned no reply")
+		}
+		out = append(out, msg)
+		if r.Direct || len(msg.ToolCalls) == 0 {
+			return out, nil
+		}
+		// Stop before executing dead-end tools whose output no model round will see.
+		if iter+1 >= limit {
+			return nil, ErrExceedMaxIterations
+		}
+		conv = append(conv, msg)
+		for _, tc := range msg.ToolCalls {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			tool, ok := byName[tc.Function.Name]
+			if !ok {
+				return nil, fmt.Errorf("model: unknown internal tool %q", tc.Function.Name)
+			}
+			res, err := invokeInternalTool(ctx, tc.Function.Name, tool, tc.Function.Arguments)
+			if err != nil {
+				return nil, err
+			}
+			tm := llm.ToolMessage(res, tc.ID, llm.WithToolName(tc.Function.Name))
+			conv = append(conv, tm)
+			out = append(out, tm)
+		}
 	}
-	if failed != nil {
-		return nil, failed
+}
+
+func generateWithFailover(ctx context.Context, cur llm.BaseChatModel, f *ModelFailover, msgs []*llm.Message) (*llm.Message, llm.BaseChatModel, error) {
+	var failovers uint
+	for {
+		msg, err := generateSafe(ctx, cur, msgs)
+		if err == nil {
+			return msg, cur, nil
+		}
+		if ctx.Err() != nil {
+			return nil, cur, err
+		}
+		if f == nil || f.ShouldFailover == nil || f.Next == nil || !f.ShouldFailover(ctx, msg, err) {
+			return nil, cur, err
+		}
+		failovers++
+		next, ferr := f.Next(ctx, failovers, err)
+		if ferr != nil {
+			return nil, cur, ferr
+		}
+		if next == nil {
+			return nil, cur, fmt.Errorf("model: failover returned nil model at attempt %d", failovers)
+		}
+		cur = next
 	}
-	if len(out) == 0 {
-		return nil, errors.New("model: internal run returned no reply")
-	}
-	return out, nil
+}
+
+func generateSafe(ctx context.Context, cur llm.BaseChatModel, msgs []*llm.Message) (msg *llm.Message, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("model: adapter panicked: %v", p)
+		}
+	}()
+	return cur.Generate(ctx, msgs)
+}
+
+func invokeInternalTool(ctx context.Context, name string, t llm.InvokableTool, args string) (res string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("model: internal tool %q panicked: %v", name, p)
+		}
+	}()
+	return t.InvokableRun(ctx, args)
 }

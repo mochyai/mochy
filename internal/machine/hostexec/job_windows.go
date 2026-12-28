@@ -128,7 +128,7 @@ func startGroup(cmd *exec.Cmd) (group, error) {
 	return group(job), err
 }
 
-func (g group) signal(stop) { _ = windows.TerminateJobObject(windows.Handle(g), killCode) }
+func (g group) signal(stop) { _ = windows.TerminateJobObject(windows.Handle(g), killCode) } // best-effort kill; job may already be gone
 
 func (g group) close() { _ = windows.CloseHandle(windows.Handle(g)) }
 

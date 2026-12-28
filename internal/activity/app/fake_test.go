@@ -162,6 +162,30 @@ func (f fakeTrees) Lock(_ context.Context, o kernel.OwnerID, t kernel.TreeID) (b
 	return ok, nil
 }
 
+func (f fakeTrees) LockForFold(ctx context.Context, o kernel.OwnerID, t kernel.TreeID, _ bool) (bool, error) {
+	return f.Lock(ctx, o, t)
+}
+
+func (f fakeTrees) CommitFold(ctx context.Context, o kernel.OwnerID, t kernel.TreeID, cs []domain.Change, drop bool) error {
+	er := fakeEntries(f)
+	for _, c := range cs {
+		if c.Removed {
+			if err := er.Remove(ctx, o, c.Entry.Branch); err != nil {
+				return err
+			}
+		} else {
+			if err := er.Put(ctx, c.Entry); err != nil {
+				return err
+			}
+		}
+	}
+	if drop {
+		return f.Drop(ctx, o, t)
+	}
+	_, err := f.Bump(ctx, o, t)
+	return err
+}
+
 func (f fakeTrees) Drop(_ context.Context, o kernel.OwnerID, t kernel.TreeID) error {
 	delete(f.s.trees, treeKey{o, t})
 	return nil

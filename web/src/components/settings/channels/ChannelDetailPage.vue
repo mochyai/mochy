@@ -35,22 +35,22 @@
       <!-- A model in the list opens its page; one that is not is only named. -->
       <div class="ms-rows">
         <component
-          :is="catalog.getModelById(id) ? 'button' : 'div'"
-          v-for="id in official.models"
-          :key="id"
-          :type="catalog.getModelById(id) ? 'button' : undefined"
+          :is="catalog.getModelById(modelId) ? 'button' : 'div'"
+          v-for="modelId in official.models"
+          :key="modelId"
+          :type="catalog.getModelById(modelId) ? 'button' : undefined"
           class="ms-row"
-          @click="catalog.getModelById(id) && openModel(id)"
+          @click="catalog.getModelById(modelId) && openModel(modelId)"
         >
-          <AgentAvatar :model-id="id" size="md" :mark="false" />
+          <AgentAvatar :model-id="modelId" size="md" :mark="false" />
           <span class="ms-row-main">
             <span class="ms-row-title"
-              ><span>{{ id }}</span></span
+              ><span>{{ modelId }}</span></span
             >
-            <LinkedModel :name="modelName(id)" />
+            <LinkedModel :name="modelName(modelId)" />
           </span>
           <ChevronRight
-            v-if="catalog.getModelById(id)"
+            v-if="catalog.getModelById(modelId)"
             :size="16"
             class="ms-chevron"
             aria-hidden="true"
@@ -253,7 +253,7 @@ import { computed, onMounted, onScopeDispose, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertCircle, Check, ChevronRight, Plus, RefreshCw, Trash2 } from '@/shared/icons'
 import MotionList from '@/shared/ui/MotionList.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import {
   bindingKey,
   officialChannelExhausted,
@@ -269,6 +269,7 @@ import { confirmAction } from '../ui/confirm'
 import BalanceCard from '../ui/BalanceCard.vue'
 import ChannelAvatar from '../ui/ChannelAvatar.vue'
 import { useJustAdded } from '../ui/useJustCreated'
+import { useSettingsDraft } from '@/features/settings/useSettingsDraft'
 import SaveBar from '../ui/SaveBar.vue'
 import { useSettingsNav } from '../useSettingsNav'
 import { useUnsavedGuard } from '../useUnsavedGuard'
@@ -320,7 +321,8 @@ const blocked = computed(() =>
   provider.value ? channelBlocked(provider.value, machineStore.machines, machineStore.loaded) : ''
 )
 const heroStatus = computed(() => {
-  const p = provider.value!
+  const p = provider.value
+  if (!p) return ''
   if (!p.enabled) return '未启用'
   if (blocked.value) return `${blocked.value} · 将被跳过`
   if (p.executionMode === 'server') return '已启用 · 由服务器发送'
@@ -401,31 +403,30 @@ const closeBinding = () => {
 }
 
 // --- The form: its fields wait for the save bar ---
-const draft = ref<ChannelDraft>(provider.value ? draftOf(provider.value) : ({} as ChannelDraft))
-const saved = ref(JSON.stringify(draft.value))
-const saveError = ref('')
+// The channel loads late, or changes elsewhere: the form follows it while nothing is typed.
+const {
+  draft,
+  dirty,
+  error: saveError,
+  done: gone,
+  hasUnsavedChanges,
+  reset,
+} = useSettingsDraft<ChannelDraft>({
+  initial: () => (provider.value ? draftOf(provider.value) : ({} as ChannelDraft)),
+  canBeDirty: () => !!provider.value,
+  syncWhen: provider,
+  requireTruthySync: true,
+})
 const routingProblem = computed(() =>
   draft.value.routingPolicy ? routingPolicyProblem(draft.value.routingPolicy) : ''
 )
-const reset = () => {
-  if (!provider.value) return
-  draft.value = draftOf(provider.value)
-  saved.value = JSON.stringify(draft.value)
-  saveError.value = ''
-}
-const dirty = computed(() => !!provider.value && JSON.stringify(draft.value) !== saved.value)
-// The channel loads late, or changes elsewhere: the form follows it while nothing is typed.
-watch(provider, (p, before) => {
-  if (p && (!before || !dirty.value)) reset()
-})
-const gone = ref(false)
-useUnsavedGuard(() => !gone.value && dirty.value)
+useUnsavedGuard(() => hasUnsavedChanges.value)
 
 const saving = ref(false)
-watch(draft, () => (saveError.value = ''), { deep: true })
 
 const save = async () => {
-  const p = provider.value!
+  const p = provider.value
+  if (!p) return
   const d = draft.value
   const problem = draftProblem(d)
   if (problem) return (saveError.value = problem)
@@ -457,7 +458,8 @@ const save = async () => {
 const switching = ref(false)
 const actionError = ref('')
 const toggle = async (field: 'enabled' | 'inlineImages') => {
-  const p = provider.value!
+  const p = provider.value
+  if (!p) return
   actionError.value = ''
   switching.value = true
   try {
@@ -471,7 +473,8 @@ const toggle = async (field: 'enabled' | 'inlineImages') => {
 }
 
 const remove = async () => {
-  const p = provider.value!
+  const p = provider.value
+  if (!p) return
   const ok = await confirmAction({
     title: `删除「${p.name}」？`,
     body: `将同时删除其 API Key 及 ${p.bindings.length} 个模型配置，模型本身不受影响。`,

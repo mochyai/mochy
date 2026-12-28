@@ -78,7 +78,7 @@ func TestBindingFormat(t *testing.T) {
 		if err := m.Bind(ModelBinding{Channel: "p", Upstream: "u", Formats: c.subset}, alice); err != nil {
 			t.Fatal(err)
 		}
-		r, err := ResolveCandidates(m, map[ChannelID]*Channel{"p": ch}, ready, "alice", "")
+		r, err := resolveCandidates(m, map[ChannelID]*Channel{"p": ch}, ready, "alice", "")
 		if err != nil || r.Candidates[0].Format != c.want {
 			t.Fatalf("subset %v: %+v %v", c.subset.Formats(), r.Candidates, err)
 		}
@@ -98,7 +98,7 @@ func TestHopReasons(t *testing.T) {
 	chans := map[ChannelID]*Channel{"p": keyless, "q": machine}
 	m := boundModel(t, BindingRef{"p", "u"}, BindingRef{"q", "u"})
 	ready := map[Location]Readiness{server: {Ready: true}, mach: {Skip: SkipMachineUnavailable}}
-	_, err := ResolveCandidates(m, chans, ready, "alice", "")
+	_, err := resolveCandidates(m, chans, ready, "alice", "")
 	var nr *NoReadyError
 	if !errors.As(err, &nr) {
 		t.Fatalf("err = %v", err)

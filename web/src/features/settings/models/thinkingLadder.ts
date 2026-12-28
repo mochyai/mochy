@@ -67,8 +67,10 @@ export const insertAt = <T>(list: readonly T[], index: number, item: T) => [
 /** The list without the item at index. */
 export const removeAt = <T>(list: readonly T[], index: number) => list.filter((_, i) => i !== index)
 /** The list with the item at from moved to to. */
-export const moveItem = <T>(list: readonly T[], from: number, to: number) =>
-  insertAt(removeAt(list, from), to, list[from]!)
+export const moveItem = <T>(list: readonly T[], from: number, to: number) => {
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length) return [...list]
+  return insertAt(removeAt(list, from), to, list[from] as T)
+}
 
 /** Where a level moved toward `to` lands: off stays first and nothing passes it. */
 export const moveTarget = (ladder: readonly string[], from: number, to: number) =>

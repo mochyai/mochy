@@ -169,7 +169,9 @@ const mapBranch = (item: NativeItemJSON): BranchActivity => {
     has_unread: item.has_unread,
     active_run: mapRun(item.active_run, sessionId),
     latest_run: mapRun(item.latest_run, sessionId),
-    unread_runs: (item.unread_runs ?? []).map((run) => mapRun(run, sessionId)!),
+    unread_runs: (item.unread_runs ?? [])
+      .map((run) => mapRun(run, sessionId))
+      .filter((run): run is ActivityRun => run !== undefined),
   }
 }
 
@@ -299,6 +301,8 @@ export async function streamActivity(
       signal,
       retryCount: 0,
       timeoutMs: 0,
+      // Activity feed runs its own visibility-aware silence timer (useConversationActivity).
+      idleTimeoutMs: 0,
       onUnauthorized: notifyUnauthorized,
       onChunk: alive,
       onMessage: (message) => {

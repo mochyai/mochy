@@ -28,6 +28,17 @@ func newInventory(t *testing.T) *inventory {
 	return &inventory{Provisioner: fake.NewBackend(t.TempDir()).New(), worlds: map[string]execenv.Description{}, stops: map[string]bool{}}
 }
 
+func (p *inventory) driver() execenv.Driver {
+	return execenv.Driver{
+		Provisioner:   p,
+		Inventory:     p,
+		Suspender:     p,
+		VolumeCleaner: p,
+		Dialer:        p,
+		DaemonInfo:    p,
+	}
+}
+
 func (p *inventory) Ensure(ctx context.Context, key execenv.WorldKey, spec execenv.Spec) (execenv.Ref, error) {
 	ref, err := p.Provisioner.Ensure(ctx, key, spec)
 	if err != nil {
@@ -116,7 +127,7 @@ func newSandboxHarness(t *testing.T, auth bool) *sandboxHarness {
 	inv := newInventory(t)
 	r := Repos{Branches: h.branches, Trees: &memTrees{granted: map[kernel.TreeID]bool{}}, Defaults: h.defaults}
 	plan := SandboxPlan{Provider: fake.ProviderID, Auth: auth}
-	w := Worlds{MachineProvider: h.worlds, fake.ProviderID: inv}
+	w := Worlds{MachineProvider: execenv.Driver{Provisioner: h.worlds}, fake.ProviderID: inv.driver()}
 	var err error
 	if h.resolve, err = NewResolveWorld(r, w, plan, h.machines, h.status, h.clock); err != nil {
 		t.Fatal(err)

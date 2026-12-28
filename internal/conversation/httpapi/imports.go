@@ -13,6 +13,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/conversation/app"
 	"github.com/mochyai/mochy/internal/conversation/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/msg"
 )
 
@@ -99,7 +100,7 @@ func (h *handler) importConversations(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &tooLarge) {
 			code = http.StatusRequestEntityTooLarge
 		}
-		writeJSON(w, code, map[string]string{"code": "invalid_import_request", "error": err.Error()})
+		httpkit.WriteError(w, code, "invalid_import_request", err.Error())
 		return
 	}
 	resp := importBatchResponse{Results: make([]importResultJSON, len(req.Conversations))}
@@ -118,15 +119,12 @@ func (h *handler) importConversations(w http.ResponseWriter, r *http.Request) {
 			return app.ImportItem{Key: c.IdempotencyKey, ImportContent: ic}, err
 		})
 		if errors.Is(err, app.ErrImportRateLimited) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{
-				"code":  "rate_limited",
-				"error": "conversation import rate limit exceeded",
-			})
+			httpkit.WriteError(w, http.StatusTooManyRequests, "rate_limited", "conversation import rate limit exceeded")
 			return
 		}
 		if err != nil {
 			h.log.ErrorContext(r.Context(), "conversation/httpapi: import failed", "source", req.Source, "err", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": importCodeInternal, "error": importInternalText})
+			httpkit.WriteError(w, http.StatusInternalServerError, importCodeInternal, importInternalText)
 			return
 		}
 		for j, res := range rs {

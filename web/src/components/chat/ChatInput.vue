@@ -57,6 +57,8 @@ const emit = defineEmits<{
 const input = ref('')
 // Rows above and below the text open and close on the layout spring, like a turn.
 const flow = useFlowEnterMotion({ clip: true })
+const uploadLabel = computed(() => (props.allowAnyFile ? '上传文件或图片' : '上传图片'))
+
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 // iOS pans even a fixed app while revealing a natively focused input, before
 // visualViewport reports the new geometry. Focus within the original tap with
@@ -622,10 +624,11 @@ defineExpose({
               : 'bg-fill-1 text-ink-2 hover:bg-fill-2'
           )
         "
-        :title="allowAnyFile ? '上传文件或图片' : '上传图片'"
+        :title="uploadLabel"
+        :aria-label="uploadLabel"
         @click="openImagePicker"
       >
-        <ImagePlus class="w-4 h-4" />
+        <ImagePlus class="w-4 h-4" aria-hidden="true" />
       </button>
 
       <!-- enterkeyhint=send:iOS 第三方输入法据此把回车键显示为"发送",长按才给"换行"

@@ -10,8 +10,8 @@ import (
 
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	runapp "github.com/mochyai/mochy/internal/run/app"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // Ports TestQuestionRegistry_AnswerTimeoutRaceHasOneWinner and

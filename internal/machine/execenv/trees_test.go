@@ -187,10 +187,11 @@ func TestExtractInproc(t *testing.T) {
 	} {
 		t.Run("500_small/"+tc.name, func(t *testing.T) {
 			env := startInprocTreeEnv(t, tc.maxMsg, nil)
-			trees, ok := env.world.FS().(execenv.Trees)
-			if !ok {
-				t.Fatal("1.2 world FS does not implement execenv.Trees")
+			ext, err := env.world.FS().Extensions(t.Context())
+			if err != nil || ext.Extractor == nil {
+				t.Fatalf("1.2 world FS.Extensions = (%+v, %v), want Extractor", ext, err)
 			}
+			trees := ext.Extractor
 			dir, err := env.world.FS().Resolve(t.Context(), "pull500")
 			if err != nil {
 				t.Fatal(err)
@@ -221,7 +222,11 @@ func TestExtractInproc(t *testing.T) {
 
 		t.Run("25m_single/"+tc.name, func(t *testing.T) {
 			env := startInprocTreeEnv(t, tc.maxMsg, nil)
-			trees := env.world.FS().(execenv.Trees)
+			ext, err := env.world.FS().Extensions(t.Context())
+			if err != nil || ext.Extractor == nil {
+				t.Fatalf("1.2 world FS.Extensions = (%+v, %v), want Extractor", ext, err)
+			}
+			trees := ext.Extractor
 			dir, err := env.world.FS().Resolve(t.Context(), "large")
 			if err != nil {
 				t.Fatal(err)
@@ -253,22 +258,14 @@ func TestExtractInproc(t *testing.T) {
 
 func TestExtractEdgeCasesAndProtocolGating(t *testing.T) {
 	env := startInprocTreeEnv(t, 32<<20, nil)
-	trees, ok := env.world.FS().(execenv.Trees)
-	if !ok {
-		t.Fatal("1.2 world FS does not implement execenv.Trees")
+	ext, err := env.world.FS().Extensions(t.Context())
+	if err != nil || ext.Extractor == nil {
+		t.Fatalf("1.2 world FS.Extensions = (%+v, %v), want Extractor", ext, err)
 	}
-
-	// Archive must return ErrUnsupported.
-	rootTarget, err := env.world.FS().Resolve(t.Context(), ".")
-	if err != nil {
-		t.Fatal(err)
+	if ext.Archiver != nil {
+		t.Fatal("machine world FS unexpectedly exposes Archiver")
 	}
-	if rc, err := trees.Archive(t.Context(), rootTarget); !errors.Is(err, execenv.ErrUnsupported) {
-		if rc != nil {
-			rc.Close()
-		}
-		t.Fatalf("Archive err = %v, want ErrUnsupported", err)
-	}
+	trees := ext.Extractor
 
 	// Empty tar creates target directory t.
 	emptyDir, err := env.world.FS().Resolve(t.Context(), "empty-tree/sub")
@@ -316,11 +313,11 @@ func TestExtractEdgeCasesAndProtocolGating(t *testing.T) {
 		}
 	}
 
-	// Negotiated protocol 1.1 must not expose execenv.Trees.
+	// Negotiated protocol 1.1 must not expose Extractor.
 	v11 := domain.ProtoWalk
 	env11 := startInprocTreeEnv(t, 32<<20, &v11)
-	if _, ok := env11.world.FS().(execenv.Trees); ok {
-		t.Fatal("1.1 world FS unexpectedly implements execenv.Trees")
+	if ext11, err := env11.world.FS().Extensions(t.Context()); err != nil || ext11.Extractor != nil || ext11.Archiver != nil {
+		t.Fatalf("1.1 world FS.Extensions = (%+v, %v), want nil Extractor/Archiver", ext11, err)
 	}
 
 	if runtime.GOOS == "windows" {
@@ -373,29 +370,28 @@ func TestExtractEdgeCasesAndProtocolGating(t *testing.T) {
 }
 
 func TestBulkFSReadFilesAndProtocolGating(t *testing.T) {
-	// 1.1 daemon gets neither Trees nor BatchReader; 1.2 gets Trees only; 1.3 gets both.
+	// 1.1 daemon gets neither Extractor nor BatchReader; 1.2 gets Extractor only; 1.3 gets both.
 	v11 := domain.ProtoWalk
 	env11 := startInprocTreeEnv(t, 32<<20, &v11)
-	if _, ok := env11.world.FS().(execenv.BatchReader); ok {
-		t.Fatal("1.1 world FS unexpectedly implements execenv.BatchReader")
+	if ext11, err := env11.world.FS().Extensions(t.Context()); err != nil || ext11.Extractor != nil || ext11.BatchReader != nil {
+		t.Fatalf("1.1 world FS.Extensions = (%+v, %v)", ext11, err)
 	}
 	v12 := domain.ProtoPut
 	env12 := startInprocTreeEnv(t, 32<<20, &v12)
-	if _, ok := env12.world.FS().(execenv.Trees); !ok {
-		t.Fatal("1.2 world FS does not implement execenv.Trees")
+	ext12, err := env12.world.FS().Extensions(t.Context())
+	if err != nil || ext12.Extractor == nil {
+		t.Fatalf("1.2 world FS.Extensions = (%+v, %v), want Extractor", ext12, err)
 	}
-	if _, ok := env12.world.FS().(execenv.BatchReader); ok {
-		t.Fatal("1.2 world FS unexpectedly implements execenv.BatchReader")
+	if ext12.Archiver != nil || ext12.BatchReader != nil {
+		t.Fatalf("1.2 world FS.Extensions = %+v, want nil Archiver/BatchReader", ext12)
 	}
 
 	env := startInprocTreeEnv(t, 32<<20, nil)
-	if _, ok := env.world.FS().(execenv.Trees); !ok {
-		t.Fatal("1.3 world FS does not implement execenv.Trees")
+	ext13, err := env.world.FS().Extensions(t.Context())
+	if err != nil || ext13.Extractor == nil || ext13.BatchReader == nil || ext13.Archiver != nil {
+		t.Fatalf("1.3 world FS.Extensions = (%+v, %v), want Extractor+BatchReader without Archiver", ext13, err)
 	}
-	br, ok := env.world.FS().(execenv.BatchReader)
-	if !ok {
-		t.Fatal("1.3 world FS does not implement execenv.BatchReader")
-	}
+	br := ext13.BatchReader
 
 	// Empty slice returns nil without any RPC.
 	if got, err := br.ReadFiles(t.Context(), nil); err != nil || got != nil || env.gets.Load() != 0 {
@@ -499,11 +495,11 @@ func TestBulkFSReadFilesMalformedReplies(t *testing.T) {
 			s.proto = domain.ProtoGet
 			s.once(domain.OpFSGet, body(tc.raw))
 			w := s.world(t)
-			br, ok := w.FS().(execenv.BatchReader)
-			if !ok {
-				t.Fatal("1.3 scripted world FS does not implement execenv.BatchReader")
+			ext, err := w.FS().Extensions(t.Context())
+			if err != nil || ext.BatchReader == nil {
+				t.Fatalf("1.3 scripted world FS.Extensions = (%+v, %v), want BatchReader", ext, err)
 			}
-			got, err := br.ReadFiles(t.Context(), targets)
+			got, err := ext.BatchReader.ReadFiles(t.Context(), targets)
 			if err == nil || got != nil {
 				t.Fatalf("ReadFiles(%s) = (%v, %v), want error", tc.name, got, err)
 			}
@@ -519,8 +515,11 @@ func TestBulkFSReadFilesMalformedReplies(t *testing.T) {
 		s.proto = domain.ProtoGet
 		s.once(domain.OpFSGet, body(`{"err":{"code":"not_exist","msg":"missing"}}`))
 		w := s.world(t)
-		br := w.FS().(execenv.BatchReader)
-		if _, err := br.ReadFiles(t.Context(), targets); !errors.Is(err, fs.ErrNotExist) {
+		ext, err := w.FS().Extensions(t.Context())
+		if err != nil || ext.BatchReader == nil {
+			t.Fatalf("1.3 scripted world FS.Extensions = (%+v, %v), want BatchReader", ext, err)
+		}
+		if _, err := ext.BatchReader.ReadFiles(t.Context(), targets); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("refusal without newline err = %v, want fs.ErrNotExist", err)
 		}
 	})

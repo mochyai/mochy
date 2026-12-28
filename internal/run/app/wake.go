@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
@@ -149,7 +150,7 @@ func (u *Wakes) WakeOnFacts(ctx context.Context, j WakeJob, item string) error {
 			owner:      j.Owner,
 			target:     domain.ExistingBranch(j.Branch),
 			kind:       domain.KindWake,
-			key:        domain.AdmitKey("wake:" + item),
+			key:        domain.AdmitKey(fmt.Sprintf("wake:%s:%d", item, plan.headSeq)),
 			config:     &cfg,
 			wokenFor:   int64(plan.wokenFor),
 			wakeHead:   plan.headID,
@@ -221,7 +222,9 @@ func planWakeBatch(items []inboxdomain.Item) (wakePlan, bool) {
 }
 
 // planFirstTurn picks the earliest pending Turn item so a pure-image branch
-// never wakes on TaskNotices alone while still letting a queued Turn wake.
+// never wakes on TaskNotices alone while still letting a queued Turn wake
+// isolated (so admission claims that specific Turn rather than mismatching
+// a preceding TaskNotice head).
 func planFirstTurn(items []inboxdomain.Item, newest inboxdomain.Seq) (wakePlan, bool) {
 	for _, it := range items {
 		if it.Kind() == inboxdomain.Turn {
@@ -231,6 +234,7 @@ func planFirstTurn(items []inboxdomain.Item, newest inboxdomain.Seq) (wakePlan, 
 				config:   it.Config(),
 				headID:   it.ID(),
 				headSeq:  it.Seq(),
+				isolated: true,
 			}, true
 		}
 	}

@@ -15,6 +15,7 @@ import {
 import { useEventListener } from '@/shared/composables/useEventListener'
 import { useFollowHeight } from '@/shared/ui/useFollowHeight'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
+import { useContainerInspectorStore } from '@/features/container-inspector'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { useConversationMount } from './conversationMount'
 import type { DraftConfig, ToolOption, WorkMode } from '@/features/agent/sessionTypes'
@@ -35,6 +36,7 @@ const props = defineProps<{
   compacting?: boolean
   canShare: boolean
   conversationId?: string | null
+  draftKey?: string | null
   mode: WorkMode
   tools: ToolOption[]
   skills: { name: string; description: string }[]
@@ -69,12 +71,15 @@ const emit = defineEmits<{
 }>()
 
 const machines = useMachineStore()
+const containerStore = useContainerInspectorStore()
 const capabilities = useCapabilitiesStore()
 const lockOverride = () => Boolean(props.envLocked ?? props.isolated)
-const { isNew, envLocked, mounted, focusLabel, mountedCount, setLocked } = useConversationMount(
-  () => props.conversationId,
-  lockOverride
-)
+const { isNew, envLocked, mounted, mountedWorlds, focusLabel, mountedCount, setLocked } =
+  useConversationMount(
+    () => props.conversationId,
+    lockOverride,
+    () => props.draftKey
+  )
 const presetLockActive = computed(() => Boolean(props.presetLocked ?? props.presetIsolated))
 const lockBusy = ref(false)
 const lockUnavailableNotice = computed(
@@ -108,11 +113,18 @@ async function handleToggleLock() {
   }
 }
 
+const hasMultipleWorkspaces = computed(
+  () =>
+    !machines.sandboxLocked &&
+    (containerStore.persistentWorkspaces.length > 1 || mountedWorlds.value.length > 1)
+)
+
 const envTileNote = computed(() => {
   if (
     !machines.loaded ||
     machines.sandbox === null ||
     machines.choosesMount ||
+    hasMultipleWorkspaces.value ||
     machines.sandboxLocked
   )
     return undefined
@@ -161,8 +173,8 @@ const tiles = computed(() => ({
   running: {
     icon: Activity,
     label: '运行中',
-    value: props.running.length
-      ? `${props.running[0]!.title}${props.running.length > 1 ? ` 等 ${props.running.length} 个` : ''}`
+    value: props.running[0]
+      ? `${props.running[0].title}${props.running.length > 1 ? ` 等 ${props.running.length} 个` : ''}`
       : '无',
     on: props.running.length > 0,
     lamp: props.running.length ? ('run' as const) : undefined,
@@ -195,6 +207,7 @@ const tiles = computed(() => ({
 const sectionProps = computed(() => ({
   draft: props.draft,
   conversationId: props.conversationId,
+  draftKey: props.draftKey,
   tools: props.tools,
   skills: props.skills,
   usage: props.usage,
@@ -256,6 +269,21 @@ watch(quickIdle, (idle) => {
     page.value = null
   }
 })
+
+watch(
+  [() => props.open, () => capabilities.sandboxes.length],
+  ([open, sandboxCount]) => {
+    if (
+      open &&
+      sandboxCount > 0 &&
+      !containerStore.containers.length &&
+      !containerStore.isLoading
+    ) {
+      void containerStore.loadContainers()
+    }
+  },
+  { immediate: true }
+)
 
 watch(
   () => props.open,

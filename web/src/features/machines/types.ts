@@ -87,3 +87,5 @@ export interface DefaultMachineResponse {
   sandbox?: boolean
   sandbox_locked?: boolean
 }
+
+export type { InitialTreeEnvironment, ServerEnvironmentFocus } from '@/shared/types/environment'

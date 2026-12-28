@@ -312,19 +312,19 @@ watch(
     const list = listElement.value
     if (!list || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const version = ++reorderVersion
-    const positions = new Map(
-      Array.from(list.querySelectorAll<HTMLElement>('[data-flip-key]'), (row) => [
-        row.dataset.flipKey!,
-        row.getBoundingClientRect().top,
-      ])
-    )
+    const positions = new Map<string, number>()
+    for (const row of list.querySelectorAll<HTMLElement>('[data-flip-key]')) {
+      const key = row.dataset.flipKey
+      if (key !== undefined) positions.set(key, row.getBoundingClientRect().top)
+    }
     const plates = platesOnScreen()
     await nextTick()
     if (version !== reorderVersion || listElement.value !== list) return
     glidePlates(plates)
     const mountedIds = new Set<string>()
     for (const row of list.querySelectorAll<HTMLElement>('[data-flip-key]')) {
-      const key = row.dataset.flipKey!
+      const key = row.dataset.flipKey
+      if (key === undefined) continue
       mountedIds.add(key)
       const previousTop = positions.get(key)
       // Scrolled into the window by the reorder: nothing to glide from.
@@ -499,20 +499,22 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
         </h2>
         <button
           v-if="collapsible && !collapsed"
+          type="button"
           class="sidebar-toggle absolute"
           title="隐藏列表"
           aria-label="隐藏列表"
           @click="emit('hide')"
         >
-          <PanelLeft />
+          <PanelLeft aria-hidden="true" />
         </button>
         <button
+          type="button"
           class="sidebar-create absolute"
           title="新建对话"
           aria-label="新建对话"
           @click="emit('create')"
         >
-          <Plus />
+          <Plus aria-hidden="true" />
         </button>
       </div>
       <div class="sidebar-search relative">
@@ -526,9 +528,16 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
           :inert="collapsed || undefined"
           class="sidebar-search-input surface-input w-full h-full pl-9 pr-4 py-2 rounded-md text-sm placeholder:text-ink-3"
         />
-        <button v-if="collapsed" class="absolute inset-0 rounded-md hover:bg-fill-1" title="搜索" />
+        <button
+          v-if="collapsed"
+          type="button"
+          class="absolute inset-0 rounded-md hover:bg-fill-1"
+          title="搜索"
+          aria-label="搜索"
+        />
         <Search
           class="sidebar-search-icon absolute top-1/2 -translate-y-1/2 w-4 h-4 text-ink-3 pointer-events-none"
+          aria-hidden="true"
         />
       </div>
     </div>

@@ -6,10 +6,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
-	einotool "github.com/cloudwego/eino/components/tool"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/tools/app"
 )
@@ -17,15 +14,15 @@ import (
 // optional is a tool whose parameters are all optional.
 type optional struct{}
 
-func (optional) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: "Optional", Desc: "all optional"}, nil
+func (optional) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: "Optional", Desc: "all optional"}, nil
 }
 
 func (optional) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes, Group: app.GroupTodo}
 }
 
-func (optional) InvokableRun(_ context.Context, args string, _ ...einotool.Option) (string, error) {
+func (optional) InvokableRun(_ context.Context, args string, _ ...llm.ToolOption) (string, error) {
 	return "args " + args, nil
 }
 

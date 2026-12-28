@@ -357,6 +357,7 @@ onBeforeUnmount(() => {
           role="status"
         >
           <Loader2 :size="20" class="animate-spin text-ink-3" aria-hidden="true" />
+          <span class="sr-only">正在加载文件…</span>
         </div>
 
         <div
@@ -397,6 +398,7 @@ onBeforeUnmount(() => {
             :menu-open="menuEntryId === entry.id"
             @open="openEntry"
             @toggle-menu="(id) => (menuEntryId = menuEntryId === id ? null : id)"
+            @close-menu="menuEntryId = null"
             @download="handleDownloadEntry"
             @copy-path="
               (e) => {

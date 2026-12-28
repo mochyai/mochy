@@ -72,15 +72,9 @@ func newLocalRig(t *testing.T, db store.DB) *localRig {
 		}
 		return kinds(k)
 	}
-	var svc *execapp.Service
-	var es *executiondata.Store
-	terminal := map[workdomain.KindName]workapp.TerminalHook{}
-	execEnd := func(ctx context.Context, tx store.Tx, ev workdomain.AttemptEnded, lease kernel.LeaseRef) error {
-		return execworker.AttemptEnd(func() *execapp.Service { return svc }, es)(ctx, tx, ev, lease)
-	}
-	ws := workdata.New(db, workdata.Options{Kinds: specOf, Terminal: terminal, Hooks: []workapp.AttemptEndHook{execEnd}})
-	d := newFx(t, db, clk, ws, &svc, executiondata.BatchOptions{})
-	es = d.ExecStore
+	ws := workdata.New(db, workdata.Options{Kinds: specOf})
+	d := newFx(t, db, clk, ws, executiondata.BatchOptions{})
+	ws.RegisterAttemptEnd(execworker.AttemptEnd(d.Exec, d.ExecStore))
 	r := &localRig{web: gatedWeb{release: make(chan struct{})}, reg: reg,
 		proc: workapp.NewProcess(db.Process(), workapp.Options{}), awaiting: make(chan struct{}), finished: make(chan struct{})}
 	cat, err := toolsapp.RegisterTools(t.Context(), toolsapp.Deps{Clock: clk}, apptest.WebTools(nil, r.web))
@@ -93,7 +87,7 @@ func newLocalRig(t *testing.T, db store.DB) *localRig {
 		return cat.AwaitCall(ctx, sc, def, emit)
 	}
 	awaits := runapp.NewAwaits(toolsapp.NewAwaitBackground(execapp.NewToolExecs(d.Exec), await, d.Exec), d.Stores)
-	terminal[toolsapp.KindAwaitLocal] = runworker.AwaitGivenUpTerminal(awaits, nil)
+	ws.RegisterTerminal(toolsapp.KindAwaitLocal, runworker.AwaitGivenUpTerminal(awaits, nil))
 	for _, k := range runworker.Kinds(nil, nil, awaits, clk) {
 		if k.Name == toolsapp.KindAwaitLocal {
 			handle := k.Handler

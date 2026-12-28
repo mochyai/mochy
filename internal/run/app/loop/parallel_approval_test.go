@@ -8,11 +8,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -95,7 +94,7 @@ func (h approvals) answerOnSight(allow bool) {
 func (h approvals) toolResults() map[string][]string {
 	out := map[string][]string{}
 	for _, n := range h.mem.Nodes() {
-		if n.Msg.Role == schema.Tool {
+		if n.Msg.Role == llm.Tool {
 			out[n.Msg.ToolCallID] = append(out[n.Msg.ToolCallID], n.Msg.Content)
 		}
 	}
@@ -109,7 +108,7 @@ func (h approvals) toolResults() map[string][]string {
 func TestSharedApprovalResumesAfterAttemptDied(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := withApprovals(newHarness(t, turn{calls: []schema.ToolCall{
+		h := withApprovals(newHarness(t, turn{calls: []llm.ToolCall{
 			call("a", "use", `{"machine":"m1"}`), call("b", "use", `{"machine":"m1"}`)}, stop: "tool_calls"}))
 		h.tool("use", switcher, switching(h))
 		h.answerOnSight(true)
@@ -173,7 +172,7 @@ func TestParallelCallsAskOtherMachinesInTurn(t *testing.T) {
 		for _, early := range []bool{false, true} {
 			t.Run(map[bool]string{false: "answered after both asked", true: "answered while the second asks"}[early], func(t *testing.T) {
 				t.Parallel()
-				h := withApprovals(newHarness(t, turn{calls: []schema.ToolCall{
+				h := withApprovals(newHarness(t, turn{calls: []llm.ToolCall{
 					call("a", "use", `{"machine":"m1"}`), call("b", "use", `{"machine":"m2"}`)}, stop: "tool_calls"}))
 				h.tool("use", switcher, switching(h))
 				if early {
@@ -213,7 +212,7 @@ func TestParallelCallsAskInCallOrder(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		machines := []string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m16"}
-		var calls []schema.ToolCall
+		var calls []llm.ToolCall
 		for i, m := range machines {
 			calls = append(calls, call(fmt.Sprintf("c%d", i), "use", `{"machine":"`+m+`"}`))
 		}

@@ -31,14 +31,9 @@ var (
 	ErrPairingsFull = errors.New("machine: too many open pairings")
 )
 
-// Transactor opens the use cases' own transactions; store.DB is one. On
-// error everything rolls back, and topics emitted inside are delivered
-// only after the commit (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
 // Binder returns the Tx bound to tx; machine/data/sql's Store.Bind is one.
+// Use cases open their own transactions through store.Transactor; on error
+// everything rolls back and emitted topics are delivered only after commit.
 type Binder func(tx store.Tx) Tx
 
 // Tx is one transaction. Version arguments are the versions last read.

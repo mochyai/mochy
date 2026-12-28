@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cloudwego/eino/schema"
-	"github.com/eino-contrib/jsonschema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 )
 
@@ -31,7 +29,7 @@ type canonicalToolPayload struct {
 // compatVersion <= 0 is normalized to 1. ParamsJSON is encoded as canonical
 // sorted-key JSON Schema so identical tool schemas always hash identically
 // across processes, builds, and map iteration orders.
-func SnapshotOf(info *schema.ToolInfo, compatVersion int) (wire.ToolSnapshot, error) {
+func SnapshotOf(info *llm.ToolInfo, compatVersion int) (wire.ToolSnapshot, error) {
 	if info == nil || info.Name == "" {
 		return wire.ToolSnapshot{}, fmt.Errorf("%w: missing tool name", ErrInvalidSnapshot)
 	}
@@ -78,15 +76,15 @@ func SnapshotOf(info *schema.ToolInfo, compatVersion int) (wire.ToolSnapshot, er
 	}, nil
 }
 
-// ToolInfoOf reconstructs an eino *schema.ToolInfo from a frozen
-// wire.ToolSnapshot without touching any live tool catalog. Because ParamsJSON
-// stores sorted-key JSON, the resulting jsonschema.Schema preserves sorted
-// property order in its OrderedMap as well.
-func ToolInfoOf(snap wire.ToolSnapshot) (*schema.ToolInfo, error) {
+// ToolInfoOf reconstructs an *llm.ToolInfo from a frozen wire.ToolSnapshot
+// without touching any live tool catalog. Because ParamsJSON stores sorted-key
+// JSON, the resulting JSONSchema preserves sorted property order in its
+// OrderedSchemas as well.
+func ToolInfoOf(snap wire.ToolSnapshot) (*llm.ToolInfo, error) {
 	if snap.Name == "" {
 		return nil, fmt.Errorf("%w: missing tool name", ErrInvalidSnapshot)
 	}
-	out := &schema.ToolInfo{
+	out := &llm.ToolInfo{
 		Name: snap.Name,
 		Desc: snap.Desc,
 	}
@@ -94,11 +92,11 @@ func ToolInfoOf(snap wire.ToolSnapshot) (*schema.ToolInfo, error) {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return out, nil
 	}
-	var js jsonschema.Schema
+	var js llm.JSONSchema
 	if err := json.Unmarshal(trimmed, &js); err != nil {
 		return nil, fmt.Errorf("%w: tool %q decode params: %v", ErrInvalidSnapshot, snap.Name, err)
 	}
-	out.ParamsOneOf = schema.NewParamsOneOfByJSONSchema(&js)
+	out.ParamsOneOf = llm.NewParamsOneOfByJSONSchema(&js)
 	return out, nil
 }
 

@@ -5,14 +5,13 @@ package toolrttest
 import (
 	"testing"
 
-	einotool "github.com/cloudwego/eino/components/tool"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 // CheckNeedsScope checks a plain tool's obligation: called without
-// WithScope (as by an eino ToolsNode outside the loop) it fails with an
-// error and does nothing. sideEffects reports how many effects the tool has
-// had so far.
-func CheckNeedsScope(t *testing.T, tl einotool.InvokableTool, argsJSON string, sideEffects func() int) {
+// WithScope (outside the loop) it fails with an error and does nothing.
+// sideEffects reports how many effects the tool has had so far.
+func CheckNeedsScope(t *testing.T, tl llm.InvokableTool, argsJSON string, sideEffects func() int) {
 	t.Helper()
 	before := sideEffects()
 	if _, err := tl.InvokableRun(testCtx(t), argsJSON); err == nil {

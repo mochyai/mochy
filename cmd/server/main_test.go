@@ -444,7 +444,7 @@ func browser(t *testing.T, base string) {
 	var body map[string]string
 	err = json.NewDecoder(resp.Body).Decode(&body)
 	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusNotFound || body["code"] != "NOT_FOUND" {
+	if err != nil || resp.StatusCode != http.StatusNotFound || body["error"] != "NOT_FOUND" {
 		t.Fatalf("/api with the cookie = %d %v (%v), want the JSON 404", resp.StatusCode, body, err)
 	}
 	resp, err = testClient.Get(base + "/api/health")

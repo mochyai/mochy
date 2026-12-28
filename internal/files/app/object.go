@@ -6,6 +6,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // CheckAttachments verifies the attachments a user message references.
@@ -14,14 +15,15 @@ import (
 // is permanent.
 type CheckAttachments struct{ tx txRepos }
 
-func NewCheckAttachments(t Transactor, bind Binder) *CheckAttachments {
+func NewCheckAttachments(t store.Transactor, bind Binder) *CheckAttachments {
 	return &CheckAttachments{tx: txRepos{t, bind}}
 }
 
 // Do returns the metadata in the order of ids.
 func (u *CheckAttachments) Do(ctx context.Context, owner kernel.OwnerID, ids []domain.ObjectID) ([]ObjectMeta, error) {
 	var objs []domain.Object
-	err := u.tx.do(ctx, func(s Store) (err error) {
+	err := u.tx.read(ctx, func(s Store) (err error) {
+		objs = nil
 		objs, err = s.Objects(owner, ids)
 		return err
 	})

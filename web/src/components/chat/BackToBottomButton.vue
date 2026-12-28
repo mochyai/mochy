@@ -42,6 +42,7 @@ const label = computed(() =>
 
 <template>
   <button
+    type="button"
     class="absolute right-2 bottom-1 z-[100] grid place-items-center h-12 w-11 text-ink-2 hover:text-ink"
     data-keyboard-bottom-button
     :data-bottom-state="state"

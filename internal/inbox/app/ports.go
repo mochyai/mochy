@@ -51,6 +51,8 @@ type ItemRepo interface {
 	Save(ctx context.Context, it domain.Item, version int64) error
 	// Pending lists the branch's Pending Items in Seq order.
 	Pending(ctx context.Context, b kernel.BranchID) ([]VersionedItem, error)
+	// HasPending reports whether b has at least one Pending Item (Turn or TaskNotice).
+	HasPending(ctx context.Context, b kernel.BranchID) (bool, error)
 	// PendingTurns lists the branch's Pending Turns in Seq order.
 	PendingTurns(ctx context.Context, b kernel.BranchID) ([]VersionedItem, error)
 	ForgetBranches(ctx context.Context, bs []kernel.BranchID) error

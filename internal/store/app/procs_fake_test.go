@@ -12,11 +12,13 @@ import (
 // fakeProcesses keeps liveness rows in memory; a row is alive until a test
 // or Retire marks it dead. renewErr fails every Renew while set.
 type fakeProcesses struct {
-	mu       sync.Mutex
-	rows     map[string]bool // holder -> alive
-	leases   *fakeLeases
-	renewErr error
-	renews   int
+	mu         sync.Mutex
+	rows       map[string]bool // holder -> alive
+	leases     *fakeLeases
+	renewErr   error
+	renews     int
+	onRegister func(q query.Q) error
+	onRenew    func(q query.Q) error
 }
 
 func newFakeProcesses() *fakeProcesses { return &fakeProcesses{rows: map[string]bool{}} }
@@ -42,14 +44,30 @@ func (f *fakeProcesses) failRenew(err error) {
 	f.renewErr = err
 }
 
-func (f *fakeProcesses) Register(_ query.Q, h string, _ time.Duration) error {
+func (f *fakeProcesses) Register(q query.Q, h string, _ time.Duration) error {
+	f.mu.Lock()
+	hook := f.onRegister
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(q); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows[h] = true
 	return nil
 }
 
-func (f *fakeProcesses) Renew(_ query.Q, h string, _ time.Duration) (bool, error) {
+func (f *fakeProcesses) Renew(q query.Q, h string, _ time.Duration) (bool, error) {
+	f.mu.Lock()
+	hook := f.onRenew
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(q); err != nil {
+			return false, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.renews++

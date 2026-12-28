@@ -11,6 +11,7 @@ const store = useContainerTerminalStore()
 const host = ref<HTMLElement | null>(null)
 let terminal: Terminal | null = null
 let socket: WebSocket | null = null
+let detachSocketListeners: (() => void) | null = null
 let resizeObserver: ResizeObserver | null = null
 let resizeTimer: ReturnType<typeof setTimeout> | undefined
 const disposables: IDisposable[] = []
@@ -78,32 +79,69 @@ const arrayBufferBytes = (data: unknown): Uint8Array | null => {
   return null
 }
 
+const disconnectSocket = (closeReason?: string) => {
+  detachSocketListeners?.()
+  detachSocketListeners = null
+  const current = socket
+  socket = null
+  if (!current) return
+  if (current.readyState === WebSocket.OPEN) current.close(1000, closeReason ?? 'terminal reset')
+  else if (current.readyState === WebSocket.CONNECTING) current.close()
+}
+
 const connect = (fitAddon: FitAddon) => {
+  disconnectSocket('terminal retry')
   const { cols, rows } = clampSize()
-  socket = new WebSocket(buildTerminalWebSocketUrl(props.containerId, cols, rows), 'terminal.v1')
-  socket.binaryType = 'arraybuffer'
-  socket.addEventListener('message', (event) => {
+  const current = new WebSocket(
+    buildTerminalWebSocketUrl(props.containerId, cols, rows),
+    'terminal.v1'
+  )
+  socket = current
+  current.binaryType = 'arraybuffer'
+  let active = true
+
+  const onMessage = (event: MessageEvent) => {
+    if (!active || socket !== current) return
     if (typeof event.data === 'string') {
       handleServerMessage(event.data)
     } else if (event.data instanceof Blob) {
-      void event.data.arrayBuffer().then((data) => terminal?.write(new Uint8Array(data)))
+      void event.data.arrayBuffer().then((data) => {
+        if (active && socket === current) terminal?.write(new Uint8Array(data))
+      })
     } else {
       const bytes = arrayBufferBytes(event.data)
       if (bytes) terminal?.write(bytes)
     }
-  })
-  socket.addEventListener('open', () => fit(fitAddon))
-  socket.addEventListener('error', () => {
+  }
+  const onOpen = () => {
+    if (!active || socket !== current) return
+    fit(fitAddon)
+  }
+  const onError = () => {
+    if (!active || socket !== current) return
     store.update(props.containerId, 'error', { error: 'Could not connect to the terminal.' })
-  })
-  socket.addEventListener('close', () => {
+  }
+  const onClose = () => {
+    if (!active || socket !== current) return
     const tab = store.tabs.find((item) => item.containerId === props.containerId)
     if (tab && tab.status !== 'exited' && tab.status !== 'error') {
       store.update(props.containerId, 'disconnected', {
         error: 'The terminal connection closed. Retry starts a new shell.',
       })
     }
-  })
+  }
+
+  current.addEventListener('message', onMessage)
+  current.addEventListener('open', onOpen)
+  current.addEventListener('error', onError)
+  current.addEventListener('close', onClose)
+  detachSocketListeners = () => {
+    active = false
+    current.removeEventListener?.('message', onMessage)
+    current.removeEventListener?.('open', onOpen)
+    current.removeEventListener?.('error', onError)
+    current.removeEventListener?.('close', onClose)
+  }
 }
 
 const focusTerminal = () => terminal?.focus()
@@ -151,10 +189,8 @@ onBeforeUnmount(() => {
   if (resizeTimer !== undefined) clearTimeout(resizeTimer)
   resizeObserver?.disconnect()
   for (const disposable of disposables) disposable.dispose()
-  if (socket?.readyState === WebSocket.OPEN) socket.close(1000, 'terminal tab closed')
-  else if (socket?.readyState === WebSocket.CONNECTING) socket.close()
+  disconnectSocket('terminal tab closed')
   terminal?.dispose()
-  socket = null
   terminal = null
 })
 </script>

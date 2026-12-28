@@ -14,9 +14,9 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type relayReply struct {
@@ -150,9 +150,9 @@ func TestRelayAdapterNewAPITokenAndStatusCache(t *testing.T) {
 		Currency:  "CNY",
 		Limit:     fp(72.0),
 		UsedTotal: fp(14.4),
-		Adapter:   domain.BalanceAdapterNewAPIToken,
+		Adapter:   "newapi_token",
 	}
-	if adapter != domain.BalanceAdapterNewAPIToken || !reflect.DeepEqual(*b, want) {
+	if adapter != "newapi_token" || !reflect.DeepEqual(*b, want) {
 		t.Fatalf("got adapter=%q bal=%+v\nwant %+v", adapter, *b, want)
 	}
 	if statusCalls != 1 {
@@ -226,7 +226,7 @@ func TestRelayAdapterNewAPITokenAndStatusCache(t *testing.T) {
 	// silently downgrading BalanceAccount to BalanceTotalUsed.
 	subStatus = 503
 	subBody = `{"error":"busy"}`
-	if b, _, err := r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-relay", domain.BalanceAdapterNewAPIToken)); err == nil || b != nil {
+	if b, _, err := r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-relay", "newapi_token")); err == nil || b != nil {
 		t.Fatalf("transient subscription failure should fail: bal=%+v err=%v", b, err)
 	}
 	subStatus = 200
@@ -247,7 +247,7 @@ func TestRelayAdapterNewAPITokenAndStatusCache(t *testing.T) {
 		Amount:    "7.00",
 		Currency:  "USD",
 		UsedTotal: fp(3.0),
-		Adapter:   domain.BalanceAdapterNewAPIToken,
+		Adapter:   "newapi_token",
 	}
 	if err != nil || !reflect.DeepEqual(*b, wantObj) {
 		t.Fatalf("object user_quota: got %+v err=%v, want %+v", b, err, wantObj)
@@ -263,27 +263,27 @@ func TestRelayAdapterSub2APIUsage(t *testing.T) {
 		{
 			"account balance CNY",
 			`{"mode":"unrestricted","isValid":true,"unit":"cny","balance":25.5}`,
-			&domain.ChannelBalance{Kind: domain.BalanceAccount, Amount: "25.50", Currency: "CNY", Adapter: domain.BalanceAdapterSub2APIUsage},
+			&domain.ChannelBalance{Kind: domain.BalanceAccount, Amount: "25.50", Currency: "CNY", Adapter: "sub2api_usage"},
 		},
 		{
 			"quota remaining with limit and used",
 			`{"mode":"quota_limited","isValid":true,"unit":"USD","quota":{"limit":100,"used":40,"remaining":60}}`,
-			&domain.ChannelBalance{Kind: domain.BalanceKeyRemaining, Amount: "60.00", Currency: "USD", Limit: fp(100), UsedTotal: fp(40), Adapter: domain.BalanceAdapterSub2APIUsage},
+			&domain.ChannelBalance{Kind: domain.BalanceKeyRemaining, Amount: "60.00", Currency: "USD", Limit: fp(100), UsedTotal: fp(40), Adapter: "sub2api_usage"},
 		},
 		{
 			"top-level remaining invalid marks low",
 			`{"mode":"quota_limited","isValid":false,"remaining":12.3}`,
-			&domain.ChannelBalance{Kind: domain.BalanceKeyRemaining, Amount: "12.30", Currency: "USD", Low: true, Adapter: domain.BalanceAdapterSub2APIUsage},
+			&domain.ChannelBalance{Kind: domain.BalanceKeyRemaining, Amount: "12.30", Currency: "USD", Low: true, Adapter: "sub2api_usage"},
 		},
 		{
 			"rate_limits array picks minimum without mislabeling window spend as UsedTotal",
 			`{"mode":"quota_limited","isValid":true,"rate_limits":[{"limit":50,"used":10,"remaining":40},{"limit":20,"used":18,"remaining":2}]}`,
-			&domain.ChannelBalance{Kind: domain.BalanceKeyRemaining, Amount: "2.00", Currency: "USD", Limit: fp(20), Adapter: domain.BalanceAdapterSub2APIUsage},
+			&domain.ChannelBalance{Kind: domain.BalanceKeyRemaining, Amount: "2.00", Currency: "USD", Limit: fp(20), Adapter: "sub2api_usage"},
 		},
 		{
 			"rate_limits object picks minimum",
 			`{"mode":"quota_limited","isValid":true,"rate_limits":{"daily":{"remaining":5},"weekly":{"remaining":25}}}`,
-			&domain.ChannelBalance{Kind: domain.BalanceKeyRemaining, Amount: "5.00", Currency: "USD", Adapter: domain.BalanceAdapterSub2APIUsage},
+			&domain.ChannelBalance{Kind: domain.BalanceKeyRemaining, Amount: "5.00", Currency: "USD", Adapter: "sub2api_usage"},
 		},
 		{
 			"missing isValid rejected",
@@ -306,7 +306,7 @@ func TestRelayAdapterSub2APIUsage(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || adapter != domain.BalanceAdapterSub2APIUsage || !reflect.DeepEqual(*b, *tc.want) {
+			if err != nil || adapter != "sub2api_usage" || !reflect.DeepEqual(*b, *tc.want) {
 				t.Fatalf("got adapter=%q bal=%+v err=%v\nwant %+v", adapter, b, err, *tc.want)
 			}
 		})
@@ -326,15 +326,15 @@ func TestRelayAdapterLiteLLMAndCRSAndBillingCompat(t *testing.T) {
 		b, adapter, err := r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-l", ""))
 		want := domain.ChannelBalance{
 			Kind: domain.BalanceKeyRemaining, Amount: "37.75", Currency: "USD",
-			Limit: fp(50), UsedTotal: fp(12.25), Adapter: domain.BalanceAdapterLiteLLMKey,
+			Limit: fp(50), UsedTotal: fp(12.25), Adapter: "litellm_key",
 		}
-		if err != nil || adapter != domain.BalanceAdapterLiteLLMKey || !reflect.DeepEqual(*b, want) {
+		if err != nil || adapter != "litellm_key" || !reflect.DeepEqual(*b, want) {
 			t.Fatalf("limited: adapter=%q bal=%+v err=%v", adapter, b, err)
 		}
 
 		body = `{"info":{"spend":4.5,"max_budget":null}}`
-		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-l", domain.BalanceAdapterLiteLLMKey))
-		if err != nil || b.Kind != domain.BalanceTotalUsed || b.Amount != "4.50" || b.Adapter != domain.BalanceAdapterLiteLLMKey {
+		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-l", "litellm_key"))
+		if err != nil || b.Kind != domain.BalanceTotalUsed || b.Amount != "4.50" || b.Adapter != "litellm_key" {
 			t.Fatalf("unlimited: bal=%+v err=%v", b, err)
 		}
 	})
@@ -360,21 +360,21 @@ func TestRelayAdapterLiteLLMAndCRSAndBillingCompat(t *testing.T) {
 		b, adapter, err := r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-crs", ""))
 		want := domain.ChannelBalance{
 			Kind: domain.BalanceKeyRemaining, Amount: "12.50", Currency: "USD",
-			Limit: fp(20), UsedTotal: fp(7.5), Adapter: domain.BalanceAdapterCRSStats,
+			Limit: fp(20), UsedTotal: fp(7.5), Adapter: "crs_stats",
 		}
-		if err != nil || adapter != domain.BalanceAdapterCRSStats || !reflect.DeepEqual(*b, want) {
+		if err != nil || adapter != "crs_stats" || !reflect.DeepEqual(*b, want) {
 			t.Fatalf("crs total: adapter=%q bal=%+v err=%v", adapter, b, err)
 		}
 
 		// DailyCostLimit must NOT mislabel daily spend as UsedTotal.
 		body = `{"success":true,"data":{"limits":{"dailyCostLimit":10,"currentDailyCost":4}}}`
-		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-crs", domain.BalanceAdapterCRSStats))
+		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-crs", "crs_stats"))
 		if err != nil || b.Kind != domain.BalanceKeyRemaining || b.Amount != "6.00" || b.Limit == nil || *b.Limit != 10 || b.UsedTotal != nil {
 			t.Fatalf("crs daily: bal=%+v err=%v", b, err)
 		}
 
 		body = `{"success":true,"data":{"usage":{"total":{"cost":3.25}}}}`
-		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-crs", domain.BalanceAdapterCRSStats))
+		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-crs", "crs_stats"))
 		if err != nil || b.Kind != domain.BalanceTotalUsed || b.Amount != "3.25" {
 			t.Fatalf("crs usage only: bal=%+v err=%v", b, err)
 		}
@@ -416,16 +416,16 @@ func TestRelayAdapterLiteLLMAndCRSAndBillingCompat(t *testing.T) {
 		b, adapter, err := r.Balance(t.Context(), customChannel(t, rs.URL+"/v1beta", "sk-b", ""))
 		want := domain.ChannelBalance{
 			Kind: domain.BalanceKeyRemaining, Amount: "17.50", Currency: "USD",
-			Limit: fp(30), UsedTotal: fp(12.5), Adapter: domain.BalanceAdapterBillingCompat,
+			Limit: fp(30), UsedTotal: fp(12.5), Adapter: "billing_compat",
 		}
-		if err != nil || adapter != domain.BalanceAdapterBillingCompat || !reflect.DeepEqual(*b, want) {
+		if err != nil || adapter != "billing_compat" || !reflect.DeepEqual(*b, want) {
 			t.Fatalf("billing limited: adapter=%q bal=%+v err=%v", adapter, b, err)
 		}
 
 		// High sentinel hard_limit_usd falls back to BalanceTotalUsed.
 		subBody = `{"object":"billing_subscription","hard_limit_usd":100000000}`
 		usageBody = `{"used_usd":9.1}`
-		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL, "sk-b", domain.BalanceAdapterBillingCompat))
+		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL, "sk-b", "billing_compat"))
 		if err != nil || b.Kind != domain.BalanceTotalUsed || b.Amount != "9.10" {
 			t.Fatalf("billing unlimited: bal=%+v err=%v", b, err)
 		}
@@ -433,7 +433,7 @@ func TestRelayAdapterLiteLLMAndCRSAndBillingCompat(t *testing.T) {
 		// Direct balance field skips usage request.
 		rs.reset()
 		subBody = `{"balance":42}`
-		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL, "sk-b", domain.BalanceAdapterBillingCompat))
+		b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL, "sk-b", "billing_compat"))
 		if err != nil || b.Kind != domain.BalanceAccount || b.Amount != "42.00" || len(rs.paths()) != 1 {
 			t.Fatalf("billing account: bal=%+v err=%v paths=%v", b, err, rs.paths())
 		}
@@ -461,14 +461,14 @@ func TestRelayAdapterUserBalance(t *testing.T) {
 
 	b, adapter, err := r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "cr_test", ""))
 	want := domain.ChannelBalance{
-		Kind: domain.BalanceAccount, Amount: "18.40", Currency: "USD", Adapter: domain.BalanceAdapterUserBalance,
+		Kind: domain.BalanceAccount, Amount: "18.40", Currency: "USD", Adapter: "user_balance",
 	}
-	if err != nil || adapter != domain.BalanceAdapterUserBalance || !reflect.DeepEqual(*b, want) {
+	if err != nil || adapter != "user_balance" || !reflect.DeepEqual(*b, want) {
 		t.Fatalf("positive: adapter=%q bal=%+v err=%v", adapter, b, err)
 	}
 
 	body = `{"total_balance":0,"subscription_balance":0,"pay_as_you_go_balance":0}`
-	b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "cr_test", domain.BalanceAdapterUserBalance))
+	b, _, err = r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "cr_test", "user_balance"))
 	if err != nil || b.Kind != domain.BalanceAccount || b.Amount != "0.00" || !b.Low {
 		t.Fatalf("zero: bal=%+v err=%v", b, err)
 	}
@@ -496,8 +496,8 @@ func TestRelayDetectionOrderPinningIsolationAndNoneRules(t *testing.T) {
 			return relayReply{}
 		})
 		res := newReader(&sender{}).Probe(t.Context(), customChannel(t, rs.URL+"/v1", "sk-1", ""))
-		if res.Auth != domain.AuthOK || res.BalanceAdapter != domain.BalanceAdapterBillingCompat ||
-			res.Balance == nil || res.Balance.Amount != "9.50" || res.Balance.Adapter != domain.BalanceAdapterBillingCompat {
+		if res.Auth != domain.AuthOK || res.BalanceAdapter != "billing_compat" ||
+			res.Balance == nil || res.Balance.Amount != "9.50" || res.Balance.Adapter != "billing_compat" {
 			t.Fatalf("probe = %+v", res)
 		}
 		wantPaths := []string{"GET /v1/models", "GET /api/usage/token/", "GET /v1/dashboard/billing/subscription"}
@@ -523,8 +523,8 @@ func TestRelayDetectionOrderPinningIsolationAndNoneRules(t *testing.T) {
 
 		// Pinned concrete adapter makes only that single request.
 		rs.reset()
-		b, adapter, err := r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-1", domain.BalanceAdapterLiteLLMKey))
-		if err != nil || adapter != domain.BalanceAdapterLiteLLMKey || b.Adapter != domain.BalanceAdapterLiteLLMKey || !slices.Equal(rs.paths(), []string{"GET /key/info"}) {
+		b, adapter, err := r.Balance(t.Context(), customChannel(t, rs.URL+"/v1", "sk-1", "litellm_key"))
+		if err != nil || adapter != "litellm_key" || b.Adapter != "litellm_key" || !slices.Equal(rs.paths(), []string{"GET /key/info"}) {
 			t.Fatalf("pinned concrete: adapter=%q bal=%+v err=%v paths=%v", adapter, b, err, rs.paths())
 		}
 	})
@@ -609,7 +609,7 @@ func TestRelayDetectionOrderPinningIsolationAndNoneRules(t *testing.T) {
 			return relayReply{}
 		})
 		b, adapter, err := newReader(&sender{}).Balance(t.Context(), customChannel(t, rs.URL+"/tenant-a/v1", "sk-t", ""))
-		if err != nil || adapter != domain.BalanceAdapterNewAPIToken || b.Amount != "1.50" {
+		if err != nil || adapter != "newapi_token" || b.Amount != "1.50" {
 			t.Fatalf("sub-path: adapter=%q bal=%+v err=%v paths=%v", adapter, b, err, rs.paths())
 		}
 		for _, p := range rs.paths() {

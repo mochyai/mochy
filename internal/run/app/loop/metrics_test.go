@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/obs"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
 
@@ -72,20 +71,20 @@ func TestRunFirstOutputMetricIgnoresNonSubstantiveAndMultiRound(t *testing.T) {
 		tc := call("c1", "ping", `{}`)
 		tc.Index = &idx0
 
-		emptyMeta := schema.AssistantMessage("", nil)
-		emptyMeta.ResponseMeta = &schema.ResponseMeta{Usage: &schema.TokenUsage{PromptTokens: 5}}
-		endToolCalls := schema.AssistantMessage("", nil)
-		endToolCalls.ResponseMeta = &schema.ResponseMeta{FinishReason: "tool_calls"}
-		endStop := schema.AssistantMessage("", nil)
-		endStop.ResponseMeta = &schema.ResponseMeta{FinishReason: "stop"}
+		emptyMeta := llm.AssistantMessage("", nil)
+		emptyMeta.ResponseMeta = &llm.ResponseMeta{Usage: &llm.TokenUsage{PromptTokens: 5}}
+		endToolCalls := llm.AssistantMessage("", nil)
+		endToolCalls.ResponseMeta = &llm.ResponseMeta{FinishReason: "tool_calls"}
+		endStop := llm.AssistantMessage("", nil)
+		endStop.ResponseMeta = &llm.ResponseMeta{FinishReason: "stop"}
 
 		h := newHarness(t,
 			turn{
-				raw: []*schema.Message{
-					emptyMeta,                                          // non-substantive metadata frame at +1s
-					schema.AssistantMessage("hel", nil),                // first substantive text at +2.5s
-					schema.AssistantMessage("lo", nil),                 // later text chunk at +5s
-					schema.AssistantMessage("", []schema.ToolCall{tc}), // tool call at +6s
+				raw: []*llm.Message{
+					emptyMeta,                                    // non-substantive metadata frame at +1s
+					llm.AssistantMessage("hel", nil),             // first substantive text at +2.5s
+					llm.AssistantMessage("lo", nil),              // later text chunk at +5s
+					llm.AssistantMessage("", []llm.ToolCall{tc}), // tool call at +6s
 					endToolCalls,
 				},
 				pace: func(i int) {
@@ -102,8 +101,8 @@ func TestRunFirstOutputMetricIgnoresNonSubstantiveAndMultiRound(t *testing.T) {
 				},
 			},
 			turn{
-				raw: []*schema.Message{
-					schema.AssistantMessage("round two answer", nil), // round 2 at +10s
+				raw: []*llm.Message{
+					llm.AssistantMessage("round two answer", nil), // round 2 at +10s
 					endStop,
 				},
 				pace: func(i int) {
@@ -138,16 +137,16 @@ func TestRunFirstOutputMetricReasoningAndToolCallStart(t *testing.T) {
 			clk := logicalclock.New(start)
 			m := obs.NewMetrics(obs.Config{})
 
-			thought := schema.AssistantMessage("", nil)
+			thought := llm.AssistantMessage("", nil)
 			thought.ReasoningContent = "thinking"
-			endStop := schema.AssistantMessage("", nil)
-			endStop.ResponseMeta = &schema.ResponseMeta{FinishReason: "stop"}
+			endStop := llm.AssistantMessage("", nil)
+			endStop.ResponseMeta = &llm.ResponseMeta{FinishReason: "stop"}
 
 			h := newHarness(t, turn{
-				raw: []*schema.Message{
-					schema.AssistantMessage("", nil),     // empty non-substantive frame at +500ms
-					thought,                              // first substantive output at +1.25s
-					schema.AssistantMessage("done", nil), // later text at +4s
+				raw: []*llm.Message{
+					llm.AssistantMessage("", nil),     // empty non-substantive frame at +500ms
+					thought,                           // first substantive output at +1.25s
+					llm.AssistantMessage("done", nil), // later text at +4s
 					endStop,
 				},
 				pace: func(i int) {
@@ -183,16 +182,16 @@ func TestRunFirstOutputMetricReasoningAndToolCallStart(t *testing.T) {
 			idx0 := 0
 			tc := call("c1", "ping", `{}`)
 			tc.Index = &idx0
-			endToolCalls := schema.AssistantMessage("", nil)
-			endToolCalls.ResponseMeta = &schema.ResponseMeta{FinishReason: "tool_calls"}
-			endStop := schema.AssistantMessage("", nil)
-			endStop.ResponseMeta = &schema.ResponseMeta{FinishReason: "stop"}
+			endToolCalls := llm.AssistantMessage("", nil)
+			endToolCalls.ResponseMeta = &llm.ResponseMeta{FinishReason: "tool_calls"}
+			endStop := llm.AssistantMessage("", nil)
+			endStop.ResponseMeta = &llm.ResponseMeta{FinishReason: "stop"}
 
 			h := newHarness(t,
 				turn{
-					raw: []*schema.Message{
-						schema.AssistantMessage("", nil),
-						schema.AssistantMessage("", []schema.ToolCall{tc}),
+					raw: []*llm.Message{
+						llm.AssistantMessage("", nil),
+						llm.AssistantMessage("", []llm.ToolCall{tc}),
 						endToolCalls,
 					},
 					pace: func(i int) {
@@ -205,8 +204,8 @@ func TestRunFirstOutputMetricReasoningAndToolCallStart(t *testing.T) {
 					},
 				},
 				turn{
-					raw: []*schema.Message{
-						schema.AssistantMessage("after tool", nil),
+					raw: []*llm.Message{
+						llm.AssistantMessage("after tool", nil),
 						endStop,
 					},
 					pace: func(i int) {
@@ -240,15 +239,15 @@ func TestRunFirstOutputMetricTakeoverAfterCommittedRound1DoesNotRefire(t *testin
 		idx0 := 0
 		tc := call("c1", "ping", `{}`)
 		tc.Index = &idx0
-		endToolCalls := schema.AssistantMessage("", nil)
-		endToolCalls.ResponseMeta = &schema.ResponseMeta{FinishReason: "tool_calls"}
-		endStop := schema.AssistantMessage("", nil)
-		endStop.ResponseMeta = &schema.ResponseMeta{FinishReason: "stop"}
+		endToolCalls := llm.AssistantMessage("", nil)
+		endToolCalls.ResponseMeta = &llm.ResponseMeta{FinishReason: "tool_calls"}
+		endStop := llm.AssistantMessage("", nil)
+		endStop.ResponseMeta = &llm.ResponseMeta{FinishReason: "stop"}
 
 		h := newHarness(t,
 			turn{
-				raw: []*schema.Message{
-					schema.AssistantMessage("", []schema.ToolCall{tc}),
+				raw: []*llm.Message{
+					llm.AssistantMessage("", []llm.ToolCall{tc}),
 					endToolCalls,
 				},
 				pace: func(i int) {
@@ -258,8 +257,8 @@ func TestRunFirstOutputMetricTakeoverAfterCommittedRound1DoesNotRefire(t *testin
 				},
 			},
 			turn{
-				raw: []*schema.Message{
-					schema.AssistantMessage("recovered", nil),
+				raw: []*llm.Message{
+					llm.AssistantMessage("recovered", nil),
 					endStop,
 				},
 				pace: func(i int) {

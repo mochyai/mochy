@@ -30,8 +30,8 @@ export const isCleanStreamEndError = (error: unknown): boolean =>
 export const detachStreamingAssistants = (list: Message[] | undefined): void => {
   if (!list) return
   for (let i = list.length - 1; i >= 0; i--) {
-    const m = list[i]!
-    if (m.role !== 'assistant' || m.status !== 'streaming') continue
+    const m = list[i]
+    if (!m || m.role !== 'assistant' || m.status !== 'streaming') continue
     if (!m.content && !m.tool_calls?.length) list.splice(i, 1)
     else m.status = 'sent'
   }

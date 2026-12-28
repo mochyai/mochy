@@ -1,5 +1,7 @@
+import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { readAppStorage } from '@/shared/lib/storage/appStorage'
 import { useProviderStore } from './providerStore'
 import { useOfficialChannelStore } from './officialChannelStore'
 import { useModelCatalogStore } from './modelCatalogStore'
@@ -1013,6 +1015,26 @@ describe('useProviderStore', () => {
 
       expect(store.routingPolicy).toEqual(DEFAULT_ROUTING_POLICY)
       expect(store.routingPolicyLoaded).toBe(false)
+    })
+
+    it('cancels pending debounced cache and reorder writes on account reset', async () => {
+      vi.useFakeTimers()
+      try {
+        const store = useProviderStore()
+        store.providers = [fakeProvider({ id: 'a1' }), fakeProvider({ id: 'a2' })]
+        store.saveOrder(['a2', 'a1'])
+        await nextTick()
+
+        notifyAccountReset()
+        localStorage.clear()
+        mockReorderProviders.mockClear()
+
+        await vi.advanceTimersByTimeAsync(500)
+        expect(mockReorderProviders).not.toHaveBeenCalled()
+        expect(readAppStorage('providerData')).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 

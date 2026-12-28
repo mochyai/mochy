@@ -1,11 +1,9 @@
 package app_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
-	execapp "github.com/mochyai/mochy/internal/execution/app"
 	executiondata "github.com/mochyai/mochy/internal/execution/data"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	execworker "github.com/mochyai/mochy/internal/execution/worker"
@@ -32,22 +30,20 @@ func newDepsWired(t *testing.T, db store.DB) fx {
 func newDepsWiredBatch(t *testing.T, db store.DB, bo executiondata.BatchOptions, wrap func(workapp.TerminalHook) workapp.TerminalHook) fx {
 	t.Helper()
 	clk := wallclock.Clock{}
-	var svc *execapp.Service
-	var es *executiondata.Store
-	terminal := map[workdomain.KindName]workapp.TerminalHook{}
+	ws := workdata.New(db, workdata.Options{Kinds: kinds})
+	d := newFx(t, db, clk, ws, bo)
 	// host's chain: execution/worker's and usage/worker's exported hooks.
-	execEnd := func(ctx context.Context, tx store.Tx, ev workdomain.AttemptEnded, lease kernel.LeaseRef) error {
-		return execworker.AttemptEnd(func() *execapp.Service { return svc }, es)(ctx, tx, ev, lease)
+	ends := []workapp.AttemptEndHook{
+		execworker.AttemptEnd(d.Exec, d.ExecStore),
+		usageworker.AttemptEnd,
 	}
-	ends := []workapp.AttemptEndHook{execEnd, usageworker.AttemptEnd}
-	ws := workdata.New(db, workdata.Options{Kinds: kinds, Terminal: terminal,
-		Hooks: ends, Own: map[workdomain.KindName]workapp.AttemptEndHook{runapp.KindAttempt: workapp.Chain(ends...)}})
-	d := newFx(t, db, clk, ws, &svc, bo)
-	es = d.ExecStore
-	terminal[runapp.KindAttempt] = giveUpHook(d)
+	ws.RegisterAttemptEnd(ends...)
+	ws.RegisterOwnAttemptEnd(runapp.KindAttempt, workapp.Chain(ends...))
+	term := giveUpHook(d)
 	if wrap != nil {
-		terminal[runapp.KindAttempt] = wrap(terminal[runapp.KindAttempt])
+		term = wrap(term)
 	}
+	ws.RegisterTerminal(runapp.KindAttempt, term)
 	return d
 }
 

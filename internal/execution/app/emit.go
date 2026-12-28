@@ -35,6 +35,9 @@ func (a *Attempt) write(hold bool, tx store.Tx, number func(domain.StreamHead) (
 	if a.err != nil {
 		return a.err
 	}
+	if a.isClosingLocked() {
+		return ErrAttemptClosed
+	}
 	if hold && tx != nil && a.heldTx != nil && a.heldTx != tx {
 		a.dropHolds()
 	}

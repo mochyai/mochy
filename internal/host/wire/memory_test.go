@@ -66,11 +66,11 @@ func memoryCard(t *testing.T, id, title, body string) string {
 	return string(raw)
 }
 
-// librarianWrite is a librarian reply writing content at path, then its
-// final reply, the source conversation's episode.
-func librarianWrite(t *testing.T, path, content, episode string) []fakeoai.Reply {
+// librarianWrite is a librarian reply writing content at path via Write,
+// then its final reply.
+func librarianWrite(t *testing.T, fullPath, content, episode string) []fakeoai.Reply {
 	t.Helper()
-	args, err := json.Marshal(map[string]string{"file_path": path, "content": content})
+	args, err := json.Marshal(map[string]string{"file_path": fullPath, "content": content})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,17 +136,16 @@ func readMemoryProgress(db store.DB, branch string) (memoryProgress, error) {
 
 // Once a branch's fixed-window debounce elapses, it is extracted by one hidden
 // librarian run on the worker: the run gets the minimal pure-pull ReadSession
-// coordinates and the memory root's file tools (no question tool, sessions
-// tools on top), writes a card with Write straight into cloud space, and
-// advances the cursor without writing retired branch_episodes. The global
-// summary routes to the card, and the librarian's tree is listed nowhere and
-// deleted after the run.
+// coordinates and ONLY its allowlisted file/sessions tools (no question, shell,
+// or Memory* tools), writes a card directly to space:/.agents/memories via Write,
+// and advances the cursor without writing retired branch_episodes.
 func TestMemoryLibrarianExtractsOnWorker(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
-		cardPath := "space:/" + memorydomain.CloudRoot + "/" + memorydomain.GlobalCardsPrefix + "indent.md"
+		relPath := memorydomain.GlobalCardsPrefix + "indent.md"
+		cloudPath := "space:/" + memorydomain.CloudRoot + "/" + relPath
 		up := fakeoai.New(t, fakeoai.Text("noted"))
-		up.Enqueue(librarianWrite(t, cardPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
+		up.Enqueue(librarianWrite(t, cloudPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
 			"Saved indentation preference card.")...)
 		p := newWireProcWith(t, db, memoryOn())
 		p.start()
@@ -170,7 +169,7 @@ func TestMemoryLibrarianExtractsOnWorker(t *testing.T) {
 			t.Fatalf("upstream requests = %d, want chat + two librarian rounds", len(reqs))
 		}
 		lib := string(reqs[1].Body)
-		for _, want := range []string{"ReadSession(", "includeContext: true", `"name":"Write"`, `"name":"ListSessions"`, `"name":"ReadSession"`, "memory librarian"} {
+		for _, want := range []string{"ReadSession(", "includeContext: true", `"name":"Write"`, `"name":"Read"`, `"name":"Glob"`, `"name":"ListSessions"`, `"name":"ReadSession"`, "memory librarian"} {
 			if !strings.Contains(lib, want) {
 				t.Fatalf("librarian request lacks %q: %.2000s", want, lib)
 			}
@@ -178,39 +177,20 @@ func TestMemoryLibrarianExtractsOnWorker(t *testing.T) {
 		if strings.Contains(lib, "I always indent with tabs.") {
 			t.Fatalf("pure-pull librarian request unexpectedly pushed conversation transcript inline: %.2000s", lib)
 		}
-		if strings.Contains(lib, "AskUserQuestion") || strings.Contains(lib, `"name":"exec_command"`) || strings.Contains(lib, `"name":"Agent"`) || strings.Contains(lib, `"name":"SendMessage"`) {
-			t.Fatalf("librarian request offers a tool a hidden run cannot use: %.2000s", lib)
+		for _, banned := range []string{"AskUserQuestion", `"name":"MemoryWrite"`, `"name":"MemoryRead"`, `"name":"exec_command"`, `"name":"Agent"`, `"name":"SendMessage"`, `"name":"MonitorList"`} {
+			if strings.Contains(lib, banned) {
+				t.Fatalf("librarian request offers disallowed tool %s: %.2000s", banned, lib)
+			}
 		}
-		testkit.EventuallyNoError(t, "the card and the summary routing to it", testkit.Patience, func() error {
-			var cards, summaries int64
-			var summaryJSON []byte
-			err := db.Read(context.Background(), func(_ context.Context, h store.Snapshot) error {
-				q := query.Of(h)
-				if err := q.QueryRow(`SELECT count(*) FROM files_entries WHERE path = ?`,
-					memorydomain.CloudRoot+"/"+memorydomain.GlobalCardsPrefix+"indent.md").Scan(&cards); err != nil {
-					return err
-				}
-				if err := q.QueryRow(`SELECT count(*) FROM files_entries WHERE path = ?`,
-					memorydomain.CloudRoot+"/"+memorydomain.GlobalSummaryRelPath).Scan(&summaries); err != nil {
-					return err
-				}
-				return q.QueryRow(`SELECT last_generated_summaries_json FROM memory_state`).Scan(&summaryJSON)
-			})
-			if err != nil {
-				return err
-			}
-			if cards != 1 || summaries != 1 {
-				return fmt.Errorf("card %d summary %d, want 1 and 1", cards, summaries)
-			}
-			var generated map[string]string
-			if err := json.Unmarshal(summaryJSON, &generated); err != nil {
-				return err
-			}
-			if summary := generated[memorydomain.GlobalSummaryRelPath]; !strings.Contains(summary, "("+memorydomain.GlobalCardsPrefix+"indent.md)") {
-				return fmt.Errorf("summary does not link to the new card: %q", summary)
-			}
-			return nil
-		})
+		var cloudRows int64
+		if err := db.Read(context.Background(), func(_ context.Context, h store.Snapshot) error {
+			return query.Of(h).QueryRow(`SELECT count(*) FROM files_entries WHERE path = ?`, memorydomain.CloudRoot+"/"+relPath).Scan(&cloudRows)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if cloudRows != 1 {
+			t.Fatalf("files_entries for %s = %d, want 1", relPath, cloudRows)
+		}
 	})
 }
 
@@ -220,9 +200,10 @@ func TestMemoryLibrarianExtractsOnWorker(t *testing.T) {
 func TestMemoryModelChosenByNameRunsTheLibrarian(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
-		cardPath := "space:/" + memorydomain.CloudRoot + "/" + memorydomain.GlobalCardsPrefix + "tabs.md"
+		relPath := memorydomain.GlobalCardsPrefix + "tabs.md"
+		cloudPath := "space:/" + memorydomain.CloudRoot + "/" + relPath
 		up := fakeoai.New(t, fakeoai.Text("noted"))
-		up.Enqueue(librarianWrite(t, cardPath, memoryCard(t, "c-tabs", "Tabs", "The user indents with tabs."),
+		up.Enqueue(librarianWrite(t, cloudPath, memoryCard(t, "c-tabs", "Tabs", "The user indents with tabs."),
 			"The user stated an indentation preference.")...)
 		p := newWireProcWith(t, db, memoryOn())
 		p.start()
@@ -279,50 +260,46 @@ func TestMemoryModelChosenByNameRunsTheLibrarian(t *testing.T) {
 	})
 }
 
-// With MemoryDir set and cloud space disabled, the memory root is the host
-// directory: the run's epoch carries its global summary and host path with no
-// cloud guidance, the librarian writes its card there through the confined
-// host world (no files_entries rows), DELETE /api/memory empties it, and an
-// authenticated (multi-user) deployment refuses a flat host directory.
-func TestMemoryLocalDirWiringAndAuthGuard(t *testing.T) {
+// With MemoryDir set and cloud space disabled, the librarian writes cards
+// directly into MemoryDir via dirworld (zero files_entries rows),
+// DELETE /api/memory sweeps cards in MemoryDir via memory.reset_sweep,
+// cold start never pre-creates MemoryDir, and authenticated deployments refuse
+// MemoryDir.
+func TestMemoryLocalDirFileFirstAndAuthGuard(t *testing.T) {
 	t.Parallel()
 	matrix.Run(t, Migrations(), func(t *testing.T, db store.DB) {
 		memDir := filepath.Join(t.TempDir(), "memories")
-		if err := os.MkdirAll(filepath.Join(memDir, memorydomain.GlobalDir), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		summaryPath := filepath.Join(memDir, memorydomain.GlobalSummaryRelPath)
-		if err := os.WriteFile(summaryPath, []byte("Prefer spaces.\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cardPath := filepath.Join(memDir, memorydomain.GlobalCardsPrefix+"indent.md")
+		relPath := memorydomain.GlobalCardsPrefix + "indent.md"
+		diskPath := filepath.Join(memDir, filepath.FromSlash(relPath))
+		lockDir := t.TempDir()
 		cfg := memorydomain.DefaultConfig()
 		cfg.Enabled = true
 		cfg.ConsolidationModel = "Fake"
 		up := fakeoai.New(t, fakeoai.Text("local reply"))
-		up.Enqueue(librarianWrite(t, cardPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
+		up.Enqueue(librarianWrite(t, diskPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
 			"Saved indentation preference card.")...)
-		p := newWireProcPlan(t, db, Options{Memory: cfg, DisableCloudSpace: true}, localMemoryPlan(t, memDir))
+		p := newWireProcPlan(t, db, Options{Memory: cfg, MemoryLockDir: lockDir, DisableCloudSpace: true}, localMemoryPlan(t, memDir))
 		p.start()
 		p.configure(up)
 		p.call(http.MethodPut, "/api/memory/settings", map[string]any{"enabled": true}, http.StatusOK, nil)
-		p.call(http.MethodPost, "/api/agents", map[string]any{"id": "no-files", "spec": map[string]any{"name": "no-files",
+		// Cold start and read-only readiness never pre-create MemoryDir.
+		p.call(http.MethodGet, "/api/memory/readiness?min_consolidated_threads=1", nil, http.StatusOK, nil)
+		if _, err := os.Stat(memDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("MemoryDir created before any write: %v", err)
+		}
+
+		p.call(http.MethodPost, "/api/agents", map[string]any{"id": "no-mem-tools", "spec": map[string]any{"name": "no-mem-tools",
 			"instructions": "test", "model": p.model.ID, "mode": "agent", "tool_groups": []string{}, "skills": []string{}}},
 			http.StatusCreated, nil)
-		branch := converse(t, p, "local-1", "no-files", "I always indent with tabs.")
+		branch := converse(t, p, "local-1", "no-mem-tools", "I always indent with tabs.")
 		makeCursorDueNow(t, p, db, branch)
 
-		// An agent run without file tools reads the summary and is told it
-		// cannot open the memory files.
 		body := string(up.ChatRequests()[0].Body)
-		if !strings.Contains(body, "Prefer spaces.") || !strings.Contains(body, "cannot open memory files") {
-			t.Fatalf("local memory epoch lacks the host summary or the read-only note: %.2000s", body)
-		}
 		if strings.Contains(body, "cloud_pull") || strings.Contains(body, "space:/") {
 			t.Fatalf("local memory epoch leaked cloud guidance: %.2000s", body)
 		}
-		testkit.EventuallyNoError(t, "the librarian's card on the host", testkit.Patience, func() error {
-			content, err := os.ReadFile(cardPath)
+		testkit.EventuallyNoError(t, "the librarian's card written directly to disk", testkit.Patience, func() error {
+			content, err := os.ReadFile(diskPath)
 			if err != nil {
 				return err
 			}
@@ -348,12 +325,23 @@ func TestMemoryLocalDirWiringAndAuthGuard(t *testing.T) {
 			return nil
 		})
 
+		// DELETE /api/memory records a sweep and deletes the managed card.
 		p.call(http.MethodDelete, "/api/memory", nil, http.StatusNoContent, nil)
-		for _, gone := range []string{cardPath, summaryPath} {
-			if _, err := os.Stat(gone); !os.IsNotExist(err) {
-				t.Fatalf("file %s still exists after reset: %v", gone, err)
+		testkit.EventuallyNoError(t, "card removed by reset sweep", testkit.Patience, func() error {
+			if _, err := os.Stat(diskPath); !os.IsNotExist(err) {
+				return fmt.Errorf("card still exists: %v", err)
 			}
-		}
+			var active int64
+			if err := db.Read(context.Background(), func(_ context.Context, h store.Snapshot) error {
+				return query.Of(h).QueryRow(`SELECT count(*) FROM memory_reset_sweeps WHERE active = ?`, true).Scan(&active)
+			}); err != nil {
+				return err
+			}
+			if active != 0 {
+				return fmt.Errorf("active sweeps = %d, want 0", active)
+			}
+			return nil
+		})
 
 		raw := localMemoryPlan(t, memDir).Cfg
 		raw.Identity = hostdomain.IdentityOIDC
@@ -422,8 +410,8 @@ func memoryDiagnostics(db store.DB) string {
 	return b.String()
 }
 
-// localMemoryPlan is the single form on the local identity with memory kept
-// in the host directory dir.
+// localMemoryPlan is the single form on the local identity with memory stored
+// in dir.
 func localMemoryPlan(t *testing.T, dir string) hostdomain.DeploymentPlan {
 	t.Helper()
 	plan, err := hostdomain.Plan(hostdomain.BinaryServer, hostdomain.RawConfig{Form: hostdomain.FormSingle, DSN: "sqlite:unused",

@@ -2,6 +2,8 @@ package domain
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -81,28 +83,157 @@ type Poll struct {
 	ExitCode int
 }
 
-// FormatPoll renders a poll in Codex's unified exec layout, naming id
-// while the process runs; saved, when set, says where the full output
-// went. The web UI parses the exit, saved and "Output:" lines
-// (toolCallFriendly.ts EXEC_RESULT_HEADER), so they stay as they are.
-func FormatPoll(id string, p Poll, maxTokens int, saved string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Wall time: %.4f seconds\n", p.Wall.Seconds())
+// FormatPollWithDisplay renders a poll in unified exec layout (with optional
+// prefix lines such as status notices prepended before "Wall time:") and
+// returns its structured CommandDisplay metadata. header_lines counts the
+// exact newline-terminated lines preceding the output body.
+func FormatPollWithDisplay(action, id, prefix string, p Poll, maxTokens int, savedPath, savedLine string, aborted, lost bool) (string, CommandDisplay) {
+	var header strings.Builder
+	if prefix != "" {
+		header.WriteString(prefix)
+	}
+	fmt.Fprintf(&header, "Wall time: %.4f seconds\n", p.Wall.Seconds())
 	if p.Exited {
-		fmt.Fprintf(&b, "Process exited with code %d\n", p.ExitCode)
+		fmt.Fprintf(&header, "Process exited with code %d\n", p.ExitCode)
 	} else {
-		fmt.Fprintf(&b, "Process running with session ID %s\n", id)
+		fmt.Fprintf(&header, "Process running with session ID %s\n", id)
 	}
 	output, truncated := TruncateMiddle(p.Output, OutputBudget(maxTokens))
 	if truncated {
-		fmt.Fprintf(&b, "Original token count: %d\n", (len(p.Output)+BytesPerToken-1)/BytesPerToken)
-		if saved != "" {
-			b.WriteString(saved + "\n")
+		fmt.Fprintf(&header, "Original token count: %d\n", (len(p.Output)+BytesPerToken-1)/BytesPerToken)
+		if savedLine != "" {
+			header.WriteString(savedLine + "\n")
 		}
 	}
-	b.WriteString("Output:\n")
-	b.WriteString(output)
-	return b.String()
+	header.WriteString("Output:\n")
+	headerText := header.String()
+	notes := splitNonEmptyLines(prefix)
+	if truncated && savedPath == "" && savedLine != "" {
+		notes = append(notes, savedLine)
+	}
+	disp := CommandDisplay{
+		Action:      action,
+		SessionID:   id,
+		Exited:      p.Exited && !aborted && !lost,
+		HeaderLines: strings.Count(headerText, "\n"),
+		Notes:       notes,
+		Aborted:     aborted,
+		Lost:        lost,
+	}
+	if p.Exited && !aborted && !lost {
+		code := p.ExitCode
+		disp.ExitCode = &code
+	}
+	if truncated && savedPath != "" {
+		disp.SavedPath = savedPath
+	}
+	return headerText + output, CapCommandDisplay(disp)
+}
+
+var (
+	pollWallLine   = regexp.MustCompile(`^Wall time: [\d.]+ seconds$`)
+	pollExitLine   = regexp.MustCompile(`^Process exited with code (-?\d+)$`)
+	pollRunLine    = regexp.MustCompile(`^Process running with session ID (\S+)$`)
+	pollTokensLine = regexp.MustCompile(`^Original token count: \d+$`)
+	pollSavedLine  = regexp.MustCompile(`^Full output saved to (.+); Read or Grep it for the omitted part\.$`)
+	pollUnsaved    = regexp.MustCompile(`^Full output could not be saved: .*$`)
+)
+
+// ParseCommandNoticeDisplay extracts CommandDisplay from a stored poll-layout
+// notice (e.g. write_stdin endedNotice or TaskStop of a stopped exec_command
+// session). Returns false if text does not conform to the exact poll header
+// layout, so callers omit display.command cleanly rather than guessing.
+func ParseCommandNoticeDisplay(action, sessionID, text string) (CommandDisplay, bool) {
+	const marker = "Output:\n"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return CommandDisplay{}, false
+	}
+	// Ensure "Output:\n" starts at a line boundary.
+	if idx > 0 && text[idx-1] != '\n' {
+		return CommandDisplay{}, false
+	}
+	prefix := text[:idx]
+	lines := strings.Split(strings.TrimSuffix(prefix, "\n"), "\n")
+	wallIdx := -1
+	for i, l := range lines {
+		if pollWallLine.MatchString(l) {
+			wallIdx = i
+			break
+		}
+	}
+	if wallIdx < 0 || wallIdx+1 >= len(lines) {
+		return CommandDisplay{}, false
+	}
+	var (
+		exited    bool
+		exitCode  *int
+		foundSess = sessionID
+		savedPath string
+	)
+	statusLine := lines[wallIdx+1]
+	if m := pollExitLine.FindStringSubmatch(statusLine); m != nil {
+		code, err := strconv.Atoi(m[1])
+		if err != nil {
+			return CommandDisplay{}, false
+		}
+		exited = true
+		exitCode = &code
+	} else if m := pollRunLine.FindStringSubmatch(statusLine); m != nil {
+		if foundSess == "" {
+			foundSess = m[1]
+		}
+	} else {
+		return CommandDisplay{}, false
+	}
+	var unsavedNote string
+	rest := lines[wallIdx+2:]
+	if len(rest) > 0 && pollTokensLine.MatchString(rest[0]) {
+		rest = rest[1:]
+	}
+	if len(rest) > 0 {
+		if m := pollSavedLine.FindStringSubmatch(rest[0]); m != nil {
+			savedPath = m[1]
+			rest = rest[1:]
+		} else if pollUnsaved.MatchString(rest[0]) {
+			unsavedNote = rest[0]
+			rest = rest[1:]
+		}
+	}
+	if len(rest) != 0 {
+		return CommandDisplay{}, false
+	}
+	var notes []string
+	var aborted, lost bool
+	for _, l := range lines[:wallIdx] {
+		if t := strings.TrimSpace(l); t != "" {
+			notes = append(notes, t)
+			if t == "The command was stopped before it started." {
+				aborted = true
+			} else if t == "The command vanished without an exit status." {
+				lost = true
+			}
+		}
+	}
+	if unsavedNote != "" {
+		notes = append(notes, unsavedNote)
+	}
+	if aborted || lost {
+		exited = false
+		exitCode = nil
+	}
+	disp := CommandDisplay{
+		Action:      action,
+		SessionID:   foundSess,
+		Exited:      exited,
+		ExitCode:    exitCode,
+		SavedPath:   savedPath,
+		HeaderLines: strings.Count(text[:idx+len(marker)], "\n"),
+		Notes:       notes,
+		Aborted:     aborted,
+		Lost:        lost,
+	}
+	return CapCommandDisplay(disp), true
 }
 
 // SavedNote and UnsavedNote are the saved line of a truncated poll.

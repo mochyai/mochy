@@ -44,6 +44,7 @@ const resultSummary = computed(() => {
   if (props.isRunning && !props.glob.pattern) return '正在读取匹配条件...'
   if (props.isRunning && props.glob.files.length === 0) return '正在查找...'
   if (props.glob.noMatches) return '没有找到文件'
+  if (props.glob.files.length === 0 && props.glob.truncated) return '扫描达到上限，未找到匹配'
   return `找到 ${props.glob.fileCount} 个文件`
 })
 </script>
@@ -65,6 +66,8 @@ const resultSummary = computed(() => {
     <div class="flex min-w-0 items-center gap-1 text-meta text-ink-3">
       <span>{{ resultSummary }}</span>
       <span v-if="hiddenFileCount > 0" class="text-ink-3"> · +{{ hiddenFileCount }} </span>
+      <span v-if="glob.truncated && glob.files.length > 0" class="text-ink-3"> · 结果已截断 </span>
+      <span v-else-if="glob.displayLimited" class="text-ink-3"> · 仅展示部分结果 </span>
     </div>
 
     <ToolCallDivider v-if="glob.noMatches || glob.files.length > 0" tight />

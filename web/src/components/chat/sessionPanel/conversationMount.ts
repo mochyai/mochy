@@ -1,48 +1,48 @@
 import { computed } from 'vue'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
-import type { BranchFocusTarget } from '@/features/machines/types'
+import type { BranchFocusTarget, BranchWorldMount } from '@/features/machines/types'
 import { isEphemeralConversationId } from '@/shared/utils/conversationId'
 
 // The execution environment set (Mounts=0..N, Focus=1) and live lock state a session
-// panel control shows and updates. A new draft shows and sets the owner's default machine;
-// a persisted conversation manages its branch's mounted machines, worlds, focus, and lock.
+// panel control shows and updates. Both new drafts and persisted conversations support
+// multi-mount with a single focus; draft edits apply on POST /api/trees without mutating
+// the owner's global default computer.
 export function useConversationMount(
   conversationId: () => string | null | undefined,
-  lockedOverride?: () => boolean
+  lockedOverride?: () => boolean,
+  draftKey?: () => string | null | undefined
 ) {
   const machines = useMachineStore()
   const isNew = computed(() => {
     const id = conversationId()
     return !id || isEphemeralConversationId(id)
   })
+  const draftTargetKey = () => conversationId() || draftKey?.()
   const hasAuthoritativeEnv = computed(() => {
     const id = conversationId()
     return !isNew.value && Boolean(id && machines.branchEnvs[id])
-  })
-  const branchEnv = computed(() => {
-    const id = conversationId()
-    return !isNew.value && id ? machines.branchEnvOf(id) : null
   })
   const envLocked = computed(() => {
     if (isNew.value) return Boolean(lockedOverride?.())
     const id = conversationId()
     return Boolean(lockedOverride?.()) || machines.isEnvLocked(id)
   })
+  const branchEnv = computed(() => {
+    const id = conversationId()
+    if (isNew.value) return machines.draftEnvOf(draftTargetKey(), envLocked.value)
+    return id ? machines.branchEnvOf(id) : null
+  })
   const mountedMachineIds = computed<string[]>(() => {
-    if (isNew.value) {
-      if (envLocked.value) return []
-      return machines.defaultMachineId ? [machines.defaultMachineId] : []
-    }
+    if (isNew.value) return branchEnv.value?.mountedMachineIds ?? []
     return machines.mountedMachineIdsOf(conversationId())
   })
   const mountedWorlds = computed(() =>
-    isNew.value ? [] : machines.mountedWorldsOf(conversationId())
+    isNew.value
+      ? (branchEnv.value?.mountedWorlds ?? [])
+      : machines.mountedWorldsOf(conversationId())
   )
   const focusMachineId = computed(() => {
-    if (isNew.value) {
-      if (envLocked.value) return ''
-      return machines.defaultMachineId
-    }
+    if (isNew.value) return branchEnv.value?.focusMachineId ?? ''
     if (hasAuthoritativeEnv.value) return branchEnv.value?.focusMachineId ?? ''
     return machines.mountOf(conversationId())
   })
@@ -71,15 +71,18 @@ export function useConversationMount(
 
   const choose = async (machineId: string) => {
     const id = conversationId()
-    if (isNew.value) await machines.chooseDefault(machineId)
-    else if (id) await machines.commitMount(id, machineId)
+    if (isNew.value) {
+      if (machineId) machines.mountDraftMachine(draftTargetKey(), machineId, envLocked.value)
+      else machines.switchDraftFocus(draftTargetKey(), { kind: 'none' }, envLocked.value)
+    } else if (id) {
+      await machines.commitMount(id, machineId)
+    }
   }
 
   const mountMachine = async (machineId: string) => {
     const id = conversationId()
     if (isNew.value) {
-      await machines.chooseDefault(machineId)
-      return true
+      return machines.mountDraftMachine(draftTargetKey(), machineId, envLocked.value)
     }
     if (!id) return false
     return machines.mountMachine(id, machineId)
@@ -88,30 +91,38 @@ export function useConversationMount(
   const unmountMachine = async (machineId: string) => {
     const id = conversationId()
     if (isNew.value) {
-      if (machines.defaultMachineId === machineId) await machines.chooseDefault('')
-      return true
+      return machines.unmountDraftMachine(draftTargetKey(), machineId, envLocked.value)
     }
     if (!id) return false
     return machines.unmountMachine(id, machineId)
   }
 
-  const mountWorld = async (worldId: string) => {
+  const mountWorld = async (worldId: string, meta?: Omit<BranchWorldMount, 'world_id'>) => {
     const id = conversationId()
-    if (isNew.value || !id) return false
+    if (isNew.value) {
+      return machines.mountDraftWorld(
+        draftTargetKey(),
+        { world_id: worldId, ...meta },
+        envLocked.value
+      )
+    }
+    if (!id) return false
     return machines.mountWorld(id, worldId)
   }
 
   const unmountWorld = async (worldId: string) => {
     const id = conversationId()
-    if (isNew.value || !id) return false
+    if (isNew.value) {
+      return machines.unmountDraftWorld(draftTargetKey(), worldId, envLocked.value)
+    }
+    if (!id) return false
     return machines.unmountWorld(id, worldId)
   }
 
   const switchFocus = async (target: BranchFocusTarget) => {
     const id = conversationId()
     if (isNew.value) {
-      await machines.chooseDefault(target.kind === 'machine' ? target.machine_id : '')
-      return true
+      return machines.switchDraftFocus(draftTargetKey(), target, envLocked.value)
     }
     if (!id) return false
     return machines.switchFocus(id, target)

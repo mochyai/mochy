@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   ChevronLeft,
   Loader2,
@@ -13,6 +13,7 @@ import {
   SquareTerminal,
   Trash2,
 } from '@/shared/icons'
+import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
 
 defineProps<{
   name: string
@@ -37,8 +38,19 @@ const emit = defineEmits<{
 }>()
 
 const menuOpen = ref(false)
+const menuTriggerId = useId()
+const menuTriggerRef = ref<HTMLButtonElement | null>(null)
+const menuRef = ref<HTMLElement | null>(null)
 const closeMenu = () => {
   menuOpen.value = false
+}
+
+watch(menuOpen, (open) => {
+  if (open) void nextTick(() => focusFirstMenuItem(menuRef.value))
+})
+
+const onMenuKeydown = (event: KeyboardEvent) => {
+  handleMenuKeydown(event, closeMenu, () => menuTriggerRef.value?.focus({ preventScroll: true }))
 }
 
 const triggerAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'delete') => {
@@ -120,9 +132,12 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
         <span>{{ isRunning ? '休眠' : '唤醒' }}</span>
       </button>
       <button
+        :id="menuTriggerId"
+        ref="menuTriggerRef"
         type="button"
         class="grid h-11 w-11 md:h-8 md:w-8 shrink-0 place-items-center rounded-md bg-fill-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
         aria-label="环境更多设置"
+        aria-haspopup="menu"
         data-testid="workspace-overflow-menu-btn"
         :aria-expanded="menuOpen"
         @click="menuOpen = !menuOpen"
@@ -132,8 +147,11 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
 
       <div
         v-if="menuOpen"
+        ref="menuRef"
         class="workspace-popover absolute right-0 top-full z-30 mt-1.5 min-w-48 rounded-lg p-1"
         role="menu"
+        :aria-labelledby="menuTriggerId"
+        @keydown="onMenuKeydown"
       >
         <button
           type="button"

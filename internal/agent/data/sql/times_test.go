@@ -7,10 +7,10 @@ import (
 
 	agentsql "github.com/mochyai/mochy/internal/agent/data/sql"
 	"github.com/mochyai/mochy/internal/agent/domain"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // A preset row keeps when it was first and last written, as the old agents

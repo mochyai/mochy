@@ -31,7 +31,7 @@ type ConsentStore interface {
 }
 
 func NewConsent(repo ConsentStore, clock kernel.Clock) *Consent {
-	return &Consent{repo: repo, clock: clock}
+	return &Consent{repo: repo, clock: clockOrWall(clock)}
 }
 
 const casRetries = 3

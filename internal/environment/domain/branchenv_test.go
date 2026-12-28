@@ -233,3 +233,54 @@ func TestIsolatedBranchRefusesPhysicalMachines(t *testing.T) {
 		t.Fatalf("locked Target() with unmounted machine = %v, want *ErrMachineUnmounted(m1)", err)
 	}
 }
+
+func TestSetEnvLockedPreservesPersistedIsolatedBoundary(t *testing.T) {
+	// An explicit isolated boundary must not be downgraded to personal by SetEnvLocked(false).
+	iso, err := NewBranchEnvWithBoundary("b-iso", "o1", "t1", IsolatedBoundary("bound-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iso.SetEnvLocked(false) {
+		t.Fatal("SetEnvLocked(false) changed an explicit isolated boundary")
+	}
+	if !iso.EnvLocked() || iso.Boundary() != IsolatedBoundary("bound-1") {
+		t.Fatalf("after unlock attempt: locked=%v boundary=%+v, want isolated bound-1", iso.EnvLocked(), iso.Boundary())
+	}
+
+	// Restoring a persisted isolated snapshot keeps the same protection.
+	restored := RestoreBranchEnv(iso.Snapshot())
+	if restored.SetEnvLocked(false) || !restored.EnvLocked() || restored.Boundary() != IsolatedBoundary("bound-1") {
+		t.Fatalf("restored isolated boundary downgraded: locked=%v boundary=%+v", restored.EnvLocked(), restored.Boundary())
+	}
+
+	// A personal branch locked via live toggle creates a synthetic lock boundary and can unlock back to personal.
+	pers := NewBranchEnv("b-pers", "o1", "t2")
+	if !pers.SetEnvLocked(true) || !pers.EnvLocked() || pers.Boundary() != IsolatedBoundary("lock-t2") {
+		t.Fatalf("live lock on personal branch = locked=%v boundary=%+v", pers.EnvLocked(), pers.Boundary())
+	}
+	if !pers.SetEnvLocked(false) || pers.EnvLocked() || pers.Boundary() != PersonalBoundary() {
+		t.Fatalf("live unlock on synthetic lock boundary = locked=%v boundary=%+v", pers.EnvLocked(), pers.Boundary())
+	}
+}
+
+func TestRecordUnmountedSuppressesAutoDefaultUntilRemounted(t *testing.T) {
+	e := NewBranchEnv("b-init", "o1", "t1")
+	if !e.AllowsAutoDefault("m1") {
+		t.Fatal("fresh branch should allow auto default")
+	}
+	if !e.RecordUnmounted("m1") {
+		t.Fatal("RecordUnmounted(m1) = false, want true")
+	}
+	if e.RecordUnmounted("m1") {
+		t.Fatal("second RecordUnmounted(m1) = true, want false")
+	}
+	if e.AllowsAutoDefault("m1") {
+		t.Fatal("explicitly unmounted machine must not allow auto default")
+	}
+	if changed, err := e.AttachApproved(mine("m1"), t0); !changed || err != nil {
+		t.Fatalf("AttachApproved(m1) = %v, %v", changed, err)
+	}
+	if e.WasUnmounted("m1") || !e.AllowsAutoDefault("m1") {
+		t.Fatal("AttachApproved must clear WasUnmounted record")
+	}
+}

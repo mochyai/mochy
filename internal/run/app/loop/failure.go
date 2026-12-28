@@ -8,9 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -48,7 +47,7 @@ func strippedLayer(err error) error {
 
 // commitSalvaged acquires mu and commits a salvaged prefix after an
 // interrupted stream. Caller emits any returned Fallback outside mu.
-func (a *attempt) commitSalvaged(ctx context.Context, sv *modelapp.Salvage, fullMsg *schema.Message) (*modelapp.Fallback, error) {
+func (a *attempt) commitSalvaged(ctx context.Context, sv *modelapp.Salvage, fullMsg *llm.Message) (*modelapp.Fallback, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	_, fb, err := a.commitSalvagedLocked(ctx, sv, fullMsg)
@@ -57,7 +56,7 @@ func (a *attempt) commitSalvaged(ctx context.Context, sv *modelapp.Salvage, full
 
 // commitSalvagedLocked atomically commits [Remnant(M2)?, Keep(M1)] plus
 // sv.NextRoute and its held stream events in one fenced CutTx. Caller holds mu.
-func (a *attempt) commitSalvagedLocked(ctx context.Context, sv *modelapp.Salvage, fullMsg *schema.Message) (*schema.Message, *modelapp.Fallback, error) {
+func (a *attempt) commitSalvagedLocked(ctx context.Context, sv *modelapp.Salvage, fullMsg *llm.Message) (*llm.Message, *modelapp.Fallback, error) {
 	if a.round == nil || sv == nil || sv.Split == nil || sv.Split.Keep == nil || len(sv.Split.Keep.ToolCalls) == 0 {
 		return nil, nil, fmt.Errorf("%w: salvaged split is empty", errBadOutput)
 	}
@@ -106,7 +105,7 @@ func (a *attempt) commitSalvagedLocked(ctx context.Context, sv *modelapp.Salvage
 
 	var preNodes []wire.Node
 	var remNode wire.Node
-	var remOut *schema.Message
+	var remOut *llm.Message
 	if remNodeID != "" {
 		remOut = rekey(remRaw, remFacts)
 		oneBody(remOut)
@@ -229,7 +228,7 @@ func (a *attempt) commitSalvagedLocked(ctx context.Context, sv *modelapp.Salvage
 	return keepOut, sv.Fallback, err
 }
 
-func (a *attempt) fallbackFacts(m *schema.Message, nodeID kernel.NodeID) domain.RoundFacts {
+func (a *attempt) fallbackFacts(m *llm.Message, nodeID kernel.NodeID) domain.RoundFacts {
 	sh := shapeOf(m)
 	f := domain.RoundFacts{Node: nodeID, Stop: domain.StopCancelled, Finish: sh.Finish, Incomplete: true}
 	for i, c := range sh.Calls {
@@ -242,7 +241,7 @@ func (a *attempt) fallbackFacts(m *schema.Message, nodeID kernel.NodeID) domain.
 	return f
 }
 
-func filterTiming(src wire.ContentTiming, m *schema.Message, calls []domain.CommittedCall) wire.ContentTiming {
+func filterTiming(src wire.ContentTiming, m *llm.Message, calls []domain.CommittedCall) wire.ContentTiming {
 	var out wire.ContentTiming
 	if m.Content != "" || m.ReasoningContent != "" || len(m.AssistantGenMultiContent) > 0 {
 		out.Body = src.Body
@@ -261,7 +260,7 @@ func filterTiming(src wire.ContentTiming, m *schema.Message, calls []domain.Comm
 	return out
 }
 
-func (a *attempt) closingHeldEvents(n wire.Node, m *schema.Message, thoughtMs int64) ([][]byte, error) {
+func (a *attempt) closingHeldEvents(n wire.Node, m *llm.Message, thoughtMs int64) ([][]byte, error) {
 	var out [][]byte
 	appendEv := func(ev runevent.Event) error {
 		b, err := json.Marshal(ev)
@@ -324,7 +323,7 @@ func (a *attempt) closingHeldEvents(n wire.Node, m *schema.Message, thoughtMs in
 	return out, nil
 }
 
-func (a *attempt) roundRemnantEvent(keepNode wire.Node, keepOut *schema.Message, remNode wire.Node, remOut *schema.Message) ([]byte, error) {
+func (a *attempt) roundRemnantEvent(keepNode wire.Node, keepOut *llm.Message, remNode wire.Node, remOut *llm.Message) ([]byte, error) {
 	rr := runevent.RoundRemnant{
 		KeepID:           string(keepNode.ID),
 		RemnantID:        string(remNode.ID),

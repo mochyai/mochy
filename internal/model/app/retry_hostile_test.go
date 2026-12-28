@@ -20,7 +20,7 @@ func TestHostileRetryAfterDoesNotStretchTheWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newBindEnv(t, "a")
-		e.router.opts.backoff = domain.DefaultRetryPolicy().Delay
+		e.router.opts.Backoff = domain.DefaultRetryPolicy().Delay
 		replies := failing(domain.MaxRetries, 429, "rate limited")
 		for i := range replies {
 			replies[i].retryAfter = "999999999"

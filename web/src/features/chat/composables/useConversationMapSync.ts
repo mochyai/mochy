@@ -2,13 +2,14 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue
 import { useEventListener } from '@/shared/composables/useEventListener'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { fetchActivityTree } from '../api/activityApi'
-import { fetchConversationTree } from '../api/chatApi'
+import { fetchConversationMap } from '../api/chatApi'
 import { useChatStore } from '../stores/chatStore'
 import type { Conversation } from '../types'
 import {
   addLiveRunPlaceholders,
+  buildConversationTree,
+  buildConversationTreeFromMap,
   liveRun,
-  loadConversationTree,
   type ConversationTree,
 } from '../utils/conversationTree'
 
@@ -103,13 +104,14 @@ export function useConversationMapSync(props: MapSource, mapOpen: Ref<boolean>) 
 
   async function readMessages(id: string, signal: AbortSignal) {
     const before = revision.value
-    const loaded = await loadConversationTree(
-      id,
-      props.conversation?.sessionId || id,
-      (branch) => fetchConversationTree(branch, signal),
-      { mergeTools: preferences.mergeToolCalls }
-    )
+    const fetched = await fetchConversationMap(mapTreeId.value || id, signal)
     signal.throwIfAborted()
+    const sessionId = props.conversation?.sessionId || id
+    const options = { mergeTools: preferences.mergeToolCalls }
+    const loaded =
+      fetched.kind === 'map'
+        ? buildConversationTreeFromMap(id, sessionId, fetched.nodes, options)
+        : buildConversationTree(id, sessionId, fetched.messages, options)
     loadedRevision = before
     persistedTree = loaded
     projectMapTree()

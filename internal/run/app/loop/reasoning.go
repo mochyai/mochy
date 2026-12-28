@@ -4,8 +4,7 @@ import (
 	"maps"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/runevent"
 )
@@ -24,7 +23,7 @@ type thinkTimer struct {
 
 // untimed takes the simulated-stream mark off frame c. The frame's own
 // Extra is not modified; a marked frame is returned as a copy without it.
-func (a *attempt) untimed(c *schema.Message) *schema.Message {
+func (a *attempt) untimed(c *llm.Message) *llm.Message {
 	if _, ok := c.Extra[msg.UntimedStreamKey]; !ok {
 		return c
 	}
@@ -37,7 +36,7 @@ func (a *attempt) untimed(c *schema.Message) *schema.Message {
 
 // tickThinking advances the timer for frame c and returns the round's
 // total when c ends a thought, 0 otherwise. Caller holds mu.
-func (a *attempt) tickThinking(c *schema.Message) int64 {
+func (a *attempt) tickThinking(c *llm.Message) int64 {
 	t := &a.stream.think
 	if t.untimed {
 		return 0

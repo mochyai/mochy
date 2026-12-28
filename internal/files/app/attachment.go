@@ -9,6 +9,7 @@ import (
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // attachmentRetries bounds the CAS retry loop when concurrent attachment
@@ -25,7 +26,7 @@ type CreateAttachment struct {
 	cfg   Config
 }
 
-func NewCreateAttachment(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *CreateAttachment {
+func NewCreateAttachment(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *CreateAttachment {
 	return &CreateAttachment{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 
@@ -100,7 +101,7 @@ type AttachEntry struct {
 	cfg   Config
 }
 
-func NewAttachEntry(t Transactor, bind Binder, b Blobs, c Clock, cfg Config) *AttachEntry {
+func NewAttachEntry(t store.Transactor, bind Binder, b Blobs, c Clock, cfg Config) *AttachEntry {
 	return &AttachEntry{tx: txRepos{t, bind}, blobs: b, clock: c, cfg: cfg}
 }
 

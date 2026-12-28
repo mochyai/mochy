@@ -474,7 +474,7 @@ func TestModelEdgeRoutingFallbacksAndCaching(t *testing.T) {
 }
 
 type countingTx struct {
-	app.Transactor
+	store.Transactor
 	txs atomic.Int64
 }
 

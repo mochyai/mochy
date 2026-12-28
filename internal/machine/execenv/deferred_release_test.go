@@ -22,11 +22,11 @@ func TestKillOfflineDefersRelease(t *testing.T) {
 	matrix.Run(t, []store.Migrations{machinesql.Migrations()}, func(t *testing.T, db store.DB) {
 		s := newSubject(t, db)
 		key, spec := s.NewWorld("deferred-release")
-		ref, err := s.Provisioner.Ensure(t.Context(), key, spec)
+		ref, err := s.Driver.Provisioner.Ensure(t.Context(), key, spec)
 		if err != nil {
 			t.Fatal(err)
 		}
-		w, err := s.Provisioner.Open(t.Context(), ref)
+		w, err := s.Driver.Provisioner.Open(t.Context(), ref)
 		if err != nil {
 			t.Fatal(err)
 		}

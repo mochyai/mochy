@@ -9,8 +9,8 @@ import (
 	"github.com/mochyai/mochy/internal/conversation/app"
 	"github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/msg/wire"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // writeClock gives appendOne's writes their times: one second apart and in
@@ -48,7 +48,8 @@ func (f *fixture) appendOne(t *testing.T, b kernel.BranchID, head kernel.Seq, n 
 		}
 		cs[0].At = nextWriteTime()
 		next = nv.Head
-		return r.Branches().Append(ctx, b, head, &l, nv, cs)
+		_, err = r.Branches().Append(ctx, b, head, &l, nv, cs)
+		return err
 	})
 	return next
 }

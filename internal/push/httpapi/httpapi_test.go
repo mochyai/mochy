@@ -10,11 +10,11 @@ import (
 
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	pushapp "github.com/mochyai/mochy/internal/push/app"
 	"github.com/mochyai/mochy/internal/push/domain"
 	pushhttp "github.com/mochyai/mochy/internal/push/httpapi"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type memStore struct {

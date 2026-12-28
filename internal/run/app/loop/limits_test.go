@@ -7,15 +7,15 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
+	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
 
@@ -24,8 +24,8 @@ func seedRounds(h *harness, n int) {
 	var ns []msg.Node
 	for i := range n {
 		ns = append(ns, msg.Node{ID: kernel.NodeID(fmt.Sprintf("sa%d", i)), Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}},
-			Msg: schema.AssistantMessage("old", nil)},
-			msg.Node{ID: kernel.NodeID(fmt.Sprintf("su%d", i)), Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("more")})
+			Msg: llm.AssistantMessage("old", nil)},
+			msg.Node{ID: kernel.NodeID(fmt.Sprintf("su%d", i)), Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("more")})
 	}
 	h.mem.Seed(ns...)
 }
@@ -43,17 +43,31 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 			turns := make([]turn, 0, rounds+1)
 			for i := range rounds {
 				turns = append(turns, turn{
-					calls: []schema.ToolCall{call(fmt.Sprintf("r%d", i), "read", "{}")},
+					calls: []llm.ToolCall{call(fmt.Sprintf("r%d", i), "Read", "{}")},
 					stop:  "tool_calls",
 				})
 			}
 			turns = append(turns, turn{text: "all done", stop: "stop"})
 			h := newMemHarness(t, turns...)
-			h.spec = func(s *app.AttemptSpec) { s.Hidden = hidden }
-			h.tool("read", idem, reply("file"))
+			h.spec = func(s *app.AttemptSpec) {
+				s.Hidden = hidden
+				s.Config.Selection = tool.Selection{Mode: "agent", Groups: []string{"fs"}}
+			}
+			if hidden {
+				h.runScopeContrib = []app.RunScopeContributor{
+					staticScopeContrib(app.RunScope{
+						TrustedHidden: true,
+						PathPolicy:    &toolrt.PathPolicy{AllowOnly: []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: ".agents/memories"}}},
+						AllowedTools:  []tool.ToolName{"Read", "Write", "Edit", "Delete", "Glob"},
+					}),
+				}
+			}
+			tr := idem
+			tr.Group = "fs"
+			h.tool("Read", tr, reply("file"))
 			res := h.mustDrive(app.Ended)
-			if res.Outcome.Kind != domain.OutcomeDone || h.model.calls() != rounds+1 || h.execCount("read") != rounds {
-				t.Fatalf("outcome = %+v, model calls = %d, read = %d", res.Outcome, h.model.calls(), h.execCount("read"))
+			if res.Outcome.Kind != domain.OutcomeDone || h.model.calls() != rounds+1 || h.execCount("Read") != rounds {
+				t.Fatalf("outcome = %+v, model calls = %d, read = %d", res.Outcome, h.model.calls(), h.execCount("Read"))
 			}
 		})
 	}
@@ -61,7 +75,7 @@ func TestForegroundRunHasNoRoundCap(t *testing.T) {
 		t.Run("continues and claims pending input past 205 committed rounds", func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("r", "read", "{}")}, stop: "tool_calls"},
 				turn{text: "done", stop: "stop"},
 			)
 			h.tool("read", idem, reply("file"))
@@ -83,7 +97,7 @@ func TestOptionalMaxRoundsCap(t *testing.T) {
 		turns := make([]turn, 0, capRounds+5)
 		for i := range capRounds + 5 {
 			turns = append(turns, turn{
-				calls: []schema.ToolCall{call(fmt.Sprintf("c%d", i), "read", "{}")},
+				calls: []llm.ToolCall{call(fmt.Sprintf("c%d", i), "read", "{}")},
 				stop:  "tool_calls",
 			})
 		}
@@ -102,8 +116,8 @@ func TestOptionalMaxRoundsCap(t *testing.T) {
 		t.Run("subtracts committed rounds across takeover", func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("r1", "read", "{}")}, stop: "tool_calls"},
-				turn{calls: []schema.ToolCall{call("r2", "read", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("r1", "read", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("r2", "read", "{}")}, stop: "tool_calls"},
 				turn{text: "too late", stop: "stop"},
 			)
 			h.spec = func(s *app.AttemptSpec) { s.MaxRounds = capRounds }
@@ -174,7 +188,7 @@ func TestInputDuringLastCallWaitsForWakeRun(t *testing.T) {
 func TestNormalizedCallIDs(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("", "read", "{}"), call("", "read", "{}")}, stop: "tool_calls"}, turn{text: "ok", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("", "read", "{}"), call("", "read", "{}")}, stop: "tool_calls"}, turn{text: "ok", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)
 		ns := h.mem.Nodes()
@@ -193,7 +207,7 @@ func TestNormalizedCallIDs(t *testing.T) {
 func TestUnknownToolGetsErrorResult(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("x", "nope", "{}")}, stop: "tool_calls"}, turn{text: "sorry", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("x", "nope", "{}")}, stop: "tool_calls"}, turn{text: "sorry", stop: "stop"})
 		h.mustDrive(app.Ended)
 		if got := h.roles(); got[2] != "tool:"+app.TextUnknownTool || !h.mem.Nodes()[2].Meta.IsError {
 			t.Fatalf("history = %v", got)
@@ -221,7 +235,7 @@ func TestDrainYieldsAtBoundary(t *testing.T) {
 func TestYieldKeepsResultShownAfterCommit(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"})
 		drain := make(chan struct{})
 		h.tool("read", idem, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
 			close(drain)

@@ -100,12 +100,12 @@ func openMachineWorldForTools(t *testing.T, maxMsg int64) (execenv.World, string
 }
 
 // Pulling a >18 MiB attachment and cloud files (including Unix '\' names) onto
-// a real 1.2 machine world streams through treeFS.Extract -> fs.put, and
-// cloud_push falls back cleanly when treeFS.Archive returns ErrUnsupported.
+// a real 1.2 machine world streams through TreeExtractor -> fs.put, and
+// Copy from the machine world uses batchPush directly since Archiver is nil.
 func TestCloudPullLargeAttachmentAndFilesOnMachineWorld(t *testing.T) {
 	t.Parallel()
 	// 25 MiB exceeds the 18 MiB single-RPC fs.write base64 limit and requires
-	// multi-segment fs.put via execenv.Trees.Extract.
+	// multi-segment fs.put via execenv.TreeExtractor.Extract.
 	const attSize = 25 << 20
 	bigBytes := bytes.Repeat([]byte("0123456789abcdef"), attSize/16)
 	bigHash := filesdomain.HashOf(bigBytes)
@@ -120,8 +120,12 @@ func TestCloudPullLargeAttachmentAndFilesOnMachineWorld(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w, root := openMachineWorldForTools(t, tc.maxMsg)
-			if _, ok := w.FS().(execenv.Trees); !ok {
-				t.Fatal("1.2 machine world FS does not implement execenv.Trees")
+			ext, err := w.FS().Extensions(t.Context())
+			if err != nil {
+				t.Fatalf("machine world Extensions: %v", err)
+			}
+			if ext.Extractor == nil || ext.Archiver != nil || ext.BatchReader == nil {
+				t.Fatalf("machine world FSExtensions = %+v, want Extractor!=nil Archiver==nil BatchReader!=nil", ext)
 			}
 
 			blobs := &pullAttachmentBlobs{
@@ -194,7 +198,7 @@ func TestCloudPullLargeAttachmentAndFilesOnMachineWorld(t *testing.T) {
 				}
 			}
 
-			// 3. Copy from 1.2 machine world falls back cleanly when Archive returns ErrUnsupported.
+			// 3. Copy from 1.2+ machine world uses batchPush directly (Archiver == nil).
 			pushOut := decodeOut[app.CopyOutput](t, runCloud(t, cat, domain.ToolCopy, `{"source":"pulled","dest":"space:/roundtrip"}`, w, nil))
 			if pushOut.New != 2 || string(sp.data["roundtrip/normal.txt"]) != "hello-machine" {
 				t.Fatalf("push roundtrip = %+v", pushOut)

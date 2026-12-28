@@ -249,7 +249,7 @@ func TestRejectBusyAndQueueDelivery(t *testing.T) {
 			t.Fatalf("queue+reject_busy = %d %v, want 400", bad.Code, bad.Body)
 		}
 		if bad := s.do(t, "POST", "/branches/b1/messages", "o1",
-			`{"key":"bad2","deliver":"now","message":{"content":"x"}}`); bad.Code != http.StatusBadRequest || bad.Body["code"] != "invalid_delivery" {
+			`{"key":"bad2","deliver":"now","message":{"content":"x"}}`); bad.Code != http.StatusBadRequest || bad.Body["error"] != "invalid_delivery" {
 			t.Fatalf("deliver=now on /messages = %d %v, want 400 invalid_delivery", bad.Code, bad.Body)
 		}
 
@@ -262,7 +262,7 @@ func TestRejectBusyAndQueueDelivery(t *testing.T) {
 		// Second send with reject_busy=true on busy b1 returns 409 RUN_ACTIVE.
 		busy := s.do(t, "POST", "/branches/b1/messages", "o1",
 			`{"key":"r2","reject_busy":true,"message":{"content":"collide"}}`)
-		if busy.Code != http.StatusConflict || busy.Body["code"] != "RUN_ACTIVE" {
+		if busy.Code != http.StatusConflict || busy.Body["error"] != "RUN_ACTIVE" {
 			t.Fatalf("second reject_busy on busy = %d %v, want 409 RUN_ACTIVE", busy.Code, busy.Body)
 		}
 
@@ -302,7 +302,7 @@ func TestQueuedTurnViewCarriesIsolation(t *testing.T) {
 		}
 		for _, deliver := range []string{"next_call", "now"} {
 			moved := s.do(t, "PATCH", "/inbox/"+itemID+"/delivery", "o1", `{"deliver":"`+deliver+`"}`)
-			if moved.Code != http.StatusBadRequest || moved.Body["code"] != "invalid_inbox_item" {
+			if moved.Code != http.StatusBadRequest || moved.Body["error"] != "invalid_inbox_item" {
 				t.Fatalf("isolated turn to %s = %d %v, want 400 invalid_inbox_item", deliver, moved.Code, moved.Body)
 			}
 		}
@@ -349,7 +349,7 @@ func TestInlineImagesAndModelCheck(t *testing.T) {
 			t.Fatalf("fork image = %d %v", r.Code, r.Body)
 		}
 		if r := s.do(t, "POST", "/trees/t1/fork", "o1",
-			`{"key":"fork-mount","from":"n1","mount":"mach-2","message":{"content":"x"}}`); r.Code != http.StatusForbidden || r.Body["code"] != "forbidden" {
+			`{"key":"fork-mount","from":"n1","mount":"mach-2","message":{"content":"x"}}`); r.Code != http.StatusForbidden || r.Body["error"] != "forbidden" {
 			t.Fatalf("fork mount without mounts = %d %v, want 403 forbidden", r.Code, r.Body)
 		}
 
@@ -361,7 +361,7 @@ func TestInlineImagesAndModelCheck(t *testing.T) {
 			t.Fatalf("new tree image = %d %v", r.Code, r.Body)
 		}
 		if r := s.do(t, "POST", "/trees", "o1",
-			`{"key":"tree-mount","mount":"mach-3","message":{"content":"x"}}`); r.Code != http.StatusForbidden || r.Body["code"] != "forbidden" {
+			`{"key":"tree-mount","mount":"mach-3","message":{"content":"x"}}`); r.Code != http.StatusForbidden || r.Body["error"] != "forbidden" {
 			t.Fatalf("new tree mount without mounts = %d %v, want 403 forbidden", r.Code, r.Body)
 		}
 	})
@@ -378,7 +378,7 @@ func TestInlineImagesAndModelCheck(t *testing.T) {
 		s.cfg.model = pureImageModel
 		t2iBody := `{"key":"img-t2i","message":{"parts":[{"t":"text","text":"draw"},{"t":"image","data":"` + png + `","mime":"image/png"}]},"agent":{"model":"` + pureImageModel + `"}}`
 		refused := s.do(t, "POST", "/branches/b1/messages", "o1", t2iBody)
-		if refused.Code != http.StatusBadRequest || refused.Body["code"] != "model_image_unsupported" {
+		if refused.Code != http.StatusBadRequest || refused.Body["error"] != "model_image_unsupported" {
 			t.Fatalf("T2I model image = %d %v, want 400 model_image_unsupported", refused.Code, refused.Body)
 		}
 	})
@@ -412,7 +412,7 @@ func TestCancelSwitchChannelLeafContinueAndRunView(t *testing.T) {
 		if sw := s.do(t, "POST", "/branches/b1/switch-channel", "o1", ""); sw.Code != http.StatusOK || sw.Body["channel"] != "" {
 			t.Fatalf("switch-channel empty body = %d %v", sw.Code, sw.Body)
 		}
-		if sw := s.do(t, "POST", "/branches/b1/switch-channel", "o1", `{"to":"missing-prov"}`); sw.Code != http.StatusBadRequest || sw.Body["code"] != "unknown_channel" {
+		if sw := s.do(t, "POST", "/branches/b1/switch-channel", "o1", `{"to":"missing-prov"}`); sw.Code != http.StatusBadRequest || sw.Body["error"] != "unknown_channel" {
 			t.Fatalf("switch unknown = %d %v", sw.Code, sw.Body)
 		}
 		if sw := s.do(t, "POST", "/branches/b1/switch-channel", "o2", `{"to":"prov-a"}`); sw.Code != http.StatusNotFound {
@@ -500,7 +500,7 @@ func TestCancelSwitchChannelLeafContinueAndRunView(t *testing.T) {
 		}
 
 		// POST /branches/{id}/regenerate forwards mount to Admission.prepareMount.
-		if reg := s.do(t, "POST", "/branches/b1/regenerate", "o1", `{"key":"regen-mount","mount":"mach-regen"}`); reg.Code != http.StatusForbidden || reg.Body["code"] != "forbidden" {
+		if reg := s.do(t, "POST", "/branches/b1/regenerate", "o1", `{"key":"regen-mount","mount":"mach-regen"}`); reg.Code != http.StatusForbidden || reg.Body["error"] != "forbidden" {
 			t.Fatalf("regenerate mount = %d %v, want 403 forbidden", reg.Code, reg.Body)
 		}
 
@@ -513,7 +513,7 @@ func TestCancelSwitchChannelLeafContinueAndRunView(t *testing.T) {
 		// Invalid JSON type inside agent.image_params maps to 400 invalid_image_params (compat parity).
 		badImgParams := s.do(t, "POST", "/trees", "o1",
 			`{"key":"bad-ip","message":{"content":"draw"},"agent":{"model":"gpt-test","image_params":{"n":"two"}}}`)
-		if badImgParams.Code != http.StatusBadRequest || badImgParams.Body["code"] != "invalid_image_params" {
+		if badImgParams.Code != http.StatusBadRequest || badImgParams.Body["error"] != "invalid_image_params" {
 			t.Fatalf("bad image_params type = %d %v, want 400 invalid_image_params", badImgParams.Code, badImgParams.Body)
 		}
 	})

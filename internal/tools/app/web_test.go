@@ -10,8 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -100,8 +99,18 @@ func TestWebSearch(t *testing.T) {
 	}
 	inv := e.inv(app.ToolWebSearch, `{"query":"golang generics","allowed_domains":["go.dev"]}`)
 	o := e.exec(t, inv)
-	if o.IsError || o.Display != nil {
+	if o.IsError {
 		t.Fatalf("result %q display %s", text(o), o.Display)
+	}
+	var disp struct {
+		WebSearch *domain.WebSearchDisplay `json:"web_search"`
+	}
+	if err := json.Unmarshal(o.Display, &disp); err != nil || disp.WebSearch == nil {
+		t.Fatalf("expected structured web_search display, got %s (err=%v)", o.Display, err)
+	}
+	if disp.WebSearch.Query != "golang generics" ||
+		disp.WebSearch.ResultCount != 10 || len(disp.WebSearch.Results) != 10 {
+		t.Fatalf("unexpected web_search display: %+v", disp.WebSearch)
 	}
 	if !slices.Equal(o.Sources, []wire.SourceID{wire.SourceID("web:" + inv.Exec)}) {
 		t.Fatalf("sources %v", o.Sources)
@@ -136,8 +145,8 @@ func TestWebFetch(t *testing.T) {
 	e, r := recordingEnv(t)
 	for _, tc := range []struct{ url, want string }{
 		{"https://e.x/" + strings.Repeat("a", domain.MaxFetchURL), errText("URL exceeds maximum length of 2000 characters")},
-		{"://nope", errText(`Invalid URL "://nope". The URL provided could not be parsed.`)},
-		{"https://user:pass@e.x/", errText(`Invalid URL "https://user:pass@e.x/". URLs with embedded credentials are not allowed.`)},
+		{"://nope", errText(`Invalid URL. The URL provided could not be parsed.`)},
+		{"https://user:pass@e.x/", errText(`Invalid URL "https://user:xxxxx@e.x/". URLs with embedded credentials are not allowed.`)},
 	} {
 		args, _ := json.Marshal(map[string]string{"url": tc.url})
 		wantExact(t, e.exec(t, e.inv(app.ToolWebFetch, string(args))), true, tc.want)
@@ -197,7 +206,7 @@ func TestWebFetchIgnoresPrompt(t *testing.T) {
 	}
 }
 
-func webInfo(t *testing.T, e *env, name string) *schema.ToolInfo {
+func webInfo(t *testing.T, e *env, name string) *llm.ToolInfo {
 	t.Helper()
 	snaps, _ := e.cat.Select(owner, tool.Selection{Groups: []string{app.GroupWeb}})
 	for _, s := range snaps {

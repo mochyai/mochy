@@ -41,15 +41,12 @@ func (f Family) Levels(format Format) []kernel.ThinkingLevel {
 	return f.Official()
 }
 
-// Families lists the table in match order.
-func Families() []Family { return slices.Clone(activeBundle().families) }
-
-// FamilyOf is the family of the catalog model id, false for none. A
+// FamilyOf is the family of the catalog model id in b, false for none. A
 // gateway's "vendor/" prefix is not part of the name.
-func FamilyOf(modelID string) (Family, bool) {
+func (b ModelBundle) FamilyOf(modelID string) (Family, bool) {
 	m := strings.ToLower(modelID)
 	m = m[strings.LastIndex(m, "/")+1:]
-	for _, f := range activeBundle().families {
+	for _, f := range b.resolved().families {
 		if m != "" && f.match.MatchString(m) {
 			return f, true
 		}
@@ -59,25 +56,25 @@ func FamilyOf(modelID string) (Family, bool) {
 
 // FamilyFor returns FamilyOf(key), falling back to FamilyOf(referenceModel)
 // when key matches no family and referenceModel is set.
-func FamilyFor(key, referenceModel string) (Family, bool) {
-	if f, ok := FamilyOf(key); ok {
+func (b ModelBundle) FamilyFor(key, referenceModel string) (Family, bool) {
+	if f, ok := b.FamilyOf(key); ok {
 		return f, true
 	}
 	if referenceModel != "" {
-		return FamilyOf(referenceModel)
+		return b.FamilyOf(referenceModel)
 	}
 	return Family{}, false
 }
 
 // EffectiveThinking is the ladder a model with client key and declared
 // thinking t routes with: the user's when declared, else its family's
-// ladder as the table is now, with no default (unset sends
-// nothing); a model of no family has none.
-func EffectiveThinking(key string, t ThinkingSupport) ThinkingSupport {
+// ladder in b, with no default (unset sends nothing); a model of no family
+// has none.
+func (b ModelBundle) EffectiveThinking(key string, t ThinkingSupport) ThinkingSupport {
 	if !t.FollowsFamily() {
 		return ThinkingSupport{Levels: slices.Clone(t.Levels), Default: t.Default}
 	}
-	if f, ok := FamilyOf(key); ok {
+	if f, ok := b.FamilyOf(key); ok {
 		return ThinkingSupport{Levels: f.Official()}
 	}
 	return ThinkingSupport{}
@@ -86,19 +83,19 @@ func EffectiveThinking(key string, t ThinkingSupport) ThinkingSupport {
 // OfficialThinkingFor returns the official thinking ladder for a catalog model
 // with key and capabilities caps. Models that do not output text (pure-image
 // models) never expose a thinking ladder, eliminating family regex collisions.
-func OfficialThinkingFor(key string, caps Capabilities) []kernel.ThinkingLevel {
-	return OfficialThinkingForModel(key, "", caps)
+func (b ModelBundle) OfficialThinkingFor(key string, caps Capabilities) []kernel.ThinkingLevel {
+	return b.OfficialThinkingForModel(key, "", caps)
 }
 
 // OfficialThinkingForModel returns the official thinking ladder for key,
 // falling back to referenceModel when key matches no family. Models that do
 // not output text (pure-image models) never expose a thinking ladder.
-func OfficialThinkingForModel(key, referenceModel string, caps Capabilities) []kernel.ThinkingLevel {
-	eff := EffectiveCapabilities(key, caps)
+func (b ModelBundle) OfficialThinkingForModel(key, referenceModel string, caps Capabilities) []kernel.ThinkingLevel {
+	eff := b.EffectiveCapabilities(key, caps)
 	if !eff.OutputsText() {
 		return nil
 	}
-	if f, ok := FamilyFor(key, referenceModel); ok {
+	if f, ok := b.FamilyFor(key, referenceModel); ok {
 		return f.Official()
 	}
 	return nil
@@ -107,12 +104,12 @@ func OfficialThinkingForModel(key, referenceModel string, caps Capabilities) []k
 // EffectiveThinkingFor is the unified capability-gated thinking ladder helper:
 // returns an empty ThinkingSupport whenever the effective capabilities do not
 // output text, and otherwise delegates to EffectiveThinking.
-func EffectiveThinkingFor(key string, caps Capabilities) ThinkingSupport {
-	eff := EffectiveCapabilities(key, caps)
+func (b ModelBundle) EffectiveThinkingFor(key string, caps Capabilities) ThinkingSupport {
+	eff := b.EffectiveCapabilities(key, caps)
 	if !eff.OutputsText() {
 		return ThinkingSupport{}
 	}
-	return EffectiveThinking(key, eff.Thinking)
+	return b.EffectiveThinking(key, eff.Thinking)
 }
 
 // Nearest is the level of ladder to send for l (old thinking.Level.Within):

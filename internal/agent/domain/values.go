@@ -197,8 +197,8 @@ func (f ModelFacts) Capabilities() modeldomain.Capabilities {
 // Skill is one parsed, visible skill. AllowedTools is the manifest's
 // allowed-tools as written (ParseAllowedTools), a string so Skill stays
 // comparable; empty declares nothing. NoModelInvocation is the metadata
-// disable-model-invocation: true, which keeps the skill out of the catalog
-// and the activate_skill description (old SkillRegistry.Catalog).
+// disable-model-invocation: true, which keeps the skill out of the
+// model-visible skill catalog (LiveCatalog.ListSkills).
 type Skill struct {
 	Name              SkillName
 	Description       string

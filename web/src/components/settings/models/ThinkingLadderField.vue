@@ -359,14 +359,16 @@ const moveCurrent = (step: number) => {
 }
 const key = (e: KeyboardEvent, index: number) => {
   if (renaming.value) return
-  const id = ids.value[index]!
+  const id = ids.value[index]
+  if (id === undefined) return
   const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
   if (step) {
     const to = index + step
     if (to < 0 || to >= words.value.length) return
     e.preventDefault()
     if (e.altKey) moveTo(index, to)
-    const focus = e.altKey ? id : ids.value[to]!
+    const focus = e.altKey ? id : ids.value[to]
+    if (focus === undefined) return
     currentId.value = focus
     nextTick(() => studs[focus]?.focus())
   } else if (id !== currentId.value) {

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	actapp "github.com/mochyai/mochy/internal/activity/app"
@@ -14,6 +16,11 @@ import (
 	ldomain "github.com/mochyai/mochy/internal/run/domain/loop"
 )
 
+// errBoundaryUnverified marks an isolation boundary lookup failure during
+// subagent report generation: cross-boundary permission is unverified, so
+// fallback handling must not expose child failure text or deliver a notice.
+var errBoundaryUnverified = errors.New("run: isolation boundary check failed")
+
 // subagentReport is what parentBranch reads once r ended with o, in the
 // foreground and as a background notice alike (old formatSubagentResult):
 // how it ended, its branch, tree and environment, the environment
@@ -23,11 +30,11 @@ func (s Stores) subagentReport(ctx context.Context, l *actapp.Listing, r domain.
 		repo := s.Env(l.Tx()).Branches
 		childB, err := branchBoundary(ctx, repo, r.Branch)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%w: %w", errBoundaryUnverified, err)
 		}
 		parentB, err := branchBoundary(ctx, repo, parentBranch)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%w: %w", errBoundaryUnverified, err)
 		}
 		if !childB.Equal(parentB) {
 			return "", envdomain.ErrIsolatedBoundaryRefused

@@ -62,7 +62,8 @@ func (a *Apply) Do(ctx context.Context, r Repos, changes []domain.Fact) error {
 }
 
 func foldTree(ctx context.Context, r Repos, o kernel.OwnerID, t kernel.TreeID, facts []domain.Fact) error {
-	hadTree, err := r.Trees.Lock(ctx, o, t)
+	wantGone := treeGone(facts)
+	hadTree, err := r.Trees.LockForFold(ctx, o, t, wantGone)
 	if err != nil {
 		return err
 	}
@@ -71,26 +72,11 @@ func foldTree(ctx context.Context, r Repos, o kernel.OwnerID, t kernel.TreeID, f
 		return err
 	}
 	cs := domain.FoldAll(rows, facts)
-	gone := treeGone(facts) && (len(cs) > 0 || hadTree)
-	if len(cs) == 0 && !gone && !tasksChanged(facts) {
+	gone := wantGone && (len(cs) > 0 || hadTree)
+	if len(cs) == 0 && !gone && !tasksChanged(rows, facts) {
 		return nil
 	}
-	for _, c := range cs {
-		if c.Removed {
-			err = r.Entries.Remove(ctx, o, c.Entry.Branch)
-		} else {
-			err = r.Entries.Put(ctx, c.Entry)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if gone {
-		err = r.Trees.Drop(ctx, o, t)
-	} else {
-		_, err = r.Trees.Bump(ctx, o, t)
-	}
-	if err != nil {
+	if err := r.Trees.CommitFold(ctx, o, t, cs, gone); err != nil {
 		return err
 	}
 	return r.Publisher.Changed(ctx, o, t)
@@ -107,11 +93,29 @@ func treeGone(facts []domain.Fact) bool {
 	return false
 }
 
-// tasksChanged reports a TaskChanged among facts: the version moves
-// though no row changed.
-func tasksChanged(facts []domain.Fact) bool {
+// tasksChanged reports a TaskChanged among facts whose routed branch exists
+// in the tree (or was created by a non-hidden BranchForked in this batch):
+// the version moves though no row changed, while a hidden or absent branch
+// with a routing hint never creates or bumps a tree version row.
+func tasksChanged(rows []domain.Entry, facts []domain.Fact) bool {
+	var branches map[kernel.BranchID]bool
 	for _, f := range facts {
-		if _, ok := f.(domain.TaskChanged); ok {
+		tc, ok := f.(domain.TaskChanged)
+		if !ok {
+			continue
+		}
+		if branches == nil {
+			branches = make(map[kernel.BranchID]bool, len(rows))
+			for _, row := range rows {
+				branches[row.Branch] = true
+			}
+			for _, ff := range facts {
+				if bf, isFork := ff.(domain.BranchForked); isFork && bf.Origin != domain.OriginHidden {
+					branches[bf.Branch] = true
+				}
+			}
+		}
+		if branches[tc.Branch] {
 			return true
 		}
 	}

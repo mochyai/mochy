@@ -6,11 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/store"
@@ -68,7 +67,7 @@ func TestMultiMachineApprovalSession(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		// deniedOnM1 runs the round until m2's card is the one pending.
 		deniedOnM1 := func(t *testing.T) approvals {
-			h := withApprovals(newHarness(t, turn{calls: []schema.ToolCall{
+			h := withApprovals(newHarness(t, turn{calls: []llm.ToolCall{
 				call("c0", "use", `{"machine":"m1"}`), call("c1", "use", `{"machine":"m2"}`), call("c2", "note", "{}"),
 				call("c3", "use", `{"machine":"m1"}`), call("c4", "use", `{"machine":"m2"}`)}, stop: "tool_calls"}))
 			h.tool("use", switcher, switching(h))

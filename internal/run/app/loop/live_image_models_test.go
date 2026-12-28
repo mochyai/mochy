@@ -9,9 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -96,8 +95,8 @@ func TestLiveImageModelsContextInjectionAndGating(t *testing.T) {
 			t.Parallel()
 			imgCat := &fakeImageModelCatalog{entries: testImageCatalogEntries()}
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
-				turn{calls: []schema.ToolCall{call("c2", "lookup", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c1", "lookup", "{}")}, stop: "tool_calls"},
+				turn{calls: []llm.ToolCall{call("c2", "lookup", "{}")}, stop: "tool_calls"},
 				turn{text: "done", stop: "stop"},
 			)
 			h.ports = func(p *app.Ports) { p.ImageModels = imgCat }

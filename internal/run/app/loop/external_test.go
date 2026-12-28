@@ -7,8 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -26,13 +25,13 @@ import (
 func TestToolResultSourcesAndDisplay(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "WebFetch", `{}`), call("c2", "Plain", `{}`)}}, turn{text: "done"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "WebFetch", `{}`), call("c2", "Plain", `{}`)}}, turn{text: "done"})
 		h.tool("WebFetch", idem, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
-			return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "# page"}}},
+			return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "# page"}}},
 				Display: json.RawMessage(`{"web_fetch":{"title":"T","host":"e.x"}}`), Sources: []wire.SourceID{"web:x1"}}, nil
 		})
 		h.tool("Plain", idem, func(context.Context, toolrt.Invocation) (toolrt.Outcome, error) {
-			return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "ok"}}}}, nil
+			return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "ok"}}}}, nil
 		})
 		h.mustDrive(app.Ended)
 		results := map[string]msg.Node{}
@@ -58,7 +57,7 @@ func TestToolResultSourcesAndDisplay(t *testing.T) {
 			t.Fatalf("metadata %s", meta)
 		}
 		for _, m := range h.model.input(1) {
-			if m.Role == schema.Tool && m.ToolCallID == "c1" && m.Content != "# page" {
+			if m.Role == llm.Tool && m.ToolCallID == "c1" && m.Content != "# page" {
 				t.Fatalf("the model saw %q", m.Content)
 			}
 		}
@@ -72,7 +71,7 @@ func TestToolResultSourcesAndDisplay(t *testing.T) {
 func TestReceiptNamesItsBackgroundTask(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "Bg", `{}`), call("c2", "Bg", `{"web":true}`)}}, turn{text: "done"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "Bg", `{}`), call("c2", "Bg", `{"web":true}`)}}, turn{text: "done"})
 		// Both calls write background receipts; Bg declares ConcurrentSafe: No,
 		// so they settle in call order.
 		var mu sync.Mutex

@@ -8,8 +8,8 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // Several bindings at one location share one readiness check.
@@ -33,7 +33,7 @@ func TestPreviewBranchStickiness(t *testing.T) {
 	t.Run("sticky fallback promoted with branch and unchanged without branch", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b", "c")
 		clock := logicalclock.New(t0.Add(4 * time.Minute))
-		e.router.opts.clock = clock
+		e.router.opts.Clock = clock
 		e.routes.setState("a", domain.StateDisabled) // disabled hop ahead of candidates
 		e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("c"), ServedAt: t0}
 
@@ -89,7 +89,7 @@ func TestPreviewBranchStickiness(t *testing.T) {
 		e.onMachine("m-1", "pc")
 		e.sender.notOK = map[egress.Location]bool{egress.LocationMachine: true}
 		clock := logicalclock.New(t0.Add(2 * time.Minute))
-		e.router.opts.clock = clock
+		e.router.opts.Clock = clock
 		e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("srv"), ServedAt: t0}
 
 		// While pc is still offline, srv is candidate[0] (st.At == 0): keep pc first so UI describes the switch.
@@ -117,7 +117,7 @@ func TestPreviewBranchStickiness(t *testing.T) {
 	t.Run("manual mode promotes recorded channel without Sticky flag", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.manual()
-		e.router.opts.clock = logicalclock.New(t0.Add(time.Hour))
+		e.router.opts.Clock = logicalclock.New(t0.Add(time.Hour))
 		e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("b")}
 
 		p, err := e.router.Preview(t.Context(), owner, "m1", "b1", "")

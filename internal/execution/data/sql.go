@@ -13,8 +13,10 @@ import (
 	"io/fs"
 
 	"github.com/mochyai/mochy/internal/execution/app"
+	"github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/query"
 )
 
 //go:embed migrations
@@ -65,6 +67,11 @@ func (s *Store) Batcher() *Batcher { return s.batch }
 // Bind returns the Unit of tx, for composite transactions and handlers
 // that already run in one.
 func (s *Store) Bind(tx store.Tx) app.Unit { return &unit{s: s, tx: tx} }
+
+// ByIDsAt reads executions by ID inside a caller's read-only snapshot.
+func (s *Store) ByIDsAt(_ context.Context, sn store.Snapshot, ids []kernel.ExecID) ([]*domain.Execution, error) {
+	return byIDsQuery(query.Of(sn), ids)
+}
 
 // Subscribe turns the store's Hints on keys, and its resync, into a
 // one-slot wake-up channel.

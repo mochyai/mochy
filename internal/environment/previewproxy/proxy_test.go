@@ -19,10 +19,10 @@ import (
 	"github.com/mochyai/mochy/internal/environment/previewproxy"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/sqlite"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type stubDialer struct {
@@ -49,6 +49,14 @@ func (l localMachineOnly) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]
 		return nil, nil
 	}
 	return []*machinedomain.Machine{l.m}, nil
+}
+
+func (l localMachineOnly) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return l.Machine(ctx, id)
+}
+
+func (l localMachineOnly) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return l.OwnedMachines(ctx, o)
 }
 
 func TestOriginResolverDomainSeparation(t *testing.T) {
@@ -316,11 +324,12 @@ func TestPreviewProxyAuthHygieneSWBlockCSWSHAndBootID(t *testing.T) {
 		t.Fatalf("cookie from previous bootID status = %d, want 401", recRestart.Code)
 	}
 
-	// 7. Revoke + InvalidatePreview rejects subsequent requests immediately even inside 5s cache window.
+	// 7. Revoke synchronously invalidates same-process previewproxy cache via OnRevoke
+	// even inside the 5s cache window (without waiting for WatchHints or manual InvalidatePreview).
+	previews.SetOnRevoke(handler.InvalidatePreview)
 	if _, err := previews.Revoke(ctx, alice, grant.ID); err != nil {
 		t.Fatal(err)
 	}
-	handler.InvalidatePreview(grant.ID)
 	recRev := httptest.NewRecorder()
 	reqRev := httptest.NewRequest(http.MethodGet, origin+"/app", nil)
 	reqRev.Host = host
@@ -924,5 +933,226 @@ func TestPreviewProxyLookupRetryExpiryReturns401WithoutDeadlock(t *testing.T) {
 	handler.ServeHTTP(recB, reqB)
 	if recB.Code != http.StatusOK || recB.Body.String() != "ok-valid" {
 		t.Fatalf("follow-up valid preview status = %d %q, want 200 ok-valid", recB.Code, recB.Body.String())
+	}
+}
+
+type countingLocalProv struct {
+	execenv.Provisioner
+	ensures atomic.Int32
+	revoked atomic.Bool
+}
+
+func (p *countingLocalProv) Ensure(_ context.Context, key execenv.WorldKey, _ execenv.Spec) (execenv.Ref, error) {
+	p.ensures.Add(1)
+	if p.revoked.Load() {
+		return execenv.Ref{}, execenv.ErrNotFound
+	}
+	return execenv.Ref{Provider: app.MachineProvider, Handle: string(key)}, nil
+}
+
+type errAfterRevokeDialer struct {
+	addr    string
+	revoked *atomic.Bool
+}
+
+func (d errAfterRevokeDialer) DialLoopback(ctx context.Context, _ execenv.Ref, _ uint16) (net.Conn, error) {
+	if d.revoked.Load() {
+		return nil, execenv.ErrNotFound
+	}
+	return (&net.Dialer{}).DialContext(ctx, "tcp", d.addr)
+}
+
+func TestPreviewProxyHeadDoesNotConsumeTicketSecFetchAndLocalRefEviction(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "ok-preview")
+	}))
+	defer upstream.Close()
+
+	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
+	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		LoopbackOnly: true,
+		ListenPort:   8080,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevRepo := environmentdata.NewPreviewsRepo(db)
+	ms := localMachineOnly{m: machinedomain.RestoreMachine(machinedomain.MachineSnapshot{
+		ID: "m-local", Owner: "alice", Origin: machinedomain.OriginLocal,
+	})}
+	previews := app.NewPreviews(app.PreviewsConfig{
+		DB:             db,
+		Store:          prevRepo,
+		Machines:       ms,
+		SelfListenPort: 8080,
+		OriginFor:      resolver.OriginFor,
+		Clock:          clk,
+	})
+
+	alice := kernel.Principal{Owner: "alice"}
+	grant, err := previews.Create(ctx, alice, app.CreatePreviewReq{
+		TargetKind: domain.TargetLocalHost, MachineID: "m-local", Port: 5173, InitialPath: "/app",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nonce, _ := strings.Cut(openRes.URL, "ticket=")
+
+	prov := &countingLocalProv{}
+	handler := previewproxy.NewHandler(previewproxy.Config{
+		Resolver:         resolver,
+		Previews:         previews,
+		LocalDialer:      errAfterRevokeDialer{addr: strings.TrimPrefix(upstream.URL, "http://"), revoked: &prov.revoked},
+		LocalProvisioner: prov,
+		SigningKey:       []byte("0123456789abcdef0123456789abcdef"),
+		LocalBootID:      "boot-1",
+		Hints:            db.Hints(),
+		Clock:            clk,
+	})
+	defer handler.Close()
+
+	host := grant.ID + ".localhost:8080"
+	origin := "http://" + host
+
+	// 1. HEAD /_mochy_preview_auth must return 405 and leave the one-time ticket unconsumed.
+	recHead := httptest.NewRecorder()
+	reqHead := httptest.NewRequest(http.MethodHead, origin+previewproxy.AuthPath+"?ticket="+nonce, nil)
+	reqHead.Host = host
+	handler.ServeHTTP(recHead, reqHead)
+	if recHead.Code != http.StatusMethodNotAllowed || recHead.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("HEAD auth = %d Allow=%q, want 405 Allow=GET", recHead.Code, recHead.Header().Get("Allow"))
+	}
+
+	// Subsequent GET must still succeed and issue the preview cookie.
+	recAuth := httptest.NewRecorder()
+	reqAuth := httptest.NewRequest(http.MethodGet, origin+previewproxy.AuthPath+"?ticket="+nonce, nil)
+	reqAuth.Host = host
+	handler.ServeHTTP(recAuth, reqAuth)
+	if recAuth.Code != http.StatusSeeOther {
+		t.Fatalf("GET auth after HEAD = %d, want 303", recAuth.Code)
+	}
+	cookie := recAuth.Result().Cookies()[0]
+
+	// 2. Cross-site 303 document navigation and same-origin asset loads succeed.
+	for _, tc := range []struct {
+		name    string
+		method  string
+		headers map[string]string
+		want    int
+	}{
+		{
+			name:   "cross-site top-level GET document navigation (303 after auth)",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Sec-Fetch-Site": "cross-site",
+				"Sec-Fetch-Mode": "navigate",
+				"Sec-Fetch-Dest": "document",
+			},
+			want: http.StatusOK,
+		},
+		{
+			name:   "same-origin script asset load",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Sec-Fetch-Site": "same-origin",
+				"Sec-Fetch-Mode": "no-cors",
+				"Sec-Fetch-Dest": "script",
+			},
+			want: http.StatusOK,
+		},
+		{
+			name:   "same-site sibling iframe blocked",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Sec-Fetch-Site": "same-site",
+				"Sec-Fetch-Mode": "navigate",
+				"Sec-Fetch-Dest": "iframe",
+			},
+			want: http.StatusForbidden,
+		},
+		{
+			name:   "same-site sibling subresource image blocked",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Sec-Fetch-Site": "same-site",
+				"Sec-Fetch-Mode": "no-cors",
+				"Sec-Fetch-Dest": "image",
+			},
+			want: http.StatusForbidden,
+		},
+		{
+			name:   "cross-site fetch blocked",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Sec-Fetch-Site": "cross-site",
+				"Sec-Fetch-Mode": "cors",
+				"Sec-Fetch-Dest": "empty",
+			},
+			want: http.StatusForbidden,
+		},
+		{
+			name:   "GET with foreign Origin blocked",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Origin": "http://sibling.localhost:8080",
+			},
+			want: http.StatusForbidden,
+		},
+		{
+			name:   "POST with Sec-Fetch-Site none blocked",
+			method: http.MethodPost,
+			headers: map[string]string{
+				"Origin":         origin,
+				"Sec-Fetch-Site": "none",
+			},
+			want: http.StatusForbidden,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, origin+"/app", nil)
+			req.Host = host
+			req.AddCookie(cookie)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("%s: status = %d, want %d", tc.name, rec.Code, tc.want)
+			}
+		})
+	}
+
+	// 3. Machine revocation evicts cached localRef so subsequent requests re-call Ensure and fail closed.
+	before := prov.ensures.Load()
+	if before == 0 {
+		t.Fatal("expected initial Ensure call to populate localRef")
+	}
+	prov.revoked.Store(true)
+	handler.InvalidateMachine("m-local")
+
+	recRevoked := httptest.NewRecorder()
+	reqRevoked := httptest.NewRequest(http.MethodGet, origin+"/app", nil)
+	reqRevoked.Host = host
+	reqRevoked.AddCookie(cookie)
+	handler.ServeHTTP(recRevoked, reqRevoked)
+	if recRevoked.Code != http.StatusBadGateway {
+		t.Fatalf("post-revocation status = %d, want 502", recRevoked.Code)
+	}
+	if prov.ensures.Load() <= before {
+		t.Fatalf("localRef was not evicted on InvalidateMachine: ensures=%d before=%d", prov.ensures.Load(), before)
 	}
 }

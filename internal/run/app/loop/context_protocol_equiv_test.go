@@ -10,9 +10,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -48,21 +47,21 @@ func (c *captureRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 // protocol adapters.
 func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
 	t.Parallel()
-	readSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
+	readSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{
 		Name: "Read",
 		Desc: "Read a file.",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"path": {Type: schema.String, Desc: "File path", Required: true},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"path": {Type: llm.String, Desc: "File path", Required: true},
 		}),
 	}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	grepSnap, err := toolrt.SnapshotOf(&schema.ToolInfo{
+	grepSnap, err := toolrt.SnapshotOf(&llm.ToolInfo{
 		Name: "Grep",
 		Desc: "Search files.",
-		ParamsOneOf: toolrt.Params(map[string]*schema.ParameterInfo{
-			"pattern": {Type: schema.String, Desc: "Pattern", Required: true},
+		ParamsOneOf: toolrt.Params(map[string]*llm.ParameterInfo{
+			"pattern": {Type: llm.String, Desc: "Pattern", Required: true},
 		}),
 	}, 1)
 	if err != nil {
@@ -151,8 +150,8 @@ func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
 
 	type compiled struct {
 		plan  domain.CompiledPlan
-		msgs  []*schema.Message
-		tools []*schema.ToolInfo
+		msgs  []*llm.Message
+		tools []*llm.ToolInfo
 	}
 	results := make(map[string]compiled, len(variants))
 	reg := wire.NewRegistry()
@@ -161,7 +160,6 @@ func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
 			d:         &Driver{registry: reg},
 			snapshots: snaps,
 			calls:     map[domain.CallKey]callInfo{},
-			byWire:    map[string]domain.CallKey{},
 		}
 		for _, pe := range v.entries {
 			if err := a.apply(pe.Ref, pe.No, pe.Entry, nil); err != nil {
@@ -175,21 +173,13 @@ func TestContextEntriesMaterializeIdenticallyAcrossProtocols(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s CompileContext: %v", v.name, err)
 		}
-		msgs, _, err := a.materialize(&plan, false)
+		msgs, _, err := a.materializeWith(&plan, false, false)
 		if err != nil {
 			t.Fatalf("%s materialize: %v", v.name, err)
 		}
-		baseTools, err := compiledTools(plan.Tools)
+		infos, err := compiledToolInfos(plan.Tools)
 		if err != nil {
-			t.Fatalf("%s compiledTools: %v", v.name, err)
-		}
-		infos := make([]*schema.ToolInfo, len(baseTools))
-		for i, bt := range baseTools {
-			info, err := bt.Info(context.Background())
-			if err != nil {
-				t.Fatalf("%s tool Info: %v", v.name, err)
-			}
-			infos[i] = info
+			t.Fatalf("%s compiledToolInfos: %v", v.name, err)
 		}
 		results[v.name] = compiled{plan: plan, msgs: msgs, tools: infos}
 	}
@@ -333,7 +323,6 @@ func TestLegacyMultiPartAndEmptyTextInjectionPreserved(t *testing.T) {
 		d:         &Driver{registry: wire.NewRegistry()},
 		snapshots: map[string]wire.ToolSnapshot{},
 		calls:     map[domain.CallKey]callInfo{},
-		byWire:    map[string]domain.CallKey{},
 	}
 	for seq, n := range []wire.Node{u, multi, emptyTextPart, zeroParts} {
 		if err := a.apply(ref(kernel.Seq(seq+2)), int64(seq+1), n, nil); err != nil {
@@ -356,7 +345,7 @@ func TestLegacyMultiPartAndEmptyTextInjectionPreserved(t *testing.T) {
 	if len(plan.Body) != 2 {
 		t.Fatalf("Body len = %d, want 2 (u + single empty-text part)", len(plan.Body))
 	}
-	msgs, _, err := a.materialize(&plan, false)
+	msgs, _, err := a.materializeWith(&plan, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,10 +373,10 @@ func TestLegacyMultiPartAndEmptyTextInjectionPreserved(t *testing.T) {
 
 func TestPlanReplayPreservesCachedHistory(t *testing.T) {
 	t.Parallel()
-	call := schema.ToolCall{ID: "old", Function: schema.FunctionCall{Name: "TodoWrite", Arguments: `{"todos":[]}`}}
-	assistant := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{call, {ID: "keep", Function: schema.FunctionCall{Name: "Read"}}, call}}
-	result := &schema.Message{Role: schema.Tool, ToolCallID: "old", ToolName: "TodoWrite"}
-	history := []*schema.Message{assistant, result}
+	call := llm.ToolCall{ID: "old", Function: llm.FunctionCall{Name: "TodoWrite", Arguments: `{"todos":[]}`}}
+	assistant := &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{call, {ID: "keep", Function: llm.FunctionCall{Name: "Read"}}, call}}
+	result := &llm.Message{Role: llm.Tool, ToolCallID: "old", ToolName: "TodoWrite"}
+	history := []*llm.Message{assistant, result}
 	projectPlanNames(history)
 	if history[0].ToolCalls[0].Function.Name != "update_plan" || history[0].ToolCalls[2].Function.Name != "update_plan" || history[0].ToolCalls[1].Function.Name != "Read" || history[1].ToolName != "update_plan" {
 		t.Fatalf("replayed names: %+v, %s", history[0].ToolCalls, history[1].ToolName)

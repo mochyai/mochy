@@ -19,9 +19,10 @@ export const rovingKey = (e: KeyboardEvent) => {
   const to = steps[e.key]
   if (to === undefined) return
   e.preventDefault()
-  const radio = items[from]!.getAttribute('role') === 'radio'
+  const radio = items[from]?.getAttribute('role') === 'radio'
   // Radios wrap round; a listbox stops at its ends.
-  const item = items[radio ? (to + n) % n : Math.min(Math.max(to, 0), n - 1)]!
+  const item = items[radio ? (to + n) % n : Math.min(Math.max(to, 0), n - 1)]
+  if (!item) return
   item.focus()
   if (radio && item.getAttribute('aria-checked') !== 'true') item.click()
 }

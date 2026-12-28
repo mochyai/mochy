@@ -8,6 +8,7 @@ import (
 	"time"
 
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -33,12 +34,27 @@ type postJSON struct {
 	Mount    *string             `json:"mount,omitempty"`
 }
 
+type newTreeFocusJSON struct {
+	Kind      string `json:"kind"`
+	MachineID string `json:"machine_id,omitempty"`
+	WorldID   string `json:"world_id,omitempty"`
+}
+
+type newTreeEnvJSON struct {
+	MachineIDs          []string          `json:"machine_ids,omitempty"`
+	WorldIDs            []string          `json:"world_ids,omitempty"`
+	UnmountedMachineIDs []string          `json:"unmounted_machine_ids,omitempty"`
+	Focus               *newTreeFocusJSON `json:"focus,omitempty"`
+}
+
 // newTreeJSON extends postJSON with optional session-level env_policy
-// ("" | "isolated") and explicit lock_env override for POST /trees.
+// ("" | "isolated"), explicit lock_env override, and initial multi-mount
+// environment configuration for POST /trees.
 type newTreeJSON struct {
 	postJSON
-	EnvPolicy string `json:"env_policy,omitempty"`
-	LockEnv   *bool  `json:"lock_env,omitempty"`
+	Environment *newTreeEnvJSON `json:"environment,omitempty"`
+	EnvPolicy   string          `json:"env_policy,omitempty"`
+	LockEnv     *bool           `json:"lock_env,omitempty"`
 }
 
 // sendJSON extends postJSON with queue and busy-branch options for
@@ -187,6 +203,15 @@ func (h *handler) newTree(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, fmt.Errorf("%w: invalid env_policy %q", errBadRequest, body.EnvPolicy))
 		return
 	}
+	if body.Mount != nil && body.Environment != nil {
+		h.writeError(w, r, fmt.Errorf("%w: mount and environment cannot both be set", errBadRequest))
+		return
+	}
+	initEnv, err := parseNewTreeEnv(body.Environment)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
 	in, err := h.buildSendInput(r.Context(), p.Owner, &body.postJSON, true)
 	if err != nil {
 		h.writeError(w, r, err)
@@ -194,9 +219,48 @@ func (h *handler) newTree(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.admission.AdmitRun(r.Context(), p, app.AdmitRunInput{
 		Target: domain.NewTree(), Key: in.Key, Message: in.Message, Sent: in.Sent,
-		ClientID: in.ClientID, Agent: in.Agent, Mount: in.Mount, EnvPolicy: body.EnvPolicy, LockEnv: body.LockEnv,
+		ClientID: in.ClientID, Agent: in.Agent, Mount: in.Mount, InitialEnv: initEnv,
+		EnvPolicy: body.EnvPolicy, LockEnv: body.LockEnv,
 	})
 	h.respondAdmit(w, r, p, in.Key, out, err)
+}
+
+func parseNewTreeEnv(raw *newTreeEnvJSON) (*envapp.InitialBranchEnvInput, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	out := &envapp.InitialBranchEnvInput{
+		WorldIDs: raw.WorldIDs,
+	}
+	for _, s := range raw.MachineIDs {
+		id, err := kernel.ParseID[kernel.MachineID](strings.TrimSpace(s))
+		if err != nil {
+			return nil, fmt.Errorf("%w: machine_ids: %w", errBadRequest, err)
+		}
+		out.MachineIDs = append(out.MachineIDs, id)
+	}
+	for _, s := range raw.UnmountedMachineIDs {
+		id, err := kernel.ParseID[kernel.MachineID](strings.TrimSpace(s))
+		if err != nil {
+			return nil, fmt.Errorf("%w: unmounted_machine_ids: %w", errBadRequest, err)
+		}
+		out.UnmountedMachineIDs = append(out.UnmountedMachineIDs, id)
+	}
+	if raw.Focus != nil {
+		f := &envapp.InitialFocus{
+			Kind:    strings.TrimSpace(raw.Focus.Kind),
+			WorldID: strings.TrimSpace(raw.Focus.WorldID),
+		}
+		if mid := strings.TrimSpace(raw.Focus.MachineID); mid != "" {
+			id, err := kernel.ParseID[kernel.MachineID](mid)
+			if err != nil {
+				return nil, fmt.Errorf("%w: focus.machine_id: %w", errBadRequest, err)
+			}
+			f.MachineID = id
+		}
+		out.Focus = f
+	}
+	return out, nil
 }
 
 func (h *handler) fork(w http.ResponseWriter, r *http.Request) {

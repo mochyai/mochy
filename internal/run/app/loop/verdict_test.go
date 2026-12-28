@@ -5,9 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -22,7 +21,7 @@ func TestStopRefusesLateToolResult(t *testing.T) {
 				t.Parallel()
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
-				h := newHarness(t, turn{text: "working", calls: []schema.ToolCall{call("s", "sleep", "{}")}, stop: "tool_calls"}, turn{text: "never"})
+				h := newHarness(t, turn{text: "working", calls: []llm.ToolCall{call("s", "sleep", "{}")}, stop: "tool_calls"}, turn{text: "never"})
 				h.tool("sleep", unsafe, func(ctx context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
 					if trigger != "mid-call" {
 						h.mem.stopRoot()
@@ -58,7 +57,7 @@ func TestStopMidStreamCommitsTextAndDispatchesNothing(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t)
-		h.model.turns = []turn{{text: "partial answer", calls: []schema.ToolCall{call("d", "deploy", "{}")}, stop: "tool_calls",
+		h.model.turns = []turn{{text: "partial answer", calls: []llm.ToolCall{call("d", "deploy", "{}")}, stop: "tool_calls",
 			hook: h.mem.stopRoot}}
 		h.tool("deploy", unsafe, reply("deployed"))
 		res, err := h.drive(context.Background(), false)

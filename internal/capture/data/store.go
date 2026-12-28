@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/capture/app"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -37,11 +36,11 @@ func sub(dir string) fs.FS {
 const HintTopic = "capture"
 
 func publish(h store.Hints, tx store.Tx, o kernel.OwnerID) error {
-	b, err := actdomain.PrefHint{Owner: o, Topic: HintTopic}.Encode()
+	b, err := kernel.PrefHint{Owner: o, Topic: HintTopic}.Encode()
 	if err != nil {
 		return err
 	}
-	if err := h.Publish(tx, actdomain.PrefTopic, b); err != nil {
+	if err := h.Publish(tx, kernel.PrefTopic, b); err != nil {
 		return fmt.Errorf("capture: publish pref hint: %w", err)
 	}
 	return nil
@@ -58,7 +57,7 @@ func NewPrefHints(db store.DB) PrefHints { return PrefHints{db: db} }
 // Subscribe subscribes at once and closes when ctx ends. A resync after a
 // reconnect names no owner: it yields "".
 func (p PrefHints) Subscribe(ctx context.Context) <-chan kernel.OwnerID {
-	hints := p.db.Hints().Subscribe(ctx, actdomain.PrefTopic)
+	hints := p.db.Hints().Subscribe(ctx, kernel.PrefTopic)
 	out := make(chan kernel.OwnerID)
 	go func() {
 		defer close(out)
@@ -83,10 +82,10 @@ func ownerOf(h store.Hint) (kernel.OwnerID, bool) {
 	if h.Topic == store.ResyncTopic {
 		return "", true
 	}
-	if h.Topic != actdomain.PrefTopic {
+	if h.Topic != kernel.PrefTopic {
 		return "", false
 	}
-	ph, err := actdomain.DecodePrefHint(h.Payload)
+	ph, err := kernel.DecodePrefHint(h.Payload)
 	if err != nil || ph.Topic != HintTopic || ph.Owner == "" {
 		return "", false
 	}

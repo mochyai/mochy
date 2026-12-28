@@ -73,6 +73,10 @@ func (s cookieSigner) issue(previewID string, owner kernel.OwnerID, sessionID st
 	if maxAge < 1 {
 		maxAge = 1
 	}
+	// SameSite=Lax allows the initial cross-site top-level 303 redirect from
+	// /_mochy_preview_auth to InitialPath to carry the new preview cookie, while
+	// checkOrigin enforces strict Sec-Fetch-Site and Origin isolation against
+	// cross-site and same-site sibling preview requests.
 	return &http.Cookie{
 		Name:     s.name(),
 		Value:    payload + "." + sig,

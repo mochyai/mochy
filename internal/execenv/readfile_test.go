@@ -54,6 +54,10 @@ func (f *recordingFS) Walk(context.Context, execenv.Target, execenv.WalkSpec) (e
 	return execenv.WalkResult{}, execenv.ErrUnsupported
 }
 
+func (f *recordingFS) Extensions(context.Context) (execenv.FSExtensions, error) {
+	return execenv.FSExtensions{}, nil
+}
+
 func (f *recordingFS) Read(ctx context.Context, _ execenv.Target, off, max int64) ([]byte, execenv.Version, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err

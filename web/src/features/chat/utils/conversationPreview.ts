@@ -39,8 +39,8 @@ export function previewMessage(message: Message): Message {
 /** The last text bubble's preview: a tool turn or a hidden message says nothing. */
 export function lastTextPreview(messages: readonly Message[]): Message | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]!
-    if (!message.hidden && message.content.trim()) return previewMessage(message)
+    const message = messages[i]
+    if (message && !message.hidden && message.content.trim()) return previewMessage(message)
   }
   return undefined
 }

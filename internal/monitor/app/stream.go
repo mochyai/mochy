@@ -10,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/monitor/domain"
+	"github.com/mochyai/mochy/internal/store"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -82,6 +83,21 @@ func (s *Service) get(ctx context.Context, id domain.ID) (domain.Monitor, error)
 		return err
 	})
 	return m, err
+}
+
+// pinIncarnation persists an empty world_incarnation on an active sandbox
+// stream monitor inside a lease-fenced transaction (idempotent and rollback-safe).
+func (s *Service) pinIncarnation(ctx context.Context, lease kernel.LeaseRef, id domain.ID, handle string) error {
+	if handle == "" {
+		return nil
+	}
+	return s.d.DB.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		if err := s.d.DB.Leases().Check(tx, lease); err != nil {
+			return err
+		}
+		_, err := s.d.Bind(tx).BackfillWorldID(id, "", handle)
+		return err
+	}, store.Fenced(lease))
 }
 
 // endStream ends m for reason in one commit, without reading its output:
