@@ -398,18 +398,17 @@ const toolIcon = (id: string) =>
           <strong>{{ row.name }}</strong>
           <small>{{ row.focused ? `当前焦点 · ${row.subtitle}` : row.subtitle }}</small>
         </span>
-        <Check v-if="row.focused" :size="14" class="row-check" aria-hidden="true" />
       </button>
       <button
         v-if="row.removable"
         type="button"
-        class="row-action is-stop"
+        class="env-remove-btn"
         :disabled="busy"
         :aria-label="`移除 ${row.name}`"
         title="移出本会话"
         @click="handleRemoveRow(row)"
       >
-        <X :size="12" aria-hidden="true" />
+        <X :size="14" aria-hidden="true" />
       </button>
     </div>
 

@@ -219,6 +219,40 @@ button.row[role='menuitemradio'][aria-checked='true']:hover:not(:disabled),
   opacity: 0.35;
   cursor: not-allowed;
 }
+.env-remove-btn {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  color: var(--ink-3);
+  background: transparent;
+  transition:
+    opacity 160ms ease,
+    color 160ms ease,
+    background-color 160ms ease;
+}
+.env-remove-btn:hover:not(:disabled),
+.env-remove-btn:active:not(:disabled) {
+  color: var(--danger-ink);
+  background: var(--danger-soft);
+}
+.env-remove-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+@media (hover: hover) {
+  .row--split:not(:hover, :has(:focus-visible)) .env-remove-btn {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .env-remove-btn {
+    transition: none;
+  }
+}
 .env-subhead {
   display: flex;
   align-items: center;
