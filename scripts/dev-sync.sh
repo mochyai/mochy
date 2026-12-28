@@ -197,11 +197,18 @@ git worktree add --detach -q "$tmp_wt" "$base"
 for i in "${!active_topics[@]}"; do
   t="${active_topics[$i]}"
   tip="${active_tips[$i]}"
-  if ! git -C "$tmp_wt" merge --no-ff --no-edit -m "Merge branch '$t' into $target" "$tip" >/dev/null 2>&1; then
-    echo "dev-sync: conflict while merging '$t' into $target:" >&2
-    git -C "$tmp_wt" diff --name-only --diff-filter=U >&2 || true
-    git -C "$tmp_wt" merge --abort >/dev/null 2>&1 || true
-    echo "dev-sync: resolve by rebasing '$t' onto $base (or remove with -$t)" >&2
+  if ! merge_out=$(git -C "$tmp_wt" merge --no-ff --no-edit -m "Merge branch '$t' into $target" "$tip" 2>&1); then
+    unmerged=$(git -C "$tmp_wt" diff --name-only --diff-filter=U 2>/dev/null || true)
+    if [ -n "$unmerged" ]; then
+      echo "dev-sync: conflict while merging '$t' into $target:" >&2
+      printf '%s\n' "$unmerged" >&2
+      git -C "$tmp_wt" merge --abort >/dev/null 2>&1 || true
+      echo "dev-sync: resolve by rebasing '$t' onto $base (or remove with -$t)" >&2
+    else
+      echo "dev-sync: failed to merge '$t' into $target:" >&2
+      printf '%s\n' "$merge_out" >&2
+      git -C "$tmp_wt" merge --abort >/dev/null 2>&1 || true
+    fi
     exit 1
   fi
 done

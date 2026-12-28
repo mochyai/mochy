@@ -34,6 +34,8 @@ class DevSyncTest(unittest.TestCase):
         repo.mkdir()
         git(origin, "init", "--bare", "-q", "-b", "main")
         git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "user.name", "CI")
+        git(repo, "config", "user.email", "ci@example.org")
         git(repo, "remote", "add", "origin", str(origin))
         (repo / "base.txt").write_text("base\n")
         git(repo, "add", "base.txt")
