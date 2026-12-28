@@ -14,26 +14,26 @@ vi.mock('../api/cloudSpaceApi', () => ({
   commitCloudSpaceUploads: (payload: CloudSpaceCommitRequest) => commitCloudSpaceUploads(payload),
 }))
 
+type PutMockOptions = {
+  headers?: Record<string, string>
+  staged?: boolean
+  onProgress?: (loaded: number, total?: number) => void
+}
+type ProxyMockOptions = {
+  onProgress?: (loaded: number, total?: number) => void
+}
+
 const uploadToPresignedUrl =
-  vi.fn<
-    (
-      url: string,
-      file: Blob,
-      ct: string,
-      options?: { headers?: Record<string, string>; staged?: boolean }
-    ) => Promise<void>
-  >()
+  vi.fn<(url: string, file: Blob, ct: string, options?: PutMockOptions) => Promise<void>>()
 const uploadViaBackendProxy =
-  vi.fn<(file: File, path?: string, name?: string) => Promise<unknown>>()
+  vi.fn<
+    (file: File, path?: string, name?: string, options?: ProxyMockOptions) => Promise<unknown>
+  >()
 vi.mock('@/shared/api/fileUploadApi', () => ({
-  uploadToPresignedUrl: (
-    url: string,
-    file: Blob,
-    ct: string,
-    options?: { headers?: Record<string, string>; staged?: boolean }
-  ) => uploadToPresignedUrl(url, file, ct, options),
-  uploadViaBackendProxy: (file: File, path?: string, name?: string) =>
-    uploadViaBackendProxy(file, path, name),
+  uploadToPresignedUrl: (url: string, file: Blob, ct: string, options?: PutMockOptions) =>
+    uploadToPresignedUrl(url, file, ct, options),
+  uploadViaBackendProxy: (file: File, path?: string, name?: string, options?: ProxyMockOptions) =>
+    uploadViaBackendProxy(file, path, name, options),
 }))
 
 import { useFolderUpload, UPLOAD_CONCURRENCY } from './useFolderUpload'
@@ -124,7 +124,11 @@ describe('useFolderUpload', () => {
       'https://s3.example.test/a.txt',
       expect.any(File),
       'text/plain',
-      { headers: { 'x-amz-checksum-sha256': 'sum-1' }, staged: true }
+      {
+        headers: { 'x-amz-checksum-sha256': 'sum-1' },
+        staged: true,
+        onProgress: expect.any(Function),
+      }
     )
     expect(commitCloudSpaceUploads).toHaveBeenCalledTimes(1)
     expect(commitCloudSpaceUploads).toHaveBeenCalledWith({
@@ -264,5 +268,204 @@ describe('useFolderUpload', () => {
     release()
     await first
     expect(isUploading.value).toBe(false)
+  })
+
+  it('tracks live byte progress during a single large file upload on both direct and granted PUT routes', async () => {
+    const sized = (rel: string, bytes: number) => ({
+      rel,
+      file: new File([new Uint8Array(bytes)], rel, { type: 'application/octet-stream' }),
+    })
+
+    for (const mode of ['direct', 'granted'] as const) {
+      requestUploadPlan.mockReset().mockImplementation(async (_p, files) => ({
+        expires_in: 600,
+        files: files.map((f) => ({
+          rel: f.rel,
+          status: 'upload',
+          mode: mode === 'direct' ? 'direct' : 'proxy',
+          ...(mode === 'direct' ? { object_id: 'obj-big' } : {}),
+          upload_url: `https://storage.test/${f.rel}`,
+          content_type: f.content_type || 'application/octet-stream',
+        })),
+      }))
+      let emitBytes!: (loaded: number, total?: number) => void
+      let finishPut!: () => void
+      uploadToPresignedUrl.mockReset().mockImplementation(async (_url, _file, _ct, options) => {
+        emitBytes = (loaded, total) => options?.onProgress?.(loaded, total)
+        await new Promise<void>((resolve) => {
+          finishPut = resolve
+        })
+      })
+
+      const { progress, isUploading, uploadItems } = useFolderUpload(reload)
+      const total = 10 * 1024 * 1024
+      const pending = uploadItems([sized('movie.bin', total)])
+
+      await vi.waitFor(() => expect(uploadToPresignedUrl).toHaveBeenCalled())
+      expect(isUploading.value).toBe(true)
+      expect(progress).toMatchObject({
+        total: 1,
+        uploaded: 0,
+        loadedBytes: 0,
+        totalBytes: total,
+      })
+
+      emitBytes(4 * 1024 * 1024, total)
+      expect(progress).toMatchObject({
+        total: 1,
+        uploaded: 0,
+        loadedBytes: 4 * 1024 * 1024,
+        totalBytes: total,
+      })
+
+      finishPut()
+      const result = await pending
+      expect(result).toMatchObject({
+        total: 1,
+        uploaded: 1,
+        loadedBytes: total,
+        totalBytes: total,
+      })
+    }
+  })
+
+  it('tracks multi-file progress by byte size across concurrent uploads', async () => {
+    let emitLarge!: (loaded: number, total?: number) => void
+    let finishLarge!: () => void
+    uploadToPresignedUrl.mockImplementation(async (url, _file, _ct, options) => {
+      if (url.endsWith('/large.bin')) {
+        emitLarge = (loaded, total) => options?.onProgress?.(loaded, total)
+        await new Promise<void>((resolve) => {
+          finishLarge = resolve
+        })
+      }
+    })
+
+    const { progress, uploadItems } = useFolderUpload(reload)
+    const small = {
+      rel: 'small.txt',
+      file: new File([new Uint8Array(1024)], 'small.txt', { type: 'text/plain' }),
+    }
+    const large = {
+      rel: 'large.bin',
+      file: new File([new Uint8Array(99 * 1024)], 'large.bin', {
+        type: 'application/octet-stream',
+      }),
+    }
+
+    const pending = uploadItems([small, large])
+    await vi.waitFor(() => expect(progress.uploaded).toBe(1))
+    await vi.waitFor(() => expect(emitLarge).toBeTypeOf('function'))
+
+    expect(progress).toMatchObject({
+      total: 2,
+      uploaded: 1,
+      loadedBytes: 1024,
+      totalBytes: 100 * 1024,
+    })
+
+    emitLarge(49 * 1024, 99 * 1024)
+    expect(progress).toMatchObject({
+      total: 2,
+      uploaded: 1,
+      loadedBytes: 50 * 1024,
+      totalBytes: 100 * 1024,
+    })
+
+    finishLarge()
+    const result = await pending
+    expect(result).toMatchObject({
+      total: 2,
+      uploaded: 2,
+      loadedBytes: 100 * 1024,
+      totalBytes: 100 * 1024,
+    })
+  })
+
+  it('resets partial bytes on retry and proxy fallback and scales multipart wire bytes to file size', async () => {
+    const fileSize = 1000
+    let observedAfterRetryStart = -1
+    let observedAfterFallbackStart = -1
+    let observedMidProxy = -1
+    const { progress, uploadItems } = useFolderUpload(reload)
+
+    uploadToPresignedUrl
+      .mockImplementationOnce(async (_url, _file, _ct, options) => {
+        options?.onProgress?.(600, fileSize)
+        throw new Error('transient network error')
+      })
+      .mockImplementationOnce(async (_url, _file, _ct, options) => {
+        // Record retry start bytes outside catch so assertions cannot be swallowed by fallback.
+        observedAfterRetryStart = progress.loadedBytes
+        options?.onProgress?.(400, fileSize)
+        throw new Error('cors failure')
+      })
+    uploadViaBackendProxy.mockImplementationOnce(async (_file, _path, _name, options) => {
+      observedAfterFallbackStart = progress.loadedBytes
+      // Multipart wire total includes ~200B framing overhead.
+      options?.onProgress?.(600, 1200)
+      observedMidProxy = progress.loadedBytes
+      return {}
+    })
+
+    const result = await uploadItems([
+      { rel: 'plain.bin', file: new File([new Uint8Array(fileSize)], 'plain.bin') },
+    ])
+    expect(observedAfterRetryStart).toBe(0)
+    expect(observedAfterFallbackStart).toBe(0)
+    expect(observedMidProxy).toBe(500)
+    expect(result).toMatchObject({
+      uploaded: 1,
+      failed: 0,
+      loadedBytes: fileSize,
+      totalBytes: fileSize,
+    })
+  })
+
+  it('counts unchanged bytes as done and excludes rejected or commit-failed bytes from totals', async () => {
+    requestUploadPlan.mockImplementationOnce(async () => ({
+      expires_in: 600,
+      files: [
+        { rel: 'same.bin', status: 'unchanged' },
+        { rel: 'too-big.bin', status: 'rejected', error: 'file too large' },
+        {
+          rel: 'bad-commit.bin',
+          status: 'upload',
+          mode: 'direct',
+          object_id: 'obj-bad',
+          upload_url: 'https://storage.test/bad-commit.bin',
+          content_type: 'application/octet-stream',
+        },
+        {
+          rel: 'good.bin',
+          status: 'upload',
+          mode: 'direct',
+          object_id: 'obj-good',
+          upload_url: 'https://storage.test/good.bin',
+          content_type: 'application/octet-stream',
+        },
+      ],
+    }))
+    commitCloudSpaceUploads.mockImplementation(async ({ object_ids }) => {
+      if (object_ids.includes('obj-bad')) throw createHttpStatusError(500, 'commit failed')
+      return { files: [] }
+    })
+
+    const { uploadItems } = useFolderUpload(reload)
+    const result = await uploadItems([
+      { rel: 'same.bin', file: new File([new Uint8Array(200)], 'same.bin') },
+      { rel: 'too-big.bin', file: new File([new Uint8Array(900)], 'too-big.bin') },
+      { rel: 'bad-commit.bin', file: new File([new Uint8Array(500)], 'bad-commit.bin') },
+      { rel: 'good.bin', file: new File([new Uint8Array(300)], 'good.bin') },
+    ])
+
+    expect(result).toEqual({
+      total: 4,
+      uploaded: 1,
+      skipped: 1,
+      failed: 2,
+      loadedBytes: 500,
+      totalBytes: 500,
+    })
   })
 })

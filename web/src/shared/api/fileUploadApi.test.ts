@@ -456,3 +456,39 @@ describe('single-entity measured upload with commit and fallback', () => {
     expect(urls).toEqual(['/api/files/presign-upload', 'https://storage.test/u/1/o/obj_3'])
   })
 })
+
+describe('raw byte upload progress callback', () => {
+  it('forwards loaded and optional total bytes for both direct PUT and proxy uploads', async () => {
+    const directEvents: Array<[number, number | undefined]> = []
+    const proxyEvents: Array<[number, number | undefined]> = []
+    setTransport({
+      ...nativeTransport,
+      adapter: async (config) => {
+        if (config.url === presign.upload_url) {
+          progress(config, 256, 1024)
+          progress(config, 1024)
+          return reply(config)
+        }
+        progress(config, 512, 1200)
+        progress(config, 900)
+        return reply(config, { s3_key: 'proxy.jpg' })
+      },
+    })
+
+    await uploadToPresignedUrl(presign.upload_url, file(), 'image/jpeg', {
+      onProgress: (loaded, total) => directEvents.push([loaded, total]),
+    })
+    await uploadViaBackendProxy(file(), 'docs', 'photo.jpg', {
+      onProgress: (loaded, total) => proxyEvents.push([loaded, total]),
+    })
+
+    expect(directEvents).toEqual([
+      [256, 1024],
+      [1024, undefined],
+    ])
+    expect(proxyEvents).toEqual([
+      [512, 1200],
+      [900, undefined],
+    ])
+  })
+})

@@ -1,6 +1,6 @@
 import { ref, type Component } from 'vue'
 import { BookOpenText, Code2, Download, FileText, Folder, Image, Upload, Zap } from '@/shared/icons'
-import type { CloudFile } from '@/features/cloud-space'
+import type { CloudFile, UploadProgress } from '@/features/cloud-space'
 import { formatSpaceUri as escapeSpaceUri } from '@/shared/uri/resourceUri'
 
 export const HOME_FOLDER_ORDER = ['Documents', 'Pictures', 'Projects', 'Downloads', 'Uploads']
@@ -68,6 +68,36 @@ export const splitSpacePath = (raw?: string | null): string[] => {
 
 export const formatSpaceUri = (raw?: string | null): string =>
   escapeSpaceUri(normalizeSpacePath(raw))
+
+export const formatSpaceBytes = (bytes: number): string => {
+  const safe = Math.max(0, bytes)
+  if (safe < 1024) return `${Math.round(safe)} B`
+  if (safe < 1024 * 1024) return `${(safe / 1024).toFixed(1)} KB`
+  if (safe < 1024 * 1024 * 1024) return `${(safe / (1024 * 1024)).toFixed(1)} MB`
+  return `${(safe / (1024 * 1024 * 1024)).toFixed(1)} GB`
+}
+
+export const formatSpaceUploadProgress = (
+  progress: UploadProgress
+): { pct: number; label: string } => {
+  const done = progress.uploaded + progress.skipped + progress.failed
+  const ratio =
+    progress.totalBytes > 0
+      ? progress.loadedBytes / progress.totalBytes
+      : progress.total > 0
+        ? done / progress.total
+        : 0
+  const pct = Math.min(100, Math.max(0, Math.floor(ratio * 100)))
+  const countPart = progress.total > 1 ? ` ${done}/${progress.total}` : ''
+  const sizePart =
+    progress.totalBytes > 0
+      ? ` · ${formatSpaceBytes(progress.loadedBytes)} / ${formatSpaceBytes(progress.totalBytes)}`
+      : ''
+  return {
+    pct,
+    label: `正在上传${countPart}${sizePart}`,
+  }
+}
 
 export const isHiddenSegment = (name: string): boolean => name.startsWith('.')
 
