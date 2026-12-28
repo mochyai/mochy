@@ -8,6 +8,8 @@
     "formats": ["openrouter"],
     "model_list": "openrouter",
     "balance": "openrouter_key",
+    "balance_path": "/key",
+    "balance_schema": "key_quota",
     "key_prefixes": ["sk-or-v1-"],
     "links": {
       "api_key": "https://openrouter.ai/settings/keys",
@@ -29,7 +31,8 @@
       "anthropic": {"mode": "base", "url": "https://aihubmix.com"},
       "google": {"mode": "base", "url": "https://aihubmix.com/gemini"}
     },
-    "model_list": "aihubmix",
+    "model_list": "openai",
+    "catalog_path": "/api/v1/models",
     "check": "/dashboard/billing/subscription",
     "links": {"console": "https://aihubmix.com", "docs": "https://docs.aihubmix.com"},
     "headers": {"APP-Code": ""},
@@ -44,6 +47,8 @@
     "formats": ["openai"],
     "model_list": "openai",
     "balance": "siliconflow",
+    "balance_path": "/user/info",
+    "balance_schema": "user_info_total",
     "currency": "CNY",
     "links": {
       "api_key": "https://cloud.siliconflow.cn/account/ak",
@@ -61,6 +66,8 @@
     "formats": ["openai"],
     "model_list": "openai",
     "balance": "deepseek",
+    "balance_path": "/user/balance",
+    "balance_schema": "wallet_infos",
     "links": {
       "console": "https://platform.deepseek.com",
       "docs": "https://api-docs.deepseek.com",
@@ -77,6 +84,8 @@
     "formats": ["openai"],
     "model_list": "openai",
     "balance": "moonshot",
+    "balance_path": "/users/me/balance",
+    "balance_schema": "available_balance",
     "currency": "CNY",
     "links": {
       "console": "https://platform.kimi.com",

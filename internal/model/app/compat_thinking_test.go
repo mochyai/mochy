@@ -28,7 +28,7 @@ func TestUndeclaredThinkingFollowsFamily(t *testing.T) {
 			{"qwen4-max", []kernel.ThinkingLevel{"off", "high"}},
 		} {
 			v, err := e.settings.ModelByKey(ctx, o, c.key)
-			got := domain.EffectiveThinking(v.Key, v.Caps.Thinking)
+			got := domain.EmbeddedModelBundle().EffectiveThinking(v.Key, v.Caps.Thinking)
 			if err != nil || !v.Caps.Thinking.FollowsFamily() || !slices.Equal(got.Levels, c.levels) || got.Default != "" {
 				t.Errorf("builtin %s: %+v %v", c.key, v.Caps.Thinking, err)
 			}
@@ -41,7 +41,7 @@ func TestUndeclaredThinkingFollowsFamily(t *testing.T) {
 			{"ernie-5", nil},
 		} {
 			v, err := e.catalog.CreateModel(ctx, app.CreateModelInput{Scope: scope, Key: c.key, Name: c.key})
-			if err != nil || !v.Caps.Thinking.FollowsFamily() || !slices.Equal(domain.EffectiveThinking(c.key, v.Caps.Thinking).Levels, c.levels) {
+			if err != nil || !v.Caps.Thinking.FollowsFamily() || !slices.Equal(domain.EmbeddedModelBundle().EffectiveThinking(c.key, v.Caps.Thinking).Levels, c.levels) {
 				t.Errorf("created %s: %+v %v", c.key, v.Caps.Thinking, err)
 			}
 		}

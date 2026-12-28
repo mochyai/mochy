@@ -17,15 +17,16 @@ const GroupDelegation = "delegation"
 // independently without delegation/messaging tools.
 const GroupSessions = "sessions"
 
-// GroupAliases maps the old system's tool group names to the native groups they
-// became, so presets and requests saved with the old names keep working:
-// runner held the file, shell and todo tools (the cloud transfer tools
-// with them), agent the sub-agent tool, and memories the dedicated memory
-// tools the general file tools replaced, so it selects nothing more. web and
-// s3 kept their names.
+// GroupAliases maps legacy or retired tool group names to the native groups
+// they became, so presets and requests saved with those names keep working:
+// runner held the file, shell and todo tools (the cloud transfer tools with
+// them), agent the sub-agent tool, and memory/memories expand to empty because
+// memory uses the general file tools rather than a dedicated group.
+// web and s3 kept their names.
 var GroupAliases = map[string][]string{
 	"runner":   {"fs", "shell", "todo"},
 	"agent":    {GroupDelegation, GroupSessions},
+	"memory":   nil,
 	"memories": nil,
 }
 
@@ -71,7 +72,9 @@ func SwitchableGroups(groups, client []string) []string {
 	out := []string{}
 	for _, a := range aliases {
 		xs := GroupAliases[a]
-		if len(xs) == 0 {
+		// Only composite aliases (2+ native groups) collapse onto the alias
+		// name in SwitchableGroups; empty retired aliases expand away.
+		if len(xs) < 2 {
 			continue
 		}
 		if !slices.ContainsFunc(xs, func(x string) bool { return !slices.Contains(have, x) || shown[x] }) {

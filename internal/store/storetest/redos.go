@@ -138,6 +138,8 @@ func (t *redoTx) note(err error) error {
 	return err
 }
 
+func (t *redoTx) Engine() store.Engine { return t.inner.Engine() }
+
 func (t *redoTx) Exec(sql string, args ...any) (query.Result, error) {
 	r, err := t.inner.Exec(sql, args...)
 	return r, t.note(err)

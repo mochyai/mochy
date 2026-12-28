@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/mochyai/mochy/internal/files/domain"
@@ -25,7 +26,7 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 		return nil, domain.ErrInvalidDeclaration
 	}
 	var loaded []domain.Object
-	err := s.tx.do(ctx, func(st Store) (err error) {
+	err := s.tx.read(ctx, func(st Store) (err error) {
 		loaded = nil
 		loaded, err = st.Objects(owner, ids)
 		return err
@@ -57,56 +58,137 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 	}
 
 	a := userOf(owner)
-	engine := engineOf(s.tx.t)
 	now := s.clock.Now()
-	var committed []domain.EntryView
-	err = s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(engine, owner); err != nil {
-			return err
+	var (
+		gatedAny    bool
+		gatedAll    []NamespaceGate
+		gatedSeen   = map[domain.Path]bool{}
+		gatedEpochs = map[domain.ObjectID]*int64{}
+	)
+	for _, id := range ids {
+		o := byID[id]
+		og := s.cfg.matchingGates(o.Target())
+		if len(og) == 0 {
+			continue
 		}
-		views := make([]domain.EntryView, 0, len(ids))
-		var candidates []domain.ObjectID
-		for _, id := range ids {
-			o, v, err := st.Object(owner, id)
-			if err != nil {
-				return err
-			}
-			if o.Use() != domain.UseEntry {
-				return fmt.Errorf("%w: object %s is not a space entry", domain.ErrObjectMisbound, id)
-			}
-			cur, err := readSlot(st, owner, o.Target())
-			if err != nil {
-				return err
-			}
-			var expected domain.EntryToken
-			if cur.entry != nil {
-				expected = cur.entry.Token()
-			}
-			pl, err := domain.PlaceEntry(a, o.Target(), cur.entry, cur.obj, o, observations[id], expected, s.cfg.grants, now)
-			if err != nil {
-				return err
-			}
-			views = append(views, pl.Entry.View())
-			if pl.Noop {
-				continue
-			}
-			ch := s.cfg.placementChanges(pl, map[domain.ObjectID]Version{o.ID(): v}, now)
-			if err := st.Apply(ch); err != nil {
-				return err
-			}
-			candidates = append(candidates, pl.CandidateRelease...)
+		be := o.BoundEpoch()
+		if be == nil {
+			return nil, ErrStaleGateCredential
 		}
-		if len(candidates) > 0 {
-			if err := s.cfg.releaseCandidates(st, owner, candidates, now); err != nil {
-				return err
+		gatedAny = true
+		gatedEpochs[id] = be
+		for _, g := range og {
+			if !gatedSeen[g.Prefix()] {
+				gatedSeen[g.Prefix()] = true
+				gatedAll = append(gatedAll, g)
 			}
 		}
-		tx.OnCommit(func() {
-			committed = views
+	}
+	runCommit := func(lockAll bool) ([]domain.EntryView, error) {
+		var committed []domain.EntryView
+		txErr := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			var lockedEpochs map[domain.Path]int64
+			if lockAll {
+				var gerr error
+				lockedEpochs, gerr = s.cfg.checkAndLockGates(ctx, tx, owner, false, nil, s.cfg.gates)
+				if gerr != nil {
+					return gerr
+				}
+			} else if gatedAny {
+				for _, id := range ids {
+					be, ok := gatedEpochs[id]
+					if !ok {
+						continue
+					}
+					if _, err := s.cfg.checkAndLockGates(ctx, tx, owner, true, be, s.cfg.matchingGates(byID[id].Target())); err != nil {
+						return err
+					}
+				}
+			}
+			st := s.tx.b.Bind(ctx, tx)
+			if err := st.LockOwnerNamespace(owner); err != nil {
+				return err
+			}
+			views := make([]domain.EntryView, 0, len(ids))
+			var candidates []domain.ObjectID
+			hitGate := false
+			for _, id := range ids {
+				o, v, err := st.Object(owner, id)
+				if err != nil {
+					return err
+				}
+				if o.Use() != domain.UseEntry {
+					return fmt.Errorf("%w: object %s is not a space entry", domain.ErrObjectMisbound, id)
+				}
+				if og := s.cfg.matchingGates(o.Target()); len(og) > 0 {
+					if !lockAll && !gatedAny {
+						return errGateRetry
+					}
+					cur := o.BoundEpoch()
+					if cur == nil {
+						return ErrStaleGateCredential
+					}
+					if want, ok := gatedEpochs[id]; ok {
+						if *cur != *want {
+							return ErrStaleGateCredential
+						}
+					} else {
+						for _, g := range og {
+							ep, ok := lockedEpochs[g.Prefix()]
+							if !ok || *cur != ep {
+								return ErrStaleGateCredential
+							}
+						}
+					}
+					hitGate = true
+				}
+				cur, err := readSlot(st, owner, o.Target())
+				if err != nil {
+					return err
+				}
+				var expected domain.EntryToken
+				if cur.entry != nil {
+					expected = cur.entry.Token()
+				}
+				pl, err := domain.PlaceEntry(a, o.Target(), cur.entry, cur.obj, o, observations[id], expected, s.cfg.grants, now)
+				if err != nil {
+					return err
+				}
+				views = append(views, pl.Entry.View())
+				if pl.Noop {
+					continue
+				}
+				ch := s.cfg.placementChanges(pl, map[domain.ObjectID]Version{o.ID(): v}, now)
+				if err := st.Apply(ch); err != nil {
+					return err
+				}
+				candidates = append(candidates, pl.CandidateRelease...)
+			}
+			if len(candidates) > 0 {
+				if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
+					return err
+				}
+			}
+			if gatedAny || hitGate {
+				gatesToNotify := gatedAll
+				if len(gatesToNotify) == 0 {
+					gatesToNotify = s.cfg.gates
+				}
+				if err := s.cfg.afterMutateGates(ctx, tx, owner, gatesToNotify); err != nil {
+					return err
+				}
+			}
+			tx.OnCommit(func() {
+				committed = views
+			})
+			return nil
 		})
-		return nil
-	})
+		return committed, txErr
+	}
+	committed, err := runCommit(false)
+	if errors.Is(err, errGateRetry) {
+		committed, err = runCommit(true)
+	}
 	if err != nil {
 		return nil, err
 	}

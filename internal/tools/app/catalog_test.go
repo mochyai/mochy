@@ -8,10 +8,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -178,6 +177,7 @@ func (w partialWorld) Process() execenv.Process {
 	}
 	return unsupportedProcess{}
 }
+func (w partialWorld) Browser(context.Context) (execenv.Browser, error) { return nil, nil }
 
 type unsupportedFS struct{ execenv.FS }
 
@@ -197,8 +197,8 @@ type named struct {
 	traits tool.Traits
 }
 
-func (n named) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: n.name}, nil
+func (n named) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: n.name}, nil
 }
 func (n named) Traits() tool.Traits { return n.traits }
 

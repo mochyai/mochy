@@ -122,7 +122,10 @@ func pair(ctx context.Context, server string, opts pairOptions) (*config, ed2551
 
 func confirm(prompt string) bool {
 	fmt.Print(prompt)
-	line, _ := bufio.NewReader(stdin).ReadString('\n')
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false
+	}
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"
 }

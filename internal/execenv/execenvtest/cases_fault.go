@@ -80,7 +80,7 @@ func testUnavailability(t *testing.T, s Subject) {
 	}()
 	_, err = wd.w.Process().Read(ctx, key, first.Next, 4096)
 	wantErr(t, "Read while unreachable", err, execenv.ErrUnavailable)
-	_, err = s.Provisioner.Inspect(ctx, wd.ref)
+	_, err = s.Driver.Provisioner.Inspect(ctx, wd.ref)
 	wantErr(t, "Inspect while unreachable", err, execenv.ErrUnavailable)
 	_, err = wd.w.FS().Resolve(ctx, "x")
 	wantErr(t, "Resolve while unreachable", err, execenv.ErrUnavailable)

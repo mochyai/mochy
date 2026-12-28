@@ -24,7 +24,8 @@ export async function putBranchAgentSelection(
   selection: NativeAgentSelection,
   expectedVersion: number
 ): Promise<BranchSelectionResponse> {
-  const wire = encodeAgentSelection(selection, false)!
+  const wire = encodeAgentSelection(selection, false)
+  if (!wire) throw new Error('empty agent selection cannot be persisted')
   const { data } = await chatApiClient.put<BranchSelectionResponse>(
     `/api/branches/${encodeURIComponent(branchId)}/agent-selection`,
     {

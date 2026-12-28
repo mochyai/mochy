@@ -129,24 +129,24 @@ func (m *CatalogModel) Reorder(order []ChannelID) error {
 }
 
 // EffectiveCapabilities returns the model's capabilities with the read-time
-// official image model overlay applied.
-func (m *CatalogModel) EffectiveCapabilities() Capabilities {
-	return EffectiveCapabilities(m.clientKey, m.caps)
+// official image model overlay from b applied.
+func (m *CatalogModel) EffectiveCapabilities(b ModelBundle) Capabilities {
+	return b.EffectiveCapabilities(m.clientKey, m.caps)
 }
 
 // SetCapabilities does not touch thinking levels frozen by admitted runs;
 // the next Bind moves such a level to the nearest one (ResolveThinking).
 // Thinking is the ladder the model routes with, inheriting the reference
-// model's official ladder when the model follows its family and its own key
-// matches no family.
-func (m *CatalogModel) Thinking() ThinkingSupport {
+// model's official ladder in b when the model follows its family and its own
+// key matches no family.
+func (m *CatalogModel) Thinking(b ModelBundle) ThinkingSupport {
 	if m.referenceModel == "" || !m.caps.Thinking.FollowsFamily() {
-		return EffectiveThinkingFor(m.clientKey, m.caps)
+		return b.EffectiveThinkingFor(m.clientKey, m.caps)
 	}
-	if !m.EffectiveCapabilities().OutputsText() {
+	if !m.EffectiveCapabilities(b).OutputsText() {
 		return ThinkingSupport{}
 	}
-	if f, ok := FamilyFor(m.clientKey, m.referenceModel); ok {
+	if f, ok := b.FamilyFor(m.clientKey, m.referenceModel); ok {
 		return ThinkingSupport{Levels: f.Official()}
 	}
 	return ThinkingSupport{}

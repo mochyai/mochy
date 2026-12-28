@@ -3,8 +3,7 @@ package msg
 import (
 	"fmt"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 )
 
@@ -24,10 +23,10 @@ func FromWire(r *wire.Registry, n wire.Node) (Node, error) {
 	out := Node{ID: n.ID, Meta: NodeMeta{Kind: n.Role, Origin: n.Origin, Annotations: n.Annotations, Notices: n.Notices,
 		Incomplete: n.Incomplete, Superseded: n.Superseded, ClientID: n.ClientID, Usage: n.Usage,
 		FinishReason: n.FinishReason, ReasoningMs: n.ReasoningMs, Timing: n.Timing, Display: n.Display}}
-	var m *schema.Message
+	var m *llm.Message
 	switch n.Role {
 	case wire.RoleUser:
-		m, err = inputMessage(schema.User, n.Parts)
+		m, err = inputMessage(llm.User, n.Parts)
 	case wire.RoleInjection:
 		m, err = inputMessage(RoleDeveloper, n.Parts)
 	case wire.RoleAssistant:
@@ -50,8 +49,8 @@ func FromWire(r *wire.Registry, n wire.Node) (Node, error) {
 // quoting an attachment carries that reference (InputQuotedRef) for
 // admission to resolve. Input carries no provider Extras, so it needs no
 // registry.
-func UserInput(parts wire.Parts) (*schema.Message, error) {
-	m, err := inputMessage(schema.User, parts)
+func UserInput(parts wire.Parts) (*llm.Message, error) {
+	m, err := inputMessage(llm.User, parts)
 	if err != nil || len(m.UserInputMultiContent) != len(parts) {
 		return m, err
 	}
@@ -63,8 +62,8 @@ func UserInput(parts wire.Parts) (*schema.Message, error) {
 	return m, nil
 }
 
-func inputMessage(role schema.RoleType, parts wire.Parts) (*schema.Message, error) {
-	m := &schema.Message{Role: role}
+func inputMessage(role llm.RoleType, parts wire.Parts) (*llm.Message, error) {
+	m := &llm.Message{Role: role}
 	if len(parts) == 1 {
 		if t, ok := parts[0].(wire.Text); ok {
 			m.Content = t.Text
@@ -76,7 +75,7 @@ func inputMessage(role schema.RoleType, parts wire.Parts) (*schema.Message, erro
 	return m, err
 }
 
-func toolMessage(meta *NodeMeta, parts wire.Parts) (*schema.Message, error) {
+func toolMessage(meta *NodeMeta, parts wire.Parts) (*llm.Message, error) {
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("%w: tool node without a result", ErrUnsupported)
 	}
@@ -91,19 +90,19 @@ func toolMessage(meta *NodeMeta, parts wire.Parts) (*schema.Message, error) {
 	meta.Spill = res.Spill
 	meta.File = res.File
 	in, err := inputMultiOf(parts[1:])
-	return &schema.Message{Role: schema.Tool, Content: res.Content, ToolCallID: res.CallID,
+	return &llm.Message{Role: llm.Tool, Content: res.Content, ToolCallID: res.CallID,
 		ToolName: res.Name, UserInputMultiContent: in}, err
 }
 
-func inputMultiOf(parts wire.Parts) ([]schema.MessageInputPart, error) {
-	var out []schema.MessageInputPart
+func inputMultiOf(parts wire.Parts) ([]llm.MessageInputPart, error) {
+	var out []llm.MessageInputPart
 	for _, p := range parts {
 		switch p := p.(type) {
 		case wire.Text:
-			out = append(out, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: p.Text})
+			out = append(out, llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: p.Text})
 		case wire.Image:
-			ip := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: p.Mime}}}
+			ip := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: p.Mime}}}
 			if p.Data != "" {
 				data := p.Data
 				ip.Image.Base64Data = &data
@@ -114,8 +113,8 @@ func inputMultiOf(parts wire.Parts) ([]schema.MessageInputPart, error) {
 			SetInputFileSize(&ip, p.Size)
 			out = append(out, ip)
 		case wire.File:
-			ip := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL,
-				File: &schema.MessageInputFile{MessagePartCommon: schema.MessagePartCommon{MIMEType: p.Mime}, Name: p.Name}}
+			ip := llm.MessageInputPart{Type: llm.ChatMessagePartTypeFileURL,
+				File: &llm.MessageInputFile{MessagePartCommon: llm.MessagePartCommon{MIMEType: p.Mime}, Name: p.Name}}
 			if p.Key != "" {
 				SetInputBlobKey(&ip, p.Key)
 			}
@@ -133,14 +132,14 @@ func inputMultiOf(parts wire.Parts) ([]schema.MessageInputPart, error) {
 // assistantMessage uses Content and ReasoningContent when they say
 // everything (at most one unsigned reasoning, then at most one text) and
 // AssistantGenMultiContent otherwise. Tool calls follow the content.
-func assistantMessage(parts wire.Parts) (*schema.Message, error) {
-	m := &schema.Message{Role: schema.Assistant}
+func assistantMessage(parts wire.Parts) (*llm.Message, error) {
+	m := &llm.Message{Role: llm.Assistant}
 	var body wire.Parts
 	for _, p := range parts {
 		switch p := p.(type) {
 		case wire.ToolCall:
-			m.ToolCalls = append(m.ToolCalls, schema.ToolCall{ID: p.CallID, Type: "function", Index: p.Index,
-				Function: schema.FunctionCall{Name: p.Name, Arguments: p.Args}})
+			m.ToolCalls = append(m.ToolCalls, llm.ToolCall{ID: p.CallID, Type: "function", Index: p.Index,
+				Function: llm.FunctionCall{Name: p.Name, Arguments: p.Args}})
 		case wire.Text, wire.Reasoning, wire.Image:
 			body = append(body, p)
 		default:
@@ -152,16 +151,16 @@ func assistantMessage(parts wire.Parts) (*schema.Message, error) {
 		return m, nil
 	}
 	for _, p := range body {
-		var op schema.MessageOutputPart
+		var op llm.MessageOutputPart
 		switch p := p.(type) {
 		case wire.Text:
-			op = schema.MessageOutputPart{Type: schema.ChatMessagePartTypeText, Text: p.Text}
+			op = llm.MessageOutputPart{Type: llm.ChatMessagePartTypeText, Text: p.Text}
 		case wire.Reasoning:
-			op = schema.MessageOutputPart{Type: schema.ChatMessagePartTypeReasoning,
-				Reasoning: &schema.MessageOutputReasoning{Text: p.Text, Signature: p.Signature}}
+			op = llm.MessageOutputPart{Type: llm.ChatMessagePartTypeReasoning,
+				Reasoning: &llm.MessageOutputReasoning{Text: p.Text, Signature: p.Signature}}
 		case wire.Image:
-			op = schema.MessageOutputPart{Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: p.Mime}}}
+			op = llm.MessageOutputPart{Type: llm.ChatMessagePartTypeImageURL,
+				Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: p.Mime}}}
 			if p.Key != "" {
 				SetOutputBlobKey(&op, p.Key)
 			}

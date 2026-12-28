@@ -5,9 +5,8 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/run/domain"
 )
@@ -106,7 +105,7 @@ func TestRequestHashGolden(t *testing.T) {
 	level := kernel.ThinkingXhigh
 	in := admission{owner: "o1", kind: domain.KindRegenerate, key: "k",
 		target:   domain.AdmitTarget{Kind: domain.TargetFork, Branch: "b1", Tree: "t1", FromNode: "n1", AtNo: 4, FromRoot: true},
-		message:  &msg.Message{Role: "user", Content: "hi", Name: "n", UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: "hi"}}},
+		message:  &msg.Message{Role: "user", Content: "hi", Name: "n", UserInputMultiContent: []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeText, Text: "hi"}}},
 		clientID: "inst",
 		agent: &AgentSelection{PresetID: "a", UseDraft: "t0", Model: "m", Thinking: &level,
 			Inline: &InlineAgent{Instructions: "p", Tools: []string{"Bash"}, Skills: []string{"k"}}, SystemPrompt: "sys"}}
@@ -131,15 +130,15 @@ func TestRequestHashGolden(t *testing.T) {
 func TestRequestHashCoversStoredAndSentMessage(t *testing.T) {
 	t.Parallel()
 	inlineImage := func(data string) *msg.Message {
-		return &msg.Message{Role: "user", UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}}}
+		return &msg.Message{Role: "user", UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}}}
 	}
 	storedImage := func(key string) *msg.Message {
-		part := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}}}
+		part := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}}}
 		msg.SetInputBlobKey(&part, key)
-		return &msg.Message{Role: "user", UserInputMultiContent: []schema.MessageInputPart{part}}
+		return &msg.Message{Role: "user", UserInputMultiContent: []llm.MessageInputPart{part}}
 	}
 	sent := inlineImage("aGk=")
 	stored := storedImage("u/o1/images/x.png")

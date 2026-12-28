@@ -25,17 +25,18 @@ export default defineComponent({
     css: { type: Boolean, default: false },
   },
   setup(props, { slots }) {
-    // Always set inside setup.
-    const instance = getCurrentInstance()!
+    const instance = getCurrentInstance()
     const state = useTransitionState()
     return () => {
       const children = slots.default ? getTransitionRawChildren(slots.default()) : []
-      for (const child of children)
-        if (child.key != null)
-          setTransitionHooks(
-            child,
-            resolveTransitionHooks(child, props as BaseTransitionProps, state, instance)
-          )
+      if (instance) {
+        for (const child of children)
+          if (child.key != null)
+            setTransitionHooks(
+              child,
+              resolveTransitionHooks(child, props as BaseTransitionProps, state, instance)
+            )
+      }
       return h(props.tag, null, children)
     }
   },

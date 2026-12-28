@@ -58,7 +58,7 @@ func badRequest(msg string, err error) error {
 func owner(w http.ResponseWriter, r *http.Request) (kernel.OwnerID, bool) {
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok || p.Owner == "" {
-		writeJSON(w, http.StatusUnauthorized, errorJSON{Code: "unauthorized", Message: "no authenticated caller"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "no authenticated caller")
 		return "", false
 	}
 	return p.Owner, true
@@ -114,24 +114,19 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	httpkit.WriteJSON(w, status, v)
 }
 
-type errorJSON struct {
-	Code    string `json:"error"`
-	Message string `json:"message"`
-}
-
 // writeErr answers err; anything not a bad query is a 500.
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, errBadRequest):
-		writeJSON(w, http.StatusBadRequest, errorJSON{Code: "bad_request", Message: err.Error()})
+		httpkit.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, app.ErrInvalidQuery):
-		writeJSON(w, http.StatusBadRequest, errorJSON{Code: "invalid_query", Message: err.Error()})
+		httpkit.WriteError(w, http.StatusBadRequest, "invalid_query", err.Error())
 	case errors.Is(err, app.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, errorJSON{Code: "not_found", Message: "not found"})
+		httpkit.WriteError(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, identity.ErrNotAdmin):
-		writeJSON(w, http.StatusForbidden, errorJSON{Code: "forbidden", Message: "admin access required"})
+		httpkit.WriteError(w, http.StatusForbidden, "forbidden", "admin access required")
 	default:
 		slog.ErrorContext(r.Context(), "usage: request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-		writeJSON(w, http.StatusInternalServerError, errorJSON{Code: "internal", Message: "internal error"})
+		httpkit.WriteError(w, http.StatusInternalServerError, "internal", "internal error")
 	}
 }

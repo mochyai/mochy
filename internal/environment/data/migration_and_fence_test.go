@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +21,7 @@ import (
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
-func migrationsUpTo0004(t *testing.T, full store.Migrations) store.Migrations {
+func migrationsUpTo(t *testing.T, full store.Migrations, maxVersion int) store.Migrations {
 	t.Helper()
 	filter := func(src fs.FS) fs.FS {
 		out := fstest.MapFS{}
@@ -29,7 +30,15 @@ func migrationsUpTo0004(t *testing.T, full store.Migrations) store.Migrations {
 			t.Fatal(err)
 		}
 		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "0005_") {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+				continue
+			}
+			num, _, _ := strings.Cut(e.Name(), "_")
+			ver, err := strconv.Atoi(num)
+			if err != nil {
+				t.Fatalf("parse migration version %q: %v", e.Name(), err)
+			}
+			if ver > maxVersion {
 				continue
 			}
 			b, err := fs.ReadFile(src, e.Name())
@@ -51,7 +60,7 @@ func TestMigration0005PopulatedSQLite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dsn := "sqlite:" + t.TempDir()
-	pre := migrationsUpTo0004(t, environmentdata.Migrations())
+	pre := migrationsUpTo(t, environmentdata.Migrations(), 4)
 
 	db4, err := sqlite.Open(ctx, dsn, []store.Migrations{pre})
 	if err != nil {
@@ -80,7 +89,7 @@ func TestMigration0005PopulatedSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reopen with full migrations (applies 0005 over populated 0004 tables).
+	// Reopen with full migrations (applies 0005..0006 over populated 0004 tables).
 	db5, err := sqlite.Open(ctx, dsn, []store.Migrations{environmentdata.Migrations()})
 	if err != nil {
 		t.Fatal(err)
@@ -371,5 +380,179 @@ func TestLiveLockFenceVsSessionSendRacePG(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+	})
+}
+
+func runUpgradeEnv(t *testing.T, fn func(t *testing.T, open func(migs []store.Migrations) store.DB)) {
+	t.Helper()
+	t.Run("sqlite", func(t *testing.T) {
+		dsn := "sqlite:" + t.TempDir()
+		opener := matrix.OpenWith(store.EngineSQLite, nil)
+		fn(t, func(migs []store.Migrations) store.DB {
+			db, err := opener(t.Context(), dsn, migs)
+			if err != nil {
+				t.Fatalf("sqlite open: %v", err)
+			}
+			return db
+		})
+	})
+	t.Run("pg", func(t *testing.T) {
+		dsn := matrix.PGDatabase(t)
+		opener := matrix.OpenWith(store.EnginePG, nil)
+		fn(t, func(migs []store.Migrations) store.DB {
+			db, err := opener(t.Context(), dsn, migs)
+			if err != nil {
+				t.Fatalf("pg open: %v", err)
+			}
+			return db
+		})
+	})
+}
+
+// TestMigration0006PrimaryIndexBoolAndRollback verifies on both SQLite and
+// PostgreSQL that upgrading 0001..0005 -> 0001..0006:
+//  1. Rebuilds environment_worlds_owner_primary_live on SQLite using INTEGER
+//     boolean literals (= 1) instead of = true so INDEXED BY and targeted
+//     ON CONFLICT clauses match the partial unique index.
+//  2. Preserves primary world uniqueness and reclaim/recreate across upgrade.
+//  3. Remains rollback-safe when reopened with the 0001..0005 migration catalog.
+func TestMigration0006PrimaryIndexBoolAndRollback(t *testing.T) {
+	t.Parallel()
+	full := environmentdata.Migrations()
+	v5 := migrationsUpTo(t, full, 5)
+
+	runUpgradeEnv(t, func(t *testing.T, open func([]store.Migrations) store.DB) {
+		ctx := t.Context()
+		o := kernel.OwnerID("owner-prim-0006")
+
+		// Stage 1: Populate 0001..0005 schema with a live primary personal world.
+		db5 := open([]store.Migrations{v5})
+		worlds5 := environmentdata.NewWorldsRepo(db5)
+		w1 := makePrimaryWorld("w-prim-0005", o, t0)
+		got1, created1, err := worlds5.EnsureDefaultPrimary(ctx, w1)
+		must(t, "seed primary in 0005", err)
+		if !created1 || got1.ID != w1.ID {
+			t.Fatalf("seed primary = (created=%v id=%q), want (true, %q)", created1, got1.ID, w1.ID)
+		}
+		if db5.Engine() == store.EngineSQLite {
+			// Pre-0006 SQLite index uses = true, so INDEXED BY with = 1 must fail.
+			err = db5.Read(ctx, func(_ context.Context, sn store.Snapshot) error {
+				var gotOwner string
+				return query.Of(sn).QueryRow(
+					`SELECT owner FROM environment_worlds INDEXED BY environment_worlds_owner_primary_live
+					 WHERE owner = ? AND trust = 'personal' AND persistent = 1 AND is_default = 1 AND reclaimed_at IS NULL`,
+					string(o),
+				).Scan(&gotOwner)
+			})
+			if err == nil {
+				t.Fatal("pre-0006 SQLite unexpectedly allowed INDEXED BY with = 1")
+			}
+		}
+		must(t, "close db5", db5.Close())
+
+		// Stage 2: Upgrade to 0001..0006.
+		db6 := open([]store.Migrations{full})
+		closed := false
+		t.Cleanup(func() {
+			if !closed {
+				if err := db6.Close(); err != nil {
+					t.Errorf("close db6: %v", err)
+				}
+			}
+		})
+
+		if db6.Engine() == store.EngineSQLite {
+			// Verify sqlite_master contains = 1 and zero = true.
+			var idxSQL string
+			must(t, "read sqlite_master index sql", db6.Read(ctx, func(_ context.Context, sn store.Snapshot) error {
+				return query.Of(sn).QueryRow(
+					`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'environment_worlds_owner_primary_live'`,
+				).Scan(&idxSQL)
+			}))
+			lowerSQL := strings.ToLower(idxSQL)
+			if !strings.Contains(lowerSQL, "persistent = 1 and is_default = 1") || strings.Contains(lowerSQL, "= true") {
+				t.Fatalf("unexpected sqlite_master index sql: %s", idxSQL)
+			}
+
+			// Deterministic partial-index eligibility check with = 1.
+			var indexedOwner string
+			must(t, "INDEXED BY with = 1 after 0006", db6.Read(ctx, func(_ context.Context, sn store.Snapshot) error {
+				return query.Of(sn).QueryRow(
+					`SELECT owner FROM environment_worlds INDEXED BY environment_worlds_owner_primary_live
+					 WHERE owner = ? AND trust = 'personal' AND persistent = 1 AND is_default = 1 AND reclaimed_at IS NULL`,
+					string(o),
+				).Scan(&indexedOwner)
+			}))
+			if indexedOwner != string(o) {
+				t.Fatalf("INDEXED BY owner = %q, want %q", indexedOwner, o)
+			}
+
+			// Targeted ON CONFLICT with = 1 parses and enforces uniqueness.
+			var affected int64
+			must(t, "targeted ON CONFLICT with = 1", db6.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+				res, err := query.Of(tx).Exec(
+					`INSERT INTO environment_worlds (id, owner, provider, world_key, trust, persistent, is_default, last_active_at, created_at, updated_at)
+					 VALUES ('w-prim-dup', ?, 'docker', 'primary-alt/o', 'personal', 1, 1, ?, ?, ?)
+					 ON CONFLICT (owner) WHERE trust = 'personal' AND persistent = 1 AND is_default = 1 AND reclaimed_at IS NULL DO NOTHING`,
+					string(o), t0, t0, t0,
+				)
+				if err != nil {
+					return err
+				}
+				affected, err = res.RowsAffected()
+				return err
+			}))
+			if affected != 0 {
+				t.Fatalf("targeted ON CONFLICT duplicate primary RowsAffected = %d, want 0", affected)
+			}
+		}
+
+		// Verify EnsureDefaultPrimary + MarkReclaimed reuse after 0006.
+		worlds6 := environmentdata.NewWorldsRepo(db6)
+		wDup := makePrimaryWorld("w-prim-dup-repo", o, t0.Add(time.Minute))
+		wDup.WorldKey = "primary-alt/" + string(o)
+		gotDup, createdDup, err := worlds6.EnsureDefaultPrimary(ctx, wDup)
+		must(t, "converge existing primary after 0006", err)
+		if createdDup || gotDup.ID != w1.ID {
+			t.Fatalf("converge = (created=%v id=%q), want (false, %q)", createdDup, gotDup.ID, w1.ID)
+		}
+		must(t, "reclaim w1", worlds6.MarkReclaimed(ctx, w1.ID, "", t0.Add(2*time.Minute)))
+		w2 := makePrimaryWorld("w-prim-0006", o, t0.Add(3*time.Minute))
+		got2, created2, err := worlds6.EnsureDefaultPrimary(ctx, w2)
+		must(t, "create fresh primary after reclaim", err)
+		if !created2 || got2.ID != w2.ID {
+			t.Fatalf("fresh primary = (created=%v id=%q), want (true, %q)", created2, got2.ID, w2.ID)
+		}
+
+		// Stage 3: Rollback reopening with 0001..0005 catalog (SchemaAhead).
+		closed = true
+		must(t, "close db6", db6.Close())
+
+		dbBack := open([]store.Migrations{v5})
+		t.Cleanup(func() {
+			if err := dbBack.Close(); err != nil {
+				t.Errorf("close dbBack: %v", err)
+			}
+		})
+		worldsBack := environmentdata.NewWorldsRepo(dbBack)
+		gotBack, err := worldsBack.DefaultPrimary(ctx, o)
+		must(t, "rollback DefaultPrimary", err)
+		if gotBack.ID != w2.ID {
+			t.Fatalf("rollback DefaultPrimary = %q, want %q", gotBack.ID, w2.ID)
+		}
+		wDupBack := makePrimaryWorld("w-prim-rb-dup", o, t0.Add(4*time.Minute))
+		wDupBack.WorldKey = "primary-rb-alt/" + string(o)
+		gotRB, createdRB, err := worldsBack.EnsureDefaultPrimary(ctx, wDupBack)
+		must(t, "rollback EnsureDefaultPrimary converge", err)
+		if createdRB || gotRB.ID != w2.ID {
+			t.Fatalf("rollback converge = (created=%v id=%q), want (false, %q)", createdRB, gotRB.ID, w2.ID)
+		}
+		must(t, "rollback MarkReclaimed", worldsBack.MarkReclaimed(ctx, w2.ID, "", t0.Add(5*time.Minute)))
+		w3 := makePrimaryWorld("w-prim-rb-new", o, t0.Add(6*time.Minute))
+		got3, created3, err := worldsBack.EnsureDefaultPrimary(ctx, w3)
+		must(t, "rollback EnsureDefaultPrimary after reclaim", err)
+		if !created3 || got3.ID != w3.ID {
+			t.Fatalf("rollback new primary = (created=%v id=%q), want (true, %q)", created3, got3.ID, w3.ID)
+		}
 	})
 }

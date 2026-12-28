@@ -12,9 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -65,19 +63,19 @@ func (g geminiModels) Bind(ctx context.Context, _ modelapp.CallSpec) (modelapp.B
 
 // givenUp is a model whose stream ends, on any failure, with a model
 // failure the loop ends the round on.
-type givenUp struct{ einomodel.ToolCallingChatModel }
+type givenUp struct{ llm.ToolCallingChatModel }
 
-func (g givenUp) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (g givenUp) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	m, err := g.ToolCallingChatModel.WithTools(tools)
 	return givenUp{m}, err
 }
 
-func (g givenUp) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (g givenUp) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	sr, err := g.ToolCallingChatModel.Stream(ctx, in, opts...)
 	if err != nil {
 		return nil, err
 	}
-	r, w := schema.Pipe[*schema.Message](1)
+	r, w := llm.Pipe[*llm.Message](1)
 	go func() {
 		defer w.Close()
 		defer sr.Close()
@@ -138,7 +136,7 @@ func TestGeminiParallelCallsAcrossChunks(t *testing.T) {
 		if err := json.Unmarshal([]byte(inv.Args), &args); err != nil {
 			return toolrt.Outcome{}, err
 		}
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText,
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText,
 			Text: "file " + args.P}}}}, nil
 	})
 	h.mustDrive(app.Ended)
@@ -173,9 +171,9 @@ func TestGeminiParallelCallsAcrossChunks(t *testing.T) {
 			t.Fatal(err)
 		}
 		switch {
-		case mn.Msg.Role == schema.Assistant && len(mn.Msg.ToolCalls) > 0:
+		case mn.Msg.Role == llm.Assistant && len(mn.Msg.ToolCalls) > 0:
 			reply = &mn
-		case mn.Msg.Role == schema.Tool:
+		case mn.Msg.Role == llm.Tool:
 			results[mn.Msg.ToolCallID] = mn.Msg.Content
 		}
 	}
@@ -255,7 +253,7 @@ func TestGeminiToolGetsItsArgumentsAsWritten(t *testing.T) {
 	var got []string
 	h.tool("Count", idem, func(_ context.Context, inv toolrt.Invocation) (toolrt.Outcome, error) {
 		got = append(got, inv.Args)
-		return toolrt.Outcome{Result: &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "ok"}}}}, nil
+		return toolrt.Outcome{Result: &llm.ToolResult{Parts: []llm.ToolOutputPart{{Type: llm.ToolPartTypeText, Text: "ok"}}}}, nil
 	})
 	h.mustDrive(app.Ended)
 	if len(got) != 1 || got[0] != args {
@@ -303,7 +301,7 @@ func TestGeminiCutCallIsKeptNotReplayed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if mn.Msg.Role == schema.Assistant {
+		if mn.Msg.Role == llm.Assistant {
 			cut = &mn
 		}
 	}

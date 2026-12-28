@@ -12,8 +12,8 @@ import (
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type machines map[kernel.MachineID]domain.MachineInfo
@@ -49,6 +49,14 @@ func (m machines) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*machine
 		}
 	}
 	return out, nil
+}
+
+func (m machines) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return m.Machine(ctx, id)
+}
+
+func (m machines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return m.OwnedMachines(ctx, o)
 }
 
 // machineOf is machine's aggregate for i; a revoked one was revoked at

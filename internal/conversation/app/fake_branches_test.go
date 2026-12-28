@@ -75,37 +75,44 @@ func (r branches) BumpChildEpoch(_ context.Context, parent kernel.BranchID) erro
 	return nil
 }
 
-func (r branches) Append(_ context.Context, b kernel.BranchID, expected kernel.Seq, lease *kernel.LeaseRef, next domain.WriteView, cs []wire.Committed) error {
+func (r branches) Append(_ context.Context, b kernel.BranchID, expected kernel.Seq, lease *kernel.LeaseRef, next domain.WriteView, cs []wire.Committed) ([]int64, error) {
 	r.f.appends++
 	if err := r.f.failAppends[r.f.appends]; err != nil {
-		return err
+		return nil, err
 	}
 	x, ok := r.st.branches[b]
 	if !ok || x.deleted {
-		return domain.ErrBranchDeleted
+		return nil, domain.ErrBranchDeleted
 	}
 	if x.view.Head != expected {
-		return domain.ErrSeqConflict
+		return nil, domain.ErrSeqConflict
 	}
 	l := r.st.leases[lease.Key]
 	if !l.held || l.gen != lease.Gen {
-		return errLeaseLost
+		return nil, errLeaseLost
 	}
+	var assigned []int64
 	for _, c := range cs {
 		raw, err := wire.Encode(c.Entry)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		x.log = append(x.log[:len(x.log):len(x.log)], raw)
 		if n, ok := c.Entry.(wire.Node); ok {
-			r.st.nodes[n.ID] = fnode{ref: c.Ref, closed: c.Closed, no: c.No, role: n.Role}
+			no := c.No
+			if no == 0 {
+				r.st.lastNo++
+				no = r.st.lastNo
+				assigned = append(assigned, no)
+			}
+			r.st.nodes[n.ID] = fnode{ref: c.Ref, closed: c.Closed, no: no, role: n.Role}
 		}
 	}
 	x.view = next
 	r.st.lastEvent++
 	x.lastAt = x.row.CreatedAt.Add(time.Duration(r.st.lastEvent) * time.Second)
 	r.st.branches[b] = x
-	return nil
+	return assigned, nil
 }
 
 func (r branches) ReadRange(_ context.Context, b kernel.BranchID, from, to kernel.Seq) ([]wire.RawEntry, error) {
@@ -181,6 +188,122 @@ func (r branches) ReadLog(ctx context.Context, b kernel.BranchID, from, to kerne
 	for i, e := range raw {
 		seq := max(from, 1) + kernel.Seq(i)
 		out[i] = domain.LogEntry{Seq: seq, No: nos[seq], At: fakeAt(seq), Raw: e}
+	}
+	return out, nil
+}
+
+func (r branches) ReadWindowNodes(ctx context.Context, b kernel.BranchID, from, to kernel.Seq) ([]domain.LogEntry, error) {
+	all, err := r.ReadLog(ctx, b, max(from, 2), to)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.LogEntry
+	for _, le := range all {
+		e, err := wire.Upcast(le.Raw)
+		if err != nil {
+			return nil, err
+		}
+		if n, ok := e.(wire.Node); ok && n.Role != wire.RoleInjection {
+			out = append(out, le)
+		}
+	}
+	return out, nil
+}
+
+func (r branches) ReadContextEntriesDesc(ctx context.Context, b kernel.BranchID, from, to kernel.Seq, limit int) ([]domain.LogEntry, error) {
+	all, err := r.ReadLog(ctx, b, max(from, 2), to)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.LogEntry
+	for i := len(all) - 1; i >= 0; i-- {
+		le := all[i]
+		e, err := wire.Upcast(le.Raw)
+		if err != nil {
+			return nil, err
+		}
+		if le.Raw.Type.Kind == wire.KindContextEpoch || le.Raw.Type.Kind == wire.KindContextDelta {
+			out = append(out, le)
+		} else if n, ok := e.(wire.Node); ok && n.Role == wire.RoleInjection {
+			out = append(out, le)
+		}
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (r branches) ReadContextDeltas(ctx context.Context, b kernel.BranchID, from, to kernel.Seq) ([]domain.LogEntry, error) {
+	all, err := r.ReadLog(ctx, b, max(from, 2), to)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.LogEntry
+	for _, le := range all {
+		e, err := wire.Upcast(le.Raw)
+		if err != nil {
+			return nil, err
+		}
+		if le.Raw.Type.Kind == wire.KindContextDelta {
+			out = append(out, le)
+		} else if n, ok := e.(wire.Node); ok && n.Role == wire.RoleInjection {
+			out = append(out, le)
+		}
+	}
+	return out, nil
+}
+
+func (r branches) SumUsageBefore(ctx context.Context, prefixes []domain.PrefixRef) (domain.UsageSummary, error) {
+	var total domain.UsageSummary
+	for _, pr := range prefixes {
+		es, err := r.ReadLog(ctx, pr.Branch, 2, pr.UpTo)
+		if err != nil {
+			return domain.UsageSummary{}, err
+		}
+		for _, le := range es {
+			e, err := wire.Upcast(le.Raw)
+			if err != nil {
+				return domain.UsageSummary{}, err
+			}
+			n, ok := e.(wire.Node)
+			if !ok || n.Role != wire.RoleAssistant || n.Usage == nil {
+				continue
+			}
+			u := n.Usage
+			if u.Input <= 0 && u.Output <= 0 && u.GeneratedImages <= 0 {
+				continue
+			}
+			total.Input += max(0, u.Input)
+			total.Output += max(0, u.Output)
+			total.CacheRead += max(0, u.CacheRead)
+			total.GeneratedImages += max(0, u.GeneratedImages)
+			total.Rounds++
+		}
+	}
+	return total, nil
+}
+
+func (r branches) ReadNodesByID(ctx context.Context, prefixes []domain.PrefixRef, ids []kernel.NodeID) ([]domain.AncestorNode, error) {
+	want := make(map[kernel.NodeID]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	var out []domain.AncestorNode
+	for _, pr := range prefixes {
+		es, err := r.ReadLog(ctx, pr.Branch, 2, pr.UpTo)
+		if err != nil {
+			return nil, err
+		}
+		for _, le := range es {
+			e, err := wire.Upcast(le.Raw)
+			if err != nil {
+				return nil, err
+			}
+			if n, ok := e.(wire.Node); ok && n.Role != wire.RoleInjection && want[n.ID] {
+				out = append(out, domain.AncestorNode{Ref: wire.NodeRef{Branch: pr.Branch, Seq: le.Seq}, Node: n})
+			}
+		}
 	}
 	return out, nil
 }

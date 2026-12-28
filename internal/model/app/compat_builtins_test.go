@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -17,8 +18,8 @@ import (
 func deployWith(providers []app.DefaultProvider, catalog []app.DefaultModel) deployCfg {
 	cfg := defaultsCfg()
 	cfg.system[0].ID, cfg.system[0].Name = "deploy", "Deploy"
-	cfg.defaults.Providers = app.DefaultProviders(providers)
-	cfg.defaults.Catalog = append(app.DefaultCatalog(catalog), cfg.defaults.Catalog...)
+	cfg.defaults.Providers = control.DefaultProviders(providers)
+	cfg.defaults.Catalog = append(control.DefaultCatalog(catalog), cfg.defaults.Catalog...)
 	return cfg
 }
 
@@ -46,7 +47,7 @@ func providerRows(t *testing.T, e *compatEnv, o kernel.OwnerID, keys []string) [
 // theirs, and a reset leaves none; a created one is the owner's first.
 func TestBuiltinProviders(t *testing.T) {
 	t.Parallel()
-	if got := app.DefaultProviders(nil); len(got) != 0 {
+	if got := control.DefaultProviders(nil); len(got) != 0 {
 		t.Fatalf("unconfigured defaults = %+v, want none", got)
 	}
 	runCompat(t, deployWith(nil, nil), func(t *testing.T, e *compatEnv) {
@@ -103,7 +104,7 @@ func TestDefaultCatalogDescriptions(t *testing.T) {
 		first, see string
 		n          int
 	}{
-		{"builtin", nil, "deepseek-v4-pro", "Advanced reasoning model", len(app.DefaultCatalog(nil)) + 2},
+		{"builtin", nil, "deepseek-v4-pro", "Advanced reasoning model", len(control.DefaultCatalog(nil)) + 2},
 		{"configured", []app.DefaultModel{{ID: "own", Name: "Own", Description: "mine"}}, "own", "mine", 3},
 	}
 	for _, c := range cases {
@@ -139,7 +140,7 @@ func equalRows(a, b []providerRow) bool {
 // an owner's own model is not among them (old TestModelHandlerPresets).
 func TestPresets(t *testing.T) {
 	t.Parallel()
-	builtin := app.DefaultCatalog(nil)
+	builtin := control.DefaultCatalog(nil)
 	own := []app.DefaultModel{{ID: "z-model", Name: "Z"}, {ID: "gpt-6-luna", Name: "Luna"}}
 	cases := []struct {
 		name string
@@ -206,12 +207,8 @@ type fakeRefresher struct {
 func (f fakeRefresher) Refresh(ctx context.Context) { f.fn(ctx) }
 
 func TestDynamicBuiltinRefreshOnReset(t *testing.T) {
-	t.Cleanup(func() {
-		if err := domain.ApplyModelBundle([]byte(domain.EmbeddedModelsJSON)); err != nil {
-			t.Fatal(err)
-		}
-	})
-
+	t.Parallel()
+	bundles := domain.NewBundleStore()
 	refreshed := false
 	dep := app.NewDeployment("", nil, nil, []app.SystemChannel{{
 		ID: "c", Name: "C", BaseURL: "https://example.com", Format: domain.FormatOpenAI,
@@ -219,31 +216,33 @@ func TestDynamicBuiltinRefreshOnReset(t *testing.T) {
 	}})
 	ref := fakeRefresher{fn: func(context.Context) {
 		refreshed = true
-		if err := domain.ApplyModelBundle([]byte(`{
+		if err := bundles.Apply([]byte(`{
 			"version": 1,
 			"catalog": [{"id": "fresh-model", "name": "Fresh Model", "description": "Live", "context_window": 256000}]
 		}`)); err != nil {
-			t.Errorf("ApplyModelBundle: %v", err)
+			t.Errorf("bundles.Apply: %v", err)
 		}
 	}}
 	runCompat(t, deployCfg{defaults: dep.Defaults, system: dep.Channels}, func(t *testing.T, e *compatEnv) {
 		ctx, o := t.Context(), newOwner()
-		defs := app.NewDefaults(dep.Defaults, modelsql.NewSettings(e.db))
-		settings := app.NewSettings(modelsql.NewSettings(e.db), app.WithDefaults(defs), app.WithBundleRefresher(ref))
+		defs := app.NewDefaults(dep.Defaults, modelsql.NewSettings(e.db), app.WithBundleStore(bundles))
+		cat := app.NewCatalog(modelsql.NewCatalog(e.db), modelsql.NewChannels(e.db), modelsql.NewRoutes(e.db),
+			app.WithDefaults(defs), app.WithBundleStore(bundles))
+		settings := app.NewSettings(modelsql.NewSettings(e.db), app.WithDefaults(defs), app.WithBundleRefresher(ref), app.WithBundleStore(bundles))
 		if err := settings.ResetCatalog(ctx, o); err != nil {
 			t.Fatalf("ResetCatalog: %v", err)
 		}
 		if !refreshed {
 			t.Fatal("ResetCatalog did not invoke BundleRefresher")
 		}
-		got, err := e.catalog.List(ctx, o)
+		got, err := cat.List(ctx, o)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(got) != 2 || got[0].Key != "fresh-model" || got[1].Key != "chan-only" {
 			t.Fatalf("catalog after dynamic reset = %+v", got)
 		}
-		presets := e.catalog.Presets()
+		presets := cat.Presets()
 		if len(presets) != 2 || presets[0].ID != "fresh-model" || presets[1].ID != "chan-only" {
 			t.Fatalf("presets after dynamic reset = %+v", presets)
 		}
@@ -260,11 +259,11 @@ func TestNewDeployment(t *testing.T) {
 	ch := app.SystemChannel{ID: "c", Models: []app.SystemListing{{Model: "deepseek-v4-pro"}, {Model: "only-here"},
 		{Model: "only-here", Upstream: "up-2"}}}
 	d := app.NewDeployment("deepseek-v4-pro", nil, nil, []app.SystemChannel{ch})
-	builtin := app.DefaultCatalog(nil)
+	builtin := control.DefaultCatalog(nil)
 	if d.Defaults.DefaultModel != "deepseek-v4-pro" || len(d.Defaults.Providers) != 0 || len(d.Channels) != 1 {
 		t.Fatalf("deployment %+v", d)
 	}
-	if got := d.Defaults.EffectiveCatalog(); len(got) != len(builtin)+1 || got[len(got)-1].ID != "only-here" || got[len(got)-1].Name != "only-here" {
+	if got := d.Defaults.EffectiveCatalog(domain.EmbeddedModelBundle()); len(got) != len(builtin)+1 || got[len(got)-1].ID != "only-here" || got[len(got)-1].Name != "only-here" {
 		t.Fatalf("catalog %+v", got)
 	}
 	if !slices.Equal(d.OfficialModels, []string{"only-here"}) {

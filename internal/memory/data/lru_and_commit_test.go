@@ -2,7 +2,6 @@ package data_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,13 +18,13 @@ import (
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/toolrt"
-	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -48,7 +47,7 @@ func listStatsMap(t *testing.T, f *fx) map[string]domain.CardStats {
 
 func fgPolicy(t *testing.T, f *fx) *toolrt.PathPolicy {
 	t.Helper()
-	pol, err := f.svc.ResolvePathPolicy(f.ctx(), toolrt.PathPolicyReq{Owner: f.owner, Run: "r-fg"})
+	pol, err := resolvePolicy(f.ctx(), f.svc, loopapp.RunScopeReq{Owner: f.owner, Run: "r-fg"})
 	must(t, "ResolvePathPolicy fg", err)
 	return pol
 }
@@ -70,27 +69,20 @@ func TestOnReadRespectsDisabledAndResetBusy(t *testing.T) {
 			t.Fatalf("disabled OnRead wrote stats: %+v", got)
 		}
 
-		// 2. Active KindReset work item -> OnRead skips while reset is busy.
+		// 2. Active memory_reset_sweeps row -> OnRead skips while reset is busy.
 		f.enable(true)
-		payload, err := json.Marshal(app.Task{Owner: f.owner, ScopeID: domain.DefaultScopeID, Epoch: 0})
-		must(t, "marshal reset", err)
-		f.inTx(func(ctx context.Context, tx store.Tx, _ app.Repos) error {
-			_, _, err := f.queue.EnqueueTx(ctx, tx, workapp.EnqueueReq{
-				Kind: app.KindReset, Key: workdomain.DedupeKey(f.owner),
-				Payload: payload, Due: f.clock.Now().Add(time.Minute),
-			})
-			return err
+		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
+			return r.V2.UpsertResetSweep(f.owner, domain.DefaultScopeID, "", 0, true)
 		})
 		pol.OnRead(f.ctx(), toolrt.ReadEvent{Space: toolrt.PathSpaceCloud, Target: target})
 		if got := listStatsMap(t, f); len(got) != 0 {
 			t.Fatalf("resetBusy OnRead wrote stats: %+v", got)
 		}
 
-		// 3. After Reset completes, OnRead records monotonic last_used_at.
-		f.advance(time.Minute)
-		if out, ran := f.run(app.KindReset); !ran || out.Kind != workdomain.OutcomeSucceeded {
-			t.Fatalf("drain KindReset = (%+v, ran=%v)", out, ran)
-		}
+		// 3. After reset sweep clears, OnRead records monotonic last_used_at.
+		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
+			return r.V2.SetResetSweepActive(f.owner, domain.DefaultScopeID, "", 0, false)
+		})
 		t1 := f.clock.Now().Add(time.Minute)
 		f.clock.AdvanceTo(t1)
 		pol.OnRead(f.ctx(), toolrt.ReadEvent{Space: toolrt.PathSpaceCloud, Target: target})
@@ -109,12 +101,14 @@ func TestOnReadZeroSQLAndDesktopWorldIsolation(t *testing.T) {
 	var m storetest.Meter
 	matrix.Run(t, []store.Migrations{memorydata.Migrations(), workdata.Migrations()}, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
 
 		const install = machinedomain.InstallID("install-1")
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud, d.LocalInstall = local, install
+			d.Tree, d.LocalInstall = local, install
 			return d
 		})
 		f.enable(true)
@@ -124,7 +118,7 @@ func TestOnReadZeroSQLAndDesktopWorldIsolation(t *testing.T) {
 		before := m.Counts()
 
 		// 1. ResolvePathPolicy executes 0 DB queries.
-		pol, err := f.svc.ResolvePathPolicy(watched, toolrt.PathPolicyReq{Owner: f.owner, Run: "r-fg"})
+		pol, err := resolvePolicy(watched, f.svc, loopapp.RunScopeReq{Owner: f.owner, Run: "r-fg"})
 		must(t, "ResolvePathPolicy", err)
 
 		// 2. Non-card reads (summary, reserved underscore sections, uppercase .MD,
@@ -153,9 +147,9 @@ func TestOnReadZeroSQLAndDesktopWorldIsolation(t *testing.T) {
 			pol.OnRead(watched, toolrt.ReadEvent{
 				Space: toolrt.PathSpaceWorld, WorldKey: remoteKey, Target: cardAbs,
 			})
-			must(t, "remote WriteCommit", pol.Commit(watched, nil, toolrt.WriteCommit{
+			pol.NotifyWrite(watched, toolrt.WriteCommit{
 				Space: toolrt.PathSpaceWorld, WorldKey: remoteKey, Target: cardAbs,
-			}, func() error { return nil }))
+			})
 		}
 
 		cost := m.Counts().Sub(before)
@@ -176,18 +170,18 @@ func TestOnReadZeroSQLAndDesktopWorldIsolation(t *testing.T) {
 		if st, ok := got[domain.GlobalCardsPrefix+"a.md"]; !ok || st.LastUsedAt == nil || !st.LastUsedAt.Equal(tUsed) {
 			t.Fatalf("local OnRead stats = (%+v, ok=%v), want LastUsedAt=%v", st, ok, tUsed)
 		}
-		must(t, "local WriteCommit", pol.Commit(watched, nil, toolrt.WriteCommit{
+		pol.NotifyWrite(watched, toolrt.WriteCommit{
 			Space: toolrt.PathSpaceWorld, WorldKey: localPrefix + "k/1", Target: cardAbs,
-		}, func() error { return nil }))
+		})
 		if len(f.live(app.KindRefresh)) != 1 {
-			t.Fatalf("local WriteCommit refresh items = %d, want 1", len(f.live(app.KindRefresh)))
+			t.Fatalf("local NotifyWrite refresh items = %d, want 1", len(f.live(app.KindRefresh)))
 		}
 	}, matrix.Wrap(m.Wrap))
 }
 
-// Foreground WriteCommit enqueues KindRefresh for both global/cards/*.md and
-// sections/*/cards/*.md while ignoring non-card paths, and hidden/maintenance
-// runs attach no OnRead hook and never write memory_card_stats.
+// Foreground NamespaceGate enqueues KindRefresh for cloud card writes, and
+// hidden/maintenance runs attach no OnRead hook and never write
+// memory_card_stats.
 func TestWriteCommitGlobalAndSectionCardsAndHiddenNoStats(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
@@ -195,37 +189,28 @@ func TestWriteCommitGlobalAndSectionCardsAndHiddenNoStats(t *testing.T) {
 		f.enable(true)
 
 		// Hidden and maintenance runs never attach OnRead.
-		for _, req := range []toolrt.PathPolicyReq{
+		for _, req := range []loopapp.RunScopeReq{
 			{Owner: f.owner, Run: "r-hidden", Hidden: true},
 			{Owner: f.owner, Run: "r-maint", Hidden: true, SourceKind: string(agentdomain.RefBuiltin), SourceID: rundomain.MaintenancePresetID},
 		} {
-			pol, err := f.svc.ResolvePathPolicy(f.ctx(), req)
+			pol, err := resolvePolicy(f.ctx(), f.svc, req)
 			must(t, "ResolvePathPolicy hidden", err)
 			if pol.OnRead != nil {
 				t.Fatalf("hidden/maintenance policy %+v unexpectedly attached OnRead", req)
 			}
 		}
 
-		// Foreground Cloud WriteCommit fires inside Tx for global & section cards, not non-cards.
-		pol := fgPolicy(t, f)
-		f.inTx(func(ctx context.Context, tx store.Tx, _ app.Repos) error {
-			return pol.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: "notes/other.md"}, nil)
-		})
-		if len(f.live(app.KindRefresh)) != 0 {
-			t.Fatalf("non-card WriteCommit enqueued refresh")
-		}
-
+		gate := app.NewNamespaceGate(memorydata.Binder(db), memorydata.ReadBinder(db), f.queue, f.clock)
 		for _, target := range []string{
 			domain.CloudRoot + "/" + domain.GlobalCardsPrefix + "g1.md",
 			domain.CloudRoot + "/sections/work/cards/s1.md",
 		} {
 			f.inTx(func(ctx context.Context, tx store.Tx, _ app.Repos) error {
-				return pol.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: target}, nil)
+				return gate.AfterMutateInTx(ctx, tx, f.owner, true)
 			})
 			if len(f.live(app.KindRefresh)) != 1 {
-				t.Fatalf("WriteCommit(%q) refresh items = %d, want 1", target, len(f.live(app.KindRefresh)))
+				t.Fatalf("AfterMutateInTx(%q) refresh items = %d, want 1", target, len(f.live(app.KindRefresh)))
 			}
-			// Drain refresh before testing next path.
 			out, ran := f.run(app.KindRefresh)
 			if !ran || out.Kind != workdomain.OutcomeSucceeded {
 				t.Fatalf("Refresh after %q = (%+v, ran=%v)", target, out, ran)
@@ -252,7 +237,7 @@ func TestCardEvictionAndRecallAt30MinWithoutCooldown(t *testing.T) {
 				Summary: "Hot card.", Origin: domain.OriginBackground, UpdatedAt: t0, Body: "body",
 			})
 			must(t, "format hot", err)
-			must(t, "write hot", f.clouds.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+name, raw, ""))
+			must(t, "write hot", treeWrite(f.ctx(), f.clouds, f.owner, domain.GlobalCardsPrefix+name, raw, ""))
 		}
 		coldRel := domain.GlobalCardsPrefix + "cold.md"
 		coldRaw, err := domain.FormatCard(domain.Card{
@@ -260,7 +245,7 @@ func TestCardEvictionAndRecallAt30MinWithoutCooldown(t *testing.T) {
 			Origin: domain.OriginBackground, UpdatedAt: t0.Add(-24 * time.Hour), Body: "cold body",
 		})
 		must(t, "format cold", err)
-		must(t, "write cold", f.clouds.Write(f.ctx(), f.owner, coldRel, coldRaw, ""))
+		must(t, "write cold", treeWrite(f.ctx(), f.clouds, f.owner, coldRel, coldRaw, ""))
 
 		refreshAll(f)
 		sum1, _ := f.file(domain.GlobalSummaryRelPath)
@@ -304,22 +289,18 @@ func TestDesktopForegroundCommitEnqueuesRefreshBeforePublish(t *testing.T) {
 	t.Parallel()
 	matrix.One(t, []store.Migrations{memorydata.Migrations(), workdata.Migrations()}, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
 
+		const install = machinedomain.InstallID("install-1")
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = local
+			d.Tree, d.LocalInstall = local, install
 			return d
 		})
 		f.enable(true)
-
-		// Publish initial summary containing card A.
-		cardA, err := domain.FormatCard(domain.Card{
-			ID: "c-a", Title: "Card A", Summary: "First card.", Origin: domain.OriginExplicit, UpdatedAt: f.clock.Now(), Body: "A",
-		})
-		must(t, "format A", err)
-		must(t, "write A", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"a.md", cardA, ""))
-		must(t, "refresh initial", f.svc.RefreshSummary(f.ctx(), f.owner, domain.DefaultScopeID, domain.GlobalSectionID, 0))
+		localPrefix := machinedomain.WorldKeyPrefix(f.owner, machinedomain.LocalMachineID(f.owner, install))
 
 		cardB, err := domain.FormatCard(domain.Card{
 			ID: "c-b", Title: "Card B", Summary: "Second card.", Origin: domain.OriginExplicit, UpdatedAt: f.clock.Now().Add(time.Minute), Body: "B",
@@ -327,28 +308,13 @@ func TestDesktopForegroundCommitEnqueuesRefreshBeforePublish(t *testing.T) {
 		must(t, "format B", err)
 		pol := fgPolicy(t, f)
 		cardBAbs := filepath.Join(root, "global", "cards", "b.md")
-
-		// Inside publish(), KindRefresh MUST already be durably enqueued. Also
-		// run that pre-publish KindRefresh before writing B to prove the
-		// post-publish reschedule still heals global/summary.md.
-		sawPrePublishRefresh := false
-		must(t, "desktop card commit", pol.Commit(f.ctx(), nil, toolrt.WriteCommit{
-			Space:  toolrt.PathSpaceWorld,
-			Target: cardBAbs,
-		}, func() error {
-			if len(f.live(app.KindRefresh)) != 1 {
-				t.Fatalf("expected KindRefresh enqueued before publish(), got %d", len(f.live(app.KindRefresh)))
-			}
-			sawPrePublishRefresh = true
-			// Simulate worker racing ahead before card B hits disk.
-			if out, ran := f.run(app.KindRefresh); !ran || out.Kind != workdomain.OutcomeSucceeded {
-				t.Fatalf("pre-publish Refresh = (%+v, ran=%v)", out, ran)
-			}
-			return os.WriteFile(cardBAbs, cardB, 0o600)
-		}))
-		if !sawPrePublishRefresh {
-			t.Fatal("publish callback did not run")
-		}
+		must(t, "mkdir cards", os.MkdirAll(filepath.Dir(cardBAbs), 0o700))
+		must(t, "write B", os.WriteFile(cardBAbs, cardB, 0o600))
+		pol.NotifyWrite(f.ctx(), toolrt.WriteCommit{
+			Space:    toolrt.PathSpaceWorld,
+			WorldKey: localPrefix + "k/1",
+			Target:   cardBAbs,
+		})
 		if len(f.live(app.KindRefresh)) != 1 {
 			t.Fatalf("expected post-publish KindRefresh enqueued, got %d", len(f.live(app.KindRefresh)))
 		}
@@ -369,8 +335,8 @@ func TestReadinessIgnoresLegacyCountAfterReset(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f := newFx(t, db)
-		must(t, "write summary", f.clouds.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte("## Active Cards\n- [A](global/cards/a.md) — a\n"), ""))
-		must(t, "write card", f.clouds.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"a.md", []byte("---\nid: c-a\ntitle: A\nsummary: a\n---\nbody\n"), ""))
+		must(t, "write summary", treeWrite(f.ctx(), f.clouds, f.owner, domain.GlobalSummaryRelPath, []byte("## Active Cards\n- [A](global/cards/a.md) — a\n"), ""))
+		must(t, "write card", treeWrite(f.ctx(), f.clouds, f.owner, domain.GlobalCardsPrefix+"a.md", []byte("---\nid: c-a\ntitle: A\nsummary: a\n---\nbody\n"), ""))
 		seedLegacy := func() {
 			must(t, "seed legacy progress", db.InTx(f.ctx(), func(_ context.Context, tx store.Tx) error {
 				_, err := query.Of(tx).Exec(
@@ -395,8 +361,10 @@ func TestReadinessIgnoresLegacyCountAfterReset(t *testing.T) {
 		// Readiness counts only live cards.
 		must(t, "reset", f.svc.Reset(f.ctx(), f.owner))
 		seedLegacy()
-		must(t, "rewrite summary", f.clouds.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte("## Active Cards\n- [A](global/cards/a.md) — a\n"), ""))
-		must(t, "rewrite card", f.clouds.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"a.md", []byte("---\nid: c-a\ntitle: A\nsummary: a\n---\nbody\n"), ""))
+		_, err = f.clouds.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte("## Active Cards\n- [A](global/cards/a.md) — a\n"), "", app.WriteFence{ScopeID: domain.DefaultScopeID, ExpectedEpoch: 1})
+		must(t, "rewrite summary", err)
+		_, err = f.clouds.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"a.md", []byte("---\nid: c-a\ntitle: A\nsummary: a\n---\nbody\n"), "", app.WriteFence{ScopeID: domain.DefaultScopeID, ExpectedEpoch: 1})
+		must(t, "rewrite card", err)
 
 		r1, err := f.svc.Readiness(f.ctx(), f.owner, 20)
 		must(t, "Readiness epoch 1", err)

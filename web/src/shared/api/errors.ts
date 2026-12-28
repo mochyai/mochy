@@ -58,8 +58,9 @@ const decodePayload = (payload: unknown): unknown => {
   }
 }
 
-// Runs return {code, error}, agents and files return {error, message}.
-// A lone error is human-readable text unless the endpoint says otherwise.
+// Native HTTP APIs return {error, message} via httpkit.WriteError. Legacy
+// {code, error}, {code, message}, and bare {error} shapes remain accepted
+// during rolling deploys and for third-party responses.
 const readErrorBody = (input: unknown): { code?: string; message?: string } => {
   if (!input || typeof input !== 'object') return {}
   const value = input as Record<string, unknown>
@@ -111,6 +112,22 @@ export const createHttpStatusError = (
   })
 }
 
+const isAbortError = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError'
+
+// Narrow TypeError classification to actual fetch/transport failures rather than
+// arbitrary JS bugs (e.g. "Cannot read properties of undefined" / "is not a function").
+const JS_BUG_TYPE_ERROR_RE =
+  /cannot (read|set|destructure|convert)|is not (a function|iterable|an object|a constructor)|assignment to constant|invalid url|failed to construct/i
+const FETCH_NETWORK_TYPE_ERROR_RE =
+  /\b(failed to fetch|fetch failed|load failed|networkerror|network|offline|connection|response lost|cors|socket|econn\w*|enotfound|etimedout|err_network|internet)\b/i
+
+const isFetchNetworkTypeError = (error: TypeError): boolean => {
+  const msg = error.message
+  if (!msg || JS_BUG_TYPE_ERROR_RE.test(msg)) return false
+  return FETCH_NETWORK_TYPE_ERROR_RE.test(msg)
+}
+
 export const normalizeApiError = (
   error: unknown,
   fallbackMessage = 'Request failed'
@@ -121,7 +138,7 @@ export const normalizeApiError = (
 
   // A cancelled axios request (CanceledError, an AxiosError without a
   // response) is the caller's abort, never a retryable network error.
-  if ((error instanceof Error && error.name === 'AbortError') || axios.isCancel(error)) {
+  if (isAbortError(error) || axios.isCancel(error)) {
     return new ApiClientError({
       kind: 'abort',
       message: 'Request aborted',
@@ -158,7 +175,7 @@ export const normalizeApiError = (
     })
   }
 
-  if (error instanceof TypeError) {
+  if (error instanceof TypeError && isFetchNetworkTypeError(error)) {
     return new ApiClientError({
       kind: 'network',
       message: error.message || 'Network error',

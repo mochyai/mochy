@@ -39,7 +39,7 @@ func newClient(ctx context.Context, cfg *config, key ed25519.PrivateKey, workDir
 	if err != nil {
 		return nil, err
 	}
-	hostname, _ := os.Hostname()
+	hostname, _ := os.Hostname() // best-effort display metadata; empty hostname is accepted
 	return &client{
 		cfg: cfg, key: key, exec: x, logger: logger, hostname: hostname, shell: x.Shell(), workDir: workDir,
 	}, nil

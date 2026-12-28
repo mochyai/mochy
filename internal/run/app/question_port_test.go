@@ -10,11 +10,11 @@ import (
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	loopdomain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/tool"
 )
 

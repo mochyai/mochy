@@ -17,11 +17,12 @@ import (
 // Work kinds registered by memory/worker: v2 maintenance/post-run/cleanup/reset
 // plus legacy drain kinds kept during Release 1 to hand off queued items.
 const (
-	KindMaintain workdomain.KindName = "memory.maintain"
-	KindPostRun  workdomain.KindName = "memory.post_run"
-	KindRefresh  workdomain.KindName = "memory.refresh"
-	KindCleanup  workdomain.KindName = "memory.cleanup"
-	KindReset    workdomain.KindName = "memory.reset"
+	KindMaintain   workdomain.KindName = "memory.maintain"
+	KindPostRun    workdomain.KindName = "memory.post_run"
+	KindRefresh    workdomain.KindName = "memory.refresh"
+	KindCleanup    workdomain.KindName = "memory.cleanup"
+	KindResetSweep workdomain.KindName = "memory.reset_sweep"
+	KindReset      workdomain.KindName = "memory.reset"
 
 	// Legacy v1 kinds drained cleanly into memory_cursors on upgrade.
 	KindGenerate    workdomain.KindName = "memory.generate"
@@ -33,6 +34,7 @@ const (
 type Task struct {
 	Owner            kernel.OwnerID  `json:"owner"`
 	ScopeID          string          `json:"scope_id,omitempty"`
+	RootDir          string          `json:"root_dir,omitempty"`
 	Epoch            int64           `json:"epoch"`
 	Branch           kernel.BranchID `json:"branch,omitempty"`
 	Run              kernel.RunID    `json:"run,omitempty"`
@@ -50,8 +52,6 @@ func ParseTask(b []byte) (Task, error) {
 	t.ScopeID = domain.NormalizeScopeID(t.ScopeID)
 	return t, nil
 }
-
-func ownerKey(o kernel.OwnerID) workdomain.DedupeKey { return workdomain.DedupeKey(o) }
 
 func maintainKey(o kernel.OwnerID, scopeID string) workdomain.DedupeKey {
 	return workdomain.DedupeKey(fmt.Sprintf("%s/%s", o, domain.NormalizeScopeID(scopeID)))
@@ -162,12 +162,12 @@ func earlierPtr(a, b *time.Time) *time.Time {
 
 // nextMaintainDueIn returns the earliest due time across open cursors and
 // scheduled gardener work for (o, scopeID). Callers must hold LockScope.
-func nextMaintainDueIn(v2 V2Repo, o kernel.OwnerID, scopeID string) (*time.Time, error) {
+func nextMaintainDueIn(v2 V2Repo, o kernel.OwnerID, scopeID string, resetEpoch int64) (*time.Time, error) {
 	minDue, err := v2.MinDueAt(o, scopeID)
 	if err != nil {
 		return nil, err
 	}
-	gs, err := v2.GetGardenState(o, scopeID)
+	gs, err := v2.GetGardenState(o, scopeID, resetEpoch)
 	if err != nil {
 		return nil, err
 	}

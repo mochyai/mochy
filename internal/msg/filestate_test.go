@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/tool"
 )
@@ -19,7 +18,7 @@ import (
 func TestFileStatePersistsWithoutDisplayPayload(t *testing.T) {
 	state := &tool.FileState{World: "local:w1", Path: "/file", Version: "version", ReadOffset: 2, ReadLimit: 10, Source: "read"}
 	n := Node{ID: "t1", Meta: NodeMeta{Kind: wire.RoleTool, File: state},
-		Msg: &schema.Message{Role: schema.Tool, Content: "1\tfile text", ToolCallID: "read", ToolName: "Read"}}
+		Msg: &llm.Message{Role: llm.Tool, Content: "1\tfile text", ToolCallID: "read", ToolName: "Read"}}
 	r := newRegistry(t)
 	w, err := ToWire(r, n)
 	if err != nil {
@@ -63,9 +62,9 @@ func TestFileStatePersistsWithoutDisplayPayload(t *testing.T) {
 func TestFileStateOnlyOnToolNodes(t *testing.T) {
 	f := &tool.FileState{World: "w", Path: "/f", Version: "v"}
 	for _, n := range []Node{
-		{ID: "u", Meta: NodeMeta{File: f}, Msg: &schema.Message{Role: schema.User, Content: "x"}},
-		{ID: "a", Meta: NodeMeta{File: f}, Msg: &schema.Message{Role: schema.Assistant, Content: "x"}},
-		{ID: "i", Meta: NodeMeta{Kind: wire.RoleInjection, File: f}, Msg: &schema.Message{Role: schema.User, Content: "x"}},
+		{ID: "u", Meta: NodeMeta{File: f}, Msg: &llm.Message{Role: llm.User, Content: "x"}},
+		{ID: "a", Meta: NodeMeta{File: f}, Msg: &llm.Message{Role: llm.Assistant, Content: "x"}},
+		{ID: "i", Meta: NodeMeta{Kind: wire.RoleInjection, File: f}, Msg: &llm.Message{Role: llm.User, Content: "x"}},
 	} {
 		if _, err := ToWire(newRegistry(t), n); !errors.Is(err, ErrUnsupported) {
 			t.Errorf("%s: err = %v, want ErrUnsupported", n.ID, err)
@@ -75,7 +74,7 @@ func TestFileStateOnlyOnToolNodes(t *testing.T) {
 
 func TestFileStateNULSanitizedWithoutAliasing(t *testing.T) {
 	f := &tool.FileState{World: "w", Path: "/a\x00b", Version: "v"}
-	n := Node{ID: "t", Meta: NodeMeta{File: f}, Msg: &schema.Message{Role: schema.Tool, ToolCallID: "c", Content: "x"}}
+	n := Node{ID: "t", Meta: NodeMeta{File: f}, Msg: &llm.Message{Role: llm.Tool, ToolCallID: "c", Content: "x"}}
 	w, err := ToWire(newRegistry(t), n)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +89,7 @@ func TestFileStateNULSanitizedWithoutAliasing(t *testing.T) {
 
 func TestFileNoticesPersistOnInjections(t *testing.T) {
 	notices := []tool.FileNotice{{World: "w", Path: "/f\x00", Baseline: "v1", Version: "v2", Text: "/f: changed", Source: "t1"}}
-	n := Node{ID: "i", Meta: NodeMeta{Kind: wire.RoleInjection, Notices: notices}, Msg: schema.UserMessage("notice")}
+	n := Node{ID: "i", Meta: NodeMeta{Kind: wire.RoleInjection, Notices: notices}, Msg: llm.UserMessage("notice")}
 	r := newRegistry(t)
 	w, err := ToWire(r, n)
 	if err != nil {
@@ -113,7 +112,7 @@ func TestFileNoticesPersistOnInjections(t *testing.T) {
 	if len(back.Meta.Notices) != 1 || back.Meta.Notices[0] != want || notices[0].Path != "/f\x00" {
 		t.Fatalf("restored notices %+v", back.Meta.Notices)
 	}
-	u := Node{ID: "u", Meta: NodeMeta{Notices: notices}, Msg: schema.UserMessage("x")}
+	u := Node{ID: "u", Meta: NodeMeta{Notices: notices}, Msg: llm.UserMessage("x")}
 	if _, err := ToWire(r, u); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("notices on a user node: err = %v", err)
 	}

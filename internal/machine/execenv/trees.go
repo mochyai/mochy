@@ -31,21 +31,16 @@ const (
 	getWait = 2 * time.Minute
 )
 
-// treeFS adds execenv.Trees to fsys when the daemon speaks protocol >= 1.2.
-type treeFS struct{ fsys }
-
-var _ execenv.Trees = treeFS{}
-
-// Archive is unsupported on machine worlds; callers fall back to per-file reads.
-func (treeFS) Archive(context.Context, execenv.Target) (io.ReadCloser, error) {
-	return nil, execenv.ErrUnsupported
-}
+var (
+	_ execenv.TreeExtractor = fsys{}
+	_ execenv.BatchReader   = fsys{}
+)
 
 // Extract unpacks regular files from tar stream r into directory t using
 // batched stateless fs.put RPCs bounded by the provider's putBytes and
 // putHeadBudget. Non-regular tar entries are skipped; non-local entry names
 // are rejected with an error.
-func (f treeFS) Extract(ctx context.Context, t execenv.Target, r io.Reader) error {
+func (f fsys) Extract(ctx context.Context, t execenv.Target, r io.Reader) error {
 	putBytes := f.w.p.putBytes
 	baseHead, err := json.Marshal(fsPutHead{World: f.w.h.world(), Root: t.Path})
 	if err != nil {
@@ -150,7 +145,7 @@ func (f treeFS) Extract(ctx context.Context, t execenv.Target, r io.Reader) erro
 	return nil
 }
 
-func (f treeFS) sendPut(ctx context.Context, root string, segs []fsPutSeg, raw, buf []byte) ([]byte, error) {
+func (f fsys) sendPut(ctx context.Context, root string, segs []fsPutSeg, raw, buf []byte) ([]byte, error) {
 	head, err := json.Marshal(fsPutHead{World: f.w.h.world(), Root: root, Segs: segs})
 	if err != nil {
 		return buf, err
@@ -165,15 +160,10 @@ func joinChildPath(root, rel string) string {
 	return strings.TrimRight(root, "/") + "/" + rel
 }
 
-// bulkFS adds execenv.BatchReader to treeFS when the daemon speaks protocol >= 1.3.
-type bulkFS struct{ treeFS }
-
-var _ execenv.BatchReader = bulkFS{}
-
 // ReadFiles fetches regular files in batches over fs.get, chunking request
 // payloads under maxGetReqBytes and looping when the daemon truncates a reply
 // at its 1 MiB response cap.
-func (f bulkFS) ReadFiles(ctx context.Context, ts []execenv.Target) ([][]byte, error) {
+func (f fsys) ReadFiles(ctx context.Context, ts []execenv.Target) ([][]byte, error) {
 	if len(ts) == 0 {
 		return nil, nil
 	}

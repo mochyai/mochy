@@ -83,14 +83,16 @@ onMounted(() => {
   context = el?.getContext('2d') ?? null
   sprite = context ? makeSprite() : undefined
   if (!el || !context) return
+  const ctx = context
   sizes = new ResizeObserver(([entry]) => {
-    const box = entry!.contentRect
+    if (!entry) return
+    const box = entry.contentRect
     width = box.width
     height = box.height
     const dpr = window.devicePixelRatio || 1
     el.width = Math.round(width * dpr)
     el.height = Math.round(height * dpr)
-    context!.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     run()
   })
   sizes.observe(el)

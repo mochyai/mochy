@@ -40,6 +40,14 @@ func (f machinesFake) OwnedMachines(_ context.Context, o kernel.OwnerID) ([]*mac
 	return out, nil
 }
 
+func (f machinesFake) MachineAt(ctx context.Context, _ store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error) {
+	return f.Machine(ctx, id)
+}
+
+func (f machinesFake) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return f.OwnedMachines(ctx, o)
+}
+
 // TestMachines: paired leaves revoked machines out; a revoked machine's
 // info says so, and an unknown one is store.ErrNotFound.
 func TestMachines(t *testing.T) {

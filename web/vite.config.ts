@@ -234,6 +234,33 @@ function devServer(mode: string): ServerOptions | undefined {
   return token ? { proxy: { '/api': devApiProxy(token) } } : undefined
 }
 
+const VIRTUAL_DEV_ROUTES = 'virtual:dev-routes'
+const RESOLVED_VIRTUAL_DEV_ROUTES = '\0' + VIRTUAL_DEV_ROUTES
+const DEV_ROUTES_ENTRY = fileURLToPath(new URL('./src/dev/routes.ts', import.meta.url))
+
+// Exposes src/dev/routes.ts only in dev server or explicit VITE_ENABLE_DEV_ROUTES builds,
+// keeping production bundles and src/ router code completely free of src/dev/ imports.
+function devRoutesPlugin(): Plugin {
+  let enabled = false
+  return {
+    name: 'dev-routes',
+    configResolved(config) {
+      enabled =
+        config.command === 'serve' ||
+        loadEnv(config.mode, config.root, '').VITE_ENABLE_DEV_ROUTES === 'true'
+    },
+    resolveId(id) {
+      if (id === VIRTUAL_DEV_ROUTES) return RESOLVED_VIRTUAL_DEV_ROUTES
+    },
+    load(id) {
+      if (id !== RESOLVED_VIRTUAL_DEV_ROUTES) return
+      return enabled
+        ? `export { devRoutes } from ${JSON.stringify(DEV_ROUTES_ENTRY)}`
+        : 'export const devRoutes = []'
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   base: '/',
@@ -256,6 +283,7 @@ export default defineConfig(({ mode }) => ({
     vue(),
     vueDevTools(),
     tailwindcss(),
+    devRoutesPlugin(),
     collectBootAssets(),
     preloadBootRoute(),
     isolateExperienceFrame(),

@@ -34,7 +34,8 @@ func (f *runFx) delegate(parent app.RunRow, branch, call string) app.RunRow {
 	c := startOf(r)
 	c.Label = domain.Label{Tool: "Agent", Call: call}
 	err := f.db.InTx(f.t.Context(), func(ctx context.Context, tx store.Tx) error {
-		return f.svc.AdmitRunIn(ctx, f.st.Bind(tx), r, c)
+		_, err := f.svc.AdmitRunIn(ctx, f.st.Bind(tx), r, c)
+		return err
 	})
 	if err != nil {
 		f.t.Fatal(err)

@@ -148,7 +148,7 @@ func (e *Executor) destroy(ref World) error {
 
 // records lists the process record directories of a world directory.
 func (e *Executor) records(dir string) []string {
-	ents, _ := os.ReadDir(filepath.Join(dir, "procs"))
+	ents, _ := os.ReadDir(filepath.Join(dir, "procs")) // missing procs dir simply yields zero records
 	out := make([]string, 0, len(ents))
 	for _, d := range ents {
 		out = append(out, filepath.Join(dir, "procs", d.Name()))

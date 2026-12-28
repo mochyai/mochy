@@ -134,10 +134,10 @@ func (s Settlements) ReadResult(ctx context.Context, exec kernel.ExecID, kind to
 		return result, true, nil
 	}
 	header, _, _ := strings.Cut(result.Payload, "\n\n")
-	result.Display, _ = json.Marshal(map[string]map[string]any{"subagent": { // string and bool fields only
+	result.Display, _ = json.Marshal(map[string]map[string]any{"subagent": {
 		"status":                  domain.SubagentStatus(string(o.Status), o.FailureKind),
 		"run_id":                  string(exec),
 		"background_work_pending": strings.Contains("\n"+header+"\n", "\nbackground_work_pending: true\n"),
-	}})
+	}}) // string and bool fields only; always marshals
 	return result, true, nil
 }

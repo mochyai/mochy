@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/testkit"
 	"github.com/mochyai/mochy/internal/toolrt"
@@ -46,7 +45,7 @@ func TestGivenUpAttemptWritesNothing(t *testing.T) {
 			t.Run("mid-tool "+cause.Error(), func(t *testing.T) {
 				t.Parallel()
 				ctx, cancel := context.WithCancelCause(context.Background())
-				h := newHarness(t, turn{text: "working", calls: []schema.ToolCall{call("s", "sleep", "{}")}, stop: "tool_calls"})
+				h := newHarness(t, turn{text: "working", calls: []llm.ToolCall{call("s", "sleep", "{}")}, stop: "tool_calls"})
 				h.tool("sleep", unsafe, func(ctx context.Context, _ toolrt.Invocation) (toolrt.Outcome, error) {
 					cancel(cause)
 					<-ctx.Done()

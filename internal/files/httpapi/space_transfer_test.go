@@ -17,9 +17,9 @@ import (
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	"github.com/mochyai/mochy/internal/files/domain"
 	fileshttp "github.com/mochyai/mochy/internal/files/httpapi"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	storepkg "github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type customCapHTTPBlobs struct {

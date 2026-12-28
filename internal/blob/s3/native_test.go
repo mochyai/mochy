@@ -327,3 +327,92 @@ func TestNativeReadStatusErrors(t *testing.T) {
 		t.Fatalf("Get 403 = %v, want non-ErrNotFound error", err)
 	}
 }
+
+// TestRangeGetAvoidsHeadObject verifies that normal byte-range Get calls issue
+// a single GetObject without a preceding HeadObject, reject overlong ranges
+// with ErrInvalidRange, accept exact-EOF spans, and reject negative offsets
+// with zero HTTP requests.
+func TestRangeGetAvoidsHeadObject(t *testing.T) {
+	f, endpoint := newFake(t)
+	s := fakeStore(t, endpoint, "p/", "")
+	ctx := t.Context()
+	body := []byte("0123456789")
+	put(t, s, "range.txt", body)
+
+	before := len(f.requests())
+	rc, info, err := s.Get(ctx, "range.txt", blob.GetOpts{Offset: 2, Length: 4})
+	if err != nil {
+		t.Fatalf("range Get: %v", err)
+	}
+	got, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil || string(got) != "2345" {
+		t.Fatalf("range body = %q %v, want %q", got, err, "2345")
+	}
+	if info.Size != int64(len(body)) || info.SHA256 != sha256.Sum256(body) {
+		t.Fatalf("range info = %+v, want full object metadata", info)
+	}
+	reqs := f.requests()[before:]
+	if len(reqs) != 1 || !strings.HasPrefix(reqs[0], "GET /bkt/p/range.txt") {
+		t.Fatalf("range Get issued %q, want exactly 1 GET and 0 HEAD", reqs)
+	}
+
+	// Overlong range (S3 clamps to end of object) must be rejected with ErrInvalidRange.
+	if rc, _, err := s.Get(ctx, "range.txt", blob.GetOpts{Offset: 7, Length: 5}); !errors.Is(err, blob.ErrInvalidRange) {
+		if rc != nil {
+			rc.Close()
+		}
+		t.Fatalf("overlong range Get = %v, want ErrInvalidRange", err)
+	}
+
+	// Exact EOF returns empty reader with full object Info.
+	rc, info, err = s.Get(ctx, "range.txt", blob.GetOpts{Offset: int64(len(body)), Length: -1})
+	if err != nil {
+		t.Fatalf("EOF range Get: %v", err)
+	}
+	got, _ = io.ReadAll(rc)
+	rc.Close()
+	if len(got) != 0 || info.Size != int64(len(body)) {
+		t.Fatalf("EOF range = %q info=%+v", got, info)
+	}
+
+	// Negative offset fails before any HTTP request.
+	beforeNeg := len(f.requests())
+	if rc, _, err := s.Get(ctx, "range.txt", blob.GetOpts{Offset: -1, Length: 2}); !errors.Is(err, blob.ErrInvalidRange) {
+		if rc != nil {
+			rc.Close()
+		}
+		t.Fatalf("negative offset Get = %v, want ErrInvalidRange", err)
+	}
+	if len(f.requests()) != beforeNeg {
+		t.Fatalf("negative offset sent %q", f.requests()[beforeNeg:])
+	}
+}
+
+// TestPrefixWithoutSlashPreventsSiblingLeak verifies that configuring
+// prefix=tenant-a without a trailing slash normalizes to tenant-a/ so List
+// never leaks objects from a sibling tenant-ab/ prefix.
+func TestPrefixWithoutSlashPreventsSiblingLeak(t *testing.T) {
+	f, endpoint := newFake(t)
+	sA := fakeStore(t, endpoint, "tenant-a", "")
+	sAB := fakeStore(t, endpoint, "tenant-ab", "")
+	ctx := t.Context()
+
+	if sA.Prefix() != "tenant-a/" {
+		t.Fatalf("Prefix() = %q, want %q", sA.Prefix(), "tenant-a/")
+	}
+	put(t, sA, "mine.txt", []byte("a"))
+	put(t, sAB, "secret.txt", []byte("ab"))
+	_ = f
+
+	var keys []string
+	for e, err := range sA.List(ctx, "") {
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		keys = append(keys, e.Key)
+	}
+	if !slices.Equal(keys, []string{"mine.txt"}) {
+		t.Fatalf("tenant-a List = %v, want [mine.txt]", keys)
+	}
+}

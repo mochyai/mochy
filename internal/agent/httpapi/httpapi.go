@@ -80,7 +80,7 @@ var errBadRequest = errors.New("agent: bad request")
 func principal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bool) {
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, errorJSON{Code: "unauthorized", Message: "no authenticated caller"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "no authenticated caller")
 	}
 	return p, ok
 }
@@ -130,11 +130,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	httpkit.WriteJSON(w, status, v)
 }
 
-type errorJSON struct {
-	Code    string `json:"error"`
-	Message string `json:"message"`
-}
-
 // errorCodes maps the agent errors onto a status and a stable code.
 var errorCodes = []struct {
 	err    error
@@ -162,10 +157,10 @@ var errorCodes = []struct {
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	for _, c := range errorCodes {
 		if errors.Is(err, c.err) {
-			writeJSON(w, c.status, errorJSON{Code: c.code, Message: err.Error()})
+			httpkit.WriteError(w, c.status, c.code, err.Error())
 			return
 		}
 	}
 	slog.ErrorContext(r.Context(), "agent: request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-	writeJSON(w, http.StatusInternalServerError, errorJSON{Code: "internal", Message: "internal error"})
+	httpkit.WriteError(w, http.StatusInternalServerError, "internal", "internal error")
 }

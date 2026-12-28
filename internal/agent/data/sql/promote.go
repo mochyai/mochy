@@ -3,7 +3,6 @@ package sql
 import (
 	"context"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -48,5 +47,5 @@ func (s *Store) endDraft(tx store.Tx, owner kernel.OwnerID, tree kernel.TreeID, 
 	if err := deleteDraft(tx, owner, tree, draftVersion); err != nil {
 		return err
 	}
-	return publish(s.db.Hints(), tx, actdomain.PrefHint{Owner: owner, Topic: topicDraft, Tree: tree})
+	return publish(s.db.Hints(), tx, kernel.PrefHint{Owner: owner, Topic: topicDraft, Tree: tree})
 }

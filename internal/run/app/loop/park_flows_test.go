@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/store"
@@ -23,7 +23,7 @@ import (
 func TestParallelDelegationWaitsForAll(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("a", "delegate", `{"task":"a"}`), call("b", "delegate", `{"task":"b"}`)}}, turn{text: "done"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("a", "delegate", `{"task":"a"}`), call("b", "delegate", `{"task":"b"}`)}}, turn{text: "done"})
 		h.tool("delegate", delegator, deferring(tool.DeferDelegation))
 		h.mustDrive(app.Parked)
 		node := h.mem.Nodes()[1].ID
@@ -39,7 +39,7 @@ func TestParallelDelegationWaitsForAll(t *testing.T) {
 		h.mustDrive(app.Ended)
 		got := map[string][]string{}
 		for _, n := range h.mem.Nodes() {
-			if n.Msg.Role == schema.Tool {
+			if n.Msg.Role == llm.Tool {
 				got[n.Msg.ToolCallID] = append(got[n.Msg.ToolCallID], n.Msg.Content)
 			}
 		}
@@ -52,7 +52,7 @@ func TestParallelDelegationWaitsForAll(t *testing.T) {
 func TestQuestionSurvivesYield(t *testing.T) {
 	t.Parallel()
 	matrix.Reopen(t, migrations, "", func(t *testing.T, open func(*testing.T) store.DB) {
-		h := newHarnessOn(t, open(t), turn{calls: []schema.ToolCall{call("q", "ask", "{}")}}, turn{text: "answered"})
+		h := newHarnessOn(t, open(t), turn{calls: []llm.ToolCall{call("q", "ask", "{}")}}, turn{text: "answered"})
 		h.tool("ask", asker, deferring(tool.DeferQuestion))
 		h.ports = func(p *app.Ports) { p.Settlements = app.Settlements{Inbox: h.mem.d.Stores.Inbox, Exec: h.mem.d.Exec} }
 		h.mustDrive(app.Parked)
@@ -85,7 +85,7 @@ func TestQuestionSurvivesYield(t *testing.T) {
 func TestTurnAndNoticeDuringToolClaimedOnce(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("read", "read", "{}")}}, turn{text: "done"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("read", "read", "{}")}}, turn{text: "done"})
 		started, release := make(chan struct{}), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()

@@ -8,10 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -48,7 +47,7 @@ var fixturePrefix = []string{
 // refusing is the fixture's run: its first request is refused, its
 // summary requests are answered by summarize, the n-th with n, and the
 // retried request is answered "done".
-func refusing(t *testing.T, summarize func(n int, in []*schema.Message) turn) (*harness, *windowModel) {
+func refusing(t *testing.T, summarize func(n int, in []*llm.Message) turn) (*harness, *windowModel) {
 	h := newMemHarness(t)
 	seedPath(h, fixture...)
 	m := &windowModel{window: 1 << 20, replies: []turn{{err: overflow()}}, summarize: summarize}
@@ -69,7 +68,7 @@ func segmentOf(t *testing.T, h *harness) (string, bool) {
 	return hist.Segment.Summary, true
 }
 
-func sizes(reqs [][]*schema.Message) string {
+func sizes(reqs [][]*llm.Message) string {
 	var out []int
 	for _, in := range reqs {
 		out = append(out, len(contents(in)))
@@ -84,7 +83,7 @@ func sizes(reqs [][]*schema.Message) string {
 func TestCompactionSummarizesBeforeTheLatestReply(t *testing.T) {
 	t.Parallel()
 	var got []string
-	h, _ := refusing(t, func(_ int, in []*schema.Message) turn {
+	h, _ := refusing(t, func(_ int, in []*llm.Message) turn {
 		got = contents(in)
 		return turn{text: "Summary 1", stop: "stop"}
 	})
@@ -105,8 +104,8 @@ func TestCompactionBacksOffWhenSummaryOverflows(t *testing.T) {
 	t.Parallel()
 	t.Run("segmented", func(t *testing.T) {
 		t.Parallel()
-		var reqs [][]*schema.Message
-		h, _ := refusing(t, func(n int, in []*schema.Message) turn {
+		var reqs [][]*llm.Message
+		h, _ := refusing(t, func(n int, in []*llm.Message) turn {
 			reqs = append(reqs, in)
 			if n == 1 {
 				return turn{err: overflow()}
@@ -126,7 +125,7 @@ func TestCompactionBacksOffWhenSummaryOverflows(t *testing.T) {
 	})
 	t.Run("merge overflows", func(t *testing.T) {
 		t.Parallel()
-		h, _ := refusing(t, func(n int, _ []*schema.Message) turn {
+		h, _ := refusing(t, func(n int, _ []*llm.Message) turn {
 			if n == 2 {
 				return turn{text: "Summary", stop: "stop"}
 			}
@@ -140,8 +139,8 @@ func TestCompactionBacksOffWhenSummaryOverflows(t *testing.T) {
 	})
 	t.Run("exhausted", func(t *testing.T) {
 		t.Parallel()
-		var reqs [][]*schema.Message
-		h, _ := refusing(t, func(_ int, in []*schema.Message) turn {
+		var reqs [][]*llm.Message
+		h, _ := refusing(t, func(_ int, in []*llm.Message) turn {
 			reqs = append(reqs, in)
 			return turn{err: overflow()}
 		})
@@ -168,7 +167,7 @@ func TestCompactionLeavesNoTrace(t *testing.T) {
 			failTx := false
 			calls := 0
 			var h *harness
-			h, _ = refusing(t, func(_ int, _ []*schema.Message) turn {
+			h, _ = refusing(t, func(_ int, _ []*llm.Message) turn {
 				calls++
 				switch c {
 				case "empty":
@@ -178,7 +177,7 @@ func TestCompactionLeavesNoTrace(t *testing.T) {
 				case "canceled":
 					cancel()
 				case "new-message":
-					h.mem.Seed(msg.Node{ID: "late", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: schema.UserMessage("New requirement")})
+					h.mem.Seed(msg.Node{ID: "late", Meta: msg.NodeMeta{Kind: wire.RoleUser}, Msg: llm.UserMessage("New requirement")})
 				case "new-compaction":
 					h.mem.tx(func(ctx context.Context, _ store.Tx, l *actapp.Listing) error {
 						v, err := h.mem.conv(l).Branches().WriteView(ctx, "b1")
@@ -247,14 +246,14 @@ func TestCompactionSummaryReply(t *testing.T) {
 		kind   runevent.FailureKind
 		reason string
 	}{
-		{"tool call", turn{calls: []schema.ToolCall{call("s1", "bulk", `{}`)}}, runevent.FailureContextOverflow, "compact context: summary request called a tool"},
+		{"tool call", turn{calls: []llm.ToolCall{call("s1", "bulk", `{}`)}}, runevent.FailureContextOverflow, "compact context: summary request called a tool"},
 		{"empty", turn{text: "<analysis>notes</analysis>", stop: "stop"}, runevent.FailureContextOverflow, "compact context: summary is empty"},
 		{"truncated", turn{text: "<summary>partial", stop: "length"}, runevent.FailureOutputTruncated, "输出达到上限被截断"},
 		{"filtered", turn{text: "<summary>partial", stop: "content_filter"}, runevent.FailureContentFiltered, "输出被提前终止（content_filter）"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			h, _ := refusing(t, func(int, []*schema.Message) turn { return c.reply })
+			h, _ := refusing(t, func(int, []*llm.Message) turn { return c.reply })
 			res := h.mustDrive(app.Ended)
 			if o := res.Outcome; o.Failure != c.kind || o.Reason != c.reason {
 				t.Fatalf("outcome %+v", o)
@@ -273,7 +272,7 @@ func TestCompactionSummaryReply(t *testing.T) {
 func TestCompactionSurvivesACrash(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancelCause(context.Background())
-	h, m := refusing(t, func(int, []*schema.Message) turn { return turn{text: "Summary", stop: "stop"} })
+	h, m := refusing(t, func(int, []*llm.Message) turn { return turn{text: "Summary", stop: "stop"} })
 	m.replies = append(m.replies, turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
 	if _, err := h.drive(ctx, false); !errors.Is(err, errGiveUp) {
 		t.Fatalf("first attempt: %v", err)

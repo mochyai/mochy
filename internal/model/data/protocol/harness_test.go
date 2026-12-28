@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -83,7 +83,7 @@ func (s *sdkSeen) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // attempt is one client wired like model/app wires it: one binding per call.
 type attempt struct {
-	client einomodel.ToolCallingChatModel
+	client llm.ToolCallingChatModel
 	obs    *egress.Observation
 	sdk    *sdkSeen
 }

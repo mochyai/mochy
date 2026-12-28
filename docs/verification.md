@@ -17,7 +17,7 @@
 
 - **已强制**：代码里有断言，违反了这一层就失败。
 - **可跳过**：检查已经有了，但缺前置条件时会跳过，或者只写报告、退出码仍是 0。
-- **规划中**：方案已定，代码里还没有。
+- **已知缺口**：尚未机械化、当前仍靠评审或手工补齐的环节。
 
 各工作流按事件和改动范围启用，具体见第 8 节。大负载压测与浸泡测试仍只在本地跑。
 
@@ -78,7 +78,7 @@
 - 报告类工具（`make table`、压测）发现问题就退出非零。只把问题写进报告、退出码 0 的工具不算门禁。
 - SKIP 只能来自仓库里一份带理由的名单。名单外的跳过算失败。
 
-`make verify-test`、`make verify-e2e` 和 `make verify-flake` 经 `scripts/guard/skipcheck` 读取 `go test -json`。每个 SKIP 必须匹配 `scripts/guard/skips.txt` 中的测试名和适用条件；名单外的 SKIP、适用却没出现的条目都失败。每条写理由；契约类条目只接受 `contract.NotApplicable` 的声明。缺 Docker 或 ripgrep 的机器用 `SKIP_ENV=no-docker,no-rg` 说明；CI 装齐了，不用设。PG 条件按 DSN 自动选择（`pg`、`no-pg`），没设 `MOCHY_MACHINE_SOAK=1` 的运行自动带 `no-machine-soak`（8.1 的重复检查），CI 仍强制四个外部依赖。契约套件缺钩子就跳过的问题由 2.3 节的能力声明检查。
+`make verify-test`、`make verify-e2e` 和 `make verify-flake` 经 `scripts/guard/skipcheck` 读取 `go test -json`。每个 SKIP 必须匹配 `scripts/guard/skips.txt` 中的测试名和适用条件；名单外的 SKIP、适用却没出现的条目都失败。每条写理由；契约类条目只接受 `contract.NotApplicable` 的声明。缺 Docker 或 ripgrep 的机器用 `SKIP_ENV=no-docker,no-rg` 说明；CI 装齐了，不用设。PG 条件按 DSN 自动选择（`pg`、`no-pg`），没设 `MOCHY_MACHINE_SOAK=1` / `MOCHY_ACTIVITY_SOAK=1` 的运行自动带 `no-machine-soak` / `no-activity-soak`（8.1 的重复检查），CI 仍强制四个外部依赖。契约套件缺钩子就跳过的问题由 2.3 节的能力声明检查。
 
 ### 1.2 存量债务用棘轮
 
@@ -87,8 +87,8 @@
 今天已经按棘轮写的有：
 
 - archtest 的 `mechanismTempo`（时钟例外）：多一处没登记的调用会失败，登记了却匹配不到调用也失败。
-- `scripts/guard/ratchet.sh` 的过程编号、错误丢弃、测试 Sleep、不可达函数、单实现接口和事务闭包外写入（5.3 节）。
-- archtest 的 `registrationPoints`（登记点）、`unlayered`（不分层的目录）、`clockDebt`（时钟存量）和 `backgroundRoots`（app 里自建 context 的文件）：多一条没登记的失败，登记了却已经不存在也失败。
+- `scripts/guard/ratchet.sh` 的过程编号、错误丢弃（含 0 基线硬禁止的多返回值类型化检查 `bare_discard_typed`）、测试 Sleep、不可达函数、单实现接口和事务闭包外写入（5.3 节）。
+- archtest 的 `registrationPoints`（接口向上登记点）、`callbackRegistrationPoints`（函数回调向上登记点）、`testOnlyPrefixes`（测试专用包前缀名单）、`unlayered`（不分层的目录）、`clockDebt`（时钟存量）、`withoutCancelAllow`（`app` 层 `WithoutCancel` 计数名单）、`backgroundRoots`（app 里自建 context 的文件）和 `bareTimeAfterAllow`（裸 `<-time.After` 测试计数名单）：多一条没登记的失败，登记了却已经不存在也失败。
 
 契约套件的“不适用”声明（2.3 节）是另一种同样关着失败的名单：提供方缺一项能力就得写明理由，不写失败；写了却其实有这项能力，也失败。
 
@@ -106,7 +106,7 @@ SKIP 名单已经按同样规则检查。
 
 重写最容易丢的是旧系统兜住异常的那些位置：panic 转成失败结果、坏数据块跳过而不是断开连接、空参数补成 `{}`。新代码把这些逻辑挪了位置，新位置却没接上，所有新测试照样全绿，因为没有一条测试知道那里本该有兜底。所以：
 
-- 迁移一块功能，验收用的是旧测试名清单。每一条要么标“已移植（新测试名）”，要么写明“不再保留（理由）”。清单是 `docs/legacy-tests.tsv`，archtest 的 `TestLegacyTestsHaveOwners` 查每个替身测试函数都存在（**已强制**）。没标完的不能合并这一条还没有检查（**规划中**）。
+- 迁移一块功能，验收用的是旧测试名清单。每一条要么标“已移植（新测试名）”，要么写明“不再保留（理由）”。清单是 `docs/legacy-tests.tsv`，archtest 的 `TestLegacyTestsHaveOwners` 查每个替身测试函数都存在（**已强制**）。“旧测试全部标完才能合并”暂无机械检查，靠评审（**已知缺口**）。
 - 在旧系统原本是一整块的地方插了接缝，接缝两边的语义都照旧实现来定。旧实现的边界用例（比如“文件大于一块”“继承用户的登录环境”）写进契约套件，替身和每个提供方都要过（**已强制**，以 `execenv/execenvtest/cases_host.go` 为例）。
 - 旧系统新合了提交，对照录像就按新提交重录，不能把新行为登记成“有意差异”了事（第 4 节）。
 
@@ -140,7 +140,7 @@ SKIP 名单已经按同样规则检查。
 - **已知缺口**：
   - 任何格式的预设地址用例跳过，门禁都会失败（**已强制**）。
   - 带 `e2e` 构建标签的文件，`go vet ./...` 和 `staticcheck ./...` 都看不到。`make verify-static` 另跑一遍带 `-tags "e2e race"` 的 vet 和 staticcheck（**已强制**）。
-  - 模型自带搜索（`docs/web-search.md` 第 5 节）的请求和响应，自动化测试只对照文档写的假上游，没有真上游的录像。“回 OK 时还给不给来源”和子请求的 token 构成，google 实测过（同文 5.3：回 OK 时 0 条命中）；anthropic 官方直连和 openrouter 还没有实测（待核实）。provider 按次收的搜索费不在 token 价格里，用量页面不显示它。
+  - 模型自带搜索（`docs/web-search.md` 第 5 节）的请求和响应，自动化测试只对照文档写的假上游，没有真上游的录像。“回 OK 时还给不给来源”和子请求的 token 构成，Google 协议实测过（同文 5.3：回 OK 时 0 条命中）；其余协议端点尚未用真上游录像复核。provider 按次收的搜索费不在 token 价格里，用量页面不显示它。
 
 ### 2.2 存储矩阵
 
@@ -196,7 +196,7 @@ SKIP 名单已经按同样规则检查。
 | `egress/egresstest` | 出网 | `egress/direct` |
 | `model/app/credtest` | 凭据来源 | `model/data/credenv`、`model/data/credsealed`；套件里的内存实现给其他测试当替身用 |
 | `tools/web/webtest` | 联网工具 | 抓取：`tools/web/httpfetch`（托管后端的抓取不跑这套，在各自子包里对 httptest 假端点测）；搜索：`tools/web/firecrawl`（httptest 假上游），另有套件自带的参考实现 |
-| `kernel/clocktest` | 时钟 | `kernel/wallclock`、`kernel/logicalclock` |
+| `kernel/clocktest` | 时钟 | `kernel/wallclock`、`testkit/logicalclock` |
 
 Redis bus 的真 Redis 用例要 docker（D-h3-2）：
 
@@ -212,10 +212,10 @@ Redis bus 的真 Redis 用例要 docker（D-h3-2）：
 - 设了 `MOCHY_REQUIRE_S3=1`：没 docker 时 `t.Fatalf("docker is not available and MOCHY_REQUIRE_S3=1 ...")`，测试失败（**已强制**）。只认值 `1`。`s3server.TestRequireDocker` 用子进程验证三种情况。
 - 和 Redis 一样，`make verify` 不自动设它，要的时候显式传：`make verify MOCHY_REQUIRE_S3=1`。CI 的 `backend` 工作流设它。镜像固定为 `pgsty/silo:RELEASE.2026-10-18T00-00-00Z`（minio/minio 已从 Docker Hub 和 quay.io 撤下），第一次跑要能拉到。
 
-Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
+Docker 沙箱 `environment/sandbox/docker` 的真容器用例也要 docker（D-mp41-2）：
 
-- 用例：`execenv/docker` 的 `TestContract`（整套 `execenvtest`，含 `KillTree`）、`TestProcess*`、`TestRecovery*`。都经 `execenv/docker/dockertest.New` 连本机 daemon（`DOCKER_HOST` 或 docker CLI 当前 context），镜像是默认的 `debian:bookworm-slim`，标签前缀 `mochytest`，用完删容器。
-- 连不上 daemon 时，这些用例跳过，原因写在跳过信息里（**可跳过**）；假 client 上的用例（`TestWaitExec*`、`TestReadTarFile_*`、文件浏览路径、`limitedWriter`）照常跑。
+- 用例：`environment/sandbox/docker` 的 `TestContract`（整套 `execenvtest`，含 `KillTree`）、`TestProcess*`、`TestRecovery*`。都经 `environment/sandbox/docker/dockertest.New` 连本机 daemon（`DOCKER_HOST` 或 docker CLI 当前 context），镜像是默认的 `debian:bookworm-slim`，标签前缀 `mochytest`，用完删容器。
+- 连不上 daemon 时，这些用例跳过，原因写在跳过信息里（**可跳过**）；假 client 上的用例（`TestWaitExec*`、`TestReadTarFile_*`、文件浏览路径、`LimitedWriter`）照常跑。
 - 设了 `MOCHY_REQUIRE_DOCKER=1`：连不上时 `t.Fatalf("docker is not available and MOCHY_REQUIRE_DOCKER=1 ...")`，测试失败（**已强制**）。只认值 `1`。`dockertest.TestRequireDocker` 用子进程（`DOCKER_HOST` 指向不存在的 socket）验证三种情况。
 - 和 Redis、S3 一样，`make verify` 不自动设它，要的时候显式传：`make verify MOCHY_REQUIRE_DOCKER=1`。CI 的 `backend` 工作流设它，第一次跑要能拉到镜像。
 
@@ -237,7 +237,7 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 
 已知缺口：
 
-- **替身不跑契约（规划中）**：仓库里带 `fake` 的测试文件约 60 个，大多只有注释在描述契约，1.3 节的分叉就出在这里。每个 app 包的端口要配一个契约包，替身和 `data/` 下的真实现都调它的 `Run`；也可以改用内存 SQLite 上的真实现，把替身删掉。
+- **替身不跑契约（已知缺口）**：仓库里带 `fake` 的测试文件约 60 个，大多只有注释在描述契约，1.3 节的分叉就出在这里。按 0.1 节第 6 条，已禁止新增无契约 `data` 替身，存量按“改到哪包换哪包”逐步替换为 `matrix.One` 真实现或接入契约套件。
 - **契约只证明实现彼此等价，不证明和旧系统等价**。接缝的语义要从旧实现来（1.4 节）。
 
 ### 2.4 archtest
@@ -246,48 +246,47 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 - **命令**：`GOWORK=off go test -count=1 ./internal/archtest`。要跑整个包，单独选 `TestArchitecture` 会漏掉其他规则。规则本身一两秒；整包还跑防腐脚本（第 5 节），deadcode 要多花十几秒。
 - **加载方式**：两种。
   - import 规则用 `go/parser` 只解析 import，测试文件和带构建标签的文件都算。跳过 `testdata`、`vendor`、以 `.` 或 `_` 开头的目录，以及有自己 `go.mod` 的嵌套模块（`archtest/load_test.go`）。
-  - 类型级规则（第 10、14、15 条）用 `go/types` 对模块的生产代码做类型检查：本模块的包从源码查，其余的包读 go 命令的导出数据（`archtest/typed_test.go`）。导出数据里没有未导出的类型，所以本模块必须从源码查。只看当前平台和默认构建标签下的文件。
+  - 类型级规则（第 10、14、15 条及向上回调检查）用 `go/types` 对模块的生产代码按 `linux`、`darwin`、`windows` 三个 `GOOS`（带 `-tags=purego`）分别独立做类型检查：本模块的包从源码查，其余的包读 go 命令的导出数据（`archtest/typed_test.go`），再合并归一化结果。导出数据里没有未导出的类型，所以本模块必须从源码查；泛型类型按实际实例化条目（`info.Instances`）一并核验。
 - **怎样算过**：整个包全过。规则以代码为准，设计文档不再另抄一份白名单。
 
 今天强制的规则（**已强制**，都按代码核对过）：
 
-1. **分层**（`rules_test.go` 的 `rule1`）：跨上下文的 import 只能指向层号更低的上下文，而且只能 import 它的 `app` 或 `domain`；层号 0 的包对外都开放；它自己出了本目录只能 import 层号 0 的包。同一个上下文里，`app`、`domain` 不能 import 自己的 data 层或入口包，`domain` 也不能 import 自己的 `app`。`store/query` 只给 data 层用；`internal/e2e` 同样禁止 import `store/query`（现有 3 个文件登记在 `e2eQueryAllow` 双向棘轮中：`dbfault_test.go` 集中造数/故障注入夹具以及 `firstattempt_test.go`、`machine_channel_test.go` 两处具名例外；新增即失败，移除导入后未同步删名单也失败）。`host` 和 `cmd` 合起来算组合根，可以 import 任何包。层号表在 `testkit/layers/layers.go`。
+1. **分层**（`rules_test.go` 的 `rule1`）：跨上下文的 import 只能指向层号更低的上下文，而且只能 import 它的 `app` 或 `domain`；层号 0 的基础定义包对外开放，结构化 L0 上下文（`identity`、`egress`）的子包仍按 `domain`、`app`、`data`、入口分别受控（其他上下文只能 import 它们的根包、`domain` 或 `app`，L0 跨单元不许 import 对方的 `app`、`data` 或入口，且 L0 根包不许 import 自己的 `app`、`data` 或入口）；L0 出了本目录只能 import 层号 0 的包，`identity` 下的测试也不许 import L1+ 上下文。同一个上下文里，`app`、`domain` 不能 import 自己的 data 层或入口包，`domain` 也不能 import 自己的 `app`。`store/query` 只给 data 层用；`internal/e2e` 同样禁止 import `store/query`（现有 3 个文件登记在 `e2eQueryAllow` 双向棘轮中：`dbfault_test.go` 集中造数/故障注入夹具以及 `firstattempt_test.go`、`machine_channel_test.go` 两处具名例外；新增即失败，移除导入后未同步删名单也失败）。`host` 和 `cmd` 合起来算组合根，可以 import 任何包。层号表在 `testkit/layers/layers.go`。
 2. **上下文之间不成环**（`closure_test.go` 的 `unitCycles`）。Go 本身只禁止包之间成环，这一条把范围扩大到上下文。
-3. **domain 纯净**（`rule2`）：`domain` 包，以及 `kernel`、`runevent`、`rec`、`tool`、`msg/wire` 这几个纯 Go 包，不管直接还是间接，都不能碰到 eino 或任何第三方包。
-4. **第三方白名单**（`rule3`）：eino 只能出现在 `einoPkgs` 列出的包里（模块根、`msg`、`toolrt`、`model/app`、`model/data/protocol`、`run/app/loop`、`tools/app`、`inbox/tool`、`agent/skilltool`、`memory/tool`、`memory/data/llm`、`run/delegatetool`）。pgx 只在 `store/pg` 和 `store/storetest/matrix`，modernc sqlite 只在 `store/sqlite`，yaml 只在 `cmd/server` 和 `agent/app`（Skill front matter），webp 只在 `tools/app`，go-redis 只在 `store/hintbus/redisbus`，miniredis 只在它、`cmd/server` 和 e2e 的测试里。测试里不许用断言库和 mock 库。
-5. **形态提供方只能由 `cmd` 挑**（`rule4`）：`store/pg`、`store/sqlite`、`store/hintbus/redisbus`、`blob/localfs`、`blob/s3`、`identity/local`、`identity/builtin`、`identity/oidc`、`execenv/docker`。`cmd/desktop` 不许链接 `store/pg`、`store/hintbus/redisbus`、`blob/s3`、`identity/oidc`、`execenv/docker`，也不许链接 pgx、go-redis 和 AWS SDK（`aws-sdk-go-v2`，只有 S3 提供方用它）。`cmd/server` 链接 Redis bus 和 go-redis，只在配了 `--hint-bus-url` 时用（D-redis-1）。
-6. **测试专用包只给测试用**（`rule5`）：契约套件、替身、`testkit/`、`e2e`、`archtest`。
-7. **时钟分层**（`clock_test.go` 的 `TestClockLayering`）：`domain` 和 `app` 层不能直接读墙钟，也不能等真实时长（`time.Now`、`time.Sleep`、`time.NewTimer`、`context.WithDeadline` 等），只能经 `kernel.Clock`。data 层可以用计时器和 `Sleep`。例外只能登记在 `mechanismTempo` 里，按棘轮管：多出一处没登记的调用失败，登记了却匹配不到调用也失败。
+3. **domain 纯净**（`rule2`）：`domain` 包，以及 `kernel`、`runevent`、`tool`、`llm`、`msg/wire`、`resourceuri`、`obs`、`obs/otlp`、`obs/pprof` 这几个纯 Go 包，不管直接还是间接，都不能碰到任何第三方包。
+4. **第三方白名单与禁令**（`rule3`）：`github.com/cloudwego/eino` 与 `github.com/eino-contrib` 在根 Go 模块的生产代码和测试代码中一律硬禁止（`bannedThirdParty`；带独立 `go.mod` 的嵌套模块由 `load_test.go` 跳过）。pgx 只在 `store/pg` 和 `store/storetest/matrix`，modernc sqlite 只在 `store/sqlite`，yaml 只在 `cmd/server` 和 `agent/app`（Skill front matter），webp 只在 `files/app`，go-redis 只在 `store/hintbus/redisbus`，miniredis 只在它、`cmd/server` 和 e2e 的测试里，其余第三方白名单均以 `rules_test.go` 的 `thirdParty` 为准。测试里不许用断言库和 mock 库。
+5. **形态提供方只能由 `cmd` 挑**（`rule4`）：`store/pg`、`store/sqlite`、`store/hintbus/redisbus`、`blob/localfs`、`blob/s3`、`identity/local`、`identity/builtin`、`identity/oidc`、`environment/sandbox/docker`、`environment/sandbox/e2b`、`host/hostui/wails`。`cmd/desktop` 不许链接 `store/pg`、`store/hintbus/redisbus`、`blob/s3`、`identity/builtin`、`identity/oidc`、`environment/sandbox/docker`、`environment/sandbox/e2b`，也不许链接 pgx、go-redis、AWS SDK（`aws-sdk-go-v2`）、`go-jose` 和 Docker 客户端（`github.com/moby/moby`）；`cmd/server` 不许链接 `host/hostui/wails` 与 Wails SDK；`cmd/sandbox-helper` 不许链接沙箱驱动与 Wails。`cmd/server` 链接 Redis bus 和 go-redis，只在配了 `--hint-bus-url` 时用（D-redis-1）。
+6. **测试专用包只给测试用**（`rule5`）：按 `paths_test.go` 的精确前缀名单 `testOnlyPrefixes`（契约套件、替身、`testkit/`、`kernel/logicalclock`、`e2e`、`archtest` 等）识别，不再按 `*test` 名称后缀猜测，防止 `latest` 等生产包误逃出规则；名单失效项由 `TestArchitecture` 检出，精确语义由 `TestTestOnlyMatchesExactPrefixes` 守住。
+7. **时钟分层**（`clock_test.go` 的 `TestClockLayering`）：`domain` 和 `app` 层不能直接读墙钟，也不能等真实时长（`time.Now`、`time.Sleep`、`time.NewTimer`、`context.WithDeadline`、`context.WithDeadlineCause`、`context.WithTimeoutCause` 等），也不能点导入 `time` / `context`，只能经 `kernel.Clock`。data 层可以用计时器和 `Sleep`。例外只能登记在 `mechanismTempo` 里，按棘轮管：多出一处没登记的调用失败，登记了却匹配不到调用也失败。测试里的裸非 `select` `<-time.After(...)`（`synctest` 虚拟时钟气泡除外）由 `testsleep_test.go` 的 `TestNoBareTimeAfterInTests` 与 `bareTimeAfterAllow` 计数名单守住。
 8. **`go.mod` 不许打开 `asynctimerchan`**（`TestGoModKeepsSyncTimers`）：时钟契约依赖同步的计时器通道。
 9. **只有 execution 写“停止中”状态**（`stopping_test.go` 的 `TestOnlyExecutionWritesStopping`）：给 `StateStopping` 赋值、在复合字面量里写它、或者 SQL 里 `SET state = 'stopping'`，都只许出现在 `execution` 里。读和比较不受限。
 10. **组合根不持有适配器**（`wire_test.go` 的 `TestWireHoldsNoAdapters`）：`host/`、`cmd/` 里的任何类型，导出的和未导出的都算，实现了某个上下文（不是 host 自己）声明的接口就失败。
 11. **只有结束函数结束执行**（`endtree_test.go` 的 `TestOnlyEndTreeEndsExecutions`）：聚合的 `End(head, lease, outcome, result, at)` 只许在 `execution/app/endtree.go` 里调用；`execution/domain` 自己的命令除外（D-r4-3）。
 12. **只有二进制在 internal/ 外面**（`layoutpath_test.go` 的 `TestOnlyBinariesOutsideInternal`）：除 `cmd/` 外的每个包都在 `internal/` 下。
 13. **层号表覆盖所有顶层目录**（`rules_test.go` 的 `ruleLayers`，在 `TestArchitecture` 里）：顶层目录既不在 `testkit/layers` 的层号表里、也不在 `unlayered` 名单（`archtest`、`e2e`、`testkit`，都只有测试代码）里，就失败。名单里的目录已经没有包了也失败。
-14. **向上实现只许在登记点**（`points_test.go` 的 `TestUpwardOnlyAtRegistrationPoints`）：一个上下文里的类型实现了层号更低（或同层）的另一个上下文声明的接口，这就是低层调高层的一条边，import 规则看不见。只有接口登记在 `registrationPoints`（每条写理由）时才放行。L0 定义包的接口不算，提供它们本来就是 L0 的用途。今天的登记点只有 `model/app.Notices`。
-15. **不许只由别人的 data 实现**（`TestNoDataOnlyPorts`）：一个接口在声明它的上下文以外，所有实现都是别的上下文的 `data` 类型，就失败。这是用结构类型去接别人的 data 层，绕开了规则 1。
+14. **向上实现与向上回调只许在登记点**（`points_test.go` 的 `TestUpwardOnlyAtRegistrationPoints`、`callback_test.go` 的 `TestUpwardCallbacksOnlyAtRegistrationPoints`）：一个上下文里的具名类型或已实例化泛型类型实现了层号更低（或同层）的另一个上下文声明的接口，或通过函数值、方法值、结构体字面量/工厂静态直接向上注入低层上下文声明的函数类型回调，都是低层调高层的一条边，import 规则看不见。接口只许登记在 `registrationPoints`（今天只有 `model/app.Notices`），静态回调只许登记在 `callbackRegistrationPoints`（每条写理由，双向校对）。L0 根定义包（`role == "l0"`）的接口不算，提供它们本来就是 L0 接缝的用途；结构化 L0 上下文的 `app` 端口（如 `identity/app`）只允许基础 L0 实现（如 `store/app`），不允许同层结构化 L0 或 L1+ 向上实现。
+15. **不许只由别人的 data 实现**（`TestNoDataOnlyPorts`）：一个接口在声明它的上下文以外，所有实现都是别的上下文的 `data` 类型，就失败（每个 `GOOS` 类型宇宙独立判定，防止跨平台互相掩盖）。这是用结构类型去接别人的 data 层，绕开了规则 1。
 
 16. **时钟和入口规则**（`TestClockLayering`）：worker、httpapi、sse、机器传输等入口也查时钟调用；app 的 `context.WithTimeout` 纳入检查，存量由 `clockDebt` 只减不增。
-17. **纯规则不碰进程环境**（`TestHardBans`）：domain/app 不读环境变量，domain 不打日志，app 不在 `backgroundRoots` 之外自建根 context。
-18. **模型规则**（`TestModelRules`）：默认 HTTP transport 只克隆、不替换；模型层不叠加 eino 重试；渠道名称仅出现在配置预设和它的读取器里（生产代码里不按渠道名分支；`TestTestNamesNameNoChannel` 对测试函数名同样不许带渠道名，预设表和读取器自己的测试文件除外）。格式名称不算渠道名称。
-19. **独立的协议实现只用标准库**（`rules_test.go` 的 `rule6`）：`standalone` 名单里的包（今天只有 `agui`）连同它们的测试，只能 import 标准库和自己目录下的包，`kernel` 也不行。它们实现的是公开规范，给任何程序用，原样搬出本模块就能单独发布。
-20. **文档测试名与代码同源**（`docrefs_test.go` 的 `TestVerificationDocTestsExist`）：`docs/verification.md` 正文反引号中引用的完整现行 `Test\w+`（含 `pkg.Test\w+`，排除通配符与代码块命令）必须存在于仓库测试源码中。
+17. **纯规则不碰进程环境与断取消**（`TestHardBans`）：domain/app 不读环境变量且禁止点导入 `context`/`os`/`syscall`，domain 不打日志且硬禁止 `context.WithoutCancel`，app 不在 `backgroundRoots` 之外自建根 context，`app` 层的 `context.WithoutCancel` 由 `withoutCancelAllow` 按文件精确计数双向看守。
+18. **模型规则**（`TestModelRules`）：默认 HTTP transport 只克隆、不替换；渠道名称仅出现在配置预设和它的读取器里（生产代码里不按渠道名分支；`TestTestNamesNameNoChannel` 对测试函数名同样不许带渠道名，预设表和读取器自己的测试文件除外）。格式名称不算渠道名称。
+19. **独立的协议实现只用标准库**（`rules_test.go` 的 `rule6`）：`standalone` 名单里的包（今天只有 `run/agui`）连同它们的测试，只能 import 标准库和自己目录下的包，`kernel` 也不行。它们实现的是公开规范，给任何程序用，原样搬出本模块就能单独发布。
+20. **文档引用与代码同源**（`docrefs_test.go` 的 `TestVerificationDocTestsExist`、`TestActiveDocsRefsExist`）：根目录 `AGENTS.md`、`docs/*.md` 与 `docs/knowledge/*.md` 正文反引号中引用的现行 `Test\w+`（含 `pkg.Test\w+`，排除通配符与代码块命令），以及核心活文档（`AGENTS.md`、`docs/principles.md`、`docs/decisions.md`、`docs/verification.md` 与 `docs/knowledge/*.md`）引用的本仓 Go 文件路径、文件内符号声明和相对 Markdown 链接，必须存在于仓库源码中；`historicalDeletedDocPaths` 若重新出现在磁盘上或不再被引用同样失败。
+21. **领域隔离与资源 URI / 回滚守卫**：`memory_isolation_test.go` 的 `TestMemoryMaintenanceKindConfined`、`TestNoMemoryStringsOutsideAllowedLayers` 防止记忆维护专用枚举和耦合符号泄漏到下层上下文；`resourceuri_test.go` 的 `TestResourceURIConstants` 跨三个 `GOOS` 禁止退役 URI scheme 并约束 `space:/`、`attachment:/` 常量归属；`rollback_test.go` 的 `TestRollbackCheck` 校验回滚检查脚本自身判法。
 
-14、15 和第 10 条用 `types.Implements` 判，参数和返回值类型都要对上，未导出的类型也算，值和指针的方法集都看；测试专用包不算。这三条是硬禁止，没有例外名单：任何一处违规都失败。
+第 10、14、15 条接口规则用 `types.Implements` 判，参数和返回值类型都要对上，未导出的类型与已实例化泛型也算，值和指针的方法集都看；测试专用包不算。其中第 10 条（`TestWireHoldsNoAdapters`）与第 15 条（`TestNoDataOnlyPorts`）为硬禁止、无例外名单；第 14 条仅放行双向校对的登记点名单（接口 `registrationPoints`、静态回调 `callbackRegistrationPoints`），名单外违规或失效条目均失败。
 
-另外有几条元测试，用构造出来的输入检查规则本身判得对不对：`TestRules`（含层号表与 `e2e` 禁查表）、`TestE2EQueryRule`、`TestVerificationDocCheck`、`TestTestImports`、`TestClockRules`、`TestStoppingWriteRule`、`TestLoadSeesTestsAndTaggedFiles`，以及 `TestTypedRules`：在临时目录里建一个小模块，走同一条加载路径，每条类型级规则各有一个必须报出的样本（未导出类型、指针接收者、只有方法名和参数个数相同的不算）。
+另外有几条元测试，用构造出来的输入检查规则本身判得对不对：`TestRules`（含层号表与 `e2e` 禁查表）、`TestE2EQueryRule`、`TestTestOnlyMatchesExactPrefixes`、`TestVerificationDocCheck`、`TestActiveDocsRefsCheck`、`TestTestImports`、`TestClockRules`、`TestBanRules`、`TestBareTimeAfterRules`、`TestStoppingWriteRule`、`TestLoadSeesTestsAndTaggedFiles`，以及 `TestTypedRules` 和 `TestTypedRulesCrossOS`：在临时目录里建一个小模块，走同一条加载路径，覆盖未导出类型、指针接收者、泛型实例化、向上函数回调、跨 OS 独有违规与跨 OS `dataOnly` 掩盖样本。
 
 已知缺口（读代码推出来的，都没有测试覆盖）：
 
-- **测试专用包按名字猜**：路径里任何一段以 `test` 结尾、而且比 4 个字符长，就算测试专用。叫 `latest` 的生产包会整包逃出分层和时钟规则（**规划中**：按 `_test` 包名和 `testkit` 路径精确判定）。
-- **函数类型注入和回调不算边**：14 条只看接口。低层声明一个函数类型或带函数字段的结构，由高层填进去，今天没有检查（`work` 的结束钩子、`inbox/app.Listed` 的回调都是这种）。
-- **类型级规则只看当前平台**：`go list` 按本机的 GOOS、GOARCH 和默认构建标签挑文件，只在别的平台上编译的文件不查。
+- **动态或间接函数回调流仍靠评审**：`TestUpwardCallbacksOnlyAtRegistrationPoints` 覆盖静态可解析的直接函数/方法值与结构体/工厂注入；经运行时反射、多层接口转发或动态容器间接传递的回调仍靠评审。
 - **层号 0 内部不比较层号**：层号 0 的子包对所有上下文开放，彼此之间不做细粒度方向约束。
 
 ### 2.5 e2e
 
 - **查什么**：`TestMain` 用一条多目标 `go build` 命令先把 `cmd/server`、`cmd/desktop` 和 `cmd/mochy` 三个二进制真正编出来（共享同一张构建图，公共依赖只编一次），作为子进程启动，只通过 HTTP 和 SSE 驱动。假上游用 `testkit/fakeoai`。它证明的是跨进程的保证：进程被杀后能被接管、暂停的旧持有者写不进去（围栏）、SIGTERM 时排空、断线续读。
-- **命令**：`make verify-e2e`（包内并行上限默认 2，常规 CI 传 `E2E_PARALLEL=3`，见 8.1 节）。文件都带 `//go:build e2e`，直接 `go test` 时不加 `-tags e2e` 就什么都不跑。测试二进制带 `-race` 时，编出来的服务和客户端进程也带 `-race`（`e2e/main_test.go` 的 `build`）。独立用例用 `t.Parallel()` 在 `-parallel $(E2E_PARALLEL)` 上限下并发运行。短租约只用于触发接管、按结果验收的用例可并发。涉及 `t.Setenv`、排空或推送延迟等墙钟敏感断言、大负载压测、端口重启或独立回滚门禁的用例保留顶层串行。无人在线后重启的计时用例只在组内并行跑 SQLite 和 PG。
+- **命令**：`make verify-e2e`（`E2E_PARALLEL` 按核数自适应，4 核为 3、上限 5，可手动覆盖，见 8.1 节）。文件都带 `//go:build e2e`，直接 `go test` 时不加 `-tags e2e` 就什么都不跑。测试二进制带 `-race` 时，编出来的服务和客户端进程也带 `-race`（`e2e/main_test.go` 的 `build`）。独立用例用 `t.Parallel()` 在 `-parallel $(E2E_PARALLEL)` 上限下并发运行。短租约只用于触发接管、按结果验收的用例可并发。涉及 `t.Setenv`、排空或推送延迟等墙钟敏感断言、大负载压测、端口重启或独立回滚门禁的用例保留顶层串行。无人在线后重启的计时用例只在组内并行跑 SQLite 和 PG。
 - **用例**：S1 流式回复加续读、S6 并发分支、S12 排空让出后续跑已合并在 `TestS15SameTranscriptOnBothEngines` 中同时验证 SQLite/PG 转录等价（无 PG 时跑 SQLite 主干）；另有 S4 接管与围栏、S10 desktop 本机执行（只在 darwin 和 linux 上跑）、并发准入、提问作答与超时、第二个进程启动不推后离开计时与无人存活时重开、超出宽限退出、排空期间排队、在持有者和非持有者上停止（唤醒走 NOTIFY 和走 Redis 各一遍）、cloud 形态（`TestCloudForm`：PG、S3、OIDC 组装起来，模型请求连不到私网，本机身份或本地 blob 起不来）和回滚兼容（`TestRollbackCompat`，只由 8.3 节的脚本带上一版二进制跑，平时跳过）。
 - **写法**：
   - 存活 TTL、续期间隔、宽限期都是正式启动参数，e2e 传短值，秒级就能跑完。不加测试专用钩子，生产和测试走同一条代码路径。
@@ -348,7 +347,7 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 现状：
 
 - **已强制**：`model/data/sql/routes_stmts_test.go`，路由 `Load` 最多 3 条语句。
-- **已强制**：`make -C difftest budget`。按 `difftest/load/budget.json` 写的负载（`make load` 的默认负载，16 个会话依次发、每个 5 轮），同时跑两个新系统：HEAD，和 budget.json 里 `reference` 那个提交的树（模块就是仓库根目录），各用一个新库、各经一个计数代理 `difftest/pgwire`。每边从第一轮发出数到库静默 1 秒（15 秒不静默判失败），除以完成的轮数。跑 3 次，取 3 次“HEAD 减参照”的中位数，加到记录值上，作为 HEAD 的读数。三个数各有一个记录值，读数超出容差（1%）就失败；低于记录值超过容差会提示重录。`reference` 必须是 main 上的提交：合并用 squash，只在 PR 分支上的提交合并后就不在历史里了，参照编不出来，main 上的 CI 随之失败（50220beb 是在历史压缩里这样丢的）。所以降低代价的改动先合进 main，再由后面的一个提交把 `reference` 指向 main 上含这项改动的提交，在空闲主机上重测，记录值和 `reference` 在这个提交里一起改。运行本身的问题（出错、漏掉、调用次数不符，2.8 节）同样让它失败，哪一边出都算。
+- **已强制**：`make -C difftest budget`。按 `difftest/load/budget.json` 写的负载（`make load` 的默认负载，16 个会话依次发、每个 5 轮），同时跑两个新系统：HEAD，和 budget.json 里 `reference` 那个提交的树（模块就是仓库根目录），各用一个新库、各经一个计数代理 `difftest/pgwire`。每边从第一轮发出数到库静默 1 秒（15 秒不静默判失败），除以完成的轮数。跑 3 次，取 3 次“HEAD 减参照”的中位数，加到记录值上，作为 HEAD 的读数。三个数各有一个记录值，读数超出容差（1%）就失败；低于记录值超过容差会提示重录。`reference` 必须是 main 上的提交：合并用 squash，只在 PR 分支上的提交合并后就不在历史里了，参照编不出来，main 上的 CI 随之失败（50220beb 是在历史压缩里这样丢的）。所以降低代价的改动先合进 main，再由后面的一个提交把 `reference` 指向 main 上含这项改动的提交，在空闲主机上重测，记录值和 `reference` 在这个提交里一起改。运行本身的问题（出错、漏掉、调用次数不符，2.6 节）同样让它失败，哪一边出都算。
   - 为什么要并排跑参照：同一棵树（ae6960a8）单独跑，PG 在虚拟机中与服务端共享 CPU 核。主机空闲时约 222 条/轮，负载 20～50 时 228～232。多出来的不是新代码做的事，是几处按真实时间窗口合批的机制：hint 总线每 20ms 发一次 pg_notify，活动列表的 feed 攒 20ms 再重读（每次重读是 activity_trees、activity_entries、模型目录三条），流的写入每 50ms 刷一次，跟随读者落后时回去读流头；还有按真实时间走的续期、清理，跑得越久越多。主机一忙，一轮里本来挨着的几件事被拉开，跨过窗口，就分成更多批。参照那一边单独看，同一次运行里随负载在 222.0～231.6 之间走，旧的单边判法多数时候会判它超。这些语句和轮次自己的路径共用同一条 SQL，按语句文本分不开；它们的计时器在被测进程里、按真实时间走（D-clock-11），压测侧的时钟控制不到。两边同时跑，负载对两边一样，差值里就没有它：同一棵树在负载 20～50 下每次差 −1.0～+0.6，读数 221.4、222.5。另一组实验中，PG 原生运行，主机负载从 1 到 47，单边读数都是 220.3～221.6，这种漂移看主机；并排读数空闲 221.9、24 个忙循环（负载 26～37）222.1、忙循环加 mochy 的 race 测试循环（负载 44～47）221.6，结论一样。决策 D-bud-1。
   - 代理怎么数：转发每个字节不改动，读客户端发的 `Query`/`Parse`/`Bind`/`Execute` 和服务端回的 `ReadyForQuery`。**语句数** = 不是事务控制、也不是空查询（ping）的 `Query` 和 `Execute`；**事务数** = `BEGIN`/`START TRANSACTION`；**往返数** = 每个连接启动之后的 `ReadyForQuery` 数，即客户端等服务端的次数。往返数是在线上直接数的，不是用“语句数 + 2 × 事务数”推算的：pgx 第一次执行一条新语句要多一次往返（先 Parse/Describe），ping 也算一次。按语句文本的明细写到每次运行目录下的 `stmts.json`。`TestCountsThroughProxy` 用真 PG 钉住计数。
   - 记录值 223.6 / 47.3 / 320.9，参照 b570873：在 macOS 上，主机负载 5～10 时跑 `make budget`（HEAD 的服务端树和参照相同），取参照一边 3 次的中位数（语句 222.9～223.7、事务 47.2～47.5、往返 320.4～321.7）；检查拿“HEAD 减参照”去比记录值的 1%，记录值从哪一边读只影响容差的大小。`computer` 行同一天在负载 3～5 时用 `DIFFTEST_RECORD=1 make budget-computer` 录成 251.8 / 56.2 / 371.4。上一个参照 50220beb（220.4 / 49.0 / 321.0）在历史压缩时丢了，参照一边编不出来，所以换参照重录；和它的差里多少是代码、多少是主机，没有量过。更早的记录是 9108a7e9 空闲时 23 次（语句 220.4～222.5），换到参照 ae6960a8 时没变。容差 1%（约 2.2 / 0.5 / 3.2）：负载 20～50 下 11 对，每对差值的 sd 约 0.75 条语句、0.2 个事务、1.2 次往返，3 次的中位数约为它的三分之二，1% 在每个数上约 4 个 sd。CI 的 runner（4 核）上三次试跑共 9 对，差值在 −0.4～+0.8 条语句、−0.1～+0.2 个事务、−0.7～+1.0 次往返之间（语句的 sd 约 0.4），三次的中位数 −0.2、+0.3、+0.2 条，比 PG 在虚拟机中运行时更稳。故意每轮多加的语句（当时的记录值是 222）：多 5 条时，PG 在虚拟机中运行（负载 29～48）读 226.9，原生运行（主机空闲）读 226.9。多 3 条时，PG 在虚拟机中运行（负载 23～29）读 224.6，原生运行（主机空闲）读 225.1。以上读数都超过上限 224.2，检查失败。PG 在虚拟机中运行时，多 1 条读 223.3（负载 14～28），通过。多 3 条在边上，按上面的波动约 6% 的检查会漏；要抓多 1 条得多跑很多对。2% 时多 5 条读 226.9 对上限 226.4，约八次漏一次，所以收到 1%。
@@ -364,7 +363,7 @@ Docker 沙箱 `execenv/docker` 的真容器用例也要 docker（D-mp41-2）：
 
 - 同一套契约在 SQLite 和 PG 上各跑一遍（2.2、2.3 节；PG 一侧今天**可跳过**）。
 - `TestS15SameTranscriptOnBothEngines`：同一个 server 二进制只换 DSN，S1、S6、S12 在两种引擎上的规范化转录必须相同。生成的 id 按第一次出现的顺序换成编号，游标 id 去掉不比（**已强制**，前提是设了 PG 变量）。
-- 替身也要跑同一套契约，或者换成内存 SQLite 上的真实现（2.3 节，**规划中**）。
+- 替身也要跑同一套契约，或者换成内存 SQLite 上的真实现（2.3 节，**已知缺口**）。
 - 已知的引擎差异写成断言，不能只写在注释里。例子：`activity/data/view.go` 的搜索在 PG 上用 `ILIKE`，在 SQLite 上用 `LIKE`，后者只对 ASCII 做大小写折叠；该差异及非 ASCII 标题游标翻页已由 `TestSearchNonASCIICaseFolding` 和 `TestSessionCursorPaginationWithNonASCIITitles` 在 Debian glibc PG 与 SQLite 上按引擎分别断言（**已强制**）。
 
 ### 4.2 并发不变量用例
@@ -412,12 +411,12 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 今天三条，规则命令本身失败（工具下载不了、包加载报错）也算这条规则失败：
 
 - `process_refs`：注释里引用内部过程编号（`M12`、`MP-3`、`D-run-17`、`R3b`、`row 4`、`wave 2`）。读代码的人查不到这些编号，做完这件事之后它们也不再有意义；理由直接写进注释。定基线时有 304 个文件。
-- `deadcode`：没有一个二进制到得了的函数。`go run golang.org/x/tools/cmd/deadcode@v0.52.0 ./...`（钉版本、用当前工具链现编，和 staticcheck 一样），根是模块里所有 `main` 包，所以一个没有二进制 import 的包整包都算。测试支撑包（目录名以 `test`、`fake`、`testkit` 结尾）本来就只给测试用，不算。`internal/agui` 也不算：它是独立的协议实现（2.4 节第 19 条），API 就是整份 AG-UI schema，二进制只用到其中一部分，全部由它自己的 fixture 测试覆盖。定基线时（a8006e5）103 个文件 337 个函数；`internal/kernel/logicalclock` 只给测试用、名字不合上面的约定，照算。
+- `deadcode`：没有一个二进制到得了的函数。`go run golang.org/x/tools/cmd/deadcode@v0.52.0 ./...`（钉版本、用当前工具链现编，和 staticcheck 一样），根是模块里所有 `main` 包，所以一个没有二进制 import 的包整包都算。测试支撑包（目录名以 `test`、`fake`、`testkit` 结尾）本来就只给测试用，不算。`internal/run/agui` 也不算：它是独立的协议实现（2.4 节第 19 条），API 就是整份 AG-UI schema，二进制只用到其中一部分，全部由它自己的 fixture 测试覆盖；`internal/kernel/logicalclock` 是专供外部测试套件的兼容别名包（受 `rule5` 禁止生产代码导入），同样排除。定基线时（a8006e5）103 个文件 337 个函数。
 - `single_impl`：只有一个具名类型实现的接口。计数器是嵌套模块 `scripts/guard/singleimpl`（它要 `golang.org/x/tools`，本模块不依赖它）：带测试加载全部包，接口要声明在非测试文件里、有方法、不是类型约束；实现者是模块里任何地方（测试文件也算）声明的非接口具名类型，值或指针的方法集含全部方法且签名相同，泛型类型不算。出站端口的测试替身算第二个实现：有替身的端口是在被测试用，不算空转的间接层；`httpapi/` 入口接口只数生产实现，不能靠替换整个用例绕过规则。`singleimpl` 自己的测试（`TestFixture`）用 `testdata/fixture` 里埋好的各种情况钉住判法，跑在 `make verify-test` 里。
 
 跨上下文的 data 实现不在这里数，由 archtest 的 `TestNoDataOnlyPorts` 按接口逐条登记（2.4 节）。
 
-另外三条只降不升的计数：`bare_discard` 要求被丢弃的错误在同一行说明理由；`test_sleep` 拦截新增的真实等待；`intx_capture` 用类型信息查 InTx 闭包对外层变量的写入，闭包开头每次重置的变量不计。`guardscripts_test.go` 里的用例用临时仓库验证超限、棘轮增长/失效/回落、卫生检查的每条规则、提交格式、linked worktree 的钩子行为，以及 `ratchet.conf` 里真实的三条快速规则（在种下的样本上各报一次、豁免行不报）；嵌套模块测试验证 SKIP 名单和事务闭包检查器。这些用例怎么才算够：把防腐脚本或检查器改坏一行（放宽一条正则、删一个分支、翻一个比较），跑这几组测试，没有一组变红，就是还差一个用例。已知缺口：棘轮读不了含空格的文件路径，仓库里没有这样的路径。
+另外四条只降不升的计数：`bare_discard` 要求被丢弃的错误（含同行 `{ _ = f() }`）在同一行说明理由；`bare_discard_typed`（`scripts/guard/singleimpl/barediscard`）用 `go/types` 核验多返回值赋值与 `var` 声明里每个 `_` 槽位是否为 `error` 且有同行说明，基线为 0（硬禁止）；`test_sleep` 拦截新增的 `time.Sleep`（裸非 `select` `<-time.After` 由 `TestNoBareTimeAfterInTests` 另行拦截）；`intx_capture` 用类型信息查 InTx 闭包对外层变量的写入以及通道发送（`ch <- v`）和关闭（`close(ch)`），仅 `clear(map)` 视为完整重置，`clear(slice)` 只放行按索引覆写、仍拦截 `append`。`guardscripts_test.go` 里的用例用临时仓库验证超限、棘轮增长/失效/回落、卫生检查的每条规则、提交格式、gitleaks 不含宽泛路径豁免（`TestGitleaksHasNoBlanketPathAllowlist`）、linked worktree 的钩子行为，以及 `ratchet.conf` 里真实的三条快速规则（在种下的样本上各报一次、豁免行不报）；嵌套模块测试验证 SKIP 名单、类型化错误丢弃检查器和事务闭包检查器。这些用例怎么才算够：把防腐脚本或检查器改坏一行（放宽一条正则、删一个分支、翻一个比较），跑这几组测试，没有一组变红，就是还差一个用例。已知缺口：棘轮读不了含空格的文件路径，仓库里没有这样的路径。
 
 ## 6. 修法纪律
 
@@ -514,14 +513,14 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 | `verify-test` | 依次跑 `verify-guard` 和 `verify-unit`（顶层 `.NOTPARALLEL:` 防止 `make -j` 下 `TestGuard` 的 deadcode 与 `-race` 测试重叠） |
 | `verify-e2e` | 真二进制 `-race -count=1 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e`，输出过 SKIP 名单（`E2E_PARALLEL` 按核数自适应，4 核为 3、上限 5） |
 | `verify-fuzz` | 每个 Fuzz 目标跑 `FUZZ_TIME`（默认 20s），任何一个失败就停 |
-| `verify-flake` | 先 `verify-fuzz`；再偶发历史包 `-race -count=20`（超时 60m）；再真二进制 e2e `-race -count=2 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e`；最后全部包 `-race -count=3 -shuffle=on`（超时 60m），并设 `MOCHY_MACHINE_SOAK=1` 和 `MOCHY_IDLE_WINDOW=60s`。后三步输出过 SKIP 名单 |
+| `verify-flake` | 先 `verify-fuzz`；再偶发历史包 `-race -count=20`（超时 60m）；再真二进制 e2e `-race -count=2 -timeout 25m -p $(P) -parallel $(E2E_PARALLEL) -tags e2e`；最后全部包 `-race -count=3 -shuffle=on`（跳过 `TestGuard`/`TestArchitecture`，超时 60m），并设 `MOCHY_MACHINE_SOAK=1`、`MOCHY_ACTIVITY_SOAK=1` 和 `MOCHY_IDLE_WINDOW=60s`。后三步输出过 SKIP 名单 |
 
 
 所有 go 命令都带 `GOWORK=off`。`make verify TEST_DATABASE_DSN=...` 会把 DSN 传给测试并设 `MOCHY_REQUIRE_PG=1`，PG 一侧跳过即失败（2.2 节）。不带 DSN 时 PG 一侧跳过，结果只说明 SQLite 一侧。`go mod tidy -diff` 不改文件，但它看的是工作区，工作区里改过的 `go.sum` 会让这一步失败（6.4 节）。
 
 后端 CI 的自动检查面向 main 的 PR 和 main 推送，其他分支可手动触发。同一 PR 新推送会取消旧运行。
 
-自动检查中，根目录的 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`AGENTS.md`、`CLAUDE.md` 和直接放在 `docs/`、`docs/architecture/`、`docs/knowledge/` 下的 Markdown 按说明文档处理。例外是本文，测试名引用由 `TestVerificationDocTestsExist` 核对，仍走后端检查。测试清单、部署配置、嵌入程序的提示词和 `web/` 下的文件也保留原检查。
+自动检查中，根目录的 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`AGENTS.md`、`CLAUDE.md` 和直接放在 `docs/`、`docs/architecture/`、`docs/knowledge/` 下的 Markdown 按说明文档处理。例外是本文，测试名引用由 `TestVerificationDocTestsExist` 核对，仍走后端检查；改动 `AGENTS.md`、`docs/*.md`、`docs/knowledge/*.md` 且未触发全量后端套件时，`ci.yml` 另跑轻量的 `docrefs` 任务执行 `TestVerificationDocTestsExist` 与 `TestActiveDocsRefsExist`。外仓库 fork PR 在 `ci.yml` 的 `scope` 阶段统一先从基线受信任树执行提交卫生与提交格式检查，再进入后续套件。测试清单、部署配置、嵌入程序的提示词和 `web/` 下的文件也保留原检查。
 
 只改说明文档时，PR 和 main 都检查提交格式、敏感信息、文件大小和编译产物，跳过后端、前端、浏览器和镜像发布。混合提交按其余路径选择检查，同时保留文档的提交检查。发布前判断是否已有更新版本时也忽略说明文档，避免挡住先前的镜像。
 
@@ -530,7 +529,7 @@ Go 缓存经本地 composite action（`.github/actions/setup-go-cache`）拆成�
 Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡住后续独立检查。
 
 - `static` 跑 `make verify-static`、`make verify-guard`，再用 `scripts/guard/hygiene.sh --range "$BASE..$BRANCH_SHA"` 和 `scripts/guard/commitmsg.sh --range "$BASE..$BRANCH_SHA"` 查新增提交（`BASE` 为目标提交，`BRANCH_SHA` 为待推分支头，不含临时合并提交）。
-- `windows` 在 `windows-latest` 上跑 `go build -tags purego ./...`、桌面与客户端的 `go vet`，以及 `cmd/desktop`、`cmd/mochy`、`internal/host/data`、`internal/hostui`、`internal/machine` 的全量单测（过 SKIP 名单，`-env no-pg,no-machine-soak`）。
+- `windows` 在 `windows-latest` 上跑 `go build -tags purego ./...`、桌面与客户端的 `go vet`，以及 `cmd/desktop`、`cmd/mochy`、`internal/host/data`、`internal/host/hostui`、`internal/host/httpapi`、`internal/machine` 的全量单测（过 SKIP 名单，`-env no-pg,no-machine-soak`）。
 - `verify` 和 `e2e` 分别跑 `make verify-unit`、`make verify-e2e`（均按容器可用核数自适应并行度）。用 PostgreSQL 17，配置 `TEST_DATABASE_DSN`，将 `MOCHY_REQUIRE_PG`、`MOCHY_REQUIRE_REDIS`、`MOCHY_REQUIRE_S3`、`MOCHY_REQUIRE_DOCKER` 都设为 1，保留 SQLite 与 PostgreSQL 矩阵、真实容器、race 和跳过名单检查。
 - `harnesses-and-rollback` 要有完整历史，见 8.2、8.3 节。
 
@@ -542,9 +541,9 @@ Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡�
 
 1. **`verify-fuzz`**：普通 `go test` 只重放 `f.Add` 的种子和 `testdata/fuzz` 里的输入，这一步才往种子之外搜。go test 一次只能 fuzz 一个包里的一个目标，所以 Makefile 用 `git grep -E '^func Fuzz[A-Za-z0-9_]+\(f \*testing\.F\)' -- '*_test.go'` 从源码实时发现全部 Fuzz 目标并逐个跑 `FUZZ_TIME`（当前数量用同条 `git grep ... | wc -l` 查，不写死数字）；新加的 Fuzz 函数不用登记。历史上在验证机上跑 `FUZZ_TIME=2s` 约两分钟；默认的 20s 没有实测，按每个目标 20 秒加编译开销估计在 10 到 15 分钟。go test 失败时只打印失败输入的文件路径，CI 的检出随任务丢弃，所以 Makefile 在失败后把新生成的输入文件内容打印出来：把它存成 `testdata/fuzz/<目标>/` 下的文件提交，以后普通 go test 就会重放它。
 2. **偶发历史包**：`FLAKE_PKGS` 里的包 `-race -count=20`。
-3. **e2e 连跑两遍**：用 `-count=2`，包内并行上限沿用 Makefile 默认值 2。工作流的 flake 运行不起 `e2e` 任务，所以它在 `verify` 任务里跑：那里同样起了 PG、拉了沙箱镜像、设了四个 `MOCHY_REQUIRE_*`。CI 上两遍约 18 分钟，超时沿用 25m。
-4. **全部包**：`-race -count=3 -shuffle=on`，设两个只在这里打开的开关：
-   - `MOCHY_MACHINE_SOAK=1`：`machine/app` 的 `TestMachineCallsSoak` 是约两分钟的 PG 负载，每次随 `-count=3` 跑 3 遍。没设时它 SKIP，Makefile 在没设的运行里给 SKIP 名单加 `no-machine-soak` 条件，`skips.txt` 里的那条登记只在这个条件下生效。设了它的运行没有这个条件：该用例若仍然 SKIP，算名单外的 SKIP，失败。Windows 任务写死 `-env no-pg,no-machine-soak`。
+3. **e2e 连跑两遍**：用 `-count=2`，包内并行上限沿用 Makefile 的 `E2E_PARALLEL`（按核数自适应，4 核为 3、上限 5）。工作流的 flake 运行不起 `e2e` 任务，所以它在 `verify` 任务里跑：那里同样起了 PG、拉了沙箱镜像、设了四个 `MOCHY_REQUIRE_*`。CI 上两遍约 18 分钟，超时沿用 25m。
+4. **全部包**：`-race -count=3 -shuffle=on -skip '^(TestGuard|TestArchitecture)$'`，设只在这一步打开的浸泡与空闲窗口开关：
+   - `MOCHY_MACHINE_SOAK=1` 与 `MOCHY_ACTIVITY_SOAK=1`：`machine/app` 的 `TestMachineCallsSoak` 是约两分钟的 PG 负载，每次随 `-count=3` 跑 3 遍（活动列表浸泡同样随 `MOCHY_ACTIVITY_SOAK=1` 打开）。没设时它们 SKIP，Makefile 在没设的运行里给 SKIP 名单加 `no-machine-soak`、`no-activity-soak` 条件，`skips.txt` 里的对应登记只在这个条件下生效。设了它们的运行没有对应条件：若仍然 SKIP，算名单外的 SKIP，失败。Windows 任务写死 `-env no-pg,no-machine-soak`。
    - `MOCHY_IDLE_WINDOW=60s`（Makefile 变量 `IDLE_WINDOW`）：`cmd/server` 的 `TestIdleQueries` 量一个没发过消息的 server 在窗口内开了几个事务、几次读。默认窗口 3 秒，比一个存活续期间隔（TTL 45 秒的三分之一，即 15 秒）还短，窗口里可能一次定时工作都没有；60 秒覆盖多个续期间隔和计划内的 purge 作业。`-count=3` 让每个引擎各等 3 个 60 秒。设这个变量不改变判据，只拉长窗口。在验证机上用 60 秒单跑，sqlite 和 PG 两边都过（两边共 122 秒）。
 
 没有覆盖的缺口：重复检查不上传 fuzz 的语料目录，失败输入只留在日志里；没有定时任务，偶发失败要靠平时的 CI 或手动触发才会发现。

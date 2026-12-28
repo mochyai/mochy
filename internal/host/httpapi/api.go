@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mochyai/mochy/internal/host/app"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	identityhttp "github.com/mochyai/mochy/internal/identity/httpapi"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
@@ -174,7 +175,7 @@ func prefixAPI(pattern string) string {
 }
 
 func jsonNotFound(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusNotFound, map[string]string{"code": "NOT_FOUND", "error": "not found"})
+	httpkit.WriteError(w, http.StatusNotFound, "NOT_FOUND", "not found")
 }
 
 type health struct {

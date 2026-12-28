@@ -1,7 +1,9 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -76,20 +78,41 @@ func (f *fakeItems) AcquireTx(ctx context.Context, _ store.Tx, id domain.ItemID,
 	return f.Acquire(ctx, id, now, domain.KindSpec{})
 }
 
-// Orphans lists every Running item orphanOf holds, whether or not the
-// store still holds its key, like the store's holder = self read.
+// Orphans lists all Running items orphanOf holds of kinds, ordered oldest-first
+// by (started_at, id), matching the store's unpaged Orphans contract.
 func (f *fakeItems) Orphans(_ context.Context, kinds []domain.KindName) ([]domain.ClaimableView, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.fault("Orphans"); err != nil {
 		return nil, err
 	}
-	var out []domain.ClaimableView
+	type entry struct {
+		startedAt time.Time
+		view      domain.ClaimableView
+	}
+	var all []entry
 	for _, it := range f.items {
 		a, ok := it.Attempt()
-		if ok && a.Holder == f.orphanOf && containsKind(kinds, it.Kind()) {
-			out = append(out, domain.ClaimableView{ID: it.ID(), Kind: it.Kind(), State: domain.Running, FenceKey: it.FenceKey()})
+		if !ok || a.Holder != f.orphanOf || !containsKind(kinds, it.Kind()) {
+			continue
 		}
+		all = append(all, entry{
+			startedAt: a.StartedAt,
+			view:      domain.ClaimableView{ID: it.ID(), Kind: it.Kind(), State: domain.Running, FenceKey: it.FenceKey()},
+		})
+	}
+	slices.SortFunc(all, func(a, b entry) int {
+		if !a.startedAt.Equal(b.startedAt) {
+			if a.startedAt.Before(b.startedAt) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.view.ID, b.view.ID)
+	})
+	out := make([]domain.ClaimableView, len(all))
+	for i, e := range all {
+		out[i] = e.view
 	}
 	return out, nil
 }

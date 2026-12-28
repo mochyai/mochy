@@ -7,9 +7,9 @@ import (
 
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	loop "github.com/mochyai/mochy/internal/run/app/loop"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // TestForegroundDeadlineMovesChildToBackground (the old 2-minute

@@ -3,7 +3,9 @@
 package hostexec
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io/fs"
 	"os"
@@ -110,5 +112,58 @@ func TestReleaseStopsTheShim(t *testing.T) {
 	testkit.Eventually(t, "the released command's group to die", shimGone, func() bool { return !groupAlive(m.PGID) })
 	if _, err := os.Stat(rec); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("record after release: %v", err)
+	}
+}
+
+type flakyFrameWriter struct {
+	buf   bytes.Buffer
+	steps []error
+	step  int
+}
+
+func (w *flakyFrameWriter) Write(p []byte) (int, error) {
+	if w.step < len(w.steps) {
+		err := w.steps[w.step]
+		w.step++
+		if err != nil {
+			return 0, err
+		}
+	}
+	n := min(len(p), 3) // force partial short writes
+	w.buf.Write(p[:n])
+	return n, nil
+}
+
+func TestWriteAllFrameHandlesShortWritesAndCap(t *testing.T) {
+	payload := []byte("hello-terminal-frame-payload")
+	enc := encodeFrame(frameData, payload)
+	fw := &flakyFrameWriter{steps: []error{syscall.EINTR, syscall.EAGAIN, nil, syscall.EAGAIN}}
+	alive, err := writeAllFrame(fw, enc)
+	if !alive || err != nil {
+		t.Fatalf("writeAllFrame = alive=%v err=%v", alive, err)
+	}
+	if !bytes.Equal(fw.buf.Bytes(), enc) {
+		t.Fatalf("written bytes mismatch: got %q, want %q", fw.buf.Bytes(), enc)
+	}
+
+	// EPIPE reports session ended (alive=false, err=nil).
+	epipe := &flakyFrameWriter{steps: []error{syscall.EPIPE}}
+	alive, err = writeAllFrame(epipe, enc)
+	if alive || err != nil {
+		t.Fatalf("EPIPE writeAllFrame = alive=%v err=%v, want false, nil", alive, err)
+	}
+
+	// Oversized input frame is refused before opening FIFO.
+	oversized := make([]byte, maxFrameBytes+1)
+	if _, err := frame(t.TempDir(), frameData, oversized); err == nil {
+		t.Fatal("oversized frame succeeded, want refusal")
+	}
+
+	// Oversized header in applyFrames stops cleanly without OOM allocation.
+	var hdr [5]byte
+	hdr[0] = frameData
+	binary.BigEndian.PutUint32(hdr[1:], maxFrameBytes+1)
+	if ok := applyFrames(bytes.NewReader(hdr[:]), &term{}); !ok {
+		t.Fatal("applyFrames returned false on oversized header")
 	}
 }

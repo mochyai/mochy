@@ -38,10 +38,11 @@ func TestMachineRenamerLegacyFallback(t *testing.T) {
 	h := startInprocTreeEnv(t, 1<<20, &legacy)
 	ctx := t.Context()
 	fsys := h.world.FS()
-	ren, ok := fsys.(execenv.Renamer)
-	if !ok {
-		t.Fatalf("machine FS %T does not implement execenv.Renamer", fsys)
+	ext, err := fsys.Extensions(ctx)
+	if err != nil || ext.Renamer == nil {
+		t.Fatalf("machine FS.Extensions = (%+v, %v), want Renamer", ext, err)
 	}
+	ren := ext.Renamer
 
 	src, err := fsys.Resolve(ctx, "old/doc.txt")
 	if err != nil {
@@ -155,7 +156,11 @@ func TestMachineRenamerLegacyFallbackCleansUpPartialCopy(t *testing.T) {
 	src, _ := fsys.Resolve(ctx, "race.txt")
 	dst, _ := fsys.Resolve(ctx, "copied.txt")
 
-	err = fsys.(execenv.Renamer).Rename(ctx, src, dst, execenv.Any(), execenv.CreateIfAbsent())
+	ext, err := fsys.Extensions(ctx)
+	if err != nil || ext.Renamer == nil {
+		t.Fatalf("machine FS.Extensions = (%+v, %v), want Renamer", ext, err)
+	}
+	err = ext.Renamer.Rename(ctx, src, dst, execenv.Any(), execenv.CreateIfAbsent())
 	if !errors.Is(err, execenv.ErrVersionConflict) {
 		t.Fatalf("Rename with concurrent src mutation = %v, want ErrVersionConflict", err)
 	}

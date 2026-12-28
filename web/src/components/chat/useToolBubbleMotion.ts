@@ -85,7 +85,9 @@ export function useToolBubbleMotion() {
   // Head for the shell's natural width now, from where it is on screen.
   const retarget = (owner: HTMLElement, restoreAnchor = captureBottomAnchor()) => {
     const spring = shellSpring(owner, 'width')
-    const current = spring.running ? spring.state().at.width! : parseFloat(owner.style.width)
+    const current = spring.running
+      ? (spring.state().at.width ?? parseFloat(owner.style.width))
+      : parseFloat(owner.style.width)
     releaseSummaries?.()
     owner.style.width = originalWidth
     const targetWidth = withoutLeavingDetails(owner, () => {
@@ -115,7 +117,7 @@ export function useToolBubbleMotion() {
     // resized the shell; start from what was on screen. A running width motion
     // is on screen as its current frame, and keeps its speed when this one bends it.
     const from = spring.running
-      ? spring.state().at.width!
+      ? (spring.state().at.width ?? paintedToolWidths.get(owner) ?? layoutSize(owner).width)
       : (paintedToolWidths.get(owner) ?? layoutSize(owner).width)
     // Other owners let go first, so what is recorded below is the shell's own style.
     spring.claim(self)

@@ -5,10 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/blob"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
@@ -33,15 +32,15 @@ func TestTurn1ImageUndeliverableDoesNotLockTurn2(t *testing.T) {
 
 	// Turn 1: current turn carries a missing blob; model returns FailureImageUndeliverable.
 	h1 := newMemHarness(t, turn{err: imgErr})
-	badPart := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-		MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"},
+	badPart := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+		MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"},
 	}}
 	msg.SetInputBlobKey(&badPart, "u/o1/deleted.png")
 	h1.mem.Seed(msg.Node{
 		ID:   "u1",
 		Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}},
-		Msg: &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "see this"}, badPart,
+		Msg: &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "see this"}, badPart,
 		}},
 	})
 	h1.spec = func(s *app.AttemptSpec) {
@@ -85,14 +84,14 @@ func TestTurn1ImageUndeliverableDoesNotLockTurn2(t *testing.T) {
 				msg.Node{
 					ID:   "u1",
 					Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}},
-					Msg: &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-						{Type: schema.ChatMessagePartTypeText, Text: "see this"}, badPart,
+					Msg: &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+						{Type: llm.ChatMessagePartTypeText, Text: "see this"}, badPart,
 					}},
 				},
 				msg.Node{
 					ID:   "u2",
 					Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r2"}},
-					Msg:  schema.UserMessage("continue without the broken image"),
+					Msg:  llm.UserMessage("continue without the broken image"),
 				},
 			)
 			h2.spec = func(s *app.AttemptSpec) {
@@ -108,9 +107,9 @@ func TestTurn1ImageUndeliverableDoesNotLockTurn2(t *testing.T) {
 			if res2.Outcome.Kind != domain.OutcomeDone {
 				t.Fatalf("turn 2 outcome = %+v, want OutcomeDone", res2.Outcome)
 			}
-			var histUser *schema.Message
+			var histUser *llm.Message
 			for _, m := range h2.model.input(0) {
-				if m.Role == schema.User && strings.Contains(m.Content, "see this") {
+				if m.Role == llm.User && strings.Contains(m.Content, "see this") {
 					histUser = m
 					break
 				}
@@ -133,7 +132,7 @@ func TestHistoryImageStatRecoversNextRound(t *testing.T) {
 		sizes:   map[string]int64{key: 1024},
 	}
 	h := newMemHarness(t,
-		turn{calls: []schema.ToolCall{call("c1", "probe", "{}")}, stop: "tool_calls", hook: func() {
+		turn{calls: []llm.ToolCall{call("c1", "probe", "{}")}, stop: "tool_calls", hook: func() {
 			if got := store.stats.Load(); got != 1 {
 				t.Errorf("first round Stat calls = %d, want 1", got)
 			}
@@ -143,15 +142,15 @@ func TestHistoryImageStatRecoversNextRound(t *testing.T) {
 	)
 	h.tool("probe", safeRead, reply("ok"))
 	h.ports = func(p *app.Ports) { p.Attachments = store }
-	image := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-		MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"},
+	image := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+		MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"},
 	}}
 	msg.SetInputBlobKey(&image, key)
 	h.mem.Seed(
 		msg.Node{ID: "old", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "previous"}},
-			Msg: &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{image}}},
+			Msg: &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{image}}},
 		msg.Node{ID: "now", Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}},
-			Msg: schema.UserMessage("describe the earlier image")},
+			Msg: llm.UserMessage("describe the earlier image")},
 	)
 	if res := h.mustDrive(app.Ended); res.Outcome.Kind != domain.OutcomeDone {
 		t.Fatalf("outcome = %+v", res.Outcome)

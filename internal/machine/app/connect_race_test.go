@@ -28,7 +28,7 @@ func (tx afterMachineRead) GetMachine(ctx context.Context, id kernel.MachineID) 
 }
 
 type beforeTx struct {
-	app.Transactor
+	store.Transactor
 	before func()
 }
 
@@ -106,7 +106,7 @@ func TestConnectRevokeInterleave(t *testing.T) {
 }
 
 type failedTx struct {
-	app.Transactor
+	store.Transactor
 	err error
 }
 

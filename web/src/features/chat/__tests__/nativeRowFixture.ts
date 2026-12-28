@@ -1,5 +1,4 @@
 import type {
-  NativeMessageExtras,
   NativeMessageOrigin,
   NativeMessagePart,
   NativeMessageRow,
@@ -22,7 +21,6 @@ export interface NativeRowInput {
   reasoning?: string
   parts?: NativeMessagePart[]
   origin?: NativeMessageOrigin
-  extras?: NativeMessageExtras
   display?: Record<string, unknown>
   timing?: NativeMessageTiming
   usage?: NativeTokenUsage
@@ -81,7 +79,6 @@ export function nativeRow(input: NativeRowInput): NativeMessageRow {
       role: input.role,
       ...(parts.length > 0 ? { parts } : {}),
       ...(input.origin ? { origin: input.origin } : {}),
-      ...(input.extras ? { extras: input.extras } : {}),
       ...(input.display ? { display: input.display } : {}),
       ...(input.timing ? { timing: input.timing } : {}),
       ...(input.usage ? { usage: input.usage } : {}),

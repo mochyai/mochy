@@ -17,6 +17,22 @@ WEB_FIXTURES = {
 CATALOG = {"internal/model/domain/preset/models.json", ".github/workflows/model-catalog.yml"}
 
 
+LIVING_BACKEND_DOCS = {
+    "AGENTS.md",
+    "docs/principles.md",
+    "docs/decisions.md",
+}
+
+
+def living_doc(path):
+    # Evergreen backend living docs checked by TestActiveDocsRefsExist when the
+    # full backend suite is skipped (docs/verification.md already triggers backend).
+    if path in LIVING_BACKEND_DOCS:
+        return True
+    parent, _, name = path.rpartition("/")
+    return parent == "docs/knowledge" and name.endswith(".md")
+
+
 def prose(path):
     # The verification guide is checked by TestVerificationDocTestsExist.
     # Markdown elsewhere can be an embedded prompt or a protocol fixture.
@@ -43,6 +59,7 @@ def automatic(paths, deferred=False):
     result = scope(set(paths) - docs)
     # Each suite checks its own commits. Cover the same ranges here when
     # a suite is deferred or root docs accompany only web/catalog changes.
+    result["docrefs"] = (not result["backend"]) and any(living_doc(p) for p in docs)
     result["root_commits"] = deferred if result["backend"] else bool(docs)
     result["web_commits"] = deferred and result["web"]
     result["defer"] = deferred

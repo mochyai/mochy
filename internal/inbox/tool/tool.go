@@ -9,11 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mochyai/mochy/internal/inbox/app"
-
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/inbox/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -27,8 +24,8 @@ const Name = "AskUserQuestion"
 const Group = "interaction"
 
 var (
-	// ErrIntentOnly is returned when AskUserQuestion is run as a plain eino
-	// tool; it only encodes an intent.
+	// ErrIntentOnly is returned when AskUserQuestion is run as a plain tool;
+	// it only encodes an intent.
 	ErrIntentOnly = errors.New("inbox: AskUserQuestion only encodes an intent")
 	// ErrInvalidIntent is a Deferred that does not carry an inbox question.
 	ErrInvalidIntent = app.ErrInvalidIntent
@@ -58,32 +55,32 @@ func (AskUser) Traits() tool.Traits {
 	return tool.Traits{Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.No, Group: Group, Defers: tool.DeferQuestion, EveryRun: true}
 }
 
-func (t AskUser) Info(context.Context) (*schema.ToolInfo, error) {
+func (t AskUser) Info(context.Context) (*llm.ToolInfo, error) {
 	away := t.Policy.AwayTimeout
 	if away <= 0 {
 		away = domain.DefaultAwayTimeout
 	}
-	option := &schema.ParameterInfo{Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{
-		"label": {Type: schema.String, Required: true, Desc: "The display text for this option that the user will see and select. " +
+	option := &llm.ParameterInfo{Type: llm.Object, SubParams: map[string]*llm.ParameterInfo{
+		"label": {Type: llm.String, Required: true, Desc: "The display text for this option that the user will see and select. " +
 			"Should be concise (1-5 words) and clearly describe the choice."},
-		"description": {Type: schema.String, Required: true, Desc: "Explanation of what this option means or what will happen if chosen. " +
+		"description": {Type: llm.String, Required: true, Desc: "Explanation of what this option means or what will happen if chosen. " +
 			"Useful for providing context about trade-offs or implications."},
-		"preview": {Type: schema.String, Desc: "Optional preview content rendered when this option is focused. " +
+		"preview": {Type: llm.String, Desc: "Optional preview content rendered when this option is focused. " +
 			"Use for mockups or code snippets the user needs to compare."},
 	}}
-	question := &schema.ParameterInfo{Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{
-		"question": {Type: schema.String, Required: true, Desc: "The complete question to ask the user. " +
+	question := &llm.ParameterInfo{Type: llm.Object, SubParams: map[string]*llm.ParameterInfo{
+		"question": {Type: llm.String, Required: true, Desc: "The complete question to ask the user. " +
 			"Should be clear and specific and end with a question mark."},
-		"header": {Type: schema.String, Required: true, Desc: `Very short label displayed as a chip/tag (max 12 chars). ` +
+		"header": {Type: llm.String, Required: true, Desc: `Very short label displayed as a chip/tag (max 12 chars). ` +
 			`Examples: "Auth method", "Library", "Approach".`},
-		"options": {Type: schema.Array, ElemInfo: option, Required: true, Desc: "The available choices for this question. " +
+		"options": {Type: llm.Array, ElemInfo: option, Required: true, Desc: "The available choices for this question. " +
 			"Must have 2-4 options. Each option should be a distinct and mutually exclusive choice (unless multiSelect is enabled). " +
 			"There should be no 'Other' option, that will be provided automatically."},
-		"multiSelect": {Type: schema.Boolean, Required: true,
+		"multiSelect": {Type: llm.Boolean, Required: true,
 			Desc: "Set to true to allow the user to select multiple options instead of just one."},
 	}}
-	params := toolrt.Schema(map[string]*schema.ParameterInfo{
-		"questions": {Type: schema.Array, ElemInfo: question, Required: true, Desc: "Questions to ask the user (1-4 questions)"},
+	params := toolrt.Schema(map[string]*llm.ParameterInfo{
+		"questions": {Type: llm.Array, ElemInfo: question, Required: true, Desc: "Questions to ask the user (1-4 questions)"},
 	})
 	// The old schema's counts, which ParameterInfo cannot express; the
 	// prompts' validation enforces the same ones.
@@ -91,17 +88,17 @@ func (t AskUser) Info(context.Context) (*schema.ToolInfo, error) {
 	questions.MinItems, questions.MaxItems = count(1), count(4)
 	options := questions.Items.Properties.Value("options")
 	options.MinItems, options.MaxItems = count(2), count(4)
-	return &schema.ToolInfo{
+	return &llm.ToolInfo{
 		Name:        Name,
 		Desc:        fmt.Sprintf(description, Duration(away), Duration(max(t.Policy.Engaged(), away))),
-		ParamsOneOf: schema.NewParamsOneOfByJSONSchema(params),
+		ParamsOneOf: llm.NewParamsOneOfByJSONSchema(params),
 	}, nil
 }
 
 func count(n uint64) *uint64 { return &n }
 
 // InvokableRun refuses: tools/app calls Intent for an Intent tool.
-func (AskUser) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (AskUser) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	return "", ErrIntentOnly
 }
 

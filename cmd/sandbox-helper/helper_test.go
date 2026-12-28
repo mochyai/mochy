@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	sandboxhelper "github.com/mochyai/mochy/internal/environment/sandbox/helper"
 	"github.com/mochyai/mochy/internal/execenv/fsearch"
-	"github.com/mochyai/mochy/internal/execenv/sandboxhelper"
 )
 
 func TestRunGrep(t *testing.T) {

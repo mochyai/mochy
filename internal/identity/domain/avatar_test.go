@@ -3,6 +3,8 @@ package domain
 import (
 	"errors"
 	"testing"
+
+	"github.com/mochyai/mochy/internal/kernel"
 )
 
 func TestSetAvatar(t *testing.T) {
@@ -18,6 +20,8 @@ func TestSetAvatar(t *testing.T) {
 		{"parent escape", singleRef, ".profile/../secret", ErrAvatarNotOwned},
 		{"absolute", singleRef, "/.profile/a.png", ErrAvatarNotOwned},
 		{"unclean", singleRef, ".profile//a.png", ErrAvatarNotOwned},
+		{"backslash", singleRef, `.profile/a\b.png`, ErrAvatarNotOwned},
+		{"control char", singleRef, ".profile/a\nb.png", ErrAvatarNotOwned},
 		{"oidc account", oidcRef, ".profile/a1.png", nil},
 	}
 	for _, c := range cases {
@@ -81,5 +85,42 @@ func TestRestoreRoundTrip(t *testing.T) {
 	acc, _, _ := Register(oidcRef, "o1", "Ann")
 	if got := RestoreAccount(acc.Snapshot()); got != acc {
 		t.Fatalf("restore = %+v, want %+v", got.Snapshot(), acc.Snapshot())
+	}
+}
+
+func TestAvatarBlobKey(t *testing.T) {
+	cases := []struct {
+		name  string
+		owner kernel.OwnerID
+		key   FileKey
+		want  string
+		ok    bool
+	}{
+		{"valid generated", "own-1", ".profile/avatar-0123456789abcdef01234567", "u/own-1/.profile/avatar-0123456789abcdef01234567", true},
+		{"valid legacy short", "o1", ".profile/a", "u/o1/.profile/a", true},
+		{"empty owner", "", ".profile/a", "", false},
+		{"dot owner", ".", ".profile/a", "", false},
+		{"dotdot owner", "..", ".profile/a", "", false},
+		{"slash in owner", "o1/o2", ".profile/a", "", false},
+		{"backslash in owner", `o1\o2`, ".profile/a", "", false},
+		{"control in owner", "o1\x00", ".profile/a", "", false},
+		{"outside prefix", "o1", "other/a", "", false},
+		{"parent escape", "o1", ".profile/../secret", "", false},
+		{"backslash in key", "o1", `.profile/a\b`, "", false},
+		{"control in key", "o1", ".profile/a\nb", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := AvatarBlobKey(tc.owner, tc.key)
+			if tc.ok {
+				if err != nil || got != tc.want {
+					t.Fatalf("AvatarBlobKey(%q, %q) = (%q, %v), want (%q, nil)", tc.owner, tc.key, got, err, tc.want)
+				}
+				return
+			}
+			if !errors.Is(err, ErrAvatarNotOwned) {
+				t.Fatalf("AvatarBlobKey(%q, %q) = (%q, %v), want ErrAvatarNotOwned", tc.owner, tc.key, got, err)
+			}
+		})
 	}
 }

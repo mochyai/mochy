@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/execenv"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // Background commands started and ended back to back leave one machine_calls
@@ -35,7 +35,7 @@ func TestBackToBackCommandsLeaveBoundedCallRows(t *testing.T) {
 
 func backToBackCycles(t *testing.T, db store.DB, cycles int) {
 	subject := newSubject(t, db)
-	p := subject.Provisioner
+	p := subject.Driver.Provisioner
 	key, spec := subject.NewWorld("call-rows")
 	ctx := t.Context()
 	ref, err := p.Ensure(ctx, key, spec)

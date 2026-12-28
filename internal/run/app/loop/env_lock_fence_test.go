@@ -49,7 +49,7 @@ func TestEnvLockPathPolicyLiveFencing(t *testing.T) {
 		t.Fatalf("unlocked ValidateWrite = %v", err)
 	}
 	err = db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return policy.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: "Documents/notes.md"}, nil)
+		return policy.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: "Documents/notes.md"})
 	})
 	if err != nil {
 		t.Fatalf("unlocked Commit = %v", err)
@@ -68,7 +68,7 @@ func TestEnvLockPathPolicyLiveFencing(t *testing.T) {
 		t.Fatalf("locked ValidateWrite = %v, want ErrPathDenied", err)
 	}
 	err = db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return policy.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: "Documents/notes.md"}, nil)
+		return policy.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: "Documents/notes.md"})
 	})
 	if !errors.Is(err, toolrt.ErrPathDenied) {
 		t.Fatalf("locked Commit = %v, want ErrPathDenied", err)
@@ -87,7 +87,7 @@ func TestEnvLockPathPolicyLiveFencing(t *testing.T) {
 		t.Fatalf("re-unlocked ValidateWrite = %v", err)
 	}
 	err = db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return policy.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: "Documents/notes.md"}, nil)
+		return policy.Commit(ctx, tx, toolrt.WriteCommit{Space: toolrt.PathSpaceCloud, Target: "Documents/notes.md"})
 	})
 	if err != nil {
 		t.Fatalf("re-unlocked Commit = %v", err)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import MotionList from '@/shared/ui/MotionList.vue'
 import PathBreadcrumbs from '@/shared/ui/PathBreadcrumbs.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   Check,
@@ -35,6 +35,7 @@ import {
   type PreviewFile,
 } from '@/features/file-preview'
 import SharedFileInspector from '@/components/cloud-space/SharedFileInspector.vue'
+import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
 import { envRootPath } from './envDisplay'
 
 const props = defineProps<{
@@ -68,6 +69,39 @@ const previewOpen = ref(false)
 defineExpose({ previewOpen })
 const activeEntryPath = ref<string | null>(null)
 const menuEntryPath = ref<string | null>(null)
+const menuIdPrefix = useId()
+const entryButtons = new Map<string, HTMLButtonElement>()
+const menuTriggers = new Map<string, HTMLButtonElement>()
+const menuEls = new Map<string, HTMLElement>()
+let lastOpenedEntryPath: string | null = null
+
+const setEntryButtonRef = (path: string, el: unknown) => {
+  if (el instanceof HTMLButtonElement) entryButtons.set(path, el)
+  else entryButtons.delete(path)
+}
+const setMenuTriggerRef = (path: string, el: unknown) => {
+  if (el instanceof HTMLButtonElement) menuTriggers.set(path, el)
+  else menuTriggers.delete(path)
+}
+const setMenuElRef = (path: string, el: unknown) => {
+  if (el instanceof HTMLElement) menuEls.set(path, el)
+  else menuEls.delete(path)
+}
+const menuTriggerIdOf = (index: number) => `${menuIdPrefix}-trigger-${index}`
+
+watch(menuEntryPath, (path) => {
+  if (path) void nextTick(() => focusFirstMenuItem(menuEls.get(path)))
+})
+
+const onRowMenuKeydown = (path: string, event: KeyboardEvent) => {
+  handleMenuKeydown(
+    event,
+    () => {
+      menuEntryPath.value = null
+    },
+    () => menuTriggers.get(path)?.focus({ preventScroll: true })
+  )
+}
 const uploadingName = ref('')
 const uploadError = ref('')
 const pathCopied = ref(false)
@@ -165,6 +199,7 @@ const openEntry = (entry: ContainerFileEntry) => {
   }
   const previewKind = normalizePreviewKind(entry.preview_kind, entry.name, entry.content_type)
   activeEntryPath.value = entry.path
+  lastOpenedEntryPath = entry.path
   previewOpen.value = true
   void filePreview.open({
     source: 'container',
@@ -180,8 +215,19 @@ const openEntry = (entry: ContainerFileEntry) => {
 }
 
 const handleCloseInspector = () => {
+  const restorePath = lastOpenedEntryPath ?? activeEntryPath.value
+  const shouldRestore = props.isOverlay && !!restorePath
   previewOpen.value = false
   activeEntryPath.value = null
+  lastOpenedEntryPath = null
+  if (shouldRestore) {
+    void nextTick(() => {
+      const target = entryButtons.get(restorePath)
+      if (target?.isConnected && !target.closest('[inert]')) {
+        target.focus({ preventScroll: true })
+      }
+    })
+  }
 }
 
 const handleInspectorClosed = () => {
@@ -353,12 +399,12 @@ onBeforeUnmount(() => {
             />
           </div>
           <label
-            class="toolbar-btn inline-flex h-11 md:h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-fill-1 px-2.5 text-xs font-medium text-ink-2 hover:bg-fill-2 hover:text-ink"
+            class="toolbar-btn inline-flex h-11 md:h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-fill-1 px-2.5 text-xs font-medium text-ink-2 hover:bg-fill-2 hover:text-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-ink"
             title="上传文件"
           >
             <Upload :size="14" aria-hidden="true" />
             <span>上传</span>
-            <input type="file" class="hidden" @change="handleUploadInput" />
+            <input type="file" class="sr-only" aria-label="上传文件" @change="handleUploadInput" />
           </label>
           <button
             type="button"
@@ -406,6 +452,7 @@ onBeforeUnmount(() => {
           role="status"
         >
           <Loader2 :size="20" class="animate-spin text-ink-3" aria-hidden="true" />
+          <span class="sr-only">正在加载文件…</span>
         </div>
 
         <div
@@ -425,13 +472,18 @@ onBeforeUnmount(() => {
           role="list"
         >
           <li
-            v-for="entry in filteredEntries"
+            v-for="(entry, entryIndex) in filteredEntries"
             :key="entry.path"
             class="file-row nav-row relative grid cursor-pointer items-center rounded-md px-2.5 py-1.5"
             :class="{ 'nav-selected': !entry.is_dir && activeEntryPath === entry.path }"
             @click="openEntry(entry)"
           >
-            <div class="flex min-w-0 items-center gap-2.5">
+            <button
+              :ref="(el) => setEntryButtonRef(entry.path, el)"
+              type="button"
+              class="flex min-w-0 w-full items-center gap-2.5 text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mark"
+              :aria-label="`${entry.is_dir ? '打开目录' : '预览文件'} ${entry.name}`"
+            >
               <component
                 :is="entryIcon(entry)"
                 :size="17"
@@ -440,7 +492,7 @@ onBeforeUnmount(() => {
                 aria-hidden="true"
               />
               <span class="truncate text-sm text-ink">{{ entry.name }}</span>
-            </div>
+            </button>
             <span class="file-size truncate text-right font-mono text-xs tabular-nums text-ink-3">
               {{ entry.is_dir ? '—' : formatSize(entry.size) }}
             </span>
@@ -449,9 +501,12 @@ onBeforeUnmount(() => {
             </span>
             <div class="relative flex justify-end" @click.stop>
               <button
+                :id="menuTriggerIdOf(entryIndex)"
+                :ref="(el) => setMenuTriggerRef(entry.path, el)"
                 type="button"
                 class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-fill-2 hover:text-ink"
                 :aria-label="`操作 ${entry.name}`"
+                aria-haspopup="menu"
                 :aria-expanded="menuEntryPath === entry.path"
                 @click="menuEntryPath = menuEntryPath === entry.path ? null : entry.path"
               >
@@ -459,8 +514,11 @@ onBeforeUnmount(() => {
               </button>
               <div
                 v-if="menuEntryPath === entry.path"
+                :ref="(el) => setMenuElRef(entry.path, el)"
                 class="workspace-popover absolute right-0 top-full z-30 mt-1 min-w-36 rounded-lg p-1"
                 role="menu"
+                :aria-labelledby="menuTriggerIdOf(entryIndex)"
+                @keydown="onRowMenuKeydown(entry.path, $event)"
               >
                 <button
                   type="button"

@@ -174,6 +174,7 @@ import ChannelAvatar from '../ui/ChannelAvatar.vue'
 import SaveBar from '../ui/SaveBar.vue'
 import { markAdded, markCreated } from '../ui/useJustCreated'
 import { useSettingsNav } from '../useSettingsNav'
+import { useSettingsDraft } from '@/features/settings/useSettingsDraft'
 import { useUnsavedGuard } from '../useUnsavedGuard'
 import { errorText } from '../errorText'
 import ChannelForm from './ChannelForm.vue'
@@ -226,7 +227,6 @@ const blank = (): ChannelDraft => ({
   machineId: '',
   routingPolicy: {},
 })
-const draft = ref<ChannelDraft>(blank())
 // The models checked: kept here, saved with the channel. An ID checked again (an unlinked
 // one added by hand) takes its new model.
 const bindings = ref<BindingRef[]>([])
@@ -240,14 +240,17 @@ const removeDraftBinding = (key: string) => {
 
 // Anything typed or checked is lost by leaving without adding; ask first. A key brought
 // from another channel's page counts as typed.
-const snapshot = () => JSON.stringify([draft.value, bindings.value])
-let initial = snapshot()
+const { draft, done, hasUnsavedChanges, markClean } = useSettingsDraft<ChannelDraft>({
+  initial: blank,
+  serialize: (d) => JSON.stringify([d, bindings.value]),
+  clearErrorOnEdit: false,
+})
 // A known channel's page starts from its settings, named after it (numbered when the name
 // is taken), once it is known.
 const start = (p: ChannelPreset) => {
   const taken = store.providers.map((x) => x.name)
   draft.value = draftOf(p, presetChannelName(p, taken))
-  initial = snapshot()
+  markClean()
   draft.value.apiKey = handedKey
   handedKey = ''
 }
@@ -259,8 +262,7 @@ else if (props.presetId) {
     start(p)
   })
 }
-const done = ref(false)
-useUnsavedGuard(() => !done.value && snapshot() !== initial)
+useUnsavedGuard(() => hasUnsavedChanges.value)
 // 取消 on a new item is the choice to leave: nothing is asked.
 const cancel = () => {
   done.value = true

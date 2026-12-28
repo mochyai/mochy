@@ -67,7 +67,8 @@ func replaceText(content, old, new string, all bool) string {
 		b.WriteString(new)
 		from = start + len(old)
 		copied = from
-		if new == "" && !strings.HasSuffix(old, "\n") && strings.HasPrefix(content[copied:], "\n") {
+		if new == "" && !strings.HasPrefix(old, "\n") && !strings.HasSuffix(old, "\n") &&
+			(start == 0 || content[start-1] == '\n') && strings.HasPrefix(content[copied:], "\n") {
 			copied++
 		}
 		count++

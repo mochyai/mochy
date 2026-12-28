@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
@@ -22,9 +23,8 @@ type moveFolderResponse struct {
 }
 
 type deleteConflictJSON struct {
-	Error   string              `json:"error"`
-	Message string              `json:"message"`
-	Impact  domain.DeleteImpact `json:"impact"`
+	httpkit.ErrorBody
+	Impact domain.DeleteImpact `json:"impact"`
 }
 
 // resolveFilePath resolves either a logical FileID ("f_...") or a legacy
@@ -52,10 +52,13 @@ func writeDeleteConflict(w http.ResponseWriter, ce *domain.DeleteConflictError) 
 	if ce.Drifted {
 		code = "delete_impact_changed"
 	}
+	msg := ce.Error()
+	if strings.TrimSpace(msg) == "" {
+		msg = http.StatusText(http.StatusConflict)
+	}
 	writeJSON(w, http.StatusConflict, deleteConflictJSON{
-		Error:   code,
-		Message: ce.Error(),
-		Impact:  ce.Impact,
+		ErrorBody: httpkit.ErrorBody{Code: code, Message: msg},
+		Impact:    ce.Impact,
 	})
 }
 

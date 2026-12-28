@@ -198,6 +198,16 @@ func exitInPlace(img map[string]any, sign func(key string) (string, error)) (cha
 }
 
 func isFetchableURL(u string) bool {
-	return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") ||
-		strings.HasPrefix(u, "/") || strings.HasPrefix(u, "data:")
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		return true
+	}
+	if strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//") && !strings.HasPrefix(u, `/\`) {
+		return true
+	}
+	lower := strings.ToLower(u)
+	return strings.HasPrefix(lower, "data:image/png;") ||
+		strings.HasPrefix(lower, "data:image/jpeg;") ||
+		strings.HasPrefix(lower, "data:image/jpg;") ||
+		strings.HasPrefix(lower, "data:image/gif;") ||
+		strings.HasPrefix(lower, "data:image/webp;")
 }

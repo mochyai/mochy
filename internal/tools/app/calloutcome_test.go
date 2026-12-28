@@ -8,6 +8,7 @@ import (
 
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/toolrt"
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 )
 
 // The status a call's execution ends with, from what the tool returned,
@@ -21,16 +22,16 @@ func TestCallOutcomeStatus(t *testing.T) {
 		o    func(ctx context.Context) (toolrt.Outcome, error)
 		want execdomain.Status
 	}{
-		{"completed", func(context.Context) (toolrt.Outcome, error) { return textOutcome("ok"), nil }, execdomain.Completed},
-		{"failed", func(ctx context.Context) (toolrt.Outcome, error) { return settle(ctx, errors.New("boom")) }, execdomain.Failed},
+		{"completed", func(context.Context) (toolrt.Outcome, error) { return toolbase.TextOutcome("ok"), nil }, execdomain.Completed},
+		{"failed", func(ctx context.Context) (toolrt.Outcome, error) { return toolbase.Settle(ctx, errors.New("boom")) }, execdomain.Failed},
 		{"cancelled", func(ctx context.Context) (toolrt.Outcome, error) {
-			return settle(ctx, fmt.Errorf("fetch: %w", context.Canceled))
+			return toolbase.Settle(ctx, fmt.Errorf("fetch: %w", context.Canceled))
 		}, execdomain.Cancelled},
 		{"timed out", func(ctx context.Context) (toolrt.Outcome, error) {
-			return settle(ctx, fmt.Errorf("fetch: %w", context.DeadlineExceeded))
+			return toolbase.Settle(ctx, fmt.Errorf("fetch: %w", context.DeadlineExceeded))
 		}, execdomain.TimedOut},
 		{"declared", func(context.Context) (toolrt.Outcome, error) {
-			return toolrt.Outcome{Result: textResult("exited 2"), Failed: true}, nil
+			return toolrt.Outcome{Result: toolbase.TextResult("exited 2"), Failed: true}, nil
 		}, execdomain.Failed},
 	} {
 		t.Run(c.name, func(t *testing.T) {

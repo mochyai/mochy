@@ -19,18 +19,19 @@ import (
 // memory_state via LockScope so PostgreSQL READ COMMITTED transactions never
 // race on min(due_at), active_run_id, or reset_epoch.
 type V2Store struct {
-	h      store.Snapshot
-	engine store.Engine
+	h        store.Snapshot
+	engine   store.Engine
+	writable bool
 }
 
 // NewV2Store binds a V2Store to tx on engine.
 func NewV2Store(tx store.Tx, engine store.Engine) *V2Store {
-	return &V2Store{h: tx, engine: engine}
+	return &V2Store{h: tx, engine: engine, writable: true}
 }
 
 // NewV2ReadStore binds a read-only V2Store to sn on engine.
 func NewV2ReadStore(sn store.Snapshot, engine store.Engine) *V2Store {
-	return &V2Store{h: sn, engine: engine}
+	return &V2Store{h: sn, engine: engine, writable: false}
 }
 
 func (s *V2Store) q() query.Q { return query.Of(s.h) }
@@ -141,11 +142,8 @@ func (s *V2Store) TryAcquireActiveRun(o kernel.OwnerID, scopeID string, runID ke
 		return false, fmt.Errorf("memory: acquire active run: empty run id")
 	}
 	sc := domain.NormalizeScopeID(scopeID)
-	if _, err := s.q().Exec(
-		`INSERT INTO memory_state (owner, scope_id) VALUES (?, ?) ON CONFLICT (owner, scope_id) DO NOTHING`,
-		string(o), sc,
-	); err != nil {
-		return false, wrap("seed memory state", err)
+	if err := s.LockScope(o, sc); err != nil {
+		return false, err
 	}
 	// Preserve existing idle Adopted markers for paths not re-handed in this pass,
 	// and carry Adopted forward when handing a follow-up edit over an adopted base.
@@ -209,7 +207,7 @@ func (s *V2Store) affected(what, stmt string, args ...any) (bool, error) {
 func (s *V2Store) ReleaseActiveRun(o kernel.OwnerID, scopeID string, runID kernel.RunID, at time.Time) (bool, error) {
 	sc := domain.NormalizeScopeID(scopeID)
 	var curHandedJSON string
-	err := s.q().QueryRow(`SELECT handed_edits_json FROM memory_state WHERE owner = ? AND scope_id = ? AND active_run_id = ?`,
+	err := s.q().QueryRow(`SELECT handed_edits_json FROM memory_state WHERE owner = ? AND scope_id = ? AND active_run_id = ?`+query.Pick(s.engine, " FOR UPDATE", ""),
 		string(o), sc, string(runID)).Scan(&curHandedJSON)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
@@ -416,11 +414,26 @@ WHERE owner = ? AND scope_id = ? AND tainted = ?`,
 	); err != nil {
 		return 0, wrap("reset tainted cursors", err)
 	}
+	if _, err := s.q().Exec(
+		`UPDATE memory_consolidation_progress SET max_thread_count = 0, phase2_not_before = 0, baseline = NULL, epoch = epoch + 1 WHERE owner = ?`,
+		string(o),
+	); err != nil {
+		return 0, wrap("reset legacy progress", err)
+	}
+	if _, err := s.q().Exec(`DELETE FROM memory_stage1_outputs WHERE owner = ?`, string(o)); err != nil {
+		return 0, wrap("clear stage1 outputs", err)
+	}
+	if _, err := s.q().Exec(`DELETE FROM memory_stage1_progress WHERE owner = ?`, string(o)); err != nil {
+		return 0, wrap("clear stage1 progress", err)
+	}
 	for _, stmt := range []string{
 		`DELETE FROM memory_card_stats WHERE owner = ? AND scope_id = ?`,
 		`DELETE FROM memory_card_read_dedup WHERE owner = ? AND scope_id = ?`,
 		`DELETE FROM memory_vectors WHERE owner = ? AND scope_id = ?`,
 		`DELETE FROM memory_migrated WHERE owner = ? AND scope_id = ?`,
+		`DELETE FROM memory_garden_state WHERE owner = ? AND scope_id = ?`,
+		`DELETE FROM memory_summary_publish_state WHERE owner = ? AND scope_id = ?`,
+		`DELETE FROM memory_epoch_anchors WHERE owner = ? AND scope_id = ?`,
 	} {
 		if _, err := s.q().Exec(stmt, string(o), sc); err != nil {
 			return 0, wrap("clear v2 scope tables", err)

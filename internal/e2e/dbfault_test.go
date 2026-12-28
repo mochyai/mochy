@@ -86,6 +86,47 @@ func expireMemoryWindow(t *testing.T, dsn string) {
 	seedPG(t, dsn, "UPDATE memory_cursors SET due_at = now() WHERE due_at IS NOT NULL")
 }
 
+// assertMemoryDrainConverged checks the 5 pre-rollback drain-freeze SQL
+// convergence predicates on PostgreSQL (all must equal 0 before stopping N).
+func assertMemoryDrainConverged(t *testing.T, dsn string) {
+	t.Helper()
+	db, err := pg.Open(t.Context(), dsn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	checks := []struct {
+		name string
+		sql  string
+	}{
+		{"active_reset_sweeps", `SELECT COUNT(*) FROM memory_reset_sweeps WHERE active = true`},
+		{"non_terminal_reset_work", `SELECT COUNT(*) FROM work_items WHERE kind IN ('memory.reset', 'memory.reset_sweep') AND state IN (1, 2, 3)`},
+		{"state_active_or_pending_publish", `SELECT COUNT(*) FROM memory_state WHERE active_run_id <> '' OR pending_publish_json NOT IN ('', '{}')`},
+		{"garden_active_run", `SELECT COUNT(*) FROM memory_garden_state WHERE active_run_id <> ''`},
+		{"pending_memory_entry_uploads", `SELECT COUNT(*) FROM files_objects WHERE use = 'entry' AND state = 'pending' AND (target = '.agents/memories' OR target LIKE '.agents/memories/%' OR '.agents/memories' LIKE target || '/%')`},
+	}
+	err = db.Read(t.Context(), func(_ context.Context, snap store.Snapshot) error {
+		q := query.Of(snap)
+		for _, c := range checks {
+			var n int64
+			if err := q.QueryRow(c.sql).Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				t.Errorf("drain-freeze predicate %s = %d, want 0", c.name, n)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // seedPG applies the fixture's statements in a single transaction.
 func seedPG(t *testing.T, dsn string, stmts ...string) {
 	t.Helper()

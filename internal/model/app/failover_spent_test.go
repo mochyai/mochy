@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 )
 
 var errOutsideModel = errors.New("failure outside the model call")
@@ -16,16 +14,15 @@ var errOutsideModel = errors.New("failure outside the model call")
 // failSecondCall fails the model's second call before it reaches the
 // candidate, as a wrapper does when its own work fails.
 type failSecondCall struct {
-	*adk.BaseChatModelAgentMiddleware
 	calls int
 }
 
-func (h *failSecondCall) WrapModel(_ context.Context, m einomodel.BaseChatModel, _ *adk.ModelContext) (einomodel.BaseChatModel, error) {
-	return &failingSecond{inner: m, h: h}, nil
+func (h *failSecondCall) wrap(m llm.BaseChatModel) llm.BaseChatModel {
+	return &failingSecond{inner: m, h: h}
 }
 
 type failingSecond struct {
-	inner einomodel.BaseChatModel
+	inner llm.BaseChatModel
 	h     *failSecondCall
 }
 
@@ -34,14 +31,14 @@ func (f *failingSecond) fail() bool {
 	return f.h.calls == 2
 }
 
-func (f *failingSecond) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (f *failingSecond) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	if f.fail() {
 		return nil, errOutsideModel
 	}
 	return f.inner.Generate(ctx, in, opts...)
 }
 
-func (f *failingSecond) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (f *failingSecond) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	if f.fail() {
 		return nil, errOutsideModel
 	}
@@ -63,7 +60,8 @@ func TestFailoverDecisionIsTakenOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			n := 0
-			_, err = agentRunWith(t, b, stream, &n, []*schema.Message{schema.UserMessage("hi")}, &failSecondCall{})
+			h := &failSecondCall{}
+			_, err = agentRunWith(t, b, stream, &n, []*llm.Message{llm.UserMessage("hi")}, h.wrap)
 			if !errors.Is(err, errOutsideModel) || n != 1 {
 				t.Fatalf("err = %v after %d failover models; want the outside failure after the one retry", err, n)
 			}

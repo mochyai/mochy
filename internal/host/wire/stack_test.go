@@ -37,7 +37,7 @@ func (sandbox) AttachTerminal(context.Context, execenv.Ref, execenv.TermSpec) (e
 	return nil, execenv.ErrNotFound
 }
 
-func catalogWith(exec map[hostdomain.SandboxProviderID]func(hostdomain.DeploymentPlan) (execenv.Provisioner, error)) app.ProviderCatalog {
+func catalogWith(exec map[hostdomain.SandboxProviderID]func(hostdomain.DeploymentPlan) (execenv.Driver, error)) app.ProviderCatalog {
 	return app.ProviderCatalog{Exec: exec, Blob: testBlobKinds}
 }
 
@@ -53,8 +53,10 @@ func testKeys(t *testing.T) Keys {
 func TestBuildStack(t *testing.T) {
 	t.Parallel()
 	var opened execenv.Ref
-	cat := catalogWith(map[hostdomain.SandboxProviderID]func(hostdomain.DeploymentPlan) (execenv.Provisioner, error){
-		hostdomain.SandboxDocker: func(hostdomain.DeploymentPlan) (execenv.Provisioner, error) { return sandbox{opened: &opened}, nil },
+	cat := catalogWith(map[hostdomain.SandboxProviderID]func(hostdomain.DeploymentPlan) (execenv.Driver, error){
+		hostdomain.SandboxDocker: func(hostdomain.DeploymentPlan) (execenv.Driver, error) {
+			return execenv.Driver{Provisioner: sandbox{opened: &opened}}, nil
+		},
 	})
 	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
 		ctx := context.Background()
@@ -119,9 +121,9 @@ var errFactory = errors.New("factory failed")
 // only, whatever else the catalog links.
 func TestNewExecRegistry(t *testing.T) {
 	t.Parallel()
-	type factory = func(hostdomain.DeploymentPlan) (execenv.Provisioner, error)
-	ok := func(hostdomain.DeploymentPlan) (execenv.Provisioner, error) {
-		return sandbox{opened: new(execenv.Ref)}, nil
+	type factory = func(hostdomain.DeploymentPlan) (execenv.Driver, error)
+	ok := func(hostdomain.DeploymentPlan) (execenv.Driver, error) {
+		return execenv.Driver{Provisioner: sandbox{opened: new(execenv.Ref)}}, nil
 	}
 	tests := []struct {
 		name    string
@@ -134,15 +136,17 @@ func TestNewExecRegistry(t *testing.T) {
 		{"sandbox not planned", map[hostdomain.SandboxProviderID]factory{"vm": ok}, "", nil, 1},
 		{"planned sandbox", map[hostdomain.SandboxProviderID]factory{"vm": ok, "other": ok}, "vm", nil, 2},
 		{"factory error", map[hostdomain.SandboxProviderID]factory{
-			"vm": func(hostdomain.DeploymentPlan) (execenv.Provisioner, error) { return nil, errFactory }}, "vm", errFactory, 0},
+			"vm": func(hostdomain.DeploymentPlan) (execenv.Driver, error) { return execenv.Driver{}, errFactory }}, "vm", errFactory, 0},
+		{"nil provisioner", map[hostdomain.SandboxProviderID]factory{
+			"vm": func(hostdomain.DeploymentPlan) (execenv.Driver, error) { return execenv.Driver{}, nil }}, "vm", nil, 0},
 		{"machine collides", map[hostdomain.SandboxProviderID]factory{envapp.MachineProvider: ok}, envapp.MachineProvider, nil, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, err := newExecRegistry(sandbox{opened: new(execenv.Ref)}, catalogWith(tt.exec), hostdomain.DeploymentPlan{Sandbox: tt.sandbox})
-			if tt.name == "machine collides" {
+			r, err := newExecRegistry(execenv.Driver{Provisioner: sandbox{opened: new(execenv.Ref)}}, catalogWith(tt.exec), hostdomain.DeploymentPlan{Sandbox: tt.sandbox})
+			if tt.name == "machine collides" || tt.name == "nil provisioner" {
 				if err == nil {
-					t.Fatal("a sandbox named machine was accepted")
+					t.Fatalf("%s was accepted", tt.name)
 				}
 				return
 			}

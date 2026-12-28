@@ -64,9 +64,10 @@ export function initVisualViewportFix(): (() => void) | undefined {
   // Animating the entire app height forces the rich conversation to lay out and
   // repaint every frame, and delayed rAF callbacks skip large parts of the motion.
   function animateChatResize(nextHeight: number) {
-    const composer = app!.querySelector<HTMLElement>('[data-keyboard-composer]')
-    const scroll = app!.querySelector<HTMLElement>('[data-keyboard-scroll]')
-    const content = app!.querySelector<HTMLElement>('[data-keyboard-content]')
+    if (!app) return false
+    const composer = app.querySelector<HTMLElement>('[data-keyboard-composer]')
+    const scroll = app.querySelector<HTMLElement>('[data-keyboard-scroll]')
+    const content = app.querySelector<HTMLElement>('[data-keyboard-content]')
     if (
       !composer ||
       !scroll ||
@@ -75,7 +76,7 @@ export function initVisualViewportFix(): (() => void) | undefined {
       composer.getBoundingClientRect().width === 0
     )
       return false
-    const backToBottom = app!.querySelector<HTMLElement>('[data-keyboard-bottom-button]')
+    const backToBottom = app.querySelector<HTMLElement>('[data-keyboard-bottom-button]')
     // A floating dock carries more than the composer (the activity row above it);
     // move it as one piece so nothing in it snaps ahead of the rest.
     const dock = composer.closest<HTMLElement>('[data-keyboard-dock]') ?? composer
@@ -92,7 +93,7 @@ export function initVisualViewportFix(): (() => void) | undefined {
     elements.forEach((element, index) =>
       followLayout(
         element,
-        element.getBoundingClientRect().top - positions[index]!,
+        element.getBoundingClientRect().top - (positions[index] ?? 0),
         painted.get(element)
       )
     )

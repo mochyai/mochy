@@ -93,9 +93,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, PencilLine } from '@/shared/icons'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
-import PillToggle from '@/components/chat/PillToggle.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
+import PillToggle from '@/shared/ui/PillToggle.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import {
   bindingKey,
   channelIdProblem,
@@ -191,7 +191,8 @@ const idProblem = computed(() =>
 )
 
 const save = async () => {
-  const b = props.binding!
+  const b = props.binding
+  if (!b) return
   error.value = ''
   busy.value = true
   try {
@@ -211,7 +212,8 @@ const save = async () => {
 }
 
 const remove = async () => {
-  const b = props.binding!
+  const b = props.binding
+  if (!b) return
   const key = bindingKey(b)
   const parts = [
     b.modelId

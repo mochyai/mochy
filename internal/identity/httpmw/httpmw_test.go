@@ -12,8 +12,8 @@ import (
 	"github.com/mochyai/mochy/internal/identity/app"
 	"github.com/mochyai/mochy/internal/identity/domain"
 	"github.com/mochyai/mochy/internal/identity/httpmw"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 var start = time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)

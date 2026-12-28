@@ -300,7 +300,7 @@ func TestUntargetedSwitchDuringPathFailureSkipsMachineSiblings(t *testing.T) {
 			e := newBindEnv(t, "a", "b", "c", "d")
 			e.warm("a")
 			e.onMachine("m1", "a", "b")
-			e.router.opts.backoff = func(int) time.Duration { return time.Hour }
+			e.router.opts.Backoff = func(int) time.Duration { return time.Hour }
 			e.sender.script["c"] = failing(domain.MaxRetries+1, 503, overloaded)
 			switched := false
 			log := &noticeLog{onRetry: func(r Retry) {
@@ -527,7 +527,7 @@ func TestRecoveredMachineUpstreamFailureClearsPathMemory(t *testing.T) {
 		e := newBindEnv(t, "a", "b", "c")
 		e.warm("a")
 		e.onMachine("m1", "a", "b")
-		e.router.opts.backoff = func(int) time.Duration { return time.Hour }
+		e.router.opts.Backoff = func(int) time.Duration { return time.Hour }
 		lost := &egress.Error{Kind: egress.KindInterrupted, MaybeSent: true, Reason: egress.ReasonExecutorLost}
 		e.sender.script["a"] = []reply{{sendErr: lost}, {status: 503, body: []string{overloaded}}}
 		switched := false

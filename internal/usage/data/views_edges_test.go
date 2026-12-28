@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	"github.com/mochyai/mochy/internal/usage/app"
 	usagedata "github.com/mochyai/mochy/internal/usage/data"
 	"github.com/mochyai/mochy/internal/usage/domain"

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	filesapp "github.com/mochyai/mochy/internal/files/app"
+	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg"
@@ -17,12 +20,19 @@ import (
 	"github.com/mochyai/mochy/internal/tool"
 )
 
+type decodedInlineImage struct {
+	partIdx int
+	data    []byte
+	mime    string
+}
+
 // inputMessage is m as admission takes it. sent is the user message as the
 // client sent it, which admission hashes; stored has each inline image
 // stored through Files.PutImage and named by its key, or, when the store
 // fails, its normalized base64 kept inline. Without an inline image to
-// store the two are one message. A part other than text or an image is
-// refused here, before any image is stored.
+// store the two are one message. Every inline image is decoded and validated
+// once up front before any blob is written, avoiding leaked blobs on invalid
+// payloads and redundant base64 decodes.
 func (h *handler) inputMessage(ctx context.Context, owner kernel.OwnerID, m messageJSON, allowFiles bool) (sent, stored *msg.Message, err error) {
 	parts := m.Parts
 	switch {
@@ -35,22 +45,73 @@ func (h *handler) inputMessage(ctx context.Context, owner kernel.OwnerID, m mess
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := domain.CheckImages(inputs); err != nil {
+	var decoded []decodedInlineImage
+	if inline {
+		decoded, err = decodeAndValidateInlineImages(parts, inputs)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else if _, err := domain.CheckImages(inputs); err != nil {
 		return nil, nil, err
 	}
 	if sent, err = msg.UserInput(parts); err != nil || !inline || h.files == nil {
 		return sent, sent, err
 	}
 	storedParts := slices.Clone(parts)
-	for i, p := range storedParts {
-		if img, ok := p.(wire.Image); ok && img.Data != "" {
-			if storedParts[i], err = h.storeImage(ctx, owner, img); err != nil {
-				return nil, nil, err
-			}
-		}
+	for _, img := range decoded {
+		storedParts[img.partIdx] = h.storeDecodedImage(ctx, owner, img.data, img.mime)
 	}
 	stored, err = msg.UserInput(storedParts)
 	return sent, stored, err
+}
+
+// decodeAndValidateInlineImages enforces admission image limits (count, per-image
+// bytes, total bytes, MIME) and probes every inline image payload in a single
+// base64 decode pass before any blob write occurs.
+func decodeAndValidateInlineImages(parts wire.Parts, inputs []domain.ImageInput) ([]decodedInlineImage, error) {
+	if len(inputs) > domain.MaxImages {
+		return nil, fmt.Errorf("%w: max %d", domain.ErrImageTooMany, domain.MaxImages)
+	}
+	// Validate non-binary image parts (keys, quotes) via CheckImages semantics.
+	var nonBinary []domain.ImageInput
+	for _, in := range inputs {
+		if in.Source != domain.ImageBinary {
+			nonBinary = append(nonBinary, in)
+		}
+	}
+	if _, err := domain.CheckImages(nonBinary); err != nil {
+		return nil, err
+	}
+	var out []decodedInlineImage
+	total := 0
+	for i, p := range parts {
+		img, ok := p.(wire.Image)
+		if !ok || img.Data == "" {
+			continue
+		}
+		data, mime, err := domain.DecodeImage(img.Data, img.Mime)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > domain.MaxImageBytes {
+			return nil, fmt.Errorf("%w: max %d bytes", domain.ErrImageTooLarge, domain.MaxImageBytes)
+		}
+		if total += len(data); total > domain.MaxImageTotalBytes {
+			return nil, fmt.Errorf("%w: max %d bytes", domain.ErrImageTotalTooLarge, domain.MaxImageTotalBytes)
+		}
+		if _, err := filesapp.ProbeImageBytes(data); err != nil {
+			switch {
+			case errors.Is(err, filesdomain.ErrImagePixelsTooLarge):
+				return nil, fmt.Errorf("%w: %w", domain.ErrImagePixelsTooLarge, err)
+			case errors.Is(err, filesdomain.ErrImageDecode), errors.Is(err, filesdomain.ErrMediaUnsupported):
+				return nil, fmt.Errorf("%w: %w", domain.ErrImageCorrupt, err)
+			default:
+				return nil, err
+			}
+		}
+		out = append(out, decodedInlineImage{partIdx: i, data: data, mime: mime})
+	}
+	return out, nil
 }
 
 // checkParts checks that parts hold only text and images, each image naming
@@ -115,19 +176,15 @@ func imageInput(p wire.Image) (domain.ImageInput, error) {
 	return domain.ImageInput{}, fmt.Errorf("%w: image part without key or data", app.ErrUnsupportedContent)
 }
 
-// storeImage names an inline image by the key Files.PutImage stores it
-// under; when the store fails, its normalized base64 stays inline.
-func (h *handler) storeImage(ctx context.Context, owner kernel.OwnerID, img wire.Image) (wire.Image, error) {
-	data, mime, err := domain.DecodeImage(img.Data, img.Mime)
-	if err != nil {
-		return wire.Image{}, err
-	}
+// storeDecodedImage writes an already-decoded and validated inline image to
+// Files.PutImage; when the store fails, its normalized base64 stays inline.
+func (h *handler) storeDecodedImage(ctx context.Context, owner kernel.OwnerID, data []byte, mime string) wire.Image {
 	key, err := h.files.PutImage(ctx, owner, mime, bytes.NewReader(data))
 	if err != nil {
 		h.log.WarnContext(ctx, "run/httpapi: image store failed, keeping base64", "err", err)
-		return wire.Image{Mime: mime, Data: base64.StdEncoding.EncodeToString(data)}, nil
+		return wire.Image{Mime: mime, Data: base64.StdEncoding.EncodeToString(data)}
 	}
-	return wire.Image{Key: key, Mime: mime}, nil
+	return wire.Image{Key: key, Mime: mime}
 }
 
 // prepareAgent clones sel and normalizes its model references (key/name -> ID)

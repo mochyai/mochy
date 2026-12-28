@@ -5,26 +5,26 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/runevent"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func TestContentTimingSurvivesRecovery(t *testing.T) {
 	t.Parallel()
 	clk := logicalclock.New(time.Unix(1000, 0))
 	a, events := streamed(t, clk)
-	a.chunk(&schema.Message{Role: schema.Assistant, ReasoningContent: "thinking"})
+	a.chunk(&llm.Message{Role: llm.Assistant, ReasoningContent: "thinking"})
 	start := clk.Now().UnixMilli()
 	clk.AdvanceTo(clk.Now().Add(8 * time.Minute))
-	a.chunk(&schema.Message{Role: schema.Assistant, Content: "answer"})
+	a.chunk(&llm.Message{Role: llm.Assistant, Content: "answer"})
 	end := clk.Now().UnixMilli()
 	clk.AdvanceTo(clk.Now().Add(time.Second))
-	a.chunk(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "read"}}}})
+	a.chunk(&llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "read"}}}})
 	callAt := clk.Now().UnixMilli()
 	clk.AdvanceTo(clk.Now().Add(20 * time.Minute))
-	a.chunk(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Arguments: "{}"}}}})
+	a.chunk(&llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Arguments: "{}"}}}})
 	a.emit(runevent.NewToolCallResult("result", "c1", "done"))
 	timing := a.stream.timing
 	if timing.Body.Start != start || timing.Body.End != end || timing.Tools["c1"].Start != callAt {
@@ -40,7 +40,7 @@ func TestContentTimingSurvivesRecovery(t *testing.T) {
 		t.Fatalf("recovery timing %+v, want %+v", recovered.timing, timing)
 	}
 	// Persistence conversion must retain timing without putting it in model extras.
-	n, err := msg.ToWire(nil, msg.Node{Meta: msg.NodeMeta{Timing: timing}, Msg: schema.AssistantMessage("answer", nil)})
+	n, err := msg.ToWire(nil, msg.Node{Meta: msg.NodeMeta{Timing: timing}, Msg: llm.AssistantMessage("answer", nil)})
 	if err != nil {
 		t.Fatal(err)
 	}

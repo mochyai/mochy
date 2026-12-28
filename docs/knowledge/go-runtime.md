@@ -31,14 +31,14 @@ net/http、transport、panic、测试环境相关的事实。路径相对仓库�
 
 - 事实：handler 里 `panic(http.ErrAbortHandler)` 是中止响应的标准做法，`net/http` 的 Server 会静默接住它。但测试里直接调 `router.ServeHTTP` 时，外面没有 Server，这个 panic 会一路冒到测试进程。
 - 后果：测试偶发整个进程 panic：`net/http: abort Handler`。
-- 我们的处理：SSE 流用它中止连接（`run/sse/sse.go`、`host/compat/stream/serve.go`）；直接调 ServeHTTP 的测试自己 recover 并检查是不是 `http.ErrAbortHandler`（如 `host/compat/stream/resume_test.go`）。
+- 我们的处理：SSE 流用它中止连接（`run/sse/sse.go`）；直接调 handler 的测试自己 recover 并检查是不是 `http.ErrAbortHandler`（如 `run/sse/sse_test.go`）。
 - 适用：Go 所有版本。
 
 ### 部分客户端网络会扣住 SSE 的最后一帧
 
 - 事实：部分客户端的网络路径（观察到的是部分 iPhone 网络）会把 SSE 响应的上一帧扣住，直到下一次写入才放行，最坏扣 30 秒。Mac 上的 Chrome 没有这个现象。
 - 后果：流的最后几个字、结束事件迟迟不到，看起来像后端卡住。
-- 我们的处理：从第一帧起，不管有没有内容，每 2 秒写一个注释帧 `: keepalive`（`run/sse/sse.go` 的 `Keepalive`）。偏好设置流用 15 秒（`host/compat/prefs/stream.go`）。
+- 我们的处理：从第一帧起，不管有没有内容，每 2 秒写一个注释帧 `: keepalive`（`httpkit/sse.go` 的 `Keepalive`，由 `run/sse/sse.go` 与 `activity/sse/sse.go` 共用）。
 - 适用：2026-10 线上录制统计。
 
 ## 第三方库
@@ -47,7 +47,7 @@ net/http、transport、panic、测试环境相关的事实。路径相对仓库�
 
 - 事实：sonic 的解析器放在 `sync.Pool` 里，每个约 2MB，靠 GC 的 victim 缓存多活一轮，看起来像一次性涨了 20MB。sonic 只在 `!go1.27` 的构建条件下编译。另外，进程 RSS 里约 40MB 是二进制本身的文件页。
 - 后果：拿 RSS 或者一次 heap profile 判断内存增长，会把这两项误判成泄漏。
-- 我们的处理：没有代码处理。sonic 是 eino 带进来的间接依赖（`go.mod`）。判断内存增长时排除这两项。
+- 我们的处理：没有代码处理。sonic 曾是 eino 带进来的间接依赖，改用纯标准库 `internal/llm` 后已从 `go.mod` 移除；若排查历史 profile 或重新引入时，判断内存增长须排除这两项。
 - 适用：sonic v1.15，2026-10 heap profile 实测。
 
 ### 小文件密集的存储先耗尽 inode

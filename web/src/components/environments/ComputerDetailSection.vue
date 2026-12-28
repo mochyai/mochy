@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { ChevronLeft, MoreVertical, Pencil, Trash2 } from '@/shared/icons'
+import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
 import DeviceOsTag from '@/features/machines/components/DeviceOsTag.vue'
 import type { UserMachine } from '@/features/machines/types'
 import { formatLastSeen } from './envDisplay'
@@ -23,8 +24,19 @@ const emit = defineEmits<{
 }>()
 
 const menuOpen = ref(false)
+const menuTriggerId = useId()
+const menuTriggerRef = ref<HTMLButtonElement | null>(null)
+const menuRef = ref<HTMLElement | null>(null)
 const closeMenu = () => {
   menuOpen.value = false
+}
+
+watch(menuOpen, (open) => {
+  if (open) void nextTick(() => focusFirstMenuItem(menuRef.value))
+})
+
+const onMenuKeydown = (event: KeyboardEvent) => {
+  handleMenuKeydown(event, closeMenu, () => menuTriggerRef.value?.focus({ preventScroll: true }))
 }
 const setDefault = () => {
   closeMenu()
@@ -98,9 +110,12 @@ const deviceInfo = computed(() => {
         设为默认电脑
       </button>
       <button
+        :id="menuTriggerId"
+        ref="menuTriggerRef"
         type="button"
         class="grid h-11 w-11 md:h-8 md:w-8 shrink-0 place-items-center rounded-md bg-fill-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
         aria-label="设备更多操作"
+        aria-haspopup="menu"
         :aria-expanded="menuOpen"
         @click="menuOpen = !menuOpen"
       >
@@ -108,8 +123,11 @@ const deviceInfo = computed(() => {
       </button>
       <div
         v-if="menuOpen"
+        ref="menuRef"
         class="workspace-popover absolute right-0 top-full z-30 mt-1.5 min-w-40 rounded-lg p-1"
         role="menu"
+        :aria-labelledby="menuTriggerId"
+        @keydown="onMenuKeydown"
       >
         <button
           v-if="!isDefault && mobile"

@@ -32,7 +32,7 @@ function openLink(text: string) {
   const line = before.slice(before.lastIndexOf('\n') + 1)
   const inCode = (line.match(/`/g)?.length ?? 0) % 2 === 1
   if (inFence || inCode) return undefined
-  if (link) return { before, image: !!link[1], text: link[2]!, close: ')' }
+  if (link) return { before, image: !!link[1], text: link[2] ?? '', close: ')' }
   return { before, image: true, text: match[1] ?? '', close: ref ? ']' : undefined }
 }
 
@@ -57,7 +57,8 @@ export function heldLinkDestination(shown: string, queued: readonly string[]): n
   const close = link.close ?? (opened === '(' ? ')' : opened === '[' ? ']' : undefined)
   if (!close) return 0
   for (let i = opened ? 1 : 0; i < queued.length; i++) {
-    const char = queued[i]!
+    const char = queued[i]
+    if (char === undefined) continue
     if (char === close) return i + 1
     if (/\s/.test(char)) return i
   }

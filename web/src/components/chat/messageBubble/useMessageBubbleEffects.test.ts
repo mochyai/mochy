@@ -1,4 +1,3 @@
-/* eslint-disable vue/one-component-per-file -- Independent regression test harnesses. */
 import { mount } from '@vue/test-utils'
 import { computed, defineComponent, h, nextTick, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'

@@ -20,14 +20,15 @@ const (
 
 // Object is one immutable unit of content backed by one blob.
 type Object struct {
-	owner     kernel.OwnerID
-	id        ObjectID
-	use       Use
-	decl      Declared
-	target    Path
-	state     ObjectState
-	expiresAt time.Time
-	key       string // set for a named attachment only
+	owner      kernel.OwnerID
+	id         ObjectID
+	use        Use
+	decl       Declared
+	target     Path
+	state      ObjectState
+	expiresAt  time.Time
+	key        string // set for a named attachment only
+	boundEpoch *int64 // optional namespace gate epoch captured at initiation
 }
 
 // ObjectSnapshot is the persisted form of an Object.
@@ -42,18 +43,31 @@ type ObjectSnapshot struct {
 	// Key is the blob key of a named attachment, empty when the key
 	// follows from the ID.
 	Key string
+	// BoundEpoch is the optional namespace gate epoch stamped at initiation.
+	// Nil means unstamped (pre-upgrade row or ungated target).
+	BoundEpoch *int64
 }
 
 // RestoreObject rebuilds an Object read back from storage.
 func RestoreObject(s ObjectSnapshot) Object {
+	var be *int64
+	if s.BoundEpoch != nil {
+		v := *s.BoundEpoch
+		be = &v
+	}
 	return Object{owner: s.Owner, id: s.ID, use: s.Use, decl: s.Declared, target: s.Target,
-		state: s.State, expiresAt: s.ExpiresAt, key: s.Key}
+		state: s.State, expiresAt: s.ExpiresAt, key: s.Key, boundEpoch: be}
 }
 
 // Snapshot returns the persisted form.
 func (o Object) Snapshot() ObjectSnapshot {
+	var be *int64
+	if o.boundEpoch != nil {
+		v := *o.boundEpoch
+		be = &v
+	}
 	return ObjectSnapshot{Owner: o.owner, ID: o.id, Use: o.use, Declared: o.decl, Target: o.target,
-		State: o.state, ExpiresAt: o.expiresAt, Key: o.key}
+		State: o.state, ExpiresAt: o.expiresAt, Key: o.key, BoundEpoch: be}
 }
 
 // NewPending creates an object waiting for its bytes. target is required
@@ -85,6 +99,22 @@ func (o Object) Use() Use              { return o.use }
 func (o Object) Declared() Declared    { return o.decl }
 func (o Object) Target() Path          { return o.target }
 func (o Object) State() ObjectState    { return o.state }
+
+// BoundEpoch returns the optional namespace gate epoch stamped at initiation.
+func (o Object) BoundEpoch() *int64 {
+	if o.boundEpoch == nil {
+		return nil
+	}
+	v := *o.boundEpoch
+	return &v
+}
+
+// WithBoundEpoch returns a copy of o stamped with epoch.
+func (o Object) WithBoundEpoch(epoch int64) Object {
+	v := epoch
+	o.boundEpoch = &v
+	return o
+}
 
 // Unmeasured is an attachment created without a size or digest: the client
 // uploads to a staging key and the server measures the bytes on first use.

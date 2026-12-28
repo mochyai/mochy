@@ -1,8 +1,8 @@
-// Package archtest enforces the five dependency rules of arch-round2 3.2,
-// the layer table's coverage, and the typed rules on who implements whose
-// interfaces (implements_test.go) over the whole module; 05-layout section
-// 2 points here instead of keeping a whitelist. It holds only _test.go files, so
-// nothing can import it.
+// Package archtest enforces the dependency rules, the layer table's coverage,
+// and the typed rules on who implements whose interfaces (implements_test.go)
+// over the whole module; docs/principles.md and internal/testkit/layers/layers.go
+// are the single source of truth. It holds only _test.go files, so nothing can
+// import it.
 package archtest
 
 import (
@@ -35,6 +35,25 @@ func TestArchitecture(t *testing.T) {
 	for _, d := range sortedKeys(unlayered) {
 		if !slices.ContainsFunc(sortedKeys(m.pkgs), func(p string) bool { return top(p) == d }) {
 			t.Errorf("unlayered: %s holds no package any more; remove the entry", d)
+		}
+	}
+	for _, prefix := range testOnlyPrefixes {
+		if !slices.ContainsFunc(sortedKeys(m.pkgs), func(p string) bool { return hasPrefixPath(p, prefix) }) {
+			t.Errorf("testOnlyPrefixes: %s matches no package any more; remove the entry", prefix)
+		}
+	}
+}
+
+func TestTestOnlyMatchesExactPrefixes(t *testing.T) {
+	t.Parallel()
+	for _, p := range []string{"store/storetest", "store/storetest/matrix", "testkit/layers", "execenv/fake", "tools/app/apptest"} {
+		if !testOnly(p) {
+			t.Errorf("testOnly(%q) = false, want true", p)
+		}
+	}
+	for _, p := range []string{"run/latest", "model/attest", "conversation/contest", "blob/blobtestextra"} {
+		if testOnly(p) {
+			t.Errorf("testOnly(%q) = true, want false", p)
 		}
 	}
 }

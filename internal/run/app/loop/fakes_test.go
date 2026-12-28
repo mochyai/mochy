@@ -6,10 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -20,14 +17,14 @@ import (
 // turn is one scripted model response. hook runs when the turn is served.
 type turn struct {
 	text  string
-	calls []schema.ToolCall
+	calls []llm.ToolCall
 	stop  string
 	err   error
 	hook  func()
 	// block streams text, then holds the stream open until ctx ends.
 	block bool
 	// raw, when set, is streamed as is; Generate returns their concat.
-	raw []*schema.Message
+	raw []*llm.Message
 	// streamErr ends the stream with this error after the chunks.
 	streamErr error
 	// pace, when set, runs before raw frame i is delivered (a test clock
@@ -39,8 +36,8 @@ type turn struct {
 	routeClear *modeldomain.RouteState
 }
 
-func call(id, name, args string) schema.ToolCall {
-	return schema.ToolCall{ID: id, Type: "function", Function: schema.FunctionCall{Name: name, Arguments: args}}
+func call(id, name, args string) llm.ToolCall {
+	return llm.ToolCall{ID: id, Type: "function", Function: llm.FunctionCall{Name: name, Arguments: args}}
 }
 
 var errScriptDone = errors.New("fake model: script exhausted")
@@ -50,8 +47,8 @@ var errScriptDone = errors.New("fake model: script exhausted")
 type fakeModel struct {
 	mu             sync.Mutex
 	turns          []turn
-	inputs         [][]*schema.Message
-	toolSeq        [][]*schema.ToolInfo
+	inputs         [][]*llm.Message
+	toolSeq        [][]*llm.ToolInfo
 	pendingSalvage *modelapp.Salvage
 	pendingClear   *modeldomain.RouteState
 }
@@ -72,9 +69,9 @@ func (m *fakeModel) takeRouteClear() *modeldomain.RouteState {
 	return r
 }
 
-func (m *fakeModel) next(in []*schema.Message, tools []*schema.ToolInfo) (turn, error) {
+func (m *fakeModel) next(in []*llm.Message, tools []*llm.ToolInfo) (turn, error) {
 	m.mu.Lock()
-	m.inputs = append(m.inputs, append([]*schema.Message(nil), in...))
+	m.inputs = append(m.inputs, append([]*llm.Message(nil), in...))
 	m.toolSeq = append(m.toolSeq, slices.Clone(tools))
 	m.pendingSalvage = nil
 	m.pendingClear = nil
@@ -99,61 +96,61 @@ func (m *fakeModel) calls() int {
 	return len(m.inputs)
 }
 
-func (m *fakeModel) input(i int) []*schema.Message {
+func (m *fakeModel) input(i int) []*llm.Message {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.inputs[i]
 }
 
-func (m *fakeModel) toolsAt(i int) []*schema.ToolInfo {
+func (m *fakeModel) toolsAt(i int) []*llm.ToolInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.toolSeq[i]
 }
 
-func (m *fakeModel) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (m *fakeModel) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	return m.generateWith(ctx, in, toolsFromOpts(nil, opts), opts...)
 }
 
-func (m *fakeModel) generateWith(_ context.Context, in []*schema.Message, tools []*schema.ToolInfo, _ ...einomodel.Option) (*schema.Message, error) {
+func (m *fakeModel) generateWith(_ context.Context, in []*llm.Message, tools []*llm.ToolInfo, _ ...llm.ModelOption) (*llm.Message, error) {
 	t, err := m.next(in, tools)
 	if err != nil {
 		return nil, err
 	}
 	if t.raw != nil {
-		return schema.ConcatMessages(t.raw)
+		return llm.ConcatMessages(t.raw)
 	}
-	out := schema.AssistantMessage(t.text, t.calls)
-	out.ResponseMeta = &schema.ResponseMeta{FinishReason: t.stop}
+	out := llm.AssistantMessage(t.text, t.calls)
+	out.ResponseMeta = &llm.ResponseMeta{FinishReason: t.stop}
 	return out, nil
 }
 
 // Stream sends the text in two chunks, then one chunk per call, then the
 // finish reason.
-func (m *fakeModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (m *fakeModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	return m.streamWith(ctx, in, toolsFromOpts(nil, opts), opts...)
 }
 
-func toolsFromOpts(bound []*schema.ToolInfo, opts []einomodel.Option) []*schema.ToolInfo {
-	if co := einomodel.GetCommonOptions(nil, opts...); co != nil && len(co.Tools) > 0 {
+func toolsFromOpts(bound []*llm.ToolInfo, opts []llm.ModelOption) []*llm.ToolInfo {
+	if co := llm.GetCommonOptions(nil, opts...); co != nil && len(co.Tools) > 0 {
 		return co.Tools
 	}
 	return bound
 }
 
-func (m *fakeModel) streamWith(ctx context.Context, in []*schema.Message, tools []*schema.ToolInfo, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (m *fakeModel) streamWith(ctx context.Context, in []*llm.Message, tools []*llm.ToolInfo, _ ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	t, err := m.next(in, tools)
 	if err != nil {
 		return nil, err
 	}
 	if t.raw != nil && t.streamErr == nil {
-		return paced(schema.StreamReaderFromArray(t.raw), t.pace), nil
+		return paced(llm.StreamReaderFromArray(t.raw), t.pace), nil
 	}
 	if t.block {
-		r, w := schema.Pipe[*schema.Message](1)
+		r, w := llm.Pipe[*llm.Message](1)
 		go func() {
 			defer w.Close()
-			w.Send(schema.AssistantMessage(t.text, nil), nil)
+			w.Send(llm.AssistantMessage(t.text, nil), nil)
 			<-ctx.Done()
 			w.Send(nil, ctx.Err())
 		}()
@@ -162,14 +159,14 @@ func (m *fakeModel) streamWith(ctx context.Context, in []*schema.Message, tools 
 	chunks := slices.Clone(t.raw)
 	if t.text != "" {
 		h := len(t.text) / 2
-		chunks = append(chunks, schema.AssistantMessage(t.text[:h], nil), schema.AssistantMessage(t.text[h:], nil))
+		chunks = append(chunks, llm.AssistantMessage(t.text[:h], nil), llm.AssistantMessage(t.text[h:], nil))
 	}
 	for i, c := range t.calls {
 		c.Index = &i
-		chunks = append(chunks, schema.AssistantMessage("", []schema.ToolCall{c}))
+		chunks = append(chunks, llm.AssistantMessage("", []llm.ToolCall{c}))
 	}
 	if t.streamErr != nil {
-		r, w := schema.Pipe[*schema.Message](len(chunks) + 1)
+		r, w := llm.Pipe[*llm.Message](len(chunks) + 1)
 		go func() {
 			defer w.Close()
 			for _, c := range chunks {
@@ -179,42 +176,42 @@ func (m *fakeModel) streamWith(ctx context.Context, in []*schema.Message, tools 
 		}()
 		return paced(r, t.pace), nil
 	}
-	last := schema.AssistantMessage("", nil)
-	last.ResponseMeta = &schema.ResponseMeta{FinishReason: t.stop, Usage: &schema.TokenUsage{PromptTokens: 10}}
-	return schema.StreamReaderFromArray(append(chunks, last)), nil
+	last := llm.AssistantMessage("", nil)
+	last.ResponseMeta = &llm.ResponseMeta{FinishReason: t.stop, Usage: &llm.TokenUsage{PromptTokens: 10}}
+	return llm.StreamReaderFromArray(append(chunks, last)), nil
 }
 
 // paced runs pace before each frame reaches the reader.
-func paced(sr *schema.StreamReader[*schema.Message], pace func(int)) *schema.StreamReader[*schema.Message] {
+func paced(sr *llm.StreamReader[*llm.Message], pace func(int)) *llm.StreamReader[*llm.Message] {
 	if pace == nil {
 		return sr
 	}
 	i := 0
-	return schema.StreamReaderWithConvert(sr, func(c *schema.Message) (*schema.Message, error) {
+	return llm.StreamReaderWithConvert(sr, func(c *llm.Message) (*llm.Message, error) {
 		pace(i)
 		i++
 		return c, nil
 	})
 }
 
-func (m *fakeModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (m *fakeModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return &boundFakeModel{fakeModel: m, tools: slices.Clone(tools)}, nil
 }
 
 type boundFakeModel struct {
 	*fakeModel
-	tools []*schema.ToolInfo
+	tools []*llm.ToolInfo
 }
 
-func (b *boundFakeModel) Generate(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+func (b *boundFakeModel) Generate(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.Message, error) {
 	return b.generateWith(ctx, in, toolsFromOpts(b.tools, opts), opts...)
 }
 
-func (b *boundFakeModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (b *boundFakeModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (*llm.StreamReader[*llm.Message], error) {
 	return b.streamWith(ctx, in, toolsFromOpts(b.tools, opts), opts...)
 }
 
-func (b *boundFakeModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (b *boundFakeModel) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	return &boundFakeModel{fakeModel: b.fakeModel, tools: slices.Clone(tools)}, nil
 }
 
@@ -225,11 +222,11 @@ type fakeTool struct {
 	traits tool.Traits
 }
 
-func (f fakeTool) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: f.name, Desc: f.name}, nil
+func (f fakeTool) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: f.name, Desc: f.name}, nil
 }
 
-func (f fakeTool) InvokableRun(context.Context, string, ...einotool.Option) (string, error) {
+func (f fakeTool) InvokableRun(context.Context, string, ...llm.ToolOption) (string, error) {
 	return "", errors.New("fake tool: run through Exec only")
 }
 

@@ -8,11 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
-
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -20,12 +18,12 @@ import (
 	"github.com/mochyai/mochy/internal/runevent"
 )
 
-func imageChunk(text string) *schema.Message {
+func imageChunk(text string) *llm.Message {
 	data := "AAAA"
-	return &schema.Message{Role: schema.Assistant, Content: text, AssistantGenMultiContent: []schema.MessageOutputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: text},
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{
-			MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}},
+	return &llm.Message{Role: llm.Assistant, Content: text, AssistantGenMultiContent: []llm.MessageOutputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: text},
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageOutputImage{
+			MessagePartCommon: llm.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}},
 	}}
 }
 
@@ -39,14 +37,14 @@ func TestImageReplyTextOnce(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		for _, c := range []struct {
 			name  string
-			chunk *schema.Message
+			chunk *llm.Message
 		}{
 			{"content and part", imageChunk("a red circle")},
-			{"part only", func() *schema.Message { m := imageChunk("a red circle"); m.Content = ""; return m }()},
+			{"part only", func() *llm.Message { m := imageChunk("a red circle"); m.Content = ""; return m }()},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t, turn{raw: []*schema.Message{c.chunk}})
+				h := newHarness(t, turn{raw: []*llm.Message{c.chunk}})
 				h.mustDrive(app.Ended)
 				if got := texts(h); got != "a red circle" {
 					t.Fatalf("text = %q", got)
@@ -130,8 +128,8 @@ type retryingModel struct {
 	spec *modelapp.CallSpec
 }
 
-func (m *retryingModel) Stream(ctx context.Context, in []*schema.Message, opts ...einomodel.Option) (
-	*schema.StreamReader[*schema.Message], error) {
+func (m *retryingModel) Stream(ctx context.Context, in []*llm.Message, opts ...llm.ModelOption) (
+	*llm.StreamReader[*llm.Message], error) {
 	a := domain.ChannelRef{ID: "a", Upstream: "up-a", Key: "ka", Name: "渠道 A"}
 	b := domain.ChannelRef{ID: "b", Upstream: "up-b", Key: "kb", Name: "渠道 B"}
 	cause := &modelapp.CallError{Class: domain.FailUnavailable, Status: 503, Err: errors.New("503 upstream overloaded")}

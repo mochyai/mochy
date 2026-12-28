@@ -1,4 +1,10 @@
-import { springDuration, springProgress, springVelocity, type Spring } from './spring'
+import {
+  prefersReducedMotion,
+  springDuration,
+  springProgress,
+  springVelocity,
+  type Spring,
+} from './spring'
 import { MOTION, type MotionName } from './tokens'
 
 /** Pixel lengths by name (width, height, marginTop, ...). */
@@ -125,6 +131,15 @@ export function springDriver(
     to(target, start) {
       const now = state()
       if (start) now.at = course ? { ...start, ...now.at } : { ...now.at, ...start }
+      if (prefersReducedMotion()) {
+        course = undefined
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        frame = undefined
+        at = { ...now.at, ...target }
+        write(at)
+        options.onRest?.()
+        return
+      }
       const tracks: Record<string, Track> = {}
       let duration = 0
       const farthest = Math.max(

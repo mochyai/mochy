@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/data/protocol"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -95,12 +95,19 @@ func TestChatGenerateCalls(t *testing.T) {
 	}
 }
 
-// A streamed request asks for the stream and its usage, as the SDK sends
-// stream; a non-streamed one keeps the channel's own stream param.
+// A streamed request asks for the stream and its usage, and channel Params
+// cannot overwrite protocol-managed fields such as stream, model, messages,
+// tools, tool_choice, or stream_options.
 func TestChatStreamFlag(t *testing.T) {
 	t.Parallel()
+	for _, k := range []string{"model", "messages", "tools", "tool_choice", "stream", "stream_options"} {
+		if _, err := (protocol.Models{}).New(t.Context(), domain.FormatOpenAI,
+			app.ModelConfig{Upstream: "m", Params: domain.DialectParams{k: "x"}}, nil); err == nil {
+			t.Fatalf("chat param %q was not refused", k)
+		}
+	}
 	up := newNative(t, chatSSE(`{"id":"r","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`, "[DONE]"))
-	cfg := app.ModelConfig{Upstream: "m", Params: domain.DialectParams{"stream": "false"}}
+	cfg := app.ModelConfig{Upstream: "m"}
 	if _, err := call(t, up.attempt(domain.FormatOpenAI, cfg), true, hi()); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +120,7 @@ func TestChatStreamFlag(t *testing.T) {
 	if _, err := call(t, up.attempt(domain.FormatOpenAI, cfg), false, hi()); err != nil {
 		t.Fatal(err)
 	}
-	if req := up.requests()[0]; req.Body["stream"] != "false" || req.Body["stream_options"] != nil {
+	if req := up.requests()[0]; req.Body["stream"] != nil || req.Body["stream_options"] != nil {
 		t.Fatalf("generate request %s", req.Raw)
 	}
 }
@@ -123,12 +130,12 @@ func TestChatStreamFlag(t *testing.T) {
 func TestChatHistoryShapes(t *testing.T) {
 	t.Parallel()
 	idx := 4
-	msgs := []*schema.Message{
-		{Role: schema.System},
-		{Role: schema.User, Content: "hi"},
-		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: &idx, ID: "c1", Function: schema.FunctionCall{Name: "read"}}}},
-		{Role: schema.Tool, ToolCallID: "c1", UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: "could not be loaded"}}},
-		{Role: schema.Tool, ToolCallID: "c2"},
+	msgs := []*llm.Message{
+		{Role: llm.System},
+		{Role: llm.User, Content: "hi"},
+		{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{Index: &idx, ID: "c1", Function: llm.FunctionCall{Name: "read"}}}},
+		{Role: llm.Tool, ToolCallID: "c1", UserInputMultiContent: []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeText, Text: "could not be loaded"}}},
+		{Role: llm.Tool, ToolCallID: "c2"},
 	}
 	up := newNative(t, chatJSON(chatOK))
 	if _, err := call(t, up.attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"}), false, msgs); err != nil {
@@ -192,9 +199,9 @@ func TestOpenRouterDetailsReplayed(t *testing.T) {
 	details := json.RawMessage(`[{"type":"reasoning.text","text":"t","signature":"s","id":"x","index":0}]`)
 	up := newNative(t, chatJSON(chatOK))
 	a := up.attempt(domain.FormatOpenRouter, app.ModelConfig{Upstream: "m", Origin: "c/o"})
-	reply := &schema.Message{Role: schema.Assistant, Content: "a", Extra: map[string]any{
+	reply := &llm.Message{Role: llm.Assistant, Content: "a", Extra: map[string]any{
 		"openrouter_reasoning_details": details, "mochy.origin": "c/o"}}
-	if _, err := call(t, a, false, []*schema.Message{schema.UserMessage("q"), reply, schema.UserMessage("next")}); err != nil {
+	if _, err := call(t, a, false, []*llm.Message{llm.UserMessage("q"), reply, llm.UserMessage("next")}); err != nil {
 		t.Fatal(err)
 	}
 	var body struct {
@@ -246,7 +253,7 @@ func TestChatGenerateUsageErrorQuotesReply(t *testing.T) {
 func TestChatWithNilTool(t *testing.T) {
 	t.Parallel()
 	up := newNative(t, chatJSON(chatOK))
-	if _, err := up.attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"}).client.WithTools([]*schema.ToolInfo{nil}); err == nil {
+	if _, err := up.attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"}).client.WithTools([]*llm.ToolInfo{nil}); err == nil {
 		t.Fatal("a nil tool was bound")
 	}
 }
@@ -257,12 +264,12 @@ func TestChatRequestRules(t *testing.T) {
 	t.Parallel()
 	up := newNative(t, chatJSON(chatOK))
 	a := up.attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"})
-	bad := &schema.Message{Role: schema.User, AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeText, Text: "x"}}}
-	if _, err := call(t, a, false, []*schema.Message{bad}); err == nil {
+	bad := &llm.Message{Role: llm.User, AssistantGenMultiContent: []llm.MessageOutputPart{{Type: llm.ChatMessagePartTypeText, Text: "x"}}}
+	if _, err := call(t, a, false, []*llm.Message{bad}); err == nil {
 		t.Fatal("output parts on a user message passed")
 	}
-	tools := []*schema.ToolInfo{{Name: "read", Desc: "r"}}
-	_, err := a.client.Generate(t.Context(), hi(), model.WithTools(tools), model.WithToolChoice(schema.ToolChoiceForbidden, "nope"))
+	tools := []*llm.ToolInfo{{Name: "read", Desc: "r"}}
+	_, err := a.client.Generate(t.Context(), hi(), withTools(tools), withToolChoice(llm.ToolChoiceForbidden, "nope"))
 	if err != nil || up.requests()[0].Body["tool_choice"] != "none" {
 		t.Fatalf("forbidden: %v, %v", up.requests(), err)
 	}
@@ -285,7 +292,7 @@ func TestChatGenerateNullCallIndex(t *testing.T) {
 // no tools, sends none; a name outside the request's tools fails the call.
 func TestChatToolChoice(t *testing.T) {
 	t.Parallel()
-	two := []*schema.ToolInfo{{Name: "read", Desc: "r"}, {Name: "write", Desc: "w"}}
+	two := []*llm.ToolInfo{{Name: "read", Desc: "r"}, {Name: "write", Desc: "w"}}
 	named := func(n string) string { return `{"type":"function","function":{"name":"` + n + `"}}` }
 	listed := func(mode string, names ...string) string {
 		tools := make([]string, len(names))
@@ -294,11 +301,11 @@ func TestChatToolChoice(t *testing.T) {
 		}
 		return `{"type":"allowed_tools","allowed_tools":{"mode":"` + mode + `","tools":[` + strings.Join(tools, ",") + `]}}`
 	}
-	allowed, forced := schema.ToolChoiceAllowed, schema.ToolChoiceForced
+	allowed, forced := llm.ToolChoiceAllowed, llm.ToolChoiceForced
 	for _, c := range []struct {
 		name   string
-		tools  []*schema.ToolInfo
-		choice *schema.ToolChoice
+		tools  []*llm.ToolInfo
+		choice *llm.ToolChoice
 		names  []string
 		want   string
 		fails  bool
@@ -315,9 +322,9 @@ func TestChatToolChoice(t *testing.T) {
 		{name: "forced unknown", tools: two, choice: &forced, names: []string{"nope"}, fails: true},
 	} {
 		up := newNative(t, chatJSON(chatOK))
-		opts := []model.Option{model.WithTools(c.tools)}
+		opts := []llm.ModelOption{withTools(c.tools)}
 		if c.choice != nil {
-			opts = append(opts, model.WithToolChoice(*c.choice, c.names...))
+			opts = append(opts, withToolChoice(*c.choice, c.names...))
 		}
 		_, err := up.attempt(domain.FormatOpenAI, app.ModelConfig{Upstream: "m"}).client.Generate(t.Context(), hi(), opts...)
 		if c.fails {
@@ -357,19 +364,19 @@ func sameJSON(t *testing.T, got json.RawMessage, want string) bool {
 
 func TestChatPreservesMultiPartReasoning(t *testing.T) {
 	t.Parallel()
-	multi := &schema.Message{
-		Role: schema.Assistant,
-		AssistantGenMultiContent: []schema.MessageOutputPart{
-			{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "step 1"}},
-			{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "step 2"}},
-			{Type: schema.ChatMessagePartTypeText, Text: "final text"},
+	multi := &llm.Message{
+		Role: llm.Assistant,
+		AssistantGenMultiContent: []llm.MessageOutputPart{
+			{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "step 1"}},
+			{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "step 2"}},
+			{Type: llm.ChatMessagePartTypeText, Text: "final text"},
 		},
 	}
 	for _, f := range chatFormats {
 		t.Run(string(f), func(t *testing.T) {
 			up := newNative(t, chatJSON(chatOK))
 			if _, err := call(t, up.attempt(f, app.ModelConfig{Origin: "ch/chat"}), false,
-				[]*schema.Message{schema.UserMessage("hi"), multi, schema.UserMessage("more")}); err != nil {
+				[]*llm.Message{llm.UserMessage("hi"), multi, llm.UserMessage("more")}); err != nil {
 				t.Fatal(err)
 			}
 			msgs := up.requests()[0].Body["messages"].([]any)

@@ -10,13 +10,12 @@ import (
 	"testing"
 	"time"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-
 	"github.com/mochyai/mochy/internal/egress"
 	egressdata "github.com/mochyai/mochy/internal/egress/data"
 	"github.com/mochyai/mochy/internal/egress/direct"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/app/credtest"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
@@ -147,7 +146,7 @@ var errNoClient = errors.New("fake: no client")
 // attempt's channel.
 type failingChats struct{}
 
-func (failingChats) New(context.Context, domain.Format, app.ModelConfig, http.RoundTripper) (einomodel.ToolCallingChatModel, error) {
+func (failingChats) New(context.Context, domain.Format, app.ModelConfig, http.RoundTripper) (llm.ToolCallingChatModel, error) {
 	return nil, errNoClient
 }
 

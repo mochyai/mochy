@@ -166,6 +166,15 @@ func (f fakeItems) Pending(_ context.Context, b kernel.BranchID) ([]VersionedIte
 	return out, nil
 }
 
+func (f fakeItems) HasPending(_ context.Context, b kernel.BranchID) (bool, error) {
+	for _, row := range f.db.items {
+		if row.snap.Branch == b && row.snap.State == domain.StatePending {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f fakeItems) PendingTurns(ctx context.Context, b kernel.BranchID) ([]VersionedItem, error) {
 	all, err := f.Pending(ctx, b)
 	return slices.DeleteFunc(all, func(v VersionedItem) bool { return v.Item.Kind() != domain.Turn }), err

@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// preset/channels.json is the old internal/channelpreset/channels.json of
-// main #161, byte for byte: formats keep the old names.
+// preset/channels.json holds the well-known channel presets: formats keep
+// the stored names and optional probe metadata (catalog_path, balance_path,
+// balance_schema) drives generic readers without channel-specific code.
 //
 //go:embed preset/channels.json
 var presetsJSON []byte
@@ -42,43 +43,45 @@ type PresetLinks struct {
 // MatchPreset when the channel is used, so nothing of it is stored. A
 // channel is known as a preset by its base URL's host alone.
 type Preset struct {
-	ID        string                    `json:"id"`
-	Name      string                    `json:"name"`
-	Group     string                    `json:"group"`
-	Match     []string                  `json:"match"`
-	BaseURL   string                    `json:"base_url"`
-	Formats   []string                  `json:"formats"`
-	Endpoints map[string]PresetEndpoint `json:"endpoints,omitempty"`
-	ModelList string                    `json:"model_list"`
+	ID          string                    `json:"id"`
+	Name        string                    `json:"name"`
+	Group       string                    `json:"group"`
+	Match       []string                  `json:"match"`
+	BaseURL     string                    `json:"base_url"`
+	Formats     []string                  `json:"formats"`
+	Endpoints   map[string]PresetEndpoint `json:"endpoints,omitempty"`
+	ModelList   string                    `json:"model_list"`
+	CatalogPath string                    `json:"catalog_path,omitempty"`
 	// Check is a GET path, relative to the base URL, that tells whether the
 	// key works when the model list cannot.
-	Check       string          `json:"check,omitempty"`
-	Balance     string          `json:"balance,omitempty"`
-	Currency    string          `json:"currency,omitempty"`
-	KeyPrefixes []string        `json:"key_prefixes,omitempty"`
-	KeyHints    []PresetKeyHint `json:"key_hints,omitempty"`
-	Links       PresetLinks     `json:"links"`
+	Check         string          `json:"check,omitempty"`
+	Balance       string          `json:"balance,omitempty"`
+	BalancePath   string          `json:"balance_path,omitempty"`
+	BalanceSchema string          `json:"balance_schema,omitempty"`
+	Currency      string          `json:"currency,omitempty"`
+	KeyPrefixes   []string        `json:"key_prefixes,omitempty"`
+	KeyHints      []PresetKeyHint `json:"key_hints,omitempty"`
+	Links         PresetLinks     `json:"links"`
 	// Headers go on every request to the channel; see RequestHeaders.
 	Headers    map[string]string `json:"headers,omitempty"`
 	VerifiedAt string            `json:"verified_at"`
 }
 
-// Model list readers.
+// Protocol-level model list readers.
 const (
 	ListOpenAI     = "openai"
 	ListOpenRouter = "openrouter"
-	ListAiHubMix   = "aihubmix"
 	ListAnthropic  = "anthropic"
 	ListGemini     = "gemini"
 	ListNone       = "none"
 )
 
-// Balance readers.
+// Schema-based balance response readers configured by preset data.
 const (
-	BalanceDeepSeek      = "deepseek"
-	BalanceMoonshot      = "moonshot"
-	BalanceOpenRouterKey = "openrouter_key"
-	BalanceSiliconFlow   = "siliconflow"
+	BalanceSchemaWalletInfos      = "wallet_infos"
+	BalanceSchemaAvailableBalance = "available_balance"
+	BalanceSchemaKeyQuota         = "key_quota"
+	BalanceSchemaUserInfoTotal    = "user_info_total"
 )
 
 // SiteURL is the placeholder a header value takes for this deployment's

@@ -47,8 +47,9 @@ func machineIDOf(k PublicKey) kernel.MachineID {
 	return kernel.MachineID("m" + hex.EncodeToString(sum[:12]))
 }
 
-// localMachineID makes RegisterLocalMachine an idempotent upsert.
-func localMachineID(o kernel.OwnerID, i InstallID) kernel.MachineID {
+// LocalMachineID derives the deterministic machine ID for a desktop's own host
+// so RegisterLocalMachine is an idempotent upsert.
+func LocalMachineID(o kernel.OwnerID, i InstallID) kernel.MachineID {
 	sum := sha256.Sum256([]byte("local\x00" + string(o) + "\x00" + string(i)))
 	return kernel.MachineID("l" + hex.EncodeToString(sum[:12]))
 }

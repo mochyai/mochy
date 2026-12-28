@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -22,8 +22,8 @@ func TestReplacedAttemptKeepsReasoningImageAndRawCalls(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		m := imageChunk("half")
 		m.ReasoningContent = "thinking"
-		m.ToolCalls = []schema.ToolCall{call("c", "read", `{"path":`), call("empty", "read", "")}
-		h := newHarness(t, turn{raw: []*schema.Message{m}, streamErr: errReset}, turn{text: "whole"})
+		m.ToolCalls = []llm.ToolCall{call("c", "read", `{"path":`), call("empty", "read", "")}
+		h := newHarness(t, turn{raw: []*llm.Message{m}, streamErr: errReset}, turn{text: "whole"})
 		retrying(h)
 		h.tool("read", idem, reply("must not execute"))
 		h.mustDrive(app.Ended)

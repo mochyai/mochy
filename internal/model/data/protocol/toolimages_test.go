@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -15,19 +15,19 @@ import (
 const toolImageB64 = "iVBORw0KGgo="
 
 // imageRead is a Read call whose result carries text and a PNG.
-func imageRead() []*schema.Message {
-	call := schema.ToolCall{ID: "call_1", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{"file_path":"/tmp/shot.png"}`}}
-	return []*schema.Message{
-		schema.UserMessage("look"),
-		schema.AssistantMessage("", []schema.ToolCall{call}),
-		{Role: schema.Tool, ToolCallID: "call_1", ToolName: "Read", UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "Read image: /tmp/shot.png (8x8, 69B)"}, b64Image(toolImageB64)}},
+func imageRead() []*llm.Message {
+	call := llm.ToolCall{ID: "call_1", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{"file_path":"/tmp/shot.png"}`}}
+	return []*llm.Message{
+		llm.UserMessage("look"),
+		llm.AssistantMessage("", []llm.ToolCall{call}),
+		{Role: llm.Tool, ToolCallID: "call_1", ToolName: "Read", UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "Read image: /tmp/shot.png (8x8, 69B)"}, b64Image(toolImageB64)}},
 	}
 }
 
 func withRead(t *testing.T, a *attempt) *attempt {
 	t.Helper()
-	bound, err := a.client.WithTools([]*schema.ToolInfo{{Name: "Read", Desc: "read"}})
+	bound, err := a.client.WithTools([]*llm.ToolInfo{{Name: "Read", Desc: "read"}})
 	if err != nil {
 		t.Fatal(err)
 	}

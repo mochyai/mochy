@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
-	"github.com/mochyai/mochy/internal/agui"
-	"github.com/mochyai/mochy/internal/agui/aguitest"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/resourceuri"
+	"github.com/mochyai/mochy/internal/run/agui"
+	"github.com/mochyai/mochy/internal/run/agui/aguitest"
 	"github.com/mochyai/mochy/internal/runevent"
 )
 

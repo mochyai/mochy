@@ -15,7 +15,7 @@ vi.mock('@/shared/api/preferencesApi', () => ({
   getPreferences: mocks.getPreferences,
   updatePreferences: mocks.updatePreferences,
 }))
-vi.mock('@/shared/api/timeZoneApi', () => ({
+vi.mock('@/features/experience/api/timeZoneApi', () => ({
   getTimeZone: mocks.getTimeZone,
   setTimeZone: mocks.setTimeZone,
 }))

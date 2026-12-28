@@ -9,13 +9,12 @@ import (
 	"github.com/mochyai/mochy/internal/inbox/app"
 	inboxdata "github.com/mochyai/mochy/internal/inbox/data"
 	"github.com/mochyai/mochy/internal/store"
-	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
 func TestMigrationParity(t *testing.T) {
 	t.Parallel()
-	storetest.CheckMigrationParity(t, []store.Migrations{inboxdata.Migrations()})
+	matrix.CheckMigrationParity(t, []store.Migrations{inboxdata.Migrations()})
 }
 
 // TestRepository runs each case on fresh instances of both engines, since
@@ -47,6 +46,7 @@ func TestRepository(t *testing.T) {
 		{"CapacityAndBoundedClaim", testCapacityAndBoundedClaim},
 		{"ListTurns", testListTurns},
 		{"SetDelivery", testSetDelivery},
+		{"NoticeStatesHandlesEmptyRunsOrBranches", testNoticeStatesHandlesEmptyRunsOrBranches},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			matrix.Run(t, []store.Migrations{inboxdata.Migrations()}, func(t *testing.T, db store.DB) {

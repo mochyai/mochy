@@ -23,9 +23,9 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/push/apns"
 	"github.com/mochyai/mochy/internal/push/domain"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func generateTestP256PEM(t *testing.T) (*ecdsa.PrivateKey, string) {

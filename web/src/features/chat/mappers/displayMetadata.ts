@@ -13,6 +13,14 @@ import {
   type AskUserQuestionOption,
   type AskUserQuestionSpec,
   type BackgroundTaskMeta,
+  type CommandToolDisplayMeta,
+  type DeleteToolDisplayMeta,
+  type GlobToolDisplayMeta,
+  type GrepCountDisplayItem,
+  type GrepLineDisplayItem,
+  type GrepToolDisplayMeta,
+  type ReadToolDisplayMeta,
+  type SkillToolDisplayMeta,
   type SubagentMeta,
   type SystemReminder,
   type TodoActionKind,
@@ -20,8 +28,13 @@ import {
   type TodoMetaItem,
   type TodoStepRef,
   type ToolCallState,
+  type ToolDisplayMeta,
   type ToolOutputMeta,
+  type TreeDisplayEntry,
+  type TreeToolDisplayMeta,
   type WebFetchMeta,
+  type WebSearchDisplayHit,
+  type WebSearchToolDisplayMeta,
 } from '../types'
 
 export const displayRecord = (value: unknown): Record<string, unknown> | undefined =>
@@ -444,6 +457,333 @@ export function parseTodoMeta(value: unknown): TodoMeta | undefined {
   }
 }
 
+const isNonNegativeSafeInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+
+const isPositiveSafeInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 1
+
+const isSafeInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v)
+
+const isOptionalString = (v: unknown): v is string | undefined =>
+  v === undefined || typeof v === 'string'
+
+const isOptionalBoolean = (v: unknown): v is boolean | undefined =>
+  v === undefined || typeof v === 'boolean'
+
+function parseOptionalStringArray(value: unknown): string[] | undefined | null {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) return null
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') return null
+    out.push(item)
+  }
+  return out
+}
+
+function parseCommandDisplay(meta: Record<string, unknown>): CommandToolDisplayMeta | undefined {
+  if (
+    !isOptionalBoolean(meta.exited) ||
+    !isOptionalBoolean(meta.aborted) ||
+    !isOptionalBoolean(meta.lost) ||
+    !isOptionalString(meta.session_id) ||
+    !isOptionalString(meta.saved_path)
+  ) {
+    return undefined
+  }
+  if (
+    meta.action !== undefined &&
+    meta.action !== 'write' &&
+    meta.action !== 'poll' &&
+    meta.action !== 'stop'
+  ) {
+    return undefined
+  }
+  if (meta.exit_code !== undefined && !isSafeInt(meta.exit_code)) return undefined
+  if (meta.header_lines !== undefined && !isNonNegativeSafeInt(meta.header_lines)) return undefined
+  const notes = parseOptionalStringArray(meta.notes)
+  if (notes === null) return undefined
+  return {
+    kind: 'command',
+    ...(meta.action ? { action: meta.action } : {}),
+    ...(meta.session_id ? { session_id: meta.session_id } : {}),
+    exited: meta.exited === true,
+    ...(meta.exit_code !== undefined ? { exit_code: meta.exit_code } : {}),
+    ...(meta.saved_path ? { saved_path: meta.saved_path } : {}),
+    ...(meta.header_lines !== undefined ? { header_lines: meta.header_lines } : {}),
+    ...(notes && notes.length > 0 ? { notes } : {}),
+    ...(meta.aborted === true ? { aborted: true } : {}),
+    ...(meta.lost === true ? { lost: true } : {}),
+  }
+}
+
+function parseGrepDisplay(meta: Record<string, unknown>): GrepToolDisplayMeta | undefined {
+  const mode = meta.mode
+  if (mode !== 'files_with_matches' && mode !== 'count' && mode !== 'content') return undefined
+  if (
+    !isOptionalBoolean(meta.truncated) ||
+    !isOptionalBoolean(meta.display_limited) ||
+    !isOptionalBoolean(meta.no_matches)
+  ) {
+    return undefined
+  }
+  const numFiles = meta.num_files === undefined ? 0 : meta.num_files
+  const numMatches = meta.num_matches === undefined ? 0 : meta.num_matches
+  if (!isNonNegativeSafeInt(numFiles) || !isNonNegativeSafeInt(numMatches)) return undefined
+
+  const filenames = parseOptionalStringArray(meta.filenames)
+  if (filenames === null) return undefined
+
+  let counts: GrepCountDisplayItem[] | undefined
+  if (meta.counts !== undefined) {
+    if (!Array.isArray(meta.counts)) return undefined
+    counts = []
+    for (const raw of meta.counts) {
+      const item = displayRecord(raw)
+      if (!item || typeof item.file !== 'string' || !isNonNegativeSafeInt(item.count)) {
+        return undefined
+      }
+      counts.push({ file: item.file, count: item.count })
+    }
+  }
+
+  let matches: GrepLineDisplayItem[] | undefined
+  if (meta.matches !== undefined) {
+    if (!Array.isArray(meta.matches)) return undefined
+    matches = []
+    for (const raw of meta.matches) {
+      const item = displayRecord(raw)
+      if (
+        !item ||
+        typeof item.file !== 'string' ||
+        !isPositiveSafeInt(item.line) ||
+        typeof item.text !== 'string' ||
+        !isOptionalBoolean(item.is_match)
+      ) {
+        return undefined
+      }
+      matches.push({
+        file: item.file,
+        line: item.line,
+        text: item.text,
+        ...(item.is_match === true ? { is_match: true } : {}),
+      })
+    }
+  }
+
+  return {
+    kind: 'grep',
+    mode,
+    ...(filenames ? { filenames } : {}),
+    ...(counts ? { counts } : {}),
+    ...(matches ? { matches } : {}),
+    num_files: numFiles,
+    num_matches: numMatches,
+    ...(meta.truncated === true ? { truncated: true } : {}),
+    ...(meta.display_limited === true ? { display_limited: true } : {}),
+    ...(meta.no_matches === true ? { no_matches: true } : {}),
+  }
+}
+
+function parseGlobDisplay(meta: Record<string, unknown>): GlobToolDisplayMeta | undefined {
+  if (
+    !isOptionalBoolean(meta.truncated) ||
+    !isOptionalBoolean(meta.display_limited) ||
+    !isOptionalBoolean(meta.no_matches)
+  ) {
+    return undefined
+  }
+  const total = meta.total === undefined ? 0 : meta.total
+  if (!isNonNegativeSafeInt(total)) return undefined
+  const files = parseOptionalStringArray(meta.files)
+  if (files === null) return undefined
+  return {
+    kind: 'glob',
+    ...(files ? { files } : {}),
+    total,
+    ...(meta.truncated === true ? { truncated: true } : {}),
+    ...(meta.display_limited === true ? { display_limited: true } : {}),
+    ...(meta.no_matches === true ? { no_matches: true } : {}),
+  }
+}
+
+function parseTreeDisplay(meta: Record<string, unknown>): TreeToolDisplayMeta | undefined {
+  if (
+    !isOptionalString(meta.target) ||
+    !isOptionalBoolean(meta.truncated) ||
+    !isOptionalBoolean(meta.display_limited)
+  ) {
+    return undefined
+  }
+  const total = meta.total === undefined ? 0 : meta.total
+  if (!isNonNegativeSafeInt(total)) return undefined
+  let entries: TreeDisplayEntry[] | undefined
+  if (meta.entries !== undefined) {
+    if (!Array.isArray(meta.entries)) return undefined
+    entries = []
+    for (const raw of meta.entries) {
+      const item = displayRecord(raw)
+      if (
+        !item ||
+        typeof item.name !== 'string' ||
+        typeof item.path !== 'string' ||
+        !isOptionalBoolean(item.is_dir) ||
+        !isOptionalString(item.size) ||
+        (item.depth !== undefined && !isNonNegativeSafeInt(item.depth))
+      ) {
+        return undefined
+      }
+      entries.push({
+        name: item.name,
+        path: item.path,
+        ...(item.is_dir === true ? { is_dir: true } : {}),
+        ...(item.depth !== undefined ? { depth: item.depth } : {}),
+        ...(item.size ? { size: item.size } : {}),
+      })
+    }
+  }
+  return {
+    kind: 'tree',
+    ...(meta.target ? { target: meta.target } : {}),
+    ...(entries ? { entries } : {}),
+    total,
+    ...(meta.truncated === true ? { truncated: true } : {}),
+    ...(meta.display_limited === true ? { display_limited: true } : {}),
+  }
+}
+
+function parseDeleteDisplay(meta: Record<string, unknown>): DeleteToolDisplayMeta | undefined {
+  if (typeof meta.target !== 'string' || !meta.target || !isOptionalBoolean(meta.is_dir)) {
+    return undefined
+  }
+  if (meta.deleted_count !== undefined && !isNonNegativeSafeInt(meta.deleted_count)) {
+    return undefined
+  }
+  return {
+    kind: 'delete',
+    target: meta.target,
+    ...(meta.is_dir === true ? { is_dir: true } : {}),
+    ...(meta.deleted_count !== undefined ? { deleted_count: meta.deleted_count } : {}),
+  }
+}
+
+function parseReadDisplay(meta: Record<string, unknown>): ReadToolDisplayMeta | undefined {
+  if (
+    typeof meta.target !== 'string' ||
+    !meta.target ||
+    !isOptionalBoolean(meta.truncated) ||
+    !isOptionalBoolean(meta.unchanged)
+  ) {
+    return undefined
+  }
+  if (meta.start_line !== undefined && !isNonNegativeSafeInt(meta.start_line)) return undefined
+  if (meta.num_lines !== undefined && !isNonNegativeSafeInt(meta.num_lines)) return undefined
+  if (meta.total_lines !== undefined && !isNonNegativeSafeInt(meta.total_lines)) return undefined
+  return {
+    kind: 'read',
+    target: meta.target,
+    ...(meta.start_line !== undefined ? { start_line: meta.start_line } : {}),
+    ...(meta.num_lines !== undefined ? { num_lines: meta.num_lines } : {}),
+    ...(meta.total_lines !== undefined ? { total_lines: meta.total_lines } : {}),
+    ...(meta.truncated === true ? { truncated: true } : {}),
+    ...(meta.unchanged === true ? { unchanged: true } : {}),
+  }
+}
+
+function parseWebSearchDisplay(
+  meta: Record<string, unknown>
+): WebSearchToolDisplayMeta | undefined {
+  if (
+    typeof meta.query !== 'string' ||
+    !isOptionalBoolean(meta.truncated) ||
+    !isOptionalBoolean(meta.display_limited)
+  ) {
+    return undefined
+  }
+  const resultCount = meta.result_count === undefined ? 0 : meta.result_count
+  if (!isNonNegativeSafeInt(resultCount)) return undefined
+  let results: WebSearchDisplayHit[] | undefined
+  if (meta.results !== undefined) {
+    if (!Array.isArray(meta.results)) return undefined
+    results = []
+    for (const raw of meta.results) {
+      const item = displayRecord(raw)
+      if (
+        !item ||
+        typeof item.url !== 'string' ||
+        typeof item.title !== 'string' ||
+        !isOptionalString(item.snippet)
+      ) {
+        return undefined
+      }
+      results.push({
+        title: item.title,
+        url: item.url,
+        ...(item.snippet ? { snippet: item.snippet } : {}),
+      })
+    }
+  }
+  return {
+    kind: 'web_search',
+    query: meta.query,
+    ...(results ? { results } : {}),
+    result_count: resultCount,
+    ...(meta.truncated === true ? { truncated: true } : {}),
+    ...(meta.display_limited === true ? { display_limited: true } : {}),
+  }
+}
+
+function parseSkillDisplay(meta: Record<string, unknown>): SkillToolDisplayMeta | undefined {
+  if (
+    typeof meta.target !== 'string' ||
+    !meta.target ||
+    !isOptionalString(meta.directory) ||
+    !isOptionalBoolean(meta.has_bundle) ||
+    !isOptionalBoolean(meta.truncated)
+  ) {
+    return undefined
+  }
+  const resources = parseOptionalStringArray(meta.resources)
+  if (resources === null) return undefined
+  return {
+    kind: 'skill',
+    target: meta.target,
+    ...(meta.directory ? { directory: meta.directory } : {}),
+    ...(meta.has_bundle === true ? { has_bundle: true } : {}),
+    ...(resources && resources.length > 0 ? { resources } : {}),
+    ...(meta.truncated === true ? { truncated: true } : {}),
+  }
+}
+
+const TOOL_DISPLAY_PARSERS: readonly [
+  ToolDisplayMeta['kind'],
+  (meta: Record<string, unknown>) => ToolDisplayMeta | undefined,
+][] = [
+  ['command', parseCommandDisplay],
+  ['grep', parseGrepDisplay],
+  ['glob', parseGlobDisplay],
+  ['tree', parseTreeDisplay],
+  ['delete', parseDeleteDisplay],
+  ['read', parseReadDisplay],
+  ['web_search', parseWebSearchDisplay],
+  ['skill', parseSkillDisplay],
+]
+
+// Parses the first valid structured tool display sibling key from a flat
+// display object, attaching its internal kind locally.
+export function parseToolDisplayMeta(value: unknown): ToolDisplayMeta | undefined {
+  const display = displayRecord(value)
+  if (!display) return undefined
+  for (const [key, parse] of TOOL_DISPLAY_PARSERS) {
+    const raw = displayRecord(display[key])
+    if (!raw) continue
+    const parsed = parse(raw)
+    if (parsed) return parsed
+  }
+  return undefined
+}
+
 // A tool result's display metadata as what it adds to its call's meta; undefined when it
 // adds nothing. History's display, the live tool_result_metadata and a profile 3 result's
 // mochy.display are the same object, so all three read here.
@@ -456,6 +796,7 @@ export function displayMeta(display: unknown): ToolCallState['meta'] {
   const subagent = displayRecord(value?.subagent) as SubagentMeta | undefined
   const imageGen = parseImageGenMeta(value?.image_gen)
   const todo = parseTodoMeta(value?.todo)
+  const toolDisplay = parseToolDisplayMeta(value)
   const sandboxLocked = value?.sandbox_locked === true
   if (
     !sandboxLocked &&
@@ -465,7 +806,8 @@ export function displayMeta(display: unknown): ToolCallState['meta'] {
     !askUser &&
     !subagent &&
     !imageGen &&
-    !todo
+    !todo &&
+    !toolDisplay
   )
     return undefined
   return {
@@ -477,6 +819,7 @@ export function displayMeta(display: unknown): ToolCallState['meta'] {
     ...(subagent ? { subagent } : {}),
     ...(imageGen ? { imageGen } : {}),
     ...(todo ? { todo } : {}),
+    ...(toolDisplay ? { toolDisplay } : {}),
   }
 }
 

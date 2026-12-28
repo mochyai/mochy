@@ -6,27 +6,27 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/testkit/fakeoai"
 )
 
-func concat(sr *schema.StreamReader[*schema.Message]) (*schema.Message, error) {
+func concat(sr *llm.StreamReader[*llm.Message]) (*llm.Message, error) {
 	defer sr.Close()
 	var (
-		chunks   []*schema.Message
-		usage    schema.TokenUsage
+		chunks   []*llm.Message
+		usage    llm.TokenUsage
 		reported bool
 	)
 	for {
 		c, err := sr.Recv()
 		if err == io.EOF {
-			out, err := schema.ConcatMessages(chunks)
+			out, err := llm.ConcatMessages(chunks)
 			if err == nil && reported && out != nil {
 				if out.ResponseMeta == nil {
-					out.ResponseMeta = &schema.ResponseMeta{}
+					out.ResponseMeta = &llm.ResponseMeta{}
 				}
 				u := usage
 				out.ResponseMeta.Usage = &u
@@ -53,7 +53,7 @@ func TestStreamToolCallsAndUsage(t *testing.T) {
 		Usage:     &fakeoai.Usage{PromptTokens: 11, CompletionTokens: 7, TotalTokens: 18, CachedTokens: 3, ReasoningTokens: 2},
 	})
 	a := newAttempt(t, srv, newUpstream(srv), app.ModelConfig{Origin: "ch-1/gpt-test"})
-	c, err := a.client.WithTools([]*schema.ToolInfo{weatherTool})
+	c, err := a.client.WithTools([]*llm.ToolInfo{weatherTool})
 	if err != nil {
 		t.Fatal(err)
 	}

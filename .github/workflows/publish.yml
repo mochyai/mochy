@@ -23,11 +23,12 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -36,8 +37,11 @@ jobs:
       # A slow older run may reach this job after a newer one. Compare only
       # the paths for each image so unrelated merges do not drop a release.
       - id: newer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          git fetch --no-tags origin refs/heads/main
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" fetch --no-tags origin refs/heads/main
           python3 scripts/ci/scope.py --newer >> "$GITHUB_OUTPUT"
 
       - name: Promote tested images

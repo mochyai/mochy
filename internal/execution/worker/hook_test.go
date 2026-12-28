@@ -10,9 +10,9 @@ import (
 	"github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/execution/worker"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
@@ -44,7 +44,7 @@ func testAttemptEnd(t *testing.T, db store.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook := worker.AttemptEnd(func() *app.Service { return svc }, st)
+	hook := worker.AttemptEnd(svc, st)
 	for i, c := range []struct {
 		name   string
 		out    workdomain.OutcomeKind

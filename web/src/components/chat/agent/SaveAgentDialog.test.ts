@@ -146,7 +146,7 @@ describe('save dialog completion', () => {
     expect(w.emitted('save')).toBeUndefined()
 
     // Renaming enables update submission.
-    await w.get('#agent-name').setValue('Writer Renamed')
+    await w.get('input[required]').setValue('Writer Renamed')
     expect(w.get('[data-testid="confirm-save"]').attributes('disabled')).toBeUndefined()
     await w.get('form').trigger('submit')
     expect(w.emitted('save')?.[0]).toEqual(['Writer Renamed', true])

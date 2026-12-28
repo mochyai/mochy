@@ -69,6 +69,7 @@ func (e *Executor) walk(ctx context.Context, r WalkReq) (WalkRes, error) {
 	if err != nil {
 		return WalkRes{}, err
 	}
+	defer e.managedRoot.RLockIfOverlapping(full)()
 	st, err := os.Stat(full)
 	if err != nil {
 		return WalkRes{}, fsErr(err)

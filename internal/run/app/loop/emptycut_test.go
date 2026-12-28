@@ -4,8 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -65,14 +64,14 @@ func TestEmptyCutResponseFailsTheRun(t *testing.T) {
 func TestEmptyCutResponseAfterToolsFails(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"},
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "read", "{}")}, stop: "tool_calls"},
 			turn{stop: "length"})
 		h.tool("read", idem, reply("file"))
 		res := h.mustDrive(app.Ended)
 		nodes := h.mem.Nodes()
 		last := nodes[len(nodes)-1]
 		if res.Outcome.Kind != domain.OutcomeFailed || res.Outcome.Failure != runevent.FailureOutputTruncated ||
-			res.Outcome.Anchor != last.ID || last.Msg.Role != schema.Tool {
+			res.Outcome.Anchor != last.ID || last.Msg.Role != llm.Tool {
 			t.Fatalf("outcome = %+v, last node %s (%s)", res.Outcome, last.ID, last.Msg.Role)
 		}
 		if res.Outcome.Reason != domain.TextOutputTruncated {

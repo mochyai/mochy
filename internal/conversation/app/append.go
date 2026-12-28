@@ -50,14 +50,6 @@ func appendTo(ctx context.Context, r Repos, v domain.WriteView, expected kernel.
 	if err != nil {
 		return nil, 0, err
 	}
-	if _, _, _, err := v.Append(expected, lease, entries, points); err != nil {
-		return nil, 0, err
-	}
-	if n := domain.CountNodes(entries); n > 0 && nos == nil {
-		if nos, err = br.NextNos(ctx, n); err != nil {
-			return nil, 0, err
-		}
-	}
 	next, committed, facts, err := v.AppendNumbered(expected, lease, entries, points, nos)
 	if err != nil {
 		return nil, 0, err
@@ -71,8 +63,12 @@ func appendTo(ctx context.Context, r Repos, v domain.WriteView, expected kernel.
 	if err := bindCommittedUploads(ctx, r, v, committed); err != nil {
 		return nil, 0, err
 	}
-	if err := br.Append(ctx, v.Branch, expected, lease, next, committed); err != nil {
+	assignedNos, err := br.Append(ctx, v.Branch, expected, lease, next, committed)
+	if err != nil {
 		return nil, 0, err
+	}
+	if len(assignedNos) > 0 {
+		domain.StampNos(committed, facts, assignedNos)
 	}
 	if title && v.Kind == wire.BranchUser {
 		if t, ok := domain.AutoTitle(committed); ok {
@@ -84,6 +80,9 @@ func appendTo(ctx context.Context, r Repos, v domain.WriteView, expected kernel.
 				facts = append(facts, wire.TitleSet{Branch: v.Branch, Text: t.Text, Source: t.Source})
 			}
 		}
+	}
+	if l, ok := r.Facts().(Listed); ok && l.List != nil {
+		l.List.NoteRoute(v.Branch, v.Owner, v.Tree)
 	}
 	if err := r.Facts().Publish(ctx, facts...); err != nil {
 		return nil, 0, err

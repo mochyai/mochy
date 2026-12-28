@@ -19,6 +19,7 @@ import (
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
@@ -151,17 +152,24 @@ type forkLocalRoot struct {
 	root string
 }
 
-func (l forkLocalRoot) LocalRoot() string { return l.root }
+func (l forkLocalRoot) Root() app.RootSpec {
+	return app.RootSpec{
+		DisplayRoot: l.root,
+		Space:       toolrt.PathSpaceWorld,
+		Prefix:      l.root,
+		FoldCase:    true,
+	}
+}
 
 func forkPolicy(f *fx, kind rundomain.RunKind, b kernel.BranchID) *toolrt.PathPolicy {
 	f.t.Helper()
-	req := toolrt.PathPolicyReq{Owner: f.owner, Branch: b, Run: "r-" + kernel.RunID(b)}
+	req := loopapp.RunScopeReq{Owner: f.owner, Branch: b, Run: "r-" + kernel.RunID(b)}
 	if kind == rundomain.KindMemoryMaintenance {
 		req.SourceKind = string(agentdomain.RefBuiltin)
 		req.SourceID = rundomain.MaintenancePresetID
 		req.Hidden = true
 	}
-	p, err := f.svc.ResolvePathPolicy(f.ctx(), req)
+	p, err := resolvePolicy(f.ctx(), f.svc, req)
 	must(f.t, "resolve path policy", err)
 	return p
 }
@@ -214,7 +222,7 @@ func TestPathPolicyCloudRoot(t *testing.T) {
 			{"legacy disabled", rundomain.KindUser, "b-disabled"},
 			{"continue foreground", rundomain.KindContinue, "b-cont"},
 		} {
-			if p := forkPolicy(f, tc.kind, tc.b); p == nil || len(p.AllowOnly) != 0 || p.Commit == nil || p.OnRead == nil || len(p.DenyWrite) == 0 {
+			if p := forkPolicy(f, tc.kind, tc.b); p == nil || len(p.AllowOnly) != 0 || p.BeginWrite == nil || p.OnRead == nil || len(p.DenyWrite) == 0 {
 				t.Fatalf("%s policy = %+v, want DenyWrite + Commit + OnRead with no path restriction", tc.name, p)
 			} else {
 				forkCheck(t, p, cloud, toolrt.PathWrite, "notes/free.md", true)
@@ -230,7 +238,7 @@ func TestPathPolicyLocalRoot(t *testing.T) {
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), ".agents", "memories")
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = forkLocalRoot{clouds: d.Cloud.(*clouds), root: root}
+			d.Tree = forkLocalRoot{clouds: d.Tree.(*clouds), root: root}
 			return d
 		})
 		world := toolrt.PathSpaceWorld
@@ -248,7 +256,7 @@ func TestPathPolicyLocalRoot(t *testing.T) {
 			forkCheck(t, jail, world, toolrt.PathRead, outside, false)
 		}
 
-		if p := forkPolicy(f, rundomain.KindUser, "b-clean"); p == nil || len(p.AllowOnly) != 0 || p.Commit == nil || p.OnRead == nil || len(p.DenyWrite) == 0 {
+		if p := forkPolicy(f, rundomain.KindUser, "b-clean"); p == nil || len(p.AllowOnly) != 0 || p.BeginWrite == nil || p.OnRead == nil || len(p.DenyWrite) == 0 {
 			t.Fatalf("foreground policy = %+v, want DenyWrite + Commit + OnRead with no path restriction", p)
 		} else {
 			forkCheck(t, p, world, toolrt.PathWrite, other, true)

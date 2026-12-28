@@ -156,7 +156,7 @@ func Run(ctx context.Context, cfg Config) (retErr error) {
 	}
 	hostname := cfg.Hostname
 	if hostname == "" {
-		hostname, _ = os.Hostname()
+		hostname, _ = os.Hostname() // best-effort display metadata; empty hostname is accepted
 	}
 	r := &runner{
 		server:        server,

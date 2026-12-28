@@ -142,7 +142,7 @@ const RoundResetName = "round_reset"
 func RoundReset(round int) Event {
 	v, _ := json.Marshal(struct {
 		Round int `json:"round"`
-	}{round})
+	}{round}) // fixed int struct; always marshals
 	return Event{Type: Custom, Name: RoundResetName, Value: v}
 }
 
@@ -153,7 +153,7 @@ func PreservedRound(round int, messageID string) Event {
 		Round     int    `json:"round"`
 		MessageID string `json:"message_id"`
 		Preserved bool   `json:"preserved"`
-	}{round, messageID, true})
+	}{round, messageID, true}) // fixed primitive struct; always marshals
 	return Event{Type: Custom, Name: RoundResetName, Value: v}
 }
 

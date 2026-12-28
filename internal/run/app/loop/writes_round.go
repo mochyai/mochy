@@ -187,11 +187,45 @@ func (c *Writes) CommitBoundary(ctx context.Context, w Write, p domain.ClaimPlan
 			}
 			entries = append(entries, e)
 		}
+		var stripped bool
+		if w.EpochAnchor != nil && len(w.EpochAnchor.Contributors) > 0 {
+			for i, e := range entries {
+				ep, ok := wire.ContextEpochOf(e)
+				if !ok || (!ep.Env.MemoryEnabled && len(ep.MemoryFragments) == 0) {
+					continue
+				}
+				epochRef := wire.NodeRef{Branch: w.Branch, Seq: w.Expected + kernel.Seq(i+1)}
+				valid := true
+				for _, ec := range w.EpochAnchor.Contributors {
+					okAnchor, aerr := ec.AnchorEpochTx(ctx, r.tx, EpochAnchorReq{
+						Owner:              w.Owner,
+						EpochRef:           epochRef,
+						ExpectedResetEpoch: w.EpochAnchor.ExpectedResetEpoch,
+					})
+					if aerr != nil {
+						return aerr
+					}
+					if !okAnchor {
+						valid = false
+						break
+					}
+				}
+				if !valid {
+					ep.MemoryFragments = nil
+					ep.Env.MemoryEnabled = false
+					ep.Env.MemorySections = nil
+					ep.Env.MemoryReadOnly = false
+					entries[i] = wire.ContextEpochEntry{ContextEpoch: ep}
+					stripped = true
+				}
+				break
+			}
+		}
 		appended, head, err := c.appendEntries(ctx, r.l, w, entries)
 		if err != nil {
 			return err
 		}
-		committed := Claimed{Head: head, Entries: pathEntriesOf(appended)}
+		committed := Claimed{Head: head, Entries: pathEntriesOf(appended), MemoryStripped: stripped}
 		r.tx.OnCommit(func() { out = committed })
 		return nil
 	})

@@ -1,73 +1,66 @@
 package wire
 
 import (
-	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/environment/app/dirworld"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	memoryapp "github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
 	memoryworker "github.com/mochyai/mochy/internal/memory/worker"
-	workapp "github.com/mochyai/mochy/internal/work/app"
-	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// buildMemory builds Memory v2 over the stack's stores when cfg turns it on,
-// and adds its terminal hooks to terminal; off, the stack has none. When
-// localDir is non-empty (the plan admits it only for the local identity),
-// memory files live directly in localDir and maintenance runs bind a
-// confined os.Root world fenced by reset_epoch; install names the host that
-// directory is on.
-func (s *stack) buildMemory(cfg memorydomain.Config, localDir, install string, terminal map[workdomain.KindName]workapp.TerminalHook) error {
+// buildMemory wires Memory v2 in a single pass after Admission, backed by
+// either the local confined directory root (LocalTree + dirworld) or the
+// owner's cloud space (SpaceTree), and registers memory's terminal work hooks.
+func (s *stack) buildMemory(cfg memorydomain.Config, opt Options, install string) {
 	if !cfg.Enabled {
-		return nil
+		return
 	}
-	var (
-		memRoot    memoryapp.Cloud
-		localWorld execenv.World
-	)
-	if localDir != "" {
-		local, err := memorydata.NewLocal(localDir)
-		if err != nil {
-			return err
-		}
-		mw, err := execenv.NewRootWorld(localDir)
-		if err != nil {
-			return err
-		}
-		memRoot, localWorld = local, mw
-	} else {
-		memRoot = s.memoryCloud()
-	}
-	sessionReads := s.sessionReads()
-	s.Memory = memoryapp.New(cfg, memoryapp.Deps{
+	bind := memorydata.Binder(s.DB)
+	readBind := memorydata.ReadBinder(s.DB)
+	deps := memoryapp.Deps{
 		DB:            s.DB,
-		Bind:          memorydata.Binder(s.DB),
-		BindRead:      memorydata.ReadBinder(s.DB),
+		Bind:          bind,
+		BindRead:      readBind,
 		Work:          s.Queue,
-		Cloud:         memRoot,
-		LocalWorld:    localWorld,
-		LocalInstall:  machinedomain.InstallID(install),
 		Conv:          s.Conv,
 		Models:        s.Model.Models,
 		ModelDefaults: s.Model.Defaults,
+		Admission:     s.Admission,
 		Runs:          s.Runs,
-		Sessions:      &sessionReads,
 		Exec:          s.Exec,
 		DeleteBranch:  &s.deleteBranch,
 		Clock:         s.Clock,
-	})
-	for kind, h := range memoryworker.Terminal(s.Memory) {
-		terminal[kind] = h
 	}
-	return nil
-}
-
-// memoryCloud is the memory root in the owners' cloud space.
-func (s *stack) memoryCloud() memorydata.Cloud {
-	f := s.Files
-	return memorydata.Cloud{Lister: filesapp.NewListSpace(f.DB, f.Bind, f.Config),
-		Reader:  filesapp.NewReadEntry(f.DB, f.Bind, f.Blob.Store, f.Config),
-		Writer:  filesapp.NewWriteEntry(f.DB, f.Bind, f.Blob.Store, f.Clock, f.Config),
-		Deleter: filesapp.NewDeleteEntry(f.DB, f.Bind, f.Clock, f.Config)}
+	sessionReads := s.sessionReads()
+	deps.Sessions = &sessionReads
+	switch {
+	case s.memRoot != nil:
+		deps.Tree = &memorydata.LocalTree{
+			DB:    s.DB,
+			Bind:  bind,
+			ReadB: readBind,
+			RootH: s.memRoot,
+		}
+		deps.BindDirWorld = dirworld.NewBinder(s.memRoot).Bind
+		deps.LocalInstall = machinedomain.InstallID(install)
+	case !opt.DisableCloudSpace && s.Files != nil && s.Files.Space != nil:
+		deps.Tree = &memorydata.SpaceTree{
+			DB:      s.DB,
+			Bind:    bind,
+			ReadB:   readBind,
+			Space:   s.Files.Space,
+			Lister:  filesapp.NewListSpace(s.DB, s.Files.Bind, s.Files.Config),
+			Reader:  filesapp.NewReadEntry(s.DB, s.Files.Bind, s.Files.Blob.Store, s.Files.Config),
+			Writer:  filesapp.NewWriteEntry(s.DB, s.Files.Bind, s.Files.Blob.Store, s.Clock, s.Files.Config),
+			Deleter: filesapp.NewDeleteEntry(s.DB, s.Files.Bind, s.Clock, s.Files.Config),
+		}
+	default:
+		return
+	}
+	s.Memory = memoryapp.New(cfg, deps)
+	for kind, h := range memoryworker.Terminal(s.Memory) {
+		s.Work.RegisterTerminal(kind, h)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -270,5 +271,61 @@ func TestForeignKeysEnforcedAndCascade(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("fk_child count after parent delete = %d, want 0 (ON DELETE CASCADE)", count)
+	}
+}
+
+// TestFileDSNSpecialChars verifies fileDSN percent-encodes #, ? and % so
+// SQLite paths containing those characters open the exact file with WAL and
+// PRAGMAs intact.
+func TestFileDSNSpecialChars(t *testing.T) {
+	t.Parallel()
+	dsn := fileDSN("/tmp/a#b?c%20d/store.db", 250, "_txlock=immediate", "journal_mode(WAL)")
+	if !strings.HasPrefix(dsn, "file:/tmp/a%23b%3Fc%2520d/store.db?") {
+		t.Fatalf("fileDSN = %q, want file: URI with %%, ? and # percent-encoded", dsn)
+	}
+
+	dir := filepath.Join(t.TempDir(), "state#1?2%203")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, "store.db")
+	eng, err := openEngine(dbPath, 250*time.Millisecond)
+	if err != nil {
+		t.Fatalf("openEngine(%q): %v", dbPath, err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("db file not created at exact path %q: %v", dbPath, err)
+	}
+	var mode string
+	if err := eng.w.QueryRowContext(t.Context(), `PRAGMA journal_mode`).Scan(&mode); err != nil {
+		t.Fatalf("PRAGMA journal_mode: %v", err)
+	}
+	if !strings.EqualFold(mode, "wal") {
+		t.Fatalf("journal_mode = %q, want wal", mode)
+	}
+	var fk, busy int64
+	if err := eng.w.QueryRowContext(t.Context(), `PRAGMA foreign_keys`).Scan(&fk); err != nil {
+		t.Fatalf("PRAGMA foreign_keys: %v", err)
+	}
+	if err := eng.w.QueryRowContext(t.Context(), `PRAGMA busy_timeout`).Scan(&busy); err != nil {
+		t.Fatalf("PRAGMA busy_timeout: %v", err)
+	}
+	if fk != 1 || busy != 250 {
+		t.Fatalf("foreign_keys=%d busy_timeout=%d, want 1, 250", fk, busy)
+	}
+
+	// Open via full store DSN with '#' in the state directory name.
+	hashDir := filepath.Join(t.TempDir(), "mochy#state")
+	db := openT(t, testDSN(hashDir))
+	var rmode string
+	if err := db.Read(t.Context(), func(_ context.Context, s store.Snapshot) error {
+		return query.Of(s).QueryRow(`PRAGMA journal_mode`).Scan(&rmode)
+	}); err != nil {
+		t.Fatalf("Read PRAGMA journal_mode: %v", err)
+	}
+	if !strings.EqualFold(rmode, "wal") {
+		t.Fatalf("Open(# dir) journal_mode = %q, want wal", rmode)
 	}
 }

@@ -37,7 +37,7 @@ work 队列按 `Due` 触发一拍。检查命令的输出就是事件：没有�
 4. **在世界里跑命令**（`execenv/world.go:160-215`）：
    - 不需要 run 或租约，副作用靠 `StartKey` 去重；`Start` 遇到已有的 key 什么都不做，所以同一个 key 重试是安全的。
    - `Read` 是长轮询，读到封口时 `Chunk.Exit` 带上退出状态，不需要另调 `Wait`。输出是 stdout 和 stderr 合在一起的一条流。
-   - `Exit` 区分正常退出（`Code`）、被信号结束（`Code = -1`，`Signal` 有值）、进程丢失（`Lost`）、启动前被 Kill 拦下（`Aborted`）。docker 在 shell 起不来时写一行报错并以 127 封口（`execenv/docker/scripts.go:56`），和 shell 的“找不到命令”是同一个退出码。
+   - `Exit` 区分正常退出（`Code`）、被信号结束（`Code = -1`，`Signal` 有值）、进程丢失（`Lost`）、启动前被 Kill 拦下（`Aborted`）。docker 在 shell 起不来时写一行报错并以 127 封口（`environment/sandbox/posix/scripts.go`），和 shell 的“找不到命令”是同一个退出码。
    - `Release` 会杀掉仍在跑的进程，并删掉输出和去重记录，所以要等结果落库之后才能释放。
 5. **工具拿到的世界是惰性的**：
    - 每次工具调用拿到的是 `CallWorld`，第一次操作时才解析分支焦点并打开，之后固定在那个世界（`environment/app/world.go:168`）。
@@ -48,7 +48,7 @@ work 队列按 `Due` 触发一拍。检查命令的输出就是事件：没有�
 8. **现有 `TaskStop`**：
    - `ParseID[ExecID]` 只检查字符集，任何由字母、数字、`-`、`_` 组成的串都能通过（`kernel/id.go:44`），然后按执行去查（`tools/app/stdin.go:266`）。执行 id 本身是 `x` 加 32 位十六进制（`kernel/key.go:35`）。
    - 权限是同一 owner、同一对话树、后台交付（`execution/app/tasks.go:93`），工具带 `EveryRun`。
-9. **工具运行时不支持一个工具包装另一个工具**：`Catalog.run` 按具体类型分发（`tools/app/execute.go:79`）。跨层把实现交给上层，靠的是第 0 层的接口，先例是 `toolrt.PathPolicyResolver`（`toolrt/policy.go:152`，由 memory 实现）。
+9. **工具运行时不支持一个工具包装另一个工具**：`Catalog.run` 按具体类型分发（`tools/app/execute.go:79`）。跨层把实现交给上层，靠的是第 0 层的窄契约（如 `toolrt.TaskStopper`）。
 10. **面板刷新**：`TaskChanged{Branch}` 让这个分支所在对话树的版本前进，客户端据此重读任务列表（`activity/domain/fact.go:141`、`activity/app/apply.go:183`）。子代理的分支在自己的对话树里，所以它的 `TaskChanged` 不会让父对话的面板刷新。
 11. **纯图像模型的分支**：上一次 run 用的是纯图像模型时，单独的 TaskNotice 不会唤醒它，留在收件箱里等下一次能读文字的 run（`run/app/wake.go:185`）。
 12. **前端已有占位**：会话面板里已经留了一个 Monitor 占位（`web/src/components/chat/sessionPanel/SessionPanel.vue:135-153`）。
@@ -110,7 +110,7 @@ monitor/tool     Monitor、MonitorList，以及 toolrt.TaskStopper 的实现；�
 monitor/httpapi  列表、取消
 ```
 
-依赖全部向下：monitor → run/app、environment/app、conversation/app、activity/app、work/app、execenv。host 只做组装：迁移、kind 和钩子、工具、路由，以及把 `monitor/tool` 的停止实现交给 `GeneralDeps`。archtest 要改两处：层号表加 `monitor: 8`，`einoPkgs` 加 `monitor/tool`。登记点名单不变。
+依赖全部向下：monitor → run/app、environment/app、conversation/app、activity/app、work/app、execenv。host 只做组装：迁移、kind 和钩子、工具、路由，以及把 `monitor/tool` 的停止实现交给 `GeneralDeps`。archtest 只需在层号表加 `monitor: 8`（已移除 eino 与 `einoPkgs`）。登记点名单不变。
 
 **run 新增一个导出用例**，签名接受调用方的 Listing：
 
@@ -476,10 +476,10 @@ TaskStop      { task_id }                    // 已有工具，签名不变；�
 | `internal/run/app` | `NotifyIn`；`session_items.go` 识别 monitor 类型 |
 | `internal/inbox/domain/notice.go`、`inbox/app/stream.go` | `MonitorNotice`、两种前言、转义、显示 |
 | `internal/host/wire` | 迁移、kind 和 Terminal 钩子、工具、路由、`GeneralDeps` 里的 `TaskStopper` |
-| `internal/testkit/layers`、`internal/archtest` | 层号表、`einoPkgs` |
+| `internal/testkit/layers`、`internal/archtest` | 层号表 |
 | `internal/host/wiretest/{tool_order,kinds}_test.go` | 加入新工具、新 kind |
 | `web/src` | 面板段与 `PanelSection`、下一拍显示函数、通知类型与标签、工具卡（先拆 `toolCallFriendly.ts`）、API；`SessionPanel.test.ts` 跟着改 |
-| `docs/decisions.md`、`docs/architecture/05-layout.md`、`03-context-02-work.md`、`02-seam-08-kernel.Clock.md`、`docs/knowledge/agent-tools-reference.md` | 决策、目录树、等待上限决策的补充（两处）、与 Claude Code 的对照 |
+| `docs/decisions.md`、`internal/testkit/layers/layers.go`、`03-context-02-work.md`、`02-seam-08-kernel.Clock.md`、`docs/knowledge/agent-tools-reference.md` | 决策、层号表、等待上限决策的补充（两处）、与 Claude Code 的对照 |
 
 ## 7. 怎么证明它对
 
@@ -496,7 +496,7 @@ TaskStop      { task_id }                    // 已有工具，签名不变；�
 | activity | 子代理的 Monitor 创建、触发、停止时，父对话的版本前进 |
 | e2e（真二进制） | 用假模型：两个 `at = now+2s` 的 Monitor，命令分别输出空和输出 `failed`。前者结束为 `done` 且不唤醒；后者唤醒并带输出和退出码；重启 server 后补触发；`TaskStop` 之后不再唤醒。间隔型的节拍由 fakeclock 用例覆盖 |
 | work | ClaimLoop 的等待上限：fakeclock 下单次等待不超过 60 秒 |
-| archtest、wiretest | 层号、`einoPkgs`、组合根不持有适配器、工具顺序、kind 列表 |
+| archtest、wiretest | 层号、组合根不持有适配器、工具顺序、kind 列表 |
 | 前端 | 解析与标签、面板段（两种布局）、下一拍显示函数（未来、已过去、过期截断、`at`）、取消、工具卡，按本机测试安排跑 |
 | 回滚 | 跑 `scripts/rollback-check.sh`，再手动验一次：库里留着未投递的 Monitor 通知和 `monitor.fire` 条目时，上一版 server 加旧前端能正常读写，回到新版后恢复触发 |
 | 桌面睡眠 | 手动：设一个 5 分钟后的 `at`，合盖 10 分钟再打开，确认在有空槽时触发不晚于醒来后 60 秒 |

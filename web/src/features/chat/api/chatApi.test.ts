@@ -14,6 +14,7 @@ vi.mock('@/shared/api/base', () => ({
 }))
 
 vi.mock('@/shared/api/errors', () => ({
+  isApiClientError: vi.fn((e: unknown) => typeof e === 'object' && e !== null && 'status' in e),
   normalizeApiError: vi.fn((e: unknown) => e),
 }))
 
@@ -37,6 +38,7 @@ import {
   cancelRun,
   deleteSession,
   fetchBranchLeaf,
+  fetchConversationMap,
   fetchConversationTree,
   fetchPendingQuestions,
   fetchSessionInbox,
@@ -98,6 +100,20 @@ describe('streamSessionEvents', () => {
     expect(mockStreamSse).toHaveBeenCalledWith(
       'http://test-api/api/branches/branch%2Fwith%20spaces/events?profile=3&remnant=1',
       { method: 'GET' },
+      expect.anything()
+    )
+  })
+
+  it('appends ?run={runId} when pinning reconnects to a server run id', async () => {
+    mockStreamSse.mockClear()
+    await streamSessionEvents('branch-abc', {}, undefined, '1.42', 'run_srv_1')
+
+    expect(mockStreamSse).toHaveBeenCalledWith(
+      'http://test-api/api/branches/branch-abc/events?profile=3&remnant=1&run=run_srv_1',
+      expect.objectContaining({
+        method: 'GET',
+        headers: { 'Last-Event-ID': '1.42' },
+      }),
       expect.anything()
     )
   })
@@ -413,6 +429,102 @@ describe('native branch ops', () => {
     })
     expect(older.more).toBe(false)
   })
+
+  it('fetches compact /map?view=nodes and falls back to /messages only during rolling deploys', async () => {
+    const mapNode = {
+      no: 1,
+      parent_no: 0,
+      anchor_no: 1,
+      branch_id: 'b1',
+      created_at: '2026-10-21T00:00:00Z',
+      role: 'user' as const,
+      preview: 'hello',
+      has_text: true,
+    }
+    vi.mocked(chatApiClient.get).mockResolvedValueOnce({
+      data: { tree: 't1', branches: [], nodes: [mapNode] },
+    })
+    await expect(fetchConversationMap('t/1')).resolves.toEqual({
+      kind: 'map',
+      treeId: 't1',
+      nodes: [mapNode],
+    })
+    expect(chatApiClient.get).toHaveBeenLastCalledWith('/api/trees/t%2F1/map', {
+      signal: expect.any(AbortSignal),
+      params: { view: 'nodes' },
+    })
+
+    // Empty nodes array is valid (empty tree) and must not fall back.
+    vi.mocked(chatApiClient.get).mockResolvedValueOnce({
+      data: { tree: 't1', branches: [], nodes: [] },
+    })
+    await expect(fetchConversationMap('t1')).resolves.toEqual({
+      kind: 'map',
+      treeId: 't1',
+      nodes: [],
+    })
+
+    // Rolling deploy: older server ignores ?view=nodes and omits `nodes`.
+    vi.mocked(chatApiClient.get)
+      .mockResolvedValueOnce({ data: { tree: 't1', branches: [] } })
+      .mockResolvedValueOnce({
+        data: {
+          tree_id: 't1',
+          branches: [
+            {
+              branch_id: 'b1',
+              messages: [{ no: 1, parent_no: 0, branch_id: 'b1', node: { role: 'user' } }],
+            },
+          ],
+        },
+      })
+    await expect(fetchConversationMap('t1')).resolves.toMatchObject({
+      kind: 'rows',
+      treeId: 't1',
+      messages: [expect.objectContaining({ no: 1 })],
+    })
+
+    // Rolling deploy: older server returns 404 when passed a branch ID on /map,
+    // forwarding the caller's AbortSignal to both requests.
+    const sharedCtrl = new AbortController()
+    vi.mocked(requestWithPolicy).mockClear()
+    vi.mocked(chatApiClient.get)
+      .mockRejectedValueOnce(Object.assign(new Error('Not Found'), { status: 404 }))
+      .mockResolvedValueOnce({
+        data: { tree_id: 't1', branches: [] },
+      })
+    await expect(fetchConversationMap('b1', sharedCtrl.signal)).resolves.toEqual({
+      kind: 'rows',
+      treeId: 't1',
+      messages: [],
+    })
+    expect(requestWithPolicy).toHaveBeenNthCalledWith(
+      1,
+      expect.any(Function),
+      expect.anything(),
+      sharedCtrl.signal
+    )
+    expect(requestWithPolicy).toHaveBeenNthCalledWith(
+      2,
+      expect.any(Function),
+      expect.anything(),
+      sharedCtrl.signal
+    )
+
+    // Non-404 errors (401/403/500/AbortError) must propagate instead of falling back.
+    for (const err of [
+      Object.assign(new Error('Unauthorized'), { status: 401 }),
+      Object.assign(new Error('Forbidden'), { status: 403 }),
+      Object.assign(new Error('Server Error'), { status: 500 }),
+      new DOMException('Aborted', 'AbortError'),
+    ]) {
+      vi.mocked(chatApiClient.get).mockReset()
+      vi.mocked(chatApiClient.get).mockRejectedValue(err)
+      await expect(fetchConversationMap('t1')).rejects.toThrow(err.message)
+      expect(chatApiClient.get).toHaveBeenCalledTimes(1)
+    }
+    vi.mocked(chatApiClient.get).mockReset()
+  })
 })
 
 describe('session inbox', () => {
@@ -595,7 +707,8 @@ describe('AskUserQuestion', () => {
       )
       expect(request).toHaveBeenCalledWith(
         expect.any(Function),
-        expect.objectContaining({ retryCount: Infinity, retryMaxDelayMs: 5000 })
+        expect.objectContaining({ retryCount: Infinity, retryMaxDelayMs: 5000 }),
+        expect.any(AbortSignal)
       )
     })
 

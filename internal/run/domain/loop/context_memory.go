@@ -30,7 +30,9 @@ func NewMemoryScope(enabled bool, sections []string, readOnly bool) MemoryScope 
 
 // Equal reports whether two normalized MemoryScopes are equal.
 func (s MemoryScope) Equal(other MemoryScope) bool {
-	return s.Enabled == other.Enabled && s.ReadOnly == other.ReadOnly && slices.Equal(s.Sections, other.Sections)
+	return s.Enabled == other.Enabled &&
+		s.ReadOnly == other.ReadOnly &&
+		slices.Equal(s.Sections, other.Sections)
 }
 
 // ApplyTo writes a normalized MemoryScope onto env.
@@ -47,9 +49,7 @@ func EnvMemoryScope(env wire.EnvState) MemoryScope {
 
 // EpochMemoryScope folds the MemoryScope an Epoch was opened for. Pre-field
 // epochs without Env.MemoryEnabled are treated as enabled iff they hold
-// non-empty MemoryFragments, so legacy memory-off epochs (even with
-// MemoryReadOnly set) never re-bake on upgrade and legacy memory-on epochs
-// keep their sections and guide tier intact.
+// non-empty MemoryFragments.
 func EpochMemoryScope(ep wire.ContextEpoch) MemoryScope {
 	return NewMemoryScope(ep.Env.MemoryEnabled || wire.EpochHasMemory(ep), ep.Env.MemorySections, ep.Env.MemoryReadOnly)
 }
@@ -74,16 +74,16 @@ func ResolveMemoryScope(mode string, folded FoldedState, enabled bool, sections 
 
 // ScopeRebakePolicy triggers an Epoch re-bake when the active memory/storage
 // scope changes: HostScope changes, mounted cloud SpaceID switches, or (on
-// non-chat runs) memory toggles on/off or its loaded sections or guide tier
-// change while enabled. Chat runs show no memory in their snapshots, so
-// switching between agent and chat (or toggling memory settings while in chat)
-// never opens a new epoch for memory scope alone.
+// non-chat runs) memory toggles on/off, its loaded sections or guide tier
+// change while enabled, or its reset anchor is stale. Chat runs show no memory
+// in their snapshots, so switching between agent and chat (or toggling memory
+// settings while in chat) never opens a new epoch for memory scope alone.
 func ScopeRebakePolicy(in RebakeInput) (string, bool) {
 	prev, live := in.Folded.CloudSpace, in.Env.CloudSpace
 	if prev.HostScope != live.HostScope {
 		return "memory_scope_changed", true
 	}
-	if in.Mode != wire.ModeChat && !in.Folded.Memory.Equal(EnvMemoryScope(in.Env)) {
+	if in.Mode != wire.ModeChat && (in.StaleMemoryEpoch || !in.Folded.Memory.Equal(EnvMemoryScope(in.Env))) {
 		return "memory_scope_changed", true
 	}
 	if live.Available && live.SpaceID != "" && prev.LastSpaceID != "" && prev.LastSpaceID != live.SpaceID {

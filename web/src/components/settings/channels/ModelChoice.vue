@@ -69,7 +69,7 @@ export const NEW = '\0new'
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Check, Plus, Search } from '@/shared/icons'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useModelCatalogStore } from '@/features/provider'
 import { closeness, type Named } from '@/features/settings/channels/modelMatch'
 import { rovingKey } from '../ui/roving'
@@ -99,8 +99,9 @@ const tabStop = computed(() => {
 // Open on the current choice, which may sit far down a long list.
 const list = ref<HTMLElement>()
 onMounted(() => {
-  const el = list.value?.querySelector<HTMLElement>('[aria-checked="true"]')
-  if (el) list.value!.scrollTop = el.offsetTop - 8
+  const container = list.value
+  const el = container?.querySelector<HTMLElement>('[aria-checked="true"]')
+  if (container && el) container.scrollTop = el.offsetTop - 8
 })
 </script>
 

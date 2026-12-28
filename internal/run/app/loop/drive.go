@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/cloudwego/eino/adk"
-
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
@@ -75,14 +74,18 @@ func (d *Driver) Drive(ctx context.Context, in DriveInput) (res DriveResult, err
 	if err := a.announceAdmitted(ctx); err != nil {
 		return DriveResult{}, err
 	}
-	policy, err := a.resolvePathPolicy(ctx)
-	if err != nil {
-		return DriveResult{}, fmt.Errorf("resolve path policy: %w", err)
+	if err := a.resolveRunScope(ctx); err != nil {
+		return a.end(ctx, err)
 	}
-	if a.spec.Hidden && a.spec.SourceKind != "" && policy == nil {
-		return a.finish(domain.AttemptOutcome{Kind: domain.OutcomeFailed, Failure: runevent.FailureUnavailable, Reason: "hidden run refused: required path policy unavailable"}), nil
+	if a.spec.Hidden {
+		if !a.runScope.TrustedHidden || len(a.runScope.AllowedTools) == 0 || a.runScope.PathPolicy == nil {
+			return a.finish(domain.AttemptOutcome{Kind: domain.OutcomeFailed, Failure: runevent.FailureUnavailable, Reason: "hidden run refused: untrusted or missing run scope policy"}), nil
+		}
+		if len(tool.ExpandGroups(a.spec.Config.Selection.Groups)) == 0 {
+			return a.finish(domain.AttemptOutcome{Kind: domain.OutcomeFailed, Failure: runevent.FailureUnavailable, Reason: "hidden run refused: no active tool groups selected"}), nil
+		}
 	}
-	_, a.activeTraits = a.selectTools(policy)
+	_, a.activeTraits = a.selectTools()
 	if in.Spec.Canceled {
 		return a.stop(ctx)
 	}
@@ -107,6 +110,10 @@ func (d *Driver) Drive(ctx context.Context, in DriveInput) (res DriveResult, err
 	if err := a.checkImageTakeover(ctx); err != nil {
 		return a.end(ctx, err)
 	}
+	var sess *roundSession
+	defer func() {
+		sess = sess.close()
+	}()
 	for {
 		s, plan, err := a.boundary(ctx)
 		if err != nil {
@@ -114,30 +121,52 @@ func (d *Driver) Drive(ctx context.Context, in DriveInput) (res DriveResult, err
 		}
 		switch s.Kind {
 		case domain.StepPark:
+			sess = sess.close()
 			return a.handOff(ctx, Parked, s.Outcome)
 		case domain.StepFinish:
+			sess = sess.close()
 			return a.finish(s.Outcome), nil
 		case domain.StepCompact:
+			sess = sess.close()
 			if err := a.compact(ctx, s.Keep); err != nil {
 				return a.end(ctx, err)
 			}
 			continue
 		}
-		// A parked or finished agent returns to the boundary, which computes
-		// the outcome; errToolsChanged rebuilds the agent directly with the
-		// already-compiled nextPlan without running boundary() a second time.
-		for {
-			err = a.runAgent(ctx, plan)
-			if errors.Is(err, errToolsChanged) {
-				a.mu.Lock()
-				plan = a.nextPlan
-				a.nextPlan = nil
-				a.mu.Unlock()
+		if sess != nil && sess.toolsHash != plan.ToolsHash {
+			sess = sess.close()
+		}
+		if sess == nil {
+			toolInfos, err := compiledToolInfos(plan.Tools)
+			if err != nil {
+				return a.end(ctx, fmt.Errorf("compile tools: %w", err))
+			}
+			b, err := a.d.p.Models.Bind(ctx, a.callSpec(PurposeRun))
+			if err != nil {
+				return a.end(ctx, fmt.Errorf("bind model: %w", err))
+			}
+			var cur llm.BaseChatModel = b.Model
+			if len(toolInfos) > 0 {
+				boundCur, werr := b.Model.WithTools(toolInfos)
+				if werr != nil {
+					if b.Release != nil {
+						b.Release()
+					}
+					return a.end(ctx, fmt.Errorf("bind tools: %w", werr))
+				}
+				cur = boundCur
+			}
+			sess = &roundSession{bound: b, cur: cur, toolsHash: plan.ToolsHash}
+		}
+		rebind, err := a.runRound(ctx, sess, plan)
+		if rebind {
+			sess = sess.close()
+		}
+		if err != nil {
+			if a.overflowed(err) {
+				sess = sess.close()
 				continue
 			}
-			break
-		}
-		if err != nil && !errors.Is(err, ErrPark) && !errors.Is(err, errFinished) && !errors.Is(err, errCompactNeeded) && !a.overflowed(err) {
 			return a.end(ctx, err)
 		}
 	}
@@ -164,8 +193,6 @@ func (a *attempt) end(ctx context.Context, err error) (DriveResult, error) {
 		return a.stop(ctx)
 	case ctx.Err() != nil:
 		return DriveResult{}, fmt.Errorf("loop: attempt given up: %w", cause)
-	case errors.Is(err, adk.ErrExceedMaxIterations):
-		return a.finish(domain.BudgetExhausted(a.view)), nil
 	case errors.Is(err, errBadOutput), errors.Is(err, errImageAlreadyBilled), errors.Is(err, domain.ErrMissingPureImageTurn):
 		return a.failRound(ctx, runevent.FailureInternal, "", err)
 	}

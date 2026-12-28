@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	"github.com/cloudwego/eino/schema"
-
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
 	domain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -56,30 +55,27 @@ func (a *attempt) runCall(ctx context.Context, k domain.CallKey) (text string, e
 	if isClosed {
 		return closedText, nil
 	}
-	if !active {
-		return a.runInactive(ctx, k, c, preAdopted, timeline)
-	}
-
+	// Adopt the segment before any call in it (including inactive/deferred calls)
+	// commits results, so ExpectedSeq cannot drift against AdoptExecs.
 	if g != nil {
 		if err = a.adoptSegment(ctx, g.seg); err != nil {
 			return "", err
 		}
+	}
+	if !active {
+		return a.runInactive(ctx, k, c, preAdopted, timeline)
 	}
 
 	// A stop can arrive while the segment is taking its leases.
 	if err := context.Cause(ctx); err != nil {
 		return "", err
 	}
-	policy, err := a.resolvePathPolicy(ctx)
-	if err != nil {
-		return "", fmt.Errorf("resolve path policy: %w", err)
-	}
 	exec := a.exec(k)
 	sc := a.callScope(k, c, rawTraits, exec)
 	if c.Name == toolsdomain.ToolGenerateImage {
 		defer a.endImageGen(k)
 	}
-	sc.PathPolicy = policy
+	sc.PathPolicy = a.resolvePathPolicy()
 	o, err := a.invokeTool(ctx, toolrt.Invocation{Scope: sc, Name: c.Name, Args: c.Args})
 	if err != nil {
 		return "", fmt.Errorf("tool %s: %w", c.Name, err)
@@ -120,6 +116,12 @@ func (a *attempt) callSetup(k domain.CallKey) (c callInfo, ok bool, rawTraits to
 		return
 	}
 	rawTraits, active = a.activeTraits[c.Name]
+	if a.declared != nil && !a.declared[c.Name] {
+		active = false
+	}
+	if len(a.allowedSet) > 0 && !a.allowedSet[c.Name] {
+		active = false
+	}
 	rawTraits = toolsdomain.CallTraits(c.Name, c.Args, rawTraits)
 	if !active {
 		preAdopted = a.preAdopted[k]
@@ -155,7 +157,7 @@ func (a *attempt) callScope(k domain.CallKey, c callInfo, rawTraits tool.Traits,
 	}
 	sc := toolrt.Scope{Owner: a.spec.Owner, Run: a.spec.Run, RootRun: a.spec.RootRun, ParentRun: a.spec.ParentRun, RunExec: a.spec.Exec, Branch: a.spec.Branch,
 		Tree: a.spec.Tree, Exec: exec, Pos: k.Pos(), Call: c.WireID, Model: a.spec.Config.Model, Selection: a.spec.Config.Selection,
-		World: envapp.CallWorld(world), Emit: noEmit{}, Files: a.fileContext()}
+		World: envapp.CallWorld(world), Emit: noEmit{}, Files: a.fileContext(), Hidden: a.spec.Hidden}
 	if c.Name == toolsdomain.ToolGenerateImage {
 		// The run's cap counts the calls in flight beside this one.
 		sc.ImageGenUsed = a.imageGenUsedLocked()
@@ -241,38 +243,14 @@ func (a *attempt) endImageGen(k domain.CallKey) {
 	a.mu.Unlock()
 }
 
-// resolvePathPolicy computes the per-run PathPolicy placed on toolrt.Scope.
-// Base policy comes from AttemptSpec.PathPolicy (when set) or the Driver's
-// PathPolicyResolver (fail-closed on error). For non-hidden runs, live
-// env_locked fencing (space:/ readable, space:/ writes denied in ValidateWrite
-// and fenced via FOR SHARE in Commit) is merged with base while chaining all
-// hooks from both policies.
-func (a *attempt) resolvePathPolicy(ctx context.Context) (*toolrt.PathPolicy, error) {
-	var (
-		base *toolrt.PathPolicy
-		err  error
+// resolvePathPolicy intersects the live branch env_locked PathPolicy (outer,
+// preserving environment_branches lock ordering) with any RunScopeContributor
+// PathPolicy (inner), independent of whether the run is hidden.
+func (a *attempt) resolvePathPolicy() *toolrt.PathPolicy {
+	return toolrt.IntersectPathPolicies(
+		EnvLockPathPolicy(a.spec.Branch, a.d.p.EnvBranches, a.d.p.EnvBinder, a.spec.Isolated),
+		a.runScope.PathPolicy,
 	)
-	if a.spec.PathPolicy != nil {
-		base = a.spec.PathPolicy
-	} else if a.d.pathPolicy != nil {
-		base, err = a.d.pathPolicy.ResolvePathPolicy(ctx, toolrt.PathPolicyReq{
-			Owner:      a.spec.Owner,
-			Tree:       a.spec.Tree,
-			Branch:     a.spec.Branch,
-			Run:        a.spec.Run,
-			SourceKind: a.spec.SourceKind,
-			SourceID:   a.spec.SourceID,
-			Hidden:     a.spec.Hidden,
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	if a.spec.Hidden {
-		return base, nil
-	}
-	overlay := EnvLockPathPolicy(a.spec.Branch, a.d.p.EnvBranches, a.d.p.EnvBinder, a.spec.Isolated)
-	return MergePathPolicies(base, overlay), nil
 }
 
 // EnvLockPathPolicy builds the live fenced PathPolicy for branch environment
@@ -304,11 +282,8 @@ func EnvLockPathPolicy(branch kernel.BranchID, branches envapp.BranchEnvRepo, bi
 			}
 			return "", nil
 		},
-		Commit: func(ctx context.Context, tx store.Tx, ev toolrt.WriteCommit, publish func() error) error {
+		Commit: func(ctx context.Context, tx store.Tx, ev toolrt.WriteCommit) error {
 			if ev.Space != toolrt.PathSpaceCloud {
-				if publish != nil {
-					return publish()
-				}
 				return nil
 			}
 			var (
@@ -333,9 +308,6 @@ func EnvLockPathPolicy(branch kernel.BranchID, branches envapp.BranchEnvRepo, bi
 			if locked {
 				return fmt.Errorf("%w: environment is locked; space:/ is read-only", toolrt.ErrPathDenied)
 			}
-			if publish != nil {
-				return publish()
-			}
 			return nil
 		},
 	}
@@ -353,116 +325,6 @@ func readBranchLocked(ctx context.Context, branches envapp.BranchEnvRepo, branch
 		return false, err
 	}
 	return e.EnvLocked(), nil
-}
-
-// MergePathPolicies combines base (e.g. memory's policy) with overlay (e.g.
-// live env_locked fencing) without ever weakening or dropping either:
-//   - DenyWrite is the union of both policies.
-//   - AllowOnly narrows to the intersection when both are non-empty, or takes
-//     whichever side restricts paths.
-//   - ValidateWrite, Commit, and OnRead are explicitly chained from BOTH
-//     policies (overlay runs before base in Commit so Step 2 branch FOR SHARE
-//     always precedes Step 3 files locks).
-func MergePathPolicies(base, overlay *toolrt.PathPolicy) *toolrt.PathPolicy {
-	if base == nil {
-		return overlay
-	}
-	if overlay == nil {
-		return base
-	}
-	out := &toolrt.PathPolicy{
-		DenyWrite: make([]toolrt.PathRule, 0, len(base.DenyWrite)+len(overlay.DenyWrite)),
-		World:     base.World,
-	}
-	if out.World == nil {
-		out.World = overlay.World
-	}
-	switch {
-	case base.Commit != nil && overlay.Commit != nil:
-		bCommit, oCommit := base.Commit, overlay.Commit
-		out.Commit = func(ctx context.Context, tx store.Tx, ev toolrt.WriteCommit, publish func() error) error {
-			if tx == nil && publish != nil {
-				return oCommit(ctx, nil, ev, func() error {
-					return bCommit(ctx, nil, ev, publish)
-				})
-			}
-			if err := oCommit(ctx, tx, ev, nil); err != nil {
-				return err
-			}
-			return bCommit(ctx, tx, ev, nil)
-		}
-	case base.Commit != nil:
-		out.Commit = base.Commit
-	default:
-		out.Commit = overlay.Commit
-	}
-	switch {
-	case base.OnRead != nil && overlay.OnRead != nil:
-		bRead, oRead := base.OnRead, overlay.OnRead
-		out.OnRead = func(ctx context.Context, ev toolrt.ReadEvent) {
-			bRead(ctx, ev)
-			oRead(ctx, ev)
-		}
-	case base.OnRead != nil:
-		out.OnRead = base.OnRead
-	default:
-		out.OnRead = overlay.OnRead
-	}
-	switch {
-	case base.ValidateWrite != nil && overlay.ValidateWrite != nil:
-		bVal, oVal := base.ValidateWrite, overlay.ValidateWrite
-		out.ValidateWrite = func(ctx context.Context, ev toolrt.WriteValidation) (string, error) {
-			w1, err := oVal(ctx, ev)
-			if err != nil {
-				return "", err
-			}
-			w2, err := bVal(ctx, ev)
-			if err != nil {
-				return "", err
-			}
-			if w1 != "" && w2 != "" {
-				return w1 + "\n" + w2, nil
-			}
-			if w1 != "" {
-				return w1, nil
-			}
-			return w2, nil
-		}
-	case base.ValidateWrite != nil:
-		out.ValidateWrite = base.ValidateWrite
-	default:
-		out.ValidateWrite = overlay.ValidateWrite
-	}
-	out.DenyWrite = append(out.DenyWrite, base.DenyWrite...)
-	out.DenyWrite = append(out.DenyWrite, overlay.DenyWrite...)
-
-	switch {
-	case len(base.AllowOnly) == 0:
-		out.AllowOnly = append([]toolrt.PathRule(nil), overlay.AllowOnly...)
-	case len(overlay.AllowOnly) == 0:
-		out.AllowOnly = append([]toolrt.PathRule(nil), base.AllowOnly...)
-	default:
-		// Intersect: keep rules allowed by both policies (preserving the more
-		// specific prefix so neither policy is ever widened).
-		bOnly := &toolrt.PathPolicy{AllowOnly: base.AllowOnly}
-		oOnly := &toolrt.PathPolicy{AllowOnly: overlay.AllowOnly}
-		for _, r := range base.AllowOnly {
-			if oOnly.Check(r.Space, toolrt.PathRead, r.Prefix) == nil {
-				out.AllowOnly = append(out.AllowOnly, r)
-			}
-		}
-		for _, r := range overlay.AllowOnly {
-			if bOnly.Check(r.Space, toolrt.PathRead, r.Prefix) == nil {
-				out.AllowOnly = append(out.AllowOnly, r)
-			}
-		}
-		if len(out.AllowOnly) == 0 {
-			// Disjoint allowlists must remain fail-closed rather than collapsing
-			// to an empty (allow-all) slice.
-			out.AllowOnly = []toolrt.PathRule{{Space: toolrt.PathSpaceCloud, Prefix: "\x00"}}
-		}
-	}
-	return out
 }
 
 // settle records what a dispatched call ended with, o. The file state the
@@ -600,7 +462,7 @@ func (a *attempt) settleAsk(ctx context.Context, act domain.Action) error {
 // recordLocked ensures two identical activate_skill calls in the same round
 // serialize so the second observes the first's committed result and elides it.
 func (a *attempt) elideSkillResultLocked(k domain.CallKey, o toolrt.Outcome, text string) string {
-	if o.IsError || o.Result == nil || len(o.Result.Parts) != 1 || o.Result.Parts[0].Type != schema.ToolPartTypeText {
+	if o.IsError || o.Result == nil || len(o.Result.Parts) != 1 || o.Result.Parts[0].Type != llm.ToolPartTypeText {
 		return text
 	}
 	c := a.calls[k]

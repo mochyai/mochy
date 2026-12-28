@@ -26,7 +26,7 @@ import (
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
-const wantJSONNotFound = `{"code":"NOT_FOUND","error":"not found"}`
+const wantJSONNotFound = `{"error":"NOT_FOUND","message":"not found"}`
 
 type noIdentity struct{}
 
@@ -74,9 +74,9 @@ func buildFullStack(t *testing.T) *stack {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	cat := catalogWith(map[hostdomain.SandboxProviderID]func(hostdomain.DeploymentPlan) (execenv.Provisioner, error){
-		hostdomain.SandboxDocker: func(hostdomain.DeploymentPlan) (execenv.Provisioner, error) {
-			return sandbox{opened: new(execenv.Ref)}, nil
+	cat := catalogWith(map[hostdomain.SandboxProviderID]func(hostdomain.DeploymentPlan) (execenv.Driver, error){
+		hostdomain.SandboxDocker: func(hostdomain.DeploymentPlan) (execenv.Driver, error) {
+			return execenv.Driver{Provisioner: sandbox{opened: new(execenv.Ref)}}, nil
 		},
 	})
 	plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")

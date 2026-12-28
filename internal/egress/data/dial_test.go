@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/netip"
+	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,5 +189,48 @@ func TestBlockingRequestDoesNotReuseAnOpenConnection(t *testing.T) {
 	}
 	if n := hits.Load(); n != 1 {
 		t.Fatalf("upstream saw %d requests, want only the open one", n)
+	}
+}
+
+// Even when BlockPrivateNetworks is false and an HTTP proxy is configured,
+// requests targeting cloud metadata, link-local, or other always-refused IPs
+// are rejected before touching the proxy.
+func TestOpenProxyBlocksMetadataAndAlwaysRefusedTargets(t *testing.T) {
+	var proxyHits atomic.Int32
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(proxySrv.Close)
+	proxyURL, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dns := fakeDNS(t, netip.MustParseAddr("169.254.169.254"))
+	tr := newTransport(resolverAt(dns))
+	tr.open.Proxy = http.ProxyURL(proxyURL)
+	t.Cleanup(tr.CloseIdleConnections)
+
+	targets := []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://100.100.100.200/latest/meta-data/",
+		"http://[fd00:ec2::254]/latest/meta-data/",
+		"http://[fe80::1]/",
+		"http://[64:ff9b::a9fe:a9fe]/",
+		"http://metadata.mochy-test.example/latest/meta-data/",
+	}
+	for _, raw := range targets {
+		resp, phase, err := tr.Do(t.Context(), post(raw), domain.NetPolicy{})
+		if resp != nil {
+			t.Fatalf("%s: got response %d, want blocked", raw, resp.Status)
+		}
+		var e *domain.Error
+		if !errors.As(err, &e) || e.Reason != domain.ReasonPrivateNetwork || phase >= domain.PhaseConnAcquired {
+			t.Fatalf("%s: phase=%d err=%v, want ReasonPrivateNetwork before connect", raw, phase, err)
+		}
+	}
+	if n := proxyHits.Load(); n != 0 {
+		t.Fatalf("proxy saw %d requests for blocked targets, want 0", n)
 	}
 }

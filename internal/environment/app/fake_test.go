@@ -173,6 +173,14 @@ func (f fakeMachines) OwnedMachines(ctx context.Context, o kernel.OwnerID) ([]*m
 	return out, nil
 }
 
+func (f fakeMachines) MachineAt(ctx context.Context, _ store.Snapshot, m kernel.MachineID) (*machinedomain.Machine, error) {
+	return f.Machine(ctx, m)
+}
+
+func (f fakeMachines) OwnedMachinesAt(ctx context.Context, _ store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
+	return f.OwnedMachines(ctx, o)
+}
+
 // countingProvisioner counts Ensure calls; gone makes Ensure report the
 // machine revoked.
 type countingProvisioner struct {
@@ -253,7 +261,7 @@ func newHarness(t *testing.T) *harness {
 	h.status = harnessStatus{machines: h.machines, offline: map[kernel.MachineID]bool{}}
 	h.apply = NewApplyMountApproval(h.status, h.machines, memTx{r}, memTx{r}.bind, h.clock)
 	var err error
-	h.resolve, err = NewResolveWorld(r, Worlds{MachineProvider: h.worlds}, SandboxPlan{}, h.machines, h.status, h.clock)
+	h.resolve, err = NewResolveWorld(r, Worlds{MachineProvider: execenv.Driver{Provisioner: h.worlds}}, SandboxPlan{}, h.machines, h.status, h.clock)
 	if err != nil {
 		t.Fatal(err)
 	}

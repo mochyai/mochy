@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 )
@@ -22,7 +21,7 @@ func TestAttemptRequestCarriesKeyOnlyInAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")}); err != nil {
+	if _, err := b.Model.Generate(context.Background(), []*llm.Message{llm.UserMessage("hi")}); err != nil {
 		t.Fatal(err)
 	}
 	r := e.sender.sent[0]
@@ -92,7 +91,7 @@ func TestAttemptToolsReachFailover(t *testing.T) {
 	e := newBindEnv(t, "a", "b")
 	e.sender.script = map[string][]reply{"a": {{status: 503}}}
 	b, _ := e.router.Bind(context.Background(), e.spec)
-	m, err := b.Model.WithTools([]*schema.ToolInfo{{Name: "t"}})
+	m, err := b.Model.WithTools([]*llm.ToolInfo{{Name: "t"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +99,7 @@ func TestAttemptToolsReachFailover(t *testing.T) {
 	if _, err := b.Model.Generate(context.Background(), nil); err == nil {
 		t.Fatal("first candidate should fail")
 	}
-	fm, _, err := b.Failover.GetFailoverModel(context.Background(), nil)
+	fm, err := b.Failover.Next(context.Background(), 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,24 +109,24 @@ func TestAttemptToolsReachFailover(t *testing.T) {
 	if e.chats.tools != 2 {
 		t.Fatalf("tool bindings = %d, want both attempts", e.chats.tools)
 	}
-	if _, _, err := b.Failover.GetFailoverModel(context.Background(), nil); err == nil {
-		t.Fatal("GetFailoverModel past the last candidate succeeded")
+	if _, err := b.Failover.Next(context.Background(), 2, nil); err == nil {
+		t.Fatal("Failover.Next past the last candidate succeeded")
 	}
 }
 
-func blobMessages() []*schema.Message {
+func blobMessages() []*llm.Message {
 	ext := "https://elsewhere/x.png"
-	stored := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-		MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}}}
+	stored := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+		MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}}}
 	msg.SetInputBlobKey(&stored, "img1")
-	return []*schema.Message{
-		{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-			{Type: schema.ChatMessagePartTypeText, Text: "look"},
+	return []*llm.Message{
+		{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+			{Type: llm.ChatMessagePartTypeText, Text: "look"},
 			stored,
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{URL: &ext}}},
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{URL: &ext}}},
 		}},
-		schema.UserMessage("plain"),
+		llm.UserMessage("plain"),
 	}
 }
 
@@ -224,10 +223,10 @@ func TestAttemptConfigCarriesCatalogFamily(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %q: %v", c.key, c.want, err)
 		}
-		if _, err := b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")}); err != nil {
+		if _, err := b.Model.Generate(context.Background(), []*llm.Message{llm.UserMessage("hi")}); err != nil {
 			t.Fatal(err)
 		}
-		fam, _ := domain.FamilyOf(c.key)
+		fam, _ := domain.EmbeddedModelBundle().FamilyOf(c.key)
 		cfg := e.chats.configs[0]
 		if cfg.Upstream != "up-a" || cfg.Family.Name != fam.Name || cfg.CustomThinking || cfg.Thinking != c.sent {
 			t.Errorf("%s %q: config = %+v, want thinking %q", c.key, c.want, cfg, c.sent)
@@ -269,7 +268,7 @@ func TestAttemptConfigCarriesUserLadder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")}); err != nil {
+			if _, err := b.Model.Generate(context.Background(), []*llm.Message{llm.UserMessage("hi")}); err != nil {
 				t.Fatal(err)
 			}
 			if cfg := e.chats.configs[0]; cfg.Thinking != c.sent || cfg.CustomThinking != c.custom {
@@ -293,7 +292,7 @@ func TestRecordedProviderConfigRedactsBaseURL(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := b.Model.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")}); err != nil {
+			if _, err := b.Model.Generate(context.Background(), []*llm.Message{llm.UserMessage("hi")}); err != nil {
 				t.Fatal(err)
 			}
 			if got := e.sender.sent[0].BaseURL; got != "https://api.example.test/v1" {

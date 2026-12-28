@@ -54,10 +54,10 @@ function isWriteToolCall(toolCall: ToolCallState): boolean {
 }
 
 function getFriendlyGroupKind(msg: Message): FriendlyGroupKind | null {
-  if (!isToolCallOnly(msg)) return null
-  if (msg.tool_calls!.every(isEditToolCall)) return 'edit'
-  if (msg.tool_calls!.every(isReadToolCall)) return 'read'
-  if (msg.tool_calls!.every(isWriteToolCall)) return 'write'
+  if (!isToolCallOnly(msg) || !msg.tool_calls) return null
+  if (msg.tool_calls.every(isEditToolCall)) return 'edit'
+  if (msg.tool_calls.every(isReadToolCall)) return 'read'
+  if (msg.tool_calls.every(isWriteToolCall)) return 'write'
   return null
 }
 
@@ -86,7 +86,8 @@ export function groupToolCallMessages(messages: Message[]): DisplayMessage[] {
   let i = 0
 
   while (i < messages.length) {
-    const msg = messages[i]!
+    const msg = messages[i]
+    if (!msg) break
 
     if (!isToolCallOnly(msg)) {
       out.push(msg)
@@ -100,8 +101,9 @@ export function groupToolCallMessages(messages: Message[]): DisplayMessage[] {
     let reasoningSource: Message | null = null
     const first = msg
     let j = i
-    while (j < messages.length && isToolCallOnly(messages[j]!)) {
-      const m = messages[j]!
+    while (j < messages.length) {
+      const m = messages[j]
+      if (!m || !isToolCallOnly(m)) break
       if (m.tool_calls) toolCalls.push(...m.tool_calls)
       // Reasoning rides on the first tool-call message (see sessionMappers).
       if (!reasoning && m.reasoning_content) {
@@ -161,7 +163,8 @@ export function groupFriendlyToolCallMessages(messages: Message[]): DisplayMessa
   let i = 0
 
   while (i < messages.length) {
-    const msg = messages[i]!
+    const msg = messages[i]
+    if (!msg) break
     const kind = getFriendlyGroupKind(msg)
 
     if (!kind) {
@@ -173,17 +176,18 @@ export function groupFriendlyToolCallMessages(messages: Message[]): DisplayMessa
     const run: Message[] = []
     const toolCalls: ToolCallState[] = []
     let j = i
-    while (j < messages.length && getFriendlyGroupKind(messages[j]!) === kind) {
-      const current = messages[j]!
+    while (j < messages.length) {
+      const current = messages[j]
+      if (!current || getFriendlyGroupKind(current) !== kind) break
       run.push(current)
-      toolCalls.push(...current.tool_calls!)
+      if (current.tool_calls) toolCalls.push(...current.tool_calls)
       j++
     }
 
-    if (run.length === 1) {
+    const first = run[0]
+    if (run.length === 1 || !first) {
       out.push(msg)
     } else {
-      const first = run[0]!
       out.push({
         ...first,
         content: '',

@@ -48,7 +48,7 @@ func Register(mux *http.ServeMux, c *app.Catalog, w *app.Web, clientGroups ...st
 		}
 		var in webIn
 		if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, maxBody)).Decode(&in); err != nil {
-			writeJSON(rw, http.StatusBadRequest, errorJSON{Code: "bad_request", Message: err.Error()})
+			httpkit.WriteError(rw, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
 		u := app.WebUpdate{Settings: domain.WebSettings{Method: domain.SearchMethod(in.Method), Model: in.Model,
@@ -97,11 +97,11 @@ type webJSON struct {
 func answer(w http.ResponseWriter, r *http.Request, v app.WebView, err error) {
 	switch {
 	case errors.Is(err, domain.ErrInvalidWebSettings):
-		writeJSON(w, http.StatusBadRequest, errorJSON{Code: "invalid_web_settings", Message: err.Error()})
+		httpkit.WriteError(w, http.StatusBadRequest, "invalid_web_settings", err.Error())
 		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "tools: request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-		writeJSON(w, http.StatusInternalServerError, errorJSON{Code: "internal", Message: "internal error"})
+		httpkit.WriteError(w, http.StatusInternalServerError, "internal", "internal error")
 		return
 	}
 	keys := make(map[string]bool, len(domain.KeyProviders))
@@ -118,14 +118,9 @@ func answer(w http.ResponseWriter, r *http.Request, v app.WebView, err error) {
 func principal(w http.ResponseWriter, r *http.Request) (kernel.Principal, bool) {
 	p, ok := identity.PrincipalFrom(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, errorJSON{Code: "unauthorized", Message: "no authenticated caller"})
+		httpkit.WriteError(w, http.StatusUnauthorized, "unauthorized", "no authenticated caller")
 	}
 	return p, ok
-}
-
-type errorJSON struct {
-	Code    string `json:"error"`
-	Message string `json:"message"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

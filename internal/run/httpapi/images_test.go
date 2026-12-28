@@ -15,10 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/run/app"
 	"github.com/mochyai/mochy/internal/run/domain"
@@ -108,7 +107,7 @@ func TestImageRetryIsSameRequestWhetherOrNotStored(t *testing.T) {
 				t.Fatalf("%s: retry = %d %v, want a replay of %v", c.name, retry.Code, retry.Body, first.Body)
 			}
 			if other := s.do(t, "POST", c.path, "o1", body(key, c.extra, imgB)); other.Code != http.StatusConflict ||
-				other.Body["code"] != "idempotency_conflict" {
+				other.Body["error"] != "idempotency_conflict" {
 				t.Fatalf("%s: other image under the key = %d %v, want 409 idempotency_conflict", c.name, other.Code, other.Body)
 			}
 		}
@@ -132,18 +131,18 @@ func TestImageRetryAcrossReleaseBoundaries(t *testing.T) {
 	// The previous release took the web client's text and image as
 	// user_input_multi_content beside an empty content: the message the
 	// parts above make.
-	look := schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: "look"}
+	look := llm.MessageInputPart{Type: llm.ChatMessagePartTypeText, Text: "look"}
 	storedMsg := func(key string) *msg.Message {
-		part := schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"},
+		part := llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"},
 		}}
 		msg.SetInputBlobKey(&part, key)
-		return &msg.Message{Role: "user", UserInputMultiContent: []schema.MessageInputPart{look, part}}
+		return &msg.Message{Role: "user", UserInputMultiContent: []llm.MessageInputPart{look, part}}
 	}
 	inlineMsg := func(data string) *msg.Message {
-		return &msg.Message{Role: "user", UserInputMultiContent: []schema.MessageInputPart{look,
-			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-				MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"},
+		return &msg.Message{Role: "user", UserInputMultiContent: []llm.MessageInputPart{look,
+			{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+				MessagePartCommon: llm.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"},
 			}},
 		}}
 	}
@@ -232,9 +231,28 @@ func TestImageRetryAcrossReleaseBoundaries(t *testing.T) {
 				t.Fatalf("%s: retry = %d %v, want replay of %v", tc.name, retry.Code, retry.Body, tc.first.Body)
 			}
 			if other := s.do(t, "POST", tc.path, "o1", body(tc.key, b64B)); other.Code != http.StatusConflict ||
-				other.Body["code"] != "idempotency_conflict" {
+				other.Body["error"] != "idempotency_conflict" {
 				t.Fatalf("%s: different image = %d %v, want 409 idempotency_conflict", tc.name, other.Code, other.Body)
 			}
+		}
+	})
+}
+
+func TestCorruptInlineImageRejectedBeforeWritingBlob(t *testing.T) {
+	t.Parallel()
+	validB64 := base64.StdEncoding.EncodeToString(testPNGBytes(t, 9, 8, 7))
+	corruptB64 := base64.StdEncoding.EncodeToString([]byte("definitely-not-a-valid-png"))
+	body := fmt.Sprintf(`{"key":"corrupt-img","message":{"parts":[{"t":"image","data":%q,"mime":"image/png"},{"t":"image","data":%q,"mime":"image/png"}]}}`,
+		validB64, corruptB64)
+	matrix.Run(t, richMigrations(), func(t *testing.T, db store.DB) {
+		s := newRichServer(t, db, true)
+		before := s.blobs.puts.Load()
+		resp := s.do(t, "POST", "/branches/b1/messages", "o1", body)
+		if resp.Code != http.StatusBadRequest || resp.Body["error"] != "image_corrupt" {
+			t.Fatalf("corrupt inline image = %d %v, want 400 image_corrupt", resp.Code, resp.Body)
+		}
+		if after := s.blobs.puts.Load(); after != before {
+			t.Fatalf("blob store received %d writes for rejected corrupt message, want 0", after-before)
 		}
 	})
 }

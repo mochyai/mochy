@@ -75,9 +75,9 @@ const (
 // machines only.
 type SandboxProviderID string
 
-// SandboxDocker is the Docker container sandbox (execenv/docker), the old
-// runner.enabled. SandboxE2B is the E2B Firecracker microVM sandbox
-// (execenv/e2b).
+// SandboxDocker is the Docker container sandbox (environment/sandbox/docker),
+// the old runner.enabled. SandboxE2B is the E2B Firecracker microVM sandbox
+// (environment/sandbox/e2b).
 const (
 	SandboxDocker SandboxProviderID = "docker"
 	SandboxE2B    SandboxProviderID = "e2b"

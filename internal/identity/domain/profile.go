@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/mochyai/mochy/internal/kernel"
 )
 
 // MaxDisplayNameRunes bounds a stored display name.
@@ -44,7 +47,7 @@ func truncateName(raw string) string {
 // AvatarPrefix is the only place the avatar key prefix is defined.
 const AvatarPrefix = ".profile/"
 
-// FileKey is an object key in the files context, relative to an Owner scope.
+// FileKey is an owner-relative avatar key under AvatarPrefix.
 type FileKey string
 
 // AvatarKind tells whether AvatarRef names a file.
@@ -62,13 +65,28 @@ type AvatarRef struct {
 }
 
 // checkAvatarKey keeps a key inside the owner's profile prefix: owner-relative,
-// clean and without parent segments.
+// clean, without parent segments, backslashes, or control characters.
 func checkAvatarKey(k FileKey) error {
 	s := string(k)
-	if !strings.HasPrefix(s, AvatarPrefix) || len(s) == len(AvatarPrefix) || path.Clean(s) != s || strings.Contains(s, "..") {
+	if !strings.HasPrefix(s, AvatarPrefix) || len(s) == len(AvatarPrefix) || path.Clean(s) != s ||
+		strings.Contains(s, "..") || strings.ContainsRune(s, '\\') || strings.ContainsFunc(s, unicode.IsControl) {
 		return fmt.Errorf("%w: %q", ErrAvatarNotOwned, s)
 	}
 	return nil
+}
+
+// AvatarBlobKey maps (owner, key) to the canonical object-store key
+// "u/<owner>/<key>". Both owner and key are validated against traversal,
+// backslashes, and control characters.
+func AvatarBlobKey(owner kernel.OwnerID, key FileKey) (string, error) {
+	o := string(owner)
+	if o == "" || o == "." || o == ".." || strings.ContainsAny(o, `/\`) || strings.ContainsFunc(o, unicode.IsControl) {
+		return "", fmt.Errorf("%w: owner %q", ErrAvatarNotOwned, o)
+	}
+	if err := checkAvatarKey(key); err != nil {
+		return "", err
+	}
+	return "u/" + o + "/" + string(key), nil
 }
 
 // AvatarPolicy limits uploaded avatars.
@@ -84,15 +102,23 @@ var DefaultAvatarPolicy = AvatarPolicy{
 	MaxBytes:     5 << 20,
 }
 
+// AvatarContentTypeAllowed reports whether contentType is permitted by p.
+func AvatarContentTypeAllowed(contentType string, p AvatarPolicy) bool {
+	for _, ct := range p.ContentTypes {
+		if ct == contentType {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckAvatar returns ErrAvatarRejected for a disallowed type or size.
 func CheckAvatar(contentType string, size int64, p AvatarPolicy) error {
 	if size <= 0 || size > p.MaxBytes {
 		return fmt.Errorf("%w: size %d", ErrAvatarRejected, size)
 	}
-	for _, ct := range p.ContentTypes {
-		if ct == contentType {
-			return nil
-		}
+	if AvatarContentTypeAllowed(contentType, p) {
+		return nil
 	}
 	return fmt.Errorf("%w: type %q", ErrAvatarRejected, contentType)
 }

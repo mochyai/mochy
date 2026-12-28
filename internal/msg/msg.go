@@ -1,12 +1,11 @@
-// Package msg is the in-memory message language bound to eino: aliases of
-// the schema types the agent loop and tools pass around, Node (a message
+// Package msg is the in-memory message language over internal/llm: aliases of
+// the message types the agent loop and tools pass around, Node (a message
 // with its history identity), and the conversion to and from the stored
 // format of msg/wire. Conversion happens only in conversation/data,
-// conversation's and legacy's imports, run's loop, run's HTTP input (user
-// parts arrive in the stored shape) and host/compat's old-protocol
-// translation, so an eino upgrade
-// changes ToWire and FromWire and nothing that is stored. Domains never
-// import this package; they use msg/wire.
+// conversation's imports, run's loop, and run's HTTP input (user parts arrive
+// in the stored shape), so an in-memory type change touches ToWire and
+// FromWire and nothing that is stored. Domains never import this package;
+// they use msg/wire.
 package msg
 
 import (
@@ -14,23 +13,22 @@ import (
 	"errors"
 	"maps"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tool"
 )
 
 type (
-	Message           = schema.Message
-	RoleType          = schema.RoleType
-	ToolCall          = schema.ToolCall
-	FunctionCall      = schema.FunctionCall
-	MessageInputPart  = schema.MessageInputPart
-	MessageOutputPart = schema.MessageOutputPart
-	MessageInputImage = schema.MessageInputImage
-	MessagePartCommon = schema.MessagePartCommon
+	Message           = llm.Message
+	RoleType          = llm.RoleType
+	ToolCall          = llm.ToolCall
+	FunctionCall      = llm.FunctionCall
+	MessageInputPart  = llm.MessageInputPart
+	MessageOutputPart = llm.MessageOutputPart
+	MessageInputImage = llm.MessageInputImage
+	MessagePartCommon = llm.MessagePartCommon
 )
 
 // NodeMeta is what history knows about a message beyond its content. Kind
@@ -67,7 +65,7 @@ type NodeMeta struct {
 type Node struct {
 	ID   kernel.NodeID
 	Meta NodeMeta
-	Msg  *schema.Message
+	Msg  *llm.Message
 }
 
 // ErrUnsupported: the message has content history cannot store (a system
@@ -91,7 +89,7 @@ const toolSourceRefKey = "mochy.source_ref"
 
 // SetToolSourceRef records on a tool output image part the original it
 // is a copy of.
-func SetToolSourceRef(p *schema.ToolOutputPart, ref resourceuri.AttachmentRef) {
+func SetToolSourceRef(p *llm.ToolOutputPart, ref resourceuri.AttachmentRef) {
 	out := maps.Clone(p.Extra)
 	if out == nil {
 		out = map[string]any{}
@@ -102,7 +100,7 @@ func SetToolSourceRef(p *schema.ToolOutputPart, ref resourceuri.AttachmentRef) {
 
 // ToolSourceRef is the original a tool output image part is a copy of,
 // zero when it is none.
-func ToolSourceRef(p schema.ToolOutputPart) resourceuri.AttachmentRef {
+func ToolSourceRef(p llm.ToolOutputPart) resourceuri.AttachmentRef {
 	ref, _ := p.Extra[toolSourceRefKey].(resourceuri.AttachmentRef)
 	return ref
 }
@@ -116,7 +114,7 @@ const inputQuotedRefKey = "mochy.quoted_ref"
 
 // SetInputQuotedRef records on a user input image part the attachment it
 // quotes, without mutating any previously shared Extra map.
-func SetInputQuotedRef(p *schema.MessageInputPart, ref resourceuri.AttachmentRef) {
+func SetInputQuotedRef(p *llm.MessageInputPart, ref resourceuri.AttachmentRef) {
 	out := maps.Clone(p.Extra)
 	if out == nil {
 		out = map[string]any{}
@@ -127,7 +125,7 @@ func SetInputQuotedRef(p *schema.MessageInputPart, ref resourceuri.AttachmentRef
 
 // InputQuotedRef is the attachment a user input image part quotes, zero
 // when it quotes none.
-func InputQuotedRef(p schema.MessageInputPart) resourceuri.AttachmentRef {
+func InputQuotedRef(p llm.MessageInputPart) resourceuri.AttachmentRef {
 	ref, _ := p.Extra[inputQuotedRefKey].(resourceuri.AttachmentRef)
 	return ref
 }
@@ -139,7 +137,7 @@ func InputQuotedRef(p schema.MessageInputPart) resourceuri.AttachmentRef {
 const UntimedStreamKey = "_untimed_stream"
 
 // OriginOf returns the origin recorded on m.
-func OriginOf(m *schema.Message) string {
+func OriginOf(m *llm.Message) string {
 	s, _ := m.Extra[OriginKey].(string)
 	return s
 }
@@ -147,7 +145,7 @@ func OriginOf(m *schema.Message) string {
 // StripForeign removes m's Extra unless it was produced by origin, so one
 // provider's signatures are never sent to another. It returns m when there
 // is nothing to strip and a shallow copy otherwise.
-func StripForeign(m *schema.Message, origin string) *schema.Message {
+func StripForeign(m *llm.Message, origin string) *llm.Message {
 	if len(m.Extra) == 0 || OriginOf(m) == origin {
 		return m
 	}
@@ -168,13 +166,13 @@ const (
 )
 
 // InputFileID returns the logical file ID recorded on an input part.
-func InputFileID(p schema.MessageInputPart) string {
+func InputFileID(p llm.MessageInputPart) string {
 	s, _ := p.Extra[FileIDExtra].(string)
 	return s
 }
 
 // SetInputFileID sets the logical file ID on an input part.
-func SetInputFileID(p *schema.MessageInputPart, id string) {
+func SetInputFileID(p *llm.MessageInputPart, id string) {
 	if id == "" {
 		return
 	}
@@ -182,13 +180,13 @@ func SetInputFileID(p *schema.MessageInputPart, id string) {
 }
 
 // InputFileSize returns the stored byte size recorded on an input part.
-func InputFileSize(p schema.MessageInputPart) int64 {
+func InputFileSize(p llm.MessageInputPart) int64 {
 	n, _ := p.Extra[FileSizeExtra].(int64)
 	return n
 }
 
 // SetInputFileSize sets the stored byte size on an input part.
-func SetInputFileSize(p *schema.MessageInputPart, size int64) {
+func SetInputFileSize(p *llm.MessageInputPart, size int64) {
 	if size <= 0 {
 		return
 	}
@@ -197,13 +195,13 @@ func SetInputFileSize(p *schema.MessageInputPart, size int64) {
 
 // InputFileInternal reports whether an input file part is an internal artifact
 // (such as a spilled tool result) hidden from user-facing session file lists.
-func InputFileInternal(p schema.MessageInputPart) bool {
+func InputFileInternal(p llm.MessageInputPart) bool {
 	v, _ := p.Extra[FileInternalExtra].(bool)
 	return v
 }
 
 // SetInputFileInternal marks an input file part as internal.
-func SetInputFileInternal(p *schema.MessageInputPart, internal bool) {
+func SetInputFileInternal(p *llm.MessageInputPart, internal bool) {
 	if !internal {
 		return
 	}
@@ -211,13 +209,13 @@ func SetInputFileInternal(p *schema.MessageInputPart, internal bool) {
 }
 
 // OutputFileID returns the logical file ID recorded on an output part.
-func OutputFileID(p schema.MessageOutputPart) string {
+func OutputFileID(p llm.MessageOutputPart) string {
 	s, _ := p.Extra[FileIDExtra].(string)
 	return s
 }
 
 // SetOutputFileID sets the logical file ID on an output part.
-func SetOutputFileID(p *schema.MessageOutputPart, id string) {
+func SetOutputFileID(p *llm.MessageOutputPart, id string) {
 	if id == "" {
 		return
 	}
@@ -225,13 +223,13 @@ func SetOutputFileID(p *schema.MessageOutputPart, id string) {
 }
 
 // OutputFileSize returns the stored byte size recorded on an output part.
-func OutputFileSize(p schema.MessageOutputPart) int64 {
+func OutputFileSize(p llm.MessageOutputPart) int64 {
 	n, _ := p.Extra[FileSizeExtra].(int64)
 	return n
 }
 
 // SetOutputFileSize sets the stored byte size on an output part.
-func SetOutputFileSize(p *schema.MessageOutputPart, size int64) {
+func SetOutputFileSize(p *llm.MessageOutputPart, size int64) {
 	if size <= 0 {
 		return
 	}
@@ -248,51 +246,51 @@ func setExtraKey(extra map[string]any, k string, v any) map[string]any {
 }
 
 // InputBlobKey returns the stored blob key recorded on an input part.
-func InputBlobKey(p schema.MessageInputPart) (string, bool) {
+func InputBlobKey(p llm.MessageInputPart) (string, bool) {
 	return blobKeyFrom(p.Extra)
 }
 
 // SetInputBlobKey sets the stored blob key on an input part without mutating
 // any previously shared Extra map.
-func SetInputBlobKey(p *schema.MessageInputPart, key string) {
+func SetInputBlobKey(p *llm.MessageInputPart, key string) {
 	p.Extra = setBlobKeyExtra(p.Extra, key)
 }
 
 // ClearInputBlobKey removes the stored blob key from an input part without
 // mutating any previously shared Extra map.
-func ClearInputBlobKey(p *schema.MessageInputPart) {
+func ClearInputBlobKey(p *llm.MessageInputPart) {
 	p.Extra = clearBlobKeyExtra(p.Extra)
 }
 
 // OutputBlobKey returns the stored blob key recorded on an output part.
-func OutputBlobKey(p schema.MessageOutputPart) (string, bool) {
+func OutputBlobKey(p llm.MessageOutputPart) (string, bool) {
 	return blobKeyFrom(p.Extra)
 }
 
 // SetOutputBlobKey sets the stored blob key on an output part without mutating
 // any previously shared Extra map.
-func SetOutputBlobKey(p *schema.MessageOutputPart, key string) {
+func SetOutputBlobKey(p *llm.MessageOutputPart, key string) {
 	p.Extra = setBlobKeyExtra(p.Extra, key)
 }
 
 // ClearOutputBlobKey removes the stored blob key from an output part without
 // mutating any previously shared Extra map.
-func ClearOutputBlobKey(p *schema.MessageOutputPart) {
+func ClearOutputBlobKey(p *llm.MessageOutputPart) {
 	p.Extra = clearBlobKeyExtra(p.Extra)
 }
 
 // ToolImagePart builds a tool output image part referencing a stored blob key.
-func ToolImagePart(key, mime string) schema.ToolOutputPart {
-	return schema.ToolOutputPart{
-		Type:  schema.ToolPartTypeImage,
-		Image: &schema.ToolOutputImage{MessagePartCommon: schema.MessagePartCommon{MIMEType: mime}},
+func ToolImagePart(key, mime string) llm.ToolOutputPart {
+	return llm.ToolOutputPart{
+		Type:  llm.ToolPartTypeImage,
+		Image: &llm.ToolOutputImage{MessagePartCommon: llm.MessagePartCommon{MIMEType: mime}},
 		Extra: map[string]any{BlobKeyExtra: key},
 	}
 }
 
 // ToolFilePart builds an internal tool output file part (such as a spilled
 // large tool result) referencing a stored blob key.
-func ToolFilePart(key, name, mime string, size int64) schema.ToolOutputPart {
+func ToolFilePart(key, name, mime string, size int64) llm.ToolOutputPart {
 	extra := map[string]any{BlobKeyExtra: key, FileInternalExtra: true}
 	if name != "" {
 		extra[toolFileNameExtra] = name
@@ -300,9 +298,9 @@ func ToolFilePart(key, name, mime string, size int64) schema.ToolOutputPart {
 	if size > 0 {
 		extra[FileSizeExtra] = size
 	}
-	return schema.ToolOutputPart{
-		Type:  schema.ToolPartTypeFile,
-		File:  &schema.ToolOutputFile{MessagePartCommon: schema.MessagePartCommon{MIMEType: mime}},
+	return llm.ToolOutputPart{
+		Type:  llm.ToolPartTypeFile,
+		File:  &llm.ToolOutputFile{MessagePartCommon: llm.MessagePartCommon{MIMEType: mime}},
 		Extra: extra,
 	}
 }
@@ -310,7 +308,7 @@ func ToolFilePart(key, name, mime string, size int64) schema.ToolOutputPart {
 const toolFileNameExtra = "mochy_file_name"
 
 // ToolFileMeta returns the stored wire.File metadata recorded on a ToolFilePart.
-func ToolFileMeta(p schema.ToolOutputPart) (wire.File, bool) {
+func ToolFileMeta(p llm.ToolOutputPart) (wire.File, bool) {
 	key, ok := ToolBlobKey(p)
 	if !ok || p.File == nil {
 		return wire.File{}, false
@@ -329,7 +327,7 @@ func ToolFileMeta(p schema.ToolOutputPart) (wire.File, bool) {
 }
 
 // ToolBlobKey returns the stored blob key recorded on a tool output part.
-func ToolBlobKey(p schema.ToolOutputPart) (string, bool) {
+func ToolBlobKey(p llm.ToolOutputPart) (string, bool) {
 	return blobKeyFrom(p.Extra)
 }
 
@@ -369,8 +367,8 @@ func clearBlobKeyExtra(extra map[string]any) map[string]any {
 const RoleDeveloper RoleType = "developer"
 
 // DeveloperMessage constructs a plain-text harness-authored message.
-func DeveloperMessage(content string) *schema.Message {
-	return &schema.Message{Role: RoleDeveloper, Content: content}
+func DeveloperMessage(content string) *llm.Message {
+	return &llm.Message{Role: RoleDeveloper, Content: content}
 }
 
 // inputNoticeKey marks a user-role message carrying a system notice so
@@ -380,7 +378,7 @@ const inputNoticeKey = "mochy.input_notice"
 
 // MarkInputNotice returns a shallow copy of m tagged as a notice message
 // without mutating m or its Extra map.
-func MarkInputNotice(m *schema.Message) *schema.Message {
+func MarkInputNotice(m *llm.Message) *llm.Message {
 	if m == nil || IsInputNotice(m) {
 		return m
 	}
@@ -394,7 +392,7 @@ func MarkInputNotice(m *schema.Message) *schema.Message {
 }
 
 // IsInputNotice reports whether m was tagged by MarkInputNotice.
-func IsInputNotice(m *schema.Message) bool {
+func IsInputNotice(m *llm.Message) bool {
 	if m == nil {
 		return false
 	}
@@ -403,7 +401,7 @@ func IsInputNotice(m *schema.Message) bool {
 }
 
 // ClearInputNotice removes the internal notice tag from a shallow copy of m.
-func ClearInputNotice(m *schema.Message) *schema.Message {
+func ClearInputNotice(m *llm.Message) *llm.Message {
 	if !IsInputNotice(m) {
 		return m
 	}

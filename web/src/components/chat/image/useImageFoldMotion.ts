@@ -1,6 +1,7 @@
 import { inject, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { captureBottomAnchorKey } from '../messageBubble/useStickToBottom'
 import { springDriver, type Lengths, type SpringDriver } from '@/shared/motion/springAnimate'
+import { subscribeViewportResize } from '@/shared/composables/useViewportWidth'
 import { layoutSize } from '@/shared/motion/sharedSpring'
 
 /** Where an element's box is laid out in the root, transforms aside. */
@@ -70,6 +71,7 @@ export function useImageFoldMotion(options: {
   const ends = { folded: 0, open: 0 }
   let travelling: HTMLElement[] = []
   let resizes: ResizeObserver | undefined
+  let stopViewportResize: (() => void) | undefined
 
   const openness = (height: number) => {
     const span = ends.open - ends.folded
@@ -89,7 +91,8 @@ export function useImageFoldMotion(options: {
     painted = undefined
     resizes?.disconnect()
     resizes = undefined
-    window.removeEventListener('resize', settle)
+    stopViewportResize?.()
+    stopViewportResize = undefined
     media.removeEventListener?.('change', settle)
     const el = options.root.value
     el?.style.removeProperty('height')
@@ -106,7 +109,8 @@ export function useImageFoldMotion(options: {
 
   // A picture loading or failing changes the layout the motion was measured against.
   const settleOnResize = (elements: HTMLElement[]) => {
-    window.addEventListener('resize', settle)
+    stopViewportResize?.()
+    stopViewportResize = subscribeViewportResize(settle)
     media.addEventListener?.('change', settle)
     if (typeof ResizeObserver !== 'function') return
     const sizes = new WeakMap<Element, string>()

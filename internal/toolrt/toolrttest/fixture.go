@@ -86,7 +86,7 @@ func newFixture(t *testing.T) *Fixture {
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
-	t.Cleanup(func() { _ = p.Destroy(context.Background(), ref) })
+	t.Cleanup(func() { _ = p.Destroy(context.Background(), ref) }) // best effort; Destroy is idempotent
 	w, err := p.Open(testCtx(t), ref)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

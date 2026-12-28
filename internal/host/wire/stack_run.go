@@ -4,6 +4,7 @@ import (
 	"context"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	"net/url"
+	"slices"
 	"strings"
 
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
@@ -12,21 +13,21 @@ import (
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	environmentdata "github.com/mochyai/mochy/internal/environment/data"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/host/hostui"
 	inboxworker "github.com/mochyai/mochy/internal/inbox/worker"
+	memoryapp "github.com/mochyai/mochy/internal/memory/app"
+	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	runworker "github.com/mochyai/mochy/internal/run/worker"
 	"github.com/mochyai/mochy/internal/store"
 	toolsapp "github.com/mochyai/mochy/internal/tools/app"
-	workapp "github.com/mochyai/mochy/internal/work/app"
-	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
-// buildUseCases builds environment, the monitor, tools, the loop, run and
-// the job use cases on the stores, and adds run's and the monitor's hooks
-// to terminal.
+// buildUseCases builds environment, the monitor, tools, admission, memory, the
+// loop, run and the job use cases on the stores, and registers run's, memory's
+// and the monitor's terminal hooks on s.Work.
 func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdomain.DeploymentPlan, opt Options,
-	terminal map[workdomain.KindName]workapp.TerminalHook) error {
+	install string) error {
 	machines := s.Machine.Service
 	apply := envapp.NewApplyMountApproval(s.Machine.Service, machines, s.DB, environmentdata.Binder(s.DB), s.Clock)
 	s.Questions = tx.Questions()
@@ -42,8 +43,8 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 	if sandboxes != nil {
 		sandboxes.WithLifecycle(s.Lifecycle)
 	}
-	s.buildMonitor(tx, world, terminal)
-	s.Environments = envapp.NewUserEnvironments(sandboxes, s.Machine.Service).WithMachines(s.Worlds[envapp.MachineProvider]).WithLifecycle(s.Lifecycle)
+	s.buildMonitor(tx, world)
+	s.Environments = envapp.NewUserEnvironments(sandboxes, s.Machine.Service).WithMachines(s.Worlds[envapp.MachineProvider].Provisioner).WithLifecycle(s.Lifecycle)
 	s.upload, s.origins = plan.Cfg.MaxFileSize, terminalOrigins(opt.SiteURL, opt.BaseURL)
 	if opt.HostUI != nil {
 		s.screen = hostui.NewScreen(opt.HostUI)
@@ -62,7 +63,8 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 	}
 	s.AgentCfg.opts = s.agentOptions()
 	resolve := agentapp.NewResolveRunConfig(s.Agents, s.DB, s.Agents.Bind, s.Model.Models,
-		s.Tools, s.AgentCfg.Global, s.AgentCfg.User, s.AgentCfg.opts...)
+		s.Tools, s.AgentCfg.Global, s.AgentCfg.User,
+		slices.Concat(s.AgentCfg.opts, []agentapp.Option{agentapp.WithReadBinder(s.Agents.BindRead)})...)
 	selections := agentapp.NewBranchSelectionService(resolve, s.DB, s.Agents.Bind, s.Clock)
 	branches := s.Conv
 	cfg := runapp.Configs{Agents: resolve, Selections: selections, Runs: s.Runs, FgWindow: opt.FgWindow}
@@ -72,8 +74,13 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		runapp.WithFirstAttempt(s.localClaim()), runapp.WithMounts(envapp.NewSessionMachine(s.Env, access, machines, s.Clock).WithSandbox(sandbox)),
 		runapp.WithCloudSpace(!opt.DisableCloudSpace),
 		runapp.WithBranchAccess(access))
+	s.buildMemory(opt.Memory, opt, install)
 	if s.Memory != nil {
-		s.Memory.SetAdmission(s.Admission)
+		tx.RunEnded = append(tx.RunEnded, s.Memory.OnRunEnded)
+	}
+	tx.BranchesPurged = append(tx.BranchesPurged, memoryapp.PurgeBranches(memorydata.Binder(s.DB)))
+	if opt.Titles.Enabled {
+		tx.RunEnded = append(tx.RunEnded, s.Titles.OnRunEnded)
 	}
 	attempts := runapp.NewAttempts(runapp.AttemptsDeps{Runs: s.Runs, Branches: branches, Config: cfg,
 		Models: s.Model.Models, Drive: s.buildDriver(tx, world).Drive, Drain: s.drain,
@@ -102,16 +109,16 @@ func (s *stack) buildUseCases(ctx context.Context, tx runapp.Stores, plan hostdo
 		EnvSweep:    s.Lifecycle,
 		EnvPreSweep: s.reconcileSandbox,
 	}
-	s.fillWork(attempts, awaits, terminal)
+	s.fillWork(attempts, awaits)
 	return nil
 }
 
-// fillWork adds the run.attempt and both tools.await give-up hooks to the map
-// the work store was built with.
-func (s *stack) fillWork(attempts *runapp.Attempts, awaits *runapp.Awaits, terminal map[workdomain.KindName]workapp.TerminalHook) {
-	terminal[runapp.KindAttempt] = runworker.GiveUpTerminal(attempts, attempts.ScopeIn)
-	terminal[toolsapp.KindAwait] = runworker.AwaitGivenUpTerminal(awaits, s.Tools.ReleaseCancelled)
-	terminal[toolsapp.KindAwaitLocal] = runworker.AwaitGivenUpTerminal(awaits, nil)
+// fillWork registers the run.attempt and both tools.await give-up terminal
+// hooks on the work store.
+func (s *stack) fillWork(attempts *runapp.Attempts, awaits *runapp.Awaits) {
+	s.Work.RegisterTerminal(runapp.KindAttempt, runworker.GiveUpTerminal(attempts, attempts.ScopeIn))
+	s.Work.RegisterTerminal(toolsapp.KindAwait, runworker.AwaitGivenUpTerminal(awaits, s.Tools.ReleaseCancelled))
+	s.Work.RegisterTerminal(toolsapp.KindAwaitLocal, runworker.AwaitGivenUpTerminal(awaits, nil))
 }
 
 // branchesIn reads the conversation in a Tx another context opened.

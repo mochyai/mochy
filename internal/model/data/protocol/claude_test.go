@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
@@ -52,12 +52,12 @@ func claudeLimit(input int) wireReply {
 
 // claudeCfg is the client of catalog model id at level, sent as upstream.
 func claudeCfg(id string, level kernel.ThinkingLevel, custom bool) app.ModelConfig {
-	fam, _ := domain.FamilyOf(id)
+	fam, _ := domain.EmbeddedModelBundle().FamilyOf(id)
 	return app.ModelConfig{Upstream: id, Thinking: level, Family: fam, CustomThinking: custom}
 }
 
 // call runs one request of a, streamed or not.
-func call(t *testing.T, a *attempt, stream bool, msgs []*schema.Message) (*schema.Message, error) {
+func call(t *testing.T, a *attempt, stream bool, msgs []*llm.Message) (*llm.Message, error) {
 	t.Helper()
 	if !stream {
 		return a.client.Generate(context.Background(), msgs)
@@ -69,7 +69,7 @@ func call(t *testing.T, a *attempt, stream bool, msgs []*schema.Message) (*schem
 	return concat(sr)
 }
 
-func hi() []*schema.Message { return []*schema.Message{schema.UserMessage("hi")} }
+func hi() []*llm.Message { return []*llm.Message{llm.UserMessage("hi")} }
 
 // Old TestClaudeShrinksOutputToWindow modes, TestClaudeHaikuOffSaysDisabled,
 // TestClaudeProtocolOtherModelIsASwitch, TestClaudeProtocolFamilyEffort and
@@ -171,7 +171,7 @@ func TestClaudeEffortKeepsTools(t *testing.T) {
 	}{{kernel.ThinkingMax, "max"}, {"", nil}} {
 		n := newNative(t, claudeText("ok"))
 		a := n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", tt.level, false))
-		bound, err := a.client.WithTools([]*schema.ToolInfo{weatherTool})
+		bound, err := a.client.WithTools([]*llm.ToolInfo{weatherTool})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,13 +192,13 @@ func TestClaudeEffortKeepsTools(t *testing.T) {
 func TestClaudeWireRequestMergesParallelToolResults(t *testing.T) {
 	t.Parallel()
 	n := newNative(t, claudeText("ok"))
-	assistant := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
-		{ID: "exec", Function: schema.FunctionCall{Name: "exec_command", Arguments: `{}`}},
-		{ID: "query", Function: schema.FunctionCall{Name: "query_environments", Arguments: `{}`}},
+	assistant := &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{
+		{ID: "exec", Function: llm.FunctionCall{Name: "exec_command", Arguments: `{}`}},
+		{ID: "query", Function: llm.FunctionCall{Name: "query_environments", Arguments: `{}`}},
 	}}
-	msgs := []*schema.Message{schema.UserMessage("run tools"), assistant,
-		{Role: schema.Tool, ToolCallID: "exec", ToolName: "exec_command", Content: "exec result"},
-		{Role: schema.Tool, ToolCallID: "query", ToolName: "query_environments", Content: "query result"}}
+	msgs := []*llm.Message{llm.UserMessage("run tools"), assistant,
+		{Role: llm.Tool, ToolCallID: "exec", ToolName: "exec_command", Content: "exec result"},
+		{Role: llm.Tool, ToolCallID: "query", ToolName: "query_environments", Content: "query result"}}
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false)), false, msgs); err != nil {
 		t.Fatal(err)
 	}
@@ -233,9 +233,9 @@ func TestClaudeWireRequestMarksCacheBreakpoints(t *testing.T) {
 		`{"type":"content_block_stop","index":0}`,
 		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`,
 		`{"type":"message_stop"}`))
-	msgs := []*schema.Message{schema.SystemMessage("system prompt"), schema.UserMessage("first"),
-		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "t1", Function: schema.FunctionCall{Name: "exec_command", Arguments: `{}`}}}},
-		{Role: schema.Tool, ToolCallID: "t1", ToolName: "exec_command", Content: "tool output"}}
+	msgs := []*llm.Message{llm.SystemMessage("system prompt"), llm.UserMessage("first"),
+		{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "t1", Function: llm.FunctionCall{Name: "exec_command", Arguments: `{}`}}}},
+		{Role: llm.Tool, ToolCallID: "t1", ToolName: "exec_command", Content: "tool output"}}
 	reply, err := call(t, n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false)), true, msgs)
 	if err != nil {
 		t.Fatal(err)
@@ -269,31 +269,31 @@ func TestClaudeWireRequestMarksCacheBreakpoints(t *testing.T) {
 func TestClaudeMarksTheFirstMessage(t *testing.T) {
 	t.Parallel()
 	png := "aGk="
-	image := &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "see"},
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}},
+	image := &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "see"},
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{Base64Data: &png, MIMEType: "image/png"}}},
 	}}
 	for _, tc := range []struct {
 		name        string
-		msgs        []*schema.Message
+		msgs        []*llm.Message
 		tools       bool
 		firstMarked bool
 		breakpoints int
 	}{
-		{"system, tools and a conversation", []*schema.Message{schema.SystemMessage("prompt"),
-			schema.UserMessage("snapshot"), schema.UserMessage("hello")}, true, true, 4},
-		{"no system, no tools", []*schema.Message{schema.UserMessage("snapshot"), schema.UserMessage("hello")}, false, true, 2},
-		{"tools, no system", []*schema.Message{schema.UserMessage("snapshot"), schema.UserMessage("hello")}, true, true, 3},
-		{"one message", []*schema.Message{schema.SystemMessage("prompt"), schema.UserMessage("hello")}, true, false, 3},
-		{"empty first text", []*schema.Message{schema.UserMessage(""), schema.UserMessage("hello")}, false, false, 1},
-		{"first ends in an image", []*schema.Message{image, schema.UserMessage("hello")}, false, true, 2},
+		{"system, tools and a conversation", []*llm.Message{llm.SystemMessage("prompt"),
+			llm.UserMessage("snapshot"), llm.UserMessage("hello")}, true, true, 4},
+		{"no system, no tools", []*llm.Message{llm.UserMessage("snapshot"), llm.UserMessage("hello")}, false, true, 2},
+		{"tools, no system", []*llm.Message{llm.UserMessage("snapshot"), llm.UserMessage("hello")}, true, true, 3},
+		{"one message", []*llm.Message{llm.SystemMessage("prompt"), llm.UserMessage("hello")}, true, false, 3},
+		{"empty first text", []*llm.Message{llm.UserMessage(""), llm.UserMessage("hello")}, false, false, 1},
+		{"first ends in an image", []*llm.Message{image, llm.UserMessage("hello")}, false, true, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := newNative(t, claudeText("ok"))
 			a := n.attempt(domain.FormatAnthropic, claudeCfg("claude-opus-5-5", "", false))
 			if tc.tools {
-				c, err := a.client.WithTools([]*schema.ToolInfo{weatherTool})
+				c, err := a.client.WithTools([]*llm.ToolInfo{weatherTool})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -420,7 +420,7 @@ func TestClaudeThinkingSignatureSurvivesHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := append(hi(), back.Msg, schema.UserMessage("more"))
+	next := append(hi(), back.Msg, llm.UserMessage("more"))
 	if _, err := call(t, n.attempt(domain.FormatAnthropic, cfg), true, next); err != nil {
 		t.Fatal(err)
 	}
@@ -493,11 +493,11 @@ func TestClaudeGenerateUsesFinalPromptUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := schema.TokenUsage{
+	want := llm.TokenUsage{
 		PromptTokens:       5211,
 		CompletionTokens:   64,
 		TotalTokens:        5275,
-		PromptTokenDetails: schema.PromptTokenDetails{CachedTokens: 5178},
+		PromptTokenDetails: llm.PromptTokenDetails{CachedTokens: 5178},
 	}
 	if gen.ResponseMeta == nil || gen.ResponseMeta.Usage == nil || *gen.ResponseMeta.Usage != want {
 		t.Fatalf("Generate usage = %+v, want %+v", gen.ResponseMeta, want)

@@ -10,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -361,7 +362,7 @@ func (m *memSettings) OwnerSettings(_ context.Context, owner kernel.OwnerID) (ap
 	if st, ok := m.owner[owner]; ok {
 		return st, nil
 	}
-	return app.DefaultOwnerSettings(), nil
+	return control.DefaultOwnerSettings(), nil
 }
 
 func (m *memSettings) OwnerSettingsIn(_ store.Tx, owner kernel.OwnerID) (app.OwnerSettings, error) {
@@ -373,7 +374,7 @@ func (m *memSettings) UpdateOwnerSettings(_ context.Context, owner kernel.OwnerI
 	defer m.mu.Unlock()
 	cur, ok := m.owner[owner]
 	if !ok {
-		cur = app.DefaultOwnerSettings()
+		cur = control.DefaultOwnerSettings()
 	}
 	if patch.ManualChannelSwitch != nil {
 		cur.ManualChannelSwitch = *patch.ManualChannelSwitch

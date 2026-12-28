@@ -8,8 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
@@ -17,7 +16,7 @@ import (
 )
 
 // geminiRequest is the one request a Gemini call of cfg sends for msgs.
-func geminiRequest(t *testing.T, cfg app.ModelConfig, msgs []*schema.Message, opts ...einomodel.Option) (wireReq, error) {
+func geminiRequest(t *testing.T, cfg app.ModelConfig, msgs []*llm.Message, opts ...llm.ModelOption) (wireReq, error) {
 	t.Helper()
 	n := newNative(t, geminiJSON(geminiOK))
 	_, err := n.attempt(domain.FormatGoogle, cfg).client.Generate(t.Context(), msgs, opts...)
@@ -39,21 +38,21 @@ func raw(t *testing.T, v any) string {
 }
 
 // toolTurnWith is a call of get_weather with arguments args and its result.
-func toolTurnWith(args, result string) []*schema.Message {
-	return []*schema.Message{schema.UserMessage("go"),
-		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "get_weather", Arguments: args}}}},
-		{Role: schema.Tool, ToolCallID: "c1", ToolName: "get_weather", Content: result}}
+func toolTurnWith(args, result string) []*llm.Message {
+	return []*llm.Message{llm.UserMessage("go"),
+		{Role: llm.Assistant, ToolCalls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "get_weather", Arguments: args}}}},
+		{Role: llm.Tool, ToolCallID: "c1", ToolName: "get_weather", Content: result}}
 }
 
 // A reply goes back as it came: its reasoning as a thought first, then its
 // output parts, or else its text, never both, then its calls.
 func TestGeminiAssistantSentOnce(t *testing.T) {
-	reply := &schema.Message{Role: schema.Assistant, Content: "x", ReasoningContent: "r",
-		AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeReasoning,
-			Reasoning: &schema.MessageOutputReasoning{Text: "rr"}}, {Type: schema.ChatMessagePartTypeText, Text: "x"}},
-		ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "get_weather", Arguments: `{"city":"P"}`}}}}
-	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*schema.Message{schema.UserMessage("go"), reply,
-		{Role: schema.Tool, ToolCallID: "c1", ToolName: "get_weather", Content: `{"t":1}`}})
+	reply := &llm.Message{Role: llm.Assistant, Content: "x", ReasoningContent: "r",
+		AssistantGenMultiContent: []llm.MessageOutputPart{{Type: llm.ChatMessagePartTypeReasoning,
+			Reasoning: &llm.MessageOutputReasoning{Text: "rr"}}, {Type: llm.ChatMessagePartTypeText, Text: "x"}},
+		ToolCalls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "get_weather", Arguments: `{"city":"P"}`}}}}
+	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*llm.Message{llm.UserMessage("go"), reply,
+		{Role: llm.Tool, ToolCallID: "c1", ToolName: "get_weather", Content: `{"t":1}`}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +80,7 @@ func TestGeminiNumbersKeepTheirSpelling(t *testing.T) {
 	if back.ToolCalls[0].Function.Arguments != args {
 		t.Fatalf("history read back %q", back.ToolCalls[0].Function.Arguments)
 	}
-	next := append(hi(), back, &schema.Message{Role: schema.Tool, ToolCallID: back.ToolCalls[0].ID, ToolName: "get_weather",
+	next := append(hi(), back, &llm.Message{Role: llm.Tool, ToolCallID: back.ToolCalls[0].ID, ToolName: "get_weather",
 		Content: `{"v":12345678901234567890,"w":0.10}`})
 	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, next); err != nil {
 		t.Fatal(err)
@@ -91,13 +90,13 @@ func TestGeminiNumbersKeepTheirSpelling(t *testing.T) {
 		!strings.Contains(body, `"response":{"v":12345678901234567890,"w":0.10}`) {
 		t.Fatalf("second request %s", body)
 	}
-	js, err := schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{}).ToJSONSchema()
+	js, err := llm.NewParamsOneOfByParams(map[string]*llm.ParameterInfo{}).ToJSONSchema()
 	if err != nil {
 		t.Fatal(err)
 	}
 	js.Maximum, js.MultipleOf = json.Number("9007199254740993"), json.Number("1.0")
-	tool := &schema.ToolInfo{Name: "count", Desc: "Count.", ParamsOneOf: schema.NewParamsOneOfByJSONSchema(js)}
-	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), einomodel.WithTools([]*schema.ToolInfo{tool}))
+	tool := &llm.ToolInfo{Name: "count", Desc: "Count.", ParamsOneOf: llm.NewParamsOneOfByJSONSchema(js)}
+	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), withTools([]*llm.ToolInfo{tool}))
 	if err != nil || !strings.Contains(string(req.Raw), `"maximum":9007199254740993,"multipleOf":1.0,`) {
 		t.Fatalf("tool schema: %v %s", err, req.Raw)
 	}
@@ -137,11 +136,11 @@ func TestGeminiArgumentsAndToolResults(t *testing.T) {
 		}
 	}
 	b64, url := "aGVsbG8=", "https://x.test/a.pdf"
-	result := &schema.Message{Role: schema.Tool, ToolCallID: "c1", ToolName: "Read", UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: `{"r":`}, {Type: schema.ChatMessagePartTypeText, Text: `1}`},
-		{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{
+	result := &llm.Message{Role: llm.Tool, ToolCallID: "c1", ToolName: "Read", UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: `{"r":`}, {Type: llm.ChatMessagePartTypeText, Text: `1}`},
+		{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{
 			Base64Data: &b64, MIMEType: "image/png"}}, Extra: map[string]any{"gemini_display_name": "pic"}},
-		{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{MessagePartCommon: schema.MessagePartCommon{
+		{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{MessagePartCommon: llm.MessagePartCommon{
 			URL: &url, MIMEType: "application/pdf"}}}}}
 	msgs := toolTurnWith(`{}`, "")
 	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), append(msgs[:2], result))
@@ -168,42 +167,42 @@ func TestGeminiRejectsEmptyImageAndSkipsUnknown(t *testing.T) {
 	emptyStr := ""
 	for _, tc := range []struct {
 		name string
-		part schema.MessageInputPart
+		part llm.MessageInputPart
 	}{
-		{"nil image", schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL}},
-		{"nil url and data", schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{MIMEType: "image/png"}}}},
-		{"empty url", schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{URL: &emptyStr, MIMEType: "image/png"}}}},
-		{"empty base64", schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{Base64Data: &emptyStr, MIMEType: "image/png"}}}},
+		{"nil image", llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL}},
+		{"nil url and data", llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{MIMEType: "image/png"}}}},
+		{"empty url", llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{URL: &emptyStr, MIMEType: "image/png"}}}},
+		{"empty base64", llm.MessageInputPart{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageInputImage{
+			MessagePartCommon: llm.MessagePartCommon{Base64Data: &emptyStr, MIMEType: "image/png"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			user := &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "see"}, tc.part}}
-			if _, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*schema.Message{user}); err == nil {
+			user := &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "see"}, tc.part}}
+			if _, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*llm.Message{user}); err == nil {
 				t.Fatalf("empty image (%s) was accepted instead of failing", tc.name)
 			}
 		})
 	}
 
-	emptyFile := schema.MessageInputPart{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{
-		MessagePartCommon: schema.MessagePartCommon{MIMEType: "application/pdf"}}}
-	user := &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
-		{Type: schema.ChatMessagePartTypeText, Text: "see"}, emptyFile, {Type: "future"}}}
-	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*schema.Message{user})
+	emptyFile := llm.MessageInputPart{Type: llm.ChatMessagePartTypeFileURL, File: &llm.MessageInputFile{
+		MessagePartCommon: llm.MessagePartCommon{MIMEType: "application/pdf"}}}
+	user := &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{
+		{Type: llm.ChatMessagePartTypeText, Text: "see"}, emptyFile, {Type: "future"}}}
+	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*llm.Message{user})
 	if err != nil || raw(t, at(req.Body, "contents")) != `[{"parts":[{"text":"see"}],"role":"user"}]` {
 		t.Fatalf("%v %s", err, req.Raw)
 	}
 	if !strings.Contains(logs.String(), "neither data nor an address") || !strings.Contains(logs.String(), "type=future") {
 		t.Fatalf("logs %s", logs.String())
 	}
-	only := &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{{Type: "future"}}}
-	req, err = geminiRequest(t, nativeCfg(domain.FormatGoogle), []*schema.Message{only, schema.UserMessage("x")})
+	only := &llm.Message{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{{Type: "future"}}}
+	req, err = geminiRequest(t, nativeCfg(domain.FormatGoogle), []*llm.Message{only, llm.UserMessage("x")})
 	if err != nil || raw(t, at(req.Body, "contents")) != `[{"parts":[{"text":"x"}],"role":"user"}]` {
 		t.Fatalf("%v %s", err, req.Raw)
 	}
-	if _, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*schema.Message{only}); err == nil ||
+	if _, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*llm.Message{only}); err == nil ||
 		!strings.Contains(err.Error(), "no contents") {
 		t.Fatalf("a request of nothing: %v", err)
 	}
@@ -212,9 +211,9 @@ func TestGeminiRejectsEmptyImageAndSkipsUnknown(t *testing.T) {
 // Media data is base64, a data URL's after its comma; a web address in
 // its place fails.
 func TestGeminiMediaData(t *testing.T) {
-	image := func(data string) []*schema.Message {
-		return []*schema.Message{{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeImageURL,
-			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}}}}
+	image := func(data string) []*llm.Message {
+		return []*llm.Message{{Role: llm.User, UserInputMultiContent: []llm.MessageInputPart{{Type: llm.ChatMessagePartTypeImageURL,
+			Image: &llm.MessageInputImage{MessagePartCommon: llm.MessagePartCommon{Base64Data: &data, MIMEType: "image/png"}}}}}}
 	}
 	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), image("data:image/png;base64,aGVsbG8="))
 	if err != nil || raw(t, at(req.Body, "contents")) != `[{"parts":[{"inlineData":{"data":"aGVsbG8=","mimeType":"image/png"}}],"role":"user"}]` {
@@ -225,12 +224,12 @@ func TestGeminiMediaData(t *testing.T) {
 	}
 }
 
-// A call's options: temperature, top-p (zero too) and max tokens go in the
-// generation config; stop words are not sent.
+// A call's options: temperature, top-p (zero too), max tokens, and stop
+// sequences go in the generation config.
 func TestGeminiCallOptions(t *testing.T) {
-	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), einomodel.WithTemperature(0.7),
-		einomodel.WithTopP(0), einomodel.WithMaxTokens(100), einomodel.WithStop([]string{"x"}))
-	if err != nil || raw(t, req.Body["generationConfig"]) != `{"maxOutputTokens":100,"temperature":0.7,"topP":0}` {
+	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), withTemperature(0.7),
+		withTopP(0), withMaxTokens(100), withStop([]string{"x"}))
+	if err != nil || raw(t, req.Body["generationConfig"]) != `{"maxOutputTokens":100,"stopSequences":["x"],"temperature":0.7,"topP":0}` {
 		t.Fatalf("%v %s", err, req.Raw)
 	}
 }
@@ -241,8 +240,8 @@ func TestGeminiCallOptions(t *testing.T) {
 func TestGeminiToolDeclarations(t *testing.T) {
 	cfg := nativeCfg(domain.FormatGoogle)
 	cfg.Search = &app.SearchRequest{}
-	now := &schema.ToolInfo{Name: "now", Desc: "Now."}
-	req, err := geminiRequest(t, cfg, hi(), einomodel.WithTools([]*schema.ToolInfo{now, weatherTool}))
+	now := &llm.ToolInfo{Name: "now", Desc: "Now."}
+	req, err := geminiRequest(t, cfg, hi(), withTools([]*llm.ToolInfo{now, weatherTool}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,34 +268,34 @@ func TestGeminiOutputSchemaMustBeAnObject(t *testing.T) {
 // NONE, allowed AUTO or, with names, VALIDATED, forced ANY with its names.
 // A name must be a request tool; an unknown choice fails.
 func TestGeminiToolChoice(t *testing.T) {
-	tools := einomodel.WithTools([]*schema.ToolInfo{weatherTool})
+	tools := withTools([]*llm.ToolInfo{weatherTool})
 	for _, tt := range []struct {
-		choice schema.ToolChoice
+		choice llm.ToolChoice
 		names  []string
 		want   string
 	}{
-		{schema.ToolChoiceForbidden, nil, `{"functionCallingConfig":{"mode":"NONE"}}`},
-		{schema.ToolChoiceForbidden, []string{"nope"}, `{"functionCallingConfig":{"mode":"NONE"}}`},
-		{schema.ToolChoiceAllowed, nil, `{"functionCallingConfig":{"mode":"AUTO"}}`},
-		{schema.ToolChoiceAllowed, []string{"get_weather"}, `{"functionCallingConfig":{"allowedFunctionNames":["get_weather"],"mode":"VALIDATED"}}`},
-		{schema.ToolChoiceForced, nil, `{"functionCallingConfig":{"mode":"ANY"}}`},
-		{schema.ToolChoiceForced, []string{"get_weather"}, `{"functionCallingConfig":{"allowedFunctionNames":["get_weather"],"mode":"ANY"}}`},
+		{llm.ToolChoiceForbidden, nil, `{"functionCallingConfig":{"mode":"NONE"}}`},
+		{llm.ToolChoiceForbidden, []string{"nope"}, `{"functionCallingConfig":{"mode":"NONE"}}`},
+		{llm.ToolChoiceAllowed, nil, `{"functionCallingConfig":{"mode":"AUTO"}}`},
+		{llm.ToolChoiceAllowed, []string{"get_weather"}, `{"functionCallingConfig":{"allowedFunctionNames":["get_weather"],"mode":"VALIDATED"}}`},
+		{llm.ToolChoiceForced, nil, `{"functionCallingConfig":{"mode":"ANY"}}`},
+		{llm.ToolChoiceForced, []string{"get_weather"}, `{"functionCallingConfig":{"allowedFunctionNames":["get_weather"],"mode":"ANY"}}`},
 	} {
-		req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), tools, einomodel.WithToolChoice(tt.choice, tt.names...))
+		req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), tools, withToolChoice(tt.choice, tt.names...))
 		if err != nil || raw(t, req.Body["toolConfig"]) != tt.want {
 			t.Fatalf("%s %v: %v %s", tt.choice, tt.names, err, req.Raw)
 		}
 	}
 	for _, tt := range []struct {
-		choice schema.ToolChoice
+		choice llm.ToolChoice
 		names  []string
-	}{{schema.ToolChoiceAllowed, []string{"nope"}}, {schema.ToolChoiceForced, []string{"nope"}}, {"weird", nil}} {
-		if _, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), tools, einomodel.WithToolChoice(tt.choice, tt.names...)); err == nil {
+	}{{llm.ToolChoiceAllowed, []string{"nope"}}, {llm.ToolChoiceForced, []string{"nope"}}, {"weird", nil}} {
+		if _, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), tools, withToolChoice(tt.choice, tt.names...)); err == nil {
 			t.Fatalf("%s %v passed", tt.choice, tt.names)
 		}
 	}
-	for _, c := range []schema.ToolChoice{schema.ToolChoiceForced, schema.ToolChoiceForbidden} {
-		req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), einomodel.WithToolChoice(c))
+	for _, c := range []llm.ToolChoice{llm.ToolChoiceForced, llm.ToolChoiceForbidden} {
+		req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), hi(), withToolChoice(c))
 		if err != nil || req.Body["toolConfig"] != nil {
 			t.Fatalf("%s without tools: %v %s", c, err, req.Raw)
 		}
@@ -306,7 +305,7 @@ func TestGeminiToolChoice(t *testing.T) {
 		t.Fatalf("binding no tools: %v", err)
 	}
 	if _, err := newNative(t, geminiJSON(geminiOK)).attempt(domain.FormatGoogle, nativeCfg(domain.FormatGoogle)).client.WithTools(
-		[]*schema.ToolInfo{nil}); err == nil {
+		[]*llm.ToolInfo{nil}); err == nil {
 		t.Fatal("a nil tool was bound")
 	}
 }
@@ -316,7 +315,7 @@ func TestGeminiToolChoice(t *testing.T) {
 // read in lower case without its path or surrounding space; any other
 // model keeps them. The request goes to the model's name as given.
 func TestGeminiImageModelsOfTwoTakeNoFunctions(t *testing.T) {
-	tools := einomodel.WithTools([]*schema.ToolInfo{weatherTool})
+	tools := withTools([]*llm.ToolInfo{weatherTool})
 	for _, tt := range []struct {
 		model string
 		tools bool
@@ -328,7 +327,7 @@ func TestGeminiImageModelsOfTwoTakeNoFunctions(t *testing.T) {
 	} {
 		n := newNative(t, geminiJSON(geminiOK))
 		a := n.attempt(domain.FormatGoogle, app.ModelConfig{Upstream: tt.model})
-		if _, err := a.client.Generate(t.Context(), hi(), tools, einomodel.WithToolChoice(schema.ToolChoiceAllowed)); err != nil {
+		if _, err := a.client.Generate(t.Context(), hi(), tools, withToolChoice(llm.ToolChoiceAllowed)); err != nil {
 			t.Fatal(err)
 		}
 		req := n.requests()[0]
@@ -392,32 +391,32 @@ func TestGeminiAddress(t *testing.T) {
 	}
 }
 
-// Each channel param is a top-level field set to its string, over the
-// request's own; replacing a field of another type is logged.
+// Safe channel params are added as top-level fields, while protocol-managed
+// fields (contents, systemInstruction, tools, toolConfig, generationConfig)
+// are rejected at client construction.
 func TestGeminiChannelParams(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	for _, k := range []string{"contents", "systemInstruction", "tools", "toolConfig", "generationConfig"} {
+		cfg := nativeCfg(domain.FormatGoogle)
+		cfg.Params = domain.DialectParams{k: "{}"}
+		if _, err := (protocol.Models{}).New(t.Context(), domain.FormatGoogle, cfg, nil); err == nil {
+			t.Fatalf("gemini managed param %q was not refused", k)
+		}
+	}
 	cfg := nativeCfg(domain.FormatGoogle)
-	cfg.Params = domain.DialectParams{"cachedContent": "cachedContents/1", "generationConfig": "{}"}
+	cfg.Params = domain.DialectParams{"cachedContent": "cachedContents/1"}
 	req, err := geminiRequest(t, cfg, hi())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(req.Raw), `{"cachedContent":"cachedContents/1","contents":[`) ||
-		!strings.HasSuffix(string(req.Raw), `"generationConfig":"{}"}`+"\n") {
+	if !strings.HasPrefix(string(req.Raw), `{"cachedContent":"cachedContents/1","contents":[`) {
 		t.Fatalf("body %s", req.Raw)
-	}
-	if !strings.Contains(logs.String(), "field=generationConfig") || strings.Contains(logs.String(), "field=cachedContent") {
-		t.Fatalf("logs %s", logs.String())
 	}
 }
 
 // The body is encoded as the SDK encoded it: keys sorted, HTML escaped, a
 // trailing newline.
 func TestGeminiBodyEncoding(t *testing.T) {
-	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*schema.Message{schema.UserMessage("<a>&\u2028")})
+	req, err := geminiRequest(t, nativeCfg(domain.FormatGoogle), []*llm.Message{llm.UserMessage("<a>&\u2028")})
 	if err != nil || string(req.Raw) != `{"contents":[{"parts":[{"text":"\u003ca\u003e\u0026\u2028"}],"role":"user"}],"generationConfig":{}}`+"\n" {
 		t.Fatalf("%v %q", err, req.Raw)
 	}

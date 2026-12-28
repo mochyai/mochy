@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
@@ -176,6 +177,9 @@ type AdmitCommitted struct {
 	Queued   bool
 	Replayed bool
 	Item     string
+	// StartedAt is the DB-stamped creation time of a newly admitted run's
+	// root execution, zero when queued or replayed.
+	StartedAt time.Time
 	// Tree and Branch are those of a replayed receipt's item, set when
 	// they differ from the plan's (a new tree minted again on a retry).
 	Tree   kernel.TreeID

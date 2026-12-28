@@ -133,7 +133,7 @@ import { storeToRefs } from 'pinia'
 import { AlertCircle, ChevronRight, GripVertical, RotateCcw, Search } from '@/shared/icons'
 import { outputsImage } from '@/shared/models/imageCapabilities'
 import MotionList from '@/shared/ui/MotionList.vue'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useModelCatalogStore, useProviderStore, type CatalogModel } from '@/features/provider'
 import {
   sendProblem,

@@ -15,15 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
+	"github.com/mochyai/mochy/internal/llm"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/hostexec"
@@ -33,6 +29,7 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 	"github.com/mochyai/mochy/internal/testkit"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 func openAISSE(text string) string {
@@ -59,8 +56,8 @@ func openAIImageJSON() string {
 }
 
 func runBoundStream(ctx context.Context, b modelapp.Bound) (string, error) {
-	var m einomodel.BaseChatModel = b.Model
-	in := []*schema.Message{schema.UserMessage("hi")}
+	var m llm.BaseChatModel = b.Model
+	in := []*llm.Message{llm.UserMessage("hi")}
 	for {
 		sr, err := m.Stream(ctx, in)
 		var out strings.Builder
@@ -84,7 +81,7 @@ func runBoundStream(ctx context.Context, b modelapp.Bound) (string, error) {
 		if !b.Failover.ShouldFailover(ctx, nil, err) {
 			return "", err
 		}
-		next, _, ferr := b.Failover.GetFailoverModel(ctx, &adk.FailoverContext[*schema.Message]{LastErr: err})
+		next, ferr := b.Failover.Next(ctx, 1, err)
 		if ferr != nil {
 			return "", ferr
 		}
@@ -92,9 +89,9 @@ func runBoundStream(ctx context.Context, b modelapp.Bound) (string, error) {
 	}
 }
 
-func runBoundGenerate(ctx context.Context, b modelapp.Bound) (*schema.Message, error) {
-	var m einomodel.BaseChatModel = b.Model
-	in := []*schema.Message{schema.UserMessage("draw")}
+func runBoundGenerate(ctx context.Context, b modelapp.Bound) (*llm.Message, error) {
+	var m llm.BaseChatModel = b.Model
+	in := []*llm.Message{llm.UserMessage("draw")}
 	for {
 		msg, err := m.Generate(ctx, in)
 		if err == nil {
@@ -103,7 +100,7 @@ func runBoundGenerate(ctx context.Context, b modelapp.Bound) (*schema.Message, e
 		if !b.Failover.ShouldFailover(ctx, nil, err) {
 			return nil, err
 		}
-		next, _, ferr := b.Failover.GetFailoverModel(ctx, &adk.FailoverContext[*schema.Message]{LastErr: err})
+		next, ferr := b.Failover.Next(ctx, 1, err)
 		if ferr != nil {
 			return nil, ferr
 		}
@@ -445,7 +442,7 @@ func TestRealGraceTimingAndQueuedCancel(t *testing.T) {
 			t.Cleanup(b.Release)
 
 			type result struct {
-				msg *schema.Message
+				msg *llm.Message
 				err error
 			}
 			done := make(chan result, 1)

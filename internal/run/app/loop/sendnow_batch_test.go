@@ -6,10 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/tool"
@@ -25,8 +24,8 @@ func TestSendNowMovesTheWholeBatch(t *testing.T) {
 	t.Parallel()
 	harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Slow", `{"n":1}`), call("c2", "Slow", `{"n":2}`)}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{call("c3", "Quick", `{}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c1", "Slow", `{"n":1}`), call("c2", "Slow", `{"n":2}`)}, stop: "tool_calls"},
+			turn{calls: []llm.ToolCall{call("c3", "Quick", `{}`)}, stop: "tool_calls"},
 			turn{text: "done", stop: "stop"})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

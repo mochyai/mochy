@@ -498,6 +498,8 @@ const {
   sidebarStyle,
   sidebarHidden,
   sidebarWidth,
+  sidebarMinWidth,
+  sidebarMaxWidth,
   listHidden,
   listExpanded,
   isDraggingHandle,
@@ -698,7 +700,7 @@ watch(
               : 'transition-[margin] duration-300 ease-in-out',
         ]"
         :style="sidebarStyle"
-        @keydown.esc="closeDrawer"
+        @keydown.esc="!$event.defaultPrevented && closeDrawer()"
       >
         <SidebarNavBar
           v-if="desktopChrome"
@@ -727,6 +729,8 @@ watch(
             'is-open': drawerOpen,
             'opacity-0 overflow-hidden': listHidden && !compact,
           }"
+          :role="compact && drawerOpen ? 'region' : undefined"
+          :aria-label="compact && drawerOpen ? '导航侧边栏' : undefined"
           :style="compact ? { width: `${drawerWidth - SHELL_CHROME}px` } : undefined"
           :inert="listHidden || undefined"
         >
@@ -784,8 +788,9 @@ watch(
           aria-orientation="vertical"
           tabindex="0"
           :aria-label="drawerOpen ? '收起侧边栏' : listExpanded ? '调整侧边栏宽度' : '展开侧边栏'"
-          :aria-expanded="listExpanded"
-          :aria-valuenow="listExpanded && !compact ? Math.round(sidebarWidth) : undefined"
+          :aria-valuemin="sidebarMinWidth"
+          :aria-valuemax="Math.round(sidebarMaxWidth)"
+          :aria-valuenow="listExpanded && !compact ? Math.round(sidebarWidth) : sidebarMinWidth"
           :title="
             drawerOpen ? '收起侧边栏' : listExpanded ? '拖动调整宽度，点击收起' : '展开侧边栏'
           "

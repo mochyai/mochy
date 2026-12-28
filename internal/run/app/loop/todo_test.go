@@ -7,8 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -62,15 +61,15 @@ func TestTodoWriteParallelWithReadPersistsDisplayAndMetadata(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		initArgs := `{"todos":[{"content":"Inspect handler","status":"in_progress"},{"content":"Update tests","status":"pending"}]}`
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c_init", toolsdomain.ToolUpdatePlan, initArgs),
 				call("c_read1", toolsdomain.ToolRead, `{"file_path":"/a.go"}`),
 			}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c_adv1", toolsdomain.ToolUpdatePlan, `{"advance":true}`),
 				call("c_read2", toolsdomain.ToolRead, `{"file_path":"/a_test.go"}`),
 			}, stop: "tool_calls"},
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c_adv2", toolsdomain.ToolUpdatePlan, `{"advance":true}`),
 			}, stop: "tool_calls"},
 			turn{text: "all done", stop: "stop"},
@@ -154,7 +153,7 @@ func TestTodoWriteSameRoundMultipleCallsFoldDeterministically(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		initArgs := `{"todos":[{"content":"Step A","status":"in_progress"},{"content":"Step B","status":"pending"},{"content":"Step C","status":"pending"}]}`
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{
+			turn{calls: []llm.ToolCall{
 				call("c0", toolsdomain.ToolUpdatePlan, initArgs),
 				call("c1", toolsdomain.ToolUpdatePlan, `{"advance":true}`),
 				call("c2", toolsdomain.ToolUpdatePlan, `{"advance":true}`),
@@ -202,10 +201,10 @@ func TestTodoWriteTakeoverDoesNotDoubleApplyEarlierSameRoundAdvance(t *testing.T
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			initArgs := `{"todos":[{"content":"Step 1","status":"in_progress"},{"content":"Step 2","status":"pending"},{"content":"Step 3","status":"pending"}]}`
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("c_init", toolsdomain.ToolUpdatePlan, initArgs),
 				}, stop: "tool_calls"},
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("c_adv0", toolsdomain.ToolUpdatePlan, `{"advance":true}`),
 					call("c_adv1", toolsdomain.ToolUpdatePlan, `{"advance":true}`),
 				}, stop: "tool_calls"},
@@ -252,10 +251,10 @@ func TestTodoWriteTakeoverDoesNotDoubleApplyEarlierSameRoundAdvance(t *testing.T
 		harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 			initArgs := `{"todos":[{"content":"Step 1","status":"in_progress"},{"content":"Step 2","status":"pending"}]}`
 			h := newHarness(t,
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("c_init", toolsdomain.ToolUpdatePlan, initArgs),
 				}, stop: "tool_calls"},
-				turn{calls: []schema.ToolCall{
+				turn{calls: []llm.ToolCall{
 					call("c_fail", toolsdomain.ToolUpdatePlan, `{"advance":true}`),
 					call("c_next", toolsdomain.ToolUpdatePlan, `{"advance":true}`),
 				}, stop: "tool_calls"},

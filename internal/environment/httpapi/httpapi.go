@@ -130,13 +130,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	httpkit.WriteJSON(w, status, v)
 }
 
-type errorJSON struct {
-	Code    string `json:"error"`
-	Message string `json:"message"`
-}
-
 func writeError(w http.ResponseWriter, status int, code, msg string) {
-	writeJSON(w, status, errorJSON{Code: code, Message: msg})
+	httpkit.WriteError(w, status, code, msg)
 }
 
 // errorCodes maps the environment errors onto a status and a stable code.

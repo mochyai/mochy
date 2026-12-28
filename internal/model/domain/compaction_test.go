@@ -161,10 +161,10 @@ func TestCatalogModelCompactionReferenceAndInstructions(t *testing.T) {
 	}
 
 	// Unknown model without reference falls back to Auto (450K) for sweet, 850K for full.
-	sweet, full, eff := CompactionThresholds(m.ClientKey(), m.ReferenceModel(), m.CompactionMode(), m.CompactionThreshold(), m.ContextWindow(), m.MaxOutput())
-	if m.CompactionMode() != CompactionModeSweet || sweet != 450_000 || full != 850_000 || eff != 450_000 || m.EffectiveCompactionThreshold() != 450_000 {
+	sweet, full, eff := EmbeddedModelBundle().CompactionThresholds(m.ClientKey(), m.ReferenceModel(), m.CompactionMode(), m.CompactionThreshold(), m.ContextWindow(), m.MaxOutput())
+	if m.CompactionMode() != CompactionModeSweet || sweet != 450_000 || full != 850_000 || eff != 450_000 || m.EffectiveCompactionThreshold(EmbeddedModelBundle()) != 450_000 {
 		t.Fatalf("before ref: mode=%q sweet=%d full=%d eff=%d modelEff=%d",
-			m.CompactionMode(), sweet, full, eff, m.EffectiveCompactionThreshold())
+			m.CompactionMode(), sweet, full, eff, m.EffectiveCompactionThreshold(EmbeddedModelBundle()))
 	}
 
 	// Setting reference_model inherits sweet spot (400K) and thinking ladder.
@@ -172,15 +172,15 @@ func TestCatalogModelCompactionReferenceAndInstructions(t *testing.T) {
 	if m.ReferenceModel() != "claude-opus-5-5" {
 		t.Fatalf("ReferenceModel = %q", m.ReferenceModel())
 	}
-	sweet, _, eff = CompactionThresholds(m.ClientKey(), m.ReferenceModel(), m.CompactionMode(), m.CompactionThreshold(), m.ContextWindow(), m.MaxOutput())
-	if sweet != 400_000 || eff != 400_000 || m.EffectiveCompactionThreshold() != 400_000 {
-		t.Fatalf("after ref: sweet=%d eff=%d modelEff=%d, want 400000", sweet, eff, m.EffectiveCompactionThreshold())
+	sweet, _, eff = EmbeddedModelBundle().CompactionThresholds(m.ClientKey(), m.ReferenceModel(), m.CompactionMode(), m.CompactionThreshold(), m.ContextWindow(), m.MaxOutput())
+	if sweet != 400_000 || eff != 400_000 || m.EffectiveCompactionThreshold(EmbeddedModelBundle()) != 400_000 {
+		t.Fatalf("after ref: sweet=%d eff=%d modelEff=%d, want 400000", sweet, eff, m.EffectiveCompactionThreshold(EmbeddedModelBundle()))
 	}
 	wantLadder := []kernel.ThinkingLevel{kernel.ThinkingLow, kernel.ThinkingMedium, kernel.ThinkingHigh, kernel.ThinkingXhigh, kernel.ThinkingMax}
-	if got := m.Thinking().Levels; !slices.Equal(got, wantLadder) {
+	if got := m.Thinking(EmbeddedModelBundle()).Levels; !slices.Equal(got, wantLadder) {
 		t.Fatalf("Thinking() = %v, want %v", got, wantLadder)
 	}
-	if got := OfficialThinkingForModel(m.ClientKey(), m.ReferenceModel(), m.EffectiveCapabilities()); !slices.Equal(got, wantLadder) {
+	if got := EmbeddedModelBundle().OfficialThinkingForModel(m.ClientKey(), m.ReferenceModel(), m.EffectiveCapabilities(EmbeddedModelBundle())); !slices.Equal(got, wantLadder) {
 		t.Fatalf("OfficialThinkingForModel = %v, want %v", got, wantLadder)
 	}
 
@@ -189,8 +189,8 @@ func TestCatalogModelCompactionReferenceAndInstructions(t *testing.T) {
 	if err := m.SetContextLimits(nil, nil, nil, &fullMode); err != nil {
 		t.Fatal(err)
 	}
-	if m.CompactionMode() != CompactionModeFull || m.CompactionThreshold() != 0 || m.EffectiveCompactionThreshold() != 850_000 {
-		t.Fatalf("full mode = (%q, %d, %d)", m.CompactionMode(), m.CompactionThreshold(), m.EffectiveCompactionThreshold())
+	if m.CompactionMode() != CompactionModeFull || m.CompactionThreshold() != 0 || m.EffectiveCompactionThreshold(EmbeddedModelBundle()) != 850_000 {
+		t.Fatalf("full mode = (%q, %d, %d)", m.CompactionMode(), m.CompactionThreshold(), m.EffectiveCompactionThreshold(EmbeddedModelBundle()))
 	}
 
 	// Instructions are trimmed on set.
@@ -202,14 +202,14 @@ func TestCatalogModelCompactionReferenceAndInstructions(t *testing.T) {
 
 func TestPureImageModelNeverInheritsThinkingFromReferenceModel(t *testing.T) {
 	// Builtin pure-image key with raw empty caps must not leak a text reference model's thinking ladder.
-	if got := OfficialThinkingForModel("gpt-image-2.6-sunburst", "gpt-6.3-astra", Capabilities{}); len(got) != 0 {
+	if got := EmbeddedModelBundle().OfficialThinkingForModel("gpt-image-2.6-sunburst", "gpt-6.3-astra", Capabilities{}); len(got) != 0 {
 		t.Fatalf("builtin pure-image with text ref leaked thinking ladder: %v", got)
 	}
 	// Custom pure-image model with declared image-only output must not leak thinking either.
 	pureCaps := Capabilities{
 		Modalities: Modalities{In: []Modality{ModalityText}, Out: []Modality{ModalityImage}},
 	}
-	if got := OfficialThinkingForModel("custom-pure-img", "claude-opus-5-5", pureCaps); len(got) != 0 {
+	if got := EmbeddedModelBundle().OfficialThinkingForModel("custom-pure-img", "claude-opus-5-5", pureCaps); len(got) != 0 {
 		t.Fatalf("custom pure-image with text ref leaked thinking ladder: %v", got)
 	}
 	m, err := NewCatalogModel("mdl_img", OwnerScope("own_1"), "Image", Capabilities{})
@@ -220,7 +220,7 @@ func TestPureImageModelNeverInheritsThinkingFromReferenceModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.SetReferenceModel("gpt-6.3-astra")
-	if got := m.Thinking().Levels; len(got) != 0 {
-		t.Fatalf("CatalogModel.Thinking() on pure-image with text ref = %v, want empty", got)
+	if got := m.Thinking(EmbeddedModelBundle()).Levels; len(got) != 0 {
+		t.Fatalf("CatalogModel.Thinking(EmbeddedModelBundle()) on pure-image with text ref = %v, want empty", got)
 	}
 }

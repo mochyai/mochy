@@ -82,7 +82,8 @@ func startOf(r app.RunRow) app.StartCmd {
 
 func (f *runFx) admitTx(r app.RunRow) error {
 	return f.db.InTx(f.t.Context(), func(ctx context.Context, tx store.Tx) error {
-		return f.svc.AdmitRunIn(ctx, f.st.Bind(tx), r, startOf(r))
+		_, err := f.svc.AdmitRunIn(ctx, f.st.Bind(tx), r, startOf(r))
+		return err
 	})
 }
 

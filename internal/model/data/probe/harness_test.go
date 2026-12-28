@@ -15,9 +15,9 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // testdata files are upstream answers as recorded (DeepSeek, AiHubMix, the

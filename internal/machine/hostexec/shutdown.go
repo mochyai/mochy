@@ -153,7 +153,7 @@ func (e *Executor) settle(ctx context.Context, d time.Duration) {
 
 // allRecords lists the process records of every world.
 func (e *Executor) allRecords() []string {
-	worlds, _ := filepath.Glob(filepath.Join(e.dir, "worlds", "*"))
+	worlds, _ := filepath.Glob(filepath.Join(e.dir, "worlds", "*")) // fixed pattern; malformed pattern is impossible
 	var recs []string
 	for _, w := range worlds {
 		recs = append(recs, e.records(w)...)

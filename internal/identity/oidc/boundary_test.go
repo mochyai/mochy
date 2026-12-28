@@ -42,7 +42,7 @@ func TestLoginProfileFallsBackToIDToken(t *testing.T) {
 	g := newRig(t)
 	g.idp.SetUser("u1", oidctest.User{Name: "Userinfo Name"})
 	g.idp.MintWith(func(s string) string {
-		return g.idp.Sign(oidctest.Claims{Subject: s, Profile: oidctest.User{Name: "Token Name", Email: "t@x", InToken: true}})
+		return g.idp.Sign(oidctest.Claims{Subject: s, Nonce: g.idp.LastNonce(), Profile: oidctest.User{Name: "Token Name", Email: "t@x", InToken: true}})
 	})
 	g.signIn("u1")
 	if got := g.sessions.lastStarted().Profile.DisplayName; got != "Userinfo Name" {

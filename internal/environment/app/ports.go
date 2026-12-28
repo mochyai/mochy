@@ -181,22 +181,17 @@ type DefaultsRepo interface {
 	SetDefault(ctx context.Context, o kernel.OwnerID, m kernel.MachineID, at time.Time) error
 }
 
-// Transactor opens a use case's own short transaction; store.DB is one. It
-// fails with store.ErrNestedTx on a ctx that already carries one (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
-// Binder returns the Repos bound to tx; environment/data.Binder is one.
+// Binder returns the Repos bound to tx; environment/data.Binder is one. Use
+// cases open their own short transaction through store.Transactor (failing
+// with store.ErrNestedTx on a ctx that already carries one).
 type Binder func(tx store.Tx) Repos
 
 // ReadBinder returns read-only Repos bound to a snapshot; environment/data.ReadBinder is one.
 type ReadBinder func(sn store.Snapshot) Repos
 
-// Worlds is keyed by provider id; the values are the providers' own
-// execenv.Provisioner, used directly: MachineProvider, and the deployment's
-// sandbox provider when it has one.
-type Worlds map[string]execenv.Provisioner
+// Worlds is keyed by provider id; the values are the providers' execenv.Driver
+// descriptors: MachineProvider, and the deployment's sandbox provider when it has one.
+type Worlds = execenv.Registry
 
 // Provisioner is the part of execenv.Provisioner world resolution uses.
 type Provisioner interface {
@@ -213,10 +208,13 @@ const MachineProvider = "machine"
 
 // Machines is machine's pairing reads, machine/app.Service's, narrowed for
 // this package's fakes. Machine returns an error matching
-// store.ErrNotFound for an unknown machine.
+// store.ErrNotFound for an unknown machine. MachineAt and OwnedMachinesAt
+// read on snapshot sn (or outside a Tx when sn is nil).
 type Machines interface {
 	Machine(ctx context.Context, id kernel.MachineID) (*machinedomain.Machine, error)
 	OwnedMachines(ctx context.Context, o kernel.OwnerID) ([]*machinedomain.Machine, error)
+	MachineAt(ctx context.Context, sn store.Snapshot, id kernel.MachineID) (*machinedomain.Machine, error)
+	OwnedMachinesAt(ctx context.Context, sn store.Snapshot, o kernel.OwnerID) ([]*machinedomain.Machine, error)
 }
 
 // machineInfo is what a mount reads of machine id.

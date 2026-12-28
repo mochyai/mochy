@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/capture/app"
 	"github.com/mochyai/mochy/internal/capture/domain"
 	"github.com/mochyai/mochy/internal/egress"
@@ -22,6 +20,7 @@ import (
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -123,7 +122,7 @@ func TestRecordingWrapsOnlyTheModelClientsSender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := cm.Generate(ctx, []*schema.Message{schema.UserMessage("hello")}); err != nil {
+			if _, err := cm.Generate(ctx, []*llm.Message{llm.UserMessage("hello")}); err != nil {
 				t.Fatal(err)
 			}
 			if _, ok := http.DefaultTransport.(*http.Transport); !ok {

@@ -69,7 +69,7 @@ func relayTransport() http.RoundTripper {
 // held.
 func (e *Executor) startRelay(ctx context.Context, cl *call, c proto.Call) {
 	if e.relays >= maxRelays {
-		head, _ := json.Marshal(relayHead{Busy: true, Err: "too many model requests in flight on this computer"})
+		head, _ := json.Marshal(relayHead{Busy: true, Err: "too many model requests in flight on this computer"}) // fixed struct always marshals
 		go e.finish(c.ID, head, proto.End{Outcome: proto.OutcomeFailed, Detail: "busy"})
 		return
 	}
@@ -83,6 +83,14 @@ func (e *Executor) startRelay(ctx context.Context, cl *call, c proto.Call) {
 // is read, within maxRelayBuffer unacked bytes. Its slot is freed by
 // finish, with the End.
 func (e *Executor) relay(ctx context.Context, c proto.Call, emitWrote bool) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			e.finish(c.ID, nil, proto.End{
+				Outcome: proto.OutcomeFailed,
+				Detail:  fmt.Sprintf("hostexec relay panic: %v", rec),
+			})
+		}
+	}()
 	line, body, ok := bytes.Cut(c.Payload, []byte{'\n'})
 	var r relayRequest
 	if !ok || json.Unmarshal(line, &r) != nil {
@@ -257,7 +265,7 @@ func (e *Executor) failRelay(ctx context.Context, id string, h relayHead) {
 		e.finish(id, nil, endOf(ctx, nil))
 		return
 	}
-	head, _ := json.Marshal(h)
+	head, _ := json.Marshal(h) // fixed struct always marshals
 	e.finish(id, head, proto.End{Outcome: proto.OutcomeFailed, Detail: h.Err})
 }
 

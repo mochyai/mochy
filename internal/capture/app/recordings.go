@@ -49,5 +49,5 @@ type Retention struct {
 
 // Sweep is one pass; it is idempotent, so processes need no coordination.
 func (r Retention) Sweep(ctx context.Context) error {
-	return r.Store.Sweep(ctx, r.Clock.Now().Add(-r.Keep))
+	return r.Store.Sweep(ctx, clockOrWall(r.Clock).Now().Add(-r.Keep))
 }

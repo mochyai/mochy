@@ -3,23 +3,25 @@ package sql
 import (
 	"errors"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/agent/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 )
 
-// drafts implements app.Drafts on one bound transaction.
+// drafts implements app.Drafts on one bound transaction or read snapshot.
 type drafts struct {
+	sn    store.Snapshot
 	tx    store.Tx
 	hints store.Hints
 }
 
+var errReadOnlyTx = errors.New("agent: write on read-only snapshot")
+
 func (d drafts) Get(owner kernel.OwnerID, tree kernel.TreeID) (*domain.Draft, error) {
 	var kind, baseID, spec string
 	var baseVersion, version int64
-	err := query.Of(d.tx).QueryRow(`SELECT base_kind, base_id, base_version, spec, version FROM agent_drafts WHERE owner = ? AND tree = ?`,
+	err := query.Of(d.sn).QueryRow(`SELECT base_kind, base_id, base_version, spec, version FROM agent_drafts WHERE owner = ? AND tree = ?`,
 		string(owner), string(tree)).Scan(&kind, &baseID, &baseVersion, &spec, &version)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
@@ -40,6 +42,9 @@ func (d drafts) Get(owner kernel.OwnerID, tree kernel.TreeID) (*domain.Draft, er
 }
 
 func (d drafts) Save(dr domain.Draft, expectedVersion int64) error {
+	if d.tx == nil {
+		return errReadOnlyTx
+	}
 	spec, err := encodeSpec(dr.Spec())
 	if err != nil {
 		return err
@@ -69,6 +74,9 @@ func (d drafts) Save(dr domain.Draft, expectedVersion int64) error {
 }
 
 func (d drafts) Delete(owner kernel.OwnerID, tree kernel.TreeID, expectedVersion int64) error {
+	if d.tx == nil {
+		return errReadOnlyTx
+	}
 	if err := deleteDraft(d.tx, owner, tree, expectedVersion); err != nil {
 		return err
 	}
@@ -77,6 +85,9 @@ func (d drafts) Delete(owner kernel.OwnerID, tree kernel.TreeID, expectedVersion
 
 // DeleteTree removes every owner's draft of tree; a second call finds none.
 func (d drafts) DeleteTree(tree kernel.TreeID) error {
+	if d.tx == nil {
+		return errReadOnlyTx
+	}
 	rows, err := query.Of(d.tx).Query(`DELETE FROM agent_drafts WHERE tree = ? RETURNING owner`, string(tree))
 	if err != nil {
 		return err
@@ -105,7 +116,7 @@ func (d drafts) DeleteTree(tree kernel.TreeID) error {
 }
 
 func (d drafts) changed(owner kernel.OwnerID, tree kernel.TreeID) error {
-	return publish(d.hints, d.tx, actdomain.PrefHint{Owner: owner, Topic: topicDraft, Tree: tree})
+	return publish(d.hints, d.tx, kernel.PrefHint{Owner: owner, Topic: topicDraft, Tree: tree})
 }
 
 func (d drafts) missOrConflict(owner kernel.OwnerID, tree kernel.TreeID) error {
@@ -129,5 +140,5 @@ func deleteDraft(tx store.Tx, owner kernel.OwnerID, tree kernel.TreeID, expected
 	if err := query.ExpectOne(res); err == nil || !errors.Is(err, store.ErrVersionConflict) {
 		return err
 	}
-	return drafts{tx: tx}.missOrConflict(owner, tree)
+	return drafts{sn: tx, tx: tx}.missOrConflict(owner, tree)
 }

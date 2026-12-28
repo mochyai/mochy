@@ -234,7 +234,10 @@ const follower = useFollowHeight(shell, () => list.value, followsHeight, {
   opens: (box) => createdShut && !box.closest('[data-flow-entering]'),
   waits: () => {
     const box = shell.value
-    return !!box?.closest('[data-morphing]') || followedElements().some((el) => el.contains(box!))
+    return (
+      !!box &&
+      (!!box.closest('[data-morphing]') || followedElements().some((el) => el.contains(box)))
+    )
   },
   // Stretched for the distance, as a row opening is: a picture's height never outruns
   // the room the pinned view follows growth with.

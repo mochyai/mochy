@@ -71,9 +71,19 @@ func newFixtureConfig(t *testing.T, kind store.Engine, cfg Config, migs ...store
 	procs.leases = f.leases
 	// The timer's Begins run on its goroutine too, so restore is guarded.
 	var mu sync.Mutex
-	var restore func()
-	f.engine.mark = func() { mu.Lock(); restore = f.logs.snapshot(); mu.Unlock() }
-	f.engine.discard = func() { mu.Lock(); restore(); mu.Unlock() }
+	var restoreLogs, restoreLeases func()
+	f.engine.mark = func() {
+		mu.Lock()
+		restoreLogs = f.logs.snapshot()
+		restoreLeases = f.leases.snapshot()
+		mu.Unlock()
+	}
+	f.engine.discard = func() {
+		mu.Lock()
+		restoreLogs()
+		restoreLeases()
+		mu.Unlock()
+	}
 	db, err := Bootstrap(context.Background(), f.ports(), migs, cfg)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)

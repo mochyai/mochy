@@ -10,10 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/mochyai/mochy/internal/egress"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -22,14 +20,14 @@ import (
 type fakeChats struct {
 	mu      sync.Mutex
 	configs []ModelConfig
-	inputs  [][]*schema.Message
+	inputs  [][]*llm.Message
 	tools   int
 	newErr  error
 	// newFail fails building the client of the channels it names.
 	newFail map[domain.ChannelID]error
 	// frames are the usage reports a stream sends after the body, one
 	// chunk each; Generate reports the last (3 in, 2 out without any).
-	frames []*schema.TokenUsage
+	frames []*llm.TokenUsage
 	// fit, when set, is the budget a client names, as OutputTooLong, when
 	// the upstream answers 400 with textFitOutput.
 	fit int
@@ -54,11 +52,11 @@ type fakeChats struct {
 	streamOpenErr error
 	// toolCalls, when set, are attached to assistant replies up to
 	// toolCallLimit requests (all requests when toolCallLimit <= 0).
-	toolCalls     []schema.ToolCall
+	toolCalls     []llm.ToolCall
 	toolCallLimit int
 }
 
-func (f *fakeChats) New(_ context.Context, _ domain.Format, cfg ModelConfig, rt http.RoundTripper) (einomodel.ToolCallingChatModel, error) {
+func (f *fakeChats) New(_ context.Context, _ domain.Format, cfg ModelConfig, rt http.RoundTripper) (llm.ToolCallingChatModel, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.newErr != nil {
@@ -79,17 +77,17 @@ type fakeClient struct {
 	f     *fakeChats
 	cfg   ModelConfig
 	rt    http.RoundTripper
-	tools []*schema.ToolInfo
+	tools []*llm.ToolInfo
 }
 
-func (c *fakeClient) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+func (c *fakeClient) WithTools(tools []*llm.ToolInfo) (llm.ToolCallingChatModel, error) {
 	c.f.mu.Lock()
 	c.f.tools++
 	c.f.mu.Unlock()
 	return &fakeClient{f: c.f, cfg: c.cfg, rt: c.rt, tools: tools}, nil
 }
 
-func (c *fakeClient) do(ctx context.Context, input []*schema.Message) (*http.Response, error) {
+func (c *fakeClient) do(ctx context.Context, input []*llm.Message) (*http.Response, error) {
 	c.f.mu.Lock()
 	c.f.inputs = append(c.f.inputs, input)
 	c.f.mu.Unlock()
@@ -116,7 +114,7 @@ func (c *fakeClient) do(ctx context.Context, input []*schema.Message) (*http.Res
 	return resp, nil
 }
 
-func (c *fakeClient) activeToolCalls() []schema.ToolCall {
+func (c *fakeClient) activeToolCalls() []llm.ToolCall {
 	c.f.mu.Lock()
 	defer c.f.mu.Unlock()
 	if c.f.toolCallLimit > 0 && len(c.f.inputs) > c.f.toolCallLimit {
@@ -125,7 +123,7 @@ func (c *fakeClient) activeToolCalls() []schema.ToolCall {
 	return slices.Clone(c.f.toolCalls)
 }
 
-func (c *fakeClient) Generate(ctx context.Context, input []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+func (c *fakeClient) Generate(ctx context.Context, input []*llm.Message, _ ...llm.ModelOption) (*llm.Message, error) {
 	resp, err := c.do(ctx, input)
 	if err != nil {
 		return nil, err
@@ -144,11 +142,11 @@ func (c *fakeClient) Generate(ctx context.Context, input []*schema.Message, _ ..
 		}
 		return nil, c.f.generateErr
 	}
-	u := &schema.TokenUsage{PromptTokens: 3, CompletionTokens: 2}
+	u := &llm.TokenUsage{PromptTokens: 3, CompletionTokens: 2}
 	if n := len(c.f.frames); n > 0 {
 		u = c.f.frames[n-1]
 	}
-	out := &schema.Message{Role: schema.Assistant, Content: string(b), ToolCalls: c.activeToolCalls(), ResponseMeta: &schema.ResponseMeta{Usage: u}}
+	out := &llm.Message{Role: llm.Assistant, Content: string(b), ToolCalls: c.activeToolCalls(), ResponseMeta: &llm.ResponseMeta{Usage: u}}
 	if c.cfg.Search != nil {
 		f := c.f.found
 		if c.f.foundFor != nil {
@@ -164,8 +162,8 @@ func (c *fakeClient) Generate(ctx context.Context, input []*schema.Message, _ ..
 	return out, nil
 }
 
-func (c *fakeClient) Stream(ctx context.Context, input []*schema.Message, _ ...einomodel.Option) (
-	*schema.StreamReader[*schema.Message], error) {
+func (c *fakeClient) Stream(ctx context.Context, input []*llm.Message, _ ...llm.ModelOption) (
+	*llm.StreamReader[*llm.Message], error) {
 	resp, err := c.do(ctx, input)
 	if err != nil {
 		return nil, err
@@ -174,22 +172,22 @@ func (c *fakeClient) Stream(ctx context.Context, input []*schema.Message, _ ...e
 		resp.Body.Close()
 		return nil, c.f.streamOpenErr
 	}
-	out, w := schema.Pipe[*schema.Message](0)
+	out, w := llm.Pipe[*llm.Message](0)
 	go func() {
 		defer w.Close()
 		defer resp.Body.Close()
 		buf := make([]byte, 64)
 		for {
 			n, err := resp.Body.Read(buf)
-			if n > 0 && w.Send(&schema.Message{Role: schema.Assistant, Content: string(buf[:n])}, nil) {
+			if n > 0 && w.Send(&llm.Message{Role: llm.Assistant, Content: string(buf[:n])}, nil) {
 				return
 			}
 			if errors.Is(err, io.EOF) {
 				if tc := c.activeToolCalls(); len(tc) > 0 {
-					w.Send(&schema.Message{Role: schema.Assistant, ToolCalls: tc}, nil)
+					w.Send(&llm.Message{Role: llm.Assistant, ToolCalls: tc}, nil)
 				}
 				for _, u := range c.f.frames {
-					w.Send(&schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: u}}, nil)
+					w.Send(&llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: u}}, nil)
 				}
 				if c.f.streamErr != nil {
 					w.Send(nil, c.f.streamErr)

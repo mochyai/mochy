@@ -10,6 +10,7 @@ import "github.com/mochyai/mochy/internal/store/domain"
 var (
 	ErrSeqConflict     = domain.ErrSeqConflict
 	ErrLeaseLost       = domain.ErrLeaseLost
+	ErrLeaseReleased   = domain.ErrLeaseReleased
 	ErrLeaseHeld       = domain.ErrLeaseHeld
 	ErrVersionConflict = domain.ErrVersionConflict
 	ErrNotFound        = domain.ErrNotFound

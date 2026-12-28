@@ -10,20 +10,20 @@ import (
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
-// balancePaths are each balance reader's GET, relative to the channel's
-// current base URL.
-var balancePaths = map[string]string{
-	domain.BalanceDeepSeek:      "/user/balance",
-	domain.BalanceMoonshot:      "/users/me/balance",
-	domain.BalanceOpenRouterKey: "/key",
-	domain.BalanceSiliconFlow:   "/user/info",
+type balanceParser func(body []byte, currency string) (*domain.ChannelBalance, error)
+
+var balanceSchemas = map[string]balanceParser{
+	domain.BalanceSchemaWalletInfos:      func(body []byte, _ string) (*domain.ChannelBalance, error) { return parseWalletInfosBalance(body) },
+	domain.BalanceSchemaAvailableBalance: parseAvailableBalance,
+	domain.BalanceSchemaKeyQuota:         func(body []byte, _ string) (*domain.ChannelBalance, error) { return parseKeyQuotaBalance(body) },
+	domain.BalanceSchemaUserInfoTotal:    parseUserInfoTotalBalance,
 }
 
 // Balance reads c's balance alone and reports any newly detected custom-relay
 // balance adapter.
 func (r *Reader) Balance(ctx context.Context, c app.ProbeChannel) (*domain.ChannelBalance, string, error) {
 	if c.HasPreset {
-		if balancePaths[c.Preset.Balance] == "" {
+		if c.Preset.BalancePath == "" || balanceSchemas[c.Preset.BalanceSchema] == nil {
 			return nil, "", domain.ErrNoBalance
 		}
 		b, res := r.balance(ctx, c)
@@ -40,25 +40,16 @@ func (r *Reader) Balance(ctx context.Context, c app.ProbeChannel) (*domain.Chann
 
 // balance reads c's balance; the result says whether the key worked.
 func (r *Reader) balance(ctx context.Context, c app.ProbeChannel) (*domain.ChannelBalance, result) {
+	parse := balanceSchemas[c.Preset.BalanceSchema]
+	if parse == nil {
+		return nil, result{}
+	}
 	base := c.Channel.BaseURL()
-	res := r.get(ctx, c, request{url: join(base, balancePaths[c.Preset.Balance]), auth: bearer(c.Key), bound: base, keyed: true})
+	res := r.get(ctx, c, request{url: join(base, c.Preset.BalancePath), auth: bearer(c.Key), bound: base, keyed: true})
 	if !res.OK {
 		return nil, res
 	}
-	var (
-		b   *domain.ChannelBalance
-		err error
-	)
-	switch c.Preset.Balance {
-	case domain.BalanceDeepSeek:
-		b, err = parseDeepSeekBalance(res.body)
-	case domain.BalanceMoonshot:
-		b, err = parseMoonshotBalance(res.body, c.Preset.Currency)
-	case domain.BalanceOpenRouterKey:
-		b, err = parseOpenRouterKey(res.body)
-	case domain.BalanceSiliconFlow:
-		b, err = parseSiliconFlowBalance(res.body, c.Preset.Currency)
-	}
+	b, err := parse(res.body, c.Preset.Currency)
 	if err != nil {
 		// The key worked; only the answer is not understood.
 		res.Err = &domain.ProbeError{Kind: domain.ProbeHTTP, Status: 200}
@@ -69,7 +60,7 @@ func (r *Reader) balance(ctx context.Context, c app.ProbeChannel) (*domain.Chann
 
 // Prefer CNY, otherwise the first entry. An empty wallet can give way
 // to a funded one, but never hide a debt. Keep the original amount text.
-func parseDeepSeekBalance(body []byte) (*domain.ChannelBalance, error) {
+func parseWalletInfosBalance(body []byte) (*domain.ChannelBalance, error) {
 	var v struct {
 		IsAvailable  *bool `json:"is_available"`
 		BalanceInfos []struct {
@@ -104,9 +95,9 @@ func parseDeepSeekBalance(body []byte) (*domain.ChannelBalance, error) {
 	return &domain.ChannelBalance{Kind: domain.BalanceAccount, Amount: info.TotalBalance, Currency: info.Currency, Low: low}, nil
 }
 
-// parseMoonshotBalance reads GET /users/me/balance, which names no
-// currency: the known channel's.
-func parseMoonshotBalance(body []byte, currency string) (*domain.ChannelBalance, error) {
+// parseAvailableBalance reads an available_balance envelope whose response
+// omits the currency, using the preset's configured currency.
+func parseAvailableBalance(body []byte, currency string) (*domain.ChannelBalance, error) {
 	var v struct {
 		Data *struct {
 			AvailableBalance num `json:"available_balance"`
@@ -119,9 +110,9 @@ func parseMoonshotBalance(body []byte, currency string) (*domain.ChannelBalance,
 	return &domain.ChannelBalance{Kind: domain.BalanceAccount, Amount: money(a), Currency: currency, Low: a <= 0}, nil
 }
 
-// parseOpenRouterKey reads GET /key: what is left of the key's limit, or
-// with no limit this month's spend. It is the key's, not the account's.
-func parseOpenRouterKey(body []byte) (*domain.ChannelBalance, error) {
+// parseKeyQuotaBalance reads a key-scoped quota/spend envelope: remaining
+// key limit when bounded, else monthly spend.
+func parseKeyQuotaBalance(body []byte) (*domain.ChannelBalance, error) {
 	var v struct {
 		Data *struct {
 			Limit                  *float64 `json:"limit"`
@@ -153,9 +144,9 @@ func parseOpenRouterKey(body []byte) (*domain.ChannelBalance, error) {
 	return b, nil
 }
 
-// parseSiliconFlowBalance reads GET /user/info, rejecting status == false
+// parseUserInfoTotalBalance reads a user-info envelope, rejecting status == false
 // and keeping the trimmed totalBalance text as reported.
-func parseSiliconFlowBalance(body []byte, currency string) (*domain.ChannelBalance, error) {
+func parseUserInfoTotalBalance(body []byte, currency string) (*domain.ChannelBalance, error) {
 	var v struct {
 		Status *bool `json:"status"`
 		Data   *struct {

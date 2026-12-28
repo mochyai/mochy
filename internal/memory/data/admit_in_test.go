@@ -36,6 +36,7 @@ import (
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	runapp "github.com/mochyai/mochy/internal/run/app"
+	loopapp "github.com/mochyai/mochy/internal/run/app/loop"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
@@ -447,7 +448,7 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 			runs      *runapp.Runs
 			sessions  *runapp.SessionReads
 			writer    *filesapp.WriteEntry
-			realCloud app.Cloud
+			realCloud app.FileTree
 			memBind   app.Binder
 			svcRef    *app.Service
 		)
@@ -477,13 +478,17 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 			}
 			fbind := filesapp.Binder{Rows: filesdata.Bind, Work: d.Work}
 			writer = filesapp.NewWriteEntry(db, fbind, blobs, d.Clock, fcfg)
-			realCloud = memorydata.Cloud{
+			realCloud = &memorydata.SpaceTree{
+				DB:      db,
+				Bind:    memorydata.Binder(db),
+				ReadB:   memorydata.ReadBinder(db),
+				Space:   filesapp.NewSpace(db, fbind, blobs, d.Clock, fcfg, nil, time.Minute),
 				Lister:  filesapp.NewListSpace(db, fbind, fcfg),
 				Reader:  filesapp.NewReadEntry(db, fbind, blobs, fcfg),
 				Writer:  writer,
 				Deleter: filesapp.NewDeleteEntry(db, fbind, d.Clock, fcfg),
 			}
-			d.Cloud = realCloud
+			d.Tree = realCloud
 			d.Log = slog.New(maintainLog{slog.Default().Handler()})
 			memBind = d.Bind
 			d.Conv = cs
@@ -555,7 +560,7 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 		// Seed a card so Reset exercises real files DeleteIn.
 		alphaRaw, err := domain.FormatCard(editCard("c-alpha"))
 		must(t, "format alpha", err)
-		must(t, "write alpha", realCloud.Write(l.ctx(), f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
+		must(t, "write alpha", treeWrite(l.ctx(), realCloud, f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
 
 		ctx, cancel := context.WithTimeout(l.ctx(), 20*time.Second)
 		defer cancel()
@@ -751,7 +756,7 @@ func TestLockOrderChainsConcurrent(t *testing.T) {
 				if runID == "" {
 					runID = "r-stale"
 				}
-				pol, rerr := f.svc.ResolvePathPolicy(ctx, toolrt.PathPolicyReq{
+				pol, rerr := resolvePolicy(ctx, f.svc, loopapp.RunScopeReq{
 					Owner: f.owner, Run: runID, Hidden: true,
 					SourceKind: string(agentdomain.RefBuiltin), SourceID: rundomain.MaintenancePresetID,
 				})

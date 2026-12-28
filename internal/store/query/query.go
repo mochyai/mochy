@@ -14,6 +14,7 @@ import (
 // types: time.Time (UTC microseconds), bool, int64, string, []byte, NULL
 // (nil, or a pointer for scanning) and JSON text.
 type Q interface {
+	Engine() store.Engine
 	Exec(sql string, args ...any) (Result, error)
 	Query(sql string, args ...any) (Rows, error)
 	QueryRow(sql string, args ...any) Row

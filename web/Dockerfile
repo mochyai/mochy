@@ -4,7 +4,7 @@
 # Pure Bun image. `bun run build` here is just `vite build` (no vue-tsc), which
 # runs correctly under Bun's runtime — type checking is the CI lint job's
 # responsibility (vue-tsc needs a real Node runtime), not the production build's.
-FROM oven/bun:1.3.14-alpine AS builder
+FROM oven/bun:1.3.14-alpine@sha256:5acc90a93e91ff07bf72aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0 AS builder
 
 # 设置工作目录
 WORKDIR /app
@@ -12,8 +12,8 @@ WORKDIR /app
 # 安装构建依赖 (如果需要)
 RUN apk add --no-cache git
 
-# 复制 package 文件、Bun 锁文件与依赖补丁（bun install 应用 patchedDependencies 时要读）
-COPY package.json bun.lock ./
+# 复制 package 文件、Bun 锁文件、配置与依赖补丁（bun install 应用 patchedDependencies 时要读）
+COPY package.json bun.lock bunfig.toml ./
 COPY patches ./patches
 
 # 安装依赖 (frozen-lockfile 确保与锁文件严格一致)
@@ -39,7 +39,7 @@ RUN bun run build
 # ================================
 # Stage 2: Runtime (Nginx)
 # ================================
-FROM nginx:1.27-alpine
+FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
 
 # 安装 curl 用于健康检查
 RUN apk add --no-cache curl

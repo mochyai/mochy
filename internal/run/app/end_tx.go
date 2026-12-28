@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -10,6 +11,7 @@ import (
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
+	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
@@ -34,11 +36,29 @@ import (
 // run ended is admitted, never queued behind a key still held. The attempt
 // then returns Recorded so RunAttempt skips a second work End.
 func (s Stores) EndRun(ctx context.Context, p RunEndPlan) error {
-	return s.Loop().CutTx(ctx, p.Lease, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+	err := s.Loop().CutTx(ctx, p.Lease, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
 		if err := s.endIn(ctx, l, p); err != nil {
 			return err
 		}
 		return s.Work.EndTx(ctx, tx, p.Lease, workdomain.Outcome{Kind: workdomain.OutcomeSucceeded})
+	}, store.FencedRelease(p.Lease))
+	if !errors.Is(err, store.ErrLeaseReleased) {
+		return err
+	}
+	// A replayed EndRun after commit finds p.Lease already released at the
+	// same Gen. Confirm the run ended and run EndTree so any live local
+	// attempt whose OnCommit was missed still stops cleanly without repeating
+	// side effects.
+	return s.inTx(ctx, func(ctx context.Context, tx store.Tx, _ *actapp.Listing) error {
+		es := s.Exec.Unit(tx)
+		root, err := s.lockRun(ctx, es, p.Run)
+		if err != nil {
+			return err
+		}
+		if !root.IsEnded() {
+			return store.ErrLeaseReleased
+		}
+		return s.Exec.EndTree(ctx, es, p.Run.Exec(), p.Lease, withText(p.Outcome, p.FinishReason), execdomain.ResultRef{})
 	})
 }
 
@@ -126,35 +146,120 @@ func (s Stores) endIn(ctx context.Context, l *actapp.Listing, p RunEndPlan) erro
 		deliveredTo = parent.Placement().Branch
 	}
 	// The report is written for the branch that reads it: the delegating
-	// call's, else the origin's.
+	// call's, else the origin's. A permanent subagentReport error (such as
+	// an isolation boundary refusal or unreadable child branch) must never
+	// roll back Exec.EndTree and wedge the branch writer slot.
 	reader := deliveredTo
 	if reader == "" && origin != nil {
 		reader = origin.ParentBranch
 	}
+	readerBoundaryRefused := false
 	if r.Lineage.Parent != nil || origin != nil {
-		if report, err = s.subagentReport(ctx, l, r, reader, o); err != nil {
-			return err
+		report, err = s.subagentReport(ctx, l, r, reader, o)
+		if err != nil {
+			if isTransientEndErr(ctx, err) {
+				return err
+			}
+			slog.ErrorContext(ctx, "run: subagent report failed on run end; continuing to end execution",
+				"run", r.ID, "branch", r.Branch, "reader", reader, "err", err)
+			if errors.Is(err, envdomain.ErrIsolatedBoundaryRefused) {
+				readerBoundaryRefused = true
+				report = fallbackSubagentReport(r, o, envdomain.ErrIsolatedBoundaryRefused.Error())
+			} else if errors.Is(err, errBoundaryUnverified) {
+				readerBoundaryRefused = true
+				report = fallbackSubagentReport(r, o, errBoundaryUnverified.Error())
+			} else {
+				report = fallbackSubagentReport(r, o, o.Reason)
+			}
 		}
 		result = execdomain.ResultRef{Inline: []byte(report), Ref: string(last)}
 	}
 	if err := s.Exec.EndTree(ctx, es, r.Exec(), p.Lease, o, result, preSeal...); err != nil {
 		return err
 	}
-	if err := s.recordEnded(ctx, l, r, o, stopOf(p, o)); err != nil {
-		return err
+	s.recordEnded(ctx, l, r, o, stopOf(p, o))
+	// Acquire all cross-branch conv_branches/inbox_items locks and queue
+	// inbox reports BEFORE writing any work_items wakes so the global
+	// exec_executions -> conv_branches -> inbox_items -> work_items lock
+	// order holds even on multi-target delegated runs.
+	var (
+		wakeParentExec *kernel.ExecID
+		pendingWakes   []WakeJob
+		seenWakes      map[string]struct{}
+	)
+	addWake := func(j WakeJob) {
+		k := j.DedupeKey()
+		if seenWakes == nil {
+			seenWakes = make(map[string]struct{}, 3)
+		}
+		if _, dup := seenWakes[k]; dup {
+			return
+		}
+		seenWakes[k] = struct{}{}
+		pendingWakes = append(pendingWakes, j)
 	}
 	if r.Lineage.Parent != nil {
-		if err := s.deliver(ctx, l, es, root, report, o); err != nil {
-			return err
+		if readerBoundaryRefused && root.Delivery() == execdomain.Background {
+			// Refuse cross-boundary notice delivery while claiming delivery so
+			// the background execution terminates cleanly without wedging.
+			if err := s.Exec.ClaimDeliveryIn(ctx, es, root.ID(), execdomain.ToInbox); err != nil {
+				return err
+			}
+		} else if root.Delivery() != execdomain.Background {
+			pid := root.Parent()
+			wakeParentExec = &pid
+		} else {
+			needWake, err := s.deliverBackgroundNoWake(ctx, l, root, deliveredTo, o, nil, func() (string, error) { return report, nil })
+			if err != nil {
+				return err
+			}
+			if needWake {
+				addWake(WakeJob{Kind: WakeBranch, Owner: root.Placement().Owner, Branch: deliveredTo})
+			}
 		}
 	}
 	if origin != nil && deliveredTo != origin.ParentBranch {
 		key := inboxdomain.IdempotencyKey(string(r.ID) + ":" + string(origin.ParentBranch))
-		text := func() (string, error) { return report, nil }
-		if reader != origin.ParentBranch {
-			text = func() (string, error) { return s.subagentReport(ctx, l, r, origin.ParentBranch, o) }
+		skipOriginNotice := reader == origin.ParentBranch && readerBoundaryRefused
+		originReport := report
+		if !skipOriginNotice && reader != origin.ParentBranch {
+			originReport, err = s.subagentReport(ctx, l, r, origin.ParentBranch, o)
+			if err != nil {
+				if isTransientEndErr(ctx, err) {
+					return err
+				}
+				slog.ErrorContext(ctx, "run: origin subagent report failed on run end; continuing to end execution",
+					"run", r.ID, "branch", r.Branch, "origin_parent", origin.ParentBranch, "err", err)
+				if errors.Is(err, envdomain.ErrIsolatedBoundaryRefused) || errors.Is(err, errBoundaryUnverified) {
+					skipOriginNotice = true
+				} else {
+					originReport = fallbackSubagentReport(r, o, o.Reason)
+				}
+			}
 		}
-		if err := s.queueBackgroundReport(ctx, l, root, origin.ParentBranch, o, key, nil, text); err != nil {
+		if !skipOriginNotice {
+			text := func() (string, error) { return originReport, nil }
+			needWake, err := s.queueBackgroundReportNoWake(ctx, l, root, origin.ParentBranch, o, key, nil, text)
+			if err != nil {
+				return err
+			}
+			if needWake {
+				addWake(WakeJob{Kind: WakeBranch, Owner: root.Placement().Owner, Branch: origin.ParentBranch})
+			}
+		}
+	}
+	if pending, err := s.hasPendingInbox(ctx, l, r); err != nil {
+		return err
+	} else if pending {
+		addWake(WakeJob{Kind: WakeBranch, Owner: r.Owner, Branch: r.Branch})
+	}
+	if wakeParentExec != nil {
+		if err := s.Exec.WakeIn(ctx, s.Exec.Unit(l.Tx()), *wakeParentExec); err != nil {
+			return err
+		}
+	}
+	for _, j := range pendingWakes {
+		if err := s.enqueueWake(ctx, l.Tx(), j); err != nil {
 			return err
 		}
 	}
@@ -213,6 +318,24 @@ func runOutcomeLabel(s execdomain.Status) string {
 	default:
 		return "failed"
 	}
+}
+
+func isTransientEndErr(ctx context.Context, err error) bool {
+	return ctx.Err() != nil ||
+		errors.Is(err, store.ErrRetryable) ||
+		errors.Is(err, store.ErrCommitUnknown) ||
+		errors.Is(err, store.ErrTxAborted) ||
+		errors.Is(err, store.ErrVersionConflict)
+}
+
+func fallbackSubagentReport(r domain.Record, o execdomain.Outcome, errText string) string {
+	return loopdomain.SubagentResult{
+		Status: loopdomain.SubagentStatus(string(o.Status), o.FailureKind),
+		Run:    r.ID,
+		Branch: r.Branch,
+		Tree:   r.Tree,
+		Error:  errText,
+	}.String()
 }
 
 // ranEnded calls the registered "run ended" reactions in tx, in order.
@@ -303,21 +426,6 @@ func withText(o execdomain.Outcome, finishReason string) execdomain.Outcome {
 	}
 	o.Reason = loopdomain.FailureText(o.FailureKind, finishReason, "")
 	return o
-}
-
-// deliver hands a delegated run's report on: a foreground child wakes the
-// parent's item; a background one delivers it to the parent's branch
-// (deliverBackground). o is its root's outcome.
-func (s Stores) deliver(ctx context.Context, l *actapp.Listing, es execapp.Unit, root *execdomain.Execution, report string,
-	o execdomain.Outcome) error {
-	if root.Delivery() != execdomain.Background {
-		return s.Exec.WakeIn(ctx, s.Exec.Unit(l.Tx()), root.Parent())
-	}
-	parent, err := s.Exec.GetIn(ctx, es, root.Parent())
-	if err != nil {
-		return err
-	}
-	return s.deliverBackground(ctx, l, root, parent.Placement().Branch, o, nil, func() (string, error) { return report, nil })
 }
 
 // lockRun locks r's tree root first, then r's root execution,

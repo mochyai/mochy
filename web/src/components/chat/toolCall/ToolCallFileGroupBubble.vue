@@ -138,6 +138,7 @@ const friendlyEntries = computed(() =>
         status: toolCallDisplayStatus(entry.toolCall),
         resultAvailable: entry.toolCall.result !== undefined,
         errorAvailable: !!entry.toolCall.error,
+        toolDisplay: entry.toolCall.meta?.toolDisplay,
       }
     )
     return isMatchingFileView(view, props.kind)

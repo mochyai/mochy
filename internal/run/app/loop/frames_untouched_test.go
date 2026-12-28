@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
 )
@@ -16,17 +15,17 @@ import (
 // frames is a reply with everything the commit rewrites: reasoning under an
 // untimed mark, text both as Content and as a part, an inline image, a call
 // with no id and no arguments, usage and a finish reason.
-func frames() []*schema.Message {
-	thought := &schema.Message{Role: schema.Assistant, ReasoningContent: "thinking",
+func frames() []*llm.Message {
+	thought := &llm.Message{Role: llm.Assistant, ReasoningContent: "thinking",
 		Extra: map[string]any{msg.UntimedStreamKey: true, "provider": "p"}}
 	end := finish("tool_calls")
-	end.ResponseMeta.Usage = &schema.TokenUsage{PromptTokens: 10, CompletionTokens: 3}
-	return []*schema.Message{thought, imageChunk("a red circle"), callChunk(0, "", "read", ""), end}
+	end.ResponseMeta.Usage = &llm.TokenUsage{PromptTokens: 10, CompletionTokens: 3}
+	return []*llm.Message{thought, imageChunk("a red circle"), callChunk(0, "", "read", ""), end}
 }
 
 // snapshot is the JSON of each frame, less the message id eino stamps into
 // the first frame's Extra itself.
-func snapshot(t *testing.T, fs []*schema.Message) []string {
+func snapshot(t *testing.T, fs []*llm.Message) []string {
 	t.Helper()
 	out := make([]string, len(fs))
 	for i, f := range fs {
@@ -64,7 +63,7 @@ func TestCommitLeavesTheFramesTheModelServedAlone(t *testing.T) {
 			if len(n.Msg.ToolCalls) != 1 || n.Msg.ToolCalls[0].ID == "" || n.Msg.ToolCalls[0].Function.Arguments != "{}" {
 				t.Fatalf("committed calls %+v: the rewrite this test guards did not happen", n.Msg.ToolCalls)
 			}
-			i := slices.IndexFunc(n.Msg.AssistantGenMultiContent, func(p schema.MessageOutputPart) bool { return p.Image != nil })
+			i := slices.IndexFunc(n.Msg.AssistantGenMultiContent, func(p llm.MessageOutputPart) bool { return p.Image != nil })
 			if i < 0 {
 				t.Fatalf("committed parts %+v: missing image", n.Msg.AssistantGenMultiContent)
 			}

@@ -56,7 +56,7 @@ func TestOfficialImageRegistryReadTimeOverlay(t *testing.T) {
 	// Legacy multimodal image rows stored with Out=["text"] gain image output,
 	// official capabilities, and SupportsTools=false at read time.
 	for _, key := range []string{"gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3-pro-image", "google/gemini-nano-banana-3", "google/gemini-nano-banana-2.1"} {
-		eff := EffectiveCapabilities(key, legacyTextCaps)
+		eff := EmbeddedModelBundle().EffectiveCapabilities(key, legacyTextCaps)
 		if !eff.OutputsText() || !eff.OutputsImage() || eff.IsPureImage() {
 			t.Errorf("%s: modalities = %+v, want [text,image]", key, eff.Modalities)
 		}
@@ -68,7 +68,7 @@ func TestOfficialImageRegistryReadTimeOverlay(t *testing.T) {
 			t.Errorf("%s: image caps = %+v", key, img)
 		}
 		// Multimodal text+image still keeps official thinking ladder.
-		if got := OfficialThinkingFor(key, legacyTextCaps); len(got) == 0 {
+		if got := EmbeddedModelBundle().OfficialThinkingFor(key, legacyTextCaps); len(got) == 0 {
 			t.Errorf("%s: want official thinking ladder for text+image model", key)
 		}
 	}
@@ -89,7 +89,7 @@ func TestOfficialImageRegistryReadTimeOverlay(t *testing.T) {
 		{"qwen-image-3.0-pro", true, 4, 3},
 	}
 	for _, tc := range pureKeys {
-		eff := EffectiveCapabilities(tc.key, legacyTextCaps)
+		eff := EmbeddedModelBundle().EffectiveCapabilities(tc.key, legacyTextCaps)
 		if !eff.IsPureImage() || eff.OutputsText() || !eff.OutputsImage() {
 			t.Errorf("%s: want pure image, got %+v", tc.key, eff.Modalities)
 		}
@@ -102,10 +102,10 @@ func TestOfficialImageRegistryReadTimeOverlay(t *testing.T) {
 		if eff.Image == nil || eff.Image.MaxN != tc.maxN || eff.Image.MaxInputImages != tc.maxIn {
 			t.Errorf("%s: image caps = %+v", tc.key, eff.Image)
 		}
-		if got := OfficialThinkingFor(tc.key, eff); len(got) != 0 {
+		if got := EmbeddedModelBundle().OfficialThinkingFor(tc.key, eff); len(got) != 0 {
 			t.Errorf("%s: OfficialThinkingFor = %v, want nil", tc.key, got)
 		}
-		if got := EffectiveThinkingFor(tc.key, eff); len(got.Levels) != 0 || got.Default != "" {
+		if got := EmbeddedModelBundle().EffectiveThinkingFor(tc.key, eff); len(got.Levels) != 0 || got.Default != "" {
 			t.Errorf("%s: EffectiveThinkingFor = %+v, want empty", tc.key, got)
 		}
 		m, err := NewCatalogModel("m", alice, tc.key, eff)
@@ -115,14 +115,14 @@ func TestOfficialImageRegistryReadTimeOverlay(t *testing.T) {
 		if err := m.SetClientKey(tc.key); err != nil {
 			t.Fatalf("%s: SetClientKey: %v", tc.key, err)
 		}
-		if got := m.Thinking(); len(got.Levels) != 0 || got.Default != "" {
+		if got := m.Thinking(EmbeddedModelBundle()); len(got.Levels) != 0 || got.Default != "" {
 			t.Errorf("%s: CatalogModel.Thinking = %+v, want empty", tc.key, got)
 		}
 	}
 }
 
 func TestValidateImageParams(t *testing.T) {
-	caps := EffectiveCapabilities("gpt-image-2.6-sunburst", Capabilities{}).Image
+	caps := EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", Capabilities{}).Image
 	if err := ValidateImageParams(ImageParams{}, nil); err != nil {
 		t.Fatalf("zero params on non-image model: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestValidateImageParams(t *testing.T) {
 		}
 	}
 	// Model with max_n=1 accepts n=1 and rejects n=2.
-	single := EffectiveCapabilities("glm-image", Capabilities{}).Image
+	single := EmbeddedModelBundle().EffectiveCapabilities("glm-image", Capabilities{}).Image
 	if err := ValidateImageParams(ImageParams{AspectRatio: "16:9", N: 1}, single); err != nil {
 		t.Fatalf("n=1 on single-output model: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestResolveWireSize(t *testing.T) {
 		{"doubao-seedream-5-5", ImageParams{AspectRatio: "21:9", Resolution: "1K"}, "1536x640"},
 	}
 	for _, tc := range cases {
-		caps := EffectiveCapabilities(tc.key, Capabilities{}).Image
+		caps := EmbeddedModelBundle().EffectiveCapabilities(tc.key, Capabilities{}).Image
 		if got := ResolveWireSize(tc.p, caps); got != tc.want {
 			t.Errorf("%s %+v: ResolveWireSize = %q, want %q", tc.key, tc.p, got, tc.want)
 		}
@@ -196,7 +196,7 @@ func TestResolveWireSize(t *testing.T) {
 	// Note: baseSizes' 1K minimum is 983,040 px (21:9), so MinPixels is guarded
 	// separately via clampSize below for custom/non-preset ratios.
 	for _, key := range []string{"gpt-image-2.6-sunburst", "gpt-image-2.6-flare"} {
-		caps := EffectiveCapabilities(key, Capabilities{}).Image
+		caps := EmbeddedModelBundle().EffectiveCapabilities(key, Capabilities{}).Image
 		if caps.SizeSpec == nil || caps.SizeSpec.MinPixels != 655360 || caps.SizeSpec.MaxPixels != 8294400 {
 			t.Fatalf("%s SizeSpec = %+v, want MinPixels=655360 MaxPixels=8294400", key, caps.SizeSpec)
 		}
@@ -272,9 +272,9 @@ func TestFormatSelectionByOutputModality(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r, err := ResolveCandidates(mm, chans, ready, "alice", kernel.ThinkingHigh)
+	r, err := resolveCandidates(mm, chans, ready, "alice", kernel.ThinkingHigh)
 	if err != nil {
-		t.Fatalf("ResolveCandidates(mm): %v", err)
+		t.Fatalf("resolveCandidates(mm): %v", err)
 	}
 	if len(r.Candidates) != 4 ||
 		r.Candidates[0].Format != FormatGoogle ||
@@ -285,7 +285,7 @@ func TestFormatSelectionByOutputModality(t *testing.T) {
 	}
 
 	// Pure image model picks openai on multi-format channel, openrouter on OR, strictly skips anthropic-only, and sends no thinking.
-	pure, err := NewCatalogModel("m-pure", alice, "Pure", EffectiveCapabilities("minimax-h3-image", Capabilities{
+	pure, err := NewCatalogModel("m-pure", alice, "Pure", EmbeddedModelBundle().EffectiveCapabilities("minimax-h3-image", Capabilities{
 		Limits: Limits{ContextWindow: 65536, MaxOutput: 8192},
 	}))
 	if err != nil {
@@ -299,9 +299,9 @@ func TestFormatSelectionByOutputModality(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rp, err := ResolveCandidates(pure, chans, ready, "alice", kernel.ThinkingHigh)
+	rp, err := resolveCandidates(pure, chans, ready, "alice", kernel.ThinkingHigh)
 	if err != nil {
-		t.Fatalf("ResolveCandidates(pure): %v", err)
+		t.Fatalf("resolveCandidates(pure): %v", err)
 	}
 	if len(rp.Candidates) != 2 || rp.Candidates[0].Format != FormatOpenAI || rp.Candidates[1].Format != FormatOpenRouter {
 		t.Fatalf("pure candidates = %+v, want [openai, openrouter]", rp.Candidates)

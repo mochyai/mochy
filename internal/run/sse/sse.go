@@ -20,7 +20,6 @@ import (
 
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
-	"github.com/mochyai/mochy/internal/agui"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
@@ -29,6 +28,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/run/agui"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -237,7 +237,7 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if plan.Lost {
-		panic(http.ErrAbortHandler)
+		return
 	}
 	ctx := out.Context()
 	stopKeepalive := out.Keepalive(httpkit.Keepalive)
@@ -318,7 +318,7 @@ func lost(ctx context.Context, err error) bool {
 	if errors.Is(context.Cause(ctx), http.ErrServerClosed) {
 		return true
 	}
-	return err != nil && ctx.Err() == nil && !errors.Is(err, httpkit.ErrWrite)
+	return err != nil && ctx.Err() == nil && !errors.Is(err, httpkit.ErrWrite) && !errors.Is(err, errRestarted)
 }
 
 // writer encodes the stream's events in its profile onto the shared SSE
@@ -353,7 +353,7 @@ func (s *writer) event(id string, ev any) error {
 	return s.event2(id, ev)
 }
 
-func (s *writer) event3(id string, ev any) error {
+func appendEvent3(dst []byte, id string, ev any) ([]byte, error) {
 	var e agui.Event
 	switch ev := ev.(type) {
 	case runStartedFrame:
@@ -361,14 +361,18 @@ func (s *writer) event3(id string, ev any) error {
 	case runevent.Event:
 		var err error
 		if e, err = event3(ev); err != nil {
-			return err
+			return nil, err
 		}
 	case agui.Event:
 		e = ev
 	default:
-		return fmt.Errorf("run/sse: no profile 3 form for %T", ev)
+		return nil, fmt.Errorf("run/sse: no profile 3 form for %T", ev)
 	}
-	b, err := agui.AppendFrame(nil, id, e)
+	return agui.AppendFrame(dst, id, e)
+}
+
+func (s *writer) event3(id string, ev any) error {
+	b, err := appendEvent3(nil, id, ev)
 	if err != nil {
 		return err
 	}
@@ -399,5 +403,5 @@ func (s *writer) event2(id string, ev any) error {
 }
 
 func writeJSONError(w http.ResponseWriter, code int, msg string) {
-	httpkit.WriteJSON(w, code, map[string]string{"error": msg})
+	httpkit.WriteError(w, code, httpkit.StatusCode(code), msg)
 }

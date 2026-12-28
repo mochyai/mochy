@@ -122,22 +122,14 @@ func (u *ResolveWorld) visibleAlongsideComputer(ctx context.Context, sn store.Sn
 
 func ownedMachinesAt(ctx context.Context, sn store.Snapshot, ms Machines, o kernel.OwnerID) ([]*machinedomain.Machine, error) {
 	if sn != nil {
-		if at, ok := ms.(interface {
-			OwnedMachinesAt(context.Context, store.Snapshot, kernel.OwnerID) ([]*machinedomain.Machine, error)
-		}); ok {
-			return at.OwnedMachinesAt(ctx, sn, o)
-		}
+		return ms.OwnedMachinesAt(ctx, sn, o)
 	}
 	return ms.OwnedMachines(ctx, o)
 }
 
 func machineAt(ctx context.Context, sn store.Snapshot, ms Machines, id kernel.MachineID) (*machinedomain.Machine, error) {
 	if sn != nil {
-		if at, ok := ms.(interface {
-			MachineAt(context.Context, store.Snapshot, kernel.MachineID) (*machinedomain.Machine, error)
-		}); ok {
-			return at.MachineAt(ctx, sn, id)
-		}
+		return ms.MachineAt(ctx, sn, id)
 	}
 	return ms.Machine(ctx, id)
 }

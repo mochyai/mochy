@@ -70,12 +70,38 @@ func (e *Executor) resolve(r PathReq) (ResolveRes, error) {
 	if err != nil {
 		return ResolveRes{}, err
 	}
+	realPath := evalSymlinksBestEffort(full)
 	if !independent(r.Path) {
 		if rel, err := filepath.Rel(root, full); err == nil && filepath.IsLocal(rel) {
-			return ResolveRes{Path: filepath.ToSlash(rel)}, nil
+			return ResolveRes{Path: filepath.ToSlash(rel), RealPath: realPath}, nil
 		}
 	}
-	return ResolveRes{Path: filepath.ToSlash(full)}, nil
+	return ResolveRes{Path: filepath.ToSlash(full), RealPath: realPath}, nil
+}
+
+// evalSymlinksBestEffort resolves symlinks for p; when p does not exist yet it
+// resolves the deepest existing ancestor and re-attaches the remaining tail so
+// callers checking virtual filesystem boundaries see the canonical target.
+func evalSymlinksBestEffort(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.ToSlash(real)
+	}
+	cur := filepath.Clean(p)
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.ToSlash(real)
+		}
+	}
 }
 
 // independent reports whether p names its own location rather than one
@@ -210,6 +236,7 @@ func (e *Executor) stat(ctx context.Context, r PathReq) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
+	defer e.managedRoot.RLockIfOverlapping(full)()
 	fi, err := os.Stat(full)
 	if err != nil {
 		return Info{}, fsErr(err)
@@ -291,6 +318,7 @@ func (e *Executor) readFile(ctx context.Context, r FSReadReq) (FSReadRes, error)
 	if err != nil {
 		return FSReadRes{}, err
 	}
+	defer e.managedRoot.RLockIfOverlapping(full)()
 	f, fi, err := openRegular(full, r.Path)
 	if err != nil {
 		return FSReadRes{}, fsErr(err)
@@ -369,6 +397,11 @@ func (e *Executor) writeFile(ctx context.Context, r FSWriteReq) (FSWriteRes, err
 	if err != nil {
 		return FSWriteRes{}, err
 	}
+	if e.managedRoot != nil {
+		if ver, handled, merr := e.writeManaged(ctx, full, r); handled {
+			return FSWriteRes{Version: ver}, merr
+		}
+	}
 	e.fmu.Lock()
 	defer e.fmu.Unlock()
 	if err := checkGuard(ctx, full, r.Path, r.Guard); err != nil {
@@ -401,6 +434,11 @@ func (e *Executor) removeFile(ctx context.Context, r FSRemoveReq) error {
 	if err != nil {
 		return err
 	}
+	if e.managedRoot != nil {
+		if handled, merr := e.removeManaged(ctx, full, r); handled {
+			return merr
+		}
+	}
 	e.fmu.Lock()
 	defer e.fmu.Unlock()
 	fi, err := os.Lstat(full)
@@ -432,6 +470,13 @@ func (e *Executor) renameFile(ctx context.Context, r FSRenameReq) error {
 	_, dstFull, err := e.target(r.World, r.Dst)
 	if err != nil {
 		return err
+	}
+	if e.managedRoot != nil {
+		_, _, srcOverlaps := e.managedRoot.MatchesHostPath(srcFull)
+		_, _, dstOverlaps := e.managedRoot.MatchesHostPath(dstFull)
+		if srcOverlaps || dstOverlaps {
+			return refuse(CodeDenied, "renaming managed directory path is not permitted")
+		}
 	}
 	e.fmu.Lock()
 	defer e.fmu.Unlock()
@@ -644,6 +689,7 @@ func (e *Executor) readDir(r PathReq) (ReadDirRes, error) {
 	if err != nil {
 		return ReadDirRes{}, err
 	}
+	defer e.managedRoot.RLockIfOverlapping(full)()
 	ents, err := os.ReadDir(full)
 	if err != nil {
 		return ReadDirRes{}, fsErr(err)

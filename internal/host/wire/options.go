@@ -10,10 +10,11 @@ import (
 
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	hostdomain "github.com/mochyai/mochy/internal/host/domain"
-	"github.com/mochyai/mochy/internal/hostui"
+	"github.com/mochyai/mochy/internal/host/hostui"
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	memorydomain "github.com/mochyai/mochy/internal/memory/domain"
 	"github.com/mochyai/mochy/internal/obs/otlp"
 	"github.com/mochyai/mochy/internal/push/apns"
@@ -26,8 +27,9 @@ import (
 type Options struct {
 	Extension Extension
 	// LocalMachine registers and connects desktop's local machine; cmd/desktop
-	// supplies it because inproc links only there.
-	LocalMachine func(ctx context.Context, svc *machineapp.Service, owner kernel.OwnerID, install string) (io.Closer, error)
+	// supplies it because inproc links only there. managedRoot is the shared
+	// local memory root when memory is enabled (nil otherwise).
+	LocalMachine func(ctx context.Context, svc *machineapp.Service, owner kernel.OwnerID, install string, managedRoot *localroot.Root) (io.Closer, error)
 	// HostUI is the screen of the server's own host (hostui); nil, as on a
 	// server whose pages reach remote browsers, offers none.
 	HostUI hostui.UI
@@ -70,6 +72,11 @@ type Options struct {
 	// Memory is the deployment's memory configuration; memory is off
 	// unless it has Enabled.
 	Memory memorydomain.Config
+	// MemoryLockDir is the external cross-process lock directory for MemoryDir
+	// (must live outside MemoryDir and stay independent of stateDir so two
+	// distinct state directories pointing at the same physical memory root
+	// contend on one lock). Empty disables the cross-process lockfile.
+	MemoryLockDir string
 	// Titles is the deployment's background session title summarization
 	// configuration; background summarization is off unless it has Enabled.
 	// The SetSessionTitle tool stays registered either way.

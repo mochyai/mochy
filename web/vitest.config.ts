@@ -31,10 +31,9 @@ export default defineConfig({
         'src/**/*.spec.ts',
         'src/**/__tests__/**',
         'src/test/**',
-        // All files under src/pages/ are dev-only Demo, Preview, Debug, and Lab
-        // pages; production views live in src/layout/ and src/components/.
-        'src/pages/**',
-        'src/conversation-map-demo.ts',
+        // Dev-only Demo, Preview, Debug, and Lab views live under src/dev/;
+        // production views live in src/layout/ and src/components/.
+        'src/dev/**',
         'src/main.ts',
         'src/vite-env.d.ts',
         'src/**/*.d.ts',
@@ -107,6 +106,7 @@ export default defineConfig({
     alias: {
       // The app entry imports the virtual module provided by the production PWA plugin.
       'virtual:pwa-register': 'vite-plugin-pwa/dist/client/dev/register.js',
+      'virtual:dev-routes': fileURLToPath(new URL('./src/dev/routes.ts', import.meta.url)),
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },

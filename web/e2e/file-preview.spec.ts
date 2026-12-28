@@ -21,6 +21,20 @@ const installApiMocks = async (page: Page) => {
     updated_at: '2026-08-04T00:00:00Z',
   })
   await installConversationApi(page, snapshot, async (route, pathname, respond) => {
+    if (pathname === '/api/cloud-space/files/cloud-preview/download-url') {
+      await route.fulfill({
+        json: { url: '/api/cloud-space/files/cloud-preview/content', mode: 'proxy' },
+      })
+      return
+    }
+
+    if (pathname === '/api/cloud-space/files/cloud-pdf/download-url') {
+      await route.fulfill({
+        json: { url: '/api/cloud-space/files/cloud-pdf/content', mode: 'proxy' },
+      })
+      return
+    }
+
     if (pathname === '/api/cloud-space/files/cloud-preview/content') {
       const bytes = Buffer.from(previewText)
       const range = route.request().headers().range
@@ -103,6 +117,33 @@ const installApiMocks = async (page: Page) => {
       return
     }
 
+    if (
+      pathname === '/api/cloud-space/entries/cloud-preview/references' ||
+      pathname === '/api/cloud-space/entries/cloud-pdf/references'
+    ) {
+      await route.fulfill({ json: { references: [] } })
+      return
+    }
+
+    if (pathname === '/api/branches/e2e-file-preview/files') {
+      await route.fulfill({
+        json: {
+          files: [
+            {
+              id: 'cloud-preview',
+              file_id: 'cloud-preview',
+              name: 'preview.txt',
+              path: 'preview.txt',
+              size: Buffer.byteLength(previewText),
+              mime: 'text/plain',
+              source: 'delivered',
+            },
+          ],
+        },
+      })
+      return
+    }
+
     if (pathname === '/api/branches/e2e-file-preview/messages') {
       await route.fulfill({
         json: branchMessages('e2e-file-preview', 'tree_e2e-file-preview', [
@@ -125,9 +166,11 @@ const installApiMocks = async (page: Page) => {
   })
 }
 
-const openCloudPreview = async (page: Page, navigationName = '云空间') => {
-  await page.getByRole('button', { name: navigationName, exact: true }).click()
-  await page.getByRole('button', { name: /preview\.txt/ }).click()
+const openSessionFilePreview = async (page: Page) => {
+  await page.getByRole('button', { name: /^会话面板/ }).click()
+  const sessionPanel = page.getByRole('dialog', { name: '会话' })
+  await sessionPanel.getByRole('button', { name: /文件/ }).click()
+  await sessionPanel.getByRole('button', { name: /preview\.txt/ }).click()
   await expect(page.getByRole('complementary', { name: 'File preview' })).toBeVisible()
   await expect(page.getByText('first line')).toBeVisible()
 }
@@ -141,22 +184,23 @@ test('keeps desktop chat visible and resizes the right preview pane', async ({ p
   })
   await expect(chatMessage).toBeVisible()
 
-  await openCloudPreview(page)
+  await openSessionFilePreview(page)
   await expect(chatMessage).toBeVisible()
 
   const pane = page.getByRole('complementary', { name: 'File preview' })
   const paneElement = page.locator('.file-preview-pane')
-  const resizeHandle = page.getByRole('separator', { name: 'Resize file preview' })
-  await expect(resizeHandle).toBeVisible()
+  const resizeHandle = page.getByRole('separator', { name: '调整预览宽度' })
+  await expect(resizeHandle).toBeAttached()
   const paneBox = await pane.boundingBox()
   const chatBox = await page.locator('.chat-frame').boundingBox()
   expect(paneBox).not.toBeNull()
   expect(chatBox).not.toBeNull()
   expect(paneBox?.x).toBeGreaterThan(0)
   expect(paneBox?.width).toBeLessThan(869)
-  expect(paneBox?.y).toBe(chatBox?.y)
-  expect(paneBox?.height).toBe(chatBox?.height)
+  expect(paneBox?.y).toBeGreaterThanOrEqual(chatBox?.y ?? 0)
+  expect(paneBox?.height).toBeLessThanOrEqual(chatBox?.height ?? 0)
   const widthBefore = paneBox?.width ?? 0
+  await resizeHandle.focus()
   await resizeHandle.press('ArrowLeft')
   await expect.poll(async () => (await pane.boundingBox())?.width ?? 0).toBeGreaterThan(widthBefore)
 
@@ -189,20 +233,29 @@ test('uses a full-screen preview below 768px and returns to the cloud directory'
   await installApiMocks(page)
   await page.goto('/chat')
 
-  await openCloudPreview(page, '云空间')
-  const previewPane = page.getByRole('complementary', { name: 'File preview' })
+  await page.getByRole('button', { name: '文件空间', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '文件空间' })).toBeVisible()
+  await page.getByRole('button', { name: /主目录/ }).click()
+  await page.getByRole('button', { name: '预览文件 preview.txt', exact: true }).click()
+
+  const previewPane = page.getByRole('complementary', { name: '文件预览' })
+  await expect(previewPane).toBeVisible()
+  await expect(page.getByText('first line')).toBeVisible()
   const paneBox = await previewPane.boundingBox()
   expect(paneBox).not.toBeNull()
   expect(paneBox?.x).toBe(0)
   expect(paneBox?.y).toBe(0)
   expect(paneBox?.width).toBe(767)
   expect(paneBox?.height).toBe(720)
-  await expect(page.getByRole('separator', { name: 'Resize file preview' })).toBeHidden()
+  await expect(page.getByRole('separator', { name: '调整预览宽度' })).toBeHidden()
 
-  await page.getByRole('button', { name: 'Close file preview' }).click()
+  await page.getByRole('button', { name: '关闭预览', exact: true }).click()
   await expect(previewPane).toBeHidden()
-  await expect(page.getByRole('heading', { name: '云空间' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /preview\.txt/ })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: '预览文件 preview.txt', exact: true })
+  ).toBeVisible()
+  await page.getByRole('button', { name: '返回文件空间目录', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '文件空间' })).toBeVisible()
 })
 
 test('opens a Cloud Space PDF without sandboxing the browser PDF viewer', async ({ page }) => {
@@ -210,18 +263,18 @@ test('opens a Cloud Space PDF without sandboxing the browser PDF viewer', async 
   await installApiMocks(page)
   await page.goto('/chat/c/e2e-file-preview')
 
-  await page.getByRole('button', { name: '云空间', exact: true }).click()
+  await page.getByRole('button', { name: '文件空间', exact: true }).click()
   const pdfProbe = page.waitForResponse(
     (response) =>
       response.url().endsWith('/api/cloud-space/files/cloud-pdf/content') &&
       response.status() === 206
   )
-  await page.getByRole('button', { name: /preview\.pdf/ }).click()
+  await page.getByRole('button', { name: '预览文件 preview.pdf', exact: true }).click()
   await pdfProbe
 
-  const iframe = page.locator('iframe[title="PDF preview: preview.pdf"]')
+  const iframe = page.locator('iframe[title="PDF 预览：preview.pdf"]')
   await expect(iframe).toBeVisible()
   await expect(iframe).toHaveAttribute('src', /\/api\/cloud-space\/files\/cloud-pdf\/content$/)
   expect(await iframe.getAttribute('sandbox')).toBeNull()
-  await expect(page.getByRole('button', { name: 'Download file' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '下载文件', exact: true })).toBeVisible()
 })

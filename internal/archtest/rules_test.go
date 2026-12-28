@@ -16,16 +16,25 @@ import (
 // picks them (rule 4).
 var formProviders = []string{
 	"store/pg", "store/sqlite", redisBus, "blob/localfs", "blob/s3",
-	"identity/local", "identity/builtin", "identity/oidc", "execenv/docker", "execenv/e2b",
-	"hostui/wails",
+	"identity/local", "identity/builtin", "identity/oidc",
+	"environment/sandbox/docker", "environment/sandbox/e2b",
+	"host/hostui/wails",
 }
 
 // desktopBanned are the server-only providers cmd/desktop never links, and
 // desktopBannedExt their drivers; the AWS SDK only the S3 provider links.
+// serverBanned and helperBanned enforce the dual exclusions for cmd/server
+// (never links Wails) and cmd/sandbox-helper (never links sandbox drivers or Wails).
 var (
-	desktopBanned    = []string{"store/pg", redisBus, "blob/s3", "identity/builtin", "identity/oidc", "execenv/docker", "execenv/e2b"}
+	desktopBanned    = []string{"store/pg", redisBus, "blob/s3", "identity/builtin", "identity/oidc", "environment/sandbox/docker", "environment/sandbox/e2b"}
 	desktopBannedExt = []string{"github.com/jackc/pgx/v5", goRedis, "github.com/aws/aws-sdk-go-v2", goJose, dockerSDK}
+	serverBanned     = []string{"host/hostui/wails"}
+	serverBannedExt  = []string{wailsSDK}
+	helperBanned     = []string{"environment/sandbox/docker", "environment/sandbox/e2b", "host/hostui/wails"}
+	helperBannedExt  = []string{dockerSDK, wailsSDK}
 )
+
+const wailsSDK = "github.com/wailsapp/wails/v3"
 
 // dockerSDK is the Docker client the sandbox provider runs on; only
 // cmd/server links it.
@@ -42,8 +51,13 @@ const miniredis = "github.com/alicebob/miniredis/v2"
 // link it.
 const goJose = "github.com/go-jose/go-jose/v4"
 
-func formProvider(p string) bool {
-	return slices.ContainsFunc(formProviders, func(f string) bool { return hasPrefixPath(p, f) })
+func formProviderRoot(p string) (string, bool) {
+	for _, f := range formProviders {
+		if hasPrefixPath(p, f) {
+			return f, true
+		}
+	}
+	return "", false
 }
 
 // rule1 is the layering: across contexts an import goes only to a lower
@@ -62,6 +76,14 @@ func rule1(m *module) []string {
 			}
 			if why := edge(p, im.path); why != "" {
 				out = append(out, fmt.Sprintf("rule 1: %s -> %s: %s", show(p), show(im.path), why))
+			}
+		}
+		if unit(p) == "identity" {
+			for im := range pk.test {
+				if !im.internal || im.path == p || !layers.Known(im.path) || layerOf(im.path) == 0 {
+					continue
+				}
+				out = append(out, fmt.Sprintf("rule 1: %s (test) -> %s: L0 identity tests import L%d", show(p), show(im.path), layerOf(im.path)))
 			}
 		}
 	}
@@ -83,11 +105,19 @@ func edge(from, to string) string {
 	case composition(from):
 		return ""
 	case unit(from) == unit(to):
+		if role(from) == "l0" && (role(to) == "app" || role(to) == "data" || role(to) == "entry") {
+			return "l0 imports its own " + role(to)
+		}
 		if (role(from) == "app" || role(from) == "domain") && (role(to) == "data" || role(to) == "entry") {
 			return role(from) + " imports its own " + role(to)
 		}
 		if role(from) == "domain" && role(to) == "app" {
 			return "domain imports its own app"
+		}
+		return ""
+	case layerOf(from) == 0 && layerOf(to) == 0:
+		if role(to) == "app" || role(to) == "data" || role(to) == "entry" {
+			return "L0 imports another L0 unit's " + role(to)
 		}
 		return ""
 	case layerOf(from) == 0 && layerOf(to) != 0, layerOf(to) >= layerOf(from) && layerOf(from) != 0:
@@ -98,8 +128,8 @@ func edge(from, to string) string {
 	return ""
 }
 
-// rule2: domain packages and the pure language packages reach no eino and
-// no third-party package, transitively.
+// rule2: domain packages and the pure language packages reach no third-party
+// package, transitively.
 func rule2(m *module) []string {
 	var out []string
 	for p := range m.pkgs {
@@ -115,20 +145,10 @@ func rule2(m *module) []string {
 
 // pureLanguage are the L0 packages written in plain Go.
 func pureLanguage(p string) bool {
-	return slices.Contains([]string{"kernel", "runevent", "tool", "msg/wire", "resourceuri", "obs", "obs/otlp", "obs/pprof"}, p)
+	return slices.Contains([]string{"kernel", "runevent", "tool", "llm", "msg/wire", "resourceuri", "obs", "obs/otlp", "obs/pprof"}, p)
 }
 
-// einoPkgs are the packages that import eino in production code (rule 3):
-// the language that is written over eino, model's calls, run's loop on
-// the ADK runner, and the tools implemented as eino tools. memory's and
-// monitor's tools are eino's too.
-var einoPkgs = []string{
-	"msg", "toolrt", "model/app", "model/data/protocol", "run/app/loop",
-	"tools/app", "inbox/tool", "agent/skilltool", "run/delegatetool",
-	"monitor/tool", "titles/app", "titles/tool",
-}
-
-// thirdParty are the other third-party packages production code imports,
+// thirdParty are the third-party packages production code imports,
 // and where (rule 3).
 var thirdParty = map[string][]string{
 	"host/wire":    {"golang.org/x/net/http/httpproxy"},
@@ -143,16 +163,15 @@ var thirdParty = map[string][]string{
 	// WebFetch reads HTML with the x/net tokenizer; the cloud transfers
 	// bound their requests and memory with x/sync's group and weighted
 	// semaphore.
-	"tools/app": {"golang.org/x/net/html", "golang.org/x/sync"},
-	// The Gemini row takes only genai's types, its requests' and the error
-	// value, and sends and reads the API itself. The openai-family rows are
-	// built on the official SDK: Chat Completions is only in its root
-	// package, which the Responses row shares; the Messages API row on the
-	// Anthropic SDK's message service, which its root package holds.
-	"model/data/protocol": {"google.golang.org/genai", "github.com/openai/openai-go/v3",
-		"github.com/anthropics/anthropic-sdk-go"},
-	// Tool parameters close their objects on eino's JSON Schema type.
-	"toolrt": {"github.com/eino-contrib/jsonschema"},
+	"tools/app/webtool": {"golang.org/x/net/html"},
+	"tools/app/fstool":  {"golang.org/x/sync"},
+	// Each wire-protocol adapter subpackage owns only its vendor SDK; the
+	// shared codec, pureimage, and root protocol packages import none.
+	"model/data/protocol/openaihttp": {"github.com/openai/openai-go/v3"},
+	"model/data/protocol/chat":       {"github.com/openai/openai-go/v3"},
+	"model/data/protocol/responses":  {"github.com/openai/openai-go/v3"},
+	"model/data/protocol/anthropic":  {"github.com/anthropics/anthropic-sdk-go"},
+	"model/data/protocol/gemini":     {"google.golang.org/genai"},
 	// The Redis hint bus is written on go-redis.
 	redisBus: {goRedis},
 	// The OIDC provider and its fake issuer sign and verify JWTs; the
@@ -160,7 +179,7 @@ var thirdParty = map[string][]string{
 	"identity/oidc":          {goJose, "golang.org/x/oauth2"},
 	"identity/oidc/oidctest": {goJose},
 	// The Docker sandbox is written on the Docker client and its API types.
-	"execenv/docker": {dockerSDK, "github.com/opencontainers/image-spec", "github.com/containerd/errdefs"},
+	"environment/sandbox/docker": {dockerSDK, "github.com/opencontainers/image-spec", "github.com/containerd/errdefs"},
 	// The container terminal WebSocket is served with gorilla's.
 	"environment/wsterm": {"github.com/gorilla/websocket"},
 	// Preview proxy verifies distinct eTLD+1 domain separation via publicsuffix.
@@ -173,14 +192,15 @@ var thirdParty = map[string][]string{
 	"machine/transport/wsclient": {"github.com/gorilla/websocket", "golang.org/x/sys/windows", "github.com/Microsoft/go-winio"},
 	"cmd/mochy":                  {"golang.org/x/sys/windows", "github.com/lmittmann/tint", "golang.org/x/term"},
 	// The executor's job objects, pseudoconsoles and named pipes on Windows.
-	"machine/hostexec": {"golang.org/x/sys/windows"},
+	"machine/hostexec":      {"golang.org/x/sys/windows"},
+	"machine/app/localroot": {"golang.org/x/sys/windows"},
 	// State-directory instance locking and per-user named-pipe control channel on Windows.
 	"host/data": {"golang.org/x/sys/windows", "github.com/Microsoft/go-winio"},
 	// The desktop's windows, tray and quit run on Wails, and so does its host
 	// screen provider; keeping the system awake and remembering the window's
 	// frame use Objective-C/GTK4 without cgo on macOS/Linux and Win32/registry APIs on Windows.
-	"cmd/desktop":  {"github.com/wailsapp/wails/v3", "github.com/ebitengine/purego", "golang.org/x/sys/windows"},
-	"hostui/wails": {"github.com/wailsapp/wails/v3"},
+	"cmd/desktop":       {wailsSDK, "github.com/ebitengine/purego", "golang.org/x/sys/windows"},
+	"host/hostui/wails": {wailsSDK},
 }
 
 // testThirdParty are the third-party packages a package's tests import
@@ -190,24 +210,42 @@ var thirdParty = map[string][]string{
 var testThirdParty = map[string][]string{redisBus: {miniredis}, "cmd/server": {miniredis}, "e2e": {miniredis},
 	"machine/hostexec": {"golang.org/x/sys/unix"}, "cmd/mochy": {"github.com/gorilla/websocket"}}
 
-const eino = "github.com/cloudwego/eino"
+// bannedThirdParty are removed dependencies that neither production nor test
+// code in the root Go module may import (nested modules with their own go.mod
+// are skipped by load_test.go).
+var bannedThirdParty = []string{
+	"github.com/cloudwego/eino",
+	"github.com/eino-contrib",
+}
 
-// isEino: eino itself; eino-ext, which nothing uses, is any third party.
-func isEino(p string) bool { return hasPrefixPath(p, eino) }
+func isBannedThirdParty(p string) bool {
+	return slices.ContainsFunc(bannedThirdParty, func(b string) bool { return hasPrefixPath(p, b) })
+}
 
-// rule3: eino only in einoPkgs, other third-party code only where
-// thirdParty names it. Tests may also use eino and the drivers their
-// package uses; no assertion or mocking library.
+// rule3: bannedThirdParty imports are forbidden across the root Go module
+// (production and tests); other third-party code appears only where thirdParty
+// names it. Tests may also use the drivers their package uses; no assertion or
+// mocking library.
 func rule3(m *module) []string {
 	var out []string
 	for p, pk := range m.pkgs {
 		for im := range pk.prod {
-			if !im.internal && !isStdlib(im.path) && !thirdPartyOK(p, im.path) {
+			if im.internal {
+				continue
+			}
+			if isBannedThirdParty(im.path) {
+				out = append(out, fmt.Sprintf("rule 3: %s imports banned %s", show(p), im.path))
+			} else if !isStdlib(im.path) && !thirdPartyOK(p, im.path) {
 				out = append(out, fmt.Sprintf("rule 3: %s imports %s", show(p), im.path))
 			}
 		}
 		for im := range pk.test {
-			if !im.internal && !isStdlib(im.path) && !isEino(im.path) && !thirdPartyOK(p, im.path) &&
+			if im.internal {
+				continue
+			}
+			if isBannedThirdParty(im.path) {
+				out = append(out, fmt.Sprintf("rule 3: %s (test) imports banned %s", show(p), im.path))
+			} else if !isStdlib(im.path) && !thirdPartyOK(p, im.path) &&
 				!slices.ContainsFunc(testThirdParty[p], func(x string) bool { return hasPrefixPath(im.path, x) }) {
 				out = append(out, fmt.Sprintf("rule 3: %s (test) imports %s", show(p), im.path))
 			}
@@ -217,9 +255,6 @@ func rule3(m *module) []string {
 }
 
 func thirdPartyOK(p, ext string) bool {
-	if isEino(ext) {
-		return slices.Contains(einoPkgs, p) || testOnly(p)
-	}
 	ok := func(prefix string) bool { return hasPrefixPath(ext, prefix) }
 	if slices.ContainsFunc(thirdParty[p], ok) {
 		return true
@@ -229,30 +264,42 @@ func thirdPartyOK(p, ext string) bool {
 }
 
 // rule4: the providers chosen per deployment form are imported only by
-// cmd, and cmd/desktop links none of the server-only ones (nor pgx,
-// go-redis, the S3 client or the JOSE library they bring).
+// cmd (or within the provider itself and same-unit test-only harnesses), and
+// each binary links none of its banned providers or third-party drivers.
 func rule4(m *module) []string {
 	var out []string
 	for p, pk := range m.pkgs {
 		for im := range pk.prod {
-			if im.internal && formProvider(im.path) && top(p) != "cmd" && unit(p) != unit(im.path) {
+			if !im.internal {
+				continue
+			}
+			if root, ok := formProviderRoot(im.path); ok &&
+				top(p) != "cmd" &&
+				!hasPrefixPath(p, root) &&
+				!(testOnly(p) && unit(p) == unit(root)) {
 				out = append(out, fmt.Sprintf("rule 4: %s imports %s; only cmd picks a provider", show(p), im.path))
 			}
 		}
 	}
-	if _, ok := m.pkgs["cmd/desktop"]; ok {
-		r := reach(m, "cmd/desktop")
+	checkBinary := func(bin string, bannedPkgs, bannedExt []string) {
+		if _, ok := m.pkgs[bin]; !ok {
+			return
+		}
+		r := reach(m, bin)
 		for _, p := range r.pkgs {
-			if slices.Contains(desktopBanned, p) {
-				out = append(out, "rule 4: cmd/desktop links "+p)
+			if slices.ContainsFunc(bannedPkgs, func(b string) bool { return hasPrefixPath(p, b) }) {
+				out = append(out, "rule 4: "+bin+" links "+p)
 			}
 		}
 		for _, e := range r.ext {
-			if slices.ContainsFunc(desktopBannedExt, func(b string) bool { return hasPrefixPath(e, b) }) {
-				out = append(out, "rule 4: cmd/desktop links "+e)
+			if slices.ContainsFunc(bannedExt, func(b string) bool { return hasPrefixPath(e, b) }) {
+				out = append(out, "rule 4: "+bin+" links "+e)
 			}
 		}
 	}
+	checkBinary("cmd/desktop", desktopBanned, desktopBannedExt)
+	checkBinary("cmd/server", serverBanned, serverBannedExt)
+	checkBinary("cmd/sandbox-helper", helperBanned, helperBannedExt)
 	return out
 }
 
@@ -302,16 +349,22 @@ func ruleLayers(m *module) []string {
 
 // standalone are packages that implement a public protocol for any
 // program: they and their tests import only the standard library and
-// their own directory, so they can leave the module as they are.
-var standalone = []string{"agui"}
+// their own directory subtree, so they can leave the module as they are.
+var standalone = []string{"run/agui"}
 
 // rule6: a standalone package imports nothing beyond the standard library
-// and its own directory.
+// and its own directory subtree.
 func rule6(m *module) []string {
 	var out []string
 	for p, pk := range m.pkgs {
-		root := top(p)
-		if !slices.Contains(standalone, root) {
+		root := ""
+		for _, s := range standalone {
+			if hasPrefixPath(p, s) {
+				root = s
+				break
+			}
+		}
+		if root == "" {
 			continue
 		}
 		for _, imps := range []map[imp]bool{pk.prod, pk.test} {

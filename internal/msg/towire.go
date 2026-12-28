@@ -3,8 +3,7 @@ package msg
 import (
 	"fmt"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg/wire"
 )
 
@@ -55,8 +54,8 @@ func ToWire(r *wire.Registry, n Node) (wire.Node, error) {
 // kindOf checks that Meta.Kind agrees with the message role and returns the
 // wire role.
 func kindOf(n Node) (wire.Role, error) {
-	want := map[schema.RoleType]wire.Role{schema.User: wire.RoleUser, RoleDeveloper: wire.RoleInjection,
-		schema.Assistant: wire.RoleAssistant, schema.Tool: wire.RoleTool}[n.Msg.Role]
+	want := map[llm.RoleType]wire.Role{llm.User: wire.RoleUser, RoleDeveloper: wire.RoleInjection,
+		llm.Assistant: wire.RoleAssistant, llm.Tool: wire.RoleTool}[n.Msg.Role]
 	kind := n.Meta.Kind
 	if kind == "" {
 		kind = want
@@ -96,8 +95,8 @@ func dropExtra(r *wire.Registry, origin string, m map[string]any) {
 	}
 }
 
-func assistantParts(r *wire.Registry, origin string, m *schema.Message) (wire.Parts, error) {
-	if len(m.MultiContent) > 0 || len(m.UserInputMultiContent) > 0 {
+func assistantParts(r *wire.Registry, origin string, m *llm.Message) (wire.Parts, error) {
+	if len(m.UserInputMultiContent) > 0 {
 		return nil, fmt.Errorf("%w: input content on an assistant message", ErrUnsupported)
 	}
 	var parts wire.Parts
@@ -133,13 +132,13 @@ func assistantParts(r *wire.Registry, origin string, m *schema.Message) (wire.Pa
 	return parts, nil
 }
 
-func outputPart(p schema.MessageOutputPart) (wire.Part, error) {
+func outputPart(p llm.MessageOutputPart) (wire.Part, error) {
 	switch {
-	case p.Type == schema.ChatMessagePartTypeText:
+	case p.Type == llm.ChatMessagePartTypeText:
 		return wire.Text{Text: p.Text}, nil
-	case p.Type == schema.ChatMessagePartTypeReasoning && p.Reasoning != nil:
+	case p.Type == llm.ChatMessagePartTypeReasoning && p.Reasoning != nil:
 		return wire.Reasoning{Text: p.Reasoning.Text, Signature: p.Reasoning.Signature}, nil
-	case p.Type == schema.ChatMessagePartTypeImageURL && p.Image != nil:
+	case p.Type == llm.ChatMessagePartTypeImageURL && p.Image != nil:
 		key, err := blobOf(p.Image.MessagePartCommon, p.Extra)
 		return wire.Image{Key: key, FileID: OutputFileID(p), Size: OutputFileSize(p), Mime: p.Image.MIMEType}, err
 	}
@@ -147,10 +146,10 @@ func outputPart(p schema.MessageOutputPart) (wire.Part, error) {
 }
 
 // inputParts converts user and injection content.
-func inputParts(r *wire.Registry, origin string, m *schema.Message) (wire.Parts, error) {
-	if len(m.MultiContent) > 0 || len(m.AssistantGenMultiContent) > 0 ||
+func inputParts(r *wire.Registry, origin string, m *llm.Message) (wire.Parts, error) {
+	if len(m.AssistantGenMultiContent) > 0 ||
 		m.ReasoningContent != "" || len(m.ToolCalls) > 0 {
-		return nil, fmt.Errorf("%w: output or deprecated content on a user message", ErrUnsupported)
+		return nil, fmt.Errorf("%w: output content on a user message", ErrUnsupported)
 	}
 	if len(m.UserInputMultiContent) > 0 && m.Content != "" {
 		return nil, fmt.Errorf("%w: both Content and UserInputMultiContent set", ErrUnsupported)
@@ -168,9 +167,9 @@ func toolParts(r *wire.Registry, origin string, n Node) (wire.Parts, error) {
 	if m.ToolCallID == "" {
 		return nil, fmt.Errorf("%w: tool message without a call id", ErrUnsupported)
 	}
-	if len(m.MultiContent) > 0 || len(m.AssistantGenMultiContent) > 0 ||
+	if len(m.AssistantGenMultiContent) > 0 ||
 		m.ReasoningContent != "" || len(m.ToolCalls) > 0 {
-		return nil, fmt.Errorf("%w: output or deprecated content on a tool message", ErrUnsupported)
+		return nil, fmt.Errorf("%w: output content on a tool message", ErrUnsupported)
 	}
 	status := wire.ToolOK
 	switch s := n.Meta.Status; {
@@ -193,7 +192,7 @@ func toolParts(r *wire.Registry, origin string, n Node) (wire.Parts, error) {
 	return append(wire.Parts{res}, rest...), nil
 }
 
-func inputMulti(r *wire.Registry, origin string, in []schema.MessageInputPart) (wire.Parts, error) {
+func inputMulti(r *wire.Registry, origin string, in []llm.MessageInputPart) (wire.Parts, error) {
 	var parts wire.Parts
 	for _, p := range in {
 		wp, err := inputPart(p)
@@ -206,18 +205,18 @@ func inputMulti(r *wire.Registry, origin string, in []schema.MessageInputPart) (
 	return parts, nil
 }
 
-func inputPart(p schema.MessageInputPart) (wire.Part, error) {
+func inputPart(p llm.MessageInputPart) (wire.Part, error) {
 	switch {
-	case p.Type == schema.ChatMessagePartTypeText:
+	case p.Type == llm.ChatMessagePartTypeText:
 		return wire.Text{Text: p.Text}, nil
-	case p.Type == schema.ChatMessagePartTypeImageURL && p.Image != nil:
+	case p.Type == llm.ChatMessagePartTypeImageURL && p.Image != nil:
 		_, keyed := blobKeyFrom(p.Extra)
 		if c := p.Image.MessagePartCommon; c.Base64Data != nil && c.URL == nil && !keyed && *c.Base64Data != "" {
 			return wire.Image{Mime: c.MIMEType, Data: *c.Base64Data}, nil
 		}
 		key, err := blobOf(p.Image.MessagePartCommon, p.Extra)
 		return wire.Image{Key: key, FileID: InputFileID(p), Size: InputFileSize(p), Mime: p.Image.MIMEType}, err
-	case p.Type == schema.ChatMessagePartTypeFileURL && p.File != nil:
+	case p.Type == llm.ChatMessagePartTypeFileURL && p.File != nil:
 		key, err := blobOf(p.File.MessagePartCommon, p.Extra)
 		return wire.File{Key: key, FileID: InputFileID(p), Name: p.File.Name, Mime: p.File.MIMEType, Size: InputFileSize(p), Internal: InputFileInternal(p)}, err
 	}
@@ -226,7 +225,7 @@ func inputPart(p schema.MessageInputPart) (wire.Part, error) {
 
 // blobOf returns the blob key a part's extra records; history never stores
 // URLs, and bytes only as an input image whose store failed (inputPart).
-func blobOf(c schema.MessagePartCommon, extra map[string]any) (string, error) {
+func blobOf(c llm.MessagePartCommon, extra map[string]any) (string, error) {
 	if c.URL != nil {
 		return "", fmt.Errorf("%w: media URL %q is not a blob reference", ErrUnsupported, *c.URL)
 	}

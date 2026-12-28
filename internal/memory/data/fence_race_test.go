@@ -143,9 +143,10 @@ func TestFenceConcurrentResetIsBusy(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		f, fc := fenceFx(t, db)
+		f.putCard(domain.GlobalCardsPrefix+"busy.md", domain.Card{ID: "c-busy", Title: "Busy", Summary: "b", Origin: domain.OriginBackground, UpdatedAt: start, Body: "b"})
 		entered, release := make(chan struct{}), make(chan struct{})
 		var once sync.Once
-		fc.onList = func() {
+		fc.onReconcile = func() {
 			once.Do(func() {
 				close(entered)
 				<-release

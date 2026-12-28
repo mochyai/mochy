@@ -4,8 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -31,7 +30,7 @@ func TestModelInstructionsEmittedAsDeveloperAfterSystem(t *testing.T) {
 			h.mem.Seed(msg.Node{
 				ID:   "u1",
 				Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}},
-				Msg:  schema.UserMessage("hello"),
+				Msg:  llm.UserMessage("hello"),
 			})
 
 			res := h.mustDrive(app.Ended)
@@ -45,7 +44,7 @@ func TestModelInstructionsEmittedAsDeveloperAfterSystem(t *testing.T) {
 			if len(req) < 2 {
 				t.Fatalf("request too short: %v", short(req))
 			}
-			if req[0].Role != schema.System || req[0].Content != "AGENT_SYSTEM" {
+			if req[0].Role != llm.System || req[0].Content != "AGENT_SYSTEM" {
 				t.Fatalf("req[0] = (%q, %q), want (system, AGENT_SYSTEM)", req[0].Role, req[0].Content)
 			}
 			if req[1].Role != msg.RoleDeveloper || req[1].Content != "MODEL_SUPPLEMENT" {
@@ -96,7 +95,7 @@ func TestModelInstructionsEmittedAsDeveloperAfterSystem(t *testing.T) {
 				t.Fatal(err)
 			}
 			req1 := lastRequest(t, m)
-			if len(req1) < 2 || req1[0].Role != schema.System || req1[1].Role != msg.RoleDeveloper || req1[1].Content != "MODEL_A" {
+			if len(req1) < 2 || req1[0].Role != llm.System || req1[1].Role != msg.RoleDeveloper || req1[1].Content != "MODEL_A" {
 				t.Fatalf("turn 1 header = %v, want [system, developer(MODEL_A)]", short(req1))
 			}
 
@@ -174,7 +173,7 @@ func TestModelInstructionsEmittedAsDeveloperAfterSystem(t *testing.T) {
 			h.mem.Seed(msg.Node{
 				ID:   "u1",
 				Meta: msg.NodeMeta{Kind: wire.RoleUser, Origin: wire.Origin{Run: "r1"}},
-				Msg:  schema.UserMessage("draw a cat"),
+				Msg:  llm.UserMessage("draw a cat"),
 			})
 
 			res := h.mustDrive(app.Ended)
@@ -185,7 +184,7 @@ func TestModelInstructionsEmittedAsDeveloperAfterSystem(t *testing.T) {
 				t.Fatalf("model calls = %d, want 1", h.model.calls())
 			}
 			for i, item := range h.model.input(0) {
-				if item.Role == schema.System || item.Role == msg.RoleDeveloper || strings.Contains(item.Content, "MODEL_SUPPLEMENT") {
+				if item.Role == llm.System || item.Role == msg.RoleDeveloper || strings.Contains(item.Content, "MODEL_SUPPLEMENT") {
 					t.Fatalf("pure-image req[%d] unexpectedly emitted system/developer message: role=%q content=%q", i, item.Role, item.Content)
 				}
 			}

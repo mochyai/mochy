@@ -4,7 +4,7 @@
 
 本文描述 Mochy 模型请求上下文构建（Context Construction）的完整重设计，以及与之耦合的 `tools` 装配收敛、前置历史清理、桌面形态能力收敛（云空间、技能、容器页、记忆）与两层前缀缓存守卫方案。
 
-文中包路径相对模块根并省略 `internal/` 前缀（与 `AGENTS.md`、`docs/architecture/05-layout.md` 一致）。设计基线核对自 `origin/feat/desktop-shell`（`6c84406`）合入 `origin/main`（`5db5b46`）后的代码。
+文中包路径相对模块根并省略 `internal/` 前缀（与 `AGENTS.md`、`internal/testkit/layers/layers.go` 一致）。设计基线核对自 `origin/feat/desktop-shell`（`6c84406`）合入 `origin/main`（`5db5b46`）后的代码。
 
 ---
 
@@ -37,7 +37,7 @@
 - **事实 1（缓存匹配是严格字节前缀）**：各家 Prompt Cache 按 `tools[] -> system -> messages[0..k]` 的顺序做严格前缀匹配；任意前部字节变动都会让其后全部 token 缓存失效。
 - **事实 2（协议禁止孤儿 `tool_use`）**：Anthropic 与 Gemini 拒绝 `messages[]` 中存在但 `tools[]` 中缺失的工具调用；但它们允许 `tools[]` 声明一个模型不再被允许调用的工具，且我们可以在执行层硬拒绝。
 - **事实 3（多实例与崩溃恢复要求历史即检查点）**：不能依赖进程内存中的“上一轮工具清单”；所有决定请求字节的元数据必须随分支日志持久化，且在 PostgreSQL `READ COMMITTED` 并发下正确。
-- **事实 4（网关普遍拒绝对话中途 `role: "system"`）**：Gemini 及众多聚合网关只接受顶部 `system` / `systemInstruction`，对话中途插入 `role: "system"` 会直接 400 或被丢弃；状态变更通知必须作为 `wire.RoleInjection`（映射为 `schema.User`）落盘，并向 UI 和 `ReadSession` 隐藏。
+- **事实 4（网关普遍拒绝对话中途 `role: "system"`）**：Gemini 及众多聚合网关只接受顶部 `system` / `systemInstruction`，对话中途插入 `role: "system"` 会直接 400 或被丢弃；状态变更通知必须作为 `wire.RoleInjection`（映射为 `llm.User`）落盘，并向 UI 和 `ReadSession` 隐藏。
 - **事实 5（回滚窗口要求单发版兼容上一版读取）**：CI 的 `scripts/rollback-check.sh` 会用上一版 `cmd/server` 二进制读取并继续写入本版迁移后的同一条分支，且上一版 `msg/wire` 对未知 `EntryType.Kind` 与未知 `Part` 直接报错，而对 `KindNode` v1 上新增的可选 JSON 字段静默忽略。
 
 由这五条事实直接推出整套方案：
@@ -132,7 +132,7 @@ flowchart LR
   end
 
   subgraph Model["模型执行层（L4 model）"]
-    ADK["adk.ChatModelAgent<br/>ToolsConfig = CAS 静态桩"]
+    Loop["原生直接循环（run/app/loop）<br/>bound.Model.WithTools(CAS 静态桩)"]
     Adapter["protocol (origin / hoist / claudeBreakpoints)<br/>+ Layer-2 Wire Prefix Guard"]
   end
 
@@ -143,8 +143,8 @@ flowchart LR
   Diff -->|有变化或 Re-bake| Commit
   Commit --> Store
   Store --> Compile
-  Compile --> ADK
-  ADK --> Adapter
+  Compile --> Loop
+  Loop --> Adapter
 ```
 
 ### 3.2 写路径：Reconciler（轮次边界协调器）
@@ -204,7 +204,7 @@ Reconciler 位于 `run/app/loop`（核心状态折叠与 diff 规则为纯 Go �
 
 Pure Compiler 拆成两层，严格遵守 `archtest` 的 `domain` 纯 Go 规则：
 
-1. **`run/domain/loop.CompileContext(in CompileInput) CompiledPlan`**（纯 Go，零 eino，零 I/O）：
+1. **`run/domain/loop.CompileContext(in CompileInput) CompiledPlan`**（纯 Go，零第三方，零 I/O）：
    - **输入仅包含**：
      - `Nodes []CompileNode`（已提交路径的不可变切片，支持传入 `Nodes[:cut]` 供压缩摘要复用）；
      - `Segment *convdomain.SegmentView`（当前生效的 `Segment`，可为 nil）；
@@ -216,11 +216,11 @@ Pure Compiler 拆成两层，严格遵守 `archtest` 的 `domain` 纯 Go 规则�
      - `Snapshot *Snapshot`（上下文快照：当前 Epoch 冻结的环境文本与 `MemoryFragments` 合成的一条 user 消息，见下方“请求布局”）
      - `Tools []wire.ToolSnapshot` 与 `ToolsHash [32]byte`（按 `activeEpoch.Tools + deltas.AddTools` 精确顺序还原的完整不可变快照及其顺序哈希）
      - `Segment *convdomain.SegmentView`
-     - `Body []Shown`（原 `PlanModel` 的规范化体，彻底删除 `Lead`；**不含任何 Epoch 条目**（原生与旧格式都不含，它们只经快照显示），**也不含当前 Epoch 之前的 Delta**；当前 Epoch 之后的 Delta 与事件类注入（`FileNotice`、`TodoReminder`、预召回、旧后端迁来的无载荷隐藏消息）原地保留；跳过空 `Parts` 的 `ContextDelta`——例如仅改变 `SetInstructions` 的 Delta——绝不向 Anthropic/Gemini 发出空内容 `schema.User` 消息）
+     - `Body []Shown`（原 `PlanModel` 的规范化体，彻底删除 `Lead`；**不含任何 Epoch 条目**（原生与旧格式都不含，它们只经快照显示），**也不含当前 Epoch 之前的 Delta**；当前 Epoch 之后的 Delta 与事件类注入（`FileNotice`、`TodoReminder`、预召回、旧后端迁来的无载荷隐藏消息）原地保留；跳过空 `Parts` 的 `ContextDelta`——例如仅改变 `SetInstructions` 的 Delta——绝不向 Anthropic/Gemini 发出空内容 `llm.User` 消息）
      - `PrefixHashes [][32]byte`（Layer-1 规范滚动前缀哈希）
 2. **`run/app/loop` 物化层与“每轮恰好一次 Reconcile”执行流**：
-   - 将 `CompiledPlan.Tools` 经 `toolrt.ToolInfoOf(snap)` 反序列化为 `[]*schema.ToolInfo`，包装为纯静态 `compiledToolStub`（实现 `einotool.BaseTool` 仅返回冻结的 `*schema.ToolInfo`，永远不接触活 `Catalog`）交给 `adk.ChatModelAgentConfig.ToolsConfig.Tools`。
-   - 将 `Instructions`、`Snapshot`、`Segment`（`Handoff(Summary)`）和 `Body` 拼成 `[]*schema.Message`：
+   - 将 `CompiledPlan.Tools` 经 `toolrt.ToolInfoOf(snap)` 反序列化为 `[]*llm.ToolInfo`，包装为纯静态 `compiledToolStub`（实现 `llm.BaseTool` 仅返回冻结的 `*llm.ToolInfo`，永远不接触活 `Catalog`）交给运行循环。
+   - 将 `Instructions`、`Snapshot`、`Segment`（`Handoff(Summary)`）和 `Body` 拼成 `[]*llm.Message`：
      `[System(Instructions)?, User(Snapshot)?, User(Handoff)?, Body...]`。压缩摘要请求复用同一布局，末尾追加 `CompactionPrompt`。
    - **请求布局（负责人 12-04 定，见 `docs/decisions.md`“上下文快照是正文开头的一条 user 消息”）**：
      - system 只放 Agent 提示词；提示词为空时请求没有 system。
@@ -230,7 +230,7 @@ Pure Compiler 拆成两层，严格遵守 `archtest` 的 `domain` 纯 Go 规则�
 
 {背景上下文禁述提示}
 </system-reminder>` 时剥出正文，接上记忆片段，补一次禁述提示，再经 `WrapSystemReminder` 包一次（转义记忆里的标签）；外壳不符时冻结文本原样保留，记忆作为同一条消息的第二个 `<system-reminder>` part；只有记忆时同样带一次禁述提示。
-     - **Chat run 不显示记忆**（负责人 12-04 定）：`CompileInput.Mode` 是本 run 的模式，Chat 时快照不带记忆片段，主请求和压缩摘要请求一样；这条规则只在渲染这一处，对哪种 epoch（原生、旧格式节点、部署已关记忆时留下的）都成立。同一个 epoch 在 Agent run 里显示记忆、在 Chat run 里不显示，所以互切不 rebake；Chat run 在已有 epoch 上沿用当前 epoch 的记忆作用域（`ResolveMemoryScope`），不让 `ScopeRebakePolicy` 把互切或在 Chat 下开关记忆误判为换了作用域。记忆启用状态（`EnvState.MemoryEnabled`，经 L0 接缝 `inject.EpochContributor.EpochEnabled` 在每次 `StepCall` 边界的共享只读快照内实时检查，并在开新 Epoch 时将本轮已确认的结果传给贡献器避免重复查库）与分区集合、指南档位（`EnvState.MemoryReadOnly`：Agent run 没有 Write、Edit 时为只读，否则可写）统一归一化为 `MemoryScope`：未启用记忆时后两项恒归零且被 `ScopeRebakePolicy` 忽略（切只读/可写预设或带分区的预设绝不误触发 rebake）；记忆启用状态在 Agent 轮发生开/关切换，或记忆启用期间分区/读写档位变化时，才触发 `memory_scope_changed` 开新 epoch。旧 epoch 没有 `MemoryEnabled` 字段时按 `len(MemoryFragments) > 0` 兼容折回。
+     - **Chat run 不显示记忆**（负责人 12-04 定）：`CompileInput.Mode` 是本 run 的模式，Chat 时快照不带记忆片段，主请求和压缩摘要请求一样；这条规则只在渲染这一处，对哪种 epoch（原生、旧格式节点、部署已关记忆时留下的）都成立。同一个 epoch 在 Agent run 里显示记忆、在 Chat run 里不显示，所以互切不 rebake；Chat run 在已有 epoch 上沿用当前 epoch 的记忆作用域（`ResolveMemoryScope`），不让 `ScopeRebakePolicy` 把互切或在 Chat 下开关记忆误判为换了作用域。记忆启用状态（`EnvState.MemoryEnabled`，经消费端登记点 `run/app/loop.EpochContributor.EpochEnabled` 在每次 `StepCall` 边界的共享只读快照内实时检查，并在开新 Epoch 时将本轮已确认的结果传给贡献器避免重复查库）与分区集合、指南档位（`EnvState.MemoryReadOnly`：Agent run 没有 Write、Edit 时为只读，否则可写）统一归一化为 `MemoryScope`：未启用记忆时后两项恒归零且被 `ScopeRebakePolicy` 忽略（切只读/可写预设或带分区的预设绝不误触发 rebake）；记忆启用状态在 Agent 轮发生开/关切换，或记忆启用期间分区/读写档位变化、桌面 `HostScope` 变更、或 `memory_epoch_anchors` 判定折叠 Epoch 已过 `Reset`（`StaleFoldedEpoch`）时，才触发 `memory_scope_changed` 开新 epoch。`CommitBoundary` 在 `CutTx` 内先调用 `AnchorEpochTx` 原子锚定或原地剥离旧摘要；所有 `CompileContext` 路径（新开 Epoch、Delta/Notice/Snapshot、稳态轮次及压缩摘要）都在编译前以独立新 `DB.Read` 复核 `EpochEnabled`，若中途发生 `Reset` 或 `HostScope`/云空间切换则置 `HideMemory = true`。旧 epoch 没有 `MemoryEnabled` 字段时按 `len(MemoryFragments) > 0` 兼容折回。
      - **模型级补充指令（`ModelInstructions`）**：随开局冻结进 `ContextEpoch.ModelInstructions` 并纳入 Layer-1 `CanonicalPrefixHash` 守卫（物化层只读 `CompiledPlan.ModelInstructions`，不再直读活配置）；同一 Epoch 内中途变更或清空模型补充指令时，不改写请求头，而是在队尾追加一条 `ContextDelta.SetModelInstructions`（`<system-reminder>` 内带 `<model_instructions>` 更新或失效声明），保持头部缓存前缀和 `HeaderCutIndex` 纹丝不动；后续压缩或重烤开新 Epoch 时再将当前生效值烤入新头部。
      - 含图片的旧格式 Epoch 节点按存储原样作为快照，和 `Body` 在**同一次**图片投影里处理（`CompiledPlan.ProjectionBody`：共享张数与字节预算、逻辑去重，`warmImageSizes` 一并取尺寸），记忆在投影之后追加为最后一个 part。
      - 快照放在 Handoff 之前：压缩时两者一起变；段内非压缩 rebake 只换快照，Handoff 随之失去缓存但很短。
@@ -241,12 +241,11 @@ Pure Compiler 拆成两层，严格遵守 `archtest` 的 `domain` 纯 Go 规则�
    - **消除首轮重复 `boundary()` 并正确处理 `errToolsChanged`**：现有实现中 `drive.go:55` 先调 `a.boundary(ctx)`，进入 `runAgent` 后 `loop.go:27`（`BeforeModelRewriteState`）在 Round 1 前又立即调第二次 `a.boundary(ctx)`；且 `drive.go:75` 未处理 `errToolsChanged`。改造为严格**每轮调用一次 `boundary()`**：
      1. `a.boundary(ctx)` 返回 `(domain.Step, *domain.CompiledPlan, error)`；仅在 `StepCall` 时执行 Reconciler、`CommitBoundary` 与 Pure Compiler `CompileContext` 并产出 `plan`（同时将本次 Reconciler 从 `Catalog.Select(sel)` 得到的当前活跃工具属性写入 `a.activeTraits`）。
      2. `drive.go` 外层 `for` 循环调用 `s, plan, err := a.boundary(ctx)`；对 `StepPark` / `StepFinish` / `StepCompact` 按现有逻辑处理；对 `StepCall`，进入内层循环调用 `a.runAgent(ctx, plan)`：
-        - `runAgent(ctx, plan)` 以 `plan.Tools` 构建 `adk.ChatModelAgent`，构造 `&loop{a: a, initial: plan, toolsHash: plan.ToolsHash}` 并启动 `adk.Runner`。
-        - `loop.BeforeModelRewriteState`：
-          - **第 1 次迭代（`l.initial != nil`）**：直接消费 `p := l.initial; l.initial = nil`，调用 `a.openRound()`、执行 Layer-1 前缀断言、设置 `st.Messages = a.materialize(p)` —— **零重复 `boundary()`、零重复 `db.Read`、零重复 Reconcile**；
-          - **第 `>= 2` 次迭代（`l.initial == nil`，工具执行完成后）**：调用 `s, nextPlan, err := a.boundary(ctx)`；若为 `StepPark` 返回 `ErrPark`，`StepFinish` 返回 `errFinished`，`StepCompact` 返回内部哨兵 `errCompactNeeded`；若为 `StepCall` 且 `nextPlan.ToolsHash != l.toolsHash`（运行中新增工具或刚开新 Epoch），将 `nextPlan` 暂存于 `a.nextPlan` 并返回 `errToolsChanged`；否则直接复用当前 `adk` runner，调用 `a.openRound()` 并替换 `st.Messages = a.materialize(nextPlan)`。
+        - `runAgent(ctx, plan)` 以 `plan.Tools` 绑定 `b.Model.WithTools(toolInfos)` 并进入原生直接循环，首轮直接消费已算好的 `plan`、工具执行后在同循环内推进下一轮 `boundary()`：
+        - **第 1 次迭代（`initial != nil`）**：直接消费 `p := initial; initial = nil`，调用 `a.openRound()`、执行 Layer-1 前缀断言、物化 `a.materialize(p)` 并经 `callModelStream` 调用模型 —— **零重复 `boundary()`、零重复 `db.Read`、零重复 Reconcile**；
+        - **第 `>= 2` 次迭代（工具执行完成后）**：调用 `s, nextPlan, err := a.boundary(ctx)`；若为 `StepPark` 返回 `ErrPark`，`StepFinish` 返回 `errFinished`，`StepCompact` 返回内部哨兵 `errCompactNeeded`；若为 `StepCall` 且 `nextPlan.ToolsHash != toolsHash`（运行中新增工具或刚开新 Epoch），将 `nextPlan` 暂存于 `a.nextPlan` 并返回 `errToolsChanged`；否则继续留在当前原生循环中，调用 `a.openRound()` 并物化 `a.materialize(nextPlan)`。
         - `drive.go` 接住 `a.runAgent(ctx, plan)` 的返回错误：
-          - 若 `errors.Is(err, errToolsChanged)`：取出 `plan = a.nextPlan; a.nextPlan = nil`，**直接重新进入 `a.runAgent(ctx, plan)`**（以新工具集重建 `adk.ChatModelAgent`，绝不再多调一次 `boundary()`，0 额外模型调用）；
+          - 若 `errors.Is(err, errToolsChanged)`：取出 `plan = a.nextPlan; a.nextPlan = nil`，**直接重新进入 `a.runAgent(ctx, plan)`**（以新工具集重新绑定模型并继续原生直接循环，绝不再多调一次 `boundary()`，0 额外模型调用）；
           - 若 `err == nil || errors.Is(err, ErrPark) || errors.Is(err, errFinished) || errors.Is(err, errCompactNeeded) || a.overflowed(err)`：跳回外层 `for` 循环重新进入 `a.boundary(ctx)` 完成停泊、结束、压缩或领取新输入；
           - 其余错误照旧走 `a.end(ctx, err)`。
 
@@ -401,7 +400,7 @@ type ContextDelta struct {
 
 **不变量与关键约束**：
 
-1. **闭合的控制条目**：原生条目不占消息编号 No、不进节点索引 `conv_nodes`、不移动叶节点、不发 `MessageCommitted`，写入后推进 `LastClosed`；模型可见的渲染文本冻结在 `Text` 中（旧格式冻结在 `RoleInjection` 节点的 `Parts`，`Origin.Run` 为写入它的 run，`Notices` 为空），后续代码升级模板文案绝不重写历史条目。编译时 Delta 原生条目物化为 `schema.UserMessage(Text)`，Epoch 只经请求开头的快照显示（3.3 “请求布局”）；两者都与只含这一段文本的旧节点逐字节等价；`Text` 为空时跳过。
+1. **闭合的控制条目**：原生条目不占消息编号 No、不进节点索引 `conv_nodes`、不移动叶节点、不发 `MessageCommitted`，写入后推进 `LastClosed`；模型可见的渲染文本冻结在 `Text` 中（旧格式冻结在 `RoleInjection` 节点的 `Parts`，`Origin.Run` 为写入它的 run，`Notices` 为空），后续代码升级模板文案绝不重写历史条目。编译时 Delta 原生条目物化为 `llm.UserMessage(Text)`，Epoch 只经请求开头的快照显示（3.3 “请求布局”）；两者都与只含这一段文本的旧节点逐字节等价；`Text` 为空时跳过。
    - **原生写入与旧格式共存**：模型循环由 Reconciler 直接产出原生 `wire.ContextEpochEntry` / `wire.ContextDeltaEntry`，经 `Writes.CommitBoundary` 与 `Stores.AppendEntries` 统一做 `wire.SanitizedEntry` 清洗并落盘，提交返回的 `Claimed.Entries` 把清洗后的条目回填内存，保证内存与落盘持有同一个值；导入的 `RekeyImport` 原样接收原生条目。只读版上线后本版开启原生写入，回滚到只读版仍可完整读取并续跑；历史里既有的旧格式 `RoleInjection` 上下文节点永久可读、可原样导入。
 2. **永远不在 `tool_use` 与 `tool_result` 之间**：`boundary()` 仅在所有 `OpenCalls` 结清后才进入 `StepCall`；存储侧 `conversation/domain/append.go` 的 `check` / `checkPairing` 机械保证 `len(v.OpenCalls) > 0` 时写入原生上下文条目或任何非 `RoleTool` 节点（`Superseded` 节点除外）均返回 `ErrToolCallOpen`。
 3. **对 UI 与 `ReadSession` 完全隐藏**：原生条目不是节点，`/messages`、`/trees/{id}/messages`、`/v1/sessions/{id}` 本来就不返回；旧格式节点由 `conversation/domain/rows.go` 的 `visible(RoleInjection) == false` 与 `run/app/session_read.go 的 sessionHistory` 自动隐藏所有 `RoleInjection` 节点，无需修改任何前端消息列表过滤逻辑。
@@ -581,7 +580,7 @@ CREATE TABLE files_spaces (
    - 删除 `PlanModel` 中按 `n.Run == run` 将 `RoleInjection` 分流到 `Lead` 的分支，所有 `RoleInjection` 均留在 `Body` 原位，不再因换 run 而凭空出现/消失。
    - `tools/app.TodoReminder` 在 `boundary`（`StepCall` 前，仅 `a.view.Committed == 0`）与 `FileNotice` / `Delta` 一并提交到历史尾部，进入 `Body` 原位；单次 attempt 内靠 `todoChecked` 标志防 `ErrInputsChanged` 重试重复生成，崩溃接管后（`Committed == 0`）`domain.TodoFold` 扫描已提交历史中的 `TodoReminder` 节点触发 `f.Reminder()` 自动归零计数，实现重试严格幂等并彻底消除 `Lead` 导致的双重缓存失效。
 2. **从 `activate_skill` 驱逐 `<available_skills>` 与 `Enum: names`**：
-   - `agent/skilltool/skilltool.go`：`Tool` 不再实现 `toolrt.Selective`；`Info()` 返回完全静态的描述（`"Load the full instructions for a skill by name. See the available skills listed in the conversation context."`），`name` 参数变为普通必填 `schema.String`（移除 `Enum`）。
+   - `agent/skilltool/skilltool.go`：`Tool` 不再实现 `toolrt.Selective`；`Info()` 返回完全静态的描述（`"Load the full instructions for a skill by name. See the available skills listed in the conversation context."`），`name` 参数变为普通必填 `llm.String`（移除 `Enum`）。
    - `<available_skills>` XML 目录整体迁入 `ContextEpoch` 初始 `EnvState`（及后续增删改 `ContextDelta`）。标记了 `disable-model-invocation: true`（`NoModelInvocation == true`）的技能继续从 `<available_skills>` 中隐藏，但由于 `name` 不再受 `Enum` 限制且 `sel.Skills` 仍保留其名称，用户显式要求调用 `activate_skill(name)` 时照常可激活，既有语义完全保留。
    - `agent/app.ActivateSkill.Load` 不再从 `sel.SkillPins` 读冻死正文与做 `CheckActivation` 哈希锁，改为校验 `name` 在 `sel.Skills` 中且实时从 `skilldir` / `userskills`（带缓存）读取最新正文与资源列表。
    - 保持简单：不追踪已激活技能正文的编辑 diff，只追踪目录级（新增/删除/描述修改）。
@@ -670,16 +669,28 @@ CREATE TABLE files_spaces (
    - `useSidebarCapabilities.ts` 以 `showContainers = computed(() => capabilitiesStore.sandboxes.length > 0)`（首帧用上次按 API 源记下的答案，第一次访问才默认隐藏，避免桌面版首帧闪现容器图标；加载失败时，窗口重新获得焦点或恢复联网就重试）控制 `SidebarNavBar.vue` 的“容器”入口及 `ChatLayout.vue` 的 `ContainerInspectorSidebar` 挂载；若 `sidebarView === 'containers'` 且 `!showContainers`，回退到 `'conversations'`。
    - `SidebarNavBar.vue` 根据可见 `items` 动态计算 `activeIndex` 与移动端 `tabs`，桌面竖排滑块偏移与移动端底栏均保持对齐。
 5. **记忆上下文钉住统一（三形态管线齐备）**：
-   - 在 `internal/inject/inject.go`（L0）将 `Instructor` 演进为 `EpochContributor`：
+   - 在消费方 `internal/run/app/loop/epoch_contrib.go`（L7，登记于 `archtest` `registrationPoints`）定义窄接口 `EpochContributor`（原 L0 `internal/inject` 已退役）：
      ```go
+     type EpochScopeReq struct {
+         Owner      kernel.OwnerID
+         SourceKind string
+         SourceID   string
+         Tools      []string
+     }
      type EpochReq struct {
-         Owner         kernel.OwnerID
-         Tree          kernel.TreeID
-         Branch        kernel.BranchID
-         Run           kernel.RunID
-         HasCloudSpace bool
+         Owner          kernel.OwnerID
+         Tree           kernel.TreeID
+         Branch         kernel.BranchID
+         Run            kernel.RunID
+         SourceKind     string
+         SourceID       string
+         Tools          []string
+         MemorySections []string
+         MemoryReadOnly bool
+         GateVerified   bool
      }
      type EpochContributor interface {
+         EpochEnabled(ctx context.Context, sn store.Snapshot, r EpochScopeReq) (EpochScopeState, error)
          ContributeEpoch(ctx context.Context, r EpochReq) ([]string, error)
      }
      ```
@@ -701,7 +712,7 @@ CREATE TABLE files_spaces (
 |---|---|---|---|
 | `msg/wire` | L0 (pureLanguage) | `ToolRef`、`ToolSnapshot`、`EnvState`、`ContextEpoch`、`ContextDelta`、`Node` 可选字段 | 仅依赖 stdlib + `kernel` + `tool`；零 eino、零第三方（过 `rule2`） |
 | `tool` | L0 (pureLanguage) | 删除 `Needs.Files`；`Selection` 精简为 `{Mode, Groups, Skills}`；`Traits` 增加可选 `CompatVersion int` | 仅 stdlib + `kernel`（过 `rule2`） |
-| `toolrt` | L0 (eino 绑定) | 删除 `Selective`；新增 `SnapshotOf(*schema.ToolInfo, int) (wire.ToolSnapshot, error)` 与 `ToolInfoOf(wire.ToolSnapshot) (*schema.ToolInfo, error)` | `toolrt` 已在 `einoPkgs` 且 `thirdParty["toolrt"]` 已含 `github.com/eino-contrib/jsonschema`，且已 import `msg/wire` -> **零 archtest 白名单新增** |
+| `toolrt` | L0 (工具运行时契约) | 删除 `Selective`；新增 `SnapshotOf(*llm.ToolInfo, int) (wire.ToolSnapshot, error)` 与 `ToolInfoOf(wire.ToolSnapshot) (*llm.ToolInfo, error)` | 改建在纯标准库 `internal/llm` 上，零第三方依赖（`einoPkgs` 与 `eino-contrib/jsonschema` 已移除） |
 | `inject` | L0 (接缝定义包) | `Contributor`（边界原地追加契约）+ `EpochContributor`（Epoch 静态系统片段契约） | L0 接缝，L5 `tools` 与 L8 `memory` 实现均向下依赖 L0，不进 `registrationPoints`（过 `TestUpwardOnlyAtRegistrationPoints`） |
 | `conversation/{domain,app,data}` | L2 | `conv_tool_snapshots` 迁移与 CAS 读写（带 Store 实例不可变缓存）；`ReadMessages` 同快照收集并返回路径上所有 Epoch/Delta 引用的 `Snapshots`；`History` 折叠 `InstructionsHash`；`RekeyImport` 支持 Epoch/Delta + CAS 打包 | 仅向 L0/L1 依赖；SQL 仅在 `conversation/data`（过 `rule1`、`TestMigrationParity`） |
 | `inbox/{app,data}` | L3 | 新增 `Service.ClaimableAt(sn store.Snapshot, ...)` 与 `Snapshot.PendingAt`（沿用既有 `NoticeStatesAt` 共享快照惯例） | 仅向 L0–L2 依赖；SQL 仅在 `inbox/data`（过 `rule1`） |
@@ -751,7 +762,7 @@ CREATE TABLE files_spaces (
 
 ### Layer 1：协议无关规范前缀守卫（`run/domain/loop` + `run/app/loop`）
 
-- **纯领域实现（过 `archtest` `rule2`）**：`CanonicalPrefixHash` 位于 `run/domain/loop`，只哈希纯 Go 的 `wire` / `CompiledPlan` 类型（`wire.ToolSnapshot`、`Instructions`、`Snapshot`、`Segment`、`wire.Node` / `Shown`），**零 eino 依赖**。
+- **纯领域实现（过 `archtest` `rule2`）**：`CanonicalPrefixHash` 位于 `run/domain/loop`，只哈希纯 Go 的 `wire` / `CompiledPlan` 类型（`wire.ToolSnapshot`、`Instructions`、`Snapshot`、`Segment`、`wire.Node` / `Shown`），**零第三方依赖**。
 - **计算规则**：
   - `H(-1) = sha256("v1|tools:" + canonicalJSON(CompiledPlan.Tools) + "|sys:" + canonicalJSON(Instructions, 渲染后的 Snapshot))`；快照按投影前的 part 与旧格式节点的 `Extras` 规范化，没有 `Extras` 的纯文本旧节点与原生 `Text` 哈希相同。`SnapshotHash` 在同一 Epoch 内不许变（快照只取自冻结条目），变了判为意外漂移。守卫只比较同一 attempt 内相邻两轮，一个 run 的模式不变，所以 Agent 与 Chat 互切（快照因记忆显示与否而变）不会落在一次比较的两边，不需要例外。
   - 对 `CompiledPlan.Body` 对应的每条纯 `wire` 规范化消息 `m[i]`（仅含稳定字段：Role、Parts、ToolCalls/ToolResult、Handoff，不含瞬态时间戳/内存指针）：
@@ -857,7 +868,7 @@ Layer 1 验证的是逻辑输入；真实发往厂商 HTTP 端点的 JSON 字节
    - 压缩 Re-bake 与压缩后分叉防 400：断言 `summarize(cut)` 使用旧 Epoch（100% 命中旧前缀）；压缩后新 Epoch 清理已摘要的僵尸工具，但对 `nodes[keep:]` 仍残留的禁用 `tool_use` 予以保留；**专门覆盖“已压缩父分支 -> 用户分叉 / `fork: true` 子分支”**：因 `FoldPath` 丢弃祖先 `Segment`，子分支首轮触发 `fork_uncompacted` Re-bake 并从路径早期 Epoch/Delta 找回原始 CAS 快照（含本部署已未注册的工具），验证零孤儿 `tool_use`；
    - 单一 `boundary()` 开 Epoch 安全边界：覆盖干净首轮、遗留分支带 `OpenCalls` 崩溃接管、排队消息开启的空根分支（防破坏 Seq=2 Regenerate）、`recoverStream` 恢复出中断输出 `n != nil`、以及已完成旧 run 接管五种情形，断言 `OpenStream` 不捎带 Epoch 且不提前触发 `EpochContributor`，统一由围栏内的 `boundary()` 在 `StepCall` 干净开 Epoch；
    - 单次 `boundary()` 与 `errToolsChanged`：断言 Turn 1 模型调用前 `boundary()` / Reconciler 仅执行 1 次；轮内新增工具触发 `errToolsChanged` 时直接以 `a.nextPlan` 重建 agent、不再重复 Reconcile；
-   - 破坏性 `compat_version` 升级触发 Re-bake；非破坏性描述修改沿用旧 CAS hash；仅 `SetInstructions` 变更的 Delta `Parts == nil` 且 `CompileContext` 跳过不发空 `schema.User`；
+   - 破坏性 `compat_version` 升级触发 Re-bake；非破坏性描述修改沿用旧 CAS hash；仅 `SetInstructions` 变更的 Delta `Parts == nil` 且 `CompileContext` 跳过不发空 `llm.User`；
    - 运行中编辑 `sel.Skills` 白名单内的技能描述 / 删技能 / 恢复技能 / 增删预设 -> 下一轮 `boundary` 即生成精确 Delta；新建但未选入 `sel.Skills` 的技能不注入未选择它的 Agent；
    - `PlanModel` 无 `Lead`：`TodoReminder` 原地留存 `Body`，跨 run 前缀不变，且在 `Committed == 0` 下经 `ErrInputsChanged` 重试与崩溃接管重跑均不重复追加；
    - `A -> Desktop -> B` 与 `A -> Desktop -> A` 跨部署云空间 `space_id` 转换测试；
@@ -892,7 +903,7 @@ Layer 1 验证的是逻辑输入；真实发往厂商 HTTP 端点的 JSON 字节
 
 | 切片 | 拥有文件（互不重叠） | 交付内容与验收 |
 |---|---|---|
-| **P0-A：`msg/wire` + `tool` + `toolrt` + `inject` L0 契约** | `internal/msg/wire/{entry.go,context.go,*_test.go}`、`internal/tool/{traits.go,tool.go,*_test.go}`、`internal/toolrt/{toolrt.go,snapshot.go,*_test.go}`、`internal/inject/inject.go` | 新增 `ContextEpoch`/`ContextDelta`/`ToolSnapshot` 及 golden 编码测试；删 `Needs.Files`、`Selective`；新增 `toolrt.SnapshotOf`/`ToolInfoOf` 规范哈希测试；`inject` 升级 `EpochContributor`；`archtest` 全绿。 |
+| **P0-A：`msg/wire` + `tool` + `toolrt` L0 契约** | `internal/msg/wire/{entry.go,context.go,*_test.go}`、`internal/tool/{traits.go,tool.go,*_test.go}`、`internal/toolrt/{toolrt.go,snapshot.go,*_test.go}` | 新增 `ContextEpoch`/`ContextDelta`/`ToolSnapshot` 及 golden 编码测试；删 `Needs.Files`、`Selective`；新增 `toolrt.SnapshotOf`/`ToolInfoOf` 规范哈希测试；`archtest` 全绿。 |
 | **P0-B：`conversation` CAS 表与迁移** | `internal/conversation/data/migrations/{pg,sqlite}/0007_tool_snapshots.sql`、`internal/conversation/{domain,app,data}/*` | 落地 `conv_tool_snapshots` 读写（`ON CONFLICT DO NOTHING` + `Store` 实例不可变缓存）；`ReadMessages` 同快照收集并返回路径上所有 Epoch/Delta 引用的 `Snapshots`；`History` 折叠 `InstructionsHash`；`RekeyImport` 支持 Epoch/Delta + CAS 打包；过 SQLite+PG 矩阵与并发测试。 |
 | **P0-C：`files` 云空间 `space_id` + `inbox` 共享快照读** | `internal/files/data/migrations/{pg,sqlite}/0004_space_identity.sql`、`internal/files/{domain,app,data}/*`、`internal/inbox/{app,data}/*` | 落地 `files_spaces` 表与 `Space.SpaceID(ctx, owner)`（PG `ON CONFLICT DO NOTHING` + 不可变缓存）；在 `inbox/{app,data}` 补齐 `Service.ClaimableAt` / `Snapshot.PendingAt` 复用 `store.Snapshot`；过 SQLite+PG 矩阵与并发测试。 |
 
@@ -908,7 +919,7 @@ Layer 1 验证的是逻辑输入；真实发往厂商 HTTP 端点的 JSON 字节
 
 | 切片 | 拥有文件 | 交付内容与验收 |
 |---|---|---|
-| **P2-A：`run/domain/loop` 纯领域引擎** | `internal/run/domain/loop/*` | 删除 `PlanModel.Lead`；实现纯 Go（零 eino）的 `FoldContext`、`NeedsEpoch`/`OpenEpoch`/`PlanDelta`（方案 A + `activeEpoch.SegmentID != currentSegID` 覆盖压缩与压缩分叉 `fork_uncompacted` + 扫描全路径历史 CAS 找回 + `compat_version` + `RebakePolicy`/`NoRebake` + 仅活跃云工具/Read 追踪的 `A->Desktop->B` `space_id` 判定）、`CompileContext`（支持 `Cut` 复用活跃 header、跳过空 `Parts` 的 Epoch 与 Delta）、正交 Layer-1 `CanonicalPrefixHash`/`CheckPrefixDrift`、`WrapSystemReminder`；高覆盖率纯内存单测。 |
+| **P2-A：`run/domain/loop` 纯领域引擎** | `internal/run/domain/loop/*` | 删除 `PlanModel.Lead`；实现纯 Go（零第三方）的 `FoldContext`、`NeedsEpoch`/`OpenEpoch`/`PlanDelta`（方案 A + `activeEpoch.SegmentID != currentSegID` 覆盖压缩与压缩分叉 `fork_uncompacted` + 扫描全路径历史 CAS 找回 + `compat_version` + `RebakePolicy`/`NoRebake` + 仅活跃云工具/Read 追踪的 `A->Desktop->B` `space_id` 判定）、`CompileContext`（支持 `Cut` 复用活跃 header、跳过空 `Parts` 的 Epoch 与 Delta）、正交 Layer-1 `CanonicalPrefixHash`/`CheckPrefixDrift`、`WrapSystemReminder`；高覆盖率纯内存单测。 |
 | **P2-B：`run/app` & `run/app/loop` 接线与边界合并事务** | `internal/run/app/*.go`、`internal/run/app/loop/*` | 在 `boundary` 接入共享 `db.Read` 快照（`ClaimableAt` + 按需 `ListPresetsAt`）、单一围栏 Reconciler 路径（`OpenStream` 绝不捎带 Epoch，不提前触碰 `EpochContributor`）、`TodoReminder` 原地化（含 `todoChecked` + `TodoFold.Reminder()` 幂等）、`FileNotice` 经 `WrapSystemReminder` 包裹并合并进 `CommitBoundary` 事务；消除 Round 1 前重复 `boundary()` 调用并正确处理 `errToolsChanged` 直接以 `a.nextPlan` 重建 agent；`dispatch.go`/`call.go` 以 `a.activeTraits` 隔离禁用工具并区分 `TextToolDisabled` 与 `TextUnknownTool`；`loop.NewDriver` 默认接线 `NoRebake`；`summarize(cut)` 复用 Pure Compiler 命中旧 Epoch；接入 Layer-1 Prefix Hash 守卫（测试硬断言、生产 warn 日志）；流事件发送 `context_state` (`instructions_hash`)；全包 `-race` 通过。 |
 
 ### Phase 3：形态接线、线级守卫与前端（依赖 Phase 2，可 3 路并行）

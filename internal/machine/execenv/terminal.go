@@ -87,6 +87,8 @@ func (t *terminal) Resize(ctx context.Context, rows, cols uint16) error {
 	return t.w.call(ctx, opProcessResize, resizeReq{World: t.w.h.world(), Key: t.key, Rows: rows, Cols: cols}, nil, 0)
 }
 
+func (t *terminal) Waiter() execenv.TerminalWaiter { return nil }
+
 // Close kills the session and forgets its output.
 func (t *terminal) Close() error {
 	var err error

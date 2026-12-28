@@ -10,13 +10,12 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/cloudwego/eino/schema"
-
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -272,7 +271,7 @@ func (s *Service) callSummaryModel(ctx context.Context, owner kernel.OwnerID, tr
 	lease kernel.LeaseRef, candidates []modeldomain.ModelID, sysPrompt, userPrompt string) (string, error) {
 	var lastErr error
 	for _, mid := range candidates {
-		msgs, err := s.d.Router.RunInternal(ctx, []*schema.Message{schema.UserMessage(userPrompt)}, modelapp.InternalRun{
+		msgs, err := s.d.Router.RunInternal(ctx, []*llm.Message{llm.UserMessage(userPrompt)}, modelapp.InternalRun{
 			Spec: modelapp.CallSpec{
 				Owner:              owner,
 				Tree:               tree,
@@ -282,7 +281,6 @@ func (s *Service) callSummaryModel(ctx context.Context, owner kernel.OwnerID, tr
 				Thinking:           kernel.ThinkingOff,
 				SuppressImageNotes: true,
 			},
-			Name:        purposeTitleSummary,
 			Instruction: sysPrompt,
 			Direct:      true,
 		})

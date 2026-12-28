@@ -28,6 +28,7 @@ type options struct {
 	registered []string
 	groups     ToolGroups
 	model      DefaultModel
+	readBind   ReadBinder
 }
 
 // WithAgentDefaults sets the deployment's agent defaults and the groups the
@@ -43,6 +44,10 @@ func WithAgentDefaults(d domain.AgentDefaults, registered []string, groups ToolG
 // WithDefaultModel sets the port an empty model resolves through; nil keeps
 // no default.
 func WithDefaultModel(m DefaultModel) Option { return func(o *options) { o.model = m } }
+
+// WithReadBinder configures the read-only snapshot binder used for draft and
+// branch-selection reads on store.Snapshot.
+func WithReadBinder(rb ReadBinder) Option { return func(o *options) { o.readBind = rb } }
 
 func newOptions(opts []Option) options {
 	var o options

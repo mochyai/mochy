@@ -1,5 +1,5 @@
 // Package app holds the files use cases, one type each, and the ports they
-// need: Transactor, Binder and Store for state, Blobs for bytes, Clock for
+// need: store.Transactor, Binder and Store for state, Blobs for bytes, Clock for
 // time. Blob I/O never happens inside a transaction.
 package app
 
@@ -14,17 +14,9 @@ import (
 	"github.com/mochyai/mochy/internal/store"
 )
 
-// Transactor opens a use case's own transaction; store.DB is one. An error
-// from fn rolls everything back. fn does no blob or other external I/O.
-// Calls do not nest. A commit-unknown error is passed up as is; callers
-// retry, and every use case is idempotent under retry (D-r3-3).
-type Transactor interface {
-	InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error, opts ...store.TxOption) error
-}
-
-// txRepos runs fn in one Tx of t with the Store b binds to it.
+// txRepos runs fn in one Tx or Read snapshot of t with the Store b binds to it.
 type txRepos struct {
-	t Transactor
+	t store.Transactor
 	b Binder
 }
 
@@ -32,13 +24,22 @@ func (a txRepos) do(ctx context.Context, fn func(s Store) error) error {
 	return a.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error { return fn(a.b.Bind(ctx, tx)) })
 }
 
-// engineOf returns the underlying store engine of t, defaulting to SQLite for
-// in-memory test transactors.
-func engineOf(t Transactor) store.Engine {
-	if e, ok := t.(interface{ Engine() store.Engine }); ok {
-		return e.Engine()
+func (a txRepos) doTx(ctx context.Context, fn func(tx store.Tx, s Store) error) error {
+	return a.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error { return fn(tx, a.b.Bind(ctx, tx)) })
+}
+
+func (a txRepos) read(ctx context.Context, fn func(s Store) error) error {
+	if r, ok := a.t.(store.SnapshotReader); ok {
+		return r.Read(ctx, func(_ context.Context, s store.Snapshot) error { return fn(a.b.Rows(s)) })
 	}
-	return store.EngineSQLite
+	return a.do(ctx, fn)
+}
+
+func (a txRepos) readSnapshot(ctx context.Context, fn func(ctx context.Context, sn store.Snapshot, s Store) error) error {
+	if r, ok := a.t.(store.SnapshotReader); ok {
+		return r.Read(ctx, func(rCtx context.Context, sn store.Snapshot) error { return fn(rCtx, sn, a.b.Rows(sn)) })
+	}
+	return a.t.InTx(ctx, func(tCtx context.Context, tx store.Tx) error { return fn(tCtx, tx, a.b.Bind(tCtx, tx)) })
 }
 
 // Version is the CAS version of an object row. A new row is written with
@@ -59,6 +60,8 @@ type Store interface {
 	// (owner, key) pair holds at most one, and an insert that clashes is
 	// domain.ErrVersionConflict.
 	ObjectByKey(owner kernel.OwnerID, key string) (domain.Object, Version, error)
+	// ObjectsByKeys returns the objects matching keys by blob_key for owner.
+	ObjectsByKeys(owner kernel.OwnerID, keys []string) (map[string]domain.Object, error)
 	// Objects returns the rows found, in no order; missing IDs are skipped.
 	Objects(owner kernel.OwnerID, ids []domain.ObjectID) ([]domain.Object, error)
 	Entry(owner kernel.OwnerID, p domain.Path) (domain.SpaceEntry, error)
@@ -88,12 +91,16 @@ type Store interface {
 	MarkDefaultFoldersSeeded(owner kernel.OwnerID, candidateSpaceID string, now time.Time) error
 	// LockOwnerNamespace acquires owner's transaction-scoped namespace lock on
 	// PG (no-op on SQLite). Must run AFTER any conversation or environment lock.
-	LockOwnerNamespace(engine store.Engine, owner kernel.OwnerID) error
+	LockOwnerNamespace(owner kernel.OwnerID) error
 
 	EntryByFileID(owner kernel.OwnerID, id domain.FileID) (domain.SpaceEntry, error)
 	EntriesByFileIDs(owner kernel.OwnerID, ids []domain.FileID) (map[domain.FileID]domain.EntryView, error)
 	FirstFileIDByObject(owner kernel.OwnerID, objID domain.ObjectID) (domain.FileID, error)
 	EntriesBelow(owner kernel.OwnerID, dir domain.Path) ([]domain.EntryView, error)
+	// EntriesByPrefix pages entries across all owners whose path starts with
+	// prefix (exact case-sensitive match), ordered by (owner, path) after
+	// (afterOwner, afterPath).
+	EntriesByPrefix(prefix string, afterOwner kernel.OwnerID, afterPath string, limit int) ([]domain.EntryView, error)
 	CountEntriesByObject(owner kernel.OwnerID, objID domain.ObjectID) (int, error)
 	CountEntriesByObjects(owner kernel.OwnerID, objIDs []domain.ObjectID) (map[domain.ObjectID]int, error)
 	MoveEntryRow(owner kernel.OwnerID, src, dst domain.Path, expected domain.EntryToken, expectedFileID domain.FileID, newVersion int64, now time.Time) error
@@ -107,6 +114,9 @@ type Store interface {
 	ListReferencesByBranch(owner kernel.OwnerID, branch kernel.BranchID) ([]domain.FileReference, error)
 	CountActiveRefsByObject(owner kernel.OwnerID, objID domain.ObjectID) (int, error)
 	HasRevokedRefForObject(owner kernel.OwnerID, objID domain.ObjectID) (bool, error)
+	// RevokedObjectIDs returns the subset of objIDs that have at least one
+	// revoked reference row for owner.
+	RevokedObjectIDs(owner kernel.OwnerID, objIDs []domain.ObjectID) (map[domain.ObjectID]bool, error)
 	CheckRefState(owner kernel.OwnerID, refID string, fileID domain.FileID) (found bool, revoked bool, err error)
 	RevokeReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.FileID, now time.Time) error
 	DeleteNodeRefs(owner kernel.OwnerID, branch kernel.BranchID, node kernel.NodeID) ([]domain.ObjectID, error)
@@ -115,10 +125,16 @@ type Store interface {
 	SessionFolder(owner kernel.OwnerID, treeID kernel.TreeID) (domain.SessionFolder, bool, error)
 	UploadTrees(owner kernel.OwnerID, dirs []domain.Path) (map[domain.Path]kernel.TreeID, error)
 	UpsertSessionFolder(f domain.SessionFolder) error
-	MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) error
+	MoveSessionFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) (int, error)
+	DropSessionFolders(owner kernel.OwnerID, dir domain.Path) error
+	DeleteSessionFoldersByTrees(owner kernel.OwnerID, trees []kernel.TreeID) error
+	// PendingEntryObjects returns uncommitted UseEntry objects in Pending state
+	// for owner so callers holding LockOwnerNamespace can expire overlapping ones.
+	PendingEntryObjects(owner kernel.OwnerID) ([]domain.Object, []Version, error)
 
 	BackfillState(name string) (cursor string, completed bool, err error)
 	SaveBackfillState(name, cursor string, completedAt *time.Time) error
+	SaveBackfillStateCAS(name, expectedCursor, nextCursor string, completedAt *time.Time) (advanced bool, err error)
 
 	Apply(ch Changes) error
 }

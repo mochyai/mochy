@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
@@ -32,7 +32,7 @@ func TestNewEmptyBaseUsesSDKDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")}); !errors.Is(err, errStop) {
+	if _, err := c.Generate(context.Background(), []*llm.Message{llm.UserMessage("hi")}); !errors.Is(err, errStop) {
 		t.Fatalf("Generate err = %v, want the transport's error", err)
 	}
 	if want := "https://api.openai.com/v1/chat/completions"; rt.url != want {

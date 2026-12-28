@@ -154,6 +154,6 @@ func perMillion(s string) (float64, bool) {
 	if err != nil || v < 0 || !finite(v*1e6) {
 		return 0, false
 	}
-	r, _ := strconv.ParseFloat(strconv.FormatFloat(v*1e6, 'g', 6, 64), 64)
+	r, _ := strconv.ParseFloat(strconv.FormatFloat(v*1e6, 'g', 6, 64), 64) // formatted finite float always parses
 	return r, true
 }

@@ -338,7 +338,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { AlertCircle, Check, ChevronRight, Trash2 } from '@/shared/icons'
-import AgentAvatar from '@/components/chat/agent/AgentAvatar.vue'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import ThinkingControl from '@/components/chat/agent/ThinkingControl.vue'
 import {
   agentConflictMessage,
@@ -361,6 +361,7 @@ import {
   nameProblem,
   requestOf,
 } from '@/features/settings/agents/agentRules'
+import { useSettingsDraft } from '@/features/settings/useSettingsDraft'
 import SaveBar from '../ui/SaveBar.vue'
 import { confirmAction } from '../ui/confirm'
 import { markCreated } from '../ui/useJustCreated'
@@ -437,33 +438,21 @@ onMounted(async () => {
 
 // --- The form: every field waits for the save bar ---
 const fromAgent = () => draftOf(world.value, agent.value, store.defaultConfig)
-const draft = ref(fromAgent())
-const saved = ref(JSON.stringify(draft.value))
 const baseVersion = ref<number | null>(agent.value?.version ?? null)
 const baseMode = ref<'agent' | 'chat'>(agent.value?.mode ?? 'agent')
-const error = ref('')
-const reset = () => {
-  const current = agent.value
-  draft.value = fromAgent()
-  saved.value = JSON.stringify(draft.value)
-  baseVersion.value = current?.version ?? null
-  baseMode.value = current?.mode ?? 'agent'
-  error.value = ''
-}
-const dirty = computed(() => JSON.stringify(draft.value) !== saved.value)
 // The agent, the defaults or the model list load late, or change elsewhere: the form
 // follows them while nothing is typed. When dirty, baseVersion stays locked so saving
 // against a newer server version triggers 409 conflict instead of overwriting.
-watch(
-  () => [JSON.stringify(fromAgent()), agent.value?.version, agent.value?.mode] as const,
-  () => {
-    if (!dirty.value) reset()
-  }
-)
-watch(draft, () => (error.value = ''), { deep: true })
-// Created or deleted: leaving drops nothing.
-const done = ref(false)
-useUnsavedGuard(() => !done.value && dirty.value)
+const { draft, dirty, error, done, hasUnsavedChanges, reset } = useSettingsDraft({
+  initial: fromAgent,
+  syncWhen: () => [JSON.stringify(fromAgent()), agent.value?.version, agent.value?.mode] as const,
+  onReset: () => {
+    const current = agent.value
+    baseVersion.value = current?.version ?? null
+    baseMode.value = current?.mode ?? 'agent'
+  },
+})
+useUnsavedGuard(() => hasUnsavedChanges.value)
 // 取消 on a new item is the choice to leave: nothing is asked.
 const cancel = () => {
   done.value = true
@@ -586,11 +575,11 @@ const save = async () => {
       markCreated(created.id)
       nav.up()
     } else {
-      if (baseVersion.value === null) {
+      if (baseVersion.value === null || !props.id) {
         error.value = 'Agent 版本信息缺失，请刷新后重试'
         return
       }
-      await editAgent(props.id!, { ...req, version: baseVersion.value, mode: baseMode.value })
+      await editAgent(props.id, { ...req, version: baseVersion.value, mode: baseMode.value })
       reset()
     }
   } catch (err) {
@@ -605,7 +594,8 @@ const save = async () => {
 // --- Delete ---
 const removeError = ref('')
 const remove = async () => {
-  const a = agent.value!
+  const a = agent.value
+  if (!a) return
   const version = a.version
   const ok = await confirmAction({
     title: `删除「${a.name}」？`,

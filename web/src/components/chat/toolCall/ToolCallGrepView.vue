@@ -64,10 +64,11 @@ const resultSummary = computed(() => {
   if (props.isRunning && !props.grep.pattern) return '正在读取搜索条件...'
   if (props.isRunning && !hasResultData.value) return '正在搜索...'
   if (props.grep.noMatches) return '没有找到匹配'
-  // No result data, nothing to summarize: a failed search shows its error instead.
-  if (!hasResultData.value) return ''
+  // No result data, nothing to summarize unless the search truncated before results.
+  if (!hasResultData.value) return props.grep.truncated ? '搜索结果已截断' : ''
   if (props.grep.mode === 'content') {
-    return `${props.grep.numFiles} 个文件中找到 ${props.grep.contentMatches.length} 处匹配项`
+    const totalMatches = Math.max(props.grep.numMatches, props.grep.contentMatches.length)
+    return `${props.grep.numFiles} 个文件中找到 ${totalMatches} 处匹配项`
   }
   if (props.grep.mode === 'count') {
     return `找到 ${props.grep.numFiles} 个文件，${props.grep.numMatches} 次匹配`
@@ -150,6 +151,14 @@ function lineLabel(match: FriendlyGrepContentMatch) {
       <template v-if="modeLabel">
         <span class="text-ink-3">·</span>
         <span>{{ modeLabel }}</span>
+      </template>
+      <template v-if="grep.truncated">
+        <span class="text-ink-3">·</span>
+        <span>结果已截断</span>
+      </template>
+      <template v-else-if="grep.displayLimited">
+        <span class="text-ink-3">·</span>
+        <span>仅展示部分结果</span>
       </template>
     </div>
 

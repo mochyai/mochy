@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, Copy, Loader2, X } from '@/shared/icons'
 import { getRuntimeApiOrigin } from '@/shared/api/base'
-import BaseDialog from '@/components/chat/BaseDialog.vue'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import { fetchDownloadURL } from '@/features/machines/api/machineApi'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
 import { buildInstallCommand, normalizePairingUrl } from '@/features/machines/utils/installCommand'

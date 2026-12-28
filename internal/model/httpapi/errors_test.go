@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -96,5 +97,52 @@ func TestAuthGuards(t *testing.T) {
 		if tt.status >= 400 && f.channels.count()+f.catalog.count() != 0 {
 			t.Errorf("%s: a rejected request reached storage", tt.name)
 		}
+	}
+}
+
+func TestProbeErrorEnvelope(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		err        *domain.ProbeError
+		wantCode   string
+		wantMsg    string
+		wantStatus int
+	}{
+		{
+			name:       "upstream auth with status",
+			err:        &domain.ProbeError{Kind: domain.ProbeAuth, Status: 401},
+			wantCode:   "upstream_auth",
+			wantMsg:    "channel read failed: auth",
+			wantStatus: 401,
+		},
+		{
+			name:       "upstream network without status",
+			err:        &domain.ProbeError{Kind: domain.ProbeNetwork},
+			wantCode:   "upstream_network",
+			wantMsg:    "channel read failed: network",
+			wantStatus: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakes()
+			f.channels.err = tc.err
+			w := do(t, f.handler(), alice, "GET", "/channels", "")
+			if w.Code != http.StatusBadGateway {
+				t.Fatalf("status = %d, want 502", w.Code)
+			}
+			var got struct {
+				Error   string           `json:"error"`
+				Message string           `json:"message"`
+				Kind    domain.ProbeKind `json:"kind"`
+				Status  int              `json:"status"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode %s: %v", w.Body, err)
+			}
+			if got.Error != tc.wantCode || got.Message != tc.wantMsg || got.Kind != tc.err.Kind || got.Status != tc.wantStatus {
+				t.Fatalf("got %+v, want error=%q message=%q kind=%q status=%d", got, tc.wantCode, tc.wantMsg, tc.err.Kind, tc.wantStatus)
+			}
+		})
 	}
 }

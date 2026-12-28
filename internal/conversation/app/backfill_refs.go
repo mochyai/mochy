@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	filesapp "github.com/mochyai/mochy/internal/files/app"
@@ -42,7 +43,13 @@ func NewRefBackfiller(scan BackfillScanFunc, refs *filesapp.RefService) *RefBack
 
 // Run scans remaining nodes from the persisted cursor until complete or ctx ends.
 func (b *RefBackfiller) Run(ctx context.Context) error {
-	if b == nil || b.scan == nil || b.refs == nil {
+	if b == nil {
+		return nil
+	}
+	if b.scan == nil {
+		return errors.New("conversation: backfill scanner is required")
+	}
+	if b.refs == nil {
 		return nil
 	}
 	cursor, completed, err := b.refs.BackfillState(ctx)
@@ -128,16 +135,4 @@ func (b *RefBackfiller) Run(ctx context.Context) error {
 		}
 		scanCursor = nextCursor
 	}
-}
-
-// BackfillRefs runs the historical attachment reference backfill if the
-// underlying viewer supports node scanning and files RefService is configured.
-func (s *Service) BackfillRefs(ctx context.Context) error {
-	sc, ok := s.view.(interface {
-		ScanNodesAfter(ctx context.Context, cursor string, limit int) ([]BackfillNode, string, int, error)
-	})
-	if !ok || s.refs == nil {
-		return nil
-	}
-	return NewRefBackfiller(sc.ScanNodesAfter, s.refs).Run(ctx)
 }

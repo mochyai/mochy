@@ -6,8 +6,7 @@ import (
 	"context"
 	"testing"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 	"github.com/mochyai/mochy/internal/toolrt/toolrttest"
@@ -20,7 +19,7 @@ const sampleGroup = "rt"
 
 type invokable interface {
 	toolrt.Tool
-	einotool.InvokableTool
+	llm.InvokableTool
 }
 
 type plainG struct {
@@ -88,7 +87,7 @@ func TestContract(t *testing.T) {
 func TestGeneralToolsNeedScope(t *testing.T) {
 	t.Parallel()
 	for _, tl := range generalTools(app.GeneralDeps{}) {
-		inv, ok := tl.(einotool.InvokableTool)
+		inv, ok := tl.(llm.InvokableTool)
 		if !ok {
 			continue
 		}

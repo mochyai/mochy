@@ -12,12 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
@@ -125,11 +124,11 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 			repo := newMemRouteRepo()
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
-					Keep: schema.AssistantMessage("prefix", []schema.ToolCall{
-						{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{"p":"a"}`}},
+					Keep: llm.AssistantMessage("prefix", []llm.ToolCall{
+						{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{"p":"a"}`}},
 					}),
-					Remnant: schema.AssistantMessage("", []schema.ToolCall{
-						{Index: ptr(1), ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "Write", Arguments: `{"p":`}},
+					Remnant: llm.AssistantMessage("", []llm.ToolCall{
+						{Index: ptr(1), ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "Write", Arguments: `{"p":`}},
 					}),
 				},
 				NextRoute: &modeldomain.RouteState{
@@ -140,7 +139,7 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 			}
 			h := newHarness(t,
 				turn{
-					raw:       []*schema.Message{schema.AssistantMessage("prefix", nil), callChunk(0, "c0", "Read", `{"p":"a"}`), callChunk(1, "c1", "Write", `{"p":`)},
+					raw:       []*llm.Message{llm.AssistantMessage("prefix", nil), callChunk(0, "c0", "Read", `{"p":"a"}`), callChunk(1, "c1", "Write", `{"p":`)},
 					streamErr: modelFailure{kind: runevent.FailureUnavailable},
 					salvage:   sal,
 				},
@@ -197,8 +196,8 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 		}
 		sal := &modelapp.Salvage{
 			Split: &modelapp.StreamSplit{
-				Keep: schema.AssistantMessage("ok", []schema.ToolCall{
-					{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+				Keep: llm.AssistantMessage("ok", []llm.ToolCall{
+					{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
 				}),
 			},
 			NextRoute: &modeldomain.RouteState{
@@ -209,7 +208,7 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 		}
 		h := newMemHarness(t,
 			turn{
-				raw:       []*schema.Message{schema.AssistantMessage("ok", nil), callChunk(0, "c0", "Read", `{}`)},
+				raw:       []*llm.Message{llm.AssistantMessage("ok", nil), callChunk(0, "c0", "Read", `{}`)},
 				streamErr: modelFailure{kind: runevent.FailureUnavailable},
 				salvage:   sal,
 			},
@@ -245,11 +244,11 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 			}
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
-					Keep: schema.AssistantMessage("partial", []schema.ToolCall{
-						{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+					Keep: llm.AssistantMessage("partial", []llm.ToolCall{
+						{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
 					}),
-					Remnant: schema.AssistantMessage("", []schema.ToolCall{
-						{Index: ptr(1), ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "Write", Arguments: `{"x`}},
+					Remnant: llm.AssistantMessage("", []llm.ToolCall{
+						{Index: ptr(1), ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "Write", Arguments: `{"x`}},
 					}),
 				},
 				NextRoute: &modeldomain.RouteState{
@@ -268,7 +267,7 @@ func TestSalvageInterruptedRetrySwitchAndDeferredStop(t *testing.T) {
 				StopErr: origErr,
 			}
 			h := newHarness(t, turn{
-				raw:       []*schema.Message{schema.AssistantMessage("partial", nil), callChunk(0, "c0", "Read", `{}`), callChunk(1, "c1", "Write", `{"x`)},
+				raw:       []*llm.Message{llm.AssistantMessage("partial", nil), callChunk(0, "c0", "Read", `{}`), callChunk(1, "c1", "Write", `{"x`)},
 				streamErr: origErr,
 				salvage:   sal,
 			})
@@ -314,25 +313,25 @@ func TestSalvageLengthClosingEventsAndValidation(t *testing.T) {
 		t.Parallel()
 		sal := &modelapp.Salvage{
 			Split: &modelapp.StreamSplit{
-				Keep: &schema.Message{
-					Role:             schema.Assistant,
+				Keep: &llm.Message{
+					Role:             llm.Assistant,
 					ReasoningContent: "thought",
 					Content:          "answer",
-					ToolCalls: []schema.ToolCall{
-						{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+					ToolCalls: []llm.ToolCall{
+						{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
 					},
-					ResponseMeta: &schema.ResponseMeta{
+					ResponseMeta: &llm.ResponseMeta{
 						FinishReason: "length",
-						Usage:        &schema.TokenUsage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30},
+						Usage:        &llm.TokenUsage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30},
 					},
 				},
 			},
 		}
 		h := newMemHarness(t,
 			turn{
-				raw: []*schema.Message{
-					{Role: schema.Assistant, ReasoningContent: "thought"},
-					schema.AssistantMessage("answer", nil),
+				raw: []*llm.Message{
+					{Role: llm.Assistant, ReasoningContent: "thought"},
+					llm.AssistantMessage("answer", nil),
 					callChunk(0, "c0", "Read", `{}`),
 					finish("length"),
 				},
@@ -365,14 +364,14 @@ func TestSalvageLengthClosingEventsAndValidation(t *testing.T) {
 		t.Parallel()
 		sal := &modelapp.Salvage{
 			Split: &modelapp.StreamSplit{
-				Keep: schema.AssistantMessage("p", []schema.ToolCall{
-					{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+				Keep: llm.AssistantMessage("p", []llm.ToolCall{
+					{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
 				}),
 			},
 			NextRoute: &modeldomain.RouteState{Run: "r1", Calls: 1},
 		}
 		h := newMemHarness(t, turn{
-			raw:       []*schema.Message{schema.AssistantMessage("p", nil), callChunk(0, "c0", "Read", `{}`)},
+			raw:       []*llm.Message{llm.AssistantMessage("p", nil), callChunk(0, "c0", "Read", `{}`)},
 			streamErr: modelFailure{kind: runevent.FailureUnavailable},
 			salvage:   sal,
 		})
@@ -390,18 +389,18 @@ func TestSalvageConcurrentUserStopFallsBackCleanly(t *testing.T) {
 	repo := newMemRouteRepo()
 	sal := &modelapp.Salvage{
 		Split: &modelapp.StreamSplit{
-			Keep: schema.AssistantMessage("partial", []schema.ToolCall{
-				{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+			Keep: llm.AssistantMessage("partial", []llm.ToolCall{
+				{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
 			}),
-			Remnant: schema.AssistantMessage("tail", []schema.ToolCall{
-				{Index: ptr(1), ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "Write", Arguments: `{"x`}},
+			Remnant: llm.AssistantMessage("tail", []llm.ToolCall{
+				{Index: ptr(1), ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "Write", Arguments: `{"x`}},
 			}),
 		},
 		NextRoute: &modeldomain.RouteState{Run: "r1", Calls: 1},
 	}
 	var h *harness
 	h = newMemHarness(t, turn{
-		raw:       []*schema.Message{schema.AssistantMessage("partial", nil), callChunk(0, "c0", "Read", `{}`), callChunk(1, "c1", "Write", `{"x`)},
+		raw:       []*llm.Message{llm.AssistantMessage("partial", nil), callChunk(0, "c0", "Read", `{}`), callChunk(1, "c1", "Write", `{"x`)},
 		streamErr: modelFailure{kind: runevent.FailureUnavailable},
 		salvage:   sal,
 		pace: func(i int) {
@@ -432,7 +431,7 @@ func TestSalvageConcurrentUserStopFallsBackCleanly(t *testing.T) {
 	nodes := h.mem.Nodes()
 	var assts int
 	for _, n := range nodes {
-		if n.Msg.Role == schema.Assistant {
+		if n.Msg.Role == llm.Assistant {
 			assts++
 			if !n.Meta.Incomplete {
 				t.Fatalf("expected assistant node to be Incomplete")
@@ -457,21 +456,21 @@ func TestSalvageCombinedWithPart1WriteBarrierAndTakeover(t *testing.T) {
 			repo := newMemRouteRepo()
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
-					Keep: schema.AssistantMessage("applying edits", []schema.ToolCall{
-						{Index: ptr(0), ID: "r0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{"file_path":"/a.go"}`}},
-						{Index: ptr(1), ID: "e1", Type: "function", Function: schema.FunctionCall{Name: "Edit", Arguments: `{"file_path":"/a.go"}`}},
-						{Index: ptr(2), ID: "sh2", Type: "function", Function: schema.FunctionCall{Name: "exec_command", Arguments: `{"cmd":"test"}`}},
+					Keep: llm.AssistantMessage("applying edits", []llm.ToolCall{
+						{Index: ptr(0), ID: "r0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{"file_path":"/a.go"}`}},
+						{Index: ptr(1), ID: "e1", Type: "function", Function: llm.FunctionCall{Name: "Edit", Arguments: `{"file_path":"/a.go"}`}},
+						{Index: ptr(2), ID: "sh2", Type: "function", Function: llm.FunctionCall{Name: "exec_command", Arguments: `{"cmd":"test"}`}},
 					}),
-					Remnant: schema.AssistantMessage("", []schema.ToolCall{
-						{Index: ptr(3), ID: "w3", Type: "function", Function: schema.FunctionCall{Name: "Write", Arguments: `{"file_path":`}},
+					Remnant: llm.AssistantMessage("", []llm.ToolCall{
+						{Index: ptr(3), ID: "w3", Type: "function", Function: llm.FunctionCall{Name: "Write", Arguments: `{"file_path":`}},
 					}),
 				},
 				NextRoute: &modeldomain.RouteState{Run: "r1", Calls: 1},
 			}
 			h := newHarness(t,
 				turn{
-					raw: []*schema.Message{
-						schema.AssistantMessage("applying edits", nil),
+					raw: []*llm.Message{
+						llm.AssistantMessage("applying edits", nil),
 						callChunk(0, "r0", "Read", `{"file_path":"/a.go"}`),
 						callChunk(1, "e1", "Edit", `{"file_path":"/a.go"}`),
 						callChunk(2, "sh2", "exec_command", `{"cmd":"test"}`),
@@ -536,19 +535,19 @@ func TestSalvageCombinedWithPart1WriteBarrierAndTakeover(t *testing.T) {
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
-					Keep: schema.AssistantMessage("delegating", []schema.ToolCall{
-						{Index: ptr(0), ID: "r0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{"file_path":"/a.go"}`}},
-						{Index: ptr(1), ID: "a1", Type: "function", Function: schema.FunctionCall{Name: "Agent", Arguments: `{"prompt":"help"}`}},
+					Keep: llm.AssistantMessage("delegating", []llm.ToolCall{
+						{Index: ptr(0), ID: "r0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{"file_path":"/a.go"}`}},
+						{Index: ptr(1), ID: "a1", Type: "function", Function: llm.FunctionCall{Name: "Agent", Arguments: `{"prompt":"help"}`}},
 					}),
-					Remnant: schema.AssistantMessage("", []schema.ToolCall{
-						{Index: ptr(2), ID: "w2", Type: "function", Function: schema.FunctionCall{Name: "Write", Arguments: `{"x`}},
+					Remnant: llm.AssistantMessage("", []llm.ToolCall{
+						{Index: ptr(2), ID: "w2", Type: "function", Function: llm.FunctionCall{Name: "Write", Arguments: `{"x`}},
 					}),
 				},
 			}
 			h := newHarness(t,
 				turn{
-					raw: []*schema.Message{
-						schema.AssistantMessage("delegating", nil),
+					raw: []*llm.Message{
+						llm.AssistantMessage("delegating", nil),
 						callChunk(0, "r0", "Read", `{"file_path":"/a.go"}`),
 						callChunk(1, "a1", "Agent", `{"prompt":"help"}`),
 						callChunk(2, "w2", "Write", `{"x`),
@@ -584,20 +583,20 @@ func TestSalvageCombinedWithPart1WriteBarrierAndTakeover(t *testing.T) {
 		harnessesBoth(t, func(t *testing.T, newHarness harnessFactory) {
 			sal := &modelapp.Salvage{
 				Split: &modelapp.StreamSplit{
-					Keep: schema.AssistantMessage("editing", []schema.ToolCall{
-						{Index: ptr(0), ID: "r0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{"file_path":"/a.go"}`}},
-						{Index: ptr(1), ID: "e1", Type: "function", Function: schema.FunctionCall{Name: "Edit", Arguments: `{"file_path":"/a.go"}`}},
-						{Index: ptr(2), ID: "sh2", Type: "function", Function: schema.FunctionCall{Name: "exec_command", Arguments: `{"cmd":"test"}`}},
+					Keep: llm.AssistantMessage("editing", []llm.ToolCall{
+						{Index: ptr(0), ID: "r0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{"file_path":"/a.go"}`}},
+						{Index: ptr(1), ID: "e1", Type: "function", Function: llm.FunctionCall{Name: "Edit", Arguments: `{"file_path":"/a.go"}`}},
+						{Index: ptr(2), ID: "sh2", Type: "function", Function: llm.FunctionCall{Name: "exec_command", Arguments: `{"cmd":"test"}`}},
 					}),
-					Remnant: schema.AssistantMessage("", []schema.ToolCall{
-						{Index: ptr(3), ID: "w3", Type: "function", Function: schema.FunctionCall{Name: "Write", Arguments: `{"x`}},
+					Remnant: llm.AssistantMessage("", []llm.ToolCall{
+						{Index: ptr(3), ID: "w3", Type: "function", Function: llm.FunctionCall{Name: "Write", Arguments: `{"x`}},
 					}),
 				},
 			}
 			h := newHarness(t,
 				turn{
-					raw: []*schema.Message{
-						schema.AssistantMessage("editing", nil),
+					raw: []*llm.Message{
+						llm.AssistantMessage("editing", nil),
 						callChunk(0, "r0", "Read", `{"file_path":"/a.go"}`),
 						callChunk(1, "e1", "Edit", `{"file_path":"/a.go"}`),
 						callChunk(2, "sh2", "exec_command", `{"cmd":"test"}`),
@@ -711,6 +710,8 @@ func (c *countingAttachments) Stat(ctx context.Context, owner kernel.OwnerID, ke
 	return c.base.Stat(ctx, owner, key)
 }
 
+func (c *countingAttachments) Refs() *filesapp.RefService { return c.base.Refs() }
+
 // closingHeldEvents emits image_content with a structured blob key (and no URL)
 // on both salvage paths: Keep with nil Remnant, and concurrent-stop fallback
 // (where reuseStoredMedia avoids uploading the same image a second time).
@@ -737,13 +738,13 @@ func TestSalvageClosingHeldEventsImages(t *testing.T) {
 	t.Run("Keep with nil Remnant emits keyed image_content", func(t *testing.T) {
 		t.Parallel()
 		keep := imageChunk("drawn")
-		keep.ToolCalls = []schema.ToolCall{
-			{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+		keep.ToolCalls = []llm.ToolCall{
+			{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
 		}
-		keep.ResponseMeta = &schema.ResponseMeta{FinishReason: "length"}
+		keep.ResponseMeta = &llm.ResponseMeta{FinishReason: "length"}
 		sal := &modelapp.Salvage{Split: &modelapp.StreamSplit{Keep: keep}}
 		h := newMemHarness(t,
-			turn{raw: []*schema.Message{imageChunk("drawn"), callChunk(0, "c0", "Read", `{}`), finish("length")}, salvage: sal},
+			turn{raw: []*llm.Message{imageChunk("drawn"), callChunk(0, "c0", "Read", `{}`), finish("length")}, salvage: sal},
 			turn{text: "done", stop: "stop"})
 		h.tool("Read", safeRead, reply("res"))
 		res := h.mustDrive(app.Ended)
@@ -755,7 +756,7 @@ func TestSalvageClosingHeldEventsImages(t *testing.T) {
 		}
 		n := h.mem.Nodes()[1]
 		wantKey := checkImageEvent(t, h, n.ID)
-		imgIdx := slices.IndexFunc(n.Msg.AssistantGenMultiContent, func(p schema.MessageOutputPart) bool { return p.Image != nil })
+		imgIdx := slices.IndexFunc(n.Msg.AssistantGenMultiContent, func(p llm.MessageOutputPart) bool { return p.Image != nil })
 		if imgIdx < 0 {
 			t.Fatalf("committed Keep parts = %+v, want stored image", n.Msg.AssistantGenMultiContent)
 		}
@@ -769,14 +770,14 @@ func TestSalvageClosingHeldEventsImages(t *testing.T) {
 		t.Parallel()
 		repo := newMemRouteRepo()
 		keep := imageChunk("drawn")
-		keep.ToolCalls = []schema.ToolCall{
-			{Index: ptr(0), ID: "c0", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+		keep.ToolCalls = []llm.ToolCall{
+			{Index: ptr(0), ID: "c0", Type: "function", Function: llm.FunctionCall{Name: "Read", Arguments: `{}`}},
 		}
 		sal := &modelapp.Salvage{
 			Split: &modelapp.StreamSplit{
 				Keep: keep,
-				Remnant: schema.AssistantMessage("tail", []schema.ToolCall{
-					{Index: ptr(1), ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "Write", Arguments: `{"x`}},
+				Remnant: llm.AssistantMessage("tail", []llm.ToolCall{
+					{Index: ptr(1), ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "Write", Arguments: `{"x`}},
 				}),
 			},
 			NextRoute: &modeldomain.RouteState{Run: "r1", Calls: 1},
@@ -784,7 +785,7 @@ func TestSalvageClosingHeldEventsImages(t *testing.T) {
 		var h *harness
 		var puts *countingAttachments
 		h = newMemHarness(t, turn{
-			raw:       []*schema.Message{imageChunk("drawn"), callChunk(0, "c0", "Read", `{}`), callChunk(1, "c1", "Write", `{"x`)},
+			raw:       []*llm.Message{imageChunk("drawn"), callChunk(0, "c0", "Read", `{}`), callChunk(1, "c1", "Write", `{"x`)},
 			streamErr: modelFailure{kind: runevent.FailureUnavailable},
 			salvage:   sal,
 			pace: func(i int) {
@@ -818,7 +819,7 @@ func TestSalvageClosingHeldEventsImages(t *testing.T) {
 			t.Fatalf("fallback node should be incomplete: %+v", n.Meta)
 		}
 		wantKey := checkImageEvent(t, h, n.ID)
-		imgIdx := slices.IndexFunc(n.Msg.AssistantGenMultiContent, func(p schema.MessageOutputPart) bool { return p.Image != nil })
+		imgIdx := slices.IndexFunc(n.Msg.AssistantGenMultiContent, func(p llm.MessageOutputPart) bool { return p.Image != nil })
 		if imgIdx < 0 {
 			t.Fatalf("fallback parts = %+v, want stored image", n.Msg.AssistantGenMultiContent)
 		}

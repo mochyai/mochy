@@ -1,7 +1,6 @@
-// Package data stores memory's switch, v2 lightweight state tables, optional
-// BLOB vectors, and Release 1 legacy compatibility queries on the store seam,
-// publishing the account-pref-changed Hint with each switch change. Its SQL is
-// written once and runs unchanged on both engines; only the migrations differ.
+// Package data stores memory's settings, cursors, card stats, garden
+// scheduling state, reset sweep/victim ledgers, and desktop summary-publish
+// metadata, plus the SpaceTree and LocalTree adapters implementing FileTree.
 package data
 
 import (
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	actdomain "github.com/mochyai/mochy/internal/activity/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
 	"github.com/mochyai/mochy/internal/store"
@@ -36,11 +34,11 @@ func sub(dir string) fs.FS {
 const HintTopic = "memory"
 
 func publish(h store.Hints, tx store.Tx, o kernel.OwnerID) error {
-	b, err := actdomain.PrefHint{Owner: o, Topic: HintTopic}.Encode()
+	b, err := kernel.PrefHint{Owner: o, Topic: HintTopic}.Encode()
 	if err != nil {
 		return err
 	}
-	if err := h.Publish(tx, actdomain.PrefTopic, b); err != nil {
+	if err := h.Publish(tx, kernel.PrefTopic, b); err != nil {
 		return fmt.Errorf("memory: publish pref hint: %w", err)
 	}
 	return nil
@@ -53,6 +51,7 @@ func Binder(db store.DB) app.Binder {
 		return app.Repos{
 			Settings: settings{tx: tx, hints: db.Hints()},
 			State:    state{tx: tx, engine: db.Engine()},
+			Threads:  threads{tx: tx},
 			V2:       NewV2Store(tx, db.Engine()),
 		}
 	}

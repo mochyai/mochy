@@ -1,4 +1,22 @@
-import type { FriendlyEditItem, FriendlyEditLine } from '../toolCallFriendly'
+export interface FriendlyEditLine {
+  id: string
+  lineNumber: string
+  text: string
+}
+
+export interface FriendlyEditItem {
+  id: string
+  index: number
+  startLine: number
+  oldString: string
+  newString: string
+  oldLines: FriendlyEditLine[]
+  newLines: FriendlyEditLine[]
+  oldPreview: string
+  newPreview: string
+  summary: string
+  replaceAll: boolean
+}
 
 export interface InlineSegment {
   text: string

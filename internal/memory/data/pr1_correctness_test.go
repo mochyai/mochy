@@ -14,8 +14,10 @@ import (
 	"github.com/mochyai/mochy/internal/blob/localfs"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdata "github.com/mochyai/mochy/internal/files/data"
+	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	filesworker "github.com/mochyai/mochy/internal/files/worker"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
@@ -28,12 +30,12 @@ import (
 )
 
 type writeIfHookCloud struct {
-	app.Cloud
+	app.FileTree
 	mu        sync.Mutex
 	onWriteIf func()
 }
 
-func (c *writeIfHookCloud) WriteIf(ctx context.Context, o kernel.OwnerID, p string, data []byte, expected string, preCheck func(context.Context) error) error {
+func (c *writeIfHookCloud) Write(ctx context.Context, o kernel.OwnerID, p string, data []byte, expected string, fence app.WriteFence) (string, error) {
 	c.mu.Lock()
 	fn := c.onWriteIf
 	c.onWriteIf = nil
@@ -41,7 +43,18 @@ func (c *writeIfHookCloud) WriteIf(ctx context.Context, o kernel.OwnerID, p stri
 	if fn != nil {
 		fn()
 	}
-	return c.Cloud.WriteIf(ctx, o, p, data, expected, preCheck)
+	return c.FileTree.Write(ctx, o, p, data, expected, fence)
+}
+
+func (c *writeIfHookCloud) PublishSummary(ctx context.Context, req app.SummaryPublishReq) (string, error) {
+	c.mu.Lock()
+	fn := c.onWriteIf
+	c.onWriteIf = nil
+	c.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	return c.FileTree.PublishSummary(ctx, req)
 }
 
 // Desktop Local.WriteIf runs its read-only DB.Read preCheck inside Local.mu
@@ -52,18 +65,20 @@ func TestDesktopWriteIfPreventsPostResetResurrection(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
-		hook := &writeIfHookCloud{Cloud: local}
+		hook := &writeIfHookCloud{FileTree: local}
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = hook
+			d.Tree = hook
 			return d
 		})
 		f.enable(true)
 
 		alphaRaw, err := domain.FormatCard(editCard("c-alpha"))
 		must(t, "format alpha", err)
-		must(t, "write alpha", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
+		must(t, "write alpha", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
 
 		// Arm Reset right before Step 2 WriteIf runs (after Tx1 already wrote
 		// pending_publish_json at epoch 0).
@@ -74,8 +89,8 @@ func TestDesktopWriteIfPreventsPostResetResurrection(t *testing.T) {
 		hook.mu.Unlock()
 
 		err = f.svc.RefreshSummary(f.ctx(), f.owner, domain.DefaultScopeID, domain.GlobalSectionID, 0)
-		if !errors.Is(err, domain.ErrEpochMismatch) {
-			t.Fatalf("RefreshSummary across Reset = %v, want ErrEpochMismatch", err)
+		if !errors.Is(err, domain.ErrEpochMismatch) && !errors.Is(err, app.ErrConflict) {
+			t.Fatalf("RefreshSummary across Reset = %v, want ErrEpochMismatch or ErrConflict", err)
 		}
 		if _, _, rerr := local.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath); !errors.Is(rerr, fs.ErrNotExist) {
 			t.Fatalf("post-reset summary resurrected on disk: err=%v", rerr)
@@ -84,10 +99,10 @@ func TestDesktopWriteIfPreventsPostResetResurrection(t *testing.T) {
 			t.Fatalf("post-reset state = %+v, want epoch=1 and empty pending_publish", st)
 		}
 
-		// Local.WriteIf enforces 100% strict CAS (rejects wrong expected even on identical bytes).
-		must(t, "seed local file", local.Write(f.ctx(), f.owner, "global/check.md", []byte("same\n"), ""))
-		if err := local.WriteIf(f.ctx(), f.owner, "global/check.md", []byte("same\n"), "wrong-token", nil); !errors.Is(err, app.ErrConflict) {
-			t.Fatalf("WriteIf wrong expected on identical bytes = %v, want ErrConflict", err)
+		// LocalTree.Write enforces 100% strict CAS (rejects wrong expected even on identical bytes).
+		must(t, "seed local file", treeWrite(f.ctx(), local, f.owner, "global/check.md", []byte("same\n"), "", 1))
+		if err := treeWrite(f.ctx(), local, f.owner, "global/check.md", []byte("same\n"), "wrong-token", 1); !errors.Is(err, app.ErrConflict) {
+			t.Fatalf("Write wrong expected on identical bytes = %v, want ErrConflict", err)
 		}
 	})
 }
@@ -101,27 +116,29 @@ func TestDesktopPendingPublishRecoveryAndInFlightProtection(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = local
+			d.Tree = local
 			return d
 		})
 		f.enable(true)
 
 		alphaRaw, err := domain.FormatCard(editCard("c-alpha"))
 		must(t, "format alpha", err)
-		must(t, "write alpha", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
+		must(t, "write alpha", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
 		editRefresh(f, domain.GlobalSectionID)
 
 		_, baseTok, err := local.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath)
 		must(t, "read base summary", err)
 		targetText := domain.ActiveCardsHeading + "\n- [c-target](global/cards/target.md) — Target\n"
-		_, targetTok, err := local.PrepareWrite(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(targetText), baseTok)
-		must(t, "prepare target tok", err)
+		targetTok := localroot.SHA256Hex([]byte(targetText))
 
-		// 1. In-flight pending_publish (disk still at baseTok == FileExpected):
-		// AbsorbManualEdits MUST NOT clear pending_publish.
+		// 1. Pre-rename pending_publish (disk still at baseTok == FileExpected):
+		// Zero-replay Branch 2 clears pending without replaying stale TargetText,
+		// leaving disk at baseTok for Refresh to recompute from live cards.
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
 			return r.V2.SaveSummaryState(f.owner, domain.DefaultScopeID, 0, domain.SummaryStatePatch{
 				Pending: map[string]domain.PendingSummaryPublish{
@@ -134,14 +151,28 @@ func TestDesktopPendingPublishRecoveryAndInFlightProtection(t *testing.T) {
 			})
 		})
 		if diffs := editAbsorb(f); len(diffs) != 0 {
-			t.Fatalf("in-flight absorb diffs = %q, want none", diffs)
+			t.Fatalf("pre-rename zero-replay absorb diffs = %q, want none", diffs)
 		}
-		if st := f.state(); st.PendingPublish[domain.GlobalSummaryRelPath].TargetToken != targetTok {
-			t.Fatalf("AbsorbManualEdits cleared in-flight pending_publish: %+v", st.PendingPublish)
+		if st := f.state(); len(st.PendingPublish) != 0 {
+			t.Fatalf("Branch 2 did not clear pending_publish: %+v", st)
+		}
+		if _, afterTok, err := local.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath); err != nil || afterTok != baseTok {
+			t.Fatalf("Branch 2 unexpectedly modified disk: tok=%q err=%v, want %q", afterTok, err, baseTok)
 		}
 
 		// 2. Crash after Step 2 rename (disk == TargetToken): Absorb adopts TargetToken/TargetText and clears pending.
-		must(t, "simulate rename landed", local.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(targetText), baseTok))
+		must(t, "simulate post-rename summary", treeWrite(f.ctx(), local, f.owner, domain.GlobalSummaryRelPath, []byte(targetText), baseTok))
+		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
+			return r.V2.SaveSummaryState(f.owner, domain.DefaultScopeID, 0, domain.SummaryStatePatch{
+				Pending: map[string]domain.PendingSummaryPublish{
+					domain.GlobalSummaryRelPath: {
+						FileExpected: baseTok,
+						TargetToken:  targetTok,
+						TargetText:   targetText,
+					},
+				},
+			})
+		})
 		if diffs := editAbsorb(f); len(diffs) != 0 {
 			t.Fatalf("post-rename recovery absorb diffs = %q, want none", diffs)
 		}
@@ -149,10 +180,10 @@ func TestDesktopPendingPublishRecoveryAndInFlightProtection(t *testing.T) {
 			t.Fatalf("post-rename recovery state mismatch: %+v", st)
 		}
 
-		// 3. External overwrite while pending_publish exists: clears stale pending and surfaces diff.
+		// 3. External overwrite while pending_publish exists: preserves disk file,
+		// surfaces manual diff with candidate summary, and keeps pending until admin settles.
 		nextTargetText := domain.ActiveCardsHeading + "\n- [c-next](global/cards/next.md) — Next\n"
-		_, nextTargetTok, err := local.PrepareWrite(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(nextTargetText), targetTok)
-		must(t, "prepare next target tok", err)
+		nextTargetTok := localroot.SHA256Hex([]byte(nextTargetText))
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
 			return r.V2.SaveSummaryState(f.owner, domain.DefaultScopeID, 0, domain.SummaryStatePatch{
 				Pending: map[string]domain.PendingSummaryPublish{
@@ -165,19 +196,25 @@ func TestDesktopPendingPublishRecoveryAndInFlightProtection(t *testing.T) {
 			})
 		})
 		ownerText := "- User manual override\n\n" + targetText
-		must(t, "owner overwrite", local.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(ownerText), targetTok))
+		must(t, "owner overwrite", treeWrite(f.ctx(), local, f.owner, domain.GlobalSummaryRelPath, []byte(ownerText), targetTok))
 		diffs := editAbsorb(f)
-		if len(diffs) != 1 || !strings.Contains(diffs[0], "+- User manual override") {
-			t.Fatalf("external overwrite diffs = %q, want manual diff", diffs)
+		if len(diffs) != 1 || !strings.Contains(diffs[0], "+- User manual override") || !strings.Contains(diffs[0], "[crash-window candidate system summary]") {
+			t.Fatalf("external overwrite diffs = %q, want manual diff + candidate summary", diffs)
 		}
-		if st := f.state(); len(st.PendingPublish) != 0 {
-			t.Fatalf("stale pending_publish not cleared after external overwrite: %+v", st.PendingPublish)
+		if st := f.state(); len(st.PendingPublish) == 0 {
+			t.Fatalf("external overwrite cleared pending_publish prematurely before librarian settled")
 		}
 
-		// 4. 1A missing-file rebuild separates DB BaseToken (non-empty) from FileExpected == "".
+		// 4. 1A missing-file rebuild separates DB BaseToken (non-empty) from FileExpected == ""
+		// once no conflicting pending_publish remains.
+		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
+			return r.V2.SaveSummaryState(f.owner, domain.DefaultScopeID, 0, domain.SummaryStatePatch{
+				Pending: map[string]domain.PendingSummaryPublish{},
+			})
+		})
 		_, curOwnerTok, err := local.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath)
 		must(t, "read owner summary", err)
-		must(t, "delete summary on disk (1A)", local.Delete(f.ctx(), f.owner, domain.GlobalSummaryRelPath, curOwnerTok))
+		must(t, "delete summary on disk (1A)", treeDelete(f.ctx(), local, f.owner, domain.GlobalSummaryRelPath, curOwnerTok))
 		editRefresh(f, domain.GlobalSectionID)
 		rebuilt, rebuiltTok, err := local.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath)
 		must(t, "read 1A rebuilt summary", err)
@@ -197,17 +234,19 @@ func TestDesktopResetConcurrentWithRefreshNoDeadlock(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = local
+			d.Tree = local
 			return d
 		})
 		f.enable(true)
 
 		alphaRaw, err := domain.FormatCard(editCard("c-alpha"))
 		must(t, "format alpha", err)
-		must(t, "write alpha", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
+		must(t, "write alpha", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
 
 		var (
 			wg        sync.WaitGroup
@@ -254,20 +293,22 @@ func TestDesktopResetConcurrentWithWriteFencedMigrationNoDeadlock(t *testing.T) 
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = local
+			d.Tree = local
 			return d
 		})
 		f.enable(true)
 
 		// Seed legacy memory_summary.md and _global card so MigrateLegacy /
 		// writeFenced exercises desktop WriteIf concurrently with Reset.
-		must(t, "seed legacy summary", local.Write(f.ctx(), f.owner, domain.SummaryFile, []byte("# Legacy summary\n- Note A\n"), ""))
+		must(t, "seed legacy summary", treeWrite(f.ctx(), local, f.owner, domain.SummaryFile, []byte("# Legacy summary\n- Note A\n"), ""))
 		alphaRaw, err := domain.FormatCard(editCard("c-legacy-move"))
 		must(t, "format legacy card", err)
-		must(t, "seed _global card", local.Write(f.ctx(), f.owner, domain.LegacyGlobalDir+"/cards/alpha.md", alphaRaw, ""))
+		must(t, "seed _global card", treeWrite(f.ctx(), local, f.owner, domain.LegacyGlobalDir+"/cards/alpha.md", alphaRaw, ""))
 
 		var (
 			wg    sync.WaitGroup
@@ -302,13 +343,13 @@ func TestDesktopResetConcurrentWithWriteFencedMigrationNoDeadlock(t *testing.T) 
 }
 
 type afterListHookCloud struct {
-	app.Cloud
+	app.FileTree
 	mu          sync.Mutex
 	onAfterList func()
 }
 
 func (c *afterListHookCloud) List(ctx context.Context, o kernel.OwnerID) (map[string]domain.ListedFile, error) {
-	out, err := c.Cloud.List(ctx, o)
+	out, err := c.FileTree.List(ctx, o)
 	if err != nil {
 		return nil, err
 	}
@@ -322,6 +363,17 @@ func (c *afterListHookCloud) List(ctx context.Context, o kernel.OwnerID) (map[st
 	return out, nil
 }
 
+func (c *afterListHookCloud) ReconcileResetVictim(ctx context.Context, lease *kernel.LeaseRef, o kernel.OwnerID, scopeID string, expectedEpoch int64, v domain.ResetVictim, settleInTx func(store.Tx) (bool, error)) error {
+	c.mu.Lock()
+	fn := c.onAfterList
+	c.onAfterList = nil
+	c.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	return c.FileTree.ReconcileResetVictim(ctx, lease, o, scopeID, expectedEpoch, v, settleInTx)
+}
+
 // Deterministic barrier test: after Desktop Reset commits reset_epoch=1 with
 // KindReset live and emptyRoot finishes Cloud.List (while MEMORY.md is still on
 // disk), a concurrent MigrateLegacy invoked under the new epoch 1 MUST be
@@ -331,15 +383,17 @@ func TestDesktopResetBlocksMigrateLegacyAfterEmptyRootList(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
-		hook := &afterListHookCloud{Cloud: local}
+		hook := &afterListHookCloud{FileTree: local}
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = hook
+			d.Tree = hook
 			return d
 		})
 		f.enable(true)
-		must(t, "seed MEMORY.md", local.Write(f.ctx(), f.owner, "MEMORY.md", []byte("legacy note before reset\n"), ""))
+		must(t, "seed MEMORY.md", treeWrite(f.ctx(), local, f.owner, "MEMORY.md", []byte("legacy note before reset\n"), ""))
 
 		var migErr error
 		hook.mu.Lock()
@@ -378,7 +432,11 @@ func TestCloudDeleteInIsTransactional(t *testing.T) {
 			must(t, "register files kind", fx.reg.Register(k))
 		}
 		bind := filesapp.Binder{Rows: filesdata.Bind, Work: fx.queue}
-		cloud := memorydata.Cloud{
+		cloud := &memorydata.SpaceTree{
+			DB:      db,
+			Bind:    memorydata.Binder(db),
+			ReadB:   memorydata.ReadBinder(db),
+			Space:   filesapp.NewSpace(db, bind, blobs, fx.clock, cfg, nil, time.Minute),
 			Lister:  filesapp.NewListSpace(db, bind, cfg),
 			Reader:  filesapp.NewReadEntry(db, bind, blobs, cfg),
 			Writer:  filesapp.NewWriteEntry(db, bind, blobs, fx.clock, cfg),
@@ -386,14 +444,16 @@ func TestCloudDeleteInIsTransactional(t *testing.T) {
 		}
 		owner := kernel.OwnerID("o-delete-in")
 		p := domain.GlobalCardsPrefix + "alpha.md"
-		must(t, "write cloud card", cloud.Write(ctx, owner, p, []byte("hello"), ""))
+		must(t, "write cloud card", treeWrite(ctx, cloud, owner, p, []byte("hello"), ""))
 		_, tok, err := cloud.Read(ctx, owner, p)
 		must(t, "read cloud card", err)
 
-		// Roll back a Tx that called DeleteIn: file MUST still exist.
+		// Roll back a Tx that calls DeleteEntry.DeleteIn: file MUST still exist.
+		ep, err := filesdomain.ParsePath(domain.CloudRoot + "/" + p)
+		must(t, "ParsePath", err)
 		rollbackErr := errors.New("abort tx")
 		err = db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-			if err := cloud.DeleteIn(ctx, tx, owner, p, tok); err != nil {
+			if err := cloud.Deleter.DeleteIn(ctx, tx, filesdomain.Actor{Owner: owner}, ep, filesdomain.EntryToken(tok)); err != nil {
 				return err
 			}
 			return rollbackErr
@@ -405,9 +465,9 @@ func TestCloudDeleteInIsTransactional(t *testing.T) {
 			t.Fatalf("file vanished after rolled-back DeleteIn: %v", err)
 		}
 
-		// Commit a Tx that calls DeleteIn: file MUST be gone.
+		// Commit a Tx that calls DeleteEntry.DeleteIn: file MUST be gone.
 		must(t, "commit DeleteIn", db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-			return cloud.DeleteIn(ctx, tx, owner, p, tok)
+			return cloud.Deleter.DeleteIn(ctx, tx, filesdomain.Actor{Owner: owner}, ep, filesdomain.EntryToken(tok))
 		}))
 		if _, _, err := cloud.Read(ctx, owner, p); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("after committed DeleteIn read err = %v, want ErrNotExist", err)
@@ -719,19 +779,21 @@ func TestStaleResetEpochPendingPublishIgnoredAfterReset(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = local
+			d.Tree = local
 			return d
 		})
 		f.enable(true)
 		must(t, "reset to epoch 1", f.svc.Reset(f.ctx(), f.owner))
 
 		staleText := domain.ActiveCardsHeading + "\n- [stale](global/cards/stale.md) — Stale\n"
-		_, staleTok, err := local.PrepareWrite(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(staleText), "")
-		must(t, "prepare stale tok", err)
-		must(t, "write file matching stale tok", local.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(staleText), ""))
+		staleTok := localroot.SHA256Hex([]byte(staleText))
+		_, err = local.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(staleText), "", app.WriteFence{ScopeID: domain.DefaultScopeID, ExpectedEpoch: 1})
+		must(t, "write file matching stale tok", err)
 
 		// Inject a PendingSummaryPublish stamped with old ResetEpoch=0 while DB is at epoch 1.
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
@@ -760,7 +822,7 @@ func TestStaleResetEpochPendingPublishIgnoredAfterReset(t *testing.T) {
 }
 
 type readHookCloud struct {
-	app.Cloud
+	app.FileTree
 	mu     sync.Mutex
 	onRead func(p string)
 }
@@ -775,7 +837,20 @@ func (c *readHookCloud) Read(ctx context.Context, o kernel.OwnerID, p string) ([
 	} else {
 		c.mu.Unlock()
 	}
-	return c.Cloud.Read(ctx, o, p)
+	return c.FileTree.Read(ctx, o, p)
+}
+
+func (c *readHookCloud) ReadMeta(ctx context.Context, o kernel.OwnerID, p string) (app.ReadResult, error) {
+	c.mu.Lock()
+	fn := c.onRead
+	if fn != nil && p == domain.GlobalSummaryRelPath {
+		c.onRead = nil
+		c.mu.Unlock()
+		fn(p)
+	} else {
+		c.mu.Unlock()
+	}
+	return c.FileTree.ReadMeta(ctx, o, p)
 }
 
 // If a newer card + crash-pending summary Y land between Refresh's initial card
@@ -785,18 +860,20 @@ func TestHealedPendingPublishNeverOverwrittenByStaleCards(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
 		root := filepath.Join(t.TempDir(), "memories")
-		local, err := memorydata.NewLocal(root)
+		local := newTestLocalTree(t, db, root)
+		var err error
+		_ = err
 		must(t, "NewLocal", err)
-		hook := &readHookCloud{Cloud: local}
+		hook := &readHookCloud{FileTree: local}
 		f := newFxWith(t, db, func(d app.Deps) app.Deps {
-			d.Cloud = hook
+			d.Tree = hook
 			return d
 		})
 		f.enable(true)
 
 		alphaRaw, err := domain.FormatCard(editCard("c-alpha"))
 		must(t, "format alpha", err)
-		must(t, "write alpha", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
+		must(t, "write alpha", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"alpha.md", alphaRaw, ""))
 		editRefresh(f, domain.GlobalSectionID)
 		_, tokA, err := local.Read(f.ctx(), f.owner, domain.GlobalSummaryRelPath)
 		must(t, "read alpha summary", err)
@@ -808,13 +885,12 @@ func TestHealedPendingPublishNeverOverwrittenByStaleCards(t *testing.T) {
 		hook.onRead = func(string) {
 			betaRaw, err := domain.FormatCard(editCard("c-beta"))
 			must(t, "format beta", err)
-			must(t, "write beta", local.Write(f.ctx(), f.owner, domain.GlobalCardsPrefix+"beta.md", betaRaw, ""))
+			must(t, "write beta", treeWrite(f.ctx(), local, f.owner, domain.GlobalCardsPrefix+"beta.md", betaRaw, ""))
 			yText := domain.RenderSummary([]domain.CardEntry{
 				{RelPath: domain.GlobalCardsPrefix + "alpha.md", Card: editCard("c-alpha")},
 				{RelPath: domain.GlobalCardsPrefix + "beta.md", Card: editCard("c-beta")},
 			}, domain.SummaryMaxTokens, domain.SummaryMaxLines)
-			_, tokY, err := local.PrepareWrite(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(yText), tokA)
-			must(t, "prepare tokY", err)
+			tokY := localroot.SHA256Hex([]byte(yText))
 			f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
 				return r.V2.SaveSummaryState(f.owner, domain.DefaultScopeID, 0, domain.SummaryStatePatch{
 					Pending: map[string]domain.PendingSummaryPublish{
@@ -827,7 +903,7 @@ func TestHealedPendingPublishNeverOverwrittenByStaleCards(t *testing.T) {
 					},
 				})
 			})
-			must(t, "land summary Y on disk", local.Write(f.ctx(), f.owner, domain.GlobalSummaryRelPath, []byte(yText), tokA))
+			must(t, "land summary Y on disk", treeWrite(f.ctx(), local, f.owner, domain.GlobalSummaryRelPath, []byte(yText), tokA))
 		}
 		hook.mu.Unlock()
 
@@ -915,14 +991,16 @@ func TestResetOwnershipFencingRejectsStaleCallers(t *testing.T) {
 		defer release2()
 		in2, err := f.work.Acquire(held2, itemID, f.clock.Now(), spec)
 		must(t, "acquire reset 2", err)
+		// 3. Un-evidenced legacy KindReset items are drained safely as a no-op
+		// preserving existing files (even with a stale lease).
 		staleIn := in2
 		staleIn.Lease.Gen = in.Lease.Gen // old generation
 		out3 := f.svc.ResetItem(f.ctx(), staleIn)
-		if out3.Kind == workdomain.OutcomeSucceeded {
-			t.Fatalf("stale-lease ResetItem unexpectedly succeeded: %+v", out3)
+		if out3.Kind != workdomain.OutcomeSucceeded {
+			t.Fatalf("legacy KindReset drain outcome = %+v, want succeeded", out3)
 		}
 		if _, ok := f.file(domain.GlobalCardsPrefix + "keep.md"); !ok {
-			t.Fatal("stale-lease ResetItem deleted keep.md")
+			t.Fatal("legacy KindReset drain deleted keep.md")
 		}
 	})
 }

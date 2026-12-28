@@ -11,8 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-	"google.golang.org/genai"
+	"github.com/mochyai/mochy/internal/llm"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -24,8 +23,8 @@ const skipSignature = "c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
-func readCall(id, args string) schema.ToolCall {
-	return schema.ToolCall{ID: id, Function: schema.FunctionCall{Name: "Read", Arguments: args}}
+func readCall(id, args string) llm.ToolCall {
+	return llm.ToolCall{ID: id, Function: llm.FunctionCall{Name: "Read", Arguments: args}}
 }
 
 // geminiCall is a reply part calling name with args, signed with sig ("" none).
@@ -60,10 +59,10 @@ func modelTurns(t *testing.T, n *native, i int) [][]map[string]any {
 	return out
 }
 
-func results(reply *schema.Message, texts ...string) []*schema.Message {
-	var out []*schema.Message
+func results(reply *llm.Message, texts ...string) []*llm.Message {
+	var out []*llm.Message
 	for i, tc := range reply.ToolCalls {
-		out = append(out, &schema.Message{Role: schema.Tool, ToolCallID: tc.ID, ToolName: tc.Function.Name, Content: texts[i]})
+		out = append(out, &llm.Message{Role: llm.Tool, ToolCallID: tc.ID, ToolName: tc.Function.Name, Content: texts[i]})
 	}
 	return out
 }
@@ -79,35 +78,35 @@ func TestGeminiPartSignaturesReplayed(t *testing.T) {
 	cfg := geminiCfg("gemini-3.8-flash", "", false)
 	cfg.Origin = origin
 	img := "aGVsbG8="
-	mark := func(m *schema.Message) *schema.Message { m.Extra["mochy.origin"] = origin; return m }
+	mark := func(m *llm.Message) *llm.Message { m.Extra["mochy.origin"] = origin; return m }
 	for _, tt := range []struct {
 		name  string
-		reply *schema.Message
+		reply *llm.Message
 		want  []string // each model part's signature, "" none
 	}{
-		{"reasoning skipped, a text put first", mark(&schema.Message{Role: schema.Assistant,
+		{"reasoning skipped, a text put first", mark(&llm.Message{Role: llm.Assistant,
 			Extra: map[string]any{"gemini_part_signatures": [][]byte{[]byte("p1"), []byte("p2")}},
-			AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeText, Text: "pre"},
-				{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "r"}},
-				{Type: schema.ChatMessagePartTypeText, Text: "cap"},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageOutputImage{MessagePartCommon: schema.MessagePartCommon{
+			AssistantGenMultiContent: []llm.MessageOutputPart{{Type: llm.ChatMessagePartTypeText, Text: "pre"},
+				{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "r"}},
+				{Type: llm.ChatMessagePartTypeText, Text: "cap"},
+				{Type: llm.ChatMessagePartTypeImageURL, Image: &llm.MessageOutputImage{MessagePartCommon: llm.MessagePartCommon{
 					Base64Data: &img, MIMEType: "image/png"}}}}}), []string{"", "p1", "p2"}},
-		{"neither a part's nor a call's own Extra is read", mark(&schema.Message{Role: schema.Assistant,
+		{"neither a part's nor a call's own Extra is read", mark(&llm.Message{Role: llm.Assistant,
 			Extra: map[string]any{"gemini_part_signatures": [][]byte{nil, []byte("p2")}},
-			AssistantGenMultiContent: []schema.MessageOutputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: "a", Extra: map[string]any{"gemini_thought_signature": []byte("own")}},
-				{Type: schema.ChatMessagePartTypeText, Text: "b"}},
-			ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "a", Arguments: "{}"},
+			AssistantGenMultiContent: []llm.MessageOutputPart{
+				{Type: llm.ChatMessagePartTypeText, Text: "a", Extra: map[string]any{"gemini_thought_signature": []byte("own")}},
+				{Type: llm.ChatMessagePartTypeText, Text: "b"}},
+			ToolCalls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "a", Arguments: "{}"},
 				Extra: map[string]any{"gemini_thought_signature": []byte("call")}}}}), []string{"", "p2", "skip_thought_signature_validator"}},
-		{"flattened, several signatures", mark(&schema.Message{Role: schema.Assistant, Content: "t",
+		{"flattened, several signatures", mark(&llm.Message{Role: llm.Assistant, Content: "t",
 			Extra: map[string]any{"gemini_part_signatures": [][]byte{[]byte("p1"), nil, []byte("p3"), nil}}}), []string{"p3"}},
-		{"flattened, the message's own", mark(&schema.Message{Role: schema.Assistant, Content: "t",
+		{"flattened, the message's own", mark(&llm.Message{Role: llm.Assistant, Content: "t",
 			Extra: map[string]any{"gemini_thought_signature": []byte("m")}}), []string{"m"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			n := newNative(t, geminiJSON(geminiOK))
-			if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, []*schema.Message{schema.UserMessage("a"), tt.reply,
-				schema.UserMessage("b")}); err != nil {
+			if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, []*llm.Message{llm.UserMessage("a"), tt.reply,
+				llm.UserMessage("b")}); err != nil {
 				t.Fatal(err)
 			}
 			parts := modelTurns(t, n, 0)[0]
@@ -127,10 +126,10 @@ func TestGeminiPartSignaturesReplayed(t *testing.T) {
 	}
 	// Flattened with calls: the text goes unsigned, the calls carry theirs.
 	n := newNative(t, geminiJSON(geminiOK))
-	reply := mark(&schema.Message{Role: schema.Assistant, Content: "t", Extra: map[string]any{
+	reply := mark(&llm.Message{Role: llm.Assistant, Content: "t", Extra: map[string]any{
 		"gemini_part_signatures": [][]byte{[]byte("p1")}, "gemini_call_signatures": map[string][]byte{"c1": []byte("c")}},
-		ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "a", Arguments: "{}"}}}})
-	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append([]*schema.Message{schema.UserMessage("a"), reply},
+		ToolCalls: []llm.ToolCall{{ID: "c1", Function: llm.FunctionCall{Name: "a", Arguments: "{}"}}}})
+	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append([]*llm.Message{llm.UserMessage("a"), reply},
 		results(reply, "A")...)); err != nil {
 		t.Fatal(err)
 	}
@@ -184,8 +183,8 @@ func TestGeminiSignaturesFollowTheirOrigin(t *testing.T) {
 	} {
 		n := newNative(t, geminiJSON(geminiOK))
 		tt.extra["gemini_call_signatures"] = map[string][]byte{"c1": []byte("s")}
-		reply := &schema.Message{Role: schema.Assistant, Extra: tt.extra,
-			ToolCalls: []schema.ToolCall{readCall("c1", `{}`)}}
+		reply := &llm.Message{Role: llm.Assistant, Extra: tt.extra,
+			ToolCalls: []llm.ToolCall{readCall("c1", `{}`)}}
 		if _, err := call(t, n.attempt(domain.FormatGoogle, cfgA), false, append(append(hi(), reply), results(reply, "A")...)); err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +223,7 @@ func TestGeminiSignedCallSurvivesABrokenStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var frames []*schema.Message
+	var frames []*llm.Message
 	for {
 		f, err := sr.Recv()
 		if err != nil {
@@ -235,7 +234,7 @@ func TestGeminiSignedCallSurvivesABrokenStream(t *testing.T) {
 		}
 		frames = append(frames, f)
 	}
-	partial, err := schema.ConcatMessages(frames)
+	partial, err := llm.ConcatMessages(frames)
 	if err != nil || len(partial.ToolCalls) != 1 {
 		t.Fatalf("partial %+v err %v", partial, err)
 	}
@@ -264,8 +263,8 @@ func TestGeminiImageReplySignaturesBothWays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flat := storedAgain(t, &schema.Message{Role: got.Role, Content: got.Content, Extra: got.Extra})
-	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), flat, schema.UserMessage("bluer"))); err != nil {
+	flat := storedAgain(t, &llm.Message{Role: got.Role, Content: got.Content, Extra: got.Extra})
+	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), flat, llm.UserMessage("bluer"))); err != nil {
 		t.Fatal(err)
 	}
 	parts := modelTurns(t, n, 1)[0]
@@ -275,8 +274,8 @@ func TestGeminiImageReplySignaturesBothWays(t *testing.T) {
 	if !bytes.Contains(n.requests()[1].Raw, []byte(`"thoughtSignature":"`+b64("si")+`"`)) {
 		t.Fatalf("raw %s", n.requests()[1].Raw)
 	}
-	kept := &schema.Message{Role: got.Role, AssistantGenMultiContent: got.AssistantGenMultiContent, Extra: got.Extra}
-	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), kept, schema.UserMessage("bluer"))); err != nil {
+	kept := &llm.Message{Role: got.Role, AssistantGenMultiContent: got.AssistantGenMultiContent, Extra: got.Extra}
+	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, append(hi(), kept, llm.UserMessage("bluer"))); err != nil {
 		t.Fatal(err)
 	}
 	parts = modelTurns(t, n, 2)[0]
@@ -293,7 +292,7 @@ func TestGeminiImageReplySignaturesBothWays(t *testing.T) {
 func TestGeminiPlaceholderSignature(t *testing.T) {
 	t.Parallel()
 	const origin = "ch-1/gemini-3.8-flash"
-	mine := func(m *schema.Message) *schema.Message {
+	mine := func(m *llm.Message) *llm.Message {
 		if m.Extra == nil {
 			m.Extra = map[string]any{}
 		}
@@ -302,22 +301,22 @@ func TestGeminiPlaceholderSignature(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		name  string
-		reply *schema.Message
+		reply *llm.Message
 		want  []string // each call's wire signature, "" means key omitted
 	}{
-		{"stored without its signature", mine(&schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{readCall("c1", `{}`)}}),
+		{"stored without its signature", mine(&llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{readCall("c1", `{}`)}}),
 			[]string{skipSignature}},
-		{"stored with an empty signature", mine(&schema.Message{Role: schema.Assistant, Extra: map[string]any{
-			"gemini_call_signatures": map[string][]byte{"c1": {}}}, ToolCalls: []schema.ToolCall{readCall("c1", `{}`)}}),
+		{"stored with an empty signature", mine(&llm.Message{Role: llm.Assistant, Extra: map[string]any{
+			"gemini_call_signatures": map[string][]byte{"c1": {}}}, ToolCalls: []llm.ToolCall{readCall("c1", `{}`)}}),
 			[]string{skipSignature}},
-		{"parallel, none signed", mine(&schema.Message{Role: schema.Assistant,
-			ToolCalls: []schema.ToolCall{readCall("c1", `{}`), readCall("c2", `{}`)}}), []string{skipSignature, ""}},
-		{"parallel, the first signed", mine(&schema.Message{Role: schema.Assistant, Extra: map[string]any{
+		{"parallel, none signed", mine(&llm.Message{Role: llm.Assistant,
+			ToolCalls: []llm.ToolCall{readCall("c1", `{}`), readCall("c2", `{}`)}}), []string{skipSignature, ""}},
+		{"parallel, the first signed", mine(&llm.Message{Role: llm.Assistant, Extra: map[string]any{
 			"gemini_call_signatures": map[string][]byte{"c1": []byte("s")}},
-			ToolCalls: []schema.ToolCall{readCall("c1", `{}`), readCall("c2", `{}`)}}), []string{b64("s"), ""}},
-		{"parallel, only the second signed", mine(&schema.Message{Role: schema.Assistant, Extra: map[string]any{
+			ToolCalls: []llm.ToolCall{readCall("c1", `{}`), readCall("c2", `{}`)}}), []string{b64("s"), ""}},
+		{"parallel, only the second signed", mine(&llm.Message{Role: llm.Assistant, Extra: map[string]any{
 			"gemini_call_signatures": map[string][]byte{"c2": []byte("s")}},
-			ToolCalls: []schema.ToolCall{readCall("c1", `{}`), readCall("c2", `{}`)}}), []string{skipSignature, b64("s")}},
+			ToolCalls: []llm.ToolCall{readCall("c1", `{}`), readCall("c2", `{}`)}}), []string{skipSignature, b64("s")}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			n := newNative(t, geminiJSON(geminiOK))
@@ -374,9 +373,9 @@ func TestGeminiPlaceholderOnEveryStepAndTurn(t *testing.T) {
 		}
 		return out
 	}
-	step := func(id string) []*schema.Message {
-		reply := &schema.Message{Role: schema.Assistant, ToolCalls: []schema.ToolCall{readCall(id, `{"p":"`+id+`"}`)}}
-		return append([]*schema.Message{reply}, results(reply, "R"+id)...)
+	step := func(id string) []*llm.Message {
+		reply := &llm.Message{Role: llm.Assistant, ToolCalls: []llm.ToolCall{readCall(id, `{"p":"`+id+`"}`)}}
+		return append([]*llm.Message{reply}, results(reply, "R"+id)...)
 	}
 	history := append(append(hi(), step("a")...), step("b")...)
 	for _, model := range []string{"gemini-3.8-flash", "gemini-2.5-flash", "gemini-flash-latest", "claude-opus-5-5"} {
@@ -385,8 +384,8 @@ func TestGeminiPlaceholderOnEveryStepAndTurn(t *testing.T) {
 		if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, history); err != nil {
 			t.Fatal(err)
 		}
-		later := append(append(append([]*schema.Message(nil), history...), schema.AssistantMessage("done", nil)),
-			schema.UserMessage("again"))
+		later := append(append(append([]*llm.Message(nil), history...), llm.AssistantMessage("done", nil)),
+			llm.UserMessage("again"))
 		if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, later); err != nil {
 			t.Fatal(err)
 		}
@@ -413,9 +412,9 @@ func TestGeminiPlaceholderOnEveryStepAndTurn(t *testing.T) {
 func TestGeminiPlaceholderLeavesTheReplyAlone(t *testing.T) {
 	t.Parallel()
 	const origin = "ch-1/gemini-3.8-flash"
-	reply := &schema.Message{Role: schema.Assistant, Content: "text",
+	reply := &llm.Message{Role: llm.Assistant, Content: "text",
 		Extra:     map[string]any{"mochy.origin": origin, "gemini_call_signatures": map[string][]byte{"c2": []byte("s")}},
-		ToolCalls: []schema.ToolCall{readCall("c1", `{}`), readCall("c2", `{}`)}}
+		ToolCalls: []llm.ToolCall{readCall("c1", `{}`), readCall("c2", `{}`)}}
 	n := newNative(t, geminiJSON(geminiOK))
 	cfg := geminiCfg("gemini-3.8-flash", "", false)
 	cfg.Origin = origin
@@ -427,7 +426,12 @@ func TestGeminiPlaceholderLeavesTheReplyAlone(t *testing.T) {
 		t.Fatalf("the reply's Extra changed: %v", reply.Extra)
 	}
 	var body struct {
-		Contents []*genai.Content `json:"contents"`
+		Contents []struct {
+			Parts []struct {
+				Text             string `json:"text"`
+				ThoughtSignature []byte `json:"thoughtSignature"`
+			} `json:"parts"`
+		} `json:"contents"`
 	}
 	if err := json.Unmarshal(n.requests()[0].Raw, &body); err != nil {
 		t.Fatal(err)
@@ -443,18 +447,18 @@ func TestGeminiPlaceholderLeavesTheReplyAlone(t *testing.T) {
 // without part signatures) is preserved as a leading thought part.
 func TestGeminiMultiPartPlaintextReasoningPreserved(t *testing.T) {
 	t.Parallel()
-	reply := &schema.Message{
-		Role: schema.Assistant,
-		AssistantGenMultiContent: []schema.MessageOutputPart{
-			{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "first step"}},
-			{Type: schema.ChatMessagePartTypeReasoning, Reasoning: &schema.MessageOutputReasoning{Text: "second step"}},
-			{Type: schema.ChatMessagePartTypeText, Text: "answer"},
+	reply := &llm.Message{
+		Role: llm.Assistant,
+		AssistantGenMultiContent: []llm.MessageOutputPart{
+			{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "first step"}},
+			{Type: llm.ChatMessagePartTypeReasoning, Reasoning: &llm.MessageOutputReasoning{Text: "second step"}},
+			{Type: llm.ChatMessagePartTypeText, Text: "answer"},
 		},
 	}
 	n := newNative(t, geminiJSON(geminiOK))
 	cfg := geminiCfg("gemini-3.8-flash", "", false)
 	cfg.Origin = "ch-1/gemini-3.8-flash"
-	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, []*schema.Message{schema.UserMessage("q"), reply, schema.UserMessage("next")}); err != nil {
+	if _, err := call(t, n.attempt(domain.FormatGoogle, cfg), false, []*llm.Message{llm.UserMessage("q"), reply, llm.UserMessage("next")}); err != nil {
 		t.Fatal(err)
 	}
 	parts := modelTurns(t, n, 0)[0]
@@ -501,7 +505,7 @@ func TestGeminiPreservesInterleavedOrderFromResponsesAndClaude(t *testing.T) {
 	gCfg.Origin = "ch-g/gemini-3.8-flash"
 	for _, tc := range []struct {
 		name    string
-		reply   *schema.Message
+		reply   *llm.Message
 		thought string
 		t1      string
 		t2      string

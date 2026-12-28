@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
-func protocolRequest(t *testing.T, f domain.Format, stream bool, msgs []*schema.Message) (string, []byte) {
+func protocolRequest(t *testing.T, f domain.Format, stream bool, msgs []*llm.Message) (string, []byte) {
 	t.Helper()
 	cfg := app.ModelConfig{Upstream: "chat-model"}
 	if f == domain.FormatAnthropic || f == domain.FormatGoogle {
@@ -19,7 +19,7 @@ func protocolRequest(t *testing.T, f domain.Format, stream bool, msgs []*schema.
 	}
 	up := newNative(t, wireReply{Status: 400, Type: "application/json", Body: `{"error":{"message":"fixture"}}`})
 	a := up.attempt(f, cfg)
-	client, err := a.client.WithTools([]*schema.ToolInfo{weatherTool})
+	client, err := a.client.WithTools([]*llm.ToolInfo{weatherTool})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestRequestHistoryKeepsPrefix(t *testing.T) {
 			_, body := protocolRequest(t, f, true, msgs)
 			previous := requestMessages(t, body)
 			for round := range 5 {
-				msgs = append(msgs, schema.UserMessage(fmt.Sprintf("next %d", round)))
+				msgs = append(msgs, llm.UserMessage(fmt.Sprintf("next %d", round)))
 				_, body = protocolRequest(t, f, true, msgs)
 				next := requestMessages(t, body)
 				if len(next) != len(previous)+1 {

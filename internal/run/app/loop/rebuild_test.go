@@ -10,10 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
-	"github.com/mochyai/mochy/internal/inject"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/msg"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	app "github.com/mochyai/mochy/internal/run/app/loop"
@@ -23,19 +21,8 @@ import (
 
 var errGiveUp = errors.New("process gave the attempt up")
 
-// reminders contributes one hidden reminder naming the run to its first
-// claim, as the todo reminder does; it sets no id or origin.
-type reminders struct{}
-
-func (reminders) Contribute(_ context.Context, r inject.Req) ([]wire.Node, error) {
-	if !r.FirstOfRun {
-		return nil, nil
-	}
-	return []wire.Node{{Role: wire.RoleInjection, Parts: wire.Parts{wire.Text{Text: "reminder " + string(r.Run)}}}}, nil
-}
-
 // render is a request as role:text tokens, calls as +id.
-func render(in []*schema.Message) []string {
+func render(in []*llm.Message) []string {
 	out := make([]string, len(in))
 	for i, m := range in {
 		s := string(m.Role) + ":" + m.Content
@@ -56,11 +43,11 @@ func TestRebuildSendsTheSameRequest(t *testing.T) {
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		ctx, cancel := context.WithCancelCause(context.Background())
 		h := newHarness(t,
-			turn{calls: []schema.ToolCall{call("c1", "Read", `{}`)}},
-			turn{calls: []schema.ToolCall{call("c2", "Other", `{}`)}},
-			turn{calls: []schema.ToolCall{call("c3", "Other", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c1", "Read", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c2", "Other", `{}`)}},
+			turn{calls: []llm.ToolCall{call("c3", "Other", `{}`)}},
 			turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
-		h.system, h.contrib = "be brief", []inject.Contributor{reminders{}}
+		h.system = "be brief"
 		h.mem.AddInput("go", 1)
 		newFileFakes(h)
 		h.ports = func(p *app.Ports) { p.Files = &fakeChanges{} }
@@ -77,8 +64,8 @@ func TestRebuildSendsTheSameRequest(t *testing.T) {
 			t.Fatalf("rebuilt request\n  %s\nwant\n  %s", gj, wj)
 		}
 		r := render(got)
-		if len(r) < 5 || r[0] != "system:be brief" || r[1] != baseEpochDeveloper() || r[2] != "user:hello" || r[3] != "user:go" || r[4] != "developer:reminder r1" {
-			t.Fatalf("request does not keep the run's reminder in place: %v", r)
+		if len(r) < 4 || r[0] != "system:be brief" || r[1] != baseEpochDeveloper() || r[2] != "user:hello" || r[3] != "user:go" {
+			t.Fatalf("request does not keep the run's history in place: %v", r)
 		}
 		notices := 0
 		for _, m := range got {
@@ -93,32 +80,12 @@ func TestRebuildSendsTheSameRequest(t *testing.T) {
 	})
 }
 
-// Run-start injections stay in place in Body across runs so prompt prefixes
-// never shift when a later run appends its own reminder at the tail.
-func TestRemindersStayInPlaceAcrossRuns(t *testing.T) {
-	t.Parallel()
-	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{text: "one", stop: "stop"}, turn{text: "two", stop: "stop"})
-		h.contrib = []inject.Contributor{reminders{}}
-		h.mem.AddInput("go", 1)
-		h.mustDrive(app.Ended)
-		h.mem.AddInput("again", 2)
-		if _, err := h.driveRun(context.Background(), "r2", false); err != nil {
-			t.Fatal(err)
-		}
-		want := []string{"user:hello", "user:go", "developer:reminder r1", "assistant:one", "user:again", "developer:reminder r2"}
-		if got := render(h.model.input(1)); !slices.Equal(got, want) {
-			t.Fatalf("second run's request %v, want %v", got, want)
-		}
-	})
-}
-
 // Port of TestConsumeStreaming_SkipsTrailingEmptyAssistant (code:chat#84):
 // an assistant with nothing in it is not committed and the turn ends.
 func TestSkipsTrailingEmptyAssistant(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "read", "{}")}}, turn{stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "read", "{}")}}, turn{stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		res := h.mustDrive(app.Ended)
 		want := []string{"user:hello", "assistant:", "tool:file"}
@@ -132,7 +99,7 @@ func TestSkipsTrailingEmptyAssistant(t *testing.T) {
 func TestKeepsToolCallOnlyAssistant(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "read", "{}")}}, turn{text: "ok", stop: "stop"})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "read", "{}")}}, turn{text: "ok", stop: "stop"})
 		h.tool("read", idem, reply("file"))
 		h.mustDrive(app.Ended)
 		if a := h.assistant(1); a.Msg.Content != "" || len(a.Msg.ToolCalls) != 1 || a.Meta.Incomplete {
@@ -147,10 +114,10 @@ func TestContinueRegeneratesTruncatedRound(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		cut := msg.Node{ID: "a1", Meta: msg.NodeMeta{Kind: wire.RoleAssistant, Origin: wire.Origin{Run: "r1"}, Incomplete: true},
-			Msg: schema.AssistantMessage("half", []schema.ToolCall{call("c1", "read", `{"pa`)})}
+			Msg: llm.AssistantMessage("half", []llm.ToolCall{call("c1", "read", `{"pa`)})}
 		cut.Msg.ReasoningContent = "a thought"
 		end := msg.Node{ID: "t1", Meta: msg.NodeMeta{Kind: wire.RoleTool, Origin: wire.Origin{Run: "r1"}, IsError: true},
-			Msg: schema.ToolMessage(domain.TextInterrupted, "c1", schema.WithToolName("read"))}
+			Msg: llm.ToolMessage(domain.TextInterrupted, "c1", llm.WithToolName("read"))}
 		for _, tt := range []struct {
 			name  string
 			input string
@@ -174,7 +141,7 @@ func TestContinueRegeneratesTruncatedRound(t *testing.T) {
 					t.Fatalf("request %v, want %v", got, tt.want)
 				}
 				for _, m := range in {
-					if m.Role == schema.Assistant && (m.ReasoningContent != "" || len(m.ToolCalls) > 0) {
+					if m.Role == llm.Assistant && (m.ReasoningContent != "" || len(m.ToolCalls) > 0) {
 						t.Fatalf("the cut round kept more than its text: %+v", m)
 					}
 				}
@@ -186,8 +153,8 @@ func TestContinueRegeneratesTruncatedRound(t *testing.T) {
 // withoutEinoIDs drops the message id eino's agent stamps on the messages
 // it keeps in its state: history stores no Extra it has no codec for, so
 // a rebuilt request never carries it, and no provider sends it upstream.
-func withoutEinoIDs(ms []*schema.Message) []*schema.Message {
-	out := make([]*schema.Message, len(ms))
+func withoutEinoIDs(ms []*llm.Message) []*llm.Message {
+	out := make([]*llm.Message, len(ms))
 	for i, m := range ms {
 		c := *m
 		if len(c.Extra) > 0 {
@@ -219,13 +186,17 @@ func baseEpochDeveloper() string {
 // epochMemories is an EpochContributor's static fragments, counting its calls.
 type epochMemories struct{ calls *atomic.Int32 }
 
-func (e epochMemories) EpochEnabled(context.Context, store.Snapshot, inject.EpochScopeReq) (bool, error) {
-	return true, nil
+func (e epochMemories) EpochEnabled(context.Context, store.Snapshot, app.EpochScopeReq) (app.EpochScopeState, error) {
+	return app.EpochScopeState{Enabled: true}, nil
 }
 
-func (e epochMemories) ContributeEpoch(context.Context, inject.EpochReq) ([]string, error) {
+func (e epochMemories) ContributeEpoch(context.Context, app.EpochReq) ([]string, error) {
 	e.calls.Add(1)
 	return []string{"memory one", "memory two"}, nil
+}
+
+func (e epochMemories) AnchorEpochTx(context.Context, store.Tx, app.EpochAnchorReq) (bool, error) {
+	return true, nil
 }
 
 // An EpochContributor's fragments are frozen into the ContextEpoch once when
@@ -237,9 +208,9 @@ func TestEpochFragmentsLeadEveryRequestPinned(t *testing.T) {
 	t.Parallel()
 	harnesses(t, func(t *testing.T, newHarness harnessFactory) {
 		ctx, cancel := context.WithCancelCause(context.Background())
-		h := newHarness(t, turn{calls: []schema.ToolCall{call("c1", "Other", `{}`)}}, turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
+		h := newHarness(t, turn{calls: []llm.ToolCall{call("c1", "Other", `{}`)}}, turn{hook: func() { cancel(errGiveUp) }, err: errInfra})
 		var calls atomic.Int32
-		h.system, h.epochContrib = "be brief", []inject.EpochContributor{epochMemories{&calls}}
+		h.system, h.epochContrib = "be brief", []app.EpochContributor{epochMemories{&calls}}
 		h.mem.AddInput("go", 1)
 		if _, err := h.drive(ctx, false); !errors.Is(err, errGiveUp) {
 			t.Fatalf("first attempt: %v", err)

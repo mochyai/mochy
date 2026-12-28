@@ -203,8 +203,8 @@ func TestFollowMoreWithinALiveBatch(t *testing.T) {
 	}
 	for i, want := range []bool{true, true, false} {
 		it := next()
-		if it.Chunk.Seq != int64(i+2) || !it.Live || it.More != want {
-			t.Fatalf("live item %d = seq %d live %v more %v, want more %v", i, it.Chunk.Seq, it.Live, it.More, want)
+		if it.Chunk.Seq != int64(i+2) || !it.Live || it.More != want || it.MoreInBatch != want {
+			t.Fatalf("live item %d = seq %d live %v more %v inBatch %v, want %v", i, it.Chunk.Seq, it.Live, it.More, it.MoreInBatch, want)
 		}
 	}
 	if err := h.End(ctx, a, domain.Outcome{Status: domain.Completed}, domain.ResultRef{}); err != nil {
@@ -228,7 +228,7 @@ func TestFollowMoreAcrossDurableBatches(t *testing.T) {
 	}
 	h.batch.flush()
 	heads, ranges := h.db.heads.Load(), h.db.ranges.Load()
-	var more []bool
+	var more, inBatch []bool
 	for it, err := range h.Follow(ctx, owner, "root", kernel.Cursor{}) {
 		if err != nil {
 			t.Fatal(err)
@@ -236,12 +236,18 @@ func TestFollowMoreAcrossDurableBatches(t *testing.T) {
 		if it.Live || it.Chunk.Seq != int64(len(more)+1) {
 			t.Fatalf("item %d = %+v live %v, want durable seq %d", len(more), it.Chunk, it.Live, len(more)+1)
 		}
-		if more = append(more, it.More); len(more) == 5 {
+		more = append(more, it.More)
+		inBatch = append(inBatch, it.MoreInBatch)
+		if len(more) == 5 {
 			break
 		}
 	}
 	if want := []bool{true, true, true, true, false}; !slices.Equal(more, want) {
 		t.Fatalf("more = %v, want %v", more, want)
+	}
+	// ReadBatch=2 yields [1,2], [3,4], [5]: MoreInBatch is false at every batch end.
+	if wantInBatch := []bool{true, false, true, false, false}; !slices.Equal(inBatch, wantInBatch) {
+		t.Fatalf("moreInBatch = %v, want %v", inBatch, wantInBatch)
 	}
 	if hs, rs := h.db.heads.Load()-heads, h.db.ranges.Load()-ranges; hs != 3 || rs != 3 {
 		t.Fatalf("%d head and %d range reads for 3 batches, want 3 and 3", hs, rs)

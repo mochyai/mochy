@@ -9,9 +9,7 @@ import (
 	"fmt"
 	"sync"
 
-	einotool "github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
+	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/tool"
 	"github.com/mochyai/mochy/internal/toolrt"
 )
@@ -67,8 +65,8 @@ type base struct {
 	traits tool.Traits
 }
 
-func (b base) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: b.name, Desc: "toolrttest sample " + b.name}, nil
+func (b base) Info(context.Context) (*llm.ToolInfo, error) {
+	return &llm.ToolInfo{Name: b.name, Desc: "toolrttest sample " + b.name}, nil
 }
 
 func (b base) Traits() tool.Traits { return b.traits }
@@ -80,7 +78,7 @@ type echoTool struct {
 	st *state
 }
 
-func (e echoTool) InvokableRun(_ context.Context, raw string, opts ...einotool.Option) (string, error) {
+func (e echoTool) InvokableRun(_ context.Context, raw string, opts ...llm.ToolOption) (string, error) {
 	e.st.countRun(e.name)
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {
@@ -107,7 +105,7 @@ type worldTool struct {
 	st *state
 }
 
-func (w worldTool) InvokableRun(_ context.Context, _ string, opts ...einotool.Option) (string, error) {
+func (w worldTool) InvokableRun(_ context.Context, _ string, opts ...llm.ToolOption) (string, error) {
 	w.st.countRun(w.name)
 	sc, ok := toolrt.ScopeOf(opts...)
 	if !ok {

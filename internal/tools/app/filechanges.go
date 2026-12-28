@@ -7,6 +7,7 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/tool"
+	"github.com/mochyai/mochy/internal/tools/app/toolbase"
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
@@ -100,10 +101,10 @@ func lastNotified(notices []tool.FileNotice, s tool.FileState) string {
 
 // currentVersion stats the file of s in its world.
 func currentVersion(ctx context.Context, s tool.FileState, open func(context.Context, execenv.Ref) (execenv.World, error)) (string, bool) {
-	if isCloudWorld(s.World) {
+	if toolbase.IsCloudWorld(s.World) {
 		return "", false
 	}
-	ref, ok := refOf(s.World)
+	ref, ok := toolbase.RefOf(s.World)
 	if !ok {
 		return "", false
 	}

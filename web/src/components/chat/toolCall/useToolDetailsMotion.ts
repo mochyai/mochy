@@ -1,4 +1,5 @@
 import { inject, nextTick, onUnmounted } from 'vue'
+import { onViewportResize } from '@/shared/composables/useViewportWidth'
 import { toolBubbleMotionKey, toolDetailsTargetWidths } from '../useToolBubbleMotion'
 import { captureBottomAnchorKey } from '../messageBubble/useStickToBottom'
 import {
@@ -223,14 +224,13 @@ export function useToolDetailsMotion(options: { flow?: () => boolean } = {}) {
     interrupted.clear()
   }
   media.addEventListener?.('change', settleAll)
-  window.addEventListener('resize', settleAll)
+  onViewportResize(settleAll)
   onUnmounted(() => {
     heights?.disconnect()
     settleAll()
     for (const release of releaseBubble.values()) release()
     releaseBubble.clear()
     media.removeEventListener?.('change', settleAll)
-    window.removeEventListener('resize', settleAll)
   })
   return {
     track,

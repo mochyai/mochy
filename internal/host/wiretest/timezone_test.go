@@ -12,6 +12,7 @@ import (
 	"github.com/mochyai/mochy/internal/host/wire"
 	"github.com/mochyai/mochy/internal/kernel"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
+	"github.com/mochyai/mochy/internal/machine/app/localroot"
 )
 
 // The user's time zone is served in every form, desktop's local identity
@@ -20,7 +21,7 @@ import (
 // it, and only a zone name is stored.
 func TestTimeZoneRouteInEveryForm(t *testing.T) {
 	t.Parallel()
-	noMachine := func(context.Context, *machineapp.Service, kernel.OwnerID, string) (io.Closer, error) {
+	noMachine := func(context.Context, *machineapp.Service, kernel.OwnerID, string, *localroot.Root) (io.Closer, error) {
 		return io.NopCloser(nil), nil
 	}
 	for name, assembled := range map[string]func(t *testing.T) app.Runtime{

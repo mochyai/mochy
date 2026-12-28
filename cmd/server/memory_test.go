@@ -23,8 +23,15 @@ func TestMemoryConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Enabled || cfg.GenerateMemories || !cfg.UseMemories || cfg.MaxRolloutAgeDays != 90 || cfg.ExtractModel != "small" {
+	if !cfg.Enabled || cfg.GenerateMemories || !cfg.UseMemories || cfg.MaxRolloutAgeDays != 90 || cfg.ExtractModel != "small" || cfg.DrainFreeze {
 		t.Fatalf("config %+v", cfg)
+	}
+	if err := os.WriteFile(path, []byte("memories:\n  enabled: true\n  drain_freeze: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = memoryOfFile(path)
+	if err != nil || !cfg.DrainFreeze {
+		t.Fatalf("drain_freeze config = (%+v, %v), want DrainFreeze=true", cfg, err)
 	}
 	if err := os.WriteFile(path, []byte("memories: [1]\n"), 0o600); err != nil {
 		t.Fatal(err)

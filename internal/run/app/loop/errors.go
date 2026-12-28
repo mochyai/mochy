@@ -1,8 +1,8 @@
-// Package loop drives one agent attempt of a run on the eino ADK
-// ChatModelAgent (D-r4-17): the loop handler holds the round barrier,
-// parking and commits in the hooks of a fresh agent, and every fact goes
-// through the attempt's own writes (Writes) under its fence. The ports
-// it reads other contexts through are declared here.
+// Package loop drives one agent attempt of a run directly over the bound
+// streaming chat model and segmented tool barrier: every round commits
+// through the attempt's own writes (Writes) under its fence, and history is
+// the only checkpoint. The ports it reads other contexts through are
+// declared here.
 package loop
 
 import (
@@ -15,8 +15,6 @@ var (
 	// ErrYield is the cancel cause of a Drive ctx when the process is
 	// draining; a stop is execdomain.ErrStopped (D-r4-2).
 	ErrYield = errors.New("loop: yield to another process")
-	// ErrPark ends the agent at a boundary where every open call is parked.
-	ErrPark = errors.New("loop: parked")
 
 	// The writes' and ToolExecs' errors, wrapping the store's so errors.Is
 	// works on both.
@@ -36,14 +34,3 @@ type ModelFailure interface {
 	FailureKind() runevent.FailureKind
 	Retryable() bool
 }
-
-// errFinished ends the agent at a boundary that finished the turn.
-var errFinished = errors.New("loop: turn finished")
-
-// errToolsChanged ends the active agent runner so Drive rebuilds it directly
-// with the already-compiled nextPlan whose tool declarations changed.
-var errToolsChanged = errors.New("loop: compiled tool set changed")
-
-// errCompactNeeded ends the active agent runner so Drive returns to the outer
-// boundary loop to compact the path.
-var errCompactNeeded = errors.New("loop: compaction needed")
