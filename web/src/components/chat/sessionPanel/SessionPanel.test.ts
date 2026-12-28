@@ -21,6 +21,7 @@ vi.mock('@/features/machines/api/machineApi', async (importOriginal) => ({
 
 import SessionPanel from './SessionPanel.vue'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
+import { useContainerInspectorStore } from '@/features/container-inspector'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { summarizeUsage } from '@/features/chat/usage'
@@ -189,7 +190,7 @@ describe('SessionPanel tiles behavior', () => {
     expect(tile(w, '环境').text()).toContain('工作区')
   })
 
-  it('saves a new conversation’s choice as the default: a computer, none, or the host', async () => {
+  it('stages multiple mounted computers and a single focus on a new conversation without changing the global default', async () => {
     api.fetchDefaultMachine.mockResolvedValue({
       machineId: 'm-host',
       hostId: 'm-host',
@@ -199,18 +200,27 @@ describe('SessionPanel tiles behavior', () => {
     expect(tile(w, '环境').text()).toContain('本机')
     await tile(w, '环境').trigger('click')
     expect(w.get('[data-mounted-env="machine:m-host"]').attributes('data-focused')).toBe('true')
-    expect(w.text()).toContain('保存为默认电脑')
+    expect(w.text()).toContain('可预先挂载多个环境并点选当前焦点')
 
+    // Mounting a second computer adds it to the session without stealing focus or mutating global default.
     await w.get('[aria-label="挂载 MacBook Pro"]').trigger('click')
     await flushPromises()
-    expect(api.putDefaultMachine).toHaveBeenLastCalledWith('m-1')
+    expect(api.putDefaultMachine).not.toHaveBeenCalled()
+    expect(api.mountBranchEnvironment).not.toHaveBeenCalled()
+    expect(w.get('[data-mounted-env="machine:m-host"]').attributes('data-focused')).toBe('true')
+    expect(w.get('[data-mounted-env="machine:m-1"]').attributes('data-focused')).toBe('false')
+
+    // Clicking the newly mounted computer switches focus to it while keeping the first mounted.
+    await w.get('[data-mounted-env="machine:m-1"] button').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-mounted-env="machine:m-1"]').attributes('data-focused')).toBe('true')
+    expect(w.get('[data-mounted-env="machine:m-host"]').attributes('data-focused')).toBe('false')
+
+    // Removing the focused computer falls back to the remaining mounted computer.
     await w.get('[aria-label="移除 MacBook Pro"]').trigger('click')
     await flushPromises()
-    expect(api.putDefaultMachine).toHaveBeenLastCalledWith('')
-    await w.get('[aria-label="挂载 本机"]').trigger('click')
-    await flushPromises()
-    expect(api.putDefaultMachine).toHaveBeenLastCalledWith('m-host')
-    expect(api.mountBranchEnvironment).not.toHaveBeenCalled()
+    expect(w.get('[data-mounted-env="machine:m-host"]').attributes('data-focused')).toBe('true')
+    expect(api.putDefaultMachine).not.toHaveBeenCalled()
   })
 
   // A fork (a branch run before its 202) shows over its conversation, which stays open.
@@ -225,7 +235,7 @@ describe('SessionPanel tiles behavior', () => {
     expect(api.putDefaultMachine).not.toHaveBeenCalled()
   })
 
-  it('offers the host to a saved conversation as an addable mount, not the default', async () => {
+  it('offers the host to a saved conversation as an addable mount without stealing active focus', async () => {
     api.fetchDefaultMachine.mockResolvedValue({
       machineId: 'm-host',
       hostId: 'm-host',
@@ -236,8 +246,10 @@ describe('SessionPanel tiles behavior', () => {
     await w.get('[aria-label="挂载 本机"]').trigger('click')
     await flushPromises()
     expect(api.mountBranchEnvironment).toHaveBeenCalledWith('thread-1', { machine_id: 'm-host' })
+    expect(api.putBranchFocus).not.toHaveBeenCalled()
     expect(api.putDefaultMachine).not.toHaveBeenCalled()
-    expect(w.get('[data-mounted-env="machine:m-host"]').attributes('data-focused')).toBe('true')
+    expect(w.get('[data-mounted-env="machine:m-1"]').attributes('data-focused')).toBe('true')
+    expect(w.get('[data-mounted-env="machine:m-host"]').attributes('data-focused')).toBe('false')
   })
 
   it('keeps the environment tile in place, without blur, where this server’s own host is the only place to work', async () => {
@@ -263,6 +275,21 @@ describe('SessionPanel tiles behavior', () => {
     const envTile = tile(w, '环境')
     expect(envTile.text()).toContain('仅工作区')
     expect(envTile.text()).not.toContain('没有设备')
+  })
+
+  it('enables the environment tile for pure-cloud users with multiple persistent workspaces', async () => {
+    api.fetchMachines.mockResolvedValue([])
+    api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: true })
+    const { w } = await render()
+    const containerStore = useContainerInspectorStore()
+    containerStore.containers = [
+      { id: 'w-1', world_id: 'w-1', name: 'Project A', lifecycle: 'persistent_workspace' },
+      { id: 'w-2', world_id: 'w-2', name: 'Project B', lifecycle: 'persistent_workspace' },
+    ] as never
+    await flushPromises()
+    const envTile = tile(w, '环境')
+    expect(envTile.text()).not.toContain('仅工作区')
+    expect(envTile.attributes('disabled')).toBeUndefined()
   })
 
   it('shows the environment tile as usual until the devices and the server are read', async () => {
@@ -320,10 +347,15 @@ describe('SessionPanel tiles behavior', () => {
     expect(w.find('[aria-label="挂载 本机"]').exists()).toBe(false)
   })
 
-  it('cannot mount an offline computer, and says why an unmount failed', async () => {
+  it('allows pre-mounting an offline computer while keeping its focus button disabled, and says why an unmount failed', async () => {
     const { w } = await render()
     await tile(w, '环境').trigger('click')
-    expect(w.get('[aria-label="挂载 台式机"]').attributes('disabled')).toBeDefined()
+    expect(w.get('[aria-label="挂载 台式机"]').attributes('disabled')).toBeUndefined()
+    await w.get('[aria-label="挂载 台式机"]').trigger('click')
+    await flushPromises()
+    expect(api.mountBranchEnvironment).toHaveBeenCalledWith('thread-1', { machine_id: 'm-2' })
+    expect(api.putBranchFocus).not.toHaveBeenCalled()
+    expect(w.get('[data-mounted-env="machine:m-2"] button').attributes('disabled')).toBeDefined()
     api.unmountBranchMachine.mockRejectedValue(createHttpStatusError(403, 'forbidden'))
     await w.get('[aria-label="移除 MacBook Pro"]').trigger('click')
     await flushPromises()

@@ -20,6 +20,7 @@ import { whenIdle } from '@/shared/lib/mermaidLoader'
 import { useMediaQuery } from '@/shared/composables/useMediaQuery'
 import { useDestinationNav, type SettingsSection } from '@/shared/composables/useDestinationNav'
 import { useConversationRoute } from '@/features/chat/composables/useConversationRoute'
+import { machineMountHooks } from '@/features/chat/composables/machineMountHooks'
 import { useNativeTraversal } from '@/shared/composables/useNativeTraversal'
 import {
   useModelCatalogStore,
@@ -346,7 +347,9 @@ const handleOpenInDestination = (target: {
 
 const handleCreateConversation = () => {
   closeDrawer()
-  return openDraft(drafts.ensureEmptyDraft().key)
+  const { key } = drafts.ensureEmptyDraft()
+  machineMountHooks()?.resetDraftEnv?.(key)
+  return openDraft(key)
 }
 
 const instantBack = computed(() => isMobile.value && nativeTraversal.value)

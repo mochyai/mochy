@@ -108,8 +108,8 @@ func (s Stores) queue(ctx context.Context, l *actapp.Listing, conv convapp.Repos
 		if err = convapp.NewOpenRoot().Do(ctx, conv, p.Owner, p.Tree, p.Branch, s.Clock.Now()); err != nil {
 			return AdmitCommitted{}, err
 		}
-		if p.Boundary.IsIsolated() && s.Env != nil {
-			_, err = envapp.InheritFocusWithBoundary(ctx, s.Env(l.Tx()).Branches, p.Owner, p.Tree, "", p.Branch, p.Boundary)
+		if (p.Boundary.IsIsolated() || p.InitialEnv != nil) && s.Env != nil {
+			_, err = envapp.InitBranchEnv(ctx, s.Env(l.Tx()).Branches, p.Owner, p.Tree, "", p.Branch, p.Boundary, p.InitialEnv, s.Clock.Now())
 		}
 	}
 	return AdmitCommitted{Queued: true, Item: string(it.ID())}, err
@@ -165,7 +165,7 @@ func (s Stores) startRun(ctx context.Context, l *actapp.Listing, conv convapp.Re
 		if parentBranch, err = s.withEnv(ctx, tx, parentBranch); err != nil {
 			return time.Time{}, err
 		}
-		bEnv, err := envapp.InheritFocusWithBoundary(ctx, s.Env(tx).Branches, r.Owner, p.Tree, parentBranch, p.Branch, p.Boundary)
+		bEnv, err := envapp.InitBranchEnv(ctx, s.Env(tx).Branches, r.Owner, p.Tree, parentBranch, p.Branch, p.Boundary, p.InitialEnv, s.Clock.Now())
 		if err != nil {
 			return time.Time{}, err
 		}

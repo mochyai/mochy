@@ -128,6 +128,16 @@ func (e *BranchEnv) WasUnmounted(m kernel.MachineID) bool {
 	return m != "" && slices.Contains(e.unmountedMachines, m)
 }
 
+// RecordUnmounted marks m as explicitly removed on this branch so auto-default
+// never silently mounts it unless the user mounts m again.
+func (e *BranchEnv) RecordUnmounted(m kernel.MachineID) bool {
+	if m == "" || e.Mounted(m) || e.WasUnmounted(m) {
+		return false
+	}
+	e.unmountedMachines = append(e.unmountedMachines, m)
+	return true
+}
+
 // AllowsAutoDefault reports whether m may be auto-mounted as the owner's
 // default machine without asking the user again.
 func (e *BranchEnv) AllowsAutoDefault(m kernel.MachineID) bool {

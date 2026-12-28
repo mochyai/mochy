@@ -487,6 +487,7 @@ export function useChat() {
       onInboxWithdrawn: (entries) => inbox.onWithdrawn(conversationId, entries),
       onMachineMount: (machineId) =>
         machineMountHooks()?.applyServerMount(conversationId, machineId),
+      onEnvironmentFocus: (focus) => machineMountHooks()?.applyServerFocus?.(conversationId, focus),
       onContextState: (state) => chatStore.setContextState(conversationId, state),
       ...createCompactionHooks(chatStore, (fn) => requestId !== null && fn(requestId)),
       onRunStarted: (event) => {
@@ -780,7 +781,7 @@ export function useChat() {
     // runInput fields still being read; the request goes out with them merged in. The
     // send already runs meanwhile, so a stop ends the wait; nothing reached the server
     // yet, so there is no admission to cancel.
-    lateInput?: Promise<Pick<TurnInput, 'machineId'>>
+    lateInput?: Promise<Pick<TurnInput, 'machineId' | 'initialEnvironment'>>
     // Runs when aborted before streamChatMessage dispatches (e.g. stopped during lateInput).
     onPreDispatchAbort?: () => void
     // Runs when a non-chat control run (e.g. manual compact) is rejected before starting,
@@ -948,6 +949,8 @@ export function useChat() {
       onInboxWithdrawn: (entries) => inbox.onWithdrawn(streamConversationId, entries),
       onMachineMount: (machineId) =>
         machineMountHooks()?.applyServerMount(streamConversationId, machineId),
+      onEnvironmentFocus: (focus) =>
+        machineMountHooks()?.applyServerFocus?.(streamConversationId, focus),
       onContextState: (state) => chatStore.setContextState(streamConversationId, state),
       ...createCompactionHooks(chatStore, onRun),
       // The run is the one the 202 admitted: a stop from here on cancels the run, not
@@ -1065,15 +1068,23 @@ export function useChat() {
               follower.bindServerRunId(accepted.run)
               if (accepted.branch) agentStore.recordAcceptedRun(accepted.branch, accepted.run)
             }
-            // The hook's contract: the server took a run carrying this machine or isolated boundary.
-            if (
-              !accepted.queued &&
-              (runInput.lockEnv === true ||
-                (runInput.lockEnv !== false && runInput.envPolicy === 'isolated'))
-            )
+            // The hook's contract: the server took a run carrying this environment, machine, or isolated boundary.
+            const acceptedIsolated =
+              runInput.lockEnv === true ||
+              (runInput.lockEnv !== false && runInput.envPolicy === 'isolated')
+            const originDraftKey = draft?.key ?? view?.sourceId ?? ''
+            if (!accepted.queued && runInput.initialEnvironment) {
+              machineMountHooks()?.commitInitialEnvironment?.(
+                originDraftKey,
+                streamConversationId,
+                acceptedIsolated,
+                runInput.initialEnvironment
+              )
+            } else if (!accepted.queued && acceptedIsolated) {
               machineMountHooks()?.markIsolated?.(streamConversationId)
-            else if (!accepted.queued && runInput.machineId !== undefined)
+            } else if (!accepted.queued && runInput.machineId !== undefined) {
               machineMountHooks()?.markSynced(streamConversationId, runInput.machineId)
+            }
           },
           onEvent: (event, id) => {
             if (
@@ -1259,7 +1270,7 @@ export function useChat() {
   // sent; else a new tree (a draft's, or a view of the demo's), which starts on the owner's
   // default machine. A read of that still in flight is waited for inside the run, so a fast
   // first send still mounts it.
-  const heldRun = (view?: EntryView, isolated = false, lockEnv?: boolean) => {
+  const heldRun = (view?: EntryView, isolated = false, lockEnv?: boolean, draftKey?: string) => {
     if (view?.session) {
       return {
         fields: {
@@ -1271,20 +1282,23 @@ export function useChat() {
         },
       }
     }
-    if (isolated) {
-      return {
-        fields: {
-          envPolicy: 'isolated' as const,
-          ...(lockEnv !== undefined ? { lockEnv } : {}),
-        },
-      }
-    }
+    const draftId = draftKey ?? view?.sourceId ?? ''
     const defaultRead = machineMountHooks()?.ensureDefaultLoaded?.()
-    const mount = () => withMachineMount('', true)
-    const lockField = lockEnv !== undefined ? { lockEnv } : {}
+    const resolveNewTreeEnv = (): Pick<TurnInput, 'machineId' | 'initialEnvironment'> => {
+      const hooks = machineMountHooks()
+      if (hooks?.pendingInitialEnvironment) {
+        const env = hooks.pendingInitialEnvironment(draftId, isolated)
+        return env ? { initialEnvironment: env } : {}
+      }
+      return isolated ? {} : withMachineMount('', true)
+    }
+    const lockField = {
+      ...(isolated ? { envPolicy: 'isolated' as const } : {}),
+      ...(lockEnv !== undefined ? { lockEnv } : {}),
+    }
     return {
-      fields: defaultRead ? lockField : { ...lockField, ...mount() },
-      lateInput: defaultRead?.then(mount),
+      fields: defaultRead ? lockField : { ...lockField, ...resolveNewTreeEnv() },
+      lateInput: defaultRead?.then(resolveNewTreeEnv),
     }
   }
 
@@ -1366,7 +1380,8 @@ export function useChat() {
       const { fields, lateInput } = heldRun(
         'view' in target ? target.view : undefined,
         effectiveIsolated,
-        lockEnv
+        lockEnv,
+        composer
       )
       await executeStream({
         target,

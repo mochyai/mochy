@@ -81,3 +81,50 @@ export const parseContextState = (value: unknown): ParsedContextState | undefine
     epochHasMemory: value.epoch_has_memory === true,
   }
 }
+
+import type { ServerEnvironmentFocus } from '@/shared/types/environment'
+
+export type ParsedEnvironmentFocus = ServerEnvironmentFocus
+
+// Parses a settled Environment (switch/create) or use_environment tool result
+// so live AI environment hops immediately update the session's displayed focus.
+export const parseEnvironmentToolFocus = (
+  toolName: string,
+  rawResult: unknown
+): ParsedEnvironmentFocus | undefined => {
+  const normalized = toolName.trim().replace(/\s+/g, '').toLowerCase()
+  if (normalized !== 'environment' && normalized !== 'use_environment') return undefined
+  let parsed: unknown = rawResult
+  if (typeof rawResult === 'string') {
+    try {
+      parsed = JSON.parse(rawResult)
+    } catch {
+      return undefined
+    }
+  }
+  if (!isRecord(parsed) || 'error' in parsed) return undefined
+  const envId = typeof parsed.environment_id === 'string' ? parsed.environment_id.trim() : ''
+  if (!envId || !isRecord(parsed.info)) return undefined
+  const rawType =
+    typeof parsed.info.type === 'string'
+      ? parsed.info.type
+      : typeof parsed.info.Type === 'string'
+        ? parsed.info.Type
+        : typeof parsed.info.kind === 'string'
+          ? parsed.info.kind
+          : typeof parsed.info.Kind === 'string'
+            ? parsed.info.Kind
+            : ''
+  if (rawType === 'user_machine') {
+    return { kind: 'machine', machineId: envId }
+  }
+  const meta = isRecord(parsed.info.meta)
+    ? parsed.info.meta
+    : isRecord(parsed.info.Meta)
+      ? parsed.info.Meta
+      : undefined
+  const rawName =
+    typeof meta?.name === 'string' ? meta.name : typeof meta?.Name === 'string' ? meta.Name : ''
+  const name = rawName.trim() ? rawName.trim() : undefined
+  return { kind: 'sandbox', worldId: envId, ...(name ? { name } : {}) }
+}

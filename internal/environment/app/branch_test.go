@@ -11,6 +11,7 @@ import (
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/store"
 )
 
@@ -332,5 +333,125 @@ func TestBranchEnvHidesNonVisibleBranch(t *testing.T) {
 	}
 	if err := sm.Set(ctx, me, hidden, laptop); !errors.Is(err, domain.ErrForeignOwner) {
 		t.Fatalf("SessionMachine.Set(hidden) = %v, want ErrForeignOwner", err)
+	}
+}
+
+func TestSessionMachinePrepareInitialAndInitBranchEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newHarness(t)
+	const second = kernel.MachineID("m2")
+	const foreign = kernel.MachineID("mx")
+	h.machines[second] = domain.MachineInfo{Machine: second, Owner: owner}
+	h.machines[foreign] = domain.MachineInfo{Machine: foreign, Owner: "o2"}
+	sm := NewSessionMachine(h.repos(), allowAllAccess(), h.machines, h.clock)
+
+	// Valid multi-machine initial set focusing the first machine and suppressing an unmounted default.
+	prepared, err := sm.PrepareInitial(ctx, me, InitialBranchEnvInput{
+		MachineIDs:          []kernel.MachineID{laptop, second, laptop},
+		UnmountedMachineIDs: []kernel.MachineID{"m-default-removed", second},
+		Focus:               &InitialFocus{Kind: "machine", MachineID: laptop},
+	})
+	if err != nil {
+		t.Fatalf("PrepareInitial = %v", err)
+	}
+	if len(prepared.Machines) != 2 || prepared.FocusMachine != laptop || len(prepared.Unmounted) != 1 || prepared.Unmounted[0] != "m-default-removed" {
+		t.Fatalf("prepared = %+v", prepared)
+	}
+
+	bNew := kernel.BranchID("b-init-multi")
+	e, err := InitBranchEnv(ctx, h.branches, owner, tree, "", bNew, domain.PersonalBoundary(), &prepared, h.clock.Now())
+	if err != nil {
+		t.Fatalf("InitBranchEnv = %v", err)
+	}
+	if !e.Mounted(laptop) || !e.Mounted(second) || e.Focus().Machine != laptop || !e.WasUnmounted("m-default-removed") {
+		t.Fatalf("initialized branch = %+v", e.Snapshot())
+	}
+
+	// Explicit manual mounts are also allowed when starting locked.
+	bLocked := kernel.BranchID("b-init-locked")
+	lockedEnv, err := InitBranchEnv(ctx, h.branches, owner, tree, "", bLocked, domain.IsolatedBoundary("lock-"+string(tree)), &prepared, h.clock.Now())
+	if err != nil {
+		t.Fatalf("InitBranchEnv locked = %v", err)
+	}
+	if !lockedEnv.EnvLocked() || !lockedEnv.Mounted(laptop) || !lockedEnv.Mounted(second) || lockedEnv.Focus().Machine != laptop {
+		t.Fatalf("locked initialized branch = %+v", lockedEnv.Snapshot())
+	}
+
+	// Focusing an unmounted machine or passing a foreign/revoked machine is rejected.
+	if _, err := sm.PrepareInitial(ctx, me, InitialBranchEnvInput{
+		MachineIDs: []kernel.MachineID{laptop},
+		Focus:      &InitialFocus{Kind: "machine", MachineID: second},
+	}); !errors.Is(err, ErrInvalidInitialEnv) {
+		t.Fatalf("focus unmounted = %v, want ErrInvalidInitialEnv", err)
+	}
+	if _, err := sm.PrepareInitial(ctx, me, InitialBranchEnvInput{
+		MachineIDs: []kernel.MachineID{foreign},
+	}); !errors.Is(err, domain.ErrForeignOwner) {
+		t.Fatalf("foreign machine = %v, want ErrForeignOwner", err)
+	}
+	if _, err := sm.PrepareInitial(ctx, me, InitialBranchEnvInput{
+		Focus: &InitialFocus{Kind: "sandbox"},
+	}); !errors.Is(err, ErrNoSandbox) {
+		t.Fatalf("sandbox focus without lifecycle = %v, want ErrNoSandbox", err)
+	}
+}
+
+type staticOnlineStatus struct {
+	online map[kernel.MachineID]bool
+}
+
+func (s staticOnlineStatus) ListMachines(context.Context, kernel.Principal) ([]machinedomain.StatusView, error) {
+	out := make([]machinedomain.StatusView, 0, len(s.online))
+	for id, on := range s.online {
+		p := machinedomain.PresenceOffline
+		if on {
+			p = machinedomain.PresenceOnline
+		}
+		out = append(out, machinedomain.StatusView{ID: id, Owner: owner, Presence: p})
+	}
+	return out, nil
+}
+
+func (s staticOnlineStatus) GetStatus(_ context.Context, _ kernel.OwnerID, id kernel.MachineID) (machinedomain.StatusView, error) {
+	p := machinedomain.PresenceOffline
+	if s.online[id] {
+		p = machinedomain.PresenceOnline
+	}
+	return machinedomain.StatusView{ID: id, Owner: owner, Presence: p}, nil
+}
+
+func TestDetachMountSkipsOfflineMachinesForFallbackFocus(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newHarness(t)
+	const offM = kernel.MachineID("m-off")
+	const onM = kernel.MachineID("m-on")
+	h.machines[offM] = domain.MachineInfo{Machine: offM, Owner: owner}
+	h.machines[onM] = domain.MachineInfo{Machine: onM, Owner: owner}
+	sm := NewSessionMachine(h.repos(), allowAllAccess(), h.machines, h.clock)
+	prepared, err := sm.PrepareInitial(ctx, me, InitialBranchEnvInput{
+		MachineIDs: []kernel.MachineID{laptop, offM, onM},
+		Focus:      &InitialFocus{Kind: "machine", MachineID: laptop},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := kernel.BranchID("b-detach-offline")
+	if _, err := InitBranchEnv(ctx, h.branches, owner, tree, "", b, domain.PersonalBoundary(), &prepared, h.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	detach := NewDetachMount(h.repos(), allowAllAccess()).WithStatus(staticOnlineStatus{
+		online: map[kernel.MachineID]bool{laptop: true, offM: false, onM: true},
+	})
+	if err := detach.Do(ctx, me, b, laptop); err != nil {
+		t.Fatalf("DetachMount = %v", err)
+	}
+	got, _, err := h.branches.Get(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Focus().Machine != onM {
+		t.Fatalf("fallback focus = %q, want online %q (skipping offline %q)", got.Focus().Machine, onM, offM)
 	}
 }
