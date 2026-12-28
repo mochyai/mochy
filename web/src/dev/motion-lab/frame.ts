@@ -51,6 +51,7 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
     { provideChatActionsSlot, bindReplayChatActions },
     { registerChatActionsObserver },
     { configureMarkdown },
+    { preloadMarkdownAssets },
   ] = await Promise.all([
     import('vue'),
     import('pinia'),
@@ -60,6 +61,7 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
     import('./replayActions'),
     import('@/features/chat/composables/chatActions'),
     import('@/shared/lib/configureMarkdown'),
+    import('@/shared/lib/markdownAssets'),
   ])
   registerChatActionsObserver(bindReplayChatActions)
   const app = createApp({ render: () => h(RouterView) })
@@ -70,6 +72,9 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
   if (preferences) prefs.$patch(preferences)
   document.documentElement.classList.toggle('dark', prefs.isDark)
   configureMarkdown(prefs.isDark)
+  void preloadMarkdownAssets().catch(() => {
+    // Offline or stale chunk: markdown remains readable without extra highlighting.
+  })
   const router = createRouter({ history: createMemoryHistory(), routes: chatRoutes })
   await router.push(path)
   app.use(pinia)

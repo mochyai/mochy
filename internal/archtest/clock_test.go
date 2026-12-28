@@ -57,14 +57,14 @@ const (
 )
 
 // netdeadlineAllowed reports whether logical package p is a network, transport,
-// data, or entry package permitted to import kernel/netdeadline. Domain, app,
-// and ordinary httpapi business handlers must not import it.
+// or data package permitted to import kernel/netdeadline. Domain, app, host,
+// cmd, and ordinary httpapi business handlers must not import it.
 func netdeadlineAllowed(p string) bool {
 	segs := strings.Split(p, "/")
 	if slices.Contains(segs, "domain") || slices.Contains(segs, "app") {
 		return false
 	}
-	if p == "httpkit" || top(p) == "host" || top(p) == "cmd" || p == "machine/hostexec" {
+	if p == "httpkit" || p == "machine/hostexec" {
 		return true
 	}
 	for _, s := range segs {
@@ -288,8 +288,10 @@ func g() { _ = Now; _ = Background }
 		{"machine/transport/wsclient", netdeadlineImport, false},
 		{"machine/hostexec", netdeadlineImport, false},
 		{"execution/data", netdeadlineImport, false},
-		{"host/httpapi", netdeadlineImport, false},
-		{"cmd/mochy", netdeadlineImport, false},
+		{"host/httpapi", netdeadlineImport, true},
+		{"host/wire", netdeadlineImport, true},
+		{"cmd/mochy", netdeadlineImport, true},
+		{"cmd/server", netdeadlineImport, true},
 	}
 	for _, c := range importCases {
 		if got := clockImportError(c.pkg, c.imp) != ""; got != c.wantErr {

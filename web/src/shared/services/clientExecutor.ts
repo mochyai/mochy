@@ -21,18 +21,19 @@ const RESPONSE_BODY_KIND = 2
 const SOCKET_OPEN = 1
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000] as const
 
-let runtimeClientExecutorEnabled = false
+let runtimeClientExecutorEnabled: boolean | null = null
 
-export const setRuntimeClientExecutorEnabled = (enabled: boolean): void => {
+export const setRuntimeClientExecutorEnabled = (enabled: boolean | null): void => {
   runtimeClientExecutorEnabled = enabled
 }
 
 export const isClientExecutorAllowed = (
   authEnabled: boolean = isAuthEnabled,
-  capabilitiesEnabled?: boolean
+  capabilitiesEnabled?: boolean | null
 ): boolean => {
   const serverEnabled =
-    (capabilitiesEnabled ?? runtimeClientExecutorEnabled) ||
+    capabilitiesEnabled ??
+    runtimeClientExecutorEnabled ??
     import.meta.env.VITE_ENABLE_CLIENT_EXECUTOR === 'true'
   return (
     serverEnabled &&
@@ -578,7 +579,9 @@ export const revokeClientExecutor = async (
   options: { broadcast?: boolean } = {}
 ): Promise<void> => {
   const broadcast = options.broadcast !== false
-  if (!runtimeClientExecutorEnabled && import.meta.env.VITE_ENABLE_CLIENT_EXECUTOR !== 'true') {
+  const serverEnabled =
+    runtimeClientExecutorEnabled ?? import.meta.env.VITE_ENABLE_CLIENT_EXECUTOR === 'true'
+  if (!serverEnabled) {
     if (broadcast) broadcastLogout()
     return
   }

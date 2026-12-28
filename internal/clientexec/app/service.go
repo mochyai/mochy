@@ -197,7 +197,7 @@ func (s *Service) Detach(ctx context.Context, owner kernel.OwnerID, id domain.Ex
 			ExecutorLost: true,
 		}
 		for _, sink := range active {
-			sink.deliverError(disconnectErr)
+			sink.deliverError(ctx, disconnectErr)
 		}
 	}
 
@@ -326,7 +326,7 @@ func (s *Service) drainRemoteFor(ctx context.Context, owner kernel.OwnerID, id d
 		}
 		if err := sess.conn.SendCall(callCtx, stored.ID, spec); err != nil {
 			s.removeCall(sess, stored.ID)
-			sink.deliverError(&domain.RelayError{
+			sink.deliverError(ctx, &domain.RelayError{
 				Code:         "executor_disconnected",
 				Message:      err.Error(),
 				Sent:         false,
@@ -406,7 +406,7 @@ func (s *Service) OnResponseEnd(execID domain.ExecutorID, callID domain.CallID) 
 // OnCallError delivers a browser-reported error for callID.
 func (s *Service) OnCallError(execID domain.ExecutorID, callID domain.CallID, code, message string) {
 	if sink := s.takeCall(execID, callID); sink != nil {
-		sink.deliverError(classifyBrowserError(code, message))
+		sink.deliverError(sink.callCtx, classifyBrowserError(code, message))
 	}
 }
 

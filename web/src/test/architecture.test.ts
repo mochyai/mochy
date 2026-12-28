@@ -190,18 +190,23 @@ describe('content security policy and self-hosted assets', () => {
     expect(expectedHashes.length).toBeGreaterThan(0)
 
     const nginx = readFileSync(resolve(webRoot, 'nginx.conf'), 'utf8')
-    const cspLines = [...nginx.matchAll(/add_header\s+Content-Security-Policy\s+"([^"]+)"/g)].map(
-      (m) => m[1] ?? ''
+    const cspMapMatch = nginx.match(/map\s+\$uri\s+\$mochy_csp\s*\{\s*default\s+"([^"]+)"\s*;\s*\}/)
+    expect(cspMapMatch).not.toBeNull()
+    const csp = cspMapMatch?.[1] ?? ''
+    expect(csp).toContain("default-src 'self'")
+    expect(csp).toContain('connect-src *')
+    expect(csp).not.toContain("'unsafe-eval'")
+    expect(csp).not.toContain('unpkg.com')
+    for (const hash of expectedHashes) {
+      expect(csp).toContain(hash)
+    }
+
+    const cspHeaders = [...nginx.matchAll(/add_header\s+Content-Security-Policy\s+([^;]+);/g)].map(
+      (m) => m[1]?.trim() ?? ''
     )
-    expect(cspLines.length).toBeGreaterThan(0)
-    for (const csp of cspLines) {
-      expect(csp).toContain("default-src 'self'")
-      expect(csp).toContain('connect-src *')
-      expect(csp).not.toContain("'unsafe-eval'")
-      expect(csp).not.toContain('unpkg.com')
-      for (const hash of expectedHashes) {
-        expect(csp).toContain(hash)
-      }
+    expect(cspHeaders.length).toBeGreaterThanOrEqual(6)
+    for (const header of cspHeaders) {
+      expect(header).toBe('$mochy_csp always')
     }
   })
 

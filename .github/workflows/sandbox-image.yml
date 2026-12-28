@@ -114,7 +114,9 @@ jobs:
         env:
           IMAGE_REF: ${{ steps.image.outputs.name }}:debian-${{ github.sha }}
         run: |
-          trivy image --exit-code 1 --format table --severity CRITICAL,HIGH --ignore-unfixed "$IMAGE_REF"
+          for platform in linux/amd64 linux/arm64; do
+            trivy image --platform "$platform" --exit-code 1 --format table --severity CRITICAL,HIGH --ignore-unfixed "$IMAGE_REF"
+          done
 
       - name: Promote mutable debian tag
         if: ${{ github.ref == 'refs/heads/main' }}

@@ -57,7 +57,7 @@ function template(options) {
     region,
     s3Endpoint,
     codeS3Bucket,
-    codeS3Key,
+    codeS3Key = '',
     codeS3Version = '',
     pricingPlan = 'FREE',
   } = options;
@@ -65,9 +65,11 @@ function template(options) {
   if (!/^arn:aws:acm:us-east-1:\d{12}:certificate\/[a-f0-9-]{36}$/.test(certificateArn || '')) {
     throw new Error('Expected us-east-1 ACM certificate ARN');
   }
-  if (!codeS3Bucket || typeof codeS3Bucket !== 'string' || codeS3Bucket.includes('/') ||
-      !codeS3Key || typeof codeS3Key !== 'string') {
-    throw new Error('Expected non-empty codeS3Bucket and codeS3Key for Lambda@Edge deployment package');
+  if (!codeS3Bucket || typeof codeS3Bucket !== 'string' || codeS3Bucket.includes('/')) {
+    throw new Error('Expected non-empty codeS3Bucket for Lambda@Edge deployment package');
+  }
+  if (codeS3Key && typeof codeS3Key !== 'string') {
+    throw new Error('Expected string codeS3Key');
   }
   if (codeS3Version && typeof codeS3Version !== 'string') {
     throw new Error('Expected string codeS3Version');
@@ -81,7 +83,8 @@ function template(options) {
   const guardCode = 'var BUCKET_PREFIX = ' + JSON.stringify('/' + bucket + '/') + ';\n' +
     readFileSync(join(__dirname, 'viewer.js'), 'utf8');
   const version = createHash('sha256').update(source).digest('hex');
-  const code = { S3Bucket: codeS3Bucket, S3Key: codeS3Key };
+  const resolvedS3Key = codeS3Key || ('lambda-edge/handler-' + version + '.zip');
+  const code = { S3Bucket: codeS3Bucket, S3Key: resolvedS3Key };
   if (codeS3Version) code.S3ObjectVersion = codeS3Version;
 
   const ref = Ref => ({ Ref });

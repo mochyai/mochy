@@ -58,7 +58,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
   const sandboxes = ref<string[]>(lastKnown?.sandboxes ?? [])
   const machinesEnabled = ref(lastKnown?.machinesEnabled ?? false)
   const clientExecutor = ref(lastKnown?.clientExecutor ?? false)
-  setRuntimeClientExecutorEnabled(clientExecutor.value)
+  setRuntimeClientExecutorEnabled(lastKnown?.clientExecutor ?? null)
   const sandboxTiers = ref<string[]>([])
   const sandboxProfiles = ref<string[]>([])
   const previewMode = ref<PreviewMode>('disabled')
@@ -80,7 +80,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     sandboxes.value = cached?.sandboxes ?? []
     machinesEnabled.value = cached?.machinesEnabled ?? false
     clientExecutor.value = cached?.clientExecutor ?? false
-    setRuntimeClientExecutorEnabled(clientExecutor.value)
+    setRuntimeClientExecutorEnabled(cached?.clientExecutor ?? null)
     sandboxTiers.value = []
     sandboxProfiles.value = []
     previewMode.value = 'disabled'

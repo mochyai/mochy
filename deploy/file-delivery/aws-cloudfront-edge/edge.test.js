@@ -277,6 +277,15 @@ test('viewer function and CloudFormation template enforce managed FREE vs custom
     S3Key: codeS3Key,
     S3ObjectVersion: 'v123',
   });
+  const defaultKey = template({
+    secretArn, certificateArn, secretVersionId,
+    domain: viewerHost, bucket, region, s3Endpoint,
+    codeS3Bucket,
+  });
+  assert.deepEqual(defaultKey.Resources.Function.Properties.Code, {
+    S3Bucket: codeS3Bucket,
+    S3Key: 'lambda-edge/handler-' + expectedVersion + '.zip',
+  });
   assert.throws(() => template({
     secretArn, certificateArn, secretVersionId,
     domain: viewerHost, bucket, region, s3Endpoint,

@@ -165,7 +165,7 @@ func (c *callSink) deliverEnd() {
 	c.finishDone()
 }
 
-func (c *callSink) deliverError(err error) {
+func (c *callSink) deliverError(ctx context.Context, err error) {
 	if c.remote {
 		c.remoteMu.Lock()
 		defer c.remoteMu.Unlock()
@@ -174,8 +174,8 @@ func (c *callSink) deliverError(err error) {
 		if errors.As(err, &re) {
 			code, msg = re.Code, re.Message
 		}
-		if ferr := c.svc.store.FinishCall(c.callCtx, c.callID, c.execID, domain.CallFailed, code, msg, c.svc.clock.Now()); ferr != nil {
-			c.svc.log.WarnContext(c.callCtx, "clientexec: record remote call error", "call_id", c.callID, "err", ferr)
+		if ferr := c.svc.store.FinishCall(ctx, c.callID, c.execID, domain.CallFailed, code, msg, c.svc.clock.Now()); ferr != nil {
+			c.svc.log.WarnContext(ctx, "clientexec: record remote call error", "call_id", c.callID, "err", ferr)
 		}
 		c.finishDone()
 		return
@@ -313,15 +313,21 @@ func (s *Service) relayLocal(ctx context.Context, sess *localSession, callID dom
 			select {
 			case <-sink.wake:
 			case <-sink.done:
-				// Drain any final error/EOF queued before finishDone closed done.
-				if ev, ok := sink.popLocal(); ok {
+				// Drain all remaining queued chunks and any terminal error/EOF
+				// pushed before finishDone closed done.
+				for {
+					ev, ok := sink.popLocal()
+					if !ok || ev.eof {
+						return
+					}
 					if ev.err != nil {
 						yield(nil, ev.err)
-					} else if !ev.eof {
-						yield(ev.data, nil)
+						return
+					}
+					if !yield(ev.data, nil) {
+						return
 					}
 				}
-				return
 			case <-ctx.Done():
 				sess.conn.CancelCall(callID)
 				yield(nil, ctx.Err())

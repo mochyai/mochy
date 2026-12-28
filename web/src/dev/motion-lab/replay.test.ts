@@ -433,14 +433,13 @@ describe('AskUserQuestion scenarios replay end to end', () => {
     const focus: boolean[] = []
     window.addEventListener('blur', () => focus.push(document.hasFocus()))
     window.addEventListener('focus', () => focus.push(document.hasFocus()))
+    const client = await chat()
     let stream: Promise<string> | undefined
     replayed.inputs({
       action: (name) => {
         if (name === 'sendMessage')
-          stream = chat()
-            .then((client) =>
-              client.post<{ run: string }>('/api/branches/tree_motion_lab/messages')
-            )
+          stream = client
+            .post<{ run: string }>('/api/branches/tree_motion_lab/messages')
             .then(({ data }) =>
               seam.transportFetch(
                 `http://localhost/api/branches/tree_motion_lab/events?run=${encodeURIComponent(data.run)}`
@@ -475,7 +474,7 @@ describe('AskUserQuestion scenarios replay end to end', () => {
     expect(statuses(run.text, run.call).at(-1)).toBe('timed_out')
     expect(run.text).toContain('No response: the user was away for 15s')
     expect(run.text).toContain('RUN_FINISHED')
-  }, 30_000)
+  })
 
   it('ask_engaged: engaged before leaving, no countdown, submits both answers', async () => {
     const run = await play('ask_engaged', [

@@ -32,21 +32,23 @@ CloudFormation 的 `Code.ZipFile` 有 4 KiB 内联上限，而完整验签处理
 node --test deploy/file-delivery/aws-cloudfront-edge/edge.test.js
 
 HANDLER_DIR=$(mktemp -d)
-node deploy/file-delivery/aws-cloudfront-edge/template.js \
+HANDLER_SHA=$(node deploy/file-delivery/aws-cloudfront-edge/template.js \
   --write-handler "$HANDLER_DIR" \
   --secret-arn "$SECRET_ARN" \
   --secret-version-id "$SECRET_VERSION_ID" \
   --domain files.example.com \
   --bucket mochy-bucket \
   --region us-east-1 \
-  --s3-endpoint s3.us-east-1.amazonaws.com
+  --s3-endpoint s3.us-east-1.amazonaws.com | awk '{print $1}')
 
 (cd "$HANDLER_DIR" && zip -q handler.zip index.js)
-aws s3 cp "$HANDLER_DIR/handler.zip" "s3://$CODE_S3_BUCKET/lambda-edge/handler.zip" --region us-east-1
+aws s3 cp "$HANDLER_DIR/handler.zip" "s3://$CODE_S3_BUCKET/lambda-edge/handler-${HANDLER_SHA}.zip" --region us-east-1
 rm -rf "$HANDLER_DIR"
 ```
 
 ## 3. 生成 CloudFormation 模板
+
+模板默认按同一份源码的 SHA-256 生成 `S3Key`（`lambda-edge/handler-<sha256>.zip`），确保函数代码对象与 `AWS::Lambda::Version` 版本描述严格一一对应：
 
 ```sh
 node deploy/file-delivery/aws-cloudfront-edge/template.js \
@@ -58,11 +60,12 @@ node deploy/file-delivery/aws-cloudfront-edge/template.js \
   --region us-east-1 \
   --s3-endpoint s3.us-east-1.amazonaws.com \
   --code-s3-bucket "$CODE_S3_BUCKET" \
-  --code-s3-key lambda-edge/handler.zip \
   --pricing-plan FREE > /tmp/mochy-edge-stack.json
 ```
 
 可选参数：
+
+- `--code-s3-key <key>`：覆盖默认的 `lambda-edge/handler-<sha256>.zip` 对象键。
 
 - `--code-s3-version <version-id>`：部署制品桶开启版本控制时，固定 `Code.S3ObjectVersion`。
 - `--key-prefix <prefix>`：若 `MOCHY_BLOB_URL` 带对象前缀（例如 `s3://mochy-bucket?region=us-east-1&use_path_style=true&prefix=prod/`），传入 `prod/`（`--write-handler` 与生成模板两步需保持一致）。

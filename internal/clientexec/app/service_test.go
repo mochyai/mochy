@@ -153,7 +153,10 @@ func (m *memStore) AppendChunk(_ context.Context, id domain.CallID, seq int64, d
 	return nil
 }
 
-func (m *memStore) FinishCall(_ context.Context, id domain.CallID, execID domain.ExecutorID, state domain.CallState, errCode, errMsg string, now time.Time) error {
+func (m *memStore) FinishCall(ctx context.Context, id domain.CallID, execID domain.ExecutorID, state domain.CallState, errCode, errMsg string, now time.Time) error {
+	if err := ctx.Err(); err != nil && state != domain.CallCanceled {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c := m.calls[id]
@@ -464,5 +467,111 @@ func TestLocalSlowConsumerDoesNotBlockDeliverChunk(t *testing.T) {
 	}
 	if got.Len() != 128 {
 		t.Fatalf("read %d bytes, want 128", got.Len())
+	}
+}
+
+func TestLocalRelayDrainsAllChunksWhenDoneRacesWake(t *testing.T) {
+	t.Parallel()
+	st := newMemStore()
+	clk := logicalclock.New(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	svc, err := app.New(app.Config{Store: st, Sealer: testBox(t), Clock: clk, Holder: "replica-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := kernel.OwnerID("owner-drain")
+	var execID domain.ExecutorID
+	sendRest := make(chan domain.CallID, 1)
+	conn := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) error {
+		go func() {
+			svc.OnResponseHead(execID, callID, domain.ResponseHead{Status: http.StatusOK})
+			svc.OnResponseChunk(execID, callID, []byte("a"))
+			<-sendRest
+			svc.OnResponseChunk(execID, callID, []byte("b"))
+			svc.OnResponseChunk(execID, callID, []byte("c"))
+			svc.OnResponseChunk(execID, callID, []byte("d"))
+			svc.OnResponseEnd(execID, callID)
+		}()
+		return nil
+	})
+	lease, err := svc.Attach(t.Context(), owner, "tab-drain", conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execID = lease.ExecutorID
+	defer svc.Detach(t.Context(), owner, execID)
+
+	for i := range 32 {
+		relayed, err := svc.Relay(t.Context(), owner, domain.CallSpec{
+			Method: http.MethodGet, URL: "https://api.example.com/v1/stream", AllowedBaseURL: "https://api.example.com/v1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		first := true
+		for ch, cerr := range relayed.Body {
+			if cerr != nil {
+				t.Fatalf("iter %d err: %v", i, cerr)
+			}
+			got.Write(ch)
+			if first {
+				first = false
+				sendRest <- ""
+			}
+		}
+		if got.String() != "abcd" {
+			t.Fatalf("iter %d got %q, want %q", i, got.String(), "abcd")
+		}
+	}
+}
+
+func TestCrossReplicaDisconnectWakesRemoteCallerOnCanceledCallCtx(t *testing.T) {
+	t.Parallel()
+	st := newMemStore()
+	clk := logicalclock.New(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	box := testBox(t)
+	svcA, err := app.New(app.Config{Store: st, Sealer: box, Clock: clk, Holder: "replica-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcB, err := app.New(app.Config{Store: st, Sealer: box, Clock: clk, Holder: "replica-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := kernel.OwnerID("owner-disc")
+	dispatched := make(chan domain.CallID, 1)
+	conn := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) error {
+		dispatched <- callID
+		return nil
+	})
+	lease, err := svcA.Attach(t.Context(), owner, "tab-disc", conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pumpCtx, cancelPump := context.WithCancel(t.Context())
+	go svcA.PumpRemote(pumpCtx, owner, lease.ExecutorID)
+
+	relayErr := make(chan error, 1)
+	go func() {
+		_, err := svcB.Relay(t.Context(), owner, domain.CallSpec{
+			Method: http.MethodPost, URL: "https://api.example.com/v1/chat", AllowedBaseURL: "https://api.example.com/v1",
+		})
+		relayErr <- err
+	}()
+
+	<-dispatched
+	// Simulate serveWS defer: cancel wsCtx first, then Detach with live cleanup ctx.
+	cancelPump()
+	svcA.Detach(t.Context(), owner, lease.ExecutorID)
+
+	select {
+	case err := <-relayErr:
+		var re *domain.RelayError
+		if !errors.As(err, &re) || re.Code != "executor_disconnected" {
+			t.Fatalf("remote Relay err = %v, want RelayError{Code: executor_disconnected}", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("remote Relay hung after browser disconnect")
 	}
 }

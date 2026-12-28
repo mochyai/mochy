@@ -119,7 +119,7 @@ docker compose -p mochy -f docs/compose.yaml up -d
 
 停止服务用 `docker compose -p mochy -f docs/compose.yaml down`，命名卷 `data` 会保留。
 
-多实例共用 PostgreSQL、S3、根密钥和 OIDC 配置，每个实例独占自己的数据卷和监听端口。体验录制默认存在本地卷，需要跨实例读取时，用 `MOCHY_EXPERIENCE_BLOB_URL` 指向另一个共享的 S3 存储桶。
+多实例共用 PostgreSQL、S3、根密钥和 OIDC 配置，每个实例独占自己的数据卷和监听端口。
 
 ### 通过反向代理直传 S3
 
@@ -127,7 +127,7 @@ docker compose -p mochy -f docs/compose.yaml up -d
 
 已有 S3 配置时，只需加 `MOCHY_PRESIGN_PUBLIC_ORIGIN=https://files.example.com`。同一选项按 `--presign-public-origin`、`MOCHY_PRESIGN_PUBLIC_ORIGIN`、配置文件 `storage.presign_public_origin` 的顺序取值。地址只含 HTTPS 协议、主机（域名用 ASCII 形式）和可选端口，可带末尾的 `/`。使用本地文件存储时设置此项会导致启动失败。
 
-SDK 默认按 `blob_url` 指定的存储签名。原有的 `presign_endpoint` 在签名前指定另一个存储端点，适用于签名和服务端读写使用不同端点的部署。`presign_public_origin` 在签名后只替换交付地址。两项可同时用，任一项都声明签名链接可供公网访问，模型服务可能收到签名下载链接。服务端读写和签下载链接前的对象检查仍走 `blob_url`。体验录制不继承这两项。
+SDK 默认按 `blob_url` 指定的存储签名。原有的 `presign_endpoint` 在签名前指定另一个存储端点，适用于签名和服务端读写使用不同端点的部署。`presign_public_origin` 在签名后只替换交付地址。两项可同时用，任一项都声明签名链接可供公网访问，模型服务可能收到签名下载链接。服务端读写和签下载链接前的对象检查仍走 `blob_url`。
 
 - 只使用受信任的专用反向代理，固定回源目标并校验上游 TLS。回源时恢复 SDK 实际签署的 `Host`（含非默认端口）。路径式桶名留在路径中，虚拟主机式桶名在 `Host` 中，例如 `bucket.s3.example.com`。代理不可用客户端传入的主机选择上游。
 - 原样转发 GET、PUT 的路径和转义、完整查询串、正文及签署头（包括长度、类型和校验头），保留下载响应头。禁止重写路径、重新签名和重定向。按应用来源配置浏览器跨域访问，允许预检和所需的上传头。

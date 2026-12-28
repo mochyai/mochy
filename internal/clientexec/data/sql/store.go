@@ -335,11 +335,8 @@ func (s *Store) AppendChunk(ctx context.Context, id domain.CallID, seq int64, da
 }
 
 func (s *Store) FinishCall(ctx context.Context, id domain.CallID, execID domain.ExecutorID, state domain.CallState, errCode, errMsg string, now time.Time) error {
-	if state == domain.CallCanceled {
-		var cancel context.CancelFunc
-		ctx, cancel = cleanupCtx(ctx)
-		defer cancel()
-	}
+	ctx, cancel := cleanupCtx(ctx)
+	defer cancel()
 	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		res, err := query.Of(tx).Exec(`
 			UPDATE client_executor_calls

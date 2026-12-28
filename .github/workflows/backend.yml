@@ -275,7 +275,12 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || (github.ref == 'refs/heads/main' && 'HEAD^') }}
         run: |
-          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=$(git merge-base origin/main HEAD)
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=$(git merge-base origin/main HEAD)
+          fi
+          if [ "$(git rev-parse "$BASE^{commit}")" = "$(git rev-parse HEAD^{commit})" ]; then
+            BASE=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || git rev-parse HEAD^)
+          fi
           bash scripts/rollback-check.sh "$BASE"
 
       - name: Save Go build cache

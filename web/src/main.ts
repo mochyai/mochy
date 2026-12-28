@@ -86,7 +86,10 @@ void router.isReady().then(() => {
   // and stop it whenever authentication is lost or disabled on a switched origin.
   watch(
     () =>
-      isClientExecutorAllowed(auth.isAuthEnabled.value, capabilities.clientExecutor) &&
+      isClientExecutorAllowed(
+        auth.isAuthEnabled.value,
+        capabilities.loaded ? capabilities.clientExecutor : undefined
+      ) &&
       (!auth.isAuthEnabled.value || auth.isAuthenticated.value),
     (active) => {
       if (active) startClientExecutor()

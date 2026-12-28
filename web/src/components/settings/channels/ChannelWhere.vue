@@ -82,7 +82,10 @@ const machineStore = useMachineStore()
 const capabilitiesStore = useCapabilitiesStore()
 const { isAuthEnabled } = useAuth()
 const clientSendingAvailable = computed(() =>
-  isClientExecutorAllowed(isAuthEnabled.value, capabilitiesStore.clientExecutor)
+  isClientExecutorAllowed(
+    isAuthEnabled.value,
+    capabilitiesStore.loaded ? capabilitiesStore.clientExecutor : undefined
+  )
 )
 useRefreshOnOpen()
 
