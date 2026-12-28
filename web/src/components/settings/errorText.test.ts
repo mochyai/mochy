@@ -58,6 +58,41 @@ describe('errorText & shared API error localization', () => {
     expect(localizeApiErrorMessage(missingPreview)).toBe('Preview not found')
   })
 
+  it('distinguishes previews_unavailable causes instead of misreporting outdated devices', () => {
+    const disabled = new ApiClientError({
+      kind: 'http',
+      status: 501,
+      code: 'previews_unavailable',
+      message: 'environment: previews are disabled on this server',
+    })
+    const outdatedDevice = new ApiClientError({
+      kind: 'http',
+      status: 501,
+      code: 'previews_unavailable',
+      message: 'environment: preview target unavailable or device update required',
+    })
+    const noSandbox = new ApiClientError({
+      kind: 'http',
+      status: 501,
+      code: 'previews_unavailable',
+      message: 'container sandboxes are not available on this server',
+    })
+
+    setLocalePreference('en')
+    expect(localizeApiErrorMessage(disabled)).toBe(
+      'Preview proxy is not enabled on this deployment'
+    )
+    expect(localizeApiErrorMessage(outdatedDevice)).toBe(
+      'This device does not support web previews yet. Please update the client.'
+    )
+    expect(localizeApiErrorMessage(noSandbox)).toBe(
+      'Cloud sandboxes are not enabled on this deployment'
+    )
+
+    setLocalePreference('zh-CN')
+    expect(localizeApiErrorMessage(outdatedDevice)).toBe('该设备暂不支持网页预览，请先升级客户端')
+  })
+
   it('falls back to raw message for unknown codes and localizes network errors', () => {
     setLocalePreference('en')
     const custom = new ApiClientError({ kind: 'http', status: 400, message: 'upstream detail' })

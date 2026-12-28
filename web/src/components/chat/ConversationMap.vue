@@ -40,6 +40,7 @@ import { createBranchFill, type EdgeCoverage } from '@/features/chat/utils/conve
 import { createReversibleProgress } from '@/features/chat/utils/reversibleProgress'
 import { createCameraMotion } from '@/features/chat/utils/conversationMapCameraMotion'
 import { sanitizeMarkdownHtml } from '@/shared/lib/markdownSanitizer'
+import { formatMapNodeSummary } from '@/features/chat/utils/conversationTree'
 import {
   conversationPath,
   isLivePlaceholder,
@@ -340,6 +341,9 @@ const renderedNodes = computed(() =>
     return rect && (visibleRect(rect) || node.live?.status === 'running')
   })
 )
+const nodeDisplaySummary = (node: ConversationMapNode): string =>
+  node.message.errorText || !node.summary ? formatMapNodeSummary(node.message) : node.summary
+
 function cachePlainPreviewText() {
   const cached = plainPreviewText.value
   const next = new Map(cached)
@@ -349,7 +353,9 @@ function cachePlainPreviewText() {
     next.set(
       node.id,
       shortText(
-        node.message.content || node.summary || (node.work ? t('chatUi.map.viewWorkProcess') : '')
+        node.message.content ||
+          nodeDisplaySummary(node) ||
+          (node.work ? t('chatUi.map.viewWorkProcess') : '')
       )
     )
   }
@@ -1278,7 +1284,7 @@ defineExpose({ open, close, toggle })
             'rounded-bl-[6px]': node.message.role !== 'user',
           }"
           :disabled="busy"
-          :aria-label="node.message.content || node.summary"
+          :aria-label="node.message.content || nodeDisplaySummary(node)"
           :aria-pressed="selected === node.id"
           aria-keyshortcuts="Enter"
           @keydown.enter.prevent.stop="!$event.repeat && !busy && enterNode(node.id)"
@@ -1332,7 +1338,9 @@ defineExpose({ open, close, toggle })
                 <MdPreview
                   :editor-id="`${gridId}-work-${editorIdPart(node.id.slice(5))}`"
                   :model-value="
-                    node.message.content || node.summary || t('chatUi.map.viewWorkProcess')
+                    node.message.content ||
+                    nodeDisplaySummary(node) ||
+                    t('chatUi.map.viewWorkProcess')
                   "
                   :sanitize="sanitizeMarkdownHtml"
                   :theme="isDark ? 'dark' : 'light'"
@@ -1345,7 +1353,7 @@ defineExpose({ open, close, toggle })
                 />
               </template>
               <span v-else class="map-node-text-preview">
-                {{ plainPreviewText.get(node.id) ?? node.summary }}
+                {{ plainPreviewText.get(node.id) ?? nodeDisplaySummary(node) }}
               </span>
             </div>
             <div class="map-work-footer">
@@ -1386,7 +1394,7 @@ defineExpose({ open, close, toggle })
               <template v-if="previewIds.has(node.id)">
                 <MdPreview
                   :editor-id="`${gridId}-message-${editorIdPart(node.id)}`"
-                  :model-value="node.message.content || node.summary"
+                  :model-value="node.message.content || nodeDisplaySummary(node)"
                   :sanitize="sanitizeMarkdownHtml"
                   :theme="isDark ? 'dark' : 'light'"
                   :language="markdownLanguage"
@@ -1398,7 +1406,7 @@ defineExpose({ open, close, toggle })
                 />
               </template>
               <span v-else class="map-node-text-preview">
-                {{ plainPreviewText.get(node.id) ?? node.summary }}
+                {{ plainPreviewText.get(node.id) ?? nodeDisplaySummary(node) }}
               </span>
             </template>
           </div>

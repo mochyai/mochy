@@ -3,7 +3,7 @@ import { config } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, vi } from 'vitest'
 import { initLocale, setLocalePreference } from '@/shared/i18n'
-import { removeAppStorage } from '@/shared/lib/storage/appStorage'
+import { getAppStorageKey, resetAppStorageMigrationForTest } from '@/shared/lib/storage/appStorage'
 
 // jsdom has no web streams, and the vmThreads pool does not leak Node's in.
 globalThis.ReadableStream ??= ReadableStream as typeof globalThis.ReadableStream
@@ -89,11 +89,14 @@ const installLayoutMocks = () => {
 }
 
 const resetTestLocale = () => {
-  removeAppStorage('locale')
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(getAppStorageKey('locale'))
+  }
   initLocale()
   if (typeof navigator === 'undefined') {
     setLocalePreference('zh-CN')
   }
+  resetAppStorageMigrationForTest()
 }
 
 // Reset Pinia + reinstall browser API mocks before each test.

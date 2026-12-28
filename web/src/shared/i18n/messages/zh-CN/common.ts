@@ -116,6 +116,7 @@ export const zhCommon = {
   'apiError.invalid_preview': '预览配置无效',
   'apiError.preview_inactive': '该预览入口已过期或已停止',
   'apiError.previews_unavailable': '当前部署未启用预览代理',
+  'apiError.preview_target_unsupported': '该设备暂不支持网页预览，请先升级客户端',
   'apiError.terminal_idle_timeout': '终端长时间无操作，已自动断开',
   'apiError.terminal_lifetime_exceeded': '终端会话已达到最长持续时间',
   'apiError.terminal_write_failed': '终端输入发送失败',

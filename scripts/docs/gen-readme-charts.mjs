@@ -102,6 +102,7 @@ const cardBorder = (t, id, w, h) =>
     ? `<rect x="0.5" y="0.5" width="${w - 1}" height="${h - 1}" rx="19.5" fill="none" stroke="url(#${id}-card-rim)" stroke-width="1"/>`
     : `<rect x="0.5" y="0.5" width="${w - 1}" height="${h - 1}" rx="19.5" fill="none" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>`
 
+// Single source of truth for measured metrics shared by English and Chinese charts.
 // 81-task outcome matrix (row-major 9x9): P = pass, O = only opponent passed, N = neither passed.
 const MOCHY_MATRIX = [
   'PPPPPPNPN',
@@ -124,6 +125,52 @@ const CLAUDE_MATRIX = [
   'NPNPONPNP',
   'NPNPPPONN',
   'PPPPNPPPO',
+]
+
+const BENCHMARK_DATA = (() => {
+  let total = 0
+  let mochyPass = 0
+  let claudePass = 0
+  let both = 0
+  let mochyOnly = 0
+  let claudeOnly = 0
+  let neither = 0
+  for (let r = 0; r < MOCHY_MATRIX.length; r++) {
+    for (let c = 0; c < MOCHY_MATRIX[r].length; c++) {
+      total++
+      const m = MOCHY_MATRIX[r][c] === 'P'
+      const cl = CLAUDE_MATRIX[r][c] === 'P'
+      if (m) mochyPass++
+      if (cl) claudePass++
+      if (m && cl) both++
+      else if (m) mochyOnly++
+      else if (cl) claudeOnly++
+      else neither++
+    }
+  }
+  const pct = (n, d) => ((n / d) * 100).toFixed(1)
+  const swe = { total: 20, mochy: 17, claude: 16 }
+  const tb = { total: 61, mochy: 30, claude: 30 }
+  return {
+    total,
+    mochyPass,
+    claudePass,
+    mochyPct: pct(mochyPass, total),
+    claudePct: pct(claudePass, total),
+    both,
+    mochyOnly,
+    claudeOnly,
+    neither,
+    swe: { ...swe, mochyPct: pct(swe.mochy, swe.total), claudePct: pct(swe.claude, swe.total) },
+    tb: { ...tb, mochyPct: pct(tb.mochy, tb.total), claudePct: pct(tb.claude, tb.total) },
+  }
+})()
+
+const CLOUD_RESILIENCE_METRICS = [
+  { x: 36, val: '30', unit: 'ms', dx: 5, accent: false },
+  { x: 267, val: '99.3', unit: '%', dx: 2, accent: true },
+  { x: 498, val: '220', unit: 'ms', dx: 5, accent: false },
+  { x: 729, val: '175', unit: 'ms', dx: 5, accent: false },
 ]
 
 const renderMatrix = (rows, startX, t) => {
@@ -151,14 +198,15 @@ function renderBenchmark(theme, locale) {
   const t = THEMES[theme]
   const id = `readme-benchmark-${theme}`
   const isZh = locale === 'zh-CN'
+  const b = BENCHMARK_DATA
   const copy = isZh
     ? {
-        aria: '同模型公开基准实测：总通过率 Mochy 58.0% (47/81) vs Claude Code 56.8% (46/81)；SWE-bench Verified 85.0% vs 80.0%；Terminal-Bench 4.1 49.2% vs 49.2%；共 81 题逐题对比矩阵',
+        aria: `同模型公开基准实测：总通过率 Mochy ${b.mochyPct}% (${b.mochyPass}/${b.total}) vs Claude Code ${b.claudePct}% (${b.claudePass}/${b.total})；SWE-bench Verified ${b.swe.mochyPct}% vs ${b.swe.claudePct}%；Terminal-Bench 4.1 ${b.tb.mochyPct}% vs ${b.tb.claudePct}%；共 ${b.total} 题逐题对比矩阵`,
         title: '同模型公开基准实测',
         overall: '总通过率',
-        tasks81: ' · 81 题',
-        tasks20: ' · 20 题',
-        tasks61: ' · 61 题',
+        tasks81: ` · ${b.total} 题`,
+        tasks20: ` · ${b.swe.total} 题`,
+        tasks61: ` · ${b.tb.total} 题`,
         matrixTitle: '逐题过题矩阵',
         legend: [
           { x: 730, label: '通过', kind: 'pass' },
@@ -166,16 +214,16 @@ function renderBenchmark(theme, locale) {
           { x: 862, label: '双方未过', kind: 'none' },
         ],
         summary: (c) =>
-          `双方同过 <tspan fill="${c.ink}" font-weight="600">39</tspan><tspan> · 仅 Mochy </tspan><tspan fill="${c.accentText}" font-weight="600">8</tspan><tspan> · 仅 Claude Code </tspan><tspan fill="${c.ink2}" font-weight="600">7</tspan><tspan> · 双方未过 </tspan><tspan fill="${c.ink3}" font-weight="500">27</tspan>`,
+          `双方同过 <tspan fill="${c.ink}" font-weight="600">${b.both}</tspan><tspan> · 仅 Mochy </tspan><tspan fill="${c.accentText}" font-weight="600">${b.mochyOnly}</tspan><tspan> · 仅 Claude Code </tspan><tspan fill="${c.ink2}" font-weight="600">${b.claudeOnly}</tspan><tspan> · 双方未过 </tspan><tspan fill="${c.ink3}" font-weight="500">${b.neither}</tspan>`,
         footer: 'DeepSeek-V4.1-Flash 官方直连 · max 思考 · 327K 输出 · 1M 上下文 · pass@1',
       }
     : {
-        aria: 'Public benchmarks on the same model: overall pass rate Mochy 58.0% (47/81) vs Claude Code 56.8% (46/81); SWE-bench Verified 85.0% vs 80.0%; Terminal-Bench 4.1 49.2% vs 49.2%; 81-task outcome matrix',
+        aria: `Public benchmarks on the same model: overall pass rate Mochy ${b.mochyPct}% (${b.mochyPass}/${b.total}) vs Claude Code ${b.claudePct}% (${b.claudePass}/${b.total}); SWE-bench Verified ${b.swe.mochyPct}% vs ${b.swe.claudePct}%; Terminal-Bench 4.1 ${b.tb.mochyPct}% vs ${b.tb.claudePct}%; ${b.total}-task outcome matrix`,
         title: 'Public Benchmarks (Same Model)',
         overall: 'Overall Pass Rate',
-        tasks81: ' · 81 tasks',
-        tasks20: ' · 20 tasks',
-        tasks61: ' · 61 tasks',
+        tasks81: ` · ${b.total} tasks`,
+        tasks20: ` · ${b.swe.total} tasks`,
+        tasks61: ` · ${b.tb.total} tasks`,
         matrixTitle: 'Per-Task Matrix',
         legend: [
           { x: 706, label: 'Pass', kind: 'pass' },
@@ -183,7 +231,7 @@ function renderBenchmark(theme, locale) {
           { x: 856, label: 'Neither', kind: 'none' },
         ],
         summary: (c) =>
-          `Both <tspan fill="${c.ink}" font-weight="600">39</tspan><tspan> · Mochy only </tspan><tspan fill="${c.accentText}" font-weight="600">8</tspan><tspan> · Claude Code only </tspan><tspan fill="${c.ink2}" font-weight="600">7</tspan><tspan> · Neither </tspan><tspan fill="${c.ink3}" font-weight="500">27</tspan>`,
+          `Both <tspan fill="${c.ink}" font-weight="600">${b.both}</tspan><tspan> · Mochy only </tspan><tspan fill="${c.accentText}" font-weight="600">${b.mochyOnly}</tspan><tspan> · Claude Code only </tspan><tspan fill="${c.ink2}" font-weight="600">${b.claudeOnly}</tspan><tspan> · Neither </tspan><tspan fill="${c.ink3}" font-weight="500">${b.neither}</tspan>`,
         footer: 'DeepSeek-V4.1-Flash direct API · max thinking · 327K output · 1M context · pass@1',
       }
 
@@ -207,32 +255,32 @@ function renderBenchmark(theme, locale) {
     `<text x="36" y="58" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="26" font-weight="600" letter-spacing="-0.025em">${esc(copy.title)}</text>` +
     `<line x1="464" y1="100" x2="464" y2="400" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
     `<text x="36" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.overall)}<tspan fill="${t.ink3}" font-size="13" font-weight="400">${esc(copy.tasks81)}</tspan></text>` +
-    `<text x="36" y="142" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13" font-weight="600" ${TABULAR}>Mochy<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.accentText}" font-size="14" font-weight="600">47</tspan><tspan fill="${t.ink3}" font-size="12.5" font-weight="400">/81</tspan></text>` +
-    `<text x="36" y="182" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="36" font-weight="600" letter-spacing="-0.025em" ${TABULAR}>58.0<tspan dx="2" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink2}">%</tspan></text>` +
+    `<text x="36" y="142" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13" font-weight="600" ${TABULAR}>Mochy<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.accentText}" font-size="14" font-weight="600">${b.mochyPass}</tspan><tspan fill="${t.ink3}" font-size="12.5" font-weight="400">/${b.total}</tspan></text>` +
+    `<text x="36" y="182" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="36" font-weight="600" letter-spacing="-0.025em" ${TABULAR}>${b.mochyPct}<tspan dx="2" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink2}">%</tspan></text>` +
     `<text x="180" y="177" text-anchor="middle" fill="${t.ink3}" font-family="${FONT}" font-size="14" font-weight="400">vs</text>` +
-    `<text x="220" y="142" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>Claude Code<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.ink2}" font-size="14" font-weight="600">46</tspan><tspan fill="${t.ink3}" font-size="12.5" font-weight="400">/81</tspan></text>` +
-    `<text x="220" y="182" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="36" font-weight="600" letter-spacing="-0.025em" ${TABULAR}>56.8<tspan dx="2" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink3}">%</tspan></text>` +
+    `<text x="220" y="142" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>Claude Code<tspan fill="${t.ink3}" font-weight="400"> · </tspan><tspan fill="${t.ink2}" font-size="14" font-weight="600">${b.claudePass}</tspan><tspan fill="${t.ink3}" font-size="12.5" font-weight="400">/${b.total}</tspan></text>` +
+    `<text x="220" y="182" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="36" font-weight="600" letter-spacing="-0.025em" ${TABULAR}>${b.claudePct}<tspan dx="2" font-size="15" font-weight="500" letter-spacing="0" fill="${t.ink3}">%</tspan></text>` +
     `<line x1="36" y1="206" x2="428" y2="206" stroke="${t.line}" stroke-opacity="${t.lineOp}" stroke-width="1"/>` +
     `<text x="36" y="234" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">SWE-bench Verified<tspan fill="${t.ink3}" font-size="13" font-weight="400">${esc(copy.tasks20)}</tspan></text>` +
     `<text x="36" y="263.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">Mochy</text>` +
     `<rect x="132" y="248" width="158.1" height="22" rx="4" fill="${t.accent}"/>` +
-    `<text x="300.1" y="263.5" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>85.0%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">17/20</tspan></text>` +
+    `<text x="300.1" y="263.5" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>${b.swe.mochyPct}%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">${b.swe.mochy}/${b.swe.total}</tspan></text>` +
     `<text x="36" y="295.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400">Claude Code</text>` +
     `<rect x="132" y="280" width="148.8" height="22" rx="4" fill="${t.barMuted}" fill-opacity="${t.barMutedOp}"/>` +
-    `<text x="290.8" y="295.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>80.0%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">16/20</tspan></text>` +
+    `<text x="290.8" y="295.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>${b.swe.claudePct}%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">${b.swe.claude}/${b.swe.total}</tspan></text>` +
     `<text x="36" y="330" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">Terminal-Bench 4.1<tspan fill="${t.ink3}" font-size="13" font-weight="400">${esc(copy.tasks61)}</tspan></text>` +
     `<text x="36" y="359.5" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">Mochy</text>` +
     `<rect x="132" y="344" width="91.48" height="22" rx="4" fill="${t.accent}"/>` +
-    `<text x="233.48" y="359.5" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>49.2%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">30/61</tspan></text>` +
+    `<text x="233.48" y="359.5" text-anchor="start" fill="${t.accentText}" font-family="${FONT}" font-size="13.5" font-weight="600" ${TABULAR}>${b.tb.mochyPct}%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">${b.tb.mochy}/${b.tb.total}</tspan></text>` +
     `<text x="36" y="391.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="400">Claude Code</text>` +
     `<rect x="132" y="376" width="91.48" height="22" rx="4" fill="${t.barMuted}" fill-opacity="${t.barMutedOp}"/>` +
-    `<text x="233.48" y="391.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>49.2%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">30/61</tspan></text>` +
+    `<text x="233.48" y="391.5" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>${b.tb.claudePct}%<tspan dx="6" fill="${t.ink3}" font-size="12.5" font-weight="400">${b.tb.claude}/${b.tb.total}</tspan></text>` +
     `<text x="500" y="112" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="600">${esc(copy.matrixTitle)}</text>` +
     legendSvg +
     `<text x="500" y="146" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="13.5" font-weight="600">Mochy</text>` +
-    `<text x="696" y="146" text-anchor="end" fill="${t.accentText}" font-family="${FONT}" font-size="13" font-weight="600" ${TABULAR}>47/81</text>` +
+    `<text x="696" y="146" text-anchor="end" fill="${t.accentText}" font-family="${FONT}" font-size="13" font-weight="600" ${TABULAR}>${b.mochyPass}/${b.total}</text>` +
     `<text x="728" y="146" text-anchor="start" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500">Claude Code</text>` +
-    `<text x="924" y="146" text-anchor="end" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>46/81</text>` +
+    `<text x="924" y="146" text-anchor="end" fill="${t.ink2}" font-family="${FONT}" font-size="13" font-weight="500" ${TABULAR}>${b.claudePass}/${b.total}</text>` +
     renderMatrix(MOCHY_MATRIX, 500, t) +
     renderMatrix(CLAUDE_MATRIX, 728, t) +
     `<text x="500" y="392" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="12.5" font-weight="400" ${TABULAR}>${copy.summary(t)}</text>` +
@@ -251,34 +299,34 @@ function renderCloudResilience(theme, locale) {
     ? {
         title: '云原生运行时韧性',
         subtitle: '多实例无状态扩展 · 冷启动、热更续传与并发同步实测',
-        cards: [
-          { x: 36, val: '30', unit: 'ms', dx: 5, accent: false, title: '冷启动就绪', desc: '已有库瞬时拉起' },
-          { x: 267, val: '99.3', unit: '%', dx: 2, accent: true, title: '热重启缓存保全', desc: '重启后继续命中上下文' },
-          { x: 498, val: '220', unit: 'ms', dx: 5, accent: false, title: '中流热更续传', desc: '流式回复不断线、零丢字' },
-          { x: 729, val: '175', unit: 'ms', dx: 5, accent: false, title: '跨实例状态同步', desc: '64 并发双实例 p95' },
+        labels: [
+          { title: '冷启动就绪', desc: '已有库瞬时拉起' },
+          { title: '热重启缓存保全', desc: '重启后继续命中上下文' },
+          { title: '中流热更续传', desc: '流式回复不断线、零丢字' },
+          { title: '跨实例状态同步', desc: '64 并发双实例 p95' },
         ],
         footer: 'Apple M4 单机与双实例 PostgreSQL 实测',
       }
     : {
         title: 'Cloud-Native Runtime Resilience',
         subtitle: 'Stateless multi-instance scaling · cold start, live-reload resume, and concurrent sync',
-        cards: [
-          { x: 36, val: '30', unit: 'ms', dx: 5, accent: false, title: 'Cold Start Ready', desc: 'Instant boot on existing DB' },
-          { x: 267, val: '99.3', unit: '%', dx: 2, accent: true, title: 'Cache Kept on Restart', desc: 'Prompt cache hits after restart' },
-          { x: 498, val: '220', unit: 'ms', dx: 5, accent: false, title: 'Mid-Stream Resume', desc: 'Zero dropped tokens on reload' },
-          { x: 729, val: '175', unit: 'ms', dx: 5, accent: false, title: 'Cross-Instance Sync', desc: 'p95 at 64 concurrent, 2 nodes' },
+        labels: [
+          { title: 'Cold Start Ready', desc: 'Instant boot on existing DB' },
+          { title: 'Cache Kept on Restart', desc: 'Prompt cache hits after restart' },
+          { title: 'Mid-Stream Resume', desc: 'Zero dropped tokens on reload' },
+          { title: 'Cross-Instance Sync', desc: 'p95 at 64 concurrent, 2 nodes' },
         ],
         footer: 'Measured on Apple M4 (single node & 2-instance PostgreSQL)',
       }
 
-  const cardsSvg = copy.cards
-    .map(
-      (c) =>
-        `<text x="${c.x}" y="176" text-anchor="start" fill="${c.accent ? t.accentText : t.ink}" font-family="${FONT}" font-size="40" font-weight="600" letter-spacing="-0.03em" ${TABULAR}>${esc(c.val)}<tspan dx="${c.dx}" font-size="18" font-weight="500" letter-spacing="0" fill="${t.ink2}">${esc(c.unit)}</tspan></text>` +
-        `<text x="${c.x}" y="208" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="500">${esc(c.title)}</text>` +
-        `<text x="${c.x}" y="230" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>${esc(c.desc)}</text>`
+  const cardsSvg = CLOUD_RESILIENCE_METRICS.map((m, i) => {
+    const label = copy.labels[i]
+    return (
+      `<text x="${m.x}" y="176" text-anchor="start" fill="${m.accent ? t.accentText : t.ink}" font-family="${FONT}" font-size="40" font-weight="600" letter-spacing="-0.03em" ${TABULAR}>${esc(m.val)}<tspan dx="${m.dx}" font-size="18" font-weight="500" letter-spacing="0" fill="${t.ink2}">${esc(m.unit)}</tspan></text>` +
+      `<text x="${m.x}" y="208" text-anchor="start" fill="${t.ink}" font-family="${FONT}" font-size="15" font-weight="500">${esc(label.title)}</text>` +
+      `<text x="${m.x}" y="230" text-anchor="start" fill="${t.ink3}" font-family="${FONT}" font-size="13" font-weight="400" ${TABULAR}>${esc(label.desc)}</text>`
     )
-    .join('')
+  }).join('')
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 312" width="960" height="312" role="img" aria-label="${esc(`${copy.title} — ${copy.subtitle}`)}">` +

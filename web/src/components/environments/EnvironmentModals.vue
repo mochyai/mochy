@@ -102,6 +102,10 @@ const submitRename = () => {
   if (!props.renameTarget) return
   const trimmed = renameValue.value.trim()
   if (!trimmed) return
+  if (trimmed === props.renameTarget.name.trim()) {
+    emit('closeRename')
+    return
+  }
   emit('confirmRename', props.renameTarget, trimmed)
 }
 

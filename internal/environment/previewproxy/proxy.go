@@ -296,19 +296,39 @@ func (h *Handler) serveAuthenticatedPreview(w http.ResponseWriter, r *http.Reque
 
 	if err := h.previews.CheckAccess(r.Context(), grant); err != nil {
 		if errors.Is(err, app.ErrSandboxLocked) {
-			http.Error(w, previewAccessErrorMessage(r, true), http.StatusForbidden)
+			http.Error(w, previewAccessErrorMessage(r, claims.Lang, true), http.StatusForbidden)
 			return
 		}
 		h.log.WarnContext(r.Context(), "previewproxy: sandbox access check failed", "err", err)
-		http.Error(w, previewAccessErrorMessage(r, false), http.StatusServiceUnavailable)
+		http.Error(w, previewAccessErrorMessage(r, claims.Lang, false), http.StatusServiceUnavailable)
 		return
 	}
 	h.maybeTouchActive(r.Context(), cg, grant, now)
 	h.proxyRequest(w, r, grant, cg, claims, expectedOrigin)
 }
 
-func previewAccessErrorMessage(r *http.Request, locked bool) string {
-	if prefersChinese(r.Header.Get("Accept-Language")) {
+func normalizePreviewLang(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "zh-CN":
+		return "zh-CN"
+	case "en":
+		return "en"
+	default:
+		return ""
+	}
+}
+
+func previewAccessErrorMessage(r *http.Request, cookieLang string, locked bool) string {
+	isZh := false
+	switch cookieLang {
+	case "zh-CN":
+		isZh = true
+	case "en":
+		isZh = false
+	default:
+		isZh = prefersChinese(r.Header.Get("Accept-Language"))
+	}
+	if isZh {
 		if locked {
 			return app.ErrSandboxLocked.Error()
 		}
@@ -391,7 +411,8 @@ func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID s
 		http.Error(w, "invalid preview target path", http.StatusBadRequest)
 		return
 	}
-	cookie, err := h.signer.issue(grant.ID, boundPort, ticket.Owner, ticket.SessionID, ticket.SessionExpiresAt, grant.ExpiresAt, h.clock.Now())
+	lang := normalizePreviewLang(r.URL.Query().Get("lang"))
+	cookie, err := h.signer.issue(grant.ID, boundPort, ticket.Owner, ticket.SessionID, ticket.SessionExpiresAt, grant.ExpiresAt, h.clock.Now(), lang)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "previewproxy: issue cookie failed", "err", err)
 		http.Error(w, "failed to issue preview cookie", http.StatusInternalServerError)

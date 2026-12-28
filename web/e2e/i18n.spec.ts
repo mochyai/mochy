@@ -1,6 +1,13 @@
 import { test, expect } from './fixtures/cdp'
 import { installAgentApi } from './fixtures/agent-api'
-import { isApiRequest, nativeAssistantRow, nativeToolRow, nativeUserRow } from './fixtures/entries'
+import {
+  activitySnapshot,
+  activityStreamBody,
+  isApiRequest,
+  nativeAssistantRow,
+  nativeToolRow,
+  nativeUserRow,
+} from './fixtures/entries'
 
 test.describe('Bilingual auto-detection, live switching, and mobile layout fit', () => {
   test.use({ locale: 'en-US' })
@@ -159,20 +166,69 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
         model: 'model-a',
         mode: 'agent',
       }),
+      nativeUserRow('tree-a', 5, 'Retry without channel', { parentNo: 4, createdAt: ts }),
     ])
+    await page.route(isApiRequest, async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/activity' || url.pathname === '/api/activity/stream') {
+        const snapshot = activitySnapshot(
+          {
+            id: 'tree-a',
+            title: 'Conversation A',
+            last_message: 'Retry without channel',
+            created_at: ts,
+            updated_at: ts,
+          },
+          {
+            id: 'tree-b',
+            title: 'Conversation B',
+            last_message: 'Answer tree-b',
+            created_at: ts,
+            updated_at: ts,
+          }
+        )
+        Object.assign(snapshot.trees['tree_tree-a']!.branches[0]!, {
+          latest_run: {
+            run_id: 'run-fail-1',
+            session_id: 'tree-a',
+            status: 'failed',
+            final_message_id: 5,
+            stop: {
+              kind: 'all_channels_failed',
+              channel: '',
+              provider_id: '',
+              error: '没有可用的模型渠道，请先在设置中添加',
+              at: ts,
+            },
+          },
+        })
+        await route.fulfill({
+          contentType: 'text/event-stream',
+          body: activityStreamBody(snapshot),
+        })
+        return
+      }
+      await route.fallback()
+    })
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/chat')
     await page.getByText('Conversation A').click()
 
-    // Tool call card renders in English and expands/collapses cleanly
+    // Tool call card and backend failure banner render in English
     await expect(page.getByText('Read file')).toBeVisible()
+    await expect(
+      page.getByText('No available channel for this model. Add one in Settings.')
+    ).toBeVisible()
     await page.getByRole('button', { name: 'Expand tool details' }).click()
     await expect(page.getByText('# Mochy')).toBeVisible()
     await page.getByRole('button', { name: 'Collapse tool details' }).click()
 
-    // Live switch to Chinese updates the existing conversation history without reload
-    await page.getByRole('button', { name: 'Settings' }).click()
+    // Live switch to Chinese updates both tool card and failure banner without reload
+    await page
+      .getByRole('navigation', { name: 'Primary navigation' })
+      .getByRole('button', { name: 'Settings', exact: true })
+      .click()
     await page.getByRole('button', { name: 'Display' }).click()
     await page
       .getByRole('radiogroup', { name: 'Language' })
@@ -180,6 +236,7 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
       .click()
     await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '消息' }).click()
     await expect(page.getByText('读取文件')).toBeVisible()
+    await expect(page.getByText('没有可用的模型渠道，请先在设置中添加')).toBeVisible()
   })
 
   test('renders English Settings subpages, Environments, and File Space without CJK leakage or mobile overflow', async ({
@@ -300,12 +357,14 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
               ({ sel, checkScrollWidth }) => {
                 const vw = window.innerWidth
                 const bad: string[] = []
+                let matched = 0
                 for (const el of document.querySelectorAll<HTMLElement>(sel)) {
                   if (el.closest('[inert], [aria-hidden="true"]')) continue
                   const rect = el.getBoundingClientRect()
                   if (rect.width === 0 || rect.height === 0) continue
                   const style = window.getComputedStyle(el)
                   if (style.visibility === 'hidden' || style.display === 'none') continue
+                  matched++
                   if (rect.left < -1 || rect.right > vw + 1) {
                     bad.push(
                       `viewport overflow (${Math.round(rect.left)}..${Math.round(rect.right)} vs ${vw}): ${(el.innerText || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 40)}`
@@ -316,6 +375,9 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
                       `content clipped (${el.scrollWidth} > ${el.clientWidth}): ${(el.innerText || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 40)}`
                     )
                   }
+                }
+                if (matched === 0) {
+                  bad.push(`no visible elements matched selector: ${sel}`)
                 }
                 return bad
               },
@@ -369,7 +431,10 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
 
     // Conversation A is already open on mobile; inspect its top bar and tool status bar
     await expect(page.getByRole('button', { name: 'Expand tool details' })).toBeVisible()
-    await assertNoElementOverflow('header', 'mobile Chat thread top bar')
+    await assertNoElementOverflow(
+      'div:has(> button[aria-label="Open conversation list"]), h3',
+      'mobile Chat thread top bar'
+    )
     const mobileToolOk = await page
       .getByRole('button', { name: 'Expand tool details' })
       .evaluate((el) => {
@@ -386,12 +451,16 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await page.getByRole('button', { name: 'Open conversation list' }).click()
     const nav = page.getByRole('navigation', { name: 'Primary navigation' })
     await expect(nav).toBeVisible()
-    await assertNoElementOverflow('header', 'mobile Chats list top bar')
+    await assertNoElementOverflow(
+      'div:has(> h2):has(button[aria-label="New Chat"])',
+      'mobile Chats list top bar'
+    )
 
     await nav.getByRole('button', { name: 'Settings' }).click()
     await page.getByRole('button', { name: 'Display' }).click()
     await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
-    await assertNoElementOverflow('header', 'mobile Settings -> Display top bar')
+    await assertNoElementOverflow('div:has(> h2)', 'mobile Settings -> Display top bar')
+    await assertNoElementOverflow('h2', 'mobile Settings -> Display heading')
     await assertNoElementOverflow(
       '.settings-display [role="radiogroup"]',
       'mobile Settings -> Display PillToggle track',
@@ -405,10 +474,24 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await page.getByRole('button', { name: 'Back', exact: true }).click()
     await nav.getByRole('button', { name: 'Environments' }).click()
     await expect(page.getByRole('heading', { name: 'Environments' })).toBeVisible()
-    await assertNoElementOverflow('header', 'mobile Environments top bar')
+    await assertNoElementOverflow(
+      '[data-testid="environments-master-list"] div:has(> h1)',
+      'mobile Environments top bar'
+    )
+    await assertNoElementOverflow(
+      '[data-testid="environments-master-list"] h1',
+      'mobile Environments heading'
+    )
 
     await nav.getByRole('button', { name: 'Files' }).click()
     await expect(page.getByRole('heading', { name: 'File Space' })).toBeVisible()
-    await assertNoElementOverflow('header', 'mobile File Space top bar')
+    await assertNoElementOverflow(
+      '[data-testid="file-space-master-tree"] div:has(> h1)',
+      'mobile File Space top bar'
+    )
+    await assertNoElementOverflow(
+      '[data-testid="file-space-master-tree"] h1',
+      'mobile File Space heading'
+    )
   })
 })

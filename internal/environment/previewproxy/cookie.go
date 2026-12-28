@@ -39,6 +39,7 @@ type cookieClaims struct {
 	SessionID      string `json:"sid,omitempty"`
 	SessionExpires int64  `json:"se,omitempty"`
 	BootID         string `json:"b,omitempty"`
+	Lang           string `json:"l,omitempty"`
 	Expires        int64  `json:"exp"`
 }
 
@@ -55,7 +56,7 @@ func (s cookieSigner) name() string {
 	return CookieNameHTTP
 }
 
-func (s cookieSigner) issue(previewID string, port uint16, owner kernel.OwnerID, sessionID string, sessionExp, grantExp, now time.Time) (*http.Cookie, error) {
+func (s cookieSigner) issue(previewID string, port uint16, owner kernel.OwnerID, sessionID string, sessionExp, grantExp, now time.Time, lang string) (*http.Cookie, error) {
 	if len(s.key) == 0 {
 		return nil, errors.New("previewproxy: empty signing key")
 	}
@@ -69,6 +70,7 @@ func (s cookieSigner) issue(previewID string, port uint16, owner kernel.OwnerID,
 		Owner:     string(owner),
 		SessionID: sessionID,
 		BootID:    s.localBootID,
+		Lang:      lang,
 		Expires:   exp.Unix(),
 	}
 	if !sessionExp.IsZero() {

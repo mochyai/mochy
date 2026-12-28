@@ -342,10 +342,7 @@ func TestParseFrameActionValidationAndPerOS(t *testing.T) {
 	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "switch-mode", Mode: "invalid"}), tok, goodDarwin); ok {
 		t.Fatal("invalid switch-mode value must reject")
 	}
-	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "sync-locale", Locale: "fr"}), tok, goodDarwin); ok {
-		t.Fatal("invalid sync-locale value must reject")
-	}
-	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "sync-locale", Locale: "en", LocalePref: "bad"}), tok, goodDarwin); ok {
+	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "sync-locale", LocalePref: "bad"}), tok, goodDarwin); ok {
 		t.Fatal("invalid sync-locale pref must reject")
 	}
 	if _, ok := parseFrameActionForOS("darwin", marshal(frameAction{Type: frameActionMessageType, Token: tok, Action: "set-chrome"}), tok, goodDarwin); ok {
@@ -360,8 +357,8 @@ func TestParseFrameActionValidationAndPerOS(t *testing.T) {
 		{Type: frameActionMessageType, Token: tok, Action: "win-close"},
 		{Type: frameActionMessageType, Token: tok, Action: "titlebar-doubleclick"},
 		{Type: frameActionMessageType, Token: tok, Action: "sync-bg", Dark: true},
-		{Type: frameActionMessageType, Token: tok, Action: "sync-locale", Locale: "en", LocalePref: "en"},
-		{Type: frameActionMessageType, Token: tok, Action: "sync-locale", Locale: "zh-CN", LocalePref: "system"},
+		{Type: frameActionMessageType, Token: tok, Action: "sync-locale", LocalePref: "en"},
+		{Type: frameActionMessageType, Token: tok, Action: "sync-locale", LocalePref: "system"},
 		{Type: frameActionMessageType, Token: tok, Action: "switch-mode", Mode: "web"},
 		{Type: frameActionMessageType, Token: tok, Action: "switch-mode", Mode: "local"},
 		{Type: frameActionMessageType, Token: tok, Action: "edit-server"},

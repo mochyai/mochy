@@ -177,6 +177,9 @@ type ParamsArg<K extends MessageKey> = [ExtractParams<ZhMessages[K]>] extends [n
   ? []
   : [params: { [P in ExtractParams<ZhMessages[K]>]: string | number }]
 
+export const hasMessageKey = (key: string): key is MessageKey =>
+  Object.prototype.hasOwnProperty.call(zhCN, key)
+
 export function t<K extends MessageKey>(key: K, ...args: ParamsArg<K>): string {
   const template = CATALOGS[locale.value][key] ?? zhCN[key]
   const params = args[0] as TranslationParams | undefined

@@ -1359,4 +1359,63 @@ func TestPreviewProxyAccessErrorRespectsAcceptLanguage(t *testing.T) {
 			}
 		})
 	}
+
+	// Signed preview cookie carries Mochy UI lang from /_mochy_preview_auth?lang=...,
+	// overriding browser Accept-Language when set.
+	for _, tc := range []struct {
+		name           string
+		queryLang      string
+		acceptLanguage string
+		wantBody       string
+	}{
+		{
+			name:           "cookie zh-CN overrides English browser Accept-Language",
+			queryLang:      "zh-CN",
+			acceptLanguage: "en-US,en;q=0.9",
+			wantBody:       app.ErrSandboxLocked.Error(),
+		},
+		{
+			name:           "cookie en overrides Chinese browser Accept-Language",
+			queryLang:      "en",
+			acceptLanguage: "zh-CN,zh;q=0.9",
+			wantBody:       "Cloud sandboxes are currently unavailable for this account",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateMu.Lock()
+			gateAllow = true
+			gateErr = nil
+			gateMu.Unlock()
+			tk, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{})
+			if err != nil {
+				t.Fatalf("MintOpenTicket: %v", err)
+			}
+			_, tkNonce, _ := strings.Cut(tk.URL, "ticket=")
+			authRec := httptest.NewRecorder()
+			authReq := httptest.NewRequest(http.MethodGet, origin+previewproxy.AuthPath+"?ticket="+tkNonce+"&lang="+tc.queryLang, nil)
+			authReq.Host = host
+			handler.ServeHTTP(authRec, authReq)
+			if authRec.Code != http.StatusSeeOther {
+				t.Fatalf("auth status = %d", authRec.Code)
+			}
+			langCookie := authRec.Result().Cookies()[0]
+
+			gateMu.Lock()
+			gateAllow = false
+			gateErr = nil
+			gateMu.Unlock()
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, origin+"/", nil)
+			req.Host = host
+			req.AddCookie(langCookie)
+			req.Header.Set("Accept-Language", tc.acceptLanguage)
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", rec.Code)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.wantBody {
+				t.Fatalf("body = %q, want %q", got, tc.wantBody)
+			}
+		})
+	}
 }

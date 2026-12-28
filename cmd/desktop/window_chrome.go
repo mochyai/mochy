@@ -47,7 +47,6 @@ type frameAction struct {
 	Action     string `json:"action"`
 	Mode       string `json:"mode,omitempty"`
 	Dark       bool   `json:"dark,omitempty"`
-	Locale     string `json:"locale,omitempty"`
 	LocalePref string `json:"localePref,omitempty"`
 }
 
@@ -56,6 +55,48 @@ func windowBackgroundColor(dark bool) application.RGBA {
 		return application.NewRGB(13, 13, 14)
 	}
 	return application.NewRGB(237, 237, 241)
+}
+
+// windowsDocumentCreatedJS combines the origin-scoped initial desktop locale
+// seed (so index.html's first-paint script reads the authoritative shell.json
+// + OS locale before painting) with windowsNavGuardJS for WebView2's
+// AddScriptToExecuteOnDocumentCreated.
+func (w *windows) windowsDocumentCreatedJS(targetURL string) string {
+	w.mu.Lock()
+	loc := w.locale
+	pref := w.localePref
+	origin := ""
+	if w.mode == modeWeb {
+		origin = webOriginOf(w.webURL)
+	} else {
+		origin = webOriginOf(w.base)
+	}
+	w.mu.Unlock()
+	if loc != localeZhCN {
+		loc = localeEn
+	}
+	if normalized, ok := normalizeLocalePref(pref); ok {
+		pref = normalized
+	} else {
+		pref = "system"
+	}
+	if origin == "" {
+		origin = webOriginOf(targetURL)
+	}
+	if origin == "" {
+		return windowsNavGuardJS
+	}
+	originJSON, err1 := json.Marshal(origin)
+	locJSON, err2 := json.Marshal(string(loc))
+	prefJSON, err3 := json.Marshal(pref)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return windowsNavGuardJS
+	}
+	seed := fmt.Sprintf(
+		`(function(o,l,p){if(window.location.origin!==o)return;if(!window.__mochyDesktopLocale){window.__mochyDesktopLocale={locale:l,localePref:p};}})(%s,%s,%s);`+"\n",
+		originJSON, locJSON, prefJSON,
+	)
+	return seed + windowsNavGuardJS
 }
 
 func (w *windows) buildWindowOptions(goos string, dark bool, title, u string) application.WebviewWindowOptions {
@@ -81,7 +122,7 @@ func (w *windows) buildWindowOptions(goos string, dark bool, title, u string) ap
 		},
 	}
 	if goos == "windows" {
-		opts.JS = windowsNavGuardJS
+		opts.JS = w.windowsDocumentCreatedJS(u)
 		if u != "" {
 			opts.HTML = windowsBootstrapHTML(dark)
 			opts.URL = ""
@@ -325,10 +366,8 @@ func parseFrameActionForOS(goos, message, expectedToken string, originInfo *appl
 		"reload", "new-window", "open-browser", "show-log":
 		return act, true
 	case "sync-locale":
-		if _, ok := parseStoredLocale(act.Locale); ok {
-			if _, pok := normalizeLocalePref(act.LocalePref); pok {
-				return act, true
-			}
+		if _, pok := normalizeLocalePref(act.LocalePref); pok {
+			return act, true
 		}
 	case "switch-mode":
 		if act.Mode == string(modeWeb) || act.Mode == string(modeLocal) {
@@ -368,15 +407,22 @@ func (w *windows) handleFrameAction(win application.Window, act frameAction, ori
 			w.post(func() { win.SetBackgroundColour(windowBackgroundColor(dark)) })
 		}
 	case "sync-locale":
-		loc, ok := parseStoredLocale(act.Locale)
 		expectedOrigin := w.activeAppOriginForWindow(win)
-		if !ok || expectedOrigin == "" || !mainFrameMatchesOrigin(runtime.GOOS, originInfo, expectedOrigin) {
+		if expectedOrigin == "" || !mainFrameMatchesOrigin(runtime.GOOS, originInfo, expectedOrigin) {
 			return
 		}
 		if w.ctrl != nil {
-			w.ctrl.syncWebLocale(loc, act.LocalePref)
+			w.ctrl.syncWebLocale(act.LocalePref)
 		} else {
-			w.setLocale(loc, act.LocalePref)
+			pref, ok := normalizeLocalePref(act.LocalePref)
+			if !ok {
+				pref = "system"
+			}
+			loc := w.currentLocale()
+			if explicit, ok := parseStoredLocale(pref); ok {
+				loc = explicit
+			}
+			w.setLocale(loc, pref)
 		}
 	case "switch-mode":
 		w.onMenuSwitchMode(shellMode(act.Mode))

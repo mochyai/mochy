@@ -69,10 +69,34 @@ const localizeImageDetail = (prefix: string, detail: string): string | null => {
   return null
 }
 
-/** Localizes deterministic backend run failure texts at the presentation boundary. */
+// Client-side chat errors stored in message.errorText can be created in either
+// locale and must re-localize live when the user switches languages.
+const BIDIRECTIONAL_CLIENT_ERROR_KEYS = new Map<string, PlainMessageKey>([
+  ['无权访问该会话', 'chat.error.noConversationAccess'], // i18n-match
+  ['No permission to access this conversation', 'chat.error.noConversationAccess'],
+  ['无权执行此操作', 'chat.error.forbiddenAction'], // i18n-match
+  ['No permission to perform this action', 'chat.error.forbiddenAction'],
+  ['未知错误', 'chat.error.unknown'], // i18n-match
+  ['Unknown error', 'chat.error.unknown'],
+])
+
+const STOP_UNCONFIRMED_ZH_RE = /^停止尚未确认：([\s\S]+)$/ // i18n-match
+const STOP_UNCONFIRMED_EN_RE = /^Stop not yet confirmed: ([\s\S]+)$/
+
+/** Localizes deterministic backend and client run failure texts at the presentation boundary. */
 export function localizeRunFailure(message: string): string {
   const raw = message.trim()
-  if (!raw || locale.value === 'zh-CN') return raw
+  if (!raw) return raw
+
+  const clientKey = BIDIRECTIONAL_CLIENT_ERROR_KEYS.get(raw)
+  if (clientKey) return t(clientKey)
+
+  const stopMatch = STOP_UNCONFIRMED_ZH_RE.exec(raw) ?? STOP_UNCONFIRMED_EN_RE.exec(raw)
+  if (stopMatch?.[1]) {
+    return t('chat.error.stopUnconfirmed', { reason: stopMatch[1] })
+  }
+
+  if (locale.value === 'zh-CN') return raw
 
   const fixedKey = FIXED_FAILURE_KEYS.get(raw)
   if (fixedKey) return t(fixedKey)

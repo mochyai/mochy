@@ -266,7 +266,7 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
   if (action === 'rename') {
     renameTarget.value = {
       id: environmentTargetId(env),
-      name: environmentDisplayName(env),
+      name: env.name?.trim() || '',
       kind: 'workspace',
     }
   } else if (action === 'spec') {

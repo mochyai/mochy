@@ -121,6 +121,8 @@ const raw = {
   'apiError.invalid_preview': 'Invalid preview configuration',
   'apiError.preview_inactive': 'This preview has expired or stopped',
   'apiError.previews_unavailable': 'Preview proxy is not enabled on this deployment',
+  'apiError.preview_target_unsupported':
+    'This device does not support web previews yet. Please update the client.',
   'apiError.terminal_idle_timeout': 'Terminal disconnected due to inactivity',
   'apiError.terminal_lifetime_exceeded': 'Terminal reached its maximum session duration',
   'apiError.terminal_write_failed': 'Failed to send input to terminal',

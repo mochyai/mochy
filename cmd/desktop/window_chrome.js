@@ -515,9 +515,8 @@
   window.addEventListener('mochy:set-locale', function (e) {
     if (S.onCard || !S.expectedOrigin || window.location.origin !== S.expectedOrigin) return;
     var d = (e && e.detail) || {};
-    if (d.locale !== 'zh-CN' && d.locale !== 'en') return;
     var pref = d.localePref === 'zh-CN' || d.localePref === 'en' ? d.localePref : 'system';
-    postAction({ action: 'sync-locale', locale: d.locale, localePref: pref });
+    postAction({ action: 'sync-locale', localePref: pref });
   });
   try {
     new MutationObserver(function () {

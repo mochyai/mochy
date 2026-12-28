@@ -8,7 +8,7 @@ export const errorText = (what: string, err: unknown) => {
   if (e.kind === 'network' || e.kind === 'timeout') {
     return t('common.networkErrorRetry', { action: what })
   }
-  const localized = localizeApiErrorCode(e.code)
+  const localized = localizeApiErrorCode(e.code, e.message)
   if (localized) {
     return t('common.errorWithReason', { action: what, reason: localized })
   }

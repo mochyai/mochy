@@ -19,6 +19,12 @@ import { liveNodeId, type ConversationMapNode } from './conversationMapLayout'
 
 const BUILTIN_AGENT_PREFIX = 'builtin:'
 
+export const formatMapNodeSummary = (message: Message): string =>
+  message.content ||
+  (message.errorText ? localizeRunFailure(message.errorText) : '') ||
+  message.tool_calls?.map((tool) => tool.name).join(' · ') ||
+  t('chat.messageFallback')
+
 export interface ConversationTreeTarget {
   sessionId: string
   messages: Message[]
@@ -187,11 +193,7 @@ export function buildConversationTree(
       nodes.set(message.id, {
         id: message.id,
         parentId: visible[i - 1]?.id ?? null,
-        summary:
-          message.content ||
-          (message.errorText ? localizeRunFailure(message.errorText) : '') ||
-          message.tool_calls?.map((tool) => tool.name).join(' · ') ||
-          t('chat.messageFallback'),
+        summary: formatMapNodeSummary(message),
         message,
       })
       if (anchor !== undefined) anchors.set(message.id, anchor)
@@ -470,11 +472,7 @@ export function buildConversationTreeFromMap(
       nodes.set(message.id, {
         id: message.id,
         parentId: visible[i - 1]?.id ?? null,
-        summary:
-          message.content ||
-          (message.errorText ? localizeRunFailure(message.errorText) : '') ||
-          message.tool_calls?.map((tool) => tool.name).join(' · ') ||
-          t('chat.messageFallback'),
+        summary: formatMapNodeSummary(message),
         hasText,
         hasImages,
         hasToolImages,

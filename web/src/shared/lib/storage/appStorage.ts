@@ -175,24 +175,20 @@ const migrateLegacyKeys = (storage: Storage): void => {
 }
 
 const ensureMigration = (storage: Storage): void => {
-  if (migrated && safeGetItem(storage, STORAGE_VERSION_KEY) === String(STORAGE_VERSION)) {
+  if (migrated) {
     return
   }
   migrateLegacyKeys(storage)
   migrated = true
 }
 
-const isStorageEmpty = (storage: Storage): boolean => {
-  try {
-    return storage.length === 0
-  } catch {
-    return false
-  }
+export const resetAppStorageMigrationForTest = (): void => {
+  migrated = false
 }
 
 export const readAppStorage = (key: AppStorageKey): string | null => {
   const storage = getStorage(key, 'read')
-  if (!storage || isStorageEmpty(storage)) {
+  if (!storage) {
     return null
   }
   ensureMigration(storage)
@@ -210,7 +206,7 @@ export const writeAppStorage = (key: AppStorageKey, value: string): void => {
 
 export const removeAppStorage = (key: AppStorageKey): void => {
   const storage = getStorage(key, 'remove')
-  if (!storage || isStorageEmpty(storage)) {
+  if (!storage) {
     return
   }
   ensureMigration(storage)

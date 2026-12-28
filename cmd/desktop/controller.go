@@ -114,7 +114,7 @@ func (c *controller) resolveSystemLocale() desktopLocale {
 	return resolveDesktopLocale("", os.Getenv, osPreferredLanguage)
 }
 
-func (c *controller) syncWebLocale(_ desktopLocale, pref string) {
+func (c *controller) syncWebLocale(pref string) {
 	wantedPref, ok := normalizeLocalePref(pref)
 	if !ok {
 		wantedPref = "system"

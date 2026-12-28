@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowUpRight, Check, Copy, Globe, Loader2, Plus, Trash2 } from '@/shared/icons'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { useI18n } from '@/shared/i18n'
 import Collapse from '@/shared/ui/Collapse.vue'
 import {
@@ -119,7 +120,7 @@ const handleCopy = async (grant: PreviewGrant) => {
       if (copiedId.value === grant.id) copiedId.value = null
     }, 2000)
   } catch (error) {
-    actionError.value = error instanceof Error ? error.message : t('env.previewCopyFailed')
+    actionError.value = localizeApiErrorMessage(error, t('env.previewCopyFailed'))
   }
 }
 

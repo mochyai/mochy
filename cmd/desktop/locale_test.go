@@ -182,7 +182,6 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 		Type:       frameActionMessageType,
 		Token:      tok,
 		Action:     "sync-locale",
-		Locale:     "en",
 		LocalePref: "en",
 	})
 	if err != nil {
@@ -202,13 +201,10 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 
 	// Untrusted / non-app origins (wails:// host page, external OIDC IdP, or while
 	// oneTime auth post / connection card is active) must NEVER overwrite shell.json.
-	// Send Locale:"en" with LocalePref:"system" so the valid call below also proves
-	// "system" resolves from the OS (localeZhCN) instead of trusting the WebView guess.
 	revertMsg, err := json.Marshal(frameAction{
 		Type:       frameActionMessageType,
 		Token:      tok,
 		Action:     "sync-locale",
-		Locale:     "en",
 		LocalePref: "system",
 	})
 	if err != nil {

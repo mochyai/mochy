@@ -1,120 +1,31 @@
-import { t, type PlainMessageKey } from '@/shared/i18n'
+import { hasMessageKey, t, type PlainMessageKey } from '@/shared/i18n'
 import { normalizeApiError } from './errors'
 
-const API_ERROR_CODE_KEYS: Record<string, PlainMessageKey> = {
-  unauthenticated: 'apiError.unauthenticated',
-  unauthorized: 'apiError.unauthorized',
-  forbidden: 'apiError.forbidden',
-  bad_request: 'apiError.bad_request',
-  invalid: 'apiError.invalid',
-  not_found: 'apiError.not_found',
-  binding_not_found: 'apiError.binding_not_found',
-  preset_not_found: 'apiError.preset_not_found',
-  draft_not_found: 'apiError.draft_not_found',
-  tree_not_found: 'apiError.tree_not_found',
-  skill_not_found: 'apiError.skill_not_found',
-  version_conflict: 'apiError.version_conflict',
-  conflict: 'apiError.conflict',
-  base_changed: 'apiError.base_changed',
-  save_as_required: 'apiError.save_as_required',
-  reserved_key: 'apiError.reserved_key',
-  reserved_id: 'apiError.reserved_id',
-  channel_deleted: 'apiError.channel_deleted',
-  deploy_address_fixed: 'apiError.deploy_address_fixed',
-  duplicate_binding: 'apiError.duplicate_binding',
-  no_candidate: 'apiError.no_candidate',
-  no_ready_candidate: 'apiError.no_ready_candidate',
-  invalid_endpoints: 'apiError.invalid_endpoints',
-  client_executor_disabled: 'apiError.client_executor_disabled',
-  unsupported_format: 'apiError.unsupported_format',
-  invalid_format: 'apiError.invalid_format',
-  invalid_formats: 'apiError.invalid_formats',
-  invalid_binding_formats: 'apiError.invalid_binding_formats',
-  invalid_base_url: 'apiError.invalid_base_url',
-  machine_required: 'apiError.machine_required',
-  invalid_location: 'apiError.invalid_location',
-  system_location: 'apiError.system_location',
-  env_key_scope: 'apiError.env_key_scope',
-  invalid_scope: 'apiError.invalid_scope',
-  invalid_credential: 'apiError.invalid_credential',
-  scope_mismatch: 'apiError.scope_mismatch',
-  bad_order: 'apiError.bad_order',
-  invalid_order: 'apiError.invalid_order',
-  invalid_upstream: 'apiError.invalid_upstream',
-  invalid_capabilities: 'apiError.invalid_capabilities',
-  invalid_image_params: 'apiError.invalid_image_params',
-  invalid_context_window: 'apiError.invalid_context_window',
-  invalid_compaction_threshold: 'apiError.invalid_compaction_threshold',
-  name_required: 'apiError.name_required',
-  name_taken: 'apiError.name_taken',
-  invalid_id: 'apiError.invalid_id',
-  invalid_spec: 'apiError.invalid_spec',
-  mode_conflict: 'apiError.mode_conflict',
-  unknown_skill: 'apiError.unknown_skill',
-  builtin_read_only: 'apiError.builtin_read_only',
-  invalid_routing_policy: 'apiError.invalid_routing_policy',
-  invalid_balance_adapter: 'apiError.invalid_balance_adapter',
-  credit_conflict: 'apiError.credit_conflict',
-  balance_overflow: 'apiError.balance_overflow',
-  invalid_credit: 'apiError.invalid_credit',
-  sandbox_locked: 'apiError.sandbox_locked',
-  sandbox_unavailable: 'apiError.sandbox_unavailable',
-  isolated_boundary_refused: 'apiError.isolated_boundary_refused',
-  isolation_requires_sandbox: 'apiError.isolation_requires_sandbox',
-  mount_not_active: 'apiError.mount_not_active',
-  machine_revoked: 'apiError.machine_revoked',
-  machine_offline: 'apiError.machine_offline',
-  world_busy: 'apiError.world_busy',
-  legacy_no_volume_upgrade: 'apiError.legacy_no_volume_upgrade',
-  container_not_found: 'apiError.container_not_found',
-  invalid_container: 'apiError.invalid_container',
-  container_not_running: 'apiError.container_not_running',
-  not_configured: 'apiError.not_configured',
-  file_too_large: 'apiError.file_too_large',
-  no_file: 'apiError.no_file',
-  upload_failed: 'apiError.upload_failed',
-  invalid_path: 'apiError.invalid_path',
-  file_not_found: 'apiError.file_not_found',
-  folder_not_found: 'apiError.folder_not_found',
-  file_read_failed: 'apiError.file_read_failed',
-  unsupported_preview_type: 'apiError.unsupported_preview_type',
-  range_not_satisfiable: 'apiError.range_not_satisfiable',
-  preview_too_large: 'apiError.preview_too_large',
-  file_changed: 'apiError.file_changed',
-  unsupported_file_node: 'apiError.unsupported_file_node',
-  protected_prefix: 'apiError.protected_prefix',
-  storage_error: 'apiError.storage_error',
-  object_not_found: 'apiError.object_not_found',
-  upload_expired: 'apiError.upload_expired',
-  too_many_requests: 'apiError.too_many_requests',
-  preview_not_found: 'apiError.preview_not_found',
-  invalid_preview: 'apiError.invalid_preview',
-  preview_inactive: 'apiError.preview_inactive',
-  previews_unavailable: 'apiError.previews_unavailable',
-  terminal_idle_timeout: 'apiError.terminal_idle_timeout',
-  terminal_lifetime_exceeded: 'apiError.terminal_lifetime_exceeded',
-  terminal_write_failed: 'apiError.terminal_write_failed',
-  invalid_terminal_message: 'apiError.invalid_terminal_message',
-  terminal_resize_failed: 'apiError.terminal_resize_failed',
-  terminal_read_failed: 'apiError.terminal_read_failed',
-  output_backpressure: 'apiError.output_backpressure',
-  terminal_exit_unknown: 'apiError.terminal_exit_unknown',
-  websocket_required: 'apiError.websocket_required',
-  unsupported_terminal_protocol: 'apiError.unsupported_terminal_protocol',
-  forbidden_origin: 'apiError.forbidden_origin',
-  invalid_terminal_size: 'apiError.invalid_terminal_size',
-  terminal_limit_reached: 'apiError.terminal_limit_reached',
-  shell_not_found: 'apiError.shell_not_found',
-  terminal_unavailable: 'apiError.terminal_unavailable',
-  terminal_error: 'apiError.terminal_error',
-  internal: 'apiError.internal',
+const localizePreviewsUnavailable = (message: string): string | undefined => {
+  const lower = message.toLowerCase()
+  if (lower.includes('device update required') || lower.includes('target unavailable')) {
+    return t('apiError.preview_target_unsupported')
+  }
+  if (lower.includes('sandboxes are not available')) {
+    return t('apiError.sandbox_unavailable')
+  }
+  if (!lower || lower.includes('previews are disabled')) {
+    return t('apiError.previews_unavailable')
+  }
+  return undefined
 }
 
 /** Translates a structured backend API/WebSocket error code into the active UI locale. */
-export const localizeApiErrorCode = (code: string | number | undefined): string | undefined => {
-  if (typeof code !== 'string') return undefined
-  const key = API_ERROR_CODE_KEYS[code]
-  return key ? t(key) : undefined
+export const localizeApiErrorCode = (
+  code: string | number | undefined,
+  message = ''
+): string | undefined => {
+  if (typeof code !== 'string' || !code) return undefined
+  if (code === 'previews_unavailable') {
+    return localizePreviewsUnavailable(message)
+  }
+  const key = `apiError.${code}`
+  return hasMessageKey(key) ? t(key as PlainMessageKey) : undefined
 }
 
 /** Resolves a user-facing localized error message from a backend API error or generic Error. */
@@ -123,7 +34,7 @@ export const localizeApiErrorMessage = (err: unknown, fallback = ''): string => 
   if (e.kind === 'network' || e.kind === 'timeout') {
     return t('apiError.network')
   }
-  const localized = localizeApiErrorCode(e.code)
+  const localized = localizeApiErrorCode(e.code, e.message)
   if (localized) return localized
   return e.message || fallback
 }

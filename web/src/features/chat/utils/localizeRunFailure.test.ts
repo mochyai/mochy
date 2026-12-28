@@ -79,6 +79,20 @@ describe('localizeRunFailure', () => {
     )
   })
 
+  it('re-localizes client-side chat errors bidirectionally on live language switch', () => {
+    setLocalePreference('en')
+    expect(localizeRunFailure('无权访问该会话')).toBe('No permission to access this conversation')
+    expect(localizeRunFailure('无权执行此操作')).toBe('No permission to perform this action')
+    expect(localizeRunFailure('未知错误')).toBe('Unknown error')
+    expect(localizeRunFailure('停止尚未确认：timeout')).toBe('Stop not yet confirmed: timeout')
+
+    setLocalePreference('zh-CN')
+    expect(localizeRunFailure('No permission to access this conversation')).toBe('无权访问该会话')
+    expect(localizeRunFailure('No permission to perform this action')).toBe('无权执行此操作')
+    expect(localizeRunFailure('Unknown error')).toBe('未知错误')
+    expect(localizeRunFailure('Stop not yet confirmed: timeout')).toBe('停止尚未确认：timeout')
+  })
+
   it('passes unknown upstream errors through untouched', () => {
     setLocalePreference('en')
     expect(localizeRunFailure('upstream 502 bad gateway')).toBe('upstream 502 bad gateway')
