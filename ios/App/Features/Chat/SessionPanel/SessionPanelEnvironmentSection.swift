@@ -138,11 +138,6 @@ struct SessionPanelEnvironmentSection: View {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if row.focused {
-                        MochyHugeicon(.check, size: 14)
-                            .foregroundStyle(tokens.accentInk)
-                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -165,11 +160,10 @@ struct SessionPanelEnvironmentSection: View {
                         )
                     }
                 } label: {
-                    MochyHugeicon(.x, size: 12)
-                        .foregroundStyle(tokens.ink2)
-                        .frame(width: 32, height: 28)
-                        .background(tokens.fill1, in: Capsule())
-                        .contentShape(Capsule())
+                    MochyHugeicon(.x, size: 14)
+                        .foregroundStyle(tokens.ink3)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(controller.mountBusy)
