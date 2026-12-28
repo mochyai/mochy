@@ -11,6 +11,7 @@ const props = withDefaults(
   defineProps<{
     active?: boolean
     conversationId?: string | null
+    draftKey?: string | null
     open: boolean
     running: number
     envLocked?: boolean
@@ -30,7 +31,8 @@ watch(
 )
 const conversationMount = useConversationMount(
   () => props.conversationId,
-  () => Boolean(props.envLocked ?? props.isolated)
+  () => Boolean(props.envLocked ?? props.isolated),
+  () => props.draftKey
 )
 const isLocked = conversationMount.envLocked
 // Even a sole computer requires an explicit mount when the sandbox is unavailable to the owner.

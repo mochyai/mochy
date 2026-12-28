@@ -94,20 +94,42 @@ describe('useChat machine mount', () => {
     expect(hasMachineId(runs[0])).toBe(false)
   })
 
-  it('sends the owner’s default machine for a new conversation, then omits it once unchanged', async () => {
+  it('sends the owner’s default machine via initialEnvironment for a new conversation, then omits it once unchanged', async () => {
     const { sendMessage, activeConversationId } = useChat()
     const machines = useMachineStore()
     openNewDraft()
     await machines.chooseDefault('m-1')
 
     await sendMessage({ text: 'first' })
-    expect(runs[0]?.machineId).toBe('m-1')
+    expect(runs[0]?.initialEnvironment).toEqual({
+      machine_ids: ['m-1'],
+      focus: { kind: 'machine', machine_id: 'm-1' },
+    })
     // The draft became session_1 at the 202, which took the mount.
     expect(activeConversationId.value).toBe('session_1')
     expect(machines.mountOf('session_1')).toBe('m-1')
 
     await sendMessage({ text: 'second' })
     expect(hasMachineId(runs[1])).toBe(false)
+    expect(runs[1]?.initialEnvironment).toBeUndefined()
+  })
+
+  it('sends multi-mounted computers and single focus staged on a new draft without changing defaultMachineId', async () => {
+    const { sendMessage, activeConversationId } = useChat()
+    const machines = useMachineStore()
+    const key = openNewDraft()
+    await machines.chooseDefault('m-1')
+    machines.mountDraftMachine(key, 'm-2', false)
+
+    await sendMessage({ text: 'multi' })
+    expect(runs[0]?.initialEnvironment).toEqual({
+      machine_ids: ['m-1', 'm-2'],
+      focus: { kind: 'machine', machine_id: 'm-1' },
+    })
+    expect(activeConversationId.value).toBe('session_1')
+    expect(machines.mountedMachineIdsOf('session_1')).toEqual(['m-1', 'm-2'])
+    expect(machines.branchEnvOf('session_1').focusMachineId).toBe('m-1')
+    expect(machines.defaultMachineId).toBe('m-1')
   })
 
   it('sends nothing for a new conversation once the default is cleared', async () => {
@@ -137,7 +159,10 @@ describe('useChat machine mount', () => {
     expect(runs).toHaveLength(0)
     resolveDefault({ machineId: 'm-default', hostId: '', sandbox: true })
     await sending
-    expect(runs[0]?.machineId).toBe('m-default')
+    expect(runs[0]?.initialEnvironment).toEqual({
+      machine_ids: ['m-default'],
+      focus: { kind: 'machine', machine_id: 'm-default' },
+    })
   })
 
   // The send is running from the moment it is made: the wait for the default
@@ -228,7 +253,10 @@ describe('useChat machine mount', () => {
     await first
     expect(runs).toHaveLength(1)
     expect(runs[0]?.messages[0]?.content).toEqual([{ type: 'text', text: 'first' }])
-    expect(runs[0]?.machineId).toBe('m-default')
+    expect(runs[0]?.initialEnvironment).toEqual({
+      machine_ids: ['m-default'],
+      focus: { kind: 'machine', machine_id: 'm-default' },
+    })
   })
 
   it('omits machineId for a loaded conversation until the user changes it', async () => {

@@ -26,6 +26,9 @@ export interface TurnInputMessage {
   toolCallId?: string
 }
 
+import type { InitialTreeEnvironment } from '@/shared/types/environment'
+export type { InitialTreeEnvironment }
+
 // What the client sends to start a turn; chatApi turns it into the native admission.
 export interface TurnInput {
   threadId?: string
@@ -35,6 +38,8 @@ export interface TurnInput {
   clientInstanceId?: string
   // User-machine mount: omitted = keep current, "" = unmount, "m-…" = mount.
   machineId?: string
+  // Initial multi-mount + single-focus configuration for new trees (POST /api/trees).
+  initialEnvironment?: InitialTreeEnvironment
   // Execution environment boundary for new trees: 'isolated' pins an untrusted isolated world.
   envPolicy?: 'default' | 'isolated'
   // Explicit per-conversation lock override on tree creation (overrides preset default_lock_env).

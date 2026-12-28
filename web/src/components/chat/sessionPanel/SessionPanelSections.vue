@@ -60,6 +60,7 @@ const props = defineProps<{
   draft: DraftConfig
   section: PanelSection
   conversationId?: string | null
+  draftKey?: string | null
   tools: ToolOption[]
   skills: { name: string; description: string }[]
   usage?: ConversationUsage
@@ -103,15 +104,15 @@ const {
   switchFocus,
 } = useConversationMount(
   () => props.conversationId,
-  () => Boolean(props.envLocked)
+  () => Boolean(props.envLocked),
+  () => props.draftKey
 )
 
 watch(
-  [() => props.section, isNew, () => capabilities.sandboxes.length],
-  ([section, fresh, sandboxCount]) => {
+  [() => props.section, () => capabilities.sandboxes.length],
+  ([section, sandboxCount]) => {
     if (
       section === 'machine' &&
-      !fresh &&
       sandboxCount > 0 &&
       !containerStore.containers.length &&
       !containerStore.isLoading
@@ -166,16 +167,23 @@ const mountedRows = computed<MountedEnvRow[]>(() => {
       removable: true,
     })
   }
-  // Explicit mounted worlds reported by backend
+  // Explicit mounted worlds reported by backend or staged on a new draft
   for (const world of mountedWorlds.value) {
+    const known = containerStore.containers.find(
+      (env) => environmentTargetId(env) === world.world_id
+    )
+    const displayName =
+      world.name ||
+      (known ? environmentDisplayName(known) : '') ||
+      (world.lifecycle === 'ephemeral_sandbox' ? '独立沙箱' : '工作区')
     rows.push({
       key: `world:${world.world_id}`,
       kind: 'world',
       id: world.world_id,
-      name: world.name || (world.lifecycle === 'ephemeral_sandbox' ? '独立沙箱' : '工作区'),
+      name: displayName,
       subtitle: world.lifecycle === 'ephemeral_sandbox' ? '临时环境' : '虚拟环境',
       focused: !focusMachineId.value && focusWorldId.value === world.world_id,
-      removable: !isNew.value,
+      removable: true,
     })
   }
   // Base sandbox row whenever deployment has a sandbox and no explicit worlds were returned
@@ -218,7 +226,7 @@ const addableRows = computed<AddableEnvRow[]>(() => {
       online: m.online,
     })
   }
-  if (!isNew.value && !machines.sandboxLocked) {
+  if (!machines.sandboxLocked) {
     for (const env of containerStore.persistentWorkspaces) {
       const worldId = environmentTargetId(env)
       if (!worldId || mountedWorldSet.has(worldId)) continue
@@ -260,11 +268,14 @@ async function handleRemoveRow(row: MountedEnvRow) {
 }
 
 async function handleMountAddable(row: AddableEnvRow) {
-  if (busy.value || !row.online) return
+  if (busy.value) return
   busy.value = true
   try {
-    if (row.kind === 'world') await mountWorld(row.id)
-    else await mountMachine(row.id)
+    if (row.kind === 'world') {
+      await mountWorld(row.id, { name: row.name, lifecycle: 'persistent_workspace' })
+    } else {
+      await mountMachine(row.id)
+    }
   } finally {
     busy.value = false
   }
@@ -422,7 +433,7 @@ const toolIcon = (id: string) =>
         <button
           type="button"
           class="row-action is-add"
-          :disabled="busy || !row.online"
+          :disabled="busy"
           :aria-label="`挂载 ${row.name}`"
           @click="handleMountAddable(row)"
         >
@@ -436,7 +447,7 @@ const toolIcon = (id: string) =>
     <p class="note">
       {{
         isNew
-          ? '新会话的选择会保存为默认电脑，以后的新会话也会挂上它。'
+          ? '可预先挂载多个环境并点选当前焦点，发送首条消息时对本会话生效。'
           : '在已挂载环境间点击即可切换焦点；移出后 Agent 立即失去访问权。'
       }}
     </p>

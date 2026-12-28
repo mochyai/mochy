@@ -18,6 +18,7 @@ import (
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
@@ -182,7 +183,18 @@ func classifyError(err error) (status int, code, msg string) {
 	if c, m, ok := imageErrorInfo(err); ok {
 		return http.StatusBadRequest, c, m
 	}
+	var sbDenied *envapp.ErrSandboxDenied
 	switch {
+	case errors.As(err, &sbDenied):
+		return http.StatusForbidden, "forbidden", http.StatusText(http.StatusForbidden)
+	case errors.Is(err, envapp.ErrSandboxLocked):
+		return http.StatusForbidden, "sandbox_locked", err.Error()
+	case errors.Is(err, envapp.ErrNoSandbox):
+		return http.StatusServiceUnavailable, "sandbox_unavailable", err.Error()
+	case errors.Is(err, envapp.ErrUnknownEnvironment):
+		return http.StatusNotFound, "not_found", http.StatusText(http.StatusNotFound)
+	case errors.Is(err, envapp.ErrInvalidInitialEnv):
+		return http.StatusBadRequest, "invalid_request", err.Error()
 	case errors.Is(err, inboxdomain.ErrInboxFull):
 		return http.StatusTooManyRequests, "inbox_full", err.Error()
 	case errors.Is(err, inboxdomain.ErrItemTooLarge):

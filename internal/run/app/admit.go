@@ -132,6 +132,9 @@ type AdmitRunInput struct {
 	Queue    bool
 	// Mount is the machine the message mounts: nil keeps the mount, "" unmounts.
 	Mount *kernel.MachineID
+	// InitialEnv optionally initializes a new tree's multi-mount set, removed
+	// defaults, and initial focus. Mutually exclusive with Mount.
+	InitialEnv *envapp.InitialBranchEnvInput
 	// EnvPolicy optionally requests an isolated trust boundary ("isolated") on
 	// a new tree. Ignored on non-NewTree targets.
 	EnvPolicy string
@@ -149,7 +152,8 @@ func (a *Admission) AdmitRun(ctx context.Context, p kernel.Principal, in AdmitRu
 		return AdmitOutput{}, fmt.Errorf("%w: invalid env_policy %q", domain.ErrInvalidRun, in.EnvPolicy)
 	}
 	return a.admit(ctx, admission{owner: p.Owner, target: in.Target, kind: domain.KindUser,
-		key: in.Key, message: in.Message, sent: in.Sent, clientID: in.ClientID, agent: in.Agent, queue: in.Queue, mount: in.Mount, envPolicy: in.EnvPolicy, lockEnv: in.LockEnv})
+		key: in.Key, message: in.Message, sent: in.Sent, clientID: in.ClientID, agent: in.Agent, queue: in.Queue,
+		mount: in.Mount, initialEnv: in.InitialEnv, envPolicy: in.EnvPolicy, lockEnv: in.LockEnv})
 }
 
 // RegenerateInput reruns Branch on a new branch of its tree, appending no
@@ -250,6 +254,7 @@ type admission struct {
 	// already prepared when the turn was queued.
 	mount         *kernel.MachineID
 	sendMount     *envapp.SendMount
+	initialEnv    *envapp.InitialBranchEnvInput
 	envPolicy     string
 	lockEnv       *bool
 	switchChannel bool
@@ -388,6 +393,9 @@ func (a *Admission) buildAdmissionPlanAt(ctx context.Context, in admission, req 
 	} else if plan.Mount, err = a.prepareMount(ctx, in); err != nil {
 		return builtAdmission{}, err
 	}
+	if plan.InitialEnv, err = a.prepareInitialEnv(ctx, in); err != nil {
+		return builtAdmission{}, err
+	}
 	hidden := in.config != nil && RecordProps(ctx, nil, domain.Record{Kind: in.kind, Config: *in.config}).Hidden
 	if domain.ClientKeyed(in.kind) && !hidden {
 		at.Exec = domain.UserRootExec(in.owner, in.key)
@@ -449,6 +457,9 @@ func (a *Admission) buildAdmissionPlanAt(ctx context.Context, in admission, req 
 				return builtAdmission{}, envdomain.ErrIsolatedBoundaryRefused
 			}
 			plan.Boundary = envdomain.IsolatedBoundary("lock-" + string(at.Tree))
+		}
+		if err := a.checkInitialBoundary(in.owner, plan.Boundary, plan.InitialEnv); err != nil {
+			return builtAdmission{}, err
 		}
 	} else if wantsIsolatedExisting {
 		plan.RequireIsolated = true
@@ -683,11 +694,12 @@ func hashRequestMessage(in admission, m *msg.Message) ([]byte, error) {
 		Message       *msg.Message
 		ClientID      string `json:",omitempty"`
 		Agent         *AgentSelection
-		EnvPolicy     string `json:",omitempty"`
-		LockEnv       *bool  `json:",omitempty"`
-		SwitchChannel bool   `json:",omitempty"`
-		Channel       string `json:",omitempty"`
-	}{in.kind, in.target, m, in.clientID, in.agent, in.envPolicy, in.lockEnv, in.switchChannel, in.channel})
+		InitialEnv    *envapp.InitialBranchEnvInput `json:",omitempty"`
+		EnvPolicy     string                        `json:",omitempty"`
+		LockEnv       *bool                         `json:",omitempty"`
+		SwitchChannel bool                          `json:",omitempty"`
+		Channel       string                        `json:",omitempty"`
+	}{in.kind, in.target, m, in.clientID, in.agent, in.initialEnv, in.envPolicy, in.lockEnv, in.switchChannel, in.channel})
 	if err != nil {
 		return nil, fmt.Errorf("run: hash request: %w", err)
 	}
@@ -706,21 +718,4 @@ func branchStatus(ctx context.Context, r BranchReader, owner kernel.OwnerID, b k
 		return convdomain.BranchStatus{}, fmt.Errorf("%w: branch %s", err, b)
 	}
 	return st, nil
-}
-
-// WithMounts lets a request mount or unmount a machine with the run it
-// admits; without it such a request is refused as a foreign machine.
-func WithMounts(m *envapp.SessionMachine) Option { return func(a *Admission) { a.mounts = m } }
-
-// prepareMount checks the mount in asks for before anything is written, so
-// a refused one changes nothing.
-func (a *Admission) prepareMount(ctx context.Context, in admission) (*envapp.SendMount, error) {
-	if in.mount == nil {
-		return nil, nil
-	}
-	if a.mounts == nil {
-		return nil, envdomain.ErrForeignOwner
-	}
-	m, err := a.mounts.Prepare(ctx, kernel.Principal{Owner: in.owner}, *in.mount)
-	return &m, err
 }

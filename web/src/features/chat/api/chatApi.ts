@@ -378,7 +378,7 @@ const buildAdmitRequest = (
       ...(agent ? { agent } : {}),
       ...(request.lockEnv !== undefined ? { lock_env: request.lockEnv } : {}),
       ...(isolated ? { env_policy: 'isolated' } : {}),
-      ...mount,
+      ...(request.initialEnvironment ? { environment: request.initialEnvironment } : mount),
     },
   }
 }
