@@ -133,9 +133,8 @@ func Register(mux *http.ServeMux, u UseCases) {
 	if h.setDelivery != nil && h.sendNow != nil {
 		mux.HandleFunc("PATCH /inbox/{item}/delivery", h.setInboxDelivery)
 	}
-	if h.configs != nil && h.configs.Selections != nil && h.conv != nil {
+	if h.configs != nil && h.conv != nil {
 		mux.HandleFunc("GET /branches/{id}/agent-selection", h.getBranchSelection)
-		mux.HandleFunc("PUT /branches/{id}/agent-selection", h.putBranchSelection)
 	}
 }
 

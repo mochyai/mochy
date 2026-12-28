@@ -51,7 +51,6 @@ const RESERVED_CHAT_SEGMENTS = new Set([
   'files',
   'settings',
   'models',
-  'experience',
   'forbidden',
 ])
 

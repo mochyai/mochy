@@ -48,6 +48,7 @@ type windows struct {
 	ended        chan struct{}
 	stopped      chan struct{}
 	postMain     func(func())
+	showConfirm  func(title, message, actionLabel string, onConfirm, onCancel func())
 	hideOnce     sync.Once
 	trayOnce     sync.Once
 	awakeOnce    sync.Once

@@ -1,14 +1,16 @@
 name: release
 
-# A version tag (v*) publishes an 8-asset release folder on that tag's release:
-# 3 desktop GUI packages (Mochy-Desktop-macos-arm64.zip,
-# Mochy-Desktop-windows-x64.zip, Mochy-Desktop-linux-x64.tar.gz), 4 headless
-# CLI binaries (mochy-cli-linux-x64, mochy-cli-linux-arm64,
-# mochy-cli-macos-arm64, mochy-cli-windows-x64.exe), and one combined
-# SHA256SUMS covering all 7 artifacts. Install scripts live in the repository
+# A version tag (v*) publishes an 11-asset release folder on that tag's release:
+# 6 native desktop GUI packages (Mochy-Desktop-macos-arm64.zip,
+# Mochy-Desktop-macos-x64.zip, Mochy-Desktop-windows-x64.zip,
+# Mochy-Desktop-windows-arm64.zip, Mochy-Desktop-linux-x64.tar.gz,
+# Mochy-Desktop-linux-arm64.tar.gz), 4 headless CLI binaries
+# (mochy-cli-linux-x64, mochy-cli-linux-arm64, mochy-cli-macos-arm64,
+# mochy-cli-windows-x64.exe), and one combined SHA256SUMS covering all 10
+# artifacts. Install scripts live in the repository
 # (scripts/desktop/install.{sh,ps1} and scripts/client/install.{sh,ps1}) and
 # are not uploaded as release assets.
-# A manual run builds the same 8 files and keeps them as the run's artifact
+# A manual run builds the same 11 files and keeps them as the run's artifact
 # without publishing.
 on:
   push:
@@ -24,16 +26,37 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  meta:
     if: github.repository == 'mochyai/mochy' || github.event_name == 'workflow_dispatch'
-    name: build the release
-    # iconutil and codesign run on macOS only.
+    name: resolve release metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      artifact: ${{ steps.meta.outputs.artifact }}
+    steps:
+      - name: Version and artifact name
+        id: meta
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="$GITHUB_REF_NAME"
+            artifact="mochy-$GITHUB_REF_NAME"
+          else
+            safe_ref="${GITHUB_REF_NAME//\//-}"
+            version="0.0.$GITHUB_RUN_NUMBER"
+            artifact="mochy-$safe_ref-$GITHUB_RUN_NUMBER"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+
+  build-macos-windows:
+    needs: meta
+    name: build macOS, Windows desktop and CLI
+    # iconutil, codesign and native macOS cgo run on macOS only.
     runs-on: macos-latest
     timeout-minutes: 30
     env:
       GOWORK: 'off'
-    outputs:
-      artifact: ${{ steps.meta.outputs.artifact }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -50,56 +73,163 @@ jobs:
         with:
           bun-version: 1.3.14
 
-      - name: Version and artifact name
-        id: meta
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="$GITHUB_REF_NAME"
-            artifact="mochy-$GITHUB_REF_NAME"
-          else
-            safe_ref="${GITHUB_REF_NAME//\//-}"
-            version="0.0.$GITHUB_RUN_NUMBER"
-            artifact="mochy-$safe_ref-$GITHUB_RUN_NUMBER"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
-
-      - name: Build the desktop app
+      - name: Build macOS and Windows desktop apps
         env:
           MOCHY_DEFAULT_WEB_URL: ${{ vars.MOCHY_DEFAULT_WEB_URL }}
-          VERSION: ${{ steps.meta.outputs.version }}
-        run: scripts/desktop/build.sh "$VERSION" dist/desktop darwin/arm64 linux/amd64 windows/amd64
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: scripts/desktop/build.sh "$VERSION" dist/desktop darwin/arm64 darwin/amd64 windows/amd64 windows/arm64
 
       - name: Build the user-machine client
         env:
-          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION: ${{ needs.meta.outputs.version }}
         run: scripts/client/build.sh "$VERSION" dist/client darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 
-      - name: Gather the release folder
+      - name: Stage macOS, Windows and CLI assets
         run: |
-          mkdir -p dist/release
+          mkdir -p dist/part-macos-windows
           cp dist/desktop/Mochy-Desktop-macos-arm64.zip \
+            dist/desktop/Mochy-Desktop-macos-x64.zip \
             dist/desktop/Mochy-Desktop-windows-x64.zip \
-            dist/desktop/Mochy-Desktop-linux-x64.tar.gz \
+            dist/desktop/Mochy-Desktop-windows-arm64.zip \
             dist/client/mochy-cli-linux-x64 \
             dist/client/mochy-cli-linux-arm64 \
             dist/client/mochy-cli-macos-arm64 \
             dist/client/mochy-cli-windows-x64.exe \
-            dist/release/
-          cat dist/desktop/SHA256SUMS dist/client/SHA256SUMS > dist/release/SHA256SUMS
-          (cd dist/release && shasum -a 256 -c SHA256SUMS)
-          [ "$(ls -1 dist/release | wc -l | tr -d ' ')" = "8" ]
+            dist/part-macos-windows/
+
+      - name: Upload macOS, Windows and CLI assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-part-macos-windows
+          path: dist/part-macos-windows/
+          if-no-files-found: error
+
+  build-linux-amd64:
+    needs: meta
+    name: build Linux amd64 desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux desktop headers
+        run: bash scripts/ci/prepare-runner.sh --gtk
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+          cache: true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      - name: Build Linux amd64 desktop app
+        env:
+          MOCHY_DEFAULT_WEB_URL: ${{ vars.MOCHY_DEFAULT_WEB_URL }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: scripts/desktop/build.sh "$VERSION" dist/desktop linux/amd64
+
+      - name: Upload Linux amd64 desktop asset
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-part-linux-amd64
+          path: dist/desktop/Mochy-Desktop-linux-x64.tar.gz
+          if-no-files-found: error
+
+  build-linux-arm64:
+    needs: meta
+    name: build Linux arm64 desktop
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux desktop headers
+        run: bash scripts/ci/prepare-runner.sh --gtk
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+          cache: true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      - name: Build Linux arm64 desktop app
+        env:
+          MOCHY_DEFAULT_WEB_URL: ${{ vars.MOCHY_DEFAULT_WEB_URL }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: scripts/desktop/build.sh "$VERSION" dist/desktop linux/arm64
+
+      - name: Upload Linux arm64 desktop asset
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-part-linux-arm64
+          path: dist/desktop/Mochy-Desktop-linux-arm64.tar.gz
+          if-no-files-found: error
+
+  package:
+    needs: [meta, build-macos-windows, build-linux-amd64, build-linux-arm64]
+    name: assemble release folder
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-part-*
+          merge-multiple: true
+          path: dist/release
+
+      - name: Generate and verify SHA256SUMS
+        run: |
+          cd dist/release
+          sha256sum \
+            Mochy-Desktop-macos-arm64.zip \
+            Mochy-Desktop-macos-x64.zip \
+            Mochy-Desktop-windows-x64.zip \
+            Mochy-Desktop-windows-arm64.zip \
+            Mochy-Desktop-linux-x64.tar.gz \
+            Mochy-Desktop-linux-arm64.tar.gz \
+            mochy-cli-linux-x64 \
+            mochy-cli-linux-arm64 \
+            mochy-cli-macos-arm64 \
+            mochy-cli-windows-x64.exe > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          [ "$(ls -1 | wc -l | tr -d ' ')" = "11" ]
 
       - name: Keep the release folder
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ steps.meta.outputs.artifact }}
+          name: ${{ needs.meta.outputs.artifact }}
           path: dist/release/
           if-no-files-found: error
 
+  verify:
+    if: github.repository == 'mochyai/mochy' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+    with:
+      target: all
+    permissions:
+      contents: read
+      packages: write
+
   publish:
     name: publish on the tag's release
-    needs: build
+    needs: [meta, verify, package]
     if: github.repository == 'mochyai/mochy' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -108,7 +238,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.build.outputs.artifact }}
+          name: ${{ needs.meta.outputs.artifact }}
           path: dist/release
 
       - name: Publish on the tag's release
@@ -133,12 +263,12 @@ jobs:
           ### 资产说明
 
           - **\`Mochy-Desktop-*\`（桌面客户端）**：带图形界面的独立桌面应用，内嵌本机执行器，支持在线模式与本地独立模式无缝切换。
-            - \`Mochy-Desktop-macos-arm64.zip\`：macOS（Apple Silicon）
-            - \`Mochy-Desktop-windows-x64.zip\`：Windows（x64，Windows 11 ARM64 可直接兼容运行）
-            - \`Mochy-Desktop-linux-x64.tar.gz\`：Linux x64（免 cgo 通用预编译包，运行时依赖系统 GTK4 与 WebKitGTK 6.0，兼容 Ubuntu / Debian / Fedora / Arch 等主流桌面；ARM64 桌面或缺少上述依赖的系统请使用 \`mochy-cli-*\` 或参考 \`docs/quickstart.md\` 自行构建）
+            - \`Mochy-Desktop-macos-arm64.zip\` / \`Mochy-Desktop-macos-x64.zip\`：macOS（Apple Silicon / Intel）
+            - \`Mochy-Desktop-windows-x64.zip\` / \`Mochy-Desktop-windows-arm64.zip\`：Windows（x64 / ARM64）
+            - \`Mochy-Desktop-linux-x64.tar.gz\` / \`Mochy-Desktop-linux-arm64.tar.gz\`：Linux（x64 / ARM64 原生构建，运行时依赖系统 GTK4 与 WebKitGTK 6.0，兼容 Ubuntu / Debian / Fedora / Arch 等主流桌面；缺少图形依赖的服务器请使用 \`mochy-cli-*\`）
           - **\`mochy-cli-*\`（终端客户端）**：单文件无头命令行执行器，适用于无图形界面的服务器或轻量 CLI 配对接入。
             - \`mochy-cli-linux-x64\` / \`mochy-cli-linux-arm64\` / \`mochy-cli-macos-arm64\` / \`mochy-cli-windows-x64.exe\`
-          - **\`SHA256SUMS\`**：上述 7 个发布文件的 SHA-256 校验清单。
+          - **\`SHA256SUMS\`**：上述 10 个发布文件的 SHA-256 校验清单。
           EOF
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --notes-file notes.md

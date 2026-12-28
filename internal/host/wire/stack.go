@@ -103,6 +103,7 @@ type stack struct {
 	AgentCfg           agentStack
 	Model              *modelStack
 	Machine            *machineStack
+	ClientExec         *clientExecStack
 	Worlds             execenv.Registry
 	Tools              *toolsapp.Catalog
 	// Web is the web settings use cases and each call's resolution of who
@@ -117,7 +118,6 @@ type stack struct {
 	// Profiles are the user's own profile: its avatar in blob storage, its
 	// time zone, which monitor reads too.
 	Profiles *identityapp.Profiles
-	Capture  *captureStack
 	// Memory is nil where the deployment has memory off or has neither a local
 	// memory directory nor a cloud space. memRoot is set only when MemoryDir
 	// is configured.
@@ -235,7 +235,6 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	s.Files = fs
 	s.Conv.WithFiles(s.Files.Keys.Refs(), opt.DisableCloudSpace)
 	s.Profiles = identityapp.NewProfiles(identitydata.NewAccounts(db), identitydata.NewAvatars(fs.Blob.Store), slog.Default())
-	s.Capture = buildCapture(db, plan, cat, s.Clock, s.Conv)
 	s.disableCloudSpace = opt.DisableCloudSpace
 	var userSkills agentapp.UserSkills
 	if !opt.DisableCloudSpace {
@@ -245,9 +244,12 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	if s.Machine, err = buildMachine(db, keys, s.Clock, opt.Machines, opt.SiteURL, opt.TrustedProxies); err != nil {
 		return nil, err
 	}
+	if s.ClientExec, err = buildClientExec(db, keys, s.Clock, opt.ClientExecutor); err != nil {
+		return nil, err
+	}
 	server := serverSender(plan, s.Clock)
 	if s.Model, err = buildModel(db, keys, server, s.Clock, opt.Deploy, opt.SiteURL, opt.ModelCatalogURL, s.Machine.Service, s.Machine.sender(s.Clock),
-		s.Files.Keys, s.Files.Keys.ModelURLReachable(), opt.RetryBackoff, s.Capture.Record, metrics, tracer); err != nil {
+		s.ClientExec.sender(s.Clock), s.Files.Keys, s.Files.Keys.ModelURLReachable(), opt.RetryBackoff, metrics, tracer); err != nil {
 		return nil, err
 	}
 	if build := opt.Extension.Build; build != nil {
@@ -304,18 +306,11 @@ func (s *stack) releaseBlob() {
 	}
 }
 
-// closers are what the stack releases, in order: the recorder writes its
-// last calls before the blob providers it writes to close.
+// closers are what the stack releases, in order.
 func (s *stack) closers() []io.Closer {
 	var out []io.Closer
-	if s.Capture != nil && s.Capture.Recorder != nil {
-		out = append(out, s.Capture.Recorder)
-	}
 	if s.Files != nil && s.Files.Blob.Closer != nil {
 		out = append(out, s.Files.Blob.Closer)
-	}
-	if s.Capture != nil && s.Capture.closer != nil {
-		out = append(out, s.Capture.closer)
 	}
 	if s.memRoot != nil {
 		out = append(out, s.memRoot)

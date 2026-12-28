@@ -9,8 +9,8 @@ import (
 )
 
 // loops is the Runtime's Worker: work's loops plus the process loops
-// beside them (execution's batcher, identity's revocation watch, capture's
-// consent cache, capabilities refresh, hint watchers) and the local-machine
+// beside them (execution's batcher, identity's revocation watch,
+// capabilities refresh, hint watchers) and the local-machine
 // link desktop's start step opens.
 type loops struct {
 	work        Worker
@@ -36,7 +36,7 @@ func (l *loops) Start(ctx context.Context) {
 	l.started = true
 	l.cancel = cancel
 	l.mu.Unlock()
-	bgRuns := []func(context.Context){l.stack.RunBatcher, l.watch, l.stack.Capture.Cache.Run}
+	bgRuns := []func(context.Context){l.stack.RunBatcher, l.watch}
 	if l.capsRefresh != nil {
 		bgRuns = append(bgRuns, l.capsRefresh)
 	}

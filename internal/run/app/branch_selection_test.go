@@ -3,7 +3,6 @@ package app_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -55,7 +54,6 @@ type selectionRig struct {
 	selClock   *manualClock
 	models     *multiModelCaps
 	resolve    *agentapp.ResolveRunConfig
-	selections *agentapp.BranchSelectionService
 	configs    *runapp.Configs
 	admission  *runapp.Admission
 	wakes      *runapp.Wakes
@@ -96,12 +94,10 @@ func newSelectionRig(t *testing.T, db store.DB) *selectionRig {
 
 	resolve := agentapp.NewResolveRunConfig(agentSt, db, agentSt.Bind, mc, groupsFake{}, skilldir.Open(""), noUserSkills{})
 	selClock := &manualClock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
-	sels := agentapp.NewBranchSelectionService(resolve, db, agentSt.Bind, selClock)
 	cfgs := &runapp.Configs{
-		Agents:     resolve,
-		Selections: sels,
-		Runs:       d.Runs,
-		FgWindow:   time.Minute,
+		Agents:   resolve,
+		Runs:     d.Runs,
+		FgWindow: time.Minute,
 	}
 	adm := runapp.NewAdmission(d.Runs, d.Stores.Conversation, cfgs, d.Stores, ownKeys{}, mc)
 	wakes := runapp.NewWakes(adm, d.Stores.Inbox)
@@ -111,7 +107,6 @@ func newSelectionRig(t *testing.T, db store.DB) *selectionRig {
 		selClock:   selClock,
 		models:     mc,
 		resolve:    resolve,
-		selections: sels,
 		configs:    cfgs,
 		admission:  adm,
 		wakes:      wakes,
@@ -213,30 +208,13 @@ func TestBranchSelectionWakePriorityAndFallback(t *testing.T) {
 		first := sr.startTree(t, "start-1", "hello", &runapp.AgentSelection{PresetID: "p1"})
 		sr.finishRun(t, first.Run, true)
 		b := first.Branch
-		r1, cfg1 := sr.decodeLast(t, b)
+		_, cfg1 := sr.decodeLast(t, b)
 		if cfg1.Instructions != "v1 instructions" || cfg1.ImageModel != "" {
 			t.Fatalf("r1 cfg = %+v", cfg1)
 		}
 
-		// Idle PUT switches stored branch row to builtin:chat (uncommitted composer draft).
-		// It must create no inbox item, admit no run, and NEVER hijack background wakes.
-		sr.selClock.t = r1.AdmittedAt.Add(time.Second)
-		saved, err := sr.configs.PutSelection(ctx, owner, b, agentapp.RunSelection{
-			PresetID: agentdomain.BuiltinPrefix + "chat",
-			Model:    "m-text-2",
-		}, 0)
-		if err != nil {
-			t.Fatalf("PutSelection: %v", err)
-		}
-		if pending, err := sr.Stores.Inbox.Pending(ctx, b); err != nil || len(pending) != 0 {
-			t.Fatalf("pending after idle PUT = %d, %v; want 0", len(pending), err)
-		}
-		if last, err := sr.Runs.Last(ctx, b); err != nil || last.ID != r1.ID {
-			t.Fatalf("idle PUT admitted unexpected run %+v", last)
-		}
-
 		// Save live preset update (v2 instructions + image tool + image_model): notice wake
-		// must ignore uncommitted Chat PUT and re-resolve r1's p1 against live preset.
+		// must re-resolve r1's p1 against live preset.
 		nextSpec := p.Spec()
 		nextSpec.Instructions = "v2 live instructions"
 		nextSpec.ToolGroups = []string{"web", "image"}
@@ -295,14 +273,7 @@ func TestBranchSelectionWakePriorityAndFallback(t *testing.T) {
 		}
 		sr.finishRun(t, r3.ID, true)
 
-		// Queued Turn's own config wins even when a newer branch row exists.
-		sr.selClock.t = r3.AdmittedAt.Add(time.Minute)
-		if _, err := sr.configs.PutSelection(ctx, owner, b, agentapp.RunSelection{
-			PresetID: "p1",
-			Model:    "m-text-2",
-		}, saved.Version); err != nil {
-			t.Fatal(err)
-		}
+		// Queued Turn's own config wins over the branch's prior run config.
 		if _, err := sr.admission.Send(ctx, p1, runapp.SendInput{
 			Branch:  b,
 			Key:     "q-turn",
@@ -361,17 +332,10 @@ func TestWakePureImageGuardFollowsResolvedSelection(t *testing.T) {
 			Model: "m-text",
 		})
 
-		// Uncommitted PutSelection to pure-image on a committed text branch does NOT block notice wake.
+		// Committed text run allows notice wake.
 		first := sr.startTree(t, "img-dir-1", "hello", &runapp.AgentSelection{PresetID: "p1"})
 		sr.finishRun(t, first.Run, true)
 		r1, _ := sr.decodeLast(t, first.Branch)
-		sr.selClock.t = r1.AdmittedAt.Add(time.Second)
-		if _, err := sr.configs.PutSelection(ctx, owner, first.Branch, agentapp.RunSelection{
-			PresetID: agentdomain.BuiltinPrefix + "chat",
-			Model:    "m-image",
-		}, 0); err != nil {
-			t.Fatal(err)
-		}
 		sr.notice(t, first.Branch, "n-uncommitted")
 		if err := sr.wakes.WakeOnFacts(ctx, runapp.WakeJob{Kind: runapp.WakeBranch, Owner: owner, Branch: first.Branch}, "w-uncommitted"); err != nil {
 			t.Fatal(err)
@@ -432,16 +396,7 @@ func TestContinueCompactAndDeleteBranchWithSelection(t *testing.T) {
 
 		first := sr.startTree(t, "cc-1", "hi", &runapp.AgentSelection{PresetID: "p1", Model: "m-text"})
 		sr.finishRun(t, first.Run, true)
-		r1, _ := sr.decodeLast(t, first.Branch)
 
-		// Uncommitted PutSelection sets m-text-2; live preset updates instructions.
-		sr.selClock.t = r1.AdmittedAt.Add(time.Second)
-		if _, err := sr.configs.PutSelection(ctx, owner, first.Branch, agentapp.RunSelection{
-			PresetID: "p1",
-			Model:    "m-text-2",
-		}, 0); err != nil {
-			t.Fatal(err)
-		}
 		nextSpec := p.Spec()
 		nextSpec.Instructions = "updated"
 		updated, _, err := p.Update(nextSpec)
@@ -494,13 +449,8 @@ func TestContinueCompactAndDeleteBranchWithSelection(t *testing.T) {
 		}
 		sr.finishRun(t, cont.Run, true)
 
-		// DeleteBranch purges stored branch selection atomically.
 		if _, err := deleteBranch(sr.fx).Do(ctx, owner, first.Branch); err != nil {
 			t.Fatal(err)
-		}
-		got, err := sr.selections.Get(ctx, owner, first.Branch)
-		if err != nil || got != nil {
-			t.Fatalf("branch selection after DeleteBranch = %+v, %v; want nil, nil", got, err)
 		}
 	})
 }
@@ -530,28 +480,6 @@ func TestGetSelectionRestoresInactiveAgentFromCommittedHistory(t *testing.T) {
 			view.Selection == nil || view.Selection.PresetID != "p1" ||
 			view.Selection.Skills == nil || len(*view.Selection.Skills) != 0 || view.InactiveAgent != nil {
 			t.Fatalf("initial GetSelection = %+v", view)
-		}
-
-		// Uncommitted PutSelection writes to legacy table (CAS still works) without changing GetSelection.
-		if _, err := sr.configs.PutSelection(ctx, owner, first.Branch, agentapp.RunSelection{
-			PresetID: agentdomain.BuiltinPrefix + "chat", Model: "m-text-2",
-		}, 0); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := sr.configs.PutSelection(ctx, owner, first.Branch, agentapp.RunSelection{
-			PresetID: "p1", Model: "m-text-2",
-		}, 0); !errors.Is(err, agentdomain.ErrConflict) {
-			t.Fatalf("PUT with 0 when row exists: err = %v, want ErrConflict", err)
-		}
-		if saved, err := sr.configs.PutSelection(ctx, owner, first.Branch, agentapp.RunSelection{
-			PresetID: "p1", Model: "m-text-2",
-		}, 1); err != nil || saved.Version != 2 {
-			t.Fatalf("PUT with expected_version=1: saved=%+v err=%v", saved, err)
-		}
-		viewAfterPut, err := sr.configs.GetSelection(ctx, owner, first.Branch)
-		if err != nil || viewAfterPut.From != runapp.SelectionFromRun || viewAfterPut.Version != 0 ||
-			viewAfterPut.Selection == nil || viewAfterPut.Selection.PresetID != "p1" || viewAfterPut.Selection.Model != "m-text" {
-			t.Fatalf("GetSelection after uncommitted PUT = %+v, %v", viewAfterPut, err)
 		}
 
 		// Commit a Chat turn, then a Monitor wake in Chat mode; GetSelection must still return InactiveAgent=p1.

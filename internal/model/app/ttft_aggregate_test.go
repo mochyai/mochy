@@ -10,7 +10,9 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/llm"
+	"github.com/mochyai/mochy/internal/model/app/control"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
 )
@@ -525,7 +527,12 @@ func TestMidFlightMachineDisconnectOnFirstFrameTimeout(t *testing.T) {
 	lostErr := &egress.Error{Kind: egress.KindInterrupted, MaybeSent: true, Reason: egress.ReasonExecutorLost}
 	offlineErr := &egress.Error{Kind: egress.KindNotReady, MaybeSent: false, Reason: egress.ReasonMachineOffline}
 	policy := domain.RoutingPolicy{SlowTTFT: 20 * time.Second, FirstFrameTimeout: 60 * time.Second, StickyTTL: time.Hour}
-	hourBackoff := WithBackoff(func(int) time.Duration { return time.Hour })
+	hourBackoff := Option(func(o *control.Config) {
+		o.Backoff = func(int) time.Duration { return time.Hour }
+		if o.Clock == nil {
+			o.Clock = wallclock.Clock{}
+		}
+	})
 
 	t.Run("with backup retries reconnect and recovers on same channel", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

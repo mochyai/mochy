@@ -29,12 +29,11 @@ vi.mock('@/components/chat/SettingsList.vue', async () => {
 })
 vi.mock('@/layout/NotFoundLayout.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/layout/LoginLayout.vue', () => ({ default: { render: () => null } }))
-vi.mock('@/layout/ExperienceLab.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/layout/ForbiddenLayout.vue', () => ({ default: { render: () => null } }))
 
 import { chatRoutes, isChatRoute } from '@/router/chatRoutes'
 
-// The frame's router, built as src/experience-frame.ts builds it.
+// The frame's router, built as src/dev/motion-lab/frame.ts builds it.
 const frameRouter = () => createRouter({ history: createMemoryHistory(), routes: chatRoutes })
 
 const PATHS = [
@@ -116,8 +115,6 @@ describe('chat routes shared by the app and the replay frame', () => {
     expect(frame.currentRoute.value.name).toBe('conversation')
     await frame.push('/chat/draft/key-1')
     expect(frame.currentRoute.value).toMatchObject({ name: 'draft', params: { key: 'key-1' } })
-    // The experience page is the main app's, not a chat route.
-    expect(frame.resolve('/chat/experience').name).toBeUndefined()
     expect(fetchUserInfo).not.toHaveBeenCalled()
   })
 
@@ -130,7 +127,6 @@ describe('chat routes shared by the app and the replay frame', () => {
     }
     const main = (await import('@/router')).default
     expect(isChatRoute(main.resolve('/login'))).toBe(false)
-    expect(isChatRoute(main.resolve('/chat/experience'))).toBe(false)
     expect(isChatRoute(main.resolve('/chat/forbidden'))).toBe(false)
   })
 })

@@ -2,32 +2,17 @@ import { expect, test, type Page } from './fixtures/cdp'
 import { installAgentApi } from './fixtures/agent-api'
 import { nativeAssistantRow, nativeUserRow } from './fixtures/entries'
 
-// highlight.js and KaTeX come from unpkg; serve stand-ins so the test runs offline.
-// The stand-in hljs marks keywords, and its stand-in sheet colours them. A preview
-// that rendered before it loaded notices it by a one-line diff fence turning into markup,
-// so it marks a diff's added line as highlight.js does.
-const HLJS = `window.hljs = {
-  getLanguage: () => true,
-  highlight: (code) => ({ value: code
-    .replace(/\\bconst\\b/g, '<span class="hljs-keyword">const</span>')
-    .replace(/^\\+/gm, '<span class="hljs-addition">+</span>') }),
-  highlightAuto: (code) => ({ value: code }),
-}`
-const KATEX = 'window.katex = { renderToString: (s) => s }'
-const SHEET = (color: string) => `.hljs-keyword { color: ${color}; }`
+// highlight.js and KaTeX are self-hosted; abort any accidental unpkg.com request so
+// a regression back to external CDN injection fails immediately.
 const DARK_SHEET_KEYWORD = 'rgb(255, 123, 114)'
 
-async function stubCdn(page: Page) {
+async function blockExternalCdn(page: Page) {
+  const blocked: string[] = []
   await page.route('https://unpkg.com/**', (route) => {
-    const url = route.request().url()
-    if (url.endsWith('highlight.min.js'))
-      return route.fulfill({ contentType: 'text/javascript', body: HLJS })
-    if (url.endsWith('katex.min.js'))
-      return route.fulfill({ contentType: 'text/javascript', body: KATEX })
-    if (url.endsWith('github-dark.min.css'))
-      return route.fulfill({ contentType: 'text/css', body: SHEET(DARK_SHEET_KEYWORD) })
-    return route.fulfill({ contentType: 'text/css', body: '' })
+    blocked.push(route.request().url())
+    return route.abort()
   })
+  return blocked
 }
 
 const history = [
@@ -47,9 +32,12 @@ const history = [
 async function openCode(page: Page) {
   const api = await installAgentApi(page)
   api.histories.set('code-a', history)
-  await stubCdn(page)
+  const blocked = await blockExternalCdn(page)
   await page.goto('/chat/c/code-a')
-  return page.locator('.md-editor-preview .hljs-keyword').first()
+  const keyword = page.locator('.md-editor-preview .hljs-keyword').first()
+  await expect(keyword).toHaveText('const')
+  expect(blocked).toEqual([])
+  return keyword
 }
 
 const tags = (page: Page) =>

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	captureworker "github.com/mochyai/mochy/internal/capture/worker"
 	envworker "github.com/mochyai/mochy/internal/environment/worker"
 	"github.com/mochyai/mochy/internal/execution/job"
 	execworker "github.com/mochyai/mochy/internal/execution/worker"
@@ -40,8 +39,6 @@ type Jobs struct {
 	Items workapp.Items
 	// Reclaim runs one files.reclaim item.
 	Reclaim filesworker.Reclaims
-	// Sweep deletes the expired recordings.
-	Sweep captureworker.Sweeps
 	// Purge purges the deleted branches past their retention.
 	Purge runworker.Purges
 	// Clock dates the rerun of a call whose world is offline and the purges.
@@ -56,6 +53,8 @@ type Jobs struct {
 	Titles *titlesapp.Service
 	// Machine is machine.sweep, when user machines are on.
 	Machine []workapp.KindReg
+	// ClientExec is clientexec.sweep, when browser direct-send executor is on.
+	ClientExec []workapp.KindReg
 	// EnvSweep runs env.sweep for world holds, fences, idle sleep, reclaim, and preview purge.
 	EnvSweep envworker.Sweeper
 	// EnvPreSweep optionally runs startup sandbox reconciliation before each
@@ -78,7 +77,7 @@ func (j Jobs) kinds(reg *workapp.Registry) []workapp.KindReg {
 	if j.EnvSweep != nil {
 		envSweep = envworker.Kinds(j.EnvSweep, j.Clock, j.EnvPreSweep)
 	}
-	return slices.Concat(memory, titles, j.Machine, envSweep,
+	return slices.Concat(memory, titles, j.Machine, j.ClientExec, envSweep,
 		runworker.Kinds(j.Attempts, j.Wakes, j.Await, j.Clock),
 		runworker.PurgeKinds(j.Purge, j.Clock),
 		inboxworker.Kinds(j.Questions),
@@ -86,7 +85,6 @@ func (j Jobs) kinds(reg *workapp.Registry) []workapp.KindReg {
 		execworker.Kinds(j.Purger, j.Clock),
 		workworker.Kinds(j.Items, reg, j.Clock),
 		filesworker.Kinds(j.Reclaim),
-		captureworker.Kinds(j.Sweep, j.Clock),
 		monitorworker.Kinds(j.Monitor, j.Clock),
 	)
 }
@@ -115,15 +113,12 @@ func excluded(name string, exclude []string) bool {
 }
 
 // JoinPurges queues work.purge, the current minute's execution.purge link,
-// capture.sweep, conversation.purge, inbox.purge and monitor.purge, keeping
+// conversation.purge, inbox.purge and monitor.purge, keeping
 // the ones already queued (old execution_repo.go:53-58). A failure is only
 // logged, as before: cleanup waits for the next boot.
 func (s *stack) JoinPurges(ctx context.Context) {
 	err := s.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		if err := workworker.JoinPurge(ctx, tx, s.Queue); err != nil {
-			return err
-		}
-		if err := captureworker.JoinSweep(ctx, tx, s.Queue); err != nil {
 			return err
 		}
 		if err := runworker.JoinPurge(ctx, tx, s.Queue); err != nil {
@@ -136,6 +131,9 @@ func (s *stack) JoinPurges(ctx context.Context) {
 			return err
 		}
 		if err := s.Machine.joinSweep(ctx, tx, s.Queue); err != nil {
+			return err
+		}
+		if err := s.ClientExec.joinSweep(ctx, tx, s.Queue); err != nil {
 			return err
 		}
 		if s.Lifecycle != nil {

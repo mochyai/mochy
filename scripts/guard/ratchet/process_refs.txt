@@ -29,8 +29,6 @@ internal/agent/data/sql/order_test.go 1
 internal/agent/httpapi/httpapi_test.go 1
 internal/archtest/clock_test.go 4
 internal/archtest/stopping_test.go 1
-internal/capture/data/consent_test.go 1
-internal/capture/data/hint_test.go 1
 internal/conversation/app/listing_test.go 1
 internal/conversation/app/ports.go 1
 internal/conversation/app/rows_test.go 1

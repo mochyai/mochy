@@ -16,6 +16,7 @@ import (
 	"github.com/mochyai/mochy/internal/egress/direct"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
@@ -311,7 +312,7 @@ func geminiRouterWithHook(t *testing.T, e *compatEnv, base, key string, onBodyDo
 		router = app.NewRouter(routes, routes, sender, protocol.Models{},
 			app.NewCredentials(e.sealer, nil, system, e.sealer), e.images,
 			app.UsageLog{Begin: e.usage, Finish: usage}, true,
-			app.WithBackoff(func(int) time.Duration { return 0 }), app.WithSystem(system))
+			app.WithClock(wallclock.Clock{}), app.WithBackoff(func(int) time.Duration { return 0 }), app.WithSystem(system))
 	}
 	owner := newOwner()
 	m, err := e.catalog.CreateModel(t.Context(), app.CreateModelInput{Scope: domain.OwnerScope(owner), Key: key, Name: key})

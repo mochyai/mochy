@@ -54,14 +54,14 @@
 
 ### 1.7 桌面外壳：Wails v3 默认在线壳，支持运行时切换本地独立模式与内嵌本机执行器
 
-- **选了什么**：`cmd/desktop` 本身就是 Wails v3 应用，覆盖 macOS、Windows 和 Linux，用 Wails 的免 cgo 后端（`purego` 标签：编二进制的地方，e2e 和 `scripts/desktop/build.sh`，各自带上；`Makefile` 为了让 vet、test、staticcheck 编得到 `cmd/desktop`，经 `GOFLAGS` 给它跑的每条 go 命令带上）。单实例锁（`instance.lock`）和本地控制通道贯穿进程全生命周期，支持在运行中按需在**在线模式（`web`）**与**本地独立模式（`local`）**之间无重启切换；偏好与自动配对提示记录原子持久化到 `shell.json`（`0600`），所有配对凭据统一由 `wsclient` 目录存储管理（不复制镜像）。全新安装默认进入在线模式；检测到状态目录里已有 `store.db` 而没有 `shell.json` 的存量用户自动回退到本地独立模式。
+- **选了什么**：`cmd/desktop` 本身就是 Wails v3 应用，覆盖 macOS、Windows 和 Linux，统一走 Wails 的原生后端（macOS 与 Linux 开启 `CGO_ENABLED=1` 原生编译，Windows 维持 `CGO_ENABLED=0`），所有真实编译、单测、e2e 和发版产物都不带 `-tags=purego`，确保标准库硬件加密汇编全程生效；仅单机跨系统静态类型检查（`Makefile` 的 `verify-static` 与 `internal/archtest` 中目标 `GOOS` 异于本机时）局部传 `-tags=purego`。单实例锁（`instance.lock`）和本地控制通道贯穿进程全生命周期，支持在运行中按需在**在线模式（`web`）**与**本地独立模式（`local`）**之间无重启切换；偏好与自动配对提示记录原子持久化到 `shell.json`（`0600`），所有配对凭据统一由 `wsclient` 目录存储管理（不复制镜像）。全新安装默认进入在线模式；检测到状态目录里已有 `store.db` 而没有 `shell.json` 的存量用户自动回退到本地独立模式。
   - **在线模式**：不开任何本地 TCP 端口（仅在系统浏览器 OIDC 登录交接期间临时监听 `127.0.0.1:0` 并在回调或取消后立刻关闭）。内置连接卡、等待登录卡以及一次性自动提交的登录完成表单均经 Wails 内存资产处理器（macOS/Linux 为 `wails://localhost/_host/*`，Windows 为 `http://wails.localhost/_host/*`）作为独立同源文档加载，不调用 `SetHTML`，卡片动作校验宿主页源与常时随机令牌，完成表单在首次读取后立即销毁表单凭据内容（后续因渲染进程异常恢复重访同一地址时 303 重定向回目标服务端）。窗口直接打开配置好的远端服务端地址（可通过构建期 `MOCHY_DEFAULT_WEB_URL` 注入 `main.defaultWebURL`，仓内代码不写死任何官方域名；也可用 `--web-url` / `MOCHY_WEB_URL` 或内置连接卡设置、修改与故障重试）。页面加载完成后按同源主帧校验注入原生桥，把 `window.open`、外链与 `window.Notification` 转发给 `hostui.Screen`。遇到 OIDC 登录时，前端保持纯网页行为直接发起主帧 `GET <serverURL>/api/auth/login` 导航（不嗅探桌面环境、不维护超时定时器），由外壳统一在 WebView 导航边界拦截（macOS/Linux 经 WebKit 原生导航策略委托，Windows 在 Wails v3 未暴露 `NavigationStarting` 约束下经 WebView2 `AddScriptToExecuteOnDocumentCreated` 的无定时器 `NavigateEvent` 守卫）并调用服务端 `POST /api/auth/desktop/start`，在系统默认浏览器中完成指纹/通行密钥登录，回调至临时本机端口后由窗口经一次性宿主页自动提交 `POST /api/auth/desktop/complete`（仅在请求体携带一次性 `handoff` 与 PKCE `verifier`，不进 URL）换取独立桌面会话 cookie；旧服务端不支持该接口或用户选择“改用窗口内登录”时在主线程定位目标窗口后放行单次窗口内导航（macOS/Linux 按窗口 ID 一次性消费，Windows 宿主 `SetURL` 天然绕过页面守卫），不泄漏到后续登录。内嵌远端本机执行器复用 `machine/transport/wsclient` 与 `hostexec`，连向同一服务端时与 `cmd/mochy` 共用 `<UserConfigDir>/mochy`（或 `MOCHY_HOME`）下的配对身份、排他目录锁与 `exec` 目录：CLI 优先，桌面持有锁时在本机 Unix socket / Windows 同用户 DACL 命名管道提供礼让通道，CLI 启动、`pair` 或 `unpair` 时空闲桌面自动排空并释放目录锁、进入“终端运行中”待命，运行中存在活跃命令时拒绝礼让（CLI 可显式传 `--takeover` 中断接管），CLI 退出释放目录锁后桌面自动重读配对并回接；连向不同服务端或自定义状态目录隔离运行时回退到按服务端源哈希隔离的 `remote-exec/<hash>`。并将 `hostexec.Executor.Active()` 接入 `windows.runs` 驱动防休眠保活以及退出、切模式、换地址、暂停或重新配对前的运行中确认弹窗。桌面发起的配对不再跳转到设置页，而是在同源已登录窗口内经 `POST /api/machines/pair/confirm` 静默确认并经 `mochy:pair-confirmed` 立即唤醒完成定稿，配对或连接状态变化时派发 `mochy:machines-changed` 刷新前端设备列表；暂停保留配对，撤销时清掉对应配对并阻止静默重配。关闭最后一个窗口时保存窗口几何位置后直接销毁 WebView 释放内存，托盘与本机执行器继续存活，重新打开时按记忆的几何位置重建窗口。
   - **本地独立模式**：窗口跑在主线程，服务端在旁边的 goroutine 里启动和排空，窗口直接打开 `http://127.0.0.1:<端口>/`，页面、API、流式响应和 WebSocket 都是同源普通 HTTP。端口按安装固定（`host/domain/port.go` 的 `DesktopListen`，install id 散列到 20000–31999，低于各系统临时端口段），被占时改用空闲端口；前端构建产物 `go:embed` 进二进制。关最后一个窗口只隐藏以保留页面状态；切走或退出前先排空服务端。
-  - **窗口外观与跨平台**：全平台采用 28px 与 `--canvas` 同色的无缝极窄顶部拖拽条（macOS 使用 `MacTitleBarHidden` 保留原生红绿灯，Windows / Linux 采用无边框窗口且移除窗口内原生菜单栏并经 `KeyBindings` 保留快捷键）。由封闭 Shadow Root 注入右上角桌面控制弹窗（集中承载模式切换、服务端地址编辑、本机执行器状态/开关/重新配对与刷新/新窗口/浏览器/日志）以及非 macOS 平台的极简窗口控制按钮与八向边缘缩放；所有跨帧控制消息均经单窗口随机令牌常时校验与主帧校验。Windows 上通过同用户排他文件锁和单用户 DACL 的命名管道做单实例交接，直接继承进程环境作为本机执行环境，按状态目录隔离 WebView2 缓存，用 `PowerCreateRequest` 保活、用 `HKCU\Software\Mochy` 记忆窗口位置，构建时用 `go-winres`（`scripts/desktop/winres.json`）嵌入图标与 `comctl32` v6 manifest，由 `scripts/desktop/install.ps1` 安装。Linux 上运行时经 `purego` 动态加载 GTK4 与 WebKitGTK 6.0，用 `gtk_application_inhibit` 保活、用 `~/.cache/mochy/window.json` 记忆窗口尺寸与 X11 位置、固定 `io.github.mochyai.mochy` 应用 ID 匹配 `.desktop` 启动项，经 `scripts/desktop/install.sh` 安装。运行任务或远端执行器存在活跃命令期间均保持系统不休眠，并在退出、切模式、换地址、暂停或重新配对前弹出确认。`--headless` 默认保持本地无头服务端供测试与 e2e 使用，`--headless --mode=web` 跑无头远端执行器模式。
-- **没选什么**：外壳和服务端分两个进程；切模式重启整个进程；把官方域名硬编码进公开仓库；在前端 `web/` 里复制桌面专属设置页、状态分支或桌面登录嗅探（仅保留极简设备列表刷新事件监听）；在 `shell.json` 里维护第二份配对镜像；Wails 的 cgo 后端；业务页面走 Wails 自定义协议；本地模式每次启动随机端口；把远端与本地执行器混用同一 `exec` 目录。
-- **为什么**：新用户更多直接连云端或自建服务端，默认在线模式不开本地端口、关窗即释放 WebView 内存、同时自带本机执行器免去单独装 `cmd/mochy`；存量桌面用户靠 `store.db` 探测无感留在本地独立模式。单进程控制通道让在线与本地两种形态切换无缝衔接。构建期注入默认地址守住公开仓通用底座红线；在线模式用同源校验桥接外链与通知，不污染前端代码也不跨源暴露宿主能力。免 cgo 后端让一台机器就能编出所有目标，CI 和本地测试不需要 GUI 头文件。
-- **代价**：Wails 只认字面的 `purego` 标签，而标准库也认它：带着这个标签编，AES、GCM、SHA-256、SHA-512、SHA-3 都不用汇编，换成纯 Go 的通用实现。所以桌面二进制在 TLS 里照旧按 CPU 特性优先协商 AES-GCM，跑的却是查表的软件 AES，对同一台机器上能观测缓存时序的进程不是常数时间；这几种哈希也比汇编版慢。`make verify` 带着同一个标签 vet 和测试服务端的各个包，服务端镜像（`Dockerfile`）不带，用的是汇编实现：两种实现算出的结果相同，但门禁测的不是镜像里跑的那份代码。
-- **何时重新考虑**：免 cgo 后端在某个平台上出现 cgo 后端没有的问题时，去掉 `purego` 标签换回 cgo 后端（代码不用改）；Wails 上游补齐导航与新窗口委托后，在线模式的外链桥接可退回原生委托。
+  - **窗口外观与跨平台**：全平台采用 28px 与 `--canvas` 同色的无缝极窄顶部拖拽条（macOS 使用 `MacTitleBarHidden` 保留原生红绿灯，Windows / Linux 采用无边框窗口且移除窗口内原生菜单栏并经 `KeyBindings` 保留快捷键）。由封闭 Shadow Root 注入右上角桌面控制弹窗（集中承载模式切换、服务端地址编辑、本机执行器状态/开关/重新配对与刷新/新窗口/浏览器/日志）以及非 macOS 平台的极简窗口控制按钮与八向边缘缩放；所有跨帧控制消息均经单窗口随机令牌常时校验与主帧校验。Windows 上通过同用户排他文件锁和单用户 DACL 的命名管道做单实例交接，直接继承进程环境作为本机执行环境，按状态目录隔离 WebView2 缓存，用 `PowerCreateRequest` 保活、用 `HKCU\Software\Mochy` 记忆窗口位置，构建时用 `go-winres`（`scripts/desktop/winres.json`）嵌入图标与 `comctl32` v6 manifest，由 `scripts/desktop/install.ps1` 安装。Linux 上通过原生 cgo 链接系统 GTK4 与 WebKitGTK 6.0（同时保留 `github.com/ebitengine/purego` 挂接 WebKit 导航策略回调），用 `gtk_application_inhibit` 保活、用 `~/.cache/mochy/window.json` 记忆窗口尺寸与 X11 位置、固定 `io.github.mochyai.mochy` 应用 ID 匹配 `.desktop` 启动项，经 `scripts/desktop/install.sh` 安装。运行任务或远端执行器存在活跃命令期间均保持系统不休眠，并在退出、切模式、换地址、暂停或重新配对前弹出确认。`--headless` 默认保持本地无头服务端供测试与 e2e 使用，`--headless --mode=web` 跑无头远端执行器模式。
+- **没选什么**：外壳和服务端分两个进程；切模式重启整个进程；把官方域名硬编码进公开仓库；在前端 `web/` 里复制桌面专属设置页、状态分支或桌面登录嗅探（仅保留极简设备列表刷新事件监听）；在 `shell.json` 里维护第二份配对镜像；全局开启 `-tags=purego` 退回软件加密实现；业务页面走 Wails 自定义协议；本地模式每次启动随机端口；把远端与本地执行器混用同一 `exec` 目录。
+- **为什么**：新用户更多直接连云端或自建服务端，默认在线模式不开本地端口、关窗即释放 WebView 内存、同时自带本机执行器免去单独装 `cmd/mochy`；存量桌面用户靠 `store.db` 探测无感留在本地独立模式。单进程控制通道让在线与本地两种形态切换无缝衔接。构建期注入默认地址守住公开仓通用底座红线；在线模式用同源校验桥接外链与通知，不污染前端代码也不跨源暴露宿主能力。废除全局 `-tags=purego` 消除了标准库 AES/GCM/SHA 退化为非汇编软件实现的性能与侧信道隐患，也让本地/CI 测试与服务端镜像走完全一致的密码学实现；仅在单机跨系统静态检查时局部保留该标签，不产出任何二进制。
+- **代价**：Linux 发版需在对应架构的原生 Linux 环境（GitHub Actions 的 `ubuntu-24.04` 与 `ubuntu-24.04-arm`）分别构建，Linux 开发与测试机需安装 `libgtk-4-dev` 与 `libwebkitgtk-6.0-dev`；终端用户运行环境与原有 `install.sh` 要求完全一致，无新增门槛。
+- **何时重新考虑**：Wails 上游把无 cgo 标签与标准库 `purego` 解耦，或补齐导航与新窗口委托后，可简化跨系统静态检查和在线模式的外链桥接。
 
 ### 1.8 窗口里做不了的事交给服务端，经 hostui 接缝
 
@@ -136,7 +136,7 @@
   - 请求体上限。旧系统有上限的接口，新上限不低于它；旧系统不设上限的接口，取一个远大于合法内容的值，只防请求体撑爆进程内存：
     - 发送 20MiB（`run/httpapi/httpapi.go` 的 `maxBody`）。旧系统的聊天接口不限读取大小（`internal/api/chat.go` 直接解码请求体），只限图片：最多 4 张、单张 5MiB、合计 10MiB（旧 `maxInputBinaryParts`、`maxInputBinaryBytes`、`maxInputTotalBytes`，新 `run/domain/images.go` 同值）。10MiB 的二进制转 base64 约 13.3MiB，再加 JSON 和文字，所以上限取 20MiB，给文字留约 6.7MiB。证据：`host/wiretest/body_test.go` 的 `TestChatBodyBoundariesThroughHost` 钉住恰好 20MiB 收下、超限回 400，`run/httpapi/body_limit_test.go` 守住原生消息路由上限。代价：图片占满时，留给文字的只有约 6.7MiB；旧系统不限的纯文字请求，超过 20MiB 现在回 400。
     - 智能体、模型、渠道的写接口 16MiB（`agent/httpapi/httpapi.go`、`model/httpapi/errors.go` 的 `maxBody`）。旧系统这几个接口不设上限，系统提示词的列也不限长，没有现成的合法上界可抄。最大的模型窗口约一百万 token，对应几 MiB 文字，16MiB 留足余量。原来的 1MiB 是新系统自己加的，比旧系统能存的内容小，属于回退，已去掉。
-    - 小的修改类接口 1～4KiB（例如记忆设置与录制同意均为 4096 字节，`memory/httpapi/httpapi.go` 的 `maxSettingsBytes`、`capture/httpapi/httpapi.go` 的 `maxConsentBytes`）。其余各接口的上限是各自路由文件里的常量。
+    - 小的修改类接口 1～4KiB（例如记忆设置为 4096 字节，`memory/httpapi/httpapi.go` 的 `maxSettingsBytes`）。其余各接口的上限是各自路由文件里的常量。
   - 已送达或撤回的排队消息，保留 7 天后删除（`inbox/app/jobs.go` 的 `DefaultRetention`）。
   - 每个进程的并发上限：各类后台工作按种类限 1～16 个（如 `run.wake` 与 `run.question_timeout` 16、`monitor.fire` 8、`files.reclaim` 4、各类清理与巡检 1）。
   - 发图片而模型不收图片时，在准入时就拒。
@@ -145,12 +145,12 @@
 - **为什么**：前几条防的是真实会发生的资源耗尽，代价可控。代理运行上，父运行与子代理共用 `run.attempt`：虽然停靠的父运行已释放槽位，但前台超时窗口到期后父运行必须重新认领 `run.attempt` 才能把慢子代理切到后台（`backgroundDue`），设小上限会让占满槽位的长时子代理饿死父运行的超时切换。等待命令结果只占一个轻量协程、不占 CPU，设上限会让超出上限的已完成命令队头饥饿，并导致本机进程交接（`tools.await_local`）在 `ClaimLocal.In` 撞上 `ErrNoLocalSlot` 时回滚 `RecordResults` 反复让出。
 - **何时重新考虑**：线上出现因上限导致的拒绝或排队投诉时，按实测调。
 
-### 3.5 体验录制只录，不做服务端回放
+### 3.5 移除体验录制，保留纯本地开发动效演练场
 
-- **选了什么**：录制只做四件事：同意开关；出网层上录上游的原始响应；写入客户端聊天流的原始字节；保留期。记忆提取和整合同样录制，渠道探测不录。保留期默认 30 天，到期删除（`capture/domain/capture.go` 的 `DefaultRetention`）。删会话不删录制，录制只按保留期过期。
-- **没选什么**：服务端回放，以及只为回放存在的录制事件和接缝。
-- **为什么**：回放要求所有接缝都能在录像上重演，牵动面很大，用处只在调试。删掉以后接缝少了一批，录制本身更简单。
-- **何时重新考虑**：调试确实离不开回放时，在客户端或离线工具里做，不进服务端。
+- **选了什么**：彻底移除后端 `capture` 上下文、录制存储/清理任务、体验改进同意开关与录制上传/查看接口，并从生产前端路由与构建入口中移除 `/chat/experience` 和回放 iframe。仅在 `web/src/dev/motion-lab/` 保留纯本地开发态的构造场景慢放实验室（`chat-motion-lab.html` 与 `vite.motion-lab.config.ts`），不进生产包。按迁移可回滚原则，本版仅停用 `capture` 读写与任务（队列调度器只认领已注册任务种类，旧 `capture.sweep` 条目会被忽略），保留既有数据库表与历史本地/S3 录制对象以保障回滚窗口，待回滚窗口结束后再在下一收缩版本一次性清理存量表与存储目录。
+- **没选什么**：在线体验录制、服务端回放、以及面向生产环境的录制分析页面。
+- **为什么**：体验录制横跨出网层、偏好设置、后台清理和前端构建入口，维护与隐私负担远大于实际收益；本地合成场景演练场已经满足交互与动效回归验证。
+- **何时重新考虑**：确有可度量的线上诊断诉求时，再以独立可观测能力评估，不回退到会话全量录制。
 
 ### 3.6 被替换的输出留在历史里
 
@@ -509,10 +509,16 @@
 
 桌面、单机和多实例共用同一套环境解析。没有扩展时不查准入，能力响应省略 `extensions`。
 服务端只接受一份部署装配，可在开库前追加迁移，模型配置就绪后注入账号准入函数和 HTTP 路由。
-扩展请求通过服务端发送器遵守当前网络策略。个人电脑转发和模型录制只用于模型调用。
+扩展请求通过服务端发送器遵守当前网络策略。个人电脑转发只用于模型调用。
 自带鉴权的路由在内置路由之后匹配，监控按同样的顺序归类。
 前端从可选的 `web/src/extensions/deployment/index.ts` 读取布局和各页面独立的操作区。
 仅当能力响应的 `extensions` 包含入口声明的标识时才挂载，内置能力开关不参与匹配。
+
+- **受保护的部署扩展接缝名单**：以下入口属于对外扩展契约，在默认构建未接入任何外部扩展实现时仍须保持导出形态稳定，不得作为单实现或未接线死代码删改或折叠：
+  - `internal/host/wire/extension.go`（`Options.Extension`、`ExtensionDeps` 等服务端装配接缝）
+  - `internal/environment/app/access.go`（`SandboxGate` 沙箱准入接缝）
+  - `internal/usage/app/credit.go`、`internal/usage/app/debit.go`（同事务入账与扣减接缝）
+  - `web/src/extensions/ui.ts`（前端可选部署扩展挂载入口，对接 `web/src/extensions/deployment/index.ts`）
 
 - POST /api/admin/channels/{id}/credits 只允许管理员对配置了初始余额的渠道入账。
   id 是完整渠道键。请求传 credit_id、owner、amount_micro、reason，返回 balance_micro 和 applied。
@@ -533,8 +539,8 @@
   - 桌面端受管记忆目录采用 `os.Root` 禁软链与原子 `Link`/`Rename` 替换例外，不承诺保留原有硬链接；宿主机整机断电受 SQLite `WAL + synchronous=NORMAL` 与 NTFS 目录句柄 `FlushFileBuffers` 权限限制，保证进程崩溃级精确一致性而不声称硬件级 2PC。
   - 计划内回滚前需经历排空冻结收尾；曾在 `N` 上完成 `Reset` 且尚未在 `N` 上续聊过的旧会话，回滚 `N-1` 期间会沿用 `N-1` 原生冻结行为，升回 `N` 首轮即由 `memory_epoch_anchors` 自动触发 rebake。
 - **何时重新考虑**：若未来桌面与云端需要自动多端文件同步，应单独设计带冲突解决的同步协议，仍保持 `FileTree` 边界与代次围栏契约不变。
-- `wire.ExtensionDeps` 提供同事务的 `Credit.In` 和 `Debit.In`。扣减由调用方保证幂等，锁定已有余额后最多扣到零，
-  余额已透支时归零并返回实扣零。没有余额记录时不创建也不消耗首次赠额。一次扣减最多两条 SQL。
+- `wire.ExtensionDeps` 提供同事务的 `Credit.In` 和 `Debit.In`。扣减由调用方保证幂等，锁定已有余额后最多扣到零；
+  余额为零或已呈负值欠费时不扣减、原样保留负余额欠费并返回实扣零。没有余额记录时不创建也不消耗首次赠额。一次扣减最多两条 SQL。
 - 配有沙箱时，账号未获准不会触发单台电脑自动选择。已有沙箱焦点保持原位并报 sandbox_locked。
   没有焦点时只能使用会话已挂载或用户选定的默认电脑。需要预测执行环境时复用当前读取快照核对准入，纯聊天不查。
   电脑单独执行不查准入，需要展示已挂载工作区时按当前权限过滤。终端随 25 秒心跳、预览随 30 秒授权检查复核沙箱准入。

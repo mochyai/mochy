@@ -41,6 +41,7 @@ describe('capabilitiesApi', () => {
       blobPublicUrl: false,
       cloudSpace: false,
       machinesEnabled: true,
+      clientExecutor: false,
       extensions: [],
       memory: false,
     })
@@ -62,6 +63,7 @@ describe('capabilitiesApi', () => {
         blob_public_url: true,
         cloud_space: true,
         machines_enabled: true,
+        client_executor: true,
         memory: true,
         custom: true,
         extensions: ['extra', false],
@@ -86,6 +88,7 @@ describe('capabilitiesApi', () => {
       blobPublicUrl: true,
       cloudSpace: true,
       machinesEnabled: true,
+      clientExecutor: true,
       extensions: ['extra'],
       memory: true,
     })
@@ -110,6 +113,7 @@ describe('capabilitiesApi', () => {
     expect(caps.webSearch).toBe(false)
     // Without the flag memory is not known to run: nothing reads its sections.
     expect(caps.machinesEnabled).toBe(false)
+    expect(caps.clientExecutor).toBe(false)
     expect(caps.memory).toBe(false)
   })
 })

@@ -25,26 +25,6 @@ const router = createRouter({
       component: () => import('@/layout/LoginLayout.vue'),
     },
     {
-      path: '/chat/experience',
-      name: 'experience',
-      component: () => import('@/layout/ExperienceLab.vue'),
-      // With a backend: opens on the recording list.
-      props: { remote: true },
-      meta: { requiresAuth: true },
-      // Recordings hold every user's raw traffic: admins only. Runs after the
-      // global guard, so the identity is already known (cached or verified);
-      // the backend enforces the same rule on every experience API.
-      beforeEnter: () => {
-        const { isAdmin, isUndetermined } = useAuth()
-        if (isAdmin.value) return true
-        return {
-          name: 'forbidden',
-          query: isUndetermined.value ? { reason: 'undetermined' } : {},
-          replace: true,
-        }
-      },
-    },
-    {
       path: '/chat/forbidden',
       name: 'forbidden',
       component: () => import('@/layout/ForbiddenLayout.vue'),

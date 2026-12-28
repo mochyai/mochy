@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/httpkit"
-	"github.com/mochyai/mochy/internal/kernel/wallclock"
-	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 // conn is a ResponseWriter whose deadline, write and flush can fail; it
@@ -77,13 +75,13 @@ func (c *conn) written() string {
 	return c.body.String()
 }
 
-var t0 = time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
-
 // StartSSE sends the event-stream headers and a 200 and flushes them before
 // any frame.
 func TestStartSSEHeaders(t *testing.T) {
 	c := newConn()
-	httpkit.StartSSE(t.Context(), c, logicalclock.New(t0))
+	before := time.Now()
+	httpkit.StartSSE(t.Context(), c)
+	after := time.Now()
 	for k, v := range map[string]string{"Content-Type": "text/event-stream", "Cache-Control": "no-cache",
 		"Connection": "keep-alive", "X-Accel-Buffering": "no"} {
 		if got := c.header.Get(k); got != v {
@@ -93,27 +91,31 @@ func TestStartSSEHeaders(t *testing.T) {
 	if c.code != http.StatusOK || c.flushes != 1 || c.written() != "" {
 		t.Fatalf("code %d flushes %d body %q, want 200, 1 flush, nothing written", c.code, c.flushes, c.written())
 	}
-	if len(c.flushDeadlines) != 1 || !c.flushDeadlines[0].Equal(t0.Add(httpkit.WriteTimeout)) {
-		t.Fatalf("deadline at the header flush %v, want %v", c.flushDeadlines, t0.Add(httpkit.WriteTimeout))
+	if len(c.flushDeadlines) != 1 || c.flushDeadlines[0].Before(before.Add(httpkit.WriteTimeout)) || c.flushDeadlines[0].After(after.Add(httpkit.WriteTimeout)) {
+		t.Fatalf("deadline at the header flush %v outside [%v, %v]", c.flushDeadlines, before.Add(httpkit.WriteTimeout), after.Add(httpkit.WriteTimeout))
 	}
 }
 
-// The header flush and every frame are written under a deadline
-// WriteTimeout past the clock's now, then flushed.
-func TestFrameDeadlineFromClock(t *testing.T) {
+// The header flush and every frame are written under a relative WriteTimeout
+// deadline, then flushed.
+func TestFrameDeadlineSet(t *testing.T) {
 	c := newConn()
-	clk := logicalclock.New(t0)
-	s := httpkit.StartSSE(t.Context(), c, clk)
+	before := time.Now()
+	s := httpkit.StartSSE(t.Context(), c)
 	if err := s.Frame([]byte("data: 1\n\n")); err != nil {
 		t.Fatal(err)
 	}
-	clk.AdvanceTo(t0.Add(time.Minute))
 	if err := s.Event("tick", []byte(`{"n":2}`)); err != nil {
 		t.Fatal(err)
 	}
-	want := []time.Time{t0.Add(httpkit.WriteTimeout), t0.Add(httpkit.WriteTimeout), t0.Add(time.Minute + httpkit.WriteTimeout)}
-	if len(c.deadlines) != 3 || !c.deadlines[0].Equal(want[0]) || !c.deadlines[1].Equal(want[1]) || !c.deadlines[2].Equal(want[2]) {
-		t.Fatalf("deadlines %v, want %v", c.deadlines, want)
+	after := time.Now()
+	if len(c.deadlines) != 3 {
+		t.Fatalf("deadlines %v, want 3 entries", c.deadlines)
+	}
+	for i, d := range c.deadlines {
+		if d.Before(before.Add(httpkit.WriteTimeout)) || d.After(after.Add(httpkit.WriteTimeout)) {
+			t.Fatalf("deadline[%d] = %v outside [%v, %v]", i, d, before.Add(httpkit.WriteTimeout), after.Add(httpkit.WriteTimeout))
+		}
 	}
 	if got := c.written(); got != "data: 1\n\nevent: tick\ndata: {\"n\":2}\n\n" {
 		t.Fatalf("written %q", got)
@@ -129,7 +131,7 @@ func TestFrameDeadlineFromClock(t *testing.T) {
 func TestFrameDeadlineErrorEndsStream(t *testing.T) {
 	c := newConn()
 	c.deadlineErr = errors.New("conn closed")
-	s := httpkit.StartSSE(t.Context(), c, logicalclock.New(t0))
+	s := httpkit.StartSSE(t.Context(), c)
 	err := s.Frame([]byte("data: 1\n\n"))
 	if !errors.Is(err, httpkit.ErrWrite) {
 		t.Fatalf("Frame = %v, want ErrWrite", err)
@@ -151,7 +153,7 @@ func TestFrameDeadlineErrorEndsStream(t *testing.T) {
 func TestRequestEndKeepsFramesWritable(t *testing.T) {
 	c := newConn()
 	ctx, cancel := context.WithCancel(t.Context())
-	s := httpkit.StartSSE(ctx, c, logicalclock.New(t0))
+	s := httpkit.StartSSE(ctx, c)
 	cancel()
 	if s.Context().Err() == nil {
 		t.Fatal("stream context open after the request ended")
@@ -168,7 +170,7 @@ func TestRequestEndKeepsFramesWritable(t *testing.T) {
 func TestFrameNotSupportedIsTolerated(t *testing.T) {
 	type plain struct{ http.ResponseWriter }
 	rec := httptest.NewRecorder()
-	s := httpkit.StartSSE(t.Context(), plain{rec}, logicalclock.New(t0))
+	s := httpkit.StartSSE(t.Context(), plain{rec})
 	if err := s.Event("a", []byte("1")); err != nil {
 		t.Fatalf("Event = %v", err)
 	}
@@ -184,7 +186,7 @@ func TestFrameWriteAndFlushErrors(t *testing.T) {
 		"flush": func(c *conn) { c.flushErr = errors.New("reset") },
 	} {
 		c := newConn()
-		s := httpkit.StartSSE(t.Context(), c, logicalclock.New(t0))
+		s := httpkit.StartSSE(t.Context(), c)
 		set(c)
 		if err := s.Frame([]byte("data: 1\n\n")); !errors.Is(err, httpkit.ErrWrite) {
 			t.Fatalf("%s: Frame = %v, want ErrWrite", name, err)
@@ -195,7 +197,7 @@ func TestFrameWriteAndFlushErrors(t *testing.T) {
 	}
 	c := newConn()
 	c.flushErr = errors.New("reset")
-	s := httpkit.StartSSE(t.Context(), c, logicalclock.New(t0))
+	s := httpkit.StartSSE(t.Context(), c)
 	if s.Context().Err() == nil {
 		t.Fatal("a failed first flush left the stream open")
 	}
@@ -209,7 +211,7 @@ func TestFrameWriteAndFlushErrors(t *testing.T) {
 func TestKeepalive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newConn()
-		s := httpkit.StartSSE(t.Context(), c, wallclock.Clock{})
+		s := httpkit.StartSSE(t.Context(), c)
 		stop := s.Keepalive(httpkit.Keepalive)
 		<-time.After(3*httpkit.Keepalive + time.Millisecond)
 		synctest.Wait()
@@ -230,7 +232,7 @@ func TestKeepalive(t *testing.T) {
 func TestKeepaliveNonPositive(t *testing.T) {
 	for _, every := range []time.Duration{0, -time.Second, -time.Nanosecond} {
 		c := newConn()
-		s := httpkit.StartSSE(t.Context(), c, logicalclock.New(t0))
+		s := httpkit.StartSSE(t.Context(), c)
 		stop := s.Keepalive(every)
 		stop()
 		stop()
@@ -249,7 +251,7 @@ func TestKeepaliveFailureEndsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newConn()
 		c.failWrite = func(b []byte) bool { return strings.HasPrefix(string(b), ":") }
-		s := httpkit.StartSSE(t.Context(), c, wallclock.Clock{})
+		s := httpkit.StartSSE(t.Context(), c)
 		stop := s.Keepalive(httpkit.Keepalive)
 		defer stop()
 		select {
@@ -263,7 +265,7 @@ func TestKeepaliveFailureEndsContext(t *testing.T) {
 // Frames written from many goroutines stay whole.
 func TestConcurrentFramesStayWhole(t *testing.T) {
 	c := newConn()
-	s := httpkit.StartSSE(t.Context(), c, logicalclock.New(t0))
+	s := httpkit.StartSSE(t.Context(), c)
 	stop := s.Keepalive(time.Microsecond)
 	var wg sync.WaitGroup
 	for range 8 {

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -165,7 +166,7 @@ func loadTyped(root string) (*typed, error) {
 
 // loadTypedForOS type-checks every production package of the module at root
 // for goos (or host GOOS when empty), preserving host GOARCH/CGO/GOCACHE and
-// passing -tags=purego so desktop builds stay cgo-free.
+// passing -tags=purego only for cross-OS type-checking where cgo is unavailable.
 func loadTypedForOS(root, goos string) (*typed, error) {
 	all, err := goList(root, goos, "-deps", "./...")
 	if err != nil {
@@ -233,11 +234,16 @@ func loadTypedForOS(root, goos string) (*typed, error) {
 	return c.out, nil
 }
 
-// goList runs `go list -e -tags=purego -json` in root and decodes its stream.
-// When goos is non-empty, only GOOS is overridden so GOCACHE and host GOARCH
-// match `make verify-static`.
+// goList runs `go list -e -json` in root and decodes its stream, passing
+// -tags=purego only when cross-checking a non-host GOOS (matching
+// `make verify-static`).
 func goList(root, goos string, args ...string) ([]listed, error) {
-	args = append([]string{"list", "-e", "-tags=purego", "-json=ImportPath,Dir,GoFiles,Export,Module,Error"}, args...)
+	listArgs := []string{"list", "-e"}
+	if goos != "" && goos != runtime.GOOS {
+		listArgs = append(listArgs, "-tags=purego")
+	}
+	listArgs = append(listArgs, "-json=ImportPath,Dir,GoFiles,Export,Module,Error")
+	args = append(listArgs, args...)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = root
 	env := append(os.Environ(), "GOWORK=off")

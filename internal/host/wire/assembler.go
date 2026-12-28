@@ -392,6 +392,7 @@ func (s *stack) capabilities(ctx context.Context, plan hostdomain.DeploymentPlan
 		Memory:             s.Memory != nil,
 		Pairing:            s.Machine.Daemon != nil,
 		MachinesEnabled:    s.Machine.Daemon != nil || s.ownHost,
+		ClientExecutor:     s.ClientExec != nil && s.ClientExec.cfg != nil,
 		IsolationAvailable: isoAvail,
 		StrongIsolation:    strongIso,
 	})

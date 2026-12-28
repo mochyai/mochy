@@ -10,6 +10,7 @@ import (
 
 	egressdomain "github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
@@ -283,7 +284,7 @@ func TestSearchTransientErrorFailsOverAndKeepsUsage(t *testing.T) {
 		finishes = append(finishes, in)
 		return origFinish.Do(ctx, in)
 	})
-	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, log, true, WithRetryPolicy(p))
+	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, log, true, WithRetryPolicy(p), WithClock(wallclock.Clock{}))
 	e.chats.foundFor = func(cfg ModelConfig) *SearchFound {
 		if strings.HasPrefix(cfg.Origin, "a/") {
 			return &SearchFound{Failure: "too_many_requests", FailureClass: domain.FailRateLimited}

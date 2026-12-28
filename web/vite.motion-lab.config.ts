@@ -13,7 +13,7 @@ export default defineConfig({
     outDir: 'dist-motion-lab',
     rollupOptions: {
       input: {
-        frame: fileURLToPath(new URL('./experience-frame.html', import.meta.url)),
+        frame: fileURLToPath(new URL('./chat-motion-lab-frame.html', import.meta.url)),
         cursor: fileURLToPath(new URL('./cursor-exit.html', import.meta.url)),
         blink: fileURLToPath(new URL('./cursor-blink.html', import.meta.url)),
         chat: fileURLToPath(new URL('./chat-motion-lab.html', import.meta.url)),

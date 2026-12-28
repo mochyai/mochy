@@ -102,7 +102,6 @@ export function resolveServerBinary(): { binaryPath: string; ownedDir: string | 
     env: {
       ...process.env,
       GOWORK: 'off',
-      GOFLAGS: '-tags=purego',
     },
     encoding: 'utf8',
   })

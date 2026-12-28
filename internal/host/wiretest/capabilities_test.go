@@ -32,7 +32,7 @@ func TestCapabilitiesCarryNoCredential(t *testing.T) {
 	}
 	keys := slices.Sorted(maps.Keys(doc))
 	if want := []string{
-		"blob_public_url", "cloud_space", "form", "identity", "isolation_available",
+		"blob_public_url", "client_executor", "cloud_space", "form", "identity", "isolation_available",
 		"machines_enabled", "memory", "preview_mode", "sandbox_profiles", "sandbox_tiers", "sandboxes",
 		"strong_isolation", "web_search",
 	}; !slices.Equal(keys, want) {

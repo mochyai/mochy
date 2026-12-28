@@ -28,8 +28,8 @@ const history = [
 test('dark gantt labels: dark on a done or active bar, light beside it', async ({ page }) => {
   const api = await installAgentApi(page)
   api.histories.set('gantt-a', history)
-  // highlight.js and KaTeX come from unpkg; this test needs neither.
-  await page.route('https://unpkg.com/**', (route) => route.fulfill({ body: '' }))
+  // Self-hosted assets must not trigger external unpkg requests.
+  await page.route('https://unpkg.com/**', (route) => route.abort())
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/chat/c/gantt-a')
 

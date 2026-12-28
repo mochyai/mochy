@@ -6,7 +6,6 @@ import (
 
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/obs"
@@ -229,9 +228,6 @@ func NewDriver(p Ports, s Stores, exec toolrt.Exec, opt Options) *Driver {
 	}
 	if d.log == nil {
 		d.log = slog.Default()
-	}
-	if d.clock == nil {
-		d.clock = wallclock.Clock{}
 	}
 	if d.batches == nil {
 		d.batches = NewBatches()

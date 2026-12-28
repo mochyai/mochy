@@ -17,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/netdeadline"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/hostexec"
@@ -256,8 +257,8 @@ func (r *runner) session(ctx context.Context) error {
 	r.notify(StateConnected, nil)
 	r.logger.Info("connected", "server", r.server)
 	ws.SetPingHandler(func(data string) error {
-		_ = ws.SetReadDeadline(r.clock.Now().Add(r.timings.ReadTimeout))
-		return ws.WriteControl(websocket.PongMessage, []byte(data), r.clock.Now().Add(r.timings.WriteTimeout))
+		_ = netdeadline.SetReadTimeout(ws, r.timings.ReadTimeout) // best-effort read deadline refresh on ping
+		return netdeadline.WriteControlTimeout(ws, websocket.PongMessage, []byte(data), r.timings.WriteTimeout)
 	})
 	out := newOutbox(ws, r.clock, r.timings.WriteTimeout)
 	defer out.close()
@@ -334,7 +335,7 @@ func (r *runner) handshake(ws *websocket.Conn) (proto.Welcome, error) {
 		Open: r.exec.Open(),
 		Sig:  ed25519.Sign(r.key, domain.HelloSigningBytes(ch.Nonce, kernel.MachineID(r.machineID), v)),
 	}
-	if err := writeMessage(ws, r.clock, r.timings.WriteTimeout, proto.Message{Type: proto.TypeHello, Hello: &hello}); err != nil {
+	if err := writeMessage(ws, r.timings.WriteTimeout, proto.Message{Type: proto.TypeHello, Hello: &hello}); err != nil {
 		return proto.Welcome{}, err
 	}
 	m, err = r.readMessage(ws, r.timings.HandshakeTimeout)
@@ -355,7 +356,7 @@ func (r *runner) handshake(ws *websocket.Conn) (proto.Welcome, error) {
 }
 
 func (r *runner) readMessage(ws *websocket.Conn, timeout time.Duration) (proto.Message, error) {
-	_ = ws.SetReadDeadline(r.clock.Now().Add(timeout))
+	_ = netdeadline.SetReadTimeout(ws, timeout) // best-effort read deadline
 	typ, data, err := ws.ReadMessage()
 	if err != nil {
 		return proto.Message{}, err
@@ -366,11 +367,11 @@ func (r *runner) readMessage(ws *websocket.Conn, timeout time.Duration) (proto.M
 	return proto.Unmarshal(data)
 }
 
-func writeMessage(ws *websocket.Conn, clk kernel.Clock, timeout time.Duration, m proto.Message) error {
+func writeMessage(ws *websocket.Conn, timeout time.Duration, m proto.Message) error {
 	b, err := proto.Marshal(m)
 	if err != nil {
 		return err
 	}
-	_ = ws.SetWriteDeadline(clk.Now().Add(timeout))
+	_ = netdeadline.SetWriteTimeout(ws, timeout) // best-effort write deadline
 	return ws.WriteMessage(websocket.TextMessage, b)
 }

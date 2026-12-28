@@ -91,7 +91,6 @@ jobs:
     timeout-minutes: 10
     env:
       GOWORK: 'off'
-      GOFLAGS: '-tags=purego'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -173,7 +172,7 @@ jobs:
   publish:
     needs: [scope, docrefs, backend, web, live, catalog]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' && !inputs.flake &&
+      !cancelled() && github.ref == 'refs/heads/main' && !inputs.flake && inputs.target != 'all' &&
       needs.scope.result == 'success' && needs.scope.outputs.live == 'true' && needs.live.result == 'success' &&
       needs.docrefs.result == (needs.scope.outputs.docrefs == 'true' && 'success' || 'skipped') &&
       needs.backend.result == (needs.scope.outputs.backend == 'true' && 'success' || 'skipped') &&

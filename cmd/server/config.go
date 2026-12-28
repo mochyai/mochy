@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	capturedomain "github.com/mochyai/mochy/internal/capture/domain"
 	"github.com/mochyai/mochy/internal/environment/sandbox/docker"
 	"github.com/mochyai/mochy/internal/environment/sandbox/e2b"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
@@ -122,6 +120,9 @@ type config struct {
 	// Machines is the old machines section when it is on; nil serves no
 	// user machines.
 	Machines *wire.Machines
+	// ClientExecutor is the client_executor section when enabled; nil leaves
+	// browser direct-send disabled.
+	ClientExecutor *wire.ClientExecutor
 	// TrustedProxies is the deduplicated union of server.trusted_proxies and
 	// machines.trusted_proxies.
 	TrustedProxies httpkit.TrustedProxies
@@ -180,9 +181,6 @@ var settings = []setting{
 	{"model-edge-time-bucket", []string{"MOCHY_MODEL_EDGE_TIME_BUCKET"}, func(f *deployFile) string {
 		return seconds(f.Storage.ModelEdgeTimeBucket)
 	}, false},
-	// The recordings' own blob store and retention, the old env names.
-	{flag: "experience-blob-url", env: []string{"MOCHY_EXPERIENCE_BLOB_URL", "EXPERIENCE_BLOB_URL"}},
-	{flag: "experience-retention-days", env: []string{"MOCHY_EXPERIENCE_RETENTION_DAYS", "EXPERIENCE_RETENTION_DAYS"}},
 	{flag: "listen", env: []string{"MOCHY_LISTEN"}},
 	{flag: "frontend-dir", env: []string{"MOCHY_FRONTEND_DIR"}},
 	{flag: "skills-dirs", env: []string{"SKILLS_DIRS"}},
@@ -273,7 +271,6 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 		blobURL, presign        string
 		presignPublicOrigin     string
 		hintBusURL              string
-		expBlob, expRetention   string
 		listen                  string
 		metricsAddr             string
 		otlpEndpoint            string
@@ -310,8 +307,6 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 	set.StringVar(&edgeKeyID, "model-edge-key-id", "", "signing key identifier for direct edge model attachment delivery")
 	set.DurationVar(&edgeTimeBucket, "model-edge-time-bucket", 0, "time bucket for RSA edge URLs (min 2h; 0 defaults to 7d)")
 	set.BoolVar(&c.CheckDelivery, "check-delivery", false, "run end-to-end attachment delivery self-check probe and exit")
-	set.StringVar(&expBlob, "experience-blob-url", "", "where recordings keep their bytes: file://<dir> or s3://...; default <state-dir>/experience-blobs")
-	set.StringVar(&expRetention, "experience-retention-days", "", "days a recording is kept; empty is 30")
 	set.StringVar(&listen, "listen", DefaultListen, "listen address; loopback unless --form=cloud")
 	set.StringVar(&c.FrontendDir, "frontend-dir", "", "built frontend to serve outside /api/")
 	set.StringVar(&c.DeployConfig, "deploy-config", "", "deployment config file (YAML or JSON), the old config file")
@@ -432,6 +427,7 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 		}
 		c.Disabled = disabled(file)
 		c.Machines = machinesOf(file)
+		c.ClientExecutor = clientExecutorOf(file)
 		var err error
 		if dsn, err = poolDSN(dsn, file.Database); err != nil {
 			return config{}, err
@@ -461,14 +457,6 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 	if blobURL != "" && !strings.HasPrefix(blobURL, "s3://") {
 		c.Disabled = append(c.Disabled, disabledBlobURL)
 		blobURL = ""
-	}
-	retention, err := capturedomain.ParseRetention(expRetention)
-	if err != nil {
-		return config{}, fmt.Errorf("%w: %w", domain.ErrInvalidConfig, err)
-	}
-	expDir, expURL, expOff := experienceBlobs(expBlob, c.StateDir)
-	if expOff != "" {
-		c.Disabled = append(c.Disabled, expOff)
 	}
 	c.LaunchToken = getenv(LaunchTokenEnv)
 	if key := getenv("MOCHY_MODEL_ATTACHMENT_KEY"); key != "" {
@@ -531,9 +519,6 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 		PresignPublicOrigin:    presignPublicOrigin,
 		MaxFileSize:            maxFile,
 		PresignExpiry:          presignExpiry,
-		ExperienceBlobDir:      expDir,
-		ExperienceBlobURL:      expURL,
-		ExperienceRetention:    retention,
 		ImportsPerMinute:       importsPerMinute(file),
 		Listen:                 listen,
 		MetricsAddr:            metricsAddr,
@@ -546,24 +531,6 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 		c.Raw.RootKey = kernel.NewSecret(k)
 	}
 	return c, nil
-}
-
-// experienceBlobs reads the recordings' blob URL: s3:// is blob/s3,
-// file:// a localfs root, empty <state-dir>/experience-blobs. Another
-// scheme is not linked; it is reported (off) and the default root serves.
-func experienceBlobs(raw, stateDir string) (dir, s3URL, off string) {
-	def := filepath.Join(stateDir, "experience-blobs")
-	switch {
-	case raw == "":
-		return def, "", ""
-	case strings.HasPrefix(raw, "s3://"):
-		return "", raw, ""
-	case strings.HasPrefix(raw, "file://"):
-		if u, err := url.Parse(raw); err == nil && u.Path != "" {
-			return filepath.FromSlash(u.Path), "", ""
-		}
-	}
-	return def, "", "experience-blob-url " + raw + ": only s3:// and file:// are linked; recordings stay in " + def
 }
 
 // defaultConf is MOCHY_DEPLOY_CONFIG, else DefaultConf when it exists.

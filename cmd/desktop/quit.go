@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -69,45 +70,68 @@ func (w *windows) requestQuit() {
 	)
 }
 
-// confirmIfBusy runs onConfirm immediately when no task is active. Otherwise
-// it prompts with a Question dialog (Cancel default); cancelling reverts any
-// toggled menu items via syncMenus.
+// confirmIfBusy runs onConfirm when no task is active. Otherwise it prompts
+// with a Question dialog (Cancel default); cancelling or dismissing reverts
+// any toggled menu items via syncMenus. Running-task probing executes off the
+// UI thread so a slow local or remote probe never stalls the GUI event loop.
 func (w *windows) confirmIfBusy(title, actionLabel, msgOne, msgMany, msgUnknown string, onConfirm func()) {
-	n, err := w.running()
-	if err != nil {
-		fmt.Fprintf(stderr, "desktop: count running tasks: %v\n", err)
-	}
-	if err == nil && n == 0 {
-		onConfirm()
-		return
-	}
 	if !w.asking.CompareAndSwap(false, true) {
 		w.resyncMenus()
 		return
 	}
-	what := msgUnknown
-	switch {
-	case err != nil:
-	case n == 1:
-		what = msgOne
-	default:
-		what = fmt.Sprintf(msgMany, n)
-	}
-	show := func() {
-		d := w.app.Dialog.Question().SetTitle(title).SetMessage(what)
-		d.AddButton(actionLabel).OnClick(func() {
+	go func() {
+		n, err := w.running()
+		if err != nil {
+			fmt.Fprintf(stderr, "desktop: count running tasks: %v\n", err)
+		}
+		if err == nil && n == 0 {
 			w.asking.Store(false)
-			go onConfirm()
-		})
-		stay := d.AddButton("Cancel").OnClick(func() {
+			onConfirm()
+			return
+		}
+		if w.quitting() {
 			w.asking.Store(false)
+			return
+		}
+		what := msgUnknown
+		switch {
+		case err != nil:
+		case n == 1:
+			what = msgOne
+		default:
+			what = fmt.Sprintf(msgMany, n)
+		}
+		show := func() {
 			w.resyncMenus()
-		})
-		d.SetDefaultButton(stay)
-		d.SetCancelButton(stay)
-		d.Show()
-	}
-	w.post(show)
+			var answered atomic.Bool
+			confirm := func() {
+				if answered.CompareAndSwap(false, true) {
+					go onConfirm()
+				}
+			}
+			cancel := func() {
+				if answered.CompareAndSwap(false, true) {
+					w.resyncMenus()
+				}
+			}
+			if w.showConfirm != nil {
+				w.showConfirm(title, what, actionLabel, confirm, cancel)
+			} else {
+				d := w.app.Dialog.Question().SetTitle(title).SetMessage(what)
+				d.AddButton(actionLabel).OnClick(confirm)
+				stay := d.AddButton("Cancel").OnClick(cancel)
+				d.SetDefaultButton(stay)
+				d.SetCancelButton(stay)
+				d.Show()
+			}
+			// Release asking once the modal has been dispatched: Wails v3 returns
+			// asynchronously on macOS/Linux and drops Esc/window-close dismissals
+			// without invoking any button callback, so holding asking past Show
+			// would permanently block subsequent quit attempts.
+			w.asking.Store(false)
+		}
+		w.post(show)
+	}()
 }
 
 func (w *windows) resyncMenus() {

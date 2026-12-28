@@ -33,9 +33,8 @@ func sub(dir string) fs.FS {
 
 // Hint payload topics, telling a client which agent state to re-read.
 const (
-	topicPresets               = "agent.presets"
-	topicDraft                 = "agent.draft"
-	topicBranchSelectionPrefix = "agent.branch_selection:"
+	topicPresets = "agent.presets"
+	topicDraft   = "agent.draft"
 )
 
 // Store implements app.Presets, app.PresetOrder and app.Promotions; its
@@ -58,16 +57,14 @@ func New(db store.DB, clock kernel.Clock) *Store { return &Store{db: db, clock: 
 // Bind returns the Repos of tx; they live no longer than tx.
 func (s *Store) Bind(tx store.Tx) app.Repos {
 	return app.Repos{
-		Drafts:           drafts{sn: tx, tx: tx, hints: s.db.Hints()},
-		BranchSelections: branchSelections{sn: tx, tx: tx, hints: s.db.Hints()},
+		Drafts: drafts{sn: tx, tx: tx, hints: s.db.Hints()},
 	}
 }
 
 // BindRead returns read-only Repos bound to snapshot sn; writes fail if called.
 func (s *Store) BindRead(sn store.Snapshot) app.Repos {
 	return app.Repos{
-		Drafts:           drafts{sn: sn},
-		BranchSelections: branchSelections{sn: sn},
+		Drafts: drafts{sn: sn},
 	}
 }
 

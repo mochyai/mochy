@@ -1,11 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  ECHARTS_CDN,
-  createLazyECharts,
-  loadEChartsScript,
-  type EChartsChart,
-  type EChartsLib,
-} from './echartsLoader'
+import { createLazyECharts, loadECharts, type EChartsChart, type EChartsLib } from './echartsLoader'
 
 function fakeLib() {
   const makeChart = () => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() })
@@ -137,39 +131,19 @@ describe('createLazyECharts', () => {
   })
 })
 
-describe('loadEChartsScript', () => {
+describe('loadECharts', () => {
   const injected = () => document.head.querySelector<HTMLScriptElement>('script')
 
-  it('injects the CDN script with SRI + CORS and resolves window.echarts', async () => {
+  it('reuses an already-present window.echarts without injecting any script tag', async () => {
     const { lib } = fakeLib()
-    const loading = loadEChartsScript()
-    const script = injected()
-    expect(script?.src).toBe(ECHARTS_CDN.src)
-    expect(script?.integrity).toBe(ECHARTS_CDN.integrity)
-    expect(script?.crossOrigin).toBe('anonymous')
-
     window.echarts = lib
-    script?.onload?.(new Event('load'))
-    await expect(loading).resolves.toBe(lib)
-  })
-
-  it('rejects and removes the tag when the script fails to load', async () => {
-    const loading = loadEChartsScript()
-    injected()?.onerror?.(new Event('error'))
-    await expect(loading).rejects.toThrow('Failed to load echarts')
+    await expect(loadECharts()).resolves.toBe(lib)
     expect(injected()).toBeNull()
   })
 
-  it('rejects when the script loads without defining window.echarts', async () => {
-    const loading = loadEChartsScript()
-    injected()?.onload?.(new Event('load'))
-    await expect(loading).rejects.toThrow('window.echarts')
-  })
-
-  it('reuses an already-present window.echarts without injecting', async () => {
-    const { lib } = fakeLib()
-    window.echarts = lib
-    await expect(loadEChartsScript()).resolves.toBe(lib)
+  it('loads self-hosted echarts dynamically without injecting external script tags', async () => {
+    const lib = await loadECharts()
+    expect(typeof lib.init).toBe('function')
     expect(injected()).toBeNull()
   })
 })

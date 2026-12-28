@@ -86,17 +86,12 @@ func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain
 	return route, in, model, bundle, err
 }
 
-// readiness is the location's verdict for both previews and calls. A client
-// (browser) channel is never ready: no browser executor sends from this server,
-// so the channel is skipped and the next one serves, its stored mode kept; so
-// is a machine channel with no computer chosen. Bound machine channels ask
-// sender.Ready: online computers and reconnecting computers still within grace
-// are ready, while offline, revoked, or relay-less ones are skipped.
+// readiness is the location's verdict for both previews and calls. A browser
+// channel asks sender.Ready (not ready when browser execution is disabled or
+// the owner has no active browser executor lease); a machine channel with no
+// computer chosen is skipped, and bound machine channels ask sender.Ready.
 func (r *Router) readiness(ctx context.Context, owner kernel.OwnerID, loc domain.Location) (domain.Readiness, error) {
-	switch {
-	case loc.Kind == egress.LocationBrowser:
-		return domain.Readiness{Skip: domain.SkipClientUnavailable}, nil
-	case loc.Unbound():
+	if loc.Unbound() {
 		return domain.Readiness{Skip: domain.SkipMachineUnavailable}, nil
 	}
 	v := r.sender.Ready(ctx, control.TargetOf(loc, owner, nil))
@@ -106,6 +101,8 @@ func (r *Router) readiness(ctx context.Context, owner kernel.OwnerID, loc domain
 	switch {
 	case v.OK:
 		return domain.Readiness{Ready: true}, nil
+	case loc.Kind == egress.LocationBrowser:
+		return domain.Readiness{Reason: string(v.Reason), Skip: domain.SkipClientUnavailable}, nil
 	case loc.Kind == egress.LocationMachine:
 		return domain.Readiness{Reason: string(v.Reason), Skip: domain.SkipMachineUnavailable}, nil
 	}

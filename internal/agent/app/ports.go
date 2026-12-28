@@ -42,8 +42,7 @@ type PresetOrder interface {
 // Repos is bound to one store.Tx and lives no longer than it; only
 // agent/data/sql.Bind constructs it.
 type Repos struct {
-	Drafts           Drafts
-	BranchSelections BranchSelections
+	Drafts Drafts
 }
 
 // Binder returns the Repos bound to tx; agent/data/sql's Store.Bind is one.
@@ -85,16 +84,6 @@ type Drafts interface {
 	Save(d domain.Draft, expectedVersion int64) error
 	Delete(owner kernel.OwnerID, tree kernel.TreeID, expectedVersion int64) error
 	DeleteTree(tree kernel.TreeID) error
-}
-
-// BranchSelections stores per-branch agent selections on a bound transaction.
-// Get returns nil when no selection has been stored for (owner, branch).
-// Save uses optimistic CAS on expectedVersion (0 creates only if absent);
-// a version mismatch returns domain.ErrConflict. DeleteBranches is idempotent.
-type BranchSelections interface {
-	Get(owner kernel.OwnerID, branch kernel.BranchID) (*BranchSelection, error)
-	Save(s BranchSelection, expectedVersion int64) error
-	DeleteBranches(owner kernel.OwnerID, branches []kernel.BranchID) error
 }
 
 // Promotions writes a preset and deletes the draft in one transaction; any

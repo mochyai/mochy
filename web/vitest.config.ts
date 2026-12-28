@@ -78,7 +78,7 @@ export default defineConfig({
           statements: 90,
         },
         // Shared core infrastructure (API clients, stores, composables, motion, theme, services, libs, utils)
-        'src/shared/{api,stores,composables,motion,theme,uri,services,lib,utils,models,experience}/**':
+        'src/shared/{api,stores,composables,motion,theme,uri,services,lib,utils,models}/**':
           {
             lines: 90,
             functions: 85,

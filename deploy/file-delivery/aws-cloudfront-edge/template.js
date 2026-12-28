@@ -2,10 +2,47 @@
 
 // Generate a vendor-neutral CloudFormation template for AWS CloudFront + Lambda@Edge L3-B delivery.
 // Requires path-style S3 endpoints (use_path_style=true) and static S3 access keys.
-const { readFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 const { normalizeEndpointHost } = require('./index');
+
+function renderHandler(options) {
+  if (!options || typeof options !== 'object') {
+    throw new Error('Expected options object');
+  }
+  const {
+    secretArn,
+    secretVersionId,
+    domain,
+    bucket,
+    region,
+    s3Endpoint,
+    keyPrefix = '',
+  } = options;
+
+  if (!/^arn:aws:secretsmanager:us-east-1:\d{12}:secret:[\w/+=.@-]+$/.test(secretArn || '') ||
+      !/^[A-Za-z0-9/_+=.-]{16,128}$/.test(secretVersionId || '')) {
+    throw new Error('Expected us-east-1 Secrets Manager ARN and secret version ID');
+  }
+  if (!domain || typeof domain !== 'string' || !bucket || typeof bucket !== 'string' ||
+      bucket.includes('/') || !region || typeof region !== 'string') {
+    throw new Error('Expected non-empty domain, bucket, and region');
+  }
+
+  const originDomain = normalizeEndpointHost(s3Endpoint);
+  const handlerCfg = {
+    bucket,
+    region,
+    s3Endpoint: originDomain,
+    viewerHost: domain,
+  };
+  if (keyPrefix) handlerCfg.keyPrefix = keyPrefix;
+
+  return readFileSync(join(__dirname, 'index.js'), 'utf8') +
+    '\nexports.handler = createHandler(' + JSON.stringify(handlerCfg) +
+    ', secretReader(' + JSON.stringify(secretArn) + ', ' + JSON.stringify(secretVersionId) + '));\n';
+}
 
 function template(options) {
   if (!options || typeof options !== 'object') {
@@ -19,38 +56,36 @@ function template(options) {
     bucket,
     region,
     s3Endpoint,
-    keyPrefix = '',
+    codeS3Bucket,
+    codeS3Key = '',
+    codeS3Version = '',
     pricingPlan = 'FREE',
   } = options;
 
-  if (!/^arn:aws:secretsmanager:us-east-1:\d{12}:secret:[\w/+=.@-]+$/.test(secretArn || '') ||
-      !/^arn:aws:acm:us-east-1:\d{12}:certificate\/[a-f0-9-]{36}$/.test(certificateArn || '') ||
-      !/^[A-Za-z0-9/_+=.-]{16,128}$/.test(secretVersionId || '')) {
-    throw new Error('Expected us-east-1 Secrets Manager ARN, ACM ARN, and secret version ID');
+  if (!/^arn:aws:acm:us-east-1:\d{12}:certificate\/[a-f0-9-]{36}$/.test(certificateArn || '')) {
+    throw new Error('Expected us-east-1 ACM certificate ARN');
   }
-  if (!domain || typeof domain !== 'string' || !bucket || typeof bucket !== 'string' ||
-      bucket.includes('/') || !region || typeof region !== 'string') {
-    throw new Error('Expected non-empty domain, bucket, and region');
+  if (!codeS3Bucket || typeof codeS3Bucket !== 'string' || codeS3Bucket.includes('/')) {
+    throw new Error('Expected non-empty codeS3Bucket for Lambda@Edge deployment package');
+  }
+  if (codeS3Key && typeof codeS3Key !== 'string') {
+    throw new Error('Expected string codeS3Key');
+  }
+  if (codeS3Version && typeof codeS3Version !== 'string') {
+    throw new Error('Expected string codeS3Version');
   }
   if (pricingPlan !== 'FREE' && pricingPlan !== 'PAYG') {
     throw new Error('pricingPlan must be FREE or PAYG');
   }
 
   const originDomain = normalizeEndpointHost(s3Endpoint);
-  const handlerCfg = {
-    bucket,
-    region,
-    s3Endpoint: originDomain,
-    viewerHost: domain,
-  };
-  if (keyPrefix) handlerCfg.keyPrefix = keyPrefix;
-
+  const source = renderHandler(options);
   const guardCode = 'var BUCKET_PREFIX = ' + JSON.stringify('/' + bucket + '/') + ';\n' +
     readFileSync(join(__dirname, 'viewer.js'), 'utf8');
-  const source = readFileSync(join(__dirname, 'index.js'), 'utf8') +
-    '\nexports.handler = createHandler(' + JSON.stringify(handlerCfg) +
-    ', secretReader(' + JSON.stringify(secretArn) + ', ' + JSON.stringify(secretVersionId) + '));\n';
   const version = createHash('sha256').update(source).digest('hex');
+  const resolvedS3Key = codeS3Key || ('lambda-edge/handler-' + version + '.zip');
+  const code = { S3Bucket: codeS3Bucket, S3Key: resolvedS3Key };
+  if (codeS3Version) code.S3ObjectVersion = codeS3Version;
 
   const ref = Ref => ({ Ref });
   const attr = (id, name) => ({ 'Fn::GetAtt': [id, name] });
@@ -135,7 +170,7 @@ function template(options) {
       Type: 'AWS::Lambda::Function',
       Properties: {
         Runtime: 'nodejs22.x', Handler: 'index.handler', MemorySize: 128, Timeout: 5,
-        Role: attr('Role', 'Arn'), Code: { ZipFile: source },
+        Role: attr('Role', 'Arn'), Code: code,
       },
     },
     Guard: {
@@ -243,7 +278,18 @@ function parseArgs(argv) {
 }
 
 if (require.main === module) {
-  console.log(JSON.stringify(template(parseArgs(process.argv.slice(2))), null, 2));
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.writeHandler) {
+    const source = renderHandler(opts);
+    const sha256 = createHash('sha256').update(source).digest('hex');
+    mkdirSync(opts.writeHandler, { recursive: true });
+    const outPath = join(opts.writeHandler, 'index.js');
+    writeFileSync(outPath, source, 'utf8');
+    console.log(sha256 + '  ' + outPath);
+  } else {
+    console.log(JSON.stringify(template(opts), null, 2));
+  }
 }
 
+template.renderHandler = renderHandler;
 module.exports = template;

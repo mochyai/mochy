@@ -15,7 +15,6 @@ vi.mock('@/shared/api/capabilitiesApi', () => ({
 vi.mock('@/layout/ChatLayout.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/layout/LoginLayout.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/layout/NotFoundLayout.vue', () => ({ default: { render: () => null } }))
-vi.mock('@/layout/ExperienceLab.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/layout/ForbiddenLayout.vue', () => ({ default: { render: () => null } }))
 
 const defaultCaps = (identity = 'oidc') => ({
@@ -245,61 +244,5 @@ describe('router 首次导航的认证守卫', () => {
 
     expect(router.currentRoute.value.name).toBe('login')
     expect(router.currentRoute.value.query.return_to).toBe('/chat/c/abc')
-  })
-})
-
-describe('/chat/experience 仅管理员可见', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    fetchUserInfo.mockReset()
-    fetchCapabilities.mockReset()
-    fetchCapabilities.mockResolvedValue(defaultCaps('oidc'))
-    replaceSpy.mockReset()
-    localStorage.clear()
-    window.history.replaceState(null, '', '/')
-  })
-
-  it('管理员：进入分析页', async () => {
-    fetchUserInfo.mockResolvedValue({ sub: 'admin', is_admin: true })
-    const { router } = await loadRouter()
-    await router.push('/chat/experience')
-    expect(router.currentRoute.value.name).toBe('experience')
-  })
-
-  it('非管理员：拦截到无权限页，且不留下分析页历史', async () => {
-    fetchUserInfo.mockResolvedValue({ sub: 'u1', is_admin: false })
-    const { router } = await loadRouter()
-    await router.push('/chat/experience')
-    expect(router.currentRoute.value.name).toBe('forbidden')
-    expect(router.currentRoute.value.query.reason).toBeUndefined()
-    expect(replaceSpy).not.toHaveBeenCalled()
-  })
-
-  it('缓存身份是非管理员：首帧即拦截，不等 /userinfo', async () => {
-    fetchUserInfo.mockReturnValue(new Promise(() => {}))
-    const { router, writeJsonCache } = await loadRouter()
-    writeJsonCache('authUser', { sub: 'u1' })
-    await router.push('/chat/experience')
-    expect(router.currentRoute.value.name).toBe('forbidden')
-  })
-
-  it('身份无法确认（网络失败）：拦截并说明原因，而非当作已授权', async () => {
-    const { router, ApiClientError } = await loadRouter()
-    fetchUserInfo.mockRejectedValue(
-      new ApiClientError({ kind: 'network', message: 'Network Error' })
-    )
-    await router.push('/chat/experience')
-    expect(router.currentRoute.value.name).toBe('forbidden')
-    expect(router.currentRoute.value.query.reason).toBe('undetermined')
-  })
-
-  it('未登录：跳登录，不进入分析页', async () => {
-    const { router, ApiClientError } = await loadRouter()
-    fetchUserInfo.mockRejectedValue(
-      new ApiClientError({ kind: 'unauthorized', message: 'Unauthorized', status: 401 })
-    )
-    await router.push('/chat/experience').catch(() => {})
-    expect(replaceSpy).toHaveBeenCalledTimes(1)
-    expect(router.currentRoute.value.name).not.toBe('experience')
   })
 })

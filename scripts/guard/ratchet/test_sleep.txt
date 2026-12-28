@@ -6,9 +6,6 @@ cmd/mochy/session_test.go 1
 cmd/server/idle_test.go 1
 internal/activity/app/follow_test.go 1
 internal/activity/sse/sse_test.go 2
-internal/capture/app/consentcache_test.go 3
-internal/capture/app/fake_test.go 1
-internal/capture/data/hint_test.go 1
 internal/e2e/ask_restart_test.go 2
 internal/e2e/firstattempt_test.go 1
 internal/e2e/proc_race_test.go 2

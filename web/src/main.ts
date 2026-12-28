@@ -1,9 +1,6 @@
 import { reloadWhenIdle } from '@/shared/services/serviceWorkerUpdate'
 import { activeExecutorRequests } from '@/shared/services/clientExecutor'
-import { configureRecording, installRecording } from '@/shared/experience/recorder'
-import { recordChatActions } from '@/features/experience/actions'
-import { startPreferencesSync } from '@/features/experience/preferencesSync'
-import { recordedPath } from '@/features/experience/recordedDraft'
+import { startPreferencesSync } from '@/features/auth/preferencesSync'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import './assets/styles/index.css'
 import { loadCjkWebFont } from '@/shared/lib/cjkWebFont'
@@ -26,7 +23,6 @@ import { installExternalLinks } from '@/shared/services/externalLinks'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import '@/features/agent/branchDraftStorage'
 import { watchRunEnds } from '@/features/chat/attentionNotification'
-import { registerChatActionsObserver } from '@/features/chat/composables/chatActions'
 import { registerMachineMountHooks } from '@/features/chat/composables/machineMountHooks'
 import { createMachineMountHooks } from '@/features/machines/stores/machineStore'
 import { whenIdle } from '@/shared/lib/mermaidLoader'
@@ -54,32 +50,17 @@ app.use(pinia)
 initDeploymentUI(router)
 // Runs carry and learn the conversation's machine mount through these hooks.
 registerMachineMountHooks(createMachineMountHooks())
-// Chat user actions are recorded through this observer without chat importing experience.
-registerChatActionsObserver(recordChatActions)
 installStaleBuildRecovery(router)
 // What the server's own host can do for this page; links to other sites never replace it.
 void loadHostUi()
-void useCapabilitiesStore(pinia).load()
+const capabilities = useCapabilitiesStore(pinia)
+void capabilities.load()
 installExternalLinks(document, () => prefStore.openLinksInNewTab)
 // Keep the notification cutoff at page startup, including time spent awaiting login.
 const loadedAt = Date.now()
 installSystemNotifications((path) => void router.push(path))
 
 const auth = useAuth()
-// A turn starts from its own conversation only; history comes from the state reads. A
-// draft's key stays in this client: its address is recorded under the recorded key.
-configureRecording(
-  () => auth.user.value?.sub ?? '',
-  (conversationId) => ({
-    path: recordedPath(router),
-    preferences: prefStore.$state,
-    chat: {
-      conversations: useChatStore(pinia).conversations.filter((c) => c.id === conversationId),
-      messages: {},
-    },
-  })
-)
-installRecording()
 // Before app.use(router): the initial navigation reads the rewritten history.
 restoreLastConversation(router.options.history)
 app.use(router)
@@ -105,7 +86,10 @@ void router.isReady().then(() => {
   // and stop it whenever authentication is lost or disabled on a switched origin.
   watch(
     () =>
-      isClientExecutorAllowed(auth.isAuthEnabled.value) &&
+      isClientExecutorAllowed(
+        auth.isAuthEnabled.value,
+        capabilities.loaded ? capabilities.clientExecutor : undefined
+      ) &&
       (!auth.isAuthEnabled.value || auth.isAuthenticated.value),
     (active) => {
       if (active) startClientExecutor()
@@ -120,10 +104,9 @@ void router.isReady().then(() =>
     mermaid.preload().catch(() => {
       // Offline or stale chunk: the next diagram render retries the load.
     })
-    // md-editor would fetch these on the first preview anyway; ahead of it, every
-    // preview mounts with them and renders once.
+    // Preload self-hosted highlight.js and KaTeX chunks ahead of first markdown render.
     preloadMarkdownAssets().catch(() => {
-      // Offline: md-editor injects the same tags on the next mount and retries.
+      // Offline or stale chunk: the next markdown preload retry will recover.
     })
   })
 )

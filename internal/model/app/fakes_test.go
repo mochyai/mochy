@@ -262,6 +262,9 @@ func (f *fakeSender) Ready(_ context.Context, t egress.Target) egress.Readiness 
 		f.onReady()
 	}
 	if f.notOK[t.Location] {
+		if t.Location == egress.LocationBrowser {
+			return egress.Readiness{Reason: egress.ReasonNoBrowserExecutor}
+		}
 		return egress.Readiness{Reason: egress.ReasonMachineOffline}
 	}
 	return egress.Readiness{OK: true, Reason: egress.ReasonReady}

@@ -12,6 +12,7 @@ import (
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/app/credtest"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -48,10 +49,10 @@ func newFakes() *testEnv {
 		services: Services{
 			Channels: app.NewChannels(channels, creds, nil),
 			Catalog:  cat,
-			Router:   app.NewRouter(routes, nil, readySender{}, nil, creds, nil, app.UsageLog{}, true),
+			Router:   app.NewRouter(routes, nil, readySender{}, nil, creds, nil, app.UsageLog{}, true, app.WithClock(wallclock.Clock{})),
 			Remote:   app.NewProbe(channels, creds, reader, nil),
 			Keyring:  app.NewKeyringCheck(channels, creds),
-			Settings: app.NewSettings(settings, app.WithCatalog(cat)),
+			Settings: app.NewSettings(settings, app.WithCatalog(cat), app.WithClock(wallclock.Clock{})),
 		},
 	}
 }

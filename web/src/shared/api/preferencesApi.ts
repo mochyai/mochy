@@ -10,7 +10,6 @@ export interface UserPreferences {
   memory_default_model: string
   // RFC3339: memory upkeep is paused after failures until then; '' when not.
   memory_retry_at: string
-  experience_improvement_enabled: boolean
   // Off: once a channel's retries are spent the run moves on by itself.
   manual_channel_switch: boolean
   // Owner-wide fallback image model key for generate_image; '' auto-selects.
@@ -21,10 +20,9 @@ export interface UserPreferences {
   title_summary_model: string
 }
 
-export type PreferenceTopic = 'memory' | 'capture' | 'model' | '*'
+export type PreferenceTopic = 'memory' | 'model' | '*'
 
 const MEMORY_SETTINGS_PATH = '/api/memory/settings'
-const EXPERIENCE_CONSENT_PATH = '/api/experience/consent'
 const MODEL_SETTINGS_PATH = '/api/model/settings'
 
 const requireBoolean = (value: unknown, field: string): boolean => {
@@ -74,18 +72,6 @@ export const updateMemorySettings = async (
   if (patch.memory_model !== undefined) body.model = patch.memory_model
   const response = await chatApiClient.put<MemorySettingsBody>(MEMORY_SETTINGS_PATH, body)
   return memoryPreferences(response.data)
-}
-
-export const getExperienceConsent = async (): Promise<boolean> => {
-  const response = await chatApiClient.get<{ enabled?: unknown }>(EXPERIENCE_CONSENT_PATH)
-  return requireBoolean(response.data?.enabled, 'enabled')
-}
-
-export const updateExperienceConsent = async (enabled: boolean): Promise<boolean> => {
-  const response = await chatApiClient.put<{ enabled?: unknown }>(EXPERIENCE_CONSENT_PATH, {
-    enabled,
-  })
-  return requireBoolean(response.data?.enabled, 'enabled')
 }
 
 type ModelPreferences = Pick<
@@ -144,32 +130,24 @@ export const updateModelSettings = async (
   return modelPreferences(response.data)
 }
 
-// Reads either one domain endpoint or all three in parallel via Promise.allSettled.
+// Reads either one domain endpoint or both in parallel via Promise.allSettled.
 // For '*', partial failures return only the fulfilled domains so callers never
-// fabricate unconfirmed values (especially consent = false); total failure rejects.
+// fabricate unconfirmed values; total failure rejects.
 export const getPreferences = async (
   topic: PreferenceTopic = '*'
 ): Promise<Partial<UserPreferences>> => {
   if (topic === 'memory') {
     return getMemorySettings()
   }
-  if (topic === 'capture') {
-    return { experience_improvement_enabled: await getExperienceConsent() }
-  }
   if (topic === 'model') {
     return getModelSettings()
   }
-  const [memory, capture, model] = await Promise.allSettled([
-    getMemorySettings(),
-    getExperienceConsent(),
-    getModelSettings(),
-  ])
+  const [memory, model] = await Promise.allSettled([getMemorySettings(), getModelSettings()])
   const confirmed: Partial<UserPreferences> = {}
   if (memory.status === 'fulfilled') Object.assign(confirmed, memory.value)
-  if (capture.status === 'fulfilled') confirmed.experience_improvement_enabled = capture.value
   if (model.status === 'fulfilled') Object.assign(confirmed, model.value)
   if (Object.keys(confirmed).length === 0) {
-    const firstRejection = [memory, capture, model].find((r) => r.status === 'rejected')
+    const firstRejection = [memory, model].find((r) => r.status === 'rejected')
     throw firstRejection?.status === 'rejected'
       ? firstRejection.reason
       : new Error('Failed to load preferences')
@@ -184,12 +162,6 @@ export const updatePreferences = async (
   if (prefs.memory_enabled !== undefined || prefs.memory_model !== undefined) {
     const { memory_enabled, memory_model } = prefs
     writes.push(updateMemorySettings({ memory_enabled, memory_model }))
-  }
-  if (prefs.experience_improvement_enabled !== undefined) {
-    const enabled = prefs.experience_improvement_enabled
-    writes.push(
-      updateExperienceConsent(enabled).then((v) => ({ experience_improvement_enabled: v }))
-    )
   }
   if (
     prefs.manual_channel_switch !== undefined ||

@@ -137,17 +137,7 @@
 - 代码：`src/features/chat/composables/sessionInbox.ts`；`src/features/chat/composables/useChat.ts` 的 `sendMessage`（`isConversationRunning` 分支，以及 `sendHeld`）
 - 测试：`src/features/chat/composables/useChat.test.ts`「运行中发送改为入队：不中断当前流，送达后插入用户气泡并出队」；`e2e/queued-turns-offline.spec.ts`「catches up after reconnecting: a turn delivered meanwhile hands off in place」；`src/features/chat/composables/useChat.machineMount.test.ts`「returns a second send to the composer while the first waits on the default machine read」；`src/features/chat/composables/useChat.drafts.test.ts`「a send while it still awaits its 202 goes back to the source’s composer」
 
-## 8. 体验录制
-
-### 一轮一份录制；回放时读请求永不停播
-
-一次发送、重新生成、继续或编辑调用，到它的 promise 结束为止算一轮：录开始时的本会话历史快照、本会话的界面操作、本次运行的聊天流和本会话历史读取，封口后一次上传。新会话草稿上的一轮不算任何会话（不录 session）：本页按草稿的 key 认它，在 202 之前草稿上的后续操作（202 之前的停止，草稿里的重试、编辑）也录进这一轮，开这一轮的那次发送本身同样录进去；录下来和上传的东西里没有草稿的 key，操作参数里的 key 和快照里的地址都换成固定的 `new`（地址 `/chat/draft/new`），回放时打开的就是这个 key 的草稿。会话上盖着视图时的一轮算在这个会话名下，视图的受理请求由它的树认领。未在本账号下同意不录，没开跑的轮丢弃，停止不算运行出错；服务端只录上游模型的原始请求和响应。事件种类 `ClientKind` / `ServerKind` 逐字镜像后端仓库 `internal/ports/experience/kind.go`，改动两边一起改。回放时录制里没有的读请求按"没有这个接口"应答并报告，不停播；严格模式下没录到或请求体不同的写请求在第一处差异停播。
-
-- 为什么：要回看的是 AI 送来的流式效果，录整个页面会被别的流量淹没；种类是跨端契约；否则每新增一个读接口，旧录制就全部放不了。
-- 代码：`src/shared/experience/recorder.ts`（`TurnEntry.localKey`、`openTurn`、`recordAction`）；`src/features/experience/actions.ts` 的 `recordChatActions`；`src/features/experience/recordedDraft.ts`；`src/main.ts` 的 `configureRecording`；`src/features/experience/replayTransport.ts`（文件头注释是完整规则）
-- 测试：`src/features/experience/recording.test.ts`「keeps only the run's admission, stream and its session's history reads: no other API, no other stream」「a retry on a draft records no session, never its key; one under a fork, its entry」「holds the send that started it, and a stop before its 202, under the recorded key」；`src/features/experience/recordedDraft.test.ts` 全部用例；`src/features/experience/replayLenient.test.ts`「a read the recording never saw stays 404 and is reported」；种类与后端的一致性只有前端单边测试
-
-## 9. 系统通知
+## 8. 系统通知
 
 ### 任何会话的运行结束、本页跟着的提问开始等待时通知；正在看这个会话时不通知
 

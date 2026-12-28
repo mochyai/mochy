@@ -8,7 +8,6 @@ import ThinkingControl from './agent/ThinkingControl.vue'
 import ChatCard from './ChatCard.vue'
 import { readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
 import { fetchAgents } from '@/features/agent/api/agentApi'
-import { putBranchAgentSelection } from '@/features/agent/api/branchSelectionApi'
 import type { Message } from '@/features/chat/types'
 import { useDraftStore } from '@/features/chat/stores/draftStore'
 import { useChatStore } from '@/features/chat/stores/chatStore'
@@ -46,10 +45,6 @@ vi.mock('@/features/agent/api/agentApi', () => ({
 }))
 vi.mock('@/features/agent/api/branchSelectionApi', () => ({
   getBranchAgentSelection: vi.fn(async () => ({ from: 'legacy', version: 0 })),
-  putBranchAgentSelection: vi.fn(async (_id: string, _sel: unknown, version: number) => ({
-    from: 'branch',
-    version: version + 1,
-  })),
 }))
 // The model list as the rules read it: the same models, no channels, so the first is used.
 vi.mock('@/features/settings/models/useModelWorld', async () => {
@@ -214,7 +209,6 @@ describe('Agent chat configuration ownership', () => {
     expect(w.findComponent(ComposerResponder).props('modified')).toBe(true)
     thinking().vm.$emit('update:modelValue', 'off')
     await flushPromises()
-    expect(putBranchAgentSelection).not.toHaveBeenCalled()
     // Bound-branch edits stay local to the branch and do not overwrite the global new-conversation default.
     await w.setProps({ configurationActive: false })
     expect(controls.props('draft').thinking).toBe('low')

@@ -14,12 +14,13 @@ import (
 )
 
 type probeRoutes struct {
-	catalog  *app.Catalog
-	official map[string]bool
-	remote   *app.Probe
-	channels *app.Channels
-	settings *app.Settings
-	log      *slog.Logger
+	catalog        *app.Catalog
+	official       map[string]bool
+	remote         *app.Probe
+	channels       *app.Channels
+	settings       *app.Settings
+	browserEnabled bool
+	log            *slog.Logger
 }
 
 func (h probeRoutes) register(mux *http.ServeMux) {
@@ -111,7 +112,7 @@ func (h probeRoutes) probe(r *http.Request, c caller) (int, any, error) {
 		}
 		t.Channel = id
 	default:
-		draft, err := probeDraft(in, t.Key)
+		draft, err := probeDraft(in, t.Key, h.browserEnabled)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -160,7 +161,7 @@ func (h probeRoutes) channelIDByKey(r *http.Request, c caller, key string) (doma
 	return "", app.ErrNotFound
 }
 
-func probeDraft(in probeReqJSON, key kernel.Secret) (*app.ProbeDraft, error) {
+func probeDraft(in probeReqJSON, key kernel.Secret, browserEnabled bool) (*app.ProbeDraft, error) {
 	if strings.TrimSpace(in.BaseURL) == "" {
 		return nil, fmt.Errorf("%w: channel or base_url is required", errBadRequest)
 	}
@@ -171,10 +172,10 @@ func probeDraft(in probeReqJSON, key kernel.Secret) (*app.ProbeDraft, error) {
 	if in.Location != nil && in.Location.Kind != "" {
 		loc = in.Location.domain()
 	}
-	if loc.Kind == egressdomain.LocationBrowser {
+	if loc.Kind == egressdomain.LocationBrowser && !browserEnabled {
 		return nil, errClientExecutorDisabled
 	}
-	if loc.Kind != egressdomain.LocationServer && loc.Kind != egressdomain.LocationMachine {
+	if loc.Kind != egressdomain.LocationServer && loc.Kind != egressdomain.LocationBrowser && loc.Kind != egressdomain.LocationMachine {
 		return nil, domain.ErrInvalidLocation
 	}
 	if loc.Unbound() {

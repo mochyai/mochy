@@ -72,7 +72,7 @@ bun run e2e                                                  # Playwright 打桩
 token、视觉与交互原语均由本仓直接自维护，不依赖外部无样式组件库。
 
 - 跨功能复用的基础交互与展示原语（如 `BaseDialog`、`Collapse`、`MotionList`、`PillToggle`、`PathBreadcrumbs`、`AgentAvatar`、`AgentSymbol`、`BrandMark`）放在 `src/shared/ui/`，统一使用设计 token 与 `cn()`（`src/shared/lib/utils.ts`）。
-- 视觉验收、流式调试与动效演示页放在 `src/dev/`；产品代码禁止 import `src/dev/`（由 `src/features/experience/replay.test.ts` 守住）。
+- 视觉验收、流式调试与动效演示页放在 `src/dev/`；产品代码禁止 import `src/dev/`（由 `src/test/architecture.test.ts` 守住）。
 - 已有手写组件（对话框、各种 Sheet、消息菜单、开关、roving 焦点）保持自维护，不为迁移而重写；为 iOS 专门调过的交互（长按菜单）保持现状。
 - 进出场动效统一由我们的 spring 动效系统驱动（见 `docs/motion.md`）。
 

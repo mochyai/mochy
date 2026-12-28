@@ -372,8 +372,6 @@ func TestNativeRoutesBatch1To4(t *testing.T) {
 		substr                  string
 	}{
 		{"GET", "/api/host-ui", token, "", http.StatusOK, `"available":false`},
-		{"GET", "/api/experience/consent", token, "", http.StatusOK, `"enabled":`},
-		{"PUT", "/api/experience/consent", token, `{"enabled":true}`, http.StatusOK, `"enabled":true`},
 		{"GET", "/api/memory/settings", token, "", http.StatusOK, `"enabled":`},
 		{"PUT", "/api/memory/settings", token, `{"enabled":true}`, http.StatusOK, `"enabled":true`},
 		{"GET", "/api/memory/readiness", token, "", http.StatusOK, `"ready":false`},

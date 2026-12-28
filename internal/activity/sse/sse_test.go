@@ -16,7 +16,6 @@ import (
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
-	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/testkit"
 )
 
@@ -26,7 +25,7 @@ var alice = kernel.Principal{Owner: "alice"}
 // the handler returns.
 func open(ctx context.Context, w sse.Watcher, rec *recorder) (done chan struct{}) {
 	mux := http.NewServeMux()
-	sse.Register(mux, w, wallclock.Clock{})
+	sse.Register(mux, w)
 	r := httptest.NewRequest("GET", "/activity/stream", nil).WithContext(identity.WithPrincipal(ctx, alice))
 	done = make(chan struct{})
 	go func() {
@@ -230,7 +229,7 @@ func TestStreamFlushesHeadersBeforeSnapshot(t *testing.T) {
 
 func openPost(ctx context.Context, w sse.Watcher, body string, p *kernel.Principal, rec *recorder) (done chan struct{}) {
 	mux := http.NewServeMux()
-	sse.Register(mux, w, wallclock.Clock{})
+	sse.Register(mux, w)
 	r := httptest.NewRequest("POST", "/activity/stream", strings.NewReader(body))
 	if p != nil {
 		r = r.WithContext(identity.WithPrincipal(ctx, *p))

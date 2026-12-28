@@ -499,8 +499,12 @@ func TestTerminalOriginValidation(t *testing.T) {
 		return mux
 	}
 
-	wsUpgradeReq := func(host, origin string) *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/environments/c1/terminal?cols=1&rows=24", nil)
+	wsUpgradeReq := func(host, origin, secFetchSite string, tlsOn bool) *http.Request {
+		scheme := "http"
+		if tlsOn {
+			scheme = "https"
+		}
+		r := httptest.NewRequest(http.MethodGet, scheme+"://"+host+"/environments/c1/terminal?cols=1&rows=24", nil)
 		r.Host = host
 		r.Header.Set("Connection", "Upgrade")
 		r.Header.Set("Upgrade", "websocket")
@@ -510,34 +514,47 @@ func TestTerminalOriginValidation(t *testing.T) {
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
+		if secFetchSite != "" {
+			r.Header.Set("Sec-Fetch-Site", secFetchSite)
+		}
 		return r
 	}
 
 	// cols=1 triggers 400 invalid_terminal_size right after originAllowed passes,
 	// while a rejected origin returns 403 forbidden_origin.
 	cases := []struct {
-		name      string
-		origins   []string
-		host      string
-		origin    string
-		wantAllow bool
+		name         string
+		origins      []string
+		host         string
+		origin       string
+		secFetchSite string
+		tlsOn        bool
+		wantAllow    bool
 	}{
-		{"http origin on same host", nil, "term.example", "http://term.example", true},
-		{"https origin on same host", nil, "term.example", "https://term.example", true},
-		{"case-insensitive host and scheme match", nil, "Term.Example", "HTTPS://term.example", true},
-		{"configured origin matches case-insensitively", []string{"https://App.Example/"}, "term.example", "HTTPS://app.example", true},
-		{"non-http scheme rejected even on same host", nil, "term.example", "ftp://term.example", false},
-		{"ws scheme rejected even on same host", nil, "term.example", "ws://term.example", false},
-		{"origin with path rejected", nil, "term.example", "http://term.example/path", false},
-		{"origin with query rejected", nil, "term.example", "http://term.example?x=1", false},
-		{"origin with userinfo rejected", nil, "term.example", "http://user@term.example", false},
+		{"http origin on direct http host", nil, "term.example", "http://term.example", "", false, true},
+		{"https origin on direct https host", nil, "term.example", "https://term.example", "", true, true},
+		{"https origin behind plain-http proxy allowed by Sec-Fetch-Site same-origin", nil, "Term.Example", "HTTPS://term.example", "same-origin", false, true},
+		{"https origin behind plain-http proxy allowed by configured origin without Sec-Fetch-Site", []string{"https://App.Example/"}, "term.example", "HTTPS://app.example", "", false, true},
+		{"https origin behind plain-http proxy rejected without Sec-Fetch-Site or configured origin", nil, "term.example", "https://term.example", "", false, false},
+		{"http origin on direct https host rejected without Sec-Fetch-Site", nil, "term.example", "http://term.example", "", true, false},
+		{"http origin on direct https host rejected even with Sec-Fetch-Site same-origin", nil, "term.example", "http://term.example", "same-origin", true, false},
+		{"Sec-Fetch-Site cross-site falls back to configured public origin", []string{"https://app.example"}, "term.example", "https://app.example", "cross-site", false, true},
+		{"Sec-Fetch-Site same-site falls back to configured public origin", []string{"https://app.example"}, "api.example", "https://app.example", "same-site", false, true},
+		{"Sec-Fetch-Site cross-site rejected when origin is not configured", []string{"https://app.example"}, "term.example", "https://evil.example", "cross-site", false, false},
+		{"Sec-Fetch-Site same-site rejected even when host matches without configured origin", nil, "term.example", "http://term.example", "same-site", false, false},
+		{"Sec-Fetch-Site none rejected without configured origin", nil, "term.example", "http://term.example", "none", false, false},
+		{"non-http scheme rejected even on same host", nil, "term.example", "ftp://term.example", "", false, false},
+		{"ws scheme rejected even on same host", nil, "term.example", "ws://term.example", "", false, false},
+		{"origin with path rejected", nil, "term.example", "http://term.example/path", "", false, false},
+		{"origin with query rejected", nil, "term.example", "http://term.example?x=1", "", false, false},
+		{"origin with userinfo rejected", nil, "term.example", "http://user@term.example", "", false, false},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newMux(tc.origins)
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, wsUpgradeReq(tc.host, tc.origin))
+			h.ServeHTTP(rec, wsUpgradeReq(tc.host, tc.origin, tc.secFetchSite, tc.tlsOn))
 			if tc.wantAllow {
 				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid_terminal_size"`) {
 					t.Fatalf("got %d %s, want 400 invalid_terminal_size (origin allowed)", rec.Code, rec.Body)

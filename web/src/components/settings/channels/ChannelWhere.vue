@@ -67,6 +67,7 @@ import {
 } from '@/features/machines'
 import { useAuth } from '@/features/auth'
 import { isClientExecutorAllowed } from '@/shared/services/clientExecutor'
+import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { rovingKey } from '../ui/roving'
 import { useRefreshOnOpen } from '../ui/useRefreshOnOpen'
 import {
@@ -78,8 +79,14 @@ import {
 const draft = defineModel<ChannelDraft>({ required: true })
 
 const machineStore = useMachineStore()
+const capabilitiesStore = useCapabilitiesStore()
 const { isAuthEnabled } = useAuth()
-const clientSendingAvailable = computed(() => isClientExecutorAllowed(isAuthEnabled.value))
+const clientSendingAvailable = computed(() =>
+  isClientExecutorAllowed(
+    isAuthEnabled.value,
+    capabilitiesStore.loaded ? capabilitiesStore.clientExecutor : undefined
+  )
+)
 useRefreshOnOpen()
 
 // Browser sending is offered where the deployment runs it, a computer once one is

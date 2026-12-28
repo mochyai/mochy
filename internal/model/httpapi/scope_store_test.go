@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/app/credtest"
 	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
@@ -44,10 +45,10 @@ func TestAdminOnUserRoutesIsAnotherOwner(t *testing.T) {
 		h := newTestMux(Services{
 			Channels: app.NewChannels(chans, creds, nil),
 			Catalog:  app.NewCatalog(cat, chans, routes),
-			Router:   app.NewRouter(routes, routes, readySender{}, nil, creds, nil, app.UsageLog{}, true),
+			Router:   app.NewRouter(routes, routes, readySender{}, nil, creds, nil, app.UsageLog{}, true, app.WithClock(wallclock.Clock{})),
 			Remote:   app.NewProbe(chans, creds, reader, nil),
 			Keyring:  app.NewKeyringCheck(chans, creds),
-			Settings: app.NewSettings(modelsql.NewSettings(db)),
+			Settings: app.NewSettings(modelsql.NewSettings(db), app.WithClock(wallclock.Clock{})),
 		})
 		bob := &kernel.Principal{Owner: "own_bob", Subject: "bob"}
 

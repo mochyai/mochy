@@ -33,9 +33,9 @@ func TestMain(m *testing.M) {
 		bins.desktop = filepath.Join(dir, "desktop")
 		bins.mochy = filepath.Join(dir, "mochy")
 		// Build all three binaries in one invocation so shared packages compile
-		// once; the desktop links Wails on its cgo-free backend.
+		// once on the host's native backend.
 		outDir := dir + string(os.PathSeparator)
-		if err := build(outDir, []string{"-tags", "purego"}, "./cmd/server", "./cmd/desktop", "./cmd/mochy"); err != nil {
+		if err := build(outDir, nil, "./cmd/server", "./cmd/desktop", "./cmd/mochy"); err != nil {
 			fmt.Fprintln(os.Stderr, "e2e: build:", err)
 			return 1
 		}

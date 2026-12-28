@@ -10,11 +10,10 @@ beforeEach(() => {
 })
 
 describe('preferencesApi', () => {
-  it('reads all three native endpoints in parallel for wildcard topic', async () => {
+  it('reads both native endpoints in parallel for wildcard topic', async () => {
     api.get.mockImplementation(async (url: string) => {
       if (url === '/api/memory/settings')
         return { data: { enabled: true, model: 'claude-opus-5-5', default_model: '' } }
-      if (url === '/api/experience/consent') return { data: { enabled: true } }
       if (url === '/api/model/settings')
         return { data: { manual_channel_switch: false, default_image_model: 'gpt-image' } }
       throw new Error(`unexpected url ${url}`)
@@ -25,43 +24,34 @@ describe('preferencesApi', () => {
       memory_model: 'claude-opus-5-5',
       memory_default_model: '',
       memory_retry_at: '',
-      experience_improvement_enabled: true,
       manual_channel_switch: false,
       default_image_model: 'gpt-image',
     })
     expect(api.get).toHaveBeenCalledWith('/api/memory/settings')
-    expect(api.get).toHaveBeenCalledWith('/api/experience/consent')
     expect(api.get).toHaveBeenCalledWith('/api/model/settings')
   })
 
-  it('preserves consent safety on partial failure by omitting failed domains', async () => {
+  it('omits failed domains on partial failure', async () => {
     api.get.mockImplementation(async (url: string) => {
-      if (url === '/api/memory/settings')
-        return { data: { enabled: true, model: 'claude-opus-5-5', default_model: '' } }
-      if (url === '/api/experience/consent') throw new Error('consent unavailable')
+      if (url === '/api/memory/settings') throw new Error('memory unavailable')
       if (url === '/api/model/settings') return { data: { manual_channel_switch: true } }
       throw new Error(`unexpected url ${url}`)
     })
 
     const result = await prefs.getPreferences('*')
     expect(result).toEqual({
-      memory_enabled: true,
-      memory_model: 'claude-opus-5-5',
-      memory_default_model: '',
-      memory_retry_at: '',
       manual_channel_switch: true,
     })
-    expect('experience_improvement_enabled' in result).toBe(false)
+    expect('memory_enabled' in result).toBe(false)
   })
 
-  it('rejects when all three endpoints fail', async () => {
+  it('rejects when all endpoints fail', async () => {
     api.get.mockRejectedValue(new Error('offline'))
     await expect(prefs.getPreferences('*')).rejects.toThrow('offline')
   })
 
   it('rejects non-boolean payloads rather than fabricating false', async () => {
     api.get.mockResolvedValue({ data: {} })
-    await expect(prefs.getExperienceConsent()).rejects.toThrow('must be a boolean')
     await expect(prefs.getMemorySettings()).rejects.toThrow('must be a boolean')
     await expect(prefs.getModelSettings()).rejects.toThrow('must be a boolean')
   })
@@ -106,12 +96,6 @@ describe('preferencesApi', () => {
     })
     expect(api.get).toHaveBeenLastCalledWith('/api/memory/settings')
 
-    api.get.mockResolvedValueOnce({ data: { enabled: false } })
-    await expect(prefs.getPreferences('capture')).resolves.toEqual({
-      experience_improvement_enabled: false,
-    })
-    expect(api.get).toHaveBeenLastCalledWith('/api/experience/consent')
-
     api.get.mockResolvedValueOnce({ data: { manual_channel_switch: true } })
     await expect(prefs.getPreferences('model')).resolves.toEqual({
       manual_channel_switch: true,
@@ -128,12 +112,6 @@ describe('preferencesApi', () => {
       memory_retry_at: '',
     })
     expect(api.put).toHaveBeenLastCalledWith('/api/memory/settings', { enabled: true })
-
-    api.put.mockResolvedValueOnce({ data: { enabled: true } })
-    await expect(
-      prefs.updatePreferences({ experience_improvement_enabled: true })
-    ).resolves.toEqual({ experience_improvement_enabled: true })
-    expect(api.put).toHaveBeenLastCalledWith('/api/experience/consent', { enabled: true })
 
     api.put.mockResolvedValueOnce({
       data: { manual_channel_switch: true, default_image_model: '' },

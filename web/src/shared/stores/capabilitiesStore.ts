@@ -7,6 +7,7 @@ import {
   runtimeIdentity,
   setRuntimeIdentity,
 } from '@/shared/api/base'
+import { setRuntimeClientExecutorEnabled } from '@/shared/services/clientExecutor'
 
 // What each API origin answered last, so a reload draws the navigation it ends
 // up with from the first frame instead of growing tabs a round trip later.
@@ -16,6 +17,7 @@ interface LastKnown {
   cloudSpace: boolean
   sandboxes: string[]
   machinesEnabled?: boolean
+  clientExecutor?: boolean
   extensions?: string[]
 }
 const lastKnownKey = (origin: string) => `${LAST_KNOWN_PREFIX}${origin}`
@@ -28,6 +30,7 @@ const readLastKnown = (origin: string): LastKnown | null => {
       Array.isArray(value.sandboxes) &&
       value.sandboxes.every((s: unknown) => typeof s === 'string') &&
       (value.machinesEnabled === undefined || typeof value.machinesEnabled === 'boolean') &&
+      (value.clientExecutor === undefined || typeof value.clientExecutor === 'boolean') &&
       (value.extensions === undefined ||
         (Array.isArray(value.extensions) &&
           value.extensions.every((s: unknown) => typeof s === 'string')))
@@ -54,6 +57,8 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
   const cloudSpace = ref(lastKnown?.cloudSpace ?? false)
   const sandboxes = ref<string[]>(lastKnown?.sandboxes ?? [])
   const machinesEnabled = ref(lastKnown?.machinesEnabled ?? false)
+  const clientExecutor = ref(lastKnown?.clientExecutor ?? false)
+  setRuntimeClientExecutorEnabled(lastKnown?.clientExecutor ?? null)
   const sandboxTiers = ref<string[]>([])
   const sandboxProfiles = ref<string[]>([])
   const previewMode = ref<PreviewMode>('disabled')
@@ -74,6 +79,8 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     cloudSpace.value = cached?.cloudSpace ?? false
     sandboxes.value = cached?.sandboxes ?? []
     machinesEnabled.value = cached?.machinesEnabled ?? false
+    clientExecutor.value = cached?.clientExecutor ?? false
+    setRuntimeClientExecutorEnabled(cached?.clientExecutor ?? null)
     sandboxTiers.value = []
     sandboxProfiles.value = []
     previewMode.value = 'disabled'
@@ -99,6 +106,8 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
         cloudSpace.value = caps.cloudSpace
         sandboxes.value = caps.sandboxes
         machinesEnabled.value = caps.machinesEnabled === true
+        clientExecutor.value = caps.clientExecutor === true
+        setRuntimeClientExecutorEnabled(clientExecutor.value)
         sandboxTiers.value = Array.isArray(caps.sandboxTiers) ? caps.sandboxTiers : []
         sandboxProfiles.value = Array.isArray(caps.sandboxProfiles) ? caps.sandboxProfiles : []
         previewMode.value = caps.previewMode === 'isolated_proxy' ? 'isolated_proxy' : 'disabled'
@@ -112,6 +121,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
           cloudSpace: caps.cloudSpace,
           sandboxes: caps.sandboxes,
           machinesEnabled: caps.machinesEnabled === true,
+          clientExecutor: caps.clientExecutor === true,
           extensions: caps.extensions ?? [],
         })
       } catch {
@@ -130,6 +140,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     cloudSpace,
     sandboxes,
     machinesEnabled,
+    clientExecutor,
     sandboxTiers,
     sandboxProfiles,
     previewMode,

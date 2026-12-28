@@ -6,6 +6,7 @@ set -euo pipefail
 
 start_pg_flag=0
 install_rg_flag=0
+install_gtk_flag=0
 pull_images=()
 
 while [ "$#" -gt 0 ]; do
@@ -16,6 +17,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --rg)
       install_rg_flag=1
+      shift
+      ;;
+    --gtk)
+      install_gtk_flag=1
       shift
       ;;
     --pull)
@@ -33,8 +38,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ "$start_pg_flag" -eq 0 ] && [ "$install_rg_flag" -eq 0 ] && [ "${#pull_images[@]}" -eq 0 ]; then
-  echo "prepare-runner: specify at least one of --pg, --rg, or --pull IMAGE" >&2
+if [ "$start_pg_flag" -eq 0 ] && [ "$install_rg_flag" -eq 0 ] && [ "$install_gtk_flag" -eq 0 ] && [ "${#pull_images[@]}" -eq 0 ]; then
+  echo "prepare-runner: specify at least one of --pg, --rg, --gtk, or --pull IMAGE" >&2
   exit 2
 fi
 
@@ -80,6 +85,15 @@ install_rg() {
   sudo install "$tmp/ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
 }
 
+install_gtk() {
+  if pkg-config --exists gtk4 webkitgtk-6.0 2>/dev/null; then
+    echo "gtk4 and webkitgtk-6.0 headers already installed"
+    return 0
+  fi
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev
+}
+
 names=()
 pids=()
 run_bg() {
@@ -101,6 +115,9 @@ if [ "${#pull_images[@]}" -gt 0 ]; then
 fi
 if [ "$install_rg_flag" -eq 1 ]; then
   run_bg "install ripgrep ${RG_VERSION}" install_rg
+fi
+if [ "$install_gtk_flag" -eq 1 ]; then
+  run_bg "install gtk4/webkitgtk headers" install_gtk
 fi
 
 failed=0

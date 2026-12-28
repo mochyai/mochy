@@ -289,14 +289,17 @@ executions: {background_total: 4}
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, what := range []string{"client_executor", "executions"} {
+	for _, what := range []string{"executions"} {
 		wantDisabled(t, c, what)
 	}
 	if slices.ContainsFunc(c.Disabled, func(s string) bool {
 		return strings.HasPrefix(s, "auth") || strings.HasPrefix(s, "storage") || strings.HasPrefix(s, "web") ||
-			strings.HasPrefix(s, "runner") || strings.HasPrefix(s, "machines")
+			strings.HasPrefix(s, "runner") || strings.HasPrefix(s, "machines") || strings.HasPrefix(s, "client_executor")
 	}) {
 		t.Errorf("a linked part reported off: %q", c.Disabled)
+	}
+	if c.ClientExecutor == nil || !slices.Equal(c.ClientExecutor.AllowedOrigins, []string{"http://localhost:5173"}) {
+		t.Errorf("client executor = %+v, want allowed_origins [http://localhost:5173]", c.ClientExecutor)
 	}
 	if c.Raw.Identity != domain.IdentityOIDC || c.Raw.BlobURL == "" || c.Raw.Sandbox != domain.SandboxDocker {
 		t.Errorf("identity %q, blob URL %q, sandbox %q: auth, storage and runner are linked", c.Raw.Identity, c.Raw.BlobURL, c.Raw.Sandbox)

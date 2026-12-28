@@ -92,7 +92,7 @@ func (f reclaims) Do(_ context.Context, o kernel.OwnerID, id filesdomain.ObjectI
 }
 
 func (f *jobsFake) jobs() wire.Jobs {
-	return wire.Jobs{Attempts: f, Wakes: f, Await: f, Questions: f, Purger: f, Reclaim: reclaims{f}, Sweep: f, Purge: f, Monitor: f}
+	return wire.Jobs{Attempts: f, Wakes: f, Await: f, Questions: f, Purger: f, Reclaim: reclaims{f}, Purge: f, Monitor: f}
 }
 
 func registry(t *testing.T, j wire.Jobs, exclude ...string) *workapp.Registry {

@@ -63,7 +63,8 @@ func TestBuildStack(t *testing.T) {
 		plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
 		plan.Sandbox = hostdomain.SandboxDocker
 		opt := memoryOn()
-		opt.Machines = &Machines{} // machine.sweep is a job only with user machines
+		opt.Machines = &Machines{}                                                                // machine.sweep is a job only with user machines
+		opt.ClientExecutor = &ClientExecutor{AllowedOrigins: []string{"https://app.example.com"}} // clientexec.sweep is a job only when browser executor is enabled
 		s, err := buildStack(ctx, db, testKeys(t), plan, cat, opt, "", nil, nil)
 		if err != nil {
 			t.Fatalf("buildStack: %v", err)

@@ -1,4 +1,3 @@
-import { setRecordingConsent } from '@/shared/experience/recorder'
 import { onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { onAccountReset } from '@/shared/lib/accountReset'
@@ -67,7 +66,6 @@ export const usePreferenceStore = defineStore('preference', () => {
   const memoryDefaultModel = ref('')
   // RFC3339 time memory upkeep resumes after failures; '' while not paused.
   const memoryRetryAt = ref('')
-  const experienceImprovementEnabled = ref(false)
   const manualChannelSwitch = ref(false)
   // '' auto-selects the first available image-capable model when generate_image runs.
   const defaultImageModel = ref('')
@@ -302,46 +300,36 @@ export const usePreferenceStore = defineStore('preference', () => {
   }
 
   type ServerPreferenceTopic = Exclude<PreferenceTopic, '*'>
-  const serverTopics: readonly ServerPreferenceTopic[] = ['memory', 'capture', 'model']
+  const serverTopics: readonly ServerPreferenceTopic[] = ['memory', 'model']
   let accountEpoch = 0
-  const topicSeq: Record<ServerPreferenceTopic, number> = { memory: 0, capture: 0, model: 0 }
+  const topicSeq: Record<ServerPreferenceTopic, number> = { memory: 0, model: 0 }
   const latestWriteSeq: Record<ServerPreferenceTopic, number> = {
     memory: 0,
-    capture: 0,
     model: 0,
   }
   const inFlightWrites: Record<ServerPreferenceTopic, number> = {
     memory: 0,
-    capture: 0,
     model: 0,
   }
   const pendingRecovery: Record<ServerPreferenceTopic, boolean> = {
     memory: false,
-    capture: false,
     model: false,
   }
-  // One memory answer carries the switch and the model, and a newer write may set
-  // only one of them: a dropped older answer can hold the other's latest value,
-  // so the topic is read once the writes settle. A one-field topic's latest
-  // answer stands for the field, and its dropped answers stay dropped.
+  // One topic answer carries multiple fields, and a newer write may set only one
+  // of them: a dropped older answer can hold another field's latest value, so
+  // the topic is read once the writes settle.
   const rereadOnDroppedWrite: Record<ServerPreferenceTopic, boolean> = {
     memory: true,
-    capture: false,
     model: true,
   }
   const droppedWrite: Record<ServerPreferenceTopic, boolean> = {
     memory: false,
-    capture: false,
     model: false,
   }
 
   const applyMemoryEnabled = (enabled: boolean): void => {
     memoryEnabled.value = enabled
     memoryLoaded.value = true
-  }
-  const applyExperienceImprovementEnabled = (enabled: boolean): void => {
-    experienceImprovementEnabled.value = enabled
-    setRecordingConsent(enabled)
   }
   const applyManualChannelSwitch = (enabled: boolean): void => {
     manualChannelSwitch.value = enabled
@@ -359,11 +347,6 @@ export const usePreferenceStore = defineStore('preference', () => {
       if (prefs.memory_retry_at !== undefined) memoryRetryAt.value = prefs.memory_retry_at
       return true
     }
-    if (topic === 'capture') {
-      if (prefs.experience_improvement_enabled === undefined) return false
-      applyExperienceImprovementEnabled(prefs.experience_improvement_enabled)
-      return true
-    }
     if (prefs.manual_channel_switch === undefined) return false
     applyManualChannelSwitch(prefs.manual_channel_switch)
     if (prefs.default_image_model !== undefined) defaultImageModel.value = prefs.default_image_model
@@ -372,8 +355,7 @@ export const usePreferenceStore = defineStore('preference', () => {
     if (prefs.title_summary_model !== undefined) titleSummaryModel.value = prefs.title_summary_model
     return true
   }
-  // Account switch: the previous account's values must not show. Recording
-  // consent is bound to its account in the recorder and needs no reset here.
+  // Account switch: the previous account's values must not show.
   const resetServerPreferences = (): void => {
     accountEpoch++
     for (const t of serverTopics) {
@@ -387,7 +369,6 @@ export const usePreferenceStore = defineStore('preference', () => {
     memoryModel.value = ''
     memoryDefaultModel.value = ''
     memoryRetryAt.value = ''
-    experienceImprovementEnabled.value = false
     manualChannelSwitch.value = false
     defaultImageModel.value = ''
     titleSummaryEnabled.value = true
@@ -395,7 +376,7 @@ export const usePreferenceStore = defineStore('preference', () => {
     memoryLoaded.value = false
   }
   onScopeDispose(onAccountReset(resetServerPreferences), true)
-  /** Re-read one preference domain or all three ('*'); partial failures or superseded topics preserve newer values. */
+  /** Re-read one preference domain or both ('*'); partial failures or superseded topics preserve newer values. */
   const reloadPreferenceTopic = async (
     topic: PreferenceTopic,
     isCurrent: () => boolean = () => true
@@ -471,8 +452,6 @@ export const usePreferenceStore = defineStore('preference', () => {
     updateServerPreference('memory', { memory_enabled: value })
   const setMemoryModel = (model: string): Promise<void> =>
     updateServerPreference('memory', { memory_model: model })
-  const setExperienceImprovementEnabled = (value: boolean): Promise<void> =>
-    updateServerPreference('capture', { experience_improvement_enabled: value })
   const setManualChannelSwitch = (value: boolean): Promise<void> =>
     updateServerPreference('model', { manual_channel_switch: value })
   const setDefaultImageModel = (model: string): Promise<void> =>
@@ -482,8 +461,6 @@ export const usePreferenceStore = defineStore('preference', () => {
   const setTitleSummaryModel = (model: string): Promise<void> =>
     updateServerPreference('model', { title_summary_model: model })
   return {
-    experienceImprovementEnabled,
-    setExperienceImprovementEnabled,
     resetServerPreferences,
     reloadPreferenceTopic,
     theme,

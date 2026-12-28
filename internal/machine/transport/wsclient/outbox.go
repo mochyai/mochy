@@ -69,7 +69,7 @@ func (o *outbox) loop() {
 		o.queue = o.queue[1:]
 		o.sending = true
 		o.mu.Unlock()
-		if writeMessage(o.ws, o.clock, o.writeTimeout, m) != nil {
+		if writeMessage(o.ws, o.writeTimeout, m) != nil {
 			_ = o.ws.Close() // the read loop ends the session; the Executor resends
 			return
 		}

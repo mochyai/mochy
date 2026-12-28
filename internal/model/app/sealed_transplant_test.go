@@ -11,6 +11,7 @@ import (
 	"github.com/mochyai/mochy/internal/egress/direct"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/credsealed"
 	"github.com/mochyai/mochy/internal/model/data/protocol"
@@ -49,7 +50,7 @@ func newSealedWorld(t *testing.T, db store.DB) *sealedWorld {
 	t.Cleanup(tr.CloseIdleConnections)
 	w.router = app.NewRouter(routes, routes, direct.New(tr, egressdomain.NetPolicy{}), protocol.Models{},
 		app.NewCredentials(sealer, nil, nil, sealer), nil, app.UsageLog{Begin: w.usage, Finish: discardFinish{}}, true,
-		app.WithBackoff(func(int) time.Duration { return 0 }))
+		app.WithClock(wallclock.Clock{}), app.WithBackoff(func(int) time.Duration { return 0 }))
 	return w
 }
 

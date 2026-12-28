@@ -2,15 +2,17 @@ import { config } from 'md-editor-v3'
 import { createLazyMermaid } from '@/shared/lib/mermaidLoader'
 import { createLazyECharts } from '@/shared/lib/echartsLoader'
 import { createFenceCachePlugin } from '@/shared/lib/fenceCachePlugin'
+import { installMarkdownAssetGuards } from '@/shared/lib/markdownAssets'
 import { sanitizingMermaid } from '@/shared/lib/markdownSanitizer'
 import { darkPie } from '@/shared/theme/palette'
 
 /**
- * Configures md-editor-v3 consistently for both the main app and the isolated
- * experience replay frame: lazy sanitizing mermaid, lazy echarts, code-fence
- * caching, and responsive/dark-theme mermaid settings.
+ * Configures md-editor-v3 consistently across the app: self-hosted highlight/KaTeX
+ * guards, lazy sanitizing mermaid, lazy echarts, code-fence caching, and
+ * responsive/dark-theme mermaid settings.
  */
 export function configureMarkdown(isDark: boolean) {
+  installMarkdownAssetGuards()
   // mermaid (~600KB) 不进入口 chunk：md-editor 拿到的是同步可用的代理实例（不会回退去 CDN 注入），
   // 真实库在首屏可交互后的空闲时间预加载；预加载完成前出现的图表由 render 等待加载后再渲染。
   // 画出的 svg 先过 markdown 的净化再交给 md-editor：它把新画的图直接插进页面。
@@ -49,7 +51,7 @@ export function configureMarkdown(isDark: boolean) {
       mermaid: {
         instance: mermaid,
       },
-      // 按需加载：只有消息里真的出现 ```echarts 图表时才拉 CDN，否则每次打开会话都会多占 ~1.4MB 内存。
+      // 按需加载本地 chunk：只有消息里真的出现 ```echarts 图表时才拉取，避免常规会话占用额外内存。
       echarts: {
         instance: createLazyECharts(),
       },

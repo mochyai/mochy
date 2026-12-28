@@ -178,15 +178,10 @@ func (u DeleteBranch) deleteIn(ctx context.Context, l *actapp.Listing, owner ker
 			return Deleted{}, err
 		}
 	}
-	if u.d.Agent != nil {
+	if u.d.Agent != nil && del.TreeDeleted {
 		agentRepos := u.d.Agent(tx)
-		if err := agentapp.PurgeBranchSelections(agentRepos, owner, gone); err != nil {
+		if err := agentapp.PurgeTreeDrafts(agentRepos, del.Tree); err != nil {
 			return Deleted{}, err
-		}
-		if del.TreeDeleted {
-			if err := agentapp.PurgeTreeDrafts(agentRepos, del.Tree); err != nil {
-				return Deleted{}, err
-			}
 		}
 	}
 	roots, err := u.d.Exec.LiveBranchRunsIn(ctx, es, owner, gone)

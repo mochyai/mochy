@@ -5,17 +5,12 @@ import { readAppStorage, removeAppStorage, writeAppStorage } from '@/shared/lib/
 import { writeJsonCache } from '@/shared/lib/storage/jsonCache'
 import { useAgentStore } from '../stores/agentStore'
 import { useAgentSession } from './useAgentSession'
-import {
-  getBranchAgentSelection,
-  putBranchAgentSelection,
-  type BranchSelectionResponse,
-} from '../api/branchSelectionApi'
+import { getBranchAgentSelection, type BranchSelectionResponse } from '../api/branchSelectionApi'
 import { patchAgentOverrides } from '../api/agentApi'
 import type { Agent } from '../types'
 
 vi.mock('../api/branchSelectionApi', () => ({
   getBranchAgentSelection: vi.fn(),
-  putBranchAgentSelection: vi.fn(),
 }))
 
 vi.mock('../api/agentApi', () => ({
@@ -29,7 +24,6 @@ vi.mock('../api/agentApi', () => ({
 }))
 
 const mockGet = vi.mocked(getBranchAgentSelection)
-const mockPut = vi.mocked(putBranchAgentSelection)
 const mockPatch = vi.mocked(patchAgentOverrides)
 
 const savedPreset: Agent = {
@@ -127,7 +121,6 @@ describe('branch selection sync in useAgentSession', () => {
     session.setImageModel('img-1')
     await flushMicrotasks()
 
-    expect(mockPut).not.toHaveBeenCalled()
     expect(readAppStorage('lastManualChatSelection')).toBe(beforeStorage)
 
     // Reopening the same branch restores the unsent local draft over the same server base.
@@ -167,7 +160,6 @@ describe('branch selection sync in useAgentSession', () => {
     session.beginCommit()
     store.recordAcceptedRun('a', 'run-chat-1')
     await flushMicrotasks()
-    expect(mockPut).not.toHaveBeenCalled()
     expect(readAppStorage('lastManualChatSelection')).toBeNull()
     scope.stop()
 
@@ -240,7 +232,6 @@ describe('branch selection sync in useAgentSession', () => {
     session.beginCommit()
     store.recordAcceptedRun('a', 'run-chat-inherit')
     await flushMicrotasks()
-    expect(mockPut).not.toHaveBeenCalled()
 
     store.agents = [{ ...savedPreset, skills: ['new'] }]
     session.newSession()
@@ -322,7 +313,6 @@ describe('branch selection sync in useAgentSession', () => {
     await flushMicrotasks()
 
     expect(session.draft.value.model).toBe('model-b')
-    expect(mockPut).not.toHaveBeenCalled()
 
     // Reopening against the same server run_id restores the pre-emptive edit.
     session.newSession()
@@ -365,7 +355,6 @@ describe('branch selection sync in useAgentSession', () => {
     session.setField('model', 'model-b')
     await flushMicrotasks()
 
-    expect(mockPut).not.toHaveBeenCalled()
     const stored = readAppStorage('lastManualChatSelection')
     expect(stored).toContain('p1')
     expect(stored).toContain('model-b')
@@ -534,7 +523,6 @@ describe('branch selection sync in useAgentSession', () => {
     await flushMicrotasks()
 
     expect(mockPatch).toHaveBeenCalledTimes(1)
-    expect(mockPut).not.toHaveBeenCalled()
     scope.stop()
   })
 })

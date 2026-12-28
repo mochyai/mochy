@@ -16,6 +16,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/llm"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/runevent"
@@ -132,7 +133,7 @@ func TestGroupAttemptLimits(t *testing.T) {
 					}
 				}
 				e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true,
-					WithSystem(s), WithRetryPolicy(domain.RetryPolicy{}))
+					WithSystem(s), WithRetryPolicy(domain.RetryPolicy{}), WithClock(wallclock.Clock{}))
 				e.routes.order = []domain.ChannelID{"managed:public", "other"}
 				got, err := runFailover(t, e, new(noticeLog), true)
 				wantSends := []string{keys[0], keys[1], "other"}
@@ -400,7 +401,7 @@ func TestGroupAndPublicRetriesKeepSeparateSchedules(t *testing.T) {
 			sends = append(sends, time.Since(start))
 			return nil
 		})
-		e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, u, true, WithSystem(s), WithRetryPolicy(outer))
+		e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, u, true, WithSystem(s), WithRetryPolicy(outer), WithClock(wallclock.Clock{}))
 		e.routes.order = []domain.ChannelID{"managed:public", "own"}
 		notices := new(noticeLog)
 		if _, err = e.run(t, notices, false); err != nil {
@@ -515,7 +516,7 @@ func TestGroupSwitchNowDuringInfraBackoffDoesNotBlamePublicOrSource(t *testing.T
 		e.usage.beginErr = errors.New("db unavailable")
 		e.usage.beginFailures = 1
 		e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true,
-			WithSystem(s), WithRetryPolicy(outer))
+			WithSystem(s), WithRetryPolicy(outer), WithClock(wallclock.Clock{}))
 		e.routes.order = []domain.ChannelID{"managed:public", "own"}
 
 		type result struct {

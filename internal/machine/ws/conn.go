@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/netdeadline"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/machine/proto"
@@ -32,7 +33,7 @@ var _ app.Conn = (*conn)(nil)
 
 func newConn(ws *websocket.Conn) *conn {
 	c := &conn{ws: ws, ready: make(chan struct{}), closed: make(chan struct{})}
-	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(ReadTimeout)) })
+	ws.SetPongHandler(func(string) error { return netdeadline.SetReadTimeout(ws, ReadTimeout) })
 	return c
 }
 
@@ -48,7 +49,7 @@ func (c *conn) write(m proto.Message) error {
 		return app.ErrConnClosed
 	default:
 	}
-	if err := c.ws.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+	if err := netdeadline.SetWriteTimeout(c.ws, writeTimeout); err != nil {
 		return err
 	}
 	return c.ws.WriteMessage(websocket.TextMessage, b)
@@ -99,12 +100,12 @@ func (c *conn) Close(r app.CloseReason) error {
 	c.once.Do(func() {
 		close(c.closed)
 		if !c.mu.TryLock() {
-			_ = c.ws.NetConn().SetWriteDeadline(time.Now())
+			_ = netdeadline.SetWriteTimeout(c.ws.NetConn(), 0) // best-effort immediate wakeup of a stuck writer
 			c.mu.Lock()
 		}
 		if b, err := proto.Marshal(proto.Message{Type: proto.TypeClose, Close: &proto.Close{Code: closeCodes[r]}}); err == nil {
-			_ = c.ws.SetWriteDeadline(time.Now().Add(time.Second))
-			_ = c.ws.WriteMessage(websocket.TextMessage, b)
+			_ = netdeadline.SetWriteTimeout(c.ws, time.Second) // best-effort close frame deadline
+			_ = c.ws.WriteMessage(websocket.TextMessage, b)    // best-effort close frame
 		}
 		c.mu.Unlock()
 		_ = c.ws.Close()
@@ -114,7 +115,7 @@ func (c *conn) Close(r app.CloseReason) error {
 
 // read waits up to timeout for one message.
 func (c *conn) read(timeout time.Duration) (proto.Message, error) {
-	if err := c.ws.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+	if err := netdeadline.SetReadTimeout(c.ws, timeout); err != nil {
 		return proto.Message{}, err
 	}
 	typ, data, err := c.ws.ReadMessage()
@@ -140,7 +141,7 @@ func (c *conn) ping(every time.Duration) (stop func()) {
 			case <-c.closed:
 				return
 			case <-t.C:
-				if c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout)) != nil {
+				if netdeadline.WriteControlTimeout(c.ws, websocket.PingMessage, nil, writeTimeout) != nil {
 					return
 				}
 			}
@@ -210,11 +211,11 @@ func (h *handler) legacy(w http.ResponseWriter, r *http.Request) {
 	if _, err := rand.Read(nonce); err != nil {
 		return
 	}
-	_ = ws.SetWriteDeadline(time.Now().Add(handshakeTimeout))
+	_ = netdeadline.SetWriteTimeout(ws, handshakeTimeout) // best-effort legacy handshake write deadline
 	if err := ws.WriteJSON(map[string]any{"type": "challenge", "nonce": nonce}); err != nil {
 		return
 	}
-	_ = ws.SetReadDeadline(time.Now().Add(handshakeTimeout))
+	_ = netdeadline.SetReadTimeout(ws, handshakeTimeout) // best-effort legacy handshake read deadline
 	var ce *websocket.CloseError
 	if _, _, err := ws.ReadMessage(); errors.As(err, &ce) {
 		return // it went away

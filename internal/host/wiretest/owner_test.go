@@ -101,10 +101,6 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			{"POST", "/api/trees/" + tree + "/agent-draft/promote", `{"version":1}`, 404},
 			{"POST", "/api/trees/" + tree + "/agent-draft/save-as", `{"version":1,"id":"stolen","name":"stolen"}`, 404},
 
-			// Capture (admin-gated)
-			{"GET", "/api/experience/recordings/private/bundle", "", 403},
-			{"PATCH", "/api/experience/recordings/private", `{}`, 403},
-
 			// Conversation
 			{"GET", "/api/trees/" + tree + "/map", "", 404},
 			{"GET", "/api/trees/" + tree + "/messages", "", 403},
@@ -230,7 +226,6 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			{"DELETE", "/api/branches/" + branch, "", 404},
 			{"PATCH", "/api/inbox/1/delivery", `{"deliver":"next_call"}`, 404},
 			{"GET", "/api/branches/" + branch + "/agent-selection", "", 404},
-			{"PUT", "/api/branches/" + branch + "/agent-selection", `{"selection":{"chat":true},"expected_version":0}`, 404},
 
 			// Usage
 			{"GET", "/api/usage/trees/" + tree, "", 404},
@@ -266,10 +261,9 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			}
 		}
 		for route := range map[string]string{
-			"GET /machines/pair/{code}":       "pairing preview is shared by the code before approval",
-			"GET /skills/{name}":              "skill names resolve in the caller's catalog, with shared global skills",
-			"PUT /experience/turns/{turn_id}": "turn ids are scoped to the authenticated caller",
-			"GET /user/{id}/avatar":           "avatars are readable by authenticated users",
+			"GET /machines/pair/{code}": "pairing preview is shared by the code before approval",
+			"GET /skills/{name}":        "skill names resolve in the caller's catalog, with shared global skills",
+			"GET /user/{id}/avatar":     "avatars are readable by authenticated users",
 		} {
 			covered[route] = true
 		}

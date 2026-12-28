@@ -143,6 +143,7 @@ type caps struct {
 	CloudSpace         bool     `json:"cloud_space"`
 	Memory             bool     `json:"memory"`
 	MachinesEnabled    bool     `json:"machines_enabled"`
+	ClientExecutor     bool     `json:"client_executor"`
 	Extensions         []string `json:"extensions,omitempty"`
 }
 
@@ -180,6 +181,7 @@ func capsView(c domain.Capabilities) caps {
 		CloudSpace:         c.CloudSpace,
 		Memory:             c.Memory,
 		MachinesEnabled:    c.MachinesEnabled,
+		ClientExecutor:     c.ClientExecutor,
 		Extensions:         c.Extensions,
 	}
 }

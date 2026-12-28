@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/host/domain"
+	"github.com/mochyai/mochy/internal/host/wire"
 	"github.com/mochyai/mochy/internal/httpkit"
 )
 
@@ -413,11 +414,19 @@ func disabled(f *deployFile) []string {
 			out = append(out, what)
 		}
 	}
-	add(f.ClientExecutor.Enabled, "client_executor: the browser executor is not linked; disabled")
 	e := f.Executions
 	add(e.BackgroundPerTree > 0 || e.BackgroundTotal > 0 || e.SubagentsPerRoot > 0,
 		"executions: limits are not configurable in this server; ignored")
 	return out
+}
+
+func clientExecutorOf(f *deployFile) *wire.ClientExecutor {
+	if f == nil || !f.ClientExecutor.Enabled {
+		return nil
+	}
+	return &wire.ClientExecutor{
+		AllowedOrigins: append([]string(nil), f.ClientExecutor.AllowedOrigins...),
+	}
 }
 
 // disabledBlobURL reports a blob URL blob/s3 does not take (the old

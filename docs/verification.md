@@ -246,7 +246,7 @@ Docker 沙箱 `environment/sandbox/docker` 的真容器用例也要 docker（D-m
 - **命令**：`GOWORK=off go test -count=1 ./internal/archtest`。要跑整个包，单独选 `TestArchitecture` 会漏掉其他规则。规则本身一两秒；整包还跑防腐脚本（第 5 节），deadcode 要多花十几秒。
 - **加载方式**：两种。
   - import 规则用 `go/parser` 只解析 import，测试文件和带构建标签的文件都算。跳过 `testdata`、`vendor`、以 `.` 或 `_` 开头的目录，以及有自己 `go.mod` 的嵌套模块（`archtest/load_test.go`）。
-  - 类型级规则（第 10、14、15 条及向上回调检查）用 `go/types` 对模块的生产代码按 `linux`、`darwin`、`windows` 三个 `GOOS`（带 `-tags=purego`）分别独立做类型检查：本模块的包从源码查，其余的包读 go 命令的导出数据（`archtest/typed_test.go`），再合并归一化结果。导出数据里没有未导出的类型，所以本模块必须从源码查；泛型类型按实际实例化条目（`info.Instances`）一并核验。
+  - 类型级规则（第 10、14、15 条及向上回调检查）用 `go/types` 对模块的生产代码按 `linux`、`darwin`、`windows` 三个 `GOOS` 分别独立做类型检查（仅在目标 `GOOS` 异于本机、无法启用 cgo 时局部传 `-tags=purego`）：本模块的包从源码查，其余的包读 go 命令的导出数据（`archtest/typed_test.go`），再合并归一化结果。导出数据里没有未导出的类型，所以本模块必须从源码查；泛型类型按实际实例化条目（`info.Instances`）一并核验。
 - **怎样算过**：整个包全过。规则以代码为准，设计文档不再另抄一份白名单。
 
 今天强制的规则（**已强制**，都按代码核对过）：
@@ -491,7 +491,7 @@ scripts/guard/ratchet.sh --baseline process_refs  # 打印某条规则的当前�
 | 后端 | 按 [backend.yml](../.github/workflows/backend.yml) 和下文 8.1–8.3 跑主模块、工具模块、计数预算、回滚兼容和提交范围检查。原生 Windows 构建、vet 和测试要在 Windows 跑 |
 | 前端及共享样本 | 按 [frontend.yml](../.github/workflows/frontend.yml) 和[前端验证指南第 2 节](../web/docs/verification.md)跑护栏、静态检查、覆盖率和镜像构建 |
 | 真浏览器联调 | 按 [live.yml](../.github/workflows/live.yml) 构建并跑 [Playwright live](../web/docs/verification.md)，核验报告 |
-| 模型目录 | 按 [model-catalog.yml](../.github/workflows/model-catalog.yml) 跑 `GOWORK=off GOFLAGS=-tags=purego go test -count=1 ./internal/model/domain` |
+| 模型目录 | 按 [model-catalog.yml](../.github/workflows/model-catalog.yml) 跑 `GOWORK=off go test -count=1 ./internal/model/domain` |
 
 保留工作流的工具版本、真实依赖、必跑开关和断言。提交钩子、`scripts/guard/ratchet.sh --quick` 和单跑 `make verify` 都只覆盖一部分。缺少原生环境等条件时列明缺项和原因，交给 CI 补齐。预检不推镜像、不发布。
 
@@ -529,7 +529,7 @@ Go 缓存经本地 composite action（`.github/actions/setup-go-cache`）拆成�
 Linux 预检按 `backend.yml` 的任务分开执行，避免前一步失败挡住后续独立检查。
 
 - `static` 跑 `make verify-static`、`make verify-guard`，再用 `scripts/guard/hygiene.sh --range "$BASE..$BRANCH_SHA"` 和 `scripts/guard/commitmsg.sh --range "$BASE..$BRANCH_SHA"` 查新增提交（`BASE` 为目标提交，`BRANCH_SHA` 为待推分支头，不含临时合并提交）。
-- `windows` 在 `windows-latest` 上跑 `go build -tags purego ./...`、桌面与客户端的 `go vet`，以及 `cmd/desktop`、`cmd/mochy`、`internal/host/data`、`internal/host/hostui`、`internal/host/httpapi`、`internal/machine` 的全量单测（过 SKIP 名单，`-env no-pg,no-machine-soak`）。
+- `windows` 在 `windows-latest` 上跑 `go build ./...`、桌面与客户端的 `go vet`，以及 `cmd/desktop`、`cmd/mochy`、`internal/host/data`、`internal/host/hostui`、`internal/host/httpapi`、`internal/machine` 的全量单测（过 SKIP 名单，`-env no-pg,no-machine-soak`）。
 - `verify` 和 `e2e` 分别跑 `make verify-unit`、`make verify-e2e`（均按容器可用核数自适应并行度）。用 PostgreSQL 17，配置 `TEST_DATABASE_DSN`，将 `MOCHY_REQUIRE_PG`、`MOCHY_REQUIRE_REDIS`、`MOCHY_REQUIRE_S3`、`MOCHY_REQUIRE_DOCKER` 都设为 1，保留 SQLite 与 PostgreSQL 矩阵、真实容器、race 和跳过名单检查。
 - `harnesses-and-rollback` 要有完整历史，见 8.2、8.3 节。
 

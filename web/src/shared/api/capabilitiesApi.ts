@@ -15,6 +15,7 @@ export interface DeploymentCapabilities {
   blobPublicUrl: boolean
   cloudSpace: boolean
   machinesEnabled: boolean
+  clientExecutor?: boolean
   extensions?: string[]
   /** The memory service runs: its sections are served. */
   memory: boolean
@@ -33,6 +34,7 @@ interface RawCapabilitiesResponse {
   blob_public_url?: unknown
   cloud_space?: unknown
   machines_enabled?: unknown
+  client_executor?: unknown
   extensions?: unknown
   memory?: unknown
 }
@@ -62,6 +64,7 @@ export const fetchCapabilities = async (signal?: AbortSignal): Promise<Deploymen
     // Older servers that pre-date the cloud_space flag always exposed cloud space.
     cloudSpace: typeof data.cloud_space === 'boolean' ? data.cloud_space : true,
     machinesEnabled: data.machines_enabled === true,
+    clientExecutor: data.client_executor === true,
     extensions: stringArray(data.extensions),
     memory: data.memory === true,
   }

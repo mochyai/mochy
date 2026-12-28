@@ -398,14 +398,6 @@ button.ms-row:active {
 .ms-input::placeholder {
   color: var(--ink-3);
 }
-/* Mask API key fields in CSS instead of type="password", so mobile browsers do not
- * offer password autofill or pre-fill saved login credentials into them. */
-.ms-input-secret {
-  -webkit-text-security: disc;
-}
-.ms-input-secret::placeholder {
-  -webkit-text-security: none;
-}
 .ms-input[readonly] {
   color: var(--ink-2);
   cursor: default;

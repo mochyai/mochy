@@ -22,7 +22,6 @@ const DefaultFgWindow = 2 * time.Minute
 
 // SelectionSource identifies where a branch's effective RunSelection came from.
 const (
-	SelectionFromBranch = "branch"
 	SelectionFromRun    = "run"
 	SelectionFromLegacy = "legacy"
 )
@@ -52,9 +51,8 @@ type BranchSelectionView struct {
 // referenced preset/model is no longer available. Uncommitted composer edits
 // never alter server run identity. FgWindow, when zero, is DefaultFgWindow.
 type Configs struct {
-	Agents     Agents
-	Selections *agentapp.BranchSelectionService
-	Runs       interface {
+	Agents Agents
+	Runs   interface {
 		Last(ctx context.Context, b kernel.BranchID) (*domain.Record, error)
 		LastAgent(ctx context.Context, tree kernel.TreeID, b kernel.BranchID) (*domain.Record, error)
 	}
@@ -158,15 +156,6 @@ func (c Configs) GetSelection(ctx context.Context, _ kernel.OwnerID, b kernel.Br
 func isChatRunSelection(sel agentapp.RunSelection) bool {
 	return sel.Chat || sel.PresetID == agentdomain.BuiltinPrefix+string(agentdomain.ModeChat) ||
 		(sel.Inline == nil && sel.PresetID == "" && sel.UseDraft == "")
-}
-
-// PutSelection validates and saves the branch's declarative selection under
-// version CAS.
-func (c Configs) PutSelection(ctx context.Context, o kernel.OwnerID, b kernel.BranchID, sel AgentSelection, expectedVersion int64) (agentapp.BranchSelection, error) {
-	if c.Selections == nil {
-		return agentapp.BranchSelection{}, fmt.Errorf("%w: branch selection store is unavailable", agentdomain.ErrInvalidSpec)
-	}
-	return c.Selections.Put(ctx, o, b, sel, expectedVersion)
 }
 
 func (c Configs) freeze(ctx context.Context, o kernel.OwnerID, sel AgentSelection) (domain.ConfigSnapshot, error) {

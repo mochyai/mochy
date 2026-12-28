@@ -4,14 +4,10 @@ import { createPinia, setActivePinia } from 'pinia'
 const apiMocks = vi.hoisted(() => ({
   getPreferences: vi.fn(),
   updatePreferences: vi.fn(),
-  setRecordingConsent: vi.fn(),
 }))
 vi.mock('@/shared/api/preferencesApi', () => ({
   getPreferences: apiMocks.getPreferences,
   updatePreferences: apiMocks.updatePreferences,
-}))
-vi.mock('@/shared/experience/recorder', () => ({
-  setRecordingConsent: apiMocks.setRecordingConsent,
 }))
 
 import { readFileSync } from 'node:fs'
@@ -228,29 +224,23 @@ describe('usePreferenceStore', () => {
     expect(meta()).toBe('#efedec')
   })
 
-  it('preserves confirmed consent when a partial load omits capture', async () => {
+  it('preserves confirmed values when a partial load omits a topic', async () => {
     const store = usePreferenceStore()
-    apiMocks.updatePreferences.mockResolvedValueOnce({ experience_improvement_enabled: true })
-    await store.setExperienceImprovementEnabled(true)
-    expect(apiMocks.setRecordingConsent).toHaveBeenCalledWith(true)
-    apiMocks.setRecordingConsent.mockClear()
+    apiMocks.updatePreferences.mockResolvedValueOnce({ manual_channel_switch: true })
+    await store.setManualChannelSwitch(true)
 
     apiMocks.getPreferences.mockResolvedValue({
       memory_enabled: true,
-      manual_channel_switch: true,
     })
     await expect(store.loadServerPreferences()).resolves.toBe(false)
     expect(store.memoryEnabled).toBe(true)
     expect(store.manualChannelSwitch).toBe(true)
-    expect(store.experienceImprovementEnabled).toBe(true)
-    expect(apiMocks.setRecordingConsent).not.toHaveBeenCalled()
   })
 
   it('reloads wildcard and individual topics independently', async () => {
     const store = usePreferenceStore()
     apiMocks.getPreferences.mockResolvedValueOnce({
       memory_enabled: true,
-      experience_improvement_enabled: false,
       manual_channel_switch: true,
     })
     await expect(store.reloadPreferenceTopic('*')).resolves.toBe(true)
@@ -267,11 +257,7 @@ describe('usePreferenceStore', () => {
 
   it('discards an in-flight load superseded by an account switch reset', async () => {
     const store = usePreferenceStore()
-    let resolveLoad!: (value: {
-      memory_enabled: boolean
-      experience_improvement_enabled: boolean
-      manual_channel_switch: boolean
-    }) => void
+    let resolveLoad!: (value: { memory_enabled: boolean; manual_channel_switch: boolean }) => void
     apiMocks.getPreferences.mockReturnValueOnce(
       new Promise((resolve) => {
         resolveLoad = resolve
@@ -281,91 +267,76 @@ describe('usePreferenceStore', () => {
     store.resetServerPreferences()
     resolveLoad({
       memory_enabled: true,
-      experience_improvement_enabled: true,
       manual_channel_switch: true,
     })
     await expect(loading).resolves.toBe(false)
     expect(store.memoryEnabled).toBe(false)
-    expect(store.experienceImprovementEnabled).toBe(false)
     expect(store.manualChannelSwitch).toBe(false)
   })
 
-  it('ignores a stale in-flight load after consent revocation while applying other topics', async () => {
+  it('ignores a stale in-flight load after a topic write while applying other topics', async () => {
     const store = usePreferenceStore()
-    apiMocks.updatePreferences.mockResolvedValueOnce({ experience_improvement_enabled: true })
-    await store.setExperienceImprovementEnabled(true)
-    apiMocks.setRecordingConsent.mockClear()
+    apiMocks.updatePreferences.mockResolvedValueOnce({ manual_channel_switch: true })
+    await store.setManualChannelSwitch(true)
 
-    let resolveLoad!: (value: {
-      memory_enabled: boolean
-      experience_improvement_enabled: boolean
-      manual_channel_switch: boolean
-    }) => void
+    let resolveLoad!: (value: { memory_enabled: boolean; manual_channel_switch: boolean }) => void
     apiMocks.getPreferences.mockReturnValueOnce(
       new Promise((resolve) => {
         resolveLoad = resolve
       })
     )
     apiMocks.updatePreferences.mockResolvedValueOnce({
-      experience_improvement_enabled: false,
+      manual_channel_switch: false,
     })
 
     const loading = store.loadServerPreferences()
-    await store.setExperienceImprovementEnabled(false)
-    expect(store.experienceImprovementEnabled).toBe(false)
-    expect(apiMocks.setRecordingConsent).toHaveBeenLastCalledWith(false)
-    apiMocks.setRecordingConsent.mockClear()
+    await store.setManualChannelSwitch(false)
+    expect(store.manualChannelSwitch).toBe(false)
 
     resolveLoad({
       memory_enabled: true,
-      experience_improvement_enabled: true,
       manual_channel_switch: true,
     })
     await expect(loading).resolves.toBe(false)
-    expect(store.experienceImprovementEnabled).toBe(false)
-    expect(apiMocks.setRecordingConsent).not.toHaveBeenCalled()
+    expect(store.manualChannelSwitch).toBe(false)
     expect(store.memoryEnabled).toBe(true)
-    expect(store.manualChannelSwitch).toBe(true)
   })
 
-  it('ignores a topic reload started while a consent revocation write is in flight', async () => {
+  it('ignores a topic reload started while a write is in flight', async () => {
     const store = usePreferenceStore()
-    apiMocks.updatePreferences.mockResolvedValueOnce({ experience_improvement_enabled: true })
-    await store.setExperienceImprovementEnabled(true)
-    apiMocks.setRecordingConsent.mockClear()
+    apiMocks.updatePreferences.mockResolvedValueOnce({ manual_channel_switch: true })
+    await store.setManualChannelSwitch(true)
 
-    let resolvePut!: (value: { experience_improvement_enabled: boolean }) => void
+    let resolvePut!: (value: { manual_channel_switch: boolean }) => void
     apiMocks.updatePreferences.mockReturnValueOnce(
       new Promise((resolve) => {
         resolvePut = resolve
       })
     )
-    let resolveReload!: (value: { experience_improvement_enabled: boolean }) => void
+    let resolveReload!: (value: { manual_channel_switch: boolean }) => void
     apiMocks.getPreferences.mockReturnValueOnce(
       new Promise((resolve) => {
         resolveReload = resolve
       })
     )
 
-    const revoking = store.setExperienceImprovementEnabled(false)
-    const reloading = store.reloadPreferenceTopic('capture')
+    const revoking = store.setManualChannelSwitch(false)
+    const reloading = store.reloadPreferenceTopic('model')
 
     // Reload returns stale true while PUT is still in flight: must be dropped.
-    resolveReload({ experience_improvement_enabled: true })
+    resolveReload({ manual_channel_switch: true })
     await expect(reloading).resolves.toBe(false)
-    expect(apiMocks.setRecordingConsent).not.toHaveBeenCalled()
 
     // Now PUT finishes and confirms false.
-    resolvePut({ experience_improvement_enabled: false })
+    resolvePut({ manual_channel_switch: false })
     await revoking
-    expect(store.experienceImprovementEnabled).toBe(false)
-    expect(apiMocks.setRecordingConsent).toHaveBeenCalledWith(false)
+    expect(store.manualChannelSwitch).toBe(false)
   })
 
-  it('ignores an out-of-order older write superseded by a newer consent revocation', async () => {
+  it('ignores an out-of-order older write superseded by a newer write and rereads multi-field topic', async () => {
     const store = usePreferenceStore()
-    let resolveEnable!: (value: { experience_improvement_enabled: boolean }) => void
-    let resolveDisable!: (value: { experience_improvement_enabled: boolean }) => void
+    let resolveEnable!: (value: { manual_channel_switch: boolean }) => void
+    let resolveDisable!: (value: { manual_channel_switch: boolean }) => void
     apiMocks.updatePreferences
       .mockReturnValueOnce(
         new Promise((resolve) => {
@@ -377,26 +348,25 @@ describe('usePreferenceStore', () => {
           resolveDisable = resolve
         })
       )
+    apiMocks.getPreferences.mockResolvedValueOnce({ manual_channel_switch: false })
 
-    const enable = store.setExperienceImprovementEnabled(true)
-    const disable = store.setExperienceImprovementEnabled(false)
+    const enable = store.setManualChannelSwitch(true)
+    const disable = store.setManualChannelSwitch(false)
 
-    resolveDisable({ experience_improvement_enabled: false })
+    resolveDisable({ manual_channel_switch: false })
     await disable
-    expect(store.experienceImprovementEnabled).toBe(false)
-    apiMocks.setRecordingConsent.mockClear()
+    expect(store.manualChannelSwitch).toBe(false)
 
-    resolveEnable({ experience_improvement_enabled: true })
+    resolveEnable({ manual_channel_switch: true })
     await enable
-    expect(store.experienceImprovementEnabled).toBe(false)
-    expect(apiMocks.setRecordingConsent).not.toHaveBeenCalled()
+    expect(store.manualChannelSwitch).toBe(false)
   })
 
   it('drops a read started while an older superseded write was still in flight', async () => {
     const store = usePreferenceStore()
-    let resolveEnable!: (value: { experience_improvement_enabled: boolean }) => void
-    let resolveDisable!: (value: { experience_improvement_enabled: boolean }) => void
-    let resolveRead!: (value: { experience_improvement_enabled: boolean }) => void
+    let resolveEnable!: (value: { manual_channel_switch: boolean }) => void
+    let resolveDisable!: (value: { manual_channel_switch: boolean }) => void
+    let resolveRead!: (value: { manual_channel_switch: boolean }) => void
     apiMocks.updatePreferences
       .mockReturnValueOnce(
         new Promise((resolve) => {
@@ -408,33 +378,33 @@ describe('usePreferenceStore', () => {
           resolveDisable = resolve
         })
       )
-    apiMocks.getPreferences.mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveRead = resolve
-      })
-    )
+    apiMocks.getPreferences
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveRead = resolve
+        })
+      )
+      .mockResolvedValueOnce({ manual_channel_switch: false })
 
-    const enable = store.setExperienceImprovementEnabled(true)
-    const disable = store.setExperienceImprovementEnabled(false)
-    resolveDisable({ experience_improvement_enabled: false })
+    const enable = store.setManualChannelSwitch(true)
+    const disable = store.setManualChannelSwitch(false)
+    resolveDisable({ manual_channel_switch: false })
     await disable
-    apiMocks.setRecordingConsent.mockClear()
 
     // Start a read while the older enable write is still in flight.
-    const reading = store.reloadPreferenceTopic('capture')
+    const reading = store.reloadPreferenceTopic('model')
     // Older write completes and exits early; it must still invalidate `reading`.
-    resolveEnable({ experience_improvement_enabled: true })
+    resolveEnable({ manual_channel_switch: true })
     await enable
 
-    resolveRead({ experience_improvement_enabled: true })
+    resolveRead({ manual_channel_switch: true })
     await expect(reading).resolves.toBe(false)
-    expect(store.experienceImprovementEnabled).toBe(false)
-    expect(apiMocks.setRecordingConsent).not.toHaveBeenCalled()
+    expect(store.manualChannelSwitch).toBe(false)
   })
 
   it('recovers authoritative state once overlapping writes finish after the latest write fails', async () => {
     const store = usePreferenceStore()
-    let resolveFirst!: (value: { experience_improvement_enabled: boolean }) => void
+    let resolveFirst!: (value: { manual_channel_switch: boolean }) => void
     let rejectSecond!: (reason?: unknown) => void
     apiMocks.updatePreferences
       .mockReturnValueOnce(
@@ -447,21 +417,20 @@ describe('usePreferenceStore', () => {
           rejectSecond = reject
         })
       )
-    apiMocks.getPreferences.mockResolvedValueOnce({ experience_improvement_enabled: true })
+    apiMocks.getPreferences.mockResolvedValueOnce({ manual_channel_switch: true })
 
-    const first = store.setExperienceImprovementEnabled(true)
-    const second = store.setExperienceImprovementEnabled(false)
+    const first = store.setManualChannelSwitch(true)
+    const second = store.setManualChannelSwitch(false)
 
     rejectSecond(new Error('network'))
     await expect(second).rejects.toThrow('network')
     // First write is still in flight, so recovery reload waits until it settles.
     expect(apiMocks.getPreferences).not.toHaveBeenCalled()
 
-    resolveFirst({ experience_improvement_enabled: true })
+    resolveFirst({ manual_channel_switch: true })
     await first
-    expect(apiMocks.getPreferences).toHaveBeenCalledWith('capture')
-    expect(store.experienceImprovementEnabled).toBe(true)
-    expect(apiMocks.setRecordingConsent).toHaveBeenLastCalledWith(true)
+    expect(apiMocks.getPreferences).toHaveBeenCalledWith('model')
+    expect(store.manualChannelSwitch).toBe(true)
   })
 
   describe('memory model', () => {
@@ -473,7 +442,6 @@ describe('usePreferenceStore', () => {
         memory_model: 'claude-opus-5-5',
         memory_default_model: 'grok-5',
         memory_retry_at: '2026-12-01T10:30:00Z',
-        experience_improvement_enabled: false,
         manual_channel_switch: false,
       })
       await expect(store.loadServerPreferences()).resolves.toBe(true)

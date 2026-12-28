@@ -620,7 +620,7 @@ func TestObserveFlushErrorPropagatesToControllerAndSSE(t *testing.T) {
 		rcErr = http.NewResponseController(w).Flush()
 	})
 	streamMux.HandleFunc("GET /sse-flush-err", func(w http.ResponseWriter, r *http.Request) {
-		sse := httpkit.StartSSE(r.Context(), w, clk)
+		sse := httpkit.StartSSE(r.Context(), w)
 		sseFrameErr = sse.Frame([]byte("data: hi\n\n"))
 		sseCtxErr = context.Cause(sse.Context())
 	})
