@@ -1,5 +1,6 @@
 package com.mochy.android.domain.chat
 
+import com.mochy.android.domain.workspace.StreamEnvironmentFocus
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
@@ -28,6 +29,8 @@ data class AGUIStreamState(
     val streamResetRequested: Boolean = false,
     val compacting: Boolean = false,
     val compactionSummary: String? = null,
+    val latestEnvironmentFocus: StreamEnvironmentFocus? = null,
+    val latestEnvironmentFocusKey: String? = null,
 )
 
 /**

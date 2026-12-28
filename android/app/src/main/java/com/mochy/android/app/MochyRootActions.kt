@@ -83,7 +83,9 @@ internal fun buildChatHostActions(
         val resolvedName = fileName?.takeIf { it.isNotBlank() }
             ?: remoteEntry?.name?.takeIf { it.isNotBlank() }
             ?: path.substringAfterLast('/').ifBlank { path }
-        val activeEnvId = container.draftStore.state.value.selectedEnvironmentId?.takeIf { it.isNotBlank() }
+        val branchEnv = container.sessionPanelStore.state.value.branchEnvironment
+        val activeEnvId = (branchEnv?.focusMachineId ?: branchEnv?.focusWorldId)?.takeIf { it.isNotBlank() }
+            ?: container.draftStore.state.value.selectedEnvironmentId?.takeIf { it.isNotBlank() }
             ?: container.environmentsStore.state.value.selectedEnvironmentId?.takeIf { it.isNotBlank() }
         val isDirectAttachment = MediaPathRules.isDirectHttpUrl(path) || MediaPathRules.isApiPath(path)
         val isAttachmentSource = isDirectAttachment || (remoteEntry == null && MediaPathRules.isStorageKey(path))

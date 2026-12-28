@@ -33,6 +33,7 @@ import com.mochy.android.stores.TerminalSessionStore
 import com.mochy.android.transport.TransportConfig
 import com.mochy.android.transport.api.ActivityStreamClient
 import com.mochy.android.transport.api.AgentCatalogClient
+import com.mochy.android.transport.api.BranchEnvironmentClient
 import com.mochy.android.transport.api.CapabilitiesClient
 import com.mochy.android.transport.api.ChatAttachmentClient
 import com.mochy.android.transport.api.ChatBranchClient
@@ -122,6 +123,7 @@ class AppContainer(
     private val activityStreamClient = ActivityStreamClient(httpClient, sseClient)
     private val chatBranchClient = ChatBranchClient(httpClient, sseClient)
     private val conversationTreeClient = ConversationTreeClient(httpClient)
+    private val branchEnvironmentClient = BranchEnvironmentClient(httpClient)
     private val sessionResourcesClient = SessionResourcesClient(httpClient)
     private val agentCatalogClient = AgentCatalogClient(httpClient)
     private val cloudSpaceClient = CloudSpaceClient(httpClient)
@@ -184,6 +186,7 @@ class AppContainer(
         resourcesClient = sessionResourcesClient,
         treeClient = conversationTreeClient,
         dispatcher = dispatcher,
+        branchEnvClient = branchEnvironmentClient,
     )
     val agentCatalogStore: AgentCatalogStore = AgentCatalogStore(agentCatalogClient, dispatcher)
     val cloudSpaceStore: CloudSpaceStore = CloudSpaceStore(cloudSpaceClient, dispatcher)

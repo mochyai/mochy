@@ -48,6 +48,7 @@ internal fun ComposerOverlayHost(
     maxImages: Int,
     remainingImages: Int,
     routePlan: ModelRoutePlan?,
+    focusedEnvironmentId: String? = draft.selectedEnvironmentId,
     environmentLocked: Boolean,
     pairingEnabled: Boolean,
     cloudSpaceEnabled: Boolean,
@@ -109,7 +110,7 @@ internal fun ComposerOverlayHost(
 
         ActiveComposerSheet.ENVIRONMENT -> ComposerEnvironmentControl(
             visible = activeSheet == ActiveComposerSheet.ENVIRONMENT,
-            selectedEnvironmentId = draft.selectedEnvironmentId,
+            selectedEnvironmentId = focusedEnvironmentId,
             sandboxes = sandboxes,
             pairedMachines = pairedMachines,
             environmentLocked = environmentLocked,

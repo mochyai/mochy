@@ -1,5 +1,6 @@
 package com.mochy.android.domain.chat
 
+import com.mochy.android.domain.workspace.StreamEnvironmentFocus
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -25,6 +26,7 @@ internal object AGUIStreamCustomHandler {
             "remnant" -> applyRemnant(state, event.value, event.timestampMs)
             "replay_end" -> state.copy(replayHoldActive = false)
             "reasoning_duration" -> applyReasoningDuration(state, event.value)
+            "machine_mount" -> applyMachineMount(state, event.value, event.timestampMs)
             "mochy.stream_reset" -> state.copy(streamResetRequested = true, replayHoldActive = false)
             else -> state
         }
@@ -289,6 +291,14 @@ internal object AGUIStreamCustomHandler {
             )
         }
         return state.copy(messages = updated)
+    }
+
+    private fun applyMachineMount(state: AGUIStreamState, value: JsonElement, timestampMs: Long): AGUIStreamState {
+        val mid = (value as? JsonObject)?.str("machine_id")?.trim()?.takeIf { it.isNotEmpty() } ?: return state
+        return state.copy(
+            latestEnvironmentFocus = StreamEnvironmentFocus.Machine(mid),
+            latestEnvironmentFocusKey = "mount:$timestampMs:$mid",
+        )
     }
 
     private fun recomputeWaitingPhase(

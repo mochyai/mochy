@@ -17,6 +17,7 @@ import com.mochy.android.domain.session.DisplayPreferences
 import com.mochy.android.domain.session.WorkMode
 import com.mochy.android.features.chat.header.ChatHeaderIslands
 import com.mochy.android.features.chat.header.ChatHeaderNotice
+import com.mochy.android.features.chat.panel.SessionEnvironmentCallbacks
 import com.mochy.android.shared.feedback.LocalTactileEngine
 import com.mochy.android.shared.feedback.TactileBoundary
 import com.mochy.android.stores.AgentCatalogUiState
@@ -96,17 +97,15 @@ internal fun BoxScope.ChatAdaptiveHeaderSlot(
         isEnvLocked = lockEnv,
         focusEnvName = headerMeta.focusEnvName,
         mountInfo = headerMeta.mountInfo,
-        onTogglePanel = if (hasConversation && !treeOrBranchId.isNullOrBlank()) {
-            {
-                if (isPanelOpen) {
-                    sessionPanelStore.dismiss()
-                } else {
-                    val bId = chatState.branchId ?: treeOrBranchId
-                    sessionPanelStore.openAsync(treeId = treeOrBranchId, branchId = bId)
-                }
+        onTogglePanel = {
+            if (isPanelOpen) {
+                sessionPanelStore.dismiss()
+            } else if (!treeOrBranchId.isNullOrBlank()) {
+                val bId = chatState.branchId ?: treeOrBranchId
+                sessionPanelStore.openAsync(treeId = treeOrBranchId, branchId = bId)
+            } else {
+                sessionPanelStore.openDraftPanel()
             }
-        } else {
-            null
         },
         isShareSelectionActive = isShareSelectionActive,
         onToggleShareSelection = onToggleShareSelection,
@@ -254,8 +253,28 @@ internal fun ChatScreenOverlaysHost(
         envState = envState,
         lockEnv = lockEnv,
         defaultImageModelId = prefsState.serverSynced.defaultImageModel.takeIf { it.isNotBlank() },
-        onSelectEnvironment = { envId -> draftStore.setEnvironment(envId) },
-        onToggleEnvironmentLock = onLockEnvChange,
+        envCallbacks = SessionEnvironmentCallbacks(
+            onMountMachine = { mid, online ->
+                sessionPanelStore.mountMachine(chatState.branchId, mid, online, envState.sandboxes.isNotEmpty(), lockEnv)
+            },
+            onUnmountMachine = { mid ->
+                val onlineIds = envState.pairedMachines.filter { it.online }.mapTo(HashSet()) { it.id }
+                sessionPanelStore.unmountMachine(chatState.branchId, mid, onlineIds, lockEnv)
+            },
+            onMountWorld = { world ->
+                sessionPanelStore.mountWorld(chatState.branchId, world, envState.sandboxes.isNotEmpty(), lockEnv)
+            },
+            onUnmountWorld = { wid ->
+                val onlineIds = envState.pairedMachines.filter { it.online }.mapTo(HashSet()) { it.id }
+                sessionPanelStore.unmountWorld(chatState.branchId, wid, onlineIds, lockEnv)
+            },
+            onFocusTarget = { target -> sessionPanelStore.switchFocus(chatState.branchId, target, lockEnv) },
+            onToggleEnvironmentLock = { locked ->
+                val bid = chatState.branchId
+                if (!bid.isNullOrBlank()) sessionPanelStore.setBranchEnvLocked(bid, locked)
+                onLockEnvChange(locked)
+            },
+        ),
         onUpdateSelection = { sel -> scope.launch { chatSessionStore.updateBranchAgentSelection(sel) } },
         onSelectDefaultImageModel = { modelId -> preferencesStore.updateDefaultImageModel(modelId) },
         onRequestForkBranch = { branchId ->

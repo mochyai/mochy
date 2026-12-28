@@ -9,10 +9,14 @@ import com.mochy.android.domain.session.SkillDescriptor
 import com.mochy.android.domain.session.ToolCapabilityDescriptor
 import com.mochy.android.domain.session.WorkMode
 import com.mochy.android.domain.session.resolveEffectiveAgentSelection
+import com.mochy.android.domain.workspace.BranchEnvironmentState
+import com.mochy.android.domain.workspace.BranchFocusTarget
+import com.mochy.android.domain.workspace.BranchWorldMount
 import com.mochy.android.domain.workspace.PairedMachine
 import com.mochy.android.domain.workspace.SandboxEnvironment
 import com.mochy.android.stores.AgentCatalogUiState
 import com.mochy.android.stores.DraftUiState
+import com.mochy.android.stores.SessionPanelUiState
 import com.mochy.android.stores.state.ChatSessionUiState
 import com.mochy.android.stores.state.EnvironmentsUiState
 import java.util.Locale
@@ -41,11 +45,22 @@ enum class SessionPanelSection(
  * lock state, tool capabilities, skills, default image model, and branch path token usage.
  */
 @Immutable
+data class SessionEnvironmentCallbacks(
+    val onMountMachine: (machineId: String, online: Boolean) -> Unit = { _, _ -> },
+    val onUnmountMachine: (String) -> Unit = {},
+    val onMountWorld: (BranchWorldMount) -> Unit = {},
+    val onUnmountWorld: (String) -> Unit = {},
+    val onFocusTarget: (BranchFocusTarget) -> Unit = {},
+    val onToggleEnvironmentLock: (Boolean) -> Unit = {},
+)
+
+@Immutable
 data class SessionPanelConfig(
     val workMode: WorkMode = WorkMode.AGENT,
     val sandboxes: List<SandboxEnvironment> = emptyList(),
     val pairedMachines: List<PairedMachine> = emptyList(),
-    val selectedEnvironmentId: String? = null,
+    val branchEnv: BranchEnvironmentState = BranchEnvironmentState(),
+    val hasSandbox: Boolean = false,
     val isEnvironmentLocked: Boolean = false,
     val pairingEnabled: Boolean = true,
     val isEnvironmentBusy: Boolean = false,
@@ -79,6 +94,7 @@ internal fun buildSessionPanelConfig(
     workMode: WorkMode,
     lockEnv: Boolean,
     defaultImageModelId: String?,
+    panelState: SessionPanelUiState = SessionPanelUiState(),
 ): SessionPanelConfig {
     val resolved = resolveEffectiveAgentSelection(
         selectedAgentId = draftState.selectedAgentId,
@@ -101,14 +117,19 @@ internal fun buildSessionPanelConfig(
         isStreaming = chatState.isStreaming,
         contextWindowOverride = activeModel?.contextWindow?.takeIf { it > 0 },
     )
+    val onlineIds = envState.pairedMachines.filter { it.online }.mapTo(HashSet()) { it.id }
+    val effectiveEnv = panelState.effectiveEnvironment(chatState.branchId, lockEnv, onlineIds)
+    val effectiveLocked = if (!chatState.branchId.isNullOrBlank()) effectiveEnv.envLocked else lockEnv
+    val hasSandbox = envState.sandboxes.isNotEmpty() || panelState.defaultSandboxAvailable
     return SessionPanelConfig(
         workMode = workMode,
         sandboxes = envState.sandboxes,
         pairedMachines = envState.pairedMachines,
-        selectedEnvironmentId = draftState.selectedEnvironmentId ?: envState.selectedEnvironmentId,
-        isEnvironmentLocked = lockEnv,
-        isEnvironmentBusy = envState.isLoading,
-        environmentError = envState.errorMessage,
+        branchEnv = effectiveEnv,
+        hasSandbox = hasSandbox,
+        isEnvironmentLocked = effectiveLocked,
+        isEnvironmentBusy = panelState.isEnvironmentMutating || envState.isLoading,
+        environmentError = panelState.environmentErrorMessage ?: envState.errorMessage,
         toolCapabilities = catalogState.toolCapabilities,
         skills = catalogState.skills,
         models = catalogState.models,

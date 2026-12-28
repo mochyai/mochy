@@ -138,7 +138,8 @@ internal fun SessionPanelTilesOverview(
     val (envLabel, envLamp) = resolveEnvironmentTileSummary(
         sandboxes = config.sandboxes,
         pairedMachines = config.pairedMachines,
-        selectedEnvironmentId = config.selectedEnvironmentId,
+        branchEnv = config.branchEnv,
+        hasSandbox = config.hasSandbox,
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -147,7 +148,7 @@ internal fun SessionPanelTilesOverview(
                 label = "环境",
                 value = envLabel,
                 icon = MochyIconName.Laptop,
-                isLit = !config.selectedEnvironmentId.isNullOrBlank(),
+                isLit = config.branchEnv.focusMachineId != null || config.branchEnv.focusWorldId != null,
                 lampState = envLamp,
                 enabled = isAgentMode,
                 onClick = { onSelectSection(SessionPanelSection.Environment) },

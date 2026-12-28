@@ -134,6 +134,13 @@ fun ChatScreen(
         previousRunPhase = next
     }
 
+    LaunchedEffect(panelState.isOpen) { if (panelState.isOpen) environmentsStore.refreshCatalog() }
+    val onlineIds = remember(envState.pairedMachines) { envState.pairedMachines.filter { it.online }.mapTo(HashSet()) { it.id } }
+    val effectiveEnv = remember(panelState, chatState.branchId, lockEnv, onlineIds) {
+        panelState.effectiveEnvironment(chatState.branchId, lockEnv, onlineIds)
+    }
+    val focusedEnvId = effectiveEnv.focusMachineId ?: effectiveEnv.focusWorldId
+    val effectiveLockEnv = if (!chatState.branchId.isNullOrBlank()) effectiveEnv.envLocked else lockEnv
     val toolOutputsByCallId = remember(chatState.messages) { buildToolOutputsByCallId(chatState.messages) }
     val headerMeta = remember(chatState, panelState, draftState, catalogState, envState, workMode, lockEnv) {
         deriveChatHeaderMeta(chatState, panelState, draftState, catalogState, envState, workMode, lockEnv)
@@ -254,7 +261,8 @@ fun ChatScreen(
                                 envState = envState,
                                 capabilities = capState.capabilities,
                                 workMode = workMode,
-                                lockEnv = lockEnv,
+                                lockEnv = effectiveLockEnv,
+                                focusedEnvironmentId = focusedEnvId,
                                 focusRequester = focusRequester,
                                 activeComposerSheet = activeComposerSheet,
                                 onActiveComposerSheetChange = { activeComposerSheet = it },
@@ -292,7 +300,7 @@ fun ChatScreen(
                 isMapOpen = isMapOpen,
                 isMapLoading = mapState.isLoading,
                 isPanelOpen = panelState.isOpen,
-                lockEnv = lockEnv,
+                lockEnv = effectiveLockEnv,
                 isRegularShell = metrics.isRegularShell,
                 isSidebarCollapsed = isSidebarCollapsed,
                 onToggleSidebar = onToggleSidebar,
@@ -352,9 +360,11 @@ fun ChatScreen(
                 envState = envState,
                 capabilities = capState.capabilities,
                 workMode = workMode,
-                lockEnv = lockEnv,
+                lockEnv = effectiveLockEnv,
+                focusedEnvironmentId = focusedEnvId,
                 chatSessionStore = chatSessionStore,
                 draftStore = draftStore,
+                sessionPanelStore = sessionPanelStore,
                 agentCatalogStore = agentCatalogStore,
                 hostActions = hostActions,
                 onWorkModeChange = { nextMode ->
@@ -367,7 +377,11 @@ fun ChatScreen(
                         agentCatalogStore = agentCatalogStore,
                     )
                 },
-                onLockEnvChange = { draftStore.setLockEnv(it) },
+                onLockEnvChange = { locked ->
+                    val bid = chatState.branchId
+                    if (!bid.isNullOrBlank()) sessionPanelStore.setBranchEnvLocked(bid, locked)
+                    draftStore.setLockEnv(locked)
+                },
                 onDismiss = { activeComposerSheet = ActiveComposerSheet.NONE },
             )
 

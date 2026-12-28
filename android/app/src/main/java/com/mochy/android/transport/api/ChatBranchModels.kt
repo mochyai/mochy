@@ -9,6 +9,7 @@ import com.mochy.android.domain.chat.ImageGenParams
 import com.mochy.android.domain.chat.MessagePart
 import com.mochy.android.domain.chat.PendingQuestion
 import com.mochy.android.domain.chat.QueuedDeliveryMode
+import com.mochy.android.domain.workspace.InitialBranchEnvironment
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -31,6 +32,7 @@ data class SendTurnRequest(
     val clientId: String? = null,
     val agent: AgentSelectionPayload? = null,
     val mount: String? = null,
+    val environment: InitialBranchEnvironment? = null,
     val queue: Boolean = false,
     val deliver: QueuedDeliveryMode? = null,
     val rejectBusy: Boolean = false,
@@ -80,12 +82,28 @@ internal data class SendBranchBodyWire(
 )
 
 @Serializable
+internal data class InitialBranchFocusWire(
+    val kind: String,
+    @SerialName("machine_id") val machineId: String? = null,
+    @SerialName("world_id") val worldId: String? = null,
+)
+
+@Serializable
+internal data class InitialBranchEnvironmentWire(
+    @SerialName("machine_ids") val machineIds: List<String>? = null,
+    @SerialName("world_ids") val worldIds: List<String>? = null,
+    @SerialName("unmounted_machine_ids") val unmountedMachineIds: List<String>? = null,
+    val focus: InitialBranchFocusWire? = null,
+)
+
+@Serializable
 internal data class NewTreeBodyWire(
     val key: String,
     val message: OutboundMessageWire,
     @SerialName("client_id") val clientId: String? = null,
     val agent: AgentSelectionWire? = null,
     val mount: String? = null,
+    val environment: InitialBranchEnvironmentWire? = null,
     @SerialName("env_policy") val envPolicy: String? = null,
     @SerialName("lock_env") val lockEnv: Boolean? = null,
 )

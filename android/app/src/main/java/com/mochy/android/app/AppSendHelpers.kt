@@ -16,6 +16,7 @@ import com.mochy.android.domain.chat.resolveOutboundImageSource
 import com.mochy.android.domain.session.BranchAgentSelection
 import com.mochy.android.domain.session.WorkMode
 import com.mochy.android.domain.session.resolveEffectiveAgentSelection
+import com.mochy.android.domain.workspace.InitialBranchEnvironment
 import com.mochy.android.features.chat.composer.COMPOSER_MAX_DRAFT_IMAGES
 import com.mochy.android.shared.media.readAttachmentBytes
 import com.mochy.android.stores.AgentCatalogUiState
@@ -231,6 +232,7 @@ internal data class LogicalSubmitFingerprint(
     val parts: List<MessagePart>,
     val agent: AgentSelectionPayload,
     val mountId: String?,
+    val initialEnvironment: InitialBranchEnvironment? = null,
     val enqueue: Boolean,
     val deliver: QueuedDeliveryMode?,
     val lockEnv: Boolean,

@@ -52,6 +52,20 @@ internal class AppContainerWiring(
         observeDisplayPreferences()
         observeRecentConversationsForShortcuts()
         observeLiveRunAndForegroundBranch()
+        observeLiveEnvironmentFocus()
+    }
+
+    private fun observeLiveEnvironmentFocus() {
+        scope.launch {
+            container.chatSessionStore.state
+                .map { Triple(it.branchId, it.aguiState.latestEnvironmentFocus, it.aguiState.latestEnvironmentFocusKey) }
+                .distinctUntilChanged()
+                .collect { (branchId, focus, _) ->
+                    if (!branchId.isNullOrBlank() && focus != null) {
+                        container.sessionPanelStore.applyStreamEnvironmentFocus(branchId, focus)
+                    }
+                }
+        }
     }
 
     private fun observeEnvironmentSelectionForOverlays() {
@@ -251,6 +265,8 @@ internal class AppContainerWiring(
         container.capabilitiesStore.refreshAsync()
         container.conversationListStore.startActivityStream()
         container.agentCatalogStore.refreshCatalog()
+        container.environmentsStore.refreshCatalog()
+        container.sessionPanelStore.loadDefaultEnvironmentAsync()
         container.preferencesStore.syncFromServerAsync()
 
         val replayed = replayPendingDeepLinkIfReady(container.capabilitiesStore.state.value.capabilities)

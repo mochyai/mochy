@@ -10,6 +10,7 @@ import com.mochy.android.domain.chat.QueuedDeliveryMode
 import com.mochy.android.domain.chat.QueuedTurn
 import com.mochy.android.domain.chat.RunPhase
 import com.mochy.android.domain.session.BranchAgentSelection
+import com.mochy.android.domain.workspace.InitialBranchEnvironment
 import com.mochy.android.stores.chat.ChatInboxReconciler
 import com.mochy.android.stores.chat.ChatSendAttemptTracker
 import com.mochy.android.stores.state.BranchSelectionSyncCoordinator
@@ -187,19 +188,19 @@ class ChatSessionStore(
 
     suspend fun sendMessage(
         content: String, parts: List<MessagePart> = emptyList(), agent: AgentSelectionPayload? = null,
-        mount: String? = null, queue: Boolean = false, deliver: QueuedDeliveryMode? = null,
-        envPolicy: String? = null, lockEnv: Boolean? = null, idempotencyKey: String = "run_${UUID.randomUUID()}",
-        authSnapshot: AuthSnapshot? = null,
+        mount: String? = null, environment: InitialBranchEnvironment? = null, queue: Boolean = false,
+        deliver: QueuedDeliveryMode? = null, envPolicy: String? = null, lockEnv: Boolean? = null,
+        idempotencyKey: String = "run_${UUID.randomUUID()}", authSnapshot: AuthSnapshot? = null,
     ): AdmittedRunResult? = (sendMessageWithOutcome(
-        content, parts, agent, mount, queue, deliver, envPolicy, lockEnv, idempotencyKey, authSnapshot = authSnapshot,
+        content, parts, agent, mount, environment, queue, deliver, envPolicy, lockEnv, idempotencyKey, authSnapshot = authSnapshot,
     ) as? RunAdmissionOutcome.Accepted)?.result
 
     suspend fun sendMessageWithOutcome(
         content: String, parts: List<MessagePart> = emptyList(), agent: AgentSelectionPayload? = null,
-        mount: String? = null, queue: Boolean = false, deliver: QueuedDeliveryMode? = null,
-        envPolicy: String? = null, lockEnv: Boolean? = null, idempotencyKey: String = "run_${UUID.randomUUID()}",
-        shouldDispatch: () -> Boolean = { true }, expectedBranch: BranchTargetPin? = null,
-        authSnapshot: AuthSnapshot? = null,
+        mount: String? = null, environment: InitialBranchEnvironment? = null, queue: Boolean = false,
+        deliver: QueuedDeliveryMode? = null, envPolicy: String? = null, lockEnv: Boolean? = null,
+        idempotencyKey: String = "run_${UUID.randomUUID()}", shouldDispatch: () -> Boolean = { true },
+        expectedBranch: BranchTargetPin? = null, authSnapshot: AuthSnapshot? = null,
     ): RunAdmissionOutcome {
         if (!shouldDispatch() || (expectedBranch != null && !isBranchTargetCurrent(expectedBranch))) {
             recordSendSettled(); return RunAdmissionOutcome.Aborted
@@ -212,7 +213,7 @@ class ChatSessionStore(
         }
         val attemptId = acquireSendAttempt(branchKey, queue, idempotencyKey)
             ?: run { recordSendSettled(); return RunAdmissionOutcome.Duplicate }
-        val req = SendTurnRequest(idempotencyKey, content, parts, localClientId, agent, mount, queue, deliver, false, envPolicy, lockEnv)
+        val req = SendTurnRequest(idempotencyKey, content, parts, localClientId, agent, mount, environment, queue, deliver, false, envPolicy, lockEnv)
         val optimisticId = if (!queue && (parts.isNotEmpty() || content.isNotEmpty())) "local-${UUID.randomUUID()}" else null
         try {
             if (!shouldDispatch() || (expectedBranch != null && !isBranchTargetCurrent(expectedBranch))) {
@@ -256,7 +257,7 @@ class ChatSessionStore(
         authSnapshot: AuthSnapshot? = null,
     ): AdmittedRunResult? = _state.value.branchId?.let { branchId ->
         branchOps.executeAdmission(branchGeneration.get()) {
-            chatClient.sendNow(branchId, SendTurnRequest(idempotencyKey, content, parts, localClientId, agent, mount), authSnapshot)
+            chatClient.sendNow(branchId, SendTurnRequest(idempotencyKey, content, parts, localClientId, agent, mount, null), authSnapshot)
         }
     }
 

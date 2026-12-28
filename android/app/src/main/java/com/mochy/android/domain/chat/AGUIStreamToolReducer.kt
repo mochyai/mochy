@@ -1,5 +1,6 @@
 package com.mochy.android.domain.chat
 
+import com.mochy.android.domain.workspace.parseEnvironmentToolFocus
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 
@@ -62,11 +63,13 @@ internal object AGUIStreamToolReducer {
         val payloadError = extractJsonErrorField(event.content)
         val failed = event.isError || payloadError != null
         val nextStatus = if (failed) ToolCallStatus.FAILED else ToolCallStatus.SUCCEEDED
+        var resolvedToolName: String? = null
         val updated = state.messages.map { msg ->
             val hasMatchingCall = msg.parts.any { it is MessagePart.ToolUse && it.toolCallId == event.toolCallId }
             if (!hasMatchingCall) return@map msg
             val updatedParts = msg.parts.map { part ->
                 if (part is MessagePart.ToolUse && part.toolCallId == event.toolCallId) {
+                    resolvedToolName = part.toolName
                     part.copy(
                         status = nextStatus,
                         argsComplete = true,
@@ -84,7 +87,16 @@ internal object AGUIStreamToolReducer {
                 )
             msg.copy(parts = updatedParts)
         }
-        return state.copy(messages = updated)
+        val parsedFocus = if (!failed && resolvedToolName != null) {
+            parseEnvironmentToolFocus(resolvedToolName!!, event.content)
+        } else {
+            null
+        }
+        return state.copy(
+            messages = updated,
+            latestEnvironmentFocus = parsedFocus ?: state.latestEnvironmentFocus,
+            latestEnvironmentFocusKey = if (parsedFocus != null) "tool:${event.toolCallId}" else state.latestEnvironmentFocusKey,
+        )
     }
 
     private fun extractJsonErrorField(raw: String): String? {

@@ -66,13 +66,15 @@ internal class AppSendBridge(private val container: AppContainer) {
         val nonImageFiles = selectedAttachments.filterNot { it.isImage }
         val parts = buildOutboundParts(content, selectedAttachments)
         val selection = buildAgentSelectionPayload(workMode)
-        val mountId = draft.selectedEnvironmentId?.takeIf { it.isNotBlank() }
         val deliverMode = if (enqueue) QueuedDeliveryMode.RUN_END else null
         val existingBranchId = pinned.targetPin.branchId
+        val onlineIds = container.environmentsStore.state.value.pairedMachines.filter { it.online }.mapTo(HashSet()) { it.id }
+        val initialEnv = if (existingBranchId == null) container.sessionPanelStore.buildInitialEnvironmentForNewTree(lockEnv, onlineIds) else null
+        val mountId: String? = null
         val newDraftIdentity = if (existingBranchId == null) "${pinned.targetPin.newDraftEpoch}:${snapshot.slotInstanceId}" else null
         val fingerprint = LogicalSubmitFingerprint(
             pinned.scope, pinned.authEpoch, pinned.targetPin.branchKey, workMode,
-            content, parts, selection, mountId, enqueue, deliverMode, lockEnv, newDraftIdentity,
+            content, parts, selection, mountId, initialEnv, enqueue, deliverMode, lockEnv, newDraftIdentity,
         )
         val acquired = submitKeyTracker.acquire(fingerprint)
         val sendEpoch = accountScopeEpoch.get()
@@ -95,6 +97,9 @@ internal class AppSendBridge(private val container: AppContainer) {
                 if (snapshot.branchKey == NEW_CONVERSATION_DRAFT_KEY) container.draftStore.recoverDetachedNewDraftIfNeeded(pinned.slotHandle)
             }
             try {
+                if (existingBranchId != null) {
+                    container.sessionPanelStore.awaitPendingEnvironmentMutation()
+                }
                 if (!isDispatchCurrent(pinned)) {
                     if (isSendCurrent(pinned, sendEpoch)) {
                         if (preCachedFiles) container.chatSessionStore.clearQueuedFileAttachments(acquired.idemKey)
@@ -105,7 +110,7 @@ internal class AppSendBridge(private val container: AppContainer) {
                     return@launch
                 }
                 val outcome = container.chatSessionStore.sendMessageWithOutcome(
-                    content = content, parts = parts, agent = selection, mount = mountId,
+                    content = content, parts = parts, agent = selection, mount = mountId, environment = initialEnv,
                     queue = enqueue, deliver = deliverMode, lockEnv = if (lockEnv) true else null,
                     idempotencyKey = acquired.idemKey, shouldDispatch = { isDispatchCurrent(pinned) },
                     expectedBranch = pinned.targetPin, authSnapshot = pinned.authSnapshot,
@@ -150,6 +155,11 @@ internal class AppSendBridge(private val container: AppContainer) {
                     adoptedBranch = createdBranch?.takeIf {
                         !settlement.wasDetached && settlement.adoptedActiveSlot && outcome is RunAdmissionOutcome.Accepted
                     }
+                    if (adoptedBranch != null) {
+                        container.sessionPanelStore.commitNewTreeEnvironment(adoptedBranch!!, admittedResult.treeId, lockEnv, initialEnv)
+                    } else if (createdBranch != null && !settlement.wasDetached) {
+                        container.sessionPanelStore.resetDraftEnvironment()
+                    }
                     releaseNewDraftHandoff()
                     if (didRegister) inFlightQueuedSubmissions.remove(acquired.idemKey, inFlightEntry)
                 }
@@ -170,11 +180,10 @@ internal class AppSendBridge(private val container: AppContainer) {
     fun regenerateMessage(message: ChatMessage, workMode: WorkMode) {
         val pinned = capturePinnedAction() ?: return
         val selection = buildAgentSelectionPayload(workMode)
-        val mountId = container.draftStore.state.value.selectedEnvironmentId
         scope.launch {
             if (!isDispatchCurrent(pinned)) return@launch
             val newBranchId = container.chatSessionStore.regenerate(
-                atNo = message.seqNo.takeIf { it > 0L }, agent = selection, mount = mountId,
+                atNo = message.seqNo.takeIf { it > 0L }, agent = selection, mount = null,
                 shouldDispatch = { isDispatchCurrent(pinned) }, expectedBranch = pinned.targetPin, authSnapshot = pinned.authSnapshot,
             )
             if (!newBranchId.isNullOrBlank() && newBranchId != pinned.targetPin.branchKey &&
@@ -182,6 +191,7 @@ internal class AppSendBridge(private val container: AppContainer) {
                 activeNavBranchKey() == pinned.targetPin.branchKey
             ) {
                 container.draftStore.loadDraft(pinned.scope, newBranchId)
+                container.sessionPanelStore.loadBranchEnvironmentAsync(newBranchId)
                 container.navigationState.openConversation(newBranchId)
             }
         }
@@ -190,11 +200,10 @@ internal class AppSendBridge(private val container: AppContainer) {
     fun continueBranchRun(workMode: WorkMode, switchChannel: Boolean = false, channelId: String? = null) {
         val pinned = capturePinnedAction() ?: return
         val selection = buildAgentSelectionPayload(workMode)
-        val mountId = container.draftStore.state.value.selectedEnvironmentId
         scope.launch {
             if (!isDispatchCurrent(pinned)) return@launch
             container.chatSessionStore.continueRun(
-                agent = selection, mount = mountId, switchChannel = switchChannel,
+                agent = selection, mount = null, switchChannel = switchChannel,
                 channel = channelId?.takeIf { it.isNotBlank() }, shouldDispatch = { isDispatchCurrent(pinned) },
                 expectedBranch = pinned.targetPin, authSnapshot = pinned.authSnapshot,
             )
@@ -287,7 +296,7 @@ internal class AppSendBridge(private val container: AppContainer) {
         val resolvedTarget = resolveForkTarget(fromNodeId, fromNo, fromRoot, container.chatSessionStore.state.value.messages)
             ?: run { container.chatSessionStore.showNotice("无法识别分叉目标节点，请刷新后重试"); return false }
         val selection = buildAgentSelectionPayload(workMode)
-        val mountId = container.draftStore.state.value.selectedEnvironmentId?.takeIf { it.isNotBlank() }
+        val mountId: String? = null
         val parts = buildOutboundParts(trimmed, attachments)
         val fingerprint = ForkSubmitFingerprint(
             pinned.scope, pinned.authEpoch, pinned.targetPin.branchKey,
@@ -322,6 +331,7 @@ internal class AppSendBridge(private val container: AppContainer) {
             container.draftStore.clearPendingForkIfMatching(pinned.scope, pinned.targetPin.branchKey, expectedDraftId, expectedDraftRevision)
         } else container.draftStore.clearPendingFork()
         container.draftStore.loadDraft(pinned.scope, newBranch)
+        container.sessionPanelStore.loadBranchEnvironmentAsync(newBranch)
         container.navigationState.openConversation(newBranch)
         return true
     }
@@ -362,9 +372,7 @@ internal class AppSendBridge(private val container: AppContainer) {
     private fun capturePinnedUploadAction(): PinnedActionContext? {
         val snapshot = container.appSessionStore.currentAuthSnapshot()
         val activeScope = snapshot.scope ?: return null
-        return PinnedActionContext(
-            snapshot, activeScope, container.chatSessionStore.captureBranchTarget(), container.draftStore.captureSlotHandle(activeScope),
-        )
+        return PinnedActionContext(snapshot, activeScope, container.chatSessionStore.captureBranchTarget(), container.draftStore.captureSlotHandle(activeScope))
     }
 
     private fun capturePinnedAction(): PinnedActionContext? {
@@ -377,22 +385,11 @@ internal class AppSendBridge(private val container: AppContainer) {
         return pinned
     }
 
-    private fun activeNavBranchKey(): String =
-        container.navigationState.state.value.activeBranchId?.takeIf { it.isNotBlank() } ?: NEW_CONVERSATION_DRAFT_KEY
-
-    private fun isAuthCurrent(pinned: PinnedActionContext): Boolean =
-        container.appSessionStore.authEpoch == pinned.authEpoch && container.appSessionStore.state.value.activeScope == pinned.scope
-
-    private fun isSendCurrent(pinned: PinnedActionContext, sendEpoch: Long): Boolean =
-        isAuthCurrent(pinned) && accountScopeEpoch.get() == sendEpoch
-
-    private fun isDispatchCurrent(pinned: PinnedActionContext): Boolean =
-        isAuthCurrent(pinned) && container.chatSessionStore.isBranchTargetCurrent(pinned.targetPin) &&
-            activeNavBranchKey() == pinned.targetPin.branchKey && container.draftStore.state.value.activeBranchKey == pinned.targetPin.branchKey
-
-    private fun buildAgentSelectionPayload(workMode: WorkMode): AgentSelectionPayload = buildAgentSelectionPayload(
-        container.draftStore.state.value, container.agentCatalogStore.state.value, workMode, container.chatSessionStore.state.value.activeSelection,
-    )
+    private fun activeNavBranchKey(): String = container.navigationState.state.value.activeBranchId?.takeIf { it.isNotBlank() } ?: NEW_CONVERSATION_DRAFT_KEY
+    private fun isAuthCurrent(pinned: PinnedActionContext): Boolean = container.appSessionStore.authEpoch == pinned.authEpoch && container.appSessionStore.state.value.activeScope == pinned.scope
+    private fun isSendCurrent(pinned: PinnedActionContext, sendEpoch: Long): Boolean = isAuthCurrent(pinned) && accountScopeEpoch.get() == sendEpoch
+    private fun isDispatchCurrent(pinned: PinnedActionContext): Boolean = isAuthCurrent(pinned) && container.chatSessionStore.isBranchTargetCurrent(pinned.targetPin) && activeNavBranchKey() == pinned.targetPin.branchKey && container.draftStore.state.value.activeBranchKey == pinned.targetPin.branchKey
+    private fun buildAgentSelectionPayload(workMode: WorkMode): AgentSelectionPayload = buildAgentSelectionPayload(container.draftStore.state.value, container.agentCatalogStore.state.value, workMode, container.chatSessionStore.state.value.activeSelection)
 
     private companion object { const val TAG = "AppSendBridge" }
 }
