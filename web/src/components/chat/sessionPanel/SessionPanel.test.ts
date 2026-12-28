@@ -200,6 +200,9 @@ describe('SessionPanel tiles behavior', () => {
     expect(tile(w, '环境').text()).toContain('本机')
     await tile(w, '环境').trigger('click')
     expect(w.get('[data-mounted-env="machine:m-host"]').attributes('data-focused')).toBe('true')
+    const hostFocusBtn = w.get('[data-mounted-env="machine:m-host"] [aria-current="true"]')
+    expect(hostFocusBtn.text()).toContain('当前焦点')
+    expect(hostFocusBtn.find('svg').exists()).toBe(false)
     expect(w.text()).toContain('可预先挂载多个环境并点选当前焦点')
 
     // Mounting a second computer adds it to the session without stealing focus or mutating global default.
