@@ -74,12 +74,20 @@ const machines = useMachineStore()
 const containerStore = useContainerInspectorStore()
 const capabilities = useCapabilitiesStore()
 const lockOverride = () => Boolean(props.envLocked ?? props.isolated)
-const { isNew, envLocked, mounted, mountedWorlds, focusLabel, mountedCount, setLocked } =
-  useConversationMount(
-    () => props.conversationId,
-    lockOverride,
-    () => props.draftKey
-  )
+const {
+  isNew,
+  envLocked,
+  focusedMachine,
+  mounted,
+  mountedWorlds,
+  focusLabel,
+  mountedCount,
+  setLocked,
+} = useConversationMount(
+  () => props.conversationId,
+  lockOverride,
+  () => props.draftKey
+)
 const presetLockActive = computed(() => Boolean(props.presetLocked ?? props.presetIsolated))
 const lockBusy = ref(false)
 const lockUnavailableNotice = computed(
@@ -140,6 +148,10 @@ const envTileValue = computed(() => {
   return base
 })
 
+const tileMachine = computed(
+  () => focusedMachine.value ?? (!machines.sandbox ? mounted.value : undefined)
+)
+
 const sessionFiles = computed(() => props.files ?? [])
 const activeFileCount = computed(() => sessionFiles.value.filter((file) => !file.deleted).length)
 
@@ -150,7 +162,11 @@ const tiles = computed(() => ({
     value: envTileValue.value,
     note: envTileNote.value,
     on: !!mounted.value || mountedCount.value > 0,
-    lamp: mounted.value ? (mounted.value.online ? ('ok' as const) : ('off' as const)) : undefined,
+    lamp: tileMachine.value
+      ? tileMachine.value.online
+        ? ('ok' as const)
+        : ('off' as const)
+      : undefined,
   },
   lock: {
     icon: Lock,
@@ -271,11 +287,13 @@ watch(quickIdle, (idle) => {
 })
 
 watch(
-  [() => props.open, () => capabilities.sandboxes.length],
-  ([open, sandboxCount]) => {
+  [() => props.open, () => capabilities.sandboxes.length, () => machines.choosesMount],
+  ([open, sandboxCount, choosesMount]) => {
     if (
       open &&
       sandboxCount > 0 &&
+      !choosesMount &&
+      !machines.sandboxLocked &&
       !containerStore.containers.length &&
       !containerStore.isLoading
     ) {

@@ -111,6 +111,7 @@ const baseApiResponses: Record<string, unknown> = {
   '/api/model/settings': { manual_channel_switch: false },
   '/api/machines': { machines: [] },
   '/api/machines/host': { pairing: true, host: null },
+  '/api/environments': [],
   '/api/host-ui': { available: false },
 }
 
