@@ -77,6 +77,65 @@ func TestCloudSpaceFoldersCreateAndDelete(t *testing.T) {
 		if len(root.Files) != 0 {
 			t.Fatalf("after folder delete = %+v", root.Files)
 		}
+
+		// Unicode folders preserve Chinese characters, spaces, and punctuation.
+		for _, tc := range []struct {
+			reqPath  string
+			wantName string
+			wantPath string
+		}{
+			{"中文资料", "中文资料", "中文资料/"},
+			{"Documents/项目 2026 (一)", "项目 2026 (一)", "Documents/项目 2026 (一)/"},
+		} {
+			r := f.doJSON("u1", http.MethodPost, "/cloud-space/folders", map[string]string{"path": tc.reqPath})
+			if r.Code != http.StatusCreated {
+				t.Fatalf("create unicode folder %q = %d %s", tc.reqPath, r.Code, r.Body.String())
+			}
+			got := decodeJSON[cloudFileJSON](t, r)
+			if !got.IsDir || got.Name != tc.wantName || got.Path != tc.wantPath {
+				t.Fatalf("unicode folder %q = %+v, want name=%q path=%q", tc.reqPath, got, tc.wantName, tc.wantPath)
+			}
+		}
+
+		// Folders containing backslashes or consecutive dots inside a segment stay manageable
+		// across delete-impact, move, and delete, while traversal and foreign IDs remain rejected.
+		dotsRec := f.doJSON("u1", http.MethodPost, "/cloud-space/folders", map[string]string{"path": "2026..."})
+		if dotsRec.Code != http.StatusCreated {
+			t.Fatalf("create 2026... folder = %d %s", dotsRec.Code, dotsRec.Body.String())
+		}
+		dotsFolder := decodeJSON[cloudFileJSON](t, dotsRec)
+		bsRec := f.doJSON("u1", http.MethodPost, "/cloud-space/folders", map[string]string{"path": `资料\备份`})
+		if bsRec.Code != http.StatusCreated {
+			t.Fatalf("create backslash folder = %d %s", bsRec.Code, bsRec.Body.String())
+		}
+		bsFolder := decodeJSON[cloudFileJSON](t, bsRec)
+
+		if r := f.do("u1", http.MethodGet, "/cloud-space/folders/"+dotsFolder.ID+"/delete-impact", nil, ""); r.Code != http.StatusOK {
+			t.Fatalf("delete-impact 2026... = %d %s", r.Code, r.Body.String())
+		}
+		if r := f.doJSON("u1", http.MethodPost, "/cloud-space/folders/"+dotsFolder.ID+"/move", map[string]string{"dest_path": "2026...归档"}); r.Code != http.StatusOK {
+			t.Fatalf("move 2026... = %d %s", r.Code, r.Body.String())
+		}
+		if r := f.do("u1", http.MethodDelete, "/cloud-space/folders/"+encodeKeyID("u/u1/2026...归档/"), nil, ""); r.Code != http.StatusNoContent {
+			t.Fatalf("delete moved 2026...归档 = %d %s", r.Code, r.Body.String())
+		}
+		if r := f.do("u1", http.MethodDelete, "/cloud-space/folders/"+bsFolder.ID, nil, ""); r.Code != http.StatusNoContent {
+			t.Fatalf("delete backslash folder = %d %s", r.Code, r.Body.String())
+		}
+		if r := f.do("u1", http.MethodDelete, "/cloud-space/folders/"+encodeKeyID("u/u1/../evil/"), nil, ""); r.Code != http.StatusBadRequest {
+			t.Fatalf("traversal folder id = %d, want 400", r.Code)
+		}
+		if r := f.do("u1", http.MethodDelete, "/cloud-space/folders/"+encodeKeyID("u/u2/2026.../"), nil, ""); r.Code != http.StatusForbidden {
+			t.Fatalf("foreign folder id = %d, want 403", r.Code)
+		}
+
+		// Creating a folder under a protected prefix -> 403 protected_prefix.
+		protFixture, _ := newDirectFixture(t, db, 1<<20, 1<<20, false)
+		protRec := protFixture.doJSON("u1", http.MethodPost, "/cloud-space/folders", map[string]string{"path": ".memory/secret"})
+		protErr := decodeJSON[map[string]string](t, protRec)
+		if protRec.Code != http.StatusForbidden || protErr["error"] != "protected_prefix" {
+			t.Fatalf("protected folder = %d %v, want 403 protected_prefix", protRec.Code, protErr)
+		}
 	})
 }
 

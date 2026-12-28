@@ -1,7 +1,7 @@
 import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { uploadFileToS3 } from '@/shared/composables/useFileUpload'
-import { chatApiClient } from './base'
+import { chatApiClient, getRuntimeApiOrigin, setBaseUrl } from './base'
 import { UPLOAD_IDLE_MS, uploadToPresignedUrl, uploadViaBackendProxy } from './fileUploadApi'
 import { nativeTransport, setTransport } from './transport'
 
@@ -454,6 +454,30 @@ describe('single-entity measured upload with commit and fallback', () => {
       status: 403,
     })
     expect(urls).toEqual(['/api/files/presign-upload', 'https://storage.test/u/1/o/obj_3'])
+  })
+
+  it('resolves server-relative signed PUT URLs against runtime API origin without API auth headers', async () => {
+    const prevOrigin = getRuntimeApiOrigin()
+    chatApiClient.defaults.headers.common.Authorization = 'Bearer secret-token'
+    setBaseUrl('https://api.example.test')
+    const seen: Array<{ url?: string; auth?: unknown }> = []
+    setTransport({
+      ...nativeTransport,
+      adapter: async (config) => {
+        seen.push({ url: config.url, auth: config.headers.get('Authorization') })
+        return reply(config)
+      },
+    })
+    try {
+      await uploadToPresignedUrl('/api/signed/cloud-space/grant-1', file(), 'text/plain')
+      await uploadToPresignedUrl('https://storage.example.test/obj-1', file(), 'text/plain')
+    } finally {
+      setBaseUrl(prevOrigin)
+    }
+    expect(seen).toEqual([
+      { url: 'https://api.example.test/api/signed/cloud-space/grant-1', auth: undefined },
+      { url: 'https://storage.example.test/obj-1', auth: undefined },
+    ])
   })
 })
 

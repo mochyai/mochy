@@ -123,3 +123,85 @@ func mustPath(t *testing.T, s string) Path {
 	}
 	return p
 }
+
+func TestSpaceFilename(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"测试报告.pdf", "测试报告.pdf"},
+		{"2026 年度总结 (最终版).docx", "2026 年度总结 (最终版).docx"},
+		{"无后缀说明", "无后缀说明"},
+		{".gitignore", ".gitignore"},
+		{`C:\资料\测试报告.pdf`, "测试报告.pdf"},
+		{"../../中文/报告.md", "报告.md"},
+		{"目录/测试.txt/", "测试.txt"},
+		{"  中文 空格.txt  ", "中文 空格.txt"},
+		{"报告\x00\n\xff.txt", "报告___.txt"},
+		{"", "file"},
+		{"   ", "file"},
+		{".", "file"},
+		{"..", "file"},
+		{"///", "file"},
+	}
+	for _, tt := range tests {
+		if got := NormalizeSpaceFilename(tt.in); got != tt.want {
+			t.Errorf("NormalizeSpaceFilename(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+		if got := SpaceFilename(tt.in); got != tt.want {
+			t.Errorf("SpaceFilename(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+		if _, err := ParsePath(SpaceFilename(tt.in)); err != nil {
+			t.Errorf("ParsePath(SpaceFilename(%q)) failed: %v", tt.in, err)
+		}
+	}
+
+	// SpaceFilenameWithSuffix inserts suffixes before short extensions while
+	// keeping dotfiles intact and respecting MaxSegmentLen on UTF-8 boundaries.
+	if got := SpaceFilenameWithSuffix("测试报告.pdf", " (1)"); got != "测试报告 (1).pdf" {
+		t.Fatalf("SpaceFilenameWithSuffix(zh pdf) = %q", got)
+	}
+	if got := SpaceFilenameWithSuffix(".gitignore", " (1)"); got != ".gitignore (1)" {
+		t.Fatalf("SpaceFilenameWithSuffix(dotfile) = %q", got)
+	}
+	longWithSuffix := SpaceFilenameWithSuffix(strings.Repeat("中", 90)+".pdf", " (1)")
+	if len(longWithSuffix) > MaxSegmentLen || !strings.HasSuffix(longWithSuffix, " (1).pdf") {
+		t.Fatalf("SpaceFilenameWithSuffix(long zh pdf) = %q (len=%d)", longWithSuffix, len(longWithSuffix))
+	}
+	if _, err := ParsePath(longWithSuffix); err != nil {
+		t.Fatalf("ParsePath(%q): %v", longWithSuffix, err)
+	}
+
+	// Oversized Chinese filename preserves extension and truncates on a UTF-8 boundary.
+	longPDF := strings.Repeat("中", 90) + ".pdf"
+	gotPDF := SpaceFilename(longPDF)
+	if len(gotPDF) > MaxSegmentLen || !strings.HasSuffix(gotPDF, ".pdf") {
+		t.Fatalf("SpaceFilename(longPDF) = %q (len=%d)", gotPDF, len(gotPDF))
+	}
+	if _, err := ParsePath(gotPDF); err != nil {
+		t.Fatalf("ParsePath(%q): %v", gotPDF, err)
+	}
+
+	longNoExt := strings.Repeat("文", 90)
+	gotNoExt := SpaceFilename(longNoExt)
+	if len(gotNoExt) > MaxSegmentLen || len(gotNoExt) == 0 {
+		t.Fatalf("SpaceFilename(longNoExt) = %q (len=%d)", gotNoExt, len(gotNoExt))
+	}
+	if _, err := ParsePath(gotNoExt); err != nil {
+		t.Fatalf("ParsePath(%q): %v", gotNoExt, err)
+	}
+
+	// NormalizeSpaceFilename keeps oversized names untruncated so ParsePath rejects them.
+	for _, oversized := range []string{
+		strings.Repeat("a", 252) + ".txt",
+		strings.Repeat("中", 85) + ".pdf",
+	} {
+		got := NormalizeSpaceFilename(oversized)
+		if got != oversized {
+			t.Fatalf("NormalizeSpaceFilename(len=%d) = %q (len=%d), want unchanged", len(oversized), got, len(got))
+		}
+		if _, err := ParsePath(got); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("ParsePath(NormalizeSpaceFilename(len=%d)) = %v, want ErrInvalidPath", len(oversized), err)
+		}
+	}
+}

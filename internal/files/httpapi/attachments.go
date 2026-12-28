@@ -99,11 +99,7 @@ func (d *deps) presign(w http.ResponseWriter, r *http.Request) {
 	var pre app.Presigned
 	var err error
 	if req.Size == nil && req.SHA256 == "" {
-		name := domain.CleanName(filename)
-		if name == "" {
-			name = "uploaded_file"
-		}
-		pre, err = d.keys.PresignNamed(r.Context(), p.Owner, req.Path, name, rawType)
+		pre, err = d.keys.PresignNamed(r.Context(), p.Owner, req.Path, legacyUploadName(filename), rawType)
 	} else {
 		hash, herr := domain.ParseContentHash(req.SHA256)
 		if req.Size == nil || herr != nil {
@@ -114,7 +110,7 @@ func (d *deps) presign(w http.ResponseWriter, r *http.Request) {
 			Size:      *req.Size,
 			Hash:      hash,
 			MediaType: ct,
-			Name:      domain.SanitizeFilename(filename),
+			Name:      domain.SpaceFilename(filename),
 		}, strings.TrimSpace(req.IdemKey))
 	}
 	switch {
@@ -200,7 +196,7 @@ func (d *deps) commit(w http.ResponseWriter, r *http.Request) {
 }
 
 type multipartFile struct {
-	name      string
+	filename  string
 	dir       string
 	idemKey   string
 	mediaType string
@@ -208,6 +204,13 @@ type multipartFile struct {
 	sniff     []byte
 	body      multipart.File
 	cleanup   func()
+}
+
+func legacyUploadName(raw string) string {
+	if name := domain.CleanName(raw); name != "" {
+		return name
+	}
+	return "uploaded_file"
 }
 
 func (f multipartFile) Close() {
@@ -293,12 +296,8 @@ func (d *deps) readMultipartFile(w http.ResponseWriter, r *http.Request) (multip
 	if ct == "" {
 		ct = http.DetectContentType(sniff)
 	}
-	name := domain.CleanName(header.Filename)
-	if name == "" {
-		name = "uploaded_file"
-	}
 	return multipartFile{
-		name:      name,
+		filename:  header.Filename,
 		dir:       r.FormValue("path"),
 		idemKey:   strings.TrimSpace(r.FormValue("idem_key")),
 		mediaType: ct,
@@ -332,7 +331,6 @@ func (d *deps) upload(w http.ResponseWriter, r *http.Request) {
 		Actor:     domain.Actor{Owner: p.Owner},
 		Kind:      kind,
 		Dir:       f.dir,
-		Filename:  f.name,
 		MediaType: f.mediaType,
 		Body:      f.body,
 	}
@@ -342,10 +340,13 @@ func (d *deps) upload(w http.ResponseWriter, r *http.Request) {
 	)
 	switch {
 	case f.idemKey != "":
+		up.Filename = f.filename
 		m, err = d.keys.UploadDraft(r.Context(), up, f.idemKey)
 	case d.space != nil:
+		up.Filename = legacyUploadName(f.filename)
 		m, err = d.space.Upload(r.Context(), up)
 	default:
+		up.Filename = legacyUploadName(f.filename)
 		m, err = d.keys.Upload(r.Context(), up)
 	}
 	switch {

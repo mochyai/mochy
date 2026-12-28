@@ -23,6 +23,13 @@ const (
 const (
 	MaxTextPreviewBytes  = 2 << 20
 	MaxMediaPreviewBytes = 50 << 20
+
+	sniffWindow = 512
+	// SniffBytes is the leading-byte sample size SniffPreview and
+	// SniffStoredPreview expect (512 bytes plus up to 3 UTF-8 continuation
+	// bytes so a multi-byte rune straddling byte 512 is verified against its
+	// actual continuation bytes).
+	SniffBytes = sniffWindow + utf8.UTFMax - 1
 )
 
 // Preview is a file's kind, the content type it is served with, and
@@ -62,10 +69,14 @@ func PreviewFromName(name string) Preview {
 }
 
 // SniffPreview is a file's preview judged by its content (the first 512
-// bytes): a PDF or a raster image by its magic, text when it is UTF-8, or
-// non-binary under a text name (then GB18030). A name that says image or
-// PDF over other content is not previewable, and an SVG is never an image.
-func SniffPreview(name string, sample []byte) Preview { return sniff(name, false, sample) }
+// bytes, with up to 3 trailing bytes in sample to complete a UTF-8 rune
+// starting before byte 512): a PDF or a raster image by its magic, text when
+// it is UTF-8, or non-binary under a text name (then GB18030). A name that
+// says image or PDF over other content is not previewable, and an SVG is never
+// an image.
+func SniffPreview(name string, sample []byte) Preview {
+	return sniff(name, false, sample)
+}
 
 // SniffStoredPreview is SniffPreview for a file stored with a media type,
 // as the cloud space keeps them: a text/ type counts as a text name.
@@ -76,8 +87,9 @@ func SniffStoredPreview(name, mediaType string, sample []byte) Preview {
 func sniff(name string, textType bool, sample []byte) Preview {
 	byName := PreviewFromName(name)
 	explicitText := byName.Previewable || textType
-	detected := http.DetectContentType(sample)
-	if len(sample) >= 5 && string(sample[:5]) == "%PDF-" {
+	head := sample[:min(len(sample), sniffWindow)]
+	detected := http.DetectContentType(head)
+	if len(head) >= 5 && string(head[:5]) == "%PDF-" {
 		return Preview{PreviewPDF, "application/pdf", true}
 	}
 	switch detected {
@@ -87,8 +99,9 @@ func sniff(name string, textType bool, sample []byte) Preview {
 	if byName.Kind == PreviewImage || byName.Kind == PreviewPDF {
 		return unsupported
 	}
-	utf8Text := isNonBinary(sample) && utf8.Valid(withoutBOM(sample))
-	if !utf8Text && !(explicitText && isNonBinary(sample)) {
+	nonBinary := isNonBinary(head)
+	utf8Text := nonBinary && validUTF8Sample(sample)
+	if !utf8Text && !(explicitText && nonBinary) {
 		return unsupported
 	}
 	charset := "utf-8"
@@ -113,9 +126,22 @@ func isNonBinary(sample []byte) bool {
 	return true
 }
 
-func withoutBOM(sample []byte) []byte {
+// validUTF8Sample checks every UTF-8 rune starting within the first sniffWindow
+// bytes of sample, reading up to utf8.UTFMax-1 lookahead bytes beyond
+// sniffWindow when present so a rune straddling byte 512 is verified against
+// its actual bytes rather than guessed.
+func validUTF8Sample(sample []byte) bool {
+	limit := min(len(sample), sniffWindow)
+	i := 0
 	if len(sample) >= 3 && string(sample[:3]) == "\xef\xbb\xbf" {
-		return sample[3:]
+		i = 3
 	}
-	return sample
+	for i < limit {
+		r, n := utf8.DecodeRune(sample[i:])
+		if r == utf8.RuneError && n <= 1 {
+			return false
+		}
+		i += n
+	}
+	return true
 }

@@ -1,13 +1,16 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 )
 
@@ -171,6 +174,63 @@ func TestCheckRefsDeletedParityAndBatchBoundaries(t *testing.T) {
 			return nil
 		}); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+func TestBindConversationUploadsPreservesUnicodeName(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		refs := app.NewRefService(f.db, f.bind, f.clock, f.cfg)
+		keys := app.NewKeys(f.db, f.bind, f.blobs, false, f.clock, f.cfg)
+		body := []byte("%PDF-1.7\n财务")
+		key1, err := keys.Put(f.ctx, user.Owner, "idem-bind-zh-1", "application/pdf", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("keys.Put 1: %v", err)
+		}
+		key2, err := keys.Put(f.ctx, user.Owner, "idem-bind-zh-2", "application/pdf", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("keys.Put 2: %v", err)
+		}
+
+		var bound []app.BoundUpload
+		if err := f.db.InTx(f.ctx, func(txCtx context.Context, tx store.Tx) error {
+			var berr error
+			bound, berr = refs.BindConversationUploadsInTx(txCtx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   kernel.TreeID("tree-bind-zh"),
+				BranchID: kernel.BranchID("br-bind-zh"),
+				Items: []app.UploadBindItem{
+					{
+						Key:       key1,
+						Name:      "财务报告.pdf",
+						MediaType: "application/pdf",
+						Size:      int64(len(body)),
+						NodeID:    kernel.NodeID("n1"),
+						PartIndex: 0,
+					},
+					{
+						Key:       key2,
+						Name:      "财务报告.pdf",
+						MediaType: "application/pdf",
+						Size:      int64(len(body)),
+						NodeID:    kernel.NodeID("n1"),
+						PartIndex: 1,
+					},
+				},
+			})
+			return berr
+		}); err != nil {
+			t.Fatalf("BindConversationUploadsInTx: %v", err)
+		}
+		if len(bound) != 2 {
+			t.Fatalf("len(bound) = %d, want 2", len(bound))
+		}
+		if !strings.HasSuffix(bound[0].Path.String(), "/财务报告.pdf") {
+			t.Fatalf("bound[0].Path = %q, want suffix /财务报告.pdf", bound[0].Path)
+		}
+		if !strings.HasSuffix(bound[1].Path.String(), "/财务报告 (2).pdf") {
+			t.Fatalf("bound[1].Path = %q, want suffix /财务报告 (2).pdf", bound[1].Path)
 		}
 	})
 }

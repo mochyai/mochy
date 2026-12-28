@@ -17,7 +17,7 @@ import (
 
 // sniffBytes is how much of a file the preview kind and content type are
 // sniffed from.
-const sniffBytes = 512
+const sniffBytes = domain.SniffBytes
 
 type fileOut struct {
 	SessionVersion kernel.Seq         `json:"session_version,omitempty"`
@@ -175,21 +175,21 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeInvalidInput, "invalid conflict mode")
 		return
 	}
+	dirPath, derr := domain.ParseDir(strings.Trim(f.dir, "/"))
+	if derr != nil {
+		writeError(w, http.StatusBadRequest, "invalid_path", derr.Error())
+		return
+	}
 	var (
 		ev  domain.EntryView
 		err error
 	)
 	if conflict == "rename" {
-		dirPath, derr := domain.ParseDir(domain.CleanDir(f.dir))
-		if derr != nil {
-			writeError(w, http.StatusBadRequest, "invalid_path", derr.Error())
-			return
-		}
-		ev, err = d.space.PutStreamUnique(r.Context(), p.Owner, dirPath, f.name, f.body, f.mediaType, nil)
+		ev, err = d.space.PutStreamUnique(r.Context(), p.Owner, dirPath, f.filename, f.body, f.mediaType, nil)
 	} else {
-		rel := f.name
-		if dir := domain.CleanDir(f.dir); dir != "" {
-			rel = dir + "/" + f.name
+		rel := domain.NormalizeSpaceFilename(f.filename)
+		if !dirPath.IsRoot() {
+			rel = dirPath.String() + "/" + rel
 		}
 		target, perr := domain.ParsePath(rel)
 		if perr != nil {

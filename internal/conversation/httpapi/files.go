@@ -261,12 +261,11 @@ func (h *handler) resolveSpaceFilePath(w http.ResponseWriter, r *http.Request, o
 		httpkit.WriteError(w, http.StatusBadRequest, "invalid_path", "invalid file id")
 		return filesdomain.Path{}, false
 	}
-	key := string(b)
-	if !filesdomain.OwnsKey(o, key) {
+	rel, ok := strings.CutPrefix(string(b), filesdomain.OwnerPrefix(o))
+	if !ok {
 		httpkit.WriteError(w, http.StatusForbidden, "forbidden", "access denied")
 		return filesdomain.Path{}, false
 	}
-	rel := strings.TrimPrefix(key, filesdomain.OwnerPrefix(o))
 	fp, err := filesdomain.ParsePath(rel)
 	if err != nil {
 		httpkit.WriteError(w, http.StatusBadRequest, "invalid_path", err.Error())

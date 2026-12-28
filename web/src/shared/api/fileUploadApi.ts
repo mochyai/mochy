@@ -1,5 +1,5 @@
 import axios, { type AxiosProgressEvent } from 'axios'
-import { chatApiClient } from './base'
+import { chatApiClient, getRuntimeApiUrl } from './base'
 import { requestWithPolicy } from './request'
 import { transportAdapter } from './transport'
 
@@ -125,10 +125,14 @@ export const uploadToPresignedUrl = async (
     'Content-Type': contentType || 'application/octet-stream',
     ...options.headers,
   }
+  const targetUrl =
+    uploadUrl.startsWith('/') && !uploadUrl.startsWith('//')
+      ? getRuntimeApiUrl(uploadUrl)
+      : uploadUrl
   await requestWithPolicy(
     async (signal) => {
       // Use the bare client: signed object-storage URLs must not receive API credentials.
-      await axios.put(uploadUrl, file, {
+      await axios.put(targetUrl, file, {
         adapter: transportAdapter,
         headers,
         signal,

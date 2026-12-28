@@ -3,15 +3,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { createHttpStatusError } from '@/shared/api/errors'
 import { sha256Hex } from '@/shared/lib/sha256'
+import type { UploadCloudFileOptions } from '../api/cloudSpaceApi'
 import type { CloudSpaceCommitRequest, UploadPlanFile, UploadPlanResponse } from '../types'
 
 const requestUploadPlan =
   vi.fn<(path: string, files: UploadPlanFile[]) => Promise<UploadPlanResponse>>()
 const commitCloudSpaceUploads = vi.fn<(payload: CloudSpaceCommitRequest) => Promise<unknown>>()
+const uploadCloudFile =
+  vi.fn<(file: File, path?: string, options?: UploadCloudFileOptions) => Promise<unknown>>()
 vi.mock('../api/cloudSpaceApi', () => ({
   UPLOAD_PLAN_BATCH: 3,
   requestUploadPlan: (path: string, files: UploadPlanFile[]) => requestUploadPlan(path, files),
   commitCloudSpaceUploads: (payload: CloudSpaceCommitRequest) => commitCloudSpaceUploads(payload),
+  uploadCloudFile: (file: File, path?: string, options?: UploadCloudFileOptions) =>
+    uploadCloudFile(file, path, options),
 }))
 
 type PutMockOptions = {
@@ -19,21 +24,12 @@ type PutMockOptions = {
   staged?: boolean
   onProgress?: (loaded: number, total?: number) => void
 }
-type ProxyMockOptions = {
-  onProgress?: (loaded: number, total?: number) => void
-}
 
 const uploadToPresignedUrl =
   vi.fn<(url: string, file: Blob, ct: string, options?: PutMockOptions) => Promise<void>>()
-const uploadViaBackendProxy =
-  vi.fn<
-    (file: File, path?: string, name?: string, options?: ProxyMockOptions) => Promise<unknown>
-  >()
 vi.mock('@/shared/api/fileUploadApi', () => ({
   uploadToPresignedUrl: (url: string, file: Blob, ct: string, options?: PutMockOptions) =>
     uploadToPresignedUrl(url, file, ct, options),
-  uploadViaBackendProxy: (file: File, path?: string, name?: string, options?: ProxyMockOptions) =>
-    uploadViaBackendProxy(file, path, name, options),
 }))
 
 import { useFolderUpload, UPLOAD_CONCURRENCY } from './useFolderUpload'
@@ -64,8 +60,8 @@ describe('useFolderUpload', () => {
     setActivePinia(createPinia())
     requestUploadPlan.mockReset().mockImplementation(planAll)
     commitCloudSpaceUploads.mockReset().mockResolvedValue({ files: [] })
+    uploadCloudFile.mockReset().mockResolvedValue({})
     uploadToPresignedUrl.mockReset().mockResolvedValue(undefined)
-    uploadViaBackendProxy.mockReset().mockResolvedValue({})
     reload.mockClear()
   })
 
@@ -157,7 +153,7 @@ describe('useFolderUpload', () => {
     const { uploadItems } = useFolderUpload(reload)
     const result = await uploadItems([item('denied.txt', 'a'), item('commit-fail.txt', 'b')])
 
-    expect(uploadViaBackendProxy).not.toHaveBeenCalled()
+    expect(uploadCloudFile).not.toHaveBeenCalled()
     expect(commitCloudSpaceUploads).toHaveBeenCalledWith({ object_ids: ['obj-2'] })
     expect(result).toMatchObject({ total: 2, uploaded: 0, skipped: 0, failed: 2 })
   })
@@ -206,28 +202,37 @@ describe('useFolderUpload', () => {
     const { uploadItems } = useFolderUpload(reload)
     const result = await uploadItems([item('a.txt')])
     expect(uploadToPresignedUrl).toHaveBeenCalledTimes(2)
-    expect(uploadViaBackendProxy).not.toHaveBeenCalled()
+    expect(uploadCloudFile).not.toHaveBeenCalled()
     expect(result.uploaded).toBe(1)
   })
 
-  it('falls back to the backend proxy only when it keeps the same key', async () => {
-    uploadToPresignedUrl.mockRejectedValue(new Error('cors'))
-    useCloudSpaceStore().currentPath = 'base'
-    const { uploadItems } = useFolderUpload(reload)
-    const result = await uploadItems([item('proj/ok-file.txt'), item('proj/名字 with space.txt')])
-    expect(uploadViaBackendProxy).toHaveBeenCalledTimes(1)
-    const [, path, name] = uploadViaBackendProxy.mock.calls[0] ?? []
-    expect([path, name]).toEqual(['base/proj', 'ok-file.txt'])
-    expect(result).toMatchObject({ uploaded: 1, failed: 1 })
-  })
-
-  it('refuses the proxy fallback when the current folder would be renamed', async () => {
+  it('falls back to File Space upload for Chinese folders and filenames without renaming', async () => {
     uploadToPresignedUrl.mockRejectedValue(new Error('cors'))
     useCloudSpaceStore().currentPath = '文档'
     const { uploadItems } = useFolderUpload(reload)
-    const result = await uploadItems([item('plain.txt')])
-    expect(uploadViaBackendProxy).not.toHaveBeenCalled()
-    expect(result).toMatchObject({ uploaded: 0, failed: 1 })
+    const result = await uploadItems([item('proj/ok-file.txt'), item('proj/名字 with space.txt')])
+    expect(uploadCloudFile).toHaveBeenCalledTimes(2)
+    expect(uploadCloudFile.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      ['文档/proj', { filename: 'ok-file.txt', onProgress: expect.any(Function) }],
+      ['文档/proj', { filename: '名字 with space.txt', onProgress: expect.any(Function) }],
+    ])
+    expect(result).toMatchObject({ uploaded: 2, failed: 0 })
+  })
+
+  it('refuses the File Space fallback when the filename would be renamed or targets .agents', async () => {
+    uploadToPresignedUrl.mockRejectedValue(new Error('cors'))
+    useCloudSpaceStore().currentPath = ''
+    const { uploadItems } = useFolderUpload(reload)
+    const result = await uploadItems([
+      item('proj/..'),
+      item('proj/ leading.txt'),
+      item('proj/bad\u0000.txt'),
+      item('proj/sub\\bad.txt'),
+      item('proj/资料".txt'),
+      item('.agents/memories/card.md'),
+    ])
+    expect(uploadCloudFile).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ uploaded: 0, failed: 6 })
   })
 
   it('counts rejected entries as failures', async () => {
@@ -241,13 +246,13 @@ describe('useFolderUpload', () => {
     expect(uploadToPresignedUrl).not.toHaveBeenCalled()
   })
 
-  it('uses the proxy per file when upload-plan is unavailable', async () => {
+  it('uses File Space upload per file when upload-plan is unavailable', async () => {
     requestUploadPlan.mockRejectedValue(new Error('404'))
     const { uploadItems } = useFolderUpload(reload)
     const result = await uploadItems([item('a.txt'), item('dir/b.txt')])
-    expect(uploadViaBackendProxy.mock.calls.map((c) => [c[1], c[2]])).toEqual([
-      [undefined, 'a.txt'],
-      ['dir', 'b.txt'],
+    expect(uploadCloudFile.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      [undefined, { filename: 'a.txt', onProgress: expect.any(Function) }],
+      ['dir', { filename: 'b.txt', onProgress: expect.any(Function) }],
     ])
     expect(result.uploaded).toBe(2)
     expect(reload).toHaveBeenCalledTimes(1)
@@ -382,11 +387,11 @@ describe('useFolderUpload', () => {
     })
   })
 
-  it('resets partial bytes on retry and proxy fallback and scales multipart wire bytes to file size', async () => {
+  it('resets partial bytes on retry and File Space fallback and scales multipart wire bytes to file size', async () => {
     const fileSize = 1000
     let observedAfterRetryStart = -1
     let observedAfterFallbackStart = -1
-    let observedMidProxy = -1
+    let observedMidFallback = -1
     const { progress, uploadItems } = useFolderUpload(reload)
 
     uploadToPresignedUrl
@@ -400,11 +405,11 @@ describe('useFolderUpload', () => {
         options?.onProgress?.(400, fileSize)
         throw new Error('cors failure')
       })
-    uploadViaBackendProxy.mockImplementationOnce(async (_file, _path, _name, options) => {
+    uploadCloudFile.mockImplementationOnce(async (_file, _path, options) => {
       observedAfterFallbackStart = progress.loadedBytes
       // Multipart wire total includes ~200B framing overhead.
       options?.onProgress?.(600, 1200)
-      observedMidProxy = progress.loadedBytes
+      observedMidFallback = progress.loadedBytes
       return {}
     })
 
@@ -413,7 +418,7 @@ describe('useFolderUpload', () => {
     ])
     expect(observedAfterRetryStart).toBe(0)
     expect(observedAfterFallbackStart).toBe(0)
-    expect(observedMidProxy).toBe(500)
+    expect(observedMidFallback).toBe(500)
     expect(result).toMatchObject({
       uploaded: 1,
       failed: 0,

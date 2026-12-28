@@ -265,3 +265,67 @@ func TestAttachmentDownloadURLAuthzAndValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestMeasuredPresignAndIdempotentUploadPreserveUnicodeName(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		f := newFixture(t, db, 1<<20, 1<<20)
+
+		// 1. Measured presign + PUT + commit preserves Chinese filename in object metadata.
+		pdfBody := []byte("%PDF-1.7\n财务数据")
+		preRec := f.doJSON("u1", http.MethodPost, "/files/presign-upload", map[string]any{
+			"filename":     "财务报告 (2026).pdf",
+			"content_type": "application/pdf",
+			"size":         len(pdfBody),
+			"sha256":       sha256Hex(pdfBody),
+			"idem_key":     "idem-zh-presign-1",
+		})
+		if preRec.Code != http.StatusOK {
+			t.Fatalf("measured presign = %d %s", preRec.Code, preRec.Body.String())
+		}
+		pre := decodeJSON[struct {
+			UploadURL string            `json:"upload_url"`
+			ObjectID  string            `json:"object_id"`
+			Headers   map[string]string `json:"headers"`
+		}](t, preRec)
+		putReq := httptest.NewRequest(http.MethodPut, pre.UploadURL, bytes.NewReader(pdfBody))
+		for k, v := range pre.Headers {
+			putReq.Header.Set(k, v)
+		}
+		putRec := httptest.NewRecorder()
+		f.blobH.ServeHTTP(putRec, putReq)
+		if putRec.Code != http.StatusOK && putRec.Code != http.StatusCreated {
+			t.Fatalf("measured PUT = %d %s", putRec.Code, putRec.Body.String())
+		}
+		commitRec := f.doJSON("u1", http.MethodPost, "/files/commit", map[string]string{"object_id": pre.ObjectID})
+		if commitRec.Code != http.StatusOK {
+			t.Fatalf("commit = %d %s", commitRec.Code, commitRec.Body.String())
+		}
+		committed := decodeJSON[struct {
+			Name string `json:"name"`
+			Meta struct {
+				Name string `json:"name"`
+			} `json:"meta"`
+		}](t, commitRec)
+		if committed.Name != "财务报告 (2026).pdf" || committed.Meta.Name != "财务报告 (2026).pdf" {
+			t.Fatalf("committed = %+v, want 财务报告 (2026).pdf", committed)
+		}
+
+		// 2. Idempotent /files/upload draft relay also preserves Chinese filename.
+		upRec := f.doMultipartFields("u1", "/files/upload", map[string]string{
+			"idem_key": "idem-zh-relay-1",
+		}, "会议纪要.md", "text/markdown", []byte("# 会议纪要"))
+		if upRec.Code != http.StatusOK {
+			t.Fatalf("idempotent upload = %d %s", upRec.Code, upRec.Body.String())
+		}
+		up := decodeJSON[struct {
+			Name string `json:"name"`
+			Meta struct {
+				Name string `json:"name"`
+			} `json:"meta"`
+		}](t, upRec)
+		if up.Name != "会议纪要.md" || up.Meta.Name != "会议纪要.md" {
+			t.Fatalf("idempotent upload = %+v, want 会议纪要.md", up)
+		}
+	})
+}

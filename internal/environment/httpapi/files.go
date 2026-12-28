@@ -23,7 +23,7 @@ const (
 	defaultFileLimit = 100
 	maxFileLimit     = 200
 	maxDirectoryScan = 10000
-	sniffBytes       = 512
+	sniffBytes       = filesdomain.SniffBytes
 )
 
 type fileEntry struct {

@@ -109,7 +109,7 @@ func (u *UploadAttachment) DoDraft(ctx context.Context, r UploadRequest, idemKey
 		Hash:      stream.Hash,
 		MD5:       stream.MD5,
 		MediaType: mt,
-		Name:      domain.SanitizeFilename(r.Filename),
+		Name:      domain.SpaceFilename(r.Filename),
 	}
 	o, v, err := u.reserveDraft(ctx, r.Actor, idemKey, d)
 	if err != nil || o.State() == domain.Committed {

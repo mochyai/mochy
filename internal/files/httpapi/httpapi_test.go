@@ -151,10 +151,19 @@ func (f *fixture) doJSON(owner kernel.OwnerID, method, target string, payload an
 
 func (f *fixture) doMultipart(owner kernel.OwnerID, target, dir, filename, partType string, data []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
+	var fields map[string]string
+	if dir != "" {
+		fields = map[string]string{"path": dir}
+	}
+	return f.doMultipartFields(owner, target, fields, filename, partType, data)
+}
+
+func (f *fixture) doMultipartFields(owner kernel.OwnerID, target string, fields map[string]string, filename, partType string, data []byte) *httptest.ResponseRecorder {
+	f.t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	if dir != "" {
-		if err := mw.WriteField("path", dir); err != nil {
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
 			f.t.Fatal(err)
 		}
 	}
